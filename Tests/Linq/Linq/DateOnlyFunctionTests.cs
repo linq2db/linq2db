@@ -42,7 +42,7 @@ namespace Tests.Linq
 			};
 		}
 
-		private const string DateOnlySkipProviders = $"{TestProvName.AllAccess},{ProviderName.SqlCe},{TestProvName.AllSqlServer2005},{ProviderName.PostgreSQL92},{ProviderName.PostgreSQL93}";
+		private const string DateOnlySkipProviders = $"{TestProvName.AllNativeAccess},{ProviderName.SqlCe},{TestProvName.AllSqlServer2005},{ProviderName.PostgreSQL92},{ProviderName.PostgreSQL93}";
 
 		[Test]
 		[RejectedWhenUntrusted(RemoteRejectionReason.TextNotInCatalog, SqlTextKind.Expression, Context = "SQLite")]
