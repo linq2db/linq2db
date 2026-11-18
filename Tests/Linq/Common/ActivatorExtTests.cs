@@ -43,15 +43,18 @@ namespace Tests.Common
 		{
 			var counter = CountingType.StartCounting();
 
+			// a type known only at run time, as the callers have it
+			var type = typeof(CountingType);
+
 			// control: a matching T constructs
-			ActivatorExt.CreateInstance<object>(typeof(CountingType))
+			ActivatorExt.CreateInstance<object>(type)
 				.ShouldBeOfType<CountingType>();
 			counter.Value.ShouldBe(1);
 
-			Assert.That(() => ActivatorExt.CreateInstance<IDisposable>(typeof(CountingType)),                                 Throws.TypeOf<LinqToDBException>());
-			Assert.That(() => ActivatorExt.CreateInstance<IDisposable>(typeof(CountingType), true),                           Throws.TypeOf<LinqToDBException>());
-			Assert.That(() => ActivatorExt.CreateInstance<IDisposable>(typeof(CountingType), new object?[] { 1 }),            Throws.TypeOf<LinqToDBException>());
-			Assert.That(() => typeof(CountingType).GetConstructor(Type.EmptyTypes)!.InvokeExt<IDisposable>(null),             Throws.TypeOf<LinqToDBException>());
+			Assert.That(() => ActivatorExt.CreateInstance<IDisposable>(type),                                 Throws.TypeOf<LinqToDBException>());
+			Assert.That(() => ActivatorExt.CreateInstance<IDisposable>(type, true),                           Throws.TypeOf<LinqToDBException>());
+			Assert.That(() => ActivatorExt.CreateInstance<IDisposable>(type, new object?[] { 1 }),            Throws.TypeOf<LinqToDBException>());
+			Assert.That(() => type.GetConstructor(Type.EmptyTypes)!.InvokeExt<IDisposable>(null),             Throws.TypeOf<LinqToDBException>());
 
 			counter.Value.ShouldBe(1);
 		}
