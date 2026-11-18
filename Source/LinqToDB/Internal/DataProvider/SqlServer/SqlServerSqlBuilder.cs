@@ -256,21 +256,13 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 					goto case ConvertType.NameToQueryFieldAlias;
 				case ConvertType.NameToQueryFieldAlias:
 				case ConvertType.NameToQueryTableAlias:
-					if (value.Length > 0 && value[0] == '[')
-						return sb.Append(value);
-
-					return SqlServerTools.QuoteIdentifier(sb, value);
-
 				case ConvertType.NameToServer    :
 				case ConvertType.NameToDatabase  :
 				case ConvertType.NameToSchema    :
 				case ConvertType.NameToQueryTable:
 				case ConvertType.NameToCteName   :
 				case ConvertType.NameToProcedure :
-					if (value.Length > 0 && value[0] == '[')
-						return sb.Append(value);
-
-					return SqlServerTools.QuoteIdentifier(sb, value);
+					return IdentifierQuoting.Quote(sb, value, '[', ']');
 
 				case ConvertType.SprocParameterToName:
 					return value.Length > 0 && value[0] == '@'
@@ -278,7 +270,7 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 						: sb.Append(value);
 			}
 
-			return sb.Append(value);
+			return IdentifierQuoting.AppendUnhandled(sb, value, convertType);
 		}
 
 		protected override void BuildInsertOrUpdateQuery(SqlInsertOrUpdateStatement insertOrUpdate)

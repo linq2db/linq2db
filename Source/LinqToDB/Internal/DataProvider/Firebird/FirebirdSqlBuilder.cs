@@ -239,14 +239,13 @@ namespace LinqToDB.Internal.DataProvider.Firebird
 				case ConvertType.NameToProcedure       :
 				case ConvertType.NameToPackage         :
 				case ConvertType.SequenceName          :
-					if (ProviderOptions.IdentifierQuoteMode == FirebirdIdentifierQuoteMode.Quote ||
-					   (ProviderOptions.IdentifierQuoteMode == FirebirdIdentifierQuoteMode.Auto && !IsValidIdentifier(value)))
-					{
-						// I wonder what to do if identifier has " in name?
-						return sb.Append('"').Append(value).Append('"');
-					}
+					if (ProviderOptions.IdentifierQuoteMode == FirebirdIdentifierQuoteMode.None)
+						return IdentifierQuoting.AppendBare(sb, value);
 
-					break;
+					if (ProviderOptions.IdentifierQuoteMode == FirebirdIdentifierQuoteMode.Quote || value.Length == 0 || !IsValidIdentifier(value))
+						return IdentifierQuoting.Quote(sb, value, '"', '"');
+
+					return sb.Append(value);
 
 				case ConvertType.NameToQueryParameter  :
 				case ConvertType.NameToCommandParameter:
@@ -259,7 +258,7 @@ namespace LinqToDB.Internal.DataProvider.Firebird
 						: sb.Append(value);
 			}
 
-			return sb.Append(value);
+			return IdentifierQuoting.AppendUnhandled(sb, value, convertType);
 		}
 
 		// FirebirdClient rewrites every @name outside quotes into a positional ? before sending, comments included, and its

@@ -183,6 +183,7 @@ namespace LinqToDB.Internal.DataProvider.Sybase
 		}
 
 		bool _skipBrackets;
+		int  _executeTextStart;
 
 		public override StringBuilder Convert(StringBuilder sb, string value, ConvertType convertType)
 		{
@@ -203,26 +204,33 @@ namespace LinqToDB.Internal.DataProvider.Sybase
 				case ConvertType.NameToQueryField:
 				case ConvertType.NameToQueryFieldAlias:
 				case ConvertType.NameToQueryTableAlias:
-					if (_skipBrackets || value.Length > 28 || (value.Length > 0 && value[0] == '['))
+					// inside the OBJECT_ID(N'...') string literal
+					if (_skipBrackets)
+						return sb.Append(value.Replace("'", "''", StringComparison.Ordinal));
+
+					if (IdentifierQuoting.IsQuotedName(value, '[', ']'))
 						return sb.Append(value);
 
-					// https://github.com/linq2db/linq2db/issues/1064
-					if (convertType == ConvertType.NameToQueryField && value.Length > 0 && value[0] == '#')
-						return sb.Append(value);
+					// https://github.com/linq2db/linq2db/issues/1064; a name over 28 characters is written without brackets
+					if (value.Length > 28 || convertType == ConvertType.NameToQueryField && value.Length > 0 && value[0] == '#')
+						return IdentifierQuoting.AppendBare(sb, value);
 
-					return sb.Append('[').Append(value).Append(']');
+					return IdentifierQuoting.Quote(sb, value, '[', ']');
 
 				case ConvertType.NameToDatabase  :
 				case ConvertType.NameToSchema    :
 				case ConvertType.NameToQueryTable:
 				case ConvertType.NameToProcedure :
-					if (_skipBrackets || value.Length > 28 || (value.Length > 0 && (value[0] == '[' || value[0] == '#')))
+					if (_skipBrackets)
+						return sb.Append(value.Replace("'", "''", StringComparison.Ordinal));
+
+					if (IdentifierQuoting.IsQuotedName(value, '[', ']'))
 						return sb.Append(value);
 
-					if (value.IndexOf('.', StringComparison.Ordinal) > 0)
-						value = string.Join("].[", value.Split('.'));
+					if (value.Length > 28 || value.Length > 0 && value[0] == '#')
+						return IdentifierQuoting.AppendBare(sb, value);
 
-					return sb.Append('[').Append(value).Append(']');
+					return IdentifierQuoting.QuoteParts(sb, value, '[', ']');
 
 				case ConvertType.SprocParameterToName:
 					return value.Length > 0 && value[0] == '@'
@@ -230,7 +238,7 @@ namespace LinqToDB.Internal.DataProvider.Sybase
 						: sb.Append(value);
 			}
 
-			return sb.Append(value);
+			return IdentifierQuoting.AppendUnhandled(sb, value, convertType);
 		}
 
 		protected override void BuildInsertOrUpdateQuery(SqlInsertOrUpdateStatement insertOrUpdate)
@@ -370,6 +378,7 @@ namespace LinqToDB.Internal.DataProvider.Sybase
 				{
 					Indent++;
 					AppendIndent().AppendLine("EXECUTE('");
+					_executeTextStart = StringBuilder.Length;
 				}
 
 				Indent++;
@@ -386,6 +395,9 @@ namespace LinqToDB.Internal.DataProvider.Sybase
 			{
 				if (!IsTemporary(createTable.Table.TableName.Name, createTable.Table.TableOptions))
 				{
+					// the CREATE TABLE text is the string literal EXECUTE runs: names, defaults and comments in it end it otherwise
+					StringBuilder.Replace("'", "''", _executeTextStart, StringBuilder.Length - _executeTextStart);
+
 					Indent--;
 					AppendIndent().AppendLine("')");
 				}

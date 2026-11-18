@@ -330,7 +330,7 @@ namespace LinqToDB.Internal.DataProvider.MySql
 					return sb.Append('`').Append(value).Append('`');
 			}
 
-			return sb.Append(value);
+			return IdentifierQuoting.AppendUnhandled(sb, value, convertType);
 		}
 
 		protected override StringBuilder BuildExpression(ISqlExpression expr,

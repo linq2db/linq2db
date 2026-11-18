@@ -172,37 +172,26 @@ namespace LinqToDB.Internal.DataProvider.Access
 		public override StringBuilder Convert(StringBuilder sb, string value, ConvertType convertType)
 		{
 			// https://learn.microsoft.com/en-us/office/troubleshoot/access/error-using-special-characters
-			switch (convertType)
+			return convertType switch
 			{
-				case ConvertType.NameToQueryParameter:
-				case ConvertType.NameToCommandParameter:
-				case ConvertType.NameToSprocParameter:
-					return sb.Append('@').Append(value);
+				ConvertType.NameToQueryParameter
+					or ConvertType.NameToCommandParameter
+					or ConvertType.NameToSprocParameter  => sb.Append('@').Append(value),
 
-				case ConvertType.NameToQueryField:
-				case ConvertType.NameToQueryFieldAlias:
-				case ConvertType.NameToQueryTableAlias:
-					if (value.Length > 0 && value[0] == '[')
-							return sb.Append(value);
+				ConvertType.NameToQueryField
+					or ConvertType.NameToQueryFieldAlias
+					or ConvertType.NameToQueryTableAlias
+					or ConvertType.NameToDatabase
+					or ConvertType.NameToSchema
+					or ConvertType.NameToQueryTable
+					or ConvertType.NameToProcedure       => IdentifierQuoting.Quote(sb, value, '[', ']'),
 
-					return sb.Append('[').Append(value).Append(']');
+				ConvertType.SprocParameterToName         => value.Length > 0 && value[0] == '@'
+					? sb.Append(value.AsSpan(1))
+					: sb.Append(value),
 
-				case ConvertType.NameToDatabase  :
-				case ConvertType.NameToSchema    :
-				case ConvertType.NameToQueryTable:
-				case ConvertType.NameToProcedure :
-					if (value.Length > 0 && value[0] == '[')
-							return sb.Append(value);
-
-					return sb.Append('[').Append(value).Append(']');
-
-				case ConvertType.SprocParameterToName:
-					return value.Length > 0 && value[0] == '@'
-						? sb.Append(value.AsSpan(1))
-						: sb.Append(value);
-			}
-
-			return sb.Append(value);
+				_                                        => IdentifierQuoting.AppendUnhandled(sb, value, convertType),
+			};
 		}
 
 		protected override void BuildCreateTableIdentityAttribute2(SqlField field)

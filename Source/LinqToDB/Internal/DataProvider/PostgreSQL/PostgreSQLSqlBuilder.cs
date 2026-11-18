@@ -179,7 +179,9 @@ namespace LinqToDB.Internal.DataProvider.PostgreSQL
 				case ConvertType.NameToDatabase       :
 				case ConvertType.NameToSchema         :
 				case ConvertType.SequenceName         :
-					if (ProviderOptions.IdentifierQuoteMode != PostgreSQLIdentifierQuoteMode.None)
+					if (ProviderOptions.IdentifierQuoteMode == PostgreSQLIdentifierQuoteMode.None)
+						return IdentifierQuoting.AppendBare(sb, value);
+
 					{
 						// current logic limitations (hardly an issue as they represent quite exotic cases):
 						// - surrogate pairs/runes not handled
@@ -202,7 +204,7 @@ namespace LinqToDB.Internal.DataProvider.PostgreSQL
 							return sb.Append('"').Append(value.Replace("\"", "\"\"", StringComparison.Ordinal)).Append('"');
 					}
 
-					break;
+					return sb.Append(value);
 
 				case ConvertType.NameToQueryParameter:
 				case ConvertType.NameToCommandParameter:
@@ -215,7 +217,7 @@ namespace LinqToDB.Internal.DataProvider.PostgreSQL
 						: sb.Append(value);
 			}
 
-			return sb.Append(value);
+			return IdentifierQuoting.AppendUnhandled(sb, value, convertType);
 		}
 
 		protected override void BuildInsertOrUpdateQuery(SqlInsertOrUpdateStatement insertOrUpdate)

@@ -218,13 +218,13 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 				case ConvertType.SequenceName         :
 				case ConvertType.NameToSchema         :
 				case ConvertType.TriggerName          :
-					if (!IsValidIdentifier(value))
-						return sb.Append('"').Append(value).Append('"');
+					if (value.Length == 0 || !IsValidIdentifier(value))
+						return IdentifierQuoting.Quote(sb, value, '"', '"');
 
 					return sb.Append(value);
 			}
 
-			return sb.Append(value);
+			return IdentifierQuoting.AppendUnhandled(sb, value, convertType);
 		}
 
 		protected override StringBuilder BuildExpression(ISqlExpression expr,

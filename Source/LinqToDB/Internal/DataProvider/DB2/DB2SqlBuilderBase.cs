@@ -226,21 +226,19 @@ namespace LinqToDB.Internal.DataProvider.DB2
 				case ConvertType.NameToSchema         :
 				case ConvertType.NameToDatabase       :
 				case ConvertType.NameToQueryTableAlias:
-					if (ProviderOptions.IdentifierQuoteMode != DB2IdentifierQuoteMode.None)
-					{
-						if (value.Length > 0 && value[0] == '"')
-							return sb.Append(value);
+					if (ProviderOptions.IdentifierQuoteMode == DB2IdentifierQuoteMode.None)
+						return IdentifierQuoting.AppendBare(sb, value);
 
-						if (ProviderOptions.IdentifierQuoteMode == DB2IdentifierQuoteMode.Quote ||
-						    value.StartsWith('_') ||
-						    value.Any(c => char.IsLower(c) || char.IsWhiteSpace(c)))
-							return sb.Append('"').Append(value).Append('"');
-					}
+					if (ProviderOptions.IdentifierQuoteMode == DB2IdentifierQuoteMode.Quote ||
+					    value.StartsWith('_') ||
+					    value.Any(c => char.IsLower(c) || char.IsWhiteSpace(c)) ||
+					    !IdentifierQuoting.IsBareName(value))
+						return IdentifierQuoting.Quote(sb, value, '"', '"');
 
-					break;
+					return sb.Append(value);
 			}
 
-			return sb.Append(value);
+			return IdentifierQuoting.AppendUnhandled(sb, value, convertType);
 		}
 
 		protected override void BuildInsertOrUpdateQuery(SqlInsertOrUpdateStatement insertOrUpdate)

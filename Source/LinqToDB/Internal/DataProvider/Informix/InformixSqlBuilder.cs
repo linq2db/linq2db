@@ -170,10 +170,9 @@ namespace LinqToDB.Internal.DataProvider.Informix
 				case ConvertType.NameToDatabase       :
 				case ConvertType.NameToSchema         :
 					if (value.Length > 0 && !IsValidIdentifier(value))
-						// I wonder what to do if identifier has " in name?
-						return sb.Append('"').Append(value).Append('"');
+						return IdentifierQuoting.Quote(sb, value, '"', '"');
 
-					break;
+					return sb.Append(value);
 
 				case ConvertType.NameToQueryParameter   :
 					return SqlProviderFlags.IsParameterOrderDependent
@@ -191,7 +190,7 @@ namespace LinqToDB.Internal.DataProvider.Informix
 						: sb.Append(value);
 			}
 
-			return sb.Append(value);
+			return IdentifierQuoting.AppendUnhandled(sb, value, convertType);
 		}
 
 		protected override void BuildCreateTableFieldType(SqlField field)

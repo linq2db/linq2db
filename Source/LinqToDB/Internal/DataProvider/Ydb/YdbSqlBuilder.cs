@@ -244,7 +244,7 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 					sb.Append('$');
 
 					if (quote)
-						return sb.Append('`').Append(value.Replace("`", "\\`", StringComparison.Ordinal)).Append('`');
+						return AppendQuoted(sb, value);
 
 					return sb.Append(value);
 				}
@@ -260,14 +260,22 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 						|| IsReserved(value);
 
 					if (quote)
-						return sb.Append('`').Append(value.Replace("`", "\\`", StringComparison.Ordinal)).Append('`');
+						return AppendQuoted(sb, value);
 
 					return sb.Append(value);
 				}
 
 				default:
-					return sb.Append(value);
+					// database and folder names are paths
+					return IdentifierQuoting.AppendUnhandled(sb, value, convertType, allowSlash: true);
 			}
+
+			// a backtick identifier takes backslash escapes, so a backslash of the name is escaped too
+			static StringBuilder AppendQuoted(StringBuilder sb, string value) =>
+				sb
+					.Append('`')
+					.Append(value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("`", "\\`", StringComparison.Ordinal))
+					.Append('`');
 		}
 
 		protected override void BuildOutputColumnExpressions(IReadOnlyList<ISqlExpression> expressions)
