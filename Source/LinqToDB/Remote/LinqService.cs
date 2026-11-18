@@ -34,6 +34,14 @@ namespace LinqToDB.Remote
 	{
 		private MappingSchema? _serializationMappingSchema;
 
+		/// <summary>
+		/// Gets or sets a value indicating whether clients may run statements other than SELECT (insert, update, delete,
+		/// merge, DDL). Default is <see langword="false"/>.
+		/// </summary>
+		/// <remarks>
+		/// This filters statement types only and does not restrict the SQL text a client sends: with <see cref="TrustedClient"/>
+		/// set, a SELECT can carry any SQL. Keep <see cref="TrustedClient"/> off for clients you do not control.
+		/// </remarks>
 		public bool    AllowUpdates    { get; set; }
 		public string? RemoteClientTag { get; set; }
 

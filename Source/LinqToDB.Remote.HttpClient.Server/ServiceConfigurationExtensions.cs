@@ -37,6 +37,7 @@ namespace LinqToDB.Remote.HttpClient.Server
 		/// <see cref="IMvcBuilder.PartManager"/>.
 		/// </summary>
 		/// <param name="builder">The <see cref="IMvcBuilder"/>.</param>
+		/// <param name="allowUpdate">Whether clients may run statements other than SELECT. It filters statement types only, not the SQL text; see <see cref="LinqService.AllowUpdates"/>.</param>
 		/// <returns>The <see cref="IMvcBuilder"/>.</returns>
 		public static IMvcBuilder AddLinqToDBController<TContext>(this IMvcBuilder builder, string route = "api/linq2db", bool allowUpdate = false)
 			where TContext : IDataContext

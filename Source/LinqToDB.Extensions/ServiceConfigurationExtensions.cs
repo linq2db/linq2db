@@ -686,6 +686,7 @@ namespace LinqToDB.Extensions.DependencyInjection
 		/// The class or interface that will be used to resolve the context from the container.
 		/// </typeparam>
 		/// <param name="service">The <see cref="IServiceCollection" /> to add services to.</param>
+		/// <param name="allowUpdates">Whether clients may run statements other than SELECT. It filters statement types only, not the SQL text; see <see cref="LinqService.AllowUpdates"/>.</param>
 		/// <returns>The same service collection so that multiple calls can be chained.</returns>
 		public static IServiceCollection AddLinqToDBService<TContext>(this IServiceCollection service, bool allowUpdates = false)
 			where TContext : IDataContext
