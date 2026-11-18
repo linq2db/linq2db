@@ -2,6 +2,8 @@
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq.Expressions;
+using System.Runtime.CompilerServices;
+using System.Threading;
 
 using LinqToDB.Expressions;
 using LinqToDB.Internal.Common;
@@ -54,24 +56,25 @@ namespace LinqToDB.Mapping
 				CultureInfo.InvariantCulture,
 				$"{IdentifierBuilder.GetObjectID(converter.GetType())}:{(converter.HandlesNulls ? 1 : 0)}:{GetLambdaID(converter.ToProviderExpression)}:{GetLambdaID(converter.FromProviderExpression)}");
 
-			// An expression is identified by its text, which shows a captured variable by name and a delegate by type
-			// only; read as their values, and delegates by their methods, one helper called with different arguments
-			// gives different identities.
+			// An expression is identified by its text, which shows a captured variable by name, and a delegate, an array or
+			// another object by its type only. Captured values of a simple type are read into the text; a delegate is
+			// identified by its method and the instance it closes over, and any other object by its instance, so one helper
+			// called with different arguments gives different identities.
 			static string GetLambdaID(LambdaExpression lambda)
 			{
-				var delegates = new List<Delegate>();
+				var instances = new List<object>();
 
-				var expression = lambda.Transform(delegates, static (found, e) =>
+				var expression = lambda.Transform(instances, static (found, e) =>
 				{
 					if (e is MemberExpression && e.TryEvaluateCapturedValue(out var value))
 					{
-						if (value is Delegate captured)
-							found.Add(captured);
+						if (value != null && !IsSimpleValue(value))
+							found.Add(value);
 
 						return Expression.Constant(value, e.Type);
 					}
 
-					if (e is ConstantExpression { Value: Delegate constant })
+					if (e is ConstantExpression { Value: { } constant } && !IsSimpleValue(constant))
 						found.Add(constant);
 
 					return e;
@@ -79,11 +82,30 @@ namespace LinqToDB.Mapping
 
 				var id = IdentifierBuilder.GetObjectID(expression).ToString(CultureInfo.InvariantCulture);
 
-				foreach (var d in delegates)
-					id += "+" + IdentifierBuilder.GetObjectID(d);
+				foreach (var instance in instances)
+				{
+					id += instance is Delegate d
+						? "+" + IdentifierBuilder.GetObjectID(d.Method) + ":" + (d.Target == null ? string.Empty : GetInstanceID(d.Target))
+						: "+" + GetInstanceID(instance);
+				}
 
 				return id;
 			}
+		}
+
+		// shown by value in the expression text
+		static bool IsSimpleValue(object value)
+		{
+			return value is string or decimal or DateTime or DateTimeOffset or TimeSpan or Guid or Enum || value.GetType().IsPrimitive;
+		}
+
+		// weak, so an identity does not keep a closure or a captured value alive
+		static readonly ConditionalWeakTable<object, string> _instanceIDs = new();
+		static          int                                  _instanceCounter;
+
+		static string GetInstanceID(object instance)
+		{
+			return _instanceIDs.GetValue(instance, static _ => Interlocked.Increment(ref _instanceCounter).ToString(CultureInfo.InvariantCulture));
 		}
 	}
 }

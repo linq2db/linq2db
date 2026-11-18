@@ -2020,6 +2020,36 @@ namespace Tests.Linq
 				.ShouldBe(value.AddHours(-1));
 		}
 
+		static string ConverterID(ValueConverter<int, int> converter) => new ValueConverterAttribute { ValueConverter = converter }.GetObjectID();
+
+		static ValueConverter<int, int> DelegateConverter(int offset)
+		{
+			Func<int, int> to   = v => v + offset;
+			Func<int, int> from = v => v - offset;
+
+			return new ValueConverter<int, int>(v => to(v), v => from(v), false);
+		}
+
+		static ValueConverter<int, int> KeyConverter(byte[] key) => new(v => v ^ key[0], v => v ^ key[0], false);
+
+		/// <summary>
+		/// Two schemas share a mapping identity only when their conversions agree: a delegate from one factory is one method
+		/// whatever it captured, and a captured array or object prints as its type name only.
+		/// </summary>
+		[Test]
+		public void ConversionsDifferingInCapturedStateHaveDifferentIdentities()
+		{
+			var plus3 = DelegateConverter(3);
+			var key1  = KeyConverter([1]);
+
+			// control: one converter has one identity
+			ConverterID(plus3).ShouldBe(ConverterID(plus3));
+			ConverterID(key1).ShouldBe(ConverterID(key1));
+
+			ConverterID(plus3).ShouldNotBe(ConverterID(DelegateConverter(4)));
+			ConverterID(key1).ShouldNotBe(ConverterID(KeyConverter([2])));
+		}
+
 		[Table]
 		sealed class SchemaScopedConversionRow
 		{
