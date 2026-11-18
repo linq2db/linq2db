@@ -701,6 +701,25 @@ namespace Tests.AST
 			RoundTrip(db, statement, Untrusted(db, _thisAssembly));
 		}
 
+		// a tag is a short label; an untrusted client's is bounded, so its sanitizing and the host's command log stay small
+		[Test]
+		public void LongTagIsRejected()
+		{
+			using var db = CreateConnection();
+
+			// control
+			RoundTrip(db, db.GetTable<DateRow>().TagQuery("request 17").GetStatement(), Untrusted(db, _thisAssembly));
+
+			var statement = db
+				.GetTable<DateRow>()
+				.TagQuery(new string('x', 5000))
+				.GetStatement();
+
+			RejectedUnlessTrusted(db, statement, Untrusted(db, _thisAssembly))
+				.Rejections
+				.ShouldContain(static r => r.Reason == RemoteRejectionReason.NodeNotAllowed && r.Text == "SqlComment");
+		}
+
 		// OracleHints.ParallelDefaultHint / ParallelAutoHint / ParallelManualHint send a fixed hint text
 		[Test]
 		public void LibraryOracleParallelHintIsAccepted([Values("DEFAULT", "AUTO", "MANUAL")] string degree)

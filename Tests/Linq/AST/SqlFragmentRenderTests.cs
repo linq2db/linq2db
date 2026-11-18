@@ -429,6 +429,41 @@ namespace Tests.AST
 			sql.ShouldContain("@id");
 		}
 
+		// a driver can map a character above ASCII to an ASCII one on a single-byte connection charset (FULLWIDTH ASTERISK and
+		// FULLWIDTH SOLIDUS become */ on an iso_1 Sybase server), so a comment keeps ASCII text only
+		[Test]
+		public void CommentKeepsAsciiOnly([Values("SQLite", "PostgreSQL", "SqlServer", "DuckDB")] string provider)
+		{
+			using var db = OfflineConnection(provider);
+
+			var query = db
+				.GetTable<ListRow>()
+				.TagQuery("x＊／ DELETE é");
+
+			CommentOf(SqlOf(query))
+				.ShouldBe("x?? DELETE ?");
+		}
+
+		// removing delimiters one nesting level per pass was quadratic in the tag length
+		[Test]
+		public void CommentSanitizerIsLinear()
+		{
+			using var db = OfflineConnection("SQLite");
+
+			var query = db
+				.GetTable<ListRow>()
+				.TagQuery("a" + new string('*', 32768) + new string('/', 32768) + "b");
+			var watch = System.Diagnostics.Stopwatch.StartNew();
+			var sql   = SqlOf(query);
+
+			watch.Stop();
+
+			CommentOf(sql)
+				.ShouldBe("ab");
+			watch.Elapsed
+				.ShouldBeLessThan(TimeSpan.FromSeconds(1));
+		}
+
 		// SQLite stops reading the command at a NUL, inside the still open comment
 		[Test]
 		public void TagNulIsRemoved([Values("SQLite", "PostgreSQL", "SqlServer", "DuckDB")] string provider, [Values("req-17\0", "*\0/ x", "a\0\0b")] string tag)

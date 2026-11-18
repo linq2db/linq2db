@@ -35,7 +35,7 @@ namespace LinqToDB.Internal.Remote
 			QueryElementType.InsertStatement,          QueryElementType.InsertOrUpdateStatement, QueryElementType.UpdateStatement,
 			QueryElementType.DeleteStatement,          QueryElementType.MultiInsertStatement, QueryElementType.ConditionalInsertClause,
 			QueryElementType.DropTableStatement,       QueryElementType.TruncateTableStatement, QueryElementType.SqlTableLikeSource,
-			QueryElementType.MergeOperationClause,     QueryElementType.GroupingSet,          QueryElementType.Comment,
+			QueryElementType.MergeOperationClause,     QueryElementType.GroupingSet,
 			QueryElementType.SqlCast,                  QueryElementType.SqlCoalesce,          QueryElementType.SqlCondition,
 			QueryElementType.SqlCase,                  QueryElementType.CompareTo,            QueryElementType.SqlFunctionArgument,
 			QueryElementType.SqlWindowOrderItem,       QueryElementType.SqlFrameClause,       QueryElementType.SqlFrameBoundary,
@@ -52,8 +52,11 @@ namespace LinqToDB.Internal.Remote
 			QueryElementType.Column,          QueryElementType.TableSource,    QueryElementType.CteClause,
 			QueryElementType.SqlCteTable,     QueryElementType.SqlRawSqlTable, QueryElementType.MergeStatement,
 			QueryElementType.CreateTableStatement, QueryElementType.SqlQueryExtension, QueryElementType.SqlFragment,
-			QueryElementType.SqlExtendedFunction,  QueryElementType.SqlCteField,
+			QueryElementType.SqlExtendedFunction,  QueryElementType.SqlCteField,    QueryElementType.Comment,
 		];
+
+		// a tag is a short label: the bound, over all its lines, keeps its sanitizing and the host's command log small
+		const int MaxCommentLength = 4096;
 
 		static readonly HashSet<string> _operators = new(StringComparer.Ordinal)
 		{
@@ -268,6 +271,11 @@ namespace LinqToDB.Internal.Remote
 				case SqlDataType e:
 					if (e.Type.DbType != null)
 						policy.DeferDbType(e.Type.DbType);
+					break;
+
+				case SqlComment e:
+					if (e.Lines.Sum(static l => l.Length) > MaxCommentLength)
+						policy.RejectNode("SqlComment");
 					break;
 
 				case SqlMergeStatement e:

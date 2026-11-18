@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Text;
 
 using LinqToDB.Internal.SqlQuery.Visitors;
 
@@ -45,17 +46,41 @@ namespace LinqToDB.Internal.SqlQuery
 		public override IQueryElement Accept(QueryElementVisitor visitor) => visitor.VisitSqlComment(this);
 
 		/// <summary>
-		/// Makes text safe to write inside a <c>/* */</c> comment: drops NUL, where SQLite stops reading the command, then
-		/// removes comment delimiters until none remain, since one pass can leave one behind (<c>**//</c> becomes <c>*/</c>).
+		/// Makes text safe to write inside a <c>/* */</c> comment: drops NUL, where SQLite stops reading the command, writes a
+		/// character above ASCII as <c>?</c>, since a driver can map one to an ASCII delimiter on a single-byte connection
+		/// charset (FULLWIDTH SOLIDUS to <c>/</c>), and removes comment delimiters until none remain (<c>**//</c> becomes
+		/// <c>*/</c> after one removal). One pass: a delimiter is removed as soon as the output ends with one.
 		/// </summary>
 		internal static string RemoveCommentDelimiters(string text)
 		{
-			text = text.Replace("\0", "", StringComparison.Ordinal);
+			if (!NeedsSanitizing(text))
+				return text;
 
-			while (text.Contains("/*", StringComparison.Ordinal) || text.Contains("*/", StringComparison.Ordinal))
-				text = text.Replace("/*", "", StringComparison.Ordinal).Replace("*/", "", StringComparison.Ordinal);
+			var sb = new StringBuilder(text.Length);
 
-			return text;
+			foreach (var c in text)
+			{
+				if (c == '\0')
+					continue;
+
+				sb.Append(c > '\x7F' ? '?' : c);
+
+				var length = sb.Length;
+
+				if (length >= 2 && (sb[length - 2] == '/' && sb[length - 1] == '*' || sb[length - 2] == '*' && sb[length - 1] == '/'))
+					sb.Length = length - 2;
+			}
+
+			return sb.ToString();
+		}
+
+		static bool NeedsSanitizing(string text)
+		{
+			foreach (var c in text)
+				if (c is '\0' or '/' or '*' or > '\x7F')
+					return true;
+
+			return false;
 		}
 	}
 }
