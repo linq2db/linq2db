@@ -101,7 +101,9 @@ namespace Tests.Linq
 			var exception = await Shouldly.Should.ThrowAsync<RemoteRequestRejectedException>(async () => await Call(service, "Reader", "MARKER\r\nFORGED LINE"));
 
 			// the message has a line per rejection; none may start with text the client chose
-			exception.Message.Split('\n').ShouldNotContain(static line => line.TrimStart().StartsWith("FORGED", StringComparison.Ordinal));
+			exception.Message
+				.Split('\n')
+				.ShouldNotContain(static line => line.TrimStart().StartsWith("FORGED", StringComparison.Ordinal));
 			exception.Message.ShouldContain("\\u000d\\u000aFORGED LINE");
 		}
 
@@ -129,9 +131,13 @@ namespace Tests.Linq
 			// control: the override itself runs no check
 			await service.GetInfoAsync(Blocked);
 
-			await Assert.ThatAsync(async () => await ((ILinqService)service).GetInfoAsync(Blocked), Throws.TypeOf<RemoteRequestRejectedException>());
+			var asService = (ILinqService)service;
 
-			service.Handled.ShouldHaveSingleItem().ShouldBeOfType<RemoteRequestRejectedException>();
+			await Assert.ThatAsync(async () => await asService.GetInfoAsync(Blocked), Throws.TypeOf<RemoteRequestRejectedException>());
+
+			service.Handled
+				.ShouldHaveSingleItem()
+				.ShouldBeOfType<RemoteRequestRejectedException>();
 		}
 
 		[Test]
@@ -172,7 +178,8 @@ namespace Tests.Linq
 		{
 			public override DataConnection CreateDataContext(string? configuration)
 			{
-				return new DataConnection(new DataOptions().UseSQLite("Data Source=:memory:", SQLiteProvider.Microsoft));
+				return new DataConnection(new DataOptions()
+					.UseSQLite("Data Source=:memory:", SQLiteProvider.Microsoft));
 			}
 		}
 
@@ -181,12 +188,16 @@ namespace Tests.Linq
 
 		static SqlTextEntry LibraryEntry(LinqService service)
 		{
-			return service.DumpSqlText().First(static e => e.Source == "linq2db" && e.Origin != null && e.State == SqlTextEntryState.Allowed);
+			return service
+				.DumpSqlText()
+				.First(static e => e.Source == "linq2db" && e.Origin != null && e.State == SqlTextEntryState.Allowed);
 		}
 
 		static HashSet<(SqlTextKind, string)> Allowed(IEnumerable<SqlTextEntry> entries)
 		{
-			return [.. entries.Where(static e => e.State == SqlTextEntryState.Allowed).Select(static e => (e.Kind, e.Text))];
+			return [.. entries
+				.Where(static e => e.State == SqlTextEntryState.Allowed)
+				.Select(static e => (e.Kind, e.Text))];
 		}
 
 		[Test]
@@ -226,11 +237,15 @@ namespace Tests.Linq
 			var copy = new SQLiteService();
 
 			// control: without the load, the copy differs, so the comparison below can fail
-			Allowed(copy.DumpSqlText()).SetEquals(Allowed(service.DumpSqlText())).ShouldBeFalse();
+			Allowed(copy.DumpSqlText())
+				.SetEquals(Allowed(service.DumpSqlText()))
+				.ShouldBeFalse();
 
 			copy.SqlText.Load(new StringReader(writer.ToString()));
 
-			Allowed(copy.DumpSqlText()).SetEquals(Allowed(service.DumpSqlText())).ShouldBeTrue();
+			Allowed(copy.DumpSqlText())
+				.SetEquals(Allowed(service.DumpSqlText()))
+				.ShouldBeTrue();
 		}
 
 		[Test]
@@ -247,9 +262,15 @@ namespace Tests.Linq
 			service.SqlText.Export(host);
 			SqlTextCatalog.Export(full, service.DumpSqlText());
 
-			host.ToString().ShouldContain(HostText);
-			host.ToString().ShouldNotContain(library.Text);
-			full.ToString().ShouldContain(library.Text);
+			host
+				.ToString()
+				.ShouldContain(HostText);
+			host
+				.ToString()
+				.ShouldNotContain(library.Text);
+			full
+				.ToString()
+				.ShouldContain(library.Text);
 		}
 
 		[Test]
@@ -259,7 +280,9 @@ namespace Tests.Linq
 
 			Assert.That(() => service.SqlText.Load(new StringReader($"+\tExpression\t{HostText}\n+\tNotAKind\tX")), Throws.TypeOf<FormatException>());
 
-			service.DumpSqlText().ShouldNotContain(static e => e.Text == HostText);
+			service
+				.DumpSqlText()
+				.ShouldNotContain(static e => e.Text == HostText);
 		}
 
 		// NonParallelizable: swaps the process-global DataConnection.WriteTraceLine
@@ -274,8 +297,14 @@ namespace Tests.Linq
 
 			var dump = service.DumpSqlText();
 
-			dump.Single(static e => e.Text == NoMatchText).State.ShouldBe(SqlTextEntryState.StaleRemoval);
-			dump.Single(e => e.Kind == library.Kind && e.Text == library.Text).State.ShouldBe(SqlTextEntryState.Removed);
+			dump
+				.Single(static e => e.Text == NoMatchText)
+				.State
+				.ShouldBe(SqlTextEntryState.StaleRemoval);
+			dump
+				.Single(e => e.Kind == library.Kind && e.Text == library.Text)
+				.State
+				.ShouldBe(SqlTextEntryState.Removed);
 
 			var messages = new List<string>();
 			var saved    = DataConnection.WriteTraceLine;
@@ -308,7 +337,8 @@ namespace Tests.Linq
 			// never opened: the catalog needs only the provider and its mapping schema
 			public override DataConnection CreateDataContext(string? configuration)
 			{
-				return new DataConnection(new DataOptions().UsePostgreSQL("Server=localhost", PostgreSQLVersion.v15));
+				return new DataConnection(new DataOptions()
+					.UsePostgreSQL("Server=localhost", PostgreSQLVersion.v15));
 			}
 		}
 
@@ -330,7 +360,9 @@ namespace Tests.Linq
 
 			Assert.That(() => service.SqlText.Add(SqlTextKind.Expression, text), Throws.TypeOf<ArgumentException>());
 
-			service.DumpSqlText().ShouldNotContain(static e => e.Source == SqlTextCatalog.HostSource);
+			service
+				.DumpSqlText()
+				.ShouldNotContain(static e => e.Source == SqlTextCatalog.HostSource);
 		}
 
 		[TestCase("MARKER('',{0},' ')",              Description = "quotes beside format items")]
@@ -346,7 +378,9 @@ namespace Tests.Linq
 
 			service.SqlText.Add(SqlTextKind.Expression, text);
 
-			service.DumpSqlText().ShouldContain(static e => e.Source == SqlTextCatalog.HostSource && e.State == SqlTextEntryState.Allowed);
+			service
+				.DumpSqlText()
+				.ShouldContain(static e => e.Source == SqlTextCatalog.HostSource && e.State == SqlTextEntryState.Allowed);
 		}
 
 		[Test]
@@ -362,7 +396,9 @@ namespace Tests.Linq
 			// the same text in a position written inline still leaves the comment open
 			Assert.That(() => service.SqlText.Add(SqlTextKind.Expression, "-- MARKER comment"), Throws.TypeOf<ArgumentException>());
 
-			service.DumpSqlText().ShouldContain(static e => e.Kind == SqlTextKind.QueryHint && e.State == SqlTextEntryState.Allowed);
+			service
+				.DumpSqlText()
+				.ShouldContain(static e => e.Kind == SqlTextKind.QueryHint && e.State == SqlTextEntryState.Allowed);
 		}
 
 		[Test]
@@ -372,7 +408,9 @@ namespace Tests.Linq
 
 			Assert.That(() => service.SqlText.Load(new StringReader($"+\tExpression\t{HostText}\n+\tExpression\tMARKER('{{0}}')")), Throws.TypeOf<FormatException>());
 
-			service.DumpSqlText().ShouldNotContain(static e => e.Text == HostText);
+			service
+				.DumpSqlText()
+				.ShouldNotContain(static e => e.Text == HostText);
 		}
 
 		[Test]
@@ -382,7 +420,11 @@ namespace Tests.Linq
 
 			service.SqlText.Load(new StringReader("-\tExpression\tMARKER('{}')"));
 
-			service.DumpSqlText().Single(static e => e.Source == SqlTextCatalog.HostSource).State.ShouldBe(SqlTextEntryState.StaleRemoval);
+			service
+				.DumpSqlText()
+				.Single(static e => e.Source == SqlTextCatalog.HostSource)
+				.State
+				.ShouldBe(SqlTextEntryState.StaleRemoval);
 		}
 
 		const string BracketText = "MARKER_ARRAY[{0}]";
@@ -396,8 +438,16 @@ namespace Tests.Linq
 			sqlite    .SqlText.Add(SqlTextKind.Expression, BracketText);
 			postgreSQL.SqlText.Add(SqlTextKind.Expression, BracketText);
 
-			sqlite    .DumpSqlText().Single(static e => e.Source == SqlTextCatalog.HostSource).State.ShouldBe(SqlTextEntryState.Refused);
-			postgreSQL.DumpSqlText().Single(static e => e.Source == SqlTextCatalog.HostSource).State.ShouldBe(SqlTextEntryState.Allowed);
+			sqlite    
+				.DumpSqlText()
+				.Single(static e => e.Source == SqlTextCatalog.HostSource)
+				.State
+				.ShouldBe(SqlTextEntryState.Refused);
+			postgreSQL
+				.DumpSqlText()
+				.Single(static e => e.Source == SqlTextCatalog.HostSource)
+				.State
+				.ShouldBe(SqlTextEntryState.Allowed);
 		}
 
 		[Test]
@@ -406,21 +456,33 @@ namespace Tests.Linq
 			// [Expression(ProviderName.PostgreSQL, ...)] on Sql.ZeroPad: partitioned by the attribute's configuration
 			const string text = "Lpad({}::text,{},'0')";
 
-			Allowed(new PostgreSQLService().DumpSqlText()).ShouldContain((SqlTextKind.Expression, text));
-			Allowed(new SQLiteService()    .DumpSqlText()).ShouldNotContain((SqlTextKind.Expression, text));
+			var postgreSQL = new PostgreSQLService()
+				.DumpSqlText();
+			var sqlite     = new SQLiteService()
+				.DumpSqlText();
+
+			Allowed(postgreSQL)
+				.ShouldContain((SqlTextKind.Expression, text));
+			Allowed(sqlite)
+				.ShouldNotContain((SqlTextKind.Expression, text));
 		}
 
 		[Test]
 		public void LibraryFromSqlScalarTextIsCatalogued()
 		{
 			// PostgreSQLExtensions.Unnest / GenerateSeries / GenerateSubscripts send their text through FromSqlScalar
-			var allowed = Allowed(new PostgreSQLService().DumpSqlText());
+			var postgreSQL = new PostgreSQLService()
+				.DumpSqlText();
+			var sqlite     = new SQLiteService()
+				.DumpSqlText();
+			var allowed    = Allowed(postgreSQL);
 
 			allowed.ShouldContain((SqlTextKind.RawSqlTable, "UNNEST({})"));
 			allowed.ShouldContain((SqlTextKind.RawSqlTable, "GENERATE_SERIES({}, {}, {})"));
 			allowed.ShouldContain((SqlTextKind.RawSqlTable, "GENERATE_SUBSCRIPTS({}, {})"));
 
-			Allowed(new SQLiteService().DumpSqlText()).ShouldNotContain((SqlTextKind.RawSqlTable, "UNNEST({})"));
+			Allowed(sqlite)
+				.ShouldNotContain((SqlTextKind.RawSqlTable, "UNNEST({})"));
 		}
 
 		[Test]
@@ -438,15 +500,22 @@ namespace Tests.Linq
 
 			families.ShouldContain("SqlServer");
 
-			var partitions = catalog.Items.Select(static i => i.Partition).Where(static p => p != null).Distinct();
+			var partitions = catalog.Items
+				.Select(static i => i.Partition)
+				.Where(static p => p != null)
+				.Distinct();
 
-			partitions.Where(p => !families.Contains(p!)).ShouldBeEmpty();
+			partitions
+				.Where(p => !families.Contains(p!))
+				.ShouldBeEmpty();
 		}
 
 		[Test]
 		public void LibraryTextWithQuotedFormatItemIsNotAccepted()
 		{
-			var allowed = Allowed(new SQLiteService().DumpSqlText());
+			var sqlite  = new SQLiteService()
+				.DumpSqlText();
+			var allowed = Allowed(sqlite);
 
 			// control: a library text with quotes beside its format items stays
 			allowed.ShouldContain((SqlTextKind.Expression, "Lpad({},{},'0')"));
@@ -475,7 +544,9 @@ namespace Tests.Linq
 				var content = line.TrimEnd('\r');
 
 				if (content.Length > 0)
-					char.IsWhiteSpace(content[content.Length - 1]).ShouldBeFalse();
+					char
+						.IsWhiteSpace(content[content.Length - 1])
+						.ShouldBeFalse();
 			}
 
 			exported.ShouldNotContain("\u0001");
@@ -484,7 +555,11 @@ namespace Tests.Linq
 
 			copy.SqlText.Load(new StringReader(exported));
 
-			copy.DumpSqlText().Single(static e => e.Source == SqlTextCatalog.HostSource).Text.ShouldBe(text);
+			copy
+				.DumpSqlText()
+				.Single(static e => e.Source == SqlTextCatalog.HostSource)
+				.Text
+				.ShouldBe(text);
 		}
 
 		const string LibraryText        = "Lpad({0},{1},'0')";
@@ -507,7 +582,9 @@ namespace Tests.Linq
 		static Assembly CatalogAssembly()
 		{
 			var attribute = new CustomAttributeBuilder(typeof(SqlTextCatalogAttribute).GetConstructor([typeof(Type)])!, [typeof(RemovingCatalog)]);
-			var name      = new AssemblyName("SqlTextCatalogAssembly" + Guid.NewGuid().ToString("N"));
+			var name      = new AssemblyName("SqlTextCatalogAssembly" + Guid
+				.NewGuid()
+				.ToString("N"));
 
 			return AssemblyBuilder.DefineDynamicAssembly(name, AssemblyBuilderAccess.Run, [attribute]);
 		}
@@ -520,7 +597,11 @@ namespace Tests.Linq
 			var source   = assembly.GetName().Name;
 
 			// control: the library entry is allowed until the assembly is registered
-			service.DumpSqlText().Single(static e => e.Text == LibraryCanonical).State.ShouldBe(SqlTextEntryState.Allowed);
+			service
+				.DumpSqlText()
+				.Single(static e => e.Text == LibraryCanonical)
+				.State
+				.ShouldBe(SqlTextEntryState.Allowed);
 
 			service.SqlTextAssemblies.Add(assembly);
 
@@ -547,7 +628,8 @@ namespace Tests.Linq
 			service.SqlTextAssemblies.Add(CatalogAssembly());
 			service.SqlText.Add(SqlTextKind.Expression, LibraryText);
 
-			Allowed(service.DumpSqlText()).ShouldNotContain((SqlTextKind.Expression, LibraryCanonical));
+			Allowed(service.DumpSqlText())
+				.ShouldNotContain((SqlTextKind.Expression, LibraryCanonical));
 		}
 
 		[Test]
@@ -563,8 +645,14 @@ namespace Tests.Linq
 
 			var dump = service.DumpSqlText();
 
-			dump.Single(static e => e.Text == AssemblyText).State.ShouldBe(SqlTextEntryState.Allowed);
-			dump.Single(static e => e.Text == LibraryCanonical).State.ShouldBe(SqlTextEntryState.Removed);
+			dump
+				.Single(static e => e.Text == AssemblyText)
+				.State
+				.ShouldBe(SqlTextEntryState.Allowed);
+			dump
+				.Single(static e => e.Text == LibraryCanonical)
+				.State
+				.ShouldBe(SqlTextEntryState.Removed);
 		}
 
 		[Test]
@@ -574,7 +662,11 @@ namespace Tests.Linq
 
 			service.SqlText.Load(new StringReader("+\tDbType\tMARKER_TYPE(10)"));
 
-			service.DumpSqlText().Single(static e => e.Source == SqlTextCatalog.HostSource).Kind.ShouldBe(SqlTextKind.DbType);
+			service
+				.DumpSqlText()
+				.Single(static e => e.Source == SqlTextCatalog.HostSource)
+				.Kind
+				.ShouldBe(SqlTextKind.DbType);
 		}
 
 		[Test]

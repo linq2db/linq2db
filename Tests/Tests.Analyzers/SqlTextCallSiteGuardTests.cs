@@ -121,7 +121,9 @@ namespace Tests.Analyzers
 		[Test]
 		public void EveryTextMemberHasADisposition()
 		{
-			var unclassified = Unclassified(EnumerateReflected().Concat(EnumerateTfmOnly()))
+			var members      = EnumerateReflected()
+				.Concat(EnumerateTfmOnly());
+			var unclassified = Unclassified(members)
 				.ToList();
 
 			var report = Environment.GetEnvironmentVariable("LINQ2DB_SQLTEXT_GUARD_REPORT");
@@ -165,7 +167,8 @@ namespace Tests.Analyzers
 				if (member.IsAnnotated)
 					continue;
 
-				if (member.IsProperty ? ClassifyProperty(member.Type, member.Member) != null : Classify(member).Any())
+				if (member.IsProperty ? ClassifyProperty(member.Type, member.Member) != null : Classify(member)
+					.Any())
 					continue;
 
 				if (_rules.Any(r => r.Type.IsMatch(member.Type) && r.Member.IsMatch(member.Member) && r.Parameter.IsMatch(member.Parameter)))
@@ -200,8 +203,12 @@ namespace Tests.Analyzers
 
 				var typeName = DisplayName(type);
 
-				foreach (var method in type.GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly).Cast<MethodBase>()
-					.Concat(type.GetConstructors(BindingFlags.Public | BindingFlags.Instance)))
+				var methods = type
+					.GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+					.Cast<MethodBase>()
+					.Concat(type.GetConstructors(BindingFlags.Public | BindingFlags.Instance));
+
+				foreach (var method in methods)
 				{
 					if (method.IsSpecialName && !method.IsConstructor && !method.Name.StartsWith("set_", StringComparison.Ordinal))
 						continue;
@@ -251,7 +258,9 @@ namespace Tests.Analyzers
 		{
 			var root = Path.Combine(Path.GetDirectoryName(ThisFile())!, "..", "..", "Source", "LinqToDB", "PublicAPI");
 
-			foreach (var tfm in Directory.GetDirectories(root).Select(static d => Path.GetFileName(d)))
+			foreach (var tfm in Directory
+				.GetDirectories(root)
+				.Select(static d => Path.GetFileName(d)))
 			{
 				foreach (var file in new[] { "PublicAPI.Shipped.txt", "PublicAPI.Unshipped.txt" })
 				{

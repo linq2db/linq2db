@@ -61,7 +61,9 @@ namespace Tests
 			if (!TestLinqService.IsUntrusted)
 				return null;
 
-			var context = test.Arguments.OfType<string>().FirstOrDefault(static a => a.EndsWith(TestBase.LinqServiceSuffix, StringComparison.Ordinal));
+			var context = test.Arguments
+				.OfType<string>()
+				.FirstOrDefault(static a => a.EndsWith(TestBase.LinqServiceSuffix, StringComparison.Ordinal));
 
 			return context != null && (Context == null || context.StartsWith(Context, StringComparison.Ordinal)) ? context.StripRemote() : null;
 		}

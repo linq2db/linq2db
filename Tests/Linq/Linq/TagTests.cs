@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Linq;
 
 using LinqToDB;
@@ -59,7 +59,9 @@ namespace Tests.Linq
 		{
 			using var db = GetDataContext(context);
 
-			db.Person.TagQuery(tag).ToList();
+			db.Person
+				.TagQuery(tag)
+				.ToList();
 
 			var commandSql = GetCurrentBaselines();
 			var start      = commandSql.IndexOf("/* ", StringComparison.Ordinal) + 3;

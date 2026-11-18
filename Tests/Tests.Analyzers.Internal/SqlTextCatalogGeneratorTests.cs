@@ -138,16 +138,25 @@ namespace Tests.Analyzers.Internal
 				new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
 
 			// a snippet that does not compile yields no operations, which would read as "nothing generated"
-			compilation.GetDiagnostics().Where(static d => d.Severity == DiagnosticSeverity.Error).ShouldBeEmpty();
+			compilation
+				.GetDiagnostics()
+				.Where(static d => d.Severity == DiagnosticSeverity.Error)
+				.ShouldBeEmpty();
 
-			var result = CSharpGeneratorDriver.Create(new SqlTextCatalogGenerator()).RunGenerators(compilation).GetRunResult();
+			var result = CSharpGeneratorDriver
+				.Create(new SqlTextCatalogGenerator())
+				.RunGenerators(compilation)
+				.GetRunResult();
 
-			return result.GeneratedTrees.Single().ToString();
+			return result.GeneratedTrees
+				.Single()
+				.ToString();
 		}
 
 		static async Task ShouldGenerate(string body, params string[] expected)
 		{
-			(await Generate(body)).ShouldBe(expected, ignoreOrder: true);
+			(await Generate(body))
+				.ShouldBe(expected, ignoreOrder: true);
 		}
 
 		// G1: a conditional append keeps the value before it, as the branch may not run
@@ -269,7 +278,11 @@ namespace Tests.Analyzers.Internal
 				""");
 
 			source.ShouldContain("\"JSON_OBJECT('{{name}}', {0})\"");
-			source.Split('\n').Single(static l => l.Contains("JSON_OBJECT", StringComparison.Ordinal)).TrimEnd().ShouldEndWith("false),");
+			source
+				.Split('\n')
+				.Single(static l => l.Contains("JSON_OBJECT", StringComparison.Ordinal))
+				.TrimEnd()
+				.ShouldEndWith("false),");
 		}
 
 		[Test]

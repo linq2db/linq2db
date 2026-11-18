@@ -100,7 +100,14 @@ namespace Tests.Remote
 				if (_untrustedLog != null)
 					lock (_logLock)
 						foreach (var r in rejected.Rejections)
-							System.IO.File.AppendAllText(_untrustedLog, $"{r.Reason}\t{r.Kind}\t{r.NodeType}\t{r.Text.Replace("\n", "\\n").Replace("\r", "\\r").Replace("\t", "\\t")}{Environment.NewLine}");
+						{
+							var text = r.Text
+								.Replace("\n", "\\n")
+								.Replace("\r", "\\r")
+								.Replace("\t", "\\t");
+
+							System.IO.File.AppendAllText(_untrustedLog, $"{r.Reason}\t{r.Kind}\t{r.NodeType}\t{text}{Environment.NewLine}");
+						}
 			}
 		}
 

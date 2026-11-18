@@ -38,7 +38,9 @@ namespace LinqToDB.EntityFrameworkCore.Tests
 			using var db = ctx.CreateLinqToDBConnection();
 			using var _ = new DisableBaseline("setup db");
 
-			db.GetTable<Profile>().Delete();
+			db
+				.GetTable<Profile>()
+				.Delete();
 			db.Insert(new Profile { TenantId = 1, Name = "one",   Homepage = _injectedAddress,           ParentKey = new ProfileKey(7) });
 			db.Insert(new Profile { TenantId = 1, Name = "two",   Homepage = new Uri("http://a/"),       ParentKey = null              });
 			db.Insert(new Profile { TenantId = 2, Name = "three", Homepage = new Uri("http://b/"),       ParentKey = new ProfileKey(8) });
@@ -58,7 +60,11 @@ namespace LinqToDB.EntityFrameworkCore.Tests
 			var tenant   = Expression.Equal(Expression.Property(p, nameof(Profile.TenantId)), Expression.Constant(1));
 			var filter   = Expression.Lambda<Func<Profile, bool>>(Expression.AndAlso(tenant, contains), p);
 
-			var names = ctx.Profiles.ToLinqToDB().Where(filter).Select(x => x.Name).ToArray();
+			var names = ctx.Profiles
+				.ToLinqToDB()
+				.Where(filter)
+				.Select(x => x.Name)
+				.ToArray();
 
 			names.ShouldBe(["one"]);
 		}
@@ -75,7 +81,11 @@ namespace LinqToDB.EntityFrameworkCore.Tests
 				Expression.Property(p, nameof(Profile.Homepage)));
 			var filter = Expression.Lambda<Func<Profile, bool>>(Expression.Equal(choice, Expression.Constant(new Uri("http://b/"), typeof(Uri))), p);
 
-			var names = ctx.Profiles.ToLinqToDB().Where(filter).Select(x => x.Name).ToArray();
+			var names = ctx.Profiles
+				.ToLinqToDB()
+				.Where(filter)
+				.Select(x => x.Name)
+				.ToArray();
 
 			names.ShouldBe(["three"]);
 		}
@@ -85,8 +95,17 @@ namespace LinqToDB.EntityFrameworkCore.Tests
 		{
 			using var ctx = CreateSeededContext(provider);
 
-			var withoutParent = ctx.Profiles.ToLinqToDB().Where(x => x.ParentKey == null).Select(x => x.Name).ToArray();
-			var withParent    = ctx.Profiles.ToLinqToDB().Where(x => x.ParentKey.HasValue).Select(x => x.Name).OrderBy(x => x).ToArray();
+			var withoutParent = ctx.Profiles
+				.ToLinqToDB()
+				.Where(x => x.ParentKey == null)
+				.Select(x => x.Name)
+				.ToArray();
+			var withParent    = ctx.Profiles
+				.ToLinqToDB()
+				.Where(x => x.ParentKey.HasValue)
+				.Select(x => x.Name)
+				.OrderBy(x => x)
+				.ToArray();
 
 			withoutParent.ShouldBe(["two"]);
 			withParent.ShouldBe(["one", "three"]);

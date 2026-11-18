@@ -32,8 +32,12 @@ namespace Tests.Linq
 		{
 			using var db = GetDataContext(context);
 
-			db.Select(() => Sql.ToSql(Text)).ShouldBe(Text);
-			db.Select(() => Sql.ToSql('＇')).ShouldBe('＇');
+			db
+				.Select(() => Sql.ToSql(Text))
+				.ShouldBe(Text);
+			db
+				.Select(() => Sql.ToSql('＇'))
+				.ShouldBe('＇');
 		}
 
 		[Test]
@@ -47,11 +51,23 @@ namespace Tests.Linq
 			table.Insert(() => new TextRow { Id = 1, FixedN = Text, VariableN = Text });
 			table.Insert(() => new TextRow { Id = 2, FixedN = shortText, VariableN = shortText });
 
-			table.Count(r => r.FixedN    == Sql.ToSql(Text)).ShouldBe(1);
-			table.Count(r => r.VariableN == Sql.ToSql(Text)).ShouldBe(1);
-			table.Count(r => r.FixedN    == Sql.ToSql(shortText)).ShouldBe(1);
-			table.Count(r => r.VariableN == Sql.ToSql(shortText)).ShouldBe(1);
-			table.Where(r => r.Id == 1).Select(r => Sql.ToSql(Text)).Single().ShouldBe(Text);
+			table
+				.Count(r => r.FixedN    == Sql.ToSql(Text))
+				.ShouldBe(1);
+			table
+				.Count(r => r.VariableN == Sql.ToSql(Text))
+				.ShouldBe(1);
+			table
+				.Count(r => r.FixedN    == Sql.ToSql(shortText))
+				.ShouldBe(1);
+			table
+				.Count(r => r.VariableN == Sql.ToSql(shortText))
+				.ShouldBe(1);
+			table
+				.Where(r => r.Id == 1)
+				.Select(r => Sql.ToSql(Text))
+				.Single()
+				.ShouldBe(Text);
 		}
 	}
 }

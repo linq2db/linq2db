@@ -376,7 +376,11 @@ namespace Tests.Linq
 			using var backend = GetDataConnection(context);
 			using var db      = new RouteContext(backend.Options, "SqlTextRoute.Types.Catalog", static s => s.SqlTextAssemblies.Add(_tests));
 
-			Rejections(() => db.GetTable<RoutePerson>().Where(p => p.Id == RouteId.First).ToList())
+			var query = db
+				.GetTable<RoutePerson>()
+				.Where(p => p.Id == RouteId.First);
+
+			Rejections(() => query.ToList())
 				.ShouldContain(static r => r.Reason == RemoteRejectionReason.TypeNotAllowed);
 		}
 
@@ -416,7 +420,8 @@ namespace Tests.Linq
 			readonly Action<LinqService> _configure;
 
 			public RouteContext(DataOptions backend, string configuration, Action<LinqService> configure)
-				: base(new DataOptions().UseConfiguration(configuration))
+				: base(new DataOptions()
+					.UseConfiguration(configuration))
 			{
 				_backend       = backend;
 				_configuration = configuration;

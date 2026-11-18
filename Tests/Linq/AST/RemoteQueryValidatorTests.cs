@@ -133,7 +133,8 @@ namespace Tests.AST
 
 		static DataConnection CreateConnection(MappingSchema? schema = null)
 		{
-			var options = new DataOptions().UseSQLite("Data Source=:memory:", SQLiteProvider.Microsoft);
+			var options = new DataOptions()
+				.UseSQLite("Data Source=:memory:", SQLiteProvider.Microsoft);
 
 			return schema == null ? new DataConnection(options) : new DataConnection(options.UseMappingSchema(schema));
 		}
@@ -162,7 +163,9 @@ namespace Tests.AST
 			}
 			catch (TargetInvocationException ex)
 			{
-				ExceptionDispatchInfo.Capture(ex.InnerException!).Throw();
+				ExceptionDispatchInfo
+					.Capture(ex.InnerException!)
+					.Throw();
 				throw;
 			}
 		}
@@ -217,9 +220,12 @@ namespace Tests.AST
 
 		static DataConnection OfflineConnection(string provider) => provider switch
 		{
-			"MySql"      => new DataConnection(new DataOptions().UseMySql("Server=offline", MySqlVersion.MySql80, MySqlProvider.MySqlConnector)),
-			"Oracle"     => new DataConnection(new DataOptions().UseOracle("Data Source=offline", OracleVersion.v12, OracleProvider.Managed)),
-			"PostgreSQL" => new DataConnection(new DataOptions().UsePostgreSQL("Server=offline", LinqToDB.DataProvider.PostgreSQL.PostgreSQLVersion.v15)),
+			"MySql"      => new DataConnection(new DataOptions()
+				.UseMySql("Server=offline", MySqlVersion.MySql80, MySqlProvider.MySqlConnector)),
+			"Oracle"     => new DataConnection(new DataOptions()
+				.UseOracle("Data Source=offline", OracleVersion.v12, OracleProvider.Managed)),
+			"PostgreSQL" => new DataConnection(new DataOptions()
+				.UsePostgreSQL("Server=offline", LinqToDB.DataProvider.PostgreSQL.PostgreSQLVersion.v15)),
 			_            => CreateConnection(),
 		};
 
@@ -418,7 +424,9 @@ namespace Tests.AST
 			var value = new SqlValue(new DbDataType(typeof(string), DataType.NVarChar, MappedDbType), "MARKER");
 
 			// control: without the mapped table in the request, the same type is neither mapped nor in the grammar
-			Rejected(db, SelectOf(value)).Rejections.ShouldContain(static r => r.Kind == SqlTextKind.DbType && r.Text == MappedDbType);
+			Rejected(db, SelectOf(value))
+				.Rejections
+				.ShouldContain(static r => r.Kind == SqlTextKind.DbType && r.Text == MappedDbType);
 
 			var query = new SelectQuery();
 
@@ -584,7 +592,9 @@ namespace Tests.AST
 			var policy    = Untrusted(db, _thisAssembly);
 
 			// the name resolves, so the rejection below comes from the value role, not from an unknown assembly
-			policy.TryResolveName(typeof(RecordingValue).AssemblyQualifiedName!, out var resolved).ShouldBeTrue();
+			policy
+				.TryResolveName(typeof(RecordingValue).AssemblyQualifiedName!, out var resolved)
+				.ShouldBeTrue();
 			resolved.ShouldBe(typeof(RecordingValue));
 
 			RecordingValue.StartCounting();
@@ -648,8 +658,13 @@ namespace Tests.AST
 			using var db = CreateConnection();
 
 			var statement = derived
-				? db.GetTable<RootRow>().OfType<DerivedRow>().GetStatement()
-				: db.GetTable<RootRow>().GetStatement();
+				? db
+					.GetTable<RootRow>()
+					.OfType<DerivedRow>()
+					.GetStatement()
+				: db
+					.GetTable<RootRow>()
+					.GetStatement();
 
 			RoundTrip(db, statement, Untrusted(db, _thisAssembly));
 		}
@@ -669,9 +684,13 @@ namespace Tests.AST
 		[Test]
 		public void LibraryDateDiffIsAccepted()
 		{
-			using var db = new DataConnection(new DataOptions().UseMySql("Server=offline", MySqlVersion.MySql80, MySqlProvider.MySqlConnector));
+			using var db = new DataConnection(new DataOptions()
+				.UseMySql("Server=offline", MySqlVersion.MySql80, MySqlProvider.MySqlConnector));
 
-			var statement = db.GetTable<DateRow>().Select(r => Sql.DateDiff(Sql.DateParts.Day, r.Start, r.End)).GetStatement();
+			var statement = db
+				.GetTable<DateRow>()
+				.Select(r => Sql.DateDiff(Sql.DateParts.Day, r.Start, r.End))
+				.GetStatement();
 
 			RoundTrip(db, statement, Untrusted(db, _thisAssembly));
 		}
@@ -680,9 +699,13 @@ namespace Tests.AST
 		[Test]
 		public void LibraryOracleParallelHintIsAccepted([Values("DEFAULT", "AUTO", "MANUAL")] string degree)
 		{
-			using var db = new DataConnection(new DataOptions().UseOracle("Data Source=offline", OracleVersion.v12, OracleProvider.Managed));
+			using var db = new DataConnection(new DataOptions()
+				.UseOracle("Data Source=offline", OracleVersion.v12, OracleProvider.Managed));
 
-			var query  = db.GetTable<DateRow>().AsQueryable().AsOracle();
+			var query  = db
+				.GetTable<DateRow>()
+				.AsQueryable()
+				.AsOracle();
 			var hinted = degree switch
 			{
 				"DEFAULT" => query.ParallelDefaultHint(),
@@ -700,7 +723,9 @@ namespace Tests.AST
 
 			var table = new SqlTable(db.MappingSchema.GetEntityDescriptor(typeof(DerivedRow))) { TableName = new SqlObjectName("NOT_A_MAPPED_NAME") };
 
-			Rejected(db, SelectFrom(table)).Rejections.ShouldContain(static r => r.Kind == SqlTextKind.TableName && r.Text == "NOT_A_MAPPED_NAME");
+			Rejected(db, SelectFrom(table))
+				.Rejections
+				.ShouldContain(static r => r.Kind == SqlTextKind.TableName && r.Text == "NOT_A_MAPPED_NAME");
 		}
 
 		[Test]
@@ -710,13 +735,19 @@ namespace Tests.AST
 
 			var policy = Untrusted(db);
 
-			policy.TryResolveName(typeof(Microsoft.FSharp.Core.FSharpOption<int>).AssemblyQualifiedName!, out var option).ShouldBeTrue();
+			policy
+				.TryResolveName(typeof(Microsoft.FSharp.Core.FSharpOption<int>).AssemblyQualifiedName!, out var option)
+				.ShouldBeTrue();
 			option.ShouldBe(typeof(Microsoft.FSharp.Core.FSharpOption<int>));
 
-			policy.TryResolveName(typeof(Microsoft.FSharp.Core.FSharpValueOption<string>).AssemblyQualifiedName!, out _).ShouldBeTrue();
+			policy
+				.TryResolveName(typeof(Microsoft.FSharp.Core.FSharpValueOption<string>).AssemblyQualifiedName!, out _)
+				.ShouldBeTrue();
 
 			// the serializer writes a generic type's full name, which qualifies only its arguments
-			policy.TryResolveName(typeof(Microsoft.FSharp.Core.FSharpOption<int>).FullName!, out _).ShouldBeTrue();
+			policy
+				.TryResolveName(typeof(Microsoft.FSharp.Core.FSharpOption<int>).FullName!, out _)
+				.ShouldBeTrue();
 		}
 
 		[Test]
@@ -724,7 +755,9 @@ namespace Tests.AST
 		{
 			using var db = CreateConnection();
 
-			Untrusted(db).TryResolveName(typeof(Microsoft.FSharp.Core.FSharpOption<LocalEntity>).AssemblyQualifiedName!, out _).ShouldBeFalse();
+			Untrusted(db)
+				.TryResolveName(typeof(Microsoft.FSharp.Core.FSharpOption<LocalEntity>).AssemblyQualifiedName!, out _)
+				.ShouldBeFalse();
 		}
 
 		[Test]
@@ -732,7 +765,9 @@ namespace Tests.AST
 		{
 			using var db = CreateConnection();
 
-			Untrusted(db).TryResolveName(typeof(Microsoft.FSharp.Collections.FSharpList<int>).AssemblyQualifiedName!, out _).ShouldBeFalse();
+			Untrusted(db)
+				.TryResolveName(typeof(Microsoft.FSharp.Collections.FSharpList<int>).AssemblyQualifiedName!, out _)
+				.ShouldBeFalse();
 		}
 
 		[Test]
@@ -767,7 +802,8 @@ namespace Tests.AST
 		[Test]
 		public void DriverGenericValueTypeChecksItsTypeArguments()
 		{
-			using var db = new DataConnection(new DataOptions().UsePostgreSQL("Server=offline", LinqToDB.DataProvider.PostgreSQL.PostgreSQLVersion.v15));
+			using var db = new DataConnection(new DataOptions()
+				.UsePostgreSQL("Server=offline", LinqToDB.DataProvider.PostgreSQL.PostgreSQLVersion.v15));
 
 			RoundTrip(db, SelectOf(new SqlValue(typeof(NpgsqlTypes.NpgsqlRange<int>?), null)), Untrusted(db, _thisAssembly));
 
@@ -1007,7 +1043,9 @@ namespace Tests.AST
 			query.From.Tables.Add(new SqlTableSource(raw, "r"));
 			query.Select.Add(One);
 
-			Rejected(db, new SqlSelectStatement(query)).Rejections.ShouldContain(static r => r.Kind == SqlTextKind.RawSqlTable && r.Text == InertText);
+			Rejected(db, new SqlSelectStatement(query))
+				.Rejections
+				.ShouldContain(static r => r.Kind == SqlTextKind.RawSqlTable && r.Text == InertText);
 		}
 
 		static SqlSelectStatement CteStatement(string shape)
@@ -1070,7 +1108,9 @@ namespace Tests.AST
 				}
 				catch (TargetInvocationException ex)
 				{
-					ExceptionDispatchInfo.Capture(ex.InnerException!).Throw();
+					ExceptionDispatchInfo
+						.Capture(ex.InnerException!)
+						.Throw();
 				}
 			}
 
@@ -1098,7 +1138,9 @@ namespace Tests.AST
 			}
 			catch (TargetInvocationException ex)
 			{
-				ExceptionDispatchInfo.Capture(ex.InnerException!).Throw();
+				ExceptionDispatchInfo
+					.Capture(ex.InnerException!)
+					.Throw();
 			}
 		}
 
@@ -1109,9 +1151,16 @@ namespace Tests.AST
 		{
 			using var db = CreateConnection();
 
-			var data  = Serialize(db.GetTable<RootRow>().GetStatement());
+			var statement = db
+				.GetTable<RootRow>()
+				.GetStatement();
+
+			var data  = Serialize(statement);
 			var table = Regex.Match(data, $@"(?m)^(\d+) {(int)QueryElementType.SqlTable} ");
-			var next  = Regex.Matches(data, @"(?m)^(\d+) ").Cast<Match>().Max(m => int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture)) + 1;
+			var next  = Regex
+				.Matches(data, @"(?m)^(\d+) ")
+				.Cast<Match>()
+				.Max(m => int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture)) + 1;
 			var nl    = data.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
 			var lines = new StringBuilder();
 
@@ -1195,7 +1244,9 @@ namespace Tests.AST
 				}
 				catch (TargetInvocationException ex)
 				{
-					ExceptionDispatchInfo.Capture(ex.InnerException!).Throw();
+					ExceptionDispatchInfo
+						.Capture(ex.InnerException!)
+						.Throw();
 				}
 			}
 
@@ -1225,7 +1276,9 @@ namespace Tests.AST
 			if (table)
 				RoundTrip(db, statement, policy);
 			else
-				RejectedUnlessTrusted(db, statement, policy).Rejections.ShouldContain(static r => r.Reason == RemoteRejectionReason.NodeNotAllowed);
+				RejectedUnlessTrusted(db, statement, policy)
+					.Rejections
+					.ShouldContain(static r => r.Reason == RemoteRejectionReason.NodeNotAllowed);
 		}
 
 		[Test]
@@ -1242,7 +1295,9 @@ namespace Tests.AST
 
 			var kind = position == "Header" ? SqlTextKind.StatementHeader : SqlTextKind.StatementFooter;
 
-			Rejected(db, statement).Rejections.ShouldContain(r => r.Kind == kind);
+			Rejected(db, statement)
+				.Rejections
+				.ShouldContain(r => r.Kind == kind);
 		}
 
 		[Test]
@@ -1254,7 +1309,9 @@ namespace Tests.AST
 
 			table.Fields[0].CreateFormat = "NOT_IN_CATALOG";
 
-			Rejected(db, new SqlCreateTableStatement(table)).Rejections.ShouldContain(static r => r.NodeType == "SqlField.CreateFormat");
+			Rejected(db, new SqlCreateTableStatement(table))
+				.Rejections
+				.ShouldContain(static r => r.NodeType == "SqlField.CreateFormat");
 		}
 
 		[Test]
@@ -1266,7 +1323,9 @@ namespace Tests.AST
 
 			typeof(SqlMergeStatement).GetProperty(nameof(SqlMergeStatement.Hint))!.SetValue(statement, "NOT_IN_CATALOG");
 
-			Rejected(db, statement).Rejections.ShouldContain(static r => r.Kind == SqlTextKind.MergeHint);
+			Rejected(db, statement)
+				.Rejections
+				.ShouldContain(static r => r.Kind == SqlTextKind.MergeHint);
 		}
 
 		[Test]
@@ -1284,7 +1343,9 @@ namespace Tests.AST
 			query.From.Tables.Add(new SqlTableSource(table, "t"));
 			query.Select.Add(field);
 
-			Rejected(db, new SqlSelectStatement(query)).Rejections.ShouldContain(static r => r.Reason == RemoteRejectionReason.IdentifierNotMapped && r.Text == "NOT_MAPPED");
+			Rejected(db, new SqlSelectStatement(query))
+				.Rejections
+				.ShouldContain(static r => r.Reason == RemoteRejectionReason.IdentifierNotMapped && r.Text == "NOT_MAPPED");
 		}
 
 		[Test]
@@ -1300,7 +1361,9 @@ namespace Tests.AST
 			query.From.Tables.Add(source);
 			query.Select.Add(One);
 
-			Rejected(db, new SqlSelectStatement(query)).Rejections.ShouldContain(static r => r.Reason == RemoteRejectionReason.InvalidEnumValue);
+			Rejected(db, new SqlSelectStatement(query))
+				.Rejections
+				.ShouldContain(static r => r.Reason == RemoteRejectionReason.InvalidEnumValue);
 		}
 
 		[Test]
@@ -1358,7 +1421,9 @@ namespace Tests.AST
 			}
 			catch (TargetInvocationException ex)
 			{
-				ExceptionDispatchInfo.Capture(ex.InnerException!).Throw();
+				ExceptionDispatchInfo
+					.Capture(ex.InnerException!)
+					.Throw();
 				throw;
 			}
 		}
@@ -1369,7 +1434,8 @@ namespace Tests.AST
 			using var db = CreateConnection();
 
 			// control: a count the remaining input can hold is read as is
-			ReadCount(db, " 3 abc").ShouldBe(3);
+			ReadCount(db, " 3 abc")
+				.ShouldBe(3);
 
 			Assert.That(() => ReadCount(db, " 2000000000 abc"), Throws.TypeOf<LinqToDBException>());
 		}
@@ -1427,13 +1493,16 @@ namespace Tests.AST
 		public void ParameterNameOutsideShape(string name, string renamed)
 		{
 			using var db         = CreateConnection();
-			using var thirdParty = new DataConnection(new DataOptions().UseConnectionString(new ThirdPartySQLiteProvider(), "Data Source=:memory:"));
+			using var thirdParty = new DataConnection(new DataOptions()
+				.UseConnectionString(new ThirdPartySQLiteProvider(), "Data Source=:memory:"));
 
 			static string? NameOf(LinqServiceQuery query) =>
 				((SqlSelectStatement)query.Statement).SelectQuery.Select.Columns[0].Expression.ShouldBeOfType<SqlParameter>().Name;
 
-			NameOf(RoundTrip(db,         WithIdentifier(db, "ParameterName", name),         RemoteQueryPolicy.Create(db,         [_thisAssembly], null))).ShouldBe(name);
-			NameOf(RoundTrip(thirdParty, WithIdentifier(thirdParty, "ParameterName", name), RemoteQueryPolicy.Create(thirdParty, [_thisAssembly], null))).ShouldBe(renamed);
+			NameOf(RoundTrip(db,         WithIdentifier(db, "ParameterName", name),         RemoteQueryPolicy.Create(db,         [_thisAssembly], null)))
+				.ShouldBe(name);
+			NameOf(RoundTrip(thirdParty, WithIdentifier(thirdParty, "ParameterName", name), RemoteQueryPolicy.Create(thirdParty, [_thisAssembly], null)))
+				.ShouldBe(renamed);
 		}
 
 		// an alias outside the shape is reduced as IIdentifierService.CorrectAlias reduces a direct query's
@@ -1487,9 +1556,15 @@ namespace Tests.AST
 		{
 			using var db = CreateConnection();
 
-			var text = "GROUPING(" + string.Join(", ", Enumerable.Range(0, items).Select(static i => $"{{{i}}}")) + ")";
+			var placeholders = Enumerable
+				.Range(0, items)
+				.Select(static i => $"{{{i}}}");
+			var arguments    = Enumerable
+				.Repeat<ISqlExpression>(One, items)
+				.ToArray();
+			var text         = "GROUPING(" + string.Join(", ", placeholders) + ")";
 
-			RoundTrip(db, SelectOf(new SqlExpression(new DbDataType(typeof(int)), text, Enumerable.Repeat<ISqlExpression>(One, items).ToArray())), Untrusted(db));
+			RoundTrip(db, SelectOf(new SqlExpression(new DbDataType(typeof(int)), text, arguments)), Untrusted(db));
 		}
 
 		[Test]
@@ -1497,10 +1572,17 @@ namespace Tests.AST
 		{
 			using var db = CreateConnection();
 
-			var text = "GROUPING(" + string.Join(", ", Enumerable.Range(0, 9).Select(static i => $"{{{i}}}")) + ")";
+			var placeholders = Enumerable
+				.Range(0, 9)
+				.Select(static i => $"{{{i}}}");
+			var arguments    = Enumerable
+				.Repeat<ISqlExpression>(One, 9)
+				.ToArray();
+			var text         = "GROUPING(" + string.Join(", ", placeholders) + ")";
 
-			RejectedSingle(db, SelectOf(new SqlExpression(new DbDataType(typeof(int)), text, Enumerable.Repeat<ISqlExpression>(One, 9).ToArray())))
-				.Reason.ShouldBe(RemoteRejectionReason.TextNotInCatalog);
+			RejectedSingle(db, SelectOf(new SqlExpression(new DbDataType(typeof(int)), text, arguments)))
+				.Reason
+				.ShouldBe(RemoteRejectionReason.TextNotInCatalog);
 		}
 
 		[Test]
@@ -1510,7 +1592,9 @@ namespace Tests.AST
 
 			var policy = Untrusted(db);
 
-			policy.TryResolveName(typeof(Sql.SqlRow<string, int>[]).AssemblyQualifiedName!, out var type).ShouldBeTrue();
+			policy
+				.TryResolveName(typeof(Sql.SqlRow<string, int>[]).AssemblyQualifiedName!, out var type)
+				.ShouldBeTrue();
 
 			var rows = new[] { Sql.Row("a", 1), Sql.Row("b", 2) };
 
@@ -1545,7 +1629,9 @@ namespace Tests.AST
 
 			var query = RoundTrip(db, SelectFrom(raw), RemoteQueryPolicy.Create(db, [], null, catalog));
 
-			((SqlRawSqlTable)query.Statement.SelectQuery!.From.Tables[0].Source).ObjectType.ShouldBe(typeof(string));
+			((SqlRawSqlTable)query.Statement.SelectQuery!.From.Tables[0].Source)
+				.ObjectType
+				.ShouldBe(typeof(string));
 		}
 
 		// its value field maps no column of the scalar type, so it is checked by shape, as before the type was kept
@@ -1590,7 +1676,9 @@ namespace Tests.AST
 
 			var field = new SqlField("$other$", "$other$") { Type = new DbDataType(typeof(string)) };
 
-			Rejected(db, SelectOf(field)).Rejections.ShouldContain(static r => r.Reason == RemoteRejectionReason.IdentifierNotMapped && r.Text == "$other$");
+			Rejected(db, SelectOf(field))
+				.Rejections
+				.ShouldContain(static r => r.Reason == RemoteRejectionReason.IdentifierNotMapped && r.Text == "$other$");
 		}
 
 		// every builder in the validator's argument table, with the identifier key it accepts, if any
@@ -1612,7 +1700,9 @@ namespace Tests.AST
 		];
 
 		static IEnumerable<string> BuilderNames()           => _builders.Select(static b => b.Builder);
-		static IEnumerable<string> BuildersWithIdentifier() => _builders.Where(static b => b.IdentifierKey != null).Select(static b => b.Builder);
+		static IEnumerable<string> BuildersWithIdentifier() => _builders
+			.Where(static b => b.IdentifierKey != null)
+			.Select(static b => b.Builder);
 
 		static SqlSelectStatement WithExtension(string builder, string key, ISqlExpression value, Sql.QueryExtensionScope scope = Sql.QueryExtensionScope.QueryHint)
 		{
@@ -1819,7 +1909,8 @@ namespace Tests.AST
 		static DataConnection CreateSqlServerConnection()
 		{
 			// never opened: a request is only deserialized and validated
-			return new DataConnection(new DataOptions().UseSqlServer("Server=localhost", SqlServerVersion.v2022, SqlServerProvider.MicrosoftDataSqlClient));
+			return new DataConnection(new DataOptions()
+				.UseSqlServer("Server=localhost", SqlServerVersion.v2022, SqlServerProvider.MicrosoftDataSqlClient));
 		}
 
 		static SqlSelectStatement WithJoinHint(string hint)
@@ -2022,15 +2113,18 @@ namespace Tests.AST
 			var service = new SchemaService(null);
 			var data    = Serialize(SelectOf(new SqlExpression(new DbDataType(typeof(int)), MappingAssemblyText, One)));
 
-			(await IsRejected(service, data)).ShouldBeTrue();
+			(await IsRejected(service, data))
+				.ShouldBeTrue();
 
 			service.MappingAssemblies.Add(_thisAssembly);
 
-			(await IsRejected(service, data)).ShouldBeFalse();
+			(await IsRejected(service, data))
+				.ShouldBeFalse();
 
 			service.MappingAssemblies.Remove(_thisAssembly);
 
-			(await IsRejected(service, data)).ShouldBeTrue();
+			(await IsRejected(service, data))
+				.ShouldBeTrue();
 		}
 
 		[Test]
@@ -2042,11 +2136,13 @@ namespace Tests.AST
 
 			service.MappingAssemblies.Add(_thisAssembly);
 
-			(await IsRejected(service, data)).ShouldBeTrue();
+			(await IsRejected(service, data))
+				.ShouldBeTrue();
 
 			schema.AddScalarType(typeof(UnregisteredStruct));
 
-			(await IsRejected(service, data)).ShouldBeFalse();
+			(await IsRejected(service, data))
+				.ShouldBeFalse();
 		}
 
 		[Test]
@@ -2067,7 +2163,8 @@ namespace Tests.AST
 				await IsRejected(service, data);
 			}
 
-			((int)count.GetValue(service)!).ShouldBeLessThanOrEqualTo(64);
+			((int)count.GetValue(service)!)
+				.ShouldBeLessThanOrEqualTo(64);
 		}
 
 		sealed class MarkerScalar;
@@ -2082,9 +2179,13 @@ namespace Tests.AST
 			var policy = RemoteQueryPolicy.Create(db, [], null);
 
 			// control: the same shape, shallower, resolves
-			policy.TryResolveName(NestedListName(2), out _).ShouldBeTrue();
+			policy
+				.TryResolveName(NestedListName(2), out _)
+				.ShouldBeTrue();
 
-			policy.TryResolveName(NestedListName(9), out _).ShouldBeFalse();
+			policy
+				.TryResolveName(NestedListName(9), out _)
+				.ShouldBeFalse();
 		}
 
 		[Test, NonParallelizable]
@@ -2107,8 +2208,12 @@ namespace Tests.AST
 				var policy = RemoteQueryPolicy.Create(db, [], null);
 
 				// control: an unresolved name of ordinary length is offered to the host's resolver
-				policy.TryResolveName("MARKER_TYPE", out _).ShouldBeFalse();
-				policy.TryResolveName(new string('A', 2000), out _).ShouldBeFalse();
+				policy
+					.TryResolveName("MARKER_TYPE", out _)
+					.ShouldBeFalse();
+				policy
+					.TryResolveName(new string('A', 2000), out _)
+					.ShouldBeFalse();
 			}
 			finally
 			{
@@ -2236,7 +2341,10 @@ namespace Tests.AST
 			if (type == typeof(string) || type == typeof(DbDataType) || type == typeof(SqlObjectName))
 				return true;
 
-			return type.GetInterfaces().Concat([type]).Any(static i => i.IsGenericType
+			return type
+				.GetInterfaces()
+				.Concat([type])
+				.Any(static i => i.IsGenericType
 				&& (i.GetGenericTypeDefinition() == typeof(IEnumerable<>) && i.GetGenericArguments()[0] == typeof(string)
 				 || i.GetGenericTypeDefinition() == typeof(IDictionary<,>) && i.GetGenericArguments()[0] == typeof(string)
 				 || i.GetGenericTypeDefinition() == typeof(IReadOnlyDictionary<,>) && i.GetGenericArguments()[0] == typeof(string)));
@@ -2257,14 +2365,20 @@ namespace Tests.AST
 				.OrderBy(static n => n, StringComparer.Ordinal)
 				.ToList();
 
-			var recorded = _textMemberDispositions.Select(static d => d.Split(':')[0]).ToList();
+			var recorded = _textMemberDispositions
+				.Select(static d => d.Split(':')[0])
+				.ToList();
 
 			// QueryElement.DebugText exists in a Debug build of the library only
 			if (typeof(QueryElement).GetProperty("DebugText") == null)
 				recorded.Remove("LinqToDB.Internal.SqlQuery.QueryElement.DebugText");
 
-			actual.Except(recorded).ShouldBeEmpty("text-bearing members without a disposition");
-			recorded.Except(actual).ShouldBeEmpty("dispositions for members that no longer exist");
+			actual
+				.Except(recorded)
+				.ShouldBeEmpty("text-bearing members without a disposition");
+			recorded
+				.Except(actual)
+				.ShouldBeEmpty("dispositions for members that no longer exist");
 		}
 
 		[Test]

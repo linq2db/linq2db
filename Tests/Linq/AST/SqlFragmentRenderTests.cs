@@ -55,7 +55,8 @@ namespace Tests.AST
 				.UsePostgreSQL("Server=offline", PostgreSQLVersion.v15)
 				.UseDefaultNullsPosition(Sql.NullsPosition.First));
 
-			SqlOf(OrderedAggregate(db)).ShouldContain("STRING_AGG(g_1.\"Name\", ', ' ORDER BY g_1.\"Value\" NULLS FIRST, g_1.\"Id\" DESC NULLS FIRST)");
+			SqlOf(OrderedAggregate(db))
+				.ShouldContain("STRING_AGG(g_1.\"Name\", ', ' ORDER BY g_1.\"Value\" NULLS FIRST, g_1.\"Id\" DESC NULLS FIRST)");
 		}
 
 		// MySqlMemberTranslator: the NULLS emulation key ({0} IS NULL) is a list item of its own
@@ -66,14 +67,16 @@ namespace Tests.AST
 				.UseMySql("Server=offline", MySqlVersion.MySql80, MySqlProvider.MySqlConnector)
 				.UseDefaultNullsPosition(Sql.NullsPosition.Last));
 
-			SqlOf(OrderedAggregate(db)).ShouldContain("GROUP_CONCAT(`g_1`.`Name` ORDER BY (`g_1`.`Value` IS NULL), `g_1`.`Value`, `g_1`.`Id` DESC SEPARATOR ', ')");
+			SqlOf(OrderedAggregate(db))
+				.ShouldContain("GROUP_CONCAT(`g_1`.`Name` ORDER BY (`g_1`.`Value` IS NULL), `g_1`.`Value`, `g_1`.`Id` DESC SEPARATOR ', ')");
 		}
 
 		// ClickHouseMemberTranslator: the aggregated tuple and the arraySort key tuple
 		[Test]
 		public void AggregateOrderByAsClickHouseTuples()
 		{
-			using var db = new DataConnection(new DataOptions().UseClickHouse("Host=offline", ClickHouseProvider.ClickHouseDriver));
+			using var db = new DataConnection(new DataOptions()
+				.UseClickHouse("Host=offline", ClickHouseProvider.ClickHouseDriver));
 
 			var sql = SqlOf(OrderedAggregate(db));
 
@@ -85,7 +88,8 @@ namespace Tests.AST
 		[Test]
 		public void AggregateOrderByAsYdbTuples()
 		{
-			using var db = new DataConnection(new DataOptions().UseYdb("Endpoint=grpc://offline:2136;Database=/local"));
+			using var db = new DataConnection(new DataOptions()
+				.UseYdb("Endpoint=grpc://offline:2136;Database=/local"));
 
 			var sql = SqlOf(OrderedAggregate(db));
 
@@ -97,44 +101,64 @@ namespace Tests.AST
 		[Test]
 		public void RowNumberPagingOrderBy()
 		{
-			using var db = new DataConnection(new DataOptions().UseSqlServer("Server=offline", SqlServerVersion.v2008, SqlServerProvider.MicrosoftDataSqlClient));
+			using var db = new DataConnection(new DataOptions()
+				.UseSqlServer("Server=offline", SqlServerVersion.v2008, SqlServerProvider.MicrosoftDataSqlClient));
 
-			var query = db.GetTable<ListRow>().OrderBy(r => r.Value).ThenByDescending(r => r.Id).Skip(1).Take(2);
+			var query = db
+				.GetTable<ListRow>()
+				.OrderBy(r => r.Value)
+				.ThenByDescending(r => r.Id)
+				.Skip(1)
+				.Take(2);
 
-			SqlOf(query).ShouldContain("ROW_NUMBER() OVER (ORDER BY [t1].[Value], [t1].[Id] DESC) as [RN]");
+			SqlOf(query)
+				.ShouldContain("ROW_NUMBER() OVER (ORDER BY [t1].[Value], [t1].[Id] DESC) as [RN]");
 		}
 
 		// Sql.FieldsExpr: the column list of a full-text table function
 		[Test]
 		public void FieldsExprColumnList()
 		{
-			using var db = new DataConnection(new DataOptions().UseSqlServer("Server=offline", SqlServerVersion.v2022, SqlServerProvider.MicrosoftDataSqlClient));
+			using var db = new DataConnection(new DataOptions()
+				.UseSqlServer("Server=offline", SqlServerVersion.v2022, SqlServerProvider.MicrosoftDataSqlClient));
 
-			var query = Sql.Ext.SqlServer().FreeTextTable<ListRow, int>(db.GetTable<ListRow>(), r => new { r.Name, r.Note }, "term");
+			var query = Sql.Ext
+				.SqlServer()
+				.FreeTextTable<ListRow, int>(db.GetTable<ListRow>(), r => new { r.Name, r.Note }, "term");
 
-			SqlOf(query).ShouldContain("FREETEXTTABLE([ListRow], ([Name], [Note]), @term)");
+			SqlOf(query)
+				.ShouldContain("FREETEXTTABLE([ListRow], ([Name], [Note]), @term)");
 		}
 
 		// SqlFn.PropertyBuilder: the property name is a VarChar literal, so it is catalogued as rendered
 		[Test]
 		public void PropertyNameRendersAsVarCharLiteral()
 		{
-			using var db = new DataConnection(new DataOptions().UseSqlServer("Server=offline", SqlServerVersion.v2022, SqlServerProvider.MicrosoftDataSqlClient));
+			using var db = new DataConnection(new DataOptions()
+				.UseSqlServer("Server=offline", SqlServerVersion.v2022, SqlServerProvider.MicrosoftDataSqlClient));
 
-			var query = db.GetTable<ListRow>().Select(r => SqlFn.DatabasePropertyEx(r.Name!, SqlFn.DatabasePropertyName.Collation));
+			var query = db
+				.GetTable<ListRow>()
+				.Select(r => SqlFn.DatabasePropertyEx(r.Name!, SqlFn.DatabasePropertyName.Collation));
 
-			SqlOf(query).ShouldContain("DATABASEPROPERTYEX([r].[Name], 'Collation')");
+			SqlOf(query)
+				.ShouldContain("DATABASEPROPERTYEX([r].[Name], 'Collation')");
 		}
 
 		// ClickHouseSqlExpressionConvertVisitor.OrNullAggregateName: a fixed name per aggregate
 		[Test]
 		public void StandardCompatibleAggregateName()
 		{
-			using var db = new DataConnection(new DataOptions().UseClickHouse("Host=offline", ClickHouseProvider.ClickHouseDriver, o => o with { UseStandardCompatibleAggregates = true }));
+			using var db = new DataConnection(new DataOptions()
+				.UseClickHouse("Host=offline", ClickHouseProvider.ClickHouseDriver, o => o with { UseStandardCompatibleAggregates = true }));
 
-			var query = db.GetTable<ListRow>().GroupBy(r => r.GroupId).Select(g => g.Max(r => r.Value));
+			var query = db
+				.GetTable<ListRow>()
+				.GroupBy(r => r.GroupId)
+				.Select(g => g.Max(r => r.Value));
 
-			SqlOf(query).ShouldContain("maxOrNull(g_1.Value)");
+			SqlOf(query)
+				.ShouldContain("maxOrNull(g_1.Value)");
 		}
 
 		// renders a hand-built select the way the server does for a deserialized request: the convert visitor, then the builder
@@ -171,13 +195,20 @@ namespace Tests.AST
 
 		static DataConnection OfflineConnection(string provider) => provider switch
 		{
-			"SqlServer"  => new DataConnection(new DataOptions().UseSqlServer("Server=offline", SqlServerVersion.v2022, SqlServerProvider.MicrosoftDataSqlClient)),
-			"PostgreSQL" => new DataConnection(new DataOptions().UsePostgreSQL("Server=offline", PostgreSQLVersion.v15)),
-			"MySql"      => new DataConnection(new DataOptions().UseMySql("Server=offline", MySqlVersion.MySql80, MySqlProvider.MySqlConnector)),
-			"SQLite"     => new DataConnection(new DataOptions().UseSQLite("Data Source=offline")),
-			"ClickHouse" => new DataConnection(new DataOptions().UseClickHouse("Host=offline", ClickHouseProvider.ClickHouseDriver)),
-			"DuckDB"     => new DataConnection(new DataOptions().UseDuckDB("Data Source=offline")),
-			"Ydb"        => new DataConnection(new DataOptions().UseYdb("Endpoint=grpc://offline:2136;Database=/local")),
+			"SqlServer"  => new DataConnection(new DataOptions()
+				.UseSqlServer("Server=offline", SqlServerVersion.v2022, SqlServerProvider.MicrosoftDataSqlClient)),
+			"PostgreSQL" => new DataConnection(new DataOptions()
+				.UsePostgreSQL("Server=offline", PostgreSQLVersion.v15)),
+			"MySql"      => new DataConnection(new DataOptions()
+				.UseMySql("Server=offline", MySqlVersion.MySql80, MySqlProvider.MySqlConnector)),
+			"SQLite"     => new DataConnection(new DataOptions()
+				.UseSQLite("Data Source=offline")),
+			"ClickHouse" => new DataConnection(new DataOptions()
+				.UseClickHouse("Host=offline", ClickHouseProvider.ClickHouseDriver)),
+			"DuckDB"     => new DataConnection(new DataOptions()
+				.UseDuckDB("Data Source=offline")),
+			"Ydb"        => new DataConnection(new DataOptions()
+				.UseYdb("Endpoint=grpc://offline:2136;Database=/local")),
 			_            => throw new ArgumentOutOfRangeException(nameof(provider)),
 		};
 
@@ -225,7 +256,11 @@ namespace Tests.AST
 		{
 			using var db = OfflineConnection("SQLite");
 
-			Assert.That(() => db.GetTable<ListRow>().Where(r => r.Name.Collate(collation) == "x").ToSqlQuery(), Throws.TypeOf<InvalidOperationException>());
+			var query = db
+				.GetTable<ListRow>()
+				.Where(r => r.Name.Collate(collation) == "x");
+
+			Assert.That(() => query.ToSqlQuery(), Throws.TypeOf<InvalidOperationException>());
 		}
 
 		[Test]
@@ -233,7 +268,12 @@ namespace Tests.AST
 		{
 			using var db = OfflineConnection("SQLite");
 
-			SqlOf(db.GetTable<ListRow>().Select(r => r.Name.Collate(collation))).ShouldContain($"COLLATE {collation}");
+			var query = db
+				.GetTable<ListRow>()
+				.Select(r => r.Name.Collate(collation));
+
+			SqlOf(query)
+				.ShouldContain($"COLLATE {collation}");
 		}
 
 		// PostgreSQL quotes the name; its braces must not act as format items
@@ -242,7 +282,12 @@ namespace Tests.AST
 		{
 			using var db = OfflineConnection("PostgreSQL");
 
-			SqlOf(db.GetTable<ListRow>().Select(r => r.Name.Collate("MARK{0}{{"))).ShouldContain("COLLATE \"MARK{0}{{\"");
+			var query = db
+				.GetTable<ListRow>()
+				.Select(r => r.Name.Collate("MARK{0}{{"));
+
+			SqlOf(query)
+				.ShouldContain("COLLATE \"MARK{0}{{\"");
 		}
 
 		// SqlFn.Collate (SQL Server) validates the name as Sql.Collate does
@@ -251,7 +296,11 @@ namespace Tests.AST
 		{
 			using var db = OfflineConnection("SqlServer");
 
-			Assert.That(() => db.GetTable<ListRow>().Select(r => SqlFn.Collate(r.Name, "Latin1_General_CI_AS--")).ToSqlQuery(), Throws.TypeOf<InvalidOperationException>());
+			var query = db
+				.GetTable<ListRow>()
+				.Select(r => SqlFn.Collate(r.Name, "Latin1_General_CI_AS--"));
+
+			Assert.That(() => query.ToSqlQuery(), Throws.TypeOf<InvalidOperationException>());
 		}
 
 		// a backslash is an escape in a PostgreSQL '...' literal when standard_conforming_strings is off
@@ -291,7 +340,8 @@ namespace Tests.AST
 		{
 			var check = typeof(LinqToDB.Internal.DataProvider.SapHana.SapHanaProviderAdapter).GetMethod("IsNumericLiteral", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
 
-			((bool)check.Invoke(null, [text])!).ShouldBe(isNumber);
+			((bool)check.Invoke(null, [text])!)
+				.ShouldBe(isNumber);
 		}
 
 		// SqlString and SqlChars are written as the provider writes a string: ClickHouse, MySQL and YDB escape the backslash
@@ -304,8 +354,10 @@ namespace Tests.AST
 
 			var asString = RenderSelect(db, new SqlValue(typeof(string), text));
 
-			RenderSelect(db, new SqlValue(typeof(System.Data.SqlTypes.SqlString), new System.Data.SqlTypes.SqlString(text))).ShouldBe(asString);
-			RenderSelect(db, new SqlValue(typeof(System.Data.SqlTypes.SqlChars),  new System.Data.SqlTypes.SqlChars(text))).ShouldBe(asString);
+			RenderSelect(db, new SqlValue(typeof(System.Data.SqlTypes.SqlString), new System.Data.SqlTypes.SqlString(text)))
+				.ShouldBe(asString);
+			RenderSelect(db, new SqlValue(typeof(System.Data.SqlTypes.SqlChars),  new System.Data.SqlTypes.SqlChars(text)))
+				.ShouldBe(asString);
 		}
 
 #if !NETFRAMEWORK
@@ -316,7 +368,8 @@ namespace Tests.AST
 
 			const string text = "MARK\\' X";
 
-			RenderSelect(db, new SqlValue(typeof(System.Data.SqlTypes.SqlString), new System.Data.SqlTypes.SqlString(text))).ShouldBe(RenderSelect(db, new SqlValue(typeof(string), text)));
+			RenderSelect(db, new SqlValue(typeof(System.Data.SqlTypes.SqlString), new System.Data.SqlTypes.SqlString(text)))
+				.ShouldBe(RenderSelect(db, new SqlValue(typeof(string), text)));
 		}
 #endif
 
@@ -325,8 +378,10 @@ namespace Tests.AST
 		public void NonAsciiLiteralIsWrittenAsAscii([Values("Oracle", "Sybase")] string provider)
 		{
 			using var db = provider == "Oracle"
-				? new DataConnection(new DataOptions().UseOracle("Data Source=offline", LinqToDB.DataProvider.Oracle.OracleVersion.v12, LinqToDB.DataProvider.Oracle.OracleProvider.Managed))
-				: new DataConnection(new DataOptions().UseAse("Data Source=offline", LinqToDB.DataProvider.Sybase.SybaseProvider.DataAction));
+				? new DataConnection(new DataOptions()
+					.UseOracle("Data Source=offline", LinqToDB.DataProvider.Oracle.OracleVersion.v12, LinqToDB.DataProvider.Oracle.OracleProvider.Managed))
+				: new DataConnection(new DataOptions()
+					.UseAse("Data Source=offline", LinqToDB.DataProvider.Sybase.SybaseProvider.DataAction));
 
 			var sql = RenderSelect(
 				db,
@@ -350,10 +405,15 @@ namespace Tests.AST
 		[Test]
 		public void FirebirdTagCannotReachTheDriverParameters([Values(FirebirdVersion.v25, FirebirdVersion.v3, FirebirdVersion.v4, FirebirdVersion.v5)] FirebirdVersion version)
 		{
-			using var db = new DataConnection(new DataOptions().UseFirebird("DataSource=offline;Database=offline.fdb;User=SYSDBA;Password=offline", version));
+			using var db = new DataConnection(new DataOptions()
+				.UseFirebird("DataSource=offline;Database=offline.fdb;User=SYSDBA;Password=offline", version));
 
-			var id  = 2;
-			var sql = SqlOf(db.GetTable<ListRow>().TagQuery("@id @Id user@example.com O'Brien 5\" nail *@/").Where(r => r.Id == id));
+			var id    = 2;
+			var query = db
+				.GetTable<ListRow>()
+				.TagQuery("@id @Id user@example.com O'Brien 5\" nail *@/")
+				.Where(r => r.Id == id);
+			var sql   = SqlOf(query);
 
 			var comment = CommentOf(sql);
 
@@ -370,10 +430,14 @@ namespace Tests.AST
 		{
 			using var db = OfflineConnection(provider);
 
-			var sql = SqlOf(db.GetTable<ListRow>().TagQuery(tag));
+			var query = db
+				.GetTable<ListRow>()
+				.TagQuery(tag);
+			var sql   = SqlOf(query);
 
 			sql.ShouldNotContain('\0');
-			CommentOf(sql).ShouldNotContain("*/");
+			CommentOf(sql)
+				.ShouldNotContain("*/");
 		}
 
 		// QueryName is written as a comment ahead of the select list by the base builder
@@ -382,10 +446,15 @@ namespace Tests.AST
 		{
 			using var db = OfflineConnection("SQLite");
 
-			var sql = SqlOf(db.GetTable<ListRow>().QueryName(queryName).Select(r => r.Id));
+			var query = db
+				.GetTable<ListRow>()
+				.QueryName(queryName)
+				.Select(r => r.Id);
+			var sql   = SqlOf(query);
 
 			sql.ShouldNotContain('\0');
-			CommentOf(sql).ShouldNotContain("*/");
+			CommentOf(sql)
+				.ShouldNotContain("*/");
 			sql.ShouldNotContain("*/ DELETE");
 		}
 
@@ -401,7 +470,8 @@ namespace Tests.AST
 		[Test]
 		public void OracleXmlTableValuesAreXmlText()
 		{
-			using var db = new DataConnection(new DataOptions().UseOracle("Data Source=offline", LinqToDB.DataProvider.Oracle.OracleVersion.v12, LinqToDB.DataProvider.Oracle.OracleProvider.Managed));
+			using var db = new DataConnection(new DataOptions()
+				.UseOracle("Data Source=offline", LinqToDB.DataProvider.Oracle.OracleVersion.v12, LinqToDB.DataProvider.Oracle.OracleProvider.Managed));
 
 			XmlRow[] rows =
 			[
@@ -411,7 +481,11 @@ namespace Tests.AST
 			];
 
 			var xml  = LinqToDB.DataProvider.Oracle.OracleTools.GetXmlData(db.Options, db.MappingSchema, rows);
-			var read = System.Xml.Linq.XDocument.Parse(xml).Root!.Elements("r").ToArray();
+			var read = System.Xml.Linq.XDocument
+				.Parse(xml)
+				.Root!
+				.Elements("r")
+				.ToArray();
 
 			read.Length.ShouldBe(rows.Length);
 
@@ -465,8 +539,10 @@ namespace Tests.AST
 		{
 			using var db = OfflineConnection("DuckDB");
 
-			RenderSelect(db, new SqlValue(new DbDataType(typeof(string), DataType.BitArray), "0101")).ShouldContain("'0101'::BITSTRING");
-			RenderSelect(db, new SqlValue(new DbDataType(typeof(string), DataType.BitArray), "01'01")).ShouldContain("'01''01'::BITSTRING");
+			RenderSelect(db, new SqlValue(new DbDataType(typeof(string), DataType.BitArray), "0101"))
+				.ShouldContain("'0101'::BITSTRING");
+			RenderSelect(db, new SqlValue(new DbDataType(typeof(string), DataType.BitArray), "01'01"))
+				.ShouldContain("'01''01'::BITSTRING");
 		}
 
 		// YDB writes a Decimal / DecFloat string through Decimal('...', p, s) / DyNumber('...')
@@ -475,10 +551,14 @@ namespace Tests.AST
 		{
 			using var db = OfflineConnection("Ydb");
 
-			RenderSelect(db, new SqlValue(new DbDataType(typeof(string), DataType.Decimal, null, null, 10, 2), "1.5")).ShouldContain("Decimal('1.5', 10, 2)");
-			RenderSelect(db, new SqlValue(new DbDataType(typeof(string), DataType.Decimal, null, null, 10, 2), "1'5")).ShouldContain("Decimal('1\\'5', 10, 2)");
-			RenderSelect(db, new SqlValue(new DbDataType(typeof(string), DataType.DecFloat), "1.5")).ShouldContain("DyNumber('1.5')");
-			RenderSelect(db, new SqlValue(new DbDataType(typeof(string), DataType.DecFloat), "1'5")).ShouldContain("DyNumber('1\\'5')");
+			RenderSelect(db, new SqlValue(new DbDataType(typeof(string), DataType.Decimal, null, null, 10, 2), "1.5"))
+				.ShouldContain("Decimal('1.5', 10, 2)");
+			RenderSelect(db, new SqlValue(new DbDataType(typeof(string), DataType.Decimal, null, null, 10, 2), "1'5"))
+				.ShouldContain("Decimal('1\\'5', 10, 2)");
+			RenderSelect(db, new SqlValue(new DbDataType(typeof(string), DataType.DecFloat), "1.5"))
+				.ShouldContain("DyNumber('1.5')");
+			RenderSelect(db, new SqlValue(new DbDataType(typeof(string), DataType.DecFloat), "1'5"))
+				.ShouldContain("DyNumber('1\\'5')");
 		}
 #endif
 
@@ -499,9 +579,11 @@ namespace Tests.AST
 		[Test]
 		public void CalculationViewInputParameterList()
 		{
-			using var db = new CalculationViews(new DataOptions().UseSapHana("Driver=offline", SapHanaProvider.ODBC));
+			using var db = new CalculationViews(new DataOptions()
+				.UseSapHana("Driver=offline", SapHanaProvider.ODBC));
 
-			SqlOf(db.ListView(1, null, "x")).ShouldContain("('PLACEHOLDER' = ('$$first$$', '1', '$$third$$', 'x'))");
+			SqlOf(db.ListView(1, null, "x"))
+				.ShouldContain("('PLACEHOLDER' = ('$$first$$', '1', '$$third$$', 'x'))");
 		}
 	}
 }

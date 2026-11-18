@@ -67,7 +67,9 @@ namespace Tests.Analyzers
 			IEnumerable<MetadataReference>? extraReferences = null)
 		{
 			var parseOptions = new CSharpParseOptions(languageVersion);
-			var references   = (await GetReferencesAsync(withLinqToDB).ConfigureAwait(false))
+			var defaults     = await GetReferencesAsync(withLinqToDB)
+				.ConfigureAwait(false);
+			var references   = defaults
 				.AddRange(extraReferences ?? []);
 
 			var compilation = CSharpCompilation.Create(
