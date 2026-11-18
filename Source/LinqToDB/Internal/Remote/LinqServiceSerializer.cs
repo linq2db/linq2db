@@ -271,7 +271,14 @@ namespace LinqToDB.Internal.Remote
 			protected readonly MappingSchema _contextSchema;
 			protected readonly MappingSchema _serializationSchema;
 			protected readonly Dictionary<int,object>         ObjectIndices  = new ();
-			protected readonly Dictionary<int,Action<object>> DelayedObjects = new ();
+			protected readonly Dictionary<int,List<Action<object>>> DelayedObjects = new ();
+
+			// array values and array type entries are read by recursion, and the request alone decides the depth
+			const int MaxArrayValueNesting = 64;
+			const int MaxArrayTypeNesting  = 32;
+
+			int _arrayValueNesting;
+			int _arrayTypeNesting;
 
 			protected string Str = null!;
 			protected int    Pos;
@@ -526,10 +533,13 @@ namespace LinqToDB.Internal.Remote
 					if (ObjectIndices.TryGetValue(idx, out var obj))
 						action(obj);
 					else
-						if (DelayedObjects.TryGetValue(idx, out var a))
-							DelayedObjects[idx] = o => { a(o); action(o); };
-						else
-							DelayedObjects[idx] = action;
+					{
+						// a list, not a delegate wrapped around the previous one: that recursed once per reference
+						if (!DelayedObjects.TryGetValue(idx, out var actions))
+							DelayedObjects[idx] = actions = new();
+
+						actions.Add(action);
+					}
 				}
 			}
 
@@ -570,7 +580,7 @@ namespace LinqToDB.Internal.Remote
 					type = typecode switch
 					{
 						TypeIndex      => ResolveTypeEntry(ReadString())!,
-						TypeArrayIndex => GetArrayTypeEntry(ReadTypeEntry())!,
+						TypeArrayIndex => ReadArrayTypeEntry(),
 						_              => throw new SerializationException(
 string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({TypeIndex} or {TypeArrayIndex}) expected, but was {typecode}")),
 					};
@@ -584,6 +594,21 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 				}
 
 				return type;
+			}
+
+			object ReadArrayTypeEntry()
+			{
+				if (++_arrayTypeNesting > MaxArrayTypeNesting)
+					throw new SerializationException(string.Create(CultureInfo.InvariantCulture, $"Array type nesting is too deep (more than {MaxArrayTypeNesting} levels)."));
+
+				try
+				{
+					return GetArrayTypeEntry(ReadTypeEntry())!;
+				}
+				finally
+				{
+					_arrayTypeNesting--;
+				}
 			}
 
 			protected T[]? ReadArray<T>()
@@ -687,7 +712,17 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 						}
 					}
 
-					return deserializer(this);
+					if (++_arrayValueNesting > MaxArrayValueNesting)
+						throw new SerializationException(string.Create(CultureInfo.InvariantCulture, $"Array value nesting is too deep (more than {MaxArrayValueNesting} levels)."));
+
+					try
+					{
+						return deserializer(this);
+					}
+					finally
+					{
+						_arrayValueNesting--;
+					}
 				}
 
 				return SerializationConverter.Deserialize(_serializationSchema, type, ReadString());
@@ -3488,9 +3523,11 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 
 				ObjectIndices.Add(idx, obj!);
 
-				if (DelayedObjects.Count > 0 && DelayedObjects.TryGetValue(idx, out var action))
+				if (DelayedObjects.Count > 0 && DelayedObjects.TryGetValue(idx, out var actions))
 				{
-					action(obj!);
+					foreach (var action in actions)
+						action(obj!);
+
 					DelayedObjects.Remove(idx);
 				}
 

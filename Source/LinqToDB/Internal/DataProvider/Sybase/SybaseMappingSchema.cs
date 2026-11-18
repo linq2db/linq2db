@@ -76,10 +76,14 @@ namespace LinqToDB.Internal.DataProvider.Sybase
 		// that character escaped, so the command text stays ASCII; ASCII text is written as before.
 		static void ConvertStringToSql(StringBuilder stringBuilder, string value)
 		{
-			if (IsAscii(value))
-				DataTools.ConvertStringToSql(stringBuilder, "+", null, AppendConversionAction, value, null);
-			else
-				DataTools.ConvertStringToSql(stringBuilder, "+", "u&", AppendConversionAction, EscapeUnicode(value), null);
+			// ASE reads a backslash before a line break inside a string constant as a line continuation
+			DataTools.ConvertStringToTSql(stringBuilder, "+", value, null, static (sb, piece) =>
+			{
+				if (IsAscii(piece))
+					DataTools.ConvertStringToSql(sb, "+", null, AppendConversionAction, piece, null);
+				else
+					DataTools.ConvertStringToSql(sb, "+", "u&", AppendConversionAction, EscapeUnicode(piece), null);
+			});
 		}
 
 		static void ConvertCharToSql(StringBuilder stringBuilder, char value)

@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -1084,6 +1086,123 @@ namespace Tests.AST
 			using var db = CreateConnection();
 
 			RoundTrip(db, CteStatement(shape), trusted ? null : Untrusted(db, _thisAssembly));
+		}
+
+		static void Deserialize(DataConnection db, string data, RemoteQueryPolicy? policy)
+		{
+			var (_, deserialize, schema) = GetSerializer();
+
+			try
+			{
+				deserialize.Invoke(null, [schema, db.MappingSchema, db.Options, data, policy]);
+			}
+			catch (TargetInvocationException ex)
+			{
+				ExceptionDispatchInfo.Capture(ex.InnerException!).Throw();
+			}
+		}
+
+		// forward references to one object were kept as delegates wrapped around each other, so resolving them recursed once
+		// per reference; on a small stack the unfixed deserializer ends the process
+		[Test]
+		public void ForwardReferencesToOneObjectDoNotNest()
+		{
+			using var db = CreateConnection();
+
+			var data  = Serialize(db.GetTable<RootRow>().GetStatement());
+			var table = Regex.Match(data, $@"(?m)^(\d+) {(int)QueryElementType.SqlTable} ");
+			var next  = Regex.Matches(data, @"(?m)^(\d+) ").Cast<Match>().Max(m => int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture)) + 1;
+			var nl    = data.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+			var lines = new StringBuilder();
+
+			table.Success.ShouldBeTrue();
+
+			// a CTE table field line is two delayed references and nothing else
+			for (var i = 0; i < 100_000; i++)
+				lines.Append(CultureInfo.InvariantCulture, $"{next + i} {(int)QueryElementType.SqlCteTableField} {table.Groups[1].Value} {table.Groups[1].Value}{nl}");
+
+			data = data.Insert(table.Index, lines.ToString());
+
+			Exception? error  = null;
+			var        thread = new Thread(() =>
+			{
+				try
+				{
+					Deserialize(db, data, null);
+				}
+				catch (Exception ex)
+				{
+					error = ex;
+				}
+			}, 256 * 1024);
+
+			thread.Start();
+			thread.Join();
+
+			error.ShouldBeNull();
+		}
+
+		// object[] items carry their own type, so an object[] may hold an object[] at any depth
+		[Test]
+		public void ArrayValueNestingIsLimited([Values(10, 100)] int depth, [Values] bool trusted)
+		{
+			using var db = CreateConnection();
+
+			object value = Array.Empty<object>();
+
+			for (var i = 1; i < depth; i++)
+				value = new[] { value };
+
+			var data = Serialize(SelectOf(new SqlValue(typeof(object[]), value)));
+
+			if (depth > 64)
+				Assert.That(() => Deserialize(db, data, trusted ? null : Untrusted(db)), Throws.Exception.With.Message.Contains("nest"));
+			else if (trusted)
+				Deserialize(db, data, null);
+		}
+
+		// an array type entry may define its element type entry inline, which may be another inline array type entry; the
+		// client writes each entry on a line of its own, so only a hand-written request nests them
+		[Test]
+		public void ArrayTypeNestingIsLimited([Values(4, 40)] int depth, [Values] bool trusted)
+		{
+			using var db = CreateConnection();
+
+			var data = new StringBuilder();
+
+			for (var i = 1; i <= depth; i++)
+				data.Append(CultureInfo.InvariantCulture, $"{i} -3 ");
+
+			data.Append(CultureInfo.InvariantCulture, $"{depth + 1} -2 12:System.Int32");
+
+			for (var i = depth + 1; i >= 1; i--)
+				data.Append(CultureInfo.InvariantCulture, $"\n{i}");
+
+			data.Append('\n');
+
+			var type         = typeof(DataOptions).Assembly.GetType("LinqToDB.Internal.Remote.LinqServiceSerializer+QueryDeserializer", throwOnError: true)!;
+			var deserializer = Activator.CreateInstance(type, GetSerializer().Schema, db.MappingSchema, db.Options, trusted ? null : Untrusted(db))!;
+			var flags        = BindingFlags.NonPublic | BindingFlags.Instance;
+
+			type.BaseType!.GetField("Str", flags)!.SetValue(deserializer, data.ToString());
+			type.BaseType!.GetField("Pos", flags)!.SetValue(deserializer, 0);
+
+			void Read()
+			{
+				try
+				{
+					type.BaseType!.GetMethod("ReadTypeEntry", flags)!.Invoke(deserializer, null);
+				}
+				catch (TargetInvocationException ex)
+				{
+					ExceptionDispatchInfo.Capture(ex.InnerException!).Throw();
+				}
+			}
+
+			if (depth > 32)
+				Assert.That(Read, Throws.Exception.With.Message.Contains("nest"));
+			else
+				Read();
 		}
 
 		// SQLiteExtensions.MatchTable: "{0}({1})" names the table in its leading placeholder, so only a table goes there

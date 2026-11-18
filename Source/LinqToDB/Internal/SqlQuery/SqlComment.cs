@@ -43,5 +43,19 @@ namespace LinqToDB.Internal.SqlQuery
 
 		[DebuggerStepThrough]
 		public override IQueryElement Accept(QueryElementVisitor visitor) => visitor.VisitSqlComment(this);
+
+		/// <summary>
+		/// Makes text safe to write inside a <c>/* */</c> comment: drops NUL, where SQLite stops reading the command, then
+		/// removes comment delimiters until none remain, since one pass can leave one behind (<c>**//</c> becomes <c>*/</c>).
+		/// </summary>
+		internal static string RemoveCommentDelimiters(string text)
+		{
+			text = text.Replace("\0", "", StringComparison.Ordinal);
+
+			while (text.Contains("/*", StringComparison.Ordinal) || text.Contains("*/", StringComparison.Ordinal))
+				text = text.Replace("/*", "", StringComparison.Ordinal).Replace("*/", "", StringComparison.Ordinal);
+
+			return text;
+		}
 	}
 }

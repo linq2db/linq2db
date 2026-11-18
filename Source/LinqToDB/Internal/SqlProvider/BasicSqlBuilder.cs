@@ -514,7 +514,7 @@ namespace LinqToDB.Internal.SqlProvider
 
 			if (selectStatement.SelectQuery.QueryName is not null && SqlProviderFlags.IsNamingQueryBlockSupported)
 			{
-				QueryName = selectStatement.SelectQuery.QueryName;
+				QueryName = SanitizeCommentText(selectStatement.SelectQuery.QueryName);
 				TablePath = null;
 			}
 
@@ -859,7 +859,7 @@ namespace LinqToDB.Internal.SqlProvider
 			if (selectQuery?.QueryName is { } queryName)
 				StringBuilder
 					.Append(" /* ")
-					.Append(queryName)
+					.Append(SanitizeCommentText(queryName))
 					.Append(" */")
 					;
 		}
@@ -3298,8 +3298,9 @@ namespace LinqToDB.Internal.SqlProvider
 #if DEBUG
 								//SqlQuery.GetTableSource(field.Table);
 #endif
+								// named, not rendered: a table outside the statement is reached by no visitor, so nothing bounds its size
 								if (throwExceptionIfTableNotFound)
-									throw new LinqToDBException($"Table '{field.Table.ToDebugString()}' not found.");
+									throw new LinqToDBException(string.Create(CultureInfo.InvariantCulture, $"Table '{(field.Table is SqlTable sqlTable ? sqlTable.NameForLogging : field.Table.GetType().Name)}({field.Table.SourceID})' not found."));
 							}
 						}
 						else
@@ -4652,13 +4653,7 @@ namespace LinqToDB.Internal.SqlProvider
 
 			for (var i = 0; i < comment.Lines.Count; i++)
 			{
-				var line = comment.Lines[i];
-
-				// one pass can leave a delimiter behind ("**//" becomes "*/") and end the comment early
-				while (line.Contains("/*", StringComparison.Ordinal) || line.Contains("*/", StringComparison.Ordinal))
-					line = line.Replace("/*", "", StringComparison.Ordinal).Replace("*/", "", StringComparison.Ordinal);
-
-				sb.Append(line);
+				sb.Append(SanitizeCommentText(comment.Lines[i]));
 				if (i < comment.Lines.Count - 1)
 					sb.AppendLine();
 			}
@@ -4667,6 +4662,9 @@ namespace LinqToDB.Internal.SqlProvider
 
 			return sb;
 		}
+
+		/// <summary>Text written inside a comment or a hint: tag lines and query block names.</summary>
+		internal virtual string SanitizeCommentText(string text) => SqlComment.RemoveCommentDelimiters(text);
 
 		#endregion
 
@@ -5263,7 +5261,8 @@ namespace LinqToDB.Internal.SqlProvider
 			};
 		}
 
-		int  _testReplaceNumber;
+		int     _testReplaceNumber;
+		string? _testReplacePrefix;
 
 		void TryBuildSqlID(Sql.SqlID id)
 		{
@@ -5273,7 +5272,10 @@ namespace LinqToDB.Internal.SqlProvider
 			}
 			else
 			{
-				var testToReplace = string.Create(CultureInfo.InvariantCulture, $"$$${++_testReplaceNumber}$$$");
+				// the placeholder is replaced over the whole command, literals included, so a value must not be able to name it
+				_testReplacePrefix ??= Guid.NewGuid().ToString("N");
+
+				var testToReplace = string.Create(CultureInfo.InvariantCulture, $"$$${_testReplacePrefix}_{++_testReplaceNumber}$$$");
 
 				StringBuilder.Append(testToReplace);
 

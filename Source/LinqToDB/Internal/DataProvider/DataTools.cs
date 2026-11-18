@@ -57,6 +57,53 @@ namespace LinqToDB.Internal.DataProvider
 
 		static readonly char[] _escapes = { '\x0', '\'' };
 
+		/// <summary>
+		/// Writes <paramref name="value"/> for a Transact-SQL dialect, where a backslash directly before a line break inside a
+		/// string constant is a line continuation that drops both characters: the literal is closed after each such
+		/// backslash and the pieces are concatenated. A value without the pair is written as one piece, as before.
+		/// </summary>
+		internal static void ConvertStringToTSql(StringBuilder stringBuilder, string plusOperator, string value, string? maxOperand, Action<StringBuilder,string> appendPiece)
+		{
+			var split = IndexOfLineContinuation(value, 0);
+
+			if (split < 0)
+			{
+				appendPiece(stringBuilder, value);
+				return;
+			}
+
+			// concatenating non-max strings truncates the result, so a long value starts with a max-typed operand
+			if (maxOperand != null)
+				stringBuilder.Append(maxOperand).Append(' ').Append(plusOperator).Append(' ');
+
+			var start = 0;
+
+			while (true)
+			{
+				var end = split < 0 ? value.Length : split + 1;
+
+				if (start > 0)
+					stringBuilder.Append(' ').Append(plusOperator).Append(' ');
+
+				appendPiece(stringBuilder, value.Substring(start, end - start));
+
+				if (split < 0)
+					break;
+
+				start = end;
+				split = IndexOfLineContinuation(value, start);
+			}
+		}
+
+		static int IndexOfLineContinuation(string value, int start)
+		{
+			for (var i = value.IndexOf('\\', start); i >= 0 && i < value.Length - 1; i = value.IndexOf('\\', i + 1))
+				if (value[i + 1] is '\r' or '\n')
+					return i;
+
+			return -1;
+		}
+
 		public static void ConvertStringToSql(
 			StringBuilder stringBuilder,
 			string plusOperator,

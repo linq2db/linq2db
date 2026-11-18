@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Text;
+using System.Xml;
 
 using LinqToDB.Expressions;
 using LinqToDB.Internal.Common;
@@ -91,24 +92,59 @@ namespace LinqToDB.DataProvider.Oracle
 					var c = ed.Columns[i];
 					var conv = mappingSchema.ValueToSqlConverter;
 
+					// the document is element content: a string or char is its own text, not a trimmed SQL literal, and every
+					// value is escaped, or markup in it would close its element and add rows
 					converters[i] = (sb, obj) =>
 					{
 						var value = c.GetProviderValue(obj);
 
-						if (value is string && c.MemberType == typeof(string))
+						if (value is string text)
 						{
-							using var sbv = Pools.StringBuilder.Allocate();
-							var str = conv.Convert(sbv.Value, mappingSchema, null!, value).ToString();
-
-							if (str.Length > 2)
-								sb.Append(str.AsSpan(1, str.Length - 2));
+							AppendXmlText(sb, text);
+						}
+						else if (value is char ch)
+						{
+							AppendXmlText(sb, new string(ch, 1));
 						}
 						else
-							conv.Convert(sb, mappingSchema, null!, value);
+						{
+							using var sbv = Pools.StringBuilder.Allocate();
+							AppendXmlText(sb, conv.Convert(sbv.Value, mappingSchema, null!, value).ToString());
+						}
 					};
 				}
 
 				return o => ValueConverter(converters, o);
+			}
+
+			static void AppendXmlText(StringBuilder sb, string text)
+			{
+				for (var i = 0; i < text.Length; i++)
+				{
+					var ch = text[i];
+
+					switch (ch)
+					{
+						case '&': sb.Append("&amp;"); break;
+						case '<': sb.Append("&lt;");  break;
+						case '>': sb.Append("&gt;");  break;
+						default:
+							if (char.IsHighSurrogate(ch) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
+							{
+								sb.Append(ch).Append(text[++i]);
+							}
+							else if (!XmlConvert.IsXmlChar(ch))
+							{
+								throw new LinqToDBException(string.Create(CultureInfo.InvariantCulture, $"Character U+{(int)ch:X4} cannot be passed in an XML document."));
+							}
+							else
+							{
+								sb.Append(ch);
+							}
+
+							break;
+					}
+				}
 			}
 
 			public override void SetTable<TContext>(DataOptions options, TContext context, ISqlBuilder sqlBuilder, MappingSchema mappingSchema, SqlTable table, MethodCallExpression methodCall, Sql.ExpressionAttribute.ConvertFunc<TContext> converter)

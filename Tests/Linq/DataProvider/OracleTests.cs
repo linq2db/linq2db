@@ -1847,6 +1847,50 @@ namespace Tests.DataProvider
 
 #region XmlTable
 
+		enum XmlTextKind
+		{
+			[MapValue("A")] Alpha,
+			[MapValue("B")] Beta,
+		}
+
+		sealed class XmlTextRow
+		{
+			[Column] public int         Id   { get; set; }
+			[Column] public string?     Text { get; set; }
+			// the derived type text of a char member is Char2(1), and of NVarChar(1) VarChar2($1), which Oracle refuses
+			[Column(DbType = "NVARCHAR2(1)")]                  public char        Mark { get; set; }
+			[Column(DataType = DataType.VarChar,  Length = 1)] public XmlTextKind Kind { get; set; }
+		}
+
+		// the document is element content: markup in a value must stay a value, and a text-mapped enum reads back as itself
+		[Test]
+		public void XmlTableTextValuesRoundTrip([IncludeDataSources(TestProvName.AllOracle)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			XmlTextRow[] rows =
+			[
+				new() { Id = 1, Text = "nice post</c1></r><r><c0>9</c0><c1>forged", Mark = '<', Kind = XmlTextKind.Alpha },
+				new() { Id = 2, Text = "AT&T O'Brien a < b", Mark = '&', Kind = XmlTextKind.Beta },
+				new() { Id = 3, Text = "Ünïcödé text", Mark = 'Ä', Kind = XmlTextKind.Alpha },
+			];
+
+			var read = db
+				.OracleXmlTable(rows)
+				.OrderBy(r => r.Id)
+				.ToArray();
+
+			read.Length.ShouldBe(rows.Length);
+
+			for (var i = 0; i < rows.Length; i++)
+			{
+				read[i].Id.ShouldBe(rows[i].Id);
+				read[i].Text.ShouldBe(rows[i].Text);
+				read[i].Mark.ShouldBe(rows[i].Mark);
+				read[i].Kind.ShouldBe(rows[i].Kind);
+			}
+		}
+
 		[Test]
 		public void XmlTableTest1([IncludeDataSources(TestProvName.AllOracle)] string context)
 		{

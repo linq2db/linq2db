@@ -74,9 +74,11 @@ namespace LinqToDB.Internal.DataProvider.SqlCe
 			stringBuilder.Append(CultureInfo.InvariantCulture, $"nchar({value})");
 		}
 
+		// SQL CE reads a backslash before a line break inside a string constant as a line continuation, as T-SQL does
 		static void ConvertStringToSql(StringBuilder stringBuilder, string value)
 		{
-			DataTools.ConvertStringToSql(stringBuilder, "+", null, AppendConversionAction, value, null);
+			DataTools.ConvertStringToTSql(stringBuilder, "+", value, null,
+				static (sb, piece) => DataTools.ConvertStringToSql(sb, "+", null, AppendConversionAction, piece, null));
 		}
 
 		static void ConvertCharToSql(StringBuilder stringBuilder, char value)

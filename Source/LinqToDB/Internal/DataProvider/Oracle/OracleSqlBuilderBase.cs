@@ -639,7 +639,7 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 				if (selectQuery?.QueryName is {} queryName)
 					HintBuilder
 						.Append("QB_NAME(")
-						.Append(queryName)
+						.Append(SanitizeCommentText(queryName))
 						.Append(')')
 						;
 			}
@@ -647,7 +647,7 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 			{
 				StringBuilder
 					.Append(" /*+ QB_NAME(")
-					.Append(queryName)
+					.Append(SanitizeCommentText(queryName))
 					.Append(") */")
 					;
 			}

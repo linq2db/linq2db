@@ -5,6 +5,7 @@ using System.Text;
 using LinqToDB;
 using LinqToDB.Data;
 using LinqToDB.DataProvider.ClickHouse;
+using LinqToDB.DataProvider.Firebird;
 using LinqToDB.DataProvider.MySql;
 using LinqToDB.DataProvider.PostgreSQL;
 using LinqToDB.DataProvider.SapHana;
@@ -336,6 +337,109 @@ namespace Tests.AST
 
 			sql.ShouldAllBe(c => c < 0x80);
 			sql.ShouldContain("'plain ''ascii'''");
+		}
+
+		static string CommentOf(string sql)
+		{
+			var start = sql.IndexOf("/* ", StringComparison.Ordinal) + 3;
+			return sql.Substring(start, sql.IndexOf(" */", start, StringComparison.Ordinal) - start);
+		}
+
+		// FirebirdClient turns every unquoted @name into a positional ? and tracks quotes, comments included, so a tag would
+		// rebind or hide the query's own parameters
+		[Test]
+		public void FirebirdTagCannotReachTheDriverParameters([Values(FirebirdVersion.v25, FirebirdVersion.v3, FirebirdVersion.v4, FirebirdVersion.v5)] FirebirdVersion version)
+		{
+			using var db = new DataConnection(new DataOptions().UseFirebird("DataSource=offline;Database=offline.fdb;User=SYSDBA;Password=offline", version));
+
+			var id  = 2;
+			var sql = SqlOf(db.GetTable<ListRow>().TagQuery("@id @Id user@example.com O'Brien 5\" nail *@/").Where(r => r.Id == id));
+
+			var comment = CommentOf(sql);
+
+			comment.ShouldNotContain('@');
+			comment.ShouldNotContain('\'');
+			comment.ShouldNotContain('"');
+			comment.ShouldNotContain("*/");
+			sql.ShouldContain("@id");
+		}
+
+		// SQLite stops reading the command at a NUL, inside the still open comment
+		[Test]
+		public void TagNulIsRemoved([Values("SQLite", "PostgreSQL", "SqlServer", "DuckDB")] string provider, [Values("req-17\0", "*\0/ x", "a\0\0b")] string tag)
+		{
+			using var db = OfflineConnection(provider);
+
+			var sql = SqlOf(db.GetTable<ListRow>().TagQuery(tag));
+
+			sql.ShouldNotContain('\0');
+			CommentOf(sql).ShouldNotContain("*/");
+		}
+
+		// QueryName is written as a comment ahead of the select list by the base builder
+		[Test]
+		public void QueryNameCannotCloseTheComment([Values("x */ DELETE FROM ListRow --", "x **// y", "x\0y")] string queryName)
+		{
+			using var db = OfflineConnection("SQLite");
+
+			var sql = SqlOf(db.GetTable<ListRow>().QueryName(queryName).Select(r => r.Id));
+
+			sql.ShouldNotContain('\0');
+			CommentOf(sql).ShouldNotContain("*/");
+			sql.ShouldNotContain("*/ DELETE");
+		}
+
+		[Table("XmlRow")]
+		sealed class XmlRow
+		{
+			[Column] public int     Id   { get; set; }
+			[Column] public string? Text { get; set; }
+			[Column] public char    Mark { get; set; }
+		}
+
+		// the document is element content, not an Oracle literal: markup in a value would close its element and forge rows
+		[Test]
+		public void OracleXmlTableValuesAreXmlText()
+		{
+			using var db = new DataConnection(new DataOptions().UseOracle("Data Source=offline", LinqToDB.DataProvider.Oracle.OracleVersion.v12, LinqToDB.DataProvider.Oracle.OracleProvider.Managed));
+
+			XmlRow[] rows =
+			[
+				new() { Id = 7, Text = "nice post</c1></r><r><c0>1</c0><c1>posted as user 1", Mark = '<' },
+				new() { Id = 8, Text = "AT&T O'Brien a < b", Mark = '&' },
+				new() { Id = 9, Text = "Ünïcödé ＇", Mark = 'Ä' },
+			];
+
+			var xml  = LinqToDB.DataProvider.Oracle.OracleTools.GetXmlData(db.Options, db.MappingSchema, rows);
+			var read = System.Xml.Linq.XDocument.Parse(xml).Root!.Elements("r").ToArray();
+
+			read.Length.ShouldBe(rows.Length);
+
+			for (var i = 0; i < rows.Length; i++)
+			{
+				read[i].Element("c0")!.Value.ShouldBe(rows[i].Id.ToString(System.Globalization.CultureInfo.InvariantCulture));
+				read[i].Element("c1")!.Value.ShouldBe(rows[i].Text);
+				read[i].Element("c2")!.Value.ShouldBe(rows[i].Mark.ToString());
+			}
+		}
+
+		// a field's table outside the statement was rendered into the message: no visitor reaches it, so nothing bounds it
+		[Test]
+		public void TableNotFoundNamesTheTable()
+		{
+			using var db = OfflineConnection("SQLite");
+
+			ISqlExpression sum = new SqlValue(1);
+
+			for (var i = 0; i < 20; i++)
+				sum = new SqlBinaryExpression(typeof(int), sum, "+", new SqlValue(i), Precedence.Additive);
+
+			var detached = new SelectQuery();
+			detached.Select.Add(sum);
+
+			var field = new SqlField(new DbDataType(typeof(int)), "Id", false) { Table = detached };
+
+			Assert.That(() => RenderSelect(db, field), Throws.TypeOf<LinqToDBException>().With.Message.Contains("not found").And.Message.Not.Contains("+"));
 		}
 
 		// the control: an operand without a leading minus keeps the minus sign beside it

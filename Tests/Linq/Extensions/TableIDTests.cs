@@ -6,6 +6,8 @@ using LinqToDB.Remote;
 
 using NUnit.Framework;
 
+using Shouldly;
+
 namespace Tests.Extensions
 {
 	[TestFixture]
@@ -44,6 +46,24 @@ namespace Tests.Extensions
 					.Or.Contains("*** Parent ***")
 					.Or.Contains("*** `Parent` ***")
 					.Or.Contains("*** [Parent] ***"));
+		}
+
+		// a table id rendered before its table is written as a placeholder and replaced over the whole command afterwards,
+		// string literals included
+		[Test]
+		[RejectedWhenUntrusted(RemoteRejectionReason.TextNotInCatalog, SqlTextKind.Expression)]
+		public void ValueWithPlaceholderTextIsNotReplaced([DataSources(TestProvName.AllNativeAccess)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var value = "x$$$1$$$y";
+
+			var result = db.Parent
+				.TableID("pp")
+				.Select(p => new { Id = PrintSqlID(Sql.TableAlias("pp")), Value = Sql.ToSql(value) })
+				.First();
+
+			result.Value.ShouldBe(value);
 		}
 	}
 }

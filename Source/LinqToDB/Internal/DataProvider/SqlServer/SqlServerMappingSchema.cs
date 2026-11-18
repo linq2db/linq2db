@@ -310,7 +310,16 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 				DataType.Char or DataType.VarChar or DataType.Text => null,
 				_                                                  => "N",
 			};
-			DataTools.ConvertStringToSql(stringBuilder, "+", startPrefix, AppendConversionAction, value, null);
+			BuildStringLiteral(stringBuilder, "+", startPrefix, value);
+		}
+
+		// T-SQL reads a backslash before a line break inside a string constant as a line continuation and drops both
+		static void BuildStringLiteral(StringBuilder stringBuilder, string plusOperator, string? startPrefix, string value)
+		{
+			var maxOperand = value.Length <= 4000 ? null : startPrefix == null ? "CAST('' AS VARCHAR(MAX))" : "CAST(N'' AS NVARCHAR(MAX))";
+
+			DataTools.ConvertStringToTSql(stringBuilder, plusOperator, value, maxOperand,
+				(sb, piece) => DataTools.ConvertStringToSql(sb, plusOperator, startPrefix, AppendConversionAction, piece, null));
 		}
 
 		// SQL Server 2025: emit literal-split fragments joined by `||` (ANSI concat) instead of `+`.
@@ -321,7 +330,7 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 				DataType.Char or DataType.VarChar or DataType.Text => null,
 				_                                                  => "N",
 			};
-			DataTools.ConvertStringToSql(stringBuilder, "||", startPrefix, AppendConversionAction, value, null);
+			BuildStringLiteral(stringBuilder, "||", startPrefix, value);
 		}
 
 		static void ConvertCharToSql(StringBuilder stringBuilder, SqlDataType sqlDataType, char value)

@@ -262,6 +262,14 @@ namespace LinqToDB.Internal.DataProvider.Firebird
 			return sb.Append(value);
 		}
 
+		// FirebirdClient rewrites every @name outside quotes into a positional ? before sending, comments included, and its
+		// quote tracking spans comments too; removed before the delimiters, so a removal cannot form one ("*@/")
+		internal override string SanitizeCommentText(string text) =>
+			base.SanitizeCommentText(text
+				.Replace("@",  "", StringComparison.Ordinal)
+				.Replace("'",  "", StringComparison.Ordinal)
+				.Replace("\"", "", StringComparison.Ordinal));
+
 		protected override void BuildInsertOrUpdateQuery(SqlInsertOrUpdateStatement insertOrUpdate)
 		{
 			BuildInsertOrUpdateQueryAsMerge(insertOrUpdate, "FROM rdb$database");
