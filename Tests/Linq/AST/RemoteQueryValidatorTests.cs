@@ -1307,7 +1307,7 @@ namespace Tests.AST
 
 			// a CTE table field line is two delayed references and nothing else
 			for (var i = 0; i < 100_000; i++)
-				lines.Append(CultureInfo.InvariantCulture, $"{next + i} {(int)QueryElementType.SqlCteTableField} {table.Groups[1].Value} {table.Groups[1].Value}{nl}");
+				lines.Append(FormattableString.Invariant($"{next + i} {(int)QueryElementType.SqlCteTableField} {table.Groups[1].Value} {table.Groups[1].Value}{nl}"));
 
 			data = data.Insert(table.Index, lines.ToString());
 
@@ -1359,12 +1359,12 @@ namespace Tests.AST
 			var data = new StringBuilder();
 
 			for (var i = 1; i <= depth; i++)
-				data.Append(CultureInfo.InvariantCulture, $"{i} -3 ");
+				data.Append(FormattableString.Invariant($"{i} -3 "));
 
-			data.Append(CultureInfo.InvariantCulture, $"{depth + 1} -2 12:System.Int32");
+			data.Append(FormattableString.Invariant($"{depth + 1} -2 12:System.Int32"));
 
 			for (var i = depth + 1; i >= 1; i--)
-				data.Append(CultureInfo.InvariantCulture, $"\n{i}");
+				data.Append(FormattableString.Invariant($"\n{i}"));
 
 			data.Append('\n');
 
