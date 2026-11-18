@@ -1481,11 +1481,22 @@ namespace Tests.AST
 			return new SqlSelectStatement(query);
 		}
 
-		// a provider outside the library, whose parameter normalizer is not known to reshape names
-		sealed class ThirdPartySQLiteProvider() : LinqToDB.Internal.DataProvider.SQLite.SQLiteDataProvider(ProviderName.SQLiteMS, SQLiteProvider.Microsoft);
+		// a provider derived outside the library, keeping the library's parameter normalizer
+		sealed class DerivedSQLiteProvider() : LinqToDB.Internal.DataProvider.SQLite.SQLiteDataProvider(ProviderName.SQLiteMS, SQLiteProvider.Microsoft);
+
+		// a provider whose parameter normalizer is not known to reshape names
+		sealed class ThirdPartyNormalizerSQLiteProvider() : LinqToDB.Internal.DataProvider.SQLite.SQLiteDataProvider(ProviderName.SQLiteMS, SQLiteProvider.Microsoft)
+		{
+			public override LinqToDB.Internal.DataProvider.IQueryParametersNormalizer GetQueryParameterNormalizer() => new ThirdPartyNormalizer();
+		}
+
+		sealed class ThirdPartyNormalizer : LinqToDB.Internal.DataProvider.UniqueParametersNormalizer;
+
+		static string? ParameterNameOf(LinqServiceQuery query) =>
+			((SqlSelectStatement)query.Statement).SelectQuery.Select.Columns[0].Expression.ShouldBeOfType<SqlParameter>().Name;
 
 		// compiler-generated (VB closures, F# primary constructors) and non-ASCII parameter names are not rejected: a library
-		// provider's normalizer reshapes them as it does a direct query's, and another provider's are renamed here
+		// normalizer reshapes them as it does a direct query's, and another normalizer's are renamed here
 		[TestCase("$VB$Local_id",  "VBLocal_id")]
 		[TestCase("<Parameter>P",  "ParameterP")]
 		[TestCase("параметр",      "p")]
@@ -1494,15 +1505,24 @@ namespace Tests.AST
 		{
 			using var db         = CreateConnection();
 			using var thirdParty = new DataConnection(new DataOptions()
-				.UseConnectionString(new ThirdPartySQLiteProvider(), "Data Source=:memory:"));
+				.UseConnectionString(new ThirdPartyNormalizerSQLiteProvider(), "Data Source=:memory:"));
 
-			static string? NameOf(LinqServiceQuery query) =>
-				((SqlSelectStatement)query.Statement).SelectQuery.Select.Columns[0].Expression.ShouldBeOfType<SqlParameter>().Name;
-
-			NameOf(RoundTrip(db,         WithIdentifier(db, "ParameterName", name),         RemoteQueryPolicy.Create(db,         [_thisAssembly], null)))
+			ParameterNameOf(RoundTrip(db,         WithIdentifier(db, "ParameterName", name),         RemoteQueryPolicy.Create(db,         [_thisAssembly], null)))
 				.ShouldBe(name);
-			NameOf(RoundTrip(thirdParty, WithIdentifier(thirdParty, "ParameterName", name), RemoteQueryPolicy.Create(thirdParty, [_thisAssembly], null)))
+			ParameterNameOf(RoundTrip(thirdParty, WithIdentifier(thirdParty, "ParameterName", name), RemoteQueryPolicy.Create(thirdParty, [_thisAssembly], null)))
 				.ShouldBe(renamed);
+		}
+
+		// renaming here would run the library normalizer over another name than a direct query's, and the SQL would differ
+		[TestCase("абвгдеёжзиабвгдеёжзиz")]
+		[TestCase("Tests.Linq.InterfaceTests.IExplicitInterface<Tests.Linq.InterfaceTests.Issue4715Table>.ExplicitPropertyRW")]
+		public void ParameterNameOfDerivedProviderIsLeftToItsNormalizer(string name)
+		{
+			using var derived = new DataConnection(new DataOptions()
+				.UseConnectionString(new DerivedSQLiteProvider(), "Data Source=:memory:"));
+
+			ParameterNameOf(RoundTrip(derived, WithIdentifier(derived, "ParameterName", name), RemoteQueryPolicy.Create(derived, [_thisAssembly], null)))
+				.ShouldBe(name);
 		}
 
 		// an alias outside the shape is reduced as IIdentifierService.CorrectAlias reduces a direct query's

@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using LinqToDB.Analyzers;
 using LinqToDB.Common;
 using LinqToDB.Data;
+using LinqToDB.DataProvider;
 using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Mapping;
@@ -58,7 +59,8 @@ namespace LinqToDB.Internal.Remote
 			SqlTextQuoting.Dialect                                          Dialect,
 			Type                                                            ProviderType,
 			Dictionary<Type, (string Key, SqlExtensionArgumentRole Role)[]> BuilderRoles,
-			Assembly?                                                       OptionAssembly);
+			Assembly?                                                       OptionAssembly,
+			bool                                                            NormalizesParameterNames);
 
 		readonly MappingSchema              _schema;
 		readonly Dictionary<string,Assembly> _nameAssemblies;
@@ -79,9 +81,11 @@ namespace LinqToDB.Internal.Remote
 
 		readonly Dictionary<Type, (string Key, SqlExtensionArgumentRole Role)[]>       _builderRoles;
 		readonly Assembly?                                                             _optionAssembly;
+		readonly bool                                                                  _normalizesParameterNames;
 
 		RemoteQueryPolicy(Shared shared, string? configuration, SqlTextCatalog catalog)
 		{
+			_normalizesParameterNames = shared.NormalizesParameterNames;
 			_optionAssembly    = shared.OptionAssembly;
 			_builderRoles      = shared.BuilderRoles;
 			_providerType      = shared.ProviderType;
@@ -151,14 +155,33 @@ namespace LinqToDB.Internal.Remote
 				ProviderType      : connection.DataProvider.GetType(),
 				BuilderRoles      : builderRoles,
 				// only an already loaded FSharp.Core: a server that maps F# options has loaded it, and nothing is loaded here
-				OptionAssembly    : AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(static a => string.Equals(a.GetName().Name, FSharpCoreName, StringComparison.Ordinal)));
+				OptionAssembly    : AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(static a => string.Equals(a.GetName().Name, FSharpCoreName, StringComparison.Ordinal)),
+				NormalizesParameterNames : HasLibraryParameterNormalizer(connection.DataProvider));
+		}
+
+		// the normalizer decides the rendered names, not the provider type: a provider derived outside the library keeps the
+		// library's normalizer unless it overrides it, and renaming here would then make its SQL differ from a direct query's
+		static bool HasLibraryParameterNormalizer(IDataProvider provider)
+		{
+			if (provider.GetType().Assembly == typeof(DataConnection).Assembly)
+				return true;
+
+			try
+			{
+				return provider.GetQueryParameterNormalizer().GetType().Assembly == typeof(DataConnection).Assembly;
+			}
+			// a provider without parameters (ClickHouse) renders no names
+			catch (NotSupportedException)
+			{
+				return true;
+			}
 		}
 
 		/// <summary>
 		/// Whether the provider's own parameter normalizer gives every parameter a name of ASCII letters, digits and underscores:
-		/// a library provider's UniqueParametersNormalizer does, and its NoopQueryParametersNormalizer providers render no names.
+		/// a library UniqueParametersNormalizer does, and a NoopQueryParametersNormalizer provider renders no names.
 		/// </summary>
-		internal bool NormalizesParameterNames => _providerType.Assembly == typeof(DataConnection).Assembly;
+		internal bool NormalizesParameterNames => _normalizesParameterNames;
 
 		/// <summary>Gets the argument roles the provider or a mapping assembly declares for one of its own extension builders.</summary>
 		internal bool TryGetBuilderRoles(Type builderType, out (string Key, SqlExtensionArgumentRole Role)[] roles)
