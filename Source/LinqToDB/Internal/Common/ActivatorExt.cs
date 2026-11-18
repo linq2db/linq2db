@@ -63,6 +63,8 @@ namespace LinqToDB.Internal.Common
 		public static T CreateInstance<T>(Type type, bool nonPublic)
 			where T : class
 		{
+			EnsureAssignable<T>(type);
+
 			try
 			{
 #pragma warning disable RS0030 // Do not use banned APIs
@@ -106,6 +108,8 @@ namespace LinqToDB.Internal.Common
 		public static T CreateInstance<T>(Type type, params object?[]? args)
 			where T : class
 		{
+			EnsureAssignable<T>(type);
+
 			try
 			{
 #pragma warning disable RS0030 // Do not use banned APIs
@@ -120,6 +124,13 @@ namespace LinqToDB.Internal.Common
 			{
 				throw tex.InnerException;
 			}
+		}
+
+		// before the constructor runs: the type often comes from outside (a remote request, a server's info response)
+		static void EnsureAssignable<T>(Type type)
+		{
+			if (!typeof(T).IsAssignableFrom(type))
+				throw new LinqToDBException($"Type '{type.FullName}' must be assignable to '{typeof(T).FullName}'.");
 		}
 
 		#region ConstructorInfo Extensions
@@ -147,6 +158,8 @@ namespace LinqToDB.Internal.Common
 		public static T InvokeExt<T>(this ConstructorInfo ctor, object?[]? parameters)
 			where T : class
 		{
+			EnsureAssignable<T>(ctor.DeclaringType!);
+
 			try
 			{
 #pragma warning disable RS0030 // Do not use banned APIs
