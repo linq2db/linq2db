@@ -322,7 +322,7 @@ namespace LinqToDB.Internal.Remote
 
 			// checked before any resolver runs: generic and array types nest without bound otherwise. The role still decides
 			// what an unresolved name means, so an Object-role name is nulled, not rejected.
-			if (name.Length > MaxTypeNameLength || GetNestingDepth(name) > MaxTypeNesting)
+			if (IsTypeNameTooComplex(name, MaxTypeNameLength, MaxTypeNesting, MaxTypeBrackets))
 				return new UnresolvedType(name);
 
 			Type? type;
@@ -353,24 +353,35 @@ namespace LinqToDB.Internal.Remote
 
 		const int MaxTypeNameLength = 1024;
 		const int MaxTypeNesting    = 8;
+		// every array rank and generic argument list opens a bracket; Int32[][]... nests one level only
+		const int MaxTypeBrackets   = 32;
 
-		// deepest bracket nesting: generic argument lists and array ranks both open one
-		static int GetNestingDepth(string name)
+		/// <summary>
+		/// Whether a type name exceeds a length, a bracket nesting depth (generic argument lists and array ranks both open one)
+		/// or a bracket count (array ranks follow each other, so they count as brackets, not as depth).
+		/// </summary>
+		internal static bool IsTypeNameTooComplex(string name, int maxLength, int maxNesting, int maxBrackets)
 		{
-			int depth = 0, max = 0;
+			if (name.Length > maxLength)
+				return true;
+
+			int depth = 0, max = 0, brackets = 0;
 
 			foreach (var c in name)
 			{
 				if (c == '[')
+				{
+					brackets++;
 					max = Math.Max(max, ++depth);
+				}
 				else if (c == ']')
 					depth--;
 			}
 
-			return max;
+			return max > maxNesting || brackets > maxBrackets;
 		}
 
-		static int GetArrayDepth(Type type)
+		internal static int GetArrayDepth(Type type)
 		{
 			var depth = 0;
 

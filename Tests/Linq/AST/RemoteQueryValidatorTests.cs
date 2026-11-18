@@ -1467,18 +1467,25 @@ namespace Tests.AST
 			exception.Message.ShouldNotContain("CATALOG_ONLY_TEXT");
 		}
 
-		static object? ReadCount(DataConnection db, string data)
+		static object? ReadCount(DataConnection db, string data) => ReadCounts(db, data, 1)[0];
+
+		// reads several counts with one deserializer, as one request does
+		static object?[] ReadCounts(DataConnection db, string data, int count)
 		{
 			var type         = typeof(DataOptions).Assembly.GetType("LinqToDB.Internal.Remote.LinqServiceSerializer+QueryDeserializer", throwOnError: true)!;
 			var deserializer = Activator.CreateInstance(type, GetSerializer().Schema, db.MappingSchema, db.Options, Untrusted(db))!;
 			var flags        = BindingFlags.NonPublic | BindingFlags.Instance;
+			var readCount    = type.BaseType!.GetMethod("ReadCount", flags)!;
 
 			type.BaseType!.GetField("Str", flags)!.SetValue(deserializer, data);
 			type.BaseType!.GetField("Pos", flags)!.SetValue(deserializer, 0);
 
+			var counts = new object?[count];
+
 			try
 			{
-				return type.BaseType!.GetMethod("ReadCount", flags)!.Invoke(deserializer, null);
+				for (var i = 0; i < count; i++)
+					counts[i] = readCount.Invoke(deserializer, null);
 			}
 			catch (TargetInvocationException ex)
 			{
@@ -1487,6 +1494,91 @@ namespace Tests.AST
 					.Throw();
 				throw;
 			}
+
+			return counts;
+		}
+
+		// a deserializer of a trusted client (no policy), for its type resolution
+		static object? InvokeTrustedDeserializer(DataConnection db, string method, params object?[] args)
+		{
+			var type         = typeof(DataOptions).Assembly.GetType("LinqToDB.Internal.Remote.LinqServiceSerializer+QueryDeserializer", throwOnError: true)!;
+			var deserializer = Activator.CreateInstance(type, GetSerializer().Schema, db.MappingSchema, db.Options, null)!;
+
+			try
+			{
+				return type.BaseType!.GetMethod(method, BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(deserializer, args);
+			}
+			catch (TargetInvocationException ex)
+			{
+				ExceptionDispatchInfo
+					.Capture(ex.InnerException!)
+					.Throw();
+				throw;
+			}
+		}
+
+		static Type ArrayOfRank(int rank)
+		{
+			var type = typeof(int);
+
+			for (var i = 0; i < rank; i++)
+				type = type.MakeArrayType();
+
+			return type;
+		}
+
+		// array ranks are not bracket nesting: Int32[][]... measures one level and would resolve to a type of any rank
+		[Test]
+		public void ArrayRanksInTypeNameAreLimited()
+		{
+			using var db = CreateConnection();
+
+			var policy = Untrusted(db);
+
+			// control
+			policy.TryResolveName("System.Int32[][]", out _).ShouldBeTrue();
+
+			policy.TryResolveName("System.Int32" + string.Concat(Enumerable.Repeat("[]", 100)), out _).ShouldBeFalse();
+		}
+
+		// a trusted client's type names reach Type.GetType too, which recurses per nesting level
+		[Test]
+		public void TrustedTypeNameComplexityIsLimited()
+		{
+			using var db = CreateConnection();
+
+			// control
+			InvokeTrustedDeserializer(db, "ResolveType", NestedListName(2))
+				.ShouldBe(typeof(List<List<int>>));
+
+			Assert.That(() => InvokeTrustedDeserializer(db, "ResolveType", NestedListName(40)), Throws.TypeOf<LinqToDBException>());
+			Assert.That(() => InvokeTrustedDeserializer(db, "ResolveType", "System.Int32" + string.Concat(Enumerable.Repeat("[]", 100))), Throws.TypeOf<LinqToDBException>());
+		}
+
+		// a standalone array type record adds one rank to a type an earlier record defined, so a chain of records has no bound
+		[Test]
+		public void TrustedStandaloneArrayRankIsLimited()
+		{
+			using var db = CreateConnection();
+
+			// control
+			InvokeTrustedDeserializer(db, "GetArrayTypeEntry", ArrayOfRank(2))
+				.ShouldBe(ArrayOfRank(3));
+
+			Assert.That(() => InvokeTrustedDeserializer(db, "GetArrayTypeEntry", ArrayOfRank(40)), Throws.TypeOf<System.Runtime.Serialization.SerializationException>());
+		}
+
+		// each count fits the input left after it, but nested arrays could then allocate the request length once per level
+		[Test]
+		public void ElementCountsTogetherBeyondRequestLengthAreRejected()
+		{
+			using var db = CreateConnection();
+
+			// control: counts the request holds together
+			ReadCounts(db, " 2 2 abcd", 2)
+				.ShouldBe([2, 2]);
+
+			Assert.That(() => ReadCounts(db, " 4 4 4 aaaa", 3), Throws.TypeOf<LinqToDBException>());
 		}
 
 		[Test]

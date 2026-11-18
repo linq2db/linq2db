@@ -448,8 +448,18 @@ namespace LinqToDB.Internal.Remote
 						throw new LinqToDBException("Malformed remote request: element count exceeds the request length.");
 				}
 
+				// each element owns at least one character no other element owns (a nested array its own count), so the
+				// counts of one request together fit its length; each count alone would let nested arrays allocate the
+				// request length once per level
+				_elementTotal += value;
+
+				if (_elementTotal > Str.Length)
+					throw new LinqToDBException("Malformed remote request: element counts exceed the request length.");
+
 				return value;
 			}
+
+			long _elementTotal;
 
 			protected string? ReadString()
 			{
@@ -557,7 +567,14 @@ namespace LinqToDB.Internal.Remote
 
 			object? GetArrayTypeEntry(object? element)
 			{
-				return Policy == null ? GetArrayType((Type)element!) : Policy.ArrayEntry(element, GetArrayType);
+				if (Policy != null)
+					return Policy.ArrayEntry(element, GetArrayType);
+
+				// a standalone array type record adds one rank to a type an earlier record defined, so records chain without bound
+				if (RemoteQueryPolicy.GetArrayDepth((Type)element!) >= MaxArrayTypeNesting)
+					throw new SerializationException(string.Create(CultureInfo.InvariantCulture, $"Array type nesting is too deep (more than {MaxArrayTypeNesting} levels)."));
+
+				return GetArrayType((Type)element!);
 			}
 
 			protected object? ResolveStandaloneType(string? name) => ResolveTypeEntry(name);
@@ -735,6 +752,11 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 			{
 				if (str == null)
 					return null;
+
+				// Type.GetType recurses per nesting level and builds every array rank, also for a trusted client; the limits are
+				// looser than an untrusted client's (RemoteQueryPolicy.ResolveEntry)
+				if (RemoteQueryPolicy.IsTypeNameTooComplex(str, maxLength: 8192, maxNesting: 32, maxBrackets: 64))
+					throw new LinqToDBException("Malformed remote request: type name is too complex.");
 
 				Type? type = Type.GetType(str, false);
 
