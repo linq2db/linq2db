@@ -169,6 +169,11 @@ namespace Tests.AST
 			foreach (var column in columns)
 				query.Select.Add(column);
 
+			return RenderStatement(db, new SqlSelectStatement(query));
+		}
+
+		static string RenderStatement(DataConnection db, SqlStatement statement)
+		{
 			var provider     = db.DataProvider;
 			var sqlOptimizer = provider.GetSqlOptimizer(db.Options);
 			var factory      = sqlOptimizer.CreateSqlExpressionFactory(provider.MappingSchema, db.Options);
@@ -188,7 +193,7 @@ namespace Tests.AST
 
 			provider
 				.CreateSqlBuilder(provider.MappingSchema, db.Options)
-				.BuildSql(new SqlSelectStatement(query), sb, optimizationContext, new AliasesContext(), null, 0);
+				.BuildSql(statement, sb, optimizationContext, new AliasesContext(), null, 0);
 
 			return sb.ToString();
 		}
@@ -495,6 +500,33 @@ namespace Tests.AST
 				read[i].Element("c1")!.Value.ShouldBe(rows[i].Text);
 				read[i].Element("c2")!.Value.ShouldBe(rows[i].Mark.ToString());
 			}
+		}
+
+		[Table("NonAsciiDdlТаблица")]
+		sealed class NonAsciiDdlRow
+		{
+			[Column("TestИмя")] public int Value { get; set; }
+		}
+
+		// EXECUTE IMMEDIATE takes a PL/SQL string: a non-ASCII DDL body goes through UNISTR, but PL/SQL refuses the
+		// CAST(... AS CHAR(n CHAR)) a text literal gets in SQL
+		[Test]
+		public void OracleDynamicDdlWithNonAsciiNameIsPlSql([Values] bool drop)
+		{
+			using var db = new DataConnection(new DataOptions()
+				.UseOracle("Data Source=offline", LinqToDB.DataProvider.Oracle.OracleVersion.v12, LinqToDB.DataProvider.Oracle.OracleProvider.Managed));
+
+			var table = new SqlTable(db.MappingSchema.GetEntityDescriptor(typeof(NonAsciiDdlRow)))
+			{
+				TableOptions = drop ? TableOptions.DropIfExists : TableOptions.CreateIfNotExists,
+			};
+
+			SqlStatement statement = drop ? new SqlDropTableStatement(table) : new SqlCreateTableStatement(table);
+
+			var sql = RenderStatement(db, statement);
+
+			sql.ShouldContain("EXECUTE IMMEDIATE UNISTR('");
+			sql.ShouldNotContain("CAST(UNISTR");
 		}
 
 		// a field's table outside the statement was rendered into the message: no visitor reaches it, so nothing bounds it

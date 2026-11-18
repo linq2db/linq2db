@@ -403,7 +403,7 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 		{
 			var innerSql = WithStringBuilder(static build => build(), buildInnerSql);
 			StringBuilder.Append(leadIndent).Append("EXECUTE IMMEDIATE ");
-			BuildValue(null, innerSql);
+			OracleMappingSchema.ConvertPlSqlStringToSql(StringBuilder, innerSql);
 			StringBuilder.AppendLine(";");
 		}
 
@@ -536,7 +536,7 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 				ctx.this_.AppendIndent();
 			}, (this_: this, createTable));
 
-			BuildValue(null, body);
+			OracleMappingSchema.ConvertPlSqlStringToSql(StringBuilder, body);
 			StringBuilder.AppendLine(";");
 			Indent--;
 			StringBuilder

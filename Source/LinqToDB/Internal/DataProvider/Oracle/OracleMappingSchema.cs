@@ -157,6 +157,16 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 				BuildUnicodeString(stringBuilder, value.ToString(), national: false);
 		}
 
+		// a string written as PL/SQL text (the argument of EXECUTE IMMEDIATE): no CHAR(n) cast, which PL/SQL refuses and
+		// which dynamic SQL text does not need
+		internal static void ConvertPlSqlStringToSql(StringBuilder stringBuilder, string value)
+		{
+			if (IsAscii(value))
+				DataTools.ConvertStringToSql(stringBuilder, "||", null, AppendConversionAction, value, null);
+			else
+				BuildUnicodeString(stringBuilder, value, national: true, castToLiteralType: false);
+		}
+
 		static bool IsAscii(string value)
 		{
 			foreach (var c in value)
@@ -170,7 +180,7 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 		// can become the apostrophe that ends the literal. Text with a character above ASCII is written through UNISTR, whose
 		// argument is ASCII only, and cast back to the CHAR(n) / NCHAR(n) a text literal has, so blank-padded comparison
 		// semantics stay those of a literal. UNISTR takes at most 4000 bytes, so longer text is concatenated from parts.
-		static void BuildUnicodeString(StringBuilder stringBuilder, string value, bool national)
+		static void BuildUnicodeString(StringBuilder stringBuilder, string value, bool national, bool castToLiteralType = true)
 		{
 			const int MaxCastLength = 500; // CHAR(n CHAR) / NCHAR(n) stay under 2000 bytes for any charset
 			const int PartLength    = 700; // up to 5 ASCII characters per character, under 4000 per UNISTR argument
@@ -182,7 +192,7 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 				if (char.IsLowSurrogate(value[i]) && char.IsHighSurrogate(value[i - 1]))
 					length--;
 
-			var cast = length <= MaxCastLength;
+			var cast = castToLiteralType && length <= MaxCastLength;
 
 			if (cast)
 				stringBuilder.Append("CAST(");
