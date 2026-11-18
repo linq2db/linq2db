@@ -44,6 +44,9 @@ namespace Tests.Remote
 				// DataContextTests.TestNullConfiguration_* send no configuration name
 				AllowedConfigurations.Add(null);
 
+				// MiniProfilerTests.TestLinqService registers this configuration for its own provider
+				AllowedConfigurations.Add("test-linq-service-reader");
+
 				foreach (var provider in TestConfiguration.UserProviders)
 				{
 					AllowedConfigurations.Add(provider);

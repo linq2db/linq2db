@@ -117,7 +117,8 @@ namespace Tests
 
 						context.CurrentResult = testResult = passed;
 					}
-					else if (rejections.Length == 0 && _attribute.Partial)
+					// a case that ignored itself before sending anything (a driver without the feature) says nothing about the mark
+					else if (rejections.Length == 0 && (_attribute.Partial || testResult.ResultState.Status is TestStatus.Skipped or TestStatus.Inconclusive))
 						return testResult;
 					else if (rejections.Length == 0)
 						testResult.SetResult(ResultState.Failure, $"Expected an untrusted-client rejection {expected}, but the request was accepted. Remove the stale [{nameof(RejectedWhenUntrustedAttribute)}].\n\n{testResult.Message}");
