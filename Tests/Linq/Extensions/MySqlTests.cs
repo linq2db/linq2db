@@ -67,6 +67,7 @@ namespace Tests.Extensions
 
 		[Test]
 		[RejectedWhenUntrusted(RemoteRejectionReason.IdentifierNotMapped, Context = "MySql")]
+		[RejectedWhenUntrusted(RemoteRejectionReason.IdentifierNotMapped, Context = "MariaDB")]
 		public void TableSubQueryHintTest([IncludeDataSources(true, TestProvName.AllMySql)] string context,
 			[Values(
 				MySqlHints.Query.SemiJoin, MySqlHints.Query.NoSemiJoin
@@ -116,6 +117,7 @@ namespace Tests.Extensions
 
 		[Test]
 		[RejectedWhenUntrusted(RemoteRejectionReason.IdentifierNotMapped, Context = "MySql")]
+		[RejectedWhenUntrusted(RemoteRejectionReason.IdentifierNotMapped, Context = "MariaDB")]
 		public void SetVarHintTest([IncludeDataSources(true, TestProvName.AllMySql)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -164,6 +166,7 @@ namespace Tests.Extensions
 
 		[Test]
 		[RejectedWhenUntrusted(RemoteRejectionReason.TextNotInCatalog, SqlTextKind.ExtensionArgument, Context = "MySql")]
+		[RejectedWhenUntrusted(RemoteRejectionReason.TextNotInCatalog, SqlTextKind.ExtensionArgument, Context = "MariaDB")]
 		public void QueryHintFirstRowsTest([IncludeDataSources(true, TestProvName.AllMySql)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -183,6 +186,7 @@ namespace Tests.Extensions
 
 		[Test]
 		[RejectedWhenUntrusted(RemoteRejectionReason.TextNotInCatalog, SqlTextKind.ExtensionArgument, Context = "MySql")]
+		[RejectedWhenUntrusted(RemoteRejectionReason.TextNotInCatalog, SqlTextKind.ExtensionArgument, Context = "MariaDB")]
 		public void TableIndexHintTest([IncludeDataSources(true, TestProvName.AllMySql)] string context,
 			[Values(
 				"USE INDEX",
@@ -206,6 +210,7 @@ namespace Tests.Extensions
 
 		[Test]
 		[RejectedWhenUntrusted(RemoteRejectionReason.IdentifierNotMapped, Context = "MySql")]
+		[RejectedWhenUntrusted(RemoteRejectionReason.IdentifierNotMapped, Context = "MariaDB")]
 		public void QueryHintSemiJoinWithQueryBlockTest([IncludeDataSources(true, TestProvName.AllMySql)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -231,6 +236,7 @@ namespace Tests.Extensions
 
 		[Test]
 		[RejectedWhenUntrusted(RemoteRejectionReason.IdentifierNotMapped, Context = "MySql")]
+		[RejectedWhenUntrusted(RemoteRejectionReason.IdentifierNotMapped, Context = "MariaDB")]
 		public void QueryHintNoSemiJoinWithQueryBlockTest([IncludeDataSources(true, TestProvName.AllMySql)] string context)
 		{
 			using var db = GetDataContext(context);

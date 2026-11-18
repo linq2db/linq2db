@@ -174,6 +174,10 @@ namespace Tests.xUpdate
 		[RejectedWhenUntrusted(RemoteRejectionReason.IdentifierNotMapped, Context = "Oracle")]
 		[RejectedWhenUntrusted(RemoteRejectionReason.IdentifierNotMapped, Context = "DuckDB")]
 		[RejectedWhenUntrusted(RemoteRejectionReason.IdentifierNotMapped, Context = "SapHana")]
+		[RejectedWhenUntrusted(RemoteRejectionReason.IdentifierNotMapped, Context = "DB2")]
+		[RejectedWhenUntrusted(RemoteRejectionReason.IdentifierNotMapped, Context = "Firebird")]
+		[RejectedWhenUntrusted(RemoteRejectionReason.IdentifierNotMapped, Context = "Informix")]
+		[RejectedWhenUntrusted(RemoteRejectionReason.IdentifierNotMapped, Context = "Sybase")]
 		public void ExplicitInterfaceProperty_UpdateWhenMatched([MergeDataContextSource] string context)
 		{
 			var ms = new MappingSchema();

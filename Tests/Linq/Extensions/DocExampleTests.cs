@@ -34,6 +34,7 @@ namespace Tests.Extensions
 
 		[Test]
 		[RejectedWhenUntrusted(RemoteRejectionReason.IdentifierNotMapped, Context = "MySql")]
+		[RejectedWhenUntrusted(RemoteRejectionReason.IdentifierNotMapped, Context = "MariaDB")]
 		public void MySqlTest([IncludeDataSources(true, TestProvName.AllMySql)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -172,6 +173,7 @@ namespace Tests.Extensions
 
 		[Test]
 		[RejectedWhenUntrusted(RemoteRejectionReason.TextNotInCatalog, SqlTextKind.ExtensionArgument, Context = "MySql")]
+		[RejectedWhenUntrusted(RemoteRejectionReason.TextNotInCatalog, SqlTextKind.ExtensionArgument, Context = "MariaDB")]
 		[RejectedWhenUntrusted(RemoteRejectionReason.TextNotInCatalog, SqlTextKind.ExtensionArgument, Context = "Oracle")]
 		public void DatabaseSpecificTest([DataSources] string context)
 		{

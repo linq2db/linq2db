@@ -4,6 +4,7 @@ using System.Linq;
 
 using LinqToDB;
 using LinqToDB.Mapping;
+using LinqToDB.Remote;
 
 using NUnit.Framework;
 
@@ -872,6 +873,8 @@ namespace Tests.Linq
 		// A wide type has no room for both the integer digits a positive precision needs and the scale a negative
 		// one needs: a negative precision gets a type of its own, and one no type can hold fails instead of misrounding.
 		[Test]
+		// the boundary table gets a name of its own, outside the catalog
+		[RejectedWhenUntrusted(RemoteRejectionReason.TextNotInCatalog, SqlTextKind.TableName)]
 		public void Round23([IncludeDataSources(true, TestProvName.AllYdb)] string context)
 		{
 			var data = new[]
@@ -1546,6 +1549,8 @@ namespace Tests.Linq
 		// is sized as a computed value is: all must round every digit they hold. The table is written through a fully
 		// declared mapping, as a Precision-only one cannot be written over LinqService.
 		[Test]
+		// reads the full shape's table through another entity, a table name that entity does not map
+		[RejectedWhenUntrusted(RemoteRejectionReason.TextNotInCatalog, SqlTextKind.TableName)]
 #pragma warning disable NUnit4001
 		public void Round33([IncludeDataSources(true, TestProvName.AllYdb)] string context, [Values(MidpointRounding.ToEven, MidpointRounding.AwayFromZero)] MidpointRounding mp)
 #pragma warning restore NUnit4001
@@ -1581,6 +1586,8 @@ namespace Tests.Linq
 			ErrorTypeName = "Grpc.Core.RpcException", ErrorMessage = "Failed to convert type: Decimal(35,13) to Decimal(22,13)",
 			Details = "LinqServiceSerializer drops SqlBinaryExpression's precision/scale, so the server folds the non-mandatory narrowing casts")]
 		[Test]
+		// reads the full shape's table through another entity, a table name that entity does not map
+		[RejectedWhenUntrusted(RemoteRejectionReason.TextNotInCatalog, SqlTextKind.TableName)]
 #pragma warning disable NUnit4001
 		public void Round34([IncludeDataSources(true, TestProvName.AllYdb)] string context, [Values(MidpointRounding.ToEven, MidpointRounding.AwayFromZero)] MidpointRounding mp)
 #pragma warning restore NUnit4001
@@ -1614,6 +1621,8 @@ namespace Tests.Linq
 			ErrorTypeName = "Grpc.Core.RpcException", ErrorMessage = "Value does not fit into decimal",
 			Details = "LinqServiceSerializer drops SqlBinaryExpression's precision/scale, so the server folds the narrowing cast and the result keeps the work type")]
 		[Test]
+		// reads the full shape's table through another entity, a table name that entity does not map
+		[RejectedWhenUntrusted(RemoteRejectionReason.TextNotInCatalog, SqlTextKind.TableName)]
 #pragma warning disable NUnit4001
 		public void Round35([IncludeDataSources(true, TestProvName.AllYdb)] string context, [Values(MidpointRounding.ToEven, MidpointRounding.AwayFromZero)] MidpointRounding mp)
 #pragma warning restore NUnit4001
