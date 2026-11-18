@@ -11,25 +11,30 @@ namespace LinqToDB.Internal.Remote
 	/// </summary>
 	/// <remarks>
 	/// A clause may reference the clauses declared before it. It may reference itself only when it is recursive, and then
-	/// only from a set-operator branch of its body, not from the anchor. The statement's own query may reference any clause.
+	/// only from a UNION or UNION ALL branch of its body, not from the anchor; where the database reads every branch but the
+	/// last as an anchor (DuckDB), only from the last branch. The statement's own query may reference any clause.
 	/// </remarks>
 	sealed class CteReferenceCheck : QueryElementVisitor
 	{
 		readonly List<CteClause> _clauses;
+		readonly bool            _lastBranchOnly;
 
 		int          _current = -1;
 		bool         _selfAllowed;
 		SqlCteTable? _invalid;
 
-		CteReferenceCheck(List<CteClause> clauses) : base(VisitMode.ReadOnly)
+		CteReferenceCheck(List<CteClause> clauses, bool lastBranchOnly) : base(VisitMode.ReadOnly)
 		{
-			_clauses = clauses;
+			_clauses        = clauses;
+			_lastBranchOnly = lastBranchOnly;
 		}
 
 		/// <summary>Returns the first CTE reference of <paramref name="statement"/> outside the scope of its WITH clause.</summary>
-		public static SqlCteTable? FindInvalidReference(SqlStatement statement)
+		/// <param name="statement">Deserialized statement.</param>
+		/// <param name="lastBranchOnly">The database binds a self-reference outside the last branch to a table of that name.</param>
+		public static SqlCteTable? FindInvalidReference(SqlStatement statement, bool lastBranchOnly)
 		{
-			var check = new CteReferenceCheck((statement as SqlStatementWithQueryBase)?.With?.Clauses ?? []);
+			var check = new CteReferenceCheck((statement as SqlStatementWithQueryBase)?.With?.Clauses ?? [], lastBranchOnly);
 
 			for (var i = 0; i < check._clauses.Count && check._invalid == null; i++)
 			{
@@ -50,7 +55,7 @@ namespace LinqToDB.Internal.Remote
 
 		protected internal override IQueryElement VisitSqlSetOperator(SqlSetOperator element)
 		{
-			if (_current < 0 || _selfAllowed || !_clauses[_current].IsRecursive || _clauses[_current].Body?.SetOperators.Contains(element) != true)
+			if (_current < 0 || _selfAllowed || !_clauses[_current].IsRecursive || !IsRecursiveMember(_clauses[_current].Body, element))
 				return base.VisitSqlSetOperator(element);
 
 			_selfAllowed = true;
@@ -63,6 +68,17 @@ namespace LinqToDB.Internal.Remote
 			{
 				_selfAllowed = false;
 			}
+		}
+
+		// an INTERSECT or EXCEPT branch is no recursive member: DuckDB binds the name in it to a real table
+		bool IsRecursiveMember(SelectQuery? body, SqlSetOperator element)
+		{
+			if (body == null || element.Operation is not (SetOperation.Union or SetOperation.UnionAll))
+				return false;
+
+			var index = body.SetOperators.IndexOf(element);
+
+			return index >= 0 && (!_lastBranchOnly || index == body.SetOperators.Count - 1);
 		}
 
 		protected internal override IQueryElement VisitSqlCteTable(SqlCteTable element)

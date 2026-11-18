@@ -1126,7 +1126,7 @@ namespace Tests.AST
 				return query;
 			}
 
-			var first  = Clause("CTE_FIRST", isRecursive: shape is "RecursiveBranch" or "RecursiveAnchor");
+			var first  = Clause("CTE_FIRST", isRecursive: shape is "RecursiveBranch" or "RecursiveAnchor" or "RecursiveExceptBranch" or "RecursiveFirstOfTwo" or "RecursiveLastOfTwo");
 			var second = Clause("CTE_SECOND");
 			var with   = new SqlWithClause();
 
@@ -1139,6 +1139,20 @@ namespace Tests.AST
 				case "SelfNonRecursive": with.Clauses.Add(first);  first.Body = From(first);                         break;
 				case "RecursiveAnchor" : with.Clauses.Add(first);  first.Body = From(first);                         break;
 				case "RecursiveBranch" : with.Clauses.Add(first);  first.Body!.SetOperators.Add(new SqlSetOperator(From(first), SetOperation.UnionAll)); break;
+				case "RecursiveExceptBranch":
+					with.Clauses.Add(first);
+					first.Body!.SetOperators.Add(new SqlSetOperator(From(first), SetOperation.Except));
+					break;
+				case "RecursiveFirstOfTwo":
+					with.Clauses.Add(first);
+					first.Body!.SetOperators.Add(new SqlSetOperator(From(first), SetOperation.UnionAll));
+					first.Body!.SetOperators.Add(new SqlSetOperator(Clause("CTE_PLAIN").Body!, SetOperation.UnionAll));
+					break;
+				case "RecursiveLastOfTwo":
+					with.Clauses.Add(first);
+					first.Body!.SetOperators.Add(new SqlSetOperator(Clause("CTE_PLAIN").Body!, SetOperation.UnionAll));
+					first.Body!.SetOperators.Add(new SqlSetOperator(From(first), SetOperation.UnionAll));
+					break;
 			}
 
 			return new SqlSelectStatement(From(first)) { With = shape == "Undeclared" ? null : with };
@@ -1147,7 +1161,7 @@ namespace Tests.AST
 		// a CTE reference renders as the bare CTE name, so one outside the scope of its WITH clause would read a real table
 		[Test]
 		public void CteReferenceOutsideItsScopeIsRejected(
-			[Values("Undeclared", "Forward", "SelfNonRecursive", "RecursiveAnchor")] string shape,
+			[Values("Undeclared", "Forward", "SelfNonRecursive", "RecursiveAnchor", "RecursiveExceptBranch")] string shape,
 			[Values] bool trusted)
 		{
 			using var db = CreateConnection();
@@ -1188,6 +1202,51 @@ namespace Tests.AST
 
 			RoundTrip(db, CteStatement(shape), trusted ? null : Untrusted(db, _thisAssembly));
 		}
+
+		// as LinqService deserializes: with the serving connection's provider, whose dialect some checks depend on
+		static void DeserializeOnServer(DataConnection db, string data, RemoteQueryPolicy? policy)
+		{
+			var (_, deserialize, schema) = GetSerializer();
+
+			var withProvider = deserialize.DeclaringType!.GetMethod("Deserialize",
+				[typeof(MappingSchema), typeof(MappingSchema), typeof(DataOptions), typeof(string), typeof(RemoteQueryPolicy), typeof(LinqToDB.DataProvider.IDataProvider)]);
+
+			try
+			{
+				if (withProvider != null)
+					withProvider.Invoke(null, [schema, db.MappingSchema, db.Options, data, policy, db.DataProvider]);
+				else
+					deserialize.Invoke(null, [schema, db.MappingSchema, db.Options, data, policy]);
+			}
+			catch (TargetInvocationException ex)
+			{
+				ExceptionDispatchInfo
+					.Capture(ex.InnerException!)
+					.Throw();
+			}
+		}
+
+#if !NETFRAMEWORK
+		// DuckDB reads every UNION ALL branch of a recursive body but the last as an anchor, where the CTE's own name binds to a
+		// real table of that name; other providers take the recursive members after the anchor
+		[Test]
+		public void CteSelfReferenceOutsideTheLastBranchIsRejectedOnDuckDB([Values] bool trusted)
+		{
+			using var duckDB = IdentityConnection("DuckDB");
+			using var sqlite = CreateConnection();
+
+			var firstOfTwo = Serialize(CteStatement("RecursiveFirstOfTwo"));
+
+			// controls: the self-reference in the last branch on DuckDB, and in either branch elsewhere
+			DeserializeOnServer(duckDB, Serialize(CteStatement("RecursiveLastOfTwo")), trusted ? null : Untrusted(duckDB, _thisAssembly));
+			DeserializeOnServer(sqlite, firstOfTwo, trusted ? null : Untrusted(sqlite, _thisAssembly));
+
+			if (trusted)
+				Assert.That(() => DeserializeOnServer(duckDB, firstOfTwo, null), Throws.TypeOf<LinqToDBException>().With.Message.Contains("CTE"));
+			else
+				Assert.That(() => DeserializeOnServer(duckDB, firstOfTwo, Untrusted(duckDB, _thisAssembly)), Throws.TypeOf<RemoteRequestRejectedException>());
+		}
+#endif
 
 		static void Deserialize(DataConnection db, string data, RemoteQueryPolicy? policy)
 		{

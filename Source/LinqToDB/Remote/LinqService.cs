@@ -276,7 +276,7 @@ namespace LinqToDB.Remote
 				var db = CreateDataContext(configuration);
 				await using var _1 = db.ConfigureAwait(false);
 
-				var query = LinqServiceSerializer.Deserialize(SerializationMappingSchema, db.MappingSchema, db.Options, queryData, CreatePolicy(db, configuration));
+				var query = LinqServiceSerializer.Deserialize(SerializationMappingSchema, db.MappingSchema, db.Options, queryData, CreatePolicy(db, configuration), db.DataProvider);
 
 				ValidateQuery(query);
 
@@ -310,7 +310,7 @@ namespace LinqToDB.Remote
 				var db = CreateDataContext(configuration);
 				await using var _1 = db.ConfigureAwait(false);
 
-				var query = LinqServiceSerializer.Deserialize(SerializationMappingSchema, db.MappingSchema, db.Options, queryData, CreatePolicy(db, configuration));
+				var query = LinqServiceSerializer.Deserialize(SerializationMappingSchema, db.MappingSchema, db.Options, queryData, CreatePolicy(db, configuration), db.DataProvider);
 
 				ValidateQuery(query);
 
@@ -376,7 +376,7 @@ namespace LinqToDB.Remote
 				await using var _1 = db.ConfigureAwait(false);
 
 				var policy = CreatePolicy(db, configuration);
-				var query  = LinqServiceSerializer.Deserialize(SerializationMappingSchema, db.MappingSchema, db.Options, queryData, policy);
+				var query  = LinqServiceSerializer.Deserialize(SerializationMappingSchema, db.MappingSchema, db.Options, queryData, policy, db.DataProvider);
 
 				ValidateQuery(query);
 
@@ -414,7 +414,7 @@ namespace LinqToDB.Remote
 				await using var _1 = db.ConfigureAwait(false);
 
 				var data    = LinqServiceSerializer.DeserializeStringArray(SerializationMappingSchema, db.MappingSchema, db.Options, queryData);
-				var queries = data.Select(r => LinqServiceSerializer.Deserialize(SerializationMappingSchema, db.MappingSchema, db.Options, r, CreatePolicy(db, configuration))).ToArray();
+				var queries = data.Select(r => LinqServiceSerializer.Deserialize(SerializationMappingSchema, db.MappingSchema, db.Options, r, CreatePolicy(db, configuration), db.DataProvider)).ToArray();
 
 				foreach (var query in queries)
 					ValidateQuery(query);

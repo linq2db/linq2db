@@ -10,6 +10,7 @@ using System.Runtime.Serialization;
 using System.Text;
 
 using LinqToDB.Common;
+using LinqToDB.DataProvider;
 using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.SqlQuery;
@@ -41,7 +42,18 @@ namespace LinqToDB.Internal.Remote
 
 		public static LinqServiceQuery Deserialize(MappingSchema serializationSchema, MappingSchema contextSchema, DataOptions options, string str, RemoteQueryPolicy? policy)
 		{
-			return new QueryDeserializer(serializationSchema, contextSchema, options, policy).Deserialize(str);
+			return Deserialize(serializationSchema, contextSchema, options, str, policy, null);
+		}
+
+		/// <summary>Deserializes a request for <paramref name="provider"/>, the provider of the connection that runs it.</summary>
+		public static LinqServiceQuery Deserialize(MappingSchema serializationSchema, MappingSchema contextSchema, DataOptions options, string str, RemoteQueryPolicy? policy, IDataProvider? provider)
+		{
+			return new QueryDeserializer(serializationSchema, contextSchema, options, policy)
+			{
+				// DuckDB reads every branch of a recursive body but the last as an anchor
+				CteSelfReferenceInLastBranchOnly = provider is DataProvider.DuckDB.DuckDBDataProvider,
+			}
+			.Deserialize(str);
 		}
 
 		public static string Serialize(MappingSchema serializationSchema, LinqServiceResult result)
@@ -2190,6 +2202,8 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 			{
 			}
 
+			internal bool CteSelfReferenceInLastBranchOnly { get; init; }
+
 			DataOptions DeserializeOptions(DataOptions options)
 			{
 				// Must match SerializeOptions order. The integer token is read first so the greedy ReadInt is not
@@ -2259,7 +2273,7 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 						action();
 
 					// any client: a CTE reference outside its WITH clause would read the table of that name
-					if (CteReferenceCheck.FindInvalidReference(_statement) is { } reference)
+					if (CteReferenceCheck.FindInvalidReference(_statement, CteSelfReferenceInLastBranchOnly) is { } reference)
 					{
 						if (Policy == null)
 							throw new LinqToDBException($"Malformed remote request: CTE '{reference.Cte?.Name}' is referenced outside the scope of its WITH clause.");
