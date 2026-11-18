@@ -65,5 +65,28 @@ namespace Tests.Extensions
 
 			result.Value.ShouldBe(value);
 		}
+
+		// the builder of a set-operation part shares the parent's command text; with a placeholder per builder instance each
+		// part resolves its own table id, not the parent's
+		[Test]
+		[RejectedWhenUntrusted(RemoteRejectionReason.TextNotInCatalog, SqlTextKind.Expression)]
+		public void SetOperationPartsResolveTheirOwnTableID([DataSources(TestProvName.AllNativeAccess)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var parents  = db.Parent
+				.TableID("pp")
+				.Select(p => PrintSqlID(Sql.TableAlias("pp")));
+			var children = db.Child
+				.TableID("cc")
+				.Select(c => PrintSqlID(Sql.TableAlias("cc")));
+
+			parents
+				.Concat(children)
+				.ToList()
+				.Distinct()
+				.Count()
+				.ShouldBe(2);
+		}
 	}
 }
