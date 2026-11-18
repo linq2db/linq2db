@@ -146,6 +146,7 @@ namespace LinqToDB.Internal.Remote
 			var elements      = objects.OfType<IQueryElement>().ToList();
 			var mappedNames   = new HashSet<string>(StringComparer.Ordinal);
 			var mappedDbTypes = new HashSet<string>(policy.GetScalarDbTypes(), StringComparer.Ordinal);
+			var identities    = null as HashSet<string>;
 
 			foreach (var table in elements.OfType<SqlTable>())
 			{
@@ -161,16 +162,33 @@ namespace LinqToDB.Internal.Remote
 						if (column.DbType != null)
 							mappedDbTypes.Add(column.DbType);
 					}
+
+					// an insert into a table whose identity comes from a sequence carries the builder's identity expression
+					// (Firebird GEN_ID, Oracle .nextval, PostgreSQL and DuckDB nextval): accepted when it is exactly the
+					// text the server's builder writes, from validated table name parts and the server's sequence name
+					if (table.SqlTableType == SqlTableType.Table && policy.GetIdentityExpressionText(table, descriptor) is { } identity)
+						(identities ??= new(StringComparer.Ordinal)).Add(identity);
 				}
 			}
 
 			foreach (var element in elements)
-				Check(policy, element, mappedNames);
+				if (identities == null || !IsIdentityExpression(element, identities))
+					Check(policy, element, mappedNames);
 
 			foreach (var dbType in policy.DeferredDbTypes)
 				CheckDbType(policy, dbType, mappedDbTypes);
 
 			CheckResultColumns(policy, statement);
+		}
+
+		static bool IsIdentityExpression(IQueryElement element, HashSet<string> identities)
+		{
+			return element switch
+			{
+				SqlFragment   { Parameters.Length: 0 } fragment   => identities.Contains(fragment.Expr),
+				SqlExpression { Parameters.Length: 0 } expression => identities.Contains(expression.Expr),
+				_                                                 => false,
+			};
 		}
 
 		static void Check(RemoteQueryPolicy policy, IQueryElement element, HashSet<string> mappedNames)

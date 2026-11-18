@@ -193,7 +193,7 @@ namespace LinqToDB.Internal.DataProvider.DuckDB
 					MappingSchema.ConvertToSqlValue(sb.Value, null, DataOptions, BuildObjectName(new (), sequenceName, ConvertType.SequenceName, true, TableOptions.NotSet).ToString());
 					sb.Value.Append(')');
 
-					#pragma warning disable LINQ2DB0007 // built by the SQL builder on the server, after validation
+					#pragma warning disable LINQ2DB0007 // built before serialization; an untrusted request's text must equal the server builder's (RemoteQueryValidator)
 					return new SqlFragment(sb.Value.ToString());
 					#pragma warning restore LINQ2DB0007
 				}

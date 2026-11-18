@@ -82,9 +82,13 @@ namespace LinqToDB.Internal.Remote
 		readonly Dictionary<Type, (string Key, SqlExtensionArgumentRole Role)[]>       _builderRoles;
 		readonly Assembly?                                                             _optionAssembly;
 		readonly bool                                                                  _normalizesParameterNames;
+		readonly IDataProvider                                                         _dataProvider;
+		readonly DataOptions                                                           _options;
 
-		RemoteQueryPolicy(Shared shared, string? configuration, SqlTextCatalog catalog)
+		RemoteQueryPolicy(DataConnection connection, Shared shared, string? configuration, SqlTextCatalog catalog)
 		{
+			_dataProvider = connection.DataProvider;
+			_options      = connection.Options;
 			_normalizesParameterNames = shared.NormalizesParameterNames;
 			_optionAssembly    = shared.OptionAssembly;
 			_builderRoles      = shared.BuilderRoles;
@@ -111,13 +115,35 @@ namespace LinqToDB.Internal.Remote
 		/// <returns>Policy instance. An instance collects the violations of a single request.</returns>
 		public static RemoteQueryPolicy Create(DataConnection connection, IEnumerable<Assembly> mappingAssemblies, string? configuration, SqlTextCatalog? catalog = null, IEnumerable<Assembly>? sqlTextAssemblies = null)
 		{
-			return new RemoteQueryPolicy(CreateShared(connection, mappingAssemblies, sqlTextAssemblies), configuration, catalog ?? new SqlTextCatalog());
+			return new RemoteQueryPolicy(connection, CreateShared(connection, mappingAssemblies, sqlTextAssemblies), configuration, catalog ?? new SqlTextCatalog());
 		}
 
 		/// <summary>Creates the policy for one request from a <see cref="Shared"/> part built for the same provider, schema and assemblies.</summary>
-		internal static RemoteQueryPolicy Create(Shared shared, string? configuration, SqlTextCatalog catalog)
+		internal static RemoteQueryPolicy Create(DataConnection connection, Shared shared, string? configuration, SqlTextCatalog catalog)
 		{
-			return new RemoteQueryPolicy(shared, configuration, catalog);
+			return new RemoteQueryPolicy(connection, shared, configuration, catalog);
+		}
+
+		/// <summary>
+		/// Gets the text of the identity expression the server's SQL builder writes for <paramref name="table"/>, with the
+		/// sequence the server mapping gives its identity column: a client builds it the same way before sending an insert.
+		/// </summary>
+		internal string? GetIdentityExpressionText(SqlTable table, EntityDescriptor descriptor)
+		{
+			var sequence = descriptor.Columns.FirstOrDefault(static c => c.IsIdentity)?.SequenceName;
+
+			if (sequence == null)
+				return null;
+
+			// the request's sequence names are dropped on deserialization; the copy carries the server's
+			var serverTable = new SqlTable(table) { SequenceAttributes = [sequence] };
+
+			return _dataProvider.CreateSqlBuilder(_schema, _options).GetIdentityExpression(serverTable) switch
+			{
+				SqlFragment   { Parameters.Length: 0 } fragment   => fragment.Expr,
+				SqlExpression { Parameters.Length: 0 } expression => expression.Expr,
+				_                                                 => null,
+			};
 		}
 
 		internal static Shared CreateShared(DataConnection connection, IEnumerable<Assembly> mappingAssemblies, IEnumerable<Assembly>? sqlTextAssemblies)

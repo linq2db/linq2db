@@ -89,6 +89,12 @@ namespace Tests.AST
 			[Column, SequenceName("SEQ_ROW")] public int Id { get; set; }
 		}
 
+		sealed class IdentitySequenceRow
+		{
+			[Column, PrimaryKey, Identity, SequenceName("SEQ_IDENTITY_ROW")] public int Id    { get; set; }
+			[Column]                                                       public int Value { get; set; }
+		}
+
 		// no [Table]: the hierarchy is stored in the root's table, named after the root
 		[InheritanceMapping(Code = 1, Type = typeof(DerivedRow))]
 		[InheritanceMapping(Code = 2, Type = typeof(OtherRow))]
@@ -901,6 +907,61 @@ namespace Tests.AST
 			query.Select.Add(new SqlValue(1));
 
 			return new SqlSelectStatement(query);
+		}
+
+		static DataConnection IdentityConnection(string provider) => provider switch
+		{
+			"Firebird" => new DataConnection(new DataOptions()
+				.UseConnectionString(LinqToDB.DataProvider.Firebird.FirebirdTools.GetDataProvider(LinqToDB.DataProvider.Firebird.FirebirdVersion.v5), "Database=offline")),
+			"DuckDB"   => new DataConnection(new DataOptions()
+				.UseConnectionString(LinqToDB.DataProvider.DuckDB.DuckDBTools.GetDataProvider(), "Data Source=:memory:")),
+			_          => OfflineConnection(provider),
+		};
+
+		// the insert a client sends for a sequence identity (QueryRunner.Insert): the identity column is set to the expression
+		// its own SQL builder writes, sent as a fragment
+		static SqlInsertStatement InsertWithIdentity(DataConnection db, Func<string, string>? editText = null)
+		{
+			var table    = new SqlTable(db.MappingSchema.GetEntityDescriptor(typeof(IdentitySequenceRow)));
+			var identity = ((IDataContext)db).CreateSqlBuilder().GetIdentityExpression(table).ShouldBeOfType<SqlFragment>();
+#pragma warning disable LINQ2DB0007 // the test edits the text a client builder wrote
+			var fragment = editText == null ? identity : new SqlFragment(editText(identity.Expr));
+#pragma warning restore LINQ2DB0007
+			var insert   = new SqlInsertStatement { Insert = { Into = table } };
+
+			insert.Insert.Items.Add(new SqlSetExpression(table.Fields.First(static f => f.PhysicalName == nameof(IdentitySequenceRow.Id)), fragment));
+
+			return insert;
+		}
+
+		[TestCase("Firebird")]
+		[TestCase("Oracle")]
+		[TestCase("PostgreSQL")]
+#if !NETFRAMEWORK
+		[TestCase("DuckDB")]
+#endif
+		public void IdentityExpressionOfMappedSequenceIsAccepted(string provider)
+		{
+			using var db = IdentityConnection(provider);
+
+			RoundTrip(db, InsertWithIdentity(db), Untrusted(db, _thisAssembly));
+		}
+
+		[TestCase("Firebird")]
+		[TestCase("Oracle")]
+		[TestCase("PostgreSQL")]
+#if !NETFRAMEWORK
+		[TestCase("DuckDB")]
+#endif
+		public void IdentityExpressionOfOtherSequenceIsRejected(string provider)
+		{
+			using var db = IdentityConnection(provider);
+
+			var statement = InsertWithIdentity(db, static text => text.Replace("SEQ_IDENTITY_ROW", "OTHER_SEQUENCE", StringComparison.Ordinal));
+
+			RejectedUnlessTrusted(db, statement, Untrusted(db, _thisAssembly))
+				.Rejections
+				.ShouldContain(static r => r.Kind == SqlTextKind.Fragment && r.Text.Contains("OTHER_SEQUENCE", StringComparison.Ordinal));
 		}
 
 		const string TableExpression = "{0} {1}";

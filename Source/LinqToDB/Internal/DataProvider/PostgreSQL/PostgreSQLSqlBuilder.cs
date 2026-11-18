@@ -239,7 +239,7 @@ namespace LinqToDB.Internal.DataProvider.PostgreSQL
 					sb.Value.Append(')');
 
 					// it could have type, but we don't care about it
-					#pragma warning disable LINQ2DB0007 // built by the SQL builder on the server, after validation
+					#pragma warning disable LINQ2DB0007 // built before serialization; an untrusted request's text must equal the server builder's (RemoteQueryValidator)
 					return new SqlFragment(sb.Value.ToString());
 					#pragma warning restore LINQ2DB0007
 				}

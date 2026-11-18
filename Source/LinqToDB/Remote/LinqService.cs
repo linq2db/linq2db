@@ -110,7 +110,7 @@ namespace LinqToDB.Remote
 			if (TrustedClient)
 				return null;
 
-			var policy = RemoteQueryPolicy.Create(GetSharedPolicy(db), configuration, SqlText);
+			var policy = RemoteQueryPolicy.Create(db, GetSharedPolicy(db), configuration, SqlText);
 
 			ReportStaleRemovals(configuration, policy);
 
