@@ -78,6 +78,13 @@ namespace Tests.Analyzers.Internal
 				{
 					public static object FromSql<T>(System.FormattableString sql) => null!;
 				}
+
+				// the parameter names are the library's: dbType on the constructor, dbName on WithDbType
+				readonly struct DbDataType
+				{
+					public DbDataType(System.Type systemType, string dbType) { }
+					public DbDataType WithDbType(string? dbName) => this;
+				}
 			}
 
 			namespace Subject
@@ -187,6 +194,22 @@ namespace Tests.Analyzers.Internal
 					}
 			""",
 			"Fragment - {0} DESC");
+
+		// a constant DbType given to DbDataType is catalogued under either spelling of the parameter
+		[Test]
+		public Task ConstantDbTypeIsCatalogued() => ShouldGenerate("""
+					public static DbDataType M(DbDataType type)
+					{
+						return type.WithDbType("datetime Hour to Hour");
+					}
+
+					public static DbDataType N()
+					{
+						return new DbDataType(typeof(int), "REAL_VECTOR");
+					}
+			""",
+			"DbType - datetime Hour to Hour",
+			"DbType - REAL_VECTOR");
 
 		// G3: `??=` on a [SqlText] property catalogues the assigned value
 		[Test]

@@ -1,5 +1,9 @@
 # SQL text the generated catalog lets untrusted LinqService clients send. Checked by LINQ2DB0008 on every build:
 # update it with the lines the diagnostic reports, and review each change as a change to what clients may send.
+DbType	Informix	datetime Hour to Hour
+DbType	Informix	datetime Hour to Second
+DbType	Informix	datetime Minute to Minute
+DbType	Informix	datetime Second to Second
 DbType	SapHana	REAL_VECTOR
 Expression	-	(CAST({1} as DATE) - CAST({0} as DATE)) * 1440
 Expression	-	(CAST({1} as DATE) - CAST({0} as DATE)) * 24

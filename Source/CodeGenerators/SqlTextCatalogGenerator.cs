@@ -308,7 +308,8 @@ namespace CodeGenerators
 
 			foreach (var argument in arguments)
 			{
-				if (string.Equals(argument.Parameter?.Name, "dbType", StringComparison.Ordinal)
+				// the constructors name the parameter dbType, WithDbType names it dbName
+				if (argument.Parameter?.Name is "dbType" or "dbName"
 					&& argument.Value.ConstantValue is { HasValue: true, Value: string { Length: > 0 } dbType })
 				{
 					result.Add(new Item(DbTypeKind, dbType, GetPartition(containing), containing?.ContainingType?.Name, false));
