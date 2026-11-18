@@ -85,6 +85,20 @@ namespace LinqToDB.Data
 
 		internal static ConcurrentDictionary<string,DataOptions> ConnectionOptionsByConfigurationString = new(StringComparer.Ordinal);
 
+		// a name that resolves to no configuration is not cached: the cache would otherwise keep every name a caller passes,
+		// and a remote client chooses the name
+		internal static DataOptions GetConfigurationOptions(string configurationString)
+		{
+			if (ConnectionOptionsByConfigurationString.TryGetValue(configurationString, out var options))
+				return options;
+
+			options = new(new(ConfigurationString: configurationString));
+
+			return Configuration.Info.ContainsKey(configurationString)
+				? ConnectionOptionsByConfigurationString.GetOrAdd(configurationString, options)
+				: options;
+		}
+
 		internal sealed class ConfigurationInfo
 		{
 			readonly bool    _dataProviderSet;

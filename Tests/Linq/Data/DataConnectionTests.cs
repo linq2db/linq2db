@@ -60,6 +60,33 @@ namespace Tests.Data
 			}
 		}
 
+		static ConcurrentDictionary<string, DataOptions> ConfigurationOptionsCache =>
+			(ConcurrentDictionary<string, DataOptions>)typeof(DataConnection)
+				.GetField("ConnectionOptionsByConfigurationString", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
+				.GetValue(null)!;
+
+		// a remote client chooses the configuration name, so a name that resolves to nothing must not stay in the cache
+		[Test]
+		public void UnknownConfigurationIsNotCached()
+		{
+			// control: a defined configuration is cached
+			using (new DataConnection(DataConnection.DefaultConfiguration))
+				Assert.That(ConfigurationOptionsCache.ContainsKey(DataConnection.DefaultConfiguration!), Is.True);
+
+			var unknown = "UnknownConfiguration_" + Guid.NewGuid().ToString("N");
+
+			try
+			{
+				using var db = new DataConnection(unknown);
+			}
+			catch (LinqToDBException)
+			{
+				// the name is not defined
+			}
+
+			Assert.That(ConfigurationOptionsCache.ContainsKey(unknown), Is.False);
+		}
+
 		[Test]
 		public void Test3([IncludeDataSources(
 			ProviderName.SqlServer2008,

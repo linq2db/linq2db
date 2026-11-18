@@ -49,11 +49,7 @@ namespace LinqToDB
 		public DataContext(string? configurationString)
 			: this(configurationString == null
 				? DataConnection.DefaultDataOptions
-				: DataConnection.ConnectionOptionsByConfigurationString
-					.GetOrAdd(
-						configurationString,
-						cs => new(new(ConfigurationString: cs))
-					)
+				: DataConnection.GetConfigurationOptions(configurationString)
 			)
 		{
 		}
