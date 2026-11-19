@@ -19,6 +19,7 @@ using LinqToDB.DataProvider.SqlCe;
 using LinqToDB.DataProvider.SqlServer;
 using LinqToDB.DataProvider.Sybase;
 using LinqToDB.Internal.DataProvider;
+using LinqToDB.Internal.DataProvider.DB2;
 using LinqToDB.Internal.SqlProvider;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Mapping;
@@ -55,7 +56,7 @@ namespace Tests.AST
 		{
 			"Access"     => Offline(AccessTools.GetDataProvider(AccessVersion.Ace, AccessProvider.OleDb)),
 			"SQLite"     => Offline(SQLiteTools.GetDataProvider(SQLiteProvider.Microsoft)),
-			"SqlCe"      => Offline(SqlCeTools.GetDataProvider()),
+			"SqlCe"      => OfflineSqlCe(),
 			"SqlServer"  => Offline(SqlServerTools.GetDataProvider(SqlServerVersion.v2022, SqlServerProvider.MicrosoftDataSqlClient)),
 			"Sybase"     => Offline(SybaseTools.GetDataProvider(SybaseProvider.DataAction)),
 			"DB2"        => Offline(DB2Tools.GetDataProvider(DB2Version.LUW)),
@@ -78,6 +79,24 @@ namespace Tests.AST
 #else
 			return Offline(LinqToDB.DataProvider.DuckDB.DuckDBTools.GetDataProvider());
 #endif
+		}
+
+		// the SqlCe provider loads System.Data.SqlServerCe when it is created; most CI runners do not have it
+		static DataConnection OfflineSqlCe()
+		{
+			IDataProvider provider;
+
+			try
+			{
+				provider = SqlCeTools.GetDataProvider();
+			}
+			catch (Exception ex) when (ex.GetBaseException() is InvalidOperationException)
+			{
+				Assert.Ignore("System.Data.SqlServerCe is not installed.");
+				return null!;
+			}
+
+			return Offline(provider);
 		}
 
 		static string SqlWithTableName(DataConnection db, string tableName) =>
@@ -258,6 +277,83 @@ namespace Tests.AST
 
 			sql.ShouldContain("OBJECT_ID(N'Q''); DROP TABLE X; --')");
 			sql.ShouldContain("CREATE TABLE [Q''); DROP TABLE X; --]");
+		}
+
+		[Test]
+		public void SqlServerObjectIdArgumentIsAStringLiteral([Values] bool drop)
+		{
+			// 2016+ drops with DROP TABLE IF EXISTS
+			using var db = Offline(SqlServerTools.GetDataProvider(SqlServerVersion.v2014, SqlServerProvider.MicrosoftDataSqlClient));
+
+			var table = new SqlTable(db.MappingSchema.GetEntityDescriptor(typeof(QuotingRow)))
+			{
+				TableName    = new SqlObjectName("Q'); DROP TABLE X; --"),
+				TableOptions = drop ? TableOptions.DropIfExists : TableOptions.CreateIfNotExists,
+			};
+
+			SqlStatement statement = drop ? new SqlDropTableStatement(table) : new SqlCreateTableStatement(table);
+
+			RenderStatement(db, statement)
+				.ShouldContain("OBJECT_ID(N'[Q''); DROP TABLE X; --]', N'U')");
+		}
+
+		[Table("QuotingIdentityRow")]
+		sealed class QuotingIdentityRow
+		{
+			[Column, Identity] public int Id { get; set; }
+		}
+
+		// the identity sequence is named after the table, and nextval takes the name as a string literal
+		[Test]
+		public void DuckDBSequenceNameInNextvalIsAStringLiteral([Values] bool truncate)
+		{
+			using var db = OfflineConnection("DuckDB");
+
+			var table = new SqlTable(db.MappingSchema.GetEntityDescriptor(typeof(QuotingIdentityRow)))
+			{
+				TableName = new SqlObjectName("Q'); DROP TABLE X; --"),
+			};
+
+			SqlStatement statement = truncate
+				? new SqlTruncateTableStatement { Table = table, ResetIdentity = true }
+				: new SqlCreateTableStatement(table);
+
+			RenderStatement(db, statement)
+				.ShouldContain(truncate
+					? "nextval('\"Q''); DROP TABLE X; --_Id_seq_reset\"')"
+					: "NEXTVAL('\"Q''); DROP TABLE X; --_Id_seq\"')");
+		}
+
+		[Test]
+		public void PostgreSQLSequenceNameInNextvalIsAStringLiteral()
+		{
+			using var db = OfflineConnection("PostgreSQL");
+
+			db.DataProvider.CreateSqlBuilder(db.MappingSchema, db.Options)
+				.GetReserveSequenceValuesSql(1, "Q'); DROP TABLE X; --")
+				.ShouldContain("nextval('\"Q''); DROP TABLE X; --\"')");
+		}
+
+		sealed class DB2SchemaFilter(DB2DataProvider provider) : DB2LUWSchemaProvider(provider)
+		{
+			public string Render(string[] included, string[] excluded)
+			{
+				IncludedSchemas = new(included, StringComparer.Ordinal);
+				ExcludedSchemas = new(excluded, StringComparer.Ordinal);
+
+				return GetSchemaFilter("S");
+			}
+		}
+
+		// the schema names of GetSchemaOptions are compared as string literals in the DB2 catalog queries
+		[Test]
+		public void DB2SchemaFilterNamesAreStringLiterals()
+		{
+			using var db = OfflineConnection("DB2");
+
+			new DB2SchemaFilter((DB2DataProvider)db.DataProvider)
+				.Render(["A'); DROP TABLE X; --"], ["B'C"])
+				.ShouldBe("S IN ('A''); DROP TABLE X; --') AND S NOT IN ('B''C')");
 		}
 	}
 }

@@ -231,7 +231,7 @@ namespace LinqToDB.Internal.DataProvider.DuckDB
 
 				var seqName = GetIdentitySequenceName(tableName, field.PhysicalName);
 				StringBuilder.Append(" DEFAULT NEXTVAL('\"");
-				StringBuilder.Append(seqName.Replace("\"", "\"\"", StringComparison.Ordinal));
+				StringBuilder.Append(seqName.Replace("\"", "\"\"", StringComparison.Ordinal).Replace("'", "''", StringComparison.Ordinal));
 				StringBuilder.Append("\"')");
 			}
 		}
@@ -425,7 +425,9 @@ namespace LinqToDB.Internal.DataProvider.DuckDB
 					StringBuilder.Append(" ALTER COLUMN ");
 					Convert(StringBuilder, field.PhysicalName, ConvertType.NameToQueryField);
 					StringBuilder.Append(" SET DEFAULT nextval('");
+					var nameStart = StringBuilder.Length;
 					Convert(StringBuilder, newSeqName, ConvertType.SequenceName);
+					StringBuilder.Replace("'", "''", nameStart, StringBuilder.Length - nameStart);
 					StringBuilder.AppendLine("');");
 				}
 			}

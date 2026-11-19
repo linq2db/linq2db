@@ -575,19 +575,21 @@ namespace LinqToDB.Internal.DataProvider.DB2
 
 				if (IncludedSchemas.Count != 0)
 				{
-					sql += string.Format(CultureInfo.InvariantCulture, " IN ({0})", string.Join(", ", IncludedSchemas.Select(n => '\'' + n + '\'')));
+					sql += string.Format(CultureInfo.InvariantCulture, " IN ({0})", string.Join(", ", IncludedSchemas.Select(ToLiteral)));
 
 					if (ExcludedSchemas.Count != 0)
 						sql += " AND " + schemaNameField;
 				}
 
 				if (ExcludedSchemas.Count != 0)
-					sql += string.Format(CultureInfo.InvariantCulture, " NOT IN ({0})", string.Join(", ", ExcludedSchemas.Select(n => '\'' + n + '\'')));
+					sql += string.Format(CultureInfo.InvariantCulture, " NOT IN ({0})", string.Join(", ", ExcludedSchemas.Select(ToLiteral)));
 
 				return sql;
 			}
 
-			return $"{schemaNameField} = '{DefaultSchema}'";
+			return $"{schemaNameField} = {ToLiteral(DefaultSchema)}";
+
+			static string ToLiteral(string? name) => "'" + name?.Replace("'", "''", StringComparison.Ordinal) + "'";
 		}
 
 		protected override string BuildTableFunctionLoadTableSchemaCommand(ProcedureSchema procedure, string commandText)
