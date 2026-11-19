@@ -103,7 +103,17 @@ namespace LinqToDB.Internal.DataProvider.SQLite
 
 		static void ConvertStringToSql(StringBuilder stringBuilder, string value)
 		{
-			DataTools.ConvertStringToSql(stringBuilder, "+", null, AppendConversionAction, value, null);
+			// a char() chain nests one level per NUL and SQLite refuses it past its expression depth limit (1000), so the
+			// whole value goes as one cast of its UTF-8 bytes
+			if (value.Contains('\0', StringComparison.Ordinal))
+			{
+				stringBuilder.Append("CAST(");
+				ConvertBinaryToSql(stringBuilder, Encoding.UTF8.GetBytes(value));
+				stringBuilder.Append(" AS TEXT)");
+				return;
+			}
+
+			DataTools.ConvertStringToSql(stringBuilder, "||", null, AppendConversionAction, value, null);
 		}
 
 		static void ConvertCharToSql(StringBuilder stringBuilder, char value)

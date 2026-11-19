@@ -339,6 +339,20 @@ namespace Tests.AST
 			sql.ShouldContain("''''");
 		}
 
+		// a NUL was joined with + (numeric addition, which turned the value into a number), and a char() per NUL nests past
+		// SQLite's expression depth limit
+		[Test]
+		public void SQLiteNulIsOneFlatCast()
+		{
+			using var db = OfflineConnection("SQLite");
+
+			var sql = RenderSelect(db, new SqlValue(typeof(string), "a\0'b"), new SqlValue(typeof(string), "a'b"));
+
+			sql.ShouldContain("CAST(X'61002762' AS TEXT)");
+			sql.ShouldNotContain("char(");
+			sql.ShouldContain("'a''b'");
+		}
+
 		// SAP HANA writes a HanaDecimal's own text, which is accepted only as a number (the converter needs the driver, the check does not)
 		[TestCase("0",                     true)]
 		[TestCase("10.5",                  true)]

@@ -63,5 +63,18 @@ namespace Tests.Linq
 				.Select(() => Sql.ToSql(value))
 				.ShouldBe(value);
 		}
+
+		// SQLite joined with + (numeric addition), and nested one char() per NUL past its expression depth limit
+		[Test]
+		public void NulRoundTrips([IncludeDataSources(TestProvName.AllSQLite)] string context, [Values(1, 2000)] int count)
+		{
+			using var db = GetDataContext(context);
+
+			var value = "a" + new string('\0', count) + "b";
+
+			db
+				.Select(() => Sql.ToSql(value))
+				.ShouldBe(value);
+		}
 	}
 }
