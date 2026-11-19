@@ -210,12 +210,21 @@ namespace Tests.AST
 				.UseSQLite("Data Source=offline")),
 			"ClickHouse" => new DataConnection(new DataOptions()
 				.UseClickHouse("Host=offline", ClickHouseProvider.ClickHouseDriver)),
-			"DuckDB"     => new DataConnection(new DataOptions()
-				.UseDuckDB("Data Source=offline")),
+			"DuckDB"     => OfflineDuckDB(),
 			"Ydb"        => new DataConnection(new DataOptions()
 				.UseYdb("Endpoint=grpc://offline:2136;Database=/local")),
 			_            => throw new ArgumentOutOfRangeException(nameof(provider)),
 		};
+
+		static DataConnection OfflineDuckDB()
+		{
+#if NETFRAMEWORK
+			Assert.Ignore("DuckDB has no .NET Framework client.");
+			return null!;
+#else
+			return new DataConnection(new DataOptions().UseDuckDB("Data Source=offline"));
+#endif
+		}
 
 		static SqlUnaryExpression Negate(SqlValue value) =>
 			new(value.ValueType, value, SqlUnaryOperation.Negation, Precedence.Unary);

@@ -46,6 +46,11 @@ namespace Tests
 		public string? Context { get; set; }
 
 		/// <summary>
+		/// Excludes remote cases of contexts starting with this text, e.g. a provider family whose catalog accepts the text.
+		/// </summary>
+		public string? ExceptContext { get; set; }
+
+		/// <summary>
 		/// Only some cases of the test are rejected (those whose arguments send the text): an accepted case passes as usual, a
 		/// rejected one must still match. A stale mark is then not reported, so use it only where the cases differ.
 		/// </summary>
@@ -65,7 +70,11 @@ namespace Tests
 				.OfType<string>()
 				.FirstOrDefault(static a => a.EndsWith(TestBase.LinqServiceSuffix, StringComparison.Ordinal));
 
-			return context != null && (Context == null || context.StartsWith(Context, StringComparison.Ordinal)) ? context.StripRemote() : null;
+			return context != null
+				&& (Context       == null ||  context.StartsWith(Context,       StringComparison.Ordinal))
+				&& (ExceptContext == null || !context.StartsWith(ExceptContext, StringComparison.Ordinal))
+				? context.StripRemote()
+				: null;
 		}
 
 		sealed class RejectedWhenUntrustedCommand : DelegatingTestCommand

@@ -28,9 +28,10 @@ namespace Tests.Linq
 		}
 
 		// a split literal is a concatenation, which SQL Server truncates at 4000 characters unless an operand is max-typed
-		// Access ODBC: System.Data.Odbc's OdbcDataReader.internalGetString spins at full CPU reading the 5000-character value
+		// Access ODBC: System.Data.Odbc's OdbcDataReader.internalGetString spins at full CPU reading the 5000-character value;
+		// Access Jet OleDb returns the value cut short; Oracle 11 refuses a 5000-character literal (ORA-01460)
 		[Test]
-		public void LongValueWithBackslashBeforeLineBreakRoundTrips([DataSources(TestProvName.AllAccessOdbc)] string context)
+		public void LongValueWithBackslashBeforeLineBreakRoundTrips([DataSources(TestProvName.AllAccessOdbc, ProviderName.AccessJetOleDb, TestProvName.AllOracle11)] string context)
 		{
 			using var db = GetDataContext(context);
 
