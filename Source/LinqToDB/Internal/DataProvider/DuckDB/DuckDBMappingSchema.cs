@@ -280,8 +280,20 @@ namespace LinqToDB.Internal.DataProvider.DuckDB
 				return;
 			}
 
-			DataTools.ConvertStringToSql(stringBuilder, "||", null, AppendConversionAction, value, ['\x01']);
+			// a chr() chain nests one level per such character: DuckDB binds it in more than quadratic time and refuses it
+			// past max_expression_depth, so the whole value goes as one flat decode() of its UTF-8 bytes
+			if (value.IndexOfAny(_nonLiteralChars) >= 0)
+			{
+				stringBuilder.Append("decode(");
+				ConvertBinaryToSql(stringBuilder, Encoding.UTF8.GetBytes(value), type);
+				stringBuilder.Append(')');
+				return;
+			}
+
+			DataTools.ConvertStringToSql(stringBuilder, "||", null, AppendConversionAction, value, null);
 		}
+
+		static readonly char[] _nonLiteralChars = ['\x00', '\x01'];
 
 		static void ConvertCharToSql(StringBuilder stringBuilder, char value)
 		{

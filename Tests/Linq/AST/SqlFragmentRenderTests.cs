@@ -353,6 +353,21 @@ namespace Tests.AST
 			sql.ShouldContain("'a''b'");
 		}
 
+#if !NETFRAMEWORK
+		// a chr() chain nests once per NUL, and DuckDB refuses more than 1000 levels
+		[Test]
+		public void DuckDBNulIsOneFlatCall()
+		{
+			using var db = OfflineConnection("DuckDB");
+
+			var sql = RenderSelect(db, new SqlValue(typeof(string), "a\0\u0001b"), new SqlValue(typeof(string), "a'b"));
+
+			sql.ShouldContain("decode('\\x61\\x00\\x01\\x62'::BLOB)");
+			sql.ShouldNotContain("chr(");
+			sql.ShouldContain("'a''b'");
+		}
+#endif
+
 		// the SqlTypes numbers were written with ToString(), which follows the current culture
 		[Test]
 		[SetCulture("de-DE")]

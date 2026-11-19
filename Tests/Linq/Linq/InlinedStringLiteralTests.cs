@@ -64,9 +64,9 @@ namespace Tests.Linq
 				.ShouldBe(value);
 		}
 
-		// SQLite joined with + (numeric addition), and nested one char() per NUL past its expression depth limit
+		// SQLite joined with + (numeric addition); both nested one char()/chr() per NUL past their expression depth limit
 		[Test]
-		public void NulRoundTrips([IncludeDataSources(TestProvName.AllSQLite)] string context, [Values(1, 2000)] int count)
+		public void NulRoundTrips([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context, [Values(1, 2000)] int count)
 		{
 			using var db = GetDataContext(context);
 
