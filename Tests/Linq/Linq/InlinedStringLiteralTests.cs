@@ -53,5 +53,15 @@ namespace Tests.Linq
 				.Count(p => names.Contains(p.FirstName))
 				.ShouldBe(0);
 		}
+
+		[Test]
+		public void QuoteAndBackslashCharRoundTrip([DataSources] string context, [Values('\\', '\'')] char value)
+		{
+			using var db = GetDataContext(context);
+
+			db
+				.Select(() => Sql.ToSql(value))
+				.ShouldBe(value);
+		}
 	}
 }

@@ -75,19 +75,13 @@ namespace LinqToDB.Internal.DataProvider.MySql
 
 		static void ConvertCharToSql(StringBuilder stringBuilder, char value)
 		{
-			if (value == '\\')
-			{
-				stringBuilder.Append("\\\\");
-			}
-			else
-			{
-				stringBuilder.Append('\'');
+			stringBuilder.Append('\'');
 
-				if (value == '\'') stringBuilder.Append("''");
-				else               stringBuilder.Append(value);
+			if      (value == '\'') stringBuilder.Append("''");
+			else if (value == '\\') stringBuilder.Append("\\\\");
+			else                    stringBuilder.Append(value);
 
-				stringBuilder.Append('\'');
-			}
+			stringBuilder.Append('\'');
 		}
 
 		static void ConvertBinaryToSql(StringBuilder stringBuilder, byte[] value)

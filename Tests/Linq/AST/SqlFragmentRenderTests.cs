@@ -327,6 +327,18 @@ namespace Tests.AST
 			sql.ShouldContain("'a''b'");
 		}
 
+		// a backslash char was written without quotes
+		[Test]
+		public void MySqlBackslashCharIsQuoted()
+		{
+			using var db = OfflineConnection("MySql");
+
+			var sql = RenderSelect(db, new SqlValue(typeof(char), '\\'), new SqlValue(typeof(char), '\''));
+
+			sql.ShouldContain("'\\\\'");
+			sql.ShouldContain("''''");
+		}
+
 		// SAP HANA writes a HanaDecimal's own text, which is accepted only as a number (the converter needs the driver, the check does not)
 		[TestCase("0",                     true)]
 		[TestCase("10.5",                  true)]
