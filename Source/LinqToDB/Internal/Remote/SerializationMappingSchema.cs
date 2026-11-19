@@ -30,7 +30,7 @@ namespace LinqToDB.Internal.Remote
 			SetConvertExpression<double        , string>(value => value.ToString("G17", CultureInfo.InvariantCulture));
 			SetConvertExpression<float         , string>(value => value.ToString("G9", CultureInfo.InvariantCulture));
 			SetConvertExpression<char          , string>(value => value.ToString(CultureInfo.InvariantCulture));
-			SetConvertExpression<DateTime      , string>(value => value.ToBinary().ToString(CultureInfo.InvariantCulture));
+			SetConvertExpression<DateTime      , string>(value => $"{value.Ticks.ToString(CultureInfo.InvariantCulture)}:{((int)value.Kind).ToString(CultureInfo.InvariantCulture)}");
 			SetConvertExpression<DateTimeOffset, string>(value => $"{value.Ticks.ToString(CultureInfo.InvariantCulture)}:{value.Offset.Ticks.ToString(CultureInfo.InvariantCulture)}");
 #if SUPPORTS_DATEONLY
 			SetConvertExpression<DateOnly      , string>(value => value.DayNumber.ToString(CultureInfo.InvariantCulture));
@@ -59,7 +59,7 @@ namespace LinqToDB.Internal.Remote
 			SetConvertExpression<string, double        >(value => double.Parse(value, CultureInfo.InvariantCulture));
 			SetConvertExpression<string, float         >(value => float.Parse(value, CultureInfo.InvariantCulture));
 			SetConvertExpression<string, char          >(value => value[0]);
-			SetConvertExpression<string, DateTime      >(value => DateTime.FromBinary(long.Parse(value, CultureInfo.InvariantCulture)));
+			SetConvertExpression<string, DateTime      >(value => StringToDateTime(value));
 			SetConvertExpression<string, DateTimeOffset>(value => StringToDateTimeOffset(value));
 #if SUPPORTS_DATEONLY
 			SetConvertExpression<string, DateOnly      >(value => DateOnly.FromDayNumber(int.Parse(value, CultureInfo.InvariantCulture)));
@@ -73,6 +73,24 @@ namespace LinqToDB.Internal.Remote
 #if NET8_0_OR_GREATER
 			SetConvertExpression<string, Half[]        >(value => ReadHalfVector(value));
 #endif
+		}
+
+		// ticks and kind as written: ToBinary() stores a Local value as UTC and FromBinary() turns it into the reading
+		// process's local time, so a value crossed between time zones arrived with another clock reading.
+		// A single number is the ToBinary() text of an older peer.
+		private static DateTime StringToDateTime(string data)
+		{
+			var parts = data.Split(':');
+
+			if (parts.Length == 1)
+				return DateTime.FromBinary(long.Parse(data, CultureInfo.InvariantCulture));
+
+			var kind = (DateTimeKind)int.Parse(parts[1], CultureInfo.InvariantCulture);
+
+			if (parts.Length != 2 || kind is not (DateTimeKind.Unspecified or DateTimeKind.Utc or DateTimeKind.Local))
+				throw new FormatException("Invalid DateTime value.");
+
+			return new DateTime(long.Parse(parts[0], CultureInfo.InvariantCulture), kind);
 		}
 
 		// DTO serialized as two fields to preserve offset information

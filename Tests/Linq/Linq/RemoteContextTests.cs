@@ -333,6 +333,52 @@ namespace Tests.Linq
 		}
 #endif
 
+		static (Func<DateTime, string> Write, Func<string, DateTime> Read) DateTimeWireConverters()
+		{
+			// the converter is internal and the test assembly sees no internals
+			var assembly    = typeof(DataOptions).Assembly;
+			var schema      = (MappingSchema)assembly.GetType("LinqToDB.Internal.Remote.SerializationMappingSchema", throwOnError: true)!.GetField("Instance")!.GetValue(null)!;
+			var converter   = assembly.GetType("LinqToDB.Internal.Remote.SerializationConverter", throwOnError: true)!;
+			var serialize   = converter.GetMethod("Serialize",   [typeof(MappingSchema), typeof(object)])!;
+			var deserialize = converter.GetMethod("Deserialize", [typeof(MappingSchema), typeof(Type), typeof(string)])!;
+
+			return (
+				value => (string)serialize.Invoke(null, [schema, value])!,
+				text  => (DateTime)deserialize.Invoke(null, [schema, typeof(DateTime), text])!);
+		}
+
+		// ToBinary() wrote a Local value as UTC and FromBinary() read it into the reading process's zone, so client and host
+		// in different zones saw different clock readings
+		[Test]
+		public void DateTimeCrossesTheWireAsWritten([Values] DateTimeKind kind)
+		{
+			var (write, read) = DateTimeWireConverters();
+
+			var value = new DateTime(2024, 4, 5, 10, 0, 0, kind);
+			var text  = write(value);
+
+			text.ShouldBe(FormattableString.Invariant($"{value.Ticks}:{(int)kind}"));
+
+			var result = read(text);
+
+			result.Ticks.ShouldBe(value.Ticks);
+			result.Kind .ShouldBe(kind);
+		}
+
+		// an older peer sends the ToBinary() number
+		[Test]
+		public void DateTimeFromAnOlderPeerIsRead([Values(DateTimeKind.Unspecified, DateTimeKind.Utc)] DateTimeKind kind)
+		{
+			var (_, read) = DateTimeWireConverters();
+
+			var value = new DateTime(2024, 4, 5, 10, 0, 0, kind);
+
+			var result = read(value.ToBinary().ToString(System.Globalization.CultureInfo.InvariantCulture));
+
+			result.Ticks.ShouldBe(value.Ticks);
+			result.Kind .ShouldBe(kind);
+		}
+
 		[Test]
 		public async Task BatchWithoutUpdatesStartsNoTransaction([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
