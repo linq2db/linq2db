@@ -60,13 +60,13 @@ namespace LinqToDB.Mapping
 
 			SetConverter(typeof(SqlBoolean), (sb,_,_,v) => sb.Append((SqlBoolean)v ? '1' : '0'));
 			SetConverter(typeof(SqlByte),    (sb,_,_,v) => sb.Append(((SqlByte)   v).ToString()));
-			SetConverter(typeof(SqlInt16),   (sb,_,_,v) => sb.Append(((SqlInt16)  v).ToString()));
-			SetConverter(typeof(SqlInt32),   (sb,_,_,v) => sb.Append(((SqlInt32)  v).ToString()));
-			SetConverter(typeof(SqlInt64),   (sb,_,_,v) => sb.Append(((SqlInt64)  v).ToString()));
-			SetConverter(typeof(SqlSingle),  (sb,_,_,v) => sb.Append(((SqlSingle) v).ToString()));
-			SetConverter(typeof(SqlDouble),  (sb,_,_,v) => sb.Append(((SqlDouble) v).ToString()));
+			SetConverter(typeof(SqlInt16),   (sb,_,_,v) => sb.Append(v is SqlInt16  { IsNull: false } i16 ? i16.Value.ToString(NumberFormatInfo.InvariantInfo) : "NULL"));
+			SetConverter(typeof(SqlInt32),   (sb,_,_,v) => sb.Append(v is SqlInt32  { IsNull: false } i32 ? i32.Value.ToString(NumberFormatInfo.InvariantInfo) : "NULL"));
+			SetConverter(typeof(SqlInt64),   (sb,_,_,v) => sb.Append(v is SqlInt64  { IsNull: false } i64 ? i64.Value.ToString(NumberFormatInfo.InvariantInfo) : "NULL"));
+			SetConverter(typeof(SqlSingle),  (sb,_,_,v) => sb.Append(v is SqlSingle { IsNull: false } f   ? f  .Value.ToString("G9",  _numberFormatInfo)        : "NULL"));
+			SetConverter(typeof(SqlDouble),  (sb,_,_,v) => sb.Append(v is SqlDouble { IsNull: false } d   ? d  .Value.ToString("G17", _numberFormatInfo)        : "NULL"));
 			SetConverter(typeof(SqlDecimal), (sb,_,_,v) => sb.Append(((SqlDecimal)v).ToString()));
-			SetConverter(typeof(SqlMoney),   (sb,_,_,v) => sb.Append(((SqlMoney)  v).ToString()));
+			SetConverter(typeof(SqlMoney),   (sb,_,_,v) => sb.Append(v is SqlMoney  { IsNull: false } m   ? m  .Value.ToString(_numberFormatInfo)               : "NULL"));
 			SetConverter(typeof(SqlDateTime),(sb,_,_,v) => BuildDateTime(sb, (DateTime)(SqlDateTime)v));
 			SetConverter(typeof(SqlGuid),    (sb,_,_,v) => sb.Append('\'').Append(((SqlGuid)v).Value.ToString()).Append('\''));
 

@@ -353,6 +353,27 @@ namespace Tests.AST
 			sql.ShouldContain("'a''b'");
 		}
 
+		// the SqlTypes numbers were written with ToString(), which follows the current culture
+		[Test]
+		[SetCulture("de-DE")]
+		public void SqlTypesNumbersAreCultureInvariant()
+		{
+			using var db = OfflineConnection("SqlServer");
+
+			var sql = RenderSelect(
+				db,
+				new SqlValue(typeof(System.Data.SqlTypes.SqlMoney),  new System.Data.SqlTypes.SqlMoney(-1.5m)),
+				new SqlValue(typeof(System.Data.SqlTypes.SqlDouble), new System.Data.SqlTypes.SqlDouble(2.5)),
+				new SqlValue(typeof(System.Data.SqlTypes.SqlSingle), new System.Data.SqlTypes.SqlSingle(3.5f)),
+				new SqlValue(typeof(System.Data.SqlTypes.SqlInt32),  new System.Data.SqlTypes.SqlInt32(-12345)));
+
+			sql.ShouldContain("-1.5");
+			sql.ShouldContain("2.5");
+			sql.ShouldContain("3.5");
+			sql.ShouldContain("-12345");
+			sql.ShouldNotContain(",5");
+		}
+
 		// SAP HANA writes a HanaDecimal's own text, which is accepted only as a number (the converter needs the driver, the check does not)
 		[TestCase("0",                     true)]
 		[TestCase("10.5",                  true)]
