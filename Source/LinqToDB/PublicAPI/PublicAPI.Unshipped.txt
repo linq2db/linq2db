@@ -430,3 +430,9 @@ virtual LinqToDB.Internal.DataProvider.Access.AccessSqlExpressionConvertVisitor.
 virtual LinqToDB.Internal.DataProvider.Access.AccessSqlExpressionConvertVisitor.IsTickArithmeticSupported.get -> bool
 virtual LinqToDB.Internal.DataProvider.Access.AccessSqlOptimizer.CorrectExistsAndIn(LinqToDB.Internal.SqlQuery.SqlStatement! statement, LinqToDB.DataOptions! dataOptions, LinqToDB.Mapping.MappingSchema! mappingSchema) -> LinqToDB.Internal.SqlQuery.SqlStatement!
 virtual LinqToDB.Internal.DataProvider.Access.Translation.AccessMemberTranslator.MathMemberTranslator.Power(LinqToDB.Linq.Translation.ISqlExpressionFactory! factory, LinqToDB.DbDataType type, LinqToDB.Internal.SqlQuery.ISqlExpression! x, LinqToDB.Internal.SqlQuery.ISqlExpression! y) -> LinqToDB.Internal.SqlQuery.ISqlExpression!
+*REMOVED*LinqToDB.DataProvider.MySql.MySqlOptions.Deconstruct(out LinqToDB.Data.BulkCopyType BulkCopyType) -> void
+*REMOVED*LinqToDB.DataProvider.MySql.MySqlOptions.MySqlOptions(LinqToDB.Data.BulkCopyType BulkCopyType = LinqToDB.Data.BulkCopyType.MultipleRows) -> void
+LinqToDB.DataProvider.MySql.MySqlOptions.Deconstruct(out LinqToDB.Data.BulkCopyType BulkCopyType, out bool NoBackslashEscapes) -> void
+LinqToDB.DataProvider.MySql.MySqlOptions.MySqlOptions(LinqToDB.Data.BulkCopyType BulkCopyType = LinqToDB.Data.BulkCopyType.MultipleRows, bool NoBackslashEscapes = false) -> void
+LinqToDB.DataProvider.MySql.MySqlOptions.NoBackslashEscapes.get -> bool
+LinqToDB.DataProvider.MySql.MySqlOptions.NoBackslashEscapes.init -> void

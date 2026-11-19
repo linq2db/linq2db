@@ -23,8 +23,8 @@ namespace LinqToDB.Internal.DataProvider.MySql
 
 		MySqlMappingSchema() : base(ProviderName.MySql)
 		{
-			SetValueToSqlConverter(typeof(string),         (sb,_,_,v) => ConvertStringToSql        (sb, (string)v));
-			SetValueToSqlConverter(typeof(char),           (sb,_,_,v) => ConvertCharToSql          (sb, (char)v));
+			SetValueToSqlConverter(typeof(string),         (sb,_,o,v) => ConvertStringToSql        (sb, o, (string)v));
+			SetValueToSqlConverter(typeof(char),           (sb,_,o,v) => ConvertCharToSql          (sb, o, (char)v));
 			SetValueToSqlConverter(typeof(byte[]),         (sb,_,_,v) => ConvertBinaryToSql        (sb, (byte[])v));
 			SetValueToSqlConverter(typeof(Binary),         (sb,_,_,v) => ConvertBinaryToSql        (sb, ((Binary)v).ToArray()));
 			SetValueToSqlConverter(typeof(float[]),        (sb,_,_,v) => ConvertVectorToSql        (sb, (float[])v));
@@ -65,21 +65,27 @@ namespace LinqToDB.Internal.DataProvider.MySql
 			return BitConverter.ToUInt64(data, 0);
 		}
 
-		static void ConvertStringToSql(StringBuilder stringBuilder, string value)
+		// with NO_BACKSLASH_ESCAPES a backslash is an ordinary character, and a doubled one is two
+		static bool BackslashEscapes(DataOptions options) => !options.FindOrDefault(MySqlOptions.Default).NoBackslashEscapes;
+
+		static void ConvertStringToSql(StringBuilder stringBuilder, DataOptions options, string value)
 		{
+			if (BackslashEscapes(options))
+				value = value.Replace("\\", "\\\\", StringComparison.Ordinal);
+
 			stringBuilder
 				.Append('\'')
-				.Append(value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("'",  "''", StringComparison.Ordinal))
+				.Append(value.Replace("'",  "''", StringComparison.Ordinal))
 				.Append('\'');
 		}
 
-		static void ConvertCharToSql(StringBuilder stringBuilder, char value)
+		static void ConvertCharToSql(StringBuilder stringBuilder, DataOptions options, char value)
 		{
 			stringBuilder.Append('\'');
 
-			if      (value == '\'') stringBuilder.Append("''");
-			else if (value == '\\') stringBuilder.Append("\\\\");
-			else                    stringBuilder.Append(value);
+			if      (value == '\'')                             stringBuilder.Append("''");
+			else if (value == '\\' && BackslashEscapes(options)) stringBuilder.Append("\\\\");
+			else                                                 stringBuilder.Append(value);
 
 			stringBuilder.Append('\'');
 		}

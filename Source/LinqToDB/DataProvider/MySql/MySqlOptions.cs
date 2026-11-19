@@ -13,9 +13,16 @@ namespace LinqToDB.DataProvider.MySql
 	/// methods, if mode is not specified explicitly.
 	/// Default value: <see cref="BulkCopyType.MultipleRows"/>.
 	/// </param>
+	/// <param name="NoBackslashEscapes">
+	/// Set to <see langword="true"/> when the server <c>sql_mode</c> contains <c>NO_BACKSLASH_ESCAPES</c>: a backslash in a
+	/// string literal is then an ordinary character and is written once instead of doubled. The server mode is not read from
+	/// the connection; set the matching driver option too (MySqlConnector: <c>No Backslash Escapes=true</c>).
+	/// Default value: <see langword="false"/>.
+	/// </param>
 	public sealed record MySqlOptions
 	(
-		BulkCopyType BulkCopyType = BulkCopyType.MultipleRows
+		BulkCopyType BulkCopyType       = BulkCopyType.MultipleRows,
+		bool         NoBackslashEscapes = false
 		// If you add another parameter here, don't forget to update
 		// MySqlOptions copy constructor and CreateID method.
 	)
@@ -27,9 +34,12 @@ namespace LinqToDB.DataProvider.MySql
 
 		MySqlOptions(MySqlOptions original) : base(original)
 		{
+			NoBackslashEscapes = original.NoBackslashEscapes;
 		}
 
-		protected override IdentifierBuilder CreateID(IdentifierBuilder builder) => builder;
+		protected override IdentifierBuilder CreateID(IdentifierBuilder builder) => builder
+			.Add(NoBackslashEscapes)
+			;
 
 		#region IEquatable implementation
 

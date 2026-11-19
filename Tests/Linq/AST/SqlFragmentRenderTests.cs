@@ -339,6 +339,28 @@ namespace Tests.AST
 			sql.ShouldContain("''''");
 		}
 
+		// with NO_BACKSLASH_ESCAPES the server reads a doubled backslash as two
+		[Test]
+		public void MySqlNoBackslashEscapesWritesBackslashOnce([Values] bool noBackslashEscapes)
+		{
+			using var db = new DataConnection(new DataOptions()
+				.UseMySql("Server=offline", MySqlVersion.MySql80, MySqlProvider.MySqlConnector, o => o with { NoBackslashEscapes = noBackslashEscapes }));
+
+			var sql = RenderSelect(db, new SqlValue(typeof(string), "corp\\mal'lory"), new SqlValue(typeof(char), '\\'));
+
+			if (noBackslashEscapes)
+			{
+				sql.ShouldContain("'corp\\mal''lory'");
+				sql.ShouldContain("'\\'");
+				sql.ShouldNotContain("\\\\");
+			}
+			else
+			{
+				sql.ShouldContain("'corp\\\\mal''lory'");
+				sql.ShouldContain("'\\\\'");
+			}
+		}
+
 		// a NUL was joined with + (numeric addition, which turned the value into a number), and a char() per NUL nests past
 		// SQLite's expression depth limit
 		[Test]
