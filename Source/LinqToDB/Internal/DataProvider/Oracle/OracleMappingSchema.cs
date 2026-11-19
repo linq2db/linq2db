@@ -158,13 +158,13 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 		}
 
 		// a string written as PL/SQL text (the argument of EXECUTE IMMEDIATE): no CHAR(n) cast, which PL/SQL refuses and
-		// which dynamic SQL text does not need
+		// which dynamic SQL text does not need, and VARCHAR2, as Oracle 11 refuses NVARCHAR2 dynamic SQL (PLS-00382)
 		internal static void ConvertPlSqlStringToSql(StringBuilder stringBuilder, string value)
 		{
 			if (IsAscii(value))
 				DataTools.ConvertStringToSql(stringBuilder, "||", null, AppendConversionAction, value, null);
 			else
-				BuildUnicodeString(stringBuilder, value, national: true, castToLiteralType: false);
+				BuildUnicodeString(stringBuilder, value, national: false, castToLiteralType: false);
 		}
 
 		static bool IsAscii(string value)

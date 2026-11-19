@@ -644,7 +644,7 @@ namespace Tests.AST
 
 			var sql = RenderStatement(db, statement);
 
-			sql.ShouldContain("EXECUTE IMMEDIATE UNISTR('");
+			sql.ShouldContain("EXECUTE IMMEDIATE TO_CHAR(UNISTR('");
 			sql.ShouldNotContain("CAST(UNISTR");
 		}
 
