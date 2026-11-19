@@ -429,8 +429,13 @@ namespace LinqToDB.Remote
 
 				await using var _2 = (db.DataProvider.ExecuteScope(db) ?? EmptyIAsyncDisposable.Instance).ConfigureAwait(false);
 
-				await db.BeginTransactionAsync(cancellationToken)
-					.ConfigureAwait(false);
+				// a batch with nothing to commit must not open a transaction: SQLite begins one with BEGIN IMMEDIATE, so a
+				// read-only client would hold the database write lock for as long as its queries run
+				var useTransaction = queries.Any(static q => q.Statement.QueryType != QueryType.Select);
+
+				if (useTransaction)
+					await db.BeginTransactionAsync(cancellationToken)
+						.ConfigureAwait(false);
 
 				foreach (var query in queries)
 				{
@@ -440,8 +445,9 @@ namespace LinqToDB.Remote
 						.ConfigureAwait(false);
 				}
 
-				await db.CommitTransactionAsync(cancellationToken)
-					.ConfigureAwait(false);
+				if (useTransaction)
+					await db.CommitTransactionAsync(cancellationToken)
+						.ConfigureAwait(false);
 
 				return queryData.Length;
 			}

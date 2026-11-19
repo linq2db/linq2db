@@ -333,6 +333,54 @@ namespace Tests.Linq
 		}
 #endif
 
+		[Test]
+		public async Task BatchWithoutUpdatesStartsNoTransaction([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var backend = GetDataConnection(context);
+			using var db      = new CountingRemoteDataContext(backend, $"Test.BatchRemote.{context}");
+
+			_ = db.GetTable<Model.Person>().Select(p => p.ID).ToList();
+			var select = db.LastQueryData.ShouldNotBeNull();
+
+			_ = db.GetTable<Model.Person>().Delete(p => p.ID == -1);
+			var delete = db.LastQueryData.ShouldNotBeNull();
+
+			// trusted, so the shared Person model passes; the transaction does not depend on the policy
+			var readOnlyService = new TransactionCountingLinqService(backend.Options) { TrustedClient = true };
+			var service         = new TransactionCountingLinqService(backend.Options) { TrustedClient = true, AllowUpdates = true };
+
+			// the stock client never puts a query into a batch, a client that writes its own requests can
+			await readOnlyService.ExecuteBatchAsync(null, Batch(select, select));
+			readOnlyService.TransactionsStarted.ShouldBe(0);
+
+			await service.ExecuteBatchAsync(null, Batch(select, select));
+			service.TransactionsStarted.ShouldBe(0);
+
+			await service.ExecuteBatchAsync(null, Batch(select, delete));
+			service.TransactionsStarted.ShouldBe(1);
+
+			// the string array as the client writes it: the count, then each string with its length
+			static string Batch(params string[] queries)
+				=> FormattableString.Invariant($" {queries.Length}") + string.Concat(queries.Select(q => FormattableString.Invariant($" {q.Length}:{q}")));
+		}
+
+		sealed class TransactionCountingLinqService(DataOptions options) : LinqService
+		{
+			public int TransactionsStarted { get; private set; }
+
+			public override DataConnection CreateDataContext(string? configuration) => new Connection(this, options);
+
+			sealed class Connection(TransactionCountingLinqService service, DataOptions options) : DataConnection(options)
+			{
+				public override Task<DataConnectionTransaction> BeginTransactionAsync(CancellationToken cancellationToken = default)
+				{
+					service.TransactionsStarted++;
+
+					return base.BeginTransactionAsync(cancellationToken);
+				}
+			}
+		}
+
 		[Table]
 		sealed class CombinedOptionRow
 		{
@@ -651,6 +699,7 @@ namespace Tests.Linq
 			public int ClientsCreated     { get; private set; }
 			public int ClientsDisposed    { get; private set; }
 			public int NonQueryExecutions { get; private set; }
+			public string? LastQueryData  { get; private set; }
 
 			protected override string ContextIDPrefix => _configuration;
 
@@ -694,13 +743,20 @@ namespace Tests.Linq
 				public Task<int> ExecuteNonQueryAsync(string? configuration, string queryData, CancellationToken cancellationToken = default)
 				{
 					_owner.NonQueryExecutions++;
+					_owner.LastQueryData = queryData;
 
 					return _inner.ExecuteNonQueryAsync(configuration, queryData, cancellationToken);
 				}
 
+				public Task<string> ExecuteReaderAsync(string? configuration, string queryData, CancellationToken cancellationToken = default)
+				{
+					_owner.LastQueryData = queryData;
+
+					return _inner.ExecuteReaderAsync(configuration, queryData, cancellationToken);
+				}
+
 				public Task<LinqServiceInfo> GetInfoAsync        (string? configuration, CancellationToken cancellationToken = default) => _inner.GetInfoAsync(configuration, cancellationToken);
 				public Task<string?>         ExecuteScalarAsync  (string? configuration, string queryData, CancellationToken cancellationToken = default) => _inner.ExecuteScalarAsync(configuration, queryData, cancellationToken);
-				public Task<string>          ExecuteReaderAsync  (string? configuration, string queryData, CancellationToken cancellationToken = default) => _inner.ExecuteReaderAsync(configuration, queryData, cancellationToken);
 				public Task<int>             ExecuteBatchAsync   (string? configuration, string queryData, CancellationToken cancellationToken = default) => _inner.ExecuteBatchAsync(configuration, queryData, cancellationToken);
 			}
 		}
