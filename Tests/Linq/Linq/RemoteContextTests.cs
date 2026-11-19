@@ -379,6 +379,23 @@ namespace Tests.Linq
 			result.Kind .ShouldBe(kind);
 		}
 
+		// the client leaves a comparison with a null parameter as is under LikeSql; the server rendered it again with its own
+		// option (LikeClr) and turned it into IS NULL. The remote test harness gives the server the test's options, so this
+		// runs its own host with default options.
+		[Test]
+		public void CompareNullsReachesTheServer([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var backend = GetDataConnection(context);
+			using var db      = new CountingRemoteDataContext(backend, $"Test.CompareNullsRemote.{context}", o => o.UseCompareNulls(CompareNulls.LikeSql));
+
+			string? middleName = null;
+
+			// control: rows with a NULL MiddleName exist
+			backend.GetTable<Model.Person>().Count(p => p.MiddleName == null).ShouldBeGreaterThan(0);
+
+			db.GetTable<Model.Person>().Count(p => p.MiddleName == middleName).ShouldBe(0);
+		}
+
 		[Test]
 		public async Task BatchWithoutUpdatesStartsNoTransaction([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
@@ -735,8 +752,8 @@ namespace Tests.Linq
 			// RemoteDataContextBase caches ConfigurationInfo process-wide keyed on ConfigurationString, so a
 			// context left without one writes SQLite-with-upsert-disabled under the key every configuration-less
 			// remote context shares. The name resolves to nothing - BackendLinqService ignores it.
-			public CountingRemoteDataContext(DataConnection backend, string configuration = "Test.CountingRemote")
-				: base(new DataOptions().UseConfiguration(configuration))
+			public CountingRemoteDataContext(DataConnection backend, string configuration = "Test.CountingRemote", Func<DataOptions, DataOptions>? clientOptions = null)
+				: base((clientOptions ?? (static o => o))(new DataOptions().UseConfiguration(configuration)))
 			{
 				_backendOptions = backend.Options;
 				_configuration  = configuration;

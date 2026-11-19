@@ -920,6 +920,8 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 				// options with no separator, and the greedy ReadInt would otherwise consume the statement's
 				// leading digit. Keep a single-char (bool) token last.
 				Append((int)options.SqlOptions.DefaultNullsPosition);
+				// the server reduces comparisons again when it renders the command
+				Append((int)options.LinqOptions.CompareNulls);
 				Append(options.LinqOptions.PreferExistsForScalar);
 				Append(options.SqlOptions.EnableConstantExpressionInOrderBy);
 				Append(options.SqlOptions.GenerateFinalAliases);
@@ -2209,6 +2211,7 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 				// Must match SerializeOptions order. The integer token is read first so the greedy ReadInt is not
 				// adjacent to the statement that follows the options with no separator.
 				var defaultNullsPosition          = ReadEnum<Sql.NullsPosition>();
+				var compareNulls                  = ReadEnum<CompareNulls>();
 				var preferExistsForScalar         = ReadBool();
 				var enableConstantExprInOrderBy   = ReadBool();
 				var generateFinalAliases          = ReadBool();
@@ -2217,6 +2220,7 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 
 				options = options
 					.WithOptions<LinqOptions>(lo => lo
+						.WithCompareNulls(compareNulls)
 						.WithPreferExistsForScalar(preferExistsForScalar)
 						.WithCombinedCommands(useCombinedCommands)
 						.WithDbBatch(useDbBatch))
