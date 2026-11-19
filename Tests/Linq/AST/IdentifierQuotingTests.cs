@@ -45,28 +45,42 @@ namespace Tests.AST
 			[Column] public int Id { get; set; }
 		}
 
-		static DataConnection Offline(IDataProvider provider, Func<DataOptions, DataOptions>? options = null)
+		// a provider loads its driver assembly when it is created; a runner without the driver (SQL CE, IBM DB2 on most
+		// CI legs) skips the case
+		static DataConnection Offline(Func<IDataProvider> provider, Func<DataOptions, DataOptions>? options = null)
 		{
-			var dataOptions = new DataOptions().UseConnectionString(provider, "Server=offline");
+			IDataProvider dataProvider;
+
+			try
+			{
+				dataProvider = provider();
+			}
+			catch (Exception ex) when (ex.GetBaseException() is InvalidOperationException { Message: var message } && message.StartsWith("Cannot load assembly", StringComparison.Ordinal))
+			{
+				Assert.Ignore(message);
+				return null!;
+			}
+
+			var dataOptions = new DataOptions().UseConnectionString(dataProvider, "Server=offline");
 
 			return new DataConnection(options == null ? dataOptions : options(dataOptions));
 		}
 
 		static DataConnection OfflineConnection(string provider) => provider switch
 		{
-			"Access"     => Offline(AccessTools.GetDataProvider(AccessVersion.Ace, AccessProvider.OleDb)),
-			"SQLite"     => Offline(SQLiteTools.GetDataProvider(SQLiteProvider.Microsoft)),
-			"SqlCe"      => OfflineSqlCe(),
-			"SqlServer"  => Offline(SqlServerTools.GetDataProvider(SqlServerVersion.v2022, SqlServerProvider.MicrosoftDataSqlClient)),
-			"Sybase"     => Offline(SybaseTools.GetDataProvider(SybaseProvider.DataAction)),
-			"DB2"        => Offline(DB2Tools.GetDataProvider(DB2Version.LUW)),
-			"Firebird"   => Offline(FirebirdTools.GetDataProvider(FirebirdVersion.v5)),
-			"Informix"   => Offline(InformixTools.GetDataProvider(InformixProvider.DB2)),
-			"Oracle"     => Offline(OracleTools.GetDataProvider(OracleVersion.v12, OracleProvider.Managed)),
-			"SapHana"    => Offline(SapHanaTools.GetDataProvider(SapHanaProvider.ODBC)),
-			"MySql"      => Offline(MySqlTools.GetDataProvider(MySqlVersion.MySql80, MySqlProvider.MySqlConnector)),
-			"ClickHouse" => Offline(ClickHouseTools.GetDataProvider(ClickHouseProvider.ClickHouseDriver)),
-			"PostgreSQL" => Offline(PostgreSQLTools.GetDataProvider(PostgreSQLVersion.v15)),
+			"Access"     => Offline(() => AccessTools.GetDataProvider(AccessVersion.Ace, AccessProvider.OleDb)),
+			"SQLite"     => Offline(() => SQLiteTools.GetDataProvider(SQLiteProvider.Microsoft)),
+			"SqlCe"      => Offline(SqlCeTools.GetDataProvider),
+			"SqlServer"  => Offline(() => SqlServerTools.GetDataProvider(SqlServerVersion.v2022, SqlServerProvider.MicrosoftDataSqlClient)),
+			"Sybase"     => Offline(() => SybaseTools.GetDataProvider(SybaseProvider.DataAction)),
+			"DB2"        => Offline(() => DB2Tools.GetDataProvider(DB2Version.LUW)),
+			"Firebird"   => Offline(() => FirebirdTools.GetDataProvider(FirebirdVersion.v5)),
+			"Informix"   => Offline(() => InformixTools.GetDataProvider(InformixProvider.DB2)),
+			"Oracle"     => Offline(() => OracleTools.GetDataProvider(OracleVersion.v12, OracleProvider.Managed)),
+			"SapHana"    => Offline(() => SapHanaTools.GetDataProvider(SapHanaProvider.ODBC)),
+			"MySql"      => Offline(() => MySqlTools.GetDataProvider(MySqlVersion.MySql80, MySqlProvider.MySqlConnector)),
+			"ClickHouse" => Offline(() => ClickHouseTools.GetDataProvider(ClickHouseProvider.ClickHouseDriver)),
+			"PostgreSQL" => Offline(() => PostgreSQLTools.GetDataProvider(PostgreSQLVersion.v15)),
 			"DuckDB"     => OfflineDuckDB(),
 			_            => throw new ArgumentOutOfRangeException(nameof(provider)),
 		};
@@ -77,28 +91,9 @@ namespace Tests.AST
 			Assert.Ignore("DuckDB has no .NET Framework client.");
 			return null!;
 #else
-			return Offline(LinqToDB.DataProvider.DuckDB.DuckDBTools.GetDataProvider());
+			return Offline(() => LinqToDB.DataProvider.DuckDB.DuckDBTools.GetDataProvider());
 #endif
 		}
-
-		// the SqlCe provider loads System.Data.SqlServerCe when it is created; most CI runners do not have it
-		static DataConnection OfflineSqlCe()
-		{
-			IDataProvider provider;
-
-			try
-			{
-				provider = SqlCeTools.GetDataProvider();
-			}
-			catch (Exception ex) when (ex.GetBaseException() is InvalidOperationException)
-			{
-				Assert.Ignore("System.Data.SqlServerCe is not installed.");
-				return null!;
-			}
-
-			return Offline(provider);
-		}
-
 		static string SqlWithTableName(DataConnection db, string tableName) =>
 			db.GetTable<QuotingRow>()
 				.TableName(tableName)
@@ -174,9 +169,9 @@ namespace Tests.AST
 		{
 			using var db = provider switch
 			{
-				"DB2"      => Offline(DB2Tools.GetDataProvider(DB2Version.LUW),         o => o.WithOptions<DB2Options>       (x => x with { IdentifierQuoteMode = DB2IdentifierQuoteMode.None })),
-				"Firebird" => Offline(FirebirdTools.GetDataProvider(FirebirdVersion.v5), o => o.WithOptions<FirebirdOptions>  (x => x with { IdentifierQuoteMode = FirebirdIdentifierQuoteMode.None })),
-				_          => Offline(PostgreSQLTools.GetDataProvider(PostgreSQLVersion.v15), o => o.WithOptions<PostgreSQLOptions>(x => x with { IdentifierQuoteMode = PostgreSQLIdentifierQuoteMode.None })),
+				"DB2"      => Offline(() => DB2Tools.GetDataProvider(DB2Version.LUW),         o => o.WithOptions<DB2Options>       (x => x with { IdentifierQuoteMode = DB2IdentifierQuoteMode.None })),
+				"Firebird" => Offline(() => FirebirdTools.GetDataProvider(FirebirdVersion.v5), o => o.WithOptions<FirebirdOptions>  (x => x with { IdentifierQuoteMode = FirebirdIdentifierQuoteMode.None })),
+				_          => Offline(() => PostgreSQLTools.GetDataProvider(PostgreSQLVersion.v15), o => o.WithOptions<PostgreSQLOptions>(x => x with { IdentifierQuoteMode = PostgreSQLIdentifierQuoteMode.None })),
 			};
 
 			// control: a plain name is written bare
@@ -283,7 +278,7 @@ namespace Tests.AST
 		public void SqlServerObjectIdArgumentIsAStringLiteral([Values] bool drop)
 		{
 			// 2016+ drops with DROP TABLE IF EXISTS
-			using var db = Offline(SqlServerTools.GetDataProvider(SqlServerVersion.v2014, SqlServerProvider.MicrosoftDataSqlClient));
+			using var db = Offline(() => SqlServerTools.GetDataProvider(SqlServerVersion.v2014, SqlServerProvider.MicrosoftDataSqlClient));
 
 			var table = new SqlTable(db.MappingSchema.GetEntityDescriptor(typeof(QuotingRow)))
 			{
