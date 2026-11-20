@@ -340,7 +340,8 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 				{
 					var shape = MeasureStringOperand(value);
 
-					if (!shape.Unicode && Array.Exists(replace.Parameters, p => MeasureStringOperand(p).Unicode))
+					// the value is measured once: measuring it again here doubles the work per nested REPLACE
+					if (!shape.Unicode && HasUnicodeOperand(replace.Parameters, startIndex: 1))
 						shape = shape with { Unicode = true };
 
 					return replace.Type.Length > 0 ? shape with { Length = replace.Type.Length } : shape;
@@ -367,9 +368,19 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 
 			// A string function returns its first argument's type, while its declared type was copied at translation, before
 			// that argument could turn Unicode here (a REPLACE with a Unicode argument).
+			ISqlExpression?     measuredFirst      = null;
+			StringOperandShape? measuredFirstShape = null;
+
 			if (!unicode && type.DataType is DataType.Char or DataType.VarChar or DataType.Text
-				&& expr is SqlFunction { Parameters: [var first, ..] } && MeasureStringOperand(first) is { Unicode: true } firstShape)
-				(unicode, nonUnicode) = (true, firstShape.NonUnicode);
+				&& expr is SqlFunction { Parameters: [var first, ..] })
+			{
+				var firstShape = MeasureStringOperand(first);
+
+				(measuredFirst, measuredFirstShape) = (first, firstShape);
+
+				if (firstShape.Unicode)
+					(unicode, nonUnicode) = (true, firstShape.NonUnicode);
+			}
 
 			// Any other function or expression typed only by the string default is judged by its string arguments.
 			if (type == MappingSchema.GetDbDataType(typeof(string)))
@@ -377,7 +388,7 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 				switch (expr)
 				{
 					case SqlFunction function:
-						return MeasureByStringArguments(function.Parameters);
+						return MeasureByStringArguments(function.Parameters, measuredFirst, measuredFirstShape);
 					case SqlExpression expression:
 						return MeasureByStringArguments(expression.Parameters);
 				}
@@ -427,9 +438,9 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 		// its arguments (SPACE, STUFF), and with only Unicode ones as the longest of them, a MAX one as 4000 since the function
 		// need not return MAX (JSON_VALUE). With both it is Unicode unless its longest argument is too long for nvarchar or a
 		// MAX one: ISNULL returns its varchar value, which is then cast on its own.
-		StringOperandShape MeasureByStringArguments(ISqlExpression[] arguments)
+		StringOperandShape MeasureByStringArguments(ISqlExpression[] arguments, ISqlExpression? measured = null, StringOperandShape? measuredShape = null)
 		{
-			var shape = Combine(Array.FindAll(arguments, a => QueryHelper.GetDbDataType(a, MappingSchema).IsTextType()), sum: false);
+			var shape = Combine(Array.FindAll(arguments, a => QueryHelper.GetDbDataType(a, MappingSchema).IsTextType()), sum: false, measured, measuredShape);
 
 			return shape switch
 			{
@@ -440,7 +451,16 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 			};
 		}
 
-		StringOperandShape Combine(IEnumerable<ISqlExpression> operands, bool sum)
+		bool HasUnicodeOperand(ISqlExpression[] operands, int startIndex)
+		{
+			for (var i = startIndex; i < operands.Length; i++)
+				if (MeasureStringOperand(operands[i]).Unicode)
+					return true;
+
+			return false;
+		}
+
+		StringOperandShape Combine(IEnumerable<ISqlExpression> operands, bool sum, ISqlExpression? measured = null, StringOperandShape? measuredShape = null)
 		{
 			var   unicode    = false;
 			var   nonUnicode = false;
@@ -448,7 +468,7 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 
 			foreach (var operand in operands)
 			{
-				var shape = MeasureStringOperand(operand);
+				var shape = measuredShape != null && ReferenceEquals(operand, measured) ? measuredShape.Value : MeasureStringOperand(operand);
 
 				unicode    |= shape.Unicode;
 				nonUnicode |= shape.NonUnicode;
