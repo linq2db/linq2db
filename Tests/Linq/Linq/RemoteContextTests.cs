@@ -365,20 +365,6 @@ namespace Tests.Linq
 			result.Kind .ShouldBe(kind);
 		}
 
-		// an older peer sends the ToBinary() number
-		[Test]
-		public void DateTimeFromAnOlderPeerIsRead([Values(DateTimeKind.Unspecified, DateTimeKind.Utc)] DateTimeKind kind)
-		{
-			var (_, read) = DateTimeWireConverters();
-
-			var value = new DateTime(2024, 4, 5, 10, 0, 0, kind);
-
-			var result = read(value.ToBinary().ToString(System.Globalization.CultureInfo.InvariantCulture));
-
-			result.Ticks.ShouldBe(value.Ticks);
-			result.Kind .ShouldBe(kind);
-		}
-
 		// the client leaves a comparison with a null parameter as is under LikeSql; the server rendered it again with its own
 		// option (LikeClr) and turned it into IS NULL. The remote test harness gives the server the test's options, so this
 		// runs its own host with default options.

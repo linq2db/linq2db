@@ -34,8 +34,7 @@ namespace LinqToDB.Internal.Remote
 			SetConvertExpression<DateTimeOffset, string>(value => $"{value.Ticks.ToString(CultureInfo.InvariantCulture)}:{value.Offset.Ticks.ToString(CultureInfo.InvariantCulture)}");
 #if SUPPORTS_DATEONLY
 			SetConvertExpression<DateOnly      , string>(value => value.DayNumber.ToString(CultureInfo.InvariantCulture));
-			// the round-trip form keeps every tick and is what TimeOnly.Parse on an older peer reads
-			SetConvertExpression<TimeOnly      , string>(value => value.ToString("O", CultureInfo.InvariantCulture));
+			SetConvertExpression<TimeOnly      , string>(value => value.Ticks.ToString(CultureInfo.InvariantCulture));
 #endif
 			SetConvertExpression<Guid          , string>(value => value.ToString("N"));
 			SetConvertExpression<TimeSpan      , string>(value => value.Ticks.ToString(CultureInfo.InvariantCulture));
@@ -63,7 +62,7 @@ namespace LinqToDB.Internal.Remote
 			SetConvertExpression<string, DateTimeOffset>(value => StringToDateTimeOffset(value));
 #if SUPPORTS_DATEONLY
 			SetConvertExpression<string, DateOnly      >(value => DateOnly.FromDayNumber(int.Parse(value, CultureInfo.InvariantCulture)));
-			SetConvertExpression<string, TimeOnly      >(value => TimeOnly.Parse(value, CultureInfo.InvariantCulture));
+			SetConvertExpression<string, TimeOnly      >(value => new TimeOnly(long.Parse(value, CultureInfo.InvariantCulture)));
 #endif
 			SetConvertExpression<string, Guid          >(value => Guid.Parse(value));
 			SetConvertExpression<string, TimeSpan      >(value => TimeSpan.FromTicks(long.Parse(value, CultureInfo.InvariantCulture)));
@@ -77,17 +76,16 @@ namespace LinqToDB.Internal.Remote
 
 		// ticks and kind as written: ToBinary() stores a Local value as UTC and FromBinary() turns it into the reading
 		// process's local time, so a value crossed between time zones arrived with another clock reading.
-		// A single number is the ToBinary() text of an older peer.
 		private static DateTime StringToDateTime(string data)
 		{
 			var parts = data.Split(':');
 
-			if (parts.Length == 1)
-				return DateTime.FromBinary(long.Parse(data, CultureInfo.InvariantCulture));
+			if (parts.Length != 2)
+				throw new FormatException("Invalid DateTime value.");
 
 			var kind = (DateTimeKind)int.Parse(parts[1], CultureInfo.InvariantCulture);
 
-			if (parts.Length != 2 || kind is not (DateTimeKind.Unspecified or DateTimeKind.Utc or DateTimeKind.Local))
+			if (kind is not (DateTimeKind.Unspecified or DateTimeKind.Utc or DateTimeKind.Local))
 				throw new FormatException("Invalid DateTime value.");
 
 			return new DateTime(long.Parse(parts[0], CultureInfo.InvariantCulture), kind);
