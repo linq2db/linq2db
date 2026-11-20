@@ -62,8 +62,11 @@ namespace LinqToDB.Internal.Common
 			ArgumentNullException.ThrowIfNull(nameSetter);
 			ArgumentNullException.ThrowIfNull(defaultName);
 
-			HashSet<string>?         currentNames    = null;
-			Dictionary<string, int>? currentCounters = null;
+			HashSet<string>?         currentNames        = null;
+			Dictionary<string, int>? currentCounters     = null;
+			// next counter for a default name without trailing digits: probing from 0 for each such item is quadratic. Kept
+			// apart from currentCounters, which a digit-less "t" and a "t1" share under the key "t".
+			Dictionary<string, int>? currentZeroCounters = null;
 
 			foreach (var item in items)
 			{
@@ -105,6 +108,11 @@ namespace LinqToDB.Internal.Common
 						startDigit = int.Parse(prevName.AsSpan(prevName.Length - digitCount, digitCount), NumberStyles.Integer, NumberFormatInfo.InvariantInfo);
 					}
 				}
+				else
+				{
+					currentZeroCounters ??= new Dictionary<string, int>(comparer);
+					currentZeroCounters.TryGetValue(name, out startDigit);
+				}
 
 				string newName;
 
@@ -119,6 +127,9 @@ namespace LinqToDB.Internal.Common
 
 				currentCounters.Remove(name);
 				currentCounters.Add(name, startDigit);
+
+				if (digitCount == 0)
+					currentZeroCounters![name] = startDigit;
 			}
 		}
 
