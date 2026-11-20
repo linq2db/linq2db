@@ -17,7 +17,10 @@ namespace LinqToDB.Internal.DataProvider
 	/// </summary>
 	public class UniqueParametersNormalizer : IQueryParametersNormalizer
 	{
-		private HashSet<string>? _usedParameterNames;
+		private HashSet<string>?         _usedParameterNames;
+		// per base name, the counter of the last candidate found free: every lower candidate was used or reserved and stays
+		// so, since names are only added, and probing each call from 0 is quadratic in the uses of one name
+		private Dictionary<string, int>? _nextCounters;
 
 		protected virtual  StringComparer Comparer         => StringComparer.OrdinalIgnoreCase;
 		protected virtual  string         DefaultName      => "p";
@@ -110,8 +113,14 @@ namespace LinqToDB.Internal.DataProvider
 
 				// if the name is reserved or already in use, generate a unique name for the parameter
 				var cnt = 0;
+
+				if (_nextCounters != null && _nextCounters.TryGetValue(originalName, out cnt) && cnt > 0)
+					name = string.Create(CultureInfo.InvariantCulture, $"{originalName}{CounterSeparator}{cnt}");
+
 				while (IsReserved(name) || _usedParameterNames?.Contains(name) == true)
 					name = string.Create(CultureInfo.InvariantCulture, $"{originalName}{CounterSeparator}{++cnt}");
+
+				(_nextCounters ??= new(Comparer))[originalName] = cnt;
 
 				// if name is not too long, return it
 				if (name.Length <= MaxLength)

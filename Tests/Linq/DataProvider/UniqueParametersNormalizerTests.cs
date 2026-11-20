@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Data;
 using System.Data.Common;
+using System.Diagnostics;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Threading;
@@ -19,6 +20,8 @@ using LinqToDB.Mapping;
 using LinqToDB.SchemaProvider;
 
 using NUnit.Framework;
+
+using Shouldly;
 
 namespace Tests.DataProvider
 {
@@ -400,5 +403,219 @@ namespace Tests.DataProvider
 			[PrimaryKey] public int Table1Id { get; set; }
 			public string Field3 { get; set; } = null!;
 		}
+
+		#region Counter hint: same names as probing from 0, in linear time
+
+		interface INormalizerRules
+		{
+			IQueryParametersNormalizer Normalizer          { get; }
+			StringComparer             RulesComparer       { get; }
+			string                     RulesDefaultName    { get; }
+			string                     RulesSeparator      { get; }
+			int                        RulesMaxLength      { get; }
+			string                     RulesMakeValidName(string name);
+			bool                       RulesIsReserved(string name);
+		}
+
+		sealed class UniqueRules : UniqueParametersNormalizer, INormalizerRules
+		{
+			public IQueryParametersNormalizer Normalizer       => this;
+			public StringComparer             RulesComparer    => Comparer;
+			public string                     RulesDefaultName => DefaultName;
+			public string                     RulesSeparator   => CounterSeparator;
+			public int                        RulesMaxLength   => MaxLength;
+			public string                     RulesMakeValidName(string name) => MakeValidName(name);
+			public bool                       RulesIsReserved(string name)    => IsReserved(name);
+		}
+
+		sealed class OrdinalRules : UniqueParametersNormalizer, INormalizerRules
+		{
+			protected override StringComparer Comparer => StringComparer.Ordinal;
+
+			public IQueryParametersNormalizer Normalizer       => this;
+			public StringComparer             RulesComparer    => Comparer;
+			public string                     RulesDefaultName => DefaultName;
+			public string                     RulesSeparator   => CounterSeparator;
+			public int                        RulesMaxLength   => MaxLength;
+			public string                     RulesMakeValidName(string name) => MakeValidName(name);
+			public bool                       RulesIsReserved(string name)    => IsReserved(name);
+		}
+
+		sealed class SybaseRules : LinqToDB.Internal.DataProvider.Sybase.SybaseParametersNormalizer, INormalizerRules
+		{
+			public IQueryParametersNormalizer Normalizer       => this;
+			public StringComparer             RulesComparer    => Comparer;
+			public string                     RulesDefaultName => DefaultName;
+			public string                     RulesSeparator   => CounterSeparator;
+			public int                        RulesMaxLength   => MaxLength;
+			public string                     RulesMakeValidName(string name) => MakeValidName(name);
+			public bool                       RulesIsReserved(string name)    => IsReserved(name);
+		}
+
+		sealed class Oracle11Rules : LinqToDB.Internal.DataProvider.Oracle.Oracle11ParametersNormalizer, INormalizerRules
+		{
+			public IQueryParametersNormalizer Normalizer       => this;
+			public StringComparer             RulesComparer    => Comparer;
+			public string                     RulesDefaultName => DefaultName;
+			public string                     RulesSeparator   => CounterSeparator;
+			public int                        RulesMaxLength   => MaxLength;
+			public string                     RulesMakeValidName(string name) => MakeValidName(name);
+			public bool                       RulesIsReserved(string name)    => IsReserved(name);
+		}
+
+		sealed class Oracle122Rules : LinqToDB.Internal.DataProvider.Oracle.Oracle122ParametersNormalizer, INormalizerRules
+		{
+			public IQueryParametersNormalizer Normalizer       => this;
+			public StringComparer             RulesComparer    => Comparer;
+			public string                     RulesDefaultName => DefaultName;
+			public string                     RulesSeparator   => CounterSeparator;
+			public int                        RulesMaxLength   => MaxLength;
+			public string                     RulesMakeValidName(string name) => MakeValidName(name);
+			public bool                       RulesIsReserved(string name)    => IsReserved(name);
+		}
+
+		// UniqueParametersNormalizer.Normalize before the counter hint, kept as the oracle
+		sealed class ProbingFromZeroOracle(INormalizerRules rules)
+		{
+			HashSet<string>? _used;
+
+			public string? Normalize(string? originalName)
+			{
+				if (string.IsNullOrEmpty(originalName))
+					originalName = rules.RulesDefaultName;
+
+				if (originalName!.Length > rules.RulesMaxLength)
+					originalName = originalName.Substring(0, rules.RulesMaxLength);
+
+				originalName = rules.RulesMakeValidName(originalName);
+
+				string name;
+
+				while (true)
+				{
+					name = originalName;
+
+					var cnt = 0;
+					while (rules.RulesIsReserved(name) || _used?.Contains(name) == true)
+						name = originalName + rules.RulesSeparator + (++cnt).ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+					if (name.Length <= rules.RulesMaxLength)
+						break;
+
+					if (originalName.Length == 1)
+					{
+						originalName = originalName[0] != rules.RulesDefaultName[0]
+							? rules.RulesDefaultName
+							: throw new InvalidOperationException("Cannot sufficiently shorten original name");
+					}
+					else
+					{
+						originalName = originalName.Substring(0, originalName.Length - 1);
+					}
+				}
+
+				(_used ??= new(rules.RulesComparer)).Add(name);
+
+				return name;
+			}
+		}
+
+		static INormalizerRules CreateRules(string kind)
+		{
+			return kind switch
+			{
+				"Unique"    => new UniqueRules(),
+				"Ordinal"   => new OrdinalRules(),
+				"Sybase"    => new SybaseRules(),
+				"Oracle11"  => new Oracle11Rules(),
+				"Oracle122" => new Oracle122Rules(),
+				_           => throw new ArgumentOutOfRangeException(nameof(kind)),
+			};
+		}
+
+		static readonly string?[] _hintNames =
+		[
+			"value", "Value", "VALUE", "p", "P", "p_1", "p_2", "value_1", "Value_3", "x1", "x_1_1",
+			"user", "USER", "select", "Date", "level", "",  null, "1abc", "a-b", "_",
+			new string('a', 26), new string('a', 27), new string('b', 30), new string('c', 31),
+			new string('d', 48), new string('d', 49) + "_1", new string('e', 50), new string('f', 60),
+		];
+
+		[Test]
+		public void CounterHintGivesTheNamesOfProbingFromZero([Values("Unique", "Ordinal", "Sybase", "Oracle11", "Oracle122")] string kind)
+		{
+			var rules  = CreateRules(kind);
+			var oracle = new ProbingFromZeroOracle(CreateRules(kind));
+			var random = new Random(20261119);
+
+			// the oracle probes from 0, so its cost is quadratic in the uses of a name
+			for (var i = 0; i < 5_000; i++)
+			{
+				var name = _hintNames[random.Next(_hintNames.Length)];
+
+				rules.Normalizer.Normalize(name)
+					.ShouldBe(oracle.Normalize(name), $"call {i}, name '{name}'");
+			}
+		}
+
+		static TimeSpan TimeNormalize(IQueryParametersNormalizer normalizer, Func<int, string> nameOf, int calls)
+		{
+			// the first call pays for setup, which is not what is timed
+			new UniqueParametersNormalizer().Normalize("warmup");
+
+			var stopwatch = Stopwatch.StartNew();
+
+			for (var i = 0; i < calls; i++)
+				normalizer.Normalize(nameOf(i));
+
+			return stopwatch.Elapsed;
+		}
+
+		static string CaseVariant(string name, int variant)
+		{
+			var chars = name.ToCharArray();
+
+			for (var i = 0; i < chars.Length; i++)
+				if ((variant & (1 << i)) != 0)
+					chars[i] = char.ToUpperInvariant(chars[i]);
+
+			return new string(chars);
+		}
+
+		const int HintCalls = 200_000;
+
+		[Test]
+		public void SameNameIsNormalizedInLinearTime()
+		{
+			TimeNormalize(new UniqueParametersNormalizer(), _ => "value", HintCalls)
+				.ShouldBeLessThan(TimeSpan.FromSeconds(5));
+		}
+
+		[Test]
+		public void SameMaxLengthNameIsNormalizedInLinearTime()
+		{
+			var name = new string('n', 50);
+
+			TimeNormalize(new UniqueParametersNormalizer(), _ => name, HintCalls)
+				.ShouldBeLessThan(TimeSpan.FromSeconds(5));
+		}
+
+		[Test]
+		public void SameMaxLengthNameIsNormalizedInLinearTimeOnSybase()
+		{
+			var name = new string('n', 26);
+
+			TimeNormalize(new LinqToDB.Internal.DataProvider.Sybase.SybaseParametersNormalizer(), _ => name, HintCalls)
+				.ShouldBeLessThan(TimeSpan.FromSeconds(5));
+		}
+
+		[Test]
+		public void CaseVariantsOfOneNameAreNormalizedInLinearTime()
+		{
+			TimeNormalize(new UniqueParametersNormalizer(), i => CaseVariant("parametervaluexyz", i), HintCalls / 2)
+				.ShouldBeLessThan(TimeSpan.FromSeconds(5));
+		}
+
+		#endregion
 	}
 }
