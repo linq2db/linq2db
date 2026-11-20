@@ -1259,6 +1259,72 @@ namespace Tests.Linq
 				.ShouldBe(8000);
 		}
 
+		[Table]
+		sealed class NestedReplaceRow
+		{
+			[Column(DataType = DataType.VarChar, Length = 50, CanBeNull = false)] public string Value   { get; set; } = default!;
+			[Column(DataType = DataType.VarChar, Length = 50, CanBeNull = false)] public string OldText { get; set; } = default!;
+			[Column(DataType = DataType.VarChar, Length = 50, CanBeNull = false)] public string NewText { get; set; } = default!;
+		}
+
+		static LinqToDB.Data.DataConnection OfflineSqlServer()
+		{
+			return new LinqToDB.Data.DataConnection(new DataOptions()
+				.UseSqlServer("Server=offline", LinqToDB.DataProvider.SqlServer.SqlServerVersion.v2022, LinqToDB.DataProvider.SqlServer.SqlServerProvider.MicrosoftDataSqlClient));
+		}
+
+		static string NestedReplaceSql(LinqToDB.Data.DataConnection db, int depth)
+		{
+			var row     = System.Linq.Expressions.Expression.Parameter(typeof(NestedReplaceRow), "r");
+			var replace = typeof(string).GetMethod(nameof(string.Replace), [typeof(string), typeof(string)])!;
+
+			System.Linq.Expressions.Expression body = System.Linq.Expressions.Expression.Property(row, nameof(NestedReplaceRow.Value));
+
+			for (var i = 0; i < depth; i++)
+			{
+				body = System.Linq.Expressions.Expression.Call(
+					body,
+					replace,
+					System.Linq.Expressions.Expression.Property(row, nameof(NestedReplaceRow.OldText)),
+					System.Linq.Expressions.Expression.Property(row, nameof(NestedReplaceRow.NewText)));
+			}
+
+			var selector = System.Linq.Expressions.Expression.Lambda<Func<NestedReplaceRow, string>>(body, row);
+
+			return db.GetTable<NestedReplaceRow>()
+				.Select(selector)
+				.ToSqlQuery()
+				.Sql;
+		}
+
+		// SQL Server only: the REPLACE operand measure is SQL Server's convert visitor. Varchar arguments throughout, so no
+		// level turns Unicode and stops the measure early. Built offline: rendering the SQL is the whole test.
+		[Test]
+		public void NestedReplaceOverVarCharRendersInLinearTime([Values(3, 24, 40)] int depth)
+		{
+			using var db = OfflineSqlServer();
+
+			// the first query of the process pays for provider and mapping setup, which is not what is timed
+			NestedReplaceSql(db, 1);
+
+			var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+
+			NestedReplaceSql(db, depth);
+
+			stopwatch.Stop();
+
+			stopwatch.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(5));
+		}
+
+		[Test]
+		public void NestedReplaceOverVarCharKeepsItsSql()
+		{
+			using var db = OfflineSqlServer();
+
+			NestedReplaceSql(db, 3)
+				.ShouldContain("Replace(Replace(Replace([r].[Value], [r].[OldText], [r].[NewText]), [r].[OldText], [r].[NewText]), [r].[OldText], [r].[NewText])");
+		}
+
 		// SQL Server: scoped as ReplaceLiteralGrowingPast4000BesideVarChar.
 		[Test]
 		public void PadLeftPast4000BesideVarChar([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllSQLite)] string context)
