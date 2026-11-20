@@ -35,7 +35,11 @@ namespace LinqToDB.Internal.SqlQuery
 
 		public static bool IsMutable(this IQueryElement expr)
 		{
-			if (expr.CanBeEvaluated(false))
+			// one context for the whole call, so a subtree evaluated once is not evaluated again for each enclosing binary;
+			// like CanBeEvaluated(false) it carries no parameter values
+			var context = new EvaluationContext();
+
+			if (expr.CanBeEvaluated(context))
 				return false;
 
 			if (expr is ISqlExpression sqlExpression)
@@ -52,7 +56,7 @@ namespace LinqToDB.Internal.SqlQuery
 				{
 					var expr1 = UnwrapNullablity(binary.Expr1);
 					var expr2 = UnwrapNullablity(binary.Expr2);
-					if ((expr1 is SqlParameter || expr1.CanBeEvaluated(false)) && (expr2 is SqlParameter || expr2.CanBeEvaluated(false)))
+					if ((expr1 is SqlParameter || expr1.CanBeEvaluated(context)) && (expr2 is SqlParameter || expr2.CanBeEvaluated(context)))
 						isMutable = true;
 				}
 
