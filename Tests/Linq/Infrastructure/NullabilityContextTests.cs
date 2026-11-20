@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Diagnostics;
 using System.Linq.Expressions;
 using System.Text;
 
@@ -11,6 +12,8 @@ using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Mapping;
 
 using NUnit.Framework;
+
+using Shouldly;
 
 namespace Tests.Infrastructure
 {
@@ -377,6 +380,60 @@ namespace Tests.Infrastructure
 			AssertJoinNotNullable(nullabilityContext, ts1.Joins[0]);
 			AssertJoinNotNullable(nullabilityContext, ts1.Joins[1]);
 			AssertJoinNotNullable(nullabilityContext, ts1.Joins[2]);
+		}
+
+		// IIF(a IS NULL, rest, a), nested through rest
+		static ISqlExpression IsNullConditionChain(ISqlExpression a, ISqlExpression innermost, int depth)
+		{
+			var rest = innermost;
+
+			for (var i = 0; i < depth; i++)
+				rest = new SqlConditionExpression(new SqlPredicate.IsNull(a, false), rest, a);
+
+			return rest;
+		}
+
+		// IIF(x IS NOT NULL, x, rest), nested through rest
+		static ISqlExpression IsNotNullConditionChain(ISqlExpression x, ISqlExpression innermost, int depth)
+		{
+			var rest = innermost;
+
+			for (var i = 0; i < depth; i++)
+				rest = new SqlConditionExpression(new SqlPredicate.IsNull(x, true), x, rest);
+
+			return rest;
+		}
+
+		[Test]
+		public void ConditionNullabilityEvaluatesEachBranchOnce([Values(3, 24, 40)] int depth, [Values] bool nullableInnermost, [Values] bool isNotNull)
+		{
+			var nullValue    = new SqlValue(typeof(int?), null);
+			var notNullValue = new SqlValue(typeof(int?), 1);
+			var innermost    = nullableInnermost ? nullValue : notNullValue;
+
+			var expression = isNotNull
+				? IsNotNullConditionChain(notNullValue, innermost, depth)
+				: IsNullConditionChain(nullValue, innermost, depth);
+
+			var stopwatch = Stopwatch.StartNew();
+
+			var canBeNull = expression.CanBeNullable(NullabilityContext.NonQuery);
+
+			stopwatch.Stop();
+
+			canBeNull.ShouldBe(nullableInnermost);
+			stopwatch.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(1));
+		}
+
+		[Test]
+		public void ConditionNullabilityUsesIsNotNullShortcut()
+		{
+			var nullValue    = new SqlValue(typeof(int?), null);
+			var notNullValue = new SqlValue(typeof(int?), 1);
+
+			var expression = new SqlConditionExpression(new SqlPredicate.IsNull(nullValue, true), nullValue, notNullValue);
+
+			expression.CanBeNullable(NullabilityContext.NonQuery).ShouldBeFalse();
 		}
 	}
 }

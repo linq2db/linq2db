@@ -64,24 +64,34 @@ namespace LinqToDB.Internal.SqlQuery
 
 		public override bool CanBeNullable(NullabilityContext nullability)
 		{
+			bool? trueCanBeNull  = null;
+			bool? falseCanBeNull = null;
+
 			if (Condition is SqlPredicate.IsNull isNullPredicate)
 			{
 				var unwrapped = QueryHelper.UnwrapNullablity(isNullPredicate.Expr1);
 
 				if (isNullPredicate.IsNot)
 				{
-					if (unwrapped.Equals(TrueValue, SqlExtensions.DefaultComparer) && !FalseValue.CanBeNullable(nullability))
+					if (unwrapped.Equals(TrueValue, SqlExtensions.DefaultComparer))
 					{
-						return false;
+						falseCanBeNull = FalseValue.CanBeNullable(nullability);
+
+						if (!falseCanBeNull.Value)
+							return false;
 					}
 				}
-				else if (unwrapped.Equals(FalseValue, SqlExtensions.DefaultComparer) && !TrueValue.CanBeNullable(nullability))
+				else if (unwrapped.Equals(FalseValue, SqlExtensions.DefaultComparer))
 				{
-					return false;
+					trueCanBeNull = TrueValue.CanBeNullable(nullability);
+
+					if (!trueCanBeNull.Value)
+						return false;
 				}
 			}
 
-			return TrueValue.CanBeNullable(nullability) || FalseValue.CanBeNullable(nullability);
+			// each branch is evaluated at most once: a second evaluation per level doubles the work of a nested chain
+			return (trueCanBeNull ?? TrueValue.CanBeNullable(nullability)) || (falseCanBeNull ?? FalseValue.CanBeNullable(nullability));
 		}
 
 		public void Modify(ISqlPredicate predicate, ISqlExpression trueValue, ISqlExpression falseValue)
