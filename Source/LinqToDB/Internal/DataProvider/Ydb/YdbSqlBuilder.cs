@@ -472,17 +472,8 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 			// upstream; the IsNull branch below stays as a defensive fallback.)
 			var likeClrNulls = DataOptions.LinqOptions.CompareNulls == CompareNulls.LikeClr;
 
-			var hasNull = false;
-			for (var i = items.Count - 1; i >= 0; i--)
-			{
-				if (items[i] != null)
-				{
-					continue;
-				}
-
-				hasNull = true;
-				items.RemoveAt(i);
-			}
+			// one pass, same order: RemoveAt per NULL shifts the rest of the list each time
+			var hasNull = items.RemoveAll(static item => item == null) > 0;
 
 			if (hasNull && !likeClrNulls && predicate.IsNot)
 			{
@@ -498,9 +489,10 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 				return;
 			}
 
-			var max         = SqlProviderFlags.MaxInListValuesCount;
-			var startLen    = StringBuilder.Length;
-			var bucketIndex = 0;
+			var   max           = SqlProviderFlags.MaxInListValuesCount;
+			var   startLen      = StringBuilder.Length;
+			var   bucketIndex   = 0;
+			bool? expr1IsStored = null;
 			for (var i = 0; i < items.Count; i += max, bucketIndex++)
 			{
 				if (i > 0)
@@ -512,7 +504,7 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 				var within = 1;
 				for (var j = i; j < Math.Min(i + max, items.Count); j++, within++)
 				{
-					var p = new SqlParameter(GetInListValueType(predicate.Expr1, dbDataType, items[j]), string.Create(CultureInfo.InvariantCulture, $"Ids{bucketIndex}_{within}"), items[j]);
+					var p = new SqlParameter(GetInListValueType(predicate.Expr1, dbDataType, items[j], ref expr1IsStored), string.Create(CultureInfo.InvariantCulture, $"Ids{bucketIndex}_{within}"), items[j]);
 					BuildParameter(p);
 					StringBuilder.Append(InlineComma);
 				}

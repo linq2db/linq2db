@@ -2941,9 +2941,17 @@ namespace LinqToDB.Internal.SqlProvider
 		/// </remarks>
 		internal DbDataType GetInListValueType(ISqlExpression expr1, DbDataType expr1Type, object? value)
 		{
+			bool? expr1IsStored = null;
+			return GetInListValueType(expr1, expr1Type, value, ref expr1IsStored);
+		}
+
+		// expr1IsStored caches IsStoredColumn(expr1) across the items of one predicate: it walks the whole of expr1, and
+		// walking it once per item makes a large expression over a large list quadratic
+		internal DbDataType GetInListValueType(ISqlExpression expr1, DbDataType expr1Type, object? value, ref bool? expr1IsStored)
+		{
 			if (value != null
 				&& (QueryHelper.IsCoarserDateTime(expr1Type, new DbDataType(typeof(DateTime), DataType.DateTime2)) || QueryHelper.IsDecimal(expr1Type.DataType))
-				&& !QueryHelper.IsStoredColumn(expr1))
+				&& !(expr1IsStored ??= QueryHelper.IsStoredColumn(expr1)))
 			{
 				if (value is decimal decimalValue && QueryHelper.IsDecimal(expr1Type.DataType))
 					return QueryHelper.GetDecimalTypeForValue(expr1Type, decimalValue);
@@ -3080,7 +3088,8 @@ namespace LinqToDB.Internal.SqlProvider
 				var count         = 0;
 				var multipleParts = false;
 
-				var dbDataType = QueryHelper.GetDbDataType(predicate.Expr1, MappingSchema);
+				var   dbDataType    = QueryHelper.GetDbDataType(predicate.Expr1, MappingSchema);
+				bool? expr1IsStored = null;
 
 				foreach (object? value in values)
 				{
@@ -3120,7 +3129,7 @@ namespace LinqToDB.Internal.SqlProvider
 					if (value is ISqlExpression expression)
 						BuildExpression(expression);
 					else
-						BuildValue(GetInListValueType(predicate.Expr1, dbDataType, value), value);
+						BuildValue(GetInListValueType(predicate.Expr1, dbDataType, value, ref expr1IsStored), value);
 
 					StringBuilder.Append(InlineComma);
 				}
