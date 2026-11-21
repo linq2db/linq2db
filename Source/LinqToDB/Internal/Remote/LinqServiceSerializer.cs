@@ -602,7 +602,7 @@ namespace LinqToDB.Internal.Remote
 			object? GetArrayTypeEntry(object? element)
 			{
 				if (Policy != null)
-					return Policy.ArrayEntry(element, GetArrayType);
+					return Policy.ArrayEntry(element);
 
 				// a standalone array type record adds one rank to a type an earlier record defined, so records chain without bound
 				if (RemoteQueryPolicy.GetArrayDepth((Type)element!) >= MaxArrayTypeNesting)

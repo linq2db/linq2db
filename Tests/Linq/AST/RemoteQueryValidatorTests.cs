@@ -18,6 +18,7 @@ using LinqToDB.Common;
 using LinqToDB.Data;
 using LinqToDB.DataProvider.MySql;
 using LinqToDB.DataProvider.Oracle;
+using LinqToDB.DataProvider.PostgreSQL;
 using LinqToDB.DataProvider.SQLite;
 using LinqToDB.DataProvider.SqlServer;
 using LinqToDB.Internal.DataProvider;
@@ -644,6 +645,82 @@ namespace Tests.AST
 			var value = ((SqlSelectStatement)query.Statement).SelectQuery.Select.Columns[0].Expression.ShouldBeOfType<SqlValue>().Value;
 
 			value.ShouldBeOfType<XDocument>().Root!.Value.ShouldBe("inert");
+		}
+
+		sealed class GenericColumnRow
+		{
+			[Column] public int        Id     { get; set; }
+			[Column] public List<int>? Values { get; set; }
+		}
+
+		static Type GenericColumnType => typeof(List<int>);
+
+		// the typed value is an operand, so the column's own type (int) is not what the result-type check sees
+		static SqlSelectStatement SelectOperandOf(Type dataType)
+			=> SelectOf(new SqlBinaryExpression(typeof(int), new SqlValue(new DbDataType(dataType), 1), "+", new SqlValue(1), Precedence.Additive));
+
+		// a closed generic type is built only for a role that admits it: a DataType may be a value type or a type an entity
+		// member already has, nothing else an untrusted client names
+		[Test]
+		public void ConstructedDataTypeOutsideTheRulesIsRefused([Values("ListOfList", "ValueTuple")] string shape)
+		{
+			using var db = CreateConnection();
+
+			var type = shape == "ListOfList" ? typeof(List<List<int>>) : typeof(ValueTuple<int, int>);
+
+			var exception = Shouldly.Should.Throw<RemoteRequestRejectedException>(() =>
+				RoundTrip(db, SelectOperandOf(type), Untrusted(db, _thisAssembly)));
+
+			exception.Rejections.ShouldContain(r => r.Reason == RemoteRejectionReason.TypeNotAllowed && r.NodeType == nameof(RemoteTypeRole.DataType));
+		}
+
+		[Test]
+		public void ConstructedDataTypeWithinTheRulesIsAccepted([Values("Nullable", "Array", "EntityMember")] string shape)
+		{
+			using var db = CreateConnection();
+
+			var type = shape switch
+			{
+				"Nullable" => typeof(int?),
+				"Array"    => typeof(int[]),
+				_          => GenericColumnType,
+			};
+
+			var query = RoundTrip(db, SelectOperandOf(type), Untrusted(db, _thisAssembly));
+
+			((SqlSelectStatement)query.Statement).SelectQuery.Select.Columns[0].Expression.ShouldBeOfType<SqlBinaryExpression>()
+				.Expr1.ShouldBeOfType<SqlValue>().ValueType.SystemType.ShouldBe(type);
+		}
+
+		// PostgreSQL registers List<ulong> as a scalar, and NpgsqlRange<T> is a driver struct: both stay values
+		[Test]
+		public void RegisteredGenericScalarsAreAccepted([Values("ListOfULong", "NpgsqlRange")] string shape)
+		{
+			using var db = new DataConnection(new DataOptions().UsePostgreSQL("Server=offline", PostgreSQLVersion.v15));
+
+			var value = shape == "ListOfULong"
+				? new SqlValue(new DbDataType(typeof(List<ulong>)), null)
+				: new SqlValue(new DbDataType(typeof(NpgsqlTypes.NpgsqlRange<int>?)), null);
+
+			RoundTrip(db, SelectOf(value), Untrusted(db));
+		}
+
+		[TestCase("System.Collections.Generic.List`1[[System.Int32, System.Private.CoreLib]]",                                          true)]
+		[TestCase("System.Collections.Generic.List`1[[System.Int32]]",                                                                   true)]
+		[TestCase("System.Collections.Generic.List`1[System.Int32]",                                                                     true)]
+		[TestCase("System.Collections.Generic.Dictionary`2[[System.Int32],[System.Collections.Generic.List`1[[System.String]]]]",        true)]
+		[TestCase("System.Collections.Generic.List`1[[System.Int32[]]][]",                                                               true)]
+		[TestCase("System.Int32[,]",                                                                                                     true)]
+		[TestCase("System.Collections.Generic.List`1[[System.Int32]], System.Private.CoreLib",                                           true)]
+		[TestCase("System.Int32[*]",                                                                                                     false)]
+		[TestCase("System.Int32*",                                                                                                       false)]
+		[TestCase("System.Collections.Generic.List`1[[System.Int32]",                                                                    false)]
+		[TestCase("System.Collections.Generic.List`1[[System.Int32],[System.String]]",                                                   false)]
+		public void ConstructedTypeNamesAreSplit(string name, bool resolves)
+		{
+			using var db = CreateConnection();
+
+			Untrusted(db).TryResolveName(name, out _).ShouldBe(resolves);
 		}
 
 		[Test]

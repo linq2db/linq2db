@@ -46,6 +46,35 @@ namespace LinqToDB.Internal.Remote
 		}
 
 		/// <summary>
+		/// A closed generic or array type named by a request, split into its parts and not yet built: building it would add a
+		/// type to the process for good, so it is built only once a use admits it.
+		/// </summary>
+		sealed class ConstructedTypeEntry
+		{
+			ConstructedTypeEntry(string name, Type? definition, object?[] arguments, object? element, int rank)
+			{
+				Name       = name;
+				Definition = definition;
+				Arguments  = arguments;
+				Element    = element;
+				Rank       = rank;
+			}
+
+			public static ConstructedTypeEntry Generic(string name, Type definition, object?[] arguments) => new(name, definition, arguments, null, 0);
+			public static ConstructedTypeEntry Array  (string name, object element, int rank)              => new(name, null, [], element, rank);
+
+			public string    Name       { get; }
+			public Type?     Definition { get; }
+			public object?[] Arguments  { get; }
+			public object?   Element    { get; }
+			public int       Rank       { get; }
+			public bool      IsArray    => Definition == null;
+
+			/// <summary>The type, once a use admitted it.</summary>
+			public Type?     Type       { get; set; }
+		}
+
+		/// <summary>
 		/// The part of a policy that depends only on the provider, the mapping schema and the service's assemblies, not on the
 		/// request. Built once and shared by every request with the same inputs.
 		/// </summary>
@@ -62,7 +91,11 @@ namespace LinqToDB.Internal.Remote
 			Type                                                            ProviderType,
 			Dictionary<Type, (string Key, SqlExtensionArgumentRole Role)[]> BuilderRoles,
 			Assembly?                                                       OptionAssembly,
-			bool                                                            NormalizesParameterNames);
+			bool                                                            NormalizesParameterNames,
+			// generic and array types the schema registers as scalars: a request naming one gets the existing type
+			HashSet<Type>                                                   ConstructedScalars,
+			// generic and array member types of the mapped entities: the types a column may have
+			Lazy<HashSet<Type>>                                             ConstructedMemberTypes);
 
 		readonly MappingSchema              _schema;
 		readonly Dictionary<string,Assembly> _nameAssemblies;
@@ -86,9 +119,13 @@ namespace LinqToDB.Internal.Remote
 		readonly bool                                                                  _normalizesParameterNames;
 		readonly IDataProvider                                                         _dataProvider;
 		readonly DataOptions                                                           _options;
+		readonly HashSet<Type>                                                         _constructedScalars;
+		readonly Lazy<HashSet<Type>>                                                   _constructedMemberTypes;
 
 		RemoteQueryPolicy(DataConnection connection, Shared shared, string? configuration, SqlTextCatalog catalog)
 		{
+			_constructedScalars     = shared.ConstructedScalars;
+			_constructedMemberTypes = shared.ConstructedMemberTypes;
 			_dataProvider = connection.DataProvider;
 			_options      = connection.Options;
 			_normalizesParameterNames = shared.NormalizesParameterNames;
@@ -184,7 +221,59 @@ namespace LinqToDB.Internal.Remote
 				BuilderRoles      : builderRoles,
 				// only an already loaded FSharp.Core: a server that maps F# options has loaded it, and nothing is loaded here
 				OptionAssembly    : AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(static a => string.Equals(a.GetName().Name, FSharpCoreName, StringComparison.Ordinal)),
-				NormalizesParameterNames : HasLibraryParameterNormalizer(connection.DataProvider));
+				NormalizesParameterNames : HasLibraryParameterNormalizer(connection.DataProvider),
+				ConstructedScalars       : [.. connection.MappingSchema.GetRegisteredScalarTypes().Where(static t => t.IsGenericType || t.IsArray)],
+				ConstructedMemberTypes   : new(() => GetConstructedMemberTypes(mapping, connection.MappingSchema.GetDefinedTypes()), System.Threading.LazyThreadSafetyMode.ExecutionAndPublication));
+		}
+
+		// the closed generic and array types the entities' public fields and properties already have
+		static HashSet<Type> GetConstructedMemberTypes(IEnumerable<Assembly> assemblies, IEnumerable<Type> definedTypes)
+		{
+			var result = new HashSet<Type>();
+
+			foreach (var type in assemblies.SelectMany(GetLoadableTypes).Concat(definedTypes))
+			{
+				if (type.ContainsGenericParameters)
+					continue;
+
+				MemberInfo[] members;
+
+				try
+				{
+					members = type.GetMembers(BindingFlags.Public | BindingFlags.Instance);
+				}
+				catch (Exception ex) when (ex is TypeLoadException or FileNotFoundException or FileLoadException)
+				{
+					continue;
+				}
+
+				foreach (var member in members)
+				{
+					var memberType = member switch
+					{
+						PropertyInfo property => property.PropertyType,
+						FieldInfo    field    => field.FieldType,
+						_                     => null,
+					};
+
+					if (memberType is { IsGenericType: true } or { IsArray: true } && !memberType.ContainsGenericParameters)
+						result.Add(memberType);
+				}
+			}
+
+			return result;
+
+			static IEnumerable<Type> GetLoadableTypes(Assembly assembly)
+			{
+				try
+				{
+					return assembly.GetTypes();
+				}
+				catch (ReflectionTypeLoadException ex)
+				{
+					return ex.Types.Where(static t => t != null)!;
+				}
+			}
 		}
 
 		// the normalizer decides the rendered names, not the provider type: a provider derived outside the library keeps the
@@ -313,7 +402,14 @@ namespace LinqToDB.Internal.Remote
 		/// <returns><see langword="true"/> when the name resolves within the allowed assemblies.</returns>
 		public bool TryResolveName(string name, out Type? type)
 		{
-			type = ResolveEntry(name) as Type;
+			// the host asks: no role applies, so a generic or array name is built
+			type = ResolveEntry(name) switch
+			{
+				Type t                 => t,
+				ConstructedTypeEntry c => Build(c),
+				_                      => null,
+			};
+
 			return type != null;
 		}
 
@@ -327,31 +423,103 @@ namespace LinqToDB.Internal.Remote
 			if (IsTypeNameTooComplex(name, MaxTypeNameLength, MaxTypeNesting, MaxTypeBrackets))
 				return new UnresolvedType(name);
 
-			Type? type;
+			// a generic, array, pointer or by-ref name is split, not handed to Type.GetType, which builds the type before any
+			// role is known; the parser refuses pointers and by-refs
+			if (name.IndexOfAny(_constructedNameMarks) >= 0)
+			{
+				var pos = 0;
 
+				var resolved = TypeNameParser.Parse(name, ref pos, qualified: true) is { } parsed && pos == name.Length
+					? ResolveParsed(parsed)
+					: new UnresolvedType(name);
+
+				// the host's resolver is host code: what it returns is not built by the policy
+				return resolved is UnresolvedType ? (object?)LinqService.TypeResolver(name) ?? resolved : resolved;
+			}
+
+			return ResolveSimpleName(name) ?? (object?)LinqService.TypeResolver(name) ?? new UnresolvedType(name);
+		}
+
+		static readonly char[] _constructedNameMarks = ['[', '*', '&'];
+
+		Type? ResolveSimpleName(string name)
+		{
 			try
 			{
-				type = Type.GetType(name, ResolveAssembly, ResolveTypeInAssembly, false);
+				return Type.GetType(name, ResolveAssembly, ResolveTypeInAssembly, false);
 			}
 			catch (Exception ex) when (ex is ArgumentException or TypeLoadException or FileLoadException or BadImageFormatException)
 			{
-				type = null;
+				return null;
 			}
-
-			return (object?)(type ?? LinqService.TypeResolver(name)) ?? new UnresolvedType(name);
 		}
 
-		internal object? ArrayEntry(object? element, Func<Type,Type> makeArray)
+		object ResolveParsed(TypeNameParser.Parsed parsed)
+		{
+			var fullName = parsed.Text;
+
+			object entry;
+
+			if (parsed.Arguments == null)
+			{
+				entry = ResolveSimpleName(parsed.QualifiedName) is { } type ? type : new UnresolvedType(fullName);
+			}
+			else
+			{
+				if (ResolveSimpleName(parsed.QualifiedName) is not { IsGenericTypeDefinition: true } definition
+					|| definition.GetGenericArguments().Length != parsed.Arguments.Count)
+					return new UnresolvedType(fullName);
+
+				var arguments = new object?[parsed.Arguments.Count];
+
+				for (var i = 0; i < arguments.Length; i++)
+				{
+					arguments[i] = ResolveParsed(parsed.Arguments[i]);
+
+					if (arguments[i] is UnresolvedType)
+						return new UnresolvedType(fullName);
+				}
+
+				entry = ConstructedTypeEntry.Generic(fullName, definition, arguments);
+			}
+
+			foreach (var rank in parsed.Ranks)
+			{
+				if (entry is UnresolvedType)
+					break;
+
+				entry = ConstructedTypeEntry.Array(fullName, entry, rank);
+			}
+
+			return entry;
+		}
+
+		internal object? ArrayEntry(object? element)
 		{
 			return element switch
 			{
-				null                                                  => null,
-				Type type when GetArrayDepth(type) >= MaxTypeNesting => new UnresolvedType((type.FullName ?? type.Name) + "[]"),
-				Type type                                             => makeArray(type),
-				UnresolvedType unk                                    => new UnresolvedType(unk.Name + "[]"),
-				_                                                     => throw new InvalidOperationException(),
+				null                                                       => null,
+				_ when GetEntryArrayDepth(element) >= MaxTypeNesting       => new UnresolvedType(GetEntryName(element) + "[]"),
+				Type or ConstructedTypeEntry                               => ConstructedTypeEntry.Array(GetEntryName(element) + "[]", element, 1),
+				UnresolvedType unk                                         => new UnresolvedType(unk.Name + "[]"),
+				_                                                          => throw new InvalidOperationException(),
 			};
 		}
+
+		static string GetEntryName(object entry) => entry switch
+		{
+			Type t                 => t.FullName ?? t.Name,
+			ConstructedTypeEntry c => c.Name,
+			UnresolvedType u       => u.Name,
+			_                      => throw new InvalidOperationException(),
+		};
+
+		static int GetEntryArrayDepth(object? entry) => entry switch
+		{
+			Type t                                 => GetArrayDepth(t),
+			ConstructedTypeEntry { IsArray: true } c => 1 + GetEntryArrayDepth(c.Element),
+			_                                      => 0,
+		};
 
 		const int MaxTypeNameLength = 1024;
 		const int MaxTypeNesting    = 8;
@@ -426,10 +594,283 @@ namespace LinqToDB.Internal.Remote
 			return _optionAssembly != null && _optionTypeNames.Contains(name) ? _optionAssembly.GetType(name, false, false) : null;
 		}
 
+		/// <summary>
+		/// Splits a type name as <see cref="Type.AssemblyQualifiedName"/> and <see cref="Type.FullName"/> spell it — a name,
+		/// generic arguments in brackets (each assembly-qualified in its own brackets, or not), array ranks, an assembly — so that
+		/// its parts resolve without building the type. Any other spelling fails.
+		/// </summary>
+		internal static class TypeNameParser
+		{
+			internal sealed record Parsed(string Text, string QualifiedName, List<Parsed>? Arguments, List<int> Ranks);
+
+			internal static Parsed? Parse(string s, ref int pos, bool qualified)
+			{
+				var start = pos;
+
+				while (pos < s.Length && s[pos] is not ('[' or ']' or ','))
+				{
+					if (s[pos] is '\\' or '*' or '&')
+						return null;
+
+					pos++;
+				}
+
+				var name = s.Substring(start, pos - start).Trim();
+
+				if (name.Length == 0)
+					return null;
+
+				List<Parsed>? arguments = null;
+
+				// a bracket opening an argument, not an array rank
+				if (pos + 1 < s.Length && s[pos] == '[' && s[pos + 1] is not (']' or ',') && name.Contains('`', StringComparison.Ordinal))
+				{
+					pos++;
+					arguments = new();
+
+					while (true)
+					{
+						Parsed? argument;
+
+						if (pos < s.Length && s[pos] == '[')
+						{
+							pos++;
+							argument = Parse(s, ref pos, qualified: true);
+
+							if (argument == null || pos >= s.Length || s[pos] != ']')
+								return null;
+
+							pos++;
+						}
+						else
+						{
+							argument = Parse(s, ref pos, qualified: false);
+
+							if (argument == null)
+								return null;
+						}
+
+						arguments.Add(argument);
+
+						if (pos >= s.Length)
+							return null;
+
+						if (s[pos] == ',')
+						{
+							pos++;
+							continue;
+						}
+
+						if (s[pos] != ']')
+							return null;
+
+						pos++;
+						break;
+					}
+				}
+
+				var ranks = new List<int>();
+
+				while (pos < s.Length && s[pos] == '[')
+				{
+					pos++;
+
+					var rank = 1;
+
+					while (pos < s.Length && s[pos] == ',')
+					{
+						rank++;
+						pos++;
+					}
+
+					if (pos >= s.Length || s[pos] != ']')
+						return null;
+
+					pos++;
+					ranks.Add(rank);
+				}
+
+				var qualifiedName = name;
+
+				if (qualified && pos < s.Length && s[pos] == ',')
+				{
+					var assemblyStart = ++pos;
+
+					while (pos < s.Length && s[pos] != ']')
+					{
+						if (s[pos] == '[')
+							return null;
+
+						pos++;
+					}
+
+					var assembly = s.Substring(assemblyStart, pos - assemblyStart).Trim();
+
+					if (assembly.Length == 0)
+						return null;
+
+					qualifiedName = name + ", " + assembly;
+				}
+
+				return new Parsed(s.Substring(start, pos - start).Trim(), qualifiedName, arguments, ranks);
+			}
+		}
+
+		// a constructed name is built only when the use admits it; a type already built is checked as any type is
+		Type? Admit(ConstructedTypeEntry entry, RemoteTypeRole role)
+		{
+			var admitted = role switch
+			{
+				RemoteTypeRole.Value                           => IsAdmittedValue(entry),
+				RemoteTypeRole.DataType or RemoteTypeRole.Object => IsAdmittedDataType(entry),
+				_                                              => false,
+			};
+
+			return admitted ? Build(entry) : null;
+		}
+
+		// the Value rule without building: a registered generic scalar, Nullable<>, an F# option, a SqlRow or a generic driver
+		// struct, each of admitted values; an array of an admitted value
+		bool IsAdmittedValue(object? entry) => entry switch
+		{
+			Type type                                 => IsValueType(type),
+			ConstructedTypeEntry { Type: { } built }  => IsValueType(built),
+			ConstructedTypeEntry { IsArray: true } c  => IsAdmittedValue(c.Element),
+			ConstructedTypeEntry c                    => IsAdmittedValueGeneric(c),
+			_                                         => false,
+		};
+
+		bool IsAdmittedValueGeneric(ConstructedTypeEntry entry)
+		{
+			var definition = entry.Definition!;
+
+			if (FindExisting(entry, _constructedScalars) != null)
+				return true;
+
+			if (definition == typeof(Nullable<>) || definition.Assembly == _optionAssembly && _optionTypeNames.Contains(definition.FullName!))
+				return IsAdmittedValue(entry.Arguments[0]);
+
+			if (IsSqlRowDefinition(definition) || definition.IsValueType && definition.Assembly == _driverAssembly)
+				return entry.Arguments.All(IsAdmittedValue);
+
+			return false;
+		}
+
+		// the DataType rule: every admitted value, a generic or array type an entity member already has, and Nullable<> or an
+		// array of either; a type that is not constructed stays admitted, as it adds nothing to the process
+		bool IsAdmittedDataType(object? entry) => entry switch
+		{
+			Type                                      => true,
+			ConstructedTypeEntry { Type: not null }   => true,
+			ConstructedTypeEntry { IsArray: true } c  => IsAdmittedValue(c) || FindExisting(c, _constructedMemberTypes.Value) != null || IsAdmittedDataType(c.Element),
+			ConstructedTypeEntry c                    => IsAdmittedValue(c) || FindExisting(c, _constructedMemberTypes.Value) != null
+				|| c.Definition == typeof(Nullable<>) && IsAdmittedDataType(c.Arguments[0]),
+			_                                         => false,
+		};
+
+		static bool IsSqlRowDefinition(Type definition)
+		{
+			return definition.DeclaringType == typeof(Sql) && definition.Name.StartsWith("SqlRow`", StringComparison.Ordinal);
+		}
+
+		static Type? FindExisting(ConstructedTypeEntry entry, HashSet<Type> types)
+		{
+			foreach (var type in types)
+				if (Matches(entry, type))
+					return type;
+
+			return null;
+		}
+
+		static bool Matches(object? entry, Type type)
+		{
+			switch (entry)
+			{
+				case Type t:
+					return t == type;
+
+				case ConstructedTypeEntry { Type: { } built }:
+					return built == type;
+
+				case ConstructedTypeEntry { IsArray: true } c:
+					return type.IsArray && type.GetArrayRank() == c.Rank && Matches(c.Element, type.GetElementType()!);
+
+				case ConstructedTypeEntry c:
+				{
+					if (!type.IsGenericType || type.IsGenericTypeDefinition || type.GetGenericTypeDefinition() != c.Definition)
+						return false;
+
+					var arguments = type.GetGenericArguments();
+
+					for (var i = 0; i < arguments.Length; i++)
+						if (!Matches(c.Arguments[i], arguments[i]))
+							return false;
+
+					return true;
+				}
+
+				default:
+					return false;
+			}
+		}
+
+		// an existing type when one matches; otherwise built from its parts
+		Type? Build(ConstructedTypeEntry entry)
+		{
+			if (entry.Type != null)
+				return entry.Type;
+
+			try
+			{
+				if (entry.IsArray)
+				{
+					if (BuildEntry(entry.Element) is not { } element)
+						return null;
+
+					entry.Type = entry.Rank == 1 ? element.MakeArrayType() : element.MakeArrayType(entry.Rank);
+				}
+				else if ((FindExisting(entry, _constructedScalars) ?? FindExisting(entry, _constructedMemberTypes.Value)) is { } existing)
+				{
+					entry.Type = existing;
+				}
+				else
+				{
+					var arguments = new Type[entry.Arguments.Length];
+
+					for (var i = 0; i < arguments.Length; i++)
+					{
+						if (BuildEntry(entry.Arguments[i]) is not { } argument)
+							return null;
+
+						arguments[i] = argument;
+					}
+
+					entry.Type = entry.Definition!.MakeGenericType(arguments);
+				}
+			}
+			// a constraint the arguments do not meet (Nullable<> of a class)
+			catch (ArgumentException)
+			{
+				return null;
+			}
+
+			return entry.Type;
+		}
+
+		Type? BuildEntry(object? entry) => entry switch
+		{
+			Type type              => type,
+			ConstructedTypeEntry c => Build(c),
+			_                      => null,
+		};
+
 		internal Type? CheckUse(object? entry, RemoteTypeRole role)
 		{
 			if (entry == null)
 				return null;
+
+			if (entry is ConstructedTypeEntry constructed && Admit(constructed, role) is { } admitted)
+				entry = admitted;
 
 			var type = entry as Type;
 
@@ -523,7 +964,7 @@ namespace LinqToDB.Internal.Remote
 
 		void Reject(RemoteRejectionReason reason, object entry, RemoteTypeRole role, string remedy)
 		{
-			var text = entry is UnresolvedType unresolved ? unresolved.Name : ((Type)entry).FullName ?? ((Type)entry).Name;
+			var text = GetEntryName(entry);
 
 			Add(new RemoteRejection(reason, null, text, role.ToString(), remedy));
 		}
