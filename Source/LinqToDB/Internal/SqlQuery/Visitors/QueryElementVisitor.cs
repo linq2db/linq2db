@@ -6,6 +6,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 
 using LinqToDB.Internal.Common;
+using LinqToDB.Internal.Remote;
 using LinqToDB.SqlQuery;
 
 namespace LinqToDB.Internal.SqlQuery.Visitors
@@ -28,6 +29,9 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 	{
 		readonly StackGuard _guard = new();
 
+		// the remote request's budget, read once per walk: when the walk starts at depth 0
+		RemoteRequestBudget? _budget;
+
 		protected QueryElementVisitor(VisitMode visitMode)
 		{
 			VisitMode = visitMode;
@@ -39,6 +43,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 		public virtual void Cleanup()
 		{
 			_guard.Reset();
+			_budget = null;
 		}
 
 		/// <summary>
@@ -85,6 +90,11 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 		{
 			if (element == null)
 				return element;
+
+			if (_guard.Depth == 0)
+				_budget = RemoteRequestBudget.Current;
+
+			_budget?.Charge(RemoteChargeSite.Visit, 1);
 
 			element = _guard.Enter(element.Accept, this) ?? element.Accept(this);
 

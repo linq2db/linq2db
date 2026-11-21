@@ -48,8 +48,18 @@ namespace LinqToDB.Internal.Remote
 		/// <summary>Deserializes a request for <paramref name="provider"/>, the provider of the connection that runs it.</summary>
 		public static LinqServiceQuery Deserialize(MappingSchema serializationSchema, MappingSchema contextSchema, DataOptions options, string str, RemoteQueryPolicy? policy, IDataProvider? provider)
 		{
+			return Deserialize(serializationSchema, contextSchema, options, str, policy, provider, 0, null);
+		}
+
+		/// <summary>Deserializes a request, rejecting it when deeper than <paramref name="maxQueryDepth"/> or larger than <paramref name="budget"/> allows.</summary>
+		internal static LinqServiceQuery Deserialize(MappingSchema serializationSchema, MappingSchema contextSchema, DataOptions options, string str, RemoteQueryPolicy? policy, IDataProvider? provider, int maxQueryDepth, RemoteRequestBudget? budget)
+		{
+			using var _ = RemoteRequestBudget.Enter(budget);
+
 			return new QueryDeserializer(serializationSchema, contextSchema, options, policy)
 			{
+				MaxQueryDepth = maxQueryDepth,
+				Budget        = budget,
 				// DuckDB reads every branch of a recursive body but the last as an anchor
 				CteSelfReferenceInLastBranchOnly = provider is DataProvider.DuckDB.DuckDBDataProvider,
 			}
@@ -537,11 +547,23 @@ namespace LinqToDB.Internal.Remote
 				return value;
 			}
 
+			/// <summary>When set, receives the index of every object a <see cref="Read{T}"/> resolves (the request shape check's edges).</summary>
+			protected List<int>? ReadTargets;
+
+			/// <summary>Characters of value text read by <see cref="ReadValue"/> since last reset (the request shape check's value weights).</summary>
+			protected long ValueTextLength;
+
 			protected T? Read<T>()
 				where T : class
 			{
 				var idx = ReadInt();
-				return idx == 0 ? null : (T)ObjectIndices[idx];
+
+				if (idx == 0)
+					return null;
+
+				ReadTargets?.Add(idx);
+
+				return (T)ObjectIndices[idx];
 			}
 
 			protected void ReadDelayedObject(Action<object?> action)
@@ -724,7 +746,11 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 			protected object? ReadValue(Type? type)
 			{
 				if (type == null)
-					return ReadString();
+				{
+					var raw = ReadString();
+					ValueTextLength += raw?.Length ?? 0;
+					return raw;
+				}
 
 				if (type.IsArray)
 				{
@@ -754,7 +780,11 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 					}
 				}
 
-				return SerializationConverter.Deserialize(_serializationSchema, type, ReadString());
+				var text = ReadString();
+
+				ValueTextLength += text?.Length ?? 0;
+
+				return SerializationConverter.Deserialize(_serializationSchema, type, text);
 
 			}
 
@@ -2206,6 +2236,15 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 
 			internal bool CteSelfReferenceInLastBranchOnly { get; init; }
 
+			/// <summary><see cref="LinqToDB.Remote.LinqService.MaxQueryDepth"/>; <c>0</c> skips the depth check.</summary>
+			internal int MaxQueryDepth { get; init; }
+
+			/// <summary>The request's work budget; <see langword="null"/> when <see cref="LinqToDB.Remote.LinqService.MaxRequestWork"/> is <c>0</c>.</summary>
+			internal RemoteRequestBudget? Budget { get; init; }
+
+			readonly List<RequestShapeCheck.ParsedObject> _parsedObjects = new();
+			readonly List<int>                            _readTargets   = new();
+
 			DataOptions DeserializeOptions(DataOptions options)
 			{
 				// Must match SerializeOptions order. The integer token is read first so the greedy ReadInt is not
@@ -2269,12 +2308,26 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 
 				// Deserialize statement.
 				//
+				var checkShape = MaxQueryDepth > 0 || Budget != null;
+
+				if (checkShape)
+					ReadTargets = _readTargets;
+
 				try
 				{
 					while (Parse()) {}
 
 					foreach (var action in _actions)
 						action();
+
+					// before any walk of the graph: CteReferenceCheck and the validator below recurse over it
+					if (checkShape)
+					{
+						if (Budget != null)
+							Budget.Policy = Policy;
+
+						RequestShapeCheck.Run(_parsedObjects, _readTargets, _statement, MaxQueryDepth, Budget, Policy);
+					}
 
 					// any client: a CTE reference outside its WITH clause would read the table of that name
 					if (CteReferenceCheck.FindInvalidReference(_statement, CteSelfReferenceInLastBranchOnly) is { } reference)
@@ -2309,6 +2362,10 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 				var obj  = null as object;
 				var idx  = ReadInt(); Pos++;
 				var type = ReadInt(); Pos++;
+
+				var targetStart = _readTargets.Count;
+
+				ValueTextLength = 0;
 
 				switch ((QueryElementType)type)
 				{
@@ -3562,6 +3619,9 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 				}
 
 				ObjectIndices.Add(idx, obj!);
+
+				if (ReadTargets != null)
+					_parsedObjects.Add(new(idx, obj!, targetStart, _readTargets.Count - targetStart, ValueTextLength));
 
 				if (DelayedObjects.Count > 0 && DelayedObjects.TryGetValue(idx, out var actions))
 				{

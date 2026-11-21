@@ -563,6 +563,11 @@ namespace LinqToDB.Internal.Remote
 			Add(new RemoteRejection(RemoteRejectionReason.NodeNotAllowed, null, node, node, "This query element is not accepted from untrusted clients."));
 		}
 
+		internal void RejectTooComplex(string what, string position, string hint)
+		{
+			Add(new RemoteRejection(RemoteRejectionReason.RequestTooComplex, null, what, position, hint));
+		}
+
 		internal void RejectBuilder(string name)
 		{
 			Add(new RemoteRejection(RemoteRejectionReason.BuilderNotAllowed, null, name, nameof(RemoteTypeRole.Builder), "The builder has no declared argument roles. If it is your own builder, declare them with ISqlExtensionBuilderRoles in a catalog of its assembly."));

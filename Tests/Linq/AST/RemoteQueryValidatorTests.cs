@@ -2358,6 +2358,171 @@ namespace Tests.AST
 			}
 		}
 
+		// 1 + 1 + ... + 1, each level one wire object
+		static ISqlExpression NestedSum(int depth)
+		{
+			ISqlExpression sum = new SqlValue(1);
+
+			for (var i = 0; i < depth; i++)
+				sum = new SqlBinaryExpression(typeof(int), sum, "+", new SqlValue(1), Precedence.Additive);
+
+			return sum;
+		}
+
+		// x_k = x_(k-1) + x_(k-1): k binary objects on the wire, 2^k nodes once expanded. Written on the wire, because the
+		// client serializer walks every path of a shared tree: the unshared sum is serialized and each right operand re-pointed
+		// at the left one; the right-hand values stay behind unreferenced.
+		static string SharedDoublingSumRequest(int depth)
+		{
+			var binary  = ((int)QueryElementType.SqlBinaryExpression).ToString(CultureInfo.InvariantCulture);
+			var lines   = Serialize(SelectOf(NestedSum(depth))).Split('\n');
+			var rewired = 0;
+
+			for (var i = 0; i < lines.Length; i++)
+			{
+				// index, element type, system type, left, operation, right, precedence
+				var tokens = lines[i].Split(' ');
+
+				if (tokens.Length == 7 && tokens[1] == binary && tokens[4] == "1:+")
+				{
+					tokens[5] = tokens[3];
+					lines[i]  = string.Join(" ", tokens);
+					rewired++;
+				}
+			}
+
+			rewired.ShouldBe(depth);
+
+			return string.Join("\n", lines);
+		}
+
+		static async Task<Exception?> ExecuteScalarFailure(LinqService service, string data)
+		{
+			try
+			{
+				await service.ExecuteScalarAsync(null, data);
+				return null;
+			}
+			catch (Exception ex)
+			{
+				return ex;
+			}
+		}
+
+		[Test]
+		public async Task RequestDeeperThanMaxQueryDepthIsRejected([Values] bool trusted)
+		{
+			var service = new SchemaService(null) { TrustedClient = trusted, MaxQueryDepth = 50 };
+
+			var failure = await ExecuteScalarFailure(service, Serialize(SelectOf(NestedSum(60))));
+
+			if (trusted)
+			{
+				failure.ShouldBeOfType<LinqToDBException>();
+				failure.Message.ShouldContain(nameof(LinqService.MaxQueryDepth));
+			}
+			else
+			{
+				failure.ShouldBeOfType<RemoteRequestRejectedException>()
+					.Rejections[0].Reason
+					.ShouldBe(RemoteRejectionReason.RequestTooComplex);
+			}
+		}
+
+		[Test]
+		public async Task RequestWithinMaxQueryDepthIsAccepted([Values] bool trusted)
+		{
+			var service = new SchemaService(null) { TrustedClient = trusted, MaxQueryDepth = 50 };
+
+			(await ExecuteScalarFailure(service, Serialize(SelectOf(NestedSum(30)))))
+				.ShouldBeNull();
+		}
+
+		[Test]
+		public async Task SharedSubexpressionsAreChargedAsExpanded([Values] bool trusted)
+		{
+			// 40 doublings: a few kilobytes on the wire, about 10^12 nodes for any walk without a visited set
+			var service = new SchemaService(null) { TrustedClient = trusted, MaxRequestWork = 1_000_000 };
+
+			var failure = await ExecuteScalarFailure(service, SharedDoublingSumRequest(40));
+
+			if (trusted)
+			{
+				failure.ShouldBeOfType<LinqToDBException>();
+				failure.Message.ShouldContain(nameof(LinqService.MaxRequestWork));
+			}
+			else
+			{
+				failure.ShouldBeOfType<RemoteRequestRejectedException>()
+					.Rejections[0].Reason
+					.ShouldBe(RemoteRejectionReason.RequestTooComplex);
+			}
+		}
+
+		[Test]
+		public async Task SmallSharedSubexpressionIsAccepted([Values] bool trusted)
+		{
+			var service = new SchemaService(null) { TrustedClient = trusted, MaxRequestWork = 1_000_000 };
+
+			(await ExecuteScalarFailure(service, SharedDoublingSumRequest(5)))
+				.ShouldBeNull();
+		}
+
+		static object? AmbientBudget()
+			=> typeof(LinqService).Assembly.GetType("LinqToDB.Internal.Remote.RemoteRequestBudget", true)!
+				.GetProperty("Current", BindingFlags.Static | BindingFlags.Public)!
+				.GetValue(null);
+
+		[Test]
+		public async Task ServerWalksAreChargedToTheRequest([Values] bool trusted)
+		{
+			// an unshared chain: a few hundred units of expanded size, many times that once the server's passes walk it
+			var data = Serialize(SelectOf(NestedSum(100)));
+
+			(await ExecuteScalarFailure(new SchemaService(null) { TrustedClient = trusted }, data))
+				.ShouldBeNull();
+
+			var failure = await ExecuteScalarFailure(new SchemaService(null) { TrustedClient = trusted, MaxRequestWork = 1_000 }, data);
+
+			var text = trusted
+				? failure.ShouldBeOfType<LinqToDBException>().Message
+				: failure.ShouldBeOfType<RemoteRequestRejectedException>().Rejections[0].Text;
+
+			text.ShouldContain("(Visit)");
+
+			AmbientBudget().ShouldBeNull();
+		}
+
+		[Test]
+		public async Task BatchSharesOneBudget([Values] bool trusted)
+		{
+			var query = Serialize(SelectOf(NestedSum(100)));
+
+			(await ExecuteScalarFailure(new SchemaService(null) { TrustedClient = trusted, MaxRequestWork = 100_000 }, query))
+				.ShouldBeNull();
+
+			// the string array as the client writes it: the count, then each string with its length
+			var batch   = FormattableString.Invariant($" 100") + string.Concat(Enumerable.Repeat(FormattableString.Invariant($" {query.Length}:{query}"), 100));
+			var service = new SchemaService(null) { TrustedClient = trusted, MaxRequestWork = 100_000 };
+
+			Exception? failure = null;
+
+			try
+			{
+				await service.ExecuteBatchAsync(null, batch);
+			}
+			catch (Exception ex)
+			{
+				failure = ex;
+			}
+
+			var text = trusted
+				? failure.ShouldBeOfType<LinqToDBException>().Message
+				: failure.ShouldBeOfType<RemoteRequestRejectedException>().Rejections[0].Text;
+
+			text.ShouldContain("work units");
+		}
+
 		[Test]
 		public async Task MappingAssemblyAddedAfterARequestTakesEffect()
 		{

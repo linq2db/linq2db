@@ -51,6 +51,9 @@ namespace LinqToDB.Internal.Common
 			};
 		}
 
+		/// <summary>Recursion levels entered and not yet exited; <c>0</c> outside a walk.</summary>
+		internal int Depth => _internalDepth;
+
 		[MethodImpl(MethodImplOptions.AggressiveInlining)]
 		[DebuggerStepThrough]
 		public void Exit()

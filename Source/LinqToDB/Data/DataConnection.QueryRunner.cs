@@ -16,6 +16,7 @@ using LinqToDB.Internal.DataProvider;
 using LinqToDB.Internal.Infrastructure;
 using LinqToDB.Internal.Linq;
 using LinqToDB.Internal.Linq.Builder;
+using LinqToDB.Internal.Remote;
 using LinqToDB.Internal.SqlProvider;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Mapping;
@@ -1109,6 +1110,29 @@ namespace LinqToDB.Data
 				return ExecuteNonQueryImplAsync(dataConnection, executionQuery, cancellationToken);
 			}
 
+			// A remote request: the rendering is charged to the request's budget; parameter creation and execution run host
+			// connection code and are not.
+			internal static Task<int> ExecuteNonQueryAsync(
+				DataConnection            dataConnection,
+				IQueryContext             context,
+				IReadOnlyParameterValues? parameterValues,
+				RemoteRequestBudget?      budget,
+				CancellationToken         cancellationToken)
+			{
+				var preparedQuery      = GetRemoteCommand(dataConnection, context, parameterValues, budget);
+				var commandsParameters = GetParameters(dataConnection, preparedQuery, parameterValues);
+				var executionQuery     = new ExecutionPreparedQuery(preparedQuery, commandsParameters, parameterValues);
+
+				return ExecuteNonQueryImplAsync(dataConnection, executionQuery, cancellationToken);
+			}
+
+			static RenderedQuery GetRemoteCommand(DataConnection dataConnection, IQueryContext context, IReadOnlyParameterValues? parameterValues, RemoteRequestBudget? budget)
+			{
+				using var _ = RemoteRequestBudget.Enter(budget);
+
+				return GetCommand(dataConnection, context, parameterValues, false);
+			}
+
 			// In case of change the logic of this method, DO NOT FORGET to change the sibling method.
 			public static int ExecuteNonQuery(DataConnection dataConnection, IQueryContext context, IReadOnlyParameterValues? parameterValues)
 			{
@@ -1160,6 +1184,21 @@ namespace LinqToDB.Data
 				CancellationToken         cancellationToken)
 			{
 				var preparedQuery      = GetCommand(dataConnection, context, parameterValues, false);
+				var commandsParameters = GetParameters(dataConnection, preparedQuery, parameterValues);
+				var executionQuery     = new ExecutionPreparedQuery(preparedQuery, commandsParameters, parameterValues);
+
+				return ExecuteScalarImplAsync(dataConnection, executionQuery, cancellationToken);
+			}
+
+			// a remote request, as the ExecuteNonQueryAsync sibling
+			internal static Task<object?> ExecuteScalarAsync(
+				DataConnection            dataConnection,
+				IQueryContext             context,
+				IReadOnlyParameterValues? parameterValues,
+				RemoteRequestBudget?      budget,
+				CancellationToken         cancellationToken)
+			{
+				var preparedQuery      = GetRemoteCommand(dataConnection, context, parameterValues, budget);
 				var commandsParameters = GetParameters(dataConnection, preparedQuery, parameterValues);
 				var executionQuery     = new ExecutionPreparedQuery(preparedQuery, commandsParameters, parameterValues);
 
@@ -1246,6 +1285,23 @@ namespace LinqToDB.Data
 				CancellationToken         cancellationToken)
 			{
 				var executionQuery = CreateExecutionQuery(dataConnection, context, parameterValues, false);
+
+				InitFirstCommand(dataConnection, executionQuery);
+
+				return dataConnection.ExecuteDataReaderAsync(CommandBehavior.Default, cancellationToken);
+			}
+
+			// a remote request, as the ExecuteNonQueryAsync sibling
+			internal static Task<DataReaderWrapper> ExecuteReaderAsync(
+				DataConnection            dataConnection,
+				IQueryContext             context,
+				IReadOnlyParameterValues? parameterValues,
+				RemoteRequestBudget?      budget,
+				CancellationToken         cancellationToken)
+			{
+				var preparedQuery      = GetRemoteCommand(dataConnection, context, parameterValues, budget);
+				var commandsParameters = GetParameters(dataConnection, preparedQuery, parameterValues);
+				var executionQuery     = new ExecutionPreparedQuery(preparedQuery, commandsParameters, parameterValues);
 
 				InitFirstCommand(dataConnection, executionQuery);
 

@@ -91,6 +91,29 @@ namespace LinqToDB.Remote
 		/// </summary>
 		public SqlTextCatalog SqlText { get; } = new();
 
+		/// <summary>
+		/// Gets or sets the deepest nesting a remote request may have, counted over the query elements it sends. A deeper request
+		/// is rejected before the server walks it, so that it cannot exhaust the server's stack. Default is 256; <c>0</c> disables
+		/// the check. Applies to trusted clients too.
+		/// </summary>
+		/// <remarks>
+		/// A <c>CASE</c>, <c>COALESCE</c> or <c>ORDER BY</c> counts its items as depth, since some providers render them nested.
+		/// </remarks>
+		public int MaxQueryDepth { get; set; } = DefaultMaxQueryDepth;
+
+		/// <summary>
+		/// Gets or sets the work, in abstract units, the server may do for one remote request while it reads and renders it.
+		/// The request is rejected once it needs more, so that a small request cannot keep the server busy for long. Default is
+		/// 16,777,216; <c>0</c> disables the limit. Applies to trusted clients too.
+		/// </summary>
+		/// <remarks>
+		/// Large text values cost units in proportion to their length each time the server copies or renders them.
+		/// </remarks>
+		public int MaxRequestWork { get; set; } = DefaultMaxRequestWork;
+
+		internal const int DefaultMaxQueryDepth  = 256;
+		internal const int DefaultMaxRequestWork = 1 << 24;
+
 		void CheckConfiguration(string? configuration)
 		{
 			if (TrustedClient)
@@ -112,6 +135,9 @@ namespace LinqToDB.Remote
 				throw new RemoteRequestRejectedException([rejection], false, null, configuration);
 			}
 		}
+
+		// one budget per request, a batch included
+		RemoteRequestBudget? CreateBudget() => MaxRequestWork > 0 ? new RemoteRequestBudget(MaxRequestWork) : null;
 
 		RemoteQueryPolicy? CreatePolicy(DataConnection db, string? configuration)
 		{
@@ -284,7 +310,8 @@ namespace LinqToDB.Remote
 				var db = CreateDataContext(configuration);
 				await using var _1 = db.ConfigureAwait(false);
 
-				var query = LinqServiceSerializer.Deserialize(SerializationMappingSchema, db.MappingSchema, db.Options, queryData, CreatePolicy(db, configuration), db.DataProvider);
+				var budget = CreateBudget();
+				var query  = LinqServiceSerializer.Deserialize(SerializationMappingSchema, db.MappingSchema, db.Options, queryData, CreatePolicy(db, configuration), db.DataProvider, MaxQueryDepth, budget);
 
 				ValidateQuery(query);
 
@@ -296,6 +323,7 @@ namespace LinqToDB.Remote
 					db,
 					new QueryContext(query.Statement, query.DataOptions),
 					new SqlParameterValues(),
+					budget,
 					cancellationToken
 				).ConfigureAwait(false);
 			}
@@ -318,7 +346,8 @@ namespace LinqToDB.Remote
 				var db = CreateDataContext(configuration);
 				await using var _1 = db.ConfigureAwait(false);
 
-				var query = LinqServiceSerializer.Deserialize(SerializationMappingSchema, db.MappingSchema, db.Options, queryData, CreatePolicy(db, configuration), db.DataProvider);
+				var budget = CreateBudget();
+				var query  = LinqServiceSerializer.Deserialize(SerializationMappingSchema, db.MappingSchema, db.Options, queryData, CreatePolicy(db, configuration), db.DataProvider, MaxQueryDepth, budget);
 
 				ValidateQuery(query);
 
@@ -330,6 +359,7 @@ namespace LinqToDB.Remote
 					db,
 					new QueryContext(query.Statement, query.DataOptions),
 					parameterValues: null,
+					budget,
 					cancellationToken
 				).ConfigureAwait(false);
 
@@ -384,7 +414,8 @@ namespace LinqToDB.Remote
 				await using var _1 = db.ConfigureAwait(false);
 
 				var policy = CreatePolicy(db, configuration);
-				var query  = LinqServiceSerializer.Deserialize(SerializationMappingSchema, db.MappingSchema, db.Options, queryData, policy, db.DataProvider);
+				var budget = CreateBudget();
+				var query  = LinqServiceSerializer.Deserialize(SerializationMappingSchema, db.MappingSchema, db.Options, queryData, policy, db.DataProvider, MaxQueryDepth, budget);
 
 				ValidateQuery(query);
 
@@ -396,12 +427,13 @@ namespace LinqToDB.Remote
 					db,
 					new QueryContext(query.Statement, query.DataOptions),
 					SqlParameterValues.Empty,
+					budget,
 					cancellationToken
 				).ConfigureAwait(false);
 
 				await using var _3 = rd.ConfigureAwait(false);
 
-				var ret = ProcessDataReaderWrapper(query, db, rd, policy);
+				var ret = ProcessDataReaderWrapper(query, db, rd, policy, budget);
 
 				return LinqServiceSerializer.Serialize(SerializationMappingSchema, ret);
 			}
@@ -422,7 +454,8 @@ namespace LinqToDB.Remote
 				await using var _1 = db.ConfigureAwait(false);
 
 				var data    = LinqServiceSerializer.DeserializeStringArray(SerializationMappingSchema, db.MappingSchema, db.Options, queryData);
-				var queries = data.Select(r => LinqServiceSerializer.Deserialize(SerializationMappingSchema, db.MappingSchema, db.Options, r, CreatePolicy(db, configuration), db.DataProvider)).ToArray();
+				var budget  = CreateBudget();
+				var queries = data.Select(r => LinqServiceSerializer.Deserialize(SerializationMappingSchema, db.MappingSchema, db.Options, r, CreatePolicy(db, configuration), db.DataProvider, MaxQueryDepth, budget)).ToArray();
 
 				foreach (var query in queries)
 					ValidateQuery(query);
@@ -441,7 +474,7 @@ namespace LinqToDB.Remote
 				{
 					if (query.QueryHints?.Count > 0) db.NextQueryHints.AddRange(query.QueryHints);
 
-					await DataConnection.QueryRunner.ExecuteNonQueryAsync(db, new QueryContext(query.Statement, query.DataOptions), null, cancellationToken)
+					await DataConnection.QueryRunner.ExecuteNonQueryAsync(db, new QueryContext(query.Statement, query.DataOptions), null, budget, cancellationToken)
 						.ConfigureAwait(false);
 				}
 
@@ -460,7 +493,7 @@ namespace LinqToDB.Remote
 
 		#endregion
 
-		private LinqServiceResult ProcessDataReaderWrapper(LinqServiceQuery query, DataConnection db, DataReaderWrapper rd, RemoteQueryPolicy? policy)
+		private LinqServiceResult ProcessDataReaderWrapper(LinqServiceQuery query, DataConnection db, DataReaderWrapper rd, RemoteQueryPolicy? policy, RemoteRequestBudget? budget)
 		{
 			DbDataReader reader;
 
@@ -513,7 +546,11 @@ namespace LinqToDB.Remote
 				// still if it fails here due to empty columns - it is a bug in columns generation
 
 				// a column without a type (a fragment) is read as the raw provider value
-				var fieldType = RemoteQueryPolicy.GetResultFieldType(db.MappingSchema, selectExpressions[i]) ?? typeof(object);
+				Type fieldType;
+
+				// the type walks follow the request's columns: charged to its budget
+				using (RemoteRequestBudget.Enter(budget))
+					fieldType = RemoteQueryPolicy.GetResultFieldType(db.MappingSchema, selectExpressions[i]) ?? typeof(object);
 
 				// the type is checked here, where the reader is built for it: the server optimizer may have replaced the
 				// column's expression since the request was validated

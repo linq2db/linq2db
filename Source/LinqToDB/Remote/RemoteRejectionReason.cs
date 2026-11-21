@@ -25,5 +25,7 @@ namespace LinqToDB.Remote
 		NodeNotAllowed,
 		/// <summary>An enumeration value is not defined.</summary>
 		InvalidEnumValue,
+		/// <summary>The request is nested deeper than <see cref="LinqService.MaxQueryDepth"/> or needs more work than <see cref="LinqService.MaxRequestWork"/>.</summary>
+		RequestTooComplex,
 	}
 }
