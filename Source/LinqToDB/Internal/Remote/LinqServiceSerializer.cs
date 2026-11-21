@@ -784,6 +784,10 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 
 				ValueTextLength += text?.Length ?? 0;
 
+				// the one text-to-value conversion: array elements reach it one by one, with their own types
+				if (Policy != null && !Policy.CheckValueText(type, text))
+					return null;
+
 				return SerializationConverter.Deserialize(_serializationSchema, type, text);
 
 			}

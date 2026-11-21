@@ -3,8 +3,10 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Numerics;
 using System.Reflection;
 using System.Threading.Tasks;
+using System.Xml;
 
 using LinqToDB.Analyzers;
 using LinqToDB.Common;
@@ -461,6 +463,36 @@ namespace LinqToDB.Internal.Remote
 				default:
 					throw new InvalidOperationException();
 			}
+		}
+
+		/// <summary>Characters of the longest <see cref="BigInteger"/> value an untrusted client may send: wider than every provider's widest integer.</summary>
+		internal const int MaxBigIntegerTextLength = 4096;
+
+		/// <summary>
+		/// Whether a value may be converted from its text: an <see cref="XmlDocument"/> parses in time quadratic in its size, and
+		/// a <see cref="BigInteger"/> in time quadratic in its digits on .NET Framework, so neither is converted for an untrusted
+		/// client beyond what a query needs.
+		/// </summary>
+		internal bool CheckValueText(Type type, string? text)
+		{
+			var unwrapped = Nullable.GetUnderlyingType(type) ?? type;
+
+			if (unwrapped == typeof(XmlDocument))
+			{
+				Reject(RemoteRejectionReason.TypeNotAllowed, type, RemoteTypeRole.Value, "XmlDocument values are not accepted from untrusted clients. Send an XDocument.");
+				return false;
+			}
+
+			if (unwrapped == typeof(BigInteger) && text?.Length > MaxBigIntegerTextLength)
+			{
+				RejectTooComplex(
+					string.Create(CultureInfo.InvariantCulture, $"a BigInteger of {text.Length} characters"),
+					nameof(RemoteTypeRole.Value),
+					string.Create(CultureInfo.InvariantCulture, $"BigInteger values longer than {MaxBigIntegerTextLength} characters are not accepted from untrusted clients."));
+				return false;
+			}
+
+			return true;
 		}
 
 		static bool IsSqlRow(Type type)

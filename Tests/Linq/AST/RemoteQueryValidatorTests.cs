@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Numerics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
@@ -656,6 +657,73 @@ namespace Tests.AST
 			var exception = Shouldly.Should.Throw<RemoteRequestRejectedException>(() => RoundTrip(db, statement, Untrusted(db)));
 
 			exception.Rejections[0].Reason.ShouldBe(RemoteRejectionReason.TypeNotAllowed);
+		}
+
+		// an XmlDocument is parsed as it is read, quadratically in its size: an untrusted client may not send one. XDocument,
+		// parsed linearly, stays accepted (XmlDocumentIsAccepted).
+		[Test]
+		public void XmlDocumentValueIsRefusedWhenUntrusted([Values] bool asArray)
+		{
+			using var db = CreateConnection();
+
+			var document = new XmlDocument();
+			document.LoadXml("<r>inert</r>");
+
+			var statement = SelectOf(asArray
+				? new SqlValue(new DbDataType(typeof(XmlDocument[])), new[] { document })
+				: new SqlValue(new DbDataType(typeof(XmlDocument), DataType.Xml), document));
+
+			var exception = Shouldly.Should.Throw<RemoteRequestRejectedException>(() => RoundTrip(db, statement, Untrusted(db)));
+
+			exception.Rejections[0].Reason.ShouldBe(RemoteRejectionReason.TypeNotAllowed);
+		}
+
+		// recorded: the stock client sends no text for an XmlDocument value, so the server reads null; only a client that
+		// writes its own requests sends a document to parse
+		[Test]
+		public void XmlDocumentValueReachesATrustedServerAsNull()
+		{
+			using var db = CreateConnection();
+
+			var document = new XmlDocument();
+			document.LoadXml("<r>inert</r>");
+
+			var query = RoundTrip(db, SelectOf(new SqlValue(new DbDataType(typeof(XmlDocument), DataType.Xml), document)), null);
+
+			((SqlSelectStatement)query.Statement).SelectQuery.Select.Columns[0].Expression.ShouldBeOfType<SqlValue>()
+				.Value.ShouldBeNull();
+		}
+
+		static SqlValue BigIntegerValue(string shape, BigInteger value) => shape switch
+		{
+			"BigInteger"    => new SqlValue(new DbDataType(typeof(BigInteger)),    value),
+			"Nullable"      => new SqlValue(new DbDataType(typeof(BigInteger?)),   (BigInteger?)value),
+			"Array"         => new SqlValue(new DbDataType(typeof(BigInteger[])),  new[] { value }),
+			"NullableArray" => new SqlValue(new DbDataType(typeof(BigInteger?[])), new BigInteger?[] { value }),
+			_               => new SqlValue(new DbDataType(typeof(object[])),      new object[] { value }),
+		};
+
+		// BigInteger parsing is quadratic in the digits on .NET Framework; 4096 digits cover every provider's widest integer
+		[Test]
+		public void LongBigIntegerValueIsRefusedWhenUntrusted([Values("BigInteger", "Nullable", "Array", "NullableArray", "ObjectArray")] string shape)
+		{
+			using var db = CreateConnection();
+
+			var value     = BigInteger.Parse(new string('9', 5000), CultureInfo.InvariantCulture);
+			var exception = Shouldly.Should.Throw<RemoteRequestRejectedException>(() => RoundTrip(db, SelectOf(BigIntegerValue(shape, value)), Untrusted(db)));
+
+			exception.Rejections[0].Reason.ShouldBe(RemoteRejectionReason.RequestTooComplex);
+		}
+
+		[Test]
+		public void WideBigIntegerValueIsAccepted([Values("BigInteger", "Nullable", "Array", "NullableArray", "ObjectArray")] string shape, [Values] bool trusted)
+		{
+			using var db = CreateConnection();
+
+			// ClickHouse Int256: 78 digits
+			var value = BigInteger.Parse(new string('9', 78), CultureInfo.InvariantCulture);
+
+			RoundTrip(db, SelectOf(BigIntegerValue(shape, value)), trusted ? null : Untrusted(db));
 		}
 
 		[Test]
