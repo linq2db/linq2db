@@ -2488,7 +2488,9 @@ namespace Tests.AST
 				? failure.ShouldBeOfType<LinqToDBException>().Message
 				: failure.ShouldBeOfType<RemoteRequestRejectedException>().Rejections[0].Text;
 
-			text.ShouldContain("(Visit)");
+			// stopped by a walk the server runs, not by the size the request was charged at deserialization
+			text.ShouldContain("work units");
+			text.ShouldNotContain("(ExpandedSize)");
 
 			AmbientBudget().ShouldBeNull();
 		}
@@ -2521,6 +2523,157 @@ namespace Tests.AST
 				: failure.ShouldBeOfType<RemoteRequestRejectedException>().Rejections[0].Text;
 
 			text.ShouldContain("work units");
+		}
+
+		// the request budget is internal: entered here by reflection, as LinqService enters it around a request's steps
+		sealed class BudgetProbe : IDisposable
+		{
+			static readonly Type _budgetType = typeof(LinqService).Assembly.GetType("LinqToDB.Internal.Remote.RemoteRequestBudget", true)!;
+			static readonly Type _siteType   = typeof(LinqService).Assembly.GetType("LinqToDB.Internal.Remote.RemoteChargeSite",    true)!;
+
+			readonly object      _budget;
+			readonly IDisposable _scope;
+
+			public BudgetProbe(long limit)
+			{
+				_budget = Activator.CreateInstance(_budgetType, limit)!;
+				_scope  = (IDisposable)_budgetType.GetMethod("Enter", BindingFlags.Static | BindingFlags.Public)!.Invoke(null, [_budget])!;
+			}
+
+			public bool Exceeded => (bool)_budgetType.GetProperty("Exceeded")!.GetValue(_budget)!;
+			public long Used     => (long)_budgetType.GetProperty("Used")!.GetValue(_budget)!;
+
+			public long UnitsAt(string site) => (long)_budgetType.GetMethod("UnitsAt")!.Invoke(_budget, [Enum.Parse(_siteType, site)])!;
+
+			public void Charge(string site)
+			{
+				try
+				{
+					_budgetType.GetMethod("Charge")!.Invoke(_budget, [Enum.Parse(_siteType, site), 1L]);
+				}
+				catch (TargetInvocationException ex)
+				{
+					ExceptionDispatchInfo.Capture(ex.InnerException!).Throw();
+				}
+			}
+
+			public void Dispose() => _scope.Dispose();
+		}
+
+		// the walk is stopped by the budget, the site was charged, and the stop is sticky: a caller that swallowed the first
+		// throw cannot resume the walk
+		static void AssertStoppedAt(BudgetProbe probe, string site, Action walk)
+		{
+			Assert.That(() => walk(), Throws.TypeOf<LinqToDBException>());
+
+			probe.Exceeded.ShouldBeTrue();
+			probe.UnitsAt(site).ShouldBeGreaterThan(0);
+
+			Assert.That(() => probe.Charge("Visit"), Throws.TypeOf<LinqToDBException>());
+		}
+
+		// x_k = x_(k-1) + x_(k-1) as an AST: 2^k nodes for a walk without a visited set
+		static ISqlExpression SharedDoublingSum(int depth)
+		{
+			ISqlExpression sum = new SqlValue(1);
+
+			for (var i = 0; i < depth; i++)
+				sum = new SqlBinaryExpression(typeof(int), sum, "+", sum, Precedence.Additive);
+
+			return sum;
+		}
+
+		[Test]
+		public void VisitorWalkIsCharged()
+		{
+			var chain = SharedDoublingSum(20);
+
+			using var probe = new BudgetProbe(10);
+
+			AssertStoppedAt(probe, "Visit", () => chain.Find(static _ => false));
+		}
+
+		[Test]
+		public void EvaluatorIsCharged()
+		{
+			var chain = NestedSum(30);
+
+			using var probe = new BudgetProbe(10);
+
+			AssertStoppedAt(probe, "Evaluate", () => chain.EvaluateExpression(new EvaluationContext()));
+		}
+
+		[Test]
+		public void NullabilityColumnHopsAreCharged()
+		{
+			// column k = column (k-1) + column (k-1), each level a query over the previous one
+			ISqlExpression column = new SqlValue(1);
+			SelectQuery?   query  = null;
+
+			for (var i = 0; i < 20; i++)
+			{
+				var next = new SelectQuery();
+
+				if (query != null)
+					next.From.Table(query);
+
+				column = next.Select.AddNewColumn(new SqlBinaryExpression(typeof(int), column, "+", column, Precedence.Additive));
+				query  = next;
+			}
+
+			using var probe = new BudgetProbe(10);
+
+			AssertStoppedAt(probe, "NullabilityColumn", () => NullabilityContext.GetContext(query).CanBeNull(column));
+		}
+
+		[Test]
+		public void BuilderIsCharged([Values("BuildExpression", "BuildPredicate")] string site)
+		{
+			using var db = CreateConnection();
+
+			void Build()
+			{
+				// opaque fragments, so nothing is folded before it is built: one predicate and two expressions per condition
+				var query = new SelectQuery();
+
+				query.Select.Add(new SqlFragment("1"));
+
+				for (var i = 0; i < 300; i++)
+					query.Where.EnsureConjunction().AddEqual(new SqlFragment("1"), new SqlFragment("2"), CompareNulls.LikeSql);
+
+				var provider     = db.DataProvider;
+				var sqlOptimizer = provider.GetSqlOptimizer(db.Options);
+
+				var optimizationContext = new OptimizationContext(
+					new EvaluationContext(),
+					db.Options,
+					provider.SqlProviderFlags,
+					provider.MappingSchema,
+					new SqlExpressionOptimizerVisitor(false),
+					sqlOptimizer.CreateConvertVisitor(false),
+					sqlOptimizer.CreateSqlExpressionFactory(provider.MappingSchema, db.Options),
+					false,
+					static () => NoopQueryParametersNormalizer.Instance);
+
+				provider
+					.CreateSqlBuilder(provider.MappingSchema, db.Options)
+					.BuildSql(new SqlSelectStatement(query), new StringBuilder(), optimizationContext, new AliasesContext(), null, 0);
+			}
+
+			// the build also runs visitor passes: measured first, then stopped one unit short of its whole work
+			long used;
+
+			using (var measure = new BudgetProbe(long.MaxValue))
+			{
+				Build();
+
+				measure.UnitsAt(site).ShouldBeGreaterThanOrEqualTo(300);
+				used = measure.Used;
+			}
+
+			using var probe = new BudgetProbe(used - 1);
+
+			AssertStoppedAt(probe, site, Build);
 		}
 
 		[Test]

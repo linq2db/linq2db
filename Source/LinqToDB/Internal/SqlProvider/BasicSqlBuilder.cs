@@ -17,6 +17,7 @@ using LinqToDB.Internal.Common;
 using LinqToDB.Internal.DataProvider;
 using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.Infrastructure;
+using LinqToDB.Internal.Remote;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Mapping;
 using LinqToDB.SqlQuery;
@@ -52,7 +53,11 @@ namespace LinqToDB.Internal.SqlProvider
 			// finalized aliases: names live in this context, not on the AST nodes, so a fresh empty
 			// context would make every name resolve to its raw node value.
 			AliasesContext     = parentBuilder.AliasesContext;
+			_budget            = parentBuilder._budget;
 		}
+
+		// the remote request's budget, read when the statement's build starts and handed to nested builders
+		RemoteRequestBudget? _budget;
 
 		// Default to an empty context (all accessors fall back to the node's own value) so that any
 		// SQL-rendering path that runs before BuildSql assigns the real one still resolves names.
@@ -224,6 +229,7 @@ namespace LinqToDB.Internal.SqlProvider
 			int startIndent = 0)
 		{
 			AliasesContext = aliases;
+			_budget        = RemoteRequestBudget.Current;
 
 			var columnAliasMode = ColumnAliasMode.CompareFieldNames;
 			if (!DataOptions.SqlOptions.GenerateFinalAliases && CanSkipRootAliases(statement))
@@ -2755,6 +2761,8 @@ namespace LinqToDB.Internal.SqlProvider
 
 		protected virtual void BuildPredicate(ISqlPredicate predicate)
 		{
+			_budget?.Charge(RemoteChargeSite.BuildPredicate, 1);
+
 			switch (predicate.ElementType)
 			{
 				case QueryElementType.ExprExprPredicate:
@@ -3208,6 +3216,8 @@ namespace LinqToDB.Internal.SqlProvider
 			ref bool           addAlias,
 			bool               throwExceptionIfTableNotFound = true)
 		{
+			_budget?.Charge(RemoteChargeSite.BuildExpression, 1);
+
 			switch (expr.ElementType)
 			{
 				case QueryElementType.SqlCteTableField:

@@ -5,6 +5,7 @@ using System.Linq;
 
 using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Extensions;
+using LinqToDB.Internal.Remote;
 using LinqToDB.Internal.SqlQuery.Visitors;
 
 namespace LinqToDB.Internal.SqlQuery
@@ -18,29 +19,33 @@ namespace LinqToDB.Internal.SqlQuery
 		/// Creates context for non-select queries or places where we don't know select query.
 		/// Always returns a new instance to avoid shared mutable state across threads.
 		/// </summary>
-		public static NullabilityContext NonQuery => new([], null, null, null);
+		public static NullabilityContext NonQuery => new([], null, null, null, RemoteRequestBudget.Current);
 
 		/// <summary>
 		/// Creates nullability context for provided query or empty context if query is <see langword="null"/>.
 		/// </summary>
 		public static NullabilityContext GetContext(SelectQuery? selectQuery) =>
-			selectQuery == null ? NonQuery : new NullabilityContext([selectQuery], null, null, null);
+			selectQuery == null ? NonQuery : new NullabilityContext([selectQuery], null, null, null, RemoteRequestBudget.Current);
 
 		HashSet<SqlColumn>? _visitedColumns;
+
+		// the remote request's budget: a root context reads it, a derived one copies it
+		readonly RemoteRequestBudget? _budget;
 
 		/// <summary>
 		/// Creates nullability context for provided query.
 		/// </summary>
-		public NullabilityContext(SelectQuery inQuery) : this([inQuery], null, null, null)
+		public NullabilityContext(SelectQuery inQuery) : this([inQuery], null, null, null, RemoteRequestBudget.Current)
 		{
 		}
 
-		NullabilityContext(SelectQuery[] queries, NullabilityCache? nullabilityCache, ISqlTableSource? joinSource, SqlQueryVisitor.IVisitorTransformationInfo? transformationInfo)
+		NullabilityContext(SelectQuery[] queries, NullabilityCache? nullabilityCache, ISqlTableSource? joinSource, SqlQueryVisitor.IVisitorTransformationInfo? transformationInfo, RemoteRequestBudget? budget)
 		{
 			Queries             = queries;
 			_nullabilityCache   = nullabilityCache;
 			_transformationInfo = transformationInfo;
 			JoinSource          = joinSource;
+			_budget             = budget;
 		}
 
 		public NullabilityContext WithTransformationInfo(SqlQueryVisitor.IVisitorTransformationInfo? transformationInfo)
@@ -48,7 +53,7 @@ namespace LinqToDB.Internal.SqlQuery
 			if (ReferenceEquals(transformationInfo, _transformationInfo))
 				return this;
 
-			return new NullabilityContext(Queries, _nullabilityCache, JoinSource, transformationInfo);
+			return new NullabilityContext(Queries, _nullabilityCache, JoinSource, transformationInfo, _budget);
 		}
 
 		public NullabilityContext WithJoinSource(ISqlTableSource? joinSource)
@@ -56,7 +61,7 @@ namespace LinqToDB.Internal.SqlQuery
 			if (ReferenceEquals(JoinSource, joinSource))
 				return this;
 
-			return new NullabilityContext(Queries, _nullabilityCache, joinSource, _transformationInfo);
+			return new NullabilityContext(Queries, _nullabilityCache, joinSource, _transformationInfo, _budget);
 		}
 
 		public NullabilityContext WithQuery(SelectQuery inQuery)
@@ -64,7 +69,7 @@ namespace LinqToDB.Internal.SqlQuery
 			if (Queries.Contains(inQuery))
 				return this;
 
-			return new NullabilityContext([..Queries, inQuery], _nullabilityCache, JoinSource, _transformationInfo);
+			return new NullabilityContext([..Queries, inQuery], _nullabilityCache, JoinSource, _transformationInfo, _budget);
 		}
 
 		public NullabilityContext(NullabilityContext parentContext, Dictionary<ISqlExpression, bool> nullabilityOverrides)
@@ -72,6 +77,7 @@ namespace LinqToDB.Internal.SqlQuery
 			_parentContext        = parentContext;
 			_nullabilityOverrides = nullabilityOverrides;
 			Queries               = parentContext.Queries;
+			_budget               = parentContext._budget;
 		}
 
 		/// <summary>
@@ -151,6 +157,8 @@ namespace LinqToDB.Internal.SqlQuery
 
 			if (expression is SqlColumn column)
 			{
+				_budget?.Charge(RemoteChargeSite.NullabilityColumn, 1);
+
 				_visitedColumns ??= new(Utils.ObjectReferenceEqualityComparer<SqlColumn>.Default);
 
 				// if column comes from nullable subquery - column is always nullable, unless it is a count its row always carries

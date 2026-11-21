@@ -2,6 +2,7 @@
 using System.Globalization;
 
 using LinqToDB.Internal.Extensions;
+using LinqToDB.Internal.Remote;
 
 namespace LinqToDB.Internal.SqlQuery
 {
@@ -80,6 +81,9 @@ namespace LinqToDB.Internal.SqlQuery
 		{
 			if (!context.TryGetValue(expr, forServer, out var info))
 			{
+				// a cached answer costs nothing; each element evaluated does
+				context.Budget?.Charge(RemoteChargeSite.Evaluate, 1);
+
 				if (TryEvaluateExpressionInternal(expr, forServer, context, out var result))
 				{
 					context.Register(expr, forServer, result);

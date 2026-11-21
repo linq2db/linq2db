@@ -2,6 +2,7 @@
 using System.Diagnostics.CodeAnalysis;
 
 using LinqToDB.Internal.Common;
+using LinqToDB.Internal.Remote;
 
 namespace LinqToDB.Internal.SqlQuery
 {
@@ -13,9 +14,13 @@ namespace LinqToDB.Internal.SqlQuery
 		public EvaluationContext(IReadOnlyParameterValues? parameterValues = null)
 		{
 			ParameterValues = parameterValues;
+			Budget          = RemoteRequestBudget.Current;
 		}
 
 		public IReadOnlyParameterValues? ParameterValues { get; }
+
+		/// <summary>The budget of the remote request the context was created for; charged per evaluated element.</summary>
+		internal RemoteRequestBudget? Budget { get; }
 
 		public bool IsParametersInitialized => ParameterValues != null;
 
