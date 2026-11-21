@@ -3,9 +3,13 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 
+using LinqToDB;
+using LinqToDB.Data;
+using LinqToDB.DataProvider.SQLite;
 using LinqToDB.Internal.Common;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Internal.SqlQuery.Visitors;
+using LinqToDB.Mapping;
 using LinqToDB.SqlQuery;
 
 using NUnit.Framework;
@@ -85,6 +89,70 @@ namespace Tests.Infrastructure
 				check(stale);
 
 			stale.ShouldBeEmpty();
+		}
+
+		sealed class SetRow
+		{
+			[Column] public int Id    { get; set; }
+			[Column] public int Value { get; set; }
+		}
+
+		static string LocalUnion()
+		{
+			// the query cache must not answer: the optimizer runs on every render
+			using var db = new DataConnection(new DataOptions()
+				.UseSQLite("Data Source=:memory:", SQLiteProvider.Microsoft)
+				.UseDisableQueryCache(true));
+
+			var table = db.GetTable<SetRow>();
+
+			return table.Select(r => r.Id)
+				.Union(table.Where(r => r.Value > 1).Select(r => r.Value))
+				.ToSqlQuery().Sql;
+		}
+
+		// the work budget is the one way to throw at a chosen point of a walk: entered here, it charges every visit
+		static Exception? RenderUnderBudget(long limit)
+		{
+			var budgetType = typeof(QueryElementVisitor).Assembly.GetType("LinqToDB.Internal.Remote.RemoteRequestBudget", true)!;
+			var budget     = Activator.CreateInstance(budgetType, limit)!;
+			var scope      = (IDisposable)budgetType.GetMethod("Enter", BindingFlags.Static | BindingFlags.Public)!.Invoke(null, [budget])!;
+
+			try
+			{
+				LocalUnion();
+				return null;
+			}
+			catch (LinqToDBException ex)
+			{
+				return ex;
+			}
+			finally
+			{
+				scope.Dispose();
+			}
+		}
+
+		// The pooled optimizer, thrown out of a set-operator visit, goes back to the pool; the next query that rents it must
+		// render as before. Measured without the reset of _correcting: the union's branches stay nested subqueries
+		// (SELECT [t3].[Id] FROM (SELECT [t1].[Id] FROM (SELECT [r_1].[Id] FROM (SELECT [r].[Id] FROM [SetRow] [r]) ...).
+		// A stale _currentSetOperator alone renders this query unchanged; the cleanup guard above carries its red.
+		[Test, NonParallelizable]
+		public void ThrowInsideASetOperatorLeavesTheOptimizerClean()
+		{
+			var expected = LocalUnion();
+			var landed   = false;
+
+			for (var limit = 1; !landed; limit++)
+			{
+				var failure = RenderUnderBudget(limit);
+
+				failure.ShouldNotBeNull("the scan passed the query's whole work without a throw in the set-operator visit");
+
+				landed = failure.StackTrace?.IndexOf("SelectQueryOptimizerVisitor.VisitSqlSetOperator", StringComparison.Ordinal) >= 0;
+			}
+
+			LocalUnion().ShouldBe(expected);
 		}
 
 		// a visitor, the stack guard and any other object with a Cleanup method are walk state owned by the instance
