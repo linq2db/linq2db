@@ -204,6 +204,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 		public override void Cleanup()
 		{
 			_parentQueryNesting = null;
+			HasSelectQuery      = false;
 
 			base.Cleanup();
 		}
