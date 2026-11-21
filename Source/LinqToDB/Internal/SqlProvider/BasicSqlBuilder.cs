@@ -54,10 +54,14 @@ namespace LinqToDB.Internal.SqlProvider
 			// context would make every name resolve to its raw node value.
 			AliasesContext     = parentBuilder.AliasesContext;
 			_budget            = parentBuilder._budget;
+			_stackGuard        = parentBuilder._stackGuard;
 		}
 
 		// the remote request's budget, read when the statement's build starts and handed to nested builders
 		RemoteRequestBudget? _budget;
+
+		// a nested builder recurses on its parent's stack, so it shares the parent's guard
+		readonly StackGuard _stackGuard = new();
 
 		// Default to an empty context (all accessors fall back to the node's own value) so that any
 		// SQL-rendering path that runs before BuildSql assigns the real one still resolves names.
@@ -2323,6 +2327,25 @@ namespace LinqToDB.Internal.SqlProvider
 
 		protected void BuildJoinTable(SelectQuery selectQuery, SqlTableSource tableSource, SqlJoinedTable join, ref int joinCounter)
 		{
+			if (_stackGuard.EnterNeedsHop())
+			{
+				joinCounter = _stackGuard.Hop(
+					static s =>
+					{
+						var counter = s.joinCounter;
+						s.builder.BuildJoinTableCore(s.selectQuery, s.tableSource, s.join, ref counter);
+						return counter;
+					},
+					(builder: this, selectQuery, tableSource, join, joinCounter));
+			}
+			else
+				BuildJoinTableCore(selectQuery, tableSource, join, ref joinCounter);
+
+			_stackGuard.Exit();
+		}
+
+		void BuildJoinTableCore(SelectQuery selectQuery, SqlTableSource tableSource, SqlJoinedTable join, ref int joinCounter)
+		{
 			StringBuilder.AppendLine();
 			Indent++;
 			AppendIndent();
@@ -2763,6 +2786,16 @@ namespace LinqToDB.Internal.SqlProvider
 		{
 			_budget?.Charge(RemoteChargeSite.BuildPredicate, 1);
 
+			if (_stackGuard.EnterNeedsHop())
+				_stackGuard.Hop(static s => { s.builder.BuildPredicateCore(s.predicate); return true; }, (builder: this, predicate));
+			else
+				BuildPredicateCore(predicate);
+
+			_stackGuard.Exit();
+		}
+
+		void BuildPredicateCore(ISqlPredicate predicate)
+		{
 			switch (predicate.ElementType)
 			{
 				case QueryElementType.ExprExprPredicate:
@@ -3218,6 +3251,35 @@ namespace LinqToDB.Internal.SqlProvider
 		{
 			_budget?.Charge(RemoteChargeSite.BuildExpression, 1);
 
+			StringBuilder result;
+
+			if (_stackGuard.EnterNeedsHop())
+			{
+				(result, addAlias) = _stackGuard.Hop(
+					static s =>
+					{
+						var add = s.addAlias;
+						var sb  = s.builder.BuildExpressionCore(s.expr, s.buildTableName, s.checkParentheses, s.alias, ref add, s.throwExceptionIfTableNotFound);
+						return (sb, add);
+					},
+					(builder: this, expr, buildTableName, checkParentheses, alias, addAlias, throwExceptionIfTableNotFound));
+			}
+			else
+				result = BuildExpressionCore(expr, buildTableName, checkParentheses, alias, ref addAlias, throwExceptionIfTableNotFound);
+
+			_stackGuard.Exit();
+
+			return result;
+		}
+
+		StringBuilder BuildExpressionCore(
+			ISqlExpression     expr,
+			bool               buildTableName,
+			bool               checkParentheses,
+			string?            alias,
+			ref bool           addAlias,
+			bool               throwExceptionIfTableNotFound)
+		{
 			switch (expr.ElementType)
 			{
 				case QueryElementType.SqlCteTableField:
@@ -3392,7 +3454,8 @@ namespace LinqToDB.Internal.SqlProvider
 						table = Statement.GetTableSource(column.Parent!, out noAlias);
 #endif
 
-						throw new LinqToDBException($"Table not found for '{column}'.");
+						// named, not rendered: a column's expression can be a shared tree as large as its expansion
+						throw new LinqToDBException(string.Create(CultureInfo.InvariantCulture, $"Table not found for column '{column.RawAlias}' of query {column.Parent?.SourceID}."));
 					}
 
 					var tableAlias = (noAlias ? null : GetTableAlias(table)) ?? GetPhysicalTableName(column.Parent!, null, ignoreTableExpression : true);

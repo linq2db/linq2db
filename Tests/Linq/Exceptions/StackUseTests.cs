@@ -3,14 +3,20 @@ using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 
 using LinqToDB;
+using LinqToDB.Data;
+using LinqToDB.DataProvider.SQLite;
+using LinqToDB.Internal.DataProvider;
 using LinqToDB.Internal.Expressions;
 using LinqToDB.Internal.Linq;
+using LinqToDB.Internal.SqlProvider;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Internal.SqlQuery.Visitors;
 using LinqToDB.Mapping;
+using LinqToDB.SqlQuery;
 
 using NUnit.Framework;
 
@@ -265,5 +271,77 @@ namespace Tests.Exceptions
 		}
 
 		sealed class TestSqlVisitor() : QueryElementVisitor(VisitMode.ReadOnly);
+
+		// leaf + 1 + ... + 1, left-nested
+		static ISqlExpression NestedSum(int depth, ISqlExpression leaf)
+		{
+			var sum = leaf;
+
+			for (var i = 0; i < depth; i++)
+				sum = new SqlBinaryExpression(typeof(int), sum, "+", new SqlValue(1), Precedence.Additive);
+
+			return sum;
+		}
+
+		// a deep walk on a small stack completes or reports the stack; an overflow would end the process
+		static void RunOnSmallStack(Action walk)
+		{
+			Exception? failure = null;
+
+			var thread = new Thread(() =>
+			{
+				try
+				{
+					walk();
+				}
+				catch (Exception ex)
+				{
+					failure = ex;
+				}
+			}, 256 * 1024);
+
+			thread.Start();
+			thread.Join();
+
+			if (failure != null)
+				Assert.That(failure, Is.InstanceOf<InsufficientExecutionStackException>());
+		}
+
+		[Test]
+		public void EvaluatorDeepChainDoesNotOverflow()
+		{
+			var chain = NestedSum(100_000, new SqlValue(1));
+
+			RunOnSmallStack(() => chain.EvaluateExpression(new EvaluationContext()));
+		}
+
+		[Test]
+		public void BuilderDeepChainDoesNotOverflow()
+		{
+			var query = new SelectQuery();
+
+			// an opaque leaf, so the chain cannot be folded to a constant before it is built
+			query.Select.Add(NestedSum(100_000, new SqlFragment("x")));
+
+			using var db = new DataConnection(new DataOptions().UseSQLite("Data Source=:memory:", SQLiteProvider.Microsoft));
+
+			var provider     = db.DataProvider;
+			var sqlOptimizer = provider.GetSqlOptimizer(db.Options);
+
+			var optimizationContext = new OptimizationContext(
+				new EvaluationContext(),
+				db.Options,
+				provider.SqlProviderFlags,
+				provider.MappingSchema,
+				new SqlExpressionOptimizerVisitor(false),
+				sqlOptimizer.CreateConvertVisitor(false),
+				sqlOptimizer.CreateSqlExpressionFactory(provider.MappingSchema, db.Options),
+				false,
+				static () => NoopQueryParametersNormalizer.Instance);
+
+			var builder = provider.CreateSqlBuilder(provider.MappingSchema, db.Options);
+
+			RunOnSmallStack(() => builder.BuildSql(new SqlSelectStatement(query), new StringBuilder(), optimizationContext, new AliasesContext(), null, 0));
+		}
 	}
 }

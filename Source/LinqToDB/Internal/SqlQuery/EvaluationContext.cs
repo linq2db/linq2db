@@ -22,6 +22,11 @@ namespace LinqToDB.Internal.SqlQuery
 		/// <summary>The budget of the remote request the context was created for; charged per evaluated element.</summary>
 		internal RemoteRequestBudget? Budget { get; }
 
+		StackGuard? _guard;
+
+		/// <summary>Bounds the evaluator's recursion: one guard per context, created on the first evaluation.</summary>
+		internal StackGuard Guard => _guard ??= new();
+
 		public bool IsParametersInitialized => ParameterValues != null;
 
 		internal bool TryGetValue(IQueryElement expr, bool forServer, [NotNullWhen(true)] out (object? value, bool success)? info)

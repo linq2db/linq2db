@@ -54,6 +54,24 @@ namespace LinqToDB.Internal.Common
 		/// <summary>Recursion levels entered and not yet exited; <c>0</c> outside a walk.</summary>
 		internal int Depth => _internalDepth;
 
+		/// <summary>
+		/// <see cref="Enter{T, TResult}"/> for a caller whose state cannot be captured cheaply (a <see langword="ref"/>
+		/// argument, a result that may be <see langword="default"/>): enters a level and tells whether the rest of it must
+		/// run through <see cref="Hop{T, TResult}"/>. <see cref="Exit"/> follows either way.
+		/// </summary>
+		[DebuggerStepThrough]
+		internal bool EnterNeedsHop()
+		{
+			_internalDepth++;
+			_maxHops ??= LinqToDB.Common.Configuration.TranslationThreadMaxHopCount;
+
+			return _maxHops >= 0 && _internalDepth % StackProbeInterval == 1 && !TryEnsureSufficientExecutionStack();
+		}
+
+		/// <summary>Runs the rest of a level entered by <see cref="EnterNeedsHop"/> on an empty stack.</summary>
+		[DebuggerStepThrough]
+		internal TResult Hop<T, TResult>(Func<T, TResult> action, T arg) => RunOnEmptyStack(action, arg);
+
 		[MethodImpl(MethodImplOptions.AggressiveInlining)]
 		[DebuggerStepThrough]
 		public void Exit()

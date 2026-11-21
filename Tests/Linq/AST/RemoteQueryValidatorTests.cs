@@ -2676,6 +2676,62 @@ namespace Tests.AST
 			AssertStoppedAt(probe, site, Build);
 		}
 
+		// x_k = x_(k-1) + x_(k-1) over an opaque leaf: 2^k leaves once rendered
+		static ISqlExpression SharedOpaqueSum(int depth)
+		{
+			ISqlExpression sum = new SqlFragment("x");
+
+			for (var i = 0; i < depth; i++)
+				sum = new SqlBinaryExpression(typeof(int), sum, "+", sum, Precedence.Additive);
+
+			return sum;
+		}
+
+		// an error message names the element: rendering a shared tree into it would cost as much as the tree's expansion
+		[Test]
+		public void EvaluationErrorDoesNotRenderTheExpression()
+		{
+			var failure = Shouldly.Should.Throw<LinqToDBException>(() => SharedOpaqueSum(12).EvaluateExpression(new EvaluationContext()));
+
+			failure.Message.ShouldNotContain("x + x");
+			failure.Message.Length.ShouldBeLessThan(200);
+		}
+
+		[Test]
+		public void TableNotFoundErrorDoesNotRenderTheColumn()
+		{
+			// a column of a query the statement does not contain
+			var detached = new SelectQuery();
+			var column   = detached.Select.AddNewColumn(SharedOpaqueSum(12));
+
+			var query = new SelectQuery();
+			query.Select.Add(column);
+
+			using var db = CreateConnection();
+
+			var provider     = db.DataProvider;
+			var sqlOptimizer = provider.GetSqlOptimizer(db.Options);
+
+			var optimizationContext = new OptimizationContext(
+				new EvaluationContext(),
+				db.Options,
+				provider.SqlProviderFlags,
+				provider.MappingSchema,
+				new SqlExpressionOptimizerVisitor(false),
+				sqlOptimizer.CreateConvertVisitor(false),
+				sqlOptimizer.CreateSqlExpressionFactory(provider.MappingSchema, db.Options),
+				false,
+				static () => NoopQueryParametersNormalizer.Instance);
+
+			var failure = Shouldly.Should.Throw<LinqToDBException>(() => provider
+				.CreateSqlBuilder(provider.MappingSchema, db.Options)
+				.BuildSql(new SqlSelectStatement(query), new StringBuilder(), optimizationContext, new AliasesContext(), null, 0));
+
+			failure.Message.ShouldContain("Table not found");
+			failure.Message.ShouldNotContain("x + x");
+			failure.Message.Length.ShouldBeLessThan(200);
+		}
+
 		[Test]
 		public async Task MappingAssemblyAddedAfterARequestTakesEffect()
 		{

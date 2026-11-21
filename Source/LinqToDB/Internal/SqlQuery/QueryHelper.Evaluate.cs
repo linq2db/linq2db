@@ -84,7 +84,18 @@ namespace LinqToDB.Internal.SqlQuery
 				// a cached answer costs nothing; each element evaluated does
 				context.Budget?.Charge(RemoteChargeSite.Evaluate, 1);
 
-				if (TryEvaluateExpressionInternal(expr, forServer, context, out var result))
+				var     guard = context.Guard;
+				bool    evaluated;
+				object? result;
+
+				if (guard.EnterNeedsHop())
+					(evaluated, result) = guard.Hop(static s => (TryEvaluateExpressionInternal(s.expr, s.forServer, s.context, out var r), r), (expr, forServer, context));
+				else
+					evaluated = TryEvaluateExpressionInternal(expr, forServer, context, out result);
+
+				guard.Exit();
+
+				if (evaluated)
 				{
 					context.Register(expr, forServer, result);
 					return (result, true);
