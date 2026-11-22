@@ -674,6 +674,18 @@ namespace Tests.AST
 			exception.Rejections.ShouldContain(r => r.Reason == RemoteRejectionReason.TypeNotAllowed && r.NodeType == nameof(RemoteTypeRole.DataType));
 		}
 
+		// the DataType role is closed for plain types too: a type that is neither a value nor an entity's or its members' type
+		[Test]
+		public void PlainDataTypeOutsideTheRulesIsRefused()
+		{
+			using var db = CreateConnection();
+
+			var exception = Shouldly.Should.Throw<RemoteRequestRejectedException>(() =>
+				RoundTrip(db, SelectOperandOf(typeof(System.IO.FileInfo)), Untrusted(db, _thisAssembly)));
+
+			exception.Rejections.ShouldContain(r => r.Reason == RemoteRejectionReason.TypeNotAllowed && r.NodeType == nameof(RemoteTypeRole.DataType));
+		}
+
 		[Test]
 		public void ConstructedDataTypeWithinTheRulesIsAccepted([Values("Nullable", "Array", "EntityMember")] string shape)
 		{

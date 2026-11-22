@@ -94,7 +94,7 @@ namespace LinqToDB.Internal.Remote
 			bool                                                            NormalizesParameterNames,
 			// generic and array types the schema registers as scalars: a request naming one gets the existing type
 			HashSet<Type>                                                   ConstructedScalars,
-			// generic and array member types of the mapped entities: the types a column may have
+			// member types of the mapped entities: the types a column may have
 			Lazy<HashSet<Type>>                                             ConstructedMemberTypes);
 
 		readonly MappingSchema              _schema;
@@ -226,7 +226,7 @@ namespace LinqToDB.Internal.Remote
 				ConstructedMemberTypes   : new(() => GetConstructedMemberTypes(mapping, connection.MappingSchema.GetDefinedTypes()), System.Threading.LazyThreadSafetyMode.ExecutionAndPublication));
 		}
 
-		// the closed generic and array types the entities' public fields and properties already have
+		// the types the entities' public fields and properties already have
 		static HashSet<Type> GetConstructedMemberTypes(IEnumerable<Assembly> assemblies, IEnumerable<Type> definedTypes)
 		{
 			var result = new HashSet<Type>();
@@ -256,7 +256,7 @@ namespace LinqToDB.Internal.Remote
 						_                     => null,
 					};
 
-					if (memberType is { IsGenericType: true } or { IsArray: true } && !memberType.ContainsGenericParameters)
+					if (memberType is { ContainsGenericParameters: false })
 						result.Add(memberType);
 				}
 			}
@@ -760,13 +760,26 @@ namespace LinqToDB.Internal.Remote
 		// array of either; a type that is not constructed stays admitted, as it adds nothing to the process
 		bool IsAdmittedDataType(object? entry) => entry switch
 		{
-			Type                                      => true,
-			ConstructedTypeEntry { Type: not null }   => true,
+			Type type                                 => IsAdmittedPlainDataType(type),
+			ConstructedTypeEntry { Type: { } built }  => IsAdmittedPlainDataType(built),
 			ConstructedTypeEntry { IsArray: true } c  => IsAdmittedValue(c) || FindExisting(c, _constructedMemberTypes.Value) != null || IsAdmittedDataType(c.Element),
 			ConstructedTypeEntry c                    => IsAdmittedValue(c) || FindExisting(c, _constructedMemberTypes.Value) != null
 				|| c.Definition == typeof(Nullable<>) && IsAdmittedDataType(c.Arguments[0]),
 			_                                         => false,
 		};
+
+		// a built type in the DataType role: a value, a mapped entity, a member type of one, object, or Nullable<> or an array
+		// of any of them
+		bool IsAdmittedPlainDataType(Type type)
+		{
+			if (type == typeof(object) || IsValueType(type) || _entityAssemblies.Contains(type.Assembly) || _definedTypes.Contains(type) || _constructedMemberTypes.Value.Contains(type))
+				return true;
+
+			if (type.IsArray)
+				return IsAdmittedPlainDataType(type.GetElementType()!);
+
+			return Nullable.GetUnderlyingType(type) is { } underlying && IsAdmittedPlainDataType(underlying);
+		}
 
 		static bool IsSqlRowDefinition(Type definition)
 		{
@@ -884,7 +897,7 @@ namespace LinqToDB.Internal.Remote
 					return null;
 
 				case RemoteTypeRole.DataType:
-					if (type != null)
+					if (type != null && IsAdmittedPlainDataType(type))
 						return type;
 
 					Reject(RemoteRejectionReason.TypeNotAllowed, entry, role, "Add the assembly declaring the type to LinqService.MappingAssemblies if it is your own type.");
