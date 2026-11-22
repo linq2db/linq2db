@@ -6,6 +6,7 @@ using System.Numerics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
+using System.Runtime.Serialization;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -743,6 +744,135 @@ namespace Tests.AST
 			// finite shapes are never capped
 			(await IsRejectedFor(capped, typeof(int?),  position)).ShouldBeFalse();
 			(await IsRejectedFor(capped, typeof(int[]), position)).ShouldBeFalse();
+		}
+
+		// a per-type static cache of the deserializer grows with every element type a request names, and its generic helper
+		// types are never unloaded; only the client-side converter cache stays
+		[Test]
+		public void DeserializerKeepsNoPerTypeStaticCaches()
+		{
+			static IEnumerable<Type> WithNested(Type type) => new[] { type }.Concat(type.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic).SelectMany(WithNested));
+
+			var serializer = typeof(LinqService).Assembly.GetType("LinqToDB.Internal.Remote.LinqServiceSerializer", true)!;
+
+			var caches = WithNested(serializer)
+				.SelectMany(static t => t.GetFields(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+				.Where(static f => f.FieldType.IsGenericType && f.FieldType.GetGenericTypeDefinition() == typeof(Dictionary<,>) && f.FieldType.GetGenericArguments()[0] == typeof(Type))
+				.Select(static f => f.Name);
+
+			caches.ShouldBe(["_arrayConverters"]);
+		}
+
+		[Test]
+		public void ArrayValuesRoundTrip([Values("Int", "String", "NullableGuid", "XDocument")] string shape, [Values] bool trusted)
+		{
+			using var db = CreateConnection();
+
+			var guid = Guid.NewGuid();
+
+			(Type type, Array value) = shape switch
+			{
+				"Int"          => (typeof(int[]),       (Array)new[] { 1, 2 }),
+				"String"       => (typeof(string[]),    new[] { "a", null }),
+				"NullableGuid" => (typeof(Guid?[]),     new Guid?[] { guid, null }),
+				_              => (typeof(XDocument[]), new[] { XDocument.Parse("<r>inert</r>") }),
+			};
+
+			var query = RoundTrip(db, SelectOf(new SqlValue(new DbDataType(type), value)), trusted ? null : Untrusted(db));
+
+			var read = ((SqlSelectStatement)query.Statement).SelectQuery.Select.Columns[0].Expression.ShouldBeOfType<SqlValue>().Value.ShouldBeAssignableTo<Array>()!;
+
+			read.GetType().ShouldBe(type);
+			read.Cast<object?>().Select(static v => v?.ToString()).ShouldBe(value.Cast<object?>().Select(static v => v?.ToString()));
+		}
+
+		enum ElementEnum { A, B }
+
+		static LinqServiceQuery DeserializeWire(DataConnection db, string wire)
+		{
+			var (_, deserialize, schema) = GetSerializer();
+
+			try
+			{
+				return (LinqServiceQuery)deserialize.Invoke(null, [schema, db.MappingSchema, db.Options, wire, null])!;
+			}
+			catch (TargetInvocationException ex)
+			{
+				ExceptionDispatchInfo.Capture(ex.InnerException!).Throw();
+				throw;
+			}
+		}
+
+		// the index of each type record on the wire: "index -2 length:name"
+		static int WireTypeIndex(string wire, string name)
+			=> int.Parse(Regex.Match(wire, @"(?m)^(\d+) -2 \d+:" + Regex.Escape(name) + @"\r?$").Groups[1].Value, CultureInfo.InvariantCulture);
+
+		// written on the wire: an array whose element record names another type than the array's element type. Recorded on
+		// the source that converted each element with (T) unboxing (U-28): the element check keeps that behaviour, except that
+		// a null into a non-nullable value type, a NullReferenceException there, is a SerializationException as other
+		// malformed requests are.
+		[TestCase("BoxedIntIntoLongArray", typeof(InvalidCastException))]
+		[TestCase("NullIntoIntArray",      typeof(SerializationException))]
+		[TestCase("EnumIntoIntArray",      null)]
+		[TestCase("IntIntoEnumArray",      null)]
+		public void MalformedArrayElementsBehaveAsUnboxing(string shape, Type? exceptionType)
+		{
+			using var db = CreateConnection();
+
+			var enumName = typeof(ElementEnum).FullName!;
+
+			var original = Serialize(shape switch
+			{
+				"BoxedIntIntoLongArray" => SelectOf(new SqlValue(1),             new SqlValue(new DbDataType(typeof(long[])),        new long[] { 7 })),
+				"NullIntoIntArray"      => SelectOf(new SqlValue(1),             new SqlValue(new DbDataType(typeof(int?[])),        new int?[] { null })),
+				"EnumIntoIntArray"      => SelectOf(new SqlValue(ElementEnum.B), new SqlValue(new DbDataType(typeof(int[])),         new[] { 1 })),
+				_                       => SelectOf(new SqlValue(1),             new SqlValue(new DbDataType(typeof(ElementEnum[])), new[] { ElementEnum.B })),
+			});
+
+			var wire = original;
+
+			switch (shape)
+			{
+				case "BoxedIntIntoLongArray":
+					wire = wire.Replace(
+						FormattableString.Invariant($" 1 {WireTypeIndex(wire, "System.Int64")} 1:7"),
+						FormattableString.Invariant($" 1 {WireTypeIndex(wire, "System.Int32")} 1:7"));
+					break;
+
+				case "NullIntoIntArray":
+				{
+					var nullable = int.Parse(Regex.Match(wire, @"(?m)^(\d+) -2 \d+:System\.Nullable`1\[\[System\.Int32,").Groups[1].Value, CultureInfo.InvariantCulture);
+
+					wire = Regex.Replace(wire, FormattableString.Invariant($@"(?m)^(\d+) -3 {nullable}\r?$"), m => FormattableString.Invariant($"{m.Groups[1].Value} -3 {WireTypeIndex(wire, "System.Int32")}"));
+					break;
+				}
+
+				case "EnumIntoIntArray":
+					wire = wire.Replace(
+						FormattableString.Invariant($" 1 {WireTypeIndex(wire, "System.Int32")} 1:1"),
+						FormattableString.Invariant($" 1 {WireTypeIndex(wire, enumName)} 1:1"));
+					break;
+
+				default:
+					wire = wire.Replace(
+						FormattableString.Invariant($" 1 {WireTypeIndex(wire, enumName)} 1:1"),
+						FormattableString.Invariant($" 1 {WireTypeIndex(wire, "System.Int32")} 1:1"));
+					break;
+			}
+
+			// the rewrite found its element record
+			wire.ShouldNotBe(original);
+
+			if (exceptionType != null)
+			{
+				Assert.That(() => DeserializeWire(db, wire), Throws.TypeOf(exceptionType));
+				return;
+			}
+
+			var array = ((SqlSelectStatement)DeserializeWire(db, wire).Statement).SelectQuery.Select.Columns[1].Expression
+				.ShouldBeOfType<SqlValue>().Value.ShouldBeAssignableTo<Array>()!;
+
+			Convert.ToInt32(array.GetValue(0), CultureInfo.InvariantCulture).ShouldBe(1);
 		}
 
 		[TestCase("System.Collections.Generic.List`1[[System.Int32, System.Private.CoreLib]]",                                          true)]

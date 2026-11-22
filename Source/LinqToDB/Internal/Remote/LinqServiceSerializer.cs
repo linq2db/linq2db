@@ -715,33 +715,57 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 					Pos++;
 			}
 
-			interface IDeserializerHelper
+			// built without a helper type per element type: a closed generic helper is never unloaded
+			object? ReadArray(Type elementType)
 			{
-				object? GetArray(DeserializerBase deserializer);
+				var count = ReadCount();
+
+				if (count == null)
+					return null;
+
+				var array = Array.CreateInstance(elementType, count.Value);
+
+				for (var i = 0; i < count.Value; i++)
+					array.SetValue(CheckArrayElement(elementType, ReadValue(ReadType(RemoteTypeRole.Value))), i);
+
+				return array;
 			}
 
-			sealed class DeserializerHelper<T> : IDeserializerHelper
+			/// <summary>
+			/// What a <c>(T)</c> unboxing of the element admits, and only that, since <see cref="Array.SetValue(object, int)"/>
+			/// would also widen: the element type itself, an enum into its underlying type and the reverse, the underlying type
+			/// into a <see cref="Nullable{T}"/>, and <see langword="null"/> into a reference or nullable element. A
+			/// <see langword="null"/> into a non-nullable value type is a malformed request, as the stock client never sends one.
+			/// </summary>
+			static object? CheckArrayElement(Type elementType, object? value)
 			{
-				public object? GetArray(DeserializerBase deserializer)
+				if (value == null)
 				{
-					var count = deserializer.ReadCount();
+					if (elementType.IsValueType && Nullable.GetUnderlyingType(elementType) == null)
+						throw new SerializationException(string.Create(CultureInfo.InvariantCulture, $"A null element cannot be stored in an array of {elementType.Name}."));
 
-					if (count == null)
-						return null;
-
-					var arr   = new T[count.Value];
-
-					for (var i = 0; i < count.Value; i++)
-					{
-						var elementType = deserializer.ReadType(RemoteTypeRole.Value);
-						arr[i] = (T) deserializer.ReadValue(elementType)!;
-					}
-
-					return arr;
+					return null;
 				}
-			}
 
-			static readonly Dictionary<Type,Func<DeserializerBase,object?>> _arrayDeserializers = new ();
+				var valueType = value.GetType();
+
+				if (valueType == elementType)
+					return value;
+
+				if (!elementType.IsValueType)
+					return elementType.IsInstanceOfType(value) ? value : throw new InvalidCastException();
+
+				if (Nullable.GetUnderlyingType(elementType) is { } underlying)
+					return valueType == underlying ? value : throw new InvalidCastException();
+
+				if (valueType.IsEnum && Enum.GetUnderlyingType(valueType) == elementType)
+					return value;
+
+				if (elementType.IsEnum && Enum.GetUnderlyingType(elementType) == valueType)
+					return Enum.ToObject(elementType, value);
+
+				throw new InvalidCastException();
+			}
 
 			protected object? ReadValue(Type? type)
 			{
@@ -754,25 +778,12 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 
 				if (type.IsArray)
 				{
-					var elem = type.GetElementType()!;
-
-					Func<DeserializerBase,object?>? deserializer;
-
-					lock (_arrayDeserializers)
-					{
-						if (!_arrayDeserializers.TryGetValue(elem, out deserializer))
-						{
-							var helper = ActivatorExt.CreateInstance<IDeserializerHelper>(typeof(DeserializerHelper<>).MakeGenericType(elem));
-							_arrayDeserializers.Add(elem, deserializer = helper.GetArray);
-						}
-					}
-
 					if (++_arrayValueNesting > MaxArrayValueNesting)
 						throw new SerializationException(string.Create(CultureInfo.InvariantCulture, $"Array value nesting is too deep (more than {MaxArrayValueNesting} levels)."));
 
 					try
 					{
-						return deserializer(this);
+						return ReadArray(type.GetElementType()!);
 					}
 					finally
 					{
@@ -3785,41 +3796,22 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 
 		interface IArrayHelper
 		{
-			Type   GetArrayType();
 			object ConvertToArray(object list);
 		}
 
 		sealed class ArrayHelper<T> : IArrayHelper
 		{
-			public Type GetArrayType()
-			{
-				return typeof(T[]);
-			}
-
 			public object ConvertToArray(object list)
 			{
 				return ((IEnumerable<T>)list).ToArray();
 			}
 		}
 
-		static readonly Dictionary<Type,Type>                _arrayTypes      = new ();
+		// client side only: the element types of the client's own collection parameters
 		static readonly Dictionary<Type,Func<object,object>> _arrayConverters = new ();
 
-		static Type GetArrayType(Type elementType)
-		{
-			Type? arrayType;
-
-			lock (_arrayTypes)
-			{
-				if (!_arrayTypes.TryGetValue(elementType, out arrayType))
-				{
-					var helper = ActivatorExt.CreateInstance<IArrayHelper>(typeof(ArrayHelper<>).MakeGenericType(elementType));
-					_arrayTypes.Add(elementType, arrayType = helper.GetArrayType());
-				}
-			}
-
-			return arrayType;
-		}
+		// the runtime keeps one array type per element type; no helper type or cache of ours is added
+		static Type GetArrayType(Type elementType) => elementType.MakeArrayType();
 
 		static object ConvertIEnumerableToArray(object list, Type elementType)
 		{
