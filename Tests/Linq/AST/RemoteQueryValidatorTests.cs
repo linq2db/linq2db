@@ -3094,6 +3094,73 @@ namespace Tests.AST
 			integer.ShouldBe(6);
 		}
 
+		static ISqlExpression GrowingFoldChain(string kind, int levels)
+		{
+			if (kind == "String")
+			{
+				var literal = new SqlValue(new DbDataType(typeof(string)), new string('x', 10_000));
+
+				ISqlExpression chain = literal;
+
+				for (var i = 0; i < levels; i++)
+					chain = new SqlBinaryExpression(typeof(string), chain, "+", literal, Precedence.Additive);
+
+				return chain;
+			}
+			else
+			{
+				var literal = new SqlValue(new DbDataType(typeof(BigInteger)), BigInteger.Parse(new string('7', 4000), CultureInfo.InvariantCulture));
+
+				ISqlExpression chain = literal;
+
+				for (var i = 0; i < levels; i++)
+					chain = new SqlBinaryExpression(typeof(BigInteger), chain, "*", literal, Precedence.Multiplicative);
+
+				return chain;
+			}
+		}
+
+		// the server's preparation of a request: deserialized as LinqService does, then the command built (GetCommand), without
+		// running it
+		static void PrepareOnServer(DataConnection db, string data)
+		{
+			var (_, deserialize, schema) = GetSerializer();
+
+			var query       = (LinqServiceQuery)deserialize.Invoke(null, [schema, db.MappingSchema, db.Options, data, null])!;
+			var contextType = typeof(LinqService).GetNestedType("QueryContext", BindingFlags.NonPublic)!;
+			var context     = Activator.CreateInstance(contextType, query.Statement, query.DataOptions)!;
+			var getCommand  = typeof(DataConnection).GetNestedType("QueryRunner", BindingFlags.NonPublic | BindingFlags.Public)!
+				.GetMethods(BindingFlags.NonPublic | BindingFlags.Static)
+				.Single(static m => m.Name == "GetCommand" && m.GetParameters().Length == 5);
+
+			getCommand.Invoke(null, [db, context, null, false, 0]);
+		}
+
+		// depth check off: each level would fold into a longer value than the last, and the optimizer's parameter check walked
+		// every revisited node's subtree again (cubic in the levels)
+		[Test, NonParallelizable]
+		public void GrowingFoldsAreNotComputed([Values("String", "BigInteger")] string kind)
+		{
+			using var db = CreateConnection();
+
+			var data = Serialize(SelectOf(GrowingFoldChain(kind, kind == "String" ? 300 : 250)));
+
+#if NET
+			var allocated = GC.GetAllocatedBytesForCurrentThread();
+#endif
+
+			// the work the server does, counted by the request budget: wall-clock time varies with the machine's load
+			using var probe = new BudgetProbe(long.MaxValue);
+
+			PrepareOnServer(db, data);
+
+			probe.Used.ShouldBeLessThan(1_000_000);
+
+#if NET
+			(GC.GetAllocatedBytesForCurrentThread() - allocated).ShouldBeLessThan(64L * 1024 * 1024);
+#endif
+		}
+
 		// an error message names the element: rendering a shared tree into it would cost as much as the tree's expansion
 		[Test]
 		public void EvaluationErrorDoesNotRenderTheExpression()

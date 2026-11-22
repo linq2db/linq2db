@@ -101,6 +101,7 @@ namespace LinqToDB.Internal.SqlProvider
 		public override void Cleanup()
 		{
 			base.Cleanup();
+			_hasQueryParameter             = null;
 			VisitQueries                   = default;
 			IsInsidePredicate              = default;
 			DeferPredicateReduce           = default;
@@ -162,9 +163,24 @@ namespace LinqToDB.Internal.SqlProvider
 
 		#region Helper functions
 
+		// answered once per element for the visitor's lifetime: the check walks the whole subtree, and a pass that revisits an
+		// element would otherwise repeat the walk on every visit. The optimizer never adds a query parameter under an element
+		// it has seen, so a remembered "no" stays true; a remembered "yes" can only prevent a fold.
+		Dictionary<IQueryElement, bool>? _hasQueryParameter;
+
+		bool HasQueryParameter(IQueryElement expr)
+		{
+			_hasQueryParameter ??= new(ObjectReferenceEqualityComparer<IQueryElement>.Default);
+
+			if (!_hasQueryParameter.TryGetValue(expr, out var has))
+				_hasQueryParameter.Add(expr, has = expr.HasQueryParameter());
+
+			return has;
+		}
+
 		protected bool CanBeEvaluateNoParameters(IQueryElement expr)
 		{
-			if (expr.HasQueryParameter())
+			if (HasQueryParameter(expr))
 			{
 				return false;
 			}
@@ -174,7 +190,7 @@ namespace LinqToDB.Internal.SqlProvider
 
 		protected bool TryEvaluateNoParameters(IQueryElement expr, out object? result)
 		{
-			if (expr.HasQueryParameter())
+			if (HasQueryParameter(expr))
 			{
 				result = null;
 				return false;
