@@ -788,13 +788,13 @@ namespace Tests.AST
 
 		enum ElementEnum { A, B }
 
-		static LinqServiceQuery DeserializeWire(DataConnection db, string wire)
+		static LinqServiceQuery DeserializeWire(DataConnection db, string wire, RemoteQueryPolicy? policy = null)
 		{
 			var (_, deserialize, schema) = GetSerializer();
 
 			try
 			{
-				return (LinqServiceQuery)deserialize.Invoke(null, [schema, db.MappingSchema, db.Options, wire, null])!;
+				return (LinqServiceQuery)deserialize.Invoke(null, [schema, db.MappingSchema, db.Options, wire, policy])!;
 			}
 			catch (TargetInvocationException ex)
 			{
@@ -806,6 +806,46 @@ namespace Tests.AST
 		// the index of each type record on the wire: "index -2 length:name"
 		static int WireTypeIndex(string wire, string name)
 			=> int.Parse(Regex.Match(wire, @"(?m)^(\d+) -2 \d+:" + Regex.Escape(name) + @"\r?$").Groups[1].Value, CultureInfo.InvariantCulture);
+
+		// an XElement value is refused by its type before its text is parsed: a client that writes its own request can send
+		// a DTD whose entities expand exponentially, which the stock client never does
+		[Test]
+		public void XmlElementWithEntitiesIsRefusedBeforeParsing()
+		{
+			using var db = CreateConnection();
+
+			var wire = Serialize(SelectOf(new SqlValue(new DbDataType(typeof(XElement), DataType.Xml), new XElement("r", "inert"))));
+
+			// ten levels of ten references each: 10^10 characters once expanded
+			var dtd     = new StringBuilder("<!DOCTYPE r [<!ENTITY e0 \"x\">");
+			for (var i = 1; i <= 10; i++)
+				dtd.Append(FormattableString.Invariant($"<!ENTITY e{i} \"{string.Concat(Enumerable.Repeat(FormattableString.Invariant($"&e{i - 1};"), 10))}\">"));
+			var payload = dtd.Append("]><r>&e10;</r>").ToString();
+
+			// the stock client writes an XElement as its text; a hostile one writes a document there
+			var element = "inert";
+			var hostile = wire.Replace(
+				FormattableString.Invariant($"{element.Length}:{element}"),
+				FormattableString.Invariant($"{payload.Length}:{payload}"));
+
+			hostile.ShouldNotBe(wire);
+
+#if NET
+			var allocated = GC.GetAllocatedBytesForCurrentThread();
+#endif
+
+			var exception = Shouldly.Should.Throw<Exception>(() => DeserializeWire(db, hostile, Untrusted(db)));
+
+#if NET
+			(GC.GetAllocatedBytesForCurrentThread() - allocated).ShouldBeLessThan(16L * 1024 * 1024);
+#endif
+
+			for (var e = (Exception?)exception; e != null; e = e.InnerException)
+				e.ShouldNotBeOfType<XmlException>();
+
+			exception.ShouldBeOfType<RemoteRequestRejectedException>()
+				.Rejections.ShouldContain(r => r.Reason == RemoteRejectionReason.TypeNotAllowed);
+		}
 
 		// written on the wire: an array whose element record names another type than the array's element type. Recorded on
 		// the source that converted each element with (T) unboxing (U-28): the element check keeps that behaviour, except that
