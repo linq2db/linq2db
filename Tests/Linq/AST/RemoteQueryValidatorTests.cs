@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Data.SqlTypes;
 using System.Globalization;
 using System.Linq;
 using System.Numerics;
@@ -3040,6 +3041,57 @@ namespace Tests.AST
 				sum = new SqlBinaryExpression(typeof(int), sum, "+", sum, Precedence.Additive);
 
 			return sum;
+		}
+
+		static bool TryFold(object left, string operation, object right, out object? result)
+		{
+			var expression = new SqlBinaryExpression(left.GetType(), new SqlValue(new DbDataType(left.GetType()), left), operation, new SqlValue(new DbDataType(right.GetType()), right), Precedence.Multiplicative);
+
+			return expression.TryEvaluateExpression(new EvaluationContext(), out result);
+		}
+
+		// a + over text or binary values is not folded: the folded value grows with every level, and the provider's + may not
+		// concatenate at all (SQLite adds)
+		[TestCase("String")]
+		[TestCase("SqlString")]
+		[TestCase("SqlBinary")]
+		public void TextConcatenationIsNotFolded(string kind)
+		{
+			(object left, object right) = kind switch
+			{
+				"String"    => ((object)"a",           (object)"b"),
+				"SqlString" => (new SqlString("a"),     new SqlString("b")),
+				_           => (new SqlBinary([1]),     new SqlBinary([2])),
+			};
+
+			TryFold(left, "+", right, out _).ShouldBeFalse();
+		}
+
+		// arithmetic over a BigInteger wider than any provider integer is not folded: its cost grows with the digits
+		[Test]
+		public void WideBigIntegerArithmeticIsNotFolded()
+		{
+			var wide = BigInteger.Parse("1" + new string('0', 4999), CultureInfo.InvariantCulture);
+
+			TryFold(wide, "*", new BigInteger(2), out _).ShouldBeFalse();
+		}
+
+		[Test]
+		public void OtherArithmeticStillFolds()
+		{
+			var narrow = BigInteger.Parse("1" + new string('0', 3999), CultureInfo.InvariantCulture);
+
+			TryFold(narrow, "*", new BigInteger(2), out var product).ShouldBeTrue();
+			product.ShouldBe(narrow * 2);
+
+			TryFold(1.5m, "+", 2.25m, out var sum).ShouldBeTrue();
+			sum.ShouldBe(3.75m);
+
+			TryFold(new DateTime(2024, 1, 1), "+", TimeSpan.FromDays(1), out var date).ShouldBeTrue();
+			date.ShouldBe(new DateTime(2024, 1, 2));
+
+			TryFold(2, "*", 3, out var integer).ShouldBeTrue();
+			integer.ShouldBe(6);
 		}
 
 		// an error message names the element: rendering a shared tree into it would cost as much as the tree's expansion

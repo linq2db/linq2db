@@ -1,5 +1,7 @@
 ﻿using System;
+using System.Data.SqlTypes;
 using System.Globalization;
+using System.Numerics;
 
 using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.Remote;
@@ -124,6 +126,13 @@ namespace LinqToDB.Internal.SqlQuery
 			return UnwrapNullablity(exprExpr.Expr1) is SqlValue { Value: null }
 				|| UnwrapNullablity(exprExpr.Expr2) is SqlValue { Value: null };
 		}
+
+		static bool IsText(object value) => value is string or SqlString or SqlChars or SqlBinary or byte[];
+
+		// 4097 digits and more: wider than every provider's widest integer
+		static readonly BigInteger _minWideBigInteger = BigInteger.Pow(10, 4096);
+
+		static bool IsWideBigInteger(object value) => value is BigInteger integer && BigInteger.Abs(integer) >= _minWideBigInteger;
 
 		static bool TryEvaluateExpressionInternal(this IQueryElement expr, bool forServer, EvaluationContext context, out object? result)
 		{
@@ -409,6 +418,15 @@ namespace LinqToDB.Internal.SqlQuery
 					if (left == null || right == null)
 						return false;
 
+					// left to the database: a folded concatenation grows with every level, and the provider's + may not
+					// concatenate at all (SQLite adds)
+					if (string.Equals(binary.Operation, "+", StringComparison.Ordinal) && (IsText(leftEvaluated!) || IsText(rightEvaluated!)))
+						return false;
+
+					// arithmetic over a BigInteger wider than any provider integer costs more with every digit
+					if (IsWideBigInteger(leftEvaluated!) || IsWideBigInteger(rightEvaluated!))
+						return false;
+
 					try
 					{
 						switch (binary.Operation)
@@ -427,7 +445,7 @@ namespace LinqToDB.Internal.SqlQuery
 								return false;
 						}
 					}
-					catch
+					catch (Exception ex) when (ex is not OutOfMemoryException)
 					{
 						return false;
 					}
