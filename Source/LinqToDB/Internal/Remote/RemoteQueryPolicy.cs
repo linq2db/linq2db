@@ -751,9 +751,48 @@ namespace LinqToDB.Internal.Remote
 				return IsAdmittedValue(entry.Arguments[0]);
 
 			if (IsSqlRowDefinition(definition) || definition.IsValueType && definition.Assembly == _driverAssembly)
-				return entry.Arguments.All(IsAdmittedValue);
+				return entry.Arguments.All(IsAdmittedValue) && (!IsCapped(entry) || AdmitCapped(entry));
 
 			return false;
+		}
+
+		/// <summary><see cref="LinqService.MaxUntrustedConstructedTypes"/>; <c>0</c> removes the cap.</summary>
+		internal int MaxConstructedTypes { get; set; } = LinqService.DefaultMaxUntrustedConstructedTypes;
+
+		// built for untrusted clients, process-wide: the shapes whose combinations of admitted values have no bound
+		static readonly HashSet<Type> _cappedTypes = new();
+
+		// a SqlRow, or a driver struct of more than one argument; Nullable<>, options, arrays and single-argument structs are
+		// bounded by the admitted values themselves
+		bool IsCapped(ConstructedTypeEntry entry)
+		{
+			var definition = entry.Definition;
+
+			return definition != null && (IsSqlRowDefinition(definition) || definition.IsValueType && definition.Assembly == _driverAssembly && entry.Arguments.Length > 1);
+		}
+
+		bool AdmitCapped(ConstructedTypeEntry entry)
+		{
+			if (MaxConstructedTypes <= 0)
+				return true;
+
+			lock (_cappedTypes)
+			{
+				if (FindExisting(entry, _cappedTypes) != null || _cappedTypes.Count < MaxConstructedTypes)
+					return true;
+			}
+
+			Add(new RemoteRejection(RemoteRejectionReason.TypeNotAllowed, null, entry.Name, nameof(LinqService.MaxUntrustedConstructedTypes),
+				"Untrusted clients have built as many row and driver struct types as LinqService.MaxUntrustedConstructedTypes allows. Raise it, or restart the server."));
+
+			return false;
+		}
+
+		void RecordCapped(ConstructedTypeEntry entry, Type type)
+		{
+			if (IsCapped(entry))
+				lock (_cappedTypes)
+					_cappedTypes.Add(type);
 		}
 
 		// the DataType rule: every admitted value, a generic or array type an entity member already has, and Nullable<> or an
@@ -859,6 +898,8 @@ namespace LinqToDB.Internal.Remote
 					}
 
 					entry.Type = entry.Definition!.MakeGenericType(arguments);
+
+					RecordCapped(entry, entry.Type);
 				}
 			}
 			// a constraint the arguments do not meet (Nullable<> of a class)

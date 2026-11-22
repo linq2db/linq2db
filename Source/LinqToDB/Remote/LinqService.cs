@@ -111,6 +111,16 @@ namespace LinqToDB.Remote
 		/// </remarks>
 		public int MaxRequestWork { get; set; } = DefaultMaxRequestWork;
 
+		/// <summary>
+		/// Gets or sets how many distinct <c>Sql.SqlRow&lt;…&gt;</c> and multi-argument driver struct types (such as a provider's
+		/// generic range or tuple types) untrusted clients together may make the process build. Built types are never unloaded,
+		/// and their combinations of value types have no bound, so once the limit is reached a request naming a new one is
+		/// rejected until restart; types already built stay accepted. Default is 4096; <c>0</c> removes the limit.
+		/// </summary>
+		public int MaxUntrustedConstructedTypes { get; set; } = DefaultMaxUntrustedConstructedTypes;
+
+		internal const int DefaultMaxUntrustedConstructedTypes = 4096;
+
 		internal const int DefaultMaxQueryDepth  = 256;
 		internal const int DefaultMaxRequestWork = 1 << 24;
 
@@ -145,6 +155,8 @@ namespace LinqToDB.Remote
 				return null;
 
 			var policy = RemoteQueryPolicy.Create(db, GetSharedPolicy(db), configuration, SqlText);
+
+			policy.MaxConstructedTypes = MaxUntrustedConstructedTypes;
 
 			ReportStaleRemovals(configuration, policy);
 

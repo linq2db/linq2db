@@ -717,6 +717,34 @@ namespace Tests.AST
 			RoundTrip(db, SelectOf(value), Untrusted(db));
 		}
 
+		static async Task<bool> IsRejectedFor(LinqService service, Type dataType, string position)
+		{
+			return await ExecuteScalarFailure(service, Serialize(SelectOperandOf(dataType))) is RemoteRequestRejectedException rejected
+				&& rejected.Rejections.Any(r => r.NodeType == position);
+		}
+
+		// built row types are never unloaded and their combinations have no bound: the process admits a limited number of
+		// them for untrusted clients. The set is process-wide, so the test lowers the limit below what it already holds.
+		[Test, NonParallelizable]
+		public async Task ConstructedRowTypesAreCapped()
+		{
+			var position = nameof(LinqService.MaxUntrustedConstructedTypes);
+
+			// admitted with the cap removed, so the set holds at least this one
+			(await IsRejectedFor(new SchemaService(null) { MaxUntrustedConstructedTypes = 0 }, typeof(Sql.SqlRow<string, int>), position))
+				.ShouldBeFalse();
+
+			var capped = new SchemaService(null) { MaxUntrustedConstructedTypes = 1 };
+
+			// a row type the set holds is accepted; a new one is not
+			(await IsRejectedFor(capped, typeof(Sql.SqlRow<string, int>), position)).ShouldBeFalse();
+			(await IsRejectedFor(capped, typeof(Sql.SqlRow<sbyte, ushort>), position)).ShouldBeTrue();
+
+			// finite shapes are never capped
+			(await IsRejectedFor(capped, typeof(int?),  position)).ShouldBeFalse();
+			(await IsRejectedFor(capped, typeof(int[]), position)).ShouldBeFalse();
+		}
+
 		[TestCase("System.Collections.Generic.List`1[[System.Int32, System.Private.CoreLib]]",                                          true)]
 		[TestCase("System.Collections.Generic.List`1[[System.Int32]]",                                                                   true)]
 		[TestCase("System.Collections.Generic.List`1[System.Int32]",                                                                     true)]
