@@ -81,6 +81,16 @@ namespace LinqToDB.Internal.Remote
 			}
 		}
 
+		/// <summary>
+		/// Charges a value of <paramref name="length"/> characters, bytes or digits that a server step built from an evaluated
+		/// value: one unit per <see cref="RequestShapeCheck.CharactersPerUnit"/> started.
+		/// </summary>
+		public void ChargeLength(RemoteChargeSite site, long length)
+		{
+			if (length > 0)
+				Charge(site, (length + RequestShapeCheck.CharactersPerUnit - 1) / RequestShapeCheck.CharactersPerUnit);
+		}
+
 		void Throw()
 		{
 			var what = string.Create(CultureInfo.InvariantCulture, $"more than {Limit} work units ({CrossingSite})");

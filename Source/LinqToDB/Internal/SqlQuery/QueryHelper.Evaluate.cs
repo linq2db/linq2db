@@ -134,6 +134,28 @@ namespace LinqToDB.Internal.SqlQuery
 
 		static bool IsWideBigInteger(object value) => value is BigInteger integer && BigInteger.Abs(integer) >= _minWideBigInteger;
 
+		// a value the evaluator built is charged by its size; an operand handed back as it is (ToLowerInvariant of a string
+		// already in lower case, on .NET Core) costs nothing
+		static void ChargeNewValue(EvaluationContext context, object? result, object? operand1, object? operand2 = null)
+		{
+			if (context.Budget is not { } budget || result == null || ReferenceEquals(result, operand1) || ReferenceEquals(result, operand2))
+				return;
+
+			var length = result switch
+			{
+				string                      s => s.Length,
+				SqlString { IsNull: false } s => s.Value.Length,
+				SqlChars  { IsNull: false } c => c.Length,
+				SqlBinary { IsNull: false } b => b.Length,
+				byte[]                      b => b.LongLength,
+				char[]                      c => c.LongLength,
+				BigInteger                  i => i.IsZero ? 1 : (long)BigInteger.Log10(BigInteger.Abs(i)) + 1,
+				_                             => 0L,
+			};
+
+			budget.ChargeLength(RemoteChargeSite.EvaluatorResult, length);
+		}
+
 		static bool TryEvaluateExpressionInternal(this IQueryElement expr, bool forServer, EvaluationContext context, out object? result)
 		{
 			result = null;
@@ -403,6 +425,8 @@ namespace LinqToDB.Internal.SqlQuery
 						}
 					}
 
+					ChargeNewValue(context, result, value);
+
 					return true;
 				}
 
@@ -450,6 +474,9 @@ namespace LinqToDB.Internal.SqlQuery
 						return false;
 					}
 
+					// outside the try: an exceeded budget is not a value that cannot be folded
+					ChargeNewValue(context, result, leftEvaluated, rightEvaluated);
+
 					return true;
 				}
 
@@ -486,6 +513,7 @@ namespace LinqToDB.Internal.SqlQuery
 								if (strValue is string str)
 								{
 									result = str.ToLower(CultureInfo.InvariantCulture);
+									ChargeNewValue(context, result, str);
 									return true;
 								}
 							}
@@ -503,6 +531,7 @@ namespace LinqToDB.Internal.SqlQuery
 								if (strValue is string str)
 								{
 									result = str.ToUpper(CultureInfo.InvariantCulture);
+									ChargeNewValue(context, result, str);
 									return true;
 								}
 							}

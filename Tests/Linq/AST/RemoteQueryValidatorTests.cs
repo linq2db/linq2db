@@ -3387,6 +3387,46 @@ namespace Tests.AST
 #endif
 		}
 
+		// Lower and Upper alternate, so every level folds into a new copy of the literal (an unchanged ToLowerInvariant
+		// returns its argument on .NET Core and copies nothing)
+		static ISqlExpression AlternatingCaseChain(int levels, int literalLength)
+		{
+			var text = new StringBuilder(literalLength);
+
+			for (var i = 0; i < literalLength; i++)
+				text.Append(i % 2 == 0 ? 'a' : 'B');
+
+			ISqlExpression chain = new SqlValue(new DbDataType(typeof(string)), text.ToString());
+
+			for (var i = 0; i < levels; i++)
+				chain = new SqlFunction(new DbDataType(typeof(string)), i % 2 == 0 ? PseudoFunctions.TO_LOWER : PseudoFunctions.TO_UPPER, chain);
+
+			return chain;
+		}
+
+		// the values the evaluator builds are charged by their size: 200 copies of a 1 MB literal from a request of about
+		// 16,000 wire units
+		[Test, NonParallelizable]
+		public void EvaluatedValuesAreChargedBySize()
+		{
+			using var db = CreateConnection();
+
+			const long limit = 1_000_000;
+
+			// control: the same chain over a short literal
+			using (new BudgetProbe(limit))
+				PrepareOnServer(db, Serialize(SelectOf(AlternatingCaseChain(200, 10))));
+
+			var data = Serialize(SelectOf(AlternatingCaseChain(200, 1_000_000)));
+
+			using var probe = new BudgetProbe(limit);
+
+			Shouldly.Should.Throw<LinqToDBException>(() => PrepareOnServer(db, data)).Message.ShouldContain("(EvaluatorResult)");
+
+			// everything else stays within the limit: it is the folded copies that exceed it
+			(probe.Used - probe.UnitsAt("EvaluatorResult")).ShouldBeLessThan(limit);
+		}
+
 		// an error message names the element: rendering a shared tree into it would cost as much as the tree's expansion
 		[Test]
 		public void EvaluationErrorDoesNotRenderTheExpression()
