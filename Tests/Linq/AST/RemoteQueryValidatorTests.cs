@@ -3178,6 +3178,26 @@ namespace Tests.AST
 			(probe.UnitsAt("Visit") + probe.UnitsAt("BuildExpression") + probe.UnitsAt("BuildPredicate")).ShouldBeLessThan(limit);
 		}
 
+		// each CompareTo level names its operand twice, so the walks double per level; the convert pass's second visit of
+		// the lowered CASE does not walk the inner one again, which would quadruple them (measured 661, 1,424, 2,979, 6,118
+		// visits at 3 to 6 levels)
+		[Test]
+		public void CompareToLoweringVisitsDoublePerLevel()
+		{
+			using var db = CreateConnection();
+
+			long VisitsAt(int levels)
+			{
+				using var probe = new BudgetProbe(long.MaxValue);
+
+				PrepareOnServer(db, Serialize(SelectOf(NestedCompareTo(levels, 16))));
+
+				return probe.UnitsAt("Visit");
+			}
+
+			((double)VisitsAt(5) / VisitsAt(4)).ShouldBeLessThan(2.5);
+		}
+
 		// a template's argument is rendered into a temporary buffer, then copied out twice (ToString, then into the parent)
 		static ISqlExpression NestedTemplate(int levels, int literalLength)
 		{
@@ -3270,6 +3290,76 @@ namespace Tests.AST
 			using var probe = new BudgetProbe(limit);
 
 			Shouldly.Should.Throw<LinqToDBException>(() => BuildOffline(db, ForwardIds(2000))).Message.ShouldContain("(InPlaceBuffer)");
+		}
+
+		// SQL Server's ForceSeek hint builds each column argument into the builder's own buffer through a swap: the text is
+		// charged once, however many swaps land on the buffer that already holds it
+		[Test]
+		public void SwapIntoTheTrackedBufferChargesItsTextOnce()
+		{
+			using var db = CreateSqlServerConnection();
+
+			const int literalLength = 100_000;
+			const int columns       = 50;
+
+			var table = new SqlTable(db.MappingSchema.GetEntityDescriptor(typeof(GenericColumnRow)));
+			var id    = table.FindFieldByMemberName(nameof(GenericColumnRow.Id))!;
+
+			var arguments = new Dictionary<string, ISqlExpression>(StringComparer.Ordinal)
+			{
+				["indexName"]     = new SqlValue("IX_Id"),
+				["columns.Count"] = new SqlValue(columns),
+			};
+
+			for (var i = 0; i < columns; i++)
+				arguments["columns." + i.ToString(CultureInfo.InvariantCulture)] = id;
+
+			table.SqlQueryExtensions =
+			[
+				new SqlQueryExtension
+				{
+					Configuration = ProviderName.SqlServer,
+					Scope         = Sql.QueryExtensionScope.TableHint,
+					BuilderType   = typeof(SqlServerHints).GetNestedType("WithForceSeekExtensionBuilder", BindingFlags.NonPublic)!,
+					Arguments     = arguments,
+				},
+			];
+
+			var query = new SelectQuery();
+
+			query.Select.Add(new SqlValue(new DbDataType(typeof(string)), new string('x', literalLength)));
+			query.From.Table(table, "t1");
+
+			using var probe = new BudgetProbe(long.MaxValue);
+
+			var provider     = db.DataProvider;
+			var sqlOptimizer = provider.GetSqlOptimizer(db.Options);
+			var sql          = new StringBuilder();
+
+			provider
+				.CreateSqlBuilder(provider.MappingSchema, db.Options)
+				.BuildSql(new SqlSelectStatement(query), sql, new OptimizationContext(
+					new EvaluationContext(),
+					db.Options,
+					provider.SqlProviderFlags,
+					provider.MappingSchema,
+					new SqlExpressionOptimizerVisitor(false),
+					sqlOptimizer.CreateConvertVisitor(false),
+					sqlOptimizer.CreateSqlExpressionFactory(provider.MappingSchema, db.Options),
+					false,
+					static () => NoopQueryParametersNormalizer.Instance), new AliasesContext(), null, 0);
+
+			var text = sql.ToString();
+
+			text.ShouldContain("ForceSeek(IX_Id(");
+			(text.Split(["[Id]"], StringSplitOptions.None).Length - 1).ShouldBeGreaterThanOrEqualTo(columns);
+
+			// one charge per text unit, give or take the remainder left at each read (the hint trims its last separator, so a
+			// read can see the buffer shorter than charged); a swap that charged the whole buffer would add about 50 × 100 KB
+			// 64 characters per unit (RequestShapeCheck.CharactersPerUnit, internal)
+			var units = sql.Length / 64;
+
+			(probe.UnitsAt("BufferDelta") + probe.UnitsAt("BufferSwap")).ShouldBeInRange(units - 1, units + columns);
 		}
 
 		// depth check off: each level would fold into a longer value than the last, and the optimizer's parameter check walked
