@@ -100,6 +100,22 @@ namespace Tests.Linq
 			return stopwatch.Elapsed;
 		}
 
+		// the fastest of three renders: the machine's other load only ever adds time
+		static TimeSpan FastestRender(string providerName, Func<SelectQuery> query)
+		{
+			var fastest = TimeSpan.MaxValue;
+
+			for (var i = 0; i < 3; i++)
+			{
+				var elapsed = TimeRender(providerName, query());
+
+				if (elapsed < fastest)
+					fastest = elapsed;
+			}
+
+			return fastest;
+		}
+
 		// The tested expression is checked for a stored column once per predicate, not once per item.
 		[Test]
 		public void LargeTestedExpressionOverLargeListRendersInLinearTime([Values("SQLite", "Ydb")] string providerName)
@@ -110,16 +126,19 @@ namespace Tests.Linq
 				.ShouldBeLessThan(TimeSpan.FromSeconds(1));
 		}
 
-		// YDB strips NULL items from the list before rendering it.
-		[Test]
+		// YDB strips NULL items from the list before rendering it, in one pass: eight times the items measured 3.7 times
+		// the time, a RemoveAt per NULL 32 times. Compared as a ratio of the fastest of three renders at each size, so the
+		// machine's load, which stretches both, mostly cancels out.
+		[Test, NonParallelizable]
 		public void AlternatingNullListRendersInLinearTimeOnYdb()
 		{
-			// 200,000 items took 1.8 s before the fix and 0.6 s after; at 400,000 the quadratic removal is about four times
-			// slower again while rendering the surviving parameters only doubles
-			var values = Enumerable.Range(0, 400_000).Select(i => i % 2 == 0 ? (int?)null : i).ToArray();
+			static SelectQuery AlternatingNulls(int count) =>
+				InListQuery(ValueColumn, Enumerable.Range(0, count).Select(static i => i % 2 == 0 ? (int?)null : i).ToArray());
 
-			TimeRender("Ydb", InListQuery(ValueColumn, values))
-				.ShouldBeLessThan(TimeSpan.FromSeconds(3));
+			var small = FastestRender("Ydb", () => AlternatingNulls(50_000));
+			var large = FastestRender("Ydb", () => AlternatingNulls(400_000));
+
+			(large.Ticks / (double)small.Ticks).ShouldBeLessThan(12);
 		}
 
 		[Test]
