@@ -929,6 +929,9 @@ namespace LinqToDB.Internal.SqlProvider
 
 				if (paramValue.ProviderValue is IEnumerable items)
 				{
+					// each element of the bound collection is charged as it is enumerated, nulls included
+					var budget = EvaluationContext.Budget;
+
 					if (predicate.Expr1 is ISqlTableSource table)
 					{
 						var keys  = table.GetKeys(true);
@@ -944,6 +947,7 @@ namespace LinqToDB.Internal.SqlProvider
 
 							foreach (var item in items)
 							{
+								budget?.Charge(RemoteChargeSite.CollectionIteration, 1);
 								values.Add(cd.GetSqlValueFromObject(item!));
 							}
 
@@ -958,6 +962,8 @@ namespace LinqToDB.Internal.SqlProvider
 
 							foreach (var item in items)
 							{
+								budget?.Charge(RemoteChargeSite.CollectionIteration, 1);
+
 								var itemCond = new SqlSearchCondition();
 
 								foreach (var key in keys)
@@ -991,7 +997,10 @@ namespace LinqToDB.Internal.SqlProvider
 							var values = new List<ISqlExpression>();
 
 							foreach (var item in items)
+							{
+								budget?.Charge(RemoteChargeSite.CollectionIteration, 1);
 								values.Add(expr.GetSqlValue(item!, 0));
+							}
 
 							if (values.Count == 0)
 								return SqlPredicate.MakeBool(predicate.IsNot);
@@ -1003,6 +1012,8 @@ namespace LinqToDB.Internal.SqlProvider
 
 						foreach (var item in items)
 						{
+							budget?.Charge(RemoteChargeSite.CollectionIteration, 1);
+
 							var itemCond = new SqlSearchCondition();
 
 							for (var i = 0; i < parameters.Length; i++)

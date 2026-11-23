@@ -3428,6 +3428,163 @@ namespace Tests.AST
 			(probe.Used - probe.UnitsAt("EvaluatorResult")).ShouldBeLessThan(limit);
 		}
 
+		// IN predicates over one shared bound collection: each enumerates all of it, nulls included
+		static SqlSelectStatement SharedCollectionInLists(int predicates, string?[] items) => SharedCollectionInLists(predicates, items, typeof(string));
+
+		static SqlSelectStatement SharedCollectionInLists(int predicates, object items, Type elementType)
+		{
+			var list  = new SqlParameter(new DbDataType(items.GetType()), "list", items);
+			var query = new SelectQuery();
+
+			query.Select.Add(new SqlValue(1));
+
+			// distinct operands, so no two predicates are merged; WithNull set, so the nulls are skipped
+			for (var i = 0; i < predicates; i++)
+				query.Where.EnsureConjunction().Add(new SqlPredicate.InList(
+					new SqlExpression(new DbDataType(elementType), "c" + i.ToString(CultureInfo.InvariantCulture), Precedence.Primary),
+					false,
+					false,
+					list));
+
+			return new SqlSelectStatement(query);
+		}
+
+		[Test]
+		public void CollectionElementsAreCharged([Values("SQLite", "Ydb")] string provider)
+		{
+			using var db = provider == "SQLite"
+				? CreateConnection()
+				: new DataConnection(new DataOptions().UseYdb("Endpoint=grpc://offline:2136;Database=/local"));
+
+			const long limit = 1_000_000;
+
+			// control: 500 predicates over 10 elements
+			using (new BudgetProbe(limit))
+				BuildOffline(db, SharedCollectionInLists(500, new string?[10]));
+
+			// 500 predicates over 10,000 nulls: 5,000,000 elements enumerated, none of them rendered
+			using var probe = new BudgetProbe(limit);
+
+			Shouldly.Should.Throw<LinqToDBException>(() => BuildOffline(db, SharedCollectionInLists(500, new string?[10_000]))).Message.ShouldContain("(CollectionIteration)");
+		}
+
+		sealed class KeyedRow
+		{
+			[PrimaryKey] public int Id { get; set; }
+		}
+
+		// a table compared IN a bound collection of entities is expanded by the convert pass, one unit per entity
+		[Test]
+		public void TableSourceInListElementsAreCharged()
+		{
+			using var db = CreateConnection();
+
+			var table = new SqlTable(db.MappingSchema.GetEntityDescriptor(typeof(KeyedRow)));
+			var rows  = Enumerable.Range(0, 10_000).Select(static i => new KeyedRow { Id = i }).ToList();
+			var query = new SelectQuery();
+
+			query.From.Table(table, "t1");
+			query.Select.Add(table.FindFieldByMemberName(nameof(KeyedRow.Id))!);
+			query.Where.SearchCondition.Predicates.Add(new SqlPredicate.InList(table, null, false, new SqlParameter(new DbDataType(typeof(List<KeyedRow>)), "rows", rows)));
+
+			using var probe = new BudgetProbe(long.MaxValue);
+
+			BuildOffline(db, new SqlSelectStatement(query));
+
+			probe.UnitsAt("CollectionIteration").ShouldBe(rows.Count);
+		}
+
+		// collections other than a typed array arrive and are enumerated too: a List<long> on a PostgreSQL host, and a bound
+		// byte[] as an IN list's sole value (enumerated byte by byte)
+		[Test, NonParallelizable]
+		public void BoundCollectionsArriveAndAreCharged([Values("List", "Bytes")] string kind)
+		{
+			using var db = kind == "List" ? OfflineConnection("PostgreSQL") : CreateConnection();
+
+			const int predicates = 100;
+			const int elements   = 10_000;
+
+			var data = kind == "List"
+				? Serialize(SharedCollectionInLists(predicates, Enumerable.Range(0, elements).Select(static i => (long)i).ToList(), typeof(long)))
+				: Serialize(SharedCollectionInLists(predicates, new byte[elements], typeof(byte)));
+
+			// measured first: every element of every predicate's enumeration, so the value reached the server as the collection
+			using (var measure = new BudgetProbe(long.MaxValue))
+			{
+				PrepareOnServer(db, data, SqlParameterValues.Empty);
+
+				measure.UnitsAt("CollectionIteration").ShouldBe((long)predicates * elements);
+			}
+
+			using var probe = new BudgetProbe(predicates * elements / 2);
+
+			Shouldly.Should.Throw<LinqToDBException>(() => PrepareOnServer(db, data, SqlParameterValues.Empty)).Message.ShouldContain("(CollectionIteration)");
+		}
+
+		// a bound array used as an array (PostgreSQL's = ANY) is passed as one parameter, never enumerated
+		[Test]
+		public void BoundArrayOperandIsNotIterated()
+		{
+			using var db = OfflineConnection("PostgreSQL");
+
+			var ids   = new SqlParameter(new DbDataType(typeof(long[])), "ids", new long[1_000_000]);
+			var query = new SelectQuery();
+
+			query.Select.Add(new SqlExpression(new DbDataType(typeof(bool)), "{0} = ANY({1})", Precedence.Comparison, new SqlFragment("c"), ids));
+
+			using var probe = new BudgetProbe(long.MaxValue);
+
+			BuildOffline(db, new SqlSelectStatement(query));
+
+			probe.UnitsAt("CollectionIteration").ShouldBe(0);
+		}
+
+		// a balanced decimal sum of RANDOM() calls: no column descriptor anywhere, and nothing to fold
+		static ISqlExpression RandomDecimalTree(int leaves)
+		{
+			if (leaves == 1)
+				return new SqlFunction(new DbDataType(typeof(decimal)), "RANDOM");
+
+			var left = leaves / 2;
+
+			return new SqlBinaryExpression(typeof(decimal), RandomDecimalTree(left), "+", RandomDecimalTree(leaves - left), Precedence.Additive);
+		}
+
+		static readonly PropertyInfo _columnDescriptorEntries = typeof(QueryHelper).GetProperty("ColumnDescriptorEntries", BindingFlags.NonPublic | BindingFlags.Static)!;
+
+		// the IN list's tested expression is checked for a stored column once per predicate: once per item walked a 4,000-node
+		// expression 2,000 times
+		[Test, NonParallelizable]
+		public void InListWalksItsTestedExpressionOnce()
+		{
+			using var db = CreateConnection();
+
+			var query = new SelectQuery();
+
+			query.Select.Add(new SqlValue(1));
+			query.Where.SearchCondition.Predicates.Add(new SqlPredicate.InList(
+				RandomDecimalTree(2000),
+				null,
+				false,
+				new SqlParameter(new DbDataType(typeof(decimal[])), "list", Enumerable.Range(1, 2000).Select(static i => (decimal)i).ToArray())));
+
+			// a process-wide counter, so the test runs alone
+			var entries = new StrongBox<long>();
+
+			_columnDescriptorEntries.SetValue(null, entries);
+
+			try
+			{
+				BuildOffline(db, new SqlSelectStatement(query));
+			}
+			finally
+			{
+				_columnDescriptorEntries.SetValue(null, null);
+			}
+
+			entries.Value.ShouldBeLessThan(40_000);
+		}
+
 		const int LikePredicates = 2000;
 
 		// Contains predicates over one shared bound parameter: the convert pass evaluates the pattern, escapes it and adds

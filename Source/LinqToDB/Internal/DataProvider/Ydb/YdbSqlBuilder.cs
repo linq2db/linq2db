@@ -462,6 +462,10 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 				return;
 			}
 
+			// a bound collection's elements, nulls included
+			if (predicate.Values is [SqlParameter])
+				ChargeIteration(items.Count);
+
 			var dbDataType = QueryHelper.GetDbDataType(predicate.Expr1, MappingSchema);
 
 			// YQL forbids a NULL literal in an IN list, so strip the NULLs and recreate their null

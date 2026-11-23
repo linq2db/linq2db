@@ -130,6 +130,16 @@ namespace LinqToDB.Internal.SqlProvider
 				_budget.Charge(RemoteChargeSite.InPlaceBuffer, (buffer.Length + CharactersPerUnit - 1) / CharactersPerUnit);
 		}
 
+		/// <summary>
+		/// Charges the elements of a collection value enumerated by the builder to the remote request's budget, nulls
+		/// included: one bound collection shared by k predicates is enumerated k times, at no cost in the request's size.
+		/// </summary>
+		private protected void ChargeIteration(long elements)
+		{
+			if (elements > 0)
+				_budget?.Charge(RemoteChargeSite.CollectionIteration, elements);
+		}
+
 		// the remote request's budget, read when the statement's build starts and handed to nested builders
 		RemoteRequestBudget? _budget;
 
@@ -3118,13 +3128,13 @@ namespace LinqToDB.Internal.SqlProvider
 						if (predicate.Expr1 is ISqlTableSource table)
 							TableSourceIn(table, items);
 						else
-							InValues(items);
+							InValues(items, true);
 						return;
 				}
 			}
 
 			// Handle x.In(val1, val2, val3)
-			InValues(values);
+			InValues(values, false);
 			return;
 
 			void TableSourceIn(ISqlTableSource table, IEnumerable items)
@@ -3139,6 +3149,8 @@ namespace LinqToDB.Internal.SqlProvider
 				{
 					foreach (var item in items)
 					{
+						ChargeIteration(1);
+
 						if (firstValue)
 						{
 							firstValue = false;
@@ -3164,6 +3176,8 @@ namespace LinqToDB.Internal.SqlProvider
 
 					foreach (var item in items)
 					{
+						ChargeIteration(1);
+
 						if (firstValue)
 						{
 							firstValue = false;
@@ -3212,7 +3226,8 @@ namespace LinqToDB.Internal.SqlProvider
 					StringBuilder.Remove(StringBuilder.Length - 2, 2).Append(')');
 			}
 
-			void InValues(IEnumerable values)
+			// collection: the values are a bound collection's elements, each charged as it is enumerated
+			void InValues(IEnumerable values, bool collection)
 			{
 				var firstValue    = true;
 				var len           = StringBuilder.Length;
@@ -3226,6 +3241,9 @@ namespace LinqToDB.Internal.SqlProvider
 
 				foreach (object? value in values)
 				{
+					if (collection)
+						ChargeIteration(1);
+
 					if (++count > SqlProviderFlags.MaxInListValuesCount)
 					{
 						count = 1;

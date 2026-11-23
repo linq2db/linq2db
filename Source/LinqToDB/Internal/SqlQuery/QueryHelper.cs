@@ -442,6 +442,10 @@ namespace LinqToDB.Internal.SqlQuery
 			}
 		}
 
+		// counts entries into the descriptor walk while a test sets it, to check an IN list walks its tested expression once
+		// rather than once per item; null otherwise
+		internal static StrongBox<long>? ColumnDescriptorEntries { get; set; }
+
 		/// <summary>
 		/// Returns <see cref="ColumnDescriptor"/> for <paramref name="expr"/>.
 		/// </summary>
@@ -462,6 +466,9 @@ namespace LinqToDB.Internal.SqlQuery
 		/// <returns>Associated column descriptor or <see langword="null"/>.</returns>
 		static ColumnDescriptor? GetColumnDescriptor(ISqlExpression? expr, HashSet<IQueryElement> alreadyVisitedElements, bool forTyping)
 		{
+			if (ColumnDescriptorEntries is { } entries)
+				entries.Value++;
+
 			if (expr != null && !alreadyVisitedElements.Add(expr))
 				return null;
 
