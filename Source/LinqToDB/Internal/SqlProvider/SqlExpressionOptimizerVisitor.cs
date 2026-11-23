@@ -4,8 +4,10 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Linq;
+using System.Text;
 
 using LinqToDB.Internal.Extensions;
+using LinqToDB.Internal.Remote;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Internal.SqlQuery.Visitors;
 using LinqToDB.Mapping;
@@ -1500,8 +1502,8 @@ string.Equals(be2.Operation, "*", StringComparison.Ordinal) &&
 			if (!ConcatNeedsFolding(operands))
 				return element;
 
-			List<ISqlExpression>? folded = null;
-			string?               pending = null;
+			List<ISqlExpression>? folded  = null;
+			StringBuilder?        pending = null;
 
 			void EnsureFolded(int upTo)
 			{
@@ -1516,7 +1518,7 @@ string.Equals(be2.Operation, "*", StringComparison.Ordinal) &&
 			{
 				if (pending == null || folded == null)
 					return;
-				folded.Add(new SqlValue(pending));
+				folded.Add(new SqlValue(pending.ToString()));
 				pending = null;
 			}
 
@@ -1547,7 +1549,10 @@ string.Equals(be2.Operation, "*", StringComparison.Ordinal) &&
 						}
 
 						EnsureFolded(i);
-						pending = pending == null ? s : pending + s;
+
+						// one buffer for the run (pending + s copied the run so far for every literal), charged by what it appends
+						EvaluationContext.Budget?.ChargeLength(RemoteChargeSite.ConcatFold, s.Length);
+						(pending ??= new StringBuilder()).Append(s);
 						continue;
 					}
 

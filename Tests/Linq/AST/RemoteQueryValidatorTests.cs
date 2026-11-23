@@ -3427,6 +3427,37 @@ namespace Tests.AST
 			(probe.Used - probe.UnitsAt("EvaluatorResult")).ShouldBeLessThan(limit);
 		}
 
+		// a flat concatenation of literals folds into one literal: built once, and charged by the length it appends
+		[Test, NonParallelizable]
+		public void ConcatenationFoldIsLinearAndCharged()
+		{
+			using var db = CreateConnection();
+
+			const int operands      = 500;
+			const int literalLength = 65_536;
+
+			var literal = new SqlValue(new DbDataType(typeof(string)), new string('x', literalLength));
+			var data    = Serialize(SelectOf(new SqlConcatExpression(true, Enumerable.Repeat<ISqlExpression>(literal, operands).ToArray())));
+
+			long fold, beforeRender;
+
+			// linear: the run used to be rebuilt for every literal (pending + s, 8 GB of copies at this size)
+			using (var measure = new BudgetProbe(long.MaxValue))
+			{
+				PrepareOnServer(db, data);
+
+				fold = measure.UnitsAt("ConcatFold");
+				fold.ShouldBe(operands * literalLength / 64L);
+
+				beforeRender = measure.Used - fold - measure.UnitsAt("BufferDelta") - measure.UnitsAt("BufferSwap");
+			}
+
+			// half the fold over everything else: the fold is what crosses the limit
+			using var probe = new BudgetProbe(beforeRender + fold / 2);
+
+			Shouldly.Should.Throw<LinqToDBException>(() => PrepareOnServer(db, data)).Message.ShouldContain("(ConcatFold)");
+		}
+
 		// an error message names the element: rendering a shared tree into it would cost as much as the tree's expansion
 		[Test]
 		public void EvaluationErrorDoesNotRenderTheExpression()
