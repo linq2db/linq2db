@@ -3133,7 +3133,82 @@ namespace Tests.AST
 				.GetMethods(BindingFlags.NonPublic | BindingFlags.Static)
 				.Single(static m => m.Name == "GetCommand" && m.GetParameters().Length == 5);
 
-			getCommand.Invoke(null, [db, context, null, false, 0]);
+			try
+			{
+				getCommand.Invoke(null, [db, context, null, false, 0]);
+			}
+			catch (TargetInvocationException ex)
+			{
+				ExceptionDispatchInfo.Capture(ex.InnerException!).Throw();
+			}
+		}
+
+		// the CompareTo lowering names each operand twice, so every level doubles the literal's copies in the SQL text
+		static ISqlExpression NestedCompareTo(int levels, int literalLength)
+		{
+			ISqlExpression expression = new SqlCompareToExpression(new SqlFragment("c"), new SqlValue(new DbDataType(typeof(string)), new string('x', literalLength)));
+
+			// compared with an opaque operand, so no level can be simplified away
+			for (var i = 1; i < levels; i++)
+				expression = new SqlCompareToExpression(expression, new SqlFragment("c"));
+
+			return expression;
+		}
+
+		// the text the builder writes is charged as it is written: a request of a few objects that renders megabytes
+		[Test]
+		public void RenderedTextIsCharged()
+		{
+			using var db = CreateConnection();
+
+			const long limit = 200_000;
+
+			// two levels: two copies of the literal, within the limit
+			using (new BudgetProbe(limit))
+				PrepareOnServer(db, Serialize(SelectOf(NestedCompareTo(2, 65_536))));
+
+			// eight levels: 256 copies, 16 MB of text (measured: about 262,000 text units against 28,000 node units)
+			using var probe = new BudgetProbe(limit);
+
+			var failure = Shouldly.Should.Throw<LinqToDBException>(() => PrepareOnServer(db, Serialize(SelectOf(NestedCompareTo(8, 65_536)))));
+
+			failure.Message.ShouldContain("(BufferDelta)");
+
+			// the nodes alone stay within the limit: it is the text that exceeds it
+			(probe.UnitsAt("Visit") + probe.UnitsAt("BuildExpression") + probe.UnitsAt("BuildPredicate")).ShouldBeLessThan(limit);
+		}
+
+		// a template's argument is rendered into a temporary buffer, then copied out twice (ToString, then into the parent)
+		static ISqlExpression NestedTemplate(int levels, int literalLength)
+		{
+			ISqlExpression expression = new SqlValue(new DbDataType(typeof(string)), new string('x', literalLength));
+
+			for (var i = 0; i < levels; i++)
+				expression = new SqlExpression(new DbDataType(typeof(string)), "({0})", Precedence.Primary, expression);
+
+			return expression;
+		}
+
+		[Test]
+		public void SwappedBuffersAreCharged()
+		{
+			using var db = CreateConnection();
+
+			const long limit = 200_000;
+
+			// 100 levels over 256 KB: each swap pays its 4,096 units, more than twice the limit together
+			var data = Serialize(SelectOf(NestedTemplate(100, 262_144)));
+
+			using (var measure = new BudgetProbe(long.MaxValue))
+			{
+				PrepareOnServer(db, data);
+
+				measure.UnitsAt("BufferSwap").ShouldBeGreaterThan(2 * limit);
+			}
+
+			using var probe = new BudgetProbe(limit);
+
+			Shouldly.Should.Throw<LinqToDBException>(() => PrepareOnServer(db, data)).Message.ShouldContain("work units");
 		}
 
 		// depth check off: each level would fold into a longer value than the last, and the optimizer's parameter check walked

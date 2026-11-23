@@ -55,6 +55,68 @@ namespace LinqToDB.Internal.SqlProvider
 			AliasesContext     = parentBuilder.AliasesContext;
 			_budget            = parentBuilder._budget;
 			_stackGuard        = parentBuilder._stackGuard;
+			_chargedLengths    = parentBuilder._chargedLengths;
+		}
+
+		// the text the builder writes, charged to the remote request's budget as it is written: each buffer's length when it
+		// was last charged, shared with nested builders, which write into the same buffers
+		Dictionary<StringBuilder, int>? _chargedLengths;
+
+		const int CharactersPerUnit = RequestShapeCheck.CharactersPerUnit;
+
+		// whole units of growth since the buffer was last charged; the remainder waits for the next read
+		void ChargeBufferDelta()
+		{
+			if (_chargedLengths == null || StringBuilder is not { } buffer)
+				return;
+
+			var length = buffer.Length;
+
+			if (!_chargedLengths.TryGetValue(buffer, out var charged))
+			{
+				// a buffer first seen now: its text so far is not this read's to charge
+				_chargedLengths.Add(buffer, length);
+				return;
+			}
+
+			if (length < charged)
+			{
+				_chargedLengths[buffer] = length;
+				return;
+			}
+
+			var units = (length - charged) / CharactersPerUnit;
+
+			if (units > 0)
+			{
+				_chargedLengths[buffer] = charged + units * CharactersPerUnit;
+				_budget!.Charge(RemoteChargeSite.BufferDelta, units);
+			}
+		}
+
+		// a swap to a buffer the table does not track starts its entry; one it already tracks is left as it is
+		int BeginSwap(StringBuilder buffer)
+		{
+			if (_chargedLengths == null || !_chargedLengths.TryAdd(buffer, buffer.Length))
+				return -1;
+
+			return buffer.Length;
+		}
+
+		// the swapped-in buffer's growth is copied out again (ToString, then into the parent), so the swap pays it once more
+		void EndSwap(StringBuilder buffer, int start)
+		{
+			if (start < 0)
+				return;
+
+			ChargeBufferDelta();
+
+			_chargedLengths!.Remove(buffer);
+
+			var growth = buffer.Length - start;
+
+			if (growth > 0)
+				_budget!.Charge(RemoteChargeSite.BufferSwap, (growth + CharactersPerUnit - 1) / CharactersPerUnit);
 		}
 
 		// the remote request's budget, read when the statement's build starts and handed to nested builders
@@ -235,11 +297,18 @@ namespace LinqToDB.Internal.SqlProvider
 			AliasesContext = aliases;
 			_budget        = RemoteRequestBudget.Current;
 
+			// the statement's buffer may already hold text: only what this build writes is charged
+			_chargedLengths = _budget == null ? null : new(Utils.ObjectReferenceEqualityComparer<StringBuilder>.Default) { [sb] = sb.Length };
+
 			var columnAliasMode = ColumnAliasMode.CompareFieldNames;
 			if (!DataOptions.SqlOptions.GenerateFinalAliases && CanSkipRootAliases(statement))
 				columnAliasMode |= ColumnAliasMode.SkipAlias;
 
 			BuildSql(statement, sb, renderContext, startIndent, columnAliasMode, nullabilityContext: nullabilityContext);
+
+			// text written after the last node charge
+			if (_budget != null)
+				ChargeBufferDelta();
 		}
 
 		protected virtual void BuildSetOperation(SetOperation operation, StringBuilder sb)
@@ -352,9 +421,11 @@ namespace LinqToDB.Internal.SqlProvider
 
 			var current   = StringBuilder;
 			StringBuilder = sb.Value;
+			var start     = BeginSwap(sb.Value);
 
 			BuildExpression(expr);
 
+			EndSwap(sb.Value, start);
 			StringBuilder = current;
 
 			return sb.Value.ToString();
@@ -366,9 +437,11 @@ namespace LinqToDB.Internal.SqlProvider
 
 			var current   = StringBuilder;
 			StringBuilder = sb.Value;
+			var start     = BeginSwap(sb.Value);
 
 			BuildExpression(precedence, expr);
 
+			EndSwap(sb.Value, start);
 			StringBuilder = current;
 
 			return sb.Value.ToString();
@@ -380,9 +453,11 @@ namespace LinqToDB.Internal.SqlProvider
 
 			var current   = StringBuilder;
 			StringBuilder = sb.Value;
+			var start     = BeginSwap(sb.Value);
 
 			func(context);
 
+			EndSwap(sb.Value, start);
 			StringBuilder = current;
 
 			return sb.Value.ToString();
@@ -393,9 +468,11 @@ namespace LinqToDB.Internal.SqlProvider
 			var current = StringBuilder;
 
 			StringBuilder = sb;
+			var start     = BeginSwap(sb);
 
 			func(context);
 
+			EndSwap(sb, start);
 			StringBuilder = current;
 		}
 
@@ -2784,7 +2861,11 @@ namespace LinqToDB.Internal.SqlProvider
 
 		protected virtual void BuildPredicate(ISqlPredicate predicate)
 		{
-			_budget?.Charge(RemoteChargeSite.BuildPredicate, 1);
+			if (_budget != null)
+			{
+				_budget.Charge(RemoteChargeSite.BuildPredicate, 1);
+				ChargeBufferDelta();
+			}
 
 			if (_stackGuard.EnterNeedsHop())
 				_stackGuard.Hop(static s => { s.builder.BuildPredicateCore(s.predicate); return true; }, (builder: this, predicate));
@@ -3249,7 +3330,11 @@ namespace LinqToDB.Internal.SqlProvider
 			ref bool           addAlias,
 			bool               throwExceptionIfTableNotFound = true)
 		{
-			_budget?.Charge(RemoteChargeSite.BuildExpression, 1);
+			if (_budget != null)
+			{
+				_budget.Charge(RemoteChargeSite.BuildExpression, 1);
+				ChargeBufferDelta();
+			}
 
 			StringBuilder result;
 
