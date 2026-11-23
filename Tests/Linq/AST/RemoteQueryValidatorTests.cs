@@ -18,6 +18,7 @@ using System.Xml.Linq;
 using LinqToDB;
 using LinqToDB.Common;
 using LinqToDB.Data;
+using LinqToDB.DataProvider.Access;
 using LinqToDB.DataProvider.MySql;
 using LinqToDB.DataProvider.Oracle;
 using LinqToDB.DataProvider.PostgreSQL;
@@ -3121,8 +3122,8 @@ namespace Tests.AST
 		}
 
 		// the server's preparation of a request: deserialized as LinqService does, then the command built (GetCommand), without
-		// running it
-		static void PrepareOnServer(DataConnection db, string data)
+		// running it; a reader request passes empty parameter values, so a parameter's own value is evaluated
+		static void PrepareOnServer(DataConnection db, string data, IReadOnlyParameterValues? parameterValues = null)
 		{
 			var (_, deserialize, schema) = GetSerializer();
 
@@ -3135,7 +3136,7 @@ namespace Tests.AST
 
 			try
 			{
-				getCommand.Invoke(null, [db, context, null, false, 0]);
+				getCommand.Invoke(null, [db, context, parameterValues, false, 0]);
 			}
 			catch (TargetInvocationException ex)
 			{
@@ -3425,6 +3426,49 @@ namespace Tests.AST
 
 			// everything else stays within the limit: it is the folded copies that exceed it
 			(probe.Used - probe.UnitsAt("EvaluatorResult")).ShouldBeLessThan(limit);
+		}
+
+		const int LikePredicates = 2000;
+
+		// Contains predicates over one shared bound parameter: the convert pass evaluates the pattern, escapes it and adds
+		// the wildcards once per predicate, a new copy each time
+		static SqlSelectStatement SharedPatternSearches(int predicates, int patternLength)
+		{
+			var pattern = new SqlParameter(new DbDataType(typeof(string)), "p", new string('x', patternLength));
+			var query   = new SelectQuery();
+
+			query.Select.Add(new SqlValue(1));
+
+			// distinct operands, so no two predicates are merged
+			for (var i = 0; i < predicates; i++)
+				query.Where.EnsureConjunction().Add(new SqlPredicate.SearchString(
+					new SqlExpression(new DbDataType(typeof(string)), "c" + i.ToString(CultureInfo.InvariantCulture), Precedence.Primary),
+					false,
+					pattern,
+					SqlPredicate.SearchString.SearchKind.Contains,
+					new SqlValue(false)));
+
+			return new SqlSelectStatement(query);
+		}
+
+		[Test, NonParallelizable]
+		public void LikePatternCopiesAreCharged([Values("SQLite", "Access")] string provider)
+		{
+			using var db = provider == "SQLite"
+				? CreateConnection()
+				: new DataConnection(new DataOptions().UseConnectionString(AccessTools.GetDataProvider(AccessVersion.Ace, AccessProvider.OleDb), "Data Source=offline"));
+
+			const long limit = 1_000_000;
+
+			// control: the same predicates over a short pattern
+			using (new BudgetProbe(limit))
+				PrepareOnServer(db, Serialize(SharedPatternSearches(LikePredicates, 10)), SqlParameterValues.Empty);
+
+			var data = Serialize(SharedPatternSearches(LikePredicates, 1_000_000));
+
+			using var probe = new BudgetProbe(limit);
+
+			Shouldly.Should.Throw<LinqToDBException>(() => PrepareOnServer(db, data, SqlParameterValues.Empty)).Message.ShouldContain("(LikeCopy)");
 		}
 
 		// a flat concatenation of literals folds into one literal: built once, and charged by the length it appends

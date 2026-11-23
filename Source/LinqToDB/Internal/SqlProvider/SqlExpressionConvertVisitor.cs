@@ -8,6 +8,7 @@ using LinqToDB.Common;
 using LinqToDB.Internal.DataProvider.Translation;
 using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.Linq;
+using LinqToDB.Internal.Remote;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Internal.SqlQuery.Visitors;
 using LinqToDB.Linq.Translation;
@@ -1151,6 +1152,10 @@ namespace LinqToDB.Internal.SqlProvider
 					? EscapeLikeCharacters(patternRawValue, LikeEscapeCharacter)
 					: EscapeLikePattern(patternRawValue);
 
+				// the pattern is a request value: each copy made of it is charged here, at the caller, so that an override
+				// of the escaping virtuals is charged too
+				EvaluationContext.Budget?.ChargeLength(RemoteChargeSite.LikeCopy, patternValue.Length);
+
 				patternValue = predicate.Kind switch
 				{
 					SqlPredicate.SearchString.SearchKind.StartsWith => patternValue + LikeWildcardCharacter,
@@ -1158,6 +1163,8 @@ namespace LinqToDB.Internal.SqlProvider
 					SqlPredicate.SearchString.SearchKind.Contains => LikeWildcardCharacter + patternValue + LikeWildcardCharacter,
 					_ => throw new InvalidOperationException($"Unexpected predicate kind: {predicate.Kind}"),
 				};
+
+				EvaluationContext.Budget?.ChargeLength(RemoteChargeSite.LikeCopy, patternValue.Length);
 
 				var patternExpr = LikePatternParameterSupport
 					? QueryHelper.CreateSqlValue(patternValue, QueryHelper.GetDbDataType(predicate.Expr2, MappingSchema), predicate.Expr2)
