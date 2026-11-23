@@ -254,6 +254,7 @@ namespace LinqToDB.Internal.DataProvider.MySql
 
 			base.BuildFromClause(statement, selectQuery);
 
+			ChargeInPlace(StringBuilder);
 			StringBuilder.Remove(pos, 4).Insert(pos, "UPDATE");
 
 			BuildUpdateSet(selectQuery, updateClause);
@@ -598,6 +599,7 @@ namespace LinqToDB.Internal.DataProvider.MySql
 
 			if (_isTopLevelBuilder && HintBuilder!.Length > 0)
 			{
+				ChargeInPlace(HintBuilder);
 				HintBuilder.Insert(0, " /*+ ");
 				HintBuilder.Append(" */");
 

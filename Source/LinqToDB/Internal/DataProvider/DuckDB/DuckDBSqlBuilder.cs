@@ -427,6 +427,7 @@ namespace LinqToDB.Internal.DataProvider.DuckDB
 					StringBuilder.Append(" SET DEFAULT nextval('");
 					var nameStart = StringBuilder.Length;
 					Convert(StringBuilder, newSeqName, ConvertType.SequenceName);
+					ChargeInPlace(StringBuilder);
 					StringBuilder.Replace("'", "''", nameStart, StringBuilder.Length - nameStart);
 					StringBuilder.AppendLine("');");
 				}

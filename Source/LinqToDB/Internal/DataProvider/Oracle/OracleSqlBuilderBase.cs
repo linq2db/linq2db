@@ -666,6 +666,7 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 
 			if (_isTopLevelBuilder && HintBuilder!.Length > 0)
 			{
+				ChargeInPlace(HintBuilder);
 				HintBuilder.Insert(0, " /*+ ");
 				HintBuilder.Append(" */");
 

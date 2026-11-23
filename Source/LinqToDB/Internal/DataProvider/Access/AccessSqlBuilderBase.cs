@@ -137,6 +137,7 @@ namespace LinqToDB.Internal.DataProvider.Access
 		{
 			var fromPosition = StringBuilder.Length;
 			base.BuildFromClause(statement, selectQuery);
+			ChargeInPlace(StringBuilder);
 			StringBuilder.Remove(fromPosition, 4).Insert(fromPosition, "UPDATE");
 			base.BuildUpdateSet(selectQuery, updateClause);
 		}

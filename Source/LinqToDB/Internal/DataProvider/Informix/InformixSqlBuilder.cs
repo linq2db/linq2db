@@ -48,6 +48,8 @@ namespace LinqToDB.Internal.DataProvider.Informix
 		{
 			base.BuildSql(statement, sb, renderContext, indent, aliasMode, nullabilityContext);
 
+			ChargeInPlace(sb);
+
 			sb
 				.Replace("NULL IS NOT NULL", "1=0")
 				.Replace("NULL IS NULL",     "1=1");

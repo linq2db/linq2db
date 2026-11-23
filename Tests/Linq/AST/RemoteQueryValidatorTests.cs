@@ -3211,6 +3211,67 @@ namespace Tests.AST
 			Shouldly.Should.Throw<LinqToDBException>(() => PrepareOnServer(db, data)).Message.ShouldContain("work units");
 		}
 
+		static void BuildOffline(DataConnection db, SqlStatement statement)
+		{
+			var provider     = db.DataProvider;
+			var sqlOptimizer = provider.GetSqlOptimizer(db.Options);
+
+			var optimizationContext = new OptimizationContext(
+				new EvaluationContext(),
+				db.Options,
+				provider.SqlProviderFlags,
+				provider.MappingSchema,
+				new SqlExpressionOptimizerVisitor(false),
+				sqlOptimizer.CreateConvertVisitor(false),
+				sqlOptimizer.CreateSqlExpressionFactory(provider.MappingSchema, db.Options),
+				false,
+				static () => NoopQueryParametersNormalizer.Instance);
+
+			provider
+				.CreateSqlBuilder(provider.MappingSchema, db.Options)
+				.BuildSql(statement, new StringBuilder(), optimizationContext, new AliasesContext(), null, 0);
+		}
+
+		// a table id referenced before its table is built is resolved by a Replace over the whole command once the build ends:
+		// k such references over an N-character command cost k·N without the command growing
+		[Test]
+		public void InPlaceOperationsAreCharged()
+		{
+			using var db = CreateConnection();
+
+			const long limit = 100_000;
+
+			SqlStatement ForwardIds(int count)
+			{
+				var query = new SelectQuery();
+
+				// AddNew: Add would merge the equal columns into one
+				for (var i = 0; i < count; i++)
+					query.Select.AddNew(new SqlValue(new DbDataType(typeof(Sql.SqlID)), new Sql.SqlID(Sql.SqlIDType.TableAlias, "t")));
+
+				// about 1 MB of command text
+				query.Select.Add(new SqlValue(new DbDataType(typeof(string)), new string('x', 1_000_000)));
+
+				// an id is registered for a table rendered with an alias
+				query.From.Table(new SqlTable(db.MappingSchema.GetEntityDescriptor(typeof(GenericColumnRow))) { ID = "t" }, "t1");
+
+				return new SqlSelectStatement(query);
+			}
+
+			// measured first: what the build writes and visits stays under the limit, the replaces alone exceed it
+			using (var measure = new BudgetProbe(long.MaxValue))
+			{
+				BuildOffline(db, ForwardIds(2000));
+
+				(measure.Used - measure.UnitsAt("InPlaceBuffer")).ShouldBeLessThan(limit);
+				measure.UnitsAt("InPlaceBuffer").ShouldBeGreaterThan(limit);
+			}
+
+			using var probe = new BudgetProbe(limit);
+
+			Shouldly.Should.Throw<LinqToDBException>(() => BuildOffline(db, ForwardIds(2000))).Message.ShouldContain("(InPlaceBuffer)");
+		}
+
 		// depth check off: each level would fold into a longer value than the last, and the optimizer's parameter check walked
 		// every revisited node's subtree again (cubic in the levels)
 		[Test, NonParallelizable]

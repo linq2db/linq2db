@@ -119,6 +119,17 @@ namespace LinqToDB.Internal.SqlProvider
 				_budget!.Charge(RemoteChargeSite.BufferSwap, (growth + CharactersPerUnit - 1) / CharactersPerUnit);
 		}
 
+		/// <summary>
+		/// Charges an <c>Insert</c>, <c>Remove</c> or <c>Replace</c> on a whole buffer to the remote request's budget: it costs
+		/// time in the buffer's length without growing it, so k of them over an N-character command cost k·N. Every in-place
+		/// operation of a builder on a buffer it writes calls this first.
+		/// </summary>
+		private protected void ChargeInPlace(StringBuilder buffer)
+		{
+			if (_budget != null && buffer.Length > 0)
+				_budget.Charge(RemoteChargeSite.InPlaceBuffer, (buffer.Length + CharactersPerUnit - 1) / CharactersPerUnit);
+		}
+
 		// the remote request's budget, read when the statement's build starts and handed to nested builders
 		RemoteRequestBudget? _budget;
 
@@ -3282,7 +3293,10 @@ namespace LinqToDB.Internal.SqlProvider
 				}
 
 				if (multipleParts)
+				{
+					ChargeInPlace(StringBuilder);
 					StringBuilder.Insert(len, '(').Append(')');
+				}
 			}
 		}
 
@@ -4668,7 +4682,10 @@ namespace LinqToDB.Internal.SqlProvider
 			BuildExpression(precedence, operand);
 
 			if (StringBuilder.Length > start && StringBuilder[start] == '-')
+			{
+				ChargeInPlace(StringBuilder);
 				StringBuilder.Insert(start, ' ');
+			}
 		}
 
 		#endregion
@@ -5446,7 +5463,11 @@ namespace LinqToDB.Internal.SqlProvider
 
 				StringBuilder.Append(testToReplace);
 
-				(_finalBuilders ??= new(1)).Add(() => StringBuilder.Replace(testToReplace, BuildSqlID(id)));
+				(_finalBuilders ??= new(1)).Add(() =>
+				{
+					ChargeInPlace(StringBuilder);
+					StringBuilder.Replace(testToReplace, BuildSqlID(id));
+				});
 			}
 		}
 

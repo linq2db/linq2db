@@ -396,6 +396,7 @@ namespace LinqToDB.Internal.DataProvider.Sybase
 				if (!IsTemporary(createTable.Table.TableName.Name, createTable.Table.TableOptions))
 				{
 					// the CREATE TABLE text is the string literal EXECUTE runs: names, defaults and comments in it end it otherwise
+					ChargeInPlace(StringBuilder);
 					StringBuilder.Replace("'", "''", _executeTextStart, StringBuilder.Length - _executeTextStart);
 
 					Indent--;

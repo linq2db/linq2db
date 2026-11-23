@@ -532,6 +532,7 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 
 			if (bucketIndex > 1 || addedNullCheck)
 			{
+				ChargeInPlace(StringBuilder);
 				StringBuilder.Insert(startLen, '(').Append(')');
 			}
 		}

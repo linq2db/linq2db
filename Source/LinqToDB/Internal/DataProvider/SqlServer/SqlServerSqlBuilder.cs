@@ -315,6 +315,7 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 				StringBuilder.Append("IF (OBJECT_ID(N'");
 				var nameStart = StringBuilder.Length;
 				BuildPhysicalTable(table, alias : null, defaultDatabaseName : defaultDatabaseName);
+				ChargeInPlace(StringBuilder);
 				StringBuilder.Replace("'", "''", nameStart, StringBuilder.Length - nameStart);
 				StringBuilder.AppendLine("', N'U') IS NOT NULL)");
 				Indent++;
@@ -463,6 +464,7 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 				StringBuilder.Append("IF (OBJECT_ID(N'");
 				var nameStart = StringBuilder.Length;
 				BuildPhysicalTable(table, null, defaultDatabaseName : defaultDatabaseName);
+				ChargeInPlace(StringBuilder);
 				StringBuilder.Replace("'", "''", nameStart, StringBuilder.Length - nameStart);
 				StringBuilder.AppendLine("', N'U') IS NULL)");
 				Indent++;
