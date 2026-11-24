@@ -889,7 +889,7 @@ namespace LinqToDB.Internal.SqlProvider
 		{
 			var result = QueryHelper.GetUnderlyingField(expr);
 			if (result == null)
-				throw new InvalidOperationException($"Cannot retrieve underlying field for '{expr.ToDebugString()}'.");
+				throw new InvalidOperationException($"Cannot retrieve underlying field for {QueryElementName.Of(expr)}.");
 			return result;
 		}
 

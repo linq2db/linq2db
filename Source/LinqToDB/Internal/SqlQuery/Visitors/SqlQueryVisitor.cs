@@ -99,7 +99,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 					var finalized = replacer.Visit(newElement);
 					if (!ReferenceEquals(newElement, finalized))
 					{
-						throw new InvalidOperationException($"Visitor replaced already replaced element {newElement}");
+						throw new InvalidOperationException($"Visitor replaced already replaced element {QueryElementName.Of(newElement)}");
 					}
 
 					return finalized;

@@ -3894,6 +3894,143 @@ namespace Tests.AST
 			Shouldly.Should.Throw<LinqToDBException>(() => PrepareOnServer(db, data)).Message.ShouldContain("(ConcatFold)");
 		}
 
+		static readonly MethodInfo _elementName = typeof(QueryHelper).Assembly.GetType("LinqToDB.Internal.SqlQuery.QueryElementName", true)!.GetMethod("Of")!;
+
+		// every exception message on the server path names its element through one helper: the kind, and a table's or a
+		// column's name and source id, never the element rendered - at the top of a 30,000-level chain, as at the top of a leaf
+		[Test]
+		public void ElementNamesInMessagesDoNotRenderTheElement([Values("Expression", "Column", "Query", "Field", "Table")] string kind)
+		{
+			ISqlExpression chain = new SqlFragment("x");
+
+			for (var i = 0; i < 30_000; i++)
+				chain = new SqlBinaryExpression(typeof(int), chain, "+", new SqlFragment("x"), Precedence.Additive);
+
+			var table  = new SqlTable(MappingSchema.Default.GetEntityDescriptor(typeof(TypedRow)));
+			var query  = new SelectQuery();
+			var column = query.Select.AddNewColumn(chain);
+
+			IQueryElement element = kind switch
+			{
+				"Expression" => chain,
+				"Column"     => column,
+				"Query"      => query,
+				"Field"      => table.FindFieldByMemberName(nameof(TypedRow.IntValue))!,
+				_            => table,
+			};
+
+			var name = (string)_elementName.Invoke(null, [element])!;
+
+			name.Length.ShouldBeLessThan(100);
+			name.ShouldNotContain("x +");
+
+			switch (kind)
+			{
+				case "Expression": name.ShouldBe("SqlBinaryExpression"); break;
+				case "Column":     name.ShouldStartWith("column '");     break;
+				case "Query":      name.ShouldStartWith("SqlQuery #");   break;
+				case "Field":      name.ShouldStartWith("field 'IntValue' of table '"); break;
+				default:           name.ShouldStartWith("table '");      break;
+			}
+		}
+
+		static ISqlExpression DeepFragmentChain(int levels)
+		{
+			ISqlExpression chain = new SqlFragment("x");
+
+			for (var i = 0; i < levels; i++)
+				chain = new SqlBinaryExpression(typeof(int), chain, "+", new SqlFragment("x"), Precedence.Additive);
+
+			return chain;
+		}
+
+		static void ShouldName(Exception failure, string named)
+		{
+			failure.Message.ShouldContain(named);
+			failure.Message.Length.ShouldBeLessThan(300);
+			failure.Message.ShouldNotContain("x +");
+		}
+
+		static void Finalize(DataConnection db, SqlStatement statement) =>
+			db.DataProvider.GetSqlOptimizer(db.Options).Finalize(db.MappingSchema, statement, db.Options);
+
+		static SqlUpdateStatement UpdateOf(SqlTable table, SqlSetExpression setter)
+		{
+			var update = new SqlUpdateStatement(new SelectQuery());
+
+			update.SelectQuery.From.Table(table, "t");
+			update.Update.Table = table;
+			update.Update.Items.Add(setter);
+
+			return update;
+		}
+
+		// each exception message of the server path that interpolated an element now names it; the element is made deep
+		// where the site's input can be, so that rendering it would show. Not reachable from a statement, so not here: the
+		// row-setter rewrite's message (FlattenRowConstructors refuses the same setters first), the visitor's replaced-twice
+		// message (an invariant of the visitor itself), and the builder's three "should have an alias" messages (on SQLite an
+		// unnamed table still renders as a quoted name, and a sub-query without an alias is refused by the physical-name
+		// lookup before the check)
+		[Test]
+		public void ServerPathMessagesNameTheElement([Values(
+			"StatementTableNotFound", "QueryTableNotFound", "CteFieldTableNotFound", "FlattenRowSetter", "UpdateColumn")] string site)
+		{
+			var table     = new SqlTable(MappingSchema.Default.GetEntityDescriptor(typeof(TypedRow)));
+			var intValue  = table.FindFieldByMemberName(nameof(TypedRow.IntValue))!;
+			var longValue = table.FindFieldByMemberName(nameof(TypedRow.LongValue))!;
+
+			switch (site)
+			{
+				// a field of a table the statement does not contain
+				case "StatementTableNotFound":
+				case "QueryTableNotFound":
+				case "CteFieldTableNotFound":
+				{
+					var query = new SelectQuery();
+
+					query.Select.Add(site == "CteFieldTableNotFound" ? new SqlCteTableField(new SqlCteField(new DbDataType(typeof(int)), "f")) { Table = table } : intValue);
+
+					var ensure = typeof(QueryHelper).GetMethod("EnsureFindTables", BindingFlags.NonPublic | BindingFlags.Static, [site == "QueryTableNotFound" ? typeof(SelectQuery) : typeof(SqlStatement)])!;
+
+					var failure = Shouldly.Should.Throw<TargetInvocationException>(() => ensure.Invoke(null, [site == "QueryTableNotFound" ? query : new SqlSelectStatement(query)]));
+
+					ShouldName(failure.InnerException!, "The table 'TypedRow'");
+					break;
+				}
+
+				// UPDATE t SET (a, b) = 5 on a provider that flattens row setters
+				case "FlattenRowSetter":
+				{
+					using var db = IdentityConnection("Firebird");
+
+					ShouldName(
+						Shouldly.Should.Throw<LinqToDBException>(() => Finalize(db, UpdateOf(table, new SqlSetExpression(new SqlRowExpression([intValue, longValue]), new SqlValue(5))))),
+						"Cannot flatten row setter for SqlRow");
+					break;
+				}
+
+				// a setter whose target is a column over a deep expression, which names no field
+				default:
+				{
+					using var db = IdentityConnection("Firebird");
+
+					var joined = new SqlTable(MappingSchema.Default.GetEntityDescriptor(typeof(TypedRow)));
+					var update = new SqlUpdateStatement(new SelectQuery());
+
+					update.SelectQuery.From.Table(table, "t");
+					update.SelectQuery.From.Tables[0].Joins.Add(new SqlJoinedTable(JoinType.Inner, new SqlTableSource(joined, "j"), false, new SqlSearchCondition()));
+
+					var column = update.SelectQuery.Select.AddNewColumn(DeepFragmentChain(1_000));
+
+					update.Update.Table = table;
+					update.Update.Items.Add(new SqlSetExpression(column, new SqlValue(1)));
+
+					ShouldName(Shouldly.Should.Throw<InvalidOperationException>(() => Finalize(db, update)), "cannot be used for update field");
+					break;
+				}
+			}
+		}
+
 		// an error message names the element: rendering a shared tree into it would cost as much as the tree's expansion
 		[Test]
 		public void EvaluationErrorDoesNotRenderTheExpression()

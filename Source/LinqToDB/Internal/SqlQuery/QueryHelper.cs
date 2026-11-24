@@ -2427,14 +2427,14 @@ namespace LinqToDB.Internal.SqlQuery
 					var ts = statement.SelectQuery?.GetTableSource(f.Table!) ?? statement.GetTableSource(f.Table!, out _);
 
 					if (ts == null && f != f.Table!.All)
-						throw new LinqToDBException($"Table '{f.Table}' not found.");
+						throw new LinqToDBException($"The {QueryElementName.Of(f.Table)} was not found.");
 				}
 				else if (e is SqlCteTableField ctf && ctf.Table != null)
 				{
 					var ts = statement.SelectQuery?.GetTableSource(ctf.Table) ?? statement.GetTableSource(ctf.Table, out _);
 
 					if (ts == null)
-						throw new LinqToDBException($"Table '{ctf.Table}' not found.");
+						throw new LinqToDBException($"The {QueryElementName.Of(ctf.Table)} was not found.");
 				}
 			});
 		}
@@ -2448,14 +2448,14 @@ namespace LinqToDB.Internal.SqlQuery
 					var ts = query.GetTableSource(f.Table!);
 
 					if (ts == null && f != f.Table!.All)
-						throw new LinqToDBException($"Table '{f.Table}' not found.");
+						throw new LinqToDBException($"The {QueryElementName.Of(f.Table)} was not found.");
 				}
 				else if (e is SqlCteTableField ctf && ctf.Table != null)
 				{
 					var ts = query.GetTableSource(ctf.Table);
 
 					if (ts == null)
-						throw new LinqToDBException($"Table '{ctf.Table}' not found.");
+						throw new LinqToDBException($"The {QueryElementName.Of(ctf.Table)} was not found.");
 				}
 			});
 		}

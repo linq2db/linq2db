@@ -3439,7 +3439,7 @@ namespace LinqToDB.Internal.SqlProvider
 								StringBuilder.Append(GetPhysicalTableName(cteTableField.Table, null, ignoreTableExpression: true));
 
 							if (len == StringBuilder.Length)
-								throw new LinqToDBException($"Table {cteTableField.Table} should have an alias.");
+								throw new LinqToDBException($"The {QueryElementName.Of(cteTableField.Table)} should have an alias.");
 
 							addAlias =
 								!string.Equals(alias, fieldName, StringComparison.Ordinal)
@@ -3516,7 +3516,7 @@ namespace LinqToDB.Internal.SqlProvider
 								Convert(StringBuilder, table, ConvertType.NameToQueryTableAlias);
 
 							if (len == StringBuilder.Length)
-								throw new LinqToDBException($"Table {field.Table} should have an alias.");
+								throw new LinqToDBException($"The {QueryElementName.Of(field.Table)} should have an alias.");
 
 							addAlias =
 								!string.Equals(alias, fieldName, StringComparison.Ordinal)
@@ -3571,14 +3571,13 @@ namespace LinqToDB.Internal.SqlProvider
 						table = Statement.GetTableSource(column.Parent!, out noAlias);
 #endif
 
-						// named, not rendered: a column's expression can be a shared tree as large as its expansion
-						throw new LinqToDBException(string.Create(CultureInfo.InvariantCulture, $"Table not found for column '{column.RawAlias}' of query {column.Parent?.SourceID}."));
+						throw new LinqToDBException($"Table not found for {QueryElementName.Of(column)}.");
 					}
 
 					var tableAlias = (noAlias ? null : GetTableAlias(table)) ?? GetPhysicalTableName(column.Parent!, null, ignoreTableExpression : true);
 
 					if (string.IsNullOrEmpty(tableAlias))
-						throw new LinqToDBException($"Table `{column.Parent}` should have an alias.");
+						throw new LinqToDBException($"The {QueryElementName.Of(column.Parent)} should have an alias.");
 
 					addAlias =
 						!string.Equals(alias, columnAlias, StringComparison.Ordinal)

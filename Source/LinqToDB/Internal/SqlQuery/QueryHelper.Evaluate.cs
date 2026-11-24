@@ -782,7 +782,7 @@ namespace LinqToDB.Internal.SqlQuery
 		{
 			var (value, success) = expr.TryEvaluateExpression(false, context);
 			if (!success)
-				throw new LinqToDBException($"Cannot evaluate expression: {expr}");
+				throw new LinqToDBException($"Cannot evaluate expression: {QueryElementName.Of(expr)}");
 
 			return value;
 		}

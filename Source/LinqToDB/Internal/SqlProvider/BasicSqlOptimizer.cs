@@ -1334,7 +1334,7 @@ namespace LinqToDB.Internal.SqlProvider
 						// nor a SelectQuery with matching column count. Re-emitting the item verbatim
 						// would dangle a reference to a source that TryMoveUpdateToSubQuery strips.
 						throw new LinqToDBException(
-							$"Cannot rewrite row setter for {item.Column}: RHS must be a SqlRowExpression or SelectQuery with {columnsRow.Values.Length} value(s), was {item.Expression?.GetType().Name ?? "null"}.");
+							$"Cannot rewrite row setter for {QueryElementName.Of(item.Column)}: RHS must be a SqlRowExpression or SelectQuery with {columnsRow.Values.Length} value(s), was {item.Expression?.GetType().Name ?? "null"}.");
 					}
 				}
 				else
@@ -1527,7 +1527,7 @@ namespace LinqToDB.Internal.SqlProvider
 				else
 				{
 					throw new LinqToDBException(
-						$"Cannot flatten row setter for {item.Column}: RHS must be a SelectQuery or SqlRowExpression with {row.Values.Length} value(s).");
+						$"Cannot flatten row setter for {QueryElementName.Of(item.Column)}: RHS must be a SelectQuery or SqlRowExpression with {row.Values.Length} value(s).");
 				}
 			}
 		}
@@ -1958,7 +1958,7 @@ namespace LinqToDB.Internal.SqlProvider
 				{
 					var field = QueryHelper.GetUnderlyingField(column.Expression);
 					if (field == null)
-						throw new InvalidOperationException($"Expression {column.Expression} cannot be used for update field");
+						throw new InvalidOperationException($"The expression of {QueryElementName.Of(column)} cannot be used for update field");
 					item.Column = field;
 				}
 			}
