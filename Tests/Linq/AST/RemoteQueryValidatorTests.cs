@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Data.SqlTypes;
+using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 using System.Numerics;
@@ -3584,6 +3585,240 @@ namespace Tests.AST
 
 			entries.Value.ShouldBeLessThan(40_000);
 		}
+
+		// 2^28 paths took 1 min 49 s to 13 min on a walk without kept answers; with them a 40-level walk takes microseconds
+		const int TypeWalkLevels = 40;
+
+		// x_k reaches x_(k-1) twice through the arm each type walk takes when the first answer is empty: a walk that only
+		// guards against cycles re-walks x_(k-1) from both, 2^k paths
+		static ISqlExpression DoublingForTypeWalk(string walk, int levels)
+		{
+			switch (walk)
+			{
+				// a binary's descriptor is its first operand's, else its second's
+				case "ColumnDescriptor":
+				{
+					ISqlExpression x = new SqlValue(new DbDataType(typeof(int)), null);
+
+					for (var i = 0; i < levels; i++)
+						x = new SqlBinaryExpression(typeof(int), x, "+", x, Precedence.Additive);
+
+					return x;
+				}
+
+				// a column's suggestion is its expression's, else its set-operator branch column's
+				case "SuggestDbDataType":
+				{
+					ISqlExpression x = new SqlValue(new DbDataType(typeof(int)), null);
+
+					for (var i = 0; i < levels; i++)
+					{
+						var branch = new SelectQuery();
+						branch.Select.AddNew(x);
+
+						var query = new SelectQuery();
+						var column = query.Select.AddNewColumn(x);
+						query.SetOperators.Add(new SqlSetOperator(branch, SetOperation.UnionAll));
+
+						x = column;
+					}
+
+					return x;
+				}
+
+				// a condition's type is its true value's, else its false value's
+				default:
+				{
+					ISqlExpression x = new SqlValue(new DbDataType(typeof(int)), null);
+
+					for (var i = 0; i < levels; i++)
+						x = new SqlConditionExpression(SqlPredicate.True, x, x);
+
+					return x;
+				}
+			}
+		}
+
+		[Test]
+		public void TypeWalksOverSharedSubexpressionsAreLinear([Values("ColumnDescriptor", "SuggestDbDataType", "DbDataType")] string walk)
+		{
+			var expression = DoublingForTypeWalk(walk, TypeWalkLevels);
+			var stopwatch  = Stopwatch.StartNew();
+
+			switch (walk)
+			{
+				case "ColumnDescriptor":
+					QueryHelper.GetColumnDescriptor(expression).ShouldBeNull();
+					break;
+				case "SuggestDbDataType":
+					QueryHelper.SuggestDbDataType(expression).ShouldBeNull();
+					break;
+				default:
+					QueryHelper.GetDbDataType(expression, MappingSchema.Default).SystemType.ShouldBe(typeof(int));
+					break;
+			}
+
+			// 2^40 paths on a walk without a memo; a memoized one answers in microseconds
+			stopwatch.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(1));
+		}
+
+		sealed class TypedRow
+		{
+			[Column]                              public int     IntValue  { get; set; }
+			[Column]                              public long    LongValue { get; set; }
+			[Column(DataType = DataType.NVarChar)] public string? Unicode   { get; set; }
+			[Column(DataType = DataType.VarChar)]  public string? Ansi      { get; set; }
+		}
+
+		static SqlField TypedField(string member) =>
+			new SqlTable(MappingSchema.Default.GetEntityDescriptor(typeof(TypedRow))).FindFieldByMemberName(member)!;
+
+		// a CTE field whose column is built afterwards, from the reference to the field itself or to another one
+		static (SqlCteField field, SqlCteTableField reference) CteFieldOf(Type type)
+		{
+			var field = new SqlCteField(new DbDataType(type), "f");
+
+			return (field, new SqlCteTableField(field));
+		}
+
+		static readonly PropertyInfo _verifyTypeWalkAnswers = typeof(QueryHelper).GetProperty("VerifyTypeWalkAnswers", BindingFlags.NonPublic | BindingFlags.Static)!;
+
+		// every type walk also walked keeping no answers, a difference throwing: the kept answers change no result
+		static T WithVerifiedTypeWalks<T>(Func<T> walk)
+		{
+			_verifyTypeWalkAnswers.SetValue(null, true);
+
+			try
+			{
+				return walk();
+			}
+			finally
+			{
+				_verifyTypeWalkAnswers.SetValue(null, false);
+			}
+		}
+
+		static void WalkAllTypes(ISqlExpression expression)
+		{
+			QueryHelper.GetColumnDescriptor(expression);
+			QueryHelper.GetColumnDescriptorForTyping(expression);
+			QueryHelper.SuggestDbDataType(expression);
+			QueryHelper.GetDbDataType(expression, MappingSchema.Default);
+		}
+
+		// shapes where a cycle decides the answer: an answer that met a cut is not kept, so each path computes its own, as a
+		// walk keeping no answers does; the expected values are what that walk gives
+		[Test, NonParallelizable]
+		public void AnswersThatMetACycleAreNotKept([Values("TwoFields", "OffThenOnCycle", "SetOperatorCycle")] string shape)
+		{
+			switch (shape)
+			{
+				// A = B + int, B = COALESCE(A, long): through A first, B's answer is the long (A is on the path) and A has none
+				// (its type is not long); through B, A's answer is the int, and so is B's
+				case "TwoFields":
+				{
+					var (fieldA, refA) = CteFieldOf(typeof(int));
+					var (fieldB, refB) = CteFieldOf(typeof(int));
+					var intValue       = TypedField(nameof(TypedRow.IntValue));
+
+					fieldA.Column = new SelectQuery().Select.AddNewColumn(new SqlBinaryExpression(typeof(int), refB, "+", intValue, Precedence.Additive));
+					fieldB.Column = new SelectQuery().Select.AddNewColumn(new SqlCoalesceExpression(refA, TypedField(nameof(TypedRow.LongValue))));
+
+					var root = new SqlConcatExpression(true, refA, refB);
+
+					WithVerifiedTypeWalks(() => QueryHelper.GetColumnDescriptor(root)).ShouldBeSameAs(intValue.ColumnDescriptor);
+					WithVerifiedTypeWalks(() => { WalkAllTypes(root); return 0; });
+					break;
+				}
+
+				// X = COALESCE(A, nvarchar), A = COALESCE(X, varchar): reached directly, X answers the varchar (A meets X on the
+				// path); reached through A, X answers the nvarchar, which a typing walk of a concatenation takes
+				case "OffThenOnCycle":
+				{
+					var (fieldA, refA) = CteFieldOf(typeof(string));
+					var unicode        = TypedField(nameof(TypedRow.Unicode));
+
+					var columnX = new SelectQuery().Select.AddNewColumn(new SqlCoalesceExpression(refA, unicode));
+
+					fieldA.Column = new SelectQuery().Select.AddNewColumn(new SqlCoalesceExpression(columnX, TypedField(nameof(TypedRow.Ansi))));
+
+					var root = new SqlConcatExpression(true, columnX, refA);
+
+					WithVerifiedTypeWalks(() => QueryHelper.GetColumnDescriptorForTyping(root)).ShouldBeSameAs(unicode.ColumnDescriptor);
+					WithVerifiedTypeWalks(() => { WalkAllTypes(root); return 0; });
+					break;
+				}
+
+				// a set-operator branch column that is the column itself
+				default:
+				{
+					var query  = new SelectQuery();
+					var column = query.Select.AddNewColumn(new SqlValue(new DbDataType(typeof(int)), null));
+					var branch = new SelectQuery();
+
+					branch.Select.AddNew(column);
+					query.SetOperators.Add(new SqlSetOperator(branch, SetOperation.UnionAll));
+
+					WithVerifiedTypeWalks(() => QueryHelper.GetColumnDescriptor(column)).ShouldBeNull();
+					WithVerifiedTypeWalks(() => { WalkAllTypes(column); return 0; });
+					break;
+				}
+			}
+		}
+
+		// above a cycle every answer met a cut, so none is kept and a doubling chain stays 2^n paths; each crossing of the
+		// cycle's link is charged, so under a request budget the walk stops
+		[Test]
+		public void TypeWalkOverACycleIsBoundedByTheBudget()
+		{
+			var (field, reference) = CteFieldOf(typeof(int));
+
+			field.Column = new SelectQuery().Select.AddNewColumn(new SqlCoalesceExpression(reference, new SqlValue(new DbDataType(typeof(int)), null)));
+
+			ISqlExpression x = reference;
+
+			for (var i = 0; i < 30; i++)
+				x = new SqlBinaryExpression(typeof(int), x, "+", x, Precedence.Additive);
+
+			// stopped after 100,000 crossings; without the charge the walk runs its 2^30 paths
+			using var probe = new BudgetProbe(100_000);
+
+			Shouldly.Should.Throw<LinqToDBException>(() => QueryHelper.GetColumnDescriptor(x)).Message.ShouldContain("(CutEdgeArrival)");
+		}
+
+#if NET
+		// the kept answers are allocated on the first element with a second child: a plain chain allocates no more than a
+		// walk keeping no answers
+		[Test]
+		public void PlainChainAllocatesNoKeptAnswers()
+		{
+			ISqlExpression chain = TypedField(nameof(TypedRow.IntValue));
+
+			for (var i = 0; i < 40; i++)
+				chain = new SelectQuery().Select.AddNewColumn(chain);
+
+			var walkType = typeof(QueryHelper).Assembly.GetType("LinqToDB.Internal.SqlQuery.TypeWalk`1", true)!.MakeGenericType(typeof(ColumnDescriptor));
+			var walkOf   = typeof(QueryHelper).GetMethod("GetColumnDescriptor", BindingFlags.NonPublic | BindingFlags.Static, [typeof(ISqlExpression), walkType, typeof(bool)])!;
+
+			long Allocated(bool keepsNoAnswers)
+			{
+				var walk = Activator.CreateInstance(walkType)!;
+				walkType.GetProperty("KeepsNoAnswers")!.SetValue(walk, keepsNoAnswers);
+
+				var before = GC.GetAllocatedBytesForCurrentThread();
+
+				walkOf.Invoke(null, [chain, walk, false]);
+
+				return GC.GetAllocatedBytesForCurrentThread() - before;
+			}
+
+			// warm-up
+			Allocated(false);
+			Allocated(true);
+
+			Allocated(false).ShouldBeLessThanOrEqualTo(Allocated(true));
+		}
+#endif
 
 		const int LikePredicates = 2000;
 

@@ -248,7 +248,7 @@ namespace LinqToDB.Internal.SqlQuery
 		/// <returns>Associated column descriptor or <see langword="null"/>.</returns>
 		public static ColumnDescriptor? GetColumnDescriptor(ISqlExpression? expr)
 		{
-			return GetColumnDescriptor(expr, new HashSet<IQueryElement>(Utils.ObjectReferenceEqualityComparer<IQueryElement>.Default), forTyping: false);
+			return WalkColumnDescriptor(expr, forTyping: false);
 		}
 
 		/// <summary>
@@ -262,7 +262,29 @@ namespace LinqToDB.Internal.SqlQuery
 		/// </remarks>
 		public static ColumnDescriptor? GetColumnDescriptorForTyping(ISqlExpression? expr)
 		{
-			return GetColumnDescriptor(expr, new HashSet<IQueryElement>(Utils.ObjectReferenceEqualityComparer<IQueryElement>.Default), forTyping: true);
+			return WalkColumnDescriptor(expr, forTyping: true);
+		}
+
+		/// <summary>
+		/// Test switch: every type walk is run a second time keeping no answers, and a difference throws. Checks that
+		/// keeping the answers of shared subexpressions changes no result.
+		/// </summary>
+		internal static bool VerifyTypeWalkAnswers { get; set; }
+
+		static void VerifyTypeWalkAnswer<T>(ISqlExpression? expr, T kept, T fresh)
+		{
+			if (!EqualityComparer<T>.Default.Equals(kept, fresh))
+				throw new InvalidOperationException($"Type walk answers differ for a {expr?.ElementType}: kept {kept}, walked again {fresh}.");
+		}
+
+		static ColumnDescriptor? WalkColumnDescriptor(ISqlExpression? expr, bool forTyping)
+		{
+			var result = GetColumnDescriptor(expr, new TypeWalk<ColumnDescriptor?>(), forTyping);
+
+			if (VerifyTypeWalkAnswers)
+				VerifyTypeWalkAnswer(expr, result, GetColumnDescriptor(expr, new TypeWalk<ColumnDescriptor?> { KeepsNoAnswers = true }, forTyping));
+
+			return result;
 		}
 
 		/// <summary>
@@ -450,7 +472,7 @@ namespace LinqToDB.Internal.SqlQuery
 		/// Returns <see cref="ColumnDescriptor"/> for <paramref name="expr"/>.
 		/// </summary>
 		/// <param name="expr">Tested SQL Expression.</param>
-		/// <param name="alreadyVisitedElements">Set of already visited elements to avoid infinite recursion.</param>
+		/// <param name="walk">This call's walk: the elements on its path, to cut a cycle, and the answers of shared subexpressions.</param>
 		/// <param name="forTyping">
 		/// What the descriptor is wanted for, which decides how much of an aggregate the walk sees through.
 		/// <see langword="false"/> asks how the value is read back - the converter and the unit it is stored in -
@@ -464,31 +486,41 @@ namespace LinqToDB.Internal.SqlQuery
 		/// </para>
 		/// </param>
 		/// <returns>Associated column descriptor or <see langword="null"/>.</returns>
-		static ColumnDescriptor? GetColumnDescriptor(ISqlExpression? expr, HashSet<IQueryElement> alreadyVisitedElements, bool forTyping)
+		static ColumnDescriptor? GetColumnDescriptor(ISqlExpression? expr, TypeWalk<ColumnDescriptor?> walk, bool forTyping)
 		{
 			if (ColumnDescriptorEntries is { } entries)
 				entries.Value++;
 
-			if (expr != null && !alreadyVisitedElements.Add(expr))
-				return null;
+			if (expr == null)
+				return GetColumnDescriptorCore(expr, walk, forTyping);
 
-			var result = GetColumnDescriptorCore(expr, alreadyVisitedElements, forTyping);
+			if (walk.TryGetFinished(expr, out var finished))
+				return finished;
+
+			if (!walk.OnPath.Add(expr))
+			{
+				walk.Cut();
+				return null;
+			}
+
+			var frame  = walk.Begin();
+			var result = GetColumnDescriptorCore(expr, walk, forTyping);
 
 			// Remove after traversal so the guard only prevents cycles along the current path,
 			// not legitimate re-visits from sibling branches (e.g. UNION ALL, CASE, COALESCE).
-			if (expr != null)
-				alreadyVisitedElements.Remove(expr);
+			walk.OnPath.Remove(expr);
+			walk.End(expr, frame, result);
 
 			return result;
 		}
 
-		static ColumnDescriptor? GetColumnDescriptorCore(ISqlExpression? expr, HashSet<IQueryElement> alreadyVisitedElements, bool forTyping)
+		static ColumnDescriptor? GetColumnDescriptorCore(ISqlExpression? expr, TypeWalk<ColumnDescriptor?> walk, bool forTyping)
 		{
 			switch (expr)
 			{
 				case SqlColumn column:
 				{
-					var result = GetColumnDescriptor(column.Expression, alreadyVisitedElements, forTyping);
+					var result = GetColumnDescriptor(column.Expression, walk, forTyping);
 
 					if (result != null)
 						return result;
@@ -500,7 +532,10 @@ namespace LinqToDB.Internal.SqlQuery
 						{
 							foreach (var setOperator in column.Parent.SetOperators)
 							{
-								result = GetColumnDescriptor(setOperator.SelectQuery.Select.Columns[idx].Expression, alreadyVisitedElements, forTyping);
+								var branch = setOperator.SelectQuery.Select.Columns[idx].Expression;
+
+								walk.Arrive(branch);
+								result = GetColumnDescriptor(branch, walk, forTyping);
 								if (result is not null)
 									return result;
 							}
@@ -514,34 +549,36 @@ namespace LinqToDB.Internal.SqlQuery
 					return field.ColumnDescriptor;
 
 				case SqlCteTableField cteTableField:
-					return GetColumnDescriptor(cteTableField.CteField, alreadyVisitedElements, forTyping);
+					walk.Arrive(cteTableField.CteField);
+					return GetColumnDescriptor(cteTableField.CteField, walk, forTyping);
 
 				case SqlCteField cteField:
-					return GetColumnDescriptor(cteField.Column, alreadyVisitedElements, forTyping);
+					walk.Arrive(cteField.Column);
+					return GetColumnDescriptor(cteField.Column, walk, forTyping);
 
 				case SqlExpression sqlExpr when sqlExpr.Parameters.Length == 1 && string.Equals(sqlExpr.Expr, "{0}", StringComparison.Ordinal):
-					return GetColumnDescriptor(sqlExpr.Parameters[0], alreadyVisitedElements, forTyping);
+					return GetColumnDescriptor(sqlExpr.Parameters[0], walk, forTyping);
 
 				case SelectQuery { Select.Columns: [var singleColumn] }:
-					return GetColumnDescriptor(singleColumn, alreadyVisitedElements, forTyping);
+					return GetColumnDescriptor(singleColumn, walk, forTyping);
 
 				case SqlBinaryExpression binary:
 				{
-					var found = GetColumnDescriptor(binary.Expr1, alreadyVisitedElements, forTyping) ?? GetColumnDescriptor(binary.Expr2, alreadyVisitedElements, forTyping);
+					var found = GetColumnDescriptor(binary.Expr1, walk, forTyping) ?? GetColumnDescriptor(binary.Expr2, walk, forTyping);
 					if (found?.GetDbDataType(true).SystemType != binary.SystemType)
 						return null;
 					return found;
 				}
 
 				case SqlNullabilityExpression nullability:
-					return GetColumnDescriptor(nullability.SqlExpression, alreadyVisitedElements, forTyping);
+					return GetColumnDescriptor(nullability.SqlExpression, walk, forTyping);
 
 				// Same rule as the binary branch above: the operand's descriptor still describes the result as
 				// long as the operation left the type alone. Without this, negating a column with a value
 				// converter loses the converter and the value is read as its raw provider representation.
 				case SqlUnaryExpression unary:
 				{
-					var found = GetColumnDescriptor(unary.Expr, alreadyVisitedElements, forTyping);
+					var found = GetColumnDescriptor(unary.Expr, walk, forTyping);
 					if (found?.GetDbDataType(true).SystemType != unary.SystemType)
 						return null;
 					return found;
@@ -562,7 +599,7 @@ namespace LinqToDB.Internal.SqlQuery
 				// statement stays valid and the value is read through the wrong conversion.
 				case SqlCastExpression cast:
 				{
-					var found = GetColumnDescriptor(cast.Expression, alreadyVisitedElements, forTyping);
+					var found = GetColumnDescriptor(cast.Expression, walk, forTyping);
 					if (found == null)
 						return null;
 
@@ -605,7 +642,7 @@ namespace LinqToDB.Internal.SqlQuery
 				// statement, so without this the converter is found on the client and lost on the server.
 				case SqlFunction { Parameters: [var singleArgument] } function:
 				{
-					var found = GetColumnDescriptor(singleArgument, alreadyVisitedElements, forTyping);
+					var found = GetColumnDescriptor(singleArgument, walk, forTyping);
 					if (found?.GetDbDataType(true).SystemType != function.SystemType)
 						return null;
 					return found;
@@ -624,7 +661,7 @@ namespace LinqToDB.Internal.SqlQuery
 				// same one the neighbouring arms rely on.
 				case SqlFunction { Parameters: [var coalesced, SqlValue { Value: null }] } function:
 				{
-					var found = GetColumnDescriptor(coalesced, alreadyVisitedElements, forTyping);
+					var found = GetColumnDescriptor(coalesced, walk, forTyping);
 					if (found?.GetDbDataType(true).SystemType != function.SystemType)
 						return null;
 					return found;
@@ -644,7 +681,7 @@ namespace LinqToDB.Internal.SqlQuery
 					when extendedFunction.ArgumentDomain == SqlArgumentDomain.Element
 						|| (extendedFunction.ArgumentDomain == SqlArgumentDomain.SameKind && !forTyping):
 				{
-					var found = GetColumnDescriptor(argument.Expression, alreadyVisitedElements, forTyping);
+					var found = GetColumnDescriptor(argument.Expression, walk, forTyping);
 					if (found?.GetDbDataType(true).SystemType != extendedFunction.SystemType)
 						return null;
 					return found;
@@ -654,13 +691,13 @@ namespace LinqToDB.Internal.SqlQuery
 				// converter the read path needs - still describes the result. This is why a computed interval
 				// needs no converter attached to the expression itself.
 				case SqlIntervalExpression interval:
-					return GetColumnDescriptor(interval.Value, alreadyVisitedElements, forTyping);
+					return GetColumnDescriptor(interval.Value, walk, forTyping);
 
 				case SqlCoalesceExpression coalesce:
 				{
 					foreach (var expression in coalesce.Expressions)
 					{
-						var descriptor = GetColumnDescriptor(expression, alreadyVisitedElements, forTyping);
+						var descriptor = GetColumnDescriptor(expression, walk, forTyping);
 						if (descriptor != null)
 							return descriptor;
 					}
@@ -669,8 +706,8 @@ namespace LinqToDB.Internal.SqlQuery
 				}
 
 				case SqlConditionExpression condition:
-					return GetColumnDescriptor(condition.TrueValue, alreadyVisitedElements, forTyping) ??
-					       GetColumnDescriptor(condition.FalseValue, alreadyVisitedElements, forTyping);
+					return GetColumnDescriptor(condition.TrueValue, walk, forTyping) ??
+					       GetColumnDescriptor(condition.FalseValue, walk, forTyping);
 
 				// A concatenation is Unicode whenever any operand is, which a non-Unicode column among them does not say: a
 				// value typed beside it from that column would be sent as non-Unicode. Only a Unicode column types it.
@@ -678,7 +715,7 @@ namespace LinqToDB.Internal.SqlQuery
 				{
 					foreach (var expression in concat.Expressions)
 					{
-						var descriptor = GetColumnDescriptor(expression, alreadyVisitedElements, forTyping);
+						var descriptor = GetColumnDescriptor(expression, walk, forTyping);
 						if (descriptor == null)
 							continue;
 
@@ -695,16 +732,16 @@ namespace LinqToDB.Internal.SqlQuery
 				{
 					foreach (var caseItem in caseExpression.Cases)
 					{
-						var descriptor = GetColumnDescriptor(caseItem.ResultExpression, alreadyVisitedElements, forTyping);
+						var descriptor = GetColumnDescriptor(caseItem.ResultExpression, walk, forTyping);
 						if (descriptor != null)
 							return descriptor;
 					}
 
-					return GetColumnDescriptor(caseExpression.ElseExpression, alreadyVisitedElements, forTyping);
+					return GetColumnDescriptor(caseExpression.ElseExpression, walk, forTyping);
 				}
 
 				case SqlAnchor anchor:
-					return GetColumnDescriptor(anchor.SqlExpression, alreadyVisitedElements, forTyping);
+					return GetColumnDescriptor(anchor.SqlExpression, walk, forTyping);
 
 				// A scalar sub-query lifted into a CTE and referred to as a value still describes what its body
 				// projects, exactly as the SelectQuery case above does for the shape before the lowering. A
@@ -720,7 +757,8 @@ namespace LinqToDB.Internal.SqlQuery
 				// SqlCteTable documents as meaning exactly the scalar use - is not safe: neither the Transform
 				// nor the Clone visitor copies it, so a rebuilt table silently stops being recognised.
 				case SqlCteTable { Fields.Count: 0, Cte: { IsRecursive: false, Body: { Select.Columns: [_] } cteBody } }:
-					return GetColumnDescriptor(cteBody, alreadyVisitedElements, forTyping);
+					walk.Arrive(cteBody);
+					return GetColumnDescriptor(cteBody, walk, forTyping);
 			}
 
 			return null;
@@ -728,30 +766,48 @@ namespace LinqToDB.Internal.SqlQuery
 
 		public static DbDataType? SuggestDbDataType(ISqlExpression expr)
 		{
-			return SuggestDbDataType(expr, null);
-		}
+			var result = SuggestDbDataType(expr, new TypeWalk<DbDataType?>());
 
-		static DbDataType? SuggestDbDataType(ISqlExpression expr, HashSet<IQueryElement>? visited)
-		{
-			if (visited != null && !visited.Add(expr))
-				return null;
-
-			var result = SuggestDbDataTypeCore(expr, ref visited);
-
-			visited?.Remove(expr);
+			if (VerifyTypeWalkAnswers)
+				VerifyTypeWalkAnswer(expr, result, SuggestDbDataType(expr, new TypeWalk<DbDataType?> { KeepsNoAnswers = true }));
 
 			return result;
 		}
 
-		static DbDataType? SuggestDbDataTypeCore(ISqlExpression expr, ref HashSet<IQueryElement>? visited)
+		// the path is tracked from the first column or CTE field on, as it always was
+		static DbDataType? SuggestDbDataType(ISqlExpression expr, TypeWalk<DbDataType?> walk)
+		{
+			if (walk.TryGetFinished(expr, out var finished))
+				return finished;
+
+			var tracked = walk.TracksPath;
+
+			if (tracked && !walk.OnPath.Add(expr))
+			{
+				walk.Cut();
+				return null;
+			}
+
+			var frame  = walk.Begin();
+			var result = SuggestDbDataTypeCore(expr, walk);
+
+			if (tracked)
+				walk.OnPath.Remove(expr);
+
+			walk.End(expr, frame, result);
+
+			return result;
+		}
+
+		static DbDataType? SuggestDbDataTypeCore(ISqlExpression expr, TypeWalk<DbDataType?> walk)
 		{
 			switch (expr)
 			{
 				case SqlColumn column:
 				{
-					visited ??= new(Utils.ObjectReferenceEqualityComparer<IQueryElement>.Default);
+					walk.TrackPath();
 
-					var suggested = SuggestDbDataType(column.Expression, visited);
+					var suggested = SuggestDbDataType(column.Expression, walk);
 					if (suggested != null)
 						return suggested;
 
@@ -762,7 +818,11 @@ namespace LinqToDB.Internal.SqlQuery
 						{
 							foreach (var setOperator in column.Parent.SetOperators)
 							{
-								suggested = SuggestDbDataType(setOperator.SelectQuery.Select.Columns[idx].Expression, visited);
+								var branch = setOperator.SelectQuery.Select.Columns[idx].Expression;
+
+								walk.Arrive(branch);
+
+								suggested = SuggestDbDataType(branch, walk);
 								if (suggested != null)
 									return suggested;
 							}
@@ -777,9 +837,13 @@ namespace LinqToDB.Internal.SqlQuery
 
 				case SqlCteTableField { CteField: { } cf }:
 				{
-					visited ??= new(Utils.ObjectReferenceEqualityComparer<IQueryElement>.Default);
+					walk.TrackPath();
 					if (cf.Column != null)
-						return SuggestDbDataType(cf.Column, visited);
+					{
+						walk.Arrive(cf.Column);
+						return SuggestDbDataType(cf.Column, walk);
+					}
+
 					break;
 				}
 
@@ -787,24 +851,25 @@ namespace LinqToDB.Internal.SqlQuery
 				{
 					if (cteField.Column != null)
 					{
-						visited ??= new(Utils.ObjectReferenceEqualityComparer<IQueryElement>.Default);
-						return SuggestDbDataType(cteField.Column, visited);
+						walk.TrackPath();
+						walk.Arrive(cteField.Column);
+						return SuggestDbDataType(cteField.Column, walk);
 					}
 
 					break;
 				}
 
 				case SqlExpression { Expr: "{0}", Parameters: [var parameter] }:
-					return SuggestDbDataType(parameter, visited);
+					return SuggestDbDataType(parameter, walk);
 
 				case SelectQuery { Select.Columns: [var singleColumn] }:
-					return SuggestDbDataType(singleColumn, visited);
+					return SuggestDbDataType(singleColumn, walk);
 
 				case SqlValue sqlValue when sqlValue.ValueType.DbType != null || sqlValue.ValueType.DataType != DataType.Undefined:
 					return sqlValue.ValueType;
 
 				case SqlAnchor anchor:
-					return SuggestDbDataType(anchor.SqlExpression, visited);
+					return SuggestDbDataType(anchor.SqlExpression, walk);
 			}
 
 			return null;
@@ -881,10 +946,35 @@ namespace LinqToDB.Internal.SqlQuery
 
 		static DbDataType GetDbDataType(ISqlExpression? expr)
 		{
-			return GetDbDataTypeImpl(expr, null);
+			var result = GetDbDataTypeImpl(expr, null);
+
+			if (VerifyTypeWalkAnswers)
+				VerifyTypeWalkAnswer(expr, result, GetDbDataTypeImpl(expr, new TypeWalk<DbDataType> { KeepsNoAnswers = true }));
+
+			return result;
 		}
 
-		static DbDataType GetDbDataTypeImpl(ISqlExpression? expr, HashSet<IQueryElement>? visited)
+		// the walk starts at the first element that needs it - a column or CTE field to cut a cycle at, or an element with
+		// several children whose shared subexpressions it keeps the answers of - so a leaf allocates nothing
+		static DbDataType GetDbDataTypeImpl(ISqlExpression? expr, TypeWalk<DbDataType>? walk)
+		{
+			if (walk == null || expr == null)
+				return GetDbDataTypeCore(expr, ref walk);
+
+			var started = walk;
+
+			if (started.TryGetFinished(expr, out var finished))
+				return finished;
+
+			var frame  = started.Begin();
+			var result = GetDbDataTypeCore(expr, ref walk);
+
+			started.End(expr, frame, result);
+
+			return result;
+		}
+
+		static DbDataType GetDbDataTypeCore(ISqlExpression? expr, ref TypeWalk<DbDataType>? walk)
 		{
 			return expr switch
 			{
@@ -905,7 +995,7 @@ namespace LinqToDB.Internal.SqlQuery
 				// reconcilable, which is where the units are actually brought together.
 
 				// carries no type of its own - the provider picks one when rendering
-				SqlParameterCastExpression { Parameter: var p } => GetDbDataTypeImpl(p, visited),
+				SqlParameterCastExpression { Parameter: var p } => GetDbDataTypeImpl(p, walk),
 
 				SqlParameterizedExpressionBase { Type: var t } => t,
 
@@ -913,99 +1003,107 @@ namespace LinqToDB.Internal.SqlQuery
 				// describes the result completely - the same relation GetColumnDescriptor reads off this node. SUM is
 				// excluded: it answers in the argument's terms but can outgrow the width the argument is declared with.
 				SqlExtendedFunction { ArgumentDomain: SqlArgumentDomain.Element, Arguments: [var argument, ..] }
-				                                    => GetDbDataTypeImpl(argument.Expression, visited),
+				                                    => GetDbDataTypeImpl(argument.Expression, walk),
 
-				SqlCteField cteField                  => GetCteFieldType(cteField, ref visited),
-				SqlCteTableField { CteField: { } cf } => GetCteFieldType(cf, ref visited),
+				SqlCteField cteField                  => GetCteFieldType(cteField, ref walk),
+				SqlCteTableField { CteField: { } cf } => GetCteFieldType(cf, ref walk),
 				SqlCteTableField                      => DbDataType.Undefined,
 
-				SqlColumn column                                        => GetColumnType(column, ref visited),
-				SqlNullabilityExpression { SqlExpression: var e }       => GetDbDataTypeImpl(e, visited),
+				SqlColumn column                                        => GetColumnType(column, ref walk),
+				SqlNullabilityExpression { SqlExpression: var e }       => GetDbDataTypeImpl(e, walk),
 
-				SelectQuery { Select.Columns: [{ Expression: var e }] } => GetDbDataTypeImpl(e, visited),
+				SelectQuery { Select.Columns: [{ Expression: var e }] } => GetDbDataTypeImpl(e, walk),
 				SelectQuery                                             => DbDataType.Undefined,
 
-				SqlCaseExpression caseExpression           => GetCaseExpressionType(caseExpression, visited),
-				SqlConditionExpression conditionExpression => GetConditionExpressionType(conditionExpression, visited),
-				SqlCoalesceExpression coalesceExpression   => GetCoalesceExpressionType(coalesceExpression, visited),
+				SqlCaseExpression caseExpression           => GetCaseExpressionType(caseExpression, walk ??= new()),
+				SqlConditionExpression conditionExpression => GetConditionExpressionType(conditionExpression, walk ??= new()),
+				SqlCoalesceExpression coalesceExpression   => GetCoalesceExpressionType(coalesceExpression, walk ??= new()),
 
 				{ SystemType: null }  => DbDataType.Undefined,
 				{ SystemType: var t } => new(t),
 			};
 
-			static DbDataType GetColumnType(SqlColumn column, ref HashSet<IQueryElement>? visited)
+			static DbDataType GetColumnType(SqlColumn column, ref TypeWalk<DbDataType>? walk)
 			{
-				visited ??= new(Utils.ObjectReferenceEqualityComparer<IQueryElement>.Default);
+				walk ??= new();
 
-				if (!visited.Add(column))
+				if (!walk.OnPath.Add(column))
+				{
+					walk.Cut();
 					return new DbDataType(column.SystemType ?? typeof(object));
+				}
 
-				var result = GetDbDataTypeImpl(column.Expression, visited);
-				visited.Remove(column);
+				var result = GetDbDataTypeImpl(column.Expression, walk);
+				walk.OnPath.Remove(column);
 				return result;
 			}
 
-			static DbDataType GetCteFieldType(SqlCteField cteField, ref HashSet<IQueryElement>? visited)
+			static DbDataType GetCteFieldType(SqlCteField cteField, ref TypeWalk<DbDataType>? walk)
 			{
 				if (cteField.Column == null)
 					return cteField.Type;
 
-				visited ??= new(Utils.ObjectReferenceEqualityComparer<IQueryElement>.Default);
+				walk ??= new();
 
-				if (!visited.Add(cteField))
+				walk.Arrive(cteField.Column);
+
+				if (!walk.OnPath.Add(cteField))
+				{
+					walk.Cut();
 					return cteField.Type;
+				}
 
-				var result = GetDbDataTypeImpl(cteField.Column, visited);
-				visited.Remove(cteField);
+				var result = GetDbDataTypeImpl(cteField.Column, walk);
+				walk.OnPath.Remove(cteField);
 				return result.DataType != DataType.Undefined ? result : cteField.Type;
 			}
 
-			static DbDataType GetCaseExpressionType(SqlCaseExpression caseExpression, HashSet<IQueryElement>? visited)
+			static DbDataType GetCaseExpressionType(SqlCaseExpression caseExpression, TypeWalk<DbDataType> walk)
 			{
 				foreach (var caseItem in caseExpression.Cases)
 				{
-					var caseType = GetDbDataTypeImpl(caseItem.ResultExpression, visited);
+					var caseType = GetDbDataTypeImpl(caseItem.ResultExpression, walk);
 					if (caseType.DataType != DataType.Undefined)
 						return caseType;
 				}
 
-				return GetDbDataTypeImpl(caseExpression.ElseExpression, visited);
+				return GetDbDataTypeImpl(caseExpression.ElseExpression, walk);
 			}
 
-			static DbDataType GetConditionExpressionType(SqlConditionExpression sqlCondition, HashSet<IQueryElement>? visited)
+			static DbDataType GetConditionExpressionType(SqlConditionExpression sqlCondition, TypeWalk<DbDataType> walk)
 			{
-				var trueType = GetDbDataTypeImpl(sqlCondition.TrueValue, visited);
+				var trueType = GetDbDataTypeImpl(sqlCondition.TrueValue, walk);
 				if (trueType.DataType != DataType.Undefined)
 					return trueType;
 
-				return GetDbDataTypeImpl(sqlCondition.FalseValue, visited);
+				return GetDbDataTypeImpl(sqlCondition.FalseValue, walk);
 			}
 
-			static DbDataType GetCoalesceExpressionType(SqlCoalesceExpression coalesce, HashSet<IQueryElement>? visited)
+			static DbDataType GetCoalesceExpressionType(SqlCoalesceExpression coalesce, TypeWalk<DbDataType> walk)
 			{
 				// TODO: v7 - type COALESCE by each database's own result-type rule (the new type mapping system), not by operand agreement
 				DbDataType? result = null;
 
-				return AgreeOnOperandType(coalesce, ref result, visited) && result != null
+				return AgreeOnOperandType(coalesce, ref result, walk) && result != null
 					? result.Value
 					: new DbDataType(coalesce.SystemType ?? typeof(object));
 			}
 
 			// a ?? b ?? c is built as nested COALESCE nodes, and a subquery column can hold one, so a disagreement inside a
 			// nested one must reach the outer one
-			static bool AgreeOnOperandType(SqlCoalesceExpression coalesce, ref DbDataType? result, HashSet<IQueryElement>? visited)
+			static bool AgreeOnOperandType(SqlCoalesceExpression coalesce, ref DbDataType? result, TypeWalk<DbDataType> walk)
 			{
 				foreach (var expression in coalesce.Expressions)
 				{
 					if (UnwrapToCoalesce(expression) is { } nested)
 					{
-						if (!AgreeOnOperandType(nested, ref result, visited))
+						if (!AgreeOnOperandType(nested, ref result, walk))
 							return false;
 
 						continue;
 					}
 
-					var type = GetDbDataTypeImpl(expression, visited);
+					var type = GetDbDataTypeImpl(expression, walk);
 					if (type.DataType == DataType.Undefined)
 						continue;
 
