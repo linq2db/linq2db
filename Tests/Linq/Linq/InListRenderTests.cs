@@ -100,14 +100,22 @@ namespace Tests.Linq
 			return stopwatch.Elapsed;
 		}
 
-		// the fastest of three renders: the machine's other load only ever adds time
+		// the fastest of three renders, each on a collected heap: the machine's other load only ever adds time, and a heap
+		// left large by the tests before (measured: the ratio rose from 3.7 alone to 14 after the remote validator tests)
+		// adds collections to the larger render
 		static TimeSpan FastestRender(string providerName, Func<SelectQuery> query)
 		{
 			var fastest = TimeSpan.MaxValue;
 
 			for (var i = 0; i < 3; i++)
 			{
-				var elapsed = TimeRender(providerName, query());
+				var built = query();
+
+				GC.Collect();
+				GC.WaitForPendingFinalizers();
+				GC.Collect();
+
+				var elapsed = TimeRender(providerName, built);
 
 				if (elapsed < fastest)
 					fastest = elapsed;
