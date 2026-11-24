@@ -3080,6 +3080,8 @@ namespace Tests.AST
 				_scope  = (IDisposable)_budgetType.GetMethod("Enter", BindingFlags.Static | BindingFlags.Public)!.Invoke(null, [_budget])!;
 			}
 
+			public object Budget => _budget;
+
 			public bool Exceeded => (bool)_budgetType.GetProperty("Exceeded")!.GetValue(_budget)!;
 			public long Used     => (long)_budgetType.GetProperty("Used")!.GetValue(_budget)!;
 
@@ -3306,11 +3308,18 @@ namespace Tests.AST
 
 		// the server's preparation of a request: deserialized as LinqService does, then the command built (GetCommand), without
 		// running it; a reader request passes empty parameter values, so a parameter's own value is evaluated
-		static void PrepareOnServer(DataConnection db, string data, IReadOnlyParameterValues? parameterValues = null)
+		// with a probe, the deserialization is charged to it too, as LinqService charges a request's expanded size
+		static void PrepareOnServer(DataConnection db, string data, IReadOnlyParameterValues? parameterValues = null, BudgetProbe? probe = null)
 		{
 			var (_, deserialize, schema) = GetSerializer();
 
-			var query       = (LinqServiceQuery)deserialize.Invoke(null, [schema, db.MappingSchema, db.Options, data, null])!;
+			var query = probe == null
+				? (LinqServiceQuery)deserialize.Invoke(null, [schema, db.MappingSchema, db.Options, data, null])!
+				: (LinqServiceQuery)deserialize.DeclaringType!
+					.GetMethods(BindingFlags.NonPublic | BindingFlags.Static)
+					.Single(static m => m.Name == "Deserialize" && m.GetParameters().Length == 8)
+					.Invoke(null, [schema, db.MappingSchema, db.Options, data, null, db.DataProvider, 0, probe.Budget])!;
+
 			var contextType = typeof(LinqService).GetNestedType("QueryContext", BindingFlags.NonPublic)!;
 			var context     = Activator.CreateInstance(contextType, query.Statement, query.DataOptions)!;
 			var getCommand  = typeof(DataConnection).GetNestedType("QueryRunner", BindingFlags.NonPublic | BindingFlags.Public)!
@@ -3966,6 +3975,109 @@ namespace Tests.AST
 			using var probe = new BudgetProbe(100_000);
 
 			Shouldly.Should.Throw<LinqToDBException>(() => QueryHelper.GetColumnDescriptor(x)).Message.ShouldContain("(CutEdgeArrival)");
+		}
+
+		// a recursive CTE of k fields: the anchor all NULL, each recursive column the sum of the other fields, and a level
+		// field that ends the recursion; every column-descriptor answer is empty, so a walk from a result column enumerates
+		// the simple paths through the fields, about (k-1)!
+		static SqlSelectStatement FieldCycleCte(int fields)
+		{
+			var cte    = new CteClause(null, typeof(LocalEntity), isRecursive: true, "CTE_CYCLE");
+			var anchor = new SelectQuery();
+			var member = new SelectQuery();
+			var source = new SqlCteTable(cte, typeof(LocalEntity));
+			var refs   = new SqlCteTableField[fields + 1];
+
+			for (var i = 0; i <= fields; i++)
+			{
+				var field = new SqlCteField(new DbDataType(typeof(int)), i < fields ? FormattableString.Invariant($"f{i}") : "lvl");
+
+				cte.Fields.Add(field);
+				source.Add(refs[i] = new SqlCteTableField(field));
+			}
+
+			for (var i = 0; i < fields; i++)
+				anchor.Select.AddNew(new SqlValue(new DbDataType(typeof(int)), null));
+
+			anchor.Select.AddNew(new SqlValue(0));
+
+			member.From.Table(source, "r");
+
+			for (var i = 0; i < fields; i++)
+			{
+				ISqlExpression? sum = null;
+
+				for (var j = 0; j < fields; j++)
+					if (j != i)
+						sum = sum == null ? refs[j] : new SqlBinaryExpression(typeof(int), sum, "+", refs[j], Precedence.Additive);
+
+				member.Select.AddNew(sum!);
+			}
+
+			member.Select.AddNew(new SqlBinaryExpression(typeof(int), refs[fields], "+", new SqlValue(1), Precedence.Additive));
+			member.Where.SearchCondition.Add(new SqlPredicate.ExprExpr(refs[fields], SqlPredicate.Operator.Less, new SqlValue(3), null));
+
+			anchor.SetOperators.Add(new SqlSetOperator(member, SetOperation.UnionAll));
+			cte.Body = anchor;
+
+			for (var i = 0; i <= fields; i++)
+				cte.Fields[i].Column = anchor.Select.Columns[i];
+
+			var result = new SqlCteTable(cte, typeof(LocalEntity));
+			var query  = new SelectQuery();
+
+			query.From.Table(result, "c");
+
+			for (var i = 0; i < fields; i++)
+			{
+				var reference = new SqlCteTableField(cte.Fields[i]);
+
+				result.Add(reference);
+				query.Select.AddNew(reference);
+			}
+
+			query.Select.Take(10, null);
+
+			var with = new SqlWithClause();
+			with.Clauses.Add(cte);
+
+			return new SqlSelectStatement(query) { With = with };
+		}
+
+		// the result-type step after execution walks each result column through the field cycle; it runs under the request
+		// budget, where each crossing of a cycle link is charged (with no budget, measured end to end: 0.6 to 3 s at 8
+		// fields, 6 s at 9, 52 s at 10)
+		[Test]
+		public async Task ResultTypeWalkOverACycleIsChargedToTheRequest()
+		{
+			using var db = CreateConnection();
+
+			var data = Serialize(FieldCycleCte(12));
+
+			// the preparation alone: its walks do not follow the cycle, so it stays small
+			long prepared;
+
+			using (var probe = new BudgetProbe(long.MaxValue))
+			{
+				PrepareOnServer(db, data, probe: probe);
+
+				prepared = probe.Used;
+
+				probe.UnitsAt("CutEdgeArrival").ShouldBeLessThan(100);
+				prepared.ShouldBeLessThan(100_000);
+			}
+
+			// so only the result-type step can cross this limit
+			var service = new SchemaService(null) { TrustedClient = true, MaxRequestWork = checked((int)(prepared * 11 / 10)) };
+			var run     = Task.Run(() => service.ExecuteReaderAsync(null, data));
+
+			// a ceiling, not a speed bound: the unbounded walk takes hours at 12 fields
+			((IAsyncResult)run).AsyncWaitHandle.WaitOne(TimeSpan.FromSeconds(60)).ShouldBeTrue();
+
+			var failure = await Shouldly.Should.ThrowAsync<LinqToDBException>(run);
+
+			failure.Message.ShouldContain("(CutEdgeArrival)");
+			failure.StackTrace!.ShouldContain("GetResultFieldType");
 		}
 
 #if NET
