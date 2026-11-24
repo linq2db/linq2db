@@ -2796,6 +2796,188 @@ namespace Tests.AST
 				.ShouldBeNull();
 		}
 
+		static bool AcceptedAtDepth(DataConnection db, string data, int maxQueryDepth)
+		{
+			var (_, _, schema) = GetSerializer();
+
+			var deserialize = typeof(DataOptions).Assembly.GetType("LinqToDB.Internal.Remote.LinqServiceSerializer", throwOnError: true)!
+				.GetMethods(BindingFlags.NonPublic | BindingFlags.Static)
+				.Single(static m => m.Name == "Deserialize" && m.GetParameters().Length == 8);
+
+			try
+			{
+				deserialize.Invoke(null, [schema, db.MappingSchema, db.Options, data, null, db.DataProvider, maxQueryDepth, null]);
+				return true;
+			}
+			catch (TargetInvocationException ex) when (ex.InnerException is LinqToDBException inner && inner.Message.Contains(nameof(LinqService.MaxQueryDepth), StringComparison.Ordinal))
+			{
+				return false;
+			}
+		}
+
+		// the largest size of a shape the depth check accepts at the default limit; a shape whose counted depth does not grow
+		// with its size recurses along links the check does not count, and fails here by name
+		static (int Size, string Data) LargestAcceptedAtDefaultDepth(DataConnection db, string shape, Func<int, SqlStatement> build)
+		{
+			var limit = new SchemaService(null).MaxQueryDepth;
+
+			int    accepted = 0, rejected = 8;
+			string data     = Serialize(build(0));
+
+			while (AcceptedAtDepth(db, Serialize(build(rejected)), limit))
+			{
+				accepted  = rejected;
+				rejected *= 2;
+
+				if (rejected > 16 * limit)
+					Assert.Fail(FormattableString.Invariant($"{shape}: still accepted at {accepted} levels, so the depth check does not count its links"));
+			}
+
+			while (rejected - accepted > 1)
+			{
+				var middle = (accepted + rejected) / 2;
+
+				if (AcceptedAtDepth(db, Serialize(build(middle)), limit))
+					accepted = middle;
+				else
+					rejected = middle;
+			}
+
+			if (accepted > 0)
+				data = Serialize(build(accepted));
+
+			return (accepted, data);
+		}
+
+		static void OnOneMegabyteStack(Action action)
+		{
+			Exception? error  = null;
+			var        thread = new Thread(() =>
+			{
+				try
+				{
+					action();
+				}
+				catch (Exception ex)
+				{
+					error = ex;
+				}
+			}, 1024 * 1024);
+
+			thread.Start();
+			thread.Join();
+
+			if (error != null)
+				ExceptionDispatchInfo.Capture(error).Throw();
+		}
+
+		static SqlStatement DepthShape(DataConnection db, string shape, int size)
+		{
+			switch (shape)
+			{
+				// SELECT c FROM (SELECT c FROM (... SELECT 1)): column on column, with no alias set, so a column's alias and type
+				// are read down the chain
+				case "ColumnChain":
+				{
+					var query = new SelectQuery();
+					query.Select.AddNew(new SqlValue(1));
+
+					for (var i = 0; i < size; i++)
+					{
+						var outer = new SelectQuery();
+						outer.From.Table(query);
+						outer.Select.AddNew(query.Select.Columns[0]);
+						query = outer;
+					}
+
+					return new SqlSelectStatement(query);
+				}
+
+				// SELECT 1 UNION ALL SELECT c FROM (SELECT 1 UNION ALL ...): column on set-operator branch column
+				case "SetOperatorChain":
+				{
+					var query = new SelectQuery();
+					query.Select.AddNew(new SqlValue(1));
+
+					for (var i = 0; i < size; i++)
+					{
+						var branch = new SelectQuery();
+						branch.From.Table(query);
+						branch.Select.AddNew(query.Select.Columns[0]);
+
+						var head = new SelectQuery();
+						head.Select.AddNew(new SqlValue(1));
+						head.SetOperators.Add(new SqlSetOperator(branch, SetOperation.UnionAll));
+						query = head;
+					}
+
+					return new SqlSelectStatement(query);
+				}
+
+				// each CTE selects from the one before: column, CTE field, CTE table field, column
+				default:
+				{
+					var query = db.SelectQuery(() => new LocalEntity { Id = 1 }).AsCte();
+
+					for (var i = 0; i < size; i++)
+						query = query.Select(static e => new LocalEntity { Id = e.Id }).AsCte();
+
+					return query.GetStatement();
+				}
+			}
+		}
+
+		// the recursions with no stack guard of their own (nullability, the type walks, a column's type and alias, the alias
+		// pass, the result-type loop after execution) follow links the depth check counts: a request at the default depth
+		// completes on a 1 MB stack (measured: each shape overflows it at eight times the default)
+		[Test]
+		public void RequestAtTheDefaultDepthFitsAOneMegabyteStack([Values("ColumnChain", "SetOperatorChain", "CteChain")] string shape)
+		{
+			using var db = CreateConnection();
+
+			var (size, data) = LargestAcceptedAtDefaultDepth(db, shape, n => DepthShape(db, shape, n));
+
+			size.ShouldBeGreaterThan(0);
+
+			var service = new SchemaService(null) { TrustedClient = true };
+
+			OnOneMegabyteStack(() => service.ExecuteReaderAsync(null, data).GetAwaiter().GetResult());
+		}
+
+		// T0 JOIN (T1 JOIN (T2 ...)): Access parenthesizes joins, counting them recursively first (measured: eight times the
+		// default still fits; the builder's own join recursion has a stack guard)
+		[Test]
+		public void JoinNestAtTheDefaultDepthFitsAOneMegabyteStack()
+		{
+			using var db = new DataConnection(new DataOptions().UseConnectionString(AccessTools.GetDataProvider(AccessVersion.Ace, AccessProvider.OleDb), "Data Source=offline"));
+
+			SqlStatement JoinNest(int size)
+			{
+				var descriptor = db.MappingSchema.GetEntityDescriptor(typeof(LocalEntity));
+				var root       = new SqlTableSource(new SqlTable(descriptor), "t0");
+				var current    = root;
+
+				for (var i = 1; i <= size; i++)
+				{
+					var next = new SqlTableSource(new SqlTable(descriptor), FormattableString.Invariant($"t{i}"));
+					current.Joins.Add(new SqlJoinedTable(JoinType.Inner, next, false, new SqlSearchCondition()));
+					current = next;
+				}
+
+				var query = new SelectQuery();
+				query.From.Tables.Add(root);
+				query.Select.Add(One);
+
+				return new SqlSelectStatement(query);
+			}
+
+			var (size, data) = LargestAcceptedAtDefaultDepth(db, "JoinNest", JoinNest);
+
+			size.ShouldBeGreaterThan(0);
+
+			OnOneMegabyteStack(() => PrepareOnServer(db, data));
+		}
+
 		[Test]
 		public async Task SharedSubexpressionsAreChargedAsExpanded([Values] bool trusted)
 		{
