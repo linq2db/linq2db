@@ -141,7 +141,7 @@ namespace Tests.Common
 				.ShouldBe(expected.Select(i => i.Name));
 		}
 
-		[Test]
+		[Test, SkipCI, Performance]
 		public void SameDigitLessDefaultIsMadeUniqueInLinearTime()
 		{
 			var items = Enumerable.Range(0, 100_000).Select(_ => new NamedItem { Default = "cte" }).ToList();

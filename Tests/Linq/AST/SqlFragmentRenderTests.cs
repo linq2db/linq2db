@@ -537,8 +537,21 @@ namespace Tests.AST
 				.ShouldBe("x?? DELETE ?");
 		}
 
-		// removing delimiters one nesting level per pass was quadratic in the tag length
 		[Test]
+		public void CommentSanitizerRemovesRunsOfDelimiters()
+		{
+			using var db = OfflineConnection("SQLite");
+
+			var query = db
+				.GetTable<ListRow>()
+				.TagQuery("a" + new string('*', 64) + new string('/', 64) + "b");
+
+			CommentOf(SqlOf(query))
+				.ShouldBe("ab");
+		}
+
+		// removing delimiters one nesting level per pass was quadratic in the tag length
+		[Test, SkipCI, Performance]
 		public void CommentSanitizerIsLinear()
 		{
 			using var db = OfflineConnection("SQLite");

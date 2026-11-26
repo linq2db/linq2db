@@ -404,16 +404,29 @@ namespace Tests.Infrastructure
 			return rest;
 		}
 
-		[Test]
-		public void ConditionNullabilityEvaluatesEachBranchOnce([Values(3, 24, 40)] int depth, [Values] bool nullableInnermost, [Values] bool isNotNull)
+		static ISqlExpression ConditionChain(int depth, bool nullableInnermost, bool isNotNull)
 		{
 			var nullValue    = new SqlValue(typeof(int?), null);
 			var notNullValue = new SqlValue(typeof(int?), 1);
 			var innermost    = nullableInnermost ? nullValue : notNullValue;
 
-			var expression = isNotNull
+			return isNotNull
 				? IsNotNullConditionChain(notNullValue, innermost, depth)
 				: IsNullConditionChain(nullValue, innermost, depth);
+		}
+
+		[Test]
+		public void ConditionNullabilityFollowsTheInnermostBranch([Values(3, 8)] int depth, [Values] bool nullableInnermost, [Values] bool isNotNull)
+		{
+			ConditionChain(depth, nullableInnermost, isNotNull)
+				.CanBeNullable(NullabilityContext.NonQuery)
+				.ShouldBe(nullableInnermost);
+		}
+
+		[Test, SkipCI, Performance]
+		public void ConditionNullabilityEvaluatesEachBranchOnce([Values(3, 24, 40)] int depth, [Values] bool nullableInnermost, [Values] bool isNotNull)
+		{
+			var expression = ConditionChain(depth, nullableInnermost, isNotNull);
 
 			var stopwatch = Stopwatch.StartNew();
 

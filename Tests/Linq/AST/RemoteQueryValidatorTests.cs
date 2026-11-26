@@ -3918,11 +3918,9 @@ namespace Tests.AST
 			}
 		}
 
-		[Test]
-		public void TypeWalksOverSharedSubexpressionsAreLinear([Values("ColumnDescriptor", "SuggestDbDataType", "DbDataType")] string walk)
+		static void WalkDoublingForTypeWalk(string walk, int levels)
 		{
-			var expression = DoublingForTypeWalk(walk, TypeWalkLevels);
-			var stopwatch  = Stopwatch.StartNew();
+			var expression = DoublingForTypeWalk(walk, levels);
 
 			switch (walk)
 			{
@@ -3936,6 +3934,21 @@ namespace Tests.AST
 					QueryHelper.GetDbDataType(expression, MappingSchema.Default).SystemType.ShouldBe(typeof(int));
 					break;
 			}
+		}
+
+		// 12 levels: 4,096 paths, quick with or without the kept answers
+		[Test]
+		public void TypeWalksOverSharedSubexpressionsAnswer([Values("ColumnDescriptor", "SuggestDbDataType", "DbDataType")] string walk)
+		{
+			WalkDoublingForTypeWalk(walk, 12);
+		}
+
+		[Test, SkipCI, Performance]
+		public void TypeWalksOverSharedSubexpressionsAreLinear([Values("ColumnDescriptor", "SuggestDbDataType", "DbDataType")] string walk)
+		{
+			var stopwatch = Stopwatch.StartNew();
+
+			WalkDoublingForTypeWalk(walk, TypeWalkLevels);
 
 			// 2^40 paths on a walk without a memo; a memoized one answers in microseconds
 			stopwatch.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(1));

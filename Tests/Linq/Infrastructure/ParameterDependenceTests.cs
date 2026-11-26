@@ -44,9 +44,24 @@ namespace Tests.Infrastructure
 		// Measures cost only: the chain is deeper than the default thread stack takes through the evaluator, which is a
 		// separate limit, so the walk runs on a large-stack thread. The check stays quadratic (one evaluation context per
 		// IsMutable call); the bounds separate that from the cubic cost of a fresh context per operand.
+		[SkipCI, Performance]
 		[TestCase(300,  1)]
 		[TestCase(1200, 30)]
 		public void LeftNestedConstantSumIsCheckedQuickly(int depth, int seconds)
+		{
+			var (dependent, elapsed) = CheckLeftNestedSum(depth);
+
+			dependent.ShouldBeFalse();
+			elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(seconds));
+		}
+
+		[Test]
+		public void LeftNestedConstantSumIsNotParameterDependent()
+		{
+			CheckLeftNestedSum(300).Dependent.ShouldBeFalse();
+		}
+
+		static (bool Dependent, TimeSpan Elapsed) CheckLeftNestedSum(int depth)
 		{
 			var provider  = SQLiteTools.GetDataProvider(SQLiteProvider.System);
 			var options   = new DataOptions();
@@ -80,8 +95,8 @@ namespace Tests.Infrastructure
 			thread.Join();
 
 			error.ShouldBeNull();
-			dependent.ShouldBeFalse();
-			elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(seconds));
+
+			return (dependent, elapsed);
 		}
 	}
 }

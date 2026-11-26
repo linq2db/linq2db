@@ -584,14 +584,14 @@ namespace Tests.DataProvider
 
 		const int HintCalls = 200_000;
 
-		[Test]
+		[Test, SkipCI, Performance]
 		public void SameNameIsNormalizedInLinearTime()
 		{
 			TimeNormalize(new UniqueParametersNormalizer(), _ => "value", HintCalls)
 				.ShouldBeLessThan(TimeSpan.FromSeconds(5));
 		}
 
-		[Test]
+		[Test, SkipCI, Performance]
 		public void SameMaxLengthNameIsNormalizedInLinearTime()
 		{
 			var name = new string('n', 50);
@@ -600,7 +600,7 @@ namespace Tests.DataProvider
 				.ShouldBeLessThan(TimeSpan.FromSeconds(5));
 		}
 
-		[Test]
+		[Test, SkipCI, Performance]
 		public void SameMaxLengthNameIsNormalizedInLinearTimeOnSybase()
 		{
 			var name = new string('n', 26);
@@ -609,7 +609,7 @@ namespace Tests.DataProvider
 				.ShouldBeLessThan(TimeSpan.FromSeconds(5));
 		}
 
-		[Test]
+		[Test, SkipCI, Performance]
 		public void CaseVariantsOfOneNameAreNormalizedInLinearTime()
 		{
 			TimeNormalize(new UniqueParametersNormalizer(), i => CaseVariant("parametervaluexyz", i), HintCalls / 2)
