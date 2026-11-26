@@ -3475,13 +3475,17 @@ namespace Tests.AST
 			((double)VisitsAt(5) / VisitsAt(4)).ShouldBeLessThan(2.5);
 		}
 
+		// built at run time: the generated text catalog of this assembly follows a constant, even through a field initializer,
+		// and an expression "({0})" there admits what FromSqlTests expects refused
+		static readonly string ParenthesizedTemplate = string.Join("{0}", "(", ")");
+
 		// a template's argument is rendered into a temporary buffer, then copied out twice (ToString, then into the parent)
 		static ISqlExpression NestedTemplate(int levels, int literalLength)
 		{
 			ISqlExpression expression = new SqlValue(new DbDataType(typeof(string)), new string('x', literalLength));
 
 			for (var i = 0; i < levels; i++)
-				expression = new SqlExpression(new DbDataType(typeof(string)), "({0})", Precedence.Primary, expression);
+				expression = new SqlExpression(new DbDataType(typeof(string)), ParenthesizedTemplate, Precedence.Primary, expression);
 
 			return expression;
 		}
