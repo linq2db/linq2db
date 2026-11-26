@@ -762,13 +762,14 @@ namespace LinqToDB.Internal.Remote
 		// built for untrusted clients, process-wide: the shapes whose combinations of admitted values have no bound
 		static readonly HashSet<Type> _cappedTypes = new();
 
-		// a SqlRow, or a driver struct of more than one argument; Nullable<>, options, arrays and single-argument structs are
-		// bounded by the admitted values themselves
+		// a SqlRow, a driver struct of more than one argument, or a generic of a mapping assembly; Nullable<>, options, arrays
+		// and single-argument structs are bounded by the admitted values themselves
 		bool IsCapped(ConstructedTypeEntry entry)
 		{
 			var definition = entry.Definition;
 
-			return definition != null && (IsSqlRowDefinition(definition) || definition.IsValueType && definition.Assembly == _driverAssembly && entry.Arguments.Length > 1);
+			return definition != null && (IsSqlRowDefinition(definition) || definition.IsValueType && definition.Assembly == _driverAssembly && entry.Arguments.Length > 1
+				|| _entityAssemblies.Contains(definition.Assembly));
 		}
 
 		bool AdmitCapped(ConstructedTypeEntry entry)
@@ -783,7 +784,7 @@ namespace LinqToDB.Internal.Remote
 			}
 
 			Add(new RemoteRejection(RemoteRejectionReason.TypeNotAllowed, null, entry.Name, nameof(LinqService.MaxUntrustedConstructedTypes),
-				"Untrusted clients have built as many row and driver struct types as LinqService.MaxUntrustedConstructedTypes allows. Raise it, or restart the server."));
+				"Untrusted clients have built as many generic types as LinqService.MaxUntrustedConstructedTypes allows. Raise it, or restart the server."));
 
 			return false;
 		}
@@ -803,9 +804,22 @@ namespace LinqToDB.Internal.Remote
 			ConstructedTypeEntry { Type: { } built }  => IsAdmittedPlainDataType(built),
 			ConstructedTypeEntry { IsArray: true } c  => IsAdmittedValue(c) || FindExisting(c, _constructedMemberTypes.Value) != null || IsAdmittedDataType(c.Element),
 			ConstructedTypeEntry c                    => IsAdmittedValue(c) || FindExisting(c, _constructedMemberTypes.Value) != null
-				|| c.Definition == typeof(Nullable<>) && IsAdmittedDataType(c.Arguments[0]),
+				|| c.Definition == typeof(Nullable<>) && IsAdmittedDataType(c.Arguments[0])
+				|| IsAdmittedEntityGeneric(c),
 			_                                         => false,
 		};
+
+		// a generic entity: a closed type the server schema defines, or a definition in a mapping assembly over admitted
+		// arguments - capped, as the arguments nest without bound
+		bool IsAdmittedEntityGeneric(ConstructedTypeEntry entry)
+		{
+			if (FindExisting(entry, _definedTypes) != null)
+				return true;
+
+			return _entityAssemblies.Contains(entry.Definition!.Assembly)
+				&& entry.Arguments.All(IsAdmittedDataType)
+				&& AdmitCapped(entry);
+		}
 
 		// a built type in the DataType role: a value, a mapped entity, a member type of one, object, or Nullable<> or an array
 		// of any of them
@@ -881,7 +895,7 @@ namespace LinqToDB.Internal.Remote
 
 					entry.Type = entry.Rank == 1 ? element.MakeArrayType() : element.MakeArrayType(entry.Rank);
 				}
-				else if ((FindExisting(entry, _constructedScalars) ?? FindExisting(entry, _constructedMemberTypes.Value)) is { } existing)
+				else if ((FindExisting(entry, _constructedScalars) ?? FindExisting(entry, _constructedMemberTypes.Value) ?? FindExisting(entry, _definedTypes)) is { } existing)
 				{
 					entry.Type = existing;
 				}

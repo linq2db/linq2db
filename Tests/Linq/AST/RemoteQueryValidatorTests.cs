@@ -749,6 +749,90 @@ namespace Tests.AST
 			(await IsRejectedFor(capped, typeof(int[]), position)).ShouldBeFalse();
 		}
 
+		sealed class GenericEntity<T>
+		{
+			[PrimaryKey] public int Id    { get; set; }
+			[Column]     public T?  Value { get; set; }
+		}
+
+		static SqlSelectStatement SelectFromTableOf(MappingSchema schema, Type entityType, string member = "Id")
+		{
+			var table = new SqlTable(schema.GetEntityDescriptor(entityType));
+			var query = new SelectQuery();
+
+			query.From.Table(table, "t");
+			query.Select.Add(table.FindFieldByMemberName(member)!);
+
+			return new SqlSelectStatement(query);
+		}
+
+		// a table over a generic entity keeps its mapping: the definition is in a mapping assembly and every argument is
+		// admitted, or the server schema defines the closed type itself (here over a definition the server resolves by name
+		// but no mapping assembly declares)
+		[Test]
+		public void ConstructedEntityTypeKeepsItsMapping([Values("ValueArgument", "EnumArgument", "NestedEntity", "SchemaDefined")] string shape)
+		{
+			var schemaDefined = shape == "SchemaDefined";
+			var schema        = new MappingSchema();
+
+			if (schemaDefined)
+				new FluentMappingBuilder(schema).Entity<Tuple<int, string>>().HasTableName("SchemaGeneric").Property(static t => t.Item1).HasColumnName("Id").IsPrimaryKey().Build();
+
+			using var db = CreateConnection(schema);
+
+			var type = shape switch
+			{
+				"ValueArgument" => typeof(GenericEntity<int>),
+				"EnumArgument"  => typeof(GenericEntity<LocalEnum>),
+				"NestedEntity"  => typeof(GenericEntity<GenericEntity<int>>),
+				_               => typeof(Tuple<int, string>),
+			};
+
+			var query = RoundTrip(db, SelectFromTableOf(db.MappingSchema, type, schemaDefined ? "Item1" : "Id"), schemaDefined ? Untrusted(db) : Untrusted(db, _thisAssembly));
+
+			((SqlSelectStatement)query.Statement).SelectQuery.From.Tables[0].Source.ShouldBeOfType<SqlTable>().ObjectType.ShouldBe(type);
+		}
+
+		// the definition outside every mapping assembly and not defined by the schema: not built, so the table is unmapped and
+		// its name is client text
+		[Test]
+		public void ConstructedEntityTypeOutsideTheMappingIsRefused()
+		{
+			using var db = CreateConnection();
+
+			var exception = Shouldly.Should.Throw<RemoteRequestRejectedException>(() =>
+				RoundTrip(db, SelectFromTableOf(db.MappingSchema, typeof(GenericEntity<int>)), Untrusted(db)));
+
+			exception.Rejections.ShouldContain(static r => r.Kind == SqlTextKind.TableName);
+		}
+
+		// generic entity types are counted with the row types: their arguments nest without bound
+		[Test, NonParallelizable]
+		public async Task ConstructedEntityTypesAreCapped()
+		{
+			var position = nameof(LinqService.MaxUntrustedConstructedTypes);
+
+			async Task<bool> IsRejected(LinqService service, Type entityType)
+			{
+				using var db = CreateConnection();
+
+				return await ExecuteScalarFailure(service, Serialize(SelectFromTableOf(db.MappingSchema, entityType))) is RemoteRequestRejectedException rejected
+					&& rejected.Rejections.Any(r => r.NodeType == position);
+			}
+
+			var uncapped = new SchemaService(null) { MaxUntrustedConstructedTypes = 0 };
+			uncapped.MappingAssemblies.Add(_thisAssembly);
+
+			(await IsRejected(uncapped, typeof(GenericEntity<int>))).ShouldBeFalse();
+
+			var capped = new SchemaService(null) { MaxUntrustedConstructedTypes = 1 };
+			capped.MappingAssemblies.Add(_thisAssembly);
+
+			// a type the set holds is accepted; a new one is not
+			(await IsRejected(capped, typeof(GenericEntity<int>))).ShouldBeFalse();
+			(await IsRejected(capped, typeof(GenericEntity<GenericEntity<short>>))).ShouldBeTrue();
+		}
+
 		// a per-type static cache of the deserializer grows with every element type a request names, and its generic helper
 		// types are never unloaded; only the client-side converter cache stays
 		[Test]

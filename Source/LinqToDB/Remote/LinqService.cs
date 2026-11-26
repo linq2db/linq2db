@@ -112,10 +112,12 @@ namespace LinqToDB.Remote
 		public int MaxRequestWork { get; set; } = DefaultMaxRequestWork;
 
 		/// <summary>
-		/// Gets or sets how many distinct <c>Sql.SqlRow&lt;…&gt;</c> and multi-argument driver struct types (such as a provider's
-		/// generic range or tuple types) untrusted clients together may make the process build. Built types are never unloaded,
-		/// and their combinations of value types have no bound, so once the limit is reached a request naming a new one is
-		/// rejected until restart; types already built stay accepted. Default is 4096; <c>0</c> removes the limit.
+		/// Gets or sets how many distinct <c>Sql.SqlRow&lt;…&gt;</c> types, multi-argument driver struct types (such as a provider's
+		/// generic range or tuple types) and closed generic types of <see cref="MappingAssemblies"/> (generic entities) untrusted
+		/// clients together may make the process build. Built types are never unloaded, and their combinations of type arguments
+		/// have no bound, so once the limit is reached a request naming a new one is rejected until restart; types already built
+		/// stay accepted, and a closed generic type the server's mapping schema defines is never counted. Default is 4096;
+		/// <c>0</c> removes the limit.
 		/// </summary>
 		public int MaxUntrustedConstructedTypes { get; set; } = DefaultMaxUntrustedConstructedTypes;
 
