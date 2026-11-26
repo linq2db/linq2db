@@ -3708,12 +3708,20 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 			{
 				Str = str;
 
-				var fieldCount  = ReadInt();
+				var fieldCount = ReadResponseCount();
+				var rowCount   = ReadResponseCount();
+
+				// the server writes every name, type and cell with at least one character: a count the rest of the text
+				// cannot hold is refused before anything is allocated by it
+				var remaining = Str.Length - Pos;
+
+				if (fieldCount > remaining || rowCount > remaining || (long)fieldCount * rowCount > remaining)
+					throw Malformed();
 
 				var result = new LinqServiceResult
 				{
 					FieldCount   = fieldCount,
-					RowCount     = ReadInt(),
+					RowCount     = rowCount,
 					QueryID      = new Guid(ReadString()!),
 					FieldNames   = new string[fieldCount],
 					FieldTypes   = new Type  [fieldCount],
@@ -3740,6 +3748,30 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 
 				return result;
 			}
+
+			// a non-negative int, without the wrap-around of ReadInt
+			int ReadResponseCount()
+			{
+				Get(' ');
+
+				var value  = 0L;
+				var digits = 0;
+
+				for (; Pos < Str.Length && Peek() is >= '0' and <= '9'; Pos++, digits++)
+				{
+					value = value * 10 + (Peek() - '0');
+
+					if (value > int.MaxValue)
+						throw Malformed();
+				}
+
+				if (digits == 0)
+					throw Malformed();
+
+				return (int)value;
+			}
+
+			static LinqToDBException Malformed() => new("Malformed remote response.");
 		}
 
 		#endregion
