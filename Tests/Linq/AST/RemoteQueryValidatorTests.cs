@@ -2815,9 +2815,13 @@ namespace Tests.AST
 		// client serializer walks every path of a shared tree: the unshared sum is serialized and each right operand re-pointed
 		// at the left one; the right-hand values stay behind unreferenced.
 		static string SharedDoublingSumRequest(int depth)
+			=> ShareRightOperands(Serialize(SelectOf(NestedSum(depth))), depth);
+
+		// re-points the right operand of each of the wire's NestedSum levels at its left one
+		static string ShareRightOperands(string wire, int depth)
 		{
 			var binary  = ((int)QueryElementType.SqlBinaryExpression).ToString(CultureInfo.InvariantCulture);
-			var lines   = Serialize(SelectOf(NestedSum(depth))).Split('\n');
+			var lines   = wire.Split('\n');
 			var rewired = 0;
 
 			for (var i = 0; i < lines.Length; i++)
@@ -4156,7 +4160,8 @@ namespace Tests.AST
 
 			var data = Serialize(FieldCycleCte(12));
 
-			// the preparation alone: its walks do not follow the cycle, so it stays small
+			// the preparation alone: its type walks do not follow the cycle and its nullability walks stop at the anchor's
+			// NULLs, so it stays small
 			long prepared;
 
 			using (var probe = new BudgetProbe(long.MaxValue))
@@ -4165,12 +4170,13 @@ namespace Tests.AST
 
 				prepared = probe.Used;
 
-				probe.UnitsAt("CutEdgeArrival").ShouldBeLessThan(100);
+				probe.UnitsAt("CutEdgeArrival").ShouldBeLessThan(1_000);
 				prepared.ShouldBeLessThan(100_000);
 			}
 
-			// so only the result-type step can cross this limit
-			var service = new SchemaService(null) { TrustedClient = true, MaxRequestWork = checked((int)(prepared * 11 / 10)) };
+			// so only the result-type step can cross this limit; the service's own preparation charges more than this one
+			// (at 1.1 times it crossed in GetCommand), the cycle walk vastly more
+			var service = new SchemaService(null) { TrustedClient = true, MaxRequestWork = checked((int)(prepared * 2)) };
 			var run     = Task.Run(() => service.ExecuteReaderAsync(null, data));
 
 			// a ceiling, not a speed bound: the unbounded walk takes hours at 12 fields
@@ -4180,6 +4186,99 @@ namespace Tests.AST
 
 			failure.Message.ShouldContain("(CutEdgeArrival)");
 			failure.StackTrace!.ShouldContain("GetResultFieldType");
+		}
+
+		// a CTE field's column is a delayed link, not a read edge, so a column reached only through it is outside the
+		// request's expanded size: here a column of a query nothing else reads, topped by a shared doubling sum. The client
+		// serializer writes only what the statement reaches, so the query is serialized as a second CTE's body and that CTE
+		// is then dropped from the WITH list.
+		static string CteColumnTowerRequest(int depth)
+		{
+			var cte  = new CteClause(null, typeof(LocalEntity), isRecursive: false, "CTE_TOWER");
+			var body = new SelectQuery();
+
+			body.Select.AddNew(new SqlValue(1));
+			cte.Body = body;
+
+			var detached = new SelectQuery();
+			detached.Select.AddNew(NestedSum(depth));
+
+			var decoy = new CteClause(detached, typeof(LocalEntity), isRecursive: false, "CTE_DECOY");
+			decoy.Fields.Add(new SqlCteField(new DbDataType(typeof(int)), "f0") { Column = detached.Select.Columns[0] });
+
+			var field = new SqlCteField(new DbDataType(typeof(int)), "f0") { Column = detached.Select.Columns[0] };
+			cte.Fields.Add(field);
+
+			var result    = new SqlCteTable(cte, typeof(LocalEntity));
+			var reference = new SqlCteTableField(field);
+			var query     = new SelectQuery();
+
+			result.Add(reference);
+			query.From.Table(result, "c");
+			query.Select.AddNew(reference);
+
+			// the decoy first: the serializer writes a column met through a CTE field without its expression
+			var with = new SqlWithClause();
+			with.Clauses.Add(decoy);
+			with.Clauses.Add(cte);
+
+			var withType = ((int)QueryElementType.WithClause).ToString(CultureInfo.InvariantCulture);
+			var lines    = Serialize(new SqlSelectStatement(query) { With = with }).Split('\n');
+			var dropped  = 0;
+
+			for (var i = 0; i < lines.Length; i++)
+			{
+				// index, element type, clause count, clause indexes
+				var tokens = lines[i].Split(' ');
+
+				if (tokens.Length == 5 && tokens[1] == withType && tokens[2] == "2")
+				{
+					lines[i] = string.Join(" ", tokens[0], tokens[1], "1", tokens[4]);
+					dropped++;
+				}
+			}
+
+			dropped.ShouldBe(1);
+
+			return ShareRightOperands(string.Join("\n", lines), depth);
+		}
+
+		[Test]
+		public async Task CteFieldColumnTowerIsChargedToTheRequest([Values] bool trusted)
+		{
+			var service = new SchemaService(null) { TrustedClient = trusted, MaxRequestWork = 100_000 };
+			var data    = CteColumnTowerRequest(40);
+			var run     = Task.Run(() => service.ExecuteReaderAsync(null, data));
+
+			// a ceiling, not a speed bound: 2^40 nodes for an uncharged walk
+			((IAsyncResult)run).AsyncWaitHandle.WaitOne(TimeSpan.FromSeconds(60)).ShouldBeTrue();
+
+			var failure = await FailureOf(run);
+
+			if (trusted)
+			{
+				failure.ShouldBeOfType<LinqToDBException>();
+				failure.Message.ShouldContain(nameof(LinqService.MaxRequestWork));
+			}
+			else
+			{
+				failure.ShouldBeOfType<RemoteRequestRejectedException>()
+					.Rejections[0].Reason
+					.ShouldBe(RemoteRejectionReason.RequestTooComplex);
+			}
+		}
+
+		static async Task<Exception?> FailureOf(Task run)
+		{
+			try
+			{
+				await run;
+				return null;
+			}
+			catch (Exception ex)
+			{
+				return ex;
+			}
 		}
 
 #if NET

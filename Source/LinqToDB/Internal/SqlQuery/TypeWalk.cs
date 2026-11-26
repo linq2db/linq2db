@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 
 using LinqToDB.Internal.Common;
@@ -76,12 +75,7 @@ namespace LinqToDB.Internal.SqlQuery
 		/// <summary>Charges a crossing of a link that can close a cycle: a CTE field to its column, a CTE to its body, a column to its set-operator branch.</summary>
 		public void Arrive(object? target)
 		{
-			if (_budget == null)
-				return;
-
-			var size = target != null && _budget.ExpandedSizes?.TryGetValue(target, out var expanded) == true ? Math.Max(expanded, 1) : 1;
-
-			_budget.Charge(RemoteChargeSite.CutEdgeArrival, size);
+			_budget?.ChargeArrival(target);
 		}
 
 		public readonly record struct Frame(bool MetCut, int Calls);

@@ -43,7 +43,14 @@ namespace LinqToDB.Internal.SqlQuery
 			=> ReferenceEquals(this, other);
 
 		public override bool CanBeNullable(NullabilityContext nullability)
-			=> Column?.CanBeNullable(nullability) ?? true;
+		{
+			if (Column == null)
+				return true;
+
+			nullability.ArriveAt(Column);
+
+			return Column.CanBeNullable(nullability);
+		}
 
 		public override QueryElementType ElementType => QueryElementType.SqlCteField;
 

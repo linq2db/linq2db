@@ -140,6 +140,12 @@ namespace LinqToDB.Internal.SqlQuery
 				&& CanBeNullSource(column.Parent!, alwaysMatchingIsInner: true) == false;
 		}
 
+		/// <summary>Charges a crossing of a link outside the remote request's expanded size, such as a CTE field to its column.</summary>
+		internal void ArriveAt(object target)
+		{
+			_budget?.ChargeArrival(target);
+		}
+
 		/// <summary>
 		/// Returns wether expression could contain null values or not.
 		/// </summary>

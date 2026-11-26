@@ -91,6 +91,14 @@ namespace LinqToDB.Internal.Remote
 				Charge(site, (length + RequestShapeCheck.CharactersPerUnit - 1) / RequestShapeCheck.CharactersPerUnit);
 		}
 
+		/// <summary>Charges a crossing of a link the expanded size does not follow (one that can close a cycle): the target's expanded size.</summary>
+		public void ChargeArrival(object? target)
+		{
+			var size = target != null && ExpandedSizes?.TryGetValue(target, out var expanded) == true ? Math.Max(expanded, 1) : 1;
+
+			Charge(RemoteChargeSite.CutEdgeArrival, size);
+		}
+
 		void Throw()
 		{
 			var what = string.Create(CultureInfo.InvariantCulture, $"more than {Limit} work units ({CrossingSite})");
