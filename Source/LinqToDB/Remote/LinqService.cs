@@ -93,7 +93,7 @@ namespace LinqToDB.Remote
 
 		/// <summary>
 		/// Gets or sets the deepest nesting a remote request may have, counted over the query elements it sends. A deeper request
-		/// is rejected before the server walks it, so that it cannot exhaust the server's stack. Default is 256; <c>0</c> disables
+		/// is rejected before the server walks it, so that it cannot exhaust the server's stack. Default is 512; <c>0</c> disables
 		/// the check. Applies to trusted clients too.
 		/// </summary>
 		/// <remarks>
@@ -104,7 +104,7 @@ namespace LinqToDB.Remote
 		/// <summary>
 		/// Gets or sets the work, in abstract units, the server may do for one remote request while it reads and renders it.
 		/// The request is rejected once it needs more, so that a small request cannot keep the server busy for long. Default is
-		/// 16,777,216; <c>0</c> disables the limit. Applies to trusted clients too.
+		/// 524,288; <c>0</c> disables the limit. Applies to trusted clients too.
 		/// </summary>
 		/// <remarks>
 		/// Large text values cost units in proportion to their length each time the server copies or renders them.
@@ -123,8 +123,9 @@ namespace LinqToDB.Remote
 
 		internal const int DefaultMaxUntrustedConstructedTypes = 4096;
 
-		internal const int DefaultMaxQueryDepth  = 256;
-		internal const int DefaultMaxRequestWork = 1 << 24;
+		// four times the deepest (66) and the most work (130,391) measured over legitimate requests, as powers of two
+		internal const int DefaultMaxQueryDepth  = 512;
+		internal const int DefaultMaxRequestWork = 1 << 19;
 
 		void CheckConfiguration(string? configuration)
 		{

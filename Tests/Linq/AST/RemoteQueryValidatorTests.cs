@@ -3013,7 +3013,8 @@ namespace Tests.AST
 
 		// the recursions with no stack guard of their own (nullability, the type walks, a column's type and alias, the alias
 		// pass, the result-type loop after execution) follow links the depth check counts: a request at the default depth
-		// completes on a 1 MB stack (measured: each shape overflows it at eight times the default)
+		// completes on a 1 MB stack (measured: each shape fits at a depth of 1024 and overflows at 2048). No work budget: the
+		// stack is what is tested, and a long column chain costs more nullability work than the default allows.
 		[Test]
 		public void RequestAtTheDefaultDepthFitsAOneMegabyteStack([Values("ColumnChain", "SetOperatorChain", "CteChain")] string shape)
 		{
@@ -3023,13 +3024,13 @@ namespace Tests.AST
 
 			size.ShouldBeGreaterThan(0);
 
-			var service = new SchemaService(null) { TrustedClient = true };
+			var service = new SchemaService(null) { TrustedClient = true, MaxRequestWork = 0 };
 
 			OnOneMegabyteStack(() => service.ExecuteReaderAsync(null, data).GetAwaiter().GetResult());
 		}
 
-		// T0 JOIN (T1 JOIN (T2 ...)): Access parenthesizes joins, counting them recursively first (measured: eight times the
-		// default still fits; the builder's own join recursion has a stack guard)
+		// T0 JOIN (T1 JOIN (T2 ...)): Access parenthesizes joins, counting them recursively first (measured: a depth of 2048
+		// still fits; the builder's own join recursion has a stack guard)
 		[Test]
 		public void JoinNestAtTheDefaultDepthFitsAOneMegabyteStack()
 		{
