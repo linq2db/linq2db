@@ -2,6 +2,10 @@
 using System.Data.Linq;
 using System.Data.SqlTypes;
 using System.Globalization;
+using System.Linq;
+using System.Text;
+using System.Xml;
+using System.Xml.Linq;
 
 using LinqToDB.Common;
 using LinqToDB.Internal.Conversion;
@@ -582,6 +586,72 @@ namespace Tests.Common
 			public decimal? Amount;
 
 			public static explicit operator CustomMoneyType(decimal? amount) => new () { Amount = amount };
+		}
+
+		static readonly string[] _xmlElementTexts =
+		[
+			"<r />",
+			"<r>text</r>",
+			"<r a=\"1\" b='2' />",
+			"<r><c>1</c><c>2</c></r>",
+			"<r>\n  <c>indented</c>\n  <c />\n</r>",
+			"<r>  spaced text  </r>",
+			"<r> <c/> </r>",
+			"<r xmlns=\"urn:a\"><c /></r>",
+			"<p:r xmlns:p=\"urn:p\" p:a=\"1\"><p:c /></p:r>",
+			"<r xmlns:a=\"urn:a\" xmlns:b=\"urn:b\"><a:c><b:d /></a:c></r>",
+			"<r><![CDATA[<not markup> & ]]></r>",
+			"<r><!-- comment --><c /></r>",
+			"<r>&lt;&gt;&amp;&quot;&apos;</r>",
+			"<r>&#65;&#x42;</r>",
+			"<?xml version=\"1.0\" encoding=\"utf-8\"?><r />",
+			"<r><?pi data?></r>",
+			"<r xml:space=\"preserve\">  <c />  </r>",
+			"<r>mixed <b>bold</b> tail</r>",
+			"<r>\u00e9\u4e2d</r>",
+			"<r a=\"&#10;line\" />",
+		];
+
+		// a DTD-free text gives the tree XElement.Parse gives
+		[Test]
+		public void XmlElementTextIsReadAsParseReadsIt([ValueSource(nameof(_xmlElementTexts))] string text)
+		{
+			var element = ConvertTo<XElement>.From(text);
+
+			element.ToString(SaveOptions.DisableFormatting).ShouldBe(XElement.Parse(text).ToString(SaveOptions.DisableFormatting));
+
+			MappingSchema.Default.ChangeTypeTo<XElement>(text).ToString(SaveOptions.DisableFormatting)
+				.ShouldBe(XElement.Parse(text).ToString(SaveOptions.DisableFormatting));
+		}
+
+		// as for XDocument and XmlDocument, a DTD is prohibited: an XElement is built from text a database column, a remote
+		// request or a remote response supplies
+		[Test]
+		public void XmlElementTextWithADtdIsRefused()
+		{
+			Shouldly.Should.Throw<XmlException>(() => ConvertTo<XElement>.From("<!DOCTYPE a [<!ENTITY x \"y\">]><a>&x;</a>"));
+		}
+
+		[Test]
+		public void XmlElementEntityExpansionIsNotPerformed()
+		{
+			// ten levels of ten references each: 10^10 characters once expanded
+			var dtd = new StringBuilder("<!DOCTYPE r [<!ENTITY e0 \"x\">");
+
+			for (var i = 1; i <= 10; i++)
+				dtd.Append(FormattableString.Invariant($"<!ENTITY e{i} \"{string.Concat(Enumerable.Repeat(FormattableString.Invariant($"&e{i - 1};"), 10))}\">"));
+
+			var payload = dtd.Append("]><r>&e10;</r>").ToString();
+
+#if NET
+			var allocated = GC.GetAllocatedBytesForCurrentThread();
+#endif
+
+			Shouldly.Should.Throw<XmlException>(() => ConvertTo<XElement>.From(payload));
+
+#if NET
+			(GC.GetAllocatedBytesForCurrentThread() - allocated).ShouldBeLessThan(16L * 1024 * 1024);
+#endif
 		}
 	}
 }

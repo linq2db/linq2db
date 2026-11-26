@@ -934,6 +934,53 @@ namespace Tests.AST
 				.Rejections.ShouldContain(r => r.Reason == RemoteRejectionReason.TypeNotAllowed);
 		}
 
+		// a trusted server reads an XElement value: its text is parsed with a DTD prohibited, so nothing is expanded
+		[Test]
+		public void XmlElementWithEntitiesIsNotExpandedWhenTrusted([Values] bool expanding)
+		{
+			using var db = CreateConnection();
+
+			var wire = Serialize(SelectOf(new SqlValue(new DbDataType(typeof(XElement), DataType.Xml), new XElement("r", "inert"))));
+
+			string payload;
+
+			if (expanding)
+			{
+				// ten levels of ten references each: 10^10 characters once expanded
+				var dtd = new StringBuilder("<!DOCTYPE r [<!ENTITY e0 \"x\">");
+				for (var i = 1; i <= 10; i++)
+					dtd.Append(FormattableString.Invariant($"<!ENTITY e{i} \"{string.Concat(Enumerable.Repeat(FormattableString.Invariant($"&e{i - 1};"), 10))}\">"));
+				payload = dtd.Append("]><r>&e10;</r>").ToString();
+			}
+			else
+				payload = "<!DOCTYPE r [<!ENTITY e \"inert\">]><r>&e;</r>";
+
+			var element = "inert";
+			var hostile = wire.Replace(
+				FormattableString.Invariant($"{element.Length}:{element}"),
+				FormattableString.Invariant($"{payload.Length}:{payload}"));
+
+			hostile.ShouldNotBe(wire);
+
+#if NET
+			var allocated = GC.GetAllocatedBytesForCurrentThread();
+#endif
+
+			var exception = Shouldly.Should.Throw<Exception>(() => DeserializeWire(db, hostile));
+
+#if NET
+			(GC.GetAllocatedBytesForCurrentThread() - allocated).ShouldBeLessThan(16L * 1024 * 1024);
+#endif
+
+			for (Exception? e = exception; ; e = e.InnerException)
+			{
+				e.ShouldNotBeNull(exception.ToString());
+
+				if (e is XmlException)
+					break;
+			}
+		}
+
 		// written on the wire: an array whose element record names another type than the array's element type. Recorded on
 		// the source that converted each element with (T) unboxing (U-28): the element check keeps that behaviour, except that
 		// a null into a non-nullable value type, a NullReferenceException there, is a SerializationException as other

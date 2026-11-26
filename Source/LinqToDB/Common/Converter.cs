@@ -47,6 +47,14 @@ namespace LinqToDB.Common
 			return XDocument.Load(reader);
 		}
 
+		// as CreateXDocument: XElement.Parse, reached otherwise through the type's Parse method, processes a DTD
+		static XElement CreateXElement(string str)
+		{
+			using var reader = XmlReader.Create(new StringReader(str), new XmlReaderSettings() { XmlResolver = null, IgnoreWhitespace = true });
+
+			return XElement.Load(reader);
+		}
+
 		static Converter()
 		{
 			SetConverter<string,         char>          (v => v.Length == 0 ? '\0' : v[0]);
@@ -57,6 +65,7 @@ namespace LinqToDB.Common
 			SetConverter<DateTimeOffset, DateTime>      (v => v.LocalDateTime);
 			SetConverter<string,         XmlDocument>   (v => CreateXmlDocument(v));
 			SetConverter<string,         XDocument>     (v => CreateXDocument(v));
+			SetConverter<string,         XElement>      (v => CreateXElement(v));
 			SetConverter<string,         byte[]>        (v => Convert.FromBase64String(v));
 			SetConverter<byte[],         string>        (v => Convert.ToBase64String(v));
 			SetConverter<TimeSpan,       DateTime>      (v => DateTime.MinValue + v);
