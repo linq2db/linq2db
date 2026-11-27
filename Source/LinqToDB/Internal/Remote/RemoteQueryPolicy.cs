@@ -7,6 +7,7 @@ using System.Numerics;
 using System.Reflection;
 using System.Threading.Tasks;
 using System.Xml;
+using System.Xml.Linq;
 
 using LinqToDB.Analyzers;
 using LinqToDB.Common;
@@ -979,6 +980,9 @@ namespace LinqToDB.Internal.Remote
 		/// <summary>Characters of the longest <see cref="BigInteger"/> value an untrusted client may send: wider than every provider's widest integer.</summary>
 		internal const int MaxBigIntegerTextLength = 4096;
 
+		/// <summary>Namespace declarations in the largest XML value an untrusted client may send.</summary>
+		internal const int MaxXmlNamespaceDeclarations = 1024;
+
 		/// <summary>
 		/// Whether a value may be converted from its text: an <see cref="XmlDocument"/> parses in time quadratic in its size, and
 		/// a <see cref="BigInteger"/> in time quadratic in its digits on .NET Framework, so neither is converted for an untrusted
@@ -991,6 +995,18 @@ namespace LinqToDB.Internal.Remote
 			if (unwrapped == typeof(XmlDocument))
 			{
 				Reject(RemoteRejectionReason.TypeNotAllowed, type, RemoteTypeRole.Value, "XmlDocument values are not accepted from untrusted clients. Send an XDocument.");
+				return false;
+			}
+
+			// nested namespace scopes make XDocument parsing grow faster than the text too (U-29: about 50 s at 1.3 MB)
+			if ((unwrapped == typeof(XDocument) || unwrapped == typeof(XElement))
+				&& text != null
+				&& SerializationConverter.CountXmlNamespaceDeclarations(text, MaxXmlNamespaceDeclarations) > MaxXmlNamespaceDeclarations)
+			{
+				RejectTooComplex(
+					string.Create(CultureInfo.InvariantCulture, $"an XML value with more than {MaxXmlNamespaceDeclarations} namespace declarations"),
+					nameof(RemoteTypeRole.Value),
+					string.Create(CultureInfo.InvariantCulture, $"XML values with more than {MaxXmlNamespaceDeclarations} namespace declarations are not accepted from untrusted clients."));
 				return false;
 			}
 

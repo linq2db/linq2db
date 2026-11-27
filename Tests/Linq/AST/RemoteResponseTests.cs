@@ -398,6 +398,53 @@ namespace Tests.AST
 				.ShouldBe(System.Numerics.BigInteger.Parse(text, CultureInfo.InvariantCulture));
 		}
 
+		static string NestedNamespaceText(int count)
+		{
+			var text = new StringBuilder();
+
+			for (var i = 0; i < count; i++)
+				text.Append(FormattableString.Invariant($"<p{i}:e xmlns:p{i}=\"u{i}\">"));
+			for (var i = count - 1; i >= 0; i--)
+				text.Append(FormattableString.Invariant($"</p{i}:e>"));
+
+			return text.ToString();
+		}
+
+		// nested namespace scopes in an XML response value: the client parses it in time that grows faster than the text
+		[Test]
+		public void ResponseXmlWithManyNamespacesIsRefused([Values("System.Xml.Linq.XDocument", "System.Xml.Linq.XElement", "System.Xml.XmlDocument")] string type)
+		{
+			var (keepAlive, remote) = PlainRowContext("text");
+
+			using (keepAlive)
+			using (remote)
+			{
+				remote.Rewrite = response => Retype(response, 1, type, NestedNamespaceText(1025));
+
+				var exception = Shouldly.Should.Throw<Exception>(() => remote.GetTable<PlainRow>().ToList());
+
+				for (Exception? e = exception; ; e = e.InnerException)
+				{
+					e.ShouldNotBeNull(exception.ToString());
+
+					if (e is LinqToDBException && e.Message.Contains(nameof(LinqToDB.Common.Configuration.LinqService.MaxXmlNamespaceDeclarations), StringComparison.Ordinal))
+						break;
+				}
+			}
+		}
+
+		[Test]
+		public void ResponseXmlWithinTheNamespaceLimitIsRead()
+		{
+			DeserializeValue(typeof(System.Xml.Linq.XDocument), NestedNamespaceText(1024)).ShouldNotBeNull();
+		}
+
+		[Test]
+		public void LocalXmlConversionIsNotLimited()
+		{
+			LinqToDB.Common.ConvertTo<System.Xml.Linq.XDocument>.From(NestedNamespaceText(2000)).ShouldNotBeNull();
+		}
+
 		// a value read from a database is not limited
 		[Test]
 		public void LocalBigIntegerConversionIsNotLimited()

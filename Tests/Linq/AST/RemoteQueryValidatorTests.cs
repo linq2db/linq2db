@@ -638,6 +638,75 @@ namespace Tests.AST
 			}
 		}
 
+		// nested namespace scopes: parsing takes time that grows faster than the text (tens of seconds at about a megabyte)
+		static XDocument NestedNamespaces(int count)
+		{
+			var text = new StringBuilder();
+
+			for (var i = 0; i < count; i++)
+				text.Append(FormattableString.Invariant($"<p{i}:e xmlns:p{i}=\"u{i}\">"));
+			for (var i = count - 1; i >= 0; i--)
+				text.Append(FormattableString.Invariant($"</p{i}:e>"));
+
+			return XDocument.Parse(text.ToString());
+		}
+
+		[Test]
+		public void XmlValueWithManyNamespacesIsRefusedWhenUntrusted([Values(1024, 1025)] int declarations)
+		{
+			using var db = CreateConnection();
+
+			var statement = SelectOf(new SqlValue(new DbDataType(typeof(XDocument), DataType.Xml), NestedNamespaces(declarations)));
+
+			if (declarations <= 1024)
+				RoundTrip(db, statement, Untrusted(db));
+			else
+				Shouldly.Should.Throw<RemoteRequestRejectedException>(() => RoundTrip(db, statement, Untrusted(db)))
+					.Rejections[0].Reason.ShouldBe(RemoteRejectionReason.RequestTooComplex);
+		}
+
+		[Test]
+		public void XmlValueWithManyNamespacesIsRefusedWhenTrusted([Values(1024, 1025)] int declarations)
+		{
+			using var db = CreateConnection();
+
+			var statement = SelectOf(new SqlValue(new DbDataType(typeof(XDocument), DataType.Xml), NestedNamespaces(declarations)));
+
+			if (declarations <= 1024)
+				RoundTrip(db, statement, null);
+			else
+			{
+				var exception = Shouldly.Should.Throw<Exception>(() => RoundTrip(db, statement, null));
+
+				for (Exception? e = exception; ; e = e.InnerException)
+				{
+					e.ShouldNotBeNull(exception.ToString());
+
+					if (e is LinqToDBException && e.Message.Contains(nameof(LinqToDB.Common.Configuration.LinqService.MaxXmlNamespaceDeclarations), StringComparison.Ordinal))
+						break;
+				}
+			}
+		}
+
+		[Test, NonParallelizable]
+		public void XmlNamespaceLimitCanBeLiftedWhenTrusted()
+		{
+			using var db = CreateConnection();
+
+			var previous = LinqToDB.Common.Configuration.LinqService.MaxXmlNamespaceDeclarations;
+
+			LinqToDB.Common.Configuration.LinqService.MaxXmlNamespaceDeclarations = 0;
+
+			try
+			{
+				RoundTrip(db, SelectOf(new SqlValue(new DbDataType(typeof(XDocument), DataType.Xml), NestedNamespaces(2000))), null);
+			}
+			finally
+			{
+				LinqToDB.Common.Configuration.LinqService.MaxXmlNamespaceDeclarations = previous;
+			}
+		}
+
 		[Test]
 		public void XmlDocumentIsAccepted()
 		{

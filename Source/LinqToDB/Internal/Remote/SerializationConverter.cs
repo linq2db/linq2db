@@ -2,6 +2,8 @@
 using System.Globalization;
 using System.Linq.Expressions;
 using System.Numerics;
+using System.Xml;
+using System.Xml.Linq;
 
 using LinqToDB.Common;
 using LinqToDB.Expressions;
@@ -87,6 +89,28 @@ namespace LinqToDB.Internal.Remote
 				throw new LinqToDBException(string.Create(CultureInfo.InvariantCulture, $"Remote BigInteger value of {digits} digits exceeds Configuration.LinqService.{nameof(LinqToDB.Common.Configuration.LinqService.MaxBigIntegerDigits)} ({limit})."));
 		}
 
+		/// <summary>
+		/// Occurrences of <c>xmlns</c> in the text: never fewer than its namespace declarations, whose nested scopes make XML
+		/// parsing grow faster than the text. Counting stops past <paramref name="limit"/>.
+		/// </summary>
+		internal static int CountXmlNamespaceDeclarations(string text, int limit)
+		{
+			var count = 0;
+
+			for (var i = text.IndexOf("xmlns", StringComparison.Ordinal); i >= 0 && count <= limit; i = text.IndexOf("xmlns", i + 5, StringComparison.Ordinal))
+				count++;
+
+			return count;
+		}
+
+		static void CheckXmlNamespaceDeclarations(string value)
+		{
+			var limit = LinqToDB.Common.Configuration.LinqService.MaxXmlNamespaceDeclarations;
+
+			if (limit > 0 && CountXmlNamespaceDeclarations(value, limit) > limit)
+				throw new LinqToDBException(string.Create(CultureInfo.InvariantCulture, $"Remote XML value declares more than {limit} namespaces, the limit of Configuration.LinqService.{nameof(LinqToDB.Common.Configuration.LinqService.MaxXmlNamespaceDeclarations)}."));
+		}
+
 		public static object? Deserialize(MappingSchema ms, Type to, string? value)
 		{
 			if (value == null)
@@ -100,6 +124,8 @@ namespace LinqToDB.Internal.Remote
 			// every caller reads text another process wrote: a trusted client's request, or a server's response
 			if (to == typeof(BigInteger))
 				CheckBigIntegerDigits(value);
+			else if (to == typeof(XDocument) || to == typeof(XElement) || to == typeof(XmlDocument))
+				CheckXmlNamespaceDeclarations(value);
 
 			var converter = _deserializeConverters.GetOrCreate(
 				(to, ((IConfigurationID)ms).ConfigurationID),

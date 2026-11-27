@@ -570,6 +570,16 @@ namespace LinqToDB.Common
 			/// Default value: <c>4096</c>, wider than every provider's widest integer.
 			/// </summary>
 			public static int MaxBigIntegerDigits = 4096;
+
+			/// <summary>
+			/// Most namespace declarations (<c>xmlns</c>) in an XML value a remote context reads from text, as an
+			/// <see cref="System.Xml.Linq.XDocument"/>, <see cref="System.Xml.Linq.XElement"/> or <see cref="System.Xml.XmlDocument"/>:
+			/// on the server from a trusted client's request (an untrusted client is limited to 1024 regardless), and on the client
+			/// from the server's response. Parsing takes time that grows faster than the text with nested namespace scopes. Values
+			/// read from a database are not limited. <c>0</c> means no limit.
+			/// Default value: <c>1024</c>.
+			/// </summary>
+			public static int MaxXmlNamespaceDeclarations = 1024;
 		}
 
 		/// <summary>
