@@ -47,6 +47,8 @@ namespace LinqToDB.EntityFrameworkCore.Tests
 				// per context — the scenario where linq2db's model-instance-keyed schema
 				// cache misses. With provider caching on, EF shares one model and the bug hides.
 				.EnableServiceProviderCaching(false)
+				// the count is process-wide: other tests' providers count towards it
+				.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
 				.UseSqlite("Data Source=:memory:")
 				.Options;
 

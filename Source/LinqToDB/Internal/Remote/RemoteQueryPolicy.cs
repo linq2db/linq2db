@@ -245,19 +245,30 @@ namespace LinqToDB.Internal.Remote
 				{
 					members = type.GetMembers(BindingFlags.Public | BindingFlags.Instance);
 				}
-				catch (Exception ex) when (ex is TypeLoadException or FileNotFoundException or FileLoadException)
+				catch (Exception ex) when (ex is TypeLoadException or FileNotFoundException or FileLoadException or BadImageFormatException)
 				{
 					continue;
 				}
 
 				foreach (var member in members)
 				{
-					var memberType = member switch
+					Type? memberType;
+
+					// a member typed in an assembly this process cannot load (a driver for another platform, as x64-only
+					// Oracle.DataAccess in an x86 process) fails when its type is read: no request can construct that type
+					try
 					{
-						PropertyInfo property => property.PropertyType,
-						FieldInfo    field    => field.FieldType,
-						_                     => null,
-					};
+						memberType = member switch
+						{
+							PropertyInfo property => property.PropertyType,
+							FieldInfo    field    => field.FieldType,
+							_                     => null,
+						};
+					}
+					catch (Exception ex) when (ex is TypeLoadException or FileNotFoundException or FileLoadException or BadImageFormatException)
+					{
+						continue;
+					}
 
 					if (memberType is { ContainsGenericParameters: false })
 						result.Add(memberType);

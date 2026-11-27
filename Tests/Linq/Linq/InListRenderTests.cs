@@ -125,8 +125,11 @@ namespace Tests.Linq
 		}
 
 		// The tested expression is checked for a stored column once per predicate, not once per item.
-		[Test, SkipCI, Performance]
-		public void LargeTestedExpressionOverLargeListRendersInLinearTime([Values("SQLite", "Ydb")] string providerName)
+		[TestCase("SQLite"), SkipCI, Performance]
+#if !NETFRAMEWORK
+		[TestCase("Ydb")]
+#endif
+		public void LargeTestedExpressionOverLargeListRendersInLinearTime(string providerName)
 		{
 			var values = Enumerable.Range(1, 4000).Select(i => (decimal)i).ToArray();
 
@@ -137,6 +140,8 @@ namespace Tests.Linq
 		// YDB strips NULL items from the list before rendering it, in one pass: eight times the items measured 3.7 times
 		// the time, a RemoveAt per NULL 32 times. Compared as a ratio of the fastest of three renders at each size, so the
 		// machine's load, which stretches both, mostly cancels out.
+		// YDB has no .NET Framework client
+#if !NETFRAMEWORK
 		[Test, NonParallelizable, SkipCI, Performance]
 		public void AlternatingNullListRendersInLinearTimeOnYdb()
 		{
@@ -160,5 +165,6 @@ namespace Tests.Linq
 			sql.ShouldContain("Ids0_3");
 			sql.ShouldNotContain("Ids0_4");
 		}
+#endif
 	}
 }

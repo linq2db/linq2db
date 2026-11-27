@@ -3930,8 +3930,11 @@ namespace Tests.AST
 			return new SqlSelectStatement(query);
 		}
 
-		[Test]
-		public void CollectionElementsAreCharged([Values("SQLite", "Ydb")] string provider)
+		[TestCase("SQLite")]
+#if !NETFRAMEWORK
+		[TestCase("Ydb")]
+#endif
+		public void CollectionElementsAreCharged(string provider)
 		{
 			using var db = provider == "SQLite"
 				? CreateConnection()
