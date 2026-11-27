@@ -31,6 +31,8 @@ namespace LinqToDB.Internal.Remote
 			"mscorlib", "netstandard", "System.Private.CoreLib", "System.Runtime",
 		};
 
+		internal static bool IsCoreLibraryName(string name) => _coreLibraryNames.Contains(name);
+
 		// LinqToDB.FSharp maps F# options as nullable columns. Only these generic definitions of FSharp.Core are accepted; their
 		// type argument resolves through the same rules, as an array element does.
 		const string FSharpCoreName = "FSharp.Core";

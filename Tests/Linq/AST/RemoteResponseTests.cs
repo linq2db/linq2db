@@ -1,9 +1,16 @@
 using System;
+using System.Globalization;
+using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 
 using LinqToDB;
+using LinqToDB.Data;
+using LinqToDB.DataProvider.SQLite;
 using LinqToDB.Mapping;
 using LinqToDB.Remote;
 
@@ -107,6 +114,261 @@ namespace Tests.AST
 #if NET
 			(GC.GetAllocatedBytesForCurrentThread() - allocated).ShouldBeLessThan(1024L * 1024);
 #endif
+		}
+
+		// a remote context whose server runs in process on a shared in-memory SQLite database; Rewrite, when set, replaces
+		// each reader response before the client reads it
+		sealed class InProcessRemoteContext(DataOptions backend, MappingSchema schema)
+			: RemoteDataContextBase(new DataOptions().UseConfiguration("Test.RemoteResponse").UseMappingSchema(schema))
+		{
+			public Func<string, string>? Rewrite      { get; set; }
+			public string?               LastResponse { get; private set; }
+
+			protected override string ContextIDPrefix => "Test.RemoteResponse";
+
+			protected override ILinqService GetClient() => new Client(this, new Backend(backend) { TrustedClient = true });
+
+			sealed class Backend(DataOptions options) : LinqService
+			{
+				public override DataConnection CreateDataContext(string? configuration) => new(options);
+			}
+
+			sealed class Client(InProcessRemoteContext owner, ILinqService inner) : ILinqService
+			{
+				public string? RemoteClientTag { get => inner.RemoteClientTag; set => inner.RemoteClientTag = value; }
+
+				public async Task<string> ExecuteReaderAsync(string? configuration, string queryData, CancellationToken cancellationToken = default)
+				{
+					var response = await inner.ExecuteReaderAsync(configuration, queryData, cancellationToken);
+
+					owner.LastResponse = response;
+
+					return owner.Rewrite?.Invoke(response) ?? response;
+				}
+
+				public Task<LinqServiceInfo> GetInfoAsync        (string? configuration, CancellationToken cancellationToken = default) => inner.GetInfoAsync(configuration, cancellationToken);
+				public Task<int>             ExecuteNonQueryAsync(string? configuration, string queryData, CancellationToken cancellationToken = default) => inner.ExecuteNonQueryAsync(configuration, queryData, cancellationToken);
+				public Task<string?>         ExecuteScalarAsync  (string? configuration, string queryData, CancellationToken cancellationToken = default) => inner.ExecuteScalarAsync(configuration, queryData, cancellationToken);
+				public Task<int>             ExecuteBatchAsync   (string? configuration, string queryData, CancellationToken cancellationToken = default) => inner.ExecuteBatchAsync(configuration, queryData, cancellationToken);
+			}
+		}
+
+		// a shared in-memory database lives while one connection to it is open
+		static DataOptions SharedMemoryDatabase(MappingSchema schema)
+			=> new DataOptions()
+				.UseSQLite(FormattableString.Invariant($"Data Source=rr{Guid.NewGuid():N};Mode=Memory;Cache=Shared"), SQLiteProvider.Microsoft)
+				.UseMappingSchema(schema);
+
+		// a value class the schema maps through int converters only, not as a scalar: the client converts the response
+		// text into it through a conversion built from its ctor(string)
+		sealed class TextValue(string text)
+		{
+			public string Text { get; } = text;
+
+			// the server writes the value as its ToString text
+			public override string ToString() => Text;
+		}
+
+		sealed class TextValueRow
+		{
+			[Column, PrimaryKey]               public int        Id    { get; set; }
+			[Column(DataType = DataType.Int32)] public TextValue? Value { get; set; }
+		}
+
+		static MappingSchema TextValueSchema()
+		{
+			var schema = new MappingSchema();
+
+			schema.SetConverter<int, TextValue>(static v => new TextValue(v.ToString(CultureInfo.InvariantCulture)));
+			// the SQLite driver reads an integer column as long
+			schema.SetConverter<long, TextValue>(static v => new TextValue(v.ToString(CultureInfo.InvariantCulture)));
+			schema.SetConverter<TextValue, int>(static v => int.Parse(v.Text, CultureInfo.InvariantCulture));
+			schema.SetConverter<TextValue, DataParameter>(static v => new DataParameter { Value = int.Parse(v.Text, CultureInfo.InvariantCulture), DataType = DataType.Int32 });
+
+			return schema;
+		}
+
+		// the server names the column by the type the client's query gave it, and the client builds the value from its text:
+		// a class the request named is read, scalar or not
+		[Test]
+		public void NonScalarValueClassIsReadRemotely()
+		{
+			var schema  = TextValueSchema();
+			var backend = SharedMemoryDatabase(schema);
+
+			using var keepAlive = new DataConnection(backend);
+
+			keepAlive.CreateTable<TextValueRow>();
+			keepAlive.Insert(new TextValueRow { Id = 1, Value = new TextValue("42") });
+
+			using var remote = new InProcessRemoteContext(backend, schema);
+
+			var rows = remote.GetTable<TextValueRow>().ToList();
+
+			remote.LastResponse.ShouldNotBeNull().ShouldContain(typeof(TextValue).FullName!);
+
+			rows.Count.ShouldBe(1);
+			rows[0].Value.ShouldNotBeNull().Text.ShouldBe("42");
+
+			// without the request, the response's type is not admitted
+			Shouldly.Should.Throw<LinqToDBException>(() => DeserializeResult(remote.LastResponse!, schema))
+				.Message.ShouldContain(typeof(TextValue).FullName!);
+		}
+
+		sealed class PlainRow
+		{
+			[Column, PrimaryKey] public int     Id   { get; set; }
+			[Column]             public string? Name { get; set; }
+		}
+
+		// a remote context over one PlainRow (1, text)
+		static (DataConnection KeepAlive, InProcessRemoteContext Remote) PlainRowContext(string text)
+		{
+			var schema    = new MappingSchema();
+			var backend   = SharedMemoryDatabase(schema);
+			var keepAlive = new DataConnection(backend);
+
+			keepAlive.CreateTable<PlainRow>();
+			keepAlive.Insert(new PlainRow { Id = 1, Name = text });
+
+			return (keepAlive, new InProcessRemoteContext(backend, schema));
+		}
+
+		// rewrites the type line of field `field` in a serialized response, and optionally the cell of the first row
+		static string Retype(string response, int field, string typeName, string? cell = null, MappingSchema? schema = null)
+		{
+			var result = DeserializeResult(response, schema);
+
+			if (cell != null)
+				result.Data[0][field] = cell;
+
+			var lines = SerializeResult(result).Split('\n');
+			var line  = 1 + result.FieldCount + field;
+
+			var cr = lines[line].Length > 0 && lines[line][lines[line].Length - 1] == '\r';
+
+			lines[line] = FormattableString.Invariant($" {typeName.Length}:{typeName}") + (cr ? "\r" : "");
+
+			return string.Join("\n", lines);
+		}
+
+		// a hostile server names a type with a ctor(string) that touches the client: the client must not construct it
+		[Test]
+		public void ResponseTypeTheQueryDidNotNameIsNotConstructed()
+		{
+			var path = Path.Combine(Path.GetTempPath(), FormattableString.Invariant($"l2db-{Guid.NewGuid():N}.txt"));
+
+			var (keepAlive, remote) = PlainRowContext("text");
+
+			using (keepAlive)
+			using (remote)
+			{
+				remote.Rewrite = response => Retype(response, 1, typeof(StreamWriter).FullName!, path);
+
+				try
+				{
+					var exception = Shouldly.Should.Throw<LinqToDBException>(() => remote.GetTable<PlainRow>().ToList());
+
+					exception.Message.ShouldContain(typeof(StreamWriter).FullName!);
+					File.Exists(path).ShouldBeFalse();
+				}
+				finally
+				{
+					GC.Collect();
+					GC.WaitForPendingFinalizers();
+
+					if (File.Exists(path))
+						File.Delete(path);
+				}
+			}
+		}
+
+		// the XML types are read through the client's own converters, DTD prohibited
+		[Test]
+		public void XmlElementResponseValueWithADtdIsRefused()
+		{
+			var (keepAlive, remote) = PlainRowContext("text");
+
+			using (keepAlive)
+			using (remote)
+			{
+				remote.Rewrite = response => Retype(response, 1, typeof(System.Xml.Linq.XElement).FullName!, "<!DOCTYPE r [<!ENTITY e \"inert\">]><r>&e;</r>");
+
+				var exception = Shouldly.Should.Throw<Exception>(() => remote.GetTable<PlainRow>().ToList());
+
+				for (Exception? e = exception; ; e = e.InnerException)
+				{
+					e.ShouldNotBeNull(exception.ToString());
+
+					if (e is System.Xml.XmlException)
+						break;
+				}
+			}
+		}
+
+		// a response naming a type of an assembly the client has not loaded does not make the client load it, by name or
+		// as a generic argument
+		[Test]
+		public void ResponseTypeOfAnAssemblyNotLoadedIsNotLoaded([Values] bool asArgument)
+		{
+			var assemblyName = FormattableString.Invariant($"L2DbNoSuchAssembly_{Guid.NewGuid():N}");
+			var typeName     = asArgument
+				? FormattableString.Invariant($"System.Collections.Generic.List`1[[Some.Type, {assemblyName}]]")
+				: FormattableString.Invariant($"Some.Type, {assemblyName}");
+
+			var requested = 0;
+
+			Assembly? OnResolve(object? sender, ResolveEventArgs args)
+			{
+				if (args.Name.StartsWith(assemblyName, StringComparison.Ordinal))
+					Interlocked.Increment(ref requested);
+
+				return null;
+			}
+
+			var (keepAlive, remote) = PlainRowContext("text");
+
+			AppDomain.CurrentDomain.AssemblyResolve += OnResolve;
+
+			try
+			{
+				using (keepAlive)
+				using (remote)
+				{
+					remote.Rewrite = response => Retype(response, 1, typeName);
+
+					var exception = Shouldly.Should.Throw<LinqToDBException>(() => remote.GetTable<PlainRow>().ToList());
+
+					exception.Message.ShouldContain(typeName);
+				}
+			}
+			finally
+			{
+				AppDomain.CurrentDomain.AssemblyResolve -= OnResolve;
+			}
+
+			requested.ShouldBe(0);
+		}
+
+		// LinqService.TypeResolver is the client's opt-in for a type its schema does not map
+		[Test, NonParallelizable]
+		public void ResponseTypeTheResolverReturnsIsRead()
+		{
+			var previous = LinqService.TypeResolver;
+
+			LinqService.TypeResolver = name => string.Equals(name, "Opt.In.Text", StringComparison.Ordinal) ? typeof(TextValue) : previous(name);
+
+			try
+			{
+				var text   = Retype(SerializeResult(SmallResult()), 1, "Opt.In.Text");
+				var result = DeserializeResult(text);
+
+				result.FieldTypes[1].ShouldBe(typeof(TextValue));
+			}
+			finally
+			{
+				LinqService.TypeResolver = previous;
+			}
 		}
 
 		// each count fits the text, their product does not: every cell takes at least one character

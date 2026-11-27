@@ -4,8 +4,10 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Linq.Expressions;
+using System.Reflection;
 using System.Runtime.Serialization;
 using System.Text;
 
@@ -33,6 +35,23 @@ namespace LinqToDB.Internal.Remote
 			DataOptions                  dataOptions)
 		{
 			return new QuerySerializer(serializationSchema).Serialize(statement, parameterValues, queryHints, dataOptions);
+		}
+
+		/// <summary>Serializes a request, returning the types it names: the result types the client admits besides its schema's (<see cref="DeserializeResult(MappingSchema, MappingSchema, DataOptions, string, IReadOnlyCollection{Type})"/>).</summary>
+		internal static string Serialize(
+			MappingSchema                serializationSchema,
+			SqlStatement                 statement,
+			IReadOnlyParameterValues?    parameterValues,
+			IReadOnlyCollection<string>? queryHints,
+			DataOptions                  dataOptions,
+			out IReadOnlyCollection<Type> requestTypes)
+		{
+			var serializer = new QuerySerializer(serializationSchema);
+			var data       = serializer.Serialize(statement, parameterValues, queryHints, dataOptions);
+
+			requestTypes = serializer.WrittenTypes();
+
+			return data;
 		}
 
 		public static LinqServiceQuery Deserialize(MappingSchema serializationSchema, MappingSchema contextSchema, DataOptions options, string str)
@@ -73,7 +92,18 @@ namespace LinqToDB.Internal.Remote
 
 		public static LinqServiceResult DeserializeResult(MappingSchema serializationSchema, MappingSchema contextSchema, DataOptions options, string str)
 		{
-			return new ResultDeserializer(serializationSchema, contextSchema, options).DeserializeResult(str);
+			return DeserializeResult(serializationSchema, contextSchema, options, str, null);
+		}
+
+		/// <summary>
+		/// Deserializes a server's response on the client. A result type is admitted when <paramref name="serializationSchema"/>
+		/// maps it as a scalar or converts text to it without building a conversion, when the request named it
+		/// (<paramref name="requestTypes"/>), or when <see cref="LinqService.TypeResolver"/> returns it; the response cannot make
+		/// the client load an assembly.
+		/// </summary>
+		internal static LinqServiceResult DeserializeResult(MappingSchema serializationSchema, MappingSchema contextSchema, DataOptions options, string str, IReadOnlyCollection<Type>? requestTypes)
+		{
+			return new ResultDeserializer(serializationSchema, contextSchema, options) { RequestTypes = requestTypes }.DeserializeResult(str);
 		}
 
 		public static string Serialize(MappingSchema serializationSchema, string[] data)
@@ -972,6 +1002,18 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 				Append(options.SqlOptions.GenerateFinalAliases);
 				Append(options.LinqOptions.UseCombinedCommands);
 				Append(options.LinqOptions.UseDbBatch);
+			}
+
+			/// <summary>The types the serialized request names.</summary>
+			public HashSet<Type> WrittenTypes()
+			{
+				var types = new HashSet<Type>();
+
+				foreach (var key in ObjectIndices.Keys)
+					if (key is Type type)
+						types.Add(type);
+
+				return types;
 			}
 
 			public string Serialize(
@@ -3704,6 +3746,108 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 			{
 			}
 
+			/// <summary>The types the client's request named; a result type among them is admitted.</summary>
+			public IReadOnlyCollection<Type>? RequestTypes { get; init; }
+
+			// the client converts each value of the column to this type, through any public ctor(string) or Parse method when
+			// its schema has no conversion: a type the server names is resolved among the loaded assemblies only, and admitted
+			// only as a type the client itself maps, named, or opted in to
+			Type ResolveResultType(string? name)
+			{
+				if (name == null || RemoteQueryPolicy.IsTypeNameTooComplex(name, maxLength: 8192, maxNesting: 32, maxBrackets: 64))
+					throw Malformed();
+
+				var type = ResolveLoaded(name);
+
+				if (type == null)
+				{
+					// the host's resolver is the client's own code: what it returns is admitted
+					return LinqService.TypeResolver(name)
+						?? throw new LinqToDBException($"Remote response names type '{name}', which is not in an assembly the client has loaded. Use LinqService.TypeResolver to resolve it.");
+				}
+
+				if (!IsAdmitted(type))
+					throw new LinqToDBException($"Remote response names result type '{type}', which the client's mapping schema does not map and its query did not name. Use LinqService.TypeResolver to admit it.");
+
+				return type;
+			}
+
+			bool IsAdmitted(Type type)
+			{
+				if (type == typeof(object) || RequestTypes?.Contains(type) == true)
+					return true;
+
+				if (type.IsArray)
+					return IsAdmitted(type.GetElementType()!);
+
+				if (Nullable.GetUnderlyingType(type) is { } underlying)
+					return IsAdmitted(underlying);
+
+				if (_serializationSchema.IsScalarType(type))
+					return true;
+
+				try
+				{
+					// a conversion from text the schema or the converter table holds, not one built from the type's members
+					return _serializationSchema.GetConverter(new DbDataType(typeof(string)), new DbDataType(type), false, ConversionType.Common) != null
+						|| LinqToDB.Common.Converter.GetConverter(typeof(string), type) != null;
+				}
+				catch (ArgumentException)
+				{
+					// a generic convert provider closed over arguments its constraints refuse
+					return false;
+				}
+			}
+
+			static Type? ResolveLoaded(string name)
+			{
+				try
+				{
+					return Type.GetType(name, ResolveLoadedAssembly, ResolveLoadedType, false);
+				}
+				catch (Exception ex) when (ex is ArgumentException or TypeLoadException or FileLoadException or BadImageFormatException)
+				{
+					return null;
+				}
+			}
+
+			static Assembly? ResolveLoadedAssembly(AssemblyName name)
+			{
+				if (name.Name == null)
+					return null;
+
+				// a server on another runtime names its core library
+				if (RemoteQueryPolicy.IsCoreLibraryName(name.Name))
+					return typeof(object).Assembly;
+
+				foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+					if (string.Equals(assembly.GetName().Name, name.Name, StringComparison.OrdinalIgnoreCase))
+						return assembly;
+
+				return null;
+			}
+
+			static Type? ResolveLoadedType(Assembly? assembly, string name, bool ignoreCase)
+			{
+				if (assembly != null)
+					return assembly.GetType(name, false, ignoreCase);
+
+				foreach (var candidate in AppDomain.CurrentDomain.GetAssemblies())
+				{
+					try
+					{
+						if (candidate.GetType(name, false, ignoreCase) is { } type)
+							return type;
+					}
+					catch (Exception ex) when (ex is FileNotFoundException or FileLoadException or BadImageFormatException)
+					{
+						// a type of the assembly needs a dependency the client does not have
+					}
+				}
+
+				return null;
+			}
+
 			public LinqServiceResult DeserializeResult(string str)
 			{
 				Str = str;
@@ -3732,7 +3876,7 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 
 				for (var i = 0; i < fieldCount;  i++) { result.FieldNames  [i] = ReadString()!;              NextLine(); }
 
-				for (var i = 0; i < fieldCount;  i++) { result.FieldTypes  [i] = ResolveType(ReadString())!; NextLine(); }
+				for (var i = 0; i < fieldCount;  i++) { result.FieldTypes  [i] = ResolveResultType(ReadString()); NextLine(); }
 
 				for (var n = 0; n < result.RowCount; n++)
 				{

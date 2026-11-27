@@ -203,13 +203,14 @@ namespace LinqToDB.Remote
 					q,
 					_evaluationContext.ParameterValues,
 					_dataContext.GetNextCommandHints(true),
-					_dataContext.Options);
+					_dataContext.Options,
+					out var requestTypes);
 
 				_client ??= _dataContext.GetClient();
 
 				var ret = await _client.ExecuteReaderAsync(_dataContext.ConfigurationString, data, cancellationToken).ConfigureAwait(false);
 
-				var result = LinqServiceSerializer.DeserializeResult(_dataContext.SerializationMappingSchema, _dataContext.MappingSchema, _dataContext.Options, ret);
+				var result = LinqServiceSerializer.DeserializeResult(_dataContext.SerializationMappingSchema, _dataContext.MappingSchema, _dataContext.Options, ret, requestTypes);
 				var reader = new RemoteDataReader(_dataContext.SerializationMappingSchema, result);
 
 				return new DataReaderAsync(reader);
@@ -235,7 +236,8 @@ namespace LinqToDB.Remote
 					q,
 					_evaluationContext.ParameterValues,
 					_dataContext.GetNextCommandHints(true),
-					_dataContext.Options);
+					_dataContext.Options,
+					out var requestTypes);
 
 				_client ??= _dataContext.GetClient();
 
@@ -245,7 +247,7 @@ namespace LinqToDB.Remote
 				object? result = null;
 				if (ret != null)
 				{
-					var lsr = LinqServiceSerializer.DeserializeResult(_dataContext.SerializationMappingSchema, _dataContext.MappingSchema, _dataContext.Options, ret);
+					var lsr = LinqServiceSerializer.DeserializeResult(_dataContext.SerializationMappingSchema, _dataContext.MappingSchema, _dataContext.Options, ret, requestTypes);
 					var value = lsr.Data[0][0];
 					result = SerializationConverter.Deserialize(_dataContext.SerializationMappingSchema, lsr.FieldTypes[0], value);
 				}
