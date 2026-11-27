@@ -262,14 +262,32 @@ namespace LinqToDB.Mapping
 
 		public void SetConverter(Type type, ConverterType? converter)
 		{
+			SetConverter(type, converter, converter);
+		}
+
+		// what identifies each type's converter in the configuration ID: the converter, or the delegate it wraps
+		Dictionary<Type,Delegate>? _identities;
+
+		/// <summary>
+		/// Sets <paramref name="converter"/>, identified in <see cref="IConfigurationID.ConfigurationID"/> by
+		/// <paramref name="identity"/>: the user's delegate when <paramref name="converter"/> only adapts it.
+		/// </summary>
+		internal void SetConverter(Type type, ConverterType? converter, Delegate? identity)
+		{
+			// before the early returns below: a replaced primitive converter changes the ID too
+			_configurationID = null;
+
 			if (converter == null)
 			{
 				if (_converters?.ContainsKey(type) == true)
 					_converters.Remove(type);
+
+				_identities?.Remove(type);
 			}
 			else
 			{
 				(_converters ??= new())[type] = converter;
+				(_identities ??= new())[type] = identity ?? converter;
 
 				if (!type.IsEnum)
 				{
@@ -293,11 +311,12 @@ namespace LinqToDB.Mapping
 					}
 				}
 			}
-
-			_configurationID = null;
 		}
 
 		int? _configurationID;
+
+		Delegate? IdentityOf(Type type, ConverterType converter)
+			=> _identities != null && _identities.TryGetValue(type, out var identity) ? identity : converter;
 
 		/// <summary>
 		/// Unique configuration identifier. For internal use only.
@@ -310,25 +329,31 @@ namespace LinqToDB.Mapping
 				{
 					var idBuilder = new IdentifierBuilder();
 
-					if (_booleanConverter  != null) idBuilder.Add(typeof(bool)).    Add(_booleanConverter);
-					if (_charConverter     != null) idBuilder.Add(typeof(char)).    Add(_charConverter);
-					if (_sByteConverter    != null) idBuilder.Add(typeof(sbyte)).   Add(_sByteConverter);
-					if (_byteConverter     != null) idBuilder.Add(typeof(byte)).    Add(_byteConverter);
-					if (_int16Converter    != null) idBuilder.Add(typeof(short)).   Add(_int16Converter);
-					if (_uInt16Converter   != null) idBuilder.Add(typeof(ushort)).  Add(_uInt16Converter);
-					if (_int32Converter    != null) idBuilder.Add(typeof(int)).     Add(_int32Converter);
-					if (_uInt32Converter   != null) idBuilder.Add(typeof(uint)).    Add(_uInt32Converter);
-					if (_int64Converter    != null) idBuilder.Add(typeof(long)).    Add(_int64Converter);
-					if (_uInt64Converter   != null) idBuilder.Add(typeof(ulong)).   Add(_uInt64Converter);
-					if (_singleConverter   != null) idBuilder.Add(typeof(float)).   Add(_singleConverter);
-					if (_doubleConverter   != null) idBuilder.Add(typeof(double)).  Add(_doubleConverter);
-					if (_decimalConverter  != null) idBuilder.Add(typeof(decimal)). Add(_decimalConverter);
-					if (_dateTimeConverter != null) idBuilder.Add(typeof(DateTime)).Add(_dateTimeConverter);
-					if (_stringConverter   != null) idBuilder.Add(typeof(string)).  Add(_stringConverter);
+					// a converter is identified by its instance too (IdentifierBuilder.AddInstance): one lambda capturing
+					// different values renders differently
+					if (_booleanConverter  != null) idBuilder.Add(typeof(bool)).    AddInstance(IdentityOf(typeof(bool),     _booleanConverter));
+					if (_charConverter     != null) idBuilder.Add(typeof(char)).    AddInstance(IdentityOf(typeof(char),     _charConverter));
+					if (_sByteConverter    != null) idBuilder.Add(typeof(sbyte)).   AddInstance(IdentityOf(typeof(sbyte),    _sByteConverter));
+					if (_byteConverter     != null) idBuilder.Add(typeof(byte)).    AddInstance(IdentityOf(typeof(byte),     _byteConverter));
+					if (_int16Converter    != null) idBuilder.Add(typeof(short)).   AddInstance(IdentityOf(typeof(short),    _int16Converter));
+					if (_uInt16Converter   != null) idBuilder.Add(typeof(ushort)).  AddInstance(IdentityOf(typeof(ushort),   _uInt16Converter));
+					if (_int32Converter    != null) idBuilder.Add(typeof(int)).     AddInstance(IdentityOf(typeof(int),      _int32Converter));
+					if (_uInt32Converter   != null) idBuilder.Add(typeof(uint)).    AddInstance(IdentityOf(typeof(uint),     _uInt32Converter));
+					if (_int64Converter    != null) idBuilder.Add(typeof(long)).    AddInstance(IdentityOf(typeof(long),     _int64Converter));
+					if (_uInt64Converter   != null) idBuilder.Add(typeof(ulong)).   AddInstance(IdentityOf(typeof(ulong),    _uInt64Converter));
+					if (_singleConverter   != null) idBuilder.Add(typeof(float)).   AddInstance(IdentityOf(typeof(float),    _singleConverter));
+					if (_doubleConverter   != null) idBuilder.Add(typeof(double)).  AddInstance(IdentityOf(typeof(double),   _doubleConverter));
+					if (_decimalConverter  != null) idBuilder.Add(typeof(decimal)). AddInstance(IdentityOf(typeof(decimal),  _decimalConverter));
+					if (_dateTimeConverter != null) idBuilder.Add(typeof(DateTime)).AddInstance(IdentityOf(typeof(DateTime), _dateTimeConverter));
+					if (_stringConverter   != null) idBuilder.Add(typeof(string)).  AddInstance(IdentityOf(typeof(string),   _stringConverter));
 
 					if (_converters != null)
 						foreach (var kvp in _converters)
-							idBuilder.Add(kvp.Key).Add(kvp.Value);
+							idBuilder.Add(kvp.Key).AddInstance(IdentityOf(kvp.Key, kvp.Value));
+
+					// the converters a value falls back to render it too
+					foreach (var baseConverter in BaseConverters)
+						idBuilder.Add(baseConverter);
 
 					_configurationID = idBuilder.CreateID();
 				}

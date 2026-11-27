@@ -8,11 +8,15 @@ using System.Threading.Tasks;
 using LinqToDB;
 using LinqToDB.Common;
 using LinqToDB.Expressions;
+using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Conversion;
 using LinqToDB.Mapping;
 using LinqToDB.Metadata;
+using LinqToDB.SqlQuery;
 
 using NUnit.Framework;
+
+using Shouldly;
 
 namespace Tests.Mapping
 {
@@ -400,6 +404,110 @@ namespace Tests.Mapping
 				tasks[i] = Task.Run(() => ms.GetConvertExpression(typeof(string), typeof(int)));
 
 			Task.WaitAll(tasks);
+		}
+
+		// a schema's configuration ID keys the query cache and the remote service's shared policies: two schemas that
+		// render a value differently must not share it
+
+		static int IdOf(object configured) => ((IConfigurationID)configured).ConfigurationID;
+
+		sealed class Code;
+
+		// one lambda site, a different captured prefix per schema
+		static MappingSchema PrefixedCodeSchema(string prefix)
+		{
+			var ms = new MappingSchema();
+
+			ms.SetValueToSqlConverter(typeof(Code), (sb, _, _) => sb.Append(prefix));
+
+			return ms;
+		}
+
+		static void RenderCode(StringBuilder sb, SqlDataType type, object value) => sb.Append("CODE");
+
+		static MappingSchema NonCapturingCodeSchema()
+		{
+			var ms = new MappingSchema();
+
+			ms.SetValueToSqlConverter(typeof(Code), static (sb, _, _) => sb.Append("CODE"));
+
+			return ms;
+		}
+
+		[Test]
+		public void ValueToSqlConvertersCapturingDifferentValuesGiveDifferentIDs()
+		{
+			IdOf(PrefixedCodeSchema("A")).ShouldNotBe(IdOf(PrefixedCodeSchema("B")));
+		}
+
+		[Test]
+		public void IdenticallyBuiltSchemasShareTheirID()
+		{
+			var a = new MappingSchema();
+			var b = new MappingSchema();
+
+			a.SetValueToSqlConverter(typeof(Code), RenderCode);
+			b.SetValueToSqlConverter(typeof(Code), RenderCode);
+
+			IdOf(a).ShouldBe(IdOf(b));
+
+			// a non-capturing lambda: one instance per site
+			IdOf(NonCapturingCodeSchema()).ShouldBe(IdOf(NonCapturingCodeSchema()));
+		}
+
+		[Test]
+		public void ReplacingAPrimitiveValueToSqlConverterChangesTheID()
+		{
+			// the converters' ID is computed into the schema's
+			var ms = NonCapturingCodeSchema();
+
+			var before = IdOf(ms);
+
+			ms.SetValueToSqlConverter(typeof(int), static (sb, _, v) => sb.Append("INT"));
+
+			IdOf(ms).ShouldNotBe(before);
+		}
+
+		[Test]
+		public void ChildrenOfSchemasDifferingInValueToSqlConvertersHaveDifferentIDs()
+		{
+			var a = new MappingSchema();
+			var b = new MappingSchema();
+
+			a.SetValueToSqlConverter(typeof(Code), static (sb, _, _) => sb.Append('A'));
+			b.SetValueToSqlConverter(typeof(Code), static (sb, _, _) => sb.Append('B'));
+
+			IdOf(new MappingSchema(a)).ShouldNotBe(IdOf(new MappingSchema(b)));
+		}
+
+		// combined, both converters are kept: before, equal IDs made the combination drop the second
+		[Test]
+		public void CombiningSchemasKeepsConvertersCapturingDifferentValues()
+		{
+			var a = PrefixedCodeSchema("A");
+			var b = PrefixedCodeSchema("B");
+
+			var combined = MappingSchema.CombineSchemas(a, b);
+
+			var bases = (ValueToSqlConverter[])typeof(ValueToSqlConverter)
+				.GetField("BaseConverters", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+				.GetValue(combined.ValueToSqlConverter)!;
+
+			// by reference: converters compare by configuration ID
+			bases.ShouldContain(c => ReferenceEquals(c, a.ValueToSqlConverter));
+			bases.ShouldContain(c => ReferenceEquals(c, b.ValueToSqlConverter));
+		}
+
+		// delegates of other options keep their identity by method: options built per context share one ID
+		[Test]
+		public void OptionDelegatesFromOneSiteShareTheirID()
+		{
+			static DataOptions Options(string connectionString)
+				=> new DataOptions().UseConnectionFactory(
+					LinqToDB.DataProvider.SQLite.SQLiteTools.GetDataProvider(LinqToDB.DataProvider.SQLite.SQLiteProvider.Microsoft),
+					_ => new Microsoft.Data.Sqlite.SqliteConnection(connectionString));
+
+			IdOf(Options("Data Source=a")).ShouldBe(IdOf(Options("Data Source=b")));
 		}
 	}
 }

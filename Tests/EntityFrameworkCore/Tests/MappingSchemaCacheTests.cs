@@ -162,6 +162,61 @@ namespace LinqToDB.EntityFrameworkCore.Tests
 			GetNameColumn(LinqToDBForEFTools.GetMappingSchema(customized.Model, customized, null)).ShouldBe(CustomizedNameColumn);
 		}
 
+#if NET9_0_OR_GREATER
+		public enum LabelledStatus
+		{
+			Open,
+			Closed,
+		}
+
+		public class LabelledItem
+		{
+			public int            Id     { get; set; }
+			public LabelledStatus Status { get; set; }
+		}
+
+		public class LabelledContext(DbContextOptions options) : DbContext(options)
+		{
+			public DbSet<LabelledItem> Items { get; set; } = null!;
+		}
+
+		// a PostgreSQL enum is rendered by a value-to-SQL converter over its labels; neither context connects
+		static MappingSchema EnumLabelSchema(Npgsql.INpgsqlNameTranslator? labels)
+		{
+			using var ctx = new LabelledContext(
+				new DbContextOptionsBuilder<LabelledContext>()
+					.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
+					.UseNpgsql("Host=localhost;Database=MappingSchemaCacheTests", o => o.MapEnum<LabelledStatus>(nameTranslator: labels))
+					.Options);
+
+			var schema = new LinqToDBForEFToolsImplDefault().CreateMappingSchema(
+				ctx.Model,
+				ctx.GetService<Microsoft.EntityFrameworkCore.Storage.IRelationalTypeMappingSource>(),
+				null,
+				ctx.GetService<Microsoft.EntityFrameworkCore.Storage.ValueConversion.IValueConverterSelector>(),
+				new DataOptions());
+
+			schema.ValueToSqlConverter.CanConvert(typeof(LabelledStatus)).ShouldBeTrue();
+
+			return schema;
+		}
+
+		/// <summary>
+		/// A schema is identified by its value-to-SQL converters' instances: rebuilt with the same labels, as the schema cache
+		/// does on expiry, it keeps its identity and its cached queries; other labels render differently and must not.
+		/// </summary>
+		[Test]
+		public void EnumLabelSchemaIdentityFollowsItsLabels()
+		{
+			var id1 = ((IConfigurationID)EnumLabelSchema(null)).ConfigurationID;
+			var id2 = ((IConfigurationID)EnumLabelSchema(null)).ConfigurationID;
+			var id3 = ((IConfigurationID)EnumLabelSchema(new Npgsql.NameTranslation.NpgsqlNullNameTranslator())).ConfigurationID;
+
+			id2.ShouldBe(id1);
+			id3.ShouldNotBe(id1);
+		}
+#endif
+
 		static string? GetNameColumn(MappingSchema schema)
 			=> schema.GetEntityDescriptor(typeof(ProviderSplitItem))
 				.Columns

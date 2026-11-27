@@ -83,6 +83,23 @@ namespace LinqToDB.Internal.Common
 			return Add(GetObjectID(data?.Method));
 		}
 
+		static          int                                          _instanceCounter;
+		static readonly ConditionalWeakTable<object, StrongBox<int>> _instances = new ();
+
+		/// <summary>
+		/// Identifies a delegate by its method and by the instance it is bound to: two closures of one lambda that capture
+		/// different values render differently. A static or non-capturing delegate is identified by its method alone, in effect.
+		/// </summary>
+		internal IdentifierBuilder AddInstance(Delegate? data)
+		{
+			Add(GetObjectID(data?.Method));
+
+			// held weakly: a closure of a discarded schema is not kept alive by its identifier
+			var target = data?.Target;
+
+			return Add(target == null ? 0 : _instances.GetValue(target, static _ => new StrongBox<int>(Interlocked.Increment(ref _instanceCounter))).Value);
+		}
+
 		public IdentifierBuilder Add(Type? data)
 		{
 			return Add(GetObjectID(data));

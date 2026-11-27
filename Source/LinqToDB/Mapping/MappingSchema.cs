@@ -131,9 +131,6 @@ namespace LinqToDB.Mapping
 				{
 					Schemas = [schemaInfo, Default.Schemas[0]];
 
-					if (configuration.Length == 0 && !IsLockable)
-						_configurationID = schemaInfo.ConfigurationID;
-
 					ValueToSqlConverter = new (Default.ValueToSqlConverter);
 					break;
 				}
@@ -148,9 +145,6 @@ namespace LinqToDB.Mapping
 							.. schemas[0].ValueToSqlConverter.BaseConverters,
 						]
 					);
-
-					if (configuration!.Length == 0 && !IsLockable)
-						_configurationID = Schemas[1].ConfigurationID;
 
 					break;
 				}
@@ -210,7 +204,8 @@ namespace LinqToDB.Mapping
 		/// </param>
 		public MappingSchema SetValueToSqlConverter(Type type, Action<StringBuilder, SqlDataType, object> converter)
 		{
-			ValueToSqlConverter.SetConverter(type, (sb, dt, _, v) => converter(sb, new SqlDataType(dt), v));
+			// identified by the user's delegate, not by the adapter, which is one method for every converter
+			ValueToSqlConverter.SetConverter(type, (sb, dt, _, v) => converter(sb, new SqlDataType(dt), v), converter);
 			ResetID();
 			return this;
 		}
@@ -226,7 +221,7 @@ namespace LinqToDB.Mapping
 		/// </param>
 		public MappingSchema SetValueToSqlConverter(Type type, Action<StringBuilder,SqlDataType,DataOptions,object> converter)
 		{
-			ValueToSqlConverter.SetConverter(type, (sb, t, options, value) => converter(sb, new SqlDataType(t), options, value));
+			ValueToSqlConverter.SetConverter(type, (sb, t, options, value) => converter(sb, new SqlDataType(t), options, value), converter);
 			ResetID();
 			return this;
 		}

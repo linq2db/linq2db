@@ -364,6 +364,28 @@ namespace LinqToDB.EntityFrameworkCore
 			return schema;
 		}
 
+		static readonly ConcurrentDictionary<(Type Type, string StoreType, string Labels), Action<System.Text.StringBuilder, SqlDataType, object>> _enumLiteralConverters = new();
+
+		// one converter instance per enum, store type and label set: a schema's configuration ID identifies a value-to-SQL
+		// converter by its instance, so a schema rebuilt with the same labels keeps its ID and its cached queries
+		static Action<System.Text.StringBuilder, SqlDataType, object> GetEnumLiteralConverter(Type type, string storeType, IReadOnlyDictionary<object, string> labels)
+		{
+			var key = string.Join(
+				"; ",
+				labels
+					.Select(static kv => string.Concat(Convert.ToString(kv.Key, System.Globalization.CultureInfo.InvariantCulture), "=", kv.Value))
+					.OrderBy(static entry => entry, StringComparer.Ordinal));
+
+			return _enumLiteralConverters.GetOrAdd(
+				(type, storeType, key),
+				k =>
+				{
+					var typedLabels = labels.ToDictionary(kv => kv.Key, kv => $"'{kv.Value}'::{k.StoreType}");
+
+					return (sb, _, v) => sb.Append(typedLabels[v]);
+				});
+		}
+
 		/// <summary>
 		/// Import type conversions from EF Core model into Linq To DB mapping schema.
 		/// </summary>
@@ -426,10 +448,8 @@ namespace LinqToDB.EntityFrameworkCore
 				{
 					if (mapping.GetType().GetProperty("Labels")?.GetValue(mapping) is IReadOnlyDictionary<object, string> labels)
 					{
-						var typedLabels = labels.ToDictionary(kv => kv.Key, kv => $"'{kv.Value}'::{mapping.StoreType}");
-
 						mappingSchema.AddScalarType(type, new SqlDataType(new DbDataType(type, DataType.Enum, mapping.StoreType)));
-						mappingSchema.SetValueToSqlConverter(type, (sb, _, v) => sb.Append(typedLabels[v]));
+						mappingSchema.SetValueToSqlConverter(type, GetEnumLiteralConverter(type, mapping.StoreType, labels));
 					}
 				}
 			}
