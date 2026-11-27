@@ -50,6 +50,11 @@ namespace LinqToDB.Internal.DataProvider.Firebird
 			SqlProviderFlags.SupportsPredicatesComparison      = Version >= FirebirdVersion.v3;
 			SqlProviderFlags.SupportsBooleanType               = Version >= FirebirdVersion.v3;
 
+			// Firebird 4 / 5 (measured on 5.0.0) run an inner LATERAL correlated only in its select list before the outer row
+			// is fetched: sync reads fail with "no current record for fetch operation", async reads return wrong rows (#6338).
+			// Not version-gated: no fixed release was measured. Nearest upstream report: FirebirdSQL/firebird#9300 (affects 5.0.4).
+			SqlProviderFlags.IsApplyJoinSelectListCorrelationSupported = false;
+
 			SqlProviderFlags.MaxInListValuesCount = Version >= FirebirdVersion.v5 ? 65535 : 1500;
 
 			SqlProviderFlags.IsUpdateTakeSupported     = true;

@@ -30,6 +30,8 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 		SqlSetOperator?  _currentSetOperator;
 		bool             _isExpression;
 		SelectQuery?     _applySelect;
+		int              _applyDepth;
+		SelectQuery?     _outerApplySelect;
 		SelectQuery?     _inSubquery;
 		CteClause?       _recursiveCteClause;
 		CteClause?       _currentCteClause;
@@ -91,6 +93,8 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			_dependencies       = dependencies;
 			_parentSelect       = default!;
 			_applySelect        = default!;
+			_applyDepth         = 0;
+			_outerApplySelect   = null;
 			_inSubquery         = default!;
 			_updateQuery        = default!;
 			_updateTable        = default!;
@@ -172,6 +176,8 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			_dependencies       = default!;
 			_parentSelect       = default!;
 			_applySelect        = default!;
+			_applyDepth         = 0;
+			_outerApplySelect   = null;
 			_isExpression       = false;
 			_version            = default;
 			_recursiveCteClause = null;
@@ -196,7 +202,9 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 
 		protected internal override IQueryElement VisitSqlJoinedTable(SqlJoinedTable element)
 		{
-			var saveQuery = _applySelect;
+			var saveQuery      = _applySelect;
+			var saveOuterApply = _outerApplySelect;
+			var isApply        = element.JoinType is JoinType.CrossApply or JoinType.OuterApply or JoinType.FullApply or JoinType.RightApply;
 
 			_applySelect = element.JoinType switch
 			{
@@ -204,9 +212,21 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 				_ => null,
 			};
 
+			if (isApply)
+			{
+				if (_applyDepth == 0)
+					_outerApplySelect = element.Table.Source as SelectQuery;
+
+				_applyDepth++;
+			}
+
 			var newElement = base.VisitSqlJoinedTable(element);
 
-			_applySelect = saveQuery;
+			if (isApply)
+				_applyDepth--;
+
+			_outerApplySelect = saveOuterApply;
+			_applySelect      = saveQuery;
 
 			return newElement;
 		}
@@ -1661,13 +1681,36 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 				if (QueryHelper.IsDependsOnOuterSources(sql, whereToIgnore))
 					return optimized;
 
+				// #6338: the CrossApply conversion hoists every outer-only projection into its references (below). A
+				// projection holding a subquery used more than once would be copied into each, so the APPLY stays where
+				// the provider has one; without APPLY the hoist is what removes it.
+				if (joinTable.JoinType == JoinType.CrossApply
+					&& !sql.HasSetOperators
+					&& _providerFlags.IsApplyJoinSupported
+					&& _providerFlags.IsApplyJoinSelectListCorrelationSupported
+					&& !IsDmlStatementQuery(parentQuery))
+				{
+					var hoistSources = QueryHelper.EnumerateAccessibleSources(sql).ToList();
+
+					foreach (var column in sql.Select.Columns)
+					{
+						if (QueryHelper.IsDependsOnOuterSources(column.Expression, currentSources: hoistSources)
+							&& !QueryHelper.IsDependsOnSources(column.Expression, hoistSources)
+							&& IsSubqueryColumnUsedMoreThanOnce(parentQuery, column, sql))
+						{
+							return optimized;
+						}
+					}
+				}
+
 				// #6326: a projection that references a sibling source of the parent FROM is out of scope in a
 				// plain join. Usually a later pass merges the joined query into the parent and the reference
-				// becomes valid again, but a DoNotRemove query (AsSubQuery) or a set operation is never merged,
-				// so it has to stay an APPLY. CrossApply hoists projections that depend on outer sources only
-				// (see below), so there only a projection that mixes sibling and own sources blocks the
-				// conversion - except for a set operation, where nothing is hoisted.
-				var siblingSources = sql.DoNotRemove || sql.HasSetOperators
+				// becomes valid again, but a DoNotRemove query (AsSubQuery), a set operation, or a FROM-less query
+				// whose merge would copy a subquery (#6338) is never merged, so it has to stay an APPLY. CrossApply
+				// hoists projections that depend on outer sources only (see below), so there only a projection that
+				// mixes sibling and own sources blocks the conversion - except for a set operation, where nothing is
+				// hoisted.
+				var siblingSources = sql.DoNotRemove || sql.HasSetOperators || sql.HasNoTables && IsFromLessMergeCloning(parentQuery, sql)
 					? QueryHelper.EnumerateAccessibleSources(parentQuery)
 						.Where(s => s != parentQuery && !accessible.Contains(s, QueryElement.ReferenceComparer))
 						.ToList()
@@ -3168,6 +3211,9 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 							continue;
 					}
 
+					if (IsFromLessMergeCloning(selectQuery, subQuery))
+						continue;
+
 					replaced = true;
 
 					foreach (var c in subQuery.Select.Columns)
@@ -3230,6 +3276,9 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 							} join
 						)
 						{
+							if (IsFromLessMergeCloning(selectQuery, joinQuery))
+								continue;
+
 							replaced = true;
 
 							foreach (var c in joinQuery.Select.Columns)
@@ -3961,6 +4010,83 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			return counter;
 		}
 
+		// A plain reference count, unlike CountUsage, which also refuses a single use the provider cannot place
+		// (a subquery in ORDER BY or in a predicate); same root as CountUsage, so DML setters count.
+		int CountReferences(SelectQuery consumer, SqlColumn column, IQueryElement source)
+		{
+			IQueryElement root = consumer;
+			if (_rootElement is not SqlSelectStatement)
+			{
+				root = _rootElement;
+			}
+
+			var count = 0;
+
+			root.VisitParentFirstAll(e =>
+			{
+				if (ReferenceEquals(e, source))
+					return false;
+
+				if (ReferenceEquals(e, column))
+				{
+					++count;
+					return false;
+				}
+
+				return true;
+			});
+
+			return count;
+		}
+
+		bool IsSubqueryColumnUsedMoreThanOnce(SelectQuery consumer, SqlColumn column, IQueryElement source)
+		{
+			return column.Expression.Find(QueryElementType.SqlQuery) != null
+				&& CountReferences(consumer, column, source) > 1;
+		}
+
+		// BasicSqlOptimizer chooses the UPDATE / DELETE form from the shape of the statement's own query.
+		bool IsDmlStatementQuery(SelectQuery query)
+		{
+			return _rootElement is SqlStatement and not SqlSelectStatement
+				&& ReferenceEquals(((SqlStatement)_rootElement).SelectQuery, query);
+		}
+
+		// #6338: merging a FROM-less query substitutes its column expressions at every reference, so a column holding a
+		// subquery used more than once would run that subquery once per reference. The merge is refused where the kept
+		// derived table is valid: with APPLY, or with unlimited correlation outside an APPLY body - inside one, a provider
+		// without APPLY needs the FROM-less body to remove the APPLY, except the UPDATE's own APPLY, which becomes the SET
+		// subquery.
+		bool IsFromLessMergeCloning(SelectQuery consumer, SelectQuery fromLess)
+		{
+			if (!_providerFlags.IsApplyJoinSelectListCorrelationSupported || IsDmlStatementQuery(consumer))
+				return false;
+
+			if (!_providerFlags.IsApplyJoinSupported)
+			{
+				if (_providerFlags.SupportedCorrelatedSubqueriesLevel != null)
+					return false;
+
+				if (_applyDepth > 0 && !(_applyDepth == 1 && IsJoinedToUpdateQuery(_outerApplySelect)))
+					return false;
+			}
+
+			foreach (var column in fromLess.Select.Columns)
+			{
+				if (IsSubqueryColumnUsedMoreThanOnce(consumer, column, fromLess))
+					return true;
+			}
+
+			return false;
+		}
+
+		bool IsJoinedToUpdateQuery(SelectQuery? source)
+		{
+			return source != null
+				&& _updateQuery != null
+				&& _updateQuery.From.Tables.Exists(t => t.Joins.Exists(j => ReferenceEquals(j.Table.Source, source)));
+		}
+
 		static bool IsInSelectPart(SelectQuery rootQuery, SqlColumn column)
 		{
 			var result = rootQuery.Select.HasElement(column);
@@ -4168,7 +4294,17 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			{
 				// where we can start analyzing that we can move join to subquery
 
-				var usageCount = joinQuery.HasNoTables ? 1 : CountUsage(parentQuery, testedColumn);
+				// a FROM-less query is one row, so its columns are not counted - except a subquery used more than once (#6338),
+				// where the APPLY is kept or deduplicated like a table-backed source; no correlation-level / APPLY-depth gate as in
+				// IsFromLessMergeCloning: keeping the APPLY needs APPLY support only, and deduplication checks IsValidQuery first
+				var usageCount = !joinQuery.HasNoTables
+					? CountUsage(parentQuery, testedColumn)
+					: (_providerFlags.IsApplyJoinSupported || deduplicate)
+						&& _providerFlags.IsApplyJoinSelectListCorrelationSupported
+						&& !IsDmlStatementQuery(parentQuery)
+						&& IsSubqueryColumnUsedMoreThanOnce(parentQuery, testedColumn, joinQuery)
+						? 2
+						: 1;
 				var isUnique   = usageCount <= 1;
 
 				if (!isUnique && !deduplicate)

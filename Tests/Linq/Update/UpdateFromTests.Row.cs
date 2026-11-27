@@ -1,4 +1,5 @@
-﻿using System.Linq;
+﻿using System;
+using System.Linq;
 
 using LinqToDB;
 using LinqToDB.Internal.Common;
@@ -617,6 +618,289 @@ namespace Tests.xUpdate
 				new { Id = 2, Status = 5, ErrorMessage = (string?)"bad" },
 				new { Id = 3, Status = 1, ErrorMessage = (string?)null  },
 			]);
+		}
+
+		[Table]
+		sealed class UpdateRowDupTarget
+		{
+			[PrimaryKey] public int     Id      { get; set; }
+			[Column]     public int     Code    { get; set; }
+			[Column]     public bool    Fatal   { get; set; }
+			[Column]     public bool    Skip    { get; set; }
+			[Column]     public string? Message { get; set; }
+		}
+
+		[Table]
+		sealed class UpdateRowDupSearch
+		{
+			[PrimaryKey] public int Id   { get; set; }
+			[Column]     public int Code { get; set; }
+		}
+
+		static readonly UpdateRowDupTarget[] DupTargets =
+		[
+			new UpdateRowDupTarget { Id = 1, Code = 1 },
+			new UpdateRowDupTarget { Id = 2, Code = 2 },
+			new UpdateRowDupTarget { Id = 3, Code = 3 },
+		];
+
+		static readonly UpdateRowDupSearch[] DupSearch =
+		[
+			new UpdateRowDupSearch { Id = 10, Code = 1 },
+			new UpdateRowDupSearch { Id = 11, Code = 1 },
+			new UpdateRowDupSearch { Id = 12, Code = 3 },
+		];
+
+		static string[] DumpDupTargets(ITable<UpdateRowDupTarget> targets)
+		{
+			return targets
+				.ToList()
+				.OrderBy(t => t.Id)
+				.Select(t => $"{t.Id}:{t.Code}:{t.Fatal}:{t.Skip}:{t.Message ?? "-"}")
+				.ToArray();
+		}
+
+		// The search runs once: a `let` over an OUTER APPLY of a FROM-less anchor used in every Row slot.
+		// PostgreSQL 9.5+ (multi-column UPDATE ... = (SELECT ...))
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
+		public void UpdateFromSubqueryRowLetOverApplyIsNotCopied([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL95Plus, TestProvName.AllInformix, TestProvName.AllFirebird5Plus)] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var targets = db.CreateLocalTable(DupTargets);
+			using var search  = db.CreateLocalTable(DupSearch);
+
+			targets
+				.Set(
+					t => Sql.Row(t.Fatal, t.Skip, t.Message),
+					t => (
+						from _ in db.SelectQuery(() => 1)
+						from dup in search
+							.Where(d => d.Code == t.Code)
+							.Take(1)
+							.DefaultIfEmpty()
+						let found = Sql.ToNullable(dup.Id) != null
+						select Sql.Row(found ? false : true, found ? true : false, found ? null : "Duplicate found")
+					)
+					.Single())
+				.Update();
+
+			// without a row SET (no RowFeature.Update) every column gets its own subquery; Informix is not measured, rows only
+			if (!context.IsAnyOf(TestProvName.AllInformix))
+				LastQuery!.ShouldContain(nameof(UpdateRowDupSearch), Exactly.Times(context.IsAnyOf(TestProvName.AllFirebird) ? 3 : 1));
+
+			DumpDupTargets(targets)
+				.ShouldBe(["1:1:False:True:-", "2:2:True:False:Duplicate found", "3:3:False:True:-"]);
+		}
+
+		// PostgreSQL 9.5+ (multi-column UPDATE ... = (SELECT ...))
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
+		public void UpdateFromSubqueryRowSelectQueryUsedTwiceIsNotCopied([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL95Plus, TestProvName.AllInformix, TestProvName.AllFirebird5Plus)] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var targets = db.CreateLocalTable(DupTargets);
+			using var search  = db.CreateLocalTable(DupSearch);
+
+			targets
+				.Set(
+					t => Sql.Row(t.Fatal, t.Message),
+					t => (
+						from x in db
+							.SelectQuery(() => search
+								.Where(d => d.Code == t.Code)
+								.Select(d => (int?)d.Id)
+								.FirstOrDefault())
+							.DefaultIfEmpty()
+						select Sql.Row(x == null, x != null ? null : "Duplicate found")
+					)
+					.Single())
+				.Update();
+
+			// without a row SET (no RowFeature.Update) every column gets its own subquery; Informix is not measured, rows only
+			if (!context.IsAnyOf(TestProvName.AllInformix))
+				LastQuery!.ShouldContain(nameof(UpdateRowDupSearch), Exactly.Times(context.IsAnyOf(TestProvName.AllFirebird) ? 2 : 1));
+
+			DumpDupTargets(targets)
+				.ShouldBe(["1:1:False:False:-", "2:2:True:False:Duplicate found", "3:3:False:False:-"]);
+		}
+
+		// A FROM-less source used twice at the statement's own query keeps the base merge: refusing it there would move the
+		// UPDATE / DELETE to its self-join form (WHERE EXISTS). The providers cover the UPDATE forms BasicSqlOptimizer picks
+		// between: UPDATE ... FROM (SQLite, PostgreSQL), correlated SET (Oracle), UPDATE over a join (SQL Server).
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
+		public void DmlStatementQueryKeepsSelectQuerySourceMerge([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL95Plus, TestProvName.AllSqlServer2016Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			using (var targets = db.CreateLocalTable(DupTargets))
+			using (var search  = db.CreateLocalTable(DupSearch))
+			{
+				var query =
+					from t in targets
+					from x in db.SelectQuery(() => search.Max(d => (int?)d.Id))
+					select new { t, x };
+
+				query
+					.Set(r => r.t.Code,    r => r.x + r.t.Id)
+					.Set(r => r.t.Message, r => r.x > 11 ? "big" : "small")
+					.Update();
+
+				LastQuery!.ShouldNotContain("EXISTS");
+
+				DumpDupTargets(targets)
+					.ShouldBe(["1:13:False:False:big", "2:14:False:False:big", "3:15:False:False:big"]);
+			}
+
+			using (var targets = db.CreateLocalTable(DupTargets))
+			using (var search  = db.CreateLocalTable(DupSearch))
+			{
+				var query =
+					from t in targets
+					from x in db
+						.SelectQuery(() => search
+							.Where(d => d.Code == t.Code)
+							.Select(d => (int?)d.Id)
+							.FirstOrDefault())
+						.DefaultIfEmpty()
+					select new { t, x };
+
+				query
+					.Set(r => r.t.Fatal,   r => r.x == null)
+					.Set(r => r.t.Message, r => r.x != null ? null : "Duplicate found")
+					.Update();
+
+				LastQuery!.ShouldNotContain("EXISTS");
+
+				DumpDupTargets(targets)
+					.ShouldBe(["1:1:False:False:-", "2:2:True:False:Duplicate found", "3:3:False:False:-"]);
+			}
+		}
+
+		// On PostgreSQL and SQLite linq2db renders this DELETE invalid with and without the fix (`DELETE FROM (subquery)` / a
+		// subquery as the DELETE target) - a linq2db bug, not a provider limit.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
+		[ThrowsForProvider("Npgsql.PostgresException", TestProvName.AllPostgreSQL95Plus, ErrorMessage = "syntax error at or near")]
+		[ThrowsForProvider(typeof(InvalidOperationException), TestProvName.AllSQLite, ErrorMessage = "Unexpected table type SqlQuery")]
+		public void DeleteStatementQueryKeepsSelectQuerySourceMerge([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL95Plus, TestProvName.AllSqlServer2016Plus)] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var targets = db.CreateLocalTable(DupTargets);
+			using var search  = db.CreateLocalTable(DupSearch);
+
+			var query =
+				from t in targets
+				from x in db
+					.SelectQuery(() => search
+						.Where(d => d.Code == t.Code)
+						.Select(d => (int?)d.Id)
+						.FirstOrDefault())
+					.DefaultIfEmpty()
+				where x != null && x > 9
+				select t;
+
+			query.Delete();
+
+			LastQuery!.ShouldNotContain("EXISTS");
+
+			DumpDupTargets(targets)
+				.ShouldBe(["2:2:False:False:-"]);
+		}
+
+		// The UPDATE source shapes in which the APPLY lift into the SET subquery has extra preconditions; providers with a
+		// multi-column UPDATE ... = (SELECT ...), where that lift runs.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
+		public void UpdateFromSubqueryRowLetOverApplyWithJoinedSource([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL95Plus)] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var targets = db.CreateLocalTable(DupTargets);
+			using var search  = db.CreateLocalTable(DupSearch);
+
+			var source =
+				from t in targets
+				join o in targets on t.Id equals o.Id
+				select t;
+
+			source
+				.Set(
+					t => Sql.Row(t.Fatal, t.Skip, t.Message),
+					t => (
+						from _ in db.SelectQuery(() => 1)
+						from dup in search
+							.Where(d => d.Code == t.Code)
+							.Take(1)
+							.DefaultIfEmpty()
+						let found = Sql.ToNullable(dup.Id) != null
+						select Sql.Row(found ? false : true, found ? true : false, found ? null : "Duplicate found")
+					)
+					.Single())
+				.Update();
+
+			DumpDupTargets(targets)
+				.ShouldBe(["1:1:False:True:-", "2:2:True:False:Duplicate found", "3:3:False:True:-"]);
+		}
+
+		// For a limited UPDATE source linq2db renders a row SET that PostgreSQL and SQLite reject, with and without this fix -
+		// a linq2db bug, not a provider limit.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
+		[ThrowsForProvider("Npgsql.PostgresException", TestProvName.AllPostgreSQL, ErrorMessage = "subquery must return only one column")]
+		[ThrowsForProvider("Microsoft.Data.Sqlite.SqliteException", ProviderName.SQLiteMS, ErrorMessage = "3 columns assigned 1 values")]
+		[ThrowsForProvider("System.Data.SQLite.SQLiteException", TestProvName.AllSQLiteClassic, ErrorMessage = "3 columns assigned 1 values")]
+		public void UpdateFromSubqueryRowLetOverApplyWithLimitedSource([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL95Plus)] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var targets = db.CreateLocalTable(DupTargets);
+			using var search  = db.CreateLocalTable(DupSearch);
+
+			targets
+				.OrderBy(t => t.Id)
+				.Take(2)
+				.Set(
+					t => Sql.Row(t.Fatal, t.Skip, t.Message),
+					t => (
+						from _ in db.SelectQuery(() => 1)
+						from dup in search
+							.Where(d => d.Code == t.Code)
+							.Take(1)
+							.DefaultIfEmpty()
+						let found = Sql.ToNullable(dup.Id) != null
+						select Sql.Row(found ? false : true, found ? true : false, found ? null : "Duplicate found")
+					)
+					.Single())
+				.Update();
+
+			DumpDupTargets(targets)
+				.ShouldBe(["1:1:False:True:-", "2:2:True:False:Duplicate found", "3:3:False:False:-"]);
+		}
+
+		// Same lift preconditions, with the WHERE reading the subquery result.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
+		public void UpdateFromSubqueryRowLetOverApplyFilteredByResult([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL95Plus)] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var targets = db.CreateLocalTable(DupTargets);
+			using var search  = db.CreateLocalTable(DupSearch);
+
+			var source =
+				from t in targets
+				let r = (
+					from _ in db.SelectQuery(() => 1)
+					from dup in search
+						.Where(d => d.Code == t.Code)
+						.Take(1)
+						.DefaultIfEmpty()
+					let found = Sql.ToNullable(dup.Id) != null
+					select new { Found = found, Message = found ? "dup" : "none" }
+				)
+				.Single()
+				where r.Found
+				select new { t, r };
+
+			source
+				.Set(x => x.t.Message, x => x.r.Message)
+				.Set(x => x.t.Fatal,   x => !x.r.Found)
+				.Update();
+
+			DumpDupTargets(targets)
+				.ShouldBe(["1:1:False:False:dup", "2:2:False:False:-", "3:3:False:False:dup"]);
 		}
 	}
 }

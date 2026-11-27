@@ -1,4 +1,5 @@
 using System.Linq;
+using System.Text.RegularExpressions;
 
 using LinqToDB;
 using LinqToDB.Data;
@@ -362,6 +363,495 @@ namespace Tests.Linq
 				select new { c.ChildID, Status = error != null ? 5 : 3, Error = error };
 
 			AssertQuery(inlined);
+		}
+
+		static int CountMatches<T>(IQueryable<T> query, string pattern)
+		{
+			var sql = query
+				.ToSqlQuery()
+				.Sql;
+
+#if NETFRAMEWORK
+			return Regex
+				.Matches(sql, pattern, RegexOptions.IgnoreCase)
+				.Count;
+#else
+			return Regex.Count(sql, pattern, RegexOptions.IgnoreCase);
+#endif
+		}
+
+		// SQL shape is asserted on the provider families it was measured on; the others check rows only. Firebird keeps the
+		// copies (SqlProviderFlags.IsApplyJoinSelectListCorrelationSupported), so its count is given where it differs.
+		static void AssertShape<T>(string context, IQueryable<T> query, string pattern, int withApply, int withoutApply, int? firebird = null)
+		{
+			int expected;
+
+			if (context.IsRemote())
+				return;
+
+			if (context.IsAnyOf(TestProvName.AllSQLite))
+				expected = withoutApply;
+			else if (context.IsAnyOf(TestProvName.AllFirebird5Plus))
+				expected = firebird ?? withApply;
+			else if (context.IsAnyOf(TestProvName.AllSqlServer, TestProvName.AllPostgreSQL93Plus, TestProvName.AllOracle12Plus, TestProvName.AllMySql80, TestProvName.AllAccessLibRed))
+				expected = withApply;
+			else
+				return;
+
+			CountMatches(query, pattern)
+				.ShouldBe(expected);
+		}
+
+		const string ChildSource      = @"FROM\s+\W?Child\W";
+		const string GrandChildSource = @"FROM\s+\W?GrandChild\W";
+		const string SelectWord       = @"\bSELECT\b";
+
+		// A `let` over an OUTER APPLY of a FROM-less anchor: the search subquery must run once, not once per use of the `let`.
+		// Oracle 11 cannot translate the limited correlated source; SAP HANA rejects the nested LATERAL, with and without this fix.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsCannotBeConverted(TestProvName.AllOracle11)]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "nested LATERAL")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "nested LATERAL")]
+		public void LetOverApplyInFromlessQueryIsNotCopied([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				select new
+				{
+					p.ParentID,
+					Child = (
+						from _ in db.SelectQuery(() => 1)
+						from c in db.Child
+							.Where(c => c.ParentID == p.ParentID)
+							.Take(1)
+							.DefaultIfEmpty()
+						let hasChild = Sql.ToNullable(c.ChildID) != null
+						select new
+						{
+							A = hasChild ? "a" : "b",
+							B = hasChild ? "c" : "d",
+						}
+					)
+					.Single(),
+				};
+
+			// without APPLY a multi-column Single() in a projection needs one scalar subquery per column
+			AssertShape(context, query, ChildSource, withApply: 1, withoutApply: 2, firebird: 2);
+
+			// AssertQuery would send each FROM-less source to the database from its expected side
+			var expected =
+				from p in Parent
+				let hasChild = Child.Any(c => c.ParentID == p.ParentID)
+				select new
+				{
+					p.ParentID,
+					Child = new
+					{
+						A = hasChild ? "a" : "b",
+						B = hasChild ? "c" : "d",
+					},
+				};
+
+			AreEqual(expected, query);
+		}
+
+		// The same source behind a `let` used once is still merged into its consumer.
+		// Oracle 11 cannot translate the limited correlated source; SAP HANA rejects the nested LATERAL, with and without this fix.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsCannotBeConverted(TestProvName.AllOracle11)]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "nested LATERAL")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "nested LATERAL")]
+		public void LetOverApplyInFromlessQueryUsedOnceIsMerged([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				select new
+				{
+					p.ParentID,
+					Child = (
+						from _ in db.SelectQuery(() => 1)
+						from c in db.Child
+							.Where(c => c.ParentID == p.ParentID)
+							.Take(1)
+							.DefaultIfEmpty()
+						let hasChild = Sql.ToNullable(c.ChildID) != null
+						select hasChild ? "a" : "b"
+					)
+					.Single(),
+				};
+
+			AssertShape(context, query, SelectWord, withApply: 2, withoutApply: 2);
+
+			var expected =
+				from p in Parent
+				select new
+				{
+					p.ParentID,
+					Child = Child.Any(c => c.ParentID == p.ParentID) ? "a" : "b",
+				};
+
+			AreEqual(expected, query);
+		}
+
+		// SAP HANA rejects the nested LATERAL, with and without this fix.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "nested LATERAL")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "nested LATERAL")]
+		public void CorrelatedSelectQuerySourceUsedTwiceIsNotCopied([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from x in db
+					.SelectQuery(() => db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Select(c => (int?)c.ChildID)
+						.FirstOrDefault())
+					.DefaultIfEmpty()
+				select new
+				{
+					p.ParentID,
+					A = x != null ? "a" : "b",
+					B = x != null ? "c" : "d",
+				};
+
+			AssertShape(context, query, ChildSource, withApply: 1, withoutApply: 1, firebird: 2);
+
+			var expected =
+				from p in Parent
+				let hasChild = Child.Any(c => c.ParentID == p.ParentID)
+				select new
+				{
+					p.ParentID,
+					A = hasChild ? "a" : "b",
+					B = hasChild ? "c" : "d",
+				};
+
+			AreEqual(expected, query);
+		}
+
+		// SAP HANA rejects the nested LATERAL, with and without this fix.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "nested LATERAL")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "nested LATERAL")]
+		public void CorrelatedSelectQueryCrossSourceUsedTwiceIsNotCopied([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from x in db.SelectQuery(() => db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Select(c => (int?)c.ChildID)
+					.FirstOrDefault())
+				select new
+				{
+					p.ParentID,
+					A = x != null ? "a" : "b",
+					B = x != null ? "c" : "d",
+				};
+
+			// without APPLY the CROSS APPLY is removed by hoisting the projection into each use
+			AssertShape(context, query, ChildSource, withApply: 1, withoutApply: 2, firebird: 2);
+
+			var expected =
+				from p in Parent
+				let hasChild = Child.Any(c => c.ParentID == p.ParentID)
+				select new
+				{
+					p.ParentID,
+					A = hasChild ? "a" : "b",
+					B = hasChild ? "c" : "d",
+				};
+
+			AreEqual(expected, query);
+		}
+
+		// A table source projecting a correlated subquery, the projected column used twice.
+		// Oracle 11 cannot translate the limited correlated source; SAP HANA rejects the nested LATERAL, with and without this fix.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsCannotBeConverted(TestProvName.AllOracle11)]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "nested LATERAL")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "nested LATERAL")]
+		public void CorrelatedColumnOfTableCrossSourceUsedTwiceIsNotCopied([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from c in db.Child
+					.Where(c => c.ParentID > 2)
+					.Select(c => new
+					{
+						c.ChildID,
+						GrandChildID = db.GrandChild
+							.Where(gc => gc.ParentID == p.ParentID)
+							.Select(gc => gc.GrandChildID)
+							.FirstOrDefault(),
+					})
+				select new
+				{
+					p.ParentID,
+					c.ChildID,
+					A = c.GrandChildID != null ? "a" : "b",
+					B = c.GrandChildID != null ? "c" : "d",
+				};
+
+			AssertShape(context, query, GrandChildSource, withApply: 1, withoutApply: 2, firebird: 2);
+
+			var expected =
+				from p in Parent
+				from c in Child.Where(c => c.ParentID > 2)
+				let hasGrandChild = GrandChild.Any(gc => gc.ParentID == p.ParentID)
+				select new
+				{
+					p.ParentID,
+					c.ChildID,
+					A = hasGrandChild ? "a" : "b",
+					B = hasGrandChild ? "c" : "d",
+				};
+
+			AreEqual(expected, query);
+		}
+
+		// A filtered FROM-less source holding a correlated subquery, the value used twice.
+		// Oracle 11 cannot translate the limited correlated source; SAP HANA rejects the nested LATERAL; Access (Jet, ACE)
+		// rejects the subquery in the join condition - with and without this fix.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsCannotBeConverted(TestProvName.AllOracle11)]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "nested LATERAL")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "nested LATERAL")]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = "in query expression")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = "in query expression")]
+		public void FilteredCorrelatedSelectQueryCrossSourceUsedTwiceIsNotCopied([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from x in db
+					.SelectQuery(() => db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Select(c => (int?)c.ChildID)
+						.FirstOrDefault())
+					.Where(v => v != null)
+				select new
+				{
+					p.ParentID,
+					A = x > 20 ? "a" : "b",
+					B = x > 30 ? "c" : "d",
+				};
+
+			AssertShape(context, query, ChildSource, withApply: 1, withoutApply: 3, firebird: 3);
+
+			// a child's id starts with its parent's id, so any child of a parent gives the same answers
+			var expected =
+				from p in Parent
+				let x = Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Select(c => (int?)c.ChildID)
+					.FirstOrDefault()
+				where x != null
+				select new
+				{
+					p.ParentID,
+					A = x > 20 ? "a" : "b",
+					B = x > 30 ? "c" : "d",
+				};
+
+			AreEqual(expected, query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
+		public void JoinedSelectQuerySourceUsedTwiceIsNotCopied([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from x in db.SelectQuery(() => db.Child.Max(c => (int?)c.ChildID))
+				select new
+				{
+					p.ParentID,
+					A = x + p.ParentID,
+					B = x * p.Value1,
+				};
+
+			AssertShape(context, query, ChildSource, withApply: 1, withoutApply: 1, firebird: 2);
+
+			var max = Child.Max(c => (int?)c.ChildID);
+
+			var expected =
+				from p in Parent
+				select new
+				{
+					p.ParentID,
+					A = max + p.ParentID,
+					B = max * p.Value1,
+				};
+
+			AreEqual(expected, query);
+		}
+
+		// A FROM-less source referenced once is still merged into its consumer.
+		// SAP HANA rejects the nested LATERAL, with and without this fix.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "nested LATERAL")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "nested LATERAL")]
+		public void SelectQuerySourceUsedOnceIsMerged([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var withChild =
+				from p in Parent
+				select new
+				{
+					p.ParentID,
+					A = Child.Any(c => c.ParentID == p.ParentID) ? "a" : "b",
+				};
+
+			var projected =
+				from p in db.Parent
+				from x in db
+					.SelectQuery(() => db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Select(c => (int?)c.ChildID)
+						.FirstOrDefault())
+					.DefaultIfEmpty()
+				select new
+				{
+					p.ParentID,
+					A = x != null ? "a" : "b",
+				};
+
+			AssertSelects(context, projected, withApply: 2, withoutApply: 2);
+			AreEqual(withChild, projected);
+
+			var ordered =
+				from p in db.Parent
+				from x in db
+					.SelectQuery(() => db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Select(c => (int?)c.ChildID)
+						.FirstOrDefault())
+					.DefaultIfEmpty()
+				orderby x, p.ParentID
+				select p.ParentID;
+
+			AssertSelects(context, ordered, withApply: 2, withoutApply: 2, accessLibRed: 3);
+
+			var allParents =
+				from p in Parent
+				select p.ParentID;
+
+			AreEqual(allParents, ordered);
+
+			var filtered =
+				from p in db.Parent
+				from x in db
+					.SelectQuery(() => db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Select(c => (int?)c.ChildID)
+						.FirstOrDefault())
+					.DefaultIfEmpty()
+				where x == null
+				select p.ParentID;
+
+			AssertSelects(context, filtered, withApply: 2, withoutApply: 2, accessLibRed: 3);
+
+			var withoutChild =
+				from p in Parent
+				where !Child.Any(c => c.ParentID == p.ParentID)
+				select p.ParentID;
+
+			AreEqual(withoutChild, filtered);
+
+			var behindLet =
+				from p in db.Parent
+				from x in db
+					.SelectQuery(() => db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Select(c => (int?)c.ChildID)
+						.FirstOrDefault())
+					.DefaultIfEmpty()
+				let y = x
+				select new
+				{
+					p.ParentID,
+					A = y != null ? "a" : "b",
+				};
+
+			AssertSelects(context, behindLet, withApply: 2, withoutApply: 2, accessLibRed: 3);
+			AreEqual(withChild, behindLet);
+
+			var crossApplied =
+				from p in db.Parent
+				from x in db.SelectQuery(() => db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Select(c => (int?)c.ChildID)
+					.FirstOrDefault())
+				select new
+				{
+					p.ParentID,
+					A = x != null ? "a" : "b",
+				};
+
+			AssertSelects(context, crossApplied, withApply: 2, withoutApply: 2);
+			AreEqual(withChild, crossApplied);
+
+			static void AssertSelects<T>(string context, IQueryable<T> query, int withApply, int withoutApply, int? accessLibRed = null)
+			{
+				// Access LibRed wraps a source read in ORDER BY, a predicate or behind a `let` in a derived table, with and without this fix
+				if (accessLibRed != null && context.IsAnyOf(TestProvName.AllAccessLibRed))
+					withApply = accessLibRed.Value;
+
+				AssertShape(context, query, SelectWord, withApply, withoutApply);
+			}
+		}
+
+		// A FROM-less source holding no subquery is still merged into every use.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
+		public void SelectQuerySourceWithoutSubqueryIsMerged([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from x in db
+					.SelectQuery(() => p.Value1 + 1)
+					.DefaultIfEmpty()
+				select new
+				{
+					p.ParentID,
+					A = x,
+					B = x * 2,
+				};
+
+			AssertShape(context, query, SelectWord, withApply: 1, withoutApply: 1);
+
+			var expected =
+				from p in Parent
+				let x = p.Value1 + 1
+				select new
+				{
+					p.ParentID,
+					A = x,
+					B = x * 2,
+				};
+
+			AreEqual(expected, query);
 		}
 	}
 }

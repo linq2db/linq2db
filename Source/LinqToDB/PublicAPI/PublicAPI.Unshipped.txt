@@ -7,3 +7,5 @@ LinqToDB.Internal.DataProvider.PostgreSQL.PostgreSQLMappingSchema.PostgreSQL11Ma
 LinqToDB.Internal.DataProvider.PostgreSQL.PostgreSQLMappingSchema.PostgreSQL11MappingSchema.PostgreSQL11MappingSchema() -> void
 LinqToDB.Internal.DataProvider.PostgreSQL.PostgreSQLMappingSchema.PostgreSQL12MappingSchema
 LinqToDB.Internal.DataProvider.PostgreSQL.PostgreSQLMappingSchema.PostgreSQL12MappingSchema.PostgreSQL12MappingSchema() -> void
+LinqToDB.Internal.SqlProvider.SqlProviderFlags.IsApplyJoinSelectListCorrelationSupported.get -> bool
+LinqToDB.Internal.SqlProvider.SqlProviderFlags.IsApplyJoinSelectListCorrelationSupported.set -> void
