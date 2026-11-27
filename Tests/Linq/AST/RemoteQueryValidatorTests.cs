@@ -3179,6 +3179,42 @@ namespace Tests.AST
 			}
 		}
 
+		// the client serializer walks each element once, however many parents share it
+		[Test]
+		public void ClientSerializesASharedSubexpressionOnce()
+		{
+			var statement = SelectOf(SharedDoublingSum(40));
+			var run       = Task.Run(() => Serialize(statement));
+
+			// a ceiling, not a speed bound: a walk per path visits 2^40 nodes
+			((IAsyncResult)run).AsyncWaitHandle.WaitOne(TimeSpan.FromSeconds(60)).ShouldBeTrue();
+
+			// one line per object: the 40 sums, the value, the query and its parts
+			run.Result.Split('\n').Length.ShouldBeLessThan(100);
+		}
+
+		// the sharing survives the round trip
+		[Test]
+		public void SharedSubexpressionIsSentShared()
+		{
+			using var db = CreateConnection();
+
+			var query = RoundTrip(db, SelectOf(SharedDoublingSum(8)), null);
+
+			var expression = ((SqlSelectStatement)query.Statement).SelectQuery.Select.Columns[0].Expression;
+
+			for (var i = 0; i < 8; i++)
+			{
+				var sum = expression.ShouldBeOfType<SqlBinaryExpression>();
+
+				sum.Expr2.ShouldBeSameAs(sum.Expr1);
+
+				expression = sum.Expr1;
+			}
+
+			expression.ShouldBeOfType<SqlValue>().Value.ShouldBe(1);
+		}
+
 		[Test]
 		public async Task SmallSharedSubexpressionIsAccepted([Values] bool trusted)
 		{

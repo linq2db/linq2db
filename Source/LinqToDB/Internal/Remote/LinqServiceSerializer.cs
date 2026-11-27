@@ -910,15 +910,24 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 					_evaluationContext = evaluationContext;
 				}
 
+				// every registration is idempotent, so a walked element needs no second walk: a subtree shared by many parents
+				// is otherwise walked once per path
+				readonly HashSet<IQueryElement> _walked = new(Utils.ObjectReferenceEqualityComparer<IQueryElement>.Default);
+
 				[return: NotNullIfNotNull(nameof(element))]
 				public override IQueryElement? Visit(IQueryElement? element)
 				{
 					if (element == null)
 						return null;
 
+					if (_walked.Contains(element))
+						return element;
+
 					base.Visit(element);
 
 					RegisterInSerializer(element);
+
+					_walked.Add(element);
 
 					return element;
 				}
