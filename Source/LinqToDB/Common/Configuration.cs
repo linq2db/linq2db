@@ -561,6 +561,15 @@ namespace LinqToDB.Common
 			/// Default value: <see langword="false"/>.
 			/// </summary>
 			public static bool ThrowUnresolvedTypeException;
+
+			/// <summary>
+			/// Digits of the longest <see cref="System.Numerics.BigInteger"/> value a remote context reads from text: on the
+			/// server from a trusted client's request (an untrusted client is limited to 4096 digits regardless), and on the
+			/// client from the server's response. Parsing takes time quadratic in the digits on .NET Framework. Values read from a
+			/// database are not limited. <c>0</c> means no limit.
+			/// Default value: <c>4096</c>, wider than every provider's widest integer.
+			/// </summary>
+			public static int MaxBigIntegerDigits = 4096;
 		}
 
 		/// <summary>

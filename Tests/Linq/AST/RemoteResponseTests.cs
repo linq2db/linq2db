@@ -350,6 +350,56 @@ namespace Tests.AST
 			requested.ShouldBe(0);
 		}
 
+		static object? DeserializeValue(Type type, string text)
+		{
+			var deserialize = typeof(DataOptions).Assembly.GetType("LinqToDB.Internal.Remote.SerializationConverter", throwOnError: true)!.GetMethod("Deserialize")!;
+
+			try
+			{
+				return deserialize.Invoke(null, [SerializationSchema, type, text]);
+			}
+			catch (TargetInvocationException ex)
+			{
+				ExceptionDispatchInfo.Capture(ex.InnerException!).Throw();
+				throw;
+			}
+		}
+
+		// a BigInteger in a response is parsed by the client, in time quadratic in its digits on .NET Framework
+		[Test]
+		public void ResponseBigIntegerBeyondTheDigitLimitIsRefused()
+		{
+			var (keepAlive, remote) = PlainRowContext("text");
+
+			using (keepAlive)
+			using (remote)
+			{
+				remote.Rewrite = response => Retype(response, 1, typeof(System.Numerics.BigInteger).FullName!, "-" + new string('9', 4097));
+
+				Shouldly.Should.Throw<LinqToDBException>(() => remote.GetTable<PlainRow>().ToList())
+					.Message.ShouldContain(nameof(LinqToDB.Common.Configuration.LinqService.MaxBigIntegerDigits));
+			}
+		}
+
+		[Test]
+		public void ResponseBigIntegerWithinTheDigitLimitIsRead()
+		{
+			var text = "-" + new string('9', 4096);
+
+			DeserializeValue(typeof(System.Numerics.BigInteger), text)
+				.ShouldBe(System.Numerics.BigInteger.Parse(text, CultureInfo.InvariantCulture));
+		}
+
+		// a value read from a database is not limited
+		[Test]
+		public void LocalBigIntegerConversionIsNotLimited()
+		{
+			var text = new string('9', 20_000);
+
+			LinqToDB.Common.ConvertTo<System.Numerics.BigInteger>.From(text)
+				.ShouldBe(System.Numerics.BigInteger.Parse(text, CultureInfo.InvariantCulture));
+		}
+
 		// LinqService.TypeResolver is the client's opt-in for a type its schema does not map
 		[Test, NonParallelizable]
 		public void ResponseTypeTheResolverReturnsIsRead()

@@ -150,8 +150,16 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 		[StructLayout(LayoutKind.Auto)]
 		record struct DecimalValue(ulong Low, ulong High, uint Precision, uint Scale);
 
+		// YDB's Decimal(35, s); a longer text is padding or an overflow
+		const int MaxDecimalPrecision  = 35;
+		const int MaxDecimalTextLength = 128;
+
 		private static DecimalValue MakeDecimalValue(string value, int precision, int scale)
 		{
+			// the scale pads the text and the text is parsed: both are bounded before either, for any caller
+			if (precision is < 1 or > MaxDecimalPrecision || scale is < 0 or > MaxDecimalPrecision || value.Length > MaxDecimalTextLength)
+				throw new LinqToDBException(string.Create(CultureInfo.InvariantCulture, $"YDB Decimal({precision}, {scale}) value of {value.Length} characters is out of range: precision 1 to {MaxDecimalPrecision}, scale 0 to {MaxDecimalPrecision}, at most {MaxDecimalTextLength} characters."));
+
 			var dot = value.IndexOf('.', StringComparison.Ordinal);
 			var valueScale = dot == -1 ? 0 : value.Length - dot - 1;
 

@@ -11,6 +11,8 @@ using LinqToDB.Data;
 using LinqToDB.DataProvider.Ydb;
 using NUnit.Framework;
 
+using Shouldly;
+
 using LinqToDB.Internal.DataProvider.Ydb;
 using LinqToDB.Mapping;
 using LinqToDB.SchemaProvider;
@@ -247,6 +249,84 @@ namespace Tests.DataProvider
 				Assert.That(result.DtVal, Is.EqualTo(now).Within(TimeSpan.FromSeconds(1)),
 					"DateTime value should match the inserted time (with 1s tolerance).");
 			}
+		}
+
+		// a decimal parameter given as text: its scale pads the text and its digits are parsed, so both are bounded first;
+		// any client, remote untrusted included, reaches it
+		static object MakeDecimalValue(string value, int precision, int scale)
+		{
+			var make = typeof(YdbProviderAdapter).GetMethod("MakeDecimalValue", BindingFlags.NonPublic | BindingFlags.Static)!;
+
+			try
+			{
+				return make.Invoke(null, [value, precision, scale])!;
+			}
+			catch (TargetInvocationException ex)
+			{
+				System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex.InnerException!).Throw();
+				throw;
+			}
+		}
+
+		static readonly (string Value, int Precision, int Scale)[] _decimalTexts =
+		[
+			("0",           1,  1),
+			("0.9",         1,  1),
+			("-0.99",       10, 10),
+			("0.9",         35, 35),
+			("123.45",      10, 2),
+			("-1",          22, 9),
+			// a precision given without a scale: the default scale 9 exceeds it
+			("1.5",         5,  9),
+			(new string('9', 35), 35, 0),
+		];
+
+		[Test]
+		public void DecimalTextIsConvertedAsBefore([ValueSource(nameof(_decimalTexts))] (string Value, int Precision, int Scale) text)
+		{
+			var value = MakeDecimalValue(text.Value, text.Precision, text.Scale);
+
+			// the text with its fraction padded to the scale, read as one integer
+			var dot      = text.Value.IndexOf('.', StringComparison.Ordinal);
+			var fraction = dot < 0 ? 0 : text.Value.Length - dot - 1;
+			var digits   = text.Value.Replace(".", "", StringComparison.Ordinal) + new string('0', Math.Max(0, text.Scale - fraction));
+			var bytes    = new byte[16];
+			var raw      = System.Numerics.BigInteger.Parse(digits, CultureInfo.InvariantCulture).ToByteArray();
+
+			if (raw[raw.Length - 1] >= 0x80)
+				for (var i = 0; i < bytes.Length; i++)
+					bytes[i] = 0xFF;
+
+			Array.Copy(raw, bytes, Math.Min(16, raw.Length));
+
+			var type = value.GetType();
+
+			((ulong)type.GetProperty("Low")!.GetValue(value)!) .ShouldBe(BitConverter.ToUInt64(bytes, 0));
+			((ulong)type.GetProperty("High")!.GetValue(value)!).ShouldBe(BitConverter.ToUInt64(bytes, 8));
+		}
+
+		static readonly (string Value, int Precision, int Scale)[] _refusedDecimalTexts =
+		[
+			("1",                     22, 50_000_000),
+			("1",                     36, 0),
+			("1",                     22, -1),
+			("1",                     0,  0),
+			(new string('1', 129),    35, 0),
+			("0." + new string('0', 127), 35, 0),
+		];
+
+		[Test]
+		public void DecimalTextBeyondTheTypeIsRefused([ValueSource(nameof(_refusedDecimalTexts))] (string Value, int Precision, int Scale) text)
+		{
+#if NET
+			var allocated = GC.GetAllocatedBytesForCurrentThread();
+#endif
+
+			Shouldly.Should.Throw<LinqToDBException>(() => MakeDecimalValue(text.Value, text.Precision, text.Scale));
+
+#if NET
+			(GC.GetAllocatedBytesForCurrentThread() - allocated).ShouldBeLessThan(1024L * 1024);
+#endif
 		}
 	}
 }

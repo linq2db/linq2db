@@ -1,5 +1,7 @@
 ﻿using System;
+using System.Globalization;
 using System.Linq.Expressions;
+using System.Numerics;
 
 using LinqToDB.Common;
 using LinqToDB.Expressions;
@@ -74,6 +76,17 @@ namespace LinqToDB.Internal.Remote
 			return converter(value);
 		}
 
+		static void CheckBigIntegerDigits(string value)
+		{
+			var limit = LinqToDB.Common.Configuration.LinqService.MaxBigIntegerDigits;
+
+			// the sign is not a digit; any other character counts, so the count is never below the parsed digits
+			var digits = value.Length > 0 && value[0] is '-' or '+' ? value.Length - 1 : value.Length;
+
+			if (limit > 0 && digits > limit)
+				throw new LinqToDBException(string.Create(CultureInfo.InvariantCulture, $"Remote BigInteger value of {digits} digits exceeds Configuration.LinqService.{nameof(LinqToDB.Common.Configuration.LinqService.MaxBigIntegerDigits)} ({limit})."));
+		}
+
 		public static object? Deserialize(MappingSchema ms, Type to, string? value)
 		{
 			if (value == null)
@@ -83,6 +96,10 @@ namespace LinqToDB.Internal.Remote
 				return value;
 
 			to = to.UnwrapNullableType();
+
+			// every caller reads text another process wrote: a trusted client's request, or a server's response
+			if (to == typeof(BigInteger))
+				CheckBigIntegerDigits(value);
 
 			var converter = _deserializeConverters.GetOrCreate(
 				(to, ((IConfigurationID)ms).ConfigurationID),

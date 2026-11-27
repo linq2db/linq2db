@@ -1147,6 +1147,50 @@ namespace Tests.AST
 			RoundTrip(db, SelectOf(BigIntegerValue(shape, value)), trusted ? null : Untrusted(db));
 		}
 
+		// a trusted client is held to Configuration.LinqService.MaxBigIntegerDigits: its text is parsed on the server too
+		[Test]
+		public void BigIntegerValueBeyondTheDigitLimitIsRefusedWhenTrusted([Values("BigInteger", "Nullable", "Array", "NullableArray", "ObjectArray")] string shape, [Values(4096, 4097)] int digits)
+		{
+			using var db = CreateConnection();
+
+			var value = BigInteger.Parse("-" + new string('9', digits), CultureInfo.InvariantCulture);
+
+			// the default limit: 4096 digits, the sign not counted
+			if (digits == 4096)
+				RoundTrip(db, SelectOf(BigIntegerValue(shape, value)), null);
+			else
+			{
+				var exception = Shouldly.Should.Throw<Exception>(() => RoundTrip(db, SelectOf(BigIntegerValue(shape, value)), null));
+
+				for (Exception? e = exception; ; e = e.InnerException)
+				{
+					e.ShouldNotBeNull(exception.ToString());
+
+					if (e is LinqToDBException && e.Message.Contains(nameof(LinqToDB.Common.Configuration.LinqService.MaxBigIntegerDigits), StringComparison.Ordinal))
+						break;
+				}
+			}
+		}
+
+		[Test, NonParallelizable]
+		public void BigIntegerDigitLimitCanBeLifted()
+		{
+			using var db = CreateConnection();
+
+			var previous = LinqToDB.Common.Configuration.LinqService.MaxBigIntegerDigits;
+
+			LinqToDB.Common.Configuration.LinqService.MaxBigIntegerDigits = 0;
+
+			try
+			{
+				RoundTrip(db, SelectOf(BigIntegerValue("BigInteger", BigInteger.Parse(new string('9', 20_000), CultureInfo.InvariantCulture))), null);
+			}
+			finally
+			{
+				LinqToDB.Common.Configuration.LinqService.MaxBigIntegerDigits = previous;
+			}
+		}
+
 		[Test]
 		public void DerivedTypeOfInheritanceHierarchyIsAccepted([Values] bool derived)
 		{
