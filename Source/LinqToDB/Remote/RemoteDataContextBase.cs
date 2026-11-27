@@ -261,21 +261,19 @@ namespace LinqToDB.Remote
 				{
 					var info           = await client.GetInfoAsync(ConfigurationString, cancellationToken).ConfigureAwait(false);
 
-					var type           = Type.GetType(info.MappingSchemaType)!;
-					var ms             = RemoteMappingSchema.GetOrCreate(ContextIDPrefix, type);
+					// every type the server names is checked before any is built; the builder and optimizer are built later
+					var type                = ResolveInfoType(info.MappingSchemaType,        typeof(MappingSchema),    nameof(LinqServiceInfo.MappingSchemaType));
+					var translatorType      = ResolveInfoType(info.MethodCallTranslatorType, typeof(IMemberTranslator), nameof(LinqServiceInfo.MethodCallTranslatorType));
+					var memberConverterType = ResolveInfoType(info.MemberConverterType,      typeof(IMemberConverter), nameof(LinqServiceInfo.MemberConverterType));
+					var dmlServiceType      = info.DmlServiceType == null ? null : ResolveInfoType(info.DmlServiceType, typeof(IDmlService), nameof(LinqServiceInfo.DmlServiceType));
 
-					var translatorType = Type.GetType(info.MethodCallTranslatorType)!;
-					var translator     = RemoteMemberTranslator.GetOrCreate(translatorType);
+					ResolveInfoType(info.SqlBuilderType,   typeof(ISqlBuilder),   nameof(LinqServiceInfo.SqlBuilderType));
+					ResolveInfoType(info.SqlOptimizerType, typeof(ISqlOptimizer), nameof(LinqServiceInfo.SqlOptimizerType));
 
-					var memberConverterType = Type.GetType(info.MemberConverterType)!;
-					var memberConverter     = RemoteMemberConverter.GetOrCreate(memberConverterType);
-
-					IDmlService? dmlService = null;
-					if (info.DmlServiceType != null)
-					{
-						var dmlServiceType = Type.GetType(info.DmlServiceType)!;
-						dmlService         = RemoteDmlService.GetOrCreate(dmlServiceType);
-					}
+					var ms              = RemoteMappingSchema.GetOrCreate(ContextIDPrefix, type);
+					var translator      = RemoteMemberTranslator.GetOrCreate(translatorType);
+					var memberConverter = RemoteMemberConverter.GetOrCreate(memberConverterType);
+					var dmlService      = dmlServiceType == null ? null : RemoteDmlService.GetOrCreate(dmlServiceType);
 
 					_configurationInfo = _configurations[ConfigurationString ?? ""] = new ConfigurationInfo()
 					{
@@ -292,6 +290,22 @@ namespace LinqToDB.Remote
 						await DisposeClientAsync(client).ConfigureAwait(false);
 				}
 			}
+		}
+
+		// a provider type the server's GetInfo names, resolved without loading an assembly (LinqService.TypeResolver is the
+		// opt-in for one the client has not loaded) and of the kind the client builds from it
+		static Type ResolveInfoType(string? name, Type expected, string what)
+		{
+			if (name == null)
+				throw new LinqToDBException($"Remote service info names no {what}.");
+
+			var type = Internal.Remote.LoadedTypeResolver.Resolve(name) ?? LinqService.TypeResolver(name)
+				?? throw new LinqToDBException($"Remote service info names {what} '{name}', which is not in an assembly the client has loaded. Use LinqService.TypeResolver to resolve it.");
+
+			if (!expected.IsAssignableFrom(type) || type.IsAbstract)
+				throw new LinqToDBException($"Remote service info names {what} '{type}', which is not a {expected.Name}.");
+
+			return type;
 		}
 
 		/// <summary>
@@ -386,7 +400,7 @@ namespace LinqToDB.Remote
 				if (field == null)
 				{
 					var type = GetConfigurationInfoForPublicApi().LinqServiceInfo.SqlBuilderType;
-					field = Type.GetType(type)!;
+					field = ResolveInfoType(type, typeof(ISqlBuilder), nameof(LinqServiceInfo.SqlBuilderType));
 				}
 
 				return field;
@@ -407,7 +421,7 @@ namespace LinqToDB.Remote
 				if (field == null)
 				{
 					var type = GetConfigurationInfoForPublicApi().LinqServiceInfo.SqlOptimizerType;
-					field = Type.GetType(type)!;
+					field = ResolveInfoType(type, typeof(ISqlOptimizer), nameof(LinqServiceInfo.SqlOptimizerType));
 				}
 
 				return field;

@@ -118,13 +118,15 @@ namespace Tests.AST
 
 		// a remote context whose server runs in process on a shared in-memory SQLite database; Rewrite, when set, replaces
 		// each reader response before the client reads it
-		sealed class InProcessRemoteContext(DataOptions backend, MappingSchema schema)
-			: RemoteDataContextBase(new DataOptions().UseConfiguration("Test.RemoteResponse").UseMappingSchema(schema))
+		// a context with its own configuration name reads its own GetInfo: the client caches the info per configuration
+		sealed class InProcessRemoteContext(DataOptions backend, MappingSchema schema, string configuration = "Test.RemoteResponse")
+			: RemoteDataContextBase(new DataOptions().UseConfiguration(configuration).UseMappingSchema(schema))
 		{
-			public Func<string, string>? Rewrite      { get; set; }
-			public string?               LastResponse { get; private set; }
+			public Func<string, string>?                   Rewrite      { get; set; }
+			public Func<LinqServiceInfo, LinqServiceInfo>? RewriteInfo  { get; set; }
+			public string?                                 LastResponse { get; private set; }
 
-			protected override string ContextIDPrefix => "Test.RemoteResponse";
+			protected override string ContextIDPrefix => configuration;
 
 			protected override ILinqService GetClient() => new Client(this, new Backend(backend) { TrustedClient = true });
 
@@ -146,7 +148,13 @@ namespace Tests.AST
 					return owner.Rewrite?.Invoke(response) ?? response;
 				}
 
-				public Task<LinqServiceInfo> GetInfoAsync        (string? configuration, CancellationToken cancellationToken = default) => inner.GetInfoAsync(configuration, cancellationToken);
+				public async Task<LinqServiceInfo> GetInfoAsync(string? configuration, CancellationToken cancellationToken = default)
+				{
+					var info = await inner.GetInfoAsync(configuration, cancellationToken);
+
+					return owner.RewriteInfo?.Invoke(info) ?? info;
+				}
+
 				public Task<int>             ExecuteNonQueryAsync(string? configuration, string queryData, CancellationToken cancellationToken = default) => inner.ExecuteNonQueryAsync(configuration, queryData, cancellationToken);
 				public Task<string?>         ExecuteScalarAsync  (string? configuration, string queryData, CancellationToken cancellationToken = default) => inner.ExecuteScalarAsync(configuration, queryData, cancellationToken);
 				public Task<int>             ExecuteBatchAsync   (string? configuration, string queryData, CancellationToken cancellationToken = default) => inner.ExecuteBatchAsync(configuration, queryData, cancellationToken);
@@ -398,6 +406,92 @@ namespace Tests.AST
 
 			LinqToDB.Common.ConvertTo<System.Numerics.BigInteger>.From(text)
 				.ShouldBe(System.Numerics.BigInteger.Parse(text, CultureInfo.InvariantCulture));
+		}
+
+		// the server's GetInfo names the provider's types the client builds: they resolve as response types do
+		static readonly string[] _infoTypes = ["MappingSchemaType", "SqlBuilderType", "SqlOptimizerType", "MethodCallTranslatorType", "MemberConverterType"];
+
+		static Func<LinqServiceInfo, LinqServiceInfo> WithInfoType(string property, string typeName)
+			=> info =>
+			{
+				typeof(LinqServiceInfo).GetProperty(property)!.SetValue(info, typeName);
+				return info;
+			};
+
+		[Test]
+		public void InfoTypeOfAnAssemblyNotLoadedIsNotLoaded([ValueSource(nameof(_infoTypes))] string property)
+		{
+			var assemblyName = FormattableString.Invariant($"L2DbNoSuchAssembly_{Guid.NewGuid():N}");
+			var typeName     = FormattableString.Invariant($"Some.Type, {assemblyName}");
+			var requested    = 0;
+
+			Assembly? OnResolve(object? sender, ResolveEventArgs args)
+			{
+				if (args.Name.StartsWith(assemblyName, StringComparison.Ordinal))
+					Interlocked.Increment(ref requested);
+
+				return null;
+			}
+
+			var schema  = new MappingSchema();
+			var backend = SharedMemoryDatabase(schema);
+
+			using var keepAlive = new DataConnection(backend);
+
+			keepAlive.CreateTable<PlainRow>();
+
+			AppDomain.CurrentDomain.AssemblyResolve += OnResolve;
+
+			try
+			{
+				using var remote = new InProcessRemoteContext(backend, schema, FormattableString.Invariant($"Test.RemoteInfo.{Guid.NewGuid():N}"))
+				{
+					RewriteInfo = WithInfoType(property, typeName),
+				};
+
+				var exception = Shouldly.Should.Throw<LinqToDBException>(() => remote.GetTable<PlainRow>().ToList());
+
+				exception.Message.ShouldContain(typeName);
+			}
+			finally
+			{
+				AppDomain.CurrentDomain.AssemblyResolve -= OnResolve;
+			}
+
+			requested.ShouldBe(0);
+		}
+
+		sealed class NotAProviderType
+		{
+			public static int Constructed;
+
+			public NotAProviderType()
+			{
+				Interlocked.Increment(ref Constructed);
+			}
+		}
+
+		// a loaded type of another kind is refused before its constructor runs
+		[Test, NonParallelizable]
+		public void InfoTypeOfAnotherKindIsNotConstructed([ValueSource(nameof(_infoTypes))] string property)
+		{
+			var schema  = new MappingSchema();
+			var backend = SharedMemoryDatabase(schema);
+
+			using var keepAlive = new DataConnection(backend);
+
+			keepAlive.CreateTable<PlainRow>();
+
+			var before = NotAProviderType.Constructed;
+
+			using var remote = new InProcessRemoteContext(backend, schema, FormattableString.Invariant($"Test.RemoteInfo.{Guid.NewGuid():N}"))
+			{
+				RewriteInfo = WithInfoType(property, typeof(NotAProviderType).AssemblyQualifiedName!),
+			};
+
+			Shouldly.Should.Throw<Exception>(() => remote.GetTable<PlainRow>().ToList());
+
+			NotAProviderType.Constructed.ShouldBe(before);
 		}
 
 		// LinqService.TypeResolver is the client's opt-in for a type its schema does not map

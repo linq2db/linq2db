@@ -4,10 +4,8 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
-using System.IO;
 using System.Linq;
 using System.Linq.Expressions;
-using System.Reflection;
 using System.Runtime.Serialization;
 using System.Text;
 
@@ -3766,7 +3764,7 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 				if (name == null || RemoteQueryPolicy.IsTypeNameTooComplex(name, maxLength: 8192, maxNesting: 32, maxBrackets: 64))
 					throw Malformed();
 
-				var type = ResolveLoaded(name);
+				var type = LoadedTypeResolver.Resolve(name);
 
 				if (type == null)
 				{
@@ -3806,55 +3804,6 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 					// a generic convert provider closed over arguments its constraints refuse
 					return false;
 				}
-			}
-
-			static Type? ResolveLoaded(string name)
-			{
-				try
-				{
-					return Type.GetType(name, ResolveLoadedAssembly, ResolveLoadedType, false);
-				}
-				catch (Exception ex) when (ex is ArgumentException or TypeLoadException or FileLoadException or BadImageFormatException)
-				{
-					return null;
-				}
-			}
-
-			static Assembly? ResolveLoadedAssembly(AssemblyName name)
-			{
-				if (name.Name == null)
-					return null;
-
-				// a server on another runtime names its core library
-				if (RemoteQueryPolicy.IsCoreLibraryName(name.Name))
-					return typeof(object).Assembly;
-
-				foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
-					if (string.Equals(assembly.GetName().Name, name.Name, StringComparison.OrdinalIgnoreCase))
-						return assembly;
-
-				return null;
-			}
-
-			static Type? ResolveLoadedType(Assembly? assembly, string name, bool ignoreCase)
-			{
-				if (assembly != null)
-					return assembly.GetType(name, false, ignoreCase);
-
-				foreach (var candidate in AppDomain.CurrentDomain.GetAssemblies())
-				{
-					try
-					{
-						if (candidate.GetType(name, false, ignoreCase) is { } type)
-							return type;
-					}
-					catch (Exception ex) when (ex is FileNotFoundException or FileLoadException or BadImageFormatException)
-					{
-						// a type of the assembly needs a dependency the client does not have
-					}
-				}
-
-				return null;
 			}
 
 			public LinqServiceResult DeserializeResult(string str)
