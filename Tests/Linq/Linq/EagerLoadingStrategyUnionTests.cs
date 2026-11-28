@@ -1,13 +1,11 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Data.Common;
-using System.Diagnostics;
 using System.Linq;
 using System.Threading.Tasks;
 
 using LinqToDB;
 using LinqToDB.Async;
-using LinqToDB.Data;
 using LinqToDB.DataProvider.SQLite;
 using LinqToDB.Interceptors;
 using LinqToDB.Internal.Common;
@@ -4030,21 +4028,19 @@ namespace Tests.Linq
 		// The parent row reads nothing but the key of its collection, and stays in the one statement where the provider has CTEs.
 		[Test]
 		public void ParentReadsOnlyTheKey(
-			[DataSources(false, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var (companies, departments, _, _, _, _) = GenerateHierarchy();
 
-			var readers = 0;
+			using var db = GetDataContext(context);
 
-			using var db   = GetDataContext(context, o => o.UseTracing(TraceLevel.Info, ti =>
-			{
-				if (ti.TraceInfoStep == TraceInfoStep.BeforeExecute && ti.Operation == TraceOperation.ExecuteReader)
-					readers++;
-			}));
+			var counter = new SelectQueryCounter();
+			if (!context.IsRemote()) db.AddInterceptor(counter);
+
 			using var tCo  = db.CreateLocalTable(companies);
 			using var tDep = db.CreateLocalTable(departments);
 
-			readers = 0;
+			if (!context.IsRemote()) counter.Count = 0;
 
 			var result = tCo
 				.OrderBy(c => c.Id)
@@ -4059,7 +4055,7 @@ namespace Tests.Linq
 				.ToList();
 
 			result.Count.ShouldBe(companies.Length);
-			readers.ShouldBe(IsCteSupported(context) ? 1 : 2);
+			if (!context.IsRemote()) counter.Count.ShouldBe(IsCteSupported(context) ? 1 : 2);
 
 			for (var i = 0; i < result.Count; i++)
 			{
