@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 
@@ -38,6 +39,13 @@ namespace CodeGenerators
 		const string RegistrationTypeName    = "LinqToDB.Internal.DataProvider.Translation.TranslationRegistration";
 		const string AttributeTypeName       = "LinqToDB.Sql+ExpressionAttribute";
 		const string ProviderNamespacePrefix = "LinqToDB.Internal.DataProvider.";
+
+		// Registrations are read by method name, so each name is checked to exist: a rename would otherwise silence
+		// the rule for every member registered through that method while the others keep the model looking populated.
+		static readonly string[] ExtensionMethodNames = ["RegisterMethod", "RegisterMember", "RegisterConstructor", "RegisterReplacement"];
+
+		// The instance methods the extensions forward to; a call made anywhere else registers a member too.
+		static readonly string[] RegistrationMethodNames = ["RegisterMethodInternal", "RegisterMemberInternal", "RegisterConstructorInternal", "RegisterMemberReplacement"];
 
 		static readonly string[] SharedTranslationNamespaces =
 		[
@@ -102,6 +110,13 @@ namespace CodeGenerators
 				var registrations = new ConcurrentBag<Registration>();
 				var fieldSections = new ConcurrentDictionary<IFieldSymbol, string>(SymbolEqualityComparer.Default);
 				var failures      = new ConcurrentBag<(Location Location, string Reason)>();
+				var missing       = new List<string>();
+
+				if (registrationType == null)
+					missing.Add($"type '{RegistrationTypeName}' was not found");
+
+				CollectMissingMethods(extensionsType,   ExtensionMethodNames,    missing);
+				CollectMissingMethods(registrationType, RegistrationMethodNames, missing);
 
 				startContext.RegisterOperationAction(operationContext =>
 				{
@@ -112,15 +127,14 @@ namespace CodeGenerators
 					{
 						CollectEntry(invocation, entries, failures);
 					}
-					else if (method.Name is "RegisterMethod" or "RegisterMember" or "RegisterConstructor" or "RegisterReplacement"
-						&& extensionsType != null
+					else if (extensionsType != null
+						&& Array.IndexOf(ExtensionMethodNames, method.Name) >= 0
 						&& SymbolEqualityComparer.Default.Equals(method.ContainingType, extensionsType))
 					{
 						CollectRegistration(invocation, patternOrdinal: 1, operationContext.ContainingSymbol, extensionsType, registrations, failures);
 					}
-					// The instance methods the extensions forward to; a call made anywhere else registers a member too.
-					else if (method.Name is "RegisterMethodInternal" or "RegisterMemberInternal" or "RegisterConstructorInternal" or "RegisterMemberReplacement"
-						&& extensionsType != null
+					else if (extensionsType != null && registrationType != null
+						&& Array.IndexOf(RegistrationMethodNames, method.Name) >= 0
 						&& SymbolEqualityComparer.Default.Equals(method.ContainingType, registrationType))
 					{
 						CollectRegistration(invocation, patternOrdinal: 0, operationContext.ContainingSymbol, extensionsType, registrations, failures);
@@ -133,11 +147,21 @@ namespace CodeGenerators
 				}, OperationKind.Invocation);
 
 				startContext.RegisterCompilationEndAction(endContext =>
-					Report(endContext, expressionsType, attributeType, entries, registrations, fieldSections, failures));
+					Report(endContext, expressionsType, attributeType, entries, registrations, fieldSections, failures, missing));
 			});
 		}
 
 		#region Collection
+
+		static void CollectMissingMethods(INamedTypeSymbol? type, string[] names, List<string> missing)
+		{
+			if (type == null)
+				return;
+
+			foreach (var name in names)
+				if (type.GetMembers(name).IsEmpty)
+					missing.Add($"method '{type.Name}.{name}' was not found");
+		}
 
 		static void CollectEntry(IInvocationOperation invocation, ConcurrentBag<MapEntry> entries, ConcurrentBag<(Location, string)> failures)
 		{
@@ -358,12 +382,16 @@ namespace CodeGenerators
 			ConcurrentBag<MapEntry>                       entries,
 			ConcurrentBag<Registration>                   registrations,
 			ConcurrentDictionary<IFieldSymbol, string>    fieldSections,
-			ConcurrentBag<(Location, string)>             failures)
+			ConcurrentBag<(Location, string)>             failures,
+			List<string>                                  missing)
 		{
 			foreach (var (location, reason) in failures)
 				context.ReportDiagnostic(Diagnostic.Create(ModelUnreadable, location, reason));
 
 			var modelLocation = expressionsType.Locations.Length > 0 ? expressionsType.Locations[0] : Location.None;
+
+			foreach (var reason in missing)
+				context.ReportDiagnostic(Diagnostic.Create(ModelUnreadable, modelLocation, reason));
 
 			if (entries.IsEmpty && failures.IsEmpty)
 			{

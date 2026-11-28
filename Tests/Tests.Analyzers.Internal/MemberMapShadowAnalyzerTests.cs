@@ -497,6 +497,31 @@ namespace Tests.Analyzers.Internal
 				Source()
 					.Replace("TranslationRegistrationExtensions", "RenamedRegistrationExtensions", System.StringComparison.Ordinal)));
 
+		// Registrations are read by method name too: renaming one leaves the others populating the model, so the
+		// shadow below would go unreported.
+		[Test]
+		public Task RenamedOneRegistrationMethodIsDrift() => Verify(
+			ExpectDriftOnExpressions(
+				Source(
+					common:  "{ M(() => Math.Pow(0, 0)), N(() => null) },",
+					baseReg: "Registration.RegisterReplacement((double x, double y) => Math.Pow(x, y), (double x, double y) => Math.Exp(y * Math.Log(x)));")
+					.Replace("RegisterReplacement", "RegisterRewrite", System.StringComparison.Ordinal)));
+
+		[Test]
+		public Task RenamedOneInternalRegistrationMethodIsDrift() => Verify(
+			ExpectDriftOnExpressions(
+				Source()
+					.Replace("RegisterMemberReplacement", "RegisterReplacementInternal", System.StringComparison.Ordinal)));
+
+		[Test]
+		public Task RenamedRegistrationTypeIsDrift() => Verify(
+			ExpectDriftOnExpressions(
+				Source()
+					.Replace("public sealed class TranslationRegistration", "public sealed class RenamedRegistration", System.StringComparison.Ordinal)
+					.Replace("TranslationRegistration registration", "RenamedRegistration registration", System.StringComparison.Ordinal)
+					.Replace("TranslationRegistration.TranslateFunc", "RenamedRegistration.TranslateFunc", System.StringComparison.Ordinal)
+					.Replace("TranslationRegistration Registration", "RenamedRegistration Registration", System.StringComparison.Ordinal)));
+
 		[Test]
 		public Task RenamedExpressionAttributeIsDrift() => Verify(
 			ExpectDriftOnExpressions(
