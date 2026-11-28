@@ -1188,11 +1188,19 @@ namespace LinqToDB.Internal.SqlProvider
 				var valueExpr = predicate.Expr1;
 				if (!LikeValueParameterSupport)
 				{
-					predicate.Expr1.VisitAll(static e =>
+					var inlined = false;
+
+					predicate.Expr1.VisitAll(e =>
 					{
-						if (e is SqlParameter p)
+						if (e is SqlParameter { IsQueryParameter: true } p)
+						{
 							p.IsQueryParameter = false;
+							inlined            = true;
+						}
 					});
+
+					if (inlined)
+						QueryParametersInlined();
 				}
 
 				return new SqlPredicate.Like(valueExpr, predicate.IsNot, patternExpr,
@@ -3345,11 +3353,19 @@ namespace LinqToDB.Internal.SqlProvider
 				if (supportsParameters)
 					return;
 
+				var inlined = false;
+
 				expr.VisitAll(e =>
 				{
-					if (e is SqlParameter param)
+					if (e is SqlParameter { IsQueryParameter: true } param)
+					{
 						param.IsQueryParameter = false;
+						inlined                = true;
+					}
 				});
+
+				if (inlined)
+					QueryParametersInlined();
 			}
 		}
 

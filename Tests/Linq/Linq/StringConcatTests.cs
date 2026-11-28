@@ -4,6 +4,8 @@ using System.Linq;
 using System.Threading.Tasks;
 
 using LinqToDB;
+using LinqToDB.Data;
+using LinqToDB.DataProvider.Informix;
 using LinqToDB.DataProvider.SqlServer;
 using LinqToDB.Internal.Common;
 using LinqToDB.Internal.SqlProvider;
@@ -1719,6 +1721,21 @@ namespace Tests.Linq
 			var updateSql = LastQuery!;
 
 			updateSql.ShouldNotMatch(@"N?'x:', N?''\)");
+		}
+
+		// Informix inlines the coalesced parameter in place in the middle of the convert, and the convert must still settle.
+		[Test]
+		public void ConcatAssignedToConvertedColumnSettlesWhenParameterIsInlined()
+		{
+			var suffix = "-s";
+
+			using var db = new DataConnection(new DataOptions().UseInformix("Server=offline", InformixProvider.DB2));
+
+			db.GetTable<ConvertedTargetRow>()
+				.Set(r => r.Conv, r => r.Sku + suffix)
+				.ToSqlQuery()
+				.Sql
+				.ShouldContain("'x:' || t1.Sku || '-s'");
 		}
 
 		[Table]

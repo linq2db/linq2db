@@ -167,7 +167,8 @@ namespace LinqToDB.Internal.SqlProvider
 
 		// answered once per element for the visitor's lifetime: the check walks the whole subtree, and a pass that revisits an
 		// element would otherwise repeat the walk on every visit. The optimizer never adds a query parameter under an element
-		// it has seen, so a remembered "no" stays true; a remembered "yes" can only prevent a fold.
+		// it has seen, so a remembered "no" stays true. A remembered "yes" goes stale when a convert inlines a parameter in place,
+		// and the fold it then prevents can keep the convert from ever settling: such a convert calls QueryParametersInlined.
 		Dictionary<IQueryElement, bool>? _hasQueryParameter;
 
 		bool HasQueryParameter(IQueryElement expr)
@@ -178,6 +179,14 @@ namespace LinqToDB.Internal.SqlProvider
 				_hasQueryParameter.Add(expr, has = expr.HasQueryParameter());
 
 			return has;
+		}
+
+		/// <summary>
+		/// Forgets the remembered query-parameter answers. Call it after turning a query parameter into a literal in place.
+		/// </summary>
+		protected void QueryParametersInlined()
+		{
+			_hasQueryParameter?.Clear();
 		}
 
 		protected bool CanBeEvaluateNoParameters(IQueryElement expr)
