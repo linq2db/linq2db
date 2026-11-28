@@ -15,10 +15,11 @@ namespace LinqToDB.Internal.DataProvider
 		/// <param name="identifierKind">Kind of name being measured; a provider may cap different kinds
 		/// differently.</param>
 		/// <param name="identifier">Name to measure.</param>
-		/// <param name="sizeDecrement">When the name does not fit, the number of trailing *characters*
-		/// that have to be dropped for the remainder to fit - not the number of units it overflows by.
-		/// The two differ whenever the server counts bytes and the name is not pure ASCII, since one
-		/// character can weigh up to four UTF-8 bytes. <see langword="null"/> when the name fits.</param>
+		/// <param name="sizeDecrement">When the name does not fit, the number of trailing UTF-16 code units
+		/// (<see cref="char"/>s) that have to be dropped for the remainder to fit - not the number of units it
+		/// overflows by. The two differ whenever the server counts bytes and the name is not pure ASCII, since
+		/// one code unit weighs up to three UTF-8 bytes and a surrogate pair four. <see langword="null"/> when
+		/// the name fits.</param>
 		/// <returns><see langword="true"/> when the name fits as-is.</returns>
 		bool IsFit(IdentifierKind identifierKind, string identifier, [NotNullWhen(false)] out int? sizeDecrement);
 

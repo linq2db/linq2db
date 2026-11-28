@@ -443,8 +443,6 @@ namespace Tests.Linq
 			sql.ShouldContain("[].");
 		}
 
-		#region Alias uniquifier at the limit
-
 		static IQueryable<int> SelectParentIdAs(IQueryable<Parent> source, string rangeVariable)
 		{
 			var p = Expression.Parameter(typeof(Parent), rangeVariable);
@@ -453,8 +451,9 @@ namespace Tests.Linq
 		}
 
 		// SQL generation of two sources sharing one alias; a uniquifier that cannot produce a fitting name
-		// never returns, so the build runs on a separate thread under a timeout.
-		static string BuildDuplicatedAliasSql(IDataContext db, string rangeVariable)
+		// never returns, so the build runs on a separate thread under a timeout. The query then runs, so the
+		// server sees the limit-hugging aliases too.
+		string BuildDuplicatedAliasSql(IDataContext db, string rangeVariable)
 		{
 			var query = SelectParentIdAs(db.GetTable<Parent>(), rangeVariable)
 				.Concat(SelectParentIdAs(db.GetTable<Parent>(), rangeVariable));
@@ -464,6 +463,8 @@ namespace Tests.Linq
 			build
 				.Wait(TimeSpan.FromSeconds(30))
 				.ShouldBeTrue("SQL generation did not finish");
+
+			AssertQuery(query);
 
 			return build.Result;
 		}
@@ -493,6 +494,22 @@ namespace Tests.Linq
 			sql.ShouldNotContain(alias + "_1");
 		}
 
+		// A cut that removes the alias's trailing '_' must still separate the counter: gluing it onto a digit
+		// made the uniquifier read that digit as part of the counter (ASCII digits) or fail to parse it
+		// (Arabic-Indic digits, which char.IsDigit accepts and int.Parse does not). SQLite counts characters,
+		// which keeps the cut arithmetic below exact.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772")]
+		public void TestAliasLengthName_DuplicateNearLimit_TrailingSeparator([IncludeDataSources(TestProvName.AllSQLite)] string context, [Values("12_", "٣٣_")] string tail)
+		{
+			using var db = GetDataContext(context);
+
+			// 126 of 128 characters; the probe with "_999" needs 130, so the last two characters are cut
+			var sql = BuildDuplicatedAliasSql(db, new string('a', 123) + tail);
+
+			sql.ShouldContain(new string('a', 123) + tail[0] + "_1");
+		}
+
+		// PostgreSQL counts its limit in bytes, so a multi-byte alias reaches it sooner than its length says.
 		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772")]
 		public void TestAliasLengthName_DuplicateNearLimit_Localized([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
 		{
@@ -576,16 +593,6 @@ namespace Tests.Linq
 			return (IIdentifierService)serviceProvider.GetService(typeof(IIdentifierService))!;
 		}
 
-		#endregion
-
-		#region Generated primary-key names
-
-		[Table]
-		sealed class PkTable
-		{
-			[PrimaryKey] public int Id { get; set; }
-		}
-
 		// Table pairs whose PK_<table> names exceed the limit and differ only within its last four units: the
 		// alias truncation kept those four units in reserve and cut them off, so both tables got one PK name.
 		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772")]
@@ -596,8 +603,8 @@ namespace Tests.Linq
 			var shared = context.IsAnyOf(TestProvName.AllPostgreSQL) ? 57 : context.IsAnyOf(TestProvName.AllOracle11) ? 24 : 25;
 			var prefix = new string('a', shared);
 
-			using (db.CreateLocalTable<PkTable>(prefix + "xxxxx"))
-			using (db.CreateLocalTable<PkTable>(prefix + "yyyyy"))
+			using (db.CreateLocalTable<Child>(prefix + "xxxxx"))
+			using (db.CreateLocalTable<Child>(prefix + "yyyyy"))
 			{
 			}
 
@@ -606,16 +613,12 @@ namespace Tests.Linq
 				// 31 two-byte characters: PK_<table> is 65 bytes, the shared part ends at byte 61
 				var localized = new string('ж', 29);
 
-				using (db.CreateLocalTable<PkTable>(localized + "аю"))
-				using (db.CreateLocalTable<PkTable>(localized + "бю"))
+				using (db.CreateLocalTable<Child>(localized + "аю"))
+				using (db.CreateLocalTable<Child>(localized + "бю"))
 				{
 				}
 			}
 		}
-
-		#endregion
-
-		#region Remote identifier service
 
 		sealed class SQLiteWithParameterisedIdentifierService : SQLiteDataProvider
 		{
@@ -718,7 +721,8 @@ namespace Tests.Linq
 			// ConfigurationInfo is cached process-wide per configuration string, so each case uses its own
 			// name; BackendLinqService ignores it.
 			public RewritingRemoteDataContext(DataConnection backend, string configuration, string identifierServiceType)
-				: base(new DataOptions().UseConfiguration(configuration))
+				: base(new DataOptions()
+					.UseConfiguration(configuration))
 			{
 				_backendOptions        = backend.Options;
 				_configuration         = configuration;
@@ -763,7 +767,9 @@ namespace Tests.Linq
 
 				public async Task<LinqServiceInfo> GetInfoAsync(string? configuration, CancellationToken cancellationToken = default)
 				{
-					var info = await _inner.GetInfoAsync(configuration, cancellationToken).ConfigureAwait(false);
+					var info = await _inner
+						.GetInfoAsync(configuration, cancellationToken)
+						.ConfigureAwait(false);
 
 					info.IdentifierServiceType = _identifierServiceType;
 
@@ -776,7 +782,5 @@ namespace Tests.Linq
 				public Task<int>     ExecuteBatchAsync   (string? configuration, string queryData, CancellationToken cancellationToken = default) => _inner.ExecuteBatchAsync(configuration, queryData, cancellationToken);
 			}
 		}
-
-		#endregion
 	}
 }

@@ -111,9 +111,9 @@ namespace LinqToDB.Internal.DataProvider
 				if (alias.Length == 0)
 					return fallback;
 
-				var separator = alias.EndsWith('_') ? string.Empty : "_";
-
-				if (!_identifierService.IsFit(IdentifierKind.Alias, alias + separator + "999", out var decrement))
+				// Probe with the separator whatever the alias ends with, and pick it after the cut: a cut that
+				// drops a trailing '_' would otherwise glue the counter onto the preceding character.
+				if (!_identifierService.IsFit(IdentifierKind.Alias, alias + "_999", out var decrement))
 				{
 					var size = Math.Max(1, alias.Length - decrement.Value);
 
@@ -122,6 +122,8 @@ namespace LinqToDB.Internal.DataProvider
 
 					alias = alias.Substring(0, size);
 				}
+
+				var separator = alias.EndsWith('_') ? string.Empty : "_";
 
 				return alias + separator + "1";
 			}

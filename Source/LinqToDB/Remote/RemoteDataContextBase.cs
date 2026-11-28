@@ -295,10 +295,10 @@ namespace LinqToDB.Remote
 						dmlService         = RemoteDmlService.GetOrCreate(dmlServiceType);
 					}
 
-					// A server older than IdentifierServiceType sends null; keep the historical default there. The
-					// same default covers a type the client cannot load, that is not an identifier service, or that
-					// has no public parameterless constructor (IdentifierServiceSimple(n)): the client copy only
-					// shapes GetSqlText, the server aliases the executed statement with its own service.
+					// The default service covers a missing type name, a type the client cannot load, one that is not
+					// an identifier service, and one with no public parameterless constructor
+					// (IdentifierServiceSimple(n)): the client copy only shapes GetSqlText, the server aliases the
+					// executed statement with its own service.
 					var identifierServiceType = info.IdentifierServiceType != null
 						? Type.GetType(info.IdentifierServiceType, throwOnError: false)
 						: null;

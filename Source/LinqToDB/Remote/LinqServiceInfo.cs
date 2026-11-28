@@ -31,7 +31,7 @@ namespace LinqToDB.Remote
 		/// whose rules the type alone defines, not instance state such as constructor arguments. When the
 		/// client cannot load the type, the type is not an identifier service, or it has no public
 		/// parameterless constructor, the client uses its default service; so it does when this member is
-		/// <see langword="null"/> (a server that predates it). An exception thrown by the constructor
+		/// <see langword="null"/>. An exception thrown by the constructor
 		/// itself propagates. Only the preview is affected: the server aliases the executed statement
 		/// with its own service.
 		/// </summary>
