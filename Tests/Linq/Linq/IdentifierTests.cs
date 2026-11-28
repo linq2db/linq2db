@@ -3,6 +3,7 @@ using System.Linq;
 using System.Reflection;
 
 using LinqToDB;
+using LinqToDB.Internal.Common;
 using LinqToDB.Mapping;
 
 using NUnit.Framework;
@@ -143,6 +144,7 @@ namespace Tests.Linq
 		}
 		#endregion
 
+		// Only SQLite, SQL CE and Sybase split a dotted table name into parts before delimiting it.
 		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772")]
 		public void TestTableName_QualifiedRendersAsTwoParts([IncludeDataSources(false, TestProvName.AllSQLite, TestProvName.AllSqlCe, TestProvName.AllSybase)] string context)
 		{
@@ -161,8 +163,8 @@ namespace Tests.Linq
 			sql.ShouldContain("[a].[b]");
 		}
 
-		// Oracle and Access cannot represent such a name at all - Oracle's quoted identifiers accept
-		// every character except the quote itself, and Access has no escape inside brackets - so they
+		// Oracle and Access cannot represent such a name at all - Oracle's quoted identifiers accept every
+		// character except the double quote and the null character, and Access has no escape inside brackets - so they
 		// are asserted to refuse it rather than being excluded, which keeps this red if that changes.
 		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772")]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllOracle, TestProvName.AllAccess, ErrorMessage = "cannot represent the identifier")]
@@ -213,8 +215,9 @@ namespace Tests.Linq
 		}
 
 		// An empty name part cannot be rendered; it used to vanish from the SQL (".Parent") and fail on the
-		// server with a syntax error that does not name the cause. Only the providers whose Convert routes
-		// through BuildIdentifier are listed: the others delimit unconditionally (see the control below).
+		// server with a syntax error that does not name the cause. Listed: the routed providers (Convert goes
+		// through BuildIdentifier) that emit a schema part; Firebird, ClickHouse and YDB are routed but ignore it.
+		// Providers that delimit unconditionally keep their output (see the control below).
 		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772")]
 		public void TestSchemaName_Empty([IncludeDataSources(TestProvName.AllPostgreSQL, ProviderName.DuckDB, TestProvName.AllOracle, TestProvName.AllDB2, TestProvName.AllInformix)] string context)
 		{
@@ -224,9 +227,10 @@ namespace Tests.Linq
 				.GetTable<Parent>()
 				.SchemaName("");
 
-			Assert.That(() => query.ToSqlQuery(), Throws.TypeOf<LinqToDBException>().With.Message.EqualTo("Empty identifier"));
+			Assert.That(() => query.ToSqlQuery(), Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Error_EmptyIdentifier));
 		}
 
+		// The routed providers whose BuildObjectName emits the database part through BuildIdentifier.
 		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772")]
 		public void TestDatabaseName_Empty([IncludeDataSources(TestProvName.AllClickHouse, ProviderName.DuckDB, TestProvName.AllInformix)] string context)
 		{
@@ -236,7 +240,7 @@ namespace Tests.Linq
 				.GetTable<Parent>()
 				.DatabaseName("");
 
-			Assert.That(() => query.ToSqlQuery(), Throws.TypeOf<LinqToDBException>().With.Message.EqualTo("Empty identifier"));
+			Assert.That(() => query.ToSqlQuery(), Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Error_EmptyIdentifier));
 		}
 
 		[Sql.TableFunction("TEST_TABLE_FUNCTION", argIndices: new[] { 1 }, Package = "")]
@@ -245,6 +249,8 @@ namespace Tests.Linq
 			return db.GetTable<Parent>(null, (MethodInfo)MethodBase.GetCurrentMethod()!, db, param1);
 		}
 
+		// Firebird stands in for the routed providers whose object names carry a package part (Oracle and DB2 LUW
+		// reach BuildIdentifier with it too).
 		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772")]
 		public void TestPackageName_Empty([IncludeDataSources(TestProvName.AllFirebird)] string context)
 		{
@@ -252,7 +258,23 @@ namespace Tests.Linq
 
 			var query = EmptyPackageFunction(db, 1);
 
-			Assert.That(() => query.ToSqlQuery(), Throws.TypeOf<LinqToDBException>().With.Message.EqualTo("Empty identifier"));
+			Assert.That(() => query.ToSqlQuery(), Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Error_EmptyIdentifier));
+		}
+
+		// An Access database name is a file path: it is bracketed as on master, not refused like an identifier
+		// containing a bracket or backtick. LibRed's BuildObjectName emits no database part, so it is not listed.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772")]
+		public void TestDatabaseName_AccessFilePath([IncludeDataSources(TestProvName.AllNativeAccess)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var sql = db
+				.GetTable<Parent>()
+				.DatabaseName(@"C:\dir`x[y\db.mdb")
+				.ToSqlQuery()
+				.Sql;
+
+			sql.ShouldContain(@"[C:\dir`x[y\db.mdb].");
 		}
 
 		// Control: providers that delimit every name unconditionally keep rendering an empty part as an

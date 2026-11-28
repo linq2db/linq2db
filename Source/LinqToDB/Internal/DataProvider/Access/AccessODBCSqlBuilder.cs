@@ -1,9 +1,11 @@
 ﻿using System;
 using System.Data.Common;
+using System.Globalization;
 using System.Text;
 
 using LinqToDB.DataProvider;
 using LinqToDB.DataProvider.Access;
+using LinqToDB.Internal.Common;
 using LinqToDB.Internal.SqlProvider;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Mapping;
@@ -44,7 +46,7 @@ namespace LinqToDB.Internal.DataProvider.Access
 		protected override StringBuilder DelimitIdentifier(StringBuilder sb, string value)
 		{
 			if (value.Contains('"', StringComparison.Ordinal))
-				throw new LinqToDBException($"Access cannot represent the identifier '{value}' over ODBC: the driver cannot read a double quote inside a bracketed identifier.");
+				throw new LinqToDBException(string.Format(CultureInfo.InvariantCulture, ErrorHelper.Error_AccessOdbc_IdentifierNotRepresentable, value));
 
 			return base.DelimitIdentifier(sb, value);
 		}

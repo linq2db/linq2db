@@ -4920,7 +4920,7 @@ namespace LinqToDB.Internal.SqlProvider
 		protected StringBuilder BuildIdentifier(StringBuilder sb, string value, ConvertType convertType)
 		{
 			if (value.Length == 0)
-				throw new LinqToDBException("Empty identifier");
+				throw new LinqToDBException(ErrorHelper.Error_EmptyIdentifier);
 
 			return RequiresQuoting(value, convertType)
 				? DelimitIdentifier(sb, value)
