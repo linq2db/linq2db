@@ -214,6 +214,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			var kept      = new List<(Expression expr, bool descending, Sql.NullsPosition nulls)>();
 			var covered   = new HashSet<SqlPlaceholderExpression>();
 			var cut       = false;
+			var cutInCte  = false;
 
 			foreach (var (expr, descending, nulls) in captured)
 			{
@@ -253,7 +254,8 @@ namespace LinqToDB.Internal.Linq.Builder
 					}
 					else
 					{
-						cut = true;
+						cut      = true;
+						cutInCte = within.CteQueries.Contains(placeholder.SelectQuery);
 						break;
 					}
 				}
@@ -281,7 +283,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			}
 
 			if (kept.Count == 0)
-				builder.MarkOrderByDropped();
+				builder.MarkOrderByDropped(cutInCte);
 			else
 				builder.MarkOrderByKeptThroughGrouping();
 		}
@@ -463,40 +465,45 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		/// <summary>
 		/// The queries and table sources reachable from a query through its FROM and JOIN sources, entering subqueries and
-		/// CTE bodies — what a placeholder anchored at or below that query can reference.
+		/// CTE bodies — what a placeholder anchored at or below that query can reference. <see cref="CteQueries"/> holds the
+		/// ones reached through a CTE body.
 		/// </summary>
 		internal sealed class QuerySources
 		{
-			public HashSet<SelectQuery>     Queries { get; } = new();
-			public HashSet<ISqlTableSource> Sources { get; } = new();
+			public HashSet<SelectQuery>     Queries    { get; } = new();
+			public HashSet<SelectQuery>     CteQueries { get; } = new();
+			public HashSet<ISqlTableSource> Sources    { get; } = new();
 
 			public QuerySources(SelectQuery root)
 			{
-				var pending = new Stack<SelectQuery>();
+				var pending = new Stack<(SelectQuery query, bool inCte)>();
 
-				pending.Push(root);
+				pending.Push((root, false));
 
 				while (pending.Count > 0)
 				{
-					var query = pending.Pop();
+					var (query, inCte) = pending.Pop();
 
 					if (!Queries.Add(query))
 						continue;
 
+					if (inCte)
+						CteQueries.Add(query);
+
 					Sources.Add(query);
 
 					foreach (var table in query.From.Tables)
-						Add(table, pending);
+						Add(table, inCte, pending);
 
 					if (query.HasSetOperators)
 					{
 						foreach (var setOperator in query.SetOperators)
-							pending.Push(setOperator.SelectQuery);
+							pending.Push((setOperator.SelectQuery, inCte));
 					}
 				}
 			}
 
-			void Add(SqlTableSource tableSource, Stack<SelectQuery> pending)
+			void Add(SqlTableSource tableSource, bool inCte, Stack<(SelectQuery query, bool inCte)> pending)
 			{
 				var source = tableSource.Source;
 
@@ -505,15 +512,15 @@ namespace LinqToDB.Internal.Linq.Builder
 				switch (source)
 				{
 					case SelectQuery subQuery:
-						pending.Push(subQuery);
+						pending.Push((subQuery, inCte));
 						break;
 					case SqlCteTable { Cte.Body: { } body }:
-						pending.Push(body);
+						pending.Push((body, true));
 						break;
 				}
 
 				foreach (var join in tableSource.Joins)
-					Add(join.Table, pending);
+					Add(join.Table, inCte, pending);
 			}
 		}
 

@@ -1521,7 +1521,7 @@ namespace Tests.Linq
 		}
 
 		// AssertQuery cannot run AsCte; CTE-capable providers covering both the DISTINCT ON and the ROW_NUMBER lowering.
-		[ThrowsForProvider(typeof(LinqToDBException), ErrorMessage = ErrorHelper.Error_DistinctByRequiresOrderBy)]
+		[ThrowsForProvider(typeof(LinqToDBException), ErrorMessage = ErrorHelper.Error_DistinctByOrderingInCte)]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6192")]
 		public void DistinctByAfterCteThenGroupByRequiresOrderBy([IncludeDataSources(TestProvName.AllPostgreSQL, TestProvName.AllDuckDB, TestProvName.AllSQLite)] string context)
 		{
@@ -1550,6 +1550,197 @@ namespace Tests.Linq
 				.OrderBy(p => p.Value1)
 				.GroupBy(p => p.ParentID)
 				.Select(g => new { g.Key, C = g.Count() })
+				.DistinctBy(x => x.Key % 2);
+
+			query.ToList();
+		}
+
+		// As DistinctByAfterCteThenGroupByRequiresOrderBy; the grouping runs inside a second CTE body, read by the Where.
+		[ThrowsForProvider(typeof(LinqToDBException), ErrorMessage = ErrorHelper.Error_DistinctByOrderingInCte)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6192")]
+		public void DistinctByOverReadCteOfGroupedCteRequiresOrderBy([IncludeDataSources(TestProvName.AllPostgreSQL, TestProvName.AllDuckDB, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.OrderByDescending(p => p.ParentID)
+				.AsCte()
+				.GroupBy(p => p.ParentID)
+				.Select(g => new { g.Key, Count = g.Count() })
+				.AsCte()
+				.Where(x => x.Key > 0)
+				.DistinctBy(x => x.Key % 2);
+
+			query.ToList();
+		}
+
+		// As DistinctByAfterCteThenGroupByRequiresOrderBy; the second grouping drops the joined ordering, which is not in a CTE.
+		[ThrowsForProvider(typeof(LinqToDBException), ErrorMessage = ErrorHelper.Error_DistinctByRequiresOrderBy)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6192")]
+		public void DistinctByAfterCteDropThenJoinedDropRequiresOrderBy([IncludeDataSources(TestProvName.AllPostgreSQL, TestProvName.AllDuckDB, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var grouped = db.Parent
+				.OrderByDescending(p => p.ParentID)
+				.AsCte()
+				.Where(p => p.ParentID > 0)
+				.GroupBy(p => p.ParentID)
+				.Select(g => new { g.Key, Count = g.Count() });
+
+			var query =
+				from g in grouped
+				join c in db.Child.OrderBy(c => c.ChildID) on g.Key equals c.ParentID
+				select new { g.Key, c.ChildID };
+
+			var result = query
+				.GroupBy(x => x.Key)
+				.Select(g => new { g.Key, Count = g.Count() })
+				.DistinctBy(x => x.Key % 2);
+
+			result.ToList();
+		}
+
+		// As DistinctByAfterCteThenGroupByRequiresOrderBy; Any builds a subquery between the grouping and DistinctBy.
+		[ThrowsForProvider(typeof(LinqToDBException), ErrorMessage = ErrorHelper.Error_DistinctByOrderingInCte)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6192")]
+		public void DistinctByAfterCteDropAcrossAnyRequiresOrderBy([IncludeDataSources(TestProvName.AllPostgreSQL, TestProvName.AllDuckDB, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.OrderByDescending(p => p.ParentID)
+				.AsCte()
+				.Where(p => p.ParentID > 0)
+				.GroupBy(p => p.ParentID)
+				.Select(g => new { g.Key, Count = g.Count() })
+				.Where(x => db.Child.Any(c => c.ParentID == x.Key))
+				.DistinctBy(x => x.Key % 2);
+
+			query.ToList();
+		}
+
+		// As DistinctByAfterCteThenGroupByRequiresOrderBy; the ordering sits on a limited query below the body's top query.
+		[ThrowsForProvider(typeof(LinqToDBException), ErrorMessage = ErrorHelper.Error_DistinctByOrderingInCte)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6192")]
+		public void DistinctByAfterLimitedCteThenGroupByRequiresOrderBy([IncludeDataSources(TestProvName.AllPostgreSQL, TestProvName.AllDuckDB, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.OrderByDescending(p => p.ParentID)
+				.Take(100)
+				.Where(p => p.ParentID > 0)
+				.AsCte()
+				.Where(p => p.ParentID > 0)
+				.GroupBy(p => p.ParentID)
+				.Select(g => new { g.Key, Count = g.Count() })
+				.DistinctBy(x => x.Key % 2);
+
+			query.ToList();
+		}
+
+		// As DistinctByAfterCteThenGroupByRequiresOrderBy, ordered by a non-key inside the body.
+		[ThrowsForProvider(typeof(LinqToDBException), ErrorMessage = ErrorHelper.Error_DistinctByOrderingInCte)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6192")]
+		public void DistinctByAfterCteOrderedByNonKeyInBodyThenGroupByRequiresOrderBy([IncludeDataSources(TestProvName.AllPostgreSQL, TestProvName.AllDuckDB, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.OrderBy(p => p.Value1)
+				.AsCte()
+				.Where(p => p.ParentID > 0)
+				.GroupBy(p => p.ParentID)
+				.Select(g => new { g.Key, Count = g.Count() })
+				.DistinctBy(x => x.Key % 2);
+
+			query.ToList();
+		}
+
+		// As DistinctByAfterCteThenGroupByRequiresOrderBy; the later OrderBy replaces the dropped ordering and Distinct prunes it.
+		[ThrowsForProvider(typeof(LinqToDBException), ErrorMessage = ErrorHelper.Error_DistinctByRequiresOrderBy)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6192")]
+		public void DistinctByAfterCteDropThenOrderByThenDistinctRequiresOrderBy([IncludeDataSources(TestProvName.AllPostgreSQL, TestProvName.AllDuckDB, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.OrderByDescending(p => p.ParentID)
+				.AsCte()
+				.Where(p => p.ParentID > 0)
+				.GroupBy(p => p.ParentID)
+				.Select(g => new { g.Key, Count = g.Count() })
+				.OrderBy(x => x.Count)
+				.Select(x => x.Key)
+				.Distinct()
+				.DistinctBy(k => k % 2);
+
+			query.ToList();
+		}
+
+		// As DistinctByAfterCteThenGroupByRequiresOrderBy; the joined DistinctBy has no ordering of its own.
+		[ThrowsForProvider(typeof(LinqToDBException), ErrorMessage = ErrorHelper.Error_DistinctByRequiresOrderBy)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6192")]
+		public void DistinctByJoinedToCteDropRequiresOrderBy([IncludeDataSources(TestProvName.AllPostgreSQL, TestProvName.AllDuckDB, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var grouped = db.Parent
+				.OrderByDescending(p => p.ParentID)
+				.AsCte()
+				.Where(p => p.ParentID > 0)
+				.GroupBy(p => p.ParentID)
+				.Select(g => new { g.Key, Count = g.Count() });
+
+			var query = grouped
+				.Join(
+					db.Child.DistinctBy(c => c.ParentID),
+					g => g.Key,
+					c => c.ParentID,
+					(g, c) => new { g.Key, c.ChildID });
+
+			query.ToList();
+		}
+
+		// As DistinctByAfterCteThenGroupByRequiresOrderBy; an unordered CTE read in the join keeps the dropped ordering's cause.
+		[ThrowsForProvider(typeof(LinqToDBException), ErrorMessage = ErrorHelper.Error_DistinctByOrderingInCte)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6192")]
+		public void DistinctByAfterCteDropJoinedToUnorderedCteRequiresOrderBy([IncludeDataSources(TestProvName.AllPostgreSQL, TestProvName.AllDuckDB, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var grouped = db.Parent
+				.OrderByDescending(p => p.ParentID)
+				.AsCte()
+				.Where(p => p.ParentID > 0)
+				.GroupBy(p => p.ParentID)
+				.Select(g => new { g.Key, Count = g.Count() });
+
+			var query =
+				from g in grouped
+				join c in db.Child.AsCte() on g.Key equals c.ParentID
+				select new { g.Key, c.ChildID };
+
+			var result = query
+				.DistinctBy(x => x.Key % 2);
+
+			result.ToList();
+		}
+
+		// As DistinctByAfterCteThenGroupByRequiresOrderBy; the body's own grouping drops an ordering written before it.
+		[ThrowsForProvider(typeof(LinqToDBException), ErrorMessage = ErrorHelper.Error_DistinctByRequiresOrderBy)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6192")]
+		public void DistinctByOverCteOfGroupedSourceRequiresOrderBy([IncludeDataSources(TestProvName.AllPostgreSQL, TestProvName.AllDuckDB, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.OrderBy(p => p.Value1)
+				.GroupBy(p => p.ParentID)
+				.Select(g => new { g.Key, Count = g.Count() })
+				.AsCte()
+				.Where(x => x.Key > 0)
 				.DistinctBy(x => x.Key % 2);
 
 			query.ToList();

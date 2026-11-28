@@ -65,8 +65,16 @@ namespace LinqToDB.Internal.Linq.Builder
 		public List<TableBuilder.TableContext>? TablesInScope;
 
 		List<(Expression expr, bool descending, Sql.NullsPosition nulls)>? _currentOrderBy;
-		bool                                                               _isOrderByDropped;
+		OrderByDrop                                                        _orderByDrop;
 		bool                                                               _isOrderByKeptThroughGrouping;
+
+		// Why the captured ordering was dropped; the latest drop decides, so a later drop of another cause replaces it.
+		enum OrderByDrop
+		{
+			None,
+			Dropped,
+			DroppedInCte,
+		}
 
 		/// <summary>
 		/// Records an OrderBy clause as it's processed by <see cref="OrderByBuilder"/> so eager-load
@@ -77,7 +85,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (reset || _currentOrderBy == null)
 			{
 				_currentOrderBy               = new();
-				_isOrderByDropped             = false;
+				_orderByDrop                  = OrderByDrop.None;
 				_isOrderByKeptThroughGrouping = false;
 			}
 
@@ -90,15 +98,21 @@ namespace LinqToDB.Internal.Linq.Builder
 		/// Whether the sequence had an ordering that a builder could not carry forward (see <see cref="MarkOrderByDropped"/>),
 		/// as opposed to never having one. Both leave <see cref="CurrentOrderBy"/> empty.
 		/// </summary>
-		internal bool IsOrderByDropped => _isOrderByDropped;
+		internal bool IsOrderByDropped => _orderByDrop != OrderByDrop.None;
+
+		/// <summary>
+		/// Whether the latest drop (see <see cref="MarkOrderByDropped"/>) cut an ordering written inside a CTE body.
+		/// </summary>
+		internal bool IsOrderByDroppedInCte => _orderByDrop == OrderByDrop.DroppedInCte;
 
 		/// <summary>
 		/// Records that the captured ordering was dropped because it no longer orders the rows (a <c>GroupBy</c> whose source
-		/// ordering does not order the groups). Cleared by the next <c>OrderBy</c>.
+		/// ordering does not order the groups), and whether an entry anchored inside a CTE body caused it. Cleared by the next
+		/// <c>OrderBy</c>.
 		/// </summary>
-		internal void MarkOrderByDropped()
+		internal void MarkOrderByDropped(bool inCte = false)
 		{
-			_isOrderByDropped = true;
+			_orderByDrop = inCte ? OrderByDrop.DroppedInCte : OrderByDrop.Dropped;
 		}
 
 		/// <summary>
@@ -182,12 +196,12 @@ namespace LinqToDB.Internal.Linq.Builder
 		internal IDisposable IsolateOrderBy(bool publishOnDispose = false)
 		{
 			var saved                     = _currentOrderBy;
-			var savedDropped              = _isOrderByDropped;
+			var savedDrop                 = _orderByDrop;
 			var savedKept                 = _isOrderByKeptThroughGrouping;
 			_currentOrderBy               = null;
-			_isOrderByDropped             = false;
+			_orderByDrop                  = OrderByDrop.None;
 			_isOrderByKeptThroughGrouping = false;
-			_orderByScope                 = new IsolateOrderByScope(this, saved, savedDropped, savedKept, _orderByScope, publishOnDispose);
+			_orderByScope                 = new IsolateOrderByScope(this, saved, savedDrop, savedKept, _orderByScope, publishOnDispose);
 			return _orderByScope;
 		}
 
@@ -257,18 +271,18 @@ namespace LinqToDB.Internal.Linq.Builder
 		{
 			readonly ExpressionBuilder                          _builder;
 			readonly List<(Expression expr, bool descending, Sql.NullsPosition nulls)>? _saved;
-			readonly bool                                                               _savedDropped;
+			readonly OrderByDrop                                                        _savedDrop;
 			readonly bool                                                               _savedKept;
 
 			readonly bool                                                               _publishOnDispose;
 
 			public IsolateOrderByScope? Parent { get; }
 
-			public IsolateOrderByScope(ExpressionBuilder builder, List<(Expression expr, bool descending, Sql.NullsPosition nulls)>? saved, bool savedDropped, bool savedKept, IsolateOrderByScope? parent, bool publishOnDispose)
+			public IsolateOrderByScope(ExpressionBuilder builder, List<(Expression expr, bool descending, Sql.NullsPosition nulls)>? saved, OrderByDrop savedDrop, bool savedKept, IsolateOrderByScope? parent, bool publishOnDispose)
 			{
 				_builder          = builder;
 				_saved            = saved;
-				_savedDropped     = savedDropped;
+				_savedDrop        = savedDrop;
 				_savedKept        = savedKept;
 				Parent            = parent;
 				_publishOnDispose = publishOnDispose;
@@ -276,13 +290,13 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			public void Dispose()
 			{
-				var built        = _builder._currentOrderBy;
-				var builtDropped = _builder._isOrderByDropped;
-				var builtKept    = _builder._isOrderByKeptThroughGrouping;
+				var built     = _builder._currentOrderBy;
+				var builtDrop = _builder._orderByDrop;
+				var builtKept = _builder._isOrderByKeptThroughGrouping;
 
 				_builder._orderByScope                 = Parent;
 				_builder._currentOrderBy               = _saved;
-				_builder._isOrderByDropped             = _savedDropped;
+				_builder._orderByDrop                  = _savedDrop;
 				_builder._isOrderByKeptThroughGrouping = _savedKept;
 
 				if (!_publishOnDispose)
@@ -290,8 +304,8 @@ namespace LinqToDB.Internal.Linq.Builder
 
 				_builder.AppendJoinedOrderBy(built, joinedFirst: true);
 
-				if (builtDropped)
-					_builder.MarkOrderByDropped();
+				if (builtDrop != OrderByDrop.None)
+					_builder._orderByDrop = builtDrop;
 
 				if (builtKept)
 					_builder.MarkOrderByKeptThroughGrouping();

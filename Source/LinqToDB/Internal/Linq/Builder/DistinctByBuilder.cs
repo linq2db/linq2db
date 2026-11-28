@@ -87,6 +87,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			IBuildContext                         sequence;
 			(Expression expr, bool descending, Sql.NullsPosition nulls)[] captured;
 			bool                                  dropped;
+			bool                                  droppedInCte;
 			bool                                  keptThroughGrouping;
 
 			// Isolate OrderBy state across the *inner* sequence build only. DistinctBy
@@ -115,6 +116,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				sequence            = buildResult.BuildContext;
 				captured            = builder.CurrentOrderBy is { Count: > 0 } current ? current.ToArray() : [];
 				dropped             = builder.IsOrderByDropped;
+				droppedInCte        = builder.IsOrderByDroppedInCte;
 				keptThroughGrouping = builder.IsOrderByKeptThroughGrouping;
 			}
 
@@ -124,7 +126,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (captured.Length == 0)
 			{
 				if (dropped)
-					throw SqlErrorExpression.CreateException(sequenceExpression, ErrorHelper.Error_DistinctByRequiresOrderBy);
+					throw SqlErrorExpression.CreateException(sequenceExpression, droppedInCte ? ErrorHelper.Error_DistinctByOrderingInCte : ErrorHelper.Error_DistinctByRequiresOrderBy);
 
 				return BuildSequenceResult.Error(sequenceExpression, ErrorHelper.Error_DistinctByRequiresOrderBy);
 			}
