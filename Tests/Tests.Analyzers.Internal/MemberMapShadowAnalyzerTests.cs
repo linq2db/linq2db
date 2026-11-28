@@ -1,4 +1,4 @@
-using System.Threading.Tasks;
+﻿using System.Threading.Tasks;
 
 using CodeGenerators;
 
@@ -216,7 +216,7 @@ namespace Tests.Analyzers.Internal
 		const string PowRegistration   = "Registration.RegisterMethod((double x, double y) => Math.Pow(x, y), H);";
 		const string RightRegistration = "Registration.RegisterMethod((string? s, int? n) => Sql.Right(s, n), H);";
 
-		#region LINQ2DB0007 - common table
+		// LINQ2DB0007 - common table
 
 		// The #5922 instance itself: Math.Pow mapped in the common table and registered by the base math translator.
 		// Pins the message arguments too, because they are what tells a reader which registration is dead and where.
@@ -366,9 +366,7 @@ namespace Tests.Analyzers.Internal
 			}
 			""");
 
-		#endregion
-
-		#region LINQ2DB0007 - provider sections
+		// LINQ2DB0007 - provider sections
 
 		// A base registration is inherited by every provider translator, so it covers every section.
 		[Test]
@@ -414,9 +412,7 @@ namespace Tests.Analyzers.Internal
 				common: "{ {|LINQ2DB0007:M(() => Sql.Right(\"\", 0))|}, N(() => null) },",
 				pgReg:  RightRegistration));
 
-		#endregion
-
-		#region LINQ2DB0008
+		// LINQ2DB0008
 
 		[Test]
 		public Task ProviderEntryKillsSameConfigurationAttribute() => Verify(
@@ -461,9 +457,7 @@ namespace Tests.Analyzers.Internal
 				common:    "{ {|LINQ2DB0008:M(() => Sql.Right(\"\", 0))|}, N(() => null) },",
 				rightAttr: "[Function(\"RIGHT\")]"));
 
-		#endregion
-
-		#region LINQ2DB0009
+		// LINQ2DB0009
 
 		// An M call outside a table initializer has no section: the reader reports it rather than guessing one.
 		[Test]
@@ -551,8 +545,6 @@ namespace Tests.Analyzers.Internal
 			Source(
 				common: "{ {|LINQ2DB0009:M(_held)|}, N(() => null) },",
 				extra:  "static readonly Expression<Func<double>> _held = () => Math.Abs(0.0);"));
-
-		#endregion
 
 		// The unchanged path: a model with no overlap at all - the common sentinel, the forwarding MapMember and an
 		// unrelated registration - analyzes clean.
