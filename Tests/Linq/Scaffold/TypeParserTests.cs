@@ -7,7 +7,7 @@ using NUnit.Framework;
 namespace Tests.Scaffold
 {
 	[TestFixture]
-	public class TypeParserTests
+	public class TypeParserTests : TestBase
 	{
 		private sealed class TestType : IType
 		{

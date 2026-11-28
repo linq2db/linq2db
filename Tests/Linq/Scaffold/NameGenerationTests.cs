@@ -9,7 +9,7 @@ using NUnit.Framework;
 namespace Tests.Scaffold
 {
 	[TestFixture]
-	public class NameGenerationTests
+	public class NameGenerationTests : TestBase
 	{
 		private static readonly TestCaseData[] _associationTestCases = new[]
 		{

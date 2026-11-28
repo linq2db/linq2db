@@ -16,7 +16,7 @@ using NUnit.Framework;
 namespace Tests.Scaffold
 {
 	[TestFixture]
-	public sealed class SqlServerDecimalOverflowProtectionTests
+	public sealed class SqlServerDecimalOverflowProtectionTests : TestBase
 	{
 		[Test]
 		public void MarksSqlServerDecimalColumnsOutsideClrLimits()
