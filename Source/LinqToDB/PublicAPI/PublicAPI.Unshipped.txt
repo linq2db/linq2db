@@ -43,6 +43,10 @@ LinqToDB.Internal.DataProvider.SapHana.SapHanaIdentifierService
 LinqToDB.Internal.DataProvider.SapHana.SapHanaIdentifierService.SapHanaIdentifierService() -> void
 LinqToDB.Internal.DataProvider.Sybase.SybaseIdentifierService
 LinqToDB.Internal.DataProvider.Sybase.SybaseIdentifierService.SybaseIdentifierService() -> void
+const LinqToDB.Internal.Common.ErrorHelper.Error_EmptyIdentifier = "Empty identifier" -> string!
+const LinqToDB.Internal.Common.ErrorHelper.Error_Access_IdentifierNotRepresentable = "Access cannot represent the identifier '{0}': a bracketed identifier cannot contain a bracket or backtick." -> string!
+const LinqToDB.Internal.Common.ErrorHelper.Error_AccessOdbc_IdentifierNotRepresentable = "Access cannot represent the identifier '{0}' over ODBC: the driver cannot read a double quote inside a bracketed identifier." -> string!
+const LinqToDB.Internal.Common.ErrorHelper.Error_Oracle_IdentifierNotRepresentable = "Oracle cannot represent the identifier '{0}': a quoted identifier cannot contain a double quote." -> string!
 LinqToDB.Internal.DataProvider.PostgreSQL.PostgreSQLMappingSchema.PostgreSQL11MappingSchema
 LinqToDB.Internal.DataProvider.PostgreSQL.PostgreSQLMappingSchema.PostgreSQL11MappingSchema.PostgreSQL11MappingSchema() -> void
 LinqToDB.Internal.DataProvider.PostgreSQL.PostgreSQLMappingSchema.PostgreSQL12MappingSchema

@@ -1,8 +1,10 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Text;
 
 using LinqToDB.DataProvider;
+using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.SqlProvider;
 using LinqToDB.Internal.SqlQuery;
@@ -178,11 +180,13 @@ namespace LinqToDB.Internal.DataProvider.Access
 		{
 			// The double quote is legal here: ACE OLE DB and LibRed accept [Say "Hi"] in DDL and DML.
 			// Only the ODBC driver rejects it, so AccessODBCSqlBuilder refuses it there.
-			if (value.IndexOfAny(['[', ']', '`']) >= 0)
-				throw new LinqToDBException($"Access cannot represent the identifier '{value}': a bracketed identifier cannot contain a bracket or backtick.");
+			if (value.IndexOfAny(_unrepresentableIdentifierChars) >= 0)
+				throw new LinqToDBException(string.Format(CultureInfo.InvariantCulture, ErrorHelper.Error_Access_IdentifierNotRepresentable, value));
 
 			return sb.Append('[').Append(value).Append(']');
 		}
+
+		static readonly char[] _unrepresentableIdentifierChars = ['[', ']', '`'];
 
 		public override StringBuilder Convert(StringBuilder sb, string value, ConvertType convertType)
 		{
@@ -202,7 +206,14 @@ namespace LinqToDB.Internal.DataProvider.Access
 
 					return DelimitIdentifier(sb, value);
 
+				// A database name is a file path, which may legally contain '[' or a backtick; it is bracketed
+				// as before rather than refused like an identifier.
 				case ConvertType.NameToDatabase  :
+					if (value.Length > 0 && value[0] == '[')
+							return sb.Append(value);
+
+					return sb.Append('[').Append(value).Append(']');
+
 				case ConvertType.NameToSchema    :
 				case ConvertType.NameToQueryTable:
 				case ConvertType.NameToProcedure :
