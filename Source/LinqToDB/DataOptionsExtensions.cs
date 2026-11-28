@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Data;
 using System.Data.Common;
 using System.Diagnostics;
 using System.Linq.Expressions;
@@ -349,6 +350,61 @@ namespace LinqToDB
 			return options with { OptimizeForSequentialAccess = optimizeForSequentialAccess };
 		}
 
+		/// <summary>
+		/// Enables combined multi-statement execution: several statements of one logical operation are sent as a single
+		/// database round-trip and their result sets read in order. Drives both eager loading (a main query plus its child
+		/// collections collapse from N+1 round-trips to 1) and multi-step DML.
+		/// <para>
+		/// Enabling this is observable, not merely faster — see <see cref="LinqOptions.UseCombinedCommands"/> for what
+		/// changes. A provider that does not report the required capabilities stays sequential regardless.
+		/// </para>
+		/// Default value: <see langword="false"/>.
+		/// </summary>
+		[Pure]
+		public static LinqOptions WithCombinedCommands(this LinqOptions options, bool useCombinedCommands)
+		{
+			return options with { UseCombinedCommands = useCombinedCommands };
+		}
+
+		/// <summary>
+		/// Selects the backend used for combined multi-statement execution: the ADO.NET <c>DbBatch</c> API when the
+		/// provider supports it, or a single semicolon-concatenated command otherwise.
+		/// <para>
+		/// Has no effect where statements are not combined. Disabling it forces the
+		/// concatenated command even on a batch-capable provider — see <see cref="LinqOptions.UseDbBatch"/> for the
+		/// conditions under which the fallback is taken anyway.
+		/// </para>
+		/// Default value: <see langword="true"/>.
+		/// </summary>
+		[Pure]
+		public static LinqOptions WithDbBatch(this LinqOptions options, bool useDbBatch)
+		{
+			return options with { UseDbBatch = useDbBatch };
+		}
+
+		/// <summary>
+		/// Controls the transaction linq2db opens around an eager load, in which the main query and its child queries read
+		/// the database. When disabled, no transaction is opened — see <see cref="LinqOptions.UseEagerLoadingTransaction"/>.
+		/// Default value: <see langword="true"/>.
+		/// </summary>
+		[Pure]
+		public static LinqOptions WithEagerLoadingTransaction(this LinqOptions options, bool useEagerLoadingTransaction)
+		{
+			return options with { UseEagerLoadingTransaction = useEagerLoadingTransaction };
+		}
+
+		/// <summary>
+		/// Sets the isolation level of the transaction opened around an eager load (see
+		/// <see cref="LinqOptions.UseEagerLoadingTransaction"/>). When <see langword="null"/>, the data provider's default
+		/// (<see cref="LinqToDB.Internal.SqlProvider.SqlProviderFlags.DefaultMultiQueryIsolationLevel"/>) is used.
+		/// Default value: <see langword="null"/>.
+		/// </summary>
+		[Pure]
+		public static LinqOptions WithEagerLoadingIsolationLevel(this LinqOptions options, IsolationLevel? eagerLoadingIsolationLevel)
+		{
+			return options with { EagerLoadingIsolationLevel = eagerLoadingIsolationLevel };
+		}
+
 		#endregion
 
 		#region DataOptions.LinqOptions
@@ -672,6 +728,61 @@ namespace LinqToDB
 		public static DataOptions UseOptimizeForSequentialAccess(this DataOptions options, bool optimizeForSequentialAccess)
 		{
 			return options.WithOptions<LinqOptions>(o => o with { OptimizeForSequentialAccess = optimizeForSequentialAccess });
+		}
+
+		/// <summary>
+		/// Enables combined multi-statement execution: several statements of one logical operation are sent as a single
+		/// database round-trip and their result sets read in order. Drives both eager loading (a main query plus its child
+		/// collections collapse from N+1 round-trips to 1) and multi-step DML.
+		/// <para>
+		/// Enabling this is observable, not merely faster — see <see cref="LinqOptions.UseCombinedCommands"/> for what
+		/// changes. A provider that does not report the required capabilities stays sequential regardless.
+		/// </para>
+		/// Default value: <see langword="false"/>.
+		/// </summary>
+		[Pure]
+		public static DataOptions UseCombinedCommands(this DataOptions options, bool useCombinedCommands)
+		{
+			return options.WithOptions<LinqOptions>(o => o with { UseCombinedCommands = useCombinedCommands });
+		}
+
+		/// <summary>
+		/// Selects the backend used for combined multi-statement execution: the ADO.NET <c>DbBatch</c> API when the
+		/// provider supports it, or a single semicolon-concatenated command otherwise.
+		/// <para>
+		/// Has no effect where statements are not combined. Disabling it forces the
+		/// concatenated command even on a batch-capable provider — see <see cref="LinqOptions.UseDbBatch"/> for the
+		/// conditions under which the fallback is taken anyway.
+		/// </para>
+		/// Default value: <see langword="true"/>.
+		/// </summary>
+		[Pure]
+		public static DataOptions UseDbBatch(this DataOptions options, bool useDbBatch)
+		{
+			return options.WithOptions<LinqOptions>(o => o with { UseDbBatch = useDbBatch });
+		}
+
+		/// <summary>
+		/// Controls the transaction linq2db opens around an eager load, in which the main query and its child queries read
+		/// the database. When disabled, no transaction is opened — see <see cref="LinqOptions.UseEagerLoadingTransaction"/>.
+		/// Default value: <see langword="true"/>.
+		/// </summary>
+		[Pure]
+		public static DataOptions UseEagerLoadingTransaction(this DataOptions options, bool useEagerLoadingTransaction)
+		{
+			return options.WithOptions<LinqOptions>(o => o with { UseEagerLoadingTransaction = useEagerLoadingTransaction });
+		}
+
+		/// <summary>
+		/// Sets the isolation level of the transaction opened around an eager load (see
+		/// <see cref="LinqOptions.UseEagerLoadingTransaction"/>). When <see langword="null"/>, the data provider's default
+		/// (<see cref="LinqToDB.Internal.SqlProvider.SqlProviderFlags.DefaultMultiQueryIsolationLevel"/>) is used.
+		/// Default value: <see langword="null"/>.
+		/// </summary>
+		[Pure]
+		public static DataOptions UseEagerLoadingIsolationLevel(this DataOptions options, IsolationLevel? eagerLoadingIsolationLevel)
+		{
+			return options.WithOptions<LinqOptions>(o => o with { EagerLoadingIsolationLevel = eagerLoadingIsolationLevel });
 		}
 
 		#endregion

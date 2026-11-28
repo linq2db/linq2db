@@ -10,6 +10,8 @@ using NUnit.Framework;
 
 using Shouldly;
 
+using Tests.Model;
+
 namespace Tests.Linq
 {
 	[TestFixture]
@@ -183,6 +185,91 @@ namespace Tests.Linq
 			result.ShouldBe(option == CompareNulls.LikeSql ? 0 : 2);
 		}
 
+		const int HeadOfficeRegion = 7;
+
+		[Table]
+		sealed class RegionalCustomer
+		{
+			[PrimaryKey] public int  Id       { get; set; }
+			[Column    ] public int? RegionId { get; set; }
+		}
+
+		[Table]
+		sealed class RegionalOrder
+		{
+			[PrimaryKey] public int Id         { get; set; }
+			[Column    ] public int CustomerId { get; set; }
+		}
+
+		private static readonly RegionalCustomer[] RegionalCustomers = new[]
+		{
+			new RegionalCustomer { Id = 1, RegionId = null             },
+			new RegionalCustomer { Id = 2, RegionId = 5                },
+			new RegionalCustomer { Id = 3, RegionId = HeadOfficeRegion },
+		};
+
+		private static readonly RegionalOrder[] RegionalOrders = new[]
+		{
+			new RegionalOrder { Id = 10, CustomerId = 1 },
+			new RegionalOrder { Id = 20, CustomerId = 2 },
+			new RegionalOrder { Id = 30, CustomerId = 3 },
+		};
+
+		// An optional filter left unset is a parameter that evaluates to NULL, not the NULL literal. Under the default
+		// CompareNulls.LikeClr comparing it keeps the CLR meaning: null == 7 is false and null != 7 is true.
+		[Test]
+		public void UnsetFilterComparedWithConstant([DataSources] string context)
+		{
+			using var db        = GetDataContext(context);
+			using var customers = db.CreateLocalTable(RegionalCustomers);
+
+			int? selectedRegion = null;
+
+			var headOfficeSelected = customers
+				.Where(c => Sql.AsSql(selectedRegion) == HeadOfficeRegion);
+
+			var otherRegionSelected = customers
+				.Where(c => Sql.AsSql(selectedRegion) != HeadOfficeRegion);
+
+			AssertQuery(headOfficeSelected);
+			AssertQuery(otherRegionSelected);
+		}
+
+		[ActiveIssue(Configuration = TestProvName.AllNativeAccess, ErrorMessage = "expression not supported.",
+			Details = "no-issue: the key folds to ON (1 = 0) only once the parameter is read, after AccessSqlOptimizer.CorrectInnerJoins has run; fails on master too.")]
+		[Test]
+		public void UnsetFilterInCompositeJoinKey([DataSources] string context)
+		{
+			using var db        = GetDataContext(context);
+			using var customers = db.CreateLocalTable(RegionalCustomers);
+			using var orders    = db.CreateLocalTable(RegionalOrders);
+
+			int? selectedRegion = null;
+
+			var query =
+				from c in customers
+				join o in orders
+					on new { c.Id, Region = selectedRegion } equals new { Id = o.CustomerId, Region = (int?)HeadOfficeRegion }
+				select o;
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void UnsetFilterNotInRegionList([DataSources] string context)
+		{
+			using var db        = GetDataContext(context);
+			using var customers = db.CreateLocalTable(RegionalCustomers);
+
+			int? selectedRegion = null;
+
+			// an unset filter is found only in the list of a customer without a region, so every other customer is kept
+			var query = customers
+				.Where(c => !new int?[] { c.RegionId, HeadOfficeRegion }.Contains(selectedRegion));
+
+			AssertQuery(query);
+		}
+
 		public class Src
 		{
 			public int     Id     { get; set; }
@@ -198,5 +285,242 @@ namespace Tests.Linq
 		public enum ME { [MapValue("A")] One, [MapValue("B")] Two }
 
 		public enum CE { One, Two }
+
+		enum EnumFilterValue
+		{
+			Value1,
+			Value2
+		}
+
+		sealed class EnumFilterEntity
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			public EnumFilterValue? MyEnum;
+			public EnumFilterValue  MyEnum2;
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/358")]
+		public void NullableEnumNotEqualAddsIsNull([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable<EnumFilterEntity>();
+
+			var qry =
+					from p in db.GetTable<EnumFilterEntity>()
+					where p.MyEnum != EnumFilterValue.Value1
+					select p;
+
+			Assert.That(qry.ToSqlQuery().Sql, Does.Contain("NULL"));
+
+			qry.ToArray();
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/358")]
+		public void NullableEnumValueDoubleNegatedContainsAddsNoIsNull([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable<EnumFilterEntity>();
+
+			var filter = new[] {EnumFilterValue.Value2};
+
+			var qry =
+					from p in db.GetTable<EnumFilterEntity>()
+					where !!filter.Contains(p.MyEnum!.Value)
+					select p;
+
+			Assert.That(qry.ToSqlQuery().Sql, Does.Not.Contain("NULL"));
+
+			qry.ToArray();
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/358")]
+		public void NonNullableEnumNotEqualHasNoIsNull([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable<EnumFilterEntity>();
+
+			var qry =
+					from p in db.GetTable<EnumFilterEntity>()
+					where p.MyEnum2 != EnumFilterValue.Value1
+					select p;
+
+			Assert.That(qry.ToSqlQuery().Sql, Does.Not.Contain("NULL"));
+
+			qry.ToArray();
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/358")]
+		public void NonNullableEnumNotContainsHasNoIsNull([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable<EnumFilterEntity>();
+
+			var filter = new[] {EnumFilterValue.Value2};
+
+			var qry =
+					from p in db.GetTable<EnumFilterEntity>()
+					where !filter.Contains(p.MyEnum2)
+					select p;
+
+			Assert.That(qry.ToSqlQuery().Sql, Does.Not.Contain("NULL"));
+
+			qry.ToArray();
+		}
+
+		static LinqDataTypes2 ClearStringValue(LinqDataTypes2 data)
+		{
+			data = data.Clone();
+			data.StringValue = null;
+			return data;
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/358")]
+		public void NullableBigIntNotEqualConstant([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			AreEqual(ClearStringValue,
+				   Types2.Where(_ => _.BigIntValue != 2),
+				db.Types2.Where(_ => _.BigIntValue != 2));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/358")]
+		public void NullableBoolNegatedValue([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			AreEqual(ClearStringValue,
+				   Types2.Where(_ => !_.BoolValue!.Value),
+				db.Types2.Where(_ => !_.BoolValue!.Value));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/358")]
+		public void NullableBoolNotEqualTrue([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			AreEqual(ClearStringValue,
+				   Types2.Where(_ => (_.BoolValue ?? false) != true),
+				db.Types2.Where(_ => _.BoolValue != true));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/358")]
+		public void NotContainsNullableBigInt([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			var bigintFilter = new long?[] {2};
+
+			AreEqual(ClearStringValue,
+				   Types2.Where(_ => !bigintFilter.Contains(_.BigIntValue)),
+				db.Types2.Where(_ => !bigintFilter.Contains(_.BigIntValue)));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/358")]
+		public void NotContainsNullableBigIntWithLikeSqlNulls([DataSources] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(CompareNulls.LikeSql));
+			var bigintFilter = new long?[] {2};
+
+			AreEqual(ClearStringValue,
+				   Types2.Where(_ => !bigintFilter.Contains(_.BigIntValue) && _.BigIntValue != null),
+				db.Types2.Where(_ => !bigintFilter.Contains(_.BigIntValue)));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/358")]
+		public void NotContainsNullableBool([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			var boolFilter = new bool?[] {true};
+
+			AreEqual(ClearStringValue,
+				   Types2.Where(_ => !boolFilter.Contains(_.BoolValue)),
+				db.Types2.Where(_ => !boolFilter.Contains(_.BoolValue)));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/358")]
+		public void ContainsEqualsFalseNullableBigInt([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			var bigintFilter = new long?[] {2};
+
+			AreEqual(ClearStringValue,
+				   Types2.Where(_ => bigintFilter.Contains(_.BigIntValue) == false),
+				db.Types2.Where(_ => bigintFilter.Contains(_.BigIntValue) == false));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/358")]
+		public void ContainsEqualsFalseNullableBool([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			var boolFilter = new bool?[] {true};
+
+			AreEqual(ClearStringValue,
+				   Types2.Where(_ => boolFilter.Contains(_.BoolValue) == false),
+				db.Types2.Where(_ => boolFilter.Contains(_.BoolValue) == false));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/358")]
+		public void ContainsNotEqualTrueNullableBigInt([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			var bigintFilter = new long?[] {2};
+
+			AreEqual(ClearStringValue,
+				   Types2.Where(_ => bigintFilter.Contains(_.BigIntValue) != true),
+				db.Types2.Where(_ => bigintFilter.Contains(_.BigIntValue) != true));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/358")]
+		public void ContainsNotEqualTrueNullableBool([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			var boolFilter   = new bool? [] {true};
+
+			AreEqual(ClearStringValue,
+				   Types2.Where(_ => boolFilter.Contains(_.BoolValue) != true),
+				db.Types2.Where(_ => boolFilter.Contains(_.BoolValue) != true));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/358")]
+		public void ContainsNullableBigInt([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			var bigintFilter = new long?[] {2};
+
+			AreEqual(ClearStringValue,
+				   Types2.Where(_ => bigintFilter.Contains(_.BigIntValue)),
+				db.Types2.Where(_ => bigintFilter.Contains(_.BigIntValue)));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/358")]
+		public void ContainsNullableBool([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			var boolFilter   = new bool? [] {true};
+
+			AreEqual(ClearStringValue,
+				   Types2.Where(_ => boolFilter.Contains(_.BoolValue)),
+				db.Types2.Where(_ => boolFilter.Contains(_.BoolValue)));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/358")]
+		public void ContainsEqualsTrueNullableBigInt([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			var bigintFilter = new long?[] {2};
+
+			AreEqual(ClearStringValue,
+				   Types2.Where(_ => bigintFilter.Contains(_.BigIntValue) == true),
+				db.Types2.Where(_ => bigintFilter.Contains(_.BigIntValue) == true));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/358")]
+		public void ContainsEqualsTrueNullableBool([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			var boolFilter   = new bool? [] {true};
+
+			AreEqual(ClearStringValue,
+				   Types2.Where(_ => boolFilter.Contains(_.BoolValue) == true),
+				db.Types2.Where(_ => boolFilter.Contains(_.BoolValue) == true));
+		}
 	}
 }

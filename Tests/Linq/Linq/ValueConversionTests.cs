@@ -3,8 +3,10 @@ using System.Collections.Generic;
 using System.Data.SqlTypes;
 using System.Globalization;
 using System.Linq;
+using System.Linq.Expressions;
 
 using LinqToDB;
+using LinqToDB.Data;
 using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Mapping;
 using LinqToDB.Mapping;
@@ -13,9 +15,13 @@ using LinqToDB.SqlQuery;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
+using NodaTime;
+
 using NUnit.Framework;
 
 using Shouldly;
+
+using Tests.Model;
 
 namespace Tests.Linq
 {
@@ -748,9 +754,9 @@ namespace Tests.Linq
 			record.AnotherBoolValue.ShouldBe(boolValue ? 'T' : 'F');
 		}
 
-		public class Issue3684DateTimeNullConverter : ValueConverterFunc<DateTime?, System.Data.SqlTypes.SqlDateTime>
+		public class SqlDateTimeNullHandlingConverter : ValueConverterFunc<DateTime?, System.Data.SqlTypes.SqlDateTime>
 		{
-			public Issue3684DateTimeNullConverter() : base(
+			public SqlDateTimeNullHandlingConverter() : base(
 				model =>
 				{
 					if (model == null)
@@ -770,17 +776,17 @@ namespace Tests.Linq
 		}
 
 		[Table]
-		public class Issue3684Table
+		public class SqlDateTimeConvTable
 		{
 			[PrimaryKey, Identity                                                  ] public int       Id                   { get; set; }
-			[ValueConverter(ConverterType = typeof(Issue3684DateTimeNullConverter))]
+			[ValueConverter(ConverterType = typeof(SqlDateTimeNullHandlingConverter))]
 			[Column(DataType = DataType.DateTime2, Precision = 0)                  ] public DateTime? FirstAppointmentTime { get; set; }
-			[ValueConverter(ConverterType = typeof(Issue3684DateTimeNullConverter))]
+			[ValueConverter(ConverterType = typeof(SqlDateTimeNullHandlingConverter))]
 			[Column(DataType = DataType.DateTime)                                  ] public DateTime? PassportDateOfIssue  { get; set; }
 		}
 
-		[Test]
-		public void Issue3684Test([IncludeDataSources(true, TestProvName.AllSqlServer)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3684")]
+		public void ValueConverterFuncHandlesNullsForSqlDateTime([IncludeDataSources(true, TestProvName.AllSqlServer)] string context)
 		{
 			// remote context serialization for SqlDateTime
 			var ms = new MappingSchema();
@@ -788,10 +794,10 @@ namespace Tests.Linq
 			ms.SetConvertExpression<string, SqlDateTime>(value => DateTime.FromBinary(long.Parse(value, CultureInfo.InvariantCulture)));
 
 			using var db    = GetDataContext(context, ms);
-			using var table = db.CreateLocalTable<Issue3684Table>();
+			using var table = db.CreateLocalTable<SqlDateTimeConvTable>();
 
-			table.Insert(() => new Issue3684Table());
-			table.Insert(() => new Issue3684Table() { FirstAppointmentTime = TestData.DateTime0, PassportDateOfIssue = TestData.DateTime3 });
+			table.Insert(() => new SqlDateTimeConvTable());
+			table.Insert(() => new SqlDateTimeConvTable() { FirstAppointmentTime = TestData.DateTime0, PassportDateOfIssue = TestData.DateTime3 });
 
 			var data = table.OrderBy(_ => _.Id).ToArray();
 
@@ -833,30 +839,30 @@ namespace Tests.Linq
 		}
 
 		[Table]
-		public class Issue3830TestTable
+		public class BoolConverterTable
 		{
 			[PrimaryKey                                                                        ] public int   Id    { get; set; }
 			[Column(DataType = DataType.Char, Length = 1), BoolConverter                       ] public bool  Bool1 { get; set; }
 			[Column(DataType = DataType.Char, Length = 1), BoolConverterNullable               ] public bool? Bool2 { get; set; }
 			[Column(DataType = DataType.Char, Length = 1, CanBeNull = true), BoolConverterNulls] public bool  Bool3 { get; set; }
 
-			public static readonly Issue3830TestTable[] TestData = new Issue3830TestTable[]
+			public static readonly BoolConverterTable[] TestData = new BoolConverterTable[]
 			{
-				new Issue3830TestTable() { Id = 1, Bool1 = true,  Bool2 = null,  Bool3 = false },
-				new Issue3830TestTable() { Id = 2, Bool1 = false, Bool2 = null,  Bool3 = true  },
-				new Issue3830TestTable() { Id = 3, Bool1 = false, Bool2 = true,  Bool3 = false },
-				new Issue3830TestTable() { Id = 4, Bool1 = true,  Bool2 = false, Bool3 = true  },
+				new BoolConverterTable() { Id = 1, Bool1 = true,  Bool2 = null,  Bool3 = false },
+				new BoolConverterTable() { Id = 2, Bool1 = false, Bool2 = null,  Bool3 = true  },
+				new BoolConverterTable() { Id = 3, Bool1 = false, Bool2 = true,  Bool3 = false },
+				new BoolConverterTable() { Id = 4, Bool1 = true,  Bool2 = false, Bool3 = true  },
 			};
 		}
 
-		[Test]
-		public void Issue3830Test([DataSources] string context, [Values] bool inline)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3830")]
+		public void BoolColumnConverterInPredicates([DataSources] string context, [Values] bool inline)
 		{
 			using var db        = GetDataContext(context);
 			db.InlineParameters = inline;
-			using var table     = db.CreateLocalTable(Issue3830TestTable.TestData);
+			using var table     = db.CreateLocalTable(BoolConverterTable.TestData);
 
-			foreach (var record in Issue3830TestTable.TestData)
+			foreach (var record in BoolConverterTable.TestData)
 			{
 				// bool_field=value
 				AssertRecord(record, table.Where(r => r.Bool1 == record.Bool1 && r.Bool2 == record.Bool2 && r.Bool3 == record.Bool3).ToArray());
@@ -872,7 +878,7 @@ namespace Tests.Linq
 				if (record.Bool2 != null ) AssertRecord(record, table.Where(r => r.Bool2 != null && r.Bool1 == record.Bool1 && r.Bool3 == record.Bool3).ToArray());
 			}
 
-			static void AssertRecord(Issue3830TestTable record, Issue3830TestTable[] result)
+			static void AssertRecord(BoolConverterTable record, BoolConverterTable[] result)
 			{
 				Assert.That(result, Has.Length.EqualTo(1));
 				using (Assert.EnterMultipleScope())
@@ -885,8 +891,28 @@ namespace Tests.Linq
 			}
 		}
 
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3830")]
+		public void OrderByBoolColumnWithConverter([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(BoolConverterTable.TestData);
+
+			var expected = BoolConverterTable.TestData
+				.OrderBy(r => r.Bool1)
+				.ThenBy(r => r.Id)
+				.Select(r => r.Id)
+				.ToArray();
+
+			table
+				.OrderBy(r => r.Bool1)
+				.ThenBy(r => r.Id)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe(expected);
+		}
+
 		[Test]
-		public void ConditionNullTest([DataSources(TestProvName.AllAccess)] string context)
+		public void ConditionNullTest([DataSources(TestProvName.AllNativeAccess)] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -912,7 +938,7 @@ namespace Tests.Linq
 				select p);
 		}
 
-		static class Issue5075
+		static class EnumConverterModel
 		{
 			public sealed class Table
 			{
@@ -953,12 +979,12 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5075")]
-		public void Issue5075Test([IncludeDataSources(true, TestProvName.AllPostgreSQL)] string context)
+		public void EnumWithStringConverterComparedToNullable([IncludeDataSources(true, TestProvName.AllPostgreSQL)] string context)
 		{
 			using var db = GetDataContext(context);
-			using var tb = db.CreateLocalTable(Issue5075.Table.Data);
+			using var tb = db.CreateLocalTable(EnumConverterModel.Table.Data);
 
-			Issue5075.EnumValue? value = Issue5075.EnumValue.User;
+			EnumConverterModel.EnumValue? value = EnumConverterModel.EnumValue.User;
 
 			using (Assert.EnterMultipleScope())
 			{
@@ -987,7 +1013,7 @@ namespace Tests.Linq
 		}
 
 		[Table]
-		class Issue5310Table
+		class ConvertedArrayColumnTable
 		{
 			[PrimaryKey]
 			public int Id { get; set; }
@@ -1006,32 +1032,32 @@ namespace Tests.Linq
 				Two = 2
 			}
 
-			public static readonly Issue5310Table[] Data =
+			public static readonly ConvertedArrayColumnTable[] Data =
 			[
 				new () { Id = 1 }
 			];
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5310")]
-		public void Issue5310Test([IncludeDataSources(false, TestProvName.AllPostgreSQL)] string context)
+		public void UpdateWithOutputAppliesValueConverter([IncludeDataSources(false, TestProvName.AllPostgreSQL)] string context)
 		{
 			using var db = GetDataContext(context);
-			using var tb = db.CreateLocalTable(Issue5310Table.Data);
+			using var tb = db.CreateLocalTable(ConvertedArrayColumnTable.Data);
 
 			var data = tb
 				.Where(s => s.Id == 1)
-				.Set(s => s.Types, [Issue5310Table.PaymentType.One])
+				.Set(s => s.Types, [ConvertedArrayColumnTable.PaymentType.One])
 				.UpdateWithOutput((_, inserted) => inserted)
 				.ToArray();
 
 			Assert.That(data, Has.Length.EqualTo(1));
 			Assert.That(data[0].Types, Is.Not.Null.And.Length.EqualTo(1));
-			Assert.That(data[0].Types[0], Is.EqualTo(Issue5310Table.PaymentType.One));
+			Assert.That(data[0].Types[0], Is.EqualTo(ConvertedArrayColumnTable.PaymentType.One));
 		}
 
-		sealed class Issue5351YonConverterAttribute : ValueConverterAttribute
+		sealed class YesNoConverterAttribute : ValueConverterAttribute
 		{
-			public Issue5351YonConverterAttribute(string yes, string? no)
+			public YesNoConverterAttribute(string yes, string? no)
 			{
 				ValueConverter = new ValueConverter<bool, string?>(
 					b => b ? yes : no,
@@ -1072,10 +1098,10 @@ namespace Tests.Linq
 			[Column(DataType = DataType.Char, Length = 1, CanBeNull = true)]
 			public string? NoConversion { get; set; }
 
-			[Column(DataType = DataType.Char, Length = 1, CanBeNull = true), Issue5351YonConverter(yes: "X", no: null)]
+			[Column(DataType = DataType.Char, Length = 1, CanBeNull = true), YesNoConverter(yes: "X", no: null)]
 			public bool Test1 { get; set; }
 
-			[Column(DataType = DataType.Char, Length = 1, CanBeNull = true), Issue5351YonConverter(yes: "X", no: null)]
+			[Column(DataType = DataType.Char, Length = 1, CanBeNull = true), YesNoConverter(yes: "X", no: null)]
 			public bool Test2 { get; set; }
 		}
 
@@ -1140,7 +1166,7 @@ namespace Tests.Linq
 		}
 
 		[Sql.Expression("({0} > 0)", ServerSideOnly = true, IsPredicate = true)]
-		static bool Issue5505IsPositive(int x) => throw new ServerSideOnlyException(nameof(Issue5505IsPositive));
+		static bool IsPositive(int x) => throw new ServerSideOnlyException(nameof(IsPositive));
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5505")]
 		public void UpdateValuesWithUnrelatedFunctionConversion([DataSources] string context, [Values] bool inline)
@@ -1159,7 +1185,7 @@ namespace Tests.Linq
 			// character(1)").
 			var affected = db.GetTable<TableWithConverterValue>()
 				.Where(x => x.Id == 1)
-				.Set(x => x.Test1, x => Issue5505IsPositive(x.Id))
+				.Set(x => x.Test1, x => IsPositive(x.Id))
 				.Update();
 
 			if (context.SupportsRowcount())
@@ -1179,12 +1205,12 @@ namespace Tests.Linq
 			using var rawTable = db.CreateLocalTable(TableWithConverterValueRaw.TestData);
 			var       table    = db.GetTable<TableWithConverterValue>();
 
-			Assert.Throws<LinqToDBException>(() =>
+			Assert.That(() =>
 				_ = table
 					.Where(x => x.Id == 1)
 					.Set(x => Sql.Row(x.Test1, x.Test2), x => Sql.Row(true, x.Test2))
-					.Update()
-			);
+					.Update(),
+				Throws.TypeOf<LinqToDBException>());
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5351")]
@@ -1588,31 +1614,29 @@ namespace Tests.Linq
 			rows.Select(r => r.Code).ShouldBe(['A', null, 'B']);
 		}
 
-		#region Issue 5975 / 5976
-
-		static DateTime Issue5975ToStore  (DateTime v) => v.AddHours(1);
-		static DateTime Issue5975FromStore(DateTime v) => v.AddHours(-1);
+		static DateTime HourShiftToStore  (DateTime v) => v.AddHours(1);
+		static DateTime HourShiftFromStore(DateTime v) => v.AddHours(-1);
 
 		[Table]
-		sealed class Issue5975Row
+		sealed class ShiftedDateRow
 		{
 			[PrimaryKey] public int       Id    { get; set; }
 			[Column]     public DateTime  Plain { get; set; }
 			[Column]     public DateTime? Date  { get; set; }
 		}
 
-		static MappingSchema Issue5975MappingSchema()
+		static MappingSchema HourShiftMappingSchema()
 		{
 			var ms = new MappingSchema();
 
 			new FluentMappingBuilder(ms)
-				.Entity<Issue5975Row>()
+				.Entity<ShiftedDateRow>()
 					.Property(e => e.Plain)
-						.HasConversion(v => Issue5975ToStore(v), v => Issue5975FromStore(v))
+						.HasConversion(v => HourShiftToStore(v), v => HourShiftFromStore(v))
 					.Property(e => e.Date)
 						.HasConversion(
-							v => v != null ? (DateTime?)Issue5975ToStore(v.Value) : null,
-							v => v != null ? (DateTime?)Issue5975FromStore(v.Value) : null)
+							v => v != null ? (DateTime?)HourShiftToStore(v.Value) : null,
+							v => v != null ? (DateTime?)HourShiftFromStore(v.Value) : null)
 				.Build();
 
 			return ms;
@@ -1621,10 +1645,10 @@ namespace Tests.Linq
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5975")]
 		public void InsertServerSideValueIntoClientConvertedColumn([DataSources] string context)
 		{
-			using var db = GetDataContext(context, Issue5975MappingSchema());
-			using var t  = db.CreateLocalTable<Issue5975Row>();
+			using var db = GetDataContext(context, HourShiftMappingSchema());
+			using var t  = db.CreateLocalTable<ShiftedDateRow>();
 
-			t.Insert(() => new Issue5975Row { Id = 1, Plain = Sql.CurrentTimestamp, Date = Sql.CurrentTimestamp });
+			t.Insert(() => new ShiftedDateRow { Id = 1, Plain = Sql.CurrentTimestamp, Date = Sql.CurrentTimestamp });
 
 			var row = t.Single();
 			row.Date.ShouldNotBeNull();
@@ -1636,14 +1660,14 @@ namespace Tests.Linq
 			var stored = new DateTime(2020, 1, 1, 10, 0, 0);
 			var test   = new DateTime(2026, 6, 6, 1, 1, 1);
 
-			using var db = GetDataContext(context, Issue5975MappingSchema());
+			using var db = GetDataContext(context, HourShiftMappingSchema());
 			using var t  = db.CreateLocalTable(
 			[
-				new Issue5975Row { Id = 1, Plain = stored, Date = stored },
-				new Issue5975Row { Id = 2, Plain = stored, Date = null   },
+				new ShiftedDateRow { Id = 1, Plain = stored, Date = stored },
+				new ShiftedDateRow { Id = 2, Plain = stored, Date = null   },
 			]);
 
-			t.Update(x => new Issue5975Row { Date = x.Date != null ? test : Sql.DateAdd(Sql.DateParts.Day, 1, x.Plain) });
+			t.Update(x => new ShiftedDateRow { Date = x.Date != null ? test : Sql.DateAdd(Sql.DateParts.Day, 1, x.Plain) });
 
 			var rows = t.OrderBy(r => r.Id).ToArray();
 
@@ -1651,15 +1675,631 @@ namespace Tests.Linq
 			rows[1].Date.ShouldNotBeNull();
 		}
 
+		/// <summary>
+		/// A column converted on a plain member and one converted on a nullable member compare when the two
+		/// conversions are one conversion, spelled once for each.
+		/// </summary>
+		/// <remarks>
+		/// The nullable spelling guards the conversion with <c>v != null ? … : null</c>. A converter that does not
+		/// handle nulls is never handed one, so the guard is not part of what it does to a stored value, and the
+		/// two spellings must not be refused as divergent.
+		/// </remarks>
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6181")]
+		public void PlainAndNullableSpellingsOfOneConversionCompare([DataSources] string context)
+		{
+			var value = new DateTime(2020, 1, 1, 10, 0, 0);
+
+			using var db = GetDataContext(context, HourShiftMappingSchema());
+			using var t  = db.CreateLocalTable(
+			[
+				new ShiftedDateRow { Id = 1, Plain = value, Date = value             },
+				new ShiftedDateRow { Id = 2, Plain = value, Date = value.AddDays(1) },
+				new ShiftedDateRow { Id = 3, Plain = value, Date = null              },
+			]);
+
+			t
+				.Where(r => r.Plain == r.Date)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+
+			t
+				.Where(r => r.Plain < r.Date)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([2]);
+		}
+
+		public enum NullableConversionSpelling
+		{
+			NullOnTheLeft,
+			HasValue,
+			EqualsNull,
+			NotHasValue,
+			DefaultForNull,
+			NewForNull,
+			GetValueOrDefault,
+			UnguardedValue,
+		}
+
+		static MappingSchema NullableSpellingMappingSchema(
+			Expression<Func<DateTime?, DateTime?>> toStore,
+			Expression<Func<DateTime?, DateTime?>> fromStore)
+		{
+			var ms = new MappingSchema();
+
+			new FluentMappingBuilder(ms)
+				.Entity<ShiftedDateRow>()
+					.Property(e => e.Plain)
+						.HasConversion(v => HourShiftToStore(v), v => HourShiftFromStore(v))
+					.Property(e => e.Date)
+						.HasConversion(toStore, fromStore)
+				.Build();
+
+			return ms;
+		}
+
+		static MappingSchema NullableSpellingMappingSchema(NullableConversionSpelling spelling)
+		{
+			return spelling switch
+			{
+				NullableConversionSpelling.NullOnTheLeft => NullableSpellingMappingSchema(
+					v => null != v ? (DateTime?)HourShiftToStore(v.Value)   : null,
+					v => null != v ? (DateTime?)HourShiftFromStore(v.Value) : null),
+
+				NullableConversionSpelling.HasValue => NullableSpellingMappingSchema(
+					v => v.HasValue ? (DateTime?)HourShiftToStore(v.Value)   : null,
+					v => v.HasValue ? (DateTime?)HourShiftFromStore(v.Value) : null),
+
+				NullableConversionSpelling.EqualsNull => NullableSpellingMappingSchema(
+					v => v == null ? null : (DateTime?)HourShiftToStore(v.Value),
+					v => v == null ? null : (DateTime?)HourShiftFromStore(v.Value)),
+
+				NullableConversionSpelling.NotHasValue => NullableSpellingMappingSchema(
+					v => !v.HasValue ? null : (DateTime?)HourShiftToStore(v.Value),
+					v => !v.HasValue ? null : (DateTime?)HourShiftFromStore(v.Value)),
+
+				NullableConversionSpelling.DefaultForNull => NullableSpellingMappingSchema(
+					v => v != null ? HourShiftToStore(v.Value)   : default(DateTime?),
+					v => v != null ? HourShiftFromStore(v.Value) : default(DateTime?)),
+
+				NullableConversionSpelling.NewForNull => NullableSpellingMappingSchema(
+					v => v != null ? HourShiftToStore(v.Value)   : new DateTime?(),
+					v => v != null ? HourShiftFromStore(v.Value) : new DateTime?()),
+
+				NullableConversionSpelling.GetValueOrDefault => NullableSpellingMappingSchema(
+					v => HourShiftToStore(v.GetValueOrDefault()),
+					v => HourShiftFromStore(v.GetValueOrDefault())),
+
+				NullableConversionSpelling.UnguardedValue => NullableSpellingMappingSchema(
+					v => HourShiftToStore(v!.Value),
+					v => HourShiftFromStore(v!.Value)),
+
+				_ => throw new ArgumentOutOfRangeException(nameof(spelling)),
+			};
+		}
+
+		/// <summary>
+		/// Every way of writing the conversion against a nullable member that only sets a null aside is the
+		/// conversion its plain-member twin performs.
+		/// </summary>
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6181")]
+		public void NullableSpellingsOfOneConversionCompare([DataSources] string context, [Values] NullableConversionSpelling spelling)
+		{
+			var value = new DateTime(2020, 1, 1, 10, 0, 0);
+
+			using var db = GetDataContext(context, NullableSpellingMappingSchema(spelling));
+			using var t  = db.CreateLocalTable(
+			[
+				new ShiftedDateRow { Id = 1, Plain = value, Date = value             },
+				new ShiftedDateRow { Id = 2, Plain = value, Date = value.AddDays(1) },
+				new ShiftedDateRow { Id = 3, Plain = value, Date = null              },
+			]);
+
+			t
+				.Where(r => r.Plain == r.Date)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+		}
+
+		/// <summary>
+		/// A conditional choosing between the plain and the nullable spelling of one conversion is one SQL value read
+		/// through one of them, and a NULL from the nullable branch stays NULL.
+		/// </summary>
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6181")]
+		public void ConditionalOverPlainAndNullableSpellingsReadsNull([DataSources] string context)
+		{
+			var value  = new DateTime(2020, 1, 1, 10, 0, 0);
+			var value2 = value.AddDays(1);
+
+			using var db = GetDataContext(context, HourShiftMappingSchema());
+			using var t  = db.CreateLocalTable(
+			[
+				new ShiftedDateRow { Id = 1, Plain = value, Date = value2 },
+				new ShiftedDateRow { Id = 2, Plain = value, Date = null   },
+				new ShiftedDateRow { Id = 3, Plain = value, Date = value2 },
+			]);
+
+			t
+				.OrderBy(r => r.Id)
+				.Select(r => Sql.AsSql(r.Id == 1 ? (DateTime?)r.Plain : r.Date))
+				.ToArray()
+				.ShouldBe([value, null, value2]);
+		}
+
 		[Table]
-		sealed class Issue5976RowA
+		sealed class TicksConversionRow
+		{
+			[PrimaryKey] public int       Id    { get; set; }
+			[Column]     public DateTime  Plain { get; set; }
+			[Column]     public DateTime? Date  { get; set; }
+		}
+
+		static MappingSchema TicksConversionMappingSchema()
+		{
+			var ms = new MappingSchema();
+
+			new FluentMappingBuilder(ms)
+				.Entity<TicksConversionRow>()
+					.Property(e => e.Plain)
+						.HasConversion(v => v.Ticks, v => new DateTime(v))
+					.Property(e => e.Date)
+						.HasConversion(
+							v => v != null ? (long?)v.Value.Ticks : null,
+							v => v != null ? (DateTime?)new DateTime(v.Value) : null)
+				.Build();
+
+			return ms;
+		}
+
+		/// <summary>
+		/// The plain and the nullable spelling of one conversion compare, and share one reading, when the conversion
+		/// changes the stored type as well.
+		/// </summary>
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6181")]
+		public void PlainAndNullableSpellingsOfOneTypeChangingConversionCompare([DataSources(TestProvName.AllAccess)] string context)
+		{
+			var value  = new DateTime(2020, 1, 1, 10, 0, 0);
+			var value2 = value.AddDays(1);
+
+			using var db = GetDataContext(context, TicksConversionMappingSchema());
+			using var t  = db.CreateLocalTable(
+			[
+				new TicksConversionRow { Id = 1, Plain = value,  Date = value  },
+				new TicksConversionRow { Id = 2, Plain = value,  Date = value2 },
+				new TicksConversionRow { Id = 3, Plain = value2, Date = null   },
+			]);
+
+			t
+				.Where(r => r.Plain == r.Date)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+
+			t
+				.Where(r => r.Plain < r.Date)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([2]);
+
+			// the nullable arm first, so the plain value is read through the nullable conversion
+			t
+				.OrderBy(r => r.Id)
+				.Select(r => Sql.AsSql(r.Id != 1 ? r.Date : (DateTime?)r.Plain))
+				.ToArray()
+				.ShouldBe([value, value2, null]);
+		}
+
+		[Table]
+		sealed class ReferenceConversionRow
+		{
+			[PrimaryKey] public int     Id      { get; set; }
+			[Column]     public string  Plain   { get; set; } = null!;
+			[Column]     public string? Guarded { get; set; }
+		}
+
+		/// <summary>
+		/// The null guard of a reference-typed conversion is set aside just as a nullable one's is.
+		/// </summary>
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6181")]
+		public void ReferenceSpellingsOfOneConversionCompare([DataSources] string context)
+		{
+			var ms = new MappingSchema();
+
+			new FluentMappingBuilder(ms)
+				.Entity<ReferenceConversionRow>()
+					.Property(e => e.Plain)
+						.HasConversion(v => "#" + v, v => v.Substring(1))
+					.Property(e => e.Guarded)
+						.HasConversion(v => v != null ? "#" + v : null, v => v != null ? v.Substring(1) : null)
+				.Build();
+
+			using var db = GetDataContext(context, ms);
+			using var t  = db.CreateLocalTable(
+			[
+				new ReferenceConversionRow { Id = 1, Plain = "a", Guarded = "a"  },
+				new ReferenceConversionRow { Id = 2, Plain = "a", Guarded = "b"  },
+				new ReferenceConversionRow { Id = 3, Plain = "a", Guarded = null },
+			]);
+
+			t
+				.Where(r => r.Plain == r.Guarded)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+		}
+
+		static readonly Func<DateTime, DateTime> DelegateToStore   = HourShiftToStore;
+		static readonly Func<DateTime, DateTime> DelegateFromStore = HourShiftFromStore;
+		static readonly Func<DateTime, DateTime> OtherToStore      = v => v.AddHours(2);
+		static readonly Func<DateTime, DateTime> OtherFromStore    = v => v.AddHours(-2);
+
+		static Expression<Func<DateTime, DateTime>> PlainInvoking(Func<DateTime, DateTime> convert)
+			=> v => convert(v);
+
+		static Expression<Func<DateTime?, DateTime?>> GuardedInvoking(Func<DateTime, DateTime> convert)
+			=> v => v != null ? (DateTime?)convert(v.Value) : null;
+
+		static MappingSchema DelegateMappingSchema(Func<DateTime, DateTime> toStore, Func<DateTime, DateTime> fromStore)
+			=> DelegateMappingSchema(DelegateToStore, DelegateFromStore, toStore, fromStore);
+
+		static MappingSchema DelegateMappingSchema(
+			Func<DateTime, DateTime> plainToStore,
+			Func<DateTime, DateTime> plainFromStore,
+			Func<DateTime, DateTime> guardedToStore,
+			Func<DateTime, DateTime> guardedFromStore)
+		{
+			var ms = new MappingSchema();
+
+			new FluentMappingBuilder(ms)
+				.Entity<ShiftedDateRow>()
+					.Property(e => e.Plain)
+						.HasConversion(PlainInvoking(plainToStore), PlainInvoking(plainFromStore))
+					.Property(e => e.Date)
+						.HasConversion(GuardedInvoking(guardedToStore), GuardedInvoking(guardedFromStore))
+				.Build();
+
+			return ms;
+		}
+
+		static Func<DateTime, DateTime> AddingHours(int hours) => v => v.AddHours(hours);
+
+		/// <summary>
+		/// Two conversions invoking one captured delegate are one conversion, though each holds it in a closure of its
+		/// own.
+		/// </summary>
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6181")]
+		public void ConversionsInvokingOneDelegateCompare([DataSources] string context)
+		{
+			var value = new DateTime(2020, 1, 1, 10, 0, 0);
+
+			using var db = GetDataContext(context, DelegateMappingSchema(DelegateToStore, DelegateFromStore));
+			using var t  = db.CreateLocalTable(
+			[
+				new ShiftedDateRow { Id = 1, Plain = value, Date = value             },
+				new ShiftedDateRow { Id = 2, Plain = value, Date = value.AddDays(1) },
+			]);
+
+			t
+				.Where(r => r.Plain == r.Date)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+		}
+
+		static MappingSchema CapturedHoursMappingSchema(int hours)
+		{
+			var ms = new MappingSchema();
+
+			new FluentMappingBuilder(ms)
+				.Entity<SchemaScopedConversionRow>()
+					.Property(e => e.Value)
+						.HasConversion(v => v.AddHours(hours), v => v.AddHours(-hours))
+				.Build();
+
+			return ms;
+		}
+
+		/// <summary>
+		/// Two schemas whose conversions differ only in a captured value each keep their own conversion.
+		/// </summary>
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6181")]
+		public void SchemasConvertingOneMemberThroughACapturedValueStayApart([DataSources] string context)
+		{
+			var value = new DateTime(2020, 1, 1, 10, 0, 0);
+
+			using var writer = GetDataContext(context, CapturedHoursMappingSchema(3));
+			using var t      = CreateCommittedTable(writer, value);
+
+			using var reader = GetDataContext(context, CapturedHoursMappingSchema(4));
+
+			reader
+				.GetTable<SchemaScopedConversionRow>()
+				.Single()
+				.Value
+				.ShouldBe(value.AddHours(-1));
+		}
+
+		[Table]
+		sealed class SchemaScopedConversionRow
+		{
+			[PrimaryKey] public int      Id    { get; set; }
+			[Column]     public DateTime Value { get; set; }
+		}
+
+		// Access commits an implicit transaction asynchronously, so a second connection could read the table before the row lands
+		static TempTable<SchemaScopedConversionRow> CreateCommittedTable(ITestDataContext writer, DateTime value)
+		{
+			var table = writer.CreateLocalTable<SchemaScopedConversionRow>();
+
+			// a remote context has no transaction, so a traced commit would make the direct and remote baselines differ
+			using (new DisableBaseline("test setup"))
+			using (var tr = writer.BeginTransaction())
+			{
+				writer.Insert(new SchemaScopedConversionRow { Id = 1, Value = value });
+				tr?.Commit();
+			}
+
+			return table;
+		}
+
+		static MappingSchema SchemaScopedConversionMappingSchema(
+			Expression<Func<DateTime, DateTime>> toStore,
+			Expression<Func<DateTime, DateTime>> fromStore)
+		{
+			var ms = new MappingSchema();
+
+			new FluentMappingBuilder(ms)
+				.Entity<SchemaScopedConversionRow>()
+					.Property(e => e.Value)
+						.HasConversion(toStore, fromStore)
+				.Build();
+
+			return ms;
+		}
+
+		/// <summary>
+		/// Two schemas converting one member differently each keep their own conversion.
+		/// </summary>
+		/// <remarks>
+		/// A schema's identity is built from its mapping attributes, so an attribute that does not say which
+		/// conversion it carries gives both schemas one identity, and whichever reaches the mapping caches first
+		/// converts for both.
+		/// </remarks>
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6181")]
+		public void SchemasConvertingOneMemberDifferentlyStayApart([DataSources] string context)
+		{
+			var value = new DateTime(2020, 1, 1, 10, 0, 0);
+
+			using var writer = GetDataContext(context, SchemaScopedConversionMappingSchema(v => v.AddHours(1), v => v.AddHours(-1)));
+			using var t      = CreateCommittedTable(writer, value);
+
+			using var reader = GetDataContext(context, SchemaScopedConversionMappingSchema(v => v.AddHours(2), v => v.AddHours(-2)));
+
+			reader
+				.GetTable<SchemaScopedConversionRow>()
+				.Single()
+				.Value
+				.ShouldBe(value.AddHours(-1));
+		}
+
+		public enum DivergentNullableConversion
+		{
+			OtherConversion,
+			ReversedGuard,
+			OtherDelegate,
+			OneLambdaTwoClosures,
+		}
+
+		/// <summary>
+		/// A null guard is set aside only when what is left is the plain member's conversion: a guard around
+		/// another conversion, or one that answers null for a value, is still refused.
+		/// </summary>
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6181")]
+		public void NullableSpellingOfAnotherConversionIsRefused([DataSources] string context, [Values] DivergentNullableConversion divergence)
+		{
+			var ms = divergence switch
+			{
+				DivergentNullableConversion.OtherConversion => NullableSpellingMappingSchema(
+					v => v != null ? (DateTime?)v.Value.AddHours(2)  : null,
+					v => v != null ? (DateTime?)v.Value.AddHours(-2) : null),
+
+				DivergentNullableConversion.ReversedGuard => NullableSpellingMappingSchema(
+					v => v != null ? null : (DateTime?)HourShiftToStore(v.GetValueOrDefault()),
+					v => v != null ? null : (DateTime?)HourShiftFromStore(v.GetValueOrDefault())),
+
+				DivergentNullableConversion.OtherDelegate => DelegateMappingSchema(OtherToStore, OtherFromStore),
+
+				// one lambda, so one method, but two delegates: which closure each reads is not known to be the same
+				DivergentNullableConversion.OneLambdaTwoClosures => DelegateMappingSchema(
+					AddingHours(1), AddingHours(-1),
+					AddingHours(1), AddingHours(-1)),
+
+				_ => throw new ArgumentOutOfRangeException(nameof(divergence)),
+			};
+
+			using var db = GetDataContext(context, ms);
+			using var t  = db.CreateLocalTable<ShiftedDateRow>();
+
+			var compared = () => t
+				.Where(r => r.Plain == r.Date)
+				.ToArray();
+
+			var refusal = string.Format(
+				CultureInfo.InvariantCulture,
+				ErrorHelper.Error_ValueConverter_DivergentOperands,
+				nameof(ShiftedDateRow.Plain),
+				nameof(ShiftedDateRow.Date));
+
+			compared
+				.ShouldThrow<LinqToDBException>()
+				.Message
+				.ShouldContain(refusal);
+		}
+
+		/// <summary>
+		/// A reference type that answers its own null test: <see cref="HasValue"/> and the equality operators treat an
+		/// instance without a value as null.
+		/// </summary>
+		sealed class CountOption
+		{
+			public CountOption(bool hasValue, int value)
+			{
+				HasValue = hasValue;
+				Value    = value;
+			}
+
+			public bool HasValue { get; }
+			public int  Value    { get; }
+
+			static bool IsEmpty(CountOption? option) => option is null || !option.HasValue;
+
+			public static bool operator ==(CountOption? left, CountOption? right)
+				=> IsEmpty(left) ? IsEmpty(right) : !IsEmpty(right) && left!.Value == right!.Value;
+
+			public static bool operator !=(CountOption? left, CountOption? right) => !(left == right);
+
+			public override bool Equals(object? obj) => obj is CountOption other && this == other;
+
+			public override int GetHashCode() => IsEmpty(this) ? 0 : Value.GetHashCode();
+		}
+
+		[Table]
+		sealed class CountOptionRow
+		{
+			[PrimaryKey] public int          Id      { get; set; }
+			[Column]     public CountOption  Plain   { get; set; } = null!;
+			[Column]     public CountOption? Guarded { get; set; }
+		}
+
+		public enum OwnNullTest
+		{
+			HasValueMember,
+			EqualityOperator,
+		}
+
+		/// <summary>
+		/// A null test a reference type answers itself is not set aside: it can answer null for an instance, which
+		/// the converter is handed, so the guarded conversion stores something else for it.
+		/// </summary>
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6181")]
+		public void OwnNullTestOfAReferenceTypeIsRefused([DataSources] string context, [Values] OwnNullTest nullTest)
+		{
+			Expression<Func<CountOption?, int?>> guarded = nullTest switch
+			{
+				OwnNullTest.HasValueMember   => v => v!.HasValue ? (int?)v.Value : null,
+				OwnNullTest.EqualityOperator => v => v != null ? (int?)v.Value : null,
+				_                            => throw new ArgumentOutOfRangeException(nameof(nullTest)),
+			};
+
+			var ms = new MappingSchema();
+
+			new FluentMappingBuilder(ms)
+				.Entity<CountOptionRow>()
+					.Property(e => e.Plain)
+						.HasConversion(v => (int?)v.Value, v => new CountOption(true, v.GetValueOrDefault()))
+					.Property(e => e.Guarded)
+						.HasConversion(guarded, v => new CountOption(true, v.GetValueOrDefault()))
+				.Build();
+
+			using var db = GetDataContext(context, ms);
+			using var t  = db.CreateLocalTable<CountOptionRow>();
+
+			var compared = () => t
+				.Where(r => r.Plain == r.Guarded)
+				.ToArray();
+
+			var refusal = string.Format(
+				CultureInfo.InvariantCulture,
+				ErrorHelper.Error_ValueConverter_DivergentOperands,
+				nameof(CountOptionRow.Plain),
+				nameof(CountOptionRow.Guarded));
+
+			compared
+				.ShouldThrow<LinqToDBException>()
+				.Message
+				.ShouldContain(refusal);
+		}
+
+		/// <summary>
+		/// A value type whose equality, declared on its nullable form, treats a zero count as null.
+		/// </summary>
+		readonly struct SentinelCount : IEquatable<SentinelCount>
+		{
+			public SentinelCount(int value) => Value = value;
+
+			public int Value { get; }
+
+			static bool IsNull(SentinelCount? count) => count.GetValueOrDefault().Value == 0;
+
+			public static bool operator ==(SentinelCount? left, SentinelCount? right)
+				=> IsNull(left) ? IsNull(right) : !IsNull(right) && left.GetValueOrDefault().Value == right.GetValueOrDefault().Value;
+
+			public static bool operator !=(SentinelCount? left, SentinelCount? right) => !(left == right);
+
+			public bool Equals(SentinelCount other) => this == other;
+
+			public override bool Equals(object? obj) => obj is SentinelCount other && Equals(other);
+
+			public override int GetHashCode() => IsNull(this) ? 0 : Value.GetHashCode();
+		}
+
+		[Table]
+		sealed class SentinelCountRow
+		{
+			[PrimaryKey] public int            Id      { get; set; }
+			[Column]     public SentinelCount  Plain   { get; set; }
+			[Column]     public SentinelCount? Guarded { get; set; }
+		}
+
+		/// <summary>
+		/// A null comparison on a nullable value type is set aside only when it is lifted: an operator declared on the
+		/// nullable form itself can answer null for a value, so the guarded conversion stores something else for it.
+		/// </summary>
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6181")]
+		public void NonLiftedNullComparisonOfAValueTypeIsRefused([DataSources] string context)
+		{
+			var ms = new MappingSchema();
+
+			new FluentMappingBuilder(ms)
+				.Entity<SentinelCountRow>()
+					.Property(e => e.Plain)
+						.HasConversion(v => (int?)v.Value, v => new SentinelCount(v.GetValueOrDefault()))
+					.Property(e => e.Guarded)
+						.HasConversion(
+							v => v != null ? (int?)v.Value.Value : null,
+							v => v != null ? (SentinelCount?)new SentinelCount(v.Value) : null)
+				.Build();
+
+			using var db = GetDataContext(context, ms);
+			using var t  = db.CreateLocalTable<SentinelCountRow>();
+
+			var compared = () => t
+				.Where(r => r.Plain == r.Guarded)
+				.ToArray();
+
+			var refusal = string.Format(
+				CultureInfo.InvariantCulture,
+				ErrorHelper.Error_ValueConverter_DivergentOperands,
+				nameof(SentinelCountRow.Plain),
+				nameof(SentinelCountRow.Guarded));
+
+			compared
+				.ShouldThrow<LinqToDBException>()
+				.Message
+				.ShouldContain(refusal);
+		}
+
+		[Table]
+		sealed class NullableConvertedDateRowA
 		{
 			[PrimaryKey] public int       Id   { get; set; }
 			[Column]     public DateTime? Date { get; set; }
 		}
 
 		[Table]
-		sealed class Issue5976RowB
+		sealed class NullableConvertedDateRowB
 		{
 			[PrimaryKey] public int       Id   { get; set; }
 			[Column]     public DateTime? Date { get; set; }
@@ -1672,21 +2312,21 @@ namespace Tests.Linq
 			var ms    = new MappingSchema();
 
 			new FluentMappingBuilder(ms)
-				.Entity<Issue5976RowA>()
+				.Entity<NullableConvertedDateRowA>()
 					.Property(e => e.Date)
 						.HasConversion(
-							v => v != null ? (DateTime?)Issue5975ToStore(v.Value) : null,
-							v => v != null ? (DateTime?)Issue5975FromStore(v.Value) : null)
-				.Entity<Issue5976RowB>()
+							v => v != null ? (DateTime?)HourShiftToStore(v.Value) : null,
+							v => v != null ? (DateTime?)HourShiftFromStore(v.Value) : null)
+				.Entity<NullableConvertedDateRowB>()
 					.Property(e => e.Date)
 						.HasConversion(
-							v => v != null ? (DateTime?)Issue5975ToStore(v.Value) : null,
-							v => v != null ? (DateTime?)Issue5975FromStore(v.Value) : null)
+							v => v != null ? (DateTime?)HourShiftToStore(v.Value) : null,
+							v => v != null ? (DateTime?)HourShiftFromStore(v.Value) : null)
 				.Build();
 
 			using var db = GetDataContext(context, ms);
-			using var a  = db.CreateLocalTable([new Issue5976RowA { Id = 1, Date = value }]);
-			using var b  = db.CreateLocalTable([new Issue5976RowB { Id = 2, Date = value }]);
+			using var a  = db.CreateLocalTable([new NullableConvertedDateRowA { Id = 1, Date = value }]);
+			using var b  = db.CreateLocalTable([new NullableConvertedDateRowB { Id = 2, Date = value }]);
 
 			var rows = a
 				.Select(r => new { r.Id, r.Date })
@@ -1699,7 +2339,7 @@ namespace Tests.Linq
 		}
 
 		[Table]
-		sealed class Issue5976RowC
+		sealed class PlainConvertedDateRow
 		{
 			[PrimaryKey] public int      Id   { get; set; }
 			[Column]     public DateTime Date { get; set; }
@@ -1712,19 +2352,19 @@ namespace Tests.Linq
 			var ms    = new MappingSchema();
 
 			new FluentMappingBuilder(ms)
-				.Entity<Issue5976RowA>()
+				.Entity<NullableConvertedDateRowA>()
 					.Property(e => e.Date)
 						.HasConversion(
-							v => v != null ? (DateTime?)Issue5975ToStore(v.Value) : null,
-							v => v != null ? (DateTime?)Issue5975FromStore(v.Value) : null)
-				.Entity<Issue5976RowC>()
+							v => v != null ? (DateTime?)HourShiftToStore(v.Value) : null,
+							v => v != null ? (DateTime?)HourShiftFromStore(v.Value) : null)
+				.Entity<PlainConvertedDateRow>()
 					.Property(e => e.Date)
-						.HasConversion(v => Issue5975ToStore(v), v => Issue5975FromStore(v))
+						.HasConversion(v => HourShiftToStore(v), v => HourShiftFromStore(v))
 				.Build();
 
 			using var db = GetDataContext(context, ms);
-			using var a  = db.CreateLocalTable([new Issue5976RowA { Id = 1, Date = value }]);
-			using var c  = db.CreateLocalTable([new Issue5976RowC { Id = 2, Date = value }]);
+			using var a  = db.CreateLocalTable([new NullableConvertedDateRowA { Id = 1, Date = value }]);
+			using var c  = db.CreateLocalTable([new PlainConvertedDateRow { Id = 2, Date = value }]);
 
 			var rows = a
 				.Select(r => new { r.Id, r.Date })
@@ -1736,7 +2376,45 @@ namespace Tests.Linq
 			rows.Select(r => r.Date).ShouldBe([value, value]);
 		}
 
-		#endregion
+		/// <summary>
+		/// The plain-member branch first, so the set operation's column is read through the plain conversion, and a
+		/// NULL in the nullable branch that this reading has to leave alone.
+		/// </summary>
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6181")]
+		public void SetOperationOverPlainAndNullableConversionsReadsNull([DataSources] string context)
+		{
+			var value = new DateTime(2020, 1, 1, 10, 0, 0);
+			var ms    = new MappingSchema();
+
+			new FluentMappingBuilder(ms)
+				.Entity<NullableConvertedDateRowA>()
+					.Property(e => e.Date)
+						.HasConversion(
+							v => v != null ? (DateTime?)HourShiftToStore(v.Value) : null,
+							v => v != null ? (DateTime?)HourShiftFromStore(v.Value) : null)
+				.Entity<PlainConvertedDateRow>()
+					.Property(e => e.Date)
+						.HasConversion(v => HourShiftToStore(v), v => HourShiftFromStore(v))
+				.Build();
+
+			using var db = GetDataContext(context, ms);
+			using var c  = db.CreateLocalTable([new PlainConvertedDateRow { Id = 1, Date = value }]);
+			using var a  = db.CreateLocalTable(
+			[
+				new NullableConvertedDateRowA { Id = 2, Date = value },
+				new NullableConvertedDateRowA { Id = 3, Date = null  },
+			]);
+
+			var rows = c
+				.Select(r => new { r.Id, Date = (DateTime?)r.Date })
+				.Concat(a.Select(r => new { r.Id, r.Date }))
+				.OrderBy(r => r.Id)
+				.ToList();
+
+			rows
+				.Select(r => r.Date)
+				.ShouldBe([value, value, null]);
+		}
 
 		[Table]
 		sealed class DivergentConversionRow
@@ -2060,6 +2738,504 @@ namespace Tests.Linq
 					.Contains(total));
 
 			count.ShouldBe(3);
+		}
+
+		public class CustomStringField
+		{
+			public string Field1 { get; set; } = null!;
+
+			public static CustomStringField? FromString(string? str)
+			{
+				if (string.IsNullOrEmpty(str))
+					return null;
+				return new CustomStringField { Field1 = str! };
+			}
+
+			public override string ToString()
+			{
+				return Field1;
+			}
+		}
+
+		[Table("CustomFieldRecord")]
+		public class CustomFieldStringRecord
+		{
+			[PrimaryKey]
+			public int Id { get; set; }
+
+			[Column]
+			public string? Field1 { get; set; }
+		}
+
+		[Table("CustomFieldRecord")]
+		public class CustomFieldRecord
+		{
+			[PrimaryKey]
+			public int Id { get; set; }
+
+			[Column]
+			public CustomStringField? Field1 { get; set; }
+		}
+
+		[Table("CustomFieldRecord")]
+		public class CustomFieldNVarCharRecord
+		{
+			[PrimaryKey]
+			public int Id { get; set; }
+
+			[Column(DataType = DataType.NVarChar)]
+			public CustomStringField? Field1 { get; set; }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1373")]
+		public void InsertCustomTypeUntypedParameterConverter([DataSources] string context)
+		{
+			var ms = new MappingSchema();
+			ms.SetConvertExpression<string?, CustomStringField?>(s => CustomStringField.FromString(s));
+			ms.SetConvertExpression<CustomStringField, DataParameter>(
+				_ => new DataParameter(null, _ != null ? _.ToString() : null), false);
+
+			using var db = GetDataContext(context, ms);
+			using var tbl = db.CreateLocalTable<CustomFieldStringRecord>();
+			db.Insert(new CustomFieldNVarCharRecord()
+			{
+				Id = 1
+			});
+
+			db.Insert(new CustomFieldNVarCharRecord()
+			{
+				Id = 2,
+				Field1 = new CustomStringField()
+			});
+
+			db.Insert(new CustomFieldNVarCharRecord()
+			{
+				Id = 3,
+				Field1 = new CustomStringField() { Field1 = "test" }
+			});
+
+			AssertCustomFieldRows(db);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1373")]
+		public void InsertCustomTypeTypedParameterConverter([DataSources] string context)
+		{
+			var ms = new MappingSchema();
+
+			ms.SetConvertExpression<string?, CustomStringField?>(s => CustomStringField.FromString(s));
+			ms.SetConvertExpression<CustomStringField, DataParameter>(
+				_ => _ == null
+					? new DataParameter(null, null, DataType.NVarChar)
+					: new DataParameter(null, _.ToString(), DataType.NVarChar), false);
+
+			using var db = GetDataContext(context, ms);
+			using var tbl = db.CreateLocalTable<CustomFieldStringRecord>();
+			db.Insert(new CustomFieldRecord()
+			{
+				Id = 1
+			});
+
+			db.Insert(new CustomFieldRecord()
+			{
+				Id = 2,
+				Field1 = new CustomStringField()
+			});
+
+			db.Insert(new CustomFieldRecord()
+			{
+				Id = 3,
+				Field1 = new CustomStringField() { Field1 = "test" }
+			});
+
+			AssertCustomFieldRows(db);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1373")]
+		public void InsertCustomTypeTypedParameterConverterConditionalValue([DataSources] string context)
+		{
+			var ms = new MappingSchema();
+
+			ms.SetConvertExpression<string?, CustomStringField?>(s => CustomStringField.FromString(s));
+			ms.SetConvertExpression<CustomStringField, DataParameter>(
+				_ => new DataParameter(null, _ == null ? null : _.ToString(), DataType.NVarChar), false);
+
+			using var db = GetDataContext(context, ms);
+			using var tbl = db.CreateLocalTable<CustomFieldStringRecord>();
+			db.Insert(new CustomFieldRecord()
+			{
+				Id = 1
+			});
+
+			db.Insert(new CustomFieldRecord()
+			{
+				Id = 2,
+				Field1 = new CustomStringField()
+			});
+
+			db.Insert(new CustomFieldRecord()
+			{
+				Id = 3,
+				Field1 = new CustomStringField() { Field1 = "test" }
+			});
+
+			AssertCustomFieldRows(db);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1373")]
+		public void InsertExpressionCustomTypeUntypedParameterConverter([DataSources] string context)
+		{
+			var ms = new MappingSchema();
+			ms.SetConvertExpression<string?, CustomStringField?>(s => CustomStringField.FromString(s));
+			ms.SetConvertExpression<CustomStringField, DataParameter>(
+				_ => new DataParameter(null, _ != null ? _.ToString() : null), false);
+
+			using var db = GetDataContext(context, ms);
+			using var tbl = db.CreateLocalTable<CustomFieldStringRecord>();
+			db.GetTable<CustomFieldNVarCharRecord>().Insert(() => new CustomFieldNVarCharRecord()
+			{
+				Id = 1,
+				Field1 = null
+			});
+
+			db.GetTable<CustomFieldNVarCharRecord>().Insert(() => new CustomFieldNVarCharRecord()
+			{
+				Id = 2,
+				Field1 = new CustomStringField()
+			});
+
+			db.GetTable<CustomFieldNVarCharRecord>().Insert(() => new CustomFieldNVarCharRecord()
+			{
+				Id = 3,
+				Field1 = new CustomStringField() { Field1 = "test" }
+			});
+
+			AssertCustomFieldRows(db);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1373")]
+		public void InsertExpressionCustomTypeTypedParameterConverter([DataSources] string context)
+		{
+			var ms = new MappingSchema();
+
+			ms.SetConvertExpression<string?, CustomStringField?>(s => CustomStringField.FromString(s));
+			ms.SetConvertExpression<CustomStringField?, DataParameter>(
+				_ => _ == null
+					? new DataParameter(null, null, DataType.NVarChar)
+					: new DataParameter(null, _.ToString(), DataType.NVarChar), false);
+
+			using var db = GetDataContext(context, ms);
+			using var tbl = db.CreateLocalTable<CustomFieldStringRecord>();
+			db.GetTable<CustomFieldRecord>().Insert(() => new CustomFieldRecord()
+			{
+				Id = 1,
+				Field1 = null
+			});
+
+			db.GetTable<CustomFieldRecord>().Insert(() => new CustomFieldRecord()
+			{
+				Id = 2,
+				Field1 = new CustomStringField()
+			});
+
+			db.GetTable<CustomFieldRecord>().Insert(() => new CustomFieldRecord()
+			{
+				Id = 3,
+				Field1 = new CustomStringField() { Field1 = "test" }
+			});
+
+			AssertCustomFieldRows(db);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1373")]
+		public void InsertExpressionCustomTypeTypedParameterConverterConditionalValue([DataSources] string context)
+		{
+			var ms = new MappingSchema();
+
+			ms.SetConvertExpression<string?, CustomStringField?>(s => CustomStringField.FromString(s));
+			ms.SetConvertExpression<CustomStringField, DataParameter>(
+				_ => new DataParameter(null, _ == null ? null : _.ToString(), DataType.NVarChar), false);
+
+			using var db = GetDataContext(context, ms);
+			using var tbl = db.CreateLocalTable<CustomFieldStringRecord>();
+			db.GetTable<CustomFieldRecord>().Insert(() => new CustomFieldRecord()
+			{
+				Id = 1,
+				Field1 = null
+			});
+
+			db.GetTable<CustomFieldRecord>().Insert(() => new CustomFieldRecord()
+			{
+				Id = 2,
+				Field1 = new CustomStringField()
+			});
+
+			db.GetTable<CustomFieldRecord>().Insert(() => new CustomFieldRecord()
+			{
+				Id = 3,
+				Field1 = new CustomStringField() { Field1 = "test" }
+			});
+
+			AssertCustomFieldRows(db);
+		}
+
+		private static void AssertCustomFieldRows(Model.ITestDataContext db)
+		{
+			var result = db.GetTable<CustomFieldRecord>().OrderBy(_ => _.Id).ToArray();
+			Assert.That(result, Has.Length.EqualTo(3));
+			using (Assert.EnterMultipleScope())
+			{
+				Assert.That(result[0].Id, Is.EqualTo(1));
+				Assert.That(result[0].Field1, Is.Null);
+				Assert.That(result[1].Id, Is.EqualTo(2));
+				Assert.That(result[1].Field1, Is.Null);
+				Assert.That(result[2].Id, Is.EqualTo(3));
+				Assert.That(result[2].Field1, Is.Not.Null);
+			}
+
+			Assert.That(result[2].Field1!.Field1, Is.EqualTo("test"));
+		}
+
+		[Table]
+		sealed class NodaLocalDateTimeTable
+		{
+			[Column] public int Id    { get; set; }
+			[Column] public LocalDateTime Value { get; set; }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/2560")]
+		public void InsertCustomTimeStructWithConvertersAndValueToSql([IncludeDataSources(TestProvName.AllSqlServer, TestProvName.AllClickHouse)] string context)
+		{
+			var ms = new MappingSchema();
+
+			ms.SetDataType(typeof(LocalDateTime), new SqlDataType(new DbDataType(typeof(DateTime), DataType.DateTime)));
+
+			ms.SetConverter<LocalDateTime, DataParameter>(timeStamp =>
+				new DataParameter
+				{
+					Value = new DateTime(timeStamp.Year, timeStamp.Month, timeStamp.Day, timeStamp.Hour,
+						timeStamp.Minute, timeStamp.Second, timeStamp.Millisecond),
+					DataType = DataType.DateTime
+				});
+
+			ms.SetConverter<LocalDateTime, DateTime>(timeStamp =>
+				new DateTime(timeStamp.Year, timeStamp.Month, timeStamp.Day, timeStamp.Hour,
+					timeStamp.Minute, timeStamp.Second, timeStamp.Millisecond));
+
+			ms.SetValueToSqlConverter(typeof(LocalDateTime), (sb, dt, v) =>
+				{
+					var d = (LocalDateTime)v;
+					var d1 = new DateTime(d.Year, d.Month, d.Day, d.Hour,
+						d.Minute, d.Second, d.Millisecond);
+
+					sb.Append($"'{d1}'");
+				}
+			);
+
+			using (var db = GetDataContext(context, ms))
+			using (db.CreateLocalTable<NodaLocalDateTimeTable>())
+			{
+				var item = new NodaLocalDateTimeTable
+				{
+					Value = LocalDateTime.FromDateTime(TestData.DateTime),
+				};
+
+				db.Insert(item);
+			}
+		}
+
+		[Table]
+		sealed class CustomTypeConvertedTable
+		{
+			[Column] [PrimaryKey] public int Id { get; set; }
+
+			private string? _value;
+
+			[Column(DataType = DataType.NVarChar)]
+			public AnredeAuswahlliste? Value
+			{
+				get => new AnredeAuswahlliste(_value);
+				set => _value = value?.Value;
+			}
+		}
+
+		public class AnredeAuswahlliste
+		{
+			public string? Value { get; set; }
+
+			public const string Herr = "Herr";
+
+			public const string Frau = "Frau";
+			
+			public AnredeAuswahlliste(string? value)
+			{
+				Value = value;
+			}
+
+			public static implicit operator AnredeAuswahlliste(string value)
+				=> new AnredeAuswahlliste(value);
+
+			public static implicit operator string?(AnredeAuswahlliste auswahlliste)
+				=> auswahlliste.Value;
+
+			public static bool operator ==(AnredeAuswahlliste? leftSide, string? rightSide)
+				=> leftSide?.Value == rightSide;
+
+			public static bool operator !=(AnredeAuswahlliste? leftSide, string? rightSide)
+				=> leftSide?.Value != rightSide;
+
+			public override bool Equals(object? obj)
+			{
+				return base.Equals(obj);
+			}
+
+			public override int GetHashCode()
+			{
+				return base.GetHashCode();
+			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/2566")]
+		public void CustomTypeWithConvertersInPredicate([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllClickHouse)] string context)
+		{
+			var items = new[]
+			{
+				new CustomTypeConvertedTable { Id = 1, Value = AnredeAuswahlliste.Frau },
+				new CustomTypeConvertedTable { Id = 2, Value = AnredeAuswahlliste.Herr }
+			};
+
+			var ms = new MappingSchema();
+			ms.SetConverter<string, AnredeAuswahlliste>(s => new AnredeAuswahlliste(s));
+			ms.SetConverter<AnredeAuswahlliste, DataParameter>(v => new DataParameter("", v.Value));
+
+			using var db = GetDataContext(context, ms);
+			using var dataClasses = db.CreateLocalTable(items);
+			var simple = dataClasses
+					.Where(m => m.Value == AnredeAuswahlliste.Frau)
+					.ToList();
+
+			Assert.That(simple, Has.Count.EqualTo(1));
+
+			var inList = dataClasses
+					.Where(m => m.Value!.In<AnredeAuswahlliste>(AnredeAuswahlliste.Frau, AnredeAuswahlliste.Herr))
+					.ToList();
+
+			Assert.That(inList, Has.Count.EqualTo(2));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/2566")]
+		public void CustomTypeWithFluentConversionInPredicate([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllClickHouse)] string context)
+		{
+			var items = new[]
+			{
+				new CustomTypeConvertedTable { Id = 1, Value = AnredeAuswahlliste.Frau },
+				new CustomTypeConvertedTable { Id = 2, Value = AnredeAuswahlliste.Herr }
+			};
+
+			var ms = new MappingSchema();
+			var builder = new FluentMappingBuilder(ms);
+			builder.Entity<CustomTypeConvertedTable>().Property(e => e.Value).HasConversion(v => v!.Value, s => new AnredeAuswahlliste(s)).Build();
+
+			using var db = GetDataContext(context, ms);
+			using var dataClasses = db.CreateLocalTable(items);
+			var simple = dataClasses
+					.Where(m => m.Value == AnredeAuswahlliste.Frau)
+					.ToList();
+
+			Assert.That(simple, Has.Count.EqualTo(1));
+
+			var inList = dataClasses
+					.Where(m => m.Value!.In<AnredeAuswahlliste>(AnredeAuswahlliste.Frau, AnredeAuswahlliste.Herr))
+					.ToList();
+
+			Assert.That(inList, Has.Count.EqualTo(2));
+		}
+
+		public readonly struct WrappedShort(short value) : IEquatable<WrappedShort>
+		{
+			[ExpressionMethod(nameof(GetRawValueExpression))]
+			public short RawValue
+			{
+				get;
+			} = value;
+
+			/*
+			public static implicit operator short(WrappedShort v) => v.RawValue;
+			public static implicit operator WrappedShort(short v) => new(v);
+			*/
+
+			public override bool Equals     (object? obj)        => obj is WrappedShort other && RawValue == other.RawValue;
+			public override int  GetHashCode()                   => RawValue.GetHashCode();
+			public          bool Equals     (WrappedShort other) => RawValue == other.RawValue;
+
+			private static Expression<Func<WrappedShort, short>> GetRawValueExpression()
+			{
+				return x => (short)(object)x;
+			}
+		}
+
+		[Table]
+		sealed class GroupStatsType
+		{
+			[Column, PrimaryKey]       public int    Id          { get; set; }
+			[Column]                   public int    GroupId     { get; set; }
+			[Column(CanBeNull = true)] public short? StatsTypeId { get; set; }
+		}
+
+		[Table]
+		sealed class StatsType
+		{
+			[Column(DataType = DataType.Int16), PrimaryKey] public WrappedShort Id       { get; set; }
+			[Column(CanBeNull = false)]                     public string       FullName { get; set; } = default!;
+		}
+
+		static MappingSchema CreateWrappedShortMappingSchema()
+		{
+			var ms      = new MappingSchema();
+			var builder = new FluentMappingBuilder(ms);
+
+			builder.Entity<StatsType>()
+				.Property(e => e.Id)
+				.HasConversion(v => v.RawValue, v => new WrappedShort(v));
+
+			builder.Build();
+			return ms;
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5454")]
+		public void StructRawValueLeftJoin([DataSources] string context)
+		{
+			var groupData = new[]
+			{
+				new GroupStatsType { Id = 1, GroupId = 10, StatsTypeId = 1 },
+				new GroupStatsType { Id = 2, GroupId = 20, StatsTypeId = 2 },
+				new GroupStatsType { Id = 3, GroupId = 30, StatsTypeId = null },
+			};
+
+			var typeData = new[]
+			{
+				new StatsType { Id = new WrappedShort(1), FullName = "Type1" },
+				new StatsType { Id = new WrappedShort(2), FullName = "Type2" },
+			};
+
+			using var db     = GetDataContext(context, CreateWrappedShortMappingSchema());
+			using var groups = db.CreateLocalTable(groupData);
+			using var types  = db.CreateLocalTable(typeData);
+
+			// Issue #5454: x.Id.RawValue == g.StatsTypeId throws
+			// "The LINQ expression '(int?)(int)x.Id.RawValue' could not be converted to SQL"
+			var query =
+				from g in groups
+				from st in types.LeftJoin(x => x.Id.RawValue == g.StatsTypeId)
+				select new
+				{
+					g.StatsTypeId,
+					StatsTypeName = st.FullName,
+					g.GroupId,
+				};
+
+			var result = query.ToList();
+
+			Assert.That(result, Has.Count.EqualTo(3));
 		}
 	}
 }

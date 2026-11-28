@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Text.Json;
+using System.Threading.Tasks;
 
 using LinqToDB;
 using LinqToDB.Async;
@@ -591,23 +592,19 @@ namespace Tests.Linq
 			}
 		}
 
-		[Test]
-		public void Issue3158([DataSources(TestProvName.AllClickHouse)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3158")]
+		public void SqlPropertyInLeftJoinPredicate([DataSources(TestProvName.AllClickHouse)] string context)
 		{
 			using var db = GetDataContext(context, o => o.OmitUnsupportedCompareNulls(context));
-			Assert.DoesNotThrow(() =>
-			{
-				(from p in db.GetTable<PersonWithoutDynamicStore>()
-				 join d in db.Doctor on p.ID equals d.PersonID
-				 from pa in db.Patient.LeftJoin(pa => pa.Diagnosis == Sql.Property<string>(p, "FirstName"))
-				 select new { p.ID, pa.Diagnosis })
-				.ToList();
-			});
+			(from p in db.GetTable<PersonWithoutDynamicStore>()
+			 join d in db.Doctor on p.ID equals d.PersonID
+			 from pa in db.Patient.LeftJoin(pa => pa.Diagnosis == Sql.Property<string>(p, "FirstName"))
+			 select new { p.ID, pa.Diagnosis })
+			.ToList();
 		}
 
-		#region Issue 4483
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4483")]
-		public void Issue4483Test1([IncludeDataSources(TestProvName.AllSqlServer2016Plus)] string context)
+		public void JsonValueDynamicColumnsReadAsFloat([IncludeDataSources(TestProvName.AllSqlServer2016Plus)] string context)
 		{
 			var ms = new MappingSchema();
 			var fm = new FluentMappingBuilder(ms);
@@ -658,7 +655,7 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4483")]
-		public void Issue4483Test2([IncludeDataSources(TestProvName.AllSqlServer2016Plus)] string context)
+		public void JsonValueDynamicColumnsReadAsString([IncludeDataSources(TestProvName.AllSqlServer2016Plus)] string context)
 		{
 			var ms = new MappingSchema();
 			var fm = new FluentMappingBuilder(ms);
@@ -727,10 +724,9 @@ namespace Tests.Linq
 			[DynamicColumnsStore]
 			public Dictionary<string, object?> Values { get; set; } = new();
 		}
-		#endregion
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/2817")]
-		public void Issue2817Test([DataSources] string context)
+		public void SqlPropertyOnGenericQuery([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -745,8 +741,8 @@ namespace Tests.Linq
 			static IQueryable<T> ApplyFilterToGeneric<T>(IQueryable<T> query) => query.Where(p => Sql.Property<string>(p, "LastName") == "ministra");
 		}
 
-		[Test]
-		public void Issue4602([DataSources] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/4602")]
+		public async Task AssociationFromCustomMetadataReader([DataSources] string context)
 		{
 			var ms = new MappingSchema();
 			ms.AddMetadataReader(new CustomMetadataReader());
@@ -755,12 +751,9 @@ namespace Tests.Linq
 			using (db.CreateLocalTable<DynamicParent>())
 			using (db.CreateLocalTable<DynamicChild>())
 			{
-				Assert.DoesNotThrowAsync(async () =>
-				{
-					await db.GetTable<DynamicParent>()
-						.Where(it => it.Child!.ID == 123)
-						.ToArrayAsync();
-				});
+				await db.GetTable<DynamicParent>()
+					.Where(it => it.Child!.ID == 123)
+					.ToArrayAsync();
 			}
 		}
 

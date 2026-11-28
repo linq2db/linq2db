@@ -1,11 +1,15 @@
 using System;
 using System.Collections.Generic;
+using System.Data.Common;
 using System.Linq;
 using System.Linq.Expressions;
+using System.Threading;
 using System.Threading.Tasks;
 
 using LinqToDB;
 using LinqToDB.Async;
+using LinqToDB.Interceptors;
+using LinqToDB.Internal.Async;
 using LinqToDB.Internal.Common;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Mapping;
@@ -19,9 +23,34 @@ using Tests.Model;
 
 namespace Tests.Linq
 {
-	[TestFixture]
-	public class EagerLoadingTests : TestBase
+	// Runs twice: once with combined multi-statement execution off (the 6.x default) and once with it on. Eager loading on
+	// the Default strategy is the combinable one, so this is where both shapes need real coverage — the engine must not go
+	// untested just because it does not ship enabled.
+	[TestFixture(false)]
+	[TestFixture(true)]
+	public class EagerLoadingTests(bool combinedCommands) : TestBase
 	{
+		// Overrides the base helper by overload resolution — the base declares GetDataContext(string, MappingSchema? = null,
+		// ...), so this exact-arity one wins for every plain GetDataContext(context) call and the fixture parameter reaches
+		// all ~70 of them without editing any. The two sites passing their own options builder or mapping schema keep their
+		// existing behaviour.
+		protected ITestDataContext GetDataContext(string configuration)
+		{
+			// Eager loads do not combine on a remote context, so with it on the remote context runs the same eager load as
+			// separate commands. Same SQL, different physical grouping — which would make the remote baseline differ from
+			// the direct one for every test in this fixture, for a reason that is not a SQL divergence. Suppressing the
+			// baseline for that leg keeps the direct-vs-remote gate STRICT for the whole suite instead of loosening the
+			// comparison to tolerate the difference.
+			//
+			// The leg still RUNS: skipping it with Assert.Ignore breaks the tests whose expected failure is declared by
+			// attribute ([ThrowsForProvider] and friends), because the IgnoreException arrives before the exception they
+			// require and is reported as the wrong type.
+			if (combinedCommands && configuration.IsRemote())
+				CustomTestContext.Get().Set(CustomTestContext.BASELINE_DISABLED, true);
+
+			return base.GetDataContext(configuration, o => o.UseCombinedCommands(combinedCommands));
+		}
+
 		[Table]
 		sealed class MasterClass
 		{
@@ -1234,7 +1263,7 @@ namespace Tests.Linq
 
 		[Test]
 		[ThrowsRequiresCorrelatedSubquery]
-		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllAccess, TestProvName.AllMySql57, TestProvName.AllSybase, TestProvName.AllOracle11, TestProvName.AllMariaDB, TestProvName.AllDB2, TestProvName.AllInformix, ErrorMessage = ErrorHelper.Error_OUTER_Joins)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllNativeAccess, TestProvName.AllMySql57, TestProvName.AllSybase, TestProvName.AllOracle11, TestProvName.AllMariaDB, TestProvName.AllDB2, TestProvName.AllInformix, ErrorMessage = ErrorHelper.Error_OUTER_Joins)]
 		public void TestAggregate([DataSources] string context)
 		{
 			var (masterRecords, detailRecords) = GenerateData();
@@ -1267,7 +1296,7 @@ namespace Tests.Linq
 
 		[Test]
 		[ThrowsRequiresCorrelatedSubquery]
-		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllAccess, TestProvName.AllMySql57, TestProvName.AllSybase, TestProvName.AllOracle11, TestProvName.AllMariaDB, TestProvName.AllDB2, TestProvName.AllInformix, ErrorMessage = ErrorHelper.Error_OUTER_Joins)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllNativeAccess, TestProvName.AllMySql57, TestProvName.AllSybase, TestProvName.AllOracle11, TestProvName.AllMariaDB, TestProvName.AllDB2, TestProvName.AllInformix, ErrorMessage = ErrorHelper.Error_OUTER_Joins)]
 		public void TestAggregateAverage([DataSources] string context)
 		{
 			var (masterRecords, detailRecords) = GenerateData();
@@ -1291,7 +1320,6 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		#region issue 1862
 		[Table]
 		public partial class Blog
 		{
@@ -1372,8 +1400,8 @@ namespace Tests.Linq
 			};
 		}
 
-		[Test]
-		public void Issue1862TestProjections([IncludeDataSources(TestProvName.AllSqlServer, TestProvName.AllClickHouse)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1862")]
+		public void NestedCollectionProjectionsOrdered([IncludeDataSources(TestProvName.AllSqlServer, TestProvName.AllClickHouse)] string context)
 		{
 			using var db = GetDataContext(context);
 			using var blog = db.CreateLocalTable(Blog.Data);
@@ -1441,9 +1469,7 @@ namespace Tests.Linq
 				Assert.That(result.Blog[0].Posts[3].Tags[0].Name, Is.EqualTo("SqlKata"));
 			}
 		}
-		#endregion
 
-		#region issue 2196
 		public class EventScheduleItemBase
 		{
 			public EventScheduleItemBase()
@@ -1535,8 +1561,8 @@ namespace Tests.Linq
 			public int? TicketNumberId        { get; set; }
 		}
 
-		[Test]
-		public void Issue2196([IncludeDataSources(TestProvName.AllSqlServer, TestProvName.AllClickHouse)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/2196")]
+		public void ProjectedNestedCollectionWithAssociation([IncludeDataSources(TestProvName.AllSqlServer, TestProvName.AllClickHouse)] string context)
 		{
 			using (var db = GetDataContext(context))
 			using (db.CreateLocalTable(EventScheduleItem.Items))
@@ -1564,9 +1590,7 @@ namespace Tests.Linq
 				Assert.That(result[0].Persons, Has.Count.EqualTo(1));
 			}
 		}
-		#endregion
 
-		#region issue 2307
 		[Table]
 		sealed class AttendanceSheet
 		{
@@ -1612,8 +1636,8 @@ namespace Tests.Linq
 			public int AttendanceSheetId;
 		}
 
-		[Test]
-		public void Issue2307([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllClickHouse)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/2307")]
+		public void GroupJoinProjectedToConstructedList([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllClickHouse)] string context)
 		{
 			using var db = GetDataContext(context);
 			using var sheets = db.CreateLocalTable(AttendanceSheet.Items);
@@ -1629,38 +1653,35 @@ namespace Tests.Linq
 
 			query.ToList();
 		}
-		#endregion
-
-		#region issue 3128
 
 		[Table]
-		sealed class UserIssue3128
+		sealed class LoadAsTableUser
 		{
 			[PrimaryKey]
 			public int Id { get; set; }
 
-			[Association(ThisKey = nameof(Id), OtherKey = nameof(UserDetailsIssue3128.UserId), CanBeNull = true)]
-			public UserDetailsIssue3128? Details { get; set; }
+			[Association(ThisKey = nameof(Id), OtherKey = nameof(LoadAsTableUserDetails.UserId), CanBeNull = true)]
+			public LoadAsTableUserDetails? Details { get; set; }
 		}
 
 		[Table]
-		sealed class UserDetailsIssue3128
+		sealed class LoadAsTableUserDetails
 		{
 			[PrimaryKey] public int UserId { get; set; }
 			[Column] public int Age { get; set; }
 		}
 
-		[Test]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3128")]
 		public void TableExpressionAfterLoadWithTable([DataSources] string context)
 		{
 			using (var db = GetDataContext(context))
-			using (db.CreateLocalTable<UserIssue3128>())
-			using (db.CreateLocalTable<UserDetailsIssue3128>())
+			using (db.CreateLocalTable<LoadAsTableUser>())
+			using (db.CreateLocalTable<LoadAsTableUserDetails>())
 			{
-				db.Insert(new UserIssue3128 { Id = 10 });
-				db.Insert(new UserDetailsIssue3128 { UserId = 10, Age = 18 });
+				db.Insert(new LoadAsTableUser { Id = 10 });
+				db.Insert(new LoadAsTableUserDetails { UserId = 10, Age = 18 });
 
-				var result = db.GetTable<UserIssue3128>()
+				var result = db.GetTable<LoadAsTableUser>()
 					.LoadWithAsTable( _ => _.Details)
 					.WithTableExpression("{0} {1}")
 					.ToList();
@@ -1669,17 +1690,17 @@ namespace Tests.Linq
 			}
 		}
 
-		[Test]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3128")]
 		public void TableExpressionFirst([DataSources] string context)
 		{
 			using (var db = GetDataContext(context))
-			using (db.CreateLocalTable<UserIssue3128>())
-			using (db.CreateLocalTable<UserDetailsIssue3128>())
+			using (db.CreateLocalTable<LoadAsTableUser>())
+			using (db.CreateLocalTable<LoadAsTableUserDetails>())
 			{
-				db.Insert(new UserIssue3128 { Id = 10 });
-				db.Insert(new UserDetailsIssue3128 { UserId = 10, Age = 18 });
+				db.Insert(new LoadAsTableUser { Id = 10 });
+				db.Insert(new LoadAsTableUserDetails { UserId = 10, Age = 18 });
 
-				var result = db.GetTable<UserIssue3128>()
+				var result = db.GetTable<LoadAsTableUser>()
 					.WithTableExpression("{0} {1}")
 					.LoadWithAsTable( _ => _.Details)
 					.ToList();
@@ -1688,53 +1709,50 @@ namespace Tests.Linq
 			}
 		}
 
-		[Test]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3128")]
 		public void WithTableAttributeMethods([DataSources] string context)
 		{
 			using (var db = GetDataContext(context))
-			using (db.CreateLocalTable<UserIssue3128>())
-			using (db.CreateLocalTable<UserDetailsIssue3128>())
+			using (db.CreateLocalTable<LoadAsTableUser>())
+			using (db.CreateLocalTable<LoadAsTableUserDetails>())
 			{
-				db.Insert(new UserIssue3128 { Id = 10 });
-				db.Insert(new UserDetailsIssue3128 { UserId = 10, Age = 18 });
+				db.Insert(new LoadAsTableUser { Id = 10 });
+				db.Insert(new LoadAsTableUserDetails { UserId = 10, Age = 18 });
 
-				db.Person.Where(p => db.GetTable<UserIssue3128>()
+				db.Person.Where(p => db.GetTable<LoadAsTableUser>()
 					.LoadWithAsTable(_ => _.Details)
 					.SchemaName(null).Count() > 0).ToList();
 			}
 		}
-		#endregion
-
-		#region Issue 3664
 
 		[Table]
-		public class Test3664
+		public class LoadWithFilterRecord
 		{
 			[PrimaryKey] public int Id { get; set; }
 
-			[Association(ThisKey = nameof(Id), OtherKey = nameof(Test3664Item.TestId))]
-			public List<Test3664Item> Items { get; set; } = null!;
+			[Association(ThisKey = nameof(Id), OtherKey = nameof(LoadWithFilterRecordItem.TestId))]
+			public List<LoadWithFilterRecordItem> Items { get; set; } = null!;
 		}
 
 		[Table]
-		public class Test3664Item
+		public class LoadWithFilterRecordItem
 		{
 			[PrimaryKey] public int Id     { get; set; }
 			[Column    ] public int TestId { get; set; }
 		}
 
-		[Test]
-		public void Issue3664Test([DataSources] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3664")]
+		public void LoadWithFilterUsingChangingVariable([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
-			using var records = db.CreateLocalTable<Test3664>();
-			db.Insert(new Test3664() { Id = 1 });
+			using var records = db.CreateLocalTable<LoadWithFilterRecord>();
+			db.Insert(new LoadWithFilterRecord() { Id = 1 });
 
 			using var items = db.CreateLocalTable(new[]
 			{
-				new Test3664Item() { Id = 11, TestId = 1 },
-				new Test3664Item() { Id = 12, TestId = 1 }
+				new LoadWithFilterRecordItem() { Id = 11, TestId = 1 },
+				new LoadWithFilterRecordItem() { Id = 12, TestId = 1 }
 			});
 
 			var id = 11;
@@ -1760,21 +1778,18 @@ namespace Tests.Linq
 
 			Assert.That(result[0].Items[0].Id, Is.EqualTo(12));
 		}
-		#endregion
-
-		#region Issue 3806
 
 		[Table(IsColumnAttributeRequired = false)]
-		public class Issue3806Table
+		public class LoadWithJoinTable
 		{
 			[PrimaryKey] public int Id { get; set; }
 
-			[Association(ThisKey = nameof(Id), OtherKey = nameof(Issue3806ItemTable.AssociationKey))]
-			public IEnumerable<Issue3806ItemTable> Items { get; set; } = null!;
+			[Association(ThisKey = nameof(Id), OtherKey = nameof(LoadWithJoinItemTable.AssociationKey))]
+			public IEnumerable<LoadWithJoinItemTable> Items { get; set; } = null!;
 		}
 
 		[Table(IsColumnAttributeRequired = false)]
-		public class Issue3806ItemTable
+		public class LoadWithJoinItemTable
 		{
 			[PrimaryKey] public int Id             { get; set; }
 			[Column    ] public int Value          { get; set; }
@@ -1783,85 +1798,85 @@ namespace Tests.Linq
 
 		[ActiveIssue(3806, ErrorMessage = "Assert.That(queries.Queries, Has.Count.EqualTo(1))",
 			Details = "the association is fetched as a second query instead of an inner join - #3806's subject.")]
-		[Test]
-		public void Issue3806Test([DataSources(false)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3806")]
+		public void LoadWithAssociationSingleQuery([DataSources(false)] string context)
 		{
 			var queries = new SaveQueriesInterceptor();
 			using var db = GetDataContext(context);
+
+			// Combining runs the association query in the main query's command, so the count passes without #3806 being fixed.
+			if (db.UsesCombinedEagerLoading())
+				Assert.Ignore("The command count is not #3806's subject when eager loading is combined.");
+
 			db.AddInterceptor(queries);
 
-			using var table = db.CreateLocalTable<Issue3806Table>();
-			using var items = db.CreateLocalTable<Issue3806ItemTable>();
+			using var table = db.CreateLocalTable<LoadWithJoinTable>();
+			using var items = db.CreateLocalTable<LoadWithJoinItemTable>();
 
 			queries.Queries.Clear();
 			table.LoadWith(a => a.Items).Where(a => a.Id != 0).ToList();
 
 			Assert.That(queries.Queries, Has.Count.EqualTo(1));
 		}
-		#endregion
-
-		#region Issue 3799
 
 		[Table]
-		public class Test3799Item
+		public class RecursiveChildrenItem
 		{
 			[PrimaryKey     ] public int    Id       { get; set; }
 			[Column         ] public int?   ParentId { get; set; }
 			[Column, NotNull] public string Name     { get; set; } = null!;
 
 			[Association(ThisKey = nameof(Id), OtherKey = nameof(ParentId), CanBeNull = true)]
-			public IEnumerable<Test3799Item> Children { get; set; } = null!;
+			public IEnumerable<RecursiveChildrenItem> Children { get; set; } = null!;
 
-			public static Test3799Item[] TestData = new[]
+			public static RecursiveChildrenItem[] TestData = new[]
 			{
-				new Test3799Item() { Id = 1, ParentId = null, Name = "root"      },
-				new Test3799Item() { Id = 2, ParentId = 1   , Name = "child 1"   },
-				new Test3799Item() { Id = 3, ParentId = 2   , Name = "child 1.1" },
-				new Test3799Item() { Id = 4, ParentId = 2   , Name = "child 1.2" },
-				new Test3799Item() { Id = 5, ParentId = 1   , Name = "child 2"   },
-				new Test3799Item() { Id = 6, ParentId = 5   , Name = "child 2.1" },
-				new Test3799Item() { Id = 7, ParentId = 5   , Name = "child 2.1" },
+				new RecursiveChildrenItem() { Id = 1, ParentId = null, Name = "root"      },
+				new RecursiveChildrenItem() { Id = 2, ParentId = 1   , Name = "child 1"   },
+				new RecursiveChildrenItem() { Id = 3, ParentId = 2   , Name = "child 1.1" },
+				new RecursiveChildrenItem() { Id = 4, ParentId = 2   , Name = "child 1.2" },
+				new RecursiveChildrenItem() { Id = 5, ParentId = 1   , Name = "child 2"   },
+				new RecursiveChildrenItem() { Id = 6, ParentId = 5   , Name = "child 2.1" },
+				new RecursiveChildrenItem() { Id = 7, ParentId = 5   , Name = "child 2.1" },
 			};
 		}
 
-		public sealed class Test3799FirstChildModel
+		public sealed class FirstChildProjection
 		{
 			public string              Name          { get; set; } = null!;
 			public IEnumerable<string> ChildrenNames { get; set; } = null!;
 
-			internal static Expression<Func<Test3799Item, Test3799FirstChildModel>> Selector = item => new Test3799FirstChildModel
+			internal static Expression<Func<RecursiveChildrenItem, FirstChildProjection>> Selector = item => new FirstChildProjection
 			{
 				Name          = item.Name,
 				ChildrenNames = item.Children.AsQueryable().Select(x => x.Name).ToList(),
 			};
 		}
 
-		public sealed class Test3799ItemModel
+		public sealed class ItemWithFirstChildProjection
 		{
 			public string                   Name       { get; set; } = null!;
-			public Test3799FirstChildModel? FirstChild { get; set; }
+			public FirstChildProjection? FirstChild { get; set; }
 
-			internal static Expression<Func<Test3799Item, Test3799ItemModel>> Selector = item => new Test3799ItemModel()
+			internal static Expression<Func<RecursiveChildrenItem, ItemWithFirstChildProjection>> Selector = item => new ItemWithFirstChildProjection()
 			{
 				Name       = item.Name,
-				FirstChild = item.Children.AsQueryable().Select(Test3799FirstChildModel.Selector).FirstOrDefault(),
+				FirstChild = item.Children.AsQueryable().Select(FirstChildProjection.Selector).FirstOrDefault(),
 			};
 		}
 
-		[Test]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3799")]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Error_OUTER_Joins)]
-		public void Issue3799Test([DataSources] string context)
+		public void NestedSelectorWithAsQueryableChildren([DataSources] string context)
 		{
 			using var db    = GetDataContext(context);
-			using var table = db.CreateLocalTable<Test3799Item>(Test3799Item.TestData);
+			using var table = db.CreateLocalTable<RecursiveChildrenItem>(RecursiveChildrenItem.TestData);
 
-			var result = table.Select(Test3799ItemModel.Selector).ToList();
+			var result = table.Select(ItemWithFirstChildProjection.Selector).ToList();
 		}
-		#endregion
 
-		#region Issue 4057
-		[Test]
-		public async Task Issue4057_Async([DataSources] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/4057")]
+		public async Task LoadWithKeepConnectionAliveAsync([DataSources] string context)
 		{
 			DataOptions options;
 
@@ -1892,8 +1907,8 @@ namespace Tests.Linq
 			}
 		}
 
-		[Test]
-		public void Issue4057_Sync([DataSources] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/4057")]
+		public void LoadWithKeepConnectionAliveSync([DataSources] string context)
 		{
 			DataOptions options;
 			using (var db = GetDataContext(context))
@@ -1924,8 +1939,8 @@ namespace Tests.Linq
 			}
 		}
 
-		[Test]
-		public async Task Issue4057_Async_ExplicitTransaction([DataSources] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/4057")]
+		public async Task LoadWithKeepConnectionAliveAsyncExplicitTransaction([DataSources] string context)
 		{
 			DataOptions options;
 
@@ -1959,8 +1974,8 @@ namespace Tests.Linq
 			}
 		}
 
-		[Test]
-		public void Issue4057_Sync_ExplicitTransaction([DataSources] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/4057")]
+		public void LoadWithKeepConnectionAliveSyncExplicitTransaction([DataSources] string context)
 		{
 			DataOptions options;
 			using (var db = GetDataContext(context))
@@ -1993,10 +2008,9 @@ namespace Tests.Linq
 					.FirstOrDefault(x => x.ParentID == 3);
 			}
 		}
-		#endregion
 
-		[Test]
-		public void Issue4060([DataSources] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/4060")]
+		public void LoadWithAfterConcat([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -2006,7 +2020,6 @@ namespace Tests.Linq
 				.ToList();
 		}
 
-		#region Issue 3226
 		[Table]
 		sealed class Item
 		{
@@ -2027,7 +2040,7 @@ namespace Tests.Linq
 
 		[ThrowsRequiresCorrelatedSubquery]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/3226")]
-		public void Issue3226Test1([DataSources] string context)
+		public void OrderByAssociationSum([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 			using var t1 = db.CreateLocalTable<Item>();
@@ -2044,7 +2057,7 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/3226")]
-		public void Issue3226Test2([DataSources] string context)
+		public void SelectAssociationAsEnumerableProjection([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 			using var t1 = db.CreateLocalTable<Item>();
@@ -2062,7 +2075,7 @@ namespace Tests.Linq
 
 		[ThrowsRequiresCorrelatedSubquery]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/3226")]
-		public void Issue3226Test3([DataSources] string context)
+		public void OrderByAssociationSumWithAsEnumerableProjection([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 			using var t1 = db.CreateLocalTable<Item>();
@@ -2081,14 +2094,14 @@ namespace Tests.Linq
 
 		[ThrowsRequiresCorrelatedSubquery]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/3226")]
-		public void Issue3226Test4([DataSources] string context)
+		public void OrderByNullableAssociationSumWithAsEnumerableProjection([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 			using var t1 = db.CreateLocalTable<Item>();
 			using var t2 = db.CreateLocalTable<ItemValue>();
 
 			t1
-				.OrderBy(x => x.Values.Sum(y => (decimal?)y.Value) ?? (decimal)0.0)
+				.OrderBy(x => x.Values.Sum(y => (decimal?)y.Value) ?? 0m)
 				.Select(x => new
 				{
 					Id = x.Id,
@@ -2097,7 +2110,6 @@ namespace Tests.Linq
 				})
 				.ToList();
 		}
-		#endregion
 
 		abstract class EntityBase
 		{
@@ -3141,9 +3153,8 @@ namespace Tests.Linq
 			}
 		}
 
-		#region Issue 4497
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4497")]
-		public void Issue4497Test1([DataSources(false)] string context)
+		public void LeftJoinRightKeyFilterKeepsNullCheck([DataSources(false)] string context)
 		{
 			using var db = GetDataConnection(context);
 
@@ -3160,7 +3171,7 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4497")]
-		public void Issue4497Test2([DataSources(false)] string context)
+		public void LoadWithAssociationFilterKeepsNullCheck([DataSources(false)] string context)
 		{
 			using var db = GetDataConnection(context);
 
@@ -3172,47 +3183,45 @@ namespace Tests.Linq
 			Assert.That(db.LastQuery, Does.Contain("LEFT JOIN"));
 			Assert.That(db.LastQuery, Does.Contain("IS NULL"));
 		}
-		#endregion
 
-		#region Issue 4585
-		// As ComplexTests.Issue4139Test: the fragment starts after the per-run TableContext id.
+		// As ComplexTests.LoadWithNestedAssociationThroughComplexColumn: the fragment starts after the per-run TableContext id.
 		[ActiveIssue(4585, ErrorTypeName = "LinqToDB.LinqToDBException",
-			ErrorMessage = "Issue4585Table).Nested' is not an association.",
+			ErrorMessage = "FluentInheritanceDerived).Nested' is not an association.",
 			Details = "Issue number taken from the test's own Description, which the bare attribute did not carry. The fluently-mapped nested association is not recognised as one.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4585")]
-		public void Issue4585Test([DataSources] string context)
+		public void FluentInheritanceWithNestedAssociation([DataSources] string context)
 		{
 			var fluentMappingBuilder = new FluentMappingBuilder(new MappingSchema());
 
 			fluentMappingBuilder
-				.Entity<Issue4585TableNested>()
+				.Entity<FluentInheritanceNested>()
 				.Property(x => x.Id).IsPrimaryKey()
 				.Property(x => x.Code);
 
 			fluentMappingBuilder
-				.Entity<Issue4585TableBase>()
-				.Inheritance(x => x.TypeId, HierarchyType.Type1, typeof(Issue4585Table))
+				.Entity<FluentInheritanceBase>()
+				.Inheritance(x => x.TypeId, HierarchyType.Type1, typeof(FluentInheritanceDerived))
 				.Property(t => t.Data).HasColumnName("data")
 				.Property(t => t.Id).IsPrimaryKey()
 				.Property(t => t.TypeId).IsDiscriminator()
 				.Build();
 
-			fluentMappingBuilder.Entity<Issue4585Table>()
+			fluentMappingBuilder.Entity<FluentInheritanceDerived>()
 				.Property(x => x.SomeField)
 				.Property(x => x.NestedTypeId)
 				.Association(x => x.Nested, x => x.NestedTypeId, x => x!.Id);
 
 			using var db = GetDataContext(context, fluentMappingBuilder.MappingSchema);
 
-			using var table = db.CreateLocalTable<Issue4585TableBase>();
-			using var table1 = db.CreateLocalTable<Issue4585TableNested>();
+			using var table = db.CreateLocalTable<FluentInheritanceBase>();
+			using var table1 = db.CreateLocalTable<FluentInheritanceNested>();
 
-			var list      = db.GetTable<Issue4585Table>()
+			var list      = db.GetTable<FluentInheritanceDerived>()
 				.LoadWith(x => x.Nested)
 				.ToList();
 		}
 
-		class Issue4585TableBase
+		class FluentInheritanceBase
 		{
 			public int Id { get; set; }
 			public string Data { get; set; } = null!;
@@ -3225,33 +3234,31 @@ namespace Tests.Linq
 			Type2 = 1
 		}
 
-		sealed class Issue4585Table : Issue4585TableBase
+		sealed class FluentInheritanceDerived : FluentInheritanceBase
 		{
 			public string? SomeField { get; set; }
 			public int? NestedTypeId { get; set; }
-			public Issue4585TableNested? Nested { get; set; }
+			public FluentInheritanceNested? Nested { get; set; }
 		}
 
-		sealed class Issue4585TableNested
+		sealed class FluentInheritanceNested
 		{
 			public int Id { get; set; }
 			public string Code { get; set; } = null!;
 		}
-		#endregion
 
-		#region Issue 3140
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/3140")]
-		public void Issue3140Test1([DataSources(false)] string context)
+		public void NestedProjectionSingleSelectAndJoin([DataSources(false)] string context)
 		{
 			using var db = GetDataConnection(context);
-			using var t1 = db.CreateLocalTable<Issue3140Parent>();
-			using var t2 = db.CreateLocalTable<Issue3140Child>();
+			using var t1 = db.CreateLocalTable<NestedProjectionParent>();
+			using var t2 = db.CreateLocalTable<NestedProjectionChild>();
 
 			var query = from p in t1
-						select new Issue3140Parent()
+						select new NestedProjectionParent()
 						{
 							Id = p.Id,
-							Child = new Issue3140Child()
+							Child = new NestedProjectionChild()
 							{
 								Id = p.Child!.Id,
 								Name = p.Child!.Name,
@@ -3270,16 +3277,16 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/3140")]
-		public void Issue3140Test2([DataSources(false)] string context)
+		public void LoadWithProjectionSingleSelectAndJoin([DataSources(false)] string context)
 		{
 			using var db = GetDataConnection(context);
-			using var t1 = db.CreateLocalTable<Issue3140Parent>();
-			using var t2 = db.CreateLocalTable<Issue3140Child>();
+			using var t1 = db.CreateLocalTable<NestedProjectionParent>();
+			using var t2 = db.CreateLocalTable<NestedProjectionChild>();
 
 			var query = t1
 				.LoadWith(
 					p => p.Child,
-					c => c.Select(x => new Issue3140Child() { Id = x.Id, Name = x.Name }));
+					c => c.Select(x => new NestedProjectionChild() { Id = x.Id, Name = x.Name }));
 
 			query.ToArray();
 
@@ -3292,25 +3299,23 @@ namespace Tests.Linq
 			}
 		}
 
-		sealed class Issue3140Parent
+		sealed class NestedProjectionParent
 		{
 			[PrimaryKey] public int Id { get; set; }
 			public int ChildId { get; set; }
-			[Association(ThisKey = nameof(ChildId), OtherKey = nameof(Issue3140Child.Id))] public Issue3140Child? Child { get; set; }
+			[Association(ThisKey = nameof(ChildId), OtherKey = nameof(NestedProjectionChild.Id))] public NestedProjectionChild? Child { get; set; }
 		}
 
-		sealed class Issue3140Child
+		sealed class NestedProjectionChild
 		{
 			[PrimaryKey] public int Id { get; set; }
 			public string? Name { get; set; }
 		}
-		#endregion
 
-		#region Issue 4588
-		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllAccess, ErrorMessage = ErrorHelper.Error_Skip_in_Subquery)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllNativeAccess, ErrorMessage = ErrorHelper.Error_Skip_in_Subquery)]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Error_OrderBy_in_Derived)]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4588")]
-		public void Issue4588Test([DataSources(false)] string context)
+		public void LoadWithThenLoadSkipTake([DataSources(false)] string context)
 		{
 			using var db = GetDataContext(context);
 			using var t1 = db.CreateLocalTable<Order>();
@@ -3355,7 +3360,6 @@ namespace Tests.Linq
 			public DateTime Date { get; set; }
 			public bool IsActive { get; set; }
 		}
-		#endregion
 
 		#region Issue : CTE cloning
 
@@ -3570,25 +3574,23 @@ namespace Tests.Linq
 
 		#endregion
 
-		#region Issue 4797
-
 		[Table]
-		public class Issue4797Parent
+		public class CircularLoadWithParent
 		{
 			[Column]
 			public int Id { get; set; }
 
-			[Association(ThisKey = nameof(Id), OtherKey = nameof(Issue4797Child.ParentId))]
-			public Issue4797Child[]? Children { get; set; }
+			[Association(ThisKey = nameof(Id), OtherKey = nameof(CircularLoadWithChild.ParentId))]
+			public CircularLoadWithChild[]? Children { get; set; }
 
-			public static readonly Issue4797Parent[] Data =
+			public static readonly CircularLoadWithParent[] Data =
 			[
-				new Issue4797Parent() { Id = 1 }
+				new CircularLoadWithParent() { Id = 1 }
 			];
 		}
 
 		[Table]
-		public class Issue4797Child
+		public class CircularLoadWithChild
 		{
 			[Column]
 			public int Id { get; set; }
@@ -3596,22 +3598,22 @@ namespace Tests.Linq
 			[Column]
 			public int? ParentId { get; set; }
 
-			[Association(ThisKey = nameof(ParentId), OtherKey = nameof(Issue4797Parent.Id))]
-			public Issue4797Parent? Parent { get; set; }
+			[Association(ThisKey = nameof(ParentId), OtherKey = nameof(CircularLoadWithParent.Id))]
+			public CircularLoadWithParent? Parent { get; set; }
 
-			public static readonly Issue4797Child[] Data =
+			public static readonly CircularLoadWithChild[] Data =
 			[
-				new Issue4797Child() { Id = 1, ParentId = 1 },
-				new Issue4797Child() { Id = 2, ParentId = 1 },
+				new CircularLoadWithChild() { Id = 1, ParentId = 1 },
+				new CircularLoadWithChild() { Id = 2, ParentId = 1 },
 			];
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4797")]
-		public void Issue4797Test([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		public void LoadWithCircularAssociation([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
 			using var db = GetDataContext(context);
-			using var pt = db.CreateLocalTable(Issue4797Parent.Data);
-			using var ct = db.CreateLocalTable(Issue4797Child.Data);
+			using var pt = db.CreateLocalTable(CircularLoadWithParent.Data);
+			using var ct = db.CreateLocalTable(CircularLoadWithChild.Data);
 
 			var result = pt
 				.LoadWith(
@@ -3647,8 +3649,6 @@ namespace Tests.Linq
 			// TODO: right now we create separate objects for same record on different levels
 			// if we want to change this behavior - it makes sense to add object equality asserts
 		}
-
-		#endregion
 
 		#region LoadWith/ThenLoad on non-linq2db IQueryable source
 
@@ -3754,6 +3754,724 @@ namespace Tests.Linq
 		{
 			var query = (IAsyncEnumerable<LoadWithPassthroughRoot>)_passthroughQuery.LoadWith(a => a.Child);
 			Assert.That(() => query.GetAsyncEnumerator(), Throws.TypeOf<LinqToDBException>());
+		}
+
+		#endregion
+
+		#region Heterogeneous combinable eager children (keyed correlated + non-keyed detached) in one query
+
+		[Table]
+		internal sealed class MixedMaster
+		{
+			[Column, PrimaryKey] public int     Id   { get; set; }
+			[Column]             public string? Name { get; set; }
+
+			[Association(ThisKey = nameof(Id), OtherKey = nameof(MixedCorrelatedChild.MasterId))]
+			public List<MixedCorrelatedChild> CorrelatedChildren { get; set; } = null!;
+		}
+
+		// FK-correlated to MixedMaster: each master sees only its own rows. Under the Default
+		// eager-loading strategy this becomes a combinable Harvester<TKey,T> (IStepMaterializer).
+		[Table]
+		internal sealed class MixedCorrelatedChild
+		{
+			[Column, PrimaryKey] public int     Id       { get; set; }
+			[Column]             public int     MasterId { get; set; }
+			[Column]             public string? Name     { get; set; }
+		}
+
+		// Not correlated to MixedMaster at all — the eager-loaded expression references no master
+		// field, so the same full set attaches to every master. Under the Default strategy this
+		// becomes a DetachedHarvester<T>: a non-keyed but combinable child (IStepMaterializer), so its
+		// standalone SELECT merges into the same combined command as the keyed correlated child.
+		[Table]
+		internal sealed class MixedDetachedChild
+		{
+			[Column, PrimaryKey] public int     Id   { get; set; }
+			[Column]             public string? Name { get; set; }
+		}
+
+		internal sealed class CombinedCommandCounter : CommandInterceptor
+		{
+			public int Count { get; set; }
+
+			public override DbCommand CommandInitialized(CommandEventData eventData, DbCommand command)
+			{
+				var sql = command.CommandText;
+
+				if (sql.Contains("SELECT", StringComparison.OrdinalIgnoreCase)
+					&& !sql.Contains("CREATE", StringComparison.OrdinalIgnoreCase)
+					&& !sql.Contains("DROP", StringComparison.OrdinalIgnoreCase)
+					&& !sql.Contains("INSERT", StringComparison.OrdinalIgnoreCase))
+				{
+					Count++;
+				}
+
+				return command;
+			}
+		}
+
+		// A type rather than a fixture method: CombinedEagerLoadTests shares the data, and a fixture's non-test methods stay private.
+		internal static class MixedEagerData
+		{
+			public static (MixedMaster[], MixedCorrelatedChild[], MixedDetachedChild[]) Generate()
+			{
+				var masters = Enumerable.Range(1, 3)
+					.Select(i => new MixedMaster { Id = i, Name = "Master" + i })
+					.ToArray();
+
+				var correlated = masters
+					.SelectMany(m => Enumerable.Range(1, 2 + m.Id)
+						.Select(k => new MixedCorrelatedChild
+						{
+							Id       = m.Id * 100 + k,
+							MasterId = m.Id,
+							Name     = $"Corr{m.Id}_{k}",
+						}))
+					.ToArray();
+
+				var detached = Enumerable.Range(1, 4)
+					.Select(k => new MixedDetachedChild { Id = k, Name = "Det" + k })
+					.ToArray();
+
+				return (masters, correlated, detached);
+			}
+		}
+
+		// SQLite cannot render OFFSET without LIMIT, so a Skip without Take is applied while the rows are read; a child read
+		// from the combined command has to apply it as well.
+		[Test]
+		public void ChildrenSkipWithoutTake([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			var (masters, correlated, detached) = MixedEagerData.Generate();
+
+			using var db          = GetDataContext(context);
+			using var tMaster     = db.CreateLocalTable(masters);
+			using var tCorrelated = db.CreateLocalTable(correlated);
+			using var tDetached   = db.CreateLocalTable(detached);
+
+			var result = tMaster
+				.OrderBy(m => m.Id)
+				.Select(m => new
+				{
+					m.Id,
+					Correlated = tCorrelated
+						.Where(c => c.MasterId == m.Id)
+						.OrderBy(c => c.Id)
+						.Skip(1)
+						.ToList(),
+					Detached = tDetached
+						.OrderBy(d => d.Id)
+						.Skip(2)
+						.ToList(),
+				})
+				.ToList();
+
+			var expectedDetached = detached
+				.OrderBy(d => d.Id)
+				.Skip(2)
+				.Select(d => d.Id)
+				.ToArray();
+
+			result.Count.ShouldBe(masters.Length);
+
+			foreach (var m in result)
+			{
+				var expectedCorrelated = correlated
+					.Where(c => c.MasterId == m.Id)
+					.OrderBy(c => c.Id)
+					.Skip(1)
+					.Select(c => c.Id)
+					.ToArray();
+
+				var correlatedIds = m.Correlated
+					.Select(c => c.Id)
+					.ToArray();
+
+				var detachedIds = m.Detached
+					.Select(d => d.Id)
+					.ToArray();
+
+				correlatedIds.ShouldBe(expectedCorrelated);
+				detachedIds.ShouldBe(expectedDetached);
+			}
+		}
+
+		static FormattableString DetachedInList(string tableName, IEnumerable<int> values)
+		{
+			var arguments = values
+				.Cast<object>()
+				.ToArray();
+
+			var placeholders = Enumerable
+				.Range(0, arguments.Length)
+				.Select(k => "{" + k + "}");
+
+			var format = $"SELECT * FROM [{tableName}] WHERE [Id] IN ({string.Join(",", placeholders)})";
+
+			return System.Runtime.CompilerServices.FormattableStringFactory.Create(format, arguments);
+		}
+
+		// SQL Server rejects a request with more than 2100 parameters, sp_executesql spends two of them on the statement and
+		// its parameter list, and semicolon-joined statements share one request - so children whose parameters add up past
+		// 2098 have to go in separate commands. The interceptor forces the joined command; each child alone stays under the
+		// limit.
+		[Test]
+		public void CombinedChildrenStayUnderTheParameterLimit(
+			[IncludeDataSources(TestProvName.AllSqlServer)] string context,
+			[Values(2098, 2099, 2100, 2101)]                int    total)
+		{
+			var (_, _, detached) = MixedEagerData.Generate();
+
+			using var db        = GetDataContext(context);
+			using var tDetached = db.CreateLocalTable(detached);
+
+			var counter = new CombinedCommandCounter();
+			db.AddInterceptor(counter);
+
+			var firstCount  = total / 2;
+			var secondCount = total - firstCount;
+
+			var first  = DetachedInList(tDetached.TableName, new[] { 1, 2 }.Concat(Enumerable.Range(10_001, firstCount  - 2)));
+			var second = DetachedInList(tDetached.TableName, new[] { 3, 4 }.Concat(Enumerable.Range(20_001, secondCount - 2)));
+
+			var result = db.Select(() => new
+			{
+				First  = db.FromSql<MixedDetachedChild>(first)
+					.ToList(),
+				Second = db.FromSql<MixedDetachedChild>(second)
+					.ToList(),
+			});
+
+			var firstIds = result.First
+				.Select(d => d.Id)
+				.OrderBy(id => id)
+				.ToArray();
+
+			var secondIds = result.Second
+				.Select(d => d.Id)
+				.OrderBy(id => id)
+				.ToArray();
+
+			firstIds.ShouldBe(new[] { 1, 2 });
+			secondIds.ShouldBe(new[] { 3, 4 });
+
+			if (combinedCommands && !context.IsRemote())
+				counter.Count.ShouldBe(total <= 2098 ? 1 : 2);
+		}
+
+		// The main query of a combined command is read through the same reader path as its children, so its emulated Skip
+		// has to survive too. Only a detached child here: a correlated one reads the main query as a subquery, and SQLite
+		// refuses a Skip without Take there whatever the execution path.
+		[Test]
+		public void MainQuerySkipWithoutTake([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			var (masters, _, detached) = MixedEagerData.Generate();
+
+			using var db        = GetDataContext(context);
+			using var tMaster   = db.CreateLocalTable(masters);
+			using var tDetached = db.CreateLocalTable(detached);
+
+			var result = tMaster
+				.OrderBy(m => m.Id)
+				.Skip(1)
+				.Select(m => new
+				{
+					m.Id,
+					Detached = tDetached
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.ToList();
+
+			var expectedMasters = masters
+				.OrderBy(m => m.Id)
+				.Skip(1)
+				.Select(m => m.Id)
+				.ToArray();
+
+			var masterIds = result
+				.Select(m => m.Id)
+				.ToArray();
+
+			masterIds.ShouldBe(expectedMasters);
+			result[0].Detached.Count.ShouldBe(detached.Length);
+		}
+
+		#endregion
+
+		#region Writes during an eager load
+
+		[Table]
+		sealed class ExportInvoice
+		{
+			[PrimaryKey] public int  Id       { get; set; }
+			[Column    ] public bool Exported { get; set; }
+
+			[Association(ThisKey = nameof(Id), OtherKey = nameof(ExportInvoiceLine.InvoiceId))]
+			public List<ExportInvoiceLine> Lines { get; set; } = null!;
+		}
+
+		[Table]
+		sealed class ExportInvoiceLine
+		{
+			[PrimaryKey] public int Id        { get; set; }
+			[Column    ] public int InvoiceId { get; set; }
+		}
+
+		static readonly ExportInvoice[] ExportInvoices =
+		{
+			new() { Id = 1 },
+			new() { Id = 2 },
+		};
+
+		static readonly ExportInvoiceLine[] ExportInvoiceLines =
+		{
+			new() { Id = 10, InvoiceId = 1 },
+			new() { Id = 20, InvoiceId = 2 },
+		};
+
+		// Each invoice is marked exported on the same connection while its eager load is still being enumerated. The load's
+		// implicit read-consistency transaction must not take these writes in.
+		[Test]
+		public void WritesDuringEagerLoadEnumerationPersist([IncludeDataSources(false, TestProvName.AllSQLite)] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var invoices = db.CreateLocalTable(ExportInvoices);
+			using var lines    = db.CreateLocalTable(ExportInvoiceLines);
+
+			var withLines = invoices
+				.LoadWith(i => i.Lines);
+
+			foreach (var invoice in withLines)
+			{
+				invoices
+					.Where(i => i.Id == invoice.Id)
+					.Set(i => i.Exported, true)
+					.Update();
+			}
+
+			invoices
+				.Count(i => i.Exported)
+				.ShouldBe(ExportInvoices.Length);
+		}
+
+		[Test]
+		public async Task WritesDuringEagerLoadEnumerationPersistAsync([IncludeDataSources(false, TestProvName.AllSQLite)] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var invoices = db.CreateLocalTable(ExportInvoices);
+			using var lines    = db.CreateLocalTable(ExportInvoiceLines);
+
+			var withLines = invoices
+				.LoadWith(i => i.Lines)
+				.AsAsyncEnumerable();
+
+			await foreach (var invoice in withLines)
+			{
+				await invoices
+					.Where(i => i.Id == invoice.Id)
+					.Set(i => i.Exported, true)
+					.UpdateAsync();
+			}
+
+			var exported = await invoices.CountAsync(i => i.Exported);
+
+			exported.ShouldBe(ExportInvoices.Length);
+		}
+
+		static int FailOnSecondInvoice(int id)
+		{
+			if (id == 2)
+				throw new InvalidOperationException("second invoice");
+
+			return id;
+		}
+
+		// The main rows are read to the end before the implicit transaction commits, so a failure of the projection surfaces
+		// before the loop body sees a row, and nothing the caller does can be enlisted in that transaction.
+		[Test]
+		public void EagerLoadProjectionFailureSurfacesBeforeTheFirstRow([IncludeDataSources(false, TestProvName.AllSQLite)] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var invoices = db.CreateLocalTable(ExportInvoices);
+			using var lines    = db.CreateLocalTable(ExportInvoiceLines);
+
+			var withLines = invoices
+				.OrderBy(i => i.Id)
+				.Select(i => new { i.Id, Check = FailOnSecondInvoice(i.Id), Lines = i.Lines.ToList() });
+
+			var seen = 0;
+
+			Shouldly.Should.Throw<InvalidOperationException>(() =>
+			{
+				foreach (var _ in withLines)
+					seen++;
+			});
+
+			seen.ShouldBe(0);
+		}
+
+		[Test]
+		public async Task EagerLoadProjectionFailureSurfacesBeforeTheFirstRowAsync([IncludeDataSources(false, TestProvName.AllSQLite)] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var invoices = db.CreateLocalTable(ExportInvoices);
+			using var lines    = db.CreateLocalTable(ExportInvoiceLines);
+
+			var withLines = invoices
+				.OrderBy(i => i.Id)
+				.Select(i => new { i.Id, Check = FailOnSecondInvoice(i.Id), Lines = i.Lines.ToList() })
+				.AsAsyncEnumerable();
+
+			var seen = 0;
+
+			await Shouldly.Should.ThrowAsync<InvalidOperationException>(async () =>
+			{
+				await foreach (var _ in withLines)
+					seen++;
+			});
+
+			seen.ShouldBe(0);
+		}
+
+		[Test]
+		public void WritesBeforeEagerLoadLoopFailurePersist([IncludeDataSources(false, TestProvName.AllSQLite)] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var invoices = db.CreateLocalTable(ExportInvoices);
+			using var lines    = db.CreateLocalTable(ExportInvoiceLines);
+
+			var withLines = invoices
+				.LoadWith(i => i.Lines)
+				.OrderBy(i => i.Id);
+
+			Shouldly.Should.Throw<InvalidOperationException>(() =>
+			{
+				foreach (var invoice in withLines)
+				{
+					FailOnSecondInvoice(invoice.Id);
+
+					invoices
+						.Where(i => i.Id == invoice.Id)
+						.Set(i => i.Exported, true)
+						.Update();
+				}
+			});
+
+			invoices
+				.Count(i => i.Exported)
+				.ShouldBe(1);
+		}
+
+		[Test]
+		public async Task WritesBeforeEagerLoadLoopFailurePersistAsync([IncludeDataSources(false, TestProvName.AllSQLite)] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var invoices = db.CreateLocalTable(ExportInvoices);
+			using var lines    = db.CreateLocalTable(ExportInvoiceLines);
+
+			var withLines = invoices
+				.LoadWith(i => i.Lines)
+				.OrderBy(i => i.Id)
+				.AsAsyncEnumerable();
+
+			await Shouldly.Should.ThrowAsync<InvalidOperationException>(async () =>
+			{
+				await foreach (var invoice in withLines)
+				{
+					FailOnSecondInvoice(invoice.Id);
+
+					await invoices
+						.Where(i => i.Id == invoice.Id)
+						.Set(i => i.Exported, true)
+						.UpdateAsync();
+				}
+			});
+
+			var exported = await invoices.CountAsync(i => i.Exported);
+
+			exported.ShouldBe(1);
+		}
+
+		[Test]
+		public void TransactionPerItemDuringEagerLoadEnumeration([IncludeDataSources(false, TestProvName.AllSQLite)] string context)
+		{
+			using var db       = GetDataConnection(context, o => o.UseCombinedCommands(combinedCommands));
+			using var invoices = db.CreateLocalTable(ExportInvoices);
+			using var lines    = db.CreateLocalTable(ExportInvoiceLines);
+
+			var withLines = invoices
+				.LoadWith(i => i.Lines);
+
+			foreach (var invoice in withLines)
+			{
+				using var tr = db.BeginTransaction();
+
+				invoices
+					.Where(i => i.Id == invoice.Id)
+					.Set(i => i.Exported, true)
+					.Update();
+
+				tr.Commit();
+			}
+
+			invoices
+				.Count(i => i.Exported)
+				.ShouldBe(ExportInvoices.Length);
+		}
+
+		[Test]
+		public void WritesDuringEagerLoadEnumerationAreVisibleToAnotherConnection([IncludeDataSources(false, TestProvName.AllSQLite)] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var invoices = db.CreateLocalTable(ExportInvoices);
+			using var lines    = db.CreateLocalTable(ExportInvoiceLines);
+
+			var withLines = invoices
+				.LoadWith(i => i.Lines);
+
+			var seen = new List<bool>();
+
+			foreach (var invoice in withLines)
+			{
+				invoices
+					.Where(i => i.Id == invoice.Id)
+					.Set(i => i.Exported, true)
+					.Update();
+
+				using var other = GetDataConnection(context);
+
+				seen.Add(other
+					.GetTable<ExportInvoice>()
+					.Where(i => i.Id == invoice.Id)
+					.Select(i => i.Exported)
+					.Single());
+			}
+
+			seen.ShouldBe(new[] { true, true });
+		}
+
+		[Test]
+		public async Task TransactionPerItemDuringEagerLoadEnumerationAsync([IncludeDataSources(false, TestProvName.AllSQLite)] string context)
+		{
+			using var db       = GetDataConnection(context, o => o.UseCombinedCommands(combinedCommands));
+			using var invoices = db.CreateLocalTable(ExportInvoices);
+			using var lines    = db.CreateLocalTable(ExportInvoiceLines);
+
+			var withLines = invoices
+				.LoadWith(i => i.Lines)
+				.AsAsyncEnumerable();
+
+			await foreach (var invoice in withLines)
+			{
+				await using var tr = await db.BeginTransactionAsync();
+
+				await invoices
+					.Where(i => i.Id == invoice.Id)
+					.Set(i => i.Exported, true)
+					.UpdateAsync();
+
+				await tr.CommitAsync();
+			}
+
+			var exported = await invoices.CountAsync(i => i.Exported);
+
+			exported.ShouldBe(ExportInvoices.Length);
+		}
+
+		[Test]
+		public async Task WritesDuringEagerLoadEnumerationAreVisibleToAnotherConnectionAsync([IncludeDataSources(false, TestProvName.AllSQLite)] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var invoices = db.CreateLocalTable(ExportInvoices);
+			using var lines    = db.CreateLocalTable(ExportInvoiceLines);
+
+			var withLines = invoices
+				.LoadWith(i => i.Lines)
+				.AsAsyncEnumerable();
+
+			var seen = new List<bool>();
+
+			await foreach (var invoice in withLines)
+			{
+				await invoices
+					.Where(i => i.Id == invoice.Id)
+					.Set(i => i.Exported, true)
+					.UpdateAsync();
+
+				using var other = GetDataConnection(context);
+
+				seen.Add(other
+					.GetTable<ExportInvoice>()
+					.Where(i => i.Id == invoice.Id)
+					.Select(i => i.Exported)
+					.Single());
+			}
+
+			seen.ShouldBe(new[] { true, true });
+		}
+
+		[Test]
+		public async Task WritesDuringEagerLoadForEachAsyncPersist([IncludeDataSources(false, TestProvName.AllSQLite)] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var invoices = db.CreateLocalTable(ExportInvoices);
+			using var lines    = db.CreateLocalTable(ExportInvoiceLines);
+
+			await invoices
+				.LoadWith(i => i.Lines)
+				.ForEachAsync(invoice => invoices
+					.Where(i => i.Id == invoice.Id)
+					.Set(i => i.Exported, true)
+					.Update());
+
+			var exported = await invoices.CountAsync(i => i.Exported);
+
+			exported.ShouldBe(ExportInvoices.Length);
+		}
+
+		// More main rows than the buffer's first array holds, so the buffer grows.
+		static readonly ExportInvoice[] ManyExportInvoices = Enumerable
+			.Range(1, 40)
+			.Select(id => new ExportInvoice { Id = id })
+			.ToArray();
+
+		static readonly ExportInvoiceLine[] ManyExportInvoiceLines = Enumerable
+			.Range(1, 40)
+			.Select(id => new ExportInvoiceLine { Id = id * 10, InvoiceId = id })
+			.ToArray();
+
+		static int OwnLineId(ExportInvoice invoice)
+		{
+			invoice.Lines
+				.Single()
+				.InvoiceId
+				.ShouldBe(invoice.Id);
+
+			return invoice.Id;
+		}
+
+		// A second Dispose must not return the buffer's array to the pool again: the two buffers opened afterwards would
+		// both rent that array, and the first would read the second's rows.
+		[Test]
+		public void EagerLoadBuffersStayApartAfterADoubleDispose([IncludeDataSources(false, TestProvName.AllSQLite)] string context)
+		{
+			using var db       = GetDataConnection(context, o => o.UseCombinedCommands(combinedCommands));
+			using var invoices = db.CreateLocalTable(ManyExportInvoices);
+			using var lines    = db.CreateLocalTable(ManyExportInvoiceLines);
+
+			var withLines = invoices
+				.LoadWith(i => i.Lines);
+
+			withLines
+				.ToList()
+				.Select(OwnLineId)
+				.ShouldBe(Enumerable.Range(1, 40), ignoreOrder: true);
+
+			var disposedTwice = withLines
+				.Where(i => i.Id <= 10)
+				.GetEnumerator();
+
+			disposedTwice
+				.MoveNext()
+				.ShouldBeTrue();
+
+			disposedTwice.Dispose();
+			disposedTwice.Dispose();
+
+			using var first = withLines
+				.Where(i => i.Id <= 10)
+				.GetEnumerator();
+
+			using var second = withLines
+				.Where(i => i.Id > 30)
+				.GetEnumerator();
+
+			var firstIds  = new List<int>();
+			var secondIds = new List<int>();
+
+			bool hasFirst, hasSecond;
+
+			do
+			{
+				hasFirst  = first.MoveNext();
+				hasSecond = second.MoveNext();
+
+				if (hasFirst)
+					firstIds.Add(OwnLineId(first.Current));
+
+				if (hasSecond)
+					secondIds.Add(OwnLineId(second.Current));
+			}
+			while (hasFirst || hasSecond);
+
+			firstIds.ShouldBe(Enumerable.Range(1, 10), ignoreOrder: true);
+			secondIds.ShouldBe(Enumerable.Range(31, 10), ignoreOrder: true);
+		}
+
+		[Test]
+		public async Task EagerLoadBuffersStayApartAfterADoubleDisposeAsync([IncludeDataSources(false, TestProvName.AllSQLite)] string context)
+		{
+			using var db       = GetDataConnection(context, o => o.UseCombinedCommands(combinedCommands));
+			using var invoices = db.CreateLocalTable(ManyExportInvoices);
+			using var lines    = db.CreateLocalTable(ManyExportInvoiceLines);
+
+			var withLines = invoices
+				.LoadWith(i => i.Lines);
+
+			// ExecuteAsyncEnumerable buffers before it returns and hands out the buffer's own enumerator. The public
+			// GetAsyncEnumerator wraps it, buffers lazily and ignores a second DisposeAsync, so it cannot show the guard.
+			static async Task<IAsyncEnumerator<ExportInvoice>> BufferAsync(IQueryable<ExportInvoice> query)
+			{
+				var rows = await ((IQueryProviderAsync)query.Provider)
+					.ExecuteAsyncEnumerable<ExportInvoice>(query.Expression, CancellationToken.None);
+
+				return rows.GetAsyncEnumerator();
+			}
+
+			var allIds = new List<int>();
+
+			await using (var all = await BufferAsync(withLines))
+			{
+				while (await all.MoveNextAsync())
+					allIds.Add(OwnLineId(all.Current));
+			}
+
+			allIds.ShouldBe(Enumerable.Range(1, 40), ignoreOrder: true);
+
+			var disposedTwice = await BufferAsync(withLines.Where(i => i.Id <= 10));
+
+			var moved = await disposedTwice.MoveNextAsync();
+
+			moved.ShouldBeTrue();
+
+			await disposedTwice.DisposeAsync();
+			await disposedTwice.DisposeAsync();
+
+			await using var first  = await BufferAsync(withLines.Where(i => i.Id <= 10));
+			await using var second = await BufferAsync(withLines.Where(i => i.Id > 30));
+
+			var firstIds  = new List<int>();
+			var secondIds = new List<int>();
+
+			bool hasFirst, hasSecond;
+
+			do
+			{
+				hasFirst  = await first.MoveNextAsync();
+				hasSecond = await second.MoveNextAsync();
+
+				if (hasFirst)
+					firstIds.Add(OwnLineId(first.Current));
+
+				if (hasSecond)
+					secondIds.Add(OwnLineId(second.Current));
+			}
+			while (hasFirst || hasSecond);
+
+			firstIds.ShouldBe(Enumerable.Range(1, 10), ignoreOrder: true);
+			secondIds.ShouldBe(Enumerable.Range(31, 10), ignoreOrder: true);
 		}
 
 		#endregion

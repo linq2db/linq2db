@@ -4,7 +4,10 @@ using System.Linq;
 using System.Threading.Tasks;
 
 using LinqToDB;
+using LinqToDB.DataProvider.SqlServer;
 using LinqToDB.Internal.Common;
+using LinqToDB.Internal.SqlProvider;
+using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Mapping;
 
 using NUnit.Framework;
@@ -110,8 +113,8 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		[Table("Concat5530")]
-		sealed class Concat5530Entity
+		[Table("ConcatOperands")]
+		sealed class ConcatOperandsEntity
 		{
 			[PrimaryKey]                public int     Id   { get; set; }
 			[Column(CanBeNull = false)] public string  Req  { get; set; } = "";
@@ -119,17 +122,16 @@ namespace Tests.Linq
 			[Column(CanBeNull = true)]  public string? Opt2 { get; set; }
 		}
 
-		// Regression for https://github.com/linq2db/linq2db/issues/5530.
 		// Sybase ASE has no null-safe concat operator, so Sql.Concat (PreserveNull) is emitted
 		// as `CASE WHEN <op> IS NULL OR ... THEN NULL ELSE a + b + ... END`. The guard must fire
 		// only for operands that can actually be NULL — a string literal or a non-nullable column
 		// can never be NULL, so wrapping it in `IS NULL` is dead weight that previously bloated
 		// the SQL (#5530). Nullability is taken from the explicit Column(CanBeNull = ...) mapping.
-		[Test]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5530")]
 		public void Concat_Sybase_NullGuardOnlyForNullableOperands([IncludeDataSources(TestProvName.AllSybase)] string context)
 		{
 			using var db    = GetDataConnection(context);
-			using var table = db.CreateLocalTable(new[] { new Concat5530Entity { Id = 1, Req = "x", Opt1 = "a", Opt2 = "b" } });
+			using var table = db.CreateLocalTable(new[] { new ConcatOperandsEntity { Id = 1, Req = "x", Opt1 = "a", Opt2 = "b" } });
 
 			// Both operands provably non-null (non-nullable column + literal): no CASE, no IS NULL guard at all.
 			_ = table.Select(e => Sql.Concat(e.Req, "-x")).ToList();
@@ -353,7 +355,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		public void Concat_AggregateExecute_OverWholeTable([DataSources(TestProvName.AllAccess, TestProvName.AllSqlServer2016Minus, ProviderName.SqlCe, TestProvName.AllInformix, TestProvName.AllSybase)] string context)
+		public void Concat_AggregateExecute_OverWholeTable([DataSources(TestProvName.AllNativeAccess, TestProvName.AllSqlServer2016Minus, ProviderName.SqlCe, TestProvName.AllInformix, TestProvName.AllSybase)] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(GroupedData);
@@ -365,7 +367,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		public void Concat_AggregateExecute_NullableFiltered([DataSources(TestProvName.AllAccess, TestProvName.AllSqlServer2016Minus, ProviderName.SqlCe, TestProvName.AllInformix, TestProvName.AllSybase)] string context)
+		public void Concat_AggregateExecute_NullableFiltered([DataSources(TestProvName.AllNativeAccess, TestProvName.AllSqlServer2016Minus, ProviderName.SqlCe, TestProvName.AllInformix, TestProvName.AllSybase)] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(GroupedData);
@@ -377,7 +379,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		public async Task Concat_AggregateExecute_NullableFilteredAsync([DataSources(TestProvName.AllAccess, TestProvName.AllSqlServer2016Minus, ProviderName.SqlCe, TestProvName.AllInformix, TestProvName.AllSybase)] string context)
+		public async Task Concat_AggregateExecute_NullableFilteredAsync([DataSources(TestProvName.AllNativeAccess, TestProvName.AllSqlServer2016Minus, ProviderName.SqlCe, TestProvName.AllInformix, TestProvName.AllSybase)] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(GroupedData);
@@ -389,7 +391,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		public void Concat_AggregateExecute_OuterFilter([DataSources(TestProvName.AllAccess, TestProvName.AllSqlServer2016Minus, ProviderName.SqlCe, TestProvName.AllInformix, TestProvName.AllSybase)] string context)
+		public void Concat_AggregateExecute_OuterFilter([DataSources(TestProvName.AllNativeAccess, TestProvName.AllSqlServer2016Minus, ProviderName.SqlCe, TestProvName.AllInformix, TestProvName.AllSybase)] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(GroupedData);
@@ -429,7 +431,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		public void Concat_AggregateArrayPerRow([DataSources(TestProvName.AllAccess, TestProvName.AllSqlServer2016Minus, ProviderName.SqlCe, TestProvName.AllInformix, TestProvName.AllSybase)] string context)
+		public void Concat_AggregateArrayPerRow([DataSources(TestProvName.AllNativeAccess, TestProvName.AllSqlServer2016Minus, ProviderName.SqlCe, TestProvName.AllInformix, TestProvName.AllSybase)] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(TestData);
@@ -447,7 +449,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		public void Concat_AggregateArrayPerRow_NotNull([DataSources(TestProvName.AllAccess, TestProvName.AllSqlServer2016Minus, ProviderName.SqlCe, TestProvName.AllInformix, TestProvName.AllSybase)] string context)
+		public void Concat_AggregateArrayPerRow_NotNull([DataSources(TestProvName.AllNativeAccess, TestProvName.AllSqlServer2016Minus, ProviderName.SqlCe, TestProvName.AllInformix, TestProvName.AllSybase)] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(TestData);
@@ -498,7 +500,7 @@ namespace Tests.Linq
 
 		[Test]
 		[ThrowsRequiresCorrelatedSubquery(simple: true)]
-		public void Concat_AssociationSubquery([DataSources(TestProvName.AllAccess, TestProvName.AllSqlServer2016Minus, ProviderName.SqlCe, TestProvName.AllInformix, TestProvName.AllSybase)] string context)
+		public void Concat_AssociationSubquery([DataSources(TestProvName.AllNativeAccess, TestProvName.AllSqlServer2016Minus, ProviderName.SqlCe, TestProvName.AllInformix, TestProvName.AllSybase)] string context)
 		{
 			using var db          = GetDataContext(context);
 			using var parentTable = db.CreateLocalTable(ParentData);
@@ -881,7 +883,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		public void ConcatLiteralBesideVarCharKeepsUnicode([DataSources(TestProvName.AllInformix, TestProvName.AllAccess)] string context)
+		public void ConcatLiteralBesideVarCharKeepsUnicode([DataSources(TestProvName.AllInformix, TestProvName.AllNativeAccess)] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(ConcatProductData);
@@ -1279,6 +1281,21 @@ namespace Tests.Linq
 				.Single()
 				.ShouldBe("Sx");
 
+			table
+				.Select(t => Sql.AsSql(t.Sku.ToLower() + suffix))
+				.Single()
+				.ShouldBe("sx");
+
+			table
+				.Select(t => Sql.AsSql(t.Sku.Trim() + suffix))
+				.Single()
+				.ShouldBe("Sx");
+
+			table
+				.Select(t => Sql.AsSql(t.Sku.Remove(0, 1) + suffix))
+				.Single()
+				.ShouldBe("x");
+
 			GetCurrentBaselines()
 				.ShouldNotContain("Max");
 		}
@@ -1301,7 +1318,10 @@ namespace Tests.Linq
 		[Sql.Function("IsNull", ServerSideOnly = true)]
 		static string IsNull(string value, string replacement) => throw new InvalidOperationException();
 
-		// A function with no type of its own over a long VarChar operand keeps its length beside a Unicode parameter.
+		[Sql.Expression("IsNull({0}, {1})", ServerSideOnly = true)]
+		static string IsNullExpression(string value, string replacement) => throw new InvalidOperationException();
+
+		// A function or expression with no type of its own over a long VarChar operand keeps its length beside a Unicode parameter.
 		[Test]
 		public void ConcatParameterBesideUntypedFunctionKeepsTotalLength([IncludeDataSources(true, TestProvName.AllSqlServer)] string context)
 		{
@@ -1315,6 +1335,212 @@ namespace Tests.Linq
 				.Single()
 				.Length
 				.ShouldBe(6001);
+
+			table
+				.Select(t => Sql.AsSql(IsNullExpression(t.Left, "") + IsNullExpression(t.Right, "") + suffix))
+				.Single()
+				.Length
+				.ShouldBe(6001);
+
+			table
+				.Select(t => Sql.AsSql(suffix + IsNull(t.Notes, "")))
+				.Single()
+				.Length
+				.ShouldBe(6001);
+
+			table
+				.Select(t => Sql.AsSql(suffix + IsNull(t.Notes, suffix + t.Notes)))
+				.Single()
+				.Length
+				.ShouldBe(6001);
+
+			table
+				.Select(t => Sql.AsSql(suffix + IsNullExpression(t.Notes, suffix + t.Notes)))
+				.Single()
+				.Length
+				.ShouldBe(6001);
+
+			table
+				.Select(t => Sql.AsSql(t.Title + Sql.Stuff(t.Left, 1, 0, t.Right)))
+				.Single()!
+				.Length
+				.ShouldBe(6001);
+
+			table
+				.Select(t => Sql.AsSql(Sql.Space(t.Id * 5000) + suffix))
+				.Single()!
+				.Length
+				.ShouldBe(5001);
+		}
+
+		// Remove() and PadRight() translate to STUFF and REPLICATE with a Unicode argument, so they are nvarchar over a VarChar value.
+		[Test]
+		public void ConcatParameterBesideUnicodeFunctionsOfVarCharKeepsTotalLength([IncludeDataSources(true, TestProvName.AllSqlServer)] string context)
+		{
+			var suffix = "x";
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(SplitVarCharData);
+
+			table
+				.Select(t => Sql.AsSql(t.Left.Remove(0, 1) + t.Right.Remove(0, 1) + suffix))
+				.Single()
+				.Length
+				.ShouldBe(5999);
+
+			table
+				.Select(t => Sql.AsSql(t.Left.PadRight(3001) + t.Right.PadRight(3001) + suffix))
+				.Single()
+				.Length
+				.ShouldBe(6003);
+
+			table
+				.Select(t => Sql.AsSql(t.Notes + t.Left.Remove(0, 1)))
+				.Single()
+				.Length
+				.ShouldBe(8999);
+
+			table
+				.Select(t => Sql.AsSql(t.Notes.Replace("a", t.Left.Remove(0, 1))))
+				.Single()
+				.Length
+				.ShouldBe(6000);
+		}
+
+		[Table]
+		sealed class UnicodeBesideVarCharRow
+		{
+			[PrimaryKey]                                                             public int    Id      { get; set; }
+			[Column(DataType = DataType.NVarChar, Length = 3000, CanBeNull = false)] public string Unicode { get; set; } = default!;
+			[Column(DataType = DataType.VarChar,  Length = 3000, CanBeNull = false)] public string Ansi    { get; set; } = default!;
+		}
+
+		// A function with only Unicode string arguments is as long as its longest argument: ISNULL over an NVarChar(3000)
+		// column beside a VarChar(3000) column adds up to 6000 characters, past what a non-MAX nvarchar holds.
+		[Test]
+		public void ConcatOfUnicodeOnlyFunctionBesideVarCharKeepsTotalLength([IncludeDataSources(true, TestProvName.AllSqlServer)] string context)
+		{
+			var data = new[]
+			{
+				new UnicodeBesideVarCharRow { Id = 1, Unicode = new string('ж', 3000), Ansi = new string('b', 3000) },
+			};
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			table
+				.Select(t => Sql.AsSql(IsNull(t.Unicode, "") + t.Ansi))
+				.Single()
+				.Length
+				.ShouldBe(6000);
+
+			table
+				.Select(t => Sql.AsSql(IsNullExpression(t.Unicode, "") + t.Ansi))
+				.Single()
+				.Length
+				.ShouldBe(6000);
+		}
+
+		[Table]
+		sealed class MaxArgumentFunctionRow
+		{
+			[PrimaryKey]                                                             public int    Id      { get; set; }
+			[Column(DataType = DataType.NVarChar, Length = -1,   CanBeNull = false)] public string Doc     { get; set; } = default!;
+			[Column(DataType = DataType.NVarChar, Length = 3000, CanBeNull = false)] public string Unicode { get; set; } = default!;
+			[Column(DataType = DataType.VarChar,  Length = 3000, CanBeNull = false)] public string Left    { get; set; } = default!;
+			[Column(DataType = DataType.VarChar,  Length = 3000, CanBeNull = false)] public string Right   { get; set; } = default!;
+		}
+
+		static readonly MaxArgumentFunctionRow[] MaxArgumentFunctionData =
+		[
+			new()
+			{
+				Id      = 1,
+				Doc     = "{\"a\":\"" + new string('j', 3000) + "\"}",
+				Unicode = "u",
+				Left    = new string('b', 3000),
+				Right   = new string('c', 3000),
+			},
+		];
+
+		// JSON_VALUE (SQL Server 2016+) returns nvarchar(4000) though it takes a MAX argument, so it counts as 4000 characters,
+		// and a concatenation with one VarChar(3000) column, or between two, is cast to MAX.
+		[Test]
+		public void ConcatOfNonMaxFunctionWithMaxArgumentBesideVarCharKeepsTotalLength([IncludeDataSources(true, TestProvName.AllSqlServer2016Plus)] string context)
+		{
+			var suffix = "x";
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(MaxArgumentFunctionData);
+
+			var result = table
+				.Select(t => new
+				{
+					Beside  = Sql.AsSql(SqlFn.JsonValue(t.Doc, "$.a") + t.Left),
+					Between = Sql.AsSql(t.Left + SqlFn.JsonValue(t.Doc, "$.a") + t.Right),
+					First   = Sql.AsSql(SqlFn.JsonValue(t.Doc, "$.a") + t.Left + t.Right + suffix),
+				})
+				.Single();
+
+			new[] { result.Beside.Length, result.Between.Length, result.First.Length }
+				.ShouldBe([6000, 9000, 9001]);
+		}
+
+		// ISNULL returns its first argument's nvarchar(3000) though its second is MAX; the 4000 cut of a non-MAX nvarchar is
+		// SQL Server's.
+		[Test]
+		public void ConcatOfIsNullWithMaxReplacementBesideVarCharKeepsTotalLength([IncludeDataSources(true, TestProvName.AllSqlServer)] string context)
+		{
+			var suffix = "x";
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(MaxArgumentFunctionData);
+
+			table
+				.Select(t => Sql.AsSql(IsNull(t.Unicode, t.Doc) + t.Left + t.Right + suffix))
+				.Single()
+				.Length
+				.ShouldBe(6002);
+		}
+
+		[Table]
+		sealed class ShortUnicodeBesideVarCharRow
+		{
+			[PrimaryKey]                                                           public int    Id      { get; set; }
+			[Column(DataType = DataType.NVarChar, Length = 10, CanBeNull = false)] public string Unicode { get; set; } = default!;
+			[Column(DataType = DataType.VarChar,  Length = 10, CanBeNull = false)] public string Ansi    { get; set; } = default!;
+		}
+
+		// A short Unicode-only function beside a short VarChar column adds up to far less than 4000, so nothing is cast to MAX;
+		// the SQL text assertion is SQL Server's widening.
+		[Test]
+		public void ConcatOfShortUnicodeOnlyFunctionBesideShortVarCharIsNotWidened([IncludeDataSources(TestProvName.AllSqlServer)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[] { new ShortUnicodeBesideVarCharRow { Id = 1, Unicode = "s", Ansi = "v" } });
+
+			table
+				.Select(t => Sql.AsSql(IsNull(t.Unicode, "") + t.Ansi))
+				.Single()
+				.ShouldBe("sv");
+
+			GetCurrentBaselines()
+				.ShouldNotContain("Max");
+		}
+
+		// A non-Latin REPLACE argument over a VarChar value, compared with a Unicode parameter, keeps its characters.
+		[Test]
+		public void ConcatOfReplaceWithNonLatinArgumentComparedWithParameter([IncludeDataSources(true, TestProvName.AllSqlServer)] string context)
+		{
+			var replacement = "ж";
+			var expected    = new string('ж', 3000) + new string('c', 3000);
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(SplitVarCharData);
+
+			table
+				.Count(t => t.Left.Replace("b", replacement) + t.Right == expected)
+				.ShouldBe(1);
 		}
 
 		[Table]
@@ -1473,6 +1699,25 @@ namespace Tests.Linq
 				.Single()
 				.Conv
 				.ShouldBe("x:A-s");
+		}
+
+		// The converter's prefix is inlined as a literal, so it is never NULL and needs no empty-string guard.
+		[Test]
+		[ActiveIssue(6195, Configuration = TestProvName.AllDB2, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "CLI0109E")]
+		public void ConcatAssignedToConvertedColumnKeepsPrefixUnguarded([DataSources(TestProvName.AllAccess)] string context)
+		{
+			var suffix = "-s";
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[] { new ConvertedTargetRow { Id = 1, Sku = "A", Conv = "z" } });
+
+			table
+				.Set(r => r.Conv, r => r.Sku + suffix)
+				.Update();
+
+			var updateSql = LastQuery!;
+
+			updateSql.ShouldNotMatch(@"N?'x:', N?''\)");
 		}
 
 		[Table]
@@ -1642,6 +1887,233 @@ namespace Tests.Linq
 					.Select(e => new { id = e.Id.ToString("N"), name = e.Name, parent = (string?)("p_" + e.ParentId!.Value.ToString("N")) }));
 
 			AssertQuery(query);
+		}
+
+		#endregion
+
+		#region Unicode literal with a non-Unicode column
+
+		[Table("ConcatCatalogItem")]
+		sealed class ConcatCatalogItem
+		{
+			[PrimaryKey]                                        public int    Id    { get; set; }
+			[Column(DataType = DataType.VarChar,  Length = 20)] public string Sku   { get; set; } = string.Empty;
+			[Column(DataType = DataType.NVarChar, Length = 50)] public string Label { get; set; } = string.Empty;
+		}
+
+		static readonly ConcatCatalogItem[] CatalogItems =
+		{
+			new() { Id = 1, Sku = "A-100", Label = "" },
+		};
+
+		// SQL Server marks a Unicode literal with the N prefix, which follows the literal's own type. A literal joined to a
+		// VarChar column must keep it, or the server converts the literal to the code page and non-Latin text becomes '?'.
+		[Test]
+		public void Concat_UnicodeLiteralWithVarCharColumn_Select([IncludeDataSources(TestProvName.AllSqlServer)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(CatalogItems);
+
+			table
+				.Select(x => Sql.AsSql("Артикул " + x.Sku))
+				.Single()
+				.ShouldBe("Артикул A-100");
+		}
+
+		[Test]
+		public void Concat_UnicodeLiteralWithVarCharColumn_Update([IncludeDataSources(TestProvName.AllSqlServer)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(CatalogItems);
+
+			table
+				.Set(x => x.Label, x => "Артикул " + x.Sku)
+				.Update();
+
+			table
+				.Single()
+				.Label
+				.ShouldBe("Артикул A-100");
+		}
+
+		#endregion
+
+		#region Optimizer literal folding over a hand-built concat
+
+		static readonly DbDataType ConcatStringType = new(typeof(string));
+
+		static (SqlField str1, SqlField str2) GetConcatFields(MappingSchema ms)
+		{
+			var table = new SqlTable(ms.GetEntityDescriptor(typeof(ConcatTestEntity)));
+
+			return (
+				table.FindFieldByMemberName(nameof(ConcatTestEntity.Str1))!,
+				table.FindFieldByMemberName(nameof(ConcatTestEntity.Str2))!);
+		}
+
+		static IQueryElement OptimizeConcat(MappingSchema ms, IQueryElement element, EvaluationContext? evaluationContext = null)
+		{
+			var optimizer = new SqlExpressionOptimizerVisitor(true);
+
+			return optimizer.Optimize(
+				evaluationContext ?? new EvaluationContext(),
+				NullabilityContext.NonQuery,
+				new DataOptions(),
+				ms,
+				element,
+				visitQueries     : false,
+				reducePredicates : false);
+		}
+
+		[Test]
+		public void Optimizer_LoneLiteral_KeepsConcat()
+		{
+			var ms           = new MappingSchema();
+			var (str1, str2) = GetConcatFields(ms);
+			var literal      = new SqlValue("-");
+			var concat       = new SqlConcatExpression(false, str1, literal, str2);
+
+			var result = OptimizeConcat(ms, concat);
+
+			result.ShouldBeSameAs(concat);
+			concat.Expressions[1].ShouldBeSameAs(literal);
+		}
+
+		[Test]
+		public void Optimizer_LiteralsSeparatedByNonStringConstant_KeepsConcat()
+		{
+			var ms        = new MappingSchema();
+			var (str1, _) = GetConcatFields(ms);
+			var concat    = new SqlConcatExpression(false, str1, new SqlValue("a"), new SqlValue(5), new SqlValue("b"));
+
+			var result = OptimizeConcat(ms, concat);
+
+			result.ShouldBeSameAs(concat);
+		}
+
+		[Test]
+		public void Optimizer_AdjacentLiterals_Merge()
+		{
+			var ms           = new MappingSchema();
+			var (str1, str2) = GetConcatFields(ms);
+			var concat       = new SqlConcatExpression(false, str1, new SqlValue("a"), new SqlValue("b"), str2);
+
+			var result = OptimizeConcat(ms, concat);
+
+			var folded = result.ShouldBeOfType<SqlConcatExpression>();
+			folded.Expressions.Length.ShouldBe(3);
+			folded.Expressions[0].ShouldBeSameAs(str1);
+			folded.Expressions[2].ShouldBeSameAs(str2);
+
+			var merged = folded.Expressions[1].ShouldBeOfType<SqlValue>();
+			merged.Value.ShouldBe("ab");
+		}
+
+		[Test]
+		public void Optimizer_EmptyLiteral_Drops()
+		{
+			var ms           = new MappingSchema();
+			var (str1, str2) = GetConcatFields(ms);
+			var concat       = new SqlConcatExpression(false, str1, new SqlValue(""), str2);
+
+			var result = OptimizeConcat(ms, concat);
+
+			var folded = result.ShouldBeOfType<SqlConcatExpression>();
+			folded.Expressions.Length.ShouldBe(2);
+			folded.Expressions[0].ShouldBeSameAs(str1);
+			folded.Expressions[1].ShouldBeSameAs(str2);
+		}
+
+		[Test]
+		public void Optimizer_NullLiteral_PreserveNull_ReturnsNull()
+		{
+			var ms           = new MappingSchema();
+			var (str1, str2) = GetConcatFields(ms);
+			var concat       = new SqlConcatExpression(true, str1, new SqlValue(typeof(string), null), str2);
+
+			var result = OptimizeConcat(ms, concat);
+
+			var value = result.ShouldBeOfType<SqlValue>();
+			value.Value.ShouldBeNull();
+		}
+
+		[Test]
+		public void Optimizer_NullLiteral_NoPreserveNull_Drops()
+		{
+			var ms           = new MappingSchema();
+			var (str1, str2) = GetConcatFields(ms);
+			var concat       = new SqlConcatExpression(false, str1, new SqlValue(typeof(string), null), str2);
+
+			var result = OptimizeConcat(ms, concat);
+
+			var folded = result.ShouldBeOfType<SqlConcatExpression>();
+			folded.Expressions.Length.ShouldBe(2);
+			folded.Expressions[0].ShouldBeSameAs(str1);
+			folded.Expressions[1].ShouldBeSameAs(str2);
+		}
+
+		[Test]
+		public void Optimizer_SingleLiteral_CollapsesToLiteral()
+		{
+			var ms     = new MappingSchema();
+			var concat = new SqlConcatExpression(false, new SqlValue("x"));
+
+			var result = OptimizeConcat(ms, concat);
+
+			var value = result.ShouldBeOfType<SqlValue>();
+			value.Value.ShouldBe("x");
+		}
+
+		[Test]
+		public void Optimizer_TypedLiteral_RebuiltWithStringType()
+		{
+			var ms           = new MappingSchema();
+			var (str1, str2) = GetConcatFields(ms);
+			var concat       = new SqlConcatExpression(false, str1, new SqlValue(new DbDataType(typeof(string), DataType.NVarChar), "-"), str2);
+
+			var result = OptimizeConcat(ms, concat);
+
+			result.ShouldNotBeSameAs(concat);
+
+			var folded  = result.ShouldBeOfType<SqlConcatExpression>();
+			var literal = folded.Expressions[1].ShouldBeOfType<SqlValue>();
+			literal.Value.ShouldBe("-");
+			literal.ValueType.ShouldBe(ConcatStringType);
+		}
+
+		[Test]
+		public void Optimizer_FoldedConcat_IsFixpoint([Values] bool typedLiteral)
+		{
+			var ms           = new MappingSchema();
+			var (str1, str2) = GetConcatFields(ms);
+			var concat       = typedLiteral
+				? new SqlConcatExpression(false, str1, new SqlValue(new DbDataType(typeof(string), DataType.NVarChar), "-"), str2)
+				: new SqlConcatExpression(false, str1, new SqlValue("a"), new SqlValue("b"), str2);
+
+			var once  = OptimizeConcat(ms, concat);
+			var twice = OptimizeConcat(ms, once);
+
+			once.ShouldNotBeSameAs(concat);
+			twice.ShouldBeSameAs(once);
+		}
+
+		[Test]
+		public void Optimizer_InlinedParameter_ReplacedByValue()
+		{
+			var ms           = new MappingSchema();
+			var (str1, str2) = GetConcatFields(ms);
+			var parameter    = new SqlParameter(ConcatStringType, "p", "-") { IsQueryParameter = false };
+			var concat       = new SqlConcatExpression(false, str1, parameter, str2);
+
+			var values = new SqlParameterValues();
+			values.SetValue(parameter, "-", "-");
+
+			var result = OptimizeConcat(ms, concat, new EvaluationContext(values));
+
+			var folded  = result.ShouldBeOfType<SqlConcatExpression>();
+			var literal = folded.Expressions[1].ShouldBeOfType<SqlValue>();
+			literal.Value.ShouldBe("-");
+			literal.ValueType.ShouldBe(ConcatStringType);
 		}
 
 		#endregion
