@@ -319,6 +319,10 @@ namespace LinqToDB.Internal.DataProvider
 
 		public virtual void SetParameter(DataConnection dataConnection, DbParameter parameter, string name, DbDataType dataType, object? value)
 		{
+			// whatever the data type: a driver given the object would call its indenting ToString() itself, or refuse it
+			if (LinqToDB.Common.Converter.TryWriteXml(value, out var xml))
+				value = xml;
+
 			switch (dataType.DataType)
 			{
 				case DataType.Char      :
@@ -362,8 +366,7 @@ namespace LinqToDB.Internal.DataProvider
 					if (value is TimeSpan span) value = span.Ticks;
 					break;
 				case DataType.Xml       :
-					     if (value is XDocument xdoc)       value = xdoc.ToString();
-					else if (value is XmlDocument document) value = document.InnerXml;
+					if (value is XmlDocument document) value = document.InnerXml;
 					break;
 			}
 
@@ -393,6 +396,10 @@ namespace LinqToDB.Internal.DataProvider
 
 		public virtual Type ConvertParameterType(Type type, DbDataType dataType)
 		{
+			// as SetParameter
+			if (type == typeof(XDocument) || type == typeof(XElement))
+				return typeof(string);
+
 			switch (dataType.DataType)
 			{
 				case DataType.Char      :
@@ -413,8 +420,7 @@ namespace LinqToDB.Internal.DataProvider
 					if (type == typeof(TimeSpan)) return typeof(long);
 					break;
 				case DataType.Xml       :
-					if (type == typeof(XDocument) ||
-						type == typeof(XmlDocument)) return typeof(string);
+					if (type == typeof(XmlDocument)) return typeof(string);
 					break;
 			}
 

@@ -35,6 +35,10 @@ namespace LinqToDB.Internal.Remote
 			if (value is string stringValue)
 				return stringValue;
 
+			// the markup as it parses: a schema's XElement -> string conversion is the element's text content
+			if (LinqToDB.Common.Converter.TryWriteXml(value, out var xml))
+				return xml;
+
 			var from = value.GetType();
 
 			var converter = _serializeConverters.GetOrCreate(

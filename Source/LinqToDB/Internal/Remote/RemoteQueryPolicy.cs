@@ -994,6 +994,9 @@ namespace LinqToDB.Internal.Remote
 		/// <summary>Namespace declarations in the largest XML value an untrusted client may send.</summary>
 		internal const int MaxXmlNamespaceDeclarations = 1024;
 
+		/// <summary>Element nesting levels of the deepest XML value an untrusted client may send.</summary>
+		internal const int MaxXmlDepth = 128;
+
 		/// <summary>
 		/// Whether a value may be converted from its text: an <see cref="XmlDocument"/> parses in time quadratic in its size, and
 		/// a <see cref="BigInteger"/> in time quadratic in its digits on .NET Framework, so neither is converted for an untrusted
@@ -1018,6 +1021,18 @@ namespace LinqToDB.Internal.Remote
 					string.Create(CultureInfo.InvariantCulture, $"an XML value with more than {MaxXmlNamespaceDeclarations} namespace declarations"),
 					nameof(RemoteTypeRole.Value),
 					string.Create(CultureInfo.InvariantCulture, $"XML values with more than {MaxXmlNamespaceDeclarations} namespace declarations are not accepted from untrusted clients."));
+				return false;
+			}
+
+			// after the namespace count, so this reading pass never meets the namespace cost itself
+			if ((unwrapped == typeof(XDocument) || unwrapped == typeof(XElement))
+				&& text != null
+				&& LinqToDB.Common.Converter.IsXmlDeeperThan(text, MaxXmlDepth))
+			{
+				RejectTooComplex(
+					string.Create(CultureInfo.InvariantCulture, $"an XML value nested more than {MaxXmlDepth} levels deep"),
+					nameof(RemoteTypeRole.Value),
+					string.Create(CultureInfo.InvariantCulture, $"XML values nested more than {MaxXmlDepth} levels deep are not accepted from untrusted clients."));
 				return false;
 			}
 

@@ -2,6 +2,7 @@
 using System.Collections;
 using System.Collections.Concurrent;
 using System.Data.Linq;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.IO;
 using System.Linq.Expressions;
@@ -53,6 +54,35 @@ namespace LinqToDB.Common
 			using var reader = XmlReader.Create(new StringReader(str), new XmlReaderSettings() { XmlResolver = null, IgnoreWhitespace = true });
 
 			return XElement.Load(reader);
+		}
+
+		// ToString() indents an XDocument or XElement, growing the text with the square of its nesting depth
+		internal static bool TryWriteXml(object? value, [NotNullWhen(true)] out string? text)
+		{
+			switch (value)
+			{
+				case XDocument document: text = document.ToString(SaveOptions.DisableFormatting); return true;
+				case XElement  element : text = element .ToString(SaveOptions.DisableFormatting); return true;
+				default                : text = null;                                              return false;
+			}
+		}
+
+		// read with CreateXDocument's settings; text that does not parse is left to the parse itself, which fails as before
+		internal static bool IsXmlDeeperThan(string text, int depth)
+		{
+			try
+			{
+				using var reader = XmlReader.Create(new StringReader(text), new XmlReaderSettings() { XmlResolver = null, IgnoreWhitespace = true });
+
+				while (reader.Read())
+					if (reader.NodeType == XmlNodeType.Element && reader.Depth >= depth)
+						return true;
+			}
+			catch (XmlException)
+			{
+			}
+
+			return false;
 		}
 
 		static Converter()

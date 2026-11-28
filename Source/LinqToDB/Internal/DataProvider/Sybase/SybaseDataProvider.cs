@@ -167,8 +167,7 @@ namespace LinqToDB.Internal.DataProvider.Sybase
 
 				case DataType.Xml        :
 					dataType = dataType.WithDataType(DataType.NVarChar);
-						 if (value is XDocument  xdoc) value = xdoc.ToString();
-					else if (value is XmlDocument xml) value = xml.InnerXml;
+					if (value is XmlDocument xml) value = xml.InnerXml;
 					break;
 
 				case DataType.Guid       :

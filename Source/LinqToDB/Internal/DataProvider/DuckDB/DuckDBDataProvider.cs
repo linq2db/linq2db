@@ -156,6 +156,10 @@ namespace LinqToDB.Internal.DataProvider.DuckDB
 			if (value is Binary b)
 				value = b.ToArray();
 
+			// as the base implementation
+			if (LinqToDB.Common.Converter.TryWriteXml(value, out var xml))
+				value = xml;
+
 			// don't call base implementation: it sets parameter value after type which result in type being reset to string type
 			parameter.ParameterName = name;
 			parameter.Value         = value;

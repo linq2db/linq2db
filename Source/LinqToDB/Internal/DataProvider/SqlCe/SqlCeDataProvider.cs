@@ -97,7 +97,6 @@ namespace LinqToDB.Internal.DataProvider.SqlCe
 					dataType = dataType.WithDataType(DataType.NVarChar);
 
 					if      (value is SqlXml xml)      value = xml.IsNull ? null : xml.Value;
-					else if (value is XDocument xdoc)  value = xdoc.ToString();
 					else if (value is XmlDocument doc) value = doc.InnerXml;
 
 					break;

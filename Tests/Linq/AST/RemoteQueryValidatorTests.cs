@@ -651,12 +651,23 @@ namespace Tests.AST
 			return XDocument.Parse(text.ToString());
 		}
 
+		// on one element: nested, they would pass the depth limit for untrusted clients first
+		static XDocument FlatNamespaces(int count)
+		{
+			var text = new StringBuilder("<e");
+
+			for (var i = 0; i < count; i++)
+				text.Append(FormattableString.Invariant($" xmlns:p{i}=\"u{i}\""));
+
+			return XDocument.Parse(text.Append("/>").ToString());
+		}
+
 		[Test]
 		public void XmlValueWithManyNamespacesIsRefusedWhenUntrusted([Values(1024, 1025)] int declarations)
 		{
 			using var db = CreateConnection();
 
-			var statement = SelectOf(new SqlValue(new DbDataType(typeof(XDocument), DataType.Xml), NestedNamespaces(declarations)));
+			var statement = SelectOf(new SqlValue(new DbDataType(typeof(XDocument), DataType.Xml), FlatNamespaces(declarations)));
 
 			if (declarations <= 1024)
 				RoundTrip(db, statement, Untrusted(db));
@@ -718,6 +729,71 @@ namespace Tests.AST
 			var value = ((SqlSelectStatement)query.Statement).SelectQuery.Select.Columns[0].Expression.ShouldBeOfType<SqlValue>().Value;
 
 			value.ShouldBeOfType<XDocument>().Root!.Value.ShouldBe("inert");
+		}
+
+		static string NestedElementText(int depth)
+		{
+			var text = new StringBuilder(depth * 7);
+
+			for (var i = 0; i < depth; i++) text.Append("<a>");
+			for (var i = 0; i < depth; i++) text.Append("</a>");
+
+			return text.ToString();
+		}
+
+		// indented, a nested document's text grows with the square of its depth: the wire carries XML values as they parse
+		[Test]
+		public void XmlValuesCrossTheWireCompact([Values(typeof(XDocument), typeof(XElement))] Type type)
+		{
+			var text  = NestedElementText(200);
+			var value = (XNode)(type == typeof(XDocument) ? XDocument.Parse(text) : XElement.Parse(text));
+
+			var assembly    = typeof(DataOptions).Assembly;
+			var converter   = assembly.GetType("LinqToDB.Internal.Remote.SerializationConverter", throwOnError: true)!;
+			var schema      = GetSerializer().Schema;
+			var wire        = (string)converter.GetMethod("Serialize")!.Invoke(null, [schema, value])!;
+
+			wire.ShouldBe(text);
+
+			XNode.DeepEquals((XNode)converter.GetMethod("Deserialize")!.Invoke(null, [schema, type, wire])!, value).ShouldBeTrue();
+		}
+
+		// the wire used to carry an XElement's text content only, which a server could not read back
+		[Test]
+		public void XmlElementReachesATrustedServerWhole()
+		{
+			using var db = CreateConnection();
+
+			var element = XElement.Parse("<a k=\"v\">x<b>y</b></a>");
+			var query   = RoundTrip(db, SelectOf(new SqlValue(new DbDataType(typeof(XElement), DataType.Xml), element)), null);
+			var value   = ((SqlSelectStatement)query.Statement).SelectQuery.Select.Columns[0].Expression.ShouldBeOfType<SqlValue>().Value;
+
+			XNode.DeepEquals(value.ShouldBeOfType<XElement>(), element).ShouldBeTrue();
+		}
+
+		[Test]
+		public void XmlValueNestedDeeperThanTheLimitIsRefusedWhenUntrusted([Values(128, 129)] int depth, [Values] bool asParameter)
+		{
+			using var db = CreateConnection();
+
+			var type     = new DbDataType(typeof(XDocument), DataType.Xml);
+			var document = XDocument.Parse(NestedElementText(depth));
+
+			var statement = SelectOf(asParameter ? new SqlParameter(type, "p", document) : new SqlValue(type, document));
+
+			if (depth <= 128)
+				RoundTrip(db, statement, Untrusted(db));
+			else
+				Shouldly.Should.Throw<RemoteRequestRejectedException>(() => RoundTrip(db, statement, Untrusted(db)))
+					.Rejections[0].Reason.ShouldBe(RemoteRejectionReason.RequestTooComplex);
+		}
+
+		[Test]
+		public void XmlNestingIsNotLimitedWhenTrusted()
+		{
+			using var db = CreateConnection();
+
+			RoundTrip(db, SelectOf(new SqlValue(new DbDataType(typeof(XDocument), DataType.Xml), XDocument.Parse(NestedElementText(1000)))), null);
 		}
 
 		sealed class GenericColumnRow
@@ -978,8 +1054,8 @@ namespace Tests.AST
 				dtd.Append(FormattableString.Invariant($"<!ENTITY e{i} \"{string.Concat(Enumerable.Repeat(FormattableString.Invariant($"&e{i - 1};"), 10))}\">"));
 			var payload = dtd.Append("]><r>&e10;</r>").ToString();
 
-			// the stock client writes an XElement as its text; a hostile one writes a document there
-			var element = "inert";
+			// the stock client writes an XElement's markup; a hostile one writes a document with a DTD there
+			var element = "<r>inert</r>";
 			var hostile = wire.Replace(
 				FormattableString.Invariant($"{element.Length}:{element}"),
 				FormattableString.Invariant($"{payload.Length}:{payload}"));
@@ -1024,7 +1100,7 @@ namespace Tests.AST
 			else
 				payload = "<!DOCTYPE r [<!ENTITY e \"inert\">]><r>&e;</r>";
 
-			var element = "inert";
+			var element = "<r>inert</r>";
 			var hostile = wire.Replace(
 				FormattableString.Invariant($"{element.Length}:{element}"),
 				FormattableString.Invariant($"{payload.Length}:{payload}"));
@@ -1143,7 +1219,7 @@ namespace Tests.AST
 
 			var statement = SelectOf(new SqlValue(new DbDataType(typeof(XElement), DataType.Xml), new XElement("r", "inert")));
 
-			// not RejectedUnlessTrusted: a trusted server cannot read an XElement value back either
+			// an untrusted client is refused the type; a trusted server reads it (XmlElementReachesATrustedServerWhole)
 			var exception = Shouldly.Should.Throw<RemoteRequestRejectedException>(() => RoundTrip(db, statement, Untrusted(db)));
 
 			exception.Rejections[0].Reason.ShouldBe(RemoteRejectionReason.TypeNotAllowed);
