@@ -1636,7 +1636,7 @@ namespace LinqToDB.Internal.Linq.Builder
 					var truePath = Project(context, path, nextPath, nextIndex, flags, unary.Operand, strict);
 
 					// After a join the projecting context carries the outer source's schema; the operand's table has its own.
-					var operandTable = SequenceHelper.GetTableContext(this, unary.Operand);
+					var operandTable = SequenceHelper.GetTableOrCteContext(this, unary.Operand);
 					var isPredicate  = MakeIsPredicateExpression((IBuildContext?)operandTable ?? context, Expression.TypeIs(unary.Operand, unary.Type));
 
 					if (isPredicate is ConstantExpression constExpr)

@@ -779,7 +779,7 @@ namespace Tests.Mapping
 
 		// FromSql text is provider SQL (see above). A FromSql handle used inside another query converts its arguments
 		// under the handle's schema; today they convert in the outer query's context (#6154).
-		[ActiveIssue(6154, ErrorTypeName = "Shouldly.ShouldAssertException")]
+		[ActiveIssue(6154, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1]{1}but was")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5951")]
 		public void NestedFromSqlArgumentFollowsHandleSchema([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllSqlServer, ProviderName.DuckDB)] string context)
 		{
@@ -966,6 +966,32 @@ namespace Tests.Mapping
 				.ShouldBe(["C1", null]);
 		}
 
+		// `as Derived` over a CTE built on the second handle takes the discriminator codes from that handle's schema.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5951")]
+		public void TypeAsOnCteSecondHandleFollowsItsSchema([CteContextSource] string context)
+		{
+			using var db  = GetDataContext(context);
+			using var tmp = db.CreateLocalTable(ShapeRows);
+
+			ITable<Shape> shapes;
+
+			using (db.UseMappingSchema(ShapeCodes()))
+			{
+				shapes = db.GetTable<Shape>();
+			}
+
+			var query =
+				from p in db.Parent
+				join s in shapes.AsCte() on p.ParentID equals s.Id
+				select new { s.Id, Circle = s as ShapeCircle };
+
+			query
+				.OrderBy(x => x.Id)
+				.Select(x => (string?)x.Circle!.Kind)
+				.ToList()
+				.ShouldBe(["C1", null]);
+		}
+
 		// A conversion added to the context after the handle was taken does not apply to the handle's columns.
 		// Direct contexts only: AddMappingSchema is a DataConnection member.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5951")]
@@ -988,6 +1014,7 @@ namespace Tests.Mapping
 				.Select(r => r.Kind)
 				.ShouldBe([(ShapeKind)101, (ShapeKind)102]);
 		}
+
 		// A column is read with the conversions of the handle's schema, not the executing context's.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5951")]
 		public void ReadConversionFollowsHandleSchema([DataSources] string context)
@@ -1042,6 +1069,7 @@ namespace Tests.Mapping
 			rows.Count.ShouldBeGreaterThan(0);
 			rows.ShouldAllBe(r => r.c.Parent != null);
 		}
+
 		// Past a collection hop the path still belongs to the handle it started from.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5951")]
 		public void LoadWithThroughIndexerFollowsHandleSchema([DataSources] string context)
