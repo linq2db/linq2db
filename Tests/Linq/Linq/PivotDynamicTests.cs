@@ -883,10 +883,7 @@ namespace Tests.Linq
 		/// </summary>
 		// Query-cache identity is provider-agnostic.
 		[Test, QueryCacheTest]
-		public void AConstantAndARowDependentCellNameAreDifferentQueries(
-			[IncludeDataSources(TestProvName.AllSQLite)] string context,
-			[Values] bool constantFirst,
-			[Values] bool throughIndexer)
+		public void AConstantAndARowDependentCellNameAreDifferentQueries([IncludeDataSources(TestProvName.AllSQLite)] string context, [Values] bool constantFirst, [Values] bool throughIndexer)
 		{
 			using var db = GetDataContext(context);
 			using var t  = db.CreateLocalTable(CategorySales.Data);
@@ -922,8 +919,12 @@ namespace Tests.Linq
 			{
 				var misses = query.GetCacheMissCount();
 
-				query.ToList().OrderBy(v => v).ShouldBe(Expected(query));
-				(query.GetCacheMissCount() - misses).ShouldBe(expectedMisses);
+				query
+					.ToList()
+					.OrderBy(v => v)
+					.ShouldBe(Expected(query));
+				(query.GetCacheMissCount() - misses)
+					.ShouldBe(expectedMisses);
 			}
 
 			ReadsItsOwnRows(first,  1);
@@ -1430,6 +1431,36 @@ namespace Tests.Linq
 				.OrderBy(u => u.Key, StringComparer.Ordinal)
 				.Select(u => (u.Key, u.Rows))
 				.ShouldBe(new[] { ("A", 1), ("B", 1) });
+		}
+
+		/// <summary>An unpivot column that converts a cell read is read inside a correlated sub-query.</summary>
+		[Test]
+		[ThrowsRequiresCorrelatedSubquery]
+		public void UnpivotsAConvertedCellInsideACorrelatedSubquery([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(CategorySales.Data);
+
+			var unpivoted = t
+				.GroupBy(x => x.Category)
+				.Select(g => new
+				{
+					g.Key,
+					Cells = g
+						.Pivot(x => x.Year, new[] { 2000 })
+						.Cell(rows => rows.Sum(x => x.Amount), Year)
+						.AsDictionary(),
+				})
+				.Unpivot(
+					(row, name, value) => new { row.Key, Value = value },
+					x => x.Cells.Get<int>("Y2000"));
+
+			t
+				.Where(x => x.Year == 2010)
+				.Where(x => unpivoted.Any(u => u.Key == x.Category && u.Value > 5))
+				.Select(x => x.Category)
+				.ToList()
+				.ShouldBe(new[] { "A" });
 		}
 
 		/// <summary>A pivot's cells unpivot under the names the pivot gave them, not the path that reaches them.</summary>
@@ -1971,8 +2002,7 @@ namespace Tests.Linq
 
 			var source = t.Select(x => new { x.Category, x.Year, x.Amount });
 
-			// Sorted here: an ORDER BY on a key the projection leaves out is dropped (AnOrderingSurvivesAProjectionOfCellsOnly).
-			source
+			var throughCells = source
 				.GroupBy(x => x.Category)
 				.Select(g => new
 				{
@@ -1981,12 +2011,23 @@ namespace Tests.Linq
 						.Pivot(x => x.Year, new[] { 2000, 2010 })
 						.Cell(rows => rows.Sum(x => x.Amount), Year)
 						.AsDictionary(),
-				})
+				});
+
+			// Sorted here: an ORDER BY on a key the projection leaves out is dropped (AnOrderingSurvivesAProjectionOfCellsOnly).
+			throughCells
 				.Select(r => new { r.Category, Value = (decimal?)Sql.Property<object>(r.Cells, "Y2010") })
 				.ToList()
 				.OrderBy(r => r.Category, StringComparer.Ordinal)
 				.Select(r => r.Value)
 				.ShouldBe(new decimal?[] { 20m, 15m });
+
+			// Read as another type than the cell's.
+			throughCells
+				.Select(r => new { r.Category, Value = (int)Sql.Property<object>(r.Cells, "Y2010") })
+				.ToList()
+				.OrderBy(r => r.Category, StringComparer.Ordinal)
+				.Select(r => r.Value)
+				.ShouldBe(new[] { 20, 15 });
 
 			var throughInterface = source
 				.GroupBy(x => x.Category)
@@ -2476,13 +2517,13 @@ namespace Tests.Linq
 				.Cell("SumY2000")
 				.ShouldBe(10);
 			result[0]
-				.Cell("AtY2000") 
+				.Cell("AtY2000")
 				.ShouldBe(new DateTime(2000, 1, 1));
 			result[0]
 				.Cell("SumY2010")
 				.ShouldBeNull();
 			result[0]
-				.Cell("AtY2010") 
+				.Cell("AtY2010")
 				.ShouldBeNull();
 
 			result[1].Key.ShouldBe("B");
@@ -2490,7 +2531,7 @@ namespace Tests.Linq
 				.Cell("SumY2000")
 				.ShouldBeNull();
 			result[1]
-				.Cell("AtY2000") 
+				.Cell("AtY2000")
 				.ShouldBeNull();
 			result[1]
 				.Cell("SumY2010")
