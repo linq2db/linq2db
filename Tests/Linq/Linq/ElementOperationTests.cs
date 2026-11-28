@@ -90,7 +90,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void NestedFirstOrDefaultScalar2([DataSources(
-			TestProvName.AllAccess,
+			TestProvName.AllNativeAccess,
 			TestProvName.AllInformix,
 			TestProvName.AllOracle,
 			TestProvName.AllClickHouse,
@@ -160,7 +160,7 @@ namespace Tests.Linq
 
 		[Test]
 		[ThrowsRequiresCorrelatedSubquery]
-		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllAccess, TestProvName.AllMySql57, TestProvName.AllSybase, TestProvName.AllOracle11, TestProvName.AllMariaDB, TestProvName.AllDB2, ErrorMessage = ErrorHelper.Error_OUTER_Joins)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllNativeAccess, TestProvName.AllMySql57, TestProvName.AllSybase, TestProvName.AllOracle11, TestProvName.AllMariaDB, TestProvName.AllDB2, ErrorMessage = ErrorHelper.Error_OUTER_Joins)]
 		public void NestedFirstOrDefault4([DataSources(TestProvName.AllInformix, TestProvName.AllPostgreSQL9)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -222,6 +222,21 @@ namespace Tests.Linq
 					select db.Category.Select(zrp => zrp.CategoryName).FirstOrDefault();
 
 			var _ = q.ToList();
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/411")]
+		public void TakeOneSingleMatchesMaterializedFirst([NorthwindDataContext] string context)
+		{
+			using var db = new NorthwindDB(context);
+			var zz =
+					from e in db.Employee
+					select e;
+
+			var lst = zz.ToList();
+			var item1 = lst.Take(1).Single();
+			var item2 = zz.Take(1).Single();
+
+			Assert.That(item2.EmployeeID, Is.EqualTo(item1.EmployeeID));
 		}
 	}
 }

@@ -290,7 +290,7 @@ namespace Tests.Linq
 			TestProvName.AllSybase,
 			TestProvName.AllSQLite,
 			TestProvName.AllYdb,
-			TestProvName.AllAccess)]
+			TestProvName.AllNativeAccess)]
 			string context,
 			[Values] bool withParameters)
 		{
@@ -479,7 +479,7 @@ namespace Tests.Linq
 		public void SkipTake4([DataSources(
 			TestProvName.AllSQLite,
 			TestProvName.AllSybase,
-			TestProvName.AllAccess)]
+			TestProvName.AllNativeAccess)]
 			string context,
 			[Values] bool withParameters)
 		{
@@ -533,7 +533,7 @@ namespace Tests.Linq
 			ProviderName.SqlCe,
 			TestProvName.AllSybase,
 			TestProvName.AllSQLite,
-			TestProvName.AllAccess)]
+			TestProvName.AllNativeAccess)]
 			string context,
 			[Values] bool withParameters)
 		{
@@ -550,7 +550,7 @@ namespace Tests.Linq
 			ProviderName.SqlCe,
 			TestProvName.AllSybase,
 			TestProvName.AllSQLite,
-			TestProvName.AllAccess)]
+			TestProvName.AllNativeAccess)]
 			string context,
 			[Values] bool withParameters)
 		{
@@ -698,7 +698,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		public void TakeWithTies([IncludeDataSources(TestProvName.AllSqlServer)] string context, [Values] bool withParameters)
+		public void TakeWithTies([IncludeDataSources(TestProvName.AllSqlServer, TestProvName.AllAccessLibRed)] string context, [Values] bool withParameters)
 		{
 			using var db = GetDataContext(context, o => o.UseParameterizeTakeSkip(withParameters));
 			var q = db.Person.OrderBy(_ => _.FirstName).Take(50, TakeHints.WithTies | TakeHints.Percent).Select(_ => _);
@@ -713,7 +713,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		public void TakeWithTies2([IncludeDataSources(TestProvName.AllSqlServer)] string context, [Values] bool withParameters)
+		public void TakeWithTies2([IncludeDataSources(TestProvName.AllSqlServer, TestProvName.AllAccessLibRed)] string context, [Values] bool withParameters)
 		{
 			using var db = GetDataContext(context, o => o.UseParameterizeTakeSkip(withParameters));
 			var q = db.Person.OrderBy(_ => _.FirstName).Take(() => 50, TakeHints.WithTies | TakeHints.Percent).Select(_ => _);
@@ -730,16 +730,16 @@ namespace Tests.Linq
 		public void SkipTakeWithTies([IncludeDataSources(TestProvName.AllSqlServer)] string context)
 		{
 			using var db = GetDataContext(context);
-			Assert.Throws<LinqToDBException>(() => db.Person.Skip(1).Take(() => 50, TakeHints.WithTies | TakeHints.Percent).Select(_ => _).ToList());
+			Assert.That(() => db.Person.Skip(1).Take(() => 50, TakeHints.WithTies | TakeHints.Percent).Select(_ => _).ToList(), Throws.TypeOf<LinqToDBException>());
 
-			Assert.Throws<LinqToDBException>(() => db.Person.Take(() => 50, TakeHints.WithTies | TakeHints.Percent).Skip(1).Select(_ => _).ToList());
+			Assert.That(() => db.Person.Take(() => 50, TakeHints.WithTies | TakeHints.Percent).Skip(1).Select(_ => _).ToList(), Throws.TypeOf<LinqToDBException>());
 		}
 
 		[Test]
 		public void TakeWithHintsFails([IncludeDataSources(ProviderName.SqlCe, TestProvName.AllSQLite)] string context)
 		{
 			using var db = GetDataContext(context);
-			Assert.Throws<LinqToDBException>(() => db.Parent.Take(10, TakeHints.Percent).ToList());
+			Assert.That(() => db.Parent.Take(10, TakeHints.Percent).ToList(), Throws.TypeOf<LinqToDBException>());
 		}
 
 		[ActiveIssue("https://github.com/ydb-platform/ydb/issues/46197", Configuration = TestProvName.AllYdb, ErrorTypeName = "Ydb.Sdk.Ado.YdbException", ErrorMessage = "dq_opt_phy_finalizing.cpp",
@@ -862,7 +862,7 @@ namespace Tests.Linq
 			{
 				if (ReferenceEquals(null, obj)) return false;
 				if (ReferenceEquals(this, obj)) return true;
-				if (obj.GetType() != GetType()) return false;
+				if (obj.GetType() != typeof(TakeSkipClass)) return false;
 				return Equals((TakeSkipClass)obj);
 			}
 
@@ -1389,6 +1389,212 @@ namespace Tests.Linq
 			// case to run, and a first execution registers more than one miss.
 			if (skip > 1 || take > 1)
 				db.Parent.GetCacheMissCount().ShouldBe(cacheMissCount);
+		}
+
+		[AttributeUsage(AttributeTargets.Parameter)]
+		sealed class CorrelatedSubqueryDataSourcesAttribute : DataSourcesAttribute
+		{
+			public static string[] Unsupported = new[]
+			{
+				TestProvName.AllNativeAccess,
+				TestProvName.AllSQLite,
+				TestProvName.AllOracle,
+				TestProvName.AllMySql,
+				TestProvName.AllSybase,
+				TestProvName.AllSqlServer,
+				ProviderName.DB2,
+				ProviderName.SqlCe,
+				TestProvName.AllSapHana,
+			}.SelectMany(_ => _.Split(',')).ToArray();
+
+			public CorrelatedSubqueryDataSourcesAttribute(params string[] except) : base(
+				Unsupported.Concat(except.SelectMany(_ => _.Split(','))).ToArray())
+			{
+			}
+		}
+
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/269")]
+		public void CorrelatedSubqueryTakeAny([CorrelatedSubqueryDataSources(TestProvName.AllClickHouse)] string context)
+		{
+			using var db = GetDataContext(context);
+			var q = db.Patient
+					.Where(pat => db.Person
+						.Where(per => per.ID == pat.PersonID)
+						.OrderByDescending(per => per.FirstName)
+						.Select(c => c.Patient!.Diagnosis)
+						.Take(1)
+						.Any(_ => _.Contains("with")));
+
+			var e = Patient
+					.Where(pat => Person
+						.Where(per => per.ID == pat.PersonID)
+						.OrderByDescending(per => per.FirstName)
+						.Select(c => c.Patient!.Diagnosis)
+						.Take(1)
+						.Any(_ => _.Contains("with")));
+
+			AreEqual(e, q);
+		}
+
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/269")]
+		public void CorrelatedSubqueryDistinctAny([CorrelatedSubqueryDataSources(TestProvName.AllClickHouse)] string context)
+		{
+			using var db = GetDataContext(context);
+			var q = db.Patient
+					.Where(pat => db.Person
+						.Where(per => per.ID == pat.PersonID)
+						.OrderByDescending(per => per.FirstName)
+						.Select(c => c.Patient!.Diagnosis)
+						.Distinct()
+						.Any(_ => _.Contains("with")));
+
+			// DISTINCT should be optimized out
+			Assert.That(q.EnumQueries().All(x => !x.Select.IsDistinct), Is.True);
+
+			var e = Patient
+					.Where(pat => Person
+						.Where(per => per.ID == pat.PersonID)
+						.OrderByDescending(per => per.FirstName)
+						.Select(c => c.Patient!.Diagnosis)
+						.Distinct()
+						.Any(_ => _.Contains("with")));
+
+			AreEqual(e, q);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/269")]
+		public void CorrelatedSubquerySkipThenDistinctAny([CorrelatedSubqueryDataSources(TestProvName.AllClickHouse, TestProvName.AllYdb)] string context)
+		{
+			using var db = GetDataContext(context);
+			var q = db.Patient
+					.Where(pat => db.Person
+						.Where(per => per.ID == pat.PersonID)
+						.OrderByDescending(per => per.FirstName)
+						.Select(c => c.Patient!.Diagnosis)
+						.Skip(0)
+						.Distinct()
+						.Any(_ => _.Contains("with")));
+
+			var e = Patient
+					.Where(pat => Person
+						.Where(per => per.ID == pat.PersonID)
+						.OrderByDescending(per => per.FirstName)
+						.Select(c => c.Patient!.Diagnosis)
+						.Skip(0)
+						.Distinct()
+						.Any(_ => _.Contains("with")));
+
+			AreEqual(e, q);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/269")]
+		public void CorrelatedSubqueryDistinctThenSkipAny([CorrelatedSubqueryDataSources(TestProvName.AllClickHouse, TestProvName.AllYdb)] string context)
+		{
+			using var db = GetDataContext(context);
+			var q = db.Patient
+					.Where(pat => db.Person
+						.Where(per => per.ID == pat.PersonID)
+						.OrderByDescending(per => per.FirstName)
+						.Select(c => c.Patient!.Diagnosis)
+						.Distinct()
+						.Skip(0)
+						.Any(_ => _.Contains("with")));
+
+			var e = Patient
+					.Where(pat => Person
+						.Where(per => per.ID == pat.PersonID)
+						.OrderByDescending(per => per.FirstName)
+						.Select(c => c.Patient!.Diagnosis)
+						.Distinct()
+						.Skip(0)
+						.Any(_ => _.Contains("with")));
+
+			AreEqual(e, q);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/269")]
+		public void CorrelatedSubquerySkipAny([CorrelatedSubqueryDataSources(TestProvName.AllClickHouse, TestProvName.AllYdb)] string context)
+		{
+			using var db = GetDataContext(context);
+			var q = db.Patient
+					.Where(pat => db.Person
+						.Where(per => per.ID == pat.PersonID)
+						.OrderByDescending(per => per.FirstName)
+						.Select(c => c.Patient!.Diagnosis)
+						.Skip(0)
+						.Any(_ => _.Contains("with")));
+
+			var e = Patient
+					.Where(pat => Person
+						.Where(per => per.ID == pat.PersonID)
+						.OrderByDescending(per => per.FirstName)
+						.Select(c => c.Patient!.Diagnosis)
+						.Skip(0)
+						.Any(_ => _.Contains("with")));
+
+			AreEqual(e, q);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/2785")]
+		public void TakeOnSelfJoinProjection([IncludeDataSources(TestProvName.AllOracle, TestProvName.AllClickHouse)] string context)
+		{
+			using var db = GetDataContext(context);
+			var query = from a in db.Person
+						join b in  db.Person on a.ID equals b.ID
+						select new { Id = a.ID, Id2 = b.ID };
+
+			var res = query.Take(10).ToList();
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/2785")]
+		public void OrderByAfterTakeOnSelfJoinProjection([IncludeDataSources(TestProvName.AllOracle, TestProvName.AllClickHouse)] string context)
+		{
+			using var db = GetDataContext(context);
+			var query = from a in db.Person
+						join b in  db.Person on a.ID equals b.ID
+						select new { Id = a.ID, Id2 = b.ID };
+
+			query.Take(10).OrderBy(_ => _.Id2).ToList();
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/817")]
+		public void TakeWithoutOrderEmptyProjection([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			var result = db.GetTable<Person>().Take(1).Select(_ => new { }).ToList();
+
+			Assert.That(result, Has.Count.EqualTo(1));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/817")]
+		public void SkipWithoutOrderEmptyProjection([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			var cnt = db.GetTable<Person>().Count();
+
+			var result = db.GetTable<Person>().Skip(1).Select(_ => new { }).ToList();
+
+			Assert.That(result, Has.Count.EqualTo(cnt - 1));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/817")]
+		public void SkipTakeWithoutOrderEmptyProjection([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			var result = db.GetTable<Person>().Skip(1).Take(1).Select(_ => new { }).ToList();
+
+			Assert.That(result, Has.Count.EqualTo(1));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/817")]
+		public void SkipZeroTakeWithoutOrderEmptyProjection([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			var result = db.GetTable<Person>().Skip(0).Take(1).Select(_ => new { }).ToList();
+
+			Assert.That(result, Has.Count.EqualTo(1));
 		}
 	}
 }
