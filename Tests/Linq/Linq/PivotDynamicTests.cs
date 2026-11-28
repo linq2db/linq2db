@@ -1122,7 +1122,14 @@ namespace Tests.Linq
 				() => pivoted
 					.Where(r => r.Cells.Get<Uri>("Y2010") != null)
 					.ToList(),
-				Throws.TypeOf<LinqToDBException>().With.Message.Contains(Message(ErrorHelper.Pivot.Error_PivotCellType, "Y2010", typeof(Uri))));
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains(Message(ErrorHelper.Pivot.Error_PivotCellType, "Y2010", "Uri")));
+
+			// A nullable read type is named as the query writes it.
+			Assert.That(
+				() => pivoted
+					.Where(r => r.Cells.Get<DateTime?>("Y2010") != null)
+					.ToList(),
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains(Message(ErrorHelper.Pivot.Error_PivotCellType, "Y2010", "DateTime?")));
 
 			Assert.That(
 				() => pivoted
@@ -1130,7 +1137,7 @@ namespace Tests.Linq
 						(row, name, value) => new { row.Key, Value = value },
 						x => x.Cells.Get<Uri>("Y2010"))
 					.ToList(),
-				Throws.TypeOf<LinqToDBException>().With.Message.Contains(Message(ErrorHelper.Pivot.Error_PivotCellType, "Y2010", typeof(Uri))));
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains(Message(ErrorHelper.Pivot.Error_PivotCellType, "Y2010", "Uri")));
 
 			// Kept NULLs leave no filter, so the column alone reports it.
 			Assert.That(
@@ -1140,7 +1147,7 @@ namespace Tests.Linq
 						(row, name, value) => new { row.Key, Value = value },
 						x => x.Cells.Get<Uri>("Y2010"))
 					.ToList(),
-				Throws.TypeOf<LinqToDBException>().With.Message.Contains(Message(ErrorHelper.Pivot.Error_PivotCellType, "Y2010", typeof(Uri))));
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains(Message(ErrorHelper.Pivot.Error_PivotCellType, "Y2010", "Uri")));
 
 			var absent = Message(ErrorHelper.Pivot.Error_PivotCellNotFound, "Y2099");
 
@@ -1348,7 +1355,7 @@ namespace Tests.Linq
 				.ToList()
 				.ShouldBe(new[] { 0, 0 });
 
-			var expected = Message(ErrorHelper.Pivot.Error_PivotCellType, "Y2010", typeof(Uri));
+			var expected = Message(ErrorHelper.Pivot.Error_PivotCellType, "Y2010", "Uri");
 
 			var asUri = pivoted
 				.Unpivot(
@@ -2064,7 +2071,7 @@ namespace Tests.Linq
 				() => categories
 					.SelectMany(c => asUri.Where(u => u.Key == c).Select(u => u.Value))
 					.ToList(),
-				Throws.TypeOf<LinqToDBException>().With.Message.Contains(Message(ErrorHelper.Pivot.Error_PivotCellType, "Y2000", typeof(Uri))));
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains(Message(ErrorHelper.Pivot.Error_PivotCellType, "Y2000", "Uri")));
 		}
 
 		/// <summary>An empty <c>DefaultIfEmpty</c> over an unpivot with a converted cell read reads the type's default.</summary>

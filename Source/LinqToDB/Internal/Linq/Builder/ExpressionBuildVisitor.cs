@@ -2751,7 +2751,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				return cell;
 
 			if (!HasConversion(cell.Type, type))
-				return new SqlErrorExpression(read, string.Format(CultureInfo.InvariantCulture, ErrorHelper.Pivot.Error_PivotCellType, name, type), type, true);
+				return new SqlErrorExpression(read, string.Format(CultureInfo.InvariantCulture, ErrorHelper.Pivot.Error_PivotCellType, name, type.DisplayName(fullName: false)), type, true);
 
 			using (UsingBuildPurpose(BuildPurpose.Sql))
 				return Visit(Expression.MakeUnary(conversion, cell, type));
