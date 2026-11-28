@@ -1,9 +1,11 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Linq;
 
 using LinqToDB;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Mapping;
+using LinqToDB.Remote;
 using LinqToDB.SqlQuery;
 
 using NUnit.Framework;
@@ -96,6 +98,58 @@ namespace Tests.Linq
 
 			GetCurrentBaselines()
 				.ShouldMatch(CastPattern);
+		}
+
+		// type inference does not read a unary node's own type, so only a serializer round trip guards that half
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6055")]
+		public void BinaryAndUnaryKeepDbDataTypeOverTheWire()
+		{
+			// The serializer is internal and the test assembly sees no internals, so it is reached by reflection.
+			var assembly            = typeof(DataOptions).Assembly;
+			var serializer          = assembly.GetType("LinqToDB.Internal.Remote.LinqServiceSerializer", throwOnError: true)!;
+			var serializationSchema = (MappingSchema)assembly.GetType("LinqToDB.Internal.Remote.SerializationMappingSchema", throwOnError: true)!.GetField("Instance")!.GetValue(null)!;
+			var serialize           = serializer.GetMethod("Serialize",   [typeof(MappingSchema), typeof(SqlStatement), typeof(IReadOnlyParameterValues), typeof(IReadOnlyCollection<string>), typeof(DataOptions)])!;
+			var deserialize         = serializer.GetMethod("Deserialize", [typeof(MappingSchema), typeof(MappingSchema), typeof(DataOptions), typeof(string)])!;
+
+			DbDataType[] types =
+			[
+				new(typeof(decimal), DataType.Decimal,  null,             null, 10,   2),
+				new(typeof(decimal), DataType.Decimal,  "numeric(38, 6)", null, 38,   6),
+				new(typeof(string),  DataType.NVarChar, "nvarchar(50)",   50,   null, null),
+				new(typeof(long),    DataType.Int64),
+			];
+
+			var query    = new SelectQuery();
+			var expected = new List<ISqlExpression>();
+
+			foreach (var type in types)
+			{
+				foreach (var operation in new[] { "+", "-", "*", "/", "%", "&", "|", "^", "||" })
+					expected.Add(new SqlBinaryExpression(type, new SqlValue(type, null), operation, new SqlValue(type, null), Precedence.Additive));
+
+				foreach (var operation in Enum.GetValues<SqlUnaryOperation>())
+					expected.Add(new SqlUnaryExpression(type, new SqlValue(type, null), operation, Precedence.Unary));
+			}
+
+			foreach (var e in expected)
+				query.Select.AddNew(e);
+
+			var dataOptions = new DataOptions();
+			var text        = (string)serialize.Invoke(null, [serializationSchema, new SqlSelectStatement(query), null, null, dataOptions])!;
+			var columns     = ((LinqServiceQuery)deserialize.Invoke(null, [serializationSchema, MappingSchema.Default, dataOptions, text])!).Statement.SelectQuery!.Select.Columns;
+
+			columns.Count.ShouldBe(expected.Count);
+
+			for (var i = 0; i < expected.Count; i++)
+			{
+				var actual = columns[i].Expression;
+
+				switch (expected[i])
+				{
+					case SqlBinaryExpression b: actual.ShouldBeOfType<SqlBinaryExpression>().Type.ShouldBe(b.Type); break;
+					case SqlUnaryExpression  u: actual.ShouldBeOfType<SqlUnaryExpression >().Type.ShouldBe(u.Type); break;
+				}
+			}
 		}
 	}
 }
