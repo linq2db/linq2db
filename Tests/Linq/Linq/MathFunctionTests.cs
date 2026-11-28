@@ -2034,7 +2034,8 @@ namespace Tests.Linq
 					ToEvenPrecision = Sql.AsSql(Sql.RoundToEven(r.D, r.P)),
 				});
 
-			// PostgreSQL's POWER and SQLite's REAL return these through a double, which .NET 11 converts to decimal exactly
+			// PostgreSQL's POWER, SQLite's REAL and the Double Round / Int / ^ of Jet and ACE return these through a double,
+			// which .NET 11 converts to decimal exactly
 			AssertQueryWithinDelta(query);
 		}
 
