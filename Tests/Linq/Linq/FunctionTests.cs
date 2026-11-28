@@ -413,6 +413,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
+		[NoBaselines("Client-side Guid generation", Configurations = [TestProvName.AllAccessLibRed])]
 		public void NewGuid1(
 			[DataSources(
 				ProviderName.DB2,
@@ -421,7 +422,7 @@ namespace Tests.Linq
 				TestProvName.AllPostgreSQL12Minus,
 				TestProvName.AllSQLite,
 				TestProvName.AllSapHana,
-				TestProvName.AllAccess)]
+				TestProvName.AllNativeAccess)]
 			string context)
 		{
 			using var db = GetDataContext(context);
@@ -436,7 +437,7 @@ namespace Tests.Linq
 				ProviderName.DB2,
 				TestProvName.AllInformix,
 				TestProvName.AllSQLite,
-				TestProvName.AllAccess)]
+				TestProvName.AllNativeAccess)]
 			string context)
 		{
 			using var db = GetDataContext(context);
@@ -679,8 +680,8 @@ namespace Tests.Linq
 			[Column] public string? Name { get; set; }
 		}
 
-		[Test]
-		public void Issue3543Test([IncludeDataSources(true, TestProvName.AllClickHouse)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3543")]
+		public void SubstringWithNestedIndexOfPositions([IncludeDataSources(true, TestProvName.AllClickHouse)] string context)
 		{
 			using var db = GetDataContext(context);
 			using var tags = db.CreateLocalTable<TagsTable>();
