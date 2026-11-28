@@ -506,7 +506,7 @@ namespace Tests.Analyzers.Internal
 				.WithLocation(0)
 				.WithArguments("'context' is in scope: read 'context?.MappingSchema ?? builder.MappingSchema' instead of the data context's MappingSchema"));
 
-		// A var local is nullable by declaration; its initializer decides which form is suggested.
+		// A var local is nullable by declaration; its flow state at the read decides which form is suggested.
 		[Test]
 		public Task VarCarrierSuggestionFollowsFlowState() => AnalyzerVerifier<BuildContextMappingSchemaAnalyzer>.VerifyAsync(
 			Code("""
@@ -1058,6 +1058,135 @@ namespace Tests.Analyzers.Internal
 				.WithLocation(0)
 				.WithArguments("'context' is in scope: read 'context.MappingSchema' instead of the data context's MappingSchema"));
 
+		// A nullable descriptor ranks below a definite context, though a definite descriptor would outrank it.
+		[Test]
+		public Task DefiniteContextOutranksNullableDescriptor() => AnalyzerVerifier<BuildContextMappingSchemaAnalyzer>.VerifyAsync(
+			Code("""
+				static class Helper
+				{
+					public static MappingSchema M(ExpressionBuilder builder, EntityDescriptor? descriptor, IBuildContext context) => {|#0:builder.MappingSchema|};
+				}
+			"""),
+			new DiagnosticResult("LINQ2DB0010", DiagnosticSeverity.Warning)
+				.WithLocation(0)
+				.WithArguments("'context' is in scope: read 'context.MappingSchema' instead of the data context's MappingSchema"));
+
+		// A nullable query root ranks below a definite context reference.
+		[Test]
+		public Task DefiniteContextRefOutranksNullableQueryRoot() => AnalyzerVerifier<BuildContextMappingSchemaAnalyzer>.VerifyAsync(
+			Code("""
+				static class Helper
+				{
+					public static MappingSchema M(ExpressionBuilder builder, SqlQueryRootExpression? root, ContextRefExpression contextRef) => {|#0:builder.MappingSchema|};
+				}
+			"""),
+			new DiagnosticResult("LINQ2DB0010", DiagnosticSeverity.Warning)
+				.WithLocation(0)
+				.WithArguments("'contextRef' is in scope: read 'contextRef.BuildContext.MappingSchema' instead of the data context's MappingSchema"));
+
+		// A nullable context reference ranks below a definite context, even as a parameter against a local.
+		[Test]
+		public Task DefiniteContextOutranksNullableContextRef() => AnalyzerVerifier<BuildContextMappingSchemaAnalyzer>.VerifyAsync(
+			Code("""
+				static class Helper
+				{
+					public static MappingSchema M(ExpressionBuilder builder, ContextRefExpression? contextRef, object o)
+					{
+						var context = (IBuildContext)o;
+
+						return {|#0:builder.MappingSchema|};
+					}
+				}
+			"""),
+			new DiagnosticResult("LINQ2DB0010", DiagnosticSeverity.Warning)
+				.WithLocation(0)
+				.WithArguments("'context' is in scope: read 'context.MappingSchema' instead of the data context's MappingSchema"));
+
+		// A nullable context ranks below a definite context reference, even as a parameter against a local.
+		[Test]
+		public Task DefiniteContextRefOutranksNullableContext() => AnalyzerVerifier<BuildContextMappingSchemaAnalyzer>.VerifyAsync(
+			Code("""
+				static class Helper
+				{
+					public static MappingSchema M(ExpressionBuilder builder, IBuildContext? context, object o)
+					{
+						var contextRef = (ContextRefExpression)o;
+
+						return {|#0:builder.MappingSchema|};
+					}
+				}
+			"""),
+			new DiagnosticResult("LINQ2DB0010", DiagnosticSeverity.Warning)
+				.WithLocation(0)
+				.WithArguments("'contextRef' is in scope: read 'contextRef.BuildContext.MappingSchema' instead of the data context's MappingSchema"));
+
+		// The variable being assigned a value built from the read is still null there: a definite source wins over it.
+		[Test]
+		public Task SuggestionPrefersDefiniteContextOverPendingTarget() => AnalyzerVerifier<BuildContextMappingSchemaAnalyzer>.VerifyAsync(
+			Code("""
+				static class Helper
+				{
+					static IBuildContext Wrap(MappingSchema mappingSchema) => null!;
+
+					public static object M(ExpressionBuilder builder, System.Func<IBuildContext> build)
+					{
+						var            sequence = build();
+						IBuildContext? pending  = null;
+
+						pending = Wrap({|#0:builder.MappingSchema|});
+
+						return pending;
+					}
+				}
+			"""),
+			new DiagnosticResult("LINQ2DB0010", DiagnosticSeverity.Warning)
+				.WithLocation(0)
+				.WithArguments("'sequence' is in scope: read 'sequence.MappingSchema' instead of the data context's MappingSchema"));
+
+		// A variable assigned a value that holds the read ranks below every other carrier, definite or not.
+		[Test]
+		public Task AssignmentTargetRanksBelowEveryOtherCarrier() => AnalyzerVerifier<BuildContextMappingSchemaAnalyzer>.VerifyAsync(
+			Code("""
+				static class Helper
+				{
+					static MappingSchema Adjust(MappingSchema mappingSchema) => mappingSchema;
+
+					public static object M(ExpressionBuilder builder, IBuildContext sequence)
+					{
+						MappingSchema schema = sequence.MappingSchema;
+
+						schema = Adjust({|#0:builder.MappingSchema|});
+
+						return schema;
+					}
+				}
+			"""),
+			new DiagnosticResult("LINQ2DB0010", DiagnosticSeverity.Warning)
+				.WithLocation(0)
+				.WithArguments("'sequence' is in scope: read 'sequence.MappingSchema' instead of the data context's MappingSchema"));
+
+		// Ranked last, the assignment target is still a carrier: alone in scope, it is the one suggested.
+		[Test]
+		public Task AssignmentTargetIsStillACarrierWhenAlone() => AnalyzerVerifier<BuildContextMappingSchemaAnalyzer>.VerifyAsync(
+			Code("""
+				static class Helper
+				{
+					static IBuildContext Wrap(MappingSchema mappingSchema) => null!;
+
+					public static object M(ExpressionBuilder builder)
+					{
+						IBuildContext? pending = null;
+
+						pending = Wrap({|#0:builder.MappingSchema|});
+
+						return pending;
+					}
+				}
+			"""),
+			new DiagnosticResult("LINQ2DB0010", DiagnosticSeverity.Warning)
+				.WithLocation(0)
+				.WithArguments("'pending' is in scope: read 'pending?.MappingSchema ?? builder.MappingSchema' instead of the data context's MappingSchema"));
+
 		// Every way of writing to the local ends the copy: a tuple target, a ref argument and a ref alias.
 		[Test]
 		public Task WrittenLocalCopyIsNoLiveRead() => Verify("""
@@ -1115,6 +1244,7 @@ namespace Tests.Analyzers.Internal
 			new DiagnosticResult("LINQ2DB0010", DiagnosticSeverity.Warning)
 				.WithLocation(0)
 				.WithArguments("'root' is in scope: read 'root.MappingSchema' instead of the data context's MappingSchema"));
+
 		// A tuple is a write only as a deconstruction target; as a value it leaves the copy alone.
 		[Test]
 		public Task TupleValueIsNoWrite() => Verify("""
@@ -1299,6 +1429,468 @@ namespace Tests.Analyzers.Internal
 			new DiagnosticResult("LINQ2DB0010", DiagnosticSeverity.Warning)
 				.WithLocation(1)
 				.WithArguments("'context' is in scope: read 'context.MappingSchema' instead of the data context's MappingSchema"));
+
+		// A local taken from Parent ranks below any other local, whichever is declared first.
+		[Test]
+		public Task SuggestionPrefersLocalsNotTakenFromParent() => AnalyzerVerifier<BuildContextMappingSchemaAnalyzer>.VerifyAsync(
+			Code("""
+				static class Helper
+				{
+					public static object ParentFirst(ExpressionBuilder builder, object o, object p)
+					{
+						var outer = ((IBuildContext)o).Parent!;
+						var inner = (IBuildContext)p;
+
+						return {|#0:builder.MappingSchema|};
+					}
+
+					public static object ParentLast(ExpressionBuilder builder, object o, object p)
+					{
+						var inner = (IBuildContext)p;
+						var outer = ((IBuildContext)o).Parent!;
+
+						return {|#1:builder.MappingSchema|};
+					}
+				}
+			"""),
+			new DiagnosticResult("LINQ2DB0010", DiagnosticSeverity.Warning)
+				.WithLocation(0)
+				.WithArguments("'inner' is in scope: read 'inner.MappingSchema' instead of the data context's MappingSchema"),
+			new DiagnosticResult("LINQ2DB0010", DiagnosticSeverity.Warning)
+				.WithLocation(1)
+				.WithArguments("'inner' is in scope: read 'inner.MappingSchema' instead of the data context's MappingSchema"));
+
+		// A descriptor outranks a context, even as a local against a parameter.
+		[Test]
+		public Task SuggestionPrefersDescriptorsOverContexts() => AnalyzerVerifier<BuildContextMappingSchemaAnalyzer>.VerifyAsync(
+			Code("""
+				static class Helper
+				{
+					public static object M(ExpressionBuilder builder, IBuildContext context, object o)
+					{
+						var descriptor = (EntityDescriptor)o;
+
+						return {|#0:builder.MappingSchema|};
+					}
+				}
+			"""),
+			new DiagnosticResult("LINQ2DB0010", DiagnosticSeverity.Warning)
+				.WithLocation(0)
+				.WithArguments("'descriptor' is in scope: read 'descriptor.MappingSchema' instead of the data context's MappingSchema"));
+
+		// A field or property initializer is no build step: it has no parameter or local in reach.
+		[Test]
+		public Task InitializerReadIsSilent() => Verify("""
+				sealed class SchemaDefaults
+				{
+					static readonly ExpressionBuilder Builder = null!;
+
+					public static readonly MappingSchema Schema = Builder.MappingSchema;
+
+					public MappingSchema Instance { get; } = Builder.MappingSchema;
+				}
+			""");
+
+		// A root capturing the live schema through its own Builder in its constructor is a capture point too.
+		[Test]
+		public Task CtorCapturingThroughOwnBuilderOnRootIsSilent() => Verify("""
+				sealed class RootSelectContext : BuildContextBase
+				{
+					readonly MappingSchema _mappingSchema;
+
+					public RootSelectContext(ExpressionBuilder builder) : base(builder)
+					{
+						_mappingSchema = Builder.MappingSchema;
+					}
+
+					public override MappingSchema MappingSchema => _mappingSchema;
+				}
+			""");
+
+		// A cast hides neither the fallback nor Parent, on either operand.
+		[Test]
+		public Task CastsAreTransparentToTheFallback() => Verify("""
+				static class Helper
+				{
+					public static MappingSchema CastRead(ExpressionBuilder builder, IBuildContext? context) => context?.MappingSchema ?? (MappingSchema)builder.MappingSchema;
+
+					public static MappingSchema CastOperand(ExpressionBuilder builder, IBuildContext? context) => (MappingSchema?)context?.MappingSchema ?? builder.MappingSchema;
+
+					public static MappingSchema CastParent(ExpressionBuilder builder, IBuildContext? parent, IBuildContext context) => ((IBuildContext?)parent)?.MappingSchema ?? {|LINQ2DB0010:builder.MappingSchema|};
+				}
+			""");
+
+		// The builder namespace's sub-namespaces are covered too.
+		[Test]
+		public Task BuilderSubNamespaceIsCovered() => Verify("""
+				namespace Visitors
+				{
+					static class Helper
+					{
+						public static object M(ExpressionBuilder builder, IBuildContext context) => {|LINQ2DB0010:builder.MappingSchema|};
+					}
+				}
+			""");
+
+		// Only a source's schema on the left is the fallback: a data context's, Parent's, a non-schema value or a
+		// computed one is not.
+		[Test]
+		public Task OnlyASourceSchemaOnTheLeftIsTheFallback() => Verify("""
+				static class Helper
+				{
+					public static MappingSchema NullableDataContext(ExpressionBuilder builder, IDataContext? dataContext, IBuildContext context) => dataContext?.MappingSchema ?? {|LINQ2DB0010:builder.MappingSchema|};
+
+					public static MappingSchema DataContext(ExpressionBuilder builder, IDataContext dataContext, IBuildContext context) => dataContext.MappingSchema ?? {|LINQ2DB0010:builder.MappingSchema|};
+
+					public static MappingSchema ParentParameter(ExpressionBuilder builder, IBuildContext parent, IBuildContext context) => parent.MappingSchema ?? {|LINQ2DB0010:builder.MappingSchema|};
+
+					public static object Value(ExpressionBuilder builder, object? value, IBuildContext? context) => value ?? {|LINQ2DB0010:builder.MappingSchema|};
+
+					public static MappingSchema Conditional(ExpressionBuilder builder, bool flag, MappingSchema? hint, IBuildContext context) => (flag ? hint : null) ?? {|LINQ2DB0010:builder.MappingSchema|};
+				}
+			""");
+
+		// Only a context's own schema field or MappingSchema property, assigned in its constructor or returned by its getter,
+		// is a definition site: any other type, member, target or method reads the live schema like a build step.
+		[Test]
+		public Task DefinitionSiteIsOnlyTheContextsOwnSchema() => AnalyzerVerifier<BuildContextMappingSchemaAnalyzer>.VerifyAsync(
+			Code("""
+				sealed class SchemaHolder
+				{
+					public MappingSchema? Schema;
+
+					public MappingSchema? MappingSchema { get; set; }
+				}
+
+				sealed class SchemaCache
+				{
+					readonly IBuildContext _context;
+					readonly MappingSchema _schema;
+
+					public SchemaCache(ExpressionBuilder builder, IBuildContext context)
+					{
+						_context = context;
+						_schema  = {|#0:builder.MappingSchema|};
+					}
+				}
+
+				sealed class SourceContext : BuildContextBase
+				{
+					readonly IBuildContext _sequence;
+					readonly object        _tag;
+
+					public SourceContext(ExpressionBuilder builder, IBuildContext sequence, MappingSchema mappingSchema, SchemaHolder holder) : base(builder)
+					{
+						MappingSchema local;
+
+						_sequence            = sequence;
+						_tag                 = {|#1:builder.MappingSchema|};
+						holder.Schema        = {|#2:builder.MappingSchema|};
+						holder.MappingSchema = {|#3:builder.MappingSchema|};
+						Other                = {|#4:builder.MappingSchema|};
+						local                = {|#5:builder.MappingSchema|};
+					}
+
+					public object Other { get; set; } = null!;
+
+					public override MappingSchema MappingSchema => _sequence.MappingSchema;
+
+					public object Schema => {|#6:Builder.MappingSchema|};
+				}
+
+				sealed class CachingContext : BuildContextBase
+				{
+					MappingSchema? _cache;
+
+					public CachingContext(ExpressionBuilder builder) : base(builder) { }
+
+					public override MappingSchema MappingSchema => Builder.MappingSchema;
+
+					public void Capture(ExpressionBuilder builder, IBuildContext context) { _cache = {|#7:builder.MappingSchema|}; }
+				}
+			"""),
+			new DiagnosticResult("LINQ2DB0010", DiagnosticSeverity.Warning)
+				.WithLocation(0)
+				.WithArguments("'context' is in scope: read 'context.MappingSchema' instead of the data context's MappingSchema"),
+			new DiagnosticResult("LINQ2DB0010", DiagnosticSeverity.Warning)
+				.WithLocation(1)
+				.WithArguments("'mappingSchema' is in scope: read 'mappingSchema' instead of the data context's MappingSchema"),
+			new DiagnosticResult("LINQ2DB0010", DiagnosticSeverity.Warning)
+				.WithLocation(2)
+				.WithArguments("'mappingSchema' is in scope: read 'mappingSchema' instead of the data context's MappingSchema"),
+			new DiagnosticResult("LINQ2DB0010", DiagnosticSeverity.Warning)
+				.WithLocation(3)
+				.WithArguments("'mappingSchema' is in scope: read 'mappingSchema' instead of the data context's MappingSchema"),
+			new DiagnosticResult("LINQ2DB0010", DiagnosticSeverity.Warning)
+				.WithLocation(4)
+				.WithArguments("'mappingSchema' is in scope: read 'mappingSchema' instead of the data context's MappingSchema"),
+			new DiagnosticResult("LINQ2DB0010", DiagnosticSeverity.Warning)
+				.WithLocation(5)
+				.WithArguments("'mappingSchema' is in scope: read 'mappingSchema' instead of the data context's MappingSchema"),
+			new DiagnosticResult("LINQ2DB0010", DiagnosticSeverity.Warning)
+				.WithLocation(6)
+				.WithArguments("'MappingSchema' is in scope: read 'MappingSchema' instead of the data context's MappingSchema"),
+			new DiagnosticResult("LINQ2DB0010", DiagnosticSeverity.Warning)
+				.WithLocation(7)
+				.WithArguments("'context' is in scope: read 'context.MappingSchema' instead of the data context's MappingSchema"));
+
+		// A live lookup is matched by name and declaring class; an extension block's member by the class around the block.
+		[Test]
+		public Task LiveLookupIsMatchedByNameAndDeclaringClass() => Verify("""
+				static class MappingExtensions
+				{
+					extension(System.Type type)
+					{
+						public object? GetTableFunctionAttribute(MappingSchema mappingSchema) => null;
+					}
+
+					public static object? Describe(object expression, MappingSchema mappingSchema) => null;
+				}
+
+				sealed class SomeBuilder : MethodCallBuilder
+				{
+					protected override object BuildMethodCall(ExpressionBuilder builder, object methodCall)
+					{
+						var attribute = typeof(object).GetTableFunctionAttribute(builder.MappingSchema);
+
+						return MappingExtensions.Describe(methodCall, {|LINQ2DB0010:builder.MappingSchema|}) ?? attribute!;
+					}
+				}
+			""");
+
+		// A Builder on a type that is no context leads to no source.
+		[Test]
+		public Task ReadThroughNonContextBuilderIsSilent() => Verify("""
+				sealed class BuilderHolder
+				{
+					public ExpressionBuilder Builder { get; } = null!;
+
+					public object Read() => Builder.MappingSchema;
+				}
+			""");
+
+		// A static function's own parameters are carriers inside it.
+		[Test]
+		public Task StaticFunctionSeesItsOwnParameters() => Verify("""
+				static class Helper
+				{
+					public static object M(ExpressionBuilder builder)
+					{
+						System.Func<ExpressionBuilder, IBuildContext, object> lambda = static (b, context) => {|LINQ2DB0010:b.MappingSchema|};
+
+						static object Local(ExpressionBuilder b, IBuildContext context) => {|LINQ2DB0010:b.MappingSchema|};
+
+						return lambda(builder, null!) ?? Local(builder, null!);
+					}
+				}
+			""");
+
+		// A static member and an enclosing type's member are no source of this context.
+		[Test]
+		public Task StaticAndEnclosingTypeMembersAreNoSource() => Verify("""
+				sealed class SharedContext : BuildContextBase
+				{
+					static readonly IBuildContext SharedField = null!;
+
+					static IBuildContext SharedProperty => null!;
+
+					public SharedContext(ExpressionBuilder builder) : base(builder) { }
+
+					public override MappingSchema MappingSchema => Builder.MappingSchema;
+
+					public object Read(ExpressionBuilder builder) => builder.MappingSchema;
+				}
+
+				sealed class OuterContext : BuildContextBase
+				{
+					readonly IBuildContext _source;
+
+					public OuterContext(ExpressionBuilder builder, IBuildContext source) : base(builder) { _source = source; }
+
+					public IBuildContext Source => _source;
+
+					public override MappingSchema MappingSchema => _source.MappingSchema;
+
+					sealed class NestedContext : BuildContextBase
+					{
+						public NestedContext(ExpressionBuilder builder) : base(builder) { }
+
+						public override MappingSchema MappingSchema => Builder.MappingSchema;
+
+						public object Read(ExpressionBuilder builder) => builder.MappingSchema;
+					}
+				}
+			""");
+
+		// A root getter and a source member count where they are inherited from a base context too.
+		[Test]
+		public Task InheritedRootGetterAndSourceMemberCount() => AnalyzerVerifier<BuildContextMappingSchemaAnalyzer>.VerifyAsync(
+			Code("""
+				abstract class RootBase : BuildContextBase
+				{
+					protected RootBase(ExpressionBuilder builder) : base(builder) { }
+
+					public override MappingSchema MappingSchema => Builder.MappingSchema;
+				}
+
+				sealed class DerivedRootContext : RootBase
+				{
+					public DerivedRootContext(ExpressionBuilder builder) : base(builder) { }
+
+					public object Read(ExpressionBuilder builder) => builder.MappingSchema;
+				}
+
+				abstract class SourceBase : BuildContextBase
+				{
+					protected SourceBase(ExpressionBuilder builder, IBuildContext sequence) : base(builder) { Sequence = sequence; }
+
+					protected IBuildContext Sequence { get; }
+				}
+
+				sealed class DerivedSourceContext : SourceBase
+				{
+					public DerivedSourceContext(ExpressionBuilder builder, IBuildContext sequence) : base(builder, sequence) { }
+
+					public override MappingSchema MappingSchema => {|#0:Builder.MappingSchema|};
+				}
+			"""),
+			new DiagnosticResult("LINQ2DB0010", DiagnosticSeverity.Warning)
+				.WithLocation(0)
+				.WithArguments("'DerivedSourceContext' holds the source 'Sequence': return its MappingSchema instead of the data context's"));
+
+		// A local copy is a live read only when copied from the builder, and only a write to that local ends it.
+		[Test]
+		public Task LocalCopyIsFollowedOnlyFromTheBuilder() => Verify("""
+				sealed class DataContextHolder
+				{
+					public IDataContext? dc;
+				}
+
+				static class Helper
+				{
+					public static object NotFromBuilder(ExpressionBuilder builder, IDataContext dataContext, IBuildContext sequence)
+					{
+						var dc = dataContext;
+						return dc.MappingSchema;
+					}
+
+					public static object NamesakeWritten(ExpressionBuilder builder, IBuildContext sequence, IDataContext other)
+					{
+						var dc     = builder.DataContext;
+						var holder = new DataContextHolder { dc = other };
+						return {|LINQ2DB0010:dc.MappingSchema|};
+					}
+				}
+			""");
+
+		// An alias is a schema-typed MappingSchema property in the builder namespace.
+		[Test]
+		public Task AliasIsASchemaPropertyInTheBuilderNamespace() => AnalyzerVerifier<BuildContextMappingSchemaAnalyzer>.VerifyAsync(Code("""
+				sealed class ObjectAlias
+				{
+					public IDataContext DataContext = null!;
+
+					public object MappingSchema => DataContext.MappingSchema;
+				}
+
+				static class Helper
+				{
+					public static object A(ObjectAlias                 owner, IBuildContext context) => owner.MappingSchema;
+					public static object B(LinqToDB.Remote.RemoteAlias owner, IBuildContext context) => owner.MappingSchema;
+				}
+			""") + """
+
+			namespace LinqToDB.Remote
+			{
+				sealed class RemoteAlias
+				{
+					public IDataContext DataContext = null!;
+
+					public LinqToDB.Mapping.MappingSchema MappingSchema => DataContext.MappingSchema;
+				}
+			}
+			""");
+
+		// An alias is resolved by the type its getter's receiver has where the getter sees it: through an inherited interface
+		// member and past a setter, but not through a cast or a constructor parameter the getter cannot see.
+		[Test]
+		public Task AliasReceiverIsResolvedAsTheGetterSeesIt() => Verify("""
+				interface IDataContextHolder
+				{
+					IDataContext DataContext { get; }
+				}
+
+				interface IDataContextOwner : IDataContextHolder { }
+
+				sealed class InterfaceAlias
+				{
+					public IDataContextOwner Owner = null!;
+
+					public MappingSchema MappingSchema => Owner.DataContext.MappingSchema;
+				}
+
+				sealed class SetterFirstAlias
+				{
+					public IDataContext DataContext = null!;
+
+					public MappingSchema MappingSchema { set { } get => DataContext.MappingSchema; }
+				}
+
+				sealed class DescriptorBackedDataContext : IDataContext
+				{
+					readonly object _descriptor = null!;
+
+					public MappingSchema MappingSchema { get => ((EntityDescriptor)_descriptor).MappingSchema; set { } }
+				}
+
+				sealed class Outer
+				{
+					static readonly EntityDescriptor dataContext = null!;
+
+					public sealed class Inner
+					{
+						public Inner(IDataContext dataContext) { }
+
+						public MappingSchema MappingSchema => dataContext.MappingSchema;
+					}
+				}
+
+				static class Helper
+				{
+					public static object A(InterfaceAlias              owner, IBuildContext context) => {|LINQ2DB0010:owner.MappingSchema|};
+					public static object B(SetterFirstAlias            owner, IBuildContext context) => {|LINQ2DB0010:owner.MappingSchema|};
+					public static object C(DescriptorBackedDataContext owner, IBuildContext context) => owner.MappingSchema;
+					public static object D(Outer.Inner                 owner, IBuildContext context) => owner.MappingSchema;
+				}
+			""");
+
+		// A descriptor's schema reached through the builder is the descriptor's, not the data context's.
+		[Test]
+		public Task DescriptorSchemaThroughBuilderIsNoLiveRead() => Verify("""
+				static class Helper
+				{
+					public static object M(ExpressionBuilder builder, IBuildContext context) => builder.CurrentDescriptor!.MappingSchema;
+				}
+			""");
+
+		// Only ExpressionBuilder's static TryGetRootMappingSchema is the root lookup: after an instance overload or another
+		// static method a nullable carrier is still suggested.
+		[Test]
+		public Task RootLookupIsTheStaticTryGetRootMappingSchema() => Verify("""
+				sealed partial class ExpressionBuilder
+				{
+					public MappingSchema? TryGetRootMappingSchema(int value) => null;
+
+					public static MappingSchema? FindRootMappingSchema(object expression) => null;
+				}
+
+				static class Helper
+				{
+					public static MappingSchema Instance(ExpressionBuilder builder, IBuildContext? context) => builder.TryGetRootMappingSchema(1) ?? {|LINQ2DB0010:builder.MappingSchema|};
+
+					public static MappingSchema OtherName(ExpressionBuilder builder, object expression, IBuildContext? context) => ExpressionBuilder.FindRootMappingSchema(expression) ?? {|LINQ2DB0010:builder.MappingSchema|};
+				}
+			""");
 
 		[Test]
 		public Task NameOfIsNoRead() => Verify("""

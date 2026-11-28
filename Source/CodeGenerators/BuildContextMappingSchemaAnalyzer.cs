@@ -380,13 +380,24 @@ namespace CodeGenerators
 			var staticFunction  = StaticFunction(op.Syntax);
 			var instanceAllowed = membersAllowed && !member.IsStatic && staticFunction == null && !InConstructorInitializer(op.Syntax) && model.IsContext(enclosingType);
 
-			// The variable the read is assigned to does not hold a source yet.
-			var assigned = read.Parent is IAssignmentOperation assignment && ReferenceEquals(assignment.Value, read)
-				? AssignedSymbol(assignment.Target)
-				: null;
+			// A variable the read is assigned to holds no source yet: one assigned the read itself is no carrier, one assigned
+			// a value built from the read ranks below every other carrier.
+			ISymbol?       assigned = null;
+			List<ISymbol>? pending  = null;
+
+			for (var current = read; current.Parent != null; current = current.Parent)
+			{
+				if (current.Parent is IAssignmentOperation assignment && ReferenceEquals(assignment.Value, current) && AssignedSymbol(assignment.Target) is { } target)
+				{
+					if (ReferenceEquals(current, read))
+						assigned = target;
+					else
+						(pending ??= []).Add(target);
+				}
+			}
 
 			Carrier?           best     = null;
-			var                bestRank = (Rank: int.MaxValue, Tier: int.MaxValue);
+			var                bestRank = (Pending: int.MaxValue, Rank: int.MaxValue, Tier: int.MaxValue);
 			DataFlowAnalysis?  flow     = null;
 
 			foreach (var symbol in semanticModel.LookupSymbols(position))
@@ -444,9 +455,11 @@ namespace CodeGenerators
 				if (suggestion == null)
 					continue;
 
-				if (rank < bestRank.Rank || rank == bestRank.Rank && tier < bestRank.Tier)
+				var candidate = (Pending: pending != null && pending.Contains(symbol, SymbolEqualityComparer.Default) ? 1 : 0, Rank: rank, Tier: tier);
+
+				if (candidate.CompareTo(bestRank) < 0)
 				{
-					bestRank = (rank, tier);
+					bestRank = candidate;
 					best     = new Carrier(symbol.Name, suggestion!);
 				}
 			}
@@ -482,22 +495,25 @@ namespace CodeGenerators
 			_                                      => null,
 		};
 
-		/// <summary>A nullable carrier is suggested as the fallback, which compiles where it may be null.</summary>
+		/// <summary>
+		/// A nullable carrier is suggested as the fallback, which compiles where it may be null, and ranks below every
+		/// definite one; the kinds keep their order within each group, except that a nullable schema comes last.
+		/// </summary>
 		static (int Rank, string? Suggestion) Classify(string name, ITypeSymbol? type, bool nullable, string read, Model model)
 		{
 			if (model.IsSchema(type))
-				return (nullable ? 3 : 0, nullable ? $"{name} ?? {read}" : name);
+				return (nullable ? 5 : 0, nullable ? $"{name} ?? {read}" : name);
 
 			var access = nullable ? "?." : ".";
 
 			if (model.IsDescriptor(type) || model.IsQueryRoot(type))
-				return (1, OrRead(name + access + "MappingSchema"));
+				return (nullable ? 3 : 1, OrRead(name + access + "MappingSchema"));
 
 			if (model.IsContextRef(type))
-				return (2, OrRead(name + access + "BuildContext.MappingSchema"));
+				return (nullable ? 4 : 2, OrRead(name + access + "BuildContext.MappingSchema"));
 
 			if (model.IsContext(type))
-				return (2, OrRead(name + access + "MappingSchema"));
+				return (nullable ? 4 : 2, OrRead(name + access + "MappingSchema"));
 
 			return (int.MaxValue, null);
 
