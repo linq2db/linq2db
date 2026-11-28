@@ -76,6 +76,10 @@ namespace Tests.xUpdate
 			else
 				Assert.That(r.ID, Is.EqualTo(id));
 
+			// Firebird: the garbage collector can pin the table after the DELETE that Truncate issues, failing the DROP with
+			// "object TABLE is in use"; evicting the database's connections releases it
+			TestUtils.DiscardFirebirdConnection(db);
+
 			table.Drop();
 		}
 
