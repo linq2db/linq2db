@@ -26,9 +26,9 @@ namespace CodeGenerators
 	/// <item>a context's own <c>MappingSchema</c> getter, or the constructor assignment of its backing field or of the
 	/// property itself, reads it while the type holds a source context other than <c>Parent</c>, or while such a
 	/// constructor has a source carrier among its parameters;</item>
-	/// <item>a source carrier is in scope - a <c>MappingSchema</c>, an <c>EntityDescriptor</c> / <c>ColumnDescriptor</c> /
-	/// <c>AssociationDescriptor</c>, an <c>IBuildContext</c>, a <c>ContextRefExpression</c> or a <c>SqlQueryRootExpression</c>
-	/// (a type parameter counts by its constraints);</item>
+	/// <item>a source carrier other than the read's own receiver is in scope - a <c>MappingSchema</c>, an
+	/// <c>EntityDescriptor</c> / <c>ColumnDescriptor</c> / <c>AssociationDescriptor</c>, an <c>IBuildContext</c>, a
+	/// <c>ContextRefExpression</c> or a <c>SqlQueryRootExpression</c> (a type parameter counts by its constraints);</item>
 	/// <item>it is read through a context's <c>Builder</c>;</item>
 	/// <item>it is inside <c>MethodCallBuilder.BuildMethodCall</c>, whose source is <c>methodCall.Arguments[0]</c> even
 	/// before it is built - except as an argument to a method-attribute lookup.</item>
@@ -41,7 +41,11 @@ namespace CodeGenerators
 	/// <c>BuildMethodCall</c>, an alias written as an auto-property assigned in a constructor, and a root context's own
 	/// <c>MappingSchema</c> (<c>=&gt; Builder.MappingSchema</c>), the live schema one hop further. A live schema that has
 	/// left the builder chain is not followed either: cached in a field, returned from a helper, or held by a local copy
-	/// of the data context that is reassigned (a never-reassigned <c>var dc = builder.DataContext</c> is). Method-attribute
+	/// of the data context that is written anything else (<c>var dc = builder.DataContext</c>, or a <c>ref readonly</c> or
+	/// deferred copy, whose every write is a builder's data context, is; a parenthesised write <c>(dc) = x</c> is not seen).
+	/// An explicit <c>IBuildContext.MappingSchema</c> getter is a root when root-shaped but is not a definition site, and
+	/// the receiver exclusion goes by symbol: a <c>?.</c> receiver, a local alias of the receiver, or a second
+	/// alias-getter context can still be suggested for a read it would make live itself. Method-attribute
 	/// lookups stay on the live schema on purpose: no source exists before the sequence is built, and whether
 	/// extensions should follow the snapshot is undecided (#6269).
 	/// </remarks>
@@ -189,7 +193,7 @@ namespace CodeGenerators
 			var throughContext = FindContextBuilder(op, model);
 			if (throughContext != null)
 			{
-				Report(context, op, $"Read through the context '{throughContext}': use '{throughContext}.MappingSchema' instead of its Builder's data-context schema");
+				Report(context, op, $"Read through the context '{throughContext.Value.Name}': use '{throughContext.Value.Suggestion}' instead of its Builder's data-context schema");
 				return;
 			}
 
@@ -339,7 +343,7 @@ namespace CodeGenerators
 
 		/// <summary><c>ctx.Builder.MappingSchema</c>, implicit <c>Builder.MappingSchema</c> in a context, and the
 		/// <c>.Builder.DataContext.MappingSchema</c> spelling: some link of the receiver chain is a context's <c>Builder</c>.</summary>
-		static string? FindContextBuilder(IPropertyReferenceOperation op, Model model)
+		static (string Name, string Suggestion)? FindContextBuilder(IPropertyReferenceOperation op, Model model)
 		{
 			for (var current = Unwrap(op.Instance); current is IMemberReferenceOperation reference; current = Unwrap(reference.Instance))
 			{
@@ -350,7 +354,9 @@ namespace CodeGenerators
 					&& !IsParent(owner)
 					&& !(owner.Type is INamedTypeSymbol ownerType && model.HasRootSchemaGetter(ownerType)))
 				{
-					return owner is IInstanceReferenceOperation ? "this" : owner.Syntax.ToString();
+					var name = owner is IInstanceReferenceOperation ? "this" : owner.Syntax.ToString();
+
+					return (name, model.SchemaAccess(owner, name, op));
 				}
 			}
 
@@ -396,13 +402,20 @@ namespace CodeGenerators
 				}
 			}
 
+			// The read's own receiver - a context whose getter is an alias - is no carrier for it: the suggestion would be the read.
+			var receiver = Unwrap(op.Instance) switch
+			{
+				null or IInstanceReferenceOperation => op.Property,
+				var instance                        => AssignedSymbol(instance),
+			};
+
 			Carrier?           best     = null;
 			var                bestRank = (Pending: int.MaxValue, Rank: int.MaxValue, Tier: int.MaxValue);
 			DataFlowAnalysis?  flow     = null;
 
 			foreach (var symbol in semanticModel.LookupSymbols(position))
 			{
-				if (SymbolEqualityComparer.Default.Equals(symbol, assigned) || SymbolEqualityComparer.Default.Equals(symbol, excluded))
+				if (SymbolEqualityComparer.Default.Equals(symbol, assigned) || SymbolEqualityComparer.Default.Equals(symbol, excluded) || SymbolEqualityComparer.Default.Equals(symbol, receiver))
 					continue;
 
 				ITypeSymbol? type;
@@ -755,7 +768,7 @@ namespace CodeGenerators
 			}
 
 			/// <summary>An alias read, or <c>IDataContext.MappingSchema</c> reached through an <c>ExpressionBuilder</c> - directly or
-			/// through a local initialized from one and never reassigned.</summary>
+			/// through a local whose every write, its initializer included, is a builder's data context.</summary>
 			public bool IsLiveRead(IPropertyReferenceOperation op)
 			{
 				if (IsAlias(op.Property))
@@ -790,17 +803,20 @@ namespace CodeGenerators
 				return false;
 			}
 
+			// A ref local too: bound to the builder's field, it reads what a copy would. A local declared without an initializer
+			// is one once some write gives it a value, which the compiler has checked happens before the read.
 			bool IsBuilderCopy(ILocalSymbol local, SemanticModel semanticModel)
 			{
-				if (local.IsRef || local.DeclaringSyntaxReferences.Length != 1
-					|| local.DeclaringSyntaxReferences[0].GetSyntax() is not VariableDeclaratorSyntax { Initializer.Value: var value } declarator
+				if (local.DeclaringSyntaxReferences.Length != 1
+					|| local.DeclaringSyntaxReferences[0].GetSyntax() is not VariableDeclaratorSyntax declarator
 					|| declarator.SyntaxTree != semanticModel.SyntaxTree
-					|| !ReachesBuilder(semanticModel.GetOperation(value), out _))
+					|| declarator.Initializer is { Value: var value } && !IsBuilderValue(value, semanticModel))
 				{
 					return false;
 				}
 
-				var scope = declarator.Ancestors().FirstOrDefault(static node => node is BlockSyntax) ?? declarator.Parent;
+				var assigned = declarator.Initializer != null;
+				var scope    = declarator.Ancestors().FirstOrDefault(static node => node is BlockSyntax) ?? declarator.Parent;
 
 				foreach (var node in scope!.DescendantNodes())
 				{
@@ -817,12 +833,21 @@ namespace CodeGenerators
 					if (written is IdentifierNameSyntax name && name.Identifier.ValueText == local.Name
 						&& SymbolEqualityComparer.Default.Equals(semanticModel.GetSymbolInfo(name).Symbol, local))
 					{
+						if (node is AssignmentExpressionSyntax { RawKind: (int)SyntaxKind.SimpleAssignmentExpression, Right: var right } && IsBuilderValue(right, semanticModel))
+						{
+							assigned = true;
+							continue;
+						}
+
 						return false;
 					}
 				}
 
-				return true;
+				return assigned;
 			}
+
+			bool IsBuilderValue(ExpressionSyntax value, SemanticModel semanticModel)
+				=> ReachesBuilder(semanticModel.GetOperation(value is RefExpressionSyntax reference ? reference.Expression : value), out _);
 
 			static bool IsDeconstructionTarget(TupleExpressionSyntax tuple)
 			{
@@ -855,20 +880,62 @@ namespace CodeGenerators
 			{
 				for (var current = type; current != null; current = current.BaseType)
 				{
-					foreach (var candidate in current.GetMembers(SchemaProperty))
-					{
-						if (candidate is not IPropertySymbol { IsAbstract: false } property)
-							continue;
+					if (OwnSchemaGetter(current) is not { } property)
+						continue;
 
-						foreach (var reference in property.DeclaringSyntaxReferences)
-							if (SymbolEqualityComparer.Default.Equals(SchemaReceiverType(reference.GetSyntax(), type), _expressionBuilder))
-								return true;
-
+					// An abstract getter, an override that re-abstracts a root's included, has no root body.
+					if (property.IsAbstract)
 						return false;
-					}
+
+					foreach (var reference in property.DeclaringSyntaxReferences)
+						if (SymbolEqualityComparer.Default.Equals(SchemaReceiverType(reference.GetSyntax(), type), _expressionBuilder))
+							return true;
+
+					return false;
 				}
 
 				return false;
+			}
+
+			/// <summary>The type's own instance <c>MappingSchema</c>: an explicit <c>IBuildContext.MappingSchema</c>, which is what a
+			/// holder of the context reads, before the property of that name.</summary>
+			IPropertySymbol? OwnSchemaGetter(INamedTypeSymbol type)
+			{
+				IPropertySymbol? named = null;
+
+				foreach (var member in type.GetMembers())
+				{
+					if (member is not IPropertySymbol { IsStatic: false } property)
+						continue;
+
+					foreach (var implemented in property.ExplicitInterfaceImplementations)
+						if (implemented.Name == SchemaProperty && SymbolEqualityComparer.Default.Equals(implemented.ContainingType, _buildContext))
+							return property;
+
+					if (property.Name == SchemaProperty)
+						named ??= property;
+				}
+
+				return named;
+			}
+
+			/// <summary>
+			/// <paramref name="spelling"/>'s schema as written where <paramref name="read"/> sits: through <c>IBuildContext</c> when the
+			/// receiver's type has no <c>MappingSchema</c> of that name there - an explicit or a default interface implementation.
+			/// </summary>
+			public string SchemaAccess(IOperation receiver, string spelling, IOperation read)
+			{
+				if (read.SemanticModel is not { } semanticModel || receiver.Type == null)
+					return $"{spelling}.{SchemaProperty}";
+
+				var position = read.Syntax.SpanStart;
+
+				foreach (var symbol in semanticModel.LookupSymbols(position, receiver.Type, SchemaProperty))
+					if (symbol is IPropertySymbol { IsStatic: false })
+						return $"{spelling}.{SchemaProperty}";
+
+				// The receiver precedes a '.', so it is a primary expression the cast binds to whole.
+				return $"(({_buildContext.ToMinimalDisplayString(semanticModel, position)}){spelling}).{SchemaProperty}";
 			}
 
 			/// <summary>
@@ -954,7 +1021,8 @@ namespace CodeGenerators
 					if (accessor.ExpressionBody != null)
 						return accessor.ExpressionBody.Expression;
 
-					return accessor.Body is { Statements: { Count: 1 } statements } && statements[0] is ReturnStatementSyntax { Expression: { } returned } ? returned : null;
+					// What follows a leading return is unreachable.
+					return accessor.Body is { Statements: { Count: > 0 } statements } && statements[0] is ReturnStatementSyntax { Expression: { } returned } ? returned : null;
 				}
 
 				return null;

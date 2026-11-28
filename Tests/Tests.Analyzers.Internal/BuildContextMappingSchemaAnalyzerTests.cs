@@ -56,7 +56,7 @@ namespace Tests.Analyzers.Internal
 
 				sealed partial class ExpressionBuilder
 				{
-					public IDataContext DataContext = null!;
+					public readonly IDataContext DataContext = null!;
 
 					public MappingSchema     MappingSchema     => DataContext.MappingSchema;
 					public ColumnDescriptor? CurrentDescriptor => null;
@@ -443,6 +443,38 @@ namespace Tests.Analyzers.Internal
 				}
 			""");
 
+		// A getter body whose first statement returns is read by that return, dead code after it notwithstanding - for an alias and a root alike.
+		[Test]
+		public Task GetterReturningFirstIsAnAliasOrRoot() => Verify("""
+				sealed class DeadCodeAlias
+				{
+					public IDataContext DataContext = null!;
+
+					public MappingSchema MappingSchema { get { return DataContext.MappingSchema; throw new System.NotSupportedException(); } }
+				}
+
+				sealed class DeadCodeRootContext : BuildContextBase
+				{
+					public DeadCodeRootContext(ExpressionBuilder builder) : base(builder) { }
+
+					public override MappingSchema MappingSchema
+					{
+						get
+						{
+							return Builder.MappingSchema;
+							throw new System.NotSupportedException();
+						}
+					}
+
+					public object Read(ExpressionBuilder builder) => builder.MappingSchema;
+				}
+
+				static class Helper
+				{
+					public static object A(DeadCodeAlias owner, IBuildContext context) => {|LINQ2DB0010:owner.MappingSchema|};
+				}
+			""");
+
 		// IDataContext.MappingSchema is live only when reached through an ExpressionBuilder.
 		[Test]
 		public Task DataContextReadWithoutBuilderIsSilent() => Verify("""
@@ -824,6 +856,31 @@ namespace Tests.Analyzers.Internal
 				}
 			""");
 
+		// The read's own receiver is no carrier for it: a context whose getter reads the data context is read as it is, and only
+		// another carrier in scope is suggested - also where the read is the left operand of a fallback.
+		[Test]
+		public Task ReadsOwnReceiverIsNoCarrier() => AnalyzerVerifier<BuildContextMappingSchemaAnalyzer>.VerifyAsync(
+			Code("""
+				sealed class DataContextSchemaContext : BuildContextBase
+				{
+					public DataContextSchemaContext(ExpressionBuilder builder) : base(builder) { }
+
+					public override MappingSchema MappingSchema => Builder.DataContext.MappingSchema;
+
+					public bool IsScalar(System.Type type) => MappingSchema.IsScalarType(type);
+				}
+
+				static class Helper
+				{
+					public static MappingSchema Other(ExpressionBuilder builder, DataContextSchemaContext context, IBuildContext other) => {|#0:context.MappingSchema|} ?? builder.MappingSchema;
+
+					public static MappingSchema Own(ExpressionBuilder builder, DataContextSchemaContext context) => context.MappingSchema ?? builder.MappingSchema;
+				}
+			"""),
+			new DiagnosticResult("LINQ2DB0010", DiagnosticSeverity.Warning)
+				.WithLocation(0)
+				.WithArguments("'other' is in scope: read 'other.MappingSchema' instead of the data context's MappingSchema"));
+
 		// The rule is scoped to the builder namespace.
 		[Test]
 		public Task OutsideBuilderNamespaceIsSilent() => AnalyzerVerifier<BuildContextMappingSchemaAnalyzer>.VerifyAsync(Model + """
@@ -938,6 +995,80 @@ namespace Tests.Analyzers.Internal
 				}
 			""");
 
+		// A context whose MappingSchema is only an explicit or a default interface implementation is suggested through the
+		// interface, where its own name does not compile; an explicit root getter is still a root.
+		[Test]
+		public Task InterfaceOnlySchemaIsSuggestedThroughTheInterface() => AnalyzerVerifier<BuildContextMappingSchemaAnalyzer>.VerifyAsync(
+			Code("""
+				sealed class ExplicitContext : IBuildContext
+				{
+					public ExplicitContext(ExpressionBuilder builder) { Builder = builder; }
+
+					public ExpressionBuilder Builder { get; }
+					public IBuildContext?    Parent  { get; set; }
+
+					MappingSchema IBuildContext.MappingSchema => throw new System.NotSupportedException();
+
+					public bool IsScalar(System.Type type) => {|#0:Builder.MappingSchema|}.IsScalarType(type);
+				}
+
+				interface IDefaultSchemaContext : IBuildContext
+				{
+					MappingSchema IBuildContext.MappingSchema => throw new System.NotSupportedException();
+				}
+
+				sealed class DefaultContext : IDefaultSchemaContext
+				{
+					public DefaultContext(ExpressionBuilder builder) { Builder = builder; }
+
+					public ExpressionBuilder Builder { get; }
+					public IBuildContext?    Parent  { get; set; }
+
+					public bool IsScalar(System.Type type) => {|#1:Builder.MappingSchema|}.IsScalarType(type);
+				}
+
+				sealed class NamedContext : BuildContextBase
+				{
+					public NamedContext(ExpressionBuilder builder) : base(builder) { }
+
+					public override MappingSchema MappingSchema => throw new System.NotSupportedException();
+				}
+
+				sealed class Visitor
+				{
+					ExplicitContext _context = null!;
+					NamedContext    _named   = null!;
+
+					public object M() => {|#2:_context.Builder.MappingSchema|};
+
+					public object N() => {|#3:_named.Builder.MappingSchema|};
+				}
+
+				sealed class ExplicitRootContext : IBuildContext
+				{
+					public ExplicitRootContext(ExpressionBuilder builder) { Builder = builder; }
+
+					public ExpressionBuilder Builder { get; }
+					public IBuildContext?    Parent  { get; set; }
+
+					MappingSchema IBuildContext.MappingSchema => Builder.MappingSchema;
+
+					public bool IsScalar(System.Type type) => Builder.MappingSchema.IsScalarType(type);
+				}
+			"""),
+			new DiagnosticResult("LINQ2DB0010", DiagnosticSeverity.Warning)
+				.WithLocation(0)
+				.WithArguments("Read through the context 'this': use '((IBuildContext)this).MappingSchema' instead of its Builder's data-context schema"),
+			new DiagnosticResult("LINQ2DB0010", DiagnosticSeverity.Warning)
+				.WithLocation(1)
+				.WithArguments("Read through the context 'this': use '((IBuildContext)this).MappingSchema' instead of its Builder's data-context schema"),
+			new DiagnosticResult("LINQ2DB0010", DiagnosticSeverity.Warning)
+				.WithLocation(2)
+				.WithArguments("Read through the context '_context': use '((IBuildContext)_context).MappingSchema' instead of its Builder's data-context schema"),
+			new DiagnosticResult("LINQ2DB0010", DiagnosticSeverity.Warning)
+				.WithLocation(3)
+				.WithArguments("Read through the context '_named': use '_named.MappingSchema' instead of its Builder's data-context schema"));
+
 		// An alias is recognised by the type its getter reads through, however the receiver is spelled.
 		[Test]
 		public Task AliasSpellingsAreLiveReads() => Verify("""
@@ -986,6 +1117,81 @@ namespace Tests.Analyzers.Internal
 						var dc = builder.DataContext;
 						dc = other;
 						return dc.MappingSchema;
+					}
+				}
+			""");
+
+		// A ref readonly local bound to the builder's data context reads the live schema like a copy, unless it is rebound.
+		// The builder's field is readonly, so a writable ref to it does not compile.
+		[Test]
+		public Task RefLocalCopyOfDataContextIsALiveRead() => Verify("""
+				sealed class DataContextHolder
+				{
+					public IDataContext Value = null!;
+				}
+
+				static class Helper
+				{
+					public static object ReadOnlyBound(ExpressionBuilder builder, IBuildContext sequence)
+					{
+						ref readonly var dc = ref builder.DataContext;
+						return {|LINQ2DB0010:dc.MappingSchema|};
+					}
+
+					public static object Rebound(ExpressionBuilder builder, IBuildContext sequence, DataContextHolder other)
+					{
+						ref readonly var dc = ref builder.DataContext;
+						dc = ref other.Value;
+						return dc.MappingSchema;
+					}
+				}
+			""");
+
+		// A local is a live receiver when every write to it is a builder's data context, its initializer or a later assignment;
+		// one written anything else on some path, or never written, is not.
+		[Test]
+		public Task DeferredLocalCopyOfDataContextIsALiveRead() => Verify("""
+				static class Helper
+				{
+					public static object Deferred(ExpressionBuilder builder, IBuildContext sequence)
+					{
+						IDataContext dc;
+						dc = builder.DataContext;
+						return {|LINQ2DB0010:dc.MappingSchema|};
+					}
+
+					public static object EveryBranch(ExpressionBuilder builder, ExpressionBuilder outer, IBuildContext sequence, bool flag)
+					{
+						IDataContext dc;
+						if (flag)
+							dc = builder.DataContext;
+						else
+							dc = outer.DataContext;
+						return {|LINQ2DB0010:dc.MappingSchema|};
+					}
+
+					public static object Rewritten(ExpressionBuilder builder, IBuildContext sequence)
+					{
+						var dc = builder.DataContext;
+						dc = builder.DataContext;
+						return {|LINQ2DB0010:dc.MappingSchema|};
+					}
+
+					public static object OneBranchOther(ExpressionBuilder builder, IBuildContext sequence, IDataContext other, bool flag)
+					{
+						IDataContext dc;
+						if (flag)
+							dc = builder.DataContext;
+						else
+							dc = other;
+						return dc.MappingSchema;
+					}
+
+					public static object NeverWritten(ExpressionBuilder builder, IBuildContext sequence)
+					{
+						IDataContext dc;
+						object Read() => dc.MappingSchema;
+						return builder;
 					}
 				}
 			""");
@@ -1757,6 +1963,30 @@ namespace Tests.Analyzers.Internal
 			new DiagnosticResult("LINQ2DB0010", DiagnosticSeverity.Warning)
 				.WithLocation(0)
 				.WithArguments("'DerivedSourceContext' holds the source 'Sequence': return its MappingSchema instead of the data context's"));
+
+		// A getter re-abstracted below a root has no root body, so the derived context is no root and its own schema is a source.
+		[Test]
+		public Task ReabstractedRootGetterIsNoRoot() => AnalyzerVerifier<BuildContextMappingSchemaAnalyzer>.VerifyAsync(
+			Code("""
+				abstract class RootBase : BuildContextBase
+				{
+					protected RootBase(ExpressionBuilder builder) : base(builder) { }
+
+					public override MappingSchema MappingSchema => Builder.MappingSchema;
+				}
+
+				abstract class ReabstractedContext : RootBase
+				{
+					protected ReabstractedContext(ExpressionBuilder builder) : base(builder) { }
+
+					public abstract override MappingSchema MappingSchema { get; }
+
+					public bool IsScalar(System.Type type) => {|#0:Builder.MappingSchema|}.IsScalarType(type);
+				}
+			"""),
+			new DiagnosticResult("LINQ2DB0010", DiagnosticSeverity.Warning)
+				.WithLocation(0)
+				.WithArguments("'MappingSchema' is in scope: read 'MappingSchema' instead of the data context's MappingSchema"));
 
 		// A local copy is a live read only when copied from the builder, and only a write to that local ends it.
 		[Test]
