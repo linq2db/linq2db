@@ -135,7 +135,7 @@ namespace Tests.Scaffold
 				.Associations
 				.ShouldBe(2);
 
-			// smoke creates, seeds and reads tables through the same model, so it also passes for unqualified Child
+			// only the Child query renders the s2 qualifier
 			using var db = model.CreateContext(sqlite.Options);
 
 			var sqls = model

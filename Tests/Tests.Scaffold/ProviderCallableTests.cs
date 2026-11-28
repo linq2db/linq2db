@@ -357,8 +357,17 @@ namespace Tests.Scaffold
 				.Select(static v => Convert.ToInt32(v, System.Globalization.CultureInfo.InvariantCulture))
 				.OrderBy(static v => v)
 				.ToList();
+			var id     = model
+				.GetType("Datum")
+				.GetProperty("Id")!;
+			var ids    = ((IEnumerable)table)
+				.Cast<object>()
+				.Select(r => (int)id.GetValue(r)! * 2)
+				.OrderBy(static v => v)
+				.ToList();
 
-			values.ShouldBe([2, 4]);
+			ids.Count.ShouldBe(ModelSmoke.RowCount);
+			values.ShouldBe(ids);
 		}
 	}
 }

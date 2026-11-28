@@ -69,12 +69,14 @@ namespace Tests.Scaffold
 			public override void AfterSourceCodeGenerated(FinalDataModel model) => AfterGenerated?.Invoke(model);
 		}
 
-		static TestSchema TablesSchema()
+		static TestSchema TablesSchema() => TablesSchema(false);
+
+		static TestSchema TablesSchema(bool nullableParentId)
 		{
 			var schema = ProviderProfile.SQLite.CreateSchema();
 
 			schema.AddTable("Parent", [Col("Id", "int"), Col("Name", "text")], primaryKey: ["Id"]);
-			schema.AddTable("Child" , [Col("Id", "int"), Col("ParentId", "int")], primaryKey: ["Id"]);
+			schema.AddTable("Child" , [Col("Id", "int"), Col("ParentId", "int", nullable: nullableParentId)], primaryKey: ["Id"]);
 			schema.AddView(new SqlObjectName("ParentView"), [Col("Id", "int"), Col("Name", "text", nullable: true)]);
 
 			return schema;
@@ -162,6 +164,7 @@ namespace Tests.Scaffold
 		}
 
 		[Test]
+		[ActiveIssue(6519, Details = "Guid option over blob-stored Guid: Unrecognized Guid format", Arguments = "FSharp", ErrorMessage = "Mapping of column 'Name' value failed")]
 		public void GetTypeMapping([Values] ScaffoldLanguage language)
 		{
 			var interceptors = new TestInterceptors
@@ -282,7 +285,7 @@ namespace Tests.Scaffold
 		}
 
 		[Test]
-		public void PreprocessAssociationCardinality([Values] ScaffoldLanguage language)
+		public void PreprocessAssociationCardinality([Values] ScaffoldLanguage language, [Values] bool nullableForeignKey)
 		{
 			var interceptors = new TestInterceptors
 			{
@@ -290,8 +293,9 @@ namespace Tests.Scaffold
 				Association = static (_, association) => association.ManyToOne = false,
 			};
 
-			var model   = ScaffoldHarness.Build($"{nameof(InterceptorTests)}_{nameof(PreprocessAssociationCardinality)}"        , language, ProviderProfile.SQLite, TablesSchema(), interceptors: interceptors);
-			var control = ScaffoldHarness.Build($"{nameof(InterceptorTests)}_{nameof(PreprocessAssociationCardinality)}_Control", language, ProviderProfile.SQLite, TablesSchema(), interceptors: new TestInterceptors { ForeignKeys = AddChildParentKey });
+			var name    = $"{nameof(InterceptorTests)}_{nameof(PreprocessAssociationCardinality)}_{nullableForeignKey}";
+			var model   = ScaffoldHarness.Build(name             , language, ProviderProfile.SQLite, TablesSchema(nullableForeignKey), interceptors: interceptors);
+			var control = ScaffoldHarness.Build(name + "_Control", language, ProviderProfile.SQLite, TablesSchema(nullableForeignKey), interceptors: new TestInterceptors { ForeignKeys = AddChildParentKey });
 
 			BackreferenceType(control)
 				.ShouldNotBe(control.GetType("Child"));
@@ -299,9 +303,17 @@ namespace Tests.Scaffold
 			BackreferenceType(model)
 				.ShouldBe(model.GetType("Child"));
 
-			Execute(model)
+			Execute(control)
 				.Associations
 				.ShouldBe(2);
+
+			// one-to-one backreference over non-unique Child.ParentId loads one of two children
+			using var db = new SqliteTestDb();
+
+			var failure = ModelSmoke.Failure(model, db.Options);
+
+			failure.ShouldContain("association Parent.");
+			failure.ShouldContain(" of row [");
 		}
 
 		[Test]

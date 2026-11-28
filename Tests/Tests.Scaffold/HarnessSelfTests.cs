@@ -1,4 +1,10 @@
 using System;
+using System.Linq;
+
+using LinqToDB.CodeModel;
+using LinqToDB.DataModel;
+using LinqToDB.Scaffold;
+using LinqToDB.SqlQuery;
 
 using NUnit.Framework;
 using NUnit.Framework.Interfaces;
@@ -222,6 +228,226 @@ namespace Tests.Scaffold
 			report.Tables.ShouldBe(1);
 			report.Rows.ShouldBe(ModelSmoke.RowCount);
 			report.FindMethods.ShouldNotBeEmpty();
+		}
+
+		sealed class SmokeMutation : ScaffoldInterceptors
+		{
+			public Action<AssociationModel>? Association { get; init; }
+			public Action<EntityModel>?      Entity      { get; init; }
+
+			public override void PreprocessAssociation(ITypeParser typeParser, AssociationModel associationModel) => Association?.Invoke(associationModel);
+			public override void PreprocessEntity     (ITypeParser typeParser, EntityModel      entityModel     ) => Entity     ?.Invoke(entityModel);
+		}
+
+		static TestSchema ParentChild()
+		{
+			var schema = ProviderProfile.SQLite.CreateSchema();
+
+			schema.AddTable("Parent", [Col("Id", "int"), Col("Name", "text")], primaryKey: ["Id"]);
+			schema.AddTable("Child" , [Col("Id", "int"), Col("ParentId", "int")], primaryKey: ["Id"]);
+			schema.AddForeignKey("FK_Child_Parent", new SqlObjectName("Child"), new SqlObjectName("Parent"), ("ParentId", "Id"));
+
+			return schema;
+		}
+
+		// the model compiles and maps, but contradicts the schema: smoke must fail
+		static string SmokeFailure(ScaffoldedModel model)
+		{
+			using var db = new SqliteTestDb();
+
+			return ModelSmoke.Failure(model, db.Options);
+		}
+
+		[Test]
+		public void SmokeRejectsAssociationOnWrongColumn([Values] ScaffoldLanguage language)
+		{
+			var interceptors = new SmokeMutation
+			{
+				Association = static association => association.FromColumns = [association.Source.Columns.Single(static c => c.Metadata.Name == "Id")],
+			};
+
+			var model = ScaffoldHarness.Build(nameof(SmokeRejectsAssociationOnWrongColumn), language, ProviderProfile.SQLite, ParentChild(), interceptors: interceptors);
+
+			SmokeFailure(model)
+				.ShouldContain("no schema foreign key");
+		}
+
+		[Test]
+		public void SmokeRejectsAssociationOnOtherForeignKey([Values] ScaffoldLanguage language)
+		{
+			var schema = ProviderProfile.SQLite.CreateSchema();
+
+			schema.AddTable("User"   , [Col("Id", "int"), Col("Name", "text")], primaryKey: ["Id"]);
+			schema.AddTable("Message", [Col("Id", "int"), Col("FromId", "int"), Col("ToId", "int")], primaryKey: ["Id"]);
+			schema.AddForeignKey("FK_Message_From", new SqlObjectName("Message"), new SqlObjectName("User"), ("FromId", "Id"));
+			schema.AddForeignKey("FK_Message_To"  , new SqlObjectName("Message"), new SqlObjectName("User"), ("ToId"  , "Id"));
+
+			// both associations follow FK_Message_From, none follows FK_Message_To
+			var interceptors = new SmokeMutation
+			{
+				Association = static association =>
+				{
+					if (association.ForeignKeyName == "FK_Message_To")
+						association.FromColumns = [association.Source.Columns.Single(static c => c.Metadata.Name == "FromId")];
+				},
+			};
+
+			var model = ScaffoldHarness.Build(nameof(SmokeRejectsAssociationOnOtherForeignKey), language, ProviderProfile.SQLite, schema, interceptors: interceptors);
+
+			SmokeFailure(model)
+				.ShouldContain("foreign key FK_Message_From: 2 associations from Message, 2 backreferences on User");
+		}
+
+		[Test]
+		public void SmokeRejectsMissingForeignKeyAssociation([Values] ScaffoldLanguage language)
+		{
+			// backreference only
+			var interceptors = new SmokeMutation
+			{
+				Association = static association => association.Property = null,
+			};
+
+			var model = ScaffoldHarness.Build(nameof(SmokeRejectsMissingForeignKeyAssociation), language, ProviderProfile.SQLite, ParentChild(), interceptors: interceptors);
+
+			SmokeFailure(model)
+				.ShouldContain("foreign key FK_Child_Parent: 0 associations from Child, 1 backreferences on Parent");
+		}
+
+		[Test]
+		public void SmokeAcceptsAssociationToEntityWithoutContextProperty([Values] ScaffoldLanguage language)
+		{
+			// Parent has a table, but no rows: Child.Parent is checked for structure, not data
+			var interceptors = new SmokeMutation
+			{
+				Entity = static entity =>
+				{
+					if (entity.Metadata.Name?.Name == "Parent")
+					{
+						entity.ContextProperty = null;
+						entity.FindExtensions  = FindTypes.None;
+					}
+				},
+			};
+
+			var model = ScaffoldHarness.Build(nameof(SmokeAcceptsAssociationToEntityWithoutContextProperty), language, ProviderProfile.SQLite, ParentChild(), interceptors: interceptors);
+
+			using var db = new SqliteTestDb();
+
+			var report = ModelSmoke.Run(model, db.Options);
+
+			report.Tables.ShouldBe(1);
+			report.Associations.ShouldBe(1);
+		}
+
+		[Test]
+		public void SmokeRejectsOneToOneOverNullableSecondForeignKey([Values] ScaffoldLanguage language)
+		{
+			var schema = ProviderProfile.SQLite.CreateSchema();
+
+			schema.AddTable("User"   , [Col("Id", "int"), Col("Name", "text")], primaryKey: ["Id"]);
+			schema.AddTable("Message", [Col("Id", "int"), Col("FromId", "int"), Col("ToId", "int", nullable: true)], primaryKey: ["Id"]);
+			schema.AddForeignKey("FK_Message_From", new SqlObjectName("Message"), new SqlObjectName("User"), ("FromId", "Id"));
+			schema.AddForeignKey("FK_Message_To"  , new SqlObjectName("Message"), new SqlObjectName("User"), ("ToId"  , "Id"));
+
+			// one-to-one backreference over non-unique, nullable ToId
+			var interceptors = new SmokeMutation
+			{
+				Association = static association =>
+				{
+					if (association.ForeignKeyName == "FK_Message_To")
+						association.ManyToOne = false;
+				},
+			};
+
+			var model = ScaffoldHarness.Build(nameof(SmokeRejectsOneToOneOverNullableSecondForeignKey), language, ProviderProfile.SQLite, schema, interceptors: interceptors);
+
+			SmokeFailure(model)
+				.ShouldContain(" of row [");
+		}
+
+		[Test]
+		public void SmokeRejectsFindWithoutPredicateOnIdentityTable()
+		{
+			const string predicate = "e.Id == id";
+
+			// besides identity, Child has only a foreign key column: rows 0 and 2 reference the same parent
+			var schema = ProviderProfile.SQLite.CreateSchema();
+			schema.AddTable("Parent", [Col("Code", "text"), Col("Name", "text")], primaryKey: ["Code"]);
+			schema.AddTable("Child" , [Col("Id", "int"), Col("ParentCode", "text")], primaryKey: ["Id"], identity: "Id");
+			schema.AddForeignKey("FK_Child_Parent", new SqlObjectName("Child"), new SqlObjectName("Parent"), ("ParentCode", "Code"));
+
+			var source = Generator.Generate(nameof(SmokeRejectsFindWithoutPredicateOnIdentityTable), ScaffoldLanguage.CSharp, ProviderProfile.SQLite, schema);
+
+			source.Code.ShouldContain(predicate);
+
+			var files = source
+				.Files
+				.Select(static f => new SourceCodeFile(f.FileName, f.Code.Replace(predicate, "true", StringComparison.Ordinal)))
+				.ToArray();
+			var model = ScaffoldHarness.Compile(source with { Files = files });
+
+			SmokeFailure(model)
+				.ShouldContain("found another row");
+		}
+
+		[Test]
+		public void SmokeRejectsReversedSelfReference([Values] ScaffoldLanguage language)
+		{
+			var schema = ProviderProfile.SQLite.CreateSchema();
+
+			schema.AddTable("Node", [Col("Id", "int"), Col("ParentId", "int")], primaryKey: ["Id"]);
+			schema.AddForeignKey("FK_Node_Node", new SqlObjectName("Node"), new SqlObjectName("Node"), ("ParentId", "Id"));
+
+			// parent property joins on Id = ParentId, children collection on ParentId = Id
+			var interceptors = new SmokeMutation
+			{
+				Association = static association => (association.FromColumns, association.ToColumns) = (association.ToColumns, association.FromColumns),
+			};
+
+			var model = ScaffoldHarness.Build(nameof(SmokeRejectsReversedSelfReference), language, ProviderProfile.SQLite, schema, interceptors: interceptors);
+
+			SmokeFailure(model)
+				.ShouldContain("is collection on source side of FK_Node_Node");
+		}
+
+		[Test]
+		public void SmokeRejectsColumnNotInSchema([Values] ScaffoldLanguage language)
+		{
+			var interceptors = new SmokeMutation
+			{
+				Entity = static entity =>
+				{
+					if (entity.Metadata.Name?.Name == "Parent")
+						entity.Columns.Single(static c => c.Metadata.Name == "Name").Metadata.Name = "NotInSchema";
+				},
+			};
+
+			var model = ScaffoldHarness.Build(nameof(SmokeRejectsColumnNotInSchema), language, ProviderProfile.SQLite, ParentChild(), interceptors: interceptors);
+
+			SmokeFailure(model)
+				.ShouldContain("no column named NotInSchema");
+		}
+
+		[Test]
+		public void SmokeRejectsFindWithSwappedKeys()
+		{
+			const string predicate = "e.K1 == k1 && e.K2 == k2";
+
+			var schema = ProviderProfile.SQLite.CreateSchema();
+			schema.AddTable("Item", [Col("K1", "int"), Col("K2", "int"), Col("Name", "text")], primaryKey: ["K1", "K2"]);
+
+			var source = Generator.Generate(nameof(SmokeRejectsFindWithSwappedKeys), ScaffoldLanguage.CSharp, ProviderProfile.SQLite, schema);
+
+			source.Code.ShouldContain(predicate);
+
+			var files = source
+				.Files
+				.Select(static f => new SourceCodeFile(f.FileName, f.Code.Replace(predicate, "e.K1 == k2 && e.K2 == k1", StringComparison.Ordinal)))
+				.ToArray();
+			var model = ScaffoldHarness.Compile(source with { Files = files });
+
+			SmokeFailure(model)
+				.ShouldContain("didn't find row");
 		}
 	}
 }
