@@ -77,7 +77,9 @@ namespace Tests.Common
 		[TestCaseSource(nameof(_escapeUnterminatedBracketTestData))]
 		public void EscapeUnterminatedBracket(string testString, string expectedResult)
 		{
+#pragma warning disable CS0618 // obsolete: kept public, its behaviour is pinned here
 			Assert.That(DataTools.EscapeUnterminatedBracket(testString), Is.EqualTo(expectedResult));
+#pragma warning restore CS0618
 		}
 
 		[TestCaseSource(nameof(_convertStringToSqlTestData))]

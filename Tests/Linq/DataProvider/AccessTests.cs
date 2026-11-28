@@ -1035,5 +1035,57 @@ namespace Tests.DataProvider
 				.ToArray()
 				.ShouldBe([1]);
 		}
+
+		[Table]
+		sealed class LikeTextRow
+		{
+			[PrimaryKey] public int     Id   { get; set; }
+			[Column]     public string? Text { get; set; }
+		}
+
+		// every '[' of a search text is a literal, also one that starts a closed group such as "[abc]"
+		[TestCase("[abc][", "%[[]abc][[]%")]
+		[TestCase("[[a]",   "%[[][[]a]%")]
+		[TestCase("[x[",    "%[[]x[[]%")]
+		[TestCase("a[b[c",  "%a[[]b[[]c%")]
+		[TestCase("[^a][",  "%[[]^a][[]%")]
+		[TestCase("[abc]",  "%[[]abc]%")]
+		[TestCase("[]",     "%[[]]%")]
+		[TestCase("]",      "%]%")]
+		[TestCase("[a*b]",  "%[[]a[*]b]%")]
+		public void LikePatternEscapesEveryBracket(string search, string expected)
+		{
+			foreach (var (provider, connectionString) in new[] { (AccessProvider.OleDb, "Provider=Microsoft.ACE.OLEDB.12.0;Data Source=offline"), (AccessProvider.ODBC, "Dbq=offline") })
+			{
+				using var db = new DataConnection(new DataOptions().UseConnectionString(AccessTools.GetDataProvider(AccessVersion.Ace, provider), connectionString));
+
+				var table = db.GetTable<LikeTextRow>();
+
+				string Pattern(IQueryable<LikeTextRow> query) => (string)query.ToSqlQuery().Parameters.Single().Value!;
+
+				Pattern(table.Where(r => r.Text!.Contains(search))).ShouldBe(expected, provider.ToString());
+				Pattern(table.Where(r => r.Text!.StartsWith(search))).ShouldBe(expected.Substring(1), provider.ToString());
+				Pattern(table.Where(r => r.Text!.EndsWith(search))).ShouldBe(expected.Substring(0, expected.Length - 1), provider.ToString());
+			}
+		}
+
+		[Test]
+		public void ContainsWithBracketGroupMatchesOnlyItsText([IncludeDataSources(TestProvName.AllAccess)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[]
+			{
+				new LikeTextRow { Id = 1, Text = "notes [abc][x]" },
+				new LikeTextRow { Id = 2, Text = "plan a[1]"      },
+			});
+
+			var search = "[abc][";
+
+			table
+				.Where(r => r.Text!.Contains(search))
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+		}
 	}
 }

@@ -16,6 +16,7 @@ namespace LinqToDB.Internal.DataProvider
 		/// <summary>
 		/// Improved version of <c>Replace("[", "[[]")</c> code, used before.
 		/// </summary>
+		[Obsolete("Keeps closed bracket groups such as \"[abc]\" unescaped by design, so a LIKE pattern built from it treats them as character classes. Escape every '[' instead: Replace(\"[\", \"[[]\").")]
 		[return: NotNullIfNotNull(nameof(str))]
 		public static string? EscapeUnterminatedBracket(string? str)
 		{
