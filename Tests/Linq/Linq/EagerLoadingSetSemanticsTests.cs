@@ -19,9 +19,11 @@ namespace Tests.Linq
 	[TestFixture]
 	public class EagerLoadingSetSemanticsTests : TestBase
 	{
-		// CteUnion is left out: it fails on a computed member of the parent projection before it gets to the key
-		// (https://github.com/linq2db/linq2db/issues/5823).
-		static readonly EagerLoadingStrategy[] Strategies = [EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery];
+		// CteUnion is left out where a single collection reads a computed member of the parent projection: it fails
+		// on that before it gets to the key (https://github.com/linq2db/linq2db/issues/5823). Where it does run
+		// (two collections), it is in AllStrategies.
+		static readonly EagerLoadingStrategy[] Strategies    = [EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery];
+		static readonly EagerLoadingStrategy[] AllStrategies = [EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery, EagerLoadingStrategy.CteUnion];
 
 		[Table]
 		sealed class SetParent
@@ -52,6 +54,23 @@ namespace Tests.Linq
 			public static readonly SetGrandChild[] Data = SetChild.Data
 				.Select(c => new SetGrandChild { Id = c.Id * 100, ParentId = c.ParentId })
 				.ToArray();
+		}
+
+		sealed class SetValue
+		{
+			public int M { get; set; }
+		}
+
+		readonly struct SetPair<TKey, TValue>
+		{
+			public SetPair(TKey key, TValue value)
+			{
+				Key   = key;
+				Value = value;
+			}
+
+			public readonly TKey   Key;
+			public readonly TValue Value;
 		}
 
 		sealed class SetKey
@@ -194,6 +213,133 @@ namespace Tests.Linq
 				.ToArray();
 
 			formatted.ShouldBe(["1=1:1000", "2=2:2000,2100", "3=3:3000,3100,3200", "4=4:4000,4100,4200,4300"]);
+		}
+
+		// The same boundary without eager loading: a computed value read back from a DISTINCT row through a nested
+		// object, a constructor, or an outer join must be the DISTINCT column, not its operands.
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		public void DistinctNestedComputedMember([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tc = db.CreateLocalTable(SetChild.Data);
+
+			var result = tc
+				.Select(c => new { A = new { K = c.Id / 10 } })
+				.Distinct()
+				.Select(x => new { x.A.K })
+				.ToList();
+
+			result.Select(r => r.K).OrderBy(k => k).ShouldBe([1, 2, 3, 4]);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		public void DistinctPlainAndNestedComputedMember([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tc = db.CreateLocalTable(SetChild.Data);
+
+			var anonymous = tc
+				.Select(c => new { Key = c.ParentId, Detail = new { M = c.Id % 2 } })
+				.Distinct()
+				.Select(e => new { e.Key, e.Detail.M })
+				.ToList();
+
+			var constructed = tc
+				.Select(c => new SetPair<int, int>(c.ParentId, c.Id % 2))
+				.Distinct()
+				.Select(e => new { e.Key, M = e.Value })
+				.ToList();
+
+			var nested = tc
+				.Select(c => new SetPair<int, SetValue>(c.ParentId, new SetValue { M = c.Id % 2 }))
+				.Distinct()
+				.Select(e => new { e.Key, e.Value.M })
+				.ToList();
+
+			string[] expected = ["1:0", "2:0", "2:1", "3:0", "3:1", "4:0", "4:1"];
+
+			anonymous  .Select(r => r.Key.ToString(CultureInfo.InvariantCulture) + ":" + r.M.ToString(CultureInfo.InvariantCulture)).OrderBy(s => s, StringComparer.Ordinal).ShouldBe(expected);
+			constructed.Select(r => r.Key.ToString(CultureInfo.InvariantCulture) + ":" + r.M.ToString(CultureInfo.InvariantCulture)).OrderBy(s => s, StringComparer.Ordinal).ShouldBe(expected);
+			nested     .Select(r => r.Key.ToString(CultureInfo.InvariantCulture) + ":" + r.M.ToString(CultureInfo.InvariantCulture)).OrderBy(s => s, StringComparer.Ordinal).ShouldBe(expected);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		public void OuterJoinedDistinctComputedMember([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tp = db.CreateLocalTable(SetParent.Data);
+			using var tc = db.CreateLocalTable(SetChild.Data);
+
+			var d = tc.Select(c => new { K = c.Id / 10 }).Distinct();
+
+			var result = (
+				from p in tp
+				from x in d.Where(x => x.K == p.Id).DefaultIfEmpty()
+				select new { p.Id, x.K }
+			).ToList();
+
+			result
+				.OrderBy(r => r.Id)
+				.Select(r => r.Id.ToString(CultureInfo.InvariantCulture) + ":" + r.K.ToString(CultureInfo.InvariantCulture))
+				.ShouldBe(["1:1", "2:2", "3:3", "4:4"]);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		public void DistinctNestedComputedMemberThenCollection([DataSources] string context, [ValueSource(nameof(Strategies))] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tc = db.CreateLocalTable(SetChild.Data);
+
+			var result = tc
+				.Select(c => new { A = new { K = c.Id / 10 } })
+				.Distinct()
+				.Select(x => new { x.A.K, Kids = tc.Where(c => c.ParentId == x.A.K).Select(c => c.Id).ToList() })
+				.ToList();
+
+			Format(result, r => r.K, r => r.Kids).ShouldBe(AllKeys);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		public void OuterJoinedDistinctComputedMemberThenAssociation([DataSources] string context, [ValueSource(nameof(Strategies))] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tp = db.CreateLocalTable(SetParent.Data);
+			using var tc = db.CreateLocalTable(SetChild.Data);
+
+			var d = tc.Select(c => new SetKey { K = c.Id / 10 }).Distinct();
+
+			var result = (
+				from p in tp
+				from x in d.Where(x => x.K == p.Id).DefaultIfEmpty()
+				select new { p.Id, Kids = x.Kids.Select(c => c.Id).ToList() }
+			).ToList();
+
+			Format(result, r => r.Id, r => r.Kids).ShouldBe(AllKeys);
+		}
+
+		// Two collections over computed members: CteUnion runs here. The two collections are keyed differently
+		// (K and K, P), so it hands over to KeyedQuery; what matters is that the rows stay the DISTINCT rows.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		public void DistinctComputedMembersThenTwoCollections([DataSources] string context, [ValueSource(nameof(AllStrategies))] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tc = db.CreateLocalTable(SetChild.Data);
+
+			var result = tc
+				.Select(c => new { K = c.Id / 10, P = c.Id % 2 })
+				.Distinct()
+				.Select(x => new
+				{
+					x.K,
+					x.P,
+					Kids  = tc.Where(c => c.ParentId == x.K).Select(c => c.Id).ToList(),
+					Kids2 = tc.Where(c => c.ParentId == x.K && c.Id % 2 == x.P).Select(c => c.Id).ToList(),
+				})
+				.ToList();
+
+			Format(result, r => r.K * 10 + r.P, r => r.Kids2).ShouldBe(["10:10", "20:20", "21:21", "30:30,32", "31:31", "40:40,42", "41:41,43"]);
+			result.All(r => r.Kids.Count == r.K).ShouldBeTrue();
 		}
 
 		// The other set-semantic operators already read the key from their own output; these keep them to it.
