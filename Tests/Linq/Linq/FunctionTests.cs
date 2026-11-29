@@ -622,6 +622,22 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6325")]
+		public void CustomAggregateWithGroupFilterAfterTake([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			AreEqual(
+				Person
+					.GroupBy(p => p.FirstName)
+					.Where(g => Sql.NotBetween(g.Sum(i => i.ID), 2, 3))
+					.Select(g => new { g.Key, KeyLength = (int?)g.Sum(i => i.ID + g.Key.Length) }),
+				db.Person
+					.GroupBy(p => p.FirstName)
+					.Take(100)
+					.Where(g => Sql.NotBetween(g.Sum(i => i.ID), 2, 3))
+					.Select(g => new { g.Key, KeyLength = g.MySum(i => i.ID + Sql.Length(g.Key)) }));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6325")]
 		public void CustomAggregateOfRowAndComputedKey([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
