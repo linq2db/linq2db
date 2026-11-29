@@ -3279,6 +3279,104 @@ namespace Tests.Linq
 				.ShouldBeTrue();
 		}
 
+		static IQueryable<HierarchyLevelCte> NestedRecursiveBranch(IQueryable<HierarchyLevelCte> cte, bool nullable, int k)
+		{
+			var source = cte
+				.Where(ct => ct.Level < 3 && ct.ParentID % 2 == k);
+
+			return nullable
+				? source
+					.Select(ct => new HierarchyLevelCte
+					{
+						ParentID     = ct.ParentID,
+						GrandChildID = ct.GrandChildID + 1,
+						Level        = ct.Level + 1,
+					})
+				: source
+					.Select(ct => new HierarchyLevelCte
+					{
+						ParentID     = ct.ParentID,
+						GrandChildID = ct.ParentID,
+						Level        = ct.Level + 1,
+					});
+		}
+
+		// one provider: the test asserts NullabilityContext over the translated AST and executes nothing
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6466")]
+		public void RecursiveNestedSetOperationColumnNullability([IncludeDataSources(ProviderName.SQLiteMS)] string context, [Values(1, 2, 3)] int shape, [Values] bool anchorNullable, [Values] bool firstNullable, [Values] bool secondNullable)
+		{
+			using var db = GetDataContext(context);
+
+			var cte = db.GetCte<HierarchyLevelCte>(cte =>
+			{
+				var anchor = anchorNullable
+					? db.Parent
+						.Select(p => new HierarchyLevelCte
+						{
+							ParentID     = p.ParentID,
+							GrandChildID = p.Value1,
+							Level        = 0,
+						})
+					: db.Parent
+						.Select(p => new HierarchyLevelCte
+						{
+							ParentID     = p.ParentID,
+							GrandChildID = p.ParentID,
+							Level        = 0,
+						});
+
+				var first  = NestedRecursiveBranch(cte, firstNullable,  0);
+				var second = NestedRecursiveBranch(cte, secondNullable, 1);
+
+				return shape switch
+				{
+					1 => anchor.Concat(first.Union(second)),
+					2 => anchor.Union(first.Concat(second)),
+					_ => first
+						.Union(second)
+						.Concat(anchor),
+				};
+			});
+
+			var cteClause = cte
+				.GetSelectQuery()
+				.From
+				.Tables[0]
+				.Source
+				.ShouldBeOfType<SqlCteTable>()
+				.Cte!;
+
+			var body = cteClause.Body!;
+
+			// the recursive part stays a nested set operation, so a branch column of the body is itself a set-operator column
+			var nested =
+				body.From.Tables.Any(t => t.Source is SelectQuery { HasSetOperators: true })
+				|| body.SetOperators.Any(s => s.SelectQuery.HasSetOperators || s.SelectQuery.From.Tables.Any(t => t.Source is SelectQuery { HasSetOperators: true }));
+
+			nested.ShouldBeTrue();
+
+			var nullability = NullabilityContext.GetContext(body);
+
+			// answers equal to master's walk, measured over shapes 1-3 and every type combination
+			var grandChildId = cteClause
+				.Fields
+				.Single(f => f.Name.StartsWith(nameof(HierarchyLevelCte.GrandChildID), StringComparison.Ordinal))
+				.Column!;
+
+			nullability
+				.CanBeNull(grandChildId)
+				.ShouldBe(anchorNullable || firstNullable);
+
+			var level = cteClause
+				.Fields
+				.Single(f => f.Name.StartsWith(nameof(HierarchyLevelCte.Level), StringComparison.Ordinal))
+				.Column!;
+
+			nullability
+				.CanBeNull(level)
+				.ShouldBeFalse();
+		}
+
 		[Table]
 		sealed class Projection1
 		{
