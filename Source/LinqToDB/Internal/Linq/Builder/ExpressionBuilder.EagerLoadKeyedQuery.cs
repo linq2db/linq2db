@@ -235,23 +235,21 @@ namespace LinqToDB.Internal.Linq.Builder
 							return e;
 						});
 
-					// Always wrap the terminal Select with KeyDetailEnvelope, extracting FK from the
-					// entity parameter (pre-projection). This avoids member-name-based type introspection
-					// and works uniformly whether FK is in the projection or not.
-					{
-						var (terminalSelect, _) = UnwrapOrderingToSelect(modifiedSequence);
+					// Carry the FK from the row the key filter is applied to through the rest of the chain
+					// in a KeyDetailEnvelope. A projection may drop the FK, so it is never read back from the
+					// projected type.
+					var envelopeChain = WrapKeyFilteredChainWithEnvelope(modifiedSequence, capturedFk, keyType, keyDetailType);
 
-						if (terminalSelect != null)
-						{
-							childQueryCall = WrapTerminalSelectWithEnvelope(
-								modifiedSequence, (MemberExpression)childFkExpr!, keyType, detailType, keyDetailType);
-						}
-						else
-						{
-							// No terminal Select found (e.g., FK is inside a subquery like Any()).
-							// Fall back to SelectMany + VALUES JOIN.
-							canUseContains = false;
-						}
+					if (envelopeChain != null)
+					{
+						childQueryCall = envelopeChain;
+					}
+					else
+					{
+						// The FK row cannot be followed to the result (no Select after the key filter, the FK
+						// lives in a nested subquery, or an operator between them changes the row).
+						// Fall back to SelectMany + VALUES JOIN.
+						canUseContains = false;
 					}
 				}
 
@@ -572,111 +570,56 @@ namespace LinqToDB.Internal.Linq.Builder
 		}
 
 		/// <summary>
-		/// When the FK is not in the final projected type (stripped by a terminal Select),
-		/// modifies that Select to wrap its body in <c>KeyDetailEnvelope</c> using the FK
-		/// from the pre-projection entity parameter.
+		/// Rewrites the child chain so that it produces <c>KeyDetailEnvelope</c> rows whose key is the FK of the
+		/// row the key filter (<c>keys.Contains(fk)</c>) is applied to. The envelope is created by the first
+		/// <c>Select</c> above that filter, where the filtered row is still in scope, and every operator above it
+		/// is rewritten to work on <c>envelope.Detail</c> while passing the key through. This keeps the FK out of
+		/// the projected types: a projection that drops it, or a later <c>Select</c> over an anonymous type, still
+		/// carries the right key.
 		/// </summary>
+		/// <returns>
+		/// The rewritten chain, or <see langword="null"/> when the filtered row cannot be followed to the result:
+		/// the FK is not rooted in the parameter of a <c>Where</c> on the outer method chain (e.g. it belongs to
+		/// a nested subquery), no <c>Select</c> follows the filter, an operator on the way can be neither carried
+		/// (<see cref="IsKeyCarryingOperator"/>) nor, below the projection, passed through
+		/// (<see cref="IsRowPreservingOperator"/>), or a <c>Distinct</c> follows the projection.
+		/// </returns>
 		/// <example>
-		/// Input:  source.Where(...).Select(d => new { d.Id, d.Name })
-		/// Output: source.Where(...).Select(d => new KeyDetailEnvelope(d.CompanyId, new { d.Id, d.Name }))
+		/// Input:  source.Where(c => keys.Contains(c.ParentId)).Select(c => new { c.Id, K = c.Id % 10 }).Select(x => new { x.Id, x.K })
+		/// Output: source.Where(c => keys.Contains(c.ParentId))
+		///             .Select(c => new KeyDetailEnvelope(c.ParentId, new { c.Id, K = c.Id % 10 }))
+		///             .Select(e => new KeyDetailEnvelope(e.Key, new { e.Detail.Id, e.Detail.K }))
 		/// </example>
-		static Expression WrapTerminalSelectWithEnvelope(
-			Expression       modifiedSequence,
-			MemberExpression childFkMember,
-			Type             keyType,
-			Type             detailType,
-			Type             keyDetailType)
+		static Expression? WrapKeyFilteredChainWithEnvelope(
+			Expression sequence,
+			Expression childFk,
+			Type       keyType,
+			Type       keyDetailType)
 		{
-			// Walk past OrderBy/ThenBy/ThenByDescending to find the terminal Select.
-			// Caller must ensure terminal Select exists (checked via UnwrapOrderingToSelect beforehand).
-			var (terminalSelect, outerChain) = UnwrapOrderingToSelect(modifiedSequence);
+			var fkRoot = childFk;
 
-			var selectLambda = terminalSelect!.Arguments[1].UnwrapLambda()!;
+			while (fkRoot is MemberExpression { Expression: { } memberOwner })
+				fkRoot = memberOwner;
 
-			// selectLambda: d => new { d.Id, d.Name, ... }
-			// selectLambda.Parameters[0] is the pre-projection entity parameter
-			var entityParam = selectLambda.Parameters[0];
+			if (fkRoot is not ParameterExpression fkParameter)
+				return null;
 
-			// Build FK access: entityParam.FK (e.g., d.CompanyId)
-			Expression fkAccess = Expression.MakeMemberAccess(entityParam, childFkMember.Member);
-			if (fkAccess.Type != keyType)
-				fkAccess = Expression.Convert(fkAccess, keyType);
+			// Outer chain, outermost node first: the operators the envelope can be carried through, and below
+			// them the operators that keep the rows of their source.
+			var chain   = new List<Expression>();
+			var current = sequence;
 
-			// Build: new KeyDetailEnvelope(d.CompanyId, <original body producing detailType>)
-			var envelopeCtor = keyDetailType.GetConstructorEx([keyType, detailType])!;
-			var envelopeBody = Expression.New(envelopeCtor, fkAccess, selectLambda.Body);
-
-			// New lambda: d => new KeyDetailEnvelope(d.CompanyId, new { d.Id, d.Name, ... })
-			var newLambda = Expression.Lambda(envelopeBody, entityParam);
-
-			// The source of the original Select (everything before it)
-			var selectSource = terminalSelect.Arguments[0];
-			var entityType   = entityParam.Type;
-
-			// Build new Select call producing KeyDetailEnvelope instead of detailType.
-			// Reuse the original Select's generic definition (Queryable.Select or Enumerable.Select)
-			// to handle both IQueryable and IEnumerable sources (e.g., navigation properties).
-			var selectGenericDef  = terminalSelect.Method.GetGenericMethodDefinition();
-			var isQueryableSelect = terminalSelect.Method.DeclaringType == typeof(Queryable);
-
-			Expression newSelect = Expression.Call(
-				selectGenericDef.MakeGenericMethod(entityType, keyDetailType),
-				selectSource,
-				isQueryableSelect ? Expression.Quote(newLambda) : newLambda);
-
-			// Re-apply any OrderBy/ThenBy chain that was on top of the Select
-			foreach (var (method, lambda) in outerChain)
+			while (true)
 			{
-				// Ordering methods have signature: OrderBy<TSource, TKey>(source, keySelector)
-				// The TSource was detailType, now it's keyDetailType — we need to rebuild the key selector
-				// to access the Detail property of KeyDetailEnvelope.
-				var origParam = lambda.Parameters[0]; // was of type detailType
-				var envelopeParam = Expression.Parameter(keyDetailType, origParam.Name);
-				var detailAccess = Expression.Field(envelopeParam, "Detail");
-
-				// Replace original parameter with envelope.Detail access
-				var newKeyBody = lambda.Body.Transform(
-					(origParam, detailAccess),
-					static (ctx, e) => e == ctx.origParam ? ctx.detailAccess : e);
-
-				var newKeyLambda = Expression.Lambda(newKeyBody, envelopeParam);
-
-				// Rebuild the ordering call with the new source type.
-				// Preserve original declaring type (Queryable vs Enumerable).
-				var isQueryableOrdering = method.DeclaringType == typeof(Queryable);
-				var genericMethod = method.GetGenericMethodDefinition()
-					.MakeGenericMethod(keyDetailType, lambda.Body.Type);
-
-				newSelect = Expression.Call(
-					genericMethod,
-					newSelect,
-					isQueryableOrdering ? Expression.Quote(newKeyLambda) : newKeyLambda);
-			}
-
-			return newSelect;
-		}
-
-		/// <summary>
-		/// Unwraps OrderBy/ThenBy/OrderByDescending/ThenByDescending calls to find the underlying Select call.
-		/// Returns the Select MethodCallExpression and the chain of ordering operations to re-apply.
-		/// </summary>
-		static (MethodCallExpression? select, List<(MethodInfo method, LambdaExpression lambda)> orderingChain) UnwrapOrderingToSelect(
-			Expression expression)
-		{
-			var chain = new List<(MethodInfo, LambdaExpression)>();
-
-			var current = expression;
-			while (current is MethodCallExpression mce)
-			{
-				if (mce.IsOrderByMethodName)
+				if (current is MethodCallExpression call && (IsKeyCarryingOperator(call) || IsRowPreservingOperator(call)))
 				{
-					chain.Add((mce.Method, mce.Arguments[1].UnwrapLambda()!));
-					current = mce.Arguments[0];
+					chain.Add(call);
+					current = call.Arguments[0];
 				}
-				else if (mce.Method.Name is nameof(Enumerable.Select))
+				else if (current is SqlAdjustTypeExpression adjustType)
 				{
-					chain.Reverse(); // restore original order (innermost first → outermost first)
-					return (mce, chain);
+					chain.Add(adjustType);
+					current = adjustType.Expression;
 				}
 				else
 				{
@@ -684,7 +627,184 @@ namespace LinqToDB.Internal.Linq.Builder
 				}
 			}
 
-			return (null, chain);
+			var filterIndex = -1;
+
+			for (var i = chain.Count - 1; i >= 0; i--)
+			{
+				if (chain[i] is MethodCallExpression { Method.Name: nameof(Queryable.Where) } where
+					&& IsKeyCarryingOperator(where)
+					&& where.Arguments[1].UnwrapLambda()!.Parameters[0] == fkParameter)
+				{
+					filterIndex = i;
+					break;
+				}
+			}
+
+			if (filterIndex < 0)
+				return null;
+
+			var   result       = chain[filterIndex];
+			Type? envelopeType = null;
+
+			for (var i = filterIndex - 1; i >= 0; i--)
+			{
+				if (envelopeType == null)
+				{
+					if (chain[i] is not MethodCallExpression { Method.Name: nameof(Queryable.Select) } select || !IsKeyCarryingOperator(select))
+					{
+						// Below the envelope the row is still the filtered row: keep the node as it is.
+						result = chain[i] switch
+						{
+							MethodCallExpression call      => call.Update(call.Object, [result, .. call.Arguments.Skip(1)]),
+							SqlAdjustTypeExpression adjust => adjust.Update(result),
+							_                              => throw new InvalidOperationException(),
+						};
+
+						continue;
+					}
+
+					// The first Select above the key filter: its parameter is the filtered row, read the FK from it.
+					var selectLambda = select.Arguments[1].UnwrapLambda()!;
+					var rowParameter = selectLambda.Parameters[0];
+
+					var fkAccess = childFk.Replace(fkParameter, rowParameter);
+
+					if (fkAccess.Type != keyType)
+						fkAccess = Expression.Convert(fkAccess, keyType);
+
+					envelopeType = typeof(KeyDetailEnvelope<,>).MakeGenericType(keyType, selectLambda.Body.Type);
+
+					var envelopeLambda = Expression.Lambda(
+						Expression.New(envelopeType.GetConstructorEx([keyType, selectLambda.Body.Type])!, fkAccess, selectLambda.Body),
+						rowParameter);
+
+					result = Expression.Call(
+						select.Method.GetGenericMethodDefinition().MakeGenericMethod(rowParameter.Type, envelopeType),
+						result,
+						select.Method.DeclaringType == typeof(Queryable) ? Expression.Quote(envelopeLambda) : envelopeLambda);
+
+					continue;
+				}
+
+				// Above the envelope only the operators that can work on envelope.Detail are allowed.
+				if (chain[i] is not MethodCallExpression envelopeCall || !IsKeyCarryingOperator(envelopeCall))
+					return null;
+
+				var isQueryable = envelopeCall.Method.DeclaringType == typeof(Queryable);
+				var definition  = envelopeCall.Method.GetGenericMethodDefinition();
+
+				switch (envelopeCall.Method.Name)
+				{
+					case nameof(Queryable.Distinct):
+					{
+						// A Distinct over the envelope would compare the key too and so stay per parent, but a member
+						// read through Detail above a DISTINCT is rebuilt from its operands, which then join the
+						// DISTINCT list and change the rows it keeps. The correlated SelectMany path applies the
+						// Distinct to each parent's rows instead.
+						return null;
+					}
+
+					case nameof(Queryable.AsQueryable):
+					{
+						result = Expression.Call(definition.MakeGenericMethod(envelopeType), result);
+						break;
+					}
+
+					case nameof(Queryable.Select):
+					{
+						var lambda          = envelopeCall.Arguments[1].UnwrapLambda()!;
+						var envelopeParam   = Expression.Parameter(envelopeType, lambda.Parameters[0].Name);
+						var body            = lambda.Body.Replace(lambda.Parameters[0], Expression.Field(envelopeParam, nameof(KeyDetailEnvelope<,>.Detail)));
+						var newEnvelopeType = typeof(KeyDetailEnvelope<,>).MakeGenericType(keyType, body.Type);
+
+						var newLambda = Expression.Lambda(
+							Expression.New(
+								newEnvelopeType.GetConstructorEx([keyType, body.Type])!,
+								Expression.Field(envelopeParam, nameof(KeyDetailEnvelope<,>.Key)),
+								body),
+							envelopeParam);
+
+						result = Expression.Call(
+							definition.MakeGenericMethod(envelopeType, newEnvelopeType),
+							result,
+							isQueryable ? Expression.Quote(newLambda) : newLambda);
+
+						envelopeType = newEnvelopeType;
+						break;
+					}
+
+					default:
+					{
+						// Where and the orderings: the lambda reads the detail, the row type stays the envelope.
+						var lambda        = envelopeCall.Arguments[1].UnwrapLambda()!;
+						var envelopeParam = Expression.Parameter(envelopeType, lambda.Parameters[0].Name);
+						var body          = lambda.Body.Replace(lambda.Parameters[0], Expression.Field(envelopeParam, nameof(KeyDetailEnvelope<,>.Detail)));
+						var newLambda     = Expression.Lambda(body, envelopeParam);
+
+						var method = envelopeCall.Method.Name is nameof(Queryable.Where)
+							? definition.MakeGenericMethod(envelopeType)
+							: definition.MakeGenericMethod(envelopeType, body.Type);
+
+						result = Expression.Call(method, result, isQueryable ? Expression.Quote(newLambda) : newLambda);
+						break;
+					}
+				}
+			}
+
+			// No Select above the key filter, or the chain ends in a different element type than expected.
+			if (envelopeType != keyDetailType)
+				return null;
+
+			return result;
+		}
+
+		/// <summary>
+		/// Operators of the child chain that <see cref="WrapKeyFilteredChainWithEnvelope"/> can rewrite over
+		/// <c>KeyDetailEnvelope</c>: <c>Queryable</c>/<c>Enumerable</c> <c>Where</c>, <c>Select</c>, the orderings
+		/// with a one-parameter key selector, parameterless <c>Distinct</c>, and <c>AsQueryable</c>.
+		/// </summary>
+		static bool IsKeyCarryingOperator(MethodCallExpression call)
+		{
+			if (!call.Method.IsGenericMethod || (call.Method.DeclaringType != typeof(Queryable) && call.Method.DeclaringType != typeof(Enumerable)))
+				return false;
+
+			if (call.Method.Name is nameof(Queryable.Distinct) or nameof(Queryable.AsQueryable))
+				return call.Arguments.Count == 1;
+
+			if (call.Method.Name is nameof(Queryable.Where) or nameof(Queryable.Select) || call.IsOrderByMethodName)
+				return call.Arguments.Count == 2 && call.Arguments[1].UnwrapLambda() is { Parameters.Count: 1 };
+
+			return false;
+		}
+
+		/// <summary>
+		/// Operators that may stand between the key filter and the <c>Select</c> that creates the envelope: they pass
+		/// on rows of their source unchanged (the association loader's <c>LoadWith</c>/modifier markers, query
+		/// hints, <c>AsSubQuery</c>, <c>AsEnumerable</c>), so the FK read from the row is still the filtered one.
+		/// Operators that add rows (set operations, <c>DefaultIfEmpty</c>) or pick rows across parents
+		/// (<c>Take</c>, <c>Skip</c>, their <c>While</c> forms) are not.
+		/// </summary>
+		static bool IsRowPreservingOperator(MethodCallExpression call)
+		{
+			if (!call.Method.IsGenericMethod || call.Arguments.Count == 0 || !call.IsBuiltInQueryable)
+				return false;
+
+			// Of the standard operators only AsEnumerable; the rest that keep the row are key-carrying operators.
+			if ((call.Method.DeclaringType == typeof(Queryable) || call.Method.DeclaringType == typeof(Enumerable))
+				&& call.Method.Name is not nameof(Enumerable.AsEnumerable))
+			{
+				return false;
+			}
+
+			if (call.Method.Name is nameof(Queryable.Take) or nameof(Queryable.Skip) or nameof(Queryable.TakeWhile) or nameof(Queryable.SkipWhile)
+				or nameof(Queryable.Concat) or nameof(Queryable.Union) or nameof(LinqExtensions.UnionAll) or nameof(Queryable.DefaultIfEmpty))
+			{
+				return false;
+			}
+
+			var sourceElement = call.Arguments[0].Type.GetItemType();
+
+			return sourceElement != null && sourceElement == call.Type.GetItemType();
 		}
 
 		static Expression ReplaceDetailKeysWithParameter(
