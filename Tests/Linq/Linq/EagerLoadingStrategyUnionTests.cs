@@ -3879,6 +3879,27 @@ namespace Tests.Linq
 			[Column]             public int? ParentKey { get; set; }
 		}
 
+		[Table]
+		sealed class NullKeyStringParent
+		{
+			[Column, PrimaryKey]  public int     Id   { get; set; }
+			[Column(Length = 10)] public string? Code { get; set; }
+		}
+
+		[Table]
+		sealed class NullKeyStringChild
+		{
+			[Column, PrimaryKey]  public int     Id         { get; set; }
+			[Column(Length = 10)] public string? ParentCode { get; set; }
+		}
+
+		[Table]
+		sealed class NullKeyIntChild
+		{
+			[Column, PrimaryKey] public int Id        { get; set; }
+			[Column]             public int ParentKey { get; set; }
+		}
+
 		static void AssertNullKeyed(
 			IEnumerable<(int ParentID, int? Key, int?[] Children)> result,
 			IEnumerable<(int ParentID, int? Key, int?[] Children)> expected)
@@ -4045,6 +4066,190 @@ namespace Tests.Linq
 			var expected = parents
 				.Select(p => (p.Id, p.Key, children
 					.Where(c => compareNulls == CompareNulls.LikeClr ? c.ParentKey == p.Key : c.ParentKey != null && c.ParentKey == p.Key)
+					.Select(c => (int?)c.Id)
+					.ToArray()));
+
+			AssertNullKeyed(result.Select(r => (r.Id, r.Key, r.Children.ToArray())), expected);
+		}
+
+		[Test]
+		public void KeyedQuery_NullStringParentKeyWithTake(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context,
+			[Values(CompareNulls.LikeClr, CompareNulls.LikeSql)] CompareNulls compareNulls,
+			[Values(EagerLoadingStrategy.CteUnion, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			NullKeyStringParent[] parents =
+			[
+				new() { Id = 1, Code = "a"  },
+				new() { Id = 2, Code = null },
+				new() { Id = 3, Code = "c"  },
+			];
+
+			NullKeyStringChild[] children =
+			[
+				new() { Id = 10, ParentCode = "a"  },
+				new() { Id = 11, ParentCode = "a"  },
+				new() { Id = 12, ParentCode = "a"  },
+				new() { Id = 20, ParentCode = null },
+				new() { Id = 21, ParentCode = null },
+				new() { Id = 22, ParentCode = null },
+				new() { Id = 30, ParentCode = "c"  },
+			];
+
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy).UseCompareNulls(compareNulls));
+
+			using var tParent = db.CreateLocalTable(parents);
+			using var tChild  = db.CreateLocalTable(children);
+
+			// A per-parent Take keeps KeyedQuery on the VALUES key source even for a plain equality.
+			var result = tParent
+				.Select(p => new
+				{
+					p.Id,
+					p.Code,
+					Children = tChild
+						.Where(c => c.ParentCode == p.Code)
+						.OrderBy(c => c.Id)
+						.Take(2)
+						.Select(c => new { c.Id })
+						.ToList(),
+				})
+				.ToList()
+				.OrderBy(r => r.Id)
+				.ToList();
+
+			var expected = parents
+				.Select(p => new
+				{
+					p.Id,
+					p.Code,
+					Children = children
+						.Where(c => compareNulls == CompareNulls.LikeClr ? c.ParentCode == p.Code : c.ParentCode != null && c.ParentCode == p.Code)
+						.OrderBy(c => c.Id)
+						.Take(2)
+						.Select(c => new { c.Id })
+						.ToList(),
+				})
+				.ToList();
+
+			result.Select(r => (r.Id, r.Code)).ShouldBe(expected.Select(r => (r.Id, r.Code)));
+
+			for (var i = 0; i < result.Count; i++)
+			{
+				result[i].Children.OrderBy(c => c.Id).ShouldBe(expected[i].Children);
+			}
+		}
+
+		[Test]
+		public void KeyedQuery_NullStringParentKeyReadInChild(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3, TestProvName.AllOracle, TestProvName.AllClickHouse)] string context,
+			[Values(CompareNulls.LikeClr, CompareNulls.LikeSql)] CompareNulls compareNulls,
+			[Values(EagerLoadingStrategy.CteUnion, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			NullKeyStringParent[] parents =
+			[
+				new() { Id = 1, Code = "a"  },
+				new() { Id = 2, Code = null },
+				new() { Id = 3, Code = "c"  },
+			];
+
+			NullKeyStringChild[] children =
+			[
+				new() { Id = 10, ParentCode = "a"  },
+				new() { Id = 11, ParentCode = "a"  },
+				new() { Id = 12, ParentCode = "a"  },
+				new() { Id = 20, ParentCode = null },
+				new() { Id = 21, ParentCode = null },
+				new() { Id = 22, ParentCode = null },
+				new() { Id = 30, ParentCode = "c"  },
+			];
+
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy).UseCompareNulls(compareNulls));
+
+			using var tParent = db.CreateLocalTable(parents);
+			using var tChild  = db.CreateLocalTable(children);
+
+			// The same with the parent key read in the child projection. Oracle and ClickHouse are left out: there
+			// the VALUES source is built as a UNION ALL of SELECTs, and this shape fails while rendering it even
+			// without a NULL key.
+			var result = tParent
+				.Select(p => new
+				{
+					p.Id,
+					p.Code,
+					Children = tChild
+						.Where(c => c.ParentCode == p.Code)
+						.OrderBy(c => c.Id)
+						.Take(2)
+						.Select(c => new { c.Id, p.Code })
+						.ToList(),
+				})
+				.ToList()
+				.OrderBy(r => r.Id)
+				.ToList();
+
+			var expected = parents
+				.Select(p => new
+				{
+					p.Id,
+					p.Code,
+					Children = children
+						.Where(c => compareNulls == CompareNulls.LikeClr ? c.ParentCode == p.Code : c.ParentCode != null && c.ParentCode == p.Code)
+						.OrderBy(c => c.Id)
+						.Take(2)
+						.Select(c => new { c.Id, p.Code })
+						.ToList(),
+				})
+				.ToList();
+
+			result.Select(r => (r.Id, r.Code)).ShouldBe(expected.Select(r => (r.Id, r.Code)));
+
+			for (var i = 0; i < result.Count; i++)
+			{
+				result[i].Children.OrderBy(c => c.Id).ShouldBe(expected[i].Children);
+			}
+		}
+
+		[Test]
+		public void KeyedQuery_NullParentKeyNonNullableChildKey(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context,
+			[Values(CompareNulls.LikeClr, CompareNulls.LikeSql)] CompareNulls compareNulls,
+			[Values(EagerLoadingStrategy.CteUnion, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy,
+			[Values] bool orKeyIsNull)
+		{
+			NullKeyParent[] parents =
+			[
+				new() { Id = 1, Key = 1    },
+				new() { Id = 2, Key = null },
+				new() { Id = 3, Key = 3    },
+			];
+
+			NullKeyIntChild[] children =
+			[
+				new() { Id = 10, ParentKey = 1 },
+				new() { Id = 11, ParentKey = 1 },
+				new() { Id = 30, ParentKey = 3 },
+			];
+
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy).UseCompareNulls(compareNulls));
+
+			using var tParent = db.CreateLocalTable(parents);
+			using var tChild  = db.CreateLocalTable(children);
+
+			// The child key is not nullable: `c.ParentKey == p.Key` matches nothing for a NULL parent key, while
+			// `|| p.Key == null` matches every child for it.
+			var result = tParent
+				.Select(p => new
+				{
+					p.Id,
+					p.Key,
+					Children = tChild.Where(c => c.ParentKey == p.Key || orKeyIsNull && p.Key == null).Select(c => (int?)c.Id).ToList(),
+				})
+				.ToList();
+
+			var expected = parents
+				.Select(p => (p.Id, p.Key, children
+					.Where(c => c.ParentKey == p.Key || orKeyIsNull && p.Key == null)
 					.Select(c => (int?)c.Id)
 					.ToArray()));
 

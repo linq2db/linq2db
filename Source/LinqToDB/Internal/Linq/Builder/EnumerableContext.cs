@@ -46,6 +46,9 @@ namespace LinqToDB.Internal.Linq.Builder
 		static readonly ConstructorInfo _parameterConstructor =
 			MemberHelper.ConstructorOf(() => new SqlParameter(new DbDataType(typeof(object)), "", null));
 
+		static readonly ConstructorInfo _nullRecordExceptionConstructor =
+			MemberHelper.ConstructorOf(() => new LinqToDBException(""));
+
 		static readonly ConstructorInfo _sqlValueConstructor =
 			MemberHelper.ConstructorOf(() => new SqlValue(new DbDataType(typeof(object)), null));
 
@@ -181,6 +184,12 @@ namespace LinqToDB.Internal.Linq.Builder
 			}
 			else
 			{
+				// A record of an entity source cannot be null. A scalar source (the branch above) takes a NULL
+				// element as a NULL value.
+				generator.IfThen(
+					Expression.Equal(objectVariable, Expression.Constant(null, objectVariable.Type)),
+					Expression.Throw(Expression.New(_nullRecordExceptionConstructor, Expression.Constant("Merge source cannot hold null records"))));
+
 				var resultVariable    = generator.AssignToVariable(Expression.Constant(null, typeof(ISqlExpression)), "result");
 
 				var contextExpression = (Expression)me;
