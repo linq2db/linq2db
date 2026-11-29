@@ -3862,5 +3862,107 @@ namespace Tests.Linq
 		}
 
 		#endregion
+
+		#region Computed member of an eager-loaded child projection
+
+		[Test]
+		public void CteUnion_NestedKeyedByComputedMember(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context,
+			[Values] bool filterByKey)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
+
+			var query = db.Parent
+				.Where(p => p.ParentID <= 4)
+				.Select(p => new
+				{
+					p.ParentID,
+					Children = db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Select(c => new { c.ChildID, K = c.ChildID % 10 })
+						.Where(x => !filterByKey || x.K <= 2)
+						.Select(x => new
+						{
+							x.ChildID,
+							x.K,
+							GrandChildren = db.GrandChild.Where(g => g.ParentID == x.K).Select(g => g.GrandChildID).ToList(),
+						})
+						.ToList(),
+				});
+
+			var result = query.ToList().OrderBy(r => r.ParentID).ToList();
+
+			var expected = Parent
+				.Where(p => p.ParentID <= 4)
+				.OrderBy(p => p.ParentID)
+				.Select(p => new
+				{
+					p.ParentID,
+					Children = Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Select(c => new { c.ChildID, K = c.ChildID % 10 })
+						.Where(x => !filterByKey || x.K <= 2)
+						.Select(x => new
+						{
+							x.ChildID,
+							x.K,
+							GrandChildren = GrandChild.Where(g => g.ParentID == x.K).Select(g => g.GrandChildID).OrderBy(id => id).ToList(),
+						})
+						.OrderBy(x => x.ChildID)
+						.ToList(),
+				})
+				.ToList();
+
+			result.Select(r => r.ParentID).ShouldBe(expected.Select(r => r.ParentID));
+
+			for (var i = 0; i < result.Count; i++)
+			{
+				var actualChildren   = result[i].Children.OrderBy(c => c.ChildID).ToList();
+				var expectedChildren = expected[i].Children;
+
+				actualChildren.Select(c => (c.ChildID, c.K)).ShouldBe(expectedChildren.Select(c => (c.ChildID, c.K)));
+
+				for (var j = 0; j < actualChildren.Count; j++)
+				{
+					actualChildren[j].GrandChildren.OrderBy(id => id).ShouldBe(expectedChildren[j].GrandChildren);
+				}
+			}
+		}
+
+		[Test]
+		public void CteUnion_NestedSelectInChildProjection([DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
+
+			var result = db.Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					Children = p.Children
+						.Select(c => new { c.ChildID, Next = db.Select(() => c.ChildID + 1) })
+						.ToList(),
+				})
+				.ToList()
+				.OrderBy(r => r.ParentID)
+				.ToList();
+
+			var expected = Parent
+				.OrderBy(p => p.ParentID)
+				.Select(p => new
+				{
+					p.ParentID,
+					Children = Child.Where(c => c.ParentID == p.ParentID).Select(c => (c.ChildID, Next: c.ChildID + 1)).OrderBy(c => c.ChildID).ToList(),
+				})
+				.ToList();
+
+			result.Select(r => r.ParentID).ShouldBe(expected.Select(r => r.ParentID));
+
+			for (var i = 0; i < result.Count; i++)
+			{
+				result[i].Children.Select(c => (c.ChildID, c.Next)).OrderBy(c => c.ChildID).ShouldBe(expected[i].Children);
+			}
+		}
+
+		#endregion
 	}
 }

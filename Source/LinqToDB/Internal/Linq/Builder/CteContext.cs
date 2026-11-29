@@ -235,12 +235,34 @@ namespace LinqToDB.Internal.Linq.Builder
 				CteClause.Fields.Add(cteField);
 			}
 
-			var columnIndex = CteInnerQueryContext!.SelectQuery.Select.Columns.IndexOf(column);
-			var fieldIndex  = CteClause.Fields.IndexOf(cteField);
+			// CteClause.Fields follow the order of their columns in the CTE body. The body can also hold
+			// columns that have no field: an expression built in the body whose value is an already
+			// registered field (the early returns above) has still added its own column, which the column
+			// optimizer removes later. So a field goes after the fields whose columns come before its
+			// column; the column's own index can be past the end of the field list.
+			//
+			var bodyColumns = CteInnerQueryContext!.SelectQuery.Select.Columns;
+			var columnIndex = bodyColumns.IndexOf(column);
 
-			if (fieldIndex != columnIndex)
+			if (columnIndex < 0)
+				throw new InvalidOperationException("CTE field column is not a column of the CTE body.");
+
+			var fieldIndex = CteClause.Fields.IndexOf(cteField);
+			var newIndex   = 0;
+
+			for (var i = 0; i < CteClause.Fields.Count; i++)
 			{
-				var newIndex = Math.Min(columnIndex, CteClause.Fields.Count);
+				if (i == fieldIndex || CteClause.Fields[i]?.Column is not { } otherColumn)
+					continue;
+
+				var otherIndex = bodyColumns.IndexOf(otherColumn);
+
+				if (otherIndex >= 0 && otherIndex < columnIndex)
+					newIndex++;
+			}
+
+			if (fieldIndex != newIndex)
+			{
 				CteClause.Fields.RemoveAt(fieldIndex);
 				CteClause.Fields.Insert(newIndex, cteField);
 			}
