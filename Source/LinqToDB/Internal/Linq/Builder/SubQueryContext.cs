@@ -90,32 +90,31 @@ namespace LinqToDB.Internal.Linq.Builder
 			// whatever the parent computes. Materialize such a value as a column instead. Everything else keeps
 			// expanding below: a member arriving as a placeholder rather than as its own expression is not what the
 			// other Expand callers read - the keyed eager-load strategy stops recognizing its dependencies (#5867).
-			//
-			// A DISTINCT is the same kind of boundary for a computed value: its row set is defined by the values it
-			// projects, so a caller that re-evaluates the value from its operands asks for those operands, and an
-			// operand added to the DISTINCT list changes which rows it keeps (the eager-load key, #6541). A plain
-			// column passes through unchanged: its operand is the projected value itself.
 			if (flags.IsExpand()
-				&& Builder.BuildSqlExpression(SubQuery, corrected) is SqlPlaceholderExpression sqlValue)
+				&& Builder.BuildSqlExpression(SubQuery, corrected) is SqlPlaceholderExpression sqlValue
+				&& QueryHelper.ContainsAggregationOrWindowFunction(sqlValue.Sql))
 			{
-				if (QueryHelper.ContainsAggregationOrWindowFunction(sqlValue.Sql))
-				{
-					return Builder.UpdateNesting(this, sqlValue);
-				}
+				return Builder.UpdateNesting(this, sqlValue);
+			}
 
-				// The column is identified by this member, so that whoever rebuilds the value from its path reads the
-				// column too.
-				if (IsComputedDistinctValue(sqlValue.Sql))
-				{
-					return Builder.UpdateNesting(this, sqlValue.WithPath(path));
-				}
+			// A DISTINCT is the same kind of boundary for every computed value it projects. Its row set is defined by
+			// the values in its list, so whatever reads a value of a DISTINCT row - the final projection, an eager-load
+			// key, an outer join's null check, a member of a nested object, a CTE field built again from its path -
+			// must read that value, not re-evaluate it above the boundary from its operands: an operand pulled up
+			// through the DISTINCT becomes one more DISTINCT column and changes which rows it keeps (#6541).
+			//
+			// So the identity of a value of a DISTINCT row (Traverse), and the root of a member path into one, is the
+			// DISTINCT row itself: descending below it hands the caller the inner projection to evaluate (x.A.K).
+			if (SelectQuery.Select.IsDistinct && (flags.IsTraverse() || (flags.IsRoot() && path is MemberExpression)))
+			{
+				return path;
 			}
 
 			var result = Builder.BuildExpression(SubQuery, corrected);
 
-			// The same holds for a computed value inside a larger expansion, such as the key of an association
-			// navigated from a DISTINCT row: lift it to a column here, so that the expansion reads the DISTINCT list.
-			if (flags.IsExpand() && SelectQuery.Select.IsDistinct)
+			// And every computed value in an answer that carries values becomes its DISTINCT column. A plain column is
+			// left as it is: its operand is the value itself, and the keyed eager-load strategy reads it as a member.
+			if (SelectQuery.Select.IsDistinct && !IsStructuralRequest(flags))
 			{
 				result = new ComputedDistinctValueVisitor(this).Visit(result)!;
 			}
@@ -142,6 +141,11 @@ namespace LinqToDB.Internal.Linq.Builder
 			result = SequenceHelper.ReplaceContext(result, SubQuery, this);
 
 			return result;
+		}
+
+		static bool IsStructuralRequest(ProjectFlags flags)
+		{
+			return flags.IsTraverse() || flags.IsAggregationRoot() || flags.IsTable() || flags.IsAssociationRoot() || flags.IsRoot() || flags.IsSubquery();
 		}
 
 		bool IsComputedDistinctValue(ISqlExpression sql)
