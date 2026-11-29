@@ -235,34 +235,12 @@ namespace LinqToDB.Internal.Linq.Builder
 				CteClause.Fields.Add(cteField);
 			}
 
-			// CteClause.Fields follow the order of their columns in the CTE body. The body can also hold
-			// columns that have no field: an expression built in the body whose value is an already
-			// registered field (the early returns above) has still added its own column, which the column
-			// optimizer removes later. So a field goes after the fields whose columns come before its
-			// column; the column's own index can be past the end of the field list.
-			//
-			var bodyColumns = CteInnerQueryContext!.SelectQuery.Select.Columns;
-			var columnIndex = bodyColumns.IndexOf(column);
+			var columnIndex = CteInnerQueryContext!.SelectQuery.Select.Columns.IndexOf(column);
+			var fieldIndex  = CteClause.Fields.IndexOf(cteField);
 
-			if (columnIndex < 0)
-				throw new InvalidOperationException("CTE field column is not a column of the CTE body.");
-
-			var fieldIndex = CteClause.Fields.IndexOf(cteField);
-			var newIndex   = 0;
-
-			for (var i = 0; i < CteClause.Fields.Count; i++)
+			if (fieldIndex != columnIndex)
 			{
-				if (i == fieldIndex || CteClause.Fields[i]?.Column is not { } otherColumn)
-					continue;
-
-				var otherIndex = bodyColumns.IndexOf(otherColumn);
-
-				if (otherIndex >= 0 && otherIndex < columnIndex)
-					newIndex++;
-			}
-
-			if (fieldIndex != newIndex)
-			{
+				var newIndex = Math.Min(columnIndex, CteClause.Fields.Count);
 				CteClause.Fields.RemoveAt(fieldIndex);
 				CteClause.Fields.Insert(newIndex, cteField);
 			}
@@ -317,6 +295,14 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (SubQueryContext == null)
 				throw new InvalidOperationException("Context is not initialized.");
 
+			// A value that is already a field of this CTE is that field. Building its defining expression
+			// again in the CTE body would add a second body column for the same value, with no field of its
+			// own. Inside a DISTINCT, GROUP BY or set-operation body such a column also changes the rows.
+			if (expression is SqlPlaceholderExpression fieldPlaceholder && IsFieldPlaceholder(fieldPlaceholder))
+			{
+				return GetOrCreateVirtualField(fieldPlaceholder, fieldPlaceholder.Type);
+			}
+
 			expression = expression.Transform(1, (ctx, e) =>
 			{
 				if (SequenceHelper.IsSpecialProperty(e, this))
@@ -355,6 +341,12 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (builtExpression is not SqlPlaceholderExpression placeholder)
 				throw new InvalidOperationException("Expression is not a placeholder.");
 
+			// The same for an expression that resolves to a field of this CTE, such as a member path through it.
+			if (IsFieldPlaceholder(placeholder))
+			{
+				return GetOrCreateVirtualField(placeholder, placeholder.Type);
+			}
+
 			if (placeholder.Sql is SqlField or SqlCteField or SqlCteTableField)
 			{
 				if (GetPlaceholderBaseExpression(placeholder, out var baseExpr))
@@ -382,6 +374,25 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (resolvedFieldPlaceholder == null)
 				throw new InvalidOperationException();
 
+			return GetOrCreateVirtualField(resolvedFieldPlaceholder, placeholder.Type);
+		}
+
+		bool IsFieldPlaceholder(SqlPlaceholderExpression placeholder)
+		{
+			if (placeholder.Sql is not SqlCteField)
+				return false;
+
+			foreach (var map in _fieldsMap.Values)
+			{
+				if (map.placeholder.Equals(placeholder))
+					return true;
+			}
+
+			return false;
+		}
+
+		MemberExpression GetOrCreateVirtualField(SqlPlaceholderExpression resolvedFieldPlaceholder, Type type)
+		{
 			if (_placeholderToVirtualField.TryGetValue(resolvedFieldPlaceholder, out var virtualField))
 			{
 				return virtualField;
@@ -391,7 +402,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			var fieldName = $"$v[{_virtualFieldToCteFieldPlaceholder.Count.ToString(CultureInfo.InvariantCulture)}]-{cteFieldName}";
 
-			virtualField = SequenceHelper.CreateSpecialProperty(SequenceHelper.CreateRef(this), placeholder.Type, fieldName);
+			virtualField = SequenceHelper.CreateSpecialProperty(SequenceHelper.CreateRef(this), type, fieldName);
 			_placeholderToVirtualField[resolvedFieldPlaceholder] = virtualField;
 			_virtualFieldToCteFieldPlaceholder[virtualField] = resolvedFieldPlaceholder;
 

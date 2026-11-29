@@ -3930,6 +3930,105 @@ namespace Tests.Linq
 		}
 
 		[Test]
+		public void CteUnion_NestedKeyedByComputedMemberNotProjected(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context,
+			[Values] bool filterByKey)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
+
+			// The inner projection does not select K: the key reaches the parent rows only to correlate.
+			var query = db.Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					Children = db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Select(c => new { c.ChildID, K = c.ChildID % 10 })
+						.Where(x => !filterByKey || x.K <= 2)
+						.Select(x => new
+						{
+							x.ChildID,
+							GrandChildren = db.GrandChild.Where(g => g.ParentID == x.K).Select(g => g.GrandChildID).ToList(),
+						})
+						.ToList(),
+				});
+
+			var result = query.ToList().OrderBy(r => r.ParentID).ToList();
+
+			var expected = Parent
+				.OrderBy(p => p.ParentID)
+				.Select(p => new
+				{
+					p.ParentID,
+					Children = Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Select(c => new { c.ChildID, K = c.ChildID % 10 })
+						.Where(x => !filterByKey || x.K <= 2)
+						.Select(x => new
+						{
+							x.ChildID,
+							GrandChildren = GrandChild.Where(g => g.ParentID == x.K).Select(g => g.GrandChildID).OrderBy(id => id).ToList(),
+						})
+						.OrderBy(x => x.ChildID)
+						.ToList(),
+				})
+				.ToList();
+
+			result.Select(r => r.ParentID).ShouldBe(expected.Select(r => r.ParentID));
+
+			for (var i = 0; i < result.Count; i++)
+			{
+				var actualChildren   = result[i].Children.OrderBy(c => c.ChildID).ToList();
+				var expectedChildren = expected[i].Children;
+
+				actualChildren.Select(c => c.ChildID).ShouldBe(expectedChildren.Select(c => c.ChildID));
+
+				for (var j = 0; j < actualChildren.Count; j++)
+				{
+					actualChildren[j].GrandChildren.OrderBy(id => id).ShouldBe(expectedChildren[j].GrandChildren);
+				}
+			}
+		}
+
+		[Test]
+		public void CteUnion_DistinctChildProjectionOverComputedMember(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context,
+			[Values(EagerLoadingStrategy.CteUnion, EagerLoadingStrategy.Default)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			// DISTINCT keeps every column of its select: a second column for K (or for the ChildID it is computed
+			// from) would return one row per child instead of one per distinct K.
+			var result = db.Parent
+				.Where(p => p.ParentID <= 5)
+				.Select(p => new
+				{
+					p.ParentID,
+					Children = db.Child.Where(c => c.ParentID == p.ParentID).Select(c => new { K = c.ChildID / 10 }).Distinct().ToList(),
+				})
+				.ToList()
+				.OrderBy(r => r.ParentID)
+				.ToList();
+
+			var expected = Parent
+				.Where(p => p.ParentID <= 5)
+				.OrderBy(p => p.ParentID)
+				.Select(p => new
+				{
+					p.ParentID,
+					Children = Child.Where(c => c.ParentID == p.ParentID).Select(c => c.ChildID / 10).Distinct().OrderBy(k => k).ToList(),
+				})
+				.ToList();
+
+			result.Select(r => r.ParentID).ShouldBe(expected.Select(r => r.ParentID));
+
+			for (var i = 0; i < result.Count; i++)
+			{
+				result[i].Children.Select(c => c.K).OrderBy(k => k).ShouldBe(expected[i].Children);
+			}
+		}
+
+		[Test]
 		public void CteUnion_NestedSelectInChildProjection([DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));

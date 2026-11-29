@@ -510,6 +510,19 @@ namespace LinqToDB.Internal.Linq.Builder
 									break;
 								}
 							}
+
+							// The parent row looks its nested collection up by this key, so the key must reach
+							// the carrier. A key that the parent's projection does not read (a computed member
+							// of the child projection used only to correlate) is not among the parent's values:
+							// carry it as one more value of the parent branch.
+							if (nestedKeyPhIdxs[nk] < 0
+								&& BuildSqlExpression(curCtx, nestedMainKeys[nk]) is SqlPlaceholderExpression keyPlaceholder)
+							{
+								curParentBranch.Placeholders.Add(keyPlaceholder);
+								curParentBranch.PlaceholderVFs.Add(((CteTableContext)curCtx).RegisterVirtualField(keyPlaceholder));
+
+								nestedKeyPhIdxs[nk] = curParentBranch.Placeholders.Count - 1;
+							}
 						}
 
 						var nestedBranchIdx = branches.Count;
