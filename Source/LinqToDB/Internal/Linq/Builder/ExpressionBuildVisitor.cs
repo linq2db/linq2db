@@ -4152,10 +4152,18 @@ namespace LinqToDB.Internal.Linq.Builder
 				var argumentEnum = guarded && argument is UnaryExpression { NodeType: ExpressionType.Convert } convert && convert.Operand.Type.UnwrapNullableType() is { IsEnum: true } ae ? ae : null;
 
 				if (receiverEnum != null && !argument.Type.IsValueType && argument.Type.IsAssignableFrom(receiverEnum))
-					argument = GuardEnumEqualsValue(argument, receiverEnum);
+					argument = AsRegisteredEnumValue(argument, receiverEnum) ?? GuardEnumEqualsValue(argument, receiverEnum);
 
 				if (argumentEnum != null && (receiverEnum != null || !receiver.Type.IsValueType && receiver.Type.IsAssignableFrom(argumentEnum)))
-					receiver = GuardEnumEqualsValue(receiver, argumentEnum);
+				{
+					if (receiverEnum == null && AsRegisteredEnumValue(receiver, argumentEnum) is { } typedReceiver)
+					{
+						receiver = typedReceiver;
+						argument = ((UnaryExpression)argument).Operand;
+					}
+					else
+						receiver = GuardEnumEqualsValue(receiver, argumentEnum);
+				}
 
 				result = ConvertCompareExpression(ExpressionType.Equal, receiver, argument);
 				return !IsSame(result, node);
@@ -4282,6 +4290,45 @@ namespace LinqToDB.Internal.Linq.Builder
 			}
 
 			return Expression.Call(CheckEnumEqualsArgumentMethod.MakeGenericMethod(enumType), value);
+		}
+
+		internal static readonly MethodInfo ToRegisteredEnumMethod = MemberHelper.MethodOfGeneric(() => ToRegisteredEnum<DataType>(null));
+
+		// E registered onto another enum by SetDefaultFromEnumType, with no parameter converter of its own: E.Equals(object) matches
+		// only a boxed E, so the value is compared as an E?, written through the registration as == writes it.
+		Expression? AsRegisteredEnumValue(Expression value, Type enumType)
+		{
+			if (Converter.GetDefaultMappingFromEnumType(MappingSchema, enumType)?.UnwrapNullableType() is not { IsEnum: true } mapped
+				|| mapped == enumType
+				|| MappingSchema.GetConvertExpression(enumType, typeof(DataParameter), false, false) != null
+				|| !Builder.CanBeEvaluatedOnClient(value))
+			{
+				return null;
+			}
+
+			var operand = value.UnwrapConvertToObject();
+
+			if (operand.Type.IsValueType || !operand.Type.IsAssignableFrom(enumType))
+				return null;
+
+			if (value.UnwrapConvert() is ConstantExpression { Value: var literal })
+				return Expression.Constant(ToRegisteredEnum(enumType, literal), enumType.MakeNullable());
+
+			return Expression.Call(ToRegisteredEnumMethod.MakeGenericMethod(enumType), ExpressionHelpers.EnsureObject(operand));
+		}
+
+		static TEnum? ToRegisteredEnum<TEnum>(object? value)
+			where TEnum : struct, Enum
+		{
+			return (TEnum?)ToRegisteredEnum(typeof(TEnum), value);
+		}
+
+		static object? ToRegisteredEnum(Type enumType, object? value)
+		{
+			if (value != null && value.GetType() != enumType)
+				throw new LinqToDBConvertException(string.Format(CultureInfo.InvariantCulture, ErrorHelper.Error_CannotConvertValue, value, value.GetType().FullName, enumType.FullName));
+
+			return value;
 		}
 
 		internal static readonly MethodInfo CheckTypedEnumEqualsArgumentMethod = MemberHelper.MethodOfGeneric(() => CheckTypedEnumEqualsArgument<DataType, DataType>(default));

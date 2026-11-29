@@ -321,6 +321,7 @@ namespace LinqToDB.Internal.Linq
 					when call.Method.GetGenericMethodDefinition() is var definition
 						&& (definition == ExpressionBuildVisitor.CheckEnumEqualsArgumentMethod
 							|| definition == ExpressionBuildVisitor.CheckTypedEnumEqualsArgumentMethod
+							|| definition == ExpressionBuildVisitor.ToRegisteredEnumMethod
 							|| definition == ExpressionBuildVisitor.CastEnumMethod
 							|| definition == ExpressionBuildVisitor.CastNullableEnumMethod) =>
 					SuggestParameterDisplayName(argument),

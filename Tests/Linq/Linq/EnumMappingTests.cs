@@ -2604,6 +2604,22 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]
+		public void ContainsObjectOfRegisteredEnumOnColumnThrows([DataSources] string context, [Values] bool list)
+		{
+			using var db = GetDataContext(context, CreateApiGenderSchema());
+
+			var array = new object[] { ApiGender.Female };
+			var items = new List<object> { ApiGender.Female };
+
+			// EqualityComparer<object>.Default: Gender.Equals(ApiGender) is false for every row.
+			var query = list
+				? db.Person.Where(p => items.Contains(p.Gender))
+				: db.Person.Where(p => array.Contains((object)p.Gender));
+
+			Assert.That(() => query.ToList(), Throws.TypeOf<LinqToDBConvertException>());
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]
 		public void EnumEqualsColumn([DataSources] string context)
 		{
 			using var db = GetDataContext(context, CreateApiGenderSchema());
