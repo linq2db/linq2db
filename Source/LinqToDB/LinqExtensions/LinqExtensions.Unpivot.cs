@@ -162,7 +162,8 @@ namespace LinqToDB
 		/// <summary>
 		/// Multi-value UNPIVOT (two value columns per group): rotates named groups of two columns into rows.
 		/// Each group contributes one output row per source row carrying the group's name and the two column
-		/// values. Lowered to a portable <c>UNION ALL</c> derived table on every provider; NULL rows are kept.
+		/// values. Lowered to a portable <c>UNION ALL</c> derived table on every provider. A group whose values
+		/// are all NULL is excluded; use the overload taking <see cref="UnpivotNulls"/> to keep it.
 		/// </summary>
 		/// <typeparam name="TSource">Source table record type.</typeparam>
 		/// <typeparam name="TValue">Common type of the unpivoted columns.</typeparam>
@@ -176,18 +177,39 @@ namespace LinqToDB
 			this            IQueryable<TSource>                                        source,
 			[InstantHandle] Expression<Func<TSource, string, TValue, TValue, TResult>> resultSelector,
 			[InstantHandle] params (string name, Expression<Func<TSource, TValue>> column1, Expression<Func<TSource, TValue>> column2)[] groups)
+			=> Unpivot(source, UnpivotNulls.ExcludeNulls, resultSelector, groups);
+
+		/// <summary>
+		/// Multi-value UNPIVOT (two value columns per group), with explicit control over groups whose values are
+		/// all NULL.
+		/// </summary>
+		/// <typeparam name="TSource">Source table record type.</typeparam>
+		/// <typeparam name="TValue">Common type of the unpivoted columns.</typeparam>
+		/// <typeparam name="TResult">Result record type.</typeparam>
+		/// <param name="source">Source query.</param>
+		/// <param name="nulls">Whether a group whose values are all NULL is excluded (default) or kept. A group with at least one non-NULL value is always kept.</param>
+		/// <param name="resultSelector">Projection over the source row, the group name, and the two column values.</param>
+		/// <param name="groups">The named column groups; each contributes one output row per source row.</param>
+		/// <returns>Query producing one row per (source row, column group).</returns>
+		[Pure, LinqTunnel]
+		public static IQueryable<TResult> Unpivot<TSource, TValue, TResult>(
+			this            IQueryable<TSource>                                        source,
+			                UnpivotNulls                                               nulls,
+			[InstantHandle] Expression<Func<TSource, string, TValue, TValue, TResult>> resultSelector,
+			[InstantHandle] params (string name, Expression<Func<TSource, TValue>> column1, Expression<Func<TSource, TValue>> column2)[] groups)
 		{
 			ArgumentNullException.ThrowIfNull(source);
 			ArgumentNullException.ThrowIfNull(resultSelector);
 			ArgumentNullException.ThrowIfNull(groups);
 
-			return BuildMultiValueUnpivot<TSource, TValue, TResult>(source, resultSelector,
+			return BuildMultiValueUnpivot<TSource, TValue, TResult>(source, nulls, resultSelector,
 				groups.Select(static g => (g.name, new LambdaExpression[] { g.column1, g.column2 })).ToArray());
 		}
 
 		/// <summary>
 		/// Multi-value UNPIVOT (three value columns per group): rotates named groups of three columns into rows.
-		/// Lowered to a portable <c>UNION ALL</c> derived table on every provider; NULL rows are kept.
+		/// Lowered to a portable <c>UNION ALL</c> derived table on every provider. A group whose values are all
+		/// NULL is excluded; use the overload taking <see cref="UnpivotNulls"/> to keep it.
 		/// </summary>
 		/// <typeparam name="TSource">Source table record type.</typeparam>
 		/// <typeparam name="TValue">Common type of the unpivoted columns.</typeparam>
@@ -201,12 +223,32 @@ namespace LinqToDB
 			this            IQueryable<TSource>                                                source,
 			[InstantHandle] Expression<Func<TSource, string, TValue, TValue, TValue, TResult>> resultSelector,
 			[InstantHandle] params (string name, Expression<Func<TSource, TValue>> column1, Expression<Func<TSource, TValue>> column2, Expression<Func<TSource, TValue>> column3)[] groups)
+			=> Unpivot(source, UnpivotNulls.ExcludeNulls, resultSelector, groups);
+
+		/// <summary>
+		/// Multi-value UNPIVOT (three value columns per group), with explicit control over groups whose values
+		/// are all NULL.
+		/// </summary>
+		/// <typeparam name="TSource">Source table record type.</typeparam>
+		/// <typeparam name="TValue">Common type of the unpivoted columns.</typeparam>
+		/// <typeparam name="TResult">Result record type.</typeparam>
+		/// <param name="source">Source query.</param>
+		/// <param name="nulls">Whether a group whose values are all NULL is excluded (default) or kept. A group with at least one non-NULL value is always kept.</param>
+		/// <param name="resultSelector">Projection over the source row, the group name, and the three column values.</param>
+		/// <param name="groups">The named column groups; each contributes one output row per source row.</param>
+		/// <returns>Query producing one row per (source row, column group).</returns>
+		[Pure, LinqTunnel]
+		public static IQueryable<TResult> Unpivot<TSource, TValue, TResult>(
+			this            IQueryable<TSource>                                                source,
+			                UnpivotNulls                                                       nulls,
+			[InstantHandle] Expression<Func<TSource, string, TValue, TValue, TValue, TResult>> resultSelector,
+			[InstantHandle] params (string name, Expression<Func<TSource, TValue>> column1, Expression<Func<TSource, TValue>> column2, Expression<Func<TSource, TValue>> column3)[] groups)
 		{
 			ArgumentNullException.ThrowIfNull(source);
 			ArgumentNullException.ThrowIfNull(resultSelector);
 			ArgumentNullException.ThrowIfNull(groups);
 
-			return BuildMultiValueUnpivot<TSource, TValue, TResult>(source, resultSelector,
+			return BuildMultiValueUnpivot<TSource, TValue, TResult>(source, nulls, resultSelector,
 				groups.Select(static g => (g.name, new LambdaExpression[] { g.column1, g.column2, g.column3 })).ToArray());
 		}
 
@@ -221,6 +263,7 @@ namespace LinqToDB
 		// query-dependent, so both halves take part in the cache key.
 		static IQueryable<TResult> BuildMultiValueUnpivot<TSource, TValue, TResult>(
 			IQueryable<TSource>                         source,
+			UnpivotNulls                                nulls,
 			LambdaExpression                            resultSelector,
 			(string name, LambdaExpression[] columns)[] groups)
 		{
@@ -245,6 +288,7 @@ namespace LinqToDB
 				null,
 				_unpivotMultiMethodInfo.MakeGenericMethod(typeof(TSource), typeof(TValue), typeof(TResult)),
 				currentSource.Expression,
+				Expression.Constant(nulls),
 				Expression.Quote(resultSelector),
 				Expression.Constant(names),
 				Expression.NewArrayInit(typeof(Expression<Func<TSource, TValue>>), columns));
@@ -256,6 +300,7 @@ namespace LinqToDB
 		// Columns are flattened group-major; the group size is the result selector's arity minus two.
 		internal static IQueryable<TResult> UnpivotMulti<TSource, TValue, TResult>(
 			IQueryable<TSource>                 source,
+			UnpivotNulls                        nulls,
 			LambdaExpression                    resultSelector,
 			[SqlQueryDependent] string[]        names,
 			Expression<Func<TSource, TValue>>[] columns)
