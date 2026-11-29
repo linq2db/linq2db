@@ -703,11 +703,13 @@ namespace Tests.Linq
 					InRange         = Sql.Between(c.ChildID, 0, 100),
 					OutOfRange      = Sql.NotBetween(c.ChildID, 0, 100),
 					NullableInRange = Sql.Between((int?)c.ChildID, 0, 100),
+					BoundsInRange   = Sql.Between(0, c.ChildID, c.ChildID),
+					NullableBounds  = Sql.Between(0, (int?)c.ChildID, (int?)c.ChildID),
 				};
 
-			// Parent 5 has no children. The non-nullable operand is read as the projection reads ChildID, as 0, the same as
-			// `c.ChildID >= 0 && c.ChildID <= 100`; the nullable one keeps the NULL. AssertQuery reads both as 0, so the
-			// values are asserted directly.
+			// Parent 5 has no children. A non-nullable operand, the value or a bound, is read as the projection reads ChildID,
+			// as 0, the same as `c.ChildID >= 0 && c.ChildID <= 100`; a nullable one keeps the NULL. AssertQuery reads both as
+			// 0, so the values are asserted directly.
 			var row = query.Single();
 
 			row
@@ -721,6 +723,12 @@ namespace Tests.Linq
 				.ShouldBeFalse();
 			row
 				.NullableInRange
+				.ShouldBeFalse();
+			row
+				.BoundsInRange
+				.ShouldBeTrue();
+			row
+				.NullableBounds
 				.ShouldBeFalse();
 		}
 
