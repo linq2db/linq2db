@@ -1176,7 +1176,7 @@ namespace Tests.DataProvider
 
 			contains.ShouldBe(
 				data
-					.Where(r => r.Value!.IndexOf(pattern, StringComparison.Ordinal) >= 0)
+					.Where(r => r.Value!.Contains(pattern, StringComparison.Ordinal))
 					.Select(r => r.Id)
 					.ToArray());
 
