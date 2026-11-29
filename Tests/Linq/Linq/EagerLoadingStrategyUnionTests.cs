@@ -3863,12 +3863,11 @@ namespace Tests.Linq
 
 		#endregion
 
-		#region What the parent row reads
-
 		// The parent row reads the computed value and, for the collection, the correlation key.
+		// Native Access fails on the KeyedQuery fallback of a correlated collection: "Query input must contain at least one table or query".
 		[Test]
 		public void ParentReadsComputedMember(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
 		{
 			var (companies, departments, _, _, _, _) = GenerateHierarchy();
 
@@ -3906,9 +3905,10 @@ namespace Tests.Linq
 		}
 
 		// The correlation key is read only for the collection.
+		// Native Access fails on the KeyedQuery fallback of a correlated collection: "Query input must contain at least one table or query".
 		[Test]
 		public void ParentReadsKeyItDoesNotProject(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
 		{
 			var (companies, departments, _, _, _, _) = GenerateHierarchy();
 
@@ -3946,9 +3946,10 @@ namespace Tests.Linq
 		}
 
 		// A value computed on the client reads its column, which the projection does not hold as a member.
+		// Native Access fails on the KeyedQuery fallback of a correlated collection: "Query input must contain at least one table or query".
 		[Test]
 		public void ParentReadsColumnsOfAClientValue(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
 		{
 			var (companies, departments, _, _, _, _) = GenerateHierarchy();
 
@@ -3986,9 +3987,10 @@ namespace Tests.Linq
 		}
 
 		// A concatenation with no SQL translation for its operand is computed from the column on the client.
+		// Native Access fails on the KeyedQuery fallback of a correlated collection: "Query input must contain at least one table or query".
 		[Test]
 		public void ParentReadsColumnOfAnUntranslatedConcat(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
 		{
 			var (companies, departments, _, _, _, _) = GenerateHierarchy();
 
@@ -4025,10 +4027,12 @@ namespace Tests.Linq
 			}
 		}
 
-		// The parent row reads nothing but the key of its collection, and stays in the one statement where the provider has CTEs.
+		// The parent row reads nothing but the key of its collection, and stays in the one statement where CteUnion runs:
+		// Firebird 2.5 has no window functions, so it falls back to KeyedQuery like the providers without CTEs.
+		// Native Access fails on the KeyedQuery fallback of a correlated collection: "Query input must contain at least one table or query".
 		[Test]
 		public void ParentReadsOnlyTheKey(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
 		{
 			var (companies, departments, _, _, _, _) = GenerateHierarchy();
 
@@ -4055,7 +4059,7 @@ namespace Tests.Linq
 				.ToList();
 
 			result.Count.ShouldBe(companies.Length);
-			if (!context.IsRemote()) counter.Count.ShouldBe(IsCteSupported(context) ? 1 : 2);
+			if (!context.IsRemote()) counter.Count.ShouldBe(IsCteSupported(context) && !context.IsAnyOf(TestProvName.AllFirebirdLess3) ? 1 : 2);
 
 			for (var i = 0; i < result.Count; i++)
 			{
@@ -4071,10 +4075,11 @@ namespace Tests.Linq
 		}
 
 		// An aggregate of a non-nullable value checks its slot for NULL as it is read.
+		// Native Access fails on the KeyedQuery fallback of a correlated collection: "Query input must contain at least one table or query".
 		[Test]
 		[ThrowsRequiresCorrelatedSubquery]
 		public void ParentReadsCheckedAggregate(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
 		{
 			var (companies, departments, _, _, _, _) = GenerateHierarchy();
 
@@ -4118,9 +4123,10 @@ namespace Tests.Linq
 		}
 
 		// The parent's columns come out of a grouping rather than a table.
+		// Native Access fails on the KeyedQuery fallback of a correlated collection: "Query input must contain at least one table or query".
 		[Test]
 		public void ParentIsAGrouping(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
 		{
 			var (_, departments, _, _, _, _) = GenerateHierarchy();
 
@@ -4161,11 +4167,94 @@ namespace Tests.Linq
 			}
 		}
 
+		// The parent row reads no column, and its collection does not correlate with it: the parent's rows still
+		// come from its table, one per company, and none when the table yields none.
+		[Test]
+		public void ParentReadsNoColumn(
+			[DataSources(true)] string context)
+		{
+			var (companies, departments, _, _, _, _) = GenerateHierarchy();
+
+			using var db   = GetDataContext(context);
+			using var tCo  = db.CreateLocalTable(companies);
+			using var tDep = db.CreateLocalTable(departments);
+
+			var tag = 5;
+
+			var expected = departments
+				.OrderBy(d => d.Id)
+				.ToList();
+
+			var withConstant = tCo
+				.Select(c => new
+				{
+					Tag         = 1,
+					Departments = tDep
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			var withCapturedValue = tCo
+				.Select(c => new
+				{
+					Tag         = tag,
+					Departments = tDep
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			var collectionOnly = tCo
+				.Select(c => new
+				{
+					Departments = tDep
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			var noParentRows = tCo
+				.Where(c => c.Id < 0)
+				.Select(c => new
+				{
+					Tag         = 1,
+					Departments = tDep
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			withConstant.Count.ShouldBe(companies.Length);
+			withCapturedValue.Count.ShouldBe(companies.Length);
+			collectionOnly.Count.ShouldBe(companies.Length);
+			noParentRows.ShouldBeEmpty();
+
+			foreach (var row in withConstant)
+			{
+				row.Tag.ShouldBe(1);
+				row.Departments.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
+			}
+
+			foreach (var row in withCapturedValue)
+			{
+				row.Tag.ShouldBe(tag);
+				row.Departments.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
+			}
+
+			foreach (var row in collectionOnly)
+			{
+				row.Departments.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
+			}
+		}
+
 		static string ClientTag(string? name, int id)
 		{
 			return name + "#" + id.ToString(System.Globalization.CultureInfo.InvariantCulture);
 		}
-
-		#endregion
 	}
 }

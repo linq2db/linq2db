@@ -142,6 +142,9 @@ namespace LinqToDB.Internal.Linq.Builder
 				return null;
 			}
 
+			// A constructed root (db.SelectQuery(() => ...)) is one row whatever it projects; any other parent has its own rows.
+			var parentIsOneConstructedRow = IsOneConstructedRow(buildContext.SelectQuery);
+
 			// Build root CTE — buildContext is used ONLY here. After this, everything uses CTE contexts.
 			var sourceType           = buildContext.ElementType;
 			var wrappedBuildContext  = new EagerContext(buildContext, sourceType);
@@ -219,10 +222,9 @@ namespace LinqToDB.Internal.Linq.Builder
 				{
 					// Self-contained branch — child query doesn't correlate with parent. Branch CTE
 					// reduces to child.Select(d => new KDE(0, d)).AsCte(). The constant 0 key is
-					// matched by parentMapper's HarvesterResult.GetList(0) lookup. With branches no
-					// longer referencing the parent CTE and the synthetic-parent iterator path
-					// covering the parent row, the parent CTE has zero SqlCteTable references and
-					// CteCollectorVisitor elides it from the WITH clause.
+					// matched by the parent row's key slot, which holds 0 too. With branches no
+					// longer referencing the parent CTE, a synthesized parent row leaves it with zero
+					// SqlCteTable references and CteCollectorVisitor elides it from the WITH clause.
 					var detailParam = Expression.Parameter(info.DetailType, "d");
 					var envNew = Expression.New(
 						branchEnvType.GetConstructorEx([cteKeyType, info.DetailType])!,
@@ -827,12 +829,12 @@ namespace LinqToDB.Internal.Linq.Builder
 			// Phase 5b: Add parent branch (setId = parentSetId, LAST in UNION ALL).
 			// Parent data comes from the root CTE (which wraps buildContext — entity or SetOperation).
 			//
-			// emitParentBranch — parent has scalar SQL placeholders or correlation keys that need to flow
-			//   through the UNION ALL carrier; iterator filters parent rows by setId.
-			// synthesizeParent — no scalars and no dependencies; the parent row is materialized in
-			//   C# from default(TCarrier) and HarvesterResult lookups, no parent branch is emitted.
-			var emitParentBranch = mainPlaceholders.Count > 0 || allDependencies.Count > 0;
-			var synthesizeParent = !emitParentBranch;
+			// emitParentBranch — the parent's rows flow through the UNION ALL carrier, with whatever scalar SQL
+			//   placeholders and correlation keys it has (possibly none); iterator filters parent rows by setId.
+			// synthesizeParent — a constructed root with no scalars and no dependencies; its single row is
+			//   materialized in C# from default(TCarrier) and HarvesterResult lookups, no parent branch is emitted.
+			var synthesizeParent = parentIsOneConstructedRow && mainPlaceholders.Count == 0 && allDependencies.Count == 0;
+			var emitParentBranch = !synthesizeParent;
 
 			if (!emitParentBranch)
 				parentSetId = -1;
@@ -1024,6 +1026,24 @@ namespace LinqToDB.Internal.Linq.Builder
 			harvesters.Add(new CteUnionPlaceholderHarvester());
 
 			return results;
+		}
+
+		// A FROM-less select, possibly under unfiltered single-source subqueries, yields exactly one row.
+		static bool IsOneConstructedRow(SelectQuery query)
+		{
+			while (true)
+			{
+				if (!query.Where.IsEmpty || !query.GroupBy.IsEmpty || !query.Having.IsEmpty || query.HasSetOperators || query.Select.SkipValue != null)
+					return false;
+
+				if (query.From.Tables.Count == 0)
+					return true;
+
+				if (query.From.Tables.Count != 1 || query.From.Tables[0].Joins.Count > 0 || query.From.Tables[0].Source is not SelectQuery subQuery)
+					return false;
+
+				query = subQuery;
+			}
 		}
 
 		/// <summary>
@@ -1287,9 +1307,9 @@ namespace LinqToDB.Internal.Linq.Builder
 					}
 				}
 
-				// Yield parent rows reconstructed with HarvesterResults. When the parent contributes
-				// no scalar columns, no parent branch is in the UNION ALL — the iterator yields a
-				// single synthetic row from default(TCarrier).
+				// Yield parent rows reconstructed with HarvesterResults. When the parent is a constructed
+				// root that carries no column and no key, no parent branch is in the UNION ALL — the
+				// iterator yields its single row from default(TCarrier).
 				return new CteUnionResultEnumerable<T, TCarrier>(
 					carriers, setIdExtractor, parentSetId0, synthesizeParent0,
 					expr, parentMapper, harvesterResults!);
