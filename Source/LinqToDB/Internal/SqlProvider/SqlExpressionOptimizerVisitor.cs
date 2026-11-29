@@ -306,9 +306,11 @@ namespace LinqToDB.Internal.SqlProvider
 
 			if (nestedCondition is { TrueValue: SqlValue { Value: bool trueValue }, FalseValue: SqlValue { Value: bool falseValue } })
 			{
-				return new SqlConditionExpression(nestedCondition.Condition,
+				var newConditionExpression = new SqlConditionExpression(nestedCondition.Condition,
 					trueValue  ? element.TrueValue : element.FalseValue,
 					falseValue ? element.TrueValue : element.FalseValue);
+
+				return VisitReplacement(NotifyReplaced(newConditionExpression, element));
 			}
 
 			return element;
