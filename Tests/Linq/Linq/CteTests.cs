@@ -3225,14 +3225,25 @@ namespace Tests.Linq
 				{
 					var k = i;
 
-					var branch = cte
-						.Where(ct => ct.Level < 3 && ct.ParentID % branches == k)
-						.Select(ct => new HierarchyLevelCte
-						{
-							ParentID     = ct.ParentID,
-							GrandChildID = ct.GrandChildID + 1,
-							Level        = ct.Level + 1,
-						});
+					var source = cte
+						.Where(ct => ct.Level < 3 && ct.ParentID % branches == k);
+
+					// later branches type GrandChildID as int, so no branch re-entry answers true and the head reaches its own expression walk
+					var branch = k == 0
+						? source
+							.Select(ct => new HierarchyLevelCte
+							{
+								ParentID     = ct.ParentID,
+								GrandChildID = ct.GrandChildID + 1,
+								Level        = ct.Level + 1,
+							})
+						: source
+							.Select(ct => new HierarchyLevelCte
+							{
+								ParentID     = ct.ParentID,
+								GrandChildID = ct.ParentID,
+								Level        = ct.Level + 1,
+							});
 
 					query = query == null ? branch : query.Concat(branch);
 				}
