@@ -5436,6 +5436,10 @@ namespace LinqToDB.Internal.Linq.Builder
 		{
 			return ExpressionHelpers.MoveValueMarkerOutside(value, unmarked =>
 			{
+				// The marker can sit under the cast: (E)Sql.Constant(n).
+				if (!unmarked.Type.UnwrapNullableType().IsEnum)
+					unmarked = Expression.Convert(unmarked, value.Type);
+
 				var fromEnum = unmarked.Type.UnwrapNullableType();
 
 				if (unmarked.UnwrapConvert() is ConstantExpression { Value: var constant })

@@ -3777,6 +3777,25 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]
+		public void DirectEnumCastComparedWithValueMarkerOverInt([DataSources] string context, [Values] bool constant, [Values] bool inList)
+		{
+			using var db = GetDataContext(context, CreateApiGenderSchema());
+
+			// The marker holds an int; the enum cast is outside it.
+			var value = (int)ApiGender.Female;
+
+			var query = constant
+				? inList
+					? db.Person.Where(p => new[] { (ApiGender)Sql.Constant(value) }.Contains((ApiGender)p.Gender))
+					: db.Person.Where(p => (ApiGender)p.Gender == (ApiGender)Sql.Constant(value))
+				: inList
+					? db.Person.Where(p => new[] { (ApiGender)Sql.Parameter(value) }.Contains((ApiGender)p.Gender))
+					: db.Person.Where(p => (ApiGender)p.Gender == (ApiGender)Sql.Parameter(value));
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]
 		public void EnumConditionalEqualInlinedParameterWithoutRegistration([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
