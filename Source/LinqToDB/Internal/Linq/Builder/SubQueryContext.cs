@@ -131,6 +131,23 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			result = SequenceHelper.CorrectTrackingPath(Builder, result, path);
 
+			// A computed DISTINCT value is identified by its member here, not by its path below: a caller that builds
+			// the value again from the path (a CTE field) then reads the column too.
+			if (SelectQuery.Select.IsDistinct)
+			{
+				result = result.Transform(this, static (owner, e) =>
+				{
+					if (e is SqlPlaceholderExpression { TrackingPath: MemberExpression trackingPath } placeholder
+						&& placeholder.Path is not SqlPathExpression
+						&& owner.IsComputedDistinctValue(placeholder.Sql))
+					{
+						return placeholder.WithPath(trackingPath);
+					}
+
+					return e;
+				});
+			}
+
 			// correct all placeholders, they should target to appropriate SubQuery.SelectQuery
 			//
 			result = Builder.UpdateNesting(this, result);

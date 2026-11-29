@@ -318,6 +318,24 @@ namespace Tests.Linq
 			Format(result, r => r.Id, r => r.Kids).ShouldBe(AllKeys);
 		}
 
+		// A Select between the Distinct and the collection: CteUnion runs as one statement here.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		public void DistinctComputedMemberThenSelectThenCollection([DataSources] string context, [ValueSource(nameof(AllStrategies))] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tc = db.CreateLocalTable(SetChild.Data);
+
+			var result = tc
+				.Select(c => new { K = c.Id / 10 })
+				.Distinct()
+				.Select(x => new { K2 = x.K, K3 = x.K + 1 })
+				.Select(y => new { y.K2, y.K3, Kids = tc.Where(c => c.ParentId == y.K2).Select(c => c.Id).ToList() })
+				.ToList();
+
+			Format(result, r => r.K2, r => r.Kids).ShouldBe(AllKeys);
+			result.All(r => r.K3 == r.K2 + 1).ShouldBeTrue();
+		}
+
 		// Two collections over computed members: CteUnion runs here. The two collections are keyed differently
 		// (K and K, P), so it hands over to KeyedQuery; what matters is that the rows stay the DISTINCT rows.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
