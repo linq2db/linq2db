@@ -1,21 +1,31 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Data.Common;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Transactions;
 
 using LinqToDB;
 using LinqToDB.Data;
+using LinqToDB.DataProvider;
+using LinqToDB.DataProvider.PostgreSQL;
 using LinqToDB.DataProvider.SQLite;
+using LinqToDB.DataProvider.SqlServer;
+using LinqToDB.Interceptors;
 using LinqToDB.Internal.Common;
 using LinqToDB.Internal.DataProvider;
 using LinqToDB.Internal.DataProvider.PostgreSQL;
 using LinqToDB.Internal.DataProvider.SQLite;
 using LinqToDB.Internal.Infrastructure;
+using LinqToDB.Internal.Linq;
 using LinqToDB.Mapping;
+using LinqToDB.Metrics;
 using LinqToDB.Remote;
+using LinqToDB.Tools.Activity;
 
 using NUnit.Framework;
 
@@ -710,6 +720,980 @@ namespace Tests.Linq
 					.GetService(typeof(IIdentifierService))
 					.ShouldBeOfType<PostgreSQLIdentifierService>();
 			}
+		}
+
+		// One process-wide counting factory, gated per test: ActivityService cannot remove a factory.
+		static readonly Lock   _probeCounterGate = new();
+		static          bool _probeCounterAdded;
+		static          int  _probeCount;
+		static          int  _countProbes;
+
+		sealed class ProbeCounter : IDisposable
+		{
+			public ProbeCounter()
+			{
+				lock (_probeCounterGate)
+				{
+					if (!_probeCounterAdded)
+					{
+						ActivityService.AddFactory(static id =>
+						{
+							if (id == ActivityID.DetectDatabaseInfo && Volatile.Read(ref _countProbes) != 0)
+								Interlocked.Increment(ref _probeCount);
+
+							return null;
+						});
+
+						_probeCounterAdded = true;
+					}
+				}
+
+				Volatile.Write(ref _probeCount, 0);
+				Volatile.Write(ref _countProbes, 1);
+			}
+
+			public int Count => Volatile.Read(ref _probeCount);
+
+			public void Dispose() => Volatile.Write(ref _countProbes, 0);
+		}
+
+		// A connection string no earlier probe can have cached.
+		string FreshKey(string context)
+		{
+			var builder = new DbConnectionStringBuilder { ConnectionString = GetConnectionString(context) };
+
+			var suffix = Guid
+				.NewGuid()
+				.ToString("N");
+
+			builder["Application Name"] = "l2d-" + suffix.Remove(12);
+
+			return builder.ConnectionString;
+		}
+
+		string CreatePostgreSQLDatabase(string context, string name, string encoding)
+		{
+			using (var admin = GetDataConnection(context))
+			{
+				admin.Execute($"DROP DATABASE IF EXISTS {name}");
+				admin.Execute($"CREATE DATABASE {name} ENCODING '{encoding}' LC_COLLATE 'C' LC_CTYPE 'C' TEMPLATE template0");
+			}
+
+			var builder = new DbConnectionStringBuilder { ConnectionString = GetConnectionString(context) };
+
+			builder["Database"] = name;
+			builder["Pooling"]  = "false";
+			builder.Remove("MinPoolSize");
+			builder.Remove("MaxPoolSize");
+
+			return builder.ConnectionString;
+		}
+
+		DataOptions OptionsFor(string context, string connectionString)
+		{
+			using var db = GetDataConnection(context);
+
+			return new DataOptions()
+				.UseConnectionString(db.DataProvider, connectionString);
+		}
+
+		static List<int> RunAliasQuery(DataConnection db, ITable<Child> table, bool unicodeAlias)
+		{
+			var query = unicodeAlias
+				? from 親 in table
+				  from 子 in table.Where(x => x.ChildID >= 親.ChildID)
+				  select 親.ChildID
+				: from é in table
+				  from x in table.Where(x => x.ChildID >= é.ChildID)
+				  select é.ChildID;
+
+			return query.ToList();
+		}
+
+		static TempTable<Child> SeedChild(DataConnection db, string? tableName = null)
+		{
+			var table = db.CreateLocalTable<Child>(tableName);
+
+			table.Insert(() => new Child { ParentID = 1, ChildID = 1 });
+
+			return table;
+		}
+
+		// TO-1: a LATIN1 database rejects 親 (22P05 at af357b3d6); é is representable and kept.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772")]
+		public void TestAliasName_Latin1Database([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
+		{
+			var cs = CreatePostgreSQLDatabase(context, "l2d_latin1_alias", "LATIN1");
+
+			using var db    = new DataConnection(OptionsFor(context, cs));
+			using var table = SeedChild(db);
+
+			RunAliasQuery(db, table, unicodeAlias: true)
+				.Count
+				.ShouldBe(1);
+			db.LastQuery
+				.ShouldNotBeNull()
+				.ShouldNotContain("親");
+
+			RunAliasQuery(db, table, unicodeAlias: false)
+				.Count
+				.ShouldBe(1);
+			db.LastQuery
+				.ShouldNotBeNull()
+				.ShouldContain("é");
+		}
+
+		// TO-2: in EUC_JP, é is 3 bytes (JIS X 0212, absent from every .NET EUC-JP) and 親 is 2.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772")]
+		public void TestAliasName_EucJpDatabase([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
+		{
+			var cs = CreatePostgreSQLDatabase(context, "l2d_eucjp_alias", "EUC_JP");
+
+			using var db    = new DataConnection(OptionsFor(context, cs));
+			using var table = SeedChild(db);
+
+			// 25×é + a / b: 51 UTF-8 bytes, 76 EUC-JP bytes; 42712 at af357b3d6
+			var query =
+				from éééééééééééééééééééééééééa in table
+				from éééééééééééééééééééééééééb in table.Where(x => x.ChildID >= éééééééééééééééééééééééééa.ChildID)
+				select éééééééééééééééééééééééééa.ChildID;
+
+			query
+				.ToList()
+				.Count
+				.ShouldBe(1);
+
+			var eucJpLoads = IdentifierCharset.FromCodePage(51932) != IdentifierCharset.Unknown;
+
+			const string Kanji31 = "親親親親親親親親親親親親親親親親親親親親親親親親親親親親親親親";
+
+			var kanji =
+				from 親親親親親親親親親親親親親親親親親親親親親親親親親親親親親親親 in table
+				from x in table.Where(x => x.ChildID >= 親親親親親親親親親親親親親親親親親親親親親親親親親親親親親親親.ChildID)
+				select 親親親親親親親親親親親親親親親親親親親親親親親親親親親親親親親.ChildID;
+
+			kanji
+				.ToList()
+				.Count
+				.ShouldBe(1);
+
+			if (eucJpLoads)
+				db.LastQuery
+					.ShouldNotBeNull()
+					.ShouldContain(Kanji31);
+			else
+				db.LastQuery
+					.ShouldNotBeNull()
+					.ShouldNotContain("親");
+		}
+
+		// TO-3: the Firebird client substitutes '?' for characters its connection charset lacks.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772")]
+		public void TestAliasName_FirebirdConnectionCharset([IncludeDataSources(TestProvName.AllFirebird)] string context)
+		{
+			var builder = new DbConnectionStringBuilder { ConnectionString = GetConnectionString(context) };
+
+			builder["charset"] = "ISO8859_1";
+
+			using var db    = new DataConnection(OptionsFor(context, builder.ConnectionString));
+			using var table = SeedChild(db, "ChildCharset");
+
+			RunAliasQuery(db, table, unicodeAlias: true)
+				.Count
+				.ShouldBe(1);
+			db.LastQuery
+				.ShouldNotBeNull()
+				.ShouldNotContain("親");
+			db.LastQuery
+				.ShouldNotBeNull()
+				.ShouldNotContain("子");
+
+			RunAliasQuery(db, table, unicodeAlias: false)
+				.Count
+				.ShouldBe(1);
+			db.LastQuery
+				.ShouldNotBeNull()
+				.ShouldContain("é");
+		}
+
+		// TO-5: an explicit IdentifierEncoding is used without a probe, and splits the query cache.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772"), NonParallelizable]
+		public void TestIdentifierEncodingOption([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
+		{
+			var key = FreshKey(context);
+
+			var asciiOptions = OptionsFor(context, key)
+				.WithOptions<PostgreSQLOptions>(o => o with { IdentifierEncoding = Encoding.ASCII });
+
+			var utf8Options = OptionsFor(context, key)
+				.WithOptions<PostgreSQLOptions>(o => o with { IdentifierEncoding = Encoding.UTF8 });
+
+			// after OptionsFor: building its context may probe the default connection string
+			using var counter = new ProbeCounter();
+
+			using (var ascii = new DataConnection(asciiOptions))
+			{
+				AliasSql(ascii)
+					.ShouldNotContain("親");
+			}
+
+			using (var utf8 = new DataConnection(utf8Options))
+			{
+				AliasSql(utf8)
+					.ShouldContain("親");
+			}
+
+			counter.Count.ShouldBe(0);
+		}
+
+		// TO-29, A-4: under AutoDetect an explicit IdentifierEncoding keeps the charset read out of the version probe; a
+		// later context without the option reads the charsets alone, once, and the detected version stays cached.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772"), NonParallelizable]
+		public void TestIdentifierEncodingVersionProbeSkipsCharsets([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
+		{
+			var key = FreshKey(context);
+
+			using var counter = new ProbeCounter();
+
+			var asciiOptions = AutoDetectOptions(key)
+				.WithOptions<PostgreSQLOptions>(o => o with { IdentifierEncoding = Encoding.ASCII });
+
+			using (var ascii = new DataConnection(asciiOptions))
+			{
+				AliasSql(ascii)
+					.ShouldNotContain("親");
+			}
+
+			counter.Count.ShouldBe(1);
+
+			for (var i = 0; i < 2; i++)
+			{
+				using var db = new DataConnection(AutoDetectOptions(key));
+
+				AliasSql(db)
+					.ShouldContain("親");
+			}
+
+			// a third probe if the charset-only entry dropped the version: the second loop's AutoDetect would probe it again
+			counter.Count.ShouldBe(2);
+		}
+
+		// TO-29(b), A-4: the reverse order - a version-only probe replacing a charset-only entry keeps its charsets.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772"), NonParallelizable]
+		public void TestIdentifierEncodingVersionProbeKeepsCharsets([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
+		{
+			var key = FreshKey(context);
+
+			var explicitOptions = OptionsFor(context, key);
+
+			using var counter = new ProbeCounter();
+
+			using (var db = new DataConnection(explicitOptions))
+			{
+				AliasSql(db)
+					.ShouldContain("親");
+			}
+
+			var asciiOptions = AutoDetectOptions(key)
+				.WithOptions<PostgreSQLOptions>(o => o with { IdentifierEncoding = Encoding.ASCII });
+
+			using (var ascii = new DataConnection(asciiOptions))
+			{
+				AliasSql(ascii)
+					.ShouldNotContain("親");
+			}
+
+			counter.Count.ShouldBe(2);
+
+			// the first context's options have the same ID: without this its prepared SQL would answer
+			Query.ClearCaches();
+
+			using (var db = new DataConnection(AutoDetectOptions(key)))
+			{
+				AliasSql(db)
+					.ShouldContain("親");
+			}
+
+			counter.Count.ShouldBe(2);
+		}
+
+		static string AliasSql(IDataContext db)
+		{
+			return
+				(
+					from 親 in db.GetTable<Parent>()
+					from x in db.GetTable<Child>()
+					where x.ParentID >= 親.ParentID
+					select 親.ParentID
+				)
+				.ToSqlQuery()
+				.Sql;
+		}
+
+		static DataOptions AutoDetectOptions(string connectionString)
+		{
+			return new DataOptions()
+				.UsePostgreSQL(connectionString);
+		}
+
+		static string NewName(string prefix)
+		{
+			var suffix = Guid
+				.NewGuid()
+				.ToString("N");
+
+			return prefix + suffix;
+		}
+
+		// TO-8: one probe per connection key while cached, on the connection-string, configuration-string and
+		// supplied-connection routes.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772"), NonParallelizable]
+		public void TestIdentifierCharsetDetectedOnce([IncludeDataSources(TestProvName.AllPostgreSQL)] string context, [Values(0, 1, 2, 3)] int route)
+		{
+			DatabaseInfoCache.ClearAll();
+
+			var key     = FreshKey(context);
+			var options = OptionsFor(context, key);
+
+			using var counter = new ProbeCounter();
+
+			switch (route)
+			{
+				case 0:
+					for (var i = 0; i < 3; i++)
+						using (var db = new DataConnection(options))
+							AliasSql(db)
+								.ShouldContain("親");
+					break;
+
+				case 1:
+				{
+					var configuration = NewName("l2d-charset-");
+
+					DataConnection.AddConfiguration(configuration, key, options.ConnectionOptions.DataProvider);
+
+					for (var i = 0; i < 3; i++)
+						using (var db = new DataConnection(configuration))
+							AliasSql(db)
+								.ShouldContain("親");
+					break;
+				}
+
+				case 2:
+				{
+					var provider = options.ConnectionOptions.DataProvider!;
+
+					using var connection = provider.CreateConnection(key);
+
+					var supplied = new DataOptions()
+						.UseConnection(provider, connection);
+
+					for (var i = 0; i < 3; i++)
+						using (var db = new DataConnection(supplied))
+							AliasSql(db)
+								.ShouldContain("親");
+					break;
+				}
+
+				// AutoDetect over a closed supplied connection: the version route keys on the string before the first
+				// open, the charset route on the one Npgsql rewrites it to.
+				case 3:
+				{
+					using var connection = options.ConnectionOptions.DataProvider!.CreateConnection(key);
+
+					for (var i = 0; i < 3; i++)
+					{
+						var detected = PostgreSQLTools.GetDataProvider(PostgreSQLVersion.AutoDetect, connection: connection);
+
+						var supplied = new DataOptions()
+							.UseConnection(detected, connection);
+
+						using var db = new DataConnection(supplied);
+
+						AliasSql(db)
+							.ShouldContain("親");
+					}
+
+					break;
+				}
+			}
+
+			counter.Count.ShouldBe(1);
+		}
+
+		// TO-8(d), A-1: the supplied-connection key reads ConnectionString and Database of a closed connection; on these
+		// drivers a throwing getter would end silently in ASCII aliases. All three test databases are Unicode.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772"), NonParallelizable]
+		public void TestIdentifierCharsetSuppliedConnection([IncludeDataSources(TestProvName.AllOracle11, TestProvName.AllSybase, TestProvName.AllFirebird)] string context)
+		{
+			DatabaseInfoCache.ClearAll();
+
+			using var db0        = GetDataConnection(context);
+			using var connection = db0.DataProvider.CreateConnection(GetConnectionString(context));
+			using var counter    = new ProbeCounter();
+
+			var supplied = new DataOptions()
+				.UseConnection(db0.DataProvider, connection);
+
+			for (var i = 0; i < 2; i++)
+				using (var db = new DataConnection(supplied))
+					AliasSql(db)
+						.ShouldContain("親");
+
+			counter.Count.ShouldBe(1);
+		}
+
+		// Debug test runs register ActivityStatistics.Factory globally, Release runs only with metrics on: this gated
+		// copy covers both, and records whether the factory threw (the probe swallows it into ASCII aliases).
+		static          bool       _statisticsAdded;
+		static          int        _statisticsOn;
+		static          Exception? _statisticsError;
+
+		// TO-22: a probe runs under LinqToDB.Tools' ActivityStatistics factory.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772"), NonParallelizable]
+		public void TestIdentifierCharsetProbeUnderActivityStatistics([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
+		{
+			lock (_probeCounterGate)
+			{
+				if (!_statisticsAdded)
+				{
+					ActivityService.AddFactory(static id =>
+					{
+						if (Volatile.Read(ref _statisticsOn) == 0)
+							return null;
+
+						try
+						{
+							return ActivityStatistics.Factory(id);
+						}
+						catch (Exception ex)
+						{
+							_statisticsError = ex;
+							throw;
+						}
+					});
+
+					_statisticsAdded = true;
+				}
+			}
+
+			_statisticsError = null;
+			Volatile.Write(ref _statisticsOn, 1);
+
+			try
+			{
+				var options = OptionsFor(context, FreshKey(context));
+
+				using var counter = new ProbeCounter();
+				using var db      = new DataConnection(options);
+
+				AliasSql(db)
+					.ShouldContain("親");
+
+				counter.Count.ShouldBe(1);
+			}
+			finally
+			{
+				Volatile.Write(ref _statisticsOn, 0);
+			}
+
+			_statisticsError.ShouldBeNull();
+		}
+
+		// TO-25: the cached version of a supplied connection follows ChangeDatabase (SQL Server's version is the
+		// current database's compatibility level).
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772"), NonParallelizable]
+		public void TestSuppliedConnectionVersionFollowsDatabase([IncludeDataSources(TestProvName.AllSqlServer2022)] string context)
+		{
+			(string name, int level)[] databases = [("l2d_compat_110", 110), ("l2d_compat_160", 160)];
+
+			using var db = GetDataConnection(context);
+
+			foreach (var (name, level) in databases)
+			{
+				db.Execute($"IF DB_ID('{name}') IS NULL CREATE DATABASE [{name}]");
+				db.Execute($"ALTER DATABASE [{name}] SET COMPATIBILITY_LEVEL = {level}");
+			}
+
+			var client = context.Contains(".MS", StringComparison.Ordinal)
+				? SqlServerProvider.MicrosoftDataSqlClient
+				: SqlServerProvider.SystemDataSqlClient;
+
+			using var connection = db.DataProvider.CreateConnection(GetConnectionString(context));
+
+			connection.Open();
+
+			DatabaseInfoCache.ClearAll();
+
+			connection.ChangeDatabase(databases[0].name);
+
+			SqlServerTools.GetDataProvider(SqlServerVersion.AutoDetect, client, connection: connection)
+				.ShouldBeSameAs(SqlServerTools.GetDataProvider(SqlServerVersion.v2012, client));
+
+			connection.ChangeDatabase(databases[1].name);
+
+			SqlServerTools.GetDataProvider(SqlServerVersion.AutoDetect, client, connection: connection)
+				.ShouldBeSameAs(SqlServerTools.GetDataProvider(SqlServerVersion.v2022, client));
+		}
+
+		// TO-9: providers whose identifiers do not depend on a database charset never probe.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772"), NonParallelizable]
+		public void TestIdentifierCharsetNotDetectedOutOfScope([IncludeDataSources(ProviderName.SQLiteMS, TestProvName.AllSqlServer2022)] string context)
+		{
+			using var counter = new ProbeCounter();
+			using var db      = GetDataConnection(context);
+
+			AliasSql(db)
+				.ShouldContain("親");
+
+			counter.Count.ShouldBe(0);
+		}
+
+		// TO-12: a failed probe is an answer - ASCII aliases, not asked again (IdentifierEncoding is the remedy).
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772"), NonParallelizable]
+		public void TestIdentifierCharsetProbeFailureIsKept([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
+		{
+			var failNext = true;
+			var options  = OptionsFor(context, FreshKey(context))
+				.UseBeforeConnectionOpened(_ =>
+			{
+				if (failNext)
+				{
+					failNext = false;
+					throw new InvalidOperationException("probe open refused");
+				}
+			});
+
+			using var counter = new ProbeCounter();
+
+			for (var i = 0; i < 2; i++)
+			{
+				Query.ClearCaches();
+
+				using var db = new DataConnection(options);
+
+				AliasSql(db)
+					.ShouldNotContain("親");
+			}
+
+			counter.Count.ShouldBe(1);
+		}
+
+		// TO-13: primary-key names count Latin-1 bytes on a LATIN1 database.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772")]
+		public void TestPrimaryKeyName_Latin1Database([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
+		{
+			var cs = CreatePostgreSQLDatabase(context, "l2d_latin1_pk", "LATIN1");
+
+			using var db = new DataConnection(OptionsFor(context, cs));
+
+			// 62 characters, identical in the first 40: Latin-1 keeps PK_ + 60, UTF-8 would cut both to PK_ + 30×é
+			var shared = new string('é', 40);
+
+			using (db.CreateLocalTable<Child>(shared + "a" + new string('é', 21)))
+			using (db.CreateLocalTable<Child>(shared + "b" + new string('é', 21)))
+			{
+			}
+		}
+
+		// TO-14: the eager-load alias sites use the connection's charsets, as the main statement does:
+		// 0 - sequential eager load, 1 - combined commands over DbBatch, 2 - combined commands as one concatenated text.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772")]
+		public void TestAliasSites_UseConnectionCharset([IncludeDataSources(TestProvName.AllPostgreSQL)] string context, [Values(0, 1, 2)] int site)
+		{
+			var sql = new List<string>();
+
+			var options = OptionsFor(context, GetConnectionString(context))
+				.WithOptions<PostgreSQLOptions>(o => o with { IdentifierEncoding = Encoding.ASCII })
+				.UseCombinedCommands(site != 0)
+				.UseDbBatch(site == 1)
+				.UseTracing(info =>
+				{
+					DataConnection.DefaultOnTraceConnection(info);
+
+					if (info.TraceInfoStep == TraceInfoStep.BeforeExecute && info.SqlText is { } text)
+						sql.Add(text);
+				});
+
+			using var db = new DataConnection(options);
+
+			var parents = db
+				.GetTable<Parent>()
+				.LoadWith(p => p.Children);
+
+			var result =
+				(
+					from 親 in parents
+					where 親.ParentID == 1
+					select 親
+				)
+				.ToList();
+
+			result.Count.ShouldBe(1);
+			sql.Count.ShouldBeGreaterThan(0);
+
+			foreach (var text in sql)
+				text.ShouldNotContain("親");
+		}
+
+		// TO-14(c): an emulated InsertOrUpdate renders its UPDATE as a non-main scenario step; a subquery in the setter
+		// carries its range variable there. PostgreSQL 9.2 / 9.3 emulate the upsert and run locally.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772")]
+		public void TestAliasSites_EmulatedUpsertStep([IncludeDataSources(TestProvName.AllPostgreSQL93Minus)] string context)
+		{
+			var sql = new List<string>();
+
+			var options = OptionsFor(context, GetConnectionString(context))
+				.WithOptions<PostgreSQLOptions>(o => o with { IdentifierEncoding = Encoding.ASCII })
+				.UseTracing(info =>
+				{
+					DataConnection.DefaultOnTraceConnection(info);
+
+					if (info.TraceInfoStep == TraceInfoStep.BeforeExecute && info.SqlText is { } text)
+						sql.Add(text);
+				});
+
+			using var db    = new DataConnection(options);
+			using var table = db.CreateLocalTable<Patient>("l2d_upsert_patient");
+
+			sql.Clear();
+
+			for (var i = 0; i < 2; i++)
+				table.InsertOrUpdate(
+					() => new Patient { PersonID = 1, Diagnosis = "a" },
+					p => new Patient
+					{
+						Diagnosis = table
+							.Where(孫 => 孫.PersonID == p.PersonID)
+							.Select(孫 => 孫.Diagnosis)
+							.First() + "b",
+					});
+
+			table
+				.Single()
+				.Diagnosis
+				.ShouldBe("ab");
+			sql.Count.ShouldBeGreaterThan(0);
+
+			foreach (var text in sql)
+				text.ShouldNotContain("孫");
+		}
+
+		// TO-16: two option sets built from one base differ in charsets.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772"), NonParallelizable]
+		public void TestIdentifierEncodingOption_SharedBaseOptions([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
+		{
+			var baseOptions = OptionsFor(context, FreshKey(context));
+			var ascii       = baseOptions
+				.WithOptions<PostgreSQLOptions>(o => o with { IdentifierEncoding = Encoding.ASCII });
+			var utf8        = baseOptions
+				.WithOptions<PostgreSQLOptions>(o => o with { IdentifierEncoding = Encoding.UTF8 });
+
+			for (var i = 0; i < 2; i++)
+			{
+				using (var db = new DataConnection(ascii))
+					AliasSql(db)
+						.ShouldNotContain("親");
+
+				using (var db = new DataConnection(utf8))
+					AliasSql(db)
+						.ShouldContain("親");
+			}
+		}
+
+		// TO-17: a charset-only entry from an explicit-version context never stands in for a detected version.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772"), NonParallelizable]
+		public void TestIdentifierCharsetEntryDoesNotSupplyVersion([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
+		{
+			DatabaseInfoCache.ClearAll();
+
+			string expected;
+
+			using (var independent = new DataConnection(AutoDetectOptions(FreshKey(context))))
+				expected = independent.DataProvider.Name;
+
+			var key = FreshKey(context);
+
+			var explicitVersion = new DataOptions()
+				.UseConnectionString(PostgreSQLTools.GetDataProvider(PostgreSQLVersion.v95), key);
+
+			using (new DataConnection(explicitVersion))
+			{
+			}
+
+			using var counter = new ProbeCounter();
+
+			using (var detected = new DataConnection(AutoDetectOptions(key)))
+				detected.DataProvider.Name.ShouldBe(expected);
+
+			counter.Count.ShouldBe(1);
+		}
+
+		// TO-18: a failed version probe is not cached - the next construction probes again and succeeds.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772"), NonParallelizable]
+		public void TestVersionProbeFailureIsNotCached([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
+		{
+			var unreachable = AutoDetectOptions("Server=localhost;Port=1;Database=x;User Id=x;Password=x;Timeout=2");
+
+			Assert.That(() => new DataConnection(unreachable), Throws.Exception);
+
+			string expected;
+
+			using (var independent = new DataConnection(AutoDetectOptions(FreshKey(context))))
+				expected = independent.DataProvider.Name;
+
+			var failNext = true;
+			var options  = AutoDetectOptions(FreshKey(context))
+				.UseBeforeConnectionOpened(_ =>
+			{
+				if (failNext)
+				{
+					failNext = false;
+					throw new InvalidOperationException("probe open refused");
+				}
+			});
+
+			Assert.That(() => new DataConnection(options), Throws.InvalidOperationException);
+
+			using var db = new DataConnection(options);
+
+			db.DataProvider.Name.ShouldBe(expected);
+		}
+
+		// TO-19: UseOptions changes the charsets inside its scope and restores them on dispose.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772")]
+		public void TestIdentifierEncodingUseOptions([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
+		{
+			using var db = new DataConnection(OptionsFor(context, GetConnectionString(context)));
+
+			AliasSql(db)
+				.ShouldContain("親");
+
+			using (db.UseOptions(o => o.WithOptions<PostgreSQLOptions>(p => p with { IdentifierEncoding = Encoding.ASCII })))
+				AliasSql(db)
+					.ShouldNotContain("親");
+
+			AliasSql(db)
+				.ShouldContain("親");
+		}
+
+		// TO-19(b), A-3: UseOptions without an IdentifierEncoding change keeps the charsets - no probe on a connection
+		// that may be busy.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772"), NonParallelizable]
+		public void TestIdentifierCharsetUseOptionsDoesNotProbe([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
+		{
+			using var db = new DataConnection(OptionsFor(context, FreshKey(context)));
+
+			DatabaseInfoCache.ClearAll();
+
+			using var counter = new ProbeCounter();
+
+			using (db.UseOptions(o => o.UseCommandTimeout(5)))
+				AliasSql(db)
+					.ShouldContain("親");
+
+			counter.Count.ShouldBe(0);
+		}
+
+		// TO-20(b), A-3: a factory whose connections give no key is not called again for the charsets.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772"), NonParallelizable]
+		public void TestIdentifierCharsetFactoryWithoutKey([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
+		{
+			using var db0 = GetDataConnection(context);
+
+			var provider = db0.DataProvider;
+			var calls    = 0;
+			var options  = new DataOptions()
+				.UseConnectionFactory(provider, _ =>
+				{
+					calls++;
+					return provider.CreateConnection(string.Empty);
+				});
+
+			for (var i = 0; i < 3; i++)
+			{
+				using var db = new DataConnection(options);
+			}
+
+			calls.ShouldBe(1);
+		}
+
+		// TO-20: the factory route probes once per database, and leaves a shared connection undisposed.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772"), NonParallelizable]
+		public void TestIdentifierCharsetConnectionFactory([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
+		{
+			DatabaseInfoCache.ClearAll();
+
+			var key      = FreshKey(context);
+			var provider = OptionsFor(context, key).ConnectionOptions.DataProvider!;
+
+			using (var counter = new ProbeCounter())
+			{
+				for (var i = 0; i < 3; i++)
+					using (var db = new DataConnection(FactoryOptions(provider, key)))
+						AliasSql(db)
+							.ShouldContain("親");
+
+				counter.Count.ShouldBe(1);
+			}
+
+			var shared   = provider.CreateConnection(FreshKey(context));
+			var disposed = false;
+
+			shared.Disposed += (_, _) => disposed = true;
+
+			try
+			{
+				var options = new DataOptions()
+					.UseConnectionFactory(provider, _ => shared)
+					.WithOptions<ConnectionOptions>(o => o with { DisposeConnection = false });
+
+				using (var db = new DataConnection(options))
+					AliasSql(db)
+						.ShouldContain("親");
+
+				disposed.ShouldBeFalse();
+			}
+			finally
+			{
+				shared.Dispose();
+			}
+		}
+
+		static DataOptions FactoryOptions(IDataProvider provider, string connectionString)
+		{
+			// a new delegate per call, as a per-context capturing lambda over one data source would be
+			return new DataOptions()
+				.UseConnectionFactory(provider, _ => provider.CreateConnection(connectionString));
+		}
+
+		// TO-21: the default-configuration route resolves the default configuration's database charset.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772"), NonParallelizable]
+		public void TestIdentifierCharsetDefaultConfiguration([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
+		{
+			var cs            = CreatePostgreSQLDatabase(context, "l2d_latin1_default", "LATIN1");
+			var configuration = NewName("l2d-default-");
+			var saved         = DataConnection.DefaultConfiguration;
+
+			using (var probe = GetDataConnection(context))
+				DataConnection.AddConfiguration(configuration, cs, probe.DataProvider);
+
+			try
+			{
+				DataConnection.DefaultConfiguration = configuration;
+
+				using var db    = new DataConnection();
+				using var table = SeedChild(db);
+
+				RunAliasQuery(db, table, unicodeAlias: true)
+					.Count
+					.ShouldBe(1);
+				db.LastQuery
+					.ShouldNotBeNull()
+					.ShouldNotContain("親");
+			}
+			finally
+			{
+				DataConnection.DefaultConfiguration = saved;
+			}
+		}
+
+		// TO-23: the probe runs the context's own connection interceptors, so one that supplies credentials works.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772"), NonParallelizable]
+		public void TestIdentifierCharsetProbeRunsUseInterceptor([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
+		{
+			var builder  = new DbConnectionStringBuilder { ConnectionString = FreshKey(context) };
+			var password = (string)builder["Password"];
+
+			builder.Remove("Password");
+
+			var options = OptionsFor(context, builder.ConnectionString)
+				.UseInterceptor(new PasswordInterceptor(password));
+
+			using var counter = new ProbeCounter();
+			using var db      = new DataConnection(options);
+
+			AliasSql(db)
+				.ShouldContain("親");
+
+			counter.Count.ShouldBe(1);
+		}
+
+		sealed class PasswordInterceptor(string password) : ConnectionInterceptor
+		{
+			public override void ConnectionOpening(ConnectionEventData eventData, DbConnection connection)
+			{
+				if (!connection.ConnectionString.Contains("Password=", StringComparison.OrdinalIgnoreCase))
+					connection.ConnectionString += ";Password=" + password;
+			}
+		}
+
+		// TO-27: a cold-key probe inside an ambient TransactionScope does not break the user's transaction.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772"), NonParallelizable]
+		public void TestIdentifierCharsetProbeInsideTransactionScope([IncludeDataSources(TestProvName.AllPostgreSQL, TestProvName.AllOracle11)] string context)
+		{
+			using var setup = GetDataConnection(context);
+			using var table = setup.CreateLocalTable<Child>("ChildScope");
+
+			DatabaseInfoCache.ClearAll();
+			Query.ClearCaches();
+
+			using (var scope = new TransactionScope())
+			{
+				var options = new DataOptions()
+					.UseConnectionString(setup.DataProvider, GetConnectionString(context));
+
+				using (var db = new DataConnection(options))
+				{
+					db
+						.GetTable<Child>()
+						.TableName("ChildScope")
+						.Insert(() => new Child { ParentID = 1, ChildID = 1 });
+
+					TestContext.Out.WriteLine($"Promoted: {Transaction.Current!.TransactionInformation.DistributedIdentifier != Guid.Empty}");
+				}
+
+				scope.Complete();
+			}
+
+			table
+				.Count()
+				.ShouldBe(1);
+		}
+
+		// TO-7: the remote client previews with the server's database charsets.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772")]
+		[UsesRemoteContext]
+		public void TestRemote_PreviewUsesServerCharset([IncludeDataSources(false, TestProvName.AllPostgreSQL)] string context)
+		{
+			var cs = CreatePostgreSQLDatabase(context, "l2d_latin1_remote", "LATIN1");
+
+			using var backend = new DataConnection(OptionsFor(context, cs));
+			using var db      = new RewritingRemoteDataContext(backend, $"Test.{nameof(TestRemote_PreviewUsesServerCharset)}", typeof(PostgreSQLIdentifierService).AssemblyQualifiedName!);
+
+			var unicode =
+				(
+					from 親 in db.GetTable<Parent>()
+					from x in db.GetTable<Child>()
+					where x.ParentID >= 親.ParentID
+					select 親.ParentID
+				)
+				.ToSqlQuery()
+				.Sql;
+
+			unicode.ShouldNotContain("親");
+
+			var latin =
+				(
+					from é in db.GetTable<Parent>()
+					from x in db.GetTable<Child>()
+					where x.ParentID >= é.ParentID
+					select é.ParentID
+				)
+				.ToSqlQuery()
+				.Sql;
+
+			latin.ShouldContain("é");
 		}
 
 		sealed class RewritingRemoteDataContext : RemoteDataContextBase

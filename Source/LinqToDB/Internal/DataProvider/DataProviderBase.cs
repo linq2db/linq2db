@@ -8,6 +8,7 @@ using System.Data.Linq;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Linq.Expressions;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Xml;
@@ -510,6 +511,16 @@ namespace LinqToDB.Internal.DataProvider
 		protected abstract IMemberTranslator  CreateMemberTranslator();
 		protected virtual  IMemberConverter   CreateMemberConverter()   => new LegacyMemberConverterBase();
 		protected virtual  IIdentifierService CreateIdentifierService() => new DefaultIdentifierService();
+
+		/// <summary>
+		/// Charsets the database behind <paramref name="dataConnection"/> applies to generated identifiers, resolved when
+		/// the context is created. The default, <see langword="null"/>, means the provider's identifiers do not depend on
+		/// a database charset and its identifier service is used as is.
+		/// </summary>
+		public virtual IdentifierCharsets? ResolveIdentifierCharsets(DataConnection dataConnection) => null;
+
+		// The provider's IdentifierEncoding option; UseOptions re-resolves the charsets only when it changes.
+		internal virtual Encoding? GetIdentifierEncoding(DataOptions options) => null;
 
 		/// <summary>
 		/// Creates the provider's <see cref="IDmlService"/> (command-scenario construction, physical grouping, and

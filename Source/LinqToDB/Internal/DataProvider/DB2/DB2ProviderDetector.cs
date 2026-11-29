@@ -1,5 +1,7 @@
 ﻿using System;
 using System.Data.Common;
+using System.Text;
+using System.Globalization;
 
 using LinqToDB.Data;
 using LinqToDB.DataProvider;
@@ -84,6 +86,46 @@ namespace LinqToDB.Internal.DataProvider.DB2
 		protected override DbConnection CreateConnection(Provider provider, string connectionString)
 		{
 			return DB2ProviderAdapter.Instance.CreateConnection(connectionString);
+		}
+
+		internal override Encoding? GetIdentifierEncoding(DataOptions dataOptions) => dataOptions.FindOrDefault(DB2Options.Default).IdentifierEncoding;
+
+		// SYSIBMADM.DBCFG is a LUW view; z/OS gets no read and stays unknown unless IdentifierEncoding is set.
+		protected override IdentifierCharsets? DetectIdentifierCharsets(DbConnection connection, DbTransaction? transaction, DB2Version? serverVersion)
+		{
+			if ((serverVersion ?? DetectServerVersion(connection, transaction)) == DB2Version.zOS)
+				return IdentifierCharsets.Unknown;
+
+			var codePage = ExecuteScalar(connection, transaction, "SELECT VALUE FROM SYSIBMADM.DBCFG WHERE NAME = 'codepage'");
+
+			return IdentifierCharsets.Of(MapIdentifierCharset(codePage == null ? null : Convert.ToString(codePage, CultureInfo.InvariantCulture)));
+		}
+
+		/// <summary>
+		/// Maps a DB2 LUW database <c>codepage</c> value to the charset generated identifiers are checked against.
+		/// </summary>
+		public static IdentifierCharset MapIdentifierCharset(string? codePage)
+		{
+			return int.TryParse(codePage?.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var cp)
+				? cp switch
+				{
+					1208 or 1200 => IdentifierCharset.Unicode,
+					// IBM CCSIDs whose .NET code page has another number
+					819          => IdentifierCharset.FromCodePage(28591),
+					912          => IdentifierCharset.FromCodePage(28592),
+					915          => IdentifierCharset.FromCodePage(28595),
+					813          => IdentifierCharset.FromCodePage(28597),
+					916          => IdentifierCharset.FromCodePage(28598),
+					920          => IdentifierCharset.FromCodePage(28599),
+					923          => IdentifierCharset.FromCodePage(28605),
+					943          => IdentifierCharset.FromCodePage(932),
+					954          => IdentifierCharset.FromCodePage(51932),
+					970          => IdentifierCharset.FromCodePage(51949),
+					1363         => IdentifierCharset.FromCodePage(949),
+					1386         => IdentifierCharset.FromCodePage(936),
+					_            => IdentifierCharset.FromCodePage(cp),
+				}
+				: IdentifierCharset.Unknown;
 		}
 	}
 }

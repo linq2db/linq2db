@@ -37,5 +37,14 @@ namespace LinqToDB.Remote
 		/// </summary>
 		[DataMember(Order = 9)]
 		public string?          IdentifierServiceType    { get; set; }
+
+		/// <summary>
+		/// Charsets the server's database applies to generated identifiers, as <c>"&lt;transport&gt;;&lt;length&gt;"</c>
+		/// where each part is a code page number, <c>u</c> (Unicode), <c>cesu8</c>, or empty for unknown;
+		/// <see langword="null"/> when the provider does not depend on them. The client applies them to the service
+		/// named by <see cref="IdentifierServiceType"/>; a code page the client cannot load previews ASCII aliases.
+		/// </summary>
+		[DataMember(Order = 10)]
+		public string?          IdentifierCharsets       { get; set; }
 	}
 }

@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
+using System.Text;
 
 using LinqToDB.Data;
 using LinqToDB.Internal.Common;
@@ -44,12 +45,22 @@ namespace LinqToDB.DataProvider.Oracle
 	/// <see href="https://docs.oracle.com/en/database/oracle/oracle-database/23/sqlrf/Data-Types.html"/>.
 	/// </para>
 	/// </param>
+	/// <param name="IdentifierEncoding">
+	/// The database character set's encoding (<c>NLS_CHARACTERSET</c>), used to decide which characters a generated
+	/// alias may keep and how many bytes a generated name takes. When <see langword="null"/> (the default) linq2db reads
+	/// it once per connection string. The encoding is applied strictly and trusted as given;
+	/// <see cref="System.Text.Encoding.ASCII"/> restores ASCII-only aliases.
+	/// If that read fails, generated aliases keep to ASCII and the read is not retried; set this option to choose
+	/// the encoding instead.
+	/// Default value: <see langword="null"/>.
+	/// </param>
 	public sealed record OracleOptions
 	(
 		BulkCopyType        BulkCopyType                   = BulkCopyType.MultipleRows,
 		AlternativeBulkCopy AlternativeBulkCopy            = AlternativeBulkCopy.InsertAll,
 		bool                DontEscapeLowercaseIdentifiers = false,
-		int?                MaxStringParameterLength       = 4000
+		int?                MaxStringParameterLength       = 4000,
+		Encoding?           IdentifierEncoding             = null
 		// If you add another parameter here, don't forget to update
 		// OracleOptions copy constructor and CreateID method.
 	)
@@ -64,6 +75,47 @@ namespace LinqToDB.DataProvider.Oracle
 			AlternativeBulkCopy            = original.AlternativeBulkCopy;
 			DontEscapeLowercaseIdentifiers = original.DontEscapeLowercaseIdentifiers;
 			MaxStringParameterLength       = original.MaxStringParameterLength;
+			IdentifierEncoding             = original.IdentifierEncoding;
+		}
+
+		/// <summary>
+		/// Binary-compatibility overload of the record's positional constructor: mirrors the
+		/// public ctor signature as it was before <see cref="IdentifierEncoding"/> was added.
+		/// </summary>
+		// TODO: remove in v7
+		[EditorBrowsable(EditorBrowsableState.Never)]
+		public OracleOptions(
+			BulkCopyType        BulkCopyType,
+			AlternativeBulkCopy AlternativeBulkCopy,
+			bool                DontEscapeLowercaseIdentifiers,
+			int?                MaxStringParameterLength)
+			: this(
+				BulkCopyType,
+				AlternativeBulkCopy,
+				DontEscapeLowercaseIdentifiers,
+				MaxStringParameterLength,
+				IdentifierEncoding: null)
+		{
+		}
+
+		/// <summary>
+		/// Binary-compatibility overload of the record's <c>Deconstruct</c>: mirrors the
+		/// method signature as it was before <see cref="IdentifierEncoding"/> was added.
+		/// </summary>
+		// TODO: remove in v7
+		[EditorBrowsable(EditorBrowsableState.Never)]
+		public void Deconstruct(
+			out BulkCopyType        BulkCopyType,
+			out AlternativeBulkCopy AlternativeBulkCopy,
+			out bool                DontEscapeLowercaseIdentifiers,
+			out int?                MaxStringParameterLength)
+		{
+			Deconstruct(
+				out BulkCopyType,
+				out AlternativeBulkCopy,
+				out DontEscapeLowercaseIdentifiers,
+				out MaxStringParameterLength,
+				out _);
 		}
 
 		/// <summary>
@@ -107,6 +159,8 @@ namespace LinqToDB.DataProvider.Oracle
 			.Add(AlternativeBulkCopy)
 			.Add(DontEscapeLowercaseIdentifiers)
 			.Add(MaxStringParameterLength)
+			.Add(IdentifierEncoding?.CodePage)
+			.Add(IdentifierEncoding is { CodePage: 0 } ? IdentifierEncoding : null)
 			;
 
 		#region IEquatable implementation

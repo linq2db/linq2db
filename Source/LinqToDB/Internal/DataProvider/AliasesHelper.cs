@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 
 using LinqToDB.Internal.Common;
+using LinqToDB.Internal.Infrastructure;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Internal.SqlQuery.Visitors;
 
@@ -19,6 +20,21 @@ namespace LinqToDB.Internal.DataProvider
 			using var visitor = _aliasesVisitorPool.Allocate();
 
 			newAliasContext = visitor.Value.SetAliases(identifierService, statement);
+
+			newAliasContext.IdentifierService = identifierService;
+		}
+
+		/// <summary>
+		/// The provider's identifier service adjusted to the charsets of the database <paramref name="dataConnection"/>
+		/// is connected to.
+		/// </summary>
+		internal static IIdentifierService GetIdentifierService(Data.DataConnection dataConnection, IServiceProvider serviceProvider)
+		{
+			var service = serviceProvider.GetRequiredService<IIdentifierService>();
+
+			return dataConnection.IdentifierCharsets is { } charsets && service is IdentifierServiceSimple simple
+				? simple.ForCharsets(charsets)
+				: service;
 		}
 
 		sealed class AliasesVisitor : SqlQueryVisitor

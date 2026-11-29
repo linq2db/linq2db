@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Data;
 using System.Data.Common;
 using System.Globalization;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Xml;
@@ -122,6 +123,15 @@ namespace LinqToDB.Internal.DataProvider.Sybase
 		protected override IIdentifierService CreateIdentifierService()
 		{
 			return new SybaseIdentifierService();
+		}
+
+		internal override Encoding? GetIdentifierEncoding(DataOptions options) => options.FindOrDefault(SybaseOptions.Default).IdentifierEncoding;
+
+		public override IdentifierCharsets? ResolveIdentifierCharsets(DataConnection dataConnection)
+		{
+			return GetIdentifierEncoding(dataConnection.Options) is { } encoding
+				? IdentifierCharsets.Of(IdentifierCharset.FromEncoding(encoding))
+				: SybaseTools.ProviderDetector.GetIdentifierCharsets(dataConnection);
 		}
 
 		protected override IDmlService CreateDmlService()

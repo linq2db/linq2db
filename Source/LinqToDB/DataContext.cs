@@ -729,7 +729,7 @@ namespace LinqToDB
 		{
 			public static void Apply(DataContext dataContext, ConnectionOptions options)
 			{
-				var dataProvider = options.DataProviderFactory == null ? options.DataProvider : options.DataProviderFactory(options);
+				var dataProvider = options.ResolveDataProvider(dataContext.Options);
 
 				switch (
 				          options.ConfigurationString,

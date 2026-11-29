@@ -17,6 +17,7 @@ using LinqToDB.Expressions;
 using LinqToDB.Interceptors;
 using LinqToDB.Internal.Async;
 using LinqToDB.Internal.Common;
+using LinqToDB.Internal.DataProvider;
 using LinqToDB.Internal.Infrastructure;
 using LinqToDB.Internal.Interceptors;
 using LinqToDB.Internal.SqlProvider;
@@ -500,6 +501,48 @@ namespace LinqToDB.Data
 			options.Apply(this);
 
 			DataProvider!.InitContext(this);
+
+			IdentifierCharsets = (DataProvider as DataProviderBase)?.ResolveIdentifierCharsets(this);
+		}
+
+		/// <summary>
+		/// Charsets the database applies to generated identifiers, resolved once the context is configured;
+		/// <see langword="null"/> when the provider does not depend on them.
+		/// </summary>
+		internal IdentifierCharsets? IdentifierCharsets { get; private set; }
+
+		/// <summary>
+		/// Runs <paramref name="probe"/> on this context's own connection - opened through the context's interceptors and
+		/// retry policy - and leaves the connection as it was found.
+		/// </summary>
+		internal T ProbeOnConnection<T>(Func<DbConnection, DbTransaction?, T> probe)
+		{
+			var hadConnection   = _connection != null;
+			var wasClosed       = _connection == null || _connection.State == ConnectionState.Closed;
+			var closeConnection = _closeConnection;
+			var connection      = OpenConnection();
+
+			try
+			{
+				return probe(connection.Connection, TransactionAsync?.Transaction);
+			}
+			finally
+			{
+				if (wasClosed)
+				{
+					if (!hadConnection && _disposeConnection)
+					{
+						connection.Dispose();
+						_connection = null;
+					}
+					else
+					{
+						connection.Close();
+					}
+
+					_closeConnection = closeConnection;
+				}
+			}
 		}
 #if DEBUG
 #pragma warning disable IDE0052 // Remove unread private members
@@ -1981,9 +2024,16 @@ namespace LinqToDB.Data
 
 			var action = Options.Reapply(this, prevOptions);
 
+			var prevIdentifierCharsets = IdentifierCharsets;
+
+			// no probe on a connection that may be busy: the charsets change only with the option
+			if (DataProvider is DataProviderBase provider && !Equals(provider.GetIdentifierEncoding(prevOptions), provider.GetIdentifierEncoding(Options)))
+				IdentifierCharsets = provider.ResolveIdentifierCharsets(this);
+
 			action += () =>
 			{
-				Options          = prevOptions;
+				Options            = prevOptions;
+				IdentifierCharsets = prevIdentifierCharsets;
 
 #if DEBUG
 				_configurationID = null;

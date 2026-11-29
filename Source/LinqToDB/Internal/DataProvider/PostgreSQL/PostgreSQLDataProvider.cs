@@ -6,6 +6,7 @@ using System.Data.Common;
 using System.Globalization;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -129,6 +130,15 @@ namespace LinqToDB.Internal.DataProvider.PostgreSQL
 		protected override IIdentifierService CreateIdentifierService()
 		{
 			return new PostgreSQLIdentifierService();
+		}
+
+		internal override Encoding? GetIdentifierEncoding(DataOptions options) => options.FindOrDefault(PostgreSQLOptions.Default).IdentifierEncoding;
+
+		public override IdentifierCharsets? ResolveIdentifierCharsets(DataConnection dataConnection)
+		{
+			return GetIdentifierEncoding(dataConnection.Options) is { } encoding
+				? IdentifierCharsets.Of(IdentifierCharset.FromEncoding(encoding))
+				: PostgreSQLTools.ProviderDetector.GetIdentifierCharsets(dataConnection);
 		}
 
 		private void ConfigureTypes()

@@ -1813,7 +1813,7 @@ namespace LinqToDB.Internal.SqlProvider
 
 				if (DataProvider != null)
 				{
-					var iIdentifierService = ((IInfrastructure<IServiceProvider>)DataProvider).Instance.GetRequiredService<IIdentifierService>();
+					var iIdentifierService = AliasesContext.IdentifierService ?? ((IInfrastructure<IServiceProvider>)DataProvider).Instance.GetRequiredService<IIdentifierService>();
 
 					pkName = IdentifiersHelper.TruncateIdentifier(iIdentifierService, IdentifierKind.PrimaryKey, pkName, reserve: 0);
 				}

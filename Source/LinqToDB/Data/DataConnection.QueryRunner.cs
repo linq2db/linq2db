@@ -497,7 +497,7 @@ namespace LinqToDB.Data
 							break;
 						}
 
-						var aliases = ScenarioCommandRenderer.PrepareStepAliases(serviceProvider, statement);
+						var aliases = ScenarioCommandRenderer.PrepareStepAliases(AliasesHelper.GetIdentifierService(dataConnection, serviceProvider), statement);
 
 						ScenarioCommandRenderer.AppendConcatenatedStatement(sb.Value, sqlBuilder, optimizationContext, statement, aliases, count == 0, 0);
 

@@ -1,9 +1,12 @@
 ﻿using System;
 using System.Data.Common;
+using System.Text;
+using System.Runtime.CompilerServices;
 
 using LinqToDB.Data;
 using LinqToDB.DataProvider;
 using LinqToDB.DataProvider.Firebird;
+using LinqToDB.Internal.Cache;
 
 namespace LinqToDB.Internal.DataProvider.Firebird
 {
@@ -103,6 +106,111 @@ namespace LinqToDB.Internal.DataProvider.Firebird
 		protected override DbConnection CreateConnection(Provider provider, string connectionString)
 		{
 			return FirebirdProviderAdapter.Instance.CreateConnection(connectionString);
+		}
+
+		// The connection charset decides which characters reach the server (the client substitutes '?' for the rest);
+		// lengths are counted in the metadata charset (UNICODE_FSS / UTF8), so they stay UTF-8.
+		// Asked on every DataConnection construction: the parse costs microseconds, a hit on the string's value does not.
+		static readonly MemoryCache<string,StrongBox<IdentifierCharsets?>> _byConnectionString = CreateConnectionStringCache();
+
+		static MemoryCache<string,StrongBox<IdentifierCharsets?>> CreateConnectionStringCache()
+		{
+			var cache = new MemoryCache<string,StrongBox<IdentifierCharsets?>>(new());
+
+			DatabaseInfoCache.Register(cache.Clear);
+
+			return cache;
+		}
+
+		protected override IdentifierCharsets? GetIdentifierCharsets(string? connectionString)
+		{
+			if (connectionString is not { Length: > 0 })
+				return null;
+
+			if (_byConnectionString.TryGetValue(connectionString, out var known))
+				return known.Value;
+
+			var charsets = ParseIdentifierCharsets(connectionString);
+
+			using var entry = _byConnectionString.CreateEntry(connectionString);
+
+			entry.SlidingExpiration = LinqToDB.Common.Configuration.Linq.CacheSlidingExpiration;
+			entry.Value             = new(charsets);
+
+			return charsets;
+		}
+
+		static IdentifierCharsets? ParseIdentifierCharsets(string connectionString)
+		{
+			DbConnectionStringBuilder builder;
+
+			try
+			{
+				builder = new DbConnectionStringBuilder { ConnectionString = connectionString };
+			}
+			catch (ArgumentException)
+			{
+				// not in key=value form: no answer here, the probe on the connection answers
+				return null;
+			}
+
+			return builder.TryGetValue("charset", out var charset) || builder.TryGetValue("character set", out charset)
+				? new IdentifierCharsets(MapIdentifierCharset(charset as string), IdentifierCharset.Unicode)
+				: null;
+		}
+
+		internal override Encoding? GetIdentifierEncoding(DataOptions dataOptions) => dataOptions.FindOrDefault(FirebirdOptions.Default).IdentifierEncoding;
+
+		protected override IdentifierCharsets? DetectIdentifierCharsets(DbConnection connection, DbTransaction? transaction, FirebirdVersion? serverVersion)
+		{
+			var charset = ExecuteScalar(connection, transaction,
+				"SELECT TRIM(c.RDB$CHARACTER_SET_NAME) FROM MON$ATTACHMENTS a JOIN RDB$CHARACTER_SETS c ON c.RDB$CHARACTER_SET_ID = a.MON$CHARACTER_SET_ID WHERE a.MON$ATTACHMENT_ID = CURRENT_CONNECTION");
+
+			return new IdentifierCharsets(MapIdentifierCharset(charset as string), IdentifierCharset.Unicode);
+		}
+
+		/// <summary>
+		/// Maps a Firebird connection character set name to the charset generated identifiers are checked against.
+		/// </summary>
+		public static IdentifierCharset MapIdentifierCharset(string? charset)
+		{
+			return charset?.Trim().ToUpperInvariant() switch
+			{
+				"UTF8" or "UNICODE_FSS" => IdentifierCharset.Unicode,
+				// the client's byte handling for NONE depends on its default encoding, which differs per runtime
+				"NONE"                  => IdentifierCharset.Unknown,
+				_                       => GetCodePage(charset) is { } codePage ? IdentifierCharset.FromCodePage(codePage) : IdentifierCharset.Unknown,
+			};
+		}
+
+		static int? GetCodePage(string? charset)
+		{
+			return charset?.Trim().ToUpperInvariant() switch
+			{
+				"ASCII"     => 20127,
+				"ISO8859_1" => 28591,
+				"ISO8859_2" => 28592,
+				"ISO8859_3" => 28593,
+				"ISO8859_4" => 28594,
+				"ISO8859_5" => 28595,
+				"ISO8859_6" => 28596,
+				"ISO8859_7" => 28597,
+				"ISO8859_8" => 28598,
+				"ISO8859_9" => 28599,
+				"WIN1250"   => 1250,
+				"WIN1251"   => 1251,
+				"WIN1252"   => 1252,
+				"WIN1253"   => 1253,
+				"WIN1254"   => 1254,
+				"WIN1255"   => 1255,
+				"WIN1256"   => 1256,
+				"WIN1257"   => 1257,
+				"WIN1258"   => 1258,
+				"SJIS_0208" => 932,
+				"KOI8R"     => 20866,
+				"KOI8U"     => 21866,
+				_           => null,
+			};
 		}
 	}
 }

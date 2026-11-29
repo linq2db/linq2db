@@ -161,6 +161,8 @@ namespace LinqToDB.Tools.Activity
 
 				GetSqlText                                           = new("  GetSqlText",                             ActivityID.GetSqlText),
 
+				DetectDatabaseInfo                                   = new("DetectDatabaseInfo",                       ActivityID.DetectDatabaseInfo),
+
 				Interceptors                                         = new("Interceptors",
 					CommandInterceptor                               = new("  CommandInterceptor",
 						CommandInterceptorCommandInitialized         = new("    CommandInitialized",                   ActivityID.CommandInterceptorCommandInitialized),
@@ -353,6 +355,7 @@ namespace LinqToDB.Tools.Activity
 				ActivityID.GetSqlText                                   => GetSqlText,
 				ActivityID.OnTraceInternal                              => OnTraceInternal,
 				ActivityID.Materialization                              => Materialization,
+				ActivityID.DetectDatabaseInfo                           => DetectDatabaseInfo,
 
 				_ => throw new InvalidOperationException($"Unknown metric type {metric}"),
 			};
@@ -515,6 +518,8 @@ namespace LinqToDB.Tools.Activity
 
 		static StatActivity OnTraceInternal;
 		static StatActivity Materialization;
+
+		static StatActivity DetectDatabaseInfo;
 
 #pragma warning disable IDE0052 // Remove unread private members
 		static StatActivitySum ExecuteTotal;

@@ -246,7 +246,7 @@ namespace LinqToDB.Internal.SqlProvider
 			statement = optimizationContext.OptimizeAndConvertAll(statement, nullability);
 
 			// correct aliases if needed
-			AliasesHelper.PrepareQueryAndAliases(serviceProvider.GetRequiredService<IIdentifierService>(), statement, out var aliases);
+			AliasesHelper.PrepareQueryAndAliases(AliasesHelper.GetIdentifierService(dataConnection, serviceProvider), statement, out var aliases);
 
 			var dmlService = serviceProvider.GetRequiredService<IDmlService>();
 			var scenario   = dmlService.BuildCommandScenario(statement, dataConnection.DataProvider.SqlProviderFlags, optimizationContext.Factory);
@@ -273,9 +273,9 @@ namespace LinqToDB.Internal.SqlProvider
 			return new QueryStructure(scenario, plan, statement, aliases);
 		}
 
-		public static AliasesContext PrepareStepAliases(IServiceProvider serviceProvider, SqlStatement statement)
+		public static AliasesContext PrepareStepAliases(IIdentifierService identifierService, SqlStatement statement)
 		{
-			AliasesHelper.PrepareQueryAndAliases(serviceProvider.GetRequiredService<IIdentifierService>(), statement, out var aliases);
+			AliasesHelper.PrepareQueryAndAliases(identifierService, statement, out var aliases);
 			return aliases;
 		}
 
@@ -389,7 +389,9 @@ namespace LinqToDB.Internal.SqlProvider
 				{
 					var step        = scenario.Steps[stepIndexes[k]];
 					var statement   = step.Statement!; // combined-group steps always carry a statement (self-executing steps are singletons)
-					var stepAliases = ReferenceEquals(statement, mainStatement) ? mainAliases : PrepareStepAliases(serviceProvider, statement);
+					var stepAliases = ReferenceEquals(statement, mainStatement)
+						? mainAliases
+						: PrepareStepAliases(mainAliases.IdentifierService ?? serviceProvider.GetRequiredService<IIdentifierService>(), statement);
 
 					AppendConcatenatedStatement(sb, sqlBuilder, optimizationContext, statement, stepAliases, k == 0, startIndent);
 				}
@@ -416,7 +418,8 @@ namespace LinqToDB.Internal.SqlProvider
 			var sqlBuilder   = dataConnection.DataProvider.CreateSqlBuilder(dataConnection.MappingSchema, options);
 			var factory      = sqlOptimizer.CreateSqlExpressionFactory(dataConnection.MappingSchema, options);
 
-			var serviceProvider = ((IInfrastructure<IServiceProvider>)dataConnection.DataProvider).Instance;
+			var serviceProvider   = ((IInfrastructure<IServiceProvider>)dataConnection.DataProvider).Instance;
+			var identifierService = AliasesHelper.GetIdentifierService(dataConnection, serviceProvider);
 
 			var result = new CommandWithParameters[statements.Count];
 
@@ -443,7 +446,7 @@ namespace LinqToDB.Internal.SqlProvider
 				// Always convert upfront (parameter-dependent statements too) so the builder never re-converts per element.
 				statement = optimizationContext.OptimizeAndConvertAll(statement, NullabilityContext.GetContext(statement.SelectQuery));
 
-				var aliases = PrepareStepAliases(serviceProvider, statement);
+				var aliases = PrepareStepAliases(identifierService, statement);
 
 #if BUGCHECK
 				RenderDiagnostics.BuildSqlCount++;

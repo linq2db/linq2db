@@ -5,6 +5,7 @@ using System.Diagnostics.CodeAnalysis;
 using LinqToDB.DataProvider;
 using LinqToDB.Interceptors;
 using LinqToDB.Internal.Common;
+using LinqToDB.Internal.DataProvider;
 using LinqToDB.Internal.Options;
 using LinqToDB.Mapping;
 using LinqToDB.Remote;
@@ -126,6 +127,13 @@ namespace LinqToDB.Data
 		internal string?        SavedConnectionString;
 		internal string?        SavedConfigurationString;
 		internal bool           SavedEnableContextSchemaEdit;
+
+		internal IDataProvider? ResolveDataProvider(DataOptions dataOptions) => DataProviderFactory switch
+		{
+			null                                            => DataProvider,
+			{ Target: IDataOptionsProviderFactory factory } => factory.GetDataProvider(this, dataOptions),
+			var factory                                     => factory(this),
+		};
 
 		#region IApplicable implementation
 

@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
+using System.Text;
 
 using LinqToDB.Data;
 using LinqToDB.Internal.Common;
@@ -29,11 +31,21 @@ namespace LinqToDB.DataProvider.PostgreSQL
 	/// Specify identifiers quotation logic for SQL generation.
 	/// Default value: <see cref="PostgreSQLIdentifierQuoteMode.Auto"/>.
 	/// </param>
+	/// <param name="IdentifierEncoding">
+	/// The database's server encoding, used to decide which characters a generated alias may keep and how many bytes
+	/// a generated name takes. When set, linq2db does not query the database for it; when <see langword="null"/> (the
+	/// default) it reads <c>server_encoding</c> once per connection string. The encoding is applied strictly and trusted
+	/// as given; <see cref="System.Text.Encoding.ASCII"/> restores ASCII-only aliases.
+	/// If that read fails, generated aliases keep to ASCII and the read is not retried; set this option to choose
+	/// the encoding instead.
+	/// Default value: <see langword="null"/>.
+	/// </param>
 	public sealed record PostgreSQLOptions
 	(
 		BulkCopyType                  BulkCopyType           = BulkCopyType.MultipleRows,
 		bool                          NormalizeTimestampData = true,
-		PostgreSQLIdentifierQuoteMode IdentifierQuoteMode    = PostgreSQLIdentifierQuoteMode.Auto
+		PostgreSQLIdentifierQuoteMode IdentifierQuoteMode    = PostgreSQLIdentifierQuoteMode.Auto,
+		Encoding?                     IdentifierEncoding     = null
 		// If you add another parameter here, don't forget to update
 		// PostgreSQLOptions copy constructor and CreateID method.
 	)
@@ -47,11 +59,42 @@ namespace LinqToDB.DataProvider.PostgreSQL
 		{
 			NormalizeTimestampData = original.NormalizeTimestampData;
 			IdentifierQuoteMode    = original.IdentifierQuoteMode;
+			IdentifierEncoding     = original.IdentifierEncoding;
+		}
+
+		/// <summary>
+		/// Binary-compatibility overload of the record's positional constructor: mirrors the
+		/// public ctor signature as it was before <see cref="IdentifierEncoding"/> was added.
+		/// </summary>
+		// TODO: remove in v7
+		[EditorBrowsable(EditorBrowsableState.Never)]
+		public PostgreSQLOptions(
+			BulkCopyType                  BulkCopyType,
+			bool                          NormalizeTimestampData,
+			PostgreSQLIdentifierQuoteMode IdentifierQuoteMode)
+			: this(BulkCopyType, NormalizeTimestampData, IdentifierQuoteMode, IdentifierEncoding: null)
+		{
+		}
+
+		/// <summary>
+		/// Binary-compatibility overload of the record's <c>Deconstruct</c>: mirrors the
+		/// method signature as it was before <see cref="IdentifierEncoding"/> was added.
+		/// </summary>
+		// TODO: remove in v7
+		[EditorBrowsable(EditorBrowsableState.Never)]
+		public void Deconstruct(
+			out BulkCopyType                  BulkCopyType,
+			out bool                          NormalizeTimestampData,
+			out PostgreSQLIdentifierQuoteMode IdentifierQuoteMode)
+		{
+			Deconstruct(out BulkCopyType, out NormalizeTimestampData, out IdentifierQuoteMode, out _);
 		}
 
 		protected override IdentifierBuilder CreateID(IdentifierBuilder builder) => builder
 			.Add(NormalizeTimestampData)
 			.Add(IdentifierQuoteMode)
+			.Add(IdentifierEncoding?.CodePage)
+			.Add(IdentifierEncoding is { CodePage: 0 } ? IdentifierEncoding : null)
 			;
 
 		#region IEquatable implementation

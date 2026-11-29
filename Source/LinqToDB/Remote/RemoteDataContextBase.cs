@@ -311,6 +311,10 @@ namespace LinqToDB.Remote
 							? RemoteIdentifierService.GetOrCreate(identifierServiceType)
 							: new DefaultIdentifierService();
 
+					// The server's database charsets travel as data and are applied to the transported policy.
+					if (IdentifierCharsets.FromWireString(info.IdentifierCharsets) is { } charsets && identifierService is IdentifierServiceSimple simple)
+						identifierService = simple.ForCharsets(charsets);
+
 					_configurationInfo = _configurations[ConfigurationString ?? ""] = new ConfigurationInfo()
 					{
 						LinqServiceInfo   = info,

@@ -17,18 +17,25 @@ namespace LinqToDB.Internal.DataProvider
 		/// </summary>
 		protected virtual bool IsIdentifierChar(char c) => char.IsLetterOrDigit(c) || c == '_';
 
+		/// <summary>
+		/// Charsets of the database this instance was adjusted for (see
+		/// <see cref="IdentifierServiceSimple.ForCharsets"/>), or <see langword="null"/> when none was attached.
+		/// </summary>
+		private protected IdentifierCharsets? Charsets { get; set; }
+
 		public virtual string CorrectAlias(string alias)
 		{
 			alias = alias.TrimStart('_');
 
-			var cs      = alias.ToCharArray();
-			var replace = false;
+			var cs        = alias.ToCharArray();
+			var replace   = false;
+			var transport = Charsets?.Transport;
 
 			for (var i = 0; i < cs.Length; i++)
 			{
 				var c = cs[i];
 
-				if (IsIdentifierChar(c))
+				if (IsIdentifierChar(c) && (transport == null || transport.CanEncode(c)))
 					continue;
 
 				cs[i]   = ' ';

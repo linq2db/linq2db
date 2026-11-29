@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Data.Common;
 using System.Data.Linq;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -118,6 +119,16 @@ namespace LinqToDB.Internal.DataProvider.Firebird
 			return Version <= FirebirdVersion.v3
 				? new Firebird3IdentifierService()
 				: new FirebirdIdentifierService();
+		}
+
+		// The option describes the connection charset; lengths stay counted in the UTF-8 metadata charset.
+		internal override Encoding? GetIdentifierEncoding(DataOptions options) => options.FindOrDefault(FirebirdOptions.Default).IdentifierEncoding;
+
+		public override IdentifierCharsets? ResolveIdentifierCharsets(DataConnection dataConnection)
+		{
+			return GetIdentifierEncoding(dataConnection.Options) is { } encoding
+				? new IdentifierCharsets(IdentifierCharset.FromEncoding(encoding), IdentifierCharset.Unicode)
+				: FirebirdTools.ProviderDetector.GetIdentifierCharsets(dataConnection);
 		}
 
 		protected override IDmlService CreateDmlService() => new FirebirdDmlService();

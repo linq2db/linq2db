@@ -520,7 +520,7 @@ namespace LinqToDB.Data
 					return;
 				}
 
-				var dataProvider = options.DataProviderFactory == null ? options.DataProvider : options.DataProviderFactory(options);
+				var dataProvider = options.ResolveDataProvider(dataConnection.Options);
 
 				var doSave = true;
 
