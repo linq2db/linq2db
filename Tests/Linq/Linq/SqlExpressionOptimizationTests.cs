@@ -38,8 +38,8 @@ namespace Tests.Linq
 				: new SqlPredicate.Expr(inner);
 			var outer = new SqlConditionExpression(outerCondition, new SqlValue(typeof(bool?), outerTrueValue), new SqlValue(typeof(bool?), outerFalseValue));
 
-			var optimized = new SqlExpressionOptimizerVisitor(allowModify).Optimize(
-				new EvaluationContext(), NullabilityContext.NonQuery, new DataOptions(), new MappingSchema(), outer, false);
+			var optimized = new SqlExpressionOptimizerVisitor(allowModify)
+				.Optimize(new EvaluationContext(), NullabilityContext.NonQuery, new DataOptions(), new MappingSchema(), outer, false);
 			var evaluation = new EvaluationContext();
 			evaluation.Register(parameter, false, conditionValue);
 
@@ -69,8 +69,8 @@ namespace Tests.Linq
 				swapOuterValues ? falseValue : trueValue,
 				swapOuterValues ? trueValue : falseValue);
 
-			var optimized = new SqlExpressionOptimizerVisitor(allowModify).Optimize(
-				new EvaluationContext(), NullabilityContext.NonQuery, new DataOptions(), new MappingSchema(), outer, false);
+			var optimized = new SqlExpressionOptimizerVisitor(allowModify)
+				.Optimize(new EvaluationContext(), NullabilityContext.NonQuery, new DataOptions(), new MappingSchema(), outer, false);
 			var evaluation = new EvaluationContext();
 			evaluation.Register(parameter, false, conditionValue);
 			evaluation.Register(trueValue, false, innerTrueValue);
