@@ -9,6 +9,7 @@ using JetBrains.Annotations;
 
 using LinqToDB.Expressions;
 using LinqToDB.Internal.Common;
+using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.Linq;
 using LinqToDB.Mapping;
 
@@ -80,7 +81,7 @@ namespace LinqToDB
 
 			// The builder repeats this check for a call it reaches unevaluated; here a misdeclared result type fails at the call.
 			if (Internals.GetDataContext(source) is { } dataContext && dataContext.MappingSchema.GetEntityDescriptor(typeof(TResult)).DynamicColumnSetter == null)
-				throw new LinqToDBException(string.Format(CultureInfo.InvariantCulture, ErrorHelper.SelectDynamic.Error_NoDynamicColumnSetter, typeof(TResult).Name));
+				throw new LinqToDBException(string.Format(CultureInfo.InvariantCulture, ErrorHelper.SelectDynamic.Error_NoDynamicColumnSetter, typeof(TResult).DisplayName(fullName: false)));
 
 			// Materialize once: the key set may be a lazy query, and it is read by index below.
 			var keyArray = keys as TKey[] ?? keys.ToArray();

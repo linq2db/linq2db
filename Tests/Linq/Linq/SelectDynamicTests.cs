@@ -40,6 +40,11 @@ namespace Tests.Linq
 			public int Id { get; set; }
 		}
 
+		sealed class GenericNoStoreDto<T>
+		{
+			public T Id { get; set; } = default!;
+		}
+
 		static readonly Amounts[] _data =
 		[
 			new Amounts { Id = 1, Usd = 10.5m, Eur = 20.25m },
@@ -844,6 +849,43 @@ namespace Tests.Linq
 				.ShouldThrow<LinqToDBException>()
 				.Message
 				.ShouldContain("has no dynamic column setter");
+		}
+
+		const string GenericNoStoreDtoMessage = "Type 'GenericNoStoreDto<int>' has no dynamic column setter, so the generated columns would have nowhere to go. Add a member marked with DynamicColumnsStoreAttribute, or configure a setter through DynamicColumnAccessorAttribute or DynamicPropertyAccessors.";
+
+		// SQLite only: the call throws before any SQL is built.
+		[Test]
+		public void GenericResultWithoutStoreThrows([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(_data);
+
+			Assert.That(
+				() => t.SelectDynamic(x => new GenericNoStoreDto<int> { Id = x.Id }, new[] { "Usd" }, (x, n) => Sql.Property<decimal>(x, n)),
+				Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(GenericNoStoreDtoMessage));
+		}
+
+		// SQLite only: the query throws while it is built, before any SQL.
+		[Test]
+		public void GenericResultWithoutStoreThrowsInASubQuery([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(_data);
+
+			var names = new[] { "Usd" };
+
+			// The source reads the outer row, so the call runs while the query is built, over a stand-in source.
+			var ids =
+				from a in t
+				where t
+					.Where(x => x.Id == a.Id)
+					.SelectDynamic(x => new GenericNoStoreDto<int> { Id = x.Id }, names, (x, n) => n == "Usd" ? x.Usd : x.Eur)
+					.Any()
+				select a.Id;
+
+			Assert.That(
+				() => ids.ToList(),
+				Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(GenericNoStoreDtoMessage));
 		}
 
 		/// <summary>

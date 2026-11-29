@@ -4,6 +4,7 @@ using System.Linq.Expressions;
 using LinqToDB.Expressions;
 using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Expressions;
+using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.Mapping;
 
 namespace LinqToDB.Internal.Linq.Builder
@@ -38,7 +39,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			var entityDescriptor = sequence.MappingSchema.GetEntityDescriptor(resultType);
 
 			if (entityDescriptor.DynamicColumnSetter == null)
-				throw new LinqToDBException(string.Format(CultureInfo.InvariantCulture, ErrorHelper.SelectDynamic.Error_NoDynamicColumnSetter, resultType.Name));
+				throw new LinqToDBException(string.Format(CultureInfo.InvariantCulture, ErrorHelper.SelectDynamic.Error_NoDynamicColumnSetter, resultType.DisplayName(fullName: false)));
 
 			var generic = staticBody switch
 			{
