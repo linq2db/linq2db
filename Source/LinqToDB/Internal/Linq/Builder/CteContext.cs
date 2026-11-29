@@ -295,6 +295,14 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (SubQueryContext == null)
 				throw new InvalidOperationException("Context is not initialized.");
 
+			// A value that is already a field of this CTE is that field. Building its defining expression
+			// again in the CTE body would add a second body column for the same value, with no field of its
+			// own. Inside a DISTINCT, GROUP BY or set-operation body such a column also changes the rows.
+			if (expression is SqlPlaceholderExpression fieldPlaceholder && IsFieldPlaceholder(fieldPlaceholder))
+			{
+				return GetOrCreateVirtualField(fieldPlaceholder, fieldPlaceholder.Type);
+			}
+
 			expression = expression.Transform(1, (ctx, e) =>
 			{
 				if (SequenceHelper.IsSpecialProperty(e, this))
@@ -333,6 +341,12 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (builtExpression is not SqlPlaceholderExpression placeholder)
 				throw new InvalidOperationException("Expression is not a placeholder.");
 
+			// The same for an expression that resolves to a field of this CTE, such as a member path through it.
+			if (IsFieldPlaceholder(placeholder))
+			{
+				return GetOrCreateVirtualField(placeholder, placeholder.Type);
+			}
+
 			if (placeholder.Sql is SqlField or SqlCteField or SqlCteTableField)
 			{
 				if (GetPlaceholderBaseExpression(placeholder, out var baseExpr))
@@ -360,6 +374,28 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (resolvedFieldPlaceholder == null)
 				throw new InvalidOperationException();
 
+			return GetOrCreateVirtualField(resolvedFieldPlaceholder, placeholder.Type);
+		}
+
+		// A field is identified by its SqlCteField, not by the placeholder: the same field can be read at another
+		// CLR type (a projection that converts it), and its placeholder then differs in the type only. Each type
+		// gets its own virtual field.
+		bool IsFieldPlaceholder(SqlPlaceholderExpression placeholder)
+		{
+			if (placeholder.Sql is not SqlCteField)
+				return false;
+
+			foreach (var map in _fieldsMap.Values)
+			{
+				if (ReferenceEquals(map.placeholder.Sql, placeholder.Sql))
+					return true;
+			}
+
+			return false;
+		}
+
+		MemberExpression GetOrCreateVirtualField(SqlPlaceholderExpression resolvedFieldPlaceholder, Type type)
+		{
 			if (_placeholderToVirtualField.TryGetValue(resolvedFieldPlaceholder, out var virtualField))
 			{
 				return virtualField;
@@ -369,7 +405,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			var fieldName = $"$v[{_virtualFieldToCteFieldPlaceholder.Count.ToString(CultureInfo.InvariantCulture)}]-{cteFieldName}";
 
-			virtualField = SequenceHelper.CreateSpecialProperty(SequenceHelper.CreateRef(this), placeholder.Type, fieldName);
+			virtualField = SequenceHelper.CreateSpecialProperty(SequenceHelper.CreateRef(this), type, fieldName);
 			_placeholderToVirtualField[resolvedFieldPlaceholder] = virtualField;
 			_virtualFieldToCteFieldPlaceholder[virtualField] = resolvedFieldPlaceholder;
 
