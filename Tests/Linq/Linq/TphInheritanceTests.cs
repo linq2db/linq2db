@@ -471,6 +471,28 @@ namespace Tests.Linq
 		}
 
 		[Test]
+		public void TPH_SiblingColumn_BulkCopy_DifferentMemberTypes_TypedWriter([IncludeDataSources(ProviderName.DuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable<TphDupColBase>();
+
+			// The DuckDB appender picks its write method by the value's runtime type, so every row must reach it as the
+			// column's long. With the sibling's value boxed as int, both rows are stored with wrong values.
+			tb.BulkCopy(new BulkCopyOptions { BulkCopyType = BulkCopyType.ProviderSpecific }, new TphDupColBase[]
+			{
+				new TphDupColFirst  { Id = 1, Payload = 5_000_000_000L },
+				new TphDupColSecond { Id = 2, Payload = 20 },
+			});
+
+			var payloads = db.GetTable<TphDupColRaw>()
+				.OrderBy(r => r.Id)
+				.Select(r => r.Payload)
+				.ToArray();
+
+			payloads.ShouldBe([5_000_000_000L, 20]);
+		}
+
+		[Test]
 		public void TPH_SiblingColumn_BulkCopy_NullableSiblingMemberType([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
 			using var db = GetDataContext(context);
