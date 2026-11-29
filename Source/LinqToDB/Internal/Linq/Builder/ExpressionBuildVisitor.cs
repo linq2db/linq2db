@@ -829,8 +829,8 @@ namespace LinqToDB.Internal.Linq.Builder
 			}
 
 			// A bare indexer arrives where a key is unwrapped of its conversion (OrderBy).
-			if (node.Method is { Name: nameof(PivotCells.Get), IsGenericMethod: true } or { Name: "get_Item" }
-				&& TryGetPivotCellRead(node, node.Method.IsGenericMethod ? node.Method.GetGenericArguments()[0] : node.Type, out var cellRead))
+			if ((PivotExpander.IsCellGet(node) || PivotExpander.IsCellIndexer(node))
+				&& TryGetPivotCellRead(node, node.Type, out var cellRead))
 			{
 				return cellRead;
 			}
@@ -2718,7 +2718,6 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			if (_buildPurpose is not BuildPurpose.Sql
 				|| call.Object is not { } cells
-				|| cells.Type != typeof(PivotCells)
 				|| Builder.CanBeEvaluatedOnClient(cells)
 				|| !Builder.CanBeEvaluatedOnClient(call.Arguments[0]))
 				return false;
@@ -2802,7 +2801,8 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			// The indexer is typed object; the conversion over it names the cell's type.
 			if (node.NodeType is ExpressionType.Convert or ExpressionType.ConvertChecked
-				&& node.Operand is MethodCallExpression { Method.Name: "get_Item" } indexer
+				&& node.Operand is MethodCallExpression indexer
+				&& PivotExpander.IsCellIndexer(indexer)
 				&& TryGetPivotCellRead(indexer, node.Type, out var cellRead))
 			{
 				return cellRead;

@@ -162,15 +162,14 @@ namespace LinqToDB.Internal.Linq.Builder
 				body        = unary.Operand;
 			}
 
-			if (body is not MethodCallExpression { Object: { Type: var receiverType } cells } call
-				|| receiverType != typeof(PivotCells)
+			if (body is not MethodCallExpression { Object: { } cells } call
 				|| call.Arguments[0].Find(column.Parameters[0]) != null)
 				return column;
 
-			var isGet = call.Method is { Name: nameof(PivotCells.Get), IsGenericMethod: true };
+			var isGet = PivotExpander.IsCellGet(call);
 
 			// The indexer is typed object, so only a conversion over it gives the column a type.
-			if (!isGet && !(call.Method is { Name: "get_Item" } && isConverted))
+			if (!isGet && !(PivotExpander.IsCellIndexer(call) && isConverted))
 				return column;
 
 			var name = call.Arguments[0].EvaluateExpression<string>();

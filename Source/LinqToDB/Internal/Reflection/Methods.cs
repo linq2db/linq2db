@@ -271,6 +271,12 @@ namespace LinqToDB.Internal.Reflection
 				internal static readonly MethodInfo ExprRaw         = MemberHelper.MethodOfGeneric(() => global::LinqToDB.Sql.Expr<int>(default(RawSqlString)));
 			}
 
+			internal static class PivotCells
+			{
+				public static readonly MethodInfo Get     = MemberHelper.MethodOfGeneric<global::LinqToDB.PivotCells>(c => c.Get<int>(""));
+				public static readonly MethodInfo Indexer = MemberHelper.MethodOf       <global::LinqToDB.PivotCells>(c => c[""]);
+			}
+
 			public static class Update
 			{
 				public static readonly MethodInfo UpdateUpdatable             = MemberHelper.MethodOfGeneric<IUpdatable<LW1>>(u => u.Update());

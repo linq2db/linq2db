@@ -39,6 +39,14 @@ namespace LinqToDB.Internal.Linq.Builder
 		public static bool IsTerminal(MethodCallExpression call)
 			=> IsBuilderMember(call) && call.Method.Name is nameof(PivotBuilder<,>.AsDictionary) or nameof(PivotBuilder<,>.AsDynamic) or nameof(PivotBuilder<,>.Select);
 
+		public static bool IsCellGet(MethodCallExpression call)
+			=> call.Method.DeclaringType == typeof(PivotCells)
+				&& call.Method.IsGenericMethod
+				&& call.Method.GetGenericMethodDefinition() == Methods.LinqToDB.PivotCells.Get;
+
+		public static bool IsCellIndexer(MethodCallExpression call)
+			=> call.Method == Methods.LinqToDB.PivotCells.Indexer;
+
 		static bool IsBuilderMember(MethodCallExpression call)
 			=> call.Method.DeclaringType is { IsGenericType: true } type && type.GetGenericTypeDefinition() == typeof(PivotBuilder<,>);
 
