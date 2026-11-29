@@ -1085,7 +1085,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			{
 				// Construction would otherwise drop the dynamic assignments silently.
 				if (MappingSchema.GetEntityDescriptor(node.Type).DynamicColumnSetter == null)
-					throw new LinqToDBException(string.Format(CultureInfo.InvariantCulture, ErrorHelper.DynamicColumns.Error_NoDynamicColumnsStore, node.Type.Name));
+					throw new LinqToDBException(string.Format(CultureInfo.InvariantCulture, ErrorHelper.DynamicColumns.Error_NoDynamicColumnsStore, node.Type.DisplayName(fullName: false)));
 
 				// A dynamic column has no real setter, so the raw MemberInit compiles to invalid IL; the generic
 				// constructor writes it through the type's dynamic-columns store.
@@ -2751,7 +2751,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				return cell;
 
 			if (!HasConversion(cell.Type, type))
-				return new SqlErrorExpression(read, string.Format(CultureInfo.InvariantCulture, ErrorHelper.Pivot.Error_PivotCellType, name, type), type, true);
+				return new SqlErrorExpression(read, string.Format(CultureInfo.InvariantCulture, ErrorHelper.Pivot.Error_PivotCellType, name, type.DisplayName(fullName: false)), type, true);
 
 			using (UsingBuildPurpose(BuildPurpose.Sql))
 				return Visit(Expression.MakeUnary(conversion, cell, type));
