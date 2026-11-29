@@ -1036,6 +1036,10 @@ namespace LinqToDB.Internal.Linq.Builder
 				if (!query.Where.IsEmpty || !query.GroupBy.IsEmpty || !query.Having.IsEmpty || query.HasSetOperators || query.Select.SkipValue != null)
 					return false;
 
+				// First() keeps the row; Take(0), or a Take whose value is known only at run time, may not.
+				if (query.Select.TakeValue is not (null or SqlValue { Value: int and > 0 }))
+					return false;
+
 				if (query.From.Tables.Count == 0)
 					return true;
 

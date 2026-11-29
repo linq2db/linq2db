@@ -4229,10 +4229,36 @@ namespace Tests.Linq
 				.WithUnionLoadStrategy()
 				.ToList();
 
+			var ordered = tCo
+				.OrderBy(c => c.Id)
+				.Select(c => new
+				{
+					Tag         = 1,
+					Departments = tDep
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			var firstOfNoParentRows = tCo
+				.Where(c => c.Id < 0)
+				.Select(c => new
+				{
+					Tag         = 1,
+					Departments = tDep
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.WithUnionLoadStrategy()
+				.FirstOrDefault();
+
 			withConstant.Count.ShouldBe(companies.Length);
 			withCapturedValue.Count.ShouldBe(companies.Length);
 			collectionOnly.Count.ShouldBe(companies.Length);
 			noParentRows.ShouldBeEmpty();
+			ordered.Count.ShouldBe(companies.Length);
+			firstOfNoParentRows.ShouldBeNull();
 
 			foreach (var row in withConstant)
 			{
@@ -4250,6 +4276,79 @@ namespace Tests.Linq
 			{
 				row.Departments.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
 			}
+
+			foreach (var row in ordered)
+			{
+				row.Departments.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
+			}
+		}
+
+		// A constructed root is one row until a filter or a Take removes it, and then it returns none.
+		// Native Access rejects the constructed root's FROM-less select: "Syntax error (missing operator) in query expression".
+		// Firebird 2.5 returns a row for Take(0) over a FROM-less select, with or without eager loading.
+		[Test]
+		public void ConstructedParentThatYieldsNoRow(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
+		{
+			var (_, departments, _, _, _, _) = GenerateHierarchy();
+
+			using var db   = GetDataContext(context);
+			using var tDep = db.CreateLocalTable(departments);
+
+			var flag = false;
+			var take = 0;
+
+			var filtered = db
+				.SelectQuery(() => new
+				{
+					Tag         = 1,
+					Departments = tDep
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.Where(_ => flag)
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			var filteredCollectionOnly = db
+				.SelectQuery(() => new
+				{
+					Departments = tDep
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.Where(_ => flag)
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			var takeZero = db
+				.SelectQuery(() => new
+				{
+					Tag         = 1,
+					Departments = tDep
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.Take(0)
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			var takeParameter = db
+				.SelectQuery(() => new
+				{
+					Tag         = 1,
+					Departments = tDep
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.Take(take)
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			filtered.ShouldBeEmpty();
+			filteredCollectionOnly.ShouldBeEmpty();
+			takeZero.ShouldBeEmpty();
+			takeParameter.ShouldBeEmpty();
 		}
 
 		static string ClientTag(string? name, int id)
