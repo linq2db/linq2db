@@ -1435,7 +1435,7 @@ namespace Tests.Linq
 
 		/// <summary>An unpivot column that converts a cell read is read inside a correlated sub-query.</summary>
 		[Test]
-		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
 		public void UnpivotsAConvertedCellInsideACorrelatedSubquery([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
