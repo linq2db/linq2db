@@ -1875,16 +1875,17 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			if (QueryHelper.GetDbDataType(value, mappingSchema).DataType != DataType.DateTimeOffset)
 				return false;
 
-			return !AnswersAnOffsetlessValue(value, mappingSchema, 0);
+			return !AnswersADateTimeOffset(value, mappingSchema, withOffset: false, 0);
 		}
 
 		/// <summary>
-		/// Whether any value <paramref name="expression"/> can answer is a <see cref="DateTimeOffset"/> without an
-		/// offset in SQL. A COALESCE, a CASE and a column of a subquery, CTE or set operation are typed from one of
-		/// their values, so such a value can hide behind one that carries an offset; a condition is not followed,
-		/// since it never becomes the result.
+		/// Whether any value <paramref name="expression"/> can answer is a <see cref="DateTimeOffset"/> that carries an
+		/// offset in SQL, or, when <paramref name="withOffset"/> is false, one that does not. A COALESCE, a CASE, an
+		/// aggregate answering one of its values and a column of a subquery, CTE or set operation are typed from one
+		/// of their values, so either kind can hide behind the other. A condition is not followed, since it never
+		/// becomes the result, and neither is a NULL, which answers no value.
 		/// </summary>
-		static bool AnswersAnOffsetlessValue(ISqlExpression expression, MappingSchema mappingSchema, int depth)
+		static bool AnswersADateTimeOffset(ISqlExpression expression, MappingSchema mappingSchema, bool withOffset, int depth)
 		{
 			// A recursive CTE refers back to itself; past this depth the value is taken at its declared type.
 			if (depth > 32)
@@ -1895,36 +1896,45 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			switch (expression)
 			{
 				case SqlNullabilityExpression nullability:
-					return AnswersAnOffsetlessValue(nullability.SqlExpression, mappingSchema, depth);
+					return AnswersADateTimeOffset(nullability.SqlExpression, mappingSchema, withOffset, depth);
 
 				case SqlCoalesceExpression coalesce:
 					foreach (var operand in coalesce.Expressions)
 					{
-						if (AnswersAnOffsetlessValue(operand, mappingSchema, depth))
+						if (AnswersADateTimeOffset(operand, mappingSchema, withOffset, depth))
 							return true;
 					}
 
 					return false;
 
 				case SqlConditionExpression condition:
-					return AnswersAnOffsetlessValue(condition.TrueValue,  mappingSchema, depth)
-						|| AnswersAnOffsetlessValue(condition.FalseValue, mappingSchema, depth);
+					return AnswersADateTimeOffset(condition.TrueValue,  mappingSchema, withOffset, depth)
+						|| AnswersADateTimeOffset(condition.FalseValue, mappingSchema, withOffset, depth);
 
 				case SqlCaseExpression caseExpression:
 					foreach (var item in caseExpression.Cases)
 					{
-						if (AnswersAnOffsetlessValue(item.ResultExpression, mappingSchema, depth))
+						if (AnswersADateTimeOffset(item.ResultExpression, mappingSchema, withOffset, depth))
 							return true;
 					}
 
-					return caseExpression.ElseExpression != null && AnswersAnOffsetlessValue(caseExpression.ElseExpression, mappingSchema, depth);
+					return caseExpression.ElseExpression != null && AnswersADateTimeOffset(caseExpression.ElseExpression, mappingSchema, withOffset, depth);
+
+				case SqlExtendedFunction { ArgumentDomain: SqlArgumentDomain.Element } function:
+					foreach (var argument in function.Arguments)
+					{
+						if (AnswersADateTimeOffset(argument.Expression, mappingSchema, withOffset, depth))
+							return true;
+					}
+
+					return false;
 
 				case SqlCteTableField { CteField.Column: { } cteColumn }:
-					return AnswersAnOffsetlessValue(cteColumn, mappingSchema, depth);
+					return AnswersADateTimeOffset(cteColumn, mappingSchema, withOffset, depth);
 
 				case SqlColumn column:
 				{
-					if (AnswersAnOffsetlessValue(column.Expression, mappingSchema, depth))
+					if (AnswersADateTimeOffset(column.Expression, mappingSchema, withOffset, depth))
 						return true;
 
 					// A set operation's columns are the first query's; the other branches answer through theirs.
@@ -1936,7 +1946,7 @@ namespace LinqToDB.Internal.DataProvider.Translation
 						{
 							var columns = setOperator.SelectQuery.Select.Columns;
 
-							if (index >= 0 && index < columns.Count && AnswersAnOffsetlessValue(columns[index], mappingSchema, depth))
+							if (index >= 0 && index < columns.Count && AnswersADateTimeOffset(columns[index], mappingSchema, withOffset, depth))
 								return true;
 						}
 					}
@@ -1944,10 +1954,13 @@ namespace LinqToDB.Internal.DataProvider.Translation
 					return false;
 				}
 
+				case SqlValue { Value: null }:
+					return false;
+
 				default:
 					return expression.SystemType is { } type
 						&& type.UnwrapNullableType() == typeof(DateTimeOffset)
-						&& QueryHelper.GetDbDataType(expression, mappingSchema).DataType != DataType.DateTimeOffset;
+						&& (QueryHelper.GetDbDataType(expression, mappingSchema).DataType == DataType.DateTimeOffset) == withOffset;
 			}
 		}
 
@@ -2071,7 +2084,15 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			if (!CarriesOffset(translationContext, value))
 			{
 				// One that can answer either kind has no frame reading both right, so it is left to .NET.
-				return QueryHelper.GetDbDataType(value, translationContext.MappingSchema).DataType == DataType.DateTimeOffset ? null : value;
+				var mappingSchema = translationContext.MappingSchema;
+
+				if (QueryHelper.GetDbDataType(value, mappingSchema).DataType == DataType.DateTimeOffset
+					|| AnswersADateTimeOffset(value, mappingSchema, withOffset: true, 0))
+				{
+					return null;
+				}
+
+				return value;
 			}
 
 			return ToDateTimeOffsetFrame(translationContext, value);

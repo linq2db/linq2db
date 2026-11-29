@@ -628,7 +628,10 @@ namespace Tests.Linq
 
 			var hours = table
 				.Where(r => r.Id == 1)
-				.Select(a => Sql.AsSql((table.Where(b => b.Id == 2).Select(b => b.Dto).Single() - a.Dto).TotalHours))
+				.Select(a => Sql.AsSql((table
+					.Where(b => b.Id == 2)
+					.Select(b => b.Dto)
+					.Single() - a.Dto).TotalHours))
 				.Single();
 
 			hours.ShouldBe(0d);
@@ -1101,11 +1104,28 @@ namespace Tests.Linq
 			ConditionHour,
 			CoalesceDate,
 			CoalesceShift,
+			ConditionHourOffsetlessFirst,
+			ConcatHourOffsetlessFirst,
+			SubQueryHourOffsetlessFirst,
+			CteHourOffsetlessFirst,
+			ConditionDateOffsetlessFirst,
+			ConditionTimeOfDayOffsetlessFirst,
+			ConditionShiftOffsetlessFirst,
+			ConditionDatePartOffsetlessFirst,
+			ConditionDateAddOffsetlessFirst,
+			MaxHour,
+			MaxHourOffsetlessFirst,
+			LagDefaultHour,
+			ScalarHour,
+			ScalarHourOffsetlessFirst,
+			ConditionHourCaptured,
+			ConditionHourNow,
 		}
 
 		/// <summary>
-		/// A value that can answer either a column stored with an offset or one stored without takes its type from
-		/// one of them - also through a subquery, a CTE or a set operation - so it is treated as having none.
+		/// A value that can answer both a <see cref="DateTimeOffset"/> with an offset and one stored without takes its
+		/// type from one of them, whichever comes first - also through a subquery, a CTE, a set operation or an
+		/// aggregate - so it has no frame that reads both and is refused where SQL is required.
 		/// </summary>
 		[Test]
 		[ThrowsCannotBeConverted(ZoneReadingProviders)]
@@ -1189,6 +1209,134 @@ namespace Tests.Linq
 						.Select(r => Sql.AsSql((r.StampN ?? r.Dto).AddHours(1)))
 						.Single();
 					break;
+
+				// Typed from the value stored without an offset, which comes first.
+				case MixedStorage.ConditionHourOffsetlessFirst:
+					table
+						.Select(r => Sql.AsSql((r.Flag ? r.Stamp : r.Dto).Hour))
+						.Single();
+					break;
+
+				case MixedStorage.ConcatHourOffsetlessFirst:
+					var stamps = table
+						.Where(r => !r.Flag)
+						.Select(r => new { V = r.Stamp });
+
+					var offsets = table
+						.Where(r => r.Flag)
+						.Select(r => new { V = r.Dto });
+
+					stamps
+						.Concat(offsets)
+						.Select(x => Sql.AsSql(x.V.Hour))
+						.Single();
+					break;
+
+				// Sql.AsSql keeps the condition one column; otherwise the member is read off each branch's own column.
+				case MixedStorage.SubQueryHourOffsetlessFirst:
+					table
+						.Select(r => new { V = Sql.AsSql(r.Flag ? r.Stamp : r.Dto) })
+						.AsSubQuery()
+						.Select(x => Sql.AsSql(x.V.Hour))
+						.Single();
+					break;
+
+				case MixedStorage.CteHourOffsetlessFirst:
+					table
+						.Select(r => new { V = Sql.AsSql(r.Flag ? r.Stamp : r.Dto) })
+						.AsCte()
+						.Select(x => Sql.AsSql(x.V.Hour))
+						.Single();
+					break;
+
+				case MixedStorage.ConditionDateOffsetlessFirst:
+					table
+						.Select(r => Sql.AsSql((r.Flag ? r.Stamp : r.Dto).Date))
+						.Single();
+					break;
+
+				case MixedStorage.ConditionTimeOfDayOffsetlessFirst:
+					table
+						.Select(r => Sql.AsSql((r.Flag ? r.Stamp : r.Dto).TimeOfDay))
+						.Single();
+					break;
+
+				case MixedStorage.ConditionShiftOffsetlessFirst:
+					table
+						.Select(r => Sql.AsSql((r.Flag ? r.Stamp : r.Dto).AddHours(1)))
+						.Single();
+					break;
+
+				case MixedStorage.ConditionDatePartOffsetlessFirst:
+					table
+						.Select(r => Sql.AsSql(Sql.DatePart(Sql.DateParts.Hour, r.Flag ? r.Stamp : r.Dto)))
+						.Single();
+					break;
+
+				case MixedStorage.ConditionDateAddOffsetlessFirst:
+					table
+						.Select(r => Sql.AsSql(Sql.DateAdd(Sql.DateParts.Hour, 1, r.Flag ? r.Stamp : r.Dto)))
+						.Single();
+					break;
+
+				// An aggregate or a scalar subquery answers one of its values unchanged.
+				case MixedStorage.MaxHour:
+					table
+						.GroupBy(r => r.Id)
+						.Select(g => Sql.AsSql(g.Max(r => r.Flag ? r.Dto : r.Stamp).Hour))
+						.Single();
+					break;
+
+				case MixedStorage.MaxHourOffsetlessFirst:
+					table
+						.GroupBy(r => r.Id)
+						.Select(g => Sql.AsSql(g.Max(r => r.Flag ? r.Stamp : r.Dto).Hour))
+						.Single();
+					break;
+
+				// LAG answers its default as well as its first argument.
+				case MixedStorage.LagDefaultHour:
+					table
+						.Select(r => Sql.AsSql(Sql.Ext.Lag(r.Stamp, 1, r.Dto)
+							.Over()
+							.OrderBy(r.Id)
+							.ToValue()
+							.Hour))
+						.Single();
+					break;
+
+				case MixedStorage.ScalarHour:
+					table
+						.Select(r => Sql.AsSql(table
+							.Where(b => b.Id == r.Id)
+							.Select(b => Sql.AsSql(b.Flag ? b.Dto : b.Stamp))
+							.First()
+							.Hour))
+						.Single();
+					break;
+
+				case MixedStorage.ScalarHourOffsetlessFirst:
+					table
+						.Select(r => Sql.AsSql(table
+							.Where(b => b.Id == r.Id)
+							.Select(b => Sql.AsSql(b.Flag ? b.Stamp : b.Dto))
+							.First()
+							.Hour))
+						.Single();
+					break;
+
+				// A value from outside the row carries an offset beside the one stored without.
+				case MixedStorage.ConditionHourCaptured:
+					table
+						.Select(r => Sql.AsSql((r.Flag ? r.Stamp : Value).Hour))
+						.Single();
+					break;
+
+				case MixedStorage.ConditionHourNow:
+					table
+						.Select(r => Sql.AsSql((r.Flag ? r.Stamp : DateTimeOffset.Now).Hour))
+						.Single();
+					break;
 			}
 		}
 
@@ -1244,11 +1392,10 @@ namespace Tests.Linq
 
 		/// <summary>
 		/// The same holds when the value stored without an offset comes first, so that it gives the expression its
-		/// type. Oracle reads the component of the <c>TIMESTAMP WITH TIME ZONE</c> the <c>CASE</c> answers in UTC
-		/// (11 for <c>12:00 +00:40</c>); DuckDB and PostgreSQL read it in the session's zone, which only a session
-		/// off UTC tells apart.
+		/// type. Read in SQL, Oracle would take the component of the <c>TIMESTAMP WITH TIME ZONE</c> the <c>CASE</c>
+		/// answers in UTC (11 for <c>12:00 +00:40</c>), and DuckDB and PostgreSQL in the session's zone, which only a
+		/// session off UTC tells apart.
 		/// </summary>
-		[ActiveIssue(5913, Configurations = [TestProvName.AllOracle])]
 		[Test]
 		public void MixedOffsetComponentsAreReadInDotNetWhicheverValueComesFirst([IncludeDataSources(false, ZoneReadingProviders)] string context)
 		{
@@ -1277,9 +1424,14 @@ namespace Tests.Linq
 				.Select(x => x.V)
 				.ToArray();
 
-			var conditionHours = table
+			var condition = table
 				.OrderBy(r => r.Id)
-				.Select(r => (r.Flag ? r.Stamp : r.Dto).Hour)
+				.Select(r => new
+				{
+					Hour    = (r.Flag ? r.Stamp : r.Dto).Hour,
+					Date    = (r.Flag ? r.Stamp : r.Dto).Date,
+					Shifted = (r.Flag ? r.Stamp : r.Dto).AddHours(1),
+				})
 				.ToArray();
 
 			var concatHours = withoutOffset
@@ -1287,13 +1439,27 @@ namespace Tests.Linq
 				.Select(x => x.V.Hour)
 				.ToArray();
 
-			conditionHours.ShouldBe(chosen.Select(v => v.Hour).ToArray());
-			concatHours.ShouldBe(concatenated.Select(v => v.Hour).ToArray(), ignoreOrder: true);
+			condition.Length.ShouldBe(chosen.Length);
+
+			for (var i = 0; i < chosen.Length; i++)
+			{
+				condition[i].Hour.ShouldBe(chosen[i].Hour);
+				condition[i].Date.ShouldBe(chosen[i].Date);
+				condition[i].Date.Kind.ShouldBe(chosen[i].Date.Kind);
+				condition[i].Shifted.ShouldBe(chosen[i].AddHours(1));
+				condition[i].Shifted.Offset.ShouldBe(chosen[i].Offset);
+			}
+
+			concatHours.ShouldBe(
+				concatenated
+					.Select(v => v.Hour)
+					.ToArray(),
+				ignoreOrder: true);
 		}
 
 		/// <summary>
 		/// Only the values a <c>CASE</c> can answer decide its offset: one stored without an offset in its condition
-		/// does not stop it.
+		/// does not stop it, and neither does a <c>NULL</c> it answers.
 		/// </summary>
 		[Test]
 		public void MixedOffsetConditionStillTranslates([IncludeDataSources(false, ZoneReadingProviders)] string context)
@@ -1309,6 +1475,12 @@ namespace Tests.Linq
 				.Single();
 
 			utc.ShouldBe((stored.Stamp < stored.Dto ? stored.Dto : stored.Dto2).UtcDateTime);
+
+			var hour = table
+				.Select(r => Sql.AsSql((!r.Flag ? r.StampN : null)!.Value.Hour))
+				.Single();
+
+			hour.ShouldBe(stored.StampN!.Value.Hour);
 		}
 
 		/// <summary>
