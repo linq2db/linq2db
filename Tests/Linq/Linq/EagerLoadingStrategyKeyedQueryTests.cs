@@ -157,7 +157,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_GlobalKeyedQuery_InlineCollection(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -209,7 +209,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_GlobalKeyedQuery_MultipleAssociations(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
 		{
 			var (_, departments, employees, contractors, _) = GenerateHierarchy();
 			var rootDepts = departments.Where(d => d.CompanyId == 1).ToArray();
@@ -260,7 +260,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_GlobalKeyedQuery_NestedTwoLevel(
-			[DataSources(TestProvName.AllAccess, TestProvName.AllSybase)] string context)
+			[DataSources(TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
 		{
 			var (companies, departments, employees, _, _) = GenerateHierarchy();
 
@@ -322,7 +322,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void LoadWith_GlobalKeyedQuery_SingleLevel(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -358,7 +358,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_GlobalKeyedQuery_FirstOrDefault(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -408,7 +408,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_KeyedQuery_ChildProjectsParentFieldFallback(
-			[DataSources(TestProvName.AllAccess, TestProvName.AllSybase)] string context)
+			[DataSources(TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -461,7 +461,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_KeyedQuery_NestedChildProjectsGrandparentFieldFallback(
-			[DataSources(TestProvName.AllAccess, TestProvName.AllSybase)] string context)
+			[DataSources(TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
 		{
 			var (companies, departments, employees, _, _) = GenerateHierarchy();
 
@@ -531,7 +531,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_KeyedQuery_ChildProjectsParentFieldVerifyValuesFallback(
-			[DataSources(TestProvName.AllAccess, TestProvName.AllSybase)] string context)
+			[DataSources(TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -575,7 +575,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_KeyedQuery_MixedChildrenSomeWithParentFieldsFallback(
-			[DataSources(TestProvName.AllAccess, TestProvName.AllSybase)] string context)
+			[DataSources(TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
 		{
 			var (companies, departments, employees, _, _) = GenerateHierarchy();
 
@@ -646,7 +646,7 @@ namespace Tests.Linq
 		// sibling's not-yet-populated slot, a child collection would come back empty and AreEqual below would catch it.
 		[Test]
 		public void MixedCombinableAndNonCombinable_NestedKeyedUnderCombinable(
-			[DataSources(false, TestProvName.AllAccess, TestProvName.AllSybase)] string context)
+			[DataSources(false, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
 		{
 			// Eager loads do not combine on a remote context, so it would run the same eager load as separate commands and
 			// produce a differently-grouped baseline than the direct leg; remote legs are excluded above.
@@ -811,7 +811,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_KeyedQuery_ChildProjectsParentExpressionFallback(
-			[DataSources(TestProvName.AllAccess, TestProvName.AllSybase)] string context)
+			[DataSources(TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -865,7 +865,7 @@ namespace Tests.Linq
 			Details = "no-issue: YDB Re2.PatternFromLike (LIKE UDF) requires a non-nullable String pattern; building it from a nullable column (the parent Name referenced in the child-filter method call) yields Optional<Utf8>. Needs nullable-pattern coercion in the YDB LIKE translation.")]
 		[Test]
 		public void Select_KeyedQuery_ChildFilterUsesParentInMethodCallFallback(
-			[DataSources(TestProvName.AllAccess, TestProvName.AllSybase)] string context)
+			[DataSources(TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -911,7 +911,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Concat_KeyedQuery_EagerLoadDifferentDetails(
-			[DataSources(TestProvName.AllAccess, TestProvName.AllSybase, TestProvName.AllClickHouse)] string context)
+			[DataSources(TestProvName.AllNativeAccess, TestProvName.AllSybase, TestProvName.AllClickHouse)] string context)
 		{
 			var (companies, departments, employees, contractors, _) = GenerateHierarchy();
 
@@ -987,7 +987,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void LoadWith_KeyedQuery_SingleLevel(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -1014,7 +1014,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_KeyedQuery_InlineCollection(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -1057,7 +1057,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_KeyedQuery_FilteredChildren(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -1098,7 +1098,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_KeyedQuery_MultipleAssociations(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
 		{
 			var (_, departments, employees, contractors, _) = GenerateHierarchy();
 
@@ -1140,7 +1140,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_KeyedQuery_NestedTwoLevel(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
 		{
 			var (companies, departments, employees, _, _) = GenerateHierarchy();
 
@@ -1197,7 +1197,7 @@ namespace Tests.Linq
 		[ThrowsRequiresCorrelatedSubquery]
 		[Test]
 		public void Select_KeyedQuery_ScalarAndCollection(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllSybase, TestProvName.AllInformix)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase, TestProvName.AllInformix)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -1246,7 +1246,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_KeyedQuery_FirstOrDefault_SingleAssociation(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -1278,7 +1278,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_KeyedQuery_EmptyMaster_OnlyOneQuery(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
 		{
 			using var db      = GetDataContext(context);
 			using var tCo     = db.CreateLocalTable<Company>();
@@ -1314,7 +1314,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Association_KeyedQuery_LoadWithSingleLevel(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -1346,7 +1346,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Association_KeyedQuery_LoadWithThenLoad(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
 		{
 			var (companies, departments, employees, _, _) = GenerateHierarchy();
 
@@ -1386,7 +1386,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void RootWithKeyedLoadStrategy_SingleChild(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -1427,7 +1427,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void RootWithKeyedLoadStrategy_MultipleChildren(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
 		{
 			var (_, departments, employees, contractors, _) = GenerateHierarchy();
 
@@ -1471,7 +1471,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_KeyedQuery_ToDictionaryInSelect(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -1530,7 +1530,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_KeyedQuery_Single_OneParent(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -1558,7 +1558,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_KeyedQuery_Single_MultipleParents_Throws(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -1587,7 +1587,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_KeyedQuery_SingleOrDefault_MultipleParents_Throws(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -1614,7 +1614,7 @@ namespace Tests.Linq
 
 		[Test]
 		public async Task Select_KeyedQuery_SingleAsync_MultipleParents_Throws(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -1640,7 +1640,7 @@ namespace Tests.Linq
 
 		[Test]
 		public async Task Select_KeyedQuery_FirstAsync_OneParent(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -1673,7 +1673,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void LoadWith_KeyedQuery_MixedOperatorDependency(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -1717,7 +1717,7 @@ namespace Tests.Linq
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "non-field expression with LATERAL",
 			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
 		public void Select_KeyedQuery_DetailTakeIsPerParent(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllSybase)] string context,
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context,
 			[Values] EagerLoadingStrategy strategy)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
@@ -1757,7 +1757,7 @@ namespace Tests.Linq
 		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "non-field expression with LATERAL")]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "non-field expression with LATERAL")]
 		public void Select_KeyedQuery_AssociationDetailSkipTakeIsPerParent(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -1798,7 +1798,7 @@ namespace Tests.Linq
 		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "non-field expression with LATERAL")]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "non-field expression with LATERAL")]
 		public void Select_KeyedQuery_AssociationDetailTakeIsPerParent(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -1841,7 +1841,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_KeyedQuery_WideProjection(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -1988,7 +1988,7 @@ namespace Tests.Linq
 		// This test ensures that a captured local variable (minId) reaches the detail query correctly.
 		[Test]
 		public void Select_DefaultStrategy_RuntimeParameterReachesDetailQuery(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
 		{
 			var (_, departments, employees, _, _) = GenerateHierarchy();
 
@@ -2047,7 +2047,7 @@ namespace Tests.Linq
 		// MAJ001: root marker — global KeyedQuery overridden to Default.
 		[Test]
 		public void WithSeparateLoadStrategy_OverridesGlobalKeyedQuery(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
 		{
 			var (companies, departments, employees, _, _) = GenerateHierarchy();
 
@@ -2114,7 +2114,7 @@ namespace Tests.Linq
 		// child collections into a single UNION ALL query (counter == 1 on CTE providers).
 		[Test]
 		public void WithUnionLoadStrategy_OverridesGlobalDefault_QueryCountDistinguishesStrategy(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllSybase, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var (_, departments, employees, contractors, _) = GenerateHierarchy();
 
@@ -2304,7 +2304,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_KeyedQuery_CompositeKey_ChildrenAttachedCorrectly(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
 		{
 			var parents = new[]
 			{
@@ -2469,7 +2469,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_KeyedQuery_NullableFK_OrphanChildrenNotAttachedToAnyParent(
-			[DataSources(TestProvName.AllAccess, TestProvName.AllSybase)] string context)
+			[DataSources(TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
 		{
 			var parents = new[]
 			{
@@ -2550,5 +2550,301 @@ namespace Tests.Linq
 		}
 
 		#endregion
+
+		static readonly EagerOrderItem[] ItemData =
+		[
+			new EagerOrderItem { Id = 1, Value = "one" },
+			new EagerOrderItem { Id = 2, Value = "two" },
+		];
+
+		// Declared out of Id order on purpose: insertion order must not be able to stand in for the
+		// ordering under test, so a run that applies no ordering at all can come back wrong.
+		static readonly EagerOrderItemLog[] LogData =
+		[
+			new EagerOrderItemLog { Id = 3, ItemId = 1, Log = "line3" },
+			new EagerOrderItemLog { Id = 1, ItemId = 1, Log = "line1" },
+			new EagerOrderItemLog { Id = 2, ItemId = 1, Log = "line2" },
+			new EagerOrderItemLog { Id = 6, ItemId = 2, Log = "line6" },
+			new EagerOrderItemLog { Id = 4, ItemId = 2, Log = "line4" },
+			new EagerOrderItemLog { Id = 5, ItemId = 2, Log = "line5" },
+		];
+
+		static readonly EagerOrderItemTag[] TagData =
+		[
+			new EagerOrderItemTag { Id = 1, LogId = 1, Name = "t1" },
+			new EagerOrderItemTag { Id = 2, LogId = 2, Name = "t2" },
+			new EagerOrderItemTag { Id = 3, LogId = 3, Name = "t3" },
+			new EagerOrderItemTag { Id = 4, LogId = 4, Name = "t4" },
+			new EagerOrderItemTag { Id = 5, LogId = 5, Name = "t5" },
+			new EagerOrderItemTag { Id = 6, LogId = 6, Name = "t6" },
+		];
+
+		// https://github.com/linq2db/linq2db/issues/5935 - an eager-loaded OrderBy whose key is not in the projection must not throw
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5935")]
+		public void OrderByKeyNotProjected(
+			[DataSources] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db    = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var items = db.CreateLocalTable(ItemData);
+			using var logs  = db.CreateLocalTable(LogData);
+
+			var result = items
+				.OrderBy(i => i.Id)
+				.Select(i => new
+				{
+					i.Value,
+					Logs = i.Logs.OrderBy(l => l.Id).Select(l => new { l.Log }).ToArray(),
+				})
+				.ToArray();
+
+			result.Length.ShouldBe(2);
+			result[0].Logs.Select(l => l.Log).ShouldBe(["line1", "line2", "line3"]);
+			result[1].Logs.Select(l => l.Log).ShouldBe(["line4", "line5", "line6"]);
+		}
+
+		// https://github.com/linq2db/linq2db/issues/5935 - descending order survives the same shape
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5935")]
+		public void OrderByDescendingKeyNotProjected(
+			[DataSources] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db    = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var items = db.CreateLocalTable(ItemData);
+			using var logs  = db.CreateLocalTable(LogData);
+
+			var result = items
+				.OrderBy(i => i.Id)
+				.Select(i => new
+				{
+					i.Value,
+					Logs = i.Logs.OrderByDescending(l => l.Id).Select(l => new { l.Log }).ToArray(),
+				})
+				.ToArray();
+
+			result.Length.ShouldBe(2);
+			result[0].Logs.Select(l => l.Log).ShouldBe(["line3", "line2", "line1"]);
+			result[1].Logs.Select(l => l.Log).ShouldBe(["line6", "line5", "line4"]);
+		}
+
+		// https://github.com/linq2db/linq2db/issues/5935 - ThenBy with neither key in the projection
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5935")]
+		public void ThenByKeyNotProjected(
+			[DataSources] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db    = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var items = db.CreateLocalTable(ItemData);
+			using var logs  = db.CreateLocalTable(LogData);
+
+			var result = items
+				.OrderBy(i => i.Id)
+				.Select(i => new
+				{
+					i.Value,
+					Logs = i.Logs.OrderBy(l => l.ItemId).ThenByDescending(l => l.Id).Select(l => new { l.Log }).ToArray(),
+				})
+				.ToArray();
+
+			result.Length.ShouldBe(2);
+			result[0].Logs.Select(l => l.Log).ShouldBe(["line3", "line2", "line1"]);
+			result[1].Logs.Select(l => l.Log).ShouldBe(["line6", "line5", "line4"]);
+		}
+
+		// https://github.com/linq2db/linq2db/issues/5935 - the key-present shape keeps remapping and keeps its order
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5935")]
+		public void OrderByKeyProjected(
+			[DataSources] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db    = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var items = db.CreateLocalTable(ItemData);
+			using var logs  = db.CreateLocalTable(LogData);
+
+			var result = items
+				.OrderBy(i => i.Id)
+				.Select(i => new
+				{
+					i.Value,
+					Logs = i.Logs.OrderByDescending(l => l.Id).Select(l => new { l.Id, l.Log }).ToArray(),
+				})
+				.ToArray();
+
+			result.Length.ShouldBe(2);
+			result[0].Logs.Select(l => l.Log).ShouldBe(["line3", "line2", "line1"]);
+			result[1].Logs.Select(l => l.Log).ShouldBe(["line6", "line5", "line4"]);
+		}
+
+		// https://github.com/linq2db/linq2db/issues/5935 - the key-present ThenBy shape is what still reaches the ThenBy branch after the fix
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5935")]
+		public void ThenByKeyProjected(
+			[DataSources] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db    = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var items = db.CreateLocalTable(ItemData);
+			using var logs  = db.CreateLocalTable(LogData);
+
+			var result = items
+				.OrderBy(i => i.Id)
+				.Select(i => new
+				{
+					i.Value,
+					Logs = i.Logs.OrderBy(l => l.ItemId).ThenByDescending(l => l.Id).Select(l => new { l.ItemId, l.Id, l.Log }).ToArray(),
+				})
+				.ToArray();
+
+			result.Length.ShouldBe(2);
+			result[0].Logs.Select(l => l.Log).ShouldBe(["line3", "line2", "line1"]);
+			result[1].Logs.Select(l => l.Log).ShouldBe(["line6", "line5", "line4"]);
+		}
+
+		// https://github.com/linq2db/linq2db/issues/5935 - SelectMany below an OrderBy changes the element type without a remap
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5935")]
+		public void OrderByThenSelectMany(
+			[DataSources] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			if (strategy == EagerLoadingStrategy.KeyedQuery && context.IsAnyOf(TestProvName.AllNativeAccess))
+				Assert.Ignore("KeyedQuery emits its key set as a FROM-less UNION ALL derived table, which Access rejects.");
+
+			using var db    = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var items = db.CreateLocalTable(ItemData);
+			using var logs  = db.CreateLocalTable(LogData);
+			using var tags  = db.CreateLocalTable(TagData);
+
+			var result = items
+				.OrderBy(i => i.Id)
+				.Select(i => new
+				{
+					i.Value,
+					Tags = i.Logs.OrderByDescending(l => l.Id).SelectMany(l => l.Tags).ToArray(),
+				})
+				.ToArray();
+
+			result.Length.ShouldBe(2);
+			result[0].Tags.Select(t => t.Name).ShouldBe(["t3", "t2", "t1"]);
+			result[1].Tags.Select(t => t.Name).ShouldBe(["t6", "t5", "t4"]);
+		}
+
+		// https://github.com/linq2db/linq2db/issues/5935 - Cast below an OrderBy changes the element type without a remap
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5935")]
+		public void OrderByThenCast(
+			[DataSources] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			if (strategy == EagerLoadingStrategy.KeyedQuery && context.IsAnyOf(TestProvName.AllNativeAccess))
+				Assert.Ignore("KeyedQuery emits its key set as a FROM-less UNION ALL derived table, which Access rejects.");
+
+			using var db    = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var items = db.CreateLocalTable(ItemData);
+			using var logs  = db.CreateLocalTable(LogData);
+
+			var result = items
+				.OrderBy(i => i.Id)
+				.Select(i => new
+				{
+					i.Value,
+					Logs = i.Logs.OrderByDescending(l => l.Id).Cast<object>().ToArray(),
+				})
+				.ToArray();
+
+			result.Length.ShouldBe(2);
+			result[0].Logs.Cast<EagerOrderItemLog>().Select(l => l.Id).ShouldBe([3, 2, 1]);
+			result[1].Logs.Cast<EagerOrderItemLog>().Select(l => l.Id).ShouldBe([6, 5, 4]);
+		}
+
+		// Order is deliberately unasserted - for a limited detail the ORDER BY stays inside the APPLY
+		// subquery and never reaches the outer preamble query (#5937).
+		// https://github.com/linq2db/linq2db/issues/5935 - a limited detail hits the same defect
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5935")]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "non-field expression with LATERAL",
+			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "non-field expression with LATERAL",
+			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
+		public void OrderByTakeKeyNotProjected(
+			[DataSources] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			if (strategy == EagerLoadingStrategy.KeyedQuery && context.IsAnyOf(TestProvName.AllNativeAccess))
+				Assert.Ignore("KeyedQuery emits its key set as a FROM-less UNION ALL derived table, which Access rejects.");
+
+			using var db    = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var items = db.CreateLocalTable(ItemData);
+			using var logs  = db.CreateLocalTable(LogData);
+
+			var result = items
+				.OrderBy(i => i.Id)
+				.Select(i => new
+				{
+					i.Value,
+					Logs = i.Logs.OrderBy(l => l.Id).Take(2).Select(l => new { l.Log }).ToArray(),
+				})
+				.ToArray();
+
+			result.Length.ShouldBe(2);
+			result[0].Logs.Length.ShouldBe(2);
+			result[1].Logs.Length.ShouldBe(2);
+		}
+
+		// https://github.com/linq2db/linq2db/issues/5935 - a wrapper that keeps the element type must not drop the client-side ordering
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5935")]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "non-field expression with LATERAL",
+			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "non-field expression with LATERAL",
+			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
+		public void OrderByAsQueryableTake(
+			[DataSources] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			if (strategy == EagerLoadingStrategy.KeyedQuery && context.IsAnyOf(TestProvName.AllNativeAccess))
+				Assert.Ignore("KeyedQuery emits its key set as a FROM-less UNION ALL derived table, which Access rejects.");
+
+			using var db    = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var items = db.CreateLocalTable(ItemData);
+			using var logs  = db.CreateLocalTable(LogData);
+
+			var result = items
+				.OrderBy(i => i.Id)
+				.Select(i => new
+				{
+					i.Value,
+					Logs = i.Logs.OrderByDescending(l => l.Id).AsQueryable().Take(2).ToArray(),
+				})
+				.ToArray();
+
+			result.Length.ShouldBe(2);
+			result[0].Logs.Select(l => l.Id).ShouldBe([3, 2]);
+			result[1].Logs.Select(l => l.Id).ShouldBe([6, 5]);
+		}
+
+		[Table]
+		sealed class EagerOrderItem
+		{
+			[Column, PrimaryKey] public int     Id    { get; set; }
+			[Column]             public string? Value { get; set; }
+
+			[Association(ThisKey = nameof(Id), OtherKey = nameof(EagerOrderItemLog.ItemId))]
+			public IEnumerable<EagerOrderItemLog> Logs { get; set; } = null!;
+		}
+
+		[Table]
+		sealed class EagerOrderItemLog
+		{
+			[Column, PrimaryKey] public int     Id     { get; set; }
+			[Column]             public int     ItemId { get; set; }
+			[Column]             public string? Log    { get; set; }
+
+			[Association(ThisKey = nameof(Id), OtherKey = nameof(EagerOrderItemTag.LogId))]
+			public IEnumerable<EagerOrderItemTag> Tags { get; set; } = null!;
+		}
+
+		[Table]
+		sealed class EagerOrderItemTag
+		{
+			[Column, PrimaryKey] public int     Id    { get; set; }
+			[Column]             public int     LogId { get; set; }
+			[Column]             public string? Name  { get; set; }
+		}
 	}
 }
