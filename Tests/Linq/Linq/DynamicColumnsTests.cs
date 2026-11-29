@@ -476,6 +476,20 @@ namespace Tests.Linq
 		}
 
 		[Test]
+		public void ProjectionBindingDynamicColumnsWithoutAStoreNamesAGenericTypeAsWritten([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Person
+				.GroupBy(p => p.FirstName)
+				.Select(GroupProjection<GenericPersonWithoutDynamicStore<int>>(g => StoreInit<GenericPersonWithoutDynamicStore<int>>(g)));
+
+			Action act = () => query.ToList();
+
+			Assert.That(() => act(), Throws.TypeOf<LinqToDBException>().With.Message.EqualTo("Type 'GenericPersonWithoutDynamicStore<int>' has no member marked with DynamicColumnsStoreAttribute, so its initializer cannot set a dynamic column."));
+		}
+
+		[Test]
 		public void ProjectionWithoutDynamicBindingsCreatesAStorePerRow([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
@@ -566,6 +580,13 @@ namespace Tests.Linq
 		{
 			[Column("PersonID"), Identity, PrimaryKey]
 			public int ID { get; set; }
+		}
+
+		[Table("Person")]
+		public class GenericPersonWithoutDynamicStore<T>
+		{
+			[Column("PersonID"), Identity, PrimaryKey]
+			public T ID { get; set; } = default!;
 		}
 
 		[Table("DynamicTable")]
