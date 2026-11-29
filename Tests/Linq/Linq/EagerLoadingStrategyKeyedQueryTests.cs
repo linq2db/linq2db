@@ -2563,8 +2563,13 @@ namespace Tests.Linq
 			public static readonly PkParent[] Data = Enumerable.Range(1, 4).Select(i => new PkParent { Id = i }).ToArray();
 		}
 
+		public interface IPkHasParent
+		{
+			int ParentId { get; }
+		}
+
 		[Table]
-		sealed class PkChild
+		sealed class PkChild : IPkHasParent
 		{
 			[PrimaryKey] public int Id       { get; set; }
 			[Column]     public int ParentId { get; set; }
@@ -2867,6 +2872,166 @@ namespace Tests.Linq
 						.ToList(),
 				})
 				.ToList();
+
+			result.Select(r => FormatParent(r.Id, FormatIds(r.Children.Select(c => c.Id)))).OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=10", "2=20+21", "3=30+31+32", "4=40+41+42+43"]);
+		}
+
+		// A second equality with the parent key (here inside an OR) must stay correlated to its own parent.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
+		public void Select_KeyedQuery_SecondKeyEqualityInOr_Chain(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+
+			var result = tp
+				.Select(p => new
+				{
+					p.Id,
+					Children = tc.Where(c => c.ParentId == p.Id && (c.Id < 30 || c.Id == p.Id))
+						.Select(c => new { c.Id })
+						.Select(x => new { x.Id })
+						.ToList(),
+				})
+				.ToList();
+
+			result.Select(r => FormatParent(r.Id, FormatIds(r.Children.Select(c => c.Id)))).OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=10", "2=20+21", "3=", "4="]);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
+		public void Select_KeyedQuery_SecondKeyEqualityInOr_Single(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+
+			var result = tp
+				.Select(p => new
+				{
+					p.Id,
+					Children = tc.Where(c => c.ParentId == p.Id && (c.Id < 30 || c.Id == p.Id))
+						.Select(c => new { c.Id })
+						.ToList(),
+				})
+				.ToList();
+
+			result.Select(r => FormatParent(r.Id, FormatIds(r.Children.Select(c => c.Id)))).OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=10", "2=20+21", "3=", "4="]);
+		}
+
+		// The key equality on the child row comes first; a subquery repeats the parent key on another table.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
+		public void Select_KeyedQuery_SubqueryRepeatsKey_Chain(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+			using var tg = db.CreateLocalTable(PkGrandChild.Data);
+
+			// only parent 1 owns grandchild 1000
+			var result = tp
+				.Select(p => new
+				{
+					p.Id,
+					Children = tc.Where(c => c.ParentId == p.Id && tg.Any(g => g.ParentId == p.Id && g.Id == 1000))
+						.Select(c => new { c.Id })
+						.Select(x => new { x.Id })
+						.ToList(),
+				})
+				.ToList();
+
+			result.Select(r => FormatParent(r.Id, FormatIds(r.Children.Select(c => c.Id)))).OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=10", "2=", "3=", "4="]);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
+		public void Select_KeyedQuery_SubqueryRepeatsKey_Single(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+			using var tg = db.CreateLocalTable(PkGrandChild.Data);
+
+			var result = tp
+				.Select(p => new
+				{
+					p.Id,
+					Children = tc.Where(c => c.ParentId == p.Id && tg.Any(g => g.ParentId == p.Id && g.Id == 1000))
+						.Select(c => new { c.Id })
+						.ToList(),
+				})
+				.ToList();
+
+			result.Select(r => FormatParent(r.Id, FormatIds(r.Children.Select(c => c.Id)))).OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=10", "2=", "3=", "4="]);
+		}
+
+		// A second equality with the parent key in a Where above the projection, on a projected member.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
+		public void Select_KeyedQuery_SecondKeyEqualityAboveProjection(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+
+			var result = tp
+				.Select(p => new
+				{
+					p.Id,
+					Children = tc.Where(c => c.ParentId == p.Id)
+						.Select(c => new { c.Id, Q = c.Id % 10 + 1 })
+						.Where(x => x.Q == p.Id)
+						.Select(x => new { x.Id })
+						.ToList(),
+				})
+				.ToList();
+
+			result.Select(r => FormatParent(r.Id, FormatIds(r.Children.Select(c => c.Id)))).OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=10", "2=21", "3=32", "4=43"]);
+		}
+
+		// The key is read through a cast to an interface the child implements.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
+		public void Select_KeyedQuery_KeyThroughInterfaceCast(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context,
+			[Values] bool chain)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.KeyedQuery));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+
+			var result = chain
+				? tp
+					.Select(p => new
+					{
+						p.Id,
+						Children = tc.Where(c => ((IPkHasParent)c).ParentId == p.Id)
+							.Select(c => new { c.Id })
+							.Select(x => new { x.Id })
+							.ToList(),
+					})
+					.ToList()
+				: tp
+					.Select(p => new
+					{
+						p.Id,
+						Children = tc.Where(c => ((IPkHasParent)c).ParentId == p.Id)
+							.Select(c => new { c.Id })
+							.ToList(),
+					})
+					.ToList();
 
 			result.Select(r => FormatParent(r.Id, FormatIds(r.Children.Select(c => c.Id)))).OrderBy(s => s, StringComparer.Ordinal)
 				.ShouldBe(["1=10", "2=20+21", "3=30+31+32", "4=40+41+42+43"]);

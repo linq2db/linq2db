@@ -204,7 +204,8 @@ namespace LinqToDB.Internal.Linq.Builder
 					childFkExpr = FindChildFkExpression(correctedSequence, detailKeys[0]);
 
 					if (childFkExpr is MemberExpression fkMember &&
-						HasOnlyEqualityKeyReferences(correctedSequence, detailKeys[0]))
+						HasOnlyEqualityKeyReferences(correctedSequence, detailKeys[0]) &&
+						CountKeyReferences(correctedSequence, detailKeys[0]) == 1)
 					{
 						canUseContains = true;
 					}
@@ -495,6 +496,32 @@ namespace LinqToDB.Internal.Linq.Builder
 		}
 
 		/// <summary>
+		/// Counts the references to <paramref name="detailKey"/> in <paramref name="sequence"/>. The Contains rewrite
+		/// replaces every equality with the parent key by the same <c>keys.Contains(childFk)</c>, which keeps the
+		/// per-parent correlation of only the equality the FK was taken from: a second one (in an <c>OR</c> branch,
+		/// a subquery, a later <c>Where</c>) would become "true for any loaded parent". So the rewrite applies only
+		/// when the parent key is referenced exactly once; otherwise the SelectMany + VALUES JOIN path, which
+		/// replaces each reference by the correlated key, is used.
+		/// </summary>
+		static int CountKeyReferences(Expression sequence, Expression detailKey)
+		{
+			var count = 0;
+
+			sequence.Visit(e =>
+			{
+				if (ExpressionEqualityComparer.Instance.Equals(e, detailKey))
+				{
+					count++;
+					return false;
+				}
+
+				return true;
+			});
+
+			return count;
+		}
+
+		/// <summary>
 		/// Returns <see langword="true"/> when every reference to <paramref name="detailKey"/>
 		/// in <paramref name="sequence"/> appears as an operand of an
 		/// <see cref="ExpressionType.Equal"/> binary (i.e. each occurrence will be rewritten by
@@ -598,8 +625,16 @@ namespace LinqToDB.Internal.Linq.Builder
 		{
 			var fkRoot = childFk;
 
-			while (fkRoot is MemberExpression { Expression: { } memberOwner })
-				fkRoot = memberOwner;
+			// A member read through a cast (((IHasParent)c).ParentId) is rooted in the cast operand.
+			while (true)
+			{
+				if (fkRoot is MemberExpression { Expression: { } memberOwner })
+					fkRoot = memberOwner;
+				else if (fkRoot is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked or ExpressionType.TypeAs } cast)
+					fkRoot = cast.Operand;
+				else
+					break;
+			}
 
 			if (fkRoot is not ParameterExpression fkParameter)
 				return null;
