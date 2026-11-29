@@ -3337,7 +3337,14 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		SuggestedDescriptor SuggestColumnDescriptor(Expression expr)
 		{
-			expr = expr.Unwrap();
+			var unwrapped = expr.Unwrap();
+
+			// A conversion to another number type makes a value of that type: (double)x.Int is not stored in x.Int, so
+			// a value written beside it is not given the integer column's type - 0.5 would be written as 0.
+			if (ChangesNumberType(unwrapped.Type, expr.Type))
+				return default;
+
+			expr = unwrapped;
 
 			Expression converted;
 
@@ -3353,6 +3360,15 @@ namespace LinqToDB.Internal.Linq.Builder
 			// here, so a column that cannot lend its declared width - one reached through a SUM - is not offered,
 			// unless it carries a converter or unit the value must go through to be comparable.
 			return SuggestColumnDescriptor(QueryHelper.GetColumnDescriptorForComparedValue(placeholderTest.Sql), placeholderTest.Sql);
+		}
+
+		/// <summary>
+		/// A conversion from <paramref name="from"/> to <paramref name="to"/> changes the number type: an enum counts as
+		/// its underlying type, and a nullable as the type it wraps.
+		/// </summary>
+		static bool ChangesNumberType(Type from, Type to)
+		{
+			return from.IsNumberType && to.IsNumberType && from.UnwrappedNullableType.TypeCode != to.UnwrappedNullableType.TypeCode;
 		}
 
 		SuggestedDescriptor SuggestColumnDescriptor(ColumnDescriptor? descriptor, ISqlExpression expr)

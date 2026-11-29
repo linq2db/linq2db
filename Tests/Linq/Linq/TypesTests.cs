@@ -1120,5 +1120,91 @@ namespace Tests.Linq
 				Assert.That(qry4[0], Is.EqualTo(6));
 			}
 		}
+
+		// A value written beside an integer column that C# converts to another number type is of that other type: the
+		// column's type is not given to it. Otherwise a provider that types a literal or a parameter from the column
+		// (ClickHouse) writes 0.5 as 0, cuts 1.5m to 1 or refuses a double it cannot map to the column's type.
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6526")]
+		public void FractionalValueBesideWidenedIntegerKeepsItsType([DataSources] string context)
+		{
+			var half = 0.5;
+
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(NumberWideningTable.Data);
+
+			using (Assert.EnterMultipleScope())
+			{
+				tb.Select(x => x.Value * half).Single().ShouldBe(1.5, 1e-9);
+				tb.Select(x => x.Value * 0.5).Single().ShouldBe(1.5, 1e-9);
+				tb.Select(x => x.Nullable * half).Single()!.Value.ShouldBe(1.5, 1e-9);
+				tb.Select(x => x.Small * 1.5).Single().ShouldBe(4.5, 1e-9);
+				tb.Select(x => x.Big * 0.5).Single().ShouldBe(1.5, 1e-9);
+				tb.Select(x => x.Value - half).Single().ShouldBe(2.5, 1e-9);
+			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6526")]
+		public void DecimalBesideWidenedIntegerKeepsItsScale([DataSources] string context)
+		{
+			var factor = 1.5m;
+
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(NumberWideningTable.Data);
+
+			using (Assert.EnterMultipleScope())
+			{
+				tb.Select(x => x.Value * factor).Single().ShouldBe(4.5m);
+				tb.Select(x => x.Value * 1.5m).Single().ShouldBe(4.5m);
+				tb.Select(x => x.Value + 0.25m).Single().ShouldBe(3.25m);
+			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6526")]
+		public void FractionalValueComparedWithWidenedIntegerKeepsItsType([DataSources] string context)
+		{
+			var limit = 3.5;
+
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(NumberWideningTable.Data);
+
+			using (Assert.EnterMultipleScope())
+			{
+				tb.Count(x => x.Value < limit).ShouldBe(1);
+				tb.Count(x => x.Value < 3.5).ShouldBe(1);
+				tb.Count(x => x.Value < 3.5m).ShouldBe(1);
+				tb.Count(x => x.Value == 3.5).ShouldBe(0);
+			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6526")]
+		public void LongValueBesideWidenedIntegerKeepsItsType([DataSources] string context)
+		{
+			var big = 5_000_000_000L;
+
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(NumberWideningTable.Data);
+
+			using (Assert.EnterMultipleScope())
+			{
+				tb.Select(x => x.Value + big).Single().ShouldBe(5_000_000_003L);
+				tb.Count(x => x.Value < big).ShouldBe(1);
+			}
+		}
+
+		[Table]
+		sealed class NumberWideningTable
+		{
+			[PrimaryKey] public int   Id       { get; set; }
+			[Column]     public int   Value    { get; set; }
+			[Column]     public int?  Nullable { get; set; }
+			[Column]     public short Small    { get; set; }
+			[Column]     public long  Big      { get; set; }
+
+			public static readonly NumberWideningTable[] Data =
+			[
+				new() { Id = 1, Value = 3, Nullable = 3, Small = 3, Big = 3 },
+			];
+		}
 	}
 }
