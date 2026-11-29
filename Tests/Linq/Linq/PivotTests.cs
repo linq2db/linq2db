@@ -1,7 +1,9 @@
 using System;
 using System.Linq;
+using System.Linq.Expressions;
 
 using LinqToDB;
+using LinqToDB.Internal.Common;
 using LinqToDB.Mapping;
 
 using NUnit.Framework;
@@ -605,6 +607,85 @@ namespace Tests.Linq
 				.ShouldBe(3);
 		}
 
+		// Q1 and Q3 are set on both rows, so a source operator lost in one branch shows in either NULL mode.
+		[Test]
+		public void UnpivotKeepsTheSourceFilter([DataSources] string context, [Values] UnpivotNulls nulls)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(QuarterlySales.Data);
+
+			var result = t
+				.Where(x => x.Id == 1)
+				.Unpivot(
+					nulls,
+					(row, quarter, amount) => new { row.Id, Quarter = quarter, Amount = amount },
+					x => x.Q1, x => x.Q3)
+				.ToArray();
+
+			result.Select(r => r.Id).Distinct().ShouldBe(new[] { 1 });
+			result.Length.ShouldBe(2);
+		}
+
+		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllSybase], ErrorMessage = ErrorHelper.Error_OrderBy_in_Derived)]
+		[Test]
+		public void UnpivotKeepsTheSourcePage([DataSources] string context, [Values] UnpivotNulls nulls)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(QuarterlySales.Data);
+
+			var result = t
+				.OrderByDescending(x => x.Id)
+				.Take(1)
+				.Unpivot(
+					nulls,
+					(row, quarter, amount) => new { row.Id, Quarter = quarter, Amount = amount },
+					x => x.Q1, x => x.Q3)
+				.ToArray();
+
+			result.Select(r => r.Id).Distinct().ShouldBe(new[] { 2 });
+			result.Length.ShouldBe(2);
+		}
+
+		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllSybase],       ErrorMessage = ErrorHelper.Error_OrderBy_in_Derived)]
+		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllNativeAccess], ErrorMessage = ErrorHelper.Error_Skip_in_Subquery)]
+		[Test]
+		public void UnpivotKeepsTheSourceSkippedPage([DataSources] string context, [Values] UnpivotNulls nulls)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(QuarterlySales.Data);
+
+			var result = t
+				.OrderByDescending(x => x.Id)
+				.Skip(1)
+				.Take(1)
+				.Unpivot(
+					nulls,
+					(row, quarter, amount) => new { row.Id, Quarter = quarter, Amount = amount },
+					x => x.Q1, x => x.Q3)
+				.ToArray();
+
+			result.Select(r => r.Id).Distinct().ShouldBe(new[] { 1 });
+			result.Length.ShouldBe(2);
+		}
+
+		// An operator after the unpivot moves it off the root, where the source is still reused.
+		[Test]
+		public void UnpivotKeepsTheSourceFilterUnderALaterOperator([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(QuarterlySales.Data);
+
+			var result = t
+				.Where(x => x.Id == 1)
+				.Unpivot((row, quarter, amount) => new { row.Id, Quarter = quarter, Amount = amount }, x => x.Q1, x => x.Q3)
+				.Where(r => r.Amount > 0)
+				.OrderBy(r => r.Quarter)
+				.ToArray();
+
+			result.Select(r => r.Id).Distinct().ShouldBe(new[] { 1 });
+			result.Length.ShouldBe(2);
+		}
+
 		[Table]
 		sealed class MonthlySales
 		{
@@ -622,10 +703,11 @@ namespace Tests.Linq
 				new() { Id = 1, Jan = 10m, Feb = 20m, Mar = 30m, Apr = 40m, May = 50m, Jun = 60m },
 			};
 
-			// A row whose second group is entirely NULL: the documented contract keeps it.
-			public static readonly MonthlySales[] WithEmptyGroup =
+			// Second groups entirely NULL; the second row's first group NULL in all but one value.
+			public static readonly MonthlySales[] WithNullGroups =
 			{
-				new() { Id = 1, Jan = 10m, Feb = 20m, Mar = 30m, Apr = null, May = null, Jun = null },
+				new() { Id = 1, Jan = 10m,  Feb = 20m, Mar = 30m,  Apr = null, May = null, Jun = null },
+				new() { Id = 2, Jan = null, Feb = 5m,  Mar = null, Apr = null, May = null, Jun = null },
 			};
 		}
 
@@ -679,27 +761,70 @@ namespace Tests.Linq
 		}
 
 		/// <summary>
-		/// A group whose measures are all NULL is still a row - the overload filters nothing.
+		/// A group is excluded only when every one of its values is NULL, and by default, as a single-value unpivot
+		/// excludes a NULL cell by default.
 		/// </summary>
 		[Test]
-		public void UnpivotMultiValueKeepsAllNullGroup([DataSources] string context)
+		public void UnpivotMultiValueExcludesAllNullGroups([DataSources] string context, [Values] UnpivotNulls? nulls)
 		{
 			using var db = GetDataContext(context);
-			using var t  = db.CreateLocalTable(MonthlySales.WithEmptyGroup);
+			using var t  = db.CreateLocalTable(MonthlySales.WithNullGroups);
 
-			var result = t
-				.Unpivot(
+			var query = nulls == null
+				? t.Unpivot(
 					(row, quarter, m1, m2, m3) => new { row.Id, Quarter = quarter, M1 = m1, M2 = m2, M3 = m3 },
 					("Q1", x => x.Jan, x => x.Feb, x => x.Mar),
 					("Q2", x => x.Apr, x => x.May, x => x.Jun))
-				.OrderBy(r => r.Quarter)
+				: t.Unpivot(
+					nulls.Value,
+					(row, quarter, m1, m2, m3) => new { row.Id, Quarter = quarter, M1 = m1, M2 = m2, M3 = m3 },
+					("Q1", x => x.Jan, x => x.Feb, x => x.Mar),
+					("Q2", x => x.Apr, x => x.May, x => x.Jun));
+
+			var expected = nulls == UnpivotNulls.IncludeNulls
+				? new (int, string, decimal?, decimal?, decimal?)[] { (1, "Q1", 10m, 20m, 30m), (1, "Q2", null, null, null), (2, "Q1", null, 5m, null), (2, "Q2", null, null, null) }
+				: new (int, string, decimal?, decimal?, decimal?)[] { (1, "Q1", 10m, 20m, 30m), (2, "Q1", null, 5m, null) };
+
+			query
+				.ToArray()
+				.Select(r => (r.Id, r.Quarter, r.M1, r.M2, r.M3))
+				.OrderBy(r => r.Id)
+				.ThenBy(r => r.Quarter, StringComparer.Ordinal)
+				.ToArray()
+				.ShouldBe(expected);
+		}
+
+		/// <summary>
+		/// The two-value overload written inline in a sub-query, with <see cref="UnpivotNulls"/> captured: each value is
+		/// its own query, not a cache hit on the other.
+		/// </summary>
+		[Test]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		public void UnpivotMultiValueInlineReadsCapturedNulls([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(MonthlySales.WithNullGroups);
+
+			// An expression tree cannot hold a tuple literal, so inline the groups are a captured array.
+			var groups = new (string, Expression<Func<MonthlySales, decimal?>>, Expression<Func<MonthlySales, decimal?>>)[]
+			{
+				("H1", x => x.Jan, x => x.Feb),
+				("H2", x => x.Apr, x => x.May),
+			};
+
+			int[] IdsWithASecondHalf(UnpivotNulls nulls) =>
+				(from p in t
+				 where t
+					.Unpivot(nulls, (r, half, a, b) => new { r.Id, Half = half, A = a, B = b }, groups)
+					.Any(u => u.Id == p.Id && u.Half == "H2")
+				 select p.Id)
+				.ToArray()
+				.OrderBy(id => id)
 				.ToArray();
 
-			result.Length.ShouldBe(2);
-			result[1].Quarter.ShouldBe("Q2");
-			result[1].M1.ShouldBeNull();
-			result[1].M2.ShouldBeNull();
-			result[1].M3.ShouldBeNull();
+			IdsWithASecondHalf(UnpivotNulls.ExcludeNulls).ShouldBeEmpty();
+			IdsWithASecondHalf(UnpivotNulls.IncludeNulls).ShouldBe(new[] { 1, 2 });
+			IdsWithASecondHalf(UnpivotNulls.ExcludeNulls).ShouldBeEmpty();
 		}
 
 		[Table]

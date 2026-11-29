@@ -1,8 +1,8 @@
 namespace LinqToDB
 {
 	/// <summary>
-	/// NULL handling for the selector and column-name <see cref="LinqExtensions"/> <c>Unpivot</c> overloads that take
-	/// it; the multi-value overloads keep every row.
+	/// NULL handling for the <see cref="LinqExtensions"/> <c>Unpivot</c> overloads that take it. For a multi-value
+	/// unpivot a row's value cell is its group of values, and the cell is NULL when every value in the group is NULL.
 	/// </summary>
 	public enum UnpivotNulls
 	{

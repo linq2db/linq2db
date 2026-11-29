@@ -19,9 +19,7 @@ namespace LinqToDB.Internal.Linq.Builder
 		public static bool CanBuildMethod(MethodCallExpression call)
 			=> call.IsQueryable
 				&& call.Method.DeclaringType == typeof(LinqExtensions)
-				&& (string.Equals(call.Method.Name, nameof(LinqExtensions.UnpivotMulti), StringComparison.Ordinal)
-					? call.Arguments.Count == 4
-					: call.Arguments.Count == 5);
+				&& call.Arguments.Count == 5;
 
 		protected override BuildSequenceResult BuildMethodCall(ExpressionBuilder builder, MethodCallExpression methodCall, BuildInfo buildInfo)
 		{
@@ -33,12 +31,14 @@ namespace LinqToDB.Internal.Linq.Builder
 			// Resolve the name column through the source's own mapping schema: build the source ahead of the lowering, and
 			// at the root reuse that build as the first branch so builder-wide state (query tags, hints) is not repeated.
 			// A sub-query re-resolves a context reference through GetContext, which a projected source cannot answer.
+			// The reuse goes through EagerContext, which stops the reference expanding to the source's root table and
+			// so dropping its Where / OrderBy / Take.
 			var sourceResult = builder.TryBuildSequence(new BuildInfo(buildInfo, info.Source, new SelectQuery()));
 
 			if (sourceResult.BuildContext == null)
 				return sourceResult;
 
-			var lowered = BuildLoweredExpression(info, sourceResult.BuildContext.MappingSchema, buildInfo.CreateSubQuery ? null : sourceResult.BuildContext);
+			var lowered = BuildLoweredExpression(info, sourceResult.BuildContext.MappingSchema, buildInfo.CreateSubQuery ? null : new EagerContext(sourceResult.BuildContext, info.SourceType));
 
 			return BuildSequenceResult.FromContext(builder.BuildSequence(new BuildInfo(buildInfo, lowered)));
 		}
@@ -49,12 +49,14 @@ namespace LinqToDB.Internal.Linq.Builder
 		{
 			var genericArgs    = methodCall.Method.GetGenericArguments();
 			var sourceType     = genericArgs[0];
+			var valueType      = genericArgs[1];
 			var resultType     = genericArgs[2];
 			var sourceExpr     = methodCall.Arguments[0];
-			var resultSelector = methodCall.Arguments[1].UnwrapLambda();
+			var includeNulls   = (UnpivotNulls)methodCall.Arguments[1].EvaluateExpression()! == UnpivotNulls.IncludeNulls;
+			var resultSelector = methodCall.Arguments[2].UnwrapLambda();
 			// Columns arrive flattened group-major alongside the group names - see BuildMultiValueUnpivot.
-			var names       = methodCall.Arguments[2].EvaluateExpression<string[]>()!;
-			var columnExprs = ((NewArrayExpression)methodCall.Arguments[3]).Expressions;
+			var names       = methodCall.Arguments[3].EvaluateExpression<string[]>()!;
+			var columnExprs = ((NewArrayExpression)methodCall.Arguments[4]).Expressions;
 			var groupSize   = resultSelector.Parameters.Count - 2;
 
 			var groups = new (string name, LambdaExpression[] columns)[names.Length];
@@ -71,7 +73,10 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			// UNION ALL: one projected SELECT per group.
 			var selectMethod = Methods.Queryable.Select.MakeGenericMethod(sourceType, resultType);
+			var whereMethod  = Methods.Queryable.Where .MakeGenericMethod(sourceType);
 			var concatMethod = Methods.Queryable.Concat.MakeGenericMethod(resultType);
+
+			var nullableValueType = GetNullableValueType(valueType);
 
 			Expression? accumulated = null;
 
@@ -84,7 +89,20 @@ namespace LinqToDB.Internal.Linq.Builder
 				for (var i = 0; i < columns.Length; i++)
 					args[i + 2] = columns[i].GetBody(rowParam);
 
-				var branch = Expression.Call(selectMethod, sourceExpr, Expression.Quote(Expression.Lambda(resultSelector.GetBody(args), rowParam)));
+				var branchSource = sourceExpr;
+
+				// A group is excluded only when every one of its values is NULL.
+				if (!includeNulls)
+				{
+					var whereParam = Expression.Parameter(sourceType, "row");
+					var anyValue   = columns
+						.Select(c => (Expression)IsNotNull(c.GetBody(whereParam), nullableValueType))
+						.Aggregate(Expression.OrElse);
+
+					branchSource = Expression.Call(whereMethod, branchSource, Expression.Quote(Expression.Lambda(anyValue, whereParam)));
+				}
+
+				var branch = Expression.Call(selectMethod, branchSource, Expression.Quote(Expression.Lambda(resultSelector.GetBody(args), rowParam)));
 				accumulated = accumulated == null ? branch : Expression.Call(concatMethod, accumulated, branch);
 			}
 
@@ -105,11 +123,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			var whereMethod  = Methods.Queryable.Where .MakeGenericMethod(info.SourceType);
 			var concatMethod = Methods.Queryable.Concat.MakeGenericMethod(info.ResultType);
 
-			// A non-nullable member still reads NULL from the outer side of a join, so the test is lifted rather
-			// than skipped.
-			var nullableValueType = info.ValueType.IsValueType && Nullable.GetUnderlyingType(info.ValueType) == null
-				? typeof(Nullable<>).MakeGenericType(info.ValueType)
-				: info.ValueType;
+			var nullableValueType = GetNullableValueType(info.ValueType);
 
 			Expression? accumulated = null;
 
@@ -130,11 +144,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				if (!info.IncludeNulls)
 				{
 					var whereParam  = Expression.Parameter(info.SourceType, "row");
-					var value       = column.GetBody(whereParam);
-					var whereBody   = Expression.NotEqual(
-						value.Type == nullableValueType ? value : Expression.Convert(value, nullableValueType),
-						Expression.Constant(null, nullableValueType));
-					var whereLambda = Expression.Lambda(whereBody, whereParam);
+					var whereLambda = Expression.Lambda(IsNotNull(column.GetBody(whereParam), nullableValueType), whereParam);
 
 					branchSource = Expression.Call(whereMethod, branchSource, Expression.Quote(whereLambda));
 				}
@@ -146,6 +156,18 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			return accumulated!;
 		}
+
+		// A non-nullable member still reads NULL from the outer side of a join, so the test is lifted rather
+		// than skipped.
+		static Type GetNullableValueType(Type valueType)
+			=> valueType.IsValueType && Nullable.GetUnderlyingType(valueType) == null
+				? typeof(Nullable<>).MakeGenericType(valueType)
+				: valueType;
+
+		static BinaryExpression IsNotNull(Expression value, Type nullableValueType)
+			=> Expression.NotEqual(
+				value.Type == nullableValueType ? value : Expression.Convert(value, nullableValueType),
+				Expression.Constant(null, nullableValueType));
 
 		#endregion
 
