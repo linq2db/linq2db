@@ -1138,5 +1138,59 @@ namespace Tests.DataProvider
 				.ToArray()
 				.ShouldBe([2]);
 		}
+
+		// Same Access-only mechanism for the rest of the family: an unclosed '[' after the pair ([b][) or before it ([[b]).
+		// The decoys (b, b[, [b, ...) match only if a pair is left a character class
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6334")]
+		public void LikeEscapesBracketPairPatternFamily(
+			[IncludeDataSources(TestProvName.AllAccess)] string context,
+			[Values("a[b]c[d", "[b][", "[[b]")]          string pattern,
+			[Values]                                     bool   inline)
+		{
+			var data = new[] { "b", "b[", "[b", "[b]", "[b][", "[[b]", "x[b][x", "x[[b]x", "abc[d", "a[b]c[d", "xa[b]c[dx" }
+				.Select((value, i) => new LikeBracketTable { Id = i + 1, Value = value })
+				.ToArray();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			db.InlineParameters = inline;
+
+			var contains = table
+				.Where(r => r.Value!.Contains(pattern))
+				.Select(r => r.Id)
+				.OrderBy(id => id)
+				.ToArray();
+
+			var startsWith = table
+				.Where(r => r.Value!.StartsWith(pattern))
+				.Select(r => r.Id)
+				.OrderBy(id => id)
+				.ToArray();
+
+			var endsWith = table
+				.Where(r => r.Value!.EndsWith(pattern))
+				.Select(r => r.Id)
+				.OrderBy(id => id)
+				.ToArray();
+
+			contains.ShouldBe(
+				data
+					.Where(r => r.Value!.IndexOf(pattern, StringComparison.Ordinal) >= 0)
+					.Select(r => r.Id)
+					.ToArray());
+
+			startsWith.ShouldBe(
+				data
+					.Where(r => r.Value!.StartsWith(pattern, StringComparison.Ordinal))
+					.Select(r => r.Id)
+					.ToArray());
+
+			endsWith.ShouldBe(
+				data
+					.Where(r => r.Value!.EndsWith(pattern, StringComparison.Ordinal))
+					.Select(r => r.Id)
+					.ToArray());
+		}
 	}
 }

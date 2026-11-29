@@ -328,6 +328,7 @@ namespace LinqToDB.Internal.DataProvider.Access
 
 		protected override string EscapeLikePattern(string str)
 		{
+			// must run before the loop below: the loop emits "[x]", whose '[' must not be escaped again
 			var newStr = str.Replace("[", "[[]", StringComparison.Ordinal);
 
 			foreach (var s in LikeCharactersToEscape)
