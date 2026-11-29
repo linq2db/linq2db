@@ -5,6 +5,7 @@ using LinqToDB;
 using NUnit.Framework;
 using NUnit.Framework.Interfaces;
 using NUnit.Framework.Internal;
+using NUnit.Framework.Internal.Builders;
 using NUnit.Framework.Internal.Commands;
 
 using Shouldly;
@@ -438,8 +439,6 @@ namespace Tests.Infrastructure
 
 		#endregion
 
-		#region Command wrapper — issue #6174
-
 		static class WithoutSetUpTearDown
 		{
 			[ActiveIssue(6174, ErrorMessage = "boom")]
@@ -450,6 +449,11 @@ namespace Tests.Infrastructure
 
 			[ActiveIssue(6174, ErrorMessage = "another message")]
 			public static void GatedFailureWithAnotherMessage()
+			{
+				throw new InvalidOperationException("boom");
+			}
+
+			public static void ThrowingWithArgument(string context)
 			{
 				throw new InvalidOperationException("boom");
 			}
@@ -508,15 +512,29 @@ namespace Tests.Infrastructure
 			result.Message.ShouldContain("Expected");
 		}
 
-		[Test]
-		public void ThrowsWhen_ExpectsException_MatchesDeclaredValue()
+		[TestCase("match", TestStatus.Passed)]
+		[TestCase("other", TestStatus.Failed)]
+		public void ThrowsWhen_ThrownExceptionWithoutSetUpTearDown(string value, TestStatus expected)
 		{
-			var attribute = new ThrowsWhenAttribute("provider", typeof(InvalidOperationException), "boom");
+			var test = new NUnitTestCaseBuilder()
+				.BuildTestMethod(
+					new MethodWrapper(typeof(WithoutSetUpTearDown), nameof(WithoutSetUpTearDown.ThrowingWithArgument)),
+					null,
+					new TestCaseParameters(new object[] { value }));
 
-			attribute.ExpectsException("boom").ShouldBeTrue();
-			attribute.ExpectsException("stop").ShouldBeFalse();
+			var context = new TestExecutionContext
+			{
+				CurrentTest   = test,
+				CurrentResult = test.MakeTestResult(),
+			};
+
+			var attribute = new ThrowsWhenAttribute("context", typeof(InvalidOperationException), "match") { ErrorMessage = "boom" };
+
+			var result = attribute
+				.Wrap(new ThrowingCommand(test))
+				.Execute(context);
+
+			result.ResultState.Status.ShouldBe(expected);
 		}
-
-		#endregion
 	}
 }
