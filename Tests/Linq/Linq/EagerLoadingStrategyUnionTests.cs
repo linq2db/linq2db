@@ -3862,5 +3862,195 @@ namespace Tests.Linq
 		}
 
 		#endregion
+
+		#region NULL parent key — the parent gets the children its predicate matches, not an exception
+
+		[Table]
+		sealed class NullKeyParent
+		{
+			[Column, PrimaryKey] public int  Id  { get; set; }
+			[Column]             public int? Key { get; set; }
+		}
+
+		[Table]
+		sealed class NullKeyChild
+		{
+			[Column, PrimaryKey] public int  Id        { get; set; }
+			[Column]             public int? ParentKey { get; set; }
+		}
+
+		static void AssertNullKeyed(
+			IEnumerable<(int ParentID, int? Key, int?[] Children)> result,
+			IEnumerable<(int ParentID, int? Key, int?[] Children)> expected)
+		{
+			var actualList   = result  .OrderBy(r => r.ParentID).ToList();
+			var expectedList = expected.OrderBy(r => r.ParentID).ToList();
+
+			actualList.Select(r => (r.ParentID, r.Key)).ShouldBe(expectedList.Select(r => (r.ParentID, r.Key)));
+
+			for (var i = 0; i < actualList.Count; i++)
+			{
+				actualList[i].Children.OrderBy(id => id).ShouldBe(expectedList[i].Children.OrderBy(id => id));
+			}
+		}
+
+		[Test]
+		public void CteUnion_NullableParentKey(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context,
+			[Values(EagerLoadingStrategy.CteUnion, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			var result = db.Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					p.Value1,
+					Children = db.GrandChild.Where(g => g.ParentID == p.Value1).Select(g => g.GrandChildID).ToList(),
+				})
+				.ToList();
+
+			var expected = Parent
+				.Select(p => (p.ParentID, p.Value1, GrandChild.Where(g => g.ParentID == p.Value1).Select(g => g.GrandChildID).ToArray()));
+
+			AssertNullKeyed(result.Select(r => (r.ParentID, r.Value1, r.Children.ToArray())), expected);
+		}
+
+		[Test]
+		public void CteUnion_NullableWindowKey([SupportsAnalyticFunctionsContext] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
+
+			var query =
+				from r in db.Parent.Select(p => new { p.ParentID, Prev = Sql.Window.Lag((int?)p.ParentID, w => w.OrderBy(p.ParentID)) })
+				orderby r.ParentID
+				select new
+				{
+					r.ParentID,
+					r.Prev,
+					Children = db.GrandChild.Where(g => g.ParentID == r.Prev).Select(g => g.GrandChildID).ToList(),
+				};
+
+			var result = query.ToList();
+
+			var ordered  = Parent.OrderBy(p => p.ParentID).ToList();
+			var expected = ordered
+				.Select((p, i) => (p.ParentID, Prev: i == 0 ? null : (int?)ordered[i - 1].ParentID))
+				.Select(r => (r.ParentID, r.Prev, GrandChild.Where(g => g.ParentID == r.Prev).Select(g => g.GrandChildID).ToArray()));
+
+			AssertNullKeyed(result.Select(r => (r.ParentID, r.Prev, r.Children.ToArray())), expected);
+		}
+
+		[Test]
+		public void CteUnion_CompositeParentKeyWithNullMember([DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
+
+			var result = db.Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					p.Value1,
+					Children = db.GrandChild.Where(g => g.ParentID == p.ParentID && g.ChildID == p.Value1 * 10 + 1).Select(g => g.GrandChildID).ToList(),
+				})
+				.ToList();
+
+			var expected = Parent
+				.Select(p => (p.ParentID, p.Value1, GrandChild.Where(g => g.ParentID == p.ParentID && g.ChildID == p.Value1 * 10 + 1).Select(g => g.GrandChildID).ToArray()));
+
+			AssertNullKeyed(result.Select(r => (r.ParentID, r.Value1, r.Children.ToArray())), expected);
+		}
+
+		[Test]
+		public void CteUnion_NestedNullableKey([DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
+
+			var result = db.Child
+				.Where(c => c.ParentID <= 4)
+				.Select(c => new
+				{
+					c.ChildID,
+					Parents = db.Parent
+						.Where(p => p.ParentID == c.ParentID)
+						.Select(p => new
+						{
+							p.ParentID,
+							p.Value1,
+							Children = db.GrandChild.Where(g => g.ParentID == p.Value1).Select(g => g.GrandChildID).ToList(),
+						})
+						.ToList(),
+				})
+				.ToList();
+
+			var expected = Child
+				.Where(c => c.ParentID <= 4)
+				.Select(c => new
+				{
+					c.ChildID,
+					Parents = Parent
+						.Where(p => p.ParentID == c.ParentID)
+						.Select(p => (p.ParentID, p.Value1, GrandChild.Where(g => g.ParentID == p.Value1).Select(g => g.GrandChildID).ToArray()))
+						.ToList(),
+				})
+				.OrderBy(c => c.ChildID)
+				.ToList();
+
+			var actual = result.OrderBy(c => c.ChildID).ToList();
+
+			actual.Select(c => c.ChildID).ShouldBe(expected.Select(c => c.ChildID));
+
+			for (var i = 0; i < actual.Count; i++)
+			{
+				AssertNullKeyed(actual[i].Parents.Select(p => (p.ParentID, p.Value1, p.Children.ToArray())), expected[i].Parents);
+			}
+		}
+
+		[Test]
+		public void CteUnion_NullParentKeyMatchesNullChildKey(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context,
+			[Values(CompareNulls.LikeClr, CompareNulls.LikeSql)] CompareNulls compareNulls,
+			[Values(EagerLoadingStrategy.CteUnion, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			NullKeyParent[] parents =
+			[
+				new() { Id = 1, Key = 1    },
+				new() { Id = 2, Key = null },
+				new() { Id = 3, Key = 3    },
+			];
+
+			NullKeyChild[] children =
+			[
+				new() { Id = 10, ParentKey = 1    },
+				new() { Id = 11, ParentKey = null },
+				new() { Id = 12, ParentKey = null },
+				new() { Id = 13, ParentKey = 3    },
+			];
+
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy).UseCompareNulls(compareNulls));
+
+			using var tParent = db.CreateLocalTable(parents);
+			using var tChild  = db.CreateLocalTable(children);
+
+			var result = tParent
+				.Select(p => new
+				{
+					p.Id,
+					p.Key,
+					Children = tChild.Where(c => c.ParentKey == p.Key).Select(c => (int?)c.Id).ToList(),
+				})
+				.ToList();
+
+			// CompareNulls.LikeClr matches a NULL parent key to the NULL child keys, as in C#; LikeSql matches nothing.
+			var expected = parents
+				.Select(p => (p.Id, p.Key, children
+					.Where(c => compareNulls == CompareNulls.LikeClr ? c.ParentKey == p.Key : c.ParentKey != null && c.ParentKey == p.Key)
+					.Select(c => (int?)c.Id)
+					.ToArray()));
+
+			AssertNullKeyed(result.Select(r => (r.Id, r.Key, r.Children.ToArray())), expected);
+		}
+
+		#endregion
 	}
 }
