@@ -1260,19 +1260,12 @@ namespace Tests.Linq
 				.ShouldBe(expected.ToList());
 		}
 
-		[Table]
-		sealed class OuterValueTarget
-		{
-			[PrimaryKey] public int  Id    { get; set; }
-			[Column    ] public int? Value { get; set; }
-		}
-
 		// SQLite only, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision
 		[Test]
 		public void OuterSourceProjectionInsertsNullWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
 		{
 			using var db    = GetDataContext(context);
-			using var table = db.CreateLocalTable<OuterValueTarget>();
+			using var table = db.CreateLocalTable<Parent>("OuterValueTarget");
 
 			var source =
 				from p in db.Parent
@@ -1285,7 +1278,7 @@ namespace Tests.Linq
 					.DefaultIfEmpty()
 				select new { c.ChildID, V = v };
 
-			source.Insert(table, r => new OuterValueTarget { Id = r.ChildID, Value = r.V });
+			source.Insert(table, r => new Parent { ParentID = r.ChildID, Value1 = r.V });
 
 			var expected =
 				from p in Parent
@@ -1300,8 +1293,8 @@ namespace Tests.Linq
 				select new { Id = c.ChildID, Value = v };
 
 			table
-				.OrderBy(r => r.Id)
-				.Select(r => new { r.Id, r.Value })
+				.OrderBy(r => r.ParentID)
+				.Select(r => new { Id = r.ParentID, Value = r.Value1 })
 				.ToList()
 				.ShouldBe(expected.ToList());
 		}
