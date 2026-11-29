@@ -1,9 +1,11 @@
 ﻿using System;
 using System.Data.Common;
+using System.Globalization;
 using System.Text;
 
 using LinqToDB.DataProvider;
 using LinqToDB.DataProvider.Access;
+using LinqToDB.Internal.Common;
 using LinqToDB.Internal.SqlProvider;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Mapping;
@@ -35,6 +37,18 @@ namespace LinqToDB.Internal.DataProvider.Access
 
 				_ => base.Convert(sb, value, convertType),
 			};
+		}
+
+		/// <summary>
+		/// The ODBC driver rewrites a double quote inside a bracketed name before parsing it
+		/// (<c>[Say "Hi"]</c> reaches the engine as <c>[Say [Hi]]</c>), so such a name is refused here.
+		/// </summary>
+		protected override StringBuilder DelimitIdentifier(StringBuilder sb, string value)
+		{
+			if (value.Contains('"', StringComparison.Ordinal))
+				throw new LinqToDBException(string.Format(CultureInfo.InvariantCulture, ErrorHelper.Error_AccessOdbc_IdentifierNotRepresentable, value));
+
+			return base.DelimitIdentifier(sb, value);
 		}
 
 		protected override string? GetProviderTypeName(IDataContext dataContext, DbParameter parameter)

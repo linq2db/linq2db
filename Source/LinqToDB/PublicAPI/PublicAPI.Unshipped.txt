@@ -3,6 +3,10 @@
 *REMOVED*LinqToDB.Internal.DataProvider.PostgreSQL.PostgreSQLSql15Builder.PostgreSQLSql15Builder(LinqToDB.DataProvider.IDataProvider? provider, LinqToDB.Mapping.MappingSchema! mappingSchema, LinqToDB.DataOptions! dataOptions, LinqToDB.Internal.SqlProvider.ISqlOptimizer! sqlOptimizer, LinqToDB.Internal.SqlProvider.SqlProviderFlags! sqlProviderFlags) -> void
 *REMOVED*override LinqToDB.Internal.DataProvider.PostgreSQL.PostgreSQLSql15Builder.BuildInsertOrUpdateQuery(LinqToDB.Internal.SqlQuery.SqlInsertOrUpdateStatement! insertOrUpdate) -> void
 *REMOVED*override LinqToDB.Internal.DataProvider.PostgreSQL.PostgreSQLSql15Builder.CreateSqlBuilder() -> LinqToDB.Internal.SqlProvider.ISqlBuilder!
+const LinqToDB.Internal.Common.ErrorHelper.Error_EmptyIdentifier = "Empty identifier" -> string!
+const LinqToDB.Internal.Common.ErrorHelper.Error_Access_IdentifierNotRepresentable = "Access cannot represent the identifier '{0}': a bracketed identifier cannot contain a bracket or backtick." -> string!
+const LinqToDB.Internal.Common.ErrorHelper.Error_AccessOdbc_IdentifierNotRepresentable = "Access cannot represent the identifier '{0}' over ODBC: the driver cannot read a double quote inside a bracketed identifier." -> string!
+const LinqToDB.Internal.Common.ErrorHelper.Error_Oracle_IdentifierNotRepresentable = "Oracle cannot represent the identifier '{0}': a quoted identifier cannot contain a double quote." -> string!
 LinqToDB.Internal.DataProvider.PostgreSQL.PostgreSQLMappingSchema.PostgreSQL11MappingSchema
 LinqToDB.Internal.DataProvider.PostgreSQL.PostgreSQLMappingSchema.PostgreSQL11MappingSchema.PostgreSQL11MappingSchema() -> void
 LinqToDB.Internal.DataProvider.PostgreSQL.PostgreSQLMappingSchema.PostgreSQL12MappingSchema

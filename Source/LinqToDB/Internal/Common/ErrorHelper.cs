@@ -28,6 +28,11 @@
 		public const string Error_LinqToDBQueryExpected            = "Linq To DB query expected";
 		public const string Error_EnumerationNotStarted            = "Enumeration not started.";
 
+		public const string Error_EmptyIdentifier                         = "Empty identifier";
+		public const string Error_Access_IdentifierNotRepresentable       = "Access cannot represent the identifier '{0}': a bracketed identifier cannot contain a bracket or backtick.";
+		public const string Error_AccessOdbc_IdentifierNotRepresentable   = "Access cannot represent the identifier '{0}' over ODBC: the driver cannot read a double quote inside a bracketed identifier.";
+		public const string Error_Oracle_IdentifierNotRepresentable       = "Oracle cannot represent the identifier '{0}': a quoted identifier cannot contain a double quote.";
+
 		public const string Error_WindowFunctionsInSearchCondition                = "Window functions cannot be used in search condition.";
 		public const string Error_WindowFunction_PercentRank                      = "PERCENT_RANK is not supported by current provider.";
 		public const string Error_WindowFunction_CumeDist                         = "CUME_DIST is not supported by current provider.";

@@ -1,8 +1,10 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Text;
 
 using LinqToDB.DataProvider;
+using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.SqlProvider;
 using LinqToDB.Internal.SqlQuery;
@@ -169,6 +171,23 @@ namespace LinqToDB.Internal.DataProvider.Access
 			}
 		}
 
+		/// <summary>
+		/// Access delimits with brackets and has no escape for the characters that terminate or confuse
+		/// one, so a name containing them cannot be represented. Refuse it here rather than emitting SQL
+		/// the driver reports only as "syntax error in field definition".
+		/// </summary>
+		protected override StringBuilder DelimitIdentifier(StringBuilder sb, string value)
+		{
+			// The double quote is legal here: ACE OLE DB and LibRed accept [Say "Hi"] in DDL and DML.
+			// Only the ODBC driver rejects it, so AccessODBCSqlBuilder refuses it there.
+			if (value.IndexOfAny(_unrepresentableIdentifierChars) >= 0)
+				throw new LinqToDBException(string.Format(CultureInfo.InvariantCulture, ErrorHelper.Error_Access_IdentifierNotRepresentable, value));
+
+			return sb.Append('[').Append(value).Append(']');
+		}
+
+		static readonly char[] _unrepresentableIdentifierChars = ['[', ']', '`'];
+
 		public override StringBuilder Convert(StringBuilder sb, string value, ConvertType convertType)
 		{
 			// https://learn.microsoft.com/en-us/office/troubleshoot/access/error-using-special-characters
@@ -185,16 +204,23 @@ namespace LinqToDB.Internal.DataProvider.Access
 					if (value.Length > 0 && value[0] == '[')
 							return sb.Append(value);
 
+					return DelimitIdentifier(sb, value);
+
+				// A database name is a file path, which may legally contain '[' or a backtick; it is bracketed
+				// as before rather than refused like an identifier.
+				case ConvertType.NameToDatabase  :
+					if (value.Length > 0 && value[0] == '[')
+							return sb.Append(value);
+
 					return sb.Append('[').Append(value).Append(']');
 
-				case ConvertType.NameToDatabase  :
 				case ConvertType.NameToSchema    :
 				case ConvertType.NameToQueryTable:
 				case ConvertType.NameToProcedure :
 					if (value.Length > 0 && value[0] == '[')
 							return sb.Append(value);
 
-					return sb.Append('[').Append(value).Append(']');
+					return DelimitIdentifier(sb, value);
 
 				case ConvertType.SprocParameterToName:
 					return value.Length > 0 && value[0] == '@'
