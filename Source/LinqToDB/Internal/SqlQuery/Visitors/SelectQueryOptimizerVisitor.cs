@@ -30,6 +30,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 		SqlSetOperator?  _currentSetOperator;
 		bool             _isExpression;
 		SelectQuery?     _applySelect;
+		SqlJoinedTable?  _applyJoin;
 		int              _applyDepth;
 		SelectQuery?     _outerApplySelect;
 		SelectQuery?     _inSubquery;
@@ -38,6 +39,8 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 		SelectQuery?     _updateQuery;
 		ISqlTableSource? _updateTable;
 		bool             _isColumnsOptimized;
+
+		HashSet<SelectQuery>? _dedupQueries;
 
 		readonly SqlQueryColumnNestingCorrector _columnNestingCorrector      = new();
 		readonly SqlQueryOrderByOptimizer       _orderByOptimizer            = new();
@@ -93,8 +96,10 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			_dependencies       = dependencies;
 			_parentSelect       = default!;
 			_applySelect        = default!;
+			_applyJoin          = null;
 			_applyDepth         = 0;
 			_outerApplySelect   = null;
+			_dedupQueries       = null;
 			_inSubquery         = default!;
 			_updateQuery        = default!;
 			_updateTable        = default!;
@@ -176,8 +181,10 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			_dependencies       = default!;
 			_parentSelect       = default!;
 			_applySelect        = default!;
+			_applyJoin          = null;
 			_applyDepth         = 0;
 			_outerApplySelect   = null;
+			_dedupQueries       = null;
 			_isExpression       = false;
 			_version            = default;
 			_recursiveCteClause = null;
@@ -203,6 +210,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 		protected internal override IQueryElement VisitSqlJoinedTable(SqlJoinedTable element)
 		{
 			var saveQuery      = _applySelect;
+			var saveApplyJoin  = _applyJoin;
 			var saveOuterApply = _outerApplySelect;
 			var isApply        = element.JoinType is JoinType.CrossApply or JoinType.OuterApply or JoinType.FullApply or JoinType.RightApply;
 
@@ -211,6 +219,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 				JoinType.CrossApply or JoinType.OuterApply => element.Table.Source as SelectQuery,
 				_ => null,
 			};
+			_applyJoin = _applySelect != null ? element : null;
 
 			if (isApply)
 			{
@@ -227,6 +236,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 
 			_outerApplySelect = saveOuterApply;
 			_applySelect      = saveQuery;
+			_applyJoin        = saveApplyJoin;
 
 			return newElement;
 		}
@@ -1543,7 +1553,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			return newJoinType;
 		}
 
-		bool OptimizeApplyJoin(SelectQuery parentQuery, SqlJoinedTable joinTable, bool doNotEmulate)
+		bool OptimizeApplyJoin(SelectQuery parentQuery, SqlJoinedTable joinTable, bool doNotEmulate, ref List<SelectQuery>? doNotRemoveQueries)
 		{
 			var joinSource = joinTable.Table;
 
@@ -1563,6 +1573,14 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			if (joinSource.Source.ElementType == QueryElementType.SqlQuery)
 			{
 				var sql   = (SelectQuery)joinSource.Source;
+
+				if (TryLiftFromLessApplySource(parentQuery, joinTable, sql, out var lifted))
+				{
+					sql        = lifted;
+					joinSource = joinTable.Table;
+					accessible = QueryHelper.EnumerateAccessibleSources(joinTable.Table).ToList();
+					optimized  = true;
+				}
 
 				var isAgg = sql.Select.Columns.Exists(static c => QueryHelper.IsAggregationOrWindowExpression(c.Expression));
 
@@ -1682,15 +1700,16 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 					return optimized;
 
 				// #6338: the CrossApply conversion hoists every outer-only projection into its references (below). A
-				// projection holding a subquery used more than once would be copied into each, so the APPLY stays where
-				// the provider has one; without APPLY the hoist is what removes it.
+				// projection holding a subquery used more than once would be copied into each, so the parent's sources
+				// move into a derived table first, and the hoist substitutes the projection once, into its column.
+				var                    wrapParent   = false;
+				List<ISqlTableSource>? hoistSources = null;
+
 				if (joinTable.JoinType == JoinType.CrossApply
 					&& !sql.HasSetOperators
-					&& _providerFlags.IsApplyJoinSupported
-					&& _providerFlags.IsApplyJoinSelectListCorrelationSupported
-					&& !IsDmlStatementQuery(parentQuery))
+					&& !IsDmlStatementSource(parentQuery))
 				{
-					var hoistSources = QueryHelper.EnumerateAccessibleSources(sql).ToList();
+					hoistSources = QueryHelper.EnumerateAccessibleSources(sql).ToList();
 
 					foreach (var column in sql.Select.Columns)
 					{
@@ -1698,18 +1717,19 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 							&& !QueryHelper.IsDependsOnSources(column.Expression, hoistSources)
 							&& IsSubqueryColumnUsedMoreThanOnce(parentQuery, column, sql))
 						{
-							return optimized;
+							wrapParent = true;
+							break;
 						}
 					}
 				}
 
 				// #6326: a projection that references a sibling source of the parent FROM is out of scope in a
 				// plain join. Usually a later pass merges the joined query into the parent and the reference
-				// becomes valid again, but a DoNotRemove query (AsSubQuery), a set operation, or a FROM-less query
-				// whose merge would copy a subquery (#6338) is never merged, so it has to stay an APPLY. CrossApply
-				// hoists projections that depend on outer sources only (see below), so there only a projection that
-				// mixes sibling and own sources blocks the conversion - except for a set operation, where nothing is
-				// hoisted.
+				// becomes valid again, but a DoNotRemove query (AsSubQuery) or a set operation is never merged, so it
+				// has to stay an APPLY, and a FROM-less query whose merge would copy a subquery (#6338) stays one until
+				// MoveSingleOuterJoinToSubQuery deduplicates it. CrossApply hoists projections that depend on outer
+				// sources only (see below), so there only a projection that mixes sibling and own sources blocks the
+				// conversion - except for a set operation, where nothing is hoisted.
 				var siblingSources = sql.DoNotRemove || sql.HasSetOperators || sql.HasNoTables && IsFromLessMergeCloning(parentQuery, sql)
 					? QueryHelper.EnumerateAccessibleSources(parentQuery)
 						.Where(s => s != parentQuery && !accessible.Contains(s, QueryElement.ReferenceComparer))
@@ -1842,7 +1862,12 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 					}
 				}
 
-				var toCheck = QueryHelper.EnumerateAccessibleSources(sql).ToList();
+				// after the last refusal above, so a wrapped parent always gets the conversion
+				if (wrapParent)
+					MoveDuplicateUsageToSubQuery(parentQuery, ref doNotRemoveQueries);
+
+				// the code since hoistSources changes the predicates, columns and paging of sql, never its sources
+				var toCheck = hoistSources ?? QueryHelper.EnumerateAccessibleSources(sql).ToList();
 
 				// Hoist correlated SELECT projections to the outer query. A column whose expression references
 				// only outer sources (e.g. a group aggregate projected through a `.First()` apply body) cannot
@@ -1886,6 +1911,108 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			}
 
 			return optimized;
+		}
+
+		// #6338: `P CROSS APPLY (SELECT f(t.x) FROM (SELECT <subquery> x) t WHERE p(t.x))`, where merging t into the body would
+		// copy the subquery, becomes `P CROSS APPLY t` with f substituted into P and p moved to P's WHERE; the CrossApply
+		// conversion then moves P's sources into a derived table that computes t.x once.
+		bool TryLiftFromLessApplySource(SelectQuery parentQuery, SqlJoinedTable joinTable, SelectQuery sql, [NotNullWhen(true)] out SelectQuery? lifted)
+		{
+			lifted = null;
+
+			if (joinTable.JoinType is not (JoinType.CrossApply or JoinType.OuterApply)
+				|| IsDmlStatementSource(parentQuery)
+				|| !IsLiftableFromLessApplyBody(sql, out var fromLess))
+			{
+				return false;
+			}
+
+			var tableSource = sql.From.Tables[0];
+
+			// an OUTER APPLY whose body is never empty is a CROSS APPLY
+			if (joinTable.JoinType == JoinType.OuterApply && (sql.HasWhere || !IsNeverEmpty(fromLess)))
+				return false;
+
+			var clones = false;
+
+			foreach (var column in fromLess.Select.Columns)
+			{
+				if (IsSubqueryColumnUsedMoreThanOnce(sql, column, fromLess))
+				{
+					clones = true;
+					break;
+				}
+			}
+
+			if (!clones)
+				return false;
+
+			// the body's filter becomes the parent's WHERE, equivalent only when no later join can NULL-extend the parent
+			foreach (var table in parentQuery.From.Tables)
+			{
+				foreach (var join in table.Joins)
+				{
+					if (join.JoinType is JoinType.Full or JoinType.Right or JoinType.FullApply or JoinType.RightApply)
+						return false;
+				}
+			}
+
+			foreach (var column in sql.Select.Columns)
+			{
+				NotifyReplaced(column.Expression, column);
+			}
+
+			if (sql.HasWhere)
+			{
+				parentQuery.Where.SearchCondition = QueryHelper.MergeConditions(parentQuery.Where.SearchCondition, sql.Where.SearchCondition);
+			}
+
+			joinTable.JoinType = JoinType.CrossApply;
+			joinTable.Table    = tableSource;
+			lifted             = fromLess;
+
+			// the conversion counts the lifted columns' references in the parent
+			EnsureReferencesCorrected(parentQuery);
+
+			return true;
+		}
+
+		// An APPLY body that TryLiftFromLessApplySource can replace by its single FROM-less source. That source yields at most
+		// one row, so the body's DISTINCT, ORDER BY, a positive TAKE and a zero SKIP change nothing; grouping, aggregates and
+		// any other limit do.
+		static bool IsLiftableFromLessApplyBody(SelectQuery sql, [NotNullWhen(true)] out SelectQuery? fromLess)
+		{
+			fromLess = null;
+
+			if (sql.HasSetOperators
+				|| sql.DoNotRemove
+				|| sql.HasGroupBy
+				|| sql.HasHaving
+				|| sql.Select.TakeHints != null
+				|| sql.From.Tables is not [{ HasJoins: false, Source: SelectQuery { HasNoTables: true, HasSetOperators: false, DoNotRemove: false } source }])
+			{
+				return false;
+			}
+
+			var context = new EvaluationContext();
+
+			if (sql.Select.TakeValue != null
+				&& !(sql.Select.TakeValue.TryEvaluateExpression(context, out var take) && take is int and > 0))
+			{
+				return false;
+			}
+
+			if (sql.Select.SkipValue != null
+				&& !(sql.Select.SkipValue.TryEvaluateExpression(context, out var skip) && skip is 0))
+			{
+				return false;
+			}
+
+			if (sql.Select.Columns.Exists(static c => QueryHelper.IsAggregationOrWindowExpression(c.Expression)))
+				return false;
+
+			fromLess = source;
+			return true;
 		}
 
 		bool IsColumnExpressionAllowedToMoveUp(SelectQuery parentQuery, NullabilityContext nullability, SqlColumn column, ISqlExpression columnExpression, bool ignoreWhere, bool inGrouping)
@@ -1941,6 +2068,21 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			else if (underlying is SqlCastExpression castExpression)
 			{
 				return IsColumnExpressionAllowedToMoveUp(parentQuery, nullability, column, castExpression.Expression, ignoreWhere, inGrouping);
+			}
+
+			// #6338: the count below skips an APPLY body's projection, so a derived table made to deduplicate a subquery column
+			// would be merged back and the column copied into each read; with APPLY it may stay in a First body (one row by its
+			// TAKE), which becomes a column subquery - in any other body it would keep the APPLY the merge turns into a join
+			if (_applySelect == parentQuery
+				&& _providerFlags.IsApplyJoinSupported
+				&& _applyJoin != null
+				&& _applyJoin.Cardinality.HasFlag(SourceCardinality.One)
+				&& parentQuery.Select.TakeValue != null
+				&& column.Parent is { } columnSource
+				&& _dedupQueries?.Contains(columnSource) == true
+				&& IsSubqueryColumnUsedMoreThanOnce(parentQuery, column, columnSource))
+			{
+				return false;
 			}
 
 			var allowed = _movingComplexityVisitor.IsAllowedToMove(_providerFlags, column, testMode: MovingComplexityVisitor.TestMode.CountUsage, parent : parentQuery,
@@ -3211,8 +3353,13 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 							continue;
 					}
 
-					if (IsFromLessMergeCloning(selectQuery, subQuery))
+					// in an APPLY body only where the body can be lifted out (TryLiftFromLessApplySource) or becomes the UPDATE's
+					// SET subquery; otherwise the kept derived table would keep the APPLY
+					if (IsFromLessMergeCloning(selectQuery, subQuery)
+						&& (!ReferenceEquals(_applySelect, selectQuery) || IsFromLessApplyBodyLifted(selectQuery)))
+					{
 						continue;
+					}
 
 					replaced = true;
 
@@ -3696,9 +3843,13 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 
 					if (join.JoinType is JoinType.CrossApply or JoinType.OuterApply or JoinType.FullApply or JoinType.RightApply)
 					{
-						if (OptimizeApplyJoin(selectQuery, join, doNotEmulate: true))
+						if (OptimizeApplyJoin(selectQuery, join, doNotEmulate: true, ref doNotRemoveQueries))
 						{
 							isModified = true;
+
+							// the parent's sources moved into a derived table (#6338)
+							if (!selectQuery.From.Tables.Contains(table))
+								return true;
 						}
 					}
 
@@ -3726,9 +3877,13 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 
 					if (_isColumnsOptimized && join.JoinType is JoinType.CrossApply or JoinType.OuterApply or JoinType.FullApply or JoinType.RightApply)
 					{
-						if (OptimizeApplyJoin(selectQuery, join, doNotEmulate: false))
+						if (OptimizeApplyJoin(selectQuery, join, doNotEmulate: false, ref doNotRemoveQueries))
 						{
 							isModified = true;
+
+							// the parent's sources moved into a derived table (#6338)
+							if (!selectQuery.From.Tables.Contains(table))
+								return true;
 						}
 					}
 
@@ -4045,11 +4200,44 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 				&& CountReferences(consumer, column, source) > 1;
 		}
 
-		// BasicSqlOptimizer chooses the UPDATE / DELETE form from the shape of the statement's own query.
-		bool IsDmlStatementQuery(SelectQuery query)
+		// BasicSqlOptimizer chooses the UPDATE / DELETE form from the shape of the statement's query and of the queries it selects
+		// from, where it looks for the target (FindTableSource).
+		bool IsDmlStatementSource(SelectQuery query)
 		{
-			return _rootElement is SqlStatement and not SqlSelectStatement
-				&& ReferenceEquals(((SqlStatement)_rootElement).SelectQuery, query);
+			return DmlStatementQuery is { } statementQuery
+				&& EnumerateSelectedFrom(statementQuery).Any(q => ReferenceEquals(q, query));
+		}
+
+		SelectQuery? DmlStatementQuery => _rootElement is SqlStatement and not SqlSelectStatement ? ((SqlStatement)_rootElement).SelectQuery : null;
+
+		// an APPLY body is not selected from: the UPDATE's own APPLY body becomes its SET subquery
+		static IEnumerable<SelectQuery> EnumerateSelectedFrom(SelectQuery query)
+		{
+			yield return query;
+
+			foreach (var table in query.From.Tables)
+			{
+				foreach (var selected in EnumerateSelectedFrom(table))
+					yield return selected;
+			}
+		}
+
+		static IEnumerable<SelectQuery> EnumerateSelectedFrom(SqlTableSource table)
+		{
+			if (table.Source is SelectQuery source)
+			{
+				foreach (var selected in EnumerateSelectedFrom(source))
+					yield return selected;
+			}
+
+			foreach (var join in table.Joins)
+			{
+				if (join.JoinType is JoinType.CrossApply or JoinType.OuterApply or JoinType.RightApply or JoinType.FullApply)
+					continue;
+
+				foreach (var selected in EnumerateSelectedFrom(join.Table))
+					yield return selected;
+			}
 		}
 
 		// #6338: merging a FROM-less query substitutes its column expressions at every reference, so a column holding a
@@ -4059,7 +4247,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 		// subquery.
 		bool IsFromLessMergeCloning(SelectQuery consumer, SelectQuery fromLess)
 		{
-			if (!_providerFlags.IsApplyJoinSelectListCorrelationSupported || IsDmlStatementQuery(consumer))
+			if (IsDmlStatementSource(consumer))
 				return false;
 
 			if (!_providerFlags.IsApplyJoinSupported)
@@ -4080,11 +4268,49 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			return false;
 		}
 
+		// A FROM-less source that MoveSingleOuterJoinToSubQuery inlines at every reference (never empty, no aggregate) and
+		// whose subquery column is used more than once.
+		bool IsClonedNeverEmptyFromLessSource(SelectQuery parentQuery, SqlJoinedTable join, SelectQuery joinQuery)
+		{
+			if (!joinQuery.HasNoTables
+				|| !join.Condition.IsTrue
+				|| IsDmlStatementSource(parentQuery)
+				|| QueryHelper.IsAggregationQuery(joinQuery)
+				|| !IsNeverEmpty(joinQuery))
+			{
+				return false;
+			}
+
+			foreach (var column in joinQuery.Select.Columns)
+			{
+				if (IsSubqueryColumnUsedMoreThanOnce(parentQuery, column, joinQuery))
+					return true;
+			}
+
+			return false;
+		}
+
 		bool IsJoinedToUpdateQuery(SelectQuery? source)
 		{
 			return source != null
 				&& _updateQuery != null
 				&& _updateQuery.From.Tables.Exists(t => t.Joins.Exists(j => ReferenceEquals(j.Table.Source, source)));
+		}
+
+		// TryLiftFromLessApplySource does not lift an APPLY of a query a DML statement selects from; of those only the UPDATE's
+		// APPLY still goes away, as the SET subquery
+		bool IsFromLessApplyBodyLifted(SelectQuery body)
+		{
+			if (!IsLiftableFromLessApplyBody(body, out _))
+				return false;
+
+			return !IsJoinedToDmlStatementSource(body) || IsJoinedToUpdateQuery(body);
+		}
+
+		bool IsJoinedToDmlStatementSource(SelectQuery source)
+		{
+			return DmlStatementQuery is { } statementQuery
+				&& EnumerateSelectedFrom(statementQuery).Any(q => q.From.Tables.Exists(t => t.Joins.Exists(j => ReferenceEquals(j.Table.Source, source))));
 		}
 
 		static bool IsInSelectPart(SelectQuery rootQuery, SqlColumn column)
@@ -4124,6 +4350,9 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 
 			doNotRemoveQueries ??= new();
 			doNotRemoveQueries.Add(subQuery);
+
+			_dedupQueries ??= new();
+			_dedupQueries.Add(subQuery);
 
 			subQuery.From.Tables.AddRange(query.From.Tables);
 
@@ -4230,7 +4459,10 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 
 			var evaluationContext = new EvaluationContext();
 
-			if (!joinQuery.IsSingleColumn)
+			// #6338: deduplicated through a derived table below whatever its column count, instead of staying an APPLY
+			var dedupeFromLess = IsClonedNeverEmptyFromLessSource(parentQuery, join, joinQuery);
+
+			if (!joinQuery.IsSingleColumn && !dedupeFromLess)
 			{
 				if (!processMultiColumn)
 					return false;
@@ -4267,7 +4499,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 				{
 					if (!_movingComplexityVisitor.IsAllowedToMove(_providerFlags, column, MovingComplexityVisitor.TestMode.TestingSubqueryExpression, parentQuery, [joinQuery]) || !IsValidForOrderBy(parentQuery, joinQuery, true))
 					{
-						if (!deduplicate)
+						if (!deduplicate && !dedupeFromLess)
 							return false;
 
 						if (!SqlProviderHelper.IsValidQuery(joinQuery, parentQuery : parentQuery, fakeJoin : null, columnSubqueryLevel : 0, _providerFlags, out _))
@@ -4295,19 +4527,17 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 				// where we can start analyzing that we can move join to subquery
 
 				// a FROM-less query is one row, so its columns are not counted - except a subquery used more than once (#6338),
-				// where the APPLY is kept or deduplicated like a table-backed source; no correlation-level / APPLY-depth gate as in
-				// IsFromLessMergeCloning: keeping the APPLY needs APPLY support only, and deduplication checks IsValidQuery first
+				// which is deduplicated through a derived table on every run, APPLY or not; no correlation-level / APPLY-depth
+				// gate as in IsFromLessMergeCloning: deduplication checks IsValidQuery first
 				var usageCount = !joinQuery.HasNoTables
 					? CountUsage(parentQuery, testedColumn)
-					: (_providerFlags.IsApplyJoinSupported || deduplicate)
-						&& _providerFlags.IsApplyJoinSelectListCorrelationSupported
-						&& !IsDmlStatementQuery(parentQuery)
+					: !IsDmlStatementSource(parentQuery)
 						&& IsSubqueryColumnUsedMoreThanOnce(parentQuery, testedColumn, joinQuery)
 						? 2
 						: 1;
 				var isUnique   = usageCount <= 1;
 
-				if (!isUnique && !deduplicate)
+				if (!isUnique && !deduplicate && !joinQuery.HasNoTables)
 				{
 					return false;
 				}

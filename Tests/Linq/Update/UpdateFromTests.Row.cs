@@ -723,7 +723,7 @@ namespace Tests.xUpdate
 				.ShouldBe(["1:1:False:False:-", "2:2:True:False:Duplicate found", "3:3:False:False:-"]);
 		}
 
-		// A FROM-less source used twice at the statement's own query keeps the base merge: refusing it there would move the
+		// A FROM-less source used twice at the statement's own query is merged as usual: refusing it there would move the
 		// UPDATE / DELETE to its self-join form (WHERE EXISTS). The providers cover the UPDATE forms BasicSqlOptimizer picks
 		// between: UPDATE ... FROM (SQLite, PostgreSQL), correlated SET (Oracle), UPDATE over a join (SQL Server).
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
@@ -800,6 +800,117 @@ namespace Tests.xUpdate
 			query.Delete();
 
 			LastQuery!.ShouldNotContain("EXISTS");
+
+			DumpDupTargets(targets)
+				.ShouldBe(["2:2:False:False:-"]);
+		}
+
+		// The same holds for a query the UPDATE selects from: a derived table there would hide the UPDATE's target, which
+		// BasicSqlOptimizer then joins back to the source by its keys.
+		// Access (ODBC, OleDb) rejects the subqueries in SET. Oracle 11, SAP HANA and SQL CE fail through the row-setter coalescing of
+		// #6531: the provider rejects the SQL, and over LinqService the client fails before sending it.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsCannotBeConverted(TestProvName.AllSybase)]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = "updateable query")]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = "updateable query")]
+		[ActiveIssue(6531, Configuration = ProviderName.Oracle11Managed, SkipForLinqService = true, ErrorTypeName = "Oracle.ManagedDataAccess.Client.OracleException", ErrorMessage = "ORA-00904")]
+		[ActiveIssue(6531, Configuration = ProviderName.SapHanaNative, SkipForLinqService = true, ErrorTypeName = "Sap.Data.Hana.HanaException", ErrorMessage = "invalid identifier")]
+		[ActiveIssue(6531, Configuration = ProviderName.SapHanaOdbc, SkipForLinqService = true, ErrorTypeName = "System.Data.Odbc.OdbcException", ErrorMessage = "invalid identifier")]
+		[ActiveIssue(6531, Configuration = ProviderName.SqlCe, SkipForLinqService = true, ErrorTypeName = "System.Data.SqlServerCe.SqlCeException", ErrorMessage = "error parsing the query")]
+		[ActiveIssue(6531, Configurations = [ProviderName.Oracle11Managed, TestProvName.AllSapHana, ProviderName.SqlCe], SkipForNonLinqService = true, ErrorType = typeof(System.Collections.Generic.KeyNotFoundException), ErrorMessage = "given key")]
+		public void DmlStatementSourceQueryKeepsSelectQuerySourceMerge([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			using (var targets = db.CreateLocalTable(DupTargets))
+			using (var search  = db.CreateLocalTable(DupSearch))
+			{
+				var query =
+					from t in targets
+					let r = (
+						from _ in db.SelectQuery(() => 1)
+						from dup in search
+							.Where(d => d.Code == t.Code)
+							.Take(1)
+							.DefaultIfEmpty()
+						let found = Sql.ToNullable(dup.Id) != null
+						select new
+						{
+							Fatal   = found ? false : true,
+							Skip    = found ? true : false,
+							Message = found ? null : "Duplicate found",
+						}
+					)
+					.Single()
+					select new { t, r };
+
+				query.Update(x => x.t, x => new UpdateRowDupTarget { Fatal = x.r.Fatal, Skip = x.r.Skip, Message = x.r.Message });
+
+				// Informix is not measured, rows only
+				if (!context.IsAnyOf(TestProvName.AllInformix))
+					LastQuery!.ShouldNotContain("EXISTS");
+
+				DumpDupTargets(targets)
+					.ShouldBe(["1:1:False:True:-", "2:2:True:False:Duplicate found", "3:3:False:True:-"]);
+			}
+
+			using (var targets = db.CreateLocalTable(DupTargets))
+			using (var search  = db.CreateLocalTable(DupSearch))
+			{
+				var query =
+					from t in targets
+					let r = (
+						from x in db
+							.SelectQuery(() => search
+								.Where(d => d.Code == t.Code)
+								.Select(d => (int?)d.Id)
+								.FirstOrDefault())
+							.DefaultIfEmpty()
+						select new { Fatal = x == null, Message = x != null ? null : "Duplicate found" }
+					)
+					.Single()
+					select new { t, r };
+
+				query.Update(x => x.t, x => new UpdateRowDupTarget { Fatal = x.r.Fatal, Message = x.r.Message });
+
+				if (!context.IsAnyOf(TestProvName.AllInformix))
+					LastQuery!.ShouldNotContain("EXISTS");
+
+				DumpDupTargets(targets)
+					.ShouldBe(["1:1:False:False:-", "2:2:True:False:Duplicate found", "3:3:False:False:-"]);
+			}
+		}
+
+		// A DELETE that selects from such a query: the derived table would become the DELETE target.
+		// SAP HANA rejects the nested LATERAL.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsCannotBeConverted(TestProvName.AllOracle11, TestProvName.AllSybase)]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "nested LATERAL")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "nested LATERAL")]
+		public void DeleteStatementSourceQueryKeepsSelectQuerySourceMerge([DataSources] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var targets = db.CreateLocalTable(DupTargets);
+			using var search  = db.CreateLocalTable(DupSearch);
+
+			var query =
+				from t in targets
+				let r = (
+					from _ in db.SelectQuery(() => 1)
+					from dup in search
+						.Where(d => d.Code == t.Code)
+						.Take(1)
+						.DefaultIfEmpty()
+					let found = Sql.ToNullable(dup.Id) != null
+					select new { A = found ? 1 : 0, B = found ? 2 : 0 }
+				)
+				.Single()
+				where r.A + r.B > 0
+				select t;
+
+			query.Delete();
 
 			DumpDupTargets(targets)
 				.ShouldBe(["2:2:False:False:-"]);

@@ -155,14 +155,6 @@ namespace LinqToDB.Internal.SqlProvider
 		[DataMember(Order = 21)]
 		public bool IsOuterApplyJoinSupportsCondition { get; set; }
 		/// <summary>
-		/// Indicates that an inner APPLY (CROSS APPLY, CROSS JOIN LATERAL) whose source references the outer row only in its
-		/// select list is evaluated once per outer row. When <see langword="false"/>, the query optimizer copies a subquery used
-		/// more than once into each of its references instead of keeping it once as a joined source.
-		/// Default: <see langword="true"/>.
-		/// </summary>
-		[DataMember(Order = 85), DefaultValue(true)]
-		public bool IsApplyJoinSelectListCorrelationSupported { get; set; } = true;
-		/// <summary>
 		/// Indicates support for single-query insert-or-update operation support.
 		/// Otherwise two separate queries used to emulate operation (update, then insert if nothing found to update).
 		/// Default (set by <see cref="DataProviderBase"/>): <see langword="true"/>.
@@ -919,7 +911,6 @@ namespace LinqToDB.Internal.SqlProvider
 				^ MaxCombinedCommandLength                             .GetHashCode()
 				^ MaxStatementsPerCombinedGroup                        .GetHashCode()
 				^ MaxCombinedCommandParameters                         .GetHashCode()
-				^ IsApplyJoinSelectListCorrelationSupported            .GetHashCode()
 				^ CustomFlags.Aggregate(0, (hash, flag) => StringComparer.Ordinal.GetHashCode(flag) ^ hash);
 	}
 
@@ -1008,7 +999,6 @@ namespace LinqToDB.Internal.SqlProvider
 				&& MaxCombinedCommandLength                              == other.MaxCombinedCommandLength
 				&& MaxStatementsPerCombinedGroup                         == other.MaxStatementsPerCombinedGroup
 				&& MaxCombinedCommandParameters                          == other.MaxCombinedCommandParameters
-				&& IsApplyJoinSelectListCorrelationSupported             == other.IsApplyJoinSelectListCorrelationSupported
 				&& CustomFlags.SetEquals(other.CustomFlags);
 		}
 		#endregion
