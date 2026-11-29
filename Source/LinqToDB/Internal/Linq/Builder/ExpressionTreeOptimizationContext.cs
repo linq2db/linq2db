@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
@@ -437,6 +438,59 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			protected override Expression VisitMember(MemberExpression node)
 			{
+				return VisitMember(node, asHolder: false);
+			}
+
+			static readonly ConcurrentDictionary<Type, bool> _deepImmutableStructs = new();
+
+			// A value read whole must be of a type whose value cannot change; a holder of a further read only needs a fixed reference.
+			// A struct qualifies when every instance field does, so it cannot reach mutable state (an array, a mutable object).
+			static bool IsValueImmutableType(Type type)
+			{
+				type = type.UnwrapNullableType();
+
+				if (type.IsPrimitive || type.IsEnum || _wholeImmutableTypes.Contains(type) || _immutableInstanceMembers.Contains(type))
+					return true;
+
+				if (!type.IsValueType)
+					return false;
+
+				return _deepImmutableStructs.GetOrAdd(type, static t =>
+				{
+					foreach (var field in t.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+					{
+						if (field.FieldType == t || !IsValueImmutableType(field.FieldType))
+							return false;
+					}
+
+					return true;
+				});
+			}
+
+			static bool IsNullConstant(Expression expression)
+			{
+				return expression.UnwrapConvert() is ConstantExpression { Value: null };
+			}
+
+			void VisitHolder(Expression holder)
+			{
+				if (holder.UnwrapConvert() is MemberExpression member)
+					VisitMember(member, asHolder: true);
+				else
+					Visit(holder);
+			}
+
+			Expression VisitMember(MemberExpression node, bool asHolder)
+			{
+				if (!IsImmutable)
+					return node;
+
+				if (!asHolder && !IsValueImmutableType(node.Type))
+				{
+					IsImmutable = false;
+					return node;
+				}
+
 				if (node.Expression is null)
 				{
 					if (node.Member is FieldInfo { IsStatic: true, IsInitOnly: true })
@@ -454,7 +508,27 @@ namespace LinqToDB.Internal.Linq.Builder
 				else
 				{
 					if (node.Expression.UnwrapConvert() is not ConstantExpression)
-						return base.VisitMember(node);
+					{
+						// A member read through a static holder must itself be read-only; the key holds only the member chain.
+						if (node.Member is FieldInfo { IsInitOnly: false } || (node.Member is PropertyInfo p && !IsReadOnlyProperty(p)))
+						{
+							if (!(node.Expression.Type.IsValueType && node.Expression.UnwrapConvert() is MemberExpression { Member: FieldInfo { IsInitOnly: true } } ))
+							{
+								IsImmutable = false;
+								return node;
+							}
+						}
+
+						// A struct's property can read any state the struct references.
+						if (node.Member is PropertyInfo && node.Expression.Type.IsValueType && !IsValueImmutableType(node.Expression.Type))
+						{
+							IsImmutable = false;
+							return node;
+						}
+
+						VisitHolder(node.Expression);
+						return node;
+					}
 
 					if (node.Member is PropertyInfo property && IsReadOnlyProperty(property))
 					{
@@ -466,6 +540,40 @@ namespace LinqToDB.Internal.Linq.Builder
 				}
 
 				return node;
+			}
+
+			protected override Expression VisitBinary(BinaryExpression node)
+			{
+				// A null test reads only the reference, which a static or init-only holder fixes.
+				if (node.NodeType is ExpressionType.Equal or ExpressionType.NotEqual && node.Method == null)
+				{
+					if (IsNullConstant(node.Right))
+					{
+						VisitHolder(node.Left);
+						return node;
+					}
+
+					if (IsNullConstant(node.Left))
+					{
+						VisitHolder(node.Right);
+						return node;
+					}
+				}
+
+				return base.VisitBinary(node);
+			}
+
+			protected override Expression VisitConstant(ConstantExpression node)
+			{
+				// The key compares a scalar by value; a collection by reference (its elements may change), a removed constant
+				// by type only.
+				if (!ExpressionCacheHelpers.IsComparedByValueInKey(node, _mappingSchema))
+				{
+					IsImmutable = false;
+					return node;
+				}
+
+				return base.VisitConstant(node);
 			}
 
 			public override Expression VisitSqlQueryRootExpression(SqlQueryRootExpression node)

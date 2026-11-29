@@ -648,8 +648,8 @@ namespace Tests.Linq
 		}
 
 		// A collection held directly in a ConstantExpression has no compiler shape either, so the controls are the
-		// hand-built get_Item and ArrayIndex forms. A list leaves the cache key and is read on reuse; an array stays in
-		// the key and its element is inlined, so mutating it must invalidate the cached query.
+		// hand-built get_Item and ArrayIndex forms. Each element read is a parameter, read again on reuse, so a mutation
+		// is seen without rebuilding the query.
 		// Query-cache test: provider-independent.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5879")]
 		[QueryCacheTest]
@@ -688,11 +688,11 @@ namespace Tests.Linq
 			ShouldHitCacheOnRebuild(GetItemOverList, new List<int> { 2 }, 2, new List<int> { 3 }, 3);
 			ShouldHitCacheOnRebuild(IndexOverList,   new List<int> { 2 }, 2, new List<int> { 3 }, 3);
 
-			ShouldRebuildOnMutation(ArrayIndexOverArray);
-			ShouldRebuildOnMutation(IndexOverArray);
+			ShouldSeeMutation(ArrayIndexOverArray);
+			ShouldSeeMutation(IndexOverArray);
 		}
 
-		static void ShouldRebuildOnMutation(Func<int[], IQueryable<int>> build)
+		static void ShouldSeeMutation(Func<int[], IQueryable<int>> build)
 		{
 			var ids   = new[] { 2 };
 			var query = build(ids);
@@ -711,11 +711,12 @@ namespace Tests.Linq
 
 			query
 				.GetCacheMissCount()
-				.ShouldBe(missCount + 1);
+				.ShouldBe(missCount);
 		}
 
 		// A client-side condition evaluated while the query is built and then folded out of the SQL
-		// (`true AND p.ID = 2` -> `p.ID = 2`) still decides the SQL, so the cache must compare its value.
+		// (`true AND p.ID = 2` -> `p.ID = 2`) still decides the SQL. A value the cache key cannot compare (an array
+		// element, a mutable member of a static holder) is therefore a parameter, never a literal.
 		static readonly int[]          _foldedElements = [2];
 		static readonly List<int>      _foldedList     = [1];
 		static readonly FoldedSettings _foldedSettings = new() { Enabled = true };
@@ -728,6 +729,339 @@ namespace Tests.Linq
 		sealed class FoldedHolder
 		{
 			public int Value { get; init; }
+		}
+
+		static readonly string[]          _foldedParts     = ["a"];
+		static readonly int[]             _foldedSegmented = [2];
+		static readonly ArraySegment<int> _foldedSegment   = new(_foldedSegmented);
+		static readonly FoldedText        _foldedText      = new() { Text = "a" };
+		static readonly int[]             _foldedWrapped   = [2];
+		static readonly FoldedWrapper     _foldedWrapper   = new(_foldedWrapped);
+		static readonly FoldedReference   _foldedReference = new();
+		static readonly int?              _foldedNullable  = 2;
+		static readonly FoldedPoint       _foldedPoint     = new() { X = 2 };
+
+		struct FoldedPoint
+		{
+			public int X;
+		}
+
+		sealed class FoldedText
+		{
+			public string Text = "";
+
+			public override string ToString() => Text;
+		}
+
+		readonly struct FoldedWrapper(int[] values)
+		{
+			public int First => values[0];
+		}
+
+		sealed class FoldedReference
+		{
+			public object? Value = new();
+		}
+
+		// A static array read whole by a pure method is a parameter: the key holds only the field.
+		// Query-cache test: provider-independent.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
+		[QueryCacheTest]
+		public void FoldedStaticArrayReadWholeSeesMutation([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			IQueryable<int> Query()
+			{
+				return db.Person
+					.Where(p => string.Concat(_foldedParts) == "a" && p.ID == 2)
+					.Select(p => p.ID);
+			}
+
+			try
+			{
+				var query = Query();
+
+				query
+					.ToArray()
+					.ShouldBe([2]);
+
+				var missCount = query.GetCacheMissCount();
+
+				_foldedParts[0] = "b";
+
+				Query()
+					.ToArray()
+					.ShouldBeEmpty();
+
+				query
+					.GetCacheMissCount()
+					.ShouldBe(missCount);
+			}
+			finally
+			{
+				_foldedParts[0] = "a";
+			}
+		}
+
+		// Query-cache test: provider-independent.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
+		[QueryCacheTest]
+		public void FoldedStaticSegmentElementSeesMutation([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			IQueryable<int> Query()
+			{
+				return db.Person
+					.Where(p => _foldedSegment[0] > 0 && p.ID == 2)
+					.Select(p => p.ID);
+			}
+
+			try
+			{
+				var query = Query();
+
+				query
+					.ToArray()
+					.ShouldBe([2]);
+
+				var missCount = query.GetCacheMissCount();
+
+				_foldedSegmented[0] = 0;
+
+				Query()
+					.ToArray()
+					.ShouldBeEmpty();
+
+				query
+					.GetCacheMissCount()
+					.ShouldBe(missCount);
+			}
+			finally
+			{
+				_foldedSegmented[0] = 2;
+			}
+		}
+
+		// Query-cache test: provider-independent.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
+		[QueryCacheTest]
+		public void FoldedStaticObjectToStringSeesMutation([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			IQueryable<int> Query()
+			{
+				return db.Person
+					.Where(p => _foldedText.ToString() == "a" && p.ID == 2)
+					.Select(p => p.ID);
+			}
+
+			try
+			{
+				var query = Query();
+
+				query
+					.ToArray()
+					.ShouldBe([2]);
+
+				var missCount = query.GetCacheMissCount();
+
+				_foldedText.Text = "b";
+
+				Query()
+					.ToArray()
+					.ShouldBeEmpty();
+
+				query
+					.GetCacheMissCount()
+					.ShouldBe(missCount);
+			}
+			finally
+			{
+				_foldedText.Text = "a";
+			}
+		}
+
+		// A struct property can read state the struct references, so it is a parameter unless every field is immutable.
+		// Query-cache test: provider-independent.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
+		[QueryCacheTest]
+		public void FoldedStaticStructPropertySeesMutation([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			IQueryable<int> Query()
+			{
+				return db.Person
+					.Where(p => _foldedWrapper.First > 0 && p.ID == 2)
+					.Select(p => p.ID);
+			}
+
+			try
+			{
+				var query = Query();
+
+				query
+					.ToArray()
+					.ShouldBe([2]);
+
+				var missCount = query.GetCacheMissCount();
+
+				_foldedWrapped[0] = 0;
+
+				Query()
+					.ToArray()
+					.ShouldBeEmpty();
+
+				query
+					.GetCacheMissCount()
+					.ShouldBe(missCount);
+			}
+			finally
+			{
+				_foldedWrapped[0] = 2;
+			}
+		}
+
+		// Query-cache test: provider-independent.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
+		[QueryCacheTest]
+		public void FoldedStaticMutableReferenceNullTestSeesMutation([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			IQueryable<int> Query()
+			{
+				return db.Person
+					.Where(p => _foldedReference.Value == null && p.ID == 2)
+					.Select(p => p.ID);
+			}
+
+			var value = _foldedReference.Value;
+
+			try
+			{
+				Query()
+					.ToArray()
+					.ShouldBeEmpty();
+
+				_foldedReference.Value = null;
+
+				Query()
+					.ToArray()
+					.ShouldBe([2]);
+			}
+			finally
+			{
+				_foldedReference.Value = value;
+			}
+		}
+
+		// A Skip literal is a parameter, while the same hand-built constant also decides a fold; the fold is compared,
+		// so a Skip value with the same fold reuses the query and one that changes the fold rebuilds it.
+		// Query-cache test: provider-independent.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
+		[QueryCacheTest]
+		public void FoldedConstantBesideSkipParameter([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			IQueryable<int> Query(int value)
+			{
+				var p    = Expression.Parameter(typeof(Model.Person), "p");
+				var c    = Expression.Constant(value);
+				var body = Expression.OrElse(
+					Expression.GreaterThan(c, Expression.Constant(0)),
+					Expression.Equal(Expression.PropertyOrField(p, nameof(Model.Person.ID)), Expression.Constant(2)));
+
+				var ordered = db.Person.OrderBy(x => x.ID);
+
+				var where = Expression.Call(
+					typeof(Queryable),
+					nameof(Queryable.Where),
+					[typeof(Model.Person)],
+					ordered.Expression,
+					Expression.Quote(Expression.Lambda<Func<Model.Person, bool>>(body, p)));
+
+				var skip = Expression.Call(typeof(Queryable), nameof(Queryable.Skip), [typeof(Model.Person)], where, c);
+
+				return ordered.Provider
+					.CreateQuery<Model.Person>(skip)
+					.Select(x => x.ID);
+			}
+
+			var query = Query(1);
+
+			query
+				.ToArray()
+				.ShouldBe([2, 3, 4]);
+
+			var missCount = query.GetCacheMissCount();
+
+			Query(2)
+				.ToArray()
+				.ShouldBe([3, 4]);
+
+			query
+				.GetCacheMissCount()
+				.ShouldBe(missCount);
+
+			Query(0)
+				.ToArray()
+				.ShouldBe([2]);
+		}
+
+		// Which values the builder inlines: those the cache key determines stay literals, the rest are parameters.
+		// Query-cache test: provider-independent.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
+		public void FoldedValueLiteralOrParameter([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			db.Person
+				.Where(p => p.ID == _foldedElements[0])
+				.GetStatement()
+				.CollectParameters()
+				.Length
+				.ShouldBe(1);
+
+			db.Person
+				.Where(p => p.ID == _foldedSegment.Offset)
+				.GetStatement()
+				.CollectParameters()
+				.Length
+				.ShouldBe(1);
+
+			db.Person
+				.Where(p => _foldedSettings != null && p.ID == 2)
+				.GetStatement()
+				.CollectParameters()
+				.Length
+				.ShouldBe(0);
+
+			db.Person
+				.Where(p => _foldedNullable != null && p.ID == 2)
+				.GetStatement()
+				.CollectParameters()
+				.Length
+				.ShouldBe(0);
+
+			db.Person
+				.Where(p => p.ID == _foldedNullable)
+				.GetStatement()
+				.CollectParameters()
+				.Length
+				.ShouldBe(0);
+
+			// A field of a struct held in a static readonly field is a copy that cannot change.
+			db.Person
+				.Where(p => p.ID == _foldedPoint.X)
+				.GetStatement()
+				.CollectParameters()
+				.Length
+				.ShouldBe(0);
 		}
 
 		static Expression<Func<Model.Person, bool>> IdIsTwoWhen(Expression condition)
@@ -898,9 +1232,10 @@ namespace Tests.Linq
 				.ToArray()
 				.ShouldBeEmpty();
 
+			// The element is a parameter: the cached query reads the new value.
 			query
 				.GetCacheMissCount()
-				.ShouldBe(missCount + 1);
+				.ShouldBe(missCount);
 		}
 
 		// Query-cache test: provider-independent.
@@ -949,9 +1284,10 @@ namespace Tests.Linq
 				.ToArray()
 				.ShouldBeEmpty();
 
+			// The merged condition is a parameter: the cached query reads the new value.
 			query
 				.GetCacheMissCount()
-				.ShouldBe(missCount + 1);
+				.ShouldBe(missCount);
 		}
 
 		// Query-cache test: provider-independent.
