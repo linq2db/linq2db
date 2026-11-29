@@ -1,5 +1,4 @@
-﻿using System;
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using System.Linq;
 
 using LinqToDB;
@@ -1059,36 +1058,27 @@ namespace Tests.Linq
 		{
 			using var db = GetDataContext(context);
 
-			Action anonymous = () => _ = db.Child
-				.Select(c => new { V = LastDigit(c.ChildID) })
-				.Distinct()
-				.Count();
+			Assert.That(
+				() => db.Child
+					.Select(c => new { V = LastDigit(c.ChildID) })
+					.Distinct()
+					.Count(),
+				Throws.InstanceOf<LinqToDBException>().With.Message.Contains("could not be converted to SQL.").IgnoreCase);
 
-			Action scalar = () => _ = db.Child
-				.Select(c => LastDigit(c.ChildID))
-				.Distinct()
-				.Count();
+			Assert.That(
+				() => db.Child
+					.Select(c => LastDigit(c.ChildID))
+					.Distinct()
+					.Count(),
+				Throws.InstanceOf<LinqToDBException>().With.Message.Contains("could not be converted to SQL.").IgnoreCase);
 
-			Action afterTake = () => _ = db.Child
-				.Select(c => LastDigit(c.ChildID))
-				.Distinct()
-				.Take(100)
-				.Count();
-
-			anonymous
-				.ShouldThrow<LinqToDBException>()
-				.Message
-				.ShouldContain("could not be converted to SQL.");
-
-			scalar
-				.ShouldThrow<LinqToDBException>()
-				.Message
-				.ShouldContain("could not be converted to SQL.");
-
-			afterTake
-				.ShouldThrow<LinqToDBException>()
-				.Message
-				.ShouldContain("could not be converted to SQL.");
+			Assert.That(
+				() => db.Child
+					.Select(c => LastDigit(c.ChildID))
+					.Distinct()
+					.Take(100)
+					.Count(),
+				Throws.InstanceOf<LinqToDBException>().With.Message.Contains("could not be converted to SQL.").IgnoreCase);
 		}
 
 		[Test]
@@ -1211,45 +1201,33 @@ namespace Tests.Linq
 		{
 			using var db = GetDataContext(context);
 
-			Action count = () => _ = db.Child
-				.Select(c => new { c.ParentID, Name = Label(c.ChildID) })
-				.Distinct()
-				.Count();
+			Assert.That(
+				() => db.Child
+					.Select(c => new { c.ParentID, Name = Label(c.ChildID) })
+					.Distinct()
+					.Count(),
+				Throws.InstanceOf<LinqToDBException>().With.Message.Contains("Label(").IgnoreCase);
 
-			Action sum = () => _ = db.Child
-				.Select(c => new { c.ParentID, Name = Label(c.ChildID) })
-				.Distinct()
-				.Sum(x => x.ParentID);
+			Assert.That(
+				() => db.Child
+					.Select(c => new { c.ParentID, Name = Label(c.ChildID) })
+					.Distinct()
+					.Sum(x => x.ParentID),
+				Throws.InstanceOf<LinqToDBException>().With.Message.Contains("Label(").IgnoreCase);
 
-			Action partialInputs = () => _ = db.Child
-				.Select(c => new { c.ParentID, Name = Label(c.ParentID, c.ChildID) })
-				.Distinct()
-				.Count();
+			Assert.That(
+				() => db.Child
+					.Select(c => new { c.ParentID, Name = Label(c.ParentID, c.ChildID) })
+					.Distinct()
+					.Count(),
+				Throws.InstanceOf<LinqToDBException>().With.Message.Contains("Label(").IgnoreCase);
 
-			Action associationKey = () => _ = db.Parent
-				.Select(p => new { p.Value1, Kids = p.Children.Select(c => c.ChildID).ToList() })
-				.Distinct()
-				.Count();
-
-			count
-				.ShouldThrow<LinqToDBException>()
-				.Message
-				.ShouldContain("Label(");
-
-			sum
-				.ShouldThrow<LinqToDBException>()
-				.Message
-				.ShouldContain("Label(");
-
-			partialInputs
-				.ShouldThrow<LinqToDBException>()
-				.Message
-				.ShouldContain("Label(");
-
-			associationKey
-				.ShouldThrow<LinqToDBException>()
-				.Message
-				.ShouldContain("Children");
+			Assert.That(
+				() => db.Parent
+					.Select(p => new { p.Value1, Kids = p.Children.Select(c => c.ChildID).ToList() })
+					.Distinct()
+					.Count(),
+				Throws.InstanceOf<LinqToDBException>().With.Message.Contains("Children").IgnoreCase);
 		}
 
 		[Test]
@@ -1262,7 +1240,11 @@ namespace Tests.Linq
 				.Distinct()
 				.Count();
 
-			count.ShouldBe(Parent.Select(p => p.ParentID).Distinct().Count());
+			count.ShouldBe(
+				Parent
+					.Select(p => p.ParentID)
+					.Distinct()
+					.Count());
 		}
 
 		[Test]
