@@ -1145,7 +1145,7 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6526")]
-		public void DecimalBesideWidenedIntegerKeepsItsScale([DataSources] string context)
+		public void DecimalBesideWidenedIntegerKeepsItsFraction([DataSources] string context)
 		{
 			var factor = 1.5m;
 
@@ -1174,6 +1174,24 @@ namespace Tests.Linq
 				tb.Count(x => x.Value < 3.5).ShouldBe(1);
 				tb.Count(x => x.Value < 3.5m).ShouldBe(1);
 				tb.Count(x => x.Value == 3.5).ShouldBe(0);
+			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6526")]
+		public void FractionalValueComparedWithWidenedNullableIntegerKeepsItsType([DataSources] string context)
+		{
+			var limit  = 3.5;
+			var dlimit = 3.5m;
+			var big    = 5_000_000_000L;
+
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(NumberWideningTable.Data);
+
+			using (Assert.EnterMultipleScope())
+			{
+				tb.Count(x => x.Nullable < limit).ShouldBe(1);
+				tb.Count(x => x.Nullable < dlimit).ShouldBe(1);
+				tb.Count(x => x.Nullable < big).ShouldBe(1);
 			}
 		}
 
