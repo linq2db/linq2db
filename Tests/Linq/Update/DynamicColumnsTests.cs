@@ -11,7 +11,6 @@ using Tests.Model;
 namespace Tests.xUpdate
 {
 	[TestFixture]
-	[Order(10000)]
 	public class DynamicColumnsTests : TestBase
 	{
 		// Introduced to ensure that we process not only constants in column names
@@ -161,6 +160,53 @@ namespace Tests.xUpdate
 
 			[DynamicColumnsStore]
 			public IDictionary<string, object> ExtendedProperties { get; set; } = null!;
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1268")]
+		public void InsertWithDynamicColumnFromFluentProperty([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllClickHouse)] string context)
+		{
+			var ms = new MappingSchema();
+			var builder = new FluentMappingBuilder(ms);
+			builder.Entity<DynamicColumnStoreRecord>()
+				.Property(x => Sql.Property<bool>(x, "IsDeleted"))
+				.Build();
+
+			using (var db = GetDataContext(context, ms))
+			using (db.CreateLocalTable<DynamicColumnFullRecord>())
+			{
+				var obj1 = new DynamicColumnStoreRecord { Id = 1, Name = "Some1" };
+				obj1.Values.Add("IsDeleted", true);
+				db.Insert(obj1);
+
+				var obj2 = new DynamicColumnStoreRecord { Id = 2, Name = "Some2" };
+				db.Insert(obj2);
+
+				var loaded1 = db.GetTable<DynamicColumnStoreRecord>().First(e => e.Name == "Some1");
+				Assert.That(loaded1.Values["IsDeleted"], Is.True);
+
+				var loaded2 = db.GetTable<DynamicColumnStoreRecord>().First(e => e.Name == "Some2");
+				Assert.That(loaded2.Values["IsDeleted"], Is.False);
+			}
+		}
+
+		[Table("DynamicColumnTable")]
+		sealed class DynamicColumnFullRecord
+		{
+			[Column]
+			         public int     Id        { get; set; }
+			[Column] public string? Name      { get; set; }
+			[Column] public bool    IsDeleted { get; set; }
+		}
+
+		[Table("DynamicColumnTable")]
+		sealed class DynamicColumnStoreRecord
+		{
+			[Column]
+			         public int     Id        { get; set; }
+			[Column] public string? Name      { get; set; }
+
+			[DynamicColumnsStore]
+			public Dictionary<string, object> Values { get; set; } = new Dictionary<string, object>();
 		}
 	}
 }

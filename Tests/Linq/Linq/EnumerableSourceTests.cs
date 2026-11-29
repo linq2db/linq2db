@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 
 using LinqToDB;
+using LinqToDB.Data;
 using LinqToDB.Mapping;
 
 using NUnit.Framework;
@@ -55,7 +56,7 @@ namespace Tests.Linq
 
 		[Test, QueryCacheTest]
 		public void InnerJoinArray(
-			[DataSources(TestProvName.AllAccess, ProviderName.DB2, TestProvName.AllInformix)] string context, [Values(1, 2)] int iteration)
+			[DataSources(TestProvName.AllNativeAccess, ProviderName.DB2, TestProvName.AllInformix)] string context, [Values(1, 2)] int iteration)
 		{
 			var doe = "Doe";
 			using var db = GetDataContext(context);
@@ -81,7 +82,7 @@ namespace Tests.Linq
 
 		[Test, QueryCacheTest]
 		public void InnerJoinArray2(
-			[DataSources(TestProvName.AllAccess, ProviderName.DB2, TestProvName.AllInformix)] string context, [Values(1, 2)] int iteration)
+			[DataSources(TestProvName.AllNativeAccess, ProviderName.DB2, TestProvName.AllInformix)] string context, [Values(1, 2)] int iteration)
 		{
 			var doe = "Doe";
 			using var db = GetDataContext(context);
@@ -107,7 +108,7 @@ namespace Tests.Linq
 
 		[Test, QueryCacheTest]
 		public void InnerJoinArray3(
-			[DataSources(TestProvName.AllAccess, ProviderName.DB2, TestProvName.AllInformix)] string context, [Values(1, 2)] int iteration)
+			[DataSources(TestProvName.AllNativeAccess, ProviderName.DB2, TestProvName.AllInformix)] string context, [Values(1, 2)] int iteration)
 		{
 			var doe = "Doe";
 
@@ -140,7 +141,7 @@ namespace Tests.Linq
 
 		[Test, QueryCacheTest]
 		public void InnerJoinArray4(
-			[DataSources(TestProvName.AllAccess, ProviderName.DB2, TestProvName.AllInformix)] string context, [Values(1, 2)] int iteration)
+			[DataSources(TestProvName.AllNativeAccess, ProviderName.DB2, TestProvName.AllInformix)] string context, [Values(1, 2)] int iteration)
 		{
 			var doe = "Doe";
 			var arr = new[] { "Janet", "Doe", "John", doe };
@@ -174,7 +175,7 @@ namespace Tests.Linq
 
 		[Test, QueryCacheTest]
 		public void InnerJoinArray5(
-			[DataSources(TestProvName.AllAccess, ProviderName.DB2, TestProvName.AllInformix)] string context, [Values(1, 2)] int iteration)
+			[DataSources(TestProvName.AllNativeAccess, ProviderName.DB2, TestProvName.AllInformix)] string context, [Values(1, 2)] int iteration)
 		{
 			var doe = "Doe";
 
@@ -204,7 +205,7 @@ namespace Tests.Linq
 
 		[Test, QueryCacheTest]
 		public void InnerJoinArray6(
-			[DataSources(TestProvName.AllAccess, TestProvName.AllPostgreSQL9)] string context, [Values(1, 2)] int iteration)
+			[DataSources(TestProvName.AllNativeAccess, TestProvName.AllPostgreSQL9)] string context, [Values(1, 2)] int iteration)
 		{
 			using var db = GetDataContext(context);
 			var cacheMiss = db.Person.GetCacheMissCount();
@@ -402,7 +403,7 @@ namespace Tests.Linq
 
 		[Test, QueryCacheTest]
 		public void InnerJoinClassArray(
-			[DataSources(TestProvName.AllAccess, ProviderName.DB2, TestProvName.AllInformix)] string context, [Values(1, 2)] int iteration)
+			[DataSources(TestProvName.AllNativeAccess, ProviderName.DB2, TestProvName.AllInformix)] string context, [Values(1, 2)] int iteration)
 		{
 			using var db = GetDataContext(context);
 			var cacheMiss = db.Person.GetCacheMissCount();
@@ -429,7 +430,7 @@ namespace Tests.Linq
 
 		[Test, QueryCacheTest]
 		public void InnerJoinAnonymousClassRecords(
-			[DataSources(TestProvName.AllAccess, ProviderName.DB2, TestProvName.AllInformix)] string context, [Values(1, 2)] int iteration)
+			[DataSources(TestProvName.AllNativeAccess, ProviderName.DB2, TestProvName.AllInformix)] string context, [Values(1, 2)] int iteration)
 		{
 			using var db = GetDataContext(context);
 			var cacheMiss = db.Person.GetCacheMissCount();
@@ -456,7 +457,7 @@ namespace Tests.Linq
 
 		[Test, QueryCacheTest]
 		public void InnerJoinClassRecords(
-			[DataSources(TestProvName.AllAccess, ProviderName.DB2, TestProvName.AllInformix)] string context, [Values(1, 2)] int iteration)
+			[DataSources(TestProvName.AllNativeAccess, ProviderName.DB2, TestProvName.AllInformix)] string context, [Values(1, 2)] int iteration)
 		{
 			using var db = GetDataContext(context);
 			var cacheMiss = db.Person.GetCacheMissCount();
@@ -486,7 +487,7 @@ namespace Tests.Linq
 
 		[Test, QueryCacheTest]
 		public void InnerJoinClassRecordsCache(
-			[DataSources(TestProvName.AllAccess, ProviderName.DB2, TestProvName.AllInformix)] string context,
+			[DataSources(TestProvName.AllNativeAccess, ProviderName.DB2, TestProvName.AllInformix)] string context,
 			[Values(1, 2)] int iteration)
 		{
 			using var db = GetDataContext(context);
@@ -530,7 +531,7 @@ namespace Tests.Linq
 
 		[Test, QueryCacheTest]
 		public void Projection(
-			[DataSources(TestProvName.AllAccess, ProviderName.DB2, TestProvName.AllInformix)] string context,
+			[DataSources(TestProvName.AllNativeAccess, ProviderName.DB2, TestProvName.AllInformix)] string context,
 			[Values(1, 2)] int iteration)
 		{
 			using var db = GetDataContext(context);
@@ -550,7 +551,7 @@ namespace Tests.Linq
 
 		[Test, QueryCacheTest]
 		public void NestingProperties(
-			[DataSources(TestProvName.AllAccess, ProviderName.DB2, TestProvName.AllInformix)] string context,
+			[DataSources(TestProvName.AllNativeAccess, ProviderName.DB2, TestProvName.AllInformix)] string context,
 			[Values(1, 2)]                                                                    int    iteration)
 		{
 			using var db = GetDataContext(context);
@@ -572,7 +573,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void ExpressionProjection(
-			[DataSources(TestProvName.AllAccess, ProviderName.DB2, TestProvName.AllInformix)] string context,
+			[DataSources(TestProvName.AllNativeAccess, ProviderName.DB2, TestProvName.AllInformix)] string context,
 			[Values(1, 2)] int iteration)
 		{
 			using var db = GetDataContext(context);
@@ -622,7 +623,7 @@ namespace Tests.Linq
 					return true;
 				}
 
-				if (obj.GetType() != GetType())
+				if (obj.GetType() != typeof(TableToInsert))
 				{
 					return false;
 				}
@@ -637,7 +638,7 @@ namespace Tests.Linq
 		}
 
 		[Test, QueryCacheTest]
-		public void InsertTest([DataSources(TestProvName.AllAccess, ProviderName.DB2, TestProvName.AllInformix)] string context, [Values(1, 2)] int iteration)
+		public void InsertTest([DataSources(TestProvName.AllNativeAccess, ProviderName.DB2, TestProvName.AllInformix)] string context, [Values(1, 2)] int iteration)
 		{
 			using var db = GetDataContext(context);
 			using var table = db.CreateLocalTable<TableToInsert>();
@@ -670,7 +671,7 @@ namespace Tests.Linq
 		[ThrowsRequiresCorrelatedSubquery(simple: true)]
 		public void UpdateTest(
 			[DataSources(
-				TestProvName.AllAccess,
+				TestProvName.AllNativeAccess,
 				TestProvName.AllClickHouse,
 				ProviderName.DB2,
 				TestProvName.AllSybase,
@@ -711,7 +712,7 @@ namespace Tests.Linq
 		[ThrowsRequiresCorrelatedSubquery(simple: true)]
 		[Test, QueryCacheTest]
 		public void DeleteTest(
-			[DataSources(TestProvName.AllAccess, TestProvName.AllSybase, TestProvName.AllSybase, TestProvName.AllInformix, TestProvName.AllClickHouse)] string context,
+			[DataSources(TestProvName.AllNativeAccess, TestProvName.AllSybase, TestProvName.AllSybase, TestProvName.AllInformix, TestProvName.AllClickHouse)] string context,
 			[Values(1, 2)] int iteration)
 		{
 			var records = new TableToInsert[]
@@ -807,7 +808,7 @@ namespace Tests.Linq
 
 		[ThrowsRequiresCorrelatedSubquery(simple: true)]
 		[Test, QueryCacheTest]
-		public void SubQuery([DataSources(TestProvName.AllClickHouse, TestProvName.AllAccess, ProviderName.DB2, TestProvName.AllSybase, TestProvName.AllSybase, TestProvName.AllInformix)] string context, [Values(1, 2)] int iteration)
+		public void SubQuery([DataSources(TestProvName.AllClickHouse, TestProvName.AllNativeAccess, ProviderName.DB2, TestProvName.AllSybase, TestProvName.AllSybase, TestProvName.AllInformix)] string context, [Values(1, 2)] int iteration)
 		{
 			var records = new TableToInsert[]
 			{
@@ -857,7 +858,7 @@ namespace Tests.Linq
 		[Test, QueryCacheTest]
 		public void StringSubQuery(
 			[DataSources(
-				TestProvName.AllAccess,
+				TestProvName.AllNativeAccess,
 				TestProvName.AllClickHouse,
 				ProviderName.DB2,
 				TestProvName.AllSybase,
@@ -897,7 +898,7 @@ namespace Tests.Linq
 
 		[ThrowsRequiresCorrelatedSubquery(simple: true)]
 		[Test]
-		public void StaticEnumerable([DataSources(TestProvName.AllClickHouse, TestProvName.AllAccess, ProviderName.DB2, TestProvName.AllSybase, TestProvName.AllSybase, TestProvName.AllInformix)] string context)
+		public void StaticEnumerable([DataSources(TestProvName.AllClickHouse, TestProvName.AllNativeAccess, ProviderName.DB2, TestProvName.AllSybase, TestProvName.AllSybase, TestProvName.AllInformix)] string context)
 		{
 			using var db = GetDataContext(context);
 			var query = db.Person.Where(p => IdValues.Any(v => v == p.ID));
@@ -913,7 +914,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void NullConstantProjection(
-			[DataSources(TestProvName.AllAccess, ProviderName.DB2, TestProvName.AllSybase,
+			[DataSources(TestProvName.AllNativeAccess, ProviderName.DB2, TestProvName.AllSybase,
 				TestProvName.AllSybase, TestProvName.AllInformix)]
 			string context, [Values(1, 2)] int iteration)
 		{
@@ -935,7 +936,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void ConstantProjection(
-			[DataSources(TestProvName.AllAccess, ProviderName.DB2, TestProvName.AllSybase,
+			[DataSources(TestProvName.AllNativeAccess, ProviderName.DB2, TestProvName.AllSybase,
 				TestProvName.AllSybase, TestProvName.AllInformix)]
 			string context, [Values(1, 2)] int iteration)
 		{
@@ -957,7 +958,7 @@ namespace Tests.Linq
 
 #if NET8_0_OR_GREATER
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/3665")]
-		public void Issue3665Test1([DataSources(TestProvName.AllAccess)] string context)
+		public void EnumValuesArrayCrossJoin([DataSources(TestProvName.AllNativeAccess)] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -972,7 +973,7 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/3665")]
-		public void Issue3665Test2([DataSources(TestProvName.AllAccess)] string context)
+		public void EnumValuesInlineCrossJoin([DataSources(TestProvName.AllNativeAccess)] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -991,7 +992,7 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/3665")]
-		public void Issue3665Test3([DataSources(TestProvName.AllAccess)] string context)
+		public void UnmappedEnumValuesArrayCrossJoin([DataSources(TestProvName.AllNativeAccess)] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1006,7 +1007,7 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/3665")]
-		public void Issue3665Test4([DataSources(TestProvName.AllAccess)] string context)
+		public void UnmappedEnumValuesInlineCrossJoin([DataSources(TestProvName.AllNativeAccess)] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1019,7 +1020,7 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/3665")]
-		public void Issue3665Test5([DataSources(TestProvName.AllAccess)] string context)
+		public void EnumValuesCrossJoinSelectValue([DataSources(TestProvName.AllNativeAccess)] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1031,5 +1032,74 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 #endif
+
+		sealed class NullableRow
+		{
+			public int     Id    { get; set; }
+			public int?    Value { get; set; }
+			public string? Name  { get; set; }
+		}
+
+		// a NULL in the first row is what a VALUES source takes its column type from on some engines
+		[Test]
+		public void NullInFirstRow([DataSources(TestProvName.AllNativeAccess, ProviderName.DB2, TestProvName.AllInformix)] string context)
+		{
+			NullableRow[] rows =
+			[
+				new() { Id = 1, Value = null, Name = "a"  },
+				new() { Id = 2, Value = 2,    Name = null },
+			];
+
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Person
+				join r in rows on p.ID equals r.Id
+				orderby r.Id
+				select new { r.Id, r.Value, r.Name };
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3847")]
+		public void DictionaryAsQueryableInProjectionSubqueries([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllPostgreSQL)] string configuration)
+		{
+			using var db = GetDataContext(
+				configuration,
+				new FluentMappingBuilder()
+					.Entity<DictionaryLookupOrder>()
+						.HasTableName("DictionaryLookupOrder")
+					.Build()
+					.MappingSchema);
+			using (db.CreateLocalTable<DictionaryLookupOrder>())
+			{
+				var _lastCheck = new Dictionary<Guid, DateTime>();
+				var _nextCheck = new Dictionary<Guid, DateTime>();
+				_lastCheck.Add(TestData.Guid1, TestData.DateTime);
+				_lastCheck.Add(TestData.Guid2, TestData.DateTime);
+				_lastCheck.Add(TestData.Guid3, TestData.DateTime);
+				_nextCheck.Add(TestData.Guid4, TestData.DateTime);
+				_nextCheck.Add(TestData.Guid5, TestData.DateTime);
+				IQueryable<KeyValuePair<Guid, DateTime>> lastcheckquery = _lastCheck.AsQueryable();
+				IQueryable<KeyValuePair<Guid, DateTime>> nextcheckquery = _nextCheck.AsQueryable();
+
+				var qry = from outfeed in db.GetTable<DictionaryLookupOrder>()
+						  select new
+						  {
+							  OutfeedTransportOrder = outfeed,
+							  LastCheck = lastcheckquery.Where(x => x.Key == outfeed.Id).Select(x => (DateTime?)x.Value).FirstOrDefault(),
+							  NextCheck = nextcheckquery.Where(x => x.Key == outfeed.Id).Select(x => (DateTime?)x.Value).FirstOrDefault(),
+
+						  };
+
+				var d = qry.ToList();
+				var sql = ((DataConnection)db).LastQuery;
+			}
+		}
+
+		public class DictionaryLookupOrder
+		{
+			public virtual Guid Id { get; set; }
+		}
 	}
 }
