@@ -530,6 +530,7 @@ namespace Tests.Linq
 
 		#region Union with Take/Skip on parent
 
+		// Informix: a CTE with parameterized SKIP / FIRST fails when referenced more than once (#6523).
 		[Test]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Error_OrderBy_in_Derived)]
 		public void Select_Union_ParentWithTake(
@@ -3914,7 +3915,7 @@ namespace Tests.Linq
 		}
 
 		// A CteUnion query that pages shares its SelectQuery with the CTE body, which is why it skips finalization.
-		// Informix rejects that query's parameterized SKIP / FIRST ("Too many or too few host variables given"), as in Select_Union_ParentWithTake.
+		// Informix rejects a CTE with parameterized SKIP / FIRST that is referenced more than once (#6523).
 		[Test]
 		[ThrowsCannotBeConverted(TestProvName.AllSybase)]
 		public void NestedInPagedDetachedCollection_RootIsOptimized([DataSources(TestProvName.AllNativeAccess, TestProvName.AllInformix)] string context, [Values(0, 1)] int skip)
