@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.Linq.Expressions;
 
+using LinqToDB.Expressions;
 using LinqToDB.Internal.Expressions;
 using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.SqlQuery;
@@ -89,14 +90,35 @@ namespace LinqToDB.Internal.Linq.Builder
 			// whatever the parent computes. Materialize such a value as a column instead. Everything else keeps
 			// expanding below: a member arriving as a placeholder rather than as its own expression is not what the
 			// other Expand callers read - the keyed eager-load strategy stops recognizing its dependencies (#5867).
+			//
+			// A DISTINCT is the same kind of boundary for a computed value: its row set is defined by the values it
+			// projects, so a caller that re-evaluates the value from its operands asks for those operands, and an
+			// operand added to the DISTINCT list changes which rows it keeps (the eager-load key, #6541). A plain
+			// column passes through unchanged: its operand is the projected value itself.
 			if (flags.IsExpand()
-				&& Builder.BuildSqlExpression(SubQuery, corrected) is SqlPlaceholderExpression sqlValue
-				&& QueryHelper.ContainsAggregationOrWindowFunction(sqlValue.Sql))
+				&& Builder.BuildSqlExpression(SubQuery, corrected) is SqlPlaceholderExpression sqlValue)
 			{
-				return Builder.UpdateNesting(this, sqlValue);
+				if (QueryHelper.ContainsAggregationOrWindowFunction(sqlValue.Sql))
+				{
+					return Builder.UpdateNesting(this, sqlValue);
+				}
+
+				// The column is identified by this member, so that whoever rebuilds the value from its path reads the
+				// column too.
+				if (IsComputedDistinctValue(sqlValue.Sql))
+				{
+					return Builder.UpdateNesting(this, sqlValue.WithPath(path));
+				}
 			}
 
 			var result = Builder.BuildExpression(SubQuery, corrected);
+
+			// The same holds for a computed value inside a larger expansion, such as the key of an association
+			// navigated from a DISTINCT row: lift it to a column here, so that the expansion reads the DISTINCT list.
+			if (flags.IsExpand() && SelectQuery.Select.IsDistinct)
+			{
+				result = new ComputedDistinctValueVisitor(this).Visit(result)!;
+			}
 
 			if (flags.IsTraverse() || flags.IsAggregationRoot() || flags.IsTable() || flags.IsAssociationRoot() || flags.IsRoot() || flags.IsSubquery())
 			{
@@ -120,6 +142,65 @@ namespace LinqToDB.Internal.Linq.Builder
 			result = SequenceHelper.ReplaceContext(result, SubQuery, this);
 
 			return result;
+		}
+
+		bool IsComputedDistinctValue(ISqlExpression sql)
+		{
+			if (!SelectQuery.Select.IsDistinct || QueryHelper.IsConstantFast(sql))
+			{
+				return false;
+			}
+
+			var underlying = QueryHelper.GetUnderlyingExpression(QueryHelper.UnwrapNullablity(sql));
+
+			if (underlying != null)
+			{
+				underlying = QueryHelper.UnwrapNullablity(underlying);
+			}
+
+			return underlying is not SqlField;
+		}
+
+		// A self-contained scalar sub-expression over this subquery's source (it references a context and binds no
+		// lambda parameter of its own) whose value is computed rather than a plain column.
+		bool TryBuildComputedDistinctValue(Expression expression, out SqlPlaceholderExpression placeholder)
+		{
+			placeholder = null!;
+
+			if (expression is ContextRefExpression or SqlPlaceholderExpression or LambdaExpression
+				|| !Builder.MappingSchema.IsScalarType(expression.Type))
+			{
+				return false;
+			}
+
+			if (expression.Find(static e => e is ContextRefExpression) == null
+				|| expression.Find(static e => e is ParameterExpression) != null)
+			{
+				return false;
+			}
+
+			if (Builder.BuildSqlExpression(SubQuery, expression) is not SqlPlaceholderExpression sqlValue
+				|| !IsComputedDistinctValue(sqlValue.Sql))
+			{
+				return false;
+			}
+
+			placeholder = sqlValue;
+
+			return true;
+		}
+
+		sealed class ComputedDistinctValueVisitor(SubQueryContext owner) : ExpressionVisitorBase
+		{
+			public override Expression? Visit(Expression? node)
+			{
+				if (node != null && owner.TryBuildComputedDistinctValue(node, out var placeholder))
+				{
+					return placeholder;
+				}
+
+				return base.Visit(node);
+			}
 		}
 
 		public virtual  bool NeedsSubqueryForComparison => false;
