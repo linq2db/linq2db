@@ -486,7 +486,9 @@ namespace Tests.Infrastructure
 		{
 			var context = BuildContext(nameof(WithoutSetUpTearDown.GatedFailure));
 
-			var result = new ActiveIssueAttribute(6174).Wrap(new ThrowingCommand(context.CurrentTest)).Execute(context);
+			var result = new ActiveIssueAttribute(6174)
+				.Wrap(new ThrowingCommand(context.CurrentTest))
+				.Execute(context);
 
 			result.ResultState.Status.ShouldBe(TestStatus.Inconclusive);
 			result.Message.ShouldContain("Known issue");
@@ -498,7 +500,9 @@ namespace Tests.Infrastructure
 		{
 			var context = BuildContext(nameof(WithoutSetUpTearDown.GatedFailureWithAnotherMessage));
 
-			var result = new ActiveIssueAttribute(6174).Wrap(new ThrowingCommand(context.CurrentTest)).Execute(context);
+			var result = new ActiveIssueAttribute(6174)
+				.Wrap(new ThrowingCommand(context.CurrentTest))
+				.Execute(context);
 
 			result.ResultState.Status.ShouldBe(TestStatus.Failed);
 			result.Message.ShouldContain("Expected");
