@@ -277,22 +277,40 @@ namespace LinqToDB.Internal.Linq.Builder
 						carriedKey = GenerateKeyExpression(keyLeaves, 0);
 					}
 
+					// The keys become the rows of a VALUES source. A single key that can be NULL is a NULL record
+					// there, which a VALUES source cannot hold, although the child predicate may well match it
+					// (`c.FK == p.Key || p.Key == null`). Such keys travel wrapped, as the one member of a record.
+					var sourceType      = keyType;
+					var sourceParameter = keyParameter;
+
+					if (mainKeys.Length == 1 && keyType.IsNullableOrReferenceType)
+					{
+						sourceType      = typeof(NullableKeyRecord<>).MakeGenericType(keyType);
+						sourceParameter = Expression.Parameter(sourceType, keyParameter.Name);
+						sourceExpr      = Expression.Call(_wrapNullableKeysMethodInfo.MakeGenericMethod(keyType), sourceExpr);
+
+						var keyValue = Expression.Field(sourceParameter, nameof(NullableKeyRecord<>.item));
+
+						correctedSequenceWithLocalKey = correctedSequenceWithLocalKey.Replace(keyParameter, keyValue);
+						carriedKey                    = keyValue;
+					}
+
 					var keyDetailExpression = Expression.New(
 						keyDetailType.GetConstructorEx([keyType, detailType])!,
 						carriedKey,
 						detailParameter);
-					var selector = Expression.Lambda(keyDetailExpression, keyParameter, detailParameter);
+					var selector = Expression.Lambda(keyDetailExpression, sourceParameter, detailParameter);
 
 					var detailSelector = _buildSelectManyDetailSelectorInfo
-						.MakeGenericMethod(keyType, detailType)
-						.InvokeExt<LambdaExpression>(null, new object[] { correctedSequenceWithLocalKey, keyParameter });
+						.MakeGenericMethod(sourceType, detailType)
+						.InvokeExt<LambdaExpression>(null, new object[] { correctedSequenceWithLocalKey, sourceParameter });
 
 					Expression sourceQuery = Expression.Call(
-						Methods.Queryable.AsQueryable.MakeGenericMethod(keyType),
+						Methods.Queryable.AsQueryable.MakeGenericMethod(sourceType),
 						sourceExpr);
 
 					childQueryCall = Expression.Call(
-						Methods.Queryable.SelectManyProjection.MakeGenericMethod(keyType, detailType, keyDetailType),
+						Methods.Queryable.SelectManyProjection.MakeGenericMethod(sourceType, detailType, keyDetailType),
 						sourceQuery, Expression.Quote(detailSelector), Expression.Quote(selector));
 				}
 
@@ -808,6 +826,32 @@ namespace LinqToDB.Internal.Linq.Builder
 		// the value is unused there, so return null.
 		static TKey[]? GetKeysAt<TKey>(SqlCommandExecutionContext? context, int index)
 			=> context != null ? (TKey[]?)context.GetResult(index) : null;
+
+		// A single nullable key as a VALUES record: the record is never null, its one column can be. The
+		// member is named as the column of a bare scalar VALUES source, so the SQL does not change.
+		sealed class NullableKeyRecord<TKey>
+		{
+			public TKey item = default!;
+		}
+
+		static readonly MethodInfo _wrapNullableKeysMethodInfo =
+			typeof(ExpressionBuilder).GetMethod(nameof(WrapNullableKeys), BindingFlags.Static | BindingFlags.NonPublic)
+			?? throw new InvalidOperationException();
+
+		static NullableKeyRecord<TKey>[]? WrapNullableKeys<TKey>(TKey[]? keys)
+		{
+			if (keys == null)
+				return null;
+
+			var records = new NullableKeyRecord<TKey>[keys.Length];
+
+			for (var i = 0; i < keys.Length; i++)
+			{
+				records[i] = new NullableKeyRecord<TKey> { item = keys[i] };
+			}
+
+			return records;
+		}
 
 		static readonly MethodInfo _buildKeyedQueryKeysSourceMethodInfo =
 			typeof(ExpressionBuilder).GetMethod(nameof(BuildKeyedQueryKeysSource), BindingFlags.Static | BindingFlags.NonPublic)

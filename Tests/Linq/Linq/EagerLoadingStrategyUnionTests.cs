@@ -3879,6 +3879,13 @@ namespace Tests.Linq
 			[Column]             public int? ParentKey { get; set; }
 		}
 
+		[Table]
+		sealed class NullKeyIntChild
+		{
+			[Column, PrimaryKey] public int Id        { get; set; }
+			[Column]             public int ParentKey { get; set; }
+		}
+
 		static void AssertNullKeyed(
 			IEnumerable<(int ParentID, int? Key, int?[] Children)> result,
 			IEnumerable<(int ParentID, int? Key, int?[] Children)> expected)
@@ -4045,6 +4052,52 @@ namespace Tests.Linq
 			var expected = parents
 				.Select(p => (p.Id, p.Key, children
 					.Where(c => compareNulls == CompareNulls.LikeClr ? c.ParentKey == p.Key : c.ParentKey != null && c.ParentKey == p.Key)
+					.Select(c => (int?)c.Id)
+					.ToArray()));
+
+			AssertNullKeyed(result.Select(r => (r.Id, r.Key, r.Children.ToArray())), expected);
+		}
+
+		[Test]
+		public void CteUnion_NullParentKeyNonNullableChildKey(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context,
+			[Values(CompareNulls.LikeClr, CompareNulls.LikeSql)] CompareNulls compareNulls,
+			[Values(EagerLoadingStrategy.CteUnion, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy,
+			[Values] bool orKeyIsNull)
+		{
+			NullKeyParent[] parents =
+			[
+				new() { Id = 1, Key = 1    },
+				new() { Id = 2, Key = null },
+				new() { Id = 3, Key = 3    },
+			];
+
+			NullKeyIntChild[] children =
+			[
+				new() { Id = 10, ParentKey = 1 },
+				new() { Id = 11, ParentKey = 1 },
+				new() { Id = 30, ParentKey = 3 },
+			];
+
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy).UseCompareNulls(compareNulls));
+
+			using var tParent = db.CreateLocalTable(parents);
+			using var tChild  = db.CreateLocalTable(children);
+
+			// The child key is not nullable: `c.ParentKey == p.Key` matches nothing for a NULL parent key, while
+			// `|| p.Key == null` matches every child for it.
+			var result = tParent
+				.Select(p => new
+				{
+					p.Id,
+					p.Key,
+					Children = tChild.Where(c => c.ParentKey == p.Key || orKeyIsNull && p.Key == null).Select(c => (int?)c.Id).ToList(),
+				})
+				.ToList();
+
+			var expected = parents
+				.Select(p => (p.Id, p.Key, children
+					.Where(c => c.ParentKey == p.Key || orKeyIsNull && p.Key == null)
 					.Select(c => (int?)c.Id)
 					.ToArray()));
 
