@@ -566,7 +566,7 @@ namespace Tests.Linq
 			var aliasBase = IdentifiersHelper.TruncateIdentifier(
 				service,
 				IdentifierKind.Alias,
-				service.CorrectAlias("abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefFirst"));
+				service.CorrectAlias("abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefFirst"));
 
 			var sql = query
 				.ToSqlQuery()
