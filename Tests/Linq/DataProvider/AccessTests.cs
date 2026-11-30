@@ -788,7 +788,6 @@ namespace Tests.DataProvider
 			"char =",
 			"char &",
 			"char '",
-			"char \"",
 			"char @",
 			"char #",
 			"char %",
@@ -814,12 +813,14 @@ namespace Tests.DataProvider
 			"char \n",
 		];
 
-		// These two divide the drivers: OleDb accepts both, ODBC rejects 'char ?' by name and reads 'char {'
-		// back as something else.
+		// These divide the drivers: OleDb accepts them, ODBC rejects 'char ?' by name, reads 'char {' back as
+		// something else, and turns a pair of double quotes anywhere in a statement into brackets, so linq2db
+		// refuses 'char "' over ODBC.
 		private static readonly string[] _identifiersRejectedByOdbc =
 		[
 			"char ?",
 			"char {",
+			"char \"",
 		];
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/3893")]
@@ -836,7 +837,7 @@ namespace Tests.DataProvider
 		}
 
 		[ActiveIssue(3893, Configuration = TestProvName.AllAccessOdbc,
-			Details = "no-declaration: the two arms fail differently and neither can be targeted by argument: 'char ?' is rejected by name, while 'char {' is created and then read back under a different name, so it fails the assertion rather than throwing. OleDb accepts both, which is why this is scoped to the ODBC driver - both of them, Jet as well as ACE.")]
+			Details = "no-declaration: the arms fail differently and none can be targeted by argument: 'char ?' is rejected by name, 'char {' is created and then read back under a different name, so it fails the assertion rather than throwing, and 'char \"' is refused by linq2db's ODBC builder. OleDb accepts all three, which is why this is scoped to the ODBC driver - both of them, Jet as well as ACE.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/3893")]
 		public void SpecialCharactersInColumnName_RejectedByOdbc([IncludeDataSources(TestProvName.AllAccess)] string context, [ValueSource(nameof(_identifiersRejectedByOdbc))] string columName)
 		{
