@@ -81,20 +81,32 @@ namespace LinqToDB.Remote
 
 		#region ILinqService Members
 
-		[SuppressMessage("AsyncUsage", "AsyncFixer04:Fire-and-forget async call inside an using block", Justification = "False positive")]
-		public virtual Task<LinqServiceInfo> GetInfoAsync(string? configuration, CancellationToken cancellationToken = default)
+		public virtual async Task<LinqServiceInfo> GetInfoAsync(string? configuration, CancellationToken cancellationToken = default)
 		{
 			using var ctx = CreateDataContext(configuration);
 
 			var serviceProvider = ((IInfrastructure<IServiceProvider>)ctx.DataProvider).Instance;
 
 			// the client previews with what the server would execute with
-			ctx.EnsureIdentifierCharsets(forPreview: false);
+			string? identifierCharsets;
 
-			return Task.FromResult(new LinqServiceInfo()
+			try
+			{
+				await ctx.EnsureIdentifierCharsetsAsync(forPreview: false, cancellationToken).ConfigureAwait(false);
+
+				identifierCharsets = ctx.IdentifierCharsets?.ToWireString();
+			}
+			catch (Exception exception) when (!IsCancelled(cancellationToken))
+			{
+				// the database is unreachable: the client previews ASCII aliases and asks again, GetInfo does not fail
+				HandleException(exception);
+				identifierCharsets = IdentifierCharsets.Failed.ToWireString();
+			}
+
+			return new LinqServiceInfo()
 			{
 				IdentifierServiceType    = serviceProvider.GetRequiredService<IIdentifierService>().GetType().AssemblyQualifiedName!,
-				IdentifierCharsets       = ctx.IdentifierCharsets?.ToWireString(),
+				IdentifierCharsets       = identifierCharsets,
 				MappingSchemaType        = ctx.DataProvider.MappingSchema.GetType().AssemblyQualifiedName!,
 				MethodCallTranslatorType = serviceProvider.GetRequiredService<IMemberTranslator>().GetType().AssemblyQualifiedName!,
 				MemberConverterType      = serviceProvider.GetRequiredService<IMemberConverter>().GetType().AssemblyQualifiedName!,
@@ -103,7 +115,7 @@ namespace LinqToDB.Remote
 				SqlOptimizerType         = ctx.DataProvider.GetSqlOptimizer(ctx.Options).GetType().AssemblyQualifiedName!,
 				SqlProviderFlags         = ctx.DataProvider.SqlProviderFlags,
 				SupportedTableOptions    = ctx.DataProvider.SupportedTableOptions,
-			});
+			};
 		}
 
 		public async Task<int> ExecuteNonQueryAsync(

@@ -124,7 +124,7 @@ namespace LinqToDB.Internal.DataProvider.Firebird
 		// The option describes the connection charset; lengths stay counted in the UTF-8 metadata charset.
 		internal override Encoding? GetIdentifierEncoding(DataOptions options) => options.FindOrDefault(FirebirdOptions.Default).IdentifierEncoding;
 
-		internal override IdentifierCharsets? ResolveIdentifierCharsets(DataConnection dataConnection, bool probe)
+		protected internal override IdentifierCharsets? ResolveIdentifierCharsets(DataConnection dataConnection, bool probe)
 		{
 			return GetIdentifierEncoding(dataConnection.Options) is { } encoding
 				? new IdentifierCharsets(IdentifierCharset.FromEncoding(encoding), IdentifierCharset.Unicode)

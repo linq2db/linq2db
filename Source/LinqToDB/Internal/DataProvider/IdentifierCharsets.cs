@@ -15,8 +15,19 @@ namespace LinqToDB.Internal.DataProvider
 		/// </summary>
 		public static IdentifierCharsets Unknown { get; } = new(IdentifierCharset.Unknown, IdentifierCharset.Unknown);
 
-		// Equal to Unknown, told apart by reference: no answer for this render only (a preview on a cold key, no key yet).
-		internal static IdentifierCharsets Provisional { get; } = new(IdentifierCharset.Unknown, IdentifierCharset.Unknown);
+		/// <summary>
+		/// No answer for this render only - an SQL preview on a cold key, or no connection key yet: ASCII aliases, and the
+		/// rendered SQL is not cached. Equal to <see cref="Unknown"/> by value and told apart by reference, which holds
+		/// only on the value a provider or detector returns (a <c>with</c> copy or a value-keyed cache gives an equal
+		/// instance that is not this one).
+		/// </summary>
+		public static IdentifierCharsets Provisional { get; } = new(IdentifierCharset.Unknown, IdentifierCharset.Unknown);
+
+		/// <summary>
+		/// Reading the charsets failed: ASCII aliases. Equal to <see cref="Unknown"/> by value and told apart by reference,
+		/// as <see cref="Provisional"/>.
+		/// </summary>
+		public static IdentifierCharsets Failed { get; } = new(IdentifierCharset.Unknown, IdentifierCharset.Unknown);
 
 		/// <summary>
 		/// Both charsets <see cref="IdentifierCharset.Unicode"/>.
@@ -28,12 +39,30 @@ namespace LinqToDB.Internal.DataProvider
 		/// </summary>
 		public static IdentifierCharsets Of(IdentifierCharset charset) => new(charset, charset);
 
-		internal string ToWireString() => Transport.ToWireString() + ";" + Length.ToWireString();
+		// A trailing ";!" marks an unreliable answer (a failed read, no answer yet): the remote client does not cache it.
+		const string UnreliableMarker = ";!";
 
-		internal static IdentifierCharsets? FromWireString(string? value)
+		internal string ToWireString()
 		{
+			var value = Transport.ToWireString() + ";" + Length.ToWireString();
+
+			return ReferenceEquals(this, Failed) || ReferenceEquals(this, Provisional) ? value + UnreliableMarker : value;
+		}
+
+		internal static IdentifierCharsets? FromWireString(string? value) => FromWireString(value, out _);
+
+		internal static IdentifierCharsets? FromWireString(string? value, out bool unreliable)
+		{
+			unreliable = false;
+
 			if (value == null)
 				return null;
+
+			if (value.EndsWith(UnreliableMarker, StringComparison.Ordinal))
+			{
+				unreliable = true;
+				value      = value.Substring(0, value.Length - UnreliableMarker.Length);
+			}
 
 			var idx = value.IndexOf(';', StringComparison.Ordinal);
 

@@ -512,9 +512,19 @@ namespace LinqToDB.Internal.DataProvider
 		protected virtual  IMemberConverter   CreateMemberConverter()   => new LegacyMemberConverterBase();
 		protected virtual  IIdentifierService CreateIdentifierService() => new DefaultIdentifierService();
 
-		// Charsets for the context's generated identifiers; null: they do not depend on a database charset. probe: false for
-		// an SQL preview, which never opens a connection; IdentifierCharsets.Provisional then means "no answer yet".
-		internal virtual IdentifierCharsets? ResolveIdentifierCharsets(DataConnection dataConnection, bool probe) => null;
+		/// <summary>
+		/// Charsets the database behind <paramref name="dataConnection"/> applies to generated identifiers, asked before
+		/// the context's first SQL render. A provider whose aliases depend on them typically answers its options'
+		/// encoding when set, else its detector's
+		/// <see cref="ProviderDetectorBase{TProvider,TVersion}.GetIdentifierCharsets(DataConnection, bool)"/>.
+		/// </summary>
+		/// <param name="dataConnection">The context about to render SQL.</param>
+		/// <param name="probe"><see langword="false"/> for an SQL preview, which must not open a connection: answer
+		/// <see cref="IdentifierCharsets.Provisional"/> when nothing is known yet.</param>
+		/// <returns><see langword="null"/> (the default) when the provider's identifiers do not depend on a database
+		/// charset; <see cref="IdentifierCharsets.Provisional"/> for no answer in this render; else the answer, which the
+		/// context keeps for its life.</returns>
+		protected internal virtual IdentifierCharsets? ResolveIdentifierCharsets(DataConnection dataConnection, bool probe) => null;
 
 		// The provider's IdentifierEncoding option; UseOptions re-resolves the charsets only when it changes.
 		internal virtual Encoding? GetIdentifierEncoding(DataOptions options) => null;

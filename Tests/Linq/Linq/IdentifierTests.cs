@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Data.Common;
 using System.Diagnostics;
 using System.Linq;
@@ -11,6 +12,7 @@ using System.Threading.Tasks;
 using System.Transactions;
 
 using LinqToDB;
+using LinqToDB.Async;
 using LinqToDB.Data;
 using LinqToDB.DataProvider;
 using LinqToDB.DataProvider.PostgreSQL;
@@ -1230,9 +1232,9 @@ namespace Tests.Linq
 			}
 		}
 
-		// TO-33, A-5: a probe that fails on a busy connection backs off for the failure window, then the key reads again.
+		// TO-33, A-6: a probe that fails on a busy connection is that context's failure - the next idle context reads again.
 		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772"), NonParallelizable]
-		public void TestIdentifierCharsetBusyConnectionBacksOff([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
+		public void TestIdentifierCharsetBusyConnectionNotCached([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
 		{
 			var key      = FreshKey(context);
 			var provider = OptionsFor(context, key).ConnectionOptions.DataProvider!;
@@ -1271,14 +1273,7 @@ namespace Tests.Linq
 						.ShouldNotContain("親");
 				}
 
-				using (var idle = new DataConnection(supplied))
-					AliasSql(idle)
-						.ShouldNotContain("親");
-
-				counter.Count.ShouldBe(1);
-
-				DatabaseInfoCache.FailedDetectionExpiration = TimeSpan.Zero;
-
+				// the window is still an hour: a busy-connection failure was not cached for the key
 				using (var idle = new DataConnection(supplied))
 					AliasSql(idle)
 						.ShouldContain("親");
@@ -1289,6 +1284,328 @@ namespace Tests.Linq
 			{
 				DatabaseInfoCache.FailedDetectionExpiration = expiration;
 			}
+		}
+
+		// Supplies the password only on the async open, as an access-token interceptor would.
+		sealed class AsyncPasswordInterceptor(string password) : ConnectionInterceptor
+		{
+			public override Task ConnectionOpeningAsync(ConnectionEventData eventData, DbConnection connection, CancellationToken cancellationToken)
+			{
+				if (!connection.ConnectionString.Contains("Password=", StringComparison.OrdinalIgnoreCase))
+					connection.ConnectionString += ";Password=" + password;
+
+				return Task.CompletedTask;
+			}
+		}
+
+		// A fresh key whose password only AsyncPasswordInterceptor supplies.
+		(string Key, string Password) KeyWithoutPassword(string context)
+		{
+			var builder  = new DbConnectionStringBuilder { ConnectionString = FreshKey(context) };
+			var password = (string)builder["Password"];
+
+			builder.Remove("Password");
+
+			return (builder.ConnectionString, password);
+		}
+
+		static DataOptions TracingSql(DataOptions options, List<string> sql)
+		{
+			return options.UseTracing(info =>
+			{
+				DataConnection.DefaultOnTraceConnection(info);
+
+				if (info.TraceInfoStep == TraceInfoStep.BeforeExecute && info.SqlText is { } text)
+					lock (sql)
+						sql.Add(text);
+			});
+		}
+
+		// TO-39, A-6: every async entry opens asynchronously before probing a cold key, so an async-only interceptor works
+		// (PostgreSQL: a password the interceptor supplies, a UTF8 database whose aliases show the probe ran).
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772"), NonParallelizable]
+		[UsesRemoteContext]
+		public async Task TestIdentifierCharsetAsyncEntries(
+			[IncludeDataSources(TestProvName.AllPostgreSQL)] string context,
+			[Values("ToList", "Insert", "Identity", "Eager", "EagerNoTransaction", "RemoteToList", "RemoteInsert", "RemoteIdentity")] string entry)
+		{
+			using var setup    = GetDataConnection(context);
+			using var children = setup.CreateLocalTable<Child>("ChildAsyncEntry");
+			using var persons  = setup.CreateLocalTable<Person>("PersonAsyncEntry");
+
+			var (key, password) = KeyWithoutPassword(context);
+
+			var sql     = new List<string>();
+			var options = TracingSql(OptionsFor(context, key), sql)
+				.UseInterceptor(new AsyncPasswordInterceptor(password))
+				.UseCombinedCommands(entry.StartsWith("Eager", StringComparison.Ordinal))
+				// the load transaction opens the connection before the eager runner; without it the runner meets it closed
+				.UseEagerLoadingTransaction(entry != "EagerNoTransaction");
+
+			if (entry.StartsWith("Remote", StringComparison.Ordinal))
+			{
+				using var backend = new DataConnection(options);
+				using var remote  = new RewritingRemoteDataContext(backend, NewName("Test.AsyncEntry."), typeof(PostgreSQLIdentifierService).AssemblyQualifiedName!);
+
+				// GetInfo resolves the key; cleared, the server's own async entry meets it cold
+				PreviewAliasSql(remote);
+				DatabaseInfoCache.ClearAll();
+
+				await RunAsyncEntry(remote, entry.Substring("Remote".Length));
+			}
+			else
+			{
+				using var db = new DataConnection(options);
+
+				await RunAsyncEntry(db, entry);
+			}
+
+			lock (sql)
+				sql.ShouldContain(text => text.Contains("親", StringComparison.Ordinal));
+		}
+
+		static async Task RunAsyncEntry(IDataContext db, string entry)
+		{
+			var parents = db.GetTable<Parent>();
+
+			switch (entry)
+			{
+				case "ToList":
+					await AliasQuery(db)
+						.ToListAsync();
+					break;
+
+				case "Insert":
+					await
+					(
+						from 親 in parents
+						where 親.ParentID == 1
+						select 親
+					)
+					.InsertAsync(db.GetTable<Child>().TableName("ChildAsyncEntry"), 親 => new Child { ParentID = 親.ParentID, ChildID = 9001 });
+					break;
+
+				case "Identity":
+					await
+					(
+						from 親 in db.GetTable<Person>()
+						where 親.ID == 1
+						select 親
+					)
+					.InsertWithInt32IdentityAsync(db.GetTable<Person>().TableName("PersonAsyncEntry"), 親 => new Person { FirstName = 親.FirstName, LastName = 親.LastName, Gender = 親.Gender });
+					break;
+
+				case "Eager":
+				case "EagerNoTransaction":
+				{
+					var withChildren = parents
+						.LoadWith(p => p.Children);
+
+					await
+					(
+						from 親 in withChildren
+						where 親.ParentID == 1
+						select 親
+					)
+					.ToListAsync();
+					break;
+				}
+			}
+		}
+
+		// TO-39, A-6: a read that fails after the async open is the database's - it backs off for the failure window.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772"), NonParallelizable]
+		public async Task TestIdentifierCharsetAsyncFailedReadBacksOff([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
+		{
+			var key      = FreshKey(context);
+			var provider = OptionsFor(context, key).ConnectionOptions.DataProvider!;
+			var options  = FailingReadOptions(provider, key, new FailingCharsetReadProfiler());
+
+			var expiration = DatabaseInfoCache.FailedDetectionExpiration;
+
+			using var counter = new ProbeCounter();
+
+			try
+			{
+				DatabaseInfoCache.FailedDetectionExpiration = TimeSpan.FromHours(1);
+
+				for (var i = 0; i < 2; i++)
+				{
+					using var db = new DataConnection(options);
+
+					await AliasQuery(db)
+						.ToListAsync();
+
+					db.LastQuery
+						.ShouldNotBeNull()
+						.ShouldNotContain("親");
+				}
+
+				counter.Count.ShouldBe(1);
+			}
+			finally
+			{
+				DatabaseInfoCache.FailedDetectionExpiration = expiration;
+			}
+		}
+
+		// TO-40, A-6: a server answer that is a failure is not cached by the remote client, which asks again.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772"), NonParallelizable]
+		[UsesRemoteContext]
+		public void TestRemote_UnreliableAnswerNotCached([IncludeDataSources(false, TestProvName.AllPostgreSQL)] string context, [Values] bool failedRead)
+		{
+			var key           = FreshKey(context);
+			var provider      = OptionsFor(context, key).ConnectionOptions.DataProvider!;
+			var profiler      = new FailingCharsetReadProfiler();
+			var configuration = NewName("Test.Unreliable.");
+			var infos         = 0;
+			var failNext      = true;
+
+			// (a) the server's probe open refused once; (b) the server's read refused until switched off
+			var options = failedRead
+				? FailingReadOptions(provider, key, profiler)
+				: OptionsFor(context, key)
+					.UseBeforeConnectionOpened(_ =>
+					{
+						if (failNext)
+						{
+							failNext = false;
+							throw new InvalidOperationException("probe open refused");
+						}
+					});
+
+			var expiration = DatabaseInfoCache.FailedDetectionExpiration;
+
+			try
+			{
+				DatabaseInfoCache.FailedDetectionExpiration = TimeSpan.FromHours(1);
+
+				using var backend = new DataConnection(options);
+
+				string Preview()
+				{
+					using var remote = new RewritingRemoteDataContext(backend, configuration, typeof(PostgreSQLIdentifierService).AssemblyQualifiedName!, _ => infos++);
+
+					return PreviewAliasSql(remote);
+				}
+
+				Preview()
+					.ShouldNotContain("親");
+
+				if (failedRead)
+				{
+					// (d) a cached failure inside the window is still marked: the client asks again and still previews ASCII
+					Preview()
+						.ShouldNotContain("親");
+
+					profiler.Fail                               = false;
+					DatabaseInfoCache.FailedDetectionExpiration = TimeSpan.Zero;
+				}
+
+				Preview()
+					.ShouldContain("親");
+
+				infos.ShouldBe(failedRead ? 3 : 2);
+			}
+			finally
+			{
+				DatabaseInfoCache.FailedDetectionExpiration = expiration;
+			}
+		}
+
+		// TO-40(c), A-6: a marked answer is parsed whole - its Length charset counts the alias - and is not cached.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772")]
+		[UsesRemoteContext]
+		public void TestRemote_MarkedAnswerParsed([IncludeDataSources(false, TestProvName.AllPostgreSQL)] string context)
+		{
+			using var backend = new DataConnection(OptionsFor(context, GetConnectionString(context)));
+
+			var configuration = NewName("Test.Marked.");
+			var infos         = 0;
+
+			// 20 Latin-1 bytes: kept whole when Length is Latin-1, cut when it is Unknown (4 bytes each, 80 > 63)
+			const string Alias = "éééééééééééééééééééé";
+
+			for (var i = 0; i < 2; i++)
+			{
+				using var remote = new RewritingRemoteDataContext(backend, configuration, typeof(PostgreSQLIdentifierService).AssemblyQualifiedName!, info =>
+				{
+					infos++;
+					info.IdentifierCharsets = "28591;28591;!";
+				});
+
+				(
+					from éééééééééééééééééééé in remote.GetTable<Parent>()
+					from x in remote.GetTable<Child>()
+					where x.ParentID >= éééééééééééééééééééé.ParentID
+					select éééééééééééééééééééé.ParentID
+				)
+				.ToSqlQuery()
+				.Sql
+				.ShouldContain(Alias);
+			}
+
+			infos.ShouldBe(2);
+		}
+
+		// TO-41, A-6: a provider outside linq2db wires its own detector through the public members.
+		sealed class Latin1Detector : ProviderDetectorBase<Latin1Detector.Provider, Latin1Detector.Version>
+		{
+			public enum Provider { Default }
+			public enum Version  { AutoDetect, V1 }
+
+			public Latin1Detector() : base(Version.AutoDetect, Version.V1)
+			{
+			}
+
+			public override IDataProvider? DetectProvider(ConnectionOptions options)                                          => null;
+			public override IDataProvider  GetDataProvider(ConnectionOptions options, Provider provider, Version version)      => throw new NotSupportedException();
+			protected override Version?    DetectServerVersion(DbConnection connection, DbTransaction? transaction)           => Version.V1;
+			protected override DbConnection CreateConnection(Provider provider, string connectionString)                     => throw new NotSupportedException();
+
+			protected override IdentifierCharsets? DetectIdentifierCharsets(DbConnection connection, DbTransaction? transaction, Version? serverVersion)
+				=> IdentifierCharsets.Of(IdentifierCharset.FromCodePage(28591));
+		}
+
+		sealed class ExternalPostgreSQLProvider() : PostgreSQLDataProvider("ExternalPostgreSQL", PostgreSQLVersion.v15)
+		{
+			static readonly Latin1Detector _detector = new();
+
+			protected override IdentifierCharsets? ResolveIdentifierCharsets(DataConnection dataConnection, bool probe)
+				=> _detector.GetIdentifierCharsets(dataConnection, probe);
+		}
+
+		// TO-41, A-6: a provider outside linq2db (a PostgreSQL subclass) answers through the public detector API.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772"), NonParallelizable]
+		public void TestIdentifierCharsetExternalProvider([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
+		{
+			var options = new DataOptions()
+				.UseConnectionString(new ExternalPostgreSQLProvider(), FreshKey(context));
+
+			using var counter = new ProbeCounter();
+			using var db      = new DataConnection(options);
+
+			PreviewAliasSql(db)
+				.ShouldNotContain("親");
+
+			counter.Count.ShouldBe(0);
+
+			ResolveCharsets(db);
+
+			counter.Count.ShouldBe(1);
+
+			var sql =
+				(
+					from é in db.GetTable<Parent>()
+					from 親 in db.GetTable<Child>()
+					where 親.ParentID >= é.ParentID
+					select é.ParentID
+				)
+				.ToSqlQuery()
+				.Sql;
+
+			sql.ShouldContain("é");
+			sql.ShouldNotContain("親");
 		}
 
 		// TO-34, A-5: a cold-key probe inside the context's own transaction reads the startup parameters, no SQL.
@@ -1612,9 +1929,9 @@ namespace Tests.Linq
 			counter.Count.ShouldBe(0);
 		}
 
-		// TO-12, A-5: a failed probe answers ASCII aliases for the failure window, then the next context reads again.
+		// TO-12a, A-6: a refused probe open is that context's failure - not cached, the next context reads again.
 		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772"), NonParallelizable]
-		public void TestIdentifierCharsetProbeFailureRetried([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
+		public void TestIdentifierCharsetRefusedOpenNotCached([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
 		{
 			var failNext = true;
 			var options  = OptionsFor(context, FreshKey(context))
@@ -1635,6 +1952,67 @@ namespace Tests.Linq
 			{
 				DatabaseInfoCache.FailedDetectionExpiration = TimeSpan.FromHours(1);
 
+				using (var db = new DataConnection(options))
+				{
+					AliasSql(db)
+						.ShouldNotContain("親");
+				}
+
+				using (var db = new DataConnection(options))
+				{
+					AliasSql(db)
+						.ShouldContain("親");
+				}
+
+				counter.Count.ShouldBe(2);
+			}
+			finally
+			{
+				DatabaseInfoCache.FailedDetectionExpiration = expiration;
+			}
+		}
+
+		// Fails the SHOW server_encoding read of a wrapped connection - a read the database refuses.
+		sealed class FailingCharsetReadProfiler : IDbProfiler
+		{
+			public bool Fail = true;
+
+			public bool IsActive => true;
+
+			public void ExecuteStart(IDbCommand profiledDbCommand, SqlExecuteType executeType)
+			{
+				if (Fail && profiledDbCommand is DbCommand command && command.CommandText.Contains("server_encoding", StringComparison.Ordinal))
+					throw new InvalidOperationException("server_encoding read refused");
+			}
+
+			public void ExecuteFinish(IDbCommand profiledDbCommand, SqlExecuteType executeType, DbDataReader? reader) { }
+			public void ReaderFinish (IDataReader reader)                                                              { }
+			public void OnError      (IDbCommand profiledDbCommand, SqlExecuteType executeType, Exception exception)  { }
+		}
+
+		static DataOptions FailingReadOptions(IDataProvider provider, string key, FailingCharsetReadProfiler profiler)
+		{
+			return new DataOptions()
+				.UseConnectionFactory(provider, _ => new ProfiledDbConnection(provider.CreateConnection(key), profiler));
+		}
+
+		// TO-12b, A-6: a read the database refuses on a connection the probe opened backs off for the failure window.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772"), NonParallelizable]
+		public void TestIdentifierCharsetFailedReadBacksOff([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
+		{
+			var key      = FreshKey(context);
+			var provider = OptionsFor(context, key).ConnectionOptions.DataProvider!;
+			var profiler = new FailingCharsetReadProfiler();
+			var options  = FailingReadOptions(provider, key, profiler);
+
+			var expiration = DatabaseInfoCache.FailedDetectionExpiration;
+
+			using var counter = new ProbeCounter();
+
+			try
+			{
+				DatabaseInfoCache.FailedDetectionExpiration = TimeSpan.FromHours(1);
+
 				for (var i = 0; i < 2; i++)
 				{
 					using var db = new DataConnection(options);
@@ -1645,6 +2023,7 @@ namespace Tests.Linq
 
 				counter.Count.ShouldBe(1);
 
+				profiler.Fail                               = false;
 				DatabaseInfoCache.FailedDetectionExpiration = TimeSpan.Zero;
 
 				using (var db = new DataConnection(options))
@@ -2097,22 +2476,25 @@ namespace Tests.Linq
 			readonly string      _configuration;
 			readonly string      _identifierServiceType;
 
+			readonly Action<LinqServiceInfo>? _onInfo;
+
 			// ConfigurationInfo is cached process-wide per configuration string, so each case uses its own
-			// name; BackendLinqService ignores it.
-			public RewritingRemoteDataContext(DataConnection backend, string configuration, string identifierServiceType)
+			// name; BackendLinqService ignores it. onInfo sees (and may rewrite) each GetInfo answer.
+			public RewritingRemoteDataContext(DataConnection backend, string configuration, string identifierServiceType, Action<LinqServiceInfo>? onInfo = null)
 				: base(new DataOptions()
 					.UseConfiguration(configuration))
 			{
 				_backendOptions        = backend.Options;
 				_configuration         = configuration;
 				_identifierServiceType = identifierServiceType;
+				_onInfo                = onInfo;
 			}
 
 			protected override string ContextIDPrefix => _configuration;
 
 			protected override ILinqService GetClient()
 			{
-				return new RewritingClient(new BackendLinqService(_backendOptions), _identifierServiceType);
+				return new RewritingClient(new BackendLinqService(_backendOptions), _identifierServiceType, _onInfo);
 			}
 
 			sealed class BackendLinqService : LinqService
@@ -2121,7 +2503,8 @@ namespace Tests.Linq
 
 				public BackendLinqService(DataOptions options)
 				{
-					_options = options;
+					_options     = options;
+					AllowUpdates = true;
 				}
 
 				public override DataConnection CreateDataContext(string? configuration) => new (_options);
@@ -2129,13 +2512,15 @@ namespace Tests.Linq
 
 			sealed class RewritingClient : ILinqService, IDisposable
 			{
-				readonly ILinqService _inner;
-				readonly string       _identifierServiceType;
+				readonly ILinqService             _inner;
+				readonly string                   _identifierServiceType;
+				readonly Action<LinqServiceInfo>? _onInfo;
 
-				public RewritingClient(ILinqService inner, string identifierServiceType)
+				public RewritingClient(ILinqService inner, string identifierServiceType, Action<LinqServiceInfo>? onInfo)
 				{
 					_inner                 = inner;
 					_identifierServiceType = identifierServiceType;
+					_onInfo                = onInfo;
 				}
 
 				public string? RemoteClientTag { get => _inner.RemoteClientTag; set => _inner.RemoteClientTag = value; }
@@ -2151,6 +2536,8 @@ namespace Tests.Linq
 						.ConfigureAwait(false);
 
 					info.IdentifierServiceType = _identifierServiceType;
+
+					_onInfo?.Invoke(info);
 
 					return info;
 				}

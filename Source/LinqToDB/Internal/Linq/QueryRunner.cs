@@ -2,6 +2,7 @@
 using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Data;
 using System.Data.Common;
 using System.Diagnostics;
 using System.Linq;
@@ -983,7 +984,7 @@ namespace LinqToDB.Internal.Linq
 
 					// A cache built for the OTHER backend is unusable (batch and concat shapes are not interchangeable).
 					var charsets = dataConnection.IdentifierCharsets;
-						var cache    = _query.QueryInfo.EagerCommandCache?.Find(charsets) is { } c && c.WasBatch == useBatch ? c : null;
+					var cache    = _query.QueryInfo.EagerCommandCache?.Find(charsets) is { } c && c.WasBatch == useBatch ? c : null;
 
 					// The render / split / bind machinery is CombinedReaderBatch's; what stays here is eager-specific — the
 					// self-executing preambles, the group ordering they impose, and the terminal main query.
@@ -1005,7 +1006,7 @@ namespace LinqToDB.Internal.Linq
 						var scenario = new PreparedScenario(steps, groups, templates, useBatch);
 
 						_query.QueryInfo.EagerCommandCache = _query.QueryInfo.EagerCommandCache is { } byCharsets
-							? byCharsets.With(charsets, scenario) ?? byCharsets
+							? byCharsets.With(charsets, scenario)
 							: CharsetKeyedCache<PreparedScenario>.Of(charsets, scenario);
 					}
 
@@ -1074,10 +1075,27 @@ namespace LinqToDB.Internal.Linq
 					var context        = new SqlCommandExecutionContext(_harvesters.Length, _parameters);
 					var dataConnection = GetDataConnection(_dataContext);
 
-					// before BuildPlan's lock: a cold key probes here
-					dataConnection.EnsureIdentifierCharsets(forPreview: false);
+					// before BuildPlan's lock: a cold key opens asynchronously and probes here; a connection opened for that is
+					// not left open by a render that throws (EF Core's external connection)
+					var connectionWasClosed = dataConnection.CurrentConnection is not { State: ConnectionState.Open };
 
-					var (steps, groups, commandByGroup) = BuildPlan(dataConnection, context);
+					(ExecutionStep[] Steps, SqlCommandGroup[] Groups, CombinedCommand?[] CommandByGroup) plan;
+
+					try
+					{
+						await dataConnection.EnsureIdentifierCharsetsAsync(forPreview: false, cancellationToken).ConfigureAwait(false);
+
+						plan = BuildPlan(dataConnection, context);
+					}
+					catch
+					{
+						if (connectionWasClosed && dataConnection.CurrentConnection is { State: ConnectionState.Open })
+							await dataConnection.CloseAsync().ConfigureAwait(false);
+
+						throw;
+					}
+
+					var (steps, groups, commandByGroup) = plan;
 
 					// See the sync GetEnumerator: suppress CloseAfterUse while the shared combined reader is walked (each
 					// harvest / the main stream materializes through a nested runner whose dispose would otherwise Close() the

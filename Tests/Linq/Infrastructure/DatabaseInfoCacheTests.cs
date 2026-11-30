@@ -57,8 +57,12 @@ namespace Tests.Infrastructure
 				return VersionA.V1;
 			}
 
+			public int CharsetCalls;
+
 			protected override IdentifierCharsets? DetectIdentifierCharsets(DbConnection connection, DbTransaction? transaction, VersionA? serverVersion)
 			{
+				Interlocked.Increment(ref CharsetCalls);
+
 				if (ThrowCharsets)
 					throw new InvalidOperationException("charset read failed");
 
@@ -133,6 +137,35 @@ namespace Tests.Infrastructure
 					.ShouldBe(VersionA.V1);
 
 			// the failed charset read is an answer (Unknown): the version is not probed again
+			detector.VersionCalls.ShouldBe(1);
+		}
+
+		// TO-26(m), A-6: a charset read failing on a caller's already-open connection inside a version probe is not the
+		// database's answer: the version stays covered, and the charset route reads again.
+		[Test]
+		public void CharsetFailureOnOpenSuppliedConnectionIsReadAgain()
+		{
+			var detector   = new DetectorA { ThrowCharsets = true };
+			var connection = new TestNoopConnection(NewKey());
+
+			connection.Open();
+
+			detector
+				.DetectSupplied(connection)
+				.ShouldBe(VersionA.V1);
+
+			detector.ThrowCharsets = false;
+
+			var options = new DataOptions()
+				.UseConnection(new TestNoopProvider(), connection);
+
+			using var db = new DataConnection(options);
+
+			detector
+				.GetIdentifierCharsets(db, probe: true)
+				.ShouldBe(IdentifierCharsets.Unicode);
+
+			detector.CharsetCalls.ShouldBe(2);
 			detector.VersionCalls.ShouldBe(1);
 		}
 

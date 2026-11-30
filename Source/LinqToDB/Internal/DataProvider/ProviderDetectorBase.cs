@@ -62,7 +62,7 @@ namespace LinqToDB.Internal.DataProvider
 		/// <param name="VersionProbed">Whether <paramref name="Version"/> was asked; an entry created for the charsets alone
 		/// never supplies a version.</param>
 		/// <param name="IdentifierCharsets">Charsets the database applies to identifiers; <see langword="null"/> when this
-		/// detector does not answer that question, <see cref="IdentifierCharsets.Unknown"/> when reading them failed.</param>
+		/// detector does not answer that question, <see cref="IdentifierCharsets.Failed"/> when reading them failed.</param>
 		public sealed record DatabaseInfo(TVersion? Version, bool VersionProbed, IdentifierCharsets? IdentifierCharsets);
 
 		[Flags]
@@ -72,8 +72,10 @@ namespace LinqToDB.Internal.DataProvider
 			Charsets = 2,
 		}
 
-		// What one probe answered; CharsetsFailedAt is set when its charset read failed (retried after the failure window).
-		sealed record SlotValue(DatabaseInfo Info, DateTime? CharsetsFailedAt);
+		// What one probe answered. CharsetsFailedAt: the database could not answer (retried after the failure window).
+		// CharsetsProvisional: the read failed for the context's own connection (already open or busy, or its open refused)
+		// - kept by that context only, never covering the charsets for the key.
+		sealed record SlotValue(DatabaseInfo Info, DateTime? CharsetsFailedAt, bool CharsetsProvisional = false);
 
 		// One slot per database; it supplies only the facts it was created to answer, a failed charset read only within the
 		// failure window. The outcome is produced inside the Lazy, so whoever sees IsValueCreated sees it.
@@ -87,10 +89,13 @@ namespace LinqToDB.Internal.DataProvider
 				if (!Answers.HasFlag(facts))
 					return false;
 
-				return !facts.HasFlag(Facts.Charsets)
-					|| !Lazy.IsValueCreated
-					|| Lazy.Value.CharsetsFailedAt is not { } failedAt
-					|| DateTime.UtcNow - failedAt < DatabaseInfoCache.FailedDetectionExpiration;
+				if (!facts.HasFlag(Facts.Charsets) || !Lazy.IsValueCreated)
+					return true;
+
+				var value = Lazy.Value;
+
+				return !value.CharsetsProvisional
+					&& (value.CharsetsFailedAt is not { } failedAt || DateTime.UtcNow - failedAt < DatabaseInfoCache.FailedDetectionExpiration);
 			}
 
 			public Facts Effective => (Covers(Facts.Version) ? Facts.Version : 0) | (Covers(Facts.Charsets) ? Facts.Charsets : 0);
@@ -211,8 +216,10 @@ namespace LinqToDB.Internal.DataProvider
 				}
 				catch
 				{
-					// ASCII aliases until the failure window passes; the version is kept
-					return new(new(version, true, IdentifierCharsets.Unknown), DateTime.UtcNow);
+					// the version is kept; a connection the caller had open (busy, EF Core's) leaves the charsets unanswered
+					return wasClosed
+						? new(new(version, true, IdentifierCharsets.Failed), DateTime.UtcNow)
+						: new(new(version, true, IdentifierCharsets.Failed), null, CharsetsProvisional: true);
 				}
 			}
 			finally
@@ -222,10 +229,18 @@ namespace LinqToDB.Internal.DataProvider
 			}
 		}
 
-		// Charsets for the context: the no-I/O answer, else the cached one, else - when probe is set - a probe on the
-		// context's own connection. IdentifierCharsets.Provisional: no answer for this render (a preview on a cold key, no
-		// key yet, a re-entrant call); the caller renders ASCII aliases and does not keep it. Does not throw.
-		internal IdentifierCharsets GetIdentifierCharsets(DataConnection dataConnection, bool probe)
+		/// <summary>
+		/// Charsets the database behind <paramref name="dataConnection"/> applies to generated identifiers: the answer
+		/// <see cref="GetIdentifierCharsets(string)"/> gives without I/O, else the cached one, else - when
+		/// <paramref name="probe"/> is set - a probe on the context's own connection through
+		/// <see cref="DetectIdentifierCharsets"/>. Does not throw.
+		/// </summary>
+		/// <param name="dataConnection">The context whose database is asked.</param>
+		/// <param name="probe"><see langword="false"/> for an SQL preview, which never opens a connection.</param>
+		/// <returns>The charsets; <see cref="IdentifierCharsets.Provisional"/> when there is no answer for this render
+		/// (a preview on a cold key, a re-entrant call); <see cref="IdentifierCharsets.Failed"/> when reading them failed.
+		/// Both render ASCII aliases.</returns>
+		public IdentifierCharsets GetIdentifierCharsets(DataConnection dataConnection, bool probe)
 		{
 			if (GetIdentifierCharsets(dataConnection.ConnectionString) is { } direct)
 				return direct;
@@ -272,7 +287,21 @@ namespace LinqToDB.Internal.DataProvider
 						: IdentifierCharsets.Provisional;
 				}
 
-				return GetOrProbe(key, Facts.Charsets, Facts.Charsets, () => ProbeCharsets(() => dataConnection.ProbeOnConnection(ReadCharsets)), aliasKey).Info.IdentifierCharsets ?? IdentifierCharsets.Unknown;
+				var contextCaused = false;
+
+				var value = GetOrProbe(
+					key,
+					Facts.Charsets,
+					Facts.Charsets,
+					() => ProbeCharsets(() => dataConnection.ProbeOnConnection(ReadCharsets, () => contextCaused = true), () => contextCaused),
+					aliasKey,
+					out var created);
+
+				// a failure of the context's own connection: the creator keeps it for its life, a waiter for this render
+				if (value.CharsetsProvisional)
+					return created ? IdentifierCharsets.Failed : IdentifierCharsets.Provisional;
+
+				return value.Info.IdentifierCharsets ?? IdentifierCharsets.Unknown;
 			}
 			catch
 			{
@@ -283,7 +312,7 @@ namespace LinqToDB.Internal.DataProvider
 
 		IdentifierCharsets? ReadCharsets(DbConnection connection, DbTransaction? transaction) => DetectIdentifierCharsets(connection, transaction, null);
 
-		static SlotValue ProbeCharsets(Func<IdentifierCharsets?> probe)
+		static SlotValue ProbeCharsets(Func<IdentifierCharsets?> probe, Func<bool> contextCaused)
 		{
 			using var _ = ActivityService.Start(ActivityID.DetectDatabaseInfo);
 
@@ -293,7 +322,9 @@ namespace LinqToDB.Internal.DataProvider
 			}
 			catch
 			{
-				return new(new(null, false, IdentifierCharsets.Unknown), DateTime.UtcNow);
+				return contextCaused()
+					? new(new(null, false, IdentifierCharsets.Failed), null, CharsetsProvisional: true)
+					: new(new(null, false, IdentifierCharsets.Failed), DateTime.UtcNow);
 			}
 		}
 
@@ -353,12 +384,18 @@ namespace LinqToDB.Internal.DataProvider
 		// probe completes, also files the slot under the key the probe left behind (Npgsql rewrites ConnectionString on
 		// first open) - only while the store still holds that slot.
 		static SlotValue GetOrProbe(string key, Facts need, Facts probes, Func<SlotValue> probe, Func<string?>? aliasKey = null)
+			=> GetOrProbe(key, need, probes, probe, aliasKey, out _);
+
+		// created: this call ran the probe (rather than waiting on, or hitting, someone else's).
+		static SlotValue GetOrProbe(string key, Facts need, Facts probes, Func<SlotValue> probe, Func<string?>? aliasKey, out bool created)
 		{
 			if (_infoCache.TryGetValue(key, out var hit) && hit.Lazy.IsValueCreated && hit.Covers(need))
+			{
+				created = false;
 				return hit.Lazy.Value;
+			}
 
 			Slot slot;
-			bool created;
 
 			lock (_sync)
 			{

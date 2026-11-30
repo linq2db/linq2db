@@ -7,6 +7,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 
 using JetBrains.Annotations;
 
@@ -533,20 +534,81 @@ namespace LinqToDB.Data
 			_identifierCharsetsResolved = !ReferenceEquals(charsets, IdentifierCharsets.Provisional);
 		}
 
+		bool _connectionOpenedForProbe;
+
+		/// <summary>
+		/// <see cref="EnsureIdentifierCharsets"/> for async entries: when a probe will follow, the context's connection is
+		/// opened asynchronously first (async interceptor callbacks, no blocked thread), then the read runs on it. An open
+		/// that throws or is cancelled propagates.
+		/// </summary>
+		internal async Task EnsureIdentifierCharsetsAsync(bool forPreview, CancellationToken cancellationToken)
+		{
+			if (_identifierCharsetsResolved || forPreview || DataProvider is not DataProviderBase provider)
+			{
+				EnsureIdentifierCharsets(forPreview);
+				return;
+			}
+
+			var answer = provider.ResolveIdentifierCharsets(this, probe: false);
+
+			if (!ReferenceEquals(answer, IdentifierCharsets.Provisional))
+			{
+				_identifierCharsets         = answer;
+				_identifierCharsetsResolved = true;
+				return;
+			}
+
+			if (_connection == null || _connection.State == ConnectionState.Closed)
+			{
+				await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+
+				// opened for the probe, and left open for the query about to run
+				_connectionOpenedForProbe = true;
+			}
+
+			try
+			{
+				EnsureIdentifierCharsets(forPreview: false);
+			}
+			finally
+			{
+				_connectionOpenedForProbe = false;
+			}
+		}
+
 		/// <summary>
 		/// Runs <paramref name="probe"/> on this context's own connection - opened through the context's interceptors and
-		/// retry policy - and leaves the connection as it was found.
+		/// retry policy - and leaves the connection as it was found. <paramref name="contextFailure"/> is called before a
+		/// failure that is the context's own (its open threw, or the connection was already open) propagates.
 		/// </summary>
-		internal T ProbeOnConnection<T>(Func<DbConnection, DbTransaction?, T> probe)
+		internal T ProbeOnConnection<T>(Func<DbConnection, DbTransaction?, T> probe, Action contextFailure)
 		{
 			var hadConnection   = _connection != null;
 			var wasClosed       = _connection == null || _connection.State == ConnectionState.Closed;
 			var closeConnection = _closeConnection;
-			var connection      = OpenConnection();
+
+			IAsyncDbConnection connection;
+
+			try
+			{
+				connection = OpenConnection();
+			}
+			catch
+			{
+				contextFailure();
+				throw;
+			}
 
 			try
 			{
 				return probe(connection.Connection, TransactionAsync?.Transaction);
+			}
+			catch
+			{
+				if (!wasClosed && !_connectionOpenedForProbe)
+					contextFailure();
+
+				throw;
 			}
 			finally
 			{

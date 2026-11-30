@@ -312,10 +312,10 @@ namespace LinqToDB.Remote
 							: new DefaultIdentifierService();
 
 					// The server's database charsets travel as data and are applied to the transported policy.
-					if (IdentifierCharsets.FromWireString(info.IdentifierCharsets) is { } charsets && identifierService is IdentifierServiceSimple simple)
+					if (IdentifierCharsets.FromWireString(info.IdentifierCharsets, out var unreliable) is { } charsets && identifierService is IdentifierServiceSimple simple)
 						identifierService = simple.ForCharsets(charsets);
 
-					_configurationInfo = _configurations[ConfigurationString ?? ""] = new ConfigurationInfo()
+					_configurationInfo = new ConfigurationInfo()
 					{
 						LinqServiceInfo   = info,
 						MappingSchema     = ms,
@@ -324,6 +324,10 @@ namespace LinqToDB.Remote
 						IdentifierService = identifierService,
 						DmlService        = dmlService,
 					};
+
+					// a failed or provisional server answer serves this context only: the next one asks again
+					if (!unreliable)
+						_configurations[ConfigurationString ?? ""] = _configurationInfo;
 				}
 				finally
 				{

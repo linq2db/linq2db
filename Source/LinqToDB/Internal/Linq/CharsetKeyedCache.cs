@@ -1,8 +1,11 @@
+using System;
+
 using LinqToDB.Internal.DataProvider;
 
 namespace LinqToDB.Internal.Linq
 {
-	// Immutable: one rendered copy per charset set the query met (two databases behind one options ID), at most Capacity.
+	// Immutable: one rendered copy per charset set the query met (two databases behind one options ID), at most Capacity;
+	// past it the oldest-inserted copy makes room.
 	sealed class CharsetKeyedCache<T>
 		where T : class
 	{
@@ -28,8 +31,8 @@ namespace LinqToDB.Internal.Linq
 			return null;
 		}
 
-		// A copy holding value under key (replacing an entry with that key); null when full.
-		public CharsetKeyedCache<T>? With(IdentifierCharsets? key, T value)
+		// A copy holding value under key (replacing an entry with that key).
+		public CharsetKeyedCache<T> With(IdentifierCharsets? key, T value)
 		{
 			for (var i = 0; i < _keys.Length; i++)
 			{
@@ -41,17 +44,16 @@ namespace LinqToDB.Internal.Linq
 				}
 			}
 
-			if (_keys.Length >= Capacity)
-				return null;
+			var skip      = _keys.Length >= Capacity ? 1 : 0;
+			var count     = _keys.Length - skip;
+			var newKeys   = new IdentifierCharsets?[count + 1];
+			var newValues = new T[count + 1];
 
-			var newKeys   = new IdentifierCharsets?[_keys.Length + 1];
-			var newValues = new T[_values.Length + 1];
+			Array.Copy(_keys,   skip, newKeys,   0, count);
+			Array.Copy(_values, skip, newValues, 0, count);
 
-			_keys.CopyTo(newKeys, 0);
-			_values.CopyTo(newValues, 0);
-
-			newKeys[_keys.Length]     = key;
-			newValues[_values.Length] = value;
+			newKeys[count]   = key;
+			newValues[count] = value;
 
 			return new(newKeys, newValues);
 		}
