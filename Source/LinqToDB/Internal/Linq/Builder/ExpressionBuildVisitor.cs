@@ -4294,13 +4294,12 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		internal static readonly MethodInfo ToRegisteredEnumMethod = MemberHelper.MethodOfGeneric(() => ToRegisteredEnum<DataType>(null));
 
-		// E registered onto another enum by SetDefaultFromEnumType, with no parameter converter of its own: E.Equals(object) matches
-		// only a boxed E, so the value is compared as an E?, written through the registration as == writes it.
+		// E registered onto another enum by SetDefaultFromEnumType: E.Equals(object) matches only a boxed E, so the value is
+		// compared as an E?, written as == writes it (through the registration, or E's own parameter converter).
 		Expression? AsRegisteredEnumValue(Expression value, Type enumType)
 		{
 			if (Converter.GetDefaultMappingFromEnumType(MappingSchema, enumType)?.UnwrapNullableType() is not { IsEnum: true } mapped
 				|| mapped == enumType
-				|| MappingSchema.GetConvertExpression(enumType, typeof(DataParameter), false, false) != null
 				|| !Builder.CanBeEvaluatedOnClient(value))
 			{
 				return null;
@@ -5924,9 +5923,20 @@ namespace LinqToDB.Internal.Linq.Builder
 						var exprType        = QueryHelper.GetDbDataType(expr, MappingSchema);
 						var computedDecimal = QueryHelper.IsDecimal(exprType.DataType) && !QueryHelper.IsStoredColumn(expr);
 
+						// (object)e searched in an object list compares as e.Equals(item): an item of another enum is refused as Equals refuses it.
+						var searchedEnum = value is UnaryExpression { NodeType: ExpressionType.Convert, Method: null, Type.IsValueType: false } boxing
+							&& boxing.Operand.Type.UnwrapNullableType() is { IsEnum: true } boxedEnum
+							&& !Builder.CanBeEvaluatedOnClient(value)
+								? boxedEnum
+								: null;
+
 						for (var i = 0; i < newArr.Expressions.Count; i++)
 						{
-							if (Visit(newArr.Expressions[i]) is not SqlPlaceholderExpression exprPlaceholder)
+							var element = searchedEnum != null && !newArr.Expressions[i].Type.IsValueType
+								? GuardEnumEqualsValue(newArr.Expressions[i], searchedEnum)
+								: newArr.Expressions[i];
+
+							if (Visit(element) is not SqlPlaceholderExpression exprPlaceholder)
 								return null;
 
 							exprs[i] = ReadAsTheReaderReadsNested(newArr.Expressions[i], exprPlaceholder).Sql;
