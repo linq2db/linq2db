@@ -68,7 +68,7 @@ namespace LinqToDB.Internal.Linq
 		// need different queries each keep their own instead of rebuilding on every switch.
 		const int MaxQueriesPerKey = 4;
 
-		IStructuralEquatable GetCacheKey(IDataContext dataContext, object?[] parameterValues, int[] indexes)
+		IStructuralEquatable GetCacheKey(IDataContext dataContext, DependentArgumentValues dependent)
 		{
 			return
 				(
@@ -78,13 +78,14 @@ namespace LinqToDB.Internal.Linq
 					// and one compiled query can fold more than one table of the same type.
 					table      : this,
 					queryFlags : dataContext.GetQueryFlags(),
-					dependent  : GetDependentArgumentValues(indexes, parameterValues)
+					dependent  : dependent
 				);
 		}
 
 		Query<T> GetInfo(IDataContext dataContext, object?[] parameterValues, int[] indexes, out int[]? unseenSlots, out IQueryExpressions expressions)
 		{
-			var cacheKey = GetCacheKey(dataContext, parameterValues, indexes);
+			var dependent = GetDependentArgumentValues(indexes, parameterValues);
+			var cacheKey  = GetCacheKey(dataContext, dependent);
 
 			QueryRunner.Cache<T>.QueryCache.TryGetValue(cacheKey, out var cached);
 
@@ -130,7 +131,9 @@ namespace LinqToDB.Internal.Linq
 			if (count > 0)
 				Array.Copy(cached!, 0, queries, 1, count);
 
-			using (var entry = QueryRunner.Cache<T>.QueryCache.CreateEntry(cacheKey))
+			// Published under a copy of the arguments: a call finds these queries by the values the key holds, which a collection
+			// changed in place would alter, and the cache keeps the key of an entry it updates.
+			using (var entry = QueryRunner.Cache<T>.QueryCache.CreateEntry(GetCacheKey(dataContext, dependent.Snapshot())))
 			{
 				entry.SlidingExpiration = dataContext.Options.LinqOptions.CacheSlidingExpirationOrDefault;
 				entry.Size              = queries.Length;
@@ -230,7 +233,7 @@ namespace LinqToDB.Internal.Linq
 		// The newest query kept for the cache key of this call, not checked against the context.
 		bool TryGetKept(IDataContext dataContext, object?[] parameterValues, [NotNullWhen(true)] out Query<T>? query)
 		{
-			QueryRunner.Cache<T>.QueryCache.TryGetValue(GetCacheKey(dataContext, parameterValues, _dependentArgumentIndexes), out var cached);
+			QueryRunner.Cache<T>.QueryCache.TryGetValue(GetCacheKey(dataContext, GetDependentArgumentValues(_dependentArgumentIndexes, parameterValues)), out var cached);
 
 			query = cached?[0];
 

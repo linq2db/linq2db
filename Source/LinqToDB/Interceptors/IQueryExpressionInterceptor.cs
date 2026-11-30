@@ -25,9 +25,10 @@ namespace LinqToDB.Interceptors
 	/// its rewrites being checked again.
 	/// </para>
 	/// <para>
-	/// Insert a value that differs between interceptor instances as a parameter - read through a member of the interceptor
-	/// or a closure - rather than as a literal: a literal gives each instance its own translated query, and a compiled
-	/// query keeps only a few of them per call site.
+	/// An interceptor without <see cref="Internal.Interceptors.IInterceptorCacheKey"/> inserts a value that differs between its
+	/// instances as a parameter - read through a member of the interceptor or a closure - rather than as a literal: a literal
+	/// gives each instance its own translated query, and a compiled query keeps only a few of them per call site. One that
+	/// implements it returns a different key for each such value, as its rewrites are not checked again when a query is reused.
 	/// </para>
 	/// </remarks>
 	public interface IQueryExpressionInterceptor : IInterceptor

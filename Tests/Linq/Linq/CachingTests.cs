@@ -438,8 +438,10 @@ namespace Tests.Linq
 				where InValuesDerived(p.ID, ids)
 				select p.ID);
 
-		// The same through a compiled query, whose cache key holds the argument itself and the hash it had when the query
-		// was built: {0, 397} and {1, 0} hash alike, so the key alone cannot tell them apart.
+		// The same through a compiled query, whose cache key compares the argument by its contents: {0, 397} and {1, 0} hash
+		// alike (DependentArgumentValues.GetHashCode), so a key kept for a collection later changed in place would match
+		// either. With newCollection the second call passes new contents in a new collection, and the first collection,
+		// changed back, is passed again.
 		// Query-cache behaviour on SQLite; PostgreSQL too, as it maps the list as a scalar array (see
 		// SqlQueryDependentCollection_OtherValues).
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4266"), QueryCacheTest]
@@ -447,7 +449,8 @@ namespace Tests.Linq
 			[IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllPostgreSQL)] string context,
 			[Values]                                                                       bool   array,
 			[Values]                                                                       bool   derived,
-			[Values]                                                                       bool   sameHash)
+			[Values]                                                                       bool   sameHash,
+			[Values]                                                                       bool   newCollection)
 		{
 			LinqToDB.Internal.Linq.Query.ClearCaches();
 
@@ -456,7 +459,7 @@ namespace Tests.Linq
 			int[] before = sameHash ? [0, 397] : [1, 2];
 			int[] after  = sameHash ? [1, 0]   : [3, 4];
 
-			IList<int> ids = array ? before : before.ToList();
+			IList<int> ids = array ? before.ToArray() : before.ToList();
 
 			var compiled = derived ? _compiledPersonIdsInDerived : _compiledPersonIdsIn;
 
@@ -464,16 +467,30 @@ namespace Tests.Linq
 				.AsEnumerable()
 				.OrderBy(id => id)
 				.ToArray()
-				.ShouldBe(ExpectedPersonIds(ids), "before the change");
+				.ShouldBe(ExpectedPersonIds(before), "before the change");
 
 			ids[0] = after[0];
 			ids[1] = after[1];
 
-			compiled(db, ids)
+			IList<int> current = !newCollection ? ids : array ? after.ToArray() : after.ToList();
+
+			compiled(db, current)
 				.AsEnumerable()
 				.OrderBy(id => id)
 				.ToArray()
-				.ShouldBe(ExpectedPersonIds(ids), "after the change");
+				.ShouldBe(ExpectedPersonIds(after), "after the change");
+
+			if (newCollection)
+			{
+				ids[0] = before[0];
+				ids[1] = before[1];
+
+				compiled(db, ids)
+					.AsEnumerable()
+					.OrderBy(id => id)
+					.ToArray()
+					.ShouldBe(ExpectedPersonIds(before), "changed back");
+			}
 		}
 
 		static readonly MappingSchema _personIdFilterSchema = new FluentMappingBuilder(new MappingSchema())
@@ -578,6 +595,41 @@ namespace Tests.Linq
 
 			(query.GetCacheMissCount() - missCount)
 				.ShouldBe(0);
+		}
+
+		static readonly Func<IDataContext, IList<int>, IQueryable<int>> _compiledPersonIdsEqualToMax =
+			CompiledQuery.Compile((IDataContext db, IList<int> values) =>
+				from p in db.GetTable<Person>()
+				where p.ID == MaxOf(values)
+				select p.ID);
+
+		// The same through a compiled query, whose cache key does not hold the argument: other values in a new collection,
+		// or in the same one changed in place.
+		// Query-cache behaviour, independent of the provider.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6225"), QueryCacheTest]
+		public void ExtensionArgument_CollectionChangedInPlace_CompiledQuery(
+			[IncludeDataSources(true, TestProvName.AllSQLite)] string context,
+			[Values]                                           bool   array,
+			[Values]                                           bool   newCollection)
+		{
+			LinqToDB.Internal.Linq.Query.ClearCaches();
+
+			using var db = GetDataContext(context);
+
+			IList<int> values = array ? new[] { 1, 3 } : new List<int> { 1, 3 };
+
+			_compiledPersonIdsEqualToMax(db, values)
+				.ToArray()
+				.ShouldBe([3], "before the change");
+
+			if (newCollection)
+				values = array ? new[] { 1, 2 } : new List<int> { 1, 2 };
+			else
+				values[1] = 2;
+
+			_compiledPersonIdsEqualToMax(db, values)
+				.ToArray()
+				.ShouldBe([2], "after the change");
 		}
 
 		// A [SqlQueryDependent] object: a SqlType is created anew by every query, and equal types share one cached query.

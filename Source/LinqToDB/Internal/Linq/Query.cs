@@ -132,16 +132,26 @@ namespace LinqToDB.Internal.Linq
 				}
 			}
 
-			if (CompareInfo.ComparisionFunctions != null)
+			return ValuesMatch(dataContext, matchedQueryExpressions, compiledParameters);
+		}
+
+		/// <summary>
+		/// Runs the value comparisons and checks the <see cref="SqlQueryDependentAttribute"/> values: the part of
+		/// <see cref="Revalidate"/> that does not re-evaluate the dynamic expression accessors.
+		/// </summary>
+		/// <param name="compiledParameters">Arguments of a compiled query; <see langword="null"/> otherwise.</param>
+		internal bool ValuesMatch(IDataContext dataContext, IQueryExpressions expressions, object?[]? compiledParameters)
+		{
+			if (CompareInfo?.ComparisionFunctions != null)
 			{
 				foreach (var compare in CompareInfo.ComparisionFunctions)
 				{
-					if (!compare(matchedQueryExpressions, dataContext, compiledParameters))
+					if (!compare(expressions, dataContext, compiledParameters))
 						return false;
 				}
 			}
 
-			return DependentValuesMatch(dataContext, matchedQueryExpressions, compiledParameters);
+			return DependentValuesMatch(dataContext, expressions, compiledParameters);
 		}
 
 		/// <summary>
