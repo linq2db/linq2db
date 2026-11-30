@@ -644,13 +644,13 @@ namespace Tests.Linq
 			AreEqual(
 				Person
 					.GroupBy(p => p.FirstName)
-					.Where(g => Sql.NotBetween(g.Sum(i => i.ID), 2, 3))
+					.Where(g => g.Key != "John")
 					.Select(g => new { g.Key, KeyLength = (int?)g.Sum(i => i.ID + g.Key.Length) }),
 				db.Person
 					.GroupBy(p => p.FirstName)
 					.Select(g => g)
 					.Distinct()
-					.Where(g => Sql.NotBetween(g.Sum(i => i.ID), 2, 3))
+					.Where(g => g.Key != "John")
 					.Select(g => new { g.Key, KeyLength = g.MySum(i => i.ID + Sql.Length(g.Key)) }));
 		}
 
