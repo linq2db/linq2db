@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Linq;
 
 using LinqToDB;
+using LinqToDB.Data;
+using LinqToDB.DataProvider.SqlServer;
 using LinqToDB.Mapping;
 using LinqToDB.SqlQuery;
 
@@ -1516,6 +1518,158 @@ namespace Tests.Linq
 				.OrderBy(r => r.Id)
 				.ToArray()
 				.ShouldBe(expected);
+		}
+
+		sealed class NegatedTautologyRow
+		{
+			[PrimaryKey] public int     Id { get; set; }
+			[Column]     public int?    N1 { get; set; }
+			[Column]     public bool    B1 { get; set; }
+			[Column]     public string? S1 { get; set; }
+		}
+
+		// with S1 == null, S1 IS NULL OR B1 OR NOT (S1 IS NULL OR B1) is TRUE for a non-nullable B1, so the negation is FALSE
+		[Test]
+		public void NegatedTautologyOverANullParameterFoldsToFalse([Values(CompareNulls.LikeClr, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
+		{
+			using var db = new DataConnection(new DataOptions()
+				.UseSqlServer("Server=offline", SqlServerVersion.v2019, SqlServerProvider.MicrosoftDataSqlClient)
+				.UseCompareNulls(compareNulls));
+
+			string? p3 = null;
+
+#pragma warning disable MA0213 // Simplify negated boolean expression
+			var query = db.GetTable<NegatedTautologyRow>()
+				.Where(r => !(r.S1 == p3 || r.N1 == null || r.B1 || !(r.S1 == p3 || r.B1)))
+				.Select(r => r.Id);
+#pragma warning restore MA0213
+
+			var sql = query.ToSqlQuery().Sql;
+
+			sql.ShouldContain("1 = 0", customMessage: sql);
+			sql.ShouldNotContain("[B1]", customMessage: sql);
+		}
+
+		sealed class NullCheckRow
+		{
+			[PrimaryKey] public int     Id  { get; set; }
+			[Column]     public int?    N1  { get; set; }
+			[Column]     public int?    N2  { get; set; }
+			[Column]     public int     I1  { get; set; }
+			[Column]     public bool    B1  { get; set; }
+			[Column]     public bool?   NB1 { get; set; }
+			[Column]     public string? S1  { get; set; }
+
+			public static NullCheckRow[] Data { get; } = CreateData();
+
+			static NullCheckRow[] CreateData()
+			{
+				var rows = new List<NullCheckRow>();
+
+				foreach (var n1 in new int?[] { null, 0, 3, 5 })
+				foreach (var n2 in new int?[] { null, 0, 3, 5 })
+				foreach (var b1 in new[] { false, true })
+				foreach (var nb1 in new bool?[] { null, true })
+				foreach (var s1 in new[] { null, "a" })
+					rows.Add(new NullCheckRow { Id = rows.Count + 1, N1 = n1, N2 = n2, I1 = rows.Count % 3, B1 = b1, NB1 = nb1, S1 = s1 });
+
+				return rows.ToArray();
+			}
+		}
+
+		sealed class NullCheckPair
+		{
+			public NullCheckRow  R { get; set; } = null!;
+			public NullCheckRow? J { get; set; }
+		}
+
+		sealed class NullCheckArgs
+		{
+			public int? P1;
+		}
+
+		// the sibling N2 IS NOT NULL is merged into N1 = N2, which is UNKNOWN where the check was FALSE; nothing else in the
+		// conjunction may have been simplified on the strength of the merged-away check, or the negation loses the N2 = NULL rows
+		[Test]
+		public void NegatedConjunctionKeepsRowsWhenItsNullCheckIsMerged([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(CompareNulls.LikeClr));
+			using var tb = db.CreateLocalTable(NullCheckRow.Data);
+
+			int? p = null;
+
+#pragma warning disable MA0213 // Simplify negated boolean expression
+			AssertQuery(tb.Where(r => !(r.N2 != null && (r.N2 ?? 0) > 2 && r.N2 != p && !!(r.N1 == r.N2))));
+#pragma warning restore MA0213
+			AssertQuery(tb.Where(r => !(r.N2 != null && (r.N2 ?? 0) > 2 && r.N1 == r.N2)));
+		}
+
+		// a tautology in a value slot is a constant, not a bare predicate the column cannot hold
+		[Test]
+		public void TautologyInSelectRendersAsAValue(
+			[IncludeDataSources(TestProvName.AllSQLite)] string context,
+			[Values] CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+			using var tb = db.CreateLocalTable(NullCheckRow.Data);
+
+			AssertQuery(tb.Select(r => new
+			{
+				r.Id,
+				P = ((r.N2 != null || r.NB1 == null) || !(r.N2 != null || r.NB1 == null)) && ((r.N2 != null || r.NB1 == null) || !(r.N2 != null || r.NB1 == null)),
+				C = ((r.N2 != null || r.NB1 == null) || !(r.N2 != null || r.NB1 == null)) ? 1 : 2,
+			}));
+		}
+
+		// a negated OR of null checks and comparisons over the nullable side of a LEFT JOIN, rendered with a value, then NULL
+		[Test]
+		public void NegatedNullChecksOverALeftJoinKeepTheirRows([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(CompareNulls.LikeClr));
+			using var tb = db.CreateLocalTable(NullCheckRow.Data);
+
+			var args = new NullCheckArgs { P1 = 1 };
+
+			var query =
+				from r in tb
+				from j in tb.Where(x => x.Id == r.N1).DefaultIfEmpty()
+				select new NullCheckPair { R = r, J = j } into p
+				where !(p.J!.N1 == null || p.J.N1 != p.J.N2 || p.J.N2 != args.P1)
+				select p.R.Id;
+
+			// rendered with a value first, then re-rendered with NULL from the cached query
+			AssertQuery(query);
+
+			args.P1 = null;
+
+			AssertQuery(query);
+		}
+
+		// a sibling's null check folds part of a null-safe comparison to FALSE inside a negated value slot; the negation of that
+		// constant is reduced, so no NOT (1 = 0) is left in the column — also when the query is not the first one prepared
+		[Test]
+		public void NullSafeComparisonUnderNegationLeavesNoConstant([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(CompareNulls.LikeClr));
+			using var tb = db.CreateLocalTable(NullCheckRow.Data);
+
+			// an earlier query in the process
+			_ = tb.Where(r => r.N1 == r.N2).ToSqlQuery();
+
+			var p2 = 2;
+
+			var query = tb.Select(r => new
+			{
+				r.Id,
+				P = (r.N1 == null || !(r.I1 < p2 && r.N1 != r.N2)) && r.S1 != null,
+				Q = r.N2 > 0 && r.N2 == null && !(r.N2 != null && (!(r.N1 == r.N2) || !(r.N1 == r.N2))),
+			});
+
+			AssertQuery(query);
+
+			var sql = query.ToSqlQuery().Sql;
+
+			sql.ShouldNotContain("NOT (1 = 0)", customMessage: sql);
 		}
 
 		[Test]

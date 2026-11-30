@@ -3426,6 +3426,141 @@ namespace Tests.AST
 			text.ShouldContain("work units");
 		}
 
+		sealed class NullableNestRow
+		{
+			[PrimaryKey] public int  Id { get; set; }
+			[Column]     public int? X  { get; set; }
+			[Column]     public int? Z  { get; set; }
+		}
+
+		// nested predicates as a client sends them: each level wraps the previous one; x alternates with z between levels
+		static SqlSelectStatement NestedPredicate(DataConnection db, string shape, int levels)
+		{
+			var table = new SqlTable(db.MappingSchema.GetEntityDescriptor(typeof(NullableNestRow)));
+			var x     = table.FindFieldByMemberName(nameof(NullableNestRow.X))!;
+			var z     = table.FindFieldByMemberName(nameof(NullableNestRow.Z))!;
+			var query = new SelectQuery();
+
+			query.From.Table(table, "t1");
+			query.Select.Add(x);
+
+			ISqlPredicate p = new SqlPredicate.ExprExpr(x, SqlPredicate.Operator.Equal, new SqlValue(1), null);
+
+			for (var i = 0; i < levels; i++)
+			{
+				var isOr = i % 2 == 0;
+				var col  = isOr ? x : z;
+
+				p = shape switch
+				{
+					"NestedNot"        => new SqlPredicate.Not(new SqlSearchCondition(true, null, p, new SqlPredicate.ExprExpr(x, SqlPredicate.Operator.Greater, new SqlValue(i), null))),
+					"AndOr"            => new SqlSearchCondition(isOr, null, p, new SqlPredicate.ExprExpr(x, SqlPredicate.Operator.Greater, new SqlValue(i), null)),
+					"IsNullSibling"    => new SqlSearchCondition(isOr, null, new SqlPredicate.IsNull(col, !isOr), p),
+					"NullParamSibling" => new SqlSearchCondition(isOr, null,
+						new SqlPredicate.ExprExpr(col, isOr ? SqlPredicate.Operator.Equal : SqlPredicate.Operator.NotEqual, new SqlParameter(new DbDataType(typeof(int?)), "p", null), null),
+						p),
+					"MergeableSibling" => new SqlSearchCondition(isOr)
+						.Add(new SqlPredicate.IsNull(col, !isOr))
+						.Add(new SqlPredicate.ExprExpr(col, SqlPredicate.Operator.Equal, new SqlValue(i), null))
+						.Add(p),
+					"MergeableArith"   => new SqlSearchCondition(isOr)
+						.Add(new SqlPredicate.IsNull(col, !isOr))
+						.Add(new SqlPredicate.ExprExpr(col, SqlPredicate.Operator.Equal, new SqlValue(i), null))
+						.Add(new SqlPredicate.ExprExpr(new SqlBinaryExpression(typeof(int?), col, "+", new SqlValue(1)), SqlPredicate.Operator.Less, new SqlValue(4), null))
+						.Add(p),
+					_ => throw new ArgumentOutOfRangeException(nameof(shape)),
+				};
+			}
+
+			query.Where.SearchCondition.Predicates.Add(p);
+
+			return new SqlSelectStatement(query);
+		}
+
+		// the work the server's optimizer does to prepare a nested predicate, in Visit units; null when the limit was hit
+		static long? OptimizerVisits(DataConnection db, string shape, int levels, long limit)
+		{
+			var  data   = Serialize(NestedPredicate(db, shape, levels));
+			long units  = 0;
+			var  failed = false;
+
+			// a deep nest needs more stack than a test thread has
+			var thread = new Thread(() =>
+			{
+				using var probe = new BudgetProbe(limit);
+
+				try
+				{
+					PrepareOnServer(db, data, probe: probe);
+				}
+				catch (Exception)
+				{
+					failed = true;
+				}
+
+				failed |= probe.Exceeded;
+				units   = probe.UnitsAt("Visit");
+			}, 256 * 1024 * 1024);
+
+			thread.Start();
+			thread.Join();
+
+			return failed ? null : units;
+		}
+
+		// GHSA-p5w2: the render-time optimizer did quadratic, quartic or exponential work on nested NOT, AND / OR and
+		// IS [NOT] NULL-sibling nests; its work per nesting level is now bounded
+		// limit: about 3x the units the deepest size takes now, so a super-linear run ends by budget rather than by time
+		[TestCase("NestedNot",        125, 2.5,    50_000)]
+		[TestCase("AndOr",            125, 2.5,    50_000)]
+		[TestCase("IsNullSibling",    125, 2.5,    50_000)]
+		[TestCase("NullParamSibling", 125, 2.5,    50_000)]
+		// a level whose null check may merge with a sibling comparison keeps the post-merge route: quadratic, and cubic with a
+		// sibling the check's fact rewrites (recorded residuals; exponential before)
+		[TestCase("MergeableSibling",  32, 4.5,   200_000)]
+		[TestCase("MergeableArith",    32, 9.0, 8_000_000)]
+		public void NestedPredicateOptimizationIsBounded(string shape, int levels, double maxGrowthPerDoubling, long limit)
+		{
+			using var db = CreateConnection();
+
+			var small = OptimizerVisits(db, shape, levels,     limit);
+			var mid   = OptimizerVisits(db, shape, levels * 2, limit);
+			var large = OptimizerVisits(db, shape, levels * 4, limit);
+
+			small.ShouldNotBeNull($"{shape} at {levels} levels exceeded {limit} units");
+			mid  .ShouldNotBeNull($"{shape} at {levels * 2} levels exceeded {limit} units");
+			large.ShouldNotBeNull($"{shape} at {levels * 4} levels exceeded {limit} units");
+
+			((double)mid.Value   / small.Value).ShouldBeLessThanOrEqualTo(maxGrowthPerDoubling, $"{shape}: {small} -> {mid}");
+			((double)large.Value / mid.Value  ).ShouldBeLessThanOrEqualTo(maxGrowthPerDoubling, $"{shape}: {mid} -> {large}");
+		}
+
+		static readonly PropertyInfo _structuralHashes = typeof(SimilarityMerger).GetProperty("StructuralHashes", BindingFlags.NonPublic | BindingFlags.Static)!;
+
+		// similarity grouping took a structural hash of every predicate's whole subtree on every visit: quadratic in the depth of
+		// a nest; a bounded code now picks the few predicates worth comparing
+		[Test, NonParallelizable]
+		public void NestedPredicateIsNotHashedWholeAtEveryLevel()
+		{
+			using var db = CreateConnection();
+
+			// a process-wide counter, so the test runs alone
+			var hashes = new StrongBox<long>();
+
+			_structuralHashes.SetValue(null, hashes);
+
+			try
+			{
+				OptimizerVisits(db, "NestedNot", 500, long.MaxValue).ShouldNotBeNull();
+			}
+			finally
+			{
+				_structuralHashes.SetValue(null, null);
+			}
+
+			hashes.Value.ShouldBeLessThanOrEqualTo(16);
+		}
+
 		// the request budget is internal: entered here by reflection, as LinqService enters it around a request's steps
 		sealed class BudgetProbe : IDisposable
 		{

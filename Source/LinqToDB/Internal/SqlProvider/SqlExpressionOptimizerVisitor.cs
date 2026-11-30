@@ -119,6 +119,13 @@ namespace LinqToDB.Internal.SqlProvider
 			// instance is shared and pooled, so an exception unwinding out of that scope would latch `true` for every later
 			// query on it, silently suppressing the IS NULL constant fold. Cleanup is the "reset to initial state" contract.
 			_doNotOptimizeNulls = default;
+			_nullOverrideSources?.Clear();
+			_insideSecondTraversal  = false;
+			_insidePostStep         = false;
+			_similarMerged          = false;
+			_allowOptimizeListExact = null;
+			_foldContext            = null;
+			_foldBase               = null;
 		}
 
 		[return: NotNullIfNotNull(nameof(element))]
@@ -126,6 +133,21 @@ namespace LinqToDB.Internal.SqlProvider
 		{
 			if (element == null)
 				return element;
+
+			// a null check whose fact is in the fold context is visited without it: it would fold itself
+			if (_nullOverrideSources is { Count: > 0 } && element is SqlPredicate.IsNull isNullSource && _nullOverrideSources.TryGetValue(isNullSource, out var source))
+			{
+				_nullOverrideSources.Remove(isNullSource);
+
+				try
+				{
+					return VisitOuter(element, source.Outer, source.Fold);
+				}
+				finally
+				{
+					_nullOverrideSources[isNullSource] = source;
+				}
+			}
 
 			var saveIsInsidePredicate    = IsInsidePredicate;
 			var saveDeferPredicateReduce = DeferPredicateReduce;
@@ -140,6 +162,11 @@ namespace LinqToDB.Internal.SqlProvider
 			}
 
 			var newElement = base.Visit(element);
+
+			// a search condition or NOT this visit may have edited in place keeps no cached evaluation: a sibling's fact can fold
+			// its operand after an earlier evaluation, and EvaluationContext caches per reference, failures included
+			if (element is SqlSearchCondition or SqlPredicate.Not)
+				EvaluationContext?.Forget(element);
 
 			IsInsidePredicate              = saveIsInsidePredicate;
 			DeferPredicateReduce           = saveDeferPredicateReduce;
@@ -539,17 +566,213 @@ namespace LinqToDB.Internal.SqlProvider
 			return false;
 		}
 
+		// The IS [NOT] NULL facts of a search condition's siblings (`x IS NOT NULL AND (…)`: x is not NULL in the rest) were applied
+		// by re-visiting the children under them after their first visit; at every nesting level that re-visit re-ran the levels
+		// below it, which made nested null checks exponential. A level now pushes the facts before its children's first visit, into
+		// a fold context of their own: read by IS [NOT] NULL folding and by the rewrites that only simplify when an expression
+		// cannot be NULL, never by the rewrites that choose a null-safe form (those keep NullabilityContext, as before), and valid
+		// only while NullabilityContext is the one they were pushed on (a subquery or join source gets a context without them, as
+		// the overrides of a NullabilityContext always did).
+		Dictionary<SqlPredicate.IsNull, (NullabilityContext Outer, (NullabilityContext? Ctx, NullabilityContext? Base) Fold)>? _nullOverrideSources;
+		NullabilityContext? _foldContext;
+		NullabilityContext? _foldBase;
+
+		// a search condition visited inside a parent's second traversal (or post-step re-visit) folds in one traversal: its deferred
+		// first traversal already ran in the parent's first traversal
+		bool _insideSecondTraversal;
+		// a level re-visited by a parent's post-step runs no post-step of its own (fewer facts: it may only simplify less)
+		bool _insidePostStep;
+		// set by OptimizeSimilarFlat when it merged in place
+		bool _similarMerged;
+		// _allowOptimizeList, but restored on every way out of the search condition that set it
+		ICollection<ISqlPredicate>? _allowOptimizeListExact;
+
+		NullabilityContext FoldingContext
+			=> _foldContext != null && ReferenceEquals(_foldBase, NullabilityContext) ? _foldContext : NullabilityContext;
+
+		// the context of the rewrites that only simplify when an expression cannot be NULL
+		NullabilityContext SimplifyContext => FoldingContext;
+
+		static bool TryGetSourceFact(ISqlPredicate predicate, bool isOr, [NotNullWhen(true)] out ISqlExpression? expression)
+		{
+			if (predicate is SqlPredicate.IsNull isNull && isNull.IsNot != isOr)
+			{
+				expression = isNull.Expr1;
+				return true;
+			}
+
+			expression = null;
+			return false;
+		}
+
+		static bool FactsStillHold(SqlSearchCondition element, Dictionary<ISqlExpression, bool> pushed)
+		{
+			var present = new HashSet<ISqlExpression>(ISqlExpressionEqualityComparer.Instance);
+
+			foreach (var predicate in element.Predicates)
+				if (TryGetSourceFact(predicate, element.IsOr, out var expression))
+					present.Add(expression);
+
+			foreach (var key in pushed.Keys)
+				if (!present.Contains(key))
+					return false;
+
+			return true;
+		}
+
+		// OptimizeSimilarFlat may merge a fact's source with a sibling over the same expression (`A IS NOT NULL AND A = B` ->
+		// `A = B`, which is UNKNOWN where the source was FALSE), and a child simplified under the fact would outlive its guard: such
+		// a level merges before pushing, and a source that may still merge after the children are converted is not pushed (its fact
+		// reaches the children through the post-merge post-step, as before)
+		static bool HasMergeableSource(SqlSearchCondition element)
+		{
+			// OptimizeSimilarFlat does nothing above 100 predicates
+			if (element.Predicates.Count is <= 1 or > 100)
+				return false;
+
+			foreach (var predicate in element.Predicates)
+				if (TryGetSourceFact(predicate, element.IsOr, out var expression) && MayMerge(element, predicate, expression))
+					return true;
+
+			return false;
+		}
+
+		// above 100 predicates no fact is pushed early: the scan would be quadratic in a flat list, which has no nesting to save
+		static bool MayMerge(SqlSearchCondition element, ISqlPredicate source, ISqlExpression expression)
+		{
+			if (element.Predicates.Count > 100)
+				return true;
+
+			var comparer = ISqlExpressionEqualityComparer.Instance;
+
+			foreach (var other in element.Predicates)
+			{
+				if (ReferenceEquals(other, source))
+					continue;
+
+				if (other is SqlPredicate.ExprExpr ee && (comparer.Equals(ee.Expr1, expression) || comparer.Equals(ee.Expr2, expression)))
+					return true;
+
+				if (other is SqlPredicate.IsNull isNull && comparer.Equals(isNull.Expr1, expression))
+					return true;
+			}
+
+			return false;
+		}
+
+		static Dictionary<ISqlExpression, bool>? SiblingNullOverrides(SqlSearchCondition element, out List<SqlPredicate.IsNull>? acceptedSources)
+		{
+			acceptedSources = null;
+
+			if (element.Predicates.Count <= 1)
+				return null;
+
+			Dictionary<ISqlExpression, bool>? overrides = null;
+
+			foreach (var predicate in element.Predicates)
+			{
+				if (TryGetSourceFact(predicate, element.IsOr, out var expression) && !MayMerge(element, predicate, expression))
+				{
+					(overrides ??= new(ISqlExpressionEqualityComparer.Instance)).TryAdd(expression, false);
+					(acceptedSources ??= new()).Add((SqlPredicate.IsNull)predicate);
+				}
+			}
+
+			if (overrides != null && overrides.Count < element.Predicates.Count)
+				return overrides;
+
+			acceptedSources = null;
+			return null;
+		}
+
+		IQueryElement VisitOuter(IQueryElement element, NullabilityContext outerContext, (NullabilityContext? Ctx, NullabilityContext? Base) outerFold)
+		{
+			var saved          = NullabilityContext;
+			var savedFold      = (_foldContext, _foldBase);
+			NullabilityContext = outerContext;
+			(_foldContext, _foldBase) = outerFold;
+
+			try
+			{
+				return Visit(element);
+			}
+			finally
+			{
+				NullabilityContext = saved;
+				(_foldContext, _foldBase) = savedFold;
+			}
+		}
+
 		protected internal override IQueryElement VisitSqlSearchCondition(SqlSearchCondition element)
+		{
+			var outerContext = NullabilityContext;
+			var outerFold    = (_foldContext, _foldBase);
+
+			// a level with a source a sibling may absorb merges first, so the facts it pushes come from the post-merge siblings
+			if (HasMergeableSource(element))
+			{
+				var saveMerged = _similarMerged;
+				_similarMerged = false;
+
+				var merged   = OptimizeSimilarFlat(element, outerContext, outerFold);
+				var didMerge = _similarMerged;
+				_similarMerged = saveMerged;
+
+				// a Transform-mode merge returns a new condition; a Modify-mode merge edited this one and already re-visited it
+				if (!ReferenceEquals(merged, element))
+					return VisitOuter(merged, outerContext, outerFold);
+				if (didMerge)
+					return merged;
+			}
+
+			var pushed = SiblingNullOverrides(element, out var acceptedSources);
+			List<SqlPredicate.IsNull>? sources = null;
+
+			if (pushed != null)
+			{
+				_foldContext = new NullabilityContext(FoldingContext, pushed);
+				_foldBase    = outerContext;
+
+				foreach (var predicate in acceptedSources!)
+				{
+					if ((_nullOverrideSources ??= new(ObjectReferenceEqualityComparer<SqlPredicate.IsNull>.Default)).TryAdd(predicate, (outerContext, outerFold)))
+					{
+						(sources ??= new()).Add(predicate);
+					}
+				}
+			}
+
+			try
+			{
+				return VisitSqlSearchConditionCore(element, outerContext, outerFold, pushed);
+			}
+			finally
+			{
+				NullabilityContext        = outerContext;
+				(_foldContext, _foldBase) = outerFold;
+
+				if (sources != null)
+					foreach (var s in sources)
+						_nullOverrideSources!.Remove(s);
+			}
+		}
+
+		IQueryElement VisitSqlSearchConditionCore(SqlSearchCondition element, NullabilityContext outerContext, (NullabilityContext? Ctx, NullabilityContext? Base) outerFold, Dictionary<ISqlExpression, bool>? pushed)
 		{
 			var saveAllowToOptimize = _allowOptimizeList;
 			_allowOptimizeList = element.Predicates;
+
+			var saveExact           = _allowOptimizeListExact;
+			_allowOptimizeListExact = element.Predicates;
 
 			// Null folding is deferred to a second traversal only so OptimizeSimilarFlat sees unfolded
 			// siblings; with a single predicate it is a no-op, so fold in the first traversal instead.
 			var singlePredicate = element.Predicates.Count <= 1;
 
+			var insideSecond = _insideSecondTraversal;
+
 			var saveDoNotOptimizeNulls = _doNotOptimizeNulls;
-			if (!singlePredicate)
+			if (!singlePredicate && !insideSecond)
 				_doNotOptimizeNulls = true;
 
 			var newElement = base.VisitSqlSearchCondition(element);
@@ -557,29 +780,55 @@ namespace LinqToDB.Internal.SqlProvider
 			_doNotOptimizeNulls = saveDoNotOptimizeNulls;
 
 			if (!ReferenceEquals(newElement, element))
-				return Visit(newElement);
-
-			newElement = OptimizeSimilarFlat(element);
-			if (!ReferenceEquals(newElement, element))
-				return Visit(newElement);
-
-			if (!singlePredicate && !_doNotOptimizeNulls && !NullabilityContext.IsEmpty)
 			{
-				// run again to optimize possible new IS [NOT] NULL predicates with nullability context updated with previous optimizations
-				newElement = base.VisitSqlSearchCondition(element);
+				_allowOptimizeListExact = saveExact;
+				return VisitOuter(newElement, outerContext, outerFold);
 			}
 
-			_allowOptimizeList = saveAllowToOptimize;
+			newElement = OptimizeSimilarFlat(element, outerContext, outerFold);
+
+			// a merge may have removed a fact's source (A IS NOT NULL AND A = B -> A = B): the facts no longer hold for the rest of
+			// this level - in three-valued logic A = B may be UNKNOWN where A IS NOT NULL was FALSE
+			if (pushed != null && !FactsStillHold(element, pushed))
+			{
+				(_foldContext, _foldBase) = outerFold;
+				NullabilityContext        = outerContext;
+				pushed                    = null;
+			}
 
 			if (!ReferenceEquals(newElement, element))
-				return Visit(newElement);
+			{
+				_allowOptimizeListExact = saveExact;
+				return VisitOuter(newElement, outerContext, outerFold);
+			}
+
+			if (!singlePredicate && !insideSecond && !_doNotOptimizeNulls && !NullabilityContext.IsEmpty)
+			{
+				// run again to optimize possible new IS [NOT] NULL predicates with nullability context updated with previous optimizations
+				var saveInsideSecond   = _insideSecondTraversal;
+				_insideSecondTraversal = true;
+				newElement             = base.VisitSqlSearchCondition(element);
+				_insideSecondTraversal = saveInsideSecond;
+			}
+
+			_allowOptimizeList      = saveAllowToOptimize;
+			_allowOptimizeListExact = saveExact;
+
+			if (!ReferenceEquals(newElement, element))
+				return VisitOuter(newElement, outerContext, outerFold);
 
 			if (element.Predicates.Count == 0)
 				return element;
 
 			if (element.Predicates.Count == 1)
 			{
-				if (IsAllowedToOptimizePredicate(element, element.Predicates[0]))
+				// a bare TRUE / FALSE is no expression, and _allowOptimizeList may be a sibling's (the early returns above leave it
+				// set): a constant is unwrapped only when the caller's own list holds this condition
+				var constantOk = element.Predicates[0] is not (SqlPredicate.TruePredicate or SqlPredicate.FalsePredicate)
+					|| _allowOptimize == element
+					|| _allowOptimizeListExact?.Contains(element) == true;
+
+				if (IsAllowedToOptimizePredicate(element, element.Predicates[0]) && constantOk)
 				{
 					return element.Predicates[0];
 				}
@@ -782,14 +1031,27 @@ namespace LinqToDB.Internal.SqlProvider
 					}
 				}
 
-				if (notNullOverrides != null && notNullOverrides.Count < element.Predicates.Count)
+				// the children already ran under exactly these facts
+				var alreadyApplied = duplicates == null
+					&& notNullOverrides != null
+					&& pushed != null
+					&& pushed.Count == notNullOverrides.Count
+					&& notNullOverrides.Keys.All(pushed.ContainsKey);
+
+				if (!_insidePostStep && !alreadyApplied && notNullOverrides != null && notNullOverrides.Count < element.Predicates.Count)
 				{
 					List<ISqlPredicate>? newPredicates = null;
 
 					var modify = GetVisitMode(element) == VisitMode.Modify;
 
+					// the nested levels this re-visit reaches fold in one pass and run no post-step of their own
+					var saveInsidePostStep = _insidePostStep;
+					var saveInsideSecond   = _insideSecondTraversal;
+					_insidePostStep        = true;
+					_insideSecondTraversal = true;
+
 					var oldContext     = NullabilityContext;
-					NullabilityContext = new NullabilityContext(NullabilityContext, notNullOverrides);
+					NullabilityContext = new NullabilityContext(outerContext, notNullOverrides);
 
 					var modified = false;
 					var indexOffset = 0;
@@ -850,12 +1112,14 @@ namespace LinqToDB.Internal.SqlProvider
 						}
 					}
 
-					NullabilityContext = oldContext;
+					NullabilityContext     = oldContext;
+					_insidePostStep        = saveInsidePostStep;
+					_insideSecondTraversal = saveInsideSecond;
 
 					if (!modify && newPredicates != null)
-						return Visit(new SqlSearchCondition(element.IsOr, canBeUnknown: element.CanReturnUnknown, newPredicates));
+						return VisitOuter(new SqlSearchCondition(element.IsOr, canBeUnknown: element.CanReturnUnknown, newPredicates), outerContext, outerFold);
 					else if (modified)
-						return Visit(element);
+						return VisitOuter(element, outerContext, outerFold);
 				}
 			}
 
@@ -893,7 +1157,7 @@ namespace LinqToDB.Internal.SqlProvider
 				if (visitMode == VisitMode.Transform && filtered != null)
 				{
 					var newSearchCondition = new SqlSearchCondition(element.IsOr, canBeUnknown: element.CanReturnUnknown, filtered);
-					return Visit(NotifyReplaced(newSearchCondition, element));
+					return VisitOuter(NotifyReplaced(newSearchCondition, element), outerContext, outerFold);
 				}
 			}
 
@@ -919,7 +1183,7 @@ namespace LinqToDB.Internal.SqlProvider
 		// 3. A AND B AND A => A AND B
 		// 4. A AND !A => false
 		// 4. A OR !A => true
-		IQueryElement OptimizeSimilarFlat(SqlSearchCondition element)
+		IQueryElement OptimizeSimilarFlat(SqlSearchCondition element, NullabilityContext outerContext, (NullabilityContext? Ctx, NullabilityContext? Base) outerFold)
 		{
 			if (element.Predicates.Count <= 1)
 				return element;
@@ -928,8 +1192,24 @@ namespace LinqToDB.Internal.SqlProvider
 			if (element.Predicates.Count > 100)
 				return element;
 
-			var predicatesToCompare = element.Predicates
-				.SelectMany(p => SimilarityMerger.Instance.GetSimilarityCodes(p).Select(code => (predicate : p, code)))
+			// a structural code hashes the predicate's whole subtree, once per visit of every nesting level: full codes are taken
+			// only for entries whose bounded code another predicate shares; an entry with a code of its own forms no group, so
+			// the groups and their order are those of the full codes
+			var entries = element.Predicates
+				.SelectMany(p => SimilarityMerger.GetSimilarityElements(p).Select(e => (predicate : p, element : e, shallow : SimilarityMerger.ShallowCode(e, 3))))
+				.ToList();
+
+			var sharers = new Dictionary<int, HashSet<ISqlPredicate>>();
+			foreach (var (predicate, _, shallow) in entries)
+			{
+				if (!sharers.TryGetValue(shallow, out var set))
+					sharers.Add(shallow, set = new HashSet<ISqlPredicate>(ObjectReferenceEqualityComparer<ISqlPredicate>.Default));
+				set.Add(predicate);
+			}
+
+			var predicatesToCompare = entries
+				.Where(x => sharers[x.shallow].Count > 1)
+				.Select(x => (x.predicate, code : SimilarityMerger.FullCode(x.element)))
 				.GroupBy(x => x.code)
 				.Select(g => g.Select(x => x.predicate).Distinct().ToList())
 				.Where(p => p.Count > 1)
@@ -1011,7 +1291,10 @@ namespace LinqToDB.Internal.SqlProvider
 					
 				if (isOptimized)
 				{
-					return Visit(element);
+					_similarMerged = true;
+
+					// with the caller's context and fold state, as every re-visit of a replacement
+					return VisitOuter(element, outerContext, outerFold);
 				}
 			}
 
@@ -1282,7 +1565,7 @@ namespace LinqToDB.Internal.SqlProvider
 					// expression needs no interval type, no date addition and no lowering, so it still works on a
 					// provider that could express none of those. Blocking the fold instead would refuse the query
 					// there - and refuse a shape that was answered before durations were translated at all.
-					if (!element.Temporal.CanBeNullable(NullabilityContext))
+					if (!element.Temporal.CanBeNullable(SimplifyContext))
 						return Visit(remaining);
 
 					return Visit(new SqlConditionExpression(
@@ -1855,7 +2138,7 @@ string.Equals(be2.Operation, "*", StringComparison.Ordinal) &&
 
 					newExpressions.AddRange(inner.Expressions);
 				}
-				else if (!NullabilityContext.IsEmpty && !expr.CanBeNullable(NullabilityContext) && i != element.Expressions.Length - 1)
+				else if (!NullabilityContext.IsEmpty && !expr.CanBeNullable(SimplifyContext) && i != element.Expressions.Length - 1)
 				{
 					if (newExpressions == null)
 					{
@@ -1892,7 +2175,9 @@ string.Equals(be2.Operation, "*", StringComparison.Ordinal) &&
 			if (NullabilityContext.IsEmpty)
 				return predicate;
 
-			if (!_doNotOptimizeNulls && !predicate.Expr1.CanBeNullableOrUnknown(NullabilityContext, false))
+			var foldingContext = FoldingContext;
+
+			if (!_doNotOptimizeNulls && !predicate.Expr1.CanBeNullableOrUnknown(foldingContext, false))
 			{
 				//TODO: Exception for Row, find time to analyze why it's needed
 				if (predicate.Expr1.ElementType != QueryElementType.SqlRow)
@@ -1906,7 +2191,7 @@ string.Equals(be2.Operation, "*", StringComparison.Ordinal) &&
 
 			using (var reducer = ReduceIsNullExpressionVisitor.Pool.Allocate())
 			{
-				newPredicate = reducer.Value.Reduce(NullabilityContext, predicate);
+				newPredicate = reducer.Value.Reduce(foldingContext, predicate);
 			}
 
 			if (!ReferenceEquals(newPredicate, predicate))
@@ -1924,7 +2209,7 @@ string.Equals(be2.Operation, "*", StringComparison.Ordinal) &&
 			// lack native NULLS ordering.
 			if (newElement.NullsPosition != Sql.NullsPosition.None
 				&& !NullabilityContext.IsEmpty
-				&& !newElement.Expression.CanBeNullable(NullabilityContext))
+				&& !newElement.Expression.CanBeNullable(SimplifyContext))
 			{
 				return new SqlOrderByItem(newElement.Expression, newElement.IsDescending, newElement.IsPositioned, Sql.NullsPosition.None);
 			}
@@ -2308,7 +2593,7 @@ string.Equals(be2.Operation, "*", StringComparison.Ordinal) &&
 					}
 				}
 
-				if (!sqlConditionExpression.Condition.CanBeUnknown(NullabilityContext, false))
+				if (!sqlConditionExpression.Condition.CanBeUnknown(SimplifyContext, false))
 				{
 					if (op is SqlPredicate.Operator.Equal or SqlPredicate.Operator.NotEqual)
 					{
@@ -2621,7 +2906,7 @@ string.Equals(be2.Operation, "*", StringComparison.Ordinal) &&
 			var left  = QueryHelper.UnwrapNullablity(exprExpr.Expr1);
 			var right = QueryHelper.UnwrapNullablity(exprExpr.Expr2);
 
-			if (!exprExpr.Expr1.CanBeNullable(NullabilityContext) && left.Equals(right))
+			if (!exprExpr.Expr1.CanBeNullable(SimplifyContext) && left.Equals(right))
 			{
 				if (exprExpr.Operator is SqlPredicate.Operator.Equal or SqlPredicate.Operator.GreaterOrEqual or SqlPredicate.Operator.LessOrEqual or SqlPredicate.Operator.NotGreater or SqlPredicate.Operator.NotLess)
 				{
@@ -2635,8 +2920,8 @@ string.Equals(be2.Operation, "*", StringComparison.Ordinal) &&
 			}
 
 			if (!NullabilityContext.IsEmpty                       &&
-			    !exprExpr.Expr1.CanBeNullable(NullabilityContext) &&
-			    !exprExpr.Expr2.CanBeNullable(NullabilityContext) &&
+			    !exprExpr.Expr1.CanBeNullable(SimplifyContext) &&
+			    !exprExpr.Expr2.CanBeNullable(SimplifyContext) &&
 			    exprExpr.Expr1.SystemType!.IsSignedNumberType      &&
 			    exprExpr.Expr2.SystemType!.IsSignedNumberType)
 			{

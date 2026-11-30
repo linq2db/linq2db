@@ -62,6 +62,13 @@ namespace LinqToDB.Internal.SqlQuery
 			}
 		}
 
+		/// <summary>Drops the cached answers for an element a visitor may have edited in place.</summary>
+		internal void Forget(IQueryElement expr)
+		{
+			_serverEvaluationCache?.Remove(expr);
+			_clientEvaluationCache?.Remove(expr);
+		}
+
 		public void RegisterError(IQueryElement expr, bool forServer)
 		{
 			if (forServer)

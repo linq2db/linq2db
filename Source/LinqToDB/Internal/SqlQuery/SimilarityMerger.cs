@@ -1,4 +1,6 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 
 // #pragma warning disable CS0162 // Unreachable code detected
 
@@ -8,23 +10,81 @@ namespace LinqToDB.Internal.SqlQuery
 	{
 		public static readonly SimilarityMerger Instance = new SimilarityMerger();
 
-		public IEnumerable<int> GetSimilarityCodes(ISqlPredicate predicate)
+		// counts the full structural hashes taken for similarity grouping while a test sets it, to check a nest is not hashed
+		// whole once per level; null otherwise
+		internal static StrongBox<long>? StructuralHashes { get; set; }
+
+		/// <summary>The structural hash of <paramref name="element"/>'s whole subtree, as grouping uses it.</summary>
+		internal static int FullCode(IQueryElement element)
 		{
-			yield return predicate.GetElementHashCode();
+			if (StructuralHashes is { } hashes)
+				hashes.Value++;
+
+			return element.GetElementHashCode();
+		}
+
+		/// <summary>The elements <see cref="GetSimilarityCodes"/> hashes, in the same order.</summary>
+		internal static IEnumerable<IQueryElement> GetSimilarityElements(ISqlPredicate predicate)
+		{
+			yield return predicate;
 
 			if (predicate is SqlPredicate.ExprExpr exprExpr)
 			{
-				yield return exprExpr.Expr1.GetElementHashCode();
-				yield return exprExpr.Expr2.GetElementHashCode();
+				yield return exprExpr.Expr1;
+				yield return exprExpr.Expr2;
 			}
 			else if (predicate is SqlPredicate.IsNull isNull)
 			{
-				yield return isNull.Expr1.GetElementHashCode();
+				yield return isNull.Expr1;
 			}
 			else if (predicate is SqlPredicate.Not notPredicate)
 			{
-				yield return notPredicate.Predicate.GetElementHashCode();
+				yield return notPredicate.Predicate;
 			}
+		}
+
+		/// <summary>
+		/// A function of the structure that reads a bounded part of it: structurally equal elements always get equal codes,
+		/// elements that differ below <paramref name="depth"/> may share one.
+		/// </summary>
+		internal static int ShallowCode(IQueryElement element, int depth)
+		{
+			switch (element)
+			{
+				case SqlField or SqlValue or SqlParameter:
+					return element.GetElementHashCode();
+			}
+
+			if (depth <= 0)
+				return (int)element.ElementType;
+
+			switch (element)
+			{
+				case SqlSearchCondition sc:
+				{
+					var hash = new HashCode();
+					hash.Add(element.ElementType);
+					hash.Add(sc.IsOr);
+					hash.Add(sc.Predicates.Count);
+					for (var i = 0; i < sc.Predicates.Count && i < 4; i++)
+						hash.Add(ShallowCode(sc.Predicates[i], depth - 1));
+					return hash.ToHashCode();
+				}
+				case SqlPredicate.Not not:
+					return HashCode.Combine(element.ElementType, ShallowCode(not.Predicate, depth - 1));
+				case SqlPredicate.ExprExpr ee:
+					return HashCode.Combine(element.ElementType, ShallowCode(ee.Expr1, depth - 1), ee.Operator, ShallowCode(ee.Expr2, depth - 1));
+				case SqlPredicate.IsNull isNull:
+					return HashCode.Combine(element.ElementType, isNull.IsNot, ShallowCode(isNull.Expr1, depth - 1));
+				default:
+					return (int)element.ElementType;
+			}
+		}
+
+		public IEnumerable<int> GetSimilarityCodes(ISqlPredicate predicate)
+		{
+			foreach (var element in GetSimilarityElements(predicate))
+				yield return FullCode(element);
 		}
 
 		public bool TryMerge(NullabilityContext nullabilityContext, bool isNestedPredicate, ISqlPredicate predicate1, ISqlPredicate predicate2, bool isLogicalOr, out ISqlPredicate? mergedPredicate)

@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Data.SqlTypes;
 using System.Globalization;
 using System.Numerics;
@@ -558,7 +559,9 @@ namespace LinqToDB.Internal.SqlQuery
 
 					bool? evaluatedValue = cond.IsAnd; // evaluated condition value without non-evaluated predicates
 					var evaluatedCount   = 0; // to track if we have non-evaluated predicates
-					var canBeUnknown     = false; // at least one non-evaluated predicate could be UNKNOWN
+					// whether a non-evaluated predicate can be UNKNOWN is asked only where the answer is used: the question walks the
+					// predicate's whole subtree, once per enclosing condition
+					List<ISqlPredicate>? notEvaluated = null;
 
 					for (var i = 0; i < cond.Predicates.Count; i++)
 					{
@@ -593,11 +596,7 @@ namespace LinqToDB.Internal.SqlQuery
 						}
 						else
 						{
-
-							if (predicate.CanBeUnknown(NullabilityContext.NonQuery, false))
-							{
-								canBeUnknown = true;
-							}
+							(notEvaluated ??= new()).Add(predicate);
 						}
 					}
 
@@ -608,7 +607,7 @@ namespace LinqToDB.Internal.SqlQuery
 					if (evaluatedCount < cond.Predicates.Count && evaluatedValue != null)
 					{
 						// remaining predicates could return UNKNOWN
-						if (canBeUnknown)
+						if (notEvaluated?.Exists(static p => p.CanBeUnknown(NullabilityContext.NonQuery, false)) == true)
 							return false;
 
 						// condition result depends on remaining predicates evaluation

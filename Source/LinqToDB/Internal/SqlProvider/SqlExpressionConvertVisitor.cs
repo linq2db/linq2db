@@ -452,7 +452,10 @@ namespace LinqToDB.Internal.SqlProvider
 			var saveInsidePredicate      = IsInsidePredicate;
 			IsInsidePredicate            = true;
 			var saveDeferPredicateReduce = DeferPredicateReduce;
-			DeferPredicateReduce         = true;
+			// reached by a finishing visit, the operand is visited once, finishing: the deferring visit and the re-visit below
+			// would visit it again at every nested NOT
+			var finishingOnly            = _finishingDeferred && !DeferPredicateReduce;
+			DeferPredicateReduce         = !finishingOnly;
 			var newPredicate             = base.VisitNotPredicate(predicate);
 			DeferPredicateReduce         = saveDeferPredicateReduce;
 			IsInsidePredicate            = saveInsidePredicate;
@@ -463,7 +466,7 @@ namespace LinqToDB.Internal.SqlProvider
 				return Visit(newPredicate);
 			}
 
-			if (!DeferPredicateReduce && newPredicate is SqlPredicate.Not notPredicate)
+			if (!finishingOnly && !DeferPredicateReduce && newPredicate is SqlPredicate.Not notPredicate)
 			{
 				var inner             = notPredicate.Predicate;
 				var saveFinishing     = _finishingDeferred;
