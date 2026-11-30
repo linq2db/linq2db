@@ -858,7 +858,7 @@ namespace Tests.Linq
 		}
 
 		// Grouped: a non-outermost Distinct keeps the eager-load fallback, so providers that refuse
-		// the correlated derived table still answer it; Access refuses the grouped form either way.
+		// the correlated derived table still answer it; native Access refuses the grouped form either way.
 		[ThrowsCannotBeConverted(TestProvName.AllNativeAccess)]
 		[Test]
 		public void DistinctCountAfterWhereInGroup([DataSources] string context)
