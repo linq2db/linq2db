@@ -7,6 +7,7 @@ using LinqToDB;
 using LinqToDB.Data;
 using LinqToDB.DataProvider.Oracle;
 using LinqToDB.Mapping;
+using LinqToDB.Internal.Common;
 
 using NUnit.Framework;
 
@@ -118,37 +119,46 @@ namespace Tests.Extensions
 			var readers = 0;
 			using var db = GetDataConnection(context, options => options.UseTracing(TraceLevel.Info, info =>
 			{
+				DataConnection.DefaultOnTraceConnection(info);
 				if (info.TraceInfoStep == TraceInfoStep.BeforeExecute && info.Operation == TraceOperation.ExecuteReader)
 					readers++;
 			}));
 			using var parents = db.CreateLocalTable(Rows());
 			using var children = db.CreateLocalTable(new[] { new LockChild { Id = 1, ParentId = 1 } });
 			using var transaction = db.BeginTransaction();
-			var source = generic ? parents
-				.SubQueryHint("FOR UPDATE") : parents
-				.AsQueryable()
-				.AsOracle()
-				.ForUpdateHint();
+			var source = generic
+				? parents.SubQueryHint("FOR UPDATE")
+				: parents
+					.AsQueryable()
+					.AsOracle()
+					.ForUpdateHint();
 			var query = source
 				.LoadWith(r => r.Children)
 				.WithSeparateLoadStrategy();
 			readers = 0;
-			Assert.That(() => query.ToArray(), Throws.TypeOf<LinqToDBException>().With.Message.Contains("outermost SELECT"));
+			Assert.That(() => query.ToArray(), Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Oracle.Error_ForUpdateNestedQuery));
 			readers.ShouldBe(0);
 		}
 
 		// Both Oracle dialects must support the implicit limits used by these terminal operators.
 		[Test]
 		public void LimitedLockingQuery([IncludeDataSources(TestProvName.AllOracle)] string context,
-			[Values("First", "Single", "FirstOrDefault", "SingleOrDefault", "Take")] string operation)
+			[Values("First", "Single", "FirstOrDefault", "SingleOrDefault", "Take")] string operation,
+			[Values("Update", "NoWait", "Wait")] string mode)
 		{
 			using var db = GetDataConnection(context);
 			using var table = db.CreateLocalTable(Rows());
 			using var transaction = db.BeginTransaction();
-			var source = table
+			var oracle = table
 				.AsQueryable()
-				.AsOracle()
-				.ForUpdateHint()
+				.AsOracle();
+			var source = (mode switch
+			{
+				"Update" => oracle.ForUpdateHint(),
+				"NoWait" => oracle.ForUpdateNoWaitHint(),
+				"Wait"   => oracle.ForUpdateWaitHint(1),
+				_        => throw new ArgumentOutOfRangeException(nameof(mode)),
+			})
 				.Where(r => r.Id == 1);
 			var row = operation switch
 			{
@@ -175,6 +185,41 @@ namespace Tests.Extensions
 			LastQuery
 				.ShouldNotBeNull()
 				.ShouldNotContain("FETCH NEXT");
+			LastQuery
+				.ShouldNotBeNull()
+				.TrimEnd()
+				.ShouldEndWith(mode switch { "NoWait" => "NOWAIT", "Wait" => "WAIT 1", _ => "FOR UPDATE" });
+		}
+
+		// Window values must remain based on all rows; a ROWNUM limit would change them.
+		[Test]
+		public void ForUpdateWindowFunctions([IncludeDataSources(TestProvName.AllOracle)] string context,
+			[Values] bool generic)
+		{
+			using var db = GetDataConnection(context);
+			using var table = db.CreateLocalTable(Rows());
+			using var transaction = db.BeginTransaction();
+			var projection = table.Select(r => new
+			{
+				r.Id,
+				Count = Sql.Window.Count(w => w),
+				Number = Sql.Window.RowNumber(w => w.OrderByDesc(r.Id)),
+			});
+			var source = generic
+				? projection.SubQueryHint("FOR UPDATE")
+				: projection
+					.AsOracle()
+					.ForUpdateHint();
+			var limited = source.Take(2);
+			Assert.That(() => limited.ToArray(), Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Oracle.Error_ForUpdateWindowLimit));
+			Assert.That(() => source.First(), Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Oracle.Error_ForUpdateNestedQuery));
+			var rows = source.ToArray();
+			rows.Length.ShouldBe(5);
+			foreach (var row in rows)
+			{
+				row.Count.ShouldBe(5);
+				row.Number.ShouldBe(6 - row.Id);
+			}
 		}
 
 		// OF must select a qualified, mapped column when both joined tables have LockId.
@@ -212,11 +257,12 @@ namespace Tests.Extensions
 		{
 			using var db = GetDataConnection(context);
 			using var table = db.CreateLocalTable(Rows());
-			var source = generic ? table
-				.SubQueryHint("FOR UPDATE") : table
-				.AsQueryable()
-				.AsOracle()
-				.ForUpdateHint();
+			var source = generic
+				? table.SubQueryHint("FOR UPDATE")
+				: table
+					.AsQueryable()
+					.AsOracle()
+					.ForUpdateHint();
 
 			var updated = source
 				.Where(r => r.Id == 1)
@@ -289,17 +335,18 @@ namespace Tests.Extensions
 			var other = second
 				.GetTable<LockRow>()
 				.TableName(table.TableName);
-			var source = generic ? other
-				.SubQueryHint("FOR UPDATE SKIP LOCKED") : other
-				.AsQueryable()
-				.AsOracle()
-				.ForUpdateSkipLockedHint();
+			var source = generic
+				? other.SubQueryHint("FOR UPDATE SKIP LOCKED")
+				: other
+					.AsQueryable()
+					.AsOracle()
+					.ForUpdateSkipLockedHint();
 			var limited = source.Take(2);
-			Assert.That(() => limited.ToArray(), Throws.TypeOf<LinqToDBException>().With.Message.Contains("SKIP LOCKED"));
-			Assert.That(() => source.First(), Throws.TypeOf<LinqToDBException>().With.Message.Contains("SKIP LOCKED"));
-			Assert.That(() => source.FirstOrDefault(), Throws.TypeOf<LinqToDBException>().With.Message.Contains("SKIP LOCKED"));
-			Assert.That(() => source.Single(), Throws.TypeOf<LinqToDBException>().With.Message.Contains("SKIP LOCKED"));
-			Assert.That(() => source.SingleOrDefault(), Throws.TypeOf<LinqToDBException>().With.Message.Contains("SKIP LOCKED"));
+			Assert.That(() => limited.ToArray(), Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Oracle.Error_ForUpdateSkipLockedLimit));
+			Assert.That(() => source.First(), Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Oracle.Error_ForUpdateSkipLockedLimit));
+			Assert.That(() => source.FirstOrDefault(), Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Oracle.Error_ForUpdateSkipLockedLimit));
+			Assert.That(() => source.Single(), Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Oracle.Error_ForUpdateSkipLockedLimit));
+			Assert.That(() => source.SingleOrDefault(), Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Oracle.Error_ForUpdateSkipLockedLimit));
 			var rows = source.ToArray();
 			rows
 				.Select(r => r.Id)
@@ -315,11 +362,12 @@ namespace Tests.Extensions
 		{
 			using var db = GetDataConnection(context);
 			using var table = db.CreateLocalTable(Rows());
-			var locked = generic ? table
-				.SubQueryHint("FOR UPDATE") : table
-				.AsQueryable()
-				.AsOracle()
-				.ForUpdateHint();
+			var locked = generic
+				? table.SubQueryHint("FOR UPDATE")
+				: table
+					.AsQueryable()
+					.AsOracle()
+					.ForUpdateHint();
 			IQueryable<LockRow> query = shape switch
 			{
 				"Join"        =>

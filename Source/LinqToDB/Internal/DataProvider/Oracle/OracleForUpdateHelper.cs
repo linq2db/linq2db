@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Text.RegularExpressions;
 
 using LinqToDB.DataProvider.Oracle;
+using LinqToDB.Internal.Common;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Internal.SqlProvider;
 using LinqToDB.Mapping;
@@ -12,8 +13,6 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 {
 	static partial class OracleForUpdateHelper
 	{
-		internal const string NestedQueryError = "Oracle FOR UPDATE is only supported on the outermost SELECT, not in nested queries, CTE bodies or set operations.";
-
 		static bool IsForUpdate(SqlQueryExtension extension)
 		{
 			if (extension.BuilderType == typeof(OracleHints.ForUpdateHintExtensionBuilder))
@@ -22,7 +21,7 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 			if (extension.BuilderType == typeof(HintWithParameterExtensionBuilder)
 				|| (extension.BuilderType == typeof(HintWithParametersExtensionBuilder)
 					&& extension.Arguments["hintParameters.Count"] is SqlValue { Value: int count } && count > 0))
-				return false;
+				throw new LinqToDBException(ErrorHelper.Oracle.Error_ForUpdateHintParameters);
 			if (!extension.Arguments.TryGetValue("hint", out var hint) || hint is not SqlValue { Value: string text })
 				return false;
 
@@ -56,7 +55,7 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 				if (extension.Scope != Sql.QueryExtensionScope.SubQueryHint)
 					continue;
 				if (!IsForUpdate(extension))
-					throw new LinqToDBException("Oracle only supports FOR UPDATE subquery hints.");
+					throw new LinqToDBException(ErrorHelper.Oracle.Error_ForUpdateUnsupportedHint);
 
 				first ??= extension;
 				count++;
@@ -68,7 +67,7 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 		internal static void ValidateNestedQuery(List<SqlQueryExtension> extensions)
 		{
 			if (FindLockHint(extensions, out _) != null)
-				throw new LinqToDBException(NestedQueryError);
+				throw new LinqToDBException(ErrorHelper.Oracle.Error_ForUpdateNestedQuery);
 		}
 
 		internal static void PrepareRootQuery(SqlStatement statement, MappingSchema mappingSchema)
@@ -85,24 +84,25 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 			}
 
 			if (count != 1)
-				throw new LinqToDBException("Oracle SELECT supports only one FOR UPDATE clause.");
+				throw new LinqToDBException(ErrorHelper.Oracle.Error_ForUpdateMultipleClauses);
 			if (query.HasSetOperators)
-				throw new LinqToDBException(NestedQueryError);
+				throw new LinqToDBException(ErrorHelper.Oracle.Error_ForUpdateNestedQuery);
 			if (query.Select.IsDistinct || !query.GroupBy.IsEmpty || QueryHelper.IsAggregationQuery(query))
-				throw new LinqToDBException("Oracle FOR UPDATE cannot be used with DISTINCT, grouping or aggregate queries.");
+				throw new LinqToDBException(ErrorHelper.Oracle.Error_ForUpdateAggregation);
 
 			var take = query.Select.TakeValue;
 			if (take != null && IsSkipLocked(hint))
-				throw new LinqToDBException("Oracle FOR UPDATE SKIP LOCKED cannot be combined with row limiting (Take, First or Single): Oracle limits candidates before skipping locked rows.");
+				throw new LinqToDBException(ErrorHelper.Oracle.Error_ForUpdateSkipLockedLimit);
 			if (query.Select.SkipValue != null || (take != null && !query.OrderBy.IsEmpty))
-				throw new LinqToDBException("Oracle FOR UPDATE cannot be combined with Skip or ordered row limiting.");
+				throw new LinqToDBException(ErrorHelper.Oracle.Error_ForUpdateLimit);
+			if (take != null && QueryHelper.ContainsWindowFunction(query.Select))
+				throw new LinqToDBException(ErrorHelper.Oracle.Error_ForUpdateWindowLimit);
 			if (take == null)
 				return;
 
 			// FETCH NEXT is incompatible with FOR UPDATE, including First/Single's implicit Take.
 			// Match Oracle 11's simple-limit lowering on every Oracle dialect.
-			var rownum = new SqlExpression(mappingSchema.GetDbDataType(typeof(long)), "ROWNUM", Precedence.Primary,
-				SqlFlags.IsAggregate | SqlFlags.IsWindowFunction, ParametersNullabilityType.NotNullable);
+			var rownum = Oracle11SqlOptimizer.GetRowNumExpr(mappingSchema);
 			query.Where.EnsureConjunction().AddLessOrEqual(rownum, take, CompareNulls.LikeSql);
 			query.Select.Take(null, null);
 		}

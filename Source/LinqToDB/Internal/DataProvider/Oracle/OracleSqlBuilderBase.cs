@@ -657,7 +657,7 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 				&& extensions.Exists(e => e.Scope == Sql.QueryExtensionScope.SubQueryHint))
 			{
 				if (statement.ParentStatement != null)
-					throw new LinqToDBException(OracleForUpdateHelper.NestedQueryError);
+					throw new LinqToDBException(ErrorHelper.Oracle.Error_ForUpdateNestedQuery);
 				var len = StringBuilder.Length;
 
 				AppendIndent();

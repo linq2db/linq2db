@@ -337,9 +337,9 @@ namespace LinqToDB
 		/// <remarks>
 		/// On Oracle, only FOR UPDATE clauses on the outermost SELECT are accepted. Other subquery hints
 		/// throw LinqToDBException instead of being ignored. Nested queries (including LoadWith nesting),
-		/// CTE bodies, MERGE sources, set operations, DISTINCT, grouping and aggregates cannot be locked.
-		/// Skip and ordered row limits are unsupported; SKIP LOCKED rejects any row limit, including First and Single.
-		/// Other locking modes support simple unordered limits using ROWNUM. Root INSERT, UPDATE and DELETE
+		/// CTE bodies, MERGE sources, multi-table INSERT sources, set operations, DISTINCT, grouping and aggregates cannot be locked.
+		/// Skip, ordered row limits and limits over window functions are unsupported; SKIP LOCKED rejects any row limit, including First and Single.
+		/// Other locking modes support simple unordered limits using ROWNUM. Single-table INSERT, UPDATE and DELETE
 		/// omit the clause and use their own row locks.
 		/// </remarks>
 		/// <returns>Query source with hints.</returns>
@@ -404,9 +404,9 @@ namespace LinqToDB
 		/// On Oracle, the hint parameter array must be empty; nonempty arrays render hint(parameters) and throw LinqToDBException.
 		/// On Oracle, only FOR UPDATE clauses on the outermost SELECT are accepted. Other subquery hints
 		/// throw LinqToDBException instead of being ignored. Nested queries (including LoadWith nesting),
-		/// CTE bodies, MERGE sources, set operations, DISTINCT, grouping and aggregates cannot be locked.
-		/// Skip and ordered row limits are unsupported; SKIP LOCKED rejects any row limit, including First and Single.
-		/// Other locking modes support simple unordered limits using ROWNUM. Root INSERT, UPDATE and DELETE
+		/// CTE bodies, MERGE sources, multi-table INSERT sources, set operations, DISTINCT, grouping and aggregates cannot be locked.
+		/// Skip, ordered row limits and limits over window functions are unsupported; SKIP LOCKED rejects any row limit, including First and Single.
+		/// Other locking modes support simple unordered limits using ROWNUM. Single-table INSERT, UPDATE and DELETE
 		/// omit the clause and use their own row locks.
 		/// </remarks>
 		/// <returns>Table-like query source with hints.</returns>

@@ -78,7 +78,7 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 			return false;
 		}
 
-		static ISqlExpression GetRowNumExpr(MappingSchema mappingSchema) => new SqlExpression(mappingSchema.GetDbDataType(typeof(long)), "ROWNUM", Precedence.Primary,
+		internal static ISqlExpression GetRowNumExpr(MappingSchema mappingSchema) => new SqlExpression(mappingSchema.GetDbDataType(typeof(long)), "ROWNUM", Precedence.Primary,
 			SqlFlags.IsAggregate | SqlFlags.IsWindowFunction, ParametersNullabilityType.NotNullable);
 
 		/// <summary>

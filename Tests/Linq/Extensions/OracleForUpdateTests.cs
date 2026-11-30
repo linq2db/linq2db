@@ -7,6 +7,7 @@ using LinqToDB;
 using LinqToDB.Data;
 using LinqToDB.DataProvider.Oracle;
 using LinqToDB.Mapping;
+using LinqToDB.Internal.Common;
 
 using NUnit.Framework;
 
@@ -55,6 +56,125 @@ namespace Tests.Extensions
 			sql
 				.IndexOf("FOR UPDATE", StringComparison.Ordinal)
 				.ShouldBeGreaterThan(orderPosition);
+		}
+
+		[Test, QueryCacheTest]
+		public void ColumnSelectorsReuseCachedQuery([Values(OracleVersion.v11, OracleVersion.v12)] OracleVersion version,
+			[Values("Update", "Wait", "Expression")] string mode)
+		{
+			using var db = CreateConnection(version);
+			var table = db.GetTable<LockRow>();
+			table.ClearCache();
+
+			string Lock(params Expression<Func<LockRow, object?>>[] columns)
+			{
+				var source = table
+					.AsQueryable()
+					.AsOracle();
+				IQueryable<LockRow> query;
+				if (mode == "Expression")
+				{
+					Expression<Func<IOracleSpecificQueryable<LockRow>>> expression = () => source.ForUpdateHint(columns);
+					query = source.Provider.CreateQuery<LockRow>(expression.Body);
+				}
+				else
+					query = mode == "Wait" ? source.ForUpdateWaitHint(5, columns) : source.ForUpdateHint(columns);
+
+				return query
+					.ToSqlQuery()
+					.Sql;
+			}
+
+			Lock(r => r.Id);
+			var misses = table.GetCacheMissCount();
+			for (var i = 0; i < 3; i++)
+			{
+				Lock(r => r.Id);
+				table
+					.GetCacheMissCount()
+					.ShouldBe(misses);
+			}
+
+			Lock(r => r.Value)
+				.ShouldMatch("FOR UPDATE OF [A-Za-z0-9_]+\\.\"Value\"");
+			table
+				.GetCacheMissCount()
+				.ShouldBe(misses + 1);
+			Lock(r => r.Value);
+			table
+				.GetCacheMissCount()
+				.ShouldBe(misses + 1);
+			Lock(r => r.Id, r => r.Value);
+			table
+				.GetCacheMissCount()
+				.ShouldBe(misses + 2);
+			var reused = new Expression<Func<LockRow, object?>>[] { r => r.Id };
+			Lock(reused);
+			reused[0] = r => r.Value;
+			Lock(reused)
+				.ShouldMatch("FOR UPDATE OF [A-Za-z0-9_]+\\.\"Value\"");
+			table
+				.GetCacheMissCount()
+				.ShouldBe(misses + 2);
+			Lock(r => r.Value, r => r.Id)
+				.ShouldMatch("FOR UPDATE OF [A-Za-z0-9_]+\\.\"Value\", [A-Za-z0-9_]+\\.\"LockId\"");
+			table
+				.GetCacheMissCount()
+				.ShouldBe(misses + 3);
+		}
+
+		[Test]
+		public void WindowFunctionLimits([Values(OracleVersion.v11, OracleVersion.v12)] OracleVersion version,
+			[Values] bool generic, [Values] bool rowNumber, [Values("Take", "First")] string operation)
+		{
+			using var db = CreateConnection(version);
+			var table = db.GetTable<LockRow>();
+			var projection = table.Select(r => new LockRow
+			{
+				Id = r.Id,
+				Value = rowNumber ? (int)Sql.Window.RowNumber(w => w.OrderByDesc(r.Id)) : Sql.Window.Count(w => w),
+			});
+			var source = generic
+				? projection.SubQueryHint("FOR UPDATE")
+				: projection
+					.AsOracle()
+					.ForUpdateHint();
+			var limited = source.Take(2);
+			if (operation == "Take")
+				Assert.That(() => limited.ToSqlQuery(), Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Oracle.Error_ForUpdateWindowLimit));
+			else
+				// First over a window projection already requires nesting, which cannot carry the lock.
+				Assert.That(() => source.First(), Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Oracle.Error_ForUpdateNestedQuery));
+			var sql = source
+				.ToSqlQuery()
+				.Sql;
+			sql.ShouldContain("OVER");
+			sql.ShouldContain("FOR UPDATE");
+			var plain = table
+				.Select(r => Sql.Window.Count(w => w))
+				.Take(2)
+				.ToSqlQuery()
+				.Sql;
+			if (version == OracleVersion.v12)
+				plain.ShouldContain("FETCH NEXT");
+		}
+
+		[Test]
+		public void WindowFunctionInScalarSubquery([Values(OracleVersion.v11, OracleVersion.v12)] OracleVersion version)
+		{
+			using var db = CreateConnection(version);
+			var table = db.GetTable<LockRow>();
+			var inner = table.Select(r => Sql.Window.Count(w => w));
+			var sql = table
+				.Select(r => new LockRow { Id = r.Id, Value = inner.FirstOrDefault() })
+				.AsOracle()
+				.ForUpdateHint()
+				.Take(2)
+				.ToSqlQuery()
+				.Sql;
+			sql.ShouldContain("OVER");
+			sql.ShouldContain("ROWNUM");
+			sql.ShouldContain("FOR UPDATE");
 		}
 
 		[Test]
@@ -296,10 +416,13 @@ namespace Tests.Extensions
 				_             => throw new ArgumentOutOfRangeException(nameof(shape)),
 			};
 
-			var message = shape is "Scalar" or "Contains" or "Apply"
-				? "Oracle FOR UPDATE is only supported on the outermost SELECT"
-				: "FOR UPDATE";
-			Assert.That(() => query.ToSqlQuery(), Throws.TypeOf<LinqToDBException>().With.Message.Contains(message));
+			var message = shape switch
+			{
+				"Distinct" or "DistinctBeforeHint" or "Group" => ErrorHelper.Oracle.Error_ForUpdateAggregation,
+				"OrderedTake" or "OrderedTakeBeforeHint" or "Skip" or "SkipBeforeHint" => ErrorHelper.Oracle.Error_ForUpdateLimit,
+				_ => ErrorHelper.Oracle.Error_ForUpdateNestedQuery,
+			};
+			Assert.That(() => query.ToSqlQuery(), Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(message));
 		}
 
 		[Test]
@@ -324,11 +447,12 @@ namespace Tests.Extensions
 		{
 			using var db = CreateConnection(version);
 			var table = db.GetTable<LockRow>();
-			var source = generic ? table
-				.SubQueryHint("  for\tupdate skip\tlocked  ") : table
-				.AsQueryable()
-				.AsOracle()
-				.ForUpdateSkipLockedHint();
+			var source = generic
+				? table.SubQueryHint("  for\tupdate skip\tlocked  ")
+				: table
+					.AsQueryable()
+					.AsOracle()
+					.ForUpdateSkipLockedHint();
 			Expression<Func<object?>> expression = operation switch
 			{
 				"Take" => () => source.Take(2),
@@ -340,7 +464,7 @@ namespace Tests.Extensions
 			};
 			var query = source.Provider.CreateQuery<LockRow>(expression.Body);
 			Assert.That(() => query.ToSqlQuery(),
-				Throws.TypeOf<LinqToDBException>().With.Message.Contains("SKIP LOCKED"));
+				Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Oracle.Error_ForUpdateSkipLockedLimit));
 		}
 
 		[Test]
@@ -355,12 +479,12 @@ namespace Tests.Extensions
 					.SubQueryHint(hint)
 					.Take(count);
 				Assert.That(() => hintBeforeLimit.ToSqlQuery(),
-					Throws.TypeOf<LinqToDBException>().With.Message.Contains("SKIP LOCKED"));
+					Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Oracle.Error_ForUpdateSkipLockedLimit));
 				var hintAfterLimit = table
 					.Take(count)
 					.SubQueryHint(hint);
 				Assert.That(() => hintAfterLimit.ToSqlQuery(),
-					Throws.TypeOf<LinqToDBException>().With.Message.Contains("SKIP LOCKED"));
+					Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Oracle.Error_ForUpdateSkipLockedLimit));
 			}
 
 			var sql = table
@@ -393,14 +517,21 @@ namespace Tests.Extensions
 
 		[Test]
 		public void TerminalOperators([Values(OracleVersion.v11, OracleVersion.v12)] OracleVersion version,
-			[Values("First", "Single", "FirstOrDefault", "SingleOrDefault")] string operation)
+			[Values("First", "Single", "FirstOrDefault", "SingleOrDefault")] string operation,
+			[Values("Update", "NoWait", "Wait")] string mode)
 		{
 			using var db = CreateConnection(version);
-			var source = db
+			var table = db
 				.GetTable<LockRow>()
 				.AsQueryable()
-				.AsOracle()
-				.ForUpdateHint()
+				.AsOracle();
+			var source = (mode switch
+			{
+				"Update" => table.ForUpdateHint(),
+				"NoWait" => table.ForUpdateNoWaitHint(),
+				"Wait"   => table.ForUpdateWaitHint(1),
+				_        => throw new ArgumentOutOfRangeException(nameof(mode)),
+			})
 				.Where(r => r.Id == 1);
 			Expression<Func<LockRow?>> expression = operation switch
 			{
@@ -419,7 +550,7 @@ namespace Tests.Extensions
 			sql.ShouldNotContain("FETCH NEXT");
 			sql
 				.TrimEnd()
-				.ShouldEndWith("FOR UPDATE");
+				.ShouldEndWith(mode switch { "NoWait" => "NOWAIT", "Wait" => "WAIT 1", _ => "FOR UPDATE" });
 		}
 
 		[Test]
@@ -428,11 +559,12 @@ namespace Tests.Extensions
 		{
 			using var db = CreateConnection(version);
 			var table = db.GetTable<LockRow>();
-			var source = generic ? table
-				.SubQueryHint("FOR UPDATE") : table
-				.AsQueryable()
-				.AsOracle()
-				.ForUpdateHint();
+			var source = generic
+				? table.SubQueryHint("FOR UPDATE")
+				: table
+					.AsQueryable()
+					.AsOracle()
+					.ForUpdateHint();
 			Expression<Func<int>> expression = operation switch
 			{
 				"Delete" => () => source
@@ -467,7 +599,7 @@ namespace Tests.Extensions
 			foreach (var hint in new[] { "FOR SHARE", "FOR KEY SHARE", "FOR NO KEY UPDATE", "FORUPDATE", "FOR UPDATE_X", "FOR UPDAT" })
 			{
 				var query = table.SubQueryHint(hint);
-				Assert.That(() => query.ToSqlQuery(), Throws.TypeOf<LinqToDBException>().With.Message.Contains("Oracle only supports FOR UPDATE"));
+				Assert.That(() => query.ToSqlQuery(), Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Oracle.Error_ForUpdateUnsupportedHint));
 			}
 
 			var commented = table.SubQueryHint("/* FOR UPDATE */");
@@ -485,7 +617,7 @@ namespace Tests.Extensions
 				.ForUpdateHint()
 				.LoadWith(r => r.Children)
 				.WithSeparateLoadStrategy();
-			Assert.That(() => query.ToSqlQuery(), Throws.TypeOf<LinqToDBException>().With.Message.Contains("outermost SELECT"));
+			Assert.That(() => query.ToSqlQuery(), Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Oracle.Error_ForUpdateNestedQuery));
 		}
 
 		[Test]
@@ -494,18 +626,54 @@ namespace Tests.Extensions
 		{
 			using var db = CreateConnection(version);
 			var table = db.GetTable<LockRow>();
-			var source = generic ? table
-				.SubQueryHint("FOR UPDATE") : table
-				.AsQueryable()
-				.AsOracle()
-				.ForUpdateHint();
+			var source = generic
+				? table.SubQueryHint("FOR UPDATE")
+				: table
+					.AsQueryable()
+					.AsOracle()
+					.ForUpdateHint();
 			var merge = table
 				.Merge()
 				.Using(source)
 				.On((target, row) => target.Id == row.Id)
 				.UpdateWhenMatched();
 			// Rejection must happen while building MERGE, before opening the unused connection.
-			Assert.That(() => merge.Merge(), Throws.TypeOf<LinqToDBException>().With.Message.Contains("outermost SELECT"));
+			Assert.That(() => merge.Merge(), Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Oracle.Error_ForUpdateNestedQuery));
+		}
+
+		[Test]
+		public void AggregateLockingQueries([Values(OracleVersion.v11, OracleVersion.v12)] OracleVersion version,
+			[Values] bool generic, [Values("Count", "Max")] string operation)
+		{
+			using var db = CreateConnection(version);
+			var table = db.GetTable<LockRow>();
+			var source = generic
+				? table.SubQueryHint("FOR UPDATE")
+				: table
+					.AsQueryable()
+					.AsOracle()
+					.ForUpdateHint();
+			Expression<Func<int>> expression = operation == "Count" ? () => source.Count() : () => source.Max(r => r.Value);
+			var query = table.Provider.CreateQuery<int>(expression.Body);
+			Assert.That(() => query.ToSqlQuery(), Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Oracle.Error_ForUpdateAggregation));
+		}
+
+		[Test]
+		public void MultiInsertLockedSource([Values(OracleVersion.v11, OracleVersion.v12)] OracleVersion version,
+			[Values] bool generic)
+		{
+			using var db = CreateConnection(version);
+			var table = db.GetTable<LockRow>();
+			var source = generic
+				? table.SubQueryHint("FOR UPDATE")
+				: table
+					.AsQueryable()
+					.AsOracle()
+					.ForUpdateHint();
+			var insert = source
+				.MultiInsert()
+				.Into(table, r => new LockRow { Id = r.Id + 10, Value = r.Value });
+			Assert.That(() => insert.Insert(), Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Oracle.Error_ForUpdateNestedQuery));
 		}
 
 		[Test]
@@ -521,7 +689,7 @@ namespace Tests.Extensions
 				"Array"  => table.SubQueryHint("FOR UPDATE", hintParameters: new[] { 1, 2 }),
 				_        => throw new ArgumentOutOfRangeException(nameof(form)),
 			};
-			Assert.That(() => query.ToSqlQuery(), Throws.TypeOf<LinqToDBException>().With.Message.Contains("FOR UPDATE"));
+			Assert.That(() => query.ToSqlQuery(), Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Oracle.Error_ForUpdateHintParameters));
 		}
 
 		[Test]
@@ -535,7 +703,7 @@ namespace Tests.Extensions
 					.SubQueryHint("FOR UPDATE", hintParameters: parameters)
 					.Take(1);
 				if (parameters.Length != 0)
-					Assert.That(() => query.ToSqlQuery(), Throws.TypeOf<LinqToDBException>().With.Message.Contains("FOR UPDATE"));
+					Assert.That(() => query.ToSqlQuery(), Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Oracle.Error_ForUpdateHintParameters));
 				else
 				{
 					var sql = query
