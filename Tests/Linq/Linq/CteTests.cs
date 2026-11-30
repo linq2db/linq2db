@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using LinqToDB;
 using LinqToDB.Async;
 using LinqToDB.Data;
+using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Mapping;
 
 using NUnit.Framework;
@@ -3099,6 +3100,281 @@ namespace Tests.Linq
 				};
 
 			query.ToArray();
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6466")]
+		public void RecursiveWithManyRecursiveBranches([RecursiveCteContextSource(false)] string context)
+		{
+			const int branches = 10;
+
+			using var db = GetDataContext(context);
+
+			var cte = db.GetCte<HierarchyLevelCte>(cte =>
+			{
+				var query = db.Parent
+					.Select(p => new HierarchyLevelCte
+					{
+						ParentID = p.ParentID,
+						Level    = 0,
+					});
+
+				for (var i = 0; i < branches; i++)
+				{
+					var k = i;
+
+					query = query.Concat(
+						cte
+							.Where(ct => ct.Level < 3 && ct.ParentID % branches == k)
+							.Select(ct => new HierarchyLevelCte
+							{
+								ParentID = ct.ParentID,
+								Level    = ct.Level + 1,
+							}));
+				}
+
+				return query;
+			});
+
+			// translation of this shape grew factorially with the branch count; the bound only turns a hang into a failure
+			var translation = Task.Run(() => cte.ToSqlQuery().Sql);
+
+			translation
+				.Wait(TimeSpan.FromMinutes(1))
+				.ShouldBeTrue();
+		}
+
+		// one provider: the test asserts NullabilityContext over the translated AST and executes nothing
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6466")]
+		public void RecursiveColumnNullabilityFollowsRecursiveBranchType([IncludeDataSources(ProviderName.SQLiteMS)] string context, [Values(1, 3)] int branches)
+		{
+			using var db = GetDataContext(context);
+
+			var cte = db.GetCte<HierarchyLevelCte>(cte =>
+			{
+				var query = db.Parent
+					.Select(p => new HierarchyLevelCte
+					{
+						ParentID     = p.ParentID,
+						GrandChildID = p.ParentID,
+						Level        = 0,
+					});
+
+				for (var i = 0; i < branches; i++)
+				{
+					var k = i;
+
+					query = query.Concat(
+						cte
+							.Where(ct => ct.Level < 3 && ct.ParentID % branches == k)
+							.Select(ct => new HierarchyLevelCte
+							{
+								ParentID     = ct.ParentID,
+								GrandChildID = ct.GrandChildID + 1,
+								Level        = ct.Level + 1,
+							}));
+				}
+
+				return query;
+			});
+
+			var cteClause = cte
+				.GetSelectQuery()
+				.From
+				.Tables[0]
+				.Source
+				.ShouldBeOfType<SqlCteTable>()
+				.Cte!;
+
+			var nullability = NullabilityContext.GetContext(cteClause.Body);
+
+			// the anchor types GrandChildID as int and the recursive branch as int?: the cycle through the branch keeps the branch's answer
+			var grandChildId = cteClause
+				.Fields
+				.Single(f => f.Name.StartsWith(nameof(HierarchyLevelCte.GrandChildID), StringComparison.Ordinal))
+				.Column!;
+
+			grandChildId
+				.SystemType
+				.ShouldBe(typeof(int));
+
+			nullability
+				.CanBeNull(grandChildId)
+				.ShouldBeTrue();
+
+			var level = cteClause
+				.Fields
+				.Single(f => f.Name.StartsWith(nameof(HierarchyLevelCte.Level), StringComparison.Ordinal))
+				.Column!;
+
+			nullability
+				.CanBeNull(level)
+				.ShouldBeFalse();
+		}
+
+		// one provider: the test asserts NullabilityContext over the translated AST and executes nothing
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6466")]
+		public void RecursivePartFirstColumnNullabilityFollowsOwnType([IncludeDataSources(ProviderName.SQLiteMS)] string context, [Values(1, 3)] int branches)
+		{
+			using var db = GetDataContext(context);
+
+			var cte = db.GetCte<HierarchyLevelCte>(cte =>
+			{
+				IQueryable<HierarchyLevelCte>? query = null;
+
+				for (var i = 0; i < branches; i++)
+				{
+					var k = i;
+
+					var source = cte
+						.Where(ct => ct.Level < 3 && ct.ParentID % branches == k);
+
+					// later branches type GrandChildID as int, so no branch re-entry answers true and the head reaches its own expression walk
+					var branch = k == 0
+						? source
+							.Select(ct => new HierarchyLevelCte
+							{
+								ParentID     = ct.ParentID,
+								GrandChildID = ct.GrandChildID + 1,
+								Level        = ct.Level + 1,
+							})
+						: source
+							.Select(ct => new HierarchyLevelCte
+							{
+								ParentID     = ct.ParentID,
+								GrandChildID = ct.ParentID,
+								Level        = ct.Level + 1,
+							});
+
+					query = query == null ? branch : query.Concat(branch);
+				}
+
+				var anchor = db.Parent
+					.Select(p => new HierarchyLevelCte
+					{
+						ParentID     = p.ParentID,
+						GrandChildID = p.ParentID,
+						Level        = 0,
+					});
+
+				return query!.Concat(anchor);
+			});
+
+			var cteClause = cte
+				.GetSelectQuery()
+				.From
+				.Tables[0]
+				.Source
+				.ShouldBeOfType<SqlCteTable>()
+				.Cte!;
+
+			// the head column is the recursive part's int? column and re-enters itself through its own expression, after the branches
+			var grandChildId = cteClause
+				.Fields
+				.Single(f => f.Name.StartsWith(nameof(HierarchyLevelCte.GrandChildID), StringComparison.Ordinal))
+				.Column!;
+
+			NullabilityContext
+				.GetContext(cteClause.Body)
+				.CanBeNull(grandChildId)
+				.ShouldBeTrue();
+		}
+
+		static IQueryable<HierarchyLevelCte> NestedRecursiveBranch(IQueryable<HierarchyLevelCte> cte, bool nullable, int k)
+		{
+			var source = cte
+				.Where(ct => ct.Level < 3 && ct.ParentID % 2 == k);
+
+			return nullable
+				? source
+					.Select(ct => new HierarchyLevelCte
+					{
+						ParentID     = ct.ParentID,
+						GrandChildID = ct.GrandChildID + 1,
+						Level        = ct.Level + 1,
+					})
+				: source
+					.Select(ct => new HierarchyLevelCte
+					{
+						ParentID     = ct.ParentID,
+						GrandChildID = ct.ParentID,
+						Level        = ct.Level + 1,
+					});
+		}
+
+		// one provider: the test asserts NullabilityContext over the translated AST and executes nothing
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6466")]
+		public void RecursiveNestedSetOperationColumnNullability([IncludeDataSources(ProviderName.SQLiteMS)] string context, [Values(1, 2, 3)] int shape, [Values] bool anchorNullable, [Values] bool firstNullable, [Values] bool secondNullable)
+		{
+			using var db = GetDataContext(context);
+
+			var cte = db.GetCte<HierarchyLevelCte>(cte =>
+			{
+				var anchor = anchorNullable
+					? db.Parent
+						.Select(p => new HierarchyLevelCte
+						{
+							ParentID     = p.ParentID,
+							GrandChildID = p.Value1,
+							Level        = 0,
+						})
+					: db.Parent
+						.Select(p => new HierarchyLevelCte
+						{
+							ParentID     = p.ParentID,
+							GrandChildID = p.ParentID,
+							Level        = 0,
+						});
+
+				var first  = NestedRecursiveBranch(cte, firstNullable,  0);
+				var second = NestedRecursiveBranch(cte, secondNullable, 1);
+
+				return shape switch
+				{
+					1 => anchor.Concat(first.Union(second)),
+					2 => anchor.Union(first.Concat(second)),
+					_ => first
+						.Union(second)
+						.Concat(anchor),
+				};
+			});
+
+			var cteClause = cte
+				.GetSelectQuery()
+				.From
+				.Tables[0]
+				.Source
+				.ShouldBeOfType<SqlCteTable>()
+				.Cte!;
+
+			var body = cteClause.Body!;
+
+			// the recursive part stays a nested set operation, so a branch column of the body is itself a set-operator column
+			var nested =
+				body.From.Tables.Any(t => t.Source is SelectQuery { HasSetOperators: true })
+				|| body.SetOperators.Any(s => s.SelectQuery.HasSetOperators || s.SelectQuery.From.Tables.Any(t => t.Source is SelectQuery { HasSetOperators: true }));
+
+			nested.ShouldBeTrue();
+
+			var nullability = NullabilityContext.GetContext(body);
+
+			// answers equal to master's walk, measured over shapes 1-3 and every type combination
+			var grandChildId = cteClause
+				.Fields
+				.Single(f => f.Name.StartsWith(nameof(HierarchyLevelCte.GrandChildID), StringComparison.Ordinal))
+				.Column!;
+
+			nullability
+				.CanBeNull(grandChildId)
+				.ShouldBe(anchorNullable || firstNullable);
+
+			var level = cteClause
+				.Fields
+				.Single(f => f.Name.StartsWith(nameof(HierarchyLevelCte.Level), StringComparison.Ordinal))
+				.Column!;
+
+			nullability
+				.CanBeNull(level)
+				.ShouldBeFalse();
 		}
 
 		[Table]
