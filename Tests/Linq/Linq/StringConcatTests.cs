@@ -1725,7 +1725,7 @@ namespace Tests.Linq
 
 		// Informix inlines the coalesced parameter in place in the middle of the convert, and the convert must still settle.
 		[Test]
-		public void ConcatAssignedToConvertedColumnSettlesWhenParameterIsInlined()
+		public void ConcatAssignedToConvertedColumnSettlesWhenParameterIsInlined([IncludeDataSources(ProviderName.InformixDB2)] string context)
 		{
 			var suffix = "-s";
 
