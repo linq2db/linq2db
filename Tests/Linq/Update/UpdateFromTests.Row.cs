@@ -718,12 +718,13 @@ namespace Tests.xUpdate
 
 		// Two setters read columns of the `let`, the OUTPUT clause reads another of its columns, so the two cannot be
 		// lifted into SET alone. The providers UpdateWithOutputTests runs a multi-row OUTPUT of source expressions on
-		// (FeatureUpdateOutputWithoutOldMultipleWithExpressions, which leaves out YDB), except Firebird 5: unlifted, its
-		// UPDATE path still drops the sub-query the OUTPUT reads (`Table not found`, measured with the coalescing switched
-		// off too). The DuckDB server refuses a RETURNING that reads a joined table.
+		// (FeatureUpdateOutputWithoutOldMultipleWithExpressions, which leaves out YDB). The DuckDB server refuses a
+		// RETURNING that reads a joined table.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6531")]
 		[ThrowsForProvider("DuckDB.NET.Data.DuckDBException", TestProvName.AllDuckDB, ErrorMessage = "Referenced table")]
-		public void UpdateWithOutputFromScalarSettersSharingSubquery([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllPostgreSQL, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
+		[ActiveIssue(6554, Configuration = TestProvName.AllFirebird5Plus, SkipForLinqService = true, ErrorMessage = "Table not found")]
+		[ActiveIssue(6554, Configuration = TestProvName.AllFirebird5Plus, SkipForNonLinqService = true, ErrorMessage = "was not present in the dictionary")]
+		public void UpdateWithOutputFromScalarSettersSharingSubquery([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllFirebird5Plus, TestProvName.AllPostgreSQL, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
 		{
 			using var db      = GetDataContext(context);
 			using var targets = db.CreateLocalTable(FlagTargets);
