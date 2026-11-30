@@ -1349,7 +1349,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			// the GROUP BY query read from inside it. A per-row lambda reads a row of the grouping, not the grouping, so its
 			// parameter is the grouping's element, while its body is built in the GROUP BY query: built in the element's query, a
 			// key it reads would be a column of the GROUP BY query read from inside the element's subquery. An argument reads the
-			// grouping itself, not the select wrapper above it: read through the wrapper, a key is a column of the GROUP BY query.
+			// grouping itself, not a context above it: read through one, a key is a column of the GROUP BY query.
 			SelectQuery?                   argumentsQuery = null;
 			GroupByBuilder.GroupByContext? grouping       = null;
 
@@ -1384,7 +1384,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 						if (context.grouping != null)
 						{
-							argument = ReadGroupingDirectly(argument, context.grouping);
+							argument = context.buildVisitor.ReadGroupingDirectly(argument, context.grouping);
 
 							if (argument.UnwrapConvertToObject().Unwrap() is LambdaExpression lambda)
 							{
@@ -1443,27 +1443,29 @@ namespace LinqToDB.Internal.Linq.Builder
 		}
 
 		/// <summary>
-		/// Replaces a reference to <paramref name="grouping"/> through the select wrappers above it with a reference to the grouping.
+		/// Replaces a reference to <paramref name="grouping"/> through the contexts above it with a reference to the grouping.
+		/// A reference is resolved as the aggregation root is, so it reaches the grouping through the same contexts.
 		/// </summary>
-		static Expression ReadGroupingDirectly(Expression expression, GroupByBuilder.GroupByContext grouping)
+		Expression ReadGroupingDirectly(Expression expression, GroupByBuilder.GroupByContext grouping)
 		{
-			return expression.Transform(grouping, static (grouping, e) =>
+			var saveRoot = FoundRoot;
+
+			var result = expression.Transform((buildVisitor: this, grouping), static (context, e) =>
 			{
-				if (e is ContextRefExpression contextRef)
+				if (e is ContextRefExpression contextRef
+					&& contextRef.BuildContext != context.grouping
+					&& context.buildVisitor.BuildAggregationRoot(contextRef) is ContextRefExpression { BuildContext: var root }
+					&& root == context.grouping)
 				{
-					var current = contextRef.BuildContext;
-
-					while (current is SubQueryContext { IsSelectWrapper: true } wrapper)
-					{
-						current = wrapper.SubQuery;
-
-						if (current == grouping)
-							return contextRef.WithContext(grouping);
-					}
+					return contextRef.WithContext(context.grouping);
 				}
 
 				return e;
 			});
+
+			FoundRoot = saveRoot;
+
+			return result;
 		}
 
 		/// <param name="nestUpTo">The query the converted argument is nested up to; <paramref name="context"/>'s query when <see langword="null"/>.</param>
