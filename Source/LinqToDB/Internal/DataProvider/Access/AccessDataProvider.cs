@@ -65,6 +65,7 @@ namespace LinqToDB.Internal.DataProvider.Access
 			SqlProviderFlags.CalculateSupportedCorrelatedLevelWithAggregateQueries = true;
 			SqlProviderFlags.DefaultMultiQueryIsolationLevel                       = IsolationLevel.Unspecified;
 			SqlProviderFlags.IsOuterJoinSupportsInnerJoin                          = false;
+			SqlProviderFlags.IsNestedJoinsSupported                                = false;
 			SqlProviderFlags.IsMultiTablesSupportsJoins                            = false;
 			SqlProviderFlags.IsAccessBuggyLeftJoinConstantNullability              = true;
 			SqlProviderFlags.SupportsPredicatesComparison                          = true;
@@ -129,6 +130,12 @@ namespace LinqToDB.Internal.DataProvider.Access
 			return Version == AccessVersion.Jet
 				? new AccessJetMemberTranslator()
 				: new AccessMemberTranslator();
+		}
+
+		// Both Jet and ACE cap table and field names at 64 characters.
+		protected override IIdentifierService CreateIdentifierService()
+		{
+			return new AccessIdentifierService();
 		}
 
 		protected override IDmlService CreateDmlService() => new AccessDmlService();
