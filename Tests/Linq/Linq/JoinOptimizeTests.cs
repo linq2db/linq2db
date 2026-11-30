@@ -852,6 +852,9 @@ namespace Tests.Linq
 
 		#region Outer join projection hoisting
 
+		// YDB accepts only equalities in JOIN ON: the range forms below throw there after the `=` forms pass
+		const string YdbNonEqualityJoinOn = "conjunction of equality predicates";
+
 		// A conditional projection of an outer-joined source reads NULL for an outer row without a match. Lifting the
 		// projection out of the joined subquery evaluates it over the NULL-extended row instead, where `Value1 IS NULL`
 		// holds, so the last parent (no ParentID + 1) reads "none".
@@ -887,6 +890,7 @@ namespace Tests.Linq
 		// read NULL instead of its value. The range condition has no `=` to take the marker from, so it comes from
 		// the sources of the subquery.
 		[Test]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn)]
 		public void OuterJoinedSubqueryWithRightJoinKeepsMatchedValue([DataSources(TestProvName.AllAccess)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -929,6 +933,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn)]
 		public void OuterJoinedSubqueryWithFullJoinKeepsMatchedValue([DataSources(TestProvName.AllAccess, ProviderName.SqlCe, TestProvName.AllMySql, TestProvName.AllSybase)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -988,7 +993,9 @@ namespace Tests.Linq
 		[Table]
 		sealed class NullableOnlyRow
 		{
-			[Column] public int? A { get; set; }
+			// YDB requires every table to have a primary key
+			[Column, PrimaryKey(Configuration = ProviderName.Ydb)]
+			public int? A { get; set; }
 			[Column] public int? B { get; set; }
 		}
 
@@ -1028,6 +1035,7 @@ namespace Tests.Linq
 		// FROM moves into a subquery with a constant marker. Access does not NULL-extend it and lifts the column
 		// unguarded; Oracle 11 merges the subquery over the table and loses it. Both read the sibling value, as on master.
 		[Test]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn)]
 		public void OuterJoinedSiblingProjectionWithoutAnyMarker([DataSources(TestProvName.AllAccess, TestProvName.AllOracle11)] string context)
 		{
 			NullableOnlyRow[] rows = [new() { A = 11, B = null }, new() { A = 21, B = 1 }];
@@ -1058,6 +1066,7 @@ namespace Tests.Linq
 
 		// With `=` in the ON condition the marker is the compared CTE column, without it a non-nullable CTE column.
 		[Test]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn)]
 		public void OuterJoinedSiblingProjectionOverCte([CteContextSource] string context)
 		{
 			using var db = GetDataContext(context);
@@ -1133,6 +1142,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn)]
 		public void OuterJoinedSiblingProjectionOverConcat([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
@@ -1175,6 +1185,7 @@ namespace Tests.Linq
 
 		// Access rejects the FROM-less selects of a VALUES source inside a derived table
 		[Test]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn)]
 		public void OuterJoinedSiblingProjectionOverValues([DataSources(TestProvName.AllAccess)] string context)
 		{
 			NullableOnlyRow[] rows = [new() { A = 11, B = null }, new() { A = 21, B = 1 }];
