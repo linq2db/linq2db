@@ -120,7 +120,7 @@ namespace LinqToDB.EntityFrameworkCore
 				var map   = type.GetInterfaceMapEx(typeof(ILinqToDBForEFTools));
 				var index = Array.FindIndex(map.InterfaceMethods, static m => string.Equals(m.Name, nameof(ILinqToDBForEFTools.TransformExpression), StringComparison.Ordinal));
 
-				return map.TargetMethods[index].DeclaringType == typeof(LinqToDBForEFToolsImplDefault);
+				return index >= 0 && map.TargetMethods[index].DeclaringType == typeof(LinqToDBForEFToolsImplDefault);
 			});
 		}
 

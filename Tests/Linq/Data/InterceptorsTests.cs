@@ -1748,6 +1748,7 @@ namespace Tests.Data
 				.UseDisableQueryCache(disableQueryCache));
 		}
 
+		// Query-cache behaviour, independent of the provider.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6303"), QueryCacheTest]
 		public void QueryExpression_AddInterceptor_SeparatesCachedQueries(
 			[IncludeDataSources(true, TestProvName.AllSQLite)]                                       string         context,
@@ -1780,6 +1781,7 @@ namespace Tests.Data
 			plainIds.ShouldBe(ExpectedIds());
 		}
 
+		// Query-cache behaviour, independent of the provider.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6303"), QueryCacheTest]
 		public void QueryExpression_DataContextAddInterceptorAfterQuery([IncludeDataSources(false, TestProvName.AllSQLite)] string context)
 		{
@@ -1798,6 +1800,7 @@ namespace Tests.Data
 
 		// Instances of one interceptor type with different state, as per-tenant interceptors are: they share one cached
 		// query, and each context still reads its own value.
+		// Query-cache behaviour, independent of the provider.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6303"), QueryCacheTest]
 		public void QueryExpression_SameTypeInstances_ShareCachedQuery([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
 		{
@@ -1821,6 +1824,7 @@ namespace Tests.Data
 
 		// The same for a query that references the filtered table more than once: every reference reads the value of the
 		// executing context's interceptor.
+		// Query-cache behaviour, independent of the provider.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6303"), QueryCacheTest]
 		public void QueryExpression_SameTypeInstances_SeveralReferences_ShareCachedQuery(
 			[IncludeDataSources(true, TestProvName.AllSQLite)] string context,
@@ -1868,6 +1872,7 @@ namespace Tests.Data
 		}
 
 		// Instances of one type that translate the query differently tell the cache apart through IInterceptorCacheKey.
+		// Query-cache behaviour, independent of the provider.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6303"), QueryCacheTest]
 		public void QueryExpression_CacheKey_SeparatesInstances(
 			[IncludeDataSources(true, TestProvName.AllSQLite)]                   string         context,
@@ -1894,6 +1899,7 @@ namespace Tests.Data
 
 		// A compiled query reuses its query by the configuration ID, which does not tell interceptor instances apart: a query
 		// filter they rewrite is checked against the executing context first.
+		// Query-cache behaviour, independent of the provider.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6303"), QueryCacheTest]
 		public void QueryExpression_SameTypeInstances_CompiledQuery([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
 		{
@@ -1921,6 +1927,7 @@ namespace Tests.Data
 
 		// Values equal when the query was built may share one parameter; another context whose values differ must not reuse
 		// that query, compiled or not.
+		// Query-cache behaviour, independent of the provider.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6303"), QueryCacheTest]
 		public void QueryExpression_MergedParameters_NotReusedForOtherValues(
 			[IncludeDataSources(true, TestProvName.AllSQLite)] string context,
@@ -1947,6 +1954,7 @@ namespace Tests.Data
 
 		// Two references to one table with different active filter sets in one query: the interceptor rewrites one of the
 		// two filter chains, and only for a tenant.
+		// Query-cache behaviour, independent of the provider.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6303"), QueryCacheTest]
 		public void QueryExpression_DifferentFilterSetsOnOneTable(
 			[IncludeDataSources(true, TestProvName.AllSQLite)] string context,
@@ -1989,6 +1997,7 @@ namespace Tests.Data
 		}
 
 		// Two references to one table with the same filter set in one query: each takes the executing context's value.
+		// Query-cache behaviour, independent of the provider.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6303"), QueryCacheTest]
 		public void QueryExpression_SameFilterSetReferencedTwice(
 			[IncludeDataSources(true, TestProvName.AllSQLite)] string context,
@@ -2021,6 +2030,7 @@ namespace Tests.Data
 
 		// The query filter stage of an interceptor without IInterceptorCacheKey runs once when the query is built, and the
 		// rewrite it returns is used.
+		// Query-cache behaviour, independent of the provider.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6303"), QueryCacheTest]
 		public void QueryExpression_WithoutCacheKey_QueryFilterStageRunsOnceOnBuild([IncludeDataSources(false, TestProvName.AllSQLite)] string context)
 		{
@@ -2039,6 +2049,7 @@ namespace Tests.Data
 
 		// Without IInterceptorCacheKey, instances of one type that differ in whether they rewrite the query are told apart by
 		// checking their rewrites again when a query is reused.
+		// Query-cache behaviour, independent of the provider.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6303"), QueryCacheTest]
 		public void QueryExpression_WithoutCacheKey_ConditionalRewriteNotShared(
 			[IncludeDataSources(true, TestProvName.AllSQLite)]                   string         context,
@@ -2064,6 +2075,7 @@ namespace Tests.Data
 		}
 
 		// The same for a compiled query, which applies the query filter stage only.
+		// Query-cache behaviour, independent of the provider.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6303"), QueryCacheTest]
 		public void QueryExpression_WithoutCacheKey_ConditionalRewriteNotShared_CompiledQuery(
 			[IncludeDataSources(true, TestProvName.AllSQLite)] string context,
@@ -2089,6 +2101,7 @@ namespace Tests.Data
 
 		// Contexts alternating on one compiled query that need different queries for it: each keeps its own built query
 		// instead of rebuilding on every switch.
+		// Query-cache behaviour, independent of the provider.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6303"), QueryCacheTest]
 		public void QueryExpression_WithoutCacheKey_CompiledQueryAlternatingContexts([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
 		{
@@ -2147,6 +2160,7 @@ namespace Tests.Data
 		}
 
 		// Many compiled queries of one shape: the queries one of them keeps for its contexts do not push out another's.
+		// Query-cache behaviour, independent of the provider.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6303"), QueryCacheTest]
 		public void QueryExpression_WithoutCacheKey_ManyCompiledQueriesOfOneShape([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
 		{
@@ -2190,6 +2204,7 @@ namespace Tests.Data
 
 		// The same with a [SqlQueryDependent] argument, which selects the query by value: a query the tenant needs for one
 		// value must not serve it for another.
+		// Query-cache behaviour, independent of the provider.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6303"), QueryCacheTest]
 		public void QueryExpression_WithoutCacheKey_CompiledQueryAlternatingContexts_DependentArgument([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
 		{
@@ -2224,6 +2239,7 @@ namespace Tests.Data
 
 		// The same with a [SqlQueryDependent] argument that is a collection but not an array: the query a tenant needs for
 		// one list must not serve it for another.
+		// Query-cache behaviour, independent of the provider.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6303"), QueryCacheTest]
 		public void QueryExpression_WithoutCacheKey_CompiledQueryAlternatingContexts_CollectionArgument([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
 		{
@@ -2255,6 +2271,7 @@ namespace Tests.Data
 
 		// The same IQueryable executed after its interceptor was replaced by another instance of the same type, without
 		// IInterceptorCacheKey, which rewrites where the first one did not.
+		// Query-cache behaviour, independent of the provider.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6303"), QueryCacheTest]
 		public void QueryExpression_SameQueryable_InstanceReplacedWithoutCacheKey(
 			[IncludeDataSources(false, TestProvName.AllSQLite)]                                      string         context,
@@ -2283,6 +2300,7 @@ namespace Tests.Data
 
 		// Each stage of an interceptor without IInterceptorCacheKey runs once per execution, and a rewrite it returns is used,
 		// also when the same IQueryable is executed again.
+		// Query-cache behaviour, independent of the provider.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6303"), QueryCacheTest]
 		public void QueryExpression_WithoutCacheKey_StagesRunOncePerExecution(
 			[IncludeDataSources(false, TestProvName.AllSQLite)]          string         context,
@@ -2312,6 +2330,7 @@ namespace Tests.Data
 
 		// An interceptor without IInterceptorCacheKey that returns a new tree equal to its input does not rewrite the query:
 		// the query cached for its input is used.
+		// Query-cache behaviour, independent of the provider.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6303"), QueryCacheTest]
 		public void QueryExpression_WithoutCacheKey_EqualTreeUsesCachedQuery(
 			[IncludeDataSources(false, TestProvName.AllSQLite)]          string         context,
@@ -2343,6 +2362,7 @@ namespace Tests.Data
 		// The IQueryable a compiled query returns, executed after the context's query interceptor changed - after its first
 		// enumeration, or between the call and the first enumeration: one of another type added, or the instance replaced by
 		// another of the same type, without IInterceptorCacheKey, that rewrites where the first one did not.
+		// Query-cache behaviour, independent of the provider.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6303"), QueryCacheTest]
 		public void QueryExpression_SameCompiledQueryable_InterceptorChanged(
 			[IncludeDataSources(false, TestProvName.AllSQLite)] string context,
@@ -2393,6 +2413,7 @@ namespace Tests.Data
 
 		// The IQueryable a compiled query returns, enumerated after the context's query interceptor, without
 		// IInterceptorCacheKey, changed what it rewrites: each enumeration runs the query the interceptor produces then.
+		// Query-cache behaviour, independent of the provider.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6303"), QueryCacheTest]
 		public void QueryExpression_CompiledQueryable_InterceptorStateChanged([IncludeDataSources(false, TestProvName.AllSQLite)] string context)
 		{
@@ -2436,6 +2457,7 @@ namespace Tests.Data
 
 		// An interceptor with IInterceptorCacheKey that leaves the query filters unchanged sees them when the query is built,
 		// not on every cache hit.
+		// Query-cache behaviour, independent of the provider.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6303"), QueryCacheTest]
 		public void QueryExpression_UnchangedQueryFilter_NotReevaluatedOnCacheHit([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
 		{
@@ -2457,6 +2479,7 @@ namespace Tests.Data
 
 		// A compiled query is reused as it is when the context's interceptor declares IInterceptorCacheKey: a query filter
 		// given as a function is not built again on every call.
+		// Query-cache behaviour, independent of the provider.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6303"), QueryCacheTest]
 		public void QueryExpression_UnchangedFuncFilter_CompiledQueryReusedAsIs([IncludeDataSources(false, TestProvName.AllSQLite)] string context)
 		{
@@ -2509,6 +2532,7 @@ namespace Tests.Data
 
 		// The cache keeps a query per tenant when a query interceptor inlines the tenant into the query filter. A lookup
 		// rewrites the filter once for the executing context, not once per cached query it compares.
+		// Query-cache behaviour, independent of the provider.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6303"), QueryCacheTest]
 		public void QueryExpression_QueryFilterRewrittenOncePerLookup(
 			[IncludeDataSources(false, TestProvName.AllSQLite)] string context,
@@ -2578,6 +2602,7 @@ namespace Tests.Data
 
 		// One context executing a query: a query interceptor that rewrites the query filter is asked to rewrite it once when
 		// the query is built, and, without IInterceptorCacheKey, once more on every cache hit.
+		// Query-cache behaviour, independent of the provider.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6303"), QueryCacheTest]
 		public void QueryExpression_RewrittenQueryFilterCalls(
 			[IncludeDataSources(false, TestProvName.AllSQLite)] string context,
@@ -2612,6 +2637,7 @@ namespace Tests.Data
 
 		// A compiled query that returns an IQueryable, without IInterceptorCacheKey: each enumeration rewrites the query
 		// filter once, when it checks the query for the context as it is then. A call that builds the query rewrites it too.
+		// Query-cache behaviour, independent of the provider.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6303"), QueryCacheTest]
 		public void QueryExpression_CompiledQueryable_QueryFilterRewrittenOncePerExecution([IncludeDataSources(false, TestProvName.AllSQLite)] string context)
 		{
@@ -2643,6 +2669,7 @@ namespace Tests.Data
 
 		// The same IQueryable executed while an interceptor is added and removed, with the query cache on or off: the query it
 		// keeps and its own tree must not outlive the change.
+		// Query-cache behaviour, independent of the provider.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6303"), QueryCacheTest]
 		public void QueryExpression_SameQueryableAcrossAddAndRemove(
 			[IncludeDataSources(false, TestProvName.AllSQLite)]                                      string         context,
@@ -2714,6 +2741,7 @@ namespace Tests.Data
 
 		// The same IQueryable executed again under an interceptor with IInterceptorCacheKey that rewrites at the query stage:
 		// it keeps the query built for the rewrite, not the rewritten tree, which must not outlive the interceptor.
+		// Query-cache behaviour, independent of the provider.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6303"), QueryCacheTest]
 		public void QueryExpression_SameQueryable_CacheKey_QueryStageRunsOnce(
 			[IncludeDataSources(false, TestProvName.AllSQLite)] string context,
@@ -2756,6 +2784,7 @@ namespace Tests.Data
 		// An interceptor added inside a UseOptions / UseMappingSchema scope stays registered after it, so the
 		// configuration ID saved at the scope start must not come back: it would find the query built before the
 		// interceptor, whose query filter has nothing to check again.
+		// Query-cache behaviour, independent of the provider.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6303"), QueryCacheTest]
 		public void QueryExpression_AddInterceptorInsideScope(
 			[IncludeDataSources(true, TestProvName.AllSQLite)] string context,
@@ -2787,6 +2816,7 @@ namespace Tests.Data
 			ShouldReturnIds(plain, ExpectedIds(),  "plain");
 		}
 
+		// Query-cache behaviour, independent of the provider.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6303"), QueryCacheTest]
 		public void EntityBinding_AddInterceptor_SeparatesCachedQueries([IncludeDataSources(true, TestProvName.AllSQLite)] string context, [Values] bool interceptedFirst)
 		{
@@ -2816,6 +2846,7 @@ namespace Tests.Data
 
 		// An entity-binding interceptor added after the configuration ID is computed, and removed again: its rewrites are
 		// not checked when a query is reused, so the configuration ID alone keeps the queries apart.
+		// Query-cache behaviour, independent of the provider.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6303"), QueryCacheTest]
 		public void EntityBinding_AddAndRemoveInterceptor(
 			[IncludeDataSources(true, TestProvName.AllSQLite)] string context,

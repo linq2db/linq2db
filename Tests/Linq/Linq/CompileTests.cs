@@ -1251,6 +1251,7 @@ namespace Tests.Linq
 
 		// The IQueryable a compiled query returns, enumerated after the caller changed a [SqlQueryDependent] argument in place:
 		// the query it runs follows the argument, as a new call would.
+		// Query-cache behaviour, independent of the provider.
 		[Test]
 		public void QueryableFormDependentArgumentChangedTest(
 			[IncludeDataSources(true, TestProvName.AllSQLite)] string context,

@@ -52,13 +52,14 @@ namespace LinqToDB.Internal.Linq
 		// A query built for a compiled query is kept under a key that does not tell query interceptor instances apart. An
 		// interceptor without IInterceptorCacheKey may rewrite what the dynamic accessors return differently for each instance:
 		// they are re-evaluated for the executing context first, as the query cache does, and their results supply the
-		// parameter values. Otherwise the query is reused as it is.
+		// parameter values. Otherwise the query is reused as it is. Either way the [SqlQueryDependent] values it was built for
+		// are checked: the cache key holds such a collection itself, and a change in place that keeps its hash still finds it.
 		internal bool TryReuse(IDataContext dataContext, object?[]? parameterValues, ref QueryCacheCompareInfo.DynamicAccessorResults dynamicAccessorResults, out IQueryExpressions expressions)
 		{
 			expressions = CompiledExpressions!;
 
 			if (CompareInfo?.DynamicAccessors == null || !dataContext.HasUntrustedQueryInterceptor())
-				return true;
+				return DependentValuesMatch(dataContext, expressions, parameterValues);
 
 			if (!Revalidate(dataContext, expressions.MainExpression, parameterValues, ref dynamicAccessorResults, out var matched))
 				return false;

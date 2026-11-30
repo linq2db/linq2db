@@ -390,6 +390,8 @@ namespace Tests.Linq
 		}
 
 		// The same collection - a list or an array - changed in place after the query was built.
+		// Query-cache behaviour on SQLite; PostgreSQL too, as it maps the list as a scalar array (see
+		// SqlQueryDependentCollection_OtherValues).
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4266"), QueryCacheTest]
 		public void SqlQueryDependentCollection_ChangedInPlace(
 			[IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllPostgreSQL)] string context,
@@ -436,18 +438,25 @@ namespace Tests.Linq
 				where InValuesDerived(p.ID, ids)
 				select p.ID);
 
-		// The same through a compiled query, whose cache key holds the argument itself.
+		// The same through a compiled query, whose cache key holds the argument itself and the hash it had when the query
+		// was built: {0, 397} and {1, 0} hash alike, so the key alone cannot tell them apart.
+		// Query-cache behaviour on SQLite; PostgreSQL too, as it maps the list as a scalar array (see
+		// SqlQueryDependentCollection_OtherValues).
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4266"), QueryCacheTest]
 		public void SqlQueryDependentCollection_ChangedInPlace_CompiledQuery(
 			[IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllPostgreSQL)] string context,
 			[Values]                                                                       bool   array,
-			[Values]                                                                       bool   derived)
+			[Values]                                                                       bool   derived,
+			[Values]                                                                       bool   sameHash)
 		{
 			LinqToDB.Internal.Linq.Query.ClearCaches();
 
 			using var db = GetDataContext(context);
 
-			IList<int> ids = array ? new[] { 1, 2 } : new List<int> { 1, 2 };
+			int[] before = sameHash ? [0, 397] : [1, 2];
+			int[] after  = sameHash ? [1, 0]   : [3, 4];
+
+			IList<int> ids = array ? before : before.ToList();
 
 			var compiled = derived ? _compiledPersonIdsInDerived : _compiledPersonIdsIn;
 
@@ -457,8 +466,8 @@ namespace Tests.Linq
 				.ToArray()
 				.ShouldBe(ExpectedPersonIds(ids), "before the change");
 
-			ids[0] = 3;
-			ids[1] = 4;
+			ids[0] = after[0];
+			ids[1] = after[1];
 
 			compiled(db, ids)
 				.AsEnumerable()
@@ -475,6 +484,7 @@ namespace Tests.Linq
 
 		// IgnoreFilters takes its entity types as a [SqlQueryDependent] array the cached tree does not compare by value. The
 		// IQueryable keeps its query between executions all the same, and still sees the array changed in place.
+		// Query-cache behaviour, independent of the provider.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4266"), QueryCacheTest]
 		public void SqlQueryDependentArray_QueryableKeepsQuery([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
@@ -526,6 +536,7 @@ namespace Tests.Linq
 		static int MaxOf(IEnumerable<int> values) => throw new ServerSideOnlyException(nameof(MaxOf));
 
 		// An extension argument the builder reads - a list or an array - changed in place after the query was built.
+		// Query-cache behaviour, independent of the provider.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6225"), QueryCacheTest]
 		public void ExtensionArgument_CollectionChangedInPlace(
 			[IncludeDataSources(true, TestProvName.AllSQLite)] string context,
@@ -752,6 +763,7 @@ namespace Tests.Linq
 
 		// A [SqlQueryDependent] object of a user type: one without Equals compares by reference, one with Equals by value.
 		// The query built for one limit must not answer for another, and equal limits share one cached query.
+		// Query-cache behaviour, independent of the provider.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4266"), QueryCacheTest]
 		public void SqlQueryDependentObject_UserType(
 			[IncludeDataSources(true, TestProvName.AllSQLite)] string context,
@@ -790,6 +802,7 @@ namespace Tests.Linq
 				select p.ID);
 
 		// The same through a compiled query, whose cache key holds the argument itself.
+		// Query-cache behaviour, independent of the provider.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4266"), QueryCacheTest]
 		public void SqlQueryDependentObject_UserType_CompiledQuery(
 			[IncludeDataSources(true, TestProvName.AllSQLite)] string context,
@@ -846,6 +859,7 @@ namespace Tests.Linq
 
 		// A value an extension builder bakes into the SQL is compared by Equals(object), as it always was, not by
 		// IEquatable<T>.Equals.
+		// Query-cache behaviour, independent of the provider.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6303"), QueryCacheTest]
 		public void BakedStructValue_ComparedByEqualsObject([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
 		{

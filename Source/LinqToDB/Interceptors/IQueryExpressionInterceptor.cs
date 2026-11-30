@@ -8,9 +8,13 @@ namespace LinqToDB.Interceptors
 	/// <remarks>
 	/// <para>
 	/// <see cref="ProcessExpression"/> is called when a query is executed, not only when it is translated: the
-	/// <see cref="QueryExpressionArgs.ExpressionKind.Query"/> stage on every query cache lookup of a LINQ query. Compiled
-	/// queries (<see cref="CompiledQuery"/>) do not call the <see cref="QueryExpressionArgs.ExpressionKind.Query"/> and
-	/// <see cref="QueryExpressionArgs.ExpressionKind.ExposedQuery"/> stages.
+	/// <see cref="QueryExpressionArgs.ExpressionKind.Query"/> stage on every query cache lookup of a LINQ query, and, whether
+	/// or not the interceptor implements <see cref="Internal.Interceptors.IInterceptorCacheKey"/>, the
+	/// <see cref="QueryExpressionArgs.ExpressionKind.QueryFilter"/> stage of a query filter given as a function and the
+	/// <see cref="QueryExpressionArgs.ExpressionKind.AssociationExpression"/> stage of an association with a query method,
+	/// which a LINQ query compares on every lookup. Compiled queries (<see cref="CompiledQuery"/>) do not call the
+	/// <see cref="QueryExpressionArgs.ExpressionKind.Query"/> and <see cref="QueryExpressionArgs.ExpressionKind.ExposedQuery"/>
+	/// stages.
 	/// </para>
 	/// <para>
 	/// An interceptor that does not implement <see cref="Internal.Interceptors.IInterceptorCacheKey"/> is called again when
