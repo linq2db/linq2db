@@ -2937,6 +2937,81 @@ namespace Tests.Linq
 		}
 
 		/// <summary>
+		/// Firebird 4+ keeps the zone a value is stored with while its reader hands every one back at <c>+00:00</c>,
+		/// so a member reads the value in UTC - in any session, since casting a zoned value to a date or a time
+		/// converts it to the session's zone. Seeded through zoned SQL literals: linq2db writes no zone there.
+		/// </summary>
+		[Test]
+		public void FirebirdReadsAStoredValueInItsRoundTripsFrame([IncludeDataSources(false, TestProvName.AllFirebird4Plus)] string context, [Values] bool tokyo)
+		{
+			using var db    = GetDataConnection(context);
+			using var table = db.CreateLocalTable<ZonedRow>();
+
+			db.Execute("INSERT INTO \"ZonedRow\" (\"Id\", \"Dto\") VALUES (1, TIMESTAMP '2020-06-15 23:30:00.5 Europe/Prague')");
+			db.Execute("INSERT INTO \"ZonedRow\" (\"Id\", \"Dto\") VALUES (2, TIMESTAMP '0001-01-01 00:00:00 UTC')");
+
+			if (tokyo)
+				db.Execute("SET TIME ZONE 'Asia/Tokyo'");
+
+			try
+			{
+				var stored = table
+					.OrderBy(r => r.Id)
+					.Select(r => r.Dto)
+					.ToArray();
+
+				var actual = table
+					.Where(r => r.Id == 1)
+					.Select(r => new
+					{
+						Hour        = Sql.AsSql(r.Dto.Hour),
+						Day         = Sql.AsSql(r.Dto.Day),
+						Date        = Sql.AsSql(r.Dto.Date),
+						TimeOfDay   = Sql.AsSql(r.Dto.TimeOfDay),
+						Part        = Sql.AsSql(Sql.DatePart(Sql.DateParts.Hour, r.Dto)),
+						ShiftedHour = Sql.AsSql(r.Dto.AddHours(3).Hour),
+						ShiftedDate = Sql.AsSql(r.Dto.AddHours(3).Date),
+					})
+					.Single();
+
+				var universal = table
+					.Where(r => r.Id == 1)
+					.Select(r => Sql.AsSql(r.Dto.ToUniversalTime()))
+					.Single();
+
+				var first = table
+					.Where(r => r.Id == 2)
+					.Select(r => new
+					{
+						Date      = Sql.AsSql(r.Dto.Date),
+						TimeOfDay = Sql.AsSql(r.Dto.TimeOfDay),
+					})
+					.Single();
+
+				// 23:30:00.5 in Prague is 21:30:00.5 UTC, the round trip's reading.
+				var value   = stored[0];
+				var shifted = value.AddHours(3);
+
+				actual.Hour.ShouldBe(value.Hour);
+				actual.Day.ShouldBe(value.Day);
+				actual.Date.ShouldBe(value.Date);
+				actual.TimeOfDay.ShouldBe(value.TimeOfDay);
+				actual.Part.ShouldBe(value.Hour);
+				actual.ShiftedHour.ShouldBe(shifted.Hour);
+				actual.ShiftedDate.ShouldBe(shifted.Date);
+				universal.ShouldBe(value);
+				universal.Offset.ShouldBe(TimeSpan.Zero);
+				first.Date.ShouldBe(stored[1].Date);
+				first.TimeOfDay.ShouldBe(stored[1].TimeOfDay);
+			}
+			finally
+			{
+				if (tokyo)
+					db.Execute("SET TIME ZONE LOCAL");
+			}
+		}
+
+		/// <summary>
 		/// The same value where SQL is required is refused, whichever comes first.
 		/// </summary>
 		[Test]
