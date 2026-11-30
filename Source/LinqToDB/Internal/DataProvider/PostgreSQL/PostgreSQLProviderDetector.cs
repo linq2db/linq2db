@@ -201,9 +201,9 @@ namespace LinqToDB.Internal.DataProvider.PostgreSQL
 				"WIN1258"             => IdentifierCharset.FromCodePage(1258),
 				"KOI8R"               => IdentifierCharset.FromCodePage(20866),
 				"KOI8U"               => IdentifierCharset.FromCodePage(21866),
-				"EUC_JP"              => IdentifierCharset.FromCodePage(51932),
+				"EUC_JP"              => IdentifierCharset.FromVendorCodePage(51932),
 				"EUC_KR"              => IdentifierCharset.FromCodePage(51949),
-				"EUC_CN"              => IdentifierCharset.FromCodePage(51936),
+				"EUC_CN"              => IdentifierCharset.FromVendorCodePage(51936),
 				_                     => IdentifierCharset.Unknown,
 			};
 		}

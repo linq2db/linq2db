@@ -15,8 +15,9 @@ namespace LinqToDB.Internal.DataProvider
 		static long _failedDetectionTicks = TimeSpan.FromMinutes(1).Ticks;
 
 		/// <summary>
-		/// How long a failed charset read stays the answer for its connection before the next context reads again.
-		/// While it lasts, generated aliases on that connection keep to ASCII. Default: one minute.
+		/// How long a failed charset read stays the answer for its connection before the next context reads again, and how
+		/// long a remote client keeps a server's failed answer before asking again. While it lasts, generated aliases on that
+		/// connection keep to ASCII. Default: one minute.
 		/// </summary>
 		public static TimeSpan FailedDetectionExpiration
 		{

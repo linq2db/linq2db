@@ -88,9 +88,9 @@ namespace LinqToDB.Internal.DataProvider.Informix
 				"1250"            => IdentifierCharset.FromCodePage(1250),
 				"1251"            => IdentifierCharset.FromCodePage(1251),
 				"1252"            => IdentifierCharset.FromCodePage(1252),
-				"932"             => IdentifierCharset.FromCodePage(932),
+				"932"             => IdentifierCharset.FromVendorCodePage(932),
 				"936"             => IdentifierCharset.FromCodePage(936),
-				"950"             => IdentifierCharset.FromCodePage(950),
+				"950"             => IdentifierCharset.FromVendorCodePage(950),
 				_                 => IdentifierCharset.Unknown,
 			};
 		}

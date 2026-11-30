@@ -179,7 +179,7 @@ namespace LinqToDB.Internal.DataProvider.Firebird
 				"UTF8" or "UNICODE_FSS" => IdentifierCharset.Unicode,
 				// the client's byte handling for NONE depends on its default encoding, which differs per runtime
 				"NONE"                  => IdentifierCharset.Unknown,
-				_                       => GetCodePage(charset) is { } codePage ? IdentifierCharset.FromCodePage(codePage) : IdentifierCharset.Unknown,
+				_                       => GetCodePage(charset) is { } codePage ? IdentifierCharset.FromVendorCodePage(codePage) : IdentifierCharset.Unknown,
 			};
 		}
 

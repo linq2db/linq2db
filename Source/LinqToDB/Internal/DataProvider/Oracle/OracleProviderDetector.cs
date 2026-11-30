@@ -142,7 +142,7 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 				"EE8MSWIN1250"  => IdentifierCharset.FromCodePage(1250),
 				"CL8MSWIN1251"  => IdentifierCharset.FromCodePage(1251),
 				"AR8MSWIN1256"  => IdentifierCharset.FromCodePage(1256),
-				"JA16SJIS"      => IdentifierCharset.FromCodePage(932),
+				"JA16SJIS"      => IdentifierCharset.FromVendorCodePage(932),
 				"ZHS16GBK"      => IdentifierCharset.FromCodePage(936),
 				"KO16MSWIN949"  => IdentifierCharset.FromCodePage(949),
 				"ZHT16MSWIN950" => IdentifierCharset.FromCodePage(950),

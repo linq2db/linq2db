@@ -118,12 +118,12 @@ namespace LinqToDB.Internal.DataProvider.DB2
 					916          => IdentifierCharset.FromCodePage(28598),
 					920          => IdentifierCharset.FromCodePage(28599),
 					923          => IdentifierCharset.FromCodePage(28605),
-					943          => IdentifierCharset.FromCodePage(932),
-					954          => IdentifierCharset.FromCodePage(51932),
+					943          => IdentifierCharset.FromVendorCodePage(932),
+					954          => IdentifierCharset.FromVendorCodePage(51932),
 					970          => IdentifierCharset.FromCodePage(51949),
 					1363         => IdentifierCharset.FromCodePage(949),
 					1386         => IdentifierCharset.FromCodePage(936),
-					_            => IdentifierCharset.FromCodePage(cp),
+					_            => IdentifierCharset.FromVendorCodePage(cp),
 				}
 				: IdentifierCharset.Unknown;
 		}

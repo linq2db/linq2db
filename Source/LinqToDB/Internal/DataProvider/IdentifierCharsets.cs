@@ -39,7 +39,8 @@ namespace LinqToDB.Internal.DataProvider
 		/// </summary>
 		public static IdentifierCharsets Of(IdentifierCharset charset) => new(charset, charset);
 
-		// A trailing ";!" marks an unreliable answer (a failed read, no answer yet): the remote client does not cache it.
+		// A trailing ";!" marks an unreliable answer (a failed read, no answer yet): the remote client keeps it only for the
+		// failure window.
 		const string UnreliableMarker = ";!";
 
 		internal string ToWireString()

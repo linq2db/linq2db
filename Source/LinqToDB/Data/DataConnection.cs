@@ -538,8 +538,9 @@ namespace LinqToDB.Data
 
 		/// <summary>
 		/// <see cref="EnsureIdentifierCharsets"/> for async entries: when a probe will follow, the context's connection is
-		/// opened asynchronously first (async interceptor callbacks, no blocked thread), then the read runs on it. An open
-		/// that throws or is cancelled propagates.
+		/// opened asynchronously first (async interceptor callbacks, no blocked thread), the read runs on it, and a
+		/// connection opened here is closed again - kept, so a factory is not called twice. An open that throws or is
+		/// cancelled propagates.
 		/// </summary>
 		internal async Task EnsureIdentifierCharsetsAsync(bool forPreview, CancellationToken cancellationToken)
 		{
@@ -558,13 +559,16 @@ namespace LinqToDB.Data
 				return;
 			}
 
-			if (_connection == null || _connection.State == ConnectionState.Closed)
+			if (_connection != null && _connection.State != ConnectionState.Closed)
 			{
-				await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-
-				// opened for the probe, and left open for the query about to run
-				_connectionOpenedForProbe = true;
+				EnsureIdentifierCharsets(forPreview: false);
+				return;
 			}
+
+			var closeConnection = _closeConnection;
+			var connection      = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+
+			_connectionOpenedForProbe = true;
 
 			try
 			{
@@ -573,15 +577,20 @@ namespace LinqToDB.Data
 			finally
 			{
 				_connectionOpenedForProbe = false;
+
+				await connection.CloseAsync().ConfigureAwait(false);
+
+				_closeConnection = closeConnection;
 			}
 		}
 
 		/// <summary>
 		/// Runs <paramref name="probe"/> on this context's own connection - opened through the context's interceptors and
-		/// retry policy - and leaves the connection as it was found. <paramref name="contextFailure"/> is called before a
-		/// failure that is the context's own (its open threw, or the connection was already open) propagates.
+		/// retry policy - and leaves the connection as it was found. <paramref name="openFailure"/> is called before a
+		/// failure of that open propagates, <paramref name="contextFailure"/> before a read failure on a connection the
+		/// context already had open.
 		/// </summary>
-		internal T ProbeOnConnection<T>(Func<DbConnection, DbTransaction?, T> probe, Action contextFailure)
+		internal T ProbeOnConnection<T>(Func<DbConnection, DbTransaction?, T> probe, Action contextFailure, Action openFailure)
 		{
 			var hadConnection   = _connection != null;
 			var wasClosed       = _connection == null || _connection.State == ConnectionState.Closed;
@@ -595,7 +604,7 @@ namespace LinqToDB.Data
 			}
 			catch
 			{
-				contextFailure();
+				openFailure();
 				throw;
 			}
 

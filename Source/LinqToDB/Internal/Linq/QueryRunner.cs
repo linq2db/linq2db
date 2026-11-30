@@ -2,7 +2,6 @@
 using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Data;
 using System.Data.Common;
 using System.Diagnostics;
 using System.Linq;
@@ -1075,27 +1074,10 @@ namespace LinqToDB.Internal.Linq
 					var context        = new SqlCommandExecutionContext(_harvesters.Length, _parameters);
 					var dataConnection = GetDataConnection(_dataContext);
 
-					// before BuildPlan's lock: a cold key opens asynchronously and probes here; a connection opened for that is
-					// not left open by a render that throws (EF Core's external connection)
-					var connectionWasClosed = dataConnection.CurrentConnection is not { State: ConnectionState.Open };
+					// before BuildPlan's lock: a cold key opens asynchronously and probes here
+					await dataConnection.EnsureIdentifierCharsetsAsync(forPreview: false, cancellationToken).ConfigureAwait(false);
 
-					(ExecutionStep[] Steps, SqlCommandGroup[] Groups, CombinedCommand?[] CommandByGroup) plan;
-
-					try
-					{
-						await dataConnection.EnsureIdentifierCharsetsAsync(forPreview: false, cancellationToken).ConfigureAwait(false);
-
-						plan = BuildPlan(dataConnection, context);
-					}
-					catch
-					{
-						if (connectionWasClosed && dataConnection.CurrentConnection is { State: ConnectionState.Open })
-							await dataConnection.CloseAsync().ConfigureAwait(false);
-
-						throw;
-					}
-
-					var (steps, groups, commandByGroup) = plan;
+					var (steps, groups, commandByGroup) = BuildPlan(dataConnection, context);
 
 					// See the sync GetEnumerator: suppress CloseAfterUse while the shared combined reader is walked (each
 					// harvest / the main stream materializes through a nested runner whose dispose would otherwise Close() the

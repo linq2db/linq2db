@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Data;
 using System.Data.Common;
 using System.Diagnostics;
+using System.Globalization;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
@@ -895,6 +896,134 @@ namespace Tests.Linq
 					.ShouldNotContain("親");
 		}
 
+		// TO-45, A-7: a CJK database keeps only its standard set - 們 is GBK-only (22P05 on EUC_CN at 15750d726), 髙 an IBM
+		// extension - while a letter of each script row the set admits is kept. Where the code page does not load (net8+
+		// without a registered code-pages provider), every non-ASCII character is dropped.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772")]
+		public void TestIdentifierCharsetCjkDatabase([IncludeDataSources(TestProvName.AllPostgreSQL)] string context, [Values("EUC_CN", "EUC_JP")] string encoding)
+		{
+			var cs = CreatePostgreSQLDatabase(context, "l2d_" + encoding.ToLowerInvariant() + "_subset", encoding);
+
+			using var db    = new DataConnection(OptionsFor(context, cs));
+			using var table = SeedChild(db);
+
+			var loads = IdentifierCharset.FromCodePage(encoding == "EUC_CN" ? 936 : 51932) != IdentifierCharset.Unknown;
+
+			if (encoding == "EUC_CN")
+			{
+				(
+					from 們 in table
+					from 人 in table.Where(x => x.ChildID >= 們.ChildID)
+					select 人.ChildID
+				)
+				.ToList()
+				.Count
+				.ShouldBe(1);
+
+				db.LastQuery
+					.ShouldNotBeNull()
+					.ShouldNotContain("們");
+			}
+			else
+			{
+				(
+					from 髙 in table
+					from 人 in table.Where(x => x.ChildID >= 髙.ChildID)
+					select 人.ChildID
+				)
+				.ToList()
+				.Count
+				.ShouldBe(1);
+
+				db.LastQuery
+					.ShouldNotBeNull()
+					.ShouldNotContain("髙");
+			}
+
+			if (loads)
+				db.LastQuery
+					.ShouldNotBeNull()
+					.ShouldContain("人");
+
+			// the chain's first source is aliased t1 whatever its name, so it is not a witness
+			(
+				from first in table
+				from あ in table.Where(x => x.ChildID >= first.ChildID)
+				from ア in table.Where(x => x.ChildID >= あ.ChildID)
+				from α in table.Where(x => x.ChildID >= ア.ChildID)
+				from ж in table.Where(x => x.ChildID >= α.ChildID)
+				select ж.ChildID
+			)
+			.ToList()
+			.Count
+			.ShouldBe(1);
+
+			if (loads)
+			{
+				var sql = db.LastQuery.ShouldNotBeNull();
+
+				sql.ShouldContain("あ");
+				sql.ShouldContain("ア");
+				sql.ShouldContain("α");
+				sql.ShouldContain("ж");
+			}
+		}
+
+		// TO-45(d), A-7: the server sends the subset with the charsets - a remote preview over an EUC_CN database drops 們.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772")]
+		[UsesRemoteContext]
+		public void TestRemote_SubsetCharsetsEmitted([IncludeDataSources(false, TestProvName.AllPostgreSQL)] string context)
+		{
+			var cs = CreatePostgreSQLDatabase(context, "l2d_euc_cn_remote", "EUC_CN");
+
+			using var backend = new DataConnection(OptionsFor(context, cs));
+			using var remote  = new RewritingRemoteDataContext(backend, NewName("Test.Subset."), typeof(PostgreSQLIdentifierService).AssemblyQualifiedName!);
+
+			var sql =
+			(
+				from 們 in remote.GetTable<Parent>()
+				from 人 in remote.GetTable<Child>()
+				where 人.ParentID >= 們.ParentID
+				select 人.ParentID
+			)
+			.ToSqlQuery()
+			.Sql;
+
+			sql.ShouldNotContain("們");
+
+			if (IdentifierCharset.FromCodePage(936) != IdentifierCharset.Unknown)
+				sql.ShouldContain("人");
+		}
+
+#if NETFRAMEWORK
+		// TO-45(c), A-7: a Firebird SJIS_0208 connection keeps JIS X 0208 letters and drops an IBM extension. .NET Framework
+		// only: on net8+ FirebirdClient cannot encode SJIS_0208 without a registered code-pages provider.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772")]
+		public void TestIdentifierCharsetFirebirdSjisConnection([IncludeDataSources(TestProvName.AllFirebird)] string context)
+		{
+			var builder = new DbConnectionStringBuilder { ConnectionString = GetConnectionString(context) };
+
+			builder["charset"] = "SJIS_0208";
+
+			using var db    = new DataConnection(OptionsFor(context, builder.ConnectionString));
+			using var table = SeedChild(db, "ChildSjis");
+
+			(
+				from 髙 in table
+				from 親 in table.Where(x => x.ChildID >= 髙.ChildID)
+				select 親.ChildID
+			)
+			.ToList()
+			.Count
+			.ShouldBe(1);
+
+			var sql = db.LastQuery.ShouldNotBeNull();
+
+			sql.ShouldNotContain("髙");
+			sql.ShouldContain("親");
+		}
+#endif
+
 		// TO-3: the Firebird client substitutes '?' for characters its connection charset lacks.
 		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772")]
 		public void TestAliasName_FirebirdConnectionCharset([IncludeDataSources(TestProvName.AllFirebird)] string context)
@@ -1449,10 +1578,68 @@ namespace Tests.Linq
 			}
 		}
 
-		// TO-40, A-6: a server answer that is a failure is not cached by the remote client, which asks again.
+		// A context whose render throws after the charset probe ran.
+		sealed class RenderRefusingConnection(DataOptions options) : DataConnection(options)
+		{
+			protected override SqlStatement ProcessQuery(SqlStatement statement, EvaluationContext context)
+				=> throw new InvalidOperationException("render refused");
+		}
+
+		// TO-43, A-7: an async probe leaves a supplied connection as it found it, though the render after it throws
+		// (PostgreSQL: a closed NpgsqlConnection supplied to the context, the probe the first thing to open it).
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772"), NonParallelizable]
+		public async Task TestIdentifierCharsetAsyncProbeRestoresConnection(
+			[IncludeDataSources(TestProvName.AllPostgreSQL)] string context,
+			[Values("ToList", "Insert", "Identity")]          string entry)
+		{
+			using var setup    = GetDataConnection(context);
+			using var children = setup.CreateLocalTable<Child>("ChildAsyncEntry");
+			using var persons  = setup.CreateLocalTable<Person>("PersonAsyncEntry");
+
+			var key      = FreshKey(context);
+			var provider = OptionsFor(context, key).ConnectionOptions.DataProvider!;
+
+			using var connection = provider.CreateConnection(key);
+
+			var options = new DataOptions()
+				.UseConnection(provider, connection);
+
+			using var counter = new ProbeCounter();
+
+			var db = new RenderRefusingConnection(options);
+
+			try
+			{
+				await Assert.ThatAsync(() => RunAsyncEntry(db, entry), Throws.InvalidOperationException);
+
+				connection.State.ShouldBe(ConnectionState.Closed);
+
+				// the context must not close a connection the caller opened after the failed query
+				connection.Open();
+			}
+			finally
+			{
+				db.Dispose();
+			}
+
+			connection.State.ShouldBe(ConnectionState.Open);
+
+			connection.Close();
+
+			using (var plain = new DataConnection(options))
+			{
+				AliasSql(plain)
+					.ShouldContain("親");
+			}
+
+			counter.Count.ShouldBe(1);
+		}
+
+		// TO-40, A-7: a server answer that is a failure is kept by the remote client for the failure window, then asked
+		// again; a reliable answer is kept for good.
 		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772"), NonParallelizable]
 		[UsesRemoteContext]
-		public void TestRemote_UnreliableAnswerNotCached([IncludeDataSources(false, TestProvName.AllPostgreSQL)] string context, [Values] bool failedRead)
+		public void TestRemote_UnreliableAnswerKeptForWindow([IncludeDataSources(false, TestProvName.AllPostgreSQL)] string context, [Values] bool failedRead)
 		{
 			var key           = FreshKey(context);
 			var provider      = OptionsFor(context, key).ConnectionOptions.DataProvider!;
@@ -1492,20 +1679,27 @@ namespace Tests.Linq
 				Preview()
 					.ShouldNotContain("親");
 
-				if (failedRead)
-				{
-					// (d) a cached failure inside the window is still marked: the client asks again and still previews ASCII
-					Preview()
-						.ShouldNotContain("親");
+				infos.ShouldBe(1);
 
-					profiler.Fail                               = false;
-					DatabaseInfoCache.FailedDetectionExpiration = TimeSpan.Zero;
-				}
+				// inside the window the client keeps the marked answer
+				Preview()
+					.ShouldNotContain("親");
+
+				infos.ShouldBe(1);
+
+				profiler.Fail                               = false;
+				DatabaseInfoCache.FailedDetectionExpiration = TimeSpan.Zero;
 
 				Preview()
 					.ShouldContain("親");
 
-				infos.ShouldBe(failedRead ? 3 : 2);
+				infos.ShouldBe(2);
+
+				// a reliable answer does not expire
+				Preview()
+					.ShouldContain("親");
+
+				infos.ShouldBe(2);
 			}
 			finally
 			{
@@ -1513,8 +1707,9 @@ namespace Tests.Linq
 			}
 		}
 
-		// TO-40(c), A-6: a marked answer is parsed whole - its Length charset counts the alias - and is not cached.
-		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772")]
+		// TO-40(c), A-6: a marked answer is parsed whole - its Length charset counts the alias - and, with the failure
+		// window at zero (A-7), not kept.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772"), NonParallelizable]
 		[UsesRemoteContext]
 		public void TestRemote_MarkedAnswerParsed([IncludeDataSources(false, TestProvName.AllPostgreSQL)] string context)
 		{
@@ -1522,30 +1717,103 @@ namespace Tests.Linq
 
 			var configuration = NewName("Test.Marked.");
 			var infos         = 0;
+			var expiration    = DatabaseInfoCache.FailedDetectionExpiration;
 
 			// 20 Latin-1 bytes: kept whole when Length is Latin-1, cut when it is Unknown (4 bytes each, 80 > 63)
 			const string Alias = "éééééééééééééééééééé";
 
-			for (var i = 0; i < 2; i++)
+			try
 			{
-				using var remote = new RewritingRemoteDataContext(backend, configuration, typeof(PostgreSQLIdentifierService).AssemblyQualifiedName!, info =>
-				{
-					infos++;
-					info.IdentifierCharsets = "28591;28591;!";
-				});
+				DatabaseInfoCache.FailedDetectionExpiration = TimeSpan.Zero;
 
-				(
-					from éééééééééééééééééééé in remote.GetTable<Parent>()
-					from x in remote.GetTable<Child>()
-					where x.ParentID >= éééééééééééééééééééé.ParentID
-					select éééééééééééééééééééé.ParentID
-				)
-				.ToSqlQuery()
-				.Sql
-				.ShouldContain(Alias);
+				for (var i = 0; i < 2; i++)
+				{
+					using var remote = new RewritingRemoteDataContext(backend, configuration, typeof(PostgreSQLIdentifierService).AssemblyQualifiedName!, info =>
+					{
+						infos++;
+						info.IdentifierCharsets = "28591;28591;!";
+					});
+
+					(
+						from éééééééééééééééééééé in remote.GetTable<Parent>()
+						from x in remote.GetTable<Child>()
+						where x.ParentID >= éééééééééééééééééééé.ParentID
+						select éééééééééééééééééééé.ParentID
+					)
+					.ToSqlQuery()
+					.Sql
+					.ShouldContain(Alias);
+				}
+
+				infos.ShouldBe(2);
+			}
+			finally
+			{
+				DatabaseInfoCache.FailedDetectionExpiration = expiration;
+			}
+		}
+
+		// TO-46, A-7: the client parses each subset name on the wire, ordinally; an unknown or differently cased name is
+		// Unknown (ASCII). Where the base code page does not load, every arm previews ASCII. PostgreSQL: the client applies
+		// the answer to PostgreSQLIdentifierService, whose limit no alias here reaches.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772")]
+		[UsesRemoteContext]
+		public void TestRemote_SubsetCharsetsParsed(
+			[IncludeDataSources(false, TestProvName.AllPostgreSQL)] string context,
+			[Values("936:gb2312", "936:gbk", "936:GB2312", "932:jisx0208sjis", "51932:jisx0208euc", "950:big5")] string charset)
+		{
+			using var backend = new DataConnection(OptionsFor(context, GetConnectionString(context)));
+			using var remote  = new RewritingRemoteDataContext(backend, NewName("Test.SubsetWire."), typeof(PostgreSQLIdentifierService).AssemblyQualifiedName!, info =>
+			{
+				info.IdentifierCharsets = charset + ";" + charset;
+			});
+
+			var sql =
+			(
+				from 們 in remote.GetTable<Parent>()
+				from 人 in remote.GetTable<Child>()
+				from 髙 in remote.GetTable<Parent>()
+				from 親 in remote.GetTable<Child>()
+				from 碁 in remote.GetTable<Parent>()
+				from ｱ in remote.GetTable<Child>()
+				where 人.ParentID >= 們.ParentID && 親.ParentID >= 髙.ParentID && ｱ.ParentID >= 碁.ParentID
+				select 人.ParentID
+			)
+			.ToSqlQuery()
+			.Sql;
+
+			var codePage = int.Parse(charset.Split(':')[0], CultureInfo.InvariantCulture);
+
+			if (IdentifierCharset.FromCodePage(codePage) == IdentifierCharset.Unknown || charset is "936:gbk" or "936:GB2312")
+			{
+				sql.ShouldNotContain("人");
+				sql.ShouldNotContain("親");
+				return;
 			}
 
-			infos.ShouldBe(2);
+			switch (charset)
+			{
+				case "936:gb2312":
+					sql.ShouldNotContain("們");
+					sql.ShouldContain("人");
+					break;
+
+				case "932:jisx0208sjis":
+					sql.ShouldNotContain("髙");
+					sql.ShouldContain("親");
+					sql.ShouldContain("ｱ");
+					break;
+
+				case "51932:jisx0208euc":
+					sql.ShouldNotContain("髙");
+					sql.ShouldContain("親");
+					break;
+
+				case "950:big5":
+					sql.ShouldNotContain("碁");
+					sql.ShouldContain("人");
+					break;
+			}
 		}
 
 		// TO-41, A-6: a provider outside linq2db wires its own detector through the public members.
@@ -1929,20 +2197,36 @@ namespace Tests.Linq
 			counter.Count.ShouldBe(0);
 		}
 
-		// TO-12a, A-6: a refused probe open is that context's failure - not cached, the next context reads again.
+		// TO-12a, A-7: a refused probe open is the query's one open attempt - it throws, nothing is cached, the next context
+		// reads again. The factory arm refuses the connection itself, which the probe creates on the factory route.
 		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772"), NonParallelizable]
-		public void TestIdentifierCharsetRefusedOpenNotCached([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
+		public void TestIdentifierCharsetRefusedOpenNotCached([IncludeDataSources(TestProvName.AllPostgreSQL)] string context, [Values] bool factory)
 		{
+			var key      = FreshKey(context);
+			var provider = OptionsFor(context, key).ConnectionOptions.DataProvider!;
+			var attempts = 0;
 			var failNext = true;
-			var options  = OptionsFor(context, FreshKey(context))
-				.UseBeforeConnectionOpened(_ =>
+
+			void Attempt()
 			{
+				attempts++;
+
 				if (failNext)
 				{
 					failNext = false;
 					throw new InvalidOperationException("probe open refused");
 				}
-			});
+			}
+
+			var options = factory
+				? new DataOptions()
+					.UseConnectionFactory(provider, _ =>
+					{
+						Attempt();
+						return provider.CreateConnection(key);
+					})
+				: OptionsFor(context, key)
+					.UseBeforeConnectionOpened(_ => Attempt());
 
 			var expiration = DatabaseInfoCache.FailedDetectionExpiration;
 
@@ -1954,8 +2238,9 @@ namespace Tests.Linq
 
 				using (var db = new DataConnection(options))
 				{
-					AliasSql(db)
-						.ShouldNotContain("親");
+					Assert.That(() => AliasSql(db), Throws.InvalidOperationException);
+
+					attempts.ShouldBe(1);
 				}
 
 				using (var db = new DataConnection(options))
@@ -1964,7 +2249,8 @@ namespace Tests.Linq
 						.ShouldContain("親");
 				}
 
-				counter.Count.ShouldBe(2);
+				// the factory arm fails before the probe starts
+				counter.Count.ShouldBe(factory ? 1 : 2);
 			}
 			finally
 			{
@@ -2258,10 +2544,16 @@ namespace Tests.Linq
 		}
 
 		// TO-20(b), A-5: the factory route probes on the context's own connection - one factory call per context, none
-		// for a preview.
+		// for a preview. TO-20(c), A-7: the same on async entries, whose probe opens and closes that connection first.
+		// PostgreSQL: the factory route keys on the connection Npgsql creates.
 		[Test(Description = "https://github.com/linq2db/linq2db/pull/5772"), NonParallelizable]
-		public void TestIdentifierCharsetFactoryCalls([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
+		public async Task TestIdentifierCharsetFactoryCalls(
+			[IncludeDataSources(TestProvName.AllPostgreSQL)] string context,
+			[Values("Sync", "ToList", "Insert")]              string entry)
 		{
+			using var setup    = GetDataConnection(context);
+			using var children = setup.CreateLocalTable<Child>("ChildAsyncEntry");
+
 			var key      = FreshKey(context);
 			var provider = OptionsFor(context, key).ConnectionOptions.DataProvider!;
 			var calls    = 0;
@@ -2279,7 +2571,12 @@ namespace Tests.Linq
 
 			calls.ShouldBe(0);
 
-			AliasSql(db)
+			if (entry == "Sync")
+				ResolveCharsets(db);
+			else
+				await RunAsyncEntry(db, entry);
+
+			PreviewAliasSql(db)
 				.ShouldContain("親");
 
 			calls.ShouldBe(1);

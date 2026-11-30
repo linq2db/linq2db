@@ -23,15 +23,17 @@ namespace LinqToDB.Internal.DataProvider
 			Encoding,
 		}
 
-		readonly CharsetKind _kind;
-		readonly Encoding?   _encoding;
+		readonly CharsetKind             _kind;
+		readonly Encoding?               _encoding;
+		readonly IdentifierCharsetSubset _subset;
 
 		static readonly ConditionalWeakTable<Encoding,IdentifierCharset> _byEncoding = new();
 
-		IdentifierCharset(CharsetKind kind, Encoding? encoding)
+		IdentifierCharset(CharsetKind kind, Encoding? encoding, IdentifierCharsetSubset subset = IdentifierCharsetSubset.None)
 		{
 			_kind     = kind;
 			_encoding = encoding;
+			_subset   = subset;
 		}
 
 		/// <summary>
@@ -76,6 +78,159 @@ namespace LinqToDB.Internal.DataProvider
 			{
 				return Unknown;
 			}
+		}
+
+		/// <summary>
+		/// Charset for a code page restricted to <paramref name="subset"/>: a character whose encoded bytes fall outside the
+		/// subset counts as unrepresentable. <see cref="IdentifierCharsetSubset.None"/>, a Unicode code page and a code page
+		/// below 1 answer as <see cref="FromCodePage(int)"/>; <see cref="Unknown"/> when the runtime cannot load the code page.
+		/// </summary>
+		/// <param name="codePage">Code page whose encoder produces the bytes <paramref name="subset"/> is applied to.</param>
+		/// <param name="subset">Byte-layout rule for the encoding form <paramref name="codePage"/> produces.</param>
+		/// <exception cref="ArgumentOutOfRangeException"><paramref name="subset"/> is not a defined value.</exception>
+		public static IdentifierCharset FromCodePage(int codePage, IdentifierCharsetSubset subset)
+		{
+			ValidateSubset(subset);
+
+			var charset = FromCodePage(codePage);
+
+			return subset == IdentifierCharsetSubset.None || charset._kind != CharsetKind.Encoding
+				? charset
+				: new(CharsetKind.Encoding, charset._encoding, subset);
+		}
+
+		// A database charset given as a code page; the CJK pages .NET implements wider than the vendor charset are restricted.
+		internal static IdentifierCharset FromVendorCodePage(int codePage)
+		{
+			return codePage switch
+			{
+				932   => FromCodePage(932,   IdentifierCharsetSubset.JisX0208ShiftJis),
+				950   => FromCodePage(950,   IdentifierCharsetSubset.Big5),
+				51932 => FromCodePage(51932, IdentifierCharsetSubset.JisX0208Euc),
+				51936 => FromCodePage(936,   IdentifierCharsetSubset.Gb2312),
+				_     => FromCodePage(codePage),
+			};
+		}
+
+		static void ValidateSubset(IdentifierCharsetSubset subset)
+		{
+			if (subset is < IdentifierCharsetSubset.None or > IdentifierCharsetSubset.Big5)
+				throw new ArgumentOutOfRangeException(nameof(subset), subset, "Undefined identifier charset subset.");
+		}
+
+		/// <summary>
+		/// Whether the first <paramref name="count"/> bytes of <paramref name="bytes"/> - one encoded character - belong to
+		/// <paramref name="subset"/>. <see cref="IdentifierCharsetSubset.None"/> and an empty sequence always do; one byte
+		/// does when below <c>0x80</c> (or half-width katakana <c>0xA1</c>-<c>0xDF</c> for
+		/// <see cref="IdentifierCharsetSubset.JisX0208ShiftJis"/>); three or more bytes never do.
+		/// </summary>
+		/// <param name="subset">Byte-layout rule to apply.</param>
+		/// <param name="bytes">Encoded character.</param>
+		/// <param name="count">Number of bytes of <paramref name="bytes"/> the character takes.</param>
+		/// <exception cref="ArgumentNullException"><paramref name="bytes"/> is <see langword="null"/>.</exception>
+		/// <exception cref="ArgumentOutOfRangeException"><paramref name="count"/> is negative or larger than
+		/// <paramref name="bytes"/>, or <paramref name="subset"/> is not a defined value.</exception>
+		public static bool IsInSubset(IdentifierCharsetSubset subset, byte[] bytes, int count)
+		{
+			ArgumentNullException.ThrowIfNull(bytes);
+			ValidateSubset(subset);
+
+			if (count < 0 || count > bytes.Length)
+				throw new ArgumentOutOfRangeException(nameof(count), count, "Count is outside the byte array.");
+
+			if (subset == IdentifierCharsetSubset.None || count == 0)
+				return true;
+
+			if (count == 1)
+				return bytes[0] < 0x80 || subset == IdentifierCharsetSubset.JisX0208ShiftJis && bytes[0] is >= 0xA1 and <= 0xDF;
+
+			if (count > 2)
+				return false;
+
+			var lead  = bytes[0];
+			var trail = bytes[1];
+
+			return subset switch
+			{
+				IdentifierCharsetSubset.Gb2312           => IsGb2312(lead, trail),
+				IdentifierCharsetSubset.JisX0208Euc      => IsJisX0208Euc(lead, trail),
+				IdentifierCharsetSubset.JisX0208ShiftJis => IsJisX0208ShiftJis(lead, trail),
+				_                                        => IsBig5(lead, trail),
+			};
+		}
+
+		// GB2312 rows 1-9 as defined (row 1 A1A1-A1FE ... row 9 A9A4-A9EF), rows 16-87 in full.
+		static readonly ushort[] _gb2312Ranges =
+		[
+			0xA1A1, 0xA1FE,
+			0xA2B1, 0xA2E2,
+			0xA2E5, 0xA2EE,
+			0xA2F1, 0xA2FC,
+			0xA3A1, 0xA3FE,
+			0xA4A1, 0xA4F3,
+			0xA5A1, 0xA5F6,
+			0xA6A1, 0xA6B8,
+			0xA6C1, 0xA6D8,
+			0xA7A1, 0xA7C1,
+			0xA7D1, 0xA7F1,
+			0xA8A1, 0xA8BA,
+			0xA8C5, 0xA8E9,
+			0xA9A4, 0xA9EF,
+		];
+
+		static bool IsGb2312(byte lead, byte trail)
+		{
+			if (trail is < 0xA1 or > 0xFE)
+				return false;
+
+			if (lead is >= 0xB0 and <= 0xF7)
+				return true;
+
+			var value = (lead << 8) | trail;
+
+			for (var i = 0; i < _gb2312Ranges.Length; i += 2)
+				if (value >= _gb2312Ranges[i] && value <= _gb2312Ranges[i + 1])
+					return true;
+
+			return false;
+		}
+
+		static bool IsJisX0208Euc(byte lead, byte trail)
+		{
+			if (lead == 0x8E)
+				return trail is >= 0xA1 and <= 0xDF;
+
+			return (lead is >= 0xA1 and <= 0xA8 or >= 0xB0 and <= 0xF4) && (trail is >= 0xA1 and <= 0xFE);
+		}
+
+		static bool IsJisX0208ShiftJis(byte lead, byte trail)
+		{
+			int pair;
+
+			if (lead is >= 0x81 and <= 0x9F)
+				pair = lead - 0x81;
+			else if (lead is >= 0xE0 and <= 0xEF)
+				pair = lead - 0xC1;
+			else
+				return false;
+
+			if (trail is < 0x40 or > 0xFC or 0x7F)
+				return false;
+
+			// each lead covers two JIS rows: trail 0x40-0x9E the odd one, 0x9F-0xFC the even one
+			var row = pair * 2 + (trail >= 0x9F ? 2 : 1);
+
+			return row is >= 1 and <= 8 or >= 16 and <= 84;
+		}
+
+		static bool IsBig5(byte lead, byte trail)
+		{
+			if (trail is not (>= 0x40 and <= 0x7E or >= 0xA1 and <= 0xFE))
+				return false;
+
+			var value = (lead << 8) | trail;
+
+			return value is >= 0xA140 and <= 0xA3BF or >= 0xA440 and <= 0xC67E or >= 0xC940 and <= 0xF9D5;
 		}
 
 		/// <summary>
@@ -158,7 +313,16 @@ namespace LinqToDB.Internal.DataProvider
 
 			try
 			{
-				count = _encoding!.GetByteCount(char.ConvertFromUtf32(codePoint));
+				if (_subset == IdentifierCharsetSubset.None)
+				{
+					count = _encoding!.GetByteCount(char.ConvertFromUtf32(codePoint));
+				}
+				else
+				{
+					var bytes = _encoding!.GetBytes(char.ConvertFromUtf32(codePoint));
+
+					count = IsInSubset(_subset, bytes, bytes.Length) ? bytes.Length : -1;
+				}
 			}
 			catch (EncoderFallbackException)
 			{
@@ -195,18 +359,48 @@ namespace LinqToDB.Internal.DataProvider
 			{
 				CharsetKind.Unicode  => "u",
 				CharsetKind.Cesu8    => "cesu8",
-				CharsetKind.Encoding => CodePage?.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
+				CharsetKind.Encoding => CodePage is { } cp ? cp.ToString(CultureInfo.InvariantCulture) + SubsetWireSuffix(_subset) : string.Empty,
 				_                    => string.Empty,
+			};
+		}
+
+		// <codepage>:<name>; the names are matched ordinally, lower case.
+		static string SubsetWireSuffix(IdentifierCharsetSubset subset)
+		{
+			return subset switch
+			{
+				IdentifierCharsetSubset.Gb2312           => ":gb2312",
+				IdentifierCharsetSubset.JisX0208Euc      => ":jisx0208euc",
+				IdentifierCharsetSubset.JisX0208ShiftJis => ":jisx0208sjis",
+				IdentifierCharsetSubset.Big5             => ":big5",
+				_                                        => string.Empty,
 			};
 		}
 
 		internal static IdentifierCharset FromWireString(string value)
 		{
-			return value switch
+			switch (value)
 			{
-				"u"     => Unicode,
-				"cesu8" => Cesu8,
-				_       => int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var cp) ? FromCodePage(cp) : Unknown,
+				case "u"    : return Unicode;
+				case "cesu8": return Cesu8;
+			}
+
+			var idx  = value.IndexOf(':', StringComparison.Ordinal);
+			var page = idx < 0 ? value : value.Substring(0, idx);
+
+			if (!int.TryParse(page, NumberStyles.None, CultureInfo.InvariantCulture, out var cp))
+				return Unknown;
+
+			if (idx < 0)
+				return FromCodePage(cp);
+
+			return value.Substring(idx + 1) switch
+			{
+				"gb2312"       => FromCodePage(cp, IdentifierCharsetSubset.Gb2312),
+				"jisx0208euc"  => FromCodePage(cp, IdentifierCharsetSubset.JisX0208Euc),
+				"jisx0208sjis" => FromCodePage(cp, IdentifierCharsetSubset.JisX0208ShiftJis),
+				"big5"         => FromCodePage(cp, IdentifierCharsetSubset.Big5),
+				_              => Unknown,
 			};
 		}
 
@@ -225,6 +419,9 @@ namespace LinqToDB.Internal.DataProvider
 			if (_kind != CharsetKind.Encoding)
 				return true;
 
+			if (_subset != other._subset)
+				return false;
+
 			return _encoding!.CodePage != 0 ? _encoding.CodePage == other._encoding!.CodePage : ReferenceEquals(_encoding, other._encoding);
 		}
 
@@ -236,13 +433,15 @@ namespace LinqToDB.Internal.DataProvider
 		{
 			return _kind != CharsetKind.Encoding
 				? (int)_kind
-				: _encoding!.CodePage != 0 ? _encoding.CodePage : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(_encoding);
+				: _encoding!.CodePage != 0 ? _encoding.CodePage * 8 + (int)_subset : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(_encoding);
 		}
 
 		/// <inheritdoc />
 		public override string ToString()
 		{
-			return _kind == CharsetKind.Encoding ? _encoding!.WebName : _kind.ToString();
+			return _kind == CharsetKind.Encoding
+				? _subset == IdentifierCharsetSubset.None ? _encoding!.WebName : _encoding!.WebName + "/" + _subset
+				: _kind.ToString();
 		}
 	}
 }

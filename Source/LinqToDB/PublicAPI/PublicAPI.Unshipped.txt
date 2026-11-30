@@ -104,6 +104,12 @@ LinqToDB.Internal.DataProvider.DatabaseInfoCache
 LinqToDB.Internal.DataProvider.IdentifierCharset
 LinqToDB.Internal.DataProvider.IdentifierCharset.CodePage.get -> int?
 LinqToDB.Internal.DataProvider.IdentifierCharset.Equals(LinqToDB.Internal.DataProvider.IdentifierCharset? other) -> bool
+LinqToDB.Internal.DataProvider.IdentifierCharsetSubset
+LinqToDB.Internal.DataProvider.IdentifierCharsetSubset.Big5 = 4 -> LinqToDB.Internal.DataProvider.IdentifierCharsetSubset
+LinqToDB.Internal.DataProvider.IdentifierCharsetSubset.Gb2312 = 1 -> LinqToDB.Internal.DataProvider.IdentifierCharsetSubset
+LinqToDB.Internal.DataProvider.IdentifierCharsetSubset.JisX0208Euc = 2 -> LinqToDB.Internal.DataProvider.IdentifierCharsetSubset
+LinqToDB.Internal.DataProvider.IdentifierCharsetSubset.JisX0208ShiftJis = 3 -> LinqToDB.Internal.DataProvider.IdentifierCharsetSubset
+LinqToDB.Internal.DataProvider.IdentifierCharsetSubset.None = 0 -> LinqToDB.Internal.DataProvider.IdentifierCharsetSubset
 LinqToDB.Internal.DataProvider.IdentifierCharsets
 LinqToDB.Internal.DataProvider.IdentifierCharsets.<Clone>$() -> LinqToDB.Internal.DataProvider.IdentifierCharsets!
 LinqToDB.Internal.DataProvider.IdentifierCharsets.Deconstruct(out LinqToDB.Internal.DataProvider.IdentifierCharset! Transport, out LinqToDB.Internal.DataProvider.IdentifierCharset! Length) -> void
@@ -159,6 +165,8 @@ static LinqToDB.Internal.DataProvider.IdentifierCharset.FromCodePage(int codePag
 static LinqToDB.Internal.DataProvider.IdentifierCharset.FromEncoding(System.Text.Encoding! encoding) -> LinqToDB.Internal.DataProvider.IdentifierCharset!
 static LinqToDB.Internal.DataProvider.IdentifierCharset.Unicode.get -> LinqToDB.Internal.DataProvider.IdentifierCharset!
 static LinqToDB.Internal.DataProvider.IdentifierCharset.Unknown.get -> LinqToDB.Internal.DataProvider.IdentifierCharset!
+static LinqToDB.Internal.DataProvider.IdentifierCharset.FromCodePage(int codePage, LinqToDB.Internal.DataProvider.IdentifierCharsetSubset subset) -> LinqToDB.Internal.DataProvider.IdentifierCharset!
+static LinqToDB.Internal.DataProvider.IdentifierCharset.IsInSubset(LinqToDB.Internal.DataProvider.IdentifierCharsetSubset subset, byte[]! bytes, int count) -> bool
 static LinqToDB.Internal.DataProvider.IdentifierCharsets.Failed.get -> LinqToDB.Internal.DataProvider.IdentifierCharsets!
 static LinqToDB.Internal.DataProvider.IdentifierCharsets.Of(LinqToDB.Internal.DataProvider.IdentifierCharset! charset) -> LinqToDB.Internal.DataProvider.IdentifierCharsets!
 static LinqToDB.Internal.DataProvider.IdentifierCharsets.operator !=(LinqToDB.Internal.DataProvider.IdentifierCharsets? left, LinqToDB.Internal.DataProvider.IdentifierCharsets? right) -> bool

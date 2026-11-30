@@ -233,17 +233,21 @@ namespace LinqToDB.Internal.DataProvider
 		/// Charsets the database behind <paramref name="dataConnection"/> applies to generated identifiers: the answer
 		/// <see cref="GetIdentifierCharsets(string)"/> gives without I/O, else the cached one, else - when
 		/// <paramref name="probe"/> is set - a probe on the context's own connection through
-		/// <see cref="DetectIdentifierCharsets"/>. Does not throw.
+		/// <see cref="DetectIdentifierCharsets"/>. A failure to create or open the context's connection for the probe
+		/// propagates - it is the query's own open; nothing else throws.
 		/// </summary>
 		/// <param name="dataConnection">The context whose database is asked.</param>
 		/// <param name="probe"><see langword="false"/> for an SQL preview, which never opens a connection.</param>
 		/// <returns>The charsets; <see cref="IdentifierCharsets.Provisional"/> when there is no answer for this render
-		/// (a preview on a cold key, a re-entrant call); <see cref="IdentifierCharsets.Failed"/> when reading them failed.
-		/// Both render ASCII aliases.</returns>
+		/// (a preview on a cold key, a re-entrant call); <see cref="IdentifierCharsets.Failed"/> when reading them failed -
+		/// read again after <see cref="DatabaseInfoCache.FailedDetectionExpiration"/> when the database refused the read,
+		/// kept by this context only when its own connection caused the failure. Both render ASCII aliases.</returns>
 		public IdentifierCharsets GetIdentifierCharsets(DataConnection dataConnection, bool probe)
 		{
 			if (GetIdentifierCharsets(dataConnection.ConnectionString) is { } direct)
 				return direct;
+
+			var openFailed = false;
 
 			try
 			{
@@ -264,7 +268,24 @@ namespace LinqToDB.Internal.DataProvider
 				else if (options.ConnectionFactory != null)
 				{
 					// the context's own connection: created (not opened) only when a probe may follow
-					var connection = probe ? dataConnection.GetOrCreateConnection().Connection : dataConnection.CurrentConnection;
+					DbConnection? connection;
+
+					if (probe)
+					{
+						try
+						{
+							connection = dataConnection.GetOrCreateConnection().Connection;
+						}
+						catch
+						{
+							openFailed = true;
+							throw;
+						}
+					}
+					else
+					{
+						connection = dataConnection.CurrentConnection;
+					}
 
 					if (connection == null)
 						return IdentifierCharsets.Provisional;
@@ -293,7 +314,10 @@ namespace LinqToDB.Internal.DataProvider
 					key,
 					Facts.Charsets,
 					Facts.Charsets,
-					() => ProbeCharsets(() => dataConnection.ProbeOnConnection(ReadCharsets, () => contextCaused = true), () => contextCaused),
+					() => ProbeCharsets(
+						() => dataConnection.ProbeOnConnection(ReadCharsets, () => contextCaused = true, () => openFailed = true),
+						() => contextCaused,
+						() => openFailed),
 					aliasKey,
 					out var created);
 
@@ -303,7 +327,7 @@ namespace LinqToDB.Internal.DataProvider
 
 				return value.Info.IdentifierCharsets ?? IdentifierCharsets.Unknown;
 			}
-			catch
+			catch when (!openFailed)
 			{
 				// a re-entrant call (Lazy recursion) or a waiter on a faulted probe: no answer for this render
 				return IdentifierCharsets.Provisional;
@@ -312,7 +336,9 @@ namespace LinqToDB.Internal.DataProvider
 
 		IdentifierCharsets? ReadCharsets(DbConnection connection, DbTransaction? transaction) => DetectIdentifierCharsets(connection, transaction, null);
 
-		static SlotValue ProbeCharsets(Func<IdentifierCharsets?> probe, Func<bool> contextCaused)
+		// openFailed: the context's connection could not be opened - that is the query's own failure, so it propagates and
+		// the faulted slot is removed rather than answered.
+		static SlotValue ProbeCharsets(Func<IdentifierCharsets?> probe, Func<bool> contextCaused, Func<bool> openFailed)
 		{
 			using var _ = ActivityService.Start(ActivityID.DetectDatabaseInfo);
 
@@ -320,7 +346,7 @@ namespace LinqToDB.Internal.DataProvider
 			{
 				return new(new(null, false, probe()), null);
 			}
-			catch
+			catch when (!openFailed())
 			{
 				return contextCaused()
 					? new(new(null, false, IdentifierCharsets.Failed), null, CharsetsProvisional: true)
@@ -537,8 +563,9 @@ namespace LinqToDB.Internal.DataProvider
 
 		/// <summary>
 		/// Reads the charsets the database applies to identifiers over an open connection; <see langword="null"/> when this
-		/// detector does not answer that question (the default). Exceptions are caught by the caller and answer
-		/// <see cref="IdentifierCharsets.Unknown"/>.
+		/// detector does not answer that question (the default). An exception answers <see cref="IdentifierCharsets.Failed"/>
+		/// (ASCII aliases): read again after <see cref="DatabaseInfoCache.FailedDetectionExpiration"/> when the read ran on a
+		/// connection the probe opened, kept by that context only when the context's own connection was already open.
 		/// </summary>
 		/// <param name="connection">Open connection to read over.</param>
 		/// <param name="transaction">Transaction the read runs in, if any.</param>

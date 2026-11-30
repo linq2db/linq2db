@@ -98,7 +98,8 @@ namespace LinqToDB.Remote
 			}
 			catch (Exception exception) when (!IsCancelled(cancellationToken))
 			{
-				// the database is unreachable: the client previews ASCII aliases and asks again, GetInfo does not fail
+				// the database is unreachable: the client previews ASCII aliases and asks again after the failure window,
+				// GetInfo does not fail
 				HandleException(exception);
 				identifierCharsets = IdentifierCharsets.Failed.ToWireString();
 			}
