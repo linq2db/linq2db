@@ -28,7 +28,9 @@ namespace LinqToDB.Interceptors
 	/// An interceptor without <see cref="Internal.Interceptors.IInterceptorCacheKey"/> inserts a value that differs between its
 	/// instances as a parameter - read through a member of the interceptor or a closure - rather than as a literal: a literal
 	/// gives each instance its own translated query, and a compiled query keeps only a few of them per call site. One that
-	/// implements it returns a different key for each such value, as its rewrites are not checked again when a query is reused.
+	/// implements it returns a different key for each such value: a query is reused for it without some of its rewrites being
+	/// checked again - the <see cref="QueryExpressionArgs.ExpressionKind.ExposedQuery"/> stage, a query filter given as a
+	/// lambda, and every stage of a compiled query.
 	/// </para>
 	/// </remarks>
 	public interface IQueryExpressionInterceptor : IInterceptor

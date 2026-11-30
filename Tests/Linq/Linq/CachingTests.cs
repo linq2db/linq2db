@@ -462,8 +462,10 @@ namespace Tests.Linq
 			IList<int> ids = array ? before.ToArray() : before.ToList();
 
 			var compiled = derived ? _compiledPersonIdsInDerived : _compiledPersonIdsIn;
+			var first    = compiled(db, ids);
+			var info     = first.GetCompiledQueryInfo();
 
-			compiled(db, ids)
+			first
 				.AsEnumerable()
 				.OrderBy(id => id)
 				.ToArray()
@@ -485,7 +487,14 @@ namespace Tests.Linq
 				ids[0] = before[0];
 				ids[1] = before[1];
 
-				compiled(db, ids)
+				var changedBack = compiled(db, ids);
+
+				// the first call's query is published under a copy of its contents, which the collection changed back matches
+				changedBack
+					.GetCompiledQueryInfo()
+					.ShouldBeSameAs(info, "changed back");
+
+				changedBack
 					.AsEnumerable()
 					.OrderBy(id => id)
 					.ToArray()
@@ -627,7 +636,48 @@ namespace Tests.Linq
 			else
 				values[1] = 2;
 
-			_compiledPersonIdsEqualToMax(db, values)
+			var changed = _compiledPersonIdsEqualToMax(db, values);
+			var info    = changed.GetCompiledQueryInfo();
+
+			changed
+				.ToArray()
+				.ShouldBe([2], "after the change");
+
+			// equal values in a new collection find the query built for them
+			var equal = _compiledPersonIdsEqualToMax(db, array ? new[] { 1, 2 } : new List<int> { 1, 2 });
+
+			equal
+				.GetCompiledQueryInfo()
+				.ShouldBeSameAs(info, "equal values");
+
+			equal
+				.ToArray()
+				.ShouldBe([2], "equal values");
+		}
+
+		// The IQueryable a compiled query returned, enumerated again after the argument an extension builder reads changed in
+		// place: it is checked for the call's values as they are then.
+		// Query-cache behaviour, independent of the provider.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6225"), QueryCacheTest]
+		public void ExtensionArgument_CollectionChangedInPlace_CompiledQueryEnumeratedAgain(
+			[IncludeDataSources(true, TestProvName.AllSQLite)] string context,
+			[Values]                                           bool   array)
+		{
+			LinqToDB.Internal.Linq.Query.ClearCaches();
+
+			using var db = GetDataContext(context);
+
+			IList<int> values = array ? new[] { 1, 3 } : new List<int> { 1, 3 };
+
+			var query = _compiledPersonIdsEqualToMax(db, values);
+
+			query
+				.ToArray()
+				.ShouldBe([3], "before the change");
+
+			values[1] = 2;
+
+			query
 				.ToArray()
 				.ShouldBe([2], "after the change");
 		}

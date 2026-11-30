@@ -1876,7 +1876,7 @@ namespace Tests.Data
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6303"), QueryCacheTest]
 		public void QueryExpression_CacheKey_SeparatesInstances(
 			[IncludeDataSources(true, TestProvName.AllSQLite)]                   string         context,
-			[Values(ExpressionKind.ExposedQuery, ExpressionKind.QueryFilter)]  ExpressionKind kind,
+			[Values(ExpressionKind.ExposedQuery, ExpressionKind.QueryFilter)]    ExpressionKind kind,
 			[Values]                                                             bool           adminFirst)
 		{
 			Query.ClearCaches();
@@ -2053,7 +2053,7 @@ namespace Tests.Data
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6303"), QueryCacheTest]
 		public void QueryExpression_WithoutCacheKey_ConditionalRewriteNotShared(
 			[IncludeDataSources(true, TestProvName.AllSQLite)]                   string         context,
-			[Values(ExpressionKind.ExposedQuery, ExpressionKind.QueryFilter)]  ExpressionKind kind,
+			[Values(ExpressionKind.ExposedQuery, ExpressionKind.QueryFilter)]    ExpressionKind kind,
 			[Values]                                                             bool           adminFirst)
 		{
 			Query.ClearCaches();
