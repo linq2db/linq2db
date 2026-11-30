@@ -3484,7 +3484,8 @@ namespace Tests.AST
 			long units  = 0;
 			var  failed = false;
 
-			// a deep nest needs more stack than a test thread has
+			// 500 levels need under 512 KB; 16 MB leaves room for a deeper-recursing regression and stays reservable in a 32-bit
+			// process (256 MB was not, late in an x86 run)
 			var thread = new Thread(() =>
 			{
 				using var probe = new BudgetProbe(limit);
@@ -3500,7 +3501,7 @@ namespace Tests.AST
 
 				failed |= probe.Exceeded;
 				units   = probe.UnitsAt("Visit");
-			}, 256 * 1024 * 1024);
+			}, 16 * 1024 * 1024);
 
 			thread.Start();
 			thread.Join();

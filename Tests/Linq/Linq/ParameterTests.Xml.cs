@@ -17,21 +17,21 @@ namespace Tests.Linq
 	{
 		static DataOptions XmlParameterProvider(string provider) => provider switch
 		{
-			"SQLite.MS"      => new DataOptions().UseSQLite("Data Source=:memory:", SQLiteProvider.Microsoft),
-			"SQLite.Classic" => new DataOptions().UseSQLite("Data Source=:memory:", SQLiteProvider.System),
-			"SqlCe"          => new DataOptions().UseSqlCe("Data Source=offline.sdf"),
-			"Sybase"         => new DataOptions().UseAse("Data Source=offline", SybaseProvider.DataAction),
-			"DuckDB"         => new DataOptions().UseDuckDB("Data Source=:memory:"),
-			_                => throw new ArgumentOutOfRangeException(nameof(provider)),
+			ProviderName.SQLiteMS      => new DataOptions().UseSQLite("Data Source=:memory:", SQLiteProvider.Microsoft),
+			ProviderName.SQLiteClassic => new DataOptions().UseSQLite("Data Source=:memory:", SQLiteProvider.System),
+			ProviderName.SqlCe         => new DataOptions().UseSqlCe("Data Source=offline.sdf"),
+			ProviderName.SybaseManaged => new DataOptions().UseAse("Data Source=offline", SybaseProvider.DataAction),
+			ProviderName.DuckDB        => new DataOptions().UseDuckDB("Data Source=:memory:"),
+			_                          => throw new ArgumentOutOfRangeException(nameof(provider)),
 		};
 
 		// indented, a nested document's text grows with the square of its depth: an XML value reaches the driver as it parses,
 		// whatever data type the parameter has
 		[Test]
 		public void XmlParameterTextIsCompact(
-			[Values("SQLite.MS", "SQLite.Classic", "SqlCe", "Sybase", "DuckDB")] string provider,
-			[Values(typeof(XDocument), typeof(XElement))]                         Type   type,
-			[Values(DataType.Xml, DataType.NVarChar, DataType.Undefined)]          DataType dataType)
+			[IncludeDataSources(ProviderName.SQLiteMS, ProviderName.SQLiteClassic, ProviderName.SqlCe, ProviderName.SybaseManaged, ProviderName.DuckDB)] string provider,
+			[Values(typeof(XDocument), typeof(XElement))]                Type     type,
+			[Values(DataType.Xml, DataType.NVarChar, DataType.Undefined)] DataType dataType)
 		{
 			var text = new StringBuilder();
 

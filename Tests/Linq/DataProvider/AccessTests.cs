@@ -1055,7 +1055,12 @@ namespace Tests.DataProvider
 		[TestCase("[a*b]",  "%[[]a[*]b]%")]
 		public void LikePatternEscapesEveryBracket(string search, string expected)
 		{
-			foreach (var (provider, connectionString) in new[] { (AccessProvider.OleDb, "Provider=Microsoft.ACE.OLEDB.12.0;Data Source=offline"), (AccessProvider.ODBC, "Dbq=offline") })
+			(AccessProvider provider, string connectionString)[] providers = OperatingSystem.IsWindows()
+				? [(AccessProvider.OleDb, "Provider=Microsoft.ACE.OLEDB.12.0;Data Source=offline"), (AccessProvider.ODBC, "Dbq=offline")]
+				// OLE DB exists on Windows only
+				: [(AccessProvider.ODBC, "Dbq=offline")];
+
+			foreach (var (provider, connectionString) in providers)
 			{
 				using var db = new DataConnection(new DataOptions().UseConnectionString(AccessTools.GetDataProvider(AccessVersion.Ace, provider), connectionString));
 
