@@ -116,8 +116,8 @@ namespace LinqToDB.NHibernate.Tests
 
 			// The child exposes no scalar for the BinId foreign key, so the association can't be expressed via
 			// ThisKey/OtherKey; reading the metadata must decline gracefully rather than throw.
-			AssociationAttribute? assoc = null;
-			Should.NotThrow(() => assoc = reader.GetAttributes(typeof(Bin), member).OfType<AssociationAttribute>().SingleOrDefault());
+			var assoc = reader.GetAttributes(typeof(Bin), member).OfType<AssociationAttribute>().SingleOrDefault();
+
 			assoc.ShouldBeNull();
 		}
 	}

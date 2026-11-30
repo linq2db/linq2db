@@ -94,14 +94,14 @@ namespace Tests.Linq
 			[ExprParameter("first")]  TFirstValue value,
 			[ExprParameter("second")] TSecondValue secondValue)
 		{
-			throw new InvalidOperationException("Server-side call failed");
+			throw new ServerSideOnlyException(nameof(TestGenericExpression));
 		}
 	}
 
 	sealed class GenericExtensionTests : TestBase
 	{
-		[Test]
-		public void Issue326([IncludeDataSources(TestProvName.AllSqlServer2008Plus)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/326")]
+		public void GenericExtensionBuilderTypeArguments([IncludeDataSources(TestProvName.AllSqlServer2008Plus)] string context)
 		{
 			using var db = GetDataContext(context);
 			var result = db.GetTable<Parent>()

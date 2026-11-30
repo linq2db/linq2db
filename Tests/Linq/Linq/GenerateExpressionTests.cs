@@ -57,9 +57,8 @@ namespace Tests.Linq
 			var _ = q2.ToList();
 		}
 
-		#region issue 4322
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4322")]
-		public void Issue4322Test([DataSources] string context)
+		public void GenerateTestStringForExpressionMethodWithArrayArgument([DataSources] string context)
 		{
 			using var db = GetDataContext(context, o => o.UseGenerateExpressionTest(true));
 
@@ -103,14 +102,12 @@ namespace Tests.Linq
 		[ExpressionMethod(nameof(PositionFilterImplementation))]
 		static bool PositionFilter(Vector3 position, Vector2[] example)
 		{
-			throw new NotImplementedException();
+			throw new ServerSideOnlyException(nameof(PositionFilter));
 		}
 
 		static Expression<Func<Vector3, Vector2[], bool>> PositionFilterImplementation()
 		{
 			return (position, example) => example.Any(t => Sql.Expr<bool>($"{position}.x > {t.X}"));
 		}
-
-		#endregion
 	}
 }

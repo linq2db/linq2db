@@ -601,6 +601,28 @@ namespace LinqToDB.Internal.Linq.Builder
 				return false;
 			}
 
+			// A value computed from a coarse date/time or a decimal column has no stored precision or scale to match, so the
+			// value keeps its own type rather than lose its sub-second part, its time part or its decimal digits - as an IN-list
+			// value does. A stored column still lends its type, and so does a coarse value that reaches no column (a cast to a
+			// date): some servers refuse a set operation over DATE and TIMESTAMP. A decimal value is widened from the
+			// computed value's type rather than the schema default, which can be narrower than it either way.
+			DbDataType GetValueTypeBeside(SqlValue value, ISqlExpression other)
+			{
+				var otherType = QueryHelper.GetDbDataType(other, MappingSchema);
+
+				if (QueryHelper.IsCoarserDateTime(otherType, value.ValueType)
+					&& QueryHelper.GetColumnDescriptorForTyping(other) != null
+					&& !QueryHelper.IsStoredColumn(other))
+					return value.ValueType;
+
+				if (QueryHelper.IsDecimal(otherType.DataType) && QueryHelper.IsDecimal(value.ValueType.DataType)
+					&& value.Value is decimal decimalValue
+					&& !QueryHelper.IsStoredColumn(other))
+					return QueryHelper.GetDecimalTypeForValue(otherType, decimalValue);
+
+				return otherType;
+			}
+
 			bool InitializeProjections([NotNullWhen(false)] out SqlErrorExpression? error)
 			{
 				error = null;
@@ -608,12 +630,16 @@ namespace LinqToDB.Internal.Linq.Builder
 
 				var helper = new MergeProjectionHelper(Builder, MappingSchema);
 
-				if (!helper.BuildProjectionExpression(ref1, _sequence1, out var projection1, out var placeholders1, out var eager1, out error))
+				// Both branches are read as the element type, so that is what names the place a value occupies - a
+				// branch projecting a derived type pairs with one projecting the base whether or not it carries a
+				// conversion saying so. `baseQuery.Concat(derivedQuery)` binds through IEnumerable<T> covariance
+				// and produces no conversion node at all.
+				if (!helper.BuildProjectionExpression(ref1, _sequence1, out var projection1, out var placeholders1, out var eager1, out error, ElementType))
 					return false;
 
 				var ref2 = new ContextRefExpression(ElementType, _sequence2);
 
-				if (!helper.BuildProjectionExpression(ref2, _sequence2, out var projection2, out var placeholders2, out var eager2, out error))
+				if (!helper.BuildProjectionExpression(ref2, _sequence2, out var projection2, out var placeholders2, out var eager2, out error, ElementType))
 					return false;
 
 				_projection1 = projection1;
@@ -658,7 +684,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				foreach (var (placeholder, path) in placeholders1)
 				{
 					var placeholderPath = new SqlPathExpression(path, placeholder.Type);
-					var alias           = GenerateColumnAlias(placeholderPath);
+					var alias           = GenerateColumnAlias(placeholderPath) ?? AliasHint(placeholder);
 
 					var placeholder1 = placeholder;
 
@@ -677,11 +703,11 @@ namespace LinqToDB.Internal.Linq.Builder
 					else
 					{
 						if (ExtractValue(placeholder1, out var sqlValue1) && !ExtractValue(placeholder2, out _))
-							sqlValue1.ValueType = QueryHelper.GetDbDataType(placeholder2.Sql, MappingSchema);
+							sqlValue1.ValueType = GetValueTypeBeside(sqlValue1, placeholder2.Sql);
 						else
 						{
 							if (ExtractValue(placeholder2, out var sqlValue2) && !ExtractValue(placeholder1, out _))
-								sqlValue2.ValueType = QueryHelper.GetDbDataType(placeholder1.Sql, MappingSchema);
+								sqlValue2.ValueType = GetValueTypeBeside(sqlValue2, placeholder1.Sql);
 						}
 
 						placeholder2 = Builder.UpdateNesting(_sequence2, placeholder2);
@@ -717,7 +743,7 @@ namespace LinqToDB.Internal.Linq.Builder
 						placeholder2 = (SqlPlaceholderExpression)SequenceHelper.CorrectSelectQuery(placeholder2, _sequence2.SelectQuery);
 
 						var placeholderPath = new SqlPathExpression(mappedPath, placeholder2.Type);
-						var alias           = GenerateColumnAlias(placeholderPath);
+						var alias           = GenerateColumnAlias(placeholderPath) ?? AliasHint(placeholder2);
 
 						placeholder2 = placeholder2.WithAlias(alias);
 
@@ -796,6 +822,20 @@ namespace LinqToDB.Internal.Linq.Builder
 				return result;
 			}
 
+			// A column named by its tracking path or its source keeps that name; a computed one without (a predicate that
+			// feeds a member) keeps the name it was given for that member.
+			static string? AliasHint(SqlPlaceholderExpression placeholder)
+			{
+				if (placeholder.TrackingPath is MemberExpression)
+					return null;
+
+				var sql = placeholder.Sql;
+				while (sql is SqlColumn column)
+					sql = column.Expression;
+
+				return sql is SqlField ? null : placeholder.Alias;
+			}
+
 			static string? GenerateColumnAlias(Expression expr)
 			{
 				var     current = expr;
@@ -861,341 +901,6 @@ namespace LinqToDB.Internal.Linq.Builder
 				rightIdPlaceholder = Builder.MakeColumn(SelectQuery, rightIdPlaceholder, asNew : true);
 
 				_setIdPlaceholder = leftIdPlaceholder.WithPath(setIdReference).WithTrackingPath(setIdReference);
-			}
-
-			sealed class ExpressionOptimizerVisitor : ExpressionVisitorBase
-			{
-				protected override Expression VisitConditional(ConditionalExpression node)
-				{
-					var newNode = base.VisitConditional(node);
-					if (!ReferenceEquals(newNode, node))
-						return Visit(newNode);
-
-					if (node.IfTrue is ConditionalExpression condTrue                        &&
-					    ExpressionEqualityComparer.Instance.Equals(node.Test, condTrue.Test) &&
-					    ExpressionEqualityComparer.Instance.Equals(node.IfFalse, condTrue.IfFalse))
-					{
-						return condTrue;
-					}
-
-					return node;
-				}
-			}
-
-			sealed class ExpressionPathVisitor : ExpressionVisitorBase
-			{
-				Stack<Expression> _stack = new();
-
-				bool _isDictionary;
-
-				public List<(SqlPlaceholderExpression placeholder, Expression[] path)> FoundPlaceholders { get; } = new();
-
-				public List<SqlEagerLoadExpression> FoundEager { get; } = new();
-
-				protected override Expression VisitConditional(ConditionalExpression node)
-				{
-					_stack.Push(Expression.Constant("?"));
-					_stack.Push(Visit(node.Test));
-
-					_stack.Push(Expression.Constant(true));
-					var ifTrue = Visit(node.IfTrue);
-					_stack.Pop();
-
-					_stack.Push(Expression.Constant(false));
-					var ifFalse = Visit(node.IfFalse);
-					_stack.Pop();
-
-					var test = _stack.Pop();
-					_stack.Pop();
-
-					return node.Update(test, ifTrue, ifFalse);
-				}
-
-				protected override Expression VisitBinary(BinaryExpression node)
-				{
-					_stack.Push(Expression.Constant("binary"));
-					_stack.Push(Expression.Constant(node.NodeType));
-					_stack.Push(Visit(node.Left));
-					_stack.Push(Visit(node.Right));
-
-					var right = _stack.Pop();
-					var left  = _stack.Pop();
-
-					_stack.Pop();
-					_stack.Pop();
-
-					return node.Update(left, node.Conversion, right);
-				}
-
-				public override Expression VisitSqlPlaceholderExpression(SqlPlaceholderExpression node)
-				{
-					var stack = _stack.ToArray();
-					Array.Reverse(stack);
-
-					FoundPlaceholders.Add((node, stack));
-
-					return new SqlPathExpression(stack, node.Type);
-				}
-
-				public override Expression VisitSqlGenericConstructorExpression(SqlGenericConstructorExpression node)
-				{
-					_stack.Push(Expression.Constant("construct"));
-					_stack.Push(Expression.Constant(node.Type));
-
-					if (node.Assignments.Count > 0)
-					{
-						var newAssignments = new List<SqlGenericConstructorExpression.Assignment>(node.Assignments.Count);
-
-						foreach(var a in node.Assignments)
-						{
-							var memberInfo = a.MemberInfo.DeclaringType?.GetMemberEx(a.MemberInfo) ?? a.MemberInfo;
-
-							var assignmentExpression = a.Expression;
-
-							_stack.Push(Expression.Constant(memberInfo));
-							newAssignments.Add(a.WithExpression(Visit(assignmentExpression)));
-							_stack.Pop();
-						}
-
-						node = node.ReplaceAssignments(newAssignments.AsReadOnly());
-					}
-
-					if (node.Parameters.Count > 0)
-					{
-						var newParameters = new List<SqlGenericConstructorExpression.Parameter>(node.Parameters.Count);
-						for (var index = 0; index < node.Parameters.Count; index++)
-						{
-							var param = node.Parameters[index];
-
-							var paramExpression = param.Expression;
-
-							if (param.MemberInfo != null)
-							{
-								// mimic assignment
-								var memberInfo = param.MemberInfo.DeclaringType?.GetMemberEx(param.MemberInfo) ?? param.MemberInfo;
-
-								_stack.Push(Expression.Constant(memberInfo));
-								newParameters.Add(param.WithExpression(Visit(paramExpression)));
-								_stack.Pop();
-							}
-							else
-							{
-								_stack.Push(Expression.Constant(index));
-								newParameters.Add(param.WithExpression(Visit(paramExpression)));
-								_stack.Pop();
-							}
-						}
-
-						node = node.ReplaceParameters(newParameters.AsReadOnly());
-					}
-
-					_stack.Pop();
-					_stack.Pop();
-
-					return node;
-				}
-
-				public override Expression VisitSqlDefaultIfEmptyExpression(SqlDefaultIfEmptyExpression node)
-				{
-					_stack.Push(Expression.Constant("default_if_empty"));
-
-					var newNode = base.VisitSqlDefaultIfEmptyExpression(node);
-
-					_stack.Pop();
-
-					return newNode;
-				}
-
-				protected override MemberAssignment VisitMemberAssignment(MemberAssignment node)
-				{
-					_stack.Push(Expression.Constant(node.BindingType));
-					_stack.Push(Expression.Constant(node.Member));
-
-					var newNode = base.VisitMemberAssignment(node);
-
-					_stack.Pop();
-					_stack.Pop();
-
-					return newNode;
-				}
-
-				protected override MemberBinding VisitMemberBinding(MemberBinding node)
-				{
-					_stack.Push(Expression.Constant(node.BindingType));
-					_stack.Push(Expression.Constant(node.Member));
-
-					var newNode = base.VisitMemberBinding(node);
-
-					_stack.Pop();
-					_stack.Pop();
-
-					return newNode;
-				}
-
-				protected override MemberListBinding VisitMemberListBinding(MemberListBinding node)
-				{
-					_stack.Push(Expression.Constant(node.BindingType));
-					_stack.Push(Expression.Constant(node.Member));
-
-					var newNode = base.VisitMemberListBinding(node);
-
-					_stack.Pop();
-					_stack.Pop();
-
-					return newNode;
-				}
-
-				protected override Expression VisitMemberInit(MemberInitExpression node)
-				{
-					_stack.Push(Expression.Constant("init"));
-					_stack.Push(Expression.Constant(node.NewExpression.Constructor));
-
-					var newExpr = base.VisitMemberInit(node);
-
-					_stack.Pop();
-					_stack.Pop();
-
-					return newExpr;
-				}
-
-				protected override ElementInit VisitElementInit(ElementInit node)
-				{
-					_stack.Push(Expression.Constant(node.AddMethod));
-
-					var arguments = new List<Expression>(node.Arguments.Count);
-
-					for (int i = 0; i < node.Arguments.Count; i++)
-					{
-						_stack.Push(Expression.Constant(i));
-
-						var nodeArgument = node.Arguments[i];
-
-						var arg = Visit(nodeArgument);
-
-						_stack.Pop();
-
-						arguments.Add(arg);
-					}
-
-					var newNode = node.Update(arguments);
-
-					_stack.Pop();
-
-					return newNode;
-				}
-
-				protected override Expression VisitListInit(ListInitExpression node)
-				{
-					_stack.Push(Expression.Constant("list init"));
-
-					var initializers = new List<ElementInit>(node.Initializers.Count);
-
-					var saveIDictionary = _isDictionary;
-					_isDictionary = typeof(IDictionary<,>).IsSameOrParentOf(node.Type);
-
-					for (int i = 0; i < node.Initializers.Count; i++)
-					{
-						_stack.Push(Expression.Constant(i));
-						initializers.Add(VisitElementInit(node.Initializers[i]));
-						_stack.Pop();
-					}
-
-					_isDictionary = saveIDictionary;
-
-					var newExpr = node.Update((NewExpression)Visit(node.NewExpression), initializers);
-
-					_stack.Pop();
-
-					return newExpr;
-				}
-
-				protected override Expression VisitNew(NewExpression node)
-				{
-					_stack.Push(Expression.Constant("new"));
-					_stack.Push(Expression.Constant(node.Constructor));
-
-					var args = new List<Expression>(node.Arguments.Count);
-
-					for (int i = 0; i < node.Arguments.Count; i++)
-					{
-						_stack.Push(Expression.Constant(i));
-						args.Add(Visit(node.Arguments[i]));
-						_stack.Pop();
-					}
-
-					var newNode = node.Update(args);
-
-					_stack.Pop();
-					_stack.Pop();
-
-					return newNode;
-				}
-
-				protected override Expression VisitNewArray(NewArrayExpression node)
-				{
-					_stack.Push(Expression.Constant("new array"));
-					_stack.Push(Expression.Constant(node.Type));
-
-					var args = new List<Expression>(node.Expressions.Count);
-
-					for (int i = 0; i < node.Expressions.Count; i++)
-					{
-						_stack.Push(Expression.Constant(i));
-						args.Add(Visit(node.Expressions[i]));
-						_stack.Pop();
-					}
-
-					var newNode = node.Update(args);
-
-					_stack.Pop();
-					_stack.Pop();
-
-					return newNode;
-				}
-
-				protected override Expression VisitMethodCall(MethodCallExpression node)
-				{
-					_stack.Push(Expression.Constant("call"));
-
-					var obj = Visit(node.Object);
-					if (obj != null)
-						_stack.Push(Expression.Constant(obj));
-
-					_stack.Push(Expression.Constant(node.Method));
-
-					var args = new List<Expression>(node.Arguments.Count);
-
-					for (var index = 0; index < node.Arguments.Count; index++)
-					{
-						var arg = node.Arguments[index];
-						_stack.Push(Expression.Constant(index));
-						args.Add(Visit(arg));
-						_stack.Pop();
-					}
-
-					_stack.Pop();
-
-					if (obj != null)
-						_stack.Pop();
-
-					_stack.Pop();
-
-					return node.Update(obj, args);
-				}
-
-				internal override Expression VisitSqlEagerLoadExpression(SqlEagerLoadExpression node)
-				{
-					var saveStack = _stack;
-					_stack = new();
-
-					var newEager  = node.Update(Visit(node.SequenceExpression), Visit(node.Predicate));
-
-					_stack = saveStack;
-
-					FoundEager.Add(newEager);
-
-					return newEager;
-				}
 			}
 
 			public override IBuildContext Clone(CloningContext context)

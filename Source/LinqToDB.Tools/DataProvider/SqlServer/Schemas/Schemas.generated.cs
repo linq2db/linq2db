@@ -699,7 +699,7 @@ namespace LinqToDB.Tools.DataProvider.SqlServer.Schemas
 			/// #### database_id<br/>
 			/// *database_id* is an <strong>integer</strong> representing the database ID, with no default value. Valid inputs are either a database ID or <c>NULL</c>.<br/>
 			/// Specified <c>database_id</c>: Returns a row for that specific database.<br/>
-			/// <c>NULL</c>: For a single database, returns a row for the current database. For a database in an elastic pool, returns rows for all databases in the pool where the caller has sufficient [permissions](#permissions).<br/>
+			/// <c>NULL</c>: For a single database, returns a row for the current database. For a database in an elastic pool, returns rows for all databases in the pool where the caller has sufficient [permissions](https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-views/sys-dm-hs-database-log-rate#permissions).<br/>
 			/// The built-in function <a href='https://docs.microsoft.com/en-us/sql/t-sql/functions/db-id-transact-sql'>DB_ID</a> can be specified.<br/>
 			/// ## Table Returned</para><br/>
 			/// <para>See <a href='https://docs.microsoft.com/en-us/sql/relational-databases/system-dynamic-management-views/sys-dm-hs-database-log-rate'>sys.dm_hs_database_log_rate</a>.</para>
@@ -735,7 +735,7 @@ namespace LinqToDB.Tools.DataProvider.SqlServer.Schemas
 			/// <para><strong>Applies to:</strong> √ <a href='https://docs.microsoft.com/en-us/sql/sql-server/sql-docs-navigation-guide#applies-to'>Azure SQL Database</a></para>
 			/// <para>Returns CPU usage and storage data for a database in Azure SQL Database. The data is collected and aggregated within five-minute intervals. For each user database, there is one row for every five-minute reporting window in which there is a change in resource consumption. The data returned includes CPU usage, storage size change, and database SKU modification. Idle databases with no changes may not have rows for every five-minute interval. Historical data is retained for approximately 14 days.<br/>
 			/// <note type='note'><br/>
-			/// 		This dynamic management view applies to Azure SQL Database only. For an equivalent view for Azure SQL Managed Instance, use [sys.server_resource_stats](sys-server-resource-stats-azure-sql-database.md?view=azuresqldb-mi-current&amp;preserve-view=true).<br/>
+			/// 		This dynamic management view applies to Azure SQL Database only. For an equivalent view for Azure SQL Managed Instance, use [sys.server_resource_stats](https://learn.microsoft.com/sql/relational-databases/system-catalog-views/sys-server-resource-stats-azure-sql-database?view=azuresqldb-mi-current).<br/>
 			/// </note></para><br/>
 			/// <para>See <a href='https://docs.microsoft.com/en-us/sql/relational-databases/system-catalog-views/sys-resource-stats-azure-sql-database'>sys.resource_stats</a>.</para>
 			/// </summary>
@@ -1094,7 +1094,7 @@ namespace LinqToDB.Tools.DataProvider.SqlServer.Schemas
 		/// #### database_id<br/>
 		/// *database_id* is an <strong>integer</strong> representing the database ID, with no default value. Valid inputs are either a database ID or <c>NULL</c>.<br/>
 		/// Specified <c>database_id</c>: Returns a row for that specific database.<br/>
-		/// <c>NULL</c>: For a single database, returns a row for the current database. For a database in an elastic pool, returns rows for all databases in the pool where the caller has sufficient [permissions](#permissions).<br/>
+		/// <c>NULL</c>: For a single database, returns a row for the current database. For a database in an elastic pool, returns rows for all databases in the pool where the caller has sufficient [permissions](https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-views/sys-dm-hs-database-log-rate#permissions).<br/>
 		/// The built-in function <a href='https://docs.microsoft.com/en-us/sql/t-sql/functions/db-id-transact-sql'>DB_ID</a> can be specified.<br/>
 		/// ## Table Returned</para><br/>
 		/// <para>See <a href='https://docs.microsoft.com/en-us/sql/relational-databases/system-dynamic-management-views/sys-dm-hs-database-log-rate'>sys.dm_hs_database_log_rate</a>.</para>
@@ -1366,7 +1366,7 @@ namespace LinqToDB.Tools.DataProvider.SqlServer.Schemas
 		/// <para><strong>Applies to:</strong> √ <a href='https://docs.microsoft.com/en-us/sql/sql-server/sql-docs-navigation-guide#applies-to'>Azure SQL Database</a></para>
 		/// <para>Returns CPU usage and storage data for a database in Azure SQL Database. The data is collected and aggregated within five-minute intervals. For each user database, there is one row for every five-minute reporting window in which there is a change in resource consumption. The data returned includes CPU usage, storage size change, and database SKU modification. Idle databases with no changes may not have rows for every five-minute interval. Historical data is retained for approximately 14 days.<br/>
 		/// <note type='note'><br/>
-		/// 		This dynamic management view applies to Azure SQL Database only. For an equivalent view for Azure SQL Managed Instance, use [sys.server_resource_stats](sys-server-resource-stats-azure-sql-database.md?view=azuresqldb-mi-current&amp;preserve-view=true).<br/>
+		/// 		This dynamic management view applies to Azure SQL Database only. For an equivalent view for Azure SQL Managed Instance, use [sys.server_resource_stats](https://learn.microsoft.com/sql/relational-databases/system-catalog-views/sys-server-resource-stats-azure-sql-database?view=azuresqldb-mi-current).<br/>
 		/// </note></para><br/>
 		/// <para>See <a href='https://docs.microsoft.com/en-us/sql/relational-databases/system-catalog-views/sys-resource-stats-azure-sql-database'>sys.resource_stats</a>.</para>
 		/// </summary>
@@ -1993,7 +1993,7 @@ namespace LinqToDB.Tools.DataProvider.SqlServer.Schemas
 			/// <summary>
 			/// <para><strong>pdw_node_id</strong> NOT NULL <strong>int</strong></para>
 			/// ID of the node this distribution is on.<br/>
-			/// Range: See pdw_node_id in [sys.dm_pdw_nodes (Transact-SQL)](../../relational-databases/system-dynamic-management-views/sys-dm-pdw-nodes-transact-sql.md).
+			/// Range: See pdw_node_id in [sys.dm_pdw_nodes (Transact-SQL)](https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-views/sys-dm-pdw-nodes-transact-sql).
 			/// </summary>
 			[Column("pdw_node_id"),     NotNull] public int    PdwNodeID      { get; set; } // int
 			/// <summary>
@@ -2315,13 +2315,13 @@ namespace LinqToDB.Tools.DataProvider.SqlServer.Schemas
 			/// <summary>
 			/// <para><strong>session_id</strong> NOT NULL <strong>nvarchar(32)</strong></para>
 			/// ID of the session performing the operation.<br/>
-			/// Range: See <c>session_id</c> in [sys.dm_pdw_exec_sessions](../system-dynamic-management-views/sys-dm-pdw-exec-sessions-transact-sql.md).
+			/// Range: See <c>session_id</c> in [sys.dm_pdw_exec_sessions](https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-views/sys-dm-pdw-exec-sessions-transact-sql).
 			/// </summary>
 			[Column("session_id"),         NotNull] public string   SessionID        { get; set; } = null!; // nvarchar(32)
 			/// <summary>
 			/// <para><strong>request_id</strong> NOT NULL <strong>nvarchar(32)</strong></para>
 			/// ID of the request performing the operation. For loads, this is the current or last request associated with this load.<br/>
-			/// Range: See <c>request_id</c> in [sys.dm_pdw_exec_requests](../system-dynamic-management-views/sys-dm-pdw-exec-requests-transact-sql.md).
+			/// Range: See <c>request_id</c> in [sys.dm_pdw_exec_requests](https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-views/sys-dm-pdw-exec-requests-transact-sql).
 			/// </summary>
 			[Column("request_id"),         NotNull] public string   RequestID        { get; set; } = null!; // nvarchar(32)
 			/// <summary>
@@ -2376,7 +2376,7 @@ namespace LinqToDB.Tools.DataProvider.SqlServer.Schemas
 			/// <summary>
 			/// <para><strong>pdw_node_id</strong> NOT NULL <strong>int</strong></para>
 			/// Unique identifier of an appliance node for which this record holds details.<br/><br/> run_id and pdw_node_id form the key for this view.<br/>
-			/// Range: See node_id in [sys.dm_pdw_nodes (Transact-SQL)](../../relational-databases/system-dynamic-management-views/sys-dm-pdw-nodes-transact-sql.md).
+			/// Range: See node_id in [sys.dm_pdw_nodes (Transact-SQL)](https://learn.microsoft.com/sql/relational-databases/system-dynamic-management-views/sys-dm-pdw-nodes-transact-sql).
 			/// </summary>
 			[Column("pdw_node_id"),        NotNull] public int      PdwNodeID        { get; set; } // int
 			/// <summary>
@@ -2547,7 +2547,7 @@ namespace LinqToDB.Tools.DataProvider.SqlServer.Schemas
 			[Column("physical_name"), NotNull] public string PhysicalName { get; set; } = null!; // nvarchar(36)
 			/// <summary>
 			/// <para><strong>object_id</strong> NOT NULL <strong>int</strong></para>
-			/// The object ID for the materialized view. See [sys.objects (Transact-SQL)](./sys-objects-transact-sql.md?view=azure-sqldw-latest&amp;preserve-view=true).
+			/// The object ID for the materialized view. See [sys.objects (Transact-SQL)](https://learn.microsoft.com/sql/relational-databases/system-catalog-views/sys-objects-transact-sql?view=azure-sqldw-latest).
 			/// </summary>
 			[Column("object_id"),     NotNull] public int    ObjectID     { get; set; } // int
 
@@ -4145,7 +4145,7 @@ namespace LinqToDB.Tools.DataProvider.SqlServer.Schemas
 			/// 		This SQL Server 2000 system table is included as a view for backward compatibility. We  recommend that you use the current SQL Server system views instead. To find the equivalent system view or views, see <a href='https://docs.microsoft.com/en-us/sql/relational-databases/relational-databases/system-tables/mapping-system-tables-to-system-views-transact-sql'>Mapping System Tables to System Views (Transact-SQL)</a>. This feature will be removed in a future version of Microsoft SQL Server. Avoid using this feature in new development work, and plan to modify applications that currently use this feature.<br/>
 			/// </note><br/>
 			/// 		<br/>
-			/// <strong>Applies to</strong>: SQL Server ( SQL Server 2008 (10.0.x) through [current version](/troubleshoot/sql/general/determine-version-edition-update-level)).</para><br/>
+			/// <strong>Applies to</strong>: SQL Server ( SQL Server 2008 (10.0.x) through [current version](https://learn.microsoft.com/troubleshoot/sql/general/determine-version-edition-update-level)).</para><br/>
 			/// <para>See <a href='https://docs.microsoft.com/en-us/sql/relational-databases/system-compatibility-views/sys-syslogins-transact-sql'>sys.syslogins</a>.</para>
 			/// </summary>
 			public ITable<Login>           Logins           { get { return _dataContext.GetTable<Login>(); } }
@@ -5709,7 +5709,7 @@ namespace LinqToDB.Tools.DataProvider.SqlServer.Schemas
 		/// 		This SQL Server 2000 system table is included as a view for backward compatibility. We  recommend that you use the current SQL Server system views instead. To find the equivalent system view or views, see <a href='https://docs.microsoft.com/en-us/sql/relational-databases/relational-databases/system-tables/mapping-system-tables-to-system-views-transact-sql'>Mapping System Tables to System Views (Transact-SQL)</a>. This feature will be removed in a future version of Microsoft SQL Server. Avoid using this feature in new development work, and plan to modify applications that currently use this feature.<br/>
 		/// </note><br/>
 		/// 		<br/>
-		/// <strong>Applies to</strong>: SQL Server ( SQL Server 2008 (10.0.x) through [current version](/troubleshoot/sql/general/determine-version-edition-update-level)).</para><br/>
+		/// <strong>Applies to</strong>: SQL Server ( SQL Server 2008 (10.0.x) through [current version](https://learn.microsoft.com/troubleshoot/sql/general/determine-version-edition-update-level)).</para><br/>
 		/// <para>See <a href='https://docs.microsoft.com/en-us/sql/relational-databases/system-compatibility-views/sys-syslogins-transact-sql'>sys.syslogins</a>.</para>
 		/// </summary>
 		[Table(Schema="sys", Name="syslogins", IsView=true)]
@@ -8342,7 +8342,7 @@ namespace LinqToDB.Tools.DataProvider.SqlServer.Schemas
 			[Column("is_federation_member"),                          Nullable] public bool?    IsFederationMember                   { get; set; } // bit
 			/// <summary>
 			/// <para><strong>is_remote_data_archive_enabled</strong> NULL <strong>bit</strong></para>
-			/// Indicates whether the database is stretched.<br/><c>0</c> = The database isn't Stretch-enabled.<br/><c>1</c> = The database is Stretch-enabled.<br/><br/><strong>Applies to</strong>: SQL Server 2016 (13.x) and later versions<br/>For more information, see [Stretch Database](/previous-versions/sql/sql-server/stretch-database/stretch-database).
+			/// Indicates whether the database is stretched.<br/><c>0</c> = The database isn't Stretch-enabled.<br/><c>1</c> = The database is Stretch-enabled.<br/><br/><strong>Applies to</strong>: SQL Server 2016 (13.x) and later versions<br/>For more information, see [Stretch Database](https://learn.microsoft.com/previous-versions/sql/sql-server/stretch-database/stretch-database).
 			/// </summary>
 			[Column("is_remote_data_archive_enabled"),                Nullable] public bool?    IsRemoteDataArchiveEnabled           { get; set; } // bit
 			/// <summary>
@@ -8407,12 +8407,12 @@ namespace LinqToDB.Tools.DataProvider.SqlServer.Schemas
 			[Column("is_ledger_on"),                                  Nullable] public bool?    IsLedgerOn                           { get; set; } // bit
 			/// <summary>
 			/// <para><strong>is_change_feed_enabled</strong> NULL <strong>bit</strong></para>
-			/// Indicates whether the current database is enabled for <a href='https://docs.microsoft.com/en-us/azure/synapse-analytics/synapse-link/sql-synapse-link-overview'>Azure Synapse Link for SQL</a> or [Fabric Mirrored Database](/fabric/database/mirrored-database/overview).<br/><br/><strong>Applies to</strong>: SQL Server 2022 (16.x) and later versions, and Azure SQL Database
+			/// Indicates whether the current database is enabled for <a href='https://docs.microsoft.com/en-us/azure/synapse-analytics/synapse-link/sql-synapse-link-overview'>Azure Synapse Link for SQL</a> or [Fabric Mirrored Database](https://learn.microsoft.com/fabric/database/mirrored-database/overview).<br/><br/><strong>Applies to</strong>: SQL Server 2022 (16.x) and later versions, and Azure SQL Database
 			/// </summary>
 			[Column("is_change_feed_enabled"),                        Nullable] public bool?    IsChangeFeedEnabled                  { get; set; } // bit
 			/// <summary>
 			/// <para><strong>is_vorder_enabled</strong> NOT NULL <strong>bit</strong></para>
-			/// Indicates whether [V-Order](/fabric/data-warehouse/v-order) is enabled for each Warehouse.<br/><br/><strong>Applies to</strong>: Microsoft Fabric only.
+			/// Indicates whether [V-Order](https://learn.microsoft.com/fabric/data-warehouse/v-order) is enabled for each Warehouse.<br/><br/><strong>Applies to</strong>: Microsoft Fabric only.
 			/// </summary>
 			[Column("is_vorder_enabled"),                          NotNull    ] public bool     IsVorderEnabled                      { get; set; } // bit
 		}
@@ -8548,152 +8548,152 @@ namespace LinqToDB.Tools.DataProvider.SqlServer.Schemas
 			/// <para><strong>file_id</strong> NOT NULL <strong>int</strong></para>
 			/// ID of the file within database.
 			/// </summary>
-			[Column("file_id"),                                                            NotNull    ] public int       FileID                { get; set; } // int
+			[Column("file_id"),                                                                             NotNull    ] public int       FileID                { get; set; } // int
 			/// <summary>
 			/// <para><strong>file_guid</strong> NULL <strong>uniqueidentifier</strong></para>
 			/// GUID for the file.<br/><br/><c>NULL</c> = Database was upgraded from an earlier version of SQL Server (Valid for SQL Server 2005 and earlier versions).
 			/// </summary>
-			[Column("file_guid"),                                                             Nullable] public Guid?     FileGuid              { get; set; } // uniqueidentifier
+			[Column("file_guid"),                                                                              Nullable] public Guid?     FileGuid              { get; set; } // uniqueidentifier
 			/// <summary>
 			/// <para><strong>type</strong> NOT NULL <strong>tinyint</strong></para>
 			/// File type:<br/><br/>0 = Rows<br/>1 = Log<br/>2 = FILESTREAM<br/>3 = Identified for informational purposes only. Not supported. Future compatibility is not guaranteed.<br/>4 = Full-text
 			/// </summary>
-			[Column("type"),                                                               NotNull    ] public byte      Type                  { get; set; } // tinyint
+			[Column("type"),                                                                                NotNull    ] public byte      Type                  { get; set; } // tinyint
 			/// <summary>
 			/// <para><strong>type_desc</strong> NULL <strong>nvarchar(60)</strong></para>
 			/// Description of the file type:<br/><br/><c>ROWS</c><br/><c>LOG</c><br/><c>FILESTREAM</c><br/><c>FULLTEXT</c>
 			/// </summary>
-			[Column("type_desc"),                                                             Nullable] public string?   TypeDesc              { get; set; } // nvarchar(60)
+			[Column("type_desc"),                                                                              Nullable] public string?   TypeDesc              { get; set; } // nvarchar(60)
 			/// <summary>
 			/// <para><strong>data_space_id</strong> NOT NULL <strong>int</strong></para>
 			/// Value can be zero or greater than zero. A value of <c>0</c> represents the database log file, and a value greater than zero represents the ID of the filegroup where this data file is stored.
 			/// </summary>
-			[Column("data_space_id"),                                                      NotNull    ] public int       DataSpaceID           { get; set; } // int
+			[Column("data_space_id"),                                                                       NotNull    ] public int       DataSpaceID           { get; set; } // int
 			/// <summary>
 			/// <para><strong>name</strong> NULL <strong>sysname</strong></para>
 			/// Logical name of the file in the database.
 			/// </summary>
-			[Column("name"),                                                                  Nullable] public string?   Name                  { get; set; } // sysname
+			[Column("name"),                                                                                   Nullable] public string?   Name                  { get; set; } // sysname
 			/// <summary>
 			/// <para><strong>physical_name</strong> NULL <strong>nvarchar(260)</strong></para>
 			/// Operating-system file name. If the database is hosted by an availability group <a href='https://docs.microsoft.com/en-us/sql/database-engine/availability-groups/windows/active-secondaries-readable-secondary-replicas-always-on-availability-groups'>readable secondary replica</a>, <c>physical_name</c> indicates the file location of the primary replica database. For the correct file location of a readable secondary database, query <a href='https://docs.microsoft.com/en-us/sql/relational-databases/system-compatibility-views/sys-sysaltfiles-transact-sql'>sys.sysaltfiles</a>.
 			/// </summary>
-			[Column("physical_name"),                                                         Nullable] public string?   PhysicalName          { get; set; } // nvarchar(260)
+			[Column("physical_name"),                                                                          Nullable] public string?   PhysicalName          { get; set; } // nvarchar(260)
 			/// <summary>
 			/// <para><strong>state</strong> NULL <strong>tinyint</strong></para>
 			/// File state:<br/><br/>0 = <c>ONLINE</c><br/>1 = <c>RESTORING</c><br/>2 = <c>RECOVERING</c><br/>3 = <c>RECOVERY_PENDING</c><br/>4 = <c>SUSPECT</c><br/>5 = Identified for informational purposes only. Not supported. Future compatibility is not guaranteed.<br/>6 = <c>OFFLINE</c><br/>7 = <c>DEFUNCT</c>
 			/// </summary>
-			[Column("state"),                                                                 Nullable] public byte?     State                 { get; set; } // tinyint
+			[Column("state"),                                                                                  Nullable] public byte?     State                 { get; set; } // tinyint
 			/// <summary>
 			/// <para><strong>state_desc</strong> NULL <strong>nvarchar(60)</strong></para>
 			/// Description of the file state:<br/><br/><c>ONLINE</c><br/><c>RESTORING</c><br/><c>RECOVERING</c><br/><c>RECOVERY_PENDING</c><br/><c>SUSPECT</c><br/><c>OFFLINE</c><br/><c>DEFUNCT</c><br/>For more information, see <a href='https://docs.microsoft.com/en-us/sql/relational-databases/databases/file-states'>File States</a>.
 			/// </summary>
-			[Column("state_desc"),                                                            Nullable] public string?   StateDesc             { get; set; } // nvarchar(60)
+			[Column("state_desc"),                                                                             Nullable] public string?   StateDesc             { get; set; } // nvarchar(60)
 			/// <summary>
 			/// <para><strong>size</strong> NOT NULL <strong>int</strong></para>
 			/// Current size of the file, in 8-KB pages.<br/><br/>0 = Not applicable<br/>For a database snapshot, size reflects the maximum space that the snapshot can ever use for the file.<br/>For FILESTREAM filegroup containers, size reflects the current used size of the container.
 			/// </summary>
-			[Column("size"),                                                               NotNull    ] public int       Size                  { get; set; } // int
+			[Column("size"),                                                                                NotNull    ] public int       Size                  { get; set; } // int
 			/// <summary>
 			/// <para><strong>max_size</strong> NOT NULL <strong>int</strong></para>
 			/// Maximum file size, in 8-KB pages:<br/><br/>0 = No growth is allowed.<br/>-1 = File can grow until the disk is full.<br/>268435456 = Log file can grow to a maximum size of 2 TB.<br/>For FILESTREAM filegroup containers, <c>max_size</c> reflects the maximum size of the container.<br/>Databases that are upgraded with an unlimited log file size report <c>-1</c> for the maximum size of the log file.<br/>In Azure SQL Database, the sum of <c>max_size</c> values for all data files can be less than the maximum data size for the database. Use <c>DATABASEPROPERTYEX(DB_NAME(), 'MaxSizeInBytes')</c> to determine maximum data size.
 			/// </summary>
-			[Column("max_size"),                                                           NotNull    ] public int       MaxSize               { get; set; } // int
+			[Column("max_size"),                                                                            NotNull    ] public int       MaxSize               { get; set; } // int
 			/// <summary>
 			/// <para><strong>growth</strong> NOT NULL <strong>int</strong></para>
 			/// 0 = File is fixed size and does not grow.<br/><br/> Greater than 0 = File grows automatically.<br/>If <c>is_percent_growth</c> = 0, growth increment is in units of 8-KB pages, rounded to the nearest 64 KB.<br/>If <c>is_percent_growth</c> = 1, growth increment is expressed as a whole number percentage.
 			/// </summary>
-			[Column("growth"),                                                             NotNull    ] public int       Growth                { get; set; } // int
+			[Column("growth"),                                                                              NotNull    ] public int       Growth                { get; set; } // int
 			/// <summary>
 			/// <para><strong>is_media_read_only</strong> NOT NULL <strong>bit</strong></para>
 			/// 1 = File is on read-only media.<br/><br/>0 = File is on read-write media.
 			/// </summary>
-			[Column("is_media_read_only"),                                                 NotNull    ] public bool      IsMediaReadOnly       { get; set; } // bit
+			[Column("is_media_read_only"),                                                                  NotNull    ] public bool      IsMediaReadOnly       { get; set; } // bit
 			/// <summary>
 			/// <para><strong>is_read_only</strong> NOT NULL <strong>bit</strong></para>
 			/// 1 = File is marked read-only.<br/><br/>0 = File is marked read/write.
 			/// </summary>
-			[Column("is_read_only"),                                                       NotNull    ] public bool      IsReadOnly            { get; set; } // bit
+			[Column("is_read_only"),                                                                        NotNull    ] public bool      IsReadOnly            { get; set; } // bit
 			/// <summary>
 			/// <para><strong>is_sparse</strong> NOT NULL <strong>bit</strong></para>
 			/// 1 = File is a sparse file.<br/><br/>0 = File is not a sparse file.<br/>For more information, see <a href='https://docs.microsoft.com/en-us/sql/relational-databases/databases/view-the-size-of-the-sparse-file-of-a-database-snapshot-transact-sql'>View the Size of the Sparse File of a Database Snapshot (Transact-SQL)</a>.
 			/// </summary>
-			[Column("is_sparse"),                                                          NotNull    ] public bool      IsSparse              { get; set; } // bit
+			[Column("is_sparse"),                                                                           NotNull    ] public bool      IsSparse              { get; set; } // bit
 			/// <summary>
 			/// <para><strong>is_percent_growth</strong> NOT NULL <strong>bit</strong></para>
 			/// 1 = Growth of the file is a percentage.<br/><br/>0 = Absolute growth size in pages.
 			/// </summary>
-			[Column("is_percent_growth"),                                                  NotNull    ] public bool      IsPercentGrowth       { get; set; } // bit
+			[Column("is_percent_growth"),                                                                   NotNull    ] public bool      IsPercentGrowth       { get; set; } // bit
 			/// <summary>
 			/// <para><strong>is_name_reserved</strong> NOT NULL <strong>bit</strong></para>
 			/// 1 = Dropped file name (<c>name</c> or <c>physical_name</c>) is reusable only after the next log backup. When files are dropped from a database, the logical names stay in a reserved state until the next log backup. This column is relevant only under the full recovery model and the bulk-logged recovery model.
 			/// </summary>
-			[Column("is_name_reserved"),                                                   NotNull    ] public bool      IsNameReserved        { get; set; } // bit
+			[Column("is_name_reserved"),                                                                    NotNull    ] public bool      IsNameReserved        { get; set; } // bit
 			/// <summary>
 			/// <para><strong>is_persistent_log_buffer</strong> NOT NULL <strong>bit</strong></para>
 			/// <c>1</c> = The log file is a persistent log buffer.<br/><br/><c>0</c> = The file is not a persistent log buffer.<br/><br/>For more information, see <a href='https://docs.microsoft.com/en-us/sql/relational-databases/databases/add-persisted-log-buffer'>Add persistent log buffer to a database</a>.
 			/// </summary>
-			[Column("is_persistent_log_buffer", Configuration=ProviderName.SqlServer2017), NotNull    ] public bool      IsPersistentLogBuffer { get; set; } // bit
+			[Column("is_persistent_log_buffer", Configuration=ProviderName.SqlServer2017, CanBeNull=false)             ] public bool      IsPersistentLogBuffer { get; set; } // bit
 			/// <summary>
 			/// <para><strong>create_lsn</strong> NULL <strong>numeric(25,0)</strong></para>
 			/// Log sequence number (LSN) at which the file was created.
 			/// </summary>
-			[Column("create_lsn"),                                                            Nullable] public decimal?  CreateLsn             { get; set; } // numeric(25,0)
+			[Column("create_lsn"),                                                                             Nullable] public decimal?  CreateLsn             { get; set; } // numeric(25,0)
 			/// <summary>
 			/// <para><strong>drop_lsn</strong> NULL <strong>numeric(25,0)</strong></para>
 			/// LSN at which the file was dropped.<br/><br/>0 = The file name is unavailable for reuse.
 			/// </summary>
-			[Column("drop_lsn"),                                                              Nullable] public decimal?  DropLsn               { get; set; } // numeric(25,0)
+			[Column("drop_lsn"),                                                                               Nullable] public decimal?  DropLsn               { get; set; } // numeric(25,0)
 			/// <summary>
 			/// <para><strong>read_only_lsn</strong> NULL <strong>numeric(25,0)</strong></para>
 			/// LSN at which the filegroup that contains the file changed from read/write to read-only (most recent change).
 			/// </summary>
-			[Column("read_only_lsn"),                                                         Nullable] public decimal?  ReadOnlyLsn           { get; set; } // numeric(25,0)
+			[Column("read_only_lsn"),                                                                          Nullable] public decimal?  ReadOnlyLsn           { get; set; } // numeric(25,0)
 			/// <summary>
 			/// <para><strong>read_write_lsn</strong> NULL <strong>numeric(25,0)</strong></para>
 			/// LSN at which the filegroup that contains the file changed from read-only to read/write (most recent change).
 			/// </summary>
-			[Column("read_write_lsn"),                                                        Nullable] public decimal?  ReadWriteLsn          { get; set; } // numeric(25,0)
+			[Column("read_write_lsn"),                                                                         Nullable] public decimal?  ReadWriteLsn          { get; set; } // numeric(25,0)
 			/// <summary>
 			/// <para><strong>differential_base_lsn</strong> NULL <strong>numeric(25,0)</strong></para>
 			/// Base for differential backups. Data extents changed after this LSN are included in a differential backup.
 			/// </summary>
-			[Column("differential_base_lsn"),                                                 Nullable] public decimal?  DifferentialBaseLsn   { get; set; } // numeric(25,0)
+			[Column("differential_base_lsn"),                                                                  Nullable] public decimal?  DifferentialBaseLsn   { get; set; } // numeric(25,0)
 			/// <summary>
 			/// <para><strong>differential_base_guid</strong> NULL <strong>uniqueidentifier</strong></para>
 			/// Unique identifier of the base backup on which a differential backup is based.
 			/// </summary>
-			[Column("differential_base_guid"),                                                Nullable] public Guid?     DifferentialBaseGuid  { get; set; } // uniqueidentifier
+			[Column("differential_base_guid"),                                                                 Nullable] public Guid?     DifferentialBaseGuid  { get; set; } // uniqueidentifier
 			/// <summary>
 			/// <para><strong>differential_base_time</strong> NULL <strong>datetime</strong></para>
 			/// Time corresponding to <c>differential_base_lsn</c>.
 			/// </summary>
-			[Column("differential_base_time"),                                                Nullable] public DateTime? DifferentialBaseTime  { get; set; } // datetime
+			[Column("differential_base_time"),                                                                 Nullable] public DateTime? DifferentialBaseTime  { get; set; } // datetime
 			/// <summary>
 			/// <para><strong>redo_start_lsn</strong> NULL <strong>numeric(25,0)</strong></para>
 			/// LSN at which the next roll-forward must start.<br/><br/>Is <c>NULL</c> unless <c>state</c> = <c>RESTORING</c> or <c>state</c> = <c>RECOVERY_PENDING</c>.
 			/// </summary>
-			[Column("redo_start_lsn"),                                                        Nullable] public decimal?  RedoStartLsn          { get; set; } // numeric(25,0)
+			[Column("redo_start_lsn"),                                                                         Nullable] public decimal?  RedoStartLsn          { get; set; } // numeric(25,0)
 			/// <summary>
 			/// <para><strong>redo_start_fork_guid</strong> NULL <strong>uniqueidentifier</strong></para>
 			/// Unique identifier of the recovery fork. The <c>first_fork_guid</c> of the next log backup restored must match this value. This represents the current state of the file.
 			/// </summary>
-			[Column("redo_start_fork_guid"),                                                  Nullable] public Guid?     RedoStartForkGuid     { get; set; } // uniqueidentifier
+			[Column("redo_start_fork_guid"),                                                                   Nullable] public Guid?     RedoStartForkGuid     { get; set; } // uniqueidentifier
 			/// <summary>
 			/// <para><strong>redo_target_lsn</strong> NULL <strong>numeric(25,0)</strong></para>
 			/// LSN at which the online roll-forward on this file can stop.<br/><br/>Is <c>NULL</c> unless <c>state</c> = <c>RESTORING</c> or <c>state</c> = <c>RECOVERY_PENDING</c>.
 			/// </summary>
-			[Column("redo_target_lsn"),                                                       Nullable] public decimal?  RedoTargetLsn         { get; set; } // numeric(25,0)
+			[Column("redo_target_lsn"),                                                                        Nullable] public decimal?  RedoTargetLsn         { get; set; } // numeric(25,0)
 			/// <summary>
 			/// <para><strong>redo_target_fork_guid</strong> NULL <strong>uniqueidentifier</strong></para>
 			/// The recovery fork on which the file can be recovered. Paired with <c>redo_target_lsn</c>.
 			/// </summary>
-			[Column("redo_target_fork_guid"),                                                 Nullable] public Guid?     RedoTargetForkGuid    { get; set; } // uniqueidentifier
+			[Column("redo_target_fork_guid"),                                                                  Nullable] public Guid?     RedoTargetForkGuid    { get; set; } // uniqueidentifier
 			/// <summary>
 			/// <para><strong>backup_lsn</strong> NULL <strong>numeric(25,0)</strong></para>
 			/// The LSN of the most recent data or differential backup of the file.
 			/// </summary>
-			[Column("backup_lsn"),                                                            Nullable] public decimal?  BackupLsn             { get; set; } // numeric(25,0)
+			[Column("backup_lsn"),                                                                             Nullable] public decimal?  BackupLsn             { get; set; } // numeric(25,0)
 		}
 
 		/// <summary>
@@ -14092,7 +14092,7 @@ namespace LinqToDB.Tools.DataProvider.SqlServer.Schemas
 			[Column("modify_date"),                                  NotNull    ] public DateTime ModifyDate                              { get; set; } // datetime
 			/// <summary>
 			/// <para><strong>is_rda_server</strong> NULL <strong>bit</strong></para>
-			/// <strong>Applies to:</strong> Starting with SQL Server 2016 (13.x).<br/><br/>Server is remote data archive enable (stretch-enabled). For more information, see [Enable Stretch Database on the server](/previous-versions/sql/sql-server/stretch-database/enable-stretch-database-for-a-database#EnableTSQLServer).
+			/// <strong>Applies to:</strong> Starting with SQL Server 2016 (13.x).<br/><br/>Server is remote data archive enable (stretch-enabled). For more information, see [Enable Stretch Database on the server](https://learn.microsoft.com/previous-versions/sql/sql-server/stretch-database/enable-stretch-database-for-a-database#EnableTSQLServer).
 			/// </summary>
 			[Column("is_rda_server"),                                   Nullable] public bool?    IsRdaServer                             { get; set; } // bit
 		}
@@ -14539,7 +14539,7 @@ namespace LinqToDB.Tools.DataProvider.SqlServer.Schemas
 			///  For more information about statistics, see <a href='https://docs.microsoft.com/en-us/sql/relational-databases/statistics/statistics'>Statistics</a>.<br/>
 			/// ::: moniker range='=fabric'<br/>
 			/// <note type='note'><br/>
-			/// 		For more information on statistics in Microsoft Fabric, see [Statistics in Microsoft Fabric](/fabric/data-warehouse/statistics).<br/>
+			/// 		For more information on statistics in Microsoft Fabric, see [Statistics in Microsoft Fabric](https://learn.microsoft.com/fabric/data-warehouse/statistics).<br/>
 			/// </note><br/>
 			/// 		<br/>
 			/// ::: moniker-end</para><br/>
@@ -15833,7 +15833,7 @@ namespace LinqToDB.Tools.DataProvider.SqlServer.Schemas
 			[Column("version"),                 Nullable] public int?    Version               { get; set; } // int
 			/// <summary>
 			/// <para><strong>encoding_type</strong> NULL <strong>int</strong></para>
-			/// Type of encoding used for that segment:<br/><br/>1 = VALUE_BASED - non-string/binary with no dictionary (similar to 4 with some internal variations)<br/><br/>2 = VALUE_HASH_BASED - non-string/binary column with common values in dictionary<br/><br/>3 = STRING_HASH_BASED - string/binary column with common values in dictionary<br/><br/>4 = STORE_BY_VALUE_BASED - non-string/binary with no dictionary<br/><br/>5 = STRING_STORE_BY_VALUE_BASED - string/binary with no dictionary<br/><br/>For more information, see the [Remarks](#remarks) section.
+			/// Type of encoding used for that segment:<br/><br/>1 = VALUE_BASED - non-string/binary with no dictionary (similar to 4 with some internal variations)<br/><br/>2 = VALUE_HASH_BASED - non-string/binary column with common values in dictionary<br/><br/>3 = STRING_HASH_BASED - string/binary column with common values in dictionary<br/><br/>4 = STORE_BY_VALUE_BASED - non-string/binary with no dictionary<br/><br/>5 = STRING_STORE_BY_VALUE_BASED - string/binary with no dictionary<br/><br/>For more information, see the [Remarks](https://learn.microsoft.com/sql/relational-databases/system-catalog-views/sys-column-store-segments-transact-sql#remarks) section.
 			/// </summary>
 			[Column("encoding_type"),           Nullable] public int?    EncodingType          { get; set; } // int
 			/// <summary>
@@ -19678,7 +19678,7 @@ namespace LinqToDB.Tools.DataProvider.SqlServer.Schemas
 		///  For more information about statistics, see <a href='https://docs.microsoft.com/en-us/sql/relational-databases/statistics/statistics'>Statistics</a>.<br/>
 		/// ::: moniker range='=fabric'<br/>
 		/// <note type='note'><br/>
-		/// 		For more information on statistics in Microsoft Fabric, see [Statistics in Microsoft Fabric](/fabric/data-warehouse/statistics).<br/>
+		/// 		For more information on statistics in Microsoft Fabric, see [Statistics in Microsoft Fabric](https://learn.microsoft.com/fabric/data-warehouse/statistics).<br/>
 		/// </note><br/>
 		/// 		<br/>
 		/// ::: moniker-end</para><br/>
@@ -20585,7 +20585,7 @@ namespace LinqToDB.Tools.DataProvider.SqlServer.Schemas
 			[Column("history_table_id"),                      Nullable] public int?    HistoryTableID                 { get; set; } // int
 			/// <summary>
 			/// <para><strong>is_remote_data_archive_enabled</strong> NULL <strong>bit</strong></para>
-			/// Indicates whether the table is Stretch-enabled.<br/><br/>0 = The table isn't Stretch-enabled.<br/>1 = The table is Stretch-enabled.<br/><br/>For more info, see [Stretch Database](/previous-versions/sql/sql-server/stretch-database/stretch-database).<br/><br/><strong>Applies to</strong>: SQL Server 2016 (13.x) and later versions, and Azure SQL Database
+			/// Indicates whether the table is Stretch-enabled.<br/><br/>0 = The table isn't Stretch-enabled.<br/>1 = The table is Stretch-enabled.<br/><br/>For more info, see [Stretch Database](https://learn.microsoft.com/previous-versions/sql/sql-server/stretch-database/stretch-database).<br/><br/><strong>Applies to</strong>: SQL Server 2016 (13.x) and later versions, and Azure SQL Database
 			/// </summary>
 			[Column("is_remote_data_archive_enabled"),        Nullable] public bool?   IsRemoteDataArchiveEnabled     { get; set; } // bit
 			/// <summary>
@@ -23570,7 +23570,7 @@ namespace LinqToDB.Tools.DataProvider.SqlServer.Schemas
 			/// <para><strong>Applies to:</strong> √ <a href='https://docs.microsoft.com/en-us/sql/sql-server/sql-docs-navigation-guide#applies-to'>SQL Server</a> √ <a href='https://docs.microsoft.com/en-us/sql/sql-server/sql-docs-navigation-guide#applies-to'>Azure SQL Database</a> √ <a href='https://docs.microsoft.com/en-us/sql/sql-server/sql-docs-navigation-guide#applies-to'>Azure SQL Managed Instance</a> √ <a href='https://docs.microsoft.com/en-us/sql/sql-server/sql-docs-navigation-guide#applies-to'>Azure Synapse Analytics</a> √ <a href='https://docs.microsoft.com/en-us/sql/sql-server/sql-docs-navigation-guide#applies-to'>Analytics Platform System (PDW)</a> √ <a href='https://docs.microsoft.com/en-us/sql/sql-server/sql-docs-navigation-guide#applies-to'>SQL analytics endpoint in Microsoft Fabric</a> √ <a href='https://docs.microsoft.com/en-us/sql/sql-server/sql-docs-navigation-guide#applies-to'>Warehouse in Microsoft Fabric</a> √ <a href='https://docs.microsoft.com/en-us/sql/sql-server/sql-docs-navigation-guide#applies-to'>SQL database in Microsoft Fabric</a></para>
 			/// <para>Returns a row for each security principal in a SQL Server database.<br/>
 			/// <note type='note'><br/>
-			/// 		[Microsoft Entra ID](/entra/fundamentals/new-name) was previously known as Azure Active Directory (Azure AD).<br/>
+			/// 		[Microsoft Entra ID](https://learn.microsoft.com/entra/fundamentals/new-name) was previously known as Azure Active Directory (Azure AD).<br/>
 			/// </note><br/>
 			/// 		.<br/>
 			/// ## Column descriptions</para><br/>
@@ -23705,7 +23705,7 @@ namespace LinqToDB.Tools.DataProvider.SqlServer.Schemas
 			/// <para><strong>Applies to:</strong> √ <a href='https://docs.microsoft.com/en-us/sql/sql-server/sql-docs-navigation-guide#applies-to'>SQL Server</a> √ <a href='https://docs.microsoft.com/en-us/sql/sql-server/sql-docs-navigation-guide#applies-to'>Azure SQL Database</a> √ <a href='https://docs.microsoft.com/en-us/sql/sql-server/sql-docs-navigation-guide#applies-to'>Azure SQL Managed Instance</a> √ <a href='https://docs.microsoft.com/en-us/sql/sql-server/sql-docs-navigation-guide#applies-to'>Analytics Platform System (PDW)</a></para>
 			/// <para>Contains a row for every server-level principal.<br/>
 			/// <note type='note'><br/>
-			/// 		[Microsoft Entra ID](/entra/fundamentals/new-name) was previously known as Azure Active Directory (Azure AD).<br/>
+			/// 		[Microsoft Entra ID](https://learn.microsoft.com/entra/fundamentals/new-name) was previously known as Azure Active Directory (Azure AD).<br/>
 			/// </note><br/>
 			/// 		.</para><br/>
 			/// <para>See <a href='https://docs.microsoft.com/en-us/sql/relational-databases/system-catalog-views/sys-server-principals-transact-sql'>sys.server_principals</a>.</para>
@@ -24509,7 +24509,7 @@ namespace LinqToDB.Tools.DataProvider.SqlServer.Schemas
 		/// <para><strong>Applies to:</strong> √ <a href='https://docs.microsoft.com/en-us/sql/sql-server/sql-docs-navigation-guide#applies-to'>SQL Server</a> √ <a href='https://docs.microsoft.com/en-us/sql/sql-server/sql-docs-navigation-guide#applies-to'>Azure SQL Database</a> √ <a href='https://docs.microsoft.com/en-us/sql/sql-server/sql-docs-navigation-guide#applies-to'>Azure SQL Managed Instance</a> √ <a href='https://docs.microsoft.com/en-us/sql/sql-server/sql-docs-navigation-guide#applies-to'>Azure Synapse Analytics</a> √ <a href='https://docs.microsoft.com/en-us/sql/sql-server/sql-docs-navigation-guide#applies-to'>Analytics Platform System (PDW)</a> √ <a href='https://docs.microsoft.com/en-us/sql/sql-server/sql-docs-navigation-guide#applies-to'>SQL analytics endpoint in Microsoft Fabric</a> √ <a href='https://docs.microsoft.com/en-us/sql/sql-server/sql-docs-navigation-guide#applies-to'>Warehouse in Microsoft Fabric</a> √ <a href='https://docs.microsoft.com/en-us/sql/sql-server/sql-docs-navigation-guide#applies-to'>SQL database in Microsoft Fabric</a></para>
 		/// <para>Returns a row for each security principal in a SQL Server database.<br/>
 		/// <note type='note'><br/>
-		/// 		[Microsoft Entra ID](/entra/fundamentals/new-name) was previously known as Azure Active Directory (Azure AD).<br/>
+		/// 		[Microsoft Entra ID](https://learn.microsoft.com/entra/fundamentals/new-name) was previously known as Azure Active Directory (Azure AD).<br/>
 		/// </note><br/>
 		/// 		.<br/>
 		/// ## Column descriptions</para><br/>
@@ -25511,7 +25511,7 @@ namespace LinqToDB.Tools.DataProvider.SqlServer.Schemas
 		/// <para><strong>Applies to:</strong> √ <a href='https://docs.microsoft.com/en-us/sql/sql-server/sql-docs-navigation-guide#applies-to'>SQL Server</a> √ <a href='https://docs.microsoft.com/en-us/sql/sql-server/sql-docs-navigation-guide#applies-to'>Azure SQL Database</a> √ <a href='https://docs.microsoft.com/en-us/sql/sql-server/sql-docs-navigation-guide#applies-to'>Azure SQL Managed Instance</a> √ <a href='https://docs.microsoft.com/en-us/sql/sql-server/sql-docs-navigation-guide#applies-to'>Analytics Platform System (PDW)</a></para>
 		/// <para>Contains a row for every server-level principal.<br/>
 		/// <note type='note'><br/>
-		/// 		[Microsoft Entra ID](/entra/fundamentals/new-name) was previously known as Azure Active Directory (Azure AD).<br/>
+		/// 		[Microsoft Entra ID](https://learn.microsoft.com/entra/fundamentals/new-name) was previously known as Azure Active Directory (Azure AD).<br/>
 		/// </note><br/>
 		/// 		.</para><br/>
 		/// <para>See <a href='https://docs.microsoft.com/en-us/sql/relational-databases/system-catalog-views/sys-server-principals-transact-sql'>sys.server_principals</a>.</para>

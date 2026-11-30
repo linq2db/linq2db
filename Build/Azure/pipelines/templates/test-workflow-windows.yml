@@ -4,24 +4,36 @@ parameters:
   # Per-TFM knobs driving the loops below. One entry generates the whole
   # extract -> configure -> setup -> test -> cleanup block for that TFM, so adding or retiring a TFM
   # is a one-line change rather than a copied 70-line section.
-  #   flag    : matrix variable holding the per-leg enable switch; also names the binaries artifact
-  #             ($(artifact_test_<flag>_binaries)) and the config subdirectory (configs\<flag>)
+  #   flag    : names the binaries artifact ($(artifact_test_<flag>_binaries))
+  #   gate    : matrix variable holding the per-leg enable switch. netfx has its own per-entry switch;
+  #             the modern TFMs share one, because no entry ever enabled them individually
   #   label   : human-readable name used in step display names
   #   dir     : directory the test binaries are extracted into
   #   trx     : filename prefix for the .trx result files
   #   sdk     : UseDotNet@2 version to install; empty for netfx, which ships with the image
+  #   preview : pass includePreviewVersions, needed while a TFM's SDK is still prerelease
   #   pr_main : whether the main (non-EF) suite runs on PR runs too, or only on release (full_run)
   #             runs. Legs where this is false emit no main-test step at all outside a release run.
   tfms:
-  - { flag: netfx,  label: 'NETFX',   dir: '$(netfx_tfm)', trx: 'netfx',   sdk: '',     pr_main: true  }
-  - { flag: net80,  label: '.NET 8',  dir: 'net8.0',       trx: 'net8.0',  sdk: '8.x',  pr_main: false }
-  - { flag: net90,  label: '.NET 9',  dir: 'net9.0',       trx: 'net9.0',  sdk: '9.x',  pr_main: false }
-  - { flag: net100, label: '.NET 10', dir: 'net10.0',      trx: 'net10.0', sdk: '10.x', pr_main: true  }
+  - { flag: netfx,  gate: netfx,       label: 'NETFX',   dir: '$(netfx_tfm)', trx: 'netfx',   sdk: '',     preview: false, pr_main: true  }
+  - { flag: net100, gate: modern_tfms, label: '.NET 10', dir: 'net10.0',      trx: 'net10.0', sdk: '10.x', preview: false, pr_main: false }
+  - { flag: net110, gate: modern_tfms, label: '.NET 11', dir: 'net11.0',      trx: 'net11.0', sdk: '11.x', preview: false, pr_main: true  }
 
 steps:
 - checkout: none
 
-# .NET 8, 9 and 10 SDKs already ship with the image https://github.com/actions/runner-images/blob/main/images/windows/Windows2022-Readme.md
+# Same guard as the linux workflow: a linux-only provider selects no windows leg, the job is created
+# regardless, and without this it is a green job that explains nothing - build 23319 is exactly that,
+# a job named `Win` with every test step skipped.
+- task: PowerShell@2
+  inputs:
+    targetType: inline
+    pwsh: true
+    script: Write-Host ">>> No windows leg for this surface - it is a linux-only provider."
+  displayName: 'Nothing to run for this surface'
+  condition: and(eq(variables.title, ''), succeeded())
+
+# The released .NET SDKs already ship with the image https://github.com/actions/runner-images/blob/main/images/windows/Windows2022-Readme.md
 # so only the x86 ones need installing, and only on an x86 leg.
 - ${{ each tfm in parameters.tfms }}:
   - ${{ if ne(tfm.sdk, '') }}:
@@ -30,7 +42,8 @@ steps:
       inputs:
         packageType: sdk
         version: ${{ tfm.sdk }}
-      condition: and(variables.title, eq(variables['${{ tfm.flag }}'], 'true'), eq(variables.arch, 'x86'), succeeded())
+        includePreviewVersions: ${{ tfm.preview }}
+      condition: and(variables.title, eq(variables['${{ tfm.gate }}'], 'true'), eq(variables.arch, 'x86'), succeeded())
       env:
         PROCESSOR_ARCHITECTURE: x86
 
@@ -41,6 +54,8 @@ steps:
       inputs:
         packageType: sdk
         version: ${{ tfm.sdk }}
+        includePreviewVersions: ${{ tfm.preview }}
+      condition: and(variables.title, eq(variables['${{ tfm.gate }}'], 'true'), succeeded())
 
 # Diagnostic: list the heaviest resident processes so we can spot agent background services worth
 # killing to free RAM for the test process (some jobs run near the memory ceiling).
@@ -56,7 +71,7 @@ steps:
         Select-Object -First 50 Id, @{ n = 'WS(MB)'; e = { [math]::Round($_.WorkingSet64 / 1MB, 1) } }, ProcessName |
         Format-Table -AutoSize | Out-String -Width 200 | Write-Host
   displayName: Probe memory (top processes)
-  condition: succeeded()
+  condition: and(variables.title, succeeded())
 
 # Free the image's idle desktop/telemetry processes before the test run. Measured over the 14 Windows
 # jobs of build 22810: ~2.4 GB resident in probed processes per job, and this list accounts for 637 MB
@@ -117,7 +132,7 @@ steps:
       Write-Host (">>> Reclaimed {0} MB; free memory now {1} MB" -f [math]::Round($freed, 0),
         [math]::Round((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1KB, 0))
   displayName: Free idle agent memory
-  condition: succeeded()
+  condition: and(variables.title, succeeded())
   continueOnError: true
 
 - task: DownloadPipelineArtifact@2
@@ -127,17 +142,16 @@ steps:
   condition: and(variables.title, succeeded())
   displayName: Extract test scripts
 
-- task: CmdLine@2
+- task: PowerShell@2
   inputs:
-    # The leg needs the index, not the tree: BaselinesWriter creates its own directories and always
-    # writes whole files, so nothing here is ever read back from the repository. --sparse lays out the
-    # two root files instead of 343541, and --depth 1 --single-branch skips ~420 Mb of history for a
-    # tree the leg only appends to. Master is cloned rather than the run branch, which may not
-    # exist yet - see the push below. The commit step pairs this with git add --sparse.
-    script: 'git clone --depth 1 --single-branch --sparse --branch $(baselines_master) https://$(BASELINES_GH_PAT)@github.com/linq2db/linq2db.baselines.git baselines'
+    pwsh: true
+    filePath: '$(System.DefaultWorkingDirectory)/scripts/checkout-baselines.ps1'
+    arguments: -Branch "$(baselines_branch)" -BaselinesMaster "$(baselines_master)"
     workingDirectory: '$(System.DefaultWorkingDirectory)'
   displayName: Checkout test baselines
   condition: and(variables.title, ${{ parameters.with_baselines }}, succeeded())
+  env:
+    GITHUB_TOKEN: $(BASELINES_GH_PAT)
 
 - task: DownloadPipelineArtifact@2
   inputs:
@@ -145,6 +159,16 @@ steps:
     targetPath: '$(System.DefaultWorkingDirectory)/configs'
   condition: and(variables.title, succeeded())
   displayName: Extract test configs
+
+# Anonymous pulls hit Docker Hub's rate limit (build 23999). Fork PR builds can't use the service
+# connection, so a failed login falls back to anonymous pulls.
+- task: Docker@2
+  displayName: Auth on hub.docker.com
+  inputs:
+    command: login
+    containerRegistry: dockerhub
+  condition: and(variables.title, variables.script_global, succeeded())
+  continueOnError: true
 
 - task: CmdLine@2
   inputs:
@@ -181,7 +205,7 @@ steps:
     inputs:
       artifactName: $(artifact_test_${{ tfm.flag }}_binaries)
       targetPath: '$(System.DefaultWorkingDirectory)/${{ tfm.dir }}'
-    condition: and(variables.title, eq(variables['${{ tfm.flag }}'], 'true'), eq(variables.arch, 'x64'), succeeded())
+    condition: and(variables.title, eq(variables['${{ tfm.gate }}'], 'true'), eq(variables.arch, 'x64'), succeeded())
     displayName: 'Extract ${{ tfm.label }} test binaries'
 
   # One artifact carries every TFM's win-x86 binaries; itemPattern takes this TFM's slice of it.
@@ -190,27 +214,27 @@ steps:
       artifactName: $(artifact_test_x86_binaries)
       itemPattern: '${{ tfm.dir }}/**'
       targetPath: '$(System.DefaultWorkingDirectory)'
-    condition: and(variables.title, eq(variables['${{ tfm.flag }}'], 'true'), eq(variables.arch, 'x86'), succeeded())
+    condition: and(variables.title, eq(variables['${{ tfm.gate }}'], 'true'), eq(variables.arch, 'x86'), succeeded())
     displayName: 'Extract ${{ tfm.label }} test binaries (x86)'
 
   - task: CmdLine@2
     inputs:
-      script: 'copy $(System.DefaultWorkingDirectory)\configs\${{ tfm.flag }}\$(config).json $(System.DefaultWorkingDirectory)\${{ tfm.dir }}\UserDataProviders.json'
-    condition: and(variables.title, eq(variables['${{ tfm.flag }}'], 'true'), succeeded())
+      script: 'copy $(System.DefaultWorkingDirectory)\configs\$(config).json $(System.DefaultWorkingDirectory)\${{ tfm.dir }}\UserDataProviders.json'
+    condition: and(variables.title, eq(variables['${{ tfm.gate }}'], 'true'), succeeded())
     displayName: 'Copy ${{ tfm.label }} test config'
 
   - task: CmdLine@2
     inputs:
       script: '$(System.DefaultWorkingDirectory)/scripts/$(script_local)'
       workingDirectory: '$(System.DefaultWorkingDirectory)/${{ tfm.dir }}/main/$(arch)'
-    condition: and(variables.title, eq(variables['${{ tfm.flag }}'], 'true'), variables.script_local, succeeded())
+    condition: and(variables.title, eq(variables['${{ tfm.gate }}'], 'true'), variables.script_local, succeeded())
     displayName: 'Execute ${{ tfm.label }} Setup Script'
 
   - task: PowerShell@2
     inputs:
       filePath: '$(System.DefaultWorkingDirectory)/scripts/$(psscript_local)'
       workingDirectory: '$(System.DefaultWorkingDirectory)/${{ tfm.dir }}/main/$(arch)'
-    condition: and(variables.title, eq(variables['${{ tfm.flag }}'], 'true'), variables.psscript_local, succeeded())
+    condition: and(variables.title, eq(variables['${{ tfm.gate }}'], 'true'), variables.psscript_local, succeeded())
     displayName: 'Execute ${{ tfm.label }} PowerShell Setup Script'
 
   - task: CmdLine@2
@@ -225,22 +249,22 @@ steps:
   - ${{ if or(eq(tfm.pr_main, true), eq(parameters.full_run, true)) }}:
     - script: ${{ tfm.dir }}\main\$(arch)\linq2db.Tests.exe --filter "TestCategory != SkipCI" --settings ${{ tfm.dir }}\main\$(arch)\.runsettings --report-trx --report-trx-filename ${{ tfm.trx }}-main-$(arch).trx --results-directory TestResults --hangdump --hangdump-timeout 5m
       displayName: 'Tests (${{ tfm.label }}): $(title)'
-      condition: and(variables.title, eq(variables['${{ tfm.flag }}'], 'true'), succeeded(), ne(variables.retry, 'true'), or(${{ parameters.full_run }}, ne(variables.win_efcore_only, 'true')))
+      condition: and(variables.title, eq(variables['${{ tfm.gate }}'], 'true'), succeeded(), ne(variables.retry, 'true'), or(${{ parameters.full_run }}, ne(variables.win_efcore_only, 'true')))
 
     - script: ${{ tfm.dir }}\main\$(arch)\linq2db.Tests.exe --filter "TestCategory != SkipCI" --settings ${{ tfm.dir }}\main\$(arch)\.runsettings --report-trx --report-trx-filename ${{ tfm.trx }}-main-$(arch).trx --results-directory TestResults --hangdump --hangdump-timeout 5m $(test_retry_args)
       displayName: 'Tests (${{ tfm.label }}): $(title)'
-      condition: and(variables.title, eq(variables['${{ tfm.flag }}'], 'true'), succeeded(), eq(variables.retry, 'true'), or(${{ parameters.full_run }}, ne(variables.win_efcore_only, 'true')))
+      condition: and(variables.title, eq(variables['${{ tfm.gate }}'], 'true'), succeeded(), eq(variables.retry, 'true'), or(${{ parameters.full_run }}, ne(variables.win_efcore_only, 'true')))
       retryCountOnTaskFailure: 2
 
   - script: ${{ tfm.dir }}\efcore\$(arch)\linq2db.EntityFrameworkCore.Tests.exe --filter "TestCategory != SkipCI" --settings ${{ tfm.dir }}\efcore\$(arch)\.runsettings --report-trx --report-trx-filename ${{ tfm.trx }}-efcore-$(arch).trx --results-directory TestResults --hangdump --hangdump-timeout 5m
     displayName: 'EF.Core Tests (${{ tfm.label }}): $(title)'
-    condition: and(variables.title, eq(variables['${{ tfm.flag }}'], 'true'), succeeded())
+    condition: and(variables.title, eq(variables['${{ tfm.gate }}'], 'true'), succeeded())
 
   # NHibernate tests are built for .NET Framework and net10.0 only, and are x64 only.
   - ${{ if or(eq(tfm.flag, 'netfx'), eq(tfm.flag, 'net100')) }}:
     - script: ${{ tfm.dir }}\nhibernate\x64\linq2db.NHibernate.Tests.exe --filter "TestCategory != SkipCI" --settings ${{ tfm.dir }}\nhibernate\x64\.runsettings --report-trx --report-trx-filename ${{ tfm.trx }}-nhibernate-x64.trx --results-directory TestResults --hangdump --hangdump-timeout 5m
       displayName: 'NHibernate Tests (${{ tfm.label }} x64): $(title)'
-      condition: and(variables.title, eq(variables['${{ tfm.flag }}'], 'true'), ne(variables.arch, 'x86'), succeeded())
+      condition: and(variables.title, eq(variables['${{ tfm.gate }}'], 'true'), ne(variables.arch, 'x86'), succeeded())
 
   - task: CmdLine@2
     inputs:
@@ -252,7 +276,7 @@ steps:
   - task: CmdLine@2
     inputs:
       script: 'if exist $(System.DefaultWorkingDirectory)\${{ tfm.dir }} rmdir $(System.DefaultWorkingDirectory)\${{ tfm.dir }} /S /Q'
-    condition: and(variables.title, eq(variables['${{ tfm.flag }}'], 'true'))
+    condition: and(variables.title, eq(variables['${{ tfm.gate }}'], 'true'))
     displayName: 'Remove ${{ tfm.label }} test binaries'
 
 - task: PublishTestResults@2
@@ -265,126 +289,9 @@ steps:
 
 - task: PowerShell@2
   inputs:
-    targetType: 'inline'
-    # PowerShell 7, not the 5.1 that windows would otherwise get: the git calls below capture stderr
-    # with 2>&1, and Windows PowerShell turns a native command's stderr into error records, which the
-    # task's default $ErrorActionPreference of Stop then makes terminating. git push writes its status
-    # to stderr even when it succeeds, so on build 23045 nine windows legs failed on a push that had
-    # worked. The linux legs ran the same script under pwsh and went through the whole reject-fetch-
-    # rebase-push retry without trouble. The stderr is not optional here - losing gh's "A pull request
-    # already exists" is what would break the race between legs.
     pwsh: true
-    script: |
-      Write-Host "Add baselines changes to commit (index)"
-      $output = git add --sparse -A
-      if ($LASTEXITCODE -ne 0) {
-          Write-Host "Failed to add baselines changes. Error code ${LASTEXITCODE}, output: ${output}"
-          exit 1
-      }
-      Write-Host "Create commit"
-      $output = git commit -m "[Windows / $(title)] baselines"
-      if ($output -match "nothing to commit") {
-          Write-Host "No baselines changes detected"
-          exit 0
-      }
-      if ($LASTEXITCODE -ne 0) {
-          Write-Host "Failed to create commit. Error code ${LASTEXITCODE}, output: ${output}"
-          exit 1
-      }
-
-      # The leg cloned baselines master, so this push is what creates the run branch, and only a leg
-      # that actually has baselines to push ever creates it. A run that changes none leaves nothing
-      # behind, which is what retired create_baselines_pr - a job that cost a fresh agent acquisition
-      # at the very end of the run (78 min on build 23009) for 0.3 min of work. Whichever leg commits
-      # first wins the ref; the rest are rejected and rebase onto it.
-      $branch = "$(baselines_branch)"
-      $orgName = "linq2db"
-      $repoUrl = "https://$(BASELINES_GH_PAT)@github.com/${orgName}/linq2db.baselines.git"
-      $pushed = $false
-      $attempts = 10
-      while ($attempts -gt 0) {
-          Write-Host "Push baselines to ${branch}"
-          $output = git push $repoUrl HEAD:refs/heads/$branch 2>&1
-          if ($LASTEXITCODE -eq 0) {
-              $pushed = $true
-              break
-          }
-          Write-Host "Push rejected, rebasing onto ${branch}. Output: ${output}"
-          $output = git fetch origin "refs/heads/${branch}" 2>&1
-          if ($LASTEXITCODE -ne 0) {
-              Write-Host "Failed to fetch ${branch}. Error code ${LASTEXITCODE}, output: ${output}"
-              exit 1
-          }
-          # -X theirs, which during a rebase means the commit being replayed - this leg's freshly captured
-          # baseline - and not the branch it is going onto. Without it the second run of a PR whose SQL
-          # moved fails every baseline-carrying leg: the leg clones baselines master, so its commit rewrites
-          # the same files the previous run already changed on the branch, and the replay conflicts.
-          # Reproduced on a scratch repository with this exact sequence; the fresh capture is always the one
-          # that should win, so resolving that way is the answer rather than a papered-over conflict.
-          # --onto FETCH_HEAD HEAD~1 keeps that to this leg's own commit. A bare FETCH_HEAD replays
-          # everything back to the merge base, and the clone is --depth 1: when baselines master advanced
-          # after create_baselines_branch rebased the branch, the shallow root is unreachable from the
-          # branch tip, so git reads it as an unrelated root commit and replays its whole tree - which
-          # -X theirs then lets win, reverting every baseline another leg had already pushed. HEAD~1 is
-          # exact because this step makes exactly one commit.
-          $output = git rebase -X theirs --onto FETCH_HEAD HEAD~1 2>&1
-          if ($LASTEXITCODE -ne 0) {
-              Write-Host "Failed to rebase onto ${branch}. Error code ${LASTEXITCODE}, output: ${output}"
-              Write-Host "Display conflict diff"
-              git diff ORIG_HEAD FETCH_HEAD
-              exit 1
-          }
-          $attempts = $attempts - 1
-      }
-      if (-not $pushed) {
-          Write-Host "Failed to push baselines"
-          exit 1
-      }
-
-      # Open the baselines PR if this leg is the first to push. Concurrent legs either find the PR the
-      # winner already opened, or lose the create - which GitHub answers with "A pull request already
-      # exists", not an error worth failing a green test leg over.
-      $output = gh api -XGET /repos/$orgName/linq2db.baselines/pulls -F state=open -F head="${orgName}:${branch}"
-      if ($LASTEXITCODE -ne 0) {
-          Write-Host "PR search failed. Error code ${LASTEXITCODE}, output: ${output}"
-          exit 1
-      }
-      if ($output -match "html_url") {
-          Write-Host "Baselines PR already exists"
-          exit 0
-      }
-      $prId = "$(source_pr_id)"
-      if ($prId) {
-          $sourcePrUrl = "https://github.com/${orgName}/linq2db/pull/${prId}"
-          $prName = "Baselines for ${sourcePrUrl}"
-          $prMessage = "Baselines for [#${prId}](${sourcePrUrl})"
-      } else {
-          $prName = "Baselines"
-          $prMessage = "Not associated with any pull request (tests pipeline triggered from admin console?)"
-      }
-      $output = gh api /repos/$orgName/linq2db.baselines/pulls -F title="${prName}" -F head=$branch -F base=$(baselines_master) -F draft=true -F body="${prMessage}" 2>&1
-      if ($output -match "A pull request already exists") {
-          Write-Host "Baselines PR was opened by a concurrent leg"
-          exit 0
-      }
-      if (-not ($output -match "html_url")) {
-          Write-Host "PR creation failed. Error code ${LASTEXITCODE}, output: ${output}"
-          exit 1
-      }
-      Write-Host "Baselines PR created"
-      if (-not $prId) {
-          exit 0
-      }
-      Write-Host "Post notification to source PR about baselines PR creation"
-      $note = "Test baselines changed by this PR. Don't forget to merge/close baselines PR after this pr merged/closed."
-      $output = gh api /repos/$orgName/linq2db/issues/$prId/comments -F body="$note"
-      if ($LASTEXITCODE -ne 0 -or -not ($output -match "html_url")) {
-          # A warning, not a failure. The two exits above guard something real - the baselines were not
-          # tracked - while by this point the PR exists and only the courtesy notification is missing.
-          # Failing here would put a leg red over a comment, after its provider tests all passed, and a
-          # re-run cannot repost it: the leg finds nothing to commit and exits before reaching this code.
-          Write-Host "##vso[task.logissue type=warning]Message posting failed. Error code ${LASTEXITCODE}, output: ${output}"
-      }
+    filePath: '$(System.DefaultWorkingDirectory)/scripts/push-baselines.ps1'
+    arguments: -Platform "Windows" -Title "$(title)" -Branch "$(baselines_branch)" -BaselinesMaster "$(baselines_master)" -PrId "$(source_pr_id)"
     workingDirectory: '$(System.DefaultWorkingDirectory)/baselines'
   displayName: Commit test baselines
   condition: and(variables.title, succeeded(), ${{ parameters.with_baselines }})

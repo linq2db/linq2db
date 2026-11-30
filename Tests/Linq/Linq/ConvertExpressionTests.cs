@@ -222,7 +222,6 @@ namespace Tests.Linq
 		//				.Any()));
 		//}
 
-		[ActiveIssue("Looks like bug a in DuckDB 1.5, works with 1.5.1 in DBeaver", Configuration = TestProvName.AllDuckDB)]
 		[Test]
 		public void LetTest1([DataSources(ProviderName.SqlCe, TestProvName.AllInformix, TestProvName.AllSybase)] string context)
 		{
@@ -331,7 +330,7 @@ namespace Tests.Linq
 
 		[Test]
 		[ThrowsRequiresCorrelatedSubquery]
-		public void LetTest5([DataSources(TestProvName.AllOracle11, TestProvName.AllInformix, TestProvName.AllSybase)] string context)
+		public void LetTest5([DataSources(TestProvName.AllInformix, TestProvName.AllSybase)] string context)
 		{
 			using var db = GetDataContext(context);
 			AreEqual(
@@ -361,7 +360,7 @@ namespace Tests.Linq
 		[Test]
 		[ThrowsRequiresCorrelatedSubquery]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Error_OUTER_Joins)]
-		public void LetTest6([DataSources(TestProvName.AllOracle11, TestProvName.AllInformix)] string context)
+		public void LetTest6([DataSources(TestProvName.AllInformix)] string context)
 		{
 			//LinqToDB.Common.Configuration.Linq.GenerateExpressionTest = true;
 
@@ -397,14 +396,14 @@ namespace Tests.Linq
 					.ToArray();
 
 			// Access has different order in result set
-			if (!context.IsAnyOf(TestProvName.AllAccess))
+			if (!context.IsAnyOf(TestProvName.AllNativeAccess))
 				AreEqual(expected, actual);
 		}
 
 		[Test]
 		[ThrowsRequiresCorrelatedSubquery]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Error_OUTER_Joins)]
-		public void LetTest61([DataSources(TestProvName.AllOracle11, TestProvName.AllInformix)] string context)
+		public void LetTest61([DataSources(TestProvName.AllInformix)] string context)
 		{
 			//LinqToDB.Common.Configuration.Linq.GenerateExpressionTest = true;
 
@@ -440,14 +439,14 @@ namespace Tests.Linq
 					.ToArray();
 
 			// Access has different order in result set
-			if (!context.IsAnyOf(TestProvName.AllAccess))
+			if (!context.IsAnyOf(TestProvName.AllNativeAccess))
 				AreEqual(expected, actual);
 		}
 
 		// PostgreSQL92 Uses 3 queries and we join results in wrong order. See LetTest71 with explicit sort
 		[Test]
 		[ThrowsRequiresCorrelatedSubquery]
-		public void LetTest7([DataSources(TestProvName.AllInformix, ProviderName.PostgreSQL92, TestProvName.AllSybase, TestProvName.AllAccess)] string context)
+		public void LetTest7([DataSources(TestProvName.AllInformix, ProviderName.PostgreSQL92, TestProvName.AllSybase, TestProvName.AllNativeAccess)] string context)
 		{
 			using var db = GetDataContext(context);
 			AreEqual(
@@ -483,7 +482,7 @@ namespace Tests.Linq
 		[Test]
 		[ThrowsRequiresCorrelatedSubquery]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Error_OUTER_Joins)]
-		public void LetTest71([DataSources(TestProvName.AllOracle11, TestProvName.AllInformix)] string context)
+		public void LetTest71([DataSources(TestProvName.AllInformix)] string context)
 		{
 			using var db = GetDataContext(context);
 			AreEqual(
@@ -1007,24 +1006,23 @@ namespace Tests.Linq
 
 		#endregion
 
-		#region issue 3791
 		[Table]
-		public class Issue3791Table
+		public class GuidConvertedOwner
 		{
 			[Identity, PrimaryKey] public int     Id      { get; set; }
 			[Column              ] public string? OtherId { get; set; }
 
-			[Association(ThisKey = nameof(OtherId), OtherKey = nameof(Issue3791GuidTable.Id))]
-			public Issue3791GuidTable? Association { get; set; }
+			[Association(ThisKey = nameof(OtherId), OtherKey = nameof(GuidConvertedTarget.Id))]
+			public GuidConvertedTarget? Association { get; set; }
 		}
 		[Table(IsColumnAttributeRequired = false)]
-		public class Issue3791GuidTable
+		public class GuidConvertedTarget
 		{
 			[PrimaryKey] public Guid Id { get; set; }
 		}
 
-		[Test]
-		public void Issue3791Test([DataSources] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3791")]
+		public void AssociationBetweenStringAndGuidWithConvertExpression([DataSources] string context)
 		{
 			var ms = new MappingSchema();
 			ms.SetConvertExpression<Guid, string>(a => a.ToString());
@@ -1032,11 +1030,10 @@ namespace Tests.Linq
 
 			using var db = GetDataContext(context);
 
-			using var table = db.CreateLocalTable<Issue3791Table>();
-			using var _     = db.CreateLocalTable<Issue3791GuidTable>();
+			using var table = db.CreateLocalTable<GuidConvertedOwner>();
+			using var _     = db.CreateLocalTable<GuidConvertedTarget>();
 
 			table.LoadWith(a => a.Association).ToList();
 		}
-		#endregion
 	}
 }

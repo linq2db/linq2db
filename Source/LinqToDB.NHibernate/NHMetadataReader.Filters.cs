@@ -7,6 +7,7 @@ using System.Reflection;
 using System.Text;
 
 using LinqToDB.Expressions;
+using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.Reflection;
 using LinqToDB.Mapping;
 
@@ -35,7 +36,7 @@ namespace LinqToDB.NHibernate
 		static readonly MethodInfo _sqlPropertyObjectMethod = Methods.LinqToDB.SqlExt.Property.MakeGenericMethod(typeof(object));
 
 		static readonly MethodInfo _rawSqlStringOp =
-			typeof(RawSqlString).GetMethod("op_Implicit", new[] { typeof(string) })!;
+			typeof(RawSqlString).GetMethodEx("op_Implicit", BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static, typeof(string))!;
 
 		/// <summary>
 		/// Emits a <see cref="QueryFilterAttribute"/> whose function applies the entity's enabled NHibernate

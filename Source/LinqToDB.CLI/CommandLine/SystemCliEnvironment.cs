@@ -1,8 +1,8 @@
 using System;
 using System.IO;
-using System.Text;
 
 using LinqToDB.CommandLine.Commands.Credentials;
+using LinqToDB.CommandLine.Commands.QueryExecution;
 
 namespace LinqToDB.CommandLine
 {
@@ -88,40 +88,36 @@ namespace LinqToDB.CommandLine
 				return false;
 			}
 
-			Error.Write(prompt);
-
-			var value = new StringBuilder();
-
-			while (true)
-			{
-				var key = Console.ReadKey(true);
-
-				if (key.Key == ConsoleKey.Enter)
-				{
-					Error.WriteLine();
-					secret = value.ToString();
-					error  = null;
-					return true;
-				}
-
-				if (key.Key == ConsoleKey.Backspace)
-				{
-					if (value.Length > 0)
-						value.Length--;
-
-					continue;
-				}
-
-				if (!char.IsControl(key.KeyChar))
-					value.Append(key.KeyChar);
-			}
+			// Masking writes "\b" and "*" to the same stream as the prompt; suppress it when that
+			// stream is a file rather than a terminal.
+			secret = SecretConsoleReader.Read(prompt, static () => Console.ReadKey(true), Error, mask: !Console.IsErrorRedirected);
+			error  = null;
+			return true;
 		}
 
-		public ICredentialStore CredentialStore { get; } = WindowsCredentialStore.Instance;
+		public ICredentialStore CredentialStore => WindowsCredentialStore.Instance;
+
+		public ICredentialStore CreateLocalCredentialStore(string directory)
+		{
+			return new LocalCredentialStore(directory, Environment.GetEnvironmentVariable("USERPROFILE"));
+		}
+
+		public ICredentialStore CreateCredentialsCliStore(CredentialsCliSettings settings)
+		{
+			// A credentials CLI may prompt (keyring unlock, pinentry) only when a user sits at the console.
+			var interactive = !Console.IsInputRedirected;
+
+			return new CredentialsCliStore(new CredentialsCliProcessRunner(settings, interactive));
+		}
 
 		public string? ReadLine()
 		{
 			return Console.ReadLine();
+		}
+
+		public IImpersonationSession StartImpersonation(string user, string password, WindowsImpersonationMode mode)
+		{
+			return WindowsImpersonation.Logon(user, password, mode);
 		}
 	}
 }

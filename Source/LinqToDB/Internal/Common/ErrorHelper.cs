@@ -25,6 +25,8 @@
 		public const string Error_RowNumber                        = "Provider does not support ROW_NUMBER function.";
 		public const string Error_OrderByRequiredForIndexing       = "For retrieving index of row, specify OrderBy part.";
 		public const string Error_DistinctByRequiresOrderBy        = "DistinctBy requires at least one ordering key.";
+		public const string Error_LinqToDBQueryExpected            = "Linq To DB query expected";
+		public const string Error_EnumerationNotStarted            = "Enumeration not started.";
 
 		public const string Error_WindowFunctionsInSearchCondition                = "Window functions cannot be used in search condition.";
 		public const string Error_WindowFunction_PercentRank                      = "PERCENT_RANK is not supported by current provider.";
@@ -33,8 +35,11 @@
 		public const string Error_WindowFunction_NthValue                         = "NTH_VALUE is not supported by current provider.";
 		public const string Error_WindowFunction_LeadLag                          = "LEAD/LAG is not supported by current provider.";
 		public const string Error_WindowFunction_FirstLastValue                   = "FIRST_VALUE/LAST_VALUE is not supported by current provider.";
+		public const string Error_WindowFunction_FirstLastValueBoolean            = "FIRST_VALUE/LAST_VALUE over a boolean value is not supported by current provider.";
 		public const string Error_WindowFunction_PercentileCont                   = "PERCENTILE_CONT is not supported by current provider.";
+		public const string Error_WindowFunction_PercentileContBooleanOrderBy     = "PERCENTILE_CONT over a boolean sort key is not supported.";
 		public const string Error_WindowFunction_PercentileDisc                   = "PERCENTILE_DISC is not supported by current provider.";
+		public const string Error_WindowFunction_PercentileDiscBooleanOrderBy     = "PERCENTILE_DISC over a boolean sort key is not supported by current provider.";
 		public const string Error_WindowFunction_Variance                         = "STDDEV/VARIANCE is not supported by current provider.";
 		public const string Error_WindowFunction_Correlation                      = "COVAR/CORR is not supported by current provider.";
 		public const string Error_WindowFunction_LinearRegression                 = "REGR_* is not supported by current provider.";
@@ -74,6 +79,15 @@
 		/// <summary><c>{0}</c> - the requested component unit, <c>{1}</c> - the finest unit the provider resolves.</summary>
 		public const string Error_Interval_ComponentBelowResolution               = "Current provider measures elapsed time to the {1}, so the {0} component of an interval is always zero and is not translated.";
 
+		/// <summary>
+		/// <c>{0}</c> and <c>{1}</c> - the two columns. Named rather than described, because two conversions are
+		/// indistinguishable in the query text and the mistake is in the model rather than in what was written.
+		/// </summary>
+		public const string Error_ValueConverter_DivergentOperands                = "Cannot combine '{0}' and '{1}' in the database: their value converters do not agree on what a stored value counts, so the two stored values are not commensurable and the result would be read through one of the conversions only. Combine them in .NET, or give both columns the same conversion.";
+
+		/// <summary><c>{0}</c> - the entity type name, <c>{1}</c> - the dynamic column names.</summary>
+		public const string Error_DynamicColumns_NoSetter                         = "Type '{0}' is materialized with dynamic column(s) {1}, but has no dynamic column setter. Add a member marked with DynamicColumnsStoreAttribute, or configure a setter through DynamicColumnAccessorAttribute or DynamicPropertyAccessors.";
+
 		public const string Error_Upsert_MergeLowering_NotSupported =
 			"Upsert configuration requires MERGE lowering (bulk source, non-PK match, conditional Insert, or SkipInsert), "
 			+ "but the current provider does not support the two-branch MERGE shape. "
@@ -105,6 +119,18 @@
 		public const string Error_Upsert_EmulationDisallowed =
 			"Upsert cannot be expressed natively for this provider / configuration and would fall back to an emulated UPDATE+INSERT sequence. "
 			+ "LinqOptions.UpsertEmulationPolicy is set to Throw — change the provider, adjust the Upsert configuration, or set it to Allow to permit emulation.";
+
+		public const string Error_Concurrency_UpdateWithRefresh_NotSupported =
+			"UpdateOptimisticWithRefresh requires the provider to either return updated rows from the UPDATE statement (OUTPUT / RETURNING) "
+			+ "or report the number of affected rows. The current provider supports neither, so the optimistic-concurrency result cannot be guaranteed.";
+
+		public const string Error_Concurrency_UpdateWithRefresh_ReadOnlyLockMember =
+			"UpdateOptimisticWithRefresh cannot refresh '{0}.{1}': the optimistic-lock member has no setter, "
+			+ "so the regenerated value cannot be written back onto the entity.";
+
+		public const string Error_Concurrency_UpdateWithRefresh_UnsupportedSource =
+			"UpdateOptimisticWithRefresh cannot refresh through '{0}': the query operator does not expose the updated table as its source, "
+			+ "so the regenerated value cannot be read back reliably.";
 
 		public const string Error_GroupGuard =
 							"""

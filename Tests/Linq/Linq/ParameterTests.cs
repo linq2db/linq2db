@@ -1,12 +1,21 @@
-﻿using System;
+extern alias MySqlConnector;
+
+using System;
 using System.Collections.Generic;
+using System.Data;
+using System.Data.Common;
 using System.Linq;
 using System.Linq.Expressions;
+using System.Text;
 using System.Threading.Tasks;
 
 using LinqToDB;
 using LinqToDB.Async;
 using LinqToDB.Data;
+using LinqToDB.DataProvider;
+using LinqToDB.DataProvider.ClickHouse;
+using LinqToDB.DataProvider.DuckDB;
+using LinqToDB.DataProvider.SQLite;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Mapping;
 
@@ -111,11 +120,10 @@ namespace Tests.Linq
 			}
 		}
 
-		[ActiveIssue(
-			@"Sybase providers explicitly cut string value if it contains 0x00 character and the only way to send it to database is to use literals.
-			But here we test parameters.
-			For reference: https://github.com/DataAction/AdoNetCore.AseClient/issues/51#issuecomment-417981677",
-			Configuration = TestProvName.AllSybase)]
+		// Sybase answers these differently, and the four tests below say so rather than being skipped. Two things
+		// compose: the provider cuts a parameter's value at the first 0x00 - a literal is the only way to send one
+		// (https://github.com/DataAction/AdoNetCore.AseClient/issues/51#issuecomment-417981677) - and Sybase then
+		// gives an empty string back as a single space. So what returns is whatever preceded the 0x00, or " ".
 		[Test]
 		public void CharAsSqlParameter1(
 			[DataSources(
@@ -133,14 +141,9 @@ namespace Tests.Linq
 			var s1 = "0 \x0 ' 0";
 			var s2 = db.Select(() => Sql.AsSql(s1));
 
-			Assert.That(s2, Is.EqualTo(s1));
+			Assert.That(s2, Is.EqualTo(context.IsAnyOf(TestProvName.AllSybase) ? "0 " : s1));
 		}
 
-		[ActiveIssue(
-			@"Sybase providers explicitly cut string value if it contains 0x00 character and the only way to send it to database is to use literals.
-			But here we test parameters.
-			For reference: https://github.com/DataAction/AdoNetCore.AseClient/issues/51#issuecomment-417981677",
-			Configuration = TestProvName.AllSybase)]
 		[Test]
 		public void CharAsSqlParameter2(
 			[DataSources(
@@ -158,14 +161,9 @@ namespace Tests.Linq
 			var s1 = "\x0 \x0 ' \x0";
 			var s2 = db.Select(() => Sql.AsSql(s1));
 
-			Assert.That(s2, Is.EqualTo(s1));
+			Assert.That(s2, Is.EqualTo(context.IsAnyOf(TestProvName.AllSybase) ? " " : s1));
 		}
 
-		[ActiveIssue(
-			@"Sybase providers explicitly cut string value if it contains 0x00 character and the only way to send it to database is to use literals.
-			But here we test parameters.
-			For reference: https://github.com/DataAction/AdoNetCore.AseClient/issues/51#issuecomment-417981677",
-			Configuration = TestProvName.AllSybase)]
 		[Test]
 		public void CharAsSqlParameter3(
 			[DataSources(
@@ -182,7 +180,7 @@ namespace Tests.Linq
 			var s1 = "\x0";
 			var s2 = db.Select(() => Sql.AsSql(s1));
 
-			Assert.That(s2, Is.EqualTo(s1));
+			Assert.That(s2, Is.EqualTo(context.IsAnyOf(TestProvName.AllSybase) ? " " : s1));
 		}
 
 		[Test]
@@ -195,11 +193,6 @@ namespace Tests.Linq
 			Assert.That(s2, Is.EqualTo(s1));
 		}
 
-		[ActiveIssue(
-			@"Sybase providers explicitly cut string value if it contains 0x00 character and the only way to send it to database is to use literals.
-			But here we test parameters.
-			For reference: https://github.com/DataAction/AdoNetCore.AseClient/issues/51#issuecomment-417981677",
-			Configuration = TestProvName.AllSybase)]
 		[Test]
 		public void CharAsSqlParameter5(
 			[DataSources(
@@ -211,15 +204,18 @@ namespace Tests.Linq
 			var s1 = '\x0';
 			var s2 = db.Select(() => Sql.AsSql(s1));
 
-			Assert.That(s2, Is.EqualTo(s1));
+			Assert.That(s2, Is.EqualTo(context.IsAnyOf(TestProvName.AllSybase) ? ' ' : s1));
 		}
 
 		sealed class AllTypes
 		{
+			[Column("decimalDataType")]
 			public decimal DecimalDataType;
+			[Column("binaryDataType")]
 			public byte[]? BinaryDataType;
+			[Column("varbinaryDataType")]
 			public byte[]? VarBinaryDataType;
-			[Column(DataType = DataType.VarChar)]
+			[Column("varcharDataType", DataType = DataType.VarChar)]
 			public string? VarcharDataType;
 		}
 
@@ -360,8 +356,9 @@ namespace Tests.Linq
 			using var db = GetDataContext(context);
 			// we use external parameter p in GetChildrenFiltered parameter expression
 			// Sequence 'GetChildrenFiltered(value(Tests.Linq.ParameterTests+<>c__DisplayClass18_0).db, c => (c.ChildID != p.ParentID))' cannot be converted to SQL.
-			Assert.Throws<LinqToDBException>(()
-				=> db.Parent.Where(p => GetChildrenFiltered(db, c => c.ChildID != p.ParentID).Select(c => c.ParentID).Contains(p.ParentID)).ToList());
+			Assert.That(()
+				=> db.Parent.Where(p => GetChildrenFiltered(db, c => c.ChildID != p.ParentID).Select(c => c.ParentID).Contains(p.ParentID)).ToList(),
+				Throws.TypeOf<LinqToDBException>());
 		}
 
 		private static bool ChildFilter(Model.Child c) => c.ChildID != 5;
@@ -384,52 +381,52 @@ namespace Tests.Linq
 			return db.Child.Where(c => list.Where(filter).Select(r => r.ChildID).Contains(c.ChildID));
 		}
 
-		enum Issue404
+		enum UsageKind
 		{
 			Value1,
 			Value2,
 		}
 
 		[Table]
-		sealed class Table404One
+		sealed class UsageOwner
 		{
 			[PrimaryKey] public int Id { get; set; }
 
-			public static readonly Table404One[] Data = new[]
+			public static readonly UsageOwner[] Data = new[]
 			{
-				new Table404One() { Id = 1 },
-				new Table404One() { Id = 2 }
+				new UsageOwner() { Id = 1 },
+				new UsageOwner() { Id = 2 }
 			};
 		}
 
 		[Table]
-		sealed class Table404Two
+		sealed class EnumUsageDetail
 		{
 			[PrimaryKey] public int Id { get; set; }
 
-			[Column] public Issue404 Usage { get; set; }
+			[Column] public UsageKind Usage { get; set; }
 
 			[Column] public int FirstTableId { get; set; }
 
-			public static readonly Table404Two[] Data = new[]
+			public static readonly EnumUsageDetail[] Data = new[]
 			{
-				new Table404Two() { Id = 1, Usage = Issue404.Value1, FirstTableId = 1 },
-				new Table404Two() { Id = 2, Usage = Issue404.Value1, FirstTableId = 1 },
-				new Table404Two() { Id = 3, Usage = Issue404.Value2, FirstTableId = 1 },
-				new Table404Two() { Id = 4, Usage = Issue404.Value1, FirstTableId = 2 },
-				new Table404Two() { Id = 5, Usage = Issue404.Value2, FirstTableId = 2 },
-				new Table404Two() { Id = 6, Usage = Issue404.Value2, FirstTableId = 2 },
+				new EnumUsageDetail() { Id = 1, Usage = UsageKind.Value1, FirstTableId = 1 },
+				new EnumUsageDetail() { Id = 2, Usage = UsageKind.Value1, FirstTableId = 1 },
+				new EnumUsageDetail() { Id = 3, Usage = UsageKind.Value2, FirstTableId = 1 },
+				new EnumUsageDetail() { Id = 4, Usage = UsageKind.Value1, FirstTableId = 2 },
+				new EnumUsageDetail() { Id = 5, Usage = UsageKind.Value2, FirstTableId = 2 },
+				new EnumUsageDetail() { Id = 6, Usage = UsageKind.Value2, FirstTableId = 2 },
 			};
 		}
 
 		sealed class FirstTable
 		{
 			public int Id;
-			public List<Table404Two>? Values;
+			public List<EnumUsageDetail>? Values;
 		}
 
-		[Test]
-		public void Issue404Test([DataSources(TestProvName.AllSybase)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/404")]
+		public void GroupJoinParameterCachingWithEnumFilter([DataSources(TestProvName.AllSybase)] string context)
 		{
 			// executed twice to test issue #2174
 			Execute();
@@ -438,9 +435,9 @@ namespace Tests.Linq
 			void Execute()
 			{
 				using var db = GetDataContext(context);
-				using var t1 = db.CreateLocalTable(Table404One.Data);
-				using var t2 = db.CreateLocalTable(Table404Two.Data);
-				Issue404? usage = null;
+				using var t1 = db.CreateLocalTable(UsageOwner.Data);
+				using var t2 = db.CreateLocalTable(EnumUsageDetail.Data);
+				UsageKind? usage = null;
 				var allUsages = !usage.HasValue;
 				var res1 = Test()!;
 				using (Assert.EnterMultipleScope())
@@ -450,7 +447,7 @@ namespace Tests.Linq
 					Assert.That(res1.Values!.Where(v => v.FirstTableId == 1).Count(), Is.EqualTo(3));
 				}
 
-				usage = Issue404.Value1;
+				usage = UsageKind.Value1;
 				allUsages = false;
 				var res2 = Test()!;
 				using (Assert.EnterMultipleScope())
@@ -461,7 +458,7 @@ namespace Tests.Linq
 					Assert.That(res2.Values!.Where(v => v.FirstTableId == 1).Count(), Is.EqualTo(2));
 				}
 
-				usage = Issue404.Value2;
+				usage = UsageKind.Value2;
 				allUsages = false;
 				var res3 = Test()!;
 				using (Assert.EnterMultipleScope())
@@ -484,7 +481,7 @@ namespace Tests.Linq
 		}
 
 		[Table(IsColumnAttributeRequired = true)]
-		public partial class Issue1189Customer
+		public partial class DefaultDateTimeCustomer
 		{
 			[Column("ID"), PrimaryKey, NotNull] public int Id { get; set; } // integer
 
@@ -493,18 +490,153 @@ namespace Tests.Linq
 			[ExpressionMethod(nameof(DefaultDateTime), IsColumn = true)]
 			public DateTime? ToDelete { get; set; }
 
-			static Expression<Func<Issue1189Customer, DateTime>> DefaultDateTime()
+			static Expression<Func<DefaultDateTimeCustomer, DateTime>> DefaultDateTime()
 			{
 				return p => Sql.AsSql(TestData.DateTime);
 			}
 		}
 
-		[Test]
-		public void Issue1189Test([DataSources] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1189")]
+		public void ExpressionMethodColumnWithDefaultDateTime([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
-			using var table = db.CreateLocalTable<Issue1189Customer>();
+			using var table = db.CreateLocalTable<DefaultDateTimeCustomer>();
 			table.Where(k => k.ToDelete <= TestData.NonReadonlyDateTime).ToList();
+		}
+
+		// Both sides are known on each run, so the comparison folds by the parameter's value. On SQLite it has to fold before
+		// the date comparison is rewritten through strftime, which can no longer be evaluated.
+		[Test]
+		public void DateTimeConstantComparedWithParameterFoldsPerValue([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var date  = TestData.DateTime0.AddDays(1);
+			var query = db.Person
+				.Where(p => Sql.AsSql(TestData.DateTime0) <= date);
+
+			AssertQuery(query);
+			var whenTrue = query.ToSqlQuery();
+
+			date = TestData.DateTime0.AddDays(-1);
+
+			var whenFalseRows = query.ToList();
+			var whenFalse     = query.ToSqlQuery();
+
+			whenFalseRows.ShouldBeEmpty();
+			whenTrue     .Parameters.ShouldBeEmpty();
+			whenFalse    .Parameters.ShouldBeEmpty();
+		}
+
+		// SQLite only, direct and remote: the three tests below pin the shared evaluator behind both folds, which no provider
+		// overrides for an ordering comparison; before the fix they were red alike on every provider.
+		[Test]
+		public void NegatedConstantComparedWithNullDateParameter([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			DateTime? date = null;
+
+			var query = db.Person
+				.Where(p => !(Sql.AsSql((DateTime?)TestData.DateTime0) <= date));
+
+			AssertQuery(query);
+
+			date = TestData.DateTime0.AddDays(1);
+
+			AssertQuery(query);
+
+			date = null;
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void NegatedConstantComparedWithNullIntParameter([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			int? value = null;
+
+			var query = db.Person
+				.Where(p => !(Sql.AsSql((int?)1) > value));
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void NegatedConstantComparedWithNullParameterUnderLikeSql([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(CompareNulls.LikeSql));
+
+			int? value = null;
+
+			var query = db.Person
+				.Where(p => !(Sql.AsSql((int?)1) > value));
+
+			query
+				.ToList()
+				.ShouldBeEmpty();
+
+			value = 0;
+
+			query
+				.ToList()
+				.ShouldBeEmpty();
+
+			value = 2;
+
+			query
+				.ToList()
+				.Count
+				.ShouldBe(db.Person.Count());
+		}
+
+		[ActiveIssue(6256, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[2, 3, 4]{1}but was")]
+		[Test]
+		public void NegatedComparisonWithNullParameterInsideNotUnderLikeSql([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(CompareNulls.LikeSql));
+
+			int? value = null;
+
+			var expected = db.Person
+				.Select(p => p.ID)
+				.Where(id => id != 1)
+				.OrderBy(id => id)
+				.ToArray();
+
+			// the un-simplified negation is the shape under test
+#pragma warning disable MA0213 // Simplify negated boolean expression
+			db.Person
+				.Where(p => !(!(Sql.AsSql((int?)1) > value) && p.ID == 1))
+#pragma warning restore MA0213
+				.Select(p => p.ID)
+				.OrderBy(id => id)
+				.ToArray()
+				.ShouldBe(expected);
+		}
+
+		[ActiveIssue(6256, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[2, 3, 4]{1}but was")]
+		[Test]
+		public void ComparisonWithNullParameterInsideNotUnderLikeSql([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(CompareNulls.LikeSql));
+
+			int? value = null;
+
+			var expected = db.Person
+				.Select(p => p.ID)
+				.Where(id => id != 1)
+				.OrderBy(id => id)
+				.ToArray();
+
+			db.Person
+				.Where(p => !(Sql.AsSql((int?)1) > value && p.ID == 1))
+				.Select(p => p.ID)
+				.OrderBy(id => id)
+				.ToArray()
+				.ShouldBe(expected);
 		}
 
 		[Table]
@@ -1518,10 +1650,9 @@ namespace Tests.Linq
 		// on SqlServer.2017.MS.LinqService (build 22779) and was killed by --hangdump-timeout 5m on
 		// SqlServer.Contained.LinqService (22810), starving unrelated tests meanwhile. Awaiting frees
 		// the thread for the duration of the round-trip, so the burst no longer exhausts the pool.
+		[NoBaselines("multi-threading")]
 		public async Task TestIQueryableParameterEvaluationMultiThreaded([IncludeDataSources(true, TestProvName.AllSqlServer)] string context)
 		{
-			using var _ = new DisableBaseline("multi-threading");
-
 			// per-invocation state: a shared instance field is clobbered when parallel execution runs
 			// this test concurrently for several SqlServer contexts (thread index collides across them).
 			var paramValues = new int[30];
@@ -1662,8 +1793,8 @@ namespace Tests.Linq
 			return new[] { 1, 2, 3, 4 }.Where(_ => _ != _param);
 		}
 
-		[Test]
-		public void Issue4052([DataSources] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/4052")]
+		public void ConditionalOperatorOnParameterInWhere([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1717,32 +1848,32 @@ namespace Tests.Linq
 
 #if SUPPORTS_DATEONLY
 		[Table]
-		public sealed class Issue4371Table2
+		public sealed class CultureDateOnlyTable
 		{
 			[Column(DataType = DataType.VarChar)] public DateOnly?       ColumnDO  { get; set; }
 		}
 
-		[Test]
-		public void Issue4371TestDateOnly([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/4371")]
+		public void DateOnlyParameterUnderChangedCulture([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
 		{
 			using var db = GetDataContext(context);
-			using var tb = db.CreateLocalTable<Issue4371Table2>();
+			using var tb = db.CreateLocalTable<CultureDateOnlyTable>();
 
 			var dt = TestData.DateOnly;
-			db.Insert(new Issue4371Table2() { ColumnDO = dt });
+			db.Insert(new CultureDateOnlyTable() { ColumnDO = dt });
 
 			using var _ = new CultureRegion("fa-IR");
 			Assert.That(tb.Where(r => r.ColumnDO == dt).Count(), Is.EqualTo(1));
 		}
 
-		[Test]
-		public void Issue4371TestDateOnlyCrash([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/4371")]
+		public void DateOnlyBeyondCalendarRangeUnderChangedCulture([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
 		{
 			using var db = GetDataContext(context);
-			using var tb = db.CreateLocalTable<Issue4371Table2>();
+			using var tb = db.CreateLocalTable<CultureDateOnlyTable>();
 
 			var dt = DateOnly.FromDateTime(new DateTime(50284592391540000));
-			db.Insert(new Issue4371Table2() { ColumnDO = dt });
+			db.Insert(new CultureDateOnlyTable() { ColumnDO = dt });
 
 			using var _ = new CultureRegion("fa-IR");
 			Assert.That(tb.Where(r => r.ColumnDO == dt).Count(), Is.EqualTo(1));
@@ -1750,67 +1881,67 @@ namespace Tests.Linq
 #endif
 
 		[Table]
-		public sealed class Issue4371Table
+		public sealed class CultureDateTimeTable
 		{
 			[Column(DataType = DataType.VarChar)] public DateTime?       ColumnDT  { get; set; }
 			[Column(DataType = DataType.VarChar)] public DateTimeOffset? ColumnDTO { get; set; }
 			[Column(DataType = DataType.VarChar)] public TimeSpan?       ColumnTS  { get; set; }
 		}
 
-		[Test]
-		public void Issue4371TestDateTimeOffset([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/4371")]
+		public void DateTimeOffsetParameterUnderChangedCulture([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
 		{
 			using var db = GetDataContext(context);
-			using var tb = db.CreateLocalTable<Issue4371Table>();
+			using var tb = db.CreateLocalTable<CultureDateTimeTable>();
 
 			var dto = TestData.DateTimeOffset;
-			db.Insert(new Issue4371Table() { ColumnDTO = dto });
+			db.Insert(new CultureDateTimeTable() { ColumnDTO = dto });
 
 			using var _ = new CultureRegion("fa-IR");
 			Assert.That(tb.Where(r => r.ColumnDTO == dto).Count(), Is.EqualTo(1));
 		}
 
-		[Test]
-		public void Issue4371TestDateTimeCrash([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/4371")]
+		public void DateTimeBeyondCalendarRangeUnderChangedCulture([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
 		{
 			using var db = GetDataContext(context);
-			using var tb = db.CreateLocalTable<Issue4371Table>();
+			using var tb = db.CreateLocalTable<CultureDateTimeTable>();
 
 			var dt = new DateTime(50284592391540000);
-			db.Insert(new Issue4371Table() { ColumnDT = dt });
+			db.Insert(new CultureDateTimeTable() { ColumnDT = dt });
 
 			using var _ = new CultureRegion("fa-IR");
 			Assert.That(tb.Where(r => r.ColumnDT == dt).Count(), Is.EqualTo(1));
 		}
 
-		[Test]
-		public void Issue4371TestDateTimeOffsetCrash([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/4371")]
+		public void DateTimeOffsetBeyondCalendarRangeUnderChangedCulture([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
 		{
 			using var db = GetDataContext(context);
-			using var tb = db.CreateLocalTable<Issue4371Table>();
+			using var tb = db.CreateLocalTable<CultureDateTimeTable>();
 
 			var dto = new DateTimeOffset(50284592391540000, default);
-			db.Insert(new Issue4371Table() { ColumnDTO = dto });
+			db.Insert(new CultureDateTimeTable() { ColumnDTO = dto });
 
 			using var _ = new CultureRegion("fa-IR");
 			Assert.That(tb.Where(r => r.ColumnDTO == dto).Count(), Is.EqualTo(1));
 		}
 
-		[Test]
-		public void Issue4371TestTimeSpan([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/4371")]
+		public void TimeSpanParameterUnderChangedCulture([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
 		{
 			using var db = GetDataContext(context);
-			using var tb = db.CreateLocalTable<Issue4371Table>();
+			using var tb = db.CreateLocalTable<CultureDateTimeTable>();
 
 			var ts = TestData.TimeOfDay;
-			db.Insert(new Issue4371Table() { ColumnTS = ts });
+			db.Insert(new CultureDateTimeTable() { ColumnTS = ts });
 
 			using var _ = new CultureRegion("fa-IR");
 			Assert.That(tb.Where(r => r.ColumnTS == ts).Count(), Is.EqualTo(1));
 		}
 
-		[Test]
-		public void Issue4359_PrimaryParameterName([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/4359")]
+		public void PrimaryConstructorParameterName([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1838,7 +1969,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		public void Issue_BooleanNullPreserved([DataSources] string context, [Values] bool inline, [Values] bool? value)
+		public void NullableBooleanNullPreserved([DataSources] string context, [Values] bool inline, [Values] bool? value)
 		{
 			if (value == null && context.IsAnyOf(TestProvName.AllAccess, TestProvName.AllSybase))
 				Assert.Ignore("Database doesn't support NULL as boolean");
@@ -1885,16 +2016,104 @@ namespace Tests.Linq
 			}
 		}
 
-		[ActiveIssue]
 		[Test]
-		public void Issue_NRE_InAccessor([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		public void NullableComparisonAsSetValue([DataSources(TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+		{
+			var data = new[]
+			{
+				new TestBool { Id = 1, Value = null  },
+				new TestBool { Id = 2, Value = false },
+				new TestBool { Id = 3, Value = true  },
+			};
+
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(data);
+
+			// C# reads NULL != true as true, so the stored value must not be NULL
+			tb.Update(r => new TestBool()
+			{
+				Value = r.Value != true
+			});
+
+			tb
+				.OrderBy(r => r.Id)
+				.Select(r => r.Value)
+				.ToArray()
+				.ShouldBe(new bool?[] { true, true, false });
+		}
+
+		[Test]
+		public void NullableComparisonAsConditionalSetValue([DataSources(TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+		{
+			var data = new[]
+			{
+				new TestBool { Id = 1, Value = null  },
+				new TestBool { Id = 2, Value = false },
+				new TestBool { Id = 3, Value = true  },
+			};
+
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(data);
+
+			// the comparison is a result of the conditional, so it is folded there, not by the SET slot
+			tb.Update(r => new TestBool()
+			{
+				Value = r.Id > 0 ? r.Value != true : null
+			});
+
+			tb
+				.OrderBy(r => r.Id)
+				.Select(r => r.Value)
+				.ToArray()
+				.ShouldBe(new bool?[] { true, true, false });
+		}
+
+		[Table]
+		sealed class SetFlagTable
+		{
+			[PrimaryKey] public int   Id { get; set; }
+			[Column    ] public bool? F  { get; set; }
+			[Column    ] public int?  A  { get; set; }
+			[Column    ] public int?  B  { get; set; }
+			[Column    ] public int?  C  { get; set; }
+		}
+
+		[Test]
+		public void NullableComparisonAsConditionalElseSetValue([DataSources(TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+		{
+			var data = new[]
+			{
+				new SetFlagTable { Id = 1, F = true,  A = 1,    B = 1,    C = null },
+				new SetFlagTable { Id = 2, F = true,  A = 1,    B = 2,    C = 1    },
+				new SetFlagTable { Id = 3, F = null,  A = null, B = 1,    C = 1    },
+				new SetFlagTable { Id = 4, F = null,  A = null, B = null, C = 1    },
+			};
+
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(data);
+
+			tb
+				.Set(r => r.F, r => r.C == null ? r.F : r.A == r.B)
+				.Update();
+
+			tb
+				.OrderBy(r => r.Id)
+				.Select(r => r.F)
+				.ToArray()
+				.ShouldBe(new bool?[] { true, false, false, true });
+		}
+
+		[ActiveIssue(ErrorTypeName = "System.NullReferenceException", ErrorMessage = "Object reference not set to an instance of an object.",
+			Details = "no-issue: a null first argument to Sql.PadLeft throws while the accessor is built, before any SQL is produced. #4799 is the only PadLeft issue on the tracker and reports trimming, which is a different defect.")]
+		[Test]
+		public void PadLeftNullArgumentInAccessor([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
 			using var db = GetDataContext(context);
 
 			Assert.That(db.Select(() => Sql.AsSql(Sql.PadLeft(null, 1, '.'))), Is.Null);
 		}
 
-		sealed class IssueDedup
+		sealed class BoolSetDedupTable
 		{
 			public int Id { get; set; }
 			public bool? Value1 { get; set; }
@@ -1908,7 +2127,7 @@ namespace Tests.Linq
 		public void DedupOfParameters([IncludeDataSources(true, TestProvName.AllSQLite)] string context, [Values(1, 2)] int iteration)
 		{
 			using var db = GetDataContext(context);
-			using var tb = db.CreateLocalTable([new IssueDedup()]);
+			using var tb = db.CreateLocalTable([new BoolSetDedupTable()]);
 
 			Test(new Wrap<bool>(true), new Wrap<bool>(false), new Wrap<bool>(true), new Wrap<bool>(false), new Wrap<bool>(false));
 			Test(new Wrap<bool>(true), new Wrap<bool>(false), new Wrap<bool>(false), new Wrap<bool>(true), new Wrap<bool>(false));
@@ -1977,22 +2196,22 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		sealed class Issue4963Table
+		sealed class ByteFieldUpdateTable
 		{
 			[PrimaryKey] public int Id { get; set; }
 			public byte Field { get; set; }
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4963")]
-		public void Issue4963([DataSources] string context, [Values] bool inline)
+		public void UpdateByteColumnWithNegativeVariableOffset([DataSources] string context, [Values] bool inline)
 		{
 			using var db = GetDataContext(context);
-			using var tb = db.CreateLocalTable(new[] { new Issue4963Table() { Id = 1, Field = 2 } });
+			using var tb = db.CreateLocalTable(new[] { new ByteFieldUpdateTable() { Id = 1, Field = 2 } });
 
 			db.InlineParameters = inline;
 			var offset = -1;
 
-			tb.Update(r => new Issue4963Table()
+			tb.Update(r => new ByteFieldUpdateTable()
 			{
 				Field = (byte)(r.Field + offset)
 			});
@@ -2029,6 +2248,444 @@ namespace Tests.Linq
 
 			byString.Length.ShouldBe(1);
 			byNumber.Length.ShouldBe(1);
+		}
+
+		[Table]
+		sealed class ArrayLengthTable
+		{
+			[PrimaryKey] public int Id    { get; set; }
+			[Column]     public int Value { get; set; }
+		}
+
+		[Test]
+		public void ArrayLengthInWhere([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var arr = new[] { 0 };
+
+			var query = db.Person
+				.Where(p => p.ID == arr.Length);
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void ArrayLengthInInsertSetter([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<ArrayLengthTable>();
+
+			var arr = new[] { 0, 0, 0 };
+
+			table.Insert(() => new ArrayLengthTable
+			{
+				Id    = 1,
+				Value = arr.Length,
+			});
+
+			table
+				.Single()
+				.Value
+				.ShouldBe(3);
+		}
+
+		[Test, QueryCacheTest]
+		public void ArrayLengthIsReadPerExecution([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[]
+			{
+				new ArrayLengthTable { Id = 1, Value = 10 },
+				new ArrayLengthTable { Id = 2, Value = 20 },
+			});
+
+			var arr = new[] { 0 };
+
+			var query = table
+				.Where(t => t.Id == arr.Length);
+
+			query
+				.Single()
+				.Value
+				.ShouldBe(10);
+
+			var cacheMissCount = query.GetCacheMissCount();
+
+			arr = new[] { 0, 0 };
+
+			query
+				.Single()
+				.Value
+				.ShouldBe(20);
+
+			query
+				.GetCacheMissCount()
+				.ShouldBe(cacheMissCount);
+		}
+
+		[Test]
+		public void ArrayLengthInCompiledQuery([DataSources] string context)
+		{
+			var query = CompiledQuery.Compile((ITestDataContext db, int[] arr) =>
+				db.Person
+					.Where(p => p.ID == arr.Length)
+					.Select(p => p.ID));
+
+			using var db = GetDataContext(context);
+
+			query(db, new[] { 0 })
+				.Single()
+				.ShouldBe(1);
+
+			query(db, new[] { 0, 0 })
+				.Single()
+				.ShouldBe(2);
+		}
+
+		[Test]
+		public void ArrayLengthInSetProjection([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var arr = new[] { 0, 0 };
+
+			var query = db.Person
+				.Where(p => p.ID == 1)
+				.Select(p => new { p.ID, L = arr.Length })
+				.Concat(db.Person
+					.Where(p => p.ID == 2)
+					.Select(p => new { p.ID, L = 0 }));
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void ArrayLengthInProjection([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var arr = new[] { 0, 0 };
+
+			var query =
+				from p in db.Person
+				where p.ID == 1
+				select new
+				{
+					p.ID,
+					L = arr.Length,
+				};
+
+			query
+				.GetSelectQuery()
+				.Select
+				.Columns
+				.Count
+				.ShouldBe(1);
+
+			AssertQuery(query);
+		}
+
+		#region Parameter type names in the trace DECLARE block
+
+		static string PrintParameterDeclaration(IDataProvider provider, DbParameter parameter, DbDataType? dataType = null, object? value = null)
+		{
+			// the connection is never opened: SetParameter and PrintParameters only touch the parameter
+			var options = new DataOptions()
+				.UseConnectionString(provider, "Data Source=:memory:");
+
+			using var db = new DataConnection(options);
+
+			if (dataType != null)
+				provider.SetParameter(db, parameter, "p", dataType.Value, value);
+			else
+				parameter.ParameterName = "p";
+
+			var sb = new StringBuilder();
+
+			provider
+				.CreateSqlBuilder(db.MappingSchema, db.Options)
+				.PrintParameters(db, sb, [parameter]);
+
+			return sb
+				.ToString()
+				.Split('\n')[0]
+				.TrimEnd('\r');
+		}
+
+		static TestCaseData ParameterTypeCase(object?[] arguments, params string[] displayNames)
+		{
+			var testCase = new TestCaseData(arguments);
+
+			testCase.SetArgDisplayNames(displayNames);
+
+			return testCase;
+		}
+
+		static TestCaseData ParameterTypeCase(string name, DbDataType dataType, object? value, string expected)
+		{
+			return ParameterTypeCase([dataType, value, expected], name);
+		}
+
+		static IEnumerable<TestCaseData> SQLiteMSParameterTypeCases()
+		{
+			yield return ParameterTypeCase("Int32"     , new DbDataType(typeof(int)     , DataType.Int32)       , 1                , "DECLARE @p Integer -- Int32"     );
+			yield return ParameterTypeCase("DateTime"  , new DbDataType(typeof(DateTime), DataType.DateTime)    , TestData.DateTime, "DECLARE @p Text(23) -- DateTime" );
+			yield return ParameterTypeCase("Guid"      , new DbDataType(typeof(Guid)    , DataType.Guid)        , TestData.Guid1   , "DECLARE @p Blob(16) -- Guid"     );
+			yield return ParameterTypeCase("GuidAsText", new DbDataType(typeof(Guid)    , DataType.Guid, "TEXT"), TestData.Guid1   , "DECLARE @p Text(36) -- Guid"     );
+			yield return ParameterTypeCase("Boolean"   , new DbDataType(typeof(bool)    , DataType.Boolean)     , true             , "DECLARE @p Integer -- Boolean"   );
+			yield return ParameterTypeCase("Double"    , new DbDataType(typeof(double)  , DataType.Double)      , 1.5              , "DECLARE @p Real -- Double"       );
+			yield return ParameterTypeCase("NullInt32" , new DbDataType(typeof(int?)    , DataType.Int32)       , null             , "DECLARE @p Integer -- Int32"     );
+			yield return ParameterTypeCase("String"    , new DbDataType(typeof(string)  , DataType.NVarChar)    , "abc"            , "DECLARE @p NVarChar(3) -- String");
+			yield return ParameterTypeCase("Binary"    , new DbDataType(typeof(byte[])  , DataType.Binary)      , new byte[3]      , "DECLARE @p Binary(3)"            );
+			yield return ParameterTypeCase("Decimal"   , new DbDataType(typeof(decimal) , DataType.Decimal)     , 1.5m             , "DECLARE @p Decimal(2, 1)"        );
+		}
+
+		[TestCaseSource(nameof(SQLiteMSParameterTypeCases))]
+		public void ParameterTypeNameSQLiteMS(DbDataType dataType, object? value, string expected)
+		{
+			PrintParameterDeclaration(SQLiteTools.GetDataProvider(SQLiteProvider.Microsoft), new Microsoft.Data.Sqlite.SqliteParameter(), dataType, value)
+				.ShouldBe(expected);
+		}
+
+		[Test]
+		public void ParameterTypeNameSQLiteMSObject()
+		{
+			var parameter = new Microsoft.Data.Sqlite.SqliteParameter
+			{
+				DbType = DbType.Object,
+				Value  = 1,
+			};
+
+			PrintParameterDeclaration(SQLiteTools.GetDataProvider(SQLiteProvider.Microsoft), parameter)
+				.ShouldBe("DECLARE @p Integer -- Object");
+		}
+
+		[Test]
+		public void ParameterTypeNameSQLiteMSUnmappedValue()
+		{
+			// Microsoft.Data.Sqlite throws for a CLR type it cannot bind; the trace must still be written
+			var parameter = new Microsoft.Data.Sqlite.SqliteParameter
+			{
+				DbType = DbType.Object,
+				Value  = new object(),
+			};
+
+			PrintParameterDeclaration(SQLiteTools.GetDataProvider(SQLiteProvider.Microsoft), parameter)
+				.ShouldBe("DECLARE @p  -- Object");
+		}
+
+		static IEnumerable<TestCaseData> SQLiteClassicParameterTypeCases()
+		{
+			yield return ParameterTypeCase("Int32"   , new DbDataType(typeof(int)     , DataType.Int32)   , 1                , "DECLARE @p Integer -- Int32"         );
+			yield return ParameterTypeCase("Boolean" , new DbDataType(typeof(bool)    , DataType.Boolean) , true             , "DECLARE @p Integer -- Boolean"       );
+			yield return ParameterTypeCase("Guid"    , new DbDataType(typeof(Guid)    , DataType.Guid)    , TestData.Guid1   , "DECLARE @p Blob -- Guid"             );
+			yield return ParameterTypeCase("Double"  , new DbDataType(typeof(double)  , DataType.Double)  , 1.5              , "DECLARE @p Real -- Double"           );
+			yield return ParameterTypeCase("DateTime", new DbDataType(typeof(DateTime), DataType.DateTime), TestData.DateTime, "DECLARE @p VarChar(23) -- AnsiString");
+			yield return ParameterTypeCase("String"  , new DbDataType(typeof(string)  , DataType.NVarChar), "abc"            , "DECLARE @p NVarChar(3) -- String"    );
+			yield return ParameterTypeCase("Binary"  , new DbDataType(typeof(byte[])  , DataType.Binary)  , new byte[3]      , "DECLARE @p Binary(3)"                );
+			yield return ParameterTypeCase("Decimal" , new DbDataType(typeof(decimal) , DataType.Decimal) , 1.5m             , "DECLARE @p Decimal(2, 1)"            );
+		}
+
+		[TestCaseSource(nameof(SQLiteClassicParameterTypeCases))]
+		public void ParameterTypeNameSQLiteClassic(DbDataType dataType, object? value, string expected)
+		{
+			PrintParameterDeclaration(SQLiteTools.GetDataProvider(SQLiteProvider.System), new System.Data.SQLite.SQLiteParameter(), dataType, value)
+				.ShouldBe(expected);
+		}
+
+		[Test]
+		public void ParameterTypeNameSQLiteClassicObject()
+		{
+			// System.Data.SQLite binds a DbType.Object parameter by the type of its value
+			var parameter = new System.Data.SQLite.SQLiteParameter
+			{
+				DbType = DbType.Object,
+				Value  = 1,
+			};
+
+			PrintParameterDeclaration(SQLiteTools.GetDataProvider(SQLiteProvider.System), parameter)
+				.ShouldBe("DECLARE @p Integer -- Object");
+		}
+
+#if !NETFRAMEWORK
+		static IEnumerable<TestCaseData> DuckDBParameterTypeCases()
+		{
+			yield return ParameterTypeCase("Boolean"   , new DbDataType(typeof(bool)      , DataType.Boolean)  , true          , "DECLARE $p BOOLEAN -- Boolean"   );
+			yield return ParameterTypeCase("SByte"     , new DbDataType(typeof(sbyte)     , DataType.SByte)    , (sbyte)1      , "DECLARE $p TINYINT -- SByte"     );
+			yield return ParameterTypeCase("Byte"      , new DbDataType(typeof(byte)      , DataType.Byte)     , (byte)1       , "DECLARE $p UTINYINT -- Byte"     );
+			yield return ParameterTypeCase("Int16"     , new DbDataType(typeof(short)     , DataType.Int16)    , (short)1      , "DECLARE $p SMALLINT -- Int16"    );
+			yield return ParameterTypeCase("UInt16"    , new DbDataType(typeof(ushort)    , DataType.UInt16)   , (ushort)1     , "DECLARE $p USMALLINT -- UInt16"  );
+			yield return ParameterTypeCase("Int32"     , new DbDataType(typeof(int)       , DataType.Int32)    , 1             , "DECLARE $p INTEGER -- Int32"     );
+			yield return ParameterTypeCase("UInt32"    , new DbDataType(typeof(uint)      , DataType.UInt32)   , 1U            , "DECLARE $p UINTEGER -- UInt32"   );
+			yield return ParameterTypeCase("Int64"     , new DbDataType(typeof(long)      , DataType.Int64)    , 1L            , "DECLARE $p BIGINT -- Int64"      );
+			yield return ParameterTypeCase("UInt64"    , new DbDataType(typeof(ulong)     , DataType.UInt64)   , 1UL           , "DECLARE $p UBIGINT -- UInt64"    );
+			yield return ParameterTypeCase("Single"    , new DbDataType(typeof(float)     , DataType.Single)   , 1.5f          , "DECLARE $p FLOAT -- Single"      );
+			yield return ParameterTypeCase("Double"    , new DbDataType(typeof(double)    , DataType.Double)   , 1.5           , "DECLARE $p DOUBLE -- Double"     );
+			yield return ParameterTypeCase("Money"     , new DbDataType(typeof(decimal)   , DataType.Money)    , 1.5m          , "DECLARE $p DECIMAL -- Currency"  );
+			yield return ParameterTypeCase("BigInteger", new DbDataType(typeof(System.Numerics.BigInteger), DataType.Undefined), System.Numerics.BigInteger.One, "DECLARE $p BIGNUM -- VarNumeric");
+			yield return ParameterTypeCase("Date"      , new DbDataType(typeof(DateTime)  , DataType.Date)     , TestData.Date , "DECLARE $p DATE -- Date"         );
+			yield return ParameterTypeCase("Time"      , new DbDataType(typeof(TimeSpan)  , DataType.Time)     , TimeSpan.FromHours(1), "DECLARE $p TIME -- Time"  );
+			yield return ParameterTypeCase("DateTime"  , new DbDataType(typeof(DateTime)  , DataType.DateTime) , TestData.DateTime, "DECLARE $p TIMESTAMP -- DateTime");
+			yield return ParameterTypeCase("DateTime2" , new DbDataType(typeof(DateTime)  , DataType.DateTime2), TestData.DateTime, "DECLARE $p TIMESTAMP -- DateTime2");
+			yield return ParameterTypeCase("DateTimeOffset", new DbDataType(typeof(DateTimeOffset), DataType.DateTimeOffset), TestData.DateTimeOffset, "DECLARE $p TIMESTAMPTZ -- DateTimeOffset");
+			yield return ParameterTypeCase("Guid"      , new DbDataType(typeof(Guid)      , DataType.Guid)     , TestData.Guid1, "DECLARE $p UUID -- Guid"         );
+			yield return ParameterTypeCase("String"    , new DbDataType(typeof(string)    , DataType.NVarChar) , "abc"         , "DECLARE $p NVarChar(3) -- String");
+			yield return ParameterTypeCase("Binary"    , new DbDataType(typeof(byte[])    , DataType.Binary)   , new byte[3]   , "DECLARE $p Binary(3)"            );
+			yield return ParameterTypeCase("Decimal"   , new DbDataType(typeof(decimal)   , DataType.Decimal)  , 1.5m          , "DECLARE $p Decimal(2, 1)"        );
+		}
+
+		[TestCaseSource(nameof(DuckDBParameterTypeCases))]
+		public void ParameterTypeNameDuckDB(DbDataType dataType, object? value, string expected)
+		{
+			PrintParameterDeclaration(DuckDBTools.GetDataProvider(), new DuckDB.NET.Data.DuckDBParameter(), dataType, value)
+				.ShouldBe(expected);
+		}
+
+		[Test]
+		public void ParameterTypeNameDuckDBObject()
+		{
+			// no value: DuckDBParameter.Value's setter would re-derive DbType from it
+			var parameter = new DuckDB.NET.Data.DuckDBParameter
+			{
+				DbType = DbType.Object,
+			};
+
+			PrintParameterDeclaration(DuckDBTools.GetDataProvider(), parameter)
+				.ShouldBe("DECLARE $p  -- Object");
+		}
+#endif
+
+		static IEnumerable<TestCaseData> ClickHouseParameterTypeCases()
+		{
+			var int64    = new DbDataType(typeof(long?)   , DataType.Int64);
+			var guid     = new DbDataType(typeof(Guid)    , DataType.Guid);
+			var dateTime = new DbDataType(typeof(DateTime), DataType.DateTime);
+			var boolean  = new DbDataType(typeof(bool)    , DataType.Boolean);
+
+#if !NETFRAMEWORK
+			yield return ParameterTypeCase([ClickHouseProvider.Octonica        , int64   , 1L               , "DECLARE @p Int64"                    ], "Octonica"      , "Int64"    );
+			yield return ParameterTypeCase([ClickHouseProvider.Octonica        , int64   , null             , "DECLARE @p Int64"                    ], "Octonica"      , "NullInt64");
+			yield return ParameterTypeCase([ClickHouseProvider.Octonica        , guid    , TestData.Guid1   , "DECLARE @p Guid"                     ], "Octonica"      , "Guid"     );
+			yield return ParameterTypeCase([ClickHouseProvider.Octonica        , dateTime, TestData.DateTime, "DECLARE @p DateTime"                 ], "Octonica"      , "DateTime" );
+			yield return ParameterTypeCase([ClickHouseProvider.Octonica        , boolean , true             , "DECLARE @p Boolean"                  ], "Octonica"      , "Boolean"  );
+#endif
+			yield return ParameterTypeCase([ClickHouseProvider.ClickHouseDriver, int64   , 1L               , "DECLARE @p Int64"                    ], "Driver"        , "Int64"    );
+			yield return ParameterTypeCase([ClickHouseProvider.ClickHouseDriver, int64   , null             , "DECLARE @p Nullable(Nothing) -- Int64"], "Driver"        , "NullInt64");
+			yield return ParameterTypeCase([ClickHouseProvider.ClickHouseDriver, guid    , TestData.Guid1   , "DECLARE @p UUID -- Guid"             ], "Driver"        , "Guid"     );
+			yield return ParameterTypeCase([ClickHouseProvider.ClickHouseDriver, dateTime, TestData.DateTime, "DECLARE @p DateTime"                 ], "Driver"        , "DateTime" );
+			yield return ParameterTypeCase([ClickHouseProvider.ClickHouseDriver, boolean , true             , "DECLARE @p Bool -- Boolean"          ], "Driver"        , "Boolean"  );
+			yield return ParameterTypeCase([ClickHouseProvider.MySqlConnector  , int64   , 1L               , "DECLARE @p Int64"                    ], "MySqlConnector", "Int64"    );
+			yield return ParameterTypeCase([ClickHouseProvider.MySqlConnector  , int64   , null             , "DECLARE @p Int64"                    ], "MySqlConnector", "NullInt64");
+			yield return ParameterTypeCase([ClickHouseProvider.MySqlConnector  , guid    , TestData.Guid1   , "DECLARE @p Guid"                     ], "MySqlConnector", "Guid"     );
+			yield return ParameterTypeCase([ClickHouseProvider.MySqlConnector  , dateTime, TestData.DateTime, "DECLARE @p Datetime -- DateTime"     ], "MySqlConnector", "DateTime" );
+			yield return ParameterTypeCase([ClickHouseProvider.MySqlConnector  , boolean , true             , "DECLARE @p Bool -- Boolean"          ], "MySqlConnector", "Boolean"  );
+		}
+
+		[TestCaseSource(nameof(ClickHouseParameterTypeCases))]
+		public void ParameterTypeNameClickHouse(ClickHouseProvider clickHouseProvider, DbDataType dataType, object? value, string expected)
+		{
+			DbParameter parameter = clickHouseProvider switch
+			{
+#if !NETFRAMEWORK
+				ClickHouseProvider.Octonica       => new Octonica.ClickHouseClient.ClickHouseParameter(),
+#endif
+				ClickHouseProvider.MySqlConnector => new MySqlConnector::MySqlConnector.MySqlParameter(),
+				_                                 => new ClickHouse.Driver.ADO.Parameters.ClickHouseDbParameter(),
+			};
+
+			PrintParameterDeclaration(ClickHouseTools.GetDataProvider(clickHouseProvider), parameter, dataType, value)
+				.ShouldBe(expected);
+		}
+
+		// the providers this naming covers that take LINQ parameters (ClickHouse inlines them)
+		[Test]
+		public void ParameterTypeNameInTrace([IncludeDataSources(true, TestProvName.AllSQLite, ProviderName.DuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var id = 1;
+
+			db.Person
+				.Where(p => p.ID == id)
+				.ToList();
+
+			GetCurrentBaselines()
+				.ShouldContain(context.IsAnyOf(ProviderName.DuckDB) ? "DECLARE $id INTEGER -- Int32" : "DECLARE @id Integer -- Int32");
+		}
+
+		#endregion
+
+		[Table(Name = "Emails")]
+		public class ClosureCachedEmail
+		{
+			[Identity]
+			[PrimaryKey]
+			public int Id { get; set; }
+
+			[Association(ThisKey = "Id", OtherKey = "EmailId")]
+			public IEnumerable<ClosureCachedEmailAttachment> Attachments { get; set; } = null!;
+		}
+
+		[Table(Name = "EmailAttachment")]
+		public class ClosureCachedEmailAttachment
+		{
+			[Identity]
+			[PrimaryKey]
+			public int Id { get; set; }
+
+			[Column]
+			[NotNull]
+			public int EmailId { get; set; }
+
+			[Column]
+			[NotNull]
+			public string FileName { get; set; } = null!;
+		}
+
+		private sealed class ClosureEmailReader : IDisposable
+		{
+			private bool disposed;
+			private readonly int id;
+
+			public ClosureEmailReader(int id)
+			{
+				this.id = id;
+			}
+
+			public void Dispose()
+			{
+				disposed = true;
+			}
+
+			public int GetId()
+			{
+				ObjectDisposedException.ThrowIf(disposed, typeof(ClosureEmailReader));
+
+				return id;
+			}
+
+			public ClosureCachedEmail? GetEmail(string context)
+			{
+				using var db = new DataConnection(context);
+				return db.GetTable<ClosureCachedEmail>().LoadWith(c => c.Attachments).FirstOrDefault(c => c.Id == GetId());
+			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/2602")]
+		public void ParameterFromInstanceMethodNotCachedAcrossCalls([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllClickHouse)] string context)
+		{
+			using (var db = GetDataContext(context))
+			using (db.CreateLocalTable<ClosureCachedEmail>())
+			using (db.CreateLocalTable<ClosureCachedEmailAttachment>())
+			{
+				var reader1 = new ClosureEmailReader(35);
+				reader1.GetEmail(context);
+				reader1.Dispose();
+				using var reader2 = new ClosureEmailReader(36);
+
+				reader2.GetEmail(context);
+			}
 		}
 	}
 }

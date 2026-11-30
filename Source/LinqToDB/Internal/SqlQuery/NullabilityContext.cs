@@ -26,7 +26,8 @@ namespace LinqToDB.Internal.SqlQuery
 		public static NullabilityContext GetContext(SelectQuery? selectQuery) =>
 			selectQuery == null ? NonQuery : new NullabilityContext([selectQuery], null, null, null);
 
-		HashSet<SqlColumn>? _visitedColumns;
+		// columns on the current walk path; a set-operator column maps to the branch column being walked, otherwise null
+		Dictionary<SqlColumn, SqlColumn?>? _visitedColumns;
 
 		/// <summary>
 		/// Creates nullability context for provided query.
@@ -92,13 +93,18 @@ namespace LinqToDB.Internal.SqlQuery
 
 		public bool? CanBeNullSource(ISqlTableSource source)
 		{
+			return CanBeNullSource(source, alwaysMatchingIsInner: false);
+		}
+
+		bool? CanBeNullSource(ISqlTableSource source, bool alwaysMatchingIsInner)
+		{
 			if (ReferenceEquals(JoinSource, source))
 				return null;
 
 			for (var index = Queries.Length - 1; index >= 0; index--)
 			{
 				var q     = Queries[index];
-				var local = CanBeNullInternal(q, source);
+				var local = CanBeNullInternal(q, source, alwaysMatchingIsInner);
 				if (local != null)
 					return local;
 			}
@@ -109,7 +115,7 @@ namespace LinqToDB.Internal.SqlQuery
 		readonly NullabilityContext?               _parentContext;
 		readonly Dictionary<ISqlExpression, bool>? _nullabilityOverrides;
 
-		bool? CanBeNullInternal(SelectQuery? query, ISqlTableSource source)
+		bool? CanBeNullInternal(SelectQuery? query, ISqlTableSource source, bool alwaysMatchingIsInner)
 		{
 			// ReSharper disable once ConditionIsAlwaysTrueOrFalseAccordingToNullableAPIContract
 			if (query == null)
@@ -118,7 +124,15 @@ namespace LinqToDB.Internal.SqlQuery
 			}
 
 			_nullabilityCache ??= new();
-			return _nullabilityCache.IsNullableSource(query, source, JoinSource, _transformationInfo);
+			return _nullabilityCache.IsNullableSource(query, source, JoinSource, _transformationInfo, alwaysMatchingIsInner);
+		}
+
+		// An aggregate without GROUP BY joined with no condition - as a correlated aggregate is - always yields its row, and a count is
+		// never NULL: the flag SelectQuery.CanBeNullable reads when the aggregate is a subquery.
+		bool IsNeverNullAggregate(SqlColumn column)
+		{
+			return column.Expression is SqlExtendedFunction { CanBeNullInAggregationQuery: false }
+				&& CanBeNullSource(column.Parent!, alwaysMatchingIsInner: true) == false;
 		}
 
 		/// <summary>
@@ -138,44 +152,74 @@ namespace LinqToDB.Internal.SqlQuery
 
 			if (expression is SqlColumn column)
 			{
+				// if column comes from nullable subquery - column is always nullable, unless it is a count its row always carries
+				if (column.Parent != null && CanBeNullSource(column.Parent) == true)
+					return !IsNeverNullAggregate(column);
+
 				_visitedColumns ??= new(Utils.ObjectReferenceEqualityComparer<SqlColumn>.Default);
 
-				// if column comes from nullable subquery - column is always nullable
-				if (column.Parent != null)
+				if (_visitedColumns.TryGetValue(column, out var walkedBranch))
 				{
-					if (CanBeNullSource(column.Parent) == true)
-						return true;
+					// to avoid circular reference in case of column referencing itself directly or through other columns.
+					// A set-operator column re-entered from one of its branches - a recursive CTE - answers by that branch
+					// column's type, the answer the walk gave when it cut the cycle at the branch column.
+					var cut = walkedBranch ?? column;
 
-					if (column.Parent.HasSetOperators)
+					if (cut.SystemType?.IsNullableOrReferenceType == false)
+						return false;
+
+					return true;
+				}
+
+				// registered before the set-operator branches are walked: a recursive CTE re-enters this column from every
+				// recursive branch, and re-walking all branches on each re-entry visits every ordering of them
+				_visitedColumns.Add(column, null);
+
+				try
+				{
+					if (column.Parent?.HasSetOperators == true)
 					{
 						var index = column.Parent.Select.Columns.IndexOf(column);
 						if (index < 0) return true;
 
 						foreach (var set in column.Parent.SetOperators)
 						{
+							// EXCEPT / INTERSECT narrow the accumulated left side and contribute no values of their
+							// own, so a branch that is nullable only in itself cannot put a NULL into this column.
+							if (set.Operation is not (SetOperation.Union or SetOperation.UnionAll))
+								continue;
+
 							if (index >= set.SelectQuery.Select.Columns.Count)
 								return true;
 
-							if (set.SelectQuery.Select.Columns[index].CanBeNullable(this))
+							// the branch query is reachable only through SetOperators, which the source walk does not enter.
+							// Without registering it the branch's own tables resolve as unreachable, so a value that is nullable
+							// only through a join inside the branch is reported as not nullable to the enclosing query.
+							var setNullability = WithQuery(set.SelectQuery);
+
+							// carry the cycle guard over - WithQuery allocates a fresh context, which would otherwise start
+							// with an empty visited set and lose the protection against self-referencing column chains
+							if (!ReferenceEquals(setNullability, this))
+								setNullability._visitedColumns = _visitedColumns;
+
+							var branchColumn = set.SelectQuery.Select.Columns[index];
+
+							_visitedColumns[column] = branchColumn;
+
+							if (branchColumn.CanBeNullable(setNullability))
 								return true;
 						}
+
+						_visitedColumns[column] = null;
 					}
-				}
 
-				if (!_visitedColumns.Add(column))
+					// otherwise check column expression nullability
+					return CanBeNull(column.Expression);
+				}
+				finally
 				{
-					// to avoid circular reference in case of column referencing itself directly or through other columns
-
-					if (column.SystemType?.IsNullableOrReferenceType == false)
-						return false;
-
-					return true;
+					_visitedColumns.Remove(column);
 				}
-
-				// otherwise check column expression nullability
-				var columnResult = CanBeNull(column.Expression);
-				_visitedColumns.Remove(column);
-				return columnResult;
 			}
 
 			if (expression is SqlField field)
@@ -217,7 +261,7 @@ namespace LinqToDB.Internal.SqlQuery
 		/// </summary>
 		sealed class NullabilityCache
 		{
-			Dictionary<(SelectQuery inQuery, ISqlTableSource source, ISqlTableSource? joindeSource), bool?>? _nullabilityInfo;
+			Dictionary<(SelectQuery inQuery, ISqlTableSource source, ISqlTableSource? joindeSource, bool alwaysMatchingIsInner), bool?>? _nullabilityInfo;
 
 			/// <summary>
 			/// Returns nullability status of <paramref name="source"/> in specific <paramref name="inQuery"/>.
@@ -229,18 +273,18 @@ namespace LinqToDB.Internal.SqlQuery
 			/// <item><see langword="null"/>: <paramref name="source"/> is not reachable/available in <paramref name="inQuery"/>.</item>
 			/// </list>
 			/// </returns>
-			public bool? IsNullableSource(SelectQuery inQuery, ISqlTableSource source, ISqlTableSource? joinedTable, SqlQueryVisitor.IVisitorTransformationInfo? transformationInfo)
+			public bool? IsNullableSource(SelectQuery inQuery, ISqlTableSource source, ISqlTableSource? joinedTable, SqlQueryVisitor.IVisitorTransformationInfo? transformationInfo, bool alwaysMatchingIsInner)
 			{
 				_nullabilityInfo ??= new();
 
-				var key = (inQuery, source, joinedTable);
+				var key = (inQuery, source, joinedTable, alwaysMatchingIsInner);
 
-				if (_nullabilityInfo.TryGetValue((inQuery, source, joinedTable), out var result))
+				if (_nullabilityInfo.TryGetValue((inQuery, source, joinedTable, alwaysMatchingIsInner), out var result))
 				{
 					return result;
 				}
 
-				result = IsNullableSourceCalculator(inQuery, source, joinedTable);
+				result = IsNullableSourceCalculator(inQuery, source, joinedTable, alwaysMatchingIsInner);
 
 				if (result == null && transformationInfo != null)
 				{
@@ -249,7 +293,7 @@ namespace LinqToDB.Internal.SqlQuery
 
 					if ((!ReferenceEquals(oldSource, source) || !ReferenceEquals(oldInQuery, inQuery)) && oldInQuery is SelectQuery oldInQuerySelect && oldSource != null)
 					{
-						result = IsNullableSource(oldInQuerySelect, oldSource, joinedTable, transformationInfo);
+						result = IsNullableSource(oldInQuerySelect, oldSource, joinedTable, transformationInfo, alwaysMatchingIsInner);
 					}
 				}
 
@@ -258,7 +302,7 @@ namespace LinqToDB.Internal.SqlQuery
 				return result;
 			}
 
-			bool? IsNullableSourceCalculator(SelectQuery inQuery, ISqlTableSource source, ISqlTableSource? joinedTable)
+			bool? IsNullableSourceCalculator(SelectQuery inQuery, ISqlTableSource source, ISqlTableSource? joinedTable, bool alwaysMatchingIsInner)
 			{
 				if (inQuery == source)
 					return false;
@@ -304,7 +348,7 @@ namespace LinqToDB.Internal.SqlQuery
 							{
 								applyNullable = true;
 							}
-							else if (join.JoinType is JoinType.Left or JoinType.OuterApply)
+							else if (join.JoinType is JoinType.Left or JoinType.OuterApply && !(alwaysMatchingIsInner && AlwaysMatches(join)))
 							{
 								stack.Push((join.Table, true));
 								continue;
@@ -319,6 +363,15 @@ namespace LinqToDB.Internal.SqlQuery
 				}
 
 				return null;
+			}
+
+			// A join without a condition to a query that yields exactly one row - an aggregate without GROUP BY or HAVING, as
+			// SelectQuery.CanBeNullable reads it - always matches, so it extends nothing with NULLs.
+			static bool AlwaysMatches(SqlJoinedTable join)
+			{
+				return join.Condition.IsTrue
+					&& join.Table.Source is SelectQuery { IsLimited: false, HasSetOperators: false, HasGroupBy: false, HasHaving: false } query
+					&& QueryHelper.IsAggregationQuery(query);
 			}
 		}
 	}

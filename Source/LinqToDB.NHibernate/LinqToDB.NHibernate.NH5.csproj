@@ -3,8 +3,6 @@
 	<Import Project="LinqToDB.NHibernate.props" />
 
 	<PropertyGroup>
-		<TargetFrameworks>net462;netstandard2.0;net8.0;net9.0;net10.0</TargetFrameworks>
-		<TargetFrameworks Condition="'$(Configuration)' == 'Testing'">net10.0</TargetFrameworks>
 		<Version>$(NH5Version)</Version>
 		<!--don't remove it! WPF doesn't work with non-4-component versions-->
 		<AssemblyVersion>$(NH5Version).0</AssemblyVersion>

@@ -1,4 +1,5 @@
-﻿using System;
+using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Threading.Tasks;
@@ -13,6 +14,7 @@ using NUnit.Framework;
 
 using Shouldly;
 
+using Tests.Linq.Helpers.UnionJoinDtos;
 using Tests.Model;
 
 namespace Tests.Linq
@@ -483,7 +485,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		public void Union52([DataSources(TestProvName.AllAccess, TestProvName.AllInformix)] string context)
+		public void Union52([DataSources(TestProvName.AllNativeAccess, TestProvName.AllInformix)] string context)
 		{
 			using var db = GetDataContext(context);
 			AreEqual(
@@ -495,7 +497,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		public void Union521([DataSources(TestProvName.AllAccess, TestProvName.AllInformix)] string context)
+		public void Union521([DataSources(TestProvName.AllNativeAccess, TestProvName.AllInformix)] string context)
 		{
 			using var db = GetDataContext(context);
 			AreEqual(
@@ -509,7 +511,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		public void Union522([DataSources(TestProvName.AllAccess, TestProvName.AllInformix)] string context)
+		public void Union522([DataSources(TestProvName.AllNativeAccess, TestProvName.AllInformix)] string context)
 		{
 			using var db = GetDataContext(context);
 			AreEqual(
@@ -521,7 +523,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		public void Union523([DataSources(TestProvName.AllAccess, TestProvName.AllInformix)] string context)
+		public void Union523([DataSources(TestProvName.AllNativeAccess, TestProvName.AllInformix)] string context)
 		{
 			using var db = GetDataContext(context);
 			AreEqual(
@@ -532,7 +534,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		public void Union53([DataSources(TestProvName.AllAccess, TestProvName.AllInformix)] string context)
+		public void Union53([DataSources(TestProvName.AllNativeAccess, TestProvName.AllInformix)] string context)
 		{
 			using var db = GetDataContext(context);
 			AreEqual(
@@ -960,7 +962,8 @@ namespace Tests.Linq
 			AreEqual(expected, actual);
 		}
 
-		[ActiveIssue("UNION in subquery not supported by Access. We should transform it if we want to support such cases", Configuration = TestProvName.AllAccess)]
+		[ActiveIssue(Configuration = TestProvName.AllNativeAccess, ErrorMessage = "This operation is not allowed in subqueries.",
+			Details = "no-issue: UNION in a subquery is not supported by Access; supporting it means transforming the shape, and nothing tracks that.")]
 		[Test]
 		public void ConcatInAny([DataSources] string context)
 		{
@@ -1050,7 +1053,8 @@ namespace Tests.Linq
 			}
 		}
 
-		[ActiveIssue("type !=/== type parsing is not supported currently")]
+		[ActiveIssue(ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "Type.op_Equality",
+			Details = "no-issue: type !=/== type parsing is not supported currently. The fragment is the operator the translator names when it gives up, which is stable across the two providers this gate covers.")]
 		[Test]
 		public void TestConcatInheritance2([IncludeDataSources(TestProvName.AllSQLiteClassic, TestProvName.AllClickHouse)] string context)
 		{
@@ -1254,8 +1258,8 @@ namespace Tests.Linq
 			query.ToArray();
 		}
 
-		[Test(Description = "Test that we generate plain UNION without sub-queries")]
-		public void Issue3359_MultipleSets([DataSources(false)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3359")]
+		public void ConcatChainIsSingleSetQuery([DataSources(false)] string context)
 		{
 			using var db = (TestDataConnection)GetDataContext(context);
 
@@ -1272,8 +1276,8 @@ namespace Tests.Linq
 			selectQuery.SetOperators.Count.ShouldBe(2);
 		}
 
-		[Test(Description = "Test that we generate plain UNION without sub-queries")]
-		public void Issue3359_MultipleSetsCombined([DataSources(false)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3359")]
+		public void NestedConcatsAreFlattenedIntoSingleSetQuery([DataSources(false)] string context)
 		{
 			using var db = (TestDataConnection)GetDataContext(context);
 
@@ -1294,8 +1298,8 @@ namespace Tests.Linq
 		}
 
 		// only pgsql and CH support all 6 operators right now
-		[Test(Description = "Test that we generate sub-queries for incompatible set operators and order queries properly")]
-		public void Issue3359_MultipleSetsCombined_DifferentOperators([IncludeDataSources(TestProvName.AllPostgreSQL/*, TestProvName.AllClickHouse*/)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3359")]
+		public void MixedSetOperatorsKeepOperatorAndQueryOrder([IncludeDataSources(TestProvName.AllPostgreSQL/*, TestProvName.AllClickHouse*/)] string context)
 		{
 			using var db = (TestDataConnection)GetDataContext(context);
 
@@ -1423,7 +1427,7 @@ namespace Tests.Linq
 		}
 
 		[Table]
-		public class Issue3323Table
+		public class CalculatedColumnSetTable
 		{
 			[PrimaryKey                      ] public int     Id        { get; set; }
 			[Column(SkipOnEntityFetch = true)] public string? FirstName { get; set; }
@@ -1433,15 +1437,15 @@ namespace Tests.Linq
 			[ExpressionMethod(nameof(FullNameExpr), IsColumn = true)]
 			public string FullName { get; set; } = null!;
 
-			private static Expression<Func<Issue3323Table, string>> FullNameExpr() => entity => entity.FirstName + " " + entity.LastName;
+			private static Expression<Func<CalculatedColumnSetTable, string>> FullNameExpr() => entity => entity.FirstName + " " + entity.LastName;
 		}
 
-		[Test(Description = "calculated column in set select")]
-		public void Issue3323([DataSources] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3323")]
+		public void ConcatCalculatedColumn([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
-			using var tb = db.CreateLocalTable<Issue3323Table>();
-			tb.Insert(() => new Issue3323Table()
+			using var tb = db.CreateLocalTable<CalculatedColumnSetTable>();
+			tb.Insert(() => new CalculatedColumnSetTable()
 			{
 				Id        = 1,
 				FirstName = "one",
@@ -1459,12 +1463,12 @@ namespace Tests.Linq
 			}
 		}
 
-		[Test(Description = "calculated column in set select")]
-		public void Issue3323_Mixed([DataSources] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3323")]
+		public void ConcatCalculatedColumnWithPlainColumn([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
-			using var tb = db.CreateLocalTable<Issue3323Table>();
-			tb.Insert(() => new Issue3323Table()
+			using var tb = db.CreateLocalTable<CalculatedColumnSetTable>();
+			tb.Insert(() => new CalculatedColumnSetTable()
 			{
 				Id        = 1,
 				FirstName = "one",
@@ -1494,8 +1498,8 @@ namespace Tests.Linq
 			}
 		}
 
-		[Test(Description = "NullReferenceException : Object reference not set to an instance of an object.")]
-		public void Issue2505([DataSources] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/2505")]
+		public void UnionAllWithFilterOnCalculatedMemberAndOrdering([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1530,18 +1534,18 @@ namespace Tests.Linq
 		}
 
 		[Table]
-		private class Issue3360Table
+		private class SetLiteralTypingTable
 		{
 			[PrimaryKey                         ] public int     Id  { get; set; }
 			// by default we generate N-literal, which is not compatible with (var)char
 			[Column(DataType = DataType.VarChar)] public string? Str { get; set; }
 		}
 
-		[Test(Description = "Test that we type literal/parameter in set query column properly")]
-		public void Issue3360_TypeByOtherQuery([IncludeDataSources(true, TestProvName.AllSqlServer)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3360")]
+		public void ConcatLiteralTypedByOtherQuery([IncludeDataSources(true, TestProvName.AllSqlServer)] string context)
 		{
 			using var db = GetDataContext(context);
-			using var tb = db.CreateLocalTable<Issue3360Table>();
+			using var tb = db.CreateLocalTable<SetLiteralTypingTable>();
 
 			var query1 = tb.Select(p => new { p.Id, p.Str                });
 			var query2 = tb.Select(p => new { p.Id, Str = (string?)"str" });
@@ -1555,12 +1559,12 @@ namespace Tests.Linq
 				dc2.LastQuery!.ShouldNotContain("N'");
 		}
 
-		[ActiveIssue(Configurations = [TestProvName.AllDB2])]
-		[Test(Description = "Test that we type literal/parameter in set query column properly")]
-		public void Issue3360_TypeByOtherQuery_AllProviders([DataSources] string context)
+		[ActiveIssue(3360, Configurations = [TestProvName.AllDB2], ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "SQL0604N")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3360")]
+		public void ConcatLiteralTypedByOtherQueryAllProviders([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
-			using var tb = db.CreateLocalTable<Issue3360Table>();
+			using var tb = db.CreateLocalTable<SetLiteralTypingTable>();
 
 			var query1 = tb.Select(p => new { p.Id, p.Str                });
 			var query2 = tb.Select(p => new { p.Id, Str = (string?)"str" });
@@ -1569,14 +1573,14 @@ namespace Tests.Linq
 			query2.Concat(query1).ToArray();
 		}
 
-		[Test(Description = "Test that we type literal/parameter in set query column properly")]
-		public void Issue3360_TypeByProjectionProperty([IncludeDataSources(true, TestProvName.AllSqlServer)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3360")]
+		public void ConcatLiteralTypedByProjectionProperty([IncludeDataSources(true, TestProvName.AllSqlServer)] string context)
 		{
 			using var db = GetDataContext(context);
-			using var tb = db.CreateLocalTable<Issue3360Table>();
+			using var tb = db.CreateLocalTable<SetLiteralTypingTable>();
 
-			var query1 = tb.Select(p => new Issue3360Table() { Id = p.Id, Str = (string?)"str1" });
-			var query2 = tb.Select(p => new Issue3360Table() { Id = p.Id, Str = (string?)"str2" });
+			var query1 = tb.Select(p => new SetLiteralTypingTable() { Id = p.Id, Str = (string?)"str1" });
+			var query2 = tb.Select(p => new SetLiteralTypingTable() { Id = p.Id, Str = (string?)"str2" });
 
 			query1.Concat(query2).ToArray();
 			if (db is TestDataConnection dc1)
@@ -1587,15 +1591,15 @@ namespace Tests.Linq
 				dc2.LastQuery!.ShouldNotContain("N'");
 		}
 
-		[ActiveIssue(Configurations = [TestProvName.AllDB2])]
-		[Test(Description = "Test that non-sqlserver providers work too")]
-		public void Issue3360_TypeByProjectionProperty_AllProviders([DataSources] string context)
+		[ActiveIssue(3360, Configurations = [TestProvName.AllDB2], ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "SQL0604N")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3360")]
+		public void ConcatLiteralTypedByProjectionPropertyAllProviders([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
-			using var tb = db.CreateLocalTable<Issue3360Table>();
+			using var tb = db.CreateLocalTable<SetLiteralTypingTable>();
 
-			var query1 = tb.Select(p => new Issue3360Table() { Id = p.Id, Str = (string?)"str1" });
-			var query2 = tb.Select(p => new Issue3360Table() { Id = p.Id, Str = (string?)"str2" });
+			var query1 = tb.Select(p => new SetLiteralTypingTable() { Id = p.Id, Str = (string?)"str1" });
+			var query2 = tb.Select(p => new SetLiteralTypingTable() { Id = p.Id, Str = (string?)"str2" });
 
 			query1.Concat(query2).ToArray();
 			query2.Concat(query1).ToArray();
@@ -1614,7 +1618,7 @@ namespace Tests.Linq
 		}
 
 		[Table]
-		public class Issue3360Table1
+		public class SetColumnTypesTable
 		{
 			[PrimaryKey] public int                             Id    { get; set; }
 			[Column    ] public byte                            Byte  { get; set; }
@@ -1627,28 +1631,29 @@ namespace Tests.Linq
 			[Column    ] public bool                            Bool  { get; set; }
 			[Column    ] public bool?                           BoolN { get; set; }
 
-			public static Issue3360Table1[] Items = new[]
+			public static SetColumnTypesTable[] Items = new[]
 			{
-				new Issue3360Table1() { Id = 1 },
-				new Issue3360Table1() { Id = 2, Byte = 1, ByteN = 2, Guid = TestData.Guid1, GuidN = TestData.Guid2, Enum = InvalidColumnIndexMappingEnum1.Value, EnumN = InvalidColumnIndexMappingEnum2.Value, Bool = true, BoolN = false },
-				new Issue3360Table1() { Id = 4, Byte = 3, ByteN = 4, Guid = TestData.Guid3, GuidN = TestData.Guid1, Enum = InvalidColumnIndexMappingEnum1.Value, EnumN = InvalidColumnIndexMappingEnum2.Value, Bool = false, BoolN = true },
+				new SetColumnTypesTable() { Id = 1 },
+				new SetColumnTypesTable() { Id = 2, Byte = 1, ByteN = 2, Guid = TestData.Guid1, GuidN = TestData.Guid2, Enum = InvalidColumnIndexMappingEnum1.Value, EnumN = InvalidColumnIndexMappingEnum2.Value, Bool = true, BoolN = false },
+				new SetColumnTypesTable() { Id = 4, Byte = 3, ByteN = 4, Guid = TestData.Guid3, GuidN = TestData.Guid1, Enum = InvalidColumnIndexMappingEnum1.Value, EnumN = InvalidColumnIndexMappingEnum2.Value, Bool = false, BoolN = true },
 			};
 		}
 
-		private record Issue3360NullsRecord(int Id, byte? Byte, byte? ByteN, Guid? Guid, Guid? GuidN, InvalidColumnIndexMappingEnum1? Enum, InvalidColumnIndexMappingEnum2? EnumN, bool? Bool, bool? BoolN);
+		private record SetColumnTypesRecord(int Id, byte? Byte, byte? ByteN, Guid? Guid, Guid? GuidN, InvalidColumnIndexMappingEnum1? Enum, InvalidColumnIndexMappingEnum2? EnumN, bool? Bool, bool? BoolN);
 
-		[ActiveIssue(Configuration = TestProvName.AllSybase, Details = "Update BoolN handling for sybase")]
-		[Test(Description = "null literals in first query")]
-		public void Issue3360_NullsInAnchor([DataSources] string context)
+		[ActiveIssue(Configuration = TestProvName.AllSybase, ErrorTypeName = "AdoNetCore.AseClient.AseException", ErrorMessage = "does not allow null",
+			Details = "no-issue: a Sybase BIT column cannot hold NULL, so a bool? column cannot be created or compared against null. Update BoolN handling for sybase.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3360")]
+		public void ConcatNullLiteralsInFirstQuery([DataSources] string context)
 		{
 			using var db    = GetDataContext(context);
-			using var table = db.CreateLocalTable(Issue3360Table1.Items);
+			using var table = db.CreateLocalTable(SetColumnTypesTable.Items);
 
 			var query = table.Where(r => r.Id == 1)
-				.Select(r => new Issue3360NullsRecord(r.Id, null, null, null, null, null, null, null, null))
+				.Select(r => new SetColumnTypesRecord(r.Id, null, null, null, null, null, null, null, null))
 				.Concat(
 					table.Where(r => r.Id == 2)
-						.Select(r => new Issue3360NullsRecord(r.Id, r.Byte, r.ByteN, r.Guid, r.GuidN, r.Enum, r.EnumN, r.Bool, r.BoolN)))
+						.Select(r => new SetColumnTypesRecord(r.Id, r.Byte, r.ByteN, r.Guid, r.GuidN, r.Enum, r.EnumN, r.Bool, r.BoolN)))
 				.OrderBy(r => r.Id);
 
 			var data = query.ToArray();
@@ -1682,18 +1687,21 @@ namespace Tests.Linq
 			}
 		}
 
-		[ActiveIssue(Configuration = TestProvName.AllSybase, Details = "Update BoolN handling for sybase")]
-		[Test(Description = "double columns in first query")]
-		public void Issue3360_DoubleColumnSelection([DataSources] string context)
+		// Only the direct transport fails: over LinqService the seed insert goes through and the query answers.
+		[ActiveIssue(Configuration = TestProvName.AllSybase, SkipForLinqService = true,
+			ErrorTypeName = "AdoNetCore.AseClient.AseException", ErrorMessage = "does not allow null values.",
+			Details = "no-issue: a Sybase BIT column cannot hold NULL, so the seed row with a null bool? cannot be inserted. Update BoolN handling for sybase.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3360")]
+		public void ConcatDoubleColumnSelectionInFirstQuery([DataSources] string context)
 		{
 			using var db    = GetDataContext(context);
-			using var table = db.CreateLocalTable(Issue3360Table1.Items);
+			using var table = db.CreateLocalTable(SetColumnTypesTable.Items);
 
 			var query = table.Where(r => r.Id == 2)
-				.Select(r => new Issue3360NullsRecord(r.Id, r.Byte, r.Byte, r.Guid, r.Guid, null, null, r.Bool, r.Bool))
+				.Select(r => new SetColumnTypesRecord(r.Id, r.Byte, r.Byte, r.Guid, r.Guid, null, null, r.Bool, r.Bool))
 				.Concat(
 					table.Where(r => r.Id == 4)
-						.Select(r => new Issue3360NullsRecord(r.Id, r.Byte, r.ByteN, r.Guid, r.GuidN, r.Enum, r.EnumN, r.Bool, r.BoolN)))
+						.Select(r => new SetColumnTypesRecord(r.Id, r.Byte, r.ByteN, r.Guid, r.GuidN, r.Enum, r.EnumN, r.Bool, r.BoolN)))
 				.OrderBy(r => r.Id);
 
 			var data = query.ToArray();
@@ -1723,18 +1731,22 @@ namespace Tests.Linq
 			}
 		}
 
-		[ActiveIssue(Configurations = [TestProvName.AllSybase, TestProvName.AllSQLite])]
-		[Test(Description = "null literals in first query")]
-		public void Issue3360_LiteralsInFirstQuery([DataSources] string context)
+		// SQLite was gated here too and now passes on all four of its cases, so only the Sybase half is left - and
+		// there, as in ConcatDoubleColumnSelectionInFirstQuery, only the direct transport fails.
+		[ActiveIssue(Configuration = TestProvName.AllSybase, SkipForLinqService = true,
+			ErrorTypeName = "AdoNetCore.AseClient.AseException", ErrorMessage = "does not allow null values.",
+			Details = "no-issue: a Sybase BIT column cannot hold NULL, so the seed row with a null bool? cannot be inserted. Update BoolN handling for sybase.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3360")]
+		public void ConcatLiteralsInFirstQuery([DataSources] string context)
 		{
 			using var db    = GetDataContext(context);
-			using var table = db.CreateLocalTable(Issue3360Table1.Items);
+			using var table = db.CreateLocalTable(SetColumnTypesTable.Items);
 
 			var query = table.Where(r => r.Id == 2)
-				.Select(r => new Issue3360NullsRecord(r.Id, 5, 5, new Guid("0B8AFE27-481C-442E-B8CF-729DDFEECE29"), new Guid("0B8AFE27-481C-442E-B8CF-729DDFEECE30"), InvalidColumnIndexMappingEnum1.Value, InvalidColumnIndexMappingEnum2.Value, true, false))
+				.Select(r => new SetColumnTypesRecord(r.Id, 5, 5, new Guid("0B8AFE27-481C-442E-B8CF-729DDFEECE29"), new Guid("0B8AFE27-481C-442E-B8CF-729DDFEECE30"), InvalidColumnIndexMappingEnum1.Value, InvalidColumnIndexMappingEnum2.Value, true, false))
 				.Concat(
 					table.Where(r => r.Id == 4)
-						.Select(r => new Issue3360NullsRecord(r.Id, r.Byte, r.ByteN, r.Guid, r.GuidN, r.Enum, r.EnumN, r.Bool, r.BoolN)))
+						.Select(r => new SetColumnTypesRecord(r.Id, r.Byte, r.ByteN, r.Guid, r.GuidN, r.Enum, r.EnumN, r.Bool, r.BoolN)))
 				.OrderBy(r => r.Id);
 
 			var data = query.ToArray();
@@ -1764,8 +1776,8 @@ namespace Tests.Linq
 			}
 		}
 
-		[Test(Description = "Test that we type non-field union column properly")]
-		public void Issue2451_ComplexColumn([IncludeDataSources(true, TestProvName.AllSqlServer)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/2451")]
+		public void ConcatComputedColumnWithoutVarCharConvert([IncludeDataSources(true, TestProvName.AllSqlServer)] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1785,8 +1797,8 @@ namespace Tests.Linq
 				dc2.LastQuery!.ShouldNotContain("Convert(VarChar");
 		}
 
-		[Test(Description = "Test that other providers work")]
-		public void Issue2451_ComplexColumn_All([DataSources] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/2451")]
+		public void ConcatComputedColumnAllProviders([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1812,8 +1824,8 @@ namespace Tests.Linq
 			public string? LastName  { get; set; }
 		}
 
-		[Test(Description = "composite columns in union (also tests create table)")]
-		public void Issue3346_ProjectionBuild([DataSources] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3346")]
+		public void UnionEntityWithComplexColumn([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 			using var tb = db.CreateLocalTable<ComplexPerson>();
@@ -1829,8 +1841,8 @@ namespace Tests.Linq
 			query1.Union(query2).ToArray();
 		}
 
-		[Test(Description = "composite columns in union (also tests create table)")]
-		public void Issue3346_Count([DataSources] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3346")]
+		public void UnionEntityWithComplexColumnCount([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 			using var tb = db.CreateLocalTable<ComplexPerson>();
@@ -1846,8 +1858,8 @@ namespace Tests.Linq
 			query1.Union(query2).Count();
 		}
 
-		[Test(Description = "preserve constant columns")]
-		public void Issue3150([DataSources] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3150")]
+		public void ConcatPreservesConstantsInNestedProjection([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1861,25 +1873,25 @@ namespace Tests.Linq
 			result[1].Name.Marker.ShouldBe("id=2");
 		}
 
-		public class Issue2948MyModel
+		public class RankedModel
 		{
 			public int    Id   { get; set; }
 			public string Name { get; set; } = null!;
 		}
 
-		public class Issue2948RankData<T>
+		public class RankedData<T>
 		{
 			public long Rank  { get; set; }
 			public T    Model { get; set; } = default!;
 		}
 
-		[Test(Description = "InvalidCastException : Unable to cast object of type 'System.Linq.Expressions.MemberMemberBinding' to type 'System.Linq.Expressions.MemberAssignment'.")]
-		public void Issue2948([IncludeDataSources(true, TestProvName.AllSqlServer2008Plus, TestProvName.AllClickHouse)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/2948")]
+		public void ConcatMemberInitWithNestedMemberBinding([IncludeDataSources(true, TestProvName.AllSqlServer2008Plus, TestProvName.AllClickHouse)] string context)
 		{
 			using var db = GetDataContext(context);
 
 			var main = (from p in db.Person
-						select new Issue2948RankData<Issue2948MyModel>()
+						select new RankedData<RankedModel>()
 						{
 							Model = { Id = p.ID, Name = p.FirstName },
 							Rank  = Sql.Ext.RowNumber().Over().PartitionBy(p.ID).OrderBy(p.ID).ToValue()
@@ -1900,8 +1912,8 @@ namespace Tests.Linq
 		}
 
 		[ThrowsRequiresCorrelatedSubquery(simple: true)]
-		[Test(Description = "invalid SQL for Any() subquery")]
-		public void Issue2932_Broken([DataSources] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/2932")]
+		public void ConcatAnySubqueryColumn([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1911,8 +1923,8 @@ namespace Tests.Linq
 		}
 
 		[ThrowsRequiresCorrelatedSubquery(simple: true)]
-		[Test(Description = "invalid SQL for Any() subquery")]
-		public void Issue2932_Works([DataSources] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/2932")]
+		public void ConcatAnySubqueryColumnInConditional([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1921,8 +1933,8 @@ namespace Tests.Linq
 			query.Concat(query).ToArray();
 		}
 
-		[Test(Description = "set query with ORDER BY requires wrapping into subquery for some DBs")]
-		public void Issue2619_Query1([DataSources] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/2619")]
+		public void UnionWithOrderedFirstQuery([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1937,8 +1949,8 @@ namespace Tests.Linq
 			query.ToList();
 		}
 
-		[Test(Description = "set query with ORDER BY requires wrapping into subquery for some DBs")]
-		public void Issue2619_Query2([DataSources] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/2619")]
+		public void UnionWithOrderedSecondQuery([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1954,8 +1966,8 @@ namespace Tests.Linq
 		}
 
 		// disabled databases doesn't support order by in specified position
-		[Test(Description = "set query with ORDER BY requires wrapping into subquery for some DBs")]
-		public void Issue2619_Query3([DataSources(TestProvName.AllSybase, TestProvName.AllSqlServer, ProviderName.SqlCe)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/2619")]
+		public void UnionAllWithOrderedFirstQuery([DataSources(TestProvName.AllSybase, TestProvName.AllSqlServer, ProviderName.SqlCe)] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1972,8 +1984,8 @@ namespace Tests.Linq
 		}
 
 		// disabled databases doesn't support order by in specified position
-		[Test(Description = "set query with ORDER BY requires wrapping into subquery for some DBs")]
-		public void Issue2619_Query4([DataSources(TestProvName.AllSybase, TestProvName.AllSqlServer, ProviderName.SqlCe)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/2619")]
+		public void UnionAllWithOrderedSecondQuery([DataSources(TestProvName.AllSybase, TestProvName.AllSqlServer, ProviderName.SqlCe)] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1990,8 +2002,8 @@ namespace Tests.Linq
 			query.ToList();
 		}
 
-		[Test(Description = "ArgumentOutOfRangeException : Index was out of range. Must be non-negative and less than the size of the collection.")]
-		public void Issue2511_Query1([DataSources] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/2511")]
+		public void ConcatLoadWithPatientAndTake([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -2007,8 +2019,8 @@ namespace Tests.Linq
 			Assert.That(pat.Patient!.Diagnosis, Is.EqualTo("Hallucination with Paranoid Bugs' Delirium of Persecution"));
 		}
 
-		[Test(Description = "Associations with Concat/Union or other Set operations are not supported")]
-		public void Issue2511_Query2([DataSources] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/2511")]
+		public void ConcatTakeOfProjectedPersonWithPatientAndLoadWith([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -2036,8 +2048,8 @@ namespace Tests.Linq
 			pat.Patient!.Diagnosis.ShouldBe("Hallucination with Paranoid Bugs' Delirium of Persecution");
 		}
 
-		[Test(Description = "Working version of Issue2511_Query2")]
-		public void Issue2511_Query3([DataSources] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/2511")]
+		public void ConcatTakeOfProjectedPersonWithoutPatientAndLoadWith([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -2206,7 +2218,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		public void Issue3369Test([DataSources] string context)
+		public void UnionFeedingLeftJoinWithConditionalColumn([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -2240,8 +2252,8 @@ namespace Tests.Linq
 			q3.ToList();
 		}
 
-		[Test]
-		public void Issue3738Test([DataSources] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3738")]
+		public void ConcatNullStringConstantWithConcatenatedString([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -2262,7 +2274,7 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4225")]
-		public void Issue4225Test1([DataSources] string context)
+		public void UnionAllEntitiesWithCastNullPlaceholders([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -2281,7 +2293,7 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4225")]
-		public void Issue4225Test2([DataSources] string context)
+		public void UnionAllEntitiesWithNullForgivingPlaceholders([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -2364,9 +2376,8 @@ namespace Tests.Linq
 			Assert.That(q1, Is.EqualTo(q2));
 		}
 
-		#region Issue 4220
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4220")]
-		public void Issue4220Test([DataSources] string context)
+		public void UnionAllSiblingEntitiesWithTypedNullPlaceholders([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 			using var ta = db.CreateLocalTable<ConcreteA>();
@@ -2411,35 +2422,33 @@ namespace Tests.Linq
 		{
 			[Column] public string? BOnly { get; set; }
 		}
-		#endregion
 
-		#region Issue 4620
-		class Issue4620Client
+		class UnionBillClient
 		{
 			[PrimaryKey] public int Id { get; set; }
 			public string? Name { get; set; }
 
-			public static readonly Issue4620Client[] Data =
+			public static readonly UnionBillClient[] Data =
 			[
-				new Issue4620Client() { Id = 1, Name = "Client 1" },
-				new Issue4620Client() { Id = 2, Name = "Client 2" },
+				new UnionBillClient() { Id = 1, Name = "Client 1" },
+				new UnionBillClient() { Id = 2, Name = "Client 2" },
 			];
 		}
 
-		class Issue4620Contract
+		class UnionBillContract
 		{
 			[PrimaryKey] public int Id { get; set; }
 			public int IdClient { get; set; }
 
-			public static readonly Issue4620Contract[] Data =
+			public static readonly UnionBillContract[] Data =
 			[
-				new Issue4620Contract() { Id = 1, IdClient = 1 },
-				new Issue4620Contract() { Id = 2, IdClient = 2 },
+				new UnionBillContract() { Id = 1, IdClient = 1 },
+				new UnionBillContract() { Id = 2, IdClient = 2 },
 			];
 		}
 
-		[Table("Issue4620Table")]
-		class Issue4620Bill
+		[Table("UnionBill")]
+		class UnionBill
 		{
 			[PrimaryKey] public int Id { get; set; }
 
@@ -2449,16 +2458,16 @@ namespace Tests.Linq
 
 			[Column] public decimal Sum { get; set; }
 
-			public static readonly Issue4620Bill[] Data =
+			public static readonly UnionBill[] Data =
 			[
-				new Issue4620Bill() { Id = 1, IdClient = 1, IdContract = null },
-				new Issue4620Bill() { Id = 2, IdClient = null, IdContract = 2 },
-				new Issue4620Bill() { Id = 3 },
-				new Issue4620Bill() { Id = 4, IdClient = 1, IdContract = 2 },
+				new UnionBill() { Id = 1, IdClient = 1, IdContract = null },
+				new UnionBill() { Id = 2, IdClient = null, IdContract = 2 },
+				new UnionBill() { Id = 3 },
+				new UnionBill() { Id = 4, IdClient = 1, IdContract = 2 },
 			];
 		}
 
-		interface Issue4620IBill
+		interface IUnionBill
 		{
 			int Id { get; set; }
 			int? IdContract { get; set; }
@@ -2466,48 +2475,49 @@ namespace Tests.Linq
 			decimal Sum { get; set; }
 		}
 
-		interface Issue4620IBillWithClient : Issue4620IBill
+		interface IUnionBillWithClient : IUnionBill
 		{
-			public Issue4620Client Client { get; set; }
+			public UnionBillClient Client { get; set; }
 		}
 
-		class Issue4620BillWithClient : Issue4620Bill
+		class UnionBillWithClient : UnionBill
 		{
-			public Issue4620Client Client { get; set; } = null!;
+			public UnionBillClient Client { get; set; } = null!;
 		}
 
-		[Table("Issue4620Table")]
-		class Issue4620LegacyBill : Issue4620Bill, Issue4620IBillWithClient
+		[Table("UnionBill")]
+		class LegacyUnionBill : UnionBill, IUnionBillWithClient
 		{
 			[Association(ThisKey = nameof(IdClient), OtherKey = nameof(Client.Id), CanBeNull = false)]
-			public Issue4620Client Client { get; set; } = null!;
+			public UnionBillClient Client { get; set; } = null!;
 		}
 
-		[Table("Issue4620Table")]
-		class Issue4620ModernBill : Issue4620Bill, Issue4620IBillWithClient
+		[Table("UnionBill")]
+		class ModernUnionBill : UnionBill, IUnionBillWithClient
 		{
 			[Association(ThisKey = nameof(IdContract), OtherKey = nameof(Contract.Id), CanBeNull = false)]
-			public Issue4620Contract Contract { get; set; } = null!;
+			public UnionBillContract Contract { get; set; } = null!;
 
 			[Association(ExpressionPredicate = nameof(ModernBill_Client_Expr), CanBeNull = false)]
-			public Issue4620Client Client { get; set; } = null!;
+			public UnionBillClient Client { get; set; } = null!;
 
-			static Expression<Func<Issue4620ModernBill, Issue4620Client, bool>> ModernBill_Client_Expr
+			static Expression<Func<ModernUnionBill, UnionBillClient, bool>> ModernBill_Client_Expr
 				=> (b, cl) => b.Contract.IdClient == cl.Id;
 		}
 
-		[ActiveIssue]
+		[ActiveIssue(4620, ErrorTypeName = "System.ArgumentException", ErrorMessage = "Interface not found.",
+			Details = "a union over associations of several classes implementing one interface cannot resolve it - #4620's subject.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4620")]
-		public void Issue4620Test1([DataSources] string context)
+		public void UnionAllAssociationsOfInterfaceImplementations([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
-			using var _ = db.CreateLocalTable(Issue4620Bill.Data);
-			using var t1 = db.CreateLocalTable(Issue4620Client.Data);
-			using var t2 = db.CreateLocalTable(Issue4620Contract.Data);
+			using var _ = db.CreateLocalTable(UnionBill.Data);
+			using var t1 = db.CreateLocalTable(UnionBillClient.Data);
+			using var t2 = db.CreateLocalTable(UnionBillContract.Data);
 
-			var union = db.GetTable<Issue4620LegacyBill>().Where(b => b.IdClient != null)
-				.UnionAll<Issue4620IBillWithClient>(
-					db.GetTable<Issue4620ModernBill>().Where(b => b.IdContract != null));
+			var union = db.GetTable<LegacyUnionBill>().Where(b => b.IdClient != null)
+				.UnionAll<IUnionBillWithClient>(
+					db.GetTable<ModernUnionBill>().Where(b => b.IdContract != null));
 
 			var result = union.Select(b => new { Id = b.Id, b.Client.Name }).OrderBy(r => r.Id).ThenBy(r => r.Name).ToArray();
 
@@ -2526,21 +2536,21 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4620")]
-		public void Issue4620Test2([DataSources] string context)
+		public void UnionAllAssociationsProjectedToCommonClass([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
-			using var _ = db.CreateLocalTable(Issue4620Bill.Data);
-			using var t1 = db.CreateLocalTable(Issue4620Client.Data);
-			using var t2 = db.CreateLocalTable(Issue4620Contract.Data);
+			using var _ = db.CreateLocalTable(UnionBill.Data);
+			using var t1 = db.CreateLocalTable(UnionBillClient.Data);
+			using var t2 = db.CreateLocalTable(UnionBillContract.Data);
 
 			var union = db
-					.GetTable<Issue4620LegacyBill>()
+					.GetTable<LegacyUnionBill>()
 					.Where(b => b.IdClient != null)
-					.Select(b => new Issue4620BillWithClient { Id = b.Id, IdClient = b.IdClient, IdContract = b.IdContract, Sum = b.Sum, Client = b.Client })
-				.UnionAll<Issue4620BillWithClient>(
-					db.GetTable<Issue4620ModernBill>()
+					.Select(b => new UnionBillWithClient { Id = b.Id, IdClient = b.IdClient, IdContract = b.IdContract, Sum = b.Sum, Client = b.Client })
+				.UnionAll<UnionBillWithClient>(
+					db.GetTable<ModernUnionBill>()
 					.Where(b => b.IdContract != null)
-					.Select(b => new Issue4620BillWithClient { Id = b.Id, IdClient = b.IdClient, IdContract = b.IdContract, Sum = b.Sum, Client = b.Client }));
+					.Select(b => new UnionBillWithClient { Id = b.Id, IdClient = b.IdClient, IdContract = b.IdContract, Sum = b.Sum, Client = b.Client }));
 
 			var result = union.Select(b => new { Id = b.Id, b.Client.Name }).OrderBy(r => r.Id).ThenBy(r => r.Name).ToArray();
 
@@ -2557,7 +2567,6 @@ namespace Tests.Linq
 				Assert.That(result[3].Name, Is.EqualTo("Client 2"));
 			}
 		}
-		#endregion
 
 		#region Asymmetric branches
 
@@ -2718,5 +2727,1726 @@ namespace Tests.Linq
 		}
 
 		#endregion
+
+		sealed class ScaledDecimalRow
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			[Column(DataType = DataType.Decimal, Precision = 18, Scale = 2)]
+			[Column(Configuration = ProviderName.ClickHouse, DataType = DataType.Decimal64, Precision = 18, Scale = 2)]
+			public decimal Value { get; set; }
+		}
+
+		/// <summary>
+		/// A literal branch finer than an aggregated column's scale keeps its digits: MAX is a computed value with no
+		/// stored scale to match.
+		/// </summary>
+		/// <remarks>
+		/// YDB refuses to union <c>Decimal(18,2)</c> with the different decimal type the literal is written with, on master too.
+		/// </remarks>
+		[Test]
+		public void LiteralBesideAggregateKeepsValueScale([DataSources(TestProvName.AllYdb)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(new[] { new ScaledDecimalRow { Id = 1, Value = 1.00m } });
+
+			var values = t
+				.GroupBy(r => r.Id)
+				.Select(g => g.Max(r => r.Value))
+				.Concat(t.Select(r => 1.004m))
+				.ToArray();
+
+			AreEqualWithinDelta([1.00m, 1.004m], values);
+
+			var conditional = t
+				.Select(r => r.Id > 0 ? r.Value : r.Value + 1)
+				.Concat(t.Select(r => 1.004m))
+				.ToArray();
+
+			AreEqualWithinDelta([1.00m, 1.004m], conditional);
+		}
+
+		sealed class FineDecimalRow
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			[Column(DataType = DataType.Decimal, Precision = 18, Scale = 12)]
+			[Column(Configuration = ProviderName.ClickHouse, DataType = DataType.Decimal64, Precision = 18, Scale = 12)]
+			public decimal Value { get; set; }
+		}
+
+		/// <summary>
+		/// A literal branch beside a computed decimal finer than the provider's default decimal keeps both branches'
+		/// digits.
+		/// </summary>
+		[Test]
+		public void LiteralBesideComputedDecimalKeepsOperandScale([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(new[] { new FineDecimalRow { Id = 1, Value = 1.000000000005m } });
+
+			var values = t
+				.Select(r => Math.Abs(r.Value))
+				.Concat(t.Select(r => 1.000000000005m))
+				.ToArray();
+
+			AreEqualWithinDelta([1.000000000005m, 1.000000000005m], values);
+		}
+
+		sealed class WideDecimalRow
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			[Column(DataType = DataType.Decimal, Precision = 18, Scale = 2)]
+			[Column(Configuration = ProviderName.ClickHouse, DataType = DataType.Decimal64, Precision = 18, Scale = 2)]
+			public decimal Value { get; set; }
+		}
+
+		/// <summary>
+		/// A finer literal branch beside a computed decimal with many integer digits keeps both branches' values, in either
+		/// branch order, when the two fit one decimal type.
+		/// </summary>
+		/// <remarks>
+		/// SqlCe is left out: it types the column by the first branch alone, so a computed <c>Decimal(18,2)</c> narrows the
+		/// literal whatever it is cast to. YDB refuses to union two different decimal types.
+		/// </remarks>
+		[Test]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = "Mismatch type of sequences being extended")]
+		public void FinerLiteralBesideWideComputedDecimalKeepsBothValues([IncludeDataSources(TestProvName.AllDB2, TestProvName.AllInformix, TestProvName.AllDuckDB, TestProvName.AllClickHouse, TestProvName.AllYdb)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(new[] { new WideDecimalRow { Id = 1, Value = 12345678901234.50m } });
+
+			var fitting = t
+				.Select(r => Math.Abs(r.Value))
+				.Concat(t.Select(r => 1.0000000000005m))
+				.ToArray();
+
+			fitting.ShouldBe([12345678901234.50m, 1.0000000000005m], ignoreOrder: true);
+
+			var fittingLiteralFirst = t
+				.Select(r => 1.0000000000005m)
+				.Concat(t.Select(r => Math.Abs(r.Value)))
+				.ToArray();
+
+			fittingLiteralFirst.ShouldBe([12345678901234.50m, 1.0000000000005m], ignoreOrder: true);
+		}
+
+		/// <summary>
+		/// A literal branch too fine to share a decimal type with a computed decimal with many integer digits keeps both
+		/// branches' values.
+		/// </summary>
+		/// <remarks>
+		/// The providers here other than ClickHouse render a literal's precision in the set operation's cast. The literal
+		/// needs more digits than any of them allows beside the column's integer part, so it is written with its own; the
+		/// result type is then the server's. ClickHouse renders only the decimal family and scale, and moves the literal up
+		/// to <c>Decimal128</c> instead. ClickHouse.Driver up to 1.5.0 reads that <c>Decimal128</c> without dropping its
+		/// trailing zeros first, and overflows <see cref="decimal"/> (clickhouse-cs #647). YDB refuses to union two different
+		/// decimal types, as in <see cref="FinerLiteralBesideWideComputedDecimalKeepsBothValues"/>.
+		/// </remarks>
+		[Test]
+		[ThrowsForProvider(typeof(OverflowException), ProviderName.ClickHouseDriver, ErrorMessage = "Value cannot be represented as System.Decimal")]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = "Mismatch type of sequences being extended")]
+		public void TooFineLiteralBesideWideComputedDecimalKeepsBothValues([IncludeDataSources(TestProvName.AllDB2, TestProvName.AllInformix, TestProvName.AllDuckDB, TestProvName.AllClickHouse, TestProvName.AllYdb)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(new[] { new WideDecimalRow { Id = 1, Value = 12345678901234.50m } });
+
+			var ownFacets = t
+				.Select(r => Math.Abs(r.Value))
+				.Concat(t.Select(r => 1.00000000000000005m))
+				.ToArray();
+
+			ownFacets.ShouldBe([12345678901234.50m, 1.00000000000000005m], ignoreOrder: true);
+		}
+
+		/// <inheritdoc cref="TooFineLiteralBesideWideComputedDecimalKeepsBothValues"/>
+		[Test]
+		[ThrowsForProvider(typeof(OverflowException), ProviderName.ClickHouseDriver, ErrorMessage = "Value cannot be represented as System.Decimal")]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = "Mismatch type of sequences being extended")]
+		public void TooFineLiteralFirstBesideWideComputedDecimalKeepsBothValues([IncludeDataSources(TestProvName.AllDB2, TestProvName.AllInformix, TestProvName.AllDuckDB, TestProvName.AllClickHouse, TestProvName.AllYdb)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(new[] { new WideDecimalRow { Id = 1, Value = 12345678901234.50m } });
+
+			var ownFacetsLiteralFirst = t
+				.Select(r => 1.00000000000000005m)
+				.Concat(t.Select(r => Math.Abs(r.Value)))
+				.ToArray();
+
+			ownFacetsLiteralFirst.ShouldBe([12345678901234.50m, 1.00000000000000005m], ignoreOrder: true);
+		}
+
+		readonly record struct ParentValue(int Id, int? Value);
+
+		abstract record ValueHolder(ParentValue Info);
+		sealed record LowHolder(ParentValue Info) : ValueHolder(Info);
+		sealed record HighHolder(ParentValue Info) : ValueHolder(Info);
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6068")]
+		public void ConcatStructReferencedTwice([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent.Where(p => p.ParentID < 4)
+				.Select(p => new { p.ParentID, Info = new ParentValue(p.ParentID, p.Value1) })
+				.Concat(db.Parent.Where(p => p.ParentID >= 4)
+					.Select(p => new { p.ParentID, Info = new ParentValue(p.ParentID, p.Value1) }))
+				.Select(m => new { First = m.Info, Second = m.Info });
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6068")]
+		public void ConcatStructInBothConditionalBranches([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent.Where(p => p.ParentID < 4)
+				.Select(p => new { p.ParentID, Info = new ParentValue(p.ParentID, p.Value1) })
+				.Concat(db.Parent.Where(p => p.ParentID >= 4)
+					.Select(p => new { p.ParentID, Info = new ParentValue(p.ParentID, p.Value1) }))
+				.Select(m => m.ParentID < 4 ? new LowHolder(m.Info) : (ValueHolder)new HighHolder(m.Info));
+
+			AssertQuery(query);
+		}
+
+		static IQueryable<T> UnionOrConcat<T>(IQueryable<T> objects, IQueryable<T> nulls, bool union, bool nullFirst)
+		{
+			var (first, second) = nullFirst ? (nulls, objects) : (objects, nulls);
+
+			return union ? first.Union(second) : first.Concat(second);
+		}
+
+		public enum ComparingSetOperation
+		{
+			Intersect,
+			IntersectNullFirst,
+			Except,
+		}
+
+		static IQueryable<T> Compare<T>(IQueryable<T> objects, IQueryable<T> nulls, ComparingSetOperation operation)
+		{
+			return operation switch
+			{
+				ComparingSetOperation.Intersect          => objects.Intersect(nulls),
+				ComparingSetOperation.IntersectNullFirst => nulls.Intersect(objects),
+				ComparingSetOperation.Except             => objects.Except(nulls),
+				_                                        => throw new ArgumentOutOfRangeException(nameof(operation)),
+			};
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6156")]
+		public void JoinedEntityAgainstNullBranch([DataSources] string context, [Values] bool union, [Values] bool nullFirst)
+		{
+			using var db = GetDataContext(context);
+
+			var objects =
+				from p in db.Parent
+				from c in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+				select new { p.ParentID, Child = c };
+
+			var nulls =
+				from p in db.Parent
+				select new { p.ParentID, Child = (Child?)null };
+
+			AssertQuery(UnionOrConcat(objects, nulls, union, nullFirst));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6156")]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		public void JoinedEntityAgainstNullBranchCompared([DataSources] string context, [Values] ComparingSetOperation operation)
+		{
+			using var db = GetDataContext(context);
+
+			var objects =
+				from p in db.Parent
+				from c in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+				select new { p.ParentID, Child = c };
+
+			var nulls =
+				from p in db.Parent
+				select new { p.ParentID, Child = (Child?)null };
+
+			AssertQuery(Compare(objects, nulls, operation));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6156")]
+		public void NestedSetAgainstNullBranch([DataSources] string context, [Values] bool joined, [Values] bool innerUnion, [Values] bool innerNullFirst, [Values] bool outerNullFirst)
+		{
+			using var db = GetDataContext(context);
+
+			var objects = joined
+				? from p in db.Parent
+				  from c in db.Child
+					  .Where(c => c.ParentID == p.ParentID)
+					  .DefaultIfEmpty()
+				  select new { p.ParentID, Child = (Child?)c }
+				: db.Parent.Select(p => new { p.ParentID, Child = (Child?)new Child { ParentID = p.ParentID, ChildID = p.ParentID + 100 } });
+
+			var nulls =
+				from p in db.Parent
+				select new { p.ParentID, Child = (Child?)null };
+
+			var inner = UnionOrConcat(objects, nulls, innerUnion, innerNullFirst);
+
+			AssertQuery(UnionOrConcat(inner, nulls, union: true, outerNullFirst));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6156")]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		public void NestedSetAgainstNullBranchCompared([DataSources] string context, [Values] bool innerUnion, [Values] bool innerNullFirst, [Values(ComparingSetOperation.Intersect, ComparingSetOperation.Except)] ComparingSetOperation operation)
+		{
+			using var db = GetDataContext(context);
+
+			var objects =
+				from p in db.Parent
+				from c in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+				select new { p.ParentID, Child = (Child?)c };
+
+			var nulls =
+				from p in db.Parent
+				select new { p.ParentID, Child = (Child?)null };
+
+			var inner = UnionOrConcat(objects, nulls, innerUnion, innerNullFirst);
+
+			AssertQuery(Compare(inner, nulls, operation));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6156")]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		// Informix fails when EXCEPT compares a NULL constant with a NOT NULL column read through a set-operation derived table.
+		[ThrowsForProvider("IBM.Data.Db2.DB2Exception", TestProvName.AllInformix, ErrorMessage = "unexpected null pointer encountered",
+			AlsoWhenParameter = "operation", AlsoWhenValue = ComparingSetOperation.Except)]
+		public void NestedSetOfNewObjectsAgainstNullBranchCompared([DataSources] string context, [Values] bool innerUnion, [Values] bool innerNullFirst, [Values(ComparingSetOperation.Intersect, ComparingSetOperation.Except)] ComparingSetOperation operation)
+		{
+			using var db = GetDataContext(context);
+
+			var objects = db.Parent.Select(p => new { p.ParentID, Child = (Child?)new Child { ParentID = p.ParentID, ChildID = p.ParentID + 100 } });
+
+			var nulls =
+				from p in db.Parent
+				select new { p.ParentID, Child = (Child?)null };
+
+			var inner = UnionOrConcat(objects, nulls, innerUnion, innerNullFirst);
+
+			AssertQuery(Compare(inner, nulls, operation));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6156")]
+		public void JoinedEntityMemberAfterConcat([DataSources] string context, [Values] bool nullFirst)
+		{
+			using var db = GetDataContext(context);
+
+			var objects =
+				from p in db.Parent
+				from c in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+				select new { p.ParentID, Child = c };
+
+			var nulls =
+				from p in db.Parent
+				select new { p.ParentID, Child = (Child?)null };
+
+			AssertQuery(UnionOrConcat(objects, nulls, union: false, nullFirst)
+				.Select(x => new { x.ParentID, Id = x.Child == null ? -1 : x.Child.ChildID }));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6156")]
+		public void JoinedEntityNullTestAfterConcat([DataSources] string context, [Values] bool nullFirst)
+		{
+			using var db = GetDataContext(context);
+
+			var objects =
+				from p in db.Parent
+				from c in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+				select new { p.ParentID, Child = c };
+
+			var nulls =
+				from p in db.Parent
+				select new { p.ParentID, Child = (Child?)null };
+
+			AssertQuery(UnionOrConcat(objects, nulls, false, nullFirst).Where(x => x.Child == null).Select(x => x.ParentID));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6156")]
+		public void AssociationAgainstNullBranch([DataSources] string context, [Values] bool union, [Values] bool nullFirst)
+		{
+			using var db = GetDataContext(context);
+
+			var objects = db.Person
+				.Select(p => new { p.ID, p.Patient });
+
+			var nulls = db.Person
+				.Select(p => new { p.ID, Patient = (Patient?)null });
+
+			// AssertQuery's expected side does not navigate associations, so the expected rows are written out.
+			var expectedObjects = Person
+				.Select(p => new { p.ID, Patient = (Patient?)Patient.FirstOrDefault(t => t.PersonID == p.ID) })
+				.AsQueryable();
+
+			var expectedNulls = Person
+				.Select(p => new { p.ID, Patient = (Patient?)null })
+				.AsQueryable();
+
+			AreEqual(
+				UnionOrConcat(expectedObjects, expectedNulls, union, nullFirst),
+				UnionOrConcat(objects, nulls, union, nullFirst));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6156")]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		public void AssociationAgainstNullBranchCompared([DataSources] string context, [Values] ComparingSetOperation operation)
+		{
+			using var db = GetDataContext(context);
+
+			var objects = db.Person
+				.Select(p => new { p.ID, p.Patient });
+
+			var nulls = db.Person
+				.Select(p => new { p.ID, Patient = (Patient?)null });
+
+			// AssertQuery's expected side does not navigate associations, so the expected rows are written out.
+			var expectedObjects = Person
+				.Select(p => new { p.ID, Patient = (Patient?)Patient.FirstOrDefault(t => t.PersonID == p.ID) })
+				.AsQueryable();
+
+			var expectedNulls = Person
+				.Select(p => new { p.ID, Patient = (Patient?)null })
+				.AsQueryable();
+
+			AreEqual(
+				Compare(expectedObjects, expectedNulls, operation),
+				Compare(objects, nulls, operation));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6156")]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Error_OUTER_Joins)]
+		public void FirstOrDefaultAgainstNullBranch([DataSources] string context, [Values] bool union, [Values] bool nullFirst)
+		{
+			using var db = GetDataContext(context);
+
+			var objects = db.Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					Child = (Child?)db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.OrderBy(c => c.ChildID)
+						.FirstOrDefault(),
+				});
+
+			var nulls = db.Parent
+				.Select(p => new { p.ParentID, Child = (Child?)null });
+
+			AssertQuery(UnionOrConcat(objects, nulls, union, nullFirst));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6156")]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Error_OUTER_Joins)]
+		public void FirstOrDefaultAgainstNullBranchCompared([DataSources] string context, [Values] ComparingSetOperation operation)
+		{
+			using var db = GetDataContext(context);
+
+			var objects = db.Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					Child = (Child?)db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.OrderBy(c => c.ChildID)
+						.FirstOrDefault(),
+				});
+
+			var nulls = db.Parent
+				.Select(p => new { p.ParentID, Child = (Child?)null });
+
+			AssertQuery(Compare(objects, nulls, operation));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1222")]
+		public void ConcatOfLinkQueriesJoinedToVersions([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using (db.CreateLocalTable<ConcatLinkRecord>())
+			using (db.CreateLocalTable<ConcatVersionRecord>())
+			{
+				var parentId = 111;
+
+				var query =
+						from u in Queryable.Concat(
+							from link in db.GetTable<ConcatLinkRecord>()
+							where link.InIdParent == parentId
+							select new { VersionId = link.InIdChild, Link = link },
+
+							from link in db.GetTable<ConcatLinkRecord>()
+							where link.InIdChild == parentId
+							select new { VersionId = link.InIdParent, Link = link })
+
+						join version in db.GetTable<ConcatVersionRecord>() on u.VersionId equals version.InId
+						select new
+						{
+							//LinkTypeId = u.Link.RlTypesAndType.InIdLinkType,
+							//LinkId = u.Link.InId,
+							MainId = version.InIdMain
+						};
+
+				var _ = query.ToList();
+			}
+		}
+
+		[Table("ConcatLinks")]
+		public class ConcatLinkRecord
+		{
+			[Column("inId"), PrimaryKey, Identity] public int       InId          { get; set; } // int
+			[Column("inIdParent"),    NotNull]     public int       InIdParent    { get; set; } // int
+			[Column("inIdChild"),     NotNull]     public int       InIdChild     { get; set; } // int
+			[Column("inIdTypeRel"),   NotNull]     public int       InIdTypeRel   { get; set; } // int
+			[Column("inMaxQuantity"),    Nullable] public double?   InMaxQuantity { get; set; } // float
+			[Column("inMinQuantity"),    Nullable] public double?   InMinQuantity { get; set; } // float
+			[Column("inIdMeasure"),      Nullable] public int?      InIdMeasure   { get; set; } // int
+			[Column("inIdUnit"),         Nullable] public int?      InIdUnit      { get; set; } // int
+			[Column,                     Nullable] public int?      State         { get; set; } // int
+			[Column("dtModified"),    NotNull]     public DateTime  DtModified    { get; set; } // datetime
+			[Column("inIdOrgOwner"),     Nullable] public int?      InIdOrgOwner  { get; set; } // int
+			[Column("dtSynchDate"),      Nullable] public DateTime? DtSynchDate   { get; set; } // datetime
+			[Column("stGUID"),        NotNull]     public string    StGUID        { get; set; } = null!;// varchar(255)
+
+			[Association(ThisKey = "InIdTypeRel", OtherKey = "InId", CanBeNull = false)]
+			public ConcatLinkTypeRecord RlTypesAndType { get; set; } = null!;
+		}
+
+		[Table("ConcatLinkTypes")]
+		public class ConcatLinkTypeRecord
+		{
+			[Column("inId"), PrimaryKey, Identity] public int InId         { get; set; } // int
+			[Column("inIdLinkType"), NotNull]      public int InIdLinkType { get; set; } // int
+		}
+
+		[Table("ConcatVersions")]
+		public class ConcatVersionRecord
+		{
+			[Column("inId"), PrimaryKey, Identity] public int InId     { get; set; } // int
+			[Column("inIdMain"), NotNull]          public int InIdMain { get; set; } // int
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1347")]
+		public void UnionOfTableNamesLeftJoinedToUnion([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t1 = db.CreateLocalTable<UnionJoinGlobalTask>();
+			using var t11 = db.CreateLocalTable<UnionJoinGlobalTask>("WMS_GlobalTaskA");
+			using var t5 = db.CreateLocalTable<UnionJoinLoadCarrier>();
+			using var t51 = db.CreateLocalTable<UnionJoinLoadCarrier>("WMS_LoadCarrierA");
+
+			var gts = db.GetTable<UnionJoinGlobalTask>().Union(
+					db.GetTable<UnionJoinGlobalTask>()
+						.TableName(
+							"WMS_GlobalTaskA"));
+
+			var lcs = db.GetTable<UnionJoinLoadCarrier>().Union(
+					db.GetTable<UnionJoinLoadCarrier>()
+						.TableName(
+							"WMS_LoadCarrierA"));
+
+			var qry = from g in gts
+					  join res in lcs on g.ResourceID equals res.Id into reslist
+					  from res in reslist.DefaultIfEmpty()
+					  select new UnionJoinCombined()
+					  { GlobalTask = g, LoadCarrier = res };
+
+			qry.ToArray();
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1347")]
+		public void UnionOfTableNamesWithUnusedGroupJoin([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t1 = db.CreateLocalTable<UnionJoinGlobalTask>();
+			using var t11 = db.CreateLocalTable<UnionJoinGlobalTask>("WMS_GlobalTaskA");
+
+			var gts = db.GetTable<UnionJoinGlobalTask>().Union(
+					db.GetTable<UnionJoinGlobalTask>()
+						.TableName(
+							"WMS_GlobalTaskA"));
+
+			var qry = from g in gts
+					  join source1 in db.GetTable<UnionJoinResourcePoint>() on g.RPSourceID equals source1.Id into
+						source1List
+					  select new UnionJoinCombined()
+					  {
+						  GlobalTask = g,
+					  };
+
+			qry.ToArray();
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1347")]
+		public void UnionOfTableNamesLeftJoinedToFiveSources([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t1 = db.CreateLocalTable<UnionJoinGlobalTask>();
+			using var t11 = db.CreateLocalTable<UnionJoinGlobalTask>("WMS_GlobalTaskA");
+			using var t2 = db.CreateLocalTable<UnionJoinResourcePoint>();
+			using var t3 = db.CreateLocalTable<UnionJoinStorageShelf>();
+
+			var gts = db.GetTable<UnionJoinGlobalTask>().Union(
+					db.GetTable<UnionJoinGlobalTask>()
+						.TableName(
+							"WMS_GlobalTaskA"));
+
+			var qry = from g in gts
+					  join source1 in db.GetTable<UnionJoinResourcePoint>() on g.RPSourceID equals source1.Id into
+						source1List
+					  from source in source1List.DefaultIfEmpty()
+					  join sourceShelf1 in db.GetTable<UnionJoinStorageShelf>() on g.StorageShelfSourceID equals sourceShelf1
+						.Id into sourceShelf1List
+					  from sourceShelf in sourceShelf1List.DefaultIfEmpty()
+					  join dest1 in db.GetTable<UnionJoinResourcePoint>() on g.RPDestinationID equals dest1.Id into
+						destList
+					  from dest in destList.DefaultIfEmpty()
+					  join destShelf1 in db.GetTable<UnionJoinStorageShelf>() on g.StorageShelfDestinationID equals
+						destShelf1.Id into destShelf1List
+					  from destShelf in destShelf1List.DefaultIfEmpty()
+					  join origdest1 in db.GetTable<UnionJoinResourcePoint>() on g.RPOrigDestinationID equals origdest1.Id
+						into origdestList
+					  from origdest in origdestList.DefaultIfEmpty()
+					  select new UnionJoinCombined()
+					  {
+						  GlobalTask = g,
+						  Source = source,
+						  SourceShelf = sourceShelf,
+						  Destination = dest,
+						  DestinationShelf = destShelf,
+						  OriginDestination = origdest
+					  };
+
+			qry.ToArray();
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1347")]
+		public void UnionOfTableNamesAllLeftJoinsQuerySyntax([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t1 = db.CreateLocalTable<UnionJoinGlobalTask>();
+			using var t11 = db.CreateLocalTable<UnionJoinGlobalTask>("WMS_GlobalTaskA");
+			using var t2 = db.CreateLocalTable<UnionJoinResourcePoint>();
+			using var t3 = db.CreateLocalTable<UnionJoinStorageShelf>();
+			using var t4 = db.CreateLocalTable<UnionJoinOutfeedOrder>();
+			using var t41 = db.CreateLocalTable<UnionJoinOutfeedOrder>("WMS_OutfeedTransportOrderA");
+			using var t5 = db.CreateLocalTable<UnionJoinLoadCarrier>();
+			using var t51 = db.CreateLocalTable<UnionJoinLoadCarrier>("WMS_LoadCarrierA");
+
+			var gts = db.GetTable<UnionJoinGlobalTask>().Union(
+					db.GetTable<UnionJoinGlobalTask>()
+						.TableName(
+							"WMS_GlobalTaskA"));
+
+			var lcs = db.GetTable<UnionJoinLoadCarrier>().Union(
+					db.GetTable<UnionJoinLoadCarrier>()
+						.TableName(
+							"WMS_LoadCarrierA"));
+
+			var ots = db.GetTable<UnionJoinOutfeedOrder>().Union(
+					db.GetTable<UnionJoinOutfeedOrder>()
+						.TableName(
+							"WMS_OutfeedTransportOrderA"));
+
+			var qry = from g in gts
+					  join source1 in db.GetTable<UnionJoinResourcePoint>() on g.RPSourceID equals source1.Id into source1List
+					  from source in source1List.DefaultIfEmpty()
+					  join sourceShelf1 in db.GetTable<UnionJoinStorageShelf>() on g.StorageShelfSourceID equals sourceShelf1.Id into sourceShelf1List
+					  from sourceShelf in sourceShelf1List.DefaultIfEmpty()
+					  join dest1 in db.GetTable<UnionJoinResourcePoint>() on g.RPDestinationID equals dest1.Id into destList
+					  from dest in destList.DefaultIfEmpty()
+					  join destShelf1 in db.GetTable<UnionJoinStorageShelf>() on g.StorageShelfDestinationID equals destShelf1.Id into destShelf1List
+					  from destShelf in destShelf1List.DefaultIfEmpty()
+					  join origdest1 in db.GetTable<UnionJoinResourcePoint>() on g.RPOrigDestinationID equals origdest1.Id into origdestList
+					  from origdest in origdestList.DefaultIfEmpty()
+					  join res in lcs on g.ResourceID equals res.Id into reslist
+					  from res in reslist.DefaultIfEmpty()
+					  join outfeed1 in ots on g.OutfeedTransportOrderID equals outfeed1.Id into outfeed1List
+					  from outfeed in outfeed1List.DefaultIfEmpty()
+					  select new UnionJoinCombined() { GlobalTask = g, LoadCarrier = res, Source = source, SourceShelf = sourceShelf, Destination = dest, DestinationShelf = destShelf, OriginDestination = origdest, OutfeedTransportOrder = outfeed };
+
+			_ = qry.ToArray();
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1347")]
+		public void UnionOfTableNamesAllLeftJoinsMethodSyntax([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t1 = db.CreateLocalTable<UnionJoinGlobalTask>();
+			using var t11 = db.CreateLocalTable<UnionJoinGlobalTask>("WMS_GlobalTaskA");
+			using var t2 = db.CreateLocalTable<UnionJoinResourcePoint>();
+			using var t3 = db.CreateLocalTable<UnionJoinStorageShelf>();
+			using var t4 = db.CreateLocalTable<UnionJoinOutfeedOrder>();
+			using var t41 = db.CreateLocalTable<UnionJoinOutfeedOrder>("WMS_OutfeedTransportOrderA");
+			using var t5 = db.CreateLocalTable<UnionJoinLoadCarrier>();
+			using var t51 = db.CreateLocalTable<UnionJoinLoadCarrier>("WMS_ResourceA");
+
+			var query = db.GetTable<UnionJoinGlobalTask>()
+					.Union(
+						db.GetTable<UnionJoinGlobalTask>()
+							.TableName(
+								"WMS_GlobalTaskA"))
+					.GroupJoin(
+						db.GetTable<UnionJoinResourcePoint>(),
+						g => g.RPSourceID,
+						source1 => (Guid?)source1.Id,
+						(g, source1List) => new
+						{
+							g = g,
+							source1List = source1List
+						})
+					.SelectMany(
+						tp0 => tp0.source1List
+							.DefaultIfEmpty(),
+						(tp0, source) => new
+						{
+							tp0 = tp0,
+							source = source
+						})
+					.GroupJoin(
+						db.GetTable<UnionJoinStorageShelf>(),
+						tp1 => tp1.tp0.g.StorageShelfSourceID,
+						sourceShelf1 => (Guid?)sourceShelf1.Id,
+						(tp1, sourceShelf1List) => new
+						{
+							tp1 = tp1,
+							sourceShelf1List = sourceShelf1List
+						})
+					.SelectMany(
+						tp2 => tp2.sourceShelf1List
+							.DefaultIfEmpty(),
+						(tp2, sourceShelf) => new
+						{
+							tp2 = tp2,
+							sourceShelf = sourceShelf
+						})
+					.GroupJoin(
+						db.GetTable<UnionJoinResourcePoint>(),
+						tp3 => tp3.tp2.tp1.tp0.g.RPDestinationID,
+						dest1 => (Guid?)dest1.Id,
+						(tp3, destList) => new
+						{
+							tp3 = tp3,
+							destList = destList
+						})
+					.SelectMany(
+						tp4 => tp4.destList
+							.DefaultIfEmpty(),
+						(tp4, dest) => new
+						{
+							tp4 = tp4,
+							dest = dest
+						})
+					.GroupJoin(
+						db.GetTable<UnionJoinStorageShelf>(),
+						tp5 => tp5.tp4.tp3.tp2.tp1.tp0.g.StorageShelfDestinationID,
+						destShelf1 => (Guid?)destShelf1.Id,
+						(tp5, destShelf1List) => new
+						{
+							tp5 = tp5,
+							destShelf1List = destShelf1List
+						})
+					.SelectMany(
+						tp6 => tp6.destShelf1List
+							.DefaultIfEmpty(),
+						(tp6, destShelf) => new
+						{
+							tp6 = tp6,
+							destShelf = destShelf
+						})
+					.GroupJoin(
+						db.GetTable<UnionJoinResourcePoint>(),
+						tp7 => tp7.tp6.tp5.tp4.tp3.tp2.tp1.tp0.g.RPOrigDestinationID,
+						origdest1 => (Guid?)origdest1.Id,
+						(tp7, origdestList) => new
+						{
+							tp7 = tp7,
+							origdestList = origdestList
+						})
+					.SelectMany(
+						tp8 => tp8.origdestList
+							.DefaultIfEmpty(),
+						(tp8, origdest) => new
+						{
+							tp8 = tp8,
+							origdest = origdest
+						})
+					.GroupJoin(
+						db.GetTable<UnionJoinLoadCarrier>()
+							.Union(
+								db.GetTable<UnionJoinLoadCarrier>()
+									.TableName(
+										"WMS_ResourceA")),
+						tp9 => tp9.tp8.tp7.tp6.tp5.tp4.tp3.tp2.tp1.tp0.g.ResourceID,
+						res => res.Id,
+						(tp9, reslist) => new
+						{
+							tp9 = tp9,
+							reslist = reslist
+						})
+					.SelectMany(
+						tp10 => tp10.reslist
+							.DefaultIfEmpty(),
+						(tp10, res) => new
+						{
+							tp10 = tp10,
+							res = res
+						})
+					.GroupJoin(
+						db.GetTable<UnionJoinOutfeedOrder>()
+							.Union(
+								db.GetTable<UnionJoinOutfeedOrder>()
+									.TableName(
+										"WMS_OutfeedTransportOrderA")),
+						tp11 => tp11.tp10.tp9.tp8.tp7.tp6.tp5.tp4.tp3.tp2.tp1.tp0.g.OutfeedTransportOrderID,
+						outfeed1 => (Guid?)outfeed1.Id,
+						(tp11, outfeed1List) => new
+						{
+							tp11 = tp11,
+							outfeed1List = outfeed1List
+						})
+					.SelectMany(
+						tp12 => tp12.outfeed1List
+							.DefaultIfEmpty(),
+						(tp12, outfeed) => new UnionJoinCombined()
+						{
+							GlobalTask = tp12.tp11.tp10.tp9.tp8.tp7.tp6.tp5.tp4.tp3.tp2.tp1.tp0.g,
+							LoadCarrier = tp12.tp11.res,
+							Source = tp12.tp11.tp10.tp9.tp8.tp7.tp6.tp5.tp4.tp3.tp2.tp1.source,
+							SourceShelf = tp12.tp11.tp10.tp9.tp8.tp7.tp6.tp5.tp4.tp3.sourceShelf,
+							Destination = tp12.tp11.tp10.tp9.tp8.tp7.tp6.tp5.dest,
+							DestinationShelf = tp12.tp11.tp10.tp9.tp8.tp7.destShelf,
+							OriginDestination = tp12.tp11.tp10.tp9.origdest,
+							OutfeedTransportOrder = outfeed
+						});
+
+			_ = query.ToArray();
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/2461")]
+		public void ConcatTablesWithAssociationExpressionAndTableName([DataSources(TestProvName.AllYdb)] string context)
+		{
+			using (var db = GetDataContext(context))
+			using (db.CreateLocalTable<ConcatReceipt>())
+			using (db.CreateLocalTable<ConcatReceipt>(ConcatReceipt.ExternalReceiptsTableName))
+			using (db.CreateLocalTable<ConcatCustomer>())
+			{
+				var query = db.GetTable<ConcatReceipt>()
+					.Concat(db.GetTable<ConcatReceipt>().TableName(ConcatReceipt.ExternalReceiptsTableName))
+					.Select(
+						i =>
+							new { i.ReceiptNo, a = ConcatCustomer.GetName(i.Customer.BillingGroup) });
+
+				query.ToArray();
+			}
+		}
+
+		[LinqToDB.Mapping.Table("MRECEIPT")]
+		public class ConcatReceipt
+		{
+			[LinqToDB.Mapping.PrimaryKey] public int Id { get; set; }
+
+			public static string TableName => "MRECEIPT";
+			public static string ExternalReceiptsTableName => "EXTERNAL_RECEIPTS";
+
+			[LinqToDB.Mapping.Column("RECEIPT_NO")]            public string           ReceiptNo            { get; set; } = null!;
+			[LinqToDB.Mapping.Column("CUSTKEY")]               public string           Custkey              { get; set; } = null!;
+
+			[LinqToDB.Mapping.Association(ThisKey=nameof(Custkey), OtherKey=nameof(ConcatCustomer.Custkey), CanBeNull=true)]
+			public ConcatCustomer Customer { get; } = null!;
+		}
+
+		[LinqToDB.Mapping.Table("CUST_DTL")]
+		public class ConcatCustomer
+		{
+			[LinqToDB.Mapping.PrimaryKey] public int Id { get; set; }
+
+			[LinqToDB.Mapping.Column("CUSTKEY")]
+			public string Custkey { get; set;} = null!;
+
+			[LinqToDB.Mapping.Column("BILLGROUP")] public string BillingGroup { get; set; } = null!;
+
+			public static string GetName(string name) => name;
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/2856")]
+		public void UnionOfNullableGuidMembers([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllClickHouse)] string context)
+		{
+			using (var s = GetDataContext(context))
+			using (s.CreateLocalTable<NullableGuidTask>())
+			{
+				var allRpIds = new[] { TestData.Guid1, TestData.Guid2 };
+
+				_ = (
+							from gt1 in s.GetTable<NullableGuidTask>()
+							where allRpIds.Contains(gt1.RPSourceID!.Value)
+							select gt1.RPSourceID!.Value
+						)
+						.Union(
+							from gt2 in s.GetTable<NullableGuidTask>()
+							select gt2.RPDestinationID!.Value
+						)
+						.ToList();
+			}
+		}
+
+		public class NullableGuidTask
+		{
+			[PrimaryKey]
+			public Guid Id { get; set; }
+
+			public Guid? RPSourceID { get; set; }
+
+			public Guid? RPDestinationID { get; set; }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3089")]
+		public void UnionTypedTimeBranchFirst([IncludeDataSources(TestProvName.AllPostgreSQL, TestProvName.AllClickHouse)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var table = db.CreateLocalTable<UnionNullTimeRow>();
+			var query = (from x in table
+					select new UnionNullTimeResult {Time = x.Time})
+				.Union(from x in table
+					select new UnionNullTimeResult {Time = null})
+				.Union(from x in table
+					select new UnionNullTimeResult {Time = null})
+				.Union(from x in table
+					select new UnionNullTimeResult {Time = null});
+
+			query.ToArray();
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3089")]
+		public void UnionTypedTimeBranchSecond([IncludeDataSources(TestProvName.AllPostgreSQL, TestProvName.AllClickHouse)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var table = db.CreateLocalTable<UnionNullTimeRow>();
+			var query = (from x in table
+				select new UnionNullTimeResult {Time = null})
+				.Union(from x in table
+					select new UnionNullTimeResult {Time = x.Time})
+				.Union(from x in table
+					select new UnionNullTimeResult {Time = null})
+				.Union(from x in table
+				select new UnionNullTimeResult {Time = null});
+
+			query.ToArray();
+		}
+
+		[ActiveIssue(3360, Configuration = TestProvName.AllPostgreSQL, ErrorTypeName = "Npgsql.PostgresException",
+			ErrorMessage = "42804: UNION types interval and timestamp without time zone cannot be matched",
+			Details = "the untyped NULL branches are emitted before the typed one, so PostgreSQL settles the union column on the wrong type - #3360's subject.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3089")]
+		public void UnionTypedTimeBranchThird([IncludeDataSources(TestProvName.AllPostgreSQL, TestProvName.AllClickHouse)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var table = db.CreateLocalTable<UnionNullTimeRow>();
+			var query = (from x in table
+					select new UnionNullTimeResult {Time = null})
+				.Union(from x in table
+					select new UnionNullTimeResult {Time = null})
+				.Union(from x in table
+					select new UnionNullTimeResult {Time = x.Time})
+				.Union(from x in table
+					select new UnionNullTimeResult {Time = null});
+
+			query.ToArray();
+		}
+
+		[ActiveIssue(3360, Configuration = TestProvName.AllPostgreSQL, ErrorTypeName = "Npgsql.PostgresException",
+			ErrorMessage = "42804: UNION types timestamp without time zone and interval cannot be matched",
+			Details = "as UnionTypedTimeBranchThird, with the operands the other way round because the typed branch is last here.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3089")]
+		public void UnionTypedTimeBranchLast([IncludeDataSources(TestProvName.AllPostgreSQL, TestProvName.AllClickHouse)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var table = db.CreateLocalTable<UnionNullTimeRow>();
+			var query = (from x in table
+					select new UnionNullTimeResult {Time = null})
+				.Union(from x in table
+					select new UnionNullTimeResult {Time = null})
+				.Union(from x in table
+					select new UnionNullTimeResult {Time = null})
+				.Union(from x in table
+					select new UnionNullTimeResult {Time = x.Time});
+
+			query.ToArray();
+		}
+
+		[Table(Name ="UnionNullTimeRow")]
+		public class UnionNullTimeRow
+		{
+			[Column, NotNull    ] public int       Id   { get; set; } // integer
+			[Column(DataType = DataType.DateTime),    Nullable] public TimeSpan? Time { get; set; } // time without time zone
+		}
+
+		public class UnionNullTimeResult
+		{
+			public TimeSpan? Time { get; set; }
+		}
+
+		// Take(10) without ORDER BY: the server picks which rows come back,
+		// so the check accepts any 10 distinct rows of the full expected set
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/356")]
+		public void CorrelatedUnionDistinctSubqueryUnsortedTake([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			var resultUnion = db.Child.Union(db.Child).Distinct();
+			var result = db.Parent
+					.SelectMany(x => resultUnion.Where(c => c.ParentID == x.ParentID).Select(z => new { x.ParentID, z.ChildID }))
+					.Take(10)
+					.ToList();
+
+			var expectedUnion = Child.Union(Child).Distinct();
+			var expected = Parent
+					.SelectMany(x => expectedUnion.Where(c => c.ParentID == x.ParentID).Select(z => new { x.ParentID, z.ChildID }))
+					.ToList();
+
+			result.Count.ShouldBe(Math.Min(10, expected.Count));
+			result.ShouldBeUnique();
+			result.ShouldBeSubsetOf(expected);
+		}
+
+		// Test without sorting order dependency
+		// Generated SQL not supported by Access
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/356")]
+		public void CorrelatedUnionDistinctSubquery([DataSources(TestProvName.AllPostgreSQL, TestProvName.AllNativeAccess)] string context)
+		{
+			using var db = GetDataContext(context);
+			var resultUnion = db.Child.Union(db.Child).Distinct();
+			var result = db.Parent
+					.SelectMany(x => resultUnion.Where(c => c.ParentID == x.ParentID).Select(z => new {x.ParentID, z.ChildID}))
+					.OrderBy(_ => _.ParentID).ThenBy(_ => _.ChildID)
+					.Take(10);
+
+			var expectedUnion = Child.Union(Child).Distinct();
+			var expected = Parent
+					.SelectMany(x => expectedUnion.Where(c => c.ParentID == x.ParentID).Select(z => new {x.ParentID, z.ChildID}))
+					.OrderBy(_ => _.ParentID).ThenBy(_ => _.ChildID)
+					.Take(10);
+
+			AreEqual(expected, result);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/356")]
+		public void CorrelatedUnionOrderByTakeSubquery([DataSources(TestProvName.AllSybase, TestProvName.AllNativeAccess)] string context)
+		{
+			using var db = GetDataContext(context);
+			var resultUnion = db.Child.Union(db.Child).OrderBy(_ => _.ParentID).Take(10);
+			var result = db.Parent
+					.SelectMany(x => resultUnion.Where(c => c.ParentID == x.ParentID).Select(z => new {x.ParentID, z.ChildID}))
+					.OrderBy(_ => _.ParentID)
+					.Take(10);
+
+			var expectedUnion = Child.Union(Child).OrderBy(_ => _.ParentID).Take(10);
+			var expected = Parent
+					.SelectMany(x => expectedUnion.Where(c => c.ParentID == x.ParentID).Select(z => new {x.ParentID, z.ChildID}))
+					.OrderBy(_ => _.ParentID)
+					.Take(10);
+
+			AreEqual(expected, result);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/356")]
+		public void CorrelatedUnionOrderBySkipTakeSubquery([DataSources(TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+		{
+			using var db = GetDataContext(context);
+			var resultUnion = db.Child.Union(db.Child).OrderBy(_ => _.ParentID).Skip(10).Take(10);
+			var result = db.Parent
+					.SelectMany(x => resultUnion.Where(c => c.ParentID == x.ParentID).Select(z => new {x.ParentID, z.ChildID}))
+					.OrderBy(_ => _.ParentID)
+					.Take(10);
+
+			var expectedUnion = Child.Union(Child).OrderBy(_ => _.ParentID).Skip(10).Take(10);
+			var expected = Parent
+					.SelectMany(x => expectedUnion.Where(c => c.ParentID == x.ParentID).Select(z => new {x.ParentID, z.ChildID}))
+					.OrderBy(_ => _.ParentID)
+					.Take(10);
+
+			AreEqual(expected, result);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/4654")]
+		public void UnionOfProjectionsToSameResultType([DataSources] string configuration)
+		{
+			using var db = GetDataContext(configuration);
+			using var t1 = db.CreateLocalTable<UnionSourceCustomer>();
+			using var t2 = db.CreateLocalTable<UnionSourceOrder>();
+			using var t3 = db.CreateLocalTable<UnionSourceProduct>();
+
+			var customerResults = t1.Select(c => new UnionSourceResult()
+			{
+				Id = "" + c.Id,
+				Name = c.Name
+			});
+
+			var orderResults = t2.Select(o => new UnionSourceResult()
+			{
+				Id ="" + o.Id,
+				Name = o.ProductName
+			});
+
+			var productResults = t3.Select(p => new UnionSourceResult()
+			{
+				Id = "" + p.Id,
+				Name = p.Name
+			});
+
+			// Union of all three results
+			var combinedResults = customerResults
+			.Union(orderResults)
+			.Union(productResults);
+
+			// Convert to list and return the results
+			var result = combinedResults.ToArray();
+		}
+
+		[Table("UnionSourceCustomer")]
+		public class UnionSourceCustomer
+		{
+			[Identity, PrimaryKey] public int Id { get; set; }
+			[Column] public string? Name { get; set; }
+			[Association(ThisKey = nameof(Id), OtherKey = nameof(UnionSourceOrder.CustomerId))]
+			public ICollection<UnionSourceOrder>? Orders { get; set; }
+		}
+
+		[Table("UnionSourceOrder")]
+		public class UnionSourceOrder
+		{
+			[Identity, PrimaryKey] public int Id { get; set; }
+			[Column] public string ProductName { get; set; } = null!;
+			[Column] public int Quantity { get; set; }
+			[Column] public int CustomerId { get; set; }
+			[Association(ThisKey = nameof(CustomerId), OtherKey = nameof(UnionSourceCustomer.Id), CanBeNull = true)]
+			public UnionSourceCustomer? Customer { get; set; }
+		}
+
+		[Table("UnionSourceProduct")]
+		public class UnionSourceProduct
+		{
+			[Identity, PrimaryKey] public int Id { get; set; }
+			[Column] public string Name { get; set; } = null!;
+			[Column] public decimal Price { get; set; }
+		}
+
+		public class UnionSourceResult
+		{
+			public string Id { get; set; } = null!;
+
+			public string? Name { get; set; }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5305")]
+		public void CountInUnionAll([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db               = GetDataContext(context);
+			using var lineTable        = db.CreateLocalTable<UnionLine>([new UnionLine { Amount               = 10m }]);
+			using var invoiceLineTable = db.CreateLocalTable<UnionInvoiceLine>([new UnionInvoiceLine { Amount = 5m }]);
+
+			var queryable =
+				db.GetTable<UnionLine>()
+					.Select(o => new UnionRow
+					{
+						Order  = o.Id.ToString(),
+						Amount = o.Amount
+					})
+					.UnionAll(
+						db.GetTable<UnionInvoiceLine>()
+							.Select(x => new UnionRow
+							{
+								Order  = x.Order,
+								Amount = x.Amount,
+							})
+					);
+
+			var pagedQuery =
+				queryable.Select(x => new
+					{
+						Value      = x,
+						TotalCount = queryable.Count(), // <-- triggers the malformed COUNT-subquery
+					})
+					.Skip(0).Take(10);
+
+			AssertQuery(pagedQuery);
+		}
+
+		[Table("Lines")]
+		public class UnionLine
+		{
+			[PrimaryKey, Identity] public int     Id     { get; set; }
+			[Column]               public string  Order  { get; set; } = "";
+			[Column]               public decimal Amount { get; set; }
+		}
+
+		[Table("InvoiceLines")]
+		public class UnionInvoiceLine
+		{
+			[PrimaryKey, Identity] public int     Id     { get; set; }
+			[Column]               public string  Order  { get; set; } = "";
+			[Column]               public decimal Amount { get; set; }
+
+			// If you comment this out so they have the same amount of columns it works again
+			[Column] public string ExtraColumnSoTheyDontAlign { get; set; } = "";
+		}
+
+		// The DTO both sides of UNION project to
+		public class UnionRow
+		{
+			public string  Order  { get; set; } = "";
+			public decimal Amount { get; set; }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5379")]
+		public void GuidLiteralInUnionAllBranchWithLeftJoin([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			using var aisle = db.CreateLocalTable<GuidUnionResource>([new GuidUnionResource() { Id = TestData.Guid1, ResourceID = TestData.Guid2 }]);
+			using var refTable = db.CreateLocalTable<GuidUnionCarrier>([new GuidUnionCarrier() { Id = TestData.Guid2 }]);
+
+			var qryAssignment =
+				from r in refTable
+				select new GuidUnionResource()
+				{
+					Id = Guid.Empty,
+					ResourceID = r.Id
+				};
+
+			var inventoryQry = aisle.UnionAll(qryAssignment);
+
+			var qry =
+				from r in refTable
+				join inventory in inventoryQry on r.Id equals inventory.ResourceID into invlist
+				from inventory in invlist.DefaultIfEmpty()
+				select inventory;
+
+			var _ = qry.ToList();
+		}
+
+		public class GuidUnionResource
+		{
+			[PrimaryKey]
+			public Guid Id { get; set; }
+			public Guid ResourceID { get; set; }
+		}
+
+		public class GuidUnionCarrier
+		{
+			[PrimaryKey]
+			public Guid Id { get; set; }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5458")]
+		public void UnionAllWithJoinAndIsNullOrEmpty([DataSources] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var table  = db.CreateLocalTable(new[]
+			{
+				new UnionStringTable { Id = 1, Value = "hello" },
+				new UnionStringTable { Id = 2, Value = null    },
+			});
+			using var table2 = db.CreateLocalTable(new[] { new UnionJoinedTable { Id = 1 }, new UnionJoinedTable { Id = 2 } });
+
+			var query =
+				from t in table.Where(t => t.Id <= 1).UnionAll(table.Where(t => t.Id > 1))
+				join o in db.GetTable<UnionJoinedTable>() on t.Id equals o.Id
+				select new UnionStringResult
+				{
+					Entity            = t,
+					TranslatedMessage = !string.IsNullOrEmpty(t.Value) ? t.Value : "default",
+				};
+
+			var result = query.OrderBy(r => r.Entity!.Id).ToList();
+
+			result.Count.ShouldBe(2);
+			result[0].TranslatedMessage.ShouldBe("hello");
+			result[1].TranslatedMessage.ShouldBe("default");
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5458")]
+		public void UnionAllStringIsNullOrEmpty([DataSources(TestProvName.AllSybase)] string context)
+		{
+			var data = new[]
+			{
+				new UnionStringTable { Id = 1, Value = "hello" },
+				new UnionStringTable { Id = 2, Value = ""      },
+				new UnionStringTable { Id = 3, Value = null    },
+			};
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var query =
+				table.Where(t => t.Id <= 2)
+				.UnionAll(table.Where(t => t.Id > 2))
+				.Select(t => new
+				{
+					t.Id,
+					IsEmpty = string.IsNullOrEmpty(t.Value),
+				})
+				.OrderBy(t => t.Id);
+
+			var result = query.ToList();
+
+			result.Count.ShouldBe(3);
+			result[0].IsEmpty.ShouldBeFalse();
+			result[1].IsEmpty.ShouldBeTrue();
+			result[2].IsEmpty.ShouldBeTrue();
+		}
+
+		[Table]
+		sealed class UnionStringTable
+		{
+			[Column, PrimaryKey] public int     Id    { get; set; }
+			[Column]             public string? Value { get; set; }
+		}
+
+		[Table]
+		sealed class UnionJoinedTable
+		{
+			[Column, PrimaryKey] public int Id { get; set; }
+		}
+
+		sealed class UnionStringResult
+		{
+			public UnionStringTable? Entity            { get; set; }
+			public string?      TranslatedMessage { get; set; }
+		}
+
+		[Sql.Extension("count_if({predicate})", IsAggregate = true, ServerSideOnly = true)]
+		private static long CountIf<TSource>(IEnumerable<TSource> src, [ExprParameter] Expression<Func<TSource, bool>> predicate)
+		{
+			throw new ServerSideOnlyException(nameof(CountIf));
+		}
+
+		// A built-in aggregate (Average) in one UNION ALL branch, a constant in the other.
+		// Issue #5616: building the query threw InvalidCastException
+		// (SqlPathExpression -> SqlPlaceholderExpression) in VisitSqlReaderIsNullExpression.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5616")]
+		public void AverageInUnionAll([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t1 = db.CreateLocalTable(UnionAggregateLeft.Data);
+			using var t2 = db.CreateLocalTable(UnionAggregateRight.Data);
+
+			var aggregates =
+				from tr in t2
+				group tr by tr.Id into g
+				select new
+				{
+					Count = g.Average(x => x.Id, Sql.AggregateModifier.None)
+				};
+
+			var query = t1
+				.Select(_ => new { Count = 0d })
+				.UnionAll(aggregates);
+
+			var result = query.ToList();
+
+			// constant branch: one row per UnionAggregateLeft row; aggregate branch: one row per UnionAggregateRight group (grouped by PK).
+			result.Count.ShouldBe(UnionAggregateLeft.Data.Length + UnionAggregateRight.Data.Length);
+			result.Count(x => x.Count == 0d).ShouldBe(UnionAggregateLeft.Data.Length);
+		}
+
+		// Same shape with the custom IsAggregate extension from the issue. count_if is not executable
+		// on the default providers, so this asserts the query builds (the reported failure was at build time).
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5616")]
+		public void CustomAggregateInUnionAll([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var aggregates =
+				from tr in db.GetTable<UnionAggregateRight>()
+				group tr by tr.Id into g
+				select new
+				{
+					Count = CountIf(g, x => x.Id > 123)
+				};
+
+			var query = db.GetTable<UnionAggregateLeft>()
+				.Select(_ => new { Count = 0L })
+				.UnionAll(aggregates);
+
+			var sql = query.ToSqlQuery().Sql;
+
+			sql.ShouldContain("count_if");
+		}
+
+		sealed class UnionAggregateLeft
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			public static readonly UnionAggregateLeft[] Data =
+			{
+				new() { Id = 1 },
+				new() { Id = 2 },
+				new() { Id = 3 },
+			};
+		}
+
+		sealed class UnionAggregateRight
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			public static readonly UnionAggregateRight[] Data =
+			{
+				new() { Id = 10 },
+				new() { Id = 20 },
+				new() { Id = 30 },
+			};
+		}
+
+		// Issue #5625: a `.Concat(...)` whose result is then `.Join(...)`-ed to a table used
+		// only for filtering (the join projects the left side and discards the joined row)
+		// threw `LinqToDBException: Table not found for '...EntityId'` while building SQL.
+		// The set-operation subquery was incorrectly folded into the parent, leaving the
+		// filtering join attached to a single union branch with a dangling column reference.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5625")]
+		public void ConcatThenFilteringJoin([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var things   = db.CreateLocalTable(ConcatJoinThing.Data);
+			using var items    = db.CreateLocalTable(ConcatJoinItem.Data);
+			using var entities = db.CreateLocalTable(ConcatJoinEntity.Data);
+
+			var byItemId =
+				from t in things
+				from itm in items
+				where itm.ItemId == t.ItemId
+				select itm;
+
+			var byAltItemId =
+				from t in things
+				from itm in items
+				where itm.AltItemId == t.ItemId
+				select itm;
+
+			var query =
+				from itm in byItemId.Concat(byAltItemId)
+				join entity in entities.Where(entity => entity.Applicable)
+					on itm.EntityId equals entity.EntityId
+				select itm.ItemId;
+
+			AssertQuery(query);
+
+			query.ToList().ShouldBe(new[] { 3, 4 }, ignoreOrder: true);
+		}
+
+		// Same root cause, reached via a plain inner join with no WHERE on the joined table
+		// (so it isn't blocked as a set-operation barrier). Also threw before the fix.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5625")]
+		public void ConcatThenPlainInnerJoin([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var things   = db.CreateLocalTable(ConcatJoinThing.Data);
+			using var items    = db.CreateLocalTable(ConcatJoinItem.Data);
+			using var entities = db.CreateLocalTable(ConcatJoinEntity.Data);
+
+			var byItemId =
+				from t in things
+				from itm in items
+				where itm.ItemId == t.ItemId
+				select itm;
+
+			var byAltItemId =
+				from t in things
+				from itm in items
+				where itm.AltItemId == t.ItemId
+				select itm;
+
+			var query =
+				from itm in byItemId.Concat(byAltItemId)
+				join entity in entities on itm.EntityId equals entity.EntityId
+				select itm.ItemId;
+
+			AssertQuery(query);
+
+			query.ToList().ShouldBe(new[] { 1, 1, 2, 2, 3, 4 }, ignoreOrder: true);
+		}
+
+		// Two joins on top of the Concat — also threw before the fix.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5625")]
+		public void ConcatThenTwoJoins([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var things   = db.CreateLocalTable(ConcatJoinThing.Data);
+			using var items    = db.CreateLocalTable(ConcatJoinItem.Data);
+			using var entities = db.CreateLocalTable(ConcatJoinEntity.Data);
+
+			var byItemId =
+				from t in things
+				from itm in items
+				where itm.ItemId == t.ItemId
+				select itm;
+
+			var byAltItemId =
+				from t in things
+				from itm in items
+				where itm.AltItemId == t.ItemId
+				select itm;
+
+			var query =
+				from itm in byItemId.Concat(byAltItemId)
+				join applicable in entities.Where(entity => entity.Applicable)
+					on itm.EntityId equals applicable.EntityId
+				join other in entities
+					on itm.EntityId equals other.EntityId
+				select itm.ItemId;
+
+			AssertQuery(query);
+
+			query.ToList().ShouldBe(new[] { 3, 4 }, ignoreOrder: true);
+		}
+
+		[Table]
+		sealed class ConcatJoinEntity
+		{
+			[PrimaryKey] public int  EntityId   { get; set; }
+			[Column]     public bool Applicable { get; set; }
+
+			public static readonly ConcatJoinEntity[] Data =
+			{
+				new() { EntityId = 1, Applicable = false },
+				new() { EntityId = 2, Applicable = false },
+				new() { EntityId = 3, Applicable = true  },
+				new() { EntityId = 4, Applicable = true  },
+			};
+		}
+
+		[Table]
+		sealed class ConcatJoinItem
+		{
+			[PrimaryKey] public int  ItemId     { get; set; }
+			[Column]     public int  AltItemId  { get; set; }
+			[Column]     public int? ItemNumber { get; set; }
+			[Column]     public int  EntityId   { get; set; }
+
+			public static readonly ConcatJoinItem[] Data =
+			{
+				new() { ItemId = 1, AltItemId = 10, ItemNumber = null, EntityId = 1 },
+				new() { ItemId = 2, AltItemId = 15, ItemNumber = 640,  EntityId = 2 },
+				new() { ItemId = 3, AltItemId = 29, ItemNumber = 480,  EntityId = 3 },
+				new() { ItemId = 4, AltItemId = 42, ItemNumber = 600,  EntityId = 4 },
+				new() { ItemId = 5, AltItemId = 50, ItemNumber = 800,  EntityId = 1 },
+			};
+		}
+
+		[Table]
+		sealed class ConcatJoinThing
+		{
+			[PrimaryKey] public int  Id     { get; set; }
+			[Column]     public int? ItemId { get; set; }
+
+			public static readonly ConcatJoinThing[] Data =
+			{
+				new() { Id = 1, ItemId = 1  },
+				new() { Id = 2, ItemId = 2  },
+				new() { Id = 3, ItemId = 3  },
+				new() { Id = 4, ItemId = 10 },
+				new() { Id = 5, ItemId = 15 },
+				new() { Id = 6, ItemId = 42 },
+			};
+		}
+
+		// https://github.com/linq2db/linq2db/issues/5683 - branches projecting differing-but-assignable types must meet in the same columns
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5683")]
+		public void ConcatBranchProjectingDerivedType([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				(from p in db.Parent where p.ParentID > 3 select new BranchProjection { Id = p.ParentID, Value = p.Value1 })
+				.Concat(
+					// cast to the projected type, so this branch reaches the set operation Convert-wrapped
+					from p in db.Parent where p.ParentID <= 3 select (BranchProjection)new DerivedBranchProjection { Id = p.ParentID, Value = p.Value1 });
+
+			var result = AssertQuery(query);
+
+			// the branch-discriminator column exists so each branch is read with its own constructor
+			result.Where(x => x.Id <= 3).ShouldAllBe(x => x.GetType() == typeof(DerivedBranchProjection));
+			result.Where(x => x.Id >  3).ShouldAllBe(x => x.GetType() == typeof(BranchProjection));
+
+			// A member is one column for both branches, and one more column tells which branch a row came from -
+			// the branches construct different types, so the reader has to know which constructor to run. Keyed by
+			// the constructed type rather than the type the projection is read as, the two branches would occupy
+			// places of their own instead and each member would be emitted twice, once filled and once NULL-padded.
+			query.GetSelectQuery()!.Select.Columns.Count.ShouldBe(3);
+		}
+
+		// https://github.com/linq2db/linq2db/issues/5683 - a constructed object read through `as` projects through the conversion
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5683")]
+		public void SelectConstructedObjectThroughAs([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			// `as` reaches the projection as a TypeAs the builder projects *through*, so the constructor is asked
+			// for as a whole rather than member by member - which used to throw NotImplementedException.
+			var query = from p in db.Parent select new DerivedBranchProjection { Id = p.ParentID, Value = p.Value1 } as BranchProjection;
+
+			var result = AssertQuery(query);
+
+			result.ShouldAllBe(x => x.GetType() == typeof(DerivedBranchProjection));
+		}
+
+		// https://github.com/linq2db/linq2db/issues/5683 - `as`-spelled branches projecting differing-but-assignable types must meet in the same columns
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5683")]
+		public void ConcatBranchProjectingDerivedTypeThroughAs([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				(from p in db.Parent where p.ParentID > 3 select new BranchProjection { Id = p.ParentID, Value = p.Value1 })
+				.Concat(
+					// the `as` spelling of the same cast the test above writes as `(BranchProjection)`
+					from p in db.Parent where p.ParentID <= 3 select new DerivedBranchProjection { Id = p.ParentID, Value = p.Value1 } as BranchProjection);
+
+			var result = AssertQuery(query);
+
+			// Same per-branch assertions as the `(BranchProjection)`-cast twin: AssertQuery compares member-wise, and the
+			// column count is symmetric, so neither can see the branches read with each other's constructor.
+			result.Where(x => x.Id <= 3).ShouldAllBe(x => x.GetType() == typeof(DerivedBranchProjection));
+			result.Where(x => x.Id >  3).ShouldAllBe(x => x.GetType() == typeof(BranchProjection));
+
+			query.GetSelectQuery()!.Select.Columns.Count.ShouldBe(3);
+		}
+
+		// https://github.com/linq2db/linq2db/issues/5683 - branches pair by the element type even with no cast written anywhere
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5683")]
+		public void ConcatBranchProjectingDerivedTypeWithoutCast([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var baseBranch    = from p in db.Parent where p.ParentID >  3 select new BranchProjection        { Id = p.ParentID, Value = p.Value1 };
+			// no cast: Concat binds TSource from the first operand and takes the second through IEnumerable<T>
+			// covariance, so this branch reaches the set operation as a bare constructor typed DerivedBranchProjection
+			var derivedBranch = from p in db.Parent where p.ParentID <= 3 select new DerivedBranchProjection { Id = p.ParentID, Value = p.Value1 };
+
+			var query = baseBranch.Concat(derivedBranch);
+
+			var result = AssertQuery(query);
+
+			result.Where(x => x.Id <= 3).ShouldAllBe(x => x.GetType() == typeof(DerivedBranchProjection));
+			result.Where(x => x.Id >  3).ShouldAllBe(x => x.GetType() == typeof(BranchProjection));
+
+			query.GetSelectQuery()!.Select.Columns.Count.ShouldBe(3);
+		}
+
+		// https://github.com/linq2db/linq2db/issues/5683 - a distinct set operation cannot pair differing construction types and must say so
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5683")]
+		public void UnionBranchProjectingDerivedTypeIsRefused([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			// Pairing the branches removes the NULL padding that used to double as the branch discriminator, and
+			// GetDifferencePredicate only creates the __projection__set_id__ anchor for UNION ALL. So a distinct
+			// set operation has no way to tell the branches apart, and refuses rather than comparing rows that
+			// would need a discriminator column - which would itself stop equal rows from de-duplicating.
+			// Before this was refused it silently returned wrong rows (9 where 7 were due).
+			var query =
+				(from p in db.Parent where p.ParentID > 2 select new BranchProjection { Id = p.ParentID, Value = p.Value1 })
+				.Union(
+					from p in db.Parent where p.ParentID <= 4 select (BranchProjection)new DerivedBranchProjection { Id = p.ParentID, Value = p.Value1 });
+
+			Shouldly.Should.Throw<LinqToDBException>(() => query.ToList())
+				.Message.ShouldContain("Could not decide which construction type to use");
+		}
+
+		// https://github.com/linq2db/linq2db/issues/5683 - Except needs no discriminator, so pairing makes it correct
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5683")]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		public void ExceptBranchProjectingDerivedType([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			// Except/ExceptAll read both sides through the left projection (InitializeProjections assigns
+			// _projection2 = _projection1), so they never need to tell a row's branch apart and reach none of the
+			// refusal above. Unpaired, the padded branches shared no column and nothing was ever removed.
+			var query =
+				(from p in db.Parent where p.ParentID > 2 select new BranchProjection { Id = p.ParentID, Value = p.Value1 })
+				.Except(
+					from p in db.Parent where p.ParentID <= 4 select (BranchProjection)new DerivedBranchProjection { Id = p.ParentID, Value = p.Value1 });
+
+			query.ToList().Select(x => x.Id).OrderBy(x => x).ToArray().ShouldBe(new[] { 5, 6, 7 });
+		}
+
+		class BranchProjection
+		{
+			public int  Id    { get; set; }
+			public int? Value { get; set; }
+		}
+
+		sealed class DerivedBranchProjection : BranchProjection;
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/115")]
+		public void UnionOfTwoJoinQueries([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			var qs = (from c in db.Child
+					  join r in db.Parent on c.ParentID equals r.ParentID
+					  where r.ParentID > 4
+					  select c
+					)
+					.Union(from c in db.Child
+						   join r in db.Parent on c.ParentID equals r.ParentID
+						   where r.ParentID <= 4
+						   select c
+					);
+
+			var ql = (from c in Child
+					  join r in Parent on c.ParentID equals r.ParentID
+					  where r.ParentID > 4
+					  select c
+					)
+					.Union(from c in Child
+						   join r in Parent on c.ParentID equals r.ParentID
+						   where r.ParentID <= 4
+						   select c
+					);
+
+			AreEqual(ql, qs);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/508")]
+		public void UnionOfJoinedKeyAndPlainKeyWithFilter([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			var query = (
+					from c in db.Child
+					join p in db.Parent on c.ParentID equals p.ParentID
+					where c.ChildID == 11
+					select p.ParentID
+							 ).Union(
+					from c in db.Child
+					where c.ChildID == 11
+					select c.ParentID
+								   );
+			var expected = (
+					from c in Child
+					join p in Parent on c.ParentID equals p.ParentID
+					where c.ChildID == 11
+					select p.ParentID
+							 ).Union(
+					from c in Child
+					where c.ChildID == 11
+					select c.ParentID
+								   );
+
+			AreEqual(expected, query);
+		}
 	}
 }

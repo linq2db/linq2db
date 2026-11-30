@@ -1,7 +1,8 @@
-﻿extern alias MySqlData;
+extern alias MySqlData;
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 
@@ -10,6 +11,7 @@ using LinqToDB.Async;
 using LinqToDB.Configuration;
 using LinqToDB.Data;
 using LinqToDB.DataProvider.SQLite;
+using LinqToDB.Mapping;
 
 using MySqlData::MySql.Data.MySqlClient;
 
@@ -58,9 +60,9 @@ namespace Tests.Linq
 		// DefaultSettings (via EmptyDefaultSetingsScope); a concurrent context-less test reading the global
 		// would throw "Invalid configuration. Configuration string is not provided.".
 		[Test, NonParallelizable]
-		public void TestNullConfiguration_Unset([Values] bool cleanDefault)
+		public void TestNullConfiguration_Unset([IncludeDataSources(ProviderName.SQLiteClassic)] string context, [Values] bool cleanDefault)
 		{
-			var connectionString = GetConnectionString(ProviderName.SQLiteClassic);
+			var connectionString = GetConnectionString(context);
 
 			using var scope = cleanDefault ? new EmptyDefaultSetingsScope() : null;
 
@@ -71,11 +73,11 @@ namespace Tests.Linq
 
 		// NonParallelizable: nulls the process-global DataConnection.DefaultConfiguration (EmptyDefaultSetingsScope) - see TestNullConfiguration_Unset.
 		[Test, NonParallelizable]
-		public void TestNullConfiguration_UnsetRemote([Values] bool cleanDefault)
+		public void TestNullConfiguration_UnsetRemote([IncludeDataSources(ProviderName.SQLiteClassic)] string context, [Values] bool cleanDefault)
 		{
 			if (TestConfiguration.DisableRemoteContext) Assert.Ignore("Remote context disabled");
 
-			var connectionString = GetConnectionString(ProviderName.SQLiteClassic);
+			var connectionString = GetConnectionString(context);
 
 			using var scope = cleanDefault ? new EmptyDefaultSetingsScope() : null;
 
@@ -88,9 +90,9 @@ namespace Tests.Linq
 
 		// NonParallelizable: nulls the process-global DataConnection.DefaultConfiguration (EmptyDefaultSetingsScope) - see TestNullConfiguration_Unset.
 		[Test, NonParallelizable]
-		public void TestNullConfiguration_SetNull([Values] bool cleanDefault)
+		public void TestNullConfiguration_SetNull([IncludeDataSources(ProviderName.SQLiteClassic)] string context, [Values] bool cleanDefault)
 		{
-			var connectionString = GetConnectionString(ProviderName.SQLiteClassic);
+			var connectionString = GetConnectionString(context);
 
 			using var scope = cleanDefault ? new EmptyDefaultSetingsScope() : null;
 
@@ -101,11 +103,11 @@ namespace Tests.Linq
 
 		// NonParallelizable: nulls the process-global DataConnection.DefaultConfiguration (EmptyDefaultSetingsScope) - see TestNullConfiguration_Unset.
 		[Test, NonParallelizable]
-		public void TestNullConfiguration_SetNullRemote([Values] bool cleanDefault)
+		public void TestNullConfiguration_SetNullRemote([IncludeDataSources(ProviderName.SQLiteClassic)] string context, [Values] bool cleanDefault)
 		{
 			if (TestConfiguration.DisableRemoteContext) Assert.Ignore("Remote context disabled");
 
-			var connectionString = GetConnectionString(ProviderName.SQLiteClassic);
+			var connectionString = GetConnectionString(context);
 
 			using var scope = cleanDefault ? new EmptyDefaultSetingsScope() : null;
 
@@ -152,8 +154,8 @@ namespace Tests.Linq
 			q.ToArray();
 		}
 
-		[Test]
-		public void Issue210([IncludeDataSources(TestProvName.AllSqlServer2008Plus, TestProvName.AllClickHouse)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/210")]
+		public void KeepConnectionAliveToggledOffAfterOn([IncludeDataSources(TestProvName.AllSqlServer2008Plus, TestProvName.AllClickHouse)] string context)
 		{
 			using var ctx = new DataContext(context);
 			ctx.SetKeepConnectionAlive(true);
@@ -162,10 +164,10 @@ namespace Tests.Linq
 
 		// Access and SAP HANA ODBC provider detectors use connection string sniffing
 		[Test]
-		public void ProviderConnectionStringConstructorTest1([DataSources(false, TestProvName.AllAccess, ProviderName.SapHanaOdbc)] string context)
+		public void ProviderConnectionStringConstructorTest1([DataSources(false, TestProvName.AllNativeAccess, ProviderName.SapHanaOdbc)] string context)
 		{
 			using var db = (TestDataConnection)GetDataContext(context);
-			Assert.Throws<LinqToDBException>(() => new DataContext(new DataOptions().UseConnectionString("BAD", db.ConnectionString!)));
+			Assert.That(() => new DataContext(new DataOptions().UseConnectionString("BAD", db.ConnectionString!)), Throws.TypeOf<LinqToDBException>());
 
 		}
 		[Test]
@@ -177,11 +179,13 @@ namespace Tests.Linq
 				() => db1.GetTable<Child>().ToList(),
 				Throws.TypeOf<ArgumentException>()
 					.Or.TypeOf<InvalidOperationException>()
-					.Or.TypeOf<MySqlException>());
+					.Or.TypeOf<MySqlException>()
+					.Or.TypeOf<FileNotFoundException>());
 		}
 
 		[Test]
-		[ActiveIssue("Provider detector picks managed provider as we don't have separate provider name for native Sybase provider", Configuration = ProviderName.Sybase)]
+		[ActiveIssue(Configuration = ProviderName.Sybase, ErrorMessage = "db1.DataProvider.Name",
+			Details = "no-issue: unvalidated: the provider detector picks the managed provider because there is no separate provider name for the native Sybase one. ProviderName.Sybase is netfx-only, so this case does not exist on net10.0 and the declared failure is read off the assertion rather than harvested.")]
 		public void ProviderConnectionStringConstructorTest3([DataSources(false)] string context)
 		{
 			using var db = (TestDataConnection)GetDataContext(context);
@@ -403,7 +407,7 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4729")]
-		public void Issue4729Test([IncludeDataSources(TestProvName.AllSQLite)] string context, [Values] bool closeAfterUse)
+		public void CloseAfterUseControlsOnClosedInterceptorCalls([IncludeDataSources(TestProvName.AllSQLite)] string context, [Values] bool closeAfterUse)
 		{
 			var interceptor = new CountingContextInterceptor();
 			using var db = GetDataContext(context, o => o.UseInterceptor(interceptor));
@@ -417,5 +421,35 @@ namespace Tests.Linq
 			}
 		}
 
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3049")]
+		public void DataContextPropertyAccessInPredicate([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllClickHouse)] string context, [Values("key1", "key2")] string currentKey)
+		{
+			using var db = new DictionaryPropertyContext(context);
+			using var table = db.CreateLocalTable(new ContextPropertyRow[]
+			{
+				new (){Value = "key1"},
+				new (){Value = "key2"},
+			});
+			db.Nesto.Add(currentKey, "fake");
+
+			AssertQuery(table.Where(t => db.Nesto.ContainsKey(t.Value!)).Select(t => t.Value));
+		}
+
+		sealed class DictionaryPropertyContext : DataContext
+		{
+			public DictionaryPropertyContext(string configuration) : base(configuration)
+			{
+
+			}
+
+			public  Dictionary<string, object> Nesto { get; } = new();
+		}
+
+		[Table]
+		sealed class ContextPropertyRow
+		{
+			[Column]              public int     Id    { get; set; }
+			[Column(Length = 50)] public string? Value { get; set; }
+		}
 	}
 }

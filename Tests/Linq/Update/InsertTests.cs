@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -6,11 +6,16 @@ using System.Threading.Tasks;
 using LinqToDB;
 using LinqToDB.Async;
 using LinqToDB.Data;
+using LinqToDB.DataProvider.SQLite;
 using LinqToDB.Internal.Common;
+using LinqToDB.Internal.DataProvider.SQLite;
+using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Mapping;
 using LinqToDB.Tools;
 
 using NUnit.Framework;
+
+using Shouldly;
 
 using Tests.Model;
 
@@ -21,23 +26,19 @@ using Tests.Model;
 namespace Tests.xUpdate
 {
 	[TestFixture]
-	[Order(10000)]
 	public class InsertTests : TestBase
 	{
-#if AZURE
-		[ActiveIssue("Error from Azure runs (db encoding issue?): FbException : Malformed string", Configuration = TestProvName.AllFirebird)]
-#endif
 		[Test]
+		[NoBaselines("Client-side Guid generation", Configurations = [TestProvName.AllSapHana, TestProvName.AllYdb, TestProvName.AllAccessLibRed])]
 		public void DistinctInsert1(
 			[DataSources(
 				ProviderName.DB2,
 				TestProvName.AllInformix,
 				TestProvName.AllPostgreSQL12Minus,
 				TestProvName.AllSQLite,
-				TestProvName.AllAccess)]
+				TestProvName.AllNativeAccess)]
 			string context)
 		{
-			using var _ = context.IsAnyOf(TestProvName.AllSapHana, TestProvName.AllYdb) ? new DisableBaseline("Client-side Guid generation") : null;
 			using var db = GetDataContext(context);
 			db.BeginTransaction();
 
@@ -66,20 +67,17 @@ namespace Tests.xUpdate
 			}
 		}
 
-#if AZURE
-		[ActiveIssue("Error from Azure runs (db encoding issue?): FbException : Malformed string", Configuration = TestProvName.AllFirebird)]
-#endif
 		[Test]
+		[NoBaselines("Client-side Guid generation", Configurations = [TestProvName.AllSapHana, TestProvName.AllYdb, TestProvName.AllAccessLibRed])]
 		public void DistinctInsert2(
 			[DataSources(
 				ProviderName.DB2,
 				TestProvName.AllInformix,
 				TestProvName.AllPostgreSQL12Minus,
 				TestProvName.AllSQLite,
-				TestProvName.AllAccess)]
+				TestProvName.AllNativeAccess)]
 			string context)
 		{
-			using var _ = context.IsAnyOf(TestProvName.AllSapHana, TestProvName.AllYdb) ? new DisableBaseline("Client-side Guid generation") : null;
 			using var db = GetDataContext(context);
 			try
 			{
@@ -1159,7 +1157,7 @@ namespace Tests.xUpdate
 		[Test]
 		public void InsertOrReplaceWithIdentity()
 		{
-			Assert.Throws<LinqToDBException>(() =>
+			Assert.That(() =>
 			{
 				using var db = new DataConnection();
 				var p = new Person()
@@ -1169,7 +1167,7 @@ namespace Tests.xUpdate
 				};
 
 				db.InsertOrReplace(p);
-			});
+			}, Throws.TypeOf<LinqToDBException>());
 		}
 
 		[Test]
@@ -1449,7 +1447,7 @@ namespace Tests.xUpdate
 		[Test]
 		public void Insert14([DataSources(
 			ProviderName.SqlCe,
-			TestProvName.AllAccess,
+			TestProvName.AllNativeAccess,
 			TestProvName.AllClickHouse,
 			TestProvName.AllSqlServer2005,
 			TestProvName.AllSybase)]
@@ -1511,7 +1509,8 @@ namespace Tests.xUpdate
 		}
 
 		[Test]
-		[ActiveIssue(5595, Configuration = TestProvName.AllYdb, Details = "C# non-nullable string semantics aren't carried through translation: the computed (GetLength + idx).ToString() value is inferred nullable (Optional<Utf8>) and YDB rejects it into the non-null LastName column.")]
+		[ActiveIssue(5595, Configuration = TestProvName.AllYdb, ErrorTypeName = "Ydb.Sdk.Ado.YdbException", ErrorMessage = "Failed to convert type: Struct<'FirstName'",
+			Details = "C# non-nullable string semantics aren't carried through translation: the computed (GetLength + idx).ToString() value is inferred nullable (Optional<Utf8>) and YDB rejects it into the non-null LastName column.")]
 		public void Insert16([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
@@ -1542,7 +1541,7 @@ namespace Tests.xUpdate
 		// see https://github.com/linq2db/linq2db/pull/2954#issuecomment-821798021
 		[Test]
 		public void InsertDefault([DataSources(
-			TestProvName.AllAccess,
+			TestProvName.AllNativeAccess,
 			TestProvName.AllFirebirdLess4,
 			TestProvName.AllInformix,
 			TestProvName.AllSapHana,
@@ -1943,8 +1942,9 @@ namespace Tests.xUpdate
 			using var db = GetDataContext(context);
 			var vi = db.Person.AsValueInsertable();
 
-			var ex = Assert.Throws<LinqToDBException>(() => vi.Insert())!;
-			Assert.That(ex.Message, Is.EqualTo("Insert query has no setters defined."));
+			Assert.That(
+				() => vi.Insert(),
+				Throws.TypeOf<LinqToDBException>().With.Message.EqualTo("Insert query has no setters defined."));
 		}
 
 		class InsertEntity
@@ -2322,7 +2322,6 @@ namespace Tests.xUpdate
 		}
 		#endregion
 
-		#region issue 2243
 		[Table("test_insert_or_replace")]
 		public partial class TestInsertOrReplaceInfo
 		{
@@ -2332,8 +2331,8 @@ namespace Tests.xUpdate
 			[Column("updated_by", SkipOnInsert = true), Nullable] public string?   UpdatedBy { get; set; } // character varying(100)
 		}
 
-		[Test]
-		public void Issue2243([InsertOrUpdateDataSources] string context, [Values(1, 2, 3)] int seed)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/2243")]
+		public void InsertOrReplaceHonorsSkipOnInsertAndSkipOnUpdate([InsertOrUpdateDataSources] string context, [Values(1, 2, 3)] int seed)
 		{
 			using var db = GetDataContext(context);
 			using var table = db.CreateLocalTable<TestInsertOrReplaceInfo>();
@@ -2370,21 +2369,19 @@ namespace Tests.xUpdate
 				Assert.That(res.UpdatedBy, Is.EqualTo(user));
 			}
 		}
-		#endregion
 
-		#region Issue 3927
 		[Table]
-		sealed class Issue3927Table
+		sealed class SerialNumberPageTable
 		{
 			[Column(DataType = DataType.Char, Length = 11), PrimaryKey, NotNull] public string SerialNumber { get; set; } = null!;
 			[Column(DataType = DataType.Int32)] public int PageNumber { get; set; }
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/3927")]
-		public void Issue3927Test1([DataSources(TestProvName.AllSybase, TestProvName.AllSapHana, TestProvName.AllMariaDB, TestProvName.AllYdb)] string context)
+		public void InsertFromFilteredQueryWithValueConstant([DataSources(TestProvName.AllSybase, TestProvName.AllSapHana, TestProvName.AllMariaDB, TestProvName.AllYdb)] string context)
 		{
 			using var db = GetDataContext(context);
-			using var tb = db.CreateLocalTable<Issue3927Table>();
+			using var tb = db.CreateLocalTable<SerialNumberPageTable>();
 
 			var serialNumber = "12345678901";
 			var pageNumber = 9;
@@ -2396,10 +2393,10 @@ namespace Tests.xUpdate
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/3927")]
-		public void Issue3927Test2([DataSources(TestProvName.AllSybase, TestProvName.AllSapHana, TestProvName.AllMariaDB, TestProvName.AllYdb)] string context)
+		public void InsertFromFilteredQueryWithValueLambda([DataSources(TestProvName.AllSybase, TestProvName.AllSapHana, TestProvName.AllMariaDB, TestProvName.AllYdb)] string context)
 		{
 			using var db = GetDataContext(context);
-			using var tb = db.CreateLocalTable<Issue3927Table>();
+			using var tb = db.CreateLocalTable<SerialNumberPageTable>();
 
 			var serialNumber = "12345678901";
 			var pageNumber = 9;
@@ -2409,35 +2406,50 @@ namespace Tests.xUpdate
 				.Value(display => display.PageNumber, r => pageNumber)
 				.Insert();
 		}
-		#endregion
 
-		#region Issue 4702
 		[Table]
-		public partial class Issue4702Table
+		public partial class KeepIdentityTable
 		{
-			//[SequenceName("Issue4702Table_Id_seq")]
+			//[SequenceName("KeepIdentityTable_Id_seq")]
 			[PrimaryKey, Identity] public int Id { get; set; }
 			[Column] public string? Text { get; set; }
 		}
 
-		[ActiveIssue(
-			Details = "Update test to test different RetrieveIdentity modes for all providers with sequences",
-			Configurations = [TestProvName.AllFirebird, TestProvName.AllAccess, TestProvName.AllDB2, TestProvName.AllPostgreSQL, ProviderName.SqlCe, TestProvName.AllSapHana, TestProvName.AllYdb, TestProvName.AllDuckDB])]
+		// Every named provider does fail, in two groups. Access, Firebird and HANA never reach the database -
+		// linq2db refuses KeepIdentity up front, by mode for Access and HANA and by provider name for Firebird.
+		// The rest do reach it and the identity value collides, each server saying so in its own words.
+		[ActiveIssue(4702, Configurations = [TestProvName.AllAccess, TestProvName.AllSapHana],
+			ErrorTypeName = "LinqToDB.LinqToDBException",
+			ErrorMessage = "BulkCopyOptions.KeepIdentity = true is not supported by BulkCopyType.RowByRow mode",
+			Details = "no-issue: Update test to test different RetrieveIdentity modes for all providers with sequences")]
+		[ActiveIssue(4702, Configuration = TestProvName.AllFirebird, ErrorTypeName = "LinqToDB.LinqToDBException",
+			ErrorMessage = "BulkCopyOptions.KeepIdentity = true is not supported by Firebird provider",
+			Details = "no-issue: as above, but Firebird is refused by name before the RowByRow check is reached.")]
+		[ActiveIssue(4702, Configuration = TestProvName.AllPostgreSQL, ErrorTypeName = "Npgsql.PostgresException",
+			ErrorMessage = "23505: duplicate key value violates unique constraint \"PK_KeepIdentityTable\"",
+			Details = "no-issue: as above; the identity value is written rather than generated, so the key collides.")]
+		[ActiveIssue(4702, Configuration = TestProvName.AllDuckDB, ErrorTypeName = "DuckDB.NET.Data.DuckDBException",
+			ErrorMessage = "Constraint Error: Duplicate key", Details = "no-issue: as the PostgreSQL half.")]
+		[ActiveIssue(4702, Configuration = TestProvName.AllDB2, ErrorTypeName = "IBM.Data.Db2.DB2Exception",
+			ErrorMessage = "SQL0798N{0}A value cannot be specified for column", Details = "no-issue: as the PostgreSQL half; DB2 rejects the explicit value outright.")]
+		[ActiveIssue(4702, Configuration = ProviderName.SqlCe, ErrorTypeName = "System.Data.SqlServerCe.SqlCeException",
+			ErrorMessage = "A duplicate value cannot be inserted into a unique index.", Details = "no-issue: as the PostgreSQL half.")]
+		[ActiveIssue(4702, Configuration = TestProvName.AllYdb, ErrorTypeName = "Ydb.Sdk.Ado.YdbException",
+			ErrorMessage = "Status: PreconditionFailed", Details = "no-issue: as the PostgreSQL half.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4702")]
-		public void Issue4702Test([DataSources(false)] string context, [Values] bool useSequence)
+		public void BulkCopyKeepIdentityWithRetrieveIdentity([DataSources(false)] string context, [Values] bool useSequence)
 		{
 			using var db = GetDataContext(context);
-			using var tb = db.CreateLocalTable<Issue4702Table>();
+			using var tb = db.CreateLocalTable<KeepIdentityTable>();
 
-			List<Issue4702Table> records = [
+			List<KeepIdentityTable> records = [
 				new() { Text = "Text 1" },
 				new() { Text = "Text 2" }
 			];
 
 			db.BulkCopy(new BulkCopyOptions { KeepIdentity = true }, records.RetrieveIdentity(db, useSequence));
-			tb.Insert(() => new Issue4702Table() { Text = "Text 3" });
+			tb.Insert(() => new KeepIdentityTable() { Text = "Text 3" });
 		}
-		#endregion
 
 		#region Set with Coalesce
 		[Table]
@@ -2500,7 +2512,7 @@ namespace Tests.xUpdate
 		}
 
 		[Test(Description = "Tests that client/duplicate columns not removed (v6.2.0 regression)")]
-		public void InsertFromWithSubqueryColumn_Same([DataSources(TestProvName.AllSqlCe, TestProvName.AllAccess, TestProvName.AllClickHouse, TestProvName.AllSqlServer2005, TestProvName.AllSybase)] string context)
+		public void InsertFromWithSubqueryColumn_Same([DataSources(TestProvName.AllSqlCe, TestProvName.AllNativeAccess, TestProvName.AllClickHouse, TestProvName.AllSqlServer2005, TestProvName.AllSybase)] string context)
 		{
 			using var db = GetDataContext(context);
 			using var tb = db.CreateLocalTable<InsertFromWithConstantsTable>();
@@ -2523,7 +2535,7 @@ namespace Tests.xUpdate
 
 		[Test(Description = "Tests that client/duplicate columns not removed (v6.2.0 regression)")]
 		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllSybase], ErrorMessage = ErrorHelper.Sybase.Error_JoinToDerivedTableWithTakeInvalid)]
-		public void InsertFromWithSubqueryColumn_Different([DataSources(TestProvName.AllSqlCe, TestProvName.AllAccess, TestProvName.AllClickHouse, TestProvName.AllSqlServer2005)] string context)
+		public void InsertFromWithSubqueryColumn_Different([DataSources(TestProvName.AllSqlCe, TestProvName.AllNativeAccess, TestProvName.AllClickHouse, TestProvName.AllSqlServer2005)] string context)
 		{
 			using var db = GetDataContext(context);
 			using var tb = db.CreateLocalTable<InsertFromWithConstantsTable>();
@@ -2547,7 +2559,7 @@ namespace Tests.xUpdate
 
 		[Test(Description = "Tests that client/duplicate columns not removed (v6.2.0 regression)")]
 		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllSybase], ErrorMessage = ErrorHelper.Sybase.Error_JoinToDerivedTableWithTakeInvalid)]
-		public void InsertFromWithSubqueryColumn_DifferentWithDuplicate([DataSources(TestProvName.AllSqlCe, TestProvName.AllAccess, TestProvName.AllClickHouse, TestProvName.AllSqlServer2005)] string context)
+		public void InsertFromWithSubqueryColumn_DifferentWithDuplicate([DataSources(TestProvName.AllSqlCe, TestProvName.AllNativeAccess, TestProvName.AllClickHouse, TestProvName.AllSqlServer2005)] string context)
 		{
 			using var db = GetDataContext(context);
 			using var tb = db.CreateLocalTable<InsertFromWithConstantsTable>();
@@ -2568,6 +2580,344 @@ namespace Tests.xUpdate
 				Value3 = tb.Where(r => r.Id == id2).Select(r => r.Value4).SingleOrDefault(),
 				Value4 = "string 2",
 			});
+		}
+
+		[Table]
+		sealed class ArchivableDocument
+		{
+			[PrimaryKey] public int    Id         { get; set; }
+			[Column    ] public string Title      { get; set; } = null!;
+			[Column    ] public bool   IsArchived { get; set; }
+		}
+
+		// Emulates InsertOrReplace with an UPDATE followed by an INSERT, as a provider without a native upsert does.
+		sealed class NoNativeUpsertSQLiteProvider : SQLiteDataProvider
+		{
+			public NoNativeUpsertSQLiteProvider() : base("SQLite.NoNativeUpsert.ArchiveGuard", SQLiteProvider.Microsoft)
+			{
+				SqlProviderFlags.IsInsertOrUpdateSupported = false;
+			}
+		}
+
+		// Archived documents are read-only: every UPDATE this connection runs skips them.
+		sealed class ArchiveGuardConnection(DataOptions options) : DataConnection(options)
+		{
+			protected override SqlStatement ProcessQuery(SqlStatement statement, EvaluationContext context)
+			{
+				if (statement is SqlUpdateStatement update)
+				{
+					var isArchived = ((SqlTable)update.Update.Table!).FindFieldByMemberName(nameof(ArchivableDocument.IsArchived))!;
+
+					update.SelectQuery.Where
+						.EnsureConjunction()
+						.AddEqual(isArchived, new SqlValue(false), CompareNulls.LikeSql);
+				}
+
+				return base.ProcessQuery(statement, context);
+			}
+		}
+
+		// ProcessQuery is the shipped hook for rewriting every statement a connection runs, so the UPDATE an emulated
+		// InsertOrReplace runs has to reach it like any other.
+		[Test]
+		public void EmulatedInsertOrReplace_UpdateGoesThroughProcessQuery()
+		{
+			using var db = new ArchiveGuardConnection(new DataOptions()
+				.UseConnectionString(new NoNativeUpsertSQLiteProvider(), "Data Source=:memory:"));
+
+			using var documents = db.CreateLocalTable(new[]
+			{
+				new ArchivableDocument { Id = 1, Title = "Signed contract", IsArchived = true },
+			});
+
+			Action replace = () => db.InsertOrReplace(new ArchivableDocument { Id = 1, Title = "Edited", IsArchived = true });
+
+			// the guarded UPDATE matches nothing, so the emulation goes on to INSERT a key that already exists
+			replace.ShouldThrow<Microsoft.Data.Sqlite.SqliteException>();
+
+			documents
+				.Single()
+				.Title
+				.ShouldBe("Signed contract");
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1110")]
+		public void InsertIntoReservedWordColumn([DataSources] string configuration)
+		{
+			using var db = GetDataContext(configuration);
+			using (db.CreateLocalTable<ReservedWordColumnRecord>())
+			{
+				db.Insert(new ReservedWordColumnRecord() { Id = 10, TimeStamp = TestData.DateTime });
+			}
+		}
+
+		[Table(Name = "ReservedWordColumn")]
+		sealed class ReservedWordColumnRecord
+		{
+			[Column(IsPrimaryKey = true)]
+			public int Id { get; set; }
+
+			[Column(IsDiscriminator = true)]
+			public DateTime TimeStamp { get; set; }
+		}
+
+		// PostgreSQL and SQLite disabled because they need real unique constrain on database side
+		// DB2 needs merge api + arraycontext features from 3.0
+		[ActiveIssue(1239, Configuration = ProviderName.DB2, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "SQL0418N{0}untyped parameter marker",
+			Details = "DB2 rejects the emulated INSERT OR UPDATE: the null key value reaches it as an untyped parameter marker.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1238")]
+		public void InsertOrUpdateWithNullKeyColumn([InsertOrUpdateDataSources(false, TestProvName.AllPostgreSQL, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
+		{
+			using (var db = GetDataConnection(context))
+			using (db.BeginTransaction())
+			{
+				db.GetTable<NullableKeyRecord>().Delete();
+
+				db.GetTable<NullableKeyRecord>()
+					.InsertOrUpdate(
+						() => new NullableKeyRecord()
+						{
+							Key1 = 143,
+							Key2 = null,
+							Data = 1
+						},
+						p => new NullableKeyRecord()
+						{
+							Data = 1
+						});
+
+				Assert.That(db.GetTable<NullableKeyRecord>().Count(), Is.EqualTo(1));
+
+				db.GetTable<NullableKeyRecord>()
+					.InsertOrUpdate(
+						() => new NullableKeyRecord()
+						{
+							Key1 = 143,
+							Key2 = null,
+							Data = 1
+						},
+						p => new NullableKeyRecord()
+						{
+							Data = 1
+						});
+
+				Assert.That(db.GetTable<NullableKeyRecord>().Count(), Is.EqualTo(1));
+			}
+		}
+
+		// PostgreSQL, SQLite and DuckDB disabled because they need real unique constrain on database side
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1238")]
+		public void InsertOrReplaceWithNullKeyColumn([InsertOrUpdateDataSources(false, TestProvName.AllPostgreSQL, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
+		{
+			using (var db = GetDataConnection(context))
+			using (db.BeginTransaction())
+			{
+				db.GetTable<NullableKeyRecord>().Delete();
+
+				var record = new NullableKeyRecord()
+				{
+					Key1 = 143,
+					Key2 = null,
+					Data = 1
+				};
+
+				db.InsertOrReplace(record);
+
+				Assert.That(db.GetTable<NullableKeyRecord>().Count(), Is.EqualTo(1));
+
+				db.InsertOrReplace(record);
+
+				Assert.That(db.GetTable<NullableKeyRecord>().Count(), Is.EqualTo(1));
+			}
+		}
+
+		// #5482 / SUG001 regression. The PR rewired SAP HANA's legacy 3-arg
+		// InsertOrUpdate(insert, update, keySelector) onto the native `UPSERT … WITH PRIMARY KEY`, which
+		// keys on the table PRIMARY KEY and ignores a caller-supplied non-PK key selector — whereas the
+		// old 2-statement emulation honored the arbitrary key. Here the match key is the non-PK `Code`
+		// column: since Code=100 already exists, the second call must UPDATE that row (count stays 1),
+		// not INSERT a new row keyed on the PK `Id=2` (which would make 2 rows).
+		// Insert and Update branches are deliberately aligned on their non-key columns (Id, Val) so the
+		// native single-statement path is actually exercised — divergent branches fall back to the
+		// UPDATE→INSERT emulation (HasDivergentInsertOrUpdateBranches) and would mask the regression.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/5482")]
+		public void InsertOrUpdate_NonPkKey_MatchesKeyNotPrimaryKey([IncludeDataSources(TestProvName.AllSapHana)] string context)
+		{
+			using var db = GetDataConnection(context);
+			using var _  = db.CreateLocalTable<NonPkKeyUpsert>();
+
+			db.Insert(new NonPkKeyUpsert { Id = 1, Code = 100, Val = 10 });
+
+			db.GetTable<NonPkKeyUpsert>().InsertOrUpdate(
+				() => new NonPkKeyUpsert { Id = 2, Code = 100, Val = 20 },
+				p  => new NonPkKeyUpsert { Id = 2, Val = 20 },
+				() => new NonPkKeyUpsert { Code = 100 });
+
+			var rows = db.GetTable<NonPkKeyUpsert>().ToList();
+			Assert.That(rows, Has.Count.EqualTo(1));
+			Assert.That(rows[0].Val, Is.EqualTo(20));
+		}
+
+		[Table("InheritanceParent")]
+		public class NullableKeyRecord
+		{
+			[Column("InheritanceParentId"), PrimaryKey]           public int     Key1;
+			[Column("Name"),                PrimaryKey, Nullable] public string? Key2;
+			[Column("TypeDiscriminator")]                         public int?    Data;
+		}
+
+		[Table("SUG001NonPkKey")]
+		sealed class NonPkKeyUpsert
+		{
+			[PrimaryKey] public int Id   { get; set; }
+			[Column]     public int Code { get; set; }
+			[Column]     public int Val  { get; set; }
+		}
+
+		// Not attributed to the issue this test reproduces: that is what the test checks, not why this gate exists. That issue is "Use of null
+		// value for parameter of subquery makes it ignore non-null values on next calls", which is unrelated to
+		// the INSERT syntax these providers reject.
+		[ActiveIssue(Configuration = TestProvName.AllSybase, ErrorTypeName = "AdoNetCore.AseClient.AseException",
+			ErrorMessage = "The name 'required_field' is illegal in this context",
+			Details = "no-issue: Sybase rejects a column reference where it wants a constant. SqlCe was dropped from this gate - it passes, direct and remote.")]
+		[ActiveIssue(Configurations = [ProviderName.AccessAceOleDb, ProviderName.AccessAceOdbc],
+			ErrorMessage = "Query input must contain at least one table or query",
+			Details = "no-issue: both ACE drivers reject it with the same sentence, so one fragment covers OleDb and ODBC alike.")]
+		[ActiveIssue(Configuration = ProviderName.AccessJetOdbc, ErrorTypeName = "System.Data.Odbc.OdbcException",
+			ErrorMessage = "Reserved error (|); there is no message for this error.",
+			Details = "no-issue: as the ACE half, but Jet reports the same rejection without a message of its own.")]
+		[ActiveIssue(Configuration = ProviderName.AccessJetOleDb, ErrorTypeName = "System.Data.OleDb.OleDbException",
+			ErrorMessage = "Unspecified error",
+			Details = "no-issue: as the Jet ODBC half, in the OleDb driver's wording.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1363")]
+		public void InsertSubqueryValueWithNullThenNonNullParameter([DataSources(TestProvName.AllSqlServer2005, TestProvName.AllClickHouse)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tbl = db.CreateLocalTable<GuidSubqueryInsertRecord>();
+			var id1 = TestData.Guid1;
+			var id2 = TestData.Guid2;
+
+			insert(id1, null);
+			insert(id2, id1);
+
+			var record = tbl.Where(_ => _.Required == id2).Single();
+			Assert.That(record.Optional, Is.EqualTo(id1));
+
+			void insert(Guid id, Guid? testId)
+			{
+				tbl.Insert(() => new GuidSubqueryInsertRecord()
+				{
+					Required = id,
+					Optional = tbl.Where(_ => _.Required == testId).Select(_ => (Guid?)_.Required).SingleOrDefault()
+				});
+			}
+		}
+
+		[Table("GuidSubqueryInsertRecord")]
+		public sealed class GuidSubqueryInsertRecord
+		{
+			[PrimaryKey, Column("required_field")] public Guid  Required { get; set; }
+			[Column("optional_field")] public Guid? Optional { get; set; }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/2743")]
+		public void InsertProjectedComplexObjectIntoOtherTable([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using (db.CreateLocalTable<MessageEventDTO>())
+			using (db.CreateLocalTable<MessageEventDTO>(tableName: "MessageEventDTOTb2"))
+			{
+				var evtQry = db.GetTable<MessageEventDTO>();
+				var q = from evt in evtQry
+						select new MessageEventCombinedWithoutTranslationDTO
+						{
+							MessageEventDTO = evt,
+						};
+
+				var query = q.Select(x => x.MessageEventDTO!);
+
+				var destination = db.GetTable<MessageEventDTO>().TableName("MessageEventDTOTb2");
+
+				query.Insert(destination, x => x);
+			}
+		}
+
+		[Table]
+		class MessageEventDTO
+		{
+			[PrimaryKey]
+			public int Id { get; set; }
+		}
+
+		class MessageEventCombinedWithoutTranslationDTO
+		{
+			public virtual MessageEventDTO? MessageEventDTO { get; set; }
+
+		}
+
+		[Test]
+		public void InsertFromSelectWithNullableFilter([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(InsertSelectAssociationRow.TestData);
+
+			Query(true);
+
+			Query(false);
+
+			var data = tb.ToArray();
+			Assert.That(data, Has.Length.EqualTo(5));
+			using (Assert.EnterMultipleScope())
+			{
+				Assert.That(data.Count(r => r.ID == 0 && r.intDataType == 0), Is.EqualTo(2));
+				Assert.That(data.Count(r => r.ID == 123 && r.intDataType == 1234), Is.EqualTo(1));
+				Assert.That(data.Count(r => r.ID == 1234 && r.intDataType == 1234), Is.EqualTo(2));
+			}
+
+			void Query(bool isNull)
+			{
+				var rows = db.GetTable<InsertSelectAssociationRow>()
+					.Where(_ => _.ID == GetNullableShortId(isNull))
+					.SelectMany(_ => _.Association)
+					.Select(_ => _.ID)
+					.Distinct()
+					.Insert(
+						db.GetTable<InsertSelectAssociationRow>(),
+						_ => new InsertSelectAssociationRow()
+						{
+							Pk = _,
+							ID = 123,
+							intDataType = _
+						});
+
+				if (context.SupportsRowcount())
+					Assert.That(rows, Is.EqualTo(isNull ? 0 : 1));
+			}
+		}
+
+		private short? GetNullableShortId(bool isNull)
+		{
+			return isNull ? (short?)null : 1234;
+		}
+
+		[Table]
+		private sealed class InsertSelectAssociationRow
+		{
+			[PrimaryKey] public int Pk { get; set; }
+			[Column] public short ID;
+
+			[Column] public int? intDataType;
+
+			[Association(ThisKey = nameof(ID), OtherKey = nameof(intDataType), CanBeNull = true)]
+			public IQueryable<InsertSelectAssociationRow> Association => throw new InvalidOperationException();
+
+			public static InsertSelectAssociationRow[] TestData =
+			[
+				new InsertSelectAssociationRow() { Pk = 1, ID = 0, intDataType = 0 },
+				new InsertSelectAssociationRow() { Pk = 2, ID = 0, intDataType = 0 },
+				new InsertSelectAssociationRow() { Pk = 3, ID = 1234, intDataType = 1234 },
+				new InsertSelectAssociationRow() { Pk = 4, ID = 1234, intDataType = 1234 },
+			];
 		}
 	}
 }

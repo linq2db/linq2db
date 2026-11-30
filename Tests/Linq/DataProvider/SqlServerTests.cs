@@ -8,6 +8,7 @@ using System.Globalization;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Xml;
@@ -99,27 +100,25 @@ namespace Tests.DataProvider
 			}
 
 		[Test]
+		[NoBaselines("Provider-specific output", Configuration = TestProvName.AllSqlServerMS)]
 		public void TestDataTypes2([IncludeDataSources(TestProvName.AllSqlServer2008Plus)] string context)
 		{
-			using (new DisableBaseline("Provider-specific output", IsMsProvider(context)))
-			using (var conn = GetDataConnection(context))
+			using var conn = GetDataConnection(context);
+			using (Assert.EnterMultipleScope())
+			{
+				Assert.That(TestType<DateTime?>(conn, "dateDataType", DataType.Date, "AllTypes2"), Is.EqualTo(new DateTime(2012, 12, 12)));
+				Assert.That(TestType<DateTimeOffset?>(conn, "datetimeoffsetDataType", DataType.DateTimeOffset, "AllTypes2"), Is.EqualTo(new DateTimeOffset(2012, 12, 12, 12, 12, 12, 12, new TimeSpan(5, 0, 0))));
+				Assert.That(TestType<DateTime?>(conn, "datetime2DataType", DataType.DateTime2, "AllTypes2"), Is.EqualTo(new DateTime(2012, 12, 12, 12, 12, 12, 12)));
+				Assert.That(TestType<TimeSpan?>(conn, "timeDataType", DataType.Time, "AllTypes2"), Is.EqualTo(new TimeSpan(0, 12, 12, 12, 12)));
+			}
+
+			if (!IsMsProvider(context))
 			{
 				using (Assert.EnterMultipleScope())
 				{
-					Assert.That(TestType<DateTime?>(conn, "dateDataType", DataType.Date, "AllTypes2"), Is.EqualTo(new DateTime(2012, 12, 12)));
-					Assert.That(TestType<DateTimeOffset?>(conn, "datetimeoffsetDataType", DataType.DateTimeOffset, "AllTypes2"), Is.EqualTo(new DateTimeOffset(2012, 12, 12, 12, 12, 12, 12, new TimeSpan(5, 0, 0))));
-					Assert.That(TestType<DateTime?>(conn, "datetime2DataType", DataType.DateTime2, "AllTypes2"), Is.EqualTo(new DateTime(2012, 12, 12, 12, 12, 12, 12)));
-					Assert.That(TestType<TimeSpan?>(conn, "timeDataType", DataType.Time, "AllTypes2"), Is.EqualTo(new TimeSpan(0, 12, 12, 12, 12)));
-				}
-
-				if (!IsMsProvider(context))
-				{
-					using (Assert.EnterMultipleScope())
-					{
-						Assert.That(TestType<SqlHierarchyId?>(conn, "hierarchyidDataType", tableName: "AllTypes2"), Is.EqualTo(SqlHierarchyId.Parse("/1/3/")));
-						Assert.That(TestType<SqlGeography>(conn, "geographyDataType", skipPass: true, tableName: "AllTypes2").ToString(), Is.EqualTo("LINESTRING (-122.36 47.656, -122.343 47.656)"));
-						Assert.That(TestType<SqlGeometry>(conn, "geometryDataType", skipPass: true, tableName: "AllTypes2").ToString(), Is.EqualTo("LINESTRING (100 100, 20 180, 180 180)"));
-					}
+					Assert.That(TestType<SqlHierarchyId?>(conn, "hierarchyidDataType", tableName: "AllTypes2"), Is.EqualTo(SqlHierarchyId.Parse("/1/3/")));
+					Assert.That(TestType<SqlGeography>(conn, "geographyDataType", skipPass: true, tableName: "AllTypes2").ToString(), Is.EqualTo("LINESTRING (-122.36 47.656, -122.343 47.656)"));
+					Assert.That(TestType<SqlGeometry>(conn, "geometryDataType", skipPass: true, tableName: "AllTypes2").ToString(), Is.EqualTo("LINESTRING (100 100, 20 180, 180 180)"));
 				}
 			}
 		}
@@ -1469,7 +1468,7 @@ namespace Tests.DataProvider
 
 			var sqlDecimal = db.Execute<SqlDecimal>("SELECT CAST('12345678901234567890123456789.123456789' AS decimal(38, 9))");
 
-			Assert.Throws<OverflowException>(() => _ = sqlDecimal.Value);
+			Assert.That(() => _ = sqlDecimal.Value, Throws.TypeOf<OverflowException>());
 		}
 
 		[Test]
@@ -1644,8 +1643,8 @@ namespace Tests.DataProvider
 				}
 			}
 
-		[Test]
-		public void TestIssue1144([IncludeDataSources(TestProvName.AllSqlServer)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1144")]
+		public void SchemaTableWithIndexDescription([IncludeDataSources(TestProvName.AllSqlServer)] string context)
 		{
 			using var db = (DataConnection)GetDataContext(context);
 				var schema = db.DataProvider.GetSchemaProvider().GetSchema(db);
@@ -1655,28 +1654,28 @@ namespace Tests.DataProvider
 				Assert.That(table.Columns, Has.Count.EqualTo(1));
 			}
 
-		[Table("Issue1613")]
-		private sealed class Issue1613Table
+		[Table("DateTimeOffsetRecord")]
+		private sealed class DateTimeOffsetRecord
 		{
 			[Column("dt"), Nullable]
 			public DateTimeOffset? DateTimeOffset { get; set; }
 		}
 
-		private static Issue1613Table[] GenerateData()
+		private static DateTimeOffsetRecord[] GenerateData()
 		{
 			var sampleData = new[]
 			{
-				new Issue1613Table { DateTimeOffset = TestData.DateTimeOffset },
-				new Issue1613Table { DateTimeOffset = TestData.DateTimeOffset.AddDays(1) },
-				new Issue1613Table { DateTimeOffset = TestData.DateTimeOffset.AddDays(2) },
-				new Issue1613Table { DateTimeOffset = TestData.DateTimeOffset.AddDays(3) },
-				new Issue1613Table { DateTimeOffset = TestData.DateTimeOffset.AddDays(4) }
+				new DateTimeOffsetRecord { DateTimeOffset = TestData.DateTimeOffset },
+				new DateTimeOffsetRecord { DateTimeOffset = TestData.DateTimeOffset.AddDays(1) },
+				new DateTimeOffsetRecord { DateTimeOffset = TestData.DateTimeOffset.AddDays(2) },
+				new DateTimeOffsetRecord { DateTimeOffset = TestData.DateTimeOffset.AddDays(3) },
+				new DateTimeOffsetRecord { DateTimeOffset = TestData.DateTimeOffset.AddDays(4) }
 			};
 			return sampleData;
 		}
 
-		[Test]
-		public void Issue1613Test1([IncludeDataSources(true, TestProvName.AllSqlServer2008Plus)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1613")]
+		public void GroupByDateTimeOffset([IncludeDataSources(true, TestProvName.AllSqlServer2008Plus)] string context)
 		{
 			using var db = GetDataContext(context);
 			using var table = db.CreateLocalTable(GenerateData());
@@ -1692,8 +1691,8 @@ namespace Tests.DataProvider
 				Assert.That(query2, Is.EqualTo(query1));
 			}
 
-		[Test]
-		public void Issue1613Test2([IncludeDataSources(true, TestProvName.AllSqlServer2008Plus)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1613")]
+		public void GroupByDateTimeOffsetDate([IncludeDataSources(true, TestProvName.AllSqlServer2008Plus)] string context)
 		{
 			using var db = GetDataContext(context);
 			using var table = db.CreateLocalTable(GenerateData());
@@ -1709,8 +1708,8 @@ namespace Tests.DataProvider
 				Assert.That(query2, Is.EqualTo(query1));
 			}
 
-		[Test]
-		public void Issue1613Test3([IncludeDataSources(true, TestProvName.AllSqlServer2008Plus)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1613")]
+		public void GroupByDateTimeOffsetTimeOfDay([IncludeDataSources(true, TestProvName.AllSqlServer2008Plus)] string context)
 		{
 			using var db = GetDataContext(context);
 			using var table = db.CreateLocalTable(GenerateData());
@@ -1720,7 +1719,7 @@ namespace Tests.DataProvider
 				Assert.That(query2, Is.EqualTo(query1));
 			}
 
-		private static int Issue1897(DataConnection dataConnection, out int @return)
+		private static int ExecuteReturnValueProcedure(DataConnection dataConnection, out int @return)
 		{
 			var parameters = new []
 			{
@@ -1737,11 +1736,11 @@ namespace Tests.DataProvider
 			return ret;
 		}
 
-		[Test]
-		public void Issue1897Test([IncludeDataSources(false, TestProvName.AllSqlServer)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1897")]
+		public void ProcedureReturnValue([IncludeDataSources(false, TestProvName.AllSqlServer)] string context)
 		{
 			using var db = (DataConnection)GetDataContext(context);
-				var rows = Issue1897(db, out var result);
+				var rows = ExecuteReturnValueProcedure(db, out var result);
 				using (Assert.EnterMultipleScope())
 				{
 					Assert.That(rows, Is.EqualTo(-1));
@@ -1754,8 +1753,8 @@ namespace Tests.DataProvider
 			return ((SqlServerDataProvider)DataConnection.GetDataProvider(GetProviderName(context, out var _))).Provider == SqlServerProvider.MicrosoftDataSqlClient;
 		}
 
-		[Test]
-		public void Issue1921Test([IncludeDataSources(false, TestProvName.AllSqlServer)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1921")]
+		public void SchemaTableFunctionResultColumns([IncludeDataSources(false, TestProvName.AllSqlServer)] string context)
 		{
 			using var db = (DataConnection)GetDataContext(context);
 				var options = new GetSchemaOptions();
@@ -1780,19 +1779,20 @@ namespace Tests.DataProvider
 				}
 			}
 
-		[Test]
-		[ActiveIssue(449)]
-		public void Issue449Test([IncludeDataSources(false, TestProvName.AllNorthwind)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/449")]
+		[ActiveIssue(449, ErrorMessage = "Assert.That(proc.ResultException, Is.Null)",
+			Details = "the schema provider cannot describe the table function's result, so the procedure comes back carrying a ResultException.")]
+		public void SchemaTableFunctionWithFullTextPredicate([IncludeDataSources(false, TestProvName.AllNorthwind)] string context)
 		{
 			using var db = GetDataConnection(context);
 				db.Execute(@"
-IF EXISTS (SELECT * FROM sys.objects WHERE type = 'IF' AND name = 'Issue449')
-	BEGIN DROP FUNCTION Issue449
+IF EXISTS (SELECT * FROM sys.objects WHERE type = 'IF' AND name = 'FullTextTableFunction')
+	BEGIN DROP FUNCTION FullTextTableFunction
 END
 ");
 
 				db.Execute(@"
-CREATE FUNCTION dbo.Issue449( @s varchar(20) = '*')
+CREATE FUNCTION dbo.FullTextTableFunction( @s varchar(20) = '*')
 RETURNS TABLE
 AS
 	RETURN ( SELECT * FROM dbo.Categories WHERE CONTAINS( *, @s ) )
@@ -1804,7 +1804,7 @@ AS
 					.GetSchemaProvider()
 					.GetSchema(db, options);
 
-				var proc = schema.Procedures.FirstOrDefault(p => p.ProcedureName == "Issue449")!;
+				var proc = schema.Procedures.FirstOrDefault(p => p.ProcedureName == "FullTextTableFunction")!;
 				Assert.That(proc, Is.Not.Null);
 				using (Assert.EnterMultipleScope())
 				{
@@ -1814,58 +1814,56 @@ AS
 				}
 			}
 
-		#region Issue 1294
-
-		private void InitIssue1294(DataConnection db)
+		private void CreateSumTableFunction(DataConnection db)
 		{
-			CleanupIssue1294(db);
+			DropSumTableFunction(db);
 
 			using var _ = new DisableBaseline("test setup");
 
 			db.Execute(@"
-CREATE FUNCTION dbo.Issue1294(@p1 int, @p2 int)
+CREATE FUNCTION dbo.SumTableFunction(@p1 int, @p2 int)
 RETURNS TABLE
 AS
 	RETURN SELECT @p1 + @p2 as Id
 ");
 		}
 
-		private void CleanupIssue1294(DataConnection db)
+		private void DropSumTableFunction(DataConnection db)
 		{
 			using var _ = new DisableBaseline("test cleanup");
 
 			db.Execute(@"
-IF EXISTS (SELECT * FROM sys.objects WHERE type = 'IF' AND name = 'Issue1294')
+IF EXISTS (SELECT * FROM sys.objects WHERE type = 'IF' AND name = 'SumTableFunction')
 BEGIN
-	DROP FUNCTION Issue1294
+	DROP FUNCTION SumTableFunction
 END
 ");
 		}
 
-		public class Issue1294Table
+		public class SumTableFunctionResult
 		{
 			public int Id { get; set; }
 		}
 
-		[Sql.TableFunction("Issue1294", argIndices: new[] { 1, 2 })]
-		private static LinqToDB.ITable<Issue1294Table> GetPermissions(IDataContext db, int p1, int p2)
+		[Sql.TableFunction("SumTableFunction", argIndices: new[] { 1, 2 })]
+		private static LinqToDB.ITable<SumTableFunctionResult> GetPermissions(IDataContext db, int p1, int p2)
 		{
 			return db.TableFromExpression(() => GetPermissions(db, p1, p2));
 		}
 
-		[Sql.TableFunction("Issue1294", argIndices: new[] { 1, 2 })]
-		private static LinqToDB.ITable<Issue1294Table> GetPermissionsLiteral(IDataContext db, [ExprParameter(DoNotParameterize = true)] int p1, [ExprParameter(DoNotParameterize = true)] int p2)
+		[Sql.TableFunction("SumTableFunction", argIndices: new[] { 1, 2 })]
+		private static LinqToDB.ITable<SumTableFunctionResult> GetPermissionsLiteral(IDataContext db, [ExprParameter(DoNotParameterize = true)] int p1, [ExprParameter(DoNotParameterize = true)] int p2)
 		{
 			return db.TableFromExpression(() => GetPermissionsLiteral(db, p1, p2));
 		}
 
-		[Test]
-		public void Issue1294Test_Parameter([IncludeDataSources(false, TestProvName.AllSqlServer)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1294")]
+		public void TableFunctionParameters([IncludeDataSources(false, TestProvName.AllSqlServer)] string context)
 		{
 			using var db = GetDataConnection(context);
-			using var tb = db.CreateLocalTable<Issue1294Table>();
+			using var tb = db.CreateLocalTable<SumTableFunctionResult>();
 
-			InitIssue1294(db);
+			CreateSumTableFunction(db);
 
 			try
 			{
@@ -1873,7 +1871,7 @@ END
 				var p2 = 2;
 				var p11 = 3;
 
-				var q = db.GetTable<Issue1294Table>().Where(x => GetPermissions(db, p1, p2)
+				var q = db.GetTable<SumTableFunctionResult>().Where(x => GetPermissions(db, p1, p2)
 					.Select(x => x.Id)
 					.Union(GetPermissions(db, p11, p2).Select(x => x.Id)).Contains(x.Id));
 
@@ -1883,22 +1881,22 @@ END
 			}
 			finally
 			{
-				CleanupIssue1294(db);
+				DropSumTableFunction(db);
 			}
 		}
 
-		[Test]
-		public void Issue1294Test_Literal([IncludeDataSources(false, TestProvName.AllSqlServer)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1294")]
+		public void TableFunctionInlineConstants([IncludeDataSources(false, TestProvName.AllSqlServer)] string context)
 		{
 			using var db = GetDataConnection(context);
-			using var tb = db.CreateLocalTable<Issue1294Table>();
+			using var tb = db.CreateLocalTable<SumTableFunctionResult>();
 
-			InitIssue1294(db);
+			CreateSumTableFunction(db);
 
 			try
 
 			{
-				var q = db.GetTable<Issue1294Table>().Where(x => GetPermissions(db, 1, 2)
+				var q = db.GetTable<SumTableFunctionResult>().Where(x => GetPermissions(db, 1, 2)
 					.Select(x => x.Id)
 					.Union(GetPermissions(db, 1, 3).Select(x => x.Id)).Contains(x.Id));
 
@@ -1908,17 +1906,17 @@ END
 			}
 			finally
 			{
-				CleanupIssue1294(db);
+				DropSumTableFunction(db);
 			}
 		}
 
-		[Test]
-		public void Issue1294Test_LiteralByAttribute([IncludeDataSources(false, TestProvName.AllSqlServer)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1294")]
+		public void TableFunctionLiteralsByAttribute([IncludeDataSources(false, TestProvName.AllSqlServer)] string context)
 		{
 			using var db = GetDataConnection(context);
-			using var tb = db.CreateLocalTable<Issue1294Table>();
+			using var tb = db.CreateLocalTable<SumTableFunctionResult>();
 
-			InitIssue1294(db);
+			CreateSumTableFunction(db);
 
 			try
 			{
@@ -1926,7 +1924,7 @@ END
 				var p2 = 2;
 				var p11 = 3;
 
-				var q = db.GetTable<Issue1294Table>().Where(x => GetPermissionsLiteral(db, p1, p2)
+				var q = db.GetTable<SumTableFunctionResult>().Where(x => GetPermissionsLiteral(db, p1, p2)
 					.Select(x => x.Id)
 					.Union(GetPermissionsLiteral(db, p11, p2).Select(x => x.Id)).Contains(x.Id));
 
@@ -1936,17 +1934,17 @@ END
 			}
 			finally
 			{
-				CleanupIssue1294(db);
+				DropSumTableFunction(db);
 			}
 		}
 
-		[Test]
-		public void Issue1294Test_LiteralByHelper([IncludeDataSources(false, TestProvName.AllSqlServer)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1294")]
+		public void TableFunctionLiteralsByConstantHelper([IncludeDataSources(false, TestProvName.AllSqlServer)] string context)
 		{
 			using var db = GetDataConnection(context);
-			using var tb = db.CreateLocalTable<Issue1294Table>();
+			using var tb = db.CreateLocalTable<SumTableFunctionResult>();
 
-			InitIssue1294(db);
+			CreateSumTableFunction(db);
 
 			try
 			{
@@ -1954,7 +1952,7 @@ END
 				var p2 = 2;
 				var p11 = 3;
 
-				var q = db.GetTable<Issue1294Table>().Where(x => GetPermissions(db, Sql.Constant(p1), Sql.Constant(p2))
+				var q = db.GetTable<SumTableFunctionResult>().Where(x => GetPermissions(db, Sql.Constant(p1), Sql.Constant(p2))
 					.Select(x => x.Id)
 					.Union(GetPermissions(db, Sql.Constant(p11), Sql.Constant(p2)).Select(x => x.Id)).Contains(x.Id));
 
@@ -1964,21 +1962,21 @@ END
 			}
 			finally
 			{
-				CleanupIssue1294(db);
+				DropSumTableFunction(db);
 			}
 		}
 
-		[Test]
-		public void Issue1294Test_ParameterByHelper([IncludeDataSources(false, TestProvName.AllSqlServer)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1294")]
+		public void TableFunctionParametersByHelper([IncludeDataSources(false, TestProvName.AllSqlServer)] string context)
 		{
 			using var db = GetDataConnection(context);
-			using var tb = db.CreateLocalTable<Issue1294Table>();
+			using var tb = db.CreateLocalTable<SumTableFunctionResult>();
 
-			InitIssue1294(db);
+			CreateSumTableFunction(db);
 
 			try
 			{
-				var q = db.GetTable<Issue1294Table>().Where(x => GetPermissions(db, Sql.Parameter(2), Sql.Parameter(5))
+				var q = db.GetTable<SumTableFunctionResult>().Where(x => GetPermissions(db, Sql.Parameter(2), Sql.Parameter(5))
 					.Select(x => x.Id)
 					.Union(GetPermissions(db, Sql.Parameter(3), Sql.Parameter(4)).Select(x => x.Id)).Contains(x.Id));
 
@@ -1988,15 +1986,14 @@ END
 			}
 			finally
 			{
-				CleanupIssue1294(db);
+				DropSumTableFunction(db);
 			}
 		}
 
-		#endregion
-
-		[Test]
-		[ActiveIssue(1468)]
-		public void Issue1468Test([IncludeDataSources(false, TestProvName.AllSqlServer)] string context, [Values] bool useFmtOnly)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1468")]
+		[ActiveIssue(1468, ErrorMessage = "Assert.That(proc.ResultException, Is.Null)",
+			Details = "a procedure building a temporary table cannot be described, so it comes back carrying a ResultException. #1468 is closed; this shape is the residue.")]
+		public void SchemaProcedureWithTemporaryTable([IncludeDataSources(false, TestProvName.AllSqlServer)] string context, [Values] bool useFmtOnly)
 		{
 			using var db = GetDataConnection(context);
 				var options = new GetSchemaOptions();
@@ -2475,6 +2472,318 @@ DROP TABLE IF EXISTS TemporalTable3History
 			res[1].Text2.ShouldBe("Element тест2 Text2");
 			res[1].Text3.ShouldBe("Element тест1 Text3");
 			res[1].Text4.ShouldBe("Element тест2 Text4");
+		}
+
+		sealed class MixedCharsetCoalesceTable
+		{
+			[PrimaryKey]                                         public int     Id { get; set; }
+			[Column(DataType = DataType.VarChar,  Length = 10)]  public string? V  { get; set; }
+			[Column(DataType = DataType.VarChar,  Length = 100)] public string? V2 { get; set; }
+			[Column(DataType = DataType.NVarChar, Length = 100)] public string? N  { get; set; }
+		}
+
+		/// <summary>
+		/// A COALESCE of varchar and nvarchar is nvarchar, so the literal compared with it stays Unicode.
+		/// </summary>
+		[Test]
+		public void MixedCharsetCoalesceComparedWithUnicodeLiteral([IncludeDataSources(true, TestProvName.AllSqlServer)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable<MixedCharsetCoalesceTable>([new() { Id = 1, V = null, N = "Ж" }]);
+
+			var pair = tb.Count(r => (r.V ?? r.N) == "Ж");
+
+			pair.ShouldBe(1);
+
+			var nvarcharLast = tb.Count(r => (r.V2 ?? r.V ?? r.N) == "Ж");
+
+			nvarcharLast.ShouldBe(1);
+
+			var nvarcharMiddle = tb.Count(r => (r.V ?? r.N ?? r.V2) == "Ж");
+
+			nvarcharMiddle.ShouldBe(1);
+
+			var nested = tb.Count(r => ((r.V ?? r.N) ?? r.V2) == "Ж");
+
+			nested.ShouldBe(1);
+
+			var throughSubQuery = tb
+				.Select(r => new { X = r.V ?? r.N, r.V2 })
+				.AsSubQuery()
+				.Count(x => (x.X ?? x.V2) == "Ж");
+
+			throughSubQuery.ShouldBe(1);
+		}
+
+		sealed class DateTimeReadBackTable
+		{
+			[PrimaryKey]                           public int       Id { get; set; }
+			[Column(DataType = DataType.DateTime)] public DateTime  D  { get; set; }
+			[Column(DataType = DataType.DateTime)] public DateTime? ND { get; set; }
+		}
+
+		/// <summary>
+		/// A <c>datetime</c> value read back compares equal to MIN/MAX/COALESCE over its column: the parameter takes the
+		/// column's type, as it does beside the column itself, rather than a <c>datetime2</c> that misses the 1/300 s step.
+		/// </summary>
+		[Test]
+		public void DateTimeReadBackComparedWithComputedValue([IncludeDataSources(true, TestProvName.AllSqlServer)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable<DateTimeReadBackTable>([new() { Id = 1, D = new DateTime(2026, 6, 1, 10, 0, 0, 3) }]);
+
+			var value = tb
+				.Select(r => r.D)
+				.Single();
+
+			var column = tb.Count(r => r.D == value);
+
+			column.ShouldBe(1);
+
+			var max = tb
+				.GroupBy(r => r.Id)
+				.Count(g => g.Max(r => r.D) == value);
+
+			max.ShouldBe(1);
+
+			var min = tb
+				.GroupBy(r => r.Id)
+				.Count(g => g.Min(r => r.D) == value);
+
+			min.ShouldBe(1);
+
+			var coalesce = tb.Count(r => (r.ND ?? r.D) == value);
+
+			coalesce.ShouldBe(1);
+		}
+
+		static readonly DateTime CteSetOperationValue = new(2026, 6, 1, 10, 0, 0, 3);
+
+		/// <summary>
+		/// A <c>datetime</c> column read through both branches of a set operation over one CTE is still a stored column:
+		/// a literal compared with it takes the column's type, so the 1/300 s step matches.
+		/// </summary>
+		[Test]
+		public void CteSetOperationColumnComparedWithLiteral([IncludeDataSources(true, TestProvName.AllSqlServer2008Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable<DateTimeReadBackTable>(
+			[
+				new() { Id = 1, D = CteSetOperationValue },
+				new() { Id = 2, D = CteSetOperationValue },
+			]);
+
+			var cte = tb.AsCte();
+
+			var union = cte
+				.Where(r => r.Id == 1)
+				.Concat(cte.Where(r => r.Id == 2))
+				.AsCte();
+
+			var count = union.Count(r => r.D == CteSetOperationValue);
+
+			count.ShouldBe(2);
+		}
+
+		sealed class RecursiveDateTimeRow
+		{
+			public int Id    { get; set; }
+			public int Level { get; set; }
+
+			[Column(DataType = DataType.DateTime)] public DateTime D { get; set; }
+		}
+
+		/// <summary>
+		/// A <c>datetime</c> column carried through a recursive CTE is still a stored column: a literal compared with it,
+		/// alone or in an IN list, takes the column's type, so the 1/300 s step matches.
+		/// </summary>
+		[Test]
+		public void RecursiveCteColumnComparedWithLiteral([IncludeDataSources(true, TestProvName.AllSqlServer2008Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable<DateTimeReadBackTable>(
+			[
+				new() { Id = 1, D = CteSetOperationValue },
+			]);
+
+			var cte = db.GetCte<RecursiveDateTimeRow>(previous =>
+				tb
+					.Select(r => new RecursiveDateTimeRow { Id = r.Id, Level = 0, D = r.D })
+					.Concat(
+						from p in previous
+						where p.Level < 1
+						select new RecursiveDateTimeRow { Id = p.Id, Level = p.Level + 1, D = p.D }));
+
+			var equal = cte.Count(r => r.D == CteSetOperationValue);
+
+			equal.ShouldBe(2);
+
+			var inList = cte.Count(r => r.D.In(CteSetOperationValue));
+
+			inList.ShouldBe(2);
+
+			var values = new[] { CteSetOperationValue };
+
+			var captured = cte.Count(r => values.Contains(r.D));
+
+			captured.ShouldBe(2);
+		}
+
+		[Table("person")]
+		sealed class LowerCasePerson
+		{
+			[Column("PersonID")] public int ID { get; set; }
+		}
+
+		// Guards the SqlServer.CS test database setup: case-sensitive data and catalog, sequential access mode.
+		[Test]
+		public void CaseSensitiveCatalogConfiguration([IncludeDataSources(false, TestProvName.AllSqlServerCaseSensitiveCatalog)] string context)
+		{
+			using var db = GetDataConnection(context);
+
+			db.DataProvider.Name.ShouldBe(ProviderName.SqlServer2025);
+			db.Options.LinqOptions.OptimizeForSequentialAccess.ShouldBeTrue();
+
+			db.Execute<string>("SELECT collation_name FROM sys.databases WHERE database_id = DB_ID()")
+				.ShouldContain("_CS_", Case.Sensitive);
+			db.Execute<string>("SELECT catalog_collation_type_desc FROM sys.databases WHERE database_id = DB_ID()")
+				.ShouldBe("DATABASE_DEFAULT");
+			db.Execute<string>("SELECT containment_desc FROM sys.databases WHERE database_id = DB_ID()")
+				.ShouldBe("NONE");
+
+			var act = () => db
+				.GetTable<LowerCasePerson>()
+				.ToList();
+
+			act.ShouldThrow<Exception>()
+				.Message.ShouldContain("Invalid object name");
+		}
+
+		// Guards the SqlServer.Contained test database setup: contained database with case-sensitive data.
+		[Test]
+		public void ContainedConfiguration([IncludeDataSources(false, TestProvName.AllSqlServerContained)] string context)
+		{
+			using var db = GetDataConnection(context);
+
+			db.DataProvider.Name.ShouldBe(ProviderName.SqlServer2025);
+			db.Options.LinqOptions.OptimizeForSequentialAccess.ShouldBeFalse();
+
+			db.Execute<string>("SELECT collation_name FROM sys.databases WHERE database_id = DB_ID()")
+				.ShouldContain("_CS_", Case.Sensitive);
+			db.Execute<string>("SELECT containment_desc FROM sys.databases WHERE database_id = DB_ID()")
+				.ShouldBe("PARTIAL");
+		}
+
+		public class TemporalPrecisionModel
+		{
+			#region Specified default values
+			// Expect: "DateTime2"
+			[Column(DataType = DataType.DateTime2, Precision = 7), NotNull]
+			public DateTime TestDateTime2 { get; set; }
+
+			// Expect: "DateTimeOffset"
+			[Column(DataType = DataType.DateTimeOffset, Precision = 7), NotNull]
+			public DateTimeOffset TestDateTimeOffset { get; set; }
+
+			// Expect: "Time"
+			[Column(DataType = DataType.Time, Precision = 7), NotNull]
+			public TimeSpan TestTime { get; set; }
+			#endregion
+
+			// Expect: "DateTime2"
+			[Column(DataType = DataType.DateTime2), NotNull]
+			public DateTime TestDefaultPrecision { get; set; }
+
+			// Expect: "DateTime2(0)"
+			[Column(DataType = DataType.DateTime2, Precision = 0), NotNull]
+			public DateTime TestNonDefaultPrecision { get; set; }
+
+			// Expect: "DateTime2(1)"
+			[Column(DataType = DataType.DateTime2, Precision = 1), NotNull]
+			public DateTime TestNonZeroPrecision { get; set; }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1721")]
+		public void CreateTempTableGeneratesDateTimePrecisionTypes([IncludeDataSources(TestProvName.AllSqlServer2008Plus)] string context)
+		{
+			// Create table and get SQL.
+			string createSQL = "";
+			using (var db = (DataConnection)GetDataContext(context))
+			{
+				createSQL = GetCreateTableSQL<TemporalPrecisionModel>(db);
+			}
+
+			// Parse field name and data type from SQL.
+			var fields = GetFieldDataTypes(createSQL);
+			Assert.That(fields, Has.Count.EqualTo(6));
+			using (Assert.EnterMultipleScope())
+			{
+				// Check that correct data types were generated.
+				Assert.That(fields["TestDateTime2"], Is.EqualTo("DateTime2"));
+				Assert.That(fields["TestDateTimeOffset"], Is.EqualTo("DateTimeOffset"));
+				Assert.That(fields["TestTime"], Is.EqualTo("Time"));
+				Assert.That(fields["TestDefaultPrecision"], Is.EqualTo("DateTime2"));
+				Assert.That(fields["TestNonDefaultPrecision"], Is.EqualTo("DateTime2(0)"));
+				Assert.That(fields["TestNonZeroPrecision"], Is.EqualTo("DateTime2(1)"));
+			}
+		}
+
+		/// <summary>
+		/// Create temporary table and return generated SQL.
+		/// </summary>
+		/// <typeparam name="T">Type of table to create.</typeparam>
+		/// <param name="connection"><see cref="DataConnection"/> to create temporary table in.</param>
+		/// <returns>SQL used to create the table.</returns>
+		private static string GetCreateTableSQL<T>(DataConnection connection)
+			where T : class
+		{
+			using var temp = connection.CreateTempTable<T>();
+			return connection.LastQuery!;
+		}
+
+		static Regex FieldRE = new Regex(@"^\s+\[?([^\] ]+)\]?\s+([^ ]*(?:Time|Date)[^ ]*)\s+(NOT NULL|NULL),?$", RegexOptions.Multiline | RegexOptions.IgnoreCase);
+
+		/// <summary>
+		/// Parse CREATE TABLE SQL statement to extract field name and data type.
+		/// </summary>
+		/// <param name="sql">CREATE TABLE SQL statement.</param>
+		/// <returns><see cref="Dictionary{String, String}"/> of data type keyed by field name.</returns>
+		static Dictionary<string, string> GetFieldDataTypes(string sql)
+		{
+			var fields =
+				sql.Replace("\r\n", "\n").Split('\n')
+				.Select(_ => FieldRE.Match(_))
+				.Where(_ => _.Success && _.Groups.Count >= 3)
+				.Select(_ => new { Field = _.Groups[1].Value, DataType = _.Groups[2].Value });
+
+			return fields.ToDictionary(_ => _.Field, _ => _.DataType);
+		}
+
+		[Table(Name="AllTypes2")]
+		sealed class DateTimeOffsetStorageEntity
+		{
+			[Column(DbType="int"), PrimaryKey, Identity]
+			public int ID { get; set; }
+
+			private DateTimeOffset? _dateTime;
+
+			[Column("datetimeoffsetDataType", DbType="datetimeoffset(7)", Storage = "_dateTime"), Nullable]
+			public DateTime? DateTime
+			{
+				get
+				{
+					return _dateTime == null ? (DateTime?)null : _dateTime.Value.DateTime;
+				}
+			}
+		}
+
+		[Test]
+		public void DateTimeOffsetColumnReadThroughStorageField([IncludeDataSources(TestProvName.AllSqlServer2008Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+			var dt = db.GetTable<DateTimeOffsetStorageEntity>().First(t => t.ID == 2);
+			Assert.That(dt, Is.Not.Null);
+			Assert.That(dt.DateTime, Is.Not.Null);
 		}
 	}
 }

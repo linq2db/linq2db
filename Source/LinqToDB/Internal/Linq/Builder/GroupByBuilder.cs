@@ -364,6 +364,8 @@ namespace LinqToDB.Internal.Linq.Builder
 				{
 					if (Body.Type != path.Type && flags.IsSql())
 					{
+						using var outside = Builder.UsingOutsideProjectionValue();
+
 						var resultExpr = Builder.BuildSqlExpression(this, Body);
 						return resultExpr;
 					}
@@ -388,7 +390,9 @@ namespace LinqToDB.Internal.Linq.Builder
 						? BuildPurpose.Expand
 						: BuildPurpose.Sql;
 
-					result = Builder.BuildSqlExpression(this, result, keyPurpose, !flags.IsExpression() ? BuildFlags.ForKeys : BuildFlags.None);
+					// The key is the GROUP BY's: a value of the projection reads it, it is not calculated for it.
+					using (Builder.UsingOutsideProjectionValue())
+						result = Builder.BuildSqlExpression(this, result, keyPurpose, !flags.IsExpression() ? BuildFlags.ForKeys : BuildFlags.None);
 
 					if (result is SqlErrorExpression)
 						return SqlErrorExpression.EnsureError(result, path.Type);
@@ -485,13 +489,13 @@ namespace LinqToDB.Internal.Linq.Builder
 
 				if (isSameContext)
 				{
-					if (flags.IsRoot() || flags.IsTraverse() || flags.IsAggregationRoot() || flags.IsSubquery() || flags.IsExtractProjection())
+					if (flags.IsRoot() || flags.IsAggregationRoot() || flags.IsSubquery() || flags.IsExtractProjection())
 						return path;
 				}
 
 				if (isSameContext)
 				{
-					if (flags.IsExpand() && !flags.IsSql())
+					if (flags.IsExpand())
 					{
 						if (flags.IsMemberRoot())
 							return path;
@@ -754,7 +758,7 @@ namespace LinqToDB.Internal.Linq.Builder
 						get
 						{
 							if (_grouped == null)
-								throw new InvalidOperationException("Enumeration not started.");
+								throw new InvalidOperationException(ErrorHelper.Error_EnumerationNotStarted);
 
 							if (_current == null)
 								throw new InvalidOperationException("Enumeration returned no result.");

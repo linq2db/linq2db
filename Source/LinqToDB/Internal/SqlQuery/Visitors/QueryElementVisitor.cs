@@ -59,6 +59,15 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 		protected virtual bool ShouldReplace(IQueryElement element) => false;
 
 		/// <summary>
+		/// Whether a previously registered replacement of <paramref name="element"/> may be replayed from the
+		/// transformation map on a later visit. An element whose replacement is lowered or reduced further after it is
+		/// registered would resurface in its un-reduced intermediate form if replayed; such elements return
+		/// <see langword="false"/> in a derived visitor and are re-derived on each visit instead. Defaults to
+		/// <see langword="true"/>.
+		/// </summary>
+		protected virtual bool IsReplaceable(IQueryElement element) => true;
+
+		/// <summary>
 		/// Called by visitor on node replacement in <see cref="VisitMode.Transform"/> mode.
 		/// Descendant visitor could overload it to react to node cloning.
 		/// </summary>
@@ -214,6 +223,16 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 		}
 
 		/// <summary>
+		/// Visit of a single <c>PARTITION BY</c> item of <see cref="SqlExtendedFunction"/>. Unlike <c>ORDER BY</c>
+		/// items, which are <see cref="SqlWindowOrderItem"/> and get their own visitor, partition items are plain
+		/// expressions — this hook gives derived visitors the owning function as context.
+		/// </summary>
+		protected virtual ISqlExpression VisitSqlExtendedFunctionPartition(SqlExtendedFunction function, ISqlExpression partition)
+		{
+			return (ISqlExpression)Visit(partition);
+		}
+
+		/// <summary>
 		/// Visitor for <see cref="SqlExtendedFunction"/>.
 		/// </summary>
 		protected internal virtual IQueryElement VisitSqlExtendedFunction(SqlExtendedFunction element)
@@ -224,7 +243,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 				{
 					VisitElements(element.Arguments, VisitMode.ReadOnly);
 					VisitElements(element.WithinGroup, VisitMode.ReadOnly);
-					VisitElements(element.PartitionBy, VisitMode.ReadOnly);
+					VisitElements(element.PartitionBy, VisitMode.ReadOnly, p => VisitSqlExtendedFunctionPartition(element, p));
 					VisitElements(element.OrderBy, VisitMode.ReadOnly);
 					Visit(element.FrameClause);
 					Visit(element.Filter);
@@ -236,7 +255,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 					element.Modify(
 						VisitElements(element.Arguments, VisitMode.Modify),
 						VisitElements(element.WithinGroup, VisitMode.Modify),
-						VisitElements(element.PartitionBy, VisitMode.Modify),
+						VisitElements(element.PartitionBy, VisitMode.Modify, p => VisitSqlExtendedFunctionPartition(element, p)),
 						VisitElements(element.OrderBy, VisitMode.Modify),
 						(SqlSearchCondition?)Visit(element.Filter),
 						(SqlFrameClause?)Visit(element.FrameClause),
@@ -247,7 +266,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 				{
 					var arguments   = VisitElements(element.Arguments, VisitMode.Transform);
 					var withinGroup = VisitElements(element.WithinGroup, VisitMode.Transform);
-					var partitionBy = VisitElements(element.PartitionBy, VisitMode.Transform);
+					var partitionBy = VisitElements(element.PartitionBy, VisitMode.Transform, p => VisitSqlExtendedFunctionPartition(element, p));
 					var orderBy     = VisitElements(element.OrderBy, VisitMode.Transform);
 					var frameClause = (SqlFrameClause?)Visit(element.FrameClause);
 					var filter      = (SqlSearchCondition?)Visit(element.Filter);
@@ -1735,6 +1754,57 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			return element;
 		}
 
+		protected internal virtual IQueryElement VisitSqlObjectNameExpression(SqlObjectNameExpression element)
+		{
+			return element;
+		}
+
+		protected internal virtual IQueryElement VisitSqlRawStatement(SqlRawStatement element)
+		{
+			switch (GetVisitMode(element))
+			{
+				case VisitMode.ReadOnly:
+				{
+					Visit(element.Tag);
+					Visit(element.Expression);
+					VisitElements(element.SqlQueryExtensions, VisitMode.ReadOnly);
+					break;
+				}
+				case VisitMode.Modify:
+				{
+					element.Tag        = (SqlComment?)Visit(element.Tag);
+					element.Expression = (ISqlExpression)Visit(element.Expression)!;
+					VisitElements(element.SqlQueryExtensions, VisitMode.Modify);
+					break;
+				}
+				case VisitMode.Transform:
+				{
+					var tag        = (SqlComment?)Visit(element.Tag);
+					var expression = (ISqlExpression)Visit(element.Expression)!;
+					var ext        = VisitElements(element.SqlQueryExtensions, VisitMode.Transform);
+
+					if (ShouldReplace(element)                           ||
+					    !ReferenceEquals(element.Tag, tag)               ||
+					    !ReferenceEquals(element.Expression, expression) ||
+					    element.SqlQueryExtensions != ext)
+					{
+						return NotifyReplaced(
+							new SqlRawStatement(expression)
+							{
+								Tag                = tag,
+								SqlQueryExtensions = element.SqlQueryExtensions != ext ? ext : ext?.ToList(),
+							}, element);
+					}
+
+					break;
+				}
+				default:
+					return ThrowInvalidVisitModeException();
+			}
+
+			return element;
+		}
+
 		protected internal virtual IQueryElement VisitSqlOrderByClause(SqlOrderByClause element)
 		{
 			switch (GetVisitMode(element))
@@ -3021,6 +3091,8 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 		protected internal virtual IQueryElement VisitSqlDataType(SqlDataType element) => element;
 
 		protected internal virtual IQueryElement VisitSqlValue(SqlValue element) => element;
+
+		protected internal virtual IQueryElement VisitSqlDefaultValueExpression(SqlDefaultValueExpression element) => element;
 
 		protected internal virtual IQueryElement VisitSqlBinaryExpression(SqlBinaryExpression element)
 		{

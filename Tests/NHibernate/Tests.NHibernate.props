@@ -12,7 +12,8 @@
 		<PackageReference Include="NHibernate" />
 		<PackageReference Include="FluentNHibernate" />
 		<PackageReference Include="Microsoft.Data.Sqlite" />
-		<PackageReference Include="SourceGear.sqlite3" />
+		<!--the native Microsoft.Data.Sqlite loads; explicit because transitive pinning is off-->
+		<PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" />
 		<PackageReference Include="System.Data.SQLite.Core" />
 		<PackageReference Include="Microsoft.Data.SqlClient" />
 		<PackageReference Include="Npgsql" />

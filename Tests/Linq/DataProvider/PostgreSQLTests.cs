@@ -1,12 +1,14 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Data.Linq;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Numerics;
+using System.Reflection;
 using System.Threading.Tasks;
 using System.Xml;
 using System.Xml.Linq;
@@ -18,6 +20,7 @@ using LinqToDB.Data;
 using LinqToDB.DataProvider;
 using LinqToDB.DataProvider.PostgreSQL;
 using LinqToDB.Internal.Common;
+using LinqToDB.Internal.Linq;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Mapping;
 using LinqToDB.SchemaProvider;
@@ -40,6 +43,10 @@ using NUnit.Framework.Internal.Builders;
 using Shouldly;
 
 using Tests.Model;
+
+using FormattableStringFactory = System.Runtime.CompilerServices.FormattableStringFactory;
+using JsonSerializer = System.Text.Json.JsonSerializer;
+using JsonSerializerOptions = System.Text.Json.JsonSerializerOptions;
 
 namespace Tests.DataProvider
 {
@@ -320,6 +327,98 @@ namespace Tests.DataProvider
 				Assert.That(conn.Execute<DateTime?>("SELECT Cast('2012-12-12' as date)"), Is.EqualTo(dateTime));
 				Assert.That(conn.Execute<DateTime>("SELECT :p", DataParameter.Date("p", dateTime)), Is.EqualTo(dateTime));
 				Assert.That(conn.Execute<DateTime?>("SELECT :p", new DataParameter("p", dateTime, DataType.Date)), Is.EqualTo(dateTime));
+			}
+		}
+
+		[Table]
+		sealed class TimeColumnTable
+		{
+			[PrimaryKey]                 public int      Id   { get; set; }
+			[Column(DbType = "time")]    public TimeSpan Time { get; set; }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6077")]
+		public void ReadTimeAsTimeSpanScalar([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			db
+				.Execute<TimeSpan>("SELECT Cast('12:12:12' as time)")
+				.ShouldBe(new TimeSpan(12, 12, 12));
+
+			db
+				.Execute<TimeSpan?>("SELECT Cast('12:12:12' as time)")
+				.ShouldBe(new TimeSpan(12, 12, 12));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6077")]
+		public void ReadTimeAsTimeSpanEntity([IncludeDataSources(true, TestProvName.AllPostgreSQL)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable([new TimeColumnTable { Id = 1, Time = new TimeSpan(12, 12, 12) }]);
+
+			table
+				.Single()
+				.Time
+				.ShouldBe(new TimeSpan(12, 12, 12));
+		}
+
+#if NET8_0_OR_GREATER
+		// net462 tests run Npgsql 8, which returns DateTime for date, so the string carries a time part there.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6077")]
+		public void ReadDateAsString([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			db
+				.Execute<string>("SELECT Cast('2012-12-12' as date)")
+				.ShouldBe("2012-12-12");
+		}
+#endif
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6077")]
+		public void ReadTimeAsDateTime([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			db
+				.Execute<DateTime>("SELECT Cast('12:12:12' as time)")
+				.ShouldBe(new DateTime(1, 1, 1, 12, 12, 12));
+
+			db
+				.Execute<DateTime?>("SELECT Cast('12:12:12' as time)")
+				.ShouldBe(new DateTime(1, 1, 1, 12, 12, 12));
+		}
+
+		[Table]
+		sealed class SkipLockedTable
+		{
+			[Column] public int Value { get; set; }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6137")]
+		public void ForUpdateSkipLockedHintByVersion([Values] PostgreSQLVersion version)
+		{
+			if (version == PostgreSQLVersion.AutoDetect)
+				return;
+
+			using var db = new DataConnection(new DataOptions()
+				.UseConnectionString(PostgreSQLTools.GetDataProvider(version), "Server=localhost"));
+
+			var sql = db.GetTable<SkipLockedTable>()
+				.AsPostgreSQL()
+				.ForUpdateSkipLockedHint()
+				.ToSqlQuery()
+				.Sql;
+
+			if (version is PostgreSQLVersion.v92 or PostgreSQLVersion.v93)
+			{
+				sql.ShouldContain(PostgreSQLHints.ForUpdate);
+				sql.ShouldNotContain(PostgreSQLHints.SkipLocked);
+			}
+			else
+			{
+				sql.ShouldContain($"{PostgreSQLHints.ForUpdate} {PostgreSQLHints.SkipLocked}");
 			}
 		}
 
@@ -771,8 +870,8 @@ namespace Tests.DataProvider
 			public string? cdni_cd_cod_numero_item1;
 		}
 
-		[Test]
-		public void Issue140([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/140")]
+		public void QueryIntColumnIntoStringField([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
 		{
 			using var db = GetDataContext(context);
 			var list = db.Query<TestTeamplate>("select 1 as cdni_cd_cod_numero_item1").ToList();
@@ -1384,7 +1483,10 @@ namespace Tests.DataProvider
 			Assert.That(result, Is.EqualTo(124));
 		}
 
-		[ActiveIssue("Functionality not implemented yet")]
+		// Fragment stops before the system type: that renders as an assembly-qualified name carrying the assembly
+		// version, which would stop matching at the next version bump.
+		[ActiveIssue(ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "Database column type cannot be determined automatically and must be specified explicitly for system type",
+			Details = "no-issue: functionality not implemented yet - a dynamic record function's column types cannot be inferred.")]
 		[Test]
 		public void TestDynamicRecordFunction([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
 		{
@@ -1404,7 +1506,8 @@ namespace Tests.DataProvider
 			}
 		}
 
-		[ActiveIssue("Functionality not implemented yet")]
+		[ActiveIssue(ErrorTypeName = "System.ArgumentException", ErrorMessage = "is a generic method definition",
+			Details = "no-issue: Functionality not implemented yet - the builder is handed the open generic method definition and never closes it. Nothing on the tracker covers it.")]
 		[Test]
 		public void TestDynamicTableFunction([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
 		{
@@ -1489,73 +1592,67 @@ namespace Tests.DataProvider
 		}
 
 		[Test]
+		[NoBaselines("Output (datetime format) is culture-/system-dependent")]
 		public void TestCustomType([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
 		{
-			using (new DisableBaseline("Output (datetime format) is culture-/system-dependent"))
-			using (var db = GetDataContext(context, CreateRangesMapping()))
-			using (var table = db.CreateLocalTable<TableWithDateRanges>())
+			using var db = GetDataContext(context, CreateRangesMapping());
+			using var table = db.CreateLocalTable<TableWithDateRanges>();
+			var date = TestData.DateTimeUtc;
+			var range1 = new SomeRange<DateTime>(date, null);
+			var range2 = new SomeRange<DateTime>(date.AddDays(1), null);
+			db.Insert(new TableWithDateRanges
 			{
-				var date = TestData.DateTimeUtc;
-				var range1 = new SomeRange<DateTime>(date, null);
-				var range2 = new SomeRange<DateTime>(date.AddDays(1), null);
-				db.Insert(new TableWithDateRanges
-				{
-					SimpleRange       = range1,
-					RangeWithTimeZone = range2,
-				});
-			}
+				SimpleRange       = range1,
+				RangeWithTimeZone = range2,
+			});
 		}
 
 		[Test]
+		[NoBaselines("Output (datetime format) is culture-/system-dependent")]
 		public void TestCustomTypeBulkCopy([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
 		{
-			using (new DisableBaseline("Output (datetime format) is culture-/system-dependent"))
-			using (var db = (DataConnection)GetDataContext(context, CreateRangesMapping()))
-			using (var table = db.CreateLocalTable<TableWithDateRanges>())
+			using var db = (DataConnection)GetDataContext(context, CreateRangesMapping());
+			using var table = db.CreateLocalTable<TableWithDateRanges>();
+			var date = TestData.DateTimeUtc;
+
+			var items = Enumerable.Range(1, 100).Select(i =>
 			{
-				var date = TestData.DateTimeUtc;
-
-				var items = Enumerable.Range(1, 100).Select(i =>
+				var range1 = new SomeRange<DateTime>(date.AddDays(i), date.AddDays(i + 1));
+				var range2 = new SomeRange<DateTime>(date.AddDays(i), date.AddDays(i + 1));
+				return new TableWithDateRanges
 				{
-					var range1 = new SomeRange<DateTime>(date.AddDays(i), date.AddDays(i + 1));
-					var range2 = new SomeRange<DateTime>(date.AddDays(i), date.AddDays(i + 1));
-					return new TableWithDateRanges
-					{
-						SimpleRange = range1,
-						RangeWithTimeZone = range2,
-					};
-				});
+					SimpleRange = range1,
+					RangeWithTimeZone = range2,
+				};
+			});
 
-				db.BulkCopy(items);
+			db.BulkCopy(items);
 
-				var loadedItems = table.ToArray();
-			}
+			var loadedItems = table.ToArray();
 		}
 
 		[Test]
+		[NoBaselines("Output (datetime format) is culture-/system-dependent")]
 		public async Task TestCustomTypeBulkCopyAsync([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
 		{
-			using (new DisableBaseline("Output (datetime format) is culture-/system-dependent"))
-			using (var db = (DataConnection)GetDataContext(context, CreateRangesMapping()))
-			using (var table = db.CreateLocalTable<TableWithDateRanges>())
+			using var db = (DataConnection)GetDataContext(context, CreateRangesMapping());
+			using var table = db.CreateLocalTable<TableWithDateRanges>();
+			var date = TestData.DateTimeUtc;
+
+			var items = Enumerable.Range(1, 100).Select(i =>
 			{
-				var date = TestData.DateTimeUtc;
-
-				var items = Enumerable.Range(1, 100).Select(i =>
+				var range1 = new SomeRange<DateTime>(date.AddDays(i), date.AddDays(i + 1));
+				var range2 = new SomeRange<DateTime>(date.AddDays(i), date.AddDays(i + 1));
+				return new TableWithDateRanges
 				{
-					var range1 = new SomeRange<DateTime>(date.AddDays(i), date.AddDays(i + 1));
-					var range2 = new SomeRange<DateTime>(date.AddDays(i), date.AddDays(i + 1));
-					return new TableWithDateRanges
-					{
-						SimpleRange = range1,
-						RangeWithTimeZone = range2,
-					};
-				});
+					SimpleRange = range1,
+					RangeWithTimeZone = range2,
+				};
+			});
 
-				await db.BulkCopyAsync(items);
+			await db.BulkCopyAsync(items);
 
-				var loadedItems = table.ToArray();
-			}
+			var loadedItems = table.ToArray();
 		}
 
 		[Table]
@@ -1873,6 +1970,56 @@ namespace Tests.DataProvider
 			}
 		}
 
+		sealed class BulkCopyTimeoutTable
+		{
+			[Column] public int     Id    { get; set; }
+			[Column] public string? Value { get; set; }
+		}
+
+		public enum BulkCopyTimeoutMode
+		{
+			Sync,
+			Async,
+			AsyncEnumerable,
+		}
+
+		[Test]
+		public async Task BulkCopyTimeoutAppliesToAllBatches(
+			[IncludeDataSources(TestProvName.AllPostgreSQL)] string context,
+			[Values]                                         BulkCopyTimeoutMode mode,
+			[Values(5, 15)]                                  int rows)
+		{
+			var connectionString = new NpgsqlConnectionStringBuilder(GetConnectionString(context)) { CommandTimeout = 1 }.ConnectionString;
+
+			using var db    = (DataConnection)GetDataContext(context, o => o.UseConnectionString(GetDataProvider(context), connectionString));
+			using var table = db.CreateLocalTable<BulkCopyTimeoutTable>(tableOptions: TableOptions.IsTemporary);
+
+			// each COPY statement outlives the 1s connection command timeout
+			db.Execute("CREATE FUNCTION pg_temp.bulkcopy_timeout_slow() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(1.5); RETURN NULL; END $$");
+			db.Execute($"CREATE TRIGGER bulkcopy_timeout_slow_trg AFTER INSERT ON \"{nameof(BulkCopyTimeoutTable)}\" FOR EACH STATEMENT EXECUTE PROCEDURE pg_temp.bulkcopy_timeout_slow()");
+
+			var options = new BulkCopyOptions { BulkCopyType = BulkCopyType.ProviderSpecific, BulkCopyTimeout = 0, MaxBatchSize = 10 };
+			var items   = Enumerable.Range(1, rows).Select(i => new BulkCopyTimeoutTable { Id = i, Value = "x" }).ToList();
+
+			switch (mode)
+			{
+				case BulkCopyTimeoutMode.Sync           : table.BulkCopy(options, items);                                 break;
+				case BulkCopyTimeoutMode.Async          : await table.BulkCopyAsync(options, items);                      break;
+				case BulkCopyTimeoutMode.AsyncEnumerable: await table.BulkCopyAsync(options, AsAsyncEnumerable(items));   break;
+			}
+
+			table.Count().ShouldBe(rows);
+
+			static async IAsyncEnumerable<BulkCopyTimeoutTable> AsAsyncEnumerable(IEnumerable<BulkCopyTimeoutTable> source)
+			{
+				foreach (var item in source)
+				{
+					await Task.Yield();
+					yield return item;
+				}
+			}
+		}
+
 		public class NpgsqlTableWithDateRanges
 		{
 			[Column]
@@ -1893,121 +2040,115 @@ namespace Tests.DataProvider
 		}
 
 		[Test]
+		[NoBaselines("Output (datetime format) is culture-/system-dependent")]
 		public void TestRange([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
 		{
-			using (new DisableBaseline("Output (datetime format) is culture-/system-dependent"))
-			using (var db = GetDataContext(context))
-			using (var table = db.CreateLocalTable<NpgsqlTableWithDateRanges>())
+			using var db = GetDataContext(context);
+			using var table = db.CreateLocalTable<NpgsqlTableWithDateRanges>();
+			var range1 = new NpgsqlRange<DateTime>(new DateTime(2000, 2, 3), true, new DateTime(2000, 3, 3), true);
+			var range2 = new NpgsqlRange<DateTime>(new DateTime(2000, 2, 3), false, new DateTime(2000, 3, 3), false);
+			var range3 = new NpgsqlRange<DateTime>(new DateTime(2000, 2, 3, 4, 5, 6), new DateTime(2000, 4, 3, 4, 5, 6));
+			var range4 = new NpgsqlRange<DateTime>(new DateTime(2000, 4, 3, 4, 5, 6, DateTimeKind.Utc), new DateTime(2000, 5, 3, 4, 5, 6, DateTimeKind.Utc));
+			db.Insert(new NpgsqlTableWithDateRanges
 			{
-				var range1 = new NpgsqlRange<DateTime>(new DateTime(2000, 2, 3), true, new DateTime(2000, 3, 3), true);
-				var range2 = new NpgsqlRange<DateTime>(new DateTime(2000, 2, 3), false, new DateTime(2000, 3, 3), false);
-				var range3 = new NpgsqlRange<DateTime>(new DateTime(2000, 2, 3, 4, 5, 6), new DateTime(2000, 4, 3, 4, 5, 6));
-				var range4 = new NpgsqlRange<DateTime>(new DateTime(2000, 4, 3, 4, 5, 6, DateTimeKind.Utc), new DateTime(2000, 5, 3, 4, 5, 6, DateTimeKind.Utc));
-				db.Insert(new NpgsqlTableWithDateRanges
-				{
-					DateRangeInclusive = range1,
-					DateRangeExclusive = range2,
-					TSRange            = range3,
-					TSTZRange          = range4,
-				});
+				DateRangeInclusive = range1,
+				DateRangeExclusive = range2,
+				TSRange            = range3,
+				TSTZRange          = range4,
+			});
 
-				var record = table.Single();
-				using (Assert.EnterMultipleScope())
-				{
-					Assert.That(record.DateRangeInclusive, Is.EqualTo(new NpgsqlRange<DateTime>(new DateTime(2000, 2, 3), true, new DateTime(2000, 3, 4), false)));
-					Assert.That(record.DateRangeExclusive, Is.EqualTo(new NpgsqlRange<DateTime>(new DateTime(2000, 2, 4), true, new DateTime(2000, 3, 3), false)));
-					Assert.That(record.TSRange, Is.EqualTo(range3));
-					Assert.That(record.TSTZRange, Is.EqualTo(range4));
-				}
+			var record = table.Single();
+			using (Assert.EnterMultipleScope())
+			{
+				Assert.That(record.DateRangeInclusive, Is.EqualTo(new NpgsqlRange<DateTime>(new DateTime(2000, 2, 3), true, new DateTime(2000, 3, 4), false)));
+				Assert.That(record.DateRangeExclusive, Is.EqualTo(new NpgsqlRange<DateTime>(new DateTime(2000, 2, 4), true, new DateTime(2000, 3, 3), false)));
+				Assert.That(record.TSRange, Is.EqualTo(range3));
+				Assert.That(record.TSTZRange, Is.EqualTo(range4));
 			}
 		}
 
 		[Test]
+		[NoBaselines("Output (datetime format) is culture-/system-dependent")]
 		public void TestRangeBulkCopy([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
 		{
-			using (new DisableBaseline("Output (datetime format) is culture-/system-dependent"))
-			using (var db    = (DataConnection)GetDataContext(context))
-			using (var table = db.CreateLocalTable<NpgsqlTableWithDateRanges>())
-			{
-				var items = Enumerable.Range(1, 100)
-					.Select(i =>
+			using var db    = (DataConnection)GetDataContext(context);
+			using var table = db.CreateLocalTable<NpgsqlTableWithDateRanges>();
+			var items = Enumerable.Range(1, 100)
+				.Select(i =>
+				{
+					return new NpgsqlTableWithDateRanges
 					{
-						return new NpgsqlTableWithDateRanges
-						{
-							Id                 = i,
-							DateRangeInclusive = new NpgsqlRange<DateTime>(new DateTime(2000, 2, 3), true, new DateTime(2000, 3, 3), true),
-							DateRangeExclusive = new NpgsqlRange<DateTime>(new DateTime(2000, 2, 3), false, new DateTime(2000, 3, 3), false),
-							TSRange            = new NpgsqlRange<DateTime>(new DateTime(2000 + i, 2, 3, 4, 5, 6), true, new DateTime(2000 + i, 4, 3, 4, 5, 6), true),
-							TSTZRange          = new NpgsqlRange<DateTime>(new DateTime(2000 + i, 4, 3, 4, 5, 6, DateTimeKind.Utc), true, new DateTime(2000 + i, 5, 3, 4, 5, 6, DateTimeKind.Utc), true),
-						};
-					})
-					.ToArray();
+						Id                 = i,
+						DateRangeInclusive = new NpgsqlRange<DateTime>(new DateTime(2000, 2, 3), true, new DateTime(2000, 3, 3), true),
+						DateRangeExclusive = new NpgsqlRange<DateTime>(new DateTime(2000, 2, 3), false, new DateTime(2000, 3, 3), false),
+						TSRange            = new NpgsqlRange<DateTime>(new DateTime(2000 + i, 2, 3, 4, 5, 6), true, new DateTime(2000 + i, 4, 3, 4, 5, 6), true),
+						TSTZRange          = new NpgsqlRange<DateTime>(new DateTime(2000 + i, 4, 3, 4, 5, 6, DateTimeKind.Utc), true, new DateTime(2000 + i, 5, 3, 4, 5, 6, DateTimeKind.Utc), true),
+					};
+				})
+				.ToArray();
 
-				db.BulkCopy(items);
+			db.BulkCopy(items);
 
-				var records = table.OrderBy(_ => _.Id).ToArray();
+			var records = table.OrderBy(_ => _.Id).ToArray();
 
-				Assert.That(records, Has.Length.EqualTo(100));
+			Assert.That(records, Has.Length.EqualTo(100));
 
-				AreEqual(
-					items.Select(t => new
-					{
-						t.Id,
-						// date range read back as lower-inclusive, upper-exclusive and
-						// NpgsqlRange Equals implementation cannot compare equal ranges if they use different flags or bounds types
-						// so we need to convert original values
-						// https://github.com/npgsql/npgsql/blob/dev/src/Npgsql/NpgsqlTypes/NpgsqlRange.cs#L304
-						DateRangeInclusive = new NpgsqlRange<DateTime>(t.DateRangeInclusive.LowerBound, true, t.DateRangeInclusive.UpperBound.AddDays(1), false),
-						DateRangeExclusive = new NpgsqlRange<DateTime>(t.DateRangeExclusive.LowerBound.AddDays(1), true, t.DateRangeExclusive.UpperBound, false),
-						t.TSRange,
-						t.TSTZRange
-					}),
-					records.Select(t => new { t.Id, t.DateRangeInclusive, t.DateRangeExclusive, t.TSRange, t.TSTZRange }));
-			}
+			AreEqual(
+				items.Select(t => new
+				{
+					t.Id,
+					// date range read back as lower-inclusive, upper-exclusive and
+					// NpgsqlRange Equals implementation cannot compare equal ranges if they use different flags or bounds types
+					// so we need to convert original values
+					// https://github.com/npgsql/npgsql/blob/dev/src/Npgsql/NpgsqlTypes/NpgsqlRange.cs#L304
+					DateRangeInclusive = new NpgsqlRange<DateTime>(t.DateRangeInclusive.LowerBound, true, t.DateRangeInclusive.UpperBound.AddDays(1), false),
+					DateRangeExclusive = new NpgsqlRange<DateTime>(t.DateRangeExclusive.LowerBound.AddDays(1), true, t.DateRangeExclusive.UpperBound, false),
+					t.TSRange,
+					t.TSTZRange
+				}),
+				records.Select(t => new { t.Id, t.DateRangeInclusive, t.DateRangeExclusive, t.TSRange, t.TSTZRange }));
 		}
 
 		[Test]
+		[NoBaselines("Output (datetime format) is culture-/system-dependent")]
 		public async Task TestRangeBulkCopyAsync([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
 		{
-			using (new DisableBaseline("Output (datetime format) is culture-/system-dependent"))
-			using (var db = (DataConnection)GetDataContext(context))
-			using (var table = db.CreateLocalTable<NpgsqlTableWithDateRanges>())
-			{
-				var items = Enumerable.Range(1, 100)
-					.Select(i =>
+			using var db = (DataConnection)GetDataContext(context);
+			using var table = db.CreateLocalTable<NpgsqlTableWithDateRanges>();
+			var items = Enumerable.Range(1, 100)
+				.Select(i =>
+				{
+					return new NpgsqlTableWithDateRanges
 					{
-						return new NpgsqlTableWithDateRanges
-						{
-							Id                 = i,
-							DateRangeInclusive = new NpgsqlRange<DateTime>(new DateTime(2000, 2, 3), true, new DateTime(2000, 3, 3), true),
-							DateRangeExclusive = new NpgsqlRange<DateTime>(new DateTime(2000, 2, 3), false, new DateTime(2000, 3, 3), false),
-							TSRange            = new NpgsqlRange<DateTime>(new DateTime(2000 + i, 2, 3, 4, 5, 6), true, new DateTime(2000 + i, 4, 3, 4, 5, 6), true),
-							TSTZRange          = new NpgsqlRange<DateTime>(new DateTime(2000 + i, 4, 3, 4, 5, 6, DateTimeKind.Utc), true, new DateTime(2000 + i, 5, 3, 4, 5, 6, DateTimeKind.Utc), true),
-						};
-					})
-					.ToArray();
+						Id                 = i,
+						DateRangeInclusive = new NpgsqlRange<DateTime>(new DateTime(2000, 2, 3), true, new DateTime(2000, 3, 3), true),
+						DateRangeExclusive = new NpgsqlRange<DateTime>(new DateTime(2000, 2, 3), false, new DateTime(2000, 3, 3), false),
+						TSRange            = new NpgsqlRange<DateTime>(new DateTime(2000 + i, 2, 3, 4, 5, 6), true, new DateTime(2000 + i, 4, 3, 4, 5, 6), true),
+						TSTZRange          = new NpgsqlRange<DateTime>(new DateTime(2000 + i, 4, 3, 4, 5, 6, DateTimeKind.Utc), true, new DateTime(2000 + i, 5, 3, 4, 5, 6, DateTimeKind.Utc), true),
+					};
+				})
+				.ToArray();
 
-				await db.BulkCopyAsync(items);
+			await db.BulkCopyAsync(items);
 
-				var records = await table.OrderBy(_ => _.Id).ToArrayAsync();
+			var records = await table.OrderBy(_ => _.Id).ToArrayAsync();
 
-				Assert.That(records, Has.Length.EqualTo(100));
+			Assert.That(records, Has.Length.EqualTo(100));
 
-				AreEqual(
-					items.Select(t => new
-					{
-						t.Id,
-						// date range read back as lower-inclusive, upper-exclusive and
-						// NpgsqlRange Equals implementation cannot compare equal ranges if they use different flags or bounds types
-						// so we need to convert original values
-						// https://github.com/npgsql/npgsql/blob/dev/src/Npgsql/NpgsqlTypes/NpgsqlRange.cs#L304
-						DateRangeInclusive = new NpgsqlRange<DateTime>(t.DateRangeInclusive.LowerBound, true, t.DateRangeInclusive.UpperBound.AddDays(1), false),
-						DateRangeExclusive = new NpgsqlRange<DateTime>(t.DateRangeExclusive.LowerBound.AddDays(1), true, t.DateRangeExclusive.UpperBound, false),
-						t.TSRange,
-						t.TSTZRange
-					}),
-					records.Select(t => new { t.Id, t.DateRangeInclusive, t.DateRangeExclusive, t.TSRange, t.TSTZRange }));
-			}
+			AreEqual(
+				items.Select(t => new
+				{
+					t.Id,
+					// date range read back as lower-inclusive, upper-exclusive and
+					// NpgsqlRange Equals implementation cannot compare equal ranges if they use different flags or bounds types
+					// so we need to convert original values
+					// https://github.com/npgsql/npgsql/blob/dev/src/Npgsql/NpgsqlTypes/NpgsqlRange.cs#L304
+					DateRangeInclusive = new NpgsqlRange<DateTime>(t.DateRangeInclusive.LowerBound, true, t.DateRangeInclusive.UpperBound.AddDays(1), false),
+					DateRangeExclusive = new NpgsqlRange<DateTime>(t.DateRangeExclusive.LowerBound.AddDays(1), true, t.DateRangeExclusive.UpperBound, false),
+					t.TSRange,
+					t.TSTZRange
+				}),
+				records.Select(t => new { t.Id, t.DateRangeInclusive, t.DateRangeExclusive, t.TSRange, t.TSTZRange }));
 		}
 
 		sealed class ScalarResult<T>
@@ -2037,8 +2178,8 @@ namespace Tests.DataProvider
 			}
 		}
 
-		[Test]
-		public void Issue1742_Timestamp(
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1742")]
+		public void DateTimeKindParameterToTimestampFunction(
 			[IncludeDataSources(TestProvName.AllPostgreSQL)] string context,
 			[ValueSource(nameof(DateTimeKinds))] DateTimeKindTestCase value,
 			[Values(DataType.Undefined, DataType.Date)] DataType dataType,
@@ -2085,8 +2226,8 @@ namespace Tests.DataProvider
 			}
 		}
 
-		[Test]
-		public void Issue1742_Date(
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1742")]
+		public void DateTimeKindParameterToDateFunction(
 			[IncludeDataSources(TestProvName.AllPostgreSQL)] string context,
 			[ValueSource(nameof(DateTimeKinds))] DateTimeKindTestCase value,
 			[ValueSource(nameof(DateTypes))] DataTypeTestCase type)
@@ -2099,8 +2240,8 @@ namespace Tests.DataProvider
 			Assert.That(result.Value, Is.EqualTo(42));
 		}
 
-		[Test]
-		public void Issue1742_TimestampTZ(
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1742")]
+		public void DateTimeKindParameterToTimestampTzFunction(
 			[IncludeDataSources(TestProvName.AllPostgreSQL)] string context,
 			[ValueSource(nameof(DateTimeKinds))] DateTimeKindTestCase value,
 			[ValueSource(nameof(TSTZTypes))] DataTypeTestCase type)
@@ -2114,7 +2255,7 @@ namespace Tests.DataProvider
 		}
 
 		[Table("AllTypes")]
-		public class Issue1429Table
+		public class IntervalAllTypes
 		{
 			[Column, PrimaryKey, Identity]         public int             ID                { get; set; }
 			[Column]                               public TimeSpan?       timeDataType      { get; set; }
@@ -2122,35 +2263,34 @@ namespace Tests.DataProvider
 			[Column(DataType = DataType.Interval)] public TimeSpan?       intervalDataType2 { get; set; }
 		}
 
-		[Test]
-		public void Issue1429_Interval([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1429")]
+		public void InsertIntervalColumnsFromTimeSpanAndNpgsqlInterval([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
 		{
 			using var db = GetDataContext(context);
-			var maxId = db.GetTable<Issue1429Table>().Select(_ => _.ID).Max();
+			var maxId = db.GetTable<IntervalAllTypes>().Select(_ => _.ID).Max();
 			try
 			{
-				db.GetTable<Issue1429Table>().Insert(() => new Issue1429Table()
+				db.GetTable<IntervalAllTypes>().Insert(() => new IntervalAllTypes()
 				{
 					timeDataType = TimeSpan.FromMinutes(1),
 					intervalDataType = new NpgsqlInterval(1, 2, 3),
 					intervalDataType2 = TimeSpan.FromMinutes(1),
 				});
 
-				db.GetTable<Issue1429Table>().Insert(() => new Issue1429Table()
+				db.GetTable<IntervalAllTypes>().Insert(() => new IntervalAllTypes()
 				{
 					intervalDataType = new NpgsqlInterval(5, 6, 7),
 					intervalDataType2 = TimeSpan.FromDays(3),
 				});
 
-				Assert.DoesNotThrow(
-					() => db.GetTable<Issue1429Table>().Insert(() => new Issue1429Table()
+				db.GetTable<IntervalAllTypes>().Insert(() => new IntervalAllTypes()
 					{
 						timeDataType = TimeSpan.FromDays(3)
-					}));
+					});
 			}
 			finally
 			{
-				db.GetTable<Issue1429Table>().Delete(_ => _.ID > maxId);
+				db.GetTable<IntervalAllTypes>().Delete(_ => _.ID > maxId);
 			}
 		}
 
@@ -2223,7 +2363,8 @@ namespace Tests.DataProvider
 			}
 		}
 
-		[ActiveIssue]
+		[ActiveIssue(3352, ErrorTypeName = "Npgsql.PostgresException", ErrorMessage = "42883: function test_parameter_typing",
+			Details = "the overload cannot be resolved because the parameters are not typed - #3352's subject. The fragment stops before the argument list, which the server spells out in full.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/3352")]
 		public void FunctionParameterTyping([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
 		{
@@ -2266,7 +2407,7 @@ $function$
 		[Sql.Function(ServerSideOnly = true)]
 		static short? test_parameter_typing(short? input1, int? input2, long? input3, decimal? input4, float? input5, double? input6)
 		{
-			throw new InvalidOperationException();
+			throw new ServerSideOnlyException(nameof(test_parameter_typing));
 		}
 
 		[Table]
@@ -2439,36 +2580,36 @@ $function$
 		}
 
 		[Table("AllTypes")]
-		public class Issue3895Table
+		public class TimestampKindAllTypes
 		{
 			[Column, PrimaryKey, Identity                  ] public int       ID                  { get; set; }
 			[Column                                        ] public DateTime? timestampDataType   { get; set; }
 			[Column(DbType = "timestamp with time zone")   ] public DateTime? timestampTZDataType { get; set; }
 		}
 
-		[Test]
-		public void TestIssue3895([IncludeDataSources(true, TestProvName.AllPostgreSQL)] string context, [Values] DateTimeKind kind)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3895")]
+		public void TimestampKindParameterReusedAcrossColumns([IncludeDataSources(true, TestProvName.AllPostgreSQL)] string context, [Values] DateTimeKind kind)
 		{
 			using var db = GetDataContext(context);
 
 			var dt = new DateTime(TestData.DateTime.Ticks, kind);
 
-			_ = db.GetTable<Issue3895Table>()
+			_ = db.GetTable<TimestampKindAllTypes>()
 				// also tests that same value used as two parameters with different kinds/db types
 				.Where(e => e.timestampDataType == dt && e.timestampTZDataType == dt)
 				.ToArray();
 		}
 
-		[Test]
-		public void TestIssue3895BulkCopy(
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3895")]
+		public void BulkCopyTimestampKinds(
 			[IncludeDataSources(TestProvName.AllPostgreSQL)] string context,
 			[Values] DateTimeKind kind,
 			[Values] BulkCopyType bulkCopyType)
 		{
-			var tableName = "TestIssue3895BulkCopy";
+			var tableName = "BulkCopyTsKinds";
 
 			using var db  = GetDataContext(context);
-			using var t   = db.CreateLocalTable<Issue3895Table>(tableName: tableName);
+			using var t   = db.CreateLocalTable<TimestampKindAllTypes>(tableName: tableName);
 			var dt        = new DateTime(TestData.DateTime.Ticks, kind);
 
 			var options   = new BulkCopyOptions()
@@ -2477,7 +2618,7 @@ $function$
 				BulkCopyType = bulkCopyType
 			};
 
-			db.BulkCopy(options, new[] { new Issue3895Table() { timestampDataType = dt, timestampTZDataType = dt } });
+			db.BulkCopy(options, new[] { new TimestampKindAllTypes() { timestampDataType = dt, timestampTZDataType = dt } });
 		}
 
 		// https://www.postgresql.org/docs/current/sql-syntax-lexical.html#SQL-SYNTAX-IDENTIFIERS
@@ -2543,10 +2684,9 @@ $function$
 			idColumn!.IsPrimaryKey.ShouldBe(!context.IsAnyOf(TestProvName.PostgreSQL10));
 		}
 
-		#region Issue 4556
 		// TODO: enable remote context (requires dictionary serialization support)
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4556")]
-		public void Issue4556Test_ByDataType([IncludeDataSources(TestProvName.AllPostgreSQL15Plus)] string context)
+		public void MergeEmptyAndNonEmptyJsonSourceByDataType([IncludeDataSources(TestProvName.AllPostgreSQL15Plus)] string context)
 		{
 			var builder = new NpgsqlDataSourceBuilder(GetConnectionString(context));
 			builder.EnableDynamicJson();
@@ -2555,25 +2695,25 @@ $function$
 			DataOptions OptionsBuilder(DataOptions o) => o.UseConnectionFactory(GetDataProvider(context), _ => dataSource.CreateConnection());
 
 			using var db = GetDataContext(context, OptionsBuilder);
-			using var tb  = db.CreateLocalTable<Issue4556Table1>();
+			using var tb  = db.CreateLocalTable<JsonByDataTypeTable>();
 
 			// test empty set typing
 			tb.Merge()
-				.Using(Array.Empty<Issue4556Table1>())
+				.Using(Array.Empty<JsonByDataTypeTable>())
 				.OnTargetKey()
 				.InsertWhenNotMatched()
 				.Merge();
 
 			// test non-empty set typing with more than 1 row
 			tb.Merge()
-				.Using(Issue4556Table1.TestData)
+				.Using(JsonByDataTypeTable.TestData)
 				.OnTargetKey()
 				.InsertWhenNotMatched()
 				.Merge();
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4556")]
-		public void Issue4556Test_ByDbType([IncludeDataSources(TestProvName.AllPostgreSQL15Plus)] string context)
+		public void MergeEmptyAndNonEmptyJsonSourceByDbType([IncludeDataSources(TestProvName.AllPostgreSQL15Plus)] string context)
 		{
 			var builder = new NpgsqlDataSourceBuilder(GetConnectionString(context));
 			builder.EnableDynamicJson();
@@ -2582,24 +2722,24 @@ $function$
 			DataOptions OptionsBuilder(DataOptions o) => o.UseConnectionFactory(GetDataProvider(context), _ => dataSource.CreateConnection());
 
 			using var db = GetDataContext(context, OptionsBuilder);
-			using var tb  = db.CreateLocalTable<Issue4556Table2>();
+			using var tb  = db.CreateLocalTable<JsonByDbTypeTable>();
 
 			// test empty set typing
 			tb.Merge()
-				.Using(Array.Empty<Issue4556Table2>())
+				.Using(Array.Empty<JsonByDbTypeTable>())
 				.OnTargetKey()
 				.InsertWhenNotMatched()
 				.Merge();
 
 			// test non-empty set typing with more than 1 row
 			tb.Merge()
-				.Using(Issue4556Table2.TestData)
+				.Using(JsonByDbTypeTable.TestData)
 				.OnTargetKey()
 				.InsertWhenNotMatched()
 				.Merge();
 		}
 
-		sealed class Issue4556Table1
+		sealed class JsonByDataTypeTable
 		{
 			[PrimaryKey, Identity] public int Id { get; set; }
 
@@ -2615,9 +2755,9 @@ $function$
 			[Column(DataType = DataType.BinaryJson, Name = "Headers_jsonb")]
 			public Dictionary<string, string>? HeadersJsonB { get; set; }
 
-			public static Issue4556Table1[] TestData =
+			public static JsonByDataTypeTable[] TestData =
 			[
-				new Issue4556Table1()
+				new JsonByDataTypeTable()
 				{
 					PayloadJson = "true",
 					PayloadJsonB = "123",
@@ -2630,7 +2770,7 @@ $function$
 						{ "key2", "value3" }
 					}
 				},
-				new Issue4556Table1()
+				new JsonByDataTypeTable()
 				{
 					PayloadJson = "\"some string\"",
 					PayloadJsonB = "-124",
@@ -2646,7 +2786,7 @@ $function$
 			];
 		}
 
-		sealed class Issue4556Table2
+		sealed class JsonByDbTypeTable
 		{
 			[PrimaryKey, Identity] public int Id { get; set; }
 
@@ -2662,9 +2802,9 @@ $function$
 			[Column(DbType = "jsonb", Name = "Headers_jsonb")]
 			public Dictionary<string, string>? HeadersJsonB { get; set; }
 
-			public static Issue4556Table2[] TestData =
+			public static JsonByDbTypeTable[] TestData =
 			[
-				new Issue4556Table2()
+				new JsonByDbTypeTable()
 				{
 					PayloadJson = "true",
 					PayloadJsonB = "123",
@@ -2677,7 +2817,7 @@ $function$
 						{ "key2", "value3" }
 					}
 				},
-				new Issue4556Table2()
+				new JsonByDbTypeTable()
 				{
 					PayloadJson = "\"some string\"",
 					PayloadJsonB = "-124",
@@ -2692,12 +2832,9 @@ $function$
 				}
 			];
 		}
-		#endregion
-
-		#region 4487
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4487")]
-		public void Issue4487Test([IncludeDataSources(TestProvName.AllPostgreSQL95Plus)] string context)
+		public void InsertAndReadPgEnumAndEnumArray([IncludeDataSources(TestProvName.AllPostgreSQL95Plus)] string context)
 		{
 			IDataProvider dataProvider;
 			string?       connectionString;
@@ -2716,42 +2853,42 @@ $function$
   'type2',
   'type3'
 )");
-				using var _ = db1.CreateLocalTable<Issue4487Table>();
+				using var _ = db1.CreateLocalTable<PgEnumColumnsTable>();
 
 				var builder = new NpgsqlDataSourceBuilder(connectionString);
-				builder.MapEnum<Issue4487Enum>("item_type_enum");
+				builder.MapEnum<PgItemEnum>("item_type_enum");
 				var dataSource = builder.Build();
 
 				using var db = GetDataContext(context, o => o.UseConnectionFactory(dataProvider, _ => dataSource.CreateConnection()));
 
-				db.GetTable<Issue4487Table>()
+				db.GetTable<PgEnumColumnsTable>()
 					.Value(x => x.Id, 1)
-					.Value(x => x.Value, Issue4487Enum.Type1)
+					.Value(x => x.Value, PgItemEnum.Type1)
 					.Insert();
 
-				db.Execute("insert into \"Issue4487Table\"(\"Id\", \"Values\") values (2, '{type3,type2}')");
+				db.Execute("insert into \"PgEnumColumnsTable\"(\"Id\", \"Values\") values (2, '{type3,type2}')");
 
-				db.GetTable<Issue4487Table>()
+				db.GetTable<PgEnumColumnsTable>()
 					.Value(x => x.Id, 3)
-					.Value(x => x.Values, [Issue4487Enum.Type1, Issue4487Enum.Type2])
+					.Value(x => x.Values, [PgItemEnum.Type1, PgItemEnum.Type2])
 					.Insert();
 
-				var result = db.GetTable<Issue4487Table>().OrderBy(r => r.Id).ToArray();
+				var result = db.GetTable<PgEnumColumnsTable>().OrderBy(r => r.Id).ToArray();
 
 				Assert.That(result, Has.Length.EqualTo(3));
 				using (Assert.EnterMultipleScope())
 				{
 					Assert.That(result[0].Id, Is.EqualTo(1));
-					Assert.That(result[0].Value, Is.EqualTo(Issue4487Enum.Type1));
+					Assert.That(result[0].Value, Is.EqualTo(PgItemEnum.Type1));
 					Assert.That(result[0].Values, Is.Null);
 
 					Assert.That(result[1].Id, Is.EqualTo(2));
 					Assert.That(result[1].Value, Is.Null);
-					Assert.That(result[1].Values, Is.EqualTo(new Issue4487Enum[] { Issue4487Enum.Type3, Issue4487Enum.Type2 }));
+					Assert.That(result[1].Values, Is.EqualTo(new PgItemEnum[] { PgItemEnum.Type3, PgItemEnum.Type2 }));
 
 					Assert.That(result[2].Id, Is.EqualTo(3));
 					Assert.That(result[2].Value, Is.Null);
-					Assert.That(result[2].Values, Is.EqualTo(new Issue4487Enum[] { Issue4487Enum.Type1, Issue4487Enum.Type2 }));
+					Assert.That(result[2].Values, Is.EqualTo(new PgItemEnum[] { PgItemEnum.Type1, PgItemEnum.Type2 }));
 				}
 			}
 			finally
@@ -2761,16 +2898,16 @@ $function$
 		}
 
 		[Table]
-		sealed class Issue4487Table
+		sealed class PgEnumColumnsTable
 		{
 			[PrimaryKey] public int Id { get; set; }
 
-			[Column(DbType = "item_type_enum", DataType = DataType.Enum)] public Issue4487Enum? Value { get; set; }
-			[Column(DbType = "item_type_enum[]", DataType = DataType.Enum)] public Issue4487Enum[]? Values { get; set; }
+			[Column(DbType = "item_type_enum", DataType = DataType.Enum)] public PgItemEnum? Value { get; set; }
+			[Column(DbType = "item_type_enum[]", DataType = DataType.Enum)] public PgItemEnum[]? Values { get; set; }
 		}
 
 		[PgName("item_type_enum")]
-		enum Issue4487Enum
+		enum PgItemEnum
 		{
 			[PgName("type1")]
 			[MapValue("type1")]
@@ -2782,34 +2919,28 @@ $function$
 			[MapValue("type3")]
 			Type3,
 		}
-		#endregion
-
-		#region issue 4250
 
 		[Sql.Expression("{point1} <-> {point2}", ServerSideOnly = true)]
-		static double Distance([ExprParameter] NpgsqlPoint? point1, [ExprParameter] NpgsqlPoint? point2) => throw new NotImplementedException();
+		static double Distance([ExprParameter] NpgsqlPoint? point1, [ExprParameter] NpgsqlPoint? point2) => throw new ServerSideOnlyException(nameof(Distance));
 
-		[ActiveIssue]
+		[ActiveIssue(4250, ErrorTypeName = "System.FormatException", ErrorMessage = "The input string 'point1' was not in a correct format.",
+			Details = "a named parameter inside Sql.Expression is read as a format placeholder - #4250's subject.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4250")]
-		public void Issue4250Test([IncludeDataSources(true, TestProvName.AllPostgreSQL)] string context)
+		public void NamedParameterInSqlExpression([IncludeDataSources(true, TestProvName.AllPostgreSQL)] string context)
 		{
 			using var db = GetDataContext(context);
 
 			db.GetTable<AllTypes>().Select(r => Distance(r.pointDataType, r.pointDataType)).ToArray();
 		}
 
-		#endregion
-
-		#region issue 4348
-
 		[Sql.Expression("{0} @> '[{1}]'", ServerSideOnly = true, IsPredicate = true, InlineParameters = true)]
-		static bool JsonContains(string? json, int value) => throw new NotImplementedException();
+		static bool JsonContains(string? json, int value) => throw new ServerSideOnlyException(nameof(JsonContains));
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4348")]
-		public void Issue4348Test1([IncludeDataSources(true, TestProvName.AllPostgreSQL95Plus)] string context)
+		public void JsonbContainsWithNullCheck([IncludeDataSources(true, TestProvName.AllPostgreSQL95Plus)] string context)
 		{
 			using var db = GetDataContext(context);
-			using var tb = db.CreateLocalTable<Issue4348Table>();
+			using var tb = db.CreateLocalTable<JsonbContainsTable>();
 
 			var storeId = 1;
 			tb
@@ -2819,10 +2950,10 @@ $function$
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4348")]
-		public void Issue4348Test2([IncludeDataSources(true, TestProvName.AllPostgreSQL95Plus)] string context)
+		public void JsonbContainsWithConstantConditionAndNullCheck([IncludeDataSources(true, TestProvName.AllPostgreSQL95Plus)] string context)
 		{
 			using var db = GetDataContext(context);
-			using var tb = db.CreateLocalTable<Issue4348Table>();
+			using var tb = db.CreateLocalTable<JsonbContainsTable>();
 
 			var storeId = 1;
 			tb
@@ -2832,23 +2963,20 @@ $function$
 		}
 
 		[Table]
-		sealed class Issue4348Table
+		sealed class JsonbContainsTable
 		{
 			[PrimaryKey] public int Id { get; set; }
 			[Column(DbType = "jsonb")] public string? Value { get; set; }
 		}
 
-		#endregion
-
-		#region issue 4780
-
 		// for tests to work, we need pg-specific metadata provider, which provides enum mappings:
 		// - from Pg* attributes
 		// - schema tables
 		// - using npgsql-specific naming conventions
-		[ActiveIssue]
+		[ActiveIssue("https://github.com/npgsql/npgsql/issues/4780", ErrorTypeName = "Npgsql.PostgresException", ErrorMessage = "42704: type \"enum\" does not exist",
+			Details = "the enum's PostgreSQL type name is not known to us, so the column is rendered against a type literally called \"enum\". Needs the pg-specific metadata provider described above. The 4780 in the Description is npgsql's issue, not linq2db's - linq2db 4780 is an unrelated merged PR.")]
 		[Test(Description = "https://github.com/npgsql/npgsql/issues/4780")]
-		public void Issue4780Test1([IncludeDataSources(TestProvName.AllPostgreSQL)] string context, [Values] bool inline)
+		public void EnumVariableComparison([IncludeDataSources(TestProvName.AllPostgreSQL)] string context, [Values] bool inline)
 		{
 			IDataProvider dataProvider;
 			string?       connectionString;
@@ -2862,21 +2990,21 @@ $function$
 			try
 			{
 				db1.Execute(@"create type bar_enum as enum ('item_one', 'item_two');");
-				using var _ = db1.CreateLocalTable<Issue4780Table>();
+				using var _ = db1.CreateLocalTable<BarEnumTable>();
 
 				var builder = new NpgsqlDataSourceBuilder(connectionString);
-				builder.MapEnum<Issue4780Enum>("item_type_enum");
+				builder.MapEnum<BarItemEnum>("item_type_enum");
 				var dataSource = builder.Build();
 
 				using var db = GetDataContext(context, o => o.UseConnectionFactory(dataProvider, _ => dataSource.CreateConnection()));
 
-				db.Insert(new Issue4780Table() { Bar = Issue4780Enum.ItemOne });
-				db.Insert(new Issue4780Table() { Bar = Issue4780Enum.ItemTwo });
+				db.Insert(new BarEnumTable() { Bar = BarItemEnum.ItemOne });
+				db.Insert(new BarEnumTable() { Bar = BarItemEnum.ItemTwo });
 
-				var variable = Issue4780Enum.ItemOne;
+				var variable = BarItemEnum.ItemOne;
 
 				db.InlineParameters = inline;
-				var record = db.GetTable<Issue4780Table>().Where(f => f.Bar == variable).Single();
+				var record = db.GetTable<BarEnumTable>().Where(f => f.Bar == variable).Single();
 
 				Assert.That(record.Bar, Is.EqualTo(variable));
 			}
@@ -2886,9 +3014,10 @@ $function$
 			}
 		}
 
-		[ActiveIssue]
+		[ActiveIssue("https://github.com/npgsql/npgsql/issues/4780", ErrorTypeName = "Npgsql.PostgresException", ErrorMessage = "42704: type \"enum\" does not exist",
+			Details = "as EnumVariableComparison - the enum's PostgreSQL type name is not known to us, so the column is rendered against a type literally called \"enum\".")]
 		[Test(Description = "https://github.com/npgsql/npgsql/issues/4780")]
-		public void Issue4780Test2([IncludeDataSources(TestProvName.AllPostgreSQL)] string context, [Values] bool inline)
+		public void EnumArrayContainsComparison([IncludeDataSources(TestProvName.AllPostgreSQL)] string context, [Values] bool inline)
 		{
 			IDataProvider dataProvider;
 			string?       connectionString;
@@ -2902,25 +3031,25 @@ $function$
 			try
 			{
 				db1.Execute(@"create type bar_enum as enum ('item_one', 'item_two');");
-				using var _ = db1.CreateLocalTable<Issue4780Table>();
+				using var _ = db1.CreateLocalTable<BarEnumTable>();
 
 				var builder = new NpgsqlDataSourceBuilder(connectionString);
-				builder.MapEnum<Issue4780Enum>("item_type_enum");
+				builder.MapEnum<BarItemEnum>("item_type_enum");
 				var dataSource = builder.Build();
 
 				using var db = GetDataContext(context, o => o.UseConnectionFactory(dataProvider, _ => dataSource.CreateConnection()));
 
-				db.Insert(new Issue4780Table() { Bar = Issue4780Enum.ItemOne });
-				db.Insert(new Issue4780Table() { Bar = Issue4780Enum.ItemTwo });
+				db.Insert(new BarEnumTable() { Bar = BarItemEnum.ItemOne });
+				db.Insert(new BarEnumTable() { Bar = BarItemEnum.ItemTwo });
 
 				var items = new[]
 					{
-						Issue4780Enum.ItemOne,
-						Issue4780Enum.ItemTwo
+						BarItemEnum.ItemOne,
+						BarItemEnum.ItemTwo
 					};
 
 				db.InlineParameters = inline;
-				var record = db.GetTable<Issue4780Table>().Where(f => items.Contains(f.Bar)).ToArray();
+				var record = db.GetTable<BarEnumTable>().Where(f => items.Contains(f.Bar)).ToArray();
 
 				Assert.That(record, Has.Length.EqualTo(2));
 			}
@@ -2930,31 +3059,28 @@ $function$
 			}
 		}
 
-		enum Issue4780Enum
+		enum BarItemEnum
 		{
 			ItemOne,
 			ItemTwo
 		}
 
 		[Table]
-		sealed class Issue4780Table
+		sealed class BarEnumTable
 		{
 			[Column(IsIdentity = true)] public int Id { get; set; }
-			[Column(CanBeNull = true, DataType = DataType.Enum)] public Issue4780Enum Bar { get; set; }
+			[Column(CanBeNull = true, DataType = DataType.Enum)] public BarItemEnum Bar { get; set; }
 		}
 
-		#endregion
-
-		#region Issue 2796
-
-		[ActiveIssue(SkipForNonLinqService = true)]
+		[ActiveIssue(2796, SkipForNonLinqService = true, ErrorTypeName = "System.ArgumentException", ErrorMessage = "Cannot write DateTime with",
+			Details = "the tstzrange's DateTime kind does not survive the remote transport - #2796's mapping gap, remote only.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/2796")]
-		public void Issue2796Test1([IncludeDataSources(true, TestProvName.AllPostgreSQL)] string context)
+		public void InsertTstzRangeAsDateTime([IncludeDataSources(true, TestProvName.AllPostgreSQL)] string context)
 		{
 			using var db = GetDataContext(context);
-			using var tb = db.CreateLocalTable<Issue2796Table>();
+			using var tb = db.CreateLocalTable<TstzRangeTable>();
 
-			var record = new Issue2796Table()
+			var record = new TstzRangeTable()
 			{
 				RangeMappedAsDateTime = new NpgsqlRange<DateTime>(TestData.DateTime6Utc, TestData.DateTime6Utc.AddDays(1))
 			};
@@ -2966,14 +3092,15 @@ $function$
 			Assert.That(res.RangeMappedAsDateTime, Is.EqualTo(record.RangeMappedAsDateTime));
 		}
 
-		[ActiveIssue]
+		[ActiveIssue(2796, ErrorTypeName = "LinqToDB.Common.LinqToDBConvertException", ErrorMessage = "Cannot convert value{0}NpgsqlTypes.NpgsqlRange",
+			Details = "Issue number taken from the test's own Description, which the bare attribute did not carry. One attribute covers both transports: the remote message carries the inner type name, which is what Matches looks for there.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/2796")]
-		public void Issue2796Test2([IncludeDataSources(true, TestProvName.AllPostgreSQL)] string context)
+		public void InsertTstzRangeAsDateTimeOffset([IncludeDataSources(true, TestProvName.AllPostgreSQL)] string context)
 		{
 			using var db = GetDataContext(context);
-			using var tb = db.CreateLocalTable<Issue2796Table>();
+			using var tb = db.CreateLocalTable<TstzRangeTable>();
 
-			var record = new Issue2796Table()
+			var record = new TstzRangeTable()
 			{
 				RangeMappedAsDateTimeOffset = new NpgsqlRange<DateTimeOffset>(TestData.DateTimeOffset6Utc, TestData.DateTimeOffset6Utc.AddDays(1))
 			};
@@ -2986,7 +3113,7 @@ $function$
 		}
 
 		[Table("test")]
-		public class Issue2796Table
+		public class TstzRangeTable
 		{
 
 			[Column(DbType = "tstzrange")]
@@ -2996,10 +3123,8 @@ $function$
 			public NpgsqlRange<DateTime>? RangeMappedAsDateTime { get; set; }
 		}
 
-		#endregion
-
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/3352")]
-		public void Issue3352Test([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
+		public void SchemaLoadsOverloadedFunctions([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
 		{
 			// ensure we load schema correctly and issue is in scaffold code
 			using var db = GetDataConnection(context);
@@ -3015,16 +3140,15 @@ $function$
 			var overload3 = functions.Where(f => f.Parameters.Count == 3 && !f.Parameters.Any(p => p.ParameterName == "input2" && p.SystemType == typeof(short))).Single();
 		}
 
-		#region Issue 4672
 		[Table]
-		sealed class Issue4672Table
+		sealed class PeriodIntervalTable
 		{
 			[Column(IsIdentity = true)] public int Id { get; set; }
 			[Column(DbType = "interval")] public NodaTime.Period? Interval { get; set; }
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4672")]
-		public void Issue4672Test([IncludeDataSources(TestProvName.AllPostgreSQL)] string context, [Values] bool inline, [Values] BulkCopyType copyType)
+		public void BulkCopyNodaTimePeriodInterval([IncludeDataSources(TestProvName.AllPostgreSQL)] string context, [Values] bool inline, [Values] BulkCopyType copyType)
 		{
 			IDataProvider dataProvider;
 			string?       connectionString;
@@ -3039,12 +3163,12 @@ $function$
 			var dataSource = builder.Build();
 
 			using var db = GetDataContext(context, o => o.UseConnectionFactory(dataProvider, _ => dataSource.CreateConnection()));
-			using var tb = db.CreateLocalTable<Issue4672Table>();
+			using var tb = db.CreateLocalTable<PeriodIntervalTable>();
 
 			db.InlineParameters = inline;
 
 			// https://github.com/npgsql/npgsql/issues/5867
-			var item = new Issue4672Table() { Id = 1, Interval = NodaTime.Period.FromTicks(TestData.Interval.Ticks).Normalize() };
+			var item = new PeriodIntervalTable() { Id = 1, Interval = NodaTime.Period.FromTicks(TestData.Interval.Ticks).Normalize() };
 			db.BulkCopy(new BulkCopyOptions() { BulkCopyType = copyType }, [item]);
 
 			var record = tb.Single();
@@ -3052,11 +3176,9 @@ $function$
 			// Period equality is not correct
 			Assert.That(record.Interval!.Ticks, Is.EqualTo(item.Interval.Ticks));
 		}
-		#endregion
 
-		#region Issue 5549
 		[Table]
-		sealed class Issue5549Table
+		sealed class InstantColumnsTable
 		{
 			// NodaTime.Instant has no built-in linq2db DataType, so the column DDL type must be
 			// given explicitly (the Npgsql NodaTime plugin maps Instant <-> timestamptz). The CLR
@@ -3068,8 +3190,8 @@ $function$
 
 		// Solution 2 helper: translate a custom coalesce into a real SqlCoalesceExpression via an extension
 		// builder, so the compared Instant? parameter can borrow a column descriptor — unlike the opaque
-		// [Sql.Expression] template (Issue5549CoalesceRaw), which exposes none.
-		sealed class Issue5549CoalesceBuilder : Sql.IExtensionCallBuilder
+		// [Sql.Expression] template (InstantCoalesceRaw), which exposes none.
+		sealed class InstantCoalesceBuilder : Sql.IExtensionCallBuilder
 		{
 			public void Build(Sql.ISqlExtensionBuilder builder)
 			{
@@ -3078,14 +3200,14 @@ $function$
 			}
 		}
 
-		[Sql.Extension("", BuilderType = typeof(Issue5549CoalesceBuilder), ServerSideOnly = true)]
-		static NodaTime.Instant? Issue5549CoalesceBuilt(NodaTime.Instant? obj1, NodaTime.Instant obj2) => throw new NotImplementedException();
+		[Sql.Extension("", BuilderType = typeof(InstantCoalesceBuilder), ServerSideOnly = true)]
+		static NodaTime.Instant? InstantCoalesceBuilt(NodaTime.Instant? obj1, NodaTime.Instant obj2) => throw new ServerSideOnlyException(nameof(InstantCoalesceBuilt));
 
 		[Sql.Expression("coalesce({0},{1})", ServerSideOnly = true)]
-		static NodaTime.Instant? Issue5549CoalesceRaw(NodaTime.Instant? obj1, NodaTime.Instant obj2) => throw new NotImplementedException();
+		static NodaTime.Instant? InstantCoalesceRaw(NodaTime.Instant? obj1, NodaTime.Instant obj2) => throw new ServerSideOnlyException(nameof(InstantCoalesceRaw));
 
 		// Npgsql NodaTime plugin handles Instant at the ADO layer; linq2db has no built-in DataType for it.
-		(NpgsqlDataSource DataSource, IDataProvider Provider) Issue5549Setup(string context)
+		(NpgsqlDataSource DataSource, IDataProvider Provider) CreateNodaTimeDataSource(string context)
 		{
 			IDataProvider dataProvider;
 			string?       connectionString;
@@ -3100,26 +3222,26 @@ $function$
 			return (builder.Build(), dataProvider);
 		}
 
-		static NodaTime.Instant Issue5549Populate(IDataContext db)
+		static NodaTime.Instant PopulateInstantRows(IDataContext db)
 		{
 			// Fixed instant (not SystemClock) so the captured baseline SQL is deterministic; the test
 			// only relies on relative arithmetic (now - 7d / 1h / 2h) and row counts.
 			var now = NodaTime.Instant.FromUtc(2020, 1, 1, 0, 0, 0);
-			db.Insert(new Issue5549Table { ClosedAt = null,                               CreatedAt = now });
-			db.Insert(new Issue5549Table { ClosedAt = now - NodaTime.Duration.FromHours(1), CreatedAt = now - NodaTime.Duration.FromHours(2) });
+			db.Insert(new InstantColumnsTable { ClosedAt = null,                               CreatedAt = now });
+			db.Insert(new InstantColumnsTable { ClosedAt = now - NodaTime.Duration.FromHours(1), CreatedAt = now - NodaTime.Duration.FromHours(2) });
 			return now;
 		}
 
 		// Solution 1: built-in COALESCE via the ?? operator (produces a SqlCoalesceExpression).
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5549")]
-		public void Issue5549Test_BuiltInCoalesce([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
+		public void InstantCoalesceBuiltInOperator([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
 		{
-			var (dataSource, dataProvider) = Issue5549Setup(context);
+			var (dataSource, dataProvider) = CreateNodaTimeDataSource(context);
 
 			using var db = GetDataContext(context, o => o.UseConnectionFactory(dataProvider, _ => dataSource.CreateConnection()));
-			using var tb = db.CreateLocalTable<Issue5549Table>();
+			using var tb = db.CreateLocalTable<InstantColumnsTable>();
 
-			var               now      = Issue5549Populate(db);
+			var               now      = PopulateInstantRows(db);
 			NodaTime.Instant? fromDate = now - NodaTime.Duration.FromDays(7);
 
 			var results = tb.Where(e => (e.ClosedAt ?? e.CreatedAt) >= fromDate).ToList();
@@ -3129,17 +3251,17 @@ $function$
 
 		// Solution 2: custom helper translated to a COALESCE node via an extension builder.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5549")]
-		public void Issue5549Test_ExtensionBuilder([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
+		public void InstantCoalesceExtensionBuilder([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
 		{
-			var (dataSource, dataProvider) = Issue5549Setup(context);
+			var (dataSource, dataProvider) = CreateNodaTimeDataSource(context);
 
 			using var db = GetDataContext(context, o => o.UseConnectionFactory(dataProvider, _ => dataSource.CreateConnection()));
-			using var tb = db.CreateLocalTable<Issue5549Table>();
+			using var tb = db.CreateLocalTable<InstantColumnsTable>();
 
-			var               now      = Issue5549Populate(db);
+			var               now      = PopulateInstantRows(db);
 			NodaTime.Instant? fromDate = now - NodaTime.Duration.FromDays(7);
 
-			var results = tb.Where(e => Issue5549CoalesceBuilt(e.ClosedAt, e.CreatedAt) >= fromDate).ToList();
+			var results = tb.Where(e => InstantCoalesceBuilt(e.ClosedAt, e.CreatedAt) >= fromDate).ToList();
 
 			Assert.That(results, Has.Count.EqualTo(2));
 		}
@@ -3147,24 +3269,23 @@ $function$
 		// Solution 3: register the unmapped type so the opaque [Sql.Expression] template works too
 		// (SetScalarType; equivalent to the reporter's SetDataType workaround).
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5549")]
-		public void Issue5549Test_ScalarType([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
+		public void InstantCoalesceScalarType([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
 		{
-			var (dataSource, dataProvider) = Issue5549Setup(context);
+			var (dataSource, dataProvider) = CreateNodaTimeDataSource(context);
 
 			var ms = new MappingSchema();
 			ms.SetScalarType(typeof(NodaTime.Instant));
 
 			using var db = GetDataContext(context, o => o.UseConnectionFactory(dataProvider, _ => dataSource.CreateConnection()).UseMappingSchema(ms));
-			using var tb = db.CreateLocalTable<Issue5549Table>();
+			using var tb = db.CreateLocalTable<InstantColumnsTable>();
 
-			var               now      = Issue5549Populate(db);
+			var               now      = PopulateInstantRows(db);
 			NodaTime.Instant? fromDate = now - NodaTime.Duration.FromDays(7);
 
-			var results = tb.Where(e => Issue5549CoalesceRaw(e.ClosedAt, e.CreatedAt) >= fromDate).ToList();
+			var results = tb.Where(e => InstantCoalesceRaw(e.ClosedAt, e.CreatedAt) >= fromDate).ToList();
 
 			Assert.That(results, Has.Count.EqualTo(2));
 		}
-		#endregion
 
 		sealed class JsonComparisonTable1
 		{
@@ -3232,7 +3353,7 @@ $function$
 			}
 		}
 
-		sealed class Issue5325Table
+		sealed class UtcNowComparisonTable
 		{
 			[PrimaryKey]
 			public int Id { get; set; }
@@ -3244,10 +3365,10 @@ $function$
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5325")]
-		public void Issue5325Test([IncludeDataSources(TestProvName.AllPostgreSQL95Plus)] string context)
+		public void UtcNowComparisonUsesTimezoneFunction([IncludeDataSources(TestProvName.AllPostgreSQL95Plus)] string context)
 		{
 			using var db = GetDataConnection(context);
-			using var tb = db.CreateLocalTable<Issue5325Table>();
+			using var tb = db.CreateLocalTable<UtcNowComparisonTable>();
 
 			_ = tb.Where(r => r.Timestamp == DateTime.UtcNow).ToList();
 			Assert.That(db.LastQuery, Does.Contain("timezone('UTC', now())"));
@@ -3273,6 +3394,532 @@ $function$
 			_ = tb.Where(r => r.TimestampTZN == DateTimeOffset.UtcNow).ToList();
 			Assert.That(db.LastQuery, Does.Contain("now()"));
 		}
+
+		[Table("pgtimestamptest")]
+		public class PgTimestampBulkCopyRow
+		{
+			[Column("id")] public int Id { get; set; }
+			[Column("updatedon")] public DateTime UpdatedOn { get; set; }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3342")]
+		public void BulkCopyProviderSpecificDateTimeIntoTimestampTz([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
+		{
+			var ms = new MappingSchema();
+			ms.AddScalarType(typeof(DateTimeOffset), DataType.DateTimeOffset);
+
+			using var db = GetDataContext(context, ms);
+			using var tb = db.CreateLocalTable<PgTimestampBulkCopyRow>();
+			var dc = ((DataConnection)db);
+			var sql = "ALTER TABLE pgtimestamptest ALTER COLUMN updatedon TYPE timestamptz;";
+			dc.Execute(sql);
+
+			var obj = new PgTimestampBulkCopyRow() { Id = 0, UpdatedOn = DateTime.UtcNow };
+
+			var ret =
+					dc.BulkCopy(new BulkCopyOptions
+					{
+						CheckConstraints = false,
+						BulkCopyType = BulkCopyType.ProviderSpecific,
+						MaxBatchSize = 5000,
+						UseInternalTransaction = false,
+						NotifyAfter = 2000,
+						BulkCopyTimeout = 0,
+						TableName = "pgtimestamptest",
+					}, new [] {obj });
+		}
+
+		[Table(Schema = "public", Name = "schedule")]
+		public class EnumSchedule
+		{
+			[Column("id"), PrimaryKey, Identity] public int Id { get; set; } // integer
+			[Column("unit", DataType = DataType.Enum)] public ScheduleTimeUnit Unit { get; set; } // USER-DEFINED
+			[Column("unit_nullable", DataType = DataType.Enum)] public ScheduleTimeUnit? UnitNullable { get; set; } // USER-DEFINED
+			[Column("amount")] public int Amount { get; set; } // integer
+		}
+
+		[Table(Schema = "public", Name = "schedule")]
+		public class EnumScheduleWithDbType
+		{
+			[Column("id"), PrimaryKey, Identity] public int Id { get; set; } // integer
+			[Column("unit", DataType = DataType.Enum, DbType = "time_unit")] public ScheduleTimeUnit Unit { get; set; } // USER-DEFINED
+			[Column("unit_nullable", DataType = DataType.Enum, DbType = "time_unit")] public ScheduleTimeUnit? UnitNullable { get; set; } // USER-DEFINED
+			[Column("amount")] public int Amount { get; set; } // integer
+		}
+
+		public enum ScheduleTimeUnit
+		{
+			[MapValue("hour")]
+			Hour,
+			[MapValue("day")]
+			Day,
+		}
+
+		private DataOptions SetupScheduleEnumOptions(string context, bool withTable)
+		{
+			var mappingSchema = new MappingSchema();
+
+			const string initScript = @"
+DROP TABLE IF EXISTS schedule;
+DROP TYPE IF EXISTS time_unit;
+CREATE TYPE time_unit AS ENUM ('hour', 'day');";
+
+			const string createTableScript = @"
+CREATE TABLE IF NOT EXISTS schedule
+(
+  id SERIAL CONSTRAINT schedule_pk PRIMARY KEY,
+  unit                 time_unit   NOT NULL,
+  unit_nullable        time_unit       NULL,
+  amount               int         NOT NULL
+);
+INSERT INTO schedule(unit, unit_nullable,amount) VALUES ('day','day',1),('day','day',2),('day','day',3);";
+
+			// executing separately, we have to reload just created types
+			IDataProvider dataProvider;
+			string?       connectionString;
+			using (var db = GetDataConnection(context))
+			{
+				db.Execute(initScript);
+				if (withTable)
+					db.Execute(createTableScript);
+
+				dataProvider     = db.DataProvider;
+				connectionString = db.ConnectionString;
+			}
+
+			var builder = new NpgsqlDataSourceBuilder(connectionString);
+			builder.MapEnum<ScheduleTimeUnit>("time_unit");
+			var dataSource = builder.Build();
+
+			return new DataOptions()
+				.UseConnectionFactory(dataProvider, _ => dataSource.CreateConnection())
+				.UseMappingSchema(mappingSchema);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3453")]
+		public void NativeEnumMapping([IncludeDataSources(TestProvName.AllPostgreSQL95Plus)] string context)
+		{
+			var       unit         = ScheduleTimeUnit.Day;
+			ScheduleTimeUnit? unitNullable = ScheduleTimeUnit.Day;
+			ScheduleTimeUnit? unitNull     = null;
+
+			using var db = GetDataConnection(SetupScheduleEnumOptions(context, true));
+			db.Insert(new EnumSchedule { Unit = ScheduleTimeUnit.Hour, Amount = 1 });
+
+			db.GetTable<EnumSchedule>().ToList().Count().ShouldBe(4);
+
+			db.GetTable<EnumSchedule>().Where(x => x.Unit == unit).ToList().Count().ShouldBe(3);
+			db.GetTable<EnumSchedule>().Where(x => x.UnitNullable == unit).ToList().Count().ShouldBe(3);
+			db.GetTable<EnumSchedule>().Where(x => x.UnitNullable == unitNullable).ToList().Count().ShouldBe(3);
+			db.GetTable<EnumSchedule>().Where(x => x.UnitNullable == ScheduleTimeUnit.Day).ToList().Count().ShouldBe(3);
+
+			db.GetTable<EnumSchedule>().Where(x => x.UnitNullable == unitNull).ToList().Count().ShouldBe(1);
+
+			var alItems = db.GetTable<EnumSchedule>().ToArray();
+
+			alItems[0].Unit.ShouldBe(ScheduleTimeUnit.Day);
+			alItems[1].Unit.ShouldBe(ScheduleTimeUnit.Day);
+			alItems[2].Unit.ShouldBe(ScheduleTimeUnit.Day);
+			alItems[3].Unit.ShouldBe(ScheduleTimeUnit.Hour);
+
+			alItems[0].UnitNullable.ShouldBe(ScheduleTimeUnit.Day);
+			alItems[1].UnitNullable.ShouldBe(ScheduleTimeUnit.Day);
+			alItems[2].UnitNullable.ShouldBe(ScheduleTimeUnit.Day);
+			alItems[3].UnitNullable.ShouldBeNull();
+
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3453")]
+		public void NativeEnumBulkCopyWithDbType([IncludeDataSources(TestProvName.AllPostgreSQL95Plus)] string context, [Values] BulkCopyType bcType)
+		{
+			var data = new[]
+			{
+				new EnumScheduleWithDbType { Unit = ScheduleTimeUnit.Day, UnitNullable  = ScheduleTimeUnit.Day, Amount = 1 },
+				new EnumScheduleWithDbType { Unit = ScheduleTimeUnit.Day, UnitNullable  = ScheduleTimeUnit.Day, Amount = 2 },
+				new EnumScheduleWithDbType { Unit = ScheduleTimeUnit.Day, UnitNullable  = ScheduleTimeUnit.Day, Amount = 3 },
+				new EnumScheduleWithDbType { Unit = ScheduleTimeUnit.Hour, UnitNullable = null, Amount         = 1 },
+			};
+
+			var       unit         = ScheduleTimeUnit.Day;
+			ScheduleTimeUnit? unitNullable = ScheduleTimeUnit.Day;
+			ScheduleTimeUnit? unitNull     = null;
+
+			using (var db = GetDataConnection(SetupScheduleEnumOptions(context, false)))
+			using (db.CreateLocalTable<EnumScheduleWithDbType>())
+			{
+				db.BulkCopy(new BulkCopyOptions() { BulkCopyType = bcType }, data);
+
+				db.GetTable<EnumSchedule>().ToList().Count().ShouldBe(4);
+
+				db.GetTable<EnumSchedule>().Where(x => x.Unit         == unit).ToList().Count().ShouldBe(3);
+				db.GetTable<EnumSchedule>().Where(x => x.UnitNullable == unit).ToList().Count().ShouldBe(3);
+				db.GetTable<EnumSchedule>().Where(x => x.UnitNullable == unitNullable).ToList().Count().ShouldBe(3);
+				db.GetTable<EnumSchedule>().Where(x => x.UnitNullable == ScheduleTimeUnit.Day).ToList().Count().ShouldBe(3);
+
+				db.GetTable<EnumSchedule>().Where(x => x.UnitNullable == unitNull).ToList().Count().ShouldBe(1);
+
+				var alItems = db.GetTable<EnumSchedule>().ToArray();
+
+				alItems[0].Unit.ShouldBe(ScheduleTimeUnit.Day);
+				alItems[1].Unit.ShouldBe(ScheduleTimeUnit.Day);
+				alItems[2].Unit.ShouldBe(ScheduleTimeUnit.Day);
+				alItems[3].Unit.ShouldBe(ScheduleTimeUnit.Hour);
+
+				alItems[0].UnitNullable.ShouldBe(ScheduleTimeUnit.Day);
+				alItems[1].UnitNullable.ShouldBe(ScheduleTimeUnit.Day);
+				alItems[2].UnitNullable.ShouldBe(ScheduleTimeUnit.Day);
+				alItems[3].UnitNullable.ShouldBeNull();
+			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3453")]
+		public async Task NativeEnumBulkCopyWithDbTypeAsync([IncludeDataSources(TestProvName.AllPostgreSQL95Plus)] string context, [Values] BulkCopyType bcType)
+		{
+			var data = new[]
+			{
+				new EnumScheduleWithDbType { Unit = ScheduleTimeUnit.Day, UnitNullable  = ScheduleTimeUnit.Day, Amount = 1 },
+				new EnumScheduleWithDbType { Unit = ScheduleTimeUnit.Day, UnitNullable  = ScheduleTimeUnit.Day, Amount = 2 },
+				new EnumScheduleWithDbType { Unit = ScheduleTimeUnit.Day, UnitNullable  = ScheduleTimeUnit.Day, Amount = 3 },
+				new EnumScheduleWithDbType { Unit = ScheduleTimeUnit.Hour, UnitNullable = null, Amount         = 1 },
+			};
+
+			var       unit         = ScheduleTimeUnit.Day;
+			ScheduleTimeUnit? unitNullable = ScheduleTimeUnit.Day;
+			ScheduleTimeUnit? unitNull     = null;
+
+			using (var db = GetDataConnection(SetupScheduleEnumOptions(context, false)))
+			using (db.CreateLocalTable<EnumScheduleWithDbType>())
+			{
+				await db.BulkCopyAsync(new BulkCopyOptions() { BulkCopyType = bcType }, data);
+
+				db.GetTable<EnumSchedule>().ToList().Count().ShouldBe(4);
+
+				db.GetTable<EnumSchedule>().Where(x => x.Unit         == unit).ToList().Count().ShouldBe(3);
+				db.GetTable<EnumSchedule>().Where(x => x.UnitNullable == unit).ToList().Count().ShouldBe(3);
+				db.GetTable<EnumSchedule>().Where(x => x.UnitNullable == unitNullable).ToList().Count().ShouldBe(3);
+				db.GetTable<EnumSchedule>().Where(x => x.UnitNullable == ScheduleTimeUnit.Day).ToList().Count().ShouldBe(3);
+
+				db.GetTable<EnumSchedule>().Where(x => x.UnitNullable == unitNull).ToList().Count().ShouldBe(1);
+
+				var alItems = db.GetTable<EnumSchedule>().ToArray();
+
+				alItems[0].Unit.ShouldBe(ScheduleTimeUnit.Day);
+				alItems[1].Unit.ShouldBe(ScheduleTimeUnit.Day);
+				alItems[2].Unit.ShouldBe(ScheduleTimeUnit.Day);
+				alItems[3].Unit.ShouldBe(ScheduleTimeUnit.Hour);
+
+				alItems[0].UnitNullable.ShouldBe(ScheduleTimeUnit.Day);
+				alItems[1].UnitNullable.ShouldBe(ScheduleTimeUnit.Day);
+				alItems[2].UnitNullable.ShouldBe(ScheduleTimeUnit.Day);
+				alItems[3].UnitNullable.ShouldBeNull();
+			}
+		}
+
+		[Table]
+		public partial class EnumTypeUser
+		{
+			[PrimaryKey                                                 ] public int          Id             { get; set; }
+			[Column(DataType = DataType.Enum, DbType = "user_type_enum")] public UserTypeEnum Type           { get; set; }
+			[Column                                                     ] public int?         OrganizationId { get; set; }
+
+			[ExpressionMethod(nameof(InYourOrganizationSelector))]
+			public bool InYourOrganization(EnumTypeUser callingUser) => throw new ServerSideOnlyException(nameof(InYourOrganization));
+
+			static Expression<Func<EnumTypeUser, EnumTypeUser, bool>> InYourOrganizationSelector()
+			{
+				return (user, callingUser) => (user.Type == UserTypeEnum.Organization && user.Id == callingUser.Id)
+						|| (user.Type == UserTypeEnum.Organization && callingUser.Type == UserTypeEnum.OrganizationUser && user.Id == callingUser.OrganizationId)
+						|| (user.Type == UserTypeEnum.OrganizationUser && callingUser.Type == UserTypeEnum.Organization && user.OrganizationId == callingUser.Id)
+						|| (user.Type == UserTypeEnum.OrganizationUser && callingUser.Type == UserTypeEnum.OrganizationUser && user.OrganizationId == callingUser.OrganizationId);
+			}
+
+			public static readonly EnumTypeUser[] Data = new[]
+			{
+				new EnumTypeUser() { Id = 1, Type = UserTypeEnum.Organization },
+				new EnumTypeUser() { Id = 2, Type = UserTypeEnum.Organization },
+				new EnumTypeUser() { Id = 3, Type = UserTypeEnum.OrganizationUser, OrganizationId = 1 },
+				new EnumTypeUser() { Id = 4, Type = UserTypeEnum.OrganizationUser, OrganizationId = 2 },
+			};
+		}
+
+		[PgName("user_type_enum")]
+		public enum UserTypeEnum
+		{
+			[PgName("org")]
+			[MapValue("org")]
+			Organization = 1,
+
+			[PgName("org_user")]
+			[MapValue("org_user")]
+			OrganizationUser = 2,
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3548")]
+		public void EnumComparisonInExpressionMethodFilter([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
+		{
+			IDataProvider dataProvider;
+			string?       connectionString;
+
+			using (var db = GetDataConnection(context))
+			{
+				db.Execute("DROP TABLE IF EXISTS \"EnumTypeUser\";DROP TYPE IF EXISTS user_type_enum;CREATE TYPE user_type_enum AS ENUM('org', 'org_user');");
+				dataProvider     = db.DataProvider;
+				connectionString = db.ConnectionString;
+			}
+
+			var builder = new NpgsqlDataSourceBuilder(connectionString);
+			builder.MapEnum<UserTypeEnum>();
+			var dataSource = builder.Build();
+
+			var options = new DataOptions()
+				.UseConnectionFactory(dataProvider, _ => dataSource.CreateConnection());
+
+			try
+			{
+				using var db = GetDataConnection(options);
+				using var _  = db.CreateLocalTable(EnumTypeUser.Data);
+
+				((NpgsqlConnection)db.OpenDbConnection()).ReloadTypes();
+
+				var user  = new EnumTypeUser() { Id = 1, Type = UserTypeEnum.Organization };
+				var users = db.GetTable<EnumTypeUser>().Where(x => x.InYourOrganization(user)).OrderBy(x => x.Id).Select(x => x.Id.ToString()).ToList();
+
+				Assert.That(users, Has.Count.EqualTo(2));
+				using (Assert.EnterMultipleScope())
+				{
+					Assert.That(users[0], Is.EqualTo("1"));
+					Assert.That(users[1], Is.EqualTo("3"));
+				}
+
+				user  = new EnumTypeUser() { Id = 4, Type = UserTypeEnum.OrganizationUser, OrganizationId = 2 };
+				users = db.GetTable<EnumTypeUser>().Where(x => x.InYourOrganization(user)).OrderBy(x => x.Id).Select(x => x.Id.ToString()).ToList();
+
+				Assert.That(users, Has.Count.EqualTo(2));
+				using (Assert.EnterMultipleScope())
+				{
+					Assert.That(users[0], Is.EqualTo("2"));
+					Assert.That(users[1], Is.EqualTo("4"));
+				}
+			}
+			finally
+			{
+				using var db = GetDataContext(context);
+				try
+				{
+					db.Execute("DROP TYPE IF EXISTS user_type_enum;");
+				}
+				catch
+				{
+				}
+			}
+		}
+
+		// Repro of issue #5125 (https://github.com/linq2db/linq2db/issues/5125).
+		// The original repro (non-nullable string + [AllowNull] + [ExpressionMethod] using
+		// `string.IsNullOrEmpty` + interpolated string, projected via `new T { ... }` after
+		// OrderBy on a calculated expression) emitted an invalid SQL where Length(...) inside
+		// the subquery referenced the outer alias `x_1` instead of `x`. That was fixed by #5126.
+		//
+		// The v6.2.0+ follow-up regression reported in the same issue is reproduced here: when
+		// the calling code installs an IExpressionPreprocessor that wraps OrderBy lambdas in
+		// Sql.Expr<T>($"{0} NULLS FIRST"), the optimizer extracts the wrapped expression as a
+		// subquery column but keeps the NULLS FIRST directive inside the column expression,
+		// producing PostgreSQL like:
+		//     CASE WHEN ... THEN ... ELSE ... END NULLS FIRST as c1
+		// which fails with `42601: syntax error at or near "NULLS"`. The NULLS FIRST directive
+		// must stay in the outer ORDER BY clause, not inside the subquery column.
+		[Table("InterpolatedOrderEntity", IsColumnAttributeRequired = false)]
+		public class InterpolatedOrderEntity
+		{
+			public int     Id     { get; set; }
+			public string? StrVal { get; set; }
+			public int     IntVal { get; set; }
+
+			[AllowNull]
+			[ExpressionMethod(nameof(Expr1Impl))]
+			public string Expr1 { get; set; } = null!;
+
+			private static Expression<Func<InterpolatedOrderEntity, IDataContext, string>> Expr1Impl() =>
+				(e, ctx) => !string.IsNullOrEmpty(e.StrVal) ? e.StrVal! : e.IntVal.ToString();
+
+			[AllowNull]
+			[ExpressionMethod(nameof(Expr2Impl))]
+			public string Expr2 { get; set; } = null!;
+
+			private static Expression<Func<InterpolatedOrderEntity, IDataContext, string>> Expr2Impl() =>
+				(e, ctx) => $"{(!string.IsNullOrEmpty(e.StrVal) ? e.StrVal : e.IntVal.ToString())}";
+		}
+
+		sealed class OrderByNullsFirstVisitor : ExpressionVisitor
+		{
+			static readonly MethodInfo SqlExprMethod =
+				typeof(Sql).GetMethods(BindingFlags.Public | BindingFlags.Static)
+					.First(m => m.Name == nameof(Sql.Expr) && m.IsGenericMethodDefinition
+						&& m.GetParameters().Length == 1
+						&& m.GetParameters()[0].ParameterType == typeof(FormattableString));
+
+			static readonly MethodInfo CreateFormattable =
+				typeof(FormattableStringFactory).GetMethod(
+					nameof(FormattableStringFactory.Create),
+					new[] { typeof(string), typeof(object[]) })!;
+
+			protected override Expression VisitMethodCall(MethodCallExpression node)
+			{
+				if (node.Method.DeclaringType == typeof(Queryable)
+					&& node.Method.Name == nameof(Queryable.OrderBy))
+				{
+					var lambda = (LambdaExpression)((UnaryExpression)node.Arguments[1]).Operand;
+					var body   = lambda.Body;
+
+					var sqlExprCall = Expression.Call(
+						SqlExprMethod.MakeGenericMethod(body.Type),
+						Expression.Call(
+							CreateFormattable,
+							Expression.Constant("{0} NULLS FIRST"),
+							Expression.NewArrayInit(typeof(object), Expression.Convert(body, typeof(object)))
+						)
+					);
+
+					var newLambda = Expression.Lambda(sqlExprCall, lambda.Parameters);
+					return Expression.Call(node.Method, Visit(node.Arguments[0]), newLambda);
+				}
+
+				return base.VisitMethodCall(node);
+			}
+		}
+
+		sealed class InterpolatedDataConnection : DataConnection, IExpressionPreprocessor
+		{
+			public InterpolatedDataConnection(string configurationString) : base(configurationString)
+			{
+			}
+
+			public Expression ProcessExpression(Expression expression)
+				=> new OrderByNullsFirstVisitor().Visit(expression);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5125")]
+		public void OrderByPreprocessorNullsFirstOnCalculatedColumn([IncludeDataSources(false, TestProvName.AllPostgreSQL)] string context)
+		{
+			var data = new[]
+			{
+				new InterpolatedOrderEntity { Id = 1, StrVal = null,     IntVal = 11 },
+				new InterpolatedOrderEntity { Id = 2, StrVal = "",       IntVal = 12 },
+				new InterpolatedOrderEntity { Id = 3, StrVal = "Value3", IntVal = 13 },
+			};
+
+			using var db = new InterpolatedDataConnection(context);
+			using var tb = db.CreateLocalTable(data);
+
+			var query = tb
+				.OrderBy(x => x.Expr1)
+				.Select(x => new InterpolatedOrderEntity
+				{
+					Id    = x.Id,
+					Expr1 = x.Expr1,
+					Expr2 = x.Expr2
+				});
+
+			var list = query.ToList();
+
+			list.Count.ShouldBe(3);
+		}
+
+		public sealed record JsonbUpdateData
+		{
+			public string? SomeKey { get; init; }
+			public bool?   Updated { get; init; }
+		}
+
+		sealed class JsonbUpdateDataConverterAttribute : ValueConverterAttribute
+		{
+			public JsonbUpdateDataConverterAttribute()
+			{
+				ValueConverter = new ValueConverter<JsonbUpdateData?, string?>(
+					v => v == null ? null : JsonSerializer.Serialize(v, (JsonSerializerOptions?)null),
+					s => s == null ? null : JsonSerializer.Deserialize<JsonbUpdateData>(s, (JsonSerializerOptions?)null),
+					handlesNulls: true);
+			}
+		}
+
+		[Table]
+		sealed class JsonbConvertedTable
+		{
+			[PrimaryKey]                                                                  public int       Id   { get; set; }
+			[Column(DataType = DataType.BinaryJson, CanBeNull = true), JsonbUpdateDataConverter] public JsonbUpdateData? Data { get; set; }
+		}
+
+		[Sql.Expression("jsonb_set({0}, ARRAY[{1}], {2}::jsonb)", ServerSideOnly = true, InlineParameters = true)]
+		static T? JsonbSet<T>(T? jsonb, string key, string value)
+		{
+			throw new ServerSideOnlyException(nameof(JsonbSet));
+		}
+
+		/// <summary>
+		/// Regression: UPDATE with a <c>ServerSideOnly</c> SQL function targeting a column
+		/// that has a value converter fails translation because the builder wraps the
+		/// function result with the converter's ToProvider expression.
+		/// <see href="https://github.com/linq2db/linq2db/issues/5505"/>
+		/// </summary>
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5505")]
+		public void UpdateWithServerSideOnlyAndValueConverter([IncludeDataSources(TestProvName.AllPostgreSQL95Plus)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<JsonbConvertedTable>();
+
+			db.Insert(new JsonbConvertedTable { Id = 1, Data = new JsonbUpdateData { SomeKey = "abc" } });
+
+			var affected = table
+				.Where(x => x.Id == 1)
+				.Set(x => x.Data, x => JsonbSet(x.Data, "Updated", "true"))
+				.Update();
+
+			affected.ShouldBe(1);
+
+			var result = table.First(x => x.Id == 1);
+			result.Data.ShouldNotBeNull();
+			result.Data.SomeKey.ShouldBe("abc");
+			result.Data.Updated.ShouldBe(true);
+		}
+
+		public class PgIdentityClient
+		{
+			public int Id { get; set; }
+
+			public bool Has { get; set; }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1438")]
+		public void InsertWithInt32IdentityOnPostgreSql95ExplicitNpgsqlConnection([IncludeDataSources(TestProvName.AllPostgreSQL)] string context, [Values] bool avoidProviderSpecificApi)
+		{
+			var provider = PostgreSQLTools.GetDataProvider(PostgreSQLVersion.v95);
+			var cs       = DataConnection.GetConnectionString(context);
+
+			var ms = new MappingSchema();
+			new FluentMappingBuilder(ms)
+				.Entity<PgIdentityClient>()
+					.HasTableName("PgIdentityClient")
+					.Property(x => x.Id)
+						.IsPrimaryKey()
+						.IsIdentity()
+				.Build();
+
+			using var cn = new NpgsqlConnection(cs);
+			using var db = new DataConnection(new DataOptions().UseConnection(provider, cn));
+			db.AddMappingSchema(ms);
+			using var tbl = db.CreateLocalTable<PgIdentityClient>();
+			var id = db.InsertWithInt32Identity(new PgIdentityClient()
+			{
+				Has = true
+			});
+
+			var record = tbl.Where(_ => _.Id == id).Single();
+			using (Assert.EnterMultipleScope())
+			{
+				Assert.That(record.Id, Is.EqualTo(id));
+				Assert.That(record.Has, Is.True);
+			}
+		}
 	}
 
 	#region Extensions
@@ -3281,13 +3928,13 @@ $function$
 		[Sql.Function("test_avg", ServerSideOnly = true, IsAggregate = true, ArgIndices = new[] { 1 })]
 		public static double CustomAvg<TSource>(this IEnumerable<TSource> src, Expression<Func<TSource, double>> value)
 		{
-			throw new InvalidOperationException();
+			throw new ServerSideOnlyException(nameof(CustomAvg));
 		}
 
 		[Sql.Function("test_avg", ServerSideOnly = true, IsAggregate = true, ArgIndices = new[] { 1 })]
 		public static double? CustomAvg<TSource>(this IEnumerable<TSource> src, Expression<Func<TSource, double?>> value)
 		{
-			throw new InvalidOperationException();
+			throw new ServerSideOnlyException(nameof(CustomAvg));
 		}
 	}
 
@@ -3304,7 +3951,7 @@ $function$
 		public static object AddIfNotExists(string value)
 		{
 			// this function has void return type in pg, but we use object in C# to make it usable
-			throw new InvalidOperationException();
+			throw new ServerSideOnlyException(nameof(AddIfNotExists));
 		}
 
 		[Sql.TableFunction("TestTableFunctionSchema")]
@@ -3319,7 +3966,7 @@ $function$
 		[Sql.Function("\"TestFunctionParameters\"", ServerSideOnly = true)]
 		public static TestParametersResult TestParameters(int? param1, int? param2)
 		{
-			throw new InvalidOperationException();
+			throw new ServerSideOnlyException(nameof(TestParameters));
 		}
 
 		[Sql.TableFunction("TestTableFunction")]
@@ -3341,19 +3988,19 @@ $function$
 		[Sql.Function("\"TestScalarFunction\"", ServerSideOnly = true)]
 		public static string TestScalarFunction(int? param)
 		{
-			throw new InvalidOperationException();
+			throw new ServerSideOnlyException(nameof(TestScalarFunction));
 		}
 
 		[Sql.Function("\"TestSingleOutParameterFunction\"", ServerSideOnly = true)]
 		public static int? TestSingleOutParameterFunction(int? param)
 		{
-			throw new InvalidOperationException();
+			throw new ServerSideOnlyException(nameof(TestSingleOutParameterFunction));
 		}
 
 		[Sql.Function("jsonb_to_record", ServerSideOnly = true)]
 		public static TRecord DynamicRecordFunction<TRecord>(string json)
 		{
-			throw new InvalidOperationException();
+			throw new ServerSideOnlyException(nameof(DynamicRecordFunction));
 		}
 
 		[Sql.TableFunction("jsonb_to_recordset")]
@@ -3368,7 +4015,7 @@ $function$
 		[Sql.Function("unnest", 0, IsAggregate = true, ServerSideOnly = true, Precedence = Precedence.Primary)]
 		public static T Unnest<T>(T[] array)
 		{
-			throw new InvalidOperationException();
+			throw new ServerSideOnlyException(nameof(Unnest));
 		}
 
 		public class TestScalarTableFunctionResult
