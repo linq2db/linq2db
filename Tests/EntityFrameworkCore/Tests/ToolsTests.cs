@@ -171,6 +171,83 @@ namespace LinqToDB.EntityFrameworkCore.Tests
 				.ShouldBe(expected);
 		}
 
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6391")]
+		public void TestLikeEscapeIsApplied([EFDataSources] string provider, [Values] bool escapeAsParameter)
+		{
+			using var ctx = CreateContext(provider);
+
+			var escape = "!";
+
+			// "C!hef%" matches "Chef..." only when "!" is used as the escape character
+			var query = escapeAsParameter
+				? ctx.Products.Where(p => EF.Functions.Like(p.ProductName, "C!hef%", escape))
+				: ctx.Products.Where(p => EF.Functions.Like(p.ProductName, "C!hef%", "!"));
+
+			query.Count().ShouldBe(2);
+			query.ToLinqToDB().Count().ShouldBe(2);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6391")]
+		public void TestLikeEscapeChangesBetweenExecutions([EFDataSources] string provider)
+		{
+			using var ctx = CreateContext(provider);
+
+			string? escape = null;
+
+			var query = ctx.Products.Where(p => EF.Functions.Like(p.ProductName, "C!hef%", escape)).ToLinqToDB();
+
+			escape = "!";
+			query.Count().ShouldBe(2);
+
+			escape = "";
+			query.Count().ShouldBe(0);
+
+			escape = "!";
+			query.Count().ShouldBe(2);
+
+			escape = null;
+			query.Count().ShouldBe(0);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6391")]
+		public void TestLikeWithEmptyOrNullEscape([EFDataSources] string provider, [Values("", null)] string? escape, [Values] bool escapeAsParameter)
+		{
+			using var ctx = CreateContext(provider);
+
+			// an empty or null escape string means no escape character
+			var query = escapeAsParameter
+				? ctx.Products.Where(p => EF.Functions.Like(p.ProductName, "Chef%", escape))
+				: escape == null
+					? ctx.Products.Where(p => EF.Functions.Like(p.ProductName, "Chef%", null))
+					: ctx.Products.Where(p => EF.Functions.Like(p.ProductName, "Chef%", ""));
+
+			query.ToLinqToDB().Count().ShouldBe(2);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6391")]
+		public void TestLikeWithMultiCharacterEscape([EFDataSources] string provider, [Values] bool escapeAsParameter)
+		{
+			using var ctx = CreateContext(provider);
+
+			var escape = "!!";
+
+			var query = escapeAsParameter
+				? ctx.Products.Where(p => EF.Functions.Like(p.ProductName, "C!hef%", escape))
+				: ctx.Products.Where(p => EF.Functions.Like(p.ProductName, "C!hef%", "!!"));
+
+			Assert.That(() => query.ToLinqToDB().Count(), Throws.TypeOf<LinqToDBForEFToolsException>().With.Message.Contains("single character"));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6391")]
+		public void TestLikeWithColumnEscape([EFDataSources] string provider)
+		{
+			using var ctx = CreateContext(provider);
+
+			var query = ctx.Products.Where(p => EF.Functions.Like(p.ProductName, "Chef%", p.QuantityPerUnit));
+
+			Assert.That(() => query.ToLinqToDB().Count(), Throws.TypeOf<LinqToDBException>().With.Message.Contains("GetLikeEscape"));
+		}
+
 		[Test]
 		public async Task TestTransaction([EFDataSources] string provider, [Values] bool enableFilter)
 		{
