@@ -3037,6 +3037,65 @@ namespace Tests.Linq
 				.ShouldBe(["1=10", "2=20+21", "3=30+31+32", "4=40+41+42+43"]);
 		}
 
+		// The single key equality under a negation: the rows it admits are not the parent's own.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
+		public void Select_KeyedQuery_NegatedKeyEquality(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy,
+			[Values] bool chain)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+
+			var result = chain
+				? tp.Select(p => new { p.Id, Children = tc.Where(c => !(c.ParentId == p.Id) && c.Id < 22).Select(c => new { c.Id }).Select(x => new { x.Id }).ToList() }).ToList()
+				: tp.Select(p => new { p.Id, Children = tc.Where(c => !(c.ParentId == p.Id) && c.Id < 22).Select(c => new { c.Id }).ToList() }).ToList();
+
+			result.Select(r => FormatParent(r.Id, FormatIds(r.Children.Select(c => c.Id)))).OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=20+21", "2=10", "3=10+20+21", "4=10+20+21"]);
+		}
+
+		// The single key equality in one branch of a conditional: children with Id <= 20 belong to every parent.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
+		public void Select_KeyedQuery_KeyEqualityInConditional(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy,
+			[Values] bool chain)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+
+			var result = chain
+				? tp.Select(p => new { p.Id, Children = tc.Where(c => c.Id > 20 ? c.ParentId == p.Id : true).Select(c => new { c.Id }).Select(x => new { x.Id }).ToList() }).ToList()
+				: tp.Select(p => new { p.Id, Children = tc.Where(c => c.Id > 20 ? c.ParentId == p.Id : true).Select(c => new { c.Id }).ToList() }).ToList();
+
+			result.Select(r => FormatParent(r.Id, FormatIds(r.Children.Select(c => c.Id)))).OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=10+20", "2=10+20+21", "3=10+20+30+31+32", "4=10+20+40+41+42+43"]);
+		}
+
+		// The single key equality inside All: vacuously true for children without a matching grandchild (Id <= 20),
+		// which then belong to every parent.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
+		public void Select_KeyedQuery_KeyEqualityInsideAll(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy,
+			[Values] bool chain)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+			using var tg = db.CreateLocalTable(PkGrandChild.Data);
+
+			var result = chain
+				? tp.Select(p => new { p.Id, Children = tc.Where(c => tg.Where(g => g.ChildId == c.Id && g.Id > 2000).All(g => c.ParentId == p.Id)).Select(c => new { c.Id }).Select(x => new { x.Id }).ToList() }).ToList()
+				: tp.Select(p => new { p.Id, Children = tc.Where(c => tg.Where(g => g.ChildId == c.Id && g.Id > 2000).All(g => c.ParentId == p.Id)).Select(c => new { c.Id }).ToList() }).ToList();
+
+			result.Select(r => FormatParent(r.Id, FormatIds(r.Children.Select(c => c.Id)))).OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=10+20", "2=10+20+21", "3=10+20+30+31+32", "4=10+20+40+41+42+43"]);
+		}
+
 		// Control: the key filter comes after a projection that keeps the key column.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
 		public void Select_KeyedQuery_KeyFilterAfterProjection(
