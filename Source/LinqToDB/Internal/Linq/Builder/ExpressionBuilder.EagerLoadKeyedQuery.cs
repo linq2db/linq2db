@@ -239,7 +239,7 @@ namespace LinqToDB.Internal.Linq.Builder
 					// Carry the FK from the row the key filter is applied to through the rest of the chain
 					// in a KeyDetailEnvelope. A projection may drop the FK, so it is never read back from the
 					// projected type.
-					var envelopeChain = WrapKeyFilteredChainWithEnvelope(modifiedSequence, capturedFk, keyType, keyDetailType);
+					var envelopeChain = WrapKeyFilteredChainWithEnvelope(modifiedSequence, sourceExpr, capturedFk, keyType, keyDetailType);
 
 					if (envelopeChain != null)
 					{
@@ -607,7 +607,8 @@ namespace LinqToDB.Internal.Linq.Builder
 		/// <returns>
 		/// The rewritten chain, or <see langword="null"/> when the filtered row cannot be followed to the result:
 		/// the FK is not rooted in the parameter of a <c>Where</c> on the outer method chain (e.g. it belongs to
-		/// a nested subquery), no <c>Select</c> follows the filter, an operator on the way can be neither carried
+		/// a nested subquery), the key filter is not a top-level conjunct of that <c>Where</c>
+		/// (<see cref="IsTopLevelKeyConjunct"/>), no <c>Select</c> follows the filter, an operator on the way can be neither carried
 		/// (<see cref="IsKeyCarryingOperator"/>) nor, below the projection, passed through
 		/// (<see cref="IsRowPreservingOperator"/>), or a <c>Distinct</c> follows the projection.
 		/// </returns>
@@ -619,6 +620,7 @@ namespace LinqToDB.Internal.Linq.Builder
 		/// </example>
 		static Expression? WrapKeyFilteredChainWithEnvelope(
 			Expression sequence,
+			Expression keysSource,
 			Expression childFk,
 			Type       keyType,
 			Type       keyDetailType)
@@ -676,6 +678,11 @@ namespace LinqToDB.Internal.Linq.Builder
 			}
 
 			if (filterIndex < 0)
+				return null;
+
+			// The key filter must be a top-level conjunct of that Where: under a negation, a conditional, an OR or a
+			// quantifier, keys.Contains(fk) no longer means "this row belongs to the parent with key fk".
+			if (!IsTopLevelKeyConjunct(((MethodCallExpression)chain[filterIndex]).Arguments[1].UnwrapLambda()!.Body, keysSource, childFk))
 				return null;
 
 			var   result       = chain[filterIndex];
@@ -791,6 +798,24 @@ namespace LinqToDB.Internal.Linq.Builder
 				return null;
 
 			return result;
+		}
+
+		/// <summary>
+		/// Returns <see langword="true"/> when the rewritten <c>keys.Contains(childFk)</c> is a conjunct of <paramref name="body"/>,
+		/// connected to the rest of the predicate by <c>&amp;&amp;</c> only. Only then does a row passing the filter
+		/// belong to the parent whose key equals its FK.
+		/// </summary>
+		static bool IsTopLevelKeyConjunct(Expression body, Expression keysSource, Expression childFk)
+		{
+			if (body is BinaryExpression { NodeType: ExpressionType.AndAlso or ExpressionType.And } and)
+			{
+				return IsTopLevelKeyConjunct(and.Left, keysSource, childFk) || IsTopLevelKeyConjunct(and.Right, keysSource, childFk);
+			}
+
+			// Only the call the rewrite produced: its source is the keys accessor itself, not a user collection.
+			return body is MethodCallExpression { Method.Name: nameof(Enumerable.Contains), Arguments.Count: 2 } contains
+				&& contains.Arguments[0] == keysSource
+				&& contains.Arguments[1] == childFk;
 		}
 
 		/// <summary>
