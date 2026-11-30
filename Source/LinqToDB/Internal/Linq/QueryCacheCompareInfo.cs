@@ -35,7 +35,7 @@ namespace LinqToDB.Internal.Linq
 			readonly bool                                           _memoize = memoize;
 			DynamicExpressionInfo?                                  _firstInfo;
 			Expression?                                             _firstResult;
-			List<(DynamicExpressionInfo info, Expression result)>? _more;
+			List<(DynamicExpressionInfo info, Expression result)>?  _more;
 
 			public Expression Get(IDataContext dataContext, DynamicExpressionInfo info)
 			{

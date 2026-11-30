@@ -483,7 +483,9 @@ namespace Tests.Linq
 			using var db = GetDataConnection(context, o => o.UseMappingSchema(_personIdFilterSchema));
 
 			var types = new[] { typeof(Person) };
-			var query = db.GetTable<Person>().IgnoreFilters(types);
+			var query = db
+				.GetTable<Person>()
+				.IgnoreFilters(types);
 
 			query
 				.ToArray()

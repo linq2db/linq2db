@@ -1751,7 +1751,7 @@ namespace Tests.Data
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6303"), QueryCacheTest]
 		public void QueryExpression_AddInterceptor_SeparatesCachedQueries(
 			[IncludeDataSources(true, TestProvName.AllSQLite)]                                       string         context,
-			[Values(ExpressionKind.Query, ExpressionKind.ExposedQuery, ExpressionKind.QueryFilter)] ExpressionKind kind,
+			[Values(ExpressionKind.Query, ExpressionKind.ExposedQuery, ExpressionKind.QueryFilter)]  ExpressionKind kind,
 			[Values]                                                                                 bool           interceptedFirst)
 		{
 			Query.ClearCaches();
@@ -1871,7 +1871,7 @@ namespace Tests.Data
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6303"), QueryCacheTest]
 		public void QueryExpression_CacheKey_SeparatesInstances(
 			[IncludeDataSources(true, TestProvName.AllSQLite)]                   string         context,
-			[Values(ExpressionKind.ExposedQuery, ExpressionKind.QueryFilter)] ExpressionKind kind,
+			[Values(ExpressionKind.ExposedQuery, ExpressionKind.QueryFilter)]  ExpressionKind kind,
 			[Values]                                                             bool           adminFirst)
 		{
 			Query.ClearCaches();
@@ -2042,7 +2042,7 @@ namespace Tests.Data
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6303"), QueryCacheTest]
 		public void QueryExpression_WithoutCacheKey_ConditionalRewriteNotShared(
 			[IncludeDataSources(true, TestProvName.AllSQLite)]                   string         context,
-			[Values(ExpressionKind.ExposedQuery, ExpressionKind.QueryFilter)] ExpressionKind kind,
+			[Values(ExpressionKind.ExposedQuery, ExpressionKind.QueryFilter)]  ExpressionKind kind,
 			[Values]                                                             bool           adminFirst)
 		{
 			Query.ClearCaches();
@@ -2258,7 +2258,7 @@ namespace Tests.Data
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6303"), QueryCacheTest]
 		public void QueryExpression_SameQueryable_InstanceReplacedWithoutCacheKey(
 			[IncludeDataSources(false, TestProvName.AllSQLite)]                                      string         context,
-			[Values(ExpressionKind.Query, ExpressionKind.ExposedQuery, ExpressionKind.QueryFilter)] ExpressionKind kind,
+			[Values(ExpressionKind.Query, ExpressionKind.ExposedQuery, ExpressionKind.QueryFilter)]  ExpressionKind kind,
 			[Values]                                                                                 bool           viaDataContext)
 		{
 			Query.ClearCaches();
@@ -2286,7 +2286,7 @@ namespace Tests.Data
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6303"), QueryCacheTest]
 		public void QueryExpression_WithoutCacheKey_StagesRunOncePerExecution(
 			[IncludeDataSources(false, TestProvName.AllSQLite)]          string         context,
-			[Values(ExpressionKind.Query, ExpressionKind.ExposedQuery)] ExpressionKind kind,
+			[Values(ExpressionKind.Query, ExpressionKind.ExposedQuery)]  ExpressionKind kind,
 			[Values]                                                     bool           sameQueryable)
 		{
 			Query.ClearCaches();
@@ -2315,7 +2315,7 @@ namespace Tests.Data
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6303"), QueryCacheTest]
 		public void QueryExpression_WithoutCacheKey_EqualTreeUsesCachedQuery(
 			[IncludeDataSources(false, TestProvName.AllSQLite)]          string         context,
-			[Values(ExpressionKind.Query, ExpressionKind.ExposedQuery)] ExpressionKind kind)
+			[Values(ExpressionKind.Query, ExpressionKind.ExposedQuery)]  ExpressionKind kind)
 		{
 			Query.ClearCaches();
 
@@ -2646,7 +2646,7 @@ namespace Tests.Data
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6303"), QueryCacheTest]
 		public void QueryExpression_SameQueryableAcrossAddAndRemove(
 			[IncludeDataSources(false, TestProvName.AllSQLite)]                                      string         context,
-			[Values(ExpressionKind.Query, ExpressionKind.ExposedQuery, ExpressionKind.QueryFilter)] ExpressionKind kind,
+			[Values(ExpressionKind.Query, ExpressionKind.ExposedQuery, ExpressionKind.QueryFilter)]  ExpressionKind kind,
 			[Values]                                                                                 bool           viaDataContext,
 			[Values]                                                                                 bool           disableQueryCache)
 		{

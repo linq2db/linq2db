@@ -179,6 +179,41 @@ namespace LinqToDB.EntityFrameworkCore.Tests
 				.ShouldBeAssignableTo<IInterceptorCacheKey>();
 		}
 
+		/// <summary>
+		/// Overrides a member other than <see cref="LinqToDBForEFToolsImplDefault.TransformExpression"/>, so it rewrites
+		/// queries as the default implementation does.
+		/// </summary>
+		sealed class ContextLookupImplementation : LinqToDBForEFToolsImplDefault
+		{
+			public override DbContext? GetCurrentContext(IQueryable query)
+			{
+				return base.GetCurrentContext(query);
+			}
+		}
+
+		// An implementation that keeps the default TransformExpression rewrites queries as the default one does, so its
+		// query interceptor declares a cache key too.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6303")]
+		public void DerivedImplementationInterceptorHasCacheKey([EFDataSources] string provider)
+		{
+			var original = LinqToDBForEFTools.Implementation;
+
+			LinqToDBForEFTools.Implementation = new ContextLookupImplementation();
+
+			try
+			{
+				using var ctx = CreateContext(provider);
+				using var db  = ctx.CreateLinqToDBConnection();
+
+				((IInterceptable<IQueryExpressionInterceptor>)db).Interceptor
+					.ShouldBeAssignableTo<IInterceptorCacheKey>();
+			}
+			finally
+			{
+				LinqToDBForEFTools.Implementation = original;
+			}
+		}
+
 		// A custom implementation is not trusted to rewrite queries alike for every context, so a query translated for
 		// one is not reused for another without checking the rewrite.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6303")]

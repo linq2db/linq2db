@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Data;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
@@ -9,6 +10,7 @@ using LinqToDB.Common;
 using LinqToDB.Data;
 using LinqToDB.Expressions;
 using LinqToDB.Interceptors;
+using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.Interceptors;
 
 using Microsoft.EntityFrameworkCore;
@@ -56,7 +58,8 @@ namespace LinqToDB.EntityFrameworkCore
 		}
 
 		// The default implementation's rewrite depends on the EF model, part of the mapping schema; DbContext values
-		// become parameters. A custom implementation or transform function may depend on more.
+		// become parameters. An implementation that overrides TransformExpression, or a custom transform function, may
+		// depend on more.
 		sealed class DefaultExpressionInterceptor : ExpressionInterceptor, IInterceptorCacheKey
 		{
 			public DefaultExpressionInterceptor(LinqToDBForEFToolsDataConnection dataConnection) : base(dataConnection)
@@ -105,7 +108,20 @@ namespace LinqToDB.EntityFrameworkCore
 		static bool IsDefaultTransform(Func<Expression, IDataContext, DbContext?, IModel?, bool, Expression>? transformFunc)
 		{
 			return transformFunc == null
-				|| (Equals(transformFunc, DefaultTransformFunc) && LinqToDBForEFTools.Implementation.GetType() == typeof(LinqToDBForEFToolsImplDefault));
+				|| (Equals(transformFunc, DefaultTransformFunc) && HasDefaultTransformExpression(LinqToDBForEFTools.Implementation.GetType()));
+		}
+
+		static readonly ConcurrentDictionary<Type, bool> _defaultTransformTypes = new();
+
+		static bool HasDefaultTransformExpression(Type implementationType)
+		{
+			return _defaultTransformTypes.GetOrAdd(implementationType, static type =>
+			{
+				var map   = type.GetInterfaceMapEx(typeof(ILinqToDBForEFTools));
+				var index = Array.FindIndex(map.InterfaceMethods, static m => string.Equals(m.Name, nameof(ILinqToDBForEFTools.TransformExpression), StringComparison.Ordinal));
+
+				return map.TargetMethods[index].DeclaringType == typeof(LinqToDBForEFToolsImplDefault);
+			});
 		}
 
 		/// <summary>
