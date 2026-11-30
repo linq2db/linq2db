@@ -240,7 +240,10 @@ namespace LinqToDB.Internal.Linq.Builder
 				convertVisitor.CanLowerTimeZoneConversion(SqlTimeZoneConversionKind.AttachZone),
 				convertVisitor.CanLowerTimeZoneConversion(SqlTimeZoneConversionKind.ConvertZone),
 				convertVisitor.CanLowerTimeZoneConversion(SqlTimeZoneConversionKind.ToWallTime),
-				convertVisitor.RequiresConstantTimeZone);
+				convertVisitor.RequiresConstantTimeZone,
+				convertVisitor.CanLowerFixedOffsetConversion(SqlTimeZoneConversionKind.AttachZone),
+				convertVisitor.CanLowerFixedOffsetConversion(SqlTimeZoneConversionKind.ConvertZone),
+				convertVisitor.CanLowerFixedOffsetConversion(SqlTimeZoneConversionKind.ToWallTime));
 		}
 
 		#endregion

@@ -49,30 +49,47 @@ namespace LinqToDB.Linq.Translation
 		/// <param name="canConvertZone">Whether an instant can be re-expressed with another zone's offset.</param>
 		/// <param name="canReadWallTime">Whether the wall-clock reading an instant shows in a zone can be produced.</param>
 		/// <param name="requiresConstantTimeZone">Whether the time zone must be a constant rather than a bind.</param>
+		/// <param name="canAttachFixedOffset">
+		/// Whether a wall-clock reading can be given a fixed offset. Not implied by <paramref name="canAttachZone"/>:
+		/// a provider that answers only the zone capabilities answers no fixed-offset one.
+		/// </param>
+		/// <param name="canConvertToFixedOffset">
+		/// Whether an instant can be re-expressed with a fixed offset. Not implied by <paramref name="canConvertZone"/>.
+		/// </param>
+		/// <param name="canReadWallTimeAtFixedOffset">
+		/// Whether the wall-clock reading an instant shows at a fixed offset can be produced. Not implied by
+		/// <paramref name="canReadWallTime"/>.
+		/// </param>
 		public TranslationProviderFlags(
 			NullsDefaultOrdering defaultNullsOrdering,
 			bool                 isNullsOrderingSupported,
 			bool                 canLowerIntervalDifference,
 			bool                 canLowerIntervalPart,
 			bool                 canLowerIntervalShift,
-			SqlIntervalUnit      intervalResolution          = SqlIntervalUnit.Tick,
-			bool                 canMeasureDifferenceInTicks = true,
-			bool                 canAttachZone               = false,
-			bool                 canConvertZone              = false,
-			bool                 canReadWallTime             = false,
-			bool                 requiresConstantTimeZone    = false)
+			SqlIntervalUnit      intervalResolution           = SqlIntervalUnit.Tick,
+			bool                 canMeasureDifferenceInTicks  = true,
+			bool                 canAttachZone                = false,
+			bool                 canConvertZone               = false,
+			bool                 canReadWallTime              = false,
+			bool                 requiresConstantTimeZone     = false,
+			bool                 canAttachFixedOffset         = false,
+			bool                 canConvertToFixedOffset      = false,
+			bool                 canReadWallTimeAtFixedOffset = false)
 		{
-			RequiresConstantTimeZone    = requiresConstantTimeZone;
-			DefaultNullsOrdering        = defaultNullsOrdering;
-			IsNullsOrderingSupported    = isNullsOrderingSupported;
-			CanLowerIntervalDifference  = canLowerIntervalDifference;
-			CanLowerIntervalPart        = canLowerIntervalPart;
-			CanLowerIntervalShift       = canLowerIntervalShift;
-			IntervalResolution          = intervalResolution;
-			CanMeasureDifferenceInTicks = canMeasureDifferenceInTicks;
-			_canAttachZone              = canAttachZone;
-			_canConvertZone             = canConvertZone;
-			_canReadWallTime            = canReadWallTime;
+			RequiresConstantTimeZone      = requiresConstantTimeZone;
+			DefaultNullsOrdering          = defaultNullsOrdering;
+			IsNullsOrderingSupported      = isNullsOrderingSupported;
+			CanLowerIntervalDifference    = canLowerIntervalDifference;
+			CanLowerIntervalPart          = canLowerIntervalPart;
+			CanLowerIntervalShift         = canLowerIntervalShift;
+			IntervalResolution            = intervalResolution;
+			CanMeasureDifferenceInTicks   = canMeasureDifferenceInTicks;
+			_canAttachZone                = canAttachZone;
+			_canConvertZone               = canConvertZone;
+			_canReadWallTime              = canReadWallTime;
+			_canAttachFixedOffset         = canAttachFixedOffset;
+			_canConvertToFixedOffset      = canConvertToFixedOffset;
+			_canReadWallTimeAtFixedOffset = canReadWallTimeAtFixedOffset;
 		}
 
 		/// <summary>
@@ -102,6 +119,28 @@ namespace LinqToDB.Linq.Translation
 			SqlTimeZoneConversionKind.AttachZone  => _canAttachZone,
 			SqlTimeZoneConversionKind.ConvertZone => _canConvertZone,
 			_                                     => _canReadWallTime,
+		};
+
+		readonly bool _canAttachFixedOffset;
+		readonly bool _canConvertToFixedOffset;
+		readonly bool _canReadWallTimeAtFixedOffset;
+
+		/// <summary>
+		/// Whether the provider can render the given conversion when the zone is a fixed offset - a
+		/// <see cref="System.TimeSpan"/> or the literal <c>'UTC'</c> - rather than a zone name. Asked instead of
+		/// <see cref="CanLowerTimeZoneConversion"/> wherever the zone is known to be fixed by the time the question
+		/// is asked.
+		/// </summary>
+		/// <remarks>
+		/// A separate capability because a dialect can have the one without the other: SQL Server before 2016 has
+		/// no zone database, yet moves an instant to an offset and attaches one to a wall clock with its own
+		/// functions.
+		/// </remarks>
+		public bool CanLowerFixedOffsetConversion(SqlTimeZoneConversionKind kind) => kind switch
+		{
+			SqlTimeZoneConversionKind.AttachZone  => _canAttachFixedOffset,
+			SqlTimeZoneConversionKind.ConvertZone => _canConvertToFixedOffset,
+			_                                     => _canReadWallTimeAtFixedOffset,
 		};
 
 		/// <summary>The provider's natural NULL placement when no <c>NULLS FIRST</c>/<c>NULLS LAST</c> is specified.</summary>

@@ -1882,6 +1882,18 @@ namespace LinqToDB.Internal.SqlProvider
 		public virtual bool CanLowerTimeZoneConversion(SqlTimeZoneConversionKind kind) => false;
 
 		/// <summary>
+		/// Whether this provider can render the given conversion when the zone is a fixed offset - a
+		/// <see cref="TimeSpan"/> or the literal <c>'UTC'</c> - rather than a zone name.
+		/// </summary>
+		/// <remarks>
+		/// Answers <see cref="CanLowerTimeZoneConversion"/> by default, since a dialect that converts to a named zone
+		/// usually converts to an offset too. Override it where the two differ: a dialect with offset functions but
+		/// no zone database answers <see langword="true"/> here alone, and one that cannot spell an offset where a
+		/// zone name goes answers <see langword="false"/>.
+		/// </remarks>
+		public virtual bool CanLowerFixedOffsetConversion(SqlTimeZoneConversionKind kind) => CanLowerTimeZoneConversion(kind);
+
+		/// <summary>
 		/// Whether the provider's grammar demands a constant in the time zone position rather than accepting a bind.
 		/// </summary>
 		/// <remarks>

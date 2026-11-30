@@ -1990,7 +1990,7 @@ namespace LinqToDB.Internal.DataProvider.Translation
 				return FromDateTimeOffsetFrame(translationContext, original, framed, zonedType);
 			}
 
-			if (!translationContext.ProviderFlags.CanLowerTimeZoneConversion(SqlTimeZoneConversionKind.AttachZone))
+			if (!CanLowerConversion(translationContext, SqlTimeZoneConversionKind.AttachZone, zone))
 				return null;
 
 			if (zoned != null && IsNamedZone(zone))
@@ -2005,6 +2005,17 @@ namespace LinqToDB.Internal.DataProvider.Translation
 				return false;
 
 			return QueryHelper.UnwrapNullablity(zone) is not SqlValue { Value: "UTC" };
+		}
+
+		/// <summary>
+		/// Whether the provider can render the conversion to <paramref name="zone"/>, asked as a fixed offset where
+		/// <see cref="IsNamedZone"/> says it is one: a dialect can have one capability without the other.
+		/// </summary>
+		static bool CanLowerConversion(ITranslationContext translationContext, SqlTimeZoneConversionKind kind, ISqlExpression zone)
+		{
+			return IsNamedZone(zone)
+				? translationContext.ProviderFlags.CanLowerTimeZoneConversion(kind)
+				: translationContext.ProviderFlags.CanLowerFixedOffsetConversion(kind);
 		}
 
 		/// <summary>
@@ -2051,7 +2062,7 @@ namespace LinqToDB.Internal.DataProvider.Translation
 
 					case SqlTimeZoneConversionKind.ConvertZone:
 					{
-						if (!translationContext.ProviderFlags.CanLowerTimeZoneConversion(SqlTimeZoneConversionKind.ToWallTime))
+						if (!CanLowerConversion(translationContext, SqlTimeZoneConversionKind.ToWallTime, conversion.Zone))
 							return null;
 
 						// A fixed offset goes where a zone name goes, and no dialect takes one there for this
@@ -2152,7 +2163,8 @@ namespace LinqToDB.Internal.DataProvider.Translation
 		/// </remarks>
 		Expression? TranslateDateTimeOffsetDateTime(ITranslationContext translationContext, MemberExpression memberExpression, TranslationFlags translationFlags)
 		{
-			if (!translationContext.ProviderFlags.CanLowerTimeZoneConversion(SqlTimeZoneConversionKind.ToWallTime))
+			// The value is read at its own offset, which names no zone.
+			if (!translationContext.ProviderFlags.CanLowerFixedOffsetConversion(SqlTimeZoneConversionKind.ToWallTime))
 				return null;
 
 			var framed = FramedOperand(translationContext, memberExpression.Expression, translationFlags, out var frameError);
@@ -2253,7 +2265,7 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			if (RoundTripsInUtc)
 				return null;
 
-			if (!translationContext.ProviderFlags.CanLowerTimeZoneConversion(SqlTimeZoneConversionKind.AttachZone))
+			if (!translationContext.ProviderFlags.CanLowerFixedOffsetConversion(SqlTimeZoneConversionKind.AttachZone))
 				return null;
 
 			using var descriptorScope = translationContext.UsingColumnDescriptor(null);
@@ -2302,7 +2314,7 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			if (RoundTripsInUtc)
 				return translationContext.CreatePlaceholder(translationContext.CurrentSelectQuery, instant, methodCall);
 
-			if (!translationContext.ProviderFlags.CanLowerTimeZoneConversion(SqlTimeZoneConversionKind.ConvertZone))
+			if (!translationContext.ProviderFlags.CanLowerFixedOffsetConversion(SqlTimeZoneConversionKind.ConvertZone))
 				return null;
 
 			var factory = translationContext.ExpressionFactory;
@@ -2327,7 +2339,7 @@ namespace LinqToDB.Internal.DataProvider.Translation
 		/// </remarks>
 		Expression? TranslateDateTimeOffsetToOffset(ITranslationContext translationContext, MethodCallExpression methodCall, TranslationFlags translationFlags)
 		{
-			if (!translationContext.ProviderFlags.CanLowerTimeZoneConversion(SqlTimeZoneConversionKind.ConvertZone))
+			if (!translationContext.ProviderFlags.CanLowerFixedOffsetConversion(SqlTimeZoneConversionKind.ConvertZone))
 				return null;
 
 			var instant = InstantFromOperand(translationContext, methodCall.Object, translationFlags);
@@ -2374,7 +2386,7 @@ namespace LinqToDB.Internal.DataProvider.Translation
 		/// </remarks>
 		Expression? TranslateDateTimeOffsetUtcDateTime(ITranslationContext translationContext, MemberExpression memberExpression, TranslationFlags translationFlags)
 		{
-			if (!translationContext.ProviderFlags.CanLowerTimeZoneConversion(SqlTimeZoneConversionKind.ToWallTime))
+			if (!translationContext.ProviderFlags.CanLowerFixedOffsetConversion(SqlTimeZoneConversionKind.ToWallTime))
 				return null;
 
 			var instant = InstantFromOperand(translationContext, memberExpression.Expression, translationFlags);

@@ -86,6 +86,12 @@ namespace Tests.Linq
 		// Providers that can carry an offset in a column AND express a conversion to a named zone.
 		const string ZonedProviders = TestProvName.AllSqlServer2016Plus + "," + TestProvName.AllOracleManaged;
 
+		// SQL Server before 2016: an offset-carrying column and fixed-offset functions, but no zone names.
+		const string FixedOffsetOnlyProviders = TestProvName.AllSqlServer2008 + "," + TestProvName.AllSqlServer2012 + "," + TestProvName.AllSqlServer2014;
+
+		// Providers that can carry an offset in a column AND convert to a fixed one.
+		const string FixedOffsetProviders = TestProvName.AllSqlServer2008Plus + "," + TestProvName.AllOracleManaged;
+
 		// Adds those that cannot carry an offset but can still answer a reading in a named zone.
 		const string ZoneReadingProviders = ZonedProviders + "," + TestProvName.AllPostgreSQL + "," + TestProvName.AllDuckDB;
 
@@ -1509,7 +1515,7 @@ namespace Tests.Linq
 		/// provider - the expectation is the source value's, not the round-trip's.
 		/// </summary>
 		[Test]
-		public void UtcDateTimeIsProviderIndependent([IncludeDataSources(false, ZoneReadingProviders)] string context)
+		public void UtcDateTimeIsProviderIndependent([IncludeDataSources(false, ZoneReadingProviders + "," + FixedOffsetOnlyProviders)] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(Rows(Value));
@@ -1567,10 +1573,13 @@ namespace Tests.Linq
 		/// from the round-trip - the same rule as a component.
 		/// </summary>
 		[Test]
-		public void DateTimeMatchesRoundTrippedValue([IncludeDataSources(false, ZoneReadingProviders)] string context)
+		public void DateTimeMatchesRoundTrippedValue([IncludeDataSources(false, ZoneReadingProviders + "," + FixedOffsetOnlyProviders)] string context)
 		{
+			var zone = PragueZone(context);
+
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(Rows(Value));
+			using var dates = db.CreateLocalTable(new[] { new DateRow { Id = 1, Dt = new DateTime(2020, 6, 15, 12, 0, 0) } });
 
 			var expected = table
 				.Select(r => r.Dto)
@@ -1581,6 +1590,17 @@ namespace Tests.Linq
 				.Single();
 
 			actual.ShouldBe(expected);
+
+			// Attaching a zone and reading the wall clock back is the wall clock itself, whatever the zone - so a
+			// provider with no zone names answers it too.
+			var stored   = dates
+				.Select(r => r.Dt)
+				.Single();
+			var attached = dates
+				.Select(r => Sql.AsSql(Sql.AtTimeZone(r.Dt, zone)!.Value.DateTime))
+				.Single();
+
+			attached.ShouldBe(stored);
 		}
 
 		/// <summary>
@@ -1588,7 +1608,7 @@ namespace Tests.Linq
 		/// value back at <c>+00:00</c> it is the identity, so the same assertion holds either way.
 		/// </summary>
 		[Test]
-		public void ToUniversalTimeZeroesTheOffset([IncludeDataSources(false, ZoneReadingProviders)] string context)
+		public void ToUniversalTimeZeroesTheOffset([IncludeDataSources(false, ZoneReadingProviders + "," + FixedOffsetOnlyProviders)] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(Rows(Value));
@@ -1606,7 +1626,7 @@ namespace Tests.Linq
 		/// one - which is why it is scoped to the providers that have it.
 		/// </summary>
 		[Test]
-		public void ToOffsetTakesTheOffsetAsked([IncludeDataSources(true, ZonedProviders)] string context)
+		public void ToOffsetTakesTheOffsetAsked([IncludeDataSources(true, FixedOffsetProviders)] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(Rows(Value));
@@ -1626,7 +1646,7 @@ namespace Tests.Linq
 		/// zone, which no dialect accepts where a zone name goes, so the member is left to .NET and still answers.
 		/// </summary>
 		[Test]
-		public void ComponentThroughAFixedOffsetFallsBackToNet([IncludeDataSources(false, ZonedProviders)] string context)
+		public void ComponentThroughAFixedOffsetFallsBackToNet([IncludeDataSources(false, FixedOffsetProviders)] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(Rows(Value));
@@ -1790,7 +1810,7 @@ namespace Tests.Linq
 		/// instant.
 		/// </summary>
 		[Test]
-		public void ConstructorAttachesTheOffsetGiven([IncludeDataSources(false, ZonedProviders)] string context)
+		public void ConstructorAttachesTheOffsetGiven([IncludeDataSources(false, FixedOffsetProviders)] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(Rows(Value));
@@ -1807,6 +1827,44 @@ namespace Tests.Linq
 
 			built.ShouldBe(new DateTimeOffset(stored.DateTime, TimeSpan.FromMinutes(-90)));
 			built.Offset.ShouldBe(TimeSpan.FromMinutes(-90));
+		}
+
+		/// <summary>
+		/// A shift of a value built at a fixed offset, or attached to the literal <c>'UTC'</c>, re-attaches that
+		/// offset afterwards - which needs no zone names, only the offset functions.
+		/// </summary>
+		[Test]
+		public void ShiftOfAConstructedValueKeepsItsOffset([IncludeDataSources(true, FixedOffsetProviders)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(Rows(Value));
+			using var dates = db.CreateLocalTable(new[] { new DateRow { Id = 1, Dt = new DateTime(2020, 6, 15, 12, 0, 0) } });
+
+			var stored = table
+				.Select(r => r.Dto)
+				.Single();
+			var local  = dates
+				.Select(r => r.Dt)
+				.Single();
+
+			var shifted = table
+				.Select(r => new
+				{
+					Hour  = Sql.AsSql(new DateTimeOffset(r.Dto.DateTime, TimeSpan.FromMinutes(-90)).AddHours(1)),
+					Month = Sql.AsSql(new DateTimeOffset(r.Dto.DateTime, TimeSpan.FromMinutes(-90)).AddMonths(1)),
+				})
+				.Single();
+			var utc     = dates
+				.Select(r => Sql.AsSql(Sql.AtTimeZone(r.Dt, "UTC")!.Value.AddHours(1)))
+				.Single();
+
+			var built = new DateTimeOffset(stored.DateTime, TimeSpan.FromMinutes(-90));
+
+			shifted.Hour.ShouldBe(built.AddHours(1));
+			shifted.Hour.Offset.ShouldBe(built.Offset);
+			shifted.Month.ShouldBe(built.AddMonths(1));
+			shifted.Month.Offset.ShouldBe(built.Offset);
+			utc.ShouldBe(new DateTimeOffset(local, TimeSpan.Zero).AddHours(1));
 		}
 
 		/// <summary>
@@ -1916,7 +1974,7 @@ namespace Tests.Linq
 		/// must key on. Two offsets over one query shape is exactly the case that would break if it were not.
 		/// </summary>
 		[Test]
-		public void TwoOffsetsDoNotShareACachedQuery([IncludeDataSources(true, ZonedProviders)] string context)
+		public void TwoOffsetsDoNotShareACachedQuery([IncludeDataSources(true, FixedOffsetProviders)] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(Rows(Value));
@@ -1947,7 +2005,7 @@ namespace Tests.Linq
 		/// is checked on every execution, since its SQL is rebuilt for each value.
 		/// </summary>
 		[Test]
-		public void OffsetADateTimeOffsetCannotCarryIsRefused([IncludeDataSources(true, ZonedProviders)] string context)
+		public void OffsetADateTimeOffsetCannotCarryIsRefused([IncludeDataSources(true, FixedOffsetProviders)] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(Rows(Value));
@@ -2440,6 +2498,44 @@ namespace Tests.Linq
 			wallClock.ShouldBeFalse();
 			flags.RequiresConstantTimeZone.ShouldBeFalse();
 
+			flags.CanLowerFixedOffsetConversion(SqlTimeZoneConversionKind.AttachZone).ShouldBeFalse();
+			flags.CanLowerFixedOffsetConversion(SqlTimeZoneConversionKind.ConvertZone).ShouldBeFalse();
+			flags.CanLowerFixedOffsetConversion(SqlTimeZoneConversionKind.ToWallTime).ShouldBeFalse();
+
+			// Each capability answers the argument it was given: named ones imply no fixed-offset one, and the
+			// fixed-offset ones alone are SQL Server 2008-2014.
+			var named = new TranslationProviderFlags(
+				NullsDefaultOrdering.Smallest,
+				true,
+				false,
+				false,
+				false,
+				canAttachZone: true,
+				canConvertZone: true,
+				canReadWallTime: true);
+
+			named.CanLowerTimeZoneConversion(SqlTimeZoneConversionKind.ConvertZone).ShouldBeTrue();
+			named.CanLowerFixedOffsetConversion(SqlTimeZoneConversionKind.AttachZone).ShouldBeFalse();
+			named.CanLowerFixedOffsetConversion(SqlTimeZoneConversionKind.ConvertZone).ShouldBeFalse();
+			named.CanLowerFixedOffsetConversion(SqlTimeZoneConversionKind.ToWallTime).ShouldBeFalse();
+
+			var fixedOnly = new TranslationProviderFlags(
+				NullsDefaultOrdering.Smallest,
+				true,
+				false,
+				false,
+				false,
+				canAttachFixedOffset: true,
+				canConvertToFixedOffset: true,
+				canReadWallTimeAtFixedOffset: true);
+
+			fixedOnly.CanLowerTimeZoneConversion(SqlTimeZoneConversionKind.AttachZone).ShouldBeFalse();
+			fixedOnly.CanLowerTimeZoneConversion(SqlTimeZoneConversionKind.ConvertZone).ShouldBeFalse();
+			fixedOnly.CanLowerTimeZoneConversion(SqlTimeZoneConversionKind.ToWallTime).ShouldBeFalse();
+			fixedOnly.CanLowerFixedOffsetConversion(SqlTimeZoneConversionKind.AttachZone).ShouldBeTrue();
+			fixedOnly.CanLowerFixedOffsetConversion(SqlTimeZoneConversionKind.ConvertZone).ShouldBeTrue();
+			fixedOnly.CanLowerFixedOffsetConversion(SqlTimeZoneConversionKind.ToWallTime).ShouldBeTrue();
+
 			// Each arity has to bind to exactly one constructor, or this does not compile.
 			_ = new TranslationProviderFlags(NullsDefaultOrdering.Smallest, true, false, false, false);
 			_ = new TranslationProviderFlags(NullsDefaultOrdering.Smallest, true, false, false, false, SqlIntervalUnit.Tick);
@@ -2498,14 +2594,48 @@ namespace Tests.Linq
 		/// direction - so the alternative is not a wrong number but SQL no server parses.
 		/// </summary>
 		[Test]
-		[ThrowsForProvider(typeof(LinqToDBException), ZonedProviders, ErrorMessage = ErrorHelper.Error_TimeZone_OffsetFrame)]
-		public void ComponentThroughAFixedOffsetRefusedWhereSqlIsRequired([IncludeDataSources(false, ZonedProviders)] string context)
+		[ThrowsForProvider(typeof(LinqToDBException), FixedOffsetProviders, ErrorMessage = ErrorHelper.Error_TimeZone_OffsetFrame)]
+		public void ComponentThroughAFixedOffsetRefusedWhereSqlIsRequired([IncludeDataSources(false, FixedOffsetProviders)] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(Rows(Value));
 
 			table
 				.Select(r => Sql.AsSql(r.Dto.ToOffset(TimeSpan.FromMinutes(-90)).Hour))
+				.Single();
+		}
+
+		/// <summary>
+		/// <c>'UTC'</c> passed to <c>Sql.AtTimeZone</c> is a zone name: the capability is asked before the zone is
+		/// translated, so a provider with only the offset functions refuses it by name.
+		/// </summary>
+		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), FixedOffsetOnlyProviders, ErrorMessage = ErrorHelper.Error_TimeZone_Conversion)]
+		public void AtTimeZoneUtcByNameRefusesBelow2016([IncludeDataSources(FixedOffsetOnlyProviders)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[] { new DateRow { Id = 1, Dt = new DateTime(2020, 6, 15, 12, 0, 0) } });
+
+			table
+				.Select(r => Sql.AsSql(Sql.AtTimeZone(r.Dt, "UTC")))
+				.Single();
+		}
+
+		/// <summary>
+		/// A captured <c>"UTC"</c> is a parameter, whose value the translator does not read, so it stays a zone name
+		/// and a shift of it is refused where only the offset functions exist.
+		/// </summary>
+		[Test]
+		[ThrowsCannotBeConverted(FixedOffsetOnlyProviders)]
+		public void CapturedUtcShiftRefusesBelow2016([IncludeDataSources(FixedOffsetOnlyProviders)] string context)
+		{
+			var zone = "UTC";
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[] { new DateRow { Id = 1, Dt = new DateTime(2020, 6, 15, 12, 0, 0) } });
+
+			table
+				.Select(r => Sql.AsSql(Sql.AtTimeZone(r.Dt, zone)!.Value.AddHours(1)))
 				.Single();
 		}
 
