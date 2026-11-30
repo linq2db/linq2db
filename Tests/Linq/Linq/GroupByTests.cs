@@ -4145,6 +4145,22 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6325")]
+		public void GroupByFilterWithRawSqlOfCompositeKeyMember([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AreEqual(
+				from p in Person
+				group p by new { p.FirstName } into g
+				where g.Sum(x => x.ID) < 2 || g.Sum(x => x.ID) > 3
+				select g.Key.FirstName,
+				from p in db.Person
+				group p by new { p.FirstName } into g
+				where Sql.NotBetween(g.Sum(x => x.ID), 2, 3)
+				select Sql.Expr<string>($"{g.Key.FirstName}"));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6325")]
 		public void GroupByHavingWithFunctionsOfGroupValues([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
