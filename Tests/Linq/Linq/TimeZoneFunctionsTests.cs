@@ -646,7 +646,7 @@ namespace Tests.Linq
 		/// </summary>
 		/// <remarks>
 		/// Not on ClickHouse: the difference against a correlated scalar subquery nests casts without end there
-		/// (<c>Too many stack hops</c>), for two <see cref="DateTime"/> columns as well.
+		/// (<c>Too many stack hops</c>), for two <see cref="DateTime"/> columns as well (#6557).
 		/// </remarks>
 		[Test]
 		public void ZonedDifferenceMeasuresInstants([IncludeDataSources(false, WallClockStorageProviders + "," + TestProvName.AllYdb)] string context)
