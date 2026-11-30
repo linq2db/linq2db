@@ -1064,7 +1064,8 @@ namespace Tests.Linq
 		sealed class MemberlessRow;
 
 		// a VALUES source over an element type with no mapped members has no columns: the empty-source /
-		// header row and the derived column list need a placeholder column, like the VALUES rows have
+		// header row and the derived column list need a placeholder column, like the VALUES rows have.
+		// Native Access has no FROM-less SELECT; DB2 renders the empty source without FROM (#6548).
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6102")]
 		public void MemberlessElementCrossJoin([DataSources(TestProvName.AllNativeAccess, ProviderName.DB2)] string context, [Values(0, 1, 2)] int count)
 		{
@@ -1083,6 +1084,7 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
+		// Native Access has no FROM-less SELECT; DB2 renders the empty source without FROM (#6548).
 		[ThrowsRequiresCorrelatedSubquery(simple: true)]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6102")]
 		public void MemberlessElementCorrelatedAny([DataSources(TestProvName.AllNativeAccess, ProviderName.DB2)] string context, [Values(0, 1)] int count)
@@ -1101,6 +1103,7 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
+		// Native Access has no FROM-less SELECT; DB2 renders the empty source without FROM (#6548).
 		[ThrowsRequiresCorrelatedSubquery]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6102")]
 		public void MemberlessElementCorrelatedCount([DataSources(TestProvName.AllNativeAccess, ProviderName.DB2)] string context, [Values(0, 1, 2)] int count)
@@ -1115,6 +1118,24 @@ namespace Tests.Linq
 			var query = db.Person
 				.Where(p => rows.Count(r => p.ID > 0) == count)
 				.Select(p => p.ID);
+
+			AssertQuery(query);
+		}
+
+		// a projection that reads no element leaves the VALUES source without columns, whatever the element type.
+		// Native Access has no FROM-less SELECT; DB2 renders the empty source without FROM (#6548).
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6102")]
+		public void ArrayProjectionReadsNoElement([DataSources(TestProvName.AllNativeAccess, ProviderName.DB2)] string context, [Values(0, 1, 2)] int count)
+		{
+			var source = Enumerable
+				.Range(1, count)
+				.ToArray();
+
+			using var db = GetDataContext(context);
+
+			var query = source
+				.AsQueryable(db)
+				.Select(i => 5);
 
 			AssertQuery(query);
 		}
