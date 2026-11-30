@@ -1582,10 +1582,11 @@ namespace LinqToDB.Internal.SqlProvider
 
 				var join = hostTs.Joins[joinIdx];
 
-				// Skip if innerQuery is referenced anywhere in the statement other than
-				// the setter we're rewriting and the join we're detaching.
-				var ignore = new HashSet<IQueryElement> { item, join };
-				if (QueryHelper.IsDependsOn(updateStatement, innerQuery, ignore))
+				// Skip if innerQuery or its columns are referenced anywhere in the statement other than
+				// the setter we're rewriting, the join we're detaching and the update query's own SELECT;
+				// the SELECT columns that read innerQuery are dropped below.
+				var owners = new HashSet<IQueryElement> { item, join };
+				if (!TryCollectLiftedProjection(updateStatement, innerQuery, owners, out var liftedProjection))
 					continue;
 
 				// Rewrite innerQuery's columns: replace the single SqlRowExpression column with
@@ -1595,6 +1596,11 @@ namespace LinqToDB.Internal.SqlProvider
 					innerQuery.Select.AddNew(colRow.Values[vi]);
 
 				FoldJoinConditionAndDetach(hostTs, joinIdx, innerQuery);
+
+				foreach (var column in liftedProjection)
+				{
+					updateSq.Select.Columns.Remove(column);
+				}
 
 				item.Expression = innerQuery;
 				changed         = true;
@@ -1671,6 +1677,32 @@ namespace LinqToDB.Internal.SqlProvider
 			hostTs.Joins.RemoveAt(joinIdx);
 		}
 
+		// The update query keeps projecting the columns its setters were built from after CorrectSetters pointed the
+		// setters past them, and nothing else reads that projection. Nothing renders it either, but a column of it that
+		// reads `liftedQuery` would dangle once `liftedQuery` leaves the FROM, so the caller removes the columns
+		// collected here. Returns false when `liftedQuery` or one of its columns is read by anything other than `owners`
+		// (the setters and the join being rewritten) and the update query's SELECT.
+		static bool TryCollectLiftedProjection(SqlUpdateStatement updateStatement, SelectQuery liftedQuery, HashSet<IQueryElement> owners, out List<SqlColumn> projection)
+		{
+			var updateSq = updateStatement.SelectQuery;
+			var lifted   = new ISqlTableSource[] { liftedQuery };
+
+			projection = new List<SqlColumn>();
+
+			foreach (var column in updateSq.Select.Columns)
+			{
+				if (QueryHelper.IsDependsOnSources(column.Expression, lifted))
+					projection.Add(column);
+			}
+
+			// The SELECT columns are settled above: each one either reads `liftedQuery` and goes with it, or does not
+			// read it, and the clause's TAKE / SKIP hold client values. The clause is skipped as a whole because the
+			// parent-first walk visits a column definition's expression even when the column itself is ignored.
+			var ignore = new HashSet<IQueryElement>(owners) { updateSq.Select };
+
+			return !QueryHelper.IsDependsOnSources(updateStatement, lifted, ignore);
+		}
+
 		// Handles the `let row = (...).Single()` pattern: scalar setters that each access a
 		// component of a shared row-expression subquery. Without this pass, the builder emits N
 		// independent scalar setters each referring to a different column of the same liftable
@@ -1724,7 +1756,7 @@ namespace LinqToDB.Internal.SqlProvider
 				group.Add((si, colIdx));
 			}
 
-			// Phase 1: validate each group (≥ 2 setters, liftable join exists, dedication OK) and
+			// Phase 1: validate each group (≥ 2 setters, liftable join exists, dedication OK, provider accepts it) and
 			// mutate the apply query in place. Collect replacements for a phase-2 rebuild.
 			var removedIndices = new HashSet<int>();
 			var replacements   = new Dictionary<int, SqlSetExpression>();
@@ -1763,12 +1795,20 @@ namespace LinqToDB.Internal.SqlProvider
 
 				var join = hostTs.Joins[joinIdx];
 
-				// Dedication: applyQuery must not be referenced anywhere other than the setters
-				// we're about to remove and the join we're about to detach.
-				var ignore = new HashSet<IQueryElement> { join };
+				// Dedication: applyQuery and its columns must not be referenced anywhere other than the setters
+				// we're about to remove, the join we're about to detach and the update query's own SELECT, whose
+				// columns that read applyQuery are dropped after the fold.
+				var owners = new HashSet<IQueryElement> { join };
 				foreach (var (si, _) in group)
-					ignore.Add(setters[si]);
-				if (QueryHelper.IsDependsOn(updateStatement, applyQuery, ignore))
+				{
+					owners.Add(setters[si]);
+				}
+
+				if (!TryCollectLiftedProjection(updateStatement, applyQuery, owners, out var liftedProjection))
+					continue;
+
+				// check that provider can handle such move
+				if (!SqlProviderHelper.IsValidQuery(applyQuery, updateSq, null, 0, SqlProviderFlags, out _))
 					continue;
 
 				// Build new row setter: LHS = Row(setter.Column for each setter in original
@@ -1793,6 +1833,11 @@ namespace LinqToDB.Internal.SqlProvider
 					applyQuery.Select.AddNew(e);
 
 				FoldJoinConditionAndDetach(hostTs, joinIdx, applyQuery);
+
+				foreach (var column in liftedProjection)
+				{
+					updateSq.Select.Columns.Remove(column);
+				}
 
 				replacements[group[0].idx] = new SqlSetExpression(new SqlRowExpression(lhsCols), applyQuery);
 			}
