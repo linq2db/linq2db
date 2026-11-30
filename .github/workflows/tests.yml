@@ -294,6 +294,16 @@ jobs:
             }
           }
 
+          # The NHibernate suite is built for net10.0 and .NET Framework only; it rides in the net10.0
+          # artifact, laid out like the other suites.
+          dotnet publish Tests/NHibernate/Tests.NHibernate.NH5.csproj -f net10.0 -c $cfg -o ".build/publish/NHTests/$cfg/net10.0_x64"
+          if ($LASTEXITCODE) { throw 'publish NHibernate net10.0 failed' }
+
+          $dest = 'testing/net10.0/nhibernate/x64'
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          Copy-Item -Recurse -Force ".build/publish/NHTests/$cfg/net10.0_x64/*" $dest
+          Copy-Item DataProviders.json, .runsettings $dest
+
           # One config per test job, shared by every TFM: the provider list does not depend on the
           # target framework, and DataProviders.json points each <TFM>.Azure at the same Azure.TestJob
           # key. Staged unconditionally, netfx included - these are three-line JSON files, and one
@@ -322,7 +332,12 @@ jobs:
           dotnet publish Tests/EntityFrameworkCore/Tests.EntityFrameworkCore.EF3.csproj -f net462 -c $cfg -a x64 -o ".build/publish/EFTests/$cfg/net462_x64"
           if ($LASTEXITCODE) { throw 'publish EF3 net462 failed' }
 
-          foreach ($kind in @(@{ n = 'main'; src = "Tests/$cfg/net462_x64" }, @{ n = 'efcore'; src = "EFTests/$cfg/net462_x64" })) {
+          # -a x64 for the same reason; System.Data.SQLite's SQLite.Interop.dll is copied into publish by the
+          # project's _CopySQLiteInteropToPublish target.
+          dotnet publish Tests/NHibernate/Tests.NHibernate.NH5.csproj -f net462 -c $cfg -a x64 -o ".build/publish/NHTests/$cfg/net462_x64"
+          if ($LASTEXITCODE) { throw 'publish NHibernate net462 failed' }
+
+          foreach ($kind in @(@{ n = 'main'; src = "Tests/$cfg/net462_x64" }, @{ n = 'efcore'; src = "EFTests/$cfg/net462_x64" }, @{ n = 'nhibernate'; src = "NHTests/$cfg/net462_x64" })) {
             $dest = "testing/net462/$($kind.n)/x64"
             New-Item -ItemType Directory -Force -Path $dest | Out-Null
             Copy-Item -Recurse -Force ".build/publish/$($kind.src)/*" $dest
@@ -571,9 +586,10 @@ jobs:
           # Every TFM but the newest runs the main suite on release runs only; the EF.Core suite
           # always runs. Mirrors pr_main in test-workflow-linux.yml.
           RUN_MAIN: ${{ inputs.full_run }}
+        # The NHibernate suite is built for net10.0 (and netfx), so only this TFM runs it.
         run: >
           scripts/run-provider-tests.sh --tfm net10.0
-          --config "$CONFIG" --setup "$SETUP" --retry "$RETRY" --main "$RUN_MAIN"
+          --config "$CONFIG" --setup "$SETUP" --retry "$RETRY" --main "$RUN_MAIN" --nhibernate true
 
       - name: Extract .NET 11 test binaries
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -750,10 +766,12 @@ jobs:
           # it to the linux legs - which makes that entry's netfx main suite release-run only. Mirrors
           # win_efcore_only in test-workflow-windows.yml.
           RUN_MAIN: ${{ inputs.full_run || !matrix.efcore_only }}
+          # The NHibernate suite is published x64 only, so an x86 leg's artifact does not carry it.
+          RUN_NHIBERNATE: ${{ matrix.arch == 'x64' }}
         run: |
           ./scripts/run-provider-tests.ps1 -Tfm net462 -Arch "$Env:ARCH" -Config "$Env:CONFIG" `
             -SetupCmd "$Env:SETUP_CMD" -SetupPs1 "$Env:SETUP_PS1" -PreTest "$Env:PRE_TEST" -PostTest "$Env:POST_TEST" `
-            -Retry "$Env:RETRY" -Main "$Env:RUN_MAIN"
+            -Retry "$Env:RETRY" -Main "$Env:RUN_MAIN" -NHibernate "$Env:RUN_NHIBERNATE"
           exit $LASTEXITCODE
 
       - name: Extract .NET 10 test binaries
@@ -777,10 +795,12 @@ jobs:
           # Every TFM but the newest runs the main suite on release runs only; the EF.Core suite
           # always runs.
           RUN_MAIN: ${{ inputs.full_run }}
+          # The NHibernate suite is built for net10.0 (and netfx), published x64 only.
+          RUN_NHIBERNATE: ${{ matrix.arch == 'x64' }}
         run: |
           ./scripts/run-provider-tests.ps1 -Tfm net10.0 -Arch "$Env:ARCH" -Config "$Env:CONFIG" `
             -SetupCmd "$Env:SETUP_CMD" -SetupPs1 "$Env:SETUP_PS1" -PreTest "$Env:PRE_TEST" -PostTest "$Env:POST_TEST" `
-            -Retry "$Env:RETRY" -Main "$Env:RUN_MAIN"
+            -Retry "$Env:RETRY" -Main "$Env:RUN_MAIN" -NHibernate "$Env:RUN_NHIBERNATE"
           exit $LASTEXITCODE
 
       - name: Extract .NET 11 test binaries

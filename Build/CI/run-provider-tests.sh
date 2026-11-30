@@ -1,10 +1,11 @@
 #!/bin/bash
 # Run one TFM's test suites for one provider leg, then free the binaries:
-#   config -> local setup -> main suite (optional) -> EF.Core suite -> remove binaries
+#   config -> local setup -> main suite (optional) -> EF.Core suite -> NHibernate suite (optional)
+#   -> remove binaries
 #
 # Usage:
 #   run-provider-tests.sh --tfm net11.0 --config sqlite.core \
-#                         --setup mysql.local.sh --main true --retry false
+#                         --setup mysql.local.sh --main true --retry false [--nhibernate false]
 #
 # The body of test-workflow-linux.yml's per-TFM loop, which GitHub cannot express: a matrix leg's
 # steps are fixed at parse time and artifact downloads must be actions, so the workflow downloads
@@ -21,15 +22,17 @@ tfm=
 config=
 setup=
 run_main=false
+run_nhibernate=false
 retry=false
 
 while [ $# -gt 0 ]; do
 	case "$1" in
-		--tfm)    tfm=$2;      shift 2 ;;
-		--config) config=$2;   shift 2 ;;
-		--setup)  setup=$2;    shift 2 ;;
-		--main)   run_main=$2; shift 2 ;;
-		--retry)  retry=$2;    shift 2 ;;
+		--tfm)        tfm=$2;            shift 2 ;;
+		--config)     config=$2;         shift 2 ;;
+		--setup)      setup=$2;          shift 2 ;;
+		--main)       run_main=$2;       shift 2 ;;
+		--nhibernate) run_nhibernate=$2; shift 2 ;;
+		--retry)      retry=$2;          shift 2 ;;
 		*) echo "::error::run-provider-tests: unknown argument '$1'"; exit 2 ;;
 	esac
 done
@@ -43,7 +46,7 @@ done
 
 # A typo in a boolean would otherwise read as false and silently skip the main suite - the same
 # class of quiet no-op an empty test matrix produces.
-for boolean in run_main retry; do
+for boolean in run_main run_nhibernate retry; do
 	case "${!boolean}" in
 		true|false) ;;
 		*) echo "::error::run-provider-tests: --${boolean/run_/} must be true or false, got '${!boolean}'"; exit 2 ;;
@@ -159,4 +162,13 @@ fi
 
 run_suite efcore linq2db.EntityFrameworkCore.Tests.dll
 status=$?
+if [ $status -ne 0 ]; then exit $status; fi
+
+# The NHibernate suite is built for net10.0 and .NET Framework only, so the caller enables it per TFM.
+# Like Azure's succeeded() guard on its step, it runs only after the EF.Core suite passed.
+if [ "$run_nhibernate" = true ]; then
+	run_suite nhibernate linq2db.NHibernate.Tests.dll
+	status=$?
+fi
+
 exit $status

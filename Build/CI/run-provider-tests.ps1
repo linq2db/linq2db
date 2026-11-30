@@ -1,7 +1,8 @@
 <#
 run-provider-tests.ps1 - run one TFM's test suites for one Windows provider leg, then free the
 binaries:
-  config -> local setup -> pre-test -> main suite (optional) -> EF.Core suite -> post-test -> remove
+  config -> local setup -> pre-test -> main suite (optional) -> EF.Core suite
+  -> NHibernate suite (optional) -> post-test -> remove
 
 Windows counterpart of run-provider-tests.sh, and the same reason for existing: it is the body of
 test-workflow-windows.yml's per-TFM loop, which GitHub cannot express, because a matrix leg's steps
@@ -13,7 +14,7 @@ Run from the leg root - the directory holding scripts/, configs/ and the downloa
 
 Usage:
     ./scripts/run-provider-tests.ps1 -Tfm net10.0 -Arch x64 -Config sqlce `
-                                     -Main true -Retry false
+                                     -Main true -Retry false [-NHibernate false]
 #>
 
 [CmdletBinding()]
@@ -33,7 +34,10 @@ param(
     # failure here rather than a silently skipped main suite - the same quiet no-op an empty test
     # matrix produces.
     [ValidateSet('true', 'false')][string] $Main  = 'false',
-    [ValidateSet('true', 'false')][string] $Retry = 'false'
+    [ValidateSet('true', 'false')][string] $Retry = 'false',
+    # The NHibernate suite is built for net462 and net10.0, x64 only, so the caller enables it per TFM
+    # and arch.
+    [ValidateSet('true', 'false')][string] $NHibernate = 'false'
 )
 
 # Continue, like push-baselines.ps1 and like the .sh which runs without `set -e`: every exit code below
@@ -42,8 +46,9 @@ param(
 # test suite into a terminating error that skips the retry loop and loses the suite's own exit code.
 $ErrorActionPreference = 'Continue'
 
-$runMain  = $Main  -eq 'true'
-$doRetry  = $Retry -eq 'true'
+$runMain       = $Main       -eq 'true'
+$doRetry       = $Retry      -eq 'true'
+$runNHibernate = $NHibernate -eq 'true'
 
 $root    = (Get-Location).Path
 $tfmDir  = Join-Path $root $Tfm
@@ -162,6 +167,12 @@ try {
 
     $status = Invoke-Suite 'efcore' 'linq2db.EntityFrameworkCore.Tests.exe'
     if ($status -ne 0) { exit $status }
+
+    # Like Azure's succeeded() guard on its step, the NHibernate suite runs only after EF.Core passed.
+    if ($runNHibernate) {
+        $status = Invoke-Suite 'nhibernate' 'linq2db.NHibernate.Tests.exe'
+        if ($status -ne 0) { exit $status }
+    }
 
     # Azure's post-test step is gated on succeeded(), so a failed suite skips it - hence the exit
     # above rather than running it on the way out.
