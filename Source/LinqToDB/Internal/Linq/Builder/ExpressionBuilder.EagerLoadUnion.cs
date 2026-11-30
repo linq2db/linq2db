@@ -142,7 +142,8 @@ namespace LinqToDB.Internal.Linq.Builder
 				return null;
 			}
 
-			// A constructed root (db.SelectQuery(() => ...)) is one row whatever it projects; any other parent has its own rows.
+			// A constructed root (db.SelectQuery(() => ...)) that no filter, Skip or Take can empty is one row whatever it projects;
+			// any other parent has its own rows.
 			var parentIsOneConstructedRow = IsOneConstructedRow(buildContext.SelectQuery);
 
 			// Build root CTE — buildContext is used ONLY here. After this, everything uses CTE contexts.

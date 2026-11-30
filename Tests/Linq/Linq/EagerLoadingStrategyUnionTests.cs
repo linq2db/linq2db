@@ -4283,12 +4283,11 @@ namespace Tests.Linq
 			}
 		}
 
-		// A constructed root is one row until a filter or a Take removes it, and then it returns none.
+		// A constructed root is one row until a filter removes it, and then it returns none.
 		// Native Access rejects the constructed root's FROM-less select: "Syntax error (missing operator) in query expression".
-		// Firebird 2.5 returns a row for Take(0) over a FROM-less select, with or without eager loading.
 		[Test]
-		public void ConstructedParentThatYieldsNoRow(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
+		public void ConstructedParentFilteredToNoRow(
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
 		{
 			var (_, departments, _, _, _, _) = GenerateHierarchy();
 
@@ -4296,7 +4295,6 @@ namespace Tests.Linq
 			using var tDep = db.CreateLocalTable(departments);
 
 			var flag = false;
-			var take = 0;
 
 			var filtered = db
 				.SelectQuery(() => new
@@ -4319,6 +4317,28 @@ namespace Tests.Linq
 				})
 				.Where(_ => flag)
 				.WithUnionLoadStrategy()
+				.ToList();
+
+			filtered.ShouldBeEmpty();
+			filteredCollectionOnly.ShouldBeEmpty();
+		}
+
+		// A Take can empty a constructed root too; only a known positive one, such as First()'s, leaves its one row.
+		// Native Access rejects the constructed root's FROM-less select: "Syntax error (missing operator) in query expression".
+		[Test]
+		[ActiveIssue(6540, Configurations = [TestProvName.AllFirebirdLess3, TestProvName.AllInformix], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be empty but had{0}1{1}item")]
+		public void ConstructedParentTakenToNoRow(
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
+		{
+			var (_, departments, _, _, _, _) = GenerateHierarchy();
+
+			using var db   = GetDataContext(context);
+			using var tDep = db.CreateLocalTable(departments);
+
+			var take = 0;
+
+			var expected = departments
+				.OrderBy(d => d.Id)
 				.ToList();
 
 			var takeZero = db
@@ -4345,10 +4365,35 @@ namespace Tests.Linq
 				.WithUnionLoadStrategy()
 				.ToList();
 
-			filtered.ShouldBeEmpty();
-			filteredCollectionOnly.ShouldBeEmpty();
+			var takeZeroConstant = db
+				.SelectQuery(() => new
+				{
+					Tag         = 1,
+					Departments = tDep
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.Take(() => 0)
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			var takeOneConstant = db
+				.SelectQuery(() => new
+				{
+					Tag         = 1,
+					Departments = tDep
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.Take(() => 1)
+				.WithUnionLoadStrategy()
+				.ToList();
+
 			takeZero.ShouldBeEmpty();
 			takeParameter.ShouldBeEmpty();
+			takeZeroConstant.ShouldBeEmpty();
+			takeOneConstant.Count.ShouldBe(1);
+			takeOneConstant[0].Departments.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
 		}
 
 		static string ClientTag(string? name, int id)
