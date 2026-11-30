@@ -143,9 +143,29 @@ namespace LinqToDB.Internal.DataProvider.PostgreSQL
 		internal override Encoding? GetIdentifierEncoding(DataOptions dataOptions) => dataOptions.FindOrDefault(PostgreSQLOptions.Default).IdentifierEncoding;
 
 		// The server encoding decides: identifiers are converted to it and truncated by its bytes (client_encoding is UTF8).
+		// Npgsql keeps it from the startup parameters, so no SQL runs (inside a user transaction too); SHOW otherwise.
 		protected override IdentifierCharsets? DetectIdentifierCharsets(DbConnection connection, DbTransaction? transaction, PostgreSQLVersion? serverVersion)
 		{
-			return IdentifierCharsets.Of(MapIdentifierCharset(ExecuteScalar(connection, transaction, "SHOW server_encoding") as string));
+			return IdentifierCharsets.Of(MapIdentifierCharset(GetStartupServerEncoding(connection) ?? ExecuteScalar(connection, transaction, "SHOW server_encoding") as string));
+		}
+
+		static string? GetStartupServerEncoding(DbConnection connection)
+		{
+			var adapter = NpgsqlProviderAdapter.GetInstance();
+
+			if (!adapter.ConnectionType.IsInstanceOfType(connection))
+				return null;
+
+			try
+			{
+				return adapter.ConnectionWrapper(connection).PostgresParameters is { } parameters && parameters.TryGetValue("server_encoding", out var encoding)
+					? encoding
+					: null;
+			}
+			catch
+			{
+				return null;
+			}
 		}
 
 		/// <summary>

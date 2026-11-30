@@ -85,11 +85,11 @@ namespace LinqToDB.Internal.DataProvider.Informix
 
 		internal override Encoding? GetIdentifierEncoding(DataOptions options) => options.FindOrDefault(InformixOptions.Default).IdentifierEncoding;
 
-		public override IdentifierCharsets? ResolveIdentifierCharsets(DataConnection dataConnection)
+		internal override IdentifierCharsets? ResolveIdentifierCharsets(DataConnection dataConnection, bool probe)
 		{
 			return GetIdentifierEncoding(dataConnection.Options) is { } encoding
 				? IdentifierCharsets.Of(IdentifierCharset.FromEncoding(encoding))
-				: InformixTools.ProviderDetector.GetIdentifierCharsets(dataConnection);
+				: InformixTools.ProviderDetector.GetIdentifierCharsets(dataConnection, probe);
 		}
 
 		[ColumnReader(1)]

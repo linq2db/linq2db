@@ -1,4 +1,7 @@
-﻿using System.Text;
+﻿using System;
+using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
+using System.Text;
 
 using LinqToDB.Internal.DataProvider;
 using LinqToDB.Internal.DataProvider.Informix;
@@ -177,6 +180,64 @@ namespace Tests.Infrastructure
 			var second = service.ForCharsets(IdentifierCharsets.Of(IdentifierCharset.FromEncoding(encoding)));
 
 			second.ShouldBeSameAs(first);
+		}
+
+		// TO-35, A-5: an unencodable character is measured once per charset, not by an exception on every alias.
+		[Test, NonParallelizable]
+		public void CanEncode_ThrowsOncePerCharacter()
+		{
+			var service = new PostgreSQLIdentifierService()
+				.ForCharsets(IdentifierCharsets.Of(IdentifierCharset.FromCodePage(28591)));
+
+			var thread = Environment.CurrentManagedThreadId;
+			var thrown = 0;
+
+			void Count(object? sender, FirstChanceExceptionEventArgs e)
+			{
+				if (e.Exception is EncoderFallbackException && Environment.CurrentManagedThreadId == thread)
+					thrown++;
+			}
+
+			AppDomain.CurrentDomain.FirstChanceException += Count;
+
+			try
+			{
+				for (var i = 0; i < 10; i++)
+					service
+						.CorrectAlias("親x")
+						.ShouldBe("x");
+			}
+			finally
+			{
+				AppDomain.CurrentDomain.FirstChanceException -= Count;
+			}
+
+			thrown.ShouldBeLessThanOrEqualTo(1);
+		}
+
+		// TO-36, A-5: a copy made for a code-page-0 encoding does not outlive it.
+		[Test, NonParallelizable]
+		public void CodePageZeroEncoding_CopyIsCollectable()
+		{
+			var service = new PostgreSQLIdentifierService();
+			var charset = MakeCodePageZeroCopy(service);
+
+			GC.Collect();
+			GC.WaitForPendingFinalizers();
+			GC.Collect();
+
+			charset.IsAlive.ShouldBeFalse();
+			GC.KeepAlive(service);
+		}
+
+		[MethodImpl(MethodImplOptions.NoInlining)]
+		static WeakReference MakeCodePageZeroCopy(IdentifierServiceSimple service)
+		{
+			var charset = IdentifierCharset.FromEncoding(new CodePageZeroEncoding());
+
+			service.ForCharsets(IdentifierCharsets.Of(charset));
+
+			return new WeakReference(charset);
 		}
 
 		// Unknown charset: every non-ASCII character counts four bytes against PostgreSQL's 63.

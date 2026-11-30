@@ -124,11 +124,11 @@ namespace LinqToDB.Internal.DataProvider.Firebird
 		// The option describes the connection charset; lengths stay counted in the UTF-8 metadata charset.
 		internal override Encoding? GetIdentifierEncoding(DataOptions options) => options.FindOrDefault(FirebirdOptions.Default).IdentifierEncoding;
 
-		public override IdentifierCharsets? ResolveIdentifierCharsets(DataConnection dataConnection)
+		internal override IdentifierCharsets? ResolveIdentifierCharsets(DataConnection dataConnection, bool probe)
 		{
 			return GetIdentifierEncoding(dataConnection.Options) is { } encoding
 				? new IdentifierCharsets(IdentifierCharset.FromEncoding(encoding), IdentifierCharset.Unicode)
-				: FirebirdTools.ProviderDetector.GetIdentifierCharsets(dataConnection);
+				: FirebirdTools.ProviderDetector.GetIdentifierCharsets(dataConnection, probe);
 		}
 
 		protected override IDmlService CreateDmlService() => new FirebirdDmlService();

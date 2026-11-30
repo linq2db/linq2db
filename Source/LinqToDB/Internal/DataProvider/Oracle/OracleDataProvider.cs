@@ -124,11 +124,11 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 
 		internal override Encoding? GetIdentifierEncoding(DataOptions options) => options.FindOrDefault(OracleOptions.Default).IdentifierEncoding;
 
-		public override IdentifierCharsets? ResolveIdentifierCharsets(DataConnection dataConnection)
+		internal override IdentifierCharsets? ResolveIdentifierCharsets(DataConnection dataConnection, bool probe)
 		{
 			return GetIdentifierEncoding(dataConnection.Options) is { } encoding
 				? IdentifierCharsets.Of(IdentifierCharset.FromEncoding(encoding))
-				: OracleTools.ProviderDetector.GetIdentifierCharsets(dataConnection);
+				: OracleTools.ProviderDetector.GetIdentifierCharsets(dataConnection, probe);
 		}
 
 		protected override IDmlService CreateDmlService() => new OracleDmlService();

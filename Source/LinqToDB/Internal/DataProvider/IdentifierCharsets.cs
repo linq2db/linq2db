@@ -15,6 +15,9 @@ namespace LinqToDB.Internal.DataProvider
 		/// </summary>
 		public static IdentifierCharsets Unknown { get; } = new(IdentifierCharset.Unknown, IdentifierCharset.Unknown);
 
+		// Equal to Unknown, told apart by reference: no answer for this render only (a preview on a cold key, no key yet).
+		internal static IdentifierCharsets Provisional { get; } = new(IdentifierCharset.Unknown, IdentifierCharset.Unknown);
+
 		/// <summary>
 		/// Both charsets <see cref="IdentifierCharset.Unicode"/>.
 		/// </summary>

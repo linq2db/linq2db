@@ -12,6 +12,18 @@ namespace LinqToDB.Internal.DataProvider
 		static readonly Lock         _sync     = new();
 		static readonly List<Action> _clearers = new();
 
+		static long _failedDetectionTicks = TimeSpan.FromMinutes(1).Ticks;
+
+		/// <summary>
+		/// How long a failed charset read stays the answer for its connection before the next context reads again.
+		/// While it lasts, generated aliases on that connection keep to ASCII. Default: one minute.
+		/// </summary>
+		public static TimeSpan FailedDetectionExpiration
+		{
+			get => TimeSpan.FromTicks(Interlocked.Read(ref _failedDetectionTicks));
+			set => Interlocked.Exchange(ref _failedDetectionTicks, value.Ticks);
+		}
+
 		internal static void Register(Action clear)
 		{
 			lock (_sync)

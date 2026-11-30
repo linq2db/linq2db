@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading;
 
@@ -58,28 +59,39 @@ namespace LinqToDB.Internal.DataProvider
 		protected virtual int GetMaxLength(IdentifierKind identifierKind) => MaxLength;
 
 		ConcurrentDictionary<IdentifierCharsets, IdentifierServiceSimple>? _byCharsets;
+		ConditionalWeakTable<IdentifierCharset, IdentifierServiceSimple>?  _byInstanceCharset;
 
 		/// <summary>
 		/// A copy of this service that applies the database's charsets: aliases keep only characters
 		/// <see cref="IdentifierCharsets.Transport"/> can represent, and byte limits are counted in
-		/// <see cref="IdentifierCharsets.Length"/>. Copies are cached per value.
+		/// <see cref="IdentifierCharsets.Length"/>. Copies are cached per value; a copy for a caller's encoding
+		/// without a code page lives as long as that encoding.
 		/// </summary>
 		public IdentifierServiceSimple ForCharsets(IdentifierCharsets charsets)
 		{
 			if (Equals(Charsets, charsets))
 				return this;
 
-			var cache = LazyInitializer.EnsureInitialized(ref _byCharsets)!;
-
-			return cache.GetOrAdd(charsets, cs =>
+			if ((charsets.Transport.IsInstanceBound ? charsets.Transport : charsets.Length.IsInstanceBound ? charsets.Length : null) is { } bound)
 			{
-				var copy = (IdentifierServiceSimple)MemberwiseClone();
+				var weak = LazyInitializer.EnsureInitialized(ref _byInstanceCharset)!;
+				var copy = weak.GetValue(bound, _ => CreateCopy(charsets));
 
-				copy._byCharsets = null;
-				copy.Charsets    = cs;
+				return Equals(copy.Charsets, charsets) ? copy : CreateCopy(charsets);
+			}
 
-				return copy;
-			});
+			return LazyInitializer.EnsureInitialized(ref _byCharsets)!.GetOrAdd(charsets, CreateCopy);
+		}
+
+		IdentifierServiceSimple CreateCopy(IdentifierCharsets charsets)
+		{
+			var copy = (IdentifierServiceSimple)MemberwiseClone();
+
+			copy._byCharsets        = null;
+			copy._byInstanceCharset = null;
+			copy.Charsets           = charsets;
+
+			return copy;
 		}
 
 		public override bool IsFit(IdentifierKind identifierKind, string identifier, [NotNullWhen(false)] out int? sizeDecrement)

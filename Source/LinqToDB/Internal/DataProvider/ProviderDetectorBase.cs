@@ -1,16 +1,12 @@
 using System;
-using System.Collections.Generic;
 using System.Data;
 using System.Data.Common;
-using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading;
 
 using LinqToDB.Data;
 using LinqToDB.DataProvider;
-using LinqToDB.Interceptors;
 using LinqToDB.Internal.Cache;
-using LinqToDB.Internal.Interceptors;
 using LinqToDB.Metrics;
 
 namespace LinqToDB.Internal.DataProvider
@@ -76,23 +72,41 @@ namespace LinqToDB.Internal.DataProvider
 			Charsets = 2,
 		}
 
-		// One slot per database; it supplies only the facts it was created to answer.
-		sealed class Slot(Lazy<DatabaseInfo> lazy, Facts answers)
-		{
-			public Lazy<DatabaseInfo> Lazy    { get; } = lazy;
-			public Facts              Answers { get; } = answers;
+		// What one probe answered; CharsetsFailedAt is set when its charset read failed (retried after the failure window).
+		sealed record SlotValue(DatabaseInfo Info, DateTime? CharsetsFailedAt);
 
-			public bool Covers(Facts facts) => Answers.HasFlag(facts);
+		// One slot per database; it supplies only the facts it was created to answer, a failed charset read only within the
+		// failure window. The outcome is produced inside the Lazy, so whoever sees IsValueCreated sees it.
+		sealed class Slot(Lazy<SlotValue> lazy, Facts answers)
+		{
+			public Lazy<SlotValue> Lazy    { get; } = lazy;
+			public Facts           Answers { get; } = answers;
+
+			public bool Covers(Facts facts)
+			{
+				if (!Answers.HasFlag(facts))
+					return false;
+
+				return !facts.HasFlag(Facts.Charsets)
+					|| !Lazy.IsValueCreated
+					|| Lazy.Value.CharsetsFailedAt is not { } failedAt
+					|| DateTime.UtcNow - failedAt < DatabaseInfoCache.FailedDetectionExpiration;
+			}
+
+			public Facts Effective => (Covers(Facts.Version) ? Facts.Version : 0) | (Covers(Facts.Charsets) ? Facts.Charsets : 0);
+
+			public bool CharsetsOk => Lazy.IsValueCreated && Lazy.Value.CharsetsFailedAt == null && Covers(Facts.Charsets);
 		}
 
 		// Static on the closed generic, so each provider's detector type has its own store.
-		static readonly MemoryCache<string,Slot>                   _infoCache   = new(new());
-		static readonly Lock                                       _sync        = new();
-		static readonly ConditionalWeakTable<Delegate,string>      _factoryKeys = new();
+		static readonly MemoryCache<string,Slot>   _infoCache   = new(new());
+		static readonly MemoryCache<string,string> _strippedKey = new(new());
+		static readonly Lock                       _sync        = new();
 
 		static ProviderDetectorBase()
 		{
 			DatabaseInfoCache.Register(ClearCache);
+			DatabaseInfoCache.Register(_strippedKey.Clear);
 		}
 
 		/// <summary>
@@ -108,7 +122,7 @@ namespace LinqToDB.Internal.DataProvider
 		{
 			if (_infoCache.TryGetValue(connectionString, out var slot) && slot.Covers(Facts.Version) && slot.Lazy.IsValueCreated)
 			{
-				version = slot.Lazy.Value.Version;
+				version = slot.Lazy.Value.Info.Version;
 				return true;
 			}
 
@@ -137,8 +151,8 @@ namespace LinqToDB.Internal.DataProvider
 				var key = GetSuppliedConnectionKey(supplied);
 
 				return key == null
-					? ProbeVersion(options, supplied, options.DbTransaction, probes).Version
-					: GetOrProbe(key, Facts.Version, probes, () => ProbeVersion(options, supplied, options.DbTransaction, probes), () => GetSuppliedConnectionKey(supplied)).Version;
+					? ProbeVersion(options, supplied, options.DbTransaction, probes).Info.Version
+					: GetOrProbe(key, Facts.Version, probes, () => ProbeVersion(options, supplied, options.DbTransaction, probes), () => GetSuppliedConnectionKey(supplied)).Info.Version;
 			}
 
 			var connectionString = TryGetConnectionString(options);
@@ -146,14 +160,18 @@ namespace LinqToDB.Internal.DataProvider
 			if (connectionString == null)
 				throw new InvalidOperationException("Connection string is not provided.");
 
+			// the connection string answers the charsets itself (Firebird's charset key): ask the version alone
+			if (GetIdentifierCharsets(connectionString) != null)
+				probes = Facts.Version;
+
 			return GetOrProbe(connectionString, Facts.Version, probes, () =>
 			{
 				using var conn = CreateConnection(provider, connectionString);
 				return ProbeVersion(options, conn, null, probes);
-			}).Version;
+			}).Info.Version;
 		}
 
-		DatabaseInfo ProbeVersion(ConnectionOptions options, DbConnection cn, DbTransaction? transaction, Facts probes)
+		SlotValue ProbeVersion(ConnectionOptions options, DbConnection cn, DbTransaction? transaction, Facts probes)
 		{
 			using var _ = ActivityService.Start(ActivityID.DetectDatabaseInfo);
 
@@ -185,21 +203,17 @@ namespace LinqToDB.Internal.DataProvider
 				var version = DetectServerVersion(cn, transaction);
 
 				if (!probes.HasFlag(Facts.Charsets))
-					return new(version, true, null);
-
-				IdentifierCharsets? charsets;
+					return new(new(version, true, null), null);
 
 				try
 				{
-					charsets = DetectIdentifierCharsets(cn, transaction, version);
+					return new(new(version, true, DetectIdentifierCharsets(cn, transaction, version)), null);
 				}
 				catch
 				{
-					// not retried: ASCII aliases until the user sets IdentifierEncoding
-					charsets = IdentifierCharsets.Unknown;
+					// ASCII aliases until the failure window passes; the version is kept
+					return new(new(version, true, IdentifierCharsets.Unknown), DateTime.UtcNow);
 				}
-
-				return new(version, true, charsets);
 			}
 			finally
 			{
@@ -208,138 +222,78 @@ namespace LinqToDB.Internal.DataProvider
 			}
 		}
 
-		/// <summary>
-		/// Charsets the database behind <paramref name="dataConnection"/> applies to identifiers. Answered without a
-		/// connection when <see cref="GetIdentifierCharsets(string)"/> can, else from the cache, else by a probe on
-		/// the context's own connection. A failed probe answers <see cref="IdentifierCharsets.Unknown"/>; this method
-		/// does not throw.
-		/// </summary>
-		public IdentifierCharsets GetIdentifierCharsets(DataConnection dataConnection)
+		// Charsets for the context: the no-I/O answer, else the cached one, else - when probe is set - a probe on the
+		// context's own connection. IdentifierCharsets.Provisional: no answer for this render (a preview on a cold key, no
+		// key yet, a re-entrant call); the caller renders ASCII aliases and does not keep it. Does not throw.
+		internal IdentifierCharsets GetIdentifierCharsets(DataConnection dataConnection, bool probe)
 		{
-			var options = dataConnection.Options.ConnectionOptions;
-
 			if (GetIdentifierCharsets(dataConnection.ConnectionString) is { } direct)
 				return direct;
 
 			try
 			{
-				var supplied = options.DbConnection ?? options.DbTransaction?.Connection;
+				var options = dataConnection.Options.ConnectionOptions;
 
-				if (supplied != null)
+				Func<string?>? aliasKey = null;
+				string?        key;
+
+				if ((options.DbConnection ?? options.DbTransaction?.Connection) is { } supplied)
 				{
-					var key = GetSuppliedConnectionKey(supplied);
+					key      = GetSuppliedConnectionKey(supplied);
+					aliasKey = () => GetSuppliedConnectionKey(supplied);
+				}
+				else if (dataConnection.ConnectionString is { Length: > 0 } connectionString)
+				{
+					key = connectionString;
+				}
+				else if (options.ConnectionFactory != null)
+				{
+					// the context's own connection: created (not opened) only when a probe may follow
+					var connection = probe ? dataConnection.GetOrCreateConnection().Connection : dataConnection.CurrentConnection;
 
-					return key == null
-						? IdentifierCharsets.Unknown
-						: GetOrProbe(key, Facts.Charsets, Facts.Charsets, () => ProbeCharsets(() => dataConnection.ProbeOnConnection(ReadCharsets)), () => GetSuppliedConnectionKey(supplied)).IdentifierCharsets ?? IdentifierCharsets.Unknown;
+					if (connection == null)
+						return IdentifierCharsets.Provisional;
+
+					key      = GetSuppliedConnectionKey(connection);
+					aliasKey = () => GetSuppliedConnectionKey(connection);
+				}
+				else
+				{
+					key = null;
 				}
 
-				if (dataConnection.ConnectionString is { Length: > 0 } connectionString)
-					return GetOrProbe(connectionString, Facts.Charsets, Facts.Charsets, () => ProbeCharsets(() => dataConnection.ProbeOnConnection(ReadCharsets))).IdentifierCharsets ?? IdentifierCharsets.Unknown;
+				if (key == null)
+					return probe ? IdentifierCharsets.Unknown : IdentifierCharsets.Provisional;
 
-				if (options.ConnectionFactory is { } factory)
-					return GetFactoryCharsets(dataConnection, factory);
+				if (!probe)
+				{
+					return _infoCache.TryGetValue(key, out var slot) && slot.Lazy.IsValueCreated && slot.Covers(Facts.Charsets)
+						? slot.Lazy.Value.Info.IdentifierCharsets ?? IdentifierCharsets.Unknown
+						: IdentifierCharsets.Provisional;
+				}
+
+				return GetOrProbe(key, Facts.Charsets, Facts.Charsets, () => ProbeCharsets(() => dataConnection.ProbeOnConnection(ReadCharsets)), aliasKey).Info.IdentifierCharsets ?? IdentifierCharsets.Unknown;
 			}
 			catch
 			{
-				// a waiter on someone else's faulted (or re-entered) probe: answer for this context only
-			}
-
-			return IdentifierCharsets.Unknown;
-		}
-
-		IdentifierCharsets GetFactoryCharsets(DataConnection dataConnection, Func<DataOptions,DbConnection> factory)
-		{
-			if (_factoryKeys.TryGetValue(factory, out var knownKey))
-			{
-				// an empty key: this factory's connections give none, so it is not called again
-				return knownKey.Length == 0
-					? IdentifierCharsets.Unknown
-					: GetOrProbe(knownKey, Facts.Charsets, Facts.Charsets, () => ProbeCharsets(() => ProbeFactoryConnection(dataConnection, factory, null))).IdentifierCharsets ?? IdentifierCharsets.Unknown;
-			}
-
-			var cn  = factory(dataConnection.Options);
-			var key = GetSuppliedConnectionKey(cn);
-
-			if (key == null)
-			{
-				_factoryKeys.GetValue(factory, _ => string.Empty);
-				ReleaseFactoryConnection(dataConnection, cn);
-				return IdentifierCharsets.Unknown;
-			}
-
-			_factoryKeys.GetValue(factory, _ => key);
-
-			var used = false;
-
-			try
-			{
-				return GetOrProbe(key, Facts.Charsets, Facts.Charsets, () =>
-				{
-					used = true;
-					return ProbeCharsets(() => ProbeFactoryConnection(dataConnection, factory, cn));
-				}).IdentifierCharsets ?? IdentifierCharsets.Unknown;
-			}
-			finally
-			{
-				if (!used)
-					ReleaseFactoryConnection(dataConnection, cn);
-			}
-		}
-
-		// The context's own connection is never created early on this route: the probe uses a connection of its own from
-		// the factory and disposes it, unless the context does not own what the factory returns (DisposeConnection == false).
-		IdentifierCharsets? ProbeFactoryConnection(DataConnection dataConnection, Func<DataOptions,DbConnection> factory, DbConnection? created)
-		{
-			var cn = created ?? factory(dataConnection.Options);
-
-			try
-			{
-				var wasClosed   = cn.State == ConnectionState.Closed;
-				var interceptor = ((IInterceptable<IConnectionInterceptor>)dataConnection).Interceptor;
-
-				try
-				{
-					if (wasClosed)
-					{
-						interceptor?.ConnectionOpening(new(dataConnection), cn);
-						cn.Open();
-						interceptor?.ConnectionOpened(new(dataConnection), cn);
-					}
-
-					return DetectIdentifierCharsets(cn, null, null);
-				}
-				finally
-				{
-					if (wasClosed && cn.State != ConnectionState.Closed)
-						cn.Close();
-				}
-			}
-			finally
-			{
-				ReleaseFactoryConnection(dataConnection, cn);
+				// a re-entrant call (Lazy recursion) or a waiter on a faulted probe: no answer for this render
+				return IdentifierCharsets.Provisional;
 			}
 		}
 
 		IdentifierCharsets? ReadCharsets(DbConnection connection, DbTransaction? transaction) => DetectIdentifierCharsets(connection, transaction, null);
 
-		static void ReleaseFactoryConnection(DataConnection dataConnection, DbConnection cn)
-		{
-			if (dataConnection.Options.ConnectionOptions.DisposeConnection != false)
-				((IDisposable)cn).Dispose();
-		}
-
-		static DatabaseInfo ProbeCharsets(Func<IdentifierCharsets?> probe)
+		static SlotValue ProbeCharsets(Func<IdentifierCharsets?> probe)
 		{
 			using var _ = ActivityService.Start(ActivityID.DetectDatabaseInfo);
 
 			try
 			{
-				return new(null, false, probe());
+				return new(new(null, false, probe()), null);
 			}
 			catch
 			{
-				return new(null, false, IdentifierCharsets.Unknown);
+				return new(new(null, false, IdentifierCharsets.Unknown), DateTime.UtcNow);
 			}
 		}
 
@@ -363,6 +317,15 @@ namespace LinqToDB.Internal.DataProvider
 			if (string.IsNullOrEmpty(connectionString))
 				return null;
 
+			return StripPassword(connectionString) + "\0" + database;
+		}
+
+		// Memoized per string value: a factory-route context derives its key on every first render.
+		static string StripPassword(string connectionString)
+		{
+			if (_strippedKey.TryGetValue(connectionString, out var stripped))
+				return stripped;
+
 			try
 			{
 				var builder = new DbConnectionStringBuilder { ConnectionString = connectionString };
@@ -370,22 +333,28 @@ namespace LinqToDB.Internal.DataProvider
 				builder.Remove("Password");
 				builder.Remove("Pwd");
 
-				connectionString = builder.ConnectionString;
+				stripped = builder.ConnectionString;
 			}
 			catch (ArgumentException)
 			{
 				// not in key=value form: use it as is
+				stripped = connectionString;
 			}
 
-			return connectionString + "\0" + database;
+			using var entry = _strippedKey.CreateEntry(connectionString);
+
+			entry.SlidingExpiration = LinqToDB.Common.Configuration.Linq.CacheSlidingExpiration;
+			entry.Value             = stripped;
+
+			return stripped;
 		}
 
 		// Single-flight per key: the Lazy is published under the lock, the probe runs outside it. aliasKey, re-read once the
 		// probe completes, also files the slot under the key the probe left behind (Npgsql rewrites ConnectionString on
 		// first open) - only while the store still holds that slot.
-		static DatabaseInfo GetOrProbe(string key, Facts need, Facts probes, Func<DatabaseInfo> probe, Func<string?>? aliasKey = null)
+		static SlotValue GetOrProbe(string key, Facts need, Facts probes, Func<SlotValue> probe, Func<string?>? aliasKey = null)
 		{
-			if (_infoCache.TryGetValue(key, out var hit) && hit.Covers(need) && hit.Lazy.IsValueCreated)
+			if (_infoCache.TryGetValue(key, out var hit) && hit.Lazy.IsValueCreated && hit.Covers(need))
 				return hit.Lazy.Value;
 
 			Slot slot;
@@ -412,11 +381,11 @@ namespace LinqToDB.Internal.DataProvider
 			if (!created)
 				return slot.Lazy.Value;
 
-			DatabaseInfo info;
+			SlotValue value;
 
 			try
 			{
-				info = slot.Lazy.Value;
+				value = slot.Lazy.Value;
 			}
 			catch
 			{
@@ -432,13 +401,12 @@ namespace LinqToDB.Internal.DataProvider
 			var alias = aliasKey?.Invoke();
 
 			if (alias == null || string.Equals(alias, key, StringComparison.Ordinal))
-				return info;
+				return value;
 
 			lock (_sync)
 			{
-				// an entry already under the alias stays unless this slot answers strictly more
 				if (_infoCache.TryGetValue(key, out var current) && ReferenceEquals(current, slot)
-					&& (!_infoCache.TryGetValue(alias, out var other) || (slot.Covers(other.Answers) && slot.Answers != other.Answers)))
+					&& (!_infoCache.TryGetValue(alias, out var other) || ReplacesAlias(slot, other)))
 				{
 					using var entry = _infoCache.CreateEntry(alias);
 
@@ -447,22 +415,36 @@ namespace LinqToDB.Internal.DataProvider
 				}
 			}
 
-			return info;
+			return value;
 		}
 
-		// A completed entry being replaced passes on the facts the new probe does not ask, so neither is lost.
-		static Slot CreateSlot(Slot? existing, Facts probes, Func<DatabaseInfo> probe)
+		// An entry already under the alias stays unless this slot covers strictly more now, or covers the same with charsets
+		// read where the other's read failed.
+		static bool ReplacesAlias(Slot slot, Slot other)
+		{
+			var mine   = slot.Effective;
+			var theirs = other.Effective;
+
+			if (mine != theirs)
+				return mine.HasFlag(theirs);
+
+			return slot.CharsetsOk && !other.CharsetsOk;
+		}
+
+		// A completed entry being replaced passes on the facts it still covers that the new probe does not ask (a failed
+		// charset read with its failure time), so neither is lost.
+		static Slot CreateSlot(Slot? existing, Facts probes, Func<SlotValue> probe)
 		{
 			var known   = existing is { Lazy.IsValueCreated: true } ? existing.Lazy.Value : null;
-			var carried = known != null ? existing!.Answers & ~probes : 0;
+			var carried = known != null ? existing!.Effective & ~probes : 0;
 
-			Func<DatabaseInfo> run = carried == 0 ? probe : () =>
+			Func<SlotValue> run = carried == 0 ? probe : () =>
 			{
-				var info = probe();
+				var value = probe();
 
 				return carried.HasFlag(Facts.Version)
-					? info with { Version = known!.Version, VersionProbed = true }
-					: info with { IdentifierCharsets = known!.IdentifierCharsets };
+					? value with { Info = value.Info with { Version = known!.Info.Version, VersionProbed = true } }
+					: value with { Info = value.Info with { IdentifierCharsets = known!.Info.IdentifierCharsets }, CharsetsFailedAt = known.CharsetsFailedAt };
 			};
 
 			return new(new(run, LazyThreadSafetyMode.ExecutionAndPublication), probes | carried);

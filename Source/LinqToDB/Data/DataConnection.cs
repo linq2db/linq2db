@@ -501,15 +501,37 @@ namespace LinqToDB.Data
 			options.Apply(this);
 
 			DataProvider!.InitContext(this);
-
-			IdentifierCharsets = (DataProvider as DataProviderBase)?.ResolveIdentifierCharsets(this);
 		}
 
+		IdentifierCharsets? _identifierCharsets;
+		bool                _identifierCharsetsResolved;
+
 		/// <summary>
-		/// Charsets the database applies to generated identifiers, resolved once the context is configured;
+		/// Charsets the database applies to generated identifiers, as <see cref="EnsureIdentifierCharsets"/> last left them;
 		/// <see langword="null"/> when the provider does not depend on them.
 		/// </summary>
-		internal IdentifierCharsets? IdentifierCharsets { get; private set; }
+		internal IdentifierCharsets? IdentifierCharsets => _identifierCharsets;
+
+		/// <summary>
+		/// Whether <see cref="IdentifierCharsets"/> holds for this render only (<see cref="IdentifierCharsets.Provisional"/>):
+		/// SQL rendered with it is not cached.
+		/// </summary>
+		internal bool IdentifierCharsetsProvisional => !_identifierCharsetsResolved && _identifierCharsets != null;
+
+		/// <summary>
+		/// Resolves the charsets before SQL is rendered, outside any query lock: the option, else the cached answer, else -
+		/// unless <paramref name="forPreview"/> - a probe on this context's own connection. A preview never probes.
+		/// </summary>
+		internal void EnsureIdentifierCharsets(bool forPreview)
+		{
+			if (_identifierCharsetsResolved)
+				return;
+
+			var charsets = (DataProvider as DataProviderBase)?.ResolveIdentifierCharsets(this, probe: !forPreview);
+
+			_identifierCharsets         = charsets;
+			_identifierCharsetsResolved = !ReferenceEquals(charsets, IdentifierCharsets.Provisional);
+		}
 
 		/// <summary>
 		/// Runs <paramref name="probe"/> on this context's own connection - opened through the context's interceptors and
@@ -2024,16 +2046,21 @@ namespace LinqToDB.Data
 
 			var action = Options.Reapply(this, prevOptions);
 
-			var prevIdentifierCharsets = IdentifierCharsets;
+			var prevIdentifierCharsets = _identifierCharsets;
+			var prevResolved           = _identifierCharsetsResolved;
 
-			// no probe on a connection that may be busy: the charsets change only with the option
+			// the charsets change only with the option; resolved again at the next render
 			if (DataProvider is DataProviderBase provider && !Equals(provider.GetIdentifierEncoding(prevOptions), provider.GetIdentifierEncoding(Options)))
-				IdentifierCharsets = provider.ResolveIdentifierCharsets(this);
+			{
+				_identifierCharsets         = null;
+				_identifierCharsetsResolved = false;
+			}
 
 			action += () =>
 			{
-				Options            = prevOptions;
-				IdentifierCharsets = prevIdentifierCharsets;
+				Options                     = prevOptions;
+				_identifierCharsets         = prevIdentifierCharsets;
+				_identifierCharsetsResolved = prevResolved;
 
 #if DEBUG
 				_configurationID = null;

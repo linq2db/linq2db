@@ -17,6 +17,7 @@ LinqToDB.Internal.DataProvider.IdentifierLengthUnit.Utf8Bytes = 1 -> LinqToDB.In
 LinqToDB.Internal.DataProvider.IdentifierServiceSimple.IdentifierServiceSimple(int maxLength, LinqToDB.Internal.DataProvider.IdentifierLengthUnit unit) -> void
 LinqToDB.Internal.DataProvider.IdentifierServiceSimple.Unit.get -> LinqToDB.Internal.DataProvider.IdentifierLengthUnit
 virtual LinqToDB.Internal.DataProvider.IdentifierServiceSimple.GetMaxLength(LinqToDB.Internal.DataProvider.IdentifierKind identifierKind) -> int
+LinqToDB.Internal.DataProvider.PostgreSQL.NpgsqlProviderAdapter.NpgsqlConnection.PostgresParameters.get -> System.Collections.Generic.IReadOnlyDictionary<string!, string!>?
 LinqToDB.Remote.LinqServiceInfo.IdentifierServiceType.get -> string?
 LinqToDB.Remote.LinqServiceInfo.IdentifierServiceType.set -> void
 LinqToDB.Internal.DataProvider.DefaultIdentifierService
@@ -122,13 +123,10 @@ LinqToDB.Internal.DataProvider.ProviderDetectorBase<TProvider, TVersion>.Databas
 LinqToDB.Internal.DataProvider.ProviderDetectorBase<TProvider, TVersion>.DatabaseInfo.Version.init -> void
 LinqToDB.Internal.DataProvider.ProviderDetectorBase<TProvider, TVersion>.DatabaseInfo.VersionProbed.get -> bool
 LinqToDB.Internal.DataProvider.ProviderDetectorBase<TProvider, TVersion>.DatabaseInfo.VersionProbed.init -> void
-LinqToDB.Internal.DataProvider.ProviderDetectorBase<TProvider, TVersion>.GetIdentifierCharsets(LinqToDB.Data.DataConnection! dataConnection) -> LinqToDB.Internal.DataProvider.IdentifierCharsets!
 LinqToDB.Metrics.ActivityID.DetectDatabaseInfo = 98 -> LinqToDB.Metrics.ActivityID
 LinqToDB.Remote.LinqServiceInfo.IdentifierCharsets.get -> string?
 LinqToDB.Remote.LinqServiceInfo.IdentifierCharsets.set -> void
-override LinqToDB.Internal.DataProvider.DB2.DB2DataProvider.ResolveIdentifierCharsets(LinqToDB.Data.DataConnection! dataConnection) -> LinqToDB.Internal.DataProvider.IdentifierCharsets?
 override LinqToDB.Internal.DataProvider.DB2.DB2ProviderDetector.DetectIdentifierCharsets(System.Data.Common.DbConnection! connection, System.Data.Common.DbTransaction? transaction, LinqToDB.DataProvider.DB2.DB2Version? serverVersion) -> LinqToDB.Internal.DataProvider.IdentifierCharsets?
-override LinqToDB.Internal.DataProvider.Firebird.FirebirdDataProvider.ResolveIdentifierCharsets(LinqToDB.Data.DataConnection! dataConnection) -> LinqToDB.Internal.DataProvider.IdentifierCharsets?
 override LinqToDB.Internal.DataProvider.Firebird.FirebirdProviderDetector.DetectIdentifierCharsets(System.Data.Common.DbConnection! connection, System.Data.Common.DbTransaction? transaction, LinqToDB.DataProvider.Firebird.FirebirdVersion? serverVersion) -> LinqToDB.Internal.DataProvider.IdentifierCharsets?
 override LinqToDB.Internal.DataProvider.Firebird.FirebirdProviderDetector.GetIdentifierCharsets(string? connectionString) -> LinqToDB.Internal.DataProvider.IdentifierCharsets?
 override LinqToDB.Internal.DataProvider.IdentifierCharset.Equals(object? obj) -> bool
@@ -137,18 +135,16 @@ override LinqToDB.Internal.DataProvider.IdentifierCharset.ToString() -> string!
 override LinqToDB.Internal.DataProvider.IdentifierCharsets.Equals(object? obj) -> bool
 override LinqToDB.Internal.DataProvider.IdentifierCharsets.GetHashCode() -> int
 override LinqToDB.Internal.DataProvider.IdentifierCharsets.ToString() -> string!
-override LinqToDB.Internal.DataProvider.Informix.InformixDataProvider.ResolveIdentifierCharsets(LinqToDB.Data.DataConnection! dataConnection) -> LinqToDB.Internal.DataProvider.IdentifierCharsets?
 override LinqToDB.Internal.DataProvider.Informix.InformixProviderDetector.DetectIdentifierCharsets(System.Data.Common.DbConnection! connection, System.Data.Common.DbTransaction? transaction, LinqToDB.Internal.DataProvider.ProviderDetectorBase<LinqToDB.DataProvider.Informix.InformixProvider>.NoDialect? serverVersion) -> LinqToDB.Internal.DataProvider.IdentifierCharsets?
-override LinqToDB.Internal.DataProvider.Oracle.OracleDataProvider.ResolveIdentifierCharsets(LinqToDB.Data.DataConnection! dataConnection) -> LinqToDB.Internal.DataProvider.IdentifierCharsets?
 override LinqToDB.Internal.DataProvider.Oracle.OracleProviderDetector.DetectIdentifierCharsets(System.Data.Common.DbConnection! connection, System.Data.Common.DbTransaction? transaction, LinqToDB.DataProvider.Oracle.OracleVersion? serverVersion) -> LinqToDB.Internal.DataProvider.IdentifierCharsets?
-override LinqToDB.Internal.DataProvider.PostgreSQL.PostgreSQLDataProvider.ResolveIdentifierCharsets(LinqToDB.Data.DataConnection! dataConnection) -> LinqToDB.Internal.DataProvider.IdentifierCharsets?
 override LinqToDB.Internal.DataProvider.PostgreSQL.PostgreSQLProviderDetector.DetectIdentifierCharsets(System.Data.Common.DbConnection! connection, System.Data.Common.DbTransaction? transaction, LinqToDB.DataProvider.PostgreSQL.PostgreSQLVersion? serverVersion) -> LinqToDB.Internal.DataProvider.IdentifierCharsets?
 override LinqToDB.Internal.DataProvider.ProviderDetectorBase<TProvider, TVersion>.DatabaseInfo.Equals(object? obj) -> bool
 override LinqToDB.Internal.DataProvider.ProviderDetectorBase<TProvider, TVersion>.DatabaseInfo.GetHashCode() -> int
 override LinqToDB.Internal.DataProvider.ProviderDetectorBase<TProvider, TVersion>.DatabaseInfo.ToString() -> string!
-override LinqToDB.Internal.DataProvider.Sybase.SybaseDataProvider.ResolveIdentifierCharsets(LinqToDB.Data.DataConnection! dataConnection) -> LinqToDB.Internal.DataProvider.IdentifierCharsets?
 override LinqToDB.Internal.DataProvider.Sybase.SybaseProviderDetector.DetectIdentifierCharsets(System.Data.Common.DbConnection! connection, System.Data.Common.DbTransaction? transaction, LinqToDB.Internal.DataProvider.ProviderDetectorBase<LinqToDB.DataProvider.Sybase.SybaseProvider>.NoDialect? serverVersion) -> LinqToDB.Internal.DataProvider.IdentifierCharsets?
 static LinqToDB.Internal.DataProvider.DatabaseInfoCache.ClearAll() -> void
+static LinqToDB.Internal.DataProvider.DatabaseInfoCache.FailedDetectionExpiration.get -> System.TimeSpan
+static LinqToDB.Internal.DataProvider.DatabaseInfoCache.FailedDetectionExpiration.set -> void
 static LinqToDB.Internal.DataProvider.DB2.DB2ProviderDetector.MapIdentifierCharset(string? codePage) -> LinqToDB.Internal.DataProvider.IdentifierCharset!
 static LinqToDB.Internal.DataProvider.Firebird.FirebirdProviderDetector.MapIdentifierCharset(string? charset) -> LinqToDB.Internal.DataProvider.IdentifierCharset!
 static LinqToDB.Internal.DataProvider.IdentifierCharset.Cesu8.get -> LinqToDB.Internal.DataProvider.IdentifierCharset!
@@ -168,7 +164,6 @@ static LinqToDB.Internal.DataProvider.ProviderDetectorBase<TProvider, TVersion>.
 static LinqToDB.Internal.DataProvider.ProviderDetectorBase<TProvider, TVersion>.DatabaseInfo.operator ==(LinqToDB.Internal.DataProvider.ProviderDetectorBase<TProvider, TVersion>.DatabaseInfo? left, LinqToDB.Internal.DataProvider.ProviderDetectorBase<TProvider, TVersion>.DatabaseInfo? right) -> bool
 static LinqToDB.Internal.DataProvider.ProviderDetectorBase<TProvider, TVersion>.ExecuteScalar(System.Data.Common.DbConnection! connection, System.Data.Common.DbTransaction? transaction, string! sql) -> object?
 static LinqToDB.Internal.DataProvider.Sybase.SybaseProviderDetector.MapIdentifierCharset(string? charset) -> LinqToDB.Internal.DataProvider.IdentifierCharset!
-virtual LinqToDB.Internal.DataProvider.DataProviderBase.ResolveIdentifierCharsets(LinqToDB.Data.DataConnection! dataConnection) -> LinqToDB.Internal.DataProvider.IdentifierCharsets?
 virtual LinqToDB.Internal.DataProvider.ProviderDetectorBase<TProvider, TVersion>.DetectIdentifierCharsets(System.Data.Common.DbConnection! connection, System.Data.Common.DbTransaction? transaction, TVersion? serverVersion) -> LinqToDB.Internal.DataProvider.IdentifierCharsets?
 virtual LinqToDB.Internal.DataProvider.ProviderDetectorBase<TProvider, TVersion>.GetIdentifierCharsets(string? connectionString) -> LinqToDB.Internal.DataProvider.IdentifierCharsets?
 *REMOVED*LinqToDB.DataProvider.DB2.DB2Options.DB2Options(LinqToDB.Data.BulkCopyType BulkCopyType = LinqToDB.Data.BulkCopyType.MultipleRows, LinqToDB.DataProvider.DB2.DB2IdentifierQuoteMode IdentifierQuoteMode = LinqToDB.DataProvider.DB2.DB2IdentifierQuoteMode.Auto) -> void

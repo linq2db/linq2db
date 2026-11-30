@@ -142,11 +142,11 @@ namespace LinqToDB.Internal.DataProvider.DB2
 
 		internal override Encoding? GetIdentifierEncoding(DataOptions options) => options.FindOrDefault(DB2Options.Default).IdentifierEncoding;
 
-		public override IdentifierCharsets? ResolveIdentifierCharsets(DataConnection dataConnection)
+		internal override IdentifierCharsets? ResolveIdentifierCharsets(DataConnection dataConnection, bool probe)
 		{
 			return GetIdentifierEncoding(dataConnection.Options) is { } encoding
 				? IdentifierCharsets.Of(IdentifierCharset.FromEncoding(encoding))
-				: DB2Tools.ProviderDetector.GetIdentifierCharsets(dataConnection);
+				: DB2Tools.ProviderDetector.GetIdentifierCharsets(dataConnection, probe);
 		}
 
 		protected override IDmlService CreateDmlService() => Version == DB2Version.zOS

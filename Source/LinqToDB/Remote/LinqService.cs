@@ -88,6 +88,9 @@ namespace LinqToDB.Remote
 
 			var serviceProvider = ((IInfrastructure<IServiceProvider>)ctx.DataProvider).Instance;
 
+			// the client previews with what the server would execute with
+			ctx.EnsureIdentifierCharsets(forPreview: false);
+
 			return Task.FromResult(new LinqServiceInfo()
 			{
 				IdentifierServiceType    = serviceProvider.GetRequiredService<IIdentifierService>().GetType().AssemblyQualifiedName!,

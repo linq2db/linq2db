@@ -191,6 +191,12 @@ namespace LinqToDB.Data
 			// are skipped by reference; the scenario is rebuilt only if a step actually changed.
 			static RenderedQuery GetCommand(DataConnection dataConnection, IQueryContext query, IReadOnlyParameterValues? parameterValues, bool forGetSqlText, int startIndent = 0)
 			{
+				// before the query lock: a cold key probes here, on this context's connection
+				dataConnection.EnsureIdentifierCharsets(forGetSqlText);
+
+				var charsets    = dataConnection.IdentifierCharsets;
+				var provisional = dataConnection.IdentifierCharsetsProvisional;
+
 				bool aquiredLock = false;
 				try
 				{
@@ -206,7 +212,7 @@ namespace LinqToDB.Data
 
 					if (hinted)
 						options = options.WithOptions<LinqOptions>(o => o with { UseCombinedCommands = false });
-					else if (query is QueryInfo { Prepared: { } cachedPrepared })
+					else if (query is QueryInfo { Prepared: { } preparedByCharsets } && preparedByCharsets.Find(charsets) is { } cachedPrepared)
 					{
 						return new RenderedQuery(cachedPrepared, dataConnection.GetNextCommandHints(!forGetSqlText));
 					}
@@ -259,7 +265,14 @@ namespace LinqToDB.Data
 					// safe. !IsParameterDependent: the SQL cannot depend on this run's values, so the structure can be memoized
 					// - which is also why those values must be withheld from the contexts below (baking them into the cached
 					// structure would make a re-run reuse them).
-					var prepareOnce = !continuousRun && !statement.IsParameterDependent && !hinted;
+					// A provisional charset answer (a cold-key preview) renders for this call only.
+					var prepareOnce = !continuousRun && !statement.IsParameterDependent && !hinted && !provisional;
+
+					// Another charset set for a query already prepared for one (two databases behind one options ID): the
+					// statement is shared and the lock released, so it is prepared non-mutating, still without this run's
+					// values, and added to the per-charset cache.
+					var secondSet = continuousRun && !statement.IsParameterDependent && !hinted && !provisional && !processSteps
+						&& query is QueryInfo { Prepared: not null };
 
 					// ── Phase S — structural prepare (parameter-independent) ──────────────────────────────────────
 					// The whole-query optimize+convert runs before aliasing (a conversion that restructures the AST,
@@ -277,7 +290,7 @@ namespace LinqToDB.Data
 					QueryStructure      structure;
 					OptimizationContext renderContext;
 
-					if (prepareOnce)
+					if (prepareOnce || secondSet)
 					{
 						// Phase-S structural context: null EvaluationContext (parameter-independent), Modify mode (this
 						// statement is the query's own, prepared once under Monitor.Enter). Discarded after Phase S: the
@@ -288,8 +301,8 @@ namespace LinqToDB.Data
 							options,
 							flags,
 							dataConnection.MappingSchema,
-							sqlOptimizer.CreateOptimizerVisitor(true),
-							sqlOptimizer.CreateConvertVisitor(true),
+							sqlOptimizer.CreateOptimizerVisitor(prepareOnce),
+							sqlOptimizer.CreateConvertVisitor(prepareOnce),
 							factory,
 							flags.IsParameterOrderDependent,
 							parametersNormalizerFactory : dataConnection.DataProvider.GetQueryParameterNormalizer);
@@ -363,10 +376,10 @@ namespace LinqToDB.Data
 					// rebuilt each run (its render is parameter-value specific), so it is not cached and is collected after use.
 					// Because the cached artifact carries no statement, the SqlStatement / Aliases graph held by the local
 					// structure becomes collectible when this call returns - the intended memory win.
-					if (prepareOnce && query is QueryInfo queryInfo)
-						queryInfo.Prepared = prepared;
+					if ((prepareOnce || secondSet) && query is QueryInfo queryInfo)
+						PublishPrepared(queryInfo, charsets, prepared);
 
-					if (!hinted)
+					if (!hinted && !provisional)
 						query.IsContinuousRun = true;
 
 					return new RenderedQuery(prepared, dataConnection.GetNextCommandHints(!forGetSqlText));
@@ -375,6 +388,20 @@ namespace LinqToDB.Data
 				{
 					if (aquiredLock)
 						Monitor.Exit(query);
+				}
+			}
+
+			// A second charset set publishes outside the query lock, so the copy-on-write cache is swapped atomically; a full
+			// cache leaves the query rendering that set per run.
+			static void PublishPrepared(QueryInfo queryInfo, IdentifierCharsets? charsets, PreparedQuery prepared)
+			{
+				while (true)
+				{
+					var current = Volatile.Read(ref queryInfo.Prepared);
+					var next    = current == null ? CharsetKeyedCache<PreparedQuery>.Of(charsets, prepared) : current.With(charsets, prepared);
+
+					if (next == null || ReferenceEquals(Interlocked.CompareExchange(ref queryInfo.Prepared, next, current), current))
+						return;
 				}
 			}
 

@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
+using System.Threading;
 
 namespace LinqToDB.Internal.DataProvider
 {
@@ -131,22 +133,45 @@ namespace LinqToDB.Internal.DataProvider
 					return charCount == 2 ? 6 : c < 0x800 ? 2 : 3;
 
 				case CharsetKind.Encoding:
-					try
-					{
-						encodable = true;
-						return _encoding!.GetByteCount(value.ToCharArray(index, charCount));
-					}
-					catch (EncoderFallbackException)
-					{
-						encodable = false;
-						return 4;
-					}
+				{
+					var count = charCount == 1 && char.IsSurrogate(c) ? -1 : MeasureCodePoint(charCount == 2 ? char.ConvertToUtf32(c, value[index + 1]) : c);
+
+					encodable = count >= 0;
+					return encodable ? count : 4;
+				}
 
 				default:
 					encodable = false;
 					return 4;
 			}
 		}
+
+		ConcurrentDictionary<int,int>? _byteCounts;
+
+		// Byte count of one code point, -1 when unencodable; remembered, so a strict encoder throws once per code point.
+		int MeasureCodePoint(int codePoint)
+		{
+			var byteCounts = LazyInitializer.EnsureInitialized(ref _byteCounts)!;
+
+			if (byteCounts.TryGetValue(codePoint, out var count))
+				return count;
+
+			try
+			{
+				count = _encoding!.GetByteCount(char.ConvertFromUtf32(codePoint));
+			}
+			catch (EncoderFallbackException)
+			{
+				count = -1;
+			}
+
+			byteCounts.TryAdd(codePoint, count);
+
+			return count;
+		}
+
+		// A charset made from a caller's encoding without a code page: equal only to itself, alive with that encoding.
+		internal bool IsInstanceBound => _kind == CharsetKind.Encoding && _encoding!.CodePage == 0;
 
 		/// <summary>
 		/// Whether the charset can represent <paramref name="c"/>.
@@ -156,29 +181,12 @@ namespace LinqToDB.Internal.DataProvider
 			if (c < 0x80)
 				return true;
 
-			switch (_kind)
+			return _kind switch
 			{
-				case CharsetKind.Unicode:
-				case CharsetKind.Cesu8:
-					return true;
-
-				case CharsetKind.Encoding:
-					if (char.IsSurrogate(c))
-						return false;
-
-					try
-					{
-						_encoding!.GetByteCount(new[] { c });
-						return true;
-					}
-					catch (EncoderFallbackException)
-					{
-						return false;
-					}
-
-				default:
-					return false;
-			}
+				CharsetKind.Unicode or CharsetKind.Cesu8 => true,
+				CharsetKind.Encoding                     => !char.IsSurrogate(c) && MeasureCodePoint(c) >= 0,
+				_                                        => false,
+			};
 		}
 
 		internal string ToWireString()
