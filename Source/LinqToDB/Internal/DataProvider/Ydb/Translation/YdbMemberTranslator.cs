@@ -413,6 +413,46 @@ namespace LinqToDB.Internal.DataProvider.Ydb.Translation
 
 		protected class DateFunctionsTranslator : DateFunctionsTranslatorBase
 		{
+			/// <summary>
+			/// A <see cref="DateTimeOffset"/> is written as its UTC instant into every one of these types, by the
+			/// literal writer and by a bound parameter alike, and read back at <c>+00:00</c>. <c>Date</c>, <c>Date32</c>
+			/// and <c>DateTz</c> keep the date only; <c>DateTimeTz</c> and <c>DateTime2Tz</c> are zoned values, which a
+			/// parameter is not converted into.
+			/// </summary>
+			protected override bool StoresInstant(DbDataType type)
+			{
+				return type.SystemType.UnwrapNullableType() == typeof(DateTimeOffset)
+					&& type.DataType is DataType.DateTime or DataType.DateTime2 or DataType.DateTime64 or DataType.Timestamp64 or DataType.DateTimeOffset;
+			}
+
+			/// <inheritdoc />
+			protected override bool RoundTripsInUtc => true;
+
+			/// <summary>
+			/// Re-attaches the offset the source had in the zone as an interval, computed from the instant.
+			/// </summary>
+			/// <remarks>
+			/// An offset in the zone position keeps the next shift and a component read after it in the same wall
+			/// clock, as .NET does; the visitor takes it off the wall clock.
+			/// </remarks>
+			protected override ISqlExpression? FromNamedZoneFrame(ITranslationContext translationContext, SqlTimeZoneConversionExpression zoned, ISqlExpression framed, DbDataType resultType)
+			{
+				var factory  = translationContext.ExpressionFactory;
+				var wallType = WallClockType(translationContext);
+
+				// A ConvertZone is not lowered here; the instant it re-expresses is its operand.
+				var source = zoned.Kind == SqlTimeZoneConversionKind.ConvertZone ? zoned.Value : zoned;
+
+				var offset = factory.Expression(
+					factory.GetDbDataType(typeof(TimeSpan)).WithDataType(DataType.Interval),
+					Precedence.Primary,
+					"({0} - {1})",
+					new SqlTimeZoneConversionExpression(source, zoned.Zone,           SqlTimeZoneConversionKind.ToWallTime, wallType),
+					new SqlTimeZoneConversionExpression(source, factory.Value("UTC"), SqlTimeZoneConversionKind.ToWallTime, wallType));
+
+				return new SqlTimeZoneConversionExpression(framed, offset, SqlTimeZoneConversionKind.AttachZone, resultType);
+			}
+
 			protected override ISqlExpression? TranslateDateTimeTruncationToTime(ITranslationContext translationContext, ISqlExpression dateExpression, TranslationFlags translationFlags)
 			{
 				var factory = translationContext.ExpressionFactory;

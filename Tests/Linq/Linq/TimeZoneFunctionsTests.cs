@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Linq;
 
 using LinqToDB;
+using LinqToDB.Data;
 using LinqToDB.Internal.Common;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Linq.Translation;
@@ -72,6 +73,24 @@ namespace Tests.Linq
 			[Column(DataType = DataType.DateTimeOffset, Precision = 7)] public DateTimeOffset Dto { get; set; }
 		}
 
+		// V is mapped through InstantMapping, one storage type per test case.
+		[Table]
+		sealed class InstantRow
+		{
+			[PrimaryKey] public int            Id { get; set; }
+			             public DateTimeOffset V  { get; set; }
+		}
+
+		// A value mapped onto a date beside one stored as an instant, for the expressions that can answer either.
+		[Table]
+		sealed class DateAndInstantRow
+		{
+			[PrimaryKey]                       public int            Id         { get; set; }
+			[Column]                           public bool           Flag       { get; set; }
+			[Column]                           public DateTimeOffset Dto        { get; set; }
+			[Column(DataType = DataType.Date)] public DateTimeOffset DateMapped { get; set; }
+		}
+
 		static ZonedRow[] Rows(params DateTimeOffset[] values)
 			=> values
 				.Select((v, i) => new ZonedRow { Id = i + 1, Dto = v })
@@ -92,12 +111,19 @@ namespace Tests.Linq
 		// Providers that can carry an offset in a column AND convert to a fixed one.
 		const string FixedOffsetProviders = TestProvName.AllSqlServer2008Plus + "," + TestProvName.AllOracleManaged;
 
-		// Adds those that cannot carry an offset but can still answer a reading in a named zone.
-		const string ZoneReadingProviders = ZonedProviders + "," + TestProvName.AllPostgreSQL + "," + TestProvName.AllDuckDB;
+		// Adds those that cannot carry an offset but can still answer a reading in a named zone, keeping a
+		// DateTimeOffset mapped as DataType.DateTime2 a wall clock: the offset-less and mixed-storage fixtures need it.
+		const string WallClockStorageProviders = ZonedProviders + "," + TestProvName.AllPostgreSQL + "," + TestProvName.AllDuckDB;
+
+		// ClickHouse and YDB store a DateTimeOffset as its UTC instant in a type without an offset, DataType.DateTime2
+		// included, and read it in a named zone.
+		const string InstantProviders = TestProvName.AllClickHouse + "," + TestProvName.AllYdb;
+
+		const string ZoneReadingProviders = WallClockStorageProviders + "," + InstantProviders;
 
 		// The complement of ZonedProviders within ZoneReadingProviders: they read in a named zone but have no type
 		// that can hand the converted value back, so anything materialising one is refused.
-		const string OffsetlessProviders = TestProvName.AllPostgreSQL + "," + TestProvName.AllDuckDB;
+		const string OffsetlessProviders = TestProvName.AllPostgreSQL + "," + TestProvName.AllDuckDB + "," + InstantProviders;
 
 		/// <summary>
 		/// The conversion as a value in its own right: same instant, the target zone's offset. It needs a result type
@@ -187,7 +213,7 @@ namespace Tests.Linq
 		/// projection - top-level or read through a member - refuses rather than answering on the client.
 		/// </summary>
 		[Test]
-		public void AtTimeZoneRefusesInAProjectionWhereThereIsNoZoneSupport([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllMySql, TestProvName.AllClickHouse, TestProvName.AllYdb, TestProvName.AllSqlServer2014Minus)] string context)
+		public void AtTimeZoneRefusesInAProjectionWhereThereIsNoZoneSupport([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllMySql, TestProvName.AllSqlServer2014Minus)] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(Rows(Value));
@@ -245,8 +271,8 @@ namespace Tests.Linq
 		/// not told to read a component instead.
 		/// </summary>
 		[Test]
-		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSQLite, TestProvName.AllMySql, TestProvName.AllClickHouse, TestProvName.AllYdb, TestProvName.AllSqlServer2014Minus, ErrorMessage = ErrorHelper.Error_TimeZone_Conversion)]
-		public void AtTimeZoneRefusalNamesTheMissingConversion([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllMySql, TestProvName.AllClickHouse, TestProvName.AllYdb, TestProvName.AllSqlServer2014Minus)] string context)
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSQLite, TestProvName.AllMySql, TestProvName.AllSqlServer2014Minus, ErrorMessage = ErrorHelper.Error_TimeZone_Conversion)]
+		public void AtTimeZoneRefusalNamesTheMissingConversion([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllMySql, TestProvName.AllSqlServer2014Minus)] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(Rows(Value));
@@ -618,8 +644,12 @@ namespace Tests.Linq
 		/// <summary>
 		/// Two marks for the same instant written in different zones must subtract to zero, as the CLR does.
 		/// </summary>
+		/// <remarks>
+		/// Not on ClickHouse: the difference against a correlated scalar subquery nests casts without end there
+		/// (<c>Too many stack hops</c>), for two <see cref="DateTime"/> columns as well.
+		/// </remarks>
 		[Test]
-		public void ZonedDifferenceMeasuresInstants([IncludeDataSources(false, ZoneReadingProviders)] string context)
+		public void ZonedDifferenceMeasuresInstants([IncludeDataSources(false, WallClockStorageProviders + "," + TestProvName.AllYdb)] string context)
 		{
 			var start = new DateTimeOffset(2026, 1, 1, 12, 0, 0, TimeSpan.Zero);
 			var end   = new DateTimeOffset(2026, 1, 1, 14, 0, 0, TimeSpan.FromHours(2));
@@ -824,7 +854,7 @@ namespace Tests.Linq
 		/// alone, so the way back out of it has to leave it alone too.
 		/// </summary>
 		[Test]
-		public void ShiftOfAValueStoredWithoutAnOffset([IncludeDataSources(false, ZoneReadingProviders)] string context)
+		public void ShiftOfAValueStoredWithoutAnOffset([IncludeDataSources(false, WallClockStorageProviders)] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(new[] { new StampRow { Id = 1, Dto = Value } });
@@ -844,7 +874,7 @@ namespace Tests.Linq
 		/// is the round-tripped value's, as on master, where the member was not translated.
 		/// </summary>
 		[Test]
-		public void OffsetOfAValueStoredWithoutAnOffset([IncludeDataSources(false, ZoneReadingProviders)] string context)
+		public void OffsetOfAValueStoredWithoutAnOffset([IncludeDataSources(false, WallClockStorageProviders)] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(new[] { new StampRow { Id = 1, Dto = Value } });
@@ -865,7 +895,7 @@ namespace Tests.Linq
 		/// what .NET does on the round-tripped value.
 		/// </summary>
 		[Test]
-		public void InstantOfAValueStoredWithoutAnOffset([IncludeDataSources(false, ZoneReadingProviders)] string context)
+		public void InstantOfAValueStoredWithoutAnOffset([IncludeDataSources(false, WallClockStorageProviders)] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(new[] { new StampRow { Id = 1, Dto = Value } });
@@ -906,7 +936,7 @@ namespace Tests.Linq
 		/// back through local time, which moves the kind - and on DuckDB the value.
 		/// </summary>
 		[Test]
-		public void DateTimeOfAValueStoredWithoutAnOffset([IncludeDataSources(false, ZoneReadingProviders)] string context)
+		public void DateTimeOfAValueStoredWithoutAnOffset([IncludeDataSources(false, WallClockStorageProviders)] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(new[] { new StampRow { Id = 1, Dto = Value } });
@@ -933,7 +963,7 @@ namespace Tests.Linq
 		/// evaluation cannot resolve the IANA one the other providers need.
 		/// </remarks>
 		[Test]
-		public void ZoneConversionOfAValueStoredWithoutAnOffset([IncludeDataSources(false, ZoneReadingProviders)] string context)
+		public void ZoneConversionOfAValueStoredWithoutAnOffset([IncludeDataSources(false, WallClockStorageProviders)] string context)
 		{
 			var zone = PragueZone(context);
 
@@ -1010,7 +1040,7 @@ namespace Tests.Linq
 		/// is refused by name. In a filter the refusal keeps only the generic message.
 		/// </summary>
 		[Test]
-		public void AtTimeZoneRefusesAValueStoredWithoutAnOffset([IncludeDataSources(false, ZoneReadingProviders)] string context)
+		public void AtTimeZoneRefusesAValueStoredWithoutAnOffset([IncludeDataSources(false, WallClockStorageProviders)] string context)
 		{
 			var zone = PragueZone(context);
 
@@ -1050,8 +1080,8 @@ namespace Tests.Linq
 		/// required, rather than reading the stored wall clock as one.
 		/// </summary>
 		[Test]
-		[ThrowsCannotBeConverted(ZoneReadingProviders)]
-		public void OffsetlessValueRefusesWhereSqlIsRequired([IncludeDataSources(false, ZoneReadingProviders)] string context, [Values] OffsetlessMember member)
+		[ThrowsCannotBeConverted(WallClockStorageProviders)]
+		public void OffsetlessValueRefusesWhereSqlIsRequired([IncludeDataSources(false, WallClockStorageProviders)] string context, [Values] OffsetlessMember member)
 		{
 			var zone = PragueZone(context);
 
@@ -1122,6 +1152,7 @@ namespace Tests.Linq
 			MaxHour,
 			MaxHourOffsetlessFirst,
 			LagDefaultHour,
+			LagDefaultHourOffsetFirst,
 			ScalarHour,
 			ScalarHourOffsetlessFirst,
 			ConditionHourCaptured,
@@ -1134,8 +1165,8 @@ namespace Tests.Linq
 		/// aggregate - so it has no frame that reads both and is refused where SQL is required.
 		/// </summary>
 		[Test]
-		[ThrowsCannotBeConverted(ZoneReadingProviders)]
-		public void MixedOffsetStorageRefusesWhereSqlIsRequired([IncludeDataSources(false, ZoneReadingProviders)] string context, [Values] MixedStorage storage)
+		[ThrowsCannotBeConverted(WallClockStorageProviders)]
+		public void MixedOffsetStorageRefusesWhereSqlIsRequired([IncludeDataSources(false, WallClockStorageProviders)] string context, [Values] MixedStorage storage)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(new[] { new MixedStampRow { Id = 1, Dto = Value, Dto2 = Value, Stamp = Value, StampN = Value } });
@@ -1311,6 +1342,17 @@ namespace Tests.Linq
 						.Single();
 					break;
 
+				// Typed with an offset from its first argument, while its default has none.
+				case MixedStorage.LagDefaultHourOffsetFirst:
+					table
+						.Select(r => Sql.AsSql(Sql.Ext.Lag(r.Dto, 1, r.Stamp)
+							.Over()
+							.OrderBy(r.Id)
+							.ToValue()
+							.Hour))
+						.Single();
+					break;
+
 				case MixedStorage.ScalarHour:
 					table
 						.Select(r => Sql.AsSql(table
@@ -1351,7 +1393,7 @@ namespace Tests.Linq
 		/// whichever column answers it.
 		/// </summary>
 		[Test]
-		public void MixedOffsetComponentsAreReadInDotNet([IncludeDataSources(false, ZoneReadingProviders)] string context)
+		public void MixedOffsetComponentsAreReadInDotNet([IncludeDataSources(false, WallClockStorageProviders)] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(new[]
@@ -1403,7 +1445,7 @@ namespace Tests.Linq
 		/// session off UTC tells apart.
 		/// </summary>
 		[Test]
-		public void MixedOffsetComponentsAreReadInDotNetWhicheverValueComesFirst([IncludeDataSources(false, ZoneReadingProviders)] string context)
+		public void MixedOffsetComponentsAreReadInDotNetWhicheverValueComesFirst([IncludeDataSources(false, WallClockStorageProviders)] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(new[]
@@ -1468,7 +1510,7 @@ namespace Tests.Linq
 		/// does not stop it, and neither does a <c>NULL</c> it answers.
 		/// </summary>
 		[Test]
-		public void MixedOffsetConditionStillTranslates([IncludeDataSources(false, ZoneReadingProviders)] string context)
+		public void MixedOffsetConditionStillTranslates([IncludeDataSources(false, WallClockStorageProviders)] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(new[] { new MixedStampRow { Id = 1, Dto = Value, Dto2 = Value, Stamp = Value, StampN = Value } });
@@ -1493,8 +1535,12 @@ namespace Tests.Linq
 		/// A shift through the frame keeps every digit the column holds. The expectation is the round-tripped value,
 		/// so a provider that stores fewer digits is held only to what it stores.
 		/// </summary>
+		/// <remarks>
+		/// Not on ClickHouse, which has no DDL for the <see cref="DataType.DateTimeOffset"/> column the row maps
+		/// (<c>Cannot infer type name</c>).
+		/// </remarks>
 		[Test]
-		public void ShiftKeepsTheColumnsPrecision([IncludeDataSources(false, ZoneReadingProviders)] string context)
+		public void ShiftKeepsTheColumnsPrecision([IncludeDataSources(false, WallClockStorageProviders + "," + TestProvName.AllYdb)] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(new[] { new PreciseRow { Id = 1, Dto = Value.AddTicks(1234567) } });
@@ -1524,7 +1570,13 @@ namespace Tests.Linq
 				.Select(r => Sql.AsSql(r.Dto.UtcDateTime))
 				.Single();
 
+			// A list value is typed from the reading it is compared with, so it has to be a type the dialect writes.
+			var utcTimes = new[] { Value.UtcDateTime };
+
+			var count = table.Count(r => utcTimes.Contains(r.Dto.UtcDateTime));
+
 			utc.ShouldBe(Value.UtcDateTime);
+			count.ShouldBe(1);
 		}
 
 		/// <summary>
@@ -1850,21 +1902,26 @@ namespace Tests.Linq
 			var shifted = table
 				.Select(r => new
 				{
-					Hour  = Sql.AsSql(new DateTimeOffset(r.Dto.DateTime, TimeSpan.FromMinutes(-90)).AddHours(1)),
-					Month = Sql.AsSql(new DateTimeOffset(r.Dto.DateTime, TimeSpan.FromMinutes(-90)).AddMonths(1)),
+					Hour  = Sql.AsSql(
+						new DateTimeOffset(r.Dto.DateTime, TimeSpan.FromMinutes(-90))
+							.AddHours(1)),
+					Month = Sql.AsSql(
+						new DateTimeOffset(r.Dto.DateTime, TimeSpan.FromMinutes(-90))
+							.AddMonths(1)),
 				})
 				.Single();
 			var utc     = dates
 				.Select(r => Sql.AsSql(Sql.AtTimeZone(r.Dt, "UTC")!.Value.AddHours(1)))
 				.Single();
 
-			var built = new DateTimeOffset(stored.DateTime, TimeSpan.FromMinutes(-90));
+			var built    = new DateTimeOffset(stored.DateTime, TimeSpan.FromMinutes(-90));
+			var attached = new DateTimeOffset(local, TimeSpan.Zero);
 
 			shifted.Hour.ShouldBe(built.AddHours(1));
 			shifted.Hour.Offset.ShouldBe(built.Offset);
 			shifted.Month.ShouldBe(built.AddMonths(1));
 			shifted.Month.Offset.ShouldBe(built.Offset);
-			utc.ShouldBe(new DateTimeOffset(local, TimeSpan.Zero).AddHours(1));
+			utc.ShouldBe(attached.AddHours(1));
 		}
 
 		/// <summary>
@@ -2498,9 +2555,9 @@ namespace Tests.Linq
 			wallClock.ShouldBeFalse();
 			flags.RequiresConstantTimeZone.ShouldBeFalse();
 
-			flags.CanLowerFixedOffsetConversion(SqlTimeZoneConversionKind.AttachZone).ShouldBeFalse();
-			flags.CanLowerFixedOffsetConversion(SqlTimeZoneConversionKind.ConvertZone).ShouldBeFalse();
-			flags.CanLowerFixedOffsetConversion(SqlTimeZoneConversionKind.ToWallTime).ShouldBeFalse();
+			var fixedAnswers = FixedOffsetAnswers(flags);
+
+			fixedAnswers.ShouldBe((false, false, false));
 
 			// Each capability answers the argument it was given: named ones imply no fixed-offset one, and the
 			// fixed-offset ones alone are SQL Server 2008-2014.
@@ -2514,10 +2571,11 @@ namespace Tests.Linq
 				canConvertZone: true,
 				canReadWallTime: true);
 
-			named.CanLowerTimeZoneConversion(SqlTimeZoneConversionKind.ConvertZone).ShouldBeTrue();
-			named.CanLowerFixedOffsetConversion(SqlTimeZoneConversionKind.AttachZone).ShouldBeFalse();
-			named.CanLowerFixedOffsetConversion(SqlTimeZoneConversionKind.ConvertZone).ShouldBeFalse();
-			named.CanLowerFixedOffsetConversion(SqlTimeZoneConversionKind.ToWallTime).ShouldBeFalse();
+			var namedAnswers      = ZoneAnswers(named);
+			var namedFixedAnswers = FixedOffsetAnswers(named);
+
+			namedAnswers.ShouldBe((true, true, true));
+			namedFixedAnswers.ShouldBe((false, false, false));
 
 			var fixedOnly = new TranslationProviderFlags(
 				NullsDefaultOrdering.Smallest,
@@ -2529,17 +2587,28 @@ namespace Tests.Linq
 				canConvertToFixedOffset: true,
 				canReadWallTimeAtFixedOffset: true);
 
-			fixedOnly.CanLowerTimeZoneConversion(SqlTimeZoneConversionKind.AttachZone).ShouldBeFalse();
-			fixedOnly.CanLowerTimeZoneConversion(SqlTimeZoneConversionKind.ConvertZone).ShouldBeFalse();
-			fixedOnly.CanLowerTimeZoneConversion(SqlTimeZoneConversionKind.ToWallTime).ShouldBeFalse();
-			fixedOnly.CanLowerFixedOffsetConversion(SqlTimeZoneConversionKind.AttachZone).ShouldBeTrue();
-			fixedOnly.CanLowerFixedOffsetConversion(SqlTimeZoneConversionKind.ConvertZone).ShouldBeTrue();
-			fixedOnly.CanLowerFixedOffsetConversion(SqlTimeZoneConversionKind.ToWallTime).ShouldBeTrue();
+			var fixedOnlyAnswers      = ZoneAnswers(fixedOnly);
+			var fixedOnlyFixedAnswers = FixedOffsetAnswers(fixedOnly);
+
+			fixedOnlyAnswers.ShouldBe((false, false, false));
+			fixedOnlyFixedAnswers.ShouldBe((true, true, true));
 
 			// Each arity has to bind to exactly one constructor, or this does not compile.
 			_ = new TranslationProviderFlags(NullsDefaultOrdering.Smallest, true, false, false, false);
 			_ = new TranslationProviderFlags(NullsDefaultOrdering.Smallest, true, false, false, false, SqlIntervalUnit.Tick);
 			_ = new TranslationProviderFlags(NullsDefaultOrdering.Smallest, true, false, false, false, SqlIntervalUnit.Tick, true);
+
+			static (bool Attach, bool Convert, bool WallClock) ZoneAnswers(TranslationProviderFlags capabilities)
+				=> (
+					capabilities.CanLowerTimeZoneConversion(SqlTimeZoneConversionKind.AttachZone),
+					capabilities.CanLowerTimeZoneConversion(SqlTimeZoneConversionKind.ConvertZone),
+					capabilities.CanLowerTimeZoneConversion(SqlTimeZoneConversionKind.ToWallTime));
+
+			static (bool Attach, bool Convert, bool WallClock) FixedOffsetAnswers(TranslationProviderFlags capabilities)
+				=> (
+					capabilities.CanLowerFixedOffsetConversion(SqlTimeZoneConversionKind.AttachZone),
+					capabilities.CanLowerFixedOffsetConversion(SqlTimeZoneConversionKind.ConvertZone),
+					capabilities.CanLowerFixedOffsetConversion(SqlTimeZoneConversionKind.ToWallTime));
 		}
 
 		/// <summary>
@@ -2654,6 +2723,241 @@ namespace Tests.Linq
 			table
 				.Count(r => r.Dto.DateTime == Value.DateTime)
 				.ShouldBe(1);
+		}
+
+		/// <summary>
+		/// ClickHouse labels a wall clock read in a zone as UTC, so these readings hold in a session whose zone is not
+		/// UTC. What meets a zone-less value built or parsed in the session does not, and is not asserted here.
+		/// </summary>
+		[Test]
+		public void ZoneReadingsHoldInAnotherSessionZone([IncludeDataSources(false, ProviderName.ClickHouseOctonica)] string context)
+		{
+			var zone = PragueZone(context);
+
+			using var db    = GetDataConnection(context);
+			using var table = db.CreateLocalTable(Rows(Value));
+			using var dates = db.CreateLocalTable(new[] { new DateRow { Id = 1, Dt = new DateTime(2020, 6, 15, 12, 0, 0) } });
+
+			var stored = table
+				.Select(r => r.Dto)
+				.Single();
+			var local  = dates
+				.Select(r => r.Dt)
+				.Single();
+
+			db.Execute("SET session_timezone = 'Asia/Tokyo'");
+
+			try
+			{
+				var zoned = table
+					.Select(r => new
+					{
+						Hour        = Sql.AsSql(Sql.AtTimeZone(r.Dto, zone)!.Value.Hour),
+						Date        = Sql.AsSql(Sql.AtTimeZone(r.Dto, zone)!.Value.Date),
+						WallClock   = Sql.AsSql(Sql.AtTimeZone(r.Dto, zone)!.Value.DateTime),
+						Shifted     = Sql.AsSql(Sql.AtTimeZone(r.Dto, zone)!.Value.AddHours(1)),
+						ShiftedHour = Sql.AsSql(Sql.AtTimeZone(r.Dto, zone)!.Value.AddHours(1).Hour),
+						Months      = Sql.AsSql(Sql.AtTimeZone(r.Dto, zone)!.Value.AddMonths(6)),
+						Utc         = Sql.AsSql(r.Dto.UtcDateTime),
+						Universal   = Sql.AsSql(r.Dto.ToUniversalTime()),
+						Plain       = Sql.AsSql(r.Dto.DateTime),
+					})
+					.Single();
+
+				var attached = dates
+					.Select(r => new
+					{
+						Instant = Sql.AsSql(Sql.AtTimeZone(r.Dt, zone)),
+						Hour    = Sql.AsSql(Sql.AtTimeZone(r.Dt, zone)!.Value.Hour),
+					})
+					.Single();
+
+				// Prague is +02:00 in June. ClickHouse reads a DateTime column back as UTC, which .NET will not give
+				// another offset, so the wall clock is taken as it reads.
+				var inPrague = stored.ToOffset(TimeSpan.FromHours(2));
+				var atPrague = new DateTimeOffset(DateTime.SpecifyKind(local, DateTimeKind.Unspecified), TimeSpan.FromHours(2));
+
+				zoned.Hour.ShouldBe(inPrague.Hour);
+				zoned.Date.ShouldBe(inPrague.Date);
+				zoned.WallClock.ShouldBe(inPrague.DateTime);
+				zoned.Shifted.ShouldBe(inPrague.AddHours(1));
+				zoned.ShiftedHour.ShouldBe(inPrague.AddHours(1).Hour);
+				zoned.Months.ShouldBe(inPrague.AddMonths(6));
+				zoned.Utc.ShouldBe(stored.UtcDateTime);
+				zoned.Universal.ShouldBe(stored.ToUniversalTime());
+				zoned.Plain.ShouldBe(stored.DateTime);
+				attached.Instant.ShouldBe(atPrague);
+				attached.Hour.ShouldBe(local.Hour);
+			}
+			finally
+			{
+				// A pooled connection keeps its session.
+				db.Execute("SET session_timezone = ''");
+			}
+		}
+
+		/// <summary>
+		/// A <see cref="DateTimeOffset"/> mapped onto any type ClickHouse writes it into as its UTC instant reads in a
+		/// zone, converts to UTC and compares with a captured value as the default mapping does. Three of the types
+		/// have no DDL of their own, so their column is declared as the default's.
+		/// </summary>
+		[Test]
+		public void InstantStorageReadsInAZoneOnClickHouse(
+			// The types are ClickHouse's: its writer and DDL decide them.
+			[IncludeDataSources(false, TestProvName.AllClickHouse)] string context,
+			[Values(DataType.Undefined, DataType.DateTime, DataType.DateTime2, DataType.DateTime64, DataType.SmallDateTime, DataType.DateTimeOffset)] DataType dataType)
+		{
+			var dbType = dataType is DataType.DateTime2 or DataType.SmallDateTime or DataType.DateTimeOffset ? "DateTime64(7)" : null;
+
+			AssertInstantStorage(context, dataType, dbType);
+		}
+
+		/// <summary>
+		/// The same on YDB, whose literal and parameter writers both store these types as the UTC instant.
+		/// </summary>
+		[Test]
+		public void InstantStorageReadsInAZoneOnYdb(
+			// The types are YDB's: its literal and parameter writers decide them.
+			[IncludeDataSources(false, TestProvName.AllYdb)] string context,
+			[Values(DataType.Undefined, DataType.DateTime, DataType.DateTime2, DataType.DateTime64, DataType.Timestamp64, DataType.DateTimeOffset)] DataType dataType)
+		{
+			AssertInstantStorage(context, dataType, null);
+		}
+
+		void AssertInstantStorage(string context, DataType dataType, string? dbType)
+		{
+			var zone = PragueZone(context);
+
+			using var db    = GetDataContext(context, InstantMapping(dataType, dbType));
+			using var table = db.CreateLocalTable(new[] { new InstantRow { Id = 1, V = Value } });
+
+			var stored = table
+				.Select(r => r.V)
+				.Single();
+
+			var read = table
+				.Select(r => new
+				{
+					Hour = Sql.AsSql(Sql.AtTimeZone(r.V, zone)!.Value.Hour),
+					Utc  = Sql.AsSql(r.V.UtcDateTime),
+				})
+				.Single();
+
+			var value = Value;
+			var count = table.Count(r => r.V == value);
+
+			// 11:20 UTC is 13:20 in Prague in June.
+			read.Hour.ShouldBe(13);
+			read.Utc.ShouldBe(stored.UtcDateTime);
+			count.ShouldBe(1);
+		}
+
+		static MappingSchema InstantMapping(DataType dataType, string? dbType)
+		{
+			var column = new FluentMappingBuilder()
+				.Entity<InstantRow>()
+				.Property(e => e.V);
+
+			if (dataType != DataType.Undefined)
+				column = column.HasDataType(dataType);
+
+			if (dbType != null)
+				column = column.HasDbType(dbType);
+
+			return column
+				.Build()
+				.MappingSchema;
+		}
+
+		/// <summary>
+		/// A <see cref="DateTimeOffset"/> mapped onto a date keeps the date only, so it has no instant to read, as on
+		/// master.
+		/// </summary>
+		[Test]
+		[ThrowsCannotBeConverted(InstantProviders)]
+		public void DateStorageKeepsItsDeclines(
+			// Elsewhere a date-mapped DateTimeOffset is not an instant to begin with, so nothing changed there.
+			[IncludeDataSources(false, InstantProviders)] string context,
+			[Values(DataType.Date, DataType.Date32)] DataType dataType)
+		{
+			using var db    = GetDataContext(context, InstantMapping(dataType, null));
+			using var table = db.CreateLocalTable(new[] { new InstantRow { Id = 1, V = Value } });
+
+			table
+				.Select(r => Sql.AsSql(r.V.UtcDateTime))
+				.Single();
+		}
+
+		/// <summary>
+		/// A value that can answer either a <see cref="DateTimeOffset"/> mapped onto a date or one stored as an instant
+		/// has no frame that reads both, so in a projection its component is read in .NET, on the round-tripped value,
+		/// whichever comes first.
+		/// </summary>
+		[Test]
+		public void MixedDateAndInstantStorageFallsBackToNet([IncludeDataSources(false, InstantProviders)] string context)
+		{
+			using var db    = GetDataConnection(context);
+			using var table = db.CreateLocalTable(new[]
+			{
+				new DateAndInstantRow { Id = 1, Flag = true,  Dto = Value, DateMapped = Value },
+				new DateAndInstantRow { Id = 2, Flag = false, Dto = Value, DateMapped = Value },
+			});
+
+			// The round trip of the expression, not of its columns: the server converts the operands to one type.
+			var stored = table
+				.OrderBy(r => r.Id)
+				.Select(r => new
+				{
+					DateFirst    = r.Flag ? r.DateMapped : r.Dto,
+					InstantFirst = r.Flag ? r.Dto : r.DateMapped,
+				})
+				.ToArray();
+
+			var actual = table
+				.OrderBy(r => r.Id)
+				.Select(r => new
+				{
+					DateFirst    = (r.Flag ? r.DateMapped : r.Dto).Hour,
+					InstantFirst = (r.Flag ? r.Dto : r.DateMapped).Hour,
+				})
+				.ToArray();
+
+			var sql = db.LastQuery!;
+
+			actual.Length.ShouldBe(stored.Length);
+
+			for (var i = 0; i < stored.Length; i++)
+			{
+				actual[i].DateFirst.ShouldBe(stored[i].DateFirst.Hour);
+				actual[i].InstantFirst.ShouldBe(stored[i].InstantFirst.Hour);
+			}
+
+			// The columns are selected, not an hour computed from them by a provider function.
+			sql.ShouldNotContain("Hour(", Case.Insensitive);
+		}
+
+		/// <summary>
+		/// The same value where SQL is required is refused, whichever comes first.
+		/// </summary>
+		[Test]
+		[ThrowsCannotBeConverted(InstantProviders)]
+		public void MixedDateAndInstantStorageRefusesWhereSqlIsRequired([IncludeDataSources(false, InstantProviders)] string context, [Values] bool dateFirst)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[] { new DateAndInstantRow { Id = 1, Flag = true, Dto = Value, DateMapped = Value } });
+
+			if (dateFirst)
+			{
+				table
+					.Select(r => Sql.AsSql((r.Flag ? r.DateMapped : r.Dto).Hour))
+					.Single();
+			}
+			else
+			{
+				table
+					.Select(r => Sql.AsSql((r.Flag ? r.Dto : r.DateMapped).Hour))
+					.Single();
+			}
 		}
 	}
 }

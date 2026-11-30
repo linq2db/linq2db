@@ -1763,7 +1763,7 @@ namespace LinqToDB.Internal.DataProvider.Translation
 				value,
 				zoneExpression,
 				SqlTimeZoneConversionKind.ToWallTime,
-				factory.GetDbDataType(typeof(DateTime)).WithDataType(DataType.DateTime2));
+				WallClockType(translationContext));
 		}
 
 		/// <summary>
@@ -1853,14 +1853,14 @@ namespace LinqToDB.Internal.DataProvider.Translation
 		/// cast is mandatory because dropping it would hand back the offset-carrying value the member exists to
 		/// remove.
 		/// </remarks>
-		static ISqlExpression AsWallClock(ITranslationContext translationContext, ISqlExpression framed)
+		ISqlExpression AsWallClock(ITranslationContext translationContext, ISqlExpression framed)
 		{
 			var factory = translationContext.ExpressionFactory;
 
 			if (!CarriesOffset(translationContext, framed))
 				return framed;
 
-			return factory.Cast(framed, factory.GetDbDataType(typeof(DateTime)).WithDataType(DataType.DateTime2), isMandatory: true);
+			return factory.Cast(framed, WallClockType(translationContext), isMandatory: true);
 		}
 
 		/// <summary>
@@ -1868,14 +1868,43 @@ namespace LinqToDB.Internal.DataProvider.Translation
 		/// without one has neither an offset nor an instant there: only the round trip gives it one, and each
 		/// provider gives a different one. A member reading either is left to .NET, which reads the round trip.
 		/// </summary>
-		static bool CarriesOffset(ITranslationContext translationContext, ISqlExpression value)
+		bool CarriesOffset(ITranslationContext translationContext, ISqlExpression value)
 		{
 			var mappingSchema = translationContext.MappingSchema;
 
-			if (QueryHelper.GetDbDataType(value, mappingSchema).DataType != DataType.DateTimeOffset)
+			if (!StoresInstant(QueryHelper.GetDbDataType(value, mappingSchema)))
 				return false;
 
 			return !AnswersADateTimeOffset(value, mappingSchema, withOffset: false, 0);
+		}
+
+		/// <summary>
+		/// Whether a value of this type holds an instant in SQL, so that a reading frame and a zone conversion apply
+		/// to it - the question <see cref="CarriesOffset"/> asks of every value a <see cref="DateTimeOffset"/> can be
+		/// answered from.
+		/// </summary>
+		/// <remarks>
+		/// <see cref="DataType.DateTimeOffset"/> by default, the type that keeps an offset beside the instant. A
+		/// provider whose <see cref="DateTimeOffset"/> is written as the UTC instant into a type without an offset
+		/// answers for that type too - on such a provider the value is still an instant, read back at
+		/// <c>+00:00</c>. A type the provider writes as a date or a wall clock is not one.
+		/// </remarks>
+		protected virtual bool StoresInstant(DbDataType type)
+		{
+			return type.DataType == DataType.DateTimeOffset;
+		}
+
+		/// <summary>
+		/// The type a wall-clock reading is given: what a zone conversion to a wall clock, and a value cast down to
+		/// one, are typed as.
+		/// </summary>
+		/// <remarks>
+		/// <see cref="DataType.DateTime2"/> by default. A provider with no such type names the one its dialect
+		/// can cast to and write, since a value compared with the reading is typed from it.
+		/// </remarks>
+		protected virtual DbDataType WallClockType(ITranslationContext translationContext)
+		{
+			return translationContext.ExpressionFactory.GetDbDataType(typeof(DateTime)).WithDataType(DataType.DateTime2);
 		}
 
 		/// <summary>
@@ -1885,7 +1914,7 @@ namespace LinqToDB.Internal.DataProvider.Translation
 		/// of their values, so either kind can hide behind the other. A condition is not followed, since it never
 		/// becomes the result, and neither is a NULL, which answers no value.
 		/// </summary>
-		static bool AnswersADateTimeOffset(ISqlExpression expression, MappingSchema mappingSchema, bool withOffset, int depth)
+		bool AnswersADateTimeOffset(ISqlExpression expression, MappingSchema mappingSchema, bool withOffset, int depth)
 		{
 			// A recursive CTE refers back to itself; past this depth the value is taken at its declared type.
 			if (depth > 32)
@@ -1960,7 +1989,7 @@ namespace LinqToDB.Internal.DataProvider.Translation
 				default:
 					return expression.SystemType is { } type
 						&& type.UnwrapNullableType() == typeof(DateTimeOffset)
-						&& (QueryHelper.GetDbDataType(expression, mappingSchema).DataType == DataType.DateTimeOffset) == withOffset;
+						&& StoresInstant(QueryHelper.GetDbDataType(expression, mappingSchema)) == withOffset;
 			}
 		}
 
@@ -2075,8 +2104,6 @@ namespace LinqToDB.Internal.DataProvider.Translation
 							return null;
 						}
 
-						var factory = translationContext.ExpressionFactory;
-
 						zone  = conversion.Zone;
 						zoned = conversion;
 
@@ -2084,7 +2111,7 @@ namespace LinqToDB.Internal.DataProvider.Translation
 							conversion.Value,
 							conversion.Zone,
 							SqlTimeZoneConversionKind.ToWallTime,
-							factory.GetDbDataType(typeof(DateTime)).WithDataType(DataType.DateTime2));
+							WallClockType(translationContext));
 					}
 				}
 			}
@@ -2097,7 +2124,7 @@ namespace LinqToDB.Internal.DataProvider.Translation
 				// One that can answer either kind has no frame reading both right, so it is left to .NET.
 				var mappingSchema = translationContext.MappingSchema;
 
-				if (QueryHelper.GetDbDataType(value, mappingSchema).DataType == DataType.DateTimeOffset
+				if (StoresInstant(QueryHelper.GetDbDataType(value, mappingSchema))
 					|| AnswersADateTimeOffset(value, mappingSchema, withOffset: true, 0))
 				{
 					return null;
@@ -2175,6 +2202,12 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			// DateTime through the round trip's own conversion rather than through .DateTime.
 			var type = QueryHelper.GetDbDataType(framed, translationContext.MappingSchema);
 			if (type.SystemType.UnwrapNullableType() == typeof(DateTimeOffset) && !CarriesOffset(translationContext, framed))
+				return null;
+
+			// An instant the frame left as it is, on a provider that hands every one back at +00:00, already holds
+			// this reading in its round trip, where .NET takes it with the Kind it promises - which the provider's
+			// own DateTime reader need not keep. So a projection that does not need SQL leaves it to .NET.
+			if (RoundTripsInUtc && !translationFlags.HasFlag(TranslationFlags.Sql) && type.SystemType.UnwrapNullableType() == typeof(DateTimeOffset))
 				return null;
 
 			return translationContext.CreatePlaceholder(translationContext.CurrentSelectQuery, AsWallClock(translationContext, framed), memberExpression);
@@ -2399,7 +2432,7 @@ namespace LinqToDB.Internal.DataProvider.Translation
 				instant,
 				factory.Value("UTC"),
 				SqlTimeZoneConversionKind.ToWallTime,
-				factory.GetDbDataType(typeof(DateTime)).WithDataType(DataType.DateTime2));
+				WallClockType(translationContext));
 
 			return translationContext.CreatePlaceholder(translationContext.CurrentSelectQuery, converted, memberExpression);
 		}
@@ -2893,8 +2926,8 @@ namespace LinqToDB.Internal.DataProvider.Translation
 		}
 
 		/// <summary>
-		/// Whether every <see cref="DateTimeOffset"/> this provider hands back carries a zero offset, because it
-		/// discards the original one on write.
+		/// Whether every <see cref="DateTimeOffset"/> this provider hands back carries a zero offset - because it
+		/// discards the original one on write, or because its reader drops the one the stored value keeps.
 		/// </summary>
 		/// <remarks>
 		/// Distinct from being able to lower a conversion, and not derivable from it. A provider can preserve the

@@ -85,6 +85,43 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 		}
 
 		/// <summary>
+		/// A zoned value cannot be materialised, so a value converted to a zone cannot be produced. Reading the wall
+		/// clock in a zone and attaching a zone to a wall clock can, through <c>DateTime::Split</c>.
+		/// </summary>
+		public override bool CanLowerTimeZoneConversion(SqlTimeZoneConversionKind kind)
+			=> kind != SqlTimeZoneConversionKind.ConvertZone;
+
+		/// <remarks>
+		/// The wall clock a zoned value shows is relabelled as GMT before it is made a timestamp again, and an
+		/// attached value has its zone removed, which leaves the instant in UTC: nothing zoned reaches a reader.
+		/// A zone name is taken as a <c>String</c> only - a <c>Utf8</c> one, which a string is written and bound
+		/// as, fails with <c>Failed to convert type: Utf8 to Uint16</c> - so it is cast. A wide value splits into a
+		/// 64-bit time structure, which only the 64-bit constructors take, and stays wide. Each result is optional in
+		/// YQL, as a shifted value is, so it is cast to its own type for the reason
+		/// <see cref="LowerTemporalArithmetic"/> gives.
+		/// </remarks>
+		protected override ISqlExpression? LowerTimeZoneConversion(SqlTimeZoneConversionExpression element)
+		{
+			var wide   = IsWide(element.Value);
+			var suffix = wide ? "64" : "";
+			var type   = wide ? element.Type.WithDataType(DataType.Timestamp64) : element.Type;
+
+			var lowered = element.Kind switch
+			{
+				SqlTimeZoneConversionKind.ToWallTime => Factory.Expression(type, Precedence.Primary, $"DateTime::MakeTimestamp{suffix}(DateTime::Update(DateTime::Split(AddTimezone({{0}}, CAST({{1}} AS String))), \"GMT\" AS Timezone))", element.Value, element.Zone),
+
+				// An offset computed as an interval is taken off the wall clock, which leaves the instant.
+				SqlTimeZoneConversionKind.AttachZone when element.Zone.SystemType == typeof(TimeSpan) || element.Zone.SystemType == typeof(TimeSpan?)
+					=> Factory.Expression(type, Precedence.Subtraction, "{0} - {1}", element.Value, element.Zone),
+
+				SqlTimeZoneConversionKind.AttachZone => Factory.Expression(type, Precedence.Primary, $"RemoveTimezone(DateTime::MakeTzTimestamp{suffix}(DateTime::Update(DateTime::Split({{0}}), CAST({{1}} AS String) AS Timezone)))", element.Value, element.Zone),
+				_                                    => null,
+			};
+
+			return lowered == null ? null : Factory.Cast(lowered, type, true);
+		}
+
+		/// <summary>
 		/// Whether a shifted value is one of the 64-bit date types.
 		/// </summary>
 		/// <remarks>
