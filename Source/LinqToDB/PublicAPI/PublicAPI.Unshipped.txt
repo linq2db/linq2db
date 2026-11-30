@@ -192,3 +192,4 @@ virtual LinqToDB.Internal.DataProvider.ProviderDetectorBase<TProvider, TVersion>
 *REMOVED*LinqToDB.DataProvider.Sybase.SybaseOptions.SybaseOptions(LinqToDB.Data.BulkCopyType BulkCopyType = LinqToDB.Data.BulkCopyType.MultipleRows) -> void
 LinqToDB.Internal.DataProvider.ProviderDetectorBase<TProvider, TVersion>.DatabaseInfo.DatabaseInfo(TVersion? Version, bool VersionProbed, LinqToDB.Internal.DataProvider.IdentifierCharsets? IdentifierCharsets) -> void
 LinqToDB.Internal.DataProvider.ProviderDetectorBase<TProvider, TVersion>.DatabaseInfo.Deconstruct(out TVersion? Version, out bool VersionProbed, out LinqToDB.Internal.DataProvider.IdentifierCharsets? IdentifierCharsets) -> void
+static readonly LinqToDB.Internal.Reflection.Methods.System.Convert_ObjectToString -> System.Reflection.MethodInfo!
