@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
@@ -29,10 +30,11 @@ namespace LinqToDB.Internal.Linq
 		public Dictionary<int, Dictionary<Expression, Expression>> AccessorsMapping         { get; } = new();
 		public HashSet<Expression>                                 NonComparableExpressions { get; } = [];
 
-		List<(object? value, Expression accessor)>?                     _byValueCompare;
-		List<(SqlValue value, Expression accessor)>?                    _bySqlValueCompare;
+		List<(object? value, Expression accessor, Expression? source)>? _byValueCompare;
+		List<(SqlValue value, Expression accessor, Expression source)>? _bySqlValueCompare;
 		Dictionary<int, (Expression main, Expression other)>?           _duplicateParametersCheck;
 		Dictionary<int, (Expression param, ParameterCacheEntry entry)>? _parameterEntries;
+		Dictionary<Expression, List<Expression>>?                       _composedSources;
 
 		List<SqlParameter>? _nonQueryParameters;
 
@@ -490,7 +492,7 @@ namespace LinqToDB.Internal.Linq
 		/// <param name="sqlValues"></param>
 		/// <returns></returns>
 		public (QueryCacheCompareInfo compareInfo, List<ParameterAccessor>? parameterAccessors, IQueryExpressions expressions) BuildQueryCacheCompareInfo(IExpressionEvaluator evaluator, IDataContext dc,
-			IQueryExpressions parameterExpressions, List<SqlParameter>? parameters, List<SqlValue>? sqlValues)
+			IQueryExpressions parameterExpressions, List<SqlParameter>? parameters, HashSet<SqlValue>? sqlValues)
 		{
 			List<SqlParameter>? knownParameters = null;
 			if (parameters != null)
@@ -506,20 +508,83 @@ namespace LinqToDB.Internal.Linq
 			}
 
 			List<ParameterAccessor>? parameterAccessors = null;
-			var nonComparable = NonComparableExpressions;
-			if (_parameterEntries != null && knownParameters != null)
-			{
-				var usedEntries = _parameterEntries.Where(e => knownParameters.Exists(p => p.AccessorId == e.Key)).Select(e => e.Value).ToList();
-				if (usedEntries.Count > 0)
-				{
-					nonComparable = [.. NonComparableExpressions];
+			// A per-call copy: FinalizeQueryCacheInformation runs twice per build, and one pass's compare placeholders
+			// must not reach the next pass's dynamic trees.
+			var nonComparable = new HashSet<Expression>(NonComparableExpressions);
 
+			List<(SqlValue value, Expression accessor, Expression source)>? sqlValueCompares = null;
+
+			if (_bySqlValueCompare != null && sqlValues != null)
+			{
+				foreach (var entry in _bySqlValueCompare)
+				{
+					if (sqlValues.Contains(entry.value))
+						(sqlValueCompares ??= []).Add(entry);
+				}
+			}
+
+			List<(Expression param, ParameterCacheEntry entry)>? usedEntries = null;
+			if (_parameterEntries != null && knownParameters != null)
+				usedEntries = _parameterEntries.Where(e => knownParameters.Exists(p => p.AccessorId == e.Key)).Select(e => e.Value).ToList();
+
+			var compared = new ComparedAccessors(MainExpression, Expression.PropertyOrField(RootPath, nameof(IQueryExpressions.MainExpression)), DynamicAccessors?.Values);
+
+			if (usedEntries != null)
+			{
+				foreach (var (paramExpr, entry) in usedEntries)
+				{
+					compared.Roots.Add(paramExpr);
+					compared.Roots.Add(entry.ClientValueGetter);
+
+					if (_composedSources != null && _composedSources.TryGetValue(paramExpr, out var parts))
+						compared.Roots.UnionWith(parts);
+				}
+			}
+
+			if (_duplicateParametersCheck != null)
+			{
+				foreach (var (main, other) in _duplicateParametersCheck.Values)
+				{
+					compared.Roots.Add(main);
+					compared.Roots.Add(other);
+				}
+			}
+
+			if (_byValueCompare != null)
+			{
+				foreach (var (_, accessor, source) in _byValueCompare)
+				{
+					compared.Roots.Add(accessor);
+
+					// A translator's synthesized accessor is not in the query tree; the node it reads is.
+					if (source != null)
+						compared.Roots.Add(source);
+				}
+			}
+
+			if (sqlValueCompares != null)
+			{
+				// The accessor carries the column's conversions, so the query tree holds its source node instead.
+				foreach (var (_, accessor, source) in sqlValueCompares)
+				{
+					compared.Roots.Add(accessor);
+					compared.Roots.Add(source);
+
+					// A source the builder composed (merged client conditions) is not in the query tree; its parts are.
+					if (_composedSources != null && _composedSources.TryGetValue(source, out var parts))
+						compared.Roots.UnionWith(parts);
+				}
+			}
+
+			if (usedEntries is { Count: > 0 })
+			{
+				{
 					parameterAccessors = new List<ParameterAccessor>(usedEntries.Count);
 					foreach (var (paramExpr, entry) in usedEntries)
 					{
-						var sqlParameter = knownParameters.First(p => p.AccessorId == entry.ParameterId);
+						var sqlParameter = knownParameters!.First(p => p.AccessorId == entry.ParameterId);
 
-						var clientValueGetterExpr = PrepareExpressionAccessors(dc, entry.ClientValueGetter, nonComparable);
+						var clientValueGetterExpr = PrepareParameterAccessor(dc, entry.ClientValueGetter, nonComparable, compared);
 						var clientToProviderConverterExpr = PrepareExpressionAccessors(dc, entry.ClientToProviderConverter, nonComparable);
 						var itemAccessorExpr = PrepareExpressionAccessors(dc, entry.ItemAccessor, nonComparable);
 						var dbDataTypeAccessorExpr = PrepareExpressionAccessors(dc, entry.DbDataTypeAccessor, nonComparable);
@@ -597,8 +662,8 @@ namespace LinqToDB.Internal.Linq
 			{
 				foreach (var (main, other) in _duplicateParametersCheck.Values)
 				{
-					var mainValueExpr  = PrepareExpressionAccessors(dc, main, nonComparable).EnsureType<object>();
-					var otherValueExpr = PrepareExpressionAccessors(dc, other, nonComparable).EnsureType<object>();
+					var mainValueExpr  = PrepareParameterAccessor(dc, main, nonComparable, compared).EnsureType<object>();
+					var otherValueExpr = PrepareParameterAccessor(dc, other, nonComparable, compared).EnsureType<object>();
 
 					// IQueryExpressions queryExpressions, IDataContext  dataContext, object?[]? compiledParameters
 					var mainFunc = Expression.Lambda<ValueAccessorFunc>(mainValueExpr, ExpressionBuilder.QueryExpressionContainerParam, ExpressionConstants.DataContextParam,
@@ -616,10 +681,10 @@ namespace LinqToDB.Internal.Linq
 
 			if (_byValueCompare != null)
 			{
-				foreach (var (value, accessor) in _byValueCompare)
+				foreach (var (value, accessor, _) in _byValueCompare)
 				{
 					var mainValueExpr  = Expression.Constant(value).EnsureType<object>();
-					var otherValueExpr = PrepareExpressionAccessors(dc, accessor, nonComparable).EnsureType<object>();
+					var otherValueExpr = PrepareComparedAccessor(dc, accessor, nonComparable, compared).EnsureType<object>();
 
 					var mainFunc = Expression.Lambda<ValueAccessorFunc>(mainValueExpr, ExpressionBuilder.QueryExpressionContainerParam, ExpressionConstants.DataContextParam,
 							ExpressionBuilder.ParametersParam)
@@ -634,22 +699,54 @@ namespace LinqToDB.Internal.Linq
 				}
 			}
 
-			if (_bySqlValueCompare != null && sqlValues is { Count: > 0})
+			void AddSqlValueCompare(Expression accessor)
 			{
-				foreach (var (value, accessor) in _bySqlValueCompare)
+				var mainValueExpr = Expression.Constant(evaluator.Evaluate(accessor)).EnsureType<object>();
+
+				var otherValueExpr = PrepareComparedAccessor(dc, accessor, nonComparable, compared).EnsureType<object>();
+
+				var mainFunc = Expression.Lambda<ValueAccessorFunc>(mainValueExpr, ExpressionBuilder.QueryExpressionContainerParam, ExpressionConstants.DataContextParam,
+						ExpressionBuilder.ParametersParam)
+					.CompileExpression();
+
+				var otherFunc = Expression.Lambda<ValueAccessorFunc>(otherValueExpr, ExpressionBuilder.QueryExpressionContainerParam, ExpressionConstants.DataContextParam,
+						ExpressionBuilder.ParametersParam)
+					.CompileExpression();
+
+				comparisionFunctions ??= [];
+				comparisionFunctions.Add((mainFunc, otherFunc));
+			}
+
+			if (sqlValueCompares != null)
+			{
+				foreach (var (_, accessor, _) in sqlValueCompares)
+					AddSqlValueCompare(accessor);
+			}
+
+			if (_bySqlValueCompare != null)
+			{
+				// A value folded out of the SQL still decided its shape. CanBeConstant admits only values the key determines,
+				// unless another use (a parameter, the projection) took one of its constants out of the key. A bare constant
+				// is read by that use itself.
+				foreach (var (value, accessor, _) in _bySqlValueCompare)
 				{
-					if (!sqlValues.Contains(value))
+					if (sqlValues?.Contains(value) == true || accessor.Unwrap() is ConstantExpression)
 						continue;
 
-					var mainValueExpr = Expression.Constant(evaluator.Evaluate(accessor)).EnsureType<object>();
+					if (accessor.Find(nonComparable, static (set, e) => e is ConstantExpression && set.Contains(e)) != null)
+						AddSqlValueCompare(accessor);
+				}
+			}
 
-					var otherValueExpr = PrepareExpressionAccessors(dc, accessor, nonComparable).EnsureType<object>();
-
-					var mainFunc = Expression.Lambda<ValueAccessorFunc>(mainValueExpr, ExpressionBuilder.QueryExpressionContainerParam, ExpressionConstants.DataContextParam,
+			if (compared.PositionCompares != null)
+			{
+				foreach (var (first, other) in compared.PositionCompares)
+				{
+					var mainFunc = Expression.Lambda<ValueAccessorFunc>(first, ExpressionBuilder.QueryExpressionContainerParam, ExpressionConstants.DataContextParam,
 							ExpressionBuilder.ParametersParam)
 						.CompileExpression();
 
-					var otherFunc = Expression.Lambda<ValueAccessorFunc>(otherValueExpr, ExpressionBuilder.QueryExpressionContainerParam, ExpressionConstants.DataContextParam,
+					var otherFunc = Expression.Lambda<ValueAccessorFunc>(other, ExpressionBuilder.QueryExpressionContainerParam, ExpressionConstants.DataContextParam,
 							ExpressionBuilder.ParametersParam)
 						.CompileExpression();
 
@@ -662,6 +759,137 @@ namespace LinqToDB.Internal.Linq
 			var compareInfo    = new QueryCacheCompareInfo(mainExpression, dynamicAccessors, comparisionFunctions);
 
 			return (compareInfo, parameterAccessors, parameterExpressions);
+		}
+
+		/// <summary>
+		/// Prepares the accessor of a by-value compare. Only constants the key would not compare by value leave the key: a
+		/// derived value such as <c>c == null</c> can be equal for constants that shaped the SQL differently, and the key
+		/// matches an equal scalar by value anyway.
+		/// </summary>
+		Expression PrepareComparedAccessor(IDataContext dc, Expression accessor, HashSet<Expression> nonComparable, ComparedAccessors compared)
+		{
+			var replaced = new HashSet<Expression>();
+			var prepared = PrepareExpressionAccessors(dc, accessor, replaced);
+
+			foreach (var e in replaced)
+			{
+				var constant = (ConstantExpression)e;
+
+				if (ExpressionCacheHelpers.IsComparedByValueInKey(constant, dc.MappingSchema))
+					continue;
+
+				if (!ExpressionCacheHelpers.ShouldRemoveConstantFromCache(constant, dc.MappingSchema))
+				{
+					// A kept collection is compared by reference in the key. A use outside every compare (a dependent or
+					// extension argument, a LINQ-level fold) relies on that, so it stays in the key: at worst a miss.
+					if (compared.IsUsedOutside(e))
+						continue;
+
+					// The compare reads the node's first position only; the key no longer sees that the others hold it.
+					compared.ComparePositions(e);
+				}
+
+				nonComparable.Add(e);
+			}
+
+			return prepared;
+		}
+
+		/// <summary>
+		/// Prepares a parameter accessor. Its constants leave the key, since the parameter reads them on every run, except a
+		/// kept collection another use relies on the key to compare; a shared collection read at its first position only gets
+		/// its other positions compared.
+		/// </summary>
+		Expression PrepareParameterAccessor(IDataContext dc, Expression accessor, HashSet<Expression> nonComparable, ComparedAccessors compared)
+		{
+			var replaced = new HashSet<Expression>();
+			var prepared = PrepareExpressionAccessors(dc, accessor, replaced);
+
+			foreach (var e in replaced)
+			{
+				var constant = (ConstantExpression)e;
+
+				if (!ExpressionCacheHelpers.ShouldRemoveConstantFromCache(constant, dc.MappingSchema) && !ExpressionCacheHelpers.IsComparedByValueInKey(constant, dc.MappingSchema))
+				{
+					if (compared.IsUsedOutside(e))
+						continue;
+
+					compared.ComparePositions(e);
+				}
+
+				nonComparable.Add(e);
+			}
+
+			return prepared;
+		}
+
+		sealed class ComparedAccessors(Expression mainExpression, Expression mainPath, IEnumerable<DynamicExpressionInfo>? dynamicAccessors)
+		{
+			public readonly HashSet<Expression> Roots = [];
+
+			public List<(Expression first, Expression other)>? PositionCompares;
+
+			HashSet<Expression>?                     _usedOutside;
+			Dictionary<Expression, List<Expression>>? _positions;
+			HashSet<Expression>?                     _positionsCompared;
+
+			public void ComparePositions(Expression constant)
+			{
+				if (_positions == null)
+				{
+					_positions = new();
+
+					// The same walk as GetExpressionAccessors, which keeps only the first position of a node.
+					mainExpression.Path(mainPath, _positions, static (positions, e, p) =>
+					{
+						if (e is ConstantExpression { Value: IEnumerable and not string })
+						{
+							if (!positions.TryGetValue(e, out var paths))
+								positions.Add(e, paths = []);
+
+							paths.Add(Expression.Property(p, ReflectionHelper.Constant.Value));
+						}
+					});
+				}
+
+				if (!_positions.TryGetValue(constant, out var found) || found.Count < 2 || !(_positionsCompared ??= []).Add(constant))
+					return;
+
+				for (var i = 1; i < found.Count; i++)
+					(PositionCompares ??= []).Add((found[0], found[i]));
+			}
+
+			public bool IsUsedOutside(Expression constant)
+			{
+				if (_usedOutside == null)
+				{
+					_usedOutside = [];
+
+					var ctx = (roots: Roots, usedOutside: _usedOutside);
+
+					mainExpression.Visit(ctx, Walk);
+
+					// A query filter or association expansion is a separate tree, and a placeholder in it hides a use there too.
+					if (dynamicAccessors != null)
+					{
+						foreach (var da in dynamicAccessors)
+							da.Used.Visit(ctx, Walk);
+					}
+
+					static bool Walk((HashSet<Expression> roots, HashSet<Expression> usedOutside) ctx, Expression e)
+					{
+						if (ctx.roots.Contains(e))
+							return false;
+
+						if (e is ConstantExpression { Value: IEnumerable and not string })
+							ctx.usedOutside.Add(e);
+
+						return true;
+					}
+				}
+
+				return _usedOutside.Contains(constant);
+			}
 		}
 
 		/// <summary>
@@ -678,16 +906,22 @@ namespace LinqToDB.Internal.Linq
 		/// Registers expression as value. It will be replaced with constant placeholder during cache comparison.
 		/// </summary>
 		/// <param name="expression"></param>
-		public void MarkAsValue(Expression expression, object? currentValue)
+		public void MarkAsValue(Expression expression, object? currentValue, Expression? source = null)
 		{
 			_byValueCompare ??= new();
-			_byValueCompare.Add((currentValue, expression));
+			_byValueCompare.Add((currentValue, expression, source));
 		}
 
-		public void RegisterSqlValue(Expression constantExpr, SqlValue value)
+		public void RegisterSqlValue(Expression constantExpr, SqlValue value, Expression source)
 		{
 			_bySqlValueCompare ??= new();
-			_bySqlValueCompare.Add((value, constantExpr));
+			_bySqlValueCompare.Add((value, constantExpr, source));
+		}
+
+		public void RegisterComposedSource(Expression composed, List<Expression> parts)
+		{
+			_composedSources ??= new();
+			_composedSources[composed] = parts;
 		}
 
 	}
