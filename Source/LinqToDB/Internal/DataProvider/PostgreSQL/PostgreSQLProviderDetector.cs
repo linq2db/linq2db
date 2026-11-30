@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Data.Common;
+using System.Text;
 
 using LinqToDB.Data;
 using LinqToDB.DataProvider;
@@ -137,6 +138,74 @@ namespace LinqToDB.Internal.DataProvider.PostgreSQL
 		protected override DbConnection CreateConnection(Provider provider, string connectionString)
 		{
 			return NpgsqlProviderAdapter.GetInstance().CreateConnection(connectionString);
+		}
+
+		internal override Encoding? GetIdentifierEncoding(DataOptions dataOptions) => dataOptions.FindOrDefault(PostgreSQLOptions.Default).IdentifierEncoding;
+
+		// The server encoding decides: identifiers are converted to it and truncated by its bytes (client_encoding is UTF8).
+		// Npgsql keeps it from the startup parameters, so no SQL runs (inside a user transaction too); SHOW otherwise.
+		protected override IdentifierCharsets? DetectIdentifierCharsets(DbConnection connection, DbTransaction? transaction, PostgreSQLVersion? serverVersion)
+		{
+			return IdentifierCharsets.Of(MapIdentifierCharset(GetStartupServerEncoding(connection) ?? ExecuteScalar(connection, transaction, "SHOW server_encoding") as string));
+		}
+
+		static string? GetStartupServerEncoding(DbConnection connection)
+		{
+			var adapter = NpgsqlProviderAdapter.GetInstance();
+
+			if (!adapter.ConnectionType.IsInstanceOfType(connection))
+				return null;
+
+			try
+			{
+				return adapter.ConnectionWrapper(connection).PostgresParameters is { } parameters && parameters.TryGetValue("server_encoding", out var encoding)
+					? encoding
+					: null;
+			}
+			catch
+			{
+				return null;
+			}
+		}
+
+		/// <summary>
+		/// Maps a PostgreSQL <c>server_encoding</c> name to the charset generated identifiers are checked against.
+		/// </summary>
+		public static IdentifierCharset MapIdentifierCharset(string? serverEncoding)
+		{
+			return serverEncoding?.ToUpperInvariant() switch
+			{
+				// SQL_ASCII passes bytes through unchecked, so the client's UTF-8 bytes are what the server stores
+				"UTF8" or "SQL_ASCII" => IdentifierCharset.Unicode,
+				"LATIN1"              => IdentifierCharset.FromCodePage(28591),
+				"LATIN2"              => IdentifierCharset.FromCodePage(28592),
+				"LATIN3"              => IdentifierCharset.FromCodePage(28593),
+				"LATIN4"              => IdentifierCharset.FromCodePage(28594),
+				"LATIN5"              => IdentifierCharset.FromCodePage(28599),
+				"LATIN7"              => IdentifierCharset.FromCodePage(28603),
+				"LATIN9"              => IdentifierCharset.FromCodePage(28605),
+				"ISO_8859_5"          => IdentifierCharset.FromCodePage(28595),
+				"ISO_8859_6"          => IdentifierCharset.FromCodePage(28596),
+				"ISO_8859_7"          => IdentifierCharset.FromCodePage(28597),
+				"ISO_8859_8"          => IdentifierCharset.FromCodePage(28598),
+				"WIN866"              => IdentifierCharset.FromCodePage(866),
+				"WIN874"              => IdentifierCharset.FromCodePage(874),
+				"WIN1250"             => IdentifierCharset.FromCodePage(1250),
+				"WIN1251"             => IdentifierCharset.FromCodePage(1251),
+				"WIN1252"             => IdentifierCharset.FromCodePage(1252),
+				"WIN1253"             => IdentifierCharset.FromCodePage(1253),
+				"WIN1254"             => IdentifierCharset.FromCodePage(1254),
+				"WIN1255"             => IdentifierCharset.FromCodePage(1255),
+				"WIN1256"             => IdentifierCharset.FromCodePage(1256),
+				"WIN1257"             => IdentifierCharset.FromCodePage(1257),
+				"WIN1258"             => IdentifierCharset.FromCodePage(1258),
+				"KOI8R"               => IdentifierCharset.FromCodePage(20866),
+				"KOI8U"               => IdentifierCharset.FromCodePage(21866),
+				"EUC_JP"              => IdentifierCharset.FromVendorCodePage(51932),
+				"EUC_KR"              => IdentifierCharset.FromCodePage(51949),
+				"EUC_CN"              => IdentifierCharset.FromVendorCodePage(51936),
+				_                     => IdentifierCharset.Unknown,
+			};
 		}
 	}
 }

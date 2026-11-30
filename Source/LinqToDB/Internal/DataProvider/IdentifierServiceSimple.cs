@@ -1,6 +1,9 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 using System.Text;
+using System.Threading;
 
 namespace LinqToDB.Internal.DataProvider
 {
@@ -55,9 +58,48 @@ namespace LinqToDB.Internal.DataProvider
 		/// </summary>
 		protected virtual int GetMaxLength(IdentifierKind identifierKind) => MaxLength;
 
+		ConcurrentDictionary<IdentifierCharsets, IdentifierServiceSimple>? _byCharsets;
+		ConditionalWeakTable<IdentifierCharset, IdentifierServiceSimple>?  _byInstanceCharset;
+
+		/// <summary>
+		/// A copy of this service that applies the database's charsets: aliases keep only characters
+		/// <see cref="IdentifierCharsets.Transport"/> can represent, and byte limits are counted in
+		/// <see cref="IdentifierCharsets.Length"/>. Copies are cached per value; a copy for a caller's encoding
+		/// without a code page lives as long as that encoding.
+		/// </summary>
+		public IdentifierServiceSimple ForCharsets(IdentifierCharsets charsets)
+		{
+			if (Equals(Charsets, charsets))
+				return this;
+
+			if ((charsets.Transport.IsInstanceBound ? charsets.Transport : charsets.Length.IsInstanceBound ? charsets.Length : null) is { } bound)
+			{
+				var weak = LazyInitializer.EnsureInitialized(ref _byInstanceCharset)!;
+				var copy = weak.GetValue(bound, _ => CreateCopy(charsets));
+
+				return Equals(copy.Charsets, charsets) ? copy : CreateCopy(charsets);
+			}
+
+			return LazyInitializer.EnsureInitialized(ref _byCharsets)!.GetOrAdd(charsets, CreateCopy);
+		}
+
+		IdentifierServiceSimple CreateCopy(IdentifierCharsets charsets)
+		{
+			var copy = (IdentifierServiceSimple)MemberwiseClone();
+
+			copy._byCharsets        = null;
+			copy._byInstanceCharset = null;
+			copy.Charsets           = charsets;
+
+			return copy;
+		}
+
 		public override bool IsFit(IdentifierKind identifierKind, string identifier, [NotNullWhen(false)] out int? sizeDecrement)
 		{
 			var maxLength = GetMaxLength(identifierKind);
+
+			if (Unit == IdentifierLengthUnit.Utf8Bytes && Charsets != null && !ReferenceEquals(Charsets.Length, IdentifierCharset.Unicode))
+				return IsFitInCharset(Charsets.Length, identifier, maxLength, out sizeDecrement);
 
 			if (Unit == IdentifierLengthUnit.Utf16CodeUnits)
 			{
@@ -94,6 +136,34 @@ namespace LinqToDB.Internal.DataProvider
 			var buffer = new byte[maxLength];
 			encoder.Convert(identifier.ToCharArray(), 0, identifier.Length, buffer, 0, maxLength, false, out charsUsed, out _, out _);
 #endif
+
+			sizeDecrement = identifier.Length - charsUsed;
+			return false;
+		}
+
+		// Strict encoders throw on a character they cannot represent, and neither CESU-8 nor the
+		// four-bytes-per-unknown-character rule has a .NET encoder, so bytes are summed per character
+		// (a surrogate pair counted and cut as one).
+		static bool IsFitInCharset(IdentifierCharset charset, string identifier, int maxLength, [NotNullWhen(false)] out int? sizeDecrement)
+		{
+			var bytes     = 0;
+			var charsUsed = -1;
+
+			for (var i = 0; i < identifier.Length;)
+			{
+				bytes += charset.GetByteCount(identifier, i, out var charCount, out _);
+
+				if (bytes > maxLength && charsUsed < 0)
+					charsUsed = i;
+
+				i += charCount;
+			}
+
+			if (charsUsed < 0)
+			{
+				sizeDecrement = null;
+				return true;
+			}
 
 			sizeDecrement = identifier.Length - charsUsed;
 			return false;

@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Data.Common;
 using System.Linq.Expressions;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -137,6 +138,15 @@ namespace LinqToDB.Internal.DataProvider.DB2
 		protected override IIdentifierService CreateIdentifierService()
 		{
 			return new DB2IdentifierService();
+		}
+
+		internal override Encoding? GetIdentifierEncoding(DataOptions options) => options.FindOrDefault(DB2Options.Default).IdentifierEncoding;
+
+		protected internal override IdentifierCharsets? ResolveIdentifierCharsets(DataConnection dataConnection, bool probe)
+		{
+			return GetIdentifierEncoding(dataConnection.Options) is { } encoding
+				? IdentifierCharsets.Of(IdentifierCharset.FromEncoding(encoding))
+				: DB2Tools.ProviderDetector.GetIdentifierCharsets(dataConnection, probe);
 		}
 
 		protected override IDmlService CreateDmlService() => Version == DB2Version.zOS

@@ -141,5 +141,8 @@
 
 			Materialization,
 			OnTraceInternal,
+
+		/// <summary>A provider detector probing the database for its version or identifier charsets.</summary>
+		DetectDatabaseInfo,
 	}
 }

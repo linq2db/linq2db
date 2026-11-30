@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Data.Common;
+using System.Text;
 using System.Globalization;
 
 using LinqToDB.Data;
@@ -113,6 +114,41 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 		protected override DbConnection CreateConnection(OracleProvider provider, string connectionString)
 		{
 			return OracleProviderAdapter.GetInstance(provider).CreateConnection(connectionString);
+		}
+
+		internal override Encoding? GetIdentifierEncoding(DataOptions dataOptions) => dataOptions.FindOrDefault(OracleOptions.Default).IdentifierEncoding;
+
+		protected override IdentifierCharsets? DetectIdentifierCharsets(DbConnection connection, DbTransaction? transaction, OracleVersion? serverVersion)
+		{
+			var charset = ExecuteScalar(connection, transaction, "SELECT VALUE FROM NLS_DATABASE_PARAMETERS WHERE PARAMETER = 'NLS_CHARACTERSET'");
+
+			return IdentifierCharsets.Of(MapIdentifierCharset(charset as string));
+		}
+
+		/// <summary>
+		/// Maps an Oracle <c>NLS_CHARACTERSET</c> name to the charset generated identifiers are checked against.
+		/// </summary>
+		public static IdentifierCharset MapIdentifierCharset(string? charset)
+		{
+			return charset?.Trim().ToUpperInvariant() switch
+			{
+				"AL32UTF8"      => IdentifierCharset.Unicode,
+				// Oracle's UTF8 is CESU-8: a supplementary character takes six bytes
+				"UTF8"          => IdentifierCharset.Cesu8,
+				"US7ASCII"      => IdentifierCharset.FromCodePage(20127),
+				"WE8ISO8859P1"  => IdentifierCharset.FromCodePage(28591),
+				"WE8ISO8859P15" => IdentifierCharset.FromCodePage(28605),
+				"WE8MSWIN1252"  => IdentifierCharset.FromCodePage(1252),
+				"EE8MSWIN1250"  => IdentifierCharset.FromCodePage(1250),
+				"CL8MSWIN1251"  => IdentifierCharset.FromCodePage(1251),
+				"AR8MSWIN1256"  => IdentifierCharset.FromCodePage(1256),
+				"JA16SJIS"      => IdentifierCharset.FromVendorCodePage(932),
+				"ZHS16GBK"      => IdentifierCharset.FromCodePage(936),
+				"KO16MSWIN949"  => IdentifierCharset.FromCodePage(949),
+				"ZHT16MSWIN950" => IdentifierCharset.FromCodePage(950),
+				"ZHS32GB18030"  => IdentifierCharset.FromCodePage(54936),
+				_               => IdentifierCharset.Unknown,
+			};
 		}
 
 		protected override OracleProvider DetectProvider(ConnectionOptions options, OracleProvider provider)

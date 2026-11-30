@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Data;
 using System.Data.Common;
 using System.Globalization;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -119,6 +120,15 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 			return Version <= OracleVersion.v11
 				? new Oracle11IdentifierService()
 				: new OracleIdentifierService();
+		}
+
+		internal override Encoding? GetIdentifierEncoding(DataOptions options) => options.FindOrDefault(OracleOptions.Default).IdentifierEncoding;
+
+		protected internal override IdentifierCharsets? ResolveIdentifierCharsets(DataConnection dataConnection, bool probe)
+		{
+			return GetIdentifierEncoding(dataConnection.Options) is { } encoding
+				? IdentifierCharsets.Of(IdentifierCharset.FromEncoding(encoding))
+				: OracleTools.ProviderDetector.GetIdentifierCharsets(dataConnection, probe);
 		}
 
 		protected override IDmlService CreateDmlService() => new OracleDmlService();

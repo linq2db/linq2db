@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Data.Common;
 using System.Globalization;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -80,6 +81,15 @@ namespace LinqToDB.Internal.DataProvider.Informix
 		protected override IIdentifierService CreateIdentifierService()
 		{
 			return new InformixIdentifierService();
+		}
+
+		internal override Encoding? GetIdentifierEncoding(DataOptions options) => options.FindOrDefault(InformixOptions.Default).IdentifierEncoding;
+
+		protected internal override IdentifierCharsets? ResolveIdentifierCharsets(DataConnection dataConnection, bool probe)
+		{
+			return GetIdentifierEncoding(dataConnection.Options) is { } encoding
+				? IdentifierCharsets.Of(IdentifierCharset.FromEncoding(encoding))
+				: InformixTools.ProviderDetector.GetIdentifierCharsets(dataConnection, probe);
 		}
 
 		[ColumnReader(1)]

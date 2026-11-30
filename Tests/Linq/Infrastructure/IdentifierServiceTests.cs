@@ -1,8 +1,13 @@
-﻿using System.Text;
+﻿using System;
+using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
+using System.Text;
 
 using LinqToDB.Internal.DataProvider;
 using LinqToDB.Internal.DataProvider.Informix;
 using LinqToDB.Internal.DataProvider.MySql;
+using LinqToDB.Internal.DataProvider.Oracle;
+using LinqToDB.Internal.DataProvider.PostgreSQL;
 
 using NUnit.Framework;
 
@@ -142,6 +147,171 @@ namespace Tests.Infrastructure
 			new InformixIdentifierService()
 				.CorrectAlias("顧客")
 				.ShouldBeEmpty();
+		}
+
+		[Test]
+		public void UnknownCharset_AliasKeepsAsciiOnly()
+		{
+			var service = new PostgreSQLIdentifierService()
+				.ForCharsets(IdentifierCharsets.Unknown);
+
+			service
+				.CorrectAlias("親é")
+				.ShouldBeEmpty();
+
+			service
+				.CorrectAlias("abc")
+				.ShouldBe("abc");
+		}
+
+		sealed class CodePageZeroEncoding : UTF8Encoding
+		{
+			public override int CodePage => 0;
+		}
+
+		// A custom encoding without a code page yields one charset per instance, so its service copy is reused.
+		[Test]
+		public void CodePageZeroEncoding_ReusesServiceCopy()
+		{
+			var encoding = new CodePageZeroEncoding();
+			var service  = new PostgreSQLIdentifierService();
+
+			var first  = service.ForCharsets(IdentifierCharsets.Of(IdentifierCharset.FromEncoding(encoding)));
+			var second = service.ForCharsets(IdentifierCharsets.Of(IdentifierCharset.FromEncoding(encoding)));
+
+			second.ShouldBeSameAs(first);
+		}
+
+		// TO-35, A-5: an unencodable character is measured once per charset, not by an exception on every alias.
+		[Test, NonParallelizable]
+		public void CanEncode_ThrowsOncePerCharacter()
+		{
+			var service = new PostgreSQLIdentifierService()
+				.ForCharsets(IdentifierCharsets.Of(IdentifierCharset.FromCodePage(28591)));
+
+			var thread = Environment.CurrentManagedThreadId;
+			var thrown = 0;
+
+			void Count(object? sender, FirstChanceExceptionEventArgs e)
+			{
+				if (e.Exception is EncoderFallbackException && Environment.CurrentManagedThreadId == thread)
+					thrown++;
+			}
+
+			AppDomain.CurrentDomain.FirstChanceException += Count;
+
+			try
+			{
+				for (var i = 0; i < 10; i++)
+					service
+						.CorrectAlias("親x")
+						.ShouldBe("x");
+			}
+			finally
+			{
+				AppDomain.CurrentDomain.FirstChanceException -= Count;
+			}
+
+			thrown.ShouldBeLessThanOrEqualTo(1);
+		}
+
+		// TO-36, A-5: a copy made for a code-page-0 encoding does not outlive it.
+		[Test, NonParallelizable]
+		public void CodePageZeroEncoding_CopyIsCollectable()
+		{
+			var service = new PostgreSQLIdentifierService();
+			var charset = MakeCodePageZeroCopy(service);
+
+			GC.Collect();
+			GC.WaitForPendingFinalizers();
+			GC.Collect();
+
+			charset.IsAlive.ShouldBeFalse();
+			GC.KeepAlive(service);
+		}
+
+		[MethodImpl(MethodImplOptions.NoInlining)]
+		static WeakReference MakeCodePageZeroCopy(IdentifierServiceSimple service)
+		{
+			var charset = IdentifierCharset.FromEncoding(new CodePageZeroEncoding());
+
+			service.ForCharsets(IdentifierCharsets.Of(charset));
+
+			return new WeakReference(charset);
+		}
+
+		// Unknown charset: every non-ASCII character counts four bytes against PostgreSQL's 63.
+		[Test]
+		public void UnknownCharset_CountsFourBytesPerNonAsciiCharacter()
+		{
+			var service = new PostgreSQLIdentifierService()
+				.ForCharsets(IdentifierCharsets.Unknown);
+
+			service
+				.IsFit(IdentifierKind.PrimaryKey, "PK_" + new string('é', 15), out _)
+				.ShouldBeTrue();
+
+			service
+				.IsFit(IdentifierKind.PrimaryKey, "PK_" + new string('é', 16), out var sizeDecrement)
+				.ShouldBeFalse();
+
+			sizeDecrement.ShouldBe(1);
+		}
+
+		// Latin-1 is applied strictly: Ā is not representable, so an alias drops it instead of
+		// best-fitting it to A, and a name counts it as four bytes.
+		[Test]
+		public void Latin1Charset_IsStrict()
+		{
+			var service = new PostgreSQLIdentifierService()
+				.ForCharsets(IdentifierCharsets.Of(IdentifierCharset.FromCodePage(28591)));
+
+			service
+				.CorrectAlias("Āb")
+				.ShouldBe("b");
+
+			service
+				.IsFit(IdentifierKind.PrimaryKey, "PK_" + new string('Ā', 15), out _)
+				.ShouldBeTrue();
+
+			service
+				.IsFit(IdentifierKind.PrimaryKey, "PK_" + new string('Ā', 16), out var unencodableDecrement)
+				.ShouldBeFalse();
+
+			unencodableDecrement.ShouldBe(1);
+
+			service
+				.IsFit(IdentifierKind.PrimaryKey, "PK_" + new string('é', 70), out var latinDecrement)
+				.ShouldBeFalse();
+
+			latinDecrement.ShouldBe(10);
+		}
+
+		// Oracle's UTF8 character set is CESU-8: a character outside the BMP takes six bytes.
+		[Test]
+		public void Cesu8Charset_CountsSixBytesPerSupplementaryCharacter()
+		{
+			const string Emoji = "\U0001F600";
+
+			var cesu8    = IdentifierCharsets.Of(IdentifierCharset.Cesu8);
+			var oracle   = new OracleIdentifierService()
+				.ForCharsets(cesu8);
+			var oracle11 = new Oracle11IdentifierService()
+				.ForCharsets(cesu8);
+
+			oracle
+				.IsFit(IdentifierKind.Alias, string.Concat(System.Linq.Enumerable.Repeat(Emoji, 10)), out _)
+				.ShouldBeTrue();
+
+			oracle11
+				.IsFit(IdentifierKind.Alias, string.Concat(System.Linq.Enumerable.Repeat(Emoji, 5)), out _)
+				.ShouldBeTrue();
+
+			oracle11
+				.IsFit(IdentifierKind.Alias, string.Concat(System.Linq.Enumerable.Repeat(Emoji, 6)), out var sizeDecrement)
+				.ShouldBeFalse();
+
+			sizeDecrement.ShouldBe(2);
 		}
 
 		// MySQL caps an object name at 64 characters but an alias at 255.

@@ -56,6 +56,40 @@ namespace LinqToDB.Internal.DataProvider.Sybase
 			return SybaseProviderAdapter.GetInstance(provider).CreateConnection(connectionString);
 		}
 
+		// The server's default character set (@@charsetname does not exist on ASE).
+		protected override IdentifierCharsets? DetectIdentifierCharsets(DbConnection connection, DbTransaction? transaction, NoDialect? serverVersion)
+		{
+			var charset = ExecuteScalar(connection, transaction,
+				"SELECT c.name FROM master..syscharsets c WHERE c.id = (SELECT CONVERT(int, value) FROM master..sysconfigures WHERE comment = 'default character set id')");
+
+			return IdentifierCharsets.Of(MapIdentifierCharset(charset as string));
+		}
+
+		/// <summary>
+		/// Maps a Sybase ASE character set name to the charset generated identifiers are checked against.
+		/// </summary>
+		public static IdentifierCharset MapIdentifierCharset(string? charset)
+		{
+			return charset?.Trim().ToLowerInvariant() switch
+			{
+				"utf8"               => IdentifierCharset.Unicode,
+				"iso_1"              => IdentifierCharset.FromCodePage(28591),
+				"iso15"              => IdentifierCharset.FromCodePage(28605),
+				"cp1250"             => IdentifierCharset.FromCodePage(1250),
+				"cp1251"             => IdentifierCharset.FromCodePage(1251),
+				"cp1252"             => IdentifierCharset.FromCodePage(1252),
+				"cp437"              => IdentifierCharset.FromCodePage(437),
+				"cp850"              => IdentifierCharset.FromCodePage(850),
+				"cp866"              => IdentifierCharset.FromCodePage(866),
+				"sjis"               => IdentifierCharset.FromVendorCodePage(932),
+				"gb18030"            => IdentifierCharset.FromCodePage(54936),
+				"big5"               => IdentifierCharset.FromVendorCodePage(950),
+				"koi8"               => IdentifierCharset.FromCodePage(20866),
+				"ascii_8" or "ascii" => IdentifierCharset.FromCodePage(20127),
+				_                    => IdentifierCharset.Unknown,
+			};
+		}
+
 		protected override SybaseProvider DetectProvider(ConnectionOptions options, SybaseProvider provider)
 		{
 			if (provider is SybaseProvider.DataAction or SybaseProvider.Unmanaged)

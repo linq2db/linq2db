@@ -24,6 +24,10 @@ namespace LinqToDB.Internal.SqlQuery
 		// SqlCteField (a CTE definition field) - all of which carry a finalized name in the non-mutating model.
 		readonly Dictionary<SqlExpressionBase, string> _fieldNames    = new (Utils.ObjectReferenceEqualityComparer<SqlExpressionBase>.Default);
 
+		// The identifier service the aliases were built with (already adjusted to the database's charsets), so later
+		// name sites of the same statement - the primary-key name, synthetic scenario steps - apply the same rules.
+		internal DataProvider.IIdentifierService? IdentifierService { get; set; }
+
 		public void RegisterAliased(IQueryElement element)
 		{
 			_aliasesSet.Add(element);

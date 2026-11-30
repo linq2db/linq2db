@@ -646,10 +646,12 @@ namespace LinqToDB.Internal.DataProvider.PostgreSQL
 		public class NpgsqlConnection : TypeWrapper
 		{
 			[SuppressMessage("Style", "IDE0051:Remove unused private members", Justification = "Used from reflection")]
-			private static LambdaExpression[] Wrappers { get; } =
+			private static object[] Wrappers { get; } =
 			{
 				// [0]: get PostgreSqlVersion
 				(Expression<Func<NpgsqlConnection, Version>>)(this_ => this_.PostgreSqlVersion),
+				// [1]: get PostgresParameters
+				new Tuple<LambdaExpression, bool>((Expression<Func<NpgsqlConnection, IReadOnlyDictionary<string, string>?>>)(this_ => this_.PostgresParameters), true),
 			};
 
 			public NpgsqlConnection(object instance, Delegate[] wrappers) : base(instance, wrappers)
@@ -659,6 +661,12 @@ namespace LinqToDB.Internal.DataProvider.PostgreSQL
 			public NpgsqlConnection(string connectionString) => throw new NotSupportedException();
 
 			public Version PostgreSqlVersion => ((Func<NpgsqlConnection, Version>)CompiledWrappers[0])(this);
+
+			/// <summary>
+			/// Server parameters reported at startup (<c>server_encoding</c> among them); <see langword="null"/> when the
+			/// loaded Npgsql has no such member.
+			/// </summary>
+			public IReadOnlyDictionary<string, string>? PostgresParameters => CompiledWrappers[1] is Func<NpgsqlConnection, IReadOnlyDictionary<string, string>?> get ? get(this) : null;
 
 			// not implemented, as it is not called from wrapper
 			internal NpgsqlBinaryImporter BeginBinaryImport(string copyFromCommand) => throw new NotSupportedException();

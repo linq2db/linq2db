@@ -34,8 +34,8 @@ namespace LinqToDB.Internal.Linq
 		// combined eager-loading scenario (detail + main) as a PreparedScenario, which additionally carries that scenario's
 		// step facts and group list, so a warm eager execution rebuilds nothing structural. Two slots and not one because a
 		// LoadWith query uses BOTH on the same QueryInfo — the eager executor for its data, GetCommand for
-		// ToString/GetSqlText.
-		internal PreparedQuery?    Prepared          { get; set; }
-		internal PreparedScenario? EagerCommandCache { get; set; }
+		// ToString/GetSqlText. Both are kept per charset set the generated identifiers were rendered with.
+		internal CharsetKeyedCache<PreparedQuery>?    Prepared;
+		internal CharsetKeyedCache<PreparedScenario>? EagerCommandCache { get; set; }
 	}
 }

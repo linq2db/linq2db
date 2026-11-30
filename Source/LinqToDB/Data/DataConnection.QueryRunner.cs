@@ -191,6 +191,12 @@ namespace LinqToDB.Data
 			// are skipped by reference; the scenario is rebuilt only if a step actually changed.
 			static RenderedQuery GetCommand(DataConnection dataConnection, IQueryContext query, IReadOnlyParameterValues? parameterValues, bool forGetSqlText, int startIndent = 0)
 			{
+				// before the query lock: a cold key probes here, on this context's connection
+				dataConnection.EnsureIdentifierCharsets(forGetSqlText);
+
+				var charsets    = dataConnection.IdentifierCharsets;
+				var provisional = dataConnection.IdentifierCharsetsProvisional;
+
 				bool aquiredLock = false;
 				try
 				{
@@ -206,7 +212,7 @@ namespace LinqToDB.Data
 
 					if (hinted)
 						options = options.WithOptions<LinqOptions>(o => o with { UseCombinedCommands = false });
-					else if (query is QueryInfo { Prepared: { } cachedPrepared })
+					else if (query is QueryInfo { Prepared: { } preparedByCharsets } && preparedByCharsets.Find(charsets) is { } cachedPrepared)
 					{
 						return new RenderedQuery(cachedPrepared, dataConnection.GetNextCommandHints(!forGetSqlText));
 					}
@@ -259,7 +265,14 @@ namespace LinqToDB.Data
 					// safe. !IsParameterDependent: the SQL cannot depend on this run's values, so the structure can be memoized
 					// - which is also why those values must be withheld from the contexts below (baking them into the cached
 					// structure would make a re-run reuse them).
-					var prepareOnce = !continuousRun && !statement.IsParameterDependent && !hinted;
+					// A provisional charset answer (a cold-key preview) renders for this call only.
+					var prepareOnce = !continuousRun && !statement.IsParameterDependent && !hinted && !provisional;
+
+					// Another charset set for a query already prepared for one (two databases behind one options ID): the
+					// statement is shared and the lock released, so it is prepared non-mutating, still without this run's
+					// values, and added to the per-charset cache.
+					var secondSet = continuousRun && !statement.IsParameterDependent && !hinted && !provisional && !processSteps
+						&& query is QueryInfo { Prepared: not null };
 
 					// ── Phase S — structural prepare (parameter-independent) ──────────────────────────────────────
 					// The whole-query optimize+convert runs before aliasing (a conversion that restructures the AST,
@@ -277,19 +290,22 @@ namespace LinqToDB.Data
 					QueryStructure      structure;
 					OptimizationContext renderContext;
 
-					if (prepareOnce)
+					if (prepareOnce || secondSet)
 					{
 						// Phase-S structural context: null EvaluationContext (parameter-independent), Modify mode (this
-						// statement is the query's own, prepared once under Monitor.Enter). Discarded after Phase S: the
-						// structure feeds the render below and never outlives this call — what gets cached is the
-						// statement-free BakedQuery assembled at the end.
+						// statement is the query's own, prepared once under Monitor.Enter) - except where generated
+						// identifiers depend on the database charsets: there every charset set prepares the original, so
+						// the statement is never mutated. Discarded after Phase S: the structure feeds the render below and
+						// never outlives this call — what gets cached is the statement-free BakedQuery assembled at the end.
+						var mutate = prepareOnce && charsets == null;
+
 						var structureContext = new OptimizationContext(
 							new EvaluationContext(null),
 							options,
 							flags,
 							dataConnection.MappingSchema,
-							sqlOptimizer.CreateOptimizerVisitor(true),
-							sqlOptimizer.CreateConvertVisitor(true),
+							sqlOptimizer.CreateOptimizerVisitor(mutate),
+							sqlOptimizer.CreateConvertVisitor(mutate),
 							factory,
 							flags.IsParameterOrderDependent,
 							parametersNormalizerFactory : dataConnection.DataProvider.GetQueryParameterNormalizer);
@@ -363,10 +379,10 @@ namespace LinqToDB.Data
 					// rebuilt each run (its render is parameter-value specific), so it is not cached and is collected after use.
 					// Because the cached artifact carries no statement, the SqlStatement / Aliases graph held by the local
 					// structure becomes collectible when this call returns - the intended memory win.
-					if (prepareOnce && query is QueryInfo queryInfo)
-						queryInfo.Prepared = prepared;
+					if ((prepareOnce || secondSet) && query is QueryInfo queryInfo)
+						PublishPrepared(queryInfo, charsets, prepared);
 
-					if (!hinted)
+					if (!hinted && !provisional)
 						query.IsContinuousRun = true;
 
 					return new RenderedQuery(prepared, dataConnection.GetNextCommandHints(!forGetSqlText));
@@ -375,6 +391,19 @@ namespace LinqToDB.Data
 				{
 					if (aquiredLock)
 						Monitor.Exit(query);
+				}
+			}
+
+			// A second charset set publishes outside the query lock, so the copy-on-write cache is swapped atomically.
+			static void PublishPrepared(QueryInfo queryInfo, IdentifierCharsets? charsets, PreparedQuery prepared)
+			{
+				while (true)
+				{
+					var current = Volatile.Read(ref queryInfo.Prepared);
+					var next    = current == null ? CharsetKeyedCache<PreparedQuery>.Of(charsets, prepared) : current.With(charsets, prepared);
+
+					if (ReferenceEquals(Interlocked.CompareExchange(ref queryInfo.Prepared, next, current), current))
+						return;
 				}
 			}
 
@@ -497,7 +526,7 @@ namespace LinqToDB.Data
 							break;
 						}
 
-						var aliases = ScenarioCommandRenderer.PrepareStepAliases(serviceProvider, statement);
+						var aliases = ScenarioCommandRenderer.PrepareStepAliases(AliasesHelper.GetIdentifierService(dataConnection, serviceProvider), statement);
 
 						ScenarioCommandRenderer.AppendConcatenatedStatement(sb.Value, sqlBuilder, optimizationContext, statement, aliases, count == 0, 0);
 
@@ -1096,17 +1125,19 @@ namespace LinqToDB.Data
 			}
 
 			// In case of change the logic of this method, DO NOT FORGET to change the sibling method.
-			public static Task<int> ExecuteNonQueryAsync(
+			public static async Task<int> ExecuteNonQueryAsync(
 				DataConnection            dataConnection,
 				IQueryContext             context,
 				IReadOnlyParameterValues? parameterValues,
 				CancellationToken         cancellationToken)
 			{
+				await dataConnection.EnsureIdentifierCharsetsAsync(forPreview: false, cancellationToken).ConfigureAwait(false);
+
 				var preparedQuery      = GetCommand(dataConnection, context, parameterValues, false);
 				var commandsParameters = GetParameters(dataConnection, preparedQuery, parameterValues);
 				var executionQuery     = new ExecutionPreparedQuery(preparedQuery, commandsParameters, parameterValues);
 
-				return ExecuteNonQueryImplAsync(dataConnection, executionQuery, cancellationToken);
+				return await ExecuteNonQueryImplAsync(dataConnection, executionQuery, cancellationToken).ConfigureAwait(false);
 			}
 
 			// In case of change the logic of this method, DO NOT FORGET to change the sibling method.
@@ -1153,17 +1184,19 @@ namespace LinqToDB.Data
 			}
 
 			// In case of change the logic of this method, DO NOT FORGET to change the sibling method.
-			public static Task<object?> ExecuteScalarAsync(
+			public static async Task<object?> ExecuteScalarAsync(
 				DataConnection            dataConnection,
 				IQueryContext             context,
 				IReadOnlyParameterValues? parameterValues,
 				CancellationToken         cancellationToken)
 			{
+				await dataConnection.EnsureIdentifierCharsetsAsync(forPreview: false, cancellationToken).ConfigureAwait(false);
+
 				var preparedQuery      = GetCommand(dataConnection, context, parameterValues, false);
 				var commandsParameters = GetParameters(dataConnection, preparedQuery, parameterValues);
 				var executionQuery     = new ExecutionPreparedQuery(preparedQuery, commandsParameters, parameterValues);
 
-				return ExecuteScalarImplAsync(dataConnection, executionQuery, cancellationToken);
+				return await ExecuteScalarImplAsync(dataConnection, executionQuery, cancellationToken).ConfigureAwait(false);
 			}
 
 			// In case of change the logic of this method, DO NOT FORGET to change the sibling method.
@@ -1239,17 +1272,19 @@ namespace LinqToDB.Data
 			#region ExecuteReader
 
 			// In case of change the logic of this method, DO NOT FORGET to change the sibling method.
-			public static Task<DataReaderWrapper> ExecuteReaderAsync(
+			public static async Task<DataReaderWrapper> ExecuteReaderAsync(
 				DataConnection            dataConnection,
 				IQueryContext             context,
 				IReadOnlyParameterValues? parameterValues,
 				CancellationToken         cancellationToken)
 			{
+				await dataConnection.EnsureIdentifierCharsetsAsync(forPreview: false, cancellationToken).ConfigureAwait(false);
+
 				var executionQuery = CreateExecutionQuery(dataConnection, context, parameterValues, false);
 
 				InitFirstCommand(dataConnection, executionQuery);
 
-				return dataConnection.ExecuteDataReaderAsync(CommandBehavior.Default, cancellationToken);
+				return await dataConnection.ExecuteDataReaderAsync(CommandBehavior.Default, cancellationToken).ConfigureAwait(false);
 			}
 
 			// In case of change the logic of this method, DO NOT FORGET to change the sibling method.
@@ -1299,6 +1334,8 @@ namespace LinqToDB.Data
 			{
 				_isAsync = true;
 
+				await _dataConnection.EnsureIdentifierCharsetsAsync(forPreview: false, cancellationToken).ConfigureAwait(false);
+
 				SetCommand(false);
 
 				InitFirstCommand(_dataConnection, _executionQuery!);
@@ -1312,6 +1349,8 @@ namespace LinqToDB.Data
 			{
 				_isAsync = true;
 
+				await _dataConnection.EnsureIdentifierCharsetsAsync(forPreview: false, cancellationToken).ConfigureAwait(false);
+
 				SetCommand(false);
 
 				if (IsSingleSimpleCommand(_executionQuery!))
@@ -1324,13 +1363,15 @@ namespace LinqToDB.Data
 				return (await ExecuteScenarioAsync(_dataConnection, _executionQuery!, cancellationToken).ConfigureAwait(false)).RowsAffected;
 			}
 
-			public override Task<object?> ExecuteScalarAsync(CancellationToken cancellationToken)
+			public override async Task<object?> ExecuteScalarAsync(CancellationToken cancellationToken)
 			{
 				_isAsync = true;
 
+				await _dataConnection.EnsureIdentifierCharsetsAsync(forPreview: false, cancellationToken).ConfigureAwait(false);
+
 				SetCommand(false);
 
-				return ExecuteScalarImplAsync(_dataConnection, _executionQuery!, cancellationToken);
+				return await ExecuteScalarImplAsync(_dataConnection, _executionQuery!, cancellationToken).ConfigureAwait(false);
 			}
 		}
 	}

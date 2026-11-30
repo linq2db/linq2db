@@ -986,7 +986,8 @@ namespace LinqToDB.Internal.Linq
 					var values         = CollectParameterValues(context);
 
 					// A cache built for the OTHER backend is unusable (batch and concat shapes are not interchangeable).
-					var cache = _query.QueryInfo.EagerCommandCache is { } c && c.WasBatch == useBatch ? c : null;
+					var charsets = dataConnection.IdentifierCharsets;
+					var cache    = _query.QueryInfo.EagerCommandCache?.Find(charsets) is { } c && c.WasBatch == useBatch ? c : null;
 
 					// The render / split / bind machinery is CombinedReaderBatch's; what stays here is eager-specific — the
 					// self-executing preambles, the group ordering they impose, and the terminal main query.
@@ -1003,8 +1004,14 @@ namespace LinqToDB.Internal.Linq
 					for (var i = 0; i < commands.Count; i++)
 						commandByGroup[_nonCombinableIndexes.Length + i] = commands[i];
 
-					if (templates != null)
-						_query.QueryInfo.EagerCommandCache = new PreparedScenario(steps, groups, templates, useBatch);
+					if (templates != null && !dataConnection.IdentifierCharsetsProvisional)
+					{
+						var scenario = new PreparedScenario(steps, groups, templates, useBatch);
+
+						_query.QueryInfo.EagerCommandCache = _query.QueryInfo.EagerCommandCache is { } byCharsets
+							? byCharsets.With(charsets, scenario)
+							: CharsetKeyedCache<PreparedScenario>.Of(charsets, scenario);
+					}
 
 					return (steps, groups, commandByGroup);
 				}
@@ -1018,6 +1025,10 @@ namespace LinqToDB.Internal.Linq
 
 				var context        = new SqlCommandExecutionContext(_harvesters.Length, _parameters);
 				var dataConnection = GetDataConnection(_dataContext);
+
+				// before BuildPlan's lock: a cold key probes here
+				dataConnection.EnsureIdentifierCharsets(forPreview: false);
+
 				var (steps, groups, commandByGroup) = BuildPlan(dataConnection, context);
 
 				// The combined command's single reader is walked across multiple harvest steps, and each step (plus the main
@@ -1066,6 +1077,10 @@ namespace LinqToDB.Internal.Linq
 
 					var context        = new SqlCommandExecutionContext(_harvesters.Length, _parameters);
 					var dataConnection = GetDataConnection(_dataContext);
+
+					// before BuildPlan's lock: a cold key opens asynchronously and probes here
+					await dataConnection.EnsureIdentifierCharsetsAsync(forPreview: false, cancellationToken).ConfigureAwait(false);
+
 					var (steps, groups, commandByGroup) = BuildPlan(dataConnection, context);
 
 					// See the sync GetEnumerator: suppress CloseAfterUse while the shared combined reader is walked (each

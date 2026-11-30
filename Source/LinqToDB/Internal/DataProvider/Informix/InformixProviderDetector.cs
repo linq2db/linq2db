@@ -63,6 +63,38 @@ namespace LinqToDB.Internal.DataProvider.Informix
 			return InformixProviderAdapter.GetInstance(provider).CreateConnection(connectionString);
 		}
 
+		// The database locale's code set (e.g. en_US.819); aliases are ASCII on Informix anyway, so this decides byte counts.
+		protected override IdentifierCharsets? DetectIdentifierCharsets(DbConnection connection, DbTransaction? transaction, NoDialect? serverVersion)
+		{
+			var locale = ExecuteScalar(connection, transaction,
+				"SELECT TRIM(dbs_collate) FROM sysmaster:sysdbslocale WHERE dbs_dbsname = DBINFO('dbname')");
+
+			return IdentifierCharsets.Of(MapIdentifierCharset(locale as string));
+		}
+
+		/// <summary>
+		/// Maps an Informix database locale (<c>language_territory.codeset</c>) to the charset generated identifiers are
+		/// checked against.
+		/// </summary>
+		public static IdentifierCharset MapIdentifierCharset(string? locale)
+		{
+			var dot     = locale?.LastIndexOf('.') ?? -1;
+			var codeSet = dot < 0 ? null : locale!.Substring(dot + 1).Trim().ToLowerInvariant();
+
+			return codeSet switch
+			{
+				"utf8" or "57372" => IdentifierCharset.Unicode,
+				"819"             => IdentifierCharset.FromCodePage(28591),
+				"1250"            => IdentifierCharset.FromCodePage(1250),
+				"1251"            => IdentifierCharset.FromCodePage(1251),
+				"1252"            => IdentifierCharset.FromCodePage(1252),
+				"932"             => IdentifierCharset.FromVendorCodePage(932),
+				"936"             => IdentifierCharset.FromCodePage(936),
+				"950"             => IdentifierCharset.FromVendorCodePage(950),
+				_                 => IdentifierCharset.Unknown,
+			};
+		}
+
 		protected override InformixProvider DetectProvider(ConnectionOptions options, InformixProvider provider)
 		{
 			if (provider is InformixProvider.DB2 or InformixProvider.Informix)

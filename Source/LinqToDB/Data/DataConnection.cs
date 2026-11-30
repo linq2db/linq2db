@@ -7,6 +7,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 
 using JetBrains.Annotations;
 
@@ -17,6 +18,7 @@ using LinqToDB.Expressions;
 using LinqToDB.Interceptors;
 using LinqToDB.Internal.Async;
 using LinqToDB.Internal.Common;
+using LinqToDB.Internal.DataProvider;
 using LinqToDB.Internal.Infrastructure;
 using LinqToDB.Internal.Interceptors;
 using LinqToDB.Internal.SqlProvider;
@@ -500,6 +502,140 @@ namespace LinqToDB.Data
 			options.Apply(this);
 
 			DataProvider!.InitContext(this);
+		}
+
+		IdentifierCharsets? _identifierCharsets;
+		bool                _identifierCharsetsResolved;
+
+		/// <summary>
+		/// Charsets the database applies to generated identifiers, as <see cref="EnsureIdentifierCharsets"/> last left them;
+		/// <see langword="null"/> when the provider does not depend on them.
+		/// </summary>
+		internal IdentifierCharsets? IdentifierCharsets => _identifierCharsets;
+
+		/// <summary>
+		/// Whether <see cref="IdentifierCharsets"/> holds for this render only (<see cref="IdentifierCharsets.Provisional"/>):
+		/// SQL rendered with it is not cached.
+		/// </summary>
+		internal bool IdentifierCharsetsProvisional => !_identifierCharsetsResolved && _identifierCharsets != null;
+
+		/// <summary>
+		/// Resolves the charsets before SQL is rendered, outside any query lock: the option, else the cached answer, else -
+		/// unless <paramref name="forPreview"/> - a probe on this context's own connection. A preview never probes.
+		/// </summary>
+		internal void EnsureIdentifierCharsets(bool forPreview)
+		{
+			if (_identifierCharsetsResolved)
+				return;
+
+			var charsets = (DataProvider as DataProviderBase)?.ResolveIdentifierCharsets(this, probe: !forPreview);
+
+			_identifierCharsets         = charsets;
+			_identifierCharsetsResolved = !ReferenceEquals(charsets, IdentifierCharsets.Provisional);
+		}
+
+		bool _connectionOpenedForProbe;
+
+		/// <summary>
+		/// <see cref="EnsureIdentifierCharsets"/> for async entries: when a probe will follow, the context's connection is
+		/// opened asynchronously first (async interceptor callbacks, no blocked thread), the read runs on it, and a
+		/// connection opened here is closed again - kept, so a factory is not called twice. An open that throws or is
+		/// cancelled propagates.
+		/// </summary>
+		internal async Task EnsureIdentifierCharsetsAsync(bool forPreview, CancellationToken cancellationToken)
+		{
+			if (_identifierCharsetsResolved || forPreview || DataProvider is not DataProviderBase provider)
+			{
+				EnsureIdentifierCharsets(forPreview);
+				return;
+			}
+
+			var answer = provider.ResolveIdentifierCharsets(this, probe: false);
+
+			if (!ReferenceEquals(answer, IdentifierCharsets.Provisional))
+			{
+				_identifierCharsets         = answer;
+				_identifierCharsetsResolved = true;
+				return;
+			}
+
+			if (_connection != null && _connection.State != ConnectionState.Closed)
+			{
+				EnsureIdentifierCharsets(forPreview: false);
+				return;
+			}
+
+			var closeConnection = _closeConnection;
+			var connection      = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+
+			_connectionOpenedForProbe = true;
+
+			try
+			{
+				EnsureIdentifierCharsets(forPreview: false);
+			}
+			finally
+			{
+				_connectionOpenedForProbe = false;
+
+				await connection.CloseAsync().ConfigureAwait(false);
+
+				_closeConnection = closeConnection;
+			}
+		}
+
+		/// <summary>
+		/// Runs <paramref name="probe"/> on this context's own connection - opened through the context's interceptors and
+		/// retry policy - and leaves the connection as it was found. <paramref name="openFailure"/> is called before a
+		/// failure of that open propagates, <paramref name="contextFailure"/> before a read failure on a connection the
+		/// context already had open.
+		/// </summary>
+		internal T ProbeOnConnection<T>(Func<DbConnection, DbTransaction?, T> probe, Action contextFailure, Action openFailure)
+		{
+			var hadConnection   = _connection != null;
+			var wasClosed       = _connection == null || _connection.State == ConnectionState.Closed;
+			var closeConnection = _closeConnection;
+
+			IAsyncDbConnection connection;
+
+			try
+			{
+				connection = OpenConnection();
+			}
+			catch
+			{
+				openFailure();
+				throw;
+			}
+
+			try
+			{
+				return probe(connection.Connection, TransactionAsync?.Transaction);
+			}
+			catch
+			{
+				if (!wasClosed && !_connectionOpenedForProbe)
+					contextFailure();
+
+				throw;
+			}
+			finally
+			{
+				if (wasClosed)
+				{
+					if (!hadConnection && _disposeConnection)
+					{
+						connection.Dispose();
+						_connection = null;
+					}
+					else
+					{
+						connection.Close();
+					}
+
+					_closeConnection = closeConnection;
+				}
+			}
 		}
 #if DEBUG
 #pragma warning disable IDE0052 // Remove unread private members
@@ -1981,9 +2117,21 @@ namespace LinqToDB.Data
 
 			var action = Options.Reapply(this, prevOptions);
 
+			var prevIdentifierCharsets = _identifierCharsets;
+			var prevResolved           = _identifierCharsetsResolved;
+
+			// the charsets change only with the option; resolved again at the next render
+			if (DataProvider is DataProviderBase provider && !Equals(provider.GetIdentifierEncoding(prevOptions), provider.GetIdentifierEncoding(Options)))
+			{
+				_identifierCharsets         = null;
+				_identifierCharsetsResolved = false;
+			}
+
 			action += () =>
 			{
-				Options          = prevOptions;
+				Options                     = prevOptions;
+				_identifierCharsets         = prevIdentifierCharsets;
+				_identifierCharsetsResolved = prevResolved;
 
 #if DEBUG
 				_configurationID = null;

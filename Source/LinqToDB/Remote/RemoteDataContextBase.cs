@@ -128,9 +128,22 @@ namespace LinqToDB.Remote
 			public IMemberConverter   MemberConverter   = null!;
 			public IIdentifierService IdentifierService = null!;
 			public IDmlService?       DmlService;
+
+			// set when the server's charsets answer was marked unreliable: kept only for the failure window
+			public DateTime?          UnreliableAt;
 		}
 
 		static readonly ConcurrentDictionary<string,ConfigurationInfo> _configurations = new(StringComparer.Ordinal);
+
+		static bool TryGetConfiguration(string? configurationString, [NotNullWhen(true)] out ConfigurationInfo? info)
+		{
+			if (_configurations.TryGetValue(configurationString ?? "", out info)
+				&& (info.UnreliableAt is not { } at || DateTime.UtcNow - at < DatabaseInfoCache.FailedDetectionExpiration))
+				return true;
+
+			info = null;
+			return false;
+		}
 
 		sealed class RemoteMappingSchema : MappingSchema
 		{
@@ -257,7 +270,7 @@ namespace LinqToDB.Remote
 		// for internal use ensure we called PreloadConfigurationInfoAsync to preload it async
 		ConfigurationInfo GetConfigurationInfoForPublicApi()
 		{
-			if (_configurationInfo != null || _configurations.TryGetValue(ConfigurationString ?? "", out _configurationInfo))
+			if (_configurationInfo != null || TryGetConfiguration(ConfigurationString, out _configurationInfo))
 			{
 				return _configurationInfo;
 			}
@@ -271,7 +284,7 @@ namespace LinqToDB.Remote
 		//[MemberNotNull(nameof(_configurationInfo))]
 		async ValueTask PreloadConfigurationInfoAsync(CancellationToken cancellationToken)
 		{
-			if (_configurationInfo == null && !_configurations.TryGetValue(ConfigurationString ?? "", out _configurationInfo))
+			if (_configurationInfo == null && !TryGetConfiguration(ConfigurationString, out _configurationInfo))
 			{
 				var client = GetClient();
 
@@ -311,7 +324,11 @@ namespace LinqToDB.Remote
 							? RemoteIdentifierService.GetOrCreate(identifierServiceType)
 							: new DefaultIdentifierService();
 
-					_configurationInfo = _configurations[ConfigurationString ?? ""] = new ConfigurationInfo()
+					// The server's database charsets travel as data and are applied to the transported policy.
+					if (IdentifierCharsets.FromWireString(info.IdentifierCharsets, out var unreliable) is { } charsets && identifierService is IdentifierServiceSimple simple)
+						identifierService = simple.ForCharsets(charsets);
+
+					_configurationInfo = new ConfigurationInfo()
 					{
 						LinqServiceInfo   = info,
 						MappingSchema     = ms,
@@ -319,7 +336,10 @@ namespace LinqToDB.Remote
 						MemberConverter   = memberConverter,
 						IdentifierService = identifierService,
 						DmlService        = dmlService,
+						UnreliableAt      = unreliable ? DateTime.UtcNow : null,
 					};
+
+					_configurations[ConfigurationString ?? ""] = _configurationInfo;
 				}
 				finally
 				{
