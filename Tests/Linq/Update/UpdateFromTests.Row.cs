@@ -821,7 +821,7 @@ namespace Tests.xUpdate
 		[ActiveIssue(6531, Configuration = ProviderName.SapHanaNative, SkipForLinqService = true, ErrorTypeName = "Sap.Data.Hana.HanaException", ErrorMessage = "invalid identifier")]
 		[ActiveIssue(6531, Configuration = ProviderName.SapHanaOdbc, SkipForLinqService = true, ErrorTypeName = "System.Data.Odbc.OdbcException", ErrorMessage = "invalid identifier")]
 		[ActiveIssue(6531, Configuration = ProviderName.SqlCe, SkipForLinqService = true, ErrorTypeName = "System.Data.SqlServerCe.SqlCeException", ErrorMessage = "error parsing the query")]
-		[ActiveIssue(6531, Configuration = TestProvName.AllYdb, SkipForLinqService = true, ErrorTypeName = "Ydb.Sdk.Ado.YdbException", ErrorMessage = "mismatched input")]
+		[ActiveIssue(6531, Configuration = TestProvName.AllYdb, SkipForLinqService = true, ErrorTypeName = "Ydb.Sdk.Ado.YdbException", ErrorMessage = "unknown corellation name")]
 		[ActiveIssue(6531, Configurations = [ProviderName.Oracle11Managed, TestProvName.AllSapHana, ProviderName.SqlCe, TestProvName.AllYdb, ProviderName.InformixDB2], SkipForNonLinqService = true, ErrorType = typeof(System.Collections.Generic.KeyNotFoundException), ErrorMessage = "given key")]
 		public void DmlStatementSourceQueryKeepsSelectQuerySourceMerge([DataSources] string context)
 		{
