@@ -530,11 +530,11 @@ namespace Tests.Linq
 
 		#region Union with Take/Skip on parent
 
-		// Informix: a CTE with parameterized SKIP / FIRST fails when referenced more than once (#6523).
 		[Test]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Error_OrderBy_in_Derived)]
+		[ActiveIssue(6523, Configuration = TestProvName.AllInformix, ErrorMessage = "07001")]
 		public void Select_Union_ParentWithTake(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllInformix, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var (companies, departments, _, _, _, _) = GenerateHierarchy();
 
@@ -3864,8 +3864,6 @@ namespace Tests.Linq
 
 		#endregion
 
-		#region Collection nested in a detached collection
-
 		// CteUnion belongs to the detached collection's query; the root, built by another strategy, still has to be optimized.
 		// Unoptimized, the root reaches the database as an APPLY or a FROM-less SELECT the database rejects.
 		// Jet / ACE refuse the root's FROM-less SELECT holding a subquery either way.
@@ -3915,10 +3913,10 @@ namespace Tests.Linq
 		}
 
 		// A CteUnion query that pages shares its SelectQuery with the CTE body, which is why it skips finalization.
-		// Informix rejects a CTE with parameterized SKIP / FIRST that is referenced more than once (#6523).
 		[Test]
 		[ThrowsCannotBeConverted(TestProvName.AllSybase)]
-		public void NestedInPagedDetachedCollection_RootIsOptimized([DataSources(TestProvName.AllNativeAccess, TestProvName.AllInformix)] string context, [Values(0, 1)] int skip)
+		[ActiveIssue(6523, Configuration = TestProvName.AllInformix, ErrorMessage = "07001")]
+		public void NestedInPagedDetachedCollection_RootIsOptimized([DataSources(TestProvName.AllNativeAccess)] string context, [Values(0, 1)] int skip)
 		{
 			var (companies, departments, _, _, _, _) = GenerateHierarchy();
 
@@ -3956,7 +3954,9 @@ namespace Tests.Linq
 				.ToList();
 
 			result.First.ShouldBe(companies[0].Id);
-			result.Companies.Select(c => c.Id).ShouldBe(expectedIds);
+			result.Companies
+				.Select(c => c.Id)
+				.ShouldBe(expectedIds);
 
 			foreach (var company in result.Companies)
 			{
@@ -3968,7 +3968,5 @@ namespace Tests.Linq
 				company.Departments.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
 			}
 		}
-
-		#endregion
 	}
 }
