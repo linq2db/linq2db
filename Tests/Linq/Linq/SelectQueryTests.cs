@@ -419,10 +419,11 @@ namespace Tests.Linq
 		}
 
 		// A `let` over an OUTER APPLY of a FROM-less anchor: the search subquery must run once, not once per use of the `let`.
-		// Oracle 11 and Sybase cannot translate the limited correlated source; SAP HANA rejects the nested LATERAL, with and without this fix.
+		// Oracle 11, Sybase and Informix cannot translate the limited correlated source; SAP HANA rejects the nested LATERAL, with and
+		// without this fix.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
 		[ThrowsRequiresCorrelatedSubquery]
-		[ThrowsCannotBeConverted(TestProvName.AllOracle11, TestProvName.AllSybase)]
+		[ThrowsCannotBeConverted(TestProvName.AllOracle11, TestProvName.AllSybase, ProviderName.InformixDB2)]
 		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "nested LATERAL")]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "nested LATERAL")]
 		public void LetOverApplyInFromlessQueryIsNotCopied([DataSources] string context)
@@ -474,7 +475,7 @@ namespace Tests.Linq
 		// The same body with DISTINCT: over a one-row source it changes nothing, so the body is lifted the same way.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
 		[ThrowsRequiresCorrelatedSubquery]
-		[ThrowsCannotBeConverted(TestProvName.AllOracle11, TestProvName.AllSybase)]
+		[ThrowsCannotBeConverted(TestProvName.AllOracle11, TestProvName.AllSybase, ProviderName.InformixDB2)]
 		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "nested LATERAL")]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "nested LATERAL")]
 		public void LetOverApplyInFromlessDistinctQueryIsNotCopied([DataSources] string context)
@@ -523,11 +524,13 @@ namespace Tests.Linq
 		}
 
 		// The same body through FirstOrDefault(): an OUTER APPLY with TAKE 1 whose body is never empty, lifted the same way.
-		// Oracle 11 and Sybase cannot translate the limited correlated source; SAP HANA rejects the nested LATERAL; on SQLite,
-		// MariaDB, DB2, Firebird 3 and Access linq2db renders invalid SQL for this body - with and without this fix.
+		// Oracle 11, Sybase and Informix cannot translate the limited correlated source; SAP HANA rejects the nested LATERAL; on
+		// SQLite, MariaDB, DB2, Firebird 3, PostgreSQL 9.2 and Access linq2db renders invalid SQL for this body - with and without
+		// this fix.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
 		[ThrowsRequiresCorrelatedSubquery]
-		[ThrowsCannotBeConverted(TestProvName.AllOracle11, TestProvName.AllSybase)]
+		[ThrowsCannotBeConverted(TestProvName.AllOracle11, TestProvName.AllSybase, ProviderName.InformixDB2)]
+		[ThrowsForProvider("Npgsql.PostgresException", ProviderName.PostgreSQL92, ErrorMessage = "invalid reference to FROM-clause entry")]
 		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "nested LATERAL")]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "nested LATERAL")]
 		[ThrowsForProvider("Microsoft.Data.Sqlite.SqliteException", ProviderName.SQLiteMS, ErrorMessage = "no such column")]
@@ -624,7 +627,6 @@ namespace Tests.Linq
 
 		// SAP HANA rejects the nested LATERAL; Sybase returns a constant for the NULL check - with and without this fix.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
-		[ThrowsRequiresCorrelatedSubquery]
 		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "nested LATERAL")]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "nested LATERAL")]
 		[ActiveIssue(6494, Configuration = TestProvName.AllSybase)]
@@ -714,7 +716,6 @@ namespace Tests.Linq
 
 		// Sybase cannot translate the correlated source; SAP HANA rejects the nested LATERAL, with and without this fix.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
-		[ThrowsRequiresCorrelatedSubquery]
 		[ThrowsCannotBeConverted(TestProvName.AllSybase)]
 		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "nested LATERAL")]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "nested LATERAL")]
@@ -752,10 +753,11 @@ namespace Tests.Linq
 		}
 
 		// A table source projecting a correlated subquery, the projected column used twice.
-		// Oracle 11 and Sybase cannot translate the limited correlated source; SAP HANA rejects the nested LATERAL, with and without this fix.
+		// Oracle 11, Sybase and Informix cannot translate the limited correlated source; SAP HANA rejects the nested LATERAL, with and
+		// without this fix.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
 		[ThrowsRequiresCorrelatedSubquery]
-		[ThrowsCannotBeConverted(TestProvName.AllOracle11, TestProvName.AllSybase)]
+		[ThrowsCannotBeConverted(TestProvName.AllOracle11, TestProvName.AllSybase, ProviderName.InformixDB2)]
 		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "nested LATERAL")]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "nested LATERAL")]
 		public void CorrelatedColumnOfTableCrossSourceUsedTwiceIsNotCopied([DataSources] string context)
@@ -801,11 +803,11 @@ namespace Tests.Linq
 		}
 
 		// A filtered FROM-less source holding a correlated subquery, the value used twice.
-		// Oracle 11 and Sybase cannot translate the limited correlated source; SAP HANA rejects the nested LATERAL; Access (Jet, ACE)
-		// rejects the subquery in the join condition - with and without this fix.
+		// Oracle 11, Sybase and Informix cannot translate the limited correlated source; SAP HANA rejects the nested LATERAL; Access
+		// (Jet, ACE) rejects the subquery in the join condition - with and without this fix.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
 		[ThrowsRequiresCorrelatedSubquery]
-		[ThrowsCannotBeConverted(TestProvName.AllOracle11, TestProvName.AllSybase)]
+		[ThrowsCannotBeConverted(TestProvName.AllOracle11, TestProvName.AllSybase, ProviderName.InformixDB2)]
 		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "nested LATERAL")]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "nested LATERAL")]
 		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = "in query expression")]
@@ -850,13 +852,14 @@ namespace Tests.Linq
 			AreEqual(expected, query);
 		}
 
-		// The cross source inside a column subquery, correlated with the outer query's row. Oracle 11 rejects the outer
+		// The cross source inside a column subquery, correlated with the outer query's row. Oracle 11 and Informix reject the outer
 		// reference two levels down, SAP HANA the correlated projection in LATERAL, and Sybase cannot translate the limited
 		// subquery - with and without this fix.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
 		[ThrowsRequiresCorrelatedSubquery]
 		[ThrowsCannotBeConverted(TestProvName.AllSybase)]
 		[ThrowsForProvider("Oracle.ManagedDataAccess.Client.OracleException", ProviderName.Oracle11Managed, ErrorMessage = "ORA-00904")]
+		[ThrowsForProvider("IBM.Data.Db2.DB2Exception", ProviderName.InformixDB2, ErrorMessage = "not found in any table")]
 		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "correlated projection in LATERAL")]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "correlated projection in LATERAL")]
 		public void CorrelatedSelectQueryInColumnSubqueryUsedTwiceIsNotCopied([DataSources] string context)
@@ -1033,11 +1036,10 @@ namespace Tests.Linq
 
 		// LetOverApplyInFromlessQueryIsNotCopied's query as an INSERT source: an APPLY of the INSERT's own query is not
 		// lifted, so its FROM-less source is merged into the body as usual instead of keeping the APPLY around one copy.
-		// Oracle 11 and Sybase cannot translate the limited correlated source; SAP HANA rejects the nested LATERAL, with and without
-		// this fix.
+		// Oracle 11, Sybase, ClickHouse and YDB cannot translate the limited correlated source; SAP HANA rejects the nested LATERAL,
+		// with and without this fix.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
-		[ThrowsRequiresCorrelatedSubquery]
-		[ThrowsCannotBeConverted(TestProvName.AllOracle11, TestProvName.AllSybase)]
+		[ThrowsCannotBeConverted(TestProvName.AllOracle11, TestProvName.AllSybase, TestProvName.AllClickHouse, TestProvName.AllYdb)]
 		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "nested LATERAL")]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "nested LATERAL")]
 		public void LetOverApplyInFromlessInsertSourceKeepsNoApply([DataSources] string context)
@@ -1145,7 +1147,6 @@ namespace Tests.Linq
 		// A FROM-less source referenced once is still merged into its consumer.
 		// SAP HANA rejects the nested LATERAL; Sybase returns a constant for the NULL check - with and without this fix.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
-		[ThrowsRequiresCorrelatedSubquery]
 		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "nested LATERAL")]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "nested LATERAL")]
 		[ActiveIssue(6494, Configuration = TestProvName.AllSybase)]

@@ -692,8 +692,10 @@ namespace Tests.xUpdate
 				.ShouldBe(["1:1:False:True:-", "2:2:True:False:Duplicate found", "3:3:False:True:-"]);
 		}
 
-		// PostgreSQL 9.5+ (multi-column UPDATE ... = (SELECT ...))
+		// PostgreSQL 9.5+ (multi-column UPDATE ... = (SELECT ...)); Informix stores NULL instead of the setter's value for a row
+		// without a match, with and without this fix.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
+		[ActiveIssue(6421, Configuration = ProviderName.InformixDB2, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "Cannot insert a null")]
 		public void UpdateFromSubqueryRowSelectQueryUsedTwiceIsNotCopied([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL95Plus, TestProvName.AllInformix, TestProvName.AllFirebird5Plus)] string context)
 		{
 			using var db      = GetDataContext(context);
@@ -807,10 +809,11 @@ namespace Tests.xUpdate
 
 		// The same holds for a query the UPDATE selects from: a derived table there would hide the UPDATE's target, which
 		// BasicSqlOptimizer then joins back to the source by its keys.
-		// Access (ODBC, OleDb) rejects the subqueries in SET. Oracle 11, SAP HANA and SQL CE fail through the row-setter coalescing of
-		// #6531: the provider rejects the SQL, and over LinqService the client fails before sending it.
+		// Access (ODBC, OleDb) rejects the subqueries in SET. Oracle 11, SAP HANA, SQL CE and YDB fail through the row-setter coalescing
+		// of #6531: the provider rejects the SQL, and over LinqService the client fails before sending it (Informix over LinqService
+		// too).
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
-		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.Error_Correlated_Subqueries)]
 		[ThrowsCannotBeConverted(TestProvName.AllSybase)]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = "updateable query")]
 		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = "updateable query")]
@@ -818,7 +821,8 @@ namespace Tests.xUpdate
 		[ActiveIssue(6531, Configuration = ProviderName.SapHanaNative, SkipForLinqService = true, ErrorTypeName = "Sap.Data.Hana.HanaException", ErrorMessage = "invalid identifier")]
 		[ActiveIssue(6531, Configuration = ProviderName.SapHanaOdbc, SkipForLinqService = true, ErrorTypeName = "System.Data.Odbc.OdbcException", ErrorMessage = "invalid identifier")]
 		[ActiveIssue(6531, Configuration = ProviderName.SqlCe, SkipForLinqService = true, ErrorTypeName = "System.Data.SqlServerCe.SqlCeException", ErrorMessage = "error parsing the query")]
-		[ActiveIssue(6531, Configurations = [ProviderName.Oracle11Managed, TestProvName.AllSapHana, ProviderName.SqlCe], SkipForNonLinqService = true, ErrorType = typeof(System.Collections.Generic.KeyNotFoundException), ErrorMessage = "given key")]
+		[ActiveIssue(6531, Configuration = TestProvName.AllYdb, SkipForLinqService = true, ErrorTypeName = "Ydb.Sdk.Ado.YdbException", ErrorMessage = "mismatched input")]
+		[ActiveIssue(6531, Configurations = [ProviderName.Oracle11Managed, TestProvName.AllSapHana, ProviderName.SqlCe, TestProvName.AllYdb, ProviderName.InformixDB2], SkipForNonLinqService = true, ErrorType = typeof(System.Collections.Generic.KeyNotFoundException), ErrorMessage = "given key")]
 		public void DmlStatementSourceQueryKeepsSelectQuerySourceMerge([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
@@ -883,10 +887,10 @@ namespace Tests.xUpdate
 		}
 
 		// A DELETE that selects from such a query: the derived table would become the DELETE target.
-		// SAP HANA rejects the nested LATERAL.
+		// Oracle 11, Sybase and Informix cannot translate the limited correlated source; SAP HANA rejects the nested LATERAL.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
 		[ThrowsRequiresCorrelatedSubquery]
-		[ThrowsCannotBeConverted(TestProvName.AllOracle11, TestProvName.AllSybase)]
+		[ThrowsCannotBeConverted(TestProvName.AllOracle11, TestProvName.AllSybase, ProviderName.InformixDB2)]
 		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "nested LATERAL")]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "nested LATERAL")]
 		public void DeleteStatementSourceQueryKeepsSelectQuerySourceMerge([DataSources] string context)
@@ -950,9 +954,10 @@ namespace Tests.xUpdate
 		}
 
 		// For a limited UPDATE source linq2db renders a row SET that PostgreSQL and SQLite reject, with and without this fix -
-		// a linq2db bug, not a provider limit.
+		// a linq2db bug, not a provider limit. PostgreSQL 9.5 rejects its `SET (..) = <column>` as a syntax error.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
-		[ThrowsForProvider("Npgsql.PostgresException", TestProvName.AllPostgreSQL, ErrorMessage = "subquery must return only one column")]
+		[ThrowsForProvider("Npgsql.PostgresException", TestProvName.AllPostgreSQL10Plus, ErrorMessage = "subquery must return only one column")]
+		[ThrowsForProvider("Npgsql.PostgresException", ProviderName.PostgreSQL95, ErrorMessage = "syntax error at or near")]
 		[ThrowsForProvider("Microsoft.Data.Sqlite.SqliteException", ProviderName.SQLiteMS, ErrorMessage = "3 columns assigned 1 values")]
 		[ThrowsForProvider("System.Data.SQLite.SQLiteException", TestProvName.AllSQLiteClassic, ErrorMessage = "3 columns assigned 1 values")]
 		public void UpdateFromSubqueryRowLetOverApplyWithLimitedSource([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL95Plus)] string context)
