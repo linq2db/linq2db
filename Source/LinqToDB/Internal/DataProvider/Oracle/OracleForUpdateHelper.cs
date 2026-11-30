@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 
 using LinqToDB.DataProvider.Oracle;
 using LinqToDB.Internal.SqlQuery;
+using LinqToDB.Internal.SqlProvider;
 using LinqToDB.Mapping;
 using LinqToDB.SqlQuery;
 
@@ -17,6 +18,11 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 		{
 			if (extension.BuilderType == typeof(OracleHints.ForUpdateHintExtensionBuilder))
 				return true;
+			// These builders append parentheses, which a FOR UPDATE clause cannot accept.
+			if (extension.BuilderType == typeof(HintWithParameterExtensionBuilder)
+				|| (extension.BuilderType == typeof(HintWithParametersExtensionBuilder)
+					&& extension.Arguments["hintParameters.Count"] is SqlValue { Value: int count } && count > 0))
+				return false;
 			if (!extension.Arguments.TryGetValue("hint", out var hint) || hint is not SqlValue { Value: string text })
 				return false;
 

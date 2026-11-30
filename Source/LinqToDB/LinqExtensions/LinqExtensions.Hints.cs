@@ -337,7 +337,7 @@ namespace LinqToDB
 		/// <remarks>
 		/// On Oracle, only FOR UPDATE clauses on the outermost SELECT are accepted. Other subquery hints
 		/// throw LinqToDBException instead of being ignored. Nested queries (including LoadWith nesting),
-		/// CTE bodies, set operations, DISTINCT, grouping and aggregates cannot be locked.
+		/// CTE bodies, MERGE sources, set operations, DISTINCT, grouping and aggregates cannot be locked.
 		/// Skip and ordered row limits are unsupported; SKIP LOCKED rejects any row limit, including First and Single.
 		/// Other locking modes support simple unordered limits using ROWNUM. Root INSERT, UPDATE and DELETE
 		/// omit the clause and use their own row locks.
@@ -367,12 +367,9 @@ namespace LinqToDB
 		/// <param name="hint">SQL text, added as a database specific hint to generated query.</param>
 		/// <param name="hintParameter">Hint parameter.</param>
 		/// <remarks>
-		/// On Oracle, only FOR UPDATE clauses on the outermost SELECT are accepted. Other subquery hints
-		/// throw LinqToDBException instead of being ignored. Nested queries (including LoadWith nesting),
-		/// CTE bodies, set operations, DISTINCT, grouping and aggregates cannot be locked.
-		/// Skip and ordered row limits are unsupported; SKIP LOCKED rejects any row limit, including First and Single.
-		/// Other locking modes support simple unordered limits using ROWNUM. Root INSERT, UPDATE and DELETE
-		/// omit the clause and use their own row locks.
+		/// On Oracle, this overload throws LinqToDBException because it renders hint(parameter),
+		/// which is invalid for FOR UPDATE. Use the overload without hint parameters or the
+		/// Oracle-specific ForUpdateHint, ForUpdateNoWaitHint, ForUpdateSkipLockedHint or ForUpdateWaitHint methods.
 		/// </remarks>
 		/// <returns>Query source with hints.</returns>
 		[LinqTunnel, Pure, IsQueryable]
@@ -404,9 +401,10 @@ namespace LinqToDB
 		/// <param name="hint">SQL text, added as a database specific hint to generated query.</param>
 		/// <param name="hintParameters">Table hint parameters.</param>
 		/// <remarks>
+		/// On Oracle, the hint parameter array must be empty; nonempty arrays render hint(parameters) and throw LinqToDBException.
 		/// On Oracle, only FOR UPDATE clauses on the outermost SELECT are accepted. Other subquery hints
 		/// throw LinqToDBException instead of being ignored. Nested queries (including LoadWith nesting),
-		/// CTE bodies, set operations, DISTINCT, grouping and aggregates cannot be locked.
+		/// CTE bodies, MERGE sources, set operations, DISTINCT, grouping and aggregates cannot be locked.
 		/// Skip and ordered row limits are unsupported; SKIP LOCKED rejects any row limit, including First and Single.
 		/// Other locking modes support simple unordered limits using ROWNUM. Root INSERT, UPDATE and DELETE
 		/// omit the clause and use their own row locks.

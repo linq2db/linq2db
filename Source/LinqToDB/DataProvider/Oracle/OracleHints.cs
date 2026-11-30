@@ -238,7 +238,7 @@ namespace LinqToDB.DataProvider.Oracle
 
 		/// <summary>Adds a <c>FOR UPDATE</c> row-locking clause to the query.</summary>
 		/// <remarks>
-		/// Apply to the outermost SELECT. Nested queries, CTE bodies, set operations, DISTINCT,
+		/// Apply to the outermost SELECT. Nested queries, CTE bodies, MERGE sources, set operations, DISTINCT,
 		/// grouping and aggregates cannot be locked. Simple unordered Take/First/Single queries
 		/// use ROWNUM; ordered row limiting and Skip are not supported with row locks.
 		/// LoadWith may nest the hinted query and is then rejected by the outermost SELECT restriction.
@@ -267,7 +267,7 @@ namespace LinqToDB.DataProvider.Oracle
 
 		/// <summary>Adds a <c>FOR UPDATE NOWAIT</c> row-locking clause to the query.</summary>
 		/// <remarks>
-		/// Apply to the outermost SELECT. Nested queries, CTE bodies, set operations, DISTINCT,
+		/// Apply to the outermost SELECT. Nested queries, CTE bodies, MERGE sources, set operations, DISTINCT,
 		/// grouping and aggregates cannot be locked. Simple unordered Take/First/Single queries
 		/// use ROWNUM; ordered row limiting and Skip are not supported with row locks.
 		/// LoadWith may nest the hinted query and is then rejected by the outermost SELECT restriction.
@@ -296,7 +296,7 @@ namespace LinqToDB.DataProvider.Oracle
 
 		/// <summary>Adds a <c>FOR UPDATE SKIP LOCKED</c> row-locking clause to the query.</summary>
 		/// <remarks>
-		/// Apply to the outermost SELECT. Nested queries, CTE bodies, set operations, DISTINCT,
+		/// Apply to the outermost SELECT. Nested queries, CTE bodies, MERGE sources, set operations, DISTINCT,
 		/// grouping, aggregates and Skip are not supported. LoadWith may nest the hinted query and is then rejected.
 		/// Row limiting (Take, First, FirstOrDefault, Single and SingleOrDefault) throws LinqToDBException:
 		/// Oracle limits candidate rows before skipping locks, which could hide available unlocked rows.
@@ -326,7 +326,7 @@ namespace LinqToDB.DataProvider.Oracle
 
 		/// <summary>Adds a <c>FOR UPDATE WAIT</c> row-locking clause to the query.</summary>
 		/// <remarks>
-		/// Apply to the outermost SELECT. Nested queries, CTE bodies, set operations, DISTINCT,
+		/// Apply to the outermost SELECT. Nested queries, CTE bodies, MERGE sources, set operations, DISTINCT,
 		/// grouping and aggregates cannot be locked. Simple unordered Take/First/Single queries
 		/// use ROWNUM; ordered row limiting and Skip are not supported with row locks.
 		/// LoadWith may nest the hinted query and is then rejected by the outermost SELECT restriction.

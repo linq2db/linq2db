@@ -1,8 +1,10 @@
 using System;
+using System.Diagnostics;
 using System.Linq;
 using System.Text.RegularExpressions;
 
 using LinqToDB;
+using LinqToDB.Data;
 using LinqToDB.DataProvider.Oracle;
 using LinqToDB.Mapping;
 
@@ -12,14 +14,22 @@ using Shouldly;
 
 namespace Tests.Extensions
 {
-	[TestFixture]
-	public class OracleForUpdateExecutionTests : TestBase
+	public partial class OracleTests : TestBase
 	{
 		[Table("OracleRowLocks")]
 		sealed class LockRow
 		{
 			[PrimaryKey, Column("LockId")] public int Id    { get; set; }
-			[Column]                     public int Value { get; set; }
+			[Column]                       public int Value { get; set; }
+			[Association(ThisKey = nameof(Id), OtherKey = nameof(LockChild.ParentId))]
+			public LockChild[] Children { get; set; } = null!;
+		}
+
+		[Table("OracleRowLockChildren")]
+		sealed class LockChild
+		{
+			[PrimaryKey] public int Id       { get; set; }
+			[Column]     public int ParentId { get; set; }
 		}
 
 		static LockRow[] Rows() => Enumerable.Range(1, 5)
@@ -51,13 +61,80 @@ namespace Tests.Extensions
 
 			var rows = query.ToArray();
 			rows.Length.ShouldBe(5);
-			LastQuery
-				.ShouldNotBeNull()
-				.ShouldContain("FOR UPDATE");
+			var sql = LastQuery.ShouldNotBeNull();
+			sql.ShouldContain(columns ? "FOR UPDATE OF " : "FOR UPDATE");
 			if (columns)
-				LastQuery
-					.ShouldNotBeNull()
-					.ShouldContain("\"LockId\"");
+				sql.ShouldMatch("FOR UPDATE OF ([A-Za-z0-9_]+)\\.\"LockId\", \\1\\.\"Value\"");
+			sql
+				.TrimEnd()
+				.ShouldEndWith(mode switch
+				{
+					"NoWait"     => "NOWAIT",
+					"SkipLocked" => "SKIP LOCKED",
+					"Wait"       => "WAIT 1",
+					_            => columns ? "\"Value\"" : "FOR UPDATE",
+				});
+		}
+
+		// This universal case also exercises Native/Devart and LinqService serialization.
+		[Test]
+		public void ForUpdateProviderQuery([IncludeDataSources(true, TestProvName.AllOracle)] string context,
+			[Values("Update", "NoWait", "SkipLocked", "Wait", "Generic")] string mode)
+		{
+			using var db = GetDataContext(context);
+			var parent = db.Parent.Where(r => r.ParentID == 1);
+			var source = parent.AsOracle();
+			var query = mode switch
+			{
+				"Update"     => source.ForUpdateHint(r => r.ParentID),
+				"NoWait"     => source.ForUpdateNoWaitHint(r => r.ParentID),
+				"SkipLocked" => source.ForUpdateSkipLockedHint(r => r.ParentID),
+				"Wait"       => source.ForUpdateWaitHint(1, r => r.ParentID),
+				"Generic"    => parent.SubQueryHint("FOR UPDATE"),
+				_            => throw new ArgumentOutOfRangeException(nameof(mode)),
+			};
+			var rows = query.ToArray();
+			rows.Length.ShouldBe(1);
+			rows[0].ParentID.ShouldBe(1);
+			var sql = LastQuery.ShouldNotBeNull();
+			sql.ShouldContain(mode == "Generic" ? "FOR UPDATE" : "FOR UPDATE OF ");
+			sql
+				.TrimEnd()
+				.ShouldEndWith(mode switch
+				{
+					"NoWait"     => "NOWAIT",
+					"SkipLocked" => "SKIP LOCKED",
+					"Wait"       => "WAIT 1",
+					"Generic"    => "FOR UPDATE",
+					_            => "\"ParentID\"",
+				});
+		}
+
+		// Collection eager loading nests the hinted parent source in its child query.
+		[Test]
+		public void ForUpdateLoadWith([IncludeDataSources(TestProvName.AllOracle)] string context,
+			[Values] bool generic)
+		{
+			var readers = 0;
+			using var db = GetDataConnection(context, options => options.UseTracing(TraceLevel.Info, info =>
+			{
+				if (info.TraceInfoStep == TraceInfoStep.BeforeExecute && info.Operation == TraceOperation.ExecuteReader)
+					readers++;
+			}));
+			using var parents = db.CreateLocalTable(Rows());
+			using var children = db.CreateLocalTable(new[] { new LockChild { Id = 1, ParentId = 1 } });
+			using var transaction = db.BeginTransaction();
+			var source = generic ? parents
+				.SubQueryHint("FOR UPDATE") : parents
+				.AsQueryable()
+				.AsOracle()
+				.ForUpdateHint();
+			var query = source
+				.LoadWith(r => r.Children)
+				.WithSeparateLoadStrategy();
+			readers = 0;
+			Assert.That(() => query.ToArray(), Throws.TypeOf<LinqToDBException>().With.Message.Contains("outermost SELECT"));
+			readers.ShouldBe(0);
 		}
 
 		// Both Oracle dialects must support the implicit limits used by these terminal operators.
@@ -171,6 +248,7 @@ namespace Tests.Extensions
 		{
 			using var first = GetDataConnection(context);
 			using var second = GetDataConnection(context);
+			second.CommandTimeout = 30;
 			using var table = first.CreateLocalTable(Rows());
 			using var firstTransaction = first.BeginTransaction();
 			using var secondTransaction = second.BeginTransaction();
@@ -184,7 +262,9 @@ namespace Tests.Extensions
 			var contended = second
 				.GetTable<LockRow>()
 				.TableName(table.TableName)
-				.Where(r => r.Id == 1).AsOracle().ForUpdateNoWaitHint();
+				.Where(r => r.Id == 1)
+				.AsOracle()
+				.ForUpdateNoWaitHint();
 			Assert.That(() => contended.ToArray(), Throws.Exception.With.Message.Contains("ORA-00054"));
 		}
 
@@ -195,6 +275,7 @@ namespace Tests.Extensions
 		{
 			using var first = GetDataConnection(context);
 			using var second = GetDataConnection(context);
+			second.CommandTimeout = 30;
 			using var table = first.CreateLocalTable(Rows());
 			using var firstTransaction = first.BeginTransaction();
 			using var secondTransaction = second.BeginTransaction();
@@ -213,7 +294,8 @@ namespace Tests.Extensions
 				.AsQueryable()
 				.AsOracle()
 				.ForUpdateSkipLockedHint();
-			Assert.That(() => source.Take(2).ToArray(), Throws.TypeOf<LinqToDBException>().With.Message.Contains("SKIP LOCKED"));
+			var limited = source.Take(2);
+			Assert.That(() => limited.ToArray(), Throws.TypeOf<LinqToDBException>().With.Message.Contains("SKIP LOCKED"));
 			Assert.That(() => source.First(), Throws.TypeOf<LinqToDBException>().With.Message.Contains("SKIP LOCKED"));
 			Assert.That(() => source.FirstOrDefault(), Throws.TypeOf<LinqToDBException>().With.Message.Contains("SKIP LOCKED"));
 			Assert.That(() => source.Single(), Throws.TypeOf<LinqToDBException>().With.Message.Contains("SKIP LOCKED"));
@@ -240,7 +322,10 @@ namespace Tests.Extensions
 				.ForUpdateHint();
 			IQueryable<LockRow> query = shape switch
 			{
-				"Join"        => from x in locked.AsSubQuery() join y in table on x.Id equals y.Id select x,
+				"Join"        =>
+					from x in locked.AsSubQuery()
+					join y in table on x.Id equals y.Id
+					select x,
 				"Exists"      => table.Where(x => locked.Any(y => y.Id == x.Id)),
 				"Cte"         => locked.AsCte(),
 				"Concat"      => locked.Concat(table),
