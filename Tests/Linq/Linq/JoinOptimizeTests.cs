@@ -850,8 +850,6 @@ namespace Tests.Linq
 
 		#endregion
 
-		#region Outer join projection hoisting
-
 		// YDB accepts only equalities in JOIN ON: the range forms below throw there after the `=` forms pass
 		const string YdbNonEqualityJoinOn = "conjunction of equality predicates";
 
@@ -885,6 +883,25 @@ namespace Tests.Linq
 			AssertQuery(subQuery);
 		}
 
+		// Where `||` skips a NULL operand (Oracle), a concat lifted out of the joined subquery reads '!' over the
+		// NULL-extended row instead of NULL. Only a person with a middle name matches, so providers whose concat
+		// propagates NULL return the same rows.
+		[Test]
+		public void OuterJoinedConcatProjectionReadsNullWithoutMatch([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Person
+				from x in db.Person
+					.Where(q => q.ID == p.ID + 1 && q.MiddleName != null)
+					.Select(q => Sql.Concat(q.MiddleName, "!"))
+					.DefaultIfEmpty()
+				select new { p.ID, X = x };
+
+			AssertQuery(query);
+		}
+
 		// A RIGHT or FULL join inside the outer-joined subquery yields rows without its main source, so the NULL
 		// marker of the lifted projection cannot come from the main source alone: a parent without children would
 		// read NULL instead of its value. The range condition has no `=` to take the marker from, so it comes from
@@ -898,6 +915,7 @@ namespace Tests.Linq
 			var sub = db.Child
 				.RightJoin(db.Parent, (c, p) => c.ParentID == p.ParentID, (c, p) => new { p.ParentID, Flag = p.Value1 > 4 ? "big" : null });
 
+			// AssertQuery cannot run RightJoin in memory
 			var expected =
 				from x in Parent
 				from c in Child
@@ -941,6 +959,7 @@ namespace Tests.Linq
 			var sub = db.Child
 				.FullJoin(db.Parent, (c, p) => c.ParentID == p.ParentID, (c, p) => new { ParentID = (int?)p.ParentID, Flag = p.Value1 > 4 ? "big" : null });
 
+			// AssertQuery cannot run FullJoin in memory
 			var expected =
 				from x in Parent
 				from c in Child
@@ -983,6 +1002,7 @@ namespace Tests.Linq
 				from s in sub.RightJoin(s => s.Value1 == x.ParentID)
 				select new { s.ParentID, s.Flag };
 
+			// AssertQuery cannot run RightJoin in memory
 			var expected =
 				from p in Parent
 				select new { p.ParentID, Flag = p.Value1 == null ? "none" : null };
@@ -1019,16 +1039,7 @@ namespace Tests.Linq
 					.DefaultIfEmpty()
 				select new { c.ChildID, N = n };
 
-			var expected =
-				from c in Child
-				where c.ChildID == 11 || c.ChildID == 21 || c.ChildID == 22
-				from n in rows
-					.Where(n => n.A == c.ChildID)
-					.Select(n => n.B == null ? (int?)c.ParentID : null)
-					.DefaultIfEmpty()
-				select new { c.ChildID, N = n };
-
-			AreEqual(expected, query);
+			AssertQuery(query);
 		}
 
 		// No column marks a matched row: the source has no non-nullable one and the range condition has no `=`. The
@@ -1052,16 +1063,7 @@ namespace Tests.Linq
 					.DefaultIfEmpty()
 				select new { c.ChildID, N = n };
 
-			var expected =
-				from c in Child
-				where c.ChildID == 11 || c.ChildID == 21 || c.ChildID == 22
-				from n in rows
-					.Where(n => n.A == c.ChildID)
-					.Select(n => n.B == null ? (int?)c.ParentID : null)
-					.DefaultIfEmpty()
-				select new { c.ChildID, N = n };
-
-			AreEqual(expected, query);
+			AssertQuery(query);
 		}
 
 		// With `=` in the ON condition the marker is the compared CTE column, without it a non-nullable CTE column.
@@ -1110,7 +1112,9 @@ namespace Tests.Linq
 			var joinedCte =
 				(
 					from pp in db.Parent
-					from cc in db.Child.Where(cc => cc.ParentID == pp.ParentID).DefaultIfEmpty()
+					from cc in db.Child
+						.Where(cc => cc.ParentID == pp.ParentID)
+						.DefaultIfEmpty()
 					select new { ChildID = (int?)cc.ChildID, pp.Value1 }
 				)
 				.AsCte();
@@ -1121,7 +1125,9 @@ namespace Tests.Linq
 				from x in
 					(
 						from pp in Parent
-						from cc in Child.Where(cc => cc.ParentID == pp.ParentID).DefaultIfEmpty()
+						from cc in Child
+							.Where(cc => cc.ParentID == pp.ParentID)
+							.DefaultIfEmpty()
 						select new { ChildID = cc == null ? null : (int?)cc.ChildID, pp.Value1 }
 					)
 					.Where(cc => cc.Value1 == p.ParentID)
@@ -1160,16 +1166,7 @@ namespace Tests.Linq
 					.DefaultIfEmpty()
 				select new { c.ChildID, V = v };
 
-			var expected =
-				from c in Child
-				where c.ParentID == 1 || c.ParentID == 2 || c.ParentID == 3 || c.ParentID == 6
-				from v in Parent
-					.Where(q => (q.ParentID < 3 || q.ParentID > 5) && q.ParentID == c.ParentID)
-					.Select(q => q.Value1 == null ? (int?)c.ChildID : null)
-					.DefaultIfEmpty()
-				select new { c.ChildID, V = v };
-
-			AreEqual(expected, query);
+			AssertQuery(query);
 
 			var rangeQuery =
 				from c in db.Child
@@ -1180,7 +1177,7 @@ namespace Tests.Linq
 					.DefaultIfEmpty()
 				select new { c.ChildID, V = v };
 
-			AreEqual(expected, rangeQuery);
+			AssertQuery(rangeQuery);
 		}
 
 		// Access rejects the FROM-less selects of a VALUES source inside a derived table
@@ -1225,8 +1222,6 @@ namespace Tests.Linq
 
 			AreEqual(expected, rangeQuery);
 		}
-
-		#endregion
 
 		// The builder builds the guard before any provider code runs, so SQLite covers it; .LinqService takes the guarded SQL
 		// through the remote path. Access and Oracle 11 still read the enclosing value on these shapes: Oracle 11 does not

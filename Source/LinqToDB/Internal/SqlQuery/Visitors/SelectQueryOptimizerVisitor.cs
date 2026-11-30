@@ -3066,7 +3066,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 		// outer join over them. Follows the null-propagation rules of ReduceIsNullExpressionVisitor; a conditional
 		// qualifies when each branch it can take does. Anything not provably NULL there (a constant, an outer
 		// reference, a predicate, an impure function) is false.
-		static bool IsNullPropagating(ISqlExpression expression, List<ISqlTableSource> ownSources)
+		bool IsNullPropagating(ISqlExpression expression, List<ISqlTableSource> ownSources)
 		{
 			if (expression.IsNullValue)
 				return true;
@@ -3081,10 +3081,14 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 				SqlCastExpression        cast        => IsNullPropagating(cast.Expression,          ownSources),
 				SqlUnaryExpression       unary       => IsNullPropagating(unary.Expr,               ownSources),
 
-				SqlBinaryExpression { Operation: "+" or "-" or "*" or "/" or "%" or "&" or "||" } binary =>
+				SqlBinaryExpression { Operation: "+" or "-" or "*" or "/" or "%" or "&" } binary =>
 					IsNullPropagating(binary.Expr1, ownSources) || IsNullPropagating(binary.Expr2, ownSources),
 
-				SqlConcatExpression { PreserveNull: true } concat =>
+				// Oracle's `||` takes a NULL operand for the empty string: `NULL || 'a'` is 'a'
+				SqlBinaryExpression { Operation: "||" } binary when !_providerFlags.DoesProviderTreatsEmptyStringAsNull =>
+					IsNullPropagating(binary.Expr1, ownSources) || IsNullPropagating(binary.Expr2, ownSources),
+
+				SqlConcatExpression { PreserveNull: true } concat when !_providerFlags.DoesProviderTreatsEmptyStringAsNull =>
 					concat.Expressions.Any(e => IsNullPropagating(e, ownSources)),
 
 				SqlConditionExpression condition =>
