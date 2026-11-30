@@ -3251,7 +3251,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 		// outer join over them. Follows the null-propagation rules of ReduceIsNullExpressionVisitor; a conditional
 		// qualifies when each branch it can take does. Anything not provably NULL there (a constant, an outer
 		// reference, a predicate, an impure function) is false.
-		static bool IsNullPropagating(ISqlExpression expression, List<ISqlTableSource> ownSources)
+		bool IsNullPropagating(ISqlExpression expression, List<ISqlTableSource> ownSources)
 		{
 			if (expression.IsNullValue)
 				return true;
@@ -3266,10 +3266,14 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 				SqlCastExpression        cast        => IsNullPropagating(cast.Expression,          ownSources),
 				SqlUnaryExpression       unary       => IsNullPropagating(unary.Expr,               ownSources),
 
-				SqlBinaryExpression { Operation: "+" or "-" or "*" or "/" or "%" or "&" or "||" } binary =>
+				SqlBinaryExpression { Operation: "+" or "-" or "*" or "/" or "%" or "&" } binary =>
 					IsNullPropagating(binary.Expr1, ownSources) || IsNullPropagating(binary.Expr2, ownSources),
 
-				SqlConcatExpression { PreserveNull: true } concat =>
+				// Oracle's `||` takes a NULL operand for the empty string: `NULL || 'a'` is 'a'
+				SqlBinaryExpression { Operation: "||" } binary when !_providerFlags.DoesProviderTreatsEmptyStringAsNull =>
+					IsNullPropagating(binary.Expr1, ownSources) || IsNullPropagating(binary.Expr2, ownSources),
+
+				SqlConcatExpression { PreserveNull: true } concat when !_providerFlags.DoesProviderTreatsEmptyStringAsNull =>
 					concat.Expressions.Any(e => IsNullPropagating(e, ownSources)),
 
 				SqlConditionExpression condition =>
@@ -3473,6 +3477,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 				var moved                      = false;
 				var isLeft                     = join.JoinType == JoinType.Left;
 				List<ISqlTableSource>? sources = null;
+				List<ISqlTableSource>? nestedJoinSources = null;
 
 				SqlSearchCondition? whereCond       = null;
 				SqlSearchCondition? nestedWhereCond = null;
@@ -3488,12 +3493,19 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 					if (move && isLeft)
 					{
 						sources ??= QueryHelper.EnumerateAccessibleSources(join.Table).ToList();
-						move = !QueryHelper.IsDependsOnSources(predicate, sources);
 
-						// Push into the right derived table only when the predicate depends solely on the join's
-						// own subtree (sources); a predicate that also references the outer side is a genuine
-						// cross-input condition and must stay in ON.
-						if (!move && !QueryHelper.IsDependsOnOuterSources(predicate, currentSources: sources))
+						// Moving a LEFT JOIN predicate to WHERE would filter out the outer rows the join must keep (#6148),
+						// so one that reads the outer side stays in ON and the provider may reject it.
+						move = false;
+
+						// Push into the right derived table only when the predicate does not depend on the outer side.
+						// The derived table wraps join.Table.Source alone: a nested RIGHT/FULL join keeps its rows past an
+						// emptied source, and a predicate on a nested join's table would lose its reference.
+						nestedJoinSources ??= join.Table.Joins.SelectMany(static j => QueryHelper.EnumerateAccessibleSources(j.Table)).ToList();
+
+						if (!QueryHelper.IsDependsOnOuterSources(predicate, currentSources: sources)
+							&& !join.Table.Joins.Exists(static j => j.JoinType is JoinType.Right or JoinType.Full or JoinType.RightApply or JoinType.FullApply)
+							&& !QueryHelper.IsDependsOnSources(predicate, nestedJoinSources))
 						{
 							if (nestedWhereCond == null)
 							{
