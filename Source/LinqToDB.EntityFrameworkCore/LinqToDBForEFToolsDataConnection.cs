@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Data;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
@@ -9,6 +10,8 @@ using LinqToDB.Common;
 using LinqToDB.Data;
 using LinqToDB.Expressions;
 using LinqToDB.Interceptors;
+using LinqToDB.Internal.Extensions;
+using LinqToDB.Internal.Interceptors;
 
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking.Internal;
@@ -39,7 +42,9 @@ namespace LinqToDB.EntityFrameworkCore
 		private static readonly ConstructorInfo TupleConstructor =
 			MemberHelper.ConstructorOf(() => new Tuple<InternalEntityEntry?, bool>(null, false));
 
-		sealed class ExpressionInterceptor : IQueryExpressionInterceptor
+		private static readonly Func<Expression, IDataContext, DbContext?, IModel?, bool, Expression> DefaultTransformFunc = LinqToDBForEFTools.TransformExpression;
+
+		class ExpressionInterceptor : IQueryExpressionInterceptor
 		{
 			private readonly LinqToDBForEFToolsDataConnection _dataConnection;
 			public ExpressionInterceptor(LinqToDBForEFToolsDataConnection dataConnection)
@@ -50,6 +55,18 @@ namespace LinqToDB.EntityFrameworkCore
 			{
 				return _dataConnection.ProcessExpression(expression, args);
 			}
+		}
+
+		// The default implementation's rewrite depends on the EF model, part of the mapping schema; DbContext values
+		// become parameters. An implementation that overrides TransformExpression, or a custom transform function, may
+		// depend on more.
+		sealed class DefaultExpressionInterceptor : ExpressionInterceptor, IInterceptorCacheKey
+		{
+			public DefaultExpressionInterceptor(LinqToDBForEFToolsDataConnection dataConnection) : base(dataConnection)
+			{
+			}
+
+			string? IInterceptorCacheKey.CacheKey => null;
 		}
 
 		/// <summary>
@@ -80,10 +97,31 @@ namespace LinqToDB.EntityFrameworkCore
 			_transformFunc   = transformFunc;
 			CopyDatabaseProperties();
 
-			AddInterceptor(new ExpressionInterceptor(this));
+			AddInterceptor(IsDefaultTransform(transformFunc)
+				? new DefaultExpressionInterceptor(this)
+				: new ExpressionInterceptor(this));
 
 			if (LinqToDBForEFTools.EnableChangeTracker)
 				AddInterceptor(this);
+		}
+
+		static bool IsDefaultTransform(Func<Expression, IDataContext, DbContext?, IModel?, bool, Expression>? transformFunc)
+		{
+			return transformFunc == null
+				|| (Equals(transformFunc, DefaultTransformFunc) && HasDefaultTransformExpression(LinqToDBForEFTools.Implementation.GetType()));
+		}
+
+		static readonly ConcurrentDictionary<Type, bool> _defaultTransformTypes = new();
+
+		static bool HasDefaultTransformExpression(Type implementationType)
+		{
+			return _defaultTransformTypes.GetOrAdd(implementationType, static type =>
+			{
+				var map   = type.GetInterfaceMapEx(typeof(ILinqToDBForEFTools));
+				var index = Array.FindIndex(map.InterfaceMethods, static m => string.Equals(m.Name, nameof(ILinqToDBForEFTools.TransformExpression), StringComparison.Ordinal));
+
+				return index >= 0 && map.TargetMethods[index].DeclaringType == typeof(LinqToDBForEFToolsImplDefault);
+			});
 		}
 
 		/// <summary>
@@ -127,7 +165,7 @@ namespace LinqToDB.EntityFrameworkCore
 					return true;
 				}
 
-				if (obj.GetType() != GetType())
+				if (obj.GetType() != typeof(TypeKey))
 				{
 					return false;
 				}

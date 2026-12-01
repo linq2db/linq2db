@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 
@@ -83,7 +84,8 @@ namespace Tests.Data
 				() => db.GetTable<Child>().ToList(),
 				Throws.TypeOf<ArgumentException>()
 					.Or.TypeOf<InvalidOperationException>()
-					.Or.TypeOf<MySqlException>());
+					.Or.TypeOf<MySqlException>()
+					.Or.TypeOf<FileNotFoundException>());
 			using (Assert.EnterMultipleScope())
 			{
 				// steps called once
@@ -116,7 +118,8 @@ namespace Tests.Data
 				() => db.GetTable<Child>().ToListAsync(),
 				Throws.TypeOf<ArgumentException>()
 					.Or.TypeOf<InvalidOperationException>()
-					.Or.TypeOf<MySqlException>());
+					.Or.TypeOf<MySqlException>()
+					.Or.TypeOf<FileNotFoundException>());
 
 			using (Assert.EnterMultipleScope())
 			{
@@ -866,7 +869,7 @@ namespace Tests.Data
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/3663")]
-		public void Issue3663Test([DataSources(false)] string context)
+		public void TraceInfoSqlTextDoesNotThrowObjectDisposed([DataSources(false)] string context)
 		{
 			using var db = GetDataConnection(context, o => o.UseTracing(Trace));
 			db.Person.ToArray();

@@ -134,7 +134,7 @@ namespace Tests.Linq
 				query(db).ToList();
 		}
 
-		[Test, Order(100)]
+		[Test]
 		[NoBaselines("Multi-threading")]
 		public void ConcurrentTest1([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
@@ -165,7 +165,7 @@ namespace Tests.Linq
 				Assert.That(results[i, 1], Is.EqualTo(results[i, 0]));
 		}
 
-		[Test, Order(100)]
+		[Test]
 		[NoBaselines("Multi-threading")]
 		public void ConcurrentTestWithOptmization([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllClickHouse)] string context)
 		{
@@ -802,15 +802,13 @@ namespace Tests.Linq
 
 			using var db = GetDataContext(context);
 
-			var ex = Assert.Throws<LinqToDBException>(() => query(db, 1));
-
-			using (Assert.EnterMultipleScope())
-			{
-				// Both halves matter: the declared type is what tells the reader which annotation to change,
-				// and the advice is what tells them what to change it to.
-				Assert.That(ex!.Message, Contains.Substring("ILoadWithQueryable"));
-				Assert.That(ex.Message,  Contains.Substring("IQueryable<T>"));
-			}
+			// Both halves matter: the declared type is what tells the reader which annotation to change,
+			// and the advice is what tells them what to change it to.
+			Assert.That(
+				() => query(db, 1),
+				Throws.TypeOf<LinqToDBException>()
+					.With.Message.Contains("ILoadWithQueryable")
+					.And.Message.Contains("IQueryable<T>"));
 		}
 
 		[Table]
@@ -1113,9 +1111,9 @@ namespace Tests.Linq
 			// values in the compiled table's cache key, the way materialised dependent arguments already are.
 			// The type alone does not identify the decline - LinqToDBException is what a mapping, provider or
 			// unrelated build failure raises too, so the message is what pins it to the builder.
-			var ex = Assert.Throws<LinqToDBException>(() => query(db, 1).ToList());
-
-			Assert.That(ex!.Message, Contains.Substring("could not be converted to SQL."));
+			Assert.That(
+				() => query(db, 1).ToList(),
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains("could not be converted to SQL."));
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/pull/5844#issuecomment-5538235961")]
@@ -1249,6 +1247,50 @@ namespace Tests.Linq
 				Assert.That(ignored, Is.EquivalentTo(new[] { 1, 2 }));
 				Assert.That(applied, Is.EquivalentTo(new[] { 1 }));
 			}
+		}
+
+		// The IQueryable a compiled query returns, enumerated after the caller changed a [SqlQueryDependent] argument in place:
+		// the query it runs follows the argument, as a new call would.
+		// Query-cache behaviour, independent of the provider.
+		[Test]
+		public void QueryableFormDependentArgumentChangedTest(
+			[IncludeDataSources(true, TestProvName.AllSQLite)] string context,
+			[Values]                                           bool   enumeratedBefore)
+		{
+			var ms = new MappingSchema();
+
+			new FluentMappingBuilder(ms)
+				.Entity<FilteredRow>()
+					.HasQueryFilter((q, dc) => q.Where(r => !r.Hidden))
+				.Build();
+
+			using var db = GetDataContext(context, ms);
+			using var tb = db.CreateLocalTable(
+			[
+				new FilteredRow { Id = 1, Hidden = false },
+				new FilteredRow { Id = 2, Hidden = true  },
+			]);
+
+			var query = CompiledQuery.Compile<IDataContext,Type[],IQueryable<FilteredRow>>(
+				static (dc, types) => dc
+					.GetTable<FilteredRow>()
+					.IgnoreFilters(types));
+
+			var types     = new[] { typeof(FilteredRow) };
+			var queryable = query(db, types);
+
+			if (enumeratedBefore)
+			{
+				queryable.ToList()
+					.Select(r => r.Id)
+					.ShouldBe([1, 2], ignoreOrder: true);
+			}
+
+			types[0] = typeof(Parent);
+
+			queryable.ToList()
+				.Select(r => r.Id)
+				.ShouldBe([1], ignoreOrder: true);
 		}
 	}
 

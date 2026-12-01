@@ -308,6 +308,19 @@ namespace LinqToDB.CommandLine.Commands.Help
 					environment.Out.WriteLine("{0}{0}   {1}", indent, example);
 			}
 
+			// print the languages an option is restricted to (omitted when it applies to all languages)
+			if (option.Languages != TargetLanguages.All)
+			{
+				var languages =
+					option.Languages == TargetLanguages.CSharp ? "C#" :
+					option.Languages == TargetLanguages.FSharp ? "F#" :
+					"C#, F#";
+				if (option.FSharpValueText != null)
+					languages += $" (F#: {option.FSharpValueText} only)";
+
+				environment.Out.WriteLine("{0}   Supported in: {1}", indent, languages);
+			}
+
 			// print detailed option help if provided
 			if (option.DetailedHelp != null)
 			{
@@ -517,7 +530,7 @@ namespace LinqToDB.CommandLine.Commands.Help
 		/// </summary>
 		private void PrintHeader(ICliEnvironment environment)
 		{
-			environment.Out.WriteLine("dotnet linq2db - Linq To DB command-line utilities. Version: {0}", GetType().Assembly.GetName().Version);
+			environment.Out.WriteLine("dotnet linq2db - Linq To DB command-line utilities. Version: {0}", typeof(HelpCommand).Assembly.GetName().Version);
 		}
 	}
 }
