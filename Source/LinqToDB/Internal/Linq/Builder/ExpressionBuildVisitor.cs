@@ -828,7 +828,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				return newNode;
 			}
 
-			// A bare indexer arrives where a key is unwrapped of its conversion (OrderBy).
+			// A bare indexer arrives where a key is unwrapped of its conversion (OrderBy), and as an uncast projected read.
 			if ((PivotExpander.IsCellGet(node) || PivotExpander.IsCellIndexer(node))
 				&& TryGetPivotCellRead(node, node.Type, out var cellRead))
 			{
@@ -2710,14 +2710,14 @@ namespace LinqToDB.Internal.Linq.Builder
 				&& !node.Operand.Type.IsNullableOrReferenceType;
 		}
 
-		// A cell read where SQL is required - a filter, an ordering, a set operation's branch - is the dynamic column the
-		// pivot generated, as Sql.Property reads it. A projection keeps the in-memory read, and a receiver the client holds
-		// stays a value. A branch kept in memory would carry the cell name as a column of its own.
+		// A cell read in a query is the dynamic column the pivot generated, as Sql.Property reads it - in a projection too,
+		// so a row and a later filter on the same member read one value, and cells an outer join left out read NULL rather
+		// than calling the getter on a null. A receiver the client holds stays a value.
 		bool TryGetPivotCellRead(MethodCallExpression call, Type cellType, [NotNullWhen(true)] out Expression? cellRead)
 		{
 			cellRead = null;
 
-			if (!(_buildPurpose is BuildPurpose.Sql || _buildPurpose is BuildPurpose.Expression && _buildFlags.HasFlag(BuildFlags.ForSetProjection))
+			if (_buildPurpose is not (BuildPurpose.Sql or BuildPurpose.Expression)
 				|| call.Object is not { } cells
 				|| Builder.CanBeEvaluatedOnClient(cells)
 				|| !Builder.CanBeEvaluatedOnClient(call.Arguments[0]))
@@ -2744,11 +2744,22 @@ namespace LinqToDB.Internal.Linq.Builder
 			using (UsingBuildPurpose(BuildPurpose.Sql))
 				cell = Visit(access);
 
+			// A cell that builds an object resolves to its construction. A projection materializes it; SQL has no single
+			// column to read.
+			if (cell is SqlGenericConstructorExpression)
+			{
+				if (_buildPurpose is BuildPurpose.Expression && type.IsAssignableFrom(cell.Type))
+					return cell.Type == type ? cell : Expression.Convert(cell, type);
+
+				return new SqlErrorExpression(read, string.Format(CultureInfo.InvariantCulture, ErrorHelper.Pivot.Error_PivotCellNotAColumn, name), type, true);
+			}
+
 			if (cell is not SqlPlaceholderExpression)
 				return new SqlErrorExpression(read, string.Format(CultureInfo.InvariantCulture, ErrorHelper.Pivot.Error_PivotCellNotFound, name), type, true);
 
+			// A key unwrapped of its conversion keeps the column; a projected object member boxes it.
 			if (type == typeof(object))
-				return cell;
+				return _buildPurpose is BuildPurpose.Expression && cell.Type != typeof(object) ? Expression.Convert(cell, typeof(object)) : cell;
 
 			if (!HasConversion(cell.Type, type))
 				return new SqlErrorExpression(read, string.Format(CultureInfo.InvariantCulture, ErrorHelper.Pivot.Error_PivotCellType, name, type.DisplayName(fullName: false)), type, true);

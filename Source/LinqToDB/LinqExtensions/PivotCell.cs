@@ -27,14 +27,25 @@ namespace LinqToDB
 		internal Func<TFor, string>? Name       { get; }
 
 		/// <summary>
-		/// Creates a cell computed by an aggregate over the group's rows carrying a pivoted value, with the same rules as
-		/// <see cref="PivotBuilder{TSource,TFor}.Cell{TCell}"/>.
+		/// Creates a cell computed by an aggregate over the group's rows carrying a pivoted value, named by the value's
+		/// invariant string form, with the same rules as
+		/// <see cref="PivotBuilder{TSource,TFor}.Cell{TCell}(Func{IEnumerable{TSource},TCell})"/>.
 		/// </summary>
 		/// <typeparam name="TCell">Aggregate result type.</typeparam>
 		/// <param name="aggregate">Aggregate over the matching rows.</param>
-		/// <param name="name">Names the cell for a pivoted value; defaults to the value's invariant string form.</param>
 		/// <returns>The cell template.</returns>
-		public static PivotCell<TSource, TFor> Create<TCell>(Expression<Func<IEnumerable<TSource>, TCell>> aggregate, Func<TFor, string>? name = null)
+		public static PivotCell<TSource, TFor> Create<TCell>(Expression<Func<IEnumerable<TSource>, TCell>> aggregate)
+			=> Create(aggregate, null);
+
+		/// <summary>
+		/// Creates a named cell computed by an aggregate over the group's rows carrying a pivoted value, with the same rules
+		/// as <see cref="PivotBuilder{TSource,TFor}.Cell{TCell}(Func{IEnumerable{TSource},TCell},Func{TFor,string})"/>.
+		/// </summary>
+		/// <typeparam name="TCell">Aggregate result type.</typeparam>
+		/// <param name="aggregate">Aggregate over the matching rows.</param>
+		/// <param name="name">Names the cell for a pivoted value; <see langword="null"/> names it by the value's invariant string form.</param>
+		/// <returns>The cell template.</returns>
+		public static PivotCell<TSource, TFor> Create<TCell>(Expression<Func<IEnumerable<TSource>, TCell>> aggregate, Func<TFor, string>? name)
 		{
 			ArgumentNullException.ThrowIfNull(aggregate);
 

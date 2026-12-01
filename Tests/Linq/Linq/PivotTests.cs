@@ -152,6 +152,7 @@ namespace Tests.Linq
 		}
 
 		/// <summary>A narrower name set is a different query, not a cache hit on the wider one.</summary>
+		// Query-cache identity, independent of the provider: SQLite runs it without a server.
 		[Test, QueryCacheTest]
 		public void UnpivotByColumnNamesDiscriminatesQueryCache([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
@@ -372,6 +373,7 @@ namespace Tests.Linq
 		/// Written inline in a sub-query, the operator is built after the query cache key was taken, so a captured
 		/// argument has to take part in the query's identity: a changed value is a new query, not a cache hit.
 		/// </summary>
+		// Query-cache identity, independent of the provider: SQLite runs it without a server.
 		[Test]
 		public void InlineUnpivotRereadsCapturedColumns([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
@@ -405,7 +407,7 @@ namespace Tests.Linq
 				.ShouldBeEmpty();
 		}
 
-		// Query identity is provider-agnostic.
+		// Query-cache identity, independent of the provider: SQLite runs it without a server.
 		[Test]
 		public void InlineUnpivotRereadsCapturedColumnNames([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
@@ -428,9 +430,19 @@ namespace Tests.Linq
 			names = new[] { "Q1", "Q3" };
 			Regions()
 				.ShouldBeEmpty();
+
+			names = new[] { "Q1", "Q2" };
+			Regions()
+				.ShouldBe(new[] { "EU" });
+
+			// The same array, mutated in place: compared by the contents it had when the query was built.
+			names[1] = "Q3";
+			Regions()
+				.ShouldBeEmpty();
 		}
 
 		/// <summary>The marker overload written inline, with its params array passed as a variable.</summary>
+		// Query-cache identity, independent of the provider: SQLite runs it without a server.
 		[Test]
 		public void InlineUnpivotWithAColumnArrayVariable([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
@@ -469,6 +481,7 @@ namespace Tests.Linq
 		}
 
 		/// <summary>A column set read through a method call is compared by its result, not by the call.</summary>
+		// Query-cache identity, independent of the provider: SQLite runs it without a server.
 		[Test]
 		public void InlineUnpivotRereadsColumnNamesFromAMethod([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
@@ -494,6 +507,7 @@ namespace Tests.Linq
 		}
 
 		/// <summary>A value the result selector captures is a parameter, not part of the query's identity.</summary>
+		// Query-cache identity, independent of the provider: SQLite runs it without a server.
 		[Test, QueryCacheTest]
 		public void UnpivotSelectorCaptureReusesTheCachedQuery([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
@@ -521,7 +535,7 @@ namespace Tests.Linq
 				.ShouldBe(1);
 		}
 
-		// Query-cache identity is provider-agnostic.
+		// Query-cache identity, independent of the provider: SQLite runs it without a server.
 		[Test, QueryCacheTest]
 		public void InlineUnpivotSelectorCaptureReusesTheCachedQuery([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
@@ -580,6 +594,7 @@ namespace Tests.Linq
 		/// The source is built once per branch, as a hand-written <c>Concat</c> builds it, and no more: a tag ahead of
 		/// an N-column unpivot appears N times.
 		/// </summary>
+		// Asserts SQL text: the tag count does not depend on the provider, and SQLite runs it without a server.
 		[Test]
 		public void UnpivotBuildsTheSourceOncePerBranch([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
@@ -622,7 +637,10 @@ namespace Tests.Linq
 					x => x.Q1, x => x.Q3)
 				.ToArray();
 
-			result.Select(r => r.Id).Distinct().ShouldBe(new[] { 1 });
+			result
+				.Select(r => r.Id)
+				.Distinct()
+				.ShouldBe(new[] { 1 });
 			result.Length.ShouldBe(2);
 		}
 
@@ -642,7 +660,10 @@ namespace Tests.Linq
 					x => x.Q1, x => x.Q3)
 				.ToArray();
 
-			result.Select(r => r.Id).Distinct().ShouldBe(new[] { 2 });
+			result
+				.Select(r => r.Id)
+				.Distinct()
+				.ShouldBe(new[] { 2 });
 			result.Length.ShouldBe(2);
 		}
 
@@ -664,7 +685,10 @@ namespace Tests.Linq
 					x => x.Q1, x => x.Q3)
 				.ToArray();
 
-			result.Select(r => r.Id).Distinct().ShouldBe(new[] { 1 });
+			result
+				.Select(r => r.Id)
+				.Distinct()
+				.ShouldBe(new[] { 1 });
 			result.Length.ShouldBe(2);
 		}
 
@@ -682,7 +706,10 @@ namespace Tests.Linq
 				.OrderBy(r => r.Quarter)
 				.ToArray();
 
-			result.Select(r => r.Id).Distinct().ShouldBe(new[] { 1 });
+			result
+				.Select(r => r.Id)
+				.Distinct()
+				.ShouldBe(new[] { 1 });
 			result.Length.ShouldBe(2);
 		}
 
@@ -822,9 +849,12 @@ namespace Tests.Linq
 				.OrderBy(id => id)
 				.ToArray();
 
-			IdsWithASecondHalf(UnpivotNulls.ExcludeNulls).ShouldBeEmpty();
-			IdsWithASecondHalf(UnpivotNulls.IncludeNulls).ShouldBe(new[] { 1, 2 });
-			IdsWithASecondHalf(UnpivotNulls.ExcludeNulls).ShouldBeEmpty();
+			IdsWithASecondHalf(UnpivotNulls.ExcludeNulls)
+				.ShouldBeEmpty();
+			IdsWithASecondHalf(UnpivotNulls.IncludeNulls)
+				.ShouldBe(new[] { 1, 2 });
+			IdsWithASecondHalf(UnpivotNulls.ExcludeNulls)
+				.ShouldBeEmpty();
 		}
 
 		[Table]
@@ -959,6 +989,7 @@ namespace Tests.Linq
 		/// compares by reference - so every execution rebuilt the query. The groups now travel as a
 		/// query-dependent name array plus quoted column lambdas, both of which compare by value.
 		/// </summary>
+		// Query-cache identity, independent of the provider: SQLite runs it without a server.
 		[Test, QueryCacheTest]
 		public void UnpivotMultiValueQueryCache([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
@@ -993,6 +1024,159 @@ namespace Tests.Linq
 
 			(probe.GetCacheMissCount() - start)
 				.ShouldBe(2);
+		}
+
+		/// <summary>A compiled query reads an inline unpivot's column names from its argument, per call.</summary>
+		// Compiled-query build identity, independent of the provider: SQLite runs it without a server.
+		[Test]
+		public void CompiledUnpivotReadsItsColumnNames([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(QuarterlySales.Data);
+
+			var byNames = CompiledQuery.Compile((IDataContext dc, string[] names) =>
+				dc.GetTable<QuarterlySales>()
+					.Unpivot((QuarterlySales row, string name, decimal? value) => new { row.Id, Name = name, Value = value }, names));
+
+			byNames(db, ["Q1"])
+				.ToList()
+				.Select(r => (r.Id, r.Name, r.Value))
+				.OrderBy(r => r.Id)
+				.ShouldBe(new (int, string, decimal?)[] { (1, "Q1", 10m), (2, "Q1", 5m) });
+
+			byNames(db, ["Q4", "Q2"])
+				.ToList()
+				.Select(r => (r.Id, r.Name, r.Value))
+				.OrderBy(r => r.Id)
+				.ShouldBe(new (int, string, decimal?)[] { (1, "Q2", 20m), (2, "Q4", 25m) });
+
+			byNames(db, ["Q1"])
+				.ToList()
+				.Select(r => (r.Id, r.Name, r.Value))
+				.OrderBy(r => r.Id)
+				.ShouldBe(new (int, string, decimal?)[] { (1, "Q1", 10m), (2, "Q1", 5m) });
+		}
+
+		/// <summary>A compiled query reads an inline unpivot's NULL handling from its argument, per call.</summary>
+		// Compiled-query build identity, independent of the provider: SQLite runs it without a server.
+		[Test]
+		public void CompiledUnpivotReadsItsNullHandling([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(QuarterlySales.Data);
+
+			var byNulls = CompiledQuery.Compile((IDataContext dc, UnpivotNulls nulls) =>
+				dc.GetTable<QuarterlySales>()
+					.Unpivot(nulls, (row, name, value) => new { row.Id, Name = name, Value = value }, x => x.Q4));
+
+			byNulls(db, UnpivotNulls.ExcludeNulls)
+				.ToList()
+				.Count
+				.ShouldBe(1);
+
+			byNulls(db, UnpivotNulls.IncludeNulls)
+				.ToList()
+				.Count
+				.ShouldBe(2);
+
+			byNulls(db, UnpivotNulls.ExcludeNulls)
+				.ToList()
+				.Count
+				.ShouldBe(1);
+		}
+
+		/// <summary>
+		/// A compiled query reads the NULL handling of every inline overload that takes it from its argument, per call: the
+		/// name overload and both column-group overloads.
+		/// </summary>
+		// Compiled-query build identity, independent of the provider: SQLite runs it without a server.
+		[Test]
+		public void CompiledUnpivotReadsItsNullHandlingOnEveryOverload([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var q  = db.CreateLocalTable(QuarterlySales.Data);
+			using var m  = db.CreateLocalTable(MonthlySales.WithNullGroups);
+
+			var byNames = CompiledQuery.Compile((IDataContext dc, UnpivotNulls nulls) =>
+				dc.GetTable<QuarterlySales>()
+					.Unpivot(nulls, (QuarterlySales row, string name, decimal? value) => new { row.Id, Name = name, Value = value }, "Q4"));
+
+			var groups2 = new (string, Expression<Func<MonthlySales, decimal?>>, Expression<Func<MonthlySales, decimal?>>)[]
+			{
+				("H2", x => x.Apr, x => x.May),
+			};
+
+			var byPairs = CompiledQuery.Compile((IDataContext dc, UnpivotNulls nulls) =>
+				dc.GetTable<MonthlySales>()
+					.Unpivot(nulls, (r, half, a, b) => new { r.Id, Half = half, A = a, B = b }, groups2));
+
+			var groups3 = new (string, Expression<Func<MonthlySales, decimal?>>, Expression<Func<MonthlySales, decimal?>>, Expression<Func<MonthlySales, decimal?>>)[]
+			{
+				("H2", x => x.Apr, x => x.May, x => x.Jun),
+			};
+
+			var byTriples = CompiledQuery.Compile((IDataContext dc, UnpivotNulls nulls) =>
+				dc.GetTable<MonthlySales>()
+					.Unpivot(nulls, (r, half, a, b, c) => new { r.Id, Half = half, A = a, B = b, C = c }, groups3));
+
+			foreach (var nulls in new[] { UnpivotNulls.ExcludeNulls, UnpivotNulls.IncludeNulls, UnpivotNulls.ExcludeNulls })
+			{
+				var keep = nulls == UnpivotNulls.IncludeNulls;
+
+				byNames(db, nulls)
+					.ToList()
+					.Count
+					.ShouldBe(keep ? 2 : 1);
+				byPairs(db, nulls)
+					.ToList()
+					.Count
+					.ShouldBe(keep ? 2 : 0);
+				byTriples(db, nulls)
+					.ToList()
+					.Count
+					.ShouldBe(keep ? 2 : 0);
+			}
+		}
+
+		/// <summary>A compiled query cannot pass an unpivot's column groups, which are read when the query is built.</summary>
+		// Call-site guard: throws while the query is built, before any SQL.
+		[Test]
+		public void CompiledUnpivotCannotReadItsColumnGroups([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(MonthlySales.WithNullGroups);
+
+			var byGroups = CompiledQuery.Compile((IDataContext dc, (string, Expression<Func<MonthlySales, decimal?>>, Expression<Func<MonthlySales, decimal?>>)[] groups) =>
+				dc.GetTable<MonthlySales>()
+					.Unpivot((r, half, a, b) => new { r.Id, Half = half, A = a, B = b }, groups));
+
+			var argument = new (string, Expression<Func<MonthlySales, decimal?>>, Expression<Func<MonthlySales, decimal?>>)[]
+			{
+				("H1", x => x.Jan, x => x.Feb),
+			};
+
+			Assert.That(
+				() => byGroups(db, argument)
+					.ToList(),
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains(ErrorHelper.Pivot.Error_UnpivotReadsCompiledArgument));
+		}
+
+		/// <summary>A compiled query cannot pass an unpivot's column selectors, which are read when the query is built.</summary>
+		// Call-site guard: throws while the query is built, before any SQL.
+		[Test]
+		public void CompiledUnpivotCannotReadItsColumnSelectors([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(QuarterlySales.Data);
+
+			var byColumns = CompiledQuery.Compile((IDataContext dc, Expression<Func<QuarterlySales, decimal?>>[] columns) =>
+				dc.GetTable<QuarterlySales>()
+					.Unpivot((row, name, value) => new { row.Id, Name = name, Value = value }, x => x.Q1, columns));
+
+			Assert.That(
+				() => byColumns(db, new Expression<Func<QuarterlySales, decimal?>>[] { x => x.Q2 })
+					.ToList(),
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains(ErrorHelper.Pivot.Error_UnpivotReadsCompiledArgument));
 		}
 	}
 }

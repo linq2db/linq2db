@@ -755,7 +755,20 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 				{
 					if (EvaluateExpression(test) is bool testValue)
 					{
-						return Visit(testValue ? node.IfTrue : node.IfFalse);
+						var branch = testValue ? node.IfTrue : node.IfFalse;
+
+						if (!IsTerminalSlot(node))
+							return Visit(branch);
+
+						// The chosen branch stands where the conditional stood.
+						var saveSlot  = _terminalSlot;
+						_terminalSlot = branch;
+
+						var newNode = Visit(branch);
+
+						_terminalSlot = saveSlot;
+
+						return newNode;
 					}
 				}
 

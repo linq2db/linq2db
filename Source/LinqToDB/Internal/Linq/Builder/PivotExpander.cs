@@ -89,7 +89,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			var where     = Methods.Enumerable.Where.MakeGenericMethod(typeof(TSource));
 
 			Expression RowsOf(TFor value)
-				=> Expression.Call(where, group, Expression.Lambda(Expression.Equal(forColumn.Body, Expression.Constant(value, typeof(TFor))), forColumn.Parameters));
+				=> Expression.Call(where, group, Expression.Lambda(MatchValue(forColumn.Body, value), forColumn.Parameters));
 
 			if (string.Equals(terminal.Method.Name, nameof(PivotBuilder<,>.Select), StringComparison.Ordinal))
 			{
@@ -119,7 +119,7 @@ namespace LinqToDB.Internal.Linq.Builder
 						aggregate,
 						// A cell no row matches must read null, not default(TCell).
 						!call.Method.GetGenericArguments()[0].IsNullableOrReferenceType,
-						call.Arguments[1] is ConstantExpression { Value: null } ? null : (Func<TFor, string>?)ReadClientValue(call.Arguments[1], "name factory", visitor)));
+						call.Arguments.Count < 2 || call.Arguments[1] is ConstantExpression { Value: null } ? null : (Func<TFor, string>?)ReadClientValue(call.Arguments[1], "name factory", visitor)));
 				}
 				else
 				{
@@ -175,6 +175,18 @@ namespace LinqToDB.Internal.Linq.Builder
 			var cellsInit = Expression.MemberInit(Expression.New(_cellsConstructor), bindings);
 
 			return cellsInit.Type == terminal.Type ? cellsInit : Expression.Convert(cellsInit, terminal.Type);
+		}
+
+		static Expression MatchValue<TFor>(Expression column, TFor value)
+		{
+			try
+			{
+				return Expression.Equal(column, Expression.Constant(value, typeof(TFor)));
+			}
+			catch (InvalidOperationException ex)
+			{
+				throw new LinqToDBException(string.Format(CultureInfo.InvariantCulture, ErrorHelper.Pivot.Error_PivotValueNoEquality, typeof(TFor).DisplayName(fullName: false)), ex);
+			}
 		}
 
 		static TFor[] ReadValues<TFor>(Expression argument, ExposeExpressionVisitor visitor)

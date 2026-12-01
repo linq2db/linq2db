@@ -194,6 +194,7 @@
 			public const string Error_UnpivotNeedsColumnGroup       = "An unpivot needs at least one column group.";
 			public const string Error_UnpivotEmptyGroupName         = "Column group name at index {0} is empty.";
 			public const string Error_UnpivotNullGroupColumn        = "Column group '{0}' has a null column selector.";
+			public const string Error_UnpivotReadsCompiledArgument  = "An unpivot's column selectors and column groups are read when the query is built, so a compiled query cannot pass them as an argument; its column names and NULL handling can be.";
 			public const string Error_PivotTerminalNotAMember       = "'{0}' must be the value of a member or a constructor argument in the projection.";
 			public const string Error_PivotChainNotFromGroup        = "'{0}' must be called on a chain started by Pivot on a group.";
 			public const string Error_PivotNoTerminal               = "A pivot of a group must end in AsDictionary, AsDynamic or Select.";
@@ -207,7 +208,9 @@
 			public const string Error_PivotValueEmptyName           = "Pivot value '{0}' produced an empty column name.";
 			public const string Error_PivotDuplicateName            = "Duplicate pivot column name '{0}'.";
 			public const string Error_PivotCellNotFound             = "No pivot cell is named '{0}'.";
-			public const string Error_PivotCellType                 = "Pivot cell '{0}' cannot be read as '{1}' where SQL is required.";
+			public const string Error_PivotCellType                 = "Pivot cell '{0}' cannot be read as '{1}' in a query.";
+			public const string Error_PivotCellNotAColumn           = "Pivot cell '{0}' is not a single column, so it cannot be read where SQL is required.";
+			public const string Error_PivotValueNoEquality          = "The pivoted column's type '{0}' has no equality operator, so its rows cannot be matched to the pivot values.";
 		}
 	}
 }

@@ -42,6 +42,11 @@ namespace LinqToDB.Internal.Linq.Builder
 					return argument.EvaluateExpression();
 			}
 
+			// A compiled query keys its builds only on the arguments expose materialised ([SqlQueryDependent]), so one read
+			// here would replay the first call's build for every later value.
+			if (argument.Find(static e => e == ExpressionBuilder.ParametersParam) != null)
+				throw new LinqToDBException(ErrorHelper.Pivot.Error_UnpivotReadsCompiledArgument);
+
 			var value = argument.EvaluateExpression();
 
 			// Refused before it is enumerated: a query, or a deferred sequence that may run one, would run here, again at
