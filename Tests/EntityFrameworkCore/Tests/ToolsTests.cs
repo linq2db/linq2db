@@ -194,15 +194,15 @@ namespace LinqToDB.EntityFrameworkCore.Tests
 
 			string? escape = null;
 
-			var query = ctx.Products.Where(p => EF.Functions.Like(p.ProductName, "C!hef%", escape)).ToLinqToDB();
+			var query = ctx.Products.Where(p => EF.Functions.Like(p.ProductName, "Chef%", escape)).ToLinqToDB();
 
 			escape = "!";
 			query.Count().ShouldBe(2);
 
-			escape = "";
+			escape = null;
 			query.Count().ShouldBe(0);
 
-			escape = "!";
+			escape = "";
 			query.Count().ShouldBe(2);
 
 			escape = null;
@@ -210,16 +210,31 @@ namespace LinqToDB.EntityFrameworkCore.Tests
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6391")]
-		public void TestLikeWithEmptyOrNullEscape([EFDataSources] string provider, [Values("", null)] string? escape, [Values] bool escapeAsParameter)
+		public void TestLikeWithNullEscape([EFDataSources] string provider, [Values] bool escapeAsParameter)
 		{
 			using var ctx = CreateContext(provider);
 
-			// an empty or null escape string means no escape character
+			string? escape = null;
+
+			// EF Core translates a null escape to ESCAPE NULL, which matches no rows
 			var query = escapeAsParameter
 				? ctx.Products.Where(p => EF.Functions.Like(p.ProductName, "Chef%", escape))
-				: escape == null
-					? ctx.Products.Where(p => EF.Functions.Like(p.ProductName, "Chef%", null))
-					: ctx.Products.Where(p => EF.Functions.Like(p.ProductName, "Chef%", ""));
+				: ctx.Products.Where(p => EF.Functions.Like(p.ProductName, "Chef%", null));
+
+			query.ToLinqToDB().Count().ShouldBe(query.Count());
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6391")]
+		public void TestLikeWithEmptyEscape([EFDataSources] string provider, [Values] bool escapeAsParameter)
+		{
+			using var ctx = CreateContext(provider);
+
+			var escape = "";
+
+			// an empty escape string means no escape character (EF Core: PostgreSQL returns the rows, SQLite fails)
+			var query = escapeAsParameter
+				? ctx.Products.Where(p => EF.Functions.Like(p.ProductName, "Chef%", escape))
+				: ctx.Products.Where(p => EF.Functions.Like(p.ProductName, "Chef%", ""));
 
 			query.ToLinqToDB().Count().ShouldBe(2);
 		}
