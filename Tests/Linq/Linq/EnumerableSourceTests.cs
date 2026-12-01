@@ -1189,10 +1189,10 @@ namespace Tests.Linq
 					select p.ParentID
 				)
 				.ToList()
-				.Order()
+				.OrderBy(id => id)
 				.ToList();
 
-			var expected = keys.SelectMany(_ => Parent.Select(p => p.ParentID)).Order().ToList();
+			var expected = keys.SelectMany(_ => Parent.Select(p => p.ParentID)).OrderBy(id => id).ToList();
 
 			result.ShouldBe(expected);
 		}
