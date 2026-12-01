@@ -908,7 +908,7 @@ namespace Tests.Linq
 		// the sources of the subquery.
 		[Test]
 		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn)]
-		public void OuterJoinedSubqueryWithRightJoinKeepsMatchedValue([DataSources(TestProvName.AllAccess)] string context)
+		public void OuterJoinedSubqueryWithRightJoinKeepsMatchedValue([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -950,9 +950,10 @@ namespace Tests.Linq
 			AreEqual(expected, rangeQuery);
 		}
 
+		// native Access, SqlCe, MySQL / MariaDB and Sybase have no FULL JOIN
 		[Test]
 		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn)]
-		public void OuterJoinedSubqueryWithFullJoinKeepsMatchedValue([DataSources(TestProvName.AllAccess, ProviderName.SqlCe, TestProvName.AllMySql, TestProvName.AllSybase)] string context)
+		public void OuterJoinedSubqueryWithFullJoinKeepsMatchedValue([DataSources(TestProvName.AllNativeAccess, ProviderName.SqlCe, TestProvName.AllMySql, TestProvName.AllSybase)] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -990,7 +991,7 @@ namespace Tests.Linq
 		// The subquery side of a RIGHT join keeps every row: a lifted projection reads its value also for a row the ON
 		// condition does not match, here parents 2 and 4 with NULL in the compared column.
 		[Test]
-		public void RightJoinedSubqueryKeepsUnmatchedValue([DataSources(TestProvName.AllAccess)] string context)
+		public void RightJoinedSubqueryKeepsUnmatchedValue([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1047,7 +1048,8 @@ namespace Tests.Linq
 		// unguarded; Oracle 11 merges the subquery over the table and loses it. Both read the sibling value, as on master.
 		[Test]
 		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn)]
-		public void OuterJoinedSiblingProjectionWithoutAnyMarker([DataSources(TestProvName.AllAccess, TestProvName.AllOracle11)] string context)
+		[ActiveIssue(6534, Configurations = [TestProvName.AllAccess, TestProvName.AllOracle11], ErrorMessage = "{ ChildID = 22, N =  } <> { ChildID = 22, N = 2 }")]
+		public void OuterJoinedSiblingProjectionWithoutAnyMarker([DataSources] string context)
 		{
 			NullableOnlyRow[] rows = [new() { A = 11, B = null }, new() { A = 21, B = 1 }];
 
@@ -1180,10 +1182,10 @@ namespace Tests.Linq
 			AssertQuery(rangeQuery);
 		}
 
-		// Access rejects the FROM-less selects of a VALUES source inside a derived table
+		// native Access rejects the FROM-less selects of a VALUES source inside a derived table
 		[Test]
 		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn)]
-		public void OuterJoinedSiblingProjectionOverValues([DataSources(TestProvName.AllAccess)] string context)
+		public void OuterJoinedSiblingProjectionOverValues([DataSources(TestProvName.AllNativeAccess)] string context)
 		{
 			NullableOnlyRow[] rows = [new() { A = 11, B = null }, new() { A = 21, B = 1 }];
 
