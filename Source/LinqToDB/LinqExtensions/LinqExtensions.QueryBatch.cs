@@ -38,8 +38,8 @@ namespace LinqToDB
 		/// <see cref="LinqOptions.EagerLoadingIsolationLevel"/> (by default the provider's level) unless
 		/// <see cref="LinqOptions.UseEagerLoadingTransaction"/> is off, the caller already holds one, a <c>TransactionScope</c> is
 		/// active or the provider has no transactions; beginning and committing it are round trips of their own. With no
-		/// transaction the statements can read different states of the data, combined or not. A remote context opens no such transaction and
-		/// sends each statement with a call of its own.
+		/// transaction the statements can read different states of the data, combined or not. A remote context opens no
+		/// such transaction and sends each statement with a call of its own.
 		/// </para>
 		/// <para>
 		/// The collection statements run before the shared statement that reads the scalars, whatever order the selector

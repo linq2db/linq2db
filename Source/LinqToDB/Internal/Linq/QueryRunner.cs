@@ -50,7 +50,7 @@ namespace LinqToDB.Internal.Linq
 			// arguments, so the entry count follows what callers pass rather than the shape of their code -
 			// a hint or table name taken from a compiled-query argument adds one entry per distinct value.
 			// The cache is static per closed T, so the limit is per element type rather than process-wide.
-			internal static MemoryCache<IStructuralEquatable,Query<T>> QueryCache { get; } = new(new() { SizeLimit = 1000 });
+			internal static MemoryCache<IStructuralEquatable,Query<T>[]> QueryCache { get; } = new(new() { SizeLimit = 1000 });
 		}
 
 		public static class Cache<T,TR>
@@ -421,6 +421,10 @@ namespace LinqToDB.Internal.Linq
 			//=> typeof(T);
 			//=> obj.GetType();
 			=> db.MappingSchema.GetEntityDescriptor(typeof(T), db.Options.ConnectionOptions.OnEntityDescriptorCreated).InheritanceMapping?.Count > 0 ? obj!.GetType() : typeof(T);
+
+		// The inheritance root's descriptor also maps its derived types' columns, which an instance of the root has no member for.
+		static IEnumerable<SqlField> GetObjectFields(SqlTable table, Type type)
+			=> table.Fields.Where(f => f.ColumnDescriptor.MemberAccessor.TypeAccessor.Type.IsAssignableFrom(type));
 
 		#endregion
 

@@ -153,6 +153,22 @@ namespace Tests.Linq
 			throw new ShouldAssertException("The batch should throw System.InvalidOperationException but did not.");
 		}
 
+		// The message of the LINQ exception the batch throws, or null where it throws none, so that a missing throw and a
+		// wrong one fail the same assertion.
+		static string? MessageOfTheBatch(Action batch)
+		{
+			try
+			{
+				batch();
+			}
+			catch (InvalidOperationException ex)
+			{
+				return ex.Message;
+			}
+
+			return null;
+		}
+
 		static string[] GroupedIds(IEnumerable<(int Id, IEnumerable<BatchItem> Items)> groups)
 		{
 			return groups
@@ -189,9 +205,9 @@ namespace Tests.Linq
 				.ShouldBe(PageIds(2, 3));
 		}
 
-		// Direct only: the trace counts commands on the client, and a remote context runs them on the server.
+		// Every provider but Jet / ACE (NoFromlessSubquery), remote included.
 		[Test]
-		public void SendsOneCommandWhateverTheOption([DataSources(false, NoFromlessSubquery)] string context, [Values] bool useCombinedCommands)
+		public void SendsOneCommandWhateverTheOption([DataSources(NoFromlessSubquery)] string context, [Values] bool useCombinedCommands)
 		{
 			var trace = new CommandTrace();
 
@@ -238,9 +254,9 @@ namespace Tests.Linq
 			trace.Readers.ShouldBe(db.UsesCombinedQueryBatch() ? 1 : 2);
 		}
 
-		// Direct only: the trace counts commands on the client, and a remote context runs them on the server.
+		// Every provider but Jet / ACE (NoFromlessSubquery), remote included.
 		[Test]
-		public void SelectOfTheSameShapeIsUnchanged([DataSources(false, NoFromlessSubquery)] string context)
+		public void SelectOfTheSameShapeIsUnchanged([DataSources(NoFromlessSubquery)] string context)
 		{
 			var trace = new CommandTrace();
 
@@ -1147,9 +1163,9 @@ namespace Tests.Linq
 			average!.Value.ShouldBe(expectedAverage, 1e-9);
 		}
 
-		// Direct only: the trace counts commands on the client, and a remote context runs them on the server.
+		// Every provider but Jet / ACE (NoFromlessSubquery), remote included.
 		[Test]
-		public async Task AsyncMatchesSync([DataSources(false, NoFromlessSubquery)] string context)
+		public async Task AsyncMatchesSync([DataSources(NoFromlessSubquery)] string context)
 		{
 			var trace = new CommandTrace();
 
@@ -1258,7 +1274,7 @@ namespace Tests.Linq
 				.ShouldBe(PageIds(0, 4));
 		}
 
-		// Direct only: the trace counts commands on the client, and a remote context runs them on the server.
+		// Direct only: a remote context opens no load transaction.
 		[Test]
 		public void ReadsInOneTransaction([DataSources(false, NoFromlessSubquery)] string context, [Values] bool useTransaction)
 		{
@@ -1347,7 +1363,7 @@ namespace Tests.Linq
 			trace.Begins.ShouldBe(0);
 		}
 
-		// Direct only: the trace counts commands on the client, and a remote context runs them on the server.
+		// Direct only: a remote context opens no load transaction, inside a transaction or not.
 		[Test]
 		public void NoTransactionInsideAnExplicitOne([DataSources(false, NoFromlessSubquery)] string context)
 		{
@@ -1370,9 +1386,9 @@ namespace Tests.Linq
 			trace.Begins.ShouldBe(0);
 		}
 
-		// Direct only: the trace counts commands on the client, and a remote context runs them on the server.
+		// Every provider but Jet / ACE (NoFromlessSubquery), remote included.
 		[Test]
-		public void ScalarsOnlyIsOneStatementWithoutTransaction([DataSources(false, NoFromlessSubquery)] string context)
+		public void ScalarsOnlyIsOneStatementWithoutTransaction([DataSources(NoFromlessSubquery)] string context)
 		{
 			var trace = new CommandTrace();
 
@@ -1676,10 +1692,10 @@ namespace Tests.Linq
 
 		// Where the batch combines, it loads with the Default strategy whatever the configured one, and KeyedQuery shows the
 		// override in the command count. Elsewhere the configured strategy stays, so the batch reads what db.Select reads.
-		// Direct only: the trace counts commands on the client, and a remote context runs them on the server.
+		// Every provider but Jet / ACE (NoFromlessSubquery), remote included.
 		[Test]
 		public void NestedCollectionCombinesWhateverTheDefaultStrategy(
-			[DataSources(false, NoFromlessSubquery)] string context,
+			[DataSources(NoFromlessSubquery)] string context,
 			[Values(EagerLoadingStrategy.KeyedQuery, EagerLoadingStrategy.CteUnion)] EagerLoadingStrategy strategy)
 		{
 			var trace = new CommandTrace();
@@ -1734,8 +1750,9 @@ namespace Tests.Linq
 		}
 
 		// The marker yields to the Default strategy only where the batch combines.
+		// Every provider but Jet / ACE (NoFromlessSubquery), remote included.
 		[Test]
-		public void InnerLoadStrategyIsOverridden([DataSources(false, NoFromlessSubquery)] string context)
+		public void InnerLoadStrategyIsOverridden([DataSources(NoFromlessSubquery)] string context)
 		{
 			var trace = new CommandTrace();
 
@@ -2101,7 +2118,8 @@ namespace Tests.Linq
 			batch.Message.ShouldBe(alone.Message);
 		}
 
-		// A NULL the value itself can hold does not mean an empty source, so the part reads what it reads alone.
+		// A NULL the value itself can hold does not mean an empty source, so the part reads what it reads alone. Direct only: a
+		// remote context runs the collection as a command of its own, so its SQL baseline would differ from the direct one.
 		[Test]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Sybase.Error_JoinToDerivedTableWithTakeInvalid)]
 		public void NullValueReadsAsThePartAlone([DataSources(false, NoFromlessSubquery)] string context)
@@ -2184,7 +2202,8 @@ namespace Tests.Linq
 		}
 
 		// A converter that handles nulls turns the NULL of an empty source into a value, so only the marker shows the empty
-		// source.
+		// source. Direct only: a remote context runs the collection as a command of its own, so its SQL baseline would differ
+		// from the direct one.
 		[Test]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Sybase.Error_JoinToDerivedTableWithTakeInvalid)]
 		public void ConverterDoesNotHideAnEmptySource([DataSources(false, NoFromlessSubquery)] string context)
@@ -2344,7 +2363,8 @@ namespace Tests.Linq
 			value.ShouldBeNull();
 		}
 
-		// The marker joins the rows to the batch row, which is read with Single.
+		// The marker joins the rows to the batch row, which is read with Single. Direct only: a remote context runs the
+		// collection as a command of its own, so its SQL baseline would differ from the direct one.
 		[Test]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllYdb, ErrorMessage = ErrorHelper.Error_Join_Without_Condition)]
 		public void TwoRowNullableSingleThrowsAsThePartAlone([DataSources(false, NoFromlessSubquery)] string context)
@@ -2361,7 +2381,8 @@ namespace Tests.Linq
 			ThrowOfTheBatch(() => db.QueryBatch(part, () => items.ToList()));
 		}
 
-		// A scalar subquery would leave the second row to the server: an error of its own, or on SQLite the first row.
+		// A scalar subquery would leave the second row to the server: an error of its own, or on SQLite the first row. Direct
+		// only: a remote context runs the collection as a command of its own, so its SQL baseline would differ from the direct one.
 		[Test]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllYdb, ErrorMessage = ErrorHelper.Error_Join_Without_Condition)]
 		public void TwoRowNotNullSingleThrowsAsThePartAlone([DataSources(false, NoFromlessSubquery)] string context)
@@ -2455,7 +2476,8 @@ namespace Tests.Linq
 				.ShouldNotContain("JOIN");
 		}
 
-		// The check stays out of set-operation branches.
+		// The check stays out of set-operation branches. Direct only: a remote context runs the collection as a command of its
+		// own, so its SQL baseline would differ from the direct one.
 		[Test]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Error_OUTER_Joins)]
 		public void SetOperationBranchReadsItsValue([DataSources(false, NoFromlessSubquery)] string context)
@@ -2505,8 +2527,7 @@ namespace Tests.Linq
 			NullableReadUnderTheConfiguredStrategy(context, EagerLoadingStrategy.KeyedQuery);
 		}
 
-		// CteUnion rebuilds the parent row from carrier slots, which hold no slot for the marker.
-		[ActiveIssue(5823)]
+		// Where the batch does not combine, CteUnion rebuilds the batch row from its carrier slots, the marker included.
 		[Test]
 		public void MarkerSurvivesCteUnion([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
@@ -2640,7 +2661,7 @@ namespace Tests.Linq
 
 		// CteUnion builds a collection's rows as a set-operation branch, which leaves the check out; the entity read then fails
 		// as in #6252. SQLite only, as above.
-		[ActiveIssue(6497)]
+		[ActiveIssue(6497, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}Sequence contains no elements{1}but")]
 		[Test]
 		public void NestedEmptyReadThrowsUnderCteUnion(
 			[IncludeDataSources(TestProvName.AllSQLite)] string context,
@@ -2670,7 +2691,7 @@ namespace Tests.Linq
 
 			var batch = read switch
 			{
-				ConfiguredNestedRead.NullableValue  => ThrowOfTheBatch(() => target.QueryBatch(
+				ConfiguredNestedRead.NullableValue  => MessageOfTheBatch(() => target.QueryBatch(
 					() => itemTable.Count(),
 					() => groupTable
 						.OrderBy(g => g.Id)
@@ -2679,7 +2700,7 @@ namespace Tests.Linq
 							.Select(i => i.Value)
 							.First())
 						.ToList())),
-				ConfiguredNestedRead.NullableMember => ThrowOfTheBatch(() => target.QueryBatch(
+				ConfiguredNestedRead.NullableMember => MessageOfTheBatch(() => target.QueryBatch(
 					() => itemTable.Count(),
 					() => groupTable
 						.OrderBy(g => g.Id)
@@ -2688,7 +2709,7 @@ namespace Tests.Linq
 							.First()
 							.Value)
 						.ToList())),
-				ConfiguredNestedRead.Entity         => ThrowOfTheBatch(() => target.QueryBatch(
+				ConfiguredNestedRead.Entity         => MessageOfTheBatch(() => target.QueryBatch(
 					() => itemTable.Count(),
 					() => groupTable
 						.OrderBy(g => g.Id)
@@ -2703,7 +2724,7 @@ namespace Tests.Linq
 				_                                   => throw new InvalidOperationException($"Unexpected read {read}."),
 			};
 
-			batch.Message.ShouldBe(empty.Message);
+			batch.ShouldBe(empty.Message);
 		}
 
 		// A compiled batch combines as the batch does, so a configured strategy costs it no extra command. Three providers that
@@ -2846,9 +2867,10 @@ namespace Tests.Linq
 		}
 
 		// The same query outside a batch does not throw: it reads the empty source as the default value, or drops the row.
+		// Every provider but Jet / ACE (NoFromlessSubquery), remote included.
 		[Test]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Error_OUTER_Joins)]
-		public void NestedEmptyReadOutsideABatchDoesNotThrow([DataSources(false, NoFromlessSubquery)] string context)
+		public void NestedEmptyReadOutsideABatchDoesNotThrow([DataSources(NoFromlessSubquery)] string context)
 		{
 			using var db     = GetDataContext(context);
 			using var items  = db.CreateLocalTable(BatchItem.Seed);
@@ -2991,8 +3013,9 @@ namespace Tests.Linq
 		}
 
 		// More than seven parts, three of them collections among the scalars: each reads what it reads alone.
+		// Every provider but Jet / ACE (NoFromlessSubquery), remote included.
 		[Test]
-		public void WideSelectorReadsEveryPart([DataSources(false, NoFromlessSubquery)] string context)
+		public void WideSelectorReadsEveryPart([DataSources(NoFromlessSubquery)] string context)
 		{
 			var trace = new CommandTrace();
 
