@@ -486,7 +486,7 @@ namespace Tests.Linq
 
 			Action act = () => query.ToList();
 
-			Assert.That(() => act(), Throws.TypeOf<LinqToDBException>().With.Message.EqualTo("Type 'GenericPersonWithoutDynamicStore<int>' has no member marked with DynamicColumnsStoreAttribute, so its initializer cannot set a dynamic column."));
+			Assert.That(() => act(), Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(string.Format(CultureInfo.InvariantCulture, ErrorHelper.DynamicColumns.Error_NoDynamicColumnsStore, "GenericPersonWithoutDynamicStore<int>")));
 		}
 
 		[Test]
