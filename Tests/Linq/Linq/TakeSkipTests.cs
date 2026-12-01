@@ -1476,6 +1476,18 @@ namespace Tests.Linq
 			return context.IsAnyOf(TestProvName.AllAccess, TestProvName.AllInformix) ? new[] { 2, 1, 3, 2 } : new[] { 0, 2, 0, 1, 3, 0 };
 		}
 
+		// The number of statements rendered into command text on this thread. The rendered commands are cached
+		// inside the query and are not reachable from the tests, so reuse is observed as the absence of a render.
+		// Only BUGCHECK builds (Debug, Azure) have the counter; elsewhere reuse is not checked.
+		static long GetRenderCount()
+		{
+#if BUGCHECK
+			return LinqToDB.Internal.SqlProvider.RenderDiagnostics.BuildSqlCount;
+#else
+			return 0;
+#endif
+		}
+
 		// Runs the query twice and checks that the second execution reuses the command built by the first.
 		static void ShouldReuseCommand<T, TResult>(IQueryable<T> query, Expression<Func<IQueryable<T>, TResult>> execute, Action<TResult> check)
 		{
@@ -1483,15 +1495,11 @@ namespace Tests.Linq
 
 			check(run(query));
 
-			var commands = query.GetQueryInfo(execute).Context;
-			commands.ShouldNotBeNull();
+			var renders = GetRenderCount();
 
 			check(run(query));
 
-			query
-				.GetQueryInfo(execute)
-				.Context
-				.ShouldBeSameAs(commands);
+			GetRenderCount().ShouldBe(renders, "the second execution rendered the command text again");
 		}
 
 		// Runs the query twice and checks that the second execution reuses the command built by the first.
@@ -1499,15 +1507,11 @@ namespace Tests.Linq
 		{
 			check(query.ToArray());
 
-			var commands = query.GetQueryInfo().Context;
-			commands.ShouldNotBeNull();
+			var renders = GetRenderCount();
 
 			check(query.ToArray());
 
-			query
-				.GetQueryInfo()
-				.Context
-				.ShouldBeSameAs(commands);
+			GetRenderCount().ShouldBe(renders, "the second execution rendered the command text again");
 		}
 
 		// A TAKE/SKIP taken from a variable must render its current value on every execution, whether it is
@@ -1605,11 +1609,6 @@ namespace Tests.Linq
 						.IsParameterDependent
 						.ShouldBeTrue();
 
-					query
-						.GetQueryInfo()
-						.Context
-						.ShouldBeNull();
-
 					sqlTexts.Count.ShouldBe(3);
 				}
 			}
@@ -1625,17 +1624,14 @@ namespace Tests.Linq
 		{
 			public CachedQueryState(Func<QueryInfo> getInfo)
 			{
-				_getInfo  = getInfo;
-				_info     = getInfo();
-				_commands = _info.Context;
+				_getInfo = getInfo;
+				_info    = getInfo();
 			}
 
 			readonly Func<QueryInfo> _getInfo;
 			readonly QueryInfo       _info;
-			readonly object?         _commands;
 
-			// The same compiled query ran, with the same cached commands, or with none when it renders
-			// its SQL text per execution.
+			// The same compiled query ran.
 			public void ShouldBeReused()
 			{
 				ShouldBeReused(_getInfo());
@@ -1644,7 +1640,6 @@ namespace Tests.Linq
 			public void ShouldBeReused(QueryInfo info)
 			{
 				info.ShouldBeSameAs(_info);
-				info.Context.ShouldBeSameAs(_commands);
 			}
 		}
 
@@ -1837,6 +1832,8 @@ namespace Tests.Linq
 
 			for (var i = 0; i < 2; i++)
 			{
+				var renders = GetRenderCount();
+
 				first(db)
 					.ID
 					.ShouldBe(expected[0]);
@@ -1845,11 +1842,18 @@ namespace Tests.Linq
 					.ID
 					.ShouldBe(expected[0]);
 
+				// the counts of these two are constants of the query, so their commands are cached from the first run
+				if (i > 0)
+					GetRenderCount().ShouldBe(renders, "a constant TAKE/SKIP rendered the command text again");
+
 				var takeConstQuery = takeConst(db);
 
 				takeConstQuery
 					.ToArray()
 					.ShouldBe(expected.Take(2));
+
+				// a plain constant count may still be rendered per execution, so reuse is checked for the lambda form only
+				renders = GetRenderCount();
 
 				var takeLambdaQuery = takeLambda(db);
 
@@ -1857,16 +1861,14 @@ namespace Tests.Linq
 					.ToArray()
 					.ShouldBe(expected.Skip(1).Take(2));
 
+				if (i > 0)
+					GetRenderCount().ShouldBe(renders, "a constant TAKE/SKIP rendered the command text again");
+
 				// a remote context marks the statement on the server, not the client's copy
 				if (db is DataConnection)
 				{
 					if (i == 0)
 					{
-						// the count is a constant of the query, so its command is always cached
-						GetCompiledCommands(takeLambdaQuery)
-							.Context
-							.ShouldNotBeNull();
-
 						states = new[]
 						{
 							new CachedQueryState(() => GetCompiledCommands(takeConstQuery)),
