@@ -54,8 +54,9 @@ let TestGeneratedQueries (db : DataConnection) =
     // new records are created from the generated template
     use tr = ctx.BeginTransaction()
     let id = ctx.InsertWithInt64Identity({ SQLite.Person.Empty with FirstName = "Empty"; LastName = "Template"; Gender = 'M' })
-    let inserted = ctx.People.Single(fun p -> p.PersonId = id)
-    Assert.That((inserted.FirstName, inserted.LastName, inserted.MiddleName, inserted.Gender), Is.EqualTo(("Empty", "Template", (None : string option), 'M')))
+    // looked up by the inserted values, not by id: F# inlines the captured id into the SQL as a literal
+    let inserted = ctx.People.Single(fun p -> p.FirstName = "Empty" && p.LastName = "Template")
+    Assert.That((inserted.PersonId, inserted.FirstName, inserted.LastName, inserted.MiddleName, inserted.Gender), Is.EqualTo((id, "Empty", "Template", (None : string option), 'M')))
     tr.Rollback()
 
 let TestGeneratedFluentMapping (db : DataConnection) =
