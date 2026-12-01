@@ -1105,8 +1105,6 @@ namespace Tests.Linq
 			Assert.That(inserted.ComplexType.Id, Is.EqualTo(2));
 		}
 
-		[ActiveIssue(Configuration = TestProvName.AllAccessLibRed, ErrorMessage = "Column 'vpcc.Id' was not found",
-			Details = "no-issue: LibRed's hash join cannot resolve this query's join key. LibRed.Ado 11.0.0-alpha.4 and beta.1; re-check when a newer LibRed ships.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4336")]
 		public void ComposedViewsWithGroupedOuterJoins([DataSources(TestProvName.AllNativeAccess)] string context)
 		{
