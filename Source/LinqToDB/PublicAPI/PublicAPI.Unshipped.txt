@@ -83,3 +83,4 @@ static LinqToDB.DataOptionsExtensions.UseEagerLoadingIsolationLevel(this LinqToD
 static LinqToDB.DataOptionsExtensions.UseEagerLoadingTransaction(this LinqToDB.DataOptions! options, bool useEagerLoadingTransaction) -> LinqToDB.DataOptions!
 static LinqToDB.DataOptionsExtensions.WithEagerLoadingIsolationLevel(this LinqToDB.LinqOptions! options, System.Data.IsolationLevel? eagerLoadingIsolationLevel) -> LinqToDB.LinqOptions!
 static LinqToDB.DataOptionsExtensions.WithEagerLoadingTransaction(this LinqToDB.LinqOptions! options, bool useEagerLoadingTransaction) -> LinqToDB.LinqOptions!
+static readonly LinqToDB.Internal.Reflection.Methods.System.Convert_ObjectToString -> System.Reflection.MethodInfo!

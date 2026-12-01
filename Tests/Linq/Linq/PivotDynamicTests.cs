@@ -3934,6 +3934,81 @@ namespace Tests.Linq
 			sql.ShouldContain("HAVING");
 		}
 
+		/// <summary>A cell read into a member survives a set operation, and so a multi-column Unpivot over the cells.</summary>
+		[Test]
+		public void CellReadThroughASetOperation([DataSources] string context, [Values] bool indexer, [Values] bool unpivot)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(CategorySales.Data);
+
+			var pivoted = t
+				.GroupBy(x => x.Category)
+				.Select(g => new
+				{
+					g.Key,
+					Cells = g
+						.Pivot(x => x.Year, new[] { 2000, 2010 })
+						.Cell(rows => rows.Sum(x => x.Amount), Year)
+						.AsDictionary(),
+				});
+
+			var cells = indexer
+				? pivoted.Select(r => new { r.Key, Y2000 = (decimal?)r.Cells["Y2000"], Y2010 = (decimal?)r.Cells["Y2010"] })
+				: pivoted.Select(r => new { r.Key, Y2000 = r.Cells.Get<decimal?>("Y2000"), Y2010 = r.Cells.Get<decimal?>("Y2010") });
+
+			var result = unpivot
+				? cells
+					.Unpivot((r, year, amount) => new { r.Key, Year = year, Amount = amount }, r => r.Y2000, r => r.Y2010)
+					.ToList()
+					.Select(r => (r.Key, r.Year, r.Amount))
+				: cells.Where(r => r.Key == "A")
+					.Concat(cells.Where(r => r.Key == "B"))
+					.ToList()
+					.SelectMany(r => new[] { (r.Key, "Y2000", r.Y2000), (r.Key, "Y2010", r.Y2010) });
+
+			result
+				.OrderBy(r => r.Item1, StringComparer.Ordinal)
+				.ThenBy(r => r.Item2, StringComparer.Ordinal)
+				.ShouldBe(new (string, string, decimal?)[] { ("A", "Y2000", 10m), ("A", "Y2010", 20m), ("B", "Y2000", 5m), ("B", "Y2010", 15m) });
+		}
+
+		sealed class CellRow
+		{
+			public string?  Key   { get; set; }
+			public decimal? Y2000 { get; set; }
+			public decimal? Y2010 { get; set; }
+		}
+
+		/// <summary>A cell read into a named class survives a set operation, which reads its members as the anonymous projection does.</summary>
+		[Test]
+		public void CellReadIntoANamedClassThroughASetOperation([DataSources] string context, [Values] bool indexer)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(CategorySales.Data);
+
+			var pivoted = t
+				.GroupBy(x => x.Category)
+				.Select(g => new
+				{
+					g.Key,
+					Cells = g
+						.Pivot(x => x.Year, new[] { 2000, 2010 })
+						.Cell(rows => rows.Sum(x => x.Amount), Year)
+						.AsDictionary(),
+				});
+
+			var cells = indexer
+				? pivoted.Select(r => new CellRow { Key = r.Key, Y2000 = (decimal?)r.Cells["Y2000"], Y2010 = (decimal?)r.Cells["Y2010"] })
+				: pivoted.Select(r => new CellRow { Key = r.Key, Y2000 = r.Cells.Get<decimal?>("Y2000"), Y2010 = r.Cells.Get<decimal?>("Y2010") });
+
+			cells.Where(r => r.Key == "A")
+				.Concat(cells.Where(r => r.Key == "B"))
+				.ToList()
+				.Select(r => (r.Key, r.Y2000, r.Y2010))
+				.OrderBy(r => r.Key, StringComparer.Ordinal)
+				.ShouldBe(new (string?, decimal?, decimal?)[] { ("A", 10m, 20m), ("B", 5m, 15m) });
+		}
+
 		static int Occurrences(string text, string token)
 		{
 			var count = 0;
