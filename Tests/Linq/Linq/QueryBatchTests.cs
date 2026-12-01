@@ -2505,8 +2505,7 @@ namespace Tests.Linq
 			NullableReadUnderTheConfiguredStrategy(context, EagerLoadingStrategy.KeyedQuery);
 		}
 
-		// CteUnion rebuilds the parent row from carrier slots, which hold no slot for the marker.
-		[ActiveIssue(5823)]
+		// Where the batch does not combine, CteUnion rebuilds the batch row from its carrier slots, the marker included.
 		[Test]
 		public void MarkerSurvivesCteUnion([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
