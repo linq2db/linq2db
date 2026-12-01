@@ -1,6 +1,7 @@
 # Hints
 
-Part of the linq2db skill; the overview is in [SKILL.md](../SKILL.md).
+Part of the linq2db skill ([SKILL.md](../SKILL.md)). You are here if a query needs a table, join or query hint
+(`NOLOCK`, an index, `OPTION (RECOMPILE)`, ...) or analyzer L2DB1005 sent you.
 
 ## Typed helpers first
 

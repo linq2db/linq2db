@@ -30,7 +30,7 @@ namespace Tests.Analyzers
 		const int SkillMaxTokens           = 2_000;
 		const int SkillMaxLines            = 500;
 		const int ReferenceMaxTokens       = 1_500;
-		const int TotalMaxTokens           = 6_000;
+		const int TotalMaxTokens           = 18_000;
 
 		const string SkillName       = "linq2db";
 		const string ReferenceFolder = "references";

@@ -16,7 +16,7 @@ that NuGet's `dotnet-package-skills` tool reads: one folder per skill under `ski
 | Path | Role |
 | --- | --- |
 | `README.md` | This file (maintainers only; not packed). |
-| `linq2db/SKILL.md` | Skill entry point: what linq2db is, its architecture, the traps that most often produce wrong code, a pointer to recent changes, and the table of references. |
+| `linq2db/SKILL.md` | Skill entry point: what linq2db is, its architecture, the traps that most often produce wrong code, and the Areas list that links every reference. |
 | `linq2db/references/<area>.md` | Optional references, one area each, opened only when a task needs them. One level: no subfolders. |
 
 `Source/LinqToDB/LinqToDB.csproj` packs `linq2db/**/*.md` into the package as:
@@ -74,25 +74,49 @@ The skill is used from one of two places:
 
 ## Where new content goes
 
-`SKILL.md` stays small: the frame (what linq2db is, architecture) and at most a handful of traps. Everything
-else goes to one reference file per area:
+`SKILL.md` holds the frame (what linq2db is, architecture), a handful of traps, and an Areas list: one line per area
+of the library and of its companion packages, with the rule agents most often get wrong there and a link to the
+area's reference. Each reference starts with a pointer back to `SKILL.md` and a "You are here if" line, then gives the
+rules, one minimal correct example and the common wrong way.
 
 | Area | File |
 | --- | --- |
-| Mapping: attributes, fluent mapping, `MappingSchema`, DDL-sensitive columns | `references/mapping.md` |
-| Queries: joins, grouping, CTEs, window functions, translatable methods, null semantics | `references/queries.md` |
-| Writes: insert, update, delete, `Merge`, `Upsert`, `BulkCopy`, optimistic concurrency | `references/writes.md` |
-| Eager loading: associations, `LoadWith`, strategies | `references/eager-loading.md` |
-| Configuration and lifetime: `DataOptions`, contexts, transactions, temp tables, interceptors | `references/configuration.md` |
-| Providers: setup, driver packages, capabilities | `references/providers.md` |
-| Raw SQL and extensions: `FromSql`, `[Sql.Expression]`, `[ExpressionMethod]`, member translators | `references/sql-extensions.md` |
-| Hints | `references/hints.md` (exists) |
-| APIs that postdate model training data | `references/recent-changes.md` (exists) |
+| `DataOptions`, timeouts, logging, retries | `references/configuration.md` |
+| Dependency injection and logging (`linq2db.Extensions`) | `references/dependency-injection.md` |
+| Providers, driver packages, dialect versions, named configurations | `references/providers.md` |
+| Connections and transactions | `references/transactions.md` |
+| Mapping: attributes, fluent mapping, conversions, enums, inheritance, query filters | `references/mapping.md` |
+| Null comparison (`CompareNulls`) | `references/null-comparison.md` |
+| Joins, grouping, CTEs, set operations | `references/queries.md` |
+| Associations, eager loading, its strategies and transaction | `references/eager-loading.md` |
+| Insert, update, delete, identity, output, optimistic concurrency | `references/writes.md` |
+| `Merge`, `Upsert`, `InsertOrUpdate` | `references/merge.md` |
+| `BulkCopy` | `references/bulk-copy.md` |
+| Raw SQL: `FromSql`, `Query<T>`, `Execute`, procedures | `references/raw-sql.md` |
+| .NET members as SQL: `[ExpressionMethod]`, `[Sql.Expression]`, `[Sql.Function]` | `references/sql-extensions.md` |
+| Interceptors | `references/interceptors.md` |
+| Hints | `references/hints.md` |
+| `CreateTable`, temp tables, schema reading | `references/ddl.md` |
+| Performance | `references/performance.md` |
+| Testing and diagnostics | `references/testing.md` |
+| Analyzers | `references/analyzers.md` |
+| Code written for linq2db 5 or earlier | `references/migration-v6.md` |
+| `linq2db.Compat` | `references/compat.md` |
+| `linq2db.EntityFrameworkCore` | `references/efcore.md` |
+| `linq2db.Remote.*` | `references/remote.md` |
+| `linq2db.FSharp` | `references/fsharp.md` |
+| `linq2db.cli`, T4 templates | `references/scaffolding.md` |
+| APIs that postdate model training data | `references/recent-changes.md` |
 
-A file exists only when it has content. A finding (from blind checks of agents with and without the skill,
-or from a review) goes into the file of its area; the first finding for an area creates the file and adds
-its row to the References table of `SKILL.md`. A trap moves into `SKILL.md` only when it is among the
-most damaging; an entry leaves `recent-changes.md` for its area file once agents know the API without it.
+Companion packages are covered here rather than by skills of their own: only `linq2db` carries a skill (see Layout),
+and every companion package depends on it, so the skill is restored with any of them (installed with
+`dotnet-package-skills install --package linq2db@<version>` when only a companion package is a direct reference). A
+companion package that needs more than one reference can get its own skill folder (`skills/linq2db-<name>/`) in the
+`linq2db` package.
+
+A finding (from blind checks of agents with and without the skill, or from a review) goes into the file of its
+area. A trap moves into `SKILL.md` only when it is among the most damaging; an entry leaves `recent-changes.md` for
+its area file once agents know the API without it.
 
 ## Size budget
 
@@ -105,11 +129,11 @@ endings / 3.5, rounded up; an estimate, not the count of a particular tokenizer)
 | `description` | 500 characters |
 | `SKILL.md` | 2,000 tokens and 500 lines |
 | each file in `references/` | 1,500 tokens |
-| the whole skill | 6,000 tokens |
+| the whole skill | 18,000 tokens |
 
-The budgets leave room to grow: `SKILL.md` is about 1,100 tokens, so the frame plus a few more traps and
-References rows fit; a reference of 1,500 tokens holds 30 to 40 short entries; 6,000 in all leaves room for
-about five more area files next to the current 2,300 tokens.
+An agent pays for `SKILL.md` on activation and for the one or two references its task needs, not for the whole
+skill: the whole-skill budget bounds the package content, not what a task loads. `SKILL.md` is close to its
+budget because the Areas list covers every area; a new area adds one line there and a reference.
 
 A budget is raised in the PR that needs it, with the reason (for example, a measured agent error that the
 extra text prevents).

@@ -46,21 +46,49 @@ description: Guidance for LINQ to DB (linq2db), the .NET LINQ-to-SQL library, ma
    place with `table.Where(...).Set(...).Update()`; `InsertOrReplace` needs a caller-supplied key, not an
    identity.
 
-## Recent changes
+## Areas
 
-APIs added in 6.4 and later postdate most model training data: window functions, eager-loading strategies,
-keyed query filters, `Upsert`, `NULLS FIRST/LAST`, durations, combined commands, the eager-load transaction
-options (6.7). See
-[references/recent-changes.md](references/recent-changes.md).
-
-## References
-
-| Area | File |
-|---|---|
-| Hints (typed provider helpers, text hints) | [references/hints.md](references/hints.md) |
-| APIs added in 6.4 and later | [references/recent-changes.md](references/recent-changes.md) |
-
-Other areas have no reference file yet; use `linq2db.xml`.
+- Configuration: keep what `UseXxx` returns; `UseMaxRetryCount` alone retries nothing.
+  [configuration.md](references/configuration.md)
+- DI, ASP.NET Core, logging (`linq2db.Extensions`): `AddLinqToDBContext<T>`, constructor takes `DataOptions<T>`.
+  [dependency-injection.md](references/dependency-injection.md)
+- Providers: `linq2db` has no ADO.NET driver; pass the dialect version to skip detection.
+  [providers.md](references/providers.md)
+- Connections, transactions. [transactions.md](references/transactions.md)
+- Mapping (attributes, fluent, conversions, enums, inheritance, query filters): fluent needs `.Build()`.
+  [mapping.md](references/mapping.md)
+- Null comparison: the default adds `IS NULL` terms; `CompareNulls.LikeSql` changes results.
+  [null-comparison.md](references/null-comparison.md)
+- Joins, `GroupBy`, CTEs (recursive too), set operations: `GroupBy` must end in aggregates.
+  [queries.md](references/queries.md)
+- Associations, eager loading: never lazy; `LoadWith`, strategies, transaction.
+  [eager-loading.md](references/eager-loading.md)
+- Insert, update, delete, identity, `OUTPUT`, optimistic concurrency.
+  [writes.md](references/writes.md)
+- Merge, upsert: no `MERGE` on SQLite, MySQL, PostgreSQL before 15; `Upsert` works there.
+  [merge.md](references/merge.md)
+- Bulk copy: only SQL Server, ClickHouse, DuckDB, Informix, YDB default to the native API.
+  [bulk-copy.md](references/bulk-copy.md)
+- Raw SQL (`FromSql`, `Query<T>`, `Execute`, procedures): interpolate inside the call or values become SQL text.
+  [raw-sql.md](references/raw-sql.md)
+- .NET methods as SQL: `[ExpressionMethod]`, `[Sql.Expression]`. [sql-extensions.md](references/sql-extensions.md)
+- Interceptors: async calls run only the `...Async` overrides. [interceptors.md](references/interceptors.md)
+- Query and table hints, typed and text. [hints.md](references/hints.md)
+- APIs added in 6.4 and later (window functions, eager-load strategies and transaction, keyed filters, `Upsert`,
+  `NULLS LAST`, durations, combined commands). [recent-changes.md](references/recent-changes.md)
+- `CreateTable`, temp tables, schema reading: no foreign keys, indexes or migrations. [ddl.md](references/ddl.md)
+- Performance: [performance.md](references/performance.md). Tests, tracing: [testing.md](references/testing.md)
+- Analyzers L2DB1001-1005 (Info by default). [analyzers.md](references/analyzers.md)
+- Code from linq2db 5 or older. [migration-v6.md](references/migration-v6.md)
+- `linq2db.Compat`: app.config connection strings on .NET (Core). [compat.md](references/compat.md)
+- `linq2db.EntityFrameworkCore`: `ToLinqToDB()` on EF queries, `...AsyncLinqToDB` materializers.
+  [efcore.md](references/efcore.md)
+- `linq2db.Remote.*` (gRPC, SignalR, HttpClient, WCF): writes need `allowUpdates` on the server.
+  [remote.md](references/remote.md)
+- `linq2db.FSharp`: `UseFSharp()` for records, options and single-case unions. [fsharp.md](references/fsharp.md)
+- `linq2db.cli` (scaffold, schema, query, MCP), T4. [scaffolding.md](references/scaffolding.md)
+- `linq2db.Identity`: Identity stores via `AddLinqToDBStores<TContext>()`; its tables get no foreign keys or indexes.
+- `linq2db.Tools`: `ComparerBuilder`, `Map.GetMapper<TFrom, TTo>()`, `ActivityStatistics`.
 
 ## Checking an API
 

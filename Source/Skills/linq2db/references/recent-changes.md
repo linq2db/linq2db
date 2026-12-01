@@ -1,7 +1,7 @@
 # Recent changes
 
-Part of the linq2db skill; the overview is in [SKILL.md](../SKILL.md). APIs added in 6.4 and later, with the
-version that added them.
+Part of the linq2db skill ([SKILL.md](../SKILL.md)). You are here if you use an API added in 6.4 or later: models
+do not know them from training data. Each entry names the version that added it.
 
 ```csharp
 // 6.4 window functions: the window is a lambda

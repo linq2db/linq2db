@@ -1,0 +1,38 @@
+# Interceptors
+
+Part of the linq2db skill ([SKILL.md](../SKILL.md)). You are here if you need a hook around commands, connections,
+context lifetime, entity creation or query expressions (session settings, auditing, rewriting SQL text, multi-tenancy).
+
+- Base classes with no-op virtual methods, in `LinqToDB.Interceptors`: `CommandInterceptor` (`CommandInitialized` to
+  change the `DbCommand`, `ExecuteReader`, `ExecuteNonQuery`, ...), `ConnectionInterceptor` (`ConnectionOpening`,
+  `ConnectionOpened`), `DataContextInterceptor` (`OnClosing`, `OnClosed`), `EntityServiceInterceptor`
+  (`EntityCreated`), `ExceptionInterceptor`. `IQueryExpressionInterceptor` rewrites a query's expression tree before
+  translation.
+- Register for every context with `options.UseInterceptor(x)` (one instance shared by all contexts: keep it
+  stateless and thread-safe), or for one context with `db.AddInterceptor(x)`; `RemoveInterceptor` removes it. For a
+  single command: `db.OnNextCommandInitialized((args, cmd) => cmd)`.
+- Interceptor instances do not split the query cache; only their types count. Per-context state (a tenant id) in an
+  interceptor added with `db.AddInterceptor(new X(tenantId))` is fine.
+- An `IQueryExpressionInterceptor` whose rewrite depends on per-instance state inserts that state as a parameter (a
+  member of the interceptor or a captured variable), not as a constant: a constant compiles a new query per value.
+- `UseBeforeConnectionOpened` / `UseAfterConnectionOpened` are shortcuts for a connection interceptor; call them once
+  when building shared options, never per context.
+
+```csharp
+sealed class SessionContextInterceptor(string tenant) : ConnectionInterceptor
+{
+    public override void ConnectionOpened(ConnectionEventData eventData, DbConnection connection)
+    {
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = "EXEC sp_set_session_context N'tenant', @t";
+        var p = cmd.CreateParameter(); p.ParameterName = "@t"; p.Value = tenant; cmd.Parameters.Add(p);
+        cmd.ExecuteNonQuery();
+    }
+}
+
+using var db = new DataConnection(options);
+db.AddInterceptor(new SessionContextInterceptor(tenantId));
+```
+
+Async calls (`ToListAsync`, ...) run only the `...Async` methods (`ConnectionOpenedAsync`), whose base versions do
+nothing: override both when the work must run on both paths.

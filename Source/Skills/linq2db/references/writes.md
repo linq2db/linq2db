@@ -1,0 +1,33 @@
+# Insert, update, delete
+
+Part of the linq2db skill ([SKILL.md](../SKILL.md)). You are here if you write rows: one entity, a set by condition,
+generated keys, `OUTPUT` / `RETURNING`, optimistic concurrency. Bulk loads are in [bulk-copy.md](bulk-copy.md),
+upserts and `MERGE` in [merge.md](merge.md).
+
+- One entity: `db.Insert(item)`, `db.Update(item)` (by primary key; all non-key columns), `db.Delete(item)`; each
+  returns the affected count. `db.InsertWithInt32Identity(item)` / `InsertWithInt64Identity` return the generated key;
+  the object is not updated.
+- A set, without loading it: `table.Where(...).Set(x => x.Col, value).Set(x => x.N, x => x.N + 1).Update()`,
+  `table.Where(...).Update(x => new T { Col = ... })`, `table.Where(...).Delete()`.
+- Insert from values or a query: `table.Value(x => x.Name, name).Value(x => x.Qty, 1).Insert()`;
+  `source.Into(target).Value(t => t.Id, s => s.Id).Insert()`; `source.Insert(target, s => new T { ... })`.
+- Rows back from the statement: `InsertWithOutput`, `UpdateWithOutput`, `DeleteWithOutput` on SQL Server,
+  PostgreSQL, SQLite, Firebird, MariaDB, DuckDB and YDB (`OUTPUT` / `RETURNING`); `...WithOutputInto(table)` on SQL
+  Server only.
+- Optimistic concurrency: mark a version column `[OptimisticLockProperty(VersionBehavior.AutoIncrement)]` (or
+  `Guid`, or `Auto` for database-generated `rowversion`), then `db.UpdateOptimistic(item)` / `DeleteOptimistic(item)`
+  from `LinqToDB.Concurrency`. They return 0 on a conflict rather than throwing. Plain `db.Update(item)` does not
+  check the version.
+- An `[Identity]` column is never written by `Insert` and `Update`; `[Column(SkipOnInsert = true)]` / `SkipOnUpdate` skip
+  other columns. `db.Update(item, u => u.Ignore(...))` (6.4) skips columns in one call.
+
+```csharp
+var n = db.GetTable<Order>()
+    .Where(o => o.Status == Status.Pending && o.Created < cutoff)
+    .Set(o => o.Status, Status.Expired)
+    .Update();
+
+var id = db.InsertWithInt32Identity(new Order { CustomerId = 7 });
+```
+
+Wrong: `var o = db.GetTable<Order>().First(...); o.Status = ...;` and nothing else, or a delete loop that loads each row.
