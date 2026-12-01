@@ -3199,12 +3199,14 @@ namespace Tests.Linq
 		}
 
 		// Each branch of a correlated set operation contributes its own row. Lifting the first branch's correlated
-		// column into the parent replaces every branch's value with it. The union stays correlated, so it needs APPLY.
+		// column into the parent replaces every branch's value with it. The union stays correlated, so it needs APPLY:
+		// providers without it refuse the query instead of returning wrong rows.
 		[Test]
+		[ThrowsCannotBeConverted(TestProvName.AllNativeAccess, TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllFirebirdLess4, TestProvName.AllInformix, TestProvName.AllMariaDB, TestProvName.AllMySql57, TestProvName.AllOracle11, ProviderName.PostgreSQL92, TestProvName.AllSQLite, TestProvName.AllSybase, TestProvName.AllYdb)]
 		[ThrowsForProvider("FirebirdSql.Data.FirebirdClient.FbException", ProviderName.Firebird4, ErrorMessage = "no current record for fetch operation")]
 		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "SET operator in LATERAL")]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "SET operator in LATERAL")]
-		public void SelectManyOverCorrelatedFromlessUnionKeepsEachBranchValue([IncludeDataSources(TestProvName.WithApplyJoin)] string context)
+		public void SelectManyOverCorrelatedFromlessUnionKeepsEachBranchValue([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
