@@ -189,9 +189,9 @@ namespace Tests.Linq
 				.ShouldBe(PageIds(2, 3));
 		}
 
-		// Direct only: the trace counts commands on the client, and a remote context runs them on the server.
+		// Every provider but Jet / ACE (NoFromlessSubquery), remote included.
 		[Test]
-		public void SendsOneCommandWhateverTheOption([DataSources(false, NoFromlessSubquery)] string context, [Values] bool useCombinedCommands)
+		public void SendsOneCommandWhateverTheOption([DataSources(NoFromlessSubquery)] string context, [Values] bool useCombinedCommands)
 		{
 			var trace = new CommandTrace();
 
@@ -238,9 +238,9 @@ namespace Tests.Linq
 			trace.Readers.ShouldBe(db.UsesCombinedQueryBatch() ? 1 : 2);
 		}
 
-		// Direct only: the trace counts commands on the client, and a remote context runs them on the server.
+		// Every provider but Jet / ACE (NoFromlessSubquery), remote included.
 		[Test]
-		public void SelectOfTheSameShapeIsUnchanged([DataSources(false, NoFromlessSubquery)] string context)
+		public void SelectOfTheSameShapeIsUnchanged([DataSources(NoFromlessSubquery)] string context)
 		{
 			var trace = new CommandTrace();
 
@@ -1147,9 +1147,9 @@ namespace Tests.Linq
 			average!.Value.ShouldBe(expectedAverage, 1e-9);
 		}
 
-		// Direct only: the trace counts commands on the client, and a remote context runs them on the server.
+		// Every provider but Jet / ACE (NoFromlessSubquery), remote included.
 		[Test]
-		public async Task AsyncMatchesSync([DataSources(false, NoFromlessSubquery)] string context)
+		public async Task AsyncMatchesSync([DataSources(NoFromlessSubquery)] string context)
 		{
 			var trace = new CommandTrace();
 
@@ -1258,7 +1258,7 @@ namespace Tests.Linq
 				.ShouldBe(PageIds(0, 4));
 		}
 
-		// Direct only: the trace counts commands on the client, and a remote context runs them on the server.
+		// Direct only: a remote context opens no load transaction.
 		[Test]
 		public void ReadsInOneTransaction([DataSources(false, NoFromlessSubquery)] string context, [Values] bool useTransaction)
 		{
@@ -1347,7 +1347,7 @@ namespace Tests.Linq
 			trace.Begins.ShouldBe(0);
 		}
 
-		// Direct only: the trace counts commands on the client, and a remote context runs them on the server.
+		// Direct only: a remote context opens no load transaction, inside a transaction or not.
 		[Test]
 		public void NoTransactionInsideAnExplicitOne([DataSources(false, NoFromlessSubquery)] string context)
 		{
@@ -1370,9 +1370,9 @@ namespace Tests.Linq
 			trace.Begins.ShouldBe(0);
 		}
 
-		// Direct only: the trace counts commands on the client, and a remote context runs them on the server.
+		// Every provider but Jet / ACE (NoFromlessSubquery), remote included.
 		[Test]
-		public void ScalarsOnlyIsOneStatementWithoutTransaction([DataSources(false, NoFromlessSubquery)] string context)
+		public void ScalarsOnlyIsOneStatementWithoutTransaction([DataSources(NoFromlessSubquery)] string context)
 		{
 			var trace = new CommandTrace();
 
@@ -1676,10 +1676,10 @@ namespace Tests.Linq
 
 		// Where the batch combines, it loads with the Default strategy whatever the configured one, and KeyedQuery shows the
 		// override in the command count. Elsewhere the configured strategy stays, so the batch reads what db.Select reads.
-		// Direct only: the trace counts commands on the client, and a remote context runs them on the server.
+		// Every provider but Jet / ACE (NoFromlessSubquery), remote included.
 		[Test]
 		public void NestedCollectionCombinesWhateverTheDefaultStrategy(
-			[DataSources(false, NoFromlessSubquery)] string context,
+			[DataSources(NoFromlessSubquery)] string context,
 			[Values(EagerLoadingStrategy.KeyedQuery, EagerLoadingStrategy.CteUnion)] EagerLoadingStrategy strategy)
 		{
 			var trace = new CommandTrace();
