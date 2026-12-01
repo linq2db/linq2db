@@ -285,7 +285,8 @@ namespace LinqToDB.Internal.Linq.Builder
 								}
 							}
 
-							if (providerValueGetter.Type.IsNullableType && providerValueGetter.Type.UnwrapNullableType() != memberType)
+							if ((providerValueGetter.Type.IsNullableType && providerValueGetter.Type.UnwrapNullableType() != memberType)
+								|| (providerValueGetter.Type.IsEnum && memberType.UnwrapNullableType().IsEnum && providerValueGetter.Type != memberType.UnwrapNullableType()))
 							{
 								var toType = !memberType.IsNullableOrReferenceType
 									? memberType.MakeNullable()

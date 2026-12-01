@@ -1,4 +1,5 @@
 ﻿#nullable enable
+const LinqToDB.Internal.Common.ErrorHelper.Error_CannotConvertValue = "Cannot convert value '{0}: {1}' to type '{2}'" -> string!
 *REMOVED*LinqToDB.Internal.DataProvider.PostgreSQL.PostgreSQLSql15Builder
 *REMOVED*LinqToDB.Internal.DataProvider.PostgreSQL.PostgreSQLSql15Builder.PostgreSQLSql15Builder(LinqToDB.DataProvider.IDataProvider? provider, LinqToDB.Mapping.MappingSchema! mappingSchema, LinqToDB.DataOptions! dataOptions, LinqToDB.Internal.SqlProvider.ISqlOptimizer! sqlOptimizer, LinqToDB.Internal.SqlProvider.SqlProviderFlags! sqlProviderFlags) -> void
 *REMOVED*override LinqToDB.Internal.DataProvider.PostgreSQL.PostgreSQLSql15Builder.BuildInsertOrUpdateQuery(LinqToDB.Internal.SqlQuery.SqlInsertOrUpdateStatement! insertOrUpdate) -> void
