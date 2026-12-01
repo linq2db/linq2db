@@ -1079,6 +1079,7 @@ namespace Tests.Linq
 				.Where(c => c.ChildID > 0)
 				.AsCte();
 
+			// AssertQuery cannot run AsCte in memory
 			var expected =
 				from p in Parent
 				where p.ParentID == 1 || p.ParentID == 4 || p.ParentID == 5
@@ -1193,15 +1194,6 @@ namespace Tests.Linq
 
 			var values = rows.AsQueryable(db);
 
-			var expected =
-				from c in Child
-				where c.ChildID == 11 || c.ChildID == 21 || c.ChildID == 22
-				from n in rows
-					.Where(n => n.A == c.ChildID)
-					.Select(n => n.B == null ? (int?)c.ParentID : null)
-					.DefaultIfEmpty()
-				select new { c.ChildID, N = n };
-
 			var query =
 				from c in db.Child
 				where c.ChildID == 11 || c.ChildID == 21 || c.ChildID == 22
@@ -1211,7 +1203,7 @@ namespace Tests.Linq
 					.DefaultIfEmpty()
 				select new { c.ChildID, N = n };
 
-			AreEqual(expected, query);
+			AssertQuery(query);
 
 			var rangeQuery =
 				from c in db.Child
@@ -1222,7 +1214,7 @@ namespace Tests.Linq
 					.DefaultIfEmpty()
 				select new { c.ChildID, N = n };
 
-			AreEqual(expected, rangeQuery);
+			AssertQuery(rangeQuery);
 		}
 
 		// The builder builds the guard before any provider code runs, so SQLite covers it; .LinqService takes the guarded SQL

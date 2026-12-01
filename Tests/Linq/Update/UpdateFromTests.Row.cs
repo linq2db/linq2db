@@ -577,6 +577,7 @@ namespace Tests.xUpdate
 		// The SelectQuery is correlated to the check row and to the updated row; kept as its own query by AsSubQuery,
 		// it must not become a plain LEFT JOIN referencing them out of scope.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6326")]
+		// PostgreSQL 9.5+ (multi-column UPDATE ... = (SELECT ...))
 		public void UpdateFromSubqueryRowCorrelatedSelectQuery([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle, TestProvName.AllPostgreSQL95Plus, TestProvName.AllInformix, TestProvName.AllFirebird5Plus)] string context)
 		{
 			using var db          = GetDataContext(context);

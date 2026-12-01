@@ -3216,6 +3216,7 @@ namespace Tests.Linq
 					.Concat(db.SelectQuery(() => (int?)7))
 				select new { p.ParentID, X = x };
 
+			// stated explicitly: an AssertQuery oracle would evaluate the correlated union through the same translation
 			var expected =
 				from p in Parent
 				from x in new[] { p.Value1, (int?)7 }
