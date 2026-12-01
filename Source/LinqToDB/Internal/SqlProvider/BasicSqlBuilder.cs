@@ -2157,6 +2157,9 @@ namespace LinqToDB.Internal.SqlProvider
 			}
 		}
 
+		// name of the placeholder column rendered for a source without columns
+		private const string PlaceholderColumnName = "Unused";
+
 		private void BuildSqlValuesAlias(SqlValuesTable valuesTable, string alias, bool supportsColumnAliases)
 		{
 			StringBuilder.Append(' ');
@@ -2166,6 +2169,10 @@ namespace LinqToDB.Internal.SqlProvider
 			if (supportsColumnAliases)
 			{
 				StringBuilder.Append(OpenParens);
+
+				// a source without columns renders a placeholder column, which needs a name too
+				if (valuesTable.Fields.Count == 0)
+					Convert(StringBuilder, PlaceholderColumnName, ConvertType.NameToQueryField);
 
 				var first = true;
 				foreach (var field in valuesTable.Fields)
@@ -2184,6 +2191,15 @@ namespace LinqToDB.Internal.SqlProvider
 		protected void BuildEmptyValues(SqlValuesTable valuesTable, bool useTypedExpression = true)
 		{
 			StringBuilder.Append("SELECT ");
+
+			// a source without columns still needs a select list, as in BuildValues, and a name for it
+			// for providers that don't name the source's columns in a derived column list
+			if (valuesTable.Fields.Count == 0)
+			{
+				StringBuilder.Append("1 ");
+				Convert(StringBuilder, PlaceholderColumnName, ConvertType.NameToQueryField);
+			}
+
 			for (var i = 0; i < valuesTable.Fields.Count; i++)
 			{
 				if (i > 0)
