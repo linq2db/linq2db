@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Linq.Expressions;
 
 using LinqToDB;
 
@@ -390,6 +391,382 @@ namespace Tests.Linq
 			var act = () => rows.AsQueryable(db, b => b.Parameterize().Except(p => other.Id)).ToSqlQuery();
 
 			act.ShouldThrow<LinqToDBException>().Message.ShouldContain("AsQueryable configure");
+		}
+
+		// Resolving a captured selector array is provider-independent: SQLite runs it without a server.
+		[Test]
+		public void AsQueryable_Parameterize_ExceptCapturedArray_InlinesId(
+			[IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var rows    = BuildParamRows(2, seed: 7777);
+			var columns = new Expression<Func<ParamRow, object?>>[] { p => p.Id };
+			var query   = rows.AsQueryable(db, b => b
+				.Parameterize()
+				.Except(columns));
+
+			var sql = query
+				.ToSqlQuery()
+				.Sql;
+
+			var result = query.ToList();
+
+			result.Count.ShouldBe(2);
+
+			sql.ShouldContain("7777");
+			sql.ShouldContain("7778");
+			sql.ShouldNotContain("'Data 7777'");
+			sql.ShouldNotContain("'Data 7778'");
+		}
+
+		// Query-cache behaviour, independent of the provider: SQLite runs it without a server.
+		[Test, QueryCacheTest]
+		public void AsQueryable_Parameterize_ExceptCapturedArray_MutationRebuilds(
+			[IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var rows    = BuildParamRows(2, seed: 7777);
+			var columns = new Expression<Func<ParamRow, object?>>[] { p => p.Id };
+			var query   = rows.AsQueryable(db, b => b
+				.Parameterize()
+				.Except(columns));
+
+			var idInlined = query
+				.ToSqlQuery()
+				.Sql;
+
+			var cacheMiss = query.GetCacheMissCount();
+
+			columns[0] = p => p.Data;
+
+			var dataInlined = query
+				.ToSqlQuery()
+				.Sql;
+
+			query
+				.GetCacheMissCount()
+				.ShouldBe(cacheMiss + 1);
+
+			idInlined.ShouldContain("7777");
+			idInlined.ShouldNotContain("'Data 7777'");
+			dataInlined.ShouldContain("'Data 7777'");
+		}
+
+		// Query-cache behaviour, independent of the provider: SQLite runs it without a server.
+		[Test, QueryCacheTest]
+		public void AsQueryable_Parameterize_ExceptCapturedArray_FreshArrayPerCallRebuilds(
+			[IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var rows = BuildParamRows(2, seed: 7777);
+
+			IQueryable<ParamRow> BuildQuery(Expression<Func<ParamRow, object?>>[] columns) => rows.AsQueryable(db, b => b
+				.Parameterize()
+				.Except(columns));
+
+			var byId = BuildQuery(new Expression<Func<ParamRow, object?>>[] { p => p.Id })
+				.ToSqlQuery()
+				.Sql;
+
+			var byDataQuery = BuildQuery(new Expression<Func<ParamRow, object?>>[] { p => p.Data });
+			var cacheMiss   = byDataQuery.GetCacheMissCount();
+
+			var byData = byDataQuery
+				.ToSqlQuery()
+				.Sql;
+
+			byDataQuery
+				.GetCacheMissCount()
+				.ShouldBe(cacheMiss + 1);
+
+			byId.ShouldNotContain("'Data 7777'");
+			byData.ShouldContain("'Data 7777'");
+		}
+
+		// Query-cache behaviour, independent of the provider: SQLite runs it without a server.
+		[Test, QueryCacheTest]
+		public void AsQueryable_Parameterize_ExceptCapturedArray_CacheHit_AcrossIterations(
+			[IncludeDataSources(TestProvName.AllSQLite)] string context,
+			[Values(1, 2)] int iteration)
+		{
+			using var db = GetDataContext(context);
+
+			var rows    = BuildParamRows(iteration + 1, seed: iteration * 10);
+			var columns = new Expression<Func<ParamRow, object?>>[] { p => p.Id };
+
+			var query     = rows.AsQueryable(db, b => b
+				.Parameterize()
+				.Except(columns));
+			var cacheMiss = query.GetCacheMissCount();
+
+			_ = query.ToArray();
+
+			if (iteration > 1)
+			{
+				query
+					.GetCacheMissCount()
+					.ShouldBe(cacheMiss);
+			}
+		}
+
+		// Compiled-query reuse, independent of the provider: SQLite runs it without a server.
+		[Test]
+		public void AsQueryable_Compiled_ExceptCapturedArray_RebuildsOnChange(
+			[IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var rows    = BuildParamRows(2, seed: 7777);
+			var columns = new Expression<Func<ParamRow, object?>>[] { p => p.Id };
+
+			var compiled = CompiledQuery.Compile<IDataContext, IEnumerable<ParamRow>, IQueryable<ParamRow>>(
+				(dc, source) => source.AsQueryable(dc, b => b
+					.Parameterize()
+					.Except(columns)));
+
+			var first     = compiled(db, rows);
+			var firstInfo = first.GetCompiledQueryInfo();
+
+			firstInfo.ShouldNotBeNull();
+
+			compiled(db, rows)
+				.GetCompiledQueryInfo()
+				.ShouldBeSameAs(firstInfo);
+
+			var idInlined = first
+				.ToSqlQuery()
+				.Sql;
+
+			columns[0] = p => p.Data;
+
+			var changed = compiled(db, rows);
+
+			changed
+				.GetCompiledQueryInfo()
+				.ShouldNotBeSameAs(firstInfo);
+
+			var dataInlined = changed
+				.ToSqlQuery()
+				.Sql;
+
+			var result = changed.ToList();
+
+			idInlined.ShouldContain("7777");
+			idInlined.ShouldNotContain("'Data 7777'");
+			dataInlined.ShouldContain("'Data 7777'");
+
+			result.Count.ShouldBe(2);
+			result.ShouldContain(r => r.Id == 7777 && r.Data == "Data 7777");
+		}
+
+		// Compiled-query reuse, independent of the provider: SQLite runs it without a server.
+		[Test]
+		public void AsQueryable_Compiled_ExceptArrayArgument(
+			[IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var rows = BuildParamRows(2, seed: 7777);
+
+			var compiled = CompiledQuery.Compile<IDataContext, IEnumerable<ParamRow>, Expression<Func<ParamRow, object?>>[], IQueryable<ParamRow>>(
+				(dc, source, columns) => source.AsQueryable(dc, b => b
+					.Parameterize()
+					.Except(columns)));
+
+			var byId      = compiled(db, rows, new Expression<Func<ParamRow, object?>>[] { p => p.Id });
+			var byData    = compiled(db, rows, new Expression<Func<ParamRow, object?>>[] { p => p.Data });
+			var byIdAgain = compiled(db, rows, new Expression<Func<ParamRow, object?>>[] { p => p.Id });
+
+			var byIdInfo = byId.GetCompiledQueryInfo();
+
+			byIdInfo.ShouldNotBeNull();
+
+			byIdAgain
+				.GetCompiledQueryInfo()
+				.ShouldBeSameAs(byIdInfo);
+
+			var idInlined = byId
+				.ToSqlQuery()
+				.Sql;
+
+			var dataInlined = byData
+				.ToSqlQuery()
+				.Sql;
+
+			idInlined.ShouldContain("7777");
+			idInlined.ShouldNotContain("'Data 7777'");
+			dataInlined.ShouldContain("'Data 7777'");
+		}
+
+		// The refusal is raised before any SQL is built, so it is provider-independent: SQLite runs it without a server.
+		[Test]
+		public void AsQueryable_Except_CapturedArrayWithNullSelector_Throws(
+			[IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var rows    = BuildParamRows(2);
+			var columns = new Expression<Func<ParamRow, object?>>[] { null! };
+			var query   = rows.AsQueryable(db, b => b
+				.Parameterize()
+				.Except(columns));
+
+			Assert.That(() => query.ToSqlQuery(), Throws.TypeOf<LinqToDBException>().With.Message.Contains("AsQueryable configure"));
+		}
+
+		// Resolving a captured selector is provider-independent: SQLite runs it without a server.
+		[Test]
+		public void AsQueryable_Parameterize_ExceptCapturedSelector_InlinesId(
+			[IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			Expression<Func<ParamRow, object?>> selector = p => p.Id;
+
+			var rows  = BuildParamRows(2, seed: 7777);
+			var query = rows.AsQueryable(db, b => b
+				.Parameterize()
+				.Except(selector));
+
+			var sql = query
+				.ToSqlQuery()
+				.Sql;
+
+			var result = query.ToList();
+
+			result.Count.ShouldBe(2);
+
+			sql.ShouldContain("7777");
+			sql.ShouldContain("7778");
+			sql.ShouldNotContain("'Data 7777'");
+		}
+
+		// Query-cache behaviour, independent of the provider: SQLite runs it without a server.
+		[Test, QueryCacheTest]
+		public void AsQueryable_Parameterize_ExceptCapturedSelector_FreshSelectorPerCallRebuilds(
+			[IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var rows = BuildParamRows(2, seed: 7777);
+
+			IQueryable<ParamRow> BuildQuery(Expression<Func<ParamRow, object?>> selector) => rows.AsQueryable(db, b => b
+				.Parameterize()
+				.Except(selector));
+
+			var byId = BuildQuery(p => p.Id)
+				.ToSqlQuery()
+				.Sql;
+
+			var byDataQuery = BuildQuery(p => p.Data);
+			var cacheMiss   = byDataQuery.GetCacheMissCount();
+
+			var byData = byDataQuery
+				.ToSqlQuery()
+				.Sql;
+
+			byDataQuery
+				.GetCacheMissCount()
+				.ShouldBe(cacheMiss + 1);
+
+			byId.ShouldNotContain("'Data 7777'");
+			byData.ShouldContain("'Data 7777'");
+		}
+
+		// Compiled-query reuse, independent of the provider: SQLite runs it without a server.
+		[Test]
+		public void AsQueryable_Compiled_ExceptSelectorArgument(
+			[IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var rows = BuildParamRows(2, seed: 7777);
+
+			var compiled = CompiledQuery.Compile<IDataContext, IEnumerable<ParamRow>, Expression<Func<ParamRow, object?>>, IQueryable<ParamRow>>(
+				(dc, source, selector) => source.AsQueryable(dc, b => b
+					.Parameterize()
+					.Except(selector)));
+
+			var byId      = compiled(db, rows, p => p.Id);
+			var byData    = compiled(db, rows, p => p.Data);
+			var byIdAgain = compiled(db, rows, p => p.Id);
+
+			var byIdInfo = byId.GetCompiledQueryInfo();
+
+			byIdInfo.ShouldNotBeNull();
+
+			byIdAgain
+				.GetCompiledQueryInfo()
+				.ShouldBeSameAs(byIdInfo);
+
+			var idInlined = byId
+				.ToSqlQuery()
+				.Sql;
+
+			var dataInlined = byData
+				.ToSqlQuery()
+				.Sql;
+
+			idInlined.ShouldContain("7777");
+			idInlined.ShouldNotContain("'Data 7777'");
+			dataInlined.ShouldContain("'Data 7777'");
+		}
+
+		// The refusal is raised before any SQL is built, so it is provider-independent: SQLite runs it without a server.
+		[Test]
+		public void AsQueryable_Except_CapturedNullSelector_Throws(
+			[IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			Expression<Func<ParamRow, object?>> selector = null!;
+
+			var rows  = BuildParamRows(2);
+			var query = rows.AsQueryable(db, b => b
+				.Parameterize()
+				.Except(selector));
+
+			Assert.That(() => query.ToSqlQuery(), Throws.TypeOf<LinqToDBException>().With.Message.Contains("AsQueryable configure"));
+		}
+
+		static Expression<Func<ParamRow, object?>>[] GetIdSelector()
+		{
+			return new Expression<Func<ParamRow, object?>>[] { p => p.Id };
+		}
+
+		// Query-cache behaviour, independent of the provider: SQLite runs it without a server.
+		[Test, QueryCacheTest]
+		public void AsQueryable_Parameterize_ExceptArrayFromMethodCall(
+			[IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var rows = BuildParamRows(2, seed: 7777);
+
+			IQueryable<ParamRow> BuildQuery() => rows.AsQueryable(db, b => b
+				.Parameterize()
+				.Except(GetIdSelector()));
+
+			var first = BuildQuery();
+
+			var sql = first
+				.ToSqlQuery()
+				.Sql;
+
+			var cacheMiss = first.GetCacheMissCount();
+			var second    = BuildQuery();
+
+			_ = second.ToSqlQuery();
+
+			second
+				.GetCacheMissCount()
+				.ShouldBe(cacheMiss);
+
+			sql.ShouldContain("7777");
+			sql.ShouldNotContain("'Data 7777'");
 		}
 
 		// Regression coverage for the configured 3-arg overload inside CompiledQuery.Compile with the

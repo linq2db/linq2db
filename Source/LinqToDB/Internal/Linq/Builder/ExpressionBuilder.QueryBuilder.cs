@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq.Expressions;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 
 using LinqToDB.Expressions;
@@ -405,6 +406,137 @@ namespace LinqToDB.Internal.Linq.Builder
 		public static SqlErrorExpression CreateSqlError(Expression expression)
 		{
 			return new SqlErrorExpression(expression);
+		}
+
+		/// <summary>
+		/// Returns the elements of an array argument: those of an inline array, or, for an array of lambdas, the lambdas a
+		/// captured array, a compiled-query argument or a method call evaluates to. In an inline array of lambdas, an
+		/// element read from a variable rather than written in place is evaluated too. Every evaluated selector is
+		/// registered for comparison on every cache reuse; a null array or a null selector is declined.
+		/// </summary>
+		public bool TryGetArrayItems(Expression argument, [NotNullWhen(true)] out IReadOnlyList<Expression>? items)
+		{
+			// An empty array of lambdas written in place (new Expression<…>[0]) is a NewArrayBounds node, whose Expressions
+			// hold its size: it is evaluated below like a captured array.
+			if (argument.Unwrap() is NewArrayExpression literal
+				&& (literal.NodeType == ExpressionType.NewArrayInit || !typeof(LambdaExpression).IsAssignableFrom(literal.Type.GetElementType())))
+			{
+				return TryGetLiteralItems(literal, out items);
+			}
+
+			if (argument.Type.IsArray
+				&& typeof(LambdaExpression).IsAssignableFrom(argument.Type.GetElementType())
+				&& CanBeEvaluatedOnClient(argument)
+				&& EvaluateExpression(argument) is LambdaExpression[] lambdas
+				&& Array.TrueForAll(lambdas, static l => l != null))
+			{
+				RegisterSelectors(Expression.Convert(argument, typeof(LambdaExpression[])), lambdas);
+
+				items = lambdas;
+				return true;
+			}
+
+			items = null;
+			return false;
+		}
+
+		bool TryGetLiteralItems(NewArrayExpression literal, [NotNullWhen(true)] out IReadOnlyList<Expression>? items)
+		{
+			items = literal.Expressions;
+
+			if (!typeof(LambdaExpression).IsAssignableFrom(literal.Type.GetElementType()))
+				return true;
+
+			Expression[]? resolved = null;
+
+			for (var i = 0; i < literal.Expressions.Count; i++)
+			{
+				var element = literal.Expressions[i];
+
+				if (element.Unwrap() is LambdaExpression)
+					continue;
+
+				if (!CanBeEvaluatedOnClient(element) || EvaluateExpression(element) is not LambdaExpression lambda)
+				{
+					items = null;
+					return false;
+				}
+
+				RegisterSelectors(
+					Expression.NewArrayInit(typeof(LambdaExpression), Expression.Convert(element, typeof(LambdaExpression))),
+					new[] { lambda });
+
+				if (resolved == null)
+				{
+					resolved = new Expression[literal.Expressions.Count];
+					literal.Expressions.CopyTo(resolved, 0);
+				}
+
+				resolved[i] = lambda;
+			}
+
+			if (resolved != null)
+				items = resolved;
+
+			return true;
+		}
+
+		// The cache key does not hold the selectors, which shape the SQL, so every reuse compares them.
+		void RegisterSelectors(Expression accessor, LambdaExpression[] lambdas)
+		{
+			ParametersContext.MarkAsValue(Expression.Call(_createLambdaArrayKey, accessor), new LambdaArrayKey(lambdas));
+		}
+
+		static readonly MethodInfo _createLambdaArrayKey = MemberHelper.MethodOf(() => LambdaArrayKey.Create(null));
+
+		/// <summary>
+		/// A snapshot of selectors compared structurally, as the query cache compares an inline array, instead of by the
+		/// reference equality of <see cref="LambdaExpression"/>.
+		/// </summary>
+		internal sealed class LambdaArrayKey : IEquatable<LambdaArrayKey>
+		{
+			readonly LambdaExpression[] _lambdas;
+
+			public LambdaArrayKey(LambdaExpression[] lambdas)
+			{
+				_lambdas = (LambdaExpression[])lambdas.Clone();
+			}
+
+			public static LambdaArrayKey? Create(LambdaExpression[]? lambdas)
+			{
+				return lambdas == null ? null : new LambdaArrayKey(lambdas);
+			}
+
+			public bool Equals([NotNullWhen(true)] LambdaArrayKey? other)
+			{
+				if (other == null || other._lambdas.Length != _lambdas.Length)
+					return false;
+
+				for (var i = 0; i < _lambdas.Length; i++)
+				{
+					if (!ExpressionEqualityComparer.Instance.Equals(_lambdas[i], other._lambdas[i]))
+						return false;
+				}
+
+				return true;
+			}
+
+			public override bool Equals([NotNullWhen(true)] object? obj)
+			{
+				return Equals(obj as LambdaArrayKey);
+			}
+
+			public override int GetHashCode()
+			{
+				var hashCode = new HashCode();
+
+				foreach (var lambda in _lambdas)
+				{
+					hashCode.Add(ExpressionEqualityComparer.Instance.GetHashCode(lambda));
+				}
+
+				return hashCode.ToHashCode();
+			}
 		}
 
 		/// <summary>
