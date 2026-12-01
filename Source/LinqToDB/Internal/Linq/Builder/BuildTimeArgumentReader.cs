@@ -3,6 +3,8 @@ using System.Collections;
 using System.Linq;
 using System.Linq.Expressions;
 
+using LinqToDB.Expressions;
+using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Expressions;
 
 namespace LinqToDB.Internal.Linq.Builder
@@ -31,6 +33,11 @@ namespace LinqToDB.Internal.Linq.Builder
 					return result;
 				}
 			}
+
+			// A compiled query keys its builds only on the arguments expose materialised ([SqlQueryDependent]), so one read
+			// here would replay the first call's build for every later value.
+			if (argument.Find(static e => e == ExpressionBuilder.ParametersParam) != null)
+				throw new LinqToDBException(ErrorHelper.Pivot.Error_UnpivotReadsCompiledArgument);
 
 			var value = argument.EvaluateExpression();
 

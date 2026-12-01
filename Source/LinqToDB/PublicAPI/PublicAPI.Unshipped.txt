@@ -13,8 +13,9 @@ const LinqToDB.Internal.Common.ErrorHelper.Error_QueryMarkerInvoked = "{0} is a 
 LinqToDB.Internal.Common.ErrorHelper.DynamicColumns
 const LinqToDB.Internal.Common.ErrorHelper.Pivot.Error_PivotAggregateNotInline = "A pivot cell's aggregate must be written as an inline lambda; pass one built elsewhere through Cells and PivotCell.Create." -> string!
 const LinqToDB.Internal.Common.ErrorHelper.Pivot.Error_PivotArgumentNull = "The pivot's {0} is null." -> string!
+const LinqToDB.Internal.Common.ErrorHelper.Pivot.Error_PivotCellNotAColumn = "Pivot cell '{0}' is not a single column, so it cannot be read where SQL is required." -> string!
 const LinqToDB.Internal.Common.ErrorHelper.Pivot.Error_PivotCellNotFound = "No pivot cell is named '{0}'." -> string!
-const LinqToDB.Internal.Common.ErrorHelper.Pivot.Error_PivotCellType = "Pivot cell '{0}' cannot be read as '{1}' where SQL is required." -> string!
+const LinqToDB.Internal.Common.ErrorHelper.Pivot.Error_PivotCellType = "Pivot cell '{0}' cannot be read as '{1}' in a query." -> string!
 const LinqToDB.Internal.Common.ErrorHelper.Pivot.Error_PivotChainNotFromGroup = "'{0}' must be called on a chain started by Pivot on a group." -> string!
 const LinqToDB.Internal.Common.ErrorHelper.Pivot.Error_PivotDuplicateName = "Duplicate pivot column name '{0}'." -> string!
 const LinqToDB.Internal.Common.ErrorHelper.Pivot.Error_PivotLambdaNotInline = "The pivot's {0} must be written as an inline lambda." -> string!
@@ -25,17 +26,20 @@ const LinqToDB.Internal.Common.ErrorHelper.Pivot.Error_PivotReadsQueryParameter 
 const LinqToDB.Internal.Common.ErrorHelper.Pivot.Error_PivotSelectAfterCells = "Select projects each pivoted value itself, so it cannot follow Cell or Cells." -> string!
 const LinqToDB.Internal.Common.ErrorHelper.Pivot.Error_PivotTerminalNotAMember = "'{0}' must be the value of a member or a constructor argument in the projection." -> string!
 const LinqToDB.Internal.Common.ErrorHelper.Pivot.Error_PivotValueEmptyName = "Pivot value '{0}' produced an empty column name." -> string!
+const LinqToDB.Internal.Common.ErrorHelper.Pivot.Error_PivotValueNoEquality = "The pivoted column's type '{0}' has no equality operator, so its rows cannot be matched to the pivot values." -> string!
 const LinqToDB.Internal.Common.ErrorHelper.Pivot.Error_UnpivotColumnSelector = "Unpivot column selector must be a member access (e.g. x => x.Jan) or a pivot cell read with a name that does not depend on the row, typed by Get<T> or a cast (e.g. x => (decimal?)x.Cells[name])." -> string!
 const LinqToDB.Internal.Common.ErrorHelper.Pivot.Error_UnpivotEmptyColumnName = "Column name at index {0} is empty." -> string!
 const LinqToDB.Internal.Common.ErrorHelper.Pivot.Error_UnpivotEmptyGroupName = "Column group name at index {0} is empty." -> string!
 const LinqToDB.Internal.Common.ErrorHelper.Pivot.Error_UnpivotNeedsColumnGroup = "An unpivot needs at least one column group." -> string!
 const LinqToDB.Internal.Common.ErrorHelper.Pivot.Error_UnpivotNullGroupColumn = "Column group '{0}' has a null column selector." -> string!
+const LinqToDB.Internal.Common.ErrorHelper.Pivot.Error_UnpivotReadsCompiledArgument = "An unpivot's column selectors and column groups are read when the query is built, so a compiled query cannot pass them as an argument; its column names and NULL handling can be." -> string!
 const LinqToDB.Internal.Common.ErrorHelper.Pivot.Error_UnpivotNeedsColumn = "An unpivot needs at least one column." -> string!
 LinqToDB.Internal.Common.ErrorHelper.Pivot
 LinqToDB.PivotBuilder<TSource, TFor>
 LinqToDB.PivotBuilder<TSource, TFor>.AsDictionary() -> LinqToDB.PivotCells!
 LinqToDB.PivotBuilder<TSource, TFor>.AsDynamic() -> dynamic!
-LinqToDB.PivotBuilder<TSource, TFor>.Cell<TCell>(System.Func<System.Collections.Generic.IEnumerable<TSource>!, TCell>! aggregate, System.Func<TFor, string!>? name = null) -> LinqToDB.PivotBuilder<TSource, TFor>!
+LinqToDB.PivotBuilder<TSource, TFor>.Cell<TCell>(System.Func<System.Collections.Generic.IEnumerable<TSource>!, TCell>! aggregate) -> LinqToDB.PivotBuilder<TSource, TFor>!
+LinqToDB.PivotBuilder<TSource, TFor>.Cell<TCell>(System.Func<System.Collections.Generic.IEnumerable<TSource>!, TCell>! aggregate, System.Func<TFor, string!>? name) -> LinqToDB.PivotBuilder<TSource, TFor>!
 LinqToDB.PivotBuilder<TSource, TFor>.Cells(System.Collections.Generic.IEnumerable<LinqToDB.PivotCell<TSource, TFor>!>! cells) -> LinqToDB.PivotBuilder<TSource, TFor>!
 LinqToDB.PivotBuilder<TSource, TFor>.Select<T>(System.Func<TFor, System.Collections.Generic.IEnumerable<TSource>!, T>! selector) -> System.Collections.Generic.IReadOnlyList<T>!
 LinqToDB.PivotCell<TSource, TFor>
@@ -49,7 +53,8 @@ LinqToDB.UnpivotNulls.IncludeNulls = 1 -> LinqToDB.UnpivotNulls
 override LinqToDB.PivotCells.GetDynamicMemberNames() -> System.Collections.Generic.IEnumerable<string!>!
 override LinqToDB.PivotCells.TryGetMember(System.Dynamic.GetMemberBinder! binder, out object? result) -> bool
 static LinqToDB.LinqExtensions.Pivot<TKey, TSource, TFor>(this System.Linq.IGrouping<TKey, TSource>! source, System.Func<TSource, TFor>! forColumn, System.Collections.Generic.IEnumerable<TFor>! values) -> LinqToDB.PivotBuilder<TSource, TFor>!
-static LinqToDB.PivotCell<TSource, TFor>.Create<TCell>(System.Linq.Expressions.Expression<System.Func<System.Collections.Generic.IEnumerable<TSource>!, TCell>!>! aggregate, System.Func<TFor, string!>? name = null) -> LinqToDB.PivotCell<TSource, TFor>!
+static LinqToDB.PivotCell<TSource, TFor>.Create<TCell>(System.Linq.Expressions.Expression<System.Func<System.Collections.Generic.IEnumerable<TSource>!, TCell>!>! aggregate) -> LinqToDB.PivotCell<TSource, TFor>!
+static LinqToDB.PivotCell<TSource, TFor>.Create<TCell>(System.Linq.Expressions.Expression<System.Func<System.Collections.Generic.IEnumerable<TSource>!, TCell>!>! aggregate, System.Func<TFor, string!>? name) -> LinqToDB.PivotCell<TSource, TFor>!
 static LinqToDB.LinqExtensions.Unpivot<TSource, TValue, TResult>(this System.Linq.IQueryable<TSource>! source, LinqToDB.UnpivotNulls nulls, System.Linq.Expressions.Expression<System.Func<TSource, string!, TValue, TResult>!>! resultSelector, params string![]! columnNames) -> System.Linq.IQueryable<TResult>!
 static LinqToDB.LinqExtensions.Unpivot<TSource, TValue, TResult>(this System.Linq.IQueryable<TSource>! source, LinqToDB.UnpivotNulls nulls, System.Linq.Expressions.Expression<System.Func<TSource, string!, TValue, TValue, TResult>!>! resultSelector, params (string! name, System.Linq.Expressions.Expression<System.Func<TSource, TValue>!>! column1, System.Linq.Expressions.Expression<System.Func<TSource, TValue>!>! column2)[]! groups) -> System.Linq.IQueryable<TResult>!
 static LinqToDB.LinqExtensions.Unpivot<TSource, TValue, TResult>(this System.Linq.IQueryable<TSource>! source, LinqToDB.UnpivotNulls nulls, System.Linq.Expressions.Expression<System.Func<TSource, string!, TValue, TValue, TValue, TResult>!>! resultSelector, params (string! name, System.Linq.Expressions.Expression<System.Func<TSource, TValue>!>! column1, System.Linq.Expressions.Expression<System.Func<TSource, TValue>!>! column2, System.Linq.Expressions.Expression<System.Func<TSource, TValue>!>! column3)[]! groups) -> System.Linq.IQueryable<TResult>!

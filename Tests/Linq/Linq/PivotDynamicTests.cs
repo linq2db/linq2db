@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Linq.Expressions;
+using System.Reflection;
 
 using LinqToDB;
 using LinqToDB.Internal.Common;
@@ -773,16 +774,17 @@ namespace Tests.Linq
 		}
 
 		/// <summary>
-		/// In a projection, <see cref="PivotCells.Get{T}"/> and the indexer read the materialized cells: a name no cell
-		/// carries reads <see langword="null"/>, and a cell of another type reads <see langword="default"/>.
+		/// In a projection, <see cref="PivotCells.Get{T}"/> and the indexer read the cell's column: a cell of another type is
+		/// converted, and a name no cell carries is a named error. Read from materialized cells, they keep the members'
+		/// contract: a name no cell carries reads <see langword="null"/>, and a cell of another type <see langword="default"/>.
 		/// </summary>
 		[Test]
-		public void AProjectedCellReadKeepsItsInMemoryContract([DataSources] string context)
+		public void AProjectedCellReadIsTheColumn([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 			using var t  = db.CreateLocalTable(CategorySales.Data);
 
-			var result = t
+			var pivoted = t
 				.GroupBy(x => x.Category)
 				.Select(g => new
 				{
@@ -791,26 +793,43 @@ namespace Tests.Linq
 						.Pivot(x => x.Year, new[] { 2000, 2010 })
 						.Cell(rows => rows.Sum(x => x.Amount), Year)
 						.AsDictionary(),
-				})
+				});
+
+			var projected = pivoted
 				.Select(r => new
 				{
 					r.Key,
-					Absent      = r.Cells.Get<decimal?>("Y2099"),
-					AbsentIndex = (decimal?)r.Cells["Y2099"],
-					AsInt       = r.Cells.Get<int>("Y2010"),
-					AsString    = r.Cells.Get<string>("Y2010"),
-					Present     = r.Cells.Get<decimal?>("Y2010"),
+					AsInt   = r.Cells.Get<int>("Y2010"),
+					Present = r.Cells.Get<decimal?>("Y2010"),
+					Indexed = (decimal?)r.Cells["Y2010"],
 				})
 				.ToList()
 				// Sorted here: an ORDER BY on a key the projection leaves out is dropped (AnOrderingSurvivesAProjectionOfCellsOnly).
 				.OrderBy(r => r.Key, StringComparer.Ordinal)
 				.ToList();
 
-			result.Count.ShouldBe(2);
-			result.ShouldAllBe(r => r.Absent == null && r.AbsentIndex == null && r.AsInt == 0 && r.AsString == null);
-			result
+			projected
+				.Select(r => r.AsInt)
+				.ShouldBe(new[] { 20, 15 });
+			projected
 				.Select(r => r.Present)
 				.ShouldBe(new decimal?[] { 20m, 15m });
+			projected
+				.Select(r => r.Indexed)
+				.ShouldBe(new decimal?[] { 20m, 15m });
+
+			Assert.That(
+				() => pivoted
+					.Select(r => new { r.Key, Absent = r.Cells.Get<decimal?>("Y2099") })
+					.ToList(),
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains(Message(ErrorHelper.Pivot.Error_PivotCellNotFound, "Y2099")));
+
+			var materialized = pivoted
+				.Select(r => r.Cells)
+				.ToList();
+
+			materialized.Count.ShouldBe(2);
+			materialized.ShouldAllBe(c => c.Get<decimal?>("Y2099") == null && c["Y2099"] == null && c.Get<int>("Y2010") == 0 && c.Get<string>("Y2010") == null);
 		}
 
 		/// <summary>An ordering by the group key holds when the projection after it reads only cells.</summary>
@@ -881,7 +900,7 @@ namespace Tests.Linq
 		/// A constant cell name and a name read from the row are different queries in either order: the cached constant must
 		/// not match the row-dependent name, nor the row-dependent name the constant. Each still hits its own entry.
 		/// </summary>
-		// Query-cache identity is provider-agnostic.
+		// Query-cache identity, independent of the provider: SQLite runs it without a server.
 		[Test, QueryCacheTest]
 		public void AConstantAndARowDependentCellNameAreDifferentQueries([IncludeDataSources(TestProvName.AllSQLite)] string context, [Values] bool constantFirst, [Values] bool throughIndexer)
 		{
@@ -970,7 +989,7 @@ namespace Tests.Linq
 		}
 
 		/// <summary>A compiled query's cell name, passed as an argument, keys the build it reuses.</summary>
-		// Compiled-query build identity is provider-agnostic.
+		// Compiled-query build identity, independent of the provider: SQLite runs it without a server.
 		[Test]
 		public void ACompiledCellNameKeysTheBuild([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
 		{
@@ -1002,8 +1021,9 @@ namespace Tests.Linq
 		}
 
 		/// <summary>
-		/// Where SQL is required, <see cref="PivotCells.Get{T}"/> reads the cell's column converted to <c>T</c>, not the
-		/// in-memory default a projection reads for a cell of another type.
+		/// In a query, <see cref="PivotCells.Get{T}"/> reads the cell's column converted to <c>T</c> - in a filter, under
+		/// <c>Distinct</c> and in a projection alike - not the in-memory default a materialized object reads for a cell of
+		/// another type.
 		/// </summary>
 		[Test]
 		public void AGetInASqlPositionReadsTheCellAsItsType([DataSources] string context)
@@ -1020,6 +1040,12 @@ namespace Tests.Linq
 
 			var castOfA = t
 				.Where(x => x.Year == 2010 && x.Category == "A")
+				.Select(x => (int)x.Amount!.Value)
+				.Distinct()
+				.Single();
+
+			var castOfB = t
+				.Where(x => x.Year == 2010 && x.Category == "B")
 				.Select(x => (int)x.Amount!.Value)
 				.Distinct()
 				.Single();
@@ -1056,12 +1082,13 @@ namespace Tests.Linq
 				.OrderBy(v => v)
 				.ShouldBe(cast.OrderBy(v => v));
 
-			// A projection keeps the in-memory read: a decimal cell is not an int.
+			// A projection reads the column too, so a row agrees with a filter on the same read.
 			pivoted
-				.OrderBy(r => r.Key)
-				.Select(r => r.Cells.Get<int>("Y2010"))
+				.Select(r => new { r.Key, Value = r.Cells.Get<int>("Y2010") })
 				.ToList()
-				.ShouldBe(new[] { 0, 0 });
+				.OrderBy(r => r.Key, StringComparer.Ordinal)
+				.Select(r => r.Value)
+				.ShouldBe(new[] { castOfA, castOfB });
 		}
 
 		/// <summary>Where SQL is required, a name no cell carries is a named error rather than a getter that throws later.</summary>
@@ -3065,6 +3092,7 @@ namespace Tests.Linq
 		/// any change - a wider set, a list mutated in place, a factory reading a changed capture, the same names over
 		/// other values - is a different query.
 		/// </summary>
+		// Query-cache identity, independent of the provider: SQLite runs it without a server.
 		[Test, QueryCacheTest]
 		public void QueryIdentityFollowsTheInputs([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
@@ -3123,6 +3151,7 @@ namespace Tests.Linq
 		}
 
 		/// <summary>Names that do not encode the value cannot keep two value sets apart; the values in the tree do.</summary>
+		// Query-cache identity, independent of the provider: SQLite runs it without a server.
 		[Test, QueryCacheTest]
 		public void SameNamesOverDifferentValuesReadTheirOwnValues([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
@@ -3179,7 +3208,7 @@ namespace Tests.Linq
 		/// different set is a different build, a repeated one reuses its build. The name does not encode the value, so a
 		/// replayed build would read the wrong cell.
 		/// </summary>
-		// Compiled-query build identity is provider-agnostic.
+		// Compiled-query build identity, independent of the provider: SQLite runs it without a server.
 		[Test]
 		public void CompiledPivotKeysOnItsValueSet([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
@@ -3259,7 +3288,7 @@ namespace Tests.Linq
 		/// A value set the compiled lambda holds itself - a literal, or a capture - is read when the query is first built,
 		/// like any other value the compiled query folds into its shape.
 		/// </summary>
-		// Compiled-query build identity is provider-agnostic.
+		// Compiled-query build identity, independent of the provider: SQLite runs it without a server.
 		[Test]
 		public void CompiledPivotOverAValueSetItHolds([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
@@ -3377,6 +3406,7 @@ namespace Tests.Linq
 		/// Written in a sub-query, every input is read again on each execution: a captured array, a static and an instance
 		/// method, a list mutated in place, a runtime cell set and a name factory's capture.
 		/// </summary>
+		// Query-cache identity, independent of the provider: SQLite runs it without a server.
 		[Test]
 		public void InASubQueryEachExecutionRereadsItsInputs([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
@@ -3540,6 +3570,7 @@ namespace Tests.Linq
 		/// The name factory runs only on the pivoted values, as a direct call would, so a read behind its guard is never
 		/// reached for a value the guard rules out.
 		/// </summary>
+		// Query-cache identity, independent of the provider: SQLite runs it without a server.
 		[Test, QueryCacheTest]
 		public void NameFactoryGuardIsNotEvaluatedEagerly([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
@@ -3779,7 +3810,7 @@ namespace Tests.Linq
 			widened[0].Cells["IDE_10"]  .ShouldBe("IDE-A");
 		}
 
-		// Query-cache identity is provider-agnostic.
+		// Query-cache identity, independent of the provider: SQLite runs it without a server.
 		[Test, QueryCacheTest]
 		[ActiveIssue(6028, Configurations = [ProviderName.SQLiteMS], ErrorType = typeof(LinqToDB.Common.LinqToDBConvertException), ErrorMessage = "value failed")]
 		public void PivotsProductionShapeQueryCache([IncludeDataSources(TestProvName.AllSQLite)] string context)
@@ -4007,6 +4038,343 @@ namespace Tests.Linq
 				.Select(r => (r.Key, r.Y2000, r.Y2010))
 				.OrderBy(r => r.Key, StringComparer.Ordinal)
 				.ShouldBe(new (string?, decimal?, decimal?)[] { ("A", 10m, 20m), ("B", 5m, 15m) });
+		}
+
+		/// <summary>A cell read in an eager-loaded collection reads the cell of each parent's group.</summary>
+		[Test]
+		public void CellReadInAnEagerLoadedCollection([DataSources] string context)
+		{
+			AssertCellReadInAnEagerLoadedCollection(context, unionStrategy: false);
+		}
+
+		/// <summary>The union strategy builds the collection as a set operation's branch, where the cell read is its column.</summary>
+		[Test]
+		// Without CTEs the union strategy falls back to the keyed one (EagerLoadingStrategyUnionTests.IsCteSupported),
+		// which fails over GroupBy followed by two projections.
+		[ActiveIssue(6562, Configurations = [TestProvName.AllAccess, TestProvName.AllSqlCe, TestProvName.AllSybase, TestProvName.AllMySql57], ErrorType = typeof(ArgumentException), ErrorMessage = "is not defined for type")]
+		public void CellReadInAnEagerLoadedCollectionUnderTheUnionStrategy([DataSources] string context)
+		{
+			AssertCellReadInAnEagerLoadedCollection(context, unionStrategy: true);
+		}
+
+		void AssertCellReadInAnEagerLoadedCollection(string context, bool unionStrategy)
+		{
+			using var db = GetDataContext(context);
+
+			var childIds = ChildIdsOfPivotedParents();
+			var name     = childIds[0].ToString(CultureInfo.InvariantCulture);
+
+			var query =
+				from p in db.Parent
+				where p.ParentID == 2 || p.ParentID == 3
+				select new
+				{
+					p.ParentID,
+					Sums = db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.GroupBy(c => c.ParentID)
+						.Select(g => new
+						{
+							Cells = g
+								.Pivot(x => x.ChildID, childIds)
+								.Cell(rows => rows.Sum(x => x.ChildID))
+								.AsDictionary(),
+						})
+						.Select(r => r.Cells.Get<int?>(name))
+						.ToList(),
+				};
+
+			if (unionStrategy)
+				query = query.WithUnionLoadStrategy();
+
+			var result = query
+				.ToList()
+				.OrderBy(r => r.ParentID)
+				.ToList();
+
+			result
+				.Select(r => r.ParentID)
+				.ShouldBe(_pivotedParents);
+
+			foreach (var row in result)
+			{
+				row.Sums
+					.ShouldBe(new[] { ExpectedChildSum(row.ParentID, childIds[0]) });
+			}
+		}
+
+		static IQueryable<SalesDto> EdgePivot(ITable<Sales> t)
+			=> t
+				.GroupBy(x => x.Category)
+				.Select(g => new SalesDto
+				{
+					Category = g.Key,
+					Cells    = g
+						.Pivot(x => x.Year, new[] { 2000, 2010 })
+						.Cell(rows => rows.Sum(x => x.Amount), Year)
+						.AsDictionary(),
+				});
+
+		/// <summary>Cells on the outer side of a join with no matching row read as no cells, in a projection and in a filter.</summary>
+		[Test]
+		public void CellsOnTheOuterSideOfAJoin([DataSources] string context, [Values("Get", "indexer", "filter")] string read)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(Sales.Data);
+
+			var joined =
+				from s in t
+				from p in EdgePivot(t)
+					.Where(p => p.Category == "A" && p.Category == s.Category)
+					.DefaultIfEmpty()
+				select new { s.Note, p };
+
+			var expected = new (string, decimal?)[] { ("a0", 10m), ("a1", 10m), ("b0", null), ("b1", null) };
+
+			switch (read)
+			{
+				case "Get":
+					joined
+						.OrderBy(r => r.Note)
+						.Select(r => new { r.Note, Y2000 = r.p.Cells.Get<decimal?>("Y2000") })
+						.ToList()
+						.Select(r => (r.Note!, r.Y2000))
+						.ShouldBe(expected);
+					break;
+
+				case "indexer":
+					joined
+						.OrderBy(r => r.Note)
+						.Select(r => new { r.Note, Y2000 = (decimal?)r.p.Cells["Y2000"] })
+						.ToList()
+						.Select(r => (r.Note!, r.Y2000))
+						.ShouldBe(expected);
+					break;
+
+				default:
+					joined
+						.Where(r => r.p.Cells.Get<decimal?>("Y2000") == null)
+						.OrderBy(r => r.Note)
+						.Select(r => r.Note)
+						.ToList()
+						.ShouldBe(new[] { "b0", "b1" });
+					break;
+			}
+		}
+
+		/// <summary>A cell read in a projection and the same member read by a later filter are one value.</summary>
+		[Test]
+		public void AProjectedCellReadAgreesWithALaterFilterOnIt([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(Sales.Data);
+
+			// The cell is a decimal: the in-memory Get<int> read 0, where SQL casts it to 10.
+			var result = EdgePivot(t)
+				.Select(r => new { r.Category, V = r.Cells.Get<int>("Y2000") })
+				.Where(x => x.V > 5)
+				.ToList();
+
+			result.Count.ShouldBe(1);
+			result[0].Category.ShouldBe("A");
+			result[0].V.ShouldBeGreaterThan(5);
+		}
+
+		/// <summary>A pivoted column of a type with no equality operator is refused as a pivot error, not as the expression tree's own.</summary>
+		// Call-site guard: throws while the query is built, before any SQL.
+		[Test]
+		public void AValueTypeWithoutAnEqualityOperatorIsRefused([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(QuarterAmounts.Data);
+
+			var query = t
+				.GroupBy(x => x.Category)
+				.Select(g => new
+				{
+					g.Key,
+					Cells = g
+						.Pivot(x => ValueTuple.Create(x.Year, x.Quarter), new[] { ValueTuple.Create(2000, 1) })
+						.Cell(rows => rows.Sum(x => x.Amount), _ => "V")
+						.AsDictionary(),
+				});
+
+			Assert.That(() => query.ToList(), Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(Message(ErrorHelper.Pivot.Error_PivotValueNoEquality, "ValueTuple<int, int>")));
+		}
+
+		/// <summary>A cell that is an object has no column of its own; a SQL read of it says so rather than that it is absent.</summary>
+		// Call-site guard: throws while the query is built, before any SQL.
+		[Test]
+		public void ASqlReadOfAnObjectCellIsNamed([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(StrictSales.Data);
+
+			var query = t
+				.GroupBy(x => x.Category)
+				.Select(g => new
+				{
+					g.Key,
+					Cells = g
+						.Pivot(x => x.Year, new[] { 2000 })
+						.Cell(rows => new { Sum = rows.Sum(x => (int?)x.Amount), Rows = rows.Count() }, Year)
+						.AsDictionary(),
+				})
+				.Where(r => r.Cells.Get<int?>("Y2000") > 5);
+
+			Assert.That(() => query.ToList(), Throws.TypeOf<LinqToDBException>().With.Message.Contains(Message(ErrorHelper.Pivot.Error_PivotCellNotAColumn, "Y2000")));
+		}
+
+		/// <summary>
+		/// A pivot under a condition the client decides stands where the condition stood: the query runs for either value,
+		/// rather than running for one and throwing for the other.
+		/// </summary>
+		[Test]
+		public void AClientConditionAroundAPivotIsJudgedAlike([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(Sales.Data);
+
+			PivotCells? CellsOfA(bool withCells) => t
+				.GroupBy(x => x.Category)
+				.Select(g => new
+				{
+					g.Key,
+					Cells = withCells
+						? g
+							.Pivot(x => x.Year, new[] { 2000 })
+							.Cell(rows => rows.Sum(x => x.Amount))
+							.AsDictionary()
+						: null,
+				})
+				.ToList()
+				.Single(r => r.Key == "A")
+				.Cells;
+
+			CellsOfA(withCells: false)
+				.ShouldBeNull();
+			CellsOfA(withCells: true)!["2000"]
+				.ShouldBe(10m);
+			CellsOfA(withCells: false)
+				.ShouldBeNull();
+
+			// A condition the rows decide is not the client's to fold, so the pivot is not a member's value.
+			var rowDecided = t
+				.GroupBy(x => x.Category)
+				.Select(g => new
+				{
+					g.Key,
+					Cells = g.Key == "A"
+						? g
+							.Pivot(x => x.Year, new[] { 2000 })
+							.Cell(rows => rows.Sum(x => x.Amount))
+							.AsDictionary()
+						: null,
+				});
+
+			Assert.That(() => rowDecided.ToList(), Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(Message(ErrorHelper.Pivot.Error_PivotTerminalNotAMember, "AsDictionary")));
+		}
+
+		sealed class CellStats
+		{
+			public decimal? Sum  { get; set; }
+			public int      Rows { get; set; }
+		}
+
+		/// <summary>
+		/// A projection reads a cell uncast - by the indexer or <c>Get&lt;object&gt;</c> - as its boxed value, and on the outer
+		/// side of a join with no match as <see langword="null"/>. A cell that builds an object is materialized there, and
+		/// is a named error where SQL has to read it.
+		/// </summary>
+		[Test]
+		public void AProjectionReadsACellUncastAndAnObjectCell([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(Sales.Data);
+
+			var uncast = EdgePivot(t)
+				.Select(r => new { r.Category, Indexed = r.Cells["Y2000"], AsObject = r.Cells.Get<object>("Y2000") })
+				.ToList()
+				.OrderBy(r => r.Category, StringComparer.Ordinal)
+				.ToList();
+
+			uncast
+				.Select(r => r.Indexed)
+				.ShouldBe(new object?[] { 10m, 5m });
+			uncast
+				.Select(r => r.AsObject)
+				.ShouldBe(new object?[] { 10m, 5m });
+
+			var joined =
+				from s in t
+				from p in EdgePivot(t)
+					.Where(p => p.Category == "A" && p.Category == s.Category)
+					.DefaultIfEmpty()
+				select new { s.Note, Indexed = p.Cells["Y2000"], AsObject = p.Cells.Get<object>("Y2000") };
+
+			var outer = joined
+				.ToList()
+				.OrderBy(r => r.Note, StringComparer.Ordinal)
+				.ToList();
+
+			outer
+				.Select(r => r.Indexed)
+				.ShouldBe(new object?[] { 10m, 10m, null, null });
+			outer
+				.Select(r => r.AsObject)
+				.ShouldBe(new object?[] { 10m, 10m, null, null });
+
+			var stats = t
+				.GroupBy(x => x.Category)
+				.Select(g => new
+				{
+					g.Key,
+					Cells = g
+						.Pivot(x => x.Year, new[] { 2000 })
+						.Cell(rows => new CellStats { Sum = rows.Sum(x => x.Amount), Rows = rows.Count() }, Year)
+						.AsDictionary(),
+				});
+
+			var objects = stats
+				.Select(r => new { r.Key, Stats = r.Cells.Get<CellStats>("Y2000"), Indexed = r.Cells["Y2000"] })
+				.ToList()
+				.OrderBy(r => r.Key, StringComparer.Ordinal)
+				.ToList();
+
+			objects
+				.Select(r => (r.Stats!.Sum, r.Stats.Rows))
+				.ShouldBe(new (decimal?, int)[] { (10m, 1), (5m, 1) });
+			objects
+				.Select(r => ((CellStats)r.Indexed!).Sum)
+				.ShouldBe(new decimal?[] { 10m, 5m });
+
+			Assert.That(
+				() => stats
+					.Where(r => r.Cells.Get<CellStats>("Y2000") != null)
+					.ToList(),
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains(Message(ErrorHelper.Pivot.Error_PivotCellNotAColumn, "Y2000")));
+		}
+
+		/// <summary>
+		/// No pivot or unpivot API takes an optional argument: they are called inside expression trees, where C# before 14
+		/// rejects one (CS0854), and the tests compile as C# 14.
+		/// </summary>
+		[Test]
+		public void PivotApiTakesNoOptionalArgument()
+		{
+			var methods = typeof(PivotBuilder<,>)
+				.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+				.Concat(typeof(PivotCell<,>).GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly))
+				.Concat(typeof(PivotCells).GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly))
+				.Concat(typeof(LinqExtensions)
+					.GetMethods(BindingFlags.Public | BindingFlags.Static)
+					.Where(m => m.Name is nameof(LinqExtensions.Pivot) or nameof(LinqExtensions.Unpivot)));
+
+			methods
+				.SelectMany(m => m.GetParameters())
+				.Where(p => p.IsOptional)
+				.Select(p => $"{p.Member.DeclaringType!.Name}.{p.Member.Name}({p.Name})")
+				.ShouldBeEmpty();
 		}
 
 		static int Occurrences(string text, string token)

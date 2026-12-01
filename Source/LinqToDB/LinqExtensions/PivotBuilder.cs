@@ -10,7 +10,7 @@ namespace LinqToDB
 {
 	/// <summary>
 	/// A pivot of a group, started by <see cref="LinqExtensions.Pivot{TKey,TSource,TFor}"/>. Add cells with
-	/// <see cref="Cell{TCell}"/> or <see cref="Cells"/> and end the chain with <see cref="AsDictionary"/> or
+	/// <see cref="Cell{TCell}(Func{IEnumerable{TSource},TCell},Func{TFor,string})"/> or <see cref="Cells"/> and end the chain with <see cref="AsDictionary"/> or
 	/// <see cref="AsDynamic"/>, or project each pivoted value with <see cref="Select{T}"/>. The chain is translated to SQL
 	/// as part of a query; every member throws when invoked in memory.
 	/// </summary>
@@ -31,21 +31,33 @@ namespace LinqToDB
 		/// <typeparam name="TCell">Aggregate result type.</typeparam>
 		/// <param name="aggregate">
 		/// Aggregate over the matching rows, written inline. One built elsewhere is passed through <see cref="Cells"/> and
-		/// <see cref="PivotCell{TSource,TFor}.Create{TCell}"/>.
-		/// </param>
-		/// <param name="name">
-		/// Names the cell for a pivoted value; defaults to the value's invariant string form. Required on every cell when
-		/// the pivot declares more than one. It runs when the query is built, once per pivoted value, and may not read the
-		/// group or another query parameter.
+		/// <see cref="PivotCell{TSource,TFor}.Create{TCell}(System.Linq.Expressions.Expression{Func{IEnumerable{TSource},TCell}})"/>.
 		/// </param>
 		/// <returns>The builder with the cell added.</returns>
+		/// <remarks>The cell is named by the pivoted value's invariant string form, so it must be the pivot's only cell.</remarks>
 		[Pure]
-		public PivotBuilder<TSource, TFor> Cell<TCell>(Func<IEnumerable<TSource>, TCell> aggregate, Func<TFor, string>? name = null)
+		public PivotBuilder<TSource, TFor> Cell<TCell>(Func<IEnumerable<TSource>, TCell> aggregate)
+			=> throw InvokedInMemory(nameof(Cell));
+
+		/// <summary>
+		/// Adds a named cell per pivoted value. See <see cref="Cell{TCell}(Func{IEnumerable{TSource},TCell})"/>.
+		/// </summary>
+		/// <typeparam name="TCell">Aggregate result type.</typeparam>
+		/// <param name="aggregate">Aggregate over the matching rows, written inline.</param>
+		/// <param name="name">
+		/// Names the cell for a pivoted value; <see langword="null"/> names it by the value's invariant string form. Required
+		/// on every cell when the pivot declares more than one. It runs when the query is built, once per pivoted value, and
+		/// may not read the group or another query parameter.
+		/// </param>
+		/// <returns>The builder with the cell added.</returns>
+		// Two overloads rather than an optional name: C# before 14 rejects an optional argument in an expression tree (CS0854).
+		[Pure]
+		public PivotBuilder<TSource, TFor> Cell<TCell>(Func<IEnumerable<TSource>, TCell> aggregate, Func<TFor, string>? name)
 			=> throw InvokedInMemory(nameof(Cell));
 
 		/// <summary>
 		/// Adds a cell per pivoted value for each of <paramref name="cells"/>, a set that can be decided when the query
-		/// runs. Each cell follows the rules of <see cref="Cell{TCell}"/>.
+		/// runs. Each cell follows the rules of <see cref="Cell{TCell}(Func{IEnumerable{TSource},TCell},Func{TFor,string})"/>.
 		/// </summary>
 		/// <param name="cells">
 		/// The cell templates, read when the query is built: each execution reads the current set. They may not read the

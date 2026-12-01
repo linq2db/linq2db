@@ -56,11 +56,11 @@ namespace LinqToDB
 		/// <returns>Query producing one row per (source-row, unpivoted column).</returns>
 		[Pure, LinqTunnel]
 		public static IQueryable<TResult> Unpivot<TSource, TValue, TResult>(
-			this            IQueryable<TSource>                                source,
-			                UnpivotNulls                                       nulls,
-			[InstantHandle] Expression<Func<TSource, string, TValue, TResult>> resultSelector,
-			[InstantHandle] Expression<Func<TSource, TValue>>                  column,
-			[InstantHandle] params Expression<Func<TSource, TValue>>[]         columns)
+			this                IQueryable<TSource>                                source,
+			[SqlQueryDependent] UnpivotNulls                                       nulls,
+			[InstantHandle]     Expression<Func<TSource, string, TValue, TResult>> resultSelector,
+			[InstantHandle]     Expression<Func<TSource, TValue>>                  column,
+			[InstantHandle]     params Expression<Func<TSource, TValue>>[]         columns)
 		{
 			ArgumentNullException.ThrowIfNull(source);
 			ArgumentNullException.ThrowIfNull(resultSelector);
@@ -103,9 +103,9 @@ namespace LinqToDB
 		/// <returns>Query producing one row per (source-row, unpivoted column).</returns>
 		[Pure, LinqTunnel]
 		public static IQueryable<TResult> Unpivot<TSource, TValue, TResult>(
-			this            IQueryable<TSource>                                source,
-			[InstantHandle] Expression<Func<TSource, string, TValue, TResult>> resultSelector,
-			                params string[]                                    columnNames)
+			this                IQueryable<TSource>                                source,
+			[InstantHandle]     Expression<Func<TSource, string, TValue, TResult>> resultSelector,
+			[SqlQueryDependent] params string[]                                    columnNames)
 			=> Unpivot(source, UnpivotNulls.ExcludeNulls, resultSelector, columnNames);
 
 		/// <summary>
@@ -123,10 +123,10 @@ namespace LinqToDB
 		/// <returns>Query producing one row per (source-row, unpivoted column).</returns>
 		[Pure, LinqTunnel]
 		public static IQueryable<TResult> Unpivot<TSource, TValue, TResult>(
-			this            IQueryable<TSource>                                source,
-			                UnpivotNulls                                       nulls,
-			[InstantHandle] Expression<Func<TSource, string, TValue, TResult>> resultSelector,
-			                params string[]                                    columnNames)
+			this                IQueryable<TSource>                                source,
+			[SqlQueryDependent] UnpivotNulls                                       nulls,
+			[InstantHandle]     Expression<Func<TSource, string, TValue, TResult>> resultSelector,
+			[SqlQueryDependent] params string[]                                    columnNames)
 		{
 			ArgumentNullException.ThrowIfNull(source);
 			ArgumentNullException.ThrowIfNull(resultSelector);
@@ -150,8 +150,8 @@ namespace LinqToDB
 					row);
 			}
 
-			// The names reach the query as constants inside quoted lambdas, which the cache compares
-			// structurally, so the column set discriminates without a SqlQueryDependent array of its own.
+			// Called directly, the names reach the query as constants inside quoted lambdas, which the cache compares
+			// structurally. Written inline in a query, this method never runs; [SqlQueryDependent] keys the names there.
 			return Unpivot(source, nulls, resultSelector, selectors[0], selectors.Skip(1).ToArray());
 		}
 
@@ -193,10 +193,10 @@ namespace LinqToDB
 		/// <returns>Query producing one row per (source row, column group).</returns>
 		[Pure, LinqTunnel]
 		public static IQueryable<TResult> Unpivot<TSource, TValue, TResult>(
-			this            IQueryable<TSource>                                        source,
-			                UnpivotNulls                                               nulls,
-			[InstantHandle] Expression<Func<TSource, string, TValue, TValue, TResult>> resultSelector,
-			[InstantHandle] params (string name, Expression<Func<TSource, TValue>> column1, Expression<Func<TSource, TValue>> column2)[] groups)
+			this                IQueryable<TSource>                                        source,
+			[SqlQueryDependent] UnpivotNulls                                               nulls,
+			[InstantHandle]     Expression<Func<TSource, string, TValue, TValue, TResult>> resultSelector,
+			[InstantHandle]     params (string name, Expression<Func<TSource, TValue>> column1, Expression<Func<TSource, TValue>> column2)[] groups)
 		{
 			ArgumentNullException.ThrowIfNull(source);
 			ArgumentNullException.ThrowIfNull(resultSelector);
@@ -239,10 +239,10 @@ namespace LinqToDB
 		/// <returns>Query producing one row per (source row, column group).</returns>
 		[Pure, LinqTunnel]
 		public static IQueryable<TResult> Unpivot<TSource, TValue, TResult>(
-			this            IQueryable<TSource>                                                source,
-			                UnpivotNulls                                                       nulls,
-			[InstantHandle] Expression<Func<TSource, string, TValue, TValue, TValue, TResult>> resultSelector,
-			[InstantHandle] params (string name, Expression<Func<TSource, TValue>> column1, Expression<Func<TSource, TValue>> column2, Expression<Func<TSource, TValue>> column3)[] groups)
+			this                IQueryable<TSource>                                                source,
+			[SqlQueryDependent] UnpivotNulls                                                       nulls,
+			[InstantHandle]     Expression<Func<TSource, string, TValue, TValue, TValue, TResult>> resultSelector,
+			[InstantHandle]     params (string name, Expression<Func<TSource, TValue>> column1, Expression<Func<TSource, TValue>> column2, Expression<Func<TSource, TValue>> column3)[] groups)
 		{
 			ArgumentNullException.ThrowIfNull(source);
 			ArgumentNullException.ThrowIfNull(resultSelector);

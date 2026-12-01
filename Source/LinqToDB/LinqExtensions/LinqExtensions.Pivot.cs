@@ -28,7 +28,7 @@ namespace LinqToDB
 		/// again.
 		/// </param>
 		/// <returns>
-		/// A builder to add cells to with <see cref="PivotBuilder{TSource,TFor}.Cell{TCell}"/> or
+		/// A builder to add cells to with <see cref="PivotBuilder{TSource,TFor}.Cell{TCell}(Func{IEnumerable{TSource},TCell},Func{TFor,string})"/> or
 		/// <see cref="PivotBuilder{TSource,TFor}.Cells"/>, ended by <see cref="PivotBuilder{TSource,TFor}.AsDictionary"/>,
 		/// <see cref="PivotBuilder{TSource,TFor}.AsDynamic"/> or <see cref="PivotBuilder{TSource,TFor}.Select{T}"/>.
 		/// </returns>

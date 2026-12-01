@@ -21,10 +21,13 @@ namespace LinqToDB
 	/// <c>cells[name]</c> on this type returns <see langword="null"/>. Read as <see langword="dynamic"/>, a name no cell
 	/// carries throws the runtime binder's exception.
 	/// <para>
-	/// Where a query needs SQL - a filter, an ordering, a grouping key, <c>Distinct</c>, a set operation, an aggregate, an unpivot column -
-	/// <c>row.Cells.Get&lt;decimal?&gt;("Y2010")</c> and <c>(decimal?)row.Cells["Y2010"]</c> read the cell's column, converted to
-	/// the type the read names, when the member is typed <see cref="PivotCells"/>; a name no cell carries is an error there.
-	/// A plain projection reads the materialized cells as documented on each member. A member typed
+	/// Inside a query - a projection, a filter, an ordering, a grouping key, <c>Distinct</c>, a set operation, an
+	/// aggregate, an unpivot column - <c>row.Cells.Get&lt;decimal?&gt;("Y2010")</c> and <c>(decimal?)row.Cells["Y2010"]</c>
+	/// read the cell's column, converted to the type the read names, when the member is typed <see cref="PivotCells"/>.
+	/// A projected read and a later filter on it therefore see one value, and cells an outer join left out read
+	/// <see langword="null"/>. A name no cell carries and a type the cell has no conversion to are errors there. A cell
+	/// that builds an object is materialized by a projection and is an error where SQL has to read it, as in a filter.
+	/// The members below describe reads of a materialized object. A member typed
 	/// <see cref="IReadOnlyDictionary{TKey,TValue}"/> reaches the interface's indexer, which is not translated: cast it,
 	/// <c>((PivotCells)row.Cells).Get&lt;decimal?&gt;("Y2010")</c>, or read it as <c>Sql.Property&lt;decimal?&gt;(row.Cells, "Y2010")</c>.
 	/// </para>
