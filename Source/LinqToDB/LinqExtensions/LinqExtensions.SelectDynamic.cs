@@ -18,6 +18,30 @@ namespace LinqToDB
 	public static partial class LinqExtensions
 	{
 		/// <summary>
+		/// Projects <paramref name="staticSelector"/> and one column per entry of <paramref name="keys"/>, each named by its
+		/// key's invariant string form. See
+		/// <see cref="SelectDynamic{TSource,TKey,TCell,TResult}(IQueryable{TSource},Expression{Func{TSource,TResult}},IEnumerable{TKey},Expression{Func{TSource,TKey,TCell}},Func{TKey,string})"/>.
+		/// </summary>
+		/// <typeparam name="TSource">Source record type.</typeparam>
+		/// <typeparam name="TKey">Type of the runtime keys driving the column set.</typeparam>
+		/// <typeparam name="TCell">Type of a generated column's value.</typeparam>
+		/// <typeparam name="TResult">Result record type; must have a dynamic column setter.</typeparam>
+		/// <param name="source">Source query.</param>
+		/// <param name="staticSelector">Projection for the statically known members of <typeparamref name="TResult"/>.</param>
+		/// <param name="keys">The runtime key set. One output column is generated per key.</param>
+		/// <param name="valueTemplate">Per-column value expression, parameterized by the key.</param>
+		/// <returns>Query producing <typeparamref name="TResult"/> with one dynamic column per key.</returns>
+		// Two overloads rather than an optional name selector: C# before 14 rejects an optional argument in an expression tree (CS0854).
+		[Pure, LinqTunnel]
+		public static IQueryable<TResult> SelectDynamic<TSource, TKey, TCell, TResult>(
+			this            IQueryable<TSource>                    source,
+			[InstantHandle] Expression<Func<TSource, TResult>>     staticSelector,
+			[CompiledQueryDependent]
+			[InstantHandle] IEnumerable<TKey>                      keys,
+			[InstantHandle] Expression<Func<TSource, TKey, TCell>> valueTemplate)
+			=> SelectDynamic(source, staticSelector, keys, valueTemplate, null);
+
+		/// <summary>
 		/// Projects <paramref name="staticSelector"/> and, in addition, one column per entry of
 		/// <paramref name="keys"/> into <typeparamref name="TResult"/>'s dynamic column store. The column set is therefore decided when the query
 		/// is built rather than at compile time, while every expression stays statically typed:
@@ -46,7 +70,7 @@ namespace LinqToDB
 		/// is not supported yet (issue #5953).
 		/// </param>
 		/// <param name="nameSelector">
-		/// Maps a key to the store key of the generated column. Defaults to the invariant string form of the key.
+		/// Maps a key to the store key of the generated column; <see langword="null"/> uses the invariant string form of the key.
 		/// Evaluated once per key each time the call runs; the resulting names take part in the query cache key.
 		/// Written in a sub-query, the selector's own state is compared instead: every value it reads is evaluated when
 		/// the query is built and again at each cache lookup, whether or not the selector reaches it, and a captured
@@ -72,7 +96,7 @@ namespace LinqToDB
 			[InstantHandle] IEnumerable<TKey>                      keys,
 			[InstantHandle] Expression<Func<TSource, TKey, TCell>> valueTemplate,
 			[CompiledQueryDependent]
-			[InstantHandle] Func<TKey, string>?                    nameSelector = null)
+			[InstantHandle] Func<TKey, string>?                    nameSelector)
 		{
 			ArgumentNullException.ThrowIfNull(source);
 			ArgumentNullException.ThrowIfNull(staticSelector);

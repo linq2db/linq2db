@@ -4356,8 +4356,8 @@ namespace Tests.Linq
 		}
 
 		/// <summary>
-		/// No pivot or unpivot API takes an optional argument: they are called inside expression trees, where C# before 14
-		/// rejects one (CS0854), and the tests compile as C# 14.
+		/// No pivot, unpivot or dynamic-select API takes an optional argument: they are called inside expression trees,
+		/// where C# before 14 rejects one (CS0854), and the tests compile as C# 14.
 		/// </summary>
 		[Test]
 		public void PivotApiTakesNoOptionalArgument()
@@ -4368,7 +4368,7 @@ namespace Tests.Linq
 				.Concat(typeof(PivotCells).GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly))
 				.Concat(typeof(LinqExtensions)
 					.GetMethods(BindingFlags.Public | BindingFlags.Static)
-					.Where(m => m.Name is nameof(LinqExtensions.Pivot) or nameof(LinqExtensions.Unpivot)));
+					.Where(m => m.Name is nameof(LinqExtensions.Pivot) or nameof(LinqExtensions.Unpivot) or nameof(LinqExtensions.SelectDynamic)));
 
 			methods
 				.SelectMany(m => m.GetParameters())
