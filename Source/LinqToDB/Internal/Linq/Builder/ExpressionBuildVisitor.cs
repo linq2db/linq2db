@@ -4059,7 +4059,7 @@ namespace LinqToDB.Internal.Linq.Builder
 						width = value is uint u && u <= int.MaxValue || value is long l && l is >= int.MinValue and <= int.MaxValue ? 4 : 8;
 						return true;
 
-					case double d when Math.Abs(d) < 1e15 && Math.Truncate(d) == d:
+					case double d when Math.Abs(d) < FloatingPointHelper.Double1E15 && Math.Truncate(d) == d:
 						width = d is >= int.MinValue and <= int.MaxValue ? 4 : 8;
 						return true;
 
