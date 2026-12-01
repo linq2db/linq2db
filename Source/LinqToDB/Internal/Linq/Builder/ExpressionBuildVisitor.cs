@@ -2710,13 +2710,14 @@ namespace LinqToDB.Internal.Linq.Builder
 				&& !node.Operand.Type.IsNullableOrReferenceType;
 		}
 
-		// A cell read where SQL is required - a filter, an ordering - is the dynamic column the pivot generated, as
-		// Sql.Property reads it. A projection keeps the in-memory read, and a receiver the client holds stays a value.
+		// A cell read where SQL is required - a filter, an ordering, a set operation's branch - is the dynamic column the
+		// pivot generated, as Sql.Property reads it. A projection keeps the in-memory read, and a receiver the client holds
+		// stays a value. A branch kept in memory would carry the cell name as a column of its own.
 		bool TryGetPivotCellRead(MethodCallExpression call, Type cellType, [NotNullWhen(true)] out Expression? cellRead)
 		{
 			cellRead = null;
 
-			if (_buildPurpose is not BuildPurpose.Sql
+			if (!(_buildPurpose is BuildPurpose.Sql || _buildPurpose is BuildPurpose.Expression && _buildFlags.HasFlag(BuildFlags.ForSetProjection))
 				|| call.Object is not { } cells
 				|| Builder.CanBeEvaluatedOnClient(cells)
 				|| !Builder.CanBeEvaluatedOnClient(call.Arguments[0]))

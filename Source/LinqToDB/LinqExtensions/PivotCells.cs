@@ -21,7 +21,7 @@ namespace LinqToDB
 	/// <c>cells[name]</c> on this type returns <see langword="null"/>. Read as <see langword="dynamic"/>, a name no cell
 	/// carries throws the runtime binder's exception.
 	/// <para>
-	/// Where a query needs SQL - a filter, an ordering, a grouping key, <c>Distinct</c>, an aggregate, an unpivot column -
+	/// Where a query needs SQL - a filter, an ordering, a grouping key, <c>Distinct</c>, a set operation, an aggregate, an unpivot column -
 	/// <c>row.Cells.Get&lt;decimal?&gt;("Y2010")</c> and <c>(decimal?)row.Cells["Y2010"]</c> read the cell's column, converted to
 	/// the type the read names, when the member is typed <see cref="PivotCells"/>; a name no cell carries is an error there.
 	/// A plain projection reads the materialized cells as documented on each member. A member typed
