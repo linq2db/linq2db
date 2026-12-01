@@ -30,8 +30,10 @@ description: Guidance for LINQ to DB (linq2db), the .NET LINQ-to-SQL library, ma
    `[PrimaryKey]` or `[Identity]` is silently not mapped (`IsColumnAttributeRequired` defaults to true).
    Without `[Table]`, every public property or field of a scalar type (not an entity or a collection) maps by
    name.
-2. **Lifetime.** Build `DataOptions` and a custom `MappingSchema` once: options that get a new schema,
-   interceptor or delegate per call miss the query cache. Temp tables and session state need one open
+2. **Lifetime.** Build `DataOptions` once. Equal options rebuilt per call share cached queries (interceptors
+   count by type, delegates by method), but `UseBeforeConnectionOpened` / `UseAfterConnectionOpened` called per
+   call make every query a cache miss and are never released; for per-call connection setup add a
+   `ConnectionInterceptor` with `db.AddInterceptor(...)`. Temp tables and session state need one open
    connection: use `DataConnection` (a `DataContext` only with `SetKeepConnectionAlive(true)`). A
    `TransactionScope` must exist before the connection opens; otherwise use `db.BeginTransaction()`.
 3. **No silent client evaluation.** A call with no SQL translation in `Where`, `OrderBy`, `GroupBy` or a join
@@ -47,7 +49,8 @@ description: Guidance for LINQ to DB (linq2db), the .NET LINQ-to-SQL library, ma
 ## Recent changes
 
 APIs added in 6.4 and later postdate most model training data: window functions, eager-loading strategies,
-keyed query filters, `Upsert`, `NULLS FIRST/LAST`, durations, combined commands. See
+keyed query filters, `Upsert`, `NULLS FIRST/LAST`, durations, combined commands, the eager-load transaction
+options (6.7). See
 [references/recent-changes.md](references/recent-changes.md).
 
 ## References

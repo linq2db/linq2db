@@ -30,4 +30,8 @@ db.GetTable<Ticket>().OrderBy(t => t.DueDate, Sql.NullsPosition.Last);
   column, so the instance can be updated again.
 - 6.6 `UseCombinedCommands(true)` sends an eager load in one round trip.
 - 6.6 a nullable comparison used as a value (`IsOne = p.Value1 == 1`) is `false`, not `NULL`, when an operand is
-  `NULL`; an eager load outside a transaction reads all parent rows before returning the first one.
+  `NULL`; an eager load outside a transaction of yours reads all parent rows before returning the first one.
+- 6.7 an eager load opens its own transaction (provider default level, `RepeatableRead` on SQL Server).
+  `UseEagerLoadingTransaction(false)` turns it off (against deadlocks; reads are then not consistent),
+  `UseEagerLoadingIsolationLevel(IsolationLevel.ReadCommitted)` changes the level. Parent rows are still read to
+  the end first.
