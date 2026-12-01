@@ -16,6 +16,10 @@
 		<Title>Linq to DB extensions for NHibernate 5.x</Title>
 		<Description>Allows to execute Linq to DB (linq2db) queries in NHibernate context.</Description>
 		<Product>$(Title)</Product>
+
+		<PackageVersion>$(Version)</PackageVersion>
+		<PackageVersion Condition=" '$(ApplyVersionSuffix)' == 'true' ">$(PackageVersion)$(VersionSuffix)</PackageVersion>
+
 		<PackageTags>$(PackageTags);nhibernate;NHibernate;ORM</PackageTags>
 	</PropertyGroup>
 
