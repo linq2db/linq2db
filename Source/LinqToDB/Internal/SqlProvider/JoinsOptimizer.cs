@@ -32,7 +32,7 @@ namespace LinqToDB.Internal.SqlProvider
 					RemoveUnusedJoinsFromExistsSubquery(existsQuery, evaluationContext);
 			}
 
-			RemoveUnusedLeftJoins(statement, evaluationContext, ignoreJoinCardinality: false);
+			RemoveUnusedLeftJoins(statement, evaluationContext);
 
 			statement = RemoveDuplicateJoins(statement);
 
@@ -78,19 +78,17 @@ namespace LinqToDB.Internal.SqlProvider
 
 		/// <summary>
 		/// Removes left joins if they doesn't change query cardinality and joined tables not used in query.
-		/// With <paramref name="ignoreJoinCardinality"/> also removes joins that can multiply rows
-		/// (used for EXISTS subqueries, where only row presence is observed).
 		/// </summary>
-		void RemoveUnusedLeftJoins(IQueryElement element, EvaluationContext evaluationContext, bool ignoreJoinCardinality)
+		void RemoveUnusedLeftJoins(SqlStatement statement, EvaluationContext evaluationContext)
 		{
-			element.Visit((this_: this, statement: element, evaluationContext, ignoreJoinCardinality), static (ctx, e) =>
+			statement.Visit((this_: this, statement, evaluationContext), static (ctx, e) =>
 			{
 				if (e is SqlTableSource source)
 				{
 					// detect unused LEFT joins that doesn't change query cardinality and remove them
 					for (var index = source.Joins.Count - 1; index >= 0; index--)
 					{
-						if (ctx.this_.CanRemoveLeftJoin(ctx.statement, source.Joins[index], ctx.evaluationContext, ctx.ignoreJoinCardinality))
+						if (ctx.this_.CanRemoveLeftJoin(ctx.statement, source.Joins[index], ctx.evaluationContext, ignoreJoinCardinality: false))
 							source.Joins.RemoveAt(index);
 					}
 				}
