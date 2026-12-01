@@ -223,7 +223,7 @@ namespace LinqToDB.Internal.SqlProvider
 
 				if (mergeSource.SourceFields.Count == 0)
 				{
-					Convert(StringBuilder, "Unused", ConvertType.NameToQueryField);
+					Convert(StringBuilder, PlaceholderColumnName, ConvertType.NameToQueryField);
 				}
 				else
 				{
@@ -314,7 +314,7 @@ namespace LinqToDB.Internal.SqlProvider
 					if (RequiresConstantColumnAliases || i == 0)
 					{
 						StringBuilder.Append(" AS ");
-						Convert(StringBuilder, "Unused", ConvertType.NameToQueryField);
+						Convert(StringBuilder, PlaceholderColumnName, ConvertType.NameToQueryField);
 					}
 				}
 				else
@@ -359,7 +359,7 @@ namespace LinqToDB.Internal.SqlProvider
 			if (merge.Source.SourceFields.Count == 0)
 			{
 				StringBuilder.Append("1 AS ");
-				Convert(StringBuilder, "Unused", ConvertType.NameToQueryField);
+				Convert(StringBuilder, PlaceholderColumnName, ConvertType.NameToQueryField);
 			}
 			else
 			{
