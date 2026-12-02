@@ -45,7 +45,7 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 
 		/// <summary>
 		/// <c>SWITCHOFFSET</c> and <c>TODATETIMEOFFSET</c> arrived with <c>datetimeoffset</c> in 2008, so every kind
-		/// has a fixed-offset form from there, seven years before a named zone has one.
+		/// has a fixed-offset form from there, before a named zone has one.
 		/// </summary>
 		public override bool CanLowerFixedOffsetConversion(SqlTimeZoneConversionKind kind)
 			=> _sqlServerVersion >= SqlServerVersion.v2008;
