@@ -179,9 +179,18 @@ namespace Tests.Exceptions
 		{
 			using var sc  = new ThreadHopsScope(hops);
 
+			// deep enough that three threads cannot finish it, so hops 0..2 must throw
 			var iterations = OperatingSystem.IsLinux()
 				? 300_000
 				: 30_000;
+
+			// The success case needs a depth that takes several hops, not one that nearly fills all 11 threads:
+			// the stack one level costs depends on what tiered PGO inlined into the shared BCL
+			// ExpressionVisitor.VisitMethodCall / VisitArguments, so the full depth had almost no headroom.
+			if (hops is 10)
+			{
+				iterations /= 2;
+			}
 
 			var mi = MethodHelper.GetMethodInfo(Call);
 			var expr = Expression.Call(mi, Expression.Constant(null, typeof(object)));
