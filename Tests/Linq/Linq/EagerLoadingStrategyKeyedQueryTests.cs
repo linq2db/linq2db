@@ -1708,7 +1708,11 @@ namespace Tests.Linq
 
 		#region Detail reshaped before its terminal Select — the Select no longer reads a department row
 
+		// HANA's LATERAL only correlates to a base-table field, and KeyedQuery correlates these collections to the
+		// literal VALUES key set — the limitation linq2db#5940 tracks.
 		[Test]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "non-field expression with LATERAL")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "non-field expression with LATERAL")]
 		public void Select_KeyedQuery_DetailReshapedBeforeTerminalSelect(
 			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
 		{
