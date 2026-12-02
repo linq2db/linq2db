@@ -2753,7 +2753,9 @@ namespace Tests.Linq
 			try
 			{
 				// A client that does not keep the session would pass without reaching it.
-				db.Execute<string>("SELECT timezone()").ShouldBe("Asia/Tokyo");
+				var sessionZone = db.Execute<string>("SELECT timezone()");
+
+				sessionZone.ShouldBe("Asia/Tokyo");
 
 				var zoned = table
 					.Select(r => new
