@@ -22,8 +22,8 @@ namespace Tests.Linq
 		sealed class ZonedRow
 		{
 			// YDB requires one on every table, and this fixture's gate does not exclude it.
-			[PrimaryKey] public int        Id  { get; set; }
-			[Column] public DateTimeOffset Dto { get; set; }
+			[PrimaryKey] public int            Id  { get; set; }
+			[Column]     public DateTimeOffset Dto { get; set; }
 		}
 
 		// 12:00 +00:40 is 11:20 UTC. The forty-minute offset is deliberate and is the whole point of the fixture:
@@ -42,7 +42,7 @@ namespace Tests.Linq
 		[Table]
 		sealed class StampRow
 		{
-			[PrimaryKey]                           public int            Id  { get; set; }
+			[PrimaryKey]                            public int            Id  { get; set; }
 			[Column(DataType = DataType.DateTime2)] public DateTimeOffset Dto { get; set; }
 		}
 
