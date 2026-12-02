@@ -14,6 +14,19 @@ Old API consider empty source list as noop operation and returns 0 without reque
 
 Exception: Oracle, Sybase and SAP HANA implementations still use noop approach due to too aggressive type checking.
 
+Old API on SQL Server inserted identity column values from the source. New API generates them, unless the merge calls [KeepIdentity](merge-api-description.md#keepidentity) (old API methods have overloads with a `keepIdentity` parameter for the same purpose):
+
+```cs
+db.GetTable<T>()
+    .Merge()
+    .Using(source)
+    .OnTargetKey()
+    .KeepIdentity()
+    .UpdateWhenMatched()
+    .InsertWhenNotMatched()
+    .Merge();
+```
+
 ## Code migration
 
 Old API has 4x2 Merge methods. One method accepts target table as first parameter, another - `DataConnection` instance. New API works only with tables as target so you will need to get table from data connection using following code:
