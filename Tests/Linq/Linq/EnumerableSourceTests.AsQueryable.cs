@@ -676,6 +676,36 @@ namespace Tests.Linq
 			byData.ShouldContain("'Data 7777'");
 		}
 
+		// Query-cache behaviour, independent of the provider: SQLite runs it without a server.
+		[Test, QueryCacheTest]
+		public void AsQueryable_Parameterize_ExceptCapturedSelector_FreshEqualSelectorHits(
+			[IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var rows = BuildParamRows(2, seed: 7777);
+
+			IQueryable<ParamRow> BuildQuery(Expression<Func<ParamRow, object?>> selector) => rows.AsQueryable(db, b => b
+				.Parameterize()
+				.Except(selector));
+
+			_ = BuildQuery(p => p.Id)
+				.ToSqlQuery();
+
+			var second    = BuildQuery(p => p.Id);
+			var cacheMiss = second.GetCacheMissCount();
+
+			var sql = second
+				.ToSqlQuery()
+				.Sql;
+
+			second
+				.GetCacheMissCount()
+				.ShouldBe(cacheMiss);
+
+			sql.ShouldNotContain("'Data 7777'");
+		}
+
 		// Compiled-query reuse, independent of the provider: SQLite runs it without a server.
 		[Test]
 		public void AsQueryable_Compiled_ExceptSelectorArgument(

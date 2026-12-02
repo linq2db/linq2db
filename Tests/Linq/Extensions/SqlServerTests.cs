@@ -1153,6 +1153,52 @@ namespace Tests.Extensions
 			byChild.ShouldContain("IX_ChildIndex([ChildID])");
 		}
 
+		// ForceSeek is a SQL Server 2012+ table hint, and only SQL Server renders the selected columns; direct contexts
+		// only, as the filter lives in a mapping schema built for this test.
+		[Test, QueryCacheTest]
+		public void WithForceSeekCapturedColumnsInQueryFilterFunctionFreshEqualArrayHitsTest([IncludeDataSources(TestProvName.AllSqlServer2012Plus)] string context)
+		{
+			var current = new Expression<Func<Child, object>>[] { c => c.ParentID };
+
+			var ms = new MappingSchema();
+
+			new FluentMappingBuilder(ms)
+				.Entity<Parent>()
+				.HasQueryFilter((q, dc) =>
+				{
+					// Each evaluation of the filter captures the array in a closure of its own.
+					var columns = current;
+
+					return q.Where(p => dc
+						.GetTable<Child>()
+						.AsSqlServer()
+						.WithForceSeek("IX_ChildIndex", columns)
+						.Any(c => c.ParentID == p.ParentID));
+				})
+				.Build();
+
+			using var db = GetDataContext(context, ms);
+
+			_ = db
+				.GetTable<Parent>()
+				.ToSqlQuery();
+
+			current = new Expression<Func<Child, object>>[] { c => c.ParentID };
+
+			var second    = db.GetTable<Parent>();
+			var cacheMiss = second.GetCacheMissCount();
+
+			var sql = second
+				.ToSqlQuery()
+				.Sql;
+
+			second
+				.GetCacheMissCount()
+				.ShouldBe(cacheMiss);
+
+			sql.ShouldContain("IX_ChildIndex([ParentID])");
+		}
+
 		// ForceSeek is a SQL Server 2012+ table hint, and only SQL Server renders the selected columns; the SQL text is
 		// built on the client, so the remote contexts add nothing.
 		[Test]
