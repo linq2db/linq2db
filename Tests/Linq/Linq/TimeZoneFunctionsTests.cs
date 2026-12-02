@@ -2730,7 +2730,10 @@ namespace Tests.Linq
 		/// UTC. What meets a zone-less value built or parsed in the session does not, and is not asserted here.
 		/// </summary>
 		[Test]
-		public void ZoneReadingsHoldInAnotherSessionZone([IncludeDataSources(false, ProviderName.ClickHouseOctonica)] string context)
+		public void ZoneReadingsHoldInAnotherSessionZone(
+			// ClickHouse.MySql reads the stored value itself in the session's zone (20:20 for 11:20 under Tokyo), so
+			// there is no round trip to compare with.
+			[IncludeDataSources(false, ProviderName.ClickHouseOctonica, ProviderName.ClickHouseDriver)] string context)
 		{
 			var zone = PragueZone(context);
 
@@ -2749,6 +2752,9 @@ namespace Tests.Linq
 
 			try
 			{
+				// A client that does not keep the session would pass without reaching it.
+				db.Execute<string>("SELECT timezone()").ShouldBe("Asia/Tokyo");
+
 				var zoned = table
 					.Select(r => new
 					{
