@@ -720,6 +720,7 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6507")]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_LeadLag)]
 		public void WindowSubqueryLeftJoinMethod([SupportsAnalyticFunctionsContext] string context)
 		{
 			var data = WindowFunctionTestEntity.Seed();
@@ -742,6 +743,7 @@ namespace Tests.Linq
 
 		// The same subquery through an inner join.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6507")]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_LeadLag)]
 		public void WindowSubqueryInnerJoinMethod([SupportsAnalyticFunctionsContext] string context)
 		{
 			var data = WindowFunctionTestEntity.Seed();
@@ -763,6 +765,7 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6507")]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_LeadLag)]
 		public void WindowSubqueryGroupJoinDefaultIfEmpty([SupportsAnalyticFunctionsContext] string context)
 		{
 			var data = WindowFunctionTestEntity.Seed();
@@ -785,6 +788,7 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6507")]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_LeadLag)]
 		public void WindowSubqueryWhereDefaultIfEmpty([SupportsAnalyticFunctionsContext] string context)
 		{
 			var data = WindowFunctionTestEntity.Seed();
@@ -807,6 +811,7 @@ namespace Tests.Linq
 
 		// The same subquery read through a correlated subquery in the projection.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6507")]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_LeadLag)]
 		public void WindowSubqueryCorrelatedInSelect([SupportsAnalyticFunctionsContext] string context)
 		{
 			var data = WindowFunctionTestEntity.Seed();
@@ -898,6 +903,8 @@ namespace Tests.Linq
 
 		// Outer rows without a match read NULL for every window column.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6507")]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_LeadLag)]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = "each equality predicate argument must depend on exactly one JOIN input")]
 		public void WindowSubqueryLeftJoinMethodNonMatching([SupportsAnalyticFunctionsContext] string context)
 		{
 			var data = WindowFunctionTestEntity.Seed();
@@ -926,6 +933,11 @@ namespace Tests.Linq
 
 		// UPDATE … FROM a left-joined window projection writes the values computed over the whole table.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6507")]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ActiveIssue(Configuration = TestProvName.AllAccessLibRed, ErrorTypeName = "System.InvalidOperationException",
+			ErrorMessage = "Column 'r.RowNumber' was not found",
+			Details = "no-issue: LibRed does not resolve a column of the derived table joined to UPDATE in its SET clause - UPDATE [t_1] LEFT JOIN (SELECT ...) [r] ON ... SET ... = [r].[RowNumber] fails with \"Column 'r.RowNumber' was not found\". LibRed.Ado 11.0.0-beta.1; re-check when a newer LibRed ships.")]
 		public void WindowSubqueryLeftJoinMethodUpdate([SupportsAnalyticFunctionsContext] string context)
 		{
 			var data = WindowFunctionTestEntity.Seed();
@@ -957,6 +969,7 @@ namespace Tests.Linq
 		// SelectMany without a result selector returns the collection's own projection. The outer filter keeps the test
 		// discriminating: a window computed over the join result would number the matched rows only.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6507")]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_LeadLag)]
 		public void WindowSubquerySelectManyWithoutResultSelector([SupportsAnalyticFunctionsContext] string context)
 		{
 			var data = WindowFunctionTestEntity.Seed();
@@ -978,6 +991,7 @@ namespace Tests.Linq
 		// Window values nested in inner objects, read member by member and as a whole object, through a left join and
 		// through SelectMany without a result selector.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6507")]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_LeadLag)]
 		public void WindowSubqueryNestedProjection([SupportsAnalyticFunctionsContext] string context)
 		{
 			var data = WindowFunctionTestEntity.Seed();
@@ -1041,6 +1055,7 @@ namespace Tests.Linq
 		// Window values passed to a positional record constructor, through a left join and through SelectMany without a
 		// result selector.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6507")]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_LeadLag)]
 		public void WindowSubqueryPositionalRecord([SupportsAnalyticFunctionsContext] string context)
 		{
 			var data = WindowFunctionTestEntity.Seed();
@@ -1082,6 +1097,7 @@ namespace Tests.Linq
 
 		// The window member re-projected by a Select placed after the correlated filter.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6507")]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_LeadLag)]
 		public void WindowSubqueryReprojectedAfterFilter([SupportsAnalyticFunctionsContext] string context)
 		{
 			var data = WindowFunctionTestEntity.Seed();
