@@ -30,6 +30,9 @@ namespace Tests.Linq
 		{
 			[PrimaryKey] public int Id { get; set; }
 
+			[Association(ThisKey = nameof(Id), OtherKey = nameof(SetChild.ParentId))]
+			public List<SetChild> Children { get; set; } = null!;
+
 			public static readonly SetParent[] Data = Enumerable.Range(1, 4).Select(i => new SetParent { Id = i }).ToArray();
 		}
 
@@ -38,6 +41,9 @@ namespace Tests.Linq
 		{
 			[PrimaryKey] public int Id       { get; set; }
 			[Column]     public int ParentId { get; set; }
+
+			[Association(ThisKey = nameof(ParentId), OtherKey = nameof(SetParent.Id))]
+			public SetParent? Parent { get; set; }
 
 			// parent p owns p rows with ids p * 10 .. p * 10 + p - 1, so Id / 10 == ParentId
 			public static readonly SetChild[] Data = Enumerable.Range(1, 4)
@@ -358,6 +364,158 @@ namespace Tests.Linq
 
 			Format(result, r => r.K * 10 + r.P, r => r.Kids2).ShouldBe(["10:10", "20:20", "21:21", "30:30,32", "31:31", "40:40,42", "41:41,43"]);
 			result.All(r => r.Kids.Count == r.K).ShouldBeTrue();
+		}
+
+		// A computed member read back above the DISTINCT is the column the DISTINCT list already has for it: the list
+		// carries the value once, and the DISTINCT computes it once.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		public void DistinctComputedMemberIsListedOnce([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tp = db.CreateLocalTable(SetParent.Data);
+			using var tc = db.CreateLocalTable(SetChild.Data);
+
+			var doubled = tc
+				.Select(c => new { K = c.Id / 10 })
+				.Distinct()
+				.Select(x => x.K * 2);
+
+			doubled.ToList().OrderBy(k => k).ShouldBe([2, 4, 6, 8]);
+			DistinctColumnCounts(doubled).ShouldAllBe(n => n == 1);
+
+			var conditional = tc
+				.Select(c => new { c.ParentId, K = c.Id == 10 ? (int?)null : c.Id / 10 })
+				.Distinct()
+				.Select(x => new { x.ParentId, K = x.K ?? 0 });
+
+			conditional.ToList()
+				.Select(r => r.ParentId.ToString(CultureInfo.InvariantCulture) + ":" + r.K.ToString(CultureInfo.InvariantCulture))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1:0", "2:2", "3:3", "4:4"]);
+			DistinctColumnCounts(conditional).ShouldAllBe(n => n == 2);
+
+			var contained = tp
+				.Where(p => tc.Select(c => new { K = c.Id / 20 }).Distinct().Select(x => x.K).Contains(p.Id))
+				.Select(p => p.Id);
+
+			contained.ToList().OrderBy(id => id).ShouldBe([1, 2]);
+			DistinctColumnCounts(contained).ShouldAllBe(n => n == 1);
+		}
+
+		// A value computed only from values the DISTINCT list holds as they are - the not-null test of a listed entity,
+		// which the eager load of its association reads - is computed above the DISTINCT, not added to its list.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		public void DistinctEntityThenAssociationCollection([DataSources] string context, [ValueSource(nameof(Strategies))] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tp = db.CreateLocalTable(SetParent.Data);
+			using var tc = db.CreateLocalTable(SetChild.Data);
+
+			var query = tc
+				.LoadWith(c => c.Parent!.Children)
+				.Select(c => new { Child = c, c.Parent })
+				.Distinct();
+
+			query.ToList()
+				.Select(r => r.Child.Id.ToString(CultureInfo.InvariantCulture) + ":" + r.Parent!.Children.Count.ToString(CultureInfo.InvariantCulture))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(SetChild.Data.Select(c => c.Id.ToString(CultureInfo.InvariantCulture) + ":" + c.ParentId.ToString(CultureInfo.InvariantCulture)).OrderBy(s => s, StringComparer.Ordinal));
+
+			// SetChild.Id, SetChild.ParentId, SetParent.Id
+			DistinctColumnCounts(query).ShouldAllBe(n => n == 3);
+		}
+
+		static int[] DistinctColumnCounts<T>(IQueryable<T> query)
+		{
+			return query.EnumQueries().Where(q => q.Select.IsDistinct).Select(q => q.Select.Columns.Count).ToArray();
+		}
+
+		// A computed member that uses a parameter of a compiled query is its DISTINCT column too: the parameter is part
+		// of the value, and the compiled query returns the rows the same query returns when it is not compiled.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		public void CompiledDistinctComputedMemberThenCollection([DataSources] string context, [ValueSource(nameof(AllStrategies))] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tc = db.CreateLocalTable(SetChild.Data);
+
+			var query = CompiledQuery.Compile((IDataContext dc, int divisor) => dc.GetTable<SetChild>()
+				.Select(c => new { K = c.Id / divisor })
+				.Distinct()
+				.Select(x => new { x.K, Kids = dc.GetTable<SetChild>().Where(c => c.ParentId == x.K).Select(c => c.Id).ToList() }));
+
+			Format(query(db, 10).ToList(), r => r.K, r => r.Kids).ShouldBe(AllKeys);
+			Format(query(db, 20).ToList(), r => r.K, r => r.Kids).ShouldBe(["0:", "1:10", "2:20,21"]);
+		}
+
+		// A correlated aggregate as the computed member: its lambda is part of the value. Two parents count the same.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		public void DistinctCorrelatedAggregateMemberThenCollection([DataSources] string context, [ValueSource(nameof(AllStrategies))] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tp = db.CreateLocalTable(SetParent.Data);
+			using var tc = db.CreateLocalTable(SetChild.Data);
+
+			var result = tc
+				.Select(c => new { N = tp.Count(p => p.Id * 2 <= c.ParentId) })
+				.Distinct()
+				.Select(x => new { x.N, Kids = tc.Where(c => c.ParentId == x.N).Select(c => c.Id).ToList() })
+				.ToList();
+
+			Format(result, r => r.N, r => r.Kids).ShouldBe(["0:", "1:10", "2:20,21"]);
+		}
+
+		// A DISTINCT over a computed member of another DISTINCT: each level reads the values of the level below from
+		// its list.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		public void TwoDistinctLevelsThenCollection([DataSources] string context, [ValueSource(nameof(AllStrategies))] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tc = db.CreateLocalTable(SetChild.Data);
+
+			var result = tc
+				.Select(c => new { K = c.Id / 10, M = c.Id % 2 })
+				.Distinct()
+				.Select(x => new { K2 = x.K / 2 })
+				.Distinct()
+				.Select(x => new { x.K2, Kids = tc.Where(c => c.ParentId / 2 == x.K2).Select(c => c.Id).ToList() })
+				.ToList();
+
+			Format(result, r => r.K2, r => r.Kids).ShouldBe(["0:10", "1:20,21,30,31,32", "2:40,41,42,43"]);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		public void DistinctComputedMemberThenOrderByThenCollection([DataSources] string context, [ValueSource(nameof(Strategies))] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tc = db.CreateLocalTable(SetChild.Data);
+
+			var result = tc
+				.Select(c => new { K = c.Id / 10 })
+				.Distinct()
+				.OrderBy(x => x.K)
+				.Select(x => new { x.K, Kids = tc.Where(c => c.ParentId == x.K).Select(c => c.Id).ToList() })
+				.ToList();
+
+			Format(result, r => r.K, r => r.Kids).ShouldBe(AllKeys);
+		}
+
+		// The same with CteUnion, which builds the parent rows as a CTE and keeps the ordering in it: the ordering is
+		// rebuilt there from the operands of the computed member, and the operand joins the DISTINCT list.
+		[Test]
+		[ActiveIssue(Details = "CteUnion: an ordering over a computed DISTINCT member is rebuilt from its operands in the parent CTE", ErrorType = typeof(ShouldAssertException))]
+		public void DistinctComputedMemberThenOrderByThenCollectionCteUnion([DataSources] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
+			using var tc = db.CreateLocalTable(SetChild.Data);
+
+			var result = tc
+				.Select(c => new { K = c.Id / 10 })
+				.Distinct()
+				.OrderBy(x => x.K)
+				.Select(x => new { x.K, Kids = tc.Where(c => c.ParentId == x.K).Select(c => c.Id).ToList() })
+				.ToList();
+
+			Format(result, r => r.K, r => r.Kids).ShouldBe(AllKeys);
 		}
 
 		// The other set-semantic operators already read the key from their own output; these keep them to it.
