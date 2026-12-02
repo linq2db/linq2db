@@ -2843,6 +2843,16 @@ namespace Tests.Linq
 				})
 				.Single();
 
+			// A conversion over another conversion or a shift, whose type is known only once that one is lowered.
+			var nested = table
+				.Select(r => new
+				{
+					Attached = Sql.AsSql(Sql.AtTimeZone(r.V.UtcDateTime, zone)!.Value.UtcDateTime),
+					InZone   = Sql.AsSql(Sql.AtTimeZone(r.V, zone)!.Value.AddHours(1)),
+					InUtc    = Sql.AsSql(Sql.AtTimeZone(r.V, "UTC")!.Value.AddHours(1)),
+				})
+				.Single();
+
 			var value = Value;
 			var count = table.Count(r => r.V == value);
 
@@ -2850,6 +2860,10 @@ namespace Tests.Linq
 			read.Hour.ShouldBe(13);
 			read.Utc.ShouldBe(stored.UtcDateTime);
 			count.ShouldBe(1);
+
+			nested.Attached.ShouldBe(new DateTimeOffset(DateTime.SpecifyKind(stored.UtcDateTime, DateTimeKind.Unspecified), TimeSpan.FromHours(2)).UtcDateTime);
+			nested.InZone.UtcTicks.ShouldBe(stored.AddHours(1).UtcTicks);
+			nested.InUtc.UtcTicks.ShouldBe(stored.AddHours(1).UtcTicks);
 		}
 
 		static MappingSchema InstantMapping(DataType dataType, string? dbType)

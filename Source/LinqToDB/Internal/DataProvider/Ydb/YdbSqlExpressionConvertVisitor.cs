@@ -125,14 +125,23 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 		/// Whether a shifted value is one of the 64-bit date types.
 		/// </summary>
 		/// <remarks>
-		/// A shift is lowered before its operand, so in a chain the operand may still be a shift node, typed by the
-		/// CLR mapping alone. Its wideness is that of the value it shifts in turn: the inner shift lowers to a
-		/// <c>Timestamp64</c> for a wide value, which a cast to <c>Timestamp</c> here would not hold.
+		/// A shift or a time zone conversion is lowered before its operand, so the operand may still be such a node,
+		/// typed by the CLR mapping alone - as is the interval the member translator adds to a date. Its wideness is
+		/// that of the value it shifts or converts in turn: the inner node lowers to a <c>Timestamp64</c> for a wide
+		/// value, which a cast to <c>Timestamp</c> or a narrow constructor here would not take.
 		/// </remarks>
 		bool IsWide(ISqlExpression temporal)
 		{
-			if (QueryHelper.UnwrapNullablity(temporal) is SqlTemporalArithmeticExpression inner)
+			var unwrapped = QueryHelper.UnwrapNullablity(temporal);
+
+			if (unwrapped is SqlTemporalArithmeticExpression inner)
 				return IsWide(inner.Temporal);
+
+			if (unwrapped is SqlTimeZoneConversionExpression conversion)
+				return IsWide(conversion.Value);
+
+			if (unwrapped is SqlBinaryExpression { Operation: "+" or "-" } binary)
+				return IsWide(binary.Expr1) || IsWide(binary.Expr2);
 
 			return IsWideDateType(Factory.GetDbDataType(temporal));
 		}
