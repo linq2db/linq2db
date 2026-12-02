@@ -66,7 +66,7 @@ description: Guidance for LINQ to DB (linq2db), the .NET LINQ-to-SQL library, ma
 - Insert, update, delete, identity, `OUTPUT`, optimistic concurrency.
   [writes.md](references/writes.md)
 - Merge, upsert: no `MERGE` on SQLite, MySQL, PostgreSQL before 15; there `Upsert` works only matched on the
-  primary key. [merge.md](references/merge.md)
+  primary key, `InsertOrUpdate` with a key selector on any unique column. [merge.md](references/merge.md)
 - Bulk copy: only SQL Server, ClickHouse, DuckDB, Informix, YDB default to the native API.
   [bulk-copy.md](references/bulk-copy.md)
 - Raw SQL: `FromSql($"...{v}")` parameterizes; `Query<T>` / `Execute` take a plain string: `@name` + `new { name }`.

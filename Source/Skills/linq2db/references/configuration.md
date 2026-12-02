@@ -8,7 +8,8 @@ tracing, retries, per-context overrides.
 - A context takes the options in its constructor: `new DataConnection(options)`, `new DataContext(options)`, or a
   subclass `class AppDb(DataOptions o) : DataConnection(o)`.
 - Timeout: `UseCommandTimeout(seconds)` for every command; `db.CommandTimeout` for one context.
-- Logging: `UseTracing(TraceLevel.Info, ti => log(ti.TraceInfoStep, ti.SqlText))`; with Microsoft.Extensions.Logging
+- Logging: `UseTracing(TraceLevel.Info, ti => log(ti.TraceInfoStep, ti.SqlText))`; read `ti.SqlText`, not
+  `ti.CommandText` (`null` for ordinary queries); with Microsoft.Extensions.Logging
   use `UseLoggerFactory(factory)` or `UseDefaultLogging(serviceProvider)` from `linq2db.Extensions`.
 - Retries: `UseMaxRetryCount`, `UseMaxDelay` and the rest only tune a policy; alone they retry nothing. A policy
   object keeps per-execution state, so give each context its own: `UseFactory(dc => new SqlServerRetryPolicy())`

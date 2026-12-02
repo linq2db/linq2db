@@ -9,6 +9,9 @@ update existing, maybe delete missing) or insert-or-update one row.
   `Match`); a `Match` on other columns, a set source, `SkipInsert` or a conditional insert need `MERGE` and throw
   there. The key must be one you supply: `Upsert` matched on an identity primary key does not translate, and
   `InsertOrReplace` throws on an identity column.
+- Upsert by a unique non-key column (a `Sku` with a unique index) on any database: `InsertOrUpdate` with a key
+  selector, `table.InsertOrUpdate(() => new T { Sku = sku, ... }, old => new T { ... }, () => new T { Sku = sku })`;
+  SQLite and PostgreSQL render `INSERT ... ON CONFLICT (Sku) DO UPDATE`. No update-then-insert loop needed.
 - A set: the fluent `MERGE` builder, ended with `.Merge()` (returns the affected count) or `MergeAsync()`:
   `table.Merge().Using(source).On(...)` or `.OnTargetKey()`, then any of `InsertWhenNotMatched`,
   `UpdateWhenMatched`, `DeleteWhenMatched`, `UpdateWhenNotMatchedBySource`, `DeleteWhenNotMatchedBySource`

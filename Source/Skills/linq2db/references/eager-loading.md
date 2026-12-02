@@ -32,6 +32,9 @@ var orders = db.GetTable<Order>()
     .LoadWith(o => o.Items, q => q.OrderBy(i => i.Line))
     .WithKeyedLoadStrategy()
     .ToList();
+
+// once, on the shared options: eager loads read at READ COMMITTED instead of the provider default
+var options = baseOptions.UseEagerLoadingIsolationLevel(IsolationLevel.ReadCommitted);
 ```
 
 Wrong: reading `order.Items` without `LoadWith` and expecting a lazy load, or querying children in a loop per parent.

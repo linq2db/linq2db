@@ -10,7 +10,7 @@ an example you remember) does not compile or warns about obsolete APIs against 6
 | `services.AddLinqToDBContext<T>((sp, builder) => builder.UseSqlServer(...))` with a builder | the same call, the lambda gets and returns `DataOptions`; the context constructor takes `DataOptions<T>` |
 | `ToListAsync()` and other async extensions in `LinqToDB` | namespace `LinqToDB.Async` |
 | `Configuration.Linq.CompareNullsAsValues`, `UseCompareNullsAsValues(bool)` | `true` → `UseCompareNulls(CompareNulls.LikeClr)`, `false` → `CompareNulls.LikeSqlExceptParameters` (not `LikeSql`) ([null-comparison.md](null-comparison.md)) |
-| `DataConnection.TurnTraceSwitchOn()`, `DataConnection.OnTrace`, `WriteTraceLine` | `UseTracing(...)`, `UseTraceLevel(...)`, `UseTraceWith(...)` on `DataOptions` |
+| `DataConnection.TurnTraceSwitchOn()`, `DataConnection.WriteTraceLine = ...` (still compile, but one process-wide sink for all contexts) | `UseTracing(...)`, `UseTraceLevel(...)`, `UseTraceWith(...)` on `DataOptions` built once |
 | `db.RetryPolicy = ...` | `UseFactory(dc => new SqlServerRetryPolicy())` ([configuration.md](configuration.md)) |
 | `OracleTools.DefaultBulkCopyType = ...` and other static `XxxTools` settings | `OracleOptions.Default = new OracleOptions { ... }`, or per options `UseOracle(cs, o => o with { ... })` |
 | `SQLiteTools.GetDataProvider(ProviderName.SQLiteClassic)` | `SQLiteTools.GetDataProvider(SQLiteProvider.System)` |

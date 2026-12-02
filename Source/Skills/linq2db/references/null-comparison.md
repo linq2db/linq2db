@@ -9,7 +9,8 @@ unexpected `IS NULL` / `OR` terms, or rows with `NULL` appear or vanish.
   `null` variable becomes `IS NULL`. The extra terms can stop an index from being used.
 - `UseCompareNulls(CompareNulls.LikeSql)`: plain SQL three-valued logic. `!= 10` drops `NULL` rows, and a comparison with
   a `null` parameter matches nothing (`= NULL`).
-- `CompareNulls.LikeSqlExceptParameters`: SQL semantics, but a `null` parameter still becomes `IS NULL`. It is what the
+- `CompareNulls.LikeSqlExceptParameters`: SQL semantics, but a `null` parameter still becomes `IS NULL`: the choice
+  for index-friendly SQL where `Where(x => x.City == city)` must still find `NULL` rows when `city` is `null`. It is what the
   obsolete `UseCompareNullsAsValues(false)` maps to, not `LikeSql`.
 - Set it in `DataOptions` for all queries, or for a block with `using (db.UseLinqOptions(o => o with { CompareNulls = ... }))`.
 - Where only the SQL form matters, write it: `x.Value != 10 && x.Value != null`.

@@ -12,7 +12,8 @@ data) or a bulk insert is slow.
   Firebird, DB2 and the rest default to `MultipleRows`: ask for `ProviderSpecific` explicitly for large loads there.
 - Identity columns are skipped and the database generates them; `KeepIdentity = true` writes the values you supply.
   The objects are not updated with generated keys: read them back or use `InsertWithOutput` for small sets.
-- `MaxBatchSize`, `BulkCopyTimeout`, `NotifyAfter` + `RowsCopiedCallback` for progress; `TableName` /
+- Leave `MaxBatchSize` unset unless you measured a reason: `0` does not mean one batch (PostgreSQL `COPY` then
+  restarts every 10 rows). `BulkCopyTimeout`, `NotifyAfter` + `RowsCopiedCallback` for progress; `TableName` /
   `SchemaName` to target another table. The result's `RowsCopied` is the count.
 - `ConflictAction.Ignore` skips duplicate keys where the database can (`INSERT IGNORE` / `ON CONFLICT DO NOTHING`,
   `MultipleRows` only).
