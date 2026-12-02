@@ -1,4 +1,5 @@
-﻿using System.Linq;
+﻿using System.Collections.Generic;
+using System.Linq;
 
 using LinqToDB;
 using LinqToDB.Internal.Common;
@@ -656,6 +657,504 @@ namespace Tests.Linq
 				};
 
 			AreEqual(expected, result);
+		}
+
+		// Window functions computed in a subquery that is joined on a correlated condition. The condition filters the
+		// rows *after* the window is computed; moving it into the subquery that computes the window would narrow the
+		// window to the single matching row (ROW_NUMBER/RANK always 1, LAG/LEAD always NULL, SUM over one row).
+
+		sealed class JoinedWindowRow
+		{
+			public int  Id        { get; set; }
+			public long RowNumber { get; set; }
+			public long Rank      { get; set; }
+			public long DenseRank { get; set; }
+			public int  Sum       { get; set; }
+			public int? Lag       { get; set; }
+			public int? Lead      { get; set; }
+		}
+
+		static IQueryable<JoinedWindowRow> JoinedWindowQuery(IQueryable<WindowFunctionTestEntity> table)
+		{
+			return table.Select(t => new JoinedWindowRow
+			{
+				Id        = t.Id,
+				RowNumber = Sql.Window.RowNumber(w => w.OrderByDesc(t.Id)),
+				Rank      = Sql.Window.Rank(w => w.OrderBy(t.CategoryId)),
+				DenseRank = Sql.Window.DenseRank(w => w.OrderBy(t.CategoryId)),
+				Sum       = Sql.Window.Sum(t.IntValue, w => w.PartitionBy(t.CategoryId)),
+				Lag       = Sql.Window.Lag(t.NullableIntValue, w => w.OrderBy(t.Id)),
+				Lead      = Sql.Window.Lead(t.NullableIntValue, w => w.OrderBy(t.Id)),
+			});
+		}
+
+		static List<JoinedWindowRow> JoinedWindowExpected(WindowFunctionTestEntity[] data)
+		{
+			var byId = data.OrderBy(t => t.Id).ToArray();
+
+			return byId
+				.Select((t, i) => new JoinedWindowRow
+				{
+					Id        = t.Id,
+					RowNumber = data.Count(o => o.Id >= t.Id),
+					Rank      = data.Count(o => o.CategoryId < t.CategoryId) + 1,
+					DenseRank = data.Where(o => o.CategoryId < t.CategoryId).Select(o => o.CategoryId).Distinct().Count() + 1,
+					Sum       = data.Where(o => o.CategoryId == t.CategoryId).Sum(o => o.IntValue),
+					Lag       = i > 0               ? byId[i - 1].NullableIntValue : null,
+					Lead      = i < byId.Length - 1 ? byId[i + 1].NullableIntValue : null,
+				})
+				.ToList();
+		}
+
+		static void ShouldMatchJoinedWindow(List<JoinedWindowRow> result, List<JoinedWindowRow> expected)
+		{
+			result = result.OrderBy(r => r.Id).ToList();
+
+			result.Select(r => r.Id)       .ShouldBe(expected.Select(r => r.Id));
+			result.Select(r => r.RowNumber).ShouldBe(expected.Select(r => r.RowNumber));
+			result.Select(r => r.Rank)     .ShouldBe(expected.Select(r => r.Rank));
+			result.Select(r => r.DenseRank).ShouldBe(expected.Select(r => r.DenseRank));
+			result.Select(r => r.Sum)      .ShouldBe(expected.Select(r => r.Sum));
+			result.Select(r => r.Lag)      .ShouldBe(expected.Select(r => r.Lag));
+			result.Select(r => r.Lead)     .ShouldBe(expected.Select(r => r.Lead));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6507")]
+		public void WindowSubqueryLeftJoinMethod([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var ranked = JoinedWindowQuery(table);
+
+			var result =
+				(
+					from t in table
+					from r in ranked.LeftJoin(r => r.Id == t.Id)
+					select r
+				)
+				.ToList();
+
+			ShouldMatchJoinedWindow(result, JoinedWindowExpected(data));
+		}
+
+		// The same subquery through an inner join.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6507")]
+		public void WindowSubqueryInnerJoinMethod([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var ranked = JoinedWindowQuery(table);
+
+			var result =
+				(
+					from t in table
+					from r in ranked.InnerJoin(r => r.Id == t.Id)
+					select r
+				)
+				.ToList();
+
+			ShouldMatchJoinedWindow(result, JoinedWindowExpected(data));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6507")]
+		public void WindowSubqueryGroupJoinDefaultIfEmpty([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var ranked = JoinedWindowQuery(table);
+
+			var result =
+				(
+					from t in table
+					join r in ranked on t.Id equals r.Id into g
+					from r in g.DefaultIfEmpty()
+					select r
+				)
+				.ToList();
+
+			ShouldMatchJoinedWindow(result, JoinedWindowExpected(data));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6507")]
+		public void WindowSubqueryWhereDefaultIfEmpty([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var ranked = JoinedWindowQuery(table);
+
+			var result =
+				(
+					from t in table
+					from r in ranked.Where(r => r.Id == t.Id).DefaultIfEmpty()
+					select r
+				)
+				.ToList();
+
+			ShouldMatchJoinedWindow(result, JoinedWindowExpected(data));
+		}
+
+		// The same subquery read through a correlated subquery in the projection.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6507")]
+		public void WindowSubqueryCorrelatedInSelect([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var ranked = JoinedWindowQuery(table);
+
+			var result =
+				(
+					from t in table
+					select ranked.Where(r => r.Id == t.Id).First()
+				)
+				.ToList();
+
+			ShouldMatchJoinedWindow(result, JoinedWindowExpected(data));
+		}
+
+		// The same left join over the Sql.Ext analytic functions.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6507")]
+		public void LegacyWindowSubqueryLeftJoinMethod([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var ranked = table.Select(t => new
+			{
+				t.Id,
+				RowNumber = Sql.Ext.RowNumber().Over().OrderByDesc(t.Id).ToValue(),
+				Sum       = Sql.Ext.Sum(t.IntValue).Over().PartitionBy(t.CategoryId).ToValue(),
+			});
+
+			var result =
+				(
+					from t in table
+					from r in ranked.LeftJoin(r => r.Id == t.Id)
+					select r
+				)
+				.ToList()
+				.OrderBy(r => r.Id)
+				.ToList();
+
+			var expected = JoinedWindowExpected(data);
+
+			result.Select(r => r.RowNumber).ShouldBe(expected.Select(r => r.RowNumber));
+			result.Select(r => r.Sum)      .ShouldBe(expected.Select(r => r.Sum));
+		}
+
+		// A window defined once and reused through UseWindow, read through a left join.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6507")]
+		public void DefinedWindowSubqueryLeftJoinMethod([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var ranked =
+				from t in table
+				let wnd = Sql.Window.DefineWindow(w => w.PartitionBy(t.CategoryId).OrderBy(t.Id))
+				select new
+				{
+					t.Id,
+					RowNumber = Sql.Window.RowNumber(w => w.UseWindow(wnd)),
+					Rank      = Sql.Window.Rank(w => w.UseWindow(wnd)),
+				};
+
+			var result =
+				(
+					from t in table
+					from r in ranked.LeftJoin(r => r.Id == t.Id)
+					select new { t.Id, r.RowNumber, r.Rank }
+				)
+				.ToList()
+				.OrderBy(r => r.Id)
+				.ToList();
+
+			var expected = data
+				.OrderBy(t => t.Id)
+				.Select(t => (long)data.Count(o => o.CategoryId == t.CategoryId && o.Id <= t.Id))
+				.ToList();
+
+			result.Select(r => r.RowNumber).ShouldBe(expected);
+			result.Select(r => r.Rank)     .ShouldBe(expected);
+		}
+
+		// Outer rows without a match read NULL for every window column.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6507")]
+		public void WindowSubqueryLeftJoinMethodNonMatching([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var ranked = JoinedWindowQuery(table);
+
+			var result =
+				(
+					from t in table
+					from r in ranked.LeftJoin(r => r.Id == t.Id && t.Id % 2 == 0)
+					select new { t.Id, RowNumber = (long?)r.RowNumber, Sum = (int?)r.Sum, r.Lag }
+				)
+				.ToList()
+				.OrderBy(r => r.Id)
+				.ToList();
+
+			var expected = JoinedWindowExpected(data);
+
+			result.Select(r => r.RowNumber).ShouldBe(expected.Select(r => r.Id % 2 == 0 ? r.RowNumber : (long?)null));
+			result.Select(r => r.Sum)      .ShouldBe(expected.Select(r => r.Id % 2 == 0 ? r.Sum       : (int?)null));
+			result.Select(r => r.Lag)      .ShouldBe(expected.Select(r => r.Id % 2 == 0 ? r.Lag       : null));
+		}
+
+		// UPDATE … FROM a left-joined window projection writes the values computed over the whole table.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6507")]
+		public void WindowSubqueryLeftJoinMethodUpdate([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var ranked = JoinedWindowQuery(table);
+
+			(
+				from t in table
+				from r in ranked.LeftJoin(r => r.Id == t.Id)
+				select new { t, r }
+			)
+			.Update(x => x.t, x => new WindowFunctionTestEntity { NullableLongValue = x.r.RowNumber, NullableIntValue = x.r.Sum });
+
+			var result = table
+				.Select(t => new { t.Id, t.NullableLongValue, t.NullableIntValue })
+				.ToList()
+				.OrderBy(r => r.Id)
+				.ToList();
+
+			var expected = JoinedWindowExpected(data);
+
+			result.Select(r => r.NullableLongValue).ShouldBe(expected.Select(r => (long?)r.RowNumber));
+			result.Select(r => r.NullableIntValue) .ShouldBe(expected.Select(r => (int?)r.Sum));
+		}
+
+		// SelectMany without a result selector returns the collection's own projection. The outer filter keeps the test
+		// discriminating: a window computed over the join result would number the matched rows only.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6507")]
+		public void WindowSubquerySelectManyWithoutResultSelector([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var ranked = JoinedWindowQuery(table);
+
+			// Method syntax on purpose: query syntax always passes a result selector.
+			var result = table
+				.Where(t => t.Id % 2 == 0)
+				.SelectMany(t => ranked.Where(r => r.Id == t.Id))
+				.ToList();
+
+			ShouldMatchJoinedWindow(result, JoinedWindowExpected(data).Where(r => r.Id % 2 == 0).ToList());
+		}
+
+		// Window values nested in inner objects, read member by member and as a whole object, through a left join and
+		// through SelectMany without a result selector.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6507")]
+		public void WindowSubqueryNestedProjection([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var ranked = table.Select(t => new
+			{
+				t.Id,
+				Ranking = new
+				{
+					RowNumber  = Sql.Window.RowNumber(w => w.OrderByDesc(t.Id)),
+					Neighbours = new
+					{
+						Lag  = Sql.Window.Lag(t.NullableIntValue, w => w.OrderBy(t.Id)),
+						Lead = Sql.Window.Lead(t.NullableIntValue, w => w.OrderBy(t.Id)),
+					},
+				},
+			});
+
+			var leftJoined =
+				from t in table.Where(t => t.Id % 2 == 0)
+				from r in ranked.LeftJoin(r => r.Id == t.Id)
+				select new
+				{
+					t.Id,
+					r.Ranking.RowNumber,
+					r.Ranking.Neighbours,
+				};
+
+			var leftJoinedResult = leftJoined
+				.ToList()
+				.OrderBy(r => r.Id)
+				.ToList();
+
+			// Method syntax on purpose: query syntax always passes a result selector.
+			var selectManyResult = table
+				.Where(t => t.Id % 2 == 0)
+				.SelectMany(t => ranked.Where(r => r.Id == t.Id))
+				.ToList()
+				.Select(r => new { r.Id, r.Ranking.RowNumber, r.Ranking.Neighbours })
+				.OrderBy(r => r.Id)
+				.ToList();
+
+			var expected = JoinedWindowExpected(data)
+				.Where(r => r.Id % 2 == 0)
+				.ToList();
+
+			foreach (var result in new[] { leftJoinedResult, selectManyResult })
+			{
+				result.Select(r => r.Id)             .ShouldBe(expected.Select(r => r.Id));
+				result.Select(r => r.RowNumber)      .ShouldBe(expected.Select(r => r.RowNumber));
+				result.Select(r => r.Neighbours.Lag) .ShouldBe(expected.Select(r => r.Lag));
+				result.Select(r => r.Neighbours.Lead).ShouldBe(expected.Select(r => r.Lead));
+			}
+		}
+
+		sealed record JoinedWindowRecord(int Id, long RowNumber, int Sum, int? Lag);
+
+		// Window values passed to a positional record constructor, through a left join and through SelectMany without a
+		// result selector.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6507")]
+		public void WindowSubqueryPositionalRecord([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var ranked = table.Select(t => new JoinedWindowRecord(
+				t.Id,
+				Sql.Window.RowNumber(w => w.OrderByDesc(t.Id)),
+				Sql.Window.Sum(t.IntValue, w => w.PartitionBy(t.CategoryId)),
+				Sql.Window.Lag(t.NullableIntValue, w => w.OrderBy(t.Id))));
+
+			var leftJoined =
+				from t in table.Where(t => t.Id % 2 == 0)
+				from r in ranked.LeftJoin(r => r.Id == t.Id)
+				select r;
+
+			// Method syntax on purpose: query syntax always passes a result selector.
+			var selectMany = table
+				.Where(t => t.Id % 2 == 0)
+				.SelectMany(t => ranked.Where(r => r.Id == t.Id));
+
+			var expected = JoinedWindowExpected(data)
+				.Where(r => r.Id % 2 == 0)
+				.Select(r => new JoinedWindowRecord(r.Id, r.RowNumber, r.Sum, r.Lag))
+				.ToList();
+
+			leftJoined
+				.ToList()
+				.OrderBy(r => r.Id)
+				.ShouldBe(expected);
+
+			selectMany
+				.ToList()
+				.OrderBy(r => r.Id)
+				.ShouldBe(expected);
+		}
+
+		// The window member re-projected by a Select placed after the correlated filter.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6507")]
+		public void WindowSubqueryReprojectedAfterFilter([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var ranked = JoinedWindowQuery(table);
+
+			var query =
+				from t in table.Where(t => t.Id % 2 == 0)
+				from r in ranked
+					.Where(r => r.Id == t.Id)
+					.Select(r => new { r.Id, r.RowNumber, r.Lag })
+					.DefaultIfEmpty()
+				select new
+				{
+					t.Id,
+					RowNumber = (long?)r.RowNumber,
+					r.Lag,
+				};
+
+			var result = query
+				.ToList()
+				.OrderBy(r => r.Id)
+				.ToList();
+
+			var expected = JoinedWindowExpected(data)
+				.Where(r => r.Id % 2 == 0)
+				.ToList();
+
+			result.Select(r => r.Id)       .ShouldBe(expected.Select(r => r.Id));
+			result.Select(r => r.RowNumber).ShouldBe(expected.Select(r => (long?)r.RowNumber));
+			result.Select(r => r.Lag)      .ShouldBe(expected.Select(r => r.Lag));
+		}
+
+		// A filter applied before the window stays below it, while the join condition applied after the window does
+		// not narrow it: the window numbers the filtered rows only.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6507")]
+		public void WindowSubqueryFilteredBeforeWindowLeftJoin([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var ranked = table
+				.Where(t => t.CategoryId == 1)
+				.Select(t => new { t.Id, RowNumber = Sql.Window.RowNumber(w => w.OrderByDesc(t.Id)) });
+
+			var query =
+				from t in table
+				from r in ranked.LeftJoin(r => r.Id == t.Id)
+				select new
+				{
+					t.Id,
+					RowNumber = (long?)r.RowNumber,
+				};
+
+			var result = query
+				.ToList()
+				.OrderBy(r => r.Id)
+				.ToList();
+
+			var filtered = data
+				.Where(t => t.CategoryId == 1)
+				.ToList();
+
+			var expected = data
+				.OrderBy(t => t.Id)
+				.Select(t => t.CategoryId == 1 ? filtered.Count(o => o.Id >= t.Id) : (long?)null);
+
+			result.Select(r => r.RowNumber).ShouldBe(expected);
 		}
 	}
 }
