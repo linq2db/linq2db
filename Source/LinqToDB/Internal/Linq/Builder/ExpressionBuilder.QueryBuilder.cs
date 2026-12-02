@@ -412,7 +412,8 @@ namespace LinqToDB.Internal.Linq.Builder
 		/// Returns the elements of an array argument: those of an inline array, or, for an array of lambdas, the lambdas a
 		/// captured array, a compiled-query argument or a method call evaluates to. In an inline array of lambdas, an
 		/// element read from a variable rather than written in place is evaluated too. Every evaluated selector is
-		/// registered for comparison on every cache reuse; a null array or a null selector is declined.
+		/// returned exposed, as an inline one is, and registered for comparison on every cache reuse; a null array or a
+		/// null selector is declined.
 		/// </summary>
 		public bool TryGetArrayItems(Expression argument, [NotNullWhen(true)] out IReadOnlyList<Expression>? items)
 		{
@@ -430,9 +431,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				&& EvaluateExpression(argument) is LambdaExpression[] lambdas
 				&& Array.TrueForAll(lambdas, static l => l != null))
 			{
-				RegisterSelectors(Expression.Convert(argument, typeof(LambdaExpression[])), lambdas);
-
-				items = lambdas;
+				items = RegisterSelectors(Expression.Convert(argument, typeof(LambdaExpression[])), lambdas);
 				return true;
 			}
 
@@ -462,7 +461,7 @@ namespace LinqToDB.Internal.Linq.Builder
 					return false;
 				}
 
-				RegisterSelectors(
+				var exposed = RegisterSelectors(
 					Expression.NewArrayInit(typeof(LambdaExpression), Expression.Convert(element, typeof(LambdaExpression))),
 					new[] { lambda });
 
@@ -472,7 +471,7 @@ namespace LinqToDB.Internal.Linq.Builder
 					literal.Expressions.CopyTo(resolved, 0);
 				}
 
-				resolved[i] = lambda;
+				resolved[i] = exposed[0];
 			}
 
 			if (resolved != null)
@@ -481,13 +480,18 @@ namespace LinqToDB.Internal.Linq.Builder
 			return true;
 		}
 
-		// The cache key does not hold the selectors, which shape the SQL, so every reuse compares them.
-		void RegisterSelectors(Expression accessor, LambdaExpression[] lambdas)
+		// The cache key does not hold the selectors, which shape the SQL, so every reuse compares them. The builder gets
+		// the lambdas the key compares.
+		IReadOnlyList<LambdaExpression> RegisterSelectors(Expression accessor, LambdaExpression[] lambdas)
 		{
-			ParametersContext.MarkAsValue(Expression.Call(_createLambdaArrayKey, accessor), new LambdaArrayKey(lambdas));
+			var key = new LambdaArrayKey(lambdas, DataContext);
+
+			ParametersContext.MarkAsValue(Expression.Call(_createLambdaArrayKey, accessor, ExpressionConstants.DataContextParam), key);
+
+			return key.Lambdas;
 		}
 
-		static readonly MethodInfo _createLambdaArrayKey = MemberHelper.MethodOf(() => LambdaArrayKey.Create(null));
+		static readonly MethodInfo _createLambdaArrayKey = MemberHelper.MethodOf(() => LambdaArrayKey.Create(null, null!));
 
 		/// <summary>
 		/// A snapshot of selectors compared structurally, as the query cache compares an inline array, instead of by the
@@ -497,14 +501,26 @@ namespace LinqToDB.Internal.Linq.Builder
 		{
 			readonly LambdaExpression[] _lambdas;
 
-			public LambdaArrayKey(LambdaExpression[] lambdas)
+			public LambdaArrayKey(LambdaExpression[] lambdas, IDataContext dataContext)
 			{
-				_lambdas = (LambdaExpression[])lambdas.Clone();
+				// Exposed as the query's own tree is, so a [SqlQueryDependent] value a selector reads, such as a
+				// Sql.Property name, is compared by value rather than through the closure it is read from.
+				var optimizationContext = new ExpressionTreeOptimizationContext(dataContext);
+
+				_lambdas = new LambdaExpression[lambdas.Length];
+
+				for (var i = 0; i < lambdas.Length; i++)
+				{
+					if (lambdas[i] != null)
+						_lambdas[i] = (LambdaExpression)ExposeExpression(lambdas[i], dataContext, optimizationContext, null, optimizeConditions : true, compactBinary : true);
+				}
 			}
 
-			public static LambdaArrayKey? Create(LambdaExpression[]? lambdas)
+			public IReadOnlyList<LambdaExpression> Lambdas => _lambdas;
+
+			public static LambdaArrayKey? Create(LambdaExpression[]? lambdas, IDataContext dataContext)
 			{
-				return lambdas == null ? null : new LambdaArrayKey(lambdas);
+				return lambdas == null ? null : new LambdaArrayKey(lambdas, dataContext);
 			}
 
 			public bool Equals([NotNullWhen(true)] LambdaArrayKey? other)

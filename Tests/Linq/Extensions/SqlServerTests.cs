@@ -986,6 +986,75 @@ namespace Tests.Extensions
 		// ForceSeek is a SQL Server 2012+ table hint, and only SQL Server renders the selected columns; the SQL text is
 		// built on the client, so the remote contexts add nothing.
 		[Test]
+		public void WithForceSeekCapturedSelectorClosureChangeTest([IncludeDataSources(TestProvName.AllSqlServer2012Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var column  = "ParentID";
+			var columns = new Expression<Func<Child, object>>[] { c => Sql.Property<int>(c, column) };
+
+			var q =
+				from p in db.Parent
+				from c in db.Child
+					.AsSqlServer()
+					.WithForceSeek("IX_ChildIndex", columns)
+				where c.ParentID == p.ParentID
+				select c;
+
+			var byParent = q
+				.ToSqlQuery()
+				.Sql;
+
+			column = "ChildID";
+
+			var byChild = q
+				.ToSqlQuery()
+				.Sql;
+
+			byParent.ShouldContain("IX_ChildIndex([ParentID])");
+			byChild.ShouldContain("IX_ChildIndex([ChildID])");
+		}
+
+		// ForceSeek is a SQL Server 2012+ table hint, and only SQL Server renders the selected columns; the SQL text is
+		// built on the client, so the remote contexts add nothing.
+		[Test, QueryCacheTest]
+		public void WithForceSeekFreshClosureSelectorPerCallHitsTest([IncludeDataSources(TestProvName.AllSqlServer2012Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			IQueryable<Child> BuildQuery(string column)
+			{
+				var columns = new Expression<Func<Child, object>>[] { c => Sql.Property<int>(c, column) };
+
+				return
+					from p in db.Parent
+					from c in db.Child
+						.AsSqlServer()
+						.WithForceSeek("IX_ChildIndex", columns)
+					where c.ParentID == p.ParentID
+					select c;
+			}
+
+			_ = BuildQuery("ParentID")
+				.ToSqlQuery();
+
+			var second    = BuildQuery("ParentID");
+			var cacheMiss = second.GetCacheMissCount();
+
+			var sql = second
+				.ToSqlQuery()
+				.Sql;
+
+			second
+				.GetCacheMissCount()
+				.ShouldBe(cacheMiss);
+
+			sql.ShouldContain("IX_ChildIndex([ParentID])");
+		}
+
+		// ForceSeek is a SQL Server 2012+ table hint, and only SQL Server renders the selected columns; the SQL text is
+		// built on the client, so the remote contexts add nothing.
+		[Test]
 		public void WithForceSeekCapturedSelectorBesideInlineSelectorTest([IncludeDataSources(TestProvName.AllSqlServer2012Plus)] string context)
 		{
 			using var db = GetDataContext(context);

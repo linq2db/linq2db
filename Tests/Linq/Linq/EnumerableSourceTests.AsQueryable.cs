@@ -706,6 +706,78 @@ namespace Tests.Linq
 			sql.ShouldNotContain("'Data 7777'");
 		}
 
+		// Query-cache behaviour, independent of the provider: SQLite runs it without a server.
+		[Test, QueryCacheTest]
+		public void AsQueryable_Parameterize_ExceptCapturedPropertySelector_FreshEqualNameHits(
+			[IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var rows = BuildParamRows(2, seed: 7777);
+
+			IQueryable<ParamRow> BuildQuery(string column)
+			{
+				Expression<Func<ParamRow, object?>> selector = p => Sql.Property<int>(p, column);
+
+				return rows.AsQueryable(db, b => b
+					.Parameterize()
+					.Except(selector));
+			}
+
+			_ = BuildQuery(nameof(ParamRow.Id))
+				.ToSqlQuery();
+
+			var second    = BuildQuery(nameof(ParamRow.Id));
+			var cacheMiss = second.GetCacheMissCount();
+
+			var sql = second
+				.ToSqlQuery()
+				.Sql;
+
+			second
+				.GetCacheMissCount()
+				.ShouldBe(cacheMiss);
+
+			sql.ShouldContain("7777");
+			sql.ShouldNotContain("'Data 7777'");
+		}
+
+		// Query-cache behaviour, independent of the provider: SQLite runs it without a server.
+		[Test, QueryCacheTest]
+		public void AsQueryable_Parameterize_ExceptCapturedPropertyArray_FreshEqualNameHits(
+			[IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var rows = BuildParamRows(2, seed: 7777);
+
+			IQueryable<ParamRow> BuildQuery(string column)
+			{
+				var columns = new Expression<Func<ParamRow, object?>>[] { p => Sql.Property<int>(p, column) };
+
+				return rows.AsQueryable(db, b => b
+					.Parameterize()
+					.Except(columns));
+			}
+
+			_ = BuildQuery(nameof(ParamRow.Id))
+				.ToSqlQuery();
+
+			var second    = BuildQuery(nameof(ParamRow.Id));
+			var cacheMiss = second.GetCacheMissCount();
+
+			var sql = second
+				.ToSqlQuery()
+				.Sql;
+
+			second
+				.GetCacheMissCount()
+				.ShouldBe(cacheMiss);
+
+			sql.ShouldContain("7777");
+			sql.ShouldNotContain("'Data 7777'");
+		}
+
 		// Compiled-query reuse, independent of the provider: SQLite runs it without a server.
 		[Test]
 		public void AsQueryable_Compiled_ExceptSelectorArgument(
