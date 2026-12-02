@@ -30,3 +30,6 @@ static LinqToDB.DataOptionsExtensions.UseEagerLoadingTransaction(this LinqToDB.D
 static LinqToDB.DataOptionsExtensions.WithEagerLoadingIsolationLevel(this LinqToDB.LinqOptions! options, System.Data.IsolationLevel? eagerLoadingIsolationLevel) -> LinqToDB.LinqOptions!
 static LinqToDB.DataOptionsExtensions.WithEagerLoadingTransaction(this LinqToDB.LinqOptions! options, bool useEagerLoadingTransaction) -> LinqToDB.LinqOptions!
 static readonly LinqToDB.Internal.Reflection.Methods.System.Convert_ObjectToString -> System.Reflection.MethodInfo!
+override LinqToDB.Internal.DataProvider.SqlServer.SqlServerSqlBuilder.BuildSessionResetSql(LinqToDB.Internal.SqlQuery.SqlStatement! statement) -> string?
+override LinqToDB.Internal.DataProvider.Sybase.SybaseSqlBuilder.BuildSessionResetSql(LinqToDB.Internal.SqlQuery.SqlStatement! statement) -> string?
+virtual LinqToDB.Internal.SqlProvider.BasicSqlBuilder.BuildSessionResetSql(LinqToDB.Internal.SqlQuery.SqlStatement! statement) -> string?
