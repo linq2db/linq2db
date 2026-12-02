@@ -15,5 +15,5 @@ service spends CPU or memory in linq2db rather than in the database.
 - Many rows: `BulkCopy` with `ProviderSpecific` ([bulk-copy.md](bulk-copy.md)); set-based `Update` / `Delete`
   instead of loading entities ([writes.md](writes.md)).
 - Wide parent rows in eager loads: `WithKeyedLoadStrategy()` ([eager-loading.md](eager-loading.md)).
-- `list.Contains(x.Id)` becomes `IN (...)` with every value of the list; for thousands of values join a temp
-  table instead ([ddl.md](ddl.md)).
+- `list.Contains(x.Id)` becomes `IN (1, 2, 3)` with the values written into the SQL text; for thousands of values
+  join a temp table instead ([ddl.md](ddl.md)).

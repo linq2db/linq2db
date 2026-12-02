@@ -10,8 +10,8 @@ Part of the linq2db skill ([SKILL.md](../SKILL.md)). You are here if an applicat
 - Each `<add name=... connectionString=... providerName=...>` becomes a configuration: `new DataConnection("Name")`
   or `new DataOptions().UseConfiguration("Name")`. `providerName` is a linq2db provider name (`SqlServer`,
   `PostgreSQL`, ...) or an ADO.NET invariant name (`System.Data.SqlClient`, `Npgsql`, ...).
-  `<linq2db defaultConfiguration="Name"/>` sets the one used by `new DataConnection()`; otherwise it is the first
-  connection string from the file.
+  `<linq2db defaultConfiguration="Name"/>` sets the one used by `new DataConnection()` on .NET Framework; with
+  `DefaultSettings` set in code (.NET Core) the first connection string becomes the default instead, so pass the name.
 - Without a configuration file, register names in code: `DataConnection.AddOrSetConfiguration("Name", cs,
   ProviderName.SqlServer)`, or set `DataConnection.DefaultSettings` to your own `ILinqToDBSettings`.
 - New code: prefer `DataOptions` built from your configuration source ([configuration.md](configuration.md)).

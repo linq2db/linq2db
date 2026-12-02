@@ -6,8 +6,7 @@ expressions (recursive ones too) or set operations. Window functions are in
 
 - Joins: LINQ `join` and `from ... from ...` work; so do `query.InnerJoin(...)`, `LeftJoin`, `RightJoin`, `FullJoin`
   and `Join(SqlJoinType, ...)`. `from c in db.Child.LeftJoin(c => c.ParentId == p.Id)` inside a query reads like SQL;
-  `DefaultIfEmpty()` gives a left join too. A correlated subquery in `from` becomes `CROSS APPLY` / `OUTER APPLY`
-  or `LATERAL` where the database has it.
+  `DefaultIfEmpty()` gives a left join too.
 - `GroupBy` must end in aggregates (`g.Count()`, `g.Sum(...)`, `g.Key`). Enumerating the rows of a group throws
   (guard on by default): select aggregates, or call `.AsEnumerable()` before `GroupBy` to group on the client.
 - `Concat` is `UNION ALL`, `Union` is `UNION`.

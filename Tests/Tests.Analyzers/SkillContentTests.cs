@@ -27,7 +27,7 @@ namespace Tests.Analyzers
 		const double BytesPerToken = 3.5;
 
 		const int DescriptionMaxCharacters = 500;
-		const int SkillMaxTokens           = 2_000;
+		const int SkillMaxTokens           = 2_200;
 		const int SkillMaxLines            = 500;
 		const int ReferenceMaxTokens       = 1_500;
 		const int TotalMaxTokens           = 18_000;

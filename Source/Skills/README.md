@@ -127,13 +127,14 @@ endings / 3.5, rounded up; an estimate, not the count of a particular tokenizer)
 | Part | Budget |
 | --- | --- |
 | `description` | 500 characters |
-| `SKILL.md` | 2,000 tokens and 500 lines |
+| `SKILL.md` | 2,200 tokens and 500 lines |
 | each file in `references/` | 1,500 tokens |
 | the whole skill | 18,000 tokens |
 
 An agent pays for `SKILL.md` on activation and for the one or two references its task needs, not for the whole
-skill: the whole-skill budget bounds the package content, not what a task loads. `SKILL.md` is close to its
-budget because the Areas list covers every area; a new area adds one line there and a reference.
+skill: the whole-skill budget bounds the package content, not what a task loads. `SKILL.md` was raised from 2,000 to
+2,200 tokens for the Areas list, which covers every area of linq2db and its companion packages; a new area adds one
+line there and a reference.
 
 A budget is raised in the PR that needs it, with the reason (for example, a measured agent error that the
 extra text prevents).

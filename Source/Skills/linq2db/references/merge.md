@@ -4,8 +4,9 @@ Part of the linq2db skill ([SKILL.md](../SKILL.md)). You are here if you synchro
 update existing, maybe delete missing) or insert-or-update one row.
 
 - One row or a few, by key: `table.Upsert(item, u => ...)` (6.4, [recent-changes.md](recent-changes.md)) or the older
-  `table.InsertOrUpdate(() => new T { ... }, old => new T { ... })` / `db.InsertOrReplace(item)`. Both work on
-  databases without `MERGE` (SQLite, MySQL) through their own syntax.
+  `table.InsertOrUpdate(() => new T { ... }, old => new T { ... })` / `db.InsertOrReplace(item)`. They work on
+  databases without `MERGE` (SQLite, MySQL) too. The key must be one you supply: `Upsert` matched on an identity
+  primary key does not translate, and `InsertOrReplace` throws on an identity column.
 - A set: the fluent `MERGE` builder, ended with `.Merge()` (returns the affected count) or `MergeAsync()`:
   `table.Merge().Using(source).On(...)` or `.OnTargetKey()`, then any of `InsertWhenNotMatched`,
   `UpdateWhenMatched`, `DeleteWhenMatched`, `UpdateWhenNotMatchedBySource`, `DeleteWhenNotMatchedBySource`

@@ -1,7 +1,7 @@
 ---
 name: linq2db
 license: MIT
-description: Guidance for LINQ to DB (linq2db), the .NET LINQ-to-SQL library, matching the package version it ships in. Use when writing, reviewing or debugging C# code that uses linq2db or the LinqToDB namespaces (DataConnection, DataContext, DataOptions, mapping, ITable<T> queries, inserts, updates, hints), or when moving code from Entity Framework to linq2db.
+description: Guidance for LINQ to DB (linq2db), the .NET LINQ-to-SQL library, matching the package version it ships in. Use when writing, reviewing or debugging C# or F# code that uses linq2db or the LinqToDB namespaces (DataConnection, DataContext, DataOptions, mapping, ITable<T> queries, inserts, updates, bulk copy, merge, hints) or its companion packages (EF Core integration, remote contexts, DI), or when moving code from Entity Framework to linq2db.
 ---
 
 # linq2db
