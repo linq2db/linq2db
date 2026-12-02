@@ -1,0 +1,314 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+
+using LinqToDB;
+using LinqToDB.Data;
+using LinqToDB.Internal.Common;
+using LinqToDB.Mapping;
+
+using NUnit.Framework;
+
+using Shouldly;
+
+namespace Tests.xUpdate
+{
+	public partial class MergeTests
+	{
+		[Table]
+		sealed class KeepIdentityTarget
+		{
+			[PrimaryKey, Identity] public int Id    { get; set; }
+			[Column              ] public int Value { get; set; }
+		}
+
+		// one row matches the row already in the target, two rows are new and carry identity values above the current one
+		static KeepIdentityTarget[] KeepIdentitySource(int existingId)
+		{
+			return
+			[
+				new KeepIdentityTarget { Id = existingId,       Value = 20  },
+				new KeepIdentityTarget { Id = existingId + 100, Value = 100 },
+				new KeepIdentityTarget { Id = existingId + 200, Value = 200 },
+			];
+		}
+
+		static int InsertKeepIdentityRow(ITable<KeepIdentityTarget> table)
+		{
+			table.Insert(() => new KeepIdentityTarget { Value = 1 });
+
+			return table.Single().Id;
+		}
+
+		[Test]
+		public async Task KeepIdentity_DefaultInsert_InsertsSourceIdentity([IdentityInsertMergeDataContextSource] string context, [Values] bool async)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<KeepIdentityTarget>();
+
+			var existingId = InsertKeepIdentityRow(table);
+
+			var merge = table
+				.Merge()
+				.Using(KeepIdentitySource(existingId))
+				.OnTargetKey()
+				.KeepIdentity()
+				.UpdateWhenMatched()
+				.InsertWhenNotMatched();
+
+			var rows = async ? await merge.MergeAsync() : merge.Merge();
+
+			AssertRowCount(3, rows, context);
+
+			var result = table.OrderBy(t => t.Id).ToArray();
+
+			result.Select(t => (t.Id, t.Value)).ShouldBe(
+			[
+				(existingId,       20),
+				(existingId + 100, 100),
+				(existingId + 200, 200),
+			]);
+		}
+
+		[Test]
+		public void KeepIdentity_WithoutKeepIdentity_GeneratesIdentity([IdentityInsertMergeDataContextSource] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<KeepIdentityTarget>();
+
+			var existingId = InsertKeepIdentityRow(table);
+
+			var rows = table
+				.Merge()
+				.Using(KeepIdentitySource(existingId))
+				.OnTargetKey()
+				.UpdateWhenMatched()
+				.InsertWhenNotMatched()
+				.Merge();
+
+			AssertRowCount(3, rows, context);
+
+			var result = table.OrderBy(t => t.Id).ToArray();
+
+			result.Length.ShouldBe(3);
+			result[0].Id.ShouldBe(existingId);
+			result[0].Value.ShouldBe(20);
+			result.Select(t => t.Value).ShouldBe([20, 100, 200]);
+			result.Skip(1).Select(t => t.Id).ShouldAllBe(id => id != existingId + 100 && id != existingId + 200);
+		}
+
+		[Test]
+		public void KeepIdentity_SetterWithoutIdentity_GeneratesIdentity([IdentityInsertMergeDataContextSource] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<KeepIdentityTarget>();
+
+			var existingId = InsertKeepIdentityRow(table);
+
+			var rows = table
+				.Merge()
+				.Using(KeepIdentitySource(existingId))
+				.OnTargetKey()
+				.KeepIdentity()
+				.InsertWhenNotMatched(s => new KeepIdentityTarget { Value = s.Value })
+				.Merge();
+
+			AssertRowCount(2, rows, context);
+
+			var result = table.OrderBy(t => t.Id).ToArray();
+
+			result.Select(t => t.Value).ShouldBe([1, 100, 200]);
+			result.Skip(1).Select(t => t.Id).ShouldAllBe(id => id != existingId + 100 && id != existingId + 200);
+		}
+
+		[Test]
+		public void KeepIdentity_SetterWithIdentity_InsertsSetterIdentity([IdentityInsertMergeDataContextSource] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<KeepIdentityTarget>();
+
+			var existingId = InsertKeepIdentityRow(table);
+
+			var rows = table
+				.Merge()
+				.Using(KeepIdentitySource(existingId))
+				.OnTargetKey()
+				.KeepIdentity()
+				.InsertWhenNotMatched(s => new KeepIdentityTarget { Id = s.Id + 1, Value = s.Value })
+				.Merge();
+
+			AssertRowCount(2, rows, context);
+
+			var result = table.OrderBy(t => t.Id).ToArray();
+
+			result.Select(t => (t.Id, t.Value)).ShouldBe(
+			[
+				(existingId,       1),
+				(existingId + 101, 100),
+				(existingId + 201, 200),
+			]);
+		}
+
+		[Test]
+		public void KeepIdentity_SourceQuery_InsertsSourceIdentity([IdentityInsertMergeDataContextSource] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var table  = db.CreateLocalTable<KeepIdentityTarget>();
+			using var source = db.CreateLocalTable<KeepIdentityTarget>("KeepIdentitySource");
+
+			var existingId = InsertKeepIdentityRow(table);
+
+			source.Insert(() => new KeepIdentityTarget { Value = 1 });
+
+			// the source table generates its own identity values: shift them above the target's
+			var rows = table
+				.Merge()
+				.Using(source.Select(s => new KeepIdentityTarget { Id = s.Id + existingId + 100, Value = s.Value + 100 }))
+				.OnTargetKey()
+				.KeepIdentity()
+				.InsertWhenNotMatched()
+				.Merge();
+
+			AssertRowCount(1, rows, context);
+
+			var sourceId = source.Single().Id;
+
+			table.OrderBy(t => t.Id).Select(t => t.Id).ToArray().ShouldBe([existingId, sourceId + existingId + 100]);
+		}
+
+		[Test]
+		public async Task KeepIdentity_MergeWithOutput_ReturnsSourceIdentity(
+			[IncludeDataSources(true, TestProvName.AllSqlServer2008Plus, TestProvName.AllPostgreSQL17Plus, ProviderName.DuckDB)] string context,
+			[Values] bool async)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<KeepIdentityTarget>();
+
+			var existingId = InsertKeepIdentityRow(table);
+
+			var merge = table
+				.Merge()
+				.Using(KeepIdentitySource(existingId))
+				.OnTargetKey()
+				.KeepIdentity()
+				.InsertWhenNotMatched();
+
+			var ids = new List<int>();
+
+			if (async)
+			{
+				await foreach (var id in merge.MergeWithOutputAsync((a, deleted, inserted) => inserted.Id))
+					ids.Add(id);
+			}
+			else
+			{
+				ids.AddRange(merge.MergeWithOutput((a, deleted, inserted) => inserted.Id));
+			}
+
+			ids.OrderBy(id => id).ShouldBe([existingId + 100, existingId + 200]);
+		}
+
+		[Test]
+		public void KeepIdentity_AfterOperation_Throws([IdentityInsertMergeDataContextSource(false)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<KeepIdentityTarget>();
+
+			var merge = table
+				.Merge()
+				.Using(KeepIdentitySource(1))
+				.OnTargetKey()
+				.UpdateWhenMatched()
+				.KeepIdentity()
+				.InsertWhenNotMatched();
+
+			Assert.That(
+				() => merge.Merge(),
+				Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Error_Merge_KeepIdentity_AfterOperations));
+		}
+
+		// Firebird identity values come from triggers (which replace inserted values) or from GENERATED ALWAYS columns
+		// (which need a clause that fails for other columns), so KeepIdentity is rejected there, as in bulk copy
+		[Test]
+		public void KeepIdentity_Firebird_Throws([IncludeDataSources(true, TestProvName.AllFirebird3Plus)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<KeepIdentityTarget>();
+
+			var merge = table
+				.Merge()
+				.Using(KeepIdentitySource(1))
+				.OnTargetKey()
+				.KeepIdentity()
+				.InsertWhenNotMatched();
+
+			Assert.That(
+				() => merge.Merge(),
+				Throws.InstanceOf<LinqToDBException>().With.Message.Contains(ErrorHelper.Firebird.Error_Merge_KeepIdentity));
+		}
+
+		[Table("KeepIdentityAlways")]
+		sealed class KeepIdentityAlways
+		{
+			[PrimaryKey, Identity] public int Id    { get; set; }
+			[Column              ] public int Value { get; set; }
+		}
+
+		// GENERATED ALWAYS identity columns reject explicit values unless the insert says OVERRIDING SYSTEM VALUE.
+		// The remote context checks that the flag reaches the SQL builder on the server.
+		[Test]
+		public void KeepIdentity_PostgreSQLGeneratedAlways([IncludeDataSources(true, TestProvName.AllPostgreSQL15Plus)] string context)
+		{
+			using var dc = GetDataConnection(context.StripRemote());
+
+			dc.Execute("DROP TABLE IF EXISTS \"KeepIdentityAlways\"");
+			dc.Execute("CREATE TABLE \"KeepIdentityAlways\" (\"Id\" INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, \"Value\" INT NOT NULL)");
+
+			try
+			{
+				using var db = GetDataContext(context);
+
+				var table = db.GetTable<KeepIdentityAlways>();
+
+				table.Insert(() => new KeepIdentityAlways { Value = 1 });
+
+				var existingId = table.Single().Id;
+
+				var source = new[]
+				{
+					new KeepIdentityAlways { Id = existingId,       Value = 20  },
+					new KeepIdentityAlways { Id = existingId + 100, Value = 100 },
+				};
+
+				// without KeepIdentity an explicit identity value is rejected by the database
+				var ex = Shouldly.Should.Throw<Exception>(() => table
+					.Merge()
+					.Using(source)
+					.OnTargetKey()
+					.InsertWhenNotMatched(s => new KeepIdentityAlways { Id = s.Id, Value = s.Value })
+					.Merge());
+
+				ex.ToString().ShouldContain("428C9");
+
+				var rows = table
+					.Merge()
+					.Using(source)
+					.OnTargetKey()
+					.KeepIdentity()
+					.UpdateWhenMatched()
+					.InsertWhenNotMatched()
+					.Merge();
+
+				AssertRowCount(2, rows, context);
+
+				table.OrderBy(t => t.Id).Select(t => new { t.Id, t.Value }).ToArray()
+					.ShouldBe([new { Id = existingId, Value = 20 }, new { Id = existingId + 100, Value = 100 }]);
+			}
+			finally
+			{
+				dc.Execute("DROP TABLE IF EXISTS \"KeepIdentityAlways\"");
+			}
+		}
+	}
+}
