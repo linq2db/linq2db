@@ -237,5 +237,68 @@ namespace Tests.xUpdate
 				});
 			}
 		}
+
+		[Table]
+		sealed class LegacyKeepIdentity
+		{
+			[PrimaryKey, Identity] public int Id    { get; set; }
+			[Column              ] public int Value { get; set; }
+		}
+
+		[Test]
+		public async Task MergeKeepIdentity([IdentityInsertMergeDataContextSource] string context, [Values] bool keepIdentity, [Values] bool async)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<LegacyKeepIdentity>();
+
+			table.Insert(() => new LegacyKeepIdentity { Value = 1 });
+
+			var existingId = table.Single().Id;
+
+			var source = new[]
+			{
+				new LegacyKeepIdentity { Id = existingId,       Value = 20  },
+				new LegacyKeepIdentity { Id = existingId + 100, Value = 100 },
+			};
+
+			var rows = async
+				? await table.MergeAsync(source, keepIdentity: keepIdentity)
+				: table.Merge(source, keepIdentity: keepIdentity);
+
+			if (!context.IsAnyOf(TestProvName.AllSybase))
+				Assert.That(rows, Is.EqualTo(2));
+
+			var result = table.OrderBy(t => t.Value).ToArray();
+
+			Assert.That(result.Select(t => t.Value), Is.EqualTo(new[] { 20, 100 }));
+			Assert.That(result[0].Id, Is.EqualTo(existingId));
+
+			if (keepIdentity)
+				Assert.That(result[1].Id, Is.EqualTo(existingId + 100));
+			else
+				Assert.That(result[1].Id, Is.Not.EqualTo(existingId + 100));
+		}
+
+		[Test]
+		public async Task MergeKeepIdentityDataConnection([IdentityInsertMergeDataContextSource(false)] string context, [Values] bool async)
+		{
+			using var db    = GetDataConnection(context);
+			using var table = db.CreateLocalTable<LegacyKeepIdentity>();
+
+			table.Insert(() => new LegacyKeepIdentity { Value = 1 });
+
+			var existingId = table.Single().Id;
+
+			var source = new[] { new LegacyKeepIdentity { Id = existingId + 100, Value = 100 } };
+
+			var rows = async
+				? await db.MergeAsync(source, keepIdentity: true)
+				: db.Merge(source, keepIdentity: true);
+
+			if (!context.IsAnyOf(TestProvName.AllSybase))
+				Assert.That(rows, Is.EqualTo(1));
+
+			Assert.That(table.OrderBy(t => t.Id).Select(t => t.Id).ToArray(), Is.EqualTo(new[] { existingId, existingId + 100 }));
+		}
 	}
 }

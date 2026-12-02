@@ -25,6 +25,7 @@ namespace LinqToDB.Internal.SqlQuery
 		internal SqlMergeStatement(
 			SqlWithClause?                       with,
 			string?                              hint,
+			bool                                 keepIdentity,
 			SqlTableSource                       target,
 			SqlTableLikeSource                   source,
 			SqlSearchCondition                   on,
@@ -33,6 +34,7 @@ namespace LinqToDB.Internal.SqlQuery
 		{
 			With = with;
 			Hint = hint;
+			KeepIdentity = keepIdentity;
 			Target = target;
 			Source = source;
 			On = on;
@@ -41,12 +43,17 @@ namespace LinqToDB.Internal.SqlQuery
 				Operations.Add(operation);
 		}
 
-		public string?                       Hint       { get; internal set; }
-		public SqlTableSource                Target     { get; private  set; }
-		public SqlTableLikeSource            Source     { get; internal set; } = null!;
-		public SqlSearchCondition            On         { get; private  set; } = new();
-		public List<SqlMergeOperationClause> Operations { get; private  set; } = new();
-		public SqlOutputClause?              Output     { get; set; }
+		public string?                       Hint         { get; internal set; }
+		/// <summary>
+		/// When <see langword="true"/>, insert operations insert identity column values from the source
+		/// (set by <see cref="LinqExtensions.KeepIdentity{TTarget, TSource}(LinqToDB.Linq.IMergeableSource{TTarget, TSource})"/>).
+		/// </summary>
+		public bool                          KeepIdentity { get; internal set; }
+		public SqlTableSource                Target       { get; private  set; }
+		public SqlTableLikeSource            Source       { get; internal set; } = null!;
+		public SqlSearchCondition            On           { get; private  set; } = new();
+		public List<SqlMergeOperationClause> Operations   { get; private  set; } = new();
+		public SqlOutputClause?              Output       { get; set; }
 
 		public bool                          HasIdentityInsert => Operations.Exists(o => o.OperationType == MergeOperationType.Insert && o.Items.Exists(item => item.Column is SqlField { IsIdentity: true }));
 		public override QueryType            QueryType         => QueryType.Merge;
@@ -91,6 +98,7 @@ namespace LinqToDB.Internal.SqlQuery
 			var hash = new HashCode();
 			hash.Add(base.GetElementHashCode());
 			hash.Add(Hint);
+			hash.Add(KeepIdentity);
 			hash.Add(Target.GetElementHashCode());
 			hash.Add(Source.GetElementHashCode());
 			hash.Add(On.GetElementHashCode());
