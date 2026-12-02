@@ -356,7 +356,7 @@ namespace LinqToDB.Internal.SqlProvider
 		/// scalar subqueries (UNION ALL, derived tables, IS NOT NULL projections) leaks alias scope and the
 		/// server raises ORA-00904 at runtime. Oracle 12+ resolves these references correctly. The flag's
 		/// "should not contain" naming reflects its role as a provider-bug constraint, not a feature toggle.
-		/// See Issue3557Case1 test.
+		/// See AssociationTests.NestedAssociationFirstOrDefaultWithNullCheck test.
 		/// </remarks>
 		[DataMember(Order = 44), DefaultValue(false)]
 		public bool IsColumnSubqueryShouldNotContainParentIsNotNull { get; set; }
@@ -560,10 +560,10 @@ namespace LinqToDB.Internal.SqlProvider
 
 		/// <summary>
 		/// When disabled, an AND-joined ON clause has each predicate that is not a plain equality of two non-literal
-		/// expressions moved out of ON: for an INNER JOIN it goes to WHERE; for a LEFT JOIN one depending only on the
-		/// outer side goes to WHERE, one depending only on the joined subtree is pushed into a wrapped derived table,
-		/// and one referencing both join inputs has to stay in ON. An ON clause that is itself a disjunction is left
-		/// untouched.
+		/// expressions moved out of ON: for an INNER JOIN it goes to WHERE; for a LEFT JOIN one that does not depend on
+		/// the outer side is pushed into a derived table wrapping the joined source, unless the joined side has a nested
+		/// RIGHT/FULL join or the predicate reads a nested join's table. Any other LEFT JOIN predicate stays in ON, where
+		/// the provider may reject it. An ON clause that is itself a disjunction is left untouched.
 		/// <code>
 		/// FROM T1 INNER JOIN T2 ON t1.field1 == t2.field1 AND t1.field2 == t2.field2 AND t1.field3 > 10
 		/// -- with flag:
