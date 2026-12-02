@@ -168,6 +168,43 @@ namespace Tests.Common
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6575")]
+		public void SharedLoopUsesTheInnermostBinding([Values] bool shadowOnRight, [Values] bool declareInsideLoop)
+		{
+			var parameter = Expression.Parameter(typeof(int), "x");
+			var other     = Expression.Variable(typeof(int), "x");
+			var exit      = Expression.Label(typeof(int));
+			var jump      = Expression.Break(exit, parameter);
+			var loop      = Expression.Loop(declareInsideLoop ? Expression.Block([parameter], jump) : jump, exit);
+
+			var first  = Expression.Lambda<Func<int, int>>(Expression.Block([parameter], loop), parameter);
+			var second = Expression.Lambda<Func<int, int>>(Expression.Block([shadowOnRight ? parameter : other], loop), parameter);
+
+			var sameBinding = shadowOnRight || declareInsideLoop;
+			first.Compile()(7)
+				.ShouldBe(0);
+			second.Compile()(7)
+				.ShouldBe(sameBinding ? 0 : 7);
+
+			var comparer = ExpressionEqualityComparer.Instance;
+			(comparer.Equals(first, second), comparer.Equals(second, first))
+				.ShouldBe((sameBinding, sameBinding));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6575")]
+		public void UnsupportedComparisonRestoresBindings()
+		{
+			var left     = Expression.Parameter(typeof(int), "left");
+			var right    = Expression.Parameter(typeof(int), "right");
+			var first    = Expression.Lambda(Expression.Loop(Expression.Empty()), left);
+			var second   = Expression.Lambda(Expression.Loop(Expression.Empty()), right);
+			var comparer = ExpressionEqualityComparer.Instance;
+
+			Assert.That(() => comparer.Equals(first, second), Throws.TypeOf<InvalidOperationException>());
+			comparer.Equals(left, right)
+				.ShouldBeFalse();
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6575")]
 		public void IdenticalOpaqueExpressionWithinABlockComparesEqual()
 		{
 			var loop   = Expression.Loop(Expression.Empty());

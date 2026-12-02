@@ -10,6 +10,7 @@ using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
 
+using LinqToDB.Internal.Expressions.ExpressionVisitors;
 using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.Linq;
 using LinqToDB.Internal.Reflection;
@@ -388,25 +389,21 @@ namespace LinqToDB.Internal.Expressions
 				UpdateHashCode(ref hashCode, e);
 		}
 
-		public bool Equals(Expression? x, Expression? y) => ExpressionComparer.Empty.Compare(x, y);
-
-		sealed class ExpressionComparer
+		public bool Equals(Expression? x, Expression? y)
 		{
-			public static readonly ExpressionComparer Empty = new(null, [], []);
-
-			readonly ExpressionComparer?                _parent;
-			readonly IReadOnlyList<ParameterExpression> _left;
-			readonly IReadOnlyList<ParameterExpression> _right;
-
-			ExpressionComparer(ExpressionComparer? parent, IReadOnlyList<ParameterExpression> left, IReadOnlyList<ParameterExpression> right)
+			if (ReferenceEquals(x, y))
 			{
-				_parent = parent;
-				_left = left;
-				_right = right;
+				return true;
 			}
 
+			using var bindings = EqualsToVisitor.BindingsPool.Allocate();
+			return new ExpressionComparer(bindings.Value).Compare(x, y);
+		}
+
+		readonly struct ExpressionComparer(EqualsToVisitor.ParameterBindings bindings)
+		{
 			// A shared subtree can read different declarations on the two sides of a scope.
-			bool CanSkip(object? a, object? b) => ReferenceEquals(a, b) && (a == null || _parent == null);
+			bool CanSkip(object? a, object? b) => ReferenceEquals(a, b) && (a == null || bindings.Count == 0);
 
 			public bool Compare(Expression? a, Expression? b)
 			{
@@ -474,7 +471,7 @@ namespace LinqToDB.Internal.Expressions
 					ExpressionType.Conditional => CompareConditional((ConditionalExpression)a, (ConditionalExpression)b),
 					ExpressionType.Default => true,
 					ExpressionType.Constant => CompareConstant((ConstantExpression)a, (ConstantExpression)b),
-					ExpressionType.Parameter => CompareParameter((ParameterExpression)a, (ParameterExpression)b),
+					ExpressionType.Parameter => bindings.Compare((ParameterExpression)a, (ParameterExpression)b),
 					ExpressionType.MemberAccess => CompareMemberAccess((MemberExpression)a, (MemberExpression)b),
 					ExpressionType.Call => CompareMethodCall((MethodCallExpression)a, (MethodCallExpression)b),
 					ExpressionType.Lambda => CompareLambda((LambdaExpression)a, (LambdaExpression)b),
@@ -494,7 +491,7 @@ namespace LinqToDB.Internal.Expressions
 					ExpressionType.Index => CompareIndex((IndexExpression)a, (IndexExpression)b),
 					ExpressionType.Switch => CompareSwitch((SwitchExpression)a, (SwitchExpression)b),
 
-					_ when ReferenceEquals(a, b) => true,
+					_ when ReferenceEquals(a, b) => bindings.AreIdentical || !bindings.AffectSharedSubtree(a),
 					_ => throw new InvalidOperationException($"Unsupported ExpressionType `{a.NodeType}`."),
 				};
 			}
@@ -586,24 +583,6 @@ namespace LinqToDB.Internal.Expressions
 				return Equals(a.Value, b.Value);
 			}
 
-			bool CompareParameter(ParameterExpression a, ParameterExpression b)
-			{
-				for (var scope = this; scope._parent != null; scope = scope._parent)
-				{
-					for (var i = 0; i < scope._left.Count; i++)
-					{
-						var left  = ReferenceEquals(scope._left[i], a);
-						var right = ReferenceEquals(scope._right[i], b);
-						if (left || right)
-						{
-							return left && right;
-						}
-					}
-				}
-
-				return string.Equals(a.Name, b.Name, StringComparison.Ordinal) && a.Type == b.Type;
-			}
-
 			bool CompareMemberAccess(MemberExpression a, MemberExpression b)
 				=> MemberInfoEqualityComparer.Default.Equals(a.Member, b.Member)
 				   && Compare(a.Expression, b.Expression);
@@ -614,11 +593,20 @@ namespace LinqToDB.Internal.Expressions
 				   && CompareExpressionList(a.Arguments, b.Arguments);
 
 			bool CompareLambda(LambdaExpression a, LambdaExpression b)
-				=> TryBind(a.Parameters, b.Parameters, out var scope) && scope.Compare(a.Body, b.Body);
-
-			bool TryBind(IReadOnlyList<ParameterExpression> left, IReadOnlyList<ParameterExpression> right, out ExpressionComparer scope)
 			{
-				scope = this;
+				var count = bindings.Count;
+				try
+				{
+					return Bind(a.Parameters, b.Parameters) && Compare(a.Body, b.Body);
+				}
+				finally
+				{
+					bindings.Pop(count);
+				}
+			}
+
+			bool Bind(IReadOnlyList<ParameterExpression> left, IReadOnlyList<ParameterExpression> right)
+			{
 				if (left.Count != right.Count)
 				{
 					return false;
@@ -630,11 +618,8 @@ namespace LinqToDB.Internal.Expressions
 					{
 						return false;
 					}
-				}
 
-				if (left.Count != 0)
-				{
-					scope = new ExpressionComparer(this, left, right);
+					bindings.Add(left[i], right[i]);
 				}
 
 				return true;
@@ -712,7 +697,17 @@ namespace LinqToDB.Internal.Expressions
 			}
 
 			bool CompareBlock(BlockExpression a, BlockExpression b)
-				=> TryBind(a.Variables, b.Variables, out var scope) && scope.CompareExpressionList(a.Expressions, b.Expressions);
+			{
+				var count = bindings.Count;
+				try
+				{
+					return Bind(a.Variables, b.Variables) && CompareExpressionList(a.Expressions, b.Expressions);
+				}
+				finally
+				{
+					bindings.Pop(count);
+				}
+			}
 
 			bool CompareInvocation(InvocationExpression a, InvocationExpression b)
 				=> Compare(a.Expression, b.Expression)
