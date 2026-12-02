@@ -33,12 +33,13 @@ namespace LinqToDB.Internal.Reflection
 		public static class System
 		{
 #pragma warning disable MA0107
-			public static readonly MethodInfo Object_ToString      = MemberHelper.MethodOf<object>(o => o.ToString());
+			public static readonly MethodInfo Object_ToString        = MemberHelper.MethodOf<object>(o => o.ToString());
 #pragma warning restore MA0107
-			public static readonly MethodInfo Guid_NewGuid         = MemberHelper.MethodOf(     () => Guid.NewGuid());
-			public static readonly MethodInfo Guid_ToString        = MemberHelper.MethodOf<Guid>(g => g.ToString());
-			public static readonly MethodInfo Guid_ToByteArray     = MemberHelper.MethodOf<Guid>(g => g.ToByteArray());
-			public static readonly MethodInfo String_ObjectsConcat = MemberHelper.MethodOf(() => string.Concat((object?)null, (object?)null));
+			public static readonly MethodInfo Guid_NewGuid           = MemberHelper.MethodOf(     () => Guid.NewGuid());
+			public static readonly MethodInfo Guid_ToString          = MemberHelper.MethodOf<Guid>(g => g.ToString());
+			public static readonly MethodInfo Guid_ToByteArray       = MemberHelper.MethodOf<Guid>(g => g.ToByteArray());
+			public static readonly MethodInfo String_ObjectsConcat   = MemberHelper.MethodOf(() => string.Concat((object?)null, (object?)null));
+			public static readonly MethodInfo Convert_ObjectToString = MemberHelper.MethodOf(() => Convert.ToString((object?)null, (IFormatProvider?)null));
 
 			internal static readonly MethodInfo FormattableStringFactory_Create = MemberHelper.MethodOf(() => global::System.Runtime.CompilerServices.FormattableStringFactory.Create(null!, null!));
 			internal static readonly MethodInfo FormattableString_GetArguments  = MemberHelper.MethodOf<FormattableString>(fs => fs.GetArguments());
@@ -269,6 +270,12 @@ namespace LinqToDB.Internal.Reflection
 
 				internal static readonly MethodInfo ExprFormattable = MemberHelper.MethodOfGeneric(() => global::LinqToDB.Sql.Expr<int>((FormattableString)null!));
 				internal static readonly MethodInfo ExprRaw         = MemberHelper.MethodOfGeneric(() => global::LinqToDB.Sql.Expr<int>(default(RawSqlString)));
+			}
+
+			internal static class PivotCells
+			{
+				public static readonly MethodInfo Get     = MemberHelper.MethodOfGeneric<global::LinqToDB.PivotCells>(c => c.Get<int>(""));
+				public static readonly MethodInfo Indexer = MemberHelper.MethodOf       <global::LinqToDB.PivotCells>(c => c[""]);
 			}
 
 			public static class Update

@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Data;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq.Expressions;
 using System.Threading;
@@ -50,6 +51,7 @@ namespace LinqToDB.Internal.Linq
 			SqlOptimizer     = dataContext.GetSqlOptimizer(dataContext.Options);
 			SqlProviderFlags = dataContext.SqlProviderFlags;
 			DataOptions      = dataContext.Options;
+			ConfigurationID  = dataContext.ConfigurationID;
 		}
 
 		#endregion
@@ -64,8 +66,20 @@ namespace LinqToDB.Internal.Linq
 		internal readonly ISqlOptimizer    SqlOptimizer;
 		internal readonly SqlProviderFlags SqlProviderFlags;
 		internal readonly DataOptions      DataOptions;
+		/// <summary>
+		/// Configuration ID of the context the query was built for.
+		/// </summary>
+		internal readonly int              ConfigurationID;
 
 		protected internal bool Compare(IDataContext dataContext, IQueryExpressions expressions, [NotNullWhen(true)] out IQueryExpressions? matchedQueryExpressions)
+		{
+			var dynamicAccessorResults = new QueryCacheCompareInfo.DynamicAccessorResults(memoize: false);
+
+			return Compare(dataContext, expressions, ref dynamicAccessorResults, out matchedQueryExpressions);
+		}
+
+		/// <param name="dynamicAccessorResults">The dynamic accessors already evaluated in the lookup this comparison is part of.</param>
+		internal bool Compare(IDataContext dataContext, IQueryExpressions expressions, ref QueryCacheCompareInfo.DynamicAccessorResults dynamicAccessorResults, [NotNullWhen(true)] out IQueryExpressions? matchedQueryExpressions)
 		{
 			matchedQueryExpressions = null;
 
@@ -77,16 +91,30 @@ namespace LinqToDB.Internal.Linq
 			if (!result)
 				return false;
 
-			var runtimeExpressions = new RuntimeExpressionsContainer(expressions.MainExpression);
+			return Revalidate(dataContext, expressions.MainExpression, compiledParameters: null, ref dynamicAccessorResults, out matchedQueryExpressions);
+		}
+
+		/// <summary>
+		/// The part of <see cref="Compare(IDataContext, IQueryExpressions, out IQueryExpressions)"/> that does not follow
+		/// from the main expression: re-evaluates the dynamic expression accessors for <paramref name="dataContext"/> and
+		/// runs the value comparisons. On success returns the expressions to run the query with.
+		/// </summary>
+		/// <param name="compiledParameters">Arguments of a compiled query; <see langword="null"/> otherwise.</param>
+		/// <param name="dynamicAccessorResults">The dynamic accessors already evaluated in the lookup this check is part of.</param>
+		internal bool Revalidate(IDataContext dataContext, Expression mainExpression, object?[]? compiledParameters, ref QueryCacheCompareInfo.DynamicAccessorResults dynamicAccessorResults, [NotNullWhen(true)] out IQueryExpressions? matchedQueryExpressions)
+		{
+			bool result;
+
+			var runtimeExpressions = new RuntimeExpressionsContainer(mainExpression);
 			matchedQueryExpressions = runtimeExpressions;
 
-			if (CompareInfo.DynamicAccessors != null)
+			if (CompareInfo!.DynamicAccessors != null)
 			{
 				List<(int, Expression)>? testedExpressions = null;
 
 				foreach (var da in CompareInfo.DynamicAccessors)
 				{
-					var current = da.AccessorFunc(dataContext, da.MappingSchema);
+					var current = dynamicAccessorResults.Get(dataContext, da);
 					result = da.Used.EqualsTo(current);
 					if (!result)
 						return false;
@@ -104,15 +132,40 @@ namespace LinqToDB.Internal.Linq
 				}
 			}
 
-			if (CompareInfo.ComparisionFunctions != null)
-			{
-				foreach (var (main, other) in CompareInfo.ComparisionFunctions)
-				{
-					var value1 = main(matchedQueryExpressions, dataContext, null);
-					var value2 = other(matchedQueryExpressions, dataContext, null);
-					result = ExpressionEqualityComparer.CompareValues(value1, value2);
+			return ValuesMatch(dataContext, matchedQueryExpressions, compiledParameters);
+		}
 
-					if (!result)
+		/// <summary>
+		/// Runs the value comparisons and checks the <see cref="SqlQueryDependentAttribute"/> values: the part of
+		/// <see cref="Revalidate"/> that does not re-evaluate the dynamic expression accessors.
+		/// </summary>
+		/// <param name="compiledParameters">Arguments of a compiled query; <see langword="null"/> otherwise.</param>
+		internal bool ValuesMatch(IDataContext dataContext, IQueryExpressions expressions, object?[]? compiledParameters)
+		{
+			if (CompareInfo?.ComparisionFunctions != null)
+			{
+				foreach (var compare in CompareInfo.ComparisionFunctions)
+				{
+					if (!compare(expressions, dataContext, compiledParameters))
+						return false;
+				}
+			}
+
+			return DependentValuesMatch(dataContext, expressions, compiledParameters);
+		}
+
+		/// <summary>
+		/// Checks that the <see cref="SqlQueryDependentAttribute"/> arguments the main expression does not compare still have
+		/// the values the query was built for.
+		/// </summary>
+		/// <param name="compiledParameters">Arguments of a compiled query; <see langword="null"/> otherwise.</param>
+		internal bool DependentValuesMatch(IDataContext dataContext, IQueryExpressions expressions, object?[]? compiledParameters)
+		{
+			if (CompareInfo?.DependentValueChecks != null)
+			{
+				foreach (var check in CompareInfo.DependentValueChecks)
+				{
+					if (!check.Attribute.ObjectsEqual(check.Value, check.Current(expressions, dataContext, compiledParameters)))
 						return false;
 				}
 			}
@@ -219,10 +272,15 @@ namespace LinqToDB.Internal.Linq
 			if (dc == null)
 				return null;
 
-			if (dataContext is DataContext ctx)
-				return new LoadTransaction(ctx.BeginTransaction(dc.DataProvider.SqlProviderFlags.DefaultMultiQueryIsolationLevel));
+			if (!dataContext.Options.LinqOptions.UseEagerLoadingTransaction)
+				return LoadTransaction.WithoutTransaction;
 
-			return new LoadTransaction(dc.BeginTransaction(dc.DataProvider.SqlProviderFlags.DefaultMultiQueryIsolationLevel));
+			var isolationLevel = GetLoadIsolationLevel(dataContext, dc);
+
+			if (dataContext is DataContext ctx)
+				return new LoadTransaction(ctx.BeginTransaction(isolationLevel));
+
+			return new LoadTransaction(dc.BeginTransaction(isolationLevel));
 		}
 
 		internal async Task<LoadTransaction?> StartLoadTransactionAsync(IDataContext dataContext, CancellationToken cancellationToken)
@@ -232,28 +290,47 @@ namespace LinqToDB.Internal.Linq
 			if (dc == null)
 				return null;
 
+			if (!dataContext.Options.LinqOptions.UseEagerLoadingTransaction)
+				return LoadTransaction.WithoutTransaction;
+
+			var isolationLevel = GetLoadIsolationLevel(dataContext, dc);
+
 			if (dataContext is DataContext ctx)
 				return new LoadTransaction(
-					await ctx.BeginTransactionAsync(dc.DataProvider.SqlProviderFlags.DefaultMultiQueryIsolationLevel, cancellationToken)
+					await ctx.BeginTransactionAsync(isolationLevel, cancellationToken)
 						.ConfigureAwait(false));
 
 			return new LoadTransaction(
-				await dc.BeginTransactionAsync(dc.DataProvider.SqlProviderFlags.DefaultMultiQueryIsolationLevel, cancellationToken)
+				await dc.BeginTransactionAsync(isolationLevel, cancellationToken)
 					.ConfigureAwait(false));
+		}
+
+		static IsolationLevel GetLoadIsolationLevel(IDataContext dataContext, DataConnection dc)
+		{
+			return dataContext.Options.LinqOptions.EagerLoadingIsolationLevel
+				?? dc.DataProvider.SqlProviderFlags.DefaultMultiQueryIsolationLevel;
 		}
 
 		/// <summary>
 		/// The implicit transaction that keeps the reads of an eager-loading query consistent. It covers the reads only: an
 		/// enumeration buffers the main rows and commits it with <see cref="Complete"/> before returning the first one, so the
 		/// caller's code never runs inside a transaction it did not open. Disposing it uncommitted rolls it back.
+		/// With <see cref="LinqOptions.UseEagerLoadingTransaction"/> off, <see cref="WithoutTransaction"/> stands for it: the
+		/// main rows are buffered the same way, with no transaction around the reads.
 		/// </summary>
 		internal sealed class LoadTransaction : IDisposable, IAsyncDisposable
 		{
-			readonly object _transaction;
+			public static readonly LoadTransaction WithoutTransaction = new();
+
+			readonly object? _transaction;
 
 			// Once committed or disposed, the connection's current transaction may be another one, and disposing ours
 			// again would dispose it.
 			bool _released;
+
+			LoadTransaction()
+			{
+			}
 
 			public LoadTransaction(DataContextTransaction transaction)
 			{
@@ -267,7 +344,7 @@ namespace LinqToDB.Internal.Linq
 
 			public void Complete()
 			{
-				if (_released)
+				if (_released || _transaction == null)
 					return;
 
 				if (_transaction is DataContextTransaction contextTransaction)
@@ -280,7 +357,7 @@ namespace LinqToDB.Internal.Linq
 
 			public async Task CompleteAsync(CancellationToken cancellationToken)
 			{
-				if (_released)
+				if (_released || _transaction == null)
 					return;
 
 				if (_transaction is DataContextTransaction contextTransaction)
@@ -293,7 +370,7 @@ namespace LinqToDB.Internal.Linq
 
 			public void Dispose()
 			{
-				if (_released)
+				if (_released || _transaction == null)
 					return;
 
 				_released = true;
@@ -302,7 +379,7 @@ namespace LinqToDB.Internal.Linq
 
 			public ValueTask DisposeAsync()
 			{
-				if (_released)
+				if (_released || _transaction == null)
 					return default;
 
 				_released = true;

@@ -858,14 +858,16 @@ namespace LinqToDB.Mapping
 			return ApplyConversions(MappingSchema, getterExpr, dbDataType, ValueConverter, includingEnum, CanBeNull);
 		}
 
-		List<ColumnDescriptor>? _valueSiblings;
+		ColumnDescriptor[]? _valueSiblings;
 
 		/// <summary>
-		/// Registers another inheritance-mapped column that maps a distinct member to the same physical
+		/// Sets the other inheritance-mapped columns that map a distinct member to the same physical
 		/// column as this one. Lets <see cref="GetProviderValue"/> read the value from the member matching
 		/// the row's runtime type, so inserts of a base-typed (mixed) source write shared columns correctly.
+		/// Set once, by the inheritance root while it builds its descriptor graph - before this column is
+		/// reachable by anything that could build <see cref="GetProviderValue"/>'s getter.
 		/// </summary>
-		internal void AddValueSibling(ColumnDescriptor sibling) => (_valueSiblings ??= new()).Add(sibling);
+		internal void SetValueSiblings(ColumnDescriptor[] siblings) => _valueSiblings = siblings;
 
 		/// <summary>
 		/// Extracts column value, converted to database type, from entity object.
@@ -911,13 +913,31 @@ namespace LinqToDB.Mapping
 					// becomes unreachable and those sibling rows would write the default — revisit then.
 					if (_valueSiblings != null)
 					{
+						// A sibling may map a member of another CLR type to this physical column (e.g. int beside
+						// this column's long). Its value is written to this column, so every branch yields this
+						// column's value type - lifted to nullable when a sibling's value can be NULL, so that a
+						// NULL is written as NULL rather than as this column's default.
+						var siblingValues = new List<(Type type, Expression value)>();
+						var valueType     = getterExpr.Type;
+
 						foreach (var sibling in _valueSiblings)
 						{
 							var siblingType = sibling.MemberAccessor.TypeAccessor.Type;
 							var siblingExpr = InternalExtensions.ApplyLambdaToExpression(
 								sibling.GetDbValueLambda(), Expression.Convert(objParam, siblingType));
 
-							elseExpr = Expression.Condition(Expression.TypeIs(objParam, siblingType), siblingExpr, elseExpr);
+							siblingValues.Add((siblingType, siblingExpr));
+
+							if (siblingExpr.Type != valueType && siblingExpr.Type.IsNullableOrReferenceType && !valueType.IsNullableOrReferenceType)
+								valueType = valueType.AsNullable();
+						}
+
+						getterExpr = ConvertDbValue(getterExpr, valueType);
+						elseExpr   = ConvertDbValue(elseExpr,   valueType);
+
+						foreach (var (siblingType, siblingExpr) in siblingValues)
+						{
+							elseExpr = Expression.Condition(Expression.TypeIs(objParam, siblingType), ConvertDbValue(siblingExpr, valueType), elseExpr);
 						}
 					}
 
@@ -933,6 +953,16 @@ namespace LinqToDB.Mapping
 			}
 
 			return _getter(obj);
+		}
+
+		Expression ConvertDbValue(Expression value, Type type)
+		{
+			if (value.Type == type)
+				return value;
+
+			var convert = MappingSchema.GetConvertExpression(value.Type, type, conversionType: ConversionType.ToDatabase)!;
+
+			return InternalExtensions.ApplyLambdaToExpression(convert, value);
 		}
 	}
 }
