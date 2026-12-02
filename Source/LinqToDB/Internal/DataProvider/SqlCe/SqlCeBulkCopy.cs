@@ -17,7 +17,18 @@ namespace LinqToDB.Internal.DataProvider.SqlCe
 			if (options.BulkCopyOptions.KeepIdentity == true)
 				helper.DataConnection.Execute("SET IDENTITY_INSERT " + helper.TableName + " ON");
 
-			var ret = MultipleRowsCopy2(helper, source, "");
+			BulkCopyRowsCopied ret;
+
+			try
+			{
+				ret = MultipleRowsCopy2(helper, source, "");
+			}
+			catch when (options.BulkCopyOptions.KeepIdentity == true)
+			{
+				// a failed insert skips the OFF below and would leave IDENTITY_INSERT on for the rest of the session
+				helper.DataConnection.TryResetSessionState("SET IDENTITY_INSERT " + helper.TableName + " OFF");
+				throw;
+			}
 
 			if (options.BulkCopyOptions.KeepIdentity == true)
 			{
@@ -39,8 +50,20 @@ namespace LinqToDB.Internal.DataProvider.SqlCe
 				await helper.DataConnection.ExecuteAsync("SET IDENTITY_INSERT " + helper.TableName + " ON", cancellationToken)
 					.ConfigureAwait(false);
 
-			var ret = await MultipleRowsCopy2Async(helper, source, "", cancellationToken)
+			BulkCopyRowsCopied ret;
+
+			try
+			{
+				ret = await MultipleRowsCopy2Async(helper, source, "", cancellationToken)
 					.ConfigureAwait(false);
+			}
+			catch when (options.BulkCopyOptions.KeepIdentity == true)
+			{
+				// a failed insert skips the OFF below and would leave IDENTITY_INSERT on for the rest of the session
+				await helper.DataConnection.TryResetSessionStateAsync("SET IDENTITY_INSERT " + helper.TableName + " OFF")
+					.ConfigureAwait(false);
+				throw;
+			}
 
 			if (options.BulkCopyOptions.KeepIdentity == true)
 			{
@@ -63,8 +86,20 @@ namespace LinqToDB.Internal.DataProvider.SqlCe
 				await helper.DataConnection.ExecuteAsync("SET IDENTITY_INSERT " + helper.TableName + " ON", cancellationToken)
 					.ConfigureAwait(false);
 
-			var ret = await MultipleRowsCopy2Async(helper, source, "", cancellationToken)
+			BulkCopyRowsCopied ret;
+
+			try
+			{
+				ret = await MultipleRowsCopy2Async(helper, source, "", cancellationToken)
 					.ConfigureAwait(false);
+			}
+			catch when (options.BulkCopyOptions.KeepIdentity == true)
+			{
+				// a failed insert skips the OFF below and would leave IDENTITY_INSERT on for the rest of the session
+				await helper.DataConnection.TryResetSessionStateAsync("SET IDENTITY_INSERT " + helper.TableName + " OFF")
+					.ConfigureAwait(false);
+				throw;
+			}
 
 			if (options.BulkCopyOptions.KeepIdentity == true)
 			{

@@ -306,11 +306,22 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 			if (options.BulkCopyOptions.KeepIdentity == true)
 				helper.DataConnection.Execute("SET IDENTITY_INSERT " + helper.TableName + " ON");
 
-			var ret = ((SqlServerDataProvider)helper.DataConnection.DataProvider).Version switch
+			BulkCopyRowsCopied ret;
+
+			try
 			{
-				SqlServerVersion.v2005 => MultipleRowsCopy2(helper, source, ""),
-				_                      => MultipleRowsCopy1(helper, source),
-			};
+				ret = ((SqlServerDataProvider)helper.DataConnection.DataProvider).Version switch
+				{
+					SqlServerVersion.v2005 => MultipleRowsCopy2(helper, source, ""),
+					_                      => MultipleRowsCopy1(helper, source),
+				};
+			}
+			catch when (options.BulkCopyOptions.KeepIdentity == true)
+			{
+				// a failed insert skips the OFF below and would leave IDENTITY_INSERT on for the rest of the session
+				helper.DataConnection.TryResetSessionState("SET IDENTITY_INSERT " + helper.TableName + " OFF");
+				throw;
+			}
 
 			if (options.BulkCopyOptions.KeepIdentity == true)
 			{
@@ -333,13 +344,25 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 					.ConfigureAwait(false);
 			}
 
-			var ret = ((SqlServerDataProvider)helper.DataConnection.DataProvider).Version switch
+			BulkCopyRowsCopied ret;
+
+			try
 			{
-				SqlServerVersion.v2005 => await MultipleRowsCopy2Async(helper, source, "", cancellationToken)
-										.ConfigureAwait(false),
-				_ => await MultipleRowsCopy1Async(helper, source, cancellationToken)
-										.ConfigureAwait(false),
-			};
+				ret = ((SqlServerDataProvider)helper.DataConnection.DataProvider).Version switch
+				{
+					SqlServerVersion.v2005 => await MultipleRowsCopy2Async(helper, source, "", cancellationToken)
+											.ConfigureAwait(false),
+					_ => await MultipleRowsCopy1Async(helper, source, cancellationToken)
+											.ConfigureAwait(false),
+				};
+			}
+			catch when (options.BulkCopyOptions.KeepIdentity == true)
+			{
+				// a failed insert skips the OFF below and would leave IDENTITY_INSERT on for the rest of the session
+				await helper.DataConnection.TryResetSessionStateAsync("SET IDENTITY_INSERT " + helper.TableName + " OFF")
+					.ConfigureAwait(false);
+				throw;
+			}
 
 			if (options.BulkCopyOptions.KeepIdentity == true)
 			{
@@ -363,14 +386,26 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 					.ConfigureAwait(false);
 			}
 
-			var ret = ((SqlServerDataProvider)helper.DataConnection.DataProvider).Version switch
-			{
-				SqlServerVersion.v2005 =>
-					await MultipleRowsCopy2Async(helper, source, "", cancellationToken).ConfigureAwait(false),
+			BulkCopyRowsCopied ret;
 
-				_ =>
-					await MultipleRowsCopy1Async(helper, source, cancellationToken).ConfigureAwait(false),
-			};
+			try
+			{
+				ret = ((SqlServerDataProvider)helper.DataConnection.DataProvider).Version switch
+				{
+					SqlServerVersion.v2005 =>
+						await MultipleRowsCopy2Async(helper, source, "", cancellationToken).ConfigureAwait(false),
+
+					_ =>
+						await MultipleRowsCopy1Async(helper, source, cancellationToken).ConfigureAwait(false),
+				};
+			}
+			catch when (options.BulkCopyOptions.KeepIdentity == true)
+			{
+				// a failed insert skips the OFF below and would leave IDENTITY_INSERT on for the rest of the session
+				await helper.DataConnection.TryResetSessionStateAsync("SET IDENTITY_INSERT " + helper.TableName + " OFF")
+					.ConfigureAwait(false);
+				throw;
+			}
 
 			if (options.BulkCopyOptions.KeepIdentity == true)
 			{

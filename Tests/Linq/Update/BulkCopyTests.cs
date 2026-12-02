@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Data.Common;
 using System.Linq;
 using System.Threading.Tasks;
 
@@ -281,6 +282,53 @@ namespace Tests.xUpdate
 
 			await perform();
 			return true;
+		}
+
+		[Table("BulkCopyIdentityInsertLeak")]
+		sealed class IdentityInsertLeak
+		{
+			[PrimaryKey, Identity] public int     Id    { get; set; }
+			[Column              ] public string? Value { get; set; }
+		}
+
+		// MultipleRows with KeepIdentity turns IDENTITY_INSERT on for the copy; a failed insert must not leave it on for
+		// the session, or every later insert relying on the identity fails. SQL Server and SQL CE are the providers that
+		// emit SET IDENTITY_INSERT for it.
+		[Test]
+		public async Task KeepIdentity_MultipleRowsFailure_ResetsIdentityInsert(
+			[IncludeDataSources(TestProvName.AllSqlServer, TestProvName.AllSqlCe)] string context,
+			[Values(0, 1, 2)] int asyncMode) // 0 == sync, 1 == async, 2 == async with IAsyncEnumerable
+		{
+			using var db    = GetDataConnection(context);
+			using var table = db.CreateLocalTable<IdentityInsertLeak>();
+
+			var options = new BulkCopyOptions { BulkCopyType = BulkCopyType.MultipleRows, KeepIdentity = true };
+
+			// duplicate primary key
+			var rows = new[]
+			{
+				new IdentityInsertLeak { Id = 10, Value = "a" },
+				new IdentityInsertLeak { Id = 10, Value = "b" },
+			};
+
+			switch (asyncMode)
+			{
+				case 0:
+					Assert.That(() => table.BulkCopy(options, rows), Throws.InstanceOf<DbException>());
+					break;
+				case 1:
+					await Assert.ThatAsync(() => table.BulkCopyAsync(options, rows), Throws.InstanceOf<DbException>());
+					break;
+				default:
+					await Assert.ThatAsync(() => table.BulkCopyAsync(options, AsAsyncEnumerable(rows)), Throws.InstanceOf<DbException>());
+					break;
+			}
+
+			table.Insert(() => new IdentityInsertLeak { Value = "after" });
+
+			table
+				.Count(r => r.Value == "after")
+				.ShouldBe(1);
 		}
 
 		// DB2:

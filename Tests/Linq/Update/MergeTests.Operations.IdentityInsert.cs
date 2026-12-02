@@ -1,12 +1,20 @@
 ﻿using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Data.Common;
+using System.Diagnostics;
 using System.Linq;
 using System.Linq.Expressions;
+using System.Threading;
+using System.Threading.Tasks;
 
 using LinqToDB;
 using LinqToDB.Data;
 using LinqToDB.Mapping;
 
 using NUnit.Framework;
+
+using Shouldly;
 
 using Tests.Model;
 
@@ -235,6 +243,383 @@ namespace Tests.xUpdate
 				Assert.That(first.Patients, Is.Not.SameAs(second.Patients));
 				Assert.That(first.Doctors,  Is.Not.SameAs(second.Doctors));
 			}
+		}
+
+		// SQL Server and Sybase merges with an explicit identity value run inside SET IDENTITY_INSERT ON/OFF. An error that
+		// aborts the batch (a conversion error, MERGE error 8672, a timeout or a cancellation) skips the trailing OFF and, unless
+		// it is reset, IDENTITY_INSERT stays on for the connection: inserts that rely on the identity fail with "Explicit value
+		// must be specified for identity column", and IDENTITY_INSERT for another table cannot be turned on.
+		[Table]
+		sealed class IdentityInsertLeak
+		{
+			[PrimaryKey, Identity] public int     Id    { get; set; }
+			[Column              ] public string? Value { get; set; }
+		}
+
+		const string IdentityInsertLeakOther = "IdentityInsertLeakOther";
+
+		// SQL Server and Sybase are the providers that emit SET IDENTITY_INSERT around a merge
+		[Test]
+		public async Task ExplicitIdentityInsert_BatchAbortingError_ResetsIdentityInsert(
+			[IncludeDataSources(TestProvName.AllSqlServer2008Plus, TestProvName.AllSybase)] string context,
+			[Values] bool async)
+		{
+			using var db     = GetDataConnection(context);
+			using var target = db.CreateLocalTable<IdentityInsertLeak>();
+			using var other  = db.CreateLocalTable<IdentityInsertLeak>(IdentityInsertLeakOther);
+
+			var isSybase = context.IsAnyOf(TestProvName.AllSybase);
+
+			// errors raised at run time that abort the batch: a failed conversion on SQL Server (245), a division by zero on
+			// Sybase (3607; SQL Server only terminates the statement for it)
+			Expression<Func<IdentityInsertLeak, IdentityInsertLeak>> insert = isSybase
+				? s => new IdentityInsertLeak { Id = s.Id / (s.Id - 1),              Value = s.Value }
+				: s => new IdentityInsertLeak { Id = Sql.ConvertTo<int>.From(s.Value), Value = s.Value };
+
+			var merge = target
+				.Merge()
+				.Using(new[] { new IdentityInsertLeak { Id = 1, Value = "not a number" } })
+				.OnTargetKey()
+				.InsertWhenNotMatched(insert);
+
+			// the Sybase provider's exception is not a DbException
+			var ex = async
+				? await Shouldly.Should.ThrowAsync<Exception>(() => merge.MergeAsync())
+				: Shouldly.Should.Throw<Exception>(() => merge.Merge());
+
+			GetErrorNumber(ex)
+				.ShouldBe(isSybase ? 3607 : 245);
+
+			AssertIdentityInsertIsOff(target, other);
+		}
+
+		// MERGE error 8672 is SQL Server's
+		[Test]
+		public async Task ExplicitIdentityInsert_MergeError8672_ResetsIdentityInsert(
+			[IncludeDataSources(TestProvName.AllSqlServer2008Plus)] string context,
+			[Values] bool async)
+		{
+			using var db     = GetDataConnection(context);
+			using var target = db.CreateLocalTable<IdentityInsertLeak>();
+			using var other  = db.CreateLocalTable<IdentityInsertLeak>(IdentityInsertLeakOther);
+
+			target.Insert(() => new IdentityInsertLeak { Value = "1" });
+
+			// two source rows match one target row: error 8672 aborts the batch even with default settings
+			var merge = target
+				.Merge()
+				.Using(new[]
+				{
+					new IdentityInsertLeak { Id = 1, Value = "a" },
+					new IdentityInsertLeak { Id = 1, Value = "b" },
+					new IdentityInsertLeak { Id = 5, Value = "c" },
+				})
+				.OnTargetKey()
+				.UpdateWhenMatched((t, s) => new IdentityInsertLeak { Value = s.Value })
+				.InsertWhenNotMatched(s => new IdentityInsertLeak { Id = s.Id, Value = s.Value });
+
+			var ex = async
+				? await Shouldly.Should.ThrowAsync<DbException>(() => merge.MergeAsync())
+				: Shouldly.Should.Throw<DbException>(() => merge.Merge());
+
+			GetErrorNumber(ex)
+				.ShouldBe(8672);
+
+			AssertIdentityInsertIsOff(target, other);
+		}
+
+		public enum IdentityInsertLeakMode
+		{
+			Merge,
+			MergeAsync,
+			MergeAsyncCancelled,
+			MergeWithOutput,
+			MergeWithOutputAsync,
+		}
+
+		// A timeout or a cancellation stops the batch on the client side, so no server-side handler runs.
+		// SQL Server only: the blocking lock below uses its table hints.
+		[Test]
+		public async Task ExplicitIdentityInsert_TimeoutOrCancel_ResetsIdentityInsert(
+			[IncludeDataSources(TestProvName.AllSqlServer2008Plus)] string context,
+			[Values] IdentityInsertLeakMode mode)
+		{
+			using var db     = GetDataConnection(context);
+			using var target = db.CreateLocalTable<IdentityInsertLeak>();
+			using var other  = db.CreateLocalTable<IdentityInsertLeak>(IdentityInsertLeakOther);
+
+			var merge = target
+				.Merge()
+				.Using(new[] { new IdentityInsertLeak { Id = 10, Value = "10" } })
+				.OnTargetKey()
+				.InsertWhenNotMatched(s => new IdentityInsertLeak { Id = s.Id, Value = s.Value });
+
+			// another session holds an exclusive lock on the target, so the merge waits until it is stopped
+			using (var blocker = GetDataConnection(context))
+			using (blocker.BeginTransaction())
+			{
+				blocker.Execute<int>("SELECT COUNT(*) FROM [IdentityInsertLeak] WITH (TABLOCKX, HOLDLOCK)");
+
+				if (mode != IdentityInsertLeakMode.MergeAsyncCancelled)
+					db.CommandTimeout = 1;
+
+				using var cts = new CancellationTokenSource();
+
+				switch (mode)
+				{
+					case IdentityInsertLeakMode.Merge:
+						Assert.That(() => merge.Merge(), Throws.InstanceOf<DbException>());
+						break;
+					case IdentityInsertLeakMode.MergeAsync:
+						await Assert.ThatAsync(() => merge.MergeAsync(), Throws.InstanceOf<DbException>());
+						break;
+					case IdentityInsertLeakMode.MergeAsyncCancelled:
+						cts.CancelAfter(TimeSpan.FromSeconds(1));
+						await Assert.ThatAsync(() => merge.MergeAsync(cts.Token), Throws.Exception);
+						break;
+					case IdentityInsertLeakMode.MergeWithOutput:
+						var output = merge.MergeWithOutput((a, d, i) => i.Id);
+
+						Assert.That(() => output.ToList(), Throws.InstanceOf<DbException>());
+						break;
+					case IdentityInsertLeakMode.MergeWithOutputAsync:
+						var outputAsync = merge.MergeWithOutputAsync((a, d, i) => i.Id);
+
+						await Assert.ThatAsync(
+							async () =>
+							{
+								await foreach (var _ in outputAsync)
+								{
+								}
+							},
+							Throws.InstanceOf<DbException>());
+						break;
+				}
+			}
+
+			db.ResetCommandTimeout();
+
+			AssertIdentityInsertIsOff(target, other);
+		}
+
+		// A MergeWithOutput read to its end has run the batch's own trailing OFF, so no reset follows; one abandoned before
+		// its end (SqlClient drains the rest on close and does not report a later error) is reset when its reader is
+		// disposed. SQL Server only: Sybase has no OUTPUT clause.
+		[Test]
+		public async Task ExplicitIdentityInsert_MergeWithOutput_ResetsOnlyWhenNotReadToEnd(
+			[IncludeDataSources(TestProvName.AllSqlServer2008Plus)] string context,
+			[Values] bool async,
+			[Values] bool readToEnd)
+		{
+			var resets = 0;
+
+			using var db = GetDataConnection(context, o => o.UseTracing(TraceLevel.Info, info =>
+			{
+				DataConnection.DefaultOnTraceConnection(info);
+
+				if (info.TraceInfoStep == TraceInfoStep.BeforeExecute
+					&& info.SqlText.Contains("SET IDENTITY_INSERT", StringComparison.Ordinal)
+					&& !info.SqlText.Contains("MERGE", StringComparison.Ordinal))
+				{
+					resets++;
+				}
+			}));
+
+			using var target = db.CreateLocalTable<IdentityInsertLeak>();
+			using var other  = db.CreateLocalTable<IdentityInsertLeak>(IdentityInsertLeakOther);
+
+			var merge = target
+				.Merge()
+				.Using(new[]
+				{
+					new IdentityInsertLeak { Id = 10, Value = "10" },
+					new IdentityInsertLeak { Id = 20, Value = "20" },
+				})
+				.OnTargetKey()
+				.InsertWhenNotMatched(s => new IdentityInsertLeak { Id = s.Id, Value = s.Value });
+
+			var ids = new List<int>();
+
+			if (async)
+			{
+				await foreach (var id in merge.MergeWithOutputAsync((a, d, i) => i.Id))
+				{
+					ids.Add(id);
+
+					if (!readToEnd)
+						break;
+				}
+			}
+			else
+			{
+				foreach (var id in merge.MergeWithOutput((a, d, i) => i.Id))
+				{
+					ids.Add(id);
+
+					if (!readToEnd)
+						break;
+				}
+			}
+
+			ids.Count.ShouldBe(readToEnd ? 2 : 1);
+			resets.ShouldBe(readToEnd ? 0 : 1);
+
+			AssertIdentityInsertIsOff(target, other);
+		}
+
+		// A MERGE that fails while it returns its OUTPUT rows raises its error, and does not return fewer rows instead.
+		// SQL Server only: Sybase has no OUTPUT clause.
+		[Test]
+		public async Task ExplicitIdentityInsert_MergeWithOutputError_Throws(
+			[IncludeDataSources(TestProvName.AllSqlServer2008Plus)] string context,
+			[Values] bool async)
+		{
+			using var db     = GetDataConnection(context);
+			using var target = db.CreateLocalTable<IdentityInsertLeak>();
+			using var other  = db.CreateLocalTable<IdentityInsertLeak>(IdentityInsertLeakOther);
+
+			var merge = target
+				.Merge()
+				.Using(new[] { new IdentityInsertLeak { Id = 1, Value = "not a number" } })
+				.OnTargetKey()
+				.InsertWhenNotMatched(s => new IdentityInsertLeak { Id = Sql.ConvertTo<int>.From(s.Value), Value = s.Value });
+
+			if (async)
+			{
+				var output = merge.MergeWithOutputAsync((a, d, i) => i.Id);
+
+				await Assert.ThatAsync(
+					async () =>
+					{
+						await foreach (var _ in output)
+						{
+						}
+					},
+					Throws.InstanceOf<DbException>());
+			}
+			else
+			{
+				var output = merge.MergeWithOutput((a, d, i) => i.Id);
+
+				Assert.That(() => output.ToList(), Throws.InstanceOf<DbException>());
+			}
+
+			AssertIdentityInsertIsOff(target, other);
+		}
+
+		// A trigger error that does not roll back leaves the merged row in place, as it does for a merge without an
+		// explicit identity value. SQL Server only: the trigger is written in T-SQL.
+		[Test]
+		public void ExplicitIdentityInsert_TriggerErrorWithoutRollback_KeepsRow(
+			[IncludeDataSources(TestProvName.AllSqlServer2008Plus)] string context)
+		{
+			using var db     = GetDataConnection(context);
+			using var target = db.CreateLocalTable<IdentityInsertLeak>();
+			using var other  = db.CreateLocalTable<IdentityInsertLeak>(IdentityInsertLeakOther);
+
+			db.Execute("CREATE TRIGGER [IdentityInsertLeak_Insert] ON [IdentityInsertLeak] AFTER INSERT AS BEGIN RAISERROR('trigger error', 16, 1); END");
+
+			var merge = target
+				.Merge()
+				.Using(new[] { new IdentityInsertLeak { Id = 10, Value = "10" } })
+				.OnTargetKey()
+				.InsertWhenNotMatched(s => new IdentityInsertLeak { Id = s.Id, Value = s.Value });
+
+			Assert.That(() => merge.Merge(), Throws.InstanceOf<DbException>());
+
+			db.Execute("DROP TRIGGER [IdentityInsertLeak_Insert]");
+
+			target
+				.Count(r => r.Id == 10)
+				.ShouldBe(1);
+
+			AssertIdentityInsertIsOff(target, other);
+		}
+
+		// The client receives the server's errors unchanged: the duplicate key error followed by "The statement has been
+		// terminated". SQL Server only: the error numbers are SQL Server's.
+		[Test]
+		public void ExplicitIdentityInsert_DuplicateKey_KeepsErrorList(
+			[IncludeDataSources(TestProvName.AllSqlServer2008Plus)] string context)
+		{
+			using var db     = GetDataConnection(context);
+			using var target = db.CreateLocalTable<IdentityInsertLeak>();
+			using var other  = db.CreateLocalTable<IdentityInsertLeak>(IdentityInsertLeakOther);
+
+			var merge = target
+				.Merge()
+				.Using(new[]
+				{
+					new IdentityInsertLeak { Id = 7, Value = "a" },
+					new IdentityInsertLeak { Id = 7, Value = "b" },
+				})
+				.On((t, s) => t.Value == s.Value)
+				.InsertWhenNotMatched(s => new IdentityInsertLeak { Id = s.Id, Value = s.Value });
+
+			var ex = Shouldly.Should.Throw<DbException>(() => merge.Merge());
+
+			var errors = (IEnumerable)ex
+				.GetType()
+				.GetProperty("Errors")!
+				.GetValue(ex)!;
+
+			var numbers = errors
+				.Cast<object>()
+				.Select(e => (int)e.GetType().GetProperty("Number")!.GetValue(e)!)
+				.ToArray();
+
+			numbers.ShouldBe([2627, 3621]);
+
+			AssertIdentityInsertIsOff(target, other);
+		}
+
+		// IDENTITY_INSERT is off again on this session: an insert relying on the identity works, and IDENTITY_INSERT can be
+		// turned on for another table.
+		static void AssertIdentityInsertIsOff(ITable<IdentityInsertLeak> target, ITable<IdentityInsertLeak> other)
+		{
+			target.Insert(() => new IdentityInsertLeak { Value = "after" });
+
+			other
+				.Merge()
+				.Using(new[] { new IdentityInsertLeak { Id = 100, Value = "100" } })
+				.OnTargetKey()
+				.InsertWhenNotMatched(s => new IdentityInsertLeak { Id = s.Id, Value = s.Value })
+				.Merge();
+
+			var otherIds = other
+				.Select(r => r.Id)
+				.ToList();
+
+			otherIds.ShouldBe([100]);
+
+			target
+				.Count(r => r.Value == "after")
+				.ShouldBe(1);
+		}
+
+		static int GetErrorNumber(Exception ex)
+		{
+			// SqlException.Number (both SqlClient packages); AseException.Errors[0].MessageNumber
+			var numberProperty = ex
+				.GetType()
+				.GetProperty("Number");
+
+			if (numberProperty?.GetValue(ex) is int number)
+				return number;
+
+			var errors = (IEnumerable)ex
+				.GetType()
+				.GetProperty("Errors")!
+				.GetValue(ex)!;
+
+			var error = errors
+				.Cast<object>()
+				.First();
+
+			return (int)error
+				.GetType()
+				.GetProperty("MessageNumber")!
+				.GetValue(error)!;
 		}
 
 		#region Test Data (Identity/Association Tests)

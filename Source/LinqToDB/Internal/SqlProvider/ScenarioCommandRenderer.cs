@@ -93,6 +93,13 @@ namespace LinqToDB.Internal.SqlProvider
 		/// </summary>
 		public SqlCommandGroup[] Groups => _groups ??= BuildGroups(Commands);
 
+		/// <summary>
+		/// SQL that resets connection session state the commands change (SQL Server / Sybase <c>SET IDENTITY_INSERT</c>),
+		/// executed on the same connection when a command fails; <see langword="null"/> when the commands change none.
+		/// See <see cref="BasicSqlBuilder.BuildSessionResetSql"/>.
+		/// </summary>
+		public string? SessionResetSql { get; init; }
+
 		static SqlCommandGroup[] BuildGroups(PreparedCommand[] commands)
 		{
 			var groups = new SqlCommandGroup[commands.Length];

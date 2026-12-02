@@ -454,6 +454,14 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 			StringBuilder.AppendLine(enable ? " ON" : " OFF");
 		}
 
+		public override string? BuildSessionResetSql(SqlStatement statement)
+		{
+			if (statement is not SqlMergeStatement { HasIdentityInsert: true } merge)
+				return null;
+
+			return WithStringBuilder(static ctx => ctx.builder.BuildIdentityInsert(ctx.merge.Target, enable: false), (builder: this, merge)).TrimEnd();
+		}
+
 		protected override void BuildStartCreateTableStatement(SqlCreateTableStatement createTable)
 		{
 			var nullability = NullabilityContext.NonQuery;

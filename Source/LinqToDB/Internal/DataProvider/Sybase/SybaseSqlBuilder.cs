@@ -280,6 +280,15 @@ namespace LinqToDB.Internal.DataProvider.Sybase
 			StringBuilder.AppendLine(enable ? " ON" : " OFF");
 		}
 
+		// ASE has no TRY/CATCH, so an error that aborts the merge batch skips its trailing OFF: the client resets it.
+		public override string? BuildSessionResetSql(SqlStatement statement)
+		{
+			if (statement is not SqlMergeStatement { HasIdentityInsert: true } merge)
+				return null;
+
+			return WithStringBuilder(static ctx => ctx.builder.BuildIdentityInsert(ctx.merge.Target, enable: false), (builder: this, merge)).TrimEnd();
+		}
+
 		private static string GetTablePhysicalName(string physicalName, TableOptions tableOptions)
 		{
 			if (physicalName.StartsWith('#'))

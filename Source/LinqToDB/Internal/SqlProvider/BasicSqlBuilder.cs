@@ -5114,6 +5114,19 @@ namespace LinqToDB.Internal.SqlProvider
 			return false;
 		}
 
+		/// <summary>
+		/// Returns SQL that resets connection session state changed by the command built for <paramref name="statement"/>
+		/// (e.g. <c>SET IDENTITY_INSERT table OFF</c>), or <see langword="null"/> when that command changes none.
+		/// The command resets the state itself when it completes; the returned SQL is executed on the same connection
+		/// only when the command fails, since an error that aborts the batch, a timeout or a cancellation skips the
+		/// command's own reset and leaves the state on for the rest of the connection's lifetime.
+		/// Must be called after the statement has been built by this builder.
+		/// </summary>
+		public virtual string? BuildSessionResetSql(SqlStatement statement)
+		{
+			return null;
+		}
+
 		public string ApplyQueryHints(string sqlText, IReadOnlyCollection<string> queryHints)
 		{
 			using var sb = Pools.StringBuilder.Allocate();
