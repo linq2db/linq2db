@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq.Expressions;
 
 using LinqToDB.Internal.Expressions;
@@ -67,6 +68,114 @@ namespace Tests.Common
 			ExpressionEqualityComparer.Instance
 				.Equals(second, first)
 				.ShouldBe(!swapParameters);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6575")]
+		public void BlockDistinguishesLocalsFromLambdaParameters([Values] bool renameLocal, [Values] bool returnLocal)
+		{
+			static Expression<Func<int, int>> Make(string localName, bool readLocal)
+			{
+				var parameter = Expression.Parameter(typeof(int), "x");
+				var local     = Expression.Variable(typeof(int), localName);
+				var body      = Expression.Block([local], Expression.Assign(local, Expression.Constant(1)), readLocal ? local : parameter);
+				return Expression.Lambda<Func<int, int>>(body, parameter);
+			}
+
+			var first    = Make("x", true);
+			var second   = Make(renameLocal ? "y" : "x", returnLocal);
+			var comparer = ExpressionEqualityComparer.Instance;
+
+			first.Compile()(7)
+				.ShouldBe(1);
+			second.Compile()(7)
+				.ShouldBe(returnLocal ? 1 : 7);
+			comparer.Equals(first, second)
+				.ShouldBe(returnLocal);
+			comparer.Equals(second, first)
+				.ShouldBe(returnLocal);
+			if (returnLocal)
+			{
+				comparer.GetHashCode(first)
+					.ShouldBe(comparer.GetHashCode(second));
+			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6575")]
+		public void SharedBlockBodyUsesTheInnermostBinding(
+			[Values(ExpressionType.Add, ExpressionType.MemberInit, ExpressionType.ListInit)] ExpressionType shape,
+			[Values] bool shadowParameter)
+		{
+			var parameter = Expression.Parameter(typeof(int), "x");
+			var other     = Expression.Variable(typeof(int), "x");
+			var value     = Expression.Add(parameter, Expression.Constant(1));
+			var list      = Expression.New(typeof(List<int>));
+			var capacity  = typeof(List<int>).GetProperty(nameof(List<>.Capacity))!;
+
+			Expression shared = shape switch
+			{
+				ExpressionType.MemberInit => Expression.Property(Expression.MemberInit(list, Expression.Bind(capacity, value)), capacity),
+				ExpressionType.ListInit   => Expression.Property(Expression.ListInit(list, value), "Item", Expression.Constant(0)),
+				_                         => Expression.Block(value),
+			};
+
+			var first  = Expression.Lambda<Func<int, int>>(Expression.Block([parameter], shared), parameter);
+			var second = Expression.Lambda<Func<int, int>>(Expression.Block([shadowParameter ? parameter : other], shared), parameter);
+
+			first.Compile()(7)
+				.ShouldBe(1);
+			second.Compile()(7)
+				.ShouldBe(shadowParameter ? 1 : 8);
+			ExpressionEqualityComparer.Instance.Equals(first, second)
+				.ShouldBe(shadowParameter);
+			ExpressionEqualityComparer.Instance.Equals(second, first)
+				.ShouldBe(shadowParameter);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6575")]
+		public void BlockLocalsMatchByPositionAndLeaveOuterBindingsIntact([Values] bool swapLocals)
+		{
+			static Expression<Func<int, int>> Make(string name, bool swap)
+			{
+				var outer = Expression.Parameter(typeof(int), name);
+				var local = Expression.Variable(typeof(int), name);
+				ParameterExpression[] locals = swap ? [local, outer] : [outer, local];
+				var inner = Expression.Block(locals, Expression.Subtract(outer, local));
+				return Expression.Lambda<Func<int, int>>(Expression.Add(inner, outer), outer);
+			}
+
+			var first  = Make("x", false);
+			var second = Make("y", swapLocals);
+
+			ExpressionEqualityComparer.Instance.Equals(first, second)
+				.ShouldBe(!swapLocals);
+			ExpressionEqualityComparer.Instance.Equals(second, first)
+				.ShouldBe(!swapLocals);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6575")]
+		public void BlockDistinguishesFreeAndBoundParameters([Values] bool readFree)
+		{
+			var local      = Expression.Variable(typeof(int), "x");
+			var otherLocal = Expression.Variable(typeof(int), "x");
+			var free       = Expression.Parameter(typeof(int), "x");
+			var first      = Expression.Block([local], free);
+			var second     = Expression.Block([otherLocal], readFree ? Expression.Parameter(typeof(int), "x") : otherLocal);
+
+			ExpressionEqualityComparer.Instance.Equals(first, second)
+				.ShouldBe(readFree);
+			ExpressionEqualityComparer.Instance.Equals(second, first)
+				.ShouldBe(readFree);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6575")]
+		public void IdenticalOpaqueExpressionWithinABlockComparesEqual()
+		{
+			var loop   = Expression.Loop(Expression.Empty());
+			var first  = Expression.Block([Expression.Variable(typeof(int), "x")], loop);
+			var second = Expression.Block([Expression.Variable(typeof(int), "x")], loop);
+
+			ExpressionEqualityComparer.Instance.Equals(first, second)
+				.ShouldBeTrue();
 		}
 	}
 }
