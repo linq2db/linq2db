@@ -76,7 +76,7 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 			// for identity column insert - enable explicit insert support
 			if (merge.HasIdentityInsert)
 			{
-				BuildIdentityInsert(merge.Target, enable: true);
+				BuildMergeIdentityInsertOn(merge);
 			}
 
 			base.BuildMergeStatement(merge);

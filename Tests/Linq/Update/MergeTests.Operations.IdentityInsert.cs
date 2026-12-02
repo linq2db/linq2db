@@ -258,6 +258,36 @@ namespace Tests.xUpdate
 
 		const string IdentityInsertLeakOther = "IdentityInsertLeakOther";
 
+		// a CTE source makes the command start with WITH, which SQL Server accepts only after a terminated
+		// SET IDENTITY_INSERT statement (Sybase has no CTE in MERGE)
+		[Test]
+		public void ExplicitIdentityInsert_CteSource([IdentityInsertMergeDataContextSource(TestProvName.AllSybase)] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var target = db.CreateLocalTable<IdentityInsertLeak>();
+			using var source = db.CreateLocalTable<IdentityInsertLeak>(IdentityInsertLeakOther);
+
+			target.Insert(() => new IdentityInsertLeak { Value = "1" });
+			source.Insert(() => new IdentityInsertLeak { Value = "100" });
+
+			var existingId = target.Single().Id;
+			var sourceId   = source.Single().Id;
+
+			var cte = source
+				.Select(s => new IdentityInsertLeak { Id = s.Id + existingId + 100, Value = s.Value })
+				.AsCte();
+
+			target
+				.Merge()
+				.Using(cte)
+				.OnTargetKey()
+				.InsertWhenNotMatched(s => new IdentityInsertLeak { Id = s.Id, Value = s.Value })
+				.Merge();
+
+			target.OrderBy(t => t.Id).Select(t => t.Id).ToArray()
+				.ShouldBe([existingId, sourceId + existingId + 100]);
+		}
+
 		// SQL Server and Sybase are the providers that emit SET IDENTITY_INSERT around a merge
 		[Test]
 		public async Task ExplicitIdentityInsert_BatchAbortingError_ResetsIdentityInsert(

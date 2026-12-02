@@ -454,6 +454,14 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 			StringBuilder.AppendLine(enable ? " ON" : " OFF");
 		}
 
+		// The source of a merge may start with a WITH clause, which T-SQL accepts only after a terminated statement.
+		private protected void BuildMergeIdentityInsertOn(SqlMergeStatement merge)
+		{
+			StringBuilder.Append("SET IDENTITY_INSERT ");
+			BuildTableName(merge.Target, true, false);
+			StringBuilder.AppendLine(" ON;");
+		}
+
 		public override string? BuildSessionResetSql(SqlStatement statement)
 		{
 			if (statement is not SqlMergeStatement { HasIdentityInsert: true } merge)
