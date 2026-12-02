@@ -10,10 +10,12 @@ tracing, retries, per-context overrides.
 - Timeout: `UseCommandTimeout(seconds)` for every command; `db.CommandTimeout` for one context.
 - Logging: `UseTracing(TraceLevel.Info, ti => log(ti.TraceInfoStep, ti.SqlText))`; with Microsoft.Extensions.Logging
   use `UseLoggerFactory(factory)` or `UseDefaultLogging(serviceProvider)` from `linq2db.Extensions`.
-- Retries: `UseMaxRetryCount`, `UseMaxDelay` and the rest only tune a policy; alone they retry nothing. Set one with
-  `UseRetryPolicy(new SqlServerRetryPolicy())` (`LinqToDB.DataProvider.SqlServer`), `UseRetryPolicy(new TransientRetryPolicy())`
-  (`LinqToDB.Data.RetryPolicy`, .NET 6 and later, any provider whose exceptions set `DbException.IsTransient`) or
-  `UseDefaultRetryPolicyFactory()` (SQL Server, ClickHouse Octonica and YDB; no policy for other providers).
+- Retries: `UseMaxRetryCount`, `UseMaxDelay` and the rest only tune a policy; alone they retry nothing. A policy
+  object keeps per-execution state, so give each context its own: `UseFactory(dc => new SqlServerRetryPolicy())`
+  (`LinqToDB.DataProvider.SqlServer`), `UseFactory(dc => new TransientRetryPolicy())` (`LinqToDB.Data.RetryPolicy`,
+  .NET 10 and later, any provider whose exceptions set `DbException.IsTransient`) or `UseDefaultRetryPolicyFactory()`
+  (SQL Server, ClickHouse Octonica and YDB; no policy for other providers). `UseRetryPolicy(instance)` shares one
+  instance between all contexts built from the options: only for options used by one context at a time.
 - Linq behaviour (`UseCompareNulls`, `UseDefaultEagerLoadingStrategy`, `UseGuardGrouping`, ...) and
   `UseBulkCopyType` are options too, with the same defaults for all contexts built from them.
 - Temporary override on a live context: `using (db.UseLinqOptions(o => o with { ... })) { ... }`; also
@@ -23,11 +25,12 @@ tracing, retries, per-context overrides.
 public static readonly DataOptions Options = new DataOptions()
     .UseSqlServer(connectionString, SqlServerVersion.v2022, SqlServerProvider.MicrosoftDataSqlClient)
     .UseCommandTimeout(60)
-    .UseRetryPolicy(new SqlServerRetryPolicy())
+    .UseFactory(dc => new SqlServerRetryPolicy())
     .UseTracing(TraceLevel.Info, ti => Console.WriteLine(ti.SqlText));
 
 using var db = new DataConnection(Options);
 ```
 
 Wrong: `options.UseCommandTimeout(60);` with the result discarded, or `new DataOptions().UseMaxRetryCount(3)` expecting
-retries.
+retries, or `UseRetryPolicy(new SqlServerRetryPolicy())` on static options (one policy instance shared by
+concurrent contexts miscounts retries).

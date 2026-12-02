@@ -18,21 +18,33 @@ context lifetime, entity creation or query expressions (session settings, auditi
 - `UseBeforeConnectionOpened` / `UseAfterConnectionOpened` are shortcuts for a connection interceptor; call them once
   when building shared options, never per context.
 
+`ConnectionInterceptor` and `DataContextInterceptor` have separate `...Async` methods, and async calls (`ToListAsync`,
+...) run only those; their base versions do nothing. Override both, as below, or the setup is skipped in async code.
+
 ```csharp
 sealed class SessionContextInterceptor(string tenant) : ConnectionInterceptor
 {
     public override void ConnectionOpened(ConnectionEventData eventData, DbConnection connection)
     {
-        using var cmd = connection.CreateCommand();
+        using var cmd = CreateCommand(connection);
+        cmd.ExecuteNonQuery();
+    }
+
+    public override async Task ConnectionOpenedAsync(ConnectionEventData eventData, DbConnection connection, CancellationToken cancellationToken)
+    {
+        await using var cmd = CreateCommand(connection);
+        await cmd.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    DbCommand CreateCommand(DbConnection connection)
+    {
+        var cmd = connection.CreateCommand();
         cmd.CommandText = "EXEC sp_set_session_context N'tenant', @t";
         var p = cmd.CreateParameter(); p.ParameterName = "@t"; p.Value = tenant; cmd.Parameters.Add(p);
-        cmd.ExecuteNonQuery();
+        return cmd;
     }
 }
 
 using var db = new DataConnection(options);
 db.AddInterceptor(new SessionContextInterceptor(tenantId));
 ```
-
-Async calls (`ToListAsync`, ...) run only the `...Async` methods (`ConnectionOpenedAsync`), whose base versions do
-nothing: override both when the work must run on both paths.

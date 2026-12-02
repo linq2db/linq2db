@@ -12,9 +12,9 @@ Sum  = Sql.Window.Sum(s.Amount, w => w.PartitionBy(s.RegionId).OrderBy(s.Date).R
 builder.Entity<Order>().HasQueryFilter("SoftDelete", o => !o.IsDeleted);
 db.GetTable<Order>().IgnoreFilters(["SoftDelete"]);
 
-// 6.4 insert-or-update; Match defaults to the primary key
+// 6.4 insert-or-update, matched on the primary key (Sku) by default; a Match on other
+// columns needs MERGE (not on SQLite, MySQL, PostgreSQL before 15)
 db.GetTable<Product>().Upsert(product, u => u
-    .Match((t, s) => t.Sku == s.Sku)
     .Update(v => v.Ignore(x => x.CreatedAt)));
 
 // 6.4 NULLS FIRST / LAST
@@ -23,7 +23,8 @@ db.GetTable<Ticket>().OrderBy(t => t.DueDate, Sql.NullsPosition.Last);
 
 - 6.4 eager loading per query: `.LoadWith(...).WithKeyedLoadStrategy()` (children by `WHERE key IN`) or
   `.WithUnionLoadStrategy()`; for all queries `UseDefaultEagerLoadingStrategy(...)`.
-- 6.4 entity `Insert(item, i => i.Set(...))` / `Update(item, u => u.Ignore(...))`; `Sql.NewGuid7()`.
+- 6.4 entity `table.Insert(item, i => i.Set(x => x.Col, () => value))` / `table.Update(item, u => u.Ignore(...))` on
+  `ITable<T>` (not on the context); `Sql.NewGuid7()`.
 - 6.5 `[Duration(DurationUnit.Second)]` on a `TimeSpan` column stored as a number makes `TimeSpan`
   comparisons and arithmetic translate.
 - 6.5 `db.UpdateOptimisticWithRefresh(entity)` (`LinqToDB.Concurrency`) also refreshes the entity's version
@@ -31,7 +32,8 @@ db.GetTable<Ticket>().OrderBy(t => t.DueDate, Sql.NullsPosition.Last);
 - 6.6 `UseCombinedCommands(true)` sends an eager load in one round trip.
 - 6.6 a nullable comparison used as a value (`IsOne = p.Value1 == 1`) is `false`, not `NULL`, when an operand is
   `NULL`; an eager load outside a transaction of yours reads all parent rows before returning the first one.
-- 6.7 an eager load opens its own transaction (provider default level, `RepeatableRead` on SQL Server).
+- 6.7 an eager load opens its own transaction (`RepeatableRead` on most providers; SQLite and YDB
+  `Serializable`, Oracle `ReadCommitted`).
   `UseEagerLoadingTransaction(false)` turns it off (against deadlocks; reads are then not consistent),
   `UseEagerLoadingIsolationLevel(IsolationLevel.ReadCommitted)` changes the level. Parent rows are still read to
   the end first.

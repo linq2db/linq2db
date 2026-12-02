@@ -27,5 +27,6 @@ var big = db.FromSql<Order>($"SELECT * FROM orders WHERE total > {minTotal}")
 var updated = db.Execute("UPDATE orders SET archived = 1 WHERE created < @cutoff", new { cutoff });
 ```
 
-Wrong: `db.FromSql<Order>("SELECT * FROM orders WHERE name = '" + name + "'")`, or building the interpolated string
-into a variable first.
+Wrong: `db.FromSql<Order>("SELECT * FROM orders WHERE name = '" + name + "'")`, building the interpolated string into a
+`string` variable first, or `db.Query<T>($"... {value}")` / `db.Execute($"... {value}")`: those take a plain
+`string`, so the value is pasted into the SQL text (SQL injection). Use `@name` with `new { name }` there.

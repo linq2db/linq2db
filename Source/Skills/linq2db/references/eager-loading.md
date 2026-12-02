@@ -15,7 +15,8 @@ must load with the parent, or an eager load is slow, deadlocks or reads too much
   `UNION ALL` query). For every query: `UseDefaultEagerLoadingStrategy(...)`. `UseCombinedCommands(true)` (6.6) sends
   all the queries in one round trip.
 - Parent rows are read to the end before the first one is returned, and the queries run in a transaction linq2db
-  opens unless one is active (provider default level; `RepeatableRead` on SQL Server). Against deadlocks or long
+  opens unless one is active (`RepeatableRead` on most providers; SQLite and YDB
+  `Serializable`, Oracle `ReadCommitted`). Against deadlocks or long
   locks (6.7): `UseEagerLoadingIsolationLevel(IsolationLevel.ReadCommitted)` or `UseEagerLoadingTransaction(false)`.
 
 ```csharp

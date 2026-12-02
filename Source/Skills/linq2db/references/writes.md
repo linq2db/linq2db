@@ -19,7 +19,8 @@ upserts and `MERGE` in [merge.md](merge.md).
   from `LinqToDB.Concurrency`. They return 0 on a conflict rather than throwing. Plain `db.Update(item)` does not
   check the version.
 - An `[Identity]` column is never written by `Insert` and `Update`; `[Column(SkipOnInsert = true)]` / `SkipOnUpdate` skip
-  other columns. `db.Update(item, u => u.Ignore(...))` (6.4) skips columns in one call.
+  other columns. `db.GetTable<T>().Update(item, u => u.Ignore(...))`
+  (6.4, on `ITable<T>`) skips columns in one call.
 
 ```csharp
 var n = db.GetTable<Order>()
