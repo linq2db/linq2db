@@ -2757,9 +2757,9 @@ namespace Tests.Linq
 				.ShouldBe(["1=1:1000", "2=2:2000+2100", "3=3:3000+3100+3200", "4=4:4000+4100+4200+4300"]);
 		}
 
-		// The issue's CteUnion shape, where CteUnion falls back to KeyedQuery. Past that fallback the query meets a
-		// CteUnion failure tracked separately: the same shape with the key projected fails the same way.
-		[ActiveIssue(5823, ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "must be reducible node")]
+		// The issue's CteUnion shape, where CteUnion falls back to KeyedQuery. Past that fallback the innermost collection,
+		// keyed by a computed member of the middle projection, meets a CteUnion failure tracked separately.
+		[ActiveIssue(6525, ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "must be reducible node")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
 		public void Select_CteUnion_FallbackToKeyed_ProjectionChainWithoutKey(
 			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
