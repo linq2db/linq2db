@@ -22,6 +22,12 @@ docfx on first use (cached under `.build/docfx/<sha256>/`), builds `LinqToDB.FSh
 the built assembly) and runs docfx. Open `.build/docs/_site/index.html`, or serve it with
 `dotnet .build/docfx/<sha256>/docfx.dll serve .build/docs/_site`.
 
+When you edit the theme, docfx copies `source/templates/custom/public/` (`main.css`, `main.js`)
+unchanged into `.build/docs/_site/public/`. For a CSS or JS change, copy the file there and reload
+the page; no rebuild is needed. A change to content or to `docfx.json` needs a build, but a
+build-only pass reuses the API metadata of the last full build and takes minutes:
+`dotnet .build/docfx/<sha256>/docfx.dll build docs/source/docfx.json`.
+
 ## Publishing
 
 `.github/workflows/docs.yml` builds the site on every pull request that touches `docs/`, `README.md`,
