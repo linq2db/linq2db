@@ -27,8 +27,67 @@
 	--bs-link-hover-color-rgb: 199, 210, 254;
 }
 
-/* The footer is .text-secondary, whose #6c757d does not follow the theme: 3.3:1 on the dark body */
-[data-bs-theme="dark"] footer {
+/* Code colors of the landing demo, the landing steps and highlight.js: a dark palette in the dark theme,
+   GitHub's light palette in the light one. Light text is AA on --code-bg (#f6f8fa, the darkest of
+   them): keyword 5.4:1, type 7.1:1, string 6.9:1, number 6.9:1, comment 5.7:1, text 14.8:1. */
+:root,
+[data-bs-theme="dark"] {
+	--code-bg: #161b2e;
+	--code-border: transparent;
+	--code-fg: #c8cee0;
+	--code-sql-fg: #e0dcc8;
+	--code-keyword: #c792ea;
+	--code-type: #82aaff;
+	--code-string: #c3e88d;
+	--code-number: #f78c6c;
+	--code-comment: #8b93bd;
+
+	--demo-bg: rgba(0,0,0,0.35);
+	--demo-border: rgba(255,255,255,0.08);
+	--demo-shadow: 0 20px 60px rgba(0,0,0,0.3);
+	--demo-bar-bg: rgba(255,255,255,0.05);
+	--demo-line: rgba(255,255,255,0.06);
+	--demo-muted: rgba(255,255,255,0.55);
+	--demo-text: rgba(255,255,255,0.7);
+	--demo-strong: #fff;
+	--demo-accent: #a8b4ff;
+	--demo-accent-line: #667eea;
+	--demo-pill-border: rgba(255,255,255,0.14);
+	--demo-pill-hover-border: rgba(255,255,255,0.3);
+	--demo-pill-checked-bg: rgba(102,126,234,0.35);
+	--demo-pill-checked-fg: #fff;
+}
+
+[data-bs-theme="light"] {
+	--code-bg: #f6f8fa;
+	--code-border: #d8dee4;
+	--code-fg: #1f2328;
+	--code-sql-fg: #1f2328;
+	--code-keyword: #7c3aed;
+	--code-type: #0550ae;
+	--code-string: #116329;
+	--code-number: #953800;
+	--code-comment: #59636e;
+
+	--demo-bg: #fff;
+	--demo-border: #d8dee4;
+	--demo-shadow: 0 20px 50px rgba(30,27,75,0.12);
+	--demo-bar-bg: #eef1f5;
+	--demo-line: #d8dee4;
+	--demo-muted: #57606a;
+	--demo-text: #424a53;
+	--demo-strong: #0f172a;
+	--demo-accent: #4338ca;
+	--demo-accent-line: #4f46e5;
+	--demo-pill-border: #c4cbd4;
+	--demo-pill-hover-border: #8c959f;
+	--demo-pill-checked-bg: #e0e7ff;
+	--demo-pill-checked-fg: #3730a3;
+}
+
+/* .text-secondary / .link-secondary (footer, "In this article", API facts) use #6c757d, which does not
+   follow the theme: 3.3:1 on the dark body; #adb5bd is 7.4:1 */
+[data-bs-theme="dark"] :is(footer, article, .affix) {
 	--bs-secondary-rgb: 173, 181, 189;
 }
 
@@ -59,8 +118,37 @@ body:has(.landing-hero) {
 	position: relative;
 }
 
+/* Light theme: a light hero, so the landing page matches the pages it links to.
+   Text AA on #eef2ff: #0f172a 17:1, #475569 6.9:1. */
 [data-bs-theme="light"] .landing-hero {
-	background: linear-gradient(135deg, #0f3460 0%, #16213e 40%, #1a1a2e 100%);
+	background: linear-gradient(135deg, #eef2ff 0%, #f5f3ff 50%, #faf5ff 100%);
+	border-bottom: 1px solid var(--bs-border-color);
+	color: #1e293b;
+}
+
+[data-bs-theme="light"] .landing-title {
+	color: #0f172a;
+}
+
+[data-bs-theme="light"] .landing-subtitle {
+	color: #475569;
+}
+
+[data-bs-theme="light"] .landing-btn-secondary {
+	border-color: rgba(15,23,42,0.25);
+	color: #1e293b;
+}
+
+[data-bs-theme="light"] .landing-btn-secondary:hover {
+	background: rgba(15,23,42,0.06);
+	border-color: rgba(15,23,42,0.4);
+	color: #0f172a;
+}
+
+[data-bs-theme="light"] .landing-install {
+	background: #fff;
+	border-color: rgba(79,70,229,0.25);
+	color: #4338ca;
 }
 
 .landing-hero-inner {
@@ -84,6 +172,13 @@ body:has(.landing-hero) {
 	background-clip: text;
 }
 
+/* on the dark hero #764ba2 is 2.0:1, below even the large-text 3:1; these are 6.3:1 and up */
+[data-bs-theme="dark"] .landing-accent {
+	background: linear-gradient(135deg, #a5b4fc 0%, #c4b5fd 100%);
+	-webkit-background-clip: text;
+	background-clip: text;
+}
+
 .landing-subtitle {
 	font-size: 1.05rem;
 	line-height: 1.6;
@@ -98,8 +193,9 @@ body:has(.landing-hero) {
 	flex-wrap: wrap;
 }
 
+/* white text on a gradient starting at #5a67d8: 4.8:1 at its lightest (#667eea would be 3.7:1) */
 .landing-btn-primary {
-	background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+	background: linear-gradient(135deg, #5a67d8 0%, #764ba2 100%);
 	border: none;
 	font-weight: 600;
 	padding: 0.75rem 1.75rem;
@@ -110,7 +206,7 @@ body:has(.landing-hero) {
 .landing-btn-primary:hover {
 	transform: translateY(-2px);
 	box-shadow: 0 8px 25px rgba(102, 126, 234, 0.4);
-	background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+	background: linear-gradient(135deg, #5a67d8 0%, #764ba2 100%);
 }
 
 .landing-btn-secondary {
@@ -163,21 +259,21 @@ body:has(.landing-hero) {
 }
 
 /* Syntax colors */
-.code-keyword { color: #c792ea; }
-.code-type    { color: #82aaff; }
-.code-string  { color: #c3e88d; }
-.code-number  { color: #f78c6c; }
+.code-keyword { color: var(--code-keyword); }
+.code-type    { color: var(--code-type); }
+.code-string  { color: var(--code-string); }
+.code-number  { color: var(--code-number); }
 
 /* ============================================================
    Interactive demo (pure CSS tabs)
    ============================================================ */
 .demo-container {
-	background: rgba(0,0,0,0.35);
-	border: 1px solid rgba(255,255,255,0.08);
+	background: var(--demo-bg);
+	border: 1px solid var(--demo-border);
 	border-radius: 0.75rem;
 	overflow: hidden;
 	backdrop-filter: blur(10px);
-	box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+	box-shadow: var(--demo-shadow);
 }
 
 /* Visually hidden but focusable: display:none would take the radios out of the tab order */
@@ -204,15 +300,15 @@ body:has(.landing-hero) {
 }
 
 .demo-tabs {
-	background: rgba(255,255,255,0.05);
-	border-bottom: 1px solid rgba(255,255,255,0.06);
+	background: var(--demo-bar-bg);
+	border-bottom: 1px solid var(--demo-line);
 }
 
 .demo-tab {
 	padding: 0.6rem 1rem;
 	font-size: 0.78rem;
 	font-weight: 500;
-	color: rgba(255,255,255,0.55);
+	color: var(--demo-muted);
 	cursor: pointer;
 	white-space: nowrap;
 	border-bottom: 2px solid transparent;
@@ -221,24 +317,24 @@ body:has(.landing-hero) {
 }
 
 .demo-tab:hover {
-	color: rgba(255,255,255,0.7);
+	color: var(--demo-text);
 }
 
 .demo-radio:checked + .demo-tab {
-	color: #a8b4ff;
-	border-bottom-color: #667eea;
+	color: var(--demo-accent);
+	border-bottom-color: var(--demo-accent-line);
 }
 
 .demo-dialects {
 	gap: 0.35rem;
 	padding: 0.5rem 1rem;
-	border-bottom: 1px solid rgba(255,255,255,0.06);
+	border-bottom: 1px solid var(--demo-line);
 	font-size: 0.72rem;
 }
 
 .demo-dialects-label {
 	margin-right: 0.25rem;
-	color: rgba(255,255,255,0.55);
+	color: var(--demo-muted);
 	font-weight: 600;
 	text-transform: uppercase;
 	letter-spacing: 0.08em;
@@ -247,9 +343,9 @@ body:has(.landing-hero) {
 
 .demo-dialect {
 	padding: 0.15rem 0.6rem;
-	border: 1px solid rgba(255,255,255,0.14);
+	border: 1px solid var(--demo-pill-border);
 	border-radius: 999px;
-	color: rgba(255,255,255,0.7);
+	color: var(--demo-text);
 	cursor: pointer;
 	white-space: nowrap;
 	user-select: none;
@@ -257,27 +353,27 @@ body:has(.landing-hero) {
 }
 
 .demo-dialect:hover {
-	color: #fff;
-	border-color: rgba(255,255,255,0.3);
+	color: var(--demo-strong);
+	border-color: var(--demo-pill-hover-border);
 }
 
 .demo-radio:checked + .demo-dialect {
-	color: #fff;
-	background: rgba(102,126,234,0.35);
-	border-color: #667eea;
+	color: var(--demo-pill-checked-fg);
+	background: var(--demo-pill-checked-bg);
+	border-color: var(--demo-accent-line);
 }
 
 /* Keyboard focus on the hidden radio shows on its label */
 .demo-radio:focus-visible + .demo-tab,
 .demo-radio:focus-visible + .demo-dialect {
-	outline: 2px solid #a8b4ff;
+	outline: 2px solid var(--demo-accent);
 	outline-offset: -2px;
 }
 
 /* Temp Table (tab 8) runs on SQLite only: its tab shows a note instead of the switcher */
 .demo-dialects-note {
 	display: none;
-	color: rgba(255,255,255,0.7);
+	color: var(--demo-text);
 }
 
 .demo-container:has(#demo-tab-8:checked) .demo-dialects > :not(.demo-dialects-note) {
@@ -314,7 +410,7 @@ body:has(.landing-hero) {
 	margin: 0;
 	padding: 0.5rem 1rem 1rem;
 	font-size: 0.8rem;
-	color: rgba(255,255,255,0.7);
+	color: var(--demo-text);
 }
 
 /* "<topic> in the docs →" under each example; an xref: link comes out of docfx with class "xref" instead */
@@ -322,16 +418,16 @@ body:has(.landing-hero) {
 .demo-panel > a.xref {
 	display: block;
 	padding: 0.45rem 1rem;
-	border-top: 1px solid rgba(255,255,255,0.06);
+	border-top: 1px solid var(--demo-line);
 	font-size: 0.75rem;
 	text-align: right;
-	color: #a8b4ff;
+	color: var(--demo-accent);
 	text-decoration: none;
 }
 
 .demo-more:hover,
 .demo-panel > a.xref:hover {
-	color: #fff;
+	color: var(--demo-strong);
 	text-decoration: underline;
 }
 
@@ -355,13 +451,13 @@ body:has(.landing-hero) {
 }
 
 .demo-pane + .demo-pane {
-	border-left: 1px solid rgba(255,255,255,0.06);
+	border-left: 1px solid var(--demo-line);
 }
 
 @media (max-width: 767.98px) {
 	.demo-pane + .demo-pane {
 		border-left: none;
-		border-top: 1px solid rgba(255,255,255,0.06);
+		border-top: 1px solid var(--demo-line);
 	}
 }
 
@@ -370,7 +466,7 @@ body:has(.landing-hero) {
 	font-weight: 600;
 	text-transform: uppercase;
 	letter-spacing: 0.08em;
-	color: rgba(255,255,255,0.55);
+	color: var(--demo-muted);
 	padding: 0.5rem 1rem 0;
 }
 
@@ -379,7 +475,7 @@ body:has(.landing-hero) {
 	padding: 0.5rem 1rem 1rem;
 	font-size: 0.75rem;
 	line-height: 1.6;
-	color: #c8cee0;
+	color: var(--code-fg);
 	background: transparent !important;
 	border: none !important;
 	overflow-x: auto;
@@ -387,10 +483,10 @@ body:has(.landing-hero) {
 }
 
 .demo-sql {
-	color: #e0dcc8;
+	color: var(--code-sql-fg);
 }
 
-.code-comment { color: #8b93bd; font-style: italic; }
+.code-comment { color: var(--code-comment); font-style: italic; }
 
 /* ============================================================
    Supported databases strip
@@ -484,7 +580,7 @@ body:has(.landing-hero) {
 	height: 2.25rem;
 	margin-bottom: 1rem;
 	border-radius: 50%;
-	background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+	background: linear-gradient(135deg, #5a67d8 0%, #764ba2 100%);
 	color: #fff;
 	font-weight: 700;
 }
@@ -501,15 +597,14 @@ body:has(.landing-hero) {
 	color: var(--bs-secondary-color);
 }
 
-/* the demo's dark code look, so the code-* colors keep their contrast in both themes */
 .landing-step-code {
 	flex: 1;
 	margin: 0 0 1rem;
 	padding: 0.9rem 1rem;
-	border: none !important;
+	border: 1px solid var(--code-border) !important;
 	border-radius: 0.5rem;
-	background: #161b2e !important;
-	color: #c8cee0;
+	background: var(--code-bg) !important;
+	color: var(--code-fg);
 	font-size: 0.8rem;
 	line-height: 1.6;
 	white-space: pre;
@@ -600,6 +695,147 @@ body:has(.landing-hero) {
 .doc-card .card-title a {
 	color: inherit;
 	text-decoration: none;
+}
+
+/* ============================================================
+   Site-wide accents: articles and API pages carry the landing page's indigo
+   ============================================================ */
+
+/* the landing gradient as a thin bar on top of the navbar; a box of its own, not a header background,
+   so contrast checkers still see the navbar text on a plain color */
+header::before {
+	content: "";
+	display: block;
+	height: 3px;
+	background: linear-gradient(90deg, #667eea 0%, #764ba2 100%);
+}
+
+.navbar .nav-link.active {
+	color: var(--bs-link-color);
+	font-weight: 600;
+}
+
+/* the current page in the left TOC (docfx marks the whole path .active; only the leaf is the page) */
+.toc li.active:not(:has(li.active)) > a {
+	color: var(--bs-link-color);
+	font-weight: 600;
+}
+
+article h1:not(.landing-title)::after {
+	content: "";
+	display: block;
+	width: 3rem;
+	height: 3px;
+	margin-top: 0.5rem;
+	border-radius: 2px;
+	background: linear-gradient(90deg, #667eea 0%, #764ba2 100%);
+}
+
+article h2:not(.no-anchor):not(.visually-hidden) {
+	padding-bottom: 0.3rem;
+	border-bottom: 1px solid var(--bs-border-color);
+}
+
+/* API member headings (constructors, properties, methods) as tinted bars */
+:root,
+[data-bs-theme="dark"] {
+	--member-bg: rgba(102,126,234,0.12);
+}
+
+[data-bs-theme="light"] {
+	--member-bg: #f5f3ff;
+}
+
+article h3[data-uid] {
+	padding: 0.45rem 0.75rem;
+	border-left: 3px solid #667eea;
+	border-radius: 0 0.375rem 0.375rem 0;
+	background: var(--member-bg);
+}
+
+/* Light: indigo headings, tinted inline code / tables / footer instead of plain black on white.
+   AA: #1e1b4b on #f5f3ff 14.6:1, #312e81 on white 11.4:1, #3730a3 on #eef2ff 8.9:1, #475569 on #f8fafc 7.2:1. */
+[data-bs-theme="light"] article h1:not(.landing-title),
+[data-bs-theme="light"] article h2:not(.visually-hidden) {
+	color: #1e1b4b;
+}
+
+[data-bs-theme="light"] article h3,
+[data-bs-theme="light"] article h4 {
+	color: #312e81;
+}
+
+[data-bs-theme="light"] article :not(pre) > code {
+	padding: 0.1em 0.35em;
+	border-radius: 0.25rem;
+	background: #eef2ff;
+	color: #3730a3;
+}
+
+[data-bs-theme="light"] article table thead th {
+	background: #f1f5f9;
+}
+
+[data-bs-theme="light"] footer {
+	background: #f8fafc;
+	--bs-secondary-rgb: 71, 85, 105;
+}
+
+/* Code blocks share the landing demo's palette: a tinted block instead of white on white, and
+   AA colors in place of the docfx light theme's #2b91af (3.4:1) and gray (3.7:1). */
+[data-bs-theme="light"] article pre:not(.demo-code):not(.landing-step-code) {
+	border: 1px solid var(--code-border);
+	border-radius: 0.375rem;
+}
+
+[data-bs-theme="light"] .hljs {
+	background: var(--code-bg);
+	color: var(--code-fg);
+}
+
+[data-bs-theme="light"] .hljs-keyword,
+[data-bs-theme="light"] .hljs-selector-tag,
+[data-bs-theme="light"] .hljs-built_in,
+[data-bs-theme="light"] .hljs-literal,
+[data-bs-theme="light"] .hljs-name,
+[data-bs-theme="light"] .hljs-tag {
+	color: var(--code-keyword);
+}
+
+[data-bs-theme="light"] .hljs-type,
+[data-bs-theme="light"] .hljs-title,
+[data-bs-theme="light"] .hljs-section,
+[data-bs-theme="light"] .hljs-symbol,
+[data-bs-theme="light"] .hljs-bullet,
+[data-bs-theme="light"] .hljs-link {
+	color: var(--code-type);
+}
+
+[data-bs-theme="light"] .hljs-string,
+[data-bs-theme="light"] .hljs-attribute,
+[data-bs-theme="light"] .hljs-template-tag,
+[data-bs-theme="light"] .hljs-template-variable,
+[data-bs-theme="light"] .hljs-addition {
+	color: var(--code-string);
+}
+
+[data-bs-theme="light"] .hljs-number,
+[data-bs-theme="light"] .hljs-attr,
+[data-bs-theme="light"] .hljs-deletion {
+	color: var(--code-number);
+}
+
+[data-bs-theme="light"] .hljs-comment,
+[data-bs-theme="light"] .hljs-quote,
+[data-bs-theme="light"] .hljs-doctag,
+[data-bs-theme="light"] .hljs-meta,
+[data-bs-theme="light"] .hljs-selector-attr,
+[data-bs-theme="light"] .hljs-selector-pseudo {
+	color: var(--code-comment);
+}
+
+[data-bs-theme="light"] .hljs-variable {
+	color: var(--code-fg);
 }
 
 /* ============================================================
