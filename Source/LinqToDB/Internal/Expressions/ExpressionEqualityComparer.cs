@@ -403,7 +403,7 @@ namespace LinqToDB.Internal.Expressions
 		readonly struct ExpressionComparer(EqualsToVisitor.ParameterBindings bindings)
 		{
 			// A shared subtree can read different declarations on the two sides of a scope.
-			bool CanSkip(object? a, object? b) => ReferenceEquals(a, b) && (a == null || bindings.Count == 0);
+			bool CanSkip(object? a, object? b) => ReferenceEquals(a, b) && (a == null || bindings.Count == 0 || bindings.AreIdentical);
 
 			public bool Compare(Expression? a, Expression? b)
 			{
@@ -491,7 +491,7 @@ namespace LinqToDB.Internal.Expressions
 					ExpressionType.Index => CompareIndex((IndexExpression)a, (IndexExpression)b),
 					ExpressionType.Switch => CompareSwitch((SwitchExpression)a, (SwitchExpression)b),
 
-					_ when ReferenceEquals(a, b) => bindings.AreIdentical || !bindings.AffectSharedSubtree(a),
+					_ when ReferenceEquals(a, b) => !bindings.AffectSharedSubtree(a),
 					_ => throw new InvalidOperationException($"Unsupported ExpressionType `{a.NodeType}`."),
 				};
 			}
