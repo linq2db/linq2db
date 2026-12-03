@@ -1187,6 +1187,9 @@ namespace Tests.Linq
 			}
 		}
 
+		// The Access ODBC provider narrows a 64-bit parameter to 32 bits with a checked cast, so 5_000_000_000L throws.
+		[ActiveIssue(5748, Configuration = TestProvName.AllAccessOdbc,
+			ErrorTypeName = "System.OverflowException", ErrorMessage = "Arithmetic operation resulted in an overflow.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6526")]
 		public void FractionalValueComparedWithWidenedNullableIntegerKeepsItsType([DataSources] string context)
 		{
@@ -1205,6 +1208,9 @@ namespace Tests.Linq
 			}
 		}
 
+		// The Access ODBC provider narrows a 64-bit parameter to 32 bits with a checked cast, so 5_000_000_000L throws.
+		[ActiveIssue(5748, Configuration = TestProvName.AllAccessOdbc,
+			ErrorTypeName = "System.OverflowException", ErrorMessage = "Arithmetic operation resulted in an overflow.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6526")]
 		public void LongValueBesideWidenedIntegerKeepsItsType([DataSources] string context)
 		{
