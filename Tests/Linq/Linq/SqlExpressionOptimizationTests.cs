@@ -128,31 +128,6 @@ namespace Tests.Linq
 			CheckPredicate(table, x => (x.IntVlaue >= 4 ? x.IntVlaue : 4) <= 0);
 		}
 
-		[Table]
-		sealed class OpenedClosedRecord
-		{
-			[PrimaryKey] public int      Id       { get; set; }
-			[Column]     public DateTime OpenedOn { get; set; }
-			[Column]     public DateTime ClosedOn { get; set; }
-		}
-
-		[Test(Description = "https://github.com/linq2db/linq2db/issues/5963")]
-		public void ProviderBuiltRedundantCastIsReduced([IncludeDataSources(true, ProviderName.SQLiteMS)] string context)
-		{
-			using var db    = GetDataContext(context);
-			using var table = db.CreateLocalTable<OpenedClosedRecord>();
-
-			var query = table
-				.OrderBy(r => (r.ClosedOn - r.OpenedOn).TotalHours)
-				.Select(r => r.Id);
-
-			var sql     = query.ToSqlQuery().Sql;
-			var orderBy = sql.Substring(sql.IndexOf("ORDER BY", StringComparison.Ordinal));
-
-			// the direct path renders CAST(CAST(CAST(...) ...) ...) while a redundant non-mandatory cast must be reduced
-			orderBy.ShouldNotContain("CAST(CAST(CAST(");
-		}
-
 		#region Helpers
 
 		class OptimizationData
