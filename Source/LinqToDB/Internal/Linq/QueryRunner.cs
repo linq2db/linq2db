@@ -509,8 +509,7 @@ namespace LinqToDB.Internal.Linq
 
 				var dataReader = dr.DataReader!;
 
-				// rows are read through dr, which lets the runner see that the reader reached its end
-				if (dr.Read())
+				if (dataReader.Read())
 				{
 					DbDataReader origDataReader;
 
@@ -553,7 +552,7 @@ namespace LinqToDB.Internal.Linq
 
 						yield return res;
 					}
-					while (dr.Read());
+					while (dataReader.Read());
 				}
 			}
 
@@ -572,10 +571,11 @@ namespace LinqToDB.Internal.Linq
 					var dr = await runner.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
 					await using var _3 = dr.ConfigureAwait(false);
 
+					var dataReader = dr.DataReader!;
+
 					cancellationToken.ThrowIfCancellationRequested();
 
-					// rows are read through dr, which lets the runner see that the reader reached its end
-					if (await dr.ReadAsync(cancellationToken).ConfigureAwait(false))
+					if (await dataReader.ReadAsync(cancellationToken).ConfigureAwait(false))
 					{
 						DbDataReader origDataReader;
 
@@ -619,7 +619,7 @@ namespace LinqToDB.Internal.Linq
 							yield return res;
 							cancellationToken.ThrowIfCancellationRequested();
 						}
-						while (await dr.ReadAsync(cancellationToken).ConfigureAwait(false));
+						while (await dataReader.ReadAsync(cancellationToken).ConfigureAwait(false));
 					}
 				}
 			}
