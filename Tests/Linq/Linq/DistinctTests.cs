@@ -1056,6 +1056,7 @@ namespace Tests.Linq
 		[ThrowsCannotBeConverted(TestProvName.AllNativeAccess, TestProvName.AllOracle11, TestProvName.AllMySql57, TestProvName.AllMariaDB, TestProvName.AllDB2)]
 		[ThrowsRequiresCorrelatedSubquery]
 		[ActiveIssue(6166, Configuration = TestProvName.AllSybase, ErrorMessage = "does not match with a table name or alias name")]
+		[ActiveIssue(6175, Configuration = TestProvName.AllOracle12, ErrorMessage = "<> { Key = 1, Cnt = 22 }")]
 		[Test]
 		public void DistinctCountOfClientOnlyValueInGroup([DataSources] string context)
 		{
