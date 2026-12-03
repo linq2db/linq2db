@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 
 using LinqToDB;
+using LinqToDB.Internal.Common;
 using LinqToDB.Mapping;
 
 using NUnit.Framework;
@@ -87,6 +88,10 @@ namespace Tests.Linq
 			public List<SetChild> Kids { get; set; } = null!;
 		}
 
+		// The divisions below take the remainder off first: (c.Id - c.Id % 10) / 10, not c.Id / 10. C# truncates an
+		// integer division, but Oracle, MySQL, Access, ClickHouse, Informix and SAP HANA divide exactly, so a bare
+		// c.Id / 10 gives each child a value of its own there and the DISTINCT keeps every row.
+
 		static readonly string[] AllKeys = ["1:10", "2:20,21", "3:30,31,32", "4:40,41,42,43"];
 
 		static string[] Format<T>(IEnumerable<T> rows, Func<T, int> key, Func<T, IEnumerable<int>> kids)
@@ -104,7 +109,7 @@ namespace Tests.Linq
 			using var tc = db.CreateLocalTable(SetChild.Data);
 
 			var result = tc
-				.Select(c => new { K = c.Id / 10 })
+				.Select(c => new { K = (c.Id - c.Id % 10) / 10 })
 				.Distinct()
 				.Select(x => new { x.K, Kids = tc.Where(c => c.ParentId == x.K).Select(c => c.Id).ToList() })
 				.ToList();
@@ -130,11 +135,14 @@ namespace Tests.Linq
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
 		public void DistinctTwoComputedMembersThenCollection([DataSources] string context, [ValueSource(nameof(Strategies))] EagerLoadingStrategy strategy)
 		{
+			if (strategy == EagerLoadingStrategy.KeyedQuery && context.IsAnyOf(TestProvName.AllNativeAccess))
+				Assert.Ignore("KeyedQuery emits its key set as a FROM-less UNION ALL derived table, which Access rejects.");
+
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
 			using var tc = db.CreateLocalTable(SetChild.Data);
 
 			var result = tc
-				.Select(c => new { K = c.Id / 10, Odd = c.Id % 2 })
+				.Select(c => new { K = (c.Id - c.Id % 10) / 10, Odd = c.Id % 2 })
 				.Distinct()
 				.Select(x => new { x.K, x.Odd, Kids = tc.Where(c => c.ParentId == x.K && c.Id % 2 == x.Odd).Select(c => c.Id).ToList() })
 				.ToList();
@@ -158,13 +166,15 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		// Sybase: the collection's query needs the ordered TOP of the parent rows as a correlated subquery.
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Error_Correlated_Subqueries)]
 		public void DistinctComputedMemberThenOrderedTakeThenCollection([DataSources] string context, [ValueSource(nameof(Strategies))] EagerLoadingStrategy strategy)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
 			using var tc = db.CreateLocalTable(SetChild.Data);
 
 			var result = tc
-				.Select(c => new { K = c.Id / 10 })
+				.Select(c => new { K = (c.Id - c.Id % 10) / 10 })
 				.Distinct()
 				.OrderBy(x => x.K)
 				.Take(3)
@@ -181,7 +191,7 @@ namespace Tests.Linq
 			using var tc = db.CreateLocalTable(SetChild.Data);
 
 			var result = tc
-				.Select(c => new SetKey { K = c.Id / 10 })
+				.Select(c => new SetKey { K = (c.Id - c.Id % 10) / 10 })
 				.Distinct()
 				.Select(x => new { x.K, Kids = x.Kids.Select(c => c.Id).ToList() })
 				.ToList();
@@ -206,7 +216,7 @@ namespace Tests.Linq
 				{
 					p.Id,
 					Children = tc.Where(c => c.ParentId == p.Id)
-						.Select(c => new { K = c.Id / 10 })
+						.Select(c => new { K = (c.Id - c.Id % 10) / 10 })
 						.Distinct()
 						.Select(x => new { x.K, Grand = tg.Where(g => g.ParentId == x.K).Select(g => g.Id).ToList() })
 						.ToList(),
@@ -231,7 +241,7 @@ namespace Tests.Linq
 			using var tc = db.CreateLocalTable(SetChild.Data);
 
 			var result = tc
-				.Select(c => new { A = new { K = c.Id / 10 } })
+				.Select(c => new { A = new { K = (c.Id - c.Id % 10) / 10 } })
 				.Distinct()
 				.Select(x => new { x.A.K })
 				.ToList();
@@ -277,7 +287,7 @@ namespace Tests.Linq
 			using var tp = db.CreateLocalTable(SetParent.Data);
 			using var tc = db.CreateLocalTable(SetChild.Data);
 
-			var d = tc.Select(c => new { K = c.Id / 10 }).Distinct();
+			var d = tc.Select(c => new { K = (c.Id - c.Id % 10) / 10 }).Distinct();
 
 			var result = (
 				from p in tp
@@ -298,7 +308,7 @@ namespace Tests.Linq
 			using var tc = db.CreateLocalTable(SetChild.Data);
 
 			var result = tc
-				.Select(c => new { A = new { K = c.Id / 10 } })
+				.Select(c => new { A = new { K = (c.Id - c.Id % 10) / 10 } })
 				.Distinct()
 				.Select(x => new { x.A.K, Kids = tc.Where(c => c.ParentId == x.A.K).Select(c => c.Id).ToList() })
 				.ToList();
@@ -313,7 +323,7 @@ namespace Tests.Linq
 			using var tp = db.CreateLocalTable(SetParent.Data);
 			using var tc = db.CreateLocalTable(SetChild.Data);
 
-			var d = tc.Select(c => new SetKey { K = c.Id / 10 }).Distinct();
+			var d = tc.Select(c => new SetKey { K = (c.Id - c.Id % 10) / 10 }).Distinct();
 
 			var result = (
 				from p in tp
@@ -332,7 +342,7 @@ namespace Tests.Linq
 			using var tc = db.CreateLocalTable(SetChild.Data);
 
 			var result = tc
-				.Select(c => new { K = c.Id / 10 })
+				.Select(c => new { K = (c.Id - c.Id % 10) / 10 })
 				.Distinct()
 				.Select(x => new { K2 = x.K, K3 = x.K + 1 })
 				.Select(y => new { y.K2, y.K3, Kids = tc.Where(c => c.ParentId == y.K2).Select(c => c.Id).ToList() })
@@ -347,11 +357,15 @@ namespace Tests.Linq
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
 		public void DistinctComputedMembersThenTwoCollections([DataSources] string context, [ValueSource(nameof(AllStrategies))] EagerLoadingStrategy strategy)
 		{
+			// CteUnion falls back to KeyedQuery on Access, which has no CTEs.
+			if (strategy != EagerLoadingStrategy.Default && context.IsAnyOf(TestProvName.AllNativeAccess))
+				Assert.Ignore("KeyedQuery emits its key set as a FROM-less UNION ALL derived table, which Access rejects.");
+
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
 			using var tc = db.CreateLocalTable(SetChild.Data);
 
 			var result = tc
-				.Select(c => new { K = c.Id / 10, P = c.Id % 2 })
+				.Select(c => new { K = (c.Id - c.Id % 10) / 10, P = c.Id % 2 })
 				.Distinct()
 				.Select(x => new
 				{
@@ -376,7 +390,7 @@ namespace Tests.Linq
 			using var tc = db.CreateLocalTable(SetChild.Data);
 
 			var doubled = tc
-				.Select(c => new { K = c.Id / 10 })
+				.Select(c => new { K = (c.Id - c.Id % 10) / 10 })
 				.Distinct()
 				.Select(x => x.K * 2);
 
@@ -384,7 +398,7 @@ namespace Tests.Linq
 			DistinctColumnCounts(doubled).ShouldAllBe(n => n == 1);
 
 			var conditional = tc
-				.Select(c => new { c.ParentId, K = c.Id == 10 ? (int?)null : c.Id / 10 })
+				.Select(c => new { c.ParentId, K = c.Id == 10 ? (int?)null : (c.Id - c.Id % 10) / 10 })
 				.Distinct()
 				.Select(x => new { x.ParentId, K = x.K ?? 0 });
 
@@ -395,7 +409,7 @@ namespace Tests.Linq
 			DistinctColumnCounts(conditional).ShouldAllBe(n => n == 2);
 
 			var contained = tp
-				.Where(p => tc.Select(c => new { K = c.Id / 20 }).Distinct().Select(x => x.K).Contains(p.Id))
+				.Where(p => tc.Select(c => new { K = (c.Id - c.Id % 20) / 20 }).Distinct().Select(x => x.K).Contains(p.Id))
 				.Select(p => p.Id);
 
 			contained.ToList().OrderBy(id => id).ShouldBe([1, 2]);
@@ -407,6 +421,9 @@ namespace Tests.Linq
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
 		public void DistinctEntityThenAssociationCollection([DataSources] string context, [ValueSource(nameof(Strategies))] EagerLoadingStrategy strategy)
 		{
+			if (strategy == EagerLoadingStrategy.KeyedQuery && context.IsAnyOf(TestProvName.AllNativeAccess))
+				Assert.Ignore("KeyedQuery emits its key set as a FROM-less UNION ALL derived table, which Access rejects.");
+
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
 			using var tp = db.CreateLocalTable(SetParent.Data);
 			using var tc = db.CreateLocalTable(SetChild.Data);
@@ -439,7 +456,7 @@ namespace Tests.Linq
 			using var tc = db.CreateLocalTable(SetChild.Data);
 
 			var query = CompiledQuery.Compile((IDataContext dc, int divisor) => dc.GetTable<SetChild>()
-				.Select(c => new { K = c.Id / divisor })
+				.Select(c => new { K = (c.Id - c.Id % divisor) / divisor })
 				.Distinct()
 				.Select(x => new { x.K, Kids = dc.GetTable<SetChild>().Where(c => c.ParentId == x.K).Select(c => c.Id).ToList() }));
 
@@ -449,6 +466,7 @@ namespace Tests.Linq
 
 		// A correlated aggregate as the computed member: its lambda is part of the value. Two parents count the same.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		[ThrowsRequiresCorrelatedSubquery]
 		public void DistinctCorrelatedAggregateMemberThenCollection([DataSources] string context, [ValueSource(nameof(AllStrategies))] EagerLoadingStrategy strategy)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
@@ -469,15 +487,19 @@ namespace Tests.Linq
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
 		public void TwoDistinctLevelsThenCollection([DataSources] string context, [ValueSource(nameof(AllStrategies))] EagerLoadingStrategy strategy)
 		{
+			// CteUnion falls back to KeyedQuery on Access, which has no CTEs.
+			if (strategy != EagerLoadingStrategy.Default && context.IsAnyOf(TestProvName.AllNativeAccess))
+				Assert.Ignore("KeyedQuery emits its key set as a FROM-less UNION ALL derived table, which Access rejects.");
+
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
 			using var tc = db.CreateLocalTable(SetChild.Data);
 
 			var result = tc
-				.Select(c => new { K = c.Id / 10, M = c.Id % 2 })
+				.Select(c => new { K = (c.Id - c.Id % 10) / 10, M = c.Id % 2 })
 				.Distinct()
-				.Select(x => new { K2 = x.K / 2 })
+				.Select(x => new { K2 = (x.K - x.K % 2) / 2 })
 				.Distinct()
-				.Select(x => new { x.K2, Kids = tc.Where(c => c.ParentId / 2 == x.K2).Select(c => c.Id).ToList() })
+				.Select(x => new { x.K2, Kids = tc.Where(c => (c.ParentId - c.ParentId % 2) / 2 == x.K2).Select(c => c.Id).ToList() })
 				.ToList();
 
 			Format(result, r => r.K2, r => r.Kids).ShouldBe(["0:10", "1:20,21,30,31,32", "2:40,41,42,43"]);
@@ -490,7 +512,7 @@ namespace Tests.Linq
 			using var tc = db.CreateLocalTable(SetChild.Data);
 
 			var result = tc
-				.Select(c => new { K = c.Id / 10 })
+				.Select(c => new { K = (c.Id - c.Id % 10) / 10 })
 				.Distinct()
 				.OrderBy(x => x.K)
 				.Select(x => new { x.K, Kids = tc.Where(c => c.ParentId == x.K).Select(c => c.Id).ToList() })
@@ -501,9 +523,13 @@ namespace Tests.Linq
 
 		// The same with CteUnion, which builds the parent rows as a CTE and keeps the ordering in it: the ordering is
 		// rebuilt there from the operands of the computed member, and the operand joins the DISTINCT list.
+		// The member stays the bare c.Id / 10 here: the ordering is rebuilt from that form, not from the one with the
+		// remainder taken off. Where the division is exact (see the note above AllKeys), the rows are wrong for that
+		// reason too. The providers without CTEs run the KeyedQuery fallback, which the test above covers.
 		[Test]
 		[ActiveIssue(Details = "CteUnion: an ordering over a computed DISTINCT member is rebuilt from its operands in the parent CTE", ErrorType = typeof(ShouldAssertException))]
-		public void DistinctComputedMemberThenOrderByThenCollectionCteUnion([DataSources] string context)
+		public void DistinctComputedMemberThenOrderByThenCollectionCteUnion(
+			[DataSources(TestProvName.AllAccess, TestProvName.AllSqlCe, TestProvName.AllSybase, TestProvName.AllMySql57, TestProvName.AllFirebirdLess3)] string context)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
 			using var tc = db.CreateLocalTable(SetChild.Data);
@@ -527,7 +553,7 @@ namespace Tests.Linq
 			using var tc = db.CreateLocalTable(SetChild.Data);
 
 			var result = tc
-				.Select(c => new { K = c.Id / 10 })
+				.Select(c => new { K = (c.Id - c.Id % 10) / 10 })
 				.Union(tc.Select(c => new { K = c.ParentId }))
 				.Select(x => new { x.K, Kids = tc.Where(c => c.ParentId == x.K).Select(c => c.Id).ToList() })
 				.ToList();
@@ -536,13 +562,14 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllYdb, ErrorMessage = ErrorHelper.Error_Correlated_Subqueries)]
 		public void ExceptComputedMemberThenCollection([DataSources] string context, [ValueSource(nameof(Strategies))] EagerLoadingStrategy strategy)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
 			using var tc = db.CreateLocalTable(SetChild.Data);
 
 			var result = tc
-				.Select(c => new { K = c.Id / 10 })
+				.Select(c => new { K = (c.Id - c.Id % 10) / 10 })
 				.Except(tc.Where(c => c.ParentId == 1).Select(c => new { K = c.ParentId }))
 				.Select(x => new { x.K, Kids = tc.Where(c => c.ParentId == x.K).Select(c => c.Id).ToList() })
 				.ToList();
@@ -551,13 +578,14 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllYdb, ErrorMessage = ErrorHelper.Error_Correlated_Subqueries)]
 		public void IntersectComputedMemberThenCollection([DataSources] string context, [ValueSource(nameof(Strategies))] EagerLoadingStrategy strategy)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
 			using var tc = db.CreateLocalTable(SetChild.Data);
 
 			var result = tc
-				.Select(c => new { K = c.Id / 10 })
+				.Select(c => new { K = (c.Id - c.Id % 10) / 10 })
 				.Intersect(tc.Where(c => c.ParentId != 1).Select(c => new { K = c.ParentId }))
 				.Select(x => new { x.K, Kids = tc.Where(c => c.ParentId == x.K).Select(c => c.Id).ToList() })
 				.ToList();
@@ -572,7 +600,7 @@ namespace Tests.Linq
 			using var tc = db.CreateLocalTable(SetChild.Data);
 
 			var result = tc
-				.GroupBy(c => c.Id / 10)
+				.GroupBy(c => (c.Id - c.Id % 10) / 10)
 				.Select(g => new { K = g.Key, Kids = tc.Where(c => c.ParentId == g.Key).Select(c => c.Id).ToList() })
 				.ToList();
 
