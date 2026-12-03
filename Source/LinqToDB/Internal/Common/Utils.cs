@@ -110,9 +110,8 @@ namespace LinqToDB.Internal.Common
 						startDigit = int.Parse(prevName.AsSpan(prevName.Length - digitCount, digitCount), NumberStyles.Integer, NumberFormatInfo.InvariantInfo);
 					}
 				}
-				else
+				else if (currentZeroCounters != null)
 				{
-					currentZeroCounters ??= new Dictionary<string, int>(comparer);
 					currentZeroCounters.TryGetValue(name, out startDigit);
 				}
 
@@ -131,7 +130,7 @@ namespace LinqToDB.Internal.Common
 				currentCounters.Add(name, startDigit);
 
 				if (digitCount == 0)
-					currentZeroCounters![name] = startDigit;
+					(currentZeroCounters ??= new Dictionary<string, int>(comparer))[name] = startDigit;
 			}
 		}
 
