@@ -4549,7 +4549,9 @@ namespace Tests.Linq
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
 
 			var query =
-				from r in db.Parent.Select(p => new { p.ParentID, Rank = Sql.Window.Rank(w => w.OrderBy(p.ParentID / 3)) })
+				// The buckets are spelled out: an integer division is not one on every database (Oracle, MySQL and ClickHouse
+				// divide 1 / 3 to a fraction), and the ranks need ties.
+				from r in db.Parent.Select(p => new { p.ParentID, Rank = Sql.Window.Rank(w => w.OrderBy(p.ParentID < 3 ? 0 : p.ParentID < 6 ? 1 : 2)) })
 				select new
 				{
 					r.ParentID,
@@ -4564,10 +4566,15 @@ namespace Tests.Linq
 			var result = query.ToList();
 
 			var expected = Parent
-				.Select(p => new { p.ParentID, Rank = 1L + Parent.Count(o => o.ParentID / 3 < p.ParentID / 3) })
+				.Select(p => new { p.ParentID, Rank = 1L + Parent.Count(o => Bucket(o.ParentID) < Bucket(p.ParentID)) })
 				.Select(r => (r.ParentID, r.Rank, Child.Where(c => c.ParentID == (keyByWindow ? r.Rank : r.ParentID)).Select(c => c.ChildID).OrderBy(id => id).ToArray()));
 
 			AssertWindowKeyed(result.Select(r => (r.ParentID, r.Rank, r.Children.ToArray())), expected);
+
+			static int Bucket(int parentId)
+			{
+				return parentId < 3 ? 0 : parentId < 6 ? 1 : 2;
+			}
 		}
 
 		[Test]
