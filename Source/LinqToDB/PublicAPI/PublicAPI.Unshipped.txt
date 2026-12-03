@@ -1,4 +1,4 @@
-﻿﻿#nullable enable
+﻿#nullable enable
 *REMOVED*LinqToDB.DataProvider.MySql.MySqlOptions.Deconstruct(out LinqToDB.Data.BulkCopyType BulkCopyType) -> void
 *REMOVED*LinqToDB.DataProvider.MySql.MySqlOptions.MySqlOptions(LinqToDB.Data.BulkCopyType BulkCopyType = LinqToDB.Data.BulkCopyType.MultipleRows) -> void
 LinqToDB.DataProvider.MySql.MySqlOptions.Deconstruct(out LinqToDB.Data.BulkCopyType BulkCopyType, out bool NoBackslashEscapes) -> void
