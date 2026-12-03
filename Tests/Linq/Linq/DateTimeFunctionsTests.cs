@@ -359,6 +359,40 @@ namespace Tests.Linq
 			});
 		}
 
+		sealed class ConditionalDateRow
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			public DateTime? Date { get; set; }
+		}
+
+		[ActiveIssue(5977, Configuration = TestProvName.AllDuckDB, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}1:01:01{1}but was",
+			Details = "the TIMESTAMP parameter in a CASE with now() is shifted by the session zone offset; measured on DuckDB with TimeZone Asia/Tokyo.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5977")]
+		public void UpdateConditionalParameterOrCurrentTimestamp([IncludeDataSources(TestProvName.AllDuckDB, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataConnection(context);
+
+			// the defect shifts the parameter by the session time zone offset, so pin a non-UTC zone
+			if (context.IsAnyOf(TestProvName.AllDuckDB))
+				db.Execute("SET TimeZone = 'Asia/Tokyo'");
+
+			using var tb = db.CreateLocalTable(new[] { new ConditionalDateRow { Id = 1, Date = new DateTime(2020, 1, 1) } });
+
+			var test = new DateTime(2026, 6, 6, 1, 1, 1);
+
+			tb.Update(x => new ConditionalDateRow
+			{
+				Date = x.Date != null ? test : Sql.CurrentTimestamp,
+			});
+
+			var stored = tb
+				.Select(r => r.Date)
+				.Single();
+
+			stored.ShouldBe(test);
+		}
+
 		[Test]
 		[NoBaselines("Server-side date generation test")]
 		public void Now([DataSources] string context, [Values] bool inline)
@@ -460,6 +494,31 @@ namespace Tests.Linq
 				AreEqual(
 				from d in from t in Types select DateTime.Parse(t.DateTimeValue.Year + "-02-24 00:00:00") where d.Day > 0 select d,
 					from d in from t in db.Types select Sql.AsSql(DateTime.Parse(t.DateTimeValue.Year + "-02-24 00:00:00")) where d.Day > 0 select d);
+		}
+
+		[ActiveIssue(6071, Configuration = TestProvName.AllSQLite, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[2001-01-11T00:00:00.0000000{1}but was",
+			Details = "a cast of a cast to text back to Date renders bare and SQLite applies NUMERIC affinity; measured on SQLite.Classic and SQLite.MS.")]
+		[ActiveIssue(6071, Configuration = TestProvName.AllYdb, ErrorTypeName = "Ydb.Sdk.Ado.YdbException", ErrorMessage = "Failed to unwrap empty optional",
+			Details = "the text to date conversion yields no value, so the select fails to unwrap it; measured on YDB.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6071")]
+		public void DateConvertedThroughTextKeepsValue([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllInformix, TestProvName.AllYdb, TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			// the outer type differs from the source type, so the text round trip is not folded away
+			var query =
+				from t in db.Types
+				orderby t.ID
+				select Sql.Convert(Sql.Types.Date, Sql.Convert(Sql.Types.VarChar(10), t.DateTimeValue));
+
+			var expected = Types
+				.OrderBy(t => t.ID)
+				.Select(t => t.DateTimeValue.Date)
+				.ToArray();
+
+			var result = query.ToArray();
+
+			result.ShouldBe(expected);
 		}
 
 		#region DatePart
@@ -839,6 +898,66 @@ namespace Tests.Linq
 					from t in db.Types select RoundMilliseconds(Sql.AsSql(t.DateTimeValue.TimeOfDay)));
 		}
 
+#if SUPPORTS_DATEONLY
+		sealed class DoorOpening
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			public TimeOnly OpensAt { get; set; }
+		}
+
+		// SQLite Classic is out: the driver cannot bind a TimeOnly parameter at all.
+		[ActiveIssue(6410, Configuration = ProviderName.SQLiteMS, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1, 2]{1}but was",
+			Details = "CAST(x AS Time) comparison keeps only the leading hour under NUMERIC affinity; measured on SQLite.MS.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6410")]
+		public void TimeOnlyComparisonUsesFullTime([IncludeDataSources(true, ProviderName.SQLiteMS, TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(new[]
+			{
+				new DoorOpening { Id = 1, OpensAt = new TimeOnly(8, 30, 0) },
+				new DoorOpening { Id = 2, OpensAt = new TimeOnly(9, 0, 0) },
+				new DoorOpening { Id = 3, OpensAt = new TimeOnly(9, 45, 0) },
+			});
+
+			var now = new TimeOnly(9, 0, 0);
+
+			var lessOrEqual =
+				from d in tb
+				where d.OpensAt <= now
+				orderby d.Id
+				select d.Id;
+
+			var equal =
+				from d in tb
+				where d.OpensAt == now
+				orderby d.Id
+				select d.Id;
+
+			var greater =
+				from d in tb
+				where d.OpensAt > now
+				orderby d.Id
+				select d.Id;
+
+			var notEqual =
+				from d in tb
+				where d.OpensAt != now
+				orderby d.Id
+				select d.Id;
+
+			var lessOrEqualResult = lessOrEqual.ToArray();
+			var equalResult       = equal.ToArray();
+			var greaterResult     = greater.ToArray();
+			var notEqualResult    = notEqual.ToArray();
+
+			lessOrEqualResult.ShouldBe(new[] { 1, 2 });
+			equalResult.ShouldBe(new[] { 2 });
+			greaterResult.ShouldBe(new[] { 3 });
+			notEqualResult.ShouldBe(new[] { 1, 3 });
+		}
+#endif
+
 		#endregion
 
 		#region DateAdd
@@ -1170,6 +1289,54 @@ namespace Tests.Linq
 			inList.ShouldBe(0);
 		}
 
+		sealed class DocumentRow
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			public DateTime Written { get; set; }
+		}
+
+		[ActiveIssue(6378, Configuration = TestProvName.AllClickHouse, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be empty but had",
+			Details = "new DateTime(1951, 1, 1) renders makeDateTime, which cannot go before 1970, so earlier rows match; measured on ClickHouse.Driver and ClickHouse.Octonica.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6378")]
+		public void NewDateTimeOutside1970To2106Range([IncludeDataSources(true, TestProvName.AllClickHouse, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(new[]
+			{
+				new DocumentRow { Id = 1, Written = new DateTime(1951, 6, 1) },
+				new DocumentRow { Id = 2, Written = new DateTime(1969, 6, 1) },
+				new DocumentRow { Id = 3, Written = new DateTime(1990, 6, 1) },
+				new DocumentRow { Id = 4, Written = new DateTime(2150, 6, 1) },
+			});
+
+			var year = 1951;
+
+			var before =
+				from d in tb
+				where d.Written < Sql.AsSql(new DateTime(year, 1, 1))
+				select d.Id;
+
+			var beforeResult = before.ToArray();
+
+			beforeResult.ShouldBeEmpty();
+
+			var rebuilt =
+				from d in tb
+				orderby d.Id
+				select Sql.AsSql(new DateTime(d.Written.Year, d.Written.Month, 1));
+
+			var rebuiltResult = rebuilt.ToArray();
+
+			rebuiltResult.ShouldBe(new[]
+			{
+				new DateTime(1951, 6, 1),
+				new DateTime(1969, 6, 1),
+				new DateTime(1990, 6, 1),
+				new DateTime(2150, 6, 1),
+			});
+		}
+
 		[Test]
 		public void AddYears([DataSources] string context)
 		{
@@ -1188,6 +1355,65 @@ namespace Tests.Linq
 					from t in db.Types select Sql.AsSql(t.DateTimeValue.AddMonths(-2)).Date);
 		}
 
+		sealed class DatedRow
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			public DateTime Value { get; set; }
+		}
+
+		[ActiveIssue(6407, Configuration = TestProvName.AllSQLite, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[2023-02-28T00:00:00.0000000{1}but was",
+			Details = "AddMonths rolls past the month end instead of clamping (2023-01-31 + 1 month = 2023-03-03); measured on SQLite.Classic and SQLite.MS.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6407")]
+		public void AddMonthsAddYearsClampToMonthEnd([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var data = new[]
+			{
+				new DatedRow { Id = 1, Value = new DateTime(2023, 1, 31) },
+				new DatedRow { Id = 2, Value = new DateTime(2024, 2, 29) },
+				new DatedRow { Id = 3, Value = new DateTime(2023, 3, 31) },
+			};
+
+			using var tb = db.CreateLocalTable(data);
+
+			var addMonths =
+				from r in tb
+				orderby r.Id
+				select Sql.AsSql(r.Value.AddMonths(1));
+
+			var addYears =
+				from r in tb
+				orderby r.Id
+				select Sql.AsSql(r.Value.AddYears(1));
+
+			var addQuarter =
+				from r in tb
+				orderby r.Id
+				select Sql.AsSql(Sql.DateAdd(Sql.DateParts.Quarter, 1, r.Value));
+
+			var expectedMonths = data
+				.Select(r => r.Value.AddMonths(1))
+				.ToArray();
+
+			var expectedYears = data
+				.Select(r => r.Value.AddYears(1))
+				.ToArray();
+
+			var expectedQuarters = data
+				.Select(r => (DateTime?)r.Value.AddMonths(3))
+				.ToArray();
+
+			var monthsResult   = addMonths.ToArray();
+			var yearsResult    = addYears.ToArray();
+			var quarterResults = addQuarter.ToArray();
+
+			monthsResult.ShouldBe(expectedMonths);
+			yearsResult.ShouldBe(expectedYears);
+			quarterResults.ShouldBe(expectedQuarters);
+		}
+
 		[Test]
 		public void AddDays([DataSources] string context)
 		{
@@ -1204,6 +1430,88 @@ namespace Tests.Linq
 				AreEqual(
 				from t in Types select t.DateTimeValue.AddHours(22).Hour,
 					from t in db.Types select Sql.AsSql(t.DateTimeValue.AddHours(22).Hour));
+		}
+
+		[ActiveIssue(6371, Configuration = TestProvName.AllClickHouse, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}11:54:00{1}but was",
+			Details = "addHours with a fractional count truncates it to a whole number; measured on ClickHouse.Driver and ClickHouse.Octonica.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6371")]
+		public void AddFractionalCountKeepsFraction([IncludeDataSources(true, TestProvName.AllClickHouse, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(new[] { new DatedRow { Id = 1, Value = new DateTime(2020, 1, 1, 11, 0, 0) } });
+
+			var hours   = 0.9;
+			var days    = 0.5;
+			var minutes = 1.5;
+
+			var query =
+				from r in tb
+				select new
+				{
+					Hours       = Sql.AsSql(r.Value.AddHours(hours)),
+					Days        = Sql.AsSql(r.Value.AddDays(days)),
+					Minutes     = Sql.AsSql(r.Value.AddMinutes(minutes)),
+					DateAddHour = Sql.AsSql(Sql.DateAdd(Sql.DateParts.Hour, 0.5, r.Value)),
+					DateAddDay  = Sql.AsSql(Sql.DateAdd(Sql.DateParts.Day, days, r.Value)),
+				};
+
+			var result = query.Single();
+
+			result.Hours.ShouldBe(new DateTime(2020, 1, 1, 11, 54, 0));
+			result.Days.ShouldBe(new DateTime(2020, 1, 1, 23, 0, 0));
+			result.Minutes.ShouldBe(new DateTime(2020, 1, 1, 11, 1, 30));
+			result.DateAddHour.ShouldBe(new DateTime(2020, 1, 1, 11, 30, 0));
+			result.DateAddDay.ShouldBe(new DateTime(2020, 1, 1, 23, 0, 0));
+
+			var now = new DateTime(2020, 1, 1, 11, 30, 0);
+
+			var matched = tb
+				.Where(r => r.Value.AddHours(hours) <= now)
+				.Count();
+
+			matched.ShouldBe(0);
+		}
+
+		sealed class EmbargoedReport
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			public DateTime Submitted    { get; set; }
+			public double   EmbargoHours { get; set; }
+		}
+
+		[ActiveIssue(6382, Configuration = TestProvName.AllDB2, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}11:45:00{1}but was",
+			Details = "AddHours with a fractional column amount drops the fraction (labeled duration); measured on DB2.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6382")]
+		public void AddFractionalAmountFromColumnKeepsFraction([IncludeDataSources(true, TestProvName.AllDB2, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(new[] { new EmbargoedReport { Id = 1, Submitted = new DateTime(2020, 1, 1, 10, 0, 0), EmbargoHours = 1.75 } });
+
+			var now = new DateTime(2020, 1, 1, 11, 30, 0);
+
+			var query =
+				from r in tb
+				select new
+				{
+					Hours       = Sql.AsSql(r.Submitted.AddHours(r.EmbargoHours)),
+					Minutes     = Sql.AsSql(r.Submitted.AddMinutes(0.5)),
+					Days        = Sql.AsSql(r.Submitted.AddDays(1.5)),
+					DateAddHour = Sql.AsSql(Sql.DateAdd(Sql.DateParts.Hour, r.EmbargoHours, r.Submitted)),
+				};
+
+			var result = query.Single();
+
+			result.Hours.ShouldBe(new DateTime(2020, 1, 1, 11, 45, 0));
+			result.Minutes.ShouldBe(new DateTime(2020, 1, 1, 10, 0, 30));
+			result.Days.ShouldBe(new DateTime(2020, 1, 2, 22, 0, 0));
+			result.DateAddHour.ShouldBe(new DateTime(2020, 1, 1, 11, 45, 0));
+
+			var matched = tb
+				.Where(r => r.Submitted.AddHours(r.EmbargoHours) <= now)
+				.Count();
+
+			matched.ShouldBe(0);
 		}
 
 		[Test]
@@ -2733,6 +3041,59 @@ namespace Tests.Linq
 				AssertQuery(concated);
 			}
 
+		sealed class LockedUser
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			public DateTime LockedAt { get; set; }
+		}
+
+		// SQLite Classic is out: the driver cannot bind a TimeSpan parameter at all (see DateTimeAddTimeSpan).
+		[ActiveIssue(6408, Configuration = ProviderName.SQLiteMS, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[2]{1}but was",
+			Details = "date + captured TimeSpan is rendered as a plain + and the predicate matches every row; measured on SQLite.MS.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6408")]
+		public void DateTimeAddCapturedTimeSpanInComparison([IncludeDataSources(ProviderName.SQLiteMS, TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(new[]
+			{
+				new LockedUser { Id = 1, LockedAt = new DateTime(2026, 5, 4, 12, 0, 0) },
+				new LockedUser { Id = 2, LockedAt = new DateTime(2026, 5, 4, 11, 0, 0) },
+			});
+
+			var lockout = TimeSpan.FromMinutes(15);
+			var now     = new DateTime(2026, 5, 4, 12, 10, 0);
+
+			var captured =
+				from u in tb
+				where u.LockedAt + lockout <= now
+				orderby u.Id
+				select u.Id;
+
+			var constant =
+				from u in tb
+				where u.LockedAt + TimeSpan.FromMinutes(15) <= now
+				orderby u.Id
+				select u.Id;
+
+			var shifted =
+				from u in tb
+				orderby u.Id
+				select Sql.AsSql(u.LockedAt + lockout);
+
+			var capturedResult = captured.ToArray();
+			var constantResult = constant.ToArray();
+			var shiftedResult  = shifted.ToArray();
+
+			capturedResult.ShouldBe(new[] { 2 });
+			constantResult.ShouldBe(new[] { 2 });
+			shiftedResult.ShouldBe(new[]
+			{
+				new DateTime(2026, 5, 4, 12, 15, 0),
+				new DateTime(2026, 5, 4, 11, 15, 0),
+			});
+		}
+
 		// Split on the null value, measured rather than assumed: MySQL passes the null arm and fails every other
 		// interval, Oracle does the reverse, and SQL Server produces one failure on the null arm and two on the
 		// other. [ActiveIssue] cannot target a [ValueSource] argument, so one attribute set cannot say all that.
@@ -2906,6 +3267,45 @@ namespace Tests.Linq
 			AreEqual(
 				from t in Types select Sql.DateAdd(datePart, 5, t.DateTimeValue)!.Value.Date,
 				from t in db.Types select Sql.AsSql(Sql.DateAdd(datePart, 5, t.DateTimeValue))!.Value.Date);
+		}
+
+		sealed class DateParameterRow
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			public DateTime Dt { get; set; }
+		}
+
+		[ActiveIssue(6484, Configuration = TestProvName.AllDuckDB, ErrorTypeName = "DuckDB.NET.Data.DuckDBException", ErrorMessage = "Could not choose a best candidate function for the function call \"date_part(STRING_LITERAL, STRING_LITERAL)\"",
+			Details = "a DateTime parameter in EXTRACT is bound untyped and DuckDB cannot resolve date_part; measured on DuckDB.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6484")]
+		public void DateTimeParameterInDatePartAndDateAdd([IncludeDataSources(true, TestProvName.AllDuckDB, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(new[] { new DateParameterRow { Id = 3, Dt = new DateTime(2020, 6, 1) } });
+
+			var local = new DateTime(2020, 5, 17, 13, 45, 10);
+
+			var query =
+				from r in tb
+				select new
+				{
+					Hour      = Sql.AsSql(Sql.DatePart(Sql.DateParts.Hour, local)),
+					DateAdd   = Sql.AsSql(Sql.DateAdd(Sql.DateParts.Month, r.Id, local)),
+					AddMonths = Sql.AsSql(local.AddMonths(r.Id)),
+				};
+
+			var result = query.Single();
+
+			result.Hour.ShouldBe(13);
+			result.DateAdd.ShouldBe(local.AddMonths(3));
+			result.AddMonths.ShouldBe(local.AddMonths(3));
+
+			var matched = tb
+				.Where(r => local.AddMonths(r.Id) > r.Dt)
+				.Count();
+
+			matched.ShouldBe(1);
 		}
 
 		[Table]
@@ -3165,6 +3565,116 @@ namespace Tests.Linq
 			public TimeSpan Time { get; set; }
 
 			public DateTime DateTime { get; set; }
+		}
+
+		sealed class TimedVisit
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			public DateTime MadeAt { get; set; }
+		}
+
+		[ActiveIssue(6372, Configuration = TestProvName.AllClickHouse, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[2, 3, 4]{1}but was",
+			Details = "TimeOfDay (ticks) compared with a captured TimeSpan (INTERVAL SECOND) returns wrong rows; measured on ClickHouse.Driver and ClickHouse.Octonica.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6372")]
+		public void TimeOfDayComparedWithCapturedTimeSpan([IncludeDataSources(true, TestProvName.AllClickHouse, TestProvName.AllSqlServer2022)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(new[]
+			{
+				new TimedVisit { Id = 1, MadeAt = new DateTime(2020, 1, 1, 8, 0, 0) },
+				new TimedVisit { Id = 2, MadeAt = new DateTime(2020, 1, 1, 9, 0, 0) },
+				new TimedVisit { Id = 3, MadeAt = new DateTime(2020, 1, 1, 12, 0, 0) },
+				new TimedVisit { Id = 4, MadeAt = new DateTime(2020, 1, 1, 18, 0, 0) },
+			});
+
+			var opensAt = new TimeSpan(9, 0, 0);
+
+			var capturedAtLeast =
+				from v in tb
+				where v.MadeAt.TimeOfDay >= opensAt
+				orderby v.Id
+				select v.Id;
+
+			var constantAtLeast =
+				from v in tb
+				where v.MadeAt.TimeOfDay >= new TimeSpan(9, 0, 0)
+				orderby v.Id
+				select v.Id;
+
+			var capturedBefore =
+				from v in tb
+				where v.MadeAt.TimeOfDay < opensAt
+				orderby v.Id
+				select v.Id;
+
+			var capturedEqual =
+				from v in tb
+				where v.MadeAt.TimeOfDay == opensAt
+				orderby v.Id
+				select v.Id;
+
+			var capturedMirrored =
+				from v in tb
+				where opensAt <= v.MadeAt.TimeOfDay
+				orderby v.Id
+				select v.Id;
+
+			var capturedAtLeastResult   = capturedAtLeast.ToArray();
+			var constantAtLeastResult   = constantAtLeast.ToArray();
+			var capturedBeforeResult    = capturedBefore.ToArray();
+			var capturedEqualResult     = capturedEqual.ToArray();
+			var capturedMirroredResult  = capturedMirrored.ToArray();
+
+			capturedAtLeastResult.ShouldBe(new[] { 2, 3, 4 });
+			constantAtLeastResult.ShouldBe(new[] { 2, 3, 4 });
+			capturedBeforeResult.ShouldBe(new[] { 1 });
+			capturedEqualResult.ShouldBe(new[] { 2 });
+			capturedMirroredResult.ShouldBe(new[] { 2, 3, 4 });
+		}
+
+		sealed class TimeOfDayFractionRow
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			[Column(DataType = DataType.DateTime2)] public DateTime Stamp { get; set; }
+			[Column(DataType = DataType.DateTime)]  public DateTime Plain { get; set; }
+		}
+
+		[ActiveIssue(6499, Configuration = TestProvName.AllOracle, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}12:00:00.5000000{1}but was",
+			Details = "TimeOfDay of a TIMESTAMP drops the fraction of a second (TO_CHAR 'HH24:MI:SS'); measured on Oracle 11 managed.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6499")]
+		public void TimeOfDayOfTimestampKeepsFractionAndComparesWithTimeSpan([IncludeDataSources(true, TestProvName.AllOracle, TestProvName.AllSqlServer2022)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(new[]
+			{
+				new TimeOfDayFractionRow
+				{
+					Id    = 1,
+					Stamp = new DateTime(2020, 1, 1, 12, 0, 0, 500),
+					Plain = new DateTime(2020, 1, 1, 12, 0, 0),
+				},
+			});
+
+			var stampTime =
+				from r in tb
+				select Sql.AsSql(r.Stamp.TimeOfDay);
+
+			var stampResult = stampTime.Single();
+
+			stampResult.ShouldBe(new TimeSpan(0, 12, 0, 0, 500));
+
+			var noon = new TimeSpan(12, 0, 0);
+
+			var plainMatches =
+				from r in tb
+				where r.Plain.TimeOfDay == noon
+				select r.Id;
+
+			var plainMatchesResult = plainMatches.ToArray();
+
+			plainMatchesResult.ShouldBe(new[] { 1 });
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/3840")]

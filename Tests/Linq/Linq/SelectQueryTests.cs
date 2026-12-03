@@ -251,6 +251,86 @@ namespace Tests.Linq
 			[Column] public int Value { get; set; }
 		}
 
+		[ActiveIssue(6363, Configuration = TestProvName.AllNativeAccess, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[False, True]{1}but was",
+			Details = "AccessSqlOptimizer.CorrectExistsAndIn drops the Concat operand of a SelectQuery(Any); measured on Access.Ace.OleDb, LibRed skips that rewrite.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6363")]
+		public void SelectQueryAnyKeepsWhereAndSetOperators([IncludeDataSources(true, TestProvName.AllAccess, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			// set operator must survive: first Any is false, second is true
+			var concat = db
+				.SelectQuery(() => db.Child.Any(c => c.ChildID == -1))
+				.Concat(db.SelectQuery(() => db.Parent.Any(p => p.ParentID == 1)));
+
+			concat
+				.ToArray()
+				.OrderBy(x => x)
+				.ToArray()
+				.ShouldBe([false, true]);
+
+			// Where must survive: the predicate is false, so no rows
+			var filtered = db
+				.SelectQuery(() => db.Child.Any(c => c.ChildID == -1))
+				.Where(x => db.Parent.Any(p => p.ParentID == -1));
+
+			filtered
+				.ToArray()
+				.ShouldBeEmpty();
+		}
+
+		[ActiveIssue(6494, Configuration = TestProvName.AllSybase, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}{ ParentID = 5, A = b }{1}but was",
+			Details = "The NULL check on the DefaultIfEmpty SelectQuery source is folded to 'a' for every row; measured on Sybase.Managed.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6494")]
+		public void DefaultIfEmptyOverCorrelatedSelectQueryNullCheck([IncludeDataSources(true, TestProvName.AllSybase, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from x in db
+					.SelectQuery(() => db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Select(c => (int?)c.ChildID)
+						.FirstOrDefault())
+					.DefaultIfEmpty()
+				orderby p.ParentID
+				select new
+				{
+					p.ParentID,
+					A = x != null ? "a" : "b",
+				};
+
+			// expected evaluated over the in-memory model data: 'a' only for parents that have children
+			var expected =
+				from p in Parent
+				orderby p.ParentID
+				select new
+				{
+					p.ParentID,
+					A = Child.Any(c => c.ParentID == p.ParentID) ? "a" : "b",
+				};
+
+			query
+				.ToArray()
+				.ShouldBe(expected.ToArray());
+		}
+
+		[ActiveIssue(6552, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be null but was",
+			Details = "Take(0) is lost under FirstOrDefault over a FROM-less SelectQuery and a row comes back; measured on every local provider.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6552")]
+		public void TakeZeroOverSelectQueryWithFirstOrDefault([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var result = db
+				.SelectQuery(() => new { X = 1 })
+				.Take(0)
+				.FirstOrDefault();
+
+			result.ShouldBeNull();
+		}
+
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/2779")]
 		public void FromSqlScalarSimpleValue([DataSources(false,
 			TestProvName.AllNativeAccess,

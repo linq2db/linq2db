@@ -191,8 +191,7 @@ namespace Tests.Linq
 
 		[ThrowsRequiresCorrelatedSubquery]
 		[Test]
-		// PostgreSQL 9.4+ (FILTER clause)
-		public void JoinWithGroupingOrdered([DataSources(TestProvName.AllYdb, TestProvName.AllSqlServer2016Plus, TestProvName.AllOracle, TestProvName.AllPostgreSQL93Minus)] string context)
+		public void JoinWithGroupingOrdered([DataSources(TestProvName.AllYdb, TestProvName.AllSqlServer2016Plus, TestProvName.AllOracle)] string context)
 		{
 			var       data  = SampleClass.GenerateDataNotUniqueId();
 			using var db    = GetDataContext(context);
@@ -519,6 +518,102 @@ namespace Tests.Linq
 					VarcharValue  = t.Result,
 					NVarcharValue = t.Result
 				});
+		}
+
+		[ActiveIssue(6200, Configurations = [TestProvName.AllDuckDB, TestProvName.AllPostgreSQL], ErrorTypeName = "LinqToDB.Common.LinqToDBConvertException", ErrorMessage = "Mapping of column 'concat_ws", Details = "CONCAT_WS typed as its int first item fails to materialize '1,7,1'; measured on DuckDB and PostgreSQL 18")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6200")]
+		public void StringJoinObjectItemsFirstItemNotString([IncludeDataSources(true, TestProvName.AllDuckDB, TestProvName.AllPostgreSQL, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(JoinProbeData);
+
+			var result = table
+				.Select(e => string.Join(",", new object[] { e.Id, e.Value1 - 3, e.Id }))
+				.ToArray();
+
+			result.ShouldBe(["1,7,1"]);
+		}
+
+		[ActiveIssue(6283, Configuration = TestProvName.AllDuckDB, ErrorTypeName = "DuckDB.NET.Data.DuckDBException", ErrorMessage = "column \"ChildID\" must appear in the GROUP BY clause", Details = "Outer ORDER BY on the non-grouped ChildID is kept after GROUP BY; measured on DuckDB")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6283")]
+		public void StringAggregateOverOrderedNonKeyColumnGroupBy([IncludeDataSources(true, TestProvName.AllDuckDB, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from c in db.Child
+				orderby c.ChildID descending
+				group c by c.ParentID into g
+				select new
+				{
+					g.Key,
+					S = g.StringAggregate(",", x => x.ChildID.ToString()).ToValue(),
+					C = g.Count(),
+				};
+
+			var result = query.ToList();
+
+			var expected =
+				from c in Child
+				group c by c.ParentID into g
+				select new
+				{
+					g.Key,
+					Ids = g.Select(x => x.ChildID).OrderBy(x => x).ToArray(),
+				};
+
+			// the order of items inside the aggregated string is not asserted
+			result
+				.Select(r => r.Key)
+				.OrderBy(k => k)
+				.ShouldBe(expected.Select(e => e.Key).OrderBy(k => k));
+
+			foreach (var r in result)
+			{
+				var ids = r.S
+					.Split(',')
+					.Select(int.Parse)
+					.OrderBy(x => x)
+					.ToArray();
+
+				ids.ShouldBe(expected.Single(e => e.Key == r.Key).Ids);
+				r.C.ShouldBe(ids.Length);
+			}
+		}
+
+		[ActiveIssue(6401, Configuration = TestProvName.AllOracle, ErrorTypeName = "Oracle.ManagedDataAccess.Client.OracleException", ErrorMessage = "ORA-01722", Details = "Unparenthesized Seq - :ahead after || is evaluated as (Name || Seq) - :ahead; measured on Oracle 11 Managed")]
+		[ActiveIssue(6401, Configuration = TestProvName.AllDB2, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "ERROR [22018]", Details = "Unparenthesized Seq - :ahead after || is evaluated as (Name || Seq) - :ahead (invalid cast, SQLSTATE 22018); measured on DB2 LUW")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6401")]
+		public void StringJoinArithmeticOperandAfterString([IncludeDataSources(true, TestProvName.AllOracle, TestProvName.AllDB2, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(JoinProbeData);
+
+			var ahead     = 3;
+			var reference = "a7";
+
+			var query =
+				from e in table
+				where string.Join("", new object[] { e.Name!, e.Value1 - ahead }) == reference
+				select e.Id;
+
+			query
+				.ToArray()
+				.ShouldBe([1]);
+		}
+
+		[ActiveIssue(6492, Configuration = TestProvName.AllSqlCe, ErrorMessage = "<> 0,2", Details = "NULL Value1 is replaced by 0 instead of an empty string; measured on SqlCe")]
+		[ActiveIssue(6492, Configuration = TestProvName.AllDuckDB, ErrorTypeName = "DuckDB.NET.Data.DuckDBException", ErrorMessage = "Could not convert string '' to INT32", Details = "Coalesce(Value1, '') is typed as INT32; measured on DuckDB")]
+		[ActiveIssue(6492, Configuration = ProviderName.PostgreSQL18, ErrorTypeName = "Npgsql.PostgresException", ErrorMessage = "invalid input syntax for type integer", Details = "Coalesce(Value1, '') is typed as integer; measured on PostgreSQL 18")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6492")]
+		public void StringJoinNullableNonStringItem([IncludeDataSources(true, TestProvName.AllSqlCe, TestProvName.AllSQLite, TestProvName.AllAccess, TestProvName.AllDuckDB, ProviderName.PostgreSQL18)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.Select(p => Sql.AsSql(string.Join(",", new object?[] { p.Value1, p.ParentID })));
+
+			AssertQuery(query);
 		}
 
 		#region Issue 5984

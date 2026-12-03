@@ -711,5 +711,29 @@ namespace Tests.Linq
 
 			AssertQuery(query);
 		}
+
+		static bool IsBigChildId(int? id) => id > 20;
+
+		[ActiveIssue(6169, ErrorTypeName = "System.ArgumentException", ErrorMessage = "must be reducible node",
+			Details = "A client-only predicate in a correlated Count() leaves a ContextRefExpression in the client aggregate lambda; client-side, measured on every local provider")]
+		[ActiveIssue(6169, Configuration = TestProvName.AllYdb, SkipForLinqService = true, ErrorTypeName = "Ydb.Sdk.Ado.YdbException", ErrorMessage = "Transaction is broken",
+			Details = "YDB's reader disposal masks the ArgumentException raised with the reader open; measured on YDB")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6169")]
+		public void CorrelatedCountWithClientOnlyPredicate([DataSources(true)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				select new
+				{
+					p.ParentID,
+					Count = db.GrandChild
+						.Where(g => g.ParentID == p.ParentID && IsBigChildId(g.ChildID))
+						.Count(),
+				};
+
+			AssertQuery(query);
+		}
 	}
 }

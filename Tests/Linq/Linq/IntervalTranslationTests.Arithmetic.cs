@@ -54,6 +54,23 @@ namespace Tests.Linq
 			bare  .ShouldThrow<LinqToDBException>().Message.ShouldContain(ErrorHelper.Error_Interval_UndeclaredOperand);
 		}
 
+		[ActiveIssue(5924, ErrorMessage = "Cannot combine a duration whose unit is declared{0}no exception thrown",
+			Details = "Under PreferClientCalculation the undeclared-unit operand is summed client-side instead of refused; measured on every local provider")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5924")]
+		public void UndeclaredOperandRefusedUnderPreferClientCalculation([DataSources] string context)
+		{
+			using var db = GetDataContext(context, o => o
+				.UseMappingSchema(BuildSchema())
+				.UsePreferClientCalculation(true));
+			using var t  = db.CreateLocalTable<DurationRow>();
+			Seed(db, TimeSpan.FromMinutes(90));
+
+			var query = t
+				.Select(r => r.InTicks + r.UndeclaredSeconds);
+
+			Assert.That(() => query.ToArray(), Throws.TypeOf<LinqToDBException>().With.Message.Contains(ErrorHelper.Error_Interval_UndeclaredOperand));
+		}
+
 		/// <summary>
 		/// The same pairing, compared rather than combined.
 		/// </summary>

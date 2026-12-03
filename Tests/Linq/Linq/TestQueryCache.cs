@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Globalization;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Threading.Tasks;
@@ -8,10 +9,13 @@ using LinqToDB.Async;
 using LinqToDB.Data;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Mapping;
+using LinqToDB.SqlQuery;
 
 using NUnit.Framework;
 
 using Shouldly;
+
+using Tests.Model;
 
 namespace Tests.Linq
 {
@@ -199,6 +203,134 @@ namespace Tests.Linq
 			}
 
 			Assert.That(tb.GetCacheMissCount(), Is.EqualTo(currentMiss));
+		}
+
+		[ActiveIssue(6002, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[\"John-B\"]{1}but was",
+			Details = "The string.Format format is evaluated by the builder but not compared by the query cache, so the second execution reuses the first SQL; measured on every local provider.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6002")]
+		[QueryCacheTest]
+		public void CapturedStringFormatChangesBetweenExecutions([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var format = "{0}-A";
+
+			string[] Query() => db.Person
+				.Where(p => p.ID == 1)
+				.Select(p => string.Format(format, p.FirstName))
+				.ToArray();
+
+			Query().ShouldBe(["John-A"]);
+
+			format = "{0}-B";
+
+			Query().ShouldBe(["John-B"]);
+		}
+
+		[ActiveIssue(6002, ErrorTypeName = "System.InvalidOperationException", ErrorMessage = "variable 'ps' of type 'System.Object[]' referenced from scope",
+			Details = "The builder evaluates the string.Format format at build time, where the compiled-query argument array is not in scope; measured on every local provider.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6002")]
+		[QueryCacheTest]
+		public void CompiledStringFormatArgumentChangesBetweenExecutions([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = CompiledQuery.Compile((IDataContext dc, string format) =>
+				dc.GetTable<Person>()
+					.Where(p => p.ID == 1)
+					.Select(p => string.Format(format, p.FirstName)));
+
+			query(db, "{0}-A")
+				.ToArray()
+				.ShouldBe(["John-A"]);
+
+			query(db, "{0}-B")
+				.ToArray()
+				.ShouldBe(["John-B"]);
+		}
+
+		[ActiveIssue(6002, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should contain{0}\"cte_name_b\"{1}but was actually",
+			Details = "The AsCte name is not compared by the query cache, so the second SQL keeps the first CTE name; measured on every local CTE provider.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6002")]
+		[QueryCacheTest]
+		public void CapturedCteNameChangesBetweenExecutions([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var name = "cte_name_a";
+
+			string Query()
+			{
+				var query =
+					from p in db.Person
+					where db.Person
+						.Select(x => x.ID)
+						.AsCte(name)
+						.Contains(p.ID)
+					select p.ID;
+
+				return query.ToSqlQuery().Sql;
+			}
+
+			Query().ShouldContain("cte_name_a");
+
+			name = "cte_name_b";
+
+			var sql = Query();
+
+			sql.ShouldContain("cte_name_b");
+			sql.ShouldNotContain("cte_name_a");
+		}
+
+		sealed class InlineFormatBuilder : Sql.IExtensionCallBuilder
+		{
+			public void Build(Sql.ISqlExtensionBuilder builder)
+			{
+				var sql = builder.GetValue<FormattableString>("sql");
+				builder.ResultExpression = new SqlExpression(builder.Mapping.GetDbDataType(typeof(int)), sql.ToString(CultureInfo.InvariantCulture), Precedence.Primary);
+			}
+		}
+
+		[Sql.Extension("", BuilderType = typeof(InlineFormatBuilder), ServerSideOnly = true)]
+		static int InlineFormat([SqlQueryDependent] FormattableString sql) => throw new ServerSideOnlyException(nameof(InlineFormat));
+
+		[ActiveIssue(6059, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[4]{1}but was",
+			Details = "1.0m and 1.00m are Equals-equal, so the second query reuses the cached SQL rendered for 1.0m; measured on SQLite.MS and DuckDB.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6059")]
+		[QueryCacheTest]
+		public void SqlQueryDependentValuesRenderingDifferentlyDoNotShareCacheEntry([IncludeDataSources(true, ProviderName.SQLiteMS, ProviderName.DuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			int[] Query(decimal value) => db.Person
+				.Where(p => p.ID == 1)
+				.Select(_ => InlineFormat($"LENGTH('{value}')"))
+				.ToArray();
+
+			Query(1.0m).ShouldBe([3]);
+			Query(1.00m).ShouldBe([4]);
+		}
+
+		[ActiveIssue(6059, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[4]{1}but was",
+			Details = "The compiled query reuses the SQL rendered for 1.0m when called with the Equals-equal 1.00m; measured on SQLite.MS and DuckDB.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6059")]
+		[QueryCacheTest]
+		public void SqlQueryDependentValuesRenderingDifferentlyCompiled([IncludeDataSources(true, ProviderName.SQLiteMS, ProviderName.DuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = CompiledQuery.Compile((IDataContext dc, decimal value) =>
+				dc.GetTable<Person>()
+					.Where(p => p.ID == 1)
+					.Select(_ => InlineFormat($"LENGTH('{value}')")));
+
+			query(db, 1.0m)
+				.ToArray()
+				.ShouldBe([3]);
+
+			query(db, 1.00m)
+				.ToArray()
+				.ShouldBe([4]);
 		}
 
 		[Test]

@@ -3661,6 +3661,115 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
+		// Oracle 11 and SQLite have no APPLY, so the correlated UNION source cannot be translated there
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void OuterApplyCorrelatedThroughUnionAndTakeInJoinCondition([IncludeDataSources(true, TestProvName.AllOracle12Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from d in db.Child
+					.Select(x => new { x.ParentID })
+					.Concat(
+						from x in db.Child
+						where p.ParentID == x.ParentID
+						select new { x.ParentID })
+				from d2 in db.Child
+					.Where(x => x.ParentID == d.ParentID)
+					.DefaultIfEmpty()
+					.Take(1)
+				from p2 in db.Parent
+					.Where(x => x.ParentID == d2!.ParentID)
+					.DefaultIfEmpty()
+				select new
+				{
+					p.ParentID,
+					Other = p2 == null ? (int?)null : p2.ParentID,
+				};
+
+			AssertQuery(query);
+		}
+
+		public class RightJoinFolder
+		{
+			public int Id       { get; set; }
+			public int TenantId { get; set; }
+		}
+
+		public class RightJoinMember
+		{
+			public int     AccountId { get; set; }
+			public string? Role      { get; set; }
+		}
+
+		public class RightJoinDocument
+		{
+			public int    Id       { get; set; }
+			public int    FolderId { get; set; }
+			public bool   IsPublic { get; set; }
+			public string Text     { get; set; } = null!;
+		}
+
+		[ActiveIssue(6364, Configuration = TestProvName.AllAccess, ErrorTypeName = "System.Data.OleDb.OleDbException", ErrorMessage = "JOIN expression not supported",
+			Details = "Access rejects the generated join instead of returning the issue's wrong rows; measured on Access.Ace.OleDb")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6364")]
+		public void InnerJoinOnValueBeforeRightJoin([IncludeDataSources(true, TestProvName.AllAccess, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			using var folders   = db.CreateLocalTable(new[] { new RightJoinFolder { Id = 1, TenantId = 7 } });
+			using var members   = db.CreateLocalTable(new[] { new RightJoinMember { AccountId = 1, Role = null }, new RightJoinMember { AccountId = 2, Role = "admin" } });
+			using var documents = db.CreateLocalTable(
+			[
+				new RightJoinDocument { Id = 10, FolderId = 1,  IsPublic = false, Text = "private" },
+				new RightJoinDocument { Id = 11, FolderId = 99, IsPublic = true,  Text = "orphan"  },
+			]);
+
+			// no member of this account: the inner join yields no rows, so the right join returns documents with NULL folder and member
+			var accountId  = 3;
+			var tenantId   = 7;
+			var documentId = 11;
+
+			var query =
+				from folder in folders
+				join member in members on accountId equals member.AccountId
+				from document in documents.RightJoin(d => d.FolderId == folder.Id && folder.TenantId == tenantId)
+				where document.Id == documentId && (document.IsPublic || member.Role != null)
+				select document.Text;
+
+			query
+				.ToList()
+				.ShouldBe(["orphan"]);
+		}
+
+		[ActiveIssue(6536, Configuration = ProviderName.SQLiteMS, ErrorTypeName = "Microsoft.Data.Sqlite.SqliteException", ErrorMessage = "no such column: p.ParentID",
+			Details = "The ROW_NUMBER derived table selects the outer table's column out of scope; measured on SQLite.MS")]
+		[ActiveIssue(6536, Configuration = ProviderName.Oracle11Managed, ErrorTypeName = "Oracle.ManagedDataAccess.Client.OracleException", ErrorMessage = "ORA-00904: \"P\".\"Value1\": invalid identifier",
+			Details = "The ROW_NUMBER derived table selects the outer table's column out of scope; measured on Oracle 11 Managed")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6536")]
+		public void FirstOrDefaultProjectionReadingOuterSource([IncludeDataSources(true, ProviderName.SQLiteMS, ProviderName.Oracle11Managed, ProviderName.DuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from c in db.Child
+				where c.ParentID == p.ParentID
+				let x = db.GrandChild
+					.Where(g => g.ChildID == c.ChildID)
+					.Select(g => new { P = (int?)p.ParentID, Q = p.Value1 })
+					.FirstOrDefault()
+				select new
+				{
+					c.ChildID,
+					A = x == null ? null : x.P,
+					B = x == null ? null : x.Q,
+				};
+
+			AssertQuery(query);
+		}
+
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6310")]
 		public void JoinMethodWithNullComparer([DataSources] string context)
 		{

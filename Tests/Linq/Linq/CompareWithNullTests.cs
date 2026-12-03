@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
 
@@ -268,6 +269,126 @@ namespace Tests.Linq
 				.Where(c => !new int?[] { c.RegionId, HeadOfficeRegion }.Contains(selectedRegion));
 
 			AssertQuery(query);
+		}
+
+		[ActiveIssue(6356, Configurations = [TestProvName.AllAccess, TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllFirebird3Plus, TestProvName.AllMySql, TestProvName.AllPostgreSQL, TestProvName.AllSQLite, TestProvName.AllYdb], ErrorMessage = "Count equal to 2{0}But was:{1}4",
+			Details = "A nullable comparison used as an IN-list operand stays UNKNOWN, so NULL rows match the IS NULL branch; measured on Access OleDb, ClickHouse, DB2, DuckDB, Firebird 5, MySqlConnector 8.0, PostgreSQL 18, SQLite and YDB")]
+		[ActiveIssue(6356, Configurations = [TestProvName.AllSqlServer, TestProvName.AllSybase], ErrorMessage = "Incorrect syntax near the keyword 'IN'",
+			Details = "Without a boolean value type the comparison is emitted raw as an IN operand; measured on SQL Server 2022 and Sybase.Managed")]
+		[ActiveIssue(6356, Configuration = TestProvName.AllSqlCe, ErrorMessage = "Token in error = IN",
+			Details = "Without a boolean value type the comparison is emitted raw as an IN operand; measured on SqlCe")]
+		[ActiveIssue(6356, Configuration = TestProvName.AllOracle, ErrorMessage = "ORA-00907",
+			Details = "Without a boolean value type the comparison is emitted raw as an IN operand; measured on Oracle 11 Managed")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6356")]
+		public void NullableComparisonAsPredicateOperandIsFalse([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var value = 1;
+			var mine  = new List<bool?> { true, null };
+
+			// a comparison of a nullable column is false, never UNKNOWN, when the column is NULL
+
+			var inListWithNull =
+				from p in db.Parent
+				where mine.Contains(p.Value1 == value)
+				select p.ParentID;
+
+			var inListOfFalse =
+				from p in db.Parent
+				where new[] { false }.Contains(p.Value1 == value)
+				select p.ParentID;
+
+			var notInListOfTrue =
+				from p in db.Parent
+				where !new[] { true }.Contains(p.Value1 == value)
+				select p.ParentID;
+
+			var between =
+				from p in db.Parent
+				where (p.Value1 > value).Between(false, false)
+				select p.ParentID;
+
+			var distinctFromFalse =
+				from p in db.Parent
+				where (p.Value1 >= value).IsDistinctFrom(false)
+				select p.ParentID;
+
+			var notDistinctFromNull =
+				from p in db.Parent
+				where ((bool?)(p.Value1 >= value)).IsNotDistinctFrom(null)
+				select p.ParentID;
+
+			AssertQuery(inListWithNull);
+			AssertQuery(inListOfFalse);
+			AssertQuery(notInListOfTrue);
+			AssertQuery(between);
+			AssertQuery(distinctFromFalse);
+			AssertQuery(notDistinctFromNull);
+		}
+
+		[Table]
+		sealed class GuardedDocument
+		{
+			[PrimaryKey] public int  Id         { get; set; }
+			[Column    ] public int? OwnerId    { get; set; }
+			[Column    ] public int? ReviewerId { get; set; }
+		}
+
+		private static readonly GuardedDocument[] GuardedDocuments = new[]
+		{
+			new GuardedDocument { Id = 1, OwnerId = null, ReviewerId = null },
+			new GuardedDocument { Id = 2, OwnerId = null, ReviewerId = 3    },
+			new GuardedDocument { Id = 3, OwnerId = 1,    ReviewerId = null },
+			new GuardedDocument { Id = 4, OwnerId = 1,    ReviewerId = 1    },
+			new GuardedDocument { Id = 5, OwnerId = 1,    ReviewerId = 2    },
+			new GuardedDocument { Id = 6, OwnerId = 7,    ReviewerId = null },
+			new GuardedDocument { Id = 7, OwnerId = 7,    ReviewerId = 9    },
+			new GuardedDocument { Id = 8, OwnerId = 9,    ReviewerId = 9    },
+			new GuardedDocument { Id = 9, OwnerId = 2,    ReviewerId = 7    },
+		};
+
+		[ActiveIssue(6399, ErrorMessage = "Count equal to 6{0}But was:{1}7",
+			Details = "The != expansion drops the OwnerId IS NULL guard from the shared operand, so the NULL/NULL row is returned; measured on every local provider")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6399")]
+		public void NotEqualOperandSharedAcrossConditionalBranches([DataSources] string context)
+		{
+			using var db        = GetDataContext(context);
+			using var documents = db.CreateLocalTable(GuardedDocuments);
+
+			int? absent     = 7;
+			int? substitute = 9;
+
+			var conditionalNotEqualOwner =
+				from d in documents
+				where (d.OwnerId != absent ? d.ReviewerId : substitute) != d.OwnerId
+				select d.Id;
+
+			var ownerNotEqualConditional =
+				from d in documents
+				where d.OwnerId != (d.OwnerId != absent ? d.ReviewerId : substitute)
+				select d.Id;
+
+			var negatedConditionalEqualOwner =
+				from d in documents
+				where !((d.OwnerId != absent ? d.ReviewerId : substitute) == d.OwnerId)
+				select d.Id;
+
+			var nullTestConditionalNotEqualOwner =
+				from d in documents
+				where (d.OwnerId == null ? substitute : d.ReviewerId) != d.OwnerId
+				select d.Id;
+
+			var hasValueConditionalNotEqualOwner =
+				from d in documents
+				where (d.OwnerId.HasValue ? d.ReviewerId : substitute) != d.OwnerId
+				select d.Id;
+
+			AssertQuery(conditionalNotEqualOwner);
+			AssertQuery(ownerNotEqualConditional);
+			AssertQuery(negatedConditionalEqualOwner);
+			AssertQuery(nullTestConditionalNotEqualOwner);
+			AssertQuery(hasValueConditionalNotEqualOwner);
 		}
 
 		public class Src

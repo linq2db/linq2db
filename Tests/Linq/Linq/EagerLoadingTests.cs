@@ -4474,6 +4474,49 @@ namespace Tests.Linq
 			secondIds.ShouldBe(Enumerable.Range(31, 10), ignoreOrder: true);
 		}
 
+		[ActiveIssue(6152, Configurations = [TestProvName.AllSqlServer, TestProvName.AllPostgreSQL, TestProvName.AllSQLite, TestProvName.AllOracle, TestProvName.AllDB2, TestProvName.AllClickHouse, TestProvName.AllDuckDB, TestProvName.AllYdb, TestProvName.AllMySqlWithCTE, TestProvName.AllFirebird3Plus],
+			ErrorTypeName = "System.ArgumentOutOfRangeException", ErrorMessage = "Index must be within the bounds of the List",
+			Details = "CteContext.RegisterField gets column index -1 for a computed detail column; only providers that run the CTE union strategy fail (SqlCe, Sybase fall back to keyed query and pass); measured on SQLite, SqlServer.2022, PostgreSQL.18, MySqlConnector.8.0, Oracle.11.Managed, Firebird.5, DB2, ClickHouse, DuckDB, YDB")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6152")]
+		public void UnionLoadStrategyComputedDetailColumn(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					Children = p.Children
+						.Select(c => c.ChildID + 1)
+						.ToList(),
+				})
+				.WithUnionLoadStrategy();
+
+			var expected = Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					Children = p.Children
+						.Select(c => c.ChildID + 1)
+						.ToList(),
+				})
+				.ToList();
+
+			var result = query.ToList();
+
+			result.Count.ShouldBe(expected.Count);
+
+			foreach (var parent in result)
+			{
+				var expectedChildren = expected
+					.Single(e => e.ParentID == parent.ParentID)
+					.Children;
+
+				parent.Children.ShouldBe(expectedChildren, ignoreOrder: true);
+			}
+		}
+
 		#endregion
 	}
 }

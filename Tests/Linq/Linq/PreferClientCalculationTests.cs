@@ -80,6 +80,50 @@ namespace Tests.Linq
 			query.GetSelectQuery().Select.Columns.All(c => c.Expression is SqlField).ShouldBe(preferClient);
 		}
 
+		// Only the option-on arm is gated: with the option off the query runs.
+		[ActiveIssue(5985, Configuration = TestProvName.AllSQLiteClassic, ErrorTypeName = "System.Data.SQLite.SQLiteException", ErrorMessage = "no such column: j.Value1",
+			Details = "The outer join column is referenced inside the ROW_NUMBER derived table; measured on SQLite.Classic")]
+		[ActiveIssue(5985, Configuration = ProviderName.SQLiteMS, ErrorTypeName = "Microsoft.Data.Sqlite.SqliteException", ErrorMessage = "no such column: j.Value1",
+			Details = "The outer join column is referenced inside the ROW_NUMBER derived table; measured on SQLite.MS")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5985")]
+		public void CorrelatedFirstOrDefaultWithOuterJoinColumnCalculation([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
+		{
+			CorrelatedFirstOrDefaultWithOuterJoinColumn(context, preferClient: true);
+		}
+
+		[Test]
+		public void CorrelatedFirstOrDefaultWithOuterJoinColumnCalculationWithOptionOff([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
+		{
+			CorrelatedFirstOrDefaultWithOuterJoinColumn(context, preferClient: false);
+		}
+
+		void CorrelatedFirstOrDefaultWithOuterJoinColumn(string context, bool preferClient)
+		{
+			using var db    = GetDataContext(context, o => o.UsePreferClientCalculation(preferClient));
+			using var table = db.CreateLocalTable(ClientCalcEntity.Seed);
+
+			var query =
+				from e in table
+				from j in table.LeftJoin(j => j.Id == e.Id + 1000)
+				select new
+				{
+					e.Id,
+					S = table
+						.Where(t => t.Id == e.Id)
+						.Select(t => t.Value1 + j.Value1)
+						.FirstOrDefault(),
+				};
+
+			// The calculation over a missed row is #5932's concern; this only requires the query to run and keep every outer row.
+			var rows = query
+				.OrderBy(r => r.Id)
+				.ToArray();
+
+			rows
+				.Select(r => r.Id)
+				.ShouldBe(ClientCalcEntity.Seed.Select(r => r.Id));
+		}
+
 		[Test]
 		public void NestedConditionalProjection([IncludeDataSources(TestProvName.AllSQLite)] string context, [Values] bool preferClient)
 		{
@@ -768,8 +812,14 @@ namespace Tests.Linq
 
 		// ClickHouse: the decimal quotient is computed through Float64 over the joined column's stored default, and casting its
 		// infinity to Decimal raises "Decimal convert overflow" (master alike, #6089).
+		[ActiveIssue(6089, Configuration = ProviderName.ClickHouseDriver, ErrorTypeName = "ClickHouse.Driver.ClickHouseServerException", ErrorMessage = "Decimal convert overflow",
+			Details = "Float64 infinity cast to Decimal over a missed row; measured on ClickHouse.Driver")]
+		[ActiveIssue(6089, Configuration = ProviderName.ClickHouseOctonica, ErrorTypeName = "Octonica.ClickHouseClient.Exceptions.ClickHouseServerException", ErrorMessage = "Decimal convert overflow",
+			Details = "Float64 infinity cast to Decimal over a missed row; measured on ClickHouse.Octonica")]
+		[ActiveIssue(6089, Configuration = ProviderName.ClickHouseMySql, ErrorTypeName = "MySqlConnector.MySqlException", ErrorMessage = "Decimal convert overflow",
+			Details = "Float64 infinity cast to Decimal over a missed row; same server error, not measured locally")]
 		[Test]
-		public void DecimalDivisorOverMissedLeftJoinKeepsNull([DataSources(TestProvName.AllClickHouse)] string context)
+		public void DecimalDivisorOverMissedLeftJoinKeepsNull([DataSources] string context)
 		{
 			using var db    = GetDataContext(context, o => o.UsePreferClientCalculation(false));
 			using var table = db.CreateLocalTable(MissedDivisorEntity.Seed);
@@ -813,6 +863,44 @@ namespace Tests.Linq
 		}
 #endif
 
+		// Only the option-on arm is gated: with the option off the functions run in SQL and answer 0.
+		[ActiveIssue(6087, ErrorTypeName = "System.InvalidOperationException", ErrorMessage = "Nullable object",
+			Details = "The client-side math function reads the missed row's NULL as a non-nullable double; measured on every local provider")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6087")]
+		public void MathFunctionOverMissedLeftJoinRow([DataSources] string context)
+		{
+			MathFunctionOverMissedLeftJoin(context, preferClient: true);
+		}
+
+		// YDB has no Sign builtin; Access fails to read the NULL Double ("could not determine the Double value"), unrelated to the issue.
+		[Test]
+		public void MathFunctionOverMissedLeftJoinRowWithOptionOff([DataSources(TestProvName.AllYdb, TestProvName.AllAccess)] string context)
+		{
+			MathFunctionOverMissedLeftJoin(context, preferClient: false);
+		}
+
+		void MathFunctionOverMissedLeftJoin(string context, bool preferClient)
+		{
+			using var db    = GetDataContext(context, o => o.UsePreferClientCalculation(preferClient));
+			using var table = db.CreateLocalTable(MissedDivisorEntity.Seed);
+
+			var query =
+				from e in table
+				from j in table.LeftJoin(j => j.Id == e.Id + 1000)
+				select new
+				{
+					Sqrt  = Math.Sqrt(j.Dbl),
+					Floor = Math.Floor(j.Dbl),
+					Sign  = Math.Sign(j.Dbl),
+				};
+
+			var rows = query.ToArray();
+
+			// A missed row reads as default(double), 0, and each of these answers 0 for it.
+			rows.Length.ShouldBe(MissedDivisorEntity.Seed.Length);
+			rows.ShouldAllBe(r => r.Sqrt == 0 && r.Floor == 0 && r.Sign == 0);
+		}
+
 		// A date shift's operand is not defaulted: its default is the type's least value, and a negative shift of it underflows
 		// on the server. Over a missed row the shift keeps SQL's NULL and reads the reader's default. Informix cannot put a row
 		// value inside an INTERVAL.
@@ -842,12 +930,14 @@ namespace Tests.Linq
 		// so a date built from the outer row's year and a missed row's hour is C#'s.
 		// Sybase builds the date by concatenating its parts, reads a NULL part as empty and fails to convert '--' (master alike, #6088).
 		// Oracle and Access concatenate the parts too and fail the same way; PostgreSQL before 9.4 has no make_timestamp.
+		[ActiveIssue(6088, Configuration = TestProvName.AllSybase, ErrorTypeName = "AdoNetCore.AseClient.AseException", ErrorMessage = "conversion of VARCHAR value '--' to a DATETIME field",
+			Details = "A NULL date part concatenates to '--'; measured on Sybase.Managed, both option arms")]
 		[Test]
 		[ThrowsForProvider("Oracle.ManagedDataAccess.Client.OracleException", TestProvName.AllOracleManaged,     ErrorMessage = "ORA-01858")]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException",                  TestProvName.AllAccessOdbc,        ErrorMessage = "Data type mismatch")]
 		[ThrowsForProvider("System.InvalidOperationException",                TestProvName.AllAccessOleDb)]
 		[ThrowsForProvider("Npgsql.PostgresException",                        TestProvName.AllPostgreSQL93Minus, ErrorMessage = "make_timestamp")]
-		public void DateFromPartsOverMissedLeftJoinKeepsNull([DataSources(TestProvName.AllSybase)] string context, [Values] bool preferClient)
+		public void DateFromPartsOverMissedLeftJoinKeepsNull([DataSources] string context, [Values] bool preferClient)
 		{
 			using var db    = GetDataContext(context, o => o.UsePreferClientCalculation(preferClient));
 			using var table = db.CreateLocalTable(TranslatedMemberEntity.Seed);
@@ -872,12 +962,14 @@ namespace Tests.Linq
 
 #if SUPPORTS_DATEONLY
 		// Sybase, Oracle, Access and PostgreSQL before 9.4: as DateFromPartsOverMissedLeftJoinKeepsNull.
+		[ActiveIssue(6088, Configuration = TestProvName.AllSybase, ErrorTypeName = "AdoNetCore.AseClient.AseException", ErrorMessage = "conversion of VARCHAR value '--' to a DATE field",
+			Details = "A NULL date part concatenates to '--'; measured on Sybase.Managed, both option arms")]
 		[Test]
 		[ThrowsForProvider("Oracle.ManagedDataAccess.Client.OracleException", TestProvName.AllOracleManaged,     ErrorMessage = "ORA-01858")]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException",                  TestProvName.AllAccessOdbc,        ErrorMessage = "Data type mismatch")]
 		[ThrowsForProvider("System.Data.OleDb.OleDbException",                TestProvName.AllAccessOleDb,       ErrorMessage = "Multiple-step OLE DB operation")]
 		[ThrowsForProvider("Npgsql.PostgresException",                        TestProvName.AllPostgreSQL93Minus, ErrorMessage = "make_timestamp")]
-		public void DateOnlyFromPartsOverMissedLeftJoinKeepsNull([DataSources(TestProvName.AllSybase)] string context, [Values] bool preferClient)
+		public void DateOnlyFromPartsOverMissedLeftJoinKeepsNull([DataSources] string context, [Values] bool preferClient)
 		{
 			using var db    = GetDataContext(context, o => o.UsePreferClientCalculation(preferClient));
 			using var table = db.CreateLocalTable(TranslatedMemberEntity.Seed);

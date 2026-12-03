@@ -43,6 +43,61 @@ namespace Tests.Linq
 			AreEqual(expected, query);
 		}
 
+		[ActiveIssue(6292, Configuration = TestProvName.AllSQLiteClassic, ErrorTypeName = "System.Data.SQLite.SQLiteException", ErrorMessage = "no such column: g_1.ChildID",
+			Details = "The ordered CTE is emitted without the ChildID join column; measured on SQLite.Classic")]
+		[ActiveIssue(6292, Configuration = ProviderName.SQLiteMS, ErrorTypeName = "Microsoft.Data.Sqlite.SqliteException", ErrorMessage = "no such column: g_1.ChildID",
+			Details = "The ordered CTE is emitted without the ChildID join column; measured on SQLite.MS")]
+		[ActiveIssue(6292, Configuration = TestProvName.AllDuckDB, ErrorTypeName = "DuckDB.NET.Data.DuckDBException", ErrorMessage = "does not have a column named \"ChildID\"",
+			Details = "The ordered CTE is emitted without the ChildID join column; measured on DuckDB")]
+		[ActiveIssue(6292, Configuration = ProviderName.ClickHouseDriver, ErrorTypeName = "ClickHouse.Driver.ClickHouseServerException", ErrorMessage = "Identifier 'g_1.ChildID' cannot be resolved",
+			Details = "The ordered CTE is emitted without the ChildID join column; measured on ClickHouse.Driver")]
+		[ActiveIssue(6292, Configuration = ProviderName.ClickHouseOctonica, ErrorTypeName = "Octonica.ClickHouseClient.Exceptions.ClickHouseServerException", ErrorMessage = "Identifier 'g_1.ChildID' cannot be resolved",
+			Details = "The ordered CTE is emitted without the ChildID join column; measured on ClickHouse.Octonica")]
+		[ActiveIssue(6292, Configuration = ProviderName.DB2, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "ERROR [42703]",
+			Details = "The ordered CTE is emitted without the ChildID join column (undefined column); measured on DB2")]
+		[ActiveIssue(6292, Configuration = TestProvName.AllFirebird, ErrorTypeName = "FirebirdSql.Data.FirebirdClient.FbException", ErrorMessage = "Column unknown",
+			Details = "The ordered CTE is emitted without the ChildID join column; measured on Firebird 5")]
+		[ActiveIssue(6292, Configuration = ProviderName.MySql80, ErrorTypeName = "MySql.Data.MySqlClient.MySqlException", ErrorMessage = "Unknown column 'g_1.ChildID'",
+			Details = "The ordered CTE is emitted without the ChildID join column; same server error as the measured MySqlConnector 8.0 run")]
+		[ActiveIssue(6292, Configurations = [TestProvName.MySql80Connector, TestProvName.MariaDB11Connector], ErrorTypeName = "MySqlConnector.MySqlException", ErrorMessage = "Unknown column 'g_1.ChildID'",
+			Details = "The ordered CTE is emitted without the ChildID join column; measured on MySqlConnector 8.0")]
+		[ActiveIssue(6292, Configuration = TestProvName.AllOracleManaged, ErrorTypeName = "Oracle.ManagedDataAccess.Client.OracleException", ErrorMessage = "ORA-00904",
+			Details = "The ordered CTE is emitted without the ChildID join column (invalid identifier); measured on Oracle 11 Managed")]
+		[ActiveIssue(6292, Configuration = TestProvName.AllPostgreSQL, ErrorTypeName = "Npgsql.PostgresException", ErrorMessage = "column g_1.ChildID does not exist",
+			Details = "The ordered CTE is emitted without the ChildID join column; measured on PostgreSQL 18")]
+		[ActiveIssue(6292, Configuration = TestProvName.AllSqlServerSystem, ErrorTypeName = "System.Data.SqlClient.SqlException", ErrorMessage = "Invalid column name 'ChildID'",
+			Details = "The ordered CTE is emitted without the ChildID join column; measured on SQL Server 2022 with System.Data.SqlClient")]
+		[ActiveIssue(6292, Configuration = TestProvName.AllSqlServerMS, ErrorTypeName = "Microsoft.Data.SqlClient.SqlException", ErrorMessage = "Invalid column name 'ChildID'",
+			Details = "The ordered CTE is emitted without the ChildID join column; same server error as the measured System.Data.SqlClient run")]
+		[ActiveIssue(6292, Configuration = TestProvName.AllYdb, ErrorTypeName = "Ydb.Sdk.Ado.YdbException", ErrorMessage = "Column ChildID is not in source column set",
+			Details = "The ordered CTE is emitted without the ChildID join column; measured on YDB")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6292")]
+		public void EagerLoadCollectionJoinedToOrderedCte([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var cte = db.GrandChild
+				.OrderByDescending(g => g.GrandChildID)
+				.AsCte();
+
+			var query =
+				from p in db.Parent
+				orderby p.ParentID
+				select new
+				{
+					p.ParentID,
+					Kids = (
+						from c in db.Child
+						join g in cte on (int?)c.ChildID equals g.ChildID
+						where c.ParentID == p.ParentID
+						orderby c.ChildID, g.GrandChildID
+						select new { c.ChildID, g.GrandChildID }
+					).ToList(),
+				};
+
+			AssertQuery(query);
+		}
+
 		[Test]
 		[ThrowsRequiresCorrelatedSubquery(simple: true)]
 		public void Test2([CteContextSource(TestProvName.AllClickHouse)] string context)
@@ -1308,6 +1363,66 @@ namespace Tests.Linq
 
 			if (db is TestDataConnection cn)
 				cn.LastQuery!.ShouldContain("SELECT", Exactly.Times(4));
+		}
+
+		sealed class RecursiveCteDateRow
+		{
+			public int      Counter { get; set; }
+			public DateTime Date    { get; set; }
+		}
+
+		[ActiveIssue(5822, Configuration = TestProvName.AllSQLiteClassic, ErrorTypeName = "System.Data.SQLite.SQLiteException", ErrorMessage = "circular reference: x",
+			Details = "The UNION stays wrapped in a derived table around the recursive reference; measured on SQLite.Classic")]
+		[ActiveIssue(5822, Configuration = ProviderName.SQLiteMS, ErrorTypeName = "Microsoft.Data.Sqlite.SqliteException", ErrorMessage = "circular reference: x",
+			Details = "The UNION stays wrapped in a derived table around the recursive reference; measured on SQLite.MS")]
+		[ActiveIssue(5822, Configuration = TestProvName.AllDuckDB, ErrorTypeName = "DuckDB.NET.Data.DuckDBException", ErrorMessage = "Circular reference to CTE \"x\"",
+			Details = "The UNION stays wrapped in a derived table around the recursive reference; measured on DuckDB")]
+		[ActiveIssue(5822, Configuration = ProviderName.ClickHouseDriver, ErrorTypeName = "ClickHouse.Driver.ClickHouseServerException", ErrorMessage = "Unknown table expression identifier 'x'",
+			Details = "The UNION stays wrapped in a derived table around the recursive reference; measured on ClickHouse.Driver")]
+		[ActiveIssue(5822, Configuration = ProviderName.ClickHouseOctonica, ErrorTypeName = "Octonica.ClickHouseClient.Exceptions.ClickHouseServerException", ErrorMessage = "Unknown table expression identifier 'x'",
+			Details = "The UNION stays wrapped in a derived table around the recursive reference; measured on ClickHouse.Octonica")]
+		[ActiveIssue(5822, Configuration = ProviderName.DB2, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "ERROR [42836]",
+			Details = "The UNION stays wrapped in a derived table around the recursive reference (invalid recursive table); measured on DB2")]
+		[ActiveIssue(5822, Configuration = TestProvName.AllFirebird, ErrorTypeName = "FirebirdSql.Data.FirebirdClient.FbException", ErrorMessage = "Table unknown",
+			Details = "The UNION stays wrapped in a derived table around the recursive reference; measured on Firebird 5")]
+		[ActiveIssue(5822, Configuration = ProviderName.MySql80, ErrorTypeName = "MySql.Data.MySqlClient.MySqlException", ErrorMessage = "the recursive table must be referenced only once, and not in any subquery",
+			Details = "The UNION stays wrapped in a derived table around the recursive reference; same server error as the measured MySqlConnector 8.0 run")]
+		[ActiveIssue(5822, Configuration = TestProvName.MySql80Connector, ErrorTypeName = "MySqlConnector.MySqlException", ErrorMessage = "the recursive table must be referenced only once, and not in any subquery",
+			Details = "The UNION stays wrapped in a derived table around the recursive reference; measured on MySqlConnector 8.0")]
+		[ActiveIssue(5822, Configuration = TestProvName.AllPostgreSQL, ErrorTypeName = "Npgsql.PostgresException", ErrorMessage = "does not have the form non-recursive-term UNION [ALL] recursive-term",
+			Details = "The UNION stays wrapped in a derived table around the recursive reference; measured on PostgreSQL 18")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5822")]
+		public void RecursiveCteUnionBodyComputedProjection([RecursiveCteContextSource(
+			true,
+			TestProvName.AllOracle,    // ORA-32040: recursive WITH clause must use a UNION ALL operation
+			TestProvName.AllSqlServer  // recursive common table expression must contain a top-level UNION ALL operator
+			)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var dateFrom = new DateTime(2024, 1, 1);
+			var dateTo   = new DateTime(2024, 1, 4);
+
+			var cte = db.GetCte<RecursiveCteDateRow>(x =>
+				db
+					.SelectQuery(() => new RecursiveCteDateRow { Counter = 1, Date = dateFrom.Date })
+					.Union(
+						x
+							.Select(r => new RecursiveCteDateRow { Counter = r.Counter + 1, Date = r.Date.AddDays(1) })
+							.Where(r => r.Date < dateTo)));
+
+			var result = cte
+				.Select(r => new { r.Date, Year = Sql.MakeDateTime(r.Date.Year, 1, 1) })
+				.ToList();
+
+			result
+				.Select(r => r.Date)
+				.OrderBy(d => d)
+				.ShouldBe(new[] { new DateTime(2024, 1, 1), new DateTime(2024, 1, 2), new DateTime(2024, 1, 3) });
+
+			result
+				.Select(r => r.Year)
+				.ShouldBe(new DateTime?[] { new DateTime(2024, 1, 1), new DateTime(2024, 1, 1), new DateTime(2024, 1, 1) });
 		}
 
 		public record class CteRecordClass(int Id, string FirstName, string LastName);

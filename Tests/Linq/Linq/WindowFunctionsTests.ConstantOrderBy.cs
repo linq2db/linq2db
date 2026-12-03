@@ -267,6 +267,35 @@ namespace Tests.Linq
 			rows.Count.ShouldBe(data.Length);
 		}
 
+		[ActiveIssue(5851, Configuration = TestProvName.AllSqlServerSystem, ErrorTypeName = "System.Data.SqlClient.SqlException", ErrorMessage = "do not support integer indices as ORDER BY clause expressions",
+			Details = "Constant WITHIN GROUP sort key reaches the server verbatim (error 5308); measured on SqlServer.2022.")]
+		[ActiveIssue(5851, Configuration = TestProvName.AllSqlServerMS, ErrorTypeName = "Microsoft.Data.SqlClient.SqlException", ErrorMessage = "do not support integer indices as ORDER BY clause expressions",
+			Details = "Constant WITHIN GROUP sort key reaches the server verbatim (error 5308); same SQL as the measured SqlServer.2022, not measured on Microsoft.Data.SqlClient.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5851")]
+		public void ConstantWithinGroupOrderBy([IncludeDataSources(true, TestProvName.AllSqlServer2012Plus)] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var query =
+				from t in table
+				select new
+				{
+					t.Id,
+					// the sort key of an ordered-set aggregate is the value it takes the percentile of
+					Median = Sql.Window.PercentileCont(0.5, w => w.OrderBy(1.0)),
+				};
+
+			var rows = query.ToList();
+
+			rows.Count.ShouldBe(data.Length);
+
+			foreach (var row in rows)
+				row.Median.ShouldBe(1.0, 0.000001);
+		}
+
 		// #5806 goes wider than the literal it reports: a captured local holds one value for the whole execution,
 		// so it ties every row exactly as a literal does and is dropped the same way - whether it reaches the AST
 		// as a parameter or as an inlined constant, neither spelling may show up as a sort key.

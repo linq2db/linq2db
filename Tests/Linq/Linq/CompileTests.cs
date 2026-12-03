@@ -1292,6 +1292,80 @@ namespace Tests.Linq
 				.Select(r => r.Id)
 				.ShouldBe([1], ignoreOrder: true);
 		}
+
+		[ActiveIssue(6352, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1, 2]{1}but was",
+			Details = "IgnoreFilters with List<string> keys in a compiled query ignores no filter and returns no rows; measured on every local provider.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6352"), QueryCacheTest]
+		public void CompiledIgnoreFiltersWithListOfKeys([DataSources] string context)
+		{
+			// a prior run of the same shape with a string[] would mask the defect through the query cache
+			LinqToDB.Internal.Linq.Query.ClearCaches();
+
+			var ms = new FluentMappingBuilder(new MappingSchema())
+				.Entity<Person>()
+					.HasQueryFilter("low",  p => p.ID <= 2)
+					.HasQueryFilter("high", p => p.ID >= 3)
+				.Build()
+				.MappingSchema;
+
+			var compiled = CompiledQuery.Compile((IDataContext dc, List<string> ignored) =>
+				dc.GetTable<Person>().IgnoreFilters(ignored));
+
+			using var db = GetDataContext(context, o => o.UseMappingSchema(ms));
+
+			var ids = compiled(db, ["high"])
+				.Select(p => p.ID)
+				.OrderBy(id => id)
+				.ToArray();
+
+			ids.ShouldBe([1, 2]);
+		}
+
+#if NET9_0_OR_GREATER
+		[ActiveIssue(6139, ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "The LINQ expression could not be converted to SQL.{0}.CountBy(",
+			Details = "A captured array element evaluated at build time reads the compiled-query argument array instead; measured on every local provider.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6139")]
+		public void CapturedArrayElementInCompiledQueryBuildTimeEvaluation([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var comparers = new IEqualityComparer<string>?[] { null, null };
+
+			// the array element is evaluated while the query is built; it must not be read from the compiled-query arguments
+			var withArgument = CompiledQuery.Compile((ITestDataContext dc, int id) =>
+				dc.Person
+					.Where(p => p.ID == id)
+					.CountBy(p => p.FirstName, comparers[1]));
+
+			var withoutArgument = CompiledQuery.Compile((ITestDataContext dc) =>
+				dc.Person
+					.Where(p => p.ID == 1)
+					.CountBy(p => p.FirstName, comparers[1]));
+
+			var firstElementWithArgument = CompiledQuery.Compile((ITestDataContext dc, int id) =>
+				dc.Person
+					.Where(p => p.ID == id)
+					.CountBy(p => p.FirstName, comparers[0]));
+
+			using (Assert.EnterMultipleScope())
+			{
+				withArgument(db, 1)
+					.ToArray()
+					.Length
+					.ShouldBe(1);
+
+				withoutArgument(db)
+					.ToArray()
+					.Length
+					.ShouldBe(1);
+
+				firstElementWithArgument(db, 1)
+					.ToArray()
+					.Length
+					.ShouldBe(1);
+			}
+		}
+#endif
 	}
 
 	static class CompiledQueryWrapperExtensions

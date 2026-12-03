@@ -811,6 +811,59 @@ namespace Tests.Linq
 			}
 		}
 
+		[ActiveIssue(6370, Configurations = [TestProvName.AllClickHouse, TestProvName.AllMySql], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1]{1}but was",
+			Details = "The negated Contains with a NULL pattern folds to TRUE and the WHERE is dropped, returning every row; measured on ClickHouse.Driver, ClickHouse.Octonica and MySqlConnector 8.0.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6370")]
+		public void NegatedContainsWithNullValue([IncludeDataSources(true, TestProvName.AllClickHouse, TestProvName.AllMySql, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			string? search = null;
+
+			// LIKE with a NULL pattern is unknown, so its negation never matches: only the rows selected by the first operand remain
+			var query =
+				from p in db.Person
+				where p.FirstName == "John" || !p.LastName.Contains(search!)
+				orderby p.ID
+				select p.ID;
+
+			query
+				.ToList()
+				.ShouldBe(new[] { 1 });
+		}
+
+		[Table]
+		sealed class TrimCharsetRow
+		{
+			[PrimaryKey]                                                         public int     Id   { get; set; }
+			[Column(Length = 50, DataType = DataType.VarChar)]                   public string  Code { get; set; } = null!;
+			[Column(Length = 50, CanBeNull = true, DataType = DataType.NVarChar)] public string? Name { get; set; }
+		}
+
+		[ActiveIssue(6322, Configuration = TestProvName.AllOracleManaged, ErrorTypeName = "Oracle.ManagedDataAccess.Client.OracleException", ErrorMessage = "ORA-12704: character set mismatch",
+			Details = "TRIM over the VARCHAR operand loses TO_NCHAR inside COALESCE with an NVARCHAR operand; measured on Oracle 11 Managed.")]
+		[ActiveIssue(6322, Configuration = TestProvName.AllOracleNative, ErrorTypeName = "Oracle.DataAccess.Client.OracleException", ErrorMessage = "ORA-12704: character set mismatch",
+			Details = "TRIM over the VARCHAR operand loses TO_NCHAR inside COALESCE with an NVARCHAR operand; measured on Oracle 11 Managed only.")]
+		[ActiveIssue(6322, Configuration = TestProvName.AllOracleDevart, ErrorTypeName = "Devart.Data.Oracle.OracleException", ErrorMessage = "ORA-12704: character set mismatch",
+			Details = "TRIM over the VARCHAR operand loses TO_NCHAR inside COALESCE with an NVARCHAR operand; measured on Oracle 11 Managed only.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6322")]
+		public void TrimKeepsNationalCharsetInCoalesce([IncludeDataSources(true, TestProvName.AllOracle, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(
+			[
+				new TrimCharsetRow { Id = 1, Code = " code1 ", Name = " name1 " },
+				new TrimCharsetRow { Id = 2, Code = " code2 ", Name = " name2 " },
+			]);
+
+			var query =
+				from r in table
+				orderby r.Id
+				select Sql.AsSql(r.Name!.Trim() ?? r.Code.Trim());
+
+			AssertQuery(query);
+		}
+
 		[Table]
 		public class Checklist
 		{

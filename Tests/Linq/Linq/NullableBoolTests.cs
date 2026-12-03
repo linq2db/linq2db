@@ -1,4 +1,5 @@
-﻿using System.Linq;
+﻿using System.Collections.Generic;
+using System.Linq;
 
 using LinqToDB;
 using LinqToDB.Mapping;
@@ -269,6 +270,49 @@ namespace Tests.Linq
 				select t);
 
 			Assert.That(LastQuery, Is.Not.Contains(" NULL"));
+		}
+
+		sealed class LiftedBoolOperandRow
+		{
+			[PrimaryKey] public int   Id   { get; set; }
+			             public int?  A    { get; set; }
+			             public int?  B    { get; set; }
+			             public bool? Flag { get; set; }
+		}
+
+		[ActiveIssue(6244, Configuration = TestProvName.AllSqlServerSystem, ErrorTypeName = "System.Data.SqlClient.SqlException", ErrorMessage = "Incorrect syntax near '='",
+			Details = "Lifted bool? & / | over a comparison renders a comparison as a bitwise operand; measured on SqlServer.2022")]
+		[ActiveIssue(6244, Configuration = TestProvName.AllSqlServerMS, ErrorTypeName = "Microsoft.Data.SqlClient.SqlException", ErrorMessage = "Incorrect syntax near '='",
+			Details = "Lifted bool? & / | over a comparison renders a comparison as a bitwise operand; measured on SqlServer.2022 (System client), MS client CI-only")]
+		[ActiveIssue(6244, Configuration = TestProvName.AllFirebird3Plus, ErrorTypeName = "FirebirdSql.Data.FirebirdClient.FbException", ErrorMessage = "Arguments for BIN_AND must be integral types",
+			Details = "Lifted bool? & over a comparison is rendered as BIN_AND over booleans; measured on Firebird.5")]
+		[ActiveIssue(6244, Configuration = TestProvName.AllFirebirdLess3, ErrorTypeName = "FirebirdSql.Data.FirebirdClient.FbException", ErrorMessage = "SQL error code = -104",
+			Details = "Lifted bool? & / | over a comparison renders invalid SQL; reported on Firebird 2.5 in the issue, not measured locally")]
+		[ActiveIssue(6244, Configuration = TestProvName.AllSQLiteBase, ErrorMessage = "{ Id = 1, And = , Or = True } <> { Id = 1, And = , Or =  }",
+			Details = "Lifted bool? | over a comparison is rendered as bitwise |, so NULL | true gives NULL instead of true; measured on SQLite.MS and SQLite.Classic")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6244")]
+		public void LiftedBoolAndOrOverNullableComparison([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllFirebird, TestProvName.AllSQLiteBase)] string context)
+		{
+			var data = new List<LiftedBoolOperandRow>();
+
+			var id = 1;
+			foreach (var (a, b) in new (int?, int?)[] { (1, 1), (1, 2), (null, null), (null, 1) })
+				foreach (var flag in new bool?[] { null, false, true })
+					data.Add(new LiftedBoolOperandRow { Id = id++, A = a, B = b, Flag = flag });
+
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(data);
+
+			var query =
+				from r in tb
+				select new
+				{
+					r.Id,
+					And = Sql.AsSql(r.Flag & (r.A == r.B)),
+					Or  = Sql.AsSql(r.Flag | (r.A == r.B)),
+				};
+
+			AssertQuery(query);
 		}
 	}
 }

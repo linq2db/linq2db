@@ -5304,5 +5304,158 @@ namespace Tests.Linq
 				AreEqual(ex.Data.ToList(), re.Data.ToList());
 			}
 		}
+
+		sealed class ConvertedPayment
+		{
+			public int Id      { get; set; }
+			public int GroupId { get; set; }
+			public int Cents   { get; set; }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6228")]
+		public void SumOfConvertedColumnComparedWithParameter(
+			[IncludeDataSources(true, TestProvName.AllSQLiteBase, TestProvName.AllSqlServer2022, ProviderName.DuckDB)] string context)
+		{
+			var ms = new MappingSchema();
+			var entity = new FluentMappingBuilder(ms).Entity<ConvertedPayment>();
+			entity
+				.Property(e => e.Cents)
+				.HasConversion(v => v * 100, v => v / 100);
+			entity.Build();
+
+			using var db  = GetDataContext(context, ms);
+			using var tbl = db.CreateLocalTable(
+			[
+				new ConvertedPayment { Id = 1, GroupId = 1, Cents = 1 },
+				new ConvertedPayment { Id = 2, GroupId = 1, Cents = 2 },
+				new ConvertedPayment { Id = 3, GroupId = 1, Cents = 4 },
+			]);
+
+			// stored values are 100, 200 and 400, so the parameter must be converted to 700
+			var total = 7;
+
+			var result = tbl
+				.GroupBy(x => x.GroupId)
+				.Where(g => g.Sum(x => x.Cents) == total)
+				.Select(g => g.Key)
+				.ToList();
+
+			result.ShouldBe([1]);
+		}
+
+		[ActiveIssue(6392, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1, 2, 3, 5, 7]{1}but was",
+			Details = "NOT EXISTS over an ungrouped aggregate with HAVING is folded to TRUE, so every parent is returned; measured on all local providers.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6392")]
+		public void ExistsOverUngroupedAggregateWithHaving([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var sums = Child
+				.GroupBy(c => c.ParentID)
+				.Select(g => g.Sum(c => c.ChildID))
+				.OrderBy(s => s)
+				.ToList();
+
+			var limit = sums[sums.Count / 2];
+
+			var expectedNotExists = Parent
+				.Where(p => !Child
+					.Where(c => c.ParentID == p.ParentID)
+					.GroupBy(c => 1)
+					.Where(g => g.Sum(c => c.ChildID) > limit)
+					.Select(g => g.Sum(c => c.ChildID))
+					.Any())
+				.Select(p => p.ParentID)
+				.OrderBy(id => id)
+				.ToList();
+
+			var expectedExists = Parent
+				.Where(p => Child
+					.Where(c => c.ParentID == p.ParentID)
+					.GroupBy(c => 1)
+					.Where(g => g.Sum(c => c.ChildID) > limit)
+					.Select(g => g.Sum(c => c.ChildID))
+					.Any())
+				.Select(p => p.ParentID)
+				.OrderBy(id => id)
+				.ToList();
+
+			// the limit splits the parents, so a folded EXISTS cannot match both expectations
+			expectedNotExists.ShouldNotBeEmpty();
+			expectedExists.ShouldNotBeEmpty();
+
+			var notExists = db.Parent
+				.Where(p => !db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.GroupBy(c => 1)
+					.Having(g => g.Sum(c => c.ChildID) > limit)
+					.Select(g => g.Sum(c => c.ChildID))
+					.Any())
+				.Select(p => p.ParentID)
+				.OrderBy(id => id)
+				.ToList();
+
+			var exists = db.Parent
+				.Where(p => db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.GroupBy(c => 1)
+					.Having(g => g.Sum(c => c.ChildID) > limit)
+					.Select(g => g.Sum(c => c.ChildID))
+					.Any())
+				.Select(p => p.ParentID)
+				.OrderBy(id => id)
+				.ToList();
+
+			notExists.ShouldBe(expectedNotExists);
+			exists.ShouldBe(expectedExists);
+		}
+
+		[Sql.Extension("{value} BETWEEN {low} AND {high}", IsPredicate = true, ServerSideOnly = true)]
+		static bool UserBetween([ExprParameter] int value, [ExprParameter] int low, [ExprParameter] int high)
+			=> throw new InvalidOperationException();
+
+		[ActiveIssue(6549, Configurations = [TestProvName.AllSQLite, TestProvName.AllDuckDB, TestProvName.AllSqlCe, TestProvName.AllPostgreSQL, TestProvName.AllSqlServer, TestProvName.AllMySql, TestProvName.AllSybase, TestProvName.AllClickHouse], ErrorMessage = "g_2",
+			Details = "The predicate extension over an aggregate is placed inside the GROUP BY subquery and reads the subquery's own alias; measured on SQLite, DuckDB, SqlCe, PostgreSQL 18, SQL Server 2022, MySqlConnector 8.0, Sybase.Managed and ClickHouse")]
+		[ActiveIssue(6549, Configuration = TestProvName.AllOracle, ErrorMessage = "ORA-00904: \"G_2\"",
+			Details = "The predicate extension reads the GROUP BY subquery's own alias; measured on Oracle 11 Managed")]
+		[ActiveIssue(6549, Configuration = TestProvName.AllFirebird, ErrorMessage = "SQL error code = -206",
+			Details = "The predicate extension reads the GROUP BY subquery's own alias; measured on Firebird 5")]
+		[ActiveIssue(6549, Configuration = TestProvName.AllDB2, ErrorMessage = "42703",
+			Details = "The predicate extension reads the GROUP BY subquery's own alias (SQLSTATE 42703, undefined column); measured on DB2")]
+		[ActiveIssue(6549, Configuration = TestProvName.AllYdb, ErrorMessage = "Column must either be a key column in GROUP BY",
+			Details = "The predicate extension is placed inside the GROUP BY query; measured on YDB")]
+		[ActiveIssue(6549, Configuration = TestProvName.AllAccess, ErrorMessage = "No value given for one or more required parameters",
+			Details = "The out-of-scope alias is read by Access as a parameter; measured on Access.Ace.OleDb")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6549")]
+		public void PredicateExtensionOverAggregateInGroupBySubquery([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var expected = Person
+				.GroupBy(p => p.FirstName)
+				.Where(g => g.Sum(x => x.ID) < 2 || g.Sum(x => x.ID) > 3)
+				.Select(g => new { FirstName = g.Key, InRange = g.Max(x => x.ID) >= 1 && g.Max(x => x.ID) <= 3 })
+				.OrderBy(r => r.FirstName)
+				.ToList();
+
+			expected.ShouldNotBeEmpty();
+
+			// the issue's shape: the where keeps the GROUP BY query as a subquery; no orderby, which would change that shape
+			var query =
+				from p in db.Person
+				group p by new { p.FirstName } into g
+				where Sql.NotBetween(g.Sum(x => x.ID), 2, 3)
+				select new
+				{
+					g.Key.FirstName,
+					InRange = UserBetween(g.Max(x => x.ID), 1, 3),
+				};
+
+			query
+				.ToList()
+				.OrderBy(r => r.FirstName)
+				.ToList()
+				.ShouldBe(expected);
+		}
 	}
 }

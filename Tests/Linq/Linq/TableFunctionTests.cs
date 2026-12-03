@@ -7,6 +7,8 @@ using LinqToDB.DataProvider.SqlServer;
 
 using NUnit.Framework;
 
+using Shouldly;
+
 using Tests.Model;
 
 namespace Tests.Linq
@@ -135,6 +137,35 @@ namespace Tests.Linq
 					select p;
 
 			q.ToList();
+		}
+
+		sealed class OfferRow
+		{
+			public int     Id     { get; set; }
+			public string? Seller { get; set; }
+			public string? Tags   { get; set; }
+		}
+
+		[ActiveIssue(6359, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should not contain{0}\"O''Neil\"",
+			Details = "After a DoNotParameterize table-function argument the later captured seller is inlined as a literal; measured on SQL Server 2022")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6359")]
+		public void DoNotParameterizeTableFunctionArgumentKeepsLaterParameters([IncludeDataSources(true, TestProvName.AllSqlServer2022)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var seller = "O'Neil";
+
+			var query =
+				from offer in db.GetTable<OfferRow>()
+				from tag   in SqlFn.OpenJson(offer.Tags, "$.tags")
+				where offer.Seller == seller
+				select offer.Id;
+
+			var sqlQuery = query.ToSqlQuery();
+
+			sqlQuery.Sql.ShouldNotContain("O'Neil");
+			sqlQuery.Sql.ShouldNotContain("O''Neil");
+			sqlQuery.Parameters.Count.ShouldBe(1);
 		}
 
 		[Test, Category(TestCategory.FTS)]

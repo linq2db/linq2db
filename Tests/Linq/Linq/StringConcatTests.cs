@@ -1408,6 +1408,31 @@ namespace Tests.Linq
 		}
 
 		[Table]
+		sealed class ShortNVarCharConcatRow
+		{
+			[PrimaryKey]                                                             public int    Id      { get; set; }
+			[Column(DataType = DataType.NVarChar, Length = 3000, CanBeNull = false)] public string Unicode { get; set; } = default!;
+		}
+
+		// The parameter is sent as nvarchar(4000); a non-MAX nvarchar concatenation is capped at 4000 characters.
+		[ActiveIssue(6212, Configuration = TestProvName.AllSqlServer2022, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}5000{1}but was",
+			Details = "NVarChar(3000) column + 2000-char parameter is truncated to 4000 characters; measured on SqlServer.2022")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6212")]
+		public void ConcatNVarCharColumnWithLongParameterIsNotTruncated([IncludeDataSources(true, TestProvName.AllSqlServer2022, TestProvName.AllSQLiteBase)] string context)
+		{
+			var suffix = new string('x', 2000);
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[] { new ShortNVarCharConcatRow { Id = 1, Unicode = new string('a', 3000) } });
+
+			table
+				.Select(t => Sql.AsSql(t.Unicode + suffix))
+				.Single()
+				.Length
+				.ShouldBe(5000);
+		}
+
+		[Table]
 		sealed class UnicodeBesideVarCharRow
 		{
 			[PrimaryKey]                                                             public int    Id      { get; set; }
@@ -1663,6 +1688,30 @@ namespace Tests.Linq
 				.Single();
 
 			value.ShouldBe("A-x:n1-");
+		}
+
+		[Table]
+		sealed class ConvertedUntypedConcatRow
+		{
+			[PrimaryKey]                                                                public int    Id   { get; set; }
+			[Column(CanBeNull = false)]
+			[ValueConverter(ConverterType = typeof(PrefixConverter))]                   public string Conv { get; set; } = default!;
+		}
+
+		// Same as above for a converted column with no DataType: the fragments are not lent the column's converter.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6219")]
+		public void ConcatFragmentBesideConvertedColumnWithoutDataTypeIsNotConverted([IncludeDataSources(true, TestProvName.AllSqlServer2022, TestProvName.AllPostgreSQL, TestProvName.AllSQLiteBase)] string context)
+		{
+			var dash = "-";
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[] { new ConvertedUntypedConcatRow { Id = 1, Conv = "c1" } });
+
+			var value = table
+				.Select(p => Sql.AsSql(p.Conv + "|" + dash))
+				.Single();
+
+			value.ShouldBe("c1|-");
 		}
 
 		[Table("ConvertedTargetRow")]

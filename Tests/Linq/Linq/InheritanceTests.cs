@@ -1603,6 +1603,247 @@ namespace Tests.Linq
 			}
 		}
 
+		[ActiveIssue(5837, ErrorTypeName = "System.InvalidOperationException", ErrorMessage = "Member 'Int32 Child1Field' not found in type",
+			Details = "Insert(item, spec => spec) through the base-typed table cannot resolve the derived member; measured on every local provider.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5837")]
+		public void InsertDerivedThroughBaseTableEntityBuilder([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var _  = db.CreateLocalTable<BaseClass>();
+
+			var child1 = new Child1 { Id = 1, Code = 1, Child1Field = 11 };
+
+			db.GetTable<BaseClass>().Insert(child1, spec => spec);
+
+			var result = db
+				.GetTable<BaseClass>()
+				.OfType<Child1>()
+				.Single();
+
+			result.Child1Field.ShouldBe(11);
+		}
+
+		[ActiveIssue(5837, ErrorTypeName = "System.InvalidOperationException", ErrorMessage = "Member 'Int32 Child1Field' not found in type",
+			Details = "Upsert(item) through the base-typed table cannot resolve the derived member; measured on every local provider.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5837")]
+		public void UpsertDerivedThroughBaseTable([InsertOrUpdateDataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var _  = db.CreateLocalTable<BaseClass>();
+
+			var child1 = new Child1 { Id = 1, Code = 1, Child1Field = 11 };
+
+			db.GetTable<BaseClass>().Upsert(child1);
+
+			var result = db
+				.GetTable<BaseClass>()
+				.OfType<Child1>()
+				.Single();
+
+			result.Child1Field.ShouldBe(11);
+		}
+
+		[ActiveIssue(5837, ErrorTypeName = "System.InvalidOperationException", ErrorMessage = "Member 'Int32 Child1Field' not found in type",
+			Details = "Upsert(item, spec => spec) through the base-typed table cannot resolve the derived member; measured on every local provider.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5837")]
+		public void UpsertDerivedThroughBaseTableWithConfigure([InsertOrUpdateDataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var _  = db.CreateLocalTable<BaseClass>();
+
+			var child1 = new Child1 { Id = 1, Code = 1, Child1Field = 11 };
+
+			db.GetTable<BaseClass>().Upsert(child1, spec => spec);
+
+			var result = db
+				.GetTable<BaseClass>()
+				.OfType<Child1>()
+				.Single();
+
+			result.Child1Field.ShouldBe(11);
+		}
+
+		[ActiveIssue(5837, ErrorTypeName = "System.InvalidOperationException", ErrorMessage = "Member 'Int32 Child1Field' not found in type",
+			Details = "Merge UpdateWhenMatched() without a setter on a base-typed target cannot resolve the derived member; measured on every local Merge provider.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5837")]
+		public void MergeUpdateDerivedThroughBaseTable([MergeDataContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+			using var _  = db.CreateLocalTable(BaseClass.Data);
+
+			BaseClass[] source = [new Child1 { Id = 1, Code = 1, Child1Field = 99 }];
+
+			db
+				.GetTable<BaseClass>()
+				.Merge()
+				.Using(source)
+				.OnTargetKey()
+				.UpdateWhenMatched()
+				.Merge();
+
+			var result = db
+				.GetTable<BaseClass>()
+				.OfType<Child1>()
+				.Single(c => c.Id == 1);
+
+			result.Child1Field.ShouldBe(99);
+		}
+
+		[ActiveIssue(5838, ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "Inheritance mapping is not defined for discriminator value '70'",
+			Details = "InsertWithOutput over the inheritance root reads the primary key as the discriminator; measured on DuckDB, PostgreSQL 18, SQLite and SQL Server 2022.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5838")]
+		public void InsertWithOutputOverInheritanceRoot([IncludeDataSources(true, FeatureUpdateOutput)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var _  = db.CreateLocalTable<BaseClass>();
+
+			// The initializer names only members declared on BaseClass.
+			var output = db
+				.GetTable<BaseClass>()
+				.InsertWithOutput(() => new Child2 { Id = 70, Code = 2 });
+
+			output.ShouldBeOfType<Child2>();
+			output.Id.ShouldBe(70);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5838")]
+		public void UpdateWithOutputExplicitProjectionOverInheritanceRoot([IncludeDataSources(true, FeatureUpdateOutput)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var _  = db.CreateLocalTable(BaseClass.Data);
+
+			var output = db
+				.GetTable<BaseClass>()
+				.Where(t => t.Id == 2)
+				.UpdateWithOutput(
+					t => new Child2 { Code = t.Code },
+					(deleted, inserted) => inserted)
+				.ToArray();
+
+			output.Length.ShouldBe(1);
+			output[0].ShouldBeOfType<Child2>();
+			output[0].Id.ShouldBe(2);
+		}
+
+		[ActiveIssue(6418, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[3, 4]{1}but was",
+			Details = "OfType after Take filters before the limit, so a row outside the window is returned; measured on every local provider.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6418")]
+		public void OfTypeAfterTakeAppliesToWindow([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var _  = db.CreateLocalTable(BaseClass.Data);
+
+			// The newest five rows are ids 6..2; Child1 and its subtypes among them are ids 4 and 3.
+			// OfType applied before the limit would instead keep ids 4, 3 and 1.
+			var expected = BaseClass.Data
+				.OrderByDescending(t => t.Id)
+				.Take(5)
+				.OfType<Child1>()
+				.Select(t => t.Id)
+				.OrderBy(id => id)
+				.ToArray();
+
+			var result = db
+				.GetTable<BaseClass>()
+				.OrderByDescending(t => t.Id)
+				.Take(5)
+				.OfType<Child1>()
+				.Select(t => t.Id)
+				.ToList()
+				.OrderBy(id => id)
+				.ToArray();
+
+			result.ShouldBe(expected);
+		}
+
+		[Table("InheritanceMultiLvl")]
+		[InheritanceMapping(Code = "B", Type = typeof(MultiLevelBicycle))]
+		[InheritanceMapping(Code = "C", Type = typeof(MultiLevelCar))]
+		[InheritanceMapping(Code = "L", Type = typeof(MultiLevelLorry))]
+		abstract class MultiLevelVehicle
+		{
+			[PrimaryKey]                     public int     Id   { get; set; }
+			[Column(IsDiscriminator = true)] public string  Kind { get; set; } = null!;
+		}
+
+		abstract class MultiLevelAutomobile : MultiLevelVehicle
+		{
+			[Column(CanBeNull = true)] public int CargoCapacity { get; set; }
+		}
+
+		sealed class MultiLevelBicycle : MultiLevelVehicle;
+		sealed class MultiLevelCar     : MultiLevelAutomobile;
+		sealed class MultiLevelLorry   : MultiLevelAutomobile;
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3184")]
+		public void ReadThroughMultiLevelAbstractInheritance([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			MultiLevelVehicle[] data =
+			[
+				new MultiLevelBicycle { Id = 1, Kind = "B" },
+				new MultiLevelLorry   { Id = 2, Kind = "L", CargoCapacity = 5 },
+			];
+
+			using var _ = db.CreateLocalTable(data);
+
+			var vehicles = db
+				.GetTable<MultiLevelVehicle>()
+				.OrderBy(v => v.Id)
+				.ToList();
+
+			vehicles.Count.ShouldBe(2);
+			vehicles[0].ShouldBeOfType<MultiLevelBicycle>();
+			vehicles[1].ShouldBeOfType<MultiLevelLorry>();
+			((MultiLevelLorry)vehicles[1]).CargoCapacity.ShouldBe(5);
+
+			var automobiles = db
+				.GetTable<MultiLevelAutomobile>()
+				.ToList();
+
+			automobiles.Count.ShouldBe(1);
+			automobiles[0].ShouldBeOfType<MultiLevelLorry>();
+			automobiles[0].CargoCapacity.ShouldBe(5);
+		}
+
+		[Table("InheritanceCteShape")]
+		[InheritanceMapping(Code = "C1", Type = typeof(CteShapeCircle))]
+		[InheritanceMapping(Code = "S2", Type = typeof(CteShapeSquare))]
+		abstract class CteShape
+		{
+			[PrimaryKey]                     public int    Id   { get; set; }
+			[Column(IsDiscriminator = true)] public string Kind { get; set; } = null!;
+		}
+
+		sealed class CteShapeCircle : CteShape;
+		sealed class CteShapeSquare : CteShape;
+
+		[ActiveIssue(6520, ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "The LINQ expression '(s is CteShapeCircle)' could not be converted to SQL.",
+			Details = "a type test over an AsCte() source is not translated; measured on every local CTE provider except Informix (driver not loadable locally).")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6520")]
+		public void TypeTestOverCteSource([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+
+			CteShape[] data =
+			[
+				new CteShapeCircle { Id = 1, Kind = "C1" },
+				new CteShapeSquare { Id = 2, Kind = "S2" },
+			];
+
+			using var _ = db.CreateLocalTable(data);
+
+			var result = db
+				.GetTable<CteShape>()
+				.AsCte()
+				.Where(s => s is CteShapeCircle)
+				.Select(s => s.Id)
+				.ToList();
+
+			result.ShouldBe([1]);
+		}
+
 		[Table("InheritanceShadow")]
 		[InheritanceMapping(Code = 1, Type = typeof(ShadowChild))]
 		[InheritanceMapping(Code = 2, Type = typeof(ShadowGrandchild))]
