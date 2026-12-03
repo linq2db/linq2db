@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Text;
 
 using LinqToDB;
@@ -6,6 +7,7 @@ using LinqToDB.DataProvider;
 using LinqToDB.DataProvider.ClickHouse;
 using LinqToDB.DataProvider.Firebird;
 using LinqToDB.DataProvider.Oracle;
+using LinqToDB.Mapping;
 
 #if !NETFRAMEWORK
 using LinqToDB.DataProvider.DuckDB;
@@ -99,6 +101,52 @@ namespace Tests.Mapping
 			convert("inf").ShouldBe(float.PositiveInfinity);
 			convert("-inf").ShouldBe(float.NegativeInfinity);
 			convert("1.5").ShouldBe(1.5f);
+		}
+
+		sealed class DoubleRateRow
+		{
+			[PrimaryKey] public int    Id   { get; set; }
+			             public double Rate { get; set; }
+		}
+
+		[ActiveIssue(6389, Configuration = TestProvName.AllDuckDB, ErrorMessage = "Expected: property Count equal to 0{0}But was:{0}1",
+			Details = "The bare G17 literal 0.19999999999999998 is typed DECIMAL(17,16) and rounds to 0.2, so IN matches the 0.2 row; measured on DuckDB.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6389")]
+		public void DoubleLiteralsInListKeepExactValue([IncludeDataSources(true, TestProvName.AllDuckDB, TestProvName.AllSQLiteBase)] string context)
+		{
+			DoubleRateRow[] data =
+			[
+				new DoubleRateRow { Id = 1, Rate = 0.2  },
+				new DoubleRateRow { Id = 2, Rate = 1.91 },
+			];
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			// the nearest double below 0.2, a different value from the stored 0.2
+			var rates  = new[] { 0.19999999999999998 };
+			var hidden = new[] { 0.2, 1.91 };
+
+			var included =
+				from r in table
+				where rates.Contains(r.Rate)
+				select r;
+
+			var excluded =
+				from r in table
+				where !hidden.Contains(r.Rate)
+				select r;
+
+			AssertQuery(included);
+			AssertQuery(excluded);
+
+			included
+				.ToArray()
+				.ShouldBeEmpty();
+
+			excluded
+				.ToArray()
+				.ShouldBeEmpty();
 		}
 	}
 }

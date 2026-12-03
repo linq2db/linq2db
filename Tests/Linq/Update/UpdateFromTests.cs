@@ -668,6 +668,76 @@ namespace Tests.xUpdate
 			records[2].LastName.ShouldBe("ThirdFairy");
 		}
 
+		[Table]
+		sealed class LicenceRow
+		{
+			[PrimaryKey] public int      Id        { get; set; }
+			[Column]     public int      Seats     { get; set; }
+			[Column]     public DateTime ExpiresOn { get; set; }
+		}
+
+		[Table]
+		sealed class PromoRow
+		{
+			[PrimaryKey, NotNull]                     public string    Code      { get; set; } = null!;
+			[Column]                                  public int?      Seats     { get; set; }
+			[Column]                                  public DateTime? ExpiresOn { get; set; }
+		}
+
+		[ActiveIssue(6421, Configuration = TestProvName.AllFirebird, ErrorTypeName = "FirebirdSql.Data.FirebirdClient.FbException", ErrorMessage = "Seats\", value \"*** null ***\"",
+			Details = "Alternative UPDATE writes NULL instead of the setter fallback when the LEFT JOIN finds no row; measured on Firebird 5.")]
+		[ActiveIssue(6421, Configuration = TestProvName.AllOracleManaged, ErrorTypeName = "Oracle.ManagedDataAccess.Client.OracleException", ErrorMessage = "ORA-01407: cannot update",
+			Details = "Alternative UPDATE writes NULL instead of the setter fallback when the LEFT JOIN finds no row; measured on Oracle 11 Managed.")]
+		[ActiveIssue(6421, Configuration = TestProvName.AllDB2, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "23502",
+			Details = "Alternative UPDATE writes NULL into a NOT NULL column (SQLSTATE 23502) when the LEFT JOIN finds no row; measured on DB2.")]
+		[ActiveIssue(6421, Configuration = TestProvName.AllSqlCe, ErrorTypeName = "System.Data.SqlServerCe.SqlCeException", ErrorMessage = "There was an error parsing the query",
+			Details = "SqlCe cannot parse the generated UPDATE with a sub-query setter; measured on SqlCe.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6421")]
+		public void UpdateFromLeftJoinOnKeyKeepsSetterFallbackForUnmatched(
+			[IncludeDataSources(true, TestProvName.AllOracle, TestProvName.AllDB2, TestProvName.AllFirebird, TestProvName.AllInformix, TestProvName.AllSapHana, TestProvName.AllSqlCe, TestProvName.AllSQLiteBase)] string context)
+		{
+			var originalEnd = new DateTime(2026, 1, 1, 0, 0, 0);
+			var trialEnd    = new DateTime(2026, 6, 1, 0, 0, 0);
+			var trialSeats  = 3;
+			var promoCode   = "unknown";
+
+			using var db       = GetDataContext(context);
+			using var licences = db.CreateLocalTable(
+			[
+				new LicenceRow { Id = 1, Seats = 5, ExpiresOn = originalEnd },
+				new LicenceRow { Id = 2, Seats = 7, ExpiresOn = originalEnd },
+			]);
+			using var promos = db.CreateLocalTable(
+			[
+				new PromoRow { Code = "other", Seats = 10, ExpiresOn = new DateTime(2027, 1, 1, 0, 0, 0) },
+			]);
+
+			var query =
+				from licence in licences
+				from promo in promos.LeftJoin(p => p.Code == promoCode)
+				where licence.Id == 1
+				select new { licence, promo };
+
+			query
+				.Set(x => x.licence.Seats,     x => x.promo.Seats     ?? trialSeats)
+				.Set(x => x.licence.ExpiresOn, x => x.promo.ExpiresOn ?? trialEnd)
+				.Update();
+
+			var updated = licences
+				.Where(l => l.Id == 1)
+				.Single();
+
+			updated.Seats.ShouldBe(trialSeats);
+			updated.ExpiresOn.ShouldBe(trialEnd);
+
+			var untouched = licences
+				.Where(l => l.Id == 2)
+				.Single();
+
+			untouched.Seats.ShouldBe(7);
+			untouched.ExpiresOn.ShouldBe(originalEnd);
+		}
+
 		[Obsolete("Remove test after API removed")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/2330")]
 		[ThrowsRequiresCorrelatedSubquery(simple: true)]

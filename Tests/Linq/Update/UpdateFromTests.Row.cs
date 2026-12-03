@@ -349,6 +349,227 @@ namespace Tests.xUpdate
 			LastQuery!.ShouldNotContain("EXISTS");
 		}
 
+		[Table]
+		sealed class RowUpdateDiagnostic
+		{
+			[PrimaryKey] public int     Id           { get; set; }
+			[Column    ] public int     Status       { get; set; }
+			[Column    ] public string? ErrorMessage { get; set; }
+			[Column    ] public int?    Field1       { get; set; }
+			[Column    ] public int?    Field2       { get; set; }
+		}
+
+		[Table]
+		sealed class RowUpdateCheck
+		{
+			[PrimaryKey] public int  Id     { get; set; }
+			[Column    ] public int? Field1 { get; set; }
+			[Column    ] public int? Field2 { get; set; }
+		}
+
+		[ActiveIssue(6326, Configuration = ProviderName.SQLiteMS, ErrorTypeName = "Microsoft.Data.Sqlite.SqliteException", ErrorMessage = "no such column: t1.Field1",
+			Details = "Correlated SelectQuery().AsSubQuery().DefaultIfEmpty() is emitted as an uncorrelated LEFT JOIN; measured on SQLite.MS")]
+		[ActiveIssue(6326, Configuration = ProviderName.SQLiteClassic, ErrorTypeName = "System.Data.SQLite.SQLiteException", ErrorMessage = "no such column: t1.Field1",
+			Details = "Correlated SelectQuery().AsSubQuery().DefaultIfEmpty() is emitted as an uncorrelated LEFT JOIN; measured on SQLite.Classic")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6326")]
+		public void UpdateSetRowFromSelectQueryAsSubQueryDefaultIfEmptyCorrelated([IncludeDataSources(true, TestProvName.AllOracle, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			using var diagnostics = db.CreateLocalTable(
+			[
+				new RowUpdateDiagnostic { Id = 1, Status = 0, Field1 = 1, Field2 = 2 },
+				new RowUpdateDiagnostic { Id = 2, Status = 0, Field1 = 1, Field2 = 3 },
+				new RowUpdateDiagnostic { Id = 3, Status = 5, Field1 = 1, Field2 = 3 },
+			]);
+
+			using var checks = db.CreateLocalTable(
+			[
+				new RowUpdateCheck { Id = 1, Field1 = 1, Field2 = 2 },
+			]);
+
+			var affected = diagnostics
+				.Where(d => d.Status == 0)
+				.Set(
+					d => Sql.Row(d.Status, d.ErrorMessage),
+					d => (
+						from c in checks
+						from error in db
+							.SelectQuery(() => c.Field1.IsDistinctFrom(d.Field1) || c.Field2.IsDistinctFrom(d.Field2) ? "bad" : null)
+							.AsSubQuery()
+							.DefaultIfEmpty()
+						select Sql.Row(error != null ? 1 : 2, (string?)error)
+					)
+					.Single()
+				)
+				.Update();
+
+			affected.ShouldBe(2);
+
+			var records = diagnostics
+				.OrderBy(d => d.Id)
+				.ToList();
+
+			// row 1 matches the check (no difference), row 2 differs, row 3 is outside the filter
+			records[0].Status.ShouldBe(2);
+			records[0].ErrorMessage.ShouldBeNull();
+
+			records[1].Status.ShouldBe(1);
+			records[1].ErrorMessage.ShouldBe("bad");
+
+			records[2].Status.ShouldBe(5);
+			records[2].ErrorMessage.ShouldBeNull();
+		}
+
+		[Table]
+		sealed class RowUpdateBooking
+		{
+			[PrimaryKey] public int     Id     { get; set; }
+			[Column    ] public string? Name   { get; set; }
+			[Column    ] public string? Venue  { get; set; }
+			[Column    ] public int     ShowId { get; set; }
+		}
+
+		[Table]
+		sealed class RowUpdateShow
+		{
+			[Column] public string? Name { get; set; }
+		}
+
+		[Table]
+		sealed class RowUpdateEvent
+		{
+			[PrimaryKey] public int Id { get; set; }
+		}
+
+		[ActiveIssue(6337, Configuration = TestProvName.AllSQLite, ErrorMessage = "2 columns assigned 1 values",
+			Details = "Sql.Row(s.Name, s.Name) collapses to one column, a different defect than the issue's WHERE EXISTS; measured on SQLite.MS and SQLite.Classic")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6337")]
+		// Oracle 11: no APPLY support for the correlated UNION ALL branch
+		public void UpdateSetRowUnionAllInnerJoinKeepsSimpleWhere([IncludeDataSources(TestProvName.AllOracle12Plus, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			using var bookings = db.CreateLocalTable(
+			[
+				new RowUpdateBooking { Id = 42, Name = "old", Venue = "old", ShowId = 1 },
+				new RowUpdateBooking { Id = 43, Name = "old", Venue = "old", ShowId = 1 },
+			]);
+
+			using var shows = db.CreateLocalTable(
+			[
+				new RowUpdateShow { Name = "show" },
+			]);
+
+			// no event matches ShowId, so the inner join branch of the union yields no rows and Single() sees one row
+			using var events = db.CreateLocalTable(
+			[
+				new RowUpdateEvent { Id = 100 },
+			]);
+
+			var affected = bookings
+				.Where(b => b.Id == 42)
+				.Set(
+					b => Sql.Row(b.Name, b.Venue),
+					b => (
+						shows
+							.Select(x => new { x.Name })
+							.UnionAll(
+								from s in shows
+								from ev in events.InnerJoin(e => b.ShowId == e.Id)
+								select new { s.Name }
+							)
+							.Select(s => Sql.Row(s.Name, s.Name))
+					)
+					.Single()
+				)
+				.Update();
+
+			// the outer WHERE must stay "id = 42" and not copy the setter subquery into WHERE EXISTS
+			if (context.IsAnyOf(TestProvName.AllOracle))
+				LastQuery!.ShouldNotContain("EXISTS");
+
+			affected.ShouldBe(1);
+
+			var records = bookings
+				.OrderBy(b => b.Id)
+				.ToList();
+
+			records[0].Name.ShouldBe("show");
+			records[0].Venue.ShouldBe("show");
+
+			records[1].Name.ShouldBe("old");
+			records[1].Venue.ShouldBe("old");
+		}
+
+		[Table]
+		sealed class RowUpdateMember
+		{
+			[PrimaryKey, NotNull] public string  Name         { get; set; } = null!;
+			[Column             ] public int?    WinningBidId { get; set; }
+			[Column             ] public int?    PriceToPay   { get; set; }
+		}
+
+		[Table]
+		sealed class RowUpdateBid
+		{
+			[PrimaryKey] public int    Id     { get; set; }
+			[Column    ] public string Bidder { get; set; } = null!;
+			[Column    ] public int    Amount { get; set; }
+		}
+
+		[ActiveIssue(6422, Configurations = [TestProvName.AllSQLite, TestProvName.AllPostgreSQL95Plus, TestProvName.AllFirebird5Plus, TestProvName.AllOracle12Plus, TestProvName.AllDB2], SkipForLinqService = true, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}null{1}but was",
+			Details = "Coalesced row setter folds the LEFT JOIN condition below Take(1), so a non-matching row gets the top bid; measured on SQLite, PostgreSQL 18, Firebird 5, DB2 and Oracle 12+ from the issue's SQL")]
+		[ActiveIssue(6422, Configuration = TestProvName.AllOracle11, SkipForLinqService = true, ErrorMessage = "ORA-00904: \"MEMBER_1\".\"Name\": invalid identifier",
+			Details = "The folded LEFT JOIN condition lands inside the ROWNUM wrapper, out of reach of the outer alias; measured on Oracle 11 Managed")]
+		[ActiveIssue(6422, SkipForNonLinqService = true, ErrorTypeName = "System.Collections.Generic.KeyNotFoundException", ErrorMessage = "SqlField",
+			Details = "Remote only: the coalesced row setter fails to resolve a field while the query is built; measured on every included provider's LinqService context")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6422")]
+		// DuckDB: rejects a multi-column SET from a sub-query
+		public void UpdateFromLeftJoinTakeOneCoalescedSettersKeepOnCondition([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllPostgreSQL, TestProvName.AllOracle, TestProvName.AllDB2, TestProvName.AllFirebird)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			using var members = db.CreateLocalTable(
+			[
+				new RowUpdateMember { Name = "alice" },
+				new RowUpdateMember { Name = "mallory" },
+			]);
+
+			using var bids = db.CreateLocalTable(
+			[
+				new RowUpdateBid { Id = 1, Bidder = "alice",   Amount = 100 },
+				new RowUpdateBid { Id = 2, Bidder = "mallory", Amount = 1   },
+			]);
+
+			var highestBid = bids
+				.OrderByDescending(b => b.Amount)
+				.Take(1);
+
+			var award =
+				from member in members
+				from bid in highestBid.LeftJoin(b => b.Bidder == member.Name)
+				select new { member, bid };
+
+			// only the highest bid (alice's) may be joined; mallory has no match and must get NULLs
+			award
+				.Set(a => a.member.WinningBidId, a => (int?)a.bid.Id)
+				.Set(a => a.member.PriceToPay,   a => (int?)a.bid.Amount)
+				.Update();
+
+			var records = members
+				.OrderBy(m => m.Name)
+				.ToList();
+
+			records[0].Name.ShouldBe("alice");
+			records[0].WinningBidId.ShouldBe(1);
+			records[0].PriceToPay.ShouldBe(100);
+
+			records[1].Name.ShouldBe("mallory");
+			records[1].WinningBidId.ShouldBeNull();
+			records[1].PriceToPay.ShouldBeNull();
+		}
+
 		[Test]
 		// PostgreSQL 9.5+ (multi-column UPDATE ... = (SELECT ...))
 		public void UpdateFromScalarSettersSharingSubqueryPostgreSql([IncludeDataSources(TestProvName.AllPostgreSQL95Plus)] string context)

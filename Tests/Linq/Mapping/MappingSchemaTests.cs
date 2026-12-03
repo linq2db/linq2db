@@ -78,6 +78,120 @@ namespace Tests.Mapping
 			}
 		}
 
+		enum ParameterVisibility
+		{
+			Private,
+			Public,
+		}
+
+		[ActiveIssue(6358, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}\"P\"{1}but was",
+			Details = "The generated T? -> DataParameter conversion clears Value of the parameter cached by the user converter; provider-independent.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6358")]
+		public void NullableDataParameterConversionDoesNotMutateCachedParameter()
+		{
+			var cache = new Dictionary<ParameterVisibility, DataParameter>();
+			var ms    = new MappingSchema();
+
+			ms.SetConverter<ParameterVisibility, DataParameter>(
+				v =>
+				{
+					if (!cache.TryGetValue(v, out var parameter))
+						cache[v] = parameter = DataParameter.VarChar(null, v == ParameterVisibility.Private ? "P" : "U");
+
+					return parameter;
+				});
+
+			// warm up the cache with the non-null conversions
+			var plain = ms.GetConverter<ParameterVisibility, DataParameter>()!;
+
+			plain(ParameterVisibility.Private);
+			plain(ParameterVisibility.Public);
+
+			// generated T? -> DataParameter conversion
+			var nullable = ms.GetConverter<ParameterVisibility?, DataParameter>()!;
+
+			nullable(null);
+
+			using (Assert.EnterMultipleScope())
+			{
+				cache[ParameterVisibility.Private].Value.ShouldBe("P");
+				cache[ParameterVisibility.Private].DbDataType.DataType.ShouldBe(DataType.VarChar);
+				cache[ParameterVisibility.Public].Value.ShouldBe("U");
+				cache[ParameterVisibility.Public].DbDataType.DataType.ShouldBe(DataType.VarChar);
+			}
+		}
+
+		[ActiveIssue(6379, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should not be{0}but was",
+			Details = "ConfigurationID is equal for schemas that differ only in the ConversionType of the same expression; provider-independent.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6379")]
+		public void ConfigurationIdDiffersByConversionType()
+		{
+			// the same expression instance in both schemas: only the conversion type differs
+			System.Linq.Expressions.Expression<Func<string, string>> lower = s => s.ToLowerInvariant();
+
+			var toDatabase   = new MappingSchema().SetConvertExpression(lower, conversionType: ConversionType.ToDatabase);
+			var fromDatabase = new MappingSchema().SetConvertExpression(lower, conversionType: ConversionType.FromDatabase);
+			var common       = new MappingSchema().SetConvertExpression(lower, conversionType: ConversionType.Common);
+
+			var toDatabaseId   = ((LinqToDB.Internal.Common.IConfigurationID)toDatabase).  ConfigurationID;
+			var fromDatabaseId = ((LinqToDB.Internal.Common.IConfigurationID)fromDatabase).ConfigurationID;
+			var commonId       = ((LinqToDB.Internal.Common.IConfigurationID)common).      ConfigurationID;
+
+			using (Assert.EnterMultipleScope())
+			{
+				toDatabaseId.ShouldNotBe(fromDatabaseId);
+				toDatabaseId.ShouldNotBe(commonId);
+				fromDatabaseId.ShouldNotBe(commonId);
+			}
+		}
+
+		sealed class LowerCaseKeys<T> : IGenericInfoProvider
+		{
+			public void SetInfo(MappingSchema mappingSchema)
+			{
+			}
+		}
+
+		sealed class ExactKeys<T> : IGenericInfoProvider
+		{
+			public void SetInfo(MappingSchema mappingSchema)
+			{
+			}
+		}
+
+		[ActiveIssue(6395, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should not be{0}but was",
+			Details = "ConfigurationID ignores the SetGenericConvertProvider types; provider-independent.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6395")]
+		public void ConfigurationIdDiffersByGenericConvertProvider()
+		{
+			var lowerCase = new MappingSchema();
+			var exact     = new MappingSchema();
+
+			lowerCase.SetGenericConvertProvider(typeof(LowerCaseKeys<>));
+			exact    .SetGenericConvertProvider(typeof(ExactKeys<>));
+
+			var lowerCaseId = ((LinqToDB.Internal.Common.IConfigurationID)lowerCase).ConfigurationID;
+			var exactId     = ((LinqToDB.Internal.Common.IConfigurationID)exact).    ConfigurationID;
+
+			lowerCaseId.ShouldNotBe(exactId);
+		}
+
+		[ActiveIssue(6395, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should not be{0}but was",
+			Details = "SetGenericConvertProvider does not reset an already computed ConfigurationID; provider-independent.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6395")]
+		public void ConfigurationIdChangesWhenGenericConvertProviderAdded()
+		{
+			var ms = new MappingSchema();
+
+			var before = ((LinqToDB.Internal.Common.IConfigurationID)ms).ConfigurationID;
+
+			ms.SetGenericConvertProvider(typeof(ExactKeys<>));
+
+			var after = ((LinqToDB.Internal.Common.IConfigurationID)ms).ConfigurationID;
+
+			after.ShouldNotBe(before);
+		}
+
 		[Test]
 		public void BaseSchema1()
 		{
