@@ -17,6 +17,7 @@ using System.Xml.Linq;
 using LinqToDB;
 using LinqToDB.Common;
 using LinqToDB.Data;
+using LinqToDB.Data.RetryPolicy;
 using LinqToDB.DataProvider.SqlServer;
 using LinqToDB.Internal.DataProvider;
 using LinqToDB.Internal.DataProvider.SqlServer;
@@ -2555,6 +2556,222 @@ DROP TABLE IF EXISTS TemporalTable3History
 			var coalesce = tb.Count(r => (r.ND ?? r.D) == value);
 
 			coalesce.ShouldBe(1);
+		}
+
+		static readonly DateTime DateTimeLiteralValue = new(2026, 6, 1, 10, 0, 0, 3);
+
+		/// <summary>
+		/// An inline <c>datetime</c> literal compared with MAX / COALESCE over a <c>datetime</c> column takes the column's type
+		/// rather than <c>datetime2</c>, so the 1/300 s step matches.
+		/// </summary>
+		[ActiveIssue(6078, Configuration = TestProvName.AllSqlServer, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "max{0}should be{0}1{0}but was{0}0",
+			Details = "The literal beside MAX / COALESCE of a datetime column is written as DATETIME2FROMPARTS, so the stored value does not match; measured on SQL Server 2022")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6078")]
+		public void DateTimeLiteralComparedWithComputedValue([IncludeDataSources(true, TestProvName.AllSqlServer)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable<DateTimeReadBackTable>([new() { Id = 1, D = DateTimeLiteralValue }]);
+
+			// a static readonly field is rendered as a literal, unlike a captured local, which becomes a parameter
+			var column = tb.Count(r => r.D == DateTimeLiteralValue);
+
+			column.ShouldBe(1);
+
+			var max = tb
+				.GroupBy(r => r.Id)
+				.Count(g => g.Max(r => r.D) == DateTimeLiteralValue);
+
+			max.ShouldBe(1);
+
+			var coalesce = tb.Count(r => (r.ND ?? r.D) == DateTimeLiteralValue);
+
+			coalesce.ShouldBe(1);
+		}
+
+		sealed class VarCharConvertedCodeRow
+		{
+			[PrimaryKey]                                         public int     Id   { get; set; }
+			[Column(DataType = DataType.VarChar, Length = 20)]   public string? Code { get; set; }
+		}
+
+		/// <summary>
+		/// A value compared with <c>Sql.Convert(NVarChar)</c> over a column that has a value converter keeps its Unicode
+		/// characters and goes through the column's converter: a VarChar column type must not turn the value into <c>?</c>.
+		/// </summary>
+		[ActiveIssue(6247, Configuration = TestProvName.AllSqlServer, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}0{1}but was",
+			Details = "Value compared with Sql.Convert(NVarChar) over the converted VarChar column takes the column's VarChar type and matches 'x:?'; measured on SqlServer.2022, other versions CI-only")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6247")]
+		public void ConvertToNVarCharOverConvertedVarCharColumnKeepsUnicodeValue([IncludeDataSources(true, TestProvName.AllSqlServer)] string context)
+		{
+			var ms = new MappingSchema();
+			var entity = new FluentMappingBuilder(ms).Entity<VarCharConvertedCodeRow>();
+
+			entity
+				.Property(e => e.Code)
+				.HasDataType(DataType.VarChar)
+				.HasLength(20)
+				.HasConversion(v => "x:" + v, v => v.Substring(2));
+
+			entity.Build();
+
+			using var db = GetDataContext(context, ms);
+			using var tb = db.CreateLocalTable<VarCharConvertedCodeRow>(
+			[
+				new() { Id = 1, Code = "Ж" },
+				new() { Id = 2, Code = "A" },
+			]);
+
+			// "Ж" is stored through the VarChar column as 'x:?', so no row holds a Unicode "x:Ж"
+			var equalUnicode = tb.Count(t => Sql.Convert(Sql.Types.NVarChar(40), t.Code) == "Ж");
+
+			equalUnicode.ShouldBe(0);
+
+			var equalLatin = tb.Count(t => Sql.Convert(Sql.Types.NVarChar(40), t.Code) == "A");
+
+			equalLatin.ShouldBe(1);
+
+			var containsUnicode = tb.Any(t => Sql.Convert(Sql.Types.NVarChar(40), t.Code)!.Contains("Ж"));
+
+			containsUnicode.ShouldBeFalse();
+
+			var containsLatin = tb.Any(t => Sql.Convert(Sql.Types.NVarChar(40), t.Code)!.Contains("A"));
+
+			containsLatin.ShouldBeTrue();
+		}
+
+		sealed class IntComparedWithDecimalRow
+		{
+			[PrimaryKey] public int Id    { get; set; }
+			[Column]     public int Value { get; set; }
+		}
+
+		/// <summary>
+		/// An <see langword="int"/> column compared with a decimal variable is not cast to a narrow decimal that overflows for large values.
+		/// </summary>
+		[ActiveIssue(6546, Configuration = TestProvName.AllSqlServerSystem, ErrorTypeName = "System.Data.SqlClient.SqlException", ErrorMessage = "Arithmetic overflow error converting int to data type numeric",
+			Details = "Int column compared with a decimal variable is cast to Decimal(18, 10) and overflows; measured on SqlServer.2022, other versions CI-only")]
+		[ActiveIssue(6546, Configuration = TestProvName.AllSqlServerMS, ErrorTypeName = "Microsoft.Data.SqlClient.SqlException", ErrorMessage = "Arithmetic overflow error converting int to data type numeric",
+			Details = "Int column compared with a decimal variable is cast to Decimal(18, 10) and overflows; CI-only, same server SQL as the measured SqlServer.2022")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6546")]
+		public void IntColumnComparedWithDecimalVariableDoesNotOverflow([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable<IntComparedWithDecimalRow>(
+			[
+				new() { Id = 1, Value = 100_000_000 },
+				new() { Id = 2, Value = 2 },
+			]);
+
+			var limit = 3.5m;
+
+			var count = tb.Count(x => x.Value < limit);
+
+			count.ShouldBe(1);
+		}
+
+		sealed class UpdateOutputUniqueRow
+		{
+			[PrimaryKey] public int Id   { get; set; }
+			[Column]     public int Code { get; set; }
+		}
+
+		sealed class RecordingRetryPolicy : IRetryPolicy
+		{
+			public List<Exception> Caught { get; } = [];
+
+			public TResult Execute<TResult>(Func<TResult> operation)
+			{
+				try
+				{
+					return operation();
+				}
+				catch (Exception ex)
+				{
+					Caught.Add(ex);
+					throw;
+				}
+			}
+
+			public void Execute(Action operation)
+			{
+				try
+				{
+					operation();
+				}
+				catch (Exception ex)
+				{
+					Caught.Add(ex);
+					throw;
+				}
+			}
+
+			public async Task<TResult> ExecuteAsync<TResult>(Func<CancellationToken, Task<TResult>> operation, CancellationToken cancellationToken = default)
+			{
+				try
+				{
+					return await operation(cancellationToken).ConfigureAwait(false);
+				}
+				catch (Exception ex)
+				{
+					Caught.Add(ex);
+					throw;
+				}
+			}
+
+			public async Task ExecuteAsync(Func<CancellationToken, Task> operation, CancellationToken cancellationToken = default)
+			{
+				try
+				{
+					await operation(cancellationToken).ConfigureAwait(false);
+				}
+				catch (Exception ex)
+				{
+					Caught.Add(ex);
+					throw;
+				}
+			}
+		}
+
+		/// <summary>
+		/// A unique-key violation raised by <c>UPDATE ... OUTPUT</c> is reported to the retry policy and the trace handler,
+		/// not only thrown at the call site once the reader is consumed.
+		/// </summary>
+		[ActiveIssue(4967, Configuration = TestProvName.AllSqlServer, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "retry policy did not see the UPDATE ... OUTPUT exception",
+			Details = "UPDATE ... OUTPUT unique violation is thrown while the reader is consumed, outside the retry policy; measured on SqlServer.2022, other versions CI-only")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/4967")]
+		public async Task UpdateWithOutputUniqueViolationGoesThroughRetryPolicyAndTrace([IncludeDataSources(false, TestProvName.AllSqlServer)] string context)
+		{
+			var policy    = new RecordingRetryPolicy();
+			var traceErrs = new List<Exception>();
+
+			using var db = GetDataConnection(
+				context,
+				o => o
+					.UseRetryPolicy(policy)
+					.UseTracing(System.Diagnostics.TraceLevel.Info, info =>
+					{
+						if (info.Exception != null)
+							traceErrs.Add(info.Exception);
+					}));
+
+			using var tb = db.CreateLocalTable<UpdateOutputUniqueRow>(
+			[
+				new() { Id = 1, Code = 1 },
+				new() { Id = 2, Code = 2 },
+			]);
+
+			db.Execute($"CREATE UNIQUE INDEX IX_UpdateOutputUniqueRow_Code ON [{tb.TableName}] (Code)");
+
+			var output = tb
+				.Where(r => r.Id == 2)
+				.UpdateWithOutputAsync(r => new UpdateOutputUniqueRow { Code = 1 }, (d, i) => i.Id);
+
+			await Assert.ThatAsync(
+				async () => await AsyncEnumerableToListAsync(output),
+				Throws.InstanceOf<DbException>());
+
+			policy.Caught.ShouldNotBeEmpty("retry policy did not see the UPDATE ... OUTPUT exception");
+			traceErrs.ShouldNotBeEmpty("trace handler did not see the UPDATE ... OUTPUT exception");
 		}
 
 		static readonly DateTime CteSetOperationValue = new(2026, 6, 1, 10, 0, 0, 3);

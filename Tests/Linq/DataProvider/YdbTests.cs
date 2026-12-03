@@ -10,6 +10,7 @@ using LinqToDB.Async;
 using LinqToDB.Data;
 using LinqToDB.DataProvider.Ydb;
 using NUnit.Framework;
+using Shouldly;
 
 using LinqToDB.Internal.DataProvider.Ydb;
 using LinqToDB.Mapping;
@@ -187,6 +188,121 @@ namespace Tests.DataProvider
 			Assert.That(cycles, Is.GreaterThanOrEqualTo(minCycles));
 		}
 		#endregion
+
+		[Table]
+		sealed class YqlKeywordColumns
+		{
+			[PrimaryKey] public int Id       { get; set; }
+			[Column]     public int Optional { get; set; }
+			[Column]     public int List     { get; set; }
+			[Column]     public int Dict     { get; set; }
+			[Column]     public int Set      { get; set; }
+			[Column]     public int Struct   { get; set; }
+			[Column]     public int Tuple    { get; set; }
+			[Column]     public int Variant  { get; set; }
+			[Column]     public int Callable { get; set; }
+			[Column]     public int Resource { get; set; }
+			[Column]     public int Stream   { get; set; }
+			[Column]     public int Flow     { get; set; }
+			[Column]     public int Tagged   { get; set; }
+		}
+
+		[ActiveIssue(5749, ErrorTypeName = "Ydb.Sdk.Ado.YdbException", ErrorMessage = "no viable alternative at input",
+			Details = "a column named after a YQL type keyword (Optional, ...) is emitted unquoted in CREATE TABLE; measured on YDB")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5749")]
+		public void CreateTableWithColumnNamedAsYqlTypeKeyword([IncludeDataSources(true, TestProvName.AllYdb)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(
+				new[]
+				{
+					new YqlKeywordColumns
+					{
+						Id       = 1,
+						Optional = 2,
+						List     = 3,
+						Dict     = 4,
+						Set      = 5,
+						Struct   = 6,
+						Tuple    = 7,
+						Variant  = 8,
+						Callable = 9,
+						Resource = 10,
+						Stream   = 11,
+						Flow     = 12,
+						Tagged   = 13,
+					}
+				});
+
+			var row = table
+				.Single();
+
+			row
+				.Optional
+				.ShouldBe(2);
+			row
+				.Tagged
+				.ShouldBe(13);
+		}
+
+		[Table]
+		sealed class PrecisionOnlyDecimalRow
+		{
+			[PrimaryKey]             public int     Id    { get; set; }
+			[Column(Precision = 30)] public decimal Value { get; set; }
+		}
+
+		[ActiveIssue(6063, SkipForNonLinqService = true, ErrorTypeName = "System.OverflowException", ErrorMessage = "does not fit Decimal(30, 0)",
+			Details = "a Precision-only decimal parameter gets scale 0 and rejects the fraction; measured on YDB remote, the direct connection passes")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6063")]
+		public void PrecisionOnlyDecimalWrittenThroughParameter([IncludeDataSources(true, TestProvName.AllYdb)] string context)
+		{
+			// no control provider: others create a Precision-only decimal with scale 0 and would round the fraction
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(
+				new[]
+				{
+					new PrecisionOnlyDecimalRow { Id = 1, Value = 123456789012345678.125m }
+				});
+
+			var value = table
+				.Select(r => r.Value)
+				.Single();
+
+			value.ShouldBe(123456789012345678.125m);
+		}
+
+		[Table]
+		sealed class DateLiteralRow
+		{
+			[Column(DataType = DataType.Date)]   public DateTimeOffset Date   { get; set; }
+			[Column(DataType = DataType.Date32)] public DateTimeOffset Date32 { get; set; }
+		}
+
+		[ActiveIssue(6368, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should contain (case insensitive comparison){0}\"2024-05-11\"",
+			Details = "the Date literal for a DateTimeOffset takes the local day instead of the UTC day the parameter uses; measured on YDB")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6368")]
+		public void DateLiteralForDateTimeOffsetMatchesParameterDay([IncludeDataSources(TestProvName.AllYdb)] string context)
+		{
+			using var db = GetDataConnection(context);
+
+			db.InlineParameters = true;
+
+			// 2024-05-10 12:00 at -12:00 is 2024-05-11 00:00 UTC, which is what the parameter path writes
+			var value = new DateTimeOffset(2024, 5, 10, 12, 0, 0, TimeSpan.FromHours(-12));
+
+			var query =
+				from r in db.GetTable<DateLiteralRow>()
+				where r.Date == value && r.Date32 == value
+				select r;
+
+			var sql = query
+				.ToSqlQuery()
+				.Sql;
+
+			sql.ShouldContain("2024-05-11");
+			sql.ShouldNotContain("2024-05-10");
+		}
 
 		[Test]
 		public void CteNamedLikeTable_Works([IncludeDataSources(TestProvName.AllYdb)] string context)

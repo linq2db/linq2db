@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Data;
 using System.Data.Common;
 using System.Globalization;
@@ -897,6 +898,182 @@ namespace Tests.DataProvider
 		{
 			[PrimaryKey] public DateTimeOffset Id { get; set; }
 			[Column] public int Value { get; set; }
+		}
+
+		[ActiveIssue(6031, Configuration = ProviderName.SQLiteMS, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}05:00:00{1}but was",
+			Details = "Microsoft.Data.Sqlite reads the DateTimeOffset through GetDateTime, so the +05:00 offset comes back as +00:00; measured on SQLite.MS, SQLite.Classic passes.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6031")]
+		public void DateTimeOffsetRoundTripKeepsOffset([IncludeDataSources(true, TestProvName.AllSQLiteBase, TestProvName.AllSqlServer2022)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable<DateTimeOffsetValueTable>();
+
+			var value = new DateTimeOffset(2020, 1, 2, 3, 4, 5, TimeSpan.FromHours(5));
+
+			db.Insert(new DateTimeOffsetValueTable { Id = 1, Value = value });
+
+			var result = tb
+				.Select(t => t.Value)
+				.Single();
+
+			using (Assert.EnterMultipleScope())
+			{
+				result.ShouldBe(value);
+				result.Offset.ShouldBe(TimeSpan.FromHours(5));
+			}
+		}
+
+		[ActiveIssue(6031, Configuration = ProviderName.SQLiteClassic, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}9999{0}59:59{1}but was",
+			Details = "System.Data.SQLite drops the sub-second part of DateTimeOffset.MaxValue; measured on SQLite.Classic, the MiniProfiler variants are CI-only and not gated.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6031")]
+		public void DateTimeOffsetRoundTripMaxValue(
+			// SQLite.MS fails here only on a host east of UTC (GetDateTime out of range), so it cannot carry a deterministic gate;
+			// DateTimeOffsetRoundTripKeepsOffset pins #6031 on SQLite.MS.
+			[IncludeDataSources(true, ProviderName.SQLiteClassic, TestProvName.AllSqlServer2022)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable<DateTimeOffsetValueTable>();
+
+			db.Insert(new DateTimeOffsetValueTable { Id = 1, Value = DateTimeOffset.MaxValue });
+
+			var result = tb
+				.Select(t => t.Value)
+				.Single();
+
+			result.ShouldBe(DateTimeOffset.MaxValue);
+		}
+
+		[Table]
+		sealed class DateTimeOffsetValueTable
+		{
+			[PrimaryKey] public int            Id    { get; set; }
+			[Column]     public DateTimeOffset Value { get; set; }
+		}
+
+		[ActiveIssue(6204, Configuration = ProviderName.SQLiteMS, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}\"SQLite.MS\"{1}but was",
+			Details = "AutoDetect picks the provider by assembly presence, so a Microsoft.Data.Sqlite connection gets SQLite.Classic; measured on SQLite.MS.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6204")]
+		public void AutoDetectProviderFromConnectionType([IncludeDataSources(TestProvName.AllSQLiteBase)] string context)
+		{
+			// the data source's own driver connection: AutoDetect must pick the provider matching the connection type
+			var provider = context.IsAnyOf(ProviderName.SQLiteMS)
+				? SQLiteTools.GetDataProvider(SQLiteProvider.Microsoft)
+				: SQLiteTools.GetDataProvider(SQLiteProvider.System);
+
+			using var connection = provider.CreateConnection("Data Source=:memory:");
+			using var db         = SQLiteTools.CreateDataConnection(connection);
+
+			db.DataProvider.Name.ShouldBe(provider.Name);
+		}
+
+		[ActiveIssue(6409, Configuration = ProviderName.SQLiteMS, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}2{1}but was",
+			Details = "The IN-list DateTimeOffset literal carries .fff while the parameter-written value does not, so Contains finds no row; measured on SQLite.MS.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6409")]
+		public void DateTimeOffsetContainsFindsInsertedRow([IncludeDataSources(true, ProviderName.SQLiteMS, ProviderName.DuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable<DateTimeOffsetReading>();
+
+			var whole      = new DateTimeOffset(2026, 3, 1, 10, 0, 0, TimeSpan.Zero);
+			var fractional = new DateTimeOffset(2026, 3, 1, 11, 0, 0, TimeSpan.Zero).AddTicks(1234560);
+
+			db.Insert(new DateTimeOffsetReading { Id = 1, At = whole });
+			db.Insert(new DateTimeOffsetReading { Id = 2, At = fractional });
+
+			var list = new List<DateTimeOffset> { whole, fractional };
+
+			var found = tb
+				.Where(r => list.Contains(r.At))
+				.Count();
+
+			var notFound = tb
+				.Where(r => !list.Contains(r.At))
+				.Count();
+
+			using (Assert.EnterMultipleScope())
+			{
+				found.ShouldBe(2);
+				notFound.ShouldBe(0);
+			}
+		}
+
+		[Table]
+		sealed class DateTimeOffsetReading
+		{
+			[PrimaryKey] public int            Id { get; set; }
+			[Column]     public DateTimeOffset At { get; set; }
+		}
+
+		[ActiveIssue(6424, Configuration = TestProvName.AllSQLite, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}0{1}but was",
+			Details = "A float literal is written with 9 digits and differs from the same float bound as a parameter; measured on SQLite.MS and SQLite.Classic.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6424")]
+		public void FloatLiteralMatchesFloatParameter(
+			[IncludeDataSources(true, TestProvName.AllSQLite, ProviderName.DuckDB)] string context,
+			[Values(0.1f, 0.01f, 0.3f, 0.7f)] float level)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable<FloatLevelDocument>();
+
+			// row 2 is written as a literal, row 3 as a parameter
+			db.InlineParameters = true;
+			db.Insert(new FloatLevelDocument { Id = 2, Level = level });
+			db.InlineParameters = false;
+			db.Insert(new FloatLevelDocument { Id = 3, Level = level });
+
+			var hidden = new List<float> { level };
+
+			var notIn = tb
+				.Where(d => !hidden.Contains(d.Level))
+				.Count();
+
+			var less = tb
+				.Where(d => d.Level < level)
+				.Count();
+
+			var equal = tb
+				.Where(d => d.Level == level)
+				.Count();
+
+			using (Assert.EnterMultipleScope())
+			{
+				notIn.ShouldBe(0);
+				less.ShouldBe(0);
+				equal.ShouldBe(2);
+			}
+		}
+
+		[Table]
+		sealed class FloatLevelDocument
+		{
+			[PrimaryKey] public int   Id    { get; set; }
+			[Column]     public float Level { get; set; }
+		}
+
+		[ActiveIssue(6428, Configurations = [TestProvName.AllSQLite, ProviderName.DuckDB], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}1{1}but was",
+			Details = "an inlined string literal containing NUL is cut at the NUL, so the stored value no longer matches; measured on SQLite.MS, SQLite.Classic and DuckDB")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6428")]
+		public void StringLiteralWithNulCharacter([IncludeDataSources(true, TestProvName.AllSQLite, ProviderName.DuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable<NulStringTable>();
+
+			db.Insert(new NulStringTable { Id = 1, Value = "a\0b" });
+
+			// a constant-only projection is evaluated on the client; a filter makes the literal reach the SQL
+			db.InlineParameters = true;
+
+			var count = tb
+				.Where(t => t.Value == "a\0b")
+				.Count();
+
+			count.ShouldBe(1);
+		}
+
+		[Table]
+		sealed class NulStringTable
+		{
+			[PrimaryKey] public int     Id    { get; set; }
+			[Column]     public string? Value { get; set; }
 		}
 
 		// Only the parameterised form fails; with inline parameters the same mapping works, so the inline arm

@@ -16,6 +16,8 @@ using LinqToDB.Mapping;
 
 using NUnit.Framework;
 
+using Shouldly;
+
 using Tests.Model;
 
 namespace Tests.DataProvider
@@ -599,6 +601,37 @@ namespace Tests.DataProvider
 		sealed class NTextLongValueTable
 		{
 			[Column(DbType = "ntext")] public string? Value { get; set; }
+		}
+
+		[Table]
+		sealed class DateTimeOffsetAsDateTimeRow
+		{
+			[Column, PrimaryKey]                   public int            Id    { get; set; }
+			[Column(DataType = DataType.DateTime)] public DateTimeOffset Value { get; set; }
+		}
+
+		[ActiveIssue(6360, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1]{1}but was",
+			Details = "DateTimeOffset parameter is bound as local time but the literal as DateTime, so the inlined comparison misses the row; measured on SqlCe.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6360")]
+		public void DateTimeOffsetParameterAndLiteralAgree([IncludeDataSources(true, TestProvName.AllSqlCe)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<DateTimeOffsetAsDateTimeRow>();
+
+			var value = new DateTimeOffset(2030, 1, 1, 15, 0, 0, TimeSpan.FromHours(14));
+
+			// stored through a parameter
+			db.Insert(new DateTimeOffsetAsDateTimeRow { Id = 1, Value = value });
+
+			// compared through a literal: the provider must convert the offset the same way for both
+			db.InlineParameters = true;
+
+			var ids = table
+				.Where(r => r.Value == value)
+				.Select(r => r.Id)
+				.ToList();
+
+			ids.ShouldBe([1]);
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4574")]
