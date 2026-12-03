@@ -357,10 +357,7 @@ namespace LinqToDB.Data
 						ScenarioCommandRenderer.ProjectExecutionSteps(structure.Scenario),
 						structure.Scenario.OutcomeSteps,
 						preparedCommands,
-						WasBatch: false)
-					{
-						SessionResetSql = (sqlBuilder as BasicSqlBuilder)?.BuildSessionResetSql(structure.MainStatement),
-					};
+						WasBatch: false);
 
 					// Cache the statement-free BakedQuery for a non-parameter-dependent query; a parameter-dependent one is
 					// rebuilt each run (its render is parameter-value specific), so it is not cached and is collected after use.
@@ -1068,44 +1065,28 @@ namespace LinqToDB.Data
 				ExecutionPreparedQuery executionQuery,
 				CancellationToken      cancellationToken)
 			{
-				try
+				if (IsSingleSimpleCommand(executionQuery))
 				{
-					if (IsSingleSimpleCommand(executionQuery))
-					{
-						InitFirstCommand(dataConnection, executionQuery);
+					InitFirstCommand(dataConnection, executionQuery);
 
-						return await dataConnection.ExecuteNonQueryDataAsync(cancellationToken)
-							.ConfigureAwait(false);
-					}
+					return await dataConnection.ExecuteNonQueryDataAsync(cancellationToken)
+						.ConfigureAwait(false);
+				}
 
-					return (await ExecuteScenarioAsync(dataConnection, executionQuery, cancellationToken).ConfigureAwait(false)).RowsAffected;
-				}
-				catch when (HasSessionReset(executionQuery))
-				{
-					await dataConnection.TryResetSessionStateAsync(executionQuery.PreparedQuery.Prepared.SessionResetSql!).ConfigureAwait(false);
-					throw;
-				}
+				return (await ExecuteScenarioAsync(dataConnection, executionQuery, cancellationToken).ConfigureAwait(false)).RowsAffected;
 			}
 
 			// In case of change the logic of this method, DO NOT FORGET to change the sibling method.
 			static int ExecuteNonQueryImpl(DataConnection dataConnection, ExecutionPreparedQuery executionQuery)
 			{
-				try
+				if (IsSingleSimpleCommand(executionQuery))
 				{
-					if (IsSingleSimpleCommand(executionQuery))
-					{
-						InitFirstCommand(dataConnection, executionQuery);
+					InitFirstCommand(dataConnection, executionQuery);
 
-						return dataConnection.ExecuteNonQuery();
-					}
+					return dataConnection.ExecuteNonQuery();
+				}
 
-					return ExecuteScenario(dataConnection, executionQuery).RowsAffected;
-				}
-				catch when (HasSessionReset(executionQuery))
-				{
-					dataConnection.TryResetSessionState(executionQuery.PreparedQuery.Prepared.SessionResetSql!);
-					throw;
-				}
+				return ExecuteScenario(dataConnection, executionQuery).RowsAffected;
 			}
 
 			public override int ExecuteNonQuery()
@@ -1148,43 +1129,27 @@ namespace LinqToDB.Data
 				ExecutionPreparedQuery executionQuery,
 				CancellationToken      cancellationToken)
 			{
-				try
+				if (IsSingleSimpleCommand(executionQuery))
 				{
-					if (IsSingleSimpleCommand(executionQuery))
-					{
-						InitFirstCommand(dataConnection, executionQuery);
+					InitFirstCommand(dataConnection, executionQuery);
 
-						return await dataConnection.ExecuteScalarDataAsync(cancellationToken).ConfigureAwait(false);
-					}
+					return await dataConnection.ExecuteScalarDataAsync(cancellationToken).ConfigureAwait(false);
+				}
 
-					return (await ExecuteScenarioAsync(dataConnection, executionQuery, cancellationToken).ConfigureAwait(false)).Scalar;
-				}
-				catch when (HasSessionReset(executionQuery))
-				{
-					await dataConnection.TryResetSessionStateAsync(executionQuery.PreparedQuery.Prepared.SessionResetSql!).ConfigureAwait(false);
-					throw;
-				}
+				return (await ExecuteScenarioAsync(dataConnection, executionQuery, cancellationToken).ConfigureAwait(false)).Scalar;
 			}
 
 			// In case of change the logic of this method, DO NOT FORGET to change the sibling method.
 			static object? ExecuteScalarImpl(DataConnection dataConnection, ExecutionPreparedQuery executionQuery)
 			{
-				try
+				if (IsSingleSimpleCommand(executionQuery))
 				{
-					if (IsSingleSimpleCommand(executionQuery))
-					{
-						InitFirstCommand(dataConnection, executionQuery);
+					InitFirstCommand(dataConnection, executionQuery);
 
-						return dataConnection.ExecuteScalar();
-					}
+					return dataConnection.ExecuteScalar();
+				}
 
-					return ExecuteScenario(dataConnection, executionQuery).Scalar;
-				}
-				catch when (HasSessionReset(executionQuery))
-				{
-					dataConnection.TryResetSessionState(executionQuery.PreparedQuery.Prepared.SessionResetSql!);
-					throw;
-				}
+				return ExecuteScenario(dataConnection, executionQuery).Scalar;
 			}
 
 			// In case of change the logic of this method, DO NOT FORGET to change the sibling method.
@@ -1223,14 +1188,6 @@ namespace LinqToDB.Data
 			static void InitFirstCommand(DataConnection dataConnection, ExecutionPreparedQuery executionQuery)
 			{
 				InitCommand(dataConnection, executionQuery, 0);
-			}
-
-			// The query's commands change session state (SQL Server / Sybase IDENTITY_INSERT) that a failed execution can
-			// leave on: the exception handlers reset it on the same connection before rethrowing. A filter, so that queries
-			// without such state rethrow nothing and keep their original stack.
-			static bool HasSessionReset(ExecutionPreparedQuery executionQuery)
-			{
-				return executionQuery.PreparedQuery.Prepared.SessionResetSql != null;
 			}
 
 			[MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1290,62 +1247,15 @@ namespace LinqToDB.Data
 			{
 				var executionQuery = CreateExecutionQuery(dataConnection, context, parameterValues, false);
 
-				if (HasSessionReset(executionQuery))
-					return ExecuteReaderWithSessionResetAsync(dataConnection, executionQuery, cancellationToken);
-
 				InitFirstCommand(dataConnection, executionQuery);
 
 				return dataConnection.ExecuteDataReaderAsync(CommandBehavior.Default, cancellationToken);
-			}
-
-			// Resets the session when executing the command fails. A failure while reading is handled by the runner's
-			// DataReaderAsync; the static ExecuteReader entry points serve the remote service, whose connection is closed
-			// (and its session reset) right after the call.
-			static async Task<DataReaderWrapper> ExecuteReaderWithSessionResetAsync(DataConnection dataConnection, ExecutionPreparedQuery executionQuery, CancellationToken cancellationToken)
-			{
-				DataReaderWrapper dataReader;
-
-				try
-				{
-					InitFirstCommand(dataConnection, executionQuery);
-
-					dataReader = await dataConnection.ExecuteDataReaderAsync(CommandBehavior.Default, cancellationToken).ConfigureAwait(false);
-				}
-				catch
-				{
-					await dataConnection.TryResetSessionStateAsync(executionQuery.PreparedQuery.Prepared.SessionResetSql!).ConfigureAwait(false);
-					throw;
-				}
-
-				return dataReader;
-			}
-
-			static DataReaderWrapper ExecuteReaderWithSessionReset(DataConnection dataConnection, ExecutionPreparedQuery executionQuery)
-			{
-				DataReaderWrapper dataReader;
-
-				try
-				{
-					InitFirstCommand(dataConnection, executionQuery);
-
-					dataReader = dataConnection.ExecuteDataReader(CommandBehavior.Default);
-				}
-				catch
-				{
-					dataConnection.TryResetSessionState(executionQuery.PreparedQuery.Prepared.SessionResetSql!);
-					throw;
-				}
-
-				return dataReader;
 			}
 
 			// In case of change the logic of this method, DO NOT FORGET to change the sibling method.
 			public static DataReaderWrapper ExecuteReader(DataConnection dataConnection, IQueryContext context, IReadOnlyParameterValues? parameterValues)
 			{
 				var executionQuery = CreateExecutionQuery(dataConnection, context, parameterValues, false);
-
-				if (HasSessionReset(executionQuery))
-					return ExecuteReaderWithSessionReset(dataConnection, executionQuery);
 
 				InitFirstCommand(dataConnection, executionQuery);
 
@@ -1355,9 +1265,6 @@ namespace LinqToDB.Data
 			public override IDataReaderAsync ExecuteReader()
 			{
 				SetCommand(false);
-
-				if (HasSessionReset(_executionQuery!))
-					return new DataReaderAsync(ExecuteReaderWithSessionReset(_dataConnection, _executionQuery!), _dataConnection, _executionQuery!.PreparedQuery.Prepared.SessionResetSql);
 
 				InitFirstCommand(_dataConnection, _executionQuery!);
 
@@ -1371,83 +1278,21 @@ namespace LinqToDB.Data
 			sealed class DataReaderAsync : IDataReaderAsync
 			{
 				readonly DataReaderWrapper _dataReader;
-				readonly DataConnection?   _dataConnection;
-				readonly string?           _sessionResetSql;
-
-				bool _readToEnd;
 
 				public DataReaderAsync(DataReaderWrapper dataReader)
 				{
 					_dataReader = dataReader;
 				}
 
-				// For a command that changes session state (SQL Server IDENTITY_INSERT around a MERGE with OUTPUT): the
-				// command resets the state itself in a statement after the rows it returns, so once Read has reported the
-				// end of the rows that statement runs as well. A read that failed (a batch-aborting error, a timeout, a
-				// cancellation) or a reader abandoned before its end - where SqlClient drains the rest on close and does
-				// not report a later error - leaves that unknown, so the reset runs on dispose then.
-				public DataReaderAsync(DataReaderWrapper dataReader, DataConnection dataConnection, string? sessionResetSql)
-				{
-					_dataReader      = dataReader;
-					_dataConnection  = dataConnection;
-					_sessionResetSql = sessionResetSql;
-				}
-
 				DbDataReader IDataReaderAsync.DataReader => _dataReader.DataReader!;
 
-				bool IDataReaderAsync.Read()
-				{
-					var hasRow = _dataReader.DataReader!.Read();
+				bool IDataReaderAsync.Read() => _dataReader.DataReader!.Read();
 
-					if (!hasRow)
-						_readToEnd = true;
+				Task<bool> IDataReaderAsync.ReadAsync(CancellationToken cancellationToken) => _dataReader.DataReader!.ReadAsync(cancellationToken);
 
-					return hasRow;
-				}
+				void IDisposable.Dispose() => _dataReader.Dispose();
 
-				Task<bool> IDataReaderAsync.ReadAsync(CancellationToken cancellationToken)
-				{
-					if (_sessionResetSql == null)
-						return _dataReader.DataReader!.ReadAsync(cancellationToken);
-
-					return ReadAndTrackAsync(cancellationToken);
-				}
-
-				async Task<bool> ReadAndTrackAsync(CancellationToken cancellationToken)
-				{
-					var hasRow = await _dataReader.DataReader!.ReadAsync(cancellationToken).ConfigureAwait(false);
-
-					if (!hasRow)
-						_readToEnd = true;
-
-					return hasRow;
-				}
-
-				void IDisposable.Dispose()
-				{
-					try
-					{
-						_dataReader.Dispose();
-					}
-					finally
-					{
-						if (_sessionResetSql != null && !_readToEnd)
-							_dataConnection!.TryResetSessionState(_sessionResetSql);
-					}
-				}
-
-				async ValueTask IAsyncDisposable.DisposeAsync()
-				{
-					try
-					{
-						await _dataReader.DisposeAsync().ConfigureAwait(false);
-					}
-					finally
-					{
-						if (_sessionResetSql != null && !_readToEnd)
-							await _dataConnection!.TryResetSessionStateAsync(_sessionResetSql).ConfigureAwait(false);
-					}
-				}
+				ValueTask IAsyncDisposable.DisposeAsync() => _dataReader.DisposeAsync();
 			}
 
 			public override async Task<IDataReaderAsync> ExecuteReaderAsync(CancellationToken cancellationToken)
@@ -1456,12 +1301,6 @@ namespace LinqToDB.Data
 
 				SetCommand(false);
 
-				if (HasSessionReset(_executionQuery!))
-					return new DataReaderAsync(
-						await ExecuteReaderWithSessionResetAsync(_dataConnection, _executionQuery!, cancellationToken).ConfigureAwait(false),
-						_dataConnection,
-						_executionQuery!.PreparedQuery.Prepared.SessionResetSql);
-
 				InitFirstCommand(_dataConnection, _executionQuery!);
 
 				var dataReader = await _dataConnection.ExecuteDataReaderAsync(CommandBehavior.Default, cancellationToken).ConfigureAwait(false);
@@ -1469,13 +1308,20 @@ namespace LinqToDB.Data
 				return new DataReaderAsync(dataReader);
 			}
 
-			public override Task<int> ExecuteNonQueryAsync(CancellationToken cancellationToken)
+			public override async Task<int> ExecuteNonQueryAsync(CancellationToken cancellationToken)
 			{
 				_isAsync = true;
 
 				SetCommand(false);
 
-				return ExecuteNonQueryImplAsync(_dataConnection, _executionQuery!, cancellationToken);
+				if (IsSingleSimpleCommand(_executionQuery!))
+				{
+					InitFirstCommand(_dataConnection, _executionQuery!);
+
+					return await _dataConnection.ExecuteNonQueryDataAsync(cancellationToken).ConfigureAwait(false);
+				}
+
+				return (await ExecuteScenarioAsync(_dataConnection, _executionQuery!, cancellationToken).ConfigureAwait(false)).RowsAffected;
 			}
 
 			public override Task<object?> ExecuteScalarAsync(CancellationToken cancellationToken)

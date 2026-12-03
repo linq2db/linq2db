@@ -73,11 +73,10 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 
 		protected override void BuildMergeStatement(SqlMergeStatement merge)
 		{
-			// for identity column insert - enable explicit insert support
 			if (merge.HasIdentityInsert)
-				BuildMergeIdentityInsertOn(merge);
-
-			base.BuildMergeStatement(merge);
+				BuildIdentityInsertMerge(merge, base.BuildMergeStatement);
+			else
+				base.BuildMergeStatement(merge);
 		}
 	}
 }

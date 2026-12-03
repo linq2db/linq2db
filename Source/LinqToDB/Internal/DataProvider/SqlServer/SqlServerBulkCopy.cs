@@ -318,8 +318,7 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 			}
 			catch when (options.BulkCopyOptions.KeepIdentity == true)
 			{
-				// a failed insert skips the OFF below and would leave IDENTITY_INSERT on for the rest of the session
-				helper.DataConnection.TryResetSessionState("SET IDENTITY_INSERT " + helper.TableName + " OFF");
+				TurnIdentityInsertOff(helper.DataConnection, helper.TableName);
 				throw;
 			}
 
@@ -358,9 +357,7 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 			}
 			catch when (options.BulkCopyOptions.KeepIdentity == true)
 			{
-				// a failed insert skips the OFF below and would leave IDENTITY_INSERT on for the rest of the session
-				await helper.DataConnection.TryResetSessionStateAsync("SET IDENTITY_INSERT " + helper.TableName + " OFF")
-					.ConfigureAwait(false);
+				await TurnIdentityInsertOffAsync(helper.DataConnection, helper.TableName).ConfigureAwait(false);
 				throw;
 			}
 
@@ -401,9 +398,7 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 			}
 			catch when (options.BulkCopyOptions.KeepIdentity == true)
 			{
-				// a failed insert skips the OFF below and would leave IDENTITY_INSERT on for the rest of the session
-				await helper.DataConnection.TryResetSessionStateAsync("SET IDENTITY_INSERT " + helper.TableName + " OFF")
-					.ConfigureAwait(false);
+				await TurnIdentityInsertOffAsync(helper.DataConnection, helper.TableName).ConfigureAwait(false);
 				throw;
 			}
 
@@ -416,6 +411,35 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 			}
 
 			return ret;
+		}
+
+		// The rows are copied by commands of their own between SET IDENTITY_INSERT ON and OFF. When the copy fails,
+		// IDENTITY_INSERT is turned off before the error is rethrown, or it would stay on for the rest of the session.
+		// A failure of that command is ignored, so that it cannot hide the copy's own error.
+		static void TurnIdentityInsertOff(DataConnection dataConnection, string? tableName)
+		{
+			try
+			{
+				dataConnection.Execute("SET IDENTITY_INSERT " + tableName + " OFF");
+			}
+			catch
+			{
+				// the copy's error is rethrown by the caller
+			}
+		}
+
+		// No cancellation token: the copy may have failed because it was cancelled.
+		static async Task TurnIdentityInsertOffAsync(DataConnection dataConnection, string? tableName)
+		{
+			try
+			{
+				await dataConnection.ExecuteAsync("SET IDENTITY_INSERT " + tableName + " OFF", CancellationToken.None)
+					.ConfigureAwait(false);
+			}
+			catch
+			{
+				// the copy's error is rethrown by the caller
+			}
 		}
 
 		private static readonly Func<DataOptions, DbDataType, object?, bool> _convertToParameter =

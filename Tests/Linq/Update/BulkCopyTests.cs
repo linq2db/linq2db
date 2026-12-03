@@ -291,16 +291,34 @@ namespace Tests.xUpdate
 			[Column              ] public string? Value { get; set; }
 		}
 
+		public enum IdentityInsertLeakTransaction
+		{
+			None,
+			Transaction,
+			// the duplicate key error rolls the transaction back on the server
+			XactAbortTransaction,
+		}
+
 		// MultipleRows with KeepIdentity turns IDENTITY_INSERT on for the copy; a failed insert must not leave it on for
 		// the session, or every later insert relying on the identity fails. SQL Server and SQL CE are the providers that
 		// emit SET IDENTITY_INSERT for it.
 		[Test]
 		public async Task KeepIdentity_MultipleRowsFailure_ResetsIdentityInsert(
 			[IncludeDataSources(TestProvName.AllSqlServer, TestProvName.AllSqlCe)] string context,
-			[Values(0, 1, 2)] int asyncMode) // 0 == sync, 1 == async, 2 == async with IAsyncEnumerable
+			[Values(0, 1, 2)] int asyncMode, // 0 == sync, 1 == async, 2 == async with IAsyncEnumerable
+			[Values] IdentityInsertLeakTransaction transaction)
 		{
+			if (transaction == IdentityInsertLeakTransaction.XactAbortTransaction && context.IsAnyOf(TestProvName.AllSqlCe))
+				Assert.Ignore("SQL CE has no XACT_ABORT");
+
 			using var db    = GetDataConnection(context);
 			using var table = db.CreateLocalTable<IdentityInsertLeak>();
+
+			if (transaction == IdentityInsertLeakTransaction.XactAbortTransaction)
+				db.Execute("SET XACT_ABORT ON");
+
+			if (transaction != IdentityInsertLeakTransaction.None)
+				db.BeginTransaction();
 
 			var options = new BulkCopyOptions { BulkCopyType = BulkCopyType.MultipleRows, KeepIdentity = true };
 
@@ -323,6 +341,12 @@ namespace Tests.xUpdate
 					await Assert.ThatAsync(() => table.BulkCopyAsync(options, AsAsyncEnumerable(rows)), Throws.InstanceOf<DbException>());
 					break;
 			}
+
+			if (transaction != IdentityInsertLeakTransaction.None)
+				db.RollbackTransaction();
+
+			if (transaction == IdentityInsertLeakTransaction.XactAbortTransaction)
+				db.Execute("SET XACT_ABORT OFF");
 
 			table.Insert(() => new IdentityInsertLeak { Value = "after" });
 
