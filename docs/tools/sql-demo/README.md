@@ -67,13 +67,13 @@ Adding a dialect is the same: a radio and label in `.demo-dialects`, a `Dialect`
 
 ## Syntax highlighting classes
 
-| Class | Color | Used for |
+| Class | Color (dark / light theme, `--code-*` in `main.css`) | Used for |
 |-------|-------|----------|
-| `code-keyword` | Purple (#c792ea) | C# keywords, SQL keywords (SELECT, FROM, WHERE, etc.) |
-| `code-type` | Blue (#82aaff) | Type names (Product, DataConnection), SQL functions (COUNT, SUM) |
-| `code-string` | Green (#c3e88d) | String literals |
-| `code-number` | Orange (#f78c6c) | Numeric literals |
-| `code-comment` | Gray (#8b93bd) | Comments (// and --) |
+| `code-keyword` | Purple (#c792ea / #7c3aed) | C# keywords, SQL keywords (SELECT, FROM, WHERE, etc.) |
+| `code-type` | Blue (#82aaff / #0550ae) | Type names (Product, DataConnection), SQL functions (COUNT, SUM) |
+| `code-string` | Green (#c3e88d / #116329) | String literals |
+| `code-number` | Orange (#f78c6c / #953800) | Numeric literals |
+| `code-comment` | Gray (#8b93bd / #59636e) | Comments (// and --) |
 
 ## Important: blank lines in `<pre>` blocks
 

@@ -236,7 +236,7 @@ namespace Tests.Playground
 		/// <param name="Unsupported">The note, <c>{0}</c> being the dialect name.</param>
 		/// <param name="UnsupportedReason">Text the refusal's message must contain; any other failure propagates.</param>
 		sealed record Tab(
-			string                       Id,
+			string                        Id,
 			Func<DataConnection, string>? Sql               = null,
 			Action<DataConnection>?       Execute           = null,
 			string[]?                     UnsupportedOn     = null,
@@ -791,8 +791,8 @@ namespace Tests.Playground
 
 			static string Highlight(string line)
 			{
-				var tokens = _token.Matches(line).Select(m => (Kind: m.Groups.Keys.First(k => k != "0" && m.Groups[k].Success), m.Value)).ToList();
-				var sb     = new StringBuilder();
+				var tokens   = _token.Matches(line).Select(m => (Kind: m.Groups.Keys.First(k => k != "0" && m.Groups[k].Success), m.Value)).ToList();
+				var sb       = new StringBuilder();
 				var lastWord = "";
 
 				for (var i = 0; i < tokens.Count; i++)
