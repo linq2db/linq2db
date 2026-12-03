@@ -5221,7 +5221,13 @@ namespace Tests.Linq
 			result.ShouldBe([3, 4]);
 		}
 
+		[ActiveIssue(3015, Configuration = TestProvName.AllSapHana, ErrorMessage = "sql syntax error: incorrect syntax near \"DELETE\"",
+			Details = "HANA will not take a DELETE driven by a CTE join.")]
+		[ActiveIssue(3015, Configuration = ProviderName.InformixDB2, ErrorTypeName = "IBM.Data.Db2.DB2Exception",
+			ErrorMessage = "CURSOR not on SELECT statement.",
+			Details = "Informix will not take a DELETE driven by a CTE join.")]
 		[Test]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
 		public void LeftJoinCteAntiJoinDeleteTest([CteContextSource(true, TestProvName.AllFirebird, ProviderName.DB2, TestProvName.AllMariaDB, TestProvName.AllClickHouse)] string context)
 		{
 			using var db = GetDataContext(context);
