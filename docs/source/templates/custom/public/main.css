@@ -145,6 +145,15 @@ body:has(.landing-hero) {
 	color: #0f172a;
 }
 
+/* btn-outline-light focuses with outline 0 and a near-white ring: invisible on the light hero */
+[data-bs-theme="light"] .landing-btn-secondary:focus-visible {
+	background: rgba(15,23,42,0.06);
+	color: #0f172a;
+	outline: 2px solid #4f46e5;
+	outline-offset: 2px;
+	box-shadow: none;
+}
+
 [data-bs-theme="light"] .landing-install {
 	background: #fff;
 	border-color: rgba(79,70,229,0.25);
@@ -721,6 +730,20 @@ header::before {
 	font-weight: 600;
 }
 
+/* docfx's own buttons (navbar toggler, icon links, theme picker, TOC toggle, code copy) are a .btn with no
+   variant: Bootstrap focuses them with outline 0 and a ring whose color is undefined, so nothing shows */
+.btn.border-0:focus-visible {
+	outline: 2px solid var(--bs-link-color);
+	outline-offset: 2px;
+}
+
+/* code blocks main.js makes focusable; inset, because the demo pane and the article pre clip outside */
+pre[tabindex]:focus-visible,
+pre > code[tabindex]:focus-visible {
+	outline: 2px solid var(--bs-link-color);
+	outline-offset: -2px;
+}
+
 article h1:not(.landing-title)::after {
 	content: "";
 	display: block;
@@ -765,7 +788,7 @@ article h3[data-uid] {
 	color: #312e81;
 }
 
-[data-bs-theme="light"] article :not(pre) > code {
+[data-bs-theme="light"] article :not(pre, .landing-install) > code {
 	padding: 0.1em 0.35em;
 	border-radius: 0.25rem;
 	background: #eef2ff;

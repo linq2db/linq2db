@@ -20,11 +20,15 @@ export default {
         }
 
         // WCAG fixes for docfx's own markup:
-        // - the theme picker is an <a> dropdown toggle without a role, so aria-expanded is not allowed on it;
+        // - the theme picker is an <a> dropdown toggle without a role or href: aria-expanded is not allowed
+        //   on it and Tab skips it; href="#" as on docfx's nav dropdowns (Bootstrap prevents the navigation);
         // - a code block that scrolls sideways must be reachable from the keyboard to be scrolled.
         const fixDropdowns = () => {
-            for (const a of document.querySelectorAll('a[data-bs-toggle="dropdown"]:not([role])'))
+            for (const a of document.querySelectorAll('a[data-bs-toggle="dropdown"]:not([role])')) {
                 a.setAttribute('role', 'button');
+                if (!a.hasAttribute('href'))
+                    a.setAttribute('href', '#');
+            }
         };
         new MutationObserver(fixDropdowns).observe(document.body, { childList: true, subtree: true });
         fixDropdowns();
@@ -38,7 +42,8 @@ export default {
                     code.removeAttribute('tabindex');
             }
         });
-        for (const code of document.querySelectorAll('pre > code'))
+        // article code scrolls in its <code>; the landing demo and steps scroll in a <pre> with no <code>
+        for (const code of document.querySelectorAll('pre > code, pre.demo-code, pre.landing-step-code'))
             scrollers.observe(code);
 
         // Copy button for the install command on the landing page
