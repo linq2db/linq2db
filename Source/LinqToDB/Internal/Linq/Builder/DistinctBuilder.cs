@@ -49,10 +49,15 @@ namespace LinqToDB.Internal.Linq.Builder
 					new ContextRefExpression(
 						methodCall.Method.GetGenericArguments()[0],
 						subQueryContext
-					)
+					),
+					BuildPurpose.Expression,
+					BuildFlags.ForSetProjection
 				);
 
 				SequenceHelper.EnsureNoErrors(sqlExpr);
+
+				// An eager-loaded collection is read by its keys, so they are DISTINCT columns too.
+				builder.BuildEagerLoadKeys(outerSubqueryContext, sqlExpr);
 				sqlExpr = builder.UpdateNesting(outerSubqueryContext, sqlExpr);
 			}
 
