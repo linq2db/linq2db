@@ -1069,9 +1069,9 @@ namespace Tests.Linq
 			}
 		}
 
-		[ActiveIssue(4469, Configurations = [TestProvName.AllSQLite], ErrorMessage = "should be{0}0.33333m{1}but was",
+		[ActiveIssue(4469, Configurations = [TestProvName.AllSQLite], ErrorMessage = "should be{0}0.3333m{1}but was",
 			Details = "the decimal division loses its scale on SQLite - the constant-versus-variable datatype difference #4469 reports.")]
-		[ActiveIssue(Configuration = TestProvName.AllFirebird, ErrorMessage = "should be{0}0.33333m{1}but was",
+		[ActiveIssue(Configuration = TestProvName.AllFirebird, ErrorMessage = "should be{0}0.3333m{1}but was",
 			Details = "Firebird gives a decimal division the sum of its operands' scales, so 1 / CAST(x AS Decimal(10, 0)) has scale 0 - as on master, where the operand was not cast at all.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
 		public void DivisionByIntegerConvertedToDecimalKeepsFraction([DataSources] string context)
@@ -1087,10 +1087,12 @@ namespace Tests.Linq
 				})
 				.Single();
 
+			// Four digits: MySQL and MariaDB give a decimal division four digits of scale more than the dividend's
+			// (div_precision_increment), so 1 / 3 is 0.3333 there.
 			using (Assert.EnterMultipleScope())
 			{
-				Math.Round(result.Implicit, 5).ShouldBe(0.33333m);
-				Math.Round(result.Cast, 5).ShouldBe(0.33333m);
+				Math.Round(result.Implicit, 4).ShouldBe(0.3333m);
+				Math.Round(result.Cast, 4).ShouldBe(0.3333m);
 			}
 		}
 
@@ -1181,7 +1183,9 @@ namespace Tests.Linq
 				result.Double.ShouldBe(1.5);
 				result.Decimal.ShouldBe(4.5m);
 				result.Sum.ShouldBe(3.5);
-				result.Divided!.Value.ShouldBe(0.5 / 3, 1e-9);
+				// MySQL computes the division in decimals, to five digits, when the client writes the double parameter
+				// into the command text as a literal (MySql.Data).
+				result.Divided!.Value.ShouldBe(0.5 / 3, 1e-4);
 			}
 
 			tb.Count(x => factor * x.Nullable > 1).ShouldBe(3);
