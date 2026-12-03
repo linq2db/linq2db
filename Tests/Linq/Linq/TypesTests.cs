@@ -1139,9 +1139,18 @@ namespace Tests.Linq
 				tb.Select(x => x.Value * 0.5).Single().ShouldBe(1.5, 1e-9);
 				tb.Select(x => x.Nullable * half).Single()!.Value.ShouldBe(1.5, 1e-9);
 				tb.Select(x => x.Small * 1.5).Single().ShouldBe(4.5, 1e-9);
-				tb.Select(x => x.Big * 0.5).Single().ShouldBe(1.5, 1e-9);
 				tb.Select(x => x.Value - half).Single().ShouldBe(2.5, 1e-9);
 			}
+		}
+
+		// Access has no 64-bit integer type: CREATE TABLE fails with "Syntax error in field definition".
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6526")]
+		public void FractionalValueBesideWidenedLongKeepsItsType([DataSources(TestProvName.AllNativeAccess, TestProvName.AccessLibRedMdb)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(NumberWideningLongTable.Data);
+
+			tb.Select(x => x.Big * 0.5).Single().ShouldBe(1.5, 1e-9);
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6526")]
@@ -1152,11 +1161,12 @@ namespace Tests.Linq
 			using var db = GetDataContext(context);
 			using var tb = db.CreateLocalTable(NumberWideningTable.Data);
 
+			// rounded: AseClient on .NET 11 reads 4.5 as 4.5000000000000002498001805395 (AseClient#240)
 			using (Assert.EnterMultipleScope())
 			{
-				tb.Select(x => x.Value * factor).Single().ShouldBe(4.5m);
-				tb.Select(x => x.Value * 1.5m).Single().ShouldBe(4.5m);
-				tb.Select(x => x.Value + 0.25m).Single().ShouldBe(3.25m);
+				Math.Round(tb.Select(x => x.Value * factor).Single(), 10).ShouldBe(4.5m);
+				Math.Round(tb.Select(x => x.Value * 1.5m).Single(), 10).ShouldBe(4.5m);
+				Math.Round(tb.Select(x => x.Value + 0.25m).Single(), 10).ShouldBe(3.25m);
 			}
 		}
 
@@ -1217,11 +1227,22 @@ namespace Tests.Linq
 			[Column]     public int   Value    { get; set; }
 			[Column]     public int?  Nullable { get; set; }
 			[Column]     public short Small    { get; set; }
-			[Column]     public long  Big      { get; set; }
 
 			public static readonly NumberWideningTable[] Data =
 			[
-				new() { Id = 1, Value = 3, Nullable = 3, Small = 3, Big = 3 },
+				new() { Id = 1, Value = 3, Nullable = 3, Small = 3 },
+			];
+		}
+
+		[Table]
+		sealed class NumberWideningLongTable
+		{
+			[PrimaryKey] public int  Id  { get; set; }
+			[Column]     public long Big { get; set; }
+
+			public static readonly NumberWideningLongTable[] Data =
+			[
+				new() { Id = 1, Big = 3 },
 			];
 		}
 	}
