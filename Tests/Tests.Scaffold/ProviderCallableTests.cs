@@ -220,6 +220,42 @@ namespace Tests.Scaffold
 				.ShouldBe(async ? 1 : 0);
 		}
 
+		// Firebird has no scaffold profile: procedure shape from the report (input p1, output v1) on PostgreSQL profile
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/4718")]
+		[ActiveIssue(4718, Details = "async procedure keeps output parameters in its signature", ErrorType = typeof(ShouldAssertException), ErrorMessage = "names.Count")]
+		public void AsyncProcedureOmitsOutputParametersFromSignature([Values] ScaffoldLanguage language)
+		{
+			var schema = ProviderProfile.PostgreSQL.CreateSchema();
+
+			schema.Procedures.Add(new StoredProcedure(
+				new SqlObjectName("Proc1", Schema: "public"),
+				null,
+				[
+					Param("p1", "integer"),
+					Param("v1", "integer", LinqToDB.Schema.ParameterDirection.Output),
+				],
+				null,
+				null,
+				new VoidResult()));
+
+			var model  = Build(nameof(AsyncProcedureOmitsOutputParametersFromSignature), language, ProviderProfile.PostgreSQL, schema);
+			var method = Methods(model, "Proc1Async")
+				.ShouldHaveSingleItem();
+
+			var names = method
+				.GetParameters()
+				.Select(static p => p.Name!)
+				.ToList();
+
+			names.Count.ShouldBe(3);
+			names
+				.Exists(static n => string.Equals(n, "p1", StringComparison.OrdinalIgnoreCase))
+				.ShouldBeTrue();
+			names
+				.Exists(static n => string.Equals(n, "v1", StringComparison.OrdinalIgnoreCase))
+				.ShouldBeFalse();
+		}
+
 		static IEnumerable<TestCaseData> FunctionCases()
 		{
 			foreach (var language in Enum.GetValues<ScaffoldLanguage>())
