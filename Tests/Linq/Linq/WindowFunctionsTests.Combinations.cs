@@ -904,6 +904,8 @@ namespace Tests.Linq
 		// Outer rows without a match read NULL for every window column.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6507")]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_LeadLag)]
+		// The t.Id % 2 == 0 term of the ON clause reads one side only, which YDB's JOIN ON does not accept.
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = "each equality predicate argument must depend on exactly one JOIN input")]
 		public void WindowSubqueryLeftJoinMethodNonMatching([SupportsAnalyticFunctionsContext] string context)
 		{
 			var data = WindowFunctionTestEntity.Seed();
@@ -932,6 +934,11 @@ namespace Tests.Linq
 
 		// UPDATE … FROM a left-joined window projection writes the values computed over the whole table.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6507")]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
+		[ActiveIssue(Configuration = TestProvName.AllAccessLibRed, ErrorTypeName = "System.InvalidOperationException",
+			ErrorMessage = "Column 'r.RowNumber' was not found",
+			Details = "no-issue: LibRed does not resolve a column of the joined derived table in the SET list of an UPDATE, where ACE accepts the statement. Re-check when a newer LibRed ships.")]
 		public void WindowSubqueryLeftJoinMethodUpdate([SupportsAnalyticFunctionsContext] string context)
 		{
 			var data = WindowFunctionTestEntity.Seed();
