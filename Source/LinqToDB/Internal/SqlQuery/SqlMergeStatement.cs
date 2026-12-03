@@ -46,7 +46,7 @@ namespace LinqToDB.Internal.SqlQuery
 		public string?                       Hint         { get; internal set; }
 		/// <summary>
 		/// When <see langword="true"/>, insert operations insert identity column values from the source
-		/// (set by <see cref="LinqExtensions.KeepIdentity{TTarget, TSource}(LinqToDB.Linq.IMergeableSource{TTarget, TSource})"/>).
+		/// (set by <see cref="LinqExtensions.KeepIdentity{TTarget, TSource}(LinqToDB.Linq.IMergeableOn{TTarget, TSource})"/>).
 		/// </summary>
 		public bool                          KeepIdentity { get; internal set; }
 		public SqlTableSource                Target       { get; private  set; }
