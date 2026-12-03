@@ -4403,6 +4403,9 @@ namespace Tests.Linq
 
 		#region Computed member of an eager-loaded child projection
 
+		// Without CTEs the union strategy falls back to KeyedQuery, which reads the child key from the child
+		// projection and fails on these (https://github.com/linq2db/linq2db/issues/6542).
+		[ActiveIssue(6542, Configurations = [TestProvName.AllAccess, TestProvName.AllSqlCe, TestProvName.AllSybase, TestProvName.AllMySql57], ErrorType = typeof(ArgumentException), ErrorMessage = "is not defined for type")]
 		[Test]
 		public void CteUnion_NestedKeyedByComputedMember(
 			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context,
@@ -4467,6 +4470,9 @@ namespace Tests.Linq
 			}
 		}
 
+		// Without CTEs the union strategy falls back to KeyedQuery, which reads the child key from the child
+		// projection and fails on these (https://github.com/linq2db/linq2db/issues/6542).
+		[ActiveIssue(6542, Configurations = [TestProvName.AllAccess, TestProvName.AllSqlCe, TestProvName.AllSybase, TestProvName.AllMySql57], ErrorType = typeof(ArgumentException), ErrorMessage = "is not defined for type")]
 		[Test]
 		public void CteUnion_NestedKeyedByComputedMemberNotProjected(
 			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context,
@@ -4530,6 +4536,9 @@ namespace Tests.Linq
 
 		// The nested collection is keyed by a member of the child projection that the child projection
 		// also selects, converted to another type.
+		// Without CTEs the union strategy falls back to KeyedQuery, which reads the child key from the child
+		// projection and fails on these (https://github.com/linq2db/linq2db/issues/6542).
+		[ActiveIssue(6542, Configurations = [TestProvName.AllAccess, TestProvName.AllSqlCe, TestProvName.AllSybase, TestProvName.AllMySql57], ErrorType = typeof(ArgumentException), ErrorMessage = "is not defined for type")]
 		[Test]
 		public void CteUnion_NestedKeyProjectedAsOtherType(
 			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context,
@@ -4601,12 +4610,14 @@ namespace Tests.Linq
 
 			// DISTINCT keeps every column of its select: a second column for K (or for the ChildID it is computed
 			// from) would return one row per child instead of one per distinct K.
+			// The remainder is taken off before dividing: C# truncates an integer division, but Oracle, MySQL, Access,
+			// ClickHouse, Informix and SAP HANA divide exactly, and a bare ChildID / 10 is a value of its own per child there.
 			var result = db.Parent
 				.Where(p => p.ParentID <= 5)
 				.Select(p => new
 				{
 					p.ParentID,
-					Children = db.Child.Where(c => c.ParentID == p.ParentID).Select(c => new { K = c.ChildID / 10 }).Distinct().ToList(),
+					Children = db.Child.Where(c => c.ParentID == p.ParentID).Select(c => new { K = (c.ChildID - c.ChildID % 10) / 10 }).Distinct().ToList(),
 				})
 				.ToList()
 				.OrderBy(r => r.ParentID)
@@ -4630,8 +4641,13 @@ namespace Tests.Linq
 			}
 		}
 
+		// The nested select reads a column of the child row, so CteUnion builds it as a correlated subquery.
+		// The providers without CTEs are left out: the union strategy falls back to KeyedQuery there, and KeyedQuery
+		// returns a wrong Next for this shape on every provider, a defect of its own outside CteUnion.
 		[Test]
-		public void CteUnion_NestedSelectInChildProjection([DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
+		[ThrowsRequiresCorrelatedSubquery]
+		public void CteUnion_NestedSelectInChildProjection(
+			[DataSources(true, TestProvName.AllAccess, TestProvName.AllSqlCe, TestProvName.AllSybase, TestProvName.AllMySql57, TestProvName.AllFirebirdLess3)] string context)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
 

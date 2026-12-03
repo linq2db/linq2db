@@ -1198,8 +1198,10 @@ namespace LinqToDB.Internal.Linq.Builder
 			// Build the UNION ALL mapper
 			try
 			{
+				// The combined query records why it cannot be built (a correlated subquery the provider does not
+				// support, say); that reason is the error to report.
 				if (!BuildQuery(unionQuery, info.CombinedSequence, queryParameter, ref harvesters!, []))
-					throw new LinqToDBException("Failed to build CteUnion combined query.");
+					throw unionQuery.ErrorExpression?.CreateException() ?? new LinqToDBException("Failed to build CteUnion combined query.");
 			}
 			catch (LinqToDBException) { throw; }
 			catch (Exception ex)
