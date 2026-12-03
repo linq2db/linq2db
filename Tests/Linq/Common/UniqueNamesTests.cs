@@ -116,7 +116,9 @@ namespace Tests.Common
 			for (var run = 0; run < 200; run++)
 			{
 				var items    = RandomItems(random, 60);
-				var expected = items.Select(i => new NamedItem { Name = i.Name, Default = i.Default }).ToList();
+				var expected = items
+					.Select(i => new NamedItem { Name = i.Name, Default = i.Default })
+					.ToList();
 
 				ProbingFromZero(expected, Validator, comparer);
 
@@ -130,8 +132,12 @@ namespace Tests.Common
 		[Test]
 		public void DigitLessAndDigitDefaultsOverOneBaseKeepTheirNames()
 		{
-			var items    = new[] { "t", "t1", "t", "t2", "t", "t1" }.Select(d => new NamedItem { Default = d }).ToList();
-			var expected = items.Select(i => new NamedItem { Name = i.Name, Default = i.Default }).ToList();
+			var items    = new[] { "t", "t1", "t", "t2", "t", "t1" }
+				.Select(d => new NamedItem { Default = d })
+				.ToList();
+			var expected = items
+				.Select(i => new NamedItem { Name = i.Name, Default = i.Default })
+				.ToList();
 
 			ProbingFromZero(expected, _ => true, StringComparer.Ordinal);
 
@@ -144,7 +150,9 @@ namespace Tests.Common
 		[Test, SkipCI, Performance]
 		public void SameDigitLessDefaultIsMadeUniqueInLinearTime()
 		{
-			var items = Enumerable.Range(0, 100_000).Select(_ => new NamedItem { Default = "cte" }).ToList();
+			var items = Enumerable.Range(0, 100_000)
+				.Select(_ => new NamedItem { Default = "cte" })
+				.ToList();
 
 			var stopwatch = Stopwatch.StartNew();
 
