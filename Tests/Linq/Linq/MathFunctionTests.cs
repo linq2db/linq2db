@@ -1296,9 +1296,9 @@ namespace Tests.Linq
 
 		// Rounding a computed value must leave it in its inferred type, on every branch of a runtime precision's CASE and
 		// on the constant path, or YQL rejects the IF and the addition.
-		[ActiveIssue(6055, Configuration = TestProvName.AllYdb, SkipForNonLinqService = true,
+		[ActiveIssue(6056, Configuration = TestProvName.AllYdb, SkipForNonLinqService = true,
 			ErrorTypeName = "Grpc.Core.RpcException", ErrorMessage = "Failed to convert type: Decimal(35,13) to Decimal(22,13)",
-			Details = "LinqServiceSerializer drops SqlBinaryExpression's precision/scale, so the server folds the non-mandatory narrowing casts")]
+			Details = "A Transform rebuild on the remote path gives the typed division its CLR type only, so the non-mandatory narrowing cast over it is folded")]
 		[Test]
 		public void Round29([IncludeDataSources(true, TestProvName.AllYdb)] string context)
 		{
@@ -1354,9 +1354,6 @@ namespace Tests.Linq
 		// A computed Decimal is inferred Decimal(22,9), while YQL computes it in the operands' type (H + H is
 		// Decimal(20,12)), so a work type of the inferred scale would round its extra digits first. K, W and T sit on
 		// the work type's scale for their path, H13 on its integer digits.
-		[ActiveIssue(6055, Configuration = TestProvName.AllYdb, SkipForNonLinqService = true,
-			ErrorTypeName = "Grpc.Core.RpcException", ErrorMessage = "Value does not fit into decimal",
-			Details = "LinqServiceSerializer drops SqlBinaryExpression's precision/scale, so the server folds the narrowing cast and the result keeps the work type")]
 		[Test]
 #pragma warning disable NUnit4001
 		public void Round30([IncludeDataSources(true, TestProvName.AllYdb)] string context, [Values(MidpointRounding.ToEven, MidpointRounding.AwayFromZero)] MidpointRounding mp)
@@ -1433,9 +1430,9 @@ namespace Tests.Linq
 			sums.ShouldBe(expectedSums);
 		}
 
-		[ActiveIssue(6055, Configuration = TestProvName.AllYdb, SkipForNonLinqService = true,
+		[ActiveIssue(6056, Configuration = TestProvName.AllYdb, SkipForNonLinqService = true,
 			ErrorTypeName = "Grpc.Core.RpcException", ErrorMessage = "Failed to convert type: Decimal(35,13) to Decimal(22,13)",
-			Details = "LinqServiceSerializer drops SqlBinaryExpression's precision/scale, so the server folds the non-mandatory narrowing casts")]
+			Details = "A Transform rebuild on the remote path gives the typed division its CLR type only, so the non-mandatory narrowing cast over it is folded")]
 		[Test]
 #pragma warning disable NUnit4001
 		public void Round31([IncludeDataSources(true, TestProvName.AllYdb)] string context, [Values(MidpointRounding.ToEven, MidpointRounding.AwayFromZero)] MidpointRounding mp)
@@ -1582,9 +1579,9 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		[ActiveIssue(6055, Configuration = TestProvName.AllYdb, SkipForNonLinqService = true,
+		[ActiveIssue(6056, Configuration = TestProvName.AllYdb, SkipForNonLinqService = true,
 			ErrorTypeName = "Grpc.Core.RpcException", ErrorMessage = "Failed to convert type: Decimal(35,13) to Decimal(22,13)",
-			Details = "LinqServiceSerializer drops SqlBinaryExpression's precision/scale, so the server folds the non-mandatory narrowing casts")]
+			Details = "A Transform rebuild on the remote path gives the typed division its CLR type only, so the non-mandatory narrowing cast over it is folded")]
 		[Test]
 		// reads the full shape's table through another entity, a table name that entity does not map
 		[RejectedWhenUntrusted(RemoteRejectionReason.TextNotInCatalog, SqlTextKind.TableName)]
@@ -1617,9 +1614,6 @@ namespace Tests.Linq
 			AssertQuery(query, ByNullableValue);
 		}
 
-		[ActiveIssue(6055, Configuration = TestProvName.AllYdb, SkipForNonLinqService = true,
-			ErrorTypeName = "Grpc.Core.RpcException", ErrorMessage = "Value does not fit into decimal",
-			Details = "LinqServiceSerializer drops SqlBinaryExpression's precision/scale, so the server folds the narrowing cast and the result keeps the work type")]
 		[Test]
 		// reads the full shape's table through another entity, a table name that entity does not map
 		[RejectedWhenUntrusted(RemoteRejectionReason.TextNotInCatalog, SqlTextKind.TableName)]

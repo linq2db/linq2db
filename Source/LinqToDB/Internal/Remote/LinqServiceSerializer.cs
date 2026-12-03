@@ -1308,7 +1308,7 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 						{
 							var elem = (SqlBinaryExpression)e;
 
-							Append(elem.SystemType);
+							Append(elem.Type);
 							Append(elem.Expr1);
 							Append(elem.Operation);
 							Append(elem.Expr2);
@@ -1321,7 +1321,7 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 						{
 							var elem = (SqlUnaryExpression)e;
 
-							Append(elem.SystemType);
+							Append(elem.Type);
 							Append(elem.Expr);
 							Append((int)elem.Operation);
 							Append(elem.Precedence);
@@ -2588,14 +2588,14 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 
 					case QueryElementType.SqlBinaryExpression :
 						{
-							var systemType = ReadType(RemoteTypeRole.DataType)!;
+							var dbType     = ReadDbDataType();
 							var expr1      = Read<ISqlExpression>()!;
 							var operation  = ReadString()!;
 							var expr2      = Read<ISqlExpression>()!;
 							var precedence = ReadInt();
 
 							#pragma warning disable LINQ2DB0007 // wire text, checked by RemoteQueryValidator after deserialization
-							obj = new SqlBinaryExpression(systemType, expr1, operation, expr2, precedence);
+							obj = new SqlBinaryExpression(dbType, expr1, operation, expr2, precedence);
 							#pragma warning restore LINQ2DB0007
 
 							break;
@@ -2603,12 +2603,12 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 
 					case QueryElementType.SqlUnaryExpression:
 					{
-						var systemType = ReadType(RemoteTypeRole.DataType)!;
+						var dbType     = ReadDbDataType();
 						var expr       = Read<ISqlExpression>()!;
 						var operation  = ReadEnum<SqlUnaryOperation>();
 						var precedence = ReadInt();
 
-						obj = new SqlUnaryExpression(systemType, expr, operation, precedence);
+						obj = new SqlUnaryExpression(dbType, expr, operation, precedence);
 
 						break;
 					}

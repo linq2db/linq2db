@@ -148,38 +148,68 @@ namespace Tests.Linq
 		{
 			using var db = NewContext();
 
+			// The cap is lowered only after the fill. An add that takes the count over the cap
+			// queues a trim on the thread pool, which would race with the assertions below; the
+			// long sweep interval keeps the periodic sweep from being queued as well. The trim
+			// under test is the synchronous RunSweepNow one.
 			var cache = new QueryCache
 			{
-				IdleTimeoutOverride = TimeSpan.FromHours(1),
-				MaxEntriesOverride  = 50,
+				IdleTimeoutOverride   = TimeSpan.FromHours(1),
+				SweepIntervalOverride = TimeSpan.FromHours(1),
 			};
 
-			// Spread adds across multiple ResultType values. Each ResultType produces a
-			// distinct bucket key (chain hash for Constant<int> is identical, but ResultType
-			// is part of the key), so 8 distinct result types × N adds each = 8 buckets,
-			// each well under BucketCap=16. Total entries grows past MaxEntries=50.
+			// Each ResultType gets its own bucket (chain hash for Constant<int> is identical, but
+			// ResultType is part of the key). The buckets are filled one after another, 12 entries
+			// each (under BucketCap=16), so the first four buckets hold the oldest 48 of 96 entries.
 			Type[] resultTypes =
 			{
 				typeof(int), typeof(long), typeof(double), typeof(string),
 				typeof(float), typeof(decimal), typeof(byte), typeof(short),
 			};
 
-			for (var i = 0; i < 100; i++)
+			const int entriesPerType = 12;
+
+			var seed = 0;
+
+			foreach (var resultType in resultTypes)
 			{
-				var resultType = resultTypes[i % resultTypes.Length];
-				var queryType  = typeof(Query<>).MakeGenericType(resultType);
-				var query      = (Query)Activator.CreateInstance(queryType, db)!;
-				cache.TryAdd(resultType, db, query, Expr(i), QueryFlags.None);
+				// Trim order follows the add timestamp: wait for it to advance, so no entry of this
+				// bucket ties with an entry of the previous one.
+				var previous = System.Diagnostics.Stopwatch.GetTimestamp();
+
+				while (System.Diagnostics.Stopwatch.GetTimestamp() == previous)
+				{
+					Thread.SpinWait(1);
+				}
+
+				var queryType = typeof(Query<>).MakeGenericType(resultType);
+
+				for (var i = 0; i < entriesPerType; i++)
+				{
+					var query = (Query)Activator.CreateInstance(queryType, db)!;
+					cache.TryAdd(resultType, db, query, Expr(seed++), QueryFlags.None);
+				}
 			}
 
-			// Sanity: we crossed the cap before the trim.
-			cache.ApproximateEntryCount.ShouldBeGreaterThan(50L,
-				"workload should populate enough entries to exceed MaxEntriesOverride before trim");
+			cache.ApproximateEntryCount.ShouldBe(96L,
+				"every add should land while the cap is not lowered yet");
+
+			cache.MaxEntriesOverride = 48;
 
 			cache.RunSweepNow();
 
-			cache.ApproximateEntryCount.ShouldBeLessThanOrEqualTo(50L,
+			var survivors = new int[resultTypes.Length];
+
+			for (var i = 0; i < resultTypes.Length; i++)
+			{
+				survivors[i] = cache.CountEntriesInBucket(resultTypes[i], db, Expr(0), QueryFlags.None);
+			}
+
+			cache.ApproximateEntryCount.ShouldBe(48L,
 				"global cap should trim back to MaxEntriesOverride");
+
+			survivors.ShouldBe(new[] { 0, 0, 0, 0, 12, 12, 12, 12 },
+				"global cap should trim the oldest entries first");
 		}
 
 		[Test]
