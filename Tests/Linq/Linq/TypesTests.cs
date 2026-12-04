@@ -1017,6 +1017,8 @@ namespace Tests.Linq
 		// literal is written as 1), and int.MaxValue * (long)x.Value an int overflow. Beside a floating or decimal
 		// operand the database promotes the integer itself, and a cast must not narrow it.
 
+		// Access through Microsoft's drivers rejects the BigInt column of WideningOperandTable in CREATE TABLE, and LibRed cannot
+		// store it in an MDB file.
 		[ActiveIssue(Configuration = TestProvName.AllMySql57, ErrorMessage = "should be within{0}1E-09d",
 			Details = "no-issue: MySQL 5.7 has no CAST AS DOUBLE, so the widening is written as DECIMAL(29, 10), and a decimal division keeps four digits of scale (0.3333) - as on master, where 1 / x.Int gives 0.3333 too.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
@@ -1046,6 +1048,8 @@ namespace Tests.Linq
 			}
 		}
 
+		// Access through Microsoft's drivers rejects the BigInt column of WideningOperandTable in CREATE TABLE, and LibRed cannot
+		// store it in an MDB file.
 		[ActiveIssue(Configuration = TestProvName.AllMySql57, ErrorMessage = "should be within{0}1E-09d",
 			Details = "no-issue: MySQL 5.7 has no CAST AS DOUBLE, so the widening is written as DECIMAL(29, 10), and a decimal division keeps four digits of scale (0.3333) - as on master, where 1 / x.Int gives 0.3333 too.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
@@ -1073,6 +1077,8 @@ namespace Tests.Linq
 			}
 		}
 
+		// Access through Microsoft's drivers rejects the BigInt column of WideningOperandTable in CREATE TABLE, and LibRed cannot
+		// store it in an MDB file.
 		[ActiveIssue(4469, Configurations = [TestProvName.AllSQLite], ErrorMessage = "should be{0}0.3333m{1}but was",
 			Details = "the decimal division loses its scale on SQLite - the constant-versus-variable datatype difference #4469 reports.")]
 		[ActiveIssue(Configuration = TestProvName.AllFirebird, ErrorMessage = "should be{0}0.3333m{1}but was",
@@ -1104,10 +1110,12 @@ namespace Tests.Linq
 			}
 		}
 
-		// Access is left out entirely: an ACCDB stores the BigInt column, but Access writes no numeric cast, so the product
-		// stays a 32-bit integer and overflows - the same SQL as without the widening.
+		// Access through Microsoft's drivers rejects the BigInt column of WideningOperandTable in CREATE TABLE, and LibRed cannot
+		// store it in an MDB file. An ACCDB stores it, but Access writes no numeric cast, so the product stays a 32-bit integer
+		// and overflows - the same SQL as without the widening.
+		[ThrowsForProvider(typeof(OverflowException), TestProvName.AccessLibRedAccdb)]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
-		public void MultiplicationByIntegerConvertedToLongDoesNotOverflow([DataSources(TestProvName.AllAccess)] string context)
+		public void MultiplicationByIntegerConvertedToLongDoesNotOverflow([DataSources(TestProvName.AllNativeAccess, TestProvName.AccessLibRedMdb)] string context)
 		{
 			using var db = GetDataContext(context);
 			using var tb = db.CreateLocalTable(WideningOperandTable.Data);
@@ -1119,6 +1127,8 @@ namespace Tests.Linq
 			result.ShouldBe(int.MaxValue * 3L);
 		}
 
+		// Access through Microsoft's drivers rejects the BigInt column of WideningOperandTable in CREATE TABLE, and LibRed cannot
+		// store it in an MDB file.
 		[ActiveIssue(Configuration = TestProvName.AllMySql57, ErrorMessage = "should be within{0}1E-09d",
 			Details = "no-issue: MySQL 5.7 has no CAST AS DOUBLE, so the widening is written as DECIMAL(29, 10), and a decimal division keeps four digits of scale (0.3333) - as on master, where 1 / x.Int gives 0.3333 too.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
