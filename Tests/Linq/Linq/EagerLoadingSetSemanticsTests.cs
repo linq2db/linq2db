@@ -525,7 +525,8 @@ namespace Tests.Linq
 		// rebuilt there from the operands of the computed member, and the operand joins the DISTINCT list.
 		// The member stays the bare c.Id / 10 here: the ordering is rebuilt from that form, not from the one with the
 		// remainder taken off. Where the division is exact (see the note above AllKeys), the rows are wrong for that
-		// reason too. The providers without CTEs run the KeyedQuery fallback, which the test above covers.
+		// reason too. Access, SQL CE, Sybase, MySQL 5.7 and Firebird before 3.0 are out: they have no CTEs, so they run the
+		// KeyedQuery fallback, which the test above covers.
 		[Test]
 		[ActiveIssue(Details = "CteUnion: an ordering over a computed DISTINCT member is rebuilt from its operands in the parent CTE", ErrorType = typeof(ShouldAssertException))]
 		public void DistinctComputedMemberThenOrderByThenCollectionCteUnion(
