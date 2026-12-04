@@ -5,12 +5,14 @@
 #   docs build depends on. The check is decided inside the workflow rather than by a `paths:` filter, so a
 #   PR that does not touch them reports the build as skipped - which satisfies a required check - instead
 #   of leaving it pending. If the detection itself fails, the build runs.
-# - release published: build the release tag and deploy it. Prereleases are skipped so they never
-#   replace the stable site; that includes a -suffixed tag (v6.0.0-rc.1), as those are published without
-#   GitHub's prerelease flag. A release whose tag predates this file has no run at all, as the workflow
-#   is read from the tag's tree.
+# - release published: build the release tag and deploy it, prereleases included, but only when no v* tag
+#   has a higher base version (the `latest` job): the site is one snapshot published with rsync --delete,
+#   so deploying an older line's tree would delete the release-notes pages of every newer version, which
+#   packages link to. A release whose tag predates this file has no run at all, as the workflow is read
+#   from the tag's tree.
 # - workflow_dispatch: rebuild the dispatch ref; `deploy` publishes it, which the `docs` environment
-#   allows only from a v* tag (gh workflow run docs.yml --ref v<ver> -f deploy=true).
+#   allows only from a v* tag (gh workflow run docs.yml --ref v<ver> -f deploy=true). `guard_tag` only
+#   runs the `latest` check for that tag and logs its answer; it changes nothing else.
 #
 # Actions are pinned by SHA and limited to GitHub-owned ones, matching the repository's
 # `allowed_actions: selected` + `github_owned_allowed` policy.
@@ -26,6 +28,10 @@ on:
         description: Publish the built site to linq2db.github.io (allowed from a v* tag only).
         type: boolean
         default: false
+      guard_tag:
+        description: Diagnostic - evaluate the release guard for this tag (e.g. v6.7.0) and log the result.
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -61,13 +67,44 @@ jobs:
             echo "docs=false" >> "$GITHUB_OUTPUT"
           fi
 
+  latest:
+    name: Check the release is the highest version
+    if: ${{ github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.guard_tag != '') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      deploy: ${{ steps.check.outputs.deploy }}
+    steps:
+      - id: check
+        env:
+          TAG: ${{ github.event.release.tag_name || inputs.guard_tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          # fail closed: a failing ls-remote (or an empty tag list) fails the job, so the build is skipped
+          set -o pipefail
+          # base version: no leading v, no -suffix (a stable release after its own rc has the same base)
+          base() { sed -E 's/^v//; s/-.*$//'; }
+          tags=$(git ls-remote --tags "https://github.com/$REPO" 'v*' | sed -E 's#^.*refs/tags/##; s#\^\{\}$##')
+          if [ -z "$tags" ]; then echo "::error::no v* tags read"; exit 1; fi
+          mine=$(printf '%s\n' "$TAG" | base)
+          highest=$( { printf '%s\n' "$tags" | base; printf '%s\n' "$mine"; } | sort -V | tail -n 1)
+          if [ "$highest" = "$mine" ]; then deploy=true; else deploy=false; fi
+          echo "tag=$TAG base=$mine highest=$highest deploy=$deploy"
+          echo "deploy=$deploy" >> "$GITHUB_OUTPUT"
+
   build:
     name: Build docs
-    needs: changes
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.docs == 'true') && (github.event_name != 'release' || (!github.event.release.prerelease && !contains(github.event.release.tag_name, '-'))) }}
+    needs: [changes, latest]
+    # a release builds (and deploys) only when `latest` says so; a failed or skipped `latest` leaves the output empty
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.docs == 'true') && (github.event_name != 'release' || needs.latest.outputs.deploy == 'true') }}
     runs-on: windows-2025
     timeout-minutes: 120
     steps:
+      - name: Release guard
+        env:
+          GUARD: ${{ needs.latest.result }}/${{ needs.latest.outputs.deploy }}
+        run: echo "latest job result/deploy = $env:GUARD"
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # SDK selection is global.json's job (see build.yml). 11.x alone: docfx is a net11.0 app and loads the
