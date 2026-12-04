@@ -5014,7 +5014,10 @@ namespace Tests.Linq
 
 		static CteNullTestRow[] CteNullTestSeed(int from, int to)
 		{
-			return Enumerable.Range(from, to - from + 1).Select(i => new CteNullTestRow { Id = i, Value = i * 10 }).ToArray();
+			return Enumerable
+				.Range(from, to - from + 1)
+				.Select(i => new CteNullTestRow { Id = i, Value = i * 10 })
+				.ToArray();
 		}
 
 		[Test]
@@ -5024,8 +5027,12 @@ namespace Tests.Linq
 			using var t1 = db.CreateLocalTable("CteNullTestA", CteNullTestSeed(1, 3));
 			using var t2 = db.CreateLocalTable("CteNullTestB", CteNullTestSeed(2, 4));
 
-			var a = t1.Select(e => new CteNullTestKey { Id = e.Id }).AsCte("a");
-			var b = t2.Select(e => new CteNullTestKey { Id = e.Id }).AsCte("b");
+			var a = t1
+				.Select(e => new CteNullTestKey { Id = e.Id })
+				.AsCte("a");
+			var b = t2
+				.Select(e => new CteNullTestKey { Id = e.Id })
+				.AsCte("b");
 
 			var result = a
 				.FullJoin(b, (x, y) => x.Id == y.Id, (x, y) => new
@@ -5038,9 +5045,15 @@ namespace Tests.Linq
 				.OrderBy(r => r.Id)
 				.ToList();
 
-			result.Select(r => r.Id).ShouldBe([1, 2, 3, 4]);
-			result.Select(r => r.HasX).ShouldBe([true, true, true, false]);
-			result.Select(r => r.HasY).ShouldBe([false, true, true, true]);
+			result
+				.Select(r => r.Id)
+				.ShouldBe([1, 2, 3, 4]);
+			result
+				.Select(r => r.HasX)
+				.ShouldBe([true, true, true, false]);
+			result
+				.Select(r => r.HasY)
+				.ShouldBe([false, true, true, true]);
 		}
 
 		[Test]
@@ -5060,8 +5073,12 @@ namespace Tests.Linq
 				.OrderBy(r => r.Id)
 				.ToList();
 
-			result.Select(r => r.Id).ShouldBe([1, 2, 3, 4]);
-			result.Select(r => r.Value).ShouldBe([10, 40, 60, 40]);
+			result
+				.Select(r => r.Id)
+				.ShouldBe([1, 2, 3, 4]);
+			result
+				.Select(r => r.Value)
+				.ShouldBe([10, 40, 60, 40]);
 		}
 
 		[Test]
@@ -5071,7 +5088,9 @@ namespace Tests.Linq
 			using var t1 = db.CreateLocalTable("CteNullTestA", CteNullTestSeed(1, 4));
 			using var t2 = db.CreateLocalTable("CteNullTestB", CteNullTestSeed(1, 2));
 
-			var tier = t2.Select(e => new CteNullTestKey { Id = e.Id }).AsCte("tier");
+			var tier = t2
+				.Select(e => new CteNullTestKey { Id = e.Id })
+				.AsCte("tier");
 
 			var result =
 				(
@@ -5083,7 +5102,9 @@ namespace Tests.Linq
 				.OrderBy(r => r.Id)
 				.ToList();
 
-			result.Select(r => r.Missing).ShouldBe([0, 0, 1, 1]);
+			result
+				.Select(r => r.Missing)
+				.ShouldBe([0, 0, 1, 1]);
 		}
 
 		[Test]
@@ -5093,7 +5114,9 @@ namespace Tests.Linq
 			using var t1 = db.CreateLocalTable("CteNullTestA", CteNullTestSeed(1, 4));
 			using var t2 = db.CreateLocalTable("CteNullTestB", CteNullTestSeed(1, 2));
 
-			var tier = t2.Select(e => new CteNullTestNullableKey { Id = e.Id }).AsCte("tier");
+			var tier = t2
+				.Select(e => new CteNullTestNullableKey { Id = e.Id })
+				.AsCte("tier");
 
 			var result =
 				(
@@ -5105,7 +5128,9 @@ namespace Tests.Linq
 				.OrderBy(r => r.Id)
 				.ToList();
 
-			result.Select(r => r.Missing).ShouldBe([0, 0, 1, 1]);
+			result
+				.Select(r => r.Missing)
+				.ShouldBe([0, 0, 1, 1]);
 		}
 
 		[Test]
@@ -5127,8 +5152,12 @@ namespace Tests.Linq
 				.OrderBy(r => r.Id)
 				.ToList();
 
-			result.Select(r => r.Missing).ShouldBe([0, 0, 1, 1]);
-			result.Select(r => r.Value).ShouldBe([10, 20, -1, -1]);
+			result
+				.Select(r => r.Missing)
+				.ShouldBe([0, 0, 1, 1]);
+			result
+				.Select(r => r.Value)
+				.ShouldBe([10, 20, -1, -1]);
 		}
 
 		[Test]
@@ -5138,7 +5167,9 @@ namespace Tests.Linq
 			using var t1 = db.CreateLocalTable("CteNullTestA", CteNullTestSeed(1, 4));
 			using var t2 = db.CreateLocalTable("CteNullTestB", CteNullTestSeed(1, 2));
 
-			var tier = t2.Select(e => new CteNullTestKey { Id = e.Id }).AsCte("tier");
+			var tier = t2
+				.Select(e => new CteNullTestKey { Id = e.Id })
+				.AsCte("tier");
 
 			var result = tier
 				.RightJoin(t1, (k, o) => k.Id == o.Id, (k, o) => new { o.Id, Missing = k == null ? 1 : 0 })
@@ -5146,7 +5177,9 @@ namespace Tests.Linq
 				.OrderBy(r => r.Id)
 				.ToList();
 
-			result.Select(r => r.Missing).ShouldBe([0, 0, 1, 1]);
+			result
+				.Select(r => r.Missing)
+				.ShouldBe([0, 0, 1, 1]);
 		}
 
 		// The raw SQL has no FROM clause, which Oracle, Firebird, DB2 and Informix reject, so the FromSql tests run
@@ -5160,7 +5193,9 @@ namespace Tests.Linq
 			using var db = GetDataContext(context);
 			using var t1 = db.CreateLocalTable("CteNullTestA", CteNullTestSeed(1, 4));
 
-			var tier = db.FromSql<CteNullTestKey>(CteNullTestFromSql).AsCte("tier");
+			var tier = db
+				.FromSql<CteNullTestKey>(CteNullTestFromSql)
+				.AsCte("tier");
 
 			var result =
 				(
@@ -5172,7 +5207,9 @@ namespace Tests.Linq
 				.OrderBy(r => r.Id)
 				.ToList();
 
-			result.Select(r => r.Missing).ShouldBe([0, 0, 1, 1]);
+			result
+				.Select(r => r.Missing)
+				.ShouldBe([0, 0, 1, 1]);
 		}
 
 		// A nullable key makes the null test use a marker column; this shape was not affected.
@@ -5182,7 +5219,9 @@ namespace Tests.Linq
 			using var db = GetDataContext(context);
 			using var t1 = db.CreateLocalTable("CteNullTestA", CteNullTestSeed(1, 4));
 
-			var tier = db.FromSql<CteNullTestNullableKey>(CteNullTestFromSql).AsCte("tier");
+			var tier = db
+				.FromSql<CteNullTestNullableKey>(CteNullTestFromSql)
+				.AsCte("tier");
 
 			var result =
 				(
@@ -5194,7 +5233,9 @@ namespace Tests.Linq
 				.OrderBy(r => r.Id)
 				.ToList();
 
-			result.Select(r => r.Missing).ShouldBe([0, 0, 1, 1]);
+			result
+				.Select(r => r.Missing)
+				.ShouldBe([0, 0, 1, 1]);
 		}
 
 		[Test]
@@ -5204,7 +5245,9 @@ namespace Tests.Linq
 			using var t1 = db.CreateLocalTable("CteNullTestA", CteNullTestSeed(1, 4));
 			using var t2 = db.CreateLocalTable("CteNullTestB", CteNullTestSeed(1, 2));
 
-			var tier = t2.Select(e => new CteNullTestKey { Id = e.Id }).AsCte("tier");
+			var tier = t2
+				.Select(e => new CteNullTestKey { Id = e.Id })
+				.AsCte("tier");
 
 			var result =
 				(
@@ -5233,7 +5276,9 @@ namespace Tests.Linq
 			using var t1 = db.CreateLocalTable("CteNullTestA", CteNullTestSeed(1, 4));
 			using var t2 = db.CreateLocalTable("CteNullTestB", CteNullTestSeed(1, 2));
 
-			var tier = t2.Select(e => new CteNullTestKey { Id = e.Id }).AsCte("tier");
+			var tier = t2
+				.Select(e => new CteNullTestKey { Id = e.Id })
+				.AsCte("tier");
 
 			(
 				from o in t1
@@ -5243,7 +5288,11 @@ namespace Tests.Linq
 			)
 			.Delete();
 
-			t1.Select(o => o.Id).ToList().OrderBy(id => id).ShouldBe([1, 2]);
+			t1
+				.Select(o => o.Id)
+				.ToList()
+				.OrderBy(id => id)
+				.ShouldBe([1, 2]);
 		}
 
 		[Test]
@@ -5253,7 +5302,9 @@ namespace Tests.Linq
 			using var t1 = db.CreateLocalTable("CteNullTestA", CteNullTestSeed(1, 4));
 
 			var tier = db.GetCte<CteNullTestKey>(cte =>
-				t1.Where(e => e.Id == 1).Select(e => new CteNullTestKey { Id = e.Id })
+				t1
+					.Where(e => e.Id == 1)
+					.Select(e => new CteNullTestKey { Id = e.Id })
 					.Concat(
 						from c in cte
 						where c.Id < 2
@@ -5270,7 +5321,9 @@ namespace Tests.Linq
 				.OrderBy(r => r.Id)
 				.ToList();
 
-			result.Select(r => r.Missing).ShouldBe([0, 0, 1, 1]);
+			result
+				.Select(r => r.Missing)
+				.ShouldBe([0, 0, 1, 1]);
 		}
 	}
 }
