@@ -293,7 +293,7 @@ namespace Tests.xUpdate
 				.ShouldBe([existingId, sourceId + existingId + 100]);
 		}
 
-		// a failed conversion (245) aborts the batch
+		// a failed conversion (245) aborts the batch. SQL Server only: error 245 is SQL Server's, and 2008 is where MERGE starts.
 		[Test]
 		public async Task ExplicitIdentityInsert_BatchAbortingError_ResetsIdentityInsert(
 			[IncludeDataSources(TestProvName.AllSqlServer2008Plus)] string context,
