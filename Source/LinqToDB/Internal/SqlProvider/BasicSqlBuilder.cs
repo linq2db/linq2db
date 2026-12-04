@@ -223,6 +223,8 @@ namespace LinqToDB.Internal.SqlProvider
 		public void BuildSql(SqlStatement statement, StringBuilder sb, ISqlBuilderRenderContext renderContext, AliasesContext aliases, NullabilityContext? nullabilityContext,
 			int startIndent = 0)
 		{
+			PerfInject.Burn();
+
 			AliasesContext = aliases;
 
 			var columnAliasMode = ColumnAliasMode.CompareFieldNames;
