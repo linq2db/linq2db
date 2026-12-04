@@ -1140,12 +1140,10 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		#region NULL element of a scalar source
-
 		// A NULL element is a NULL value of the source column, not a missing record. `k == null` must stay a test on
 		// that column: folding it to false would silently drop the NULL rows.
 		[Test]
-		public void NullableScalarSourceWithNull([DataSources(TestProvName.AllNativeAccess, ProviderName.DB2, TestProvName.AllInformix)] string context, [Values] bool nullFirst)
+		public void NullableScalarSourceWithNull([DataSources] string context, [Values] bool nullFirst)
 		{
 			int?[] keys = nullFirst ? [null, 1, 3] : [1, null, 3];
 
@@ -1176,7 +1174,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		public void NullableScalarSourceAllNull([DataSources(TestProvName.AllNativeAccess, ProviderName.DB2, TestProvName.AllInformix)] string context)
+		public void NullableScalarSourceAllNull([DataSources] string context)
 		{
 			int?[] keys = [null, null];
 
@@ -1201,7 +1199,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		public void StringScalarSourceWithNull([DataSources(TestProvName.AllNativeAccess, ProviderName.DB2, TestProvName.AllInformix)] string context, [Values] bool nullFirst)
+		public void StringScalarSourceWithNull([DataSources] string context, [Values] bool nullFirst)
 		{
 			string?[] names = nullFirst ? [null, "John", "Jane"] : ["John", null, "Jane"];
 
@@ -1232,7 +1230,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		public void NullableScalarSourceCount([DataSources(TestProvName.AllNativeAccess, ProviderName.DB2, TestProvName.AllInformix)] string context)
+		public void NullableScalarSourceCount([DataSources] string context)
 		{
 			int?[] keys = [null, 1, null];
 
@@ -1250,7 +1248,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		public void StringScalarSourceIsNullOrEmpty([DataSources(TestProvName.AllNativeAccess, ProviderName.DB2, TestProvName.AllInformix)] string context)
+		public void StringScalarSourceIsNullOrEmpty([DataSources] string context)
 		{
 			string?[] names = ["a", null, ""];
 
@@ -1264,7 +1262,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		public void EntitySourceWithNullRecord([DataSources(TestProvName.AllNativeAccess, ProviderName.DB2, TestProvName.AllInformix)] string context)
+		public void EntitySourceWithNullRecord([DataSources] string context)
 		{
 			NullableRow[] rows =
 			[
@@ -1281,8 +1279,6 @@ namespace Tests.Linq
 
 			Assert.That(() => query.ToList(), Throws.TypeOf<LinqToDBException>().With.Message.Contains("cannot hold null records"));
 		}
-
-		#endregion
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/3847")]
 		public void DictionaryAsQueryableInProjectionSubqueries([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllPostgreSQL)] string configuration)

@@ -4401,8 +4401,6 @@ namespace Tests.Linq
 			return name + "#" + id.ToString(System.Globalization.CultureInfo.InvariantCulture);
 		}
 
-		#region NULL parent key — the parent gets the children its predicate matches, not an exception
-
 		[Table]
 		sealed class NullKeyParent
 		{
@@ -4463,7 +4461,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void CteUnion_NullableParentKey(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context,
+			[DataSources(true)] string context,
 			[Values(EagerLoadingStrategy.CteUnion, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
@@ -4520,7 +4518,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		public void CteUnion_CompositeParentKeyWithNullMember([DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
+		public void CteUnion_CompositeParentKeyWithNullMember([DataSources(true)] string context)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
 
@@ -4543,7 +4541,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		public void CteUnion_NestedNullableKey([DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
+		public void CteUnion_NestedNullableKey([DataSources(true)] string context)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
 
@@ -4596,7 +4594,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void CteUnion_NullParentKeyMatchesNullChildKey(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context,
+			[DataSources(true)] string context,
 			[Values(CompareNulls.LikeClr, CompareNulls.LikeSql)] CompareNulls compareNulls,
 			[Values(EagerLoadingStrategy.CteUnion, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
 		{
@@ -4650,7 +4648,7 @@ namespace Tests.Linq
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "non-field expression with LATERAL",
 			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
 		public void KeyedQuery_NullStringParentKeyWithTake(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context,
+			[DataSources(true)] string context,
 			[Values(CompareNulls.LikeClr, CompareNulls.LikeSql)] CompareNulls compareNulls,
 			[Values(EagerLoadingStrategy.CteUnion, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
 		{
@@ -4723,7 +4721,8 @@ namespace Tests.Linq
 		// HANA refuses the parent key read inside the LATERAL that takes each parent's children: KeyedQuery's LATERAL
 		// correlates to the literal VALUES key set (linq2db#5940), and CteUnion's projects the outer key column.
 		// MariaDB, Firebird 3 and Informix build KeyedQuery's VALUES key set as a UNION ALL of SELECTs, and rendering it
-		// for this shape fails with or without a NULL key, as on Oracle and ClickHouse below.
+		// for this shape fails in BuildValuesAsSelectsUnion with or without a NULL key. Oracle and ClickHouse are left out
+		// for the same rendering failure (Oracle 11: ArgumentOutOfRangeException under KeyedQuery, also on master).
 		[Test]
 		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "non-field expression with LATERAL",
 			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
@@ -4738,7 +4737,7 @@ namespace Tests.Linq
 		[ThrowsForProvider(typeof(ArgumentOutOfRangeException), ProviderName.Firebird3,
 			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
 		public void KeyedQuery_NullStringParentKeyReadInChild(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3, TestProvName.AllOracle, TestProvName.AllClickHouse)] string context,
+			[DataSources(true, TestProvName.AllOracle, TestProvName.AllClickHouse)] string context,
 			[Values(CompareNulls.LikeClr, CompareNulls.LikeSql)] CompareNulls compareNulls,
 			[Values(EagerLoadingStrategy.CteUnion, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
 		{
@@ -4765,9 +4764,7 @@ namespace Tests.Linq
 			using var tParent = db.CreateLocalTable(parents);
 			using var tChild  = db.CreateLocalTable(children);
 
-			// The same with the parent key read in the child projection. Oracle and ClickHouse are left out: there
-			// the VALUES source is built as a UNION ALL of SELECTs, and this shape fails while rendering it even
-			// without a NULL key.
+			// The same with the parent key read in the child projection.
 			var result = tParent
 				.Select(p => new
 				{
@@ -4812,7 +4809,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void KeyedQuery_NullParentKeyNonNullableChildKey(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context,
+			[DataSources(true)] string context,
 			[Values(CompareNulls.LikeClr, CompareNulls.LikeSql)] CompareNulls compareNulls,
 			[Values(EagerLoadingStrategy.CteUnion, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy,
 			[Values] bool orKeyIsNull)
@@ -4858,7 +4855,5 @@ namespace Tests.Linq
 
 			AssertNullKeyed(result.Select(r => (r.Id, r.Key, r.Children.ToArray())), expected);
 		}
-
-		#endregion
 	}
 }
