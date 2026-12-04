@@ -2108,18 +2108,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			if (joinTable.JoinType == JoinType.OuterApply && (sql.HasWhere || !IsNeverEmpty(fromLess)))
 				return false;
 
-			var clones = false;
-
-			foreach (var column in fromLess.Select.Columns)
-			{
-				if (IsSubqueryColumnUsedMoreThanOnce(sql, column, fromLess))
-				{
-					clones = true;
-					break;
-				}
-			}
-
-			if (!clones)
+			if (!HasSubqueryColumnUsedMoreThanOnce(sql, fromLess))
 				return false;
 
 			// the body's filter becomes the parent's WHERE, equivalent only when no later join can NULL-extend the parent
@@ -4394,6 +4383,17 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 				&& CountReferences(consumer, column, source) > 1;
 		}
 
+		bool HasSubqueryColumnUsedMoreThanOnce(SelectQuery consumer, SelectQuery source)
+		{
+			foreach (var column in source.Select.Columns)
+			{
+				if (IsSubqueryColumnUsedMoreThanOnce(consumer, column, source))
+					return true;
+			}
+
+			return false;
+		}
+
 		// BasicSqlOptimizer chooses the UPDATE / DELETE form from the shape of the statement's query and of the queries it selects
 		// from, where it looks for the target (FindTableSource).
 		bool IsDmlStatementSource(SelectQuery query)
@@ -4453,13 +4453,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 					return false;
 			}
 
-			foreach (var column in fromLess.Select.Columns)
-			{
-				if (IsSubqueryColumnUsedMoreThanOnce(consumer, column, fromLess))
-					return true;
-			}
-
-			return false;
+			return HasSubqueryColumnUsedMoreThanOnce(consumer, fromLess);
 		}
 
 		// A FROM-less source that MoveSingleOuterJoinToSubQuery inlines at every reference (never empty, no aggregate) and
@@ -4475,13 +4469,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 				return false;
 			}
 
-			foreach (var column in joinQuery.Select.Columns)
-			{
-				if (IsSubqueryColumnUsedMoreThanOnce(parentQuery, column, joinQuery))
-					return true;
-			}
-
-			return false;
+			return HasSubqueryColumnUsedMoreThanOnce(parentQuery, joinQuery);
 		}
 
 		bool IsJoinedToUpdateQuery(SelectQuery? source)

@@ -451,25 +451,11 @@ namespace Tests.Linq
 					.Single(),
 				};
 
+			AssertQuery(query);
+
 			// without APPLY a multi-column Single() in a projection needs one scalar subquery per column
 			AssertShape(context, query, QuotedTable<Child>(db), withApply: 1, withoutApply: 2);
 			AssertNoApply(context, query);
-
-			// AssertQuery would send each FROM-less source to the database from its expected side
-			var expected =
-				from p in Parent
-				let hasChild = Child.Any(c => c.ParentID == p.ParentID)
-				select new
-				{
-					p.ParentID,
-					Child = new
-					{
-						A = hasChild ? "a" : "b",
-						B = hasChild ? "c" : "d",
-					},
-				};
-
-			AreEqual(expected, query);
 		}
 
 		// The same body with DISTINCT: over a one-row source it changes nothing, so the body is lifted the same way.
@@ -504,23 +490,9 @@ namespace Tests.Linq
 					.Single(),
 				};
 
+			AssertQuery(query);
 			AssertShape(context, query, QuotedTable<Child>(db), withApply: 1, withoutApply: 2);
 			AssertNoApply(context, query);
-
-			var expected =
-				from p in Parent
-				let hasChild = Child.Any(c => c.ParentID == p.ParentID)
-				select new
-				{
-					p.ParentID,
-					Child = new
-					{
-						A = hasChild ? "a" : "b",
-						B = hasChild ? "c" : "d",
-					},
-				};
-
-			AreEqual(expected, query);
 		}
 
 		// The same body through FirstOrDefault(): an OUTER APPLY with TAKE 1 whose body is never empty, lifted the same way.
@@ -565,23 +537,9 @@ namespace Tests.Linq
 					.FirstOrDefault(),
 				};
 
+			AssertQuery(query);
 			AssertShape(context, query, QuotedTable<Child>(db), withApply: 1, withoutApply: 2);
 			AssertNoApply(context, query);
-
-			var expected =
-				from p in Parent
-				let hasChild = Child.Any(c => c.ParentID == p.ParentID)
-				select new
-				{
-					p.ParentID,
-					Child = new
-					{
-						A = hasChild ? "a" : "b",
-						B = hasChild ? "c" : "d",
-					},
-				};
-
-			AreEqual(expected, query);
 		}
 
 		// The same source behind a `let` used once is still merged into its consumer.
@@ -612,17 +570,8 @@ namespace Tests.Linq
 					.Single(),
 				};
 
+			AssertQuery(query);
 			AssertShape(context, query, "SELECT", withApply: 2, withoutApply: 2);
-
-			var expected =
-				from p in Parent
-				select new
-				{
-					p.ParentID,
-					Child = Child.Any(c => c.ParentID == p.ParentID) ? "a" : "b",
-				};
-
-			AreEqual(expected, query);
 		}
 
 		// SAP HANA rejects the nested LATERAL; Sybase returns a constant for the NULL check - with and without this fix.
@@ -649,20 +598,9 @@ namespace Tests.Linq
 					B = x != null ? "c" : "d",
 				};
 
+			AssertQuery(query);
 			AssertShape(context, query, QuotedTable<Child>(db), withApply: 1, withoutApply: 1);
 			AssertNoApply(context, query);
-
-			var expected =
-				from p in Parent
-				let hasChild = Child.Any(c => c.ParentID == p.ParentID)
-				select new
-				{
-					p.ParentID,
-					A = hasChild ? "a" : "b",
-					B = hasChild ? "c" : "d",
-				};
-
-			AreEqual(expected, query);
 		}
 
 		// The same source with two columns, one of them used twice.
@@ -693,25 +631,9 @@ namespace Tests.Linq
 					x.Min,
 				};
 
+			AssertQuery(query);
 			AssertShape(context, query, "MAX(", withApply: 1, withoutApply: 1);
 			AssertNoApply(context, query);
-
-			var expected =
-				from p in Parent
-				let max = Child
-					.Where(c => c.ParentID == p.ParentID)
-					.Max(c => (int?)c.ChildID)
-				select new
-				{
-					p.ParentID,
-					A = max != null ? "a" : "b",
-					B = max != null ? "c" : "d",
-					Min = Child
-						.Where(c => c.ParentID == p.ParentID)
-						.Min(c => (int?)c.ChildID),
-				};
-
-			AreEqual(expected, query);
 		}
 
 		// Sybase cannot translate the correlated source; SAP HANA rejects the nested LATERAL, with and without this fix.
@@ -736,20 +658,9 @@ namespace Tests.Linq
 					B = x != null ? "c" : "d",
 				};
 
+			AssertQuery(query);
 			AssertShape(context, query, QuotedTable<Child>(db), withApply: 1, withoutApply: 1);
 			AssertNoApply(context, query);
-
-			var expected =
-				from p in Parent
-				let hasChild = Child.Any(c => c.ParentID == p.ParentID)
-				select new
-				{
-					p.ParentID,
-					A = hasChild ? "a" : "b",
-					B = hasChild ? "c" : "d",
-				};
-
-			AreEqual(expected, query);
 		}
 
 		// A table source projecting a correlated subquery, the projected column used twice.
@@ -784,22 +695,9 @@ namespace Tests.Linq
 					B = c.GrandChildID != null ? "c" : "d",
 				};
 
+			AssertQuery(query);
 			AssertShape(context, query, QuotedTable<GrandChild>(db), withApply: 1, withoutApply: 1);
 			AssertNoApply(context, query);
-
-			var expected =
-				from p in Parent
-				from c in Child.Where(c => c.ParentID > 2)
-				let hasGrandChild = GrandChild.Any(gc => gc.ParentID == p.ParentID)
-				select new
-				{
-					p.ParentID,
-					c.ChildID,
-					A = hasGrandChild ? "a" : "b",
-					B = hasGrandChild ? "c" : "d",
-				};
-
-			AreEqual(expected, query);
 		}
 
 		// A filtered FROM-less source holding a correlated subquery, the value used twice.
@@ -831,25 +729,9 @@ namespace Tests.Linq
 					B = x > 30 ? "c" : "d",
 				};
 
+			AssertQuery(query);
 			AssertShape(context, query, QuotedTable<Child>(db), withApply: 1, withoutApply: 2);
 			AssertNoApply(context, query);
-
-			// a child's id starts with its parent's id, so any child of a parent gives the same answers
-			var expected =
-				from p in Parent
-				let x = Child
-					.Where(c => c.ParentID == p.ParentID)
-					.Select(c => (int?)c.ChildID)
-					.FirstOrDefault()
-				where x != null
-				select new
-				{
-					p.ParentID,
-					A = x > 20 ? "a" : "b",
-					B = x > 30 ? "c" : "d",
-				};
-
-			AreEqual(expected, query);
 		}
 
 		// The cross source inside a column subquery, correlated with the outer query's row. Oracle 11 and Informix reject the outer
@@ -881,22 +763,11 @@ namespace Tests.Linq
 					.FirstOrDefault(),
 				};
 
+			AssertQuery(query);
+
 			// without APPLY the copies stay: Access and Oracle 11 cannot convert the correlated derived table in the column subquery
 			AssertShape(context, query, QuotedTable<GrandChild>(db), withApply: 1, withoutApply: 2);
 			AssertNoApply(context, query);
-
-			var expected =
-				from p in Parent
-				let max = GrandChild
-					.Where(g => g.ParentID == p.ParentID)
-					.Max(g => (int?)g.GrandChildID)
-				select new
-				{
-					p.ParentID,
-					Value = Child.Any(c => c.ParentID == p.ParentID) ? max + max : null,
-				};
-
-			AreEqual(expected, query);
 		}
 
 		// A table-backed source whose subquery column a SelectMany body reads twice: no FROM-less source is involved, so the
@@ -918,16 +789,8 @@ namespace Tests.Linq
 				)
 				select new { p.ParentID, r.A, r.B };
 
+			AssertQuery(query);
 			AssertNoApply(context, query);
-
-			var expected =
-				from p in Parent
-				from c in Child.Where(c => c.ParentID == p.ParentID)
-				let count = GrandChild.Count(g => g.ChildID == c.ChildID)
-				from g in GrandChild.Where(g => g.ChildID == c.ChildID)
-				select new { p.ParentID, A = count + g.GrandChildID, B = count * 2 };
-
-			AreEqual(expected, query);
 		}
 
 		// The column subquery's body of CorrelatedSelectQueryInColumnSubqueryUsedTwiceIsNotCopied as a SelectMany source: it has
@@ -949,17 +812,8 @@ namespace Tests.Linq
 				)
 				select new { p.ParentID, r.ChildID, r.Value };
 
+			AssertQuery(query);
 			AssertNoApply(context, query);
-
-			var expected =
-				from p in Parent
-				from c in Child.Where(c => c.ParentID == p.ParentID)
-				let max = GrandChild
-					.Where(g => g.ParentID == p.ParentID)
-					.Max(g => (int?)g.GrandChildID)
-				select new { p.ParentID, c.ChildID, Value = max + max };
-
-			AreEqual(expected, query);
 		}
 
 		// The same body behind a one-row first source: the body still has many rows, so it stays a join.
@@ -985,19 +839,8 @@ namespace Tests.Linq
 				)
 				select new { p.ParentID, r.First, r.ChildID, r.Value };
 
+			AssertQuery(query);
 			AssertNoApply(context, query);
-
-			var first = Child.Min(c => c.ChildID);
-
-			var expected =
-				from p in Parent
-				from c in Child.Where(c => c.ParentID == p.ParentID)
-				let max = GrandChild
-					.Where(g => g.ParentID == p.ParentID)
-					.Max(g => (int?)g.GrandChildID)
-				select new { p.ParentID, First = first, c.ChildID, Value = max + max };
-
-			AreEqual(expected, query);
 		}
 
 		// The same body under Single(): a subquery Single() carries no TAKE, so the body is not limited to one row and
@@ -1021,17 +864,8 @@ namespace Tests.Linq
 				.Single()
 				select new { p.ParentID, r.A, r.B };
 
+			AssertQuery(query);
 			AssertNoApply(context, query);
-
-			var expected =
-				from p in Parent
-				where Child.Any(c => c.ChildID == p.ParentID * 10 + 1)
-				let max = GrandChild
-					.Where(g => g.ParentID == p.ParentID)
-					.Max(g => (int?)g.GrandChildID)
-				select new { p.ParentID, A = max + 1, B = max * 2 };
-
-			AreEqual(expected, query);
 		}
 
 		// LetOverApplyInFromlessQueryIsNotCopied's query as an INSERT source: an APPLY of the INSERT's own query is not
@@ -1095,20 +929,8 @@ namespace Tests.Linq
 					B = x * p.Value1,
 				};
 
+			AssertQuery(query);
 			AssertShape(context, query, QuotedTable<Child>(db), withApply: 1, withoutApply: 1);
-
-			var max = Child.Max(c => (int?)c.ChildID);
-
-			var expected =
-				from p in Parent
-				select new
-				{
-					p.ParentID,
-					A = max + p.ParentID,
-					B = max * p.Value1,
-				};
-
-			AreEqual(expected, query);
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
@@ -1128,20 +950,8 @@ namespace Tests.Linq
 					B = x * p.Value1,
 				};
 
+			AssertQuery(query);
 			AssertShape(context, query, QuotedTable<Child>(db), withApply: 1, withoutApply: 1);
-
-			var max = Child.Max(c => (int?)c.ChildID);
-
-			var expected =
-				from p in Parent
-				select new
-				{
-					p.ParentID,
-					A = max + p.ParentID,
-					B = max * p.Value1,
-				};
-
-			AreEqual(expected, query);
 		}
 
 		// A FROM-less source referenced once is still merged into its consumer.
@@ -1153,14 +963,6 @@ namespace Tests.Linq
 		public void SelectQuerySourceUsedOnceIsMerged([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
-
-			var withChild =
-				from p in Parent
-				select new
-				{
-					p.ParentID,
-					A = Child.Any(c => c.ParentID == p.ParentID) ? "a" : "b",
-				};
 
 			var projected =
 				from p in db.Parent
@@ -1176,8 +978,8 @@ namespace Tests.Linq
 					A = x != null ? "a" : "b",
 				};
 
+			AssertQuery(projected);
 			AssertSelects(context, projected, withApply: 2, withoutApply: 2);
-			AreEqual(withChild, projected);
 
 			var ordered =
 				from p in db.Parent
@@ -1190,13 +992,8 @@ namespace Tests.Linq
 				orderby x, p.ParentID
 				select p.ParentID;
 
+			AssertQuery(ordered);
 			AssertSelects(context, ordered, withApply: 2, withoutApply: 2, accessLibRed: 3);
-
-			var allParents =
-				from p in Parent
-				select p.ParentID;
-
-			AreEqual(allParents, ordered);
 
 			var filtered =
 				from p in db.Parent
@@ -1209,14 +1006,8 @@ namespace Tests.Linq
 				where x == null
 				select p.ParentID;
 
+			AssertQuery(filtered);
 			AssertSelects(context, filtered, withApply: 2, withoutApply: 2, accessLibRed: 3);
-
-			var withoutChild =
-				from p in Parent
-				where !Child.Any(c => c.ParentID == p.ParentID)
-				select p.ParentID;
-
-			AreEqual(withoutChild, filtered);
 
 			var behindLet =
 				from p in db.Parent
@@ -1233,8 +1024,8 @@ namespace Tests.Linq
 					A = y != null ? "a" : "b",
 				};
 
+			AssertQuery(behindLet);
 			AssertSelects(context, behindLet, withApply: 2, withoutApply: 2, accessLibRed: 3);
-			AreEqual(withChild, behindLet);
 
 			var crossApplied =
 				from p in db.Parent
@@ -1248,8 +1039,8 @@ namespace Tests.Linq
 					A = x != null ? "a" : "b",
 				};
 
+			AssertQuery(crossApplied);
 			AssertSelects(context, crossApplied, withApply: 2, withoutApply: 2);
-			AreEqual(withChild, crossApplied);
 
 			static void AssertSelects<T>(string context, IQueryable<T> query, int withApply, int withoutApply, int? accessLibRed = null)
 			{
@@ -1279,19 +1070,8 @@ namespace Tests.Linq
 					B = x * 2,
 				};
 
+			AssertQuery(query);
 			AssertShape(context, query, "SELECT", withApply: 1, withoutApply: 1);
-
-			var expected =
-				from p in Parent
-				let x = p.Value1 + 1
-				select new
-				{
-					p.ParentID,
-					A = x,
-					B = x * 2,
-				};
-
-			AreEqual(expected, query);
 		}
 	}
 }
