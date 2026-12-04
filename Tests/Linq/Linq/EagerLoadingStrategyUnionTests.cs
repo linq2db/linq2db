@@ -4612,7 +4612,13 @@ namespace Tests.Linq
 			AssertNullKeyed(result.Select(r => (r.Id, r.Key, r.Children.ToArray())), expected);
 		}
 
+		// HANA's LATERAL only correlates to a base-table field, and KeyedQuery's correlates to the literal VALUES key set
+		// (linq2db#5940).
 		[Test]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "non-field expression with LATERAL",
+			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "non-field expression with LATERAL",
+			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
 		public void KeyedQuery_NullStringParentKeyWithTake(
 			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context,
 			[Values(CompareNulls.LikeClr, CompareNulls.LikeSql)] CompareNulls compareNulls,
@@ -4680,7 +4686,23 @@ namespace Tests.Linq
 			}
 		}
 
+		// HANA refuses the parent key read inside the LATERAL that takes each parent's children: KeyedQuery's LATERAL
+		// correlates to the literal VALUES key set (linq2db#5940), and CteUnion's projects the outer key column.
+		// MariaDB, Firebird 3 and Informix build KeyedQuery's VALUES key set as a UNION ALL of SELECTs, and rendering it
+		// for this shape fails with or without a NULL key, as on Oracle and ClickHouse below.
 		[Test]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "non-field expression with LATERAL",
+			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "non-field expression with LATERAL",
+			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "correlated projection in LATERAL",
+			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.CteUnion)]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "correlated projection in LATERAL",
+			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.CteUnion)]
+		[ThrowsForProvider(typeof(IndexOutOfRangeException), TestProvName.AllMariaDB, ProviderName.InformixDB2,
+			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
+		[ThrowsForProvider(typeof(ArgumentOutOfRangeException), ProviderName.Firebird3,
+			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
 		public void KeyedQuery_NullStringParentKeyReadInChild(
 			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3, TestProvName.AllOracle, TestProvName.AllClickHouse)] string context,
 			[Values(CompareNulls.LikeClr, CompareNulls.LikeSql)] CompareNulls compareNulls,
