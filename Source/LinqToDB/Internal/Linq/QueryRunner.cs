@@ -92,6 +92,8 @@ namespace LinqToDB.Internal.Linq
 
 				try
 				{
+					PerfInject.Burn();
+
 					return mapperInfo.Mapper(queryRunner, dataReader);
 				}
 				// SqlNullValueException: MySqlData
@@ -533,6 +535,8 @@ namespace LinqToDB.Internal.Linq
 
 						try
 						{
+							PerfInject.Burn();
+
 							res = mapperInfo.Mapper(runner, origDataReader);
 							runner.RowsCount++;
 						}
@@ -599,6 +603,8 @@ namespace LinqToDB.Internal.Linq
 
 							try
 							{
+								PerfInject.Burn();
+
 								res = mapperInfo.Mapper(runner, origDataReader);
 								runner.RowsCount++;
 							}
