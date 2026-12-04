@@ -72,7 +72,9 @@ namespace Tests.xUpdate
 
 			AssertRowCount(3, rows, context);
 
-			KeepIdentityRows(table).ShouldBe(
+			var keptRows = KeepIdentityRows(table);
+
+			keptRows.ShouldBe(
 			[
 				(existingId,       20),
 				(existingId + 100, 100),
@@ -161,7 +163,9 @@ namespace Tests.xUpdate
 
 			AssertRowCount(2, rows, context);
 
-			KeepIdentityRows(table).ShouldBe(
+			var keptRows = KeepIdentityRows(table);
+
+			keptRows.ShouldBe(
 			[
 				(existingId,       1),
 				(existingId + 101, 100),
@@ -188,7 +192,9 @@ namespace Tests.xUpdate
 
 			AssertRowCount(1, rows, context);
 
-			KeepIdentityRows(table).ShouldBe(
+			var keptRows = KeepIdentityRows(table);
+
+			keptRows.ShouldBe(
 			[
 				(existingId,       1),
 				(existingId + 200, 200),
@@ -255,7 +261,8 @@ namespace Tests.xUpdate
 
 			AssertRowCount(1, rows, context);
 
-			KeepIdentityRows(table).ShouldBe([(existingId, 20)]);
+			KeepIdentityRows(table)
+				.ShouldBe([(existingId, 20)]);
 		}
 
 		[Test]
@@ -276,7 +283,8 @@ namespace Tests.xUpdate
 
 			AssertRowCount(1, rows, context);
 
-			KeepIdentityRows(table).ShouldBe([(existingId, 2)]);
+			KeepIdentityRows(table)
+				.ShouldBe([(existingId, 2)]);
 		}
 
 		[Test]
@@ -302,7 +310,9 @@ namespace Tests.xUpdate
 
 			AssertRowCount(1, rows, context);
 
-			KeepIdentityRows(table).ShouldBe(
+			var keptRows = KeepIdentityRows(table);
+
+			keptRows.ShouldBe(
 			[
 				(existingId,                  1),
 				(sourceId + existingId + 100, 100),
@@ -333,7 +343,9 @@ namespace Tests.xUpdate
 
 			var sourceId = source.Single().Id;
 
-			KeepIdentityRows(table).ShouldBe(
+			var keptRows = KeepIdentityRows(table);
+
+			keptRows.ShouldBe(
 			[
 				(existingId,                  1),
 				(sourceId + existingId + 100, 101),
@@ -366,7 +378,9 @@ namespace Tests.xUpdate
 				.InsertWhenNotMatched()
 				.Merge();
 
-			KeepIdentityRows(table).ShouldBe(
+			var keptRows = KeepIdentityRows(table);
+
+			keptRows.ShouldBe(
 			[
 				(existingId,                  1),
 				(sourceId + existingId + 100, 100),
@@ -433,7 +447,9 @@ namespace Tests.xUpdate
 			if (!context.IsRemote())
 				ex.ShouldBeOfType<LinqToDBException>();
 
-			ex.ToString().ShouldContain(ErrorHelper.Firebird.Error_Merge_KeepIdentity);
+			ex
+				.ToString()
+				.ShouldContain(ErrorHelper.Firebird.Error_Merge_KeepIdentity);
 		}
 
 		// Tables created by Linq To DB on providers without identity insert support: DB2 creates GENERATED ALWAYS identity
@@ -525,7 +541,9 @@ namespace Tests.xUpdate
 					.InsertWhenNotMatched(s => new KeepIdentityAlways { Id = s.Id, Value = s.Value })
 					.Merge());
 
-				ex.ToString().ShouldContain("428C9");
+				ex
+					.ToString()
+					.ShouldContain("428C9");
 
 				var merge = table
 					.Merge()
