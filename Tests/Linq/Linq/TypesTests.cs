@@ -1135,11 +1135,27 @@ namespace Tests.Linq
 
 			using (Assert.EnterMultipleScope())
 			{
-				tb.Select(x => x.Value * half).Single().ShouldBe(1.5, 1e-9);
-				tb.Select(x => x.Value * 0.5).Single().ShouldBe(1.5, 1e-9);
-				tb.Select(x => x.Nullable * half).Single()!.Value.ShouldBe(1.5, 1e-9);
-				tb.Select(x => x.Small * 1.5).Single().ShouldBe(4.5, 1e-9);
-				tb.Select(x => x.Value - half).Single().ShouldBe(2.5, 1e-9);
+				tb
+					.Select(x => x.Value * half)
+					.Single()
+					.ShouldBe(1.5, 1e-9);
+				tb
+					.Select(x => x.Value * 0.5)
+					.Single()
+					.ShouldBe(1.5, 1e-9);
+				tb
+					.Select(x => x.Nullable * half)
+					.Single()!
+					.Value
+					.ShouldBe(1.5, 1e-9);
+				tb
+					.Select(x => x.Small * 1.5)
+					.Single()
+					.ShouldBe(4.5, 1e-9);
+				tb
+					.Select(x => x.Value - half)
+					.Single()
+					.ShouldBe(2.5, 1e-9);
 			}
 		}
 
@@ -1150,7 +1166,10 @@ namespace Tests.Linq
 			using var db = GetDataContext(context);
 			using var tb = db.CreateLocalTable(NumberWideningLongTable.Data);
 
-			tb.Select(x => x.Big * 0.5).Single().ShouldBe(1.5, 1e-9);
+			tb
+				.Select(x => x.Big * 0.5)
+				.Single()
+				.ShouldBe(1.5, 1e-9);
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6526")]
@@ -1164,9 +1183,15 @@ namespace Tests.Linq
 			// rounded: AseClient on .NET 11 reads 4.5 as 4.5000000000000002498001805395 (AseClient#240)
 			using (Assert.EnterMultipleScope())
 			{
-				Math.Round(tb.Select(x => x.Value * factor).Single(), 10).ShouldBe(4.5m);
-				Math.Round(tb.Select(x => x.Value * 1.5m).Single(), 10).ShouldBe(4.5m);
-				Math.Round(tb.Select(x => x.Value + 0.25m).Single(), 10).ShouldBe(3.25m);
+				Math
+					.Round(tb.Select(x => x.Value * factor).Single(), 10)
+					.ShouldBe(4.5m);
+				Math
+					.Round(tb.Select(x => x.Value * 1.5m).Single(), 10)
+					.ShouldBe(4.5m);
+				Math
+					.Round(tb.Select(x => x.Value + 0.25m).Single(), 10)
+					.ShouldBe(3.25m);
 			}
 		}
 
@@ -1180,10 +1205,18 @@ namespace Tests.Linq
 
 			using (Assert.EnterMultipleScope())
 			{
-				tb.Count(x => x.Value < limit).ShouldBe(1);
-				tb.Count(x => x.Value < 3.5).ShouldBe(1);
-				tb.Count(x => x.Value < 3.5m).ShouldBe(1);
-				tb.Count(x => x.Value == 3.5).ShouldBe(0);
+				tb
+					.Count(x => x.Value < limit)
+					.ShouldBe(1);
+				tb
+					.Count(x => x.Value < 3.5)
+					.ShouldBe(1);
+				tb
+					.Count(x => x.Value < 3.5m)
+					.ShouldBe(1);
+				tb
+					.Count(x => x.Value == 3.5)
+					.ShouldBe(0);
 			}
 		}
 
@@ -1202,9 +1235,15 @@ namespace Tests.Linq
 
 			using (Assert.EnterMultipleScope())
 			{
-				tb.Count(x => x.Nullable < limit).ShouldBe(1);
-				tb.Count(x => x.Nullable < dlimit).ShouldBe(1);
-				tb.Count(x => x.Nullable < big).ShouldBe(1);
+				tb
+					.Count(x => x.Nullable < limit)
+					.ShouldBe(1);
+				tb
+					.Count(x => x.Nullable < dlimit)
+					.ShouldBe(1);
+				tb
+					.Count(x => x.Nullable < big)
+					.ShouldBe(1);
 			}
 		}
 
@@ -1221,8 +1260,13 @@ namespace Tests.Linq
 
 			using (Assert.EnterMultipleScope())
 			{
-				tb.Select(x => x.Value + big).Single().ShouldBe(5_000_000_003L);
-				tb.Count(x => x.Value < big).ShouldBe(1);
+				tb
+					.Select(x => x.Value + big)
+					.Single()
+					.ShouldBe(5_000_000_003L);
+				tb
+					.Count(x => x.Value < big)
+					.ShouldBe(1);
 			}
 		}
 
