@@ -235,15 +235,15 @@ jobs:
       - run: dotnet build Examples/Examples.slnx --configuration ${{ env.RELEASE_CONFIGURATION }}
 
   # The test-layout and column-alignment checks a review applies, run over the lines a pull request adds and
-  # reported as warnings. Non-blocking: every hit is a lead to read, not a failure. The scripts live in the
-  # agent corpus (linq2db/agents), checked out at its master because the `.claude` gitlink is not kept current.
+  # reported as warnings: every hit is a lead to read. One-line method chains fail the job, since as warnings
+  # they recurred PR after PR (#6586). The scripts live in the agent corpus (linq2db/agents), checked out at
+  # its master because the `.claude` gitlink is not kept current.
   # No PR code runs here; the scripts only read `git diff`.
   layout-sweep:
     name: Layout sweep
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    continue-on-error: true
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -261,7 +261,7 @@ jobs:
         shell: pwsh
         env:
           BASE_REF: origin/${{ github.base_ref }}
-        run: ./.claude/scripts/ci-layout-annotations.ps1 -Repo . -Base $env:BASE_REF -Ref HEAD
+        run: ./.claude/scripts/ci-layout-annotations.ps1 -Repo . -Base $env:BASE_REF -Ref HEAD -FailOn chains
 
   # Roslyn analyzer/code-fix unit tests, both the shipped (L2DB1xxx) and the repo-internal (LINQ2DB0xxx) sets.
   # DB-free and single-TFM, so Linux is fine. Two projects because they host different Roslyn versions: the
