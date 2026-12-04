@@ -2014,10 +2014,14 @@ namespace Tests.Linq
 		[Test]
 		public void SqlRoundDecimalOverloads([DataSources] string context)
 		{
-			using var db = GetDataContext(context);
-			using var t  = db.CreateLocalTable(RoundValuesFor(context));
+			var rows = RoundValuesFor(context);
 
-			var query = t
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(rows);
+
+			// PostgreSQL's POWER, SQLite's REAL and the Double Round / Int / ^ of Jet and ACE return these through a double,
+			// which .NET 11 converts to decimal exactly
+			AreEqualToRows(rows, t, q => q
 				.OrderBy(r => r.Id)
 				.Select(r => new
 				{
@@ -2026,11 +2030,7 @@ namespace Tests.Linq
 					RoundPrecision  = Sql.AsSql(Sql.Round(r.D, r.P)),
 					ToEven          = Sql.AsSql(Sql.RoundToEven(r.D)),
 					ToEvenPrecision = Sql.AsSql(Sql.RoundToEven(r.D, r.P)),
-				});
-
-			// PostgreSQL's POWER, SQLite's REAL and the Double Round / Int / ^ of Jet and ACE return these through a double,
-			// which .NET 11 converts to decimal exactly
-			AssertQueryWithinDelta(query);
+				}));
 		}
 
 		[Test]
@@ -2074,6 +2074,14 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
+		// AdoNetCore.AseClient builds a NUMERIC as mantissa * (decimal)Math.Pow(10, -scale), which .NET 11 converts exactly:
+		// Sybase.Managed reads 2.5 back as 2.5000000000000001387..., no longer a midpoint. The expected side therefore comes
+		// from the in-memory rows, and the tolerance absorbs the same noise on a result that keeps a fractional scale.
+		void AreEqualToRows<T, TResult>(T[] rows, IQueryable<T> table, Func<IQueryable<T>, IQueryable<TResult>> query, decimal delta = FloatingPointDelta)
+		{
+			AreEqualWithinDelta(query(rows.AsQueryable()), query(table), delta);
+		}
+
 		sealed class MidpointValues
 		{
 			[PrimaryKey] public int     Id { get; set; }
@@ -2101,7 +2109,7 @@ namespace Tests.Linq
 			using var db = GetDataContext(context);
 			using var t  = db.CreateLocalTable(data);
 
-			var query = t
+			AreEqualToRows(data, t, q => q
 				.OrderBy(r => r.Id)
 				.Select(r => new
 				{
@@ -2112,9 +2120,7 @@ namespace Tests.Linq
 					DoubleDefault  = Sql.AsSql(Math.Round(r.F)),
 					DoubleToEven   = Sql.AsSql(Math.Round(r.F, MidpointRounding.ToEven)),
 					DoubleAway     = Sql.AsSql(Math.Round(r.F, MidpointRounding.AwayFromZero)),
-				});
-
-			AssertQuery(query);
+				}));
 		}
 
 		sealed class HeadroomValues
@@ -2140,7 +2146,8 @@ namespace Tests.Linq
 			using var db = GetDataContext(context);
 			using var t  = db.CreateLocalTable(data);
 
-			var query = t
+			// Exact: a relative tolerance at this magnitude would absorb the lost digits the test is about.
+			AreEqualToRows(data, t, q => q
 				.OrderBy(r => r.Id)
 				.Select(r => new
 				{
@@ -2148,9 +2155,8 @@ namespace Tests.Linq
 					ToEven    = Sql.AsSql(Math.Round(r.D)),
 					SqlToEven = Sql.AsSql(Sql.RoundToEven(r.D)),
 					Away      = Sql.AsSql(Math.Round(r.D, MidpointRounding.AwayFromZero)),
-				});
-
-			AssertQuery(query);
+				}),
+				delta: 0);
 		}
 
 		// Convert.ToXxx rounds through Math.Round, so these negative midpoints depend on the same to-even emulation.
@@ -2167,16 +2173,14 @@ namespace Tests.Linq
 			using var db = GetDataContext(context);
 			using var t  = db.CreateLocalTable(data);
 
-			var query = t
+			AreEqualToRows(data, t, q => q
 				.OrderBy(r => r.Id)
 				.Select(r => new
 				{
 					r.Id,
 					FromDecimal = Sql.AsSql(Convert.ToInt32(r.D)),
 					FromDouble  = Sql.AsSql(Convert.ToInt32(r.F)),
-				});
-
-			AssertQuery(query);
+				}));
 		}
 
 		sealed class ResidueValues
