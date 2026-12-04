@@ -4642,12 +4642,11 @@ namespace Tests.Linq
 		}
 
 		// The nested select reads a column of the child row, so CteUnion builds it as a correlated subquery.
-		// The providers without CTEs are left out: the union strategy falls back to KeyedQuery there, and KeyedQuery
-		// returns a wrong Next for this shape on every provider, a defect of its own outside CteUnion.
+		[ActiveIssue(6592, Configurations = [TestProvName.AllAccess, TestProvName.AllSqlCe, TestProvName.AllSybase, TestProvName.AllMySql57])]
 		[Test]
 		[ThrowsRequiresCorrelatedSubquery]
 		public void CteUnion_NestedSelectInChildProjection(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllSqlCe, TestProvName.AllSybase, TestProvName.AllMySql57, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllFirebirdLess3)] string context)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
 
