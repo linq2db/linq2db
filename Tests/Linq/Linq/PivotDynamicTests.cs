@@ -4049,9 +4049,9 @@ namespace Tests.Linq
 
 		/// <summary>The union strategy builds the collection as a set operation's branch, where the cell read is its column.</summary>
 		[Test]
-		// Without CTEs the union strategy falls back to the keyed one (EagerLoadingStrategyUnionTests.IsCteSupported),
-		// which fails over GroupBy followed by two projections.
-		[ActiveIssue(6562, Configurations = [TestProvName.AllAccess, TestProvName.AllSqlCe, TestProvName.AllSybase, TestProvName.AllMySql57], ErrorType = typeof(ArgumentException), ErrorMessage = "is not defined for type")]
+		// Without CTEs (EagerLoadingStrategyUnionTests.IsCteSupported) or window functions (Firebird 2.5) the union strategy
+		// falls back to the keyed one, which fails over GroupBy followed by two projections.
+		[ActiveIssue(6562, Configurations = [TestProvName.AllAccess, TestProvName.AllSqlCe, TestProvName.AllSybase, TestProvName.AllMySql57, TestProvName.AllFirebirdLess3], ErrorType = typeof(ArgumentException), ErrorMessage = "is not defined for type")]
 		public void CellReadInAnEagerLoadedCollectionUnderTheUnionStrategy([DataSources] string context)
 		{
 			AssertCellReadInAnEagerLoadedCollection(context, unionStrategy: true);
@@ -4117,6 +4117,8 @@ namespace Tests.Linq
 
 		/// <summary>Cells on the outer side of a join with no matching row read as no cells, in a projection and in a filter.</summary>
 		[Test]
+		// The DefaultIfEmpty join compares a nullable key null-aware (an OR in ON), which YDB's JOIN ON does not accept.
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = "JOIN ON expression must be a conjunction of equality predicates")]
 		public void CellsOnTheOuterSideOfAJoin([DataSources] string context, [Values("Get", "indexer", "filter")] string read)
 		{
 			using var db = GetDataContext(context);
@@ -4287,6 +4289,8 @@ namespace Tests.Linq
 		/// is a named error where SQL has to read it.
 		/// </summary>
 		[Test]
+		// The DefaultIfEmpty join compares a nullable key null-aware (an OR in ON), which YDB's JOIN ON does not accept.
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = "JOIN ON expression must be a conjunction of equality predicates")]
 		public void AProjectionReadsACellUncastAndAnObjectCell([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
@@ -4304,25 +4308,6 @@ namespace Tests.Linq
 			uncast
 				.Select(r => r.AsObject)
 				.ShouldBe(new object?[] { 10m, 5m });
-
-			var joined =
-				from s in t
-				from p in EdgePivot(t)
-					.Where(p => p.Category == "A" && p.Category == s.Category)
-					.DefaultIfEmpty()
-				select new { s.Note, Indexed = p.Cells["Y2000"], AsObject = p.Cells.Get<object>("Y2000") };
-
-			var outer = joined
-				.ToList()
-				.OrderBy(r => r.Note, StringComparer.Ordinal)
-				.ToList();
-
-			outer
-				.Select(r => r.Indexed)
-				.ShouldBe(new object?[] { 10m, 10m, null, null });
-			outer
-				.Select(r => r.AsObject)
-				.ShouldBe(new object?[] { 10m, 10m, null, null });
 
 			var stats = t
 				.GroupBy(x => x.Category)
@@ -4353,6 +4338,26 @@ namespace Tests.Linq
 					.Where(r => r.Cells.Get<CellStats>("Y2000") != null)
 					.ToList(),
 				Throws.TypeOf<LinqToDBException>().With.Message.Contains(Message(ErrorHelper.Pivot.Error_PivotCellNotAColumn, "Y2000")));
+
+			// Last, so that YDB, which refuses this join, still runs the reads above.
+			var joined =
+				from s in t
+				from p in EdgePivot(t)
+					.Where(p => p.Category == "A" && p.Category == s.Category)
+					.DefaultIfEmpty()
+				select new { s.Note, Indexed = p.Cells["Y2000"], AsObject = p.Cells.Get<object>("Y2000") };
+
+			var outer = joined
+				.ToList()
+				.OrderBy(r => r.Note, StringComparer.Ordinal)
+				.ToList();
+
+			outer
+				.Select(r => r.Indexed)
+				.ShouldBe(new object?[] { 10m, 10m, null, null });
+			outer
+				.Select(r => r.AsObject)
+				.ShouldBe(new object?[] { 10m, 10m, null, null });
 		}
 
 		/// <summary>
