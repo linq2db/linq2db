@@ -490,6 +490,7 @@ namespace Tests.xUpdate
 		// GENERATED ALWAYS identity columns reject explicit values unless the insert says OVERRIDING SYSTEM VALUE, which
 		// KeepIdentity adds to every insert operation that inserts an identity column: one without a setter, and one whose
 		// setter assigns it. The remote context checks that the flag reaches the SQL builder on the server.
+		// PostgreSQL only: OVERRIDING SYSTEM VALUE is PostgreSQL's, and 15 is where MERGE starts.
 		[Test]
 		public void KeepIdentity_PostgreSQLGeneratedAlways(
 			[IncludeDataSources(true, TestProvName.AllPostgreSQL15Plus)] string context,
