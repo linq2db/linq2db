@@ -4572,12 +4572,12 @@ namespace Tests.Linq
 			}
 		}
 
-		// Native Access fails on the KeyedQuery fallback of a correlated collection: "Query input must contain at least one table or query".
-		// Firebird 2.5 has no window functions, so it falls back to KeyedQuery like the providers without CTEs.
 		// The nested collection is keyed by a member of the child projection that the child projection
 		// also selects, converted to another type.
 		// Without CTEs the union strategy falls back to KeyedQuery, which reads the child key from the child
 		// projection and fails on these (https://github.com/linq2db/linq2db/issues/6542).
+		// Native Access fails on the KeyedQuery fallback of a correlated collection: "Query input must contain at least one table or query".
+		// Firebird 2.5 has no window functions, so it falls back to KeyedQuery like the providers without CTEs.
 		[ActiveIssue(6542, Configurations = [TestProvName.AllAccess, TestProvName.AllSqlCe, TestProvName.AllSybase, TestProvName.AllMySql57], ErrorType = typeof(ArgumentException), ErrorMessage = "is not defined for type")]
 		[Test]
 		public void CteUnion_NestedKeyProjectedAsOtherType(
