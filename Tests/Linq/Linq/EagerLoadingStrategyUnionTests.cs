@@ -4476,6 +4476,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_LeadLag)]
 		[ActiveIssue(Configuration = TestProvName.AllClickHouse, ErrorMessage = "[*(1, 0)*",
 			Details = "no-issue: ClickHouse LAG over a non-Nullable column returns the type's default (0), not NULL, for the first row, and LAG is not given a toNullable argument when the result type is nullable.")]
 		public void CteUnion_NullableWindowKey([SupportsAnalyticFunctionsContext] string context)
