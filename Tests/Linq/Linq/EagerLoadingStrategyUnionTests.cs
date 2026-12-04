@@ -4721,8 +4721,7 @@ namespace Tests.Linq
 		// HANA refuses the parent key read inside the LATERAL that takes each parent's children: KeyedQuery's LATERAL
 		// correlates to the literal VALUES key set (linq2db#5940), and CteUnion's projects the outer key column.
 		// MariaDB, Firebird 3 and Informix build KeyedQuery's VALUES key set as a UNION ALL of SELECTs, and rendering it
-		// for this shape fails in BuildValuesAsSelectsUnion with or without a NULL key. Oracle and ClickHouse are left out
-		// for the same rendering failure (Oracle 11: ArgumentOutOfRangeException under KeyedQuery, also on master).
+		// for this shape fails in BuildValuesAsSelectsUnion with or without a NULL key.
 		[Test]
 		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "non-field expression with LATERAL",
 			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
@@ -4736,6 +4735,8 @@ namespace Tests.Linq
 			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
 		[ThrowsForProvider(typeof(ArgumentOutOfRangeException), ProviderName.Firebird3,
 			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
+		// Oracle and ClickHouse are left out for the same rendering failure (Oracle 11: ArgumentOutOfRangeException under
+		// KeyedQuery, also on master).
 		public void KeyedQuery_NullStringParentKeyReadInChild(
 			[DataSources(true, TestProvName.AllOracle, TestProvName.AllClickHouse)] string context,
 			[Values(CompareNulls.LikeClr, CompareNulls.LikeSql)] CompareNulls compareNulls,
