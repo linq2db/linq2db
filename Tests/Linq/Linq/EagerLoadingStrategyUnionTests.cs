@@ -4401,8 +4401,6 @@ namespace Tests.Linq
 			return name + "#" + id.ToString(System.Globalization.CultureInfo.InvariantCulture);
 		}
 
-		#region Parent keyed by a window function value — the CTE row number must reference the computed column
-
 		static void AssertWindowKeyed(
 			IEnumerable<(int ParentID, long Value, int[] Children)> result,
 			IEnumerable<(int ParentID, long Value, int[] Children)> expected)
@@ -4630,7 +4628,5 @@ namespace Tests.Linq
 
 			AssertWindowKeyed(result.Select(r => (r.ParentID, (long)r.Total, r.Children.ToArray())), expected);
 		}
-
-		#endregion
 	}
 }
