@@ -4442,14 +4442,22 @@ namespace Tests.Linq
 			IEnumerable<(int ParentID, int? Key, int?[] Children)> result,
 			IEnumerable<(int ParentID, int? Key, int?[] Children)> expected)
 		{
-			var actualList   = result  .OrderBy(r => r.ParentID).ToList();
-			var expectedList = expected.OrderBy(r => r.ParentID).ToList();
+			var actualList   = result
+				.OrderBy(r => r.ParentID)
+				.ToList();
+			var expectedList = expected
+				.OrderBy(r => r.ParentID)
+				.ToList();
 
-			actualList.Select(r => (r.ParentID, r.Key)).ShouldBe(expectedList.Select(r => (r.ParentID, r.Key)));
+			actualList
+				.Select(r => (r.ParentID, r.Key))
+				.ShouldBe(expectedList.Select(r => (r.ParentID, r.Key)));
 
 			for (var i = 0; i < actualList.Count; i++)
 			{
-				actualList[i].Children.OrderBy(id => id).ShouldBe(expectedList[i].Children.OrderBy(id => id));
+				actualList[i].Children
+					.OrderBy(id => id)
+					.ShouldBe(expectedList[i].Children.OrderBy(id => id));
 			}
 		}
 
@@ -4465,7 +4473,10 @@ namespace Tests.Linq
 				{
 					p.ParentID,
 					p.Value1,
-					Children = db.GrandChild.Where(g => g.ParentID == p.Value1).Select(g => g.GrandChildID).ToList(),
+					Children = db.GrandChild
+						.Where(g => g.ParentID == p.Value1)
+						.Select(g => g.GrandChildID)
+						.ToList(),
 				})
 				.ToList();
 
@@ -4490,12 +4501,17 @@ namespace Tests.Linq
 				{
 					r.ParentID,
 					r.Prev,
-					Children = db.GrandChild.Where(g => g.ParentID == r.Prev).Select(g => g.GrandChildID).ToList(),
+					Children = db.GrandChild
+						.Where(g => g.ParentID == r.Prev)
+						.Select(g => g.GrandChildID)
+						.ToList(),
 				};
 
 			var result = query.ToList();
 
-			var ordered  = Parent.OrderBy(p => p.ParentID).ToList();
+			var ordered  = Parent
+				.OrderBy(p => p.ParentID)
+				.ToList();
 			var expected = ordered
 				.Select((p, i) => (p.ParentID, Prev: i == 0 ? null : (int?)ordered[i - 1].ParentID))
 				.Select(r => (r.ParentID, r.Prev, GrandChild.Where(g => g.ParentID == r.Prev).Select(g => g.GrandChildID).ToArray()));
@@ -4513,7 +4529,10 @@ namespace Tests.Linq
 				{
 					p.ParentID,
 					p.Value1,
-					Children = db.GrandChild.Where(g => g.ParentID == p.ParentID && g.ChildID == p.Value1 * 10 + 1).Select(g => g.GrandChildID).ToList(),
+					Children = db.GrandChild
+						.Where(g => g.ParentID == p.ParentID && g.ChildID == p.Value1 * 10 + 1)
+						.Select(g => g.GrandChildID)
+						.ToList(),
 				})
 				.ToList();
 
@@ -4539,7 +4558,10 @@ namespace Tests.Linq
 						{
 							p.ParentID,
 							p.Value1,
-							Children = db.GrandChild.Where(g => g.ParentID == p.Value1).Select(g => g.GrandChildID).ToList(),
+							Children = db.GrandChild
+								.Where(g => g.ParentID == p.Value1)
+								.Select(g => g.GrandChildID)
+								.ToList(),
 						})
 						.ToList(),
 				})
@@ -4558,9 +4580,13 @@ namespace Tests.Linq
 				.OrderBy(c => c.ChildID)
 				.ToList();
 
-			var actual = result.OrderBy(c => c.ChildID).ToList();
+			var actual = result
+				.OrderBy(c => c.ChildID)
+				.ToList();
 
-			actual.Select(c => c.ChildID).ShouldBe(expected.Select(c => c.ChildID));
+			actual
+				.Select(c => c.ChildID)
+				.ShouldBe(expected.Select(c => c.ChildID));
 
 			for (var i = 0; i < actual.Count; i++)
 			{
@@ -4599,7 +4625,10 @@ namespace Tests.Linq
 				{
 					p.Id,
 					p.Key,
-					Children = tChild.Where(c => c.ParentKey == p.Key).Select(c => (int?)c.Id).ToList(),
+					Children = tChild
+						.Where(c => c.ParentKey == p.Key)
+						.Select(c => (int?)c.Id)
+						.ToList(),
 				})
 				.ToList();
 
@@ -4679,11 +4708,15 @@ namespace Tests.Linq
 				})
 				.ToList();
 
-			result.Select(r => (r.Id, r.Code)).ShouldBe(expected.Select(r => (r.Id, r.Code)));
+			result
+				.Select(r => (r.Id, r.Code))
+				.ShouldBe(expected.Select(r => (r.Id, r.Code)));
 
 			for (var i = 0; i < result.Count; i++)
 			{
-				result[i].Children.OrderBy(c => c.Id).ShouldBe(expected[i].Children);
+				result[i].Children
+					.OrderBy(c => c.Id)
+					.ShouldBe(expected[i].Children);
 			}
 		}
 
@@ -4765,11 +4798,15 @@ namespace Tests.Linq
 				})
 				.ToList();
 
-			result.Select(r => (r.Id, r.Code)).ShouldBe(expected.Select(r => (r.Id, r.Code)));
+			result
+				.Select(r => (r.Id, r.Code))
+				.ShouldBe(expected.Select(r => (r.Id, r.Code)));
 
 			for (var i = 0; i < result.Count; i++)
 			{
-				result[i].Children.OrderBy(c => c.Id).ShouldBe(expected[i].Children);
+				result[i].Children
+					.OrderBy(c => c.Id)
+					.ShouldBe(expected[i].Children);
 			}
 		}
 
@@ -4806,7 +4843,10 @@ namespace Tests.Linq
 				{
 					p.Id,
 					p.Key,
-					Children = tChild.Where(c => c.ParentKey == p.Key || orKeyIsNull && p.Key == null).Select(c => (int?)c.Id).ToList(),
+					Children = tChild
+						.Where(c => c.ParentKey == p.Key || orKeyIsNull && p.Key == null)
+						.Select(c => (int?)c.Id)
+						.ToList(),
 				})
 				.ToList();
 

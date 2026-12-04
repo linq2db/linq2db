@@ -1192,7 +1192,10 @@ namespace Tests.Linq
 				.OrderBy(id => id)
 				.ToList();
 
-			var expected = keys.SelectMany(_ => Parent.Select(p => p.ParentID)).OrderBy(id => id).ToList();
+			var expected = keys
+				.SelectMany(_ => Parent.Select(p => p.ParentID))
+				.OrderBy(id => id)
+				.ToList();
 
 			result.ShouldBe(expected);
 		}
@@ -1236,8 +1239,14 @@ namespace Tests.Linq
 			using var db = GetDataContext(context);
 
 			// No column of the source is read here: each element is still a row.
-			keys.AsQueryable(db).Count().ShouldBe(3);
-			keys.AsQueryable(db).Count(k => k == null).ShouldBe(2);
+			keys
+				.AsQueryable(db)
+				.Count()
+				.ShouldBe(3);
+			keys
+				.AsQueryable(db)
+				.Count(k => k == null)
+				.ShouldBe(2);
 		}
 
 		[Test]
@@ -1248,7 +1257,10 @@ namespace Tests.Linq
 			using var db = GetDataContext(context);
 
 			// string.IsNullOrEmpty(n) reads n.Length: a member read of a NULL element gives NULL, not an error.
-			names.AsQueryable(db).Count(n => string.IsNullOrEmpty(n)).ShouldBe(2);
+			names
+				.AsQueryable(db)
+				.Count(n => string.IsNullOrEmpty(n))
+				.ShouldBe(2);
 		}
 
 		[Test]
