@@ -1017,10 +1017,10 @@ namespace Tests.Linq
 		// literal is written as 1), and int.MaxValue * (long)x.Value an int overflow. Beside a floating or decimal
 		// operand the database promotes the integer itself, and a cast must not narrow it.
 
-		// Access through Microsoft's drivers rejects the BigInt column of WideningOperandTable in CREATE TABLE, and LibRed cannot
-		// store it in an MDB file.
 		[ActiveIssue(Configuration = TestProvName.AllMySql57, ErrorMessage = "should be within{0}1E-09d",
 			Details = "no-issue: MySQL 5.7 has no CAST AS DOUBLE, so the widening is written as DECIMAL(29, 10), and a decimal division keeps four digits of scale (0.3333) - as on master, where 1 / x.Int gives 0.3333 too.")]
+		// Access through Microsoft's drivers rejects the BigInt column of WideningOperandTable in CREATE TABLE, and LibRed cannot
+		// store it in an MDB file.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
 		public void DivisionByIntegerConvertedToDoubleKeepsFraction([DataSources(TestProvName.AllNativeAccess, TestProvName.AccessLibRedMdb)] string context)
 		{
@@ -1048,10 +1048,10 @@ namespace Tests.Linq
 			}
 		}
 
-		// Access through Microsoft's drivers rejects the BigInt column of WideningOperandTable in CREATE TABLE, and LibRed cannot
-		// store it in an MDB file.
 		[ActiveIssue(Configuration = TestProvName.AllMySql57, ErrorMessage = "should be within{0}1E-09d",
 			Details = "no-issue: MySQL 5.7 has no CAST AS DOUBLE, so the widening is written as DECIMAL(29, 10), and a decimal division keeps four digits of scale (0.3333) - as on master, where 1 / x.Int gives 0.3333 too.")]
+		// Access through Microsoft's drivers rejects the BigInt column of WideningOperandTable in CREATE TABLE, and LibRed cannot
+		// store it in an MDB file.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
 		public void ArithmeticOnIntegerConvertedToDoubleKeepsFraction([DataSources(TestProvName.AllNativeAccess, TestProvName.AccessLibRedMdb)] string context)
 		{
@@ -1077,12 +1077,12 @@ namespace Tests.Linq
 			}
 		}
 
-		// Access through Microsoft's drivers rejects the BigInt column of WideningOperandTable in CREATE TABLE, and LibRed cannot
-		// store it in an MDB file.
 		[ActiveIssue(4469, Configurations = [TestProvName.AllSQLite], ErrorMessage = "should be{0}0.3333m{1}but was",
 			Details = "the decimal division loses its scale on SQLite - the constant-versus-variable datatype difference #4469 reports.")]
 		[ActiveIssue(Configuration = TestProvName.AllFirebird, ErrorMessage = "should be{0}0.3333m{1}but was",
 			Details = "Firebird gives a decimal division the sum of its operands' scales, so 1 / CAST(x AS Decimal(10, 0)) has scale 0 - as on master, where the operand was not cast at all.")]
+		// Access through Microsoft's drivers rejects the BigInt column of WideningOperandTable in CREATE TABLE, and LibRed cannot
+		// store it in an MDB file.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
 		public void DivisionByIntegerConvertedToDecimalKeepsFraction([DataSources(TestProvName.AllNativeAccess, TestProvName.AccessLibRedMdb)] string context)
 		{
@@ -1127,10 +1127,10 @@ namespace Tests.Linq
 			result.ShouldBe(int.MaxValue * 3L);
 		}
 
-		// Access through Microsoft's drivers rejects the BigInt column of WideningOperandTable in CREATE TABLE, and LibRed cannot
-		// store it in an MDB file.
 		[ActiveIssue(Configuration = TestProvName.AllMySql57, ErrorMessage = "should be within{0}1E-09d",
 			Details = "no-issue: MySQL 5.7 has no CAST AS DOUBLE, so the widening is written as DECIMAL(29, 10), and a decimal division keeps four digits of scale (0.3333) - as on master, where 1 / x.Int gives 0.3333 too.")]
+		// Access through Microsoft's drivers rejects the BigInt column of WideningOperandTable in CREATE TABLE, and LibRed cannot
+		// store it in an MDB file.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
 		public void DivisionOfInlinedParameterByIntegerKeepsFraction([DataSources(TestProvName.AllNativeAccess, TestProvName.AccessLibRedMdb)] string context)
 		{
