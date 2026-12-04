@@ -96,6 +96,9 @@ namespace Tests.Analyzers
 			R(@"LinqToDB\.LinqExtensions",                                     ".*Hint",               "hintParameters?",               Disposition.Identifier),
 			R(@"LinqToDB\.DataExtensions",                                     "GetCte",               "cteTableName",                  Disposition.Identifier),
 			R(@"LinqToDB\.ICteBuilder",                                        "HasName",              "name",                          Disposition.Identifier),
+			// pivot and unpivot lower to ordinary nodes on the client: a column name reaches the request as a Sql.Property name
+			R(@"LinqToDB\.LinqExtensions",                                     "Unpivot",              "columnNames",                   Disposition.Identifier),
+			R(@"LinqToDB\.PivotCells",                                         "Get",                  "name",                          Disposition.Identifier),
 
 			// provider hint wrappers ([ExpressionMethod] forwarders): arguments become hintParameter(s), identifier keys;
 			// free text they build into the hint is rejected unless the host adds it (parent P10)
