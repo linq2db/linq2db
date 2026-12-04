@@ -690,7 +690,9 @@ namespace Tests.Linq
 
 		static List<JoinedWindowRow> JoinedWindowExpected(WindowFunctionTestEntity[] data)
 		{
-			var byId = data.OrderBy(t => t.Id).ToArray();
+			var byId = data
+				.OrderBy(t => t.Id)
+				.ToArray();
 
 			return byId
 				.Select((t, i) => new JoinedWindowRow
@@ -698,8 +700,14 @@ namespace Tests.Linq
 					Id        = t.Id,
 					RowNumber = data.Count(o => o.Id >= t.Id),
 					Rank      = data.Count(o => o.CategoryId < t.CategoryId) + 1,
-					DenseRank = data.Where(o => o.CategoryId < t.CategoryId).Select(o => o.CategoryId).Distinct().Count() + 1,
-					Sum       = data.Where(o => o.CategoryId == t.CategoryId).Sum(o => o.IntValue),
+					DenseRank = data
+						.Where(o => o.CategoryId < t.CategoryId)
+						.Select(o => o.CategoryId)
+						.Distinct()
+						.Count() + 1,
+					Sum       = data
+						.Where(o => o.CategoryId == t.CategoryId)
+						.Sum(o => o.IntValue),
 					Lag       = i > 0               ? byId[i - 1].NullableIntValue : null,
 					Lead      = i < byId.Length - 1 ? byId[i + 1].NullableIntValue : null,
 				})
@@ -708,15 +716,31 @@ namespace Tests.Linq
 
 		static void ShouldMatchJoinedWindow(List<JoinedWindowRow> result, List<JoinedWindowRow> expected)
 		{
-			result = result.OrderBy(r => r.Id).ToList();
+			result = result
+				.OrderBy(r => r.Id)
+				.ToList();
 
-			result.Select(r => r.Id)       .ShouldBe(expected.Select(r => r.Id));
-			result.Select(r => r.RowNumber).ShouldBe(expected.Select(r => r.RowNumber));
-			result.Select(r => r.Rank)     .ShouldBe(expected.Select(r => r.Rank));
-			result.Select(r => r.DenseRank).ShouldBe(expected.Select(r => r.DenseRank));
-			result.Select(r => r.Sum)      .ShouldBe(expected.Select(r => r.Sum));
-			result.Select(r => r.Lag)      .ShouldBe(expected.Select(r => r.Lag));
-			result.Select(r => r.Lead)     .ShouldBe(expected.Select(r => r.Lead));
+			result
+				.Select(r => r.Id)
+				.ShouldBe(expected.Select(r => r.Id));
+			result
+				.Select(r => r.RowNumber)
+				.ShouldBe(expected.Select(r => r.RowNumber));
+			result
+				.Select(r => r.Rank)
+				.ShouldBe(expected.Select(r => r.Rank));
+			result
+				.Select(r => r.DenseRank)
+				.ShouldBe(expected.Select(r => r.DenseRank));
+			result
+				.Select(r => r.Sum)
+				.ShouldBe(expected.Select(r => r.Sum));
+			result
+				.Select(r => r.Lag)
+				.ShouldBe(expected.Select(r => r.Lag));
+			result
+				.Select(r => r.Lead)
+				.ShouldBe(expected.Select(r => r.Lead));
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6507")]
@@ -801,7 +825,9 @@ namespace Tests.Linq
 			var result =
 				(
 					from t in table
-					from r in ranked.Where(r => r.Id == t.Id).DefaultIfEmpty()
+					from r in ranked
+						.Where(r => r.Id == t.Id)
+						.DefaultIfEmpty()
 					select r
 				)
 				.ToList();
@@ -824,7 +850,9 @@ namespace Tests.Linq
 			var result =
 				(
 					from t in table
-					select ranked.Where(r => r.Id == t.Id).First()
+					select ranked
+						.Where(r => r.Id == t.Id)
+						.First()
 				)
 				.ToList();
 
@@ -843,8 +871,16 @@ namespace Tests.Linq
 			var ranked = table.Select(t => new
 			{
 				t.Id,
-				RowNumber = Sql.Ext.RowNumber().Over().OrderByDesc(t.Id).ToValue(),
-				Sum       = Sql.Ext.Sum(t.IntValue).Over().PartitionBy(t.CategoryId).ToValue(),
+				RowNumber = Sql.Ext
+					.RowNumber()
+					.Over()
+					.OrderByDesc(t.Id)
+					.ToValue(),
+				Sum       = Sql.Ext
+					.Sum(t.IntValue)
+					.Over()
+					.PartitionBy(t.CategoryId)
+					.ToValue(),
 			});
 
 			var result =
@@ -859,8 +895,12 @@ namespace Tests.Linq
 
 			var expected = JoinedWindowExpected(data);
 
-			result.Select(r => r.RowNumber).ShouldBe(expected.Select(r => r.RowNumber));
-			result.Select(r => r.Sum)      .ShouldBe(expected.Select(r => r.Sum));
+			result
+				.Select(r => r.RowNumber)
+				.ShouldBe(expected.Select(r => r.RowNumber));
+			result
+				.Select(r => r.Sum)
+				.ShouldBe(expected.Select(r => r.Sum));
 		}
 
 		// A window defined once and reused through UseWindow, read through a left join.
@@ -897,8 +937,12 @@ namespace Tests.Linq
 				.Select(t => (long)data.Count(o => o.CategoryId == t.CategoryId && o.Id <= t.Id))
 				.ToList();
 
-			result.Select(r => r.RowNumber).ShouldBe(expected);
-			result.Select(r => r.Rank)     .ShouldBe(expected);
+			result
+				.Select(r => r.RowNumber)
+				.ShouldBe(expected);
+			result
+				.Select(r => r.Rank)
+				.ShouldBe(expected);
 		}
 
 		// Outer rows without a match read NULL for every window column.
@@ -927,9 +971,15 @@ namespace Tests.Linq
 
 			var expected = JoinedWindowExpected(data);
 
-			result.Select(r => r.RowNumber).ShouldBe(expected.Select(r => r.Id % 2 == 0 ? r.RowNumber : (long?)null));
-			result.Select(r => r.Sum)      .ShouldBe(expected.Select(r => r.Id % 2 == 0 ? r.Sum       : (int?)null));
-			result.Select(r => r.Lag)      .ShouldBe(expected.Select(r => r.Id % 2 == 0 ? r.Lag       : null));
+			result
+				.Select(r => r.RowNumber)
+				.ShouldBe(expected.Select(r => r.Id % 2 == 0 ? r.RowNumber : (long?)null));
+			result
+				.Select(r => r.Sum)
+				.ShouldBe(expected.Select(r => r.Id % 2 == 0 ? r.Sum       : (int?)null));
+			result
+				.Select(r => r.Lag)
+				.ShouldBe(expected.Select(r => r.Id % 2 == 0 ? r.Lag       : null));
 		}
 
 		// UPDATE … FROM a left-joined window projection writes the values computed over the whole table.
@@ -963,8 +1013,12 @@ namespace Tests.Linq
 
 			var expected = JoinedWindowExpected(data);
 
-			result.Select(r => r.NullableLongValue).ShouldBe(expected.Select(r => (long?)r.RowNumber));
-			result.Select(r => r.NullableIntValue) .ShouldBe(expected.Select(r => (int?)r.Sum));
+			result
+				.Select(r => r.NullableLongValue)
+				.ShouldBe(expected.Select(r => (long?)r.RowNumber));
+			result
+				.Select(r => r.NullableIntValue)
+				.ShouldBe(expected.Select(r => (int?)r.Sum));
 		}
 	}
 }
