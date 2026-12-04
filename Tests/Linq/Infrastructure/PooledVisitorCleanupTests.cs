@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Linq.Expressions;
 using System.Reflection;
 
 using LinqToDB.Internal.Common;
@@ -31,9 +32,14 @@ namespace Tests.Infrastructure
 
 				if (type.IsGenericTypeDefinition)
 				{
+					var arguments = type
+						.GetGenericArguments()
+						.Select(static _ => typeof(object))
+						.ToArray();
+
 					try
 					{
-						closed = type.MakeGenericType(type.GetGenericArguments().Select(static _ => typeof(object)).ToArray());
+						closed = type.MakeGenericType(arguments);
 					}
 					catch (ArgumentException)
 					{
@@ -52,20 +58,24 @@ namespace Tests.Infrastructure
 		}
 
 		static IEnumerable<TestCaseData> Pools()
-			=> PoolFields().Select(static f => new TestCaseData(f).SetArgDisplayNames($"{f.DeclaringType!.Name}.{f.Name}"));
+			=> PoolFields()
+				.Select(static f => new TestCaseData(f)
+					.SetArgDisplayNames($"{f.DeclaringType!.Name}.{f.Name}"));
 
 		[Test]
 		public void PoolsAreFound()
 		{
-			PoolFields().Select(static f => f.FieldType.GetGenericArguments()[0]).ShouldContain(typeof(SelectQueryOptimizerVisitor));
+			PoolFields()
+				.Select(static f => f.FieldType.GetGenericArguments()[0])
+				.ShouldContain(typeof(SelectQueryOptimizerVisitor));
 		}
 
 		[TestCaseSource(nameof(Pools))]
 		public void CleanupRestoresAFreshInstance(FieldInfo poolField)
 		{
 			var pool    = poolField.GetValue(null)!;
-			var factory = (Delegate)pool.GetType().GetField("_factory", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(pool)!;
-			var cleanup = (Delegate)pool.GetType().GetField("_cleanup", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(pool)!;
+			var factory = PoolDelegate(pool, "_factory");
+			var cleanup = PoolDelegate(pool, "_cleanup");
 
 			var fresh  = factory.DynamicInvoke()!;
 			var used   = factory.DynamicInvoke()!;
@@ -87,11 +97,26 @@ namespace Tests.Infrastructure
 			stale.ShouldBeEmpty();
 		}
 
+		static Delegate PoolDelegate(object pool, string name)
+		{
+			var field = pool
+				.GetType()
+				.GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+			return (Delegate)field.GetValue(pool)!;
+		}
+
 		// a visitor, the stack guard and any other object with a Cleanup method are walk state owned by the instance
 		static bool IsOwnedState(object value)
-			=> value is QueryElementVisitor or StackGuard
-				|| value.GetType().Assembly == typeof(QueryElementVisitor).Assembly
-				&& value.GetType().GetMethod("Cleanup", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, Type.EmptyTypes, null) != null;
+		{
+			if (value is QueryElementVisitor or StackGuard)
+				return true;
+
+			var type    = value.GetType();
+			var cleanup = type.GetMethod("Cleanup", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, Type.EmptyTypes, null);
+
+			return type.Assembly == typeof(QueryElementVisitor).Assembly && cleanup != null;
+		}
 
 		static void Mutate(object fresh, object used, string path, List<Action<List<string>>> checks, List<object> visited)
 		{
@@ -158,19 +183,29 @@ namespace Tests.Infrastructure
 		}
 
 		static int? Count(object value)
-			=> value.GetType().GetProperty("Count", BindingFlags.Instance | BindingFlags.Public) is { PropertyType: var t } property && t == typeof(int)
-				? (int)property.GetValue(value)!
-				: null;
+		{
+			var property = value
+				.GetType()
+				.GetProperty("Count", BindingFlags.Instance | BindingFlags.Public);
+
+			return property != null && property.PropertyType == typeof(int) ? (int)property.GetValue(value)! : null;
+		}
 
 		static bool TryAddItem(object collection)
 		{
-			foreach (var method in collection.GetType().GetMethods(BindingFlags.Instance | BindingFlags.Public))
+			var methods = collection
+				.GetType()
+				.GetMethods(BindingFlags.Instance | BindingFlags.Public);
+
+			foreach (var method in methods)
 			{
 				if (method.Name is not ("Add" or "Push" or "Enqueue"))
 					continue;
 
 				var parameters = method.GetParameters();
-				var args       = parameters.Select(p => Sample(p.ParameterType)).ToArray();
+				var args       = parameters
+					.Select(p => Sample(p.ParameterType))
+					.ToArray();
 
 				if (args.Any(static a => a == null))
 					continue;
@@ -199,7 +234,10 @@ namespace Tests.Infrastructure
 			if (type == typeof(bool))
 				changed = !(bool)fresh!;
 			else if (type.IsEnum)
-				changed = Enum.GetValues(type).Cast<object>().FirstOrDefault(v => !v.Equals(fresh));
+				changed = Enum
+					.GetValues(type)
+					.Cast<object>()
+					.FirstOrDefault(v => !v.Equals(fresh));
 			else if (type.IsPrimitive && type != typeof(IntPtr) && type != typeof(UIntPtr))
 				changed = Convert.ChangeType(Convert.ToInt64(fresh!, System.Globalization.CultureInfo.InvariantCulture) + 1, type, System.Globalization.CultureInfo.InvariantCulture);
 			else if (underlying != null)
@@ -228,7 +266,19 @@ namespace Tests.Infrastructure
 			if (type.IsAssignableFrom(typeof(SelectQuery)))
 				return new SelectQuery();
 
-			if (type.IsAbstract || type.IsInterface || typeof(Delegate).IsAssignableFrom(type))
+			if (typeof(Delegate).IsAssignableFrom(type) && !type.IsAbstract)
+			{
+				var invoke     = type.GetMethod("Invoke")!;
+				var parameters = invoke
+					.GetParameters()
+					.Select(static p => Expression.Parameter(p.ParameterType));
+
+				return Expression
+					.Lambda(type, Expression.Default(invoke.ReturnType), parameters)
+					.Compile();
+			}
+
+			if (type.IsAbstract || type.IsInterface)
 				return null;
 
 			if (type.GetConstructor(Type.EmptyTypes) != null)
