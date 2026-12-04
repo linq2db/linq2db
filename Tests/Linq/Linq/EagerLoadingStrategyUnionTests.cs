@@ -4401,8 +4401,8 @@ namespace Tests.Linq
 			return name + "#" + id.ToString(System.Globalization.CultureInfo.InvariantCulture);
 		}
 
-		#region Computed member of an eager-loaded child projection
-
+		// Native Access fails on the KeyedQuery fallback of a correlated collection: "Query input must contain at least one table or query".
+		// Firebird 2.5 has no window functions, so it falls back to KeyedQuery like the providers without CTEs.
 		// Without CTEs the union strategy falls back to KeyedQuery, which reads the child key from the child
 		// projection and fails on these (https://github.com/linq2db/linq2db/issues/6542).
 		[ActiveIssue(6542, Configurations = [TestProvName.AllAccess, TestProvName.AllSqlCe, TestProvName.AllSybase, TestProvName.AllMySql57], ErrorType = typeof(ArgumentException), ErrorMessage = "is not defined for type")]
@@ -4426,12 +4426,18 @@ namespace Tests.Linq
 						{
 							x.ChildID,
 							x.K,
-							GrandChildren = db.GrandChild.Where(g => g.ParentID == x.K).Select(g => g.GrandChildID).ToList(),
+							GrandChildren = db.GrandChild
+								.Where(g => g.ParentID == x.K)
+								.Select(g => g.GrandChildID)
+								.ToList(),
 						})
 						.ToList(),
 				});
 
-			var result = query.ToList().OrderBy(r => r.ParentID).ToList();
+			var result = query
+				.ToList()
+				.OrderBy(r => r.ParentID)
+				.ToList();
 
 			var expected = Parent
 				.Where(p => p.ParentID <= 4)
@@ -4447,29 +4453,43 @@ namespace Tests.Linq
 						{
 							x.ChildID,
 							x.K,
-							GrandChildren = GrandChild.Where(g => g.ParentID == x.K).Select(g => g.GrandChildID).OrderBy(id => id).ToList(),
+							GrandChildren = GrandChild
+								.Where(g => g.ParentID == x.K)
+								.Select(g => g.GrandChildID)
+								.OrderBy(id => id)
+								.ToList(),
 						})
 						.OrderBy(x => x.ChildID)
 						.ToList(),
 				})
 				.ToList();
 
-			result.Select(r => r.ParentID).ShouldBe(expected.Select(r => r.ParentID));
+			result
+				.Select(r => r.ParentID)
+				.ShouldBe(expected.Select(r => r.ParentID));
 
 			for (var i = 0; i < result.Count; i++)
 			{
-				var actualChildren   = result[i].Children.OrderBy(c => c.ChildID).ToList();
+				var actualChildren   = result[i].Children
+					.OrderBy(c => c.ChildID)
+					.ToList();
 				var expectedChildren = expected[i].Children;
 
-				actualChildren.Select(c => (c.ChildID, c.K)).ShouldBe(expectedChildren.Select(c => (c.ChildID, c.K)));
+				actualChildren
+					.Select(c => (c.ChildID, c.K))
+					.ShouldBe(expectedChildren.Select(c => (c.ChildID, c.K)));
 
 				for (var j = 0; j < actualChildren.Count; j++)
 				{
-					actualChildren[j].GrandChildren.OrderBy(id => id).ShouldBe(expectedChildren[j].GrandChildren);
+					actualChildren[j].GrandChildren
+						.OrderBy(id => id)
+						.ShouldBe(expectedChildren[j].GrandChildren);
 				}
 			}
 		}
 
+		// Native Access fails on the KeyedQuery fallback of a correlated collection: "Query input must contain at least one table or query".
+		// Firebird 2.5 has no window functions, so it falls back to KeyedQuery like the providers without CTEs.
 		// Without CTEs the union strategy falls back to KeyedQuery, which reads the child key from the child
 		// projection and fails on these (https://github.com/linq2db/linq2db/issues/6542).
 		[ActiveIssue(6542, Configurations = [TestProvName.AllAccess, TestProvName.AllSqlCe, TestProvName.AllSybase, TestProvName.AllMySql57], ErrorType = typeof(ArgumentException), ErrorMessage = "is not defined for type")]
@@ -4492,12 +4512,18 @@ namespace Tests.Linq
 						.Select(x => new
 						{
 							x.ChildID,
-							GrandChildren = db.GrandChild.Where(g => g.ParentID == x.K).Select(g => g.GrandChildID).ToList(),
+							GrandChildren = db.GrandChild
+								.Where(g => g.ParentID == x.K)
+								.Select(g => g.GrandChildID)
+								.ToList(),
 						})
 						.ToList(),
 				});
 
-			var result = query.ToList().OrderBy(r => r.ParentID).ToList();
+			var result = query
+				.ToList()
+				.OrderBy(r => r.ParentID)
+				.ToList();
 
 			var expected = Parent
 				.OrderBy(p => p.ParentID)
@@ -4511,29 +4537,43 @@ namespace Tests.Linq
 						.Select(x => new
 						{
 							x.ChildID,
-							GrandChildren = GrandChild.Where(g => g.ParentID == x.K).Select(g => g.GrandChildID).OrderBy(id => id).ToList(),
+							GrandChildren = GrandChild
+								.Where(g => g.ParentID == x.K)
+								.Select(g => g.GrandChildID)
+								.OrderBy(id => id)
+								.ToList(),
 						})
 						.OrderBy(x => x.ChildID)
 						.ToList(),
 				})
 				.ToList();
 
-			result.Select(r => r.ParentID).ShouldBe(expected.Select(r => r.ParentID));
+			result
+				.Select(r => r.ParentID)
+				.ShouldBe(expected.Select(r => r.ParentID));
 
 			for (var i = 0; i < result.Count; i++)
 			{
-				var actualChildren   = result[i].Children.OrderBy(c => c.ChildID).ToList();
+				var actualChildren   = result[i].Children
+					.OrderBy(c => c.ChildID)
+					.ToList();
 				var expectedChildren = expected[i].Children;
 
-				actualChildren.Select(c => c.ChildID).ShouldBe(expectedChildren.Select(c => c.ChildID));
+				actualChildren
+					.Select(c => c.ChildID)
+					.ShouldBe(expectedChildren.Select(c => c.ChildID));
 
 				for (var j = 0; j < actualChildren.Count; j++)
 				{
-					actualChildren[j].GrandChildren.OrderBy(id => id).ShouldBe(expectedChildren[j].GrandChildren);
+					actualChildren[j].GrandChildren
+						.OrderBy(id => id)
+						.ShouldBe(expectedChildren[j].GrandChildren);
 				}
 			}
 		}
 
+		// Native Access fails on the KeyedQuery fallback of a correlated collection: "Query input must contain at least one table or query".
+		// Firebird 2.5 has no window functions, so it falls back to KeyedQuery like the providers without CTEs.
 		// The nested collection is keyed by a member of the child projection that the child projection
 		// also selects, converted to another type.
 		// Without CTEs the union strategy falls back to KeyedQuery, which reads the child key from the child
@@ -4558,12 +4598,18 @@ namespace Tests.Linq
 						{
 							x.ChildID,
 							KN            = (int?)x.K,
-							GrandChildren = db.GrandChild.Where(g => g.ParentID == x.K).Select(g => g.GrandChildID).ToList(),
+							GrandChildren = db.GrandChild
+								.Where(g => g.ParentID == x.K)
+								.Select(g => g.GrandChildID)
+								.ToList(),
 						})
 						.ToList(),
 				});
 
-			var result = query.ToList().OrderBy(r => r.ParentID).ToList();
+			var result = query
+				.ToList()
+				.OrderBy(r => r.ParentID)
+				.ToList();
 
 			var expected = Parent
 				.Where(p => p.ParentID <= 4)
@@ -4578,29 +4624,43 @@ namespace Tests.Linq
 						{
 							x.ChildID,
 							KN            = (int?)x.K,
-							GrandChildren = GrandChild.Where(g => g.ParentID == x.K).Select(g => g.GrandChildID).OrderBy(id => id).ToList(),
+							GrandChildren = GrandChild
+								.Where(g => g.ParentID == x.K)
+								.Select(g => g.GrandChildID)
+								.OrderBy(id => id)
+								.ToList(),
 						})
 						.OrderBy(x => x.ChildID)
 						.ToList(),
 				})
 				.ToList();
 
-			result.Select(r => r.ParentID).ShouldBe(expected.Select(r => r.ParentID));
+			result
+				.Select(r => r.ParentID)
+				.ShouldBe(expected.Select(r => r.ParentID));
 
 			for (var i = 0; i < result.Count; i++)
 			{
-				var actualChildren   = result[i].Children.OrderBy(c => c.ChildID).ToList();
+				var actualChildren   = result[i].Children
+					.OrderBy(c => c.ChildID)
+					.ToList();
 				var expectedChildren = expected[i].Children;
 
-				actualChildren.Select(c => (c.ChildID, c.KN)).ShouldBe(expectedChildren.Select(c => (c.ChildID, c.KN)));
+				actualChildren
+					.Select(c => (c.ChildID, c.KN))
+					.ShouldBe(expectedChildren.Select(c => (c.ChildID, c.KN)));
 
 				for (var j = 0; j < actualChildren.Count; j++)
 				{
-					actualChildren[j].GrandChildren.OrderBy(id => id).ShouldBe(expectedChildren[j].GrandChildren);
+					actualChildren[j].GrandChildren
+						.OrderBy(id => id)
+						.ShouldBe(expectedChildren[j].GrandChildren);
 				}
 			}
 		}
 
+		// Native Access fails on the KeyedQuery fallback of a correlated collection: "Query input must contain at least one table or query".
+		// Firebird 2.5 has no window functions, so it falls back to KeyedQuery like the providers without CTEs.
 		[Test]
 		public void CteUnion_DistinctChildProjectionOverComputedMember(
 			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context,
@@ -4617,7 +4677,11 @@ namespace Tests.Linq
 				.Select(p => new
 				{
 					p.ParentID,
-					Children = db.Child.Where(c => c.ParentID == p.ParentID).Select(c => new { K = (c.ChildID - c.ChildID % 10) / 10 }).Distinct().ToList(),
+					Children = db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Select(c => new { K = (c.ChildID - c.ChildID % 10) / 10 })
+						.Distinct()
+						.ToList(),
 				})
 				.ToList()
 				.OrderBy(r => r.ParentID)
@@ -4629,18 +4693,29 @@ namespace Tests.Linq
 				.Select(p => new
 				{
 					p.ParentID,
-					Children = Child.Where(c => c.ParentID == p.ParentID).Select(c => c.ChildID / 10).Distinct().OrderBy(k => k).ToList(),
+					Children = Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Select(c => c.ChildID / 10)
+						.Distinct()
+						.OrderBy(k => k)
+						.ToList(),
 				})
 				.ToList();
 
-			result.Select(r => r.ParentID).ShouldBe(expected.Select(r => r.ParentID));
+			result
+				.Select(r => r.ParentID)
+				.ShouldBe(expected.Select(r => r.ParentID));
 
 			for (var i = 0; i < result.Count; i++)
 			{
-				result[i].Children.Select(c => c.K).OrderBy(k => k).ShouldBe(expected[i].Children);
+				result[i].Children
+					.Select(c => c.K)
+					.OrderBy(k => k)
+					.ShouldBe(expected[i].Children);
 			}
 		}
 
+		// Firebird 2.5 has no window functions, so it falls back to KeyedQuery like the providers without CTEs.
 		// The nested select reads a column of the child row, so CteUnion builds it as a correlated subquery.
 		[ActiveIssue(6592, Configurations = [TestProvName.AllAccess, TestProvName.AllSqlCe, TestProvName.AllSybase, TestProvName.AllMySql57])]
 		[Test]
@@ -4667,18 +4742,25 @@ namespace Tests.Linq
 				.Select(p => new
 				{
 					p.ParentID,
-					Children = Child.Where(c => c.ParentID == p.ParentID).Select(c => (c.ChildID, Next: c.ChildID + 1)).OrderBy(c => c.ChildID).ToList(),
+					Children = Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Select(c => (c.ChildID, Next: c.ChildID + 1))
+						.OrderBy(c => c.ChildID)
+						.ToList(),
 				})
 				.ToList();
 
-			result.Select(r => r.ParentID).ShouldBe(expected.Select(r => r.ParentID));
+			result
+				.Select(r => r.ParentID)
+				.ShouldBe(expected.Select(r => r.ParentID));
 
 			for (var i = 0; i < result.Count; i++)
 			{
-				result[i].Children.Select(c => (c.ChildID, c.Next)).OrderBy(c => c.ChildID).ShouldBe(expected[i].Children);
+				result[i].Children
+					.Select(c => (c.ChildID, c.Next))
+					.OrderBy(c => c.ChildID)
+					.ShouldBe(expected[i].Children);
 			}
 		}
-
-		#endregion
 	}
 }
