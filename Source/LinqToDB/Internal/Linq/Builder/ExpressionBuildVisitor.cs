@@ -3501,9 +3501,9 @@ namespace LinqToDB.Internal.Linq.Builder
 			// unless it carries a converter or unit the value must go through to be comparable.
 			var suggested = SuggestColumnDescriptor(QueryHelper.GetColumnDescriptorForComparedValue(placeholderTest.Sql), placeholderTest.Sql);
 
-			// not kept while a CTE body builds: its fields are read before they are resolved, so the answer can go stale;
-			// the operand can also be probed again inside this probe, and that answer was kept first
-			if (!Builder.IsRecursiveBuild && !_probedDescriptors.ContainsKey(key))
+			// an answer with no descriptor is not kept: it may come from state not resolved yet, a CTE field read before
+			// its body is built, and a later probe finds the descriptor; a re-entrant probe of this operand may have kept one
+			if (suggested != default && !_probedDescriptors.ContainsKey(key))
 				_probedDescriptors.Add(key, suggested);
 
 			return suggested;
