@@ -644,12 +644,13 @@ namespace Tests.xUpdate
 
 		// Two setters read columns of the `let`, a third reads an expression over another of its columns, so the two cannot
 		// be lifted into SET alone. Unlifted, the `let` stays an APPLY: Oracle 11, DB2, MariaDB, MySQL 5.7, Sybase and the
-		// Microsoft Access drivers refuse it, YDB and ClickHouse refuse the correlation, and the SQL CE server rejects the
-		// sub-query in SET.
+		// Microsoft Access drivers refuse it, YDB and ClickHouse refuse the correlation, the SQL CE server rejects the
+		// sub-query in SET, and the Informix server the target column linq2db's Informix fallback reads inside a derived table.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6531")]
 		[ThrowsRequiredOuterJoins(TestProvName.AllOracle11, TestProvName.AllDB2, TestProvName.AllMariaDB, TestProvName.AllMySql57, TestProvName.AllSybase, TestProvName.AllNativeAccess)]
 		[ThrowsRequiresCorrelatedSubquery]
 		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
+		[ThrowsForProvider("IBM.Data.Db2.DB2Exception", TestProvName.AllInformix, ErrorMessage = "Column (code) not found")]
 		public void UpdateFromScalarSettersSharingSubqueryWithDerivedSetter([DataSources] string context)
 		{
 			using var db      = GetDataContext(context);
@@ -680,10 +681,11 @@ namespace Tests.xUpdate
 
 		// Two setters read columns of the `let`, the UPDATE's WHERE reads another of its columns, so the two cannot be
 		// lifted into SET alone. Unlifted, the WHERE keeps the `let` an APPLY: SQLite, PostgreSQL 9.2, Oracle 11, DB2,
-		// MariaDB, MySQL 5.7, Sybase, Firebird before 4 and the Microsoft Access drivers refuse it, YDB and ClickHouse
-		// refuse the correlation, the SAP HANA server the correlated projection, and the SQL CE server the sub-query in SET.
+		// Informix, MariaDB, MySQL 5.7, Sybase, Firebird before 4 and the Microsoft Access drivers refuse it, YDB and
+		// ClickHouse refuse the correlation, the SAP HANA server the correlated projection, and the SQL CE server the
+		// sub-query in SET.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6531")]
-		[ThrowsRequiredOuterJoins(TestProvName.AllSQLite, ProviderName.PostgreSQL92, TestProvName.AllOracle11, TestProvName.AllDB2, TestProvName.AllMariaDB, TestProvName.AllMySql57, TestProvName.AllSybase, TestProvName.AllFirebirdLess4, TestProvName.AllNativeAccess)]
+		[ThrowsRequiredOuterJoins(TestProvName.AllSQLite, ProviderName.PostgreSQL92, TestProvName.AllOracle11, TestProvName.AllDB2, TestProvName.AllInformix, TestProvName.AllMariaDB, TestProvName.AllMySql57, TestProvName.AllSybase, TestProvName.AllFirebirdLess4, TestProvName.AllNativeAccess)]
 		[ThrowsRequiresCorrelatedSubquery]
 		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "feature not supported: correlated projection in LATERAL")]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "feature not supported: correlated projection in LATERAL")]
@@ -762,12 +764,14 @@ namespace Tests.xUpdate
 
 		// Scalar setters over the shape of UpdateFromSubqueryRowCorrelatedValues: the sub-query's own LEFT JOIN
 		// condition reads the UPDATE target. The DuckDB server rejects that correlation, ClickHouse a correlated UPDATE,
-		// YDB the correlation, and the SQL CE server the sub-query in SET.
+		// YDB the correlation, and the SQL CE server the sub-query in SET. linq2db's PostgreSQL flags claim the row form
+		// `SET (…) = (SELECT …)` for every version, but PostgreSQL added it in 9.5, so the 9.3 server rejects it.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6531")]
 		[ThrowsForProvider("DuckDB.NET.Data.DuckDBException", TestProvName.AllDuckDB, ErrorMessage = "Non-inner join on correlated columns not supported")]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
 		[ThrowsRequiresCorrelatedSubquery(simple: true)]
 		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
+		[ThrowsForProvider("Npgsql.PostgresException", ProviderName.PostgreSQL93, ErrorMessage = "syntax error at or near \"SELECT\"")]
 		public void UpdateFromScalarSettersSharingCorrelatedJoinSubquery([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
