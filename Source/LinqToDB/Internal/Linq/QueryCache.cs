@@ -325,6 +325,8 @@ namespace LinqToDB.Internal.Linq
 			query              = null;
 			matchedExpressions = null;
 
+			PerfInject.Allocate();
+
 			var now = Stopwatch.GetTimestamp();
 
 			MaybeSweepGlobal(now);
