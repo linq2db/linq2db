@@ -1,12 +1,16 @@
 using System;
 using System.Linq;
+using System.Linq.Expressions;
 
 using LinqToDB;
 using LinqToDB.DataProvider.SqlServer;
+using LinqToDB.Mapping;
 
 using NUnit.Framework;
 
 using Shouldly;
+
+using Tests.Model;
 
 namespace Tests.Extensions
 {
@@ -880,6 +884,431 @@ namespace Tests.Extensions
 #endif
 
 			Assert.That(LastQuery, Contains.Substring("WITH (ForceSeek(IX_ChildIndex([ParentID])))"));
+		}
+
+		// ForceSeek is a SQL Server 2012+ table hint, and only SQL Server renders the selected columns.
+		[Test]
+		public void WithForceSeekCapturedColumnsTest([IncludeDataSources(true, TestProvName.AllSqlServer2012Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var columns = new Expression<Func<Child, object>>[] { c => c.ParentID };
+
+			var q =
+				from p in db.Parent
+				from c in db.Child
+					.AsSqlServer()
+					.WithForceSeek("IX_ChildIndex", columns)
+				where c.ParentID == p.ParentID
+				select c;
+
+#pragma warning disable CS0618 // Type or member is obsolete
+			try
+			{
+				_ = q.ToList();
+			}
+			catch (System.Data.SqlClient.SqlException    ex) when (ex.Number == 8622) {}
+#pragma warning restore CS0618 // Type or member is obsolete
+			catch (Microsoft.Data.SqlClient.SqlException ex) when (ex.Number == 8622) {}
+#if NETFRAMEWORK
+			catch (System.ServiceModel.FaultException    ex) when (ex.Message.Contains("8622")) {}
+#else
+			catch (Grpc.Core.RpcException                ex) when (ex.Message.Contains("8622")) {}
+#endif
+
+			LastQuery
+				.ShouldNotBeNull()
+				.ShouldContain("WITH (ForceSeek(IX_ChildIndex([ParentID])))");
+		}
+
+		// ForceSeek is a SQL Server 2012+ table hint, and only SQL Server renders the selected columns.
+		[Test]
+		public void WithForceSeekCapturedEmptyColumnsTest([IncludeDataSources(true, TestProvName.AllSqlServer2012Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var columns = Array.Empty<Expression<Func<Child, object>>>();
+
+			var q =
+				from p in db.Parent
+				from c in db.Child
+					.AsSqlServer()
+					.WithForceSeek("IX_ChildIndex", columns)
+				where c.ParentID == p.ParentID
+				select c;
+
+#pragma warning disable CS0618 // Type or member is obsolete
+			try
+			{
+				_ = q.ToList();
+			}
+			catch (System.Data.SqlClient.SqlException    ex) when (ex.Number == 8622) {}
+#pragma warning restore CS0618 // Type or member is obsolete
+			catch (Microsoft.Data.SqlClient.SqlException ex) when (ex.Number == 8622) {}
+#if NETFRAMEWORK
+			catch (System.ServiceModel.FaultException    ex) when (ex.Message.Contains("8622")) {}
+#else
+			catch (Grpc.Core.RpcException                ex) when (ex.Message.Contains("8622")) {}
+#endif
+
+			LastQuery
+				.ShouldNotBeNull()
+				.ShouldContain("WITH (ForceSeek, Index(IX_ChildIndex))");
+		}
+
+		// ForceSeek is a SQL Server 2012+ table hint, and only SQL Server renders the selected columns; the SQL text is
+		// built on the client, so the remote contexts add nothing.
+		[Test]
+		public void WithForceSeekCapturedColumnsFreshArrayPerCallTest([IncludeDataSources(TestProvName.AllSqlServer2012Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			IQueryable<Child> BuildQuery(Expression<Func<Child, object>>[] columns) =>
+				from p in db.Parent
+				from c in db.Child
+					.AsSqlServer()
+					.WithForceSeek("IX_ChildIndex", columns)
+				where c.ParentID == p.ParentID
+				select c;
+
+			var byParent = BuildQuery(new Expression<Func<Child, object>>[] { c => c.ParentID })
+				.ToSqlQuery()
+				.Sql;
+
+			var byChild = BuildQuery(new Expression<Func<Child, object>>[] { c => c.ChildID })
+				.ToSqlQuery()
+				.Sql;
+
+			byParent.ShouldContain("IX_ChildIndex([ParentID])");
+			byChild.ShouldContain("IX_ChildIndex([ChildID])");
+		}
+
+		// ForceSeek is a SQL Server 2012+ table hint, and only SQL Server renders the selected columns; the SQL text is
+		// built on the client, so the remote contexts add nothing.
+		[Test]
+		public void WithForceSeekCapturedSelectorClosureChangeTest([IncludeDataSources(TestProvName.AllSqlServer2012Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var column  = "ParentID";
+			var columns = new Expression<Func<Child, object>>[] { c => Sql.Property<int>(c, column) };
+
+			var q =
+				from p in db.Parent
+				from c in db.Child
+					.AsSqlServer()
+					.WithForceSeek("IX_ChildIndex", columns)
+				where c.ParentID == p.ParentID
+				select c;
+
+			var byParent = q
+				.ToSqlQuery()
+				.Sql;
+
+			column = "ChildID";
+
+			var byChild = q
+				.ToSqlQuery()
+				.Sql;
+
+			byParent.ShouldContain("IX_ChildIndex([ParentID])");
+			byChild.ShouldContain("IX_ChildIndex([ChildID])");
+		}
+
+		// ForceSeek is a SQL Server 2012+ table hint, and only SQL Server renders the selected columns; the SQL text is
+		// built on the client, so the remote contexts add nothing.
+		[Test, QueryCacheTest]
+		public void WithForceSeekFreshClosureSelectorPerCallHitsTest([IncludeDataSources(TestProvName.AllSqlServer2012Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			IQueryable<Child> BuildQuery(string column)
+			{
+				var columns = new Expression<Func<Child, object>>[] { c => Sql.Property<int>(c, column) };
+
+				return
+					from p in db.Parent
+					from c in db.Child
+						.AsSqlServer()
+						.WithForceSeek("IX_ChildIndex", columns)
+					where c.ParentID == p.ParentID
+					select c;
+			}
+
+			_ = BuildQuery("ParentID")
+				.ToSqlQuery();
+
+			var second    = BuildQuery("ParentID");
+			var cacheMiss = second.GetCacheMissCount();
+
+			var sql = second
+				.ToSqlQuery()
+				.Sql;
+
+			second
+				.GetCacheMissCount()
+				.ShouldBe(cacheMiss);
+
+			sql.ShouldContain("IX_ChildIndex([ParentID])");
+		}
+
+		// ForceSeek is a SQL Server 2012+ table hint, and only SQL Server renders the selected columns; the SQL text is
+		// built on the client, so the remote contexts add nothing.
+		[Test]
+		public void WithForceSeekCapturedSelectorBesideInlineSelectorTest([IncludeDataSources(TestProvName.AllSqlServer2012Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			Expression<Func<Child, object>> selector = c => c.ChildID;
+
+			var q =
+				from p in db.Parent
+				from c in db.Child
+					.AsSqlServer()
+					.WithForceSeek("IX_ChildIndex", c => c.ParentID, selector)
+				where c.ParentID == p.ParentID
+				select c;
+
+			var sql = q
+				.ToSqlQuery()
+				.Sql;
+
+			sql.ShouldContain("IX_ChildIndex([ParentID], [ChildID])");
+		}
+
+		// ForceSeek is a SQL Server 2012+ table hint, and only SQL Server renders the selected columns; the SQL text is
+		// built on the client, so the remote contexts add nothing.
+		[Test]
+		public void WithForceSeekEmptyColumnsArrayInQueryTest([IncludeDataSources(TestProvName.AllSqlServer2012Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var q =
+				from p in db.Parent
+				from c in db.Child
+					.AsSqlServer()
+					.WithForceSeek("IX_ChildIndex", new Expression<Func<Child, object>>[0])
+				where c.ParentID == p.ParentID
+				select c;
+
+			var sql = q
+				.ToSqlQuery()
+				.Sql;
+
+			sql.ShouldContain("WITH (ForceSeek, Index(IX_ChildIndex))");
+		}
+
+		// ForceSeek is a SQL Server 2012+ table hint; the refusal is raised on the client, so the remote contexts add nothing.
+		[Test]
+		public void WithForceSeekCapturedNullSelectorIsRefused([IncludeDataSources(TestProvName.AllSqlServer2012Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			Expression<Func<Child, object>> selector = null!;
+
+			var q =
+				from p in db.Parent
+				from c in db.Child
+					.AsSqlServer()
+					.WithForceSeek("IX_ChildIndex", selector)
+				where c.ParentID == p.ParentID
+				select c;
+
+			Assert.That(() => q.ToSqlQuery(), Throws.TypeOf<LinqToDBException>().With.Message.Contains("could not be converted to SQL"));
+		}
+
+		// ForceSeek is a SQL Server 2012+ table hint, and only SQL Server renders the selected columns; the SQL text is
+		// built on the client, so the remote contexts add nothing.
+		[Test]
+		public void WithForceSeekCapturedSelectorFreshPerCallTest([IncludeDataSources(TestProvName.AllSqlServer2012Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			IQueryable<Child> BuildQuery(Expression<Func<Child, object>> selector) =>
+				from p in db.Parent
+				from c in db.Child
+					.AsSqlServer()
+					.WithForceSeek("IX_ChildIndex", selector)
+				where c.ParentID == p.ParentID
+				select c;
+
+			var byParent = BuildQuery(c => c.ParentID)
+				.ToSqlQuery()
+				.Sql;
+
+			var byChild = BuildQuery(c => c.ChildID)
+				.ToSqlQuery()
+				.Sql;
+
+			byParent.ShouldContain("IX_ChildIndex([ParentID])");
+			byChild.ShouldContain("IX_ChildIndex([ChildID])");
+		}
+
+		// ForceSeek is a SQL Server 2012+ table hint, and only SQL Server renders the selected columns; direct contexts
+		// only, as the filter lives in a mapping schema built for this test.
+		[Test]
+		public void WithForceSeekCapturedColumnsInQueryFilterTest([IncludeDataSources(TestProvName.AllSqlServer2012Plus)] string context)
+		{
+			var filterColumns = new Expression<Func<Child, object>>[] { c => c.ParentID };
+
+			var ms = new MappingSchema();
+
+			new FluentMappingBuilder(ms)
+				.Entity<Parent>()
+				.HasQueryFilter((p, dc) => dc
+					.GetTable<Child>()
+					.AsSqlServer()
+					.WithForceSeek("IX_ChildIndex", filterColumns)
+					.Any(c => c.ParentID == p.ParentID))
+				.Build();
+
+			using var db = GetDataContext(context, ms);
+
+			var byParent = db
+				.GetTable<Parent>()
+				.ToSqlQuery()
+				.Sql;
+
+			filterColumns[0] = c => c.ChildID;
+
+			var byChild = db
+				.GetTable<Parent>()
+				.ToSqlQuery()
+				.Sql;
+
+			byParent.ShouldContain("IX_ChildIndex([ParentID])");
+			byChild.ShouldContain("IX_ChildIndex([ChildID])");
+		}
+
+		// ForceSeek is a SQL Server 2012+ table hint, and only SQL Server renders the selected columns; direct contexts
+		// only, as the filter lives in a mapping schema built for this test.
+		[Test]
+		public void WithForceSeekCapturedColumnsInQueryFilterFunctionTest([IncludeDataSources(TestProvName.AllSqlServer2012Plus)] string context)
+		{
+			var current = new Expression<Func<Child, object>>[] { c => c.ParentID };
+
+			var ms = new MappingSchema();
+
+			new FluentMappingBuilder(ms)
+				.Entity<Parent>()
+				.HasQueryFilter((q, dc) =>
+				{
+					// Each evaluation of the filter captures the array in a closure of its own.
+					var columns = current;
+
+					return q.Where(p => dc
+						.GetTable<Child>()
+						.AsSqlServer()
+						.WithForceSeek("IX_ChildIndex", columns)
+						.Any(c => c.ParentID == p.ParentID));
+				})
+				.Build();
+
+			using var db = GetDataContext(context, ms);
+
+			var byParent = db
+				.GetTable<Parent>()
+				.ToSqlQuery()
+				.Sql;
+
+			current = new Expression<Func<Child, object>>[] { c => c.ChildID };
+
+			var byChild = db
+				.GetTable<Parent>()
+				.ToSqlQuery()
+				.Sql;
+
+			byParent.ShouldContain("IX_ChildIndex([ParentID])");
+			byChild.ShouldContain("IX_ChildIndex([ChildID])");
+		}
+
+		// ForceSeek is a SQL Server 2012+ table hint, and only SQL Server renders the selected columns; direct contexts
+		// only, as the filter lives in a mapping schema built for this test.
+		[Test, QueryCacheTest]
+		public void WithForceSeekCapturedColumnsInQueryFilterFunctionFreshEqualArrayHitsTest([IncludeDataSources(TestProvName.AllSqlServer2012Plus)] string context)
+		{
+			var current = new Expression<Func<Child, object>>[] { c => c.ParentID };
+
+			var ms = new MappingSchema();
+
+			new FluentMappingBuilder(ms)
+				.Entity<Parent>()
+				.HasQueryFilter((q, dc) =>
+				{
+					// Each evaluation of the filter captures the array in a closure of its own.
+					var columns = current;
+
+					return q.Where(p => dc
+						.GetTable<Child>()
+						.AsSqlServer()
+						.WithForceSeek("IX_ChildIndex", columns)
+						.Any(c => c.ParentID == p.ParentID));
+				})
+				.Build();
+
+			using var db = GetDataContext(context, ms);
+
+			_ = db
+				.GetTable<Parent>()
+				.ToSqlQuery();
+
+			current = new Expression<Func<Child, object>>[] { c => c.ParentID };
+
+			var second    = db.GetTable<Parent>();
+			var cacheMiss = second.GetCacheMissCount();
+
+			var sql = second
+				.ToSqlQuery()
+				.Sql;
+
+			second
+				.GetCacheMissCount()
+				.ShouldBe(cacheMiss);
+
+			sql.ShouldContain("IX_ChildIndex([ParentID])");
+		}
+
+		// ForceSeek is a SQL Server 2012+ table hint, and only SQL Server renders the selected columns; the SQL text is
+		// built on the client, so the remote contexts add nothing.
+		[Test]
+		public void WithForceSeekColumnsAsCompiledQueryArgumentTest([IncludeDataSources(TestProvName.AllSqlServer2012Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = CompiledQuery.Compile<ITestDataContext, Expression<Func<Child, object>>[], IQueryable<Child>>(
+				(dc, columns) => dc.Child
+					.AsSqlServer()
+					.WithForceSeek("IX_ChildIndex", columns));
+
+			var byParent = query(db, new Expression<Func<Child, object>>[] { c => c.ParentID })
+				.ToSqlQuery()
+				.Sql;
+
+			var byChild = query(db, new Expression<Func<Child, object>>[] { c => c.ChildID })
+				.ToSqlQuery()
+				.Sql;
+
+			byParent.ShouldContain("IX_ChildIndex([ParentID])");
+			byChild.ShouldContain("IX_ChildIndex([ChildID])");
+		}
+
+		// ForceSeek is a SQL Server 2012+ table hint; the refusal is raised on the client, so the remote contexts add nothing.
+		[Test]
+		public void WithForceSeekCapturedNullColumnIsRefused([IncludeDataSources(TestProvName.AllSqlServer2012Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var columns = new Expression<Func<Child, object>>[] { null! };
+
+			var q =
+				from p in db.Parent
+				from c in db.Child
+					.AsSqlServer()
+					.WithForceSeek("IX_ChildIndex", columns)
+				where c.ParentID == p.ParentID
+				select c;
+
+			Assert.That(() => q.ToSqlQuery(), Throws.TypeOf<LinqToDBException>().With.Message.Contains("could not be converted to SQL"));
 		}
 
 		[Test]
