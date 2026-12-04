@@ -44,20 +44,30 @@ namespace LinqToDB.Internal.Linq.Builder
 			else
 			{
 				// create all columns
-				var sqlExpr = builder.BuildSqlExpression(
-					outerSubqueryContext,
-					new ContextRefExpression(
-						methodCall.Method.GetGenericArguments()[0],
-						subQueryContext
-					),
-					BuildPurpose.Expression,
-					BuildFlags.ForSetProjection
-				);
+				var elementType = methodCall.Method.GetGenericArguments()[0];
+				var elementRef  = new ContextRefExpression(elementType, subQueryContext);
 
-				SequenceHelper.EnsureNoErrors(sqlExpr);
+				// A scalar that translates is its own DISTINCT column. Built as a projection, a comparison such as
+				// `x == 1` would stay on the client and leave its operand as the column instead.
+				var sqlExpr = builder.MappingSchema.IsScalarType(elementType)
+					? builder.BuildSqlExpression(outerSubqueryContext, elementRef)
+					: null;
 
-				// An eager-loaded collection is read by its keys, so they are DISTINCT columns too.
-				builder.BuildEagerLoadKeys(outerSubqueryContext, sqlExpr);
+				if (sqlExpr is not SqlPlaceholderExpression)
+				{
+					sqlExpr = builder.BuildSqlExpression(
+						outerSubqueryContext,
+						elementRef,
+						BuildPurpose.Expression,
+						BuildFlags.ForSetProjection
+					);
+
+					SequenceHelper.EnsureNoErrors(sqlExpr);
+
+					// An eager-loaded collection is read by its keys, so they are DISTINCT columns too.
+					builder.BuildEagerLoadKeys(outerSubqueryContext, sqlExpr);
+				}
+
 				sqlExpr = builder.UpdateNesting(outerSubqueryContext, sqlExpr);
 			}
 

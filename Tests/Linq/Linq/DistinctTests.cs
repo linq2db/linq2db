@@ -1050,6 +1050,7 @@ namespace Tests.Linq
 						.Count(),
 				};
 
+			// Not AssertQuery: LINQ to Objects counts distinct values, a SQL Distinct counts distinct inputs (#6250).
 			AreEqual(expected, query);
 		}
 
@@ -1088,7 +1089,44 @@ namespace Tests.Linq
 						.Count(),
 				};
 
+			// Not AssertQuery: LINQ to Objects counts distinct values, a SQL Distinct counts distinct inputs (#6250).
 			AreEqual(expected, query);
+		}
+
+		[Test]
+		public void DistinctOfScalarComparison([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AreEqual(
+				Child
+					.Select(c => c.ParentID == 1)
+					.Distinct(),
+				db.Child
+					.Select(c => c.ParentID == 1)
+					.Distinct());
+
+			AreEqual(
+				Child
+					.Select(c => c.ParentID != 1)
+					.Distinct(),
+				db.Child
+					.Select(c => c.ParentID != 1)
+					.Distinct());
+
+			AreEqual(
+				Parent
+					.Select(p => p.Value1 == null)
+					.Distinct(),
+				db.Parent
+					.Select(p => p.Value1 == null)
+					.Distinct());
+
+			db.Child
+				.Select(c => c.ParentID == 1)
+				.Distinct()
+				.Count()
+				.ShouldBe(2);
 		}
 
 		[Test]
@@ -1291,6 +1329,77 @@ namespace Tests.Linq
 					.Select(p => p.ParentID)
 					.Distinct()
 					.Count());
+		}
+
+		// The columns a client-side value or an eager load reads stay DISTINCT columns when a later Select drops the value.
+		[Test]
+		public void DistinctOfClientValueThenMember([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AreEqual(
+				Child
+					.Select(c => new { c.ParentID, c.ChildID })
+					.Distinct()
+					.Select(x => x.ParentID),
+				db.Child
+					.Select(c => new { c.ParentID, Name = Label(c.ChildID) })
+					.Distinct()
+					.Select(x => x.ParentID));
+
+			AreEqual(
+				Parent
+					.Select(p => p.Value1),
+				db.Parent
+					.Select(p => new { p.Value1, Kids = p.Children.Select(c => c.ChildID).ToList() })
+					.Distinct()
+					.Select(x => x.Value1));
+		}
+
+		static string Label(Child child) => child.ParentID + "#" + child.ChildID;
+
+		[Test]
+		public void DistinctCountOfClientValueOverOtherSources([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var expected = Child
+				.Select(c => new { c.ParentID, c.ChildID })
+				.Distinct()
+				.Count();
+
+			db.Child
+				.Select(c => new { c.ParentID, Name = Label(c.ChildID) })
+				.Select(x => new { x.ParentID, x.Name })
+				.Distinct()
+				.Count()
+				.ShouldBe(expected);
+
+			db.Child
+				.Select(c => Label(c))
+				.Distinct()
+				.Count()
+				.ShouldBe(expected);
+
+			db.Child
+				.Select(c => LastDigit(c.Parent!.Value1))
+				.Distinct()
+				.Count()
+				.ShouldBe(
+					Child
+						.Select(c => c.Parent!.Value1)
+						.Distinct()
+						.Count());
+
+			db.Types
+				.Select(t => t.GuidValue.ToString("N"))
+				.Distinct()
+				.Count()
+				.ShouldBe(
+					Types
+						.Select(t => t.GuidValue)
+						.Distinct()
+						.Count());
 		}
 
 		[Test]
