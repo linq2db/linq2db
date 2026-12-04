@@ -4995,8 +4995,6 @@ namespace Tests.Linq
 
 		private sealed record CteNodeRecord(int Id);
 
-		#region Null test of an outer-joined CTE side
-
 		[Table]
 		sealed class CteNullTestRow
 		{
@@ -5155,6 +5153,7 @@ namespace Tests.Linq
 		// on SQLite, PostgreSQL and SQL Server only.
 		const string CteNullTestFromSql = "SELECT 1 AS \"Id\" UNION ALL SELECT 2";
 
+		// The raw SQL has no FROM clause, which Oracle, Firebird, DB2 and Informix reject: SQLite, PostgreSQL and SQL Server only.
 		[Test]
 		public void LeftJoinCteFromSqlNullTest([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllPostgreSQL, TestProvName.AllSqlServer)] string context)
 		{
@@ -5273,7 +5272,5 @@ namespace Tests.Linq
 
 			result.Select(r => r.Missing).ShouldBe([0, 0, 1, 1]);
 		}
-
-		#endregion
 	}
 }
