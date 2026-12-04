@@ -6,6 +6,72 @@ body:has(article[data-uid^="release-notes-"]) #affix li:has(> a.link-secondary) 
 	display: none;
 }
 
+/* Release notes: the prev / next links name the adjacent version; "Previous" / "Next" would read the
+   wrong way round, as the toc lists the newest release first. */
+body:has(article[data-uid^="release-notes-"]) #nextArticle .prev > span,
+body:has(article[data-uid^="release-notes-"]) #nextArticle .next > span {
+	display: none;
+}
+
+body:has(article[data-uid^="release-notes-"]) #nextArticle .prev > a::before,
+body:has(article[data-uid^="release-notes-"]) #nextArticle .next > a::after {
+	font-family: bootstrap-icons;
+	font-size: .8em;
+	vertical-align: -.05em;
+}
+
+/* the chevron is decoration (empty alt text); the links keep rel="prev" / rel="next" */
+body:has(article[data-uid^="release-notes-"]) #nextArticle .prev > a::before {
+	content: "\f284\00a0" / "";
+}
+
+body:has(article[data-uid^="release-notes-"]) #nextArticle .next > a::after {
+	content: "\00a0\f285" / "";
+}
+
+/* Release notes: release dates, and the overview page's current release and version lists */
+.release-date {
+	color: var(--bs-secondary-color);
+	font-size: .875rem;
+}
+
+.release-current {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: .25rem 1rem;
+	padding: 1rem 1.25rem;
+	border: 1px solid var(--bs-border-color);
+	border-radius: .5rem;
+	background: var(--bs-tertiary-bg);
+}
+
+.release-current-version {
+	font-size: 1.75rem;
+	font-weight: 600;
+	text-decoration: none;
+}
+
+.release-list {
+	list-style: none;
+	padding-left: 0;
+	margin-bottom: 0;
+	max-width: 32rem;
+}
+
+.release-list li {
+	display: flex;
+	justify-content: space-between;
+	align-items: baseline;
+	gap: 1rem;
+	padding: .25rem 0;
+	border-bottom: 1px solid var(--bs-border-color-translucent);
+}
+
+.release-list li:last-child {
+	border-bottom: 0;
+}
+
 /* A short page has no vertical scrollbar where it takes room (Windows); reserving its gutter keeps every
    page the same width, so the navbar and centered content do not shift when moving between pages.
    Not below 768px, where the article TOC is a Bootstrap offcanvas: its scroll lock adds the

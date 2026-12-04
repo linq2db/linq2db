@@ -54,13 +54,18 @@ Deployment uses the `DOCS_DEPLOY_KEY` secret of the `docs` environment, which on
 ## Release notes
 
 `source/articles/release-notes/` holds one page per release, `<version>.md`; prereleases are sections of
-their final release's page. The release preparation writes the new version's page with `/release-notes`
-and regenerates the folder's `toc.yml` and `index.md` as a whole, plus the home page's "What's new" link
-(between the `rn:latest` markers) — hand edits to those three are overwritten. In the version page being
+their final release's page. Each page carries its release date (the NuGet publish date; for the few versions
+nuget.org does not list — 4.0.0's previews and release candidates, 1.0.7.5 — the date of the git tag's
+commit, which can be a day or more earlier) as `releaseDate:` in the front matter and as a "Released …"
+line under the title. The release preparation writes the new
+version's page with `/release-notes` and regenerates the folder's `toc.yml` and `index.md` as a whole, plus
+the home page's "What's new" link (between the `rn:latest` markers) — hand edits to those three are
+overwritten; `release-notes-draft.ps1 -Action rebuild-nav` regenerates them after a page's date is fixed. In the version page being
 prepared, correct an entry in its draft under `.claude/release-notes/` and re-run it rather than editing the
 generated text; pages of released versions are ordinary files, fixed by an ordinary PR. `main.css` limits "In this article" to H2 headings on these pages through the
-modern template's `link-secondary` class for H3 entries; after a docfx update, check that a release-notes
-page still lists only its components there.
+modern template's `link-secondary` class for H3 entries, and replaces the "Previous" / "Next" labels of the
+article footer with the adjacent versions; after a docfx update, check that a release-notes page still
+lists only its components there and that its footer still names the versions.
 
 ## Why a custom docfx build
 
