@@ -144,7 +144,14 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 
 		QueryNesting? _parentQueryNesting;
 
+		readonly HashSet<SelectQuery> _enclosingQueries = new(Utils.ObjectReferenceEqualityComparer<SelectQuery>.Default);
+
 		public bool HasSelectQuery { get; private set; }
+
+		/// <summary>
+		/// Set when the last <see cref="CorrectColumnNesting"/> walk met a column of the reference's own query or of a query enclosing it.
+		/// </summary>
+		public bool HasAncestorReference { get; private set; }
 
 		public SqlQueryColumnNestingCorrector() : base(VisitMode.Modify)
 		{
@@ -203,8 +210,11 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 
 		public override void Cleanup()
 		{
-			_parentQueryNesting = null;
-			HasSelectQuery      = false;
+			_parentQueryNesting  = null;
+			HasSelectQuery       = false;
+			HasAncestorReference = false;
+
+			_enclosingQueries.Clear();
 
 			base.Cleanup();
 		}
@@ -212,7 +222,8 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 		public IQueryElement CorrectColumnNesting(IQueryElement element)
 		{
 			Cleanup();
-			HasSelectQuery = false;
+			HasSelectQuery       = false;
+			HasAncestorReference = false;
 
 			#if DEBUG
 			var beforeText = element.ToDebugString();
@@ -309,6 +320,9 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 
 			if (element.Parent != null)
 			{
+				if (_enclosingQueries.Contains(element.Parent))
+					HasAncestorReference = true;
+
 				newElement = ProcessNesting(element.Parent, element);
 			}
 
@@ -323,7 +337,12 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 
 			_parentQueryNesting = new QueryNesting(saveQueryNesting, selectQuery);
 
+			var entered = _enclosingQueries.Add(selectQuery);
+
 			var newQuery = base.VisitSqlQuery(selectQuery);
+
+			if (entered)
+				_enclosingQueries.Remove(selectQuery);
 
 			_parentQueryNesting = saveQueryNesting;
 
