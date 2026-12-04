@@ -912,6 +912,36 @@ namespace Tests.Linq
 			return Expression.Lambda<Func<Model.Person, bool>>(Expression.Equal(Expression.Field(p, nameof(Model.Person.ID)), sum), p);
 		}
 
+		// (double)p.ID + 1.0 + …: the widened leaf lends no column descriptor, so no level of the chain has one
+		static Expression<Func<Model.Person, double>> LeftDeepChainOverWidenedColumn(int depth)
+		{
+			var p = Expression.Parameter(typeof(Model.Person), "p");
+
+			Expression body = Expression.Convert(Expression.Field(p, nameof(Model.Person.ID)), typeof(double));
+
+			for (var i = 0; i < depth; i++)
+				body = Expression.Add(body, Expression.Constant(1.0));
+
+			return Expression.Lambda<Func<Model.Person, double>>(body, p);
+		}
+
+		// c => new Person { ID = c.ID + 1 + … }: the recursive member reads its own field, which gets its column after the body
+		static Expression<Func<Model.Person, Model.Person>> RecursiveStepWithLeftDeepChain(int depth)
+		{
+			var c = Expression.Parameter(typeof(Model.Person), "c");
+
+			Expression body = Expression.Field(c, nameof(Model.Person.ID));
+
+			for (var i = 0; i < depth; i++)
+				body = Expression.Add(body, Expression.Constant(1));
+
+			return Expression.Lambda<Func<Model.Person, Model.Person>>(
+				Expression.MemberInit(
+					Expression.New(typeof(Model.Person)),
+					Expression.Bind(typeof(Model.Person).GetField(nameof(Model.Person.ID))!, body)),
+				c);
+		}
+
 		// v ?? (v ?? (… ?? p.ID)) over captured values: in a projection a client-side coalesce, in a predicate SQL
 		static Expression CoalesceChainOfValuesBody(ParameterExpression p, int depth)
 		{
@@ -979,6 +1009,44 @@ namespace Tests.Linq
 
 			AssertTranslatesInBoundedWork(depth => db.Person
 				.Where(ComparisonWithLeftDeepSum(depth))
+				.ToSqlQuery()
+				.Sql);
+		}
+
+		[Test]
+		public void ComparisonWithLeftDeepSumInCteBodyTranslatesInBoundedWork([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AssertTranslatesInBoundedWork(depth => db.Person
+				.Where(ComparisonWithLeftDeepSum(depth))
+				.AsCte()
+				.ToSqlQuery()
+				.Sql);
+		}
+
+		[Test]
+		public void LeftDeepChainOverWidenedColumnTranslatesInBoundedWork([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AssertTranslatesInBoundedWork(depth => db.Person
+				.Select(LeftDeepChainOverWidenedColumn(depth))
+				.ToSqlQuery()
+				.Sql);
+		}
+
+		[Test]
+		public void LeftDeepChainInRecursiveCteTranslatesInBoundedWork([RecursiveCteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AssertTranslatesInBoundedWork(depth => db
+				.GetCte<Model.Person>(cte => db.Person
+					.Select(p => new Model.Person { ID = p.ID })
+					.Concat(cte
+						.Where(c => c.ID < 3)
+						.Select(RecursiveStepWithLeftDeepChain(depth))))
 				.ToSqlQuery()
 				.Sql);
 		}

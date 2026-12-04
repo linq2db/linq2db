@@ -3478,9 +3478,9 @@ namespace LinqToDB.Internal.Linq.Builder
 			expr = expr.Unwrap();
 
 			// The operand is translated here only to read its descriptor and translated again by the caller, so in a left-deep
-			// chain every level would double the work below it: the answer is kept per operand and per visitor state the
-			// translation reads.
-			var key = new ProbeCacheKey(expr, BuildContext, _buildPurpose, _buildFlags, _preferClientSide, Alias, _disableSubqueriesState, _disableNew, _gettingSubquery);
+			// chain every level would double the work below it: the answer is kept per operand, per visitor state the
+			// translation reads and per version of the SQL it reads.
+			var key = new ProbeCacheKey(expr, BuildContext, _buildPurpose, _buildFlags, _preferClientSide, Alias, _disableSubqueriesState, _disableNew, _gettingSubquery, Builder.DescriptorStateVersion);
 
 			if (_probedDescriptors.TryGetValue(key, out var probed))
 				return probed;
@@ -3501,9 +3501,8 @@ namespace LinqToDB.Internal.Linq.Builder
 			// unless it carries a converter or unit the value must go through to be comparable.
 			var suggested = SuggestColumnDescriptor(QueryHelper.GetColumnDescriptorForComparedValue(placeholderTest.Sql), placeholderTest.Sql);
 
-			// an answer with no descriptor is not kept: it may come from state not resolved yet, a CTE field read before
-			// its body is built, and a later probe finds the descriptor; a re-entrant probe of this operand may have kept one
-			if (suggested != default && !_probedDescriptors.ContainsKey(key))
+			// a re-entrant probe of this operand may have kept its answer first
+			if (!_probedDescriptors.ContainsKey(key))
 				_probedDescriptors.Add(key, suggested);
 
 			return suggested;
@@ -6751,8 +6750,8 @@ namespace LinqToDB.Internal.Linq.Builder
 			public static IEqualityComparer<ColumnCacheKey> ColumnCacheKeyComparer { get; } = new ColumnCacheKeyEqualityComparer();
 		}
 
-		// the operand by reference, and the visitor state its translation reads; the descriptor is not part of it, because the
-		// probe translates under none
+		// the operand by reference, the visitor state its translation reads and the builder's descriptor-state version; the
+		// descriptor is not part of it, because the probe translates under none
 		readonly record struct ProbeCacheKey(
 			Expression     Expression,
 			IBuildContext? Context,
@@ -6762,7 +6761,8 @@ namespace LinqToDB.Internal.Linq.Builder
 			string?        Alias,
 			int            DisabledSubqueries,
 			NewExpression? DisabledNew,
-			int            GettingSubquery)
+			int            GettingSubquery,
+			int            DescriptorState)
 		{
 			// by reference: placeholder and context references compare by content
 			sealed class ProbeCacheKeyEqualityComparer : IEqualityComparer<ProbeCacheKey>
@@ -6777,7 +6777,8 @@ namespace LinqToDB.Internal.Linq.Builder
 					       string.Equals(x.Alias, y.Alias, StringComparison.Ordinal)        &&
 					       x.DisabledSubqueries == y.DisabledSubqueries                     &&
 					       ReferenceEquals(x.DisabledNew, y.DisabledNew)                    &&
-					       x.GettingSubquery    == y.GettingSubquery;
+					       x.GettingSubquery    == y.GettingSubquery                        &&
+					       x.DescriptorState    == y.DescriptorState;
 				}
 
 				public int GetHashCode(ProbeCacheKey obj)
@@ -6789,7 +6790,8 @@ namespace LinqToDB.Internal.Linq.Builder
 						obj.Flags,
 						obj.Alias == null ? 0 : StringComparer.Ordinal.GetHashCode(obj.Alias),
 						obj.DisabledSubqueries,
-						obj.GettingSubquery
+						obj.GettingSubquery,
+						obj.DescriptorState
 					);
 				}
 			}
