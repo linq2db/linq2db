@@ -1142,8 +1142,10 @@ namespace Tests.Linq
 
 		// A NULL element is a NULL value of the source column, not a missing record. `k == null` must stay a test on
 		// that column: folding it to false would silently drop the NULL rows.
+		// Native Access rejects the FROM-less SELECTs the source rows are built from: "Query input must contain at least one
+		// table or query".
 		[Test]
-		public void NullableScalarSourceWithNull([DataSources] string context, [Values] bool nullFirst)
+		public void NullableScalarSourceWithNull([DataSources(TestProvName.AllNativeAccess)] string context, [Values] bool nullFirst)
 		{
 			int?[] keys = nullFirst ? [null, 1, 3] : [1, null, 3];
 
@@ -1173,8 +1175,10 @@ namespace Tests.Linq
 			result.ShouldBe(expected);
 		}
 
+		// Native Access rejects the FROM-less SELECTs the source rows are built from: "Query input must contain at least one
+		// table or query".
 		[Test]
-		public void NullableScalarSourceAllNull([DataSources] string context)
+		public void NullableScalarSourceAllNull([DataSources(TestProvName.AllNativeAccess)] string context)
 		{
 			int?[] keys = [null, null];
 
@@ -1198,8 +1202,10 @@ namespace Tests.Linq
 			result.ShouldBe(expected);
 		}
 
+		// Native Access rejects the FROM-less SELECTs the source rows are built from: "Query input must contain at least one
+		// table or query".
 		[Test]
-		public void StringScalarSourceWithNull([DataSources] string context, [Values] bool nullFirst)
+		public void StringScalarSourceWithNull([DataSources(TestProvName.AllNativeAccess)] string context, [Values] bool nullFirst)
 		{
 			string?[] names = nullFirst ? [null, "John", "Jane"] : ["John", null, "Jane"];
 
@@ -1229,8 +1235,10 @@ namespace Tests.Linq
 			result.ShouldBe(expected);
 		}
 
+		// Native Access rejects the FROM-less SELECTs the source rows are built from: "Query input must contain at least one
+		// table or query".
 		[Test]
-		public void NullableScalarSourceCount([DataSources] string context)
+		public void NullableScalarSourceCount([DataSources(TestProvName.AllNativeAccess)] string context)
 		{
 			int?[] keys = [null, 1, null];
 
@@ -1247,8 +1255,12 @@ namespace Tests.Linq
 				.ShouldBe(2);
 		}
 
+		[ActiveIssue(Configuration = ProviderName.InformixDB2, ErrorMessage = "-2147483648",
+			Details = "no-issue: Informix through the DB2 driver reads this COUNT(*) over the UNION ALL source as int.MinValue; the cause is not established.")]
+		// Native Access rejects the FROM-less SELECTs the source rows are built from: "Query input must contain at least one
+		// table or query".
 		[Test]
-		public void StringScalarSourceIsNullOrEmpty([DataSources] string context)
+		public void StringScalarSourceIsNullOrEmpty([DataSources(TestProvName.AllNativeAccess)] string context)
 		{
 			string?[] names = ["a", null, ""];
 

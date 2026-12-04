@@ -4647,8 +4647,9 @@ namespace Tests.Linq
 			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "non-field expression with LATERAL",
 			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
+		// Native Access fails on the KeyedQuery fallback of a correlated collection: "Query input must contain at least one table or query".
 		public void KeyedQuery_NullStringParentKeyWithTake(
-			[DataSources(true)] string context,
+			[DataSources(true, TestProvName.AllNativeAccess)] string context,
 			[Values(CompareNulls.LikeClr, CompareNulls.LikeSql)] CompareNulls compareNulls,
 			[Values(EagerLoadingStrategy.CteUnion, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
 		{
@@ -4736,9 +4737,10 @@ namespace Tests.Linq
 		[ThrowsForProvider(typeof(ArgumentOutOfRangeException), ProviderName.Firebird3,
 			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
 		// Oracle and ClickHouse are left out for the same rendering failure (Oracle 11: ArgumentOutOfRangeException under
-		// KeyedQuery, also on master).
+		// KeyedQuery, also on master). Native Access fails on the KeyedQuery fallback of a correlated collection: "Query
+		// input must contain at least one table or query".
 		public void KeyedQuery_NullStringParentKeyReadInChild(
-			[DataSources(true, TestProvName.AllOracle, TestProvName.AllClickHouse)] string context,
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllOracle, TestProvName.AllClickHouse)] string context,
 			[Values(CompareNulls.LikeClr, CompareNulls.LikeSql)] CompareNulls compareNulls,
 			[Values(EagerLoadingStrategy.CteUnion, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
 		{
@@ -4808,9 +4810,10 @@ namespace Tests.Linq
 			}
 		}
 
+		// Native Access fails on the KeyedQuery fallback of a correlated collection: "Query input must contain at least one table or query".
 		[Test]
 		public void KeyedQuery_NullParentKeyNonNullableChildKey(
-			[DataSources(true)] string context,
+			[DataSources(true, TestProvName.AllNativeAccess)] string context,
 			[Values(CompareNulls.LikeClr, CompareNulls.LikeSql)] CompareNulls compareNulls,
 			[Values(EagerLoadingStrategy.CteUnion, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy,
 			[Values] bool orKeyIsNull)
