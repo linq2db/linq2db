@@ -4,6 +4,7 @@ using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
 
+using LinqToDB.Expressions;
 using LinqToDB.Internal.Expressions;
 using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.SqlQuery;
@@ -101,8 +102,8 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			// Extract hands the defining expressions of the members upward and lifts only what is already SQL.
 			// A window function or an aggregate call is not SQL yet, so it would cross this boundary as a call over
-			// lifted columns and be computed over this query's row set (after its WHERE). Translate it in the
-			// subquery instead, so it crosses the boundary as a column.
+			// lifted columns, alone or inside a conversion or an operator, and be computed over this query's row set
+			// (after its WHERE). Translate it in the subquery instead, so it crosses the boundary as a column.
 			if (flags.IsExtractProjection())
 				result = MaterializeRowSetBoundMembers(corrected, result);
 
@@ -195,12 +196,14 @@ namespace LinqToDB.Internal.Linq.Builder
 			return MaterializeRowSetBoundMembers(Expression.MakeMemberAccess(path, member), value);
 		}
 
-		// A scalar call that is not SQL yet is translated in the subquery by its path, and kept as a column when its
-		// SQL is bound to the subquery's row set.
+		// A scalar value holding a call that is not SQL yet - the call itself, or one wrapped in a conversion,
+		// arithmetic, a comparison or a condition - is translated in the subquery by its path, and kept as a column
+		// when its SQL is bound to the subquery's row set.
 		Expression MaterializeRowSetBoundValue(Expression path, Expression value)
 		{
-			if (value is MethodCallExpression
+			if (value is not SqlPlaceholderExpression
 				&& MappingSchema.IsScalarType(value.Type)
+				&& value.Find(static e => e is MethodCallExpression) != null
 				&& Builder.BuildSqlExpression(SubQuery, path) is SqlPlaceholderExpression placeholder
 				&& QueryHelper.ContainsAggregationOrWindowFunction(placeholder.Sql))
 			{
