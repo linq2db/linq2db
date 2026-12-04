@@ -3501,11 +3501,10 @@ namespace LinqToDB.Internal.Linq.Builder
 			// unless it carries a converter or unit the value must go through to be comparable.
 			var suggested = SuggestColumnDescriptor(QueryHelper.GetColumnDescriptorForComparedValue(placeholderTest.Sql), placeholderTest.Sql);
 
-			// a recursive build (a recursive CTE) can probe the same operand inside this probe and keep its answer first
-			if (_probedDescriptors.TryGetValue(key, out var kept))
-				return kept;
-
-			_probedDescriptors.Add(key, suggested);
+			// not kept while a CTE body builds: its fields are read before they are resolved, so the answer can go stale;
+			// the operand can also be probed again inside this probe, and that answer was kept first
+			if (!Builder.IsRecursiveBuild && !_probedDescriptors.ContainsKey(key))
+				_probedDescriptors.Add(key, suggested);
 
 			return suggested;
 		}
