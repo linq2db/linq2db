@@ -459,8 +459,10 @@ namespace Tests.xUpdate
 
 			var result = KeepIdentityRows(table);
 
+			// the trigger on Oracle numbers the inserted rows in the order the database processes them
 			result
 				.Select(t => t.Value)
+				.OrderBy(v => v)
 				.ShouldBe([1, 100, 200]);
 
 			if (context.IsAnyOf(TestProvName.AllOracle))
