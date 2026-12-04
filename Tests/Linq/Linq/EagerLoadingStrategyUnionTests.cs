@@ -4407,10 +4407,16 @@ namespace Tests.Linq
 			IEnumerable<(int ParentID, long Value, int[] Children)> result,
 			IEnumerable<(int ParentID, long Value, int[] Children)> expected)
 		{
-			var actualList   = result  .OrderBy(r => r.ParentID).ToList();
-			var expectedList = expected.OrderBy(r => r.ParentID).ToList();
+			var actualList   = result
+				.OrderBy(r => r.ParentID)
+				.ToList();
+			var expectedList = expected
+				.OrderBy(r => r.ParentID)
+				.ToList();
 
-			actualList.Select(r => (r.ParentID, r.Value)).ShouldBe(expectedList.Select(r => (r.ParentID, r.Value)));
+			actualList
+				.Select(r => (r.ParentID, r.Value))
+				.ShouldBe(expectedList.Select(r => (r.ParentID, r.Value)));
 
 			for (var i = 0; i < actualList.Count; i++)
 				actualList[i].Children.ShouldBe(expectedList[i].Children);
@@ -4475,7 +4481,9 @@ namespace Tests.Linq
 				.Select(r => (r.ParentID, r.Rn, Child.Where(c => c.ParentID == (keyByWindow ? r.Rn : r.ParentID)).Select(c => c.ChildID).OrderBy(id => id).ToArray()))
 				.ToList();
 
-			result.Select(r => r.Rn).ShouldBe(expected.Select(r => r.Rn));
+			result
+				.Select(r => r.Rn)
+				.ShouldBe(expected.Select(r => r.Rn));
 
 			AssertWindowKeyed(result.Select(r => (r.ParentID, r.Rn, r.Children.ToArray())), expected);
 		}
@@ -4507,9 +4515,15 @@ namespace Tests.Linq
 						.ToList(),
 				};
 
-			var result = query.ToList().OrderBy(r => r.ParentID).ToList();
+			var result = query
+				.ToList()
+				.OrderBy(r => r.ParentID)
+				.ToList();
 
-			var numbered = Child.OrderBy(c => c.ChildID).Select((c, i) => new { c.ParentID, c.ChildID, Rn = i + 1L }).ToList();
+			var numbered = Child
+				.OrderBy(c => c.ChildID)
+				.Select((c, i) => new { c.ParentID, c.ChildID, Rn = i + 1L })
+				.ToList();
 
 			var expected = Parent
 				.Where(p => p.ParentID <= 3)
@@ -4523,20 +4537,30 @@ namespace Tests.Linq
 						{
 							x.ChildID,
 							x.Rn,
-							GrandChildren = GrandChild.Where(g => g.ParentID == x.Rn).Select(g => g.GrandChildID).OrderBy(id => id).ToList(),
+							GrandChildren = GrandChild
+								.Where(g => g.ParentID == x.Rn)
+								.Select(g => g.GrandChildID)
+								.OrderBy(id => id)
+								.ToList(),
 						})
 						.ToList(),
 				})
 				.ToList();
 
-			result.Select(r => r.ParentID).ShouldBe(expected.Select(r => r.ParentID));
+			result
+				.Select(r => r.ParentID)
+				.ShouldBe(expected.Select(r => r.ParentID));
 
 			for (var i = 0; i < result.Count; i++)
 			{
-				var actualChildren   = result[i].Children.OrderBy(c => c.ChildID).ToList();
+				var actualChildren   = result[i].Children
+					.OrderBy(c => c.ChildID)
+					.ToList();
 				var expectedChildren = expected[i].Children;
 
-				actualChildren.Select(c => (c.ChildID, c.Rn)).ShouldBe(expectedChildren.Select(c => (c.ChildID, c.Rn)));
+				actualChildren
+					.Select(c => (c.ChildID, c.Rn))
+					.ShouldBe(expectedChildren.Select(c => (c.ChildID, c.Rn)));
 
 				for (var j = 0; j < actualChildren.Count; j++)
 					actualChildren[j].GrandChildren.ShouldBe(expectedChildren[j].GrandChildren);
