@@ -1,2 +1,3 @@
 - name: Release Notes
-  href: https://github.com/linq2db/linq2db/wiki/Releases-and-Roadmap
+  href: release-notes/
+  topicHref: release-notes/index.md

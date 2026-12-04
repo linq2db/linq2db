@@ -1,5 +1,11 @@
 .dropdown-menu { white-space:nowrap }
 
+/* Release-notes pages: "In this article" lists H2 (components) only; H3 (change types) would repeat
+   Added / Fixed under every component. Keyed on the page uid, so other articles keep H3 entries. */
+body:has(article[data-uid^="release-notes-"]) #affix li:has(> a.link-secondary) {
+	display: none;
+}
+
 /* A short page has no vertical scrollbar where it takes room (Windows); reserving its gutter keeps every
    page the same width, so the navbar and centered content do not shift when moving between pages.
    Not below 768px, where the article TOC is a Bootstrap offcanvas: its scroll lock adds the
