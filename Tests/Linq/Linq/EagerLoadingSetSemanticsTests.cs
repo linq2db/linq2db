@@ -34,7 +34,10 @@ namespace Tests.Linq
 			[Association(ThisKey = nameof(Id), OtherKey = nameof(SetChild.ParentId))]
 			public List<SetChild> Children { get; set; } = null!;
 
-			public static readonly SetParent[] Data = Enumerable.Range(1, 4).Select(i => new SetParent { Id = i }).ToArray();
+			public static readonly SetParent[] Data = Enumerable
+				.Range(1, 4)
+				.Select(i => new SetParent { Id = i })
+				.ToArray();
 		}
 
 		[Table]
@@ -114,7 +117,8 @@ namespace Tests.Linq
 				.Select(x => new { x.K, Kids = tc.Where(c => c.ParentId == x.K).Select(c => c.Id).ToList() })
 				.ToList();
 
-			Format(result, r => r.K, r => r.Kids).ShouldBe(AllKeys);
+			Format(result, r => r.K, r => r.Kids)
+				.ShouldBe(AllKeys);
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
@@ -129,7 +133,8 @@ namespace Tests.Linq
 				.Select(x => new { x.K, Kids = tc.Where(c => c.ParentId == x.K).Select(c => c.Id).ToList() })
 				.ToList();
 
-			Format(result, r => r.K, r => r.Kids).ShouldBe(AllKeys);
+			Format(result, r => r.K, r => r.Kids)
+				.ShouldBe(AllKeys);
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
@@ -147,7 +152,8 @@ namespace Tests.Linq
 				.Select(x => new { x.K, x.Odd, Kids = tc.Where(c => c.ParentId == x.K && c.Id % 2 == x.Odd).Select(c => c.Id).ToList() })
 				.ToList();
 
-			Format(result, r => r.K * 10 + r.Odd, r => r.Kids).ShouldBe(["10:10", "20:20", "21:21", "30:30,32", "31:31", "40:40,42", "41:41,43"]);
+			Format(result, r => r.K * 10 + r.Odd, r => r.Kids)
+				.ShouldBe(["10:10", "20:20", "21:21", "30:30,32", "31:31", "40:40,42", "41:41,43"]);
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
@@ -162,7 +168,8 @@ namespace Tests.Linq
 				.Select(x => new { x.K, Kids = tc.Where(c => c.ParentId == x.K).Select(c => c.Id).ToList() })
 				.ToList();
 
-			Format(result, r => r.K, r => r.Kids).ShouldBe(["1:10", "2:20,21", "3:30,31,32"]);
+			Format(result, r => r.K, r => r.Kids)
+				.ShouldBe(["1:10", "2:20,21", "3:30,31,32"]);
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
@@ -181,7 +188,8 @@ namespace Tests.Linq
 				.Select(x => new { x.K, Kids = tc.Where(c => c.ParentId == x.K).Select(c => c.Id).ToList() })
 				.ToList();
 
-			Format(result, r => r.K, r => r.Kids).ShouldBe(["1:10", "2:20,21", "3:30,31,32"]);
+			Format(result, r => r.K, r => r.Kids)
+				.ShouldBe(["1:10", "2:20,21", "3:30,31,32"]);
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
@@ -196,7 +204,8 @@ namespace Tests.Linq
 				.Select(x => new { x.K, Kids = x.Kids.Select(c => c.Id).ToList() })
 				.ToList();
 
-			Format(result, r => r.K, r => r.Kids).ShouldBe(AllKeys);
+			Format(result, r => r.K, r => r.Kids)
+				.ShouldBe(AllKeys);
 		}
 
 		// The child-level Distinct is correlated to the parent through a column it does not project, so it needs an
@@ -246,7 +255,10 @@ namespace Tests.Linq
 				.Select(x => new { x.A.K })
 				.ToList();
 
-			result.Select(r => r.K).OrderBy(k => k).ShouldBe([1, 2, 3, 4]);
+			result
+				.Select(r => r.K)
+				.OrderBy(k => k)
+				.ShouldBe([1, 2, 3, 4]);
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
@@ -275,9 +287,18 @@ namespace Tests.Linq
 
 			string[] expected = ["1:0", "2:0", "2:1", "3:0", "3:1", "4:0", "4:1"];
 
-			anonymous  .Select(r => r.Key.ToString(CultureInfo.InvariantCulture) + ":" + r.M.ToString(CultureInfo.InvariantCulture)).OrderBy(s => s, StringComparer.Ordinal).ShouldBe(expected);
-			constructed.Select(r => r.Key.ToString(CultureInfo.InvariantCulture) + ":" + r.M.ToString(CultureInfo.InvariantCulture)).OrderBy(s => s, StringComparer.Ordinal).ShouldBe(expected);
-			nested     .Select(r => r.Key.ToString(CultureInfo.InvariantCulture) + ":" + r.M.ToString(CultureInfo.InvariantCulture)).OrderBy(s => s, StringComparer.Ordinal).ShouldBe(expected);
+			anonymous
+				.Select(r => r.Key.ToString(CultureInfo.InvariantCulture) + ":" + r.M.ToString(CultureInfo.InvariantCulture))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(expected);
+			constructed
+				.Select(r => r.Key.ToString(CultureInfo.InvariantCulture) + ":" + r.M.ToString(CultureInfo.InvariantCulture))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(expected);
+			nested
+				.Select(r => r.Key.ToString(CultureInfo.InvariantCulture) + ":" + r.M.ToString(CultureInfo.InvariantCulture))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(expected);
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
@@ -287,13 +308,19 @@ namespace Tests.Linq
 			using var tp = db.CreateLocalTable(SetParent.Data);
 			using var tc = db.CreateLocalTable(SetChild.Data);
 
-			var d = tc.Select(c => new { K = (c.Id - c.Id % 10) / 10 }).Distinct();
+			var d = tc
+				.Select(c => new { K = (c.Id - c.Id % 10) / 10 })
+				.Distinct();
 
-			var result = (
+			var query = (
 				from p in tp
-				from x in d.Where(x => x.K == p.Id).DefaultIfEmpty()
+				from x in d
+					.Where(x => x.K == p.Id)
+					.DefaultIfEmpty()
 				select new { p.Id, x.K }
-			).ToList();
+			);
+
+			var result = query.ToList();
 
 			result
 				.OrderBy(r => r.Id)
@@ -313,7 +340,8 @@ namespace Tests.Linq
 				.Select(x => new { x.A.K, Kids = tc.Where(c => c.ParentId == x.A.K).Select(c => c.Id).ToList() })
 				.ToList();
 
-			Format(result, r => r.K, r => r.Kids).ShouldBe(AllKeys);
+			Format(result, r => r.K, r => r.Kids)
+				.ShouldBe(AllKeys);
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
@@ -323,15 +351,24 @@ namespace Tests.Linq
 			using var tp = db.CreateLocalTable(SetParent.Data);
 			using var tc = db.CreateLocalTable(SetChild.Data);
 
-			var d = tc.Select(c => new SetKey { K = (c.Id - c.Id % 10) / 10 }).Distinct();
+			var d = tc
+				.Select(c => new SetKey { K = (c.Id - c.Id % 10) / 10 })
+				.Distinct();
 
-			var result = (
+			var query = (
 				from p in tp
-				from x in d.Where(x => x.K == p.Id).DefaultIfEmpty()
-				select new { p.Id, Kids = x.Kids.Select(c => c.Id).ToList() }
-			).ToList();
+				from x in d
+					.Where(x => x.K == p.Id)
+					.DefaultIfEmpty()
+				select new { p.Id, Kids = x.Kids
+					.Select(c => c.Id)
+					.ToList() }
+			);
 
-			Format(result, r => r.Id, r => r.Kids).ShouldBe(AllKeys);
+			var result = query.ToList();
+
+			Format(result, r => r.Id, r => r.Kids)
+				.ShouldBe(AllKeys);
 		}
 
 		// A Select between the Distinct and the collection: CteUnion runs as one statement here.
@@ -348,8 +385,11 @@ namespace Tests.Linq
 				.Select(y => new { y.K2, y.K3, Kids = tc.Where(c => c.ParentId == y.K2).Select(c => c.Id).ToList() })
 				.ToList();
 
-			Format(result, r => r.K2, r => r.Kids).ShouldBe(AllKeys);
-			result.All(r => r.K3 == r.K2 + 1).ShouldBeTrue();
+			Format(result, r => r.K2, r => r.Kids)
+				.ShouldBe(AllKeys);
+			result
+				.All(r => r.K3 == r.K2 + 1)
+				.ShouldBeTrue();
 		}
 
 		// Two collections over computed members: CteUnion runs here. The two collections are keyed differently
@@ -371,13 +411,22 @@ namespace Tests.Linq
 				{
 					x.K,
 					x.P,
-					Kids  = tc.Where(c => c.ParentId == x.K).Select(c => c.Id).ToList(),
-					Kids2 = tc.Where(c => c.ParentId == x.K && c.Id % 2 == x.P).Select(c => c.Id).ToList(),
+					Kids  = tc
+						.Where(c => c.ParentId == x.K)
+						.Select(c => c.Id)
+						.ToList(),
+					Kids2 = tc
+						.Where(c => c.ParentId == x.K && c.Id % 2 == x.P)
+						.Select(c => c.Id)
+						.ToList(),
 				})
 				.ToList();
 
-			Format(result, r => r.K * 10 + r.P, r => r.Kids2).ShouldBe(["10:10", "20:20", "21:21", "30:30,32", "31:31", "40:40,42", "41:41,43"]);
-			result.All(r => r.Kids.Count == r.K).ShouldBeTrue();
+			Format(result, r => r.K * 10 + r.P, r => r.Kids2)
+				.ShouldBe(["10:10", "20:20", "21:21", "30:30,32", "31:31", "40:40,42", "41:41,43"]);
+			result
+				.All(r => r.Kids.Count == r.K)
+				.ShouldBeTrue();
 		}
 
 		// A computed member read back above the DISTINCT is the column the DISTINCT list already has for it: the list
@@ -394,8 +443,12 @@ namespace Tests.Linq
 				.Distinct()
 				.Select(x => x.K * 2);
 
-			doubled.ToList().OrderBy(k => k).ShouldBe([2, 4, 6, 8]);
-			DistinctColumnCounts(doubled).ShouldAllBe(n => n == 1);
+			doubled
+				.ToList()
+				.OrderBy(k => k)
+				.ShouldBe([2, 4, 6, 8]);
+			DistinctColumnCounts(doubled)
+				.ShouldAllBe(n => n == 1);
 
 			var conditional = tc
 				.Select(c => new { c.ParentId, K = c.Id == 10 ? (int?)null : (c.Id - c.Id % 10) / 10 })
@@ -406,14 +459,19 @@ namespace Tests.Linq
 				.Select(r => r.ParentId.ToString(CultureInfo.InvariantCulture) + ":" + r.K.ToString(CultureInfo.InvariantCulture))
 				.OrderBy(s => s, StringComparer.Ordinal)
 				.ShouldBe(["1:0", "2:2", "3:3", "4:4"]);
-			DistinctColumnCounts(conditional).ShouldAllBe(n => n == 2);
+			DistinctColumnCounts(conditional)
+				.ShouldAllBe(n => n == 2);
 
 			var contained = tp
 				.Where(p => tc.Select(c => new { K = (c.Id - c.Id % 20) / 20 }).Distinct().Select(x => x.K).Contains(p.Id))
 				.Select(p => p.Id);
 
-			contained.ToList().OrderBy(id => id).ShouldBe([1, 2]);
-			DistinctColumnCounts(contained).ShouldAllBe(n => n == 1);
+			contained
+				.ToList()
+				.OrderBy(id => id)
+				.ShouldBe([1, 2]);
+			DistinctColumnCounts(contained)
+				.ShouldAllBe(n => n == 1);
 		}
 
 		// A value computed only from values the DISTINCT list holds as they are - the not-null test of a listed entity,
@@ -439,12 +497,17 @@ namespace Tests.Linq
 				.ShouldBe(SetChild.Data.Select(c => c.Id.ToString(CultureInfo.InvariantCulture) + ":" + c.ParentId.ToString(CultureInfo.InvariantCulture)).OrderBy(s => s, StringComparer.Ordinal));
 
 			// SetChild.Id, SetChild.ParentId, SetParent.Id
-			DistinctColumnCounts(query).ShouldAllBe(n => n == 3);
+			DistinctColumnCounts(query)
+				.ShouldAllBe(n => n == 3);
 		}
 
 		static int[] DistinctColumnCounts<T>(IQueryable<T> query)
 		{
-			return query.EnumQueries().Where(q => q.Select.IsDistinct).Select(q => q.Select.Columns.Count).ToArray();
+			return query
+				.EnumQueries()
+				.Where(q => q.Select.IsDistinct)
+				.Select(q => q.Select.Columns.Count)
+				.ToArray();
 		}
 
 		// A computed member that uses a parameter of a compiled query is its DISTINCT column too: the parameter is part
@@ -460,8 +523,10 @@ namespace Tests.Linq
 				.Distinct()
 				.Select(x => new { x.K, Kids = dc.GetTable<SetChild>().Where(c => c.ParentId == x.K).Select(c => c.Id).ToList() }));
 
-			Format(query(db, 10).ToList(), r => r.K, r => r.Kids).ShouldBe(AllKeys);
-			Format(query(db, 20).ToList(), r => r.K, r => r.Kids).ShouldBe(["0:", "1:10", "2:20,21"]);
+			Format(query(db, 10).ToList(), r => r.K, r => r.Kids)
+				.ShouldBe(AllKeys);
+			Format(query(db, 20).ToList(), r => r.K, r => r.Kids)
+				.ShouldBe(["0:", "1:10", "2:20,21"]);
 		}
 
 		// A correlated aggregate as the computed member: its lambda is part of the value. Two parents count the same.
@@ -479,7 +544,8 @@ namespace Tests.Linq
 				.Select(x => new { x.N, Kids = tc.Where(c => c.ParentId == x.N).Select(c => c.Id).ToList() })
 				.ToList();
 
-			Format(result, r => r.N, r => r.Kids).ShouldBe(["0:", "1:10", "2:20,21"]);
+			Format(result, r => r.N, r => r.Kids)
+				.ShouldBe(["0:", "1:10", "2:20,21"]);
 		}
 
 		// A DISTINCT over a computed member of another DISTINCT: each level reads the values of the level below from
@@ -502,7 +568,8 @@ namespace Tests.Linq
 				.Select(x => new { x.K2, Kids = tc.Where(c => (c.ParentId - c.ParentId % 2) / 2 == x.K2).Select(c => c.Id).ToList() })
 				.ToList();
 
-			Format(result, r => r.K2, r => r.Kids).ShouldBe(["0:10", "1:20,21,30,31,32", "2:40,41,42,43"]);
+			Format(result, r => r.K2, r => r.Kids)
+				.ShouldBe(["0:10", "1:20,21,30,31,32", "2:40,41,42,43"]);
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
@@ -518,7 +585,8 @@ namespace Tests.Linq
 				.Select(x => new { x.K, Kids = tc.Where(c => c.ParentId == x.K).Select(c => c.Id).ToList() })
 				.ToList();
 
-			Format(result, r => r.K, r => r.Kids).ShouldBe(AllKeys);
+			Format(result, r => r.K, r => r.Kids)
+				.ShouldBe(AllKeys);
 		}
 
 		// The same with CteUnion, which builds the parent rows as a CTE and keeps the ordering in it: the ordering is
@@ -542,7 +610,8 @@ namespace Tests.Linq
 				.Select(x => new { x.K, Kids = tc.Where(c => c.ParentId == x.K).Select(c => c.Id).ToList() })
 				.ToList();
 
-			Format(result, r => r.K, r => r.Kids).ShouldBe(AllKeys);
+			Format(result, r => r.K, r => r.Kids)
+				.ShouldBe(AllKeys);
 		}
 
 		// The other set-semantic operators already read the key from their own output; these keep them to it.
@@ -559,7 +628,8 @@ namespace Tests.Linq
 				.Select(x => new { x.K, Kids = tc.Where(c => c.ParentId == x.K).Select(c => c.Id).ToList() })
 				.ToList();
 
-			Format(result, r => r.K, r => r.Kids).ShouldBe(AllKeys);
+			Format(result, r => r.K, r => r.Kids)
+				.ShouldBe(AllKeys);
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
@@ -575,7 +645,8 @@ namespace Tests.Linq
 				.Select(x => new { x.K, Kids = tc.Where(c => c.ParentId == x.K).Select(c => c.Id).ToList() })
 				.ToList();
 
-			Format(result, r => r.K, r => r.Kids).ShouldBe(["2:20,21", "3:30,31,32", "4:40,41,42,43"]);
+			Format(result, r => r.K, r => r.Kids)
+				.ShouldBe(["2:20,21", "3:30,31,32", "4:40,41,42,43"]);
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
@@ -591,7 +662,8 @@ namespace Tests.Linq
 				.Select(x => new { x.K, Kids = tc.Where(c => c.ParentId == x.K).Select(c => c.Id).ToList() })
 				.ToList();
 
-			Format(result, r => r.K, r => r.Kids).ShouldBe(["2:20,21", "3:30,31,32", "4:40,41,42,43"]);
+			Format(result, r => r.K, r => r.Kids)
+				.ShouldBe(["2:20,21", "3:30,31,32", "4:40,41,42,43"]);
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
@@ -605,7 +677,8 @@ namespace Tests.Linq
 				.Select(g => new { K = g.Key, Kids = tc.Where(c => c.ParentId == g.Key).Select(c => c.Id).ToList() })
 				.ToList();
 
-			Format(result, r => r.K, r => r.Kids).ShouldBe(AllKeys);
+			Format(result, r => r.K, r => r.Kids)
+				.ShouldBe(AllKeys);
 		}
 	}
 }
