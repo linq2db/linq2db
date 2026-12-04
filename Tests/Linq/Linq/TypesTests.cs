@@ -1095,8 +1095,12 @@ namespace Tests.Linq
 			// (div_precision_increment), so 1 / 3 is 0.3333 there.
 			using (Assert.EnterMultipleScope())
 			{
-				Math.Round(result.Implicit, 4).ShouldBe(0.3333m);
-				Math.Round(result.Cast, 4).ShouldBe(0.3333m);
+				Math
+					.Round(result.Implicit, 4)
+					.ShouldBe(0.3333m);
+				Math
+					.Round(result.Cast, 4)
+					.ShouldBe(0.3333m);
 			}
 		}
 
@@ -1204,7 +1208,9 @@ namespace Tests.Linq
 				result.Divided!.Value.ShouldBe(0.5 / 3, 1e-4);
 			}
 
-			tb.Count(x => factor * x.Nullable > 1).ShouldBe(3);
+			tb
+				.Count(x => factor * x.Nullable > 1)
+				.ShouldBe(3);
 		}
 
 		[ActiveIssue(Configuration = $"{ProviderName.DB2},{TestProvName.AllSapHana}", ErrorMessage = "should be{0}1.5d",
@@ -1256,7 +1262,11 @@ namespace Tests.Linq
 				result.Constant.ShouldBe(300_000_000m);
 			}
 
-			tb.GroupBy(x => 1).Select(g => g.Sum(x => x.Price) * g.Sum(x => x.Value)).Single().ShouldBe(7.5m * 400_000_004);
+			tb
+				.GroupBy(x => 1)
+				.Select(g => g.Sum(x => x.Price) * g.Sum(x => x.Value))
+				.Single()
+				.ShouldBe(7.5m * 400_000_004);
 		}
 
 		[Table]
