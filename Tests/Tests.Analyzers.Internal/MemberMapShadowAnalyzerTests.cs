@@ -360,7 +360,8 @@ namespace Tests.Analyzers.Internal
 				{
 					Translator()
 					{
-						new Registration().RegisterMethod((double v) => Math.Ceiling(v), _ => null);
+						var registration = new Registration();
+						registration.RegisterMethod((double v) => Math.Ceiling(v), _ => null);
 					}
 				}
 			}
