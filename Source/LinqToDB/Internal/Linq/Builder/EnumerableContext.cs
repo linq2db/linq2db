@@ -46,6 +46,9 @@ namespace LinqToDB.Internal.Linq.Builder
 		static readonly ConstructorInfo _parameterConstructor =
 			MemberHelper.ConstructorOf(() => new SqlParameter(new DbDataType(typeof(object)), "", null));
 
+		static readonly ConstructorInfo _nullRecordExceptionConstructor =
+			MemberHelper.ConstructorOf(() => new LinqToDBException(""));
+
 		static readonly ConstructorInfo _sqlValueConstructor =
 			MemberHelper.ConstructorOf(() => new SqlValue(new DbDataType(typeof(object)), null));
 
@@ -181,6 +184,16 @@ namespace LinqToDB.Internal.Linq.Builder
 			}
 			else
 			{
+				// A record of an entity source cannot be null. A NULL element of a scalar source is a NULL value,
+				// also when a member of it is read (`string.IsNullOrEmpty(n)` reads `n.Length`): the null propagation
+				// below gives NULL for it.
+				if (!MappingSchema.IsScalarType(ElementType))
+				{
+					generator.IfThen(
+						Expression.Equal(objectVariable, Expression.Constant(null, objectVariable.Type)),
+						Expression.Throw(Expression.New(_nullRecordExceptionConstructor, Expression.Constant("An enumerable source cannot hold null records"))));
+				}
+
 				var resultVariable    = generator.AssignToVariable(Expression.Constant(null, typeof(ISqlExpression)), "result");
 
 				var contextExpression = (Expression)me;
