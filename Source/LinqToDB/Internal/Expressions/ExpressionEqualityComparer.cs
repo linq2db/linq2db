@@ -388,7 +388,12 @@ namespace LinqToDB.Internal.Expressions
 				UpdateHashCode(ref hashCode, e);
 		}
 
-		public bool Equals(Expression? x, Expression? y) => new ExpressionComparer().Compare(x, y);
+		public bool Equals(Expression? x, Expression? y)
+		{
+			PerfInject.Burn();
+
+			return new ExpressionComparer().Compare(x, y);
+		}
 
 		sealed class ExpressionComparer
 		{
