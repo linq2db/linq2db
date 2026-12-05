@@ -58,7 +58,8 @@ namespace Tests.Infrastructure
 		[Test]
 		public void LeftNestedConstantSumIsNotParameterDependent()
 		{
-			CheckLeftNestedSum(300).Dependent.ShouldBeFalse();
+			CheckLeftNestedSum(300).Dependent
+				.ShouldBeFalse();
 		}
 
 		static (bool Dependent, TimeSpan Elapsed) CheckLeftNestedSum(int depth)
@@ -68,9 +69,9 @@ namespace Tests.Infrastructure
 			var optimizer = (BasicSqlOptimizer)provider.GetSqlOptimizer(options);
 			var statement = LeftNestedSum(depth);
 
-			var       dependent = true;
-			var       elapsed   = TimeSpan.Zero;
-			Exception? error    = null;
+			var        dependent = true;
+			var        elapsed   = TimeSpan.Zero;
+			Exception? error     = null;
 
 			var thread = new Thread(() =>
 			{

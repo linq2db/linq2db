@@ -1300,7 +1300,7 @@ namespace Tests.Linq
 		// SQL Server only: the REPLACE operand measure is SQL Server's convert visitor. Varchar arguments throughout, so no
 		// level turns Unicode and stops the measure early. Built offline: rendering the SQL is the whole test.
 		[Test, SkipCI, Performance]
-		public void NestedReplaceOverVarCharRendersInLinearTime([Values(3, 24, 40)] int depth)
+		public void NestedReplaceOverVarCharDoesNotDoublePerLevel([Values(3, 24, 40)] int depth)
 		{
 			using var db = OfflineSqlServer();
 

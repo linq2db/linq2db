@@ -65,7 +65,9 @@ namespace LinqToDB.Internal.Common
 			HashSet<string>?         currentNames        = null;
 			Dictionary<string, int>? currentCounters     = null;
 			// next counter for a default name without trailing digits: probing from 0 for each such item is quadratic. Kept
-			// apart from currentCounters, which a digit-less "t" and a "t1" share under the key "t".
+			// apart from currentCounters, which a digit-less "t" and a "t1" share under the key "t". Resuming skips only slots
+			// that are taken or were refused, so it assumes validatorFunc never accepts a name it refused earlier in this call
+			// and compares names as comparer does.
 			Dictionary<string, int>? currentZeroCounters = null;
 
 			foreach (var item in items)
@@ -108,9 +110,8 @@ namespace LinqToDB.Internal.Common
 						startDigit = int.Parse(prevName.AsSpan(prevName.Length - digitCount, digitCount), NumberStyles.Integer, NumberFormatInfo.InvariantInfo);
 					}
 				}
-				else
+				else if (currentZeroCounters != null)
 				{
-					currentZeroCounters ??= new Dictionary<string, int>(comparer);
 					currentZeroCounters.TryGetValue(name, out startDigit);
 				}
 
@@ -129,7 +130,7 @@ namespace LinqToDB.Internal.Common
 				currentCounters.Add(name, startDigit);
 
 				if (digitCount == 0)
-					currentZeroCounters![name] = startDigit;
+					(currentZeroCounters ??= new Dictionary<string, int>(comparer))[name] = startDigit;
 			}
 		}
 
