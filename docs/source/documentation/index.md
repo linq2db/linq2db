@@ -60,4 +60,13 @@ _disableNextArticle: true
 </div>
 </div>
 </div>
+
+<div class="col-md-6 col-lg-4">
+<div class="card h-100 doc-card">
+<div class="card-body">
+<h2 class="h4 card-title no-anchor"><i class="bi bi-megaphone"></i> <a href="release-notes/index.md" class="stretched-link">Release Notes</a></h2>
+<p class="card-text">Release history and changelogs, one page per version.</p>
+</div>
+</div>
+</div>
 </div>

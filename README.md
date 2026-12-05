@@ -34,7 +34,7 @@ See [Github.io documentation](https://linq2db.github.io/index.html) for more det
 
 Code examples and demos can be found [here](https://github.com/linq2db/examples) or in [tests](https://github.com/linq2db/linq2db/tree/master/Tests/Linq).
 
-[Release notes](https://github.com/linq2db/linq2db/wiki/Releases-and-Roadmap) page.
+[Release notes](https://linq2db.github.io/documentation/release-notes/index.html) page.
 
 ### Related Linq To DB and 3rd-party projects
 
