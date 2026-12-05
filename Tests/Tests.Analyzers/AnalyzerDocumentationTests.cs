@@ -23,7 +23,7 @@ namespace Tests.Analyzers
 	public sealed partial class AnalyzerDocumentationTests
 	{
 		// Mirrors LinqToDB.Analyzers.AnalyzerDocumentation.HelpLinkBase, which is internal to the shipped analyzer.
-		const string SiteBase = "https://linq2db.github.io/articles/analyzers/";
+		const string SiteBase = "https://linq2db.github.io/documentation/analyzers/";
 
 		static string SiteUrl(string id) => SiteBase + id + ".html";
 
@@ -31,7 +31,7 @@ namespace Tests.Analyzers
 
 		static string RepoRoot => _repoRoot.Value;
 
-		static string PagesDirectory => Path.Combine(RepoRoot, "docs", "source", "articles", "analyzers");
+		static string PagesDirectory => Path.Combine(RepoRoot, "docs", "source", "documentation", "analyzers");
 
 		static string FindRepoRoot()
 		{

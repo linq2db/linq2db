@@ -69,7 +69,7 @@ lists only its components there and that its footer still names the versions.
 
 ## Analyzer rules
 
-`source/articles/analyzers/` holds one page per rule of the `linq2db.Analyzers` package, `<id>.md` (front
+`source/documentation/analyzers/` holds one page per rule of the `linq2db.Analyzers` package, `<id>.md` (front
 matter `uid: analyzers-<id in lower case>`, first heading `# <id>: <title>`), plus a hand-maintained
 `index.md` table and `toc.yml`. Each rule's `helpLinkUri` points at the page's site URL. A new or changed
 rule updates its page, index row and toc entry in the same PR; `Tests/Tests.Analyzers/AnalyzerDocumentationTests`
