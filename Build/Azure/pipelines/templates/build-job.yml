@@ -284,7 +284,7 @@ jobs:
       script: |
         $version = dotnet msbuild Source\LinqToDB\LinqToDB.csproj -getProperty:Version
         Write-Host "Create release v$version draft"
-        $output = gh release create v$version "$(Build.SourcesDirectory)/.build/lpx/linq2db.LINQPad.lpx" --draft --fail-on-no-commits --generate-notes --latest --notes "[Release notes](https://linq2db.github.io/articles/release-notes/$version.html) [Nugets](https://www.nuget.org/profiles/LinqToDB)" --title "Release $version"
+        $output = gh release create v$version "$(Build.SourcesDirectory)/.build/lpx/linq2db.LINQPad.lpx" --draft --fail-on-no-commits --generate-notes --latest --notes "[Release notes](https://linq2db.github.io/documentation/release-notes/$version.html) [Nugets](https://www.nuget.org/profiles/LinqToDB)" --title "Release $version"
         if ($LASTEXITCODE -ne 0) {
             Write-Host "Command failed. Error code ${LASTEXITCODE}, output: ${output}"
             exit 1

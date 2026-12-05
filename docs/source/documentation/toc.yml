@@ -14,3 +14,6 @@
   href: faq.md
 - name: Project
   href: project/toc.yml
+- name: Release Notes
+  href: release-notes/
+  topicHref: release-notes/index.md

@@ -20,7 +20,7 @@ _disableContribution: true
 </div>
 <div class="landing-whats-new mt-3">
 <!-- rn:latest:start -->
-<a href="articles/release-notes/6.6.0.md" class="btn btn-link px-0"><i class="bi bi-megaphone"></i> What's new</a>
+<a href="documentation/release-notes/6.6.0.md" class="btn btn-link px-0"><i class="bi bi-megaphone"></i> What's new</a>
 <!-- rn:latest:end -->
 </div>
 <div class="landing-install mt-4">

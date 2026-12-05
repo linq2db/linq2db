@@ -53,7 +53,7 @@ Deployment uses the `DOCS_DEPLOY_KEY` secret of the `docs` environment, which on
 
 ## Release notes
 
-`source/articles/release-notes/` holds one page per release, `<version>.md`; prereleases are sections of
+`source/documentation/release-notes/` holds one page per release, `<version>.md`; prereleases are sections of
 their final release's page. Each page carries its release date (the NuGet publish date; for the few versions
 nuget.org does not list — 4.0.0's previews and release candidates, 1.0.7.5 — the date of the git tag's
 commit, which can be a day or more earlier) as `releaseDate:` in the front matter and as a "Released …"

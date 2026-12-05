@@ -327,7 +327,7 @@ CI builds are done for all branches and PRs.
 
 ## Building releases
 
-1. Add the release's [release notes](https://linq2db.github.io/articles/release-notes/index.html) page (`docs/source/articles/release-notes/<version>.md`) to the release preparation PR
+1. Add the release's [release notes](https://linq2db.github.io/documentation/release-notes/index.html) page (`docs/source/documentation/release-notes/<version>.md`) to the release preparation PR
 1. Create PR from `master` to `release` branch, in comments add [@testers](https://github.com/linq2db/linq2db/wiki/How-can-i-help#testing-how-to) to notify all testers that we are ready to release
 1. Wait few days for feedback from testers and approval from contributors
 1. Merge PR
