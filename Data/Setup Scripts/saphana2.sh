@@ -16,9 +16,9 @@ docker exec hana2 sudo chown 12000:79 /hana/password.json
 ./wait.sh hana2 "Startup finished" || exit 1
 
 # the hdbsql shipped in the container, instead of hdbsql.exe from Redist/SapHana;
-# a login shell, so hxeadm's profile sets up the HANA environment hdbsql needs
+# it needs no login environment, and exits non-zero on an SQL error
 hdbsql() {
-    docker exec -u hxeadm hana2 bash -lc '/usr/sap/HXE/HDB90/exe/hdbsql -n localhost:39017 -u SYSTEM -p Passw0rd "$@"' hdbsql "$@"
+    docker exec -u hxeadm hana2 /usr/sap/HXE/HDB90/exe/hdbsql -n localhost:39017 -u SYSTEM -p Passw0rd "$@"
 }
 
 # create test schema
