@@ -10,7 +10,8 @@ docker pull ydbplatform/local-ydb:latest
 # YDB_USE_IN_MEMORY_PDISKS: RAM-backed storage instead of file-backed disks, so commits skip real
 # fsync/disk I/O - YDB's own recommended setting for test environments, where durability across
 # container restarts doesn't matter (test data gets recreated on every run anyway).
-docker run -d --name ydb -p 2136:2136 -p 8765:8765 -e YDB_FEATURE_FLAGS=enable_temp_tables -e YDB_USE_IN_MEMORY_PDISKS=1 ydbplatform/local-ydb:latest
+# Must be the literal "true": YDB compares the value against that string, so "1" is silently ignored.
+docker run -d --name ydb -p 2136:2136 -p 8765:8765 -e YDB_FEATURE_FLAGS=enable_temp_tables -e YDB_USE_IN_MEMORY_PDISKS=true ydbplatform/local-ydb:latest
 
 echo pause to wait for YDB startup completion
 ./wait-err.sh ydb "Table profiles were not loaded" || exit 1
