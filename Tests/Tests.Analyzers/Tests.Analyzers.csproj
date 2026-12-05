@@ -26,6 +26,7 @@
 		<!-- Pin the testing SDK's transitive Roslyn (whose floor is an ancient netfx-only 1.0.1) up to a
 		     modern line so it restores (avoids NU1701). Matches the analyzer's Roslyn baseline. -->
 		<PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" />
+		<PackageReference Include="Shouldly" />
 
 	</ItemGroup>
 

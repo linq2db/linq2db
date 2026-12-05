@@ -67,6 +67,15 @@ modern template's `link-secondary` class for H3 entries, and replaces the "Previ
 article footer with the adjacent versions; after a docfx update, check that a release-notes page still
 lists only its components there and that its footer still names the versions.
 
+## Analyzer rules
+
+`source/articles/analyzers/` holds one page per rule of the `linq2db.Analyzers` package, `<id>.md` (front
+matter `uid: analyzers-<id in lower case>`, first heading `# <id>: <title>`), plus a hand-maintained
+`index.md` table and `toc.yml`. Each rule's `helpLinkUri` points at the page's site URL. A new or changed
+rule updates its page, index row and toc entry in the same PR; `Tests/Tests.Analyzers/AnalyzerDocumentationTests`
+fails when a help link, page, index or toc entry, packed readme link or `AnalyzerReleases.*.md` link is missing
+or disagrees.
+
 ## Why a custom docfx build
 
 linq2db documents many assemblies in one docfx project and many of them declare the same namespaces,
