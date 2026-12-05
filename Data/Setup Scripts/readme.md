@@ -4,6 +4,14 @@ Contains database setup scripts for local testing
 - `wait-err.cmd` : helper script to pause caller till specific string not found in docker error logs. Accepts docker container name and string to look for
 - `wait-exit.cmd` : helper script to pause caller till specific docker container not stopped. Accepts docker container name and string to look for
 
+### Linux hosts
+
+Every `.cmd` script below that runs a Linux image has a `.sh` counterpart next to it (`clickhouse.sh`, `pgsql17.sh`, ...) doing the same steps with plain `docker`, and so do the helpers (`wait.sh`, `wait-err.sh`, `wait-exit.sh`, `pgsql-createdb.sh`). They can be run from any directory. Differences from the `.cmd` versions:
+
+- `wait.sh`, `wait-err.sh` and `pgsql-createdb.sh` fail instead of waiting forever when the container stops, and the calling script stops too;
+- PostgreSQL containers don't mount `/var/run/postgresql` (on Linux it is the host's own socket directory, which every container would share);
+- `saphana2.sh` runs the `hdbsql` shipped in the HANA container instead of `Redist/SapHana/hdbsql.exe`.
+
 ### Linux (WSL2) images
 
 - `all.cmd` : Windows script to create or update docker containers with all the instances below
