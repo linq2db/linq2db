@@ -532,8 +532,9 @@ namespace Tests.Linq
 
 		[Test]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Error_OrderBy_in_Derived)]
+		[ActiveIssue(6523, Configuration = TestProvName.AllInformix, ErrorMessage = "07001")]
 		public void Select_Union_ParentWithTake(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllInformix, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var (companies, departments, _, _, _, _) = GenerateHierarchy();
 
@@ -3862,6 +3863,111 @@ namespace Tests.Linq
 		}
 
 		#endregion
+
+		// CteUnion belongs to the detached collection's query; the root, built by another strategy, still has to be optimized.
+		// Unoptimized, the root reaches the database as an APPLY or a FROM-less SELECT the database rejects.
+		// Jet / ACE refuse the root's FROM-less SELECT holding a subquery either way.
+		// Sybase takes no ORDER BY in a derived table, which the root's ordered First() becomes beside other members, with or without CteUnion.
+		[Test]
+		[ThrowsCannotBeConverted(TestProvName.AllSybase)]
+		public void NestedInDetachedCollection_RootIsOptimized([DataSources(TestProvName.AllNativeAccess)] string context)
+		{
+			var (companies, departments, _, _, _, _) = GenerateHierarchy();
+
+			using var db   = GetDataContext(context);
+			using var tCo  = db.CreateLocalTable(companies);
+			using var tDep = db.CreateLocalTable(departments);
+
+			var result = db.Select(() => new
+			{
+				First     = tCo
+					.OrderBy(c => c.Id)
+					.Select(c => new { c.Id, c.Name })
+					.First(),
+				Companies = tCo
+					.OrderBy(c => c.Id)
+					.Select(c => new
+					{
+						c.Id,
+						Departments = tDep
+							.Where(d => d.CompanyId == c.Id)
+							.OrderBy(d => d.Id)
+							.ToList(),
+					})
+					.WithUnionLoadStrategy()
+					.ToList(),
+			});
+
+			result.First.Id.ShouldBe(companies[0].Id);
+			result.Companies.Count.ShouldBe(companies.Length);
+
+			foreach (var company in result.Companies)
+			{
+				var expected = departments
+					.Where(d => d.CompanyId == company.Id)
+					.OrderBy(d => d.Id)
+					.ToList();
+
+				company.Departments.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
+			}
+		}
+
+		// A CteUnion query that pages shares its SelectQuery with the CTE body, which is why it skips finalization.
+		[Test]
+		[ThrowsCannotBeConverted(TestProvName.AllSybase)]
+		[ActiveIssue(6523, Configuration = TestProvName.AllInformix, ErrorMessage = "07001")]
+		public void NestedInPagedDetachedCollection_RootIsOptimized([DataSources(TestProvName.AllNativeAccess)] string context, [Values(0, 1)] int skip)
+		{
+			var (companies, departments, _, _, _, _) = GenerateHierarchy();
+
+			using var db   = GetDataContext(context);
+			using var tCo  = db.CreateLocalTable(companies);
+			using var tDep = db.CreateLocalTable(departments);
+
+			var result = db.Select(() => new
+			{
+				First     = tCo
+					.OrderBy(c => c.Id)
+					.Select(c => c.Id)
+					.First(),
+				Companies = tCo
+					.OrderBy(c => c.Id)
+					.Skip(skip)
+					.Take(2)
+					.Select(c => new
+					{
+						c.Id,
+						Departments = tDep
+							.Where(d => d.CompanyId == c.Id)
+							.OrderBy(d => d.Id)
+							.ToList(),
+					})
+					.WithUnionLoadStrategy()
+					.ToList(),
+			});
+
+			var expectedIds = companies
+				.OrderBy(c => c.Id)
+				.Skip(skip)
+				.Take(2)
+				.Select(c => c.Id)
+				.ToList();
+
+			result.First.ShouldBe(companies[0].Id);
+			result.Companies
+				.Select(c => c.Id)
+				.ShouldBe(expectedIds);
+
+			foreach (var company in result.Companies)
+			{
+				var expected = departments
+					.Where(d => d.CompanyId == company.Id)
+					.OrderBy(d => d.Id)
+					.ToList();
+
+				company.Departments.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
+			}
+		}
 
 		// The parent row reads the computed value and, for the collection, the correlation key.
 		// Native Access fails on the KeyedQuery fallback of a correlated collection: "Query input must contain at least one table or query".
