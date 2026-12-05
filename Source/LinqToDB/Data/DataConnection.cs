@@ -1937,7 +1937,7 @@ namespace LinqToDB.Data
 #pragma warning disable CS0618 // Type or member is obsolete
 			if (Disposed && (ThrowOnDisposed ?? Common.Configuration.Data.ThrowOnDisposed))
 #pragma warning restore CS0618 // Type or member is obsolete
-				throw new ObjectDisposedException(GetType().FullName, "IDataContext is disposed, see https://github.com/linq2db/linq2db/wiki/Managing-data-connection");
+				throw new ObjectDisposedException(GetType().FullName, "IDataContext is disposed, see https://linq2db.github.io/documentation/general/managing-data-connection.html");
 		}
 
 		/// <summary>

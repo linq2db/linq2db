@@ -325,10 +325,28 @@ CI builds are done for all branches and PRs.
 * **"Nightly" builds** packages are published to [Azure feeds](https://dev.azure.com/linq2db/linq2db/_packaging?_a=feed&feed=linq2db) for each successful build of **master** branch.
 * **Release** packages are published to [Nuget.org](https://www.nuget.org/profiles/LinqToDB) for each successful build of **release** branch.
 
+## How you can help
+
+Certainly the best help will be pull requests with fixes (please read the sections above before creating a PR).
+
+If you are not ready to start as developer you can:
+
+1. Write XML documentation. Yes, this thing we do really need - XML documentation with samples. You can take any undocumented public class or method and document it and make pull requests.
+1. Stories - you can tell your friends about Linq To DB, also you can post some samples and guides, it would be really great.
+1. Testing! It is really great if you can spent some of your time to run your projects tests with new RC version.
+1. Proof-reading. If you are native english speaker, it would be nice if you can spend some time proof-reading documentation.
+1. Can run Linq To DB tests on DB2 z/OS database? Ping us [here](https://github.com/linq2db/linq2db/issues/734).
+1. Check issues marked as [up-for-grabs](https://github.com/linq2db/linq2db/labels/up-for-grabs) or [good first issue](https://github.com/linq2db/linq2db/labels/good%20first%20issue)
+
+### Testing a release candidate
+
+1. Open new issue "Invite me to testers team", we'll send you an invitation.
+1. Before each official release new PR would be created with notification to all team members.
+1. Next you need to update to the latest RC package from the [Azure Artifacts feed](https://dev.azure.com/linq2db/linq2db/_artifacts/feed/linq2db) and run your tests. If something is wrong please report us and if everything is alright just approve PR.
 ## Building releases
 
 1. Add the release's [release notes](https://linq2db.github.io/documentation/release-notes/index.html) page (`docs/source/documentation/release-notes/<version>.md`) to the release preparation PR
-1. Create PR from `master` to `release` branch, in comments add [@testers](https://github.com/linq2db/linq2db/wiki/How-can-i-help#testing-how-to) to notify all testers that we are ready to release
+1. Create PR from `master` to `release` branch, in comments add [@testers](#testing-a-release-candidate) to notify all testers that we are ready to release
 1. Wait few days for feedback from testers and approval from contributors
 1. Merge PR
 1. [Tag release](https://github.com/linq2db/linq2db/releases) on `master` branch
