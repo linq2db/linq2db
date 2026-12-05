@@ -537,6 +537,101 @@ namespace Tests.DataProvider
 		}
 
 		[Table]
+		sealed class DateTimeOffsetRoundTripRow
+		{
+			[PrimaryKey] public int            Id  { get; set; }
+			[Column]     public DateTimeOffset Dto { get; set; }
+		}
+
+		// direct connection only: InlineParameters is a DataConnection setting
+		[ActiveIssue(5915, Configuration = TestProvName.AllFirebird4Plus, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}11:20:00{1}but was", Details = "A DateTimeOffset literal is stored as its wall clock and read back as UTC; measured on Firebird 5")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5915")]
+		public void DateTimeOffsetLiteralRoundTripKeepsInstant(
+			[IncludeDataSources(false, TestProvName.AllFirebird4Plus, TestProvName.AllSQLiteBase)] string context)
+		{
+			DateTimeOffsetRoundTrip(context, inline: true);
+		}
+
+		// direct connection only: InlineParameters is a DataConnection setting
+		[ActiveIssue(5915, Configuration = TestProvName.AllFirebird4Plus, ErrorTypeName = "System.InvalidOperationException", ErrorMessage = "Incorrect time zone value", Details = "FirebirdClient rejects a DateTimeOffset parameter with a non-zone offset; measured on Firebird 5")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5915")]
+		public void DateTimeOffsetParameterRoundTripKeepsInstant(
+			[IncludeDataSources(false, TestProvName.AllFirebird4Plus, TestProvName.AllSQLiteBase)] string context)
+		{
+			DateTimeOffsetRoundTrip(context, inline: false);
+		}
+
+		static void DateTimeOffsetRoundTrip(string context, bool inline)
+		{
+			using var db = new TestDataConnection(context);
+			using var tb = db.CreateLocalTable<DateTimeOffsetRoundTripRow>();
+
+			db.InlineParameters = inline;
+
+			// 12:00 at +00:40 is 11:20 UTC
+			db.Insert(new DateTimeOffsetRoundTripRow { Id = 1, Dto = new DateTimeOffset(2020, 6, 15, 12, 0, 0, TimeSpan.FromMinutes(40)) });
+
+			db.InlineParameters = false;
+
+			var stored = tb
+				.Select(r => r.Dto)
+				.Single();
+
+			stored
+				.UtcDateTime
+				.ShouldBe(new DateTime(2020, 6, 15, 11, 20, 0, DateTimeKind.Utc));
+		}
+
+#if SUPPORTS_DATEONLY
+		[Table("FbDateOnlyDoc")]
+		sealed class DateOnlyTimeOnlyDoc
+		{
+			[PrimaryKey]                                      public int      Id          { get; set; }
+			[Column(DataType = DataType.VarChar, Length = 20)] public DateOnly PublishedOn { get; set; }
+			[Column(DataType = DataType.VarChar, Length = 20)] public TimeOnly StartsAt    { get; set; }
+		}
+
+		[Table("FbDateOnlyDoc")]
+		sealed class DateOnlyTimeOnlyDocText
+		{
+			[PrimaryKey] public int     Id          { get; set; }
+			[Column]     public string? PublishedOn { get; set; }
+			[Column]     public string? StartsAt    { get; set; }
+		}
+
+		[ActiveIssue(6386, Configuration = TestProvName.AllFirebird, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}\"2020-12-31\"{1}but was", Details = "A DateOnly bound to a VarChar parameter is sent as culture text; measured on Firebird 5")]
+		[ActiveIssue(6386, Configuration = ProviderName.SQLiteClassic, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}\"10:31:45\"{1}but was", Details = "A TimeOnly bound to a VarChar parameter loses its seconds (\"10:31\"); measured on SQLite.Classic")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6386")]
+		public void DateOnlyTimeOnlyToVarCharParameterIsIsoText(
+			[IncludeDataSources(true, TestProvName.AllFirebird, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var _  = new CultureRegion("de-DE");
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable<DateOnlyTimeOnlyDoc>();
+
+			var day = new DateOnly(2020, 12, 31);
+
+			db.Insert(new DateOnlyTimeOnlyDoc { Id = 1, PublishedOn = day, StartsAt = new TimeOnly(10, 31, 45) });
+
+			var text = db
+				.GetTable<DateOnlyTimeOnlyDocText>()
+				.Single();
+
+			var filtered = tb
+				.Where(d => d.PublishedOn <= day)
+				.Select(d => d.Id)
+				.ToArray();
+
+			using (Assert.EnterMultipleScope())
+			{
+				text.PublishedOn.ShouldBe("2020-12-31");
+				text.StartsAt.ShouldBe("10:31:45");
+				filtered.ShouldBe([1]);
+			}
+		}
+#endif
+
+		[Table]
 		sealed class TestDropTable
 		{
 			[Column]

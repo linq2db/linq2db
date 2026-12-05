@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Linq.Expressions;
 using System.Threading.Tasks;
 
 using LinqToDB;
@@ -9,6 +10,8 @@ using LinqToDB.Internal.Common;
 using LinqToDB.Mapping;
 
 using NUnit.Framework;
+
+using Shouldly;
 
 using Tests.Model;
 
@@ -417,6 +420,213 @@ namespace Tests.xUpdate
 			{
 				db.Parent.Delete(c => c.ParentID >= 1000);
 			}
+		}
+
+		[ActiveIssue(6394, Configuration = TestProvName.AllFirebird, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}7{1}but was",
+			Details = "Skip(2) without Take is dropped from the Firebird DELETE, so all 9 matching rows are deleted; measured on Firebird 5")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6394")]
+		public void DeleteSkipWithoutTakeFirebird([IncludeDataSources(true, TestProvName.AllFirebird)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var _  = new RestoreBaseTables(db);
+			try
+			{
+				using (new DisableLogging())
+				{
+					db.Parent.Delete(c => c.ParentID >= 1000);
+					for (var i = 0; i < 10; i++)
+						db.Insert(new Parent { ParentID = 1000 + i, Value1 = 1000 + i });
+				}
+
+				var entities =
+					from x in db.Parent
+					where x.ParentID > 1000
+					orderby x.ParentID descending
+					select x;
+
+				var rowsAffected = entities
+					.Skip(2)
+					.Delete();
+
+				rowsAffected.ShouldBe(7);
+
+				var data = db.Parent
+					.Where(p => p.ParentID >= 1000)
+					.OrderBy(p => p.ParentID)
+					.Select(r => r.Value1!.Value)
+					.ToArray();
+
+				data.ShouldBe(new int[] { 1000, 1008, 1009 });
+			}
+			finally
+			{
+				db.Parent.Delete(c => c.ParentID >= 1000);
+			}
+		}
+
+		[ActiveIssue(6411, Configuration = TestProvName.AllSQLite, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}8{1}but was",
+			Details = "Skip(2) without Take is dropped from the SQLite DELETE, so all 10 rows are deleted; measured on SQLite.MS and SQLite.Classic")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6411")]
+		public void DeleteSkipWithoutTakeNotSilentlyDropped([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var _  = new RestoreBaseTables(db);
+			try
+			{
+				using (new DisableLogging())
+				{
+					db.Parent.Delete(c => c.ParentID >= 1000);
+					for (var i = 0; i < 10; i++)
+						db.Insert(new Parent { ParentID = 1000 + i, Value1 = 1000 + i });
+				}
+
+				// unordered: SQLite rejects DELETE ... ORDER BY, so only the row count is deterministic
+				var entities =
+					from x in db.Parent
+					where x.ParentID >= 1000
+					select x;
+
+				var rowsAffected = entities
+					.Skip(2)
+					.Delete();
+
+				rowsAffected.ShouldBe(8);
+
+				db.Parent
+					.Count(p => p.ParentID >= 1000)
+					.ShouldBe(2);
+			}
+			finally
+			{
+				db.Parent.Delete(c => c.ParentID >= 1000);
+			}
+		}
+
+		[ActiveIssue(6419, Configurations = [TestProvName.AllSQLite, TestProvName.AllPostgreSQL, TestProvName.AllFirebird, TestProvName.AllOracle12Plus], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}2{1}but was",
+			Details = "Take(2) is lost in the correlated EXISTS rewrite, so all 5 matching rows are deleted; measured on SQLite.MS, SQLite.Classic, PostgreSQL 18, Firebird 5; CI also: Oracle 12+ Managed")]
+		[ActiveIssue(6419, Configuration = TestProvName.AllDuckDB, ErrorTypeName = "DuckDB.NET.Data.DuckDBException", ErrorMessage = "Non-constant limit not supported in correlated subquery",
+			Details = "The correlated EXISTS rewrite carries the parameterized LIMIT, which DuckDB rejects; measured on DuckDB")]
+		[ActiveIssue(6419, Configuration = ProviderName.Oracle11Managed, ErrorTypeName = "Oracle.ManagedDataAccess.Client.OracleException", ErrorMessage = "ORA-00904",
+			Details = "The correlated EXISTS rewrite nests the outer DELETE alias below the ROWNUM subquery, beyond Oracle 11's correlation depth; measured on Oracle.11.Managed")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6419")]
+		public void DeleteTakeOverAssociationJoin([IncludeDataSources(
+				true,
+				TestProvName.AllSQLite,
+				TestProvName.AllPostgreSQL,
+				TestProvName.AllOracle,
+				TestProvName.AllFirebird,
+				TestProvName.AllDuckDB
+			)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var _  = new RestoreBaseTables(db);
+			try
+			{
+				using (new DisableLogging())
+				{
+					db.Child.Delete(c => c.ParentID >= 1000);
+					db.Parent.Delete(c => c.ParentID >= 1000);
+					db.Insert(new Parent { ParentID = 1000, Value1 = 1000 });
+					for (var i = 1; i <= 5; i++)
+						db.Insert(new Child { ParentID = 1000, ChildID = i });
+				}
+
+				var query =
+					from c in db.Child
+					where c.Parent!.Value1 == 1000
+					orderby c.ChildID
+					select c;
+
+				var rowsAffected = query
+					.Take(2)
+					.Delete();
+
+				rowsAffected.ShouldBe(2);
+
+				var data = db.Child
+					.Where(c => c.ParentID == 1000)
+					.OrderBy(c => c.ChildID)
+					.Select(c => c.ChildID)
+					.ToArray();
+
+				data.ShouldBe(new int[] { 3, 4, 5 });
+			}
+			finally
+			{
+				db.Child.Delete(c => c.ParentID >= 1000);
+				db.Parent.Delete(c => c.ParentID >= 1000);
+			}
+		}
+
+		sealed class ProjectedDeleteMain
+		{
+			[PrimaryKey] public int     Id    { get; set; }
+			[Column]     public string? Field { get; set; }
+
+			[Association(ThisKey = nameof(Id), OtherKey = nameof(ProjectedDeleteAssoc.Id), ExpressionPredicate = nameof(FlagPredicate), CanBeNull = true)]
+			public ProjectedDeleteAssoc? Assoc { get; set; }
+
+			static Expression<Func<ProjectedDeleteMain, ProjectedDeleteAssoc, bool>> FlagPredicate => (m, a) => a.Flag;
+		}
+
+		sealed class ProjectedDeleteAssoc
+		{
+			[PrimaryKey] public int     Id   { get; set; }
+			[Column]     public bool    Flag { get; set; }
+			[Column]     public string? Note { get; set; }
+		}
+
+		[ActiveIssue(6239,
+			Configurations = [TestProvName.AllAccess, TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllFirebird, TestProvName.AllOracle, TestProvName.AllPostgreSQL, ProviderName.SqlCe, TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllYdb, TestProvName.AllInformix, TestProvName.AllSapHana],
+			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1, 2, 3]{1}but was",
+			Details = "Delete() over Select(m => m.Assoc) deletes the root table row instead of the association row; measured on Access ACE OleDb, ClickHouse, DB2, DuckDB, Firebird 5, Oracle 11, PostgreSQL 18, SqlCe, SQLite, SQL Server 2022, YDB; CI also: Informix.DB2, SapHana.Native/ODBC")]
+		[ActiveIssue(6239, Configuration = TestProvName.AllMySqlData, ErrorTypeName = "MySql.Data.MySqlClient.MySqlException", ErrorMessage = "Unknown table 'a_Assoc' in MULTI DELETE",
+			Details = "The association join is removed but the DELETE still targets its alias; measured on CI: MySql.5.7, MySql.8.0")]
+		[ActiveIssue(6239, Configuration = TestProvName.AllMySqlConnector, ErrorTypeName = "MySqlConnector.MySqlException", ErrorMessage = "Unknown table 'a_Assoc' in MULTI DELETE",
+			Details = "The association join is removed but the DELETE still targets its alias; measured on MySqlConnector 8.0")]
+		[ActiveIssue(6239, Configuration = TestProvName.AllSybase, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1, 2",
+			Details = "Delete() over Select(m => m.Assoc) leaves the wrong rows; for id 3 the association assertion fails instead of the root one; measured on Sybase.Managed")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6239")]
+		public void DeleteOverProjectedOptionalAssociation([DataSources] string context, [Values(2, 3)] int id)
+		{
+			using var db = GetDataContext(context);
+
+			var mains = new[]
+			{
+				new ProjectedDeleteMain { Id = 1, Field = "a" },
+				new ProjectedDeleteMain { Id = 2, Field = "b" },
+				new ProjectedDeleteMain { Id = 3, Field = "c" },
+			};
+
+			var assocs = new[]
+			{
+				new ProjectedDeleteAssoc { Id = 1, Flag = true,  Note = "x" },
+				new ProjectedDeleteAssoc { Id = 2, Flag = false, Note = "y" },
+				new ProjectedDeleteAssoc { Id = 3, Flag = true,  Note = "z" },
+			};
+
+			using var mainTable  = db.CreateLocalTable(mains);
+			using var assocTable = db.CreateLocalTable(assocs);
+
+			// id 3 passes the association predicate (PAssoc 3 is deleted); id 2 fails it (nothing is deleted)
+			mainTable
+				.Where(m => m.Id == id)
+				.Select(m => m.Assoc!)
+				.Delete();
+
+			mainTable
+				.OrderBy(m => m.Id)
+				.Select(m => m.Id)
+				.ToArray()
+				.ShouldBe(new[] { 1, 2, 3 });
+
+			var expected = id == 3 ? new[] { 1, 2 } : new[] { 1, 2, 3 };
+
+			assocTable
+				.OrderBy(a => a.Id)
+				.Select(a => a.Id)
+				.ToArray()
+				.ShouldBe(expected);
 		}
 
 		[Test]

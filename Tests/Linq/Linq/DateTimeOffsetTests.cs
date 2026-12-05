@@ -7,6 +7,8 @@ using LinqToDB.Mapping;
 
 using NUnit.Framework;
 
+using Shouldly;
+
 namespace Tests.Linq
 {
 	[TestFixture]
@@ -691,6 +693,45 @@ namespace Tests.Linq
 				AreEqual(
 					from t in Transaction.GetTestDataForContext(context) select           t.TransactionDate.AddSeconds(-35). Second,
 					from t in db.GetTable<Transaction>()                 select Sql.AsSql(t.TransactionDate.AddSeconds(-35)).Second);
+		}
+
+		[ActiveIssue(5751, Configuration = TestProvName.AllPostgreSQL, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[{ TransactionId = 1, Day = 1, Hour = 1, Minute = 1 }{1}but was",
+			Details = "timestamptz components are answered in the session time zone, not the value's offset; measured on PostgreSQL 18.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5751")]
+		public void ComponentsAreReadInTheValueOffset([IncludeDataSources(true, TestProvName.AllPostgreSQL, TestProvName.AllSqlServer2022)] string context)
+		{
+			var data = new[]
+			{
+				new Transaction { TransactionId = 1, TransactionDate = new DateTimeOffset(2000, 1, 1,  1,  1, 1, TimeSpan.Zero)               },
+				new Transaction { TransactionId = 2, TransactionDate = new DateTimeOffset(2000, 1, 1,  1,  1, 1, TimeSpan.FromHours(10))      },
+				new Transaction { TransactionId = 3, TransactionDate = new DateTimeOffset(2000, 1, 1, 23, 30, 1, TimeSpan.FromHours(-10))     },
+				new Transaction { TransactionId = 4, TransactionDate = new DateTimeOffset(2000, 1, 1,  1, 16, 1, new TimeSpan(5, 45, 0))      },
+				new Transaction { TransactionId = 5, TransactionDate = new DateTimeOffset(2000, 1, 1,  1, 16, 1, new TimeSpan(0, 40, 0))      },
+			};
+
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(data);
+
+			// .NET answers every component in the offset the value carries; PostgreSQL's timestamptz keeps only the instant
+			var expected = data
+				.OrderBy(t => t.TransactionId)
+				.Select(t => new { t.TransactionId, t.TransactionDate.Day, t.TransactionDate.Hour, t.TransactionDate.Minute })
+				.ToList();
+
+			var query =
+				from t in tb
+				orderby t.TransactionId
+				select new
+				{
+					t.TransactionId,
+					Day    = Sql.AsSql(t.TransactionDate.Day),
+					Hour   = Sql.AsSql(t.TransactionDate.Hour),
+					Minute = Sql.AsSql(t.TransactionDate.Minute),
+				};
+
+			query
+				.ToList()
+				.ShouldBe(expected);
 		}
 
 		#endregion

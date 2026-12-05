@@ -81,5 +81,97 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6535")]
+		public void DefaultIfEmptyCapturedValueWhereNull([DataSources(true, TestProvName.AllClickHouse)] string context)
+		{
+			int? local = 77;
+
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from c in db.Child
+				where c.ParentID == p.ParentID
+				from v in db.GrandChild
+					.Where(g => g.ChildID == c.ChildID)
+					.Select(g => local)
+					.DefaultIfEmpty()
+				where v == null
+				select new { c.ChildID };
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6539")]
+		public void DefaultIfEmptyValueComputedFromOuterSourceIsNullOnMissingRow([DataSources(true, TestProvName.AllClickHouse)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from c in db.Child
+				where c.ParentID == p.ParentID
+				from v in db.GrandChild
+					.Where(g => g.ChildID == c.ChildID)
+					.Select(g => p.Value1 + 1)
+					.DefaultIfEmpty()
+				select new { c.ChildID, V = v };
+
+			AssertQuery(query);
+		}
+
+		[ActiveIssue(6539, Configuration = TestProvName.AllSqlServerSystem, ErrorTypeName = "System.Data.SqlClient.SqlException", ErrorMessage = "The multi-part identifier \"p.ParentID\" could not be bound",
+			Details = "The derived table references the outer source out of scope; measured on SqlServer.2022")]
+		[ActiveIssue(6539, Configuration = TestProvName.AllSqlServerMS, ErrorTypeName = "Microsoft.Data.SqlClient.SqlException", ErrorMessage = "The multi-part identifier \"p.ParentID\" could not be bound",
+			Details = "The derived table references the outer source out of scope; measured on SqlServer.2022 (System client), MS client CI-only")]
+		[ActiveIssue(6539, Configuration = TestProvName.AllPostgreSQL, ErrorTypeName = "Npgsql.PostgresException", ErrorMessage = "invalid reference to FROM-clause entry for table \"p\"",
+			Details = "The derived table references the outer source out of scope; measured on PostgreSQL.18")]
+		[ActiveIssue(6539, Configuration = TestProvName.AllSQLiteClassic, ErrorTypeName = "System.Data.SQLite.SQLiteException", ErrorMessage = "no such column: p.ParentID",
+			Details = "The derived table references the outer source out of scope; measured on SQLite.Classic")]
+		[ActiveIssue(6539, Configuration = ProviderName.SQLiteMS, ErrorTypeName = "Microsoft.Data.Sqlite.SqliteException", ErrorMessage = "no such column: p.ParentID",
+			Details = "The derived table references the outer source out of scope; measured on SQLite.MS")]
+		[ActiveIssue(6539, Configuration = TestProvName.AllOracleManaged, ErrorTypeName = "Oracle.ManagedDataAccess.Client.OracleException", ErrorMessage = "ORA-00904: \"P\".\"ParentID\": invalid identifier",
+			Details = "The derived table references the outer source out of scope; measured on Oracle.11.Managed")]
+		[ActiveIssue(6539, Configuration = TestProvName.AllFirebird, ErrorTypeName = "FirebirdSql.Data.FirebirdClient.FbException", ErrorMessage = "Column unknown{0}p.ParentID",
+			Details = "The derived table references the outer source out of scope; measured on Firebird.5")]
+		[ActiveIssue(6539, Configuration = TestProvName.AllMySqlConnector, ErrorTypeName = "MySqlConnector.MySqlException", ErrorMessage = "Unknown column 'p.ParentID'",
+			Details = "The derived table references the outer source out of scope; measured on MySqlConnector.8.0")]
+		[ActiveIssue(6539, Configuration = TestProvName.AllAccessOleDb, ErrorTypeName = "System.Data.OleDb.OleDbException", ErrorMessage = "No value given for one or more required parameters",
+			Details = "The derived table references the outer source out of scope, so Access reads it as a parameter; measured on Access.Ace.OleDb")]
+		[ActiveIssue(6539, Configuration = TestProvName.AllSqlCe, ErrorTypeName = "System.Data.SqlServerCe.SqlCeException", ErrorMessage = "Node name (if any) = p,Column name = ParentID",
+			Details = "The derived table references the outer source out of scope; measured on SqlCe")]
+		[ActiveIssue(6539, Configuration = TestProvName.AllDB2, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "42704",
+			Details = "The derived table references the outer source out of scope (SQLSTATE 42704, undefined name); measured on DB2")]
+		[ActiveIssue(6539, Configuration = TestProvName.AllSybase, ErrorTypeName = "AdoNetCore.AseClient.AseException", ErrorMessage = "The column prefix 'sub' does not match",
+			Details = "The derived table references a prefix out of scope; measured on Sybase.Managed")]
+		[ActiveIssue(6539, Configuration = TestProvName.AllYdb, ErrorTypeName = "Ydb.Sdk.Ado.YdbException", ErrorMessage = "Type annotation",
+			Details = "YDB rejects the generated projection at type annotation; measured on YDB")]
+		[ActiveIssue(6539, Configuration = TestProvName.AllInformix, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "Column (parentid) not found in any table in the query",
+			Details = "The derived table references the outer source out of scope; measured on CI: Informix.DB2")]
+		[ActiveIssue(6539, Configuration = TestProvName.AllMySqlData, ErrorTypeName = "MySql.Data.MySqlClient.MySqlException", ErrorMessage = "Unknown column 'p.ParentID'",
+			Details = "The derived table references the outer source out of scope; measured on CI: MySql.5.7, MySql.8.0")]
+		[ActiveIssue(6539, Configuration = TestProvName.AllSapHana, ErrorMessage = "invalid column name: p.ParentID",
+			Details = "The derived table references the outer source out of scope; measured on CI: SapHana.Native, SapHana.Odbc")]
+		[ActiveIssue(6539, Configuration = TestProvName.AllAccessLibRed, ErrorTypeName = "System.InvalidOperationException", ErrorMessage = "Column 'sub.ParentID' was not found",
+			Details = "The derived table references the outer source out of scope; measured on CI: Access.LibRed.Accdb/Mdb")]
+		[ActiveIssue(6539, Configuration = TestProvName.AllAccessOdbc, ErrorMessage = "Too few parameters. Expected 1",
+			Details = "The derived table references the outer source out of scope, so Access reads it as a parameter; measured on CI: Access.Ace.Odbc, Access.Jet.Odbc")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6539")]
+		public void DefaultIfEmptyValueComputedFromOuterKeyStaysInScope([DataSources(true, TestProvName.AllClickHouse)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from c in db.Child
+				where c.ParentID == p.ParentID
+				from v in db.GrandChild
+					.Where(g => g.ChildID == c.ChildID)
+					.Select(g => (int?)(p.ParentID * 2))
+					.DefaultIfEmpty()
+				select new { c.ChildID, V = v };
+
+			AssertQuery(query);
+		}
 	}
 }

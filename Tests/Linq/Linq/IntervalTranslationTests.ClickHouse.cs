@@ -390,6 +390,30 @@ namespace Tests.Linq
 			hours.ShouldBe([1d, 0d]);
 		}
 
+		[Table]
+		sealed class SubSecondSpanRow
+		{
+			[PrimaryKey] public int      Id { get; set; }
+			[Column]     public DateTime At { get; set; }
+		}
+
+		[ActiveIssue(6117, Configuration = TestProvName.AllClickHouse, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}10:00:00.5000000{1}but was", Details = "TimeSpan constant is written as INTERVAL 0 SECOND, dropping 500 ms; measured on ClickHouse.Driver and ClickHouse.Octonica")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6117")]
+		public void CapturedSubSecondTimeSpanAddedToDate([IncludeDataSources(true, TestProvName.AllClickHouse)] string context)
+		{
+			var at   = new DateTime(2026, 6, 1, 10, 0, 0);
+			var span = TimeSpan.FromMilliseconds(500);
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable([new SubSecondSpanRow { Id = 1, At = at }]);
+
+			var result = t
+				.Select(r => Sql.AsSql(r.At + span))
+				.ToArray();
+
+			result.ShouldBe([at.AddMilliseconds(500)]);
+		}
+
 		/// <summary>
 		/// A parameter compared with a value computed from a whole-second column takes the column's type, as it does
 		/// beside the column itself, so its sub-second part is lost.

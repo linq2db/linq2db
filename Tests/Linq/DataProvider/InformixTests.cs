@@ -591,6 +591,57 @@ namespace Tests.DataProvider
 				.ShouldBe([DateParameterInCaseValue, DateParameterInCaseStored.AddDays(1)]);
 		}
 
+		[Table]
+		sealed class SuspendableMember
+		{
+			[PrimaryKey] public int Id { get; set; }
+		}
+
+		[Table]
+		sealed class MemberSuspension
+		{
+			[Column] public int      MemberId    { get; set; }
+			[Column] public bool     IsPermanent { get; set; }
+			[Column] public DateTime EndsOn      { get; set; }
+		}
+
+		[ActiveIssue(6397, Configuration = TestProvName.AllInformix, SkipForLinqService = true, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[3]{1}but was",
+			Details = "A date parameter inside a CASE in a NOT EXISTS predicate returns [1, 3] instead of [3]; measured on CI: Informix.DB2 direct (the remote context passes).")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6397")]
+		public void DateParameterInCaseInsideNotExists([IncludeDataSources(true, TestProvName.AllInformix, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var members  = db.CreateLocalTable<SuspendableMember>([new() { Id = 1 }, new() { Id = 2 }, new() { Id = 3 }]);
+			using var suspends = db.CreateLocalTable<MemberSuspension>(
+			[
+				// permanent: suspended regardless of EndsOn
+				new() { MemberId = 1, IsPermanent = true,  EndsOn = new DateTime(2000, 1, 1) },
+				// temporary, ends in 2030
+				new() { MemberId = 2, IsPermanent = false, EndsOn = new DateTime(2030, 1, 1) },
+				// temporary, already ended
+				new() { MemberId = 3, IsPermanent = false, EndsOn = new DateTime(2000, 1, 1) },
+			]);
+
+			var day = new DateTime(2026, 6, 6);
+
+			var query =
+				from m in members
+				where !suspends.Any(s => s.MemberId == m.Id && (s.IsPermanent ? day : s.EndsOn) >= day)
+				orderby m.Id
+				select m.Id;
+
+			query
+				.ToArray()
+				.ShouldBe([3]);
+
+			// same cached query, different parameter value
+			day = new DateTime(2031, 1, 1);
+
+			query
+				.ToArray()
+				.ShouldBe([2, 3]);
+		}
+
 		sealed class DateTime2FractionRow
 		{
 			[PrimaryKey]                            public int      Id    { get; set; }

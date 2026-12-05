@@ -147,6 +147,23 @@ namespace Tests.Common
 			}
 		}
 
+		[ActiveIssue(6387, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}\"2026-03-01 22:30:00\"{1}but was",
+			Details = "The default DateTime-to-string converter formats with a 12-hour clock (hh), so 22:30 becomes 10:30; provider-independent")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6387")]
+		public void DateTimeToStringUses24HourClock()
+		{
+			using (Assert.EnterMultipleScope())
+			{
+				ConvertTo<string>
+					.From(new DateTime(2026, 3, 1, 22, 30, 0))
+					.ShouldBe("2026-03-01 22:30:00");
+
+				ConvertTo<string>
+					.From(new DateTime(2026, 3, 1, 0, 15, 0))
+					.ShouldBe("2026-03-01 00:15:00");
+			}
+		}
+
 #if NET8_0_OR_GREATER
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6077")]
 		public void DateOnlyToDateTime()

@@ -9,6 +9,8 @@ using LinqToDB.Tools.Comparers;
 
 using NUnit.Framework;
 
+using Shouldly;
+
 namespace Tests.Extensions
 {
 	[TestFixture]
@@ -103,6 +105,37 @@ namespace Tests.Extensions
 			.Update();
 
 			Assert.That(LastQuery, Contains.Substring("[Person] INDEXED BY IX_PersonDesc"));
+		}
+
+		[ActiveIssue(5815, ErrorTypeName = "System.InvalidCastException", ErrorMessage = "SQLiteSpecificTable`1[Tests.Model.Child]' to type 'LinqToDB.Internal.Linq.ITableMutable`1",
+			Details = "TableName() after AsSQLite() casts the provider wrapper to ITableMutable<T>; measured on SQLite.MS and SQLite.Classic.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5815")]
+		public void TableMutatorsAfterProviderHintWrapper([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var renamed = db.Child
+				.AsSQLite()
+				.TableName("Child2");
+
+			var sql = renamed
+				.ToSqlQuery()
+				.Sql;
+
+			sql.ShouldContain("[Child2]");
+
+			var withOptions = db.Child
+				.AsSQLite()
+				.TableOptions(TableOptions.CheckExistence);
+
+			withOptions.ShouldNotBeNull();
+
+			// the wrapper over a renamed table keeps the new name
+			db.Child
+				.TableName("Child2")
+				.AsSQLite()
+				.TableName
+				.ShouldBe("Child2");
 		}
 
 		sealed class GuidMapping

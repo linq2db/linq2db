@@ -1838,6 +1838,119 @@ namespace Tests.Linq
 			return (masters, details, subDetails);
 		}
 
+		static bool NotTranslatable(int value) => value > 0;
+
+		[ActiveIssue(6420, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should not contain{0}\"O''Brien\"",
+			Details = "After ToSqlQuery(InlineParameters = true) the same query executes with the literal inlined; measured on SQLite.MS and DuckDB.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6420"), QueryCacheTest]
+		public void ToSqlQueryInlineParametersKeepsLaterExecutionParameterized([IncludeDataSources(TestProvName.AllSQLite, ProviderName.DuckDB)] string context)
+		{
+			LinqToDB.Internal.Linq.Query.ClearCaches();
+
+			using var db = GetDataConnection(context);
+
+			var interceptor = new SaveCommandInterceptor();
+			db.AddInterceptor(interceptor);
+
+			var firstName = "O'Brien";
+			var query     = db
+				.GetTable<Person>()
+				.Where(p => p.FirstName == firstName);
+
+			query.ToSqlQuery(new SqlGenerationOptions { InlineParameters = true });
+
+			query.ToArray();
+
+			db.LastQuery!.ShouldNotContain("O''Brien");
+			interceptor.Parameters.ShouldNotBeEmpty();
+		}
+
+		[ActiveIssue(6420, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}False{1}but was",
+			Details = "DataContext.InlineParameters stays true after a throwing ToSqlQuery(InlineParameters = true); measured on SQLite.Classic, SQLite.MS and DuckDB.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6420")]
+		public void ToSqlQueryInlineParametersRestoredAfterFailure([IncludeDataSources(TestProvName.AllSQLite, ProviderName.DuckDB)] string context)
+		{
+			using var db = GetDataConnection(context);
+
+			var query = db
+				.GetTable<Person>()
+				.Where(p => NotTranslatable(p.ID));
+
+			Assert.That(() => query.ToSqlQuery(new SqlGenerationOptions { InlineParameters = true }), Throws.InstanceOf<LinqToDBException>());
+
+			db.InlineParameters.ShouldBeFalse();
+		}
+
+		[ActiveIssue(6420, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should contain{0}\"O''Brien\"",
+			Details = "After the query was executed, ToSqlQuery(InlineParameters = true) returns parameterized text from the cached query; measured on SQLite.Classic, SQLite.MS and DuckDB; confirmed on CI: DuckDB.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6420"), QueryCacheTest]
+		public void ToSqlQueryInlineParametersAfterExecution([IncludeDataSources(TestProvName.AllSQLite, ProviderName.DuckDB)] string context)
+		{
+			LinqToDB.Internal.Linq.Query.ClearCaches();
+
+			using var db = GetDataConnection(context);
+
+			var firstName = "O'Brien";
+			var query     = db
+				.GetTable<Person>()
+				.Where(p => p.FirstName == firstName);
+
+			query.ToArray();
+
+			var sql = query
+				.ToSqlQuery(new SqlGenerationOptions { InlineParameters = true })
+				.Sql;
+
+			sql.ShouldContain("O''Brien");
+		}
+
+		[Sql.Extension("", BuilderType = typeof(MaxLiteralBuilder), ServerSideOnly = true)]
+		static int DependentMaxLiteral([SqlQueryDependent] int[] values) => throw new ServerSideOnlyException(nameof(DependentMaxLiteral));
+
+		// The builder reads the collection when the query is built and inlines its maximum.
+		sealed class MaxLiteralBuilder : Sql.IExtensionCallBuilder
+		{
+			public void Build(Sql.ISqlExtensionBuilder builder)
+			{
+				builder.ResultExpression = new SqlValue(builder.GetValue<int[]>("values").Max());
+			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6206"), QueryCacheTest]
+		public void SqlQueryDependentConstantCollectionAlsoParameter([IncludeDataSources(true, TestProvName.AllSQLiteBase, ProviderName.DuckDB)] string context)
+		{
+			LinqToDB.Internal.Linq.Query.ClearCaches();
+
+			using var db = GetDataContext(context);
+
+			Expression<Func<int[], int>> maxCall = a => DependentMaxLiteral(a);
+
+			var dependentMax = ((MethodCallExpression)maxCall.Body).Method;
+
+			// the same constant is the [SqlQueryDependent] argument and the collection of Contains
+			IQueryable<int> PersonIds(int[] ids)
+			{
+				var p    = Expression.Parameter(typeof(Person), "p");
+				var c    = Expression.Constant(ids);
+				var id   = Expression.PropertyOrField(p, "ID");
+				var body = Expression.AndAlso(
+					Expression.Equal(id, Expression.Call(dependentMax, c)),
+					Expression.Call(typeof(Enumerable), nameof(Enumerable.Contains), [typeof(int)], c, id));
+
+				return db.Person
+					.Where(Expression.Lambda<Func<Person, bool>>(body, p))
+					.Select(x => x.ID);
+			}
+
+			PersonIds([1, 3])
+				.ToArray()
+				.ShouldBe([3]);
+
+			PersonIds([1, 2])
+				.ToArray()
+				.ShouldBe([2]);
+		}
+
 		// Regression test for #5154. Before the fix `Sql.Expr<T>(RawSqlString, params object[])` carried
 		// `[SqlQueryDependentParams]` on its `parameters` arg; the cache-compare path
 		// (EqualsToVisitor -> SqlQueryDependentParamsAttribute.ExpressionsEqual ->

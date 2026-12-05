@@ -1,9 +1,12 @@
 using System;
+using System.Linq;
 
 using LinqToDB;
 using LinqToDB.Mapping;
 
 using NUnit.Framework;
+
+using Shouldly;
 
 namespace Tests.Linq
 {
@@ -263,6 +266,59 @@ namespace Tests.Linq
 
 				return data;
 			}
+		}
+
+		[ActiveIssue(6566, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should satisfy the condition{0}(n == 1)",
+			Details = "ROW_NUMBER of the correlated FROM-less subquery is lifted into the parent query and numbers 1..7; measured on SQLite, PostgreSQL 18, SQL Server 2022, MySqlConnector 8.0, Oracle 11, DB2, Firebird 5, ClickHouse")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6566")]
+		public void WindowFunctionInCorrelatedFromlessSelectQuery(
+			[IncludeDataSources(true, TestProvName.WithWindowFunctions, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from n in db
+					.SelectQuery(() => Sql.Window.RowNumber(w => w.OrderBy(p.ParentID)))
+					.DefaultIfEmpty()
+				orderby p.ParentID
+				select new
+				{
+					p.ParentID,
+					N = (long?)n,
+				};
+
+			var result = query.ToList();
+
+			result.Count.ShouldBe(Parent.Count());
+
+			// the FROM-less subquery yields a single row per parent, so the row number is always 1
+			result
+				.Select(r => r.N)
+				.ShouldAllBe(n => n == 1);
+		}
+
+		[ActiveIssue(6573, Configuration = TestProvName.AllOracle11, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should satisfy the condition{0}[2, 2]",
+			Details = "COUNT(*) OVER () is computed after ROWNUM <= :take, over the limited rows; measured on Oracle 11 Managed")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6573")]
+		public void WindowCountWithTakeWithoutOrderBy(
+			[IncludeDataSources(true, TestProvName.AllOracle11, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(WindowFunctionTestEntity.Seed());
+
+			var query = table
+				.Select(r => new { r.Id, Count = Sql.Window.Count(w => w) })
+				.Take(2);
+
+			var result = query.ToList();
+
+			result.Count.ShouldBe(2);
+
+			// the window is computed over the whole table, then the limit applies
+			result
+				.Select(r => r.Count)
+				.ShouldAllBe(c => c == WindowFunctionTestEntity.Seed().Length);
 		}
 
 		// Expected running (cumulative) population/sample variance over a window PARTITION BY CategoryId

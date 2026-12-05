@@ -96,6 +96,45 @@ namespace Tests.Scaffold
 				.ShouldContain("[Hierarchy]");
 		}
 
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6447")]
+		[ActiveIssue(6447, Details = "vector dimension lost without GenerateLength", ErrorType = typeof(ShouldAssertException), ErrorMessage = "Emb: Length=, DbType=")]
+		public void VectorColumnDimensionSurvivesDefaultScaffold([Values] ScaffoldLanguage language)
+		{
+			var schema = ProviderProfile.SqlServer.CreateSchema();
+
+			schema.AddTable(
+				new SqlObjectName("Docs", Schema: "dbo"),
+				[
+					Col("Id"     , "int"),
+					Col("Emb"    , "vector", length: 3),
+					Col("EmbNull", "vector", length: 5, nullable: true),
+				],
+				primaryKey: ["Id"]);
+
+			var mappings = ProviderProfile.SqlServer.CreateTypeMappings()
+				.Map<float[]>("vector", DataType.Vector32);
+
+			// default options: GenerateLength is not enabled
+			var model = ScaffoldHarness.Build(nameof(VectorColumnDimensionSurvivesDefaultScaffold), language, ProviderProfile.SqlServer, schema, typeMappings: mappings);
+
+			var entity = model.GetType("Doc");
+
+			using var db = model.CreateContext(ProviderProfile.SqlServer.CreateOfflineOptions());
+
+			var descriptor = db.MappingSchema.GetEntityDescriptor(entity);
+
+			var columns = descriptor.Columns;
+
+			var emb = columns.Single(static c => c.ColumnName == "Emb");
+			var embNull = columns.Single(static c => c.ColumnName == "EmbNull");
+
+			// either the length or a typed DbType must carry the dimension, otherwise CreateTable emits VECTOR(0, float32)
+			(emb.Length == 3 || emb.DbType?.Contains("(3", StringComparison.Ordinal) == true)
+				.ShouldBeTrue($"Emb: Length={emb.Length}, DbType={emb.DbType}");
+			(embNull.Length == 5 || embNull.DbType?.Contains("(5", StringComparison.Ordinal) == true)
+				.ShouldBeTrue($"EmbNull: Length={embNull.Length}, DbType={embNull.DbType}");
+		}
+
 		const string Issue3749Failure = "#3749: Identity.Sequence not generated";
 
 		[Test]

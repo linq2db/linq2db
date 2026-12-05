@@ -1217,6 +1217,52 @@ namespace Tests.xUpdate
 			table.Single(x => ((Inherited3)x).Value3 == "Str3").ShouldBeOfType<Inherited3>();
 		}
 
+		readonly record struct ElapsedValue(TimeSpan Offset);
+
+		[Table("BulkCopyElapsedRow")]
+		sealed class ElapsedRow
+		{
+			[PrimaryKey, Column] public int          Id      { get; set; }
+			[Column]             public ElapsedValue Elapsed { get; set; }
+		}
+
+		[ActiveIssue(6366, Configuration = ProviderName.SQLiteMS, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}\"00:01:30.500\"{1}but was",
+			Details = "BulkCopy drops the converter's DataType.VarChar and Microsoft.Data.Sqlite writes the raw TimeSpan; measured on SQLite.MS.")]
+		[ActiveIssue(6366, Configuration = TestProvName.AllSQLiteClassic, ErrorTypeName = "System.InvalidCastException", ErrorMessage = "Unable to cast object of type 'System.TimeSpan' to type 'System.IConvertible'",
+			Details = "BulkCopy drops the converter's DataType.VarChar, so System.Data.SQLite is handed a raw TimeSpan it cannot bind; measured on SQLite.Classic.")]
+		[ActiveIssue(6366, Configuration = ProviderName.DuckDB, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}\"00:01:30.5000000\"{1}but was",
+			Details = "BulkCopy drops the converter's DataType.VarChar and DuckDB stores the TimeSpan as an interval text; measured on DuckDB.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6366")]
+		public void BulkCopyHonorsConverterDataParameterType([IncludeDataSources(false, TestProvName.AllSQLite, ProviderName.DuckDB)] string context)
+		{
+			var ms = new MappingSchema();
+
+			ms.SetConverter<ElapsedValue, DataParameter>(v => new DataParameter(null, v.Offset, DataType.VarChar));
+
+			using var db = new DataConnection(new DataOptions().UseConfiguration(context, ms));
+
+			db.Execute("DROP TABLE IF EXISTS BulkCopyElapsedRow");
+			db.Execute("CREATE TABLE BulkCopyElapsedRow (Id INT NOT NULL PRIMARY KEY, Elapsed VARCHAR(50) NOT NULL)");
+
+			try
+			{
+				var value   = new ElapsedValue(new TimeSpan(0, 0, 1, 30, 500));
+				var options = GetDefaultBulkCopyOptions(context) with { BulkCopyType = BulkCopyType.MultipleRows };
+
+				db.Insert(new ElapsedRow { Id = 1, Elapsed = value });
+				db.BulkCopy(options, new[] { new ElapsedRow { Id = 2, Elapsed = value } });
+
+				var inserted = db.Execute<string>("SELECT Elapsed FROM BulkCopyElapsedRow WHERE Id = 1");
+				var copied   = db.Execute<string>("SELECT Elapsed FROM BulkCopyElapsedRow WHERE Id = 2");
+
+				copied.ShouldBe(inserted);
+			}
+			finally
+			{
+				db.Execute("DROP TABLE IF EXISTS BulkCopyElapsedRow");
+			}
+		}
+
 		[Table("TPHTableDefault")]
 		[InheritanceMapping(Code = 1, Type = typeof(InheritedDefault1))]
 		[InheritanceMapping(Code = 2, Type = typeof(InheritedDefault2))]

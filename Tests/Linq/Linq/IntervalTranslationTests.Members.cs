@@ -416,5 +416,55 @@ namespace Tests.Linq
 			row.Hours.ShouldBe(value.Hours);
 			row.TotalHours.ShouldBe(value.TotalHours);
 		}
+
+		[Table]
+		sealed class DateDifferenceMembersRow
+		{
+			[PrimaryKey] public int      Id        { get; set; }
+			[Column    ] public DateTime StartedOn { get; set; }
+		}
+
+		[ActiveIssue(5993, Configuration = TestProvName.AllAccessOleDb, ErrorTypeName = "System.Data.OleDb.OleDbException", ErrorMessage = "Query is too complex",
+			Details = "Several members of one date difference are translated separately, so Access rejects the query; measured on Access.Ace.OleDb")]
+		[ActiveIssue(5993, Configuration = TestProvName.AllAccessOdbc, ErrorTypeName = "System.Data.Odbc.OdbcException", ErrorMessage = "Query is too complex",
+			Details = "Several members of one date difference are translated separately, so Access rejects the query; measured on CI: Access.Ace.Odbc, Access.Jet.Odbc")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5993")]
+		public void SeveralMembersOfOneDateDifferenceMatchClr([IncludeDataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSQLiteBase)] string context)
+		{
+			var asOf = new DateTime(2024, 6, 15, 12, 30, 45);
+
+			var data = new[]
+			{
+				new DateDifferenceMembersRow { Id = 1, StartedOn = new DateTime(2024, 6, 12, 9, 15, 20) },
+				new DateDifferenceMembersRow { Id = 2, StartedOn = new DateTime(2024, 5,  1, 1,  2,  3) },
+			};
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			var rows = t
+				.OrderBy(r => r.Id)
+				.Select(r => new
+				{
+					r.Id,
+					Days    = Sql.AsSql((asOf - r.StartedOn).TotalDays),
+					Hours   = Sql.AsSql((asOf - r.StartedOn).Hours),
+					Minutes = Sql.AsSql((asOf - r.StartedOn).Minutes),
+					Seconds = Sql.AsSql((asOf - r.StartedOn).Seconds),
+				})
+				.ToArray();
+
+			rows.Length.ShouldBe(data.Length);
+
+			for (var i = 0; i < data.Length; i++)
+			{
+				var expected = asOf - data[i].StartedOn;
+
+				rows[i].Days.ShouldBe(expected.TotalDays, 1e-6);
+				rows[i].Hours.ShouldBe(expected.Hours);
+				rows[i].Minutes.ShouldBe(expected.Minutes);
+				rows[i].Seconds.ShouldBe(expected.Seconds);
+			}
+		}
 	}
 }

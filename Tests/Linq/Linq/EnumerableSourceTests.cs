@@ -806,6 +806,24 @@ namespace Tests.Linq
 			queryToSelect.ToArray().Length.ShouldBe(0);
 		}
 
+		[ActiveIssue(6548, Configuration = TestProvName.AllDB2, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "ERROR [42601]", Details = "An empty in-memory source renders SELECT ... WHERE 1 = 0 without FROM SYSIBM.SYSDUMMY1; measured on DB2 LUW")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6548")]
+		public void EmptyCollectionAsQuerySourceRendersFrom([IncludeDataSources(true, TestProvName.AllDB2, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+			var records = Array
+				.Empty<TableToInsert>()
+				.AsQueryable(db);
+
+			var query =
+				from r in records
+				select new { r.Id, r.Value };
+
+			query
+				.ToArray()
+				.ShouldBeEmpty();
+		}
+
 		[ThrowsRequiresCorrelatedSubquery(simple: true)]
 		[Test, QueryCacheTest]
 		public void SubQuery([DataSources(TestProvName.AllClickHouse, TestProvName.AllNativeAccess, ProviderName.DB2, TestProvName.AllSybase, TestProvName.AllSybase, TestProvName.AllInformix)] string context, [Values(1, 2)] int iteration)

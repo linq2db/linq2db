@@ -711,6 +711,217 @@ namespace Tests.Linq
 			atHalf.ShouldBe(0);
 		}
 
+		sealed class NarrowDecimalRow
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			[Column(DataType = DataType.Decimal, Precision = 10, Scale = 4)]
+			[Column(Configuration = ProviderName.ClickHouse, DataType = DataType.Decimal64, Precision = 10, Scale = 4)]
+			public decimal Amount { get; set; }
+		}
+
+		[ActiveIssue(5789, Configuration = TestProvName.AllClickHouse, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be empty but had{0}2{1}items",
+			Details = "a decimal probe finer than the column scale is narrowed to the column type, so both rows match; measured on ClickHouse.Driver and ClickHouse.Octonica")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5789")]
+		public void ContainsDecimalProbeFinerThanColumnScale([IncludeDataSources(true, TestProvName.AllClickHouse, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(
+			[
+				new NarrowDecimalRow { Id = 1, Amount = 0m      },
+				new NarrowDecimalRow { Id = 2, Amount = 1.2345m },
+			]);
+
+			var query = t
+				.Where(r => t
+					.Select(x => x.Amount)
+					.Contains(0.00005m))
+				.Select(r => r.Id);
+
+			query
+				.ToArray()
+				.ShouldBeEmpty();
+		}
+
+		sealed class NullableItemRow
+		{
+			[PrimaryKey] public int  Id   { get; set; }
+			[Column]     public int? Item { get; set; }
+		}
+
+		[ActiveIssue(6066, Configurations = [TestProvName.AllSQLite, TestProvName.AllDB2, TestProvName.AllDuckDB], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be one of{0}1:false{1}but was",
+			Details = "the concatenated IN over a list holding NULL is UNKNOWN, so the whole string reads NULL; measured on SQLite.MS, SQLite.Classic, DB2 and DuckDB; confirmed on CI: DB2, DuckDB")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6066")]
+		public void NullableInlineArrayContainsConcatenatedToString([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDB2, TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable([new NullableItemRow { Id = 1, Item = null }]);
+
+			var query = t
+				.Select(e => e.Id + ":" + new int?[] { e.Item, 5 }.Contains(e.Id));
+
+			// C# gives "1:False"; the server's boolean text differs (0 / FALSE), so only the NULL result is the defect
+			var text = query
+				.Single()
+				?.ToLowerInvariant();
+
+			text.ShouldBeOneOf("1:false", "1:0");
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6079")]
+		public void InlineInListValueNotNarrowedThroughSum([IncludeDataSources(true, TestProvName.AllClickHouse, TestProvName.AllDuckDB, TestProvName.AllSqlServer2022Plus, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable([new ScaledDecimalRow { Id = 1, Value = 1.00m }]);
+
+			var count = t
+				.GroupBy(r => r.Id)
+				.Count(g => g.Sum(r => r.Value).In(1.004m));
+
+			count.ShouldBe(0);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6079")]
+		public void InlineInListValueNotNarrowedThroughConvert([IncludeDataSources(true, TestProvName.AllClickHouse, TestProvName.AllDuckDB, TestProvName.AllSqlServer2022Plus, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable([new DayRow { Id = 1, Day = new DateTime(2026, 6, 1) }]);
+
+			var midnight = new DateTime(2026, 6, 1);
+			var withTime = new DateTime(2026, 6, 1, 10, 0, 0);
+
+			var atMidnight = t
+				.Count(r => Sql.Convert(Sql.Types.DateTime, r.Day).In(midnight));
+
+			atMidnight.ShouldBe(1);
+
+			var atTime = t
+				.Count(r => Sql.Convert(Sql.Types.DateTime, r.Day).In(withTime));
+
+			atTime.ShouldBe(0);
+		}
+
+		sealed class DateAndDateTimeRow
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			[Column(DataType = DataType.Date)]
+			[Column(Configuration = ProviderName.ClickHouse, DataType = DataType.Date32)]
+			public DateTime OpenedOn { get; set; }
+
+			[Column(DataType = DataType.DateTime)]
+			public DateTime CreatedOn { get; set; }
+
+			[Column(DataType = DataType.DateTime)]
+			public DateTime UpdatedOn { get; set; }
+		}
+
+		[ActiveIssue(6081, Configuration = TestProvName.AllSQLite, SkipForLinqService = true, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}1{1}but was{1}date IN datetime columns",
+			Details = "a DATE column IN a list of DATETIME columns compares text and misses the match == finds; measured on SQLite.MS and SQLite.Classic, the remote contexts pass")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6081")]
+		public void StoredDateInListOfDateTimeColumns([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllClickHouse, TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(
+			[
+				new DateAndDateTimeRow
+				{
+					Id        = 1,
+					OpenedOn  = new DateTime(2026, 6, 1),
+					CreatedOn = new DateTime(2026, 6, 1),
+					UpdatedOn = new DateTime(2026, 6, 1, 10, 0, 0),
+				},
+			]);
+
+			var equal = t
+				.Count(r => r.OpenedOn == r.CreatedOn);
+
+			equal.ShouldBe(1);
+
+			var inList = t
+				.Count(r => r.OpenedOn.In(r.CreatedOn, r.UpdatedOn));
+
+			inList.ShouldBe(1, "date IN datetime columns");
+		}
+
+		sealed class FirstCharComparer : IEqualityComparer<string>
+		{
+			public bool Equals(string? x, string? y) => x?.Length > 0 && y?.Length > 0 && x[0] == y[0];
+
+			public int GetHashCode(string obj) => obj.Length > 0 ? obj[0].GetHashCode() : 0;
+		}
+
+		// the comparer cannot be translated: the query either honours it or fails with LinqToDBException, never silently ignores it
+		[ActiveIssue(6317, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1, 3, 4]{1}but was",
+			Details = "the comparer is dropped and IN compares exactly, returning no rows; measured on every local provider")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6317")]
+		public void ContainsWithNonNullComparerIsNotSilentlyIgnored([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var names    = new[] { "Jxxx" };
+			var comparer = new FirstCharComparer();
+
+			var expected = Person
+				.Where(p => names.Contains(p.FirstName, comparer))
+				.Select(p => p.ID)
+				.OrderBy(id => id)
+				.ToArray();
+
+			expected.ShouldNotBeEmpty();
+
+			var query = db.Person
+				.Where(p => names.Contains(p.FirstName, comparer))
+				.Select(p => p.ID)
+				.OrderBy(id => id);
+
+			int[] result;
+
+			try
+			{
+				result = query.ToArray();
+			}
+			catch (LinqToDBException)
+			{
+				return;
+			}
+
+			result.ShouldBe(expected);
+		}
+
+		// the comparer cannot be translated: the query either honours it or fails with LinqToDBException, never silently ignores it
+		[ActiveIssue(6317, Configurations = [TestProvName.AllAccess, TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllFirebird, TestProvName.AllInformix, TestProvName.AllMySql, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllSapHana, TestProvName.AllSqlCe, TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllSybase], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}10{1}but was",
+			Details = "the comparer is dropped and the groups match exactly; measured on Access, DB2, DuckDB, Firebird 5, MySQL 8, Oracle 11, PostgreSQL 18, SqlCe, SQLite, SQL Server 2022 and Sybase, Informix and SAP HANA unmeasured")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6317")]
+		public void GroupJoinWithNonNullComparerIsNotSilentlyIgnored([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var comparer = new FirstCharComparer();
+
+			var expected = Person
+				.GroupJoin(Person, a => a.FirstName, b => b.FirstName, (a, bs) => bs.Count(), comparer)
+				.Sum();
+
+			var query = db.Person
+				.GroupJoin(db.Person, a => a.FirstName, b => b.FirstName, (a, bs) => bs.Count(), comparer);
+
+			int[] result;
+
+			try
+			{
+				result = query.ToArray();
+			}
+			catch (LinqToDBException)
+			{
+				return;
+			}
+
+			result
+				.Sum()
+				.ShouldBe(expected);
+		}
+
 		sealed class PrefixConverter() : ValueConverter<string?, string?>(v => v == null ? null : "x:" + v, v => v == null ? null : v.Substring(2), true);
 
 		[Table]

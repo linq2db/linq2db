@@ -439,6 +439,260 @@ namespace Tests.Linq
 				.ShouldNotContain("CAST(");
 		}
 
+		[ActiveIssue(6357, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be empty but had",
+			Details = "A boxed 7.4 is converted to the int column type by Convert.ChangeType and matches row 7; measured on every local provider")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6357")]
+		public void ObjectFractionalNumberIsNotRoundedToIntColumn([DataSources] string context)
+		{
+			List<object> ids = [7.4];
+
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.Where(p => ids.Contains(p.ParentID))
+				.Select(p => p.ParentID);
+
+			// 7.4 is not equal to any integer id; it must not be rounded to 7.
+			query
+				.ToList()
+				.ShouldBeEmpty();
+		}
+
+		sealed class FractionalValue
+		{
+			[PrimaryKey] public int      Id     { get; set; }
+			[Column    ] public decimal? Amount { get; set; }
+			[Column    ] public double?  Ratio  { get; set; }
+		}
+
+		[ActiveIssue(6380, ErrorMessage = "<> { Id = 1, Byte = 100, Int16 = 100, Int32 = 100, Int64 = 100 }",
+			Details = "Convert.ToXxx over a nullable fractional column binds to the object overload and truncates 100.7 to 100; measured on every local provider")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6380")]
+		public void ConvertToInt32NullableFractionalRounds([DataSources] string context)
+		{
+			var data = new[]
+			{
+				new FractionalValue { Id = 1, Amount = 100.7m, Ratio = 100.7 },
+				new FractionalValue { Id = 2, Amount = 100.2m, Ratio = 100.2 },
+				new FractionalValue { Id = 3, Amount = 99.4m,  Ratio = 99.4  },
+			};
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			var amounts =
+				from r in t
+				orderby r.Id
+				select new
+				{
+					r.Id,
+					Byte  = Sql.AsSql(Convert.ToByte (r.Amount)),
+					Int16 = Sql.AsSql(Convert.ToInt16(r.Amount)),
+					Int32 = Sql.AsSql(Convert.ToInt32(r.Amount)),
+					Int64 = Sql.AsSql(Convert.ToInt64(r.Amount)),
+				};
+
+			AssertQuery(amounts);
+
+			var ratios =
+				from r in t
+				orderby r.Id
+				select new
+				{
+					r.Id,
+					Byte  = Sql.AsSql(Convert.ToByte (r.Ratio)),
+					Int16 = Sql.AsSql(Convert.ToInt16(r.Ratio)),
+					Int32 = Sql.AsSql(Convert.ToInt32(r.Ratio)),
+					Int64 = Sql.AsSql(Convert.ToInt64(r.Ratio)),
+				};
+
+			AssertQuery(ratios);
+
+			var filtered =
+				from r in t
+				where Convert.ToInt32(r.Amount) <= 100
+				orderby r.Id
+				select r.Id;
+
+			filtered
+				.ToList()
+				.ShouldBe([2, 3]);
+		}
+
+		sealed class BlankSeparatorRow
+		{
+			[PrimaryKey] public int    Id        { get; set; }
+			[Column    ] public string Region    { get; set; } = null!;
+			[Column    ] public char   Separator { get; set; }
+			[Column    ] public string Number    { get; set; } = null!;
+			[Column    ] public string Text      { get; set; } = null!;
+		}
+
+		[ActiveIssue(6383, Configuration = TestProvName.AllDB2, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1]{1}but was",
+			Details = "RTrim(Char(Separator)) turns a space into an empty string, so the interpolated key does not match; measured on DB2 LUW")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6383")]
+		public void CharSpaceToStringKeepsBlank([IncludeDataSources(true, TestProvName.AllDB2, TestProvName.AllSQLiteBase)] string context)
+		{
+			var data = new[]
+			{
+				new BlankSeparatorRow { Id = 1, Region = "AB", Separator = ' ', Number = "12", Text = "a-b-c" },
+				new BlankSeparatorRow { Id = 2, Region = "AB", Separator = '-', Number = "12", Text = "d-e"   },
+			};
+
+			var blank = ' ';
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			var matched = t
+				.Where(p => $"{p.Region}{p.Separator}{p.Number}" == "AB 12")
+				.Select(p => p.Id);
+
+			matched
+				.ToList()
+				.ShouldBe([1]);
+
+			var replaced = t
+				.Where(p => p.Id == 1)
+				.Select(p => Sql.AsSql(p.Text.Replace('-', blank)));
+
+			replaced
+				.ToList()
+				.ShouldBe(["a b c"]);
+		}
+
+		sealed class ZoneReading
+		{
+			[PrimaryKey] public int  Id   { get; set; }
+			[Column    ] public char Zone { get; set; }
+		}
+
+		[ActiveIssue(6423, Configurations = [TestProvName.AllSQLite, TestProvName.AllMySql, TestProvName.AllAccess, TestProvName.AllSapHana], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[2, 3]{1}but was",
+			Details = "The char column is compared with the raw byte value, so 'X' is not excluded; measured on SQLite, MySqlConnector 8.0 and Access ACE OleDb; measured on CI: Access ODBC/LibRed, SAP HANA Native/ODBC")]
+		[ActiveIssue(6423, Configuration = ProviderName.ClickHouseMySql, ErrorTypeName = "MySqlConnector.MySqlException", ErrorMessage = "There is no supertype for types FixedString(1), UInt8",
+			Details = "The char column is compared with the raw byte value; measured on CI: ClickHouse.MySql")]
+		[ActiveIssue(6423, Configuration = TestProvName.AllInformix, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "A character to numeric conversion process failed",
+			Details = "The char column is compared with the raw byte value; measured on CI: Informix.DB2")]
+		[ActiveIssue(6423, Configuration = ProviderName.ClickHouseDriver, ErrorTypeName = "ClickHouse.Driver.ClickHouseServerException", ErrorMessage = "There is no supertype for types FixedString(1), UInt8",
+			Details = "The char column is compared with the raw byte value; measured on ClickHouse.Driver")]
+		[ActiveIssue(6423, Configuration = ProviderName.ClickHouseOctonica, ErrorTypeName = "Octonica.ClickHouseClient.Exceptions.ClickHouseServerException", ErrorMessage = "There is no supertype for types FixedString(1), UInt8",
+			Details = "The char column is compared with the raw byte value; measured on ClickHouse.Octonica")]
+		[ActiveIssue(6423, Configuration = TestProvName.AllDB2, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "ERROR [22001]",
+			Details = "The byte value is bound against the CHAR(1) column and truncates; measured on DB2 LUW, whose server text was lost to a codepage error")]
+		[ActiveIssue(6423, Configuration = TestProvName.AllDuckDB, ErrorTypeName = "DuckDB.NET.Data.DuckDBException", ErrorMessage = "Could not convert string 'X' to UINT8",
+			Details = "The char column is compared with the raw byte value; measured on DuckDB")]
+		[ActiveIssue(6423, Configuration = TestProvName.AllFirebird, ErrorTypeName = "FirebirdSql.Data.FirebirdClient.FbException", ErrorMessage = "string right truncation",
+			Details = "The byte value is bound against the CHAR(1) column and truncates; measured on Firebird 5")]
+		[ActiveIssue(6423, Configuration = TestProvName.AllOracleManaged, ErrorTypeName = "Oracle.ManagedDataAccess.Client.OracleException", ErrorMessage = "ORA-01722",
+			Details = "The char column is compared with the raw byte value; measured on Oracle 11 Managed; Oracle 23 words the same error differently (CI)")]
+		[ActiveIssue(6423, Configuration = TestProvName.AllPostgreSQL, ErrorTypeName = "Npgsql.PostgresException", ErrorMessage = "operator does not exist: character <> smallint",
+			Details = "The char column is compared with the raw byte value; measured on PostgreSQL 18")]
+		[ActiveIssue(6423, Configuration = TestProvName.AllSqlCe, ErrorTypeName = "System.Data.SqlServerCe.SqlCeException", ErrorMessage = "Data conversion failed",
+			Details = "The char column is compared with the raw byte value; measured on SqlCe")]
+		[ActiveIssue(6423, Configuration = TestProvName.AllSqlServerSystem, ErrorTypeName = "System.Data.SqlClient.SqlException", ErrorMessage = "converting the nvarchar value 'X' to data type int",
+			Details = "The char column is compared with the raw byte value; measured on SQL Server 2022 with System.Data.SqlClient")]
+		[ActiveIssue(6423, Configuration = TestProvName.AllSqlServerMS, ErrorTypeName = "Microsoft.Data.SqlClient.SqlException", ErrorMessage = "converting the nvarchar value 'X' to data type int",
+			Details = "The char column is compared with the raw byte value; same server error as the measured System.Data.SqlClient run")]
+		[ActiveIssue(6423, Configuration = ProviderName.SybaseManaged, ErrorTypeName = "AdoNetCore.AseClient.AseException", ErrorMessage = "Implicit conversion from datatype 'CHAR' to 'TINYINT' is not allowed",
+			Details = "The char column is compared with the raw byte value; measured on Sybase.Managed")]
+		[ActiveIssue(6423, Configuration = TestProvName.AllYdb, ErrorTypeName = "Ydb.Sdk.Ado.YdbException", ErrorMessage = "Error: Type annotation",
+			Details = "The char column is compared with the raw byte value and YQL rejects the mixed-type comparison; measured on YDB")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6423")]
+		public void CharColumnComparedWithByteVariable([DataSources] string context)
+		{
+			var data = new[]
+			{
+				new ZoneReading { Id = 1, Zone = 'X' },
+				new ZoneReading { Id = 2, Zone = 'Y' },
+				new ZoneReading { Id = 3, Zone = '7' },
+			};
+
+			byte   code   = 88;
+			sbyte  sCode  = 88;
+			short  shCode = 88;
+			ushort uCode  = 88;
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			t
+				.Where(r => r.Zone != code)
+				.OrderBy(r => r.Id)
+				.Select(r => r.Id)
+				.ToList()
+				.ShouldBe([2, 3]);
+
+			t
+				.Where(r => r.Zone == code)
+				.OrderBy(r => r.Id)
+				.Select(r => r.Id)
+				.ToList()
+				.ShouldBe([1]);
+
+			t
+				.Where(r => r.Zone > code)
+				.OrderBy(r => r.Id)
+				.Select(r => r.Id)
+				.ToList()
+				.ShouldBe([2]);
+
+			t
+				.Where(r => r.Zone == sCode)
+				.Select(r => r.Id)
+				.ToList()
+				.ShouldBe([1]);
+
+			t
+				.Where(r => r.Zone == shCode)
+				.Select(r => r.Id)
+				.ToList()
+				.ShouldBe([1]);
+
+			t
+				.Where(r => r.Zone == uCode)
+				.Select(r => r.Id)
+				.ToList()
+				.ShouldBe([1]);
+		}
+
+		sealed class FloatingRow
+		{
+			[PrimaryKey] public int    Id  { get; set; }
+			[Column    ] public double F64 { get; set; }
+			[Column    ] public float  F32 { get; set; }
+		}
+
+		[ActiveIssue(6543, Configuration = TestProvName.AllClickHouse, ErrorTypeName = "LinqToDB.Common.LinqToDBConvertException", ErrorMessage = "Unsupported Double type mapping: SByte",
+			Details = "The ClickHouse mapping schema converts a double only from Int32; measured on ClickHouse.Driver and ClickHouse.Octonica")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6543")]
+		public void FloatingColumnWithIntegerVariableOfOtherType([IncludeDataSources(true, TestProvName.AllClickHouse, TestProvName.AllSQLiteBase)] string context)
+		{
+			var data = new[]
+			{
+				new FloatingRow { Id = 1, F64 = 3, F32 = 3 },
+			};
+
+			sbyte s4 = 4;
+			int   i4 = 4;
+			sbyte s2 = 2;
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			t
+				.Count(x => x.F64 < s4)
+				.ShouldBe(1);
+
+			t
+				.Count(x => x.F32 < i4)
+				.ShouldBe(1);
+
+			t
+				.Select(x => Sql.AsSql(s2 * x.F64))
+				.First()
+				.ShouldBe(6d);
+		}
+
 		[Test]
 		public void ToInt([DataSources] string context)
 		{

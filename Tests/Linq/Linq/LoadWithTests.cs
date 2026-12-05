@@ -2058,6 +2058,73 @@ namespace Tests.Linq
 			}
 		}
 
+		[Table("Parent")]
+		sealed class TableAssociationParent
+		{
+			[Column] public int ParentID { get; set; }
+
+			[Association(ThisKey = nameof(ParentID), OtherKey = nameof(TableAssociationChild.ParentID))]
+			public ITable<TableAssociationChild> Children { get; set; } = null!;
+		}
+
+		[Table("Child")]
+		sealed class TableAssociationChild
+		{
+			[Column] public int ParentID { get; set; }
+			[Column] public int ChildID  { get; set; }
+		}
+
+		// Sybase: the eager-load query of First() is not translatable ("could not be converted to SQL"), unrelated to #5816
+		[ActiveIssue(5816, ErrorTypeName = "System.ArgumentOutOfRangeException", ErrorMessage = "Index was out of range", Details = "ToSqlQuery() on an eager-loaded ITable<T> association indexes the empty PersistentTable<T>.GetSqlQueries(); measured on SQLite, PostgreSQL, SQL Server, MySQL, DB2, Oracle 11, Firebird 5, ClickHouse, DuckDB, YDB, Access, SqlCe")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5816")]
+		public void EagerLoadedITableAssociationToSqlQuery([DataSources(false, TestProvName.AllSybase)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var parent = db
+				.GetTable<TableAssociationParent>()
+				.LoadWith(p => p.Children)
+				.OrderBy(p => p.ParentID)
+				.First();
+
+			var children = parent.Children;
+
+			children
+				.Count()
+				.ShouldBeGreaterThan(0);
+
+			// master: ArgumentOutOfRangeException from PersistentTable<T>.GetSqlQueries() being empty
+			children
+				.ToSqlQuery()
+				.Sql
+				.ShouldNotBeNullOrWhiteSpace();
+		}
+
+		[ActiveIssue(6276, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1, 2, 3, 4, 0, 6, 1]{1}but was", Details = "LoadWith after AsCte() is ignored and Children stays null; measured on SQLite, PostgreSQL, SQL Server, MySQL, DB2, Oracle 11, Firebird 5, ClickHouse, DuckDB, YDB")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6276")]
+		public void LoadWithAfterAsCteLoadsAssociation([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var result = db
+				.Parent
+				.AsCte()
+				.LoadWith(p => p.Children)
+				.ToArray();
+
+			var actual = result
+				.OrderBy(p => p.ParentID)
+				.Select(p => p.Children?.Count ?? -1)
+				.ToArray();
+
+			var expected = Parent
+				.OrderBy(p => p.ParentID)
+				.Select(p => p.Children.Count)
+				.ToArray();
+
+			actual.ShouldBe(expected);
+		}
+
 		public abstract class LoadWithBaseObject
 		{
 			public abstract bool IsNew { get; }

@@ -219,6 +219,17 @@ namespace Tests.Linq
 			FSharp.GeneratedCode.TestGeneratedFunctionArguments(db);
 		}
 
+		[ActiveIssue(6445, ErrorTypeName = "LinqToDB.Common.LinqToDBConvertException", ErrorMessage = "Cannot convert value{0}to type 'Microsoft.FSharp.Core.FSharpOption`1[[System.Data.SqlTypes.SqlInt32",
+			Details = "A SqlInt32 option column is not recognised as a scalar option, so materialization fails; measured on SQL Server 2022 and on CI: SQL Server 2017-2025, Contained.")]
+		[ActiveIssue(6445, Configuration = TestProvName.AllSqlServerCaseSensitiveCatalog, ErrorTypeName = "System.InvalidOperationException", ErrorMessage = "Invalid attempt to read from column ordinal",
+			Details = "A SqlInt32 option column is not recognised as a scalar option; on the case-sensitive catalog it surfaces as an InvalidOperationException from SequentialAccess; measured on CI: SqlServer.CS, SqlServer.CS.MS.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6445")]
+		public void SelectEntityWithSqlInt32Option([IncludeDataSources(TestProvName.AllSqlServer)] string context)
+		{
+			using var db = GetDataConnection(context);
+			FSharp.GeneratedCode.TestSelectEntityWithSqlInt32Option(db);
+		}
+
 		// SQL Server: calls the same functions through the fluent-mapped SQL Server golden
 		[Test(Description = "generated F# function wrappers of a fluent-mapped model pass their arguments to the database as values (#1553)")]
 		public void GeneratedCode_FluentFunctionArguments([IncludeDataSources(TestProvName.AllSqlServer2016Plus)] string context)

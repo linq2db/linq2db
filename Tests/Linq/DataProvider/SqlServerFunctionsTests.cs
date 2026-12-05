@@ -1403,6 +1403,18 @@ namespace Tests.DataProvider
 			Assert.That(result, Is.EqualTo(10));
 		}
 
+		[ActiveIssue(6417, Configuration = TestProvName.AllSqlServer, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be within{0}3d{1}but was",
+			Details = "SqlFn.Log10 is mapped to LOG (natural log), so Log10(1000) returns 6.9; measured on SQL Server 2022")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6417")]
+		public void Log10DistinguishesFromNaturalLog([IncludeDataSources(TestProvName.AllSqlServer)] string context)
+		{
+			using var db = new SystemDB(context);
+
+			var result = db.Select(() => SqlFn.Log10(1000.0));
+
+			result.ShouldBe(3.0, 1e-9);
+		}
+
 		[Test]
 		public void PITest([IncludeDataSources(TestProvName.AllSqlServer)] string context)
 		{

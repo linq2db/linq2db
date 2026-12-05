@@ -523,6 +523,32 @@ namespace Tests.Linq
 			Assert.That(record.Value, Is.EqualTo(addMask | WarehouseTableDto.SomeEnum.FifthValue));
 		}
 
+		[ActiveIssue(5994, Configurations = [TestProvName.AllDB2, TestProvName.AllSapHana], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be within{0}0.0001d{0}of{0}1.1234d{1}but was",
+			Details = "d + (double)ID drops the cast and the parameter is typed from the integer column, returning 1; measured on DB2 LUW and on CI: SAP HANA Native/ODBC.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5994")]
+		public void DoubleParameterPlusCastIntColumn([IncludeDataSources(true, TestProvName.AllDB2, TestProvName.AllSapHana, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var d = 0.1234;
+
+			var parameterFirst = db.Person
+				.Where(p => p.ID == 1)
+				.Select(p => Sql.AsSql(d + (double)p.ID))
+				.Single();
+
+			var columnFirst = db.Person
+				.Where(p => p.ID == 1)
+				.Select(p => Sql.AsSql((double)p.ID + d))
+				.Single();
+
+			using (Assert.EnterMultipleScope())
+			{
+				parameterFirst.ShouldBe(1.1234, 0.0001);
+				columnFirst.ShouldBe(1.1234, 0.0001);
+			}
+		}
+
 		#region Hand-built IndexExpression
 
 		// The C# compiler never emits IndexExpression: values[0] lowers to BinaryExpression{ArrayIndex}, list[0] to
@@ -932,6 +958,48 @@ namespace Tests.Linq
 
 				error.Message.ShouldBe(expectedError.Message);
 			}
+		}
+
+		[ActiveIssue(6142, ErrorTypeName = "System.NotSupportedException", ErrorMessage = "Unhandled expression type: Switch",
+			Details = "PathVisitor has no Switch case, so a hand-built SwitchExpression fails translation; measured on every local provider.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6142")]
+		public void HandBuiltSwitchExpression([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var x = 1;
+			var y = 3;
+
+			Expression<Func<int>> capturedX = () => x;
+			Expression<Func<int>> capturedY = () => y;
+
+			var single = Expression.Switch(
+				capturedX.Body,
+				Expression.Constant(0),
+				Expression.SwitchCase(Expression.Constant(2), Expression.Constant(1)));
+
+			var multi = Expression.Switch(
+				capturedY.Body,
+				Expression.Constant(0),
+				Expression.SwitchCase(Expression.Constant(2), Expression.Constant(1), Expression.Constant(3)));
+
+			db.Person
+				.Where(IdEquals(single))
+				.Select(p => p.ID)
+				.ToArray()
+				.ShouldBe([2]);
+
+			db.Person
+				.Where(IdEquals(multi))
+				.Select(p => p.ID)
+				.ToArray()
+				.ShouldBe([2]);
+
+			db.Person
+				.Where(p => p.ID == (x == 1 ? 2 : 0))
+				.Select(p => p.ID)
+				.ToArray()
+				.ShouldBe([2]);
 		}
 
 		sealed class ArrayIndexToArrayAccess : ExpressionVisitor

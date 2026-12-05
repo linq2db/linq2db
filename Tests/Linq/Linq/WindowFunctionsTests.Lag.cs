@@ -94,6 +94,36 @@ namespace Tests.Linq
 				_ = query.ToList();
 		}
 
+		[ActiveIssue(6080, Configuration = TestProvName.AllYdb, ErrorMessage = "Default value argument for LEAD/LAG{0}could not be converted to SQL",
+			Details = "The LEAD/LAG default refusal reason is replaced by a generic 'could not be converted to SQL' through AsSubQuery; measured on YDB")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6080")]
+		public void LagDefaultRefusalReasonKeptThroughAsSubQueryFilter([IncludeDataSources(true, TestProvName.AllYdb, TestProvName.AllSQLiteBase)] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var windowed = table
+				.Select(r => new { Lag = Sql.Window.Lag(r.IntValue, 1, r.IntValue, w => w.OrderBy(r.Id)) })
+				.AsSubQuery();
+
+			// asserted in the body rather than with ThrowsForProvider, which would take precedence over the ActiveIssue gate
+			if (context.IsAnyOf(TestProvName.AllYdb))
+			{
+				Assert.That(
+					() => windowed.Count(r => r.Lag < 15),
+					Throws.TypeOf<LinqToDBException>().With.Message.Contains(ErrorHelper.Error_WindowFunction_LeadLagDefault));
+				return;
+			}
+
+			var count = windowed
+				.Count(r => r.Lag < 15);
+
+			// lagged values by Id: 10 (default), 10, 20, 30, ...
+			count.ShouldBe(2);
+		}
+
 		[Test]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_LeadLag)]
 		public void LagWithPartition([SupportsAnalyticFunctionsContext] string context)

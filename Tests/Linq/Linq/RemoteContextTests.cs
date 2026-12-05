@@ -704,5 +704,25 @@ namespace Tests.Linq
 				public Task<int>             ExecuteBatchAsync   (string? configuration, string queryData, CancellationToken cancellationToken = default) => _inner.ExecuteBatchAsync(configuration, queryData, cancellationToken);
 			}
 		}
+
+#if !NETFRAMEWORK
+		[ActiveIssue(6176, ErrorTypeName = "System.Net.Http.HttpRequestException", ErrorMessage = "404 (Not Found)",
+			Details = "The HttpClient transport puts a configuration name containing '/' into the route unescaped; measured on SQLite.MS and SQLite.Classic")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6176")]
+		[UsesRemoteContext]
+		public void HttpClientConfigurationNameWithSlashReachesService([IncludeDataSources(false, TestProvName.AllSQLiteBase)] string context)
+		{
+			// the alias shares the real configuration's connection and provider; only its name carries the slash
+			var alias = $"Cfg/Slash.{context}";
+
+			DataConnection.AddConfiguration(alias, GetConnectionString(context), GetDataProvider(context));
+
+			using var db = GetDataContext(alias + LinqServiceSuffix, transport: RemoteTransport.Http);
+
+			var count = db.Person.Count();
+
+			count.ShouldBe(Person.Count());
+		}
+#endif
 	}
 }

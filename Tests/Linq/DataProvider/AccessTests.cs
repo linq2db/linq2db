@@ -653,6 +653,36 @@ namespace Tests.DataProvider
 			}
 		}
 
+		[Table]
+		sealed class DateTimeOffsetAsDateTimeRow
+		{
+			[Column, PrimaryKey]                   public int            Id    { get; set; }
+			[Column(DataType = DataType.DateTime)] public DateTimeOffset Value { get; set; }
+		}
+
+		[ActiveIssue(6360, Configuration = TestProvName.AllAccess, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1]{1}but was",
+			Details = "DateTimeOffset parameters bind dto.DateTime, so one instant with two offsets stores two values; measured on Access.Ace.OleDb")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6360")]
+		public void DateTimeOffsetSameInstantDifferentOffsetsStoreSameValue([IncludeDataSources(true, TestProvName.AllAccess)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<DateTimeOffsetAsDateTimeRow>();
+
+			// the same instant (09:00 UTC) written with two different offsets
+			db.Insert(new DateTimeOffsetAsDateTimeRow { Id = 1, Value = new DateTimeOffset(2026, 1, 1, 23, 0, 0, TimeSpan.FromHours(14)) });
+			db.Insert(new DateTimeOffsetAsDateTimeRow { Id = 2, Value = new DateTimeOffset(2026, 1, 1, 9, 0, 0, TimeSpan.Zero) });
+
+			var query =
+				from a in table
+				from b in table
+				where a.Id == 1 && b.Id == 2 && a.Value == b.Value
+				select a.Id;
+
+			var ids = query.ToList();
+
+			ids.ShouldBe([1]);
+		}
+
 		[Test]
 		public void TestParametersWrapping(
 			[IncludeDataSources(TestProvName.AllAccessOdbc)] string context,
