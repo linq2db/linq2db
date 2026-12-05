@@ -29,9 +29,10 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 		{
 			base.Cleanup();
 
-			_convertFunc = null!;
-			Context      = default!;
-			WithStack    = false;
+			_convertFunc     = null!;
+			Context          = default!;
+			WithStack        = false;
+			ColumnExpression = null;
 			Stack?.Clear();
 		}
 
