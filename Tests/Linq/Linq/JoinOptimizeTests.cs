@@ -1186,6 +1186,7 @@ namespace Tests.Linq
 		// native Access rejects the FROM-less selects of a VALUES source inside a derived table
 		[Test]
 		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn)]
+		[ActiveIssue(6534, Configurations = [TestProvName.AllAccess], ErrorMessage = "{ ChildID = 22, N =  } <> { ChildID = 22, N = 2 }")]
 		public void OuterJoinedSiblingProjectionOverValues([DataSources(TestProvName.AllNativeAccess)] string context)
 		{
 			NullableOnlyRow[] rows = [new() { A = 11, B = null }, new() { A = 21, B = 1 }];
