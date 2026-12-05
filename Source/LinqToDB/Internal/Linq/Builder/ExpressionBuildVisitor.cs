@@ -972,7 +972,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (HandleSqlRelated(node, out var translatedSqlRelated))
 				return translatedSqlRelated;
 
-			if (_buildPurpose is BuildPurpose.Sql || _buildFlags.HasFlag(BuildFlags.ForSetProjection))
+			if (_buildPurpose is BuildPurpose.Sql || (_buildPurpose is BuildPurpose.Expression && _buildFlags.HasFlag(BuildFlags.ForSetProjection)))
 			{
 				var generic = Builder.ParseGenericConstructor(node, ProjectFlags.SQL, CurrentDescriptor);
 				if (!IsSame(generic, node))
