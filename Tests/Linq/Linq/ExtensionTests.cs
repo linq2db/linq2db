@@ -1,4 +1,5 @@
-﻿using System.Linq;
+﻿using System;
+using System.Linq;
 
 using LinqToDB;
 using LinqToDB.Mapping;
@@ -106,7 +107,7 @@ namespace Tests.Linq
 			Assert.That(tableName, Is.Not.Null);
 		}
 
-		[Table("Parent", Server = "srv", Database = "db", Schema = "sch")]
+		[Table("Parent", Server = "srv6449", Database = "db6449", Schema = "sch6449")]
 		public class ParentWithFullName
 		{
 			[Column] public int  ParentID;
@@ -114,37 +115,68 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6449")]
-		public void ResetMappedNamesToNull([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		public void ResetMappedNamesToNull([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
-			var mapped = db.GetTable<ParentWithFullName>();
-			var reset  = mapped.ServerName(null).DatabaseName(null).SchemaName(null);
+			var mapped     = db.GetTable<ParentWithFullName>();
+			var noServer   = mapped.ServerName(null);
+			var noDatabase = noServer.DatabaseName(null);
+			var reset      = noDatabase.SchemaName(null);
 
-			reset.ServerName.ShouldBeNull();
-			reset.DatabaseName.ShouldBeNull();
+			noServer.ServerName.ShouldBeNull();
+			noServer.DatabaseName.ShouldBe("db6449");
+			noDatabase.DatabaseName.ShouldBeNull();
+			noDatabase.SchemaName.ShouldBe("sch6449");
 			reset.SchemaName.ShouldBeNull();
 
-			mapped.ServerName.ShouldBe("srv");
-			mapped.DatabaseName.ShouldBe("db");
-			mapped.SchemaName.ShouldBe("sch");
+			mapped.ServerName.ShouldBe("srv6449");
+			mapped.DatabaseName.ShouldBe("db6449");
+			mapped.SchemaName.ShouldBe("sch6449");
 
-			reset.ToList().Count.ShouldBe(db.Parent.Count());
+			var sql = reset.ToSqlQuery().Sql;
+			sql.ShouldNotContain("6449");
+
+			var ids = reset
+				.Select(p => p.ParentID)
+				.OrderBy(id => id)
+				.ToList();
+
+			var expected = Parent
+				.Select(p => p.ParentID)
+				.OrderBy(id => id)
+				.ToList();
+
+			ids.ShouldBe(expected);
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6449")]
-		public void ResetNamesToNull([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		public void ResetNamesToNull([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
-			var named = db.GetTable<Parent>().ServerName("srv").DatabaseName("db").SchemaName("sch");
-			var reset = named.ServerName(null).DatabaseName(null).SchemaName(null);
+			var named = db.GetTable<Parent>()
+				.ServerName("srv6449")
+				.DatabaseName("db6449")
+				.SchemaName("sch6449");
+
+			var reset = named
+				.ServerName(null)
+				.DatabaseName(null)
+				.SchemaName(null);
 
 			reset.ServerName.ShouldBeNull();
 			reset.DatabaseName.ShouldBeNull();
 			reset.SchemaName.ShouldBeNull();
 
-			reset.ToList().Count.ShouldBe(db.Parent.Count());
+			named.ServerName.ShouldBe("srv6449");
+			named.DatabaseName.ShouldBe("db6449");
+			named.SchemaName.ShouldBe("sch6449");
+
+			var sql = reset.ToSqlQuery().Sql;
+			sql.ShouldNotContain("6449");
+
+			AreEqual(Parent, reset);
 		}
 	}
 }
