@@ -193,11 +193,11 @@ namespace LinqToDB.Scaffold
 			var targetColumns = _columns[target.Entity];
 
 			// identify cardinality of relation (one-to-one vs one-to-many) and nullability using following information:
-			// - nullability of foreign key columns (from/source side of association will be nullable in this case)
+			// - nullability of foreign key columns (from/source side of association will be nullable if any of them is nullable)
 			//      same for to/target side of relation
 			// - wether source/target columns used as PK or not (possible cardinality)
 			// TODO: for now we don't have information about unique constraints (except PK), which also affects cardinality
-			var fromOptional   = true;
+			var fromOptional   = false;
 			// if PK(and UNIQUE in future) and FK sizes on target table differ - this is definitely not one-to-one relation
 			var manyToOne      = fk.Relation.Count != sourceColumns.Values.Where(c => c.Metadata.IsPrimaryKey).Take(fk.Relation.Count + 1).Count();
 			for (var i = 0; i < fk.Relation.Count; i++)
@@ -206,9 +206,11 @@ namespace LinqToDB.Scaffold
 				fromColumns[i] = sourceColumns[mapping.SourceColumn];
 				toColumns[i]   = targetColumns[mapping.TargetColumn];
 
-				// if at least one column in foreign key is not nullable, we mark it as required
-				if (fromOptional && !fromColumns[i].Metadata.CanBeNull)
-					fromOptional = false;
+				// if at least one column in foreign key is nullable, we mark association as optional:
+				// with MATCH SIMPLE semantics (default or only option for most databases) a NULL in any
+				// foreign key column means there is no parent record
+				if (!fromOptional && fromColumns[i].Metadata.CanBeNull)
+					fromOptional = true;
 				// if at least one column in foreign key is not a part of PK (or unique constraint in future), association has many-to-one cardinality
 				// TODO: when adding unique constrains support make sure to validate that all FK columns are part of same PK/UNIQUE constrain
 				// in case of composite key

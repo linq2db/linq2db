@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
+using LinqToDB.Extensions;
+using LinqToDB.Mapping;
 using LinqToDB.SqlQuery;
 
 using NUnit.Framework;
@@ -108,6 +110,39 @@ namespace Tests.Scaffold
 			Run(nameof(CompositeForeignKey), language, schema)
 				.Associations
 				.ShouldBe(2);
+		}
+
+		// MATCH SIMPLE: a row with NULL in any foreign key column has no parent, so association must be optional
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6462")]
+		public void CompositeForeignKeyNullability([Values] ScaffoldLanguage language, [Values] bool k1Nullable, [Values] bool k2Nullable)
+		{
+			var schema = ProviderProfile.SQLite.CreateSchema();
+
+			schema.AddTable("Header", [Col("K1", "int"), Col("K2", "int"), Col("Name", "text")], primaryKey: ["K1", "K2"]);
+			schema.AddTable("Line"  , [Col("Id", "int"), Col("HeaderK1", "int", nullable: k1Nullable), Col("HeaderK2", "int", nullable: k2Nullable)], primaryKey: ["Id"]);
+			schema.AddForeignKey("FK_Line_Header", new SqlObjectName("Line"), new SqlObjectName("Header"), ("HeaderK1", "K1"), ("HeaderK2", "K2"));
+
+			var model = ScaffoldHarness.Build(
+				$"{nameof(AssociationTests)}_{nameof(CompositeForeignKeyNullability)}_{k1Nullable}_{k2Nullable}",
+				language,
+				ProviderProfile.SQLite,
+				schema);
+
+			// LoadWith keeps rows with NULL in a foreign key column
+			using var db = new SqliteTestDb();
+
+			ModelSmoke
+				.Run(model, db.Options)
+				.Associations
+				.ShouldBe(2);
+
+			var association = model
+				.GetType("Line")
+				.GetProperties()
+				.Select(static p => p.GetAttribute<AssociationAttribute>())
+				.Single(static a => a != null)!;
+
+			association.CanBeNull.ShouldBe(k1Nullable || k2Nullable);
 		}
 
 		[Test]
