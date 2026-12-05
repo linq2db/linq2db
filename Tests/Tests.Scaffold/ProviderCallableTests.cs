@@ -222,7 +222,7 @@ namespace Tests.Scaffold
 
 		// Firebird has no scaffold profile: procedure shape from the report (input p1, output v1) on PostgreSQL profile
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4718")]
-		[ActiveIssue(4718, Details = "async procedure keeps output parameters in its signature", ErrorType = typeof(ShouldAssertException), ErrorMessage = "names.Count")]
+		[ActiveIssue(4718, Details = "async procedure keeps output parameters in its signature", ErrorType = typeof(ShouldAssertException), ErrorMessage = "async signature parameter count")]
 		public void AsyncProcedureOmitsOutputParametersFromSignature([Values] ScaffoldLanguage language)
 		{
 			var schema = ProviderProfile.PostgreSQL.CreateSchema();
@@ -247,7 +247,7 @@ namespace Tests.Scaffold
 				.Select(static p => p.Name!)
 				.ToList();
 
-			names.Count.ShouldBe(3);
+			names.Count.ShouldBe(3, "async signature parameter count");
 			names
 				.Exists(static n => string.Equals(n, "p1", StringComparison.OrdinalIgnoreCase))
 				.ShouldBeTrue();

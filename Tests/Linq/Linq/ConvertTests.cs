@@ -439,7 +439,7 @@ namespace Tests.Linq
 				.ShouldNotContain("CAST(");
 		}
 
-		[ActiveIssue(6357, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be empty but had{0}item and was{1}[7]",
+		[ActiveIssue(6357, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be empty but had",
 			Details = "A boxed 7.4 is converted to the int column type by Convert.ChangeType and matches row 7; measured on every local provider")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6357")]
 		public void ObjectFractionalNumberIsNotRoundedToIntColumn([DataSources] string context)
@@ -567,8 +567,12 @@ namespace Tests.Linq
 			[Column    ] public char Zone { get; set; }
 		}
 
-		[ActiveIssue(6423, Configurations = [TestProvName.AllSQLite, TestProvName.AllMySql, TestProvName.AllAccessOleDb], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[2, 3]{1}but was",
-			Details = "The char column is compared with the raw byte value, so 'X' is not excluded; measured on SQLite, MySqlConnector 8.0 and Access ACE OleDb")]
+		[ActiveIssue(6423, Configurations = [TestProvName.AllSQLite, TestProvName.AllMySql, TestProvName.AllAccess, TestProvName.AllSapHana], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[2, 3]{1}but was",
+			Details = "The char column is compared with the raw byte value, so 'X' is not excluded; measured on SQLite, MySqlConnector 8.0 and Access ACE OleDb; measured on CI: Access ODBC/LibRed, SAP HANA Native/ODBC")]
+		[ActiveIssue(6423, Configuration = ProviderName.ClickHouseMySql, ErrorTypeName = "MySqlConnector.MySqlException", ErrorMessage = "There is no supertype for types FixedString(1), UInt8",
+			Details = "The char column is compared with the raw byte value; measured on CI: ClickHouse.MySql")]
+		[ActiveIssue(6423, Configuration = TestProvName.AllInformix, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "A character to numeric conversion process failed",
+			Details = "The char column is compared with the raw byte value; measured on CI: Informix.DB2")]
 		[ActiveIssue(6423, Configuration = ProviderName.ClickHouseDriver, ErrorTypeName = "ClickHouse.Driver.ClickHouseServerException", ErrorMessage = "There is no supertype for types FixedString(1), UInt8",
 			Details = "The char column is compared with the raw byte value; measured on ClickHouse.Driver")]
 		[ActiveIssue(6423, Configuration = ProviderName.ClickHouseOctonica, ErrorTypeName = "Octonica.ClickHouseClient.Exceptions.ClickHouseServerException", ErrorMessage = "There is no supertype for types FixedString(1), UInt8",
@@ -579,8 +583,8 @@ namespace Tests.Linq
 			Details = "The char column is compared with the raw byte value; measured on DuckDB")]
 		[ActiveIssue(6423, Configuration = TestProvName.AllFirebird, ErrorTypeName = "FirebirdSql.Data.FirebirdClient.FbException", ErrorMessage = "string right truncation",
 			Details = "The byte value is bound against the CHAR(1) column and truncates; measured on Firebird 5")]
-		[ActiveIssue(6423, Configuration = TestProvName.AllOracleManaged, ErrorTypeName = "Oracle.ManagedDataAccess.Client.OracleException", ErrorMessage = "ORA-01722: invalid number",
-			Details = "The char column is compared with the raw byte value; measured on Oracle 11 Managed")]
+		[ActiveIssue(6423, Configuration = TestProvName.AllOracleManaged, ErrorTypeName = "Oracle.ManagedDataAccess.Client.OracleException", ErrorMessage = "ORA-01722",
+			Details = "The char column is compared with the raw byte value; measured on Oracle 11 Managed; Oracle 23 words the same error differently (CI)")]
 		[ActiveIssue(6423, Configuration = TestProvName.AllPostgreSQL, ErrorTypeName = "Npgsql.PostgresException", ErrorMessage = "operator does not exist: character <> smallint",
 			Details = "The char column is compared with the raw byte value; measured on PostgreSQL 18")]
 		[ActiveIssue(6423, Configuration = TestProvName.AllSqlCe, ErrorTypeName = "System.Data.SqlServerCe.SqlCeException", ErrorMessage = "Data conversion failed",

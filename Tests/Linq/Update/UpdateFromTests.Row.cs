@@ -367,10 +367,6 @@ namespace Tests.xUpdate
 			[Column    ] public int? Field2 { get; set; }
 		}
 
-		[ActiveIssue(6326, Configuration = ProviderName.SQLiteMS, ErrorTypeName = "Microsoft.Data.Sqlite.SqliteException", ErrorMessage = "no such column: t1.Field1",
-			Details = "Correlated SelectQuery().AsSubQuery().DefaultIfEmpty() is emitted as an uncorrelated LEFT JOIN; measured on SQLite.MS")]
-		[ActiveIssue(6326, Configuration = ProviderName.SQLiteClassic, ErrorTypeName = "System.Data.SQLite.SQLiteException", ErrorMessage = "no such column: t1.Field1",
-			Details = "Correlated SelectQuery().AsSubQuery().DefaultIfEmpty() is emitted as an uncorrelated LEFT JOIN; measured on SQLite.Classic")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6326")]
 		public void UpdateSetRowFromSelectQueryAsSubQueryDefaultIfEmptyCorrelated([IncludeDataSources(true, TestProvName.AllOracle, TestProvName.AllSQLiteBase)] string context)
 		{
@@ -444,6 +440,8 @@ namespace Tests.xUpdate
 
 		[ActiveIssue(6337, Configuration = TestProvName.AllSQLite, ErrorMessage = "2 columns assigned 1 values",
 			Details = "Sql.Row(s.Name, s.Name) collapses to one column, a different defect than the issue's WHERE EXISTS; measured on SQLite.MS and SQLite.Classic")]
+		[ActiveIssue(6337, Configuration = TestProvName.AllOracle12Plus, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should not contain (case insensitive comparison){0}\"EXISTS\"{1}but did",
+			Details = "The setter subquery is copied into the outer WHERE EXISTS; measured on CI: Oracle.12/18/19/21/23 Managed")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6337")]
 		// Oracle 11: no APPLY support for the correlated UNION ALL branch
 		public void UpdateSetRowUnionAllInnerJoinKeepsSimpleWhere([IncludeDataSources(TestProvName.AllOracle12Plus, TestProvName.AllSQLiteBase)] string context)
@@ -518,8 +516,10 @@ namespace Tests.xUpdate
 			[Column    ] public int    Amount { get; set; }
 		}
 
-		[ActiveIssue(6422, Configurations = [TestProvName.AllSQLite, TestProvName.AllPostgreSQL95Plus, TestProvName.AllFirebird5Plus, TestProvName.AllOracle12Plus, TestProvName.AllDB2], SkipForLinqService = true, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}null{1}but was",
-			Details = "Coalesced row setter folds the LEFT JOIN condition below Take(1), so a non-matching row gets the top bid; measured on SQLite, PostgreSQL 18, Firebird 5, DB2 and Oracle 12+ from the issue's SQL")]
+		[ActiveIssue(6422, Configurations = [TestProvName.AllSQLite, TestProvName.AllPostgreSQL95Plus, TestProvName.AllFirebird, TestProvName.AllOracle12Plus, TestProvName.AllDB2], SkipForLinqService = true, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}null{1}but was",
+			Details = "Coalesced row setter folds the LEFT JOIN condition below Take(1), so a non-matching row gets the top bid; measured on SQLite, PostgreSQL 18, Firebird 5, DB2 and Oracle 12+ from the issue's SQL; CI also: Firebird 2.5, 3, 4")]
+		[ActiveIssue(6422, Configuration = TestProvName.AllPostgreSQL93Minus, SkipForLinqService = true, ErrorTypeName = "Npgsql.PostgresException", ErrorMessage = "42601: syntax error at or near \"SELECT\"",
+			Details = "PostgreSQL before 9.5 rejects the generated UPDATE; measured on CI: PostgreSQL.9.2, PostgreSQL.9.3")]
 		[ActiveIssue(6422, Configuration = TestProvName.AllOracle11, SkipForLinqService = true, ErrorMessage = "ORA-00904: \"MEMBER_1\".\"Name\": invalid identifier",
 			Details = "The folded LEFT JOIN condition lands inside the ROWNUM wrapper, out of reach of the outer alias; measured on Oracle 11 Managed")]
 		[ActiveIssue(6422, SkipForNonLinqService = true, ErrorTypeName = "System.Collections.Generic.KeyNotFoundException", ErrorMessage = "SqlField",

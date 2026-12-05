@@ -2237,10 +2237,10 @@ namespace Tests.Linq
 
 		// Round to even: -2.5 is -2, not -3, and -0.5 is 0.
 		[ActiveIssue(6398,
-			Configurations = [TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllFirebird, TestProvName.AllMySql, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllSqlCe, TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllSybase],
+			Configurations = [TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllFirebird, TestProvName.AllMySql, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllSqlCe, TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllSybase, TestProvName.AllInformix, TestProvName.AllSapHana],
 			ErrorTypeName = "Shouldly.ShouldAssertException",
 			ErrorMessage = "should be{0}[{ Double = -4, DoubleMode = -4, DoubleSql = -4, Decimal = -4, DecimalMode = -4, DecimalSql = -4 }",
-			Details = "The shared round-to-even CASE tests FLOOR(x) % 2 and falls back to an away-from-zero ROUND for negative midpoints; measured on DB2, DuckDB, Firebird 5, MySqlConnector 8.0, Oracle 11 Managed, PostgreSQL 18, SqlCe, SQLite, SQL Server 2022 and Sybase.Managed")]
+			Details = "The shared round-to-even CASE tests FLOOR(x) % 2 and falls back to an away-from-zero ROUND for negative midpoints; measured on DB2, DuckDB, Firebird 5, MySqlConnector 8.0, Oracle 11 Managed, PostgreSQL 18, SqlCe, SQLite, SQL Server 2022 and Sybase.Managed; measured on CI: Informix.DB2, SAP HANA Native/ODBC")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6398")]
 		public void RoundToEvenNegativeMidpoints([DataSources(true)] string context)
 		{

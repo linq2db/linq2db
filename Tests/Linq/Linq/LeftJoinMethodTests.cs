@@ -196,6 +196,8 @@ namespace Tests.Linq
 		// DuckDB is not a control: it rejects the shape ("Non-inner join on correlated columns not supported")
 		[ActiveIssue(6537, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be (ignoring order){0}{ ChildID = 77, GrandChildID = , P =  }]{1}is missing",
 			Details = "The inner projection reads the outer source's value on unmatched rows; measured on PostgreSQL.18 and SqlServer.2022")]
+		[ActiveIssue(6537, Configuration = ProviderName.PostgreSQL92, ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "The LINQ expression could not be converted to SQL",
+			Details = "PostgreSQL 9.2 has no lateral join, so the query cannot be translated; measured on CI: PostgreSQL.9.2")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6537")]
 		public void LeftJoinInnerProjectsOuterSourceValueOnUnmatchedRow([IncludeDataSources(
 			true,

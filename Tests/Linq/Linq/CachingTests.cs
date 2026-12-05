@@ -1881,8 +1881,8 @@ namespace Tests.Linq
 			db.InlineParameters.ShouldBeFalse();
 		}
 
-		[ActiveIssue(6420, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should contain{0}\"O''Brien\"{1}but was",
-			Details = "After the query was executed, ToSqlQuery(InlineParameters = true) returns parameterized text from the cached query; measured on SQLite.Classic, SQLite.MS and DuckDB.")]
+		[ActiveIssue(6420, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should contain{0}\"O''Brien\"",
+			Details = "After the query was executed, ToSqlQuery(InlineParameters = true) returns parameterized text from the cached query; measured on SQLite.Classic, SQLite.MS and DuckDB; confirmed on CI: DuckDB.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6420"), QueryCacheTest]
 		public void ToSqlQueryInlineParametersAfterExecution([IncludeDataSources(TestProvName.AllSQLite, ProviderName.DuckDB)] string context)
 		{

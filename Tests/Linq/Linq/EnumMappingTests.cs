@@ -2338,8 +2338,12 @@ namespace Tests.Linq
 			public ByteMappedToStringEnum M { get; set; }
 		}
 
-		[ActiveIssue(6544, Configurations = [TestProvName.AllSQLite, TestProvName.AllAccess, TestProvName.AllDB2, TestProvName.AllFirebird, TestProvName.AllMySql], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}1{1}but was",
-			Details = "The (Enum)int value is sent as an integer, so the varchar column never matches; measured on SQLite, Access ACE OleDb, DB2, Firebird 5, MySqlConnector 8.0.")]
+		[ActiveIssue(6544, Configurations = [TestProvName.AllSQLite, TestProvName.AllAccess, TestProvName.AllDB2, TestProvName.AllFirebird, TestProvName.AllMySql, TestProvName.AllSapHana], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}1{1}but was",
+			Details = "The (Enum)int value is sent as an integer, so the varchar column never matches; measured on SQLite, Access ACE OleDb, DB2, Firebird 5, MySqlConnector 8.0, and on CI: SAP HANA Native/ODBC.")]
+		[ActiveIssue(6544, Configuration = TestProvName.AllInformix, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "A character to numeric conversion process failed",
+			Details = "Integer parameter compared with the varchar column; measured on CI: Informix.DB2.")]
+		[ActiveIssue(6544, Configuration = ProviderName.ClickHouseMySql, ErrorTypeName = "MySqlConnector.MySqlException", ErrorMessage = "There is no supertype for types String, UInt8",
+			Details = "Integer parameter compared with the String column; measured on CI: ClickHouse.MySql.")]
 		[ActiveIssue(6544, Configuration = ProviderName.ClickHouseDriver, ErrorTypeName = "ClickHouse.Driver.ClickHouseServerException", ErrorMessage = "There is no supertype for types String, UInt8",
 			Details = "Integer parameter compared with the String column.")]
 		[ActiveIssue(6544, Configuration = ProviderName.ClickHouseOctonica, ErrorTypeName = "Octonica.ClickHouseClient.Exceptions.ClickHouseServerException", ErrorMessage = "There is no supertype for types String, UInt8",

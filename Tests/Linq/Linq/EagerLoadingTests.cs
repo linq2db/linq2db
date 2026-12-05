@@ -4474,9 +4474,9 @@ namespace Tests.Linq
 			secondIds.ShouldBe(Enumerable.Range(31, 10), ignoreOrder: true);
 		}
 
-		[ActiveIssue(6152, Configurations = [TestProvName.AllSqlServer, TestProvName.AllPostgreSQL, TestProvName.AllSQLite, TestProvName.AllOracle, TestProvName.AllDB2, TestProvName.AllClickHouse, TestProvName.AllDuckDB, TestProvName.AllYdb, TestProvName.AllMySqlWithCTE, TestProvName.AllFirebird3Plus],
+		[ActiveIssue(6152, Configurations = [TestProvName.AllSqlServer, TestProvName.AllPostgreSQL, TestProvName.AllSQLite, TestProvName.AllOracle, TestProvName.AllDB2, TestProvName.AllClickHouse, TestProvName.AllDuckDB, TestProvName.AllYdb, TestProvName.AllMySqlWithCTE, TestProvName.AllFirebird3Plus, TestProvName.AllInformix, TestProvName.AllSapHana],
 			ErrorTypeName = "System.ArgumentOutOfRangeException", ErrorMessage = "Index must be within the bounds of the List",
-			Details = "CteContext.RegisterField gets column index -1 for a computed detail column; only providers that run the CTE union strategy fail (SqlCe, Sybase fall back to keyed query and pass); measured on SQLite, SqlServer.2022, PostgreSQL.18, MySqlConnector.8.0, Oracle.11.Managed, Firebird.5, DB2, ClickHouse, DuckDB, YDB")]
+			Details = "CteContext.RegisterField gets column index -1 for a computed detail column; only providers that run the CTE union strategy fail (SqlCe, Sybase fall back to keyed query and pass); measured on SQLite, SqlServer.2022, PostgreSQL.18, MySqlConnector.8.0, Oracle.11.Managed, Firebird.5, DB2, ClickHouse, DuckDB, YDB; CI also: Informix.DB2, SapHana")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6152")]
 		public void UnionLoadStrategyComputedDetailColumn(
 			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)

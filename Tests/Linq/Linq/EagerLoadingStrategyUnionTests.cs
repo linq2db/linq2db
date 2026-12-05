@@ -4448,8 +4448,9 @@ namespace Tests.Linq
 			result.Companies.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
 		}
 
-		[ActiveIssue(6293, ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "Table '[Child({0})]' not found.",
-			Details = "Row-number ordering picks up the CTE body ordering whose table is out of scope; measured on all CTE-capable local providers")]
+		[ActiveIssue(6293, Configuration = $"{TestProvName.AllSQLite},{TestProvName.AllPostgreSQL},{TestProvName.AllSqlServer},{TestProvName.AllOracle},{TestProvName.AllDB2},{TestProvName.AllInformix},{TestProvName.AllSapHana},{TestProvName.AllMySql},{TestProvName.AllClickHouse},{TestProvName.AllFirebird3Plus},{ProviderName.DuckDB},{TestProvName.AllYdb}",
+			ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "Table '[Child({0})]' not found.",
+			Details = "Row-number ordering picks up the CTE body ordering whose table is out of scope; measured on all CTE-capable local providers except Firebird.2.5, which passes on CI")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6293")]
 		public void UnionLoadStrategyOverJoinToOrderedCte(
 			// AsCte needs CTE support (same set as IsCteSupported)
@@ -4508,8 +4509,10 @@ namespace Tests.Linq
 			Details = "CteUnion row number nests ROW_NUMBER() inside ROW_NUMBER(); measured on SQLite.MS")]
 		[ActiveIssue(6513, Configuration = TestProvName.AllSQLiteClassic, ErrorTypeName = "System.Data.SQLite.SQLiteException", ErrorMessage = "misuse of window function ROW_NUMBER()",
 			Details = "CteUnion row number nests ROW_NUMBER() inside ROW_NUMBER(); measured on SQLite.Classic, MiniProfiler variants CI-only")]
-		[ActiveIssue(6513, Configuration = TestProvName.AllPostgreSQL, ErrorTypeName = "Npgsql.PostgresException", ErrorMessage = "42P20: window functions are not allowed in window definitions",
+		[ActiveIssue(6513, Configuration = TestProvName.AllPostgreSQL93Plus, ErrorTypeName = "Npgsql.PostgresException", ErrorMessage = "42P20: window functions are not allowed in window definitions",
 			Details = "CteUnion row number nests ROW_NUMBER() inside ROW_NUMBER(); measured on PostgreSQL 18, other versions CI-only")]
+		[ActiveIssue(6513, Configuration = ProviderName.PostgreSQL92, ErrorTypeName = "Npgsql.PostgresException", ErrorMessage = "42P20: window functions not allowed in window definition",
+			Details = "CteUnion row number nests ROW_NUMBER() inside ROW_NUMBER(); PostgreSQL 9.2 words the error differently; measured on CI: PostgreSQL.9.2")]
 		[ActiveIssue(6513, Configuration = ProviderName.SqlServer2022, ErrorTypeName = "System.Data.SqlClient.SqlException", ErrorMessage = "Windowed functions cannot be used in the context of another windowed function",
 			Details = "CteUnion row number nests ROW_NUMBER() inside ROW_NUMBER(); measured on SqlServer.2022")]
 		[ActiveIssue(6513, Configuration = TestProvName.SqlServer2022MS, ErrorTypeName = "Microsoft.Data.SqlClient.SqlException", ErrorMessage = "Windowed functions cannot be used in the context of another windowed function",
@@ -4613,6 +4616,8 @@ namespace Tests.Linq
 
 		[ActiveIssue(6525, ErrorTypeName = "System.ArgumentOutOfRangeException", ErrorMessage = "Index must be within the bounds of the List",
 			Details = "a nested collection keyed by a computed child member reaches CteContext.RegisterField with a missing field; measured on every CTE-capable local provider")]
+		[ActiveIssue(6525, Configuration = TestProvName.AllFirebirdLess3, ErrorTypeName = "System.ArgumentException", ErrorMessage = "Property 'Int32 ParentID' is not defined for type",
+			Details = "a nested collection keyed by a computed child member fails on a missing property of the anonymous key type; measured on CI: Firebird.2.5")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6525")]
 		public void NestedCollectionKeyedByComputedChildMember(
 			// providers without CTE support fail earlier with "Property 'Int32 ParentID' is not defined for type <anonymous>", a different defect

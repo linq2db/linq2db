@@ -71,6 +71,12 @@ namespace Tests.Linq
 			Details = "The ordered CTE is emitted without the ChildID join column; same server error as the measured System.Data.SqlClient run")]
 		[ActiveIssue(6292, Configuration = TestProvName.AllYdb, ErrorTypeName = "Ydb.Sdk.Ado.YdbException", ErrorMessage = "Column ChildID is not in source column set",
 			Details = "The ordered CTE is emitted without the ChildID join column; measured on YDB")]
+		[ActiveIssue(6292, Configuration = TestProvName.AllInformix, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "Column (childid) not found in any table in the query",
+			Details = "The ordered CTE is emitted without the ChildID join column; measured on CI: Informix.DB2")]
+		[ActiveIssue(6292, Configuration = ProviderName.ClickHouseMySql, ErrorTypeName = "MySqlConnector.MySqlException", ErrorMessage = "Identifier 'g_1.ChildID' cannot be resolved",
+			Details = "The ordered CTE is emitted without the ChildID join column; measured on CI: ClickHouse.MySql")]
+		[ActiveIssue(6292, Configuration = TestProvName.AllSapHana, ErrorMessage = "invalid column name: g_1.ChildID",
+			Details = "The ordered CTE is emitted without the ChildID join column; measured on CI: SapHana.Native, SapHana.Odbc")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6292")]
 		public void EagerLoadCollectionJoinedToOrderedCte([CteContextSource] string context)
 		{
@@ -1391,6 +1397,12 @@ namespace Tests.Linq
 			Details = "The UNION stays wrapped in a derived table around the recursive reference; measured on MySqlConnector 8.0")]
 		[ActiveIssue(5822, Configuration = TestProvName.AllPostgreSQL, ErrorTypeName = "Npgsql.PostgresException", ErrorMessage = "does not have the form non-recursive-term UNION [ALL] recursive-term",
 			Details = "The UNION stays wrapped in a derived table around the recursive reference; measured on PostgreSQL 18")]
+		[ActiveIssue(5822, Configuration = TestProvName.AllInformix, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "A CTE must have a non-recursive sub-query and at most one recursive sub-query",
+			Details = "The UNION stays wrapped in a derived table around the recursive reference; measured on CI: Informix.DB2")]
+		[ActiveIssue(5822, Configuration = ProviderName.ClickHouseMySql, ErrorTypeName = "MySqlConnector.MySqlException", ErrorMessage = "Unknown table expression identifier 'x'",
+			Details = "The UNION stays wrapped in a derived table around the recursive reference; measured on CI: ClickHouse.MySql")]
+		[ActiveIssue(5822, Configuration = TestProvName.AllMariaDB, ErrorTypeName = "MySqlConnector.MySqlException", ErrorMessage = "No anchors for recursive WITH element 'x'",
+			Details = "The UNION stays wrapped in a derived table around the recursive reference; measured on CI: MariaDB.11")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5822")]
 		public void RecursiveCteUnionBodyComputedProjection([RecursiveCteContextSource(
 			true,

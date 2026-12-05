@@ -213,7 +213,7 @@ namespace Tests.Linq
 		}
 
 		[ThrowsCannotBeConverted([TestProvName.AllNativeAccess, ProviderName.SqlCe, TestProvName.AllSybase, TestProvName.AllMySql57, TestProvName.AllFirebirdLess3])]
-		[ActiveIssue(6245, Configurations = [TestProvName.AllSQLite, TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllFirebird3Plus, TestProvName.AllInformix, TestProvName.AllMySql8Plus, TestProvName.AllOracle, TestProvName.AllSapHana, TestProvName.AllSqlServer, TestProvName.AllYdb], ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "The LINQ expression 'e.RowNumber == 1' could not be converted to SQL.", Details = "Whole anonymous-row key is not flattened into the ROW_NUMBER partition; measured on SQLite, ClickHouse, DB2, Firebird 5, MySQL 8, Oracle 11, SQL Server 2022, YDB")]
+		[ActiveIssue(6245, Configurations = [TestProvName.AllSQLite, TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllFirebird3Plus, TestProvName.AllInformix, TestProvName.AllMySql8Plus, TestProvName.AllOracle, TestProvName.AllSapHana, TestProvName.AllSqlServer, TestProvName.AllYdb, TestProvName.AllAccessLibRed], ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "The LINQ expression 'e.RowNumber == 1' could not be converted to SQL.", Details = "Whole anonymous-row key is not flattened into the ROW_NUMBER partition; measured on SQLite, ClickHouse, DB2, Firebird 5, MySQL 8, Oracle 11, SQL Server 2022, YDB; measured on CI: Access LibRed")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6245")]
 		public void DistinctByWholeAnonymousRowKey([DataSources] string context)
 		{
@@ -228,7 +228,7 @@ namespace Tests.Linq
 		}
 
 		[ThrowsCannotBeConverted([TestProvName.AllNativeAccess, ProviderName.SqlCe, TestProvName.AllSybase, TestProvName.AllMySql57, TestProvName.AllFirebirdLess3])]
-		[ActiveIssue(6245, Configurations = [TestProvName.AllSQLite, TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllFirebird3Plus, TestProvName.AllInformix, TestProvName.AllMySql8Plus, TestProvName.AllOracle, TestProvName.AllSapHana, TestProvName.AllSqlServer, TestProvName.AllYdb], ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "The LINQ expression 'e.RowNumber == 1' could not be converted to SQL.", Details = "Nested anonymous key is not flattened into the ROW_NUMBER partition; measured on SQLite, ClickHouse, DB2, Firebird 5, MySQL 8, Oracle 11, SQL Server 2022, YDB")]
+		[ActiveIssue(6245, Configurations = [TestProvName.AllSQLite, TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllFirebird3Plus, TestProvName.AllInformix, TestProvName.AllMySql8Plus, TestProvName.AllOracle, TestProvName.AllSapHana, TestProvName.AllSqlServer, TestProvName.AllYdb, TestProvName.AllAccessLibRed], ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "The LINQ expression 'e.RowNumber == 1' could not be converted to SQL.", Details = "Nested anonymous key is not flattened into the ROW_NUMBER partition; measured on SQLite, ClickHouse, DB2, Firebird 5, MySQL 8, Oracle 11, SQL Server 2022, YDB; measured on CI: Access LibRed")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6245")]
 		public void DistinctByNestedAnonymousKey([DataSources] string context)
 		{
@@ -243,7 +243,7 @@ namespace Tests.Linq
 		}
 
 		[ThrowsCannotBeConverted([TestProvName.AllNativeAccess, ProviderName.SqlCe, TestProvName.AllSybase, TestProvName.AllMySql57, TestProvName.AllFirebirdLess3])]
-		[ActiveIssue(6245, Configurations = [TestProvName.AllSQLite, TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllFirebird3Plus, TestProvName.AllInformix, TestProvName.AllMySql8Plus, TestProvName.AllOracle, TestProvName.AllSapHana, TestProvName.AllSqlServer, TestProvName.AllYdb], ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "The LINQ expression 'e.RowNumber == 1' could not be converted to SQL.", Details = "Grouped anonymous row key is not flattened into the ROW_NUMBER partition; measured on SQLite, ClickHouse, DB2, Firebird 5, MySQL 8, Oracle 11, SQL Server 2022, YDB")]
+		[ActiveIssue(6245, Configurations = [TestProvName.AllSQLite, TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllFirebird3Plus, TestProvName.AllInformix, TestProvName.AllMySql8Plus, TestProvName.AllOracle, TestProvName.AllSapHana, TestProvName.AllSqlServer, TestProvName.AllYdb, TestProvName.AllAccessLibRed], ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "The LINQ expression 'e.RowNumber == 1' could not be converted to SQL.", Details = "Grouped anonymous row key is not flattened into the ROW_NUMBER partition; measured on SQLite, ClickHouse, DB2, Firebird 5, MySQL 8, Oracle 11, SQL Server 2022, YDB; measured on CI: Access LibRed")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6245")]
 		public void DistinctByGroupedAnonymousRowKey([DataSources] string context)
 		{
@@ -259,6 +259,7 @@ namespace Tests.Linq
 		}
 
 		[ThrowsCannotBeConverted([TestProvName.AllNativeAccess, ProviderName.SqlCe, TestProvName.AllSybase, TestProvName.AllMySql57, TestProvName.AllFirebirdLess3])]
+		[ActiveIssue(6284, Configuration = TestProvName.AllAccessLibRed, ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "do not supports Common Table Expressions", Details = "Access LibRed has no CTE support, so the ordered CTE is rejected before DistinctBy is reached; measured on CI: Access LibRed")]
 		[ActiveIssue(6284, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}3:31{0}4:41{0}6:61{0}7:77{1}but was", Details = "DistinctBy ranks by the correlated collection's OrderBy instead of the ordered CTE; measured on every local provider that runs it")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6284")]
 		public void DistinctByOrderedCteWithCorrelatedOrderedCollection([DataSources] string context)

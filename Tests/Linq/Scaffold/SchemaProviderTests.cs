@@ -66,8 +66,8 @@ namespace Tests.Scaffold
 			model.Return.ShouldNotBeNull().Direction.ShouldBe(System.Data.ParameterDirection.ReturnValue);
 		}
 
-		[ActiveIssue(4606, Configuration = TestProvName.AllSqlServer, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "name.Database{0}but was{0}null",
-			Details = "include-db-name alone emits no database: the schema provider drops it unless schema.database-in-name is also set; measured on SQL Server 2022")]
+		[ActiveIssue(4606, Configuration = TestProvName.AllSqlServer, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "database part of the table name",
+			Details = "include-db-name alone emits no database: the schema provider drops it unless schema.database-in-name is also set; measured on SQL Server 2022 and on CI (all SQL Server versions)")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4606")]
 		public void IncludeDatabaseNameAddsDatabaseToTableMapping([IncludeDataSources(false, TestProvName.AllSqlServer)] string context)
 		{
@@ -89,7 +89,7 @@ namespace Tests.Scaffold
 			var name = entity.Metadata.Name.ShouldNotBeNull();
 
 			name.Name    .ShouldBe("Person");
-			name.Database.ShouldBe(database);
+			name.Database.ShouldBe(database, "database part of the table name");
 		}
 	}
 }

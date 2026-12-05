@@ -2564,8 +2564,8 @@ DROP TABLE IF EXISTS TemporalTable3History
 		/// An inline <c>datetime</c> literal compared with MAX / COALESCE over a <c>datetime</c> column takes the column's type
 		/// rather than <c>datetime2</c>, so the 1/300 s step matches.
 		/// </summary>
-		[ActiveIssue(6078, Configuration = TestProvName.AllSqlServer, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "max{0}should be{0}1{0}but was{0}0",
-			Details = "The literal beside MAX / COALESCE of a datetime column is written as DATETIME2FROMPARTS, so the stored value does not match; measured on SQL Server 2022")]
+		[ActiveIssue(6078, Configuration = TestProvName.AllSqlServer2016Plus, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "datetime literal compared with MAX",
+			Details = "The literal beside MAX / COALESCE of a datetime column is written as DATETIME2FROMPARTS, so the stored value does not match; measured on SQL Server 2022 and on CI: SQL Server 2016-2025 (2005-2014 pass)")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6078")]
 		public void DateTimeLiteralComparedWithComputedValue([IncludeDataSources(true, TestProvName.AllSqlServer)] string context)
 		{
@@ -2575,17 +2575,17 @@ DROP TABLE IF EXISTS TemporalTable3History
 			// a static readonly field is rendered as a literal, unlike a captured local, which becomes a parameter
 			var column = tb.Count(r => r.D == DateTimeLiteralValue);
 
-			column.ShouldBe(1);
+			column.ShouldBe(1, "datetime literal compared with the column");
 
 			var max = tb
 				.GroupBy(r => r.Id)
 				.Count(g => g.Max(r => r.D) == DateTimeLiteralValue);
 
-			max.ShouldBe(1);
+			max.ShouldBe(1, "datetime literal compared with MAX");
 
 			var coalesce = tb.Count(r => (r.ND ?? r.D) == DateTimeLiteralValue);
 
-			coalesce.ShouldBe(1);
+			coalesce.ShouldBe(1, "datetime literal compared with COALESCE");
 		}
 
 		sealed class VarCharConvertedCodeRow

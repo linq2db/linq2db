@@ -279,6 +279,12 @@ namespace Tests.Linq
 			Details = "Without a boolean value type the comparison is emitted raw as an IN operand; measured on SqlCe")]
 		[ActiveIssue(6356, Configuration = TestProvName.AllOracle, ErrorMessage = "ORA-00907",
 			Details = "Without a boolean value type the comparison is emitted raw as an IN operand; measured on Oracle 11 Managed")]
+		[ActiveIssue(6356, Configuration = TestProvName.AllFirebirdLess3, ErrorMessage = "Token unknown{0}IN",
+			Details = "Without a boolean value type the comparison is emitted raw as an IN operand; measured on CI: Firebird 2.5")]
+		[ActiveIssue(6356, Configuration = TestProvName.AllInformix, ErrorMessage = "A syntax error has occurred",
+			Details = "Without a boolean value type the comparison is emitted raw as an IN operand; measured on CI: Informix.DB2")]
+		[ActiveIssue(6356, Configuration = TestProvName.AllSapHana, ErrorMessage = "incorrect syntax near \"IN\"",
+			Details = "Without a boolean value type the comparison is emitted raw as an IN operand; measured on CI: SAP HANA Native/ODBC")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6356")]
 		public void NullableComparisonAsPredicateOperandIsFalse([DataSources] string context)
 		{

@@ -131,9 +131,9 @@ namespace Tests.Linq
 		}
 
 		// Native Access has no COUNT(DISTINCT): the grouped Distinct().Count() is not translated.
-		[ActiveIssue(6165, Configurations = [TestProvName.AllSQLite, TestProvName.AllPostgreSQL, TestProvName.AllMySql, TestProvName.AllOracle, TestProvName.AllFirebird, TestProvName.AllSqlServer, TestProvName.AllSybase, TestProvName.AllDB2, TestProvName.AllDuckDB],
+		[ActiveIssue(6165, Configurations = [TestProvName.AllSQLite, TestProvName.AllPostgreSQL, TestProvName.AllMySql, TestProvName.AllOracle, TestProvName.AllFirebird, TestProvName.AllSqlServer, TestProvName.AllSybase, TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllAccessLibRed, TestProvName.AllInformix, TestProvName.AllSapHana],
 			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}(2, 2){1}but was",
-			Details = "Grouped and correlated Distinct().Count() become COUNT(DISTINCT x), which skips NULL; measured on SQLite, PostgreSQL 18, MySqlConnector 8.0, Oracle 11 Managed, Firebird 5, SQL Server 2022, Sybase.Managed, DB2, DuckDB; SqlCe passes.")]
+			Details = "Grouped and correlated Distinct().Count() become COUNT(DISTINCT x), which skips NULL; measured on SQLite, PostgreSQL 18, MySqlConnector 8.0, Oracle 11 Managed, Firebird 5, SQL Server 2022, Sybase.Managed, DB2, DuckDB; CI also: Access.LibRed, Informix.DB2, SapHana; SqlCe passes.")]
 		[ActiveIssue(6165, Configurations = [TestProvName.AllClickHouse, TestProvName.AllYdb], ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "could not be converted to SQL",
 			Details = "The top-level Select(Value).Distinct().Count() is not translated; measured on ClickHouse.Driver, ClickHouse.Octonica and YDB")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6165")]

@@ -81,8 +81,6 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		[ActiveIssue(6535, ErrorMessage = "property Count equal to 9{0}But was:  0",
-			Details = "where v == null after DefaultIfEmpty over a captured value becomes WHERE 1 = 0; measured on every local provider")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6535")]
 		public void DefaultIfEmptyCapturedValueWhereNull([DataSources(true, TestProvName.AllClickHouse)] string context)
 		{
@@ -104,8 +102,6 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		[ActiveIssue(6539, ErrorMessage = "<> { ChildID = 61, V = 7 }",
-			Details = "A DefaultIfEmpty value computed from the outer source is read on the unmatched row; measured on every local provider")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6539")]
 		public void DefaultIfEmptyValueComputedFromOuterSourceIsNullOnMissingRow([DataSources(true, TestProvName.AllClickHouse)] string context)
 		{
@@ -150,6 +146,16 @@ namespace Tests.Linq
 			Details = "The derived table references a prefix out of scope; measured on Sybase.Managed")]
 		[ActiveIssue(6539, Configuration = TestProvName.AllYdb, ErrorTypeName = "Ydb.Sdk.Ado.YdbException", ErrorMessage = "Type annotation",
 			Details = "YDB rejects the generated projection at type annotation; measured on YDB")]
+		[ActiveIssue(6539, Configuration = TestProvName.AllInformix, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "Column (parentid) not found in any table in the query",
+			Details = "The derived table references the outer source out of scope; measured on CI: Informix.DB2")]
+		[ActiveIssue(6539, Configuration = TestProvName.AllMySqlData, ErrorTypeName = "MySql.Data.MySqlClient.MySqlException", ErrorMessage = "Unknown column 'p.ParentID'",
+			Details = "The derived table references the outer source out of scope; measured on CI: MySql.5.7, MySql.8.0")]
+		[ActiveIssue(6539, Configuration = TestProvName.AllSapHana, ErrorMessage = "invalid column name: p.ParentID",
+			Details = "The derived table references the outer source out of scope; measured on CI: SapHana.Native, SapHana.Odbc")]
+		[ActiveIssue(6539, Configuration = TestProvName.AllAccessLibRed, ErrorTypeName = "System.InvalidOperationException", ErrorMessage = "Column 'sub.ParentID' was not found",
+			Details = "The derived table references the outer source out of scope; measured on CI: Access.LibRed.Accdb/Mdb")]
+		[ActiveIssue(6539, Configuration = TestProvName.AllAccessOdbc, ErrorMessage = "Too few parameters. Expected 1",
+			Details = "The derived table references the outer source out of scope, so Access reads it as a parameter; measured on CI: Access.Ace.Odbc, Access.Jet.Odbc")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6539")]
 		public void DefaultIfEmptyValueComputedFromOuterKeyStaysInScope([DataSources(true, TestProvName.AllClickHouse)] string context)
 		{

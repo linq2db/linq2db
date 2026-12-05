@@ -605,6 +605,8 @@ namespace Tests.DataProvider
 			[Column] public DateTime EndsOn      { get; set; }
 		}
 
+		[ActiveIssue(6397, Configuration = TestProvName.AllInformix, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[3]{1}but was",
+			Details = "A date parameter inside a CASE in a NOT EXISTS predicate returns [1, 3] instead of [3]; measured on CI: Informix.DB2.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6397")]
 		public void DateParameterInCaseInsideNotExists([IncludeDataSources(true, TestProvName.AllInformix, TestProvName.AllSQLiteBase)] string context)
 		{

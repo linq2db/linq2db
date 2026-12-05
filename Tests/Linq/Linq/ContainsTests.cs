@@ -749,8 +749,8 @@ namespace Tests.Linq
 			[Column]     public int? Item { get; set; }
 		}
 
-		[ActiveIssue(6066, Configurations = [TestProvName.AllSQLite, TestProvName.AllDB2, TestProvName.AllDuckDB], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be one of{0}1:false{1}but was{0}null",
-			Details = "the concatenated IN over a list holding NULL is UNKNOWN, so the whole string reads NULL; measured on SQLite.MS, SQLite.Classic, DB2 and DuckDB")]
+		[ActiveIssue(6066, Configurations = [TestProvName.AllSQLite, TestProvName.AllDB2, TestProvName.AllDuckDB], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be one of{0}1:false{1}but was",
+			Details = "the concatenated IN over a list holding NULL is UNKNOWN, so the whole string reads NULL; measured on SQLite.MS, SQLite.Classic, DB2 and DuckDB; confirmed on CI: DB2, DuckDB")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6066")]
 		public void NullableInlineArrayContainsConcatenatedToString([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDB2, TestProvName.AllDuckDB)] string context)
 		{

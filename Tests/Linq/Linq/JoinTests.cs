@@ -3662,6 +3662,8 @@ namespace Tests.Linq
 		}
 
 		// Oracle 11 and SQLite have no APPLY, so the correlated UNION source cannot be translated there
+		[ActiveIssue(6336, Configuration = TestProvName.AllOracle12Plus, ErrorTypeName = "Oracle.ManagedDataAccess.Client.OracleException", ErrorMessage = "ORA-01799: a column may not be outer-joined to a subquery",
+			Details = "The generated OUTER APPLY join condition is rejected by Oracle; measured on CI: Oracle.12/18/19/21/23 Managed")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
 		public void OuterApplyCorrelatedThroughUnionAndTakeInJoinCondition([IncludeDataSources(true, TestProvName.AllOracle12Plus)] string context)
 		{
@@ -3711,8 +3713,12 @@ namespace Tests.Linq
 			public string Text     { get; set; } = null!;
 		}
 
-		[ActiveIssue(6364, Configuration = TestProvName.AllAccess, ErrorTypeName = "System.Data.OleDb.OleDbException", ErrorMessage = "JOIN expression not supported",
-			Details = "Access rejects the generated join instead of returning the issue's wrong rows; measured on Access.Ace.OleDb")]
+		[ActiveIssue(6364, Configuration = TestProvName.AllAccessOleDb, ErrorTypeName = "System.Data.OleDb.OleDbException", ErrorMessage = "expression not supported",
+			Details = "Access rejects the generated join instead of returning the issue's wrong rows (Ace says JOIN, Jet says Join); measured on Access.Ace.OleDb, CI: Access.Jet.OleDb")]
+		[ActiveIssue(6364, Configuration = TestProvName.AllAccessOdbc, ErrorTypeName = "System.Data.Odbc.OdbcException", ErrorMessage = "expression not supported",
+			Details = "Access rejects the generated join instead of returning the issue's wrong rows (Ace says JOIN, Jet says Join); measured on CI: Access.Ace.Odbc, Access.Jet.Odbc")]
+		[ActiveIssue(6364, Configuration = TestProvName.AllAccessLibRed, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[\"orphan\"]{1}but was",
+			Details = "LibRed returns no rows instead of the expected 'orphan'; measured on CI: Access.LibRed.Accdb/Mdb")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6364")]
 		public void InnerJoinOnValueBeforeRightJoin([IncludeDataSources(true, TestProvName.AllAccess, TestProvName.AllSQLiteBase)] string context)
 		{

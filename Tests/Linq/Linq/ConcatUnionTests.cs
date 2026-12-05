@@ -975,8 +975,8 @@ namespace Tests.Linq
 			result.ShouldBeTrue();
 		}
 
-		[ActiveIssue(6365, Configuration = TestProvName.AllAccess, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}True{1}but was",
-			Details = "Contains on a set operation compares the value with the first SELECT only; measured on Access.Ace.OleDb.")]
+		[ActiveIssue(6365, Configuration = TestProvName.AllNativeAccess, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}True{1}but was",
+			Details = "Contains on a set operation compares the value with the first SELECT only; measured on Access.Ace.OleDb; Access LibRed passes (CI).")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6365")]
 		public void ContainsOnSetOperationChecksAllBranches([IncludeDataSources(true, TestProvName.AllAccess, TestProvName.AllSQLiteBase)] string context, [Values] bool union)
 		{
@@ -2934,9 +2934,9 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		[ActiveIssue(6094, Configurations = [TestProvName.AllSQLite, TestProvName.AllAccess, TestProvName.AllFirebird, TestProvName.AllOracle, TestProvName.AllSqlCe, TestProvName.AllSqlServer, TestProvName.AllSybase],
+		[ActiveIssue(6094, Configurations = [TestProvName.AllSQLite, TestProvName.AllAccess, TestProvName.AllFirebird, TestProvName.AllOracle, TestProvName.AllSqlCe, TestProvName.AllSqlServer, TestProvName.AllSybase, TestProvName.AllSapHana],
 			ErrorTypeName = "System.NullReferenceException", ErrorMessage = "Object reference not set to an instance of an object.",
-			Details = "the null branch has no marker column and is read as a constructed struct; measured on SQLite, Access.Ace.OleDb, Firebird 5, Oracle 11 Managed, SqlCe, SQL Server 2022, Sybase.Managed.")]
+			Details = "the null branch has no marker column and is read as a constructed struct; measured on SQLite, Access.Ace.OleDb, Firebird 5, Oracle 11 Managed, SqlCe, SQL Server 2022, Sybase.Managed; measured on CI: SAP HANA Native/ODBC.")]
 		[ActiveIssue(6094, Configuration = TestProvName.AllDuckDB, SkipForNonLinqService = true,
 			ErrorTypeName = "System.NullReferenceException", ErrorMessage = "Object reference not set to an instance of an object.",
 			Details = "the null branch has no marker column and is read as a constructed struct; measured on DuckDB remote.")]
@@ -2945,16 +2945,22 @@ namespace Tests.Linq
 			Details = "the marker column is rendered as a NULL of the struct type, which the DuckDB reader cannot type; measured on DuckDB direct.")]
 		[ActiveIssue(6094, Configuration = TestProvName.AllPostgreSQL, ErrorTypeName = "Npgsql.PostgresException", ErrorMessage = "type \"variant\" does not exist",
 			Details = "the marker column is rendered as a NULL cast to the struct type; measured on PostgreSQL 18.")]
-		[ActiveIssue(6094, Configuration = TestProvName.AllMySqlConnector, ErrorTypeName = "MySqlConnector.MySqlException", ErrorMessage = "near 'Variant)",
+		[ActiveIssue(6094, Configurations = [TestProvName.MySql57Connector, TestProvName.MySql80Connector], ErrorTypeName = "MySqlConnector.MySqlException", ErrorMessage = "near 'Variant)",
 			Details = "the marker column is rendered as a NULL cast to the struct type; measured on MySqlConnector 8.0.")]
+		[ActiveIssue(6094, Configuration = TestProvName.AllMariaDB, ErrorTypeName = "MySqlConnector.MySqlException", ErrorMessage = "Unknown data type: 'Variant'",
+			Details = "the marker column is rendered as a NULL cast to the struct type; measured on CI: MariaDB 11.")]
 		[ActiveIssue(6094, Configuration = TestProvName.AllMySqlData, ErrorTypeName = "MySql.Data.MySqlClient.MySqlException", ErrorMessage = "near 'Variant)",
 			Details = "the marker column is rendered as a NULL cast to the struct type; same SQL as MySqlConnector 8.0, not measured with MySql.Data.")]
 		[ActiveIssue(6094, Configuration = ProviderName.ClickHouseDriver, ErrorTypeName = "ClickHouse.Driver.ClickHouseServerException", ErrorMessage = "Unknown expression identifier `as`",
 			Details = "the marker column is rendered without an expression; measured on ClickHouse.Driver.")]
 		[ActiveIssue(6094, Configuration = ProviderName.ClickHouseOctonica, ErrorTypeName = "Octonica.ClickHouseClient.Exceptions.ClickHouseServerException", ErrorMessage = "Unknown expression identifier `as`",
 			Details = "the marker column is rendered without an expression; measured on ClickHouse.Octonica.")]
+		[ActiveIssue(6094, Configuration = ProviderName.ClickHouseMySql, ErrorTypeName = "MySqlConnector.MySqlException", ErrorMessage = "Unknown expression identifier `as`",
+			Details = "the marker column is rendered without an expression; measured on CI: ClickHouse.MySql.")]
 		[ActiveIssue(6094, Configuration = TestProvName.AllDB2, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "ERROR [42704]",
 			Details = "the marker column is rendered as a NULL cast to an undefined type; measured on DB2 LUW.")]
+		[ActiveIssue(6094, Configuration = TestProvName.AllInformix, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "Type (variant) not found",
+			Details = "the marker column is rendered as a NULL cast to the struct type; measured on CI: Informix.DB2.")]
 		[ActiveIssue(6094, Configuration = TestProvName.AllYdb, ErrorTypeName = "Ydb.Sdk.Ado.YdbException", ErrorMessage = "mismatched input ')' expecting '<'",
 			Details = "the marker column is rendered as a NULL cast to the struct type; measured on YDB.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6094")]
@@ -2976,9 +2982,9 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		[ActiveIssue(6094, Configurations = [TestProvName.AllSQLite, TestProvName.AllAccess, TestProvName.AllFirebird, TestProvName.AllOracle, TestProvName.AllSqlCe, TestProvName.AllSqlServer, TestProvName.AllSybase],
+		[ActiveIssue(6094, Configurations = [TestProvName.AllSQLite, TestProvName.AllAccess, TestProvName.AllFirebird, TestProvName.AllOracle, TestProvName.AllSqlCe, TestProvName.AllSqlServer, TestProvName.AllSybase, TestProvName.AllSapHana],
 			ErrorTypeName = "System.NullReferenceException", ErrorMessage = "Object reference not set to an instance of an object.",
-			Details = "the null branch has no marker column and is read as a constructed struct; measured on SQLite, Access.Ace.OleDb, Firebird 5, Oracle 11 Managed, SqlCe, SQL Server 2022, Sybase.Managed.")]
+			Details = "the null branch has no marker column and is read as a constructed struct; measured on SQLite, Access.Ace.OleDb, Firebird 5, Oracle 11 Managed, SqlCe, SQL Server 2022, Sybase.Managed; measured on CI: SAP HANA Native/ODBC.")]
 		[ActiveIssue(6094, Configuration = TestProvName.AllDuckDB, SkipForNonLinqService = true,
 			ErrorTypeName = "System.NullReferenceException", ErrorMessage = "Object reference not set to an instance of an object.",
 			Details = "the null branch has no marker column and is read as a constructed struct; measured on DuckDB remote.")]
@@ -2987,16 +2993,22 @@ namespace Tests.Linq
 			Details = "the marker column is rendered as a NULL of the struct type, which the DuckDB reader cannot type; measured on DuckDB direct.")]
 		[ActiveIssue(6094, Configuration = TestProvName.AllPostgreSQL, ErrorTypeName = "Npgsql.PostgresException", ErrorMessage = "type \"variant\" does not exist",
 			Details = "the marker column is rendered as a NULL cast to the struct type; measured on PostgreSQL 18.")]
-		[ActiveIssue(6094, Configuration = TestProvName.AllMySqlConnector, ErrorTypeName = "MySqlConnector.MySqlException", ErrorMessage = "near 'Variant)",
+		[ActiveIssue(6094, Configurations = [TestProvName.MySql57Connector, TestProvName.MySql80Connector], ErrorTypeName = "MySqlConnector.MySqlException", ErrorMessage = "near 'Variant)",
 			Details = "the marker column is rendered as a NULL cast to the struct type; measured on MySqlConnector 8.0.")]
+		[ActiveIssue(6094, Configuration = TestProvName.AllMariaDB, ErrorTypeName = "MySqlConnector.MySqlException", ErrorMessage = "Unknown data type: 'Variant'",
+			Details = "the marker column is rendered as a NULL cast to the struct type; measured on CI: MariaDB 11.")]
 		[ActiveIssue(6094, Configuration = TestProvName.AllMySqlData, ErrorTypeName = "MySql.Data.MySqlClient.MySqlException", ErrorMessage = "near 'Variant)",
 			Details = "the marker column is rendered as a NULL cast to the struct type; same SQL as MySqlConnector 8.0, not measured with MySql.Data.")]
 		[ActiveIssue(6094, Configuration = ProviderName.ClickHouseDriver, ErrorTypeName = "ClickHouse.Driver.ClickHouseServerException", ErrorMessage = "Unknown expression identifier `as`",
 			Details = "the marker column is rendered without an expression; measured on ClickHouse.Driver.")]
 		[ActiveIssue(6094, Configuration = ProviderName.ClickHouseOctonica, ErrorTypeName = "Octonica.ClickHouseClient.Exceptions.ClickHouseServerException", ErrorMessage = "Unknown expression identifier `as`",
 			Details = "the marker column is rendered without an expression; measured on ClickHouse.Octonica.")]
+		[ActiveIssue(6094, Configuration = ProviderName.ClickHouseMySql, ErrorTypeName = "MySqlConnector.MySqlException", ErrorMessage = "Unknown expression identifier `as`",
+			Details = "the marker column is rendered without an expression; measured on CI: ClickHouse.MySql.")]
 		[ActiveIssue(6094, Configuration = TestProvName.AllDB2, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "ERROR [42704]",
 			Details = "the marker column is rendered as a NULL cast to an undefined type; measured on DB2 LUW.")]
+		[ActiveIssue(6094, Configuration = TestProvName.AllInformix, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "Type (variant) not found",
+			Details = "the marker column is rendered as a NULL cast to the struct type; measured on CI: Informix.DB2.")]
 		[ActiveIssue(6094, Configuration = TestProvName.AllYdb, ErrorTypeName = "Ydb.Sdk.Ado.YdbException", ErrorMessage = "mismatched input ')' expecting '<'",
 			Details = "the marker column is rendered as a NULL cast to the struct type; measured on YDB.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6094")]
@@ -3097,9 +3109,9 @@ namespace Tests.Linq
 		}
 
 		// Access, Firebird, SqlCe and Sybase emulate INTERSECT and are not affected.
-		[ActiveIssue(6187, Configurations = [TestProvName.AllSQLite, TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllMySql8Plus, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllSqlServer],
+		[ActiveIssue(6187, Configurations = [TestProvName.AllSQLite, TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllMySql8Plus, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllSqlServer, TestProvName.AllAccessLibRed, TestProvName.AllInformix, TestProvName.AllSapHana],
 			ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "Could not decide which construction type to use",
-			Details = "reading a member of the optional object after a native Intersect with a null branch is refused; measured on SQLite, ClickHouse, DB2, DuckDB, MySqlConnector 8.0, Oracle 11, PostgreSQL 18, SQL Server 2022.")]
+			Details = "reading a member of the optional object after a native Intersect with a null branch is refused; measured on SQLite, ClickHouse, DB2, DuckDB, MySqlConnector 8.0, Oracle 11, PostgreSQL 18, SQL Server 2022; measured on CI: Access LibRed, Informix.DB2, SAP HANA Native/ODBC.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6187")]
 		[ThrowsRequiresCorrelatedSubquery(simple: true)]
 		// YDB splits by case (most need a correlated subquery and throw, one runs), which one gate cannot express

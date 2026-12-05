@@ -249,8 +249,8 @@ namespace Tests.Linq
 				.ShouldBe(["John-B"]);
 		}
 
-		[ActiveIssue(6002, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should contain{0}\"cte_name_b\"{1}but was actually",
-			Details = "The AsCte name is not compared by the query cache, so the second SQL keeps the first CTE name; measured on every local CTE provider.")]
+		[ActiveIssue(6002, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should contain{0}\"cte_name_b\"",
+			Details = "The AsCte name is not compared by the query cache, so the second SQL keeps the first CTE name; measured on every local CTE provider and on CI.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6002")]
 		[QueryCacheTest]
 		public void CapturedCteNameChangesBetweenExecutions([CteContextSource] string context)

@@ -1662,8 +1662,8 @@ namespace Tests.Linq
 			Assert.That(q.ToList().First().ID, Is.EqualTo(1));
 		}
 
-		[ActiveIssue(6426, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}0{1}but was{2}8",
-			Details = "LastIndexOf(value, startIndex) searches forward from startIndex and returns 8; inferred from the old '== 8' assertion being green on every non-excluded provider, not measured")]
+		[ActiveIssue(6426, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}0{1}but was",
+			Details = "LastIndexOf(value, startIndex) searches forward from startIndex and returns 8; measured on CI: Access LibRed, DuckDB, Firebird, Informix, MariaDB, MySql, Oracle, PostgreSQL, SQL Server, Sybase, YDB")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6426")]
 		public void LastIndexOf2([DataSources(
 			// no Reverse function (same exclusions as the Reverse test)
@@ -1684,8 +1684,8 @@ namespace Tests.Linq
 				.ShouldBe(0);
 		}
 
-		[ActiveIssue(6426, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}0{1}but was{2}8",
-			Details = "LastIndexOf(value, startIndex, count) searches the count characters after startIndex and returns 8; inferred from the old '== 8' assertion being green on every non-excluded provider, not measured")]
+		[ActiveIssue(6426, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}0{1}but was",
+			Details = "LastIndexOf(value, startIndex, count) searches the count characters after startIndex and returns 8; measured on CI: Access LibRed, Firebird, Informix, MariaDB, Oracle, PostgreSQL, SQL Server, Sybase")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6426")]
 		public void LastIndexOf3([DataSources(
 			// no Reverse function (same exclusions as the Reverse test)
@@ -1762,8 +1762,8 @@ namespace Tests.Linq
 			Assert.That(q.ToList().First().ID, Is.EqualTo(1));
 		}
 
-		[ActiveIssue(6262, Configuration = TestProvName.AllYdb, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be null but was{0}\"John\"",
-			Details = "Unicode::Substring treats a NULL length as 'to the end' and returns the string instead of NULL; measured on YDB")]
+		[ActiveIssue(6262, Configuration = TestProvName.AllYdb, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be null but was",
+			Details = "Unicode::Substring treats a NULL length as 'to the end' and returns the string instead of NULL; measured on YDB (local and CI)")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6262")]
 		public void SubstringAndLeftWithNullLengthReturnNull([IncludeDataSources(true, TestProvName.AllYdb, TestProvName.AllSQLiteBase)] string context)
 		{
@@ -1958,10 +1958,10 @@ namespace Tests.Linq
 			[Column]     public int  Width  { get; set; }
 		}
 
-		[ActiveIssue(6405, Configuration = TestProvName.AllSQLite, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[\"00042\", \"00007\", null]{1}but was{2}[null, null, null]",
+		[ActiveIssue(6405, Configuration = TestProvName.AllSQLite, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[\"00042\", \"00007\", null]{1}but was",
 			Details = "printf('%0@digitsd', ...) puts the width parameter inside the format literal and returns NULL; measured on SQLite.MS and SQLite.Classic")]
-		[ActiveIssue(6405, Configuration = TestProvName.AllSqlServer2012Plus, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[\"00042\", \"00007\", null]{1}but was{2}[\"d@digits\"",
-			Details = "format(x, 'd@digits') puts the width parameter inside the format literal and returns the format text; measured on SQL Server 2022")]
+		[ActiveIssue(6405, Configuration = TestProvName.AllSqlServer2012Plus, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[\"00042\", \"00007\", null]{1}but was",
+			Details = "format(x, 'd@digits') puts the width parameter inside the format literal and returns the format text; measured on SQL Server 2022 and on CI: SQL Server 2012-2025")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6405")]
 		public void ZeroPadNonConstantWidth([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllSqlServer2012Plus, TestProvName.AllDuckDB)] string context)
 		{
@@ -1998,10 +1998,10 @@ namespace Tests.Linq
 				TestProvName.AllPostgreSQL, TestProvName.AllOracle, TestProvName.AllMySql, TestProvName.AllFirebird,
 				TestProvName.AllDuckDB, TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllSqlCe,
 			],
-			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[\"123456\", \"12345\", \"00012\"]{1}but was{2}[\"12345\"",
-			Details = "Lpad-style padding cuts 123456 to the width 5 and returns \"12345\"; measured on PostgreSQL 18, Oracle 11 Managed, MySqlConnector 8.0, Firebird 5, DuckDB, ClickHouse Driver/Octonica, DB2 and SqlCe")]
-		[ActiveIssue(6416, Configuration = TestProvName.AllSybase, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[\"123456\", \"12345\", \"00012\"]{1}but was{2}[\"23456\"",
-			Details = "Sybase keeps the rightmost 5 characters of 123456 and returns \"23456\"; measured on Sybase.Managed")]
+			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[\"123456\", \"12345\", \"00012\"]{1}but was",
+			Details = "Lpad-style padding cuts 123456 to the width 5 and returns \"12345\"; measured on PostgreSQL 18, Oracle 11 Managed, MySqlConnector 8.0, Firebird 5, DuckDB, ClickHouse Driver/Octonica, DB2 and SqlCe; confirmed on CI (all families incl. MariaDB)")]
+		[ActiveIssue(6416, Configuration = TestProvName.AllSybase, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[\"123456\", \"12345\", \"00012\"]{1}but was",
+			Details = "Sybase keeps the rightmost 5 characters of 123456 and returns \"23456\"; measured on Sybase.Managed (local and CI)")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6416")]
 		public void ZeroPadNumberLongerThanWidth([IncludeDataSources(true,
 			TestProvName.AllPostgreSQL, TestProvName.AllOracle, TestProvName.AllMySql, TestProvName.AllFirebird,

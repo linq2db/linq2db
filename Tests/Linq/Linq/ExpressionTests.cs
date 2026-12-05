@@ -523,8 +523,8 @@ namespace Tests.Linq
 			Assert.That(record.Value, Is.EqualTo(addMask | WarehouseTableDto.SomeEnum.FifthValue));
 		}
 
-		[ActiveIssue(5994, Configuration = TestProvName.AllDB2, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be within{0}0.0001d{0}of{0}1.1234d{1}but was",
-			Details = "d + (double)ID drops the cast and DB2 types the parameter from the integer column, returning 1; measured on DB2 LUW.")]
+		[ActiveIssue(5994, Configurations = [TestProvName.AllDB2, TestProvName.AllSapHana], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be within{0}0.0001d{0}of{0}1.1234d{1}but was",
+			Details = "d + (double)ID drops the cast and the parameter is typed from the integer column, returning 1; measured on DB2 LUW and on CI: SAP HANA Native/ODBC.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5994")]
 		public void DoubleParameterPlusCastIntColumn([IncludeDataSources(true, TestProvName.AllDB2, TestProvName.AllSapHana, TestProvName.AllSQLiteBase)] string context)
 		{

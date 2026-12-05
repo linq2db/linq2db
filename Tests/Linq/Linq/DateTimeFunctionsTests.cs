@@ -500,6 +500,8 @@ namespace Tests.Linq
 			Details = "a cast of a cast to text back to Date renders bare and SQLite applies NUMERIC affinity; measured on SQLite.Classic and SQLite.MS.")]
 		[ActiveIssue(6071, Configuration = TestProvName.AllYdb, ErrorTypeName = "Ydb.Sdk.Ado.YdbException", ErrorMessage = "Failed to unwrap empty optional",
 			Details = "the text to date conversion yields no value, so the select fails to unwrap it; measured on YDB.")]
+		[ActiveIssue(6071, Configuration = TestProvName.AllInformix, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "A field in a datetime or interval value is incorrect",
+			Details = "the text to date conversion fails on Informix with a datetime field error; measured on CI: Informix.DB2.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6071")]
 		public void DateConvertedThroughTextKeepsValue([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllInformix, TestProvName.AllYdb, TestProvName.AllDuckDB)] string context)
 		{

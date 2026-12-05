@@ -5479,8 +5479,16 @@ namespace Tests.Linq
 			Details = "The predicate extension reads the GROUP BY subquery's own alias (SQLSTATE 42703, undefined column); measured on DB2")]
 		[ActiveIssue(6549, Configuration = TestProvName.AllYdb, ErrorMessage = "Column must either be a key column in GROUP BY",
 			Details = "The predicate extension is placed inside the GROUP BY query; measured on YDB")]
-		[ActiveIssue(6549, Configuration = TestProvName.AllAccess, ErrorMessage = "No value given for one or more required parameters",
+		[ActiveIssue(6549, Configuration = TestProvName.AllAccessOleDb, ErrorMessage = "No value given for one or more required parameters",
 			Details = "The out-of-scope alias is read by Access as a parameter; measured on Access.Ace.OleDb")]
+		[ActiveIssue(6549, Configuration = TestProvName.AllAccessOdbc, ErrorMessage = "Too few parameters. Expected 1",
+			Details = "The out-of-scope alias is read by Access as a parameter; measured on CI: Access.Ace.Odbc, Access.Jet.Odbc")]
+		[ActiveIssue(6549, Configuration = TestProvName.AllAccessLibRed, ErrorMessage = "Column 'g_2.InRange' was not found",
+			Details = "The predicate extension reads the GROUP BY subquery's own alias; measured on CI: Access.LibRed.Accdb/Mdb")]
+		[ActiveIssue(6549, Configuration = TestProvName.AllInformix, ErrorMessage = "SQL0217W",
+			Details = "The predicate extension is placed inside the GROUP BY subquery; measured on CI: Informix.DB2")]
+		[ActiveIssue(6549, Configuration = TestProvName.AllSapHana, ErrorMessage = "invalid column name: g_2.InRange",
+			Details = "The predicate extension reads the GROUP BY subquery's own alias; measured on CI: SapHana.Native, SapHana.Odbc")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6549")]
 		public void PredicateExtensionOverAggregateInGroupBySubquery([DataSources] string context)
 		{

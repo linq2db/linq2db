@@ -424,8 +424,10 @@ namespace Tests.Linq
 			[Column    ] public DateTime StartedOn { get; set; }
 		}
 
-		[ActiveIssue(5993, Configuration = TestProvName.AllAccess, ErrorTypeName = "System.Data.OleDb.OleDbException", ErrorMessage = "Query is too complex",
+		[ActiveIssue(5993, Configuration = TestProvName.AllAccessOleDb, ErrorTypeName = "System.Data.OleDb.OleDbException", ErrorMessage = "Query is too complex",
 			Details = "Several members of one date difference are translated separately, so Access rejects the query; measured on Access.Ace.OleDb")]
+		[ActiveIssue(5993, Configuration = TestProvName.AllAccessOdbc, ErrorTypeName = "System.Data.Odbc.OdbcException", ErrorMessage = "Query is too complex",
+			Details = "Several members of one date difference are translated separately, so Access rejects the query; measured on CI: Access.Ace.Odbc, Access.Jet.Odbc")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5993")]
 		public void SeveralMembersOfOneDateDifferenceMatchClr([IncludeDataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSQLiteBase)] string context)
 		{

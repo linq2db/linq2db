@@ -378,8 +378,8 @@ namespace Tests.Linq
 			t.Where(r => r.FinishedOn > later + (later - earlier)).Select(r => r.Id).ToList().ShouldBe([1]);
 		}
 
-		[ActiveIssue(5989, Configurations = [TestProvName.AllAccessOleDb, TestProvName.AllDB2], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}00:00:00.0001234{1}but was",
-			Details = "The difference is sent as a TIME parameter and read back without its fraction, so it is zero; measured on Access.Ace.OleDb and DB2.")]
+		[ActiveIssue(5989, Configurations = [TestProvName.AllAccessOleDb, TestProvName.AllAccessLibRed, TestProvName.AllDB2], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}00:00:00.0001234{1}but was",
+			Details = "The difference is sent as a TIME parameter and read back without its fraction, so it is zero; measured on Access.Ace.OleDb and DB2, and on CI: Access.LibRed.Accdb/Mdb.")]
 		[ActiveIssue(5989, Configuration = TestProvName.AllFirebird, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}00:00:00.0001234{1}but was",
 			Details = "The difference is sent as a TIME parameter and read back at TIME's 100-microsecond resolution; measured on Firebird.5.")]
 		[ActiveIssue(5989, Configuration = TestProvName.AllAccessOdbc, ErrorTypeName = "LinqToDB.Common.LinqToDBConvertException", ErrorMessage = "Mapping of column '{0}' value failed",

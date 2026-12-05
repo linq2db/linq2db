@@ -427,7 +427,7 @@ namespace Tests.LinqToDB.CLI
 
 		[TestCase("SELECT 1 AS x -- \r' \n; DROP TABLE orders; -- '", Description = "https://github.com/linq2db/linq2db/issues/6367")]
 		[TestCase("/* /* */ ' */ CREATE TABLE t AS SELECT 42; -- '\nSELECT 1 AS x", Description = "https://github.com/linq2db/linq2db/issues/6367")]
-		[ActiveIssue(6367, Details = "read-only guard and provider disagree on comment terminators", ErrorType = typeof(ShouldAssertException), ErrorMessage = "queryResult.IsAllowed")]
+		[ActiveIssue(6367, Details = "read-only guard and provider disagree on comment terminators", ErrorType = typeof(ShouldAssertException), ErrorMessage = "query guard allowed ambiguous SQL")]
 		public void GenericGuardRefusesAmbiguousCommentTerminators(string sql)
 		{
 			var provider = DataConnection.GetDataProvider("SQLite", "Data Source=:memory:")!;
@@ -437,8 +437,8 @@ namespace Tests.LinqToDB.CLI
 
 			using (Assert.EnterMultipleScope())
 			{
-				queryResult.IsAllowed.  ShouldBe(false);
-				executeResult.IsAllowed.ShouldBe(false);
+				queryResult.IsAllowed.  ShouldBe(false, "query guard allowed ambiguous SQL");
+				executeResult.IsAllowed.ShouldBe(false, "execute guard allowed ambiguous SQL");
 			}
 		}
 

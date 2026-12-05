@@ -204,6 +204,8 @@ namespace Tests.Linq
 		// DuckDB is left out: "Non-inner join on correlated columns not supported"
 		[ActiveIssue(6538, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be (ignoring order){0}[(1, 1, 11, 111), (2, 2, 21, 211){1}but",
 			Details = "The outer-dependent filter is moved into the FULL JOIN ON and extra rows come back; measured on PostgreSQL 18 and SQL Server 2022")]
+		[ActiveIssue(6538, Configuration = ProviderName.PostgreSQL92, ErrorTypeName = "Npgsql.PostgresException", ErrorMessage = "invalid reference to FROM-clause entry for table \"p\"",
+			Details = "The outer-dependent filter is moved into the FULL JOIN ON and PostgreSQL 9.2 rejects the outer reference; measured on CI: PostgreSQL.9.2")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6538")]
 		public void FullJoinFilteredByOuterSourceKeepsFilterOutsideOn([IncludeDataSources(
 			true,

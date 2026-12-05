@@ -502,8 +502,8 @@ namespace Tests.xUpdate
 			}
 		}
 
-		[ActiveIssue(6419, Configurations = [TestProvName.AllSQLite, TestProvName.AllPostgreSQL, TestProvName.AllFirebird], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}2{1}but was",
-			Details = "Take(2) is lost in the correlated EXISTS rewrite, so all 5 matching rows are deleted; measured on SQLite.MS, SQLite.Classic, PostgreSQL 18, Firebird 5")]
+		[ActiveIssue(6419, Configurations = [TestProvName.AllSQLite, TestProvName.AllPostgreSQL, TestProvName.AllFirebird, TestProvName.AllOracle12Plus], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}2{1}but was",
+			Details = "Take(2) is lost in the correlated EXISTS rewrite, so all 5 matching rows are deleted; measured on SQLite.MS, SQLite.Classic, PostgreSQL 18, Firebird 5; CI also: Oracle 12+ Managed")]
 		[ActiveIssue(6419, Configuration = TestProvName.AllDuckDB, ErrorTypeName = "DuckDB.NET.Data.DuckDBException", ErrorMessage = "Non-constant limit not supported in correlated subquery",
 			Details = "The correlated EXISTS rewrite carries the parameterized LIMIT, which DuckDB rejects; measured on DuckDB")]
 		[ActiveIssue(6419, Configuration = ProviderName.Oracle11Managed, ErrorTypeName = "Oracle.ManagedDataAccess.Client.OracleException", ErrorMessage = "ORA-00904",
@@ -577,9 +577,11 @@ namespace Tests.xUpdate
 		}
 
 		[ActiveIssue(6239,
-			Configurations = [TestProvName.AllAccess, TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllFirebird, TestProvName.AllOracle, TestProvName.AllPostgreSQL, ProviderName.SqlCe, TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllYdb],
+			Configurations = [TestProvName.AllAccess, TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllFirebird, TestProvName.AllOracle, TestProvName.AllPostgreSQL, ProviderName.SqlCe, TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllYdb, TestProvName.AllInformix, TestProvName.AllSapHana],
 			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1, 2, 3]{1}but was",
-			Details = "Delete() over Select(m => m.Assoc) deletes the root table row instead of the association row; measured on Access ACE OleDb, ClickHouse, DB2, DuckDB, Firebird 5, Oracle 11, PostgreSQL 18, SqlCe, SQLite, SQL Server 2022, YDB")]
+			Details = "Delete() over Select(m => m.Assoc) deletes the root table row instead of the association row; measured on Access ACE OleDb, ClickHouse, DB2, DuckDB, Firebird 5, Oracle 11, PostgreSQL 18, SqlCe, SQLite, SQL Server 2022, YDB; CI also: Informix.DB2, SapHana.Native/ODBC")]
+		[ActiveIssue(6239, Configuration = TestProvName.AllMySqlData, ErrorTypeName = "MySql.Data.MySqlClient.MySqlException", ErrorMessage = "Unknown table 'a_Assoc' in MULTI DELETE",
+			Details = "The association join is removed but the DELETE still targets its alias; measured on CI: MySql.5.7, MySql.8.0")]
 		[ActiveIssue(6239, Configuration = TestProvName.AllMySqlConnector, ErrorTypeName = "MySqlConnector.MySqlException", ErrorMessage = "Unknown table 'a_Assoc' in MULTI DELETE",
 			Details = "The association join is removed but the DELETE still targets its alias; measured on MySqlConnector 8.0")]
 		[ActiveIssue(6239, Configuration = TestProvName.AllSybase, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1, 2",

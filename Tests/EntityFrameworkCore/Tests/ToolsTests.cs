@@ -898,8 +898,8 @@ namespace LinqToDB.EntityFrameworkCore.Tests
 
 		[ActiveIssue(6345, Configuration = TestProvName.AllSqlServer, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "\"NULL,\"",
 			Details = "The AddDays increment of a nullable captured date is lost and rendered as NULL; measured on SqlServer.2022.MS")]
-		[ActiveIssue(6345, Configuration = TestProvName.AllSQLite, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = ".Count()",
-			Details = "The AddDays increment of a nullable captured date is lost, so the filter matches no rows; measured on SQLite.MS")]
+		[ActiveIssue(6345, Configuration = TestProvName.AllSQLite, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "filter keeps the AddDays increment",
+			Details = "The AddDays increment of a nullable captured date is lost, so the filter matches no rows; measured on SQLite.MS and on CI: SQLite.MS")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6345")]
 		public void ClientSideDateTimeAddDaysKeepsIncrement([EFIncludeDataSources(TestProvName.AllSqlServer, TestProvName.AllSQLite)] string provider)
 		{
@@ -924,7 +924,7 @@ namespace LinqToDB.EntityFrameworkCore.Tests
 
 			query
 				.Count()
-				.ShouldBe(expected);
+				.ShouldBe(expected, "filter keeps the AddDays increment");
 		}
 
 #if !NETFRAMEWORK
