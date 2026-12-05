@@ -1,8 +1,11 @@
 ﻿using System.Linq;
 
 using LinqToDB;
+using LinqToDB.Mapping;
 
 using NUnit.Framework;
+
+using Shouldly;
 
 using Tests.Model;
 
@@ -101,6 +104,47 @@ namespace Tests.Linq
 			var tableName = db.GetTable<ParenTable>().TableName;
 
 			Assert.That(tableName, Is.Not.Null);
+		}
+
+		[Table("Parent", Server = "srv", Database = "db", Schema = "sch")]
+		public class ParentWithFullName
+		{
+			[Column] public int  ParentID;
+			[Column] public int? Value1;
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6449")]
+		public void ResetMappedNamesToNull([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var mapped = db.GetTable<ParentWithFullName>();
+			var reset  = mapped.ServerName(null).DatabaseName(null).SchemaName(null);
+
+			reset.ServerName.ShouldBeNull();
+			reset.DatabaseName.ShouldBeNull();
+			reset.SchemaName.ShouldBeNull();
+
+			mapped.ServerName.ShouldBe("srv");
+			mapped.DatabaseName.ShouldBe("db");
+			mapped.SchemaName.ShouldBe("sch");
+
+			reset.ToList().Count.ShouldBe(db.Parent.Count());
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6449")]
+		public void ResetNamesToNull([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var named = db.GetTable<Parent>().ServerName("srv").DatabaseName("db").SchemaName("sch");
+			var reset = named.ServerName(null).DatabaseName(null).SchemaName(null);
+
+			reset.ServerName.ShouldBeNull();
+			reset.DatabaseName.ShouldBeNull();
+			reset.SchemaName.ShouldBeNull();
+
+			reset.ToList().Count.ShouldBe(db.Parent.Count());
 		}
 	}
 }
