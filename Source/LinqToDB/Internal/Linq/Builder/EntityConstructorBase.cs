@@ -79,6 +79,8 @@ namespace LinqToDB.Internal.Linq.Builder
 					{
 						if (purpose == FullEntityPurpose.Insert)
 							valid = !c.SkipOnInsert;
+						else if (purpose == FullEntityPurpose.InsertKeepIdentity)
+							valid = !c.SkipOnInsert || c.IsIdentity;
 						else if (purpose == FullEntityPurpose.Update)
 							valid = !c.SkipOnUpdate;
 					}
@@ -326,6 +328,10 @@ namespace LinqToDB.Internal.Linq.Builder
 		{
 			Default,
 			Insert,
+			/// <summary>
+			/// Insert that also includes identity columns (same rule as <see cref="Data.BulkCopyOptions.KeepIdentity"/>).
+			/// </summary>
+			InsertKeepIdentity,
 			Update,
 		}
 
