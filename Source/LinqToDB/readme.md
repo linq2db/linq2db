@@ -697,10 +697,10 @@ Roslyn analyzers and code fixes that flag legacy API usage, offer automatic migr
 
 | Id | Severity | Description |
 |----|----------|-------------|
-| [L2DB1001](https://github.com/linq2db/linq2db/wiki/L2DB1001) | Info | Legacy `Sql.Ext` analytic / window-function API is superseded by `Sql.Window`. A code fix migrates convertible chains. |
-| [L2DB1002](https://github.com/linq2db/linq2db/wiki/L2DB1002) | Info | An `==` / `!=` against a `[Duration]` column compares a duration the declared unit cannot represent, so the comparison is degenerate — it can never match, or always does. Reported only; no code fix. |
-| [L2DB1003](https://github.com/linq2db/linq2db/wiki/L2DB1003) | Info | A throw-only stub that nothing declares server-side-only. A code fix adds the marker. |
-| [L2DB1004](https://github.com/linq2db/linq2db/wiki/L2DB1004) | Info | A server-side-only stub throwing something other than `ServerSideOnlyException`. A code fix replaces it. |
+| [L2DB1001](https://linq2db.github.io/documentation/analyzers/L2DB1001.html) | Info | Legacy `Sql.Ext` analytic / window-function API is superseded by `Sql.Window`. A code fix migrates convertible chains. |
+| [L2DB1002](https://linq2db.github.io/documentation/analyzers/L2DB1002.html) | Info | An `==` / `!=` against a `[Duration]` column compares a duration the declared unit cannot represent, so the comparison is degenerate — it can never match, or always does. Reported only; no code fix. |
+| [L2DB1003](https://linq2db.github.io/documentation/analyzers/L2DB1003.html) | Info | A throw-only stub that nothing declares server-side-only. A code fix adds the marker. |
+| [L2DB1004](https://linq2db.github.io/documentation/analyzers/L2DB1004.html) | Info | A server-side-only stub throwing something other than `ServerSideOnlyException`. A code fix replaces it. |
 
 Adjust a rule's severity in `.editorconfig` (`none` disables the rule):
 

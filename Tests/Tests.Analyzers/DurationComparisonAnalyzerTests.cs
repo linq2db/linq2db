@@ -663,7 +663,7 @@ namespace Tests.Analyzers
 			// Characterization, not a decision about the syntax: there is no [..] arm, so [..] is not recognized here
 			// while the same elements written new[] { .. } are reported. Recall-only, never a wrong report. The arm
 			// became possible when the pin moved from Roslyn 4.8 to 5.0, which exposes ICollectionExpressionOperation;
-			// adding it turns this red - update the wiki's recognised-constants list with it.
+			// adding it turns this red - update the recognised-constants list in docs/source/documentation/analyzers/L2DB1002.md.
 			return Verify.VerifyAsync(Source("""
 						TimeSpan[] bounds = [TimeSpan.FromSeconds(1.5), TimeSpan.FromSeconds(2.5)];
 

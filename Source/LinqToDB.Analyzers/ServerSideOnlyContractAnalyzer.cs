@@ -54,7 +54,7 @@ namespace LinqToDB.Analyzers
 			defaultSeverity:    DiagnosticSeverity.Info,
 			isEnabledByDefault: true,
 			description:        "A member whose whole body throws can still be picked for client-side evaluation unless something declares it server-side-only, in which case the call fails at runtime instead of translating.",
-			helpLinkUri:        "https://github.com/linq2db/linq2db/wiki/" + MissingMarkerDiagnosticId);
+			helpLinkUri:        AnalyzerDocumentation.HelpLinkBase + MissingMarkerDiagnosticId + ".html");
 
 		internal static readonly DiagnosticDescriptor WrongExceptionRule = new(
 			id:                 WrongExceptionDiagnosticId,
@@ -64,7 +64,7 @@ namespace LinqToDB.Analyzers
 			defaultSeverity:    DiagnosticSeverity.Info,
 			isEnabledByDefault: true,
 			description:        "ServerSideOnlyException reports which API was called on the client. Any other exception - NotImplementedException in particular - tells the caller nothing about why the call could not run.",
-			helpLinkUri:        "https://github.com/linq2db/linq2db/wiki/" + WrongExceptionDiagnosticId);
+			helpLinkUri:        AnalyzerDocumentation.HelpLinkBase + WrongExceptionDiagnosticId + ".html");
 
 		/// <inheritdoc/>
 		public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [MissingMarkerRule, WrongExceptionRule];
