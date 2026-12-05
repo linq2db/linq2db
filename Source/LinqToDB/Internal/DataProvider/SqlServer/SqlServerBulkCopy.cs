@@ -306,11 +306,21 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 			if (options.BulkCopyOptions.KeepIdentity == true)
 				helper.DataConnection.Execute("SET IDENTITY_INSERT " + helper.TableName + " ON");
 
-			var ret = ((SqlServerDataProvider)helper.DataConnection.DataProvider).Version switch
+			BulkCopyRowsCopied ret;
+
+			try
 			{
-				SqlServerVersion.v2005 => MultipleRowsCopy2(helper, source, ""),
-				_                      => MultipleRowsCopy1(helper, source),
-			};
+				ret = ((SqlServerDataProvider)helper.DataConnection.DataProvider).Version switch
+				{
+					SqlServerVersion.v2005 => MultipleRowsCopy2(helper, source, ""),
+					_                      => MultipleRowsCopy1(helper, source),
+				};
+			}
+			catch when (options.BulkCopyOptions.KeepIdentity == true)
+			{
+				TurnIdentityInsertOff(helper.DataConnection, helper.TableName);
+				throw;
+			}
 
 			if (options.BulkCopyOptions.KeepIdentity == true)
 			{
@@ -333,13 +343,23 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 					.ConfigureAwait(false);
 			}
 
-			var ret = ((SqlServerDataProvider)helper.DataConnection.DataProvider).Version switch
+			BulkCopyRowsCopied ret;
+
+			try
 			{
-				SqlServerVersion.v2005 => await MultipleRowsCopy2Async(helper, source, "", cancellationToken)
-										.ConfigureAwait(false),
-				_ => await MultipleRowsCopy1Async(helper, source, cancellationToken)
-										.ConfigureAwait(false),
-			};
+				ret = ((SqlServerDataProvider)helper.DataConnection.DataProvider).Version switch
+				{
+					SqlServerVersion.v2005 => await MultipleRowsCopy2Async(helper, source, "", cancellationToken)
+											.ConfigureAwait(false),
+					_ => await MultipleRowsCopy1Async(helper, source, cancellationToken)
+											.ConfigureAwait(false),
+				};
+			}
+			catch when (options.BulkCopyOptions.KeepIdentity == true)
+			{
+				await TurnIdentityInsertOffAsync(helper.DataConnection, helper.TableName).ConfigureAwait(false);
+				throw;
+			}
 
 			if (options.BulkCopyOptions.KeepIdentity == true)
 			{
@@ -363,14 +383,24 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 					.ConfigureAwait(false);
 			}
 
-			var ret = ((SqlServerDataProvider)helper.DataConnection.DataProvider).Version switch
-			{
-				SqlServerVersion.v2005 =>
-					await MultipleRowsCopy2Async(helper, source, "", cancellationToken).ConfigureAwait(false),
+			BulkCopyRowsCopied ret;
 
-				_ =>
-					await MultipleRowsCopy1Async(helper, source, cancellationToken).ConfigureAwait(false),
-			};
+			try
+			{
+				ret = ((SqlServerDataProvider)helper.DataConnection.DataProvider).Version switch
+				{
+					SqlServerVersion.v2005 =>
+						await MultipleRowsCopy2Async(helper, source, "", cancellationToken).ConfigureAwait(false),
+
+					_ =>
+						await MultipleRowsCopy1Async(helper, source, cancellationToken).ConfigureAwait(false),
+				};
+			}
+			catch when (options.BulkCopyOptions.KeepIdentity == true)
+			{
+				await TurnIdentityInsertOffAsync(helper.DataConnection, helper.TableName).ConfigureAwait(false);
+				throw;
+			}
 
 			if (options.BulkCopyOptions.KeepIdentity == true)
 			{
@@ -381,6 +411,35 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 			}
 
 			return ret;
+		}
+
+		// The rows are copied by commands of their own between SET IDENTITY_INSERT ON and OFF. When the copy fails,
+		// IDENTITY_INSERT is turned off before the error is rethrown, or it would stay on for the rest of the session.
+		// A failure of that command is ignored, so that it cannot hide the copy's own error.
+		static void TurnIdentityInsertOff(DataConnection dataConnection, string? tableName)
+		{
+			try
+			{
+				dataConnection.Execute("SET IDENTITY_INSERT " + tableName + " OFF");
+			}
+			catch
+			{
+				// the copy's error is rethrown by the caller
+			}
+		}
+
+		// No cancellation token: the copy may have failed because it was cancelled.
+		static async Task TurnIdentityInsertOffAsync(DataConnection dataConnection, string? tableName)
+		{
+			try
+			{
+				await dataConnection.ExecuteAsync("SET IDENTITY_INSERT " + tableName + " OFF", CancellationToken.None)
+					.ConfigureAwait(false);
+			}
+			catch
+			{
+				// the copy's error is rethrown by the caller
+			}
 		}
 
 		private static readonly Func<DataOptions, DbDataType, object?, bool> _convertToParameter =
