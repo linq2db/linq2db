@@ -34,6 +34,95 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 		public override SqlIntervalUnit IntervalResolution =>
 			_sqlServerVersion >= SqlServerVersion.v2008 ? SqlIntervalUnit.Tick : SqlIntervalUnit.Millisecond;
 
+		/// <summary>
+		/// <c>AT TIME ZONE</c> arrived in 2016; earlier versions have no zone database, so no form for a named zone
+		/// of any of the three kinds. Checked here rather than on a version-specific visitor for the reason
+		/// <see cref="FinestDateUnit"/> gives - the later visitors derive from the earlier ones and would inherit
+		/// the wrong answer.
+		/// </summary>
+		public override bool CanLowerTimeZoneConversion(SqlTimeZoneConversionKind kind)
+			=> _sqlServerVersion >= SqlServerVersion.v2016;
+
+		/// <summary>
+		/// <c>SWITCHOFFSET</c> and <c>TODATETIMEOFFSET</c> arrived with <c>datetimeoffset</c> in 2008, so every kind
+		/// has a fixed-offset form from there, before a named zone has one.
+		/// </summary>
+		public override bool CanLowerFixedOffsetConversion(SqlTimeZoneConversionKind kind)
+			=> _sqlServerVersion >= SqlServerVersion.v2008;
+
+		protected override ISqlExpression? LowerTimeZoneConversion(SqlTimeZoneConversionExpression element)
+		{
+			if (_sqlServerVersion < SqlServerVersion.v2008)
+				return null;
+
+			if (_sqlServerVersion < SqlServerVersion.v2016)
+				return LowerFixedOffsetConversion(element);
+
+			// AT TIME ZONE resolves its argument against the registry's zone names and rejects a fixed offset with
+			// error 9820, so an offset gets its own function: SwitchOffset moves an instant to it, ToDateTimeOffset
+			// declares a zone-less reading to be at it. ToWallTime never carries one - it always names a zone.
+			if (TryGetZoneOffset(element.Zone, out var offset))
+			{
+				var function = element.Kind switch
+				{
+					SqlTimeZoneConversionKind.ConvertZone => "SwitchOffset",
+					SqlTimeZoneConversionKind.AttachZone  => "ToDateTimeOffset",
+					_                                     => null,
+				};
+
+				if (function != null)
+				{
+					return Factory.Function(
+						Factory.GetDbDataType(typeof(DateTimeOffset)),
+						function,
+						element.Value,
+						Factory.Value(offset));
+				}
+			}
+
+			// SQL Server spells the two directions with one operator: applied to a zone-less value it attaches the
+			// zone, applied to a datetimeoffset it converts to it. The zone-less reading needs an explicit cast back,
+			// and that cast is mandatory - dropping it would leave a datetimeoffset, silently turning ToWallTime into
+			// ConvertZone.
+			var atTimeZone = Factory.Expression(
+				Factory.GetDbDataType(typeof(DateTimeOffset)),
+				LinqToDB.SqlQuery.Precedence.Primary,
+				"({0} AT TIME ZONE {1})",
+				element.Value,
+				element.Zone);
+
+			return element.Kind == SqlTimeZoneConversionKind.ToWallTime
+				? Factory.Cast(atTimeZone, Factory.GetDbDataType(typeof(DateTime)).WithDataType(DataType.DateTime2), true)
+				: atTimeZone;
+		}
+
+		/// <summary>
+		/// The 2008-2014 forms, which take a fixed offset only. <c>'UTC'</c> is one, spelled <c>+00:00</c>; any
+		/// other zone is left unlowered, which the capabilities already kept the translator from building.
+		/// </summary>
+		ISqlExpression? LowerFixedOffsetConversion(SqlTimeZoneConversionExpression element)
+		{
+			string? offset;
+
+			if (QueryHelper.UnwrapNullablity(element.Zone) is SqlValue { Value: "UTC" })
+				offset = "+00:00";
+			else if (!TryGetZoneOffset(element.Zone, out offset))
+				return null;
+
+			var dateTimeOffsetType = Factory.GetDbDataType(typeof(DateTimeOffset));
+
+			if (element.Kind == SqlTimeZoneConversionKind.AttachZone)
+				return Factory.Function(dateTimeOffsetType, "ToDateTimeOffset", element.Value, Factory.Value(offset));
+
+			var switched = Factory.Function(dateTimeOffsetType, "SwitchOffset", element.Value, Factory.Value(offset));
+
+			// The wall clock an instant shows at an offset is the moved value with the offset dropped, which a cast
+			// does; the cast is mandatory for the reason the 2016 form's is.
+			return element.Kind == SqlTimeZoneConversionKind.ToWallTime
+				? Factory.Cast(switched, Factory.GetDbDataType(typeof(DateTime)).WithDataType(DataType.DateTime2), true)
+				: switched;
+		}
+
 		static string? DatePartName(SqlIntervalUnit unit)
 		{
 			return unit switch

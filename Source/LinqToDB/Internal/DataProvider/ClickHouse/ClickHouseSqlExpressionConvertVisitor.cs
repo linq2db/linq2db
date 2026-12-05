@@ -97,6 +97,39 @@ namespace LinqToDB.Internal.DataProvider.ClickHouse
 		}
 
 		/// <summary>
+		/// A <c>DateTime64</c> holds the instant and labels it with a zone, which no reader hands back as an offset, so
+		/// a value converted to a zone cannot be produced. Reading the wall clock in a zone and attaching a zone to a
+		/// wall clock can.
+		/// </summary>
+		public override bool CanLowerTimeZoneConversion(SqlTimeZoneConversionKind kind)
+			=> kind != SqlTimeZoneConversionKind.ConvertZone;
+
+		/// <summary>
+		/// <c>toTimeZone</c> takes its zone as a constant: a column fails with <c>Code 44</c>.
+		/// </summary>
+		public override bool RequiresConstantTimeZone => true;
+
+		/// <remarks>
+		/// Both directions go through the wall clock's text. Re-read without a zone it would follow the session's, so
+		/// a wall clock is re-read as UTC, which keeps it what it says; an attached value is taken back to UTC, the
+		/// zone a <see cref="DateTimeOffset"/> is written in.
+		/// </remarks>
+		protected override ISqlExpression? LowerTimeZoneConversion(SqlTimeZoneConversionExpression element)
+		{
+			return element.Kind switch
+			{
+				SqlTimeZoneConversionKind.ToWallTime => Factory.Expression(element.Type, Precedence.Primary, "toDateTime64(toString(toTimeZone({0}, {1})), 7, 'UTC')", element.Value, element.Zone),
+
+				// An offset computed as an interval is taken off the wall clock, re-read as UTC.
+				SqlTimeZoneConversionKind.AttachZone when element.Zone.SystemType == typeof(TimeSpan) || element.Zone.SystemType == typeof(TimeSpan?)
+					=> Factory.Expression(element.Type, Precedence.Primary, "toTimeZone(toDateTime64(toString({0}), 7, 'UTC') - {1}, 'UTC')", element.Value, element.Zone),
+
+				SqlTimeZoneConversionKind.AttachZone => Factory.Expression(element.Type, Precedence.Primary, "toTimeZone(toDateTime64(toString({0}), 7, {1}), 'UTC')", element.Value, element.Zone),
+				_                                    => null,
+			};
+		}
+
+		/// <summary>
 		/// Coerces a date/time operand of <c>IN</c> to <c>DateTime64</c> when a value in the list is one, or may
 		/// be one: the values of a captured collection beside a computed operand keep their own type when written. A
 		/// <c>DateOnly</c> operand is left as is: its values have no time part and are written as dates.

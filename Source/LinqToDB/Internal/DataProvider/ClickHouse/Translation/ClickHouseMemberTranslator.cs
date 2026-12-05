@@ -6,6 +6,7 @@ using System.Linq.Expressions;
 
 using LinqToDB;
 using LinqToDB.Internal.DataProvider.Translation;
+using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Linq.Translation;
 using LinqToDB.SqlQuery;
@@ -74,6 +75,55 @@ namespace LinqToDB.Internal.DataProvider.ClickHouse.Translation
 
 		protected class DateFunctionsTranslator : DateFunctionsTranslatorBase
 		{
+			/// <summary>
+			/// A <see cref="DateTimeOffset"/> is written as its UTC instant into every one of these types - as a
+			/// literal, since ClickHouse takes no query parameters - and read back at <c>+00:00</c>. <c>Date</c> and
+			/// <c>Date32</c> keep the date only.
+			/// </summary>
+			protected override bool StoresInstant(DbDataType type)
+			{
+				return type.SystemType.UnwrapNullableType() == typeof(DateTimeOffset)
+					&& type.DataType is DataType.DateTime or DataType.DateTime2 or DataType.DateTime64 or DataType.SmallDateTime or DataType.DateTimeOffset;
+			}
+
+			/// <summary>
+			/// ClickHouse has no <c>DateTime2</c>: neither a cast, a type name nor a literal for it.
+			/// </summary>
+			protected override DbDataType WallClockType(ITranslationContext translationContext)
+			{
+				return translationContext.ExpressionFactory
+					.GetDbDataType(typeof(DateTime))
+					.WithDataType(DataType.DateTime64)
+					.WithPrecision(7);
+			}
+
+			/// <inheritdoc />
+			protected override bool RoundTripsInUtc => true;
+
+			/// <summary>
+			/// Re-attaches the offset the source had in the zone as an interval, computed from the instant.
+			/// </summary>
+			/// <remarks>
+			/// An offset in the zone position keeps the next shift and a component read after it in the same wall
+			/// clock, as .NET does; the visitor takes it off the wall clock, re-read as UTC.
+			/// </remarks>
+			protected override ISqlExpression? FromNamedZoneFrame(ITranslationContext translationContext, SqlTimeZoneConversionExpression zoned, ISqlExpression framed, DbDataType resultType)
+			{
+				var factory = translationContext.ExpressionFactory;
+
+				// A ConvertZone is not lowered here; the instant it re-expresses is its operand.
+				var source = zoned.Kind == SqlTimeZoneConversionKind.ConvertZone ? zoned.Value : zoned;
+
+				var offset = factory.Expression(
+					factory.GetDbDataType(typeof(TimeSpan)).WithDataType(DataType.Interval),
+					Precedence.Primary,
+					"toIntervalSecond(timeZoneOffset(toTimeZone({0}, {1})))",
+					source,
+					zoned.Zone);
+
+				return new SqlTimeZoneConversionExpression(framed, offset, SqlTimeZoneConversionKind.AttachZone, resultType);
+			}
+
 			protected override ISqlExpression? TranslateDateTimeDatePart(ITranslationContext translationContext, TranslationFlags translationFlag, ISqlExpression dateTimeExpression, Sql.DateParts datepart)
 			{
 				var factory     = translationContext.ExpressionFactory;
@@ -96,11 +146,6 @@ namespace LinqToDB.Internal.DataProvider.ClickHouse.Translation
 					Sql.DateParts.Millisecond => factory.Mod(factory.Add(intDataType, factory.Mod(factory.ToUnixTimestamp64Milli(dateTimeExpression), 1000), factory.Value(intDataType, 1000)), 1000),
 					_                         => null,
 				};
-			}
-
-			protected override ISqlExpression? TranslateDateTimeOffsetDatePart(ITranslationContext translationContext, TranslationFlags translationFlag, ISqlExpression dateTimeExpression, Sql.DateParts datepart)
-			{
-				return TranslateDateTimeDatePart(translationContext, translationFlag, dateTimeExpression, datepart);
 			}
 
 			protected override ISqlExpression? TranslateDateTimeDateAdd(ITranslationContext translationContext, TranslationFlags translationFlag, ISqlExpression dateTimeExpression, ISqlExpression increment,
@@ -184,11 +229,6 @@ namespace LinqToDB.Internal.DataProvider.ClickHouse.Translation
 			}
 
 			protected override ISqlExpression? TranslateDateTimeTruncationToDate(ITranslationContext translationContext, ISqlExpression dateExpression, TranslationFlags translationFlags)
-			{
-				return translationContext.ExpressionFactory.AsDate32(dateExpression);
-			}
-
-			protected override ISqlExpression? TranslateDateTimeOffsetTruncationToDate(ITranslationContext translationContext, ISqlExpression dateExpression, TranslationFlags translationFlags)
 			{
 				return translationContext.ExpressionFactory.AsDate32(dateExpression);
 			}
