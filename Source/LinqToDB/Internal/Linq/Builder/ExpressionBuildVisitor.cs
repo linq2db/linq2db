@@ -37,6 +37,9 @@ namespace LinqToDB.Internal.Linq.Builder
 		BuildPurpose               _buildPurpose;
 		BuildFlags                 _buildFlags;
 		readonly Stack<Expression> _disableSubqueries = new();
+		// identifies the contents of _disableSubqueries: equal ids mean an equal stack
+		int                        _disableSubqueriesState;
+		int                        _lastDisableSubqueriesState;
 		NewExpression?             _disableNew;
 		bool                       _preferClientSide;
 		NullabilityContext?        _nullabilityContext;
@@ -69,6 +72,7 @@ namespace LinqToDB.Internal.Linq.Builder
 		SnapshotDictionary<ExprCacheKey, Expression>?                _associations;
 		SnapshotDictionary<ExprCacheKey, Expression>                 _translationCache             = new(ExprCacheKey.SqlCacheKeyComparer);
 		SnapshotDictionary<ColumnCacheKey, SqlPlaceholderExpression> _columnCache                  = new(ColumnCacheKey.ColumnCacheKeyComparer);
+		SnapshotDictionary<ProbeCacheKey, SuggestedDescriptor>       _probedDescriptors            = new(ProbeCacheKey.Comparer);
 
 		public ExpressionBuildVisitor(ExpressionBuilder builder)
 		{
@@ -154,6 +158,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			readonly SnapshotDictionary<ExprCacheKey, Expression>?                _savedAssociations;
 			readonly SnapshotDictionary<ExprCacheKey, Expression>                 _savedTranslationCache;
 			readonly SnapshotDictionary<ColumnCacheKey, SqlPlaceholderExpression> _savedColumnCache;
+			readonly SnapshotDictionary<ProbeCacheKey, SuggestedDescriptor>       _savedProbedDescriptors;
 			bool                                                                  _isAccepted;
 
 			public CacheSnapshot(ExpressionBuildVisitor visitor)
@@ -163,10 +168,12 @@ namespace LinqToDB.Internal.Linq.Builder
 				_savedAssociations = visitor._associations;
 				_savedTranslationCache = visitor._translationCache;
 				_savedColumnCache = visitor._columnCache;
+				_savedProbedDescriptors = visitor._probedDescriptors;
 
 				_savedAssociations?.TakeSnapshot();
 				_savedTranslationCache.TakeSnapshot();
 				_savedColumnCache.TakeSnapshot();
+				_savedProbedDescriptors.TakeSnapshot();
 			}
 
 			public void Accept()
@@ -181,6 +188,7 @@ namespace LinqToDB.Internal.Linq.Builder
 					_savedAssociations?.Commit();
 					_savedTranslationCache.Commit();
 					_savedColumnCache.Commit();
+					_savedProbedDescriptors.Commit();
 				}
 				else
 				{
@@ -192,6 +200,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 					_savedTranslationCache.Rollback();
 					_savedColumnCache.Rollback();
+					_savedProbedDescriptors.Rollback();
 				}
 			}
 		}
@@ -3313,8 +3322,11 @@ namespace LinqToDB.Internal.Linq.Builder
 				return !IsSame(node, alreadyTranslated);
 			}
 
+			var savedSubqueriesState = _disableSubqueriesState;
+
 			_disableSubqueries.Push(traversed);
 			_disableSubqueries.Push(node);
+			_disableSubqueriesState = ++_lastDisableSubqueriesState;
 			IBuildContext? ctx;
 			bool           isSequence;
 			string?        errorMessage;
@@ -3325,6 +3337,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			_disableSubqueries.Pop();
 			_disableSubqueries.Pop();
+			_disableSubqueriesState = savedSubqueriesState;
 
 			if (ctx is null || errorMessage is not null)
 			{
@@ -3464,6 +3477,14 @@ namespace LinqToDB.Internal.Linq.Builder
 		{
 			expr = expr.Unwrap();
 
+			// The operand is translated here only to read its descriptor and translated again by the caller, so in a left-deep
+			// chain every level would double the work below it: the answer is kept per operand, per visitor state the
+			// translation reads and per version of the SQL it reads.
+			var key = new ProbeCacheKey(expr, BuildContext, _buildPurpose, _buildFlags, _preferClientSide, Alias, _disableSubqueriesState, _disableNew, _gettingSubquery, Builder.DescriptorStateVersion);
+
+			if (_probedDescriptors.TryGetValue(key, out var probed))
+				return probed;
+
 			Expression converted;
 
 			using (UsingColumnDescriptor(null))
@@ -3471,13 +3492,20 @@ namespace LinqToDB.Internal.Linq.Builder
 				converted = Visit(expr);
 			}
 
+			// not kept: an operand that is not translated yet may be later
 			if (converted is not SqlPlaceholderExpression placeholderTest)
 				return default;
 
 			// Asked for typing: whatever is written down on the other side of this expression takes its terms from
 			// here, so a column that cannot lend its declared width - one reached through a SUM - is not offered,
 			// unless it carries a converter or unit the value must go through to be comparable.
-			return SuggestColumnDescriptor(QueryHelper.GetColumnDescriptorForComparedValue(placeholderTest.Sql), placeholderTest.Sql);
+			var suggested = SuggestColumnDescriptor(QueryHelper.GetColumnDescriptorForComparedValue(placeholderTest.Sql), placeholderTest.Sql);
+
+			// a re-entrant probe of this operand may have kept its answer first
+			if (!_probedDescriptors.ContainsKey(key))
+				_probedDescriptors.Add(key, suggested);
+
+			return suggested;
 		}
 
 		SuggestedDescriptor SuggestColumnDescriptor(ColumnDescriptor? descriptor, ISqlExpression expr)
@@ -3606,7 +3634,17 @@ namespace LinqToDB.Internal.Linq.Builder
 				var right = Visit(node.Right);
 				if (right is not SqlPlaceholderExpression)
 				{
-					return base.VisitBinary(node);
+					// base.VisitBinary would visit the right operand a second time, doubling the work per level of a nested
+					// coalesce; it is kept for a child whose type changed, where it validates the rebuilt node
+					if (right.Type != node.Right.Type)
+						return base.VisitBinary(node);
+
+					var left = Visit(node.Left);
+
+					if (left.Type != node.Left.Type)
+						return base.VisitBinary(node);
+
+					return node.Update(left, VisitAndConvert(node.Conversion, nameof(VisitBinary)), right);
 				}
 			}
 
@@ -6710,6 +6748,55 @@ namespace LinqToDB.Internal.Linq.Builder
 			}
 
 			public static IEqualityComparer<ColumnCacheKey> ColumnCacheKeyComparer { get; } = new ColumnCacheKeyEqualityComparer();
+		}
+
+		// the operand by reference, the visitor state its translation reads and the builder's descriptor-state version; the
+		// descriptor is not part of it, because the probe translates under none
+		readonly record struct ProbeCacheKey(
+			Expression     Expression,
+			IBuildContext? Context,
+			BuildPurpose   Purpose,
+			BuildFlags     Flags,
+			bool           PreferClientSide,
+			string?        Alias,
+			int            DisabledSubqueries,
+			NewExpression? DisabledNew,
+			int            GettingSubquery,
+			int            DescriptorState)
+		{
+			// by reference: placeholder and context references compare by content
+			sealed class ProbeCacheKeyEqualityComparer : IEqualityComparer<ProbeCacheKey>
+			{
+				public bool Equals(ProbeCacheKey x, ProbeCacheKey y)
+				{
+					return ReferenceEquals(x.Expression, y.Expression)                      &&
+					       ReferenceEquals(x.Context,    y.Context)                         &&
+					       x.Purpose            == y.Purpose                                &&
+					       x.Flags              == y.Flags                                  &&
+					       x.PreferClientSide   == y.PreferClientSide                       &&
+					       string.Equals(x.Alias, y.Alias, StringComparison.Ordinal)        &&
+					       x.DisabledSubqueries == y.DisabledSubqueries                     &&
+					       ReferenceEquals(x.DisabledNew, y.DisabledNew)                    &&
+					       x.GettingSubquery    == y.GettingSubquery                        &&
+					       x.DescriptorState    == y.DescriptorState;
+				}
+
+				public int GetHashCode(ProbeCacheKey obj)
+				{
+					return HashCode.Combine(
+						RuntimeHelpers.GetHashCode(obj.Expression),
+						obj.Context == null ? 0 : RuntimeHelpers.GetHashCode(obj.Context),
+						obj.Purpose,
+						obj.Flags,
+						obj.Alias == null ? 0 : StringComparer.Ordinal.GetHashCode(obj.Alias),
+						obj.DisabledSubqueries,
+						obj.GettingSubquery,
+						obj.DescriptorState
+					);
+				}
+			}
+
+			public static IEqualityComparer<ProbeCacheKey> Comparer { get; } = new ProbeCacheKeyEqualityComparer();
 		}
 
 		[DebuggerDisplay("S: {SelectQuery?.SourceID} F: {Flags}, E: {Expression}, C: {Context}, CD: {ColumnDescriptor}, R: {ReadsAsTheReader}")]
