@@ -2006,13 +2006,32 @@ namespace Tests.Linq
 				: RoundValuesData;
 		}
 
-		// DuckDB cannot round a DECIMAL to a precision taken from a column.
-		[ThrowsForProvider("DuckDB.NET.Data.DuckDBException", TestProvName.AllDuckDB, ErrorMessage = "with non-constant precision is not supported")]
-		[ActiveIssue(6055, Configuration = TestProvName.AllYdb, SkipForNonLinqService = true,
-			ErrorTypeName = "Grpc.Core.RpcException", ErrorMessage = "Failed to convert type: Optional<Decimal(35,13)> to Optional<Decimal(22,13)>",
-			Details = "LinqServiceSerializer drops SqlBinaryExpression's precision/scale, so the server folds the non-mandatory narrowing casts")]
 		[Test]
 		public void SqlRoundDecimalOverloads([DataSources] string context)
+		{
+			var rows = RoundValuesFor(context);
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(rows);
+
+			// SQLite stores a decimal as REAL, so these come back through a double, which .NET 11 converts to decimal exactly
+			AreEqualToRows(rows, t, q => q
+				.OrderBy(r => r.Id)
+				.Select(r => new
+				{
+					r.Id,
+					Round  = Sql.AsSql(Sql.Round(r.D)),
+					ToEven = Sql.AsSql(Sql.RoundToEven(r.D)),
+				}));
+		}
+
+		// DuckDB cannot round a DECIMAL to a precision taken from a column.
+		[ThrowsForProvider("DuckDB.NET.Data.DuckDBException", TestProvName.AllDuckDB, ErrorMessage = "with non-constant precision is not supported")]
+		[ActiveIssue(6056, Configuration = TestProvName.AllYdb, SkipForNonLinqService = true,
+			ErrorTypeName = "Grpc.Core.RpcException", ErrorMessage = "Failed to convert type: Optional<Decimal(35,13)> to Optional<Decimal(22,13)>",
+			Details = "Remote context only, the same narrowing rejection as the Round29 / Round31 / Round34 gates; the direct context passes")]
+		[Test]
+		public void SqlRoundDecimalOverloadsColumnPrecision([DataSources] string context)
 		{
 			var rows = RoundValuesFor(context);
 
@@ -2026,9 +2045,7 @@ namespace Tests.Linq
 				.Select(r => new
 				{
 					r.Id,
-					Round           = Sql.AsSql(Sql.Round(r.D)),
 					RoundPrecision  = Sql.AsSql(Sql.Round(r.D, r.P)),
-					ToEven          = Sql.AsSql(Sql.RoundToEven(r.D)),
 					ToEvenPrecision = Sql.AsSql(Sql.RoundToEven(r.D, r.P)),
 				}));
 		}
@@ -2075,8 +2092,8 @@ namespace Tests.Linq
 		}
 
 		// AdoNetCore.AseClient builds a NUMERIC as mantissa * (decimal)Math.Pow(10, -scale), which .NET 11 converts exactly:
-		// Sybase.Managed reads 2.5 back as 2.5000000000000001387..., no longer a midpoint. The expected side therefore comes
-		// from the in-memory rows, and the tolerance absorbs the same noise on a result that keeps a fractional scale.
+		// Sybase.Managed reads 2.5 back as 2.5000000000000001387..., no longer a midpoint (#6593). The expected side therefore
+		// comes from the in-memory rows, and the tolerance absorbs the same noise on a result that keeps a fractional scale.
 		void AreEqualToRows<T, TResult>(T[] rows, IQueryable<T> table, Func<IQueryable<T>, IQueryable<TResult>> query, decimal delta = FloatingPointDelta)
 		{
 			AreEqualWithinDelta(query(rows.AsQueryable()), query(table), delta);
