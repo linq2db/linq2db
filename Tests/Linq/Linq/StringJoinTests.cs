@@ -608,9 +608,8 @@ namespace Tests.Linq
 				.ShouldBe([1]);
 		}
 
-		[ActiveIssue(6492, Configuration = TestProvName.AllNativeAccess, ErrorMessage = "Assert.That(exceptExpected, Is.Zero)", Details = "rows with NULL Value1 render a different string than the in-memory result (',2' vs expected); measured on CI: Access Ace/Jet OleDb/ODBC")]
 		[ActiveIssue(6492, Configuration = TestProvName.AllAccessLibRed, ErrorTypeName = "LinqToDB.Common.LinqToDBConvertException", ErrorMessage = "Mapping of column 'Expr1000' value failed", Details = "the joined string '1,1' fails to map (FormatException on column Expr1000); measured on CI: Access LibRed")]
-		[ActiveIssue(6492, Configuration = TestProvName.AllSqlCe, ErrorMessage = "<> 0,2", Details = "NULL Value1 is replaced by 0 instead of an empty string; measured on SqlCe")]
+		[ActiveIssue(6492, Configuration = TestProvName.AllSqlCe, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "joined string of a nullable non-string item", Details = "NULL Value1 is replaced by 0 instead of an empty string; measured on SqlCe")]
 		[ActiveIssue(6492, Configuration = TestProvName.AllDuckDB, ErrorTypeName = "DuckDB.NET.Data.DuckDBException", ErrorMessage = "Could not convert string '' to INT32", Details = "Coalesce(Value1, '') is typed as INT32; measured on DuckDB")]
 		[ActiveIssue(6492, Configuration = ProviderName.PostgreSQL18, ErrorTypeName = "Npgsql.PostgresException", ErrorMessage = "invalid input syntax for type integer", Details = "Coalesce(Value1, '') is typed as integer; measured on PostgreSQL 18")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6492")]
@@ -618,10 +617,17 @@ namespace Tests.Linq
 		{
 			using var db = GetDataContext(context);
 
+			// built explicitly: on .NET Framework, String.Join(string, object[]) returns "" when the first item is null
+			var expected = Parent
+				.Select(static p => $"{p.Value1},{p.ParentID}")
+				.ToList();
+
 			var query = db.Parent
 				.Select(p => Sql.AsSql(string.Join(",", new object?[] { p.Value1, p.ParentID })));
 
-			AssertQuery(query);
+			query
+				.ToList()
+				.ShouldBe(expected, ignoreOrder: true, "joined string of a nullable non-string item");
 		}
 
 		#region Issue 5984
