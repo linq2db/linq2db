@@ -197,6 +197,8 @@ namespace LinqToDB.Internal.Linq.Builder
 				// would leave a non-equality reference unresolved in the rewritten child query.
 				// A chain Take/Skip is per parent; the Contains rewrite flattens all parents into one
 				// result set, so the limit has to stay on the SelectMany + VALUES JOIN path (#5936).
+				// The terminal Select must read the row the FK comes from, since the envelope carries the FK
+				// off that Select's parameter (#6562).
 				var canUseContains = false;
 				Expression? childFkExpr = null;
 				if (mainKeys.Length == 1 && !HasChainLimit(correctedSequence))
@@ -204,7 +206,8 @@ namespace LinqToDB.Internal.Linq.Builder
 					childFkExpr = FindChildFkExpression(correctedSequence, detailKeys[0]);
 
 					if (childFkExpr is MemberExpression fkMember &&
-						HasOnlyEqualityKeyReferences(correctedSequence, detailKeys[0]))
+						HasOnlyEqualityKeyReferences(correctedSequence, detailKeys[0]) &&
+						TerminalSelectReadsFkRow(correctedSequence, fkMember))
 					{
 						canUseContains = true;
 					}
@@ -238,21 +241,8 @@ namespace LinqToDB.Internal.Linq.Builder
 					// Always wrap the terminal Select with KeyDetailEnvelope, extracting FK from the
 					// entity parameter (pre-projection). This avoids member-name-based type introspection
 					// and works uniformly whether FK is in the projection or not.
-					{
-						var (terminalSelect, _) = UnwrapOrderingToSelect(modifiedSequence);
-
-						if (terminalSelect != null)
-						{
-							childQueryCall = WrapTerminalSelectWithEnvelope(
-								modifiedSequence, (MemberExpression)childFkExpr!, keyType, detailType, keyDetailType);
-						}
-						else
-						{
-							// No terminal Select found (e.g., FK is inside a subquery like Any()).
-							// Fall back to SelectMany + VALUES JOIN.
-							canUseContains = false;
-						}
-					}
+					childQueryCall = WrapTerminalSelectWithEnvelope(
+						modifiedSequence, (MemberExpression)childFkExpr!, keyType, detailType, keyDetailType);
 				}
 
 				if (!canUseContains)
@@ -488,6 +478,56 @@ namespace LinqToDB.Internal.Linq.Builder
 				else if (current is SqlAdjustTypeExpression adjustType)
 				{
 					current = adjustType.Expression.UnwrapConvert();
+				}
+				else
+				{
+					return false;
+				}
+			}
+		}
+
+		/// <summary>
+		/// Returns <see langword="true"/> when the terminal <c>Select</c> (under any <c>OrderBy</c>/<c>ThenBy</c>)
+		/// reads the row <paramref name="childFk"/> is taken from. <see cref="WrapTerminalSelectWithEnvelope"/> reads
+		/// the FK off that Select's parameter, so the FK has to be a member of the parameter of a <c>Where</c> or
+		/// ordering call in the Select's source chain, with only such calls and translation helpers in between.
+		/// A <c>GroupBy</c>, <c>Select</c> or <c>SelectMany</c> in between hands the Select a row without that FK.
+		/// Returns <see langword="false"/> as well when there is no terminal Select, e.g. when the FK is compared
+		/// inside a subquery such as <c>Any()</c>.
+		/// </summary>
+		static bool TerminalSelectReadsFkRow(Expression sequence, MemberExpression childFk)
+		{
+			if (childFk.Expression is not ParameterExpression fkRow)
+				return false;
+
+			var (terminalSelect, _) = UnwrapOrderingToSelect(sequence);
+
+			if (terminalSelect == null)
+				return false;
+
+			var current = terminalSelect.Arguments[0].UnwrapConvert();
+
+			while (true)
+			{
+				if (current is SqlAdjustTypeExpression adjustType)
+				{
+					current = adjustType.Expression.UnwrapConvert();
+				}
+				else if (current is MethodCallExpression helper &&
+					(helper.IsSameGenericMethod(Methods.LinqToDB.ApplyModifierInternal)
+					|| helper.IsSameGenericMethod(Methods.LinqToDB.DisableFilterInternal)
+					|| helper.IsSameGenericMethod(Methods.LinqToDB.LoadWithInternal)))
+				{
+					// Translation helpers an association expands to: they pass the rows through unchanged.
+					current = helper.Arguments[0].UnwrapConvert();
+				}
+				else if (current is MethodCallExpression { IsQueryable: true } mce &&
+					(mce.Method.Name is nameof(Enumerable.Where) || mce.IsOrderByMethodName))
+				{
+					if (mce.Arguments[1].UnwrapLambda()?.Parameters[0] == fkRow)
+						return true;
+
+					current = mce.Arguments[0].UnwrapConvert();
 				}
 				else
 				{

@@ -1706,6 +1706,78 @@ namespace Tests.Linq
 
 		#endregion
 
+		#region Detail reshaped before its terminal Select — the Select no longer reads a department row
+
+		// HANA's LATERAL only correlates to a base-table field, and KeyedQuery correlates these collections to the
+		// literal VALUES key set — the limitation linq2db#5940 tracks.
+		[Test]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "non-field expression with LATERAL")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "non-field expression with LATERAL")]
+		public void Select_KeyedQuery_DetailReshapedBeforeTerminalSelect(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+		{
+			var (companies, departments, _, _, _) = GenerateHierarchy();
+
+			using var db   = GetDataContext(context);
+			using var tCo  = db.CreateLocalTable(companies);
+			using var tDep = db.CreateLocalTable(departments);
+
+			// Each collection filters on CompanyId == c.Id, then reshapes the rows before the terminal Select:
+			// a grouping projected twice, a grouping on a column other than the parent key, and a projection
+			// projected again. The terminal Select reads a grouping or an anonymous row, which has no CompanyId.
+			var query = (
+				from c in tCo
+				orderby c.Id
+				select new
+				{
+					c.Id,
+					Sums = tDep
+						.Where(d => d.CompanyId == c.Id)
+						.GroupBy(d => d.CompanyId)
+						.Select(g => new { S = g.Sum(x => x.Id) })
+						.Select(r => r.S)
+						.ToList(),
+					ActiveCounts = tDep
+						.Where(d => d.CompanyId == c.Id)
+						.GroupBy(d => d.IsActive)
+						.Select(g => new { g.Key, Count = g.Count() })
+						.ToList(),
+					Names = tDep
+						.Where(d => d.CompanyId == c.Id)
+						.Select(d => new { d.Id, d.Name })
+						.Select(r => r.Name)
+						.ToList(),
+				}
+			).WithKeyedLoadStrategy();
+
+			var result = query.ToList();
+
+			result.Count.ShouldBe(companies.Length);
+			foreach (var c in result)
+			{
+				var children = departments
+					.Where(d => d.CompanyId == c.Id)
+					.ToList();
+
+				c.Sums
+					.ShouldBe(new[] { children.Sum(d => d.Id) });
+				c.ActiveCounts
+					.OrderBy(g => g.Key)
+					.Select(g => (g.Key, g.Count))
+					.ShouldBe(children
+						.GroupBy(d => d.IsActive)
+						.OrderBy(g => g.Key)
+						.Select(g => (g.Key, g.Count())));
+				c.Names
+					.OrderBy(n => n)
+					.ShouldBe(children
+						.Select(d => d.Name)
+						.OrderBy(n => n));
+			}
+		}
+
+		#endregion
+
 		#region Detail-side Take/Skip — scoped per parent (#5936)
 
 		// Gated for now: HANA's LATERAL only correlates to a base-table field, and KeyedQuery's correlates to the
