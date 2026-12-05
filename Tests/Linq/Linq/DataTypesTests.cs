@@ -323,6 +323,7 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/1303")]
+		[ActiveIssue(6202, Configuration = TestProvName.AllYdb, BaselinesMismatch = true)]
 		public void BinaryAndByteArrayColumnRoundTrip([DataSources] string context, [Values] bool inlineParameters)
 		{
 			using var db = GetDataContext(context);
