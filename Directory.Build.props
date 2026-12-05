@@ -125,7 +125,7 @@
 	</PropertyGroup>
 
 	<ItemGroup Label="Nuget">
-		<None Include="$(MSBuildThisFileDirectory)/Nuget/icon.png" Pack="true" PackagePath="images\icon.png" Visible="False" />
+		<None Include="$(MSBuildThisFileDirectory)/NuGet/icon.png" Pack="true" PackagePath="images\icon.png" Visible="False" />
 	</ItemGroup>
 
 	<PropertyGroup Label="Code Analysis Setup">
