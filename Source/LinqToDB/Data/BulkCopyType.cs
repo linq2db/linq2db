@@ -3,7 +3,7 @@ namespace LinqToDB.Data
 	/// <summary>
 	/// Bulk copy implementation type.
 	/// For more details on support level by provider see
-	/// <a href="https://github.com/linq2db/linq2db/wiki/Bulk-Copy">this article</a>.
+	/// <a href="https://linq2db.github.io/documentation/sql/bulk-copy.html">this article</a>.
 	/// </summary>
 	public enum BulkCopyType
 	{
