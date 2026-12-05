@@ -227,7 +227,8 @@ namespace Tests.Scaffold.Harness
 		}
 
 		/// <summary>
-		/// Each loaded row must get exactly the rows the association keys relate it to in the inserted data.
+		/// Each loaded row must get exactly the rows the association keys relate it to in the inserted data, and loading the
+		/// association must return every inserted row.
 		/// </summary>
 		static void CheckAssociationRows(ScaffoldedModel model, IDataContext db, Dictionary<Type, RowSet> rows, TableAccessor table, AssociationDescriptor association)
 		{
@@ -277,6 +278,16 @@ namespace Tests.Scaffold.Harness
 			}
 
 			Assert.That(populated, Is.GreaterThan(0), $"{model}: association {name} not loaded for any row");
+
+			// LoadWith of an association marked required renders INNER JOIN: rows without a parent must not disappear
+			var loadedKeys   = loaded
+				.Select(o => RowKey(thisComparable, o))
+				.OrderBy(static k => k, StringComparer.Ordinal);
+			var expectedKeys = thisSet.Rows
+				.Select(r => RowKey(thisComparable, r.Entity))
+				.OrderBy(static k => k, StringComparer.Ordinal);
+
+			Assert.That(loadedKeys, Is.EqualTo(expectedKeys), $"{model}: rows loaded with association {name}");
 		}
 
 		static ColumnDescriptor[] KeyColumns(EntityDescriptor descriptor, string[] members)
