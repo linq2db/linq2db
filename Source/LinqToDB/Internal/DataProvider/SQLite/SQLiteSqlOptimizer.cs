@@ -43,6 +43,11 @@ namespace LinqToDB.Internal.DataProvider.SQLite
 						statement = GetAlternativeUpdate((SqlUpdateStatement)statement, dataOptions, mappingSchema);
 					}
 
+					// SQLite has no UPDATE ... ORDER BY (outside SQLITE_ENABLE_UPDATE_DELETE_LIMIT builds),
+					// and without a limit the order has no effect, so drop it.
+					if (!statement.SelectQuery!.Select.HasModifier && !statement.SelectQuery.OrderBy.IsEmpty)
+						statement.SelectQuery.OrderBy.Items.Clear();
+
 					break;
 				}
 			}
