@@ -37,6 +37,15 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 		ISqlTableSource? _updateTable;
 		bool             _isColumnsOptimized;
 
+		// Correction-walk scoping for the query whose fixpoint loop is running (#5738).
+		bool                                                        _hasAncestorReferences;
+		SelectQuery?                                                _loopQuery;
+		SelectQuery?                                                _columnsParent;
+		HashSet<ISqlTableSource>?                                   _loopSources;
+		HashSet<IQueryElement>?                                     _pulledUp;
+		HashSet<IQueryElement>?                                     _skipInCorrection;
+		readonly List<(ISqlTableSource? Owner, SelectQuery? Level)> _pendingReplacements = new();
+
 		readonly SqlQueryColumnNestingCorrector _columnNestingCorrector      = new();
 		readonly SqlQueryOrderByOptimizer       _orderByOptimizer            = new();
 		readonly MovingComplexityVisitor        _movingComplexityVisitor     = new();
@@ -62,6 +71,12 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 
 		/// <summary>Whole-tree expression passes actually run at the top of a root or CTE-body query in a later fixpoint iteration.</summary>
 		public int LaterIterationPassesExecuted { get; private set; }
+
+		/// <summary>Reference-correction walks run.</summary>
+		public int CorrectionWalks { get; private set; }
+
+		/// <summary>Reference-correction walks that skipped the parts pulled up into the looping query.</summary>
+		public int ScopedCorrectionWalks { get; private set; }
 #endif
 
 		public IQueryElement Optimize(
@@ -102,6 +117,8 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			LaterIterationPassesReached  = 0;
 			FirstIterationPassesExecuted = 0;
 			LaterIterationPassesExecuted = 0;
+			CorrectionWalks              = 0;
+			ScopedCorrectionWalks        = 0;
 #endif
 
 			// OUTER APPLY Queries usually may have wrong nesting in WHERE clause.
@@ -156,6 +173,8 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 		{
 			_columnNestingCorrector.CorrectColumnNesting(_root);
 
+			_hasAncestorReferences = _columnNestingCorrector.HasAncestorReference;
+
 			return _columnNestingCorrector.HasSelectQuery;
 		}
 
@@ -183,12 +202,22 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			_currentSetOperator = null;
 			_inSubquery         = null;
 			_removeWeakJoins    = false;
+			_loopQuery          = null;
+			_columnsParent      = null;
+			_loopSources        = null;
+			_pulledUp           = null;
+			_skipInCorrection   = null;
+
+			_hasAncestorReferences = false;
+			_pendingReplacements.Clear();
 
 #if BUGCHECK
 			FirstIterationPassesReached  = 0;
 			LaterIterationPassesReached  = 0;
 			FirstIterationPassesExecuted = 0;
 			LaterIterationPassesExecuted = 0;
+			CorrectionWalks              = 0;
+			ScopedCorrectionWalks        = 0;
 #endif
 
 			_columnNestingCorrector.Cleanup();
@@ -201,12 +230,24 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 
 		public override IQueryElement NotifyReplaced(IQueryElement newElement, IQueryElement oldElement)
 		{
+			var owner = oldElement switch
+			{
+				SqlColumn column => column.Parent,
+				SqlField  field  => field.Table,
+				_                => null,
+			};
+
+			_pendingReplacements.Add((owner, _columnsParent ?? _loopQuery));
+
 			++_version;
 			return base.NotifyReplaced(newElement, oldElement);
 		}
 
 		protected internal override IQueryElement VisitSqlJoinedTable(SqlJoinedTable element)
 		{
+			if (IsSkippedInCorrection(element))
+				return element;
+
 			var saveQuery = _applySelect;
 
 			_applySelect = element.JoinType switch
@@ -283,10 +324,21 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 
 				if (saveParent != null)
 				{
+					// the replaced columns belong to this query, so their references live in the parent
+					_columnsParent = saveParent;
 					OptimizeColumns(selectQuery);
+					_columnsParent = null;
 				}
 
 				List<SelectQuery>? doNotRemoveQueries = null;
+
+				var saveLoopQuery   = _loopQuery;
+				var saveLoopSources = _loopSources;
+				var savePulledUp    = _pulledUp;
+
+				_loopQuery   = selectQuery;
+				_loopSources = _hasAncestorReferences ? null : CollectLoopSources(selectQuery);
+				_pulledUp    = null;
 
 				do
 				{
@@ -355,6 +407,10 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 
 				} while (true);
 
+				_loopQuery   = saveLoopQuery;
+				_loopSources = saveLoopSources;
+				_pulledUp    = savePulledUp;
+
 				if (saveParent == null)
 				{
 					// do expression optimization again
@@ -405,6 +461,9 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 
 		protected internal override IQueryElement VisitSqlTableSource(SqlTableSource element)
 		{
+			if (IsSkippedInCorrection(element))
+				return element;
+
 			var saveCurrent      = _currentSetOperator;
 			var saveIsExpression = _isExpression;
 
@@ -1192,11 +1251,127 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			if (_correcting != null)
 				throw new InvalidOperationException();
 
-			_correcting = selectQuery;
+			var scoped = CanScopeCorrection(selectQuery);
+
+#if BUGCHECK
+			CorrectionWalks++;
+			if (scoped)
+				ScopedCorrectionWalks++;
+#endif
+
+			_correcting       = selectQuery;
+			_skipInCorrection = scoped ? _pulledUp : null;
 
 			Visit(selectQuery);
 
-			_correcting = null;
+			_correcting       = null;
+			_skipInCorrection = null;
+
+			PrunePendingReplacements(selectQuery, scoped);
+		}
+
+		// A walk may skip the parts MoveSubQueryUp pulled into the looping query: they are a merged child's internals, so
+		// they reference only sources that came with them. That holds while every pending replacement is owned by the
+		// query itself (its references live above) or by a source the query had when its loop started and still has.
+		// A reference to an enclosing query's own column (an OUTER APPLY body) breaks that premise for the whole tree.
+		bool CanScopeCorrection(SelectQuery selectQuery)
+		{
+			if (_hasAncestorReferences || _pulledUp == null || _loopSources == null || !ReferenceEquals(selectQuery, _loopQuery))
+				return false;
+
+			foreach (var (owner, level) in _pendingReplacements)
+			{
+				if (ReferenceEquals(owner, selectQuery))
+					continue;
+
+				if (owner == null || !ReferenceEquals(level, selectQuery) || !_loopSources.Contains(owner))
+					return false;
+			}
+
+			return true;
+		}
+
+		void PrunePendingReplacements(SelectQuery selectQuery, bool scoped)
+		{
+			var kept = 0;
+
+			for (var i = 0; i < _pendingReplacements.Count; i++)
+			{
+				var item = _pendingReplacements[i];
+
+				var corrected = !ReferenceEquals(item.Owner, selectQuery) && (!scoped || ReferenceEquals(item.Level, selectQuery));
+
+				if (!corrected)
+					_pendingReplacements[kept++] = item;
+			}
+
+			_pendingReplacements.RemoveRange(kept, _pendingReplacements.Count - kept);
+		}
+
+		bool IsSkippedInCorrection(IQueryElement element)
+		{
+			if (_skipInCorrection?.Contains(element) != true)
+				return false;
+
+#if BUGCHECK
+			var stale = element.Find(this, static (visitor, e) => visitor.GetReplacement(e, out _));
+			if (stale != null)
+				throw new InvalidOperationException($"Reference correction skipped a pulled-up part that references a replaced element: {stale}");
+#endif
+
+			return true;
+		}
+
+		void AddPulledUp(SelectQuery parentQuery, IQueryElement part, SqlTableSource partTable)
+		{
+			if (!ReferenceEquals(parentQuery, _loopQuery))
+				return;
+
+			(_pulledUp ??= new(Utils.ObjectReferenceEqualityComparer<IQueryElement>.Default)).Add(part);
+
+			RemoveLoopSources(partTable);
+		}
+
+		void RemoveLoopSources(SqlTableSource table)
+		{
+			if (_loopSources == null)
+				return;
+
+			_loopSources.Remove(table.Source);
+
+			foreach (var join in table.Joins)
+				RemoveLoopSources(join.Table);
+		}
+
+		// Scoping needs a FROM subquery at loop start; without one the set stays null and every walk is full, even if a wrap adds one later.
+		static HashSet<ISqlTableSource>? CollectLoopSources(SelectQuery selectQuery)
+		{
+			HashSet<ISqlTableSource>? sources = null;
+
+			foreach (var table in selectQuery.From.Tables)
+			{
+				if (table.Source is SelectQuery)
+				{
+					sources = new(Utils.ObjectReferenceEqualityComparer<ISqlTableSource>.Default);
+					break;
+				}
+			}
+
+			if (sources != null)
+			{
+				foreach (var table in selectQuery.From.Tables)
+					Add(sources, table);
+			}
+
+			return sources;
+
+			static void Add(HashSet<ISqlTableSource> sources, SqlTableSource table)
+			{
+				sources.Add(table.Source);
+
+				foreach (var join in table.Joins)
+					Add(sources, join.Table);
+			}
 		}
 
 		bool IsRemovableJoin(SqlJoinedTable join)
@@ -1534,7 +1709,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			return newJoinType;
 		}
 
-		bool OptimizeApplyJoin(SqlJoinedTable joinTable, bool doNotEmulate)
+		bool OptimizeApplyJoin(SelectQuery parentQuery, SqlJoinedTable joinTable, bool doNotEmulate)
 		{
 			var joinSource = joinTable.Table;
 
@@ -1672,6 +1847,32 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 				if (QueryHelper.IsDependsOnOuterSources(sql, whereToIgnore))
 					return optimized;
 
+				// #6326: a projection that references a sibling source of the parent FROM is out of scope in a
+				// plain join. Usually a later pass merges the joined query into the parent and the reference
+				// becomes valid again, but a DoNotRemove query (AsSubQuery) or a set operation is never merged,
+				// so it has to stay an APPLY. CrossApply hoists projections that depend on outer sources only
+				// (see below), so there only a projection that mixes sibling and own sources blocks the
+				// conversion - except for a set operation, where nothing is hoisted.
+				var siblingSources = sql.DoNotRemove || sql.HasSetOperators
+					? QueryHelper.EnumerateAccessibleSources(parentQuery)
+						.Where(s => s != parentQuery && !accessible.Contains(s, QueryElement.ReferenceComparer))
+						.ToList()
+					: [];
+
+				if (siblingSources.Count > 0)
+				{
+					var hoistsOuterOnly = joinTable.JoinType == JoinType.CrossApply && !sql.HasSetOperators;
+
+					foreach (var column in sql.Select.Columns)
+					{
+						if (QueryHelper.IsDependsOnSources(column.Expression, siblingSources)
+							&& (!hoistsOuterOnly || QueryHelper.IsDependsOnSources(column.Expression, accessible)))
+						{
+							return optimized;
+						}
+					}
+				}
+
 				var searchCondition = new List<ISqlPredicate>();
 
 				var predicates = sql.Where.SearchCondition.Predicates;
@@ -1793,8 +1994,9 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 				// and drop the column, mirroring the column inlining done in OptimizeJoinSubQueries. Sound only for
 				// CrossApply (-> INNER JOIN): the joined row exists only when matched, so the hoisted outer value
 				// is always correct. OuterApply/Full/Right (-> LEFT/FULL/RIGHT JOIN) must keep the projection NULL
-				// when there is no matching row, so they are left untouched.
-				if (joinTable.JoinType == JoinType.CrossApply)
+				// when there is no matching row, so they are left untouched. A set operation is left untouched too:
+				// the column belongs to every branch, the expression only to the first one.
+				if (joinTable.JoinType == JoinType.CrossApply && !sql.HasSetOperators)
 				{
 					for (var hi = sql.Select.Columns.Count - 1; hi >= 0; hi--)
 					{
@@ -2019,9 +2221,15 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 				NotifyReplaced(subQueryTableSource.All, subQuery.All);
 
 				if (subQueryTableSource.Joins.Count > 0)
+				{
+					foreach (var join in subQueryTableSource.Joins)
+						AddPulledUp(parentQuery, join, join.Table);
+
 					tableSource.Joins.InsertRange(0, subQueryTableSource.Joins);
+				}
 
 				tableSource.Source = subQueryTableSource.Source;
+				_loopSources?.Remove(subQueryTableSource.Source);
 
 				if (subQueryTableSource.HasUniqueKeys)
 				{
@@ -2040,6 +2248,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 				for (var i = subQuery.From.Tables.Count - 1; i >= 1; i--)
 				{
 					var subQueryTableSource = subQuery.From.Tables[i];
+					AddPulledUp(parentQuery, subQueryTableSource, subQueryTableSource);
 					parentQuery.From.Tables.Insert(idx + 1, subQueryTableSource);
 				}
 			}
@@ -2661,6 +2870,8 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 
 			var moveConditionToQuery = joinTable.JoinType is JoinType.Inner or JoinType.CrossApply;
 
+			List<SqlColumn>? nullGuarded = null;
+
 			if (joinTable.JoinType != JoinType.Inner)
 			{
 				// #6208: joins lifted under an APPLY render flat after it (no ON to group them) or as LATERAL ((...)),
@@ -2720,18 +2931,34 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 						return false;
 				}
 
-				// Check that all columns in sub-query are allowed to move up
-				NullabilityContext? nullabilityContext = null;
+				// Check that all columns in sub-query are allowed to move up. Once lifted out of an outer join, a column
+				// is evaluated on the NULL-extended row when nothing matches, so it has to come out NULL there as it
+				// would inside the subquery - "can be NULL" is not enough (`CASE WHEN x IS NULL THEN 'a' END`). Such a
+				// column is lifted behind a NULL guard (below); a joined source that never comes back empty needs none, and
+				// neither does the preserved side of a RIGHT join.
+				var checkNullPropagation = joinTable.JoinType is not (JoinType.CrossApply or JoinType.Right or JoinType.RightApply)
+					&& !(joinTable.Condition.IsTrue && IsNeverEmpty(subQuery));
+
+				NullabilityContext?    nullabilityContext = null;
+				List<ISqlTableSource>? ownSources         = null;
 				foreach (var c in subQuery.Select.Columns)
 				{
 					var columnExpression = QueryHelper.UnwrapCast(c.Expression);
 					if (columnExpression is not (SqlField or SqlCteTableField or SqlColumn or SqlRowExpression))
 					{
 						nullabilityContext ??= NullabilityContext.GetContext(subQuery);
+
 						if (!c.Expression.CanBeNullable(nullabilityContext))
 						{
 							if (QueryHelper.IsDependsOn(selectQuery, c, [joinTable]))
 								return false;
+						}
+						else if (checkNullPropagation)
+						{
+							ownSources ??= QueryHelper.EnumerateAccessibleSources(subQuery).ToList();
+
+							if (!IsNullPropagating(c.Expression, ownSources) && QueryHelper.IsDependsOn(selectQuery, c, [joinTable]))
+								(nullGuarded ??= []).Add(c);
 						}
 					}
 				}
@@ -2746,8 +2973,52 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			if (joinTable.IsSubqueryExpression && !(subQuery.From.Tables is [{ Joins: var joins }] && joins.TrueForAll(QueryHelper.IsLimitedToOneRecord)))
 				return false;
 
+			List<ISqlExpression>? rowMarkers = null;
+
+			if (nullGuarded != null)
+			{
+				if (GetMatchedRowMarker(selectQuery, joinTable, subQuery) is { } matchedRowMarker)
+				{
+					rowMarkers = [matchedRowMarker];
+				}
+				else
+				{
+					rowMarkers = [];
+
+					if (!TryGetRowMarkers(subQuery.From.Tables[0], rowMarkers))
+						rowMarkers = null;
+				}
+			}
+
 			// Actual modification starts from this point
 			//
+
+			if (nullGuarded != null)
+			{
+				// The subquery levels a marker could come from are merged by now, so the FROM gets one back as a subquery
+				// with a constant marker. Access does not NULL-extend that constant: there the columns are lifted unguarded.
+				// Oracle 11 does not either when it merges the wrapper over a table, and reads the column as without it.
+				if (rowMarkers == null && !_providerFlags.IsAccessBuggyLeftJoinConstantNullability)
+					rowMarkers = [WrapFromWithConstantMarker(subQuery)];
+
+				if (rowMarkers != null)
+				{
+					// NULL when the outer join found no row, as the column was inside the subquery
+					foreach (var column in nullGuarded)
+					{
+						var dbType = QueryHelper.GetDbDataType(column.Expression, _mappingSchema);
+						var type   = dbType.SystemType;
+
+						if (!type.IsNullableOrReferenceType)
+							type = type.AsNullable();
+
+						column.Expression = new SqlConditionExpression(
+							CreateNoRowPredicate(rowMarkers),
+							new SqlValue(dbType.WithSystemType(type), null),
+							column.Expression);
+					}
+				}
+			}
 
 			if (subQuery.HasWhere)
 			{
@@ -2790,6 +3061,256 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 				joinTable.Table.UniqueKeys.AddRange(subQueryTableSource.UniqueKeys);
 
 			return true;
+		}
+
+		// True when the query yields at least one row whatever the outer row is: no filter, no limit, no set
+		// operation, and either no FROM, an aggregate without GROUP BY, or a single source that never comes back empty.
+		static bool IsNeverEmpty(SelectQuery query)
+		{
+			if (query.HasWhere || query.HasHaving || query.HasGroupBy || query.HasSetOperators || query.IsLimited)
+				return false;
+
+			if (QueryHelper.IsAggregationQuery(query))
+				return true;
+
+			return query.From.Tables switch
+			{
+				[]                                                => true,
+				[{ HasJoins: false, Source: SelectQuery source }] => IsNeverEmpty(source),
+				_                                                 => false,
+			};
+		}
+
+		// Markers of the sources a row of the table source always comes with: its main source, and each RIGHT or FULL
+		// joined source, which yields rows without it. A row exists when one of them is not NULL.
+		bool TryGetRowMarkers(SqlTableSource tableSource, List<ISqlExpression> rowMarkers)
+		{
+			if (GetNotNullMarker(tableSource.Source) is not { } marker)
+				return false;
+
+			rowMarkers.Add(marker);
+
+			foreach (var join in tableSource.Joins)
+			{
+				if (join.JoinType is JoinType.Right or JoinType.Full or JoinType.RightApply or JoinType.FullApply
+					&& !TryGetRowMarkers(join.Table, rowMarkers))
+				{
+					return false;
+				}
+			}
+
+			return true;
+		}
+
+		// A column of the joined query that the ON condition of a LEFT join compares by `=` with a value that is never
+		// NULL: a matched row has it, the NULL-extended row does not. Unlike a constant, every database NULL-extends it.
+		static ISqlExpression? GetMatchedRowMarker(SelectQuery selectQuery, SqlJoinedTable joinTable, SelectQuery subQuery)
+		{
+			if (joinTable.JoinType is not (JoinType.Left or JoinType.OuterApply))
+				return null;
+
+			var                 ownSources  = QueryHelper.EnumerateAccessibleSources(subQuery.From.Tables[0]).ToList();
+			NullabilityContext? nullability = null;
+
+			return FindMarker(joinTable.Condition) ?? FindMarker(subQuery.Where.SearchCondition);
+
+			ISqlExpression? FindMarker(SqlSearchCondition condition)
+			{
+				if (condition.IsOr)
+					return null;
+
+				foreach (var predicate in condition.Predicates)
+				{
+					if (predicate is SqlPredicate.ExprExpr { Operator: SqlPredicate.Operator.Equal } equal)
+					{
+						nullability ??= NullabilityContext.GetContext(selectQuery);
+
+						if (GetOwnColumn(equal.Expr1) is { } column1 && !equal.Expr2.CanBeNullable(nullability))
+							return column1;
+
+						if (GetOwnColumn(equal.Expr2) is { } column2 && !equal.Expr1.CanBeNullable(nullability))
+							return column2;
+					}
+				}
+
+				return null;
+			}
+
+			ISqlExpression? GetOwnColumn(ISqlExpression expression)
+			{
+				expression = QueryHelper.UnwrapNullablity(expression);
+
+				// a column of the joined query itself is lifted with it: its expression is what stays
+				if (expression is SqlColumn column && ReferenceEquals(column.Parent, subQuery))
+					expression = QueryHelper.UnwrapNullablity(column.Expression);
+
+				var isOwn = expression switch
+				{
+					SqlField         { Table:  { } table  } => ownSources.Contains(table,  QueryElement.ReferenceComparer),
+					SqlCteTableField { Table:  { } table  } => ownSources.Contains(table,  QueryElement.ReferenceComparer),
+					SqlColumn        { Parent: { } parent } sourceColumn =>
+						ownSources.Contains(parent, QueryElement.ReferenceComparer)
+						&& QueryHelper.UnwrapNullablity(sourceColumn.Expression) is SqlField or SqlCteTableField or SqlColumn,
+					_ => false,
+				};
+
+				return isOwn ? expression : null;
+			}
+		}
+
+		// The marker is not NULL on a row of its source, but it is on the NULL-extended row: it must not be taken for a
+		// non-nullable expression there.
+		static ISqlPredicate CreateNoRowPredicate(List<ISqlExpression> rowMarkers)
+		{
+			if (rowMarkers is [var marker])
+				return CreateIsNull(marker);
+
+			return new SqlSearchCondition(false, null, rowMarkers.Select(CreateIsNull));
+
+			static ISqlPredicate CreateIsNull(ISqlExpression marker)
+				=> new SqlPredicate.IsNull(SqlNullabilityExpression.ApplyNullability(marker, true), false);
+		}
+
+		// Moves the FROM of the query, joins included, into a subquery of its own and returns the constant column that
+		// subquery takes, NULL only on the NULL-extended row of an outer join over the query.
+		SqlColumn WrapFromWithConstantMarker(SelectQuery query)
+		{
+			var tableSource = query.From.Tables[0];
+			var wrapper     = new SelectQuery();
+
+			wrapper.From.Tables.Add(tableSource);
+			query.From.Tables[0] = new SqlTableSource(wrapper, tableSource.RawAlias);
+
+			var found = new HashSet<ISqlExpression>();
+
+			QueryHelper.CollectDependencies(_rootElement, QueryHelper.EnumerateAccessibleSources(tableSource), found, [wrapper]);
+
+			var toReplace = new Dictionary<IQueryElement, IQueryElement>(found.Count);
+
+			foreach (var expression in found)
+				toReplace.Add(expression, wrapper.Select.AddColumn(expression));
+
+			if (toReplace.Count > 0)
+				_rootElement.Replace(toReplace, wrapper);
+
+			return wrapper.Select.AddNewColumn(new SqlValue(1));
+		}
+
+		// An expression of the source that is never NULL on a row the source returns: a non-nullable field, or a
+		// subquery column referencing one - projected from the subquery's main source when it has none. A constant
+		// column is the last resort: Access does not NULL-extend a constant of an outer-joined subquery, nor does
+		// Oracle 11 when it merges the subquery over a table.
+		ISqlExpression? GetNotNullMarker(ISqlTableSource source)
+		{
+			switch (source)
+			{
+				case SqlTable table:
+					return table.Fields.Find(static f => f is { IsPrimaryKey: true, CanBeNull: false })
+						?? table.Fields.Find(static f => !f.CanBeNull);
+
+				case SqlCteTable { Cte.Body: { } cteBody } cteTable:
+				{
+					// the joins of the body decide whether a column of the CTE can be NULL
+					var cteNullability = NullabilityContext.GetContext(cteBody);
+
+					return cteTable.Fields.Find(f => !f.CanBeNullable(cteNullability));
+				}
+
+				case SelectQuery query:
+				{
+					var nullabilityContext = NullabilityContext.GetContext(query);
+
+					foreach (var column in query.Select.Columns)
+					{
+						// the column of a set operation has to be non-nullable in every branch, not only in the first one
+						if (QueryHelper.UnwrapNullablity(column.Expression) is SqlField or SqlColumn
+							&& !(query.HasSetOperators ? column : column.Expression).CanBeNullable(nullabilityContext))
+						{
+							return column;
+						}
+					}
+
+					// a column cannot be added to one branch of a set operation
+					if (query.HasSetOperators)
+						return null;
+
+					// a new column must not change the rows: no DISTINCT, grouping or aggregate, and every row has to
+					// come with a row of the main source
+					if (!query.IsDistinct && !query.HasGroupBy && !QueryHelper.IsAggregationQuery(query)
+						&& query.From.Tables is [{ Source: var mainSource } mainTable, ..]
+						&& mainTable.Joins.TrueForAll(static j => j.JoinType is not (JoinType.Full or JoinType.Right or JoinType.FullApply or JoinType.RightApply))
+						&& GetNotNullMarker(mainSource) is { } sourceMarker)
+					{
+						return query.Select.AddNewColumn(sourceMarker);
+					}
+
+					if (_providerFlags.IsAccessBuggyLeftJoinConstantNullability)
+						return null;
+
+					return query.Select.AddNewColumn(new SqlValue(1));
+				}
+
+				default:
+					return null;
+			}
+		}
+
+		// True when the expression is NULL whenever every column of ownSources is NULL - the NULL-extended row of an
+		// outer join over them. Follows the null-propagation rules of ReduceIsNullExpressionVisitor; a conditional
+		// qualifies when each branch it can take does. Anything not provably NULL there (a constant, an outer
+		// reference, a predicate, an impure function) is false.
+		bool IsNullPropagating(ISqlExpression expression, List<ISqlTableSource> ownSources)
+		{
+			if (expression.IsNullValue)
+				return true;
+
+			return expression switch
+			{
+				SqlField         { Table:  { } table  } => ownSources.Contains(table,  QueryElement.ReferenceComparer),
+				SqlCteTableField { Table:  { } table  } => ownSources.Contains(table,  QueryElement.ReferenceComparer),
+				SqlColumn        { Parent: { } parent } => ownSources.Contains(parent, QueryElement.ReferenceComparer),
+
+				SqlNullabilityExpression nullability => IsNullPropagating(nullability.SqlExpression, ownSources),
+				SqlCastExpression        cast        => IsNullPropagating(cast.Expression,          ownSources),
+				SqlUnaryExpression       unary       => IsNullPropagating(unary.Expr,               ownSources),
+
+				SqlBinaryExpression { Operation: "+" or "-" or "*" or "/" or "%" or "&" } binary =>
+					IsNullPropagating(binary.Expr1, ownSources) || IsNullPropagating(binary.Expr2, ownSources),
+
+				// Oracle's `||` takes a NULL operand for the empty string: `NULL || 'a'` is 'a'
+				SqlBinaryExpression { Operation: "||" } binary when !_providerFlags.DoesProviderTreatsEmptyStringAsNull =>
+					IsNullPropagating(binary.Expr1, ownSources) || IsNullPropagating(binary.Expr2, ownSources),
+
+				SqlConcatExpression { PreserveNull: true } concat when !_providerFlags.DoesProviderTreatsEmptyStringAsNull =>
+					concat.Expressions.Any(e => IsNullPropagating(e, ownSources)),
+
+				SqlConditionExpression condition =>
+					IsNullPropagating(condition.TrueValue, ownSources) && IsNullPropagating(condition.FalseValue, ownSources),
+
+				SqlCaseExpression caseExpression =>
+					caseExpression.Cases.All(c => IsNullPropagating(c.ResultExpression, ownSources))
+					&& (caseExpression.ElseExpression == null || IsNullPropagating(caseExpression.ElseExpression, ownSources)),
+
+				SqlCoalesceExpression coalesce =>
+					coalesce.Expressions.All(e => IsNullPropagating(e, ownSources)),
+
+				SqlParameterizedExpressionBase { IsAggregate: false, IsPure: true, Parameters: var parameters } function =>
+					function.NullabilityType switch
+					{
+						ParametersNullabilityType.IfAnyParameterNullable       => parameters.Any(p => IsNullPropagating(p, ownSources)),
+						ParametersNullabilityType.IfAllParametersNullable      => parameters.Length > 0 && parameters.All(p => IsNullPropagating(p, ownSources)),
+						ParametersNullabilityType.SameAsFirstParameter         => parameters.Length > 0 && IsNullPropagating(parameters[0], ownSources),
+						ParametersNullabilityType.SameAsSecondParameter        => parameters.Length > 1 && IsNullPropagating(parameters[1], ownSources),
+						ParametersNullabilityType.SameAsThirdParameter         => parameters.Length > 2 && IsNullPropagating(parameters[2], ownSources),
+						ParametersNullabilityType.SameAsLastParameter          => parameters.Length > 0 && IsNullPropagating(parameters[^1], ownSources),
+						ParametersNullabilityType.SameAsFirstOrSecondParameter =>
+							(parameters.Length > 0 && IsNullPropagating(parameters[0], ownSources))
+							|| (parameters.Length > 1 && IsNullPropagating(parameters[1], ownSources)),
+						_ => false,
+					},
+
+				_ => false,
+			};
 		}
 
 		protected internal override IQueryElement VisitSqlFromClause(SqlFromClause element)
@@ -3331,7 +3852,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 
 					if (join.JoinType is JoinType.CrossApply or JoinType.OuterApply or JoinType.FullApply or JoinType.RightApply)
 					{
-						if (OptimizeApplyJoin(join, doNotEmulate: true))
+						if (OptimizeApplyJoin(selectQuery, join, doNotEmulate: true))
 						{
 							isModified = true;
 						}
@@ -3361,7 +3882,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 
 					if (_isColumnsOptimized && join.JoinType is JoinType.CrossApply or JoinType.OuterApply or JoinType.FullApply or JoinType.RightApply)
 					{
-						if (OptimizeApplyJoin(join, doNotEmulate: false))
+						if (OptimizeApplyJoin(selectQuery, join, doNotEmulate: false))
 						{
 							isModified = true;
 						}
@@ -3565,6 +4086,10 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 
 		static bool IsLimitedToOneRecord(SelectQuery parentQuery, SelectQuery selectQuery, EvaluationContext context)
 		{
+			// every branch of a set operation contributes rows, whatever limits the first branch
+			if (selectQuery.HasSetOperators)
+				return false;
+
 			if (selectQuery.Select.TakeValue != null &&
 			    selectQuery.Select.TakeValue.TryEvaluateExpression(context, out var takeValue))
 			{
@@ -3577,11 +4102,9 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			if (QueryHelper.IsAggregationQuery(selectQuery))
 				return true;
 
-			if (selectQuery.Select.Columns.Count == 1)
-			{
-				if (selectQuery.Select.From.Tables.Count == 0)
-					return true;
-			}
+			// a query without FROM yields at most one row, whatever its column count (#6326)
+			if (selectQuery.HasNoTables)
+				return true;
 
 			if (selectQuery.HasWhere)
 			{
@@ -3922,6 +4445,20 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 					}
 				}
 
+			}
+
+			// a never-empty FROM-less query without an aggregate is exactly one row: its columns are the expressions
+			// themselves, no subquery needed (Access rejects a FROM-less subquery)
+			if (join.Condition.IsTrue && joinQuery.HasNoTables && IsNeverEmpty(joinQuery) && !QueryHelper.IsAggregationQuery(joinQuery))
+			{
+				foreach (var column in joinQuery.Select.Columns)
+				{
+					NotifyReplaced(column.Expression, column);
+				}
+
+				isModified = true;
+
+				return true;
 			}
 
 			// moving whole join to subquery
