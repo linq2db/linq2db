@@ -220,11 +220,13 @@ namespace Tests.Linq
 				.Select(p => string.Format(format, p.FirstName))
 				.ToArray();
 
-			Query().ShouldBe(["John-A"]);
+			Query()
+				.ShouldBe(["John-A"]);
 
 			format = "{0}-B";
 
-			Query().ShouldBe(["John-B"]);
+			Query()
+				.ShouldBe(["John-B"]);
 		}
 
 		[ActiveIssue(6002, ErrorTypeName = "System.InvalidOperationException", ErrorMessage = "variable 'ps' of type 'System.Object[]' referenced from scope",
@@ -272,7 +274,8 @@ namespace Tests.Linq
 				return query.ToSqlQuery().Sql;
 			}
 
-			Query().ShouldContain("cte_name_a");
+			Query()
+				.ShouldContain("cte_name_a");
 
 			name = "cte_name_b";
 
@@ -307,8 +310,10 @@ namespace Tests.Linq
 				.Select(_ => InlineFormat($"LENGTH('{value}')"))
 				.ToArray();
 
-			Query(1.0m).ShouldBe([3]);
-			Query(1.00m).ShouldBe([4]);
+			Query(1.0m)
+				.ShouldBe([3]);
+			Query(1.00m)
+				.ShouldBe([4]);
 		}
 
 		[ActiveIssue(6059, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[4]{1}but was",

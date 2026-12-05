@@ -237,12 +237,18 @@ namespace Tests.Linq
 
 			foreach (var p in Parent)
 			{
-				var children      = Child.Where(c => c.ParentID == p.ParentID).ToList();
-				var grandChildren = GrandChild.Where(g => g.ParentID == p.ParentID).ToList();
+				var children      = Child
+					.Where(c => c.ParentID == p.ParentID)
+					.ToList();
+				var grandChildren = GrandChild
+					.Where(g => g.ParentID == p.ParentID)
+					.ToList();
 
 				foreach (var c in children)
 				{
-					var matches = grandChildren.Where(g => g.ChildID == c.ChildID).ToList();
+					var matches = grandChildren
+						.Where(g => g.ChildID == c.ChildID)
+						.ToList();
 
 					if (matches.Count == 0)
 						expected.Add((p.ParentID, p.ParentID, c.ChildID, null));

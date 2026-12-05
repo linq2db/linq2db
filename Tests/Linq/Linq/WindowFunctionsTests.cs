@@ -278,7 +278,9 @@ namespace Tests.Linq
 
 			var query =
 				from p in db.Parent
-				from n in db.SelectQuery(() => Sql.Window.RowNumber(w => w.OrderBy(p.ParentID))).DefaultIfEmpty()
+				from n in db
+					.SelectQuery(() => Sql.Window.RowNumber(w => w.OrderBy(p.ParentID)))
+					.DefaultIfEmpty()
 				orderby p.ParentID
 				select new
 				{

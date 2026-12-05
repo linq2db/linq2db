@@ -5372,7 +5372,8 @@ namespace Tests.Linq
 			[IncludeDataSources(true, TestProvName.AllSQLiteBase, TestProvName.AllSqlServer2022, ProviderName.DuckDB)] string context)
 		{
 			var ms = new MappingSchema();
-			var entity = new FluentMappingBuilder(ms).Entity<ConvertedPayment>();
+			var entity = new FluentMappingBuilder(ms)
+				.Entity<ConvertedPayment>();
 			entity
 				.Property(e => e.Cents)
 				.HasConversion(v => v * 100, v => v / 100);

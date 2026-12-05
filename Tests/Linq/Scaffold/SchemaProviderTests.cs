@@ -84,7 +84,10 @@ namespace Tests.Scaffold
 
 			var provider   = new LegacySchemaProvider(db, options.Schema, LanguageProviders.CSharp);
 			var scaffolder = new Scaffolder(LanguageProviders.CSharp, HumanizerNameConverter.Instance, options, null);
-			var entity     = scaffolder.LoadDataModel(provider, provider).DataContext.Entities.ShouldHaveSingleItem();
+			var entity     = scaffolder
+				.LoadDataModel(provider, provider)
+				.DataContext.Entities
+				.ShouldHaveSingleItem();
 
 			var name = entity.Metadata.Name.ShouldNotBeNull();
 

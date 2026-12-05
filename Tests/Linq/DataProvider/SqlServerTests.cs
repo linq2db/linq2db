@@ -2604,7 +2604,8 @@ DROP TABLE IF EXISTS TemporalTable3History
 		public void ConvertToNVarCharOverConvertedVarCharColumnKeepsUnicodeValue([IncludeDataSources(true, TestProvName.AllSqlServer)] string context)
 		{
 			var ms = new MappingSchema();
-			var entity = new FluentMappingBuilder(ms).Entity<VarCharConvertedCodeRow>();
+			var entity = new FluentMappingBuilder(ms)
+				.Entity<VarCharConvertedCodeRow>();
 
 			entity
 				.Property(e => e.Code)
@@ -2709,7 +2710,8 @@ DROP TABLE IF EXISTS TemporalTable3History
 			{
 				try
 				{
-					return await operation(cancellationToken).ConfigureAwait(false);
+					return await operation(cancellationToken)
+						.ConfigureAwait(false);
 				}
 				catch (Exception ex)
 				{
@@ -2722,7 +2724,8 @@ DROP TABLE IF EXISTS TemporalTable3History
 			{
 				try
 				{
-					await operation(cancellationToken).ConfigureAwait(false);
+					await operation(cancellationToken)
+						.ConfigureAwait(false);
 				}
 				catch (Exception ex)
 				{

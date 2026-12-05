@@ -975,7 +975,8 @@ namespace Tests.DataProvider
 			using var tb = db.CreateLocalTable<DateTimeOffsetReading>();
 
 			var whole      = new DateTimeOffset(2026, 3, 1, 10, 0, 0, TimeSpan.Zero);
-			var fractional = new DateTimeOffset(2026, 3, 1, 11, 0, 0, TimeSpan.Zero).AddTicks(1234560);
+			var fractional = new DateTimeOffset(2026, 3, 1, 11, 0, 0, TimeSpan.Zero)
+				.AddTicks(1234560);
 
 			db.Insert(new DateTimeOffsetReading { Id = 1, At = whole });
 			db.Insert(new DateTimeOffsetReading { Id = 2, At = fractional });

@@ -176,7 +176,8 @@ namespace Tests.Linq
 				.Cnt;
 
 			topLevel.ShouldBe(2);
-			(grouped, correlated).ShouldBe((2, 2));
+			(grouped, correlated)
+				.ShouldBe((2, 2));
 		}
 
 		sealed class DistinctClientItem

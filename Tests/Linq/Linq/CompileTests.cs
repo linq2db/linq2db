@@ -1309,7 +1309,8 @@ namespace Tests.Linq
 				.MappingSchema;
 
 			var compiled = CompiledQuery.Compile((IDataContext dc, List<string> ignored) =>
-				dc.GetTable<Person>().IgnoreFilters(ignored));
+				dc.GetTable<Person>()
+					.IgnoreFilters(ignored));
 
 			using var db = GetDataContext(context, o => o.UseMappingSchema(ms));
 

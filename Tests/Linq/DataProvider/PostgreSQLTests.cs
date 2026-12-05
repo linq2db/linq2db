@@ -2280,8 +2280,10 @@ namespace Tests.DataProvider
 
 			var values = new[]
 			{
-				new DateTime(2026, 3, 1, 10, 0, 0).AddTicks(1234560),
-				new DateTime(2026, 3, 1,  0, 0, 0).AddTicks(9000),
+				new DateTime(2026, 3, 1, 10, 0, 0)
+					.AddTicks(1234560),
+				new DateTime(2026, 3, 1,  0, 0, 0)
+					.AddTicks(9000),
 			};
 
 			var query =

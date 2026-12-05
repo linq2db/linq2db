@@ -1613,7 +1613,8 @@ namespace Tests.Linq
 
 			var child1 = new Child1 { Id = 1, Code = 1, Child1Field = 11 };
 
-			db.GetTable<BaseClass>().Insert(child1, spec => spec);
+			db.GetTable<BaseClass>()
+				.Insert(child1, spec => spec);
 
 			var result = db
 				.GetTable<BaseClass>()
@@ -1633,7 +1634,8 @@ namespace Tests.Linq
 
 			var child1 = new Child1 { Id = 1, Code = 1, Child1Field = 11 };
 
-			db.GetTable<BaseClass>().Upsert(child1);
+			db.GetTable<BaseClass>()
+				.Upsert(child1);
 
 			var result = db
 				.GetTable<BaseClass>()
@@ -1653,7 +1655,8 @@ namespace Tests.Linq
 
 			var child1 = new Child1 { Id = 1, Code = 1, Child1Field = 11 };
 
-			db.GetTable<BaseClass>().Upsert(child1, spec => spec);
+			db.GetTable<BaseClass>()
+				.Upsert(child1, spec => spec);
 
 			var result = db
 				.GetTable<BaseClass>()
@@ -1796,7 +1799,9 @@ namespace Tests.Linq
 			vehicles.Count.ShouldBe(2);
 			vehicles[0].ShouldBeOfType<MultiLevelBicycle>();
 			vehicles[1].ShouldBeOfType<MultiLevelLorry>();
-			((MultiLevelLorry)vehicles[1]).CargoCapacity.ShouldBe(5);
+			((MultiLevelLorry)vehicles[1])
+				.CargoCapacity
+				.ShouldBe(5);
 
 			var automobiles = db
 				.GetTable<MultiLevelAutomobile>()

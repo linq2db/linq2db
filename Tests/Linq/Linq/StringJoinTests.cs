@@ -548,7 +548,9 @@ namespace Tests.Linq
 				select new
 				{
 					g.Key,
-					S = g.StringAggregate(",", x => x.ChildID.ToString()).ToValue(),
+					S = g
+						.StringAggregate(",", x => x.ChildID.ToString())
+						.ToValue(),
 					C = g.Count(),
 				};
 
@@ -560,7 +562,10 @@ namespace Tests.Linq
 				select new
 				{
 					g.Key,
-					Ids = g.Select(x => x.ChildID).OrderBy(x => x).ToArray(),
+					Ids = g
+						.Select(x => x.ChildID)
+						.OrderBy(x => x)
+						.ToArray(),
 				};
 
 			// the order of items inside the aggregated string is not asserted

@@ -129,9 +129,12 @@ namespace Tests.Mapping
 			// the same expression instance in both schemas: only the conversion type differs
 			System.Linq.Expressions.Expression<Func<string, string>> lower = s => s.ToLowerInvariant();
 
-			var toDatabase   = new MappingSchema().SetConvertExpression(lower, conversionType: ConversionType.ToDatabase);
-			var fromDatabase = new MappingSchema().SetConvertExpression(lower, conversionType: ConversionType.FromDatabase);
-			var common       = new MappingSchema().SetConvertExpression(lower, conversionType: ConversionType.Common);
+			var toDatabase   = new MappingSchema()
+				.SetConvertExpression(lower, conversionType: ConversionType.ToDatabase);
+			var fromDatabase = new MappingSchema()
+				.SetConvertExpression(lower, conversionType: ConversionType.FromDatabase);
+			var common       = new MappingSchema()
+				.SetConvertExpression(lower, conversionType: ConversionType.Common);
 
 			var toDatabaseId   = ((LinqToDB.Internal.Common.IConfigurationID)toDatabase).  ConfigurationID;
 			var fromDatabaseId = ((LinqToDB.Internal.Common.IConfigurationID)fromDatabase).ConfigurationID;

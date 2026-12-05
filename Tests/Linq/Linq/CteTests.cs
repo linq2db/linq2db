@@ -98,7 +98,8 @@ namespace Tests.Linq
 						where c.ParentID == p.ParentID
 						orderby c.ChildID, g.GrandChildID
 						select new { c.ChildID, g.GrandChildID }
-					).ToList(),
+					)
+					.ToList(),
 				};
 
 			AssertQuery(query);

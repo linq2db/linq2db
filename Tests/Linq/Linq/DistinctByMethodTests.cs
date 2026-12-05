@@ -273,7 +273,9 @@ namespace Tests.Linq
 
 			var query =
 				from p in cte
-				from c in db.Child.Where(c => c.ParentID == p.ParentID).OrderBy(c => c.ChildID)
+				from c in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.OrderBy(c => c.ChildID)
 				select new
 				{
 					p.ParentID,

@@ -312,17 +312,20 @@ namespace Tests.Linq
 
 			var between =
 				from p in db.Parent
-				where (p.Value1 > value).Between(false, false)
+				where (p.Value1 > value)
+					.Between(false, false)
 				select p.ParentID;
 
 			var distinctFromFalse =
 				from p in db.Parent
-				where (p.Value1 >= value).IsDistinctFrom(false)
+				where (p.Value1 >= value)
+					.IsDistinctFrom(false)
 				select p.ParentID;
 
 			var notDistinctFromNull =
 				from p in db.Parent
-				where ((bool?)(p.Value1 >= value)).IsNotDistinctFrom(null)
+				where ((bool?)(p.Value1 >= value))
+					.IsNotDistinctFrom(null)
 				select p.ParentID;
 
 			AssertQuery(inListWithNull);

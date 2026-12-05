@@ -139,7 +139,9 @@ namespace Tests.Data
 						if (attempts < 6)
 						{
 							_ = requestB.Release();
-							doneB.Wait(TimeSpan.FromSeconds(30)).ShouldBeTrue();
+							doneB
+								.Wait(TimeSpan.FromSeconds(30))
+								.ShouldBeTrue();
 						}
 
 						throw new RetryableFailureException();
