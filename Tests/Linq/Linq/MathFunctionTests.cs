@@ -2014,7 +2014,6 @@ namespace Tests.Linq
 			using var db = GetDataContext(context);
 			using var t  = db.CreateLocalTable(rows);
 
-			// SQLite stores a decimal as REAL, so these come back through a double, which .NET 11 converts to decimal exactly
 			AreEqualToRows(rows, t, q => q
 				.OrderBy(r => r.Id)
 				.Select(r => new
