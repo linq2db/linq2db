@@ -113,7 +113,7 @@
 		<RepositoryType>git</RepositoryType>
 
 		<PackageProjectUrl>https://linq2db.github.io</PackageProjectUrl>
-		<PackageReleaseNotes>https://linq2db.github.io/articles/release-notes/$(Version).html</PackageReleaseNotes>
+		<PackageReleaseNotes>https://linq2db.github.io/documentation/release-notes/$(Version).html</PackageReleaseNotes>
 		<PackageIcon>images\icon.png</PackageIcon>
 		<PackageLicenseExpression>MIT</PackageLicenseExpression>
 		<PackageReadmeFile>readme.md</PackageReadmeFile>
