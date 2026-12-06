@@ -1315,6 +1315,18 @@ namespace LinqToDB.Internal.SqlProvider
 							newItems.Add(new SqlSetExpression(independentPairs[0].column, independentPairs[0].value));
 						}
 					}
+					else if (item.Expression is SelectQuery { HasNoTables: false } setterQuery && setterQuery.Select.Columns.Count == columnsRow.Values.Length)
+					{
+						// The setter's query reads a source that moves into `subquery`, so it moves there too, as an APPLY.
+						var applied = RemapCloned(setterQuery, replaceTree);
+
+						subquery.From.Tables[^1].Joins.Add(new SqlJoinedTable(JoinType.OuterApply, applied, null, false));
+
+						for (var i = 0; i < columnsRow.Values.Length; i++)
+						{
+							dependentArguments.Add(new SqlSetExpression(columnsRow.Values[i], applied.Select.Columns[i]));
+						}
+					}
 					else if (item.Expression is SelectQuery updateSubquery && updateSubquery.Select.Columns.Count == columnsRow.Values.Length)
 					{
 						for (int i = 0; i < columnsRow.Values.Length; i++)
@@ -1805,6 +1817,10 @@ namespace LinqToDB.Internal.SqlProvider
 				}
 
 				if (!TryCollectLiftedProjection(updateStatement, applyQuery, owners, out var liftedProjection))
+					continue;
+
+				// A sub-query lifted earlier in this pass has left the FROM, so the walk above cannot see it reading applyQuery.
+				if (replacements.Values.Any(r => QueryHelper.IsDependsOnSources(r.Expression!, new ISqlTableSource[] { applyQuery })))
 					continue;
 
 				// check that provider can handle such move

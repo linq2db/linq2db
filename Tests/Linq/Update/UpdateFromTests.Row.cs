@@ -718,6 +718,113 @@ namespace Tests.xUpdate
 				.ShouldBe(["1:False:True:stale", "2:False:True:-", "3:True:False:stale"]);
 		}
 
+		// Two `let`s, each read by two setters, where the second reads a column of the first. The first cannot be lifted
+		// into SET while the second reads it, whichever group of setters comes first. SQLite, PostgreSQL 9.2, Oracle 11, DB2,
+		// MariaDB, MySQL 5.7, Sybase, the Microsoft Access drivers, ClickHouse and YDB cannot translate the `let`s. The
+		// PostgreSQL 9.3 and DuckDB servers reject the row SET from a sub-query, the SQL CE server any sub-query in SET, and
+		// the Informix server the target column linq2db's Informix fallback reads inside a derived table.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6531")]
+		[ThrowsCannotBeConverted(TestProvName.AllSQLite, ProviderName.PostgreSQL92, TestProvName.AllOracle11, TestProvName.AllDB2, TestProvName.AllMariaDB, TestProvName.AllMySql57, TestProvName.AllSybase, TestProvName.AllNativeAccess, TestProvName.AllClickHouse, TestProvName.AllYdb)]
+		[ThrowsForProvider("Npgsql.PostgresException", ProviderName.PostgreSQL93, ErrorMessage = "syntax error at or near \"SELECT\"")]
+		[ThrowsForProvider("DuckDB.NET.Data.DuckDBException", TestProvName.AllDuckDB, ErrorMessage = "Subquery returns 2 columns - expected 1")]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
+		[ThrowsForProvider("IBM.Data.Db2.DB2Exception", TestProvName.AllInformix, ErrorMessage = "Column (code) not found")]
+		public void UpdateFromScalarSettersSharingSubqueryReadByAnother([DataSources] string context, [Values] bool readerFirst)
+		{
+			using var db      = GetDataContext(context);
+			using var targets = db.CreateLocalTable(FlagTargets);
+			using var sources = db.CreateLocalTable(FlagSources);
+
+			var query =
+				from t in targets
+				let r1 = (
+					from c in db.SelectQuery(() => t.Code)
+					from s in sources.LeftJoin(s => s.Code == c && s.Id != 11)
+					select new
+					{
+						Fatal = s.Id > 10,
+						Skip  = s.Id < 11,
+						SrcId = (int?)s.Id,
+					}
+				)
+				.Single()
+				let r2 = (
+					from c in db.SelectQuery(() => r1.SrcId)
+					from s in sources.LeftJoin(s => s.Id == c)
+					select new
+					{
+						Message = s.Code > 2 ? "large" : "small",
+						Code    = s.Code,
+					}
+				)
+				.Single()
+				where t.Code != 2
+				select new { t, r1, r2 };
+
+			var update = readerFirst
+				? query
+					.Set(x => x.t.Message, x => x.r2.Message)
+					.Set(x => x.t.Code,    x => x.r2.Code)
+					.Set(x => x.t.Fatal,   x => x.r1.Fatal)
+					.Set(x => x.t.Skip,    x => x.r1.Skip)
+				: query
+					.Set(x => x.t.Fatal,   x => x.r1.Fatal)
+					.Set(x => x.t.Skip,    x => x.r1.Skip)
+					.Set(x => x.t.Message, x => x.r2.Message)
+					.Set(x => x.t.Code,    x => x.r2.Code);
+
+			update.Update();
+
+			DumpFlagTargets(targets)
+				.ShouldBe(["1:False:True:small", "2:False:True:-", "3:True:False:large"]);
+		}
+
+		// The same two `let`s, where the UPDATE's WHERE reads the first one, so Oracle 12+ takes the EXISTS form. Informix and
+		// Firebird before 4 cannot translate that either, and the SAP HANA server rejects the correlated projection.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6531")]
+		[ThrowsCannotBeConverted(TestProvName.AllSQLite, ProviderName.PostgreSQL92, TestProvName.AllOracle11, TestProvName.AllDB2, TestProvName.AllInformix, TestProvName.AllMariaDB, TestProvName.AllMySql57, TestProvName.AllSybase, TestProvName.AllFirebirdLess4, TestProvName.AllNativeAccess, TestProvName.AllClickHouse, TestProvName.AllYdb)]
+		[ThrowsForProvider("Npgsql.PostgresException", ProviderName.PostgreSQL93, ErrorMessage = "syntax error at or near \"SELECT\"")]
+		[ThrowsForProvider("DuckDB.NET.Data.DuckDBException", TestProvName.AllDuckDB, ErrorMessage = "Subquery returns 2 columns - expected 1")]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "feature not supported: correlated projection in LATERAL")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "feature not supported: correlated projection in LATERAL")]
+		public void UpdateFromScalarSettersSharingSubqueryReadingFilterSubquery([DataSources] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var targets = db.CreateLocalTable(FlagTargets);
+			using var sources = db.CreateLocalTable(FlagSources);
+
+			var query =
+				from t in targets
+				let r1 = (
+					from c in db.SelectQuery(() => t.Code)
+					from s in sources.LeftJoin(s => s.Code == c && s.Id != 11)
+					select new
+					{
+						Fatal = s.Id > 10,
+						SrcId = (int?)s.Id,
+					}
+				)
+				.Single()
+				let r2 = (
+					from c in db.SelectQuery(() => r1.SrcId)
+					from s in sources.LeftJoin(s => s.Id == c)
+					select new
+					{
+						Message = s.Code > 2 ? "large" : "small",
+						Code    = s.Code,
+					}
+				)
+				.Single()
+				where r1.SrcId != null
+				select new { t, r1, r2 };
+
+			query.Update(x => x.t, x => new UpdateRowFlagTarget { Message = x.r2.Message, Code = x.r2.Code, Fatal = x.r1.Fatal });
+
+			DumpFlagTargets(targets)
+				.ShouldBe(["1:False:False:small", "2:False:True:-", "3:True:False:large"]);
+		}
+
 		// Two setters read columns of the `let`, the OUTPUT clause reads another of its columns, so the two cannot be
 		// lifted into SET alone. The providers UpdateWithOutputTests runs a multi-row OUTPUT of source expressions on
 		// (FeatureUpdateOutputWithoutOldMultipleWithExpressions, which leaves out YDB). The DuckDB server refuses a
