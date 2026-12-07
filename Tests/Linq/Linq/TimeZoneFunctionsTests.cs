@@ -93,6 +93,14 @@ namespace Tests.Linq
 			             public DateTimeOffset V  { get; set; }
 		}
 
+		// Declared without an offset through DbType alone, so its DataType is the schema's default.
+		[Table]
+		sealed class DbTypeStampRow
+		{
+			[PrimaryKey]                   public int            Id  { get; set; }
+			[Column(DbType = "TIMESTAMP")] public DateTimeOffset Dto { get; set; }
+		}
+
 		// A value mapped onto a date beside one stored as an instant, for the expressions that can answer either.
 		[Table]
 		sealed class DateAndInstantRow
@@ -3066,6 +3074,77 @@ namespace Tests.Linq
 		}
 
 		/// <summary>
+		/// <c>.Date</c> of a <see cref="DateTimeOffset"/> stored in one of YDB's 64-bit types answers what .NET answers on
+		/// the stored value. Its SQL rebuilds the value with the 32-bit constructor, which YDB refuses.
+		/// </summary>
+		[ActiveIssue(5913, ErrorTypeName = "Ydb.Sdk.Ado.YdbException", ErrorMessage = "DateTime2.TM64")]
+		[Test]
+		public void DateOfWideInstantStorageOnYdb(
+			// The types are YDB's, as in InstantStorageReadsInAZoneOnYdb.
+			[IncludeDataSources(false, TestProvName.AllYdb)] string context,
+			[Values(DataType.DateTime64, DataType.Timestamp64)] DataType dataType)
+		{
+			using var db    = GetDataContext(context, InstantMapping(dataType, null));
+			using var table = db.CreateLocalTable(new[] { new InstantRow { Id = 1, V = Value } });
+
+			var stored = table
+				.Select(r => r.V)
+				.Single();
+
+			var date = table
+				.Select(r => r.V.Date)
+				.Single();
+
+			date.ShouldBe(stored.Date);
+		}
+
+		/// <summary>
+		/// The same for <c>.Date</c> and a month shift of such a value read in a zone.
+		/// </summary>
+		[ActiveIssue(5913, ErrorTypeName = "Ydb.Sdk.Ado.YdbException", ErrorMessage = "DateTime2.TM64")]
+		[Test]
+		public void WideInstantStorageInAZoneOnYdb(
+			// The types are YDB's, as in InstantStorageReadsInAZoneOnYdb.
+			[IncludeDataSources(false, TestProvName.AllYdb)] string context,
+			[Values(DataType.DateTime64, DataType.Timestamp64)] DataType dataType,
+			[Values] bool shift)
+		{
+			var zone = PragueZone(context);
+
+			using var db    = GetDataContext(context, InstantMapping(dataType, null));
+			using var table = db.CreateLocalTable(new[] { new InstantRow { Id = 1, V = Value } });
+
+			var query = shift
+				? table.Select(r => Sql.AsSql(Sql.AtTimeZone(r.V, zone)!.Value.AddMonths(1).DateTime))
+				: table.Select(r => Sql.AsSql(Sql.AtTimeZone(r.V, zone)!.Value.Date));
+
+			var actual = query.Single();
+
+			// 11:20 UTC is 13:20 in Prague in June and in July.
+			actual.ShouldBe(shift ? new DateTime(2020, 7, 15, 13, 20, 0) : new DateTime(2020, 6, 15));
+		}
+
+		/// <summary>
+		/// An instant in the first hours of 1970 shows a wall clock in 1969 west of UTC, which YDB's <c>Timestamp</c>
+		/// cannot hold, so the reading built from one is empty and fails the whole query.
+		/// </summary>
+		[ActiveIssue(5913, ErrorTypeName = "Ydb.Sdk.Ado.YdbException", ErrorMessage = "Failed to unwrap empty optional")]
+		[Test]
+		public void WallClockBeforeTheEpochOnYdb(
+			// Only YDB's default DateTimeOffset storage starts at 1970.
+			[IncludeDataSources(false, TestProvName.AllYdb)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(Rows(new DateTimeOffset(1970, 1, 1, 1, 0, 0, TimeSpan.Zero)));
+
+			var hour = table
+				.Select(r => TimeZoneInfo.ConvertTimeBySystemTimeZoneId(r.Dto, "America/New_York").Hour)
+				.Single();
+
+			hour.ShouldBe(20);
+		}
+
+		/// <summary>
 		/// A <see cref="DateTimeOffset"/> mapped onto a date keeps the date only, so it has no instant to read, as on
 		/// master.
 		/// </summary>
@@ -3204,6 +3283,38 @@ namespace Tests.Linq
 			{
 				if (tokyo)
 					db.Execute("SET TIME ZONE LOCAL");
+			}
+		}
+
+		/// <summary>
+		/// A column declared <c>TIMESTAMP</c> through <c>DbType</c> alone holds a wall clock, which the round trip hands
+		/// back. Read <c>AT TIME ZONE 'UTC'</c>, it is taken as the session's and shifted by its zone.
+		/// </summary>
+		[ActiveIssue(5913, ErrorTypeName = "Shouldly.ShouldAssertException")]
+		[Test]
+		public void FirebirdReadsAValueDeclaredWithoutAZoneAsStored([IncludeDataSources(false, TestProvName.AllFirebird4Plus)] string context)
+		{
+			using var db    = GetDataConnection(context);
+			using var table = db.CreateLocalTable<DbTypeStampRow>();
+
+			db.Execute("INSERT INTO \"DbTypeStampRow\" (\"Id\", \"Dto\") VALUES (1, TIMESTAMP '2020-06-15 12:00:00')");
+			db.Execute("SET TIME ZONE 'Asia/Tokyo'");
+
+			try
+			{
+				var stored = table
+					.Select(r => r.Dto)
+					.Single();
+
+				var hour = table
+					.Select(r => Sql.AsSql(r.Dto.Hour))
+					.Single();
+
+				hour.ShouldBe(stored.Hour);
+			}
+			finally
+			{
+				db.Execute("SET TIME ZONE LOCAL");
 			}
 		}
 
