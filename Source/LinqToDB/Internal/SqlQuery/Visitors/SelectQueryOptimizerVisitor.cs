@@ -3643,7 +3643,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			return isModified;
 		}
 
-		static bool IsStrictCondition(NullabilityContext nullability, SqlSearchCondition condition, ISqlTableSource testedSource)
+		bool IsStrictCondition(NullabilityContext nullability, SqlSearchCondition condition, ISqlTableSource testedSource)
 		{
 			if (condition.IsOr || condition.Predicates.Count > 10)
 				return false;
@@ -3668,7 +3668,10 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 					}
 					case SqlPredicate.ExprExpr exprExPredicate:
 					{
-						if (exprExPredicate.Operator is SqlPredicate.Operator.Equal or SqlPredicate.Operator.Greater or SqlPredicate.Operator.Less)
+						// UnknownAsValue == true (an inverted comparison, string.Compare): under CompareNulls.LikeClr a NULL satisfies > and < too
+						if (exprExPredicate.Operator == SqlPredicate.Operator.Equal
+							|| (exprExPredicate.Operator is SqlPredicate.Operator.Greater or SqlPredicate.Operator.Less
+								&& (exprExPredicate.UnknownAsValue != true || _dataOptions.LinqOptions.CompareNulls != CompareNulls.LikeClr)))
 						{
 							var source = ExtractSource(exprExPredicate.Expr1);
 							if (source == testedSource)

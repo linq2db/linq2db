@@ -796,6 +796,220 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
+		// `!(v <= 20)` is inverted into `v > 20` that also takes a NULL, so it keeps the parents without children
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6608")]
+		public void LeftJoinKeptByNegatedComparison([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var notLessOrEqual =
+				from p in db.Parent
+				from v in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Select(c => (int?)c.ChildID)
+					.DefaultIfEmpty()
+				where !(v <= 20)
+				select new { p.ParentID, V = v };
+
+			AssertQuery(notLessOrEqual);
+
+			var notGreaterOrEqual =
+				from p in db.Parent
+				from v in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Select(c => (int?)c.ChildID)
+					.DefaultIfEmpty()
+				where !(v >= 20)
+				select new { p.ParentID, V = v };
+
+			AssertQuery(notGreaterOrEqual);
+
+			// the column on the right
+			var columnOnRight =
+				from p in db.Parent
+				from v in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Select(c => (int?)c.ChildID)
+					.DefaultIfEmpty()
+				where !(20 <= v)
+				select new { p.ParentID, V = v };
+
+			AssertQuery(columnOnRight);
+
+			var entityMember =
+				from p in db.Parent
+				from c in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+				where !((int?)c.ChildID <= 20)
+				select new { p.ParentID, ChildID = (int?)c.ChildID };
+
+			AssertQuery(entityMember);
+
+			var expected =
+				from p in Parent
+				from v in Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Select(c => (int?)c.ChildID)
+					.DefaultIfEmpty()
+				where !(v <= 20)
+				select p.ParentID;
+
+			var entityMemberWithoutCast =
+				from p in db.Parent
+				from c in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+				where !(c.ChildID <= 20)
+				select p.ParentID;
+
+			// not AssertQuery: its expected side reads the member of a missing child as 0, the database as NULL
+			AreEqual(expected, entityMemberWithoutCast);
+		}
+
+		// native Access rejects an INNER JOIN whose ON also filters another table ("JOIN expression not supported")
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6608")]
+		public void LeftJoinKeptByNegatedComparisonInNextJoin([DataSources(TestProvName.AllNativeAccess)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from v in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Select(c => (int?)c.ChildID)
+					.DefaultIfEmpty()
+				from p2 in db.Parent
+					.Where(p2 => p2.ParentID == p.ParentID && !(v <= 20))
+				select new { p2.ParentID, V = v };
+
+			AssertQuery(query);
+		}
+
+		// CLR orders a NULL string before any other: only the parents without a person match
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6608")]
+		public void LeftJoinKeptByStringCompare([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var expected =
+				from p in Parent
+				from name in Person
+					.Where(x => x.ID == p.ParentID)
+					.Select(x => x.FirstName)
+					.DefaultIfEmpty()
+				where string.Compare(name, "A") < 0
+				select new { p.ParentID, Name = name };
+
+			var query =
+				from p in db.Parent
+				from name in db.Person
+					.Where(x => x.ID == p.ParentID)
+					.Select(x => x.FirstName)
+					.DefaultIfEmpty()
+				where string.Compare(name, "A") < 0
+				select new { p.ParentID, Name = name };
+
+			// not AssertQuery: its expected side answers 0 for a comparison of a NULL string and finds no rows
+			AreEqual(expected, query);
+
+			var columnOnRight =
+				from p in db.Parent
+				from name in db.Person
+					.Where(x => x.ID == p.ParentID)
+					.Select(x => x.FirstName)
+					.DefaultIfEmpty()
+				where string.Compare("A", name) > 0
+				select new { p.ParentID, Name = name };
+
+			AssertQuery(columnOnRight);
+		}
+
+		[Test]
+		public void LeftJoinReplacedByComparison([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var greater =
+				from p in db.Parent
+				from v in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Select(c => (int?)c.ChildID)
+					.DefaultIfEmpty()
+				where v > 20
+				select new { p.ParentID, V = v };
+
+			greater
+				.GetTableSource()
+				.Joins
+				.ShouldAllBe(j => j.JoinType == JoinType.Inner);
+
+			AssertQuery(greater);
+
+			var less =
+				from p in db.Parent
+				from v in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Select(c => (int?)c.ChildID)
+					.DefaultIfEmpty()
+				where v < 20
+				select new { p.ParentID, V = v };
+
+			less
+				.GetTableSource()
+				.Joins
+				.ShouldAllBe(j => j.JoinType == JoinType.Inner);
+
+			AssertQuery(less);
+
+			var equal =
+				from p in db.Parent
+				from v in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Select(c => (int?)c.ChildID)
+					.DefaultIfEmpty()
+				where v == 21
+				select new { p.ParentID, V = v };
+
+			equal
+				.GetTableSource()
+				.Joins
+				.ShouldAllBe(j => j.JoinType == JoinType.Inner);
+
+			AssertQuery(equal);
+		}
+
+		// without CompareNulls.LikeClr a NULL satisfies no comparison, inverted or not
+		[Test]
+		public void LeftJoinReplacedByNegatedComparisonWithSqlNulls([DataSources] string context, [Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+
+			var query =
+				from p in db.Parent
+				from v in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Select(c => (int?)c.ChildID)
+					.DefaultIfEmpty()
+				where !(v <= 20)
+				select new { p.ParentID, V = v };
+
+			query
+				.GetTableSource()
+				.Joins
+				.ShouldAllBe(j => j.JoinType == JoinType.Inner);
+
+			var expected =
+				from p in Parent
+				from c in Child
+					.Where(c => c.ParentID == p.ParentID)
+				where c.ChildID > 20
+				select new { p.ParentID, V = (int?)c.ChildID };
+
+			// not AssertQuery: LINQ to Objects keeps the parents without children, as CompareNulls.LikeClr does
+			AreEqual(expected, query);
+		}
+
 		[Test]
 		public void LeftJoinSubqueryDoNotOptimize([DataSources(TestProvName.AllNativeAccess)] string context)
 		{
