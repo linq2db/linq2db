@@ -1475,6 +1475,7 @@ namespace LinqToDB.Internal.Linq.Builder
 		/// <summary>
 		/// Replaces a reference to <paramref name="grouping"/> through the contexts above it with a reference to the grouping.
 		/// A reference is resolved as the aggregation root is, so it reaches the grouping through the same contexts.
+		/// A reference to a projection over the grouping resolves to it too, but has another type and is kept.
 		/// </summary>
 		Expression ReadGroupingDirectly(Expression expression, GroupByBuilder.GroupByContext grouping)
 		{
@@ -1484,6 +1485,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			{
 				if (e is ContextRefExpression contextRef
 					&& contextRef.BuildContext != context.grouping
+					&& contextRef.Type == context.grouping.ElementType
 					&& context.buildVisitor.BuildAggregationRoot(contextRef) is ContextRefExpression { BuildContext: var root }
 					&& root == context.grouping)
 				{

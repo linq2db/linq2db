@@ -704,6 +704,58 @@ namespace Tests.Linq
 				select new { g.Key.ParentID, g.Key.Odd, Sum = g.MySum(x => x.ChildID + g.Key.ParentID) });
 		}
 
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6325")]
+		public void GroupExtensionAfterLetReadsKey([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			AreEqual(
+				from p in Person
+				group p by p.FirstName into g
+				select new { Count = g.Count(), Value = g.Key },
+				from p in db.Person
+				group p by p.FirstName into g
+				let count = g.Count()
+				select new { Count = count, Value = Sql.Expr<string>($"{g.Key}") });
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6325")]
+		public void CustomAggregateAfterLetReadsKey([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			AreEqual(
+				from c in Child
+				group c by c.ParentID into g
+				select new { Count = g.Count(), Sum = g.Sum(x => x.ChildID + g.Key) },
+				from c in db.Child
+				group c by c.ParentID into g
+				let count = g.Count()
+				select new { Count = count, Sum = g.MySum(x => x.ChildID + g.Key) });
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6325")]
+		public void GroupExtensionReadsProjectedKeyMember([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			AreEqual(
+				Child.GroupBy(c => c.ParentID).Select(g => g.Key * 2),
+				db.Child
+					.GroupBy(c => c.ParentID)
+					.Select(g => new { Key = g.Key * 2 })
+					.Select(r => Sql.Expr<int>($"{r.Key}")));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6325")]
+		public void GroupExtensionReadsProjectedAggregateMember([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			AreEqual(
+				Child.GroupBy(c => c.ParentID).Select(g => g.Sum(x => x.ChildID)),
+				db.Child
+					.GroupBy(c => c.ParentID)
+					.Select(g => new { g.Key, ChildID = g.Sum(x => x.ChildID) })
+					.Select(r => Sql.Expr<int>($"{r.ChildID}")));
+		}
+
 		[Test]
 		public void GetValueOrDefault([DataSources] string context)
 		{
