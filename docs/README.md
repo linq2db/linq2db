@@ -69,9 +69,10 @@ in file names). Nothing displayed names the assembly, because `assemblyLabel` is
 ## How the docfx build is produced
 
 `docfx-version.json` pins a `docfx.zip` released from <https://github.com/MaceWindu/docfx>, branch
-`custom/linq2db-assembly-uids`: the commits of dotnet/docfx#11090, merged with upstream `main`, plus the
-`Microsoft.CodeAnalysis*` pins linq2db needs and the `linq2db-build.yml` workflow. Pushing a
-`linq2db-<yyyymmdd>-<sha7>` tag there runs that workflow, which builds the templates and
+`custom/linq2db-full`: upstream `main` plus dotnet/docfx#11090, dotnet/docfx#11219, dotnet/docfx#11264, the
+fork's own multi-framework work and small fixes (its pull requests), and the `linq2db-build.yml` workflow.
+Roslyn is the one upstream uses for net11.0. Pushing a `linq2db-<yyyymmdd>-<sha7>` tag there runs that
+workflow, which builds the templates and
 `dotnet publish src/docfx -c Release -f net11.0`, and attaches `docfx.zip` and `docfx.zip.sha256` to a
 release of that tag. Copy the tag, asset URL and the hash from `docfx.zip.sha256` into
 `docfx-version.json`.
