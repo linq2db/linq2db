@@ -904,8 +904,8 @@ namespace Tests.Linq
 
 		// A RIGHT or FULL join inside the outer-joined subquery yields rows without its main source, so the NULL
 		// marker of the lifted projection cannot come from the main source alone: a parent without children would
-		// read NULL instead of its value. The range condition has no `=` to take the marker from, so it comes from
-		// the sources of the subquery.
+		// read NULL instead of its value. The compared column of the `=` or the range condition is the marker; the OR
+		// condition has none, so the marker comes from the sources of the subquery.
 		[Test]
 		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn)]
 		public void OuterJoinedSubqueryWithRightJoinKeepsMatchedValue([DataSources] string context)
@@ -948,6 +948,15 @@ namespace Tests.Linq
 				select new { x.ParentID, s.Flag };
 
 			AreEqual(expected, rangeQuery);
+
+			var orQuery =
+				from x in db.Parent
+				from s in sub
+					.Where(s => s.ParentID == x.ParentID || s.ParentID == -1)
+					.DefaultIfEmpty()
+				select new { x.ParentID, s.Flag };
+
+			AreEqual(expected, orQuery);
 		}
 
 		// native Access, SqlCe, MySQL / MariaDB and Sybase have no FULL JOIN
@@ -986,6 +995,15 @@ namespace Tests.Linq
 				select new { x.ParentID, s.Flag };
 
 			AreEqual(expected, rangeQuery);
+
+			var orQuery =
+				from x in db.Parent
+				from s in sub
+					.Where(s => s.ParentID == x.ParentID || s.ParentID == -1)
+					.DefaultIfEmpty()
+				select new { x.ParentID, s.Flag };
+
+			AreEqual(expected, orQuery);
 		}
 
 		// The subquery side of a RIGHT join keeps every row: a lifted projection reads its value also for a row the ON
@@ -1043,13 +1061,12 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		// No column marks a matched row: the source has no non-nullable one and the range condition has no `=`. The
-		// FROM moves into a subquery with a constant marker. Access does not NULL-extend it and lifts the column
-		// unguarded; Oracle 11 merges the subquery over the table and loses it. Both read the sibling value, as on master.
+		// The source has no non-nullable column, but the range condition compares one with a never-NULL value, so a
+		// matched row has it: it marks the row on every database. Access and Oracle 11 read the sibling value for an
+		// unmatched row as long as the only marker was the constant one (#6534).
 		[Test]
 		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn)]
-		[ActiveIssue(6534, Configurations = [TestProvName.AllAccess, TestProvName.AllOracle11], ErrorMessage = "{ ChildID = 22, N =  } <> { ChildID = 22, N = 2 }")]
-		public void OuterJoinedSiblingProjectionWithoutAnyMarker([DataSources] string context)
+		public void OuterJoinedSiblingProjectionMarkedByRangeCondition([DataSources] string context)
 		{
 			NullableOnlyRow[] rows = [new() { A = 11, B = null }, new() { A = 21, B = 1 }];
 
@@ -1068,7 +1085,33 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		// With `=` in the ON condition the marker is the compared CTE column, without it a non-nullable CTE column.
+		// No column marks a matched row: the source has no non-nullable one, and the comparisons of the OR condition do not
+		// each hold on a matched row. The FROM moves into a subquery with a constant marker; Access does not NULL-extend a
+		// constant, so there the wrapper is skipped and the column is lifted unguarded, reading the sibling value.
+		[Test]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn)]
+		[ActiveIssue(6534, Configurations = [TestProvName.AllAccess], ErrorMessage = "{ ChildID = 22, N =  } <> { ChildID = 22, N = 2 }")]
+		public void OuterJoinedSiblingProjectionWithoutAnyMarker([DataSources] string context)
+		{
+			NullableOnlyRow[] rows = [new() { A = 11, B = null }, new() { A = 21, B = 1 }];
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(rows);
+
+			var query =
+				from c in db.Child
+				where c.ChildID == 11 || c.ChildID == 21 || c.ChildID == 22
+				from n in t
+					.Where(n => n.A == c.ChildID || n.A == -1)
+					.Select(n => n.B == null ? (int?)c.ParentID : null)
+					.DefaultIfEmpty()
+				select new { c.ChildID, N = n };
+
+			AssertQuery(query);
+		}
+
+		// With `=` or a range in the ON condition the marker is the compared CTE column; with an OR condition, which has
+		// none, it is a non-nullable CTE column.
 		[Test]
 		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn)]
 		public void OuterJoinedSiblingProjectionOverCte([CteContextSource] string context)
@@ -1111,6 +1154,17 @@ namespace Tests.Linq
 
 			AreEqual(expected, rangeQuery);
 
+			var orQuery =
+				from p in db.Parent
+				where p.ParentID == 1 || p.ParentID == 4 || p.ParentID == 5
+				from x in cte
+					.Where(cc => cc.ParentID == p.ParentID || cc.ParentID == -1)
+					.Select(cc => cc.ChildID > 40 ? (int?)p.Value1 : p.ParentID)
+					.DefaultIfEmpty()
+				select new { p.ParentID, X = x };
+
+			AreEqual(expected, orQuery);
+
 			// ChildID comes from a source the CTE body outer-joins: it is NULL on a row of the CTE
 			var joinedCte =
 				(
@@ -1148,6 +1202,18 @@ namespace Tests.Linq
 				select new { p.ParentID, X = x };
 
 			AreEqual(joinedExpected, joinedQuery);
+
+			// an OR condition takes no marker, so the CTE column has to be refused as nullable here
+			var joinedOrQuery =
+				from p in db.Parent
+				where p.ParentID == 1 || p.ParentID == 4 || p.ParentID == 5
+				from x in joinedCte
+					.Where(cc => cc.Value1 == p.ParentID || cc.Value1 == -1)
+					.Select(cc => cc.ChildID > 40 ? (int?)p.Value1 : p.ParentID)
+					.DefaultIfEmpty()
+				select new { p.ParentID, X = x };
+
+			AreEqual(joinedExpected, joinedOrQuery);
 		}
 
 		[Test]
@@ -1181,13 +1247,22 @@ namespace Tests.Linq
 				select new { c.ChildID, V = v };
 
 			AssertQuery(rangeQuery);
+
+			var orQuery =
+				from c in db.Child
+				where c.ParentID == 1 || c.ParentID == 2 || c.ParentID == 3 || c.ParentID == 6
+				from v in union
+					.Where(q => q.ParentID == c.ParentID || q.ParentID == -1)
+					.Select(q => q.Value1 == null ? (int?)c.ChildID : null)
+					.DefaultIfEmpty()
+				select new { c.ChildID, V = v };
+
+			AssertQuery(orQuery);
 		}
 
 		// native Access rejects the FROM-less selects of a VALUES source inside a derived table
 		[Test]
 		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn)]
-		[ActiveIssue(6598, Configuration = TestProvName.AllAccessLibRed, ErrorMessage = "<> { ChildID = 22, N = 2 }",
-			Details = "The range-join projection over VALUES is lifted without a NULL guard, so the unmatched row reads N = ParentID; measured on CI: Access LibRed")]
 		public void OuterJoinedSiblingProjectionOverValues([DataSources(TestProvName.AllNativeAccess)] string context)
 		{
 			NullableOnlyRow[] rows = [new() { A = 11, B = null }, new() { A = 21, B = 1 }];
@@ -1217,6 +1292,135 @@ namespace Tests.Linq
 				select new { c.ChildID, N = n };
 
 			AssertQuery(rangeQuery);
+		}
+
+		// The OR condition takes no marker, so the VALUES source moves into a subquery with a constant marker, as in
+		// OuterJoinedSiblingProjectionWithoutAnyMarker; Access skips that wrapper and reads the sibling value.
+		[Test]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn)]
+		[ActiveIssue(6534, Configurations = [TestProvName.AllAccess], ErrorMessage = "{ ChildID = 22, N =  } <> { ChildID = 22, N = 2 }")]
+		public void OuterJoinedSiblingProjectionOverValuesWithoutAnyMarker([DataSources(TestProvName.AllNativeAccess)] string context)
+		{
+			NullableOnlyRow[] rows = [new() { A = 11, B = null }, new() { A = 21, B = 1 }];
+
+			using var db = GetDataContext(context);
+
+			var values = rows.AsQueryable(db);
+
+			var query =
+				from c in db.Child
+				where c.ChildID == 11 || c.ChildID == 21 || c.ChildID == 22
+				from n in values
+					.Where(n => n.A == c.ChildID || n.A == -1)
+					.Select(n => n.B == null ? (int?)c.ParentID : null)
+					.DefaultIfEmpty()
+				select new { c.ChildID, N = n };
+
+			AssertQuery(query);
+		}
+
+		// `!(n.A < c.ChildID)` is inverted into `n.A >= c.ChildID` that also matches a NULL A, so A cannot mark a matched
+		// row: the row with a NULL A matches every child and reads its ParentID.
+		[Test]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn)]
+		public void OuterJoinedSiblingProjectionInvertedRangeKeepsNullColumnRow([DataSources] string context)
+		{
+			NullableOnlyRow[] rows = [new() { A = null, B = null }, new() { A = 100, B = 1 }];
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(rows);
+
+			var query =
+				from c in db.Child
+				where c.ChildID == 11 || c.ChildID == 21 || c.ChildID == 22
+				from n in t
+					.Where(n => !(n.A < c.ChildID))
+					.Select(n => n.B == null ? (int?)c.ParentID : null)
+					.DefaultIfEmpty()
+				select new { c.ChildID, N = n };
+
+			AssertQuery(query);
+		}
+
+		// Each ordering operator marks a matched row on its own: the other bound of each range sits in an OR group,
+		// which marks nothing. ChildID 22 has no match and reads NULL.
+		[Test]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn)]
+		public void OuterJoinedSiblingProjectionMarkedByEachOrderingOperator([DataSources] string context)
+		{
+			NullableOnlyRow[] rows = [new() { A = 11, B = null }, new() { A = 21, B = 1 }];
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(rows);
+
+			var greater =
+				from c in db.Child
+				where c.ChildID == 11 || c.ChildID == 21 || c.ChildID == 22
+				from n in t
+					.Where(n => n.A > c.ChildID - 1 && (n.A <= c.ChildID || n.A == -100))
+					.Select(n => n.B == null ? (int?)c.ParentID : null)
+					.DefaultIfEmpty()
+				select new { c.ChildID, N = n };
+
+			AssertQuery(greater);
+
+			var greaterOrEqual =
+				from c in db.Child
+				where c.ChildID == 11 || c.ChildID == 21 || c.ChildID == 22
+				from n in t
+					.Where(n => n.A >= c.ChildID && (n.A < c.ChildID + 1 || n.A == -100))
+					.Select(n => n.B == null ? (int?)c.ParentID : null)
+					.DefaultIfEmpty()
+				select new { c.ChildID, N = n };
+
+			AssertQuery(greaterOrEqual);
+
+			var less =
+				from c in db.Child
+				where c.ChildID == 11 || c.ChildID == 21 || c.ChildID == 22
+				from n in t
+					.Where(n => n.A < c.ChildID + 1 && (n.A >= c.ChildID || n.A == -100))
+					.Select(n => n.B == null ? (int?)c.ParentID : null)
+					.DefaultIfEmpty()
+				select new { c.ChildID, N = n };
+
+			AssertQuery(less);
+
+			var lessOrEqual =
+				from c in db.Child
+				where c.ChildID == 11 || c.ChildID == 21 || c.ChildID == 22
+				from n in t
+					.Where(n => n.A <= c.ChildID && (n.A > c.ChildID - 1 || n.A == -100))
+					.Select(n => n.B == null ? (int?)c.ParentID : null)
+					.DefaultIfEmpty()
+				select new { c.ChildID, N = n };
+
+			AssertQuery(lessOrEqual);
+
+			// the compared column on the right of both comparisons
+			var columnOnRight =
+				from c in db.Child
+				where c.ChildID == 11 || c.ChildID == 21 || c.ChildID == 22
+				from n in t
+					.Where(n => c.ChildID <= n.A && c.ChildID >= n.A)
+					.Select(n => n.B == null ? (int?)c.ParentID : null)
+					.DefaultIfEmpty()
+				select new { c.ChildID, N = n };
+
+			AssertQuery(columnOnRight);
+
+			// the marker comes from the WHERE of the joined query, the ON condition is an OR
+			var inWhere =
+				from c in db.Child
+				where c.ChildID == 11 || c.ChildID == 21 || c.ChildID == 22
+				from n in t
+					.Where(n => n.A > 0)
+					.Where(n => n.A == c.ChildID || n.A == -1)
+					.Select(n => n.B == null ? (int?)c.ParentID : null)
+					.DefaultIfEmpty()
+				select new { c.ChildID, N = n };
+
+			AssertQuery(inWhere);
 		}
 
 		// The builder builds the guard before any provider code runs, so SQLite covers it; .LinqService takes the guarded SQL
