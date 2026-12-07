@@ -706,7 +706,8 @@ namespace LinqToDB
 									descriptor = sqlExpressions.OfType<SqlPlaceholderExpression>().Select(p => QueryHelper.GetColumnDescriptor(p.Sql)).FirstOrDefault(static d => d != null);
 									if (descriptor != null)
 									{
-										descriptorMapping.TryAdd(elementType, descriptor);
+										if (elementType.ContainsGenericParameters)
+											descriptorMapping.TryAdd(elementType, descriptor);
 
 										foreach (var (template, _) in TypeHelper.EnumTypeRemapping(elementType, argElementType, templateGenericArguments))
 										{
