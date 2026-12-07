@@ -177,7 +177,7 @@
 					"src": "../.."
 				}
 			],
-			// `?ef-core=<id>` in a link picks a version; the stubs in redirects/api use it.
+			// `?ef-core=<id>` in a link picks a version
 			"axes": [
 				{
 					"name": "EF Core",
@@ -293,12 +293,11 @@
 				]
 			},
 			{
-				// Redirect stubs: one page per article that moved from articles/ to documentation/ and per page
-				// of the former per-version EF Core API sections, so the old URLs keep working. Plain HTML copied
-				// as is (a `redirect_url` page would drop the #anchor); `src` keeps them out of the real articles/
-				// and api/ folders, they are published under articles/ and api/ all the same.
+				// Redirect stubs: one page per article that moved from articles/ to documentation/, so the
+				// old URLs keep working. Plain HTML copied as is (a `redirect_url` page would drop the
+				// #anchor); `src` keeps them out of the real articles/ folder, they are published under
+				// articles/ all the same.
 				"files": [
-					"api/**/*.html",
 					"articles/**/*.html"
 				],
 				"src": "redirects"

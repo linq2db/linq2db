@@ -7,10 +7,8 @@ is maintained with `tools/sql-demo/`.
 
 `source/redirects/` keeps old URLs working: each file there is a static HTML page that sends the browser to
 the new location, `#anchor` included, published at the path it has under `redirects/`
-(`redirects/articles/faq.html` becomes `articles/faq.html`). When a page moves or is renamed, add a stub for
-its old path; the site is on GitHub Pages, which has no server-side redirects. The stubs under
-`redirects/api/` stand for the former per-version EF Core API sections: they also pick that EF Core version
-on the new page (`?ef-core=ef3`) and drop the version prefix the old anchors had.
+(`redirects/articles/faq.html` becomes `articles/faq.html`). When an article moves or is renamed, add a stub
+for its old path; the site is on GitHub Pages, which has no server-side redirects. API pages get no stubs.
 
 ## Building locally
 
