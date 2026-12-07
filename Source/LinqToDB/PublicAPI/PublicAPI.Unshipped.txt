@@ -9,6 +9,7 @@ LinqToDB.Internal.DataProvider.PostgreSQL.PostgreSQLMappingSchema.PostgreSQL12Ma
 LinqToDB.Internal.DataProvider.PostgreSQL.PostgreSQLMappingSchema.PostgreSQL12MappingSchema.PostgreSQL12MappingSchema() -> void
 const LinqToDB.Internal.Common.ErrorHelper.DynamicColumns.Error_DynamicColumnShadowsMember = "Dynamic column name '{0}' collides with a member of '{1}', which would be resolved instead of the generated column." -> string!
 const LinqToDB.Internal.Common.ErrorHelper.DynamicColumns.Error_NoDynamicColumnsStore = "Type '{0}' has no member marked with DynamicColumnsStoreAttribute, so its initializer cannot set a dynamic column." -> string!
+const LinqToDB.Internal.Common.ErrorHelper.Error_Cte_OuterReference = "A common table expression cannot reference the query it is used in. Call AsCte() before any operator that refers to the outer query, or remove it." -> string!
 const LinqToDB.Internal.Common.ErrorHelper.Error_QueryMarkerInvoked = "{0} is a query marker and must not be invoked directly." -> string!
 LinqToDB.Internal.Common.ErrorHelper.DynamicColumns
 const LinqToDB.Internal.Common.ErrorHelper.Pivot.Error_PivotAggregateNotInline = "A pivot cell's aggregate must be written as an inline lambda; pass one built elsewhere through Cells and PivotCell.Create." -> string!

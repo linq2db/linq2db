@@ -1,6 +1,8 @@
-﻿using System.Linq.Expressions;
+﻿using System.Linq;
+using System.Linq.Expressions;
 
 using LinqToDB.Expressions;
+using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Expressions;
 using LinqToDB.Internal.SqlQuery;
 
@@ -21,6 +23,14 @@ namespace LinqToDB.Internal.Linq.Builder
 				CteAnnotationsContainer? config    = null;
 
 				var cteBody = methodCall.Arguments[0].Unwrap();
+
+				// A context reference that is not a source of the body reads the query the CTE is used in.
+				var outerReference = cteBody.Find(static e =>
+					e is ContextRefExpression { BuildContext: not CteTableContext } contextRef
+					&& !typeof(IQueryable).IsAssignableFrom(contextRef.Type));
+
+				if (outerReference != null)
+					throw new LinqToDBException(ErrorHelper.Error_Cte_OuterReference);
 
 				// Two shapes reach the expression tree:
 				//   AsCte(source)                           — 1 arg
