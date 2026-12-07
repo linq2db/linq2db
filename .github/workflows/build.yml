@@ -261,7 +261,7 @@ jobs:
         shell: pwsh
         env:
           BASE_REF: origin/${{ github.base_ref }}
-        run: ./.claude/scripts/ci-layout-annotations.ps1 -Repo . -Base $env:BASE_REF -Ref HEAD -FailOn chains
+        run: ./.claude/scripts/ci-layout-annotations.ps1 -Repo . -Base $env:BASE_REF -Ref HEAD -FailOn chains,regionBlocks
 
   # Roslyn analyzer/code-fix unit tests, both the shipped (L2DB1xxx) and the repo-internal (LINQ2DB0xxx) sets.
   # DB-free and single-TFM, so Linux is fine. Two projects because they host different Roslyn versions: the
