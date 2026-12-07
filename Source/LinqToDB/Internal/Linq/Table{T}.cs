@@ -156,6 +156,10 @@ namespace LinqToDB.Internal.Linq
 			get => _name.Server;
 			set
 			{
+				// an empty name part renders as an empty identifier; treat it as "no server" (#6614)
+				if (value?.Length == 0)
+					value = null;
+
 				if (!string.Equals(_name.Server, value, System.StringComparison.Ordinal))
 				{
 					Expression = ApplyServerName(Expression, value);
@@ -170,6 +174,10 @@ namespace LinqToDB.Internal.Linq
 			get => _name.Database;
 			set
 			{
+				// an empty name part renders as an empty identifier; treat it as "no database" (#6614)
+				if (value?.Length == 0)
+					value = null;
+
 				if (!string.Equals(_name.Database, value, System.StringComparison.Ordinal))
 				{
 					Expression = ApplyDatabaseName(Expression, value);
@@ -184,6 +192,10 @@ namespace LinqToDB.Internal.Linq
 			get => _name.Schema;
 			set
 			{
+				// an empty name part renders as an empty identifier; treat it as "no schema" (#6614)
+				if (value?.Length == 0)
+					value = null;
+
 				if (!string.Equals(_name.Schema, value, System.StringComparison.Ordinal))
 				{
 					Expression = ApplySchemaName(Expression, value);

@@ -178,5 +178,52 @@ namespace Tests.Linq
 
 			AreEqual(Parent, reset);
 		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6614")]
+		public void EmptyNamesMeanNoName([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var empty = db.GetTable<ParentWithFullName>()
+				.ServerName("")
+				.DatabaseName("")
+				.SchemaName("");
+
+			empty.ServerName.ShouldBeNull();
+			empty.DatabaseName.ShouldBeNull();
+			empty.SchemaName.ShouldBeNull();
+
+			var sql = empty.ToSqlQuery().Sql;
+			sql.ShouldNotContain("6449");
+
+			var ids = empty
+				.Select(p => p.ParentID)
+				.OrderBy(id => id)
+				.ToList();
+
+			var expected = Parent
+				.Select(p => p.ParentID)
+				.OrderBy(id => id)
+				.ToList();
+
+			ids.ShouldBe(expected);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6614")]
+		public void EmptySchemaNameInQuery([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from c in db.Child
+				where db.GetTable<Parent>().SchemaName("").Any(p => p.ParentID == c.ParentID)
+				select c;
+
+			AreEqual(
+				from c in Child
+				where Parent.Any(p => p.ParentID == c.ParentID)
+				select c,
+				query);
+		}
 	}
 }
