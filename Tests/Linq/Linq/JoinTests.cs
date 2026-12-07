@@ -894,33 +894,33 @@ namespace Tests.Linq
 
 			var expected =
 				from p in Parent
-				from name in Person
+				from n in Person
 					.Where(x => x.ID == p.ParentID)
 					.Select(x => x.FirstName)
 					.DefaultIfEmpty()
-				where string.Compare(name, "A") < 0
-				select new { p.ParentID, Name = name };
+				where string.Compare(n, "A") < 0
+				select new { p.ParentID, Name = n };
 
 			var query =
 				from p in db.Parent
-				from name in db.Person
+				from n in db.Person
 					.Where(x => x.ID == p.ParentID)
 					.Select(x => x.FirstName)
 					.DefaultIfEmpty()
-				where string.Compare(name, "A") < 0
-				select new { p.ParentID, Name = name };
+				where string.Compare(n, "A") < 0
+				select new { p.ParentID, Name = n };
 
 			// not AssertQuery: its expected side answers 0 for a comparison of a NULL string and finds no rows
 			AreEqual(expected, query);
 
 			var columnOnRight =
 				from p in db.Parent
-				from name in db.Person
+				from n in db.Person
 					.Where(x => x.ID == p.ParentID)
 					.Select(x => x.FirstName)
 					.DefaultIfEmpty()
-				where string.Compare("A", name) > 0
-				select new { p.ParentID, Name = name };
+				where string.Compare("A", n) > 0
+				select new { p.ParentID, Name = n };
 
 			AssertQuery(columnOnRight);
 		}
