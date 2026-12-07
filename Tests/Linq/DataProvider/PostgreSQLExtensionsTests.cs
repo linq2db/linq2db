@@ -289,8 +289,6 @@ namespace Tests.DataProvider
 			var result = query.ToArray();
 		}
 
-		[ActiveIssue(4562, ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "The LINQ expression could not be converted to SQL.",
-			Details = "Sql.Ext.PostgreSQL().Overlaps is not translated, as #4562 reports.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4562")]
 		public void OverlapsWithEnumArrayConverter([IncludeDataSources(TestProvName.AllPostgreSQL95Plus)] string context)
 		{
@@ -330,15 +328,15 @@ namespace Tests.DataProvider
 			{
 				bool IValueConverter.HandlesNulls => true;
 
-				LambdaExpression IValueConverter.FromProviderExpression => (StatusType[] x) => x.Select(y => (int)y).ToArray();
+				LambdaExpression IValueConverter.FromProviderExpression => (int[] x) => x.Select(y => (StatusType)y).ToArray();
 
-				LambdaExpression IValueConverter.ToProviderExpression => (int[] x) => x.Select(y => (StatusType)y).ToArray();
+				LambdaExpression IValueConverter.ToProviderExpression => (StatusType[] x) => x.Select(y => (int)y).ToArray();
 			}
 		}
 
 		enum StatusType
 		{
-			Value1,
+			Value1 = 1,
 			Value2,
 			Value3,
 			Value4,
