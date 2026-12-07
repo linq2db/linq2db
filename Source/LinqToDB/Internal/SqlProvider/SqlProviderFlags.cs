@@ -356,7 +356,7 @@ namespace LinqToDB.Internal.SqlProvider
 		/// scalar subqueries (UNION ALL, derived tables, IS NOT NULL projections) leaks alias scope and the
 		/// server raises ORA-00904 at runtime. Oracle 12+ resolves these references correctly. The flag's
 		/// "should not contain" naming reflects its role as a provider-bug constraint, not a feature toggle.
-		/// See Issue3557Case1 test.
+		/// See AssociationTests.NestedAssociationFirstOrDefaultWithNullCheck test.
 		/// </remarks>
 		[DataMember(Order = 44), DefaultValue(false)]
 		public bool IsColumnSubqueryShouldNotContainParentIsNotNull { get; set; }
@@ -560,10 +560,10 @@ namespace LinqToDB.Internal.SqlProvider
 
 		/// <summary>
 		/// When disabled, an AND-joined ON clause has each predicate that is not a plain equality of two non-literal
-		/// expressions moved out of ON: for an INNER JOIN it goes to WHERE; for a LEFT JOIN one depending only on the
-		/// outer side goes to WHERE, one depending only on the joined subtree is pushed into a wrapped derived table,
-		/// and one referencing both join inputs has to stay in ON. An ON clause that is itself a disjunction is left
-		/// untouched.
+		/// expressions moved out of ON: for an INNER JOIN it goes to WHERE; for a LEFT JOIN one that does not depend on
+		/// the outer side is pushed into a derived table wrapping the joined source, unless the joined side has a nested
+		/// RIGHT/FULL join or the predicate reads a nested join's table. Any other LEFT JOIN predicate stays in ON, where
+		/// the provider may reject it. An ON clause that is itself a disjunction is left untouched.
 		/// <code>
 		/// FROM T1 INNER JOIN T2 ON t1.field1 == t2.field1 AND t1.field2 == t2.field2 AND t1.field3 > 10
 		/// -- with flag:
@@ -805,6 +805,22 @@ namespace LinqToDB.Internal.SqlProvider
 		[DataMember(Order = 84)]
 		public int MaxCombinedCommandParameters { get; set; }
 
+		/// <summary>
+		/// Indicates that <see cref="IsMultiStatementBatchSupported"/> holds only for some connection strings (MySql.Data with
+		/// <c>AllowBatch=false</c> rejects several statements in one command), so statements are combined only where
+		/// <see cref="LinqOptions.UseCombinedCommands"/> asks for it and never because a <c>QueryBatch</c> requests it.
+		/// Default: <see langword="false"/>.
+		/// </summary>
+		[DataMember(Order = 85)]
+		public bool IsMultiStatementBatchConnectionDependent { get; set; }
+
+		/// <summary>
+		/// Indicates that a subquery in a column needs its enclosing <c>SELECT</c> to have a <c>FROM</c> clause: the provider
+		/// rejects <c>SELECT (SELECT ...)</c> on its own. Default: <see langword="false"/>.
+		/// </summary>
+		[DataMember(Order = 86)]
+		public bool IsFromRequiredForSubQueryColumn { get; set; }
+
 		public bool GetAcceptsTakeAsParameterFlag(SelectQuery selectQuery)
 		{
 			return AcceptsTakeAsParameter || (AcceptsTakeAsParameterIfSkip && selectQuery.Select.SkipValue != null);
@@ -911,6 +927,8 @@ namespace LinqToDB.Internal.SqlProvider
 				^ MaxCombinedCommandLength                             .GetHashCode()
 				^ MaxStatementsPerCombinedGroup                        .GetHashCode()
 				^ MaxCombinedCommandParameters                         .GetHashCode()
+				^ IsMultiStatementBatchConnectionDependent             .GetHashCode()
+				^ IsFromRequiredForSubQueryColumn                      .GetHashCode()
 				^ CustomFlags.Aggregate(0, (hash, flag) => StringComparer.Ordinal.GetHashCode(flag) ^ hash);
 	}
 
@@ -999,6 +1017,8 @@ namespace LinqToDB.Internal.SqlProvider
 				&& MaxCombinedCommandLength                              == other.MaxCombinedCommandLength
 				&& MaxStatementsPerCombinedGroup                         == other.MaxStatementsPerCombinedGroup
 				&& MaxCombinedCommandParameters                          == other.MaxCombinedCommandParameters
+				&& IsMultiStatementBatchConnectionDependent              == other.IsMultiStatementBatchConnectionDependent
+				&& IsFromRequiredForSubQueryColumn                       == other.IsFromRequiredForSubQueryColumn
 				&& CustomFlags.SetEquals(other.CustomFlags);
 		}
 		#endregion
