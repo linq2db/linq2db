@@ -35,6 +35,11 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 		bool                              _isSingleConvert;
 		List<int>?                        _materializedArgumentSlots;
 
+		// Where a pivot terminal may stand: its cells need an object to land in, so it must be a member value, a
+		// constructor argument or a lambda body, possibly through a conversion.
+		Expression?                       _terminalSlot;
+		ReadOnlyCollection<Expression>?   _terminalSlots;
+
 		public IDataContext  DataContext   => _dataContext;
 		public MappingSchema MappingSchema => _dataContext.MappingSchema;
 
@@ -79,6 +84,8 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 
 			_materializedArgumentSlots = null;
 			_parameterValues           = null;
+			_terminalSlot              = null;
+			_terminalSlots             = null;
 
 			_allowedParameters?.Clear();
 
@@ -116,6 +123,18 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 			if (node.Method.IsSqlPropertyMethod)
 			{
 				return HandleSqlProperty(node);
+			}
+
+			// The terminal is reached first, top-down, and consumes its chain; any other pivot call reached here has none.
+			if (PivotExpander.IsPivotCall(node))
+			{
+				if (!PivotExpander.IsTerminal(node))
+					throw new LinqToDBException(ErrorHelper.Pivot.Error_PivotNoTerminal);
+
+				if (!_isSingleConvert && !IsTerminalSlot(node))
+					throw new LinqToDBException(string.Format(CultureInfo.InvariantCulture, ErrorHelper.Pivot.Error_PivotTerminalNotAMember, node.Method.Name));
+
+				return Visit(PivotExpander.Expand(node, this));
 			}
 
 			if (string.Equals(node.Method.Name, "Compile", StringComparison.Ordinal) &&
@@ -157,6 +176,11 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 				return Visit(newNode);
 			}
 
+			if (ConvertRawSqlString(node) is { } formattableCall)
+			{
+				return Visit(formattableCall);
+			}
+
 			var dependentParameters = SqlQueryDependentAttributeHelper.GetQueryDependentAttributes(node.Method);
 
 			if (dependentParameters != null)
@@ -190,7 +214,9 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 						var argument = arguments[i];
 						if (argument.NodeType != ExpressionType.Constant)
 						{
-							var newArgument = attr.PrepareForCache(argument, this);
+							var newArgument = attr is SqlQueryDependentFormatAttribute
+								? PrepareFormattableString(argument)
+								: attr.PrepareForCache(argument, this);
 
 							// A dependent argument taken from a compiled query's own arguments cannot be
 							// evaluated while ps is a free parameter, so it would reach the SQL as a parameter
@@ -198,7 +224,7 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 							// materialise it here; CompiledTable carries the same values in its cache key.
 							// Resolved against newArgument rather than argument: PrepareForCache rebuilds a
 							// params array when any element folds, and leaves the ps-reading elements in place.
-							if (_parameterValues != null)
+							if (_parameterValues != null && attr is not SqlQueryDependentFormatAttribute)
 							{
 								var resolved = ResolveCompiledQueryArguments(newArgument);
 
@@ -228,6 +254,85 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 				}
 
 				return node;
+			}
+
+			// FromSql(sql, parameters) and Sql.Expr(sql, parameters) are their FormattableString overloads over
+			// FormattableStringFactory.Create(sql.Format, parameters), so both overloads reach the cache in one shape.
+			MethodCallExpression? ConvertRawSqlString(MethodCallExpression node)
+			{
+				if (!node.Method.IsGenericMethod)
+					return null;
+
+				var definition = node.Method.GetGenericMethodDefinition();
+
+				MethodInfo formattableMethod;
+
+				if (definition == Methods.LinqToDB.FromSqlRaw)
+					formattableMethod = Methods.LinqToDB.FromSqlFormattable;
+				else if (definition == Methods.LinqToDB.SqlExt.ExprRaw)
+					formattableMethod = Methods.LinqToDB.SqlExt.ExprFormattable;
+				else
+					return null;
+
+				// sql and parameters are the last two arguments of both methods
+				var sql       = node.Arguments[^2];
+				var arguments = node.Arguments.Take(node.Arguments.Count - 2).ToList();
+
+				// a format read from a compiled query's arguments is resolved later, with the FormattableString's format
+				arguments.Add(IsCompilable(sql)
+					? FormattableStringHelper.CreateExpression(((RawSqlString)EvaluateExpression(sql)!).Format, node.Arguments[^1])
+					: FormattableStringHelper.CreateExpression(Expression.Property(sql, nameof(RawSqlString.Format)), node.Arguments[^1]));
+
+				return Expression.Call(formattableMethod.MakeGenericMethod(node.Method.GetGenericArguments()), arguments);
+			}
+
+			// Only the format shapes the SQL, so only the format is evaluated; the arguments stay
+			// expressions and become parameters as they would in the outer query.
+			Expression PrepareFormattableString(Expression argument)
+			{
+				if (FormattableStringHelper.TrySplit(argument, out var format, out var arguments))
+				{
+					if (format.NodeType == ExpressionType.Constant)
+						return argument;
+
+					var resolvedFormat = ResolveCompiledQueryArguments(format);
+
+					if (!IsCompilable(resolvedFormat))
+						return argument;
+
+					if (!ReferenceEquals(resolvedFormat, format))
+						RecordMaterializedArgumentSlots(format);
+
+					return FormattableStringHelper.CreateExpression((string)EvaluateExpression(resolvedFormat)!, arguments);
+				}
+
+				var resolvedArgument = ResolveCompiledQueryArguments(argument);
+
+				if (IsCompilable(resolvedArgument) && EvaluateExpression(resolvedArgument) is FormattableString formattable)
+				{
+					// Outside a compiled query expose runs per execution, so the values can be baked.
+					if (_parameterValues == null)
+						return FormattableStringHelper.CreateExpression(formattable);
+
+					if (!ReferenceEquals(resolvedArgument, argument))
+						RecordMaterializedArgumentSlots(argument);
+
+					// A compiled query reuses this build for any Equals-equal argument values (1.0m and 1.00m, one
+					// instant at two offsets) and for every value of a captured array it does not key on, so the
+					// values are read from the argument expression rather than baked.
+					var source = FormattableStringHelper.GetArgumentsExpression(argument, out var fromArray);
+
+					// A null argument has no type to read it as. It is read, and fails to translate as on master, only from
+					// a closure-captured array, which master read per call. A keyed source bakes it, and so does a captured
+					// FormattableString, which master baked whole. A source that also reads a captured value (args ?? captured)
+					// is not keyed on that value.
+					var keyed = !ReferenceEquals(ResolveCompiledQueryArguments(source), source)
+						&& source.Find(static e => e is MemberExpression { Expression: null or ConstantExpression }) == null;
+
+					return FormattableStringHelper.CreateExpression(formattable, source, readNulls: fromArray && !keyed);
+				}
+
+				return argument;
 			}
 
 			Expression HandleSqlProperty(MethodCallExpression node)
@@ -295,11 +400,8 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 							var evaluated = EvaluateExpression(argument);
 							if (evaluated is Expression evaluatedExpr)
 							{
-								if (evaluatedArgs == null)
-								{
-									evaluatedArgs ??= node.Arguments.ToArray();
-									evaluatedArgs[i] = evaluatedExpr;
-								}
+								evaluatedArgs ??= node.Arguments.ToArray();
+								evaluatedArgs[i] = evaluatedExpr;
 							}
 						}
 					}
@@ -358,7 +460,7 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 			return null;
 		}
 
-		void RecordMaterializedArgumentSlots(Expression materialized)
+		internal void RecordMaterializedArgumentSlots(Expression materialized)
 		{
 			materialized.Visit(this, static (visitor, e) =>
 			{
@@ -376,7 +478,7 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 
 		// Substitutes the compiled query's argument array with its values, so an expression reading them can be
 		// evaluated. Returns the expression unchanged when it reads nothing from the array.
-		Expression ResolveCompiledQueryArguments(Expression expression)
+		internal Expression ResolveCompiledQueryArguments(Expression expression)
 		{
 			if (_parameterValues == null)
 				return expression;
@@ -408,7 +510,7 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 			return null;
 		}
 
-		object? EvaluateExpression(Expression? expression)
+		internal object? EvaluateExpression(Expression? expression)
 		{
 			if (expression == null)
 				return null;
@@ -642,7 +744,20 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 				{
 					if (EvaluateExpression(test) is bool testValue)
 					{
-						return Visit(testValue ? node.IfTrue : node.IfFalse);
+						var branch = testValue ? node.IfTrue : node.IfFalse;
+
+						if (!IsTerminalSlot(node))
+							return Visit(branch);
+
+						// The chosen branch stands where the conditional stood.
+						var saveSlot  = _terminalSlot;
+						_terminalSlot = branch;
+
+						var newNode = Visit(branch);
+
+						_terminalSlot = saveSlot;
+
+						return newNode;
 					}
 				}
 
@@ -843,12 +958,32 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 
 			_allowedParameters.Push(node.Parameters);
 
+			var saveSlot  = _terminalSlot;
+			_terminalSlot = node.Body;
+
 			var newNode = base.VisitLambda(node);
+
+			_terminalSlot = saveSlot;
 
 			_allowedParameters.Pop();
 
 			return newNode;
 		}
+
+		protected override MemberAssignment VisitMemberAssignment(MemberAssignment node)
+		{
+			var saveSlot  = _terminalSlot;
+			_terminalSlot = node.Expression;
+
+			var newNode = base.VisitMemberAssignment(node);
+
+			_terminalSlot = saveSlot;
+
+			return newNode;
+		}
+
+		bool IsTerminalSlot(Expression node)
+			=> ReferenceEquals(node, _terminalSlot) || _terminalSlots?.Contains(node) == true;
 
 		protected override Expression VisitConstant(ConstantExpression node)
 		{
@@ -887,6 +1022,18 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 				}
 			}
 
+			if (node.NodeType is ExpressionType.Convert or ExpressionType.ConvertChecked or ExpressionType.TypeAs && IsTerminalSlot(node))
+			{
+				var saveSlot  = _terminalSlot;
+				_terminalSlot = node.Operand;
+
+				var newNode = base.VisitUnary(node);
+
+				_terminalSlot = saveSlot;
+
+				return newNode;
+			}
+
 			switch (node.NodeType)
 			{
 				case ExpressionType.ArrayLength:
@@ -908,6 +1055,11 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 
 		protected override Expression VisitBinary(BinaryExpression node)
 		{
+			// An assignment target must stay writeable, so VisitIndex's getter rewrite cannot apply to it
+			// (the dynamic-column setter built in EntityDescriptor assigns through the storage indexer).
+			if (node.NodeType == ExpressionType.Assign && node.Left is IndexExpression index)
+				return node.Update(base.VisitIndex(index), node.Conversion, Visit(node.Right));
+
 			if (node.Method != null)
 			{
 				var convertedMember = _memberConverter.Convert(node, _convertContext, out var handled);
@@ -971,13 +1123,40 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 			return newNode;
 		}
 
+		// The compiler never emits IndexExpression, so it is rewritten into the compiler's shape for the same source
+		// (ArrayIndex, Array.Get or the indexer getter call). It survives only as an Assign target (VisitBinary) and in
+		// branches expose leaves unvisited (#6138), which is what PathVisitor's and EqualsToVisitor's Index arms are for.
+		protected override Expression VisitIndex(IndexExpression node)
+		{
+			if (node.Indexer == null)
+			{
+				if (node.Arguments.Count == 1)
+					return Visit(Expression.ArrayIndex(node.Object!, node.Arguments[0]));
+
+				return Visit(Expression.ArrayIndex(node.Object!, node.Arguments));
+			}
+
+			var getter = node.Indexer.GetGetMethod(true);
+			if (getter != null)
+				return Visit(Expression.Call(node.Object, getter, node.Arguments));
+
+			return base.VisitIndex(node);
+		}
+
 		protected override Expression VisitNew(NewExpression node)
 		{
 			var newNode = ConvertNew(node);
 			if (newNode != null)
 				return Visit(newNode);
 
-			return base.VisitNew(node);
+			var saveSlots  = _terminalSlots;
+			_terminalSlots = node.Arguments;
+
+			var result = base.VisitNew(node);
+
+			_terminalSlots = saveSlots;
+
+			return result;
 		}
 
 		Expression? ConvertNew(NewExpression pi)

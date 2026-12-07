@@ -34,6 +34,42 @@ namespace LinqToDB.CommandLine.Commands.Scaffold
 			// processed on controller level already
 			options.Remove(General.Import);
 
+			// target language selection
+			options.Remove(General.TargetLanguage, out var languageValue);
+			var language = string.Equals((string?)languageValue, "f#", StringComparison.Ordinal) ? LanguageProviders.FSharp : LanguageProviders.CSharp;
+
+			// F# is emitted through the AST code path only; the T4 template mode is C#-only
+			if (language == LanguageProviders.FSharp
+				&& options.TryGetValue(General.OptionsTemplate, out var templateValue) && templateValue is "t4")
+			{
+				await environment.Error.WriteLineAsync("F# generation (--target-language f#) is not supported together with the T4 template mode (-t t4).").ConfigureAwait(false);
+				return StatusCodes.INVALID_ARGUMENTS;
+			}
+
+			// reject options that don't apply to the selected target language (fail fast, don't silently ignore)
+			if (language == LanguageProviders.FSharp)
+			{
+				var hasUnsupported = false;
+				foreach (var option in options)
+				{
+					var specified = option.Key;
+
+					// a C#-only option is accepted with the value F# generation uses anyway
+					if (!specified.Languages.HasFlag(TargetLanguages.FSharp) && (specified.FSharpValue == null || !Equals(option.Value, specified.FSharpValue)))
+					{
+						var message = specified.FSharpValue == null
+							? $"Option '--{specified.Name}' is not supported for target language F#."
+							: $"Option '--{specified.Name}' accepts only value '{specified.FSharpValueText}' for target language F#.";
+
+						await environment.Error.WriteLineAsync(message).ConfigureAwait(false);
+						hasUnsupported = true;
+					}
+				}
+
+				if (hasUnsupported)
+					return StatusCodes.INVALID_ARGUMENTS;
+			}
+
 			// scaffold settings object initialization
 			var settings = ProcessScaffoldOptions(options);
 			if (settings == null)
@@ -55,6 +91,7 @@ namespace LinqToDB.CommandLine.Commands.Scaffold
 			var provider     = providerName switch
 			{
 				DatabaseType.Access          => ProviderName.Access,
+				DatabaseType.AccessLibRed    => ProviderName.AccessLibRed,
 				DatabaseType.DB2             => ProviderName.DB2,
 				DatabaseType.Firebird        => ProviderName.Firebird,
 				DatabaseType.Informix        => ProviderName.Informix,
@@ -106,11 +143,12 @@ namespace LinqToDB.CommandLine.Commands.Scaffold
 			}
 
 			// perform scaffolding
-			return Scaffold(settings, interceptors, provider, providerLocation, connectionString, additionalConnectionString, output, overwrite);
+			return Scaffold(settings, language, interceptors, provider, providerLocation, connectionString, additionalConnectionString, output, overwrite);
 		}
 
 		private int Scaffold(
 			ScaffoldOptions       settings,
+			ILanguageProvider     language,
 			ScaffoldInterceptors? interceptors,
 			string                provider,
 			string?               providerLocation,
@@ -124,8 +162,6 @@ namespace LinqToDB.CommandLine.Commands.Scaffold
 			if (dc == null)
 				return StatusCodes.EXPECTED_ERROR;
 
-			var language = LanguageProviders.CSharp;
-
 			var legacyProvider   = new LegacySchemaProvider(dc, settings.Schema, language);
 			ISchemaProvider      schemaProvider       = legacyProvider;
 			ITypeMappingProvider typeMappingsProvider = legacyProvider;
@@ -137,7 +173,7 @@ namespace LinqToDB.CommandLine.Commands.Scaffold
 				typeMappingsProvider     = new AggregateTypeMappingsProvider(legacyProvider, secondLegacyProvider);
 			}
 
-			var generator  = new Scaffolder(LanguageProviders.CSharp, HumanizerNameConverter.Instance, settings, interceptors);
+			var generator  = new Scaffolder(language, HumanizerNameConverter.Instance, settings, interceptors);
 			var dataModel  = generator.LoadDataModel(schemaProvider, typeMappingsProvider);
 			var sqlBuilder = dc.DataProvider.CreateSqlBuilder(dc.MappingSchema, dc.Options);
 			var files      = generator.GenerateCodeModel(
@@ -169,6 +205,9 @@ namespace LinqToDB.CommandLine.Commands.Scaffold
 
 		private static readonly IEnumerable<string> SapHanaProbePathes =
 		[
+#if NET10_0_OR_GREATER
+			@"v10.0\Sap.Data.Hana.Net.v10.0.dll",
+#endif
 #if NET8_0_OR_GREATER
 			@"v8.0\Sap.Data.Hana.Net.v8.0.dll",
 #endif
@@ -284,7 +323,7 @@ Probed locations: {string.Join(", ", clientRoots)}.
 Possible reasons:
 1. HDB client not installed => install HDB client for .net core
 2. HDB architecture doesn't match process architecture => install the matching x86 or x64 variant of linq2db.cli (see 'dotnet linq2db help' for instructions)
-3. HDB client installed at custom location => specify path to Sap.Data.Hana.Net.v8.0.dll, Sap.Data.Hana.Net.v6.0.dll or Sap.Data.Hana.Core.v2.1.dll using '--provider-location <path_to_assembly>' option");
+3. HDB client installed at custom location => specify path to Sap.Data.Hana.Net.v10.0.dll (.NET 10+), Sap.Data.Hana.Net.v8.0.dll, Sap.Data.Hana.Net.v6.0.dll or Sap.Data.Hana.Core.v2.1.dll using '--provider-location <path_to_assembly>' option");
 							return null;
 						}
 					}
@@ -366,6 +405,18 @@ Install the x86 variant of linq2db.cli (see 'dotnet linq2db help' for instructio
 						// to simplify things for caller (no need to detect connection type)
 						// returned connection should be OLE DB and additional - ODBC
 						returnSecondary     = isSecondaryOleDb;
+					}
+
+					break;
+				}
+				case ProviderName.AccessLibRed:
+				{
+					// the managed engine reads both file formats through one provider, so there is no
+					// second transport to merge a schema with
+					if (additionalConnectionString != null)
+					{
+						Console.Error.WriteLine("'--additional-connection' is not supported for the LibRed provider: it reads the whole schema itself.");
+						return null;
 					}
 
 					break;

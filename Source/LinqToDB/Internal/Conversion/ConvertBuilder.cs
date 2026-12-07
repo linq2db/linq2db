@@ -11,6 +11,7 @@ using LinqToDB.Common;
 using LinqToDB.Expressions;
 using LinqToDB.Internal.Expressions;
 using LinqToDB.Internal.Extensions;
+using LinqToDB.Internal.Reflection;
 using LinqToDB.Mapping;
 
 namespace LinqToDB.Internal.Conversion
@@ -33,7 +34,7 @@ namespace LinqToDB.Internal.Conversion
 
 		static Expression? GetCtor(Type from, Type to, Expression p)
 		{
-			var ctor = to.GetConstructor(new[] { from });
+			var ctor = to.GetConstructorCoercing(from);
 
 			if (ctor == null)
 				return null;
@@ -51,7 +52,7 @@ namespace LinqToDB.Internal.Conversion
 			if (!from.IsNullableType || to != from.UnwrapNullableType())
 				return null;
 
-			var mi = from.GetMethod("GetValueOrDefault", BindingFlags.Instance | BindingFlags.Public, null, [], null);
+			var mi = from.GetMethodEx("GetValueOrDefault", BindingFlags.Instance | BindingFlags.Public);
 
 			if (mi == null)
 				return null;
@@ -79,8 +80,8 @@ namespace LinqToDB.Internal.Conversion
 		static Expression? GetOperator(Type from, Type to, Expression p)
 		{
 			var op =
-				to.GetMethodEx("op_Implicit", from) ??
-				to.GetMethodEx("op_Explicit", from);
+				to.GetMethodCoercing("op_Implicit", from) ??
+				to.GetMethodCoercing("op_Explicit", from);
 
 			if (op != null)
 			{
@@ -178,8 +179,16 @@ namespace LinqToDB.Internal.Conversion
 			if (to != typeof(string) || from.IsNullableType)
 				return null;
 
+			var invariant = Expression.Property(null, typeof(CultureInfo), nameof(CultureInfo.InvariantCulture));
+
+			// object has no ToString(IFormatProvider): format a boxed value with the invariant culture instead of the
+			// parameterless ToString(), which uses the current culture ("1,5" under de-DE). Boxed dates do not go through
+			// the schema's DateTime/DateOnly converters.
+			if (from == typeof(object))
+				return Expression.Call(Methods.System.Convert_ObjectToString, p, invariant);
+
 			var mi = from.GetMethodEx("ToString", ToStringInvariantArgTypes);
-			return mi != null ? Expression.Call(p, mi, Expression.Property(null, typeof(CultureInfo), nameof(CultureInfo.InvariantCulture))) : null;
+			return mi != null ? Expression.Call(p, mi, invariant) : null;
 		}
 
 		static Expression? GetToString(Type from, Type to, Expression p)

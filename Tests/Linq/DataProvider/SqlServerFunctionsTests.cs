@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -199,7 +199,6 @@ namespace Tests.DataProvider
 			db.LastQuery!.ShouldContain("CONVERT(decimal,");
 		}
 
-		[ActiveIssue(5810)]
 		[Test]
 		public void ConvertTest3([IncludeDataSources(TestProvName.AllSqlServer)] string context)
 		{
@@ -210,7 +209,6 @@ namespace Tests.DataProvider
 			db.LastQuery!.ShouldContain("CONVERT(nvarchar(10),");
 		}
 
-		[ActiveIssue(5810)]
 		[Test]
 		public void ConvertTest4([IncludeDataSources(TestProvName.AllSqlServer)] string context)
 		{
@@ -279,7 +277,6 @@ namespace Tests.DataProvider
 			db.LastQuery!.ShouldContain("CONVERT(nvarchar(10),");
 		}
 
-		[ActiveIssue(5810)]
 		[Test]
 		public void ConvertWithStyleTest4([IncludeDataSources(TestProvName.AllSqlServer)] string context)
 		{

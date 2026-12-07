@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
@@ -302,7 +302,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		public void MutiplySelect12([DataSources(false, TestProvName.AllAccess, TestProvName.AllDB2)] string context)
+		public void MutiplySelect12([DataSources(false, TestProvName.AllNativeAccess, TestProvName.AllDB2)] string context)
 		{
 			using var db = GetDataContext(context);
 			var q =
@@ -1393,7 +1393,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllAccess, ProviderName.Firebird25, TestProvName.AllMySql57, ProviderName.SqlCe, TestProvName.AllSybase, ErrorMessage = ErrorHelper.Error_RowNumber)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllNativeAccess, ProviderName.Firebird25, TestProvName.AllMySql57, ProviderName.SqlCe, TestProvName.AllSybase, ErrorMessage = ErrorHelper.Error_RowNumber)]
 		public void SelectWithIndexer([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
@@ -1407,7 +1407,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllAccess, ProviderName.Firebird25, TestProvName.AllMySql57, ProviderName.SqlCe, TestProvName.AllSybase, ErrorMessage = ErrorHelper.Error_RowNumber)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllNativeAccess, ProviderName.Firebird25, TestProvName.AllMySql57, ProviderName.SqlCe, TestProvName.AllSybase, ErrorMessage = ErrorHelper.Error_RowNumber)]
 		public void SelectWithIndexerAfterGroupBy([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
@@ -1423,7 +1423,7 @@ namespace Tests.Linq
 
 		[Test]
 		[ThrowsForProvider(typeof(LinqToDBException), ErrorMessage = ErrorHelper.Error_OrderByRequiredForIndexing)]
-		public void SelectWithIndexerNoOrder([DataSources(TestProvName.AllAccess, ProviderName.Firebird25, TestProvName.AllMySql57, ProviderName.SqlCe, TestProvName.AllSybase)] string context)
+		public void SelectWithIndexerNoOrder([DataSources(TestProvName.AllNativeAccess, ProviderName.Firebird25, TestProvName.AllMySql57, ProviderName.SqlCe, TestProvName.AllSybase)] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1435,7 +1435,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllAccess, ProviderName.Firebird25, TestProvName.AllMySql57, ProviderName.SqlCe, TestProvName.AllSybase, ErrorMessage = ErrorHelper.Error_RowNumber)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllNativeAccess, ProviderName.Firebird25, TestProvName.AllMySql57, ProviderName.SqlCe, TestProvName.AllSybase, ErrorMessage = ErrorHelper.Error_RowNumber)]
 		public void SelectWithIndexerOrderByNulls(
 			[DataSources] string context,
 			[Values(Sql.NullsPosition.First, Sql.NullsPosition.Last)] Sql.NullsPosition nulls,
@@ -1456,7 +1456,30 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		public class Table1788
+		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllNativeAccess, ProviderName.Firebird25, TestProvName.AllMySql57, ProviderName.SqlCe, TestProvName.AllSybase, ErrorMessage = ErrorHelper.Error_RowNumber)]
+		public void SelectWithIndexerAfterGroupJoin([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			// The ordering is placed before the GroupJoin; the index must still be numbered by it.
+			var groupJoin =
+				from p in db.Parent.OrderByDescending(x => x.ParentID)
+				join c in db.Child on p.ParentID equals c.ParentID into cs
+				select new
+				{
+					p.ParentID,
+					Cnt = cs.Count(),
+				};
+
+			var query = groupJoin
+				.Select((x, idx) => new { x.ParentID, Index = idx })
+				.Where(x => x.Index >= 0);
+
+			AssertQuery(query);
+		}
+
+		public class NullableLeftJoinTable
 		{
 			[PrimaryKey]
 			public int Id { get; set; }
@@ -1464,9 +1487,9 @@ namespace Tests.Linq
 			[Column]
 			public int Value1 { get; set; }
 
-			public static Table1788[] Seed()
+			public static NullableLeftJoinTable[] Seed()
 			{
-				return new Table1788[]
+				return new NullableLeftJoinTable[]
 				{
 					new () { Id = 1, Value1 = 11 },
 					new () { Id = 2, Value1 = 22 },
@@ -1475,11 +1498,11 @@ namespace Tests.Linq
 			}
 		}
 
-		[Test]
-		public void Issue1788Test1([DataSources] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1788")]
+		public void ToNullableHasValueOverLeftJoin([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
-			using var table = db.CreateLocalTable(Table1788.Seed());
+			using var table = db.CreateLocalTable(NullableLeftJoinTable.Seed());
 			var results =
 					from p in table
 					from l in table.LeftJoin(l => l.Id == p.Id + 1)
@@ -1503,11 +1526,11 @@ namespace Tests.Linq
 				results);
 		}
 
-		[Test]
-		public void Issue1788Test2([DataSources] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1788")]
+		public void ToNullableNotNullCompareOverLeftJoin([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
-			using var table = db.CreateLocalTable(Table1788.Seed());
+			using var table = db.CreateLocalTable(NullableLeftJoinTable.Seed());
 			var results =
 					from p in table
 					from l in table.LeftJoin(l => l.Id == p.Id + 1)
@@ -1531,11 +1554,11 @@ namespace Tests.Linq
 				results);
 		}
 
-		[Test]
-		public void Issue1788Test3([DataSources] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1788")]
+		public void NullableCastNotNullCompareOverLeftJoin([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
-			using var table = db.CreateLocalTable(Table1788.Seed());
+			using var table = db.CreateLocalTable(NullableLeftJoinTable.Seed());
 			var results =
 					from p in table
 					from l in table.LeftJoin(l => l.Id == p.Id + 1)
@@ -1561,11 +1584,11 @@ namespace Tests.Linq
 				results);
 		}
 
-		[Test]
-		public void Issue1788Test4([DataSources] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1788")]
+		public void NullableCastHasValueOverLeftJoin([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
-			using var table = db.CreateLocalTable(Table1788.Seed());
+			using var table = db.CreateLocalTable(NullableLeftJoinTable.Seed());
 			var results =
 					from p in table
 					from l in table.LeftJoin(l => l.Id == p.Id + 1)
@@ -1744,7 +1767,7 @@ namespace Tests.Linq
 		{
 			using var db = GetDataContext(context);
 			using var table = db.CreateLocalTable(SelectExpressionTable.Data);
-			Assert.Throws<InvalidOperationException>(() => table.Take(1).Select(_ => Wrap3(new Guid("b3d9b51c89f9442a893bcd8a6f667d37")) != Wrap3(new Guid("61efdcd4659d41e8910c506a9c2f31c5"))).SingleOrDefault());
+			Assert.That(() => table.Take(1).Select(_ => Wrap3(new Guid("b3d9b51c89f9442a893bcd8a6f667d37")) != Wrap3(new Guid("61efdcd4659d41e8910c506a9c2f31c5"))).SingleOrDefault(), Throws.TypeOf<InvalidOperationException>());
 		}
 
 		[Test]
@@ -1786,41 +1809,41 @@ namespace Tests.Linq
 		}
 
 		[Table]
-		sealed class Table860_1
+		sealed class NestedAssocRoot
 		{
 			[Column] public int Id  { get; set; }
 			[Column] public int bId { get; set; }
 
-			[Association(ThisKey = nameof(bId), OtherKey = nameof(Table860_2.Id))]
-			public IList<Table860_2> Table2 { get; set; } = null!;
+			[Association(ThisKey = nameof(bId), OtherKey = nameof(NestedAssocMiddle.Id))]
+			public IList<NestedAssocMiddle> Table2 { get; set; } = null!;
 		}
 
 		[Table]
-		sealed class Table860_2
+		sealed class NestedAssocMiddle
 		{
 			[Column] public int Id  { get; set; }
 			[Column] public int cId { get; set; }
 
-			[Association(ThisKey = nameof(cId), OtherKey = nameof(Table860_3.Id))]
-			public Table860_3? Table3 { get; set; }
+			[Association(ThisKey = nameof(cId), OtherKey = nameof(NestedAssocLeaf.Id))]
+			public NestedAssocLeaf? Table3 { get; set; }
 		}
 
 		[Table]
-		sealed class Table860_3
+		sealed class NestedAssocLeaf
 		{
 			[Column] public int     Id   { get; set; }
 			[Column] public string? Prop { get; set; }
 		}
 
-		[Test]
-		public void Issue860Test([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/860")]
+		public void AnyOverNullCheckedAssociationCollection([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
 			using (var db = GetDataContext(context))
-			using (db.CreateLocalTable<Table860_1>())
-			using (db.CreateLocalTable<Table860_2>())
-			using (db.CreateLocalTable<Table860_3>())
+			using (db.CreateLocalTable<NestedAssocRoot>())
+			using (db.CreateLocalTable<NestedAssocMiddle>())
+			using (db.CreateLocalTable<NestedAssocLeaf>())
 			{
-				var q = db.GetTable<Table860_1>()
+				var q = db.GetTable<NestedAssocRoot>()
 					.Where(it => (
 						(it.Table2 == null)
 							? null
@@ -1871,7 +1894,7 @@ namespace Tests.Linq
 
 		#endregion
 
-		#region SequentialAccess (#2116)
+		#region SequentialAccess
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/2116")]
 		public void SequentialAccessTest([DataSources] string context)
 		{
@@ -1920,7 +1943,7 @@ namespace Tests.Linq
 		public void SequentialAccessTest_CacheKey([DataSources] string context)
 		{
 			// Warm the query cache for this configuration with OptimizeForSequentialAccess OFF (random column-access plan).
-			// Exception: on the SqlServer .SA lane the factory forces the option ON for every context, so the warm-up there
+			// Exception: on the SqlServer.CS lane the factory forces the option ON for every context, so the warm-up there
 			// is already a sequential-access plan and the divergence below is exercised by the other [DataSources] providers.
 			using (var db = GetDataContext(context))
 				AreEqual(InheritanceParent, db.InheritanceParent);
@@ -1937,7 +1960,7 @@ namespace Tests.Linq
 
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Sybase.Error_JoinToDerivedTableWithTakeInvalid)]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4520")]
-		public void Issue4520Test([DataSources] string context)
+		public void SubqueryScalarComparisonInProjection([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1951,10 +1974,8 @@ namespace Tests.Linq
 				.ToList();
 		}
 
-		#region Issue 3372
-
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/3372")]
-		public void Issue3372Test1([DataSources] string context)
+		public void ConditionalAnonymousProjectionOverAssociationLastName([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1973,7 +1994,7 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/3372")]
-		public void Issue3372Test2([DataSources] string context)
+		public void ConditionalAnonymousProjectionOverAssociationMiddleName([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1990,10 +2011,9 @@ namespace Tests.Linq
 
 			Assert.That(query.GetSelectQuery().Select.Columns, Has.Count.EqualTo(3));
 		}
-		#endregion
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4198")]
-		public void Issue4198Test([DataSources] string context)
+		public void CastToSameTypeInProjectionThenFilter([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -2005,33 +2025,34 @@ namespace Tests.Linq
 			var r = q.Count();
 		}
 
-		#region 4199
-		[ActiveIssue]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4199")]
-		public void Issue4199Test1([DataSources] string context)
+		public void InterfaceCastToImplicitImplementationInProjection([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
-			var q = db.GetTable<IUserAccount>().Select(a => new
+			IQueryable<IUserAccount> table = db.GetTable<UserAccountImplicit>();
+
+			var q = table.Select(a => new
 			{
 				Account = (UserAccountImplicit)a
 			}).Where(cwa => cwa.Account.ID == 1);
 
-			var r = q.Count();
+			q.Count().ShouldBe(1);
 		}
 
-		[ActiveIssue]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4199")]
-		public void Issue4199Test2([DataSources] string context)
+		public void InterfaceCastToExplicitImplementationInProjection([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
-			var q = db.GetTable<IUserAccount>().Select(a => new
+			IQueryable<IUserAccount> table = db.GetTable<UserAccountExplicit>();
+
+			var q = table.Select(a => new
 			{
 				Account = (UserAccountExplicit)a
 			}).Where(cwa => cwa.Account.ID == 1);
 
-			var r = q.Count();
+			q.Count().ShouldBe(1);
 		}
 
 		[Table("Person")]
@@ -2055,38 +2076,36 @@ namespace Tests.Linq
 		{
 			public int ID { get; }
 		}
-		#endregion
 
-		sealed record NullableIssue4200Record(int? Id);
+		sealed record NullableIdRecord(int? Id);
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4200")]
-		public void Issue4200Test([DataSources] string context)
+		public void NullableCtorParameterRecordContainsFilter([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
 			int[] parentIds = { 1, 2, 3 };
 
-			var result = db.Person.Select(a => new NullableIssue4200Record(a.ID))
+			var result = db.Person.Select(a => new NullableIdRecord(a.ID))
 				.Where(i => i.Id != null && parentIds.Contains(i.Id.Value))
 				.ToList();
 		}
 
-		#region issue 4192
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4192")]
-		public void Issue4192Test1([DataSources] string context)
+		public void InterfaceConstraintFilterOnNonNullableColumnThrows([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
-			using var tb = db.CreateLocalTable<Issue4192TableNotNullable>();
+			using var tb = db.CreateLocalTable<ParentIdNotNullableTable>();
 
 			var resultQueryable = GetByParentId(tb, 12);
 			Assert.That(() => resultQueryable.ToList(), Throws.Exception);
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4192")]
-		public void Issue4192Test2([DataSources] string context)
+		public void InterfaceConstraintFilterOnNullableColumn([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
-			using var tb = db.CreateLocalTable<Issue4192TableNullable>();
+			using var tb = db.CreateLocalTable<ParentIdNullableTable>();
 
 			var resultQueryable = GetByParentId(tb, 12);
 			var result = resultQueryable.ToList();
@@ -2100,7 +2119,7 @@ namespace Tests.Linq
 		interface IWithParent { int? ParentId { get; } }
 
 		[Table]
-		sealed class Issue4192TableNotNullable : IWithParent
+		sealed class ParentIdNotNullableTable : IWithParent
 		{
 			[PrimaryKey] public int Id { get; set; }
 
@@ -2111,17 +2130,507 @@ namespace Tests.Linq
 		}
 
 		[Table]
-		sealed class Issue4192TableNullable : IWithParent
+		sealed class ParentIdNullableTable : IWithParent
 		{
 			[PrimaryKey] public int Id { get; set; }
 
 			[Column] public string? Name { get; set; }
 			[Column] public int? ParentId { get; set; }
 		}
+
+		#region Nullable struct from an inner projection
+		readonly record struct ParentPoint(int Id, int? Value);
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6090")]
+		public void NullableStructFromSubquery([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.Select(p => new { p.ParentID, Info = (ParentPoint?)new ParentPoint(p.ParentID, p.Value1) })
+				.Select(m => new { m.ParentID, A = m.Info });
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6090")]
+		public void NullableStructOrNullFromSubquery([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.Select(p => new { p.ParentID, Info = p.Value1 == null ? null : (ParentPoint?)new ParentPoint(p.ParentID, p.Value1) })
+				.Select(m => new { m.ParentID, A = m.Info });
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6090")]
+		public void NullableStructFromConcat([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent.Where(p => p.ParentID < 4)
+				.Select(p => new { p.ParentID, Info = (ParentPoint?)new ParentPoint(p.ParentID, p.Value1) })
+				.Concat(db.Parent.Where(p => p.ParentID >= 4)
+					.Select(p => new { p.ParentID, Info = (ParentPoint?)new ParentPoint(p.ParentID, p.Value1) }))
+				.Select(m => new { m.ParentID, A = m.Info });
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6090")]
+		public void NullableStructFromLeftJoin([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from c in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Select(c => new { Info = (ParentPoint?)new ParentPoint(c.ChildID, c.ParentID) })
+					.DefaultIfEmpty()
+				select new { p.ParentID, A = c == null ? null : c.Info };
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6090")]
+		public void NullableStructHasValueFromLeftJoin([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from c in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Select(c => new { Info = (ParentPoint?)new ParentPoint(c.ChildID, c.ParentID) })
+					.DefaultIfEmpty()
+				where p.ParentID == 5
+				select new { p.ParentID, Has = c.Info.HasValue };
+
+			var rows = query.ToList();
+
+			rows.ShouldNotBeEmpty();
+			rows.ShouldAllBe(x => !x.Has);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6090")]
+		public void NullableStructHasValueGuardFromLeftJoin([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from c in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Select(c => new { Info = (ParentPoint?)new ParentPoint(c.ChildID, c.ParentID) })
+					.DefaultIfEmpty()
+				where p.ParentID == 5
+				select new { p.ParentID, Id = c.Info.HasValue ? c.Info.Value.Id : -1 };
+
+			var rows = query.ToList();
+
+			rows.ShouldNotBeEmpty();
+			rows.ShouldAllBe(x => x.Id == -1);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6090")]
+		public void NullableStructHasValueGuardFromLeftJoinProjected([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from c in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Select(c => new { Info = (ParentPoint?)new ParentPoint(c.ChildID, c.ParentID) })
+					.DefaultIfEmpty()
+				select new { p.ParentID, Id = c.Info.HasValue ? c.Info.Value.Id : -1 };
+
+			var expected = Parent
+				.SelectMany(p => Child.Where(c => c.ParentID == p.ParentID).Select(c => c.ChildID).DefaultIfEmpty(-1));
+
+			query.Select(x => x.Id).ToList().OrderBy(x => x).ShouldBe(expected.OrderBy(x => x));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6090")]
+		public void NullableStructWithHasValueFromLeftJoin([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from c in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Select(c => new { Info = (ParentPoint?)new ParentPoint(c.ChildID, c.ParentID) })
+					.DefaultIfEmpty()
+				select new { p.ParentID, A = c.Info, Has = c.Info.HasValue };
+
+			var rows = query.ToList();
+
+			rows.ShouldAllBe(x => x.Has == (x.A != null));
+			rows.ShouldContain(x => x.ParentID == 5 && !x.Has);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6090")]
+		public void NullableColumnHasValueFromDefaultIfEmptyWithDefault([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from p2 in db.Parent
+					.Where(x => x.ParentID == p.ParentID + 100)
+					.DefaultIfEmpty(new Parent { Value1 = 5 })
+				select new { p.ParentID, Has = p2.Value1.HasValue, V = p2.Value1.HasValue ? p2.Value1.Value : -1, Raw = p2.Value1 };
+
+			var rows = query.ToList();
+
+			rows.Count.ShouldBe(db.Parent.Count());
+			rows.ShouldAllBe(x => x.Raw == 5 && x.Has && x.V == 5);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6090")]
+		public void NullableStructNotNullGuardFromLeftJoinProjected([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from c in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Select(c => new { Info = (ParentPoint?)new ParentPoint(c.ChildID, c.ParentID) })
+					.DefaultIfEmpty()
+				select new { p.ParentID, Id = c.Info != null ? c.Info.Value.Id : -1 };
+
+			var expected = Parent
+				.SelectMany(p => Child.Where(c => c.ParentID == p.ParentID).Select(c => c.ChildID).DefaultIfEmpty(-1));
+
+			query.Select(x => x.Id).ToList().OrderBy(x => x).ShouldBe(expected.OrderBy(x => x));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6090")]
+		public void NullableStructNotNullFromLeftJoinProjected([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from c in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Select(c => new { Info = (ParentPoint?)new ParentPoint(c.ChildID, c.ParentID) })
+					.DefaultIfEmpty()
+				select new { p.ParentID, Has = c.Info != null };
+
+			var expected = Parent
+				.SelectMany(p => Child.Where(c => c.ParentID == p.ParentID).Select(c => true).DefaultIfEmpty(false));
+
+			query.Select(x => x.Has).ToList().OrderBy(x => x).ShouldBe(expected.OrderBy(x => x));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6090")]
+		public void NullableStructHasValueFromSubquery([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.Select(p => new { p.ParentID, Info = (ParentPoint?)new ParentPoint(p.ParentID, p.Value1) })
+				.Select(m => new { m.ParentID, Has = m.Info.HasValue });
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6090")]
+		[ThrowsRequiredOuterJoins(TestProvName.AllSybase)]
+		public void NullableStructFromScalarSubquery([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					Info = db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.OrderBy(c => c.ChildID)
+						.Select(c => (ParentPoint?)new ParentPoint(c.ChildID, c.ParentID))
+						.FirstOrDefault(),
+				})
+				.Select(m => new { m.ParentID, A = m.Info });
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6090")]
+		public void NullableStructFromDistinct([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.Select(p => new { Info = (ParentPoint?)new ParentPoint(p.ParentID, p.Value1) })
+				.Distinct()
+				.Select(m => new { A = m.Info });
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6090")]
+		public void NullableStructFromOrderByTake([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.Select(p => new { p.ParentID, Info = (ParentPoint?)new ParentPoint(p.ParentID, p.Value1) })
+				.OrderBy(m => m.ParentID)
+				.Take(3)
+				.Select(m => new { m.ParentID, A = m.Info });
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6090")]
+		public void NullableStructFromUnion([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent.Where(p => p.ParentID < 4)
+				.Select(p => new { p.ParentID, Info = (ParentPoint?)new ParentPoint(p.ParentID, p.Value1) })
+				.Union(db.Parent.Where(p => p.ParentID >= 2)
+					.Select(p => new { p.ParentID, Info = (ParentPoint?)new ParentPoint(p.ParentID, p.Value1) }))
+				.Select(m => new { m.ParentID, A = m.Info });
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6090")]
+		public void NullableStructGroupByKey([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.Select(p => new { p.ParentID, Info = (ParentPoint?)new ParentPoint(p.ParentID, p.Value1) })
+				.GroupBy(m => m.Info)
+				.Select(g => new { g.Key, Count = g.Count() });
+
+			AssertQuery(query);
+		}
+		#endregion
+
+		#region Upcast value from an inner projection
+		interface IHasId
+		{
+			int Id { get; }
+		}
+
+		sealed record IdRecord(int Id, int? Value) : IHasId;
+
+		readonly record struct IdPoint(int Id, int? Value) : IHasId;
+
+		record BaseRecord(int Id);
+
+		sealed record DerivedRecord(int Id, int? Value) : BaseRecord(Id);
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6090")]
+		public void InterfaceFromSubquery([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.Select(p => new { p.ParentID, Info = (IHasId)new IdRecord(p.ParentID, p.Value1) })
+				.Select(m => new { m.ParentID, A = m.Info });
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6090")]
+		public void InterfaceMemberFromSubquery([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.Select(p => new { p.ParentID, Info = (IHasId)new IdRecord(p.ParentID, p.Value1) })
+				.Where(m => m.Info.Id > 2)
+				.Select(m => new { m.ParentID, m.Info.Id });
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6090")]
+		public void BoxedStructFromSubquery([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.Select(p => new { p.ParentID, Info = (IHasId)new IdPoint(p.ParentID, p.Value1) })
+				.Select(m => new { m.ParentID, A = m.Info });
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6090")]
+		public void BaseClassFromSubquery([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.Select(p => new { p.ParentID, Info = (BaseRecord)new DerivedRecord(p.ParentID, p.Value1) })
+				.Select(m => new { m.ParentID, A = m.Info });
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6090")]
+		public void InterfaceFromConcat([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent.Where(p => p.ParentID < 4)
+				.Select(p => new { p.ParentID, Info = (IHasId)new IdRecord(p.ParentID, p.Value1) })
+				.Concat(db.Parent.Where(p => p.ParentID >= 4)
+					.Select(p => new { p.ParentID, Info = (IHasId)new IdRecord(p.ParentID, p.Value1) }))
+				.Select(m => new { m.ParentID, A = m.Info });
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6090")]
+		public void BaseClassFromConcat([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent.Where(p => p.ParentID < 4)
+				.Select(p => new { p.ParentID, Info = (BaseRecord)new DerivedRecord(p.ParentID, p.Value1) })
+				.Concat(db.Parent.Where(p => p.ParentID >= 4)
+					.Select(p => new { p.ParentID, Info = (BaseRecord)new DerivedRecord(p.ParentID, p.Value1) }))
+				.Select(m => new { m.ParentID, A = m.Info });
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6090")]
+		public void TypeAsInterfaceFromSubquery([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.Select(p => new { p.ParentID, Info = new IdRecord(p.ParentID, p.Value1) as IHasId })
+				.Select(m => new { m.ParentID, A = m.Info });
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6090")]
+		public void TypeAsInterfaceMemberFromSubquery([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.Select(p => new { p.ParentID, Info = new IdRecord(p.ParentID, p.Value1) as IHasId })
+				.Where(m => m.Info!.Id > 2)
+				.Select(m => new { m.ParentID, m.Info!.Id });
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6090")]
+		public void BoxedStructToObjectFromSubquery([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.Select(p => new { p.ParentID, Info = (object)new IdPoint(p.ParentID, p.Value1) })
+				.Select(m => new { m.ParentID, A = m.Info });
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6090")]
+		public void DoubleCastFromSubquery([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.Select(p => new { p.ParentID, Info = (object)(IHasId)new IdRecord(p.ParentID, p.Value1) })
+				.Select(m => new { m.ParentID, A = m.Info });
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6090")]
+		public void InterfaceMemberFromConcat([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent.Where(p => p.ParentID < 4)
+				.Select(p => new { p.ParentID, Info = (IHasId)new IdRecord(p.ParentID, p.Value1) })
+				.Concat(db.Parent.Where(p => p.ParentID >= 4)
+					.Select(p => new { p.ParentID, Info = (IHasId)new IdRecord(p.ParentID, p.Value1) }))
+				.Where(m => m.Info.Id > 2)
+				.Select(m => new { m.ParentID, m.Info.Id });
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6090")]
+		public void NullableStructFromCte([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var cte = db.Parent
+				.Select(p => new { p.ParentID, Info = (ParentPoint?)new ParentPoint(p.ParentID, p.Value1) })
+				.AsCte();
+
+			var result = cte.Select(m => new { m.ParentID, A = m.Info }).ToList();
+
+			var expected = Parent
+				.Select(p => new { p.ParentID, A = (ParentPoint?)new ParentPoint(p.ParentID, p.Value1) })
+				.ToList();
+
+			AreEqual(expected, result);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6090")]
+		public void InterfaceFromCte([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var cte = db.Parent
+				.Select(p => new { p.ParentID, Info = (IHasId)new IdRecord(p.ParentID, p.Value1) })
+				.AsCte();
+
+			var result = cte.Where(m => m.Info.Id > 2).Select(m => new { m.ParentID, A = m.Info }).ToList();
+
+			var expected = Parent
+				.Where(p => p.ParentID > 2)
+				.Select(p => new { p.ParentID, A = (IHasId)new IdRecord(p.ParentID, p.Value1) })
+				.ToList();
+
+			AreEqual(expected, result);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6090")]
+		public void TypeAsInterfaceFromCte([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var cte = db.Parent
+				.Select(p => new { p.ParentID, Info = new IdRecord(p.ParentID, p.Value1) as IHasId })
+				.AsCte();
+
+			var result = cte.Where(m => m.Info!.Id > 2).Select(m => new { m.ParentID, A = m.Info }).ToList();
+
+			var expected = Parent
+				.Where(p => p.ParentID > 2)
+				.Select(p => new { p.ParentID, A = new IdRecord(p.ParentID, p.Value1) as IHasId })
+				.ToList();
+
+			AreEqual(expected, result);
+		}
 		#endregion
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/3181")]
-		public void Issue3181Test1([DataSources] string context)
+		public void LetWithPartiallyInitializedEntityProjection([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -2146,7 +2655,7 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/3181")]
-		public void Issue3181Test2([DataSources] string context)
+		public void SubqueryWithPartiallyInitializedEntityProjection([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -2192,6 +2701,207 @@ namespace Tests.Linq
 					select parent;
 
 			AreEqual(parentsQry, parents);
+		}
+
+		readonly record struct ParentValue(int Id, int? Value);
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6068")]
+		public void StructFromSubqueryReferencedTwice([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.Select(p => new { p.ParentID, Info = new ParentValue(p.ParentID, p.Value1) })
+				.Select(m => new { First = m.Info, Second = m.Info });
+
+			AssertQuery(query);
+		}
+
+		readonly record struct ParentChildren(int Id, List<int> Children);
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6068")]
+		public void StructWithEagerLoadFromSubqueryReferencedTwice([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var result = db.Parent
+				.Select(p => new { p.ParentID, Info = new ParentChildren(p.ParentID, p.Children.OrderBy(c => c.ChildID).Select(c => c.ChildID).ToList()) })
+				.Select(m => new { First = m.Info, Second = m.Info })
+				.ToList();
+
+			var expected = Child.OrderBy(c => c.ChildID).ToLookup(c => c.ParentID, c => c.ChildID);
+
+			Assert.That(result.Select(r => r.First.Id), Is.EquivalentTo(Parent.Select(p => p.ParentID)));
+
+			using (Assert.EnterMultipleScope())
+			{
+				foreach (var r in result)
+				{
+					Assert.That(r.Second.Id,       Is.EqualTo(r.First.Id));
+					Assert.That(r.First.Children,  Is.EqualTo(expected[r.First.Id]));
+					Assert.That(r.Second.Children, Is.EqualTo(expected[r.First.Id]));
+				}
+			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/266")]
+		public void TupleFactoryInProjection([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			db.Person
+				.Select(p => Tuple.Create(p.ID, p.Name))
+				.Where(_ => _.Item1 == 1)
+				.Select(_ => _.Item2)
+				.SingleOrDefault();
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/266")]
+		public void TupleConstructorInProjection([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			db.Person
+				.Select(p => new Tuple<int, string>(p.ID, p.Name))
+				.Where(_ => _.Item1 == 1)
+				.Select(_ => _.Item2)
+				.SingleOrDefault();
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/420")]
+		public void TupleFactoryOverSelectManyChildren([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			db.Parent
+				.SelectMany(p => p.Children.Select(c => Tuple.Create(c)))
+				.ToArray();
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/420")]
+		public void TupleConstructorOverSelectManyChildren([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			db.Parent
+				.SelectMany(p => p.Children.Select(c => new Tuple<Model.Child>(c)))
+				.ToArray();
+		}
+
+		public class PersonWrapper
+		{
+			public int    ID;
+			public string FirstName  = null!;
+			public string SecondName = null!;
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/535")]
+		public void FilterOnProjectedClassMembers([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			var q = from p in db.Person
+					where p.FirstName.StartsWith("J")
+					select new PersonWrapper
+					{
+						ID         = p.ID,
+						FirstName  = p.FirstName,
+						SecondName = p.LastName
+					};
+
+			q = from p in q
+				where p.ID == 1 || p.SecondName == "fail"
+				select p;
+
+			Assert.That(q.FirstOrDefault(), Is.Not.Null);
+		}
+
+		[Table]
+		sealed class EnumClientRecord
+		{
+			[PrimaryKey, Identity] public int        Id           { get; set; }
+			[Column, NotNull]      public ClientType ClientType   { get; set; }
+			[Column, Nullable]     public string?    Name         { get; set; }
+			[Column, Nullable]     public string?    ContactEmail { get; set; }
+			[Column, Nullable]     public bool?      Enabled      { get; set; }
+		}
+
+		public class PersonProjectionBase
+		{
+			public   int     Id              { get; set; }
+			public   string? Name            { get; set; }
+			internal string? CompositeEmails { get; set; }
+		}
+
+		public class PersonProjectionCustomer : PersonProjectionBase
+		{
+			public List<string>? Emails { get; set; }
+			public bool          IsEnabled { get; set; }
+		}
+
+		enum ClientType
+		{
+			[MapValue("Client")]
+			Client
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/535")]
+		public void FilterOnProjectedDerivedClassMembers([DataSources(TestProvName.AllSybase)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var table = db.CreateLocalTable<EnumClientRecord>();
+			var query = from cb in table
+						where cb.ClientType == ClientType.Client
+						//orderby cb.Name
+						select new PersonProjectionCustomer
+						{
+							Id = cb.Id,
+							Name = cb.Name,
+							CompositeEmails = cb.ContactEmail,
+							IsEnabled = cb.Enabled ?? false
+						};
+
+			var filter = "test";
+
+			query = from q in query where q.Name!.Contains(filter) || q.CompositeEmails!.Contains(filter) select q;
+
+			query.ToList();
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/535")]
+		public void EnumFilterWithAnonymousProjection([DataSources(TestProvName.AllSybase)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var table = db.CreateLocalTable<EnumClientRecord>();
+			var query = from cb in table
+						where cb.ClientType == ClientType.Client
+						select new
+						{
+							Id              = cb.Id,
+							Name            = cb.Name,
+							CompositeEmails = cb.ContactEmail,
+							IsEnabled       = cb.Enabled ?? false
+						};
+
+			query.ToList();
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/173")]
+		public void WhereOnAnonymousIdProjection([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			var result =
+					from r in db.GetTable<Parent>()
+					select new
+					{
+						id = r.ParentID,
+					};
+			result = result.Where(_ => _.id == 1);
+
+			var expected =
+					from r in Parent
+					select new
+					{
+						id = r.ParentID,
+					};
+			expected = expected.Where(_ => _.id == 1);
+
+			AreEqual(expected, result);
 		}
 	}
 }

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Data.Linq;
 using System.Linq;
 using System.Text;
@@ -898,7 +898,8 @@ namespace Tests.DataProvider
 			public static readonly Func<TestTimeTypes, TestTimeTypes, bool> Comparer = ComparerBuilder.GetEqualsFunc<TestTimeTypes>();
 		}
 
-		[ActiveIssue(SkipForNonLinqService = true, Details = "RemoteContext miss provider-specific types mappings. Could be workarounded by explicit column mappings")]
+		[ActiveIssue(SkipForNonLinqService = true, ErrorMessage = "Assert.That(TestTimeTypes.Comparer(record, TestTimeTypes.Data[0]), Is.True)",
+			Details = "no-issue: RemoteContext miss provider-specific types mappings. Could be workarounded by explicit column mappings")]
 		[Test]
 		public void TestTimespanAndTimeValues([IncludeDataSources(true, ProviderName.DB2)] string context, [Values] bool useParameters)
 		{
@@ -986,15 +987,36 @@ namespace Tests.DataProvider
 			Assert.That(db.LastQuery!, Does.Contain("@"));
 		}
 
+		[Table]
+		sealed class DigitLeadingNames
+		{
+			[Column("1COL")] public int Digit { get; set; }
+			[Column("COL1")] public int Plain { get; set; }
+		}
+
+		/// <summary>The automatic quote mode quotes a name that starts with a digit and leaves an uppercase name bare.</summary>
 		[Test]
-		public void Issue2763Test([IncludeDataSources(CurrentProvider)] string context)
+		public void AutoQuoteModeQuotesADigitLeadingName([IncludeDataSources(CurrentProvider)] string context)
+		{
+			using var db    = GetDataConnection(context);
+			using var table = db.CreateLocalTable(new[] { new DigitLeadingNames { Digit = 1, Plain = 2 } });
+
+			var row = table.Single();
+
+			row.Digit.ShouldBe(1);
+			row.Plain.ShouldBe(2);
+			db.LastQuery!.ShouldContain("\"1COL\"");
+			db.LastQuery!.ShouldNotContain("\"COL1\"");
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/2763")]
+		public void GetSchemaTrimsPaddedSchemaNames([IncludeDataSources(CurrentProvider)] string context)
 		{
 			using var db = GetDataConnection(context);
 			// DB2 SYSCAT.COLUMNS.TABSCHEMA column is padded with spaces to max(schema.length) length despite it being of varchar type
-			var schemas = db.Query<string>("SELECT SCHEMANAME FROM SYSCAT.SCHEMATA").AsEnumerable().Select(_ => _.TrimEnd(' ')).ToArray();
-
-			if (schemas.Select(_ => _.Length).Distinct().Count() < 2)
-				Assert.Inconclusive("Test requires at least two schemas with different name length");
+			// Fixed rather than read from SYSCAT.SCHEMATA: the list reaches the captured SQL, so a live one makes the
+			// baseline depend on what ran before (SESSION appears for good once any test creates a global temporary table).
+			var schemas = new[] { "SYSCAT", "SYSSTAT" };
 
 			var schema = db.DataProvider.GetSchemaProvider().GetSchema(db, new GetSchemaOptions() { IncludedSchemas = schemas });
 
@@ -1011,6 +1033,7 @@ namespace Tests.DataProvider
 				usedSchemas.Add(table.SchemaName!);
 			}
 
+			Assert.That(usedSchemas, Is.EquivalentTo(schemas));
 			Assert.That(usedSchemas.Select(_ => _.Length).Distinct().Count(), Is.GreaterThan(1));
 		}
 

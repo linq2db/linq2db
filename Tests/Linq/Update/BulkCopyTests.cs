@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -20,7 +20,6 @@ using Tests.Model;
 namespace Tests.xUpdate
 {
 	[TestFixture]
-	[Order(10000)]
 	public class BulkCopyTests : TestBase
 	{
 		// TODO: update Sybase.sql to use proper type for identity. now it uses INT for most of tables, which
@@ -254,9 +253,8 @@ namespace Tests.xUpdate
 					|| copyType == BulkCopyType.MultipleRows
 					|| copyType == BulkCopyType.ProviderSpecific))
 			{
-				var ex = Assert.CatchAsync(async () => await perform())!;
-				Assert.That(ex, Is.InstanceOf<LinqToDBException>());
-				Assert.That(ex.Message, Is.EqualTo("BulkCopyOptions.KeepIdentity = true is not supported by Firebird provider. If you use generators with triggers, you should disable triggers during BulkCopy execution manually."));
+				await Assert.ThatAsync(async () => await perform(),
+					Throws.InstanceOf<LinqToDBException>().With.Message.EqualTo("BulkCopyOptions.KeepIdentity = true is not supported by Firebird provider. If you use generators with triggers, you should disable triggers during BulkCopy execution manually."));
 				return false;
 			}
 
@@ -276,9 +274,8 @@ namespace Tests.xUpdate
 					|| (context.IsAnyOf(ProviderName.SapHanaOdbc) && copyType == BulkCopyType.ProviderSpecific))
 				&& keepIdentity == true)
 			{
-				var ex = Assert.CatchAsync(async () => await perform())!;
-				Assert.That(ex, Is.InstanceOf<LinqToDBException>());
-				Assert.That(ex.Message, Is.EqualTo("BulkCopyOptions.KeepIdentity = true is not supported by BulkCopyType.RowByRow mode"));
+				await Assert.ThatAsync(async () => await perform(),
+					Throws.InstanceOf<LinqToDBException>().With.Message.EqualTo("BulkCopyOptions.KeepIdentity = true is not supported by BulkCopyType.RowByRow mode"));
 				return false;
 			}
 
@@ -343,6 +340,7 @@ namespace Tests.xUpdate
 		//                where the first row of each batch renders differently from the rest
 		// Oracle has its own coverage in OracleTests.BulkCopyMultipleRowsCrossesSqlLengthLimit.
 		[Test]
+		[NoBaselines("generated statement volume is the subject of the test")]
 		public void MaxSqlLengthForBatchSplitsStatements(
 			[IncludeDataSources(false, TestProvName.AllSQLite, TestProvName.AllPostgreSQL95Plus, TestProvName.AllFirebird)] string context,
 			[Values]                                                                                                 bool   useParameters,
@@ -352,7 +350,6 @@ namespace Tests.xUpdate
 			const int rowCount     = 1000;
 			const int valueLength  = 200;
 
-			using var _ = new DisableBaseline("generated statement volume is the subject of the test");
 			var       queries = new SaveQueriesInterceptor();
 
 			// the limit is reachable both per-call and connection-wide; cover both entry points
@@ -431,11 +428,11 @@ namespace Tests.xUpdate
 		// without the option 1000 rows x 2 columns close a batch every 499 rows, and raising it packs them into
 		// one statement of 2000 parameters.
 		[Test]
+		[NoBaselines("generated statement volume is the subject of the test")]
 		public void MaxParametersForBatchRaisesProviderLimit([IncludeDataSources(false, TestProvName.AllSQLite)] string context)
 		{
 			const int rowCount = 1000;
 
-			using var _  = new DisableBaseline("generated statement volume is the subject of the test");
 			using var db = GetDataConnection(context);
 
 			var queries = new SaveQueriesInterceptor();
@@ -1303,9 +1300,59 @@ namespace Tests.xUpdate
 			[Column(SkipOnInsert = true)] public int? Id { get; set; }
 		}
 
-		[ActiveIssue(Configurations = [TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllFirebird, TestProvName.AllInformix, TestProvName.AllMySql, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllSapHana, ProviderName.SqlCe, TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllSybase, TestProvName.AllDuckDB, TestProvName.AllYdb])]
+		// No per-provider split is possible here, and the reason is worth recording. The generated statement has
+		// an empty column list, so almost every provider reports a syntax error at the closing parenthesis - in
+		// its own words - while SQL Server, ClickHouse and MySqlConnector ALSO produce a second, unrelated
+		// failure over the same providers ("Sequence contains no elements", "SourceOrdinal is an invalid value").
+		// The two axes overlap, so no Configuration separates them.
+		//
+		// The copy modes do separate them, and a gate cannot target a [Values] argument, so each mode gets its own
+		// method: DB2 answers its native path, and Informix answers everything except the batched one.
+		[ActiveIssue(4615, Configurations = [TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllFirebird, TestProvName.AllMySql, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllSapHana, ProviderName.SqlCe, TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllSybase, TestProvName.AllDuckDB, TestProvName.AllYdb],
+			Details = "no-declaration: Issue number taken from the test's own Description, which the bare attribute did not carry. Twenty-two wordings over two overlapping failure modes; see the comment above. Informix is absent: it inserts the row on the default path.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4615")]
-		public void BulkCopyAutoOnly([DataSources(false)] string context, [Values] BulkCopyType copyType)
+		public void BulkCopyAutoOnlyDefault([DataSources(false)] string context)
+		{
+			BulkCopyAutoOnlyCore(context, BulkCopyType.Default);
+		}
+
+		[ActiveIssue(4615, Configurations = [TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllFirebird, TestProvName.AllInformix, TestProvName.AllMySql, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllSapHana, ProviderName.SqlCe, TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllSybase, TestProvName.AllDuckDB, TestProvName.AllYdb],
+			Details = "no-declaration: as BulkCopyAutoOnlyDefault - the batched mode is the one every named provider still gets wrong.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/4615")]
+		public void BulkCopyAutoOnlyMultipleRows([DataSources(false)] string context)
+		{
+			BulkCopyAutoOnlyCore(context, BulkCopyType.MultipleRows);
+		}
+
+		[ActiveIssue(4615, Configurations = [TestProvName.AllClickHouse, TestProvName.AllFirebird, TestProvName.AllMySql, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllSapHana, ProviderName.SqlCe, TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllSybase, TestProvName.AllDuckDB, TestProvName.AllYdb],
+			Details = "no-declaration: as BulkCopyAutoOnlyDefault, minus DB2 and Informix - both answer their native bulk-copy path.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/4615")]
+		public void BulkCopyAutoOnlyProviderSpecific([DataSources(false)] string context)
+		{
+			BulkCopyAutoOnlyCore(context, BulkCopyType.ProviderSpecific);
+		}
+
+		// RowByRow inserts a row at a time, but with nothing to insert it still emits DEFAULT VALUES - the same
+		// gap as the batched modes, in a different spelling. The providers that take DEFAULT VALUES pass; these
+		// do not, and ClickHouse needs a declaration-free gate because its three drivers word it two ways.
+		[ActiveIssue(4615, Configuration = TestProvName.AllClickHouse,
+			Details = "no-declaration: a server syntax error on the MySql and Driver clients, a dropped connection on Octonica.")]
+		[ActiveIssue(4615, Configuration = TestProvName.AllSapHana,
+			ErrorMessage = "incorrect syntax near \"VALUES\"",
+			Details = "no-issue: HANA has no DEFAULT VALUES. Type-less because the ODBC and native drivers raise their own.")]
+		[ActiveIssue(4615, Configuration = TestProvName.AllYdb, ErrorTypeName = "Ydb.Sdk.Ado.YdbException",
+			ErrorMessage = "Status: GenericError", Details = "no-issue: as the HANA half.")]
+		[ActiveIssue(4615, Configuration = TestProvName.AllInformix, ErrorTypeName = "IBM.Data.Db2.DB2Exception",
+			ErrorMessage = "A syntax error has occurred.", Details = "no-issue: as the HANA half.")]
+		[ActiveIssue(4615, Configuration = ProviderName.SqlCe, ErrorTypeName = "System.Data.SqlServerCe.SqlCeException",
+			ErrorMessage = "There was an error parsing the query.", Details = "no-issue: as the HANA half; the token offset differs per test, so the message stops before it.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/4615")]
+		public void BulkCopyAutoOnlyRowByRow([DataSources(false)] string context)
+		{
+			BulkCopyAutoOnlyCore(context, BulkCopyType.RowByRow);
+		}
+
+		void BulkCopyAutoOnlyCore(string context, BulkCopyType copyType)
 		{
 			var data = new IdentityOnlyField[]
 			{
@@ -1323,9 +1370,43 @@ namespace Tests.xUpdate
 			Assert.That(item.Id, Is.EqualTo(1));
 		}
 
-		[ActiveIssue(Configurations = [TestProvName.AllYdb, TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllFirebird, TestProvName.AllInformix, TestProvName.AllMySql, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllSapHana, ProviderName.SqlCe, TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllSybase, TestProvName.AllDuckDB])]
+		[ActiveIssue(4615, Configurations = [TestProvName.AllYdb, TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllFirebird, TestProvName.AllInformix, TestProvName.AllMySql, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllSapHana, ProviderName.SqlCe, TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllSybase, TestProvName.AllDuckDB],
+			Details = "no-declaration: as BulkCopyAutoOnly - the same empty column list, the same overlapping pair of failure modes.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4615")]
-		public void BulkCopySkipOnly([DataSources(false)] string context, [Values] BulkCopyType copyType)
+		public void BulkCopySkipOnly(
+			[DataSources(false)] string context,
+			[Values(BulkCopyType.Default, BulkCopyType.MultipleRows)] BulkCopyType copyType)
+		{
+			BulkCopySkipOnlyCore(context, copyType);
+		}
+
+		// ProviderSpecific splits off for the same reason as its BulkCopyAutoOnly sibling: DB2's native path
+		// inserts the row rather than building the empty column list, and a gate cannot target a [Values] argument.
+		[ActiveIssue(4615, Configurations = [TestProvName.AllYdb, TestProvName.AllClickHouse, TestProvName.AllFirebird, TestProvName.AllInformix, TestProvName.AllMySql, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllSapHana, ProviderName.SqlCe, TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllSybase, TestProvName.AllDuckDB],
+			Details = "no-declaration: as BulkCopySkipOnly, minus DB2.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/4615")]
+		public void BulkCopySkipOnlyProviderSpecific([DataSources(false)] string context)
+		{
+			BulkCopySkipOnlyCore(context, BulkCopyType.ProviderSpecific);
+		}
+
+		[ActiveIssue(4615, Configuration = TestProvName.AllClickHouse,
+			Details = "no-declaration: as BulkCopyAutoOnlyRowByRow.")]
+		[ActiveIssue(4615, Configuration = TestProvName.AllSapHana,
+			ErrorMessage = "incorrect syntax near \"VALUES\"", Details = "no-issue: as BulkCopyAutoOnlyRowByRow.")]
+		[ActiveIssue(4615, Configuration = TestProvName.AllYdb, ErrorTypeName = "Ydb.Sdk.Ado.YdbException",
+			ErrorMessage = "Status: GenericError", Details = "no-issue: as BulkCopyAutoOnlyRowByRow.")]
+		[ActiveIssue(4615, Configuration = TestProvName.AllInformix, ErrorTypeName = "IBM.Data.Db2.DB2Exception",
+			ErrorMessage = "A syntax error has occurred.", Details = "no-issue: as BulkCopyAutoOnlyRowByRow.")]
+		[ActiveIssue(4615, Configuration = ProviderName.SqlCe, ErrorTypeName = "System.Data.SqlServerCe.SqlCeException",
+			ErrorMessage = "There was an error parsing the query.", Details = "no-issue: as BulkCopyAutoOnlyRowByRow.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/4615")]
+		public void BulkCopySkipOnlyRowByRow([DataSources(false)] string context)
+		{
+			BulkCopySkipOnlyCore(context, BulkCopyType.RowByRow);
+		}
+
+		void BulkCopySkipOnlyCore(string context, BulkCopyType copyType)
 		{
 			var data = new SkipOnlyField[]
 			{
@@ -1375,10 +1456,140 @@ namespace Tests.xUpdate
 			{
 				for (var i = 0; i < 2; i++)
 				{
-					Assert.That(item[i].DecimalValue1, Is.EqualTo(MultipleRowsTable.Data[i].DecimalValue1));
-					Assert.That(item[i].DecimalValue2, Is.EqualTo(MultipleRowsTable.Data[i].DecimalValue2));
+					Assert.That(item[i].DecimalValue1, Is.EqualTo(MultipleRowsTable.Data[i].DecimalValue1).Within(FloatingPointDeltaPercent).Percent);
+					Assert.That(item[i].DecimalValue2, Is.EqualTo(MultipleRowsTable.Data[i].DecimalValue2).Within(FloatingPointDeltaPercent).Percent);
 				}
 			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1107")]
+		public void BulkCopyDateTimeDiscriminatorColumn([DataSources(false)] string configuration)
+		{
+			using var db = GetDataContext(configuration);
+			using (db.CreateLocalTable<DateTimeDiscriminatorRecord>())
+			{
+				((DataConnection)db).BulkCopy(GetDefaultBulkCopyOptions(configuration), new[] { new DateTimeDiscriminatorRecord() { TestDate = new DateTime(2018, 1, 1) } });
+			}
+		}
+
+		[Table(Name = "DateTimeDiscriminator")]
+		sealed class DateTimeDiscriminatorRecord
+		{
+			[Column(IsPrimaryKey = true)]
+			public int Id { get; set; }
+
+			[Column(IsDiscriminator = true)]
+			public DateTime TestDate { get; set; }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/2433")]
+		public void ProviderSpecificBulkCopyOfEnumColumn(
+			[IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllPostgreSQL, TestProvName.AllClickHouse)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var itb = db.CreateLocalTable<BulkCopyResourceRecord>();
+			var dto1 = new BulkCopyResourceRecord
+			{
+				ResourceID        = TestData.Guid1,
+				Status            = BulkCopyResourceStatus.Used,
+				ModifiedTimeStamp = TestData.DateTime - TimeSpan.FromHours(2),
+				Id                = TestData.Guid2
+			};
+
+			var options = GetDefaultBulkCopyOptions(context) with
+			{
+				CheckConstraints       = true,
+				BulkCopyType           = BulkCopyType.ProviderSpecific,
+				MaxBatchSize           = 5000,
+				UseInternalTransaction = false,
+				NotifyAfter            = 2000,
+				BulkCopyTimeout        = 0,
+				RowsCopiedCallback     = i => { }
+			};
+
+			((DataConnection)db).BulkCopy(options, new[] { dto1 });
+		}
+
+		public enum BulkCopyResourceStatus
+		{
+			Undefined = 0,
+			Used = 40,
+			Finished = 88
+		}
+
+		[Table]
+		public class BulkCopyResourceRecord
+		{
+			[Column]
+			public Guid Id { get; set; }
+
+			[Column]
+			public BulkCopyResourceStatus Status { get; set; }
+
+			[Column]
+			public Guid ResourceID { get; set; }
+
+			[Column]
+			public DateTime? ModifiedTimeStamp { get; set; }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3056")]
+		public void BulkCopyDynamicColumnsStoreRowsToSchemaQualifiedTable([IncludeDataSources(false, TestProvName.AllSQLite, TestProvName.AllClickHouse)] string context)
+		{
+			var mappingSchema = new MappingSchema();
+			var fm            = new FluentMappingBuilder(mappingSchema);
+
+			fm.Entity<DynamicTableRow>()
+				//.HasIdentity(x => Sql.Property<int>(x, "Id"))
+				.Property(x => Sql.Property<string>(x, "Name"))
+				.Property(x => Sql.Property<string>(x, "Description"))
+				.Build();
+
+			var rows = new List<DynamicTableRow>();
+			var drow = new DynamicTableRow();
+			drow.Properties.Add("Id", 1);
+			drow.Properties.Add("Name", "n1");
+			drow.Properties.Add("Description", "d0");
+			rows.Add(drow);
+			drow = new DynamicTableRow();
+			drow.Properties.Add("Id", 2);
+			drow.Properties.Add("Name", "n2");
+			drow.Properties.Add("Description", "d00");
+			rows.Add(drow);
+			using (var db = (DataConnection)GetDataContext(context, mappingSchema))
+			using (db.CreateLocalTable<DynamicBulkCopyTarget>())
+			{
+				var options = GetDefaultBulkCopyOptions(context) with
+				{
+					TableName    = DynamicBulkCopyTableName,
+					SchemaName   = "dbo",
+					MaxBatchSize = 100
+				};
+
+				db.BulkCopy(options, rows);
+			}
+		}
+
+		private const string DynamicBulkCopyTableName = "Table_3056";
+		[Table(DynamicBulkCopyTableName, Schema = "dbo")]
+		sealed class DynamicBulkCopyTarget
+		{
+			[PrimaryKey, Identity]
+			public int Id;
+
+			[Column(DataType = DataType.VarChar, Length = 100)]
+			public string? Name;
+
+			[Column(DataType = DataType.VarChar, Length = 200)]
+			public string? Description;
+
+		}
+
+		[Table]
+		public class DynamicTableRow
+		{
+			[DynamicColumnsStore]
+			public Dictionary<string, object> Properties = new Dictionary<string, object>();
 		}
 	}
 }

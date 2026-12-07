@@ -186,7 +186,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void LoadWith_Union_SingleLevel(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var (companies, departments, _, _, _, _) = GenerateHierarchy();
 
@@ -217,7 +217,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_Union_InlineCollection(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var (companies, departments, _, _, _, _) = GenerateHierarchy();
 
@@ -265,7 +265,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_Union_FilteredChildren(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var (companies, departments, _, _, _, _) = GenerateHierarchy();
 
@@ -312,7 +312,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_Union_MultipleAssociations(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var (_, departments, employees, contractors, _, _) = GenerateHierarchy();
 
@@ -363,7 +363,7 @@ namespace Tests.Linq
 		[ThrowsRequiresCorrelatedSubquery(simple: true)]
 		[Test]
 		public void Select_Union_ThreeLevelFlat(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllClickHouse, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllClickHouse, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var (companies, departments, employees, _, _, _) = GenerateHierarchy();
 
@@ -421,7 +421,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_Union_FilteredParentMultipleCollections(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var (companies, departments, employees, contractors, _, _) = GenerateHierarchy();
 
@@ -481,7 +481,7 @@ namespace Tests.Linq
 		[Test]
 		[ThrowsRequiresCorrelatedSubquery]
 		public void Select_Union_ScalarAndCollection(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var (companies, departments, _, _, _, _) = GenerateHierarchy();
 
@@ -533,7 +533,7 @@ namespace Tests.Linq
 		[Test]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Error_OrderBy_in_Derived)]
 		public void Select_Union_ParentWithTake(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllInformix, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllInformix, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var (companies, departments, _, _, _, _) = GenerateHierarchy();
 
@@ -938,7 +938,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_Union_FirstOrDefault_SingleAssociation(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var (companies, departments, _, _, _, _) = GenerateHierarchy();
 
@@ -991,7 +991,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_Union_FirstOrDefault_NoChildren(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			// Only one company, no departments match
 			var companies   = new[] { new Company { Id = 999, Name = "Lonely" } };
@@ -1037,7 +1037,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_Union_FirstOrDefault_MultipleAssociations(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var (_, departments, employees, contractors, _, _) = GenerateHierarchy();
 			var rootDepts = departments.Where(d => d.CompanyId == 1).ToArray();
@@ -1215,7 +1215,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_GlobalUnion_InlineCollection(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var (companies, departments, _, _, _, _) = GenerateHierarchy();
 
@@ -1267,7 +1267,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_GlobalUnion_MultipleAssociations(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var (_, departments, employees, contractors, _, _) = GenerateHierarchy();
 			var rootDepts = departments.Where(d => d.CompanyId == 1).ToArray();
@@ -1318,7 +1318,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_GlobalUnion_NestedTwoLevel(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var (companies, departments, employees, _, _, _) = GenerateHierarchy();
 
@@ -1380,7 +1380,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void LoadWith_GlobalUnion_SingleLevel(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var (companies, departments, _, _, _, _) = GenerateHierarchy();
 
@@ -1416,7 +1416,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_GlobalUnion_FirstOrDefault(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var (companies, departments, _, _, _, _) = GenerateHierarchy();
 
@@ -1466,7 +1466,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_Union_GreaterThanOperator(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var (_, departments, employees, _, _, _) = GenerateHierarchy();
 
@@ -1510,7 +1510,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_Union_LessThanOrEqualOperator(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var (_, departments, _, contractors, _, _) = GenerateHierarchy();
 
@@ -1554,7 +1554,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_Union_MixedOperators(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var (_, departments, employees, contractors, _, _) = GenerateHierarchy();
 
@@ -1602,7 +1602,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_Union_OrPredicate(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var (companies, departments, employees, _, _, _) = GenerateHierarchy();
 
@@ -1648,7 +1648,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_Union_NotEqualOperator(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var (_, departments, employees, _, _, _) = GenerateHierarchy();
 
@@ -1693,7 +1693,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_Union_OrWithMultipleParentKeys(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var (_, departments, employees, _, _, _) = GenerateHierarchy();
 
@@ -1744,7 +1744,7 @@ namespace Tests.Linq
 
 		[Test, QueryCacheTest]
 		public void Cache_Union_ParentFilterChanged(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context,
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context,
 			[Values(1, 2)] int iteration)
 		{
 			var (companies, departments, _, _, _, _) = GenerateHierarchy();
@@ -1876,7 +1876,7 @@ namespace Tests.Linq
 		[ThrowsRequiresCorrelatedSubquery(simple: true)]
 		[Test, QueryCacheTest]
 		public void Cache_Union_MultipleAssociationsFilterChanged(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllClickHouse, TestProvName.AllFirebirdLess3)] string context,
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllClickHouse, TestProvName.AllFirebirdLess3)] string context,
 			[Values(1, 2)] int iteration)
 		{
 			var (companies, departments, employees, contractors, _, _) = GenerateHierarchy();
@@ -1946,7 +1946,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void RootWithUnionLoadStrategy_SingleChild(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var (companies, departments, _, _, _, _) = GenerateHierarchy();
 
@@ -1991,7 +1991,7 @@ namespace Tests.Linq
 		[ThrowsRequiresCorrelatedSubquery(simple: true)]
 		[Test]
 		public void RootWithUnionLoadStrategy_MultipleChildren(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllClickHouse, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllClickHouse, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var (companies, departments, employees, _, _, _) = GenerateHierarchy();
 
@@ -2111,7 +2111,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Association_Union_LoadWithSingleLevel(
-			[DataSources(TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var (companies, departments, _, _, _, _) = GenerateHierarchy();
 
@@ -2144,7 +2144,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Association_Union_LoadWithThenLoad(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var (companies, departments, employees, _, _, _) = GenerateHierarchy();
 
@@ -2188,7 +2188,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		public void Association_Union_SelectNavigation([DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+		public void Association_Union_SelectNavigation([DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var (companies, departments, _, _, _, _) = GenerateHierarchy();
 
@@ -2232,7 +2232,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Association_Union_SelectNestedNavigation(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var (companies, departments, employees, _, _, _) = GenerateHierarchy();
 
@@ -2293,7 +2293,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		public void Association_Union_RootWithUnionLoadStrategyWithNavigation([DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+		public void Association_Union_RootWithUnionLoadStrategyWithNavigation([DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var (companies, departments, employees, _, _, _) = GenerateHierarchy();
 
@@ -2358,7 +2358,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Concat_Union_DifferentConstants(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllDB2, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllDB2, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var (companies, departments, _, _, _, _) = GenerateHierarchy();
 
@@ -2424,7 +2424,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Concat_Union_DifferentChildFilters(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllDB2, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllDB2, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var (companies, departments, _, _, _, _) = GenerateHierarchy();
 
@@ -2486,7 +2486,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Union_Union_NestedEagerLoading(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllDB2, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllDB2, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var (companies, departments, employees, _, _, _) = GenerateHierarchy();
 
@@ -2579,7 +2579,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_Union_NestedFourLevel(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var (companies, departments, employees, _, _, tasks) = GenerateHierarchy();
 
@@ -2779,7 +2779,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_Union_ToDictionaryInSelect(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var (companies, departments, employees, _, _, _) = GenerateHierarchy();
 
@@ -2918,7 +2918,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_Union_ToDictionaryInSelect_OuterReferenceInValue(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var (companies, departments, _, _, _, _) = GenerateHierarchy();
 
@@ -2976,7 +2976,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_Union_ToDictionaryInSelect_OuterTableQueryInValue(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var (companies, departments, _, _, _, _) = GenerateHierarchy();
 
@@ -3015,7 +3015,7 @@ namespace Tests.Linq
 		[ThrowsCannotBeConverted]
 		[Test]
 		public void Select_Union_ToDictionaryInSelect_CollectionAssociationInValue(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var (companies, departments, _, _, _, _) = GenerateHierarchy();
 
@@ -3049,7 +3049,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_Union_ToDictionaryInSelect_OuterReferenceInKey(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var (companies, departments, _, _, _, _) = GenerateHierarchy();
 
@@ -3222,7 +3222,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_Union_SameClrType_DifferentHasConversion(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var (_, departments, _, _, _, _) = GenerateHierarchy();
 			var rootDepts = departments.Where(d => d.CompanyId == 1).ToArray();
@@ -3394,7 +3394,7 @@ namespace Tests.Linq
 
 		[Test]
 		public async Task Select_Union_FirstAsync_OneParent(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var (companies, departments, _, _, _, _) = GenerateHierarchy();
 
@@ -3426,7 +3426,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_Union_Single_OneParent(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var (companies, departments, _, _, _, _) = GenerateHierarchy();
 
@@ -3453,8 +3453,8 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		public void Select_Union_SingleAsync_MultipleParents_Throws(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+		public async Task Select_Union_SingleAsync_MultipleParents_Throws(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var (companies, departments, _, _, _, _) = GenerateHierarchy();
 
@@ -3478,7 +3478,7 @@ namespace Tests.Linq
 				}
 			).WithUnionLoadStrategy();
 
-			Assert.ThrowsAsync<InvalidOperationException>(async () => await query.SingleAsync());
+			await Assert.ThatAsync(async () => await query.SingleAsync(), Throws.TypeOf<InvalidOperationException>());
 		}
 
 		#endregion
@@ -3487,7 +3487,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Confirm_Union_PreservesRootOrderBy_MultiColumn(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			// Two companies share Name "A" — Id is the tiebreaker. With ThenBy(Id),
 			// the duplicate-Name pair sorts (Id=2, Id=4); with ThenByDescending(Id) it would flip.
@@ -3519,7 +3519,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Confirm_Union_PreservesRootOrderByDescending(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var companies = new[]
 			{
@@ -3548,7 +3548,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Confirm_Union_SelectQuery_TwoCollections_First(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			// Constructed-root union: db.SelectQuery synthesises a single row whose fields are
 			// two eagerly-loaded collections. WithUnionLoadStrategy should activate CteUnion on a non-table
@@ -3578,13 +3578,20 @@ namespace Tests.Linq
 			result.Items1.Count.ShouldBe(companies.Length);
 			result.Items2.Count.ShouldBe(departments.Length);
 
-			// CteUnion: single UNION ALL query; non-CTE providers fall back to KeyedQuery (buffer + 2 child queries).
-			if (!context.IsRemote()) counter.Count.ShouldBe(!IsCteSupported(context) ? 3 : 1);
+			// CteUnion emits a single UNION ALL. On non-CTE providers this falls back to KeyedQuery, but the two
+			// collections are independent (not parent-keyed), so the combined engine batches them and the root into
+			// one multi-result-set command — but only when combining is enabled (UseCombinedCommands is opt-in in 6.x)
+			// and the provider supports it. Otherwise the buffer + 2 child queries run as 3 separate commands.
+			if (!context.IsRemote())
+			{
+				var oneCommand = IsCteSupported(context) || db.UsesCombinedEagerLoading();
+				counter.Count.ShouldBe(oneCommand ? 1 : 3);
+			}
 		}
 
 		[Test]
 		public void Confirm_Union_SelectQuery_TwoCollectionsWithScalar_First(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			// Constructed-root union with a scalar SQL placeholder alongside the eager-loads.
 			// The parent CTE carries the scalar (Count) into a parent UNION ALL branch, while
@@ -3620,13 +3627,20 @@ namespace Tests.Linq
 			result.Items1.Count.ShouldBe(companies.Length);
 			result.Items2.Count.ShouldBe(departments.Length);
 
-			// CteUnion: single UNION ALL query; non-CTE providers fall back to KeyedQuery (buffer + 2 child queries + scalar).
-			if (!context.IsRemote()) counter.Count.ShouldBe(!IsCteSupported(context) ? 3 : 1);
+			// CteUnion emits a single UNION ALL. On non-CTE providers this falls back to KeyedQuery, but the two
+			// collections are independent (not parent-keyed) and the scalar folds into the root, so the combined
+			// engine batches them into one multi-result-set command — but only when combining is enabled
+			// (UseCombinedCommands is opt-in in 6.x) and the provider supports it. Otherwise the 3 statements run separately.
+			if (!context.IsRemote())
+			{
+				var oneCommand = IsCteSupported(context) || db.UsesCombinedEagerLoading();
+				counter.Count.ShouldBe(oneCommand ? 1 : 3);
+			}
 		}
 
 		[Test]
 		public void Confirm_Union_PrunesOrderByDroppedByDistinct(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			// OrderBy(d.Name) is recorded on the builder's OrderBy state, then Distinct
 			// projects only d.CompanyId and drops Name from its column list. DistinctBuilder
@@ -3667,7 +3681,7 @@ namespace Tests.Linq
 		[ThrowsRequiresCorrelatedSubquery(simple: true)]
 		[Test]
 		public void Confirm_Union_PreservesRootOrderBy_OnlyForOuterScope(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3, TestProvName.AllClickHouse)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3, TestProvName.AllClickHouse)] string context)
 		{
 			// Inner subquery's OrderBy must not pollute the outer's captured state. The outer
 			// .OrderBy(c.Name) is what should drive parent ordering, not the inner Where's
@@ -3700,7 +3714,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Confirm_Union_PreservesRootOrderBy(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			// Companies inserted with Names that are NOT in PK order — Id=1 "C", Id=2 "A", Id=3 "B".
 			// If CteUnion preserves the root OrderBy, parents come back as A, B, C.
@@ -3745,7 +3759,7 @@ namespace Tests.Linq
 		// re-sorted in memory, and that the full result set matches in-memory expectations.
 		[Test]
 		public void Select_Union_ChildOrderedEnumerable_PreservesDescendingOrder(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var (companies, departments, _, _, _, _) = GenerateHierarchy();
 
@@ -3798,7 +3812,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_KeyedQuery_ChildOrderedEnumerable_PreservesDescendingOrder(
-			[DataSources(TestProvName.AllAccess, TestProvName.AllSybase)] string context)
+			[DataSources(TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
 		{
 			var (companies, departments, _, _, _, _) = GenerateHierarchy();
 
@@ -3848,5 +3862,543 @@ namespace Tests.Linq
 		}
 
 		#endregion
+
+		// The parent row reads the computed value and, for the collection, the correlation key.
+		// Native Access fails on the KeyedQuery fallback of a correlated collection: "Query input must contain at least one table or query".
+		[Test]
+		public void ParentReadsComputedMember(
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
+		{
+			var (companies, departments, _, _, _, _) = GenerateHierarchy();
+
+			using var db   = GetDataContext(context);
+			using var tCo  = db.CreateLocalTable(companies);
+			using var tDep = db.CreateLocalTable(departments);
+
+			var result = tCo
+				.OrderBy(c => c.Id)
+				.Select(c => new
+				{
+					Tag         = c.Name + "_x",
+					Departments = tDep
+						.Where(d => d.CompanyId == c.Id)
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			result.Count.ShouldBe(companies.Length);
+
+			for (var i = 0; i < result.Count; i++)
+			{
+				var company = companies[i];
+
+				var expected = departments
+					.Where(d => d.CompanyId == company.Id)
+					.OrderBy(d => d.Id)
+					.ToList();
+
+				result[i].Tag.ShouldBe(company.Name + "_x");
+				result[i].Departments.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
+			}
+		}
+
+		// The correlation key is read only for the collection.
+		// Native Access fails on the KeyedQuery fallback of a correlated collection: "Query input must contain at least one table or query".
+		[Test]
+		public void ParentReadsKeyItDoesNotProject(
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
+		{
+			var (companies, departments, _, _, _, _) = GenerateHierarchy();
+
+			using var db   = GetDataContext(context);
+			using var tCo  = db.CreateLocalTable(companies);
+			using var tDep = db.CreateLocalTable(departments);
+
+			var result = tCo
+				.OrderBy(c => c.Id)
+				.Select(c => new
+				{
+					c.Name,
+					Departments = tDep
+						.Where(d => d.CompanyId == c.Id)
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			result.Count.ShouldBe(companies.Length);
+
+			for (var i = 0; i < result.Count; i++)
+			{
+				var company = companies[i];
+
+				var expected = departments
+					.Where(d => d.CompanyId == company.Id)
+					.OrderBy(d => d.Id)
+					.ToList();
+
+				result[i].Name.ShouldBe(company.Name);
+				result[i].Departments.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
+			}
+		}
+
+		// A value computed on the client reads its column, which the projection does not hold as a member.
+		// Native Access fails on the KeyedQuery fallback of a correlated collection: "Query input must contain at least one table or query".
+		[Test]
+		public void ParentReadsColumnsOfAClientValue(
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
+		{
+			var (companies, departments, _, _, _, _) = GenerateHierarchy();
+
+			using var db   = GetDataContext(context);
+			using var tCo  = db.CreateLocalTable(companies);
+			using var tDep = db.CreateLocalTable(departments);
+
+			var result = tCo
+				.OrderBy(c => c.Id)
+				.Select(c => new
+				{
+					Tag         = ClientTag(c.Name, c.Id),
+					Departments = tDep
+						.Where(d => d.CompanyId == c.Id)
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			result.Count.ShouldBe(companies.Length);
+
+			for (var i = 0; i < result.Count; i++)
+			{
+				var company = companies[i];
+
+				var expected = departments
+					.Where(d => d.CompanyId == company.Id)
+					.OrderBy(d => d.Id)
+					.ToList();
+
+				result[i].Tag.ShouldBe(ClientTag(company.Name, company.Id));
+				result[i].Departments.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
+			}
+		}
+
+		// A concatenation with no SQL translation for its operand is computed from the column on the client.
+		// Native Access fails on the KeyedQuery fallback of a correlated collection: "Query input must contain at least one table or query".
+		[Test]
+		public void ParentReadsColumnOfAnUntranslatedConcat(
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
+		{
+			var (companies, departments, _, _, _, _) = GenerateHierarchy();
+
+			using var db   = GetDataContext(context);
+			using var tCo  = db.CreateLocalTable(companies);
+			using var tDep = db.CreateLocalTable(departments);
+
+			var result = tCo
+				.OrderBy(c => c.Id)
+				.Select(c => new
+				{
+					Tag         = "p_" + c.Id.ToString("D3", System.Globalization.CultureInfo.InvariantCulture),
+					Departments = tDep
+						.Where(d => d.CompanyId == c.Id)
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			result.Count.ShouldBe(companies.Length);
+
+			for (var i = 0; i < result.Count; i++)
+			{
+				var company = companies[i];
+
+				var expected = departments
+					.Where(d => d.CompanyId == company.Id)
+					.OrderBy(d => d.Id)
+					.ToList();
+
+				result[i].Tag.ShouldBe("p_" + company.Id.ToString("D3", System.Globalization.CultureInfo.InvariantCulture));
+				result[i].Departments.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
+			}
+		}
+
+		// The parent row reads nothing but the key of its collection, and stays in the one statement where CteUnion runs:
+		// Firebird 2.5 has no window functions, so it falls back to KeyedQuery like the providers without CTEs.
+		// Native Access fails on the KeyedQuery fallback of a correlated collection: "Query input must contain at least one table or query".
+		[Test]
+		public void ParentReadsOnlyTheKey(
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
+		{
+			var (companies, departments, _, _, _, _) = GenerateHierarchy();
+
+			using var db = GetDataContext(context);
+
+			var counter = new SelectQueryCounter();
+			if (!context.IsRemote()) db.AddInterceptor(counter);
+
+			using var tCo  = db.CreateLocalTable(companies);
+			using var tDep = db.CreateLocalTable(departments);
+
+			if (!context.IsRemote()) counter.Count = 0;
+
+			var result = tCo
+				.OrderBy(c => c.Id)
+				.Select(c => new
+				{
+					Departments = tDep
+						.Where(d => d.CompanyId == c.Id)
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			result.Count.ShouldBe(companies.Length);
+			if (!context.IsRemote()) counter.Count.ShouldBe(IsCteSupported(context) && !context.IsAnyOf(TestProvName.AllFirebirdLess3) ? 1 : 2);
+
+			for (var i = 0; i < result.Count; i++)
+			{
+				var company = companies[i];
+
+				var expected = departments
+					.Where(d => d.CompanyId == company.Id)
+					.OrderBy(d => d.Id)
+					.ToList();
+
+				result[i].Departments.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
+			}
+		}
+
+		// An aggregate of a non-nullable value checks its slot for NULL as it is read.
+		// Native Access fails on the KeyedQuery fallback of a correlated collection: "Query input must contain at least one table or query".
+		[Test]
+		[ThrowsRequiresCorrelatedSubquery]
+		public void ParentReadsCheckedAggregate(
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
+		{
+			var (companies, departments, _, _, _, _) = GenerateHierarchy();
+
+			var companyIds = departments
+				.Select(d => d.CompanyId)
+				.Distinct()
+				.ToArray();
+
+			using var db   = GetDataContext(context);
+			using var tCo  = db.CreateLocalTable(companies.Where(c => companyIds.Contains(c.Id)));
+			using var tDep = db.CreateLocalTable(departments);
+
+			var result = tCo
+				.OrderBy(c => c.Id)
+				.Select(c => new
+				{
+					c.Id,
+					MaxId       = tDep
+						.Where(d => d.CompanyId == c.Id)
+						.Max(d => d.Id),
+					Departments = tDep
+						.Where(d => d.CompanyId == c.Id)
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			result.Count.ShouldBe(companyIds.Length);
+
+			foreach (var row in result)
+			{
+				var expected = departments
+					.Where(d => d.CompanyId == row.Id)
+					.OrderBy(d => d.Id)
+					.ToList();
+
+				row.MaxId.ShouldBe(expected.Max(d => d.Id));
+				row.Departments.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
+			}
+		}
+
+		// The parent's columns come out of a grouping rather than a table.
+		// Native Access fails on the KeyedQuery fallback of a correlated collection: "Query input must contain at least one table or query".
+		[Test]
+		public void ParentIsAGrouping(
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
+		{
+			var (_, departments, _, _, _, _) = GenerateHierarchy();
+
+			using var db   = GetDataContext(context);
+			using var tDep = db.CreateLocalTable(departments);
+
+			var result = tDep
+				.GroupBy(d => d.CompanyId)
+				.OrderBy(g => g.Key)
+				.Select(g => new
+				{
+					g.Key,
+					Total = g.Count(),
+					Items = tDep
+						.Where(d => d.CompanyId == g.Key)
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			var groups = departments
+				.GroupBy(d => d.CompanyId)
+				.OrderBy(g => g.Key)
+				.ToList();
+
+			result.Count.ShouldBe(groups.Count);
+
+			for (var i = 0; i < result.Count; i++)
+			{
+				var expected = groups[i]
+					.OrderBy(d => d.Id)
+					.ToList();
+
+				result[i].Key.ShouldBe(groups[i].Key);
+				result[i].Total.ShouldBe(expected.Count);
+				result[i].Items.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
+			}
+		}
+
+		// The parent row reads no column, and its collection does not correlate with it: the parent's rows still
+		// come from its table, one per company, and none when the table yields none.
+		[Test]
+		public void ParentReadsNoColumn(
+			[DataSources(true)] string context)
+		{
+			var (companies, departments, _, _, _, _) = GenerateHierarchy();
+
+			using var db   = GetDataContext(context);
+			using var tCo  = db.CreateLocalTable(companies);
+			using var tDep = db.CreateLocalTable(departments);
+
+			var tag = 5;
+
+			var expected = departments
+				.OrderBy(d => d.Id)
+				.ToList();
+
+			var withConstant = tCo
+				.Select(c => new
+				{
+					Tag         = 1,
+					Departments = tDep
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			var withCapturedValue = tCo
+				.Select(c => new
+				{
+					Tag         = tag,
+					Departments = tDep
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			var collectionOnly = tCo
+				.Select(c => new
+				{
+					Departments = tDep
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			var noParentRows = tCo
+				.Where(c => c.Id < 0)
+				.Select(c => new
+				{
+					Tag         = 1,
+					Departments = tDep
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			var ordered = tCo
+				.OrderBy(c => c.Id)
+				.Select(c => new
+				{
+					Tag         = 1,
+					Departments = tDep
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			var firstOfNoParentRows = tCo
+				.Where(c => c.Id < 0)
+				.Select(c => new
+				{
+					Tag         = 1,
+					Departments = tDep
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.WithUnionLoadStrategy()
+				.FirstOrDefault();
+
+			withConstant.Count.ShouldBe(companies.Length);
+			withCapturedValue.Count.ShouldBe(companies.Length);
+			collectionOnly.Count.ShouldBe(companies.Length);
+			noParentRows.ShouldBeEmpty();
+			ordered.Count.ShouldBe(companies.Length);
+			firstOfNoParentRows.ShouldBeNull();
+
+			foreach (var row in withConstant)
+			{
+				row.Tag.ShouldBe(1);
+				row.Departments.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
+			}
+
+			foreach (var row in withCapturedValue)
+			{
+				row.Tag.ShouldBe(tag);
+				row.Departments.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
+			}
+
+			foreach (var row in collectionOnly)
+			{
+				row.Departments.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
+			}
+
+			foreach (var row in ordered)
+			{
+				row.Departments.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
+			}
+		}
+
+		// A constructed root is one row until a filter removes it, and then it returns none.
+		// Native Access rejects the constructed root's FROM-less select: "Syntax error (missing operator) in query expression".
+		[Test]
+		public void ConstructedParentFilteredToNoRow(
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
+		{
+			var (_, departments, _, _, _, _) = GenerateHierarchy();
+
+			using var db   = GetDataContext(context);
+			using var tDep = db.CreateLocalTable(departments);
+
+			var flag = false;
+
+			var filtered = db
+				.SelectQuery(() => new
+				{
+					Tag         = 1,
+					Departments = tDep
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.Where(_ => flag)
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			var filteredCollectionOnly = db
+				.SelectQuery(() => new
+				{
+					Departments = tDep
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.Where(_ => flag)
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			filtered.ShouldBeEmpty();
+			filteredCollectionOnly.ShouldBeEmpty();
+		}
+
+		// A Take can empty a constructed root too; only a known positive one, such as First()'s, leaves its one row.
+		// Native Access rejects the constructed root's FROM-less select: "Syntax error (missing operator) in query expression".
+		[Test]
+		[ActiveIssue(6540, Configurations = [TestProvName.AllFirebirdLess3, TestProvName.AllInformix], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be empty but had{0}1{1}item")]
+		public void ConstructedParentTakenToNoRow(
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
+		{
+			var (_, departments, _, _, _, _) = GenerateHierarchy();
+
+			using var db   = GetDataContext(context);
+			using var tDep = db.CreateLocalTable(departments);
+
+			var take = 0;
+
+			var expected = departments
+				.OrderBy(d => d.Id)
+				.ToList();
+
+			var takeZero = db
+				.SelectQuery(() => new
+				{
+					Tag         = 1,
+					Departments = tDep
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.Take(0)
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			var takeParameter = db
+				.SelectQuery(() => new
+				{
+					Tag         = 1,
+					Departments = tDep
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.Take(take)
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			var takeZeroConstant = db
+				.SelectQuery(() => new
+				{
+					Tag         = 1,
+					Departments = tDep
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.Take(() => 0)
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			var takeOneConstant = db
+				.SelectQuery(() => new
+				{
+					Tag         = 1,
+					Departments = tDep
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.Take(() => 1)
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			takeZero.ShouldBeEmpty();
+			takeParameter.ShouldBeEmpty();
+			takeZeroConstant.ShouldBeEmpty();
+			takeOneConstant.Count.ShouldBe(1);
+			takeOneConstant[0].Departments.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
+		}
+
+		static string ClientTag(string? name, int id)
+		{
+			return name + "#" + id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+		}
 	}
 }

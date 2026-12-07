@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Threading.Tasks;
@@ -545,8 +545,8 @@ namespace Tests.xUpdate
 			}
 		}
 
-		[Test]
-		public void Issue2990([IncludeDataSources(true, TestProvName.AllOracle)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/2990")]
+		public void MultiInsertWithOuterApplyInSource([IncludeDataSources(true, TestProvName.AllOracle)] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var src   = db.CreateLocalTable<TestSource>();
@@ -589,7 +589,9 @@ namespace Tests.xUpdate
 			public int Int   { get; set; }
 		}
 
-		[ActiveIssue]
+		// The fragment stops before the schema-qualified table name, which differs per provider configuration.
+		[ActiveIssue(2988, ErrorMessage = "ORA-01400: cannot insert NULL into{0}MULTI_INSERT_INHERIT",
+			Details = "Issue number taken from the test's own Description, which the bare attribute did not carry. The discriminator column is never written, so Oracle rejects the row - #2988's subject.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/2988")]
 		public void InheritanceMapping([IncludeDataSources(true, TestProvName.AllOracle)] string context)
 		{

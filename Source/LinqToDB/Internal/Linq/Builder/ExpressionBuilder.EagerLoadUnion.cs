@@ -12,6 +12,7 @@ using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Expressions;
 using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.Reflection;
+using LinqToDB.Internal.SqlProvider;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Mapping;
 
@@ -21,14 +22,13 @@ namespace LinqToDB.Internal.Linq.Builder
 	{
 		/// <summary>
 		/// Batch-processes all CteUnion eager loads in an expression tree into a single UNION ALL query.
-		/// Returns a mapping from each eager load's sequence expression to its preamble access expression,
+		/// Returns a mapping from each eager load's sequence expression to its harvester access expression,
 		/// or null if batch processing is not possible.
 		/// </summary>
 		Dictionary<Expression, Expression>? ProcessCteUnionBatch(
 			Expression          expression,
 			IBuildContext       buildContext,
-			ParameterExpression queryParameter,
-			List<Preamble>      preambles,
+			List<Harvester>     harvesters,
 			Expression[]        previousKeys,
 			EagerLoadState      state)
 		{
@@ -142,6 +142,10 @@ namespace LinqToDB.Internal.Linq.Builder
 				return null;
 			}
 
+			// A constructed root (db.SelectQuery(() => ...)) that no filter, Skip or Take can empty is one row whatever it projects;
+			// any other parent has its own rows.
+			var parentIsOneConstructedRow = IsOneConstructedRow(buildContext.SelectQuery);
+
 			// Build root CTE — buildContext is used ONLY here. After this, everything uses CTE contexts.
 			var sourceType           = buildContext.ElementType;
 			var wrappedBuildContext  = new EagerContext(buildContext, sourceType);
@@ -195,13 +199,11 @@ namespace LinqToDB.Internal.Linq.Builder
 			for (int i = 0; i < allDependencies.Count; i++)
 				depToVF[allDependencies[i]] = keyVirtualFields[i];
 
-			// Phase 3a: discover parent SQL placeholders. The branches loop reads these only to
-			// decide whether the parent has scalar columns to carry through the parent UNION-ALL
-			// branch — branch construction itself depends only on whether children correlate
-			// with the parent (allDependencies).
-			var mainRef          = new ContextRefExpression(sourceType, rootCteTableCtx);
-			var mainBuiltExpr    = BuildSqlExpression(rootCteTableCtx, mainRef, BuildPurpose.Expression, BuildFlags.ForSetProjection);
-			var mainPlaceholders = CollectDistinctPlaceholders(mainBuiltExpr, false);
+			// Phase 3a: the parent row is rebuilt from the carrier: a slot for each placeholder of its reader, and the key slot
+			// for the collections' lookups.
+			var parentReader     = expression.Transform(static e => e is SqlEagerLoadExpression ? Expression.Default(e.Type) : e);
+			var mainPlaceholders = CollectDistinctPlaceholders(parentReader, false);
+			var parentKey        = Expression.Parameter(cteKeyType, "parentKey");
 
 			var simplifiedBranches = allDependencies.Count == 0;
 
@@ -221,13 +223,12 @@ namespace LinqToDB.Internal.Linq.Builder
 				{
 					// Self-contained branch — child query doesn't correlate with parent. Branch CTE
 					// reduces to child.Select(d => new KDE(0, d)).AsCte(). The constant 0 key is
-					// matched by parentMapper's PreambleResult.GetList(0) lookup. With branches no
-					// longer referencing the parent CTE and the synthetic-parent iterator path
-					// covering the parent row, the parent CTE has zero SqlCteTable references and
-					// CteCollectorVisitor elides it from the WITH clause.
+					// matched by the parent row's key slot, which holds 0 too. With branches no
+					// longer referencing the parent CTE, a synthesized parent row leaves it with zero
+					// SqlCteTable references and CteCollectorVisitor elides it from the WITH clause.
 					var detailParam = Expression.Parameter(info.DetailType, "d");
 					var envNew = Expression.New(
-						branchEnvType.GetConstructor([cteKeyType, info.DetailType])!,
+						branchEnvType.GetConstructorEx([cteKeyType, info.DetailType])!,
 						[Expression.Constant(0), detailParam],
 						[branchEnvKeyField, branchEnvDetailField]);
 					var resultSel = Expression.Lambda(envNew, detailParam);
@@ -272,7 +273,7 @@ namespace LinqToDB.Internal.Linq.Builder
 							: BuildValueTupleNew(cteKeyType, branchKeyVFs);
 
 					var envNew = Expression.New(
-						branchEnvType.GetConstructor([cteKeyType, info.DetailType])!,
+						branchEnvType.GetConstructorEx([cteKeyType, info.DetailType])!,
 						[branchKeyBody, detailParameter],
 						[branchEnvKeyField, branchEnvDetailField]);
 
@@ -436,7 +437,7 @@ namespace LinqToDB.Internal.Linq.Builder
 						var nestedEnvDetailField = nestedEnvType.GetField(nameof(KeyDetailEnvelope<,>.Detail))!;
 
 						var nestedEnvNew = Expression.New(
-							nestedEnvType.GetConstructor([nestedCteKeyType, nestedDetailType])!,
+							nestedEnvType.GetConstructorEx([nestedCteKeyType, nestedDetailType])!,
 							[nestedKeyBody, nestedDetailParam],
 							[nestedEnvKeyField, nestedEnvDetailField]);
 
@@ -601,7 +602,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			int AllocateSlot(int branchIndex, Type colType, DbDataType dbType, IValueConverter? converter, int[] currentSlotMap, int columnsBuiltSoFar)
 			{
-				for (int s = 0; s < slotOwners.Count; s++)
+				nextSlot: for (int s = 0; s < slotOwners.Count; s++)
 				{
 					if (slotOwners[s] == branchIndex)
 						continue;
@@ -615,18 +616,11 @@ namespace LinqToDB.Internal.Linq.Builder
 					if (!ReferenceEquals(slotConverters[s], converter))
 						continue;
 
-					var alreadyUsed = false;
 					for (int pc = 0; pc < columnsBuiltSoFar; pc++)
 					{
 						if (currentSlotMap[pc] == s + dataSlotOffset)
-						{
-							alreadyUsed = true;
-							break;
-						}
+							continue nextSlot;
 					}
-
-					if (alreadyUsed)
-						continue;
 
 					slotOwners[s] = -1; // Mark as shared (used by multiple branches)
 					return s + dataSlotOffset;
@@ -691,7 +685,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			var carrierType  = BuildValueTupleType(carrierTypes);
 
 			// Phase 3c: Replace nested SqlEagerLoadExpressions in parent branches' BuiltDetailExpr
-			// with runtime PreambleResult lookups. Each nested branch's CTE Key = its correlation
+			// with runtime HarvesterResult lookups. Each nested branch's CTE Key = its correlation
 			// columns (e.g., Department.Id). The lookup key is the corresponding parent placeholder.
 			for (int b = 0; b < branches.Count; b++)
 			{
@@ -719,16 +713,16 @@ namespace LinqToDB.Internal.Linq.Builder
 						? lookupKeyExprs[0]
 						: GenerateKeyExpression(lookupKeyExprs.ToArray(), 0);
 
-					var preambleResultType = typeof(PreambleResult<,>).MakeGenericType(typeof(object), typeof(object));
-					var getListMethod      = preambleResultType.GetMethod(nameof(PreambleResult<,>.GetList))!;
+					var harvesterResultType = typeof(HarvesterResult<,>).MakeGenericType(typeof(object), typeof(object));
+					var getListMethod      = harvesterResultType.GetMethod(nameof(HarvesterResult<,>.GetList))!;
 
 					if (lookupKey.Type.IsValueType)
 						lookupKey = Expression.Convert(lookupKey, typeof(object));
 
 					Expression lookupExpr = Expression.Call(
 						Expression.Convert(
-							new NestedPreambleLookupExpression(nestedSetId, preambleResultType),
-							preambleResultType),
+							new NestedHarvesterLookupExpression(nestedSetId, harvesterResultType),
+							harvesterResultType),
 						getListMethod,
 						lookupKey);
 
@@ -744,7 +738,7 @@ namespace LinqToDB.Internal.Linq.Builder
 						[nestedBranch.DetailType],
 						lookupExpr);
 
-					// Carrier sort (setId, RN, key) drives PreambleResult bucket order through the
+					// Carrier sort (setId, RN, key) drives HarvesterResult bucket order through the
 					// branch's RN field — no in-memory re-sort needed here, child OrderBy is already
 					// preserved by RN encoding.
 
@@ -836,15 +830,12 @@ namespace LinqToDB.Internal.Linq.Builder
 			// Phase 5b: Add parent branch (setId = parentSetId, LAST in UNION ALL).
 			// Parent data comes from the root CTE (which wraps buildContext — entity or SetOperation).
 			//
-			// emitParentBranch — parent has scalar SQL placeholders that need to flow through the
-			//   UNION ALL carrier; iterator filters parent rows by setId.
-			// synthesizeParent — no scalars and no dependencies; the parent row is materialized in
-			//   C# from default(TCarrier) and PreambleResult lookups, no parent branch is emitted.
-			// useInlineMode    — either of the above; if neither, falls back to preamble execution
-			//   (UNION ALL runs as a child preamble, main query runs separately).
-			var emitParentBranch = mainPlaceholders.Count > 0;
-			var synthesizeParent = !emitParentBranch && allDependencies.Count == 0;
-			var useInlineMode    = emitParentBranch || synthesizeParent;
+			// emitParentBranch — the parent's rows flow through the UNION ALL carrier, with whatever scalar SQL
+			//   placeholders and correlation keys it has (possibly none); iterator filters parent rows by setId.
+			// synthesizeParent — a constructed root with no scalars and no dependencies; its single row is
+			//   materialized in C# from default(TCarrier) and HarvesterResult lookups, no parent branch is emitted.
+			var synthesizeParent = parentIsOneConstructedRow && mainPlaceholders.Count == 0 && allDependencies.Count == 0;
+			var emitParentBranch = !synthesizeParent;
 
 			if (!emitParentBranch)
 				parentSetId = -1;
@@ -898,21 +889,15 @@ namespace LinqToDB.Internal.Linq.Builder
 				for (int s = dataSlotOffset; s < parentArgs.Length; s++)
 					parentArgs[s] = Expression.Default(carrierTypes[s]);
 
-				// Data: build from the parent CTE context itself (not external mainPlaceholders)
+				// Data: what the parent row reads, through the parent CTE context.
+				for (int c = 0; c < mainPlaceholders.Count; c++)
 				{
-					var parentCteRef   = new ContextRefExpression(sourceType, parentBranchTableCtx);
-					var parentBuiltCte = BuildSqlExpression(parentBranchTableCtx, parentCteRef, BuildPurpose.Expression, BuildFlags.ForSetProjection);
-					var parentCtePhs   = CollectDistinctPlaceholders(parentBuiltCte, false);
+					var slotIdx = parentSlotMap[c];
+					Expression access = parentBranchTableCtx.RegisterVirtualField(mainPlaceholders[c]);
 
-					for (int c = 0; c < parentCtePhs.Count && c < mainPlaceholders.Count; c++)
-					{
-						var slotIdx = parentSlotMap[c];
-						Expression access = parentBranchTableCtx.RegisterVirtualField(parentCtePhs[c]);
-
-						if (access.Type != carrierTypes[slotIdx])
-							access = Expression.Convert(access, carrierTypes[slotIdx]);
-						parentArgs[slotIdx] = access;
-					}
+					if (access.Type != carrierTypes[slotIdx])
+						access = Expression.Convert(access, carrierTypes[slotIdx]);
+					parentArgs[slotIdx] = access;
 				}
 
 				// Ensure all carrier args match expected types
@@ -936,7 +921,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			// Phase 5c: ORDER BY setId, RN, key for deterministic dispatch and row ordering.
 			// RN comes before key so parent rows (single setId block) end up in user_rank order
 			// (when an outer OrderBy was specified) or key-rank order (otherwise). Children are
-			// matched into PreambleResult by key, so cross-parent interleaving in the carrier is
+			// matched into HarvesterResult by key, so cross-parent interleaving in the carrier is
 			// harmless — within each parent's bucket, child carriers are added in RN order which
 			// preserves child OrderBy semantics.
 			//
@@ -974,125 +959,111 @@ namespace LinqToDB.Internal.Linq.Builder
 			var combinedSequence = BuildSequence(new BuildInfo((IBuildContext?)null, concatExpr,
 				new SelectQuery()));
 
-			if (useInlineMode)
+			// Phase 7a: store UNION ALL info for Phase 2 (applied in BuildQuery).
+			state.CteUnionInfo = new CteUnionPhase2Info
 			{
-				// Phase 7a: Single-query mode — store UNION ALL info for Phase 2 (applied in BuildQuery).
-				state.CteUnionInfo = new CteUnionPhase2Info
-				{
-					CombinedSequence   = combinedSequence,
-					KeyType            = cteKeyType,
-					CarrierType        = carrierType,
-					CarrierTypes       = carrierTypes,
-					Branches           = branches.ToArray(),
-					SlotMaps           = slotMaps,
-					ParentSetId        = parentSetId,
-					ParentSlotMap      = parentSlotMap,
-					SynthesizeParent   = synthesizeParent,
-				};
-				state.HasCteUnionQuery = true;
+				CombinedSequence   = combinedSequence,
+				KeyType            = cteKeyType,
+				CarrierType        = carrierType,
+				CarrierTypes       = carrierTypes,
+				Branches           = branches.ToArray(),
+				SlotMaps           = slotMaps,
+				ParentSetId        = parentSetId,
+				ParentPlaceholders = mainPlaceholders,
+				ParentKey          = parentKey,
+				ParentSlotMap      = parentSlotMap,
+				SynthesizeParent   = synthesizeParent,
+			};
+			state.HasCteUnionQuery = true;
 
-				// Request that the main query be marked finalized on commit — its statement shares the
-				// SelectQuery with the CTE body and must not be finalized separately (mutations like
-				// Oracle 11's ReplaceTakeSkipWithRowNum would corrupt the shared CTE body). The union
-				// query built in SetupCteUnionQuery has its own independent finalization. The actual
-				// _query.IsFinalized = true is applied only when CompleteEagerLoadingExpressions commits.
-				state.QueryFinalizedRequested = true;
-			}
+			// Request that the main query be marked finalized on commit — its statement shares the
+			// SelectQuery with the CTE body and must not be finalized separately (mutations like
+			// Oracle 11's ReplaceTakeSkipWithRowNum would corrupt the shared CTE body). The union
+			// query built in SetupCteUnionQuery has its own independent finalization. The actual
+			// _query.IsFinalized = true is applied only when CompleteEagerLoadingExpressions commits.
+			state.QueryFinalizedRequested = true;
 
-			// Phase 7b: Build result expressions
+			// Phase 7b: Build result expressions. HarvesterResult access is resolved at runtime in Phase 2.
 			var results = new Dictionary<Expression, Expression>(ExpressionEqualityComparer.Instance);
 
-			if (useInlineMode)
+			for (int b = 0; b < branches.Count; b++)
 			{
-				// Single-query mode: PreambleResult access is resolved at runtime in Phase 2
-				for (int b = 0; b < branches.Count; b++)
-				{
-					var branch     = branches[b];
-					var detailType = branch.DetailType;
+				var branch     = branches[b];
+				var detailType = branch.DetailType;
 
-					// Use full allDependencies key to match carrier key.
-					// Zero-dep case: synthesise constant 0 (mirrors parentArgs[1] / branchKeyBody / cteKeyType).
-					var keyExpr = allDependencies.Count == 0
-						? (Expression)Expression.Constant(0)
-						: allDependencies.Count == 1
-							? allDependencies[0]
-							: GenerateKeyExpression(allDependencies.ToArray(), 0);
+				var harvesterResultType = typeof(HarvesterResult<,>).MakeGenericType(cteKeyType, typeof(object));
+				var getListMethod      = harvesterResultType.GetMethod(nameof(HarvesterResult<,>.GetList))!;
 
-					var preambleResultType = typeof(PreambleResult<,>).MakeGenericType(cteKeyType, typeof(object));
-					var getListMethod      = preambleResultType.GetMethod(nameof(PreambleResult<,>.GetList))!;
+				Expression harvesterAccess = Expression.Convert(
+					Expression.ArrayIndex(
+						Expression.Convert(
+							Expression.Call(ExecutionContextParam, SqlCommandExecutionContext.GetResultMethodInfo, ExpressionInstances.Int32(harvesters.Count)),
+							typeof(object?[])),
+						ExpressionInstances.Int32(b)),
+					harvesterResultType);
 
-					Expression preambleAccess = Expression.Convert(
-						Expression.ArrayIndex(
-							Expression.Convert(
-								Expression.ArrayIndex(PreambleParam, ExpressionInstances.Int32(preambles.Count)),
-								typeof(object?[])),
-							ExpressionInstances.Int32(b)),
-						preambleResultType);
+				Expression resultExpr = Expression.Call(harvesterAccess, getListMethod, parentKey);
 
-					Expression resultExpr = Expression.Call(preambleAccess, getListMethod, keyExpr);
+				var objParam = Expression.Parameter(typeof(object), "o");
+				var castLambda = Expression.Lambda(Expression.Convert(objParam, detailType), objParam);
+				resultExpr = Expression.Call(
+					typeof(Enumerable), nameof(Enumerable.Select),
+					[typeof(object), detailType],
+					resultExpr, castLambda);
 
-					var objParam = Expression.Parameter(typeof(object), "o");
-					var castLambda = Expression.Lambda(Expression.Convert(objParam, detailType), objParam);
-					resultExpr = Expression.Call(
-						typeof(Enumerable), nameof(Enumerable.Select),
-						[typeof(object), detailType],
-						resultExpr, castLambda);
+				resultExpr = Expression.Call(
+					typeof(Enumerable), nameof(Enumerable.ToList),
+					[detailType],
+					resultExpr);
 
-					resultExpr = Expression.Call(
-						typeof(Enumerable), nameof(Enumerable.ToList),
-						[detailType],
-						resultExpr);
+				// Carrier sort (setId, RN, key) drives HarvesterResult bucket order through the
+				// branch's RN field — no in-memory re-sort needed here, child OrderBy is already
+				// preserved by RN encoding.
 
-					// Carrier sort (setId, RN, key) drives PreambleResult bucket order through the
-					// branch's RN field — no in-memory re-sort needed here, child OrderBy is already
-					// preserved by RN encoding.
-
-					resultExpr = SqlAdjustTypeExpression.AdjustType(resultExpr, branch.EagerLoad.Type, MappingSchema);
-					results[branch.EagerLoad.SequenceExpression] = resultExpr;
-				}
-
-				preambles.Add(new CteUnionPlaceholderPreamble());
+				resultExpr = SqlAdjustTypeExpression.AdjustType(resultExpr, branch.EagerLoad.Type, MappingSchema);
+				results[branch.EagerLoad.SequenceExpression] = resultExpr;
 			}
-			else
-			{
-				// Preamble mode: create CteUnionPreamble that executes the UNION ALL as a child query
-				Expression mainKeyExpression = allDependencies.Count == 0
-					? Expression.Constant(0)
-					: allDependencies.Count == 1
-						? allDependencies[0]
-						: GenerateKeyExpression(allDependencies.ToArray(), 0);
 
-				var result = (Dictionary<Expression, Expression>)_buildCteUnionPreambleMethodInfo
-					.MakeGenericMethod(cteKeyType, carrierType)
-					.InvokeExt<object>(this, new object?[]
-					{
-						combinedSequence,
-						mainKeyExpression,
-						queryParameter, preambles,
-						branches.ToArray(), slotMaps, carrierTypes,
-					})!;
-
-				foreach (var kvp in result)
-					results[kvp.Key] = kvp.Value;
-			}
+			harvesters.Add(new CteUnionPlaceholderHarvester());
 
 			return results;
 		}
 
+		// A FROM-less select, possibly under unfiltered single-source subqueries, yields exactly one row.
+		static bool IsOneConstructedRow(SelectQuery query)
+		{
+			while (true)
+			{
+				if (!query.Where.IsEmpty || !query.GroupBy.IsEmpty || !query.Having.IsEmpty || query.HasSetOperators || query.Select.SkipValue != null)
+					return false;
+
+				// First() keeps the row; Take(0), or a Take whose value is known only at run time, may not.
+				if (query.Select.TakeValue is not (null or SqlValue { Value: int and > 0 }))
+					return false;
+
+				if (query.From.Tables.Count == 0)
+					return true;
+
+				if (query.From.Tables.Count != 1 || query.From.Tables[0].Joins.Count > 0 || query.From.Tables[0].Source is not SelectQuery subQuery)
+					return false;
+
+				query = subQuery;
+			}
+		}
+
 		/// <summary>
 		/// Builds the per-branch detail extractors that reconstruct each child detail from a carrier
-		/// ValueTuple slot, resolving any nested preamble lookups. Shared by the preamble
-		/// (BuildCteUnionPreamble) and inline (SetupCteUnionQuery) execution modes.
+		/// ValueTuple slot, resolving any nested harvester lookups.
 		/// </summary>
-		Func<TCarrier, object?[]?, object>[] BuildCteUnionDetailExtractors<TCarrier>(CteUnionBranch[] branches, int[][] slotMaps, int preambleIndex)
+		Func<TCarrier, SqlCommandExecutionContext?, object>[] BuildCteUnionDetailExtractors<TCarrier>(CteUnionBranch[] branches, int[][] slotMaps, int harvesterIndex)
 		{
-			var detailExtractors = new Func<TCarrier, object?[]?, object>[branches.Length];
+			var detailExtractors = new Func<TCarrier, SqlCommandExecutionContext?, object>[branches.Length];
 
 			for (int b = 0; b < branches.Length; b++)
 			{
 				var branch = branches[b];
 				var cp     = Expression.Parameter(typeof(TCarrier), "vt");
-				var pa     = Expression.Parameter(typeof(object?[]), "pa");
+				var pa     = Expression.Parameter(typeof(SqlCommandExecutionContext), "pa");
 
 				// Reconstruct using builtDetailExpr: replace each SqlPlaceholderExpression
 				// with the corresponding carrier VT field access
@@ -1103,7 +1074,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				}
 
 				var reconstructed = branch.BuiltDetailExpr.Transform(
-					(placeholderToSlot, cp, pa, preambleIndex),
+					(placeholderToSlot, cp, pa, harvesterIndex),
 					static (ctx, e) =>
 					{
 						if (e is SqlPlaceholderExpression spe && ctx.placeholderToSlot.TryGetValue(spe, out var slotIdx))
@@ -1116,16 +1087,16 @@ namespace LinqToDB.Internal.Linq.Builder
 							return access;
 						}
 
-						// Resolve NestedPreambleLookupExpression to a preambleResults array lookup
-						if (e is NestedPreambleLookupExpression nple)
+						// Resolve NestedHarvesterLookupExpression to a harvesterResults array lookup
+						if (e is NestedHarvesterLookupExpression nple)
 						{
 							return Expression.Convert(
 								Expression.ArrayIndex(
 									Expression.Convert(
-										Expression.ArrayIndex(ctx.pa, ExpressionInstances.Int32(ctx.preambleIndex)),
+										Expression.Call(ctx.pa, SqlCommandExecutionContext.GetResultMethodInfo, ExpressionInstances.Int32(ctx.harvesterIndex)),
 										typeof(object?[])),
 									ExpressionInstances.Int32(nple.NestedSetId)),
-								nple.PreambleResultType);
+								nple.HarvesterResultType);
 						}
 
 						return e;
@@ -1133,132 +1104,16 @@ namespace LinqToDB.Internal.Linq.Builder
 
 				// Finalize SqlGenericConstructorExpression nodes into compilable MemberInit/New
 				reconstructed = FinalizeConstructors(branch.DetailContext, reconstructed);
-				reconstructed = reconstructed.Transform(pa, static (ctx, e) => e == PreambleParam ? ctx : e);
+				reconstructed = reconstructed.Transform(pa, static (ctx, e) => e == ExecutionContextParam ? ctx : e);
 
 				if (reconstructed.Type != branch.DetailType)
 					reconstructed = Expression.Convert(reconstructed, branch.DetailType);
 
-				detailExtractors[b] = Expression.Lambda<Func<TCarrier, object?[]?, object>>(
+				detailExtractors[b] = Expression.Lambda<Func<TCarrier, SqlCommandExecutionContext?, object>>(
 					Expression.Convert(reconstructed, typeof(object)), cp, pa).CompileExpression();
 			}
 
 			return detailExtractors;
-		}
-
-		static readonly MethodInfo _buildCteUnionPreambleMethodInfo =
-			typeof(ExpressionBuilder).GetMethod(nameof(BuildCteUnionPreamble), BindingFlags.Instance | BindingFlags.NonPublic)
-			?? throw new InvalidOperationException();
-
-		Dictionary<Expression, Expression> BuildCteUnionPreamble<TKey, TCarrier>(
-			IBuildContext       combinedSequence,
-			Expression          keyExpression,
-			ParameterExpression queryParameter,
-			List<Preamble>      preambles,
-			CteUnionBranch[]    branches,
-			int[][]             slotMaps,
-			Type[]              carrierTypes)
-			where TKey : notnull
-		{
-			var query = new Query<TCarrier>(DataContext);
-			query.Init(combinedSequence);
-			query.SetParametersAccessors(_parametersContext.CurrentSqlParameters.ToList());
-
-			if (!BuildQuery(query, combinedSequence, queryParameter, ref preambles!, []))
-			{
-				// Surface the specific translation error per eager load instead of a generic throw, matching
-				// BuildPreambleQueryAttached / BuildKeyedQueryPreambleAttached so the real cause is reported.
-				var errorResult = new Dictionary<Expression, Expression>(branches.Length);
-				foreach (var branch in branches)
-					errorResult[branch.EagerLoad.SequenceExpression] = query.ErrorExpression!;
-				return errorResult;
-			}
-
-			// Build setId extractor
-			var carrierParam   = Expression.Parameter(typeof(TCarrier), "vt");
-			var setIdAccess    = AccessValueTupleField(carrierParam, 0);
-			var setIdExtractor = Expression.Lambda<Func<TCarrier, int>>(setIdAccess, carrierParam).CompileExpression();
-
-			// Build key extractor
-			var keyAccess = AccessValueTupleField(carrierParam, 1);
-			if (keyAccess.Type != typeof(TKey))
-				keyAccess = Expression.Convert(keyAccess, typeof(TKey));
-			var keyExtractor = Expression.Lambda<Func<TCarrier, TKey>>(keyAccess, carrierParam).CompileExpression();
-
-			// Build detail extractors per branch — reconstruct detail from carrier VT slots
-			var detailExtractors = BuildCteUnionDetailExtractors<TCarrier>(branches, slotMaps, preambles.Count);
-
-			// Create preamble — compute nested processing order (deepest first)
-			int[]? nestedProcessingOrder = null;
-			{
-				List<int>? nestedIds = null;
-				for (int b = 0; b < branches.Length; b++)
-				{
-					if (branches[b].IsNested)
-					{
-						nestedIds ??= new List<int>();
-						nestedIds.Add(b);
-					}
-				}
-
-				if (nestedIds != null)
-				{
-					nestedIds.Sort();
-					nestedIds.Reverse(); // deepest first (BFS assigns higher indices to deeper levels)
-					nestedProcessingOrder = nestedIds.ToArray();
-				}
-			}
-
-			var idx      = preambles.Count;
-			var preamble = new CteUnionPreamble<TKey, TCarrier>(query, setIdExtractor, keyExtractor, detailExtractors, branches.Length, nestedProcessingOrder, idx);
-			preambles.Add(preamble);
-
-			// Build result expressions for each branch
-			var results = new Dictionary<Expression, Expression>(ExpressionEqualityComparer.Instance);
-
-			for (int b = 0; b < branches.Length; b++)
-			{
-				var branch     = branches[b];
-				var detailType = branch.DetailType;
-
-				// Access: ((PreambleResult<TKey, object>)((object?[])preambles[idx])[b]).GetList(key)
-				// Then cast each element to detailType
-				var preambleResultType = typeof(PreambleResult<,>).MakeGenericType(typeof(TKey), typeof(object));
-				var getListMethod      = preambleResultType.GetMethod("GetList")!;
-
-				Expression preambleAccess = Expression.Convert(
-					Expression.ArrayIndex(
-						Expression.Convert(
-							Expression.ArrayIndex(PreambleParam, ExpressionInstances.Int32(idx)),
-							typeof(object?[])),
-						ExpressionInstances.Int32(b)),
-					preambleResultType);
-
-				Expression resultExpr = Expression.Call(preambleAccess, getListMethod, keyExpression);
-
-				// Cast List<object> to List<DetailType> via Select + Cast
-				var objParam = Expression.Parameter(typeof(object), "o");
-				var castLambda = Expression.Lambda(Expression.Convert(objParam, detailType), objParam);
-				resultExpr = Expression.Call(
-					typeof(Enumerable), nameof(Enumerable.Select),
-					[typeof(object), detailType],
-					resultExpr, castLambda);
-
-				// ToList() to match expected List<T> type
-				resultExpr = Expression.Call(
-					typeof(Enumerable), nameof(Enumerable.ToList),
-					[detailType],
-					resultExpr);
-
-				// Carrier sort (setId, RN, key) drives PreambleResult bucket order through the
-				// branch's RN field — no in-memory re-sort needed here, child OrderBy is already
-				// preserved by RN encoding.
-
-				resultExpr = SqlAdjustTypeExpression.AdjustType(resultExpr, branch.EagerLoad.Type, MappingSchema);
-
-				results[branch.EagerLoad.SequenceExpression] = resultExpr;
-			}
-
-			return results;
 		}
 
 		/// <summary>
@@ -1269,8 +1124,8 @@ namespace LinqToDB.Internal.Linq.Builder
 			Query<T>            query,
 			IBuildContext       sequence,
 			Expression          finalized,
-			List<Preamble>      preambles,
-			int                 preambleStartIndex,
+			List<Harvester>     harvesters,
+			int                 harvesterStartIndex,
 			ParameterExpression queryParameter,
 			CteUnionPhase2Info  info)
 		{
@@ -1278,7 +1133,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			{
 				_setupCteUnionQueryMethodInfo
 					.MakeGenericMethod(typeof(T), info.KeyType, info.CarrierType)
-					.InvokeExt(this, [query, sequence, finalized, preambles, preambleStartIndex, info, queryParameter]);
+					.InvokeExt(this, [query, sequence, finalized, harvesters, harvesterStartIndex, info, queryParameter]);
 			}
 			catch (Exception ex) when (ex is not LinqToDBException)
 			{
@@ -1294,8 +1149,8 @@ namespace LinqToDB.Internal.Linq.Builder
 			Query<T>            query,
 			IBuildContext       sequence,
 			Expression          finalized,
-			List<Preamble>      preambles,
-			int                 preambleStartIndex,
+			List<Harvester>     harvesters,
+			int                 harvesterStartIndex,
 			CteUnionPhase2Info  info,
 			ParameterExpression queryParameter)
 			where TKey : notnull
@@ -1330,7 +1185,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			// Build the UNION ALL mapper
 			try
 			{
-				if (!BuildQuery(unionQuery, info.CombinedSequence, queryParameter, ref preambles!, []))
+				if (!BuildQuery(unionQuery, info.CombinedSequence, queryParameter, ref harvesters!, []))
 					throw new LinqToDBException("Failed to build CteUnion combined query.");
 			}
 			catch (LinqToDBException) { throw; }
@@ -1350,22 +1205,28 @@ namespace LinqToDB.Internal.Linq.Builder
 			var keyExtractor = Expression.Lambda<Func<TCarrier, TKey>>(keyAccess, carrierParam).CompileExpression();
 
 						// 3. Build detail extractors per child branch (carrier slots -> detail; nested lookups resolved).
-			var detailExtractors = BuildCteUnionDetailExtractors<TCarrier>(branches, info.SlotMaps, preambleStartIndex);
+			var detailExtractors = BuildCteUnionDetailExtractors<TCarrier>(branches, info.SlotMaps, harvesterStartIndex);
 
 			// 4. Build parent row reconstruction: replace SqlPlaceholderExpressions in the main
-			//    expression with carrier slot access by positional matching.
-			//    Collect placeholders from finalized in order — they correspond 1:1 to mainPlaceholders.
+			//    expression with the carrier slot registered for each, and the collections' key
+			//    with the carrier's key slot.
 			var parentCarrierParam = Expression.Parameter(typeof(TCarrier), "pvt");
 
-			var finalizedPlaceholders = CollectDistinctPlaceholders(finalized, false);
-			var phToSlot = new Dictionary<SqlPlaceholderExpression, int>(finalizedPlaceholders.Count);
-			for (int i = 0; i < finalizedPlaceholders.Count && i < info.ParentSlotMap.Length; i++)
-				phToSlot[finalizedPlaceholders[i]] = info.ParentSlotMap[i];
+			var phToSlot = new Dictionary<SqlPlaceholderExpression, int>(info.ParentPlaceholders.Count);
+			for (int i = 0; i < info.ParentPlaceholders.Count; i++)
+				phToSlot[info.ParentPlaceholders[i]] = info.ParentSlotMap[i];
+
+			var parentKeySlot = AccessValueTupleField(parentCarrierParam, 1);
+			if (parentKeySlot.Type != typeof(TKey))
+				parentKeySlot = Expression.Convert(parentKeySlot, typeof(TKey));
 
 			var parentReconstructed = finalized.Transform(
-				(phToSlot, parentCarrierParam),
+				(phToSlot, parentCarrierParam, parentKey: info.ParentKey, parentKeySlot),
 				static (ctx, e) =>
 				{
+					if (e == ctx.parentKey)
+						return ctx.parentKeySlot;
+
 					if (e is SqlPlaceholderExpression spe && ctx.phToSlot.TryGetValue(spe, out var slotIdx))
 					{
 						var access = AccessValueTupleField(ctx.parentCarrierParam, slotIdx);
@@ -1377,17 +1238,17 @@ namespace LinqToDB.Internal.Linq.Builder
 					return e;
 				});
 
-			// Replace PreambleParam with a closure variable (populated at runtime)
-			var preambleArrayVar = Expression.Variable(typeof(object?[]), "preambleArray");
+			// Replace ExecutionContextParam with a closure variable (populated at runtime)
+			var harvesterArrayVar = Expression.Variable(typeof(SqlCommandExecutionContext), "executionContext");
 			parentReconstructed = parentReconstructed.Transform(
-				preambleArrayVar,
-				static (ctx, e) => e == PreambleParam ? ctx : e);
+				harvesterArrayVar,
+				static (ctx, e) => e == ExecutionContextParam ? ctx : e);
 
-			var parentMapper = Expression.Lambda<Func<IQueryExpressions, object?[]?, TCarrier, object?[], T>>(
+			var parentMapper = Expression.Lambda<Func<IQueryExpressions, object?[]?, TCarrier, SqlCommandExecutionContext?, T>>(
 				parentReconstructed,
 				QueryExpressionContainerParam,
 				ParametersParam,
-				parentCarrierParam, preambleArrayVar).CompileExpression();
+				parentCarrierParam, harvesterArrayVar).CompileExpression();
 
 			// 5. Determine which branches are nested and compute processing order (deepest first)
 			HashSet<int>? nestedSetIds0 = null;
@@ -1413,33 +1274,33 @@ namespace LinqToDB.Internal.Linq.Builder
 			}
 
 			// 6. Replace GetResultEnumerable with UNION ALL-based iterator.
-			var preambleIdx0       = preambleStartIndex;
+			var harvesterIdx0      = harvesterStartIndex;
 			var branchCount0       = branches.Length;
 			var parentSetId0       = info.ParentSetId;
 			var synthesizeParent0  = info.SynthesizeParent;
 
 			// Override GetResultEnumerable (no SetRunQuery: CteUnion uses path-based reconstruction,
 			// not column indices, so the standard mapper is never needed)
-			query.GetResultEnumerable = (db, expr, ps, preambleResults) =>
+			query.GetResultEnumerable = (db, expr, harvesterResults) =>
 			{
-				// Create PreambleResults for child branches
+				// Create HarvesterResults for child branches
 				var childResults = CreateCteUnionBuckets<TKey>(branchCount0, nestedSetIds0);
 
-				// Store in the preambles array so PreambleResult.GetList calls work
-				if (preambleResults != null && preambleIdx0 < preambleResults.Length)
-					preambleResults[preambleIdx0] = childResults;
+				// Store in the execution context so HarvesterResult.GetList calls work
+				if (harvesterResults != null && harvesterIdx0 < harvesterResults.Results.Length)
+					harvesterResults.SetResult(harvesterIdx0, childResults);
 
 				// Execute the UNION ALL query and buffer all rows
-				var carriers = unionQuery.GetResultEnumerable(db, expr, ps, preambleResults).ToList();
+				var carriers = unionQuery.GetResultEnumerable(db, expr, harvesterResults).ToList();
 
 				if (nestedProcessingOrder0 != null)
 				{
 					// Multi-pass: nested branches (deepest first), then non-nested
-					RunNestedCteUnionPasses<TKey, TCarrier>(carriers, childResults, setIdExtractor, keyExtractor, detailExtractors, nestedProcessingOrder0, preambleResults);
+					RunNestedCteUnionPasses<TKey, TCarrier>(carriers, childResults, setIdExtractor, keyExtractor, detailExtractors, nestedProcessingOrder0, harvesterResults);
 
 					foreach (var carrier in carriers)
 					{
-						AddNonNestedCarrier<TKey, TCarrier>(carrier, childResults, setIdExtractor, keyExtractor, detailExtractors, branchCount0, nestedSetIds0, preambleResults);
+						AddNonNestedCarrier<TKey, TCarrier>(carrier, childResults, setIdExtractor, keyExtractor, detailExtractors, branchCount0, nestedSetIds0, harvesterResults);
 					}
 				}
 				else
@@ -1447,16 +1308,16 @@ namespace LinqToDB.Internal.Linq.Builder
 					// Single pass: no nested branches
 					foreach (var carrier in carriers)
 					{
-						AddNonNestedCarrier<TKey, TCarrier>(carrier, childResults, setIdExtractor, keyExtractor, detailExtractors, branchCount0, nestedSetIds0, preambleResults);
+						AddNonNestedCarrier<TKey, TCarrier>(carrier, childResults, setIdExtractor, keyExtractor, detailExtractors, branchCount0, nestedSetIds0, harvesterResults);
 					}
 				}
 
-				// Yield parent rows reconstructed with PreambleResults. When the parent contributes
-				// no scalar columns, no parent branch is in the UNION ALL — the iterator yields a
-				// single synthetic row from default(TCarrier).
+				// Yield parent rows reconstructed with HarvesterResults. When the parent is a constructed
+				// root that carries no column and no key, no parent branch is in the UNION ALL — the
+				// iterator yields its single row from default(TCarrier).
 				return new CteUnionResultEnumerable<T, TCarrier>(
 					carriers, setIdExtractor, parentSetId0, synthesizeParent0,
-					expr, ps, parentMapper, preambleResults!);
+					expr, parentMapper, harvesterResults!);
 			};
 
 			// Apply element-selection semantics from the calling sequence context.
@@ -1468,33 +1329,30 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		sealed class CteUnionResultEnumerable<T, TCarrier> : IResultEnumerable<T>
 		{
-			readonly List<TCarrier>                                               _carriers;
-			readonly Func<TCarrier, int>                                          _getSetId;
-			readonly int                                                           _parentSetId;
-			readonly bool                                                          _synthesizeParent;
-			readonly IQueryExpressions                                             _expr;
-			readonly object?[]?                                                    _ps;
-			readonly Func<IQueryExpressions, object?[]?, TCarrier, object?[], T>  _parentMapper;
-			readonly object?[]                                                     _preambleResults;
+			readonly List<TCarrier>                                                                _carriers;
+			readonly Func<TCarrier, int>                                                           _getSetId;
+			readonly int                                                                           _parentSetId;
+			readonly bool                                                                          _synthesizeParent;
+			readonly IQueryExpressions                                                             _expr;
+			readonly Func<IQueryExpressions, object?[]?, TCarrier, SqlCommandExecutionContext?, T> _parentMapper;
+			readonly SqlCommandExecutionContext?                                                   _harvesterResults;
 
 			public CteUnionResultEnumerable(
-				List<TCarrier>                                                     carriers,
-				Func<TCarrier, int>                                                getSetId,
-				int                                                                parentSetId,
-				bool                                                               synthesizeParent,
-				IQueryExpressions                                                  expr,
-				object?[]?                                                         ps,
-				Func<IQueryExpressions, object?[]?, TCarrier, object?[], T>       parentMapper,
-				object?[]                                                          preambleResults)
+				List<TCarrier>                                                                carriers,
+				Func<TCarrier, int>                                                           getSetId,
+				int                                                                           parentSetId,
+				bool                                                                          synthesizeParent,
+				IQueryExpressions                                                             expr,
+				Func<IQueryExpressions, object?[]?, TCarrier, SqlCommandExecutionContext?, T> parentMapper,
+				SqlCommandExecutionContext?                                                   harvesterResults)
 			{
 				_carriers         = carriers;
 				_getSetId         = getSetId;
 				_parentSetId      = parentSetId;
 				_synthesizeParent = synthesizeParent;
 				_expr             = expr;
-				_ps               = ps;
 				_parentMapper     = parentMapper;
-				_preambleResults  = preambleResults;
+				_harvesterResults = harvesterResults;
 			}
 
 			public IEnumerator<T> GetEnumerator()
@@ -1503,15 +1361,15 @@ namespace LinqToDB.Internal.Linq.Builder
 				{
 					// No parent branch contributes carriers. The constructed-root projection has
 					// no SQL-driven scalars, so parentMapper is invoked once with default(TCarrier);
-					// the only substitutions are PreambleResult lookups.
-					yield return _parentMapper(_expr, _ps, default!, _preambleResults);
+					// the only substitutions are HarvesterResult lookups.
+					yield return _parentMapper(_expr, _harvesterResults?.Parameters, default!, _harvesterResults);
 					yield break;
 				}
 
 				foreach (var carrier in _carriers)
 				{
 					if (_getSetId(carrier) == _parentSetId)
-						yield return _parentMapper(_expr, _ps, carrier, _preambleResults);
+						yield return _parentMapper(_expr, _harvesterResults?.Parameters, carrier, _harvesterResults);
 				}
 			}
 
@@ -1559,6 +1417,8 @@ namespace LinqToDB.Internal.Linq.Builder
 			public CteUnionBranch[]                  Branches           = null!;
 			public int[][]                           SlotMaps           = null!;
 			public int                               ParentSetId;
+			public List<SqlPlaceholderExpression>    ParentPlaceholders = null!;
+			public ParameterExpression               ParentKey          = null!;
 			public int[]                             ParentSlotMap      = null!;
 			// When the parent contributes no scalars and has no dependencies, no parent branch
 			// is built; the iterator yields a single row from default(TCarrier) instead.
@@ -1566,37 +1426,37 @@ namespace LinqToDB.Internal.Linq.Builder
 		}
 
 		/// <summary>
-		/// Marker expression used in parent branch detail expressions to represent a nested PreambleResult
+		/// Marker expression used in parent branch detail expressions to represent a nested HarvesterResult
 		/// lookup. Resolved during detail extractor compilation by replacing with the actual childResults
 		/// array access.
 		/// </summary>
-		sealed class NestedPreambleLookupExpression : Expression
+		sealed class NestedHarvesterLookupExpression : Expression
 		{
-			public int  NestedSetId        { get; }
-			public Type PreambleResultType { get; }
+			public int  NestedSetId         { get; }
+			public Type HarvesterResultType { get; }
 
-			public NestedPreambleLookupExpression(int nestedSetId, Type preambleResultType)
+			public NestedHarvesterLookupExpression(int nestedSetId, Type harvesterResultType)
 			{
-				NestedSetId        = nestedSetId;
-				PreambleResultType = preambleResultType;
+				NestedSetId         = nestedSetId;
+				HarvesterResultType = harvesterResultType;
 			}
 
-			public override ExpressionType NodeType => ExpressionType.Extension;
-			public override Type           Type     => PreambleResultType;
+			public override ExpressionType NodeType  => ExpressionType.Extension;
+			public override Type           Type      => HarvesterResultType;
 			public override bool           CanReduce => false;
 
 			protected override Expression VisitChildren(ExpressionVisitor visitor) => this;
 		}
 
-		/// <summary>Placeholder preamble that reserves a slot. Phase 2 fills it at runtime.</summary>
-		sealed class CteUnionPlaceholderPreamble : Preamble
+		/// <summary>Placeholder harvester that reserves a slot. Phase 2 fills it at runtime.</summary>
+		sealed class CteUnionPlaceholderHarvester : Harvester
 		{
 			public override bool IsInlined => true;
 
-			public override object Execute(IDataContext dataContext, IQueryExpressions expressions, object?[]? parameters, object?[]? preambles)
+			public override object Execute(IDataContext dataContext, IQueryExpressions expressions, SqlCommandExecutionContext? context)
 				=> Array.Empty<object?>();
 
-			public override Task<object> ExecuteAsync(IDataContext dataContext, IQueryExpressions expressions, object?[]? parameters, object[]? preambles, CancellationToken cancellationToken)
+			public override Task<object> ExecuteAsync(IDataContext dataContext, IQueryExpressions expressions, SqlCommandExecutionContext? context, CancellationToken cancellationToken)
 				=> Task.FromResult<object>(Array.Empty<object?>());
 
 			public override void GetUsedParametersAndValues(ICollection<SqlParameter> parameters, ICollection<SqlValue> values) { }
@@ -1638,8 +1498,8 @@ namespace LinqToDB.Internal.Linq.Builder
 			public int                    NestedBranchIndex;
 		}
 
-		// Creates the per-branch PreambleResult bucket array for a CteUnion result set: nested branches
-		// use an object-keyed bucket, the rest a TKey-keyed one. Shared by the inline + preamble modes.
+		// Creates the per-branch HarvesterResult bucket array for a CteUnion result set: nested branches
+		// use an object-keyed bucket, the rest a TKey-keyed one.
 		static object?[] CreateCteUnionBuckets<TKey>(int branchCount, HashSet<int>? nestedSetIds)
 			where TKey : notnull
 		{
@@ -1647,24 +1507,24 @@ namespace LinqToDB.Internal.Linq.Builder
 			for (int i = 0; i < branchCount; i++)
 			{
 				buckets[i] = nestedSetIds != null && nestedSetIds.Contains(i)
-					? new PreambleResult<object, object>(EqualityComparer<object>.Default)
-					: new PreambleResult<TKey, object>();
+					? new HarvesterResult<object, object>(EqualityComparer<object>.Default)
+					: new HarvesterResult<TKey, object>();
 			}
 
 			return buckets;
 		}
 
 		// Multi-pass dispatch: buckets each carrier whose setId is a nested branch, processing nested
-		// branches deepest-first so their PreambleResults are populated before parent detail extractors
-		// look them up. Shared by the inline and preamble execution modes.
+		// branches deepest-first so their HarvesterResults are populated before parent detail extractors
+		// look them up.
 		static void RunNestedCteUnionPasses<TKey, TCarrier>(
-			List<TCarrier>                       carriers,
-			object?[]                            buckets,
-			Func<TCarrier, int>                  getSetId,
-			Func<TCarrier, TKey>                 getKey,
-			Func<TCarrier, object?[]?, object>[] detailExtractors,
-			int[]                                nestedProcessingOrder,
-			object?[]?                           preambleResults)
+			List<TCarrier>                                        carriers,
+			object?[]                                             buckets,
+			Func<TCarrier, int>                                   getSetId,
+			Func<TCarrier, TKey>                                  getKey,
+			Func<TCarrier, SqlCommandExecutionContext?, object>[] detailExtractors,
+			int[]                                                 nestedProcessingOrder,
+			SqlCommandExecutionContext?                           harvesterResults)
 			where TKey : notnull
 		{
 			foreach (var nestedSetId in nestedProcessingOrder)
@@ -1675,8 +1535,8 @@ namespace LinqToDB.Internal.Linq.Builder
 					if (setId == nestedSetId)
 					{
 						var key    = (object)getKey(carrier)!;
-						var detail = detailExtractors[setId](carrier, preambleResults);
-						((PreambleResult<object, object>)buckets[setId]!).Add(key, detail);
+						var detail = detailExtractors[setId](carrier, harvesterResults);
+						((HarvesterResult<object, object>)buckets[setId]!).Add(key, detail);
 					}
 				}
 			}
@@ -1685,144 +1545,23 @@ namespace LinqToDB.Internal.Linq.Builder
 		// Dispatches a single carrier into its non-nested branch bucket. Serves both the single-pass
 		// loops (nestedSetIds null) and the non-nested sweep of the multi-pass path (nested excluded).
 		static void AddNonNestedCarrier<TKey, TCarrier>(
-			TCarrier                             carrier,
-			object?[]                            buckets,
-			Func<TCarrier, int>                  getSetId,
-			Func<TCarrier, TKey>                 getKey,
-			Func<TCarrier, object?[]?, object>[] detailExtractors,
-			int                                  branchCount,
-			HashSet<int>?                        nestedSetIds,
-			object?[]?                           preambleResults)
+			TCarrier                                              carrier,
+			object?[]                                             buckets,
+			Func<TCarrier, int>                                   getSetId,
+			Func<TCarrier, TKey>                                  getKey,
+			Func<TCarrier, SqlCommandExecutionContext?, object>[] detailExtractors,
+			int                                                   branchCount,
+			HashSet<int>?                                         nestedSetIds,
+			SqlCommandExecutionContext?                           harvesterResults)
 			where TKey : notnull
 		{
 			var setId = getSetId(carrier);
 			if (setId >= 0 && setId < branchCount && (nestedSetIds == null || !nestedSetIds.Contains(setId)))
 			{
 				var key    = getKey(carrier);
-				var detail = detailExtractors[setId](carrier, preambleResults);
-				((PreambleResult<TKey, object>)buckets[setId]!).Add(key, detail);
+				var detail = detailExtractors[setId](carrier, harvesterResults);
+				((HarvesterResult<TKey, object>)buckets[setId]!).Add(key, detail);
 			}
 		}
-
-		sealed class CteUnionPreamble<TKey, TCarrier> : Preamble
-			where TKey : notnull
-		{
-			readonly Query<TCarrier>            _query;
-			readonly Func<TCarrier, int>        _getSetId;
-			readonly Func<TCarrier, TKey>       _getKey;
-			readonly Func<TCarrier, object?[]?, object>[] _detailExtractors;
-			readonly int                        _branchCount;
-			readonly int[]?                     _nestedProcessingOrder; // nested setIds in reverse depth order (deepest first)
-			readonly int                        _preambleIndex;
-
-			public CteUnionPreamble(
-				Query<TCarrier>                      query,
-				Func<TCarrier, int>                  getSetId,
-				Func<TCarrier, TKey>                 getKey,
-				Func<TCarrier, object?[]?, object>[] detailExtractors,
-				int                                  branchCount,
-				int[]?                               nestedProcessingOrder,
-				int                                  preambleIndex)
-			{
-				_query                  = query;
-				_getSetId               = getSetId;
-				_getKey                 = getKey;
-				_detailExtractors       = detailExtractors;
-				_branchCount            = branchCount;
-				_nestedProcessingOrder  = nestedProcessingOrder;
-				_preambleIndex          = preambleIndex;
-			}
-
-			public override object Execute(IDataContext dataContext, IQueryExpressions expressions, object?[]? parameters, object?[]? preambles)
-			{
-				var nestedSetIds = _nestedProcessingOrder != null ? new HashSet<int>(_nestedProcessingOrder) : null;
-
-				var results = ExpressionBuilder.CreateCteUnionBuckets<TKey>(_branchCount, nestedSetIds);
-
-				// Store results in preambles early so nested branch detail extractors
-				// can access them via preambles[_preambleIndex]
-				if (preambles != null && _preambleIndex < preambles.Length)
-					preambles[_preambleIndex] = results;
-
-				if (_nestedProcessingOrder != null)
-				{
-					// Multi-pass: buffer all carriers, nested branches (deepest first), then non-nested,
-					// so nested PreambleResults are populated before parent extractors look them up.
-					var carriers = _query.GetResultEnumerable(dataContext, expressions, parameters, preambles).ToList();
-
-					ExpressionBuilder.RunNestedCteUnionPasses<TKey, TCarrier>(carriers, results, _getSetId, _getKey, _detailExtractors, _nestedProcessingOrder, preambles);
-
-					foreach (var carrier in carriers)
-					{
-						ExpressionBuilder.AddNonNestedCarrier<TKey, TCarrier>(carrier, results, _getSetId, _getKey, _detailExtractors, _branchCount, nestedSetIds, preambles);
-					}
-				}
-				else
-				{
-					// Single pass: stream, no nested branches
-					foreach (var carrier in _query.GetResultEnumerable(dataContext, expressions, parameters, preambles))
-					{
-						ExpressionBuilder.AddNonNestedCarrier<TKey, TCarrier>(carrier, results, _getSetId, _getKey, _detailExtractors, _branchCount, nestedSetIds, preambles);
-					}
-				}
-
-				return results;
-			}
-
-			public override async Task<object> ExecuteAsync(IDataContext dataContext, IQueryExpressions expressions, object?[]? parameters, object[]? preambles,
-				CancellationToken cancellationToken)
-			{
-				var nestedSetIds = _nestedProcessingOrder != null ? new HashSet<int>(_nestedProcessingOrder) : null;
-
-				var results = ExpressionBuilder.CreateCteUnionBuckets<TKey>(_branchCount, nestedSetIds);
-
-				// Store results in preambles early so nested branch detail extractors
-				// can access them via preambles[_preambleIndex]
-				if (preambles != null && _preambleIndex < preambles.Length)
-					preambles[_preambleIndex] = results;
-
-				if (_nestedProcessingOrder != null)
-				{
-					var carriers = new List<TCarrier>();
-					var enumerator = _query.GetResultEnumerable(dataContext, expressions, parameters, preambles)
-						.GetAsyncEnumerator(cancellationToken);
-					await using (enumerator.ConfigureAwait(false))
-					{
-						while (await enumerator.MoveNextAsync().ConfigureAwait(false))
-						{
-							carriers.Add(enumerator.Current);
-						}
-					}
-
-					ExpressionBuilder.RunNestedCteUnionPasses<TKey, TCarrier>(carriers, results, _getSetId, _getKey, _detailExtractors, _nestedProcessingOrder, preambles);
-
-					foreach (var carrier in carriers)
-					{
-						ExpressionBuilder.AddNonNestedCarrier<TKey, TCarrier>(carrier, results, _getSetId, _getKey, _detailExtractors, _branchCount, nestedSetIds, preambles);
-					}
-				}
-				else
-				{
-					var enumerator = _query.GetResultEnumerable(dataContext, expressions, parameters, preambles)
-						.GetAsyncEnumerator(cancellationToken);
-					await using (enumerator.ConfigureAwait(false))
-					{
-						while (await enumerator.MoveNextAsync().ConfigureAwait(false))
-						{
-							ExpressionBuilder.AddNonNestedCarrier<TKey, TCarrier>(enumerator.Current, results, _getSetId, _getKey, _detailExtractors, _branchCount, nestedSetIds, preambles);
-						}
-					}
-				}
-
-				return results;
-			}
-
-			public override void GetUsedParametersAndValues(ICollection<SqlParameter> parameters, ICollection<SqlValue> values)
-			{
-				foreach (var query in _query.Queries)
-					QueryHelper.CollectParametersAndValues(query.Statement, parameters, values);
-			}
-		}
-
 	}
 }

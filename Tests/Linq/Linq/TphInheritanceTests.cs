@@ -1,10 +1,17 @@
-﻿using System.Linq;
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using System.Linq.Expressions;
 
 using LinqToDB;
 using LinqToDB.Data;
+using LinqToDB.Internal.Expressions;
 using LinqToDB.Mapping;
 
 using NUnit.Framework;
+
+using Shouldly;
 
 namespace Tests.Linq
 {
@@ -426,6 +433,49 @@ namespace Tests.Linq
 			Assert.That(all, Has.Length.EqualTo(3));
 		}
 
+		[Test]
+		public void TPH_SiblingColumn_BulkCopy_TwoValueSiblings([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			// One base-typed (mixed) copy: the Value column of the first type carries both other types' members
+			// as value siblings, so each row must be written from the member of its own runtime type.
+			using var tb = db.CreateLocalTable(new TphTriSharedBase[]
+			{
+				new TphTriSharedA { Id = 1, Kind = 1, Value = 10 },
+				new TphTriSharedB { Id = 2, Kind = 2, Value = 20 },
+				new TphTriSharedC { Id = 3, Kind = 3, Value = 30 },
+			});
+
+			var values = db.GetTable<TphTriSharedRaw>()
+				.OrderBy(r => r.Id)
+				.Select(r => r.Value)
+				.ToArray();
+
+			values.ShouldBe([10, 20, 30]);
+		}
+
+		[Table("TphTriShared")]
+		[InheritanceMapping(Code = 1, IsDefault = true, Type = typeof(TphTriSharedA))]
+		[InheritanceMapping(Code = 2, Type = typeof(TphTriSharedB))]
+		[InheritanceMapping(Code = 3, Type = typeof(TphTriSharedC))]
+		abstract class TphTriSharedBase
+		{
+			[Column(IsDiscriminator = true)] public int Kind { get; set; }
+			[PrimaryKey]                     public int Id   { get; set; }
+		}
+
+		sealed class TphTriSharedA : TphTriSharedBase { [Column("Value")] public int Value { get; set; } }
+		sealed class TphTriSharedB : TphTriSharedBase { [Column("Value")] public int Value { get; set; } }
+		sealed class TphTriSharedC : TphTriSharedBase { [Column("Value")] public int Value { get; set; } }
+
+		[Table("TphTriShared")]
+		sealed class TphTriSharedRaw
+		{
+			[PrimaryKey] public int Id    { get; set; }
+			[Column]     public int Value { get; set; }
+		}
+
 		[Table("TphDupCol")]
 		[InheritanceMapping(Code = "D1", IsDefault = true, Type = typeof(TphDupColFirst))]
 		[InheritanceMapping(Code = "D2", Type = typeof(TphDupColSecond))]
@@ -440,7 +490,98 @@ namespace Tests.Linq
 		class TphDupColSecond : TphDupColBase { [Column("Payload")] public int  Payload { get; set; } }
 		class TphDupColThird  : TphDupColBase { [Column("Payload")] public int  Payload { get; set; } }
 
-		[ActiveIssue("Sibling subtypes mapping the same physical column with different ValueConverters share one SqlField/ColumnDescriptor, so the second sibling's converter is not applied on read (pre-existing, independent of the duplicate-column projection fix).")]
+		[Table("TphDupCol")]
+		sealed class TphDupColRaw
+		{
+			[PrimaryKey] public int  Id      { get; set; }
+			[Column]     public long Payload { get; set; }
+		}
+
+		[Test]
+		public void TPH_SiblingColumn_BulkCopy_DifferentMemberTypes([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			// One base-typed (mixed) copy into a column mapped as long by the first type and as int by the others.
+			using var tb = db.CreateLocalTable(new TphDupColBase[]
+			{
+				new TphDupColFirst  { Id = 1, Payload = 10 },
+				new TphDupColSecond { Id = 2, Payload = 20 },
+				new TphDupColThird  { Id = 3, Payload = 30 },
+			});
+
+			var payloads = db.GetTable<TphDupColRaw>()
+				.OrderBy(r => r.Id)
+				.Select(r => r.Payload)
+				.ToArray();
+
+			payloads.ShouldBe([10, 20, 30]);
+		}
+
+		[Test]
+		public void TPH_SiblingColumn_BulkCopy_DifferentMemberTypes_TypedWriter([IncludeDataSources(ProviderName.DuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable<TphDupColBase>();
+
+			// The DuckDB appender picks its write method by the value's runtime type, so every row must reach it as the
+			// column's long. With the sibling's value boxed as int, both rows are stored with wrong values.
+			tb.BulkCopy(new BulkCopyOptions { BulkCopyType = BulkCopyType.ProviderSpecific }, new TphDupColBase[]
+			{
+				new TphDupColFirst  { Id = 1, Payload = 5_000_000_000L },
+				new TphDupColSecond { Id = 2, Payload = 20 },
+			});
+
+			var payloads = db.GetTable<TphDupColRaw>()
+				.OrderBy(r => r.Id)
+				.Select(r => r.Payload)
+				.ToArray();
+
+			payloads.ShouldBe([5_000_000_000L, 20]);
+		}
+
+		[Test]
+		public void TPH_SiblingColumn_BulkCopy_NullableSiblingMemberType([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			// The first type maps the column as long, the second as int?: its NULL must stay NULL, not become 0.
+			using var tb = db.CreateLocalTable(new TphNullSiblingBase[]
+			{
+				new TphNullSiblingLong        { Id = 1, Kind = 1, Amount = 10   },
+				new TphNullSiblingNullableInt { Id = 2, Kind = 2, Amount = null },
+				new TphNullSiblingNullableInt { Id = 3, Kind = 2, Amount = 30   },
+			});
+
+			var amounts = db.GetTable<TphNullSiblingRaw>()
+				.OrderBy(r => r.Id)
+				.Select(r => r.Amount)
+				.ToArray();
+
+			amounts.ShouldBe([10, null, 30]);
+		}
+
+		[Table("TphNullSibling")]
+		[InheritanceMapping(Code = 1, IsDefault = true, Type = typeof(TphNullSiblingLong))]
+		[InheritanceMapping(Code = 2, Type = typeof(TphNullSiblingNullableInt))]
+		abstract class TphNullSiblingBase
+		{
+			[Column(IsDiscriminator = true)] public int Kind { get; set; }
+			[PrimaryKey]                     public int Id   { get; set; }
+		}
+
+		sealed class TphNullSiblingLong        : TphNullSiblingBase { [Column("Amount"), LinqToDB.Mapping.Nullable] public long Amount { get; set; } }
+		sealed class TphNullSiblingNullableInt : TphNullSiblingBase { [Column("Amount")]                             public int? Amount { get; set; } }
+
+		[Table("TphNullSibling")]
+		sealed class TphNullSiblingRaw
+		{
+			[PrimaryKey] public int   Id     { get; set; }
+			[Column]     public long? Amount { get; set; }
+		}
+
+		[ActiveIssue(ErrorMessage = "Assert.That(((TphConvScaled)all[1]).Value, Is.EqualTo(7))",
+			Details = "no-issue: Sibling subtypes mapping the same physical column with different ValueConverters share one SqlField/ColumnDescriptor, so the second sibling's converter is not applied on read (pre-existing, independent of the duplicate-column projection fix).")]
 		[Test]
 		public void TPH_SiblingColumn_DifferentValueConverters([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
@@ -484,7 +625,8 @@ namespace Tests.Linq
 			[Column("Payload"), ValueConverter(ConverterType = typeof(TphConvTimesHundred))] public int Value { get; set; }
 		}
 
-		[ActiveIssue("Sibling subtypes mapping the same physical column through the same ValueConverter type are not collapsed on read: the projection dedup compares converter instances by reference, but GetValueConverter builds a fresh instance per column, so the shared column is projected more than once. Cosmetic (data is correct); a fix must compare converters safely, not by runtime type. Surfaced by Copilot review on #5661.")]
+		[ActiveIssue(ErrorMessage = "Assert.That(sql.Split([\"[Payload]\"], System.StringSplitOptions.None).Length - 1, Is.EqualTo(1))",
+			Details = "no-issue: Sibling subtypes mapping the same physical column through the same ValueConverter type are not collapsed on read: the projection dedup compares converter instances by reference, but GetValueConverter builds a fresh instance per column, so the shared column is projected more than once. Cosmetic (data is correct); a fix must compare converters safely, not by runtime type. Surfaced by Copilot review on #5661.")]
 		[Test]
 		public void TPH_SiblingColumn_SameValueConverterType([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
@@ -596,6 +738,42 @@ namespace Tests.Linq
 			{
 				Code = "Child2";
 			}
+		}
+
+		[Table(Name = "Base")]
+		sealed class TphCodeFilterRaw
+		{
+			[PrimaryKey] public int     Id   { get; set; }
+			[Column]     public string? Code { get; set; }
+			[Column]     public string? Name { get; set; }
+			[Column]     public int?    Age  { get; set; }
+		}
+
+		[Test]
+		public void TPH_RootInstance_WritesOwnColumns([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable<TphCodeFilterBase>();
+
+			db.Insert(new TphCodeFilterBase { Id = 1, Code = "Base" });
+			db.InsertWithIdentity(new TphCodeFilterBase { Id = 2, Code = "Base" });
+			db.InsertOrReplace(new TphCodeFilterBase { Id = 3, Code = "Base" });
+
+			db.Insert(new TphCodeFilterNamed { Id = 4, Name = "Jane" });
+			db.Update(new TphCodeFilterBase { Id = 4, Code = "Base" });
+
+			var rows = db.GetTable<TphCodeFilterRaw>()
+				.OrderBy(r => r.Id)
+				.Select(r => new { r.Id, r.Code, r.Name, r.Age })
+				.ToArray();
+
+			rows.ShouldBe(
+			[
+				new { Id = 1, Code = (string?)"Base", Name = (string?)null,   Age = (int?)null },
+				new { Id = 2, Code = (string?)"Base", Name = (string?)null,   Age = (int?)null },
+				new { Id = 3, Code = (string?)"Base", Name = (string?)null,   Age = (int?)null },
+				new { Id = 4, Code = (string?)"Base", Name = (string?)"Jane", Age = (int?)null },
+			]);
 		}
 
 		[Test]
@@ -1641,8 +1819,336 @@ namespace Tests.Linq
 		}
 		#endregion
 
+		#region Descriptor graph
+
+		// A mapping configuration of its own, so the test builds the hierarchy's descriptors in the order it chooses
+		// instead of taking them from the descriptor cache.
+		static MappingSchema ColdMappingSchema() => new($"{nameof(TphInheritanceTests)}-{Guid.NewGuid():N}");
+
+		[Test]
+		public void TPH_Descriptor_DerivedTypeFirst_BelongsToRootGraph()
+		{
+			var ms   = ColdMappingSchema();
+			var beta = ms.GetEntityDescriptor(typeof(TphThingBeta));
+			var root = ms.GetEntityDescriptor(typeof(TphThingBase));
+
+			var betaConcreteField = beta.Columns.Single(c => c.MemberName == nameof(TphThingBeta.ConcreteField));
+
+			beta.InheritanceRoot.ShouldBeSameAs(root);
+			root.Columns.ShouldContain(betaConcreteField);
+		}
+
+		[Test]
+		public void TPH_Descriptor_RootRebuild_KeepsPublishedGraph()
+		{
+			var ms   = ColdMappingSchema();
+			var root = ms.GetEntityDescriptor(typeof(TphThingBase));
+			var beta = ms.GetEntityDescriptor(typeof(TphThingBeta));
+
+			// another root descriptor of the same configuration, as a concurrent cache miss or an expired entry builds
+			var rebuilt = new EntityDescriptor(ms, typeof(TphThingBase), null);
+
+			var rootConcreteField    = root.Columns.Single(c => c.ColumnName == nameof(TphThingBeta.ConcreteField));
+			var rebuiltConcreteField = rebuilt.Columns.Single(c => c.ColumnName == nameof(TphThingBeta.ConcreteField));
+			var value                = rootConcreteField.GetProviderValue(new TphThingIntermediateOne { ConcreteField = 5 });
+
+			beta.InheritanceRoot.ShouldBeSameAs(root);
+			rebuiltConcreteField.ShouldNotBeSameAs(rootConcreteField);
+			value.ShouldBe(5);
+		}
+
+		[Test]
+		public void TPH_SiblingColumn_ProviderValue_DerivedTypeFirst()
+		{
+			var ms = ColdMappingSchema();
+
+			// the shared column's getter is built through the derived type before the root descriptor is requested
+			var betaConcreteField = ms.GetEntityDescriptor(typeof(TphThingBeta))
+				.Columns
+				.Single(c => c.MemberName == nameof(TphThingBeta.ConcreteField));
+
+			var betaValue = betaConcreteField.GetProviderValue(new TphThingBeta { ConcreteField = 4 });
+
+			var rootConcreteField = ms.GetEntityDescriptor(typeof(TphThingBase))
+				.Columns
+				.Single(c => c.ColumnName == nameof(TphThingBeta.ConcreteField));
+
+			var rootValue = rootConcreteField.GetProviderValue(new TphThingIntermediateOne { ConcreteField = 5 });
+
+			betaValue.ShouldBe(4);
+			rootValue.ShouldBe(5);
+		}
+
+		[Test]
+		public void TPH_SiblingColumn_BulkCopy_DerivedTypeFirst([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context, ColdMappingSchema());
+
+			// copying the derived type first builds the shared column's getter before anything requests the root
+			using var tbBeta = db.CreateLocalTable(new[] { new TphThingBeta { Id = 2, Type = 2, BaseField = 3, ConcreteField = 4 } });
+			using var tb     = db.CreateLocalTable(TphThingBase.TestData);
+
+			var concreteFields = db.GetTable<TphThingIntermediateOne>()
+				.Select(r => r.ConcreteField)
+				.ToArray();
+
+			concreteFields.ShouldBe([5]);
+		}
+
+		[Test]
+		public void TPH_Insert_DerivedTypeFirst_SuggestsDiscriminator([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context, ColdMappingSchema());
+			using var tb = db.CreateLocalTable<TphThingBeta>();
+
+			// Type is left unset: the value comes from the hierarchy's discriminator mapping
+			db.Insert(new TphThingBeta { Id = 2, BaseField = 3, ConcreteField = 4 });
+
+			var types = db.GetTable<TphThingBetaRaw>()
+				.Select(r => r.Type)
+				.ToArray();
+
+			types.ShouldBe([2]);
+		}
+
+		[Test]
+		public void TPH_Descriptor_RootCallback_ReadsDerivedDescriptor()
+		{
+			var ms    = ColdMappingSchema();
+			var depth = 0;
+
+			EntityDescriptor? read = null;
+
+			// a descriptor-created callback that, for the root, reads a mapped type's descriptor
+			void Callback(MappingSchema schema, IEntityChangeDescriptor ed)
+			{
+				if (ed.TypeAccessor.Type != typeof(TphThingBase))
+					return;
+
+				// bounded for the test; unguarded, the recursion ends in a StackOverflowException
+				if (++depth > 5)
+					throw new InvalidOperationException("The root descriptor is built recursively.");
+
+				try
+				{
+					read = schema.GetEntityDescriptor(typeof(TphThingBeta), Callback);
+				}
+				finally
+				{
+					depth--;
+				}
+			}
+
+			var root = ms.GetEntityDescriptor(typeof(TphThingBase), Callback);
+			var beta = ms.GetEntityDescriptor(typeof(TphThingBeta), Callback);
+
+			beta.InheritanceRoot.ShouldBeSameAs(root);
+			read.ShouldBeSameAs(beta);
+		}
+
+		[Test]
+		public void TPH_Descriptor_RootCallback_ReadsUnmappedIntermediateDescriptor()
+		{
+			var ms    = ColdMappingSchema();
+			var depth = 0;
+
+			EntityDescriptor? read = null;
+
+			// TphThingIntermediate is a type of the hierarchy that the root does not map
+			void Callback(MappingSchema schema, IEntityChangeDescriptor ed)
+			{
+				if (ed.TypeAccessor.Type != typeof(TphThingBase))
+					return;
+
+				if (++depth > 5)
+					throw new InvalidOperationException("The root descriptor is built recursively.");
+
+				try
+				{
+					read = schema.GetEntityDescriptor(typeof(TphThingIntermediate), Callback);
+				}
+				finally
+				{
+					depth--;
+				}
+			}
+
+			var root         = ms.GetEntityDescriptor(typeof(TphThingBase), Callback);
+			var beta         = ms.GetEntityDescriptor(typeof(TphThingBeta), Callback);
+			var intermediate = ms.GetEntityDescriptor(typeof(TphThingIntermediate), Callback);
+
+			beta.InheritanceRoot.ShouldBeSameAs(root);
+			intermediate.ShouldBeSameAs(read);
+			read!.ObjectType.ShouldBe(typeof(TphThingIntermediate));
+		}
+
+		[Test]
+		public void TPH_Descriptor_RootCallback_ThrowsAfterReadingDerivedDescriptor()
+		{
+			var ms     = ColdMappingSchema();
+			var throws = true;
+			var built  = new List<IEntityChangeDescriptor>();
+
+			// the root's callback reads a mapped type's descriptor and then fails, once
+			void Callback(MappingSchema schema, IEntityChangeDescriptor ed)
+			{
+				if (ed.TypeAccessor.Type != typeof(TphThingBase))
+					return;
+
+				built.Add(ed);
+
+				schema.GetEntityDescriptor(typeof(TphThingBeta), Callback);
+
+				if (throws)
+				{
+					throws = false;
+					throw new InvalidOperationException("Callback failed.");
+				}
+			}
+
+			Assert.That(() => ms.GetEntityDescriptor(typeof(TphThingBase), Callback), Throws.InvalidOperationException);
+
+			var root = ms.GetEntityDescriptor(typeof(TphThingBase), Callback);
+			var beta = ms.GetEntityDescriptor(typeof(TphThingBeta), Callback);
+
+			// the failed build must not stay registered: the second request builds and caches a new root
+			built.Count.ShouldBe(2);
+			root.ShouldBeSameAs(built[1]);
+			beta.InheritanceRoot.ShouldBeSameAs(root);
+		}
+
+		[Test]
+		public void TPH_Descriptor_DerivedCallback_ThrowsWhileRootIsBuilt()
+		{
+			var ms     = ColdMappingSchema();
+			var throws = true;
+			var built  = new List<IEntityChangeDescriptor>();
+
+			// a mapped type's callback fails once, while the root constructs the descriptors of the types it maps
+			void Callback(MappingSchema schema, IEntityChangeDescriptor ed)
+			{
+				if (ed.TypeAccessor.Type == typeof(TphThingBase))
+					built.Add(ed);
+
+				if (ed.TypeAccessor.Type == typeof(TphThingBeta) && throws)
+				{
+					throws = false;
+					throw new InvalidOperationException("Callback failed.");
+				}
+			}
+
+			Assert.That(() => ms.GetEntityDescriptor(typeof(TphThingBase), Callback), Throws.InvalidOperationException);
+
+			var root = ms.GetEntityDescriptor(typeof(TphThingBase), Callback);
+			var beta = ms.GetEntityDescriptor(typeof(TphThingBeta), Callback);
+
+			// the failed build must not stay registered: the second request builds and caches a new root
+			built.Count.ShouldBe(1);
+			root.ShouldBeSameAs(built[0]);
+			beta.InheritanceRoot.ShouldBeSameAs(root);
+		}
+
+		[Test]
+		public void TPH_Descriptor_Callbacks_ReadRootDescriptor()
+		{
+			var ms    = ColdMappingSchema();
+			var depth = 0;
+			var read  = new Dictionary<Type, EntityDescriptor>();
+
+			// the callbacks of a mapped type and of the root itself read the root's descriptor
+			void Callback(MappingSchema schema, IEntityChangeDescriptor ed)
+			{
+				var type = ed.TypeAccessor.Type;
+
+				if (type != typeof(TphThingBeta) && type != typeof(TphThingBase))
+					return;
+
+				// bounded for the test; unguarded, the recursion ends in a StackOverflowException
+				if (++depth > 5)
+					throw new InvalidOperationException("The root descriptor is built recursively.");
+
+				try
+				{
+					read[type] = schema.GetEntityDescriptor(typeof(TphThingBase), Callback);
+				}
+				finally
+				{
+					depth--;
+				}
+			}
+
+			var root = ms.GetEntityDescriptor(typeof(TphThingBase), Callback);
+			var beta = ms.GetEntityDescriptor(typeof(TphThingBeta), Callback);
+
+			read[typeof(TphThingBeta)].ShouldBeSameAs(root);
+			read[typeof(TphThingBase)].ShouldBeSameAs(root);
+			beta.InheritanceRoot.ShouldBeSameAs(root);
+		}
+
+		[Test]
+		public void TPH_Descriptor_DerivedCallback_ReadsSiblingDescriptor()
+		{
+			var ms      = ColdMappingSchema();
+			var depth   = 0;
+			var created = new List<Type>();
+			var read    = new Dictionary<Type, EntityDescriptor>();
+
+			// Alpha is built before Beta: Alpha's callback reads a sibling not built yet, Beta's one already built
+			void Callback(MappingSchema schema, IEntityChangeDescriptor ed)
+			{
+				var type = ed.TypeAccessor.Type;
+
+				created.Add(type);
+
+				var sibling = type == typeof(TphThingAlpha) ? typeof(TphThingBeta)
+					: type == typeof(TphThingBeta) ? typeof(TphThingAlpha)
+					: null;
+
+				if (sibling == null)
+					return;
+
+				// bounded for the test; unguarded, the recursion ends in a StackOverflowException
+				if (++depth > 5)
+					throw new InvalidOperationException("The root descriptor is built recursively.");
+
+				try
+				{
+					read[sibling] = schema.GetEntityDescriptor(sibling, Callback);
+				}
+				finally
+				{
+					depth--;
+				}
+			}
+
+			var root  = ms.GetEntityDescriptor(typeof(TphThingBase), Callback);
+			var alpha = ms.GetEntityDescriptor(typeof(TphThingAlpha), Callback);
+			var beta  = ms.GetEntityDescriptor(typeof(TphThingBeta), Callback);
+
+			var alphaCreated = created.Count(t => t == typeof(TphThingAlpha));
+			var betaCreated  = created.Count(t => t == typeof(TphThingBeta));
+
+			alpha.InheritanceRoot.ShouldBeSameAs(root);
+			beta.InheritanceRoot.ShouldBeSameAs(root);
+			read[typeof(TphThingAlpha)].ShouldBeSameAs(alpha);
+			read[typeof(TphThingBeta)].ShouldBeSameAs(beta);
+			alphaCreated.ShouldBe(1);
+			betaCreated.ShouldBe(1);
+		}
+
+		[Table("TphThingBeta")]
+		sealed class TphThingBetaRaw
+		{
+			[PrimaryKey] public int Id   { get; set; }
+			[Column]     public int Type { get; set; }
+		}
+
+		#endregion
+
 		#region TPH intermediate type (insert / DDL)
-		[ActiveIssue]
+		// Message-only for the two SQLite drivers, as AbstractionTests.InsertUsingRuntimeType.
+		[ActiveIssue(4364, ErrorMessage = "no such table: CreateTable1",
+			Details = "Issue number taken from the test's own Description, which the bare attribute did not carry. The intermediate child class is not mapped onto the base table - #4364's subject.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4364")]
 		public void TPH_Intermediate_InsertConcreteTypes([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
@@ -1669,7 +2175,8 @@ namespace Tests.Linq
 			}
 		}
 
-		[ActiveIssue]
+		[ActiveIssue(4364, ErrorMessage = "NOT NULL constraint failed: CreateTableBase.Field2",
+			Details = "as TPH_Intermediate_InsertConcreteTypes - the intermediate type's column is emitted NOT NULL on the base table.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4364")]
 		public void TPH_Intermediate_CreateTableNullableFields([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
@@ -1707,5 +2214,118 @@ namespace Tests.Linq
 			[Column] public int Field2 { get; set; }
 		}
 		#endregion
+
+		[Table("TphReusedAddress")]
+		[InheritanceMapping(Code = null, Type = typeof(TphReusedAddress), IsDefault = true)]
+		[InheritanceMapping(Code = "R", Type = typeof(TphReusedRoot))]
+		[InheritanceMapping(Code = "S1", Type = typeof(TphReusedSub1))]
+		[InheritanceMapping(Code = "S2", Type = typeof(TphReusedSub2))]
+		[InheritanceMapping(Code = "S3", Type = typeof(TphReusedSub3))]
+		class TphReusedAddress
+		{
+			[PrimaryKey] public int Id { get; set; }
+			[Column(IsDiscriminator = true)] public string? Kind { get; set; }
+			[Column] public int? ReferenceId { get; set; }
+			[Column] public int? Reference2Id { get; set; }
+			[Column] public string? Value1 { get; set; }
+			[Column] public string? Value2 { get; set; }
+			[Column] public string? Value3 { get; set; }
+			[Column] public string? Value4 { get; set; }
+			[Column] public string? Value5 { get; set; }
+
+			[Association(ThisKey = nameof(ReferenceId), OtherKey = nameof(Id))]
+			public TphReusedAddress? Reference { get; set; }
+
+			[Association(ThisKey = nameof(Reference2Id), OtherKey = nameof(Id))]
+			public TphReusedAddress? Reference2 { get; set; }
+		}
+
+		sealed class TphReusedRoot : TphReusedAddress;
+
+		sealed class TphReusedSub1 : TphReusedAddress;
+
+		sealed class TphReusedSub2 : TphReusedAddress;
+
+		sealed class TphReusedSub3 : TphReusedAddress;
+
+		// Collects every place the mapper actually builds an Address, so the test can assert that no constructor
+		// body is emitted more than once. Counting occurrences (rather than distinct nodes) is the point: before
+		// the fix the same constructor was embedded at each use site, so Expression.Compile processed it N times.
+		sealed class EntityConstructionVisitor : ExpressionVisitor
+		{
+			public List<Expression> Constructions { get; } = new();
+
+			protected override Expression VisitMemberInit(MemberInitExpression node)
+			{
+				if (typeof(TphReusedAddress).IsAssignableFrom(node.Type))
+					Constructions.Add(node);
+
+				return base.VisitMemberInit(node);
+			}
+
+			protected override Expression VisitNew(NewExpression node)
+			{
+				// bare parameterless New is shared by every MemberInit of the same type — only a parameterized
+				// New identifies a distinct construction on its own.
+				if (node.Arguments.Count > 0 && typeof(TphReusedAddress).IsAssignableFrom(node.Type))
+					Constructions.Add(node);
+
+				return base.VisitNew(node);
+			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5719")]
+		public void ReusesDuplicateTphConstructors([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			Expression? mapperExpression = null;
+
+			using var db = GetDataContext(
+				context,
+				options => options
+					.UseTraceMapperExpression(true)
+					// MapperCreated is gated on TraceSwitchConnection.TraceInfo; without this the test depends on
+					// the process-wide switch, and a UserDataProviders.json TraceLevel below Info reddens it.
+					.UseTraceLevel(TraceLevel.Info)
+					.UseTracing(info =>
+					{
+						if (info.TraceInfoStep == TraceInfoStep.MapperCreated)
+							mapperExpression = info.MapperExpression;
+					}));
+			using var table = db.CreateLocalTable<TphReusedAddress>();
+
+			db.Insert(new TphReusedRoot { Id = 1, ReferenceId = 2, Reference2Id = 3 });
+			db.Insert(new TphReusedAddress { Id = 2 });
+			db.Insert(new TphReusedSub1 { Id = 3 });
+
+			var result = db.GetTable<TphReusedRoot>()
+				.LoadWith(root => root.Reference)
+				.LoadWith(root => root.Reference2)
+				.Single();
+
+			result.Reference.ShouldNotBeNull();
+			result.Reference.Id.ShouldBe(2);
+			result.Reference2.ShouldNotBeNull();
+			result.Reference2.Id.ShouldBe(3);
+
+			mapperExpression.ShouldNotBeNull();
+
+			var visitor = new EntityConstructionVisitor();
+
+			visitor.Visit(mapperExpression);
+
+			// sanity: every TPH branch is materialized, otherwise the assertion below is vacuous — a shape that
+			// stopped emitting per-branch constructors would satisfy a bare "any constructions at all" check
+			// while covering nothing.
+			visitor.Constructions.Select(c => c.Type).Distinct().Count().ShouldBe(5);
+
+			// the actual guard: a constructor duplicated across branches must be stored once and reused, so no
+			// two occurrences in the mapper may be structurally equal
+			visitor.Constructions
+				.GroupBy(c => c, ExpressionEqualityComparer.Instance)
+				.Where(g => g.Count() > 1)
+				.Select(g => $"{g.Key.Type.Name} emitted {g.Count()} times")
+				.ToArray()
+				.ShouldBeEmpty();
+		}
 	}
 }

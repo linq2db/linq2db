@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq.Expressions;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 
 using LinqToDB.Expressions;
@@ -10,6 +11,7 @@ using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Expressions;
 using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.Reflection;
+using LinqToDB.Internal.SqlProvider;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Mapping;
 
@@ -77,21 +79,30 @@ namespace LinqToDB.Internal.Linq.Builder
 					_constructedAssignments ??= new(ExpressionEqualityComparer.Instance);
 					if (!_constructedAssignments.TryGetValue(node, out var assignmentPair))
 					{
-						var variable = _generator.AssignToVariable(Expression.Default(node.Type));
+						// A non-nullable struct is memoized through Nullable<T>, so the variable can still read as unassigned.
+						var variableType = node.Type.MakeNullable();
+						var lifted       = variableType != node.Type;
+						var variable     = _generator.AssignToVariable(Expression.Default(variableType));
 						Expression assign;
 
 						if (SequenceHelper.HasContextRef(constructed))
 						{
 							// Keep unresolved context references visible to subsequent builder passes.
-							assign = Expression.Assign(variable, Expression.Coalesce(variable, constructed));
+							assign = Expression.Assign(variable, Expression.Coalesce(variable, Lift(constructed)));
 						}
 						else
 						{
 							// Keep a single copy of a potentially large constructor tree while preserving lazy,
 							// branch-specific construction at each use site.
 							var factory = _generator.AssignToVariable(Expression.Lambda(constructed));
-							assign = Expression.Assign(variable, Expression.Coalesce(variable, Expression.Invoke(factory)));
+							assign = Expression.Assign(variable, Expression.Coalesce(variable, Lift(Expression.Invoke(factory))));
 						}
+
+						if (lifted)
+							assign = Expression.Convert(assign, node.Type);
+
+						Expression Lift(Expression value) =>
+							lifted ? Expression.Convert(value, variableType) : value;
 
 						assignmentPair = (variable, assign);
 
@@ -126,7 +137,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			Expression TranslateExpression(Expression local)
 			{
-				var translated = _context.Builder.BuildSqlExpression(_context, local, buildPurpose : BuildPurpose.Expression, buildFlags : BuildFlags.ForceDefaultIfEmpty);
+				var translated = _context.Builder.BuildSqlExpression(_context, local, buildPurpose : BuildPurpose.Expression, buildFlags : BuildFlags.ForceDefaultIfEmpty | BuildFlags.ValueOfProjection);
 
 				var lambdaResolver = new LambdaResolveVisitor(_context, BuildPurpose.Expression, false);
 				translated = lambdaResolver.Visit(translated);
@@ -184,7 +195,7 @@ namespace LinqToDB.Internal.Linq.Builder
 		}
 
 		/// <summary>
-		/// Set while eager-load processing recursively builds a preamble sub-query, so the nested
+		/// Set while eager-load processing recursively builds a harvester sub-query, so the nested
 		/// <see cref="FinalizeProjection{T}"/> calls skip the <c>ImplicitCollectionLoading</c> guard —
 		/// those loads were already validated on the top-level query.
 		/// </summary>
@@ -195,11 +206,11 @@ namespace LinqToDB.Internal.Linq.Builder
 		/// strategy-determined finalizer (e.g. <c>ToColumns</c> for Default/KeyedQuery, identity for CteUnion).
 		/// </summary>
 		Expression FinalizeProjection<T>(
-			IBuildContext       context,
-			Expression          expression,
-			ParameterExpression queryParameter,
-			ref List<Preamble>? preambles,
-			Expression[]        previousKeys)
+			IBuildContext        context,
+			Expression           expression,
+			ParameterExpression  queryParameter,
+			ref List<Harvester>? harvesters,
+			Expression[]         previousKeys)
 		{
 			if (expression.NodeType == ExpressionType.Default)
 				return expression;
@@ -210,7 +221,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			{
 				// Strict mode: reject implicit collection eager loads (those not explicitly marked via LoadWith/ThenLoad).
 				// A per-query With*LoadStrategy marker sets a strategy on the context modifier and opts the whole query in.
-				// Guarded only for the top-level user query — the recursive preamble sub-query builds that
+				// Guarded only for the top-level user query — the recursive harvester sub-query builds that
 				// eager-load processing performs (below) re-build already-authorized loads (e.g. a LoadWith
 				// load-function's nested collection) and would otherwise re-trip the guard without marker context.
 				new ImplicitEagerLoadGuardVisitor().Visit(postProcessed);
@@ -221,7 +232,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			try
 			{
-				var correctedEager = CompleteEagerLoadingExpressions(postProcessed, context, queryParameter, ref preambles, previousKeys, out var finalizer);
+				var correctedEager = CompleteEagerLoadingExpressions(postProcessed, context, queryParameter, ref harvesters, previousKeys, out var finalizer);
 
 				if (SequenceHelper.HasError(correctedEager))
 					return correctedEager;
@@ -395,6 +406,153 @@ namespace LinqToDB.Internal.Linq.Builder
 		public static SqlErrorExpression CreateSqlError(Expression expression)
 		{
 			return new SqlErrorExpression(expression);
+		}
+
+		/// <summary>
+		/// Returns the elements of an array argument: those of an inline array, or, for an array of lambdas, the lambdas a
+		/// captured array, a compiled-query argument or a method call evaluates to. In an inline array of lambdas, an
+		/// element read from a variable rather than written in place is evaluated too. Every evaluated selector is
+		/// returned exposed, as an inline one is, and registered for comparison on every cache reuse; a null array or a
+		/// null selector is declined.
+		/// </summary>
+		public bool TryGetArrayItems(Expression argument, [NotNullWhen(true)] out IReadOnlyList<Expression>? items)
+		{
+			// An empty array of lambdas written in place (new Expression<…>[0]) is a NewArrayBounds node, whose Expressions
+			// hold its size: it is evaluated below like a captured array.
+			if (argument.Unwrap() is NewArrayExpression literal
+				&& (literal.NodeType == ExpressionType.NewArrayInit || !typeof(LambdaExpression).IsAssignableFrom(literal.Type.GetElementType())))
+			{
+				return TryGetLiteralItems(literal, out items);
+			}
+
+			if (argument.Type.IsArray
+				&& typeof(LambdaExpression).IsAssignableFrom(argument.Type.GetElementType())
+				&& CanBeEvaluatedOnClient(argument)
+				&& EvaluateExpression(argument) is LambdaExpression[] lambdas
+				&& Array.TrueForAll(lambdas, static l => l != null))
+			{
+				items = RegisterSelectors(Expression.Convert(argument, typeof(LambdaExpression[])), lambdas);
+				return true;
+			}
+
+			items = null;
+			return false;
+		}
+
+		bool TryGetLiteralItems(NewArrayExpression literal, [NotNullWhen(true)] out IReadOnlyList<Expression>? items)
+		{
+			items = literal.Expressions;
+
+			if (!typeof(LambdaExpression).IsAssignableFrom(literal.Type.GetElementType()))
+				return true;
+
+			Expression[]? resolved = null;
+
+			for (var i = 0; i < literal.Expressions.Count; i++)
+			{
+				var element = literal.Expressions[i];
+
+				if (element.Unwrap() is LambdaExpression)
+					continue;
+
+				if (!CanBeEvaluatedOnClient(element) || EvaluateExpression(element) is not LambdaExpression lambda)
+				{
+					items = null;
+					return false;
+				}
+
+				var exposed = RegisterSelectors(
+					Expression.NewArrayInit(typeof(LambdaExpression), Expression.Convert(element, typeof(LambdaExpression))),
+					new[] { lambda });
+
+				if (resolved == null)
+				{
+					resolved = new Expression[literal.Expressions.Count];
+					literal.Expressions.CopyTo(resolved, 0);
+				}
+
+				resolved[i] = exposed[0];
+			}
+
+			if (resolved != null)
+				items = resolved;
+
+			return true;
+		}
+
+		// The cache key does not hold the selectors, which shape the SQL, so every reuse compares them. The builder gets
+		// the lambdas the key compares.
+		IReadOnlyList<LambdaExpression> RegisterSelectors(Expression accessor, LambdaExpression[] lambdas)
+		{
+			var key = new LambdaArrayKey(lambdas, DataContext);
+
+			ParametersContext.MarkAsValue(Expression.Call(_createLambdaArrayKey, accessor, ExpressionConstants.DataContextParam), key);
+
+			return key.Lambdas;
+		}
+
+		static readonly MethodInfo _createLambdaArrayKey = MemberHelper.MethodOf(() => LambdaArrayKey.Create(null, null!));
+
+		/// <summary>
+		/// A snapshot of selectors compared structurally, as the query cache compares an inline array, instead of by the
+		/// reference equality of <see cref="LambdaExpression"/>.
+		/// </summary>
+		internal sealed class LambdaArrayKey : IEquatable<LambdaArrayKey>
+		{
+			readonly LambdaExpression[] _lambdas;
+
+			public LambdaArrayKey(LambdaExpression[] lambdas, IDataContext dataContext)
+			{
+				// Exposed as the query's own tree is, so a [SqlQueryDependent] value a selector reads, such as a
+				// Sql.Property name, is compared by value rather than through the closure it is read from.
+				var optimizationContext = new ExpressionTreeOptimizationContext(dataContext);
+
+				_lambdas = new LambdaExpression[lambdas.Length];
+
+				for (var i = 0; i < lambdas.Length; i++)
+				{
+					if (lambdas[i] != null)
+						_lambdas[i] = (LambdaExpression)ExposeExpression(lambdas[i], dataContext, optimizationContext, null, optimizeConditions : true, compactBinary : true);
+				}
+			}
+
+			public IReadOnlyList<LambdaExpression> Lambdas => _lambdas;
+
+			public static LambdaArrayKey? Create(LambdaExpression[]? lambdas, IDataContext dataContext)
+			{
+				return lambdas == null ? null : new LambdaArrayKey(lambdas, dataContext);
+			}
+
+			public bool Equals([NotNullWhen(true)] LambdaArrayKey? other)
+			{
+				if (other == null || other._lambdas.Length != _lambdas.Length)
+					return false;
+
+				for (var i = 0; i < _lambdas.Length; i++)
+				{
+					if (!ExpressionEqualityComparer.Instance.Equals(_lambdas[i], other._lambdas[i]))
+						return false;
+				}
+
+				return true;
+			}
+
+			public override bool Equals([NotNullWhen(true)] object? obj)
+			{
+				return Equals(obj as LambdaArrayKey);
+			}
+
+			public override int GetHashCode()
+			{
+				var hashCode = new HashCode();
+
+				foreach (var lambda in _lambdas)
+				{
+					hashCode.Add(ExpressionEqualityComparer.Instance.GetHashCode(lambda));
+				}
+
+				return hashCode.ToHashCode();
+			}
 		}
 
 		/// <summary>
@@ -600,6 +758,30 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			var simplified = expression.Transform(e =>
 			{
+				// A widening cast to a nullable type is written by the compiler as a numeric conversion followed by the lift.
+				// Read through the numeric conversion first, a NULL column would already be default(T) when it is lifted.
+				//
+				// The conversion carries no method when the runtime widens the value itself (long, double, float), and the
+				// type's own conversion operator when it does not - decimal is the one CLR numeric whose widening is written
+				// that way. An operator belonging to some other type is a conversion of its own and is not read through.
+				if (e is UnaryExpression
+					{
+						NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked,
+						Method: null,
+						Operand: UnaryExpression
+						{
+							NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked,
+							Operand: SqlPlaceholderExpression liftedPlaceholder,
+						} numeric,
+					} lift
+					&& lift.Type.IsNullableType
+					&& lift.Type.UnwrapNullableType() == numeric.Type
+					&& !liftedPlaceholder.Type.IsNullableOrReferenceType
+					&& (numeric.Method == null || numeric.Method.DeclaringType == numeric.Type))
+				{
+					return liftedPlaceholder.WithType(lift.Type);
+				}
+
 				if (e is UnaryExpression
 					{
 						NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked,
@@ -710,7 +892,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			return toRead;
 		}
 
-		public Expression<Func<IQueryRunner,IDataContext,DbDataReader,IQueryExpressions, object?[]?,object?[]?,T>> BuildMapper<T>(SelectQuery query, Expression expr)
+		public Expression<Func<IQueryRunner,IDataContext,DbDataReader,IQueryExpressions, object?[]?,SqlCommandExecutionContext?,T>> BuildMapper<T>(SelectQuery query, Expression expr)
 		{
 			var type = typeof(T);
 
@@ -727,13 +909,13 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			var mappingBody = expressionGenerator.Build();
 
-			var mapper = Expression.Lambda<Func<IQueryRunner,IDataContext,DbDataReader,IQueryExpressions,object?[]?,object?[]?,T>>(mappingBody,
+			var mapper = Expression.Lambda<Func<IQueryRunner,IDataContext,DbDataReader,IQueryExpressions,object?[]?,SqlCommandExecutionContext?,T>>(mappingBody,
 				QueryRunnerParam,
 				ExpressionConstants.DataContextParam,
 				DataReaderParam,
 				QueryExpressionContainerParam,
 				ParametersParam,
-				PreambleParam);
+				ExecutionContextParam);
 
 			return mapper;
 		}

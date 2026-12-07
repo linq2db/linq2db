@@ -10,15 +10,17 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 using Tests.Model;
+using Tests.Model.Remote;
 using Tests.Model.Remote.HttpContext;
 
 namespace Tests.Remote.ServerContainer
 {
 	internal sealed class HttpServerContainer : ServerContainerBase<ITestLinqService>
 	{
-		private static string GetServiceUrl(int port) => $"http://localhost:{port}";
+		private static string GetServiceUrl(int port) => $"http://{RemoteHost.Loopback}:{port}";
 
 		protected override ITestLinqService StartHost(int port, Func<string?, MappingSchema?, DataConnection> connectionFactory)
 		{
@@ -30,7 +32,7 @@ namespace Tests.Remote.ServerContainer
 
 			Startup.Service = service;
 
-			var builder = Host.CreateDefaultBuilder();
+			var builder = Host.CreateDefaultBuilder().ConfigureLogging(logging => logging.ClearProviders());
 
 			var host = builder.ConfigureWebHostDefaults(
 				webBuilder =>
