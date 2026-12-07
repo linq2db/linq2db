@@ -174,8 +174,11 @@ namespace Tests.Exceptions
 			Assert.That(() => new TestExpressionVisitor(true).Visit(expr), Throws.InvalidOperationException);
 		}
 
+		// The hops needed for the success case vary per run: a frame is larger while the visitor still runs
+		// tier-0 JIT code, and when it is promoted to optimized code depends on timing and load. Measured on
+		// Windows/net11.0: fits in 10 hops optimized, needs 11-15 at tier 0 (DOTNET_TC_CallCounting=0); 30 leaves margin.
 		[Test]
-		public void TestExpressionVisitorHops([Values(0, 1, 2, 10)] int hops)
+		public void TestExpressionVisitorHops([Values(0, 1, 2, 30)] int hops)
 		{
 			using var sc  = new ThreadHopsScope(hops);
 
