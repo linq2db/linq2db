@@ -122,13 +122,50 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 		}
 
 		/// <summary>
+		/// Reads a component in a zone straight off the zoned value.
+		/// </summary>
+		/// <remarks>
+		/// Made a timestamp first, a wall clock before 1970-01-01, the start of a <c>Timestamp</c>, would be empty. Not
+		/// the day of the year, which YDB counts wrong there. <c>AddTimezone</c> answers NULL for an unknown zone, so over
+		/// a value that cannot be NULL it is unwrapped, which fails the query instead.
+		/// </remarks>
+		protected internal override IQueryElement VisitSqlFunction(SqlFunction element)
+		{
+			if (element is
+				{
+					Name: "DateTime::GetYear" or "DateTime::GetMonth" or "DateTime::GetDayOfMonth" or "DateTime::GetWeekOfYearIso8601" or "DateTime::GetDayOfWeek"
+						or "DateTime::GetHour" or "DateTime::GetMinute" or "DateTime::GetSecond" or "DateTime::GetMillisecondOfSecond",
+					Parameters: [var wallClock],
+				}
+				&& QueryHelper.UnwrapNullablity(wallClock) is SqlTimeZoneConversionExpression { Kind: SqlTimeZoneConversionKind.ToWallTime } conversion)
+			{
+				var zoned = conversion.Value.CanBeNullable(NullabilityContext)
+					? "AddTimezone({0}, CAST({1} AS String))"
+					: "Unwrap(AddTimezone({0}, CAST({1} AS String)))";
+
+				var component = new SqlFunction(
+					element.Type,
+					element.Name,
+					element.Flags,
+					element.NullabilityType,
+					element.CanBeNullNullable,
+					Factory.Expression(conversion.Type, Precedence.Primary, zoned, conversion.Value, conversion.Zone));
+
+				return Visit(Optimize(NotifyReplaced(component, element)));
+			}
+
+			return base.VisitSqlFunction(element);
+		}
+
+		/// <summary>
 		/// Whether a shifted value is one of the 64-bit date types.
 		/// </summary>
 		/// <remarks>
 		/// A shift or a time zone conversion is lowered before its operand, so the operand may still be such a node,
-		/// typed by the CLR mapping alone - as is the interval the member translator adds to a date. Its wideness is
-		/// that of the value it shifts or converts in turn: the inner node lowers to a <c>Timestamp64</c> for a wide
-		/// value, which a cast to <c>Timestamp</c> or a narrow constructor here would not take.
+		/// typed by the CLR mapping alone - as are the interval the member translator adds to a date and the date it
+		/// rebuilds from a split one. Its wideness is that of the value it shifts, converts or rebuilds in turn: the
+		/// inner node lowers to a <c>Timestamp64</c> for a wide value, which a cast to <c>Timestamp</c> or a narrow
+		/// constructor here would not take.
 		/// </remarks>
 		bool IsWide(ISqlExpression temporal)
 		{
@@ -143,7 +180,25 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 			if (unwrapped is SqlBinaryExpression { Operation: "+" or "-" } binary)
 				return IsWide(binary.Expr1) || IsWide(binary.Expr2);
 
+			if (SplitValue(unwrapped) is { } split)
+				return IsWide(split);
+
 			return IsWideDateType(Factory.GetDbDataType(temporal));
+		}
+
+		/// <summary>
+		/// The value whose <c>DateTime::Split</c> the expression truncates, shifts or rebuilds, the way the member
+		/// translator spells <c>.Date</c> and a calendar shift.
+		/// </summary>
+		static ISqlExpression? SplitValue(ISqlExpression expression)
+		{
+			return expression switch
+			{
+				SqlFunction { Name: "DateTime::Split" } split => split.Parameters[0],
+				SqlFunction { Name: "DateTime::MakeTimestamp" or "DateTime::StartOfDay" or "DateTime::ShiftMonths" or "DateTime::ShiftYears" } function
+					=> SplitValue(function.Parameters[0]),
+				_ => null,
+			};
 		}
 
 		/// <summary>
@@ -335,6 +390,10 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 					return (ISqlExpression)Visit(Optimize(new SqlCastExpression(applied, argType, null)));
 				}
 			}
+
+			// A 64-bit value splits into a 64-bit time structure, which only the 64-bit constructor takes.
+			if (func is { Name: "DateTime::MakeTimestamp" } && SplitValue(func) is { } split && IsWide(split))
+				return new SqlFunction(new DbDataType(func.Type.SystemType, DataType.Timestamp64), "DateTime::MakeTimestamp64", func.Flags, func.NullabilityType, func.CanBeNullNullable, func.Parameters);
 
 			return func.Name switch
 			{

@@ -94,7 +94,7 @@ namespace LinqToDB.Linq.Translation
 
 		/// <summary>
 		/// Whether the provider's grammar demands a constant in the time zone position rather than a bind. Where it
-		/// does, the translator demotes the zone to a constant, which also puts its value in the query cache key.
+		/// does, the translator writes the zone into the SQL, which is then rebuilt for each execution.
 		/// </summary>
 		public bool RequiresConstantTimeZone { get; }
 

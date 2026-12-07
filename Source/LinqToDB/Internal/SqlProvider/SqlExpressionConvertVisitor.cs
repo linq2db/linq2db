@@ -1898,9 +1898,8 @@ namespace LinqToDB.Internal.SqlProvider
 		/// </summary>
 		/// <remarks>
 		/// Oracle rejects a bind there outright - <c>AT TIME ZONE :p</c> raises ORA-02000 while the same statement
-		/// with a literal answers - so the zone is demoted to a constant before rendering, the way
-		/// <c>Sql.Constant</c> does it. That puts the value in the query cache key, which is what keeps two different
-		/// zones from sharing one cached statement.
+		/// with a literal answers - so the zone is written into the SQL. The statement then depends on its parameters and
+		/// is rebuilt for each execution, which is what keeps two different zones from sharing one SQL text.
 		/// </remarks>
 		public virtual bool RequiresConstantTimeZone => false;
 

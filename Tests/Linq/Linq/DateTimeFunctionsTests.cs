@@ -1980,6 +1980,34 @@ namespace Tests.Linq
 		}
 
 		/// <summary>
+		/// <c>Date</c> and the calendar shifts of a YDB <c>Datetime64</c> column, in a projection and in a filter. The
+		/// column splits into a 64-bit time structure, which only the 64-bit constructor takes.
+		/// </summary>
+		[Test]
+		public void YdbDateTime64DateAndCalendarShifts([IncludeDataSources(TestProvName.AllYdb)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(new[] { new YdbDateTime64Row { Id = 1, Value = CoarseValue } });
+
+			var actual = t
+				.Select(r => new
+				{
+					Date  = Sql.AsSql(r.Value.Date),
+					Month = Sql.AsSql(r.Value.AddMonths(1)),
+					Year  = Sql.AsSql(r.Value.AddYears(-1)),
+				})
+				.Single();
+
+			var month = CoarseValue.AddMonths(1);
+			var count = t.Count(r => r.Value.Date == CoarseValue.Date && r.Value.AddMonths(1) == month);
+
+			actual.Date.ShouldBe(CoarseValue.Date);
+			actual.Month.ShouldBe(month);
+			actual.Year.ShouldBe(CoarseValue.AddYears(-1));
+			count.ShouldBe(1);
+		}
+
+		/// <summary>
 		/// A literal beside an aggregate over a YDB <c>Datetime64</c> column keeps its sub-second part in a comparison, an
 		/// IN list and a set operation.
 		/// </summary>
