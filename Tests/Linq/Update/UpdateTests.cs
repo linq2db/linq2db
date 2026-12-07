@@ -1165,6 +1165,47 @@ namespace Tests.xUpdate
 			}
 		}
 
+		[ActiveIssue(6180, Configuration = ProviderName.SQLiteMS, ErrorTypeName = "Microsoft.Data.Sqlite.SqliteException", ErrorMessage = "near \"ORDER\": syntax error",
+			Details = "ORDER BY of the source query is emitted into UPDATE; measured on SQLite.MS.")]
+		[ActiveIssue(6180, Configuration = TestProvName.AllSQLiteClassic, ErrorTypeName = "System.Data.SQLite.SQLiteException", ErrorMessage = "near \"ORDER\": syntax error",
+			Details = "ORDER BY of the source query is emitted into UPDATE; measured on SQLite.Classic.")]
+		[ActiveIssue(6180, Configuration = TestProvName.AllSqlServerSystem, ErrorTypeName = "System.Data.SqlClient.SqlException", ErrorMessage = "Incorrect syntax near the keyword 'ORDER'",
+			Details = "ORDER BY of the source query is emitted into UPDATE; measured on SqlServer.2022.")]
+		[ActiveIssue(6180, Configuration = TestProvName.AllSqlServerMS, ErrorTypeName = "Microsoft.Data.SqlClient.SqlException", ErrorMessage = "Incorrect syntax near the keyword 'ORDER'",
+			Details = "ORDER BY of the source query is emitted into UPDATE; same SQL as the measured SqlServer.2022, not measured on Microsoft.Data.SqlClient.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6180")]
+		public void UpdateOrderedIgnoresOrderByWhereUnsupported(
+			[IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllSqlServer)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var _  = new RestoreBaseTables(db);
+
+			using (new DisableLogging())
+			{
+				for (var i = 0; i < 10; i++)
+					db.Insert(new Parent { ParentID = 1000 + i, Value1 = 1000 + i });
+			}
+
+			var entities =
+				from x in db.Parent
+				where x.ParentID > 1000
+				orderby x.ParentID descending
+				select x;
+
+			var rowsAffected = entities
+				.Update(x => new Parent { Value1 = 1 });
+
+			rowsAffected.ShouldBe(9);
+
+			var data = db.Parent
+				.Where(p => p.ParentID >= 1000)
+				.OrderBy(p => p.ParentID)
+				.Select(r => r.Value1!.Value)
+				.ToArray();
+
+			data.ShouldBe([1000, 1, 1, 1, 1, 1, 1, 1, 1, 1]);
+		}
+
 		[Test]
 		[ThrowsRequiresCorrelatedSubquery(simple: true)]
 		public void TestUpdateSkipTakeNotOrdered(
@@ -2047,6 +2088,51 @@ namespace Tests.xUpdate
 				new AssociatedTable() { Id = 1 },
 				new AssociatedTable() { Id = 3 },
 			};
+		}
+
+		[Table]
+		sealed class FlaggedAssociatedTable
+		{
+			[PrimaryKey] public int  Id;
+			[Column]     public bool Flag;
+
+			public static readonly FlaggedAssociatedTable[] Data = new []
+			{
+				new FlaggedAssociatedTable() { Id = 1, Flag = true  },
+				new FlaggedAssociatedTable() { Id = 2, Flag = false },
+				new FlaggedAssociatedTable() { Id = 3, Flag = true  },
+			};
+		}
+
+		[ActiveIssue(6240, Configuration = TestProvName.AllAccess, ErrorTypeName = "System.InvalidOperationException", ErrorMessage = "Operation is not valid due to the current state of the object.",
+			Details = "BasicCorrectUpdate cannot find the update target on the preserved side of a nested RIGHT JOIN; measured on Access.Ace.OleDb.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6240")]
+		public void UpdateTargetOnPreservedSideOfRightJoinNestedInLeftJoin(
+			[IncludeDataSources(true, TestProvName.AllAccess, TestProvName.AllSQLiteBase)] string context,
+			[Values(2, 3)] int id)
+		{
+			using var db         = GetDataContext(context);
+			using var main       = db.CreateLocalTable(MainTable.Data);
+			using var associated = db.CreateLocalTable(FlaggedAssociatedTable.Data);
+
+			var nested = associated
+				.RightJoin(main, (a, t) => a.Id == t.Id, (a, t) => new { a, t });
+
+			var query = main
+				.Where(m => m.Id == id)
+				.LeftJoin(nested, (m, s) => m.Id == s.t.Id && s.a!.Flag, (m, s) => s.t);
+
+			query.Update(t => new MainTable() { Field = "test" });
+
+			// flag is false for id 2 (nothing updated) and true for id 3 (only that row updated)
+			var expected = new[] { "value 1", "value 2", id == 3 ? "test" : "value 3" };
+
+			var data = main
+				.OrderBy(m => m.Id)
+				.Select(m => m.Field)
+				.ToArray();
+
+			data.ShouldBe(expected);
 		}
 
 		[Test]

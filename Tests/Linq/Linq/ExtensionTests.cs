@@ -1,6 +1,7 @@
 ﻿using System.Linq;
 
 using LinqToDB;
+using LinqToDB.Mapping;
 
 using NUnit.Framework;
 
@@ -91,6 +92,37 @@ namespace Tests.Linq
 				Assert.That(table1.SchemaName, Is.Null);
 				Assert.That(table2.SchemaName, Is.EqualTo("schema2"));
 				Assert.That(table3.SchemaName, Is.EqualTo("schema3"));
+			}
+		}
+
+		[Table("ItemsWithNames", Schema = "dbo")]
+		sealed class TableWithSchema
+		{
+			[Column, PrimaryKey] public int Id;
+		}
+
+		[ActiveIssue(6449, ErrorTypeName = "System.ArgumentException", ErrorMessage = "Expression of type 'System.Object' cannot be used for parameter of type 'System.String'",
+			Details = "resetting SchemaName to null builds an untyped null constant and throws before any query runs; measured on all local providers")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6449")]
+		public void ResetNamePartsToNull([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var table = db.GetTable<TableWithSchema>();
+
+			var noSchema = table.SchemaName(null);
+			var noDatabase = table
+				.DatabaseName("db")
+				.DatabaseName(null);
+			var noServer = table
+				.ServerName("srv")
+				.ServerName(null);
+
+			using (Assert.EnterMultipleScope())
+			{
+				Assert.That(noSchema.SchemaName, Is.Null);
+				Assert.That(noDatabase.DatabaseName, Is.Null);
+				Assert.That(noServer.ServerName, Is.Null);
 			}
 		}
 

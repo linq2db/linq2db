@@ -12,6 +12,8 @@ using NUnit.Framework;
 
 using Shouldly;
 
+using Tests.Model;
+
 namespace Tests.Linq
 {
 	public partial class ParameterTests
@@ -437,6 +439,26 @@ namespace Tests.Linq
 			result.Length.ShouldBe(2);
 			result[0].Id.ShouldBe(1);
 			result[1].Id.ShouldBe(2);
+		}
+
+		[ActiveIssue(6040, Configuration = TestProvName.AllSQLiteBase, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1]{1}but was",
+			Details = "The generated positional parameter takes @p and the explicit DataParameter is renamed, so no row matches; measured on SQLite.MS and SQLite.Classic")]
+		[ActiveIssue(6040, Configuration = ProviderName.SqlServer2022, ErrorTypeName = "System.Data.SqlClient.SqlException", ErrorMessage = "Conversion failed when converting the nvarchar value 'John' to data type int",
+			Details = "The generated positional parameter takes @p, so FirstName = @p binds the int; measured on SQL Server 2022 with System.Data.SqlClient")]
+		[ActiveIssue(6040, Configuration = TestProvName.SqlServer2022MS, ErrorTypeName = "Microsoft.Data.SqlClient.SqlException", ErrorMessage = "Conversion failed when converting the nvarchar value 'John' to data type int",
+			Details = "The generated positional parameter takes @p, so FirstName = @p binds the int; same server error as the measured System.Data.SqlClient run")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6040")]
+		public void ExplicitDataParameterNameKeptWhenGeneratedParameterClaimsIt([IncludeDataSources(true, TestProvName.AllSQLiteBase, TestProvName.AllSqlServer2022)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db
+				.FromSql<Person>("SELECT * FROM Person WHERE PersonID = {0} AND FirstName = @p", 1, new DataParameter("p", "John"))
+				.Select(p => p.ID);
+
+			var result = query.ToArray();
+
+			result.ShouldBe([1]);
 		}
 	}
 }

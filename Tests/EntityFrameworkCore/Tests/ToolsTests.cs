@@ -896,6 +896,37 @@ namespace LinqToDB.EntityFrameworkCore.Tests
 			str.ShouldContain("Tagged query");
 		}
 
+		[ActiveIssue(6345, Configuration = TestProvName.AllSqlServer, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "\"NULL,\"",
+			Details = "The AddDays increment of a nullable captured date is lost and rendered as NULL; measured on SqlServer.2022.MS")]
+		[ActiveIssue(6345, Configuration = TestProvName.AllSQLite, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "filter keeps the AddDays increment",
+			Details = "The AddDays increment of a nullable captured date is lost, so the filter matches no rows; measured on SQLite.MS and on CI: SQLite.MS")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6345")]
+		public void ClientSideDateTimeAddDaysKeepsIncrement([EFIncludeDataSources(TestProvName.AllSqlServer, TestProvName.AllSQLite)] string provider)
+		{
+			using var ctx = CreateContext(provider);
+			using var db  = ctx.CreateLinqToDBConnection();
+
+			DateTime? end = new DateTime(2026, 11, 18);
+
+			var query = db
+				.GetTable<Order>()
+				.Where(o => o.OrderDate < end.Value.AddDays(1));
+
+			var sql = query
+				.ToSqlQuery()
+				.Sql;
+
+			sql.ShouldNotContain("NULL,");
+
+			var expected = ctx
+				.Orders
+				.Count(o => o.OrderDate < new DateTime(2026, 11, 19));
+
+			query
+				.Count()
+				.ShouldBe(expected, "filter keeps the AddDays increment");
+		}
+
 #if !NETFRAMEWORK
 		[Test]
 		[NoBaselines("Use of DateTime.UtcNow")]

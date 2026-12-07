@@ -9,6 +9,8 @@ using NUnit.Framework;
 
 using Shouldly;
 
+using Tests.Model;
+
 namespace Tests.Linq
 {
 	public partial class IntervalTranslationTests
@@ -374,6 +376,43 @@ namespace Tests.Linq
 			t.Where(r => (later - earlier).Ticks == 1234).Select(r => r.Id).ToList().ShouldBe([1]);
 			t.Where(r => (later - earlier).TotalMilliseconds > 0.1233).Select(r => r.Id).ToList().ShouldBe([1]);
 			t.Where(r => r.FinishedOn > later + (later - earlier)).Select(r => r.Id).ToList().ShouldBe([1]);
+		}
+
+		[ActiveIssue(5989, Configurations = [TestProvName.AllAccessOleDb, TestProvName.AllAccessLibRed, TestProvName.AllDB2], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}00:00:00.0001234{1}but was",
+			Details = "The difference is sent as a TIME parameter and read back without its fraction, so it is zero; measured on Access.Ace.OleDb and DB2, and on CI: Access.LibRed.Accdb/Mdb.")]
+		[ActiveIssue(5989, Configuration = TestProvName.AllFirebird, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}00:00:00.0001234{1}but was",
+			Details = "The difference is sent as a TIME parameter and read back at TIME's 100-microsecond resolution; measured on Firebird.5.")]
+		[ActiveIssue(5989, Configuration = TestProvName.AllAccessOdbc, ErrorTypeName = "LinqToDB.Common.LinqToDBConvertException", ErrorMessage = "Mapping of column '{0}' value failed",
+			Details = "The TIME value read back does not parse as a TimeSpan; reported in the issue for Access.Ace.Odbc, not measured locally.")]
+		[ActiveIssue(5989, Configuration = TestProvName.AllSQLiteClassic, ErrorTypeName = "System.InvalidCastException", ErrorMessage = "Unable to cast object of type 'System.TimeSpan' to type 'System.IConvertible'",
+			Details = "The difference is sent as a TimeSpan parameter, which System.Data.SQLite cannot bind; measured on SQLite.Classic.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5989")]
+		public void ProjectedDifferenceOfTwoLocalDateTimes([IncludeDataSources(true, TestProvName.AllAccess, TestProvName.AllDB2, TestProvName.AllFirebird, TestProvName.AllSQLiteBase)] string context)
+		{
+			var b = new DateTime(2026, 1, 1);
+			var a = b.AddTicks(1234);
+
+			using var db = GetDataContext(context);
+
+			var span = db.Person
+				.Where(p => p.ID == 1)
+				.Select(p => new { p.ID, Span = a - b })
+				.Single();
+
+			var ticks = db.Person
+				.Where(p => p.ID == 1)
+				.Select(p => (a - b).Ticks)
+				.Single();
+
+			var both = db.Person
+				.Where(p => p.ID == 1)
+				.Select(p => new { p.ID, Ticks = (a - b).Ticks, Milliseconds = (a - b).TotalMilliseconds })
+				.Single();
+
+			span.Span.ShouldBe(TimeSpan.FromTicks(1234));
+			ticks.ShouldBe(1234);
+			both.Ticks.ShouldBe(1234);
+			both.Milliseconds.ShouldBe(0.1234, 1e-12);
 		}
 
 		[Table]

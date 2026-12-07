@@ -1463,6 +1463,27 @@ namespace Tests.Linq
 				.ShouldBe(expected);
 		}
 
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6209")]
+		public void OrderByNullableComparisonKeepsUnknownWithFalse([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllAccess, TestProvName.AllInformix, ProviderName.DuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			// Parent.Value1 is NULL for ParentID 2 and 4: .NET orders the lifted comparison's unknown rows with false
+			var expected = Parent
+				.OrderBy(p => p.Value1 > 1)
+				.ThenBy(p => p.ParentID)
+				.Select(p => p.ParentID)
+				.ToArray();
+
+			var result = db.Parent
+				.OrderBy(p => p.Value1 > 1)
+				.ThenBy(p => p.ParentID)
+				.Select(p => p.ParentID)
+				.ToArray();
+
+			result.ShouldBe(expected);
+		}
+
 		[Test]
 		public void Test_ConditionalOnParameterWithNullableComparisonAsGroupBy([DataSources(TestProvName.AllSybase)] string context, [Values] bool flag)
 		{

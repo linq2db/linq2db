@@ -2415,6 +2415,35 @@ namespace Tests.Linq
 
 			AssertQuery(query);
 		}
+
+		[ActiveIssue(6093, ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "The LINQ expression 'm.Info.Value.Id' could not be converted to SQL.",
+			Details = "Member access through .Value of a nullable struct built in an inner projection is not translated; every measured provider.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6093")]
+		public void NullableStructFromInnerProjectionValueAndHasValue([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var valueQuery = db.Parent
+				.Select(p => new { p.ParentID, Info = (ParentPoint?)new ParentPoint(p.ParentID, p.Value1) })
+				.Where(m => m.Info!.Value.Id > 2)
+				.Select(m => new { m.ParentID, Id = m.Info!.Value.Id });
+
+			AssertQuery(valueQuery);
+
+			var hasValueQuery = db.Parent
+				.Select(p => new { p.ParentID, Info = (ParentPoint?)new ParentPoint(p.ParentID, p.Value1) })
+				.Where(m => m.Info.HasValue)
+				.Select(m => new { m.ParentID });
+
+			AssertQuery(hasValueQuery);
+
+			var conditionalHasValueQuery = db.Parent
+				.Select(p => new { p.ParentID, Info = p.Value1 == null ? null : (ParentPoint?)new ParentPoint(p.ParentID, p.Value1) })
+				.Where(m => m.Info.HasValue)
+				.Select(m => new { m.ParentID });
+
+			AssertQuery(conditionalHasValueQuery);
+		}
 		#endregion
 
 		#region Upcast value from an inner projection

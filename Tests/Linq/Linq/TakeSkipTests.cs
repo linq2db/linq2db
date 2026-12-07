@@ -316,6 +316,42 @@ namespace Tests.Linq
 			}
 		}
 
+		[ActiveIssue(6436, ErrorMessage = "Expected and result lists are different. Length:{0}But was:  8",
+			Details = "Skip/Take after a projection over Take(8) are merged into the inner query and all 8 rows come back; measured on every local provider")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6436")]
+		public void SkipTakeAfterProjectionOverTake(
+			[DataSources] string context,
+			[Values(0, 6, 8)] int skip,
+			[Values(3, 5)] int take)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Child
+				.OrderBy(c => c.ChildID)
+				.Take(8)
+				.Select(c => new { c.ChildID })
+				.Skip(skip)
+				.Take(take);
+
+			AssertQuery(query);
+		}
+
+		[ActiveIssue(6436, ErrorMessage = "Expected: property Count equal to 6{0}But was:  8",
+			Details = "Skip(2) after a projection over Take(8) is merged into the inner query and all 8 rows come back; measured on every local provider")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6436")]
+		public void SkipOnlyAfterProjectionOverTake([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Child
+				.OrderBy(c => c.ChildID)
+				.Take(8)
+				.Select(c => c.ChildID)
+				.Skip(2);
+
+			AssertQuery(query);
+		}
+
 		[Test]
 		public void SkipTake2([DataSources] string context, [Values] bool withParameters)
 		{

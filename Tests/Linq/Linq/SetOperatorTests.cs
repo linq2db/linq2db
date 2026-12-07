@@ -101,6 +101,43 @@ namespace Tests.Linq
 				AreEqual(expected, actual, ComparerBuilder.GetEqualityComparer<SampleData>());
 		}
 
+		[Table]
+		sealed class DuplicateValueRow
+		{
+			[PrimaryKey]
+			[Column] public int Id    { get; set; }
+			[Column] public int Value { get; set; }
+		}
+
+		[ActiveIssue(6457, ErrorMessage = "Expected: property Count equal to 1{0}But was:  2",
+			Details = "AssertQuery's ExceptAll replay drops every duplicate left row, so it expects 1 row where the native EXCEPT ALL returns 2; measured on PostgreSQL 18 and DuckDB")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6457")]
+		public void ExceptAllIntersectAllMultisetSemantics([IncludeDataSources(true, TestProvName.AllPostgreSQL, ProviderName.DuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var table = db.CreateLocalTable(
+			[
+				new DuplicateValueRow { Id = 1, Value = 1 },
+				new DuplicateValueRow { Id = 2, Value = 1 },
+				new DuplicateValueRow { Id = 3, Value = 2 },
+			]);
+
+			var left  = table.Select(t => t.Value);
+			var right = table
+				.Where(t => t.Id == 1)
+				.Select(t => t.Value);
+
+			// multiset difference: {1, 1, 2} - {1} = {1, 2}
+			var except = left.ExceptAll(right);
+
+			AssertQuery(except);
+
+			// multiset intersection: {1, 1, 2} & {1} = {1}
+			var intersect = left.IntersectAll(right);
+
+			AssertQuery(intersect);
+		}
+
 		[Test]
 		[ThrowsRequiresCorrelatedSubquery(simple: true)]
 		public void TestExceptProjection([DataSources] string context)

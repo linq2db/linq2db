@@ -975,6 +975,29 @@ namespace Tests.Linq
 			result.ShouldBeTrue();
 		}
 
+		[ActiveIssue(6365, Configuration = TestProvName.AllNativeAccess, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}True{1}but was",
+			Details = "Contains on a set operation compares the value with the first SELECT only; measured on Access.Ace.OleDb; Access LibRed passes (CI).")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6365")]
+		public void ContainsOnSetOperationChecksAllBranches([IncludeDataSources(true, TestProvName.AllAccess, TestProvName.AllSQLiteBase)] string context, [Values] bool union)
+		{
+			using var db = GetDataContext(context);
+
+			// the value exists in the second branch only
+			var first = db.Parent
+				.Where(p => p.ParentID == 1)
+				.Select(p => p.ParentID);
+
+			var second = db.Parent
+				.Where(p => p.ParentID == 2)
+				.Select(p => p.ParentID);
+
+			var set = union ? first.Union(second) : first.Concat(second);
+
+			set
+				.Contains(2)
+				.ShouldBeTrue();
+		}
+
 		[Test]
 		public void ConcatConditions([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
@@ -2911,6 +2934,228 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
+		[ActiveIssue(6094, Configurations = [TestProvName.AllSQLite, TestProvName.AllAccess, TestProvName.AllFirebird, TestProvName.AllOracle, TestProvName.AllSqlCe, TestProvName.AllSqlServer, TestProvName.AllSybase, TestProvName.AllSapHana],
+			ErrorTypeName = "System.NullReferenceException", ErrorMessage = "Object reference not set to an instance of an object.",
+			Details = "the null branch has no marker column and is read as a constructed struct; measured on SQLite, Access.Ace.OleDb, Firebird 5, Oracle 11 Managed, SqlCe, SQL Server 2022, Sybase.Managed; measured on CI: SAP HANA Native/ODBC.")]
+		[ActiveIssue(6094, Configuration = TestProvName.AllDuckDB, SkipForNonLinqService = true,
+			ErrorTypeName = "System.NullReferenceException", ErrorMessage = "Object reference not set to an instance of an object.",
+			Details = "the null branch has no marker column and is read as a constructed struct; measured on DuckDB remote.")]
+		[ActiveIssue(6094, Configuration = TestProvName.AllDuckDB, SkipForLinqService = true,
+			ErrorTypeName = "System.ArgumentException", ErrorMessage = "CAST(NULL AS \"VARIANT\")",
+			Details = "the marker column is rendered as a NULL of the struct type, which the DuckDB reader cannot type; measured on DuckDB direct.")]
+		[ActiveIssue(6094, Configuration = TestProvName.AllPostgreSQL, ErrorTypeName = "Npgsql.PostgresException", ErrorMessage = "type \"variant\" does not exist",
+			Details = "the marker column is rendered as a NULL cast to the struct type; measured on PostgreSQL 18.")]
+		[ActiveIssue(6094, Configurations = [TestProvName.MySql57Connector, TestProvName.MySql80Connector], ErrorTypeName = "MySqlConnector.MySqlException", ErrorMessage = "near 'Variant)",
+			Details = "the marker column is rendered as a NULL cast to the struct type; measured on MySqlConnector 8.0.")]
+		[ActiveIssue(6094, Configuration = TestProvName.AllMariaDB, ErrorTypeName = "MySqlConnector.MySqlException", ErrorMessage = "Unknown data type: 'Variant'",
+			Details = "the marker column is rendered as a NULL cast to the struct type; measured on CI: MariaDB 11.")]
+		[ActiveIssue(6094, Configuration = TestProvName.AllMySqlData, ErrorTypeName = "MySql.Data.MySqlClient.MySqlException", ErrorMessage = "near 'Variant)",
+			Details = "the marker column is rendered as a NULL cast to the struct type; same SQL as MySqlConnector 8.0, not measured with MySql.Data.")]
+		[ActiveIssue(6094, Configuration = ProviderName.ClickHouseDriver, ErrorTypeName = "ClickHouse.Driver.ClickHouseServerException", ErrorMessage = "Unknown expression identifier `as`",
+			Details = "the marker column is rendered without an expression; measured on ClickHouse.Driver.")]
+		[ActiveIssue(6094, Configuration = ProviderName.ClickHouseOctonica, ErrorTypeName = "Octonica.ClickHouseClient.Exceptions.ClickHouseServerException", ErrorMessage = "Unknown expression identifier `as`",
+			Details = "the marker column is rendered without an expression; measured on ClickHouse.Octonica.")]
+		[ActiveIssue(6094, Configuration = ProviderName.ClickHouseMySql, ErrorTypeName = "MySqlConnector.MySqlException", ErrorMessage = "Unknown expression identifier `as`",
+			Details = "the marker column is rendered without an expression; measured on CI: ClickHouse.MySql.")]
+		[ActiveIssue(6094, Configuration = TestProvName.AllDB2, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "ERROR [42704]",
+			Details = "the marker column is rendered as a NULL cast to an undefined type; measured on DB2 LUW.")]
+		[ActiveIssue(6094, Configuration = TestProvName.AllInformix, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "Type (variant) not found",
+			Details = "the marker column is rendered as a NULL cast to the struct type; measured on CI: Informix.DB2.")]
+		[ActiveIssue(6094, Configuration = TestProvName.AllYdb, ErrorTypeName = "Ydb.Sdk.Ado.YdbException", ErrorMessage = "mismatched input ')' expecting '<'",
+			Details = "the marker column is rendered as a NULL cast to the struct type; measured on YDB.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6094")]
+		public void SetOperationOfLiftedStructWithNullBranch([DataSources] string context, [Values] bool union, [Values] bool nullFirst)
+		{
+			using var db = GetDataContext(context);
+
+			var objects = db.Parent
+				.Where(p => p.ParentID < 4)
+				.Select(p => new { p.ParentID, Info = (ParentValue?)new ParentValue(p.ParentID, p.Value1) });
+
+			var nulls = db.Parent
+				.Where(p => p.ParentID >= 4)
+				.Select(p => new { p.ParentID, Info = (ParentValue?)null });
+
+			var query = UnionOrConcat(objects, nulls, union, nullFirst)
+				.Select(m => new { m.ParentID, A = m.Info });
+
+			AssertQuery(query);
+		}
+
+		[ActiveIssue(6094, Configurations = [TestProvName.AllSQLite, TestProvName.AllAccess, TestProvName.AllFirebird, TestProvName.AllOracle, TestProvName.AllSqlCe, TestProvName.AllSqlServer, TestProvName.AllSybase, TestProvName.AllSapHana],
+			ErrorTypeName = "System.NullReferenceException", ErrorMessage = "Object reference not set to an instance of an object.",
+			Details = "the null branch has no marker column and is read as a constructed struct; measured on SQLite, Access.Ace.OleDb, Firebird 5, Oracle 11 Managed, SqlCe, SQL Server 2022, Sybase.Managed; measured on CI: SAP HANA Native/ODBC.")]
+		[ActiveIssue(6094, Configuration = TestProvName.AllDuckDB, SkipForNonLinqService = true,
+			ErrorTypeName = "System.NullReferenceException", ErrorMessage = "Object reference not set to an instance of an object.",
+			Details = "the null branch has no marker column and is read as a constructed struct; measured on DuckDB remote.")]
+		[ActiveIssue(6094, Configuration = TestProvName.AllDuckDB, SkipForLinqService = true,
+			ErrorTypeName = "System.ArgumentException", ErrorMessage = "CAST(NULL AS \"VARIANT\")",
+			Details = "the marker column is rendered as a NULL of the struct type, which the DuckDB reader cannot type; measured on DuckDB direct.")]
+		[ActiveIssue(6094, Configuration = TestProvName.AllPostgreSQL, ErrorTypeName = "Npgsql.PostgresException", ErrorMessage = "type \"variant\" does not exist",
+			Details = "the marker column is rendered as a NULL cast to the struct type; measured on PostgreSQL 18.")]
+		[ActiveIssue(6094, Configurations = [TestProvName.MySql57Connector, TestProvName.MySql80Connector], ErrorTypeName = "MySqlConnector.MySqlException", ErrorMessage = "near 'Variant)",
+			Details = "the marker column is rendered as a NULL cast to the struct type; measured on MySqlConnector 8.0.")]
+		[ActiveIssue(6094, Configuration = TestProvName.AllMariaDB, ErrorTypeName = "MySqlConnector.MySqlException", ErrorMessage = "Unknown data type: 'Variant'",
+			Details = "the marker column is rendered as a NULL cast to the struct type; measured on CI: MariaDB 11.")]
+		[ActiveIssue(6094, Configuration = TestProvName.AllMySqlData, ErrorTypeName = "MySql.Data.MySqlClient.MySqlException", ErrorMessage = "near 'Variant)",
+			Details = "the marker column is rendered as a NULL cast to the struct type; same SQL as MySqlConnector 8.0, not measured with MySql.Data.")]
+		[ActiveIssue(6094, Configuration = ProviderName.ClickHouseDriver, ErrorTypeName = "ClickHouse.Driver.ClickHouseServerException", ErrorMessage = "Unknown expression identifier `as`",
+			Details = "the marker column is rendered without an expression; measured on ClickHouse.Driver.")]
+		[ActiveIssue(6094, Configuration = ProviderName.ClickHouseOctonica, ErrorTypeName = "Octonica.ClickHouseClient.Exceptions.ClickHouseServerException", ErrorMessage = "Unknown expression identifier `as`",
+			Details = "the marker column is rendered without an expression; measured on ClickHouse.Octonica.")]
+		[ActiveIssue(6094, Configuration = ProviderName.ClickHouseMySql, ErrorTypeName = "MySqlConnector.MySqlException", ErrorMessage = "Unknown expression identifier `as`",
+			Details = "the marker column is rendered without an expression; measured on CI: ClickHouse.MySql.")]
+		[ActiveIssue(6094, Configuration = TestProvName.AllDB2, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "ERROR [42704]",
+			Details = "the marker column is rendered as a NULL cast to an undefined type; measured on DB2 LUW.")]
+		[ActiveIssue(6094, Configuration = TestProvName.AllInformix, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "Type (variant) not found",
+			Details = "the marker column is rendered as a NULL cast to the struct type; measured on CI: Informix.DB2.")]
+		[ActiveIssue(6094, Configuration = TestProvName.AllYdb, ErrorTypeName = "Ydb.Sdk.Ado.YdbException", ErrorMessage = "mismatched input ')' expecting '<'",
+			Details = "the marker column is rendered as a NULL cast to the struct type; measured on YDB.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6094")]
+		public void ConcatLiftedStructWithNullBranch([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var objects = db.Parent
+				.Where(p => p.ParentID < 4)
+				.Select(p => new { p.ParentID, Info = (ParentValue?)new ParentValue(p.ParentID, p.Value1) });
+
+			var nulls = db.Parent
+				.Where(p => p.ParentID >= 4)
+				.Select(p => new { p.ParentID, Info = (ParentValue?)null });
+
+			AssertQuery(objects.Concat(nulls));
+		}
+
+		public enum NullBranchSetOperation
+		{
+			Union,
+			UnionNullFirst,
+			Intersect,
+			IntersectNullFirst,
+			Except,
+			ExceptNullFirst,
+		}
+
+		[ActiveIssue(6183, ErrorMessage = "property Count equal to 12",
+			Details = "Union keeps the null-test rows of both branches apart; measured on every local provider.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6183")]
+		public void UnionAgainstNullBranchWithQueryWrittenNullTest(
+			[DataSources] string context,
+			[Values(0, 1, 2, 3)] int spelling,
+			[Values(NullBranchSetOperation.Union, NullBranchSetOperation.UnionNullFirst)] NullBranchSetOperation operation)
+		{
+			SetOperationAgainstNullBranchWithQueryWrittenNullTest(context, spelling, operation);
+		}
+
+		[ActiveIssue(6183, ErrorMessage = "property Count equal to 2",
+			Details = "Intersect matches none of the null-test rows against the null branch; measured on every local provider.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6183")]
+		public void IntersectAgainstNullBranchWithQueryWrittenNullTest(
+			[DataSources] string context,
+			[Values(0, 1, 2, 3)] int spelling,
+			[Values(NullBranchSetOperation.Intersect, NullBranchSetOperation.IntersectNullFirst)] NullBranchSetOperation operation)
+		{
+			SetOperationAgainstNullBranchWithQueryWrittenNullTest(context, spelling, operation);
+		}
+
+		[ActiveIssue(6183, ErrorMessage = "property Count equal to 5",
+			Details = "Except removes the wrong null-test rows against the null branch; measured on every local provider except YDB.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6183")]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		public void ExceptAgainstNullBranchWithQueryWrittenNullTest(
+			// YDB splits by spelling (some cases need a correlated subquery and throw, others return the wrong rows), which one gate cannot express
+			[DataSources(TestProvName.AllYdb)] string context,
+			[Values(0, 1, 2, 3)] int spelling,
+			[Values(NullBranchSetOperation.Except, NullBranchSetOperation.ExceptNullFirst)] NullBranchSetOperation operation)
+		{
+			SetOperationAgainstNullBranchWithQueryWrittenNullTest(context, spelling, operation);
+		}
+
+		void SetOperationAgainstNullBranchWithQueryWrittenNullTest(string context, int spelling, NullBranchSetOperation operation)
+		{
+			using var db = GetDataContext(context);
+
+			var objects = spelling switch
+			{
+				0 => db.Parent.Select(p => new { p.ParentID, Child = p.Value1 == null ? null : new Child { ParentID = p.ParentID, ChildID = p.ParentID } }),
+				1 => db.Parent.Select(p => new { p.ParentID, Child = null == p.Value1 ? null : new Child { ParentID = p.ParentID, ChildID = p.ParentID } }),
+				2 => db.Parent.Select(p => new { p.ParentID, Child = p.Value1 != null ? new Child { ParentID = p.ParentID, ChildID = p.ParentID } : null }),
+				_ => db.Parent.Select(p => new { p.ParentID, Child = null != p.Value1 ? new Child { ParentID = p.ParentID, ChildID = p.ParentID } : null }),
+			};
+
+			var nulls = db.Parent
+				.Select(p => new { p.ParentID, Child = (Child?)null });
+
+			var query = operation switch
+			{
+				NullBranchSetOperation.Union              => objects.Union(nulls),
+				NullBranchSetOperation.UnionNullFirst     => nulls.Union(objects),
+				NullBranchSetOperation.Intersect          => objects.Intersect(nulls),
+				NullBranchSetOperation.IntersectNullFirst => nulls.Intersect(objects),
+				NullBranchSetOperation.Except             => objects.Except(nulls),
+				_                                         => nulls.Except(objects),
+			};
+
+			AssertQuery(query);
+		}
+
+		[ActiveIssue(6187, ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "Could not decide which construction type to use",
+			Details = "reading a member of the optional object after Union with a null branch is refused; measured on every local provider.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6187")]
+		public void JoinedEntityMemberAgainstNullBranchUnion([DataSources] string context, [Values] bool nullFirst, [Values] bool whereForm)
+		{
+			JoinedEntityMemberAgainstNullBranch(context, nullFirst, intersect: false, whereForm);
+		}
+
+		// Access, Firebird, SqlCe and Sybase emulate INTERSECT and are not affected.
+		[ActiveIssue(6187, Configurations = [TestProvName.AllSQLite, TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllMySql8Plus, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllSqlServer, TestProvName.AllAccessLibRed, TestProvName.AllInformix, TestProvName.AllSapHana],
+			ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "Could not decide which construction type to use",
+			Details = "reading a member of the optional object after a native Intersect with a null branch is refused; measured on SQLite, ClickHouse, DB2, DuckDB, MySqlConnector 8.0, Oracle 11, PostgreSQL 18, SQL Server 2022; measured on CI: Access LibRed, Informix.DB2, SAP HANA Native/ODBC.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6187")]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		// YDB splits by case (most need a correlated subquery and throw, one runs), which one gate cannot express
+		public void JoinedEntityMemberAgainstNullBranchIntersect([DataSources(TestProvName.AllYdb)] string context, [Values] bool nullFirst, [Values] bool whereForm)
+		{
+			JoinedEntityMemberAgainstNullBranch(context, nullFirst, intersect: true, whereForm);
+		}
+
+		void JoinedEntityMemberAgainstNullBranch(string context, bool nullFirst, bool intersect, bool whereForm)
+		{
+			using var db = GetDataContext(context);
+
+			var objects =
+				from p in db.Parent
+				from c in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+				select new { p.ParentID, Child = c };
+
+			var nulls =
+				from p in db.Parent
+				select new { p.ParentID, Child = (Child?)null };
+
+			var set = intersect
+				? Compare(objects, nulls, nullFirst ? ComparingSetOperation.IntersectNullFirst : ComparingSetOperation.Intersect)
+				: UnionOrConcat(objects, nulls, union: true, nullFirst);
+
+			if (whereForm)
+			{
+				var filtered = set
+					.Where(x => x.Child != null)
+					.Select(x => new { x.ParentID, x.Child!.ChildID });
+
+				AssertQuery(filtered);
+			}
+			else
+			{
+				var projected = set
+					.Select(x => new { x.ParentID, Id = x.Child == null ? -1 : x.Child.ChildID });
+
+				AssertQuery(projected);
+			}
+		}
+
 		static IQueryable<T> UnionOrConcat<T>(IQueryable<T> objects, IQueryable<T> nulls, bool union, bool nullFirst)
 		{
 			var (first, second) = nullFirst ? (nulls, objects) : (objects, nulls);
@@ -4433,6 +4678,51 @@ namespace Tests.Linq
 					from p in db.Parent where p.ParentID <= 4 select (BranchProjection)new DerivedBranchProjection { Id = p.ParentID, Value = p.Value1 });
 
 			query.ToList().Select(x => x.Id).OrderBy(x => x).ToArray().ShouldBe(new[] { 5, 6, 7 });
+		}
+
+		[ActiveIssue(5881, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be less than or equal to{0}3{1}but was",
+			Details = "a chain of three set operations with a derived-type branch pads members apart into extra columns; measured on every local provider.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5881")]
+		public void ChainedConcatMixedDerivedProjectionColumnCount([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var first =
+				from p in db.Parent
+				where p.ParentID > 5
+				select new BranchProjection { Id = p.ParentID, Value = p.Value1 };
+
+			var second =
+				from p in db.Parent
+				where p.ParentID > 3 && p.ParentID <= 5
+				select (BranchProjection)new DerivedBranchProjection { Id = p.ParentID, Value = p.Value1 };
+
+			var third =
+				from p in db.Parent
+				where p.ParentID <= 3
+				select new BranchProjection { Id = p.ParentID, Value = p.Value1 };
+
+			var query = first
+				.Concat(second)
+				.Concat(third);
+
+			var result = AssertQuery(query);
+
+			result
+				.Where(x => x.Id is > 3 and <= 5)
+				.ShouldAllBe(x => x.GetType() == typeof(DerivedBranchProjection));
+
+			result
+				.Where(x => x.Id is <= 3 or > 5)
+				.ShouldAllBe(x => x.GetType() == typeof(BranchProjection));
+
+			// two members plus the branch discriminator; padded members would be duplicated and NULL-filled
+			query
+				.GetSelectQuery()!
+				.Select
+				.Columns
+				.Count
+				.ShouldBeLessThanOrEqualTo(3);
 		}
 
 		class BranchProjection

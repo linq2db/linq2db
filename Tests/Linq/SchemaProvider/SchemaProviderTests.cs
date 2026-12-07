@@ -220,6 +220,48 @@ namespace Tests.SchemaProvider
 			}
 		}
 
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/4708")]
+		public void PostgreSqlTableWithSerialAndNextvalDefaultColumns([IncludeDataSources(false, TestProvName.AllPostgreSQL)] string context)
+		{
+			using var db = GetDataConnection(context);
+
+			db.Execute("DROP TABLE IF EXISTS \"SerialAndNextvalTable\"");
+			db.Execute("DROP SEQUENCE IF EXISTS \"SerialAndNextvalSeq\"");
+			db.Execute("CREATE SEQUENCE \"SerialAndNextvalSeq\"");
+			db.Execute(
+				"""
+				CREATE TABLE "SerialAndNextvalTable"
+				(
+					"RowID"           uuid      NOT NULL PRIMARY KEY,
+					"SysRowTimestamp" bigint    NULL DEFAULT nextval('"SerialAndNextvalSeq"'::regclass),
+					"SystemTreeID"    bigserial NOT NULL
+				)
+				""");
+
+			try
+			{
+				var options = LinqToDB.Scaffold.ScaffoldOptions.Default().Schema;
+
+				var provider = new LinqToDB.Schema.LegacySchemaProvider(db, options, LinqToDB.CodeModel.LanguageProviders.CSharp);
+
+				var table = ((LinqToDB.Schema.ISchemaProvider)provider)
+					.GetTables()
+					.Single(t => t.Name.Name == "SerialAndNextvalTable");
+
+				// the schema reader reports one serial-style identity (the first nextval column) instead of failing with a duplicate
+				table
+					.Identity
+					.ShouldNotBeNull()
+					.Column
+					.ShouldBeOneOf("SysRowTimestamp", "SystemTreeID");
+			}
+			finally
+			{
+				db.Execute("DROP TABLE IF EXISTS \"SerialAndNextvalTable\"");
+				db.Execute("DROP SEQUENCE IF EXISTS \"SerialAndNextvalSeq\"");
+			}
+		}
+
 		[Test]
 		public void DB2Test([IncludeDataSources(ProviderName.DB2)] string context)
 		{

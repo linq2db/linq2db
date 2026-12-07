@@ -1,8 +1,11 @@
 ﻿using System.Linq;
 
+using LinqToDB;
 using LinqToDB.Mapping;
 
 using NUnit.Framework;
+
+using Shouldly;
 
 namespace Tests.Mapping
 {
@@ -65,6 +68,53 @@ namespace Tests.Mapping
 			var expected = table .Where(t => t.EntityId > 1 & t.EntityValue >= 104 && t.EntityValue <= 115 && t.EntityValueStr!.StartsWith("S")).OfType<IProjected>().ToArray();
 
 			AreEqualWithComparer(expected, items);
+		}
+
+		sealed class ChildWithAlias
+		{
+			public int ParentID { get; set; }
+			public int ChildID  { get; set; }
+
+			public int Code { get => ChildID; set => ChildID = value; }
+		}
+
+		[ActiveIssue(6271, ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "The LINQ expression 'c.Code' could not be converted to SQL",
+			Details = "The IsAlias member is not resolved after re-projecting into the entity type; measured on every local provider")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6271")]
+		public void AliasResolvesAfterEntityReProjection([DataSources] string context)
+		{
+			var schema = new MappingSchema();
+			var fluent = new FluentMappingBuilder(schema);
+
+			fluent
+				.Entity<ChildWithAlias>()
+				.HasTableName("Child")
+				.Property(c => c.ParentID)
+				.Property(c => c.ChildID)
+				.Member(c => c.Code).IsAlias(c => c.ChildID)
+				.Build();
+
+			using var db = GetDataContext(context, fluent.MappingSchema);
+
+			var query =
+				from c in db.GetTable<ChildWithAlias>()
+				select new ChildWithAlias
+				{
+					ParentID = c.ParentID,
+					ChildID  = c.ChildID,
+				}
+				into c
+				where c.Code == 11
+				select c.ChildID;
+
+			var result = query.ToArray();
+
+			var expected = Child
+				.Where(c => c.ChildID == 11)
+				.Select(c => c.ChildID)
+				.ToArray();
+
+			result.ShouldBe(expected);
 		}
 	}
 }

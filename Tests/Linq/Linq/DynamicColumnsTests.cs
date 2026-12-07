@@ -107,6 +107,37 @@ namespace Tests.Linq
 			Assert.That(result.Single().ID, Is.EqualTo(1));
 		}
 
+		sealed class QuotedNameRow
+		{
+			[PrimaryKey] public int     Id     { get; set; }
+			             public string? Region { get; set; }
+		}
+
+		[ActiveIssue(6022, Configurations = [TestProvName.AllSqlServer, TestProvName.AllSQLite, TestProvName.AllAccess, ProviderName.SqlCe, TestProvName.AllSybase], SkipForLinqService = true, ErrorMessage = "bracketed.ToList(), Throws.Exception){0}Expected: an exception to be thrown",
+			Details = "A [..]-quoted Sql.Property name is passed through unquoted and executes; measured on SqlServer.2022, SQLite, Access.Ace.OleDb, SqlCe, Sybase.Managed")]
+		[ActiveIssue(6022, Configurations = [TestProvName.AllDB2, TestProvName.AllSapHana], SkipForLinqService = true, ErrorMessage = "doubleQuoted.ToList(), Throws.Exception){0}Expected: an exception to be thrown",
+			Details = "A \"..\"-quoted Sql.Property name is passed through unquoted and executes; measured on DB2, SAP HANA CI-only")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6022")]
+		public void SqlPropertyNameIsAlwaysQuoted([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(
+			[
+				new QuotedNameRow { Id = 1, Region = "north" },
+				new QuotedNameRow { Id = 2, Region = "south" },
+			]);
+
+			// a name that looks already quoted must be quoted as a whole, so it is an unknown column and not executable SQL
+			var bracketed = tb
+				.Select(x => new { x.Id, Value = Sql.Property<object>(x, "[Id] + 100 AS [Q1], [Region]") });
+
+			var doubleQuoted = tb
+				.Select(x => new { x.Id, Value = Sql.Property<object>(x, "\"Id\" + 100 AS \"Q1\", \"Region\"") });
+
+			Assert.That(() => bracketed.ToList(), Throws.Exception);
+			Assert.That(() => doubleQuoted.ToList(), Throws.Exception);
+		}
+
 		[Test]
 		public void SqlPropertyWithDynamicAssociation([DataSources] string context)
 		{

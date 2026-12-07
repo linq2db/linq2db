@@ -163,6 +163,135 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
+		[ActiveIssue(6217, Configuration = TestProvName.AllSQLiteBase, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[3, 6]{1}but was", Details = "ROW_NUMBER lowering ranks by the last OrderBy only under ConcatenateOrderBy; measured on SQLite.MS and SQLite.Classic")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6217")]
+		public void DistinctByWithConcatenateOrderBy([IncludeDataSources(true, TestProvName.AllSQLiteBase, ProviderName.DuckDB)] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseConcatenateOrderBy(true));
+
+			// concatenated ordering: 6, 3, 7, 5, 4, 2, 1 -> first even is 6, first odd is 3
+			var query = db.Parent
+				.OrderBy(p => p.ParentID % 3 == 0 ? 0 : 1)
+				.OrderByDescending(p => p.ParentID)
+				.DistinctBy(p => p.ParentID % 2)
+				.Select(p => p.ParentID);
+
+			query
+				.ToList()
+				.OrderBy(id => id)
+				.ShouldBe([3, 6]);
+		}
+
+		[ActiveIssue(6218, ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "could not be converted to SQL.{0}.DistinctBy(c => c.ParentID)", Details = "DistinctBy inside Contains loses its preceding OrderBy and is rejected; measured on SQLite, DuckDB and PostgreSQL 18")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6218")]
+		public void DistinctByAfterOrderByInsideContains([IncludeDataSources(true, TestProvName.AllSQLiteBase, ProviderName.DuckDB, ProviderName.PostgreSQL18)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.Where(p => db.Child
+					.OrderBy(c => c.ChildID)
+					.DistinctBy(c => c.ParentID)
+					.Select(c => c.ChildID)
+					.Contains(p.ParentID * 10 + 1));
+
+			var expected = Parent
+				.Where(p => Child
+					.OrderBy(c => c.ChildID)
+					.DistinctBy(c => c.ParentID)
+					.Select(c => c.ChildID)
+					.Contains(p.ParentID * 10 + 1))
+				.Select(p => p.ParentID)
+				.OrderBy(id => id)
+				.ToList();
+
+			query
+				.Select(p => p.ParentID)
+				.ToList()
+				.OrderBy(id => id)
+				.ShouldBe(expected);
+		}
+
+		[ThrowsCannotBeConverted([TestProvName.AllNativeAccess, ProviderName.SqlCe, TestProvName.AllSybase, TestProvName.AllMySql57, TestProvName.AllFirebirdLess3])]
+		[ActiveIssue(6245, Configurations = [TestProvName.AllSQLite, TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllFirebird3Plus, TestProvName.AllInformix, TestProvName.AllMySql8Plus, TestProvName.AllOracle, TestProvName.AllSapHana, TestProvName.AllSqlServer, TestProvName.AllYdb, TestProvName.AllAccessLibRed], ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "The LINQ expression 'e.RowNumber == 1' could not be converted to SQL.", Details = "Whole anonymous-row key is not flattened into the ROW_NUMBER partition; measured on SQLite, ClickHouse, DB2, Firebird 5, MySQL 8, Oracle 11, SQL Server 2022, YDB; measured on CI: Access LibRed")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6245")]
+		public void DistinctByWholeAnonymousRowKey([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.OrderByDescending(p => p.ParentID)
+				.Select(p => new { p.ParentID, p.Value1 })
+				.DistinctBy(x => x);
+
+			AssertQuery(query);
+		}
+
+		[ThrowsCannotBeConverted([TestProvName.AllNativeAccess, ProviderName.SqlCe, TestProvName.AllSybase, TestProvName.AllMySql57, TestProvName.AllFirebirdLess3])]
+		[ActiveIssue(6245, Configurations = [TestProvName.AllSQLite, TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllFirebird3Plus, TestProvName.AllInformix, TestProvName.AllMySql8Plus, TestProvName.AllOracle, TestProvName.AllSapHana, TestProvName.AllSqlServer, TestProvName.AllYdb, TestProvName.AllAccessLibRed], ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "The LINQ expression 'e.RowNumber == 1' could not be converted to SQL.", Details = "Nested anonymous key is not flattened into the ROW_NUMBER partition; measured on SQLite, ClickHouse, DB2, Firebird 5, MySQL 8, Oracle 11, SQL Server 2022, YDB; measured on CI: Access LibRed")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6245")]
+		public void DistinctByNestedAnonymousKey([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.OrderByDescending(p => p.ParentID)
+				.Select(p => new { p.ParentID, Inner = new { p.Value1 } })
+				.DistinctBy(x => x.Inner);
+
+			AssertQuery(query);
+		}
+
+		[ThrowsCannotBeConverted([TestProvName.AllNativeAccess, ProviderName.SqlCe, TestProvName.AllSybase, TestProvName.AllMySql57, TestProvName.AllFirebirdLess3])]
+		[ActiveIssue(6245, Configurations = [TestProvName.AllSQLite, TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllFirebird3Plus, TestProvName.AllInformix, TestProvName.AllMySql8Plus, TestProvName.AllOracle, TestProvName.AllSapHana, TestProvName.AllSqlServer, TestProvName.AllYdb, TestProvName.AllAccessLibRed], ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "The LINQ expression 'e.RowNumber == 1' could not be converted to SQL.", Details = "Grouped anonymous row key is not flattened into the ROW_NUMBER partition; measured on SQLite, ClickHouse, DB2, Firebird 5, MySQL 8, Oracle 11, SQL Server 2022, YDB; measured on CI: Access LibRed")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6245")]
+		public void DistinctByGroupedAnonymousRowKey([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.GroupBy(p => p.Value1)
+				.Select(g => new { g.Key, Count = g.Count() })
+				.OrderBy(x => x.Key)
+				.DistinctBy(x => x);
+
+			AssertQuery(query);
+		}
+
+		[ThrowsCannotBeConverted([TestProvName.AllNativeAccess, ProviderName.SqlCe, TestProvName.AllSybase, TestProvName.AllMySql57, TestProvName.AllFirebirdLess3])]
+		[ActiveIssue(6284, Configuration = TestProvName.AllAccessLibRed, ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "do not supports Common Table Expressions", Details = "Access LibRed has no CTE support, so the ordered CTE is rejected before DistinctBy is reached; measured on CI: Access LibRed")]
+		[ActiveIssue(6284, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}3:31{0}4:41{0}6:61{0}7:77{1}but was", Details = "DistinctBy ranks by the correlated collection's OrderBy instead of the ordered CTE; measured on every local provider that runs it")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6284")]
+		public void DistinctByOrderedCteWithCorrelatedOrderedCollection([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var cte = db.Parent
+				.OrderByDescending(p => p.ParentID)
+				.Take(1000)
+				.AsCte();
+
+			var query =
+				from p in cte
+				from c in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.OrderBy(c => c.ChildID)
+				select new
+				{
+					p.ParentID,
+					p.Value1,
+					c.ChildID,
+				};
+
+			// the CTE's descending order ranks first; LINQ to Objects keeps 7:77, 6:61, 4:41, 3:31
+			query
+				.DistinctBy(x => x.Value1)
+				.ToList()
+				.OrderBy(x => x.ParentID)
+				.Select(x => x.ParentID + ":" + x.ChildID)
+				.ShouldBe(["3:31", "4:41", "6:61", "7:77"]);
+		}
+
 		[Test]
 		public void DistinctByAfterWhereKeepsFilterAndSingleTable([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{

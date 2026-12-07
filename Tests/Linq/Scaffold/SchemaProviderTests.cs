@@ -65,5 +65,34 @@ namespace Tests.Scaffold
 			model.Parameters.ShouldBeEmpty();
 			model.Return.ShouldNotBeNull().Direction.ShouldBe(System.Data.ParameterDirection.ReturnValue);
 		}
+
+		[ActiveIssue(4606, Configuration = TestProvName.AllSqlServer, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "database part of the table name",
+			Details = "include-db-name alone emits no database: the schema provider drops it unless schema.database-in-name is also set; measured on SQL Server 2022 and on CI (all SQL Server versions)")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/4606")]
+		public void IncludeDatabaseNameAddsDatabaseToTableMapping([IncludeDataSources(false, TestProvName.AllSqlServer)] string context)
+		{
+			using var db = GetDataConnection(context);
+
+			var database = db.Execute<string>("SELECT DB_NAME()");
+
+			// the reporter's option set: include-db-name and include-default-schema-name, schema.database-in-name left at its default
+			var options = ScaffoldOptions.Default();
+			options.Schema.LoadedObjects            = SchemaObjects.Table;
+			options.Schema.LoadTableOrView          = (name, _) => name.Name == "Person";
+			options.DataModel.IncludeDatabaseName   = true;
+			options.DataModel.GenerateDefaultSchema = true;
+
+			var provider   = new LegacySchemaProvider(db, options.Schema, LanguageProviders.CSharp);
+			var scaffolder = new Scaffolder(LanguageProviders.CSharp, HumanizerNameConverter.Instance, options, null);
+			var entity     = scaffolder
+				.LoadDataModel(provider, provider)
+				.DataContext.Entities
+				.ShouldHaveSingleItem();
+
+			var name = entity.Metadata.Name.ShouldNotBeNull();
+
+			name.Name    .ShouldBe("Person");
+			name.Database.ShouldBe(database, "database part of the table name");
+		}
 	}
 }
