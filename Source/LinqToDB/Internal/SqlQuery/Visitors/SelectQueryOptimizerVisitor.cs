@@ -2985,7 +2985,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			if (nullGuarded != null)
 			{
 				// The subquery levels a marker could come from are merged by now, so the FROM gets one back as a subquery
-				// with a constant marker. Access does not NULL-extend that constant: there the columns are lifted unguarded.
+				// with a constant marker. Native Access does not NULL-extend that constant: there the columns are lifted unguarded.
 				// Oracle 11 does not either when it merges the wrapper over a table, and reads the column as without it.
 				if (rowMarkers == null && !_providerFlags.IsAccessBuggyLeftJoinConstantNullability)
 					rowMarkers = [WrapFromWithConstantMarker(subQuery)];
@@ -3199,7 +3199,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 
 		// An expression of the source that is never NULL on a row the source returns: a non-nullable field, or a
 		// subquery column referencing one - projected from the subquery's main source when it has none. A constant
-		// column is the last resort: Access does not NULL-extend a constant of an outer-joined subquery, nor does
+		// column is the last resort: native Access does not NULL-extend a constant of an outer-joined subquery, nor does
 		// Oracle 11 when it merges the subquery over a table.
 		ISqlExpression? GetNotNullMarker(ISqlTableSource source)
 		{
