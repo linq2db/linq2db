@@ -1,8 +1,14 @@
 # Documentation site
 
 Sources of <https://linq2db.github.io>: articles, table of contents and the docfx configuration under
-`source/`, API reference generated from the projects under `Source/`. The site's home page and the
-Contributing article include the repository's `README.md` and `CONTRIBUTING.md`.
+`source/`, API reference generated from the projects under `Source/`. The Get Started overview and the
+Contributing article include the repository's `README.md` and `CONTRIBUTING.md`. The home page's SQL demo
+is maintained with `tools/sql-demo/`.
+
+`source/redirects/` keeps old URLs working: each file there is a static HTML page that sends the browser to
+the new location, `#anchor` included, published at the path it has under `redirects/`
+(`redirects/articles/faq.html` becomes `articles/faq.html`). When a page moves or is renamed, add a stub for
+its old path; the site is on GitHub Pages, which has no server-side redirects.
 
 ## Building locally
 
@@ -15,6 +21,12 @@ Needs only the .NET SDK from `global.json`; tested on Windows only. The script c
 docfx on first use (cached under `.build/docfx/<sha256>/`), builds `LinqToDB.FSharp` (its API is read from
 the built assembly) and runs docfx. Open `.build/docs/_site/index.html`, or serve it with
 `dotnet .build/docfx/<sha256>/docfx.dll serve .build/docs/_site`.
+
+When you edit the theme, docfx copies `source/templates/custom/public/` (`main.css`, `main.js`)
+unchanged into `.build/docs/_site/public/`. For a CSS or JS change, copy the file there and reload
+the page; no rebuild is needed. A change to content or to `docfx.json` needs a build, but a
+build-only pass reuses the API metadata of the last full build and takes minutes:
+`dotnet .build/docfx/<sha256>/docfx.dll build docs/source/docfx.json`.
 
 ## Publishing
 
@@ -57,9 +69,10 @@ in file names). Nothing displayed names the assembly, because `assemblyLabel` is
 ## How the docfx build is produced
 
 `docfx-version.json` pins a `docfx.zip` released from <https://github.com/MaceWindu/docfx>, branch
-`custom/linq2db-assembly-uids`: the commits of dotnet/docfx#11090, merged with upstream `main`, plus the
-`Microsoft.CodeAnalysis*` pins linq2db needs and the `linq2db-build.yml` workflow. Pushing a
-`linq2db-<yyyymmdd>-<sha7>` tag there runs that workflow, which builds the templates and
+`custom/linq2db-full`: upstream `main` plus dotnet/docfx#11090, dotnet/docfx#11219, dotnet/docfx#11264, the
+fork's own multi-framework work and small fixes (its pull requests), and the `linq2db-build.yml` workflow.
+Roslyn is the one upstream uses for net11.0. Pushing a `linq2db-<yyyymmdd>-<sha7>` tag there runs that
+workflow, which builds the templates and
 `dotnet publish src/docfx -c Release -f net11.0`, and attaches `docfx.zip` and `docfx.zip.sha256` to a
 release of that tag. Copy the tag, asset URL and the hash from `docfx.zip.sha256` into
 `docfx-version.json`.

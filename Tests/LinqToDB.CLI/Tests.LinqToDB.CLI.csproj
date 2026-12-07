@@ -5,12 +5,20 @@
 		<TargetFrameworks Condition="'$(Configuration)'=='Testing'">$(LatestTargetFramework)</TargetFrameworks>
 		<OutputType>Exe</OutputType>
 		<EnableNUnitRunner>true</EnableNUnitRunner>
+		<SatelliteResourceLanguages>en</SatelliteResourceLanguages>
 	</PropertyGroup>
 
 	<ItemGroup>
 		<Compile Remove="$(MSBuildThisFileDirectory)..\..\Source\Shared\*.cs" />
 
 		<ProjectReference Include="..\..\Source\LinqToDB.CLI\LinqToDB.CLI.csproj" />
+		<ProjectReference Include="..\Tests.Scaffold.Harness\Tests.Scaffold.Harness.csproj" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<!-- The example credentials CLI (a file-based app) and its documentation; the tests run the example. -->
+		<None Include="..\..\Source\LinqToDB.CLI\CredentialsCli\secrethelper.cs" Link="CredentialsCli\secrethelper.cs" CopyToOutputDirectory="PreserveNewest" />
+		<None Include="..\..\Source\LinqToDB.CLI\CREDENTIALS-CLI.md"               Link="CredentialsCli\CREDENTIALS-CLI.md" CopyToOutputDirectory="PreserveNewest" />
 	</ItemGroup>
 
 	<ItemGroup>
