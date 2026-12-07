@@ -210,13 +210,15 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6614")]
-		public void EmptySchemaNameInQuery([DataSources] string context)
+		public void EmptyNamesInQuery([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
+			var empty = "";
+
 			var query =
 				from c in db.Child
-				where db.GetTable<Parent>().SchemaName("").Any(p => p.ParentID == c.ParentID)
+				where db.GetTable<Parent>().ServerName(empty).DatabaseName(empty).SchemaName("").Any(p => p.ParentID == c.ParentID)
 				select c;
 
 			AreEqual(

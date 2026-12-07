@@ -43,9 +43,9 @@ namespace LinqToDB.Internal.Linq.Builder
 			return BuildSequenceResult.FromContext(sequence);
 		}
 
-		// SchemaName(""), DatabaseName("") and ServerName("") mean no such name part, as null does (#6614)
+		// empty server, database or schema name means no such name part, same as null
 		static string? NullIfEmpty(object? value)
-			=> value is string { Length: > 0 } name ? name : null;
+			=> (string?)value is { Length: > 0 } name ? name : null;
 
 		static void MergeTableWithDescriptor(SqlTable table, EntityDescriptor entityDescriptor)
 		{

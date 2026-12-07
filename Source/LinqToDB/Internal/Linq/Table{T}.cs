@@ -156,8 +156,8 @@ namespace LinqToDB.Internal.Linq
 			get => _name.Server;
 			set
 			{
-				// an empty name part renders as an empty identifier; treat it as "no server" (#6614)
-				if (value?.Length == 0)
+				// empty name means no server name, same as null
+				if (string.IsNullOrEmpty(value))
 					value = null;
 
 				if (!string.Equals(_name.Server, value, System.StringComparison.Ordinal))
@@ -174,8 +174,8 @@ namespace LinqToDB.Internal.Linq
 			get => _name.Database;
 			set
 			{
-				// an empty name part renders as an empty identifier; treat it as "no database" (#6614)
-				if (value?.Length == 0)
+				// empty name means no database name, same as null
+				if (string.IsNullOrEmpty(value))
 					value = null;
 
 				if (!string.Equals(_name.Database, value, System.StringComparison.Ordinal))
@@ -192,8 +192,8 @@ namespace LinqToDB.Internal.Linq
 			get => _name.Schema;
 			set
 			{
-				// an empty name part renders as an empty identifier; treat it as "no schema" (#6614)
-				if (value?.Length == 0)
+				// empty name means no schema name, same as null
+				if (string.IsNullOrEmpty(value))
 					value = null;
 
 				if (!string.Equals(_name.Schema, value, System.StringComparison.Ordinal))
