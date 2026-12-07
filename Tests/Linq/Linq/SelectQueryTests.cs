@@ -451,7 +451,21 @@ namespace Tests.Linq
 					.Single(),
 				};
 
-			AssertQuery(query);
+			// not AssertQuery: its expected side sends the FROM-less body to the database, and native Access rejects that SQL
+			var expected =
+				from p in Parent
+				let hasChild = Child.Any(c => c.ParentID == p.ParentID)
+				select new
+				{
+					p.ParentID,
+					Child = new
+					{
+						A = hasChild ? "a" : "b",
+						B = hasChild ? "c" : "d",
+					},
+				};
+
+			AreEqual(expected, query);
 
 			// without APPLY a multi-column Single() in a projection needs one scalar subquery per column
 			AssertShape(context, query, QuotedTable<Child>(db), withApply: 1, withoutApply: 2);
@@ -490,7 +504,22 @@ namespace Tests.Linq
 					.Single(),
 				};
 
-			AssertQuery(query);
+			// not AssertQuery: its expected side sends the FROM-less body to the database, and native Access rejects that SQL
+			var expected =
+				from p in Parent
+				let hasChild = Child.Any(c => c.ParentID == p.ParentID)
+				select new
+				{
+					p.ParentID,
+					Child = new
+					{
+						A = hasChild ? "a" : "b",
+						B = hasChild ? "c" : "d",
+					},
+				};
+
+			AreEqual(expected, query);
+
 			AssertShape(context, query, QuotedTable<Child>(db), withApply: 1, withoutApply: 2);
 			AssertNoApply(context, query);
 		}
@@ -570,7 +599,17 @@ namespace Tests.Linq
 					.Single(),
 				};
 
-			AssertQuery(query);
+			// not AssertQuery: its expected side sends the FROM-less body to the database, and native Access rejects that SQL
+			var expected =
+				from p in Parent
+				select new
+				{
+					p.ParentID,
+					Child = Child.Any(c => c.ParentID == p.ParentID) ? "a" : "b",
+				};
+
+			AreEqual(expected, query);
+
 			AssertShape(context, query, "SELECT", withApply: 2, withoutApply: 2);
 		}
 
