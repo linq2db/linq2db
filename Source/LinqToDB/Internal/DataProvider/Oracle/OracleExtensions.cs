@@ -45,7 +45,8 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 		}
 
 		// TRIM, LTRIM, RTRIM, UPPER and LOWER return the charset of their argument, while the function node carries the
-		// method's return type (VARCHAR2 for string), so the charset is read through them (#6322).
+		// method's return type (VARCHAR2 for string), so the charset is read through them (#6322). An argument that is
+		// not CHAR, VARCHAR2, NCHAR or NVARCHAR2 (a LOB, a number) keeps the function's own type, as before.
 		static readonly HashSet<string> _charsetPreservingFunctions = new(StringComparer.OrdinalIgnoreCase)
 		{
 			"Trim", "LTrim", "RTrim", "Upper", "Lower", PseudoFunctions.TO_UPPER, PseudoFunctions.TO_LOWER,
@@ -56,8 +57,18 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 
 		static DbDataType GetCharsetType(MappingSchema mappingSchema, ISqlExpression expr)
 		{
-			while (expr is SqlFunction { Parameters: [var argument, ..] } function && _charsetPreservingFunctions.Contains(function.Name))
-				expr = argument;
+			var argument = expr;
+
+			while (argument is SqlFunction { Parameters: [var first, ..] } function && _charsetPreservingFunctions.Contains(function.Name))
+				argument = first;
+
+			if (!ReferenceEquals(argument, expr))
+			{
+				var type = QueryHelper.GetDbDataType(argument, mappingSchema);
+
+				if (type.DataType is DataType.Char or DataType.VarChar or DataType.NChar or DataType.NVarChar)
+					return type;
+			}
 
 			return QueryHelper.GetDbDataType(expr, mappingSchema);
 		}
