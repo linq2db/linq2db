@@ -67,6 +67,17 @@ namespace Tests.Linq
 			[Column(DataType = DataType.DateTime2)] public DateTimeOffset? StampN { get; set; }
 		}
 
+		// The same pair with a single offset-carrying column: MySQL 5.7 takes one TIMESTAMP NOT NULL per table.
+		[Table]
+		sealed class MixedPairRow
+		{
+			[PrimaryKey]                            public int             Id     { get; set; }
+			[Column]                                public bool            Flag   { get; set; }
+			[Column]                                public DateTimeOffset  Dto    { get; set; }
+			[Column(DataType = DataType.DateTime2)] public DateTimeOffset  Stamp  { get; set; }
+			[Column(DataType = DataType.DateTime2)] public DateTimeOffset? StampN { get; set; }
+		}
+
 		[Table]
 		sealed class PreciseRow
 		{
@@ -1462,9 +1473,9 @@ namespace Tests.Linq
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(new[]
 			{
-				new MixedStampRow { Id = 1, Flag = true,  Dto = Value, Dto2 = Value, Stamp = Value, StampN = Value },
-				new MixedStampRow { Id = 2, Flag = false, Dto = Value, Dto2 = Value, Stamp = Value, StampN = null  },
-				new MixedStampRow { Id = 3, Flag = true,  Dto = later, Dto2 = later, Stamp = later, StampN = null  },
+				new MixedPairRow { Id = 1, Flag = true,  Dto = Value, Stamp = Value, StampN = Value },
+				new MixedPairRow { Id = 2, Flag = false, Dto = Value, Stamp = Value, StampN = null  },
+				new MixedPairRow { Id = 3, Flag = true,  Dto = later, Stamp = later, StampN = null  },
 			});
 
 			var stored = table
@@ -1503,8 +1514,8 @@ namespace Tests.Linq
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(new[]
 			{
-				new MixedStampRow { Id = 1, Flag = true,  Dto = Value, Dto2 = Value, Stamp = Value },
-				new MixedStampRow { Id = 2, Flag = false, Dto = Value, Dto2 = Value, Stamp = Value },
+				new MixedPairRow { Id = 1, Flag = true,  Dto = Value, Stamp = Value },
+				new MixedPairRow { Id = 2, Flag = false, Dto = Value, Stamp = Value },
 			});
 
 			var captured = Value;
@@ -1536,8 +1547,8 @@ namespace Tests.Linq
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(new[]
 			{
-				new MixedStampRow { Id = 1, Dto = Value, Dto2 = Value, Stamp = Value, StampN = Value },
-				new MixedStampRow { Id = 2, Dto = Value, Dto2 = Value, Stamp = Value, StampN = null  },
+				new MixedPairRow { Id = 1, Dto = Value, Stamp = Value, StampN = Value },
+				new MixedPairRow { Id = 2, Dto = Value, Stamp = Value, StampN = null  },
 			});
 
 			var stored = table
