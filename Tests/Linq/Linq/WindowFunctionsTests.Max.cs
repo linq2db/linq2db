@@ -12,7 +12,7 @@ namespace Tests.Linq
 {
 	partial class WindowFunctionsTests
 	{
-		// MAX takes only numeric arguments, so a boolean can reach this function only through the window clause.
+		// Here a boolean reaches the function only through the window clause.
 		// ORDER BY / PARTITION BY are value positions: providers without a native boolean type reject a bare
 		// predicate there, so it has to be folded into a value.
 		[Test]

@@ -2223,10 +2223,11 @@ namespace LinqToDB
 			=> throw new ServerSideOnlyException(nameof(Min));
 
 		/// <summary>
-		/// Generates SQL <c>MIN()</c> window function for an argument of any type (string, date/time, boolean, enum, etc.).
+		/// Generates SQL <c>MIN()</c> window function for an argument of any type (string, date/time, enum, etc.).
 		/// Returns the minimum value within the window frame. Numeric arguments bind to the dedicated overloads.
 		/// </summary>
 		/// <remarks>
+		/// <para>The argument is passed to <c>MIN</c> as is, so its type must be one the database accepts there (for example, SQL Server and PostgreSQL have no <c>MIN</c> over their boolean types).</para>
 		/// <para><b>Syntax:</b> <c>Sql.Window.Min(expr, f =&gt; f.[Distinct()][.Filter(...)][.PartitionBy(...)][.OrderBy(...)][.RowsBetween|RangeBetween...])</c></para>
 		/// <para><b>C# usage:</b></para>
 		/// <code>
@@ -2234,7 +2235,7 @@ namespace LinqToDB
 		///     from t in db.Table
 		///     select new
 		///     {
-		///         Last = Sql.Window.Min(t.Name, f =&gt; f.PartitionBy(t.Dept)),
+		///         MinName = Sql.Window.Min(t.Name, f =&gt; f.PartitionBy(t.Dept)),
 		///     };
 		///
 		/// </code>
@@ -2679,10 +2680,11 @@ namespace LinqToDB
 			=> throw new ServerSideOnlyException(nameof(Max));
 
 		/// <summary>
-		/// Generates SQL <c>MAX()</c> window function for an argument of any type (string, date/time, boolean, enum, etc.).
+		/// Generates SQL <c>MAX()</c> window function for an argument of any type (string, date/time, enum, etc.).
 		/// Returns the maximum value within the window frame. Numeric arguments bind to the dedicated overloads.
 		/// </summary>
 		/// <remarks>
+		/// <para>The argument is passed to <c>MAX</c> as is, so its type must be one the database accepts there (for example, SQL Server and PostgreSQL have no <c>MAX</c> over their boolean types).</para>
 		/// <para><b>Syntax:</b> <c>Sql.Window.Max(expr, f =&gt; f.[Distinct()][.Filter(...)][.PartitionBy(...)][.OrderBy(...)][.RowsBetween|RangeBetween...])</c></para>
 		/// <para><b>C# usage:</b></para>
 		/// <code>
@@ -2690,7 +2692,7 @@ namespace LinqToDB
 		///     from t in db.Table
 		///     select new
 		///     {
-		///         Last = Sql.Window.Max(t.Name, f =&gt; f.PartitionBy(t.Dept)),
+		///         MaxName = Sql.Window.Max(t.Name, f =&gt; f.PartitionBy(t.Dept)),
 		///     };
 		///
 		/// </code>
