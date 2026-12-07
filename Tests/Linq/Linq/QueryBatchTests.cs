@@ -1372,7 +1372,9 @@ namespace Tests.Linq
 			using var db    = GetDataContext(context, Traced(trace));
 			using var items = db.CreateLocalTable(BatchItem.Seed);
 
-			using var transaction = ((DataConnection)db).BeginTransaction();
+			var connection = (DataConnection)db;
+
+			using var transaction = connection.BeginTransaction();
 
 			trace.Reset();
 
