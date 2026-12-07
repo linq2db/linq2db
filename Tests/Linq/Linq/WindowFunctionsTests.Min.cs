@@ -1,9 +1,12 @@
+using System;
 using System.Linq;
 
 using LinqToDB;
 using LinqToDB.Internal.Common;
 
 using NUnit.Framework;
+
+using Shouldly;
 
 namespace Tests.Linq
 {
@@ -121,6 +124,38 @@ namespace Tests.Linq
 				query.ToList();
 		}
 
+
+		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_AggregateWindowFunctions)]
+		public void MinNonNumericTypes([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var result =
+			(
+				from t in table
+				select new
+				{
+					t.Id,
+					Name      = Sql.Window.Min(t.Name,      w => w.PartitionBy(t.CategoryId)),
+					Timestamp = Sql.Window.Min(t.Timestamp, w => w.PartitionBy(t.CategoryId)),
+				}
+			).ToList();
+
+			result.Count.ShouldBe(data.Length);
+
+			foreach (var row in result)
+			{
+				var categoryId = data.Single(d => d.Id == row.Id).CategoryId;
+				var group      = data.Where(d => d.CategoryId == categoryId).ToList();
+
+				row.Name     .ShouldBe(group.Where(g => g.Name != null).Select(g => g.Name).OrderBy(n => n, StringComparer.Ordinal).First());
+				row.Timestamp.ShouldBe(group.Where(g => g.Timestamp != null).Select(g => g.Timestamp).Min());
+			}
+		}
 	}
 
 }

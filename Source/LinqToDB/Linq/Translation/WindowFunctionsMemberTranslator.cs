@@ -171,6 +171,7 @@ namespace LinqToDB.Linq.Translation
 			Registration.RegisterMethod(() => Sql.Window.Min((short?)1,     f => f.OrderBy(1)), TranslateMin);
 			Registration.RegisterMethod(() => Sql.Window.Min((byte)1,       f => f.OrderBy(1)), TranslateMin);
 			Registration.RegisterMethod(() => Sql.Window.Min((byte?)1,      f => f.OrderBy(1)), TranslateMin);
+			Registration.RegisterMethod(() => Sql.Window.Min("", f => f.OrderBy(1)), TranslateMin, isGenericTypeMatch: true);
 		}
 
 		void RegisterMax()
@@ -189,6 +190,7 @@ namespace LinqToDB.Linq.Translation
 			Registration.RegisterMethod(() => Sql.Window.Max((short?)1,     f => f.OrderBy(1)), TranslateMax);
 			Registration.RegisterMethod(() => Sql.Window.Max((byte)1,       f => f.OrderBy(1)), TranslateMax);
 			Registration.RegisterMethod(() => Sql.Window.Max((byte?)1,      f => f.OrderBy(1)), TranslateMax);
+			Registration.RegisterMethod(() => Sql.Window.Max("", f => f.OrderBy(1)), TranslateMax, isGenericTypeMatch: true);
 		}
 
 		void RegisterStatistical()

@@ -109,3 +109,5 @@ static LinqToDB.DataOptionsExtensions.UseEagerLoadingTransaction(this LinqToDB.D
 static LinqToDB.DataOptionsExtensions.WithEagerLoadingIsolationLevel(this LinqToDB.LinqOptions! options, System.Data.IsolationLevel? eagerLoadingIsolationLevel) -> LinqToDB.LinqOptions!
 static LinqToDB.DataOptionsExtensions.WithEagerLoadingTransaction(this LinqToDB.LinqOptions! options, bool useEagerLoadingTransaction) -> LinqToDB.LinqOptions!
 static readonly LinqToDB.Internal.Reflection.Methods.System.Convert_ObjectToString -> System.Reflection.MethodInfo!
+static LinqToDB.WindowFunctionBuilder.Min<T>(this LinqToDB.Sql.IWindowFunction! window, T argument, System.Func<LinqToDB.WindowFunctionBuilder.IAggregateFinal!, LinqToDB.WindowFunctionBuilder.IDefinedFunction!>! func) -> T
+static LinqToDB.WindowFunctionBuilder.Max<T>(this LinqToDB.Sql.IWindowFunction! window, T argument, System.Func<LinqToDB.WindowFunctionBuilder.IAggregateFinal!, LinqToDB.WindowFunctionBuilder.IDefinedFunction!>! func) -> T
