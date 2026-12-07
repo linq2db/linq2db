@@ -1591,7 +1591,8 @@ namespace Tests.Linq
 					Hour      = (r.StampN ?? r.Dto).Hour,
 					Condition = (r.Flag ? r.Dto : r.Stamp).Hour,
 					Date      = (r.StampN ?? r.Dto).Date,
-					Shifted   = (r.StampN ?? r.Dto).AddHours(1),
+					Shifted   = (r.StampN ?? r.Dto)
+						.AddHours(1),
 				})
 				.ToArray();
 
@@ -1650,7 +1651,8 @@ namespace Tests.Linq
 				{
 					Hour    = (r.Flag ? r.Stamp : r.Dto).Hour,
 					Date    = (r.Flag ? r.Stamp : r.Dto).Date,
-					Shifted = (r.Flag ? r.Stamp : r.Dto).AddHours(1),
+					Shifted = (r.Flag ? r.Stamp : r.Dto)
+						.AddHours(1),
 				})
 				.ToArray();
 
