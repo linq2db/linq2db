@@ -1017,9 +1017,12 @@ namespace LinqToDB.Internal.SqlProvider
 
 				if (expr.Column is SqlRowExpression)
 				{
-					if (!SqlProviderFlags.RowConstructorSupport.HasFlag(RowFeature.Update))
+					var supportsUpdate        = SqlProviderFlags.RowConstructorSupport.HasFlag(RowFeature.Update);
+					var supportsUpdateLiteral = SqlProviderFlags.RowConstructorSupport.HasFlag(RowFeature.UpdateLiteral);
+
+					if (!supportsUpdate && (!supportsUpdateLiteral || expr.Expression is SelectQuery))
 						throw new LinqToDBException(ErrorHelper.Error_SqlRow_in_Update);
-					if (!SqlProviderFlags.RowConstructorSupport.HasFlag(RowFeature.UpdateLiteral) && expr.Expression is not SelectQuery)
+					if (!supportsUpdateLiteral && expr.Expression is not SelectQuery)
 						throw new LinqToDBException(ErrorHelper.Error_SqlRow_in_Update_Value);
 				}
 

@@ -1503,16 +1503,10 @@ namespace LinqToDB.Internal.SqlProvider
 						}
 					}
 
-					if (!updateStatement.SelectQuery.HasElement(updateSubquery))
+					// An UPDATE without FROM stays so: as its only source the sub-query would filter the updated rows.
+					if (!updateStatement.SelectQuery.HasNoTables && !updateStatement.SelectQuery.HasElement(updateSubquery))
 					{
-						if (updateStatement.SelectQuery.HasNoTables)
-						{
-							updateStatement.SelectQuery.From.Table(updateSubquery);
-						}
-						else
-						{
-							updateStatement.SelectQuery.From.Tables[^1].Joins.Add(new SqlJoinedTable(JoinType.OuterApply, updateSubquery, null, false));
-						}
+						updateStatement.SelectQuery.From.Tables[^1].Joins.Add(new SqlJoinedTable(JoinType.OuterApply, updateSubquery, null, false));
 					}
 
 					// optimize apply
@@ -2073,6 +2067,9 @@ namespace LinqToDB.Internal.SqlProvider
 			// Placed at the end (not the beginning) so the HasTableInQuery / RemoveUpdateTable
 			// logic sees the original tree, and only post-reconciliation tree receives the lift.
 			MoveOuterJoinsToUpdateSetters(statement, dataOptions, mappingSchema);
+
+			if (!SqlProviderFlags.RowConstructorSupport.HasFlag(RowFeature.Update))
+				FlattenRowConstructors(statement, dataOptions, mappingSchema);
 
 			return statement;
 		}

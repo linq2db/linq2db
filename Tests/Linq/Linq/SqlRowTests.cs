@@ -563,7 +563,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void UpdateRowLiteral(
-			[IncludeDataSources(true, ProviderName.DB2, TestProvName.AllPostgreSQL, TestProvName.AllSQLite)] string context)
+			[IncludeDataSources(true, ProviderName.DB2, TestProvName.AllPostgreSQL, TestProvName.AllSQLite, TestProvName.AllDuckDB, TestProvName.AllYdb)] string context)
 		{
 			var data = new[]
 			{
@@ -595,8 +595,9 @@ namespace Tests.Linq
 		public void UpdateRowSelect(
 			[IncludeDataSources(true,
 				ProviderName.DB2,
-				TestProvName.AllPostgreSQL95Plus,
+				TestProvName.AllPostgreSQL,
 				TestProvName.AllSQLite,
+				TestProvName.AllDuckDB,
 				TestProvName.AllOracle)] string context)
 		{
 			var data = new[]
@@ -636,8 +637,9 @@ namespace Tests.Linq
 		public void UpdateRowWithConverters(
 			[IncludeDataSources(true,
 				ProviderName.DB2,
-				TestProvName.AllPostgreSQL95Plus,
+				TestProvName.AllPostgreSQL,
 				TestProvName.AllSQLite,
+				TestProvName.AllDuckDB,
 				TestProvName.AllOracle)] string context)
 		{
 			var data = new ConvertedInts[]

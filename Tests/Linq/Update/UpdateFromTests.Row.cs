@@ -21,8 +21,8 @@ namespace Tests.xUpdate
 		}
 
 		[Test]
-		// PostgreSQL 9.5+ (multi-column UPDATE ... = (SELECT ...))
-		public void UpdateFromSubqueryRowCorrelatedValues([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllOracle, TestProvName.AllPostgreSQL95Plus, TestProvName.AllInformix, TestProvName.AllFirebird5Plus)] string context)
+		[ThrowsForProvider("DuckDB.NET.Data.DuckDBException", TestProvName.AllDuckDB, ErrorMessage = "Non-inner join on correlated columns not supported")]
+		public void UpdateFromSubqueryRowCorrelatedValues([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllInformix, TestProvName.AllFirebird5Plus, TestProvName.AllDuckDB)] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -66,7 +66,8 @@ namespace Tests.xUpdate
 
 		[ActiveIssue(6241, Configurations = [TestProvName.AllOracle11], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}\"ThirdTooth\"{1}but was")]
 		[Test]
-		public void UpdateFromSubqueryRowCorrelatedValuesKeepsUnmatched([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle, TestProvName.AllPostgreSQL95Plus, TestProvName.AllInformix, TestProvName.AllFirebird5Plus)] string context)
+		[ThrowsForProvider("DuckDB.NET.Data.DuckDBException", TestProvName.AllDuckDB, ErrorMessage = "Non-inner join on correlated columns not supported")]
+		public void UpdateFromSubqueryRowCorrelatedValuesKeepsUnmatched([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllInformix, TestProvName.AllFirebird5Plus, TestProvName.AllDuckDB)] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -146,8 +147,7 @@ namespace Tests.xUpdate
 		}
 
 		[Test]
-		// PostgreSQL 9.5+ (multi-column UPDATE ... = (SELECT ...))
-		public void UpdateFromSubqueryRowSingle([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL95Plus, TestProvName.AllInformix, TestProvName.AllFirebird5Plus)] string context)
+		public void UpdateFromSubqueryRowSingle([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL, TestProvName.AllInformix, TestProvName.AllFirebird5Plus, TestProvName.AllDuckDB)] string context)
 		{
 			using var db = GetDataContext(context);
 			using var table1 = db.CreateLocalTable<NewEntities>();
@@ -172,8 +172,7 @@ namespace Tests.xUpdate
 		}
 
 		[Test]
-		// PostgreSQL 9.5+ (multi-column UPDATE ... = (SELECT ...))
-		public void UpdateFromSubqueryRowSingleOrDefault([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL95Plus, TestProvName.AllInformix, TestProvName.AllFirebird5Plus)] string context)
+		public void UpdateFromSubqueryRowSingleOrDefault([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL, TestProvName.AllInformix, TestProvName.AllFirebird5Plus, TestProvName.AllDuckDB)] string context)
 		{
 			using var db = GetDataContext(context);
 			using var table1 = db.CreateLocalTable<NewEntities>();
@@ -198,8 +197,7 @@ namespace Tests.xUpdate
 		}
 
 		[Test]
-		// PostgreSQL 9.5+ (multi-column UPDATE ... = (SELECT ...))
-		public void UpdateFromSubqueryRowFirst([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL95Plus, TestProvName.AllInformix, TestProvName.AllFirebird5Plus)] string context)
+		public void UpdateFromSubqueryRowFirst([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL, TestProvName.AllInformix, TestProvName.AllFirebird5Plus, TestProvName.AllDuckDB)] string context)
 		{
 			using var db = GetDataContext(context);
 			using var table1 = db.CreateLocalTable<NewEntities>();
@@ -224,8 +222,7 @@ namespace Tests.xUpdate
 		}
 
 		[Test]
-		// PostgreSQL 9.5+ (multi-column UPDATE ... = (SELECT ...))
-		public void UpdateFromScalarSettersSharingSubquery([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL95Plus, TestProvName.AllInformix, TestProvName.AllFirebird5Plus)] string context)
+		public void UpdateFromScalarSettersSharingSubquery([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL, TestProvName.AllInformix, TestProvName.AllFirebird5Plus, TestProvName.AllDuckDB)] string context)
 		{
 			using var db = GetDataContext(context);
 			using var table1 = db.CreateLocalTable<NewEntities>();
@@ -399,8 +396,7 @@ namespace Tests.xUpdate
 		}
 
 		[Test]
-		// PostgreSQL 9.5+ (multi-column UPDATE ... = (SELECT ...))
-		public void UpdateFromSubqueryRowFirstOrDefault([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL95Plus, TestProvName.AllInformix, TestProvName.AllFirebird5Plus)] string context)
+		public void UpdateFromSubqueryRowFirstOrDefault([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL, TestProvName.AllInformix, TestProvName.AllFirebird5Plus, TestProvName.AllDuckDB)] string context)
 		{
 			using var db = GetDataContext(context);
 			using var table1 = db.CreateLocalTable<NewEntities>();
@@ -445,7 +441,7 @@ namespace Tests.xUpdate
 					LastQuery!.ShouldNotContain("EXISTS");
 					break;
 
-				case string when context.IsAnyOf(TestProvName.AllPostgreSQL):
+				case string when context.IsAnyOf(TestProvName.AllPostgreSQL95Plus):
 					// PostgreSQL emits the UPDATE target unaliased, so NewEntities appears
 					// multiple times by name (UPDATE, inner correlation, outer WHERE). Only the
 					// inner tables must be exactly once each.
@@ -460,6 +456,7 @@ namespace Tests.xUpdate
 					LastQuery!.ShouldNotContain("EXISTS");
 					break;
 
+				// PostgreSQL before 9.5 and DuckDB fall through: FlattenRowConstructors repeats the sub-query per setter.
 				// Informix/Firebird5 fall through: both now build valid SQL (FlattenRowConstructors
 				// puts the row subquery's OUTER joins inside per-setter scalar subqueries, which both
 				// accept), but their shapes differ (Informix keeps an EXISTS filter) enough that a
@@ -719,14 +716,14 @@ namespace Tests.xUpdate
 		}
 
 		// Two `let`s, each read by two setters, where the second reads a column of the first. The first cannot be lifted
-		// into SET while the second reads it, whichever group of setters comes first. SQLite, PostgreSQL 9.2, Oracle 11, DB2,
-		// MariaDB, MySQL 5.7, Sybase, the Microsoft Access drivers, ClickHouse and YDB cannot translate the `let`s. The
-		// PostgreSQL 9.3 and DuckDB servers reject the row SET from a sub-query, the SQL CE server any sub-query in SET, and
-		// the Informix server the target column linq2db's Informix fallback reads inside a derived table.
+		// into SET while the second reads it, whichever group of setters comes first. Unlifted, it stays an APPLY: SQLite,
+		// PostgreSQL 9.2, Oracle 11, DB2, MariaDB, MySQL 5.7, Sybase and the Microsoft Access drivers refuse it, YDB and
+		// ClickHouse refuse the correlation, the SQL CE server the sub-query in SET, and the Informix server the target
+		// column linq2db's Informix fallback reads inside a derived table. ThrowsCannotBeConverted lists the providers whose
+		// error names no reason when the reader's setters come first.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6531")]
-		[ThrowsCannotBeConverted(TestProvName.AllSQLite, ProviderName.PostgreSQL92, TestProvName.AllOracle11, TestProvName.AllDB2, TestProvName.AllMariaDB, TestProvName.AllMySql57, TestProvName.AllSybase, TestProvName.AllNativeAccess, TestProvName.AllClickHouse, TestProvName.AllYdb)]
-		[ThrowsForProvider("Npgsql.PostgresException", ProviderName.PostgreSQL93, ErrorMessage = "syntax error at or near \"SELECT\"")]
-		[ThrowsForProvider("DuckDB.NET.Data.DuckDBException", TestProvName.AllDuckDB, ErrorMessage = "Subquery returns 2 columns - expected 1")]
+		[ThrowsRequiredOuterJoins(TestProvName.AllSQLite, ProviderName.PostgreSQL92)]
+		[ThrowsCannotBeConverted(TestProvName.AllOracle11, TestProvName.AllDB2, TestProvName.AllMariaDB, TestProvName.AllMySql57, TestProvName.AllSybase, TestProvName.AllNativeAccess, TestProvName.AllClickHouse, TestProvName.AllYdb)]
 		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
 		[ThrowsForProvider("IBM.Data.Db2.DB2Exception", TestProvName.AllInformix, ErrorMessage = "Column (code) not found")]
 		public void UpdateFromScalarSettersSharingSubqueryReadByAnother([DataSources] string context, [Values] bool readerFirst)
@@ -779,12 +776,11 @@ namespace Tests.xUpdate
 				.ShouldBe(["1:False:True:small", "2:False:True:-", "3:True:False:large"]);
 		}
 
-		// The same two `let`s, where the UPDATE's WHERE reads the first one, so Oracle 12+ takes the EXISTS form. Informix and
-		// Firebird before 4 cannot translate that either, and the SAP HANA server rejects the correlated projection.
+		// The same two `let`s, where the UPDATE's WHERE reads the first one, so Oracle 12+ takes the EXISTS form. The refusals
+		// are those of UpdateFromScalarSettersSharingSubqueryFilteredByItsColumn, whose WHERE reads its only `let`.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6531")]
-		[ThrowsCannotBeConverted(TestProvName.AllSQLite, ProviderName.PostgreSQL92, TestProvName.AllOracle11, TestProvName.AllDB2, TestProvName.AllInformix, TestProvName.AllMariaDB, TestProvName.AllMySql57, TestProvName.AllSybase, TestProvName.AllFirebirdLess4, TestProvName.AllNativeAccess, TestProvName.AllClickHouse, TestProvName.AllYdb)]
-		[ThrowsForProvider("Npgsql.PostgresException", ProviderName.PostgreSQL93, ErrorMessage = "syntax error at or near \"SELECT\"")]
-		[ThrowsForProvider("DuckDB.NET.Data.DuckDBException", TestProvName.AllDuckDB, ErrorMessage = "Subquery returns 2 columns - expected 1")]
+		[ThrowsRequiredOuterJoins(TestProvName.AllSQLite, ProviderName.PostgreSQL92, TestProvName.AllOracle11, TestProvName.AllDB2, TestProvName.AllInformix, TestProvName.AllMariaDB, TestProvName.AllMySql57, TestProvName.AllSybase, TestProvName.AllFirebirdLess4, TestProvName.AllNativeAccess)]
+		[ThrowsRequiresCorrelatedSubquery]
 		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
 		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "feature not supported: correlated projection in LATERAL")]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "feature not supported: correlated projection in LATERAL")]
@@ -871,14 +867,12 @@ namespace Tests.xUpdate
 
 		// Scalar setters over the shape of UpdateFromSubqueryRowCorrelatedValues: the sub-query's own LEFT JOIN
 		// condition reads the UPDATE target. The DuckDB server rejects that correlation, ClickHouse a correlated UPDATE,
-		// YDB the correlation, and the SQL CE server the sub-query in SET. linq2db's PostgreSQL flags claim the row form
-		// `SET (…) = (SELECT …)` for every version, but PostgreSQL added it in 9.5, so the 9.3 server rejects it.
+		// YDB the correlation, and the SQL CE server the sub-query in SET.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6531")]
 		[ThrowsForProvider("DuckDB.NET.Data.DuckDBException", TestProvName.AllDuckDB, ErrorMessage = "Non-inner join on correlated columns not supported")]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
 		[ThrowsRequiresCorrelatedSubquery(simple: true)]
 		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
-		[ThrowsForProvider("Npgsql.PostgresException", ProviderName.PostgreSQL93, ErrorMessage = "syntax error at or near \"SELECT\"")]
 		public void UpdateFromScalarSettersSharingCorrelatedJoinSubquery([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
@@ -981,8 +975,7 @@ namespace Tests.xUpdate
 		// The SelectQuery is correlated to the check row and to the updated row; kept as its own query by AsSubQuery,
 		// it must not become a plain LEFT JOIN referencing them out of scope.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6326")]
-		// PostgreSQL 9.5+ (multi-column UPDATE ... = (SELECT ...))
-		public void UpdateFromSubqueryRowCorrelatedSelectQuery([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle, TestProvName.AllPostgreSQL95Plus, TestProvName.AllInformix, TestProvName.AllFirebird5Plus)] string context)
+		public void UpdateFromSubqueryRowCorrelatedSelectQuery([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllInformix, TestProvName.AllFirebird5Plus, TestProvName.AllDuckDB)] string context)
 		{
 			using var db          = GetDataContext(context);
 			using var diagnostics = db.CreateLocalTable(
