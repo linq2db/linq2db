@@ -3451,6 +3451,7 @@ namespace Tests.Linq
 				.ShouldBe(["1=10:1", "2=20:1,21:2", "3=30:1,31:2,32:3", "4=40:1,41:2,42:3,43:4"]);
 		}
 
+#if NET8_0_OR_GREATER
 		// DistinctBy above the key filter keeps one row per parity for each parent.
 		// HANA's LATERAL only correlates to a base-table field, and the fallback correlates to the VALUES key set (linq2db#5940).
 		[Test]
@@ -3484,6 +3485,7 @@ namespace Tests.Linq
 				.OrderBy(s => s, StringComparer.Ordinal)
 				.ShouldBe(["1=10", "2=20+21", "3=30+31", "4=40+41"]);
 		}
+#endif
 
 		// GROUP BY above the key filter groups each parent's rows.
 		// HANA's LATERAL only correlates to a base-table field, and the fallback correlates to the VALUES key set (linq2db#5940).
@@ -3584,7 +3586,7 @@ namespace Tests.Linq
 
 		static int CountOccurrences(IEnumerable<string> commands, string text)
 		{
-			return commands.Sum(sql => sql.Split(text).Length - 1);
+			return commands.Sum(sql => sql.Split([text], StringSplitOptions.None).Length - 1);
 		}
 
 		// A chain refused after its SQL was built must not leave its query tag behind: it prints the tag as many
