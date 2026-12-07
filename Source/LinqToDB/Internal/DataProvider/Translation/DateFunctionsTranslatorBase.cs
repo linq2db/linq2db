@@ -1820,7 +1820,7 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			if (placeholder == null)
 				return null;
 
-			return DateTimeOffsetFrame(translationContext, placeholder.Sql, operand, translationFlags, out _, out _, out error);
+			return DateTimeOffsetFrame(translationContext, placeholder.Sql, operand, translationFlags, forShift: false, out _, out _, out error);
 		}
 
 		/// <summary>
@@ -1875,7 +1875,7 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			if (!StoresInstant(QueryHelper.GetDbDataType(value, mappingSchema)))
 				return false;
 
-			return !AnswersADateTimeOffset(value, mappingSchema, withOffset: false, 0);
+			return !AnswersADateTimeOffset(value, mappingSchema, withOffset: false);
 		}
 
 		/// <summary>
@@ -1914,7 +1914,29 @@ namespace LinqToDB.Internal.DataProvider.Translation
 		/// of their values, so either kind can hide behind the other. A condition is not followed, since it never
 		/// becomes the result, and neither is a NULL, which answers no value.
 		/// </summary>
-		bool AnswersADateTimeOffset(ISqlExpression expression, MappingSchema mappingSchema, bool withOffset, int depth)
+		bool AnswersADateTimeOffset(ISqlExpression expression, MappingSchema mappingSchema, bool withOffset)
+		{
+			return AnyAnsweredValue(
+				expression,
+				value => value.SystemType is { } type
+					&& type.UnwrapNullableType() == typeof(DateTimeOffset)
+					&& StoresInstant(QueryHelper.GetDbDataType(value, mappingSchema)) == withOffset,
+				0);
+		}
+
+		/// <summary>
+		/// Whether any value <paramref name="expression"/> can answer is not a stored column: a captured value, a
+		/// literal, the current time or anything computed, which can hide one of them.
+		/// </summary>
+		static bool AnswersAnOutsideValue(ISqlExpression expression)
+		{
+			return AnyAnsweredValue(expression, static value => value is not SqlFieldBase, 0);
+		}
+
+		/// <summary>
+		/// Whether <paramref name="predicate"/> holds for any value <paramref name="expression"/> can answer.
+		/// </summary>
+		static bool AnyAnsweredValue(ISqlExpression expression, Func<ISqlExpression, bool> predicate, int depth)
 		{
 			// A recursive CTE refers back to itself; past this depth the value is taken at its declared type.
 			if (depth > 32)
@@ -1925,45 +1947,45 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			switch (expression)
 			{
 				case SqlNullabilityExpression nullability:
-					return AnswersADateTimeOffset(nullability.SqlExpression, mappingSchema, withOffset, depth);
+					return AnyAnsweredValue(nullability.SqlExpression, predicate, depth);
 
 				case SqlCoalesceExpression coalesce:
 					foreach (var operand in coalesce.Expressions)
 					{
-						if (AnswersADateTimeOffset(operand, mappingSchema, withOffset, depth))
+						if (AnyAnsweredValue(operand, predicate, depth))
 							return true;
 					}
 
 					return false;
 
 				case SqlConditionExpression condition:
-					return AnswersADateTimeOffset(condition.TrueValue,  mappingSchema, withOffset, depth)
-						|| AnswersADateTimeOffset(condition.FalseValue, mappingSchema, withOffset, depth);
+					return AnyAnsweredValue(condition.TrueValue,  predicate, depth)
+						|| AnyAnsweredValue(condition.FalseValue, predicate, depth);
 
 				case SqlCaseExpression caseExpression:
 					foreach (var item in caseExpression.Cases)
 					{
-						if (AnswersADateTimeOffset(item.ResultExpression, mappingSchema, withOffset, depth))
+						if (AnyAnsweredValue(item.ResultExpression, predicate, depth))
 							return true;
 					}
 
-					return caseExpression.ElseExpression != null && AnswersADateTimeOffset(caseExpression.ElseExpression, mappingSchema, withOffset, depth);
+					return caseExpression.ElseExpression != null && AnyAnsweredValue(caseExpression.ElseExpression, predicate, depth);
 
 				case SqlExtendedFunction { ArgumentDomain: SqlArgumentDomain.Element } function:
 					foreach (var argument in function.Arguments)
 					{
-						if (AnswersADateTimeOffset(argument.Expression, mappingSchema, withOffset, depth))
+						if (AnyAnsweredValue(argument.Expression, predicate, depth))
 							return true;
 					}
 
 					return false;
 
 				case SqlCteTableField { CteField.Column: { } cteColumn }:
-					return AnswersADateTimeOffset(cteColumn, mappingSchema, withOffset, depth);
+					return AnyAnsweredValue(cteColumn, predicate, depth);
 
 				case SqlColumn column:
 				{
-					if (AnswersADateTimeOffset(column.Expression, mappingSchema, withOffset, depth))
+					if (AnyAnsweredValue(column.Expression, predicate, depth))
 						return true;
 
 					// A set operation's columns are the first query's; the other branches answer through theirs.
@@ -1975,7 +1997,7 @@ namespace LinqToDB.Internal.DataProvider.Translation
 						{
 							var columns = setOperator.SelectQuery.Select.Columns;
 
-							if (index >= 0 && index < columns.Count && AnswersADateTimeOffset(columns[index], mappingSchema, withOffset, depth))
+							if (index >= 0 && index < columns.Count && AnyAnsweredValue(columns[index], predicate, depth))
 								return true;
 						}
 					}
@@ -1987,9 +2009,7 @@ namespace LinqToDB.Internal.DataProvider.Translation
 					return false;
 
 				default:
-					return expression.SystemType is { } type
-						&& type.UnwrapNullableType() == typeof(DateTimeOffset)
-						&& StoresInstant(QueryHelper.GetDbDataType(expression, mappingSchema)) == withOffset;
+					return predicate(expression);
 			}
 		}
 
@@ -2061,7 +2081,7 @@ namespace LinqToDB.Internal.DataProvider.Translation
 		/// operand rather than a frame applied on top of an already-converted value.
 		/// </para>
 		/// </remarks>
-		ISqlExpression? DateTimeOffsetFrame(ITranslationContext translationContext, ISqlExpression value, Expression? basedOn, TranslationFlags translationFlags, out ISqlExpression? zone, out SqlTimeZoneConversionExpression? zoned, out SqlErrorExpression? error)
+		ISqlExpression? DateTimeOffsetFrame(ITranslationContext translationContext, ISqlExpression value, Expression? basedOn, TranslationFlags translationFlags, bool forShift, out ISqlExpression? zone, out SqlTimeZoneConversionExpression? zoned, out SqlErrorExpression? error)
 		{
 			zone  = null;
 			zoned = null;
@@ -2121,16 +2141,18 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			// second time and shifted by the zone. UnframeDateTimeOffset makes the same test on the way back.
 			if (!CarriesOffset(translationContext, value))
 			{
-				// One that can answer either kind has no frame reading both right, so it is left to .NET.
 				var mappingSchema = translationContext.MappingSchema;
 
-				if (StoresInstant(QueryHelper.GetDbDataType(value, mappingSchema))
-					|| AnswersADateTimeOffset(value, mappingSchema, withOffset: true, 0))
+				if (!StoresInstant(QueryHelper.GetDbDataType(value, mappingSchema))
+					&& !AnswersADateTimeOffset(value, mappingSchema, withOffset: true))
 				{
-					return null;
+					return value;
 				}
 
-				return value;
+				// One that can answer either kind is left to .NET, unless SQL is required and reads both kinds right.
+				return translationFlags.HasFlag(TranslationFlags.Sql) && CanReadMixedStorage(forShift, AnswersAnOutsideValue(value))
+					? value
+					: null;
 			}
 
 			return ToDateTimeOffsetFrame(translationContext, value);
@@ -2496,7 +2518,7 @@ namespace LinqToDB.Internal.DataProvider.Translation
 				if (dateExpr is not SqlPlaceholderExpression datePlaceholder)
 					return null;
 
-				framed = DateTimeOffsetFrame(translationContext, datePlaceholder.Sql, methodCall.Arguments[1], translationFlags, out _, out _, out var frameError);
+				framed = DateTimeOffsetFrame(translationContext, datePlaceholder.Sql, methodCall.Arguments[1], translationFlags, forShift: false, out _, out _, out var frameError);
 				if (framed == null)
 					return frameError;
 			}
@@ -2551,7 +2573,7 @@ namespace LinqToDB.Internal.DataProvider.Translation
 					return null;
 
 				original = datePlaceholder.Sql;
-				framed   = DateTimeOffsetFrame(translationContext, datePlaceholder.Sql, methodCall.Object, translationFlags, out zone, out zoned, out var frameError);
+				framed   = DateTimeOffsetFrame(translationContext, datePlaceholder.Sql, methodCall.Object, translationFlags, forShift: true, out zone, out zoned, out var frameError);
 
 				if (framed == null)
 					return frameError;
@@ -2647,7 +2669,7 @@ namespace LinqToDB.Internal.DataProvider.Translation
 					return null;
 
 				original = datePlaceholder.Sql;
-				framed   = DateTimeOffsetFrame(translationContext, datePlaceholder.Sql, methodCall.Arguments[2], translationFlags, out zone, out zoned, out var frameError);
+				framed   = DateTimeOffsetFrame(translationContext, datePlaceholder.Sql, methodCall.Arguments[2], translationFlags, forShift: true, out zone, out zoned, out var frameError);
 
 				if (framed == null)
 					return frameError;
@@ -2952,6 +2974,22 @@ namespace LinqToDB.Internal.DataProvider.Translation
 		{
 			return value;
 		}
+
+		/// <summary>
+		/// Whether SQL reads a value right as it stands when the value can answer both a <see cref="DateTimeOffset"/>
+		/// stored with an offset and one stored without, as a COALESCE or a CASE over two such columns does.
+		/// </summary>
+		/// <param name="forShift">
+		/// The value is shifted rather than read for a component, so the result is a <see cref="DateTimeOffset"/>.
+		/// </param>
+		/// <param name="outsideValue">
+		/// The value can also answer one that is not a stored column, such as a captured value.
+		/// </param>
+		/// <remarks>
+		/// Never by default. A provider that overrides <see cref="ToDateTimeOffsetFrame"/> has to keep that, since the
+		/// frame is right for one kind only.
+		/// </remarks>
+		protected virtual bool CanReadMixedStorage(bool forShift, bool outsideValue) => false;
 
 		/// <summary>
 		/// The inverse of <see cref="ToDateTimeOffsetFrame"/>, for an operation whose own result is a

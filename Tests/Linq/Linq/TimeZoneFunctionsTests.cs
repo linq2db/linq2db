@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 
@@ -1136,33 +1137,16 @@ namespace Tests.Linq
 			SubQuery,
 			Cte,
 			Concat,
-			CoalesceHour,
-			ConditionHour,
-			CoalesceDate,
 			CoalesceShift,
-			ConditionHourOffsetlessFirst,
-			ConcatHourOffsetlessFirst,
-			SubQueryHourOffsetlessFirst,
-			CteHourOffsetlessFirst,
-			ConditionDateOffsetlessFirst,
-			ConditionTimeOfDayOffsetlessFirst,
 			ConditionShiftOffsetlessFirst,
-			ConditionDatePartOffsetlessFirst,
 			ConditionDateAddOffsetlessFirst,
-			MaxHour,
-			MaxHourOffsetlessFirst,
-			LagDefaultHour,
-			LagDefaultHourOffsetFirst,
-			ScalarHour,
-			ScalarHourOffsetlessFirst,
-			ConditionHourCaptured,
-			ConditionHourNow,
 		}
 
 		/// <summary>
 		/// A value that can answer both a <see cref="DateTimeOffset"/> with an offset and one stored without takes its
-		/// type from one of them, whichever comes first - also through a subquery, a CTE, a set operation or an
-		/// aggregate - so it has no frame that reads both and is refused where SQL is required.
+		/// type from one of them, whichever comes first - also through a subquery, a CTE or a set operation. Its
+		/// instant, its offset and a shift of it are refused where SQL is required: the one stored without an offset
+		/// has no instant there, and SQL Server would give it one at <c>+00:00</c>.
 		/// </summary>
 		[Test]
 		[ThrowsCannotBeConverted(WallClockStorageProviders)]
@@ -1222,25 +1206,6 @@ namespace Tests.Linq
 						.Single();
 					break;
 
-				// A component or a shift has no single frame that reads both kinds right.
-				case MixedStorage.CoalesceHour:
-					table
-						.Select(r => Sql.AsSql((r.StampN ?? r.Dto).Hour))
-						.Single();
-					break;
-
-				case MixedStorage.ConditionHour:
-					table
-						.Select(r => Sql.AsSql((r.Flag ? r.Dto : r.Stamp).Hour))
-						.Single();
-					break;
-
-				case MixedStorage.CoalesceDate:
-					table
-						.Select(r => Sql.AsSql((r.StampN ?? r.Dto).Date))
-						.Single();
-					break;
-
 				case MixedStorage.CoalesceShift:
 					table
 						.Select(r => Sql.AsSql((r.StampN ?? r.Dto).AddHours(1)))
@@ -1248,65 +1213,9 @@ namespace Tests.Linq
 					break;
 
 				// Typed from the value stored without an offset, which comes first.
-				case MixedStorage.ConditionHourOffsetlessFirst:
-					table
-						.Select(r => Sql.AsSql((r.Flag ? r.Stamp : r.Dto).Hour))
-						.Single();
-					break;
-
-				case MixedStorage.ConcatHourOffsetlessFirst:
-					var stamps = table
-						.Where(r => !r.Flag)
-						.Select(r => new { V = r.Stamp });
-
-					var offsets = table
-						.Where(r => r.Flag)
-						.Select(r => new { V = r.Dto });
-
-					stamps
-						.Concat(offsets)
-						.Select(x => Sql.AsSql(x.V.Hour))
-						.Single();
-					break;
-
-				// Sql.AsSql keeps the condition one column; otherwise the member is read off each branch's own column.
-				case MixedStorage.SubQueryHourOffsetlessFirst:
-					table
-						.Select(r => new { V = Sql.AsSql(r.Flag ? r.Stamp : r.Dto) })
-						.AsSubQuery()
-						.Select(x => Sql.AsSql(x.V.Hour))
-						.Single();
-					break;
-
-				case MixedStorage.CteHourOffsetlessFirst:
-					table
-						.Select(r => new { V = Sql.AsSql(r.Flag ? r.Stamp : r.Dto) })
-						.AsCte()
-						.Select(x => Sql.AsSql(x.V.Hour))
-						.Single();
-					break;
-
-				case MixedStorage.ConditionDateOffsetlessFirst:
-					table
-						.Select(r => Sql.AsSql((r.Flag ? r.Stamp : r.Dto).Date))
-						.Single();
-					break;
-
-				case MixedStorage.ConditionTimeOfDayOffsetlessFirst:
-					table
-						.Select(r => Sql.AsSql((r.Flag ? r.Stamp : r.Dto).TimeOfDay))
-						.Single();
-					break;
-
 				case MixedStorage.ConditionShiftOffsetlessFirst:
 					table
 						.Select(r => Sql.AsSql((r.Flag ? r.Stamp : r.Dto).AddHours(1)))
-						.Single();
-					break;
-
-				case MixedStorage.ConditionDatePartOffsetlessFirst:
-					table
-						.Select(r => Sql.AsSql(Sql.DatePart(Sql.DateParts.Hour, r.Flag ? r.Stamp : r.Dto)))
 						.Single();
 					break;
 
@@ -1315,77 +1224,329 @@ namespace Tests.Linq
 						.Select(r => Sql.AsSql(Sql.DateAdd(Sql.DateParts.Hour, 1, r.Flag ? r.Stamp : r.Dto)))
 						.Single();
 					break;
+			}
+		}
+
+		public enum MixedComponent
+		{
+			CoalesceHour,
+			ConditionHour,
+			CoalesceDate,
+			ConditionHourOffsetlessFirst,
+			ConcatHourOffsetlessFirst,
+			SubQueryHourOffsetlessFirst,
+			CteHourOffsetlessFirst,
+			ConditionDateOffsetlessFirst,
+			ConditionTimeOfDayOffsetlessFirst,
+			ConditionDatePartOffsetlessFirst,
+			MaxHour,
+			MaxHourOffsetlessFirst,
+			LagDefaultHour,
+			LagDefaultHourOffsetFirst,
+			ScalarHour,
+			ScalarHourOffsetlessFirst,
+			ConditionHourCaptured,
+			ConditionHourNow,
+		}
+
+		/// <summary>
+		/// SQL Server keeps the wall clock of both kinds when it converts them to one type, so a component of such a
+		/// value is read in SQL where SQL is required. Elsewhere no single frame reads both right, and it is refused.
+		/// </summary>
+		[Test]
+		[ThrowsCannotBeConverted(TestProvName.AllOracleManaged, TestProvName.AllPostgreSQL, TestProvName.AllDuckDB)]
+		public void MixedOffsetComponentWhereSqlIsRequired([IncludeDataSources(false, WallClockStorageProviders + "," + FixedOffsetOnlyProviders)] string context, [Values] MixedComponent component)
+		{
+			// SQL Server 2008 has no LAG.
+			if (context.IsAnyOf(TestProvName.AllSqlServer2008) && component is MixedComponent.LagDefaultHour or MixedComponent.LagDefaultHourOffsetFirst)
+				Assert.Ignore("No LAG before SQL Server 2012");
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[]
+			{
+				new MixedStampRow { Id = 1, Flag = true,  Dto = Value, Dto2 = Value, Stamp = Value, StampN = null  },
+				new MixedStampRow { Id = 2, Flag = false, Dto = Value, Dto2 = Value, Stamp = Value, StampN = Value },
+			});
+
+			var stored = table
+				.OrderBy(r => r.Id)
+				.ToArray();
+
+			switch (component)
+			{
+				case MixedComponent.CoalesceHour:
+					AssertAnswers(
+						table.Select(r => Sql.AsSql((r.StampN ?? r.Dto).Hour)),
+						stored.Select(r => (r.StampN ?? r.Dto).Hour));
+					break;
+
+				case MixedComponent.ConditionHour:
+					AssertAnswers(
+						table.Select(r => Sql.AsSql((r.Flag ? r.Dto : r.Stamp).Hour)),
+						stored.Select(r => (r.Flag ? r.Dto : r.Stamp).Hour));
+					break;
+
+				case MixedComponent.CoalesceDate:
+					AssertAnswers(
+						table.Select(r => Sql.AsSql((r.StampN ?? r.Dto).Date)),
+						stored.Select(r => (r.StampN ?? r.Dto).Date));
+					break;
+
+				// Typed from the value stored without an offset, which comes first.
+				case MixedComponent.ConditionHourOffsetlessFirst:
+					AssertAnswers(
+						table.Select(r => Sql.AsSql((r.Flag ? r.Stamp : r.Dto).Hour)),
+						stored.Select(r => (r.Flag ? r.Stamp : r.Dto).Hour));
+					break;
+
+				case MixedComponent.ConcatHourOffsetlessFirst:
+					var stamps = table
+						.Where(r => !r.Flag)
+						.Select(r => new { V = r.Stamp });
+
+					var offsets = table
+						.Where(r => r.Flag)
+						.Select(r => new { V = r.Dto });
+
+					var hours = stamps
+						.Concat(offsets)
+						.Select(x => Sql.AsSql(x.V.Hour));
+
+					AssertAnswers(hours, stored.Select(r => (r.Flag ? r.Dto : r.Stamp).Hour));
+					break;
+
+				// Sql.AsSql keeps the condition one column; otherwise the member is read off each branch's own column.
+				case MixedComponent.SubQueryHourOffsetlessFirst:
+					var subQuery = table
+						.Select(r => new { V = Sql.AsSql(r.Flag ? r.Stamp : r.Dto) })
+						.AsSubQuery()
+						.Select(x => Sql.AsSql(x.V.Hour));
+
+					AssertAnswers(subQuery, stored.Select(r => (r.Flag ? r.Stamp : r.Dto).Hour));
+					break;
+
+				case MixedComponent.CteHourOffsetlessFirst:
+					var cte = table
+						.Select(r => new { V = Sql.AsSql(r.Flag ? r.Stamp : r.Dto) })
+						.AsCte()
+						.Select(x => Sql.AsSql(x.V.Hour));
+
+					AssertAnswers(cte, stored.Select(r => (r.Flag ? r.Stamp : r.Dto).Hour));
+					break;
+
+				case MixedComponent.ConditionDateOffsetlessFirst:
+					AssertAnswers(
+						table.Select(r => Sql.AsSql((r.Flag ? r.Stamp : r.Dto).Date)),
+						stored.Select(r => (r.Flag ? r.Stamp : r.Dto).Date));
+					break;
+
+				case MixedComponent.ConditionTimeOfDayOffsetlessFirst:
+					AssertAnswers(
+						table.Select(r => Sql.AsSql((r.Flag ? r.Stamp : r.Dto).TimeOfDay)),
+						stored.Select(r => (r.Flag ? r.Stamp : r.Dto).TimeOfDay));
+					break;
+
+				case MixedComponent.ConditionDatePartOffsetlessFirst:
+					AssertAnswers(
+						table.Select(r => Sql.AsSql(Sql.DatePart(Sql.DateParts.Hour, r.Flag ? r.Stamp : r.Dto))),
+						stored.Select(r => (int?)(r.Flag ? r.Stamp : r.Dto).Hour));
+					break;
 
 				// An aggregate or a scalar subquery answers one of its values unchanged.
-				case MixedStorage.MaxHour:
-					table
-						.GroupBy(r => r.Id)
-						.Select(g => Sql.AsSql(g.Max(r => r.Flag ? r.Dto : r.Stamp).Hour))
-						.Single();
+				case MixedComponent.MaxHour:
+					var max = table
+						.GroupBy(r => r.Flag)
+						.Select(g => Sql.AsSql(g.Max(r => r.Flag ? r.Dto : r.Stamp).Hour));
+
+					AssertAnswers(max, stored.Select(r => (r.Flag ? r.Dto : r.Stamp).Hour));
 					break;
 
-				case MixedStorage.MaxHourOffsetlessFirst:
-					table
-						.GroupBy(r => r.Id)
-						.Select(g => Sql.AsSql(g.Max(r => r.Flag ? r.Stamp : r.Dto).Hour))
-						.Single();
+				case MixedComponent.MaxHourOffsetlessFirst:
+					var maxOffsetlessFirst = table
+						.GroupBy(r => r.Flag)
+						.Select(g => Sql.AsSql(g.Max(r => r.Flag ? r.Stamp : r.Dto).Hour));
+
+					AssertAnswers(maxOffsetlessFirst, stored.Select(r => (r.Flag ? r.Stamp : r.Dto).Hour));
 					break;
 
-				// LAG answers its default as well as its first argument.
-				case MixedStorage.LagDefaultHour:
-					table
+				// LAG answers its default as well as its first argument: the first row has no previous one.
+				case MixedComponent.LagDefaultHour:
+					var lag = table
 						.Select(r => Sql.AsSql(Sql.Ext.Lag(r.Stamp, 1, r.Dto)
 							.Over()
 							.OrderBy(r.Id)
 							.ToValue()
-							.Hour))
-						.Single();
+							.Hour));
+
+					AssertAnswers(lag, new[] { stored[0].Dto.Hour, stored[0].Stamp.Hour });
 					break;
 
 				// Typed with an offset from its first argument, while its default has none.
-				case MixedStorage.LagDefaultHourOffsetFirst:
-					table
+				case MixedComponent.LagDefaultHourOffsetFirst:
+					var lagOffsetFirst = table
 						.Select(r => Sql.AsSql(Sql.Ext.Lag(r.Dto, 1, r.Stamp)
 							.Over()
 							.OrderBy(r.Id)
 							.ToValue()
-							.Hour))
-						.Single();
+							.Hour));
+
+					AssertAnswers(lagOffsetFirst, new[] { stored[0].Stamp.Hour, stored[0].Dto.Hour });
 					break;
 
-				case MixedStorage.ScalarHour:
-					table
+				case MixedComponent.ScalarHour:
+					var scalar = table
 						.Select(r => Sql.AsSql(table
 							.Where(b => b.Id == r.Id)
 							.Select(b => Sql.AsSql(b.Flag ? b.Dto : b.Stamp))
 							.First()
-							.Hour))
-						.Single();
+							.Hour));
+
+					AssertAnswers(scalar, stored.Select(r => (r.Flag ? r.Dto : r.Stamp).Hour));
 					break;
 
-				case MixedStorage.ScalarHourOffsetlessFirst:
-					table
+				case MixedComponent.ScalarHourOffsetlessFirst:
+					var scalarOffsetlessFirst = table
 						.Select(r => Sql.AsSql(table
 							.Where(b => b.Id == r.Id)
 							.Select(b => Sql.AsSql(b.Flag ? b.Stamp : b.Dto))
 							.First()
-							.Hour))
-						.Single();
+							.Hour));
+
+					AssertAnswers(scalarOffsetlessFirst, stored.Select(r => (r.Flag ? r.Stamp : r.Dto).Hour));
 					break;
 
 				// A value from outside the row carries an offset beside the one stored without.
-				case MixedStorage.ConditionHourCaptured:
-					table
-						.Select(r => Sql.AsSql((r.Flag ? r.Stamp : Value).Hour))
-						.Single();
+				case MixedComponent.ConditionHourCaptured:
+					AssertAnswers(
+						table.Select(r => Sql.AsSql((r.Flag ? r.Stamp : Value).Hour)),
+						stored.Select(r => (r.Flag ? r.Stamp : Value).Hour));
 					break;
 
-				case MixedStorage.ConditionHourNow:
-					table
-						.Select(r => Sql.AsSql((r.Flag ? r.Stamp : DateTimeOffset.Now).Hour))
-						.Single();
+				// Only the row that answers the column: the server's clock is not this machine's.
+				case MixedComponent.ConditionHourNow:
+					var now = table
+						.Where(r => r.Flag)
+						.Select(r => Sql.AsSql((r.Flag ? r.Stamp : DateTimeOffset.Now).Hour));
+
+					AssertAnswers(now, new[] { stored[0].Stamp.Hour });
 					break;
 			}
+
+			static void AssertAnswers<T>(IQueryable<T> actual, IEnumerable<T> expected)
+			{
+				var answers = actual
+					.ToArray();
+
+				answers.ShouldBe(expected, ignoreOrder: true);
+			}
+		}
+
+		// Providers that read a column of either kind right as it stands.
+		const string UnframedProviders = TestProvName.AllSqlServer2008Plus + "," + TestProvName.AllMySql;
+
+		// The others with a DateTimeOffset column beside which DataType.DateTime2 keeps a wall clock.
+		const string MixedStorageRefusers = TestProvName.AllOracleManaged + "," + TestProvName.AllPostgreSQL + "," + TestProvName.AllDuckDB + "," + TestProvName.AllSQLite;
+
+		/// <summary>
+		/// A filter or a grouping key over a component of two columns, one stored with an offset and one without,
+		/// agrees with .NET on the rows read back.
+		/// </summary>
+		[Test]
+		[ThrowsCannotBeConverted(MixedStorageRefusers)]
+		public void MixedOffsetComponentInAFilter(
+			// Elsewhere a DateTimeOffset has no column type, or DataType.DateTime2 holds an instant (InstantProviders).
+			[IncludeDataSources(false, UnframedProviders, MixedStorageRefusers)] string context)
+		{
+			var later = Value.AddHours(5);
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[]
+			{
+				new MixedStampRow { Id = 1, Flag = true,  Dto = Value, Dto2 = Value, Stamp = Value, StampN = Value },
+				new MixedStampRow { Id = 2, Flag = false, Dto = Value, Dto2 = Value, Stamp = Value, StampN = null  },
+				new MixedStampRow { Id = 3, Flag = true,  Dto = later, Dto2 = later, Stamp = later, StampN = null  },
+			});
+
+			var stored = table
+				.OrderBy(r => r.Id)
+				.ToArray();
+
+			foreach (var hour in new[] { stored[0].Stamp.Hour, stored[0].Dto.Hour, stored[2].Dto.Hour })
+			{
+				var coalesced = table.Count(r => (r.StampN ?? r.Dto).Hour == hour);
+				var chosen    = table.Count(r => (r.Flag ? r.Dto : r.Stamp).Hour == hour);
+
+				coalesced.ShouldBe(stored.Count(r => (r.StampN ?? r.Dto).Hour == hour));
+				chosen.ShouldBe(stored.Count(r => (r.Flag ? r.Dto : r.Stamp).Hour == hour));
+			}
+
+			var keys = table
+				.GroupBy(r => (r.StampN ?? r.Dto).Hour)
+				.Select(g => g.Key)
+				.ToArray();
+
+			var expectedKeys = stored
+				.Select(r => (r.StampN ?? r.Dto).Hour)
+				.Distinct();
+
+			keys.ShouldBe(expectedKeys, ignoreOrder: true);
+		}
+
+		/// <summary>
+		/// SQL Server keeps the offset a captured value is sent with. MySQL drops it, so there SQL would answer an hour
+		/// .NET does not - also when the value is shifted by a column, which does not make it one.
+		/// </summary>
+		[Test]
+		[ThrowsCannotBeConverted(TestProvName.AllMySql)]
+		public void MixedOffsetComponentOfACapturedValueInAFilter([IncludeDataSources(false, UnframedProviders)] string context, [Values] bool shifted)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[]
+			{
+				new MixedStampRow { Id = 1, Flag = true,  Dto = Value, Dto2 = Value, Stamp = Value },
+				new MixedStampRow { Id = 2, Flag = false, Dto = Value, Dto2 = Value, Stamp = Value },
+			});
+
+			var captured = Value;
+			var stored   = table
+				.ToArray();
+
+			if (shifted)
+			{
+				var count = table.Count(r => (r.Flag ? r.Stamp : captured.AddHours(r.Id)).Hour == 14);
+
+				count.ShouldBe(stored.Count(r => (r.Flag ? r.Stamp : captured.AddHours(r.Id)).Hour == 14));
+			}
+			else
+			{
+				var count = table.Count(r => (r.Flag ? r.Stamp : captured).Hour == 12);
+
+				count.ShouldBe(stored.Count(r => (r.Flag ? r.Stamp : captured).Hour == 12));
+			}
+		}
+
+		/// <summary>
+		/// Without a type that keeps an offset, a shift of two such columns is right too.
+		/// </summary>
+		[Test]
+		public void MixedOffsetShiftInAFilter(
+			// The others refuse it: see MixedOffsetStorageRefusesWhereSqlIsRequired.
+			[IncludeDataSources(false, TestProvName.AllMySql)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[]
+			{
+				new MixedStampRow { Id = 1, Dto = Value, Dto2 = Value, Stamp = Value, StampN = Value },
+				new MixedStampRow { Id = 2, Dto = Value, Dto2 = Value, Stamp = Value, StampN = null  },
+			});
+
+			var stored = table
+				.ToArray();
+
+			var shifted = stored[0].Dto.AddHours(1);
+			var count   = table.Count(r => (r.StampN ?? r.Dto).AddHours(1) == shifted);
+
+			count.ShouldBe(stored.Count(r => (r.StampN ?? r.Dto).AddHours(1) == shifted));
 		}
 
 		/// <summary>
@@ -3034,27 +3195,61 @@ namespace Tests.Linq
 		}
 
 		/// <summary>
-		/// The same value where SQL is required is refused, whichever comes first.
+		/// The same value is read in SQL where SQL is required: a date and an instant are both read at <c>+00:00</c>.
+		/// </summary>
+		[Test]
+		public void MixedDateAndInstantStorageWhereSqlIsRequired([IncludeDataSources(false, InstantProviders)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[]
+			{
+				new DateAndInstantRow { Id = 1, Flag = true,  Dto = Value, DateMapped = Value },
+				new DateAndInstantRow { Id = 2, Flag = false, Dto = Value, DateMapped = Value },
+			});
+
+			var stored = table
+				.OrderBy(r => r.Id)
+				.ToArray();
+
+			var actual = table
+				.OrderBy(r => r.Id)
+				.Select(r => new
+				{
+					DateFirst    = Sql.AsSql((r.Flag ? r.DateMapped : r.Dto).Hour),
+					InstantFirst = Sql.AsSql((r.Flag ? r.Dto : r.DateMapped).Hour),
+					Shifted      = Sql.AsSql((r.Flag ? r.DateMapped : r.Dto).AddHours(1)),
+				})
+				.ToArray();
+
+			actual.Length.ShouldBe(stored.Length);
+
+			for (var i = 0; i < stored.Length; i++)
+			{
+				var dateFirst    = stored[i].Flag ? stored[i].DateMapped : stored[i].Dto;
+				var instantFirst = stored[i].Flag ? stored[i].Dto : stored[i].DateMapped;
+
+				actual[i].DateFirst.ShouldBe(dateFirst.Hour);
+				actual[i].InstantFirst.ShouldBe(instantFirst.Hour);
+				actual[i].Shifted.ShouldBe(dateFirst.AddHours(1));
+			}
+		}
+
+		/// <summary>
+		/// Beside a captured value it stays refused: the value is sent as its UTC instant, so SQL would answer an hour
+		/// .NET does not.
 		/// </summary>
 		[Test]
 		[ThrowsCannotBeConverted(InstantProviders)]
-		public void MixedDateAndInstantStorageRefusesWhereSqlIsRequired([IncludeDataSources(false, InstantProviders)] string context, [Values] bool dateFirst)
+		public void MixedDateStorageAndACapturedValueRefusesWhereSqlIsRequired([IncludeDataSources(false, InstantProviders)] string context)
 		{
 			using var db    = GetDataContext(context);
-			using var table = db.CreateLocalTable(new[] { new DateAndInstantRow { Id = 1, Flag = true, Dto = Value, DateMapped = Value } });
+			using var table = db.CreateLocalTable(new[] { new DateAndInstantRow { Id = 1, Flag = false, Dto = Value, DateMapped = Value } });
 
-			if (dateFirst)
-			{
-				table
-					.Select(r => Sql.AsSql((r.Flag ? r.DateMapped : r.Dto).Hour))
-					.Single();
-			}
-			else
-			{
-				table
-					.Select(r => Sql.AsSql((r.Flag ? r.Dto : r.DateMapped).Hour))
-					.Single();
-			}
+			var captured = Value;
+
+			table
+				.Select(r => Sql.AsSql((r.Flag ? r.DateMapped : captured).Hour))
+				.Single();
 		}
 	}
 }

@@ -216,6 +216,12 @@ namespace LinqToDB.Internal.DataProvider.MySql.Translation
 			}
 
 			/// <summary>
+			/// No type keeps an offset, so a column of either kind is read the same way. A value sent to the server loses
+			/// its offset, so a component of it would not be the one .NET reads.
+			/// </summary>
+			protected override bool CanReadMixedStorage(bool forShift, bool outsideValue) => !outsideValue;
+
+			/// <summary>
 			/// The same function typed as the <see cref="DateTime"/> it answers. The frame is the identity here, so the
 			/// operand is still a <see cref="DateTimeOffset"/>, and a result typed that way is read back through local time.
 			/// </summary>

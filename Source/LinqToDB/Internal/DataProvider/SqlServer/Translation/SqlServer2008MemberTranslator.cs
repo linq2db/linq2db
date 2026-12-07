@@ -41,6 +41,12 @@ namespace LinqToDB.Internal.DataProvider.SqlServer.Translation
 				return factory.Function(intDbType, "DatePart", ParametersNullabilityType.SameAsSecondParameter, factory.NotNullExpression(intDbType, "tz"), value);
 			}
 
+			/// <summary>
+			/// The server turns a value without an offset into a <c>datetimeoffset</c> at <c>+00:00</c> and keeps its
+			/// wall clock, so a component is right, while the result of a shift would denote another instant.
+			/// </summary>
+			protected override bool CanReadMixedStorage(bool forShift, bool outsideValue) => !forShift;
+
 			protected override ISqlExpression? TranslateDateTimeTruncationToDate(ITranslationContext translationContext, ISqlExpression dateExpression, TranslationFlags translationFlags)
 			{
 				var factory    = translationContext.ExpressionFactory;

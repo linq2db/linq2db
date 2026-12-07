@@ -101,6 +101,12 @@ namespace LinqToDB.Internal.DataProvider.ClickHouse.Translation
 			protected override bool RoundTripsInUtc => true;
 
 			/// <summary>
+			/// A date and an instant are both read at <c>+00:00</c>. A value sent to the server loses its offset, so a
+			/// component of it would not be the one .NET reads.
+			/// </summary>
+			protected override bool CanReadMixedStorage(bool forShift, bool outsideValue) => !outsideValue;
+
+			/// <summary>
 			/// Re-attaches the offset the source had in the zone as an interval, computed from the instant.
 			/// </summary>
 			/// <remarks>
