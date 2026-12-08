@@ -3324,14 +3324,22 @@ namespace LinqToDB.Internal.Linq.Builder
 			_disableSubqueries.Push(node);
 			IBuildContext? ctx;
 			bool           isSequence;
-			string?        errorMessage;
+			string?             errorMessage;
+			SqlErrorExpression? criticalError;
 			using (Builder.IsolateOrderBy())
 			{
-				ctx = GetSubQuery(node, onContext, out isSequence, out errorMessage);
+				ctx = GetSubQuery(node, onContext, out isSequence, out errorMessage, out criticalError);
 			}
 
 			_disableSubqueries.Pop();
 			_disableSubqueries.Pop();
+
+			// A refusal that loading the rows and computing on the client would not answer either.
+			if (criticalError != null)
+			{
+				subqueryExpression = criticalError.WithType(node.Type);
+				return true;
+			}
 
 			if (ctx is null || errorMessage is not null)
 			{
@@ -5909,8 +5917,10 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		int _gettingSubquery;
 
-		public IBuildContext? GetSubQuery(Expression expr, IBuildContext onContext, out bool isSequence, out string? errorMessage)
+		public IBuildContext? GetSubQuery(Expression expr, IBuildContext onContext, out bool isSequence, out string? errorMessage, out SqlErrorExpression? criticalError)
 		{
+			criticalError = null;
+
 			var info = new BuildInfo(onContext, expr, new SelectQuery())
 			{
 				CreateSubQuery       = true,
@@ -5959,7 +5969,8 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			snapshot?.Accept();
 
-			errorMessage = buildResult.AdditionalDetails;
+			errorMessage  = buildResult.AdditionalDetails;
+			criticalError = buildResult.ErrorExpression as SqlErrorExpression is { IsCritical: true } critical ? critical : null;
 			return buildResult.BuildContext;
 		}
 

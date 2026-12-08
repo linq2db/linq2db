@@ -3,6 +3,7 @@ using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
 
+using LinqToDB.Expressions;
 using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Expressions;
 using LinqToDB.Internal.Extensions;
@@ -69,6 +70,10 @@ namespace LinqToDB.Internal.Linq.Builder
 
 					SequenceHelper.EnsureNoErrors(sqlExpr);
 
+					// DISTINCT over the columns a client-side value reads is not DISTINCT over the value.
+					if (FindClientValue(sqlExpr) is { } clientValue)
+						return BuildSequenceResult.Error(new SqlErrorExpression(clientValue, null, clientValue.Type, true));
+
 					// An eager-loaded collection is read by its keys, so they are DISTINCT columns too.
 					builder.BuildEagerLoadKeys(outerSubqueryContext, sqlExpr);
 				}
@@ -122,6 +127,87 @@ namespace LinqToDB.Internal.Linq.Builder
 			return BuildSequenceResult.FromContext(new DistinctContext(outerSubqueryContext, projection));
 		}
 
+		// A row is put together from constructors, columns and eager loads. Anything else is computed on the client.
+		static Expression? FindClientValue(Expression expression)
+		{
+			switch (expression)
+			{
+				case SqlPlaceholderExpression or SqlEagerLoadExpression or ConstantExpression or DefaultExpression:
+					return null;
+
+				case SqlGenericConstructorExpression generic:
+				{
+					foreach (var assignment in generic.Assignments)
+					{
+						if (FindClientValue(assignment.Expression) is { } found)
+							return found;
+					}
+
+					foreach (var parameter in generic.Parameters)
+					{
+						if (FindClientValue(parameter.Expression) is { } found)
+							return found;
+					}
+
+					return null;
+				}
+
+				case SqlDefaultIfEmptyExpression defaultIfEmpty:
+					return FindClientValue(defaultIfEmpty.InnerExpression);
+
+				case SqlAdjustTypeExpression adjustType:
+					return FindClientValue(adjustType.Expression);
+
+				case UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Method: null } convert:
+					return FindClientValue(convert.Operand);
+
+				case ConditionalExpression conditional:
+					return FindClientValue(conditional.IfTrue) ?? FindClientValue(conditional.IfFalse);
+
+				case NewExpression newExpression:
+					return FindClientValue(newExpression.Arguments);
+
+				case NewArrayExpression { NodeType: ExpressionType.NewArrayInit } newArray:
+					return FindClientValue(newArray.Expressions);
+
+				case MemberInitExpression memberInit when memberInit.Bindings.All(b => b is MemberAssignment):
+					return FindClientValue(memberInit.NewExpression) ?? FindClientValue(memberInit.Bindings.Select(b => ((MemberAssignment)b).Expression));
+
+				case ListInitExpression listInit:
+					return FindClientValue(listInit.NewExpression) ?? FindClientValue(listInit.Initializers.SelectMany(i => i.Arguments));
+
+				default:
+					// A value that reads no column is the same for every row.
+					return ReadsColumn(expression) ? expression : null;
+			}
+		}
+
+		static Expression? FindClientValue(IEnumerable<Expression> expressions)
+		{
+			foreach (var expression in expressions)
+			{
+				if (FindClientValue(expression) is { } found)
+					return found;
+			}
+
+			return null;
+		}
+
+		static bool ReadsColumn(Expression expression)
+		{
+			var readsColumn = false;
+
+			expression.Visit(e =>
+			{
+				if (e is SqlPlaceholderExpression)
+					readsColumn = true;
+
+				return !readsColumn && e is not SqlEagerLoadExpression;
+			});
+
+			return readsColumn;
+		}
+
 		sealed class DistinctContext : PassThroughContext, ILoadWithContext
 		{
 			// The projection the DISTINCT columns were built from. A row is read from it, so that it reads those columns
@@ -150,25 +236,12 @@ namespace LinqToDB.Internal.Linq.Builder
 				if (flags.IsTable() || flags.IsSubquery())
 					return corrected;
 
-				if (_projection != null && (flags.IsExpression() || flags.IsSql()))
+				if (_projection != null && flags.IsExpression() && SequenceHelper.IsSameContext(path, this))
 				{
-					if (SequenceHelper.IsSameContext(path, this))
-					{
-						if (flags.IsExpression())
-						{
-							var row = WithLoadedMembers(path, _projection);
+					var row = WithLoadedMembers(path, _projection);
 
-							if (row.Type == path.Type)
-								return row;
-						}
-					}
-					else
-					{
-						var projected = Builder.Project(this, path, null, 0, flags, _projection, true);
-
-						if (projected is not SqlErrorExpression && projected.Type == path.Type)
-							return projected;
-					}
+					if (row.Type == path.Type)
+						return row;
 				}
 
 				Expression result;
