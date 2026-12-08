@@ -112,7 +112,10 @@ namespace Tests.Scaffold
 				schema,
 				RawNames);
 
-			model.Source.Code.ShouldContain("class @" + name);
+			var code = model.Source.Code;
+
+			code.ShouldContain("class @" + name);
+			code.ShouldNotContain("CS8981");
 		}
 
 		[Test]
