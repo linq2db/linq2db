@@ -35,9 +35,12 @@ namespace LinqToDB.Data.RetryPolicy
 			ExponentialBase = exponentialBase;
 			Coefficient     = coefficient;
 
-			ExceptionsEncountered = new List<Exception>();
-			Random                = new Random();
+			Random          = new Random();
 		}
+
+		// One instance can be shared by every connection created from the same options (UseRetryPolicy(instance)),
+		// so the per-execution state lives in the current execution flow, not in the instance.
+		readonly AsyncLocal<List<Exception>?> _exceptionsEncountered = new ();
 
 		/// <summary>
 		/// The maximum random factor, must not be lesser than 1.
@@ -55,9 +58,10 @@ namespace LinqToDB.Data.RetryPolicy
 		public TimeSpan Coefficient     { get; }
 
 		/// <summary>
-		/// The list of exceptions that caused the operation to be retried so far.
+		/// The list of exceptions that caused the operation to be retried so far, for the execution in progress
+		/// on the current execution flow.
 		/// </summary>
-		protected virtual List<Exception> ExceptionsEncountered { get; }
+		protected virtual List<Exception> ExceptionsEncountered => _exceptionsEncountered.Value ??= new List<Exception>();
 
 		/// <summary>
 		/// A pseudo-random number generator that can be used to vary the delay between retries.
@@ -232,7 +236,8 @@ namespace LinqToDB.Data.RetryPolicy
 		/// </summary>
 		protected virtual void OnFirstExecution()
 		{
-			ExceptionsEncountered.Clear();
+			// a new list, not Clear(): a flow started from inside another execution inherits that execution's list
+			_exceptionsEncountered.Value = new List<Exception>();
 		}
 
 		/// <summary>
@@ -255,9 +260,15 @@ namespace LinqToDB.Data.RetryPolicy
 
 			if (currentRetryCount < MaxRetryCount)
 			{
+				double randomValue;
+
+				// System.Random is not thread-safe and the policy instance can be shared between connections
+				lock (Random)
+					randomValue = Random.NextDouble();
+
 				var delta =
 					(Math.Pow(ExponentialBase, currentRetryCount) - 1.0) *
-					(1.0 + Random.NextDouble() * (RandomFactor - 1.0));
+					(1.0 + randomValue * (RandomFactor - 1.0));
 
 				var delay = Math.Min(
 					Coefficient.TotalMilliseconds * delta,

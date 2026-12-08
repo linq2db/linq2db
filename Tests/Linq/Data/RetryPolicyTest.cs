@@ -14,6 +14,8 @@ using LinqToDB.Mapping;
 
 using NUnit.Framework;
 
+using Shouldly;
+
 namespace Tests.Data
 {
 	[TestFixture]
@@ -331,6 +333,110 @@ namespace Tests.Data
 				IRetryPolicy policy = new TestDelayRetryPolicy(1.0);
 				policy.Execute(() => throw new InvalidOperationException());
 			}, Throws.InstanceOf<InvalidOperationException>());
+		}
+
+		sealed class RetryableFailureException : Exception;
+
+		sealed class SingleRetryPolicy() : RetryPolicyBase(1, TimeSpan.FromMilliseconds(1), 1.0, 2.0, TimeSpan.FromMilliseconds(1))
+		{
+			protected override bool ShouldRetryOn(Exception exception) => exception is RetryableFailureException;
+		}
+
+		// Runs policy.Execute on its own thread, on request. The thread is started before the execution under test,
+		// so it shares the policy instance (as connections created from one DataOptions do) but not the execution flow.
+		sealed class SharedPolicyWorker : IDisposable
+		{
+			readonly SemaphoreSlim _request = new (0);
+			readonly SemaphoreSlim _done    = new (0);
+			readonly Task          _worker;
+			volatile bool          _stop;
+
+			public SharedPolicyWorker(IRetryPolicy policy, bool async)
+			{
+				_worker = Task.Factory.StartNew(() =>
+				{
+					while (true)
+					{
+						_request.Wait();
+
+						if (_stop)
+							return;
+
+						try
+						{
+							if (async)
+								policy.ExecuteAsync(_ => Task.FromResult(0)).GetAwaiter().GetResult();
+							else
+								policy.Execute(() => 0);
+						}
+						finally
+						{
+							_done.Release();
+						}
+					}
+				}, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+			}
+
+			public void RunOnce()
+			{
+				_request.Release();
+				_done.Wait(TimeSpan.FromSeconds(30)).ShouldBeTrue();
+			}
+
+			public void Dispose()
+			{
+				_stop = true;
+				_request.Release();
+				_worker.Wait();
+				_request.Dispose();
+				_done.Dispose();
+			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6569")]
+		public void SharedRetryPolicyInstance_MaxRetryCount([Values] bool otherExecutionAsync)
+		{
+			var policy   = new SingleRetryPolicy();
+			var attempts = 0;
+
+			using var other = new SharedPolicyWorker(policy, otherExecutionAsync);
+
+			Assert.That(
+				() => policy.Execute(() =>
+				{
+					// another connection starts an execution with the same policy instance during each attempt
+					if (++attempts < 6)
+						other.RunOnce();
+
+					throw new RetryableFailureException();
+				}),
+				Throws.TypeOf<RetryableFailureException>());
+
+			// MaxRetryCount = 1: the first attempt plus one retry
+			attempts.ShouldBe(2);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6569")]
+		public async Task SharedRetryPolicyInstance_MaxRetryCountAsync([Values] bool otherExecutionAsync)
+		{
+			var policy   = new SingleRetryPolicy();
+			var attempts = 0;
+
+			using var other = new SharedPolicyWorker(policy, otherExecutionAsync);
+
+			await Assert.ThatAsync(
+				() => policy.ExecuteAsync<int>(async _ =>
+				{
+					await Task.Yield();
+
+					if (++attempts < 6)
+						other.RunOnce();
+
+					throw new RetryableFailureException();
+				}),
+				Throws.TypeOf<RetryableFailureException>());
+
+			attempts.ShouldBe(2);
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/1174")]
