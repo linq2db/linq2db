@@ -1,9 +1,13 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 
 using NUnit.Framework;
+using NUnit.Framework.Interfaces;
 using NUnit.Framework.Internal;
+using NUnit.Framework.Internal.Execution;
 using NUnit.ParallelByResource;
 
 using Shouldly;
@@ -162,6 +166,248 @@ namespace Tests.Infrastructure
 
 			ordinal.MarkReady("SQLite.MS");
 			ordinal.WaitReady("sqlite.ms", TimeSpan.Zero).ShouldBeFalse("an explicit comparer must be honoured");
+		}
+
+		const string UngatedTestName = "DispatcherProbeUngated";
+		const string WaitMessage     = "exclusive-wait-ungated";
+
+		static readonly TimeSpan _hangLimit = TimeSpan.FromSeconds(60);
+
+		sealed class ProbeStrategy : IResourceLaneStrategy
+		{
+			public LaneAssignment? Classify(ITest test)
+			{
+				return test.Name == UngatedTestName
+					? LaneAssignment.Ungated("db")
+					: LaneAssignment.GatedInline();
+			}
+		}
+
+		sealed class UnusedDispatcher : IWorkItemDispatcher
+		{
+			public int LevelOfParallelism => 1;
+
+			public void Start(WorkItem topLevelWorkItem) => throw new InvalidOperationException();
+
+			public void Dispatch(WorkItem work) => throw new InvalidOperationException();
+
+			public void CancelRun()
+			{
+			}
+		}
+
+		sealed class ProbeWorkItem : WorkItem
+		{
+			readonly Action               _body;
+			readonly ManualResetEventSlim _finished = new();
+
+			public ProbeWorkItem(Test test, Action body)
+				: base(test, TestFilter.Empty)
+			{
+				_body = body;
+
+				// A context of its own has no listener, so the item is not reported as a test of this run.
+				InitializeContext(new TestExecutionContext());
+			}
+
+			protected override void PerformWork()
+			{
+				_body();
+				WorkItemComplete();
+				_finished.Set();
+			}
+
+			public void AssertFinished()
+			{
+				_finished
+					.Wait(_hangLimit)
+					.ShouldBeTrue("the dispatcher did not run the item");
+			}
+		}
+
+		sealed class DispatcherProbe : IParallelDiagnostics, IDisposable
+		{
+			readonly ResourceLaneDispatcher  _dispatcher;
+			readonly ConcurrentQueue<string> _messages = new();
+
+			public DispatcherProbe(TimeSpan ungatedTimeout, params ITest[]? activeTests)
+			{
+				_dispatcher = new ResourceLaneDispatcher(new UnusedDispatcher(), new ProbeStrategy(), 1, this, activeTests, ungatedTimeout);
+			}
+
+			public int CountMessages(string prefix) => _messages.Count(m => m.StartsWith(prefix, StringComparison.Ordinal));
+
+			public ProbeWorkItem Dispatch(Test test, Action body)
+			{
+				var item = new ProbeWorkItem(test, body);
+
+				// The thread of the running test holds the gate of the real dispatcher, and a dispatch from such
+				// a thread runs the item inline instead of on a lane.
+				var thread = new Thread(() => _dispatcher.Dispatch(item));
+				thread.Start();
+				thread.Join();
+
+				return item;
+			}
+
+			public void Cancel() => _dispatcher.CancelRun();
+
+			public void Dispose() => _dispatcher.Shutdown(_messages.Enqueue, _hangLimit);
+
+			void IParallelDiagnostics.Log(string message) => _messages.Enqueue(message);
+		}
+
+		static TestSuite UngatedTest() => new TestSuite(UngatedTestName);
+
+		static TestSuite NonParallelTest() => MarkNonParallel(new TestSuite("DispatcherProbeExclusive"));
+
+		static TestSuite MarkNonParallel(TestSuite test)
+		{
+			test.Properties.Set(PropertyNames.ParallelScope, ParallelScope.None);
+
+			return test;
+		}
+
+		/// <summary>
+		/// A <c>[NonParallelizable]</c> test may change process-global state, and an ungated item takes no lock
+		/// that would exclude it. <c>DefaultValueTests</c> used to overlap <c>CreateDatabase</c> this way: the
+		/// enum converter built at that moment stayed broken, and every later test that used it failed.
+		/// </summary>
+		[Test]
+		public void ExclusiveItemWaitsForUngatedItem()
+		{
+			var ungatedTest = UngatedTest();
+
+			using var exclusiveStarted = new ManualResetEventSlim();
+			using var probe            = new DispatcherProbe(_hangLimit, ungatedTest);
+
+			var overlapped = false;
+			var exclusive  = probe.Dispatch(NonParallelTest(), exclusiveStarted.Set);
+			var ungated    = probe.Dispatch(ungatedTest, () => overlapped = exclusiveStarted.Wait(TimeSpan.FromMilliseconds(500)));
+
+			ungated.AssertFinished();
+			exclusive.AssertFinished();
+			overlapped.ShouldBeFalse();
+		}
+
+		/// <summary>
+		/// An exclusive provider test waits on the readiness latch while it holds the write lock, so the ungated
+		/// item that signals the latch must run regardless of that lock.
+		/// </summary>
+		[Test]
+		public void UngatedItemRunsWhileExclusiveItemHoldsTheLock()
+		{
+			using var exclusiveStarted = new ManualResetEventSlim();
+			using var ungatedRan       = new ManualResetEventSlim();
+
+			var ranUnderLock = false;
+			var probe        = new DispatcherProbe(_hangLimit);
+
+			using (probe)
+			{
+				var exclusive = probe.Dispatch(NonParallelTest(), () =>
+				{
+					exclusiveStarted.Set();
+					ranUnderLock = ungatedRan.Wait(TimeSpan.FromSeconds(10));
+				});
+
+				exclusiveStarted
+					.Wait(_hangLimit)
+					.ShouldBeTrue();
+
+				var ungated = probe.Dispatch(UngatedTest(), ungatedRan.Set);
+
+				exclusive.AssertFinished();
+				ungated.AssertFinished();
+			}
+
+			ranUnderLock.ShouldBeTrue();
+			probe
+				.CountMessages("lane-item-failed")
+				.ShouldBe(0);
+		}
+
+		static IEnumerable<TestCaseData> ActiveTestsWithoutUngatedItems()
+		{
+			yield return new TestCaseData(null)
+				.SetArgDisplayNames("no list");
+
+			yield return new TestCaseData(new object[] { new ITest[] { new TestSuite("DispatcherProbeOther") } })
+				.SetArgDisplayNames("no ungated test");
+
+			yield return new TestCaseData(new object[] { new ITest[] { MarkNonParallel(UngatedTest()) } })
+				.SetArgDisplayNames("marked test");
+
+			var child  = UngatedTest();
+			var parent = MarkNonParallel(new TestSuite("DispatcherProbeParent"));
+			parent.Add(child);
+
+			yield return new TestCaseData(new object[] { new ITest[] { child } })
+				.SetArgDisplayNames("marked parent");
+
+			var grandchild  = UngatedTest();
+			var middle      = new TestSuite("DispatcherProbeParent");
+			var grandparent = MarkNonParallel(new TestSuite("DispatcherProbeGrandparent"));
+			middle.Add(grandchild);
+			grandparent.Add(middle);
+
+			yield return new TestCaseData(new object[] { new ITest[] { grandchild } })
+				.SetArgDisplayNames("marked grandparent");
+		}
+
+		/// <summary>
+		/// A filtered run without <c>CreateDatabase</c> must not wait. A test under a <c>[NonParallelizable]</c>
+		/// mark runs on the exclusive lane itself, so waiting for it there would never end.
+		/// </summary>
+		[TestCaseSource(nameof(ActiveTestsWithoutUngatedItems))]
+		public void ExclusiveItemDoesNotWaitWithoutUngatedItems(ITest[]? activeTests)
+		{
+			using var probe = new DispatcherProbe(TimeSpan.FromMilliseconds(100), activeTests);
+
+			var exclusive = probe.Dispatch(NonParallelTest(), () => { });
+
+			exclusive.AssertFinished();
+			probe
+				.CountMessages(WaitMessage)
+				.ShouldBe(0);
+		}
+
+		/// <summary>
+		/// A listed ungated item may never run, for example when its fixture fails the one-time setup. The
+		/// exclusive items then start after one timeout, not one timeout each.
+		/// </summary>
+		[Test]
+		public void ExclusiveItemsStopWaitingAfterTimeout()
+		{
+			using var probe = new DispatcherProbe(TimeSpan.FromMilliseconds(100), UngatedTest());
+
+			var first  = probe.Dispatch(NonParallelTest(), () => { });
+			var second = probe.Dispatch(NonParallelTest(), () => { });
+
+			first.AssertFinished();
+			second.AssertFinished();
+			probe
+				.CountMessages(WaitMessage)
+				.ShouldBe(1);
+		}
+
+		/// <summary>
+		/// A cancelled run ends only when its queued items complete, so cancelling must end the wait.
+		/// </summary>
+		[Test]
+		public void CancelRunReleasesWaitingExclusiveItem()
+		{
+			using var probe = new DispatcherProbe(Timeout.InfiniteTimeSpan, UngatedTest());
+
+			var exclusive = probe.Dispatch(NonParallelTest(), () => { });
+
+			SpinWait
+				.SpinUntil(() => probe.CountMessages(WaitMessage) == 1, _hangLimit)
+				.ShouldBeTrue();
+
+			probe.Cancel();
+
+			exclusive.AssertFinished();
 		}
 	}
 }
