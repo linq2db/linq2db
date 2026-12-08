@@ -231,6 +231,11 @@ namespace LinqToDB.Internal.Linq.Builder
 				if (flags.IsTable() && _projection is SqlGenericConstructorExpression && SequenceHelper.IsSameContext(path, this))
 					return path;
 
+				// Left as it is, the loaded entity is joined to the distinct rows. Read from the table, it is joined under
+				// the DISTINCT and its columns become DISTINCT columns.
+				if ((flags.IsSql() || flags.IsExpression()) && IsLoadedEntity(path))
+					return path;
+
 				var corrected = SequenceHelper.CorrectExpression(path, this, Context);
 
 				if (flags.IsTable() || flags.IsSubquery())
@@ -256,6 +261,14 @@ namespace LinqToDB.Internal.Linq.Builder
 				}
 
 				return result;
+			}
+
+			bool IsLoadedEntity(Expression path)
+			{
+				return path is MemberExpression { Expression: { } entity } member
+					&& SequenceHelper.IsSameContext(entity, this)
+					&& LoadWithRoot?.MembersToLoad?.Exists(info => MemberInfoComparer.Instance.Equals(info.MemberInfo, member.Member)) == true
+					&& Builder.GetAssociationDescriptor(path, out _) is { IsList: false };
 			}
 
 			Expression WithLoadedMembers(Expression path, Expression projection)

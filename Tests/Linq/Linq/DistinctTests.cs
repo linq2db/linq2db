@@ -540,6 +540,12 @@ namespace Tests.Linq
 
 			result.ShouldNotBeEmpty();
 			result.ShouldAllBe(c => c.Parent != null && c.Parent.ParentID == c.ParentID);
+
+			// The loaded entity is joined to the distinct rows, its columns are not DISTINCT columns.
+			query
+				.EnumQueries()
+				.Single(q => q.Select.IsDistinct)
+				.Select.Columns.Count.ShouldBe(2);
 		}
 
 		[Test]
