@@ -26,6 +26,7 @@
 		public const string Error_RowNumber                        = "Provider does not support ROW_NUMBER function.";
 		public const string Error_OrderByRequiredForIndexing       = "For retrieving index of row, specify OrderBy part.";
 		public const string Error_DistinctByRequiresOrderBy        = "DistinctBy requires at least one ordering key.";
+		public const string Error_DistinctByOrderingInCte          = "DistinctBy cannot use an ordering inside a CTE body; order after AsCte() instead.";
 		public const string Error_LinqToDBQueryExpected            = "Linq To DB query expected";
 		public const string Error_EnumerationNotStarted            = "Enumeration not started.";
 		public const string Error_OutputQuery_EagerLoad           = "The output of InsertWithOutputQuery cannot be read by a query that runs as a separate statement, such as an eager-loaded child query or a collection inside a batch, and eager-loaded children must be matched to it by simple key comparisons. Execute the output query on its own, then load the children or run the batch from the returned records.";

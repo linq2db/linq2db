@@ -65,6 +65,16 @@ namespace LinqToDB.Internal.Linq.Builder
 		public List<TableBuilder.TableContext>? TablesInScope;
 
 		List<(Expression expr, bool descending, Sql.NullsPosition nulls)>? _currentOrderBy;
+		OrderByDrop                                                        _orderByDrop;
+		bool                                                               _isOrderByKeptThroughGrouping;
+
+		// Why the captured ordering was dropped; the latest drop decides, so a later drop of another cause replaces it.
+		enum OrderByDrop
+		{
+			None,
+			Dropped,
+			DroppedInCte,
+		}
 
 		/// <summary>
 		/// Records an OrderBy clause as it's processed by <see cref="OrderByBuilder"/> so eager-load
@@ -73,11 +83,52 @@ namespace LinqToDB.Internal.Linq.Builder
 		internal void RegisterOrderBy(Expression expr, bool descending, Sql.NullsPosition nulls, bool reset)
 		{
 			if (reset || _currentOrderBy == null)
-				_currentOrderBy = new();
+			{
+				_currentOrderBy               = new();
+				_orderByDrop                  = OrderByDrop.None;
+				_isOrderByKeptThroughGrouping = false;
+			}
+
 			_currentOrderBy.Add((expr, descending, nulls));
 		}
 
 		internal IReadOnlyList<(Expression expr, bool descending, Sql.NullsPosition nulls)>? CurrentOrderBy => _currentOrderBy;
+
+		/// <summary>
+		/// Whether the sequence had an ordering that a builder could not carry forward (see <see cref="MarkOrderByDropped"/>),
+		/// as opposed to never having one. Both leave <see cref="CurrentOrderBy"/> empty.
+		/// </summary>
+		internal bool IsOrderByDropped => _orderByDrop != OrderByDrop.None;
+
+		/// <summary>
+		/// Whether the latest drop (see <see cref="MarkOrderByDropped"/>) cut an ordering written inside a CTE body.
+		/// </summary>
+		internal bool IsOrderByDroppedInCte => _orderByDrop == OrderByDrop.DroppedInCte;
+
+		/// <summary>
+		/// Records that the captured ordering was dropped because it no longer orders the rows (a <c>GroupBy</c> whose source
+		/// ordering does not order the groups), and whether an entry anchored inside a CTE body caused it. Cleared by the next
+		/// <c>OrderBy</c>.
+		/// </summary>
+		internal void MarkOrderByDropped(bool inCte = false)
+		{
+			_orderByDrop = inCte ? OrderByDrop.DroppedInCte : OrderByDrop.Dropped;
+		}
+
+		/// <summary>
+		/// Whether <see cref="CurrentOrderBy"/> is the ordering a <c>GroupBy</c> kept from its source (see
+		/// <see cref="MarkOrderByKeptThroughGrouping"/>), so the source's ORDER BY repeats it. Cleared by the next <c>OrderBy</c>,
+		/// after which that ORDER BY is an earlier ordering the new one only resets.
+		/// </summary>
+		internal bool IsOrderByKeptThroughGrouping => _isOrderByKeptThroughGrouping;
+
+		/// <summary>
+		/// Records that the captured ordering is the one a <c>GroupBy</c> kept from its source.
+		/// </summary>
+		internal void MarkOrderByKeptThroughGrouping()
+		{
+			_isOrderByKeptThroughGrouping = true;
+		}
 
 		/// <summary>
 		/// Re-resolves each captured OrderBy body through <paramref name="context"/> so the bodies
@@ -137,30 +188,127 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		/// <summary>
 		/// Save the current OrderBy state and clear it so an independent sub-sequence build (subquery,
-		/// set-operation side, join inner, SelectMany collection) cannot pollute the outer state.
-		/// Caller disposes the returned scope to restore.
+		/// set-operation side, join inner, SelectMany collection, a lazily built CTE body) cannot pollute the outer state.
+		/// Caller disposes the returned scope to restore; a joined sequence then adds its own ordering
+		/// through <see cref="AppendJoinedOrderBy"/>. With <paramref name="publishOnDispose"/> the state built inside the scope
+		/// is put ahead of the restored one when the scope closes.
 		/// </summary>
-		internal IDisposable IsolateOrderBy()
+		internal IDisposable IsolateOrderBy(bool publishOnDispose = false)
 		{
-			var saved       = _currentOrderBy;
-			_currentOrderBy = null;
-			return new IsolateOrderByScope(this, saved);
+			var saved                     = _currentOrderBy;
+			var savedDrop                 = _orderByDrop;
+			var savedKept                 = _isOrderByKeptThroughGrouping;
+			_currentOrderBy               = null;
+			_orderByDrop                  = OrderByDrop.None;
+			_isOrderByKeptThroughGrouping = false;
+			_orderByScope                 = new IsolateOrderByScope(this, saved, savedDrop, savedKept, _orderByScope, publishOnDispose);
+			return _orderByScope;
+		}
+
+		IsolateOrderByScope? _orderByScope;
+
+		/// <summary>
+		/// The innermost open <see cref="IsolateOrderBy"/> scope, for <see cref="IsWithinOrderByScope"/>.
+		/// </summary>
+		internal IDisposable? CurrentOrderByScope => _orderByScope;
+
+		/// <summary>
+		/// Whether the current OrderBy state was opened inside <paramref name="scope"/> or is that scope itself.
+		/// </summary>
+		internal bool IsWithinOrderByScope(IDisposable? scope)
+		{
+			var current = _orderByScope;
+
+			while (current != null && !ReferenceEquals(current, scope))
+				current = current.Parent;
+
+			return scope == null || current != null;
+		}
+
+		/// <summary>
+		/// Builds a sequence joined to the current one (a join inner side, a SelectMany collection) under
+		/// <see cref="IsolateOrderBy"/>, returning the OrderBy state it captured for <see cref="AppendJoinedOrderBy"/>.
+		/// </summary>
+		internal BuildSequenceResult TryBuildJoinedSequence(BuildInfo buildInfo, out IReadOnlyList<(Expression expr, bool descending, Sql.NullsPosition nulls)>? orderBy)
+		{
+			using (IsolateOrderBy())
+			{
+				var result = TryBuildSequence(buildInfo);
+				orderBy = _currentOrderBy;
+				return result;
+			}
+		}
+
+		/// <inheritdoc cref="TryBuildJoinedSequence"/>
+		internal IBuildContext BuildJoinedSequence(BuildInfo buildInfo, out IReadOnlyList<(Expression expr, bool descending, Sql.NullsPosition nulls)>? orderBy)
+		{
+			using (IsolateOrderBy())
+			{
+				var context = BuildSequence(buildInfo);
+				orderBy = _currentOrderBy;
+				return context;
+			}
+		}
+
+		/// <summary>
+		/// Adds the OrderBy state captured while building a sequence joined to the current one (a join inner side,
+		/// a SelectMany collection) under <see cref="IsolateOrderBy"/>. Joined rows are ordered by the current sequence
+		/// first, or by the joined one first when <paramref name="joinedFirst"/> is set, as a right join enumerates it.
+		/// </summary>
+		internal void AppendJoinedOrderBy(IReadOnlyList<(Expression expr, bool descending, Sql.NullsPosition nulls)>? joined, bool joinedFirst)
+		{
+			if (joined is not { Count: > 0 })
+				return;
+
+			_currentOrderBy = _currentOrderBy is not { Count: > 0 } current
+				? [.. joined]
+				: joinedFirst
+					? [.. joined, .. current]
+					: [.. current, .. joined];
 		}
 
 		sealed class IsolateOrderByScope : IDisposable
 		{
 			readonly ExpressionBuilder                          _builder;
 			readonly List<(Expression expr, bool descending, Sql.NullsPosition nulls)>? _saved;
+			readonly OrderByDrop                                                        _savedDrop;
+			readonly bool                                                               _savedKept;
 
-			public IsolateOrderByScope(ExpressionBuilder builder, List<(Expression expr, bool descending, Sql.NullsPosition nulls)>? saved)
+			readonly bool                                                               _publishOnDispose;
+
+			public IsolateOrderByScope? Parent { get; }
+
+			public IsolateOrderByScope(ExpressionBuilder builder, List<(Expression expr, bool descending, Sql.NullsPosition nulls)>? saved, OrderByDrop savedDrop, bool savedKept, IsolateOrderByScope? parent, bool publishOnDispose)
 			{
-				_builder = builder;
-				_saved   = saved;
+				_builder          = builder;
+				_saved            = saved;
+				_savedDrop        = savedDrop;
+				_savedKept        = savedKept;
+				Parent            = parent;
+				_publishOnDispose = publishOnDispose;
 			}
 
 			public void Dispose()
 			{
-				_builder._currentOrderBy = _saved;
+				var built     = _builder._currentOrderBy;
+				var builtDrop = _builder._orderByDrop;
+				var builtKept = _builder._isOrderByKeptThroughGrouping;
+
+				_builder._orderByScope                 = Parent;
+				_builder._currentOrderBy               = _saved;
+				_builder._orderByDrop                  = _savedDrop;
+				_builder._isOrderByKeptThroughGrouping = _savedKept;
+
+				if (!_publishOnDispose)
+					return;
+
+				_builder.AppendJoinedOrderBy(built, joinedFirst: true);
+
+				if (builtDrop != OrderByDrop.None)
+					_builder._orderByDrop = builtDrop;
+
+				if (builtKept)
+					_builder.MarkOrderByKeptThroughGrouping();
 			}
 		}
 
