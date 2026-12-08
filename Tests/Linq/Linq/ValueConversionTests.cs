@@ -3284,7 +3284,7 @@ namespace Tests.Linq
 		// compares the stored text with a number.
 		sealed class ShortAsTextConverter() : ValueConverter<short, string>(
 			v => "v" + v.ToString(CultureInfo.InvariantCulture),
-			v => short.Parse(v.Substring(1), CultureInfo.InvariantCulture),
+			v => short.Parse(v.TrimStart('v'), CultureInfo.InvariantCulture),
 			false);
 
 		[Table]
