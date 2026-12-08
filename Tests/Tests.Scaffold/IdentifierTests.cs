@@ -91,12 +91,11 @@ namespace Tests.Scaffold
 				});
 
 			// suppression is emitted only for names that raise CS8981: mytable, sch, nested
-			var code = model.Source.Code;
+			var disables = model.Source.Code.Split("#pragma warning disable CS8981").Length - 1;
+			var restores = model.Source.Code.Split("#pragma warning restore CS8981").Length - 1;
 
-			Count("#pragma warning disable CS8981").ShouldBe(3);
-			Count("#pragma warning restore CS8981").ShouldBe(3);
-
-			int Count(string text) => code.Split(text).Length - 1;
+			disables.ShouldBe(3);
+			restores.ShouldBe(3);
 		}
 
 		[Test]
