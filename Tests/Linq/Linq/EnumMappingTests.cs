@@ -3330,7 +3330,7 @@ namespace Tests.Linq
 		[Table]
 		sealed class CastToEnumTable
 		{
-			[PrimaryKey]                                       public int                  Id       { get; set; }
+			[PrimaryKey]                                       public int                   Id       { get; set; }
 			[Column(DataType = DataType.VarChar, Length = 10)] public ByteBackedStringEnum  ByteEnum { get; set; }
 			[Column(DataType = DataType.VarChar, Length = 10)] public ByteBackedStringEnum? Nullable { get; set; }
 			[Column(DataType = DataType.VarChar, Length = 10)] public IntBackedStringEnum   IntEnum  { get; set; }
