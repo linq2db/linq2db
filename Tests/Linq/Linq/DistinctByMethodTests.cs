@@ -2401,6 +2401,43 @@ namespace Tests.Linq
 
 			AssertQuery(query);
 		}
+
+		// Unpivot over several columns is a UNION ALL, which has no order of its own, as for Concat.
+		[ThrowsForProvider(typeof(LinqToDBException), ErrorMessage = ErrorHelper.Error_DistinctByRequiresOrderBy)]
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/6197")]
+		public void DistinctByAfterUnpivotOfOrderedSourceRequiresOrderBy([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Child
+				.OrderByDescending(c => c.ChildID)
+				.Unpivot((row, name, value) => new { row.ChildID, Name = name, Value = value }, c => c.ParentID, c => c.ChildID)
+				.DistinctBy(x => x.Name);
+
+			query.ToList();
+		}
+
+		// AssertQuery cannot run Unpivot.
+		[ThrowsCannotBeConverted([TestProvName.AllNativeAccess, ProviderName.SqlCe, TestProvName.AllSybase, TestProvName.AllMySql57, TestProvName.AllFirebirdLess3])]
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/6197")]
+		public void DistinctByAfterSingleColumnUnpivotKeepsSourceOrder([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var result = db.Child
+				.OrderByDescending(c => c.ChildID)
+				.Unpivot((row, name, value) => new { row.ChildID, Value = value }, c => c.ParentID)
+				.DistinctBy(x => x.Value)
+				.ToList();
+
+			var expected = Child
+				.OrderByDescending(c => c.ChildID)
+				.Select(c => new { c.ChildID, Value = c.ParentID })
+				.DistinctBy(x => x.Value)
+				.ToList();
+
+			result.ShouldBe(expected);
+		}
 	}
 }
 
