@@ -3300,5 +3300,57 @@ namespace Tests.Linq
 				}
 			}
 		}
+
+		enum Issue6544ByteEnum : byte
+		{
+			[MapValue("A")] A = 1,
+			[MapValue("B")] B = 2,
+		}
+
+		enum Issue6544IntEnum
+		{
+			[MapValue("A")] A = 1,
+			[MapValue("B")] B = 2,
+		}
+
+		[Table]
+		sealed class Issue6544Table
+		{
+			[PrimaryKey]                                       public int               Id { get; set; }
+			[Column(DataType = DataType.VarChar, Length = 10)] public Issue6544ByteEnum B  { get; set; }
+			[Column(DataType = DataType.VarChar, Length = 10)] public Issue6544IntEnum  I  { get; set; }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6544")]
+		public void MapValueEnumComparedWithCastIntVariable([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(new[]
+			{
+				new Issue6544Table { Id = 1, B = Issue6544ByteEnum.A, I = Issue6544IntEnum.A },
+				new Issue6544Table { Id = 2, B = Issue6544ByteEnum.B, I = Issue6544IntEnum.B },
+			});
+
+			var  i = 2;
+			int? n = 2;
+			byte b = 2;
+
+			using (Assert.EnterMultipleScope())
+			{
+				Assert.That(tb.Count(x => x.B == (Issue6544ByteEnum)i), Is.EqualTo(1));
+				Assert.That(tb.Count(x => x.B != (Issue6544ByteEnum)i), Is.EqualTo(1));
+				Assert.That(tb.Count(x => (Issue6544ByteEnum)i == x.B), Is.EqualTo(1));
+				Assert.That(tb.Count(x => x.B == (Issue6544ByteEnum)b), Is.EqualTo(1));
+				Assert.That(tb.Count(x => x.B == (Issue6544ByteEnum?)n), Is.EqualTo(1));
+				Assert.That(tb.Count(x => x.Id == 2 && x.B == (Issue6544ByteEnum)i), Is.EqualTo(1));
+
+				Assert.That(tb.Count(x => x.I == (Issue6544IntEnum)i), Is.EqualTo(1));
+				Assert.That(tb.Count(x => x.I == (Issue6544IntEnum)b), Is.EqualTo(1));
+				Assert.That(tb.Count(x => x.I == (Issue6544IntEnum?)n), Is.EqualTo(1));
+			}
+
+			i = 1;
+			Assert.That(tb.Where(x => x.B == (Issue6544ByteEnum)i).Select(x => x.Id).ToList(), Is.EqualTo(new[] { 1 }));
+		}
 	}
 }

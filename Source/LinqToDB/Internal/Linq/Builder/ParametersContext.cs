@@ -301,10 +301,16 @@ namespace LinqToDB.Internal.Linq.Builder
 						providerValueGetter = Expression.Convert(providerValueGetter, valueType);
 					}
 
-					if (updateType && paramDataType.SystemType.UnwrapNullableType() != paramType.UnwrapNullableType() && paramType != typeof(object))
+					// A value cast to the column's own type, such as (Enum)intVariable, is typed by the cast, not by the
+					// operand under it: typing it by the operand would skip the column's mapping (#6544).
+					var typeForUpdate = valueType.UnwrapNullableType() == columnDescriptor.MemberType.UnwrapNullableType()
+						? valueType
+						: paramType;
+
+					if (updateType && paramDataType.SystemType.UnwrapNullableType() != typeForUpdate.UnwrapNullableType() && typeForUpdate != typeof(object))
 					{
-						var newType = mappingSchema.GetDbDataType(paramType);
-						if (!newType.EqualsDbOnly(SqlDataType.MakeUndefined(paramType).Type))
+						var newType = mappingSchema.GetDbDataType(typeForUpdate);
+						if (!newType.EqualsDbOnly(SqlDataType.MakeUndefined(typeForUpdate).Type))
 							paramDataType = newType;
 					}
 

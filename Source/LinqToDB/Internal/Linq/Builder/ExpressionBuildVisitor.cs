@@ -5495,7 +5495,15 @@ namespace LinqToDB.Internal.Linq.Builder
 				case ExpressionType.Convert:
 				case ExpressionType.ConvertChecked:
 				{
-					value = ((UnaryExpression)value).Operand;
+					var valueOperand = ((UnaryExpression)value).Operand;
+
+					// A cast to the enum, such as (Enum)intVariable, is kept: the value has to go through the enum's
+					// mapping like any other value of the column's type, not be sent as the number under it (#6544).
+					if (value.Type.UnwrapNullableType() != type.UnwrapNullableType()
+					    || valueOperand.Type.UnwrapNullableType() == type.UnwrapNullableType())
+					{
+						value = valueOperand;
+					}
 
 					SqlPlaceholderExpression? leftPlaceholder;
 					SqlPlaceholderExpression? rightPlaceholder;
