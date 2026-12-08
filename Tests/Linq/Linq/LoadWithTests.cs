@@ -1215,7 +1215,9 @@ namespace Tests.Linq
 				.ToList();
 
 			parents.Count.ShouldBe(Parent.Count());
-			parents.Sum(p => p.Children.Count()).ShouldBe(Child.Count());
+			parents
+				.Sum(p => p.Children.Count())
+				.ShouldBe(Child.Count());
 
 			// The association's query reads ParentID, which this Distinct does not select: the collection is left unloaded.
 			var withoutKey = db.GetTable<ParentWithLinkedChildren>()
