@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Linq;
 
 using LinqToDB;
@@ -221,6 +221,71 @@ namespace Tests.Linq
 
 			result.Select(r => r.Min).ShouldBe(new bool?[] { null, null, false, false, false });
 			result.Select(r => r.Max).ShouldBe(new bool?[] { null, null, true,  true,  true  });
+		}
+
+		// No rows left by the filter: NULL from the database reads as false for bool, the default value, and as null for bool?.
+		[Test]
+		public void MinMaxBooleanNoRows([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var result =
+			(
+				from t in table
+				select new
+				{
+					t.Id,
+					Min         = Sql.Window.Min(t.BoolValue,         w => w.Filter(t.Id < 0).PartitionBy(t.CategoryId)),
+					Max         = Sql.Window.Max(t.BoolValue,         w => w.Filter(t.Id < 0).PartitionBy(t.CategoryId)),
+					NullableMin = Sql.Window.Min(t.NullableBoolValue, w => w.Filter(t.Id < 0).PartitionBy(t.CategoryId)),
+					NullableMax = Sql.Window.Max(t.NullableBoolValue, w => w.Filter(t.Id < 0).PartitionBy(t.CategoryId)),
+				}
+			).ToList();
+
+			result.Count.ShouldBe(data.Length);
+
+			foreach (var row in result)
+			{
+				row.Min        .ShouldBeFalse();
+				row.Max        .ShouldBeFalse();
+				row.NullableMin.ShouldBeNull();
+				row.NullableMax.ShouldBeNull();
+			}
+		}
+
+		// The result is a boolean value for the outer query too, where it is used as a predicate.
+		[Test]
+		public void MinMaxBooleanInOuterPredicate([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var query =
+				from t in table
+				select new
+				{
+					t.Id,
+					Max         = Sql.Window.Max(t.BoolValue,         w => w.PartitionBy(t.CategoryId)),
+					NullableMin = Sql.Window.Min(t.NullableBoolValue, w => w.PartitionBy(t.CategoryId)),
+				};
+
+			var result = query.AsSubQuery().Where(r => r.Max && r.NullableMin == false).Select(r => r.Id).ToList();
+
+			var expected =
+			(
+				from d in data
+				let grp = data.Where(g => g.CategoryId == d.CategoryId).ToList()
+				where grp.Max(g => g.BoolValue) && grp.Min(g => g.NullableBoolValue) == false
+				select d.Id
+			).ToList();
+
+			expected.ShouldNotBeEmpty();
+			result.OrderBy(id => id).ShouldBe(expected.OrderBy(id => id));
 		}
 
 		sealed class MinMaxBoolEntity

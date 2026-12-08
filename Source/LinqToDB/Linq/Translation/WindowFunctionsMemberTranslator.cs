@@ -1427,13 +1427,17 @@ namespace LinqToDB.Linq.Translation
 
 					arguments[0] = new SqlFunctionArgument(folded, arguments[0].Modifier);
 				},
-				// bool? is read back as a boolean value: a NULL int has no conversion to bool? in the reader
-				transform: isNullable
-					? f => factory.Condition(
-						factory.IsNull(f),
-						factory.Null(dbDataType),
-						factory.Condition(factory.Equal(f, factory.Value(intType, 1)), factory.Value(dbDataType, true), factory.Value(dbDataType, false)))
-					: null);
+				// The result is turned back into a boolean value in SQL, not by the reader: it can be used as a predicate
+				// in an outer query, and NULL (bool? over NULLs; no rows in the frame or after FILTER) needs no
+				// int to boolean conversion of NULL in the reader. For bool, NULL reads as false, the default value.
+				transform: f =>
+				{
+					var value = factory.Condition(factory.Equal(f, factory.Value(intType, 1)), factory.Value(dbDataType, true), factory.Value(dbDataType, false));
+
+					return isNullable
+						? factory.Condition(factory.IsNull(f), factory.Null(dbDataType), value)
+						: value;
+				});
 		}
 
 		// Sample standard deviation. STDDEV on Oracle/DuckDB/PostgreSQL; STDEV on SQL Server / Sybase. Override per provider.

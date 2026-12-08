@@ -2227,7 +2227,7 @@ namespace LinqToDB
 		/// Returns the minimum value within the window frame. Numeric arguments bind to the dedicated overloads.
 		/// </summary>
 		/// <remarks>
-		/// <para>The argument is passed to <c>MIN</c> as is, so its type must be one the database accepts there (for example, SQL Server and PostgreSQL have no <c>MIN</c> over their boolean types).</para>
+		/// <para>The argument is passed to <c>MIN</c> as is, so its type must be one the database accepts there (for example, PostgreSQL has no <c>MIN</c> over <c>uuid</c>). A <see langword="bool"/> / <c>bool?</c> argument is the exception: where the database has no <c>MIN</c> over its boolean type, the values are compared as 1 / 0 (<see langword="false"/> is less than <see langword="true"/>, NULL stays NULL) and the result is turned back into a boolean value.</para>
 		/// <para><b>Syntax:</b> <c>Sql.Window.Min(expr, f =&gt; f.[Distinct()][.Filter(...)][.PartitionBy(...)][.OrderBy(...)][.RowsBetween|RangeBetween...])</c></para>
 		/// <para><b>C# usage:</b></para>
 		/// <code>
@@ -2684,7 +2684,7 @@ namespace LinqToDB
 		/// Returns the maximum value within the window frame. Numeric arguments bind to the dedicated overloads.
 		/// </summary>
 		/// <remarks>
-		/// <para>The argument is passed to <c>MAX</c> as is, so its type must be one the database accepts there (for example, SQL Server and PostgreSQL have no <c>MAX</c> over their boolean types).</para>
+		/// <para>The argument is passed to <c>MAX</c> as is, so its type must be one the database accepts there (for example, PostgreSQL has no <c>MAX</c> over <c>uuid</c>). A <see langword="bool"/> / <c>bool?</c> argument is the exception: where the database has no <c>MAX</c> over its boolean type, the values are compared as 1 / 0 (<see langword="false"/> is less than <see langword="true"/>, NULL stays NULL) and the result is turned back into a boolean value.</para>
 		/// <para><b>Syntax:</b> <c>Sql.Window.Max(expr, f =&gt; f.[Distinct()][.Filter(...)][.PartitionBy(...)][.OrderBy(...)][.RowsBetween|RangeBetween...])</c></para>
 		/// <para><b>C# usage:</b></para>
 		/// <code>
