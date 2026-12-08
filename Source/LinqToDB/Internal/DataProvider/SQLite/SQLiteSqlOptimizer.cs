@@ -34,15 +34,15 @@ namespace LinqToDB.Internal.DataProvider.SQLite
 
 				case QueryType.Update :
 				{
-					// both paths: GetAlternativeUpdate (SQLite before 3.33) does not drop it
-					RemoveUpdateOrderByWithoutLimit((SqlUpdateStatement)statement);
-
 					if (SqlProviderFlags.IsUpdateFromSupported)
 					{
 						statement = GetAlternativeUpdatePostgreSqlite((SqlUpdateStatement)statement, dataOptions, mappingSchema);
 					}
 					else
 					{
+						// SQLite before 3.33: GetAlternativeUpdate does not drop ORDER BY, the path above does
+						RemoveUpdateOrderByWithoutLimit((SqlUpdateStatement)statement);
+
 						statement = GetAlternativeUpdate((SqlUpdateStatement)statement, dataOptions, mappingSchema);
 					}
 
