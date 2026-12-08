@@ -459,8 +459,7 @@ namespace Tests.xUpdate
 				// PostgreSQL before 9.5 and DuckDB fall through: FlattenRowConstructors repeats the sub-query per setter.
 				// Informix/Firebird5 fall through: both now build valid SQL (FlattenRowConstructors
 				// puts the row subquery's OUTER joins inside per-setter scalar subqueries, which both
-				// accept), but their shapes differ (Informix keeps an EXISTS filter) enough that a
-				// shape assertion isn't meaningful here.
+				// accept), but their shapes differ enough that a shape assertion isn't meaningful here.
 			}
 		}
 
@@ -819,6 +818,39 @@ namespace Tests.xUpdate
 
 			DumpFlagTargets(targets)
 				.ShouldBe(["1:False:False:small", "2:False:True:-", "3:True:False:large"]);
+		}
+
+		// A second source next to a row setter whose sub-query starts from a table and reads the target in a LEFT JOIN.
+		// Expanded into one sub-query per column, the sub-query must not stay behind as a join: the UPDATE's FROM cannot
+		// read the target on PostgreSQL before 9.5 and DuckDB.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/6553")]
+		[ThrowsForProvider("DuckDB.NET.Data.DuckDBException", TestProvName.AllDuckDB, ErrorMessage = "Non-inner join on correlated columns not supported")]
+		public void UpdateFromSubqueryRowWithSecondSource([IncludeDataSources(true, ProviderName.DB2, TestProvName.AllSQLite, TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL, TestProvName.AllInformix, TestProvName.AllFirebird, TestProvName.AllDuckDB)] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var targets = db.CreateLocalTable(FlagTargets);
+			using var sources = db.CreateLocalTable(FlagSources);
+
+			var query =
+				from t in targets
+				from j in sources.InnerJoin(j => j.Code == t.Code && j.Id != 11)
+				select new { t, j };
+
+			query
+				.Set(
+					x => Sql.Row(x.t.Message, x.t.Code),
+					x => (
+						from s in sources
+						from k in sources.LeftJoin(k => k.Code == x.t.Code && k.Id != 11)
+						where s.Id == 10
+						select Sql.Row(k.Id > 11 ? "large" : "small", s.Code)
+					)
+					.Single())
+				.Set(x => x.t.Skip, x => x.j.Id > 11)
+				.Update();
+
+			DumpFlagTargets(targets)
+				.ShouldBe(["1:True:False:small", "2:False:True:-", "3:True:True:large"]);
 		}
 
 		// Two setters read columns of the `let`, the OUTPUT clause reads another of its columns, so the two cannot be

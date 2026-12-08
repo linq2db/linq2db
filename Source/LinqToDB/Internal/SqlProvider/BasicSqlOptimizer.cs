@@ -1445,8 +1445,7 @@ namespace LinqToDB.Internal.SqlProvider
 		// Expands `SET (c1, c2, ...) = <rhs>` setters into individual `c_i = v_i` setters when
 		// the provider doesn't support the rhs shape natively. Two rhs shapes are handled:
 		//   - SelectQuery  → flattened when the provider lacks RowFeature.Update (subquery rhs).
-		//                    The subquery is re-attached as OUTER APPLY so column references
-		//                    stay resolvable.
+		//                    Every column gets its own copy of the subquery.
 		//   - SqlRowExpression → flattened when the provider lacks RowFeature.UpdateLiteral
 		//                        (literal row rhs).
 		// Shapes the provider supports natively are left alone. Any other shape is a logic
@@ -1503,13 +1502,7 @@ namespace LinqToDB.Internal.SqlProvider
 						}
 					}
 
-					// An UPDATE without FROM stays so: as its only source the sub-query would filter the updated rows.
-					if (!updateStatement.SelectQuery.HasNoTables && !updateStatement.SelectQuery.HasElement(updateSubquery))
-					{
-						updateStatement.SelectQuery.From.Tables[^1].Joins.Add(new SqlJoinedTable(JoinType.OuterApply, updateSubquery, null, false));
-					}
-
-					// optimize apply
+					// the dropped columns can leave joins unused
 					OptimizeQueries(updateStatement, updateStatement, dataOptions, mappingSchema, evaluationContext);
 				}
 				else if (item.Expression is SqlRowExpression updateRow && updateRow.Values.Length == row.Values.Length)
