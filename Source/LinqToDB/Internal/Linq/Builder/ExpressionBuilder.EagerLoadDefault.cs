@@ -225,6 +225,11 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			public object CreateCombinedSource(QueryBatchStreamCursor cursor, int stepIndex, IDataContext dataContext, IQueryExpressions expressions, SqlCommandExecutionContext context)
 				=> new CombinedQueryBatchStreamSource<T>(cursor, stepIndex, query, dataContext, expressions, context);
+
+			public override IEnumerable<SqlStatement> GetStatements()
+			{
+				return [query.QueryInfo.Statement];
+			}
 		}
 
 		// A detached child is a standalone single-statement SELECT (no per-master correlation) whose whole result
@@ -264,6 +269,11 @@ namespace LinqToDB.Internal.Linq.Builder
 			public async Task<object> MaterializeFromReaderAsync(IDataContext dataContext, IQueryExpressions expressions, SqlCommandExecutionContext? context, DbDataReader dataReader, CancellationToken cancellationToken)
 			{
 				return await query.GetResultFromReader!(dataContext, expressions, context, dataReader).ToListAsync(cancellationToken).ConfigureAwait(false);
+			}
+
+			public override IEnumerable<SqlStatement> GetStatements()
+			{
+				return [query.QueryInfo.Statement];
 			}
 		}
 
@@ -317,6 +327,11 @@ namespace LinqToDB.Internal.Linq.Builder
 			public override void GetUsedParametersAndValues(ICollection<SqlParameter> parameters, ICollection<SqlValue> values)
 			{
 				QueryHelper.CollectParametersAndValues(query.QueryInfo.Statement, parameters, values);
+			}
+
+			public override IEnumerable<SqlStatement> GetStatements()
+			{
+				return [query.QueryInfo.Statement];
 			}
 		}
 	}
