@@ -3344,6 +3344,15 @@ namespace Tests.Linq
 			];
 		}
 
+		// CastToEnumTable.ByName is a VARCHAR column: without the string mapping NameStoredEnum is written as an Int32
+		// parameter typed Varchar, which PostgreSQL rejects over LinqService
+		static MappingSchema CastToEnumSchema()
+		{
+			var ms = new MappingSchema();
+			ms.SetDefaultFromEnumType(typeof(NameStoredEnum), typeof(string));
+			return ms;
+		}
+
 		static int[] Ids(ITable<CastToEnumTable> table, Expression<Func<CastToEnumTable, bool>> predicate)
 		{
 			return table.Where(predicate).OrderBy(x => x.Id).Select(x => x.Id).ToArray();
@@ -3352,7 +3361,7 @@ namespace Tests.Linq
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6544")]
 		public void MapValueEnumComparedWithCastNumber([DataSources] string context)
 		{
-			using var db = GetDataContext(context);
+			using var db = GetDataContext(context, CastToEnumSchema());
 			using var tb = db.CreateLocalTable(CastToEnumTable.Data);
 
 			var   i    = 2;
@@ -3391,7 +3400,7 @@ namespace Tests.Linq
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6544")]
 		public void MapValueEnumComparedWithCastNumberReadsNewValue([DataSources] string context)
 		{
-			using var db = GetDataContext(context);
+			using var db = GetDataContext(context, CastToEnumSchema());
 			using var tb = db.CreateLocalTable(CastToEnumTable.Data);
 
 			// the second and third runs take the query from the cache
@@ -3411,10 +3420,7 @@ namespace Tests.Linq
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6544")]
 		public void EnumWithoutMapValueComparedWithCastNumber([DataSources] string context)
 		{
-			var ms = new MappingSchema();
-			ms.SetDefaultFromEnumType(typeof(NameStoredEnum), typeof(string));
-
-			using var db = GetDataContext(context, ms);
+			using var db = GetDataContext(context, CastToEnumSchema());
 			using var tb = db.CreateLocalTable(CastToEnumTable.Data);
 
 			var   i = 2;
@@ -3431,6 +3437,37 @@ namespace Tests.Linq
 
 			Ids(tb, x => x.ByName == (NameStoredEnum)i).ShouldBe([2]);
 			Ids(tb, x => x.ByName != (NameStoredEnum)i).ShouldBe([1]);
+		}
+
+		[Table]
+		sealed class CastToEnumInsertTable
+		{
+			[PrimaryKey]                                       public int                   Id       { get; set; }
+			[Column(DataType = DataType.VarChar, Length = 10)] public ByteBackedStringEnum  ByteEnum { get; set; }
+			[Column(DataType = DataType.VarChar, Length = 10)] public ByteBackedStringEnum? Nullable { get; set; }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6544")]
+		public void MapValueEnumInsertedFromCastNumber([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable<CastToEnumInsertTable>();
+
+			var  i    = 2;
+			int? n    = 2;
+			int? none = null;
+
+			tb.Insert(() => new CastToEnumInsertTable { Id = 1, ByteEnum = (ByteBackedStringEnum)i, Nullable = (ByteBackedStringEnum?)n });
+			tb.Insert(() => new CastToEnumInsertTable { Id = 2, ByteEnum = (ByteBackedStringEnum)i, Nullable = (ByteBackedStringEnum?)none });
+
+			tb.Count(x => x.ByteEnum == ByteBackedStringEnum.B && x.Nullable == ByteBackedStringEnum.B).ShouldBe(1);
+
+			var rows = tb.OrderBy(x => x.Id).ToArray();
+
+			rows[0].ByteEnum.ShouldBe(ByteBackedStringEnum.B);
+			rows[0].Nullable.ShouldBe(ByteBackedStringEnum.B);
+			rows[1].ByteEnum.ShouldBe(ByteBackedStringEnum.B);
+			rows[1].Nullable.ShouldBeNull();
 		}
 	}
 }
