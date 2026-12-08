@@ -141,8 +141,8 @@ namespace LinqToDB.Internal.DataProvider
 					item,
 					options.TableName    ?? table.TableName,
 					options.DatabaseName ?? table.DatabaseName ?? "",
-					options.SchemaName   ?? table.SchemaName ?? "",
-					options.ServerName   ?? table.ServerName ?? "",
+					options.SchemaName   ?? table.SchemaName   ?? "",
+					options.ServerName   ?? table.ServerName   ?? "",
 					options.TableOptions.Or(table.TableOptions));
 
 				rowsCopied.RowsCopied++;
@@ -181,8 +181,8 @@ namespace LinqToDB.Internal.DataProvider
 						item,
 						options.TableName    ?? table.TableName,
 						options.DatabaseName ?? table.DatabaseName ?? "",
-						options.SchemaName   ?? table.SchemaName ?? "",
-						options.ServerName   ?? table.ServerName ?? "",
+						options.SchemaName   ?? table.SchemaName   ?? "",
+						options.ServerName   ?? table.ServerName   ?? "",
 						options.TableOptions.Or(table.TableOptions),
 						cancellationToken)
 					.ConfigureAwait(false);

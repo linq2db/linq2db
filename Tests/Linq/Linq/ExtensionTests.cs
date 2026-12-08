@@ -313,14 +313,23 @@ namespace Tests.Linq
 			using var db = GetDataConnection(context);
 			using var tb = db.CreateLocalTable<BulkCopyPlainNames>();
 
-			var reset   = db.GetTable<BulkCopyMappedNames>().DatabaseName(null).SchemaName(null).ServerName(null);
+			var reset = db.GetTable<BulkCopyMappedNames>()
+				.DatabaseName(null)
+				.SchemaName(null)
+				.ServerName(null);
+
 			var options = new BulkCopyOptions { BulkCopyType = copyType };
 
 			reset.BulkCopy(options, [new BulkCopyMappedNames { Id = 1, Value = 1 }]);
 			await reset.BulkCopyAsync(options, [new BulkCopyMappedNames { Id = 2, Value = 2 }]);
 			await reset.BulkCopyAsync(options, AsAsync([new BulkCopyMappedNames { Id = 3, Value = 3 }]));
 
-			tb.OrderBy(r => r.Id).Select(r => r.Id).ToArray().ShouldBe([1, 2, 3]);
+			var ids = tb
+				.OrderBy(r => r.Id)
+				.Select(r => r.Id)
+				.ToArray();
+
+			ids.ShouldBe([1, 2, 3]);
 
 			static async IAsyncEnumerable<BulkCopyMappedNames> AsAsync(BulkCopyMappedNames[] items)
 			{
@@ -329,6 +338,70 @@ namespace Tests.Linq
 					await Task.Yield();
 					yield return item;
 				}
+			}
+		}
+
+		// the table CreateTable returns has the name the table was created with, not the mapped one
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6614")]
+		public async Task CreateTableWithEmptyNamesOverMappedNames([DataSources(false)] string context)
+		{
+			using var db = GetDataConnection(context);
+
+			db.DropTable<BulkCopyPlainNames>(throwExceptionIfNotExists: false);
+
+			try
+			{
+				var created = db.CreateTable<BulkCopyMappedNames>(schemaName: "", databaseName: "", serverName: "");
+
+				created.SchemaName.ShouldBeNull();
+				created.DatabaseName.ShouldBeNull();
+				created.ServerName.ShouldBeNull();
+
+				created.Insert(() => new BulkCopyMappedNames { Id = 1 });
+				created.DropTable();
+
+				var createdAsync = await db.CreateTableAsync<BulkCopyMappedNames>(schemaName: "", databaseName: "", serverName: "");
+
+				createdAsync.SchemaName.ShouldBeNull();
+				createdAsync.DatabaseName.ShouldBeNull();
+				createdAsync.ServerName.ShouldBeNull();
+
+				createdAsync.Insert(() => new BulkCopyMappedNames { Id = 1 });
+				await createdAsync.DropTableAsync();
+			}
+			finally
+			{
+				db.DropTable<BulkCopyPlainNames>(throwExceptionIfNotExists: false);
+			}
+		}
+
+		// ITable<T>.DropTable drops the table the query source names, not the mapped one
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6449")]
+		public async Task DropTableAfterResettingMappedNames([DataSources(false)] string context)
+		{
+			using var db = GetDataConnection(context);
+
+			var reset = db.GetTable<BulkCopyMappedNames>()
+				.DatabaseName(null)
+				.SchemaName(null)
+				.ServerName(null);
+
+			db.DropTable<BulkCopyPlainNames>(throwExceptionIfNotExists: false);
+
+			try
+			{
+				db.CreateTable<BulkCopyPlainNames>();
+				reset.DropTable();
+
+				// fails when the table above is still there
+				db.CreateTable<BulkCopyPlainNames>();
+				await reset.DropTableAsync();
+
+				db.CreateTable<BulkCopyPlainNames>();
+			}
+			finally
+			{
+				db.DropTable<BulkCopyPlainNames>(throwExceptionIfNotExists: false);
 			}
 		}
 	}
