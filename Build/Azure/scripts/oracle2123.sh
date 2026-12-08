@@ -2,10 +2,13 @@
 
 . "$(dirname "$0")/ci-setvar.sh"
 . "$(dirname "$0")/docker-liveness.sh"
+. "$(dirname "$0")/docker-pull.sh"
 ci_setvar TZ CET
 
 # Oracle 21c (host port 1521) and 23c (host port 1522) run as concurrent lanes in one job.
+pull_image container-registry.oracle.com/database/express:21.3.0-xe
 docker run -d --name oracle21 -e ORACLE_PWD=oracle -p 1521:1521 container-registry.oracle.com/database/express:21.3.0-xe
+pull_image container-registry.oracle.com/database/free:23.2.0.0
 docker run -d --name oracle23 -e ORACLE_PWD=oracle -p 1522:1521 container-registry.oracle.com/database/free:23.2.0.0
 docker ps -a
 
