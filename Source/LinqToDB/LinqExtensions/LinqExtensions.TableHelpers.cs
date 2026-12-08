@@ -57,7 +57,7 @@ namespace LinqToDB
 		/// </summary>
 		/// <typeparam name="T">Table record mapping class.</typeparam>
 		/// <param name="table">Table-like query source.</param>
-		/// <param name="name">Name of database. <see langword="null"/> or empty string removes database name from table name.</param>
+		/// <param name="name">Name of database, or <see langword="null"/> or an empty string to remove the database name from the table name, including one set by the mapping.</param>
 		/// <returns>Table-like query source with new database name.</returns>
 		[LinqTunnel]
 		[Pure]
@@ -77,7 +77,7 @@ namespace LinqToDB
 		/// </summary>
 		/// <typeparam name="T">Table record mapping class.</typeparam>
 		/// <param name="table">Table-like query source.</param>
-		/// <param name="name">Name of linked server. <see langword="null"/> or empty string removes linked server name from table name.</param>
+		/// <param name="name">Name of linked server, or <see langword="null"/> or an empty string to remove the linked server name from the table name, including one set by the mapping.</param>
 		/// <returns>Table-like query source with new linked server name.</returns>
 		[LinqTunnel]
 		[Pure]
@@ -97,7 +97,7 @@ namespace LinqToDB
 		/// </summary>
 		/// <typeparam name="T">Table record mapping class.</typeparam>
 		/// <param name="table">Table-like query source.</param>
-		/// <param name="name">Name of owner/schema. <see langword="null"/> or empty string removes owner/schema name from table name.</param>
+		/// <param name="name">Name of owner/schema, or <see langword="null"/> or an empty string to remove the owner/schema name from the table name, including one set by the mapping.</param>
 		/// <returns>Table-like query source with new owner/schema name.</returns>
 		[LinqTunnel]
 		[Pure]
