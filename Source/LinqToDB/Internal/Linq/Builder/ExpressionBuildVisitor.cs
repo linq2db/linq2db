@@ -5310,7 +5310,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			var operandType = conversion.Operand.Type.UnwrapNullableType();
 			var widenedType = conversion.Type.UnwrapNullableType();
 
-			if (operandType == widenedType || !IsIntegerType(operandType) || !IsIntegerType(widenedType) || !Builder.CanBeEvaluatedOnClient(value))
+			if (operandType == widenedType || !IsNonEnumInteger(operandType) || !IsNonEnumInteger(widenedType) || !Builder.CanBeEvaluatedOnClient(value))
 				return false;
 
 			var descriptor = SuggestColumnDescriptor(conversion.Operand).Descriptor;
@@ -5326,9 +5326,8 @@ namespace LinqToDB.Internal.Linq.Builder
 			return true;
 		}
 
-		internal static bool IsIntegerType(Type type) => !type.IsEnum && Type.GetTypeCode(type) is
-			TypeCode.SByte or TypeCode.Byte  or TypeCode.Int16  or TypeCode.UInt16 or
-			TypeCode.Int32 or TypeCode.UInt32 or TypeCode.Int64 or TypeCode.UInt64;
+		// an enum reports the type code of its underlying type
+		internal static bool IsNonEnumInteger(Type type) => type is { IsEnum: false, IsIntegerType: true };
 
 		// restores original types, lost due to C# compiler optimizations
 		// e.g. see https://github.com/linq2db/linq2db/issues/2041

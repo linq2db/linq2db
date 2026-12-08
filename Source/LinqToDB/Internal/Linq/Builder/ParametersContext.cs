@@ -421,7 +421,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			var modelType = columnDescriptor.ValueConverter.ToProviderExpression.Parameters[0].Type.UnwrapNullableType();
 			var valueType = valueGetter.Type.UnwrapNullableType();
 
-			if (modelType == valueType || !ExpressionBuildVisitor.IsIntegerType(modelType) || !ExpressionBuildVisitor.IsIntegerType(valueType))
+			if (modelType == valueType || !ExpressionBuildVisitor.IsNonEnumInteger(modelType) || !ExpressionBuildVisitor.IsNonEnumInteger(valueType))
 				return false;
 
 			valueGetter = Expression.ConvertChecked(valueGetter, valueGetter.Type.IsNullableType ? modelType.MakeNullable() : modelType);

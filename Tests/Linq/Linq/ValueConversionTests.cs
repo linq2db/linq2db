@@ -3305,23 +3305,39 @@ namespace Tests.Linq
 				new WidenedShortAsText { Id = 2, T = 5, N = null },
 			});
 
-			short s3 = 3;
-			int   i3 = 3;
-			long  l3 = 3;
-			int?  n3 = 3;
+			short s3  = 3;
+			int   i3  = 3;
+			long  l3  = 3;
+			int?  n3  = 3;
+			uint  u3  = 3;
+			long? nl  = null;
+			long  big = short.MaxValue + 1L;
 
 			using (Assert.EnterMultipleScope())
 			{
-				Assert.That(tb.Count(x => x.T == s3), Is.EqualTo(1), "short");
-				Assert.That(tb.Count(x => x.T == i3), Is.EqualTo(1), "int");
-				Assert.That(tb.Count(x => x.T == l3), Is.EqualTo(1), "long");
-				Assert.That(tb.Count(x => x.T == n3), Is.EqualTo(1), "int?");
-				Assert.That(tb.Count(x => x.T == 3L), Is.EqualTo(1), "long constant");
-				Assert.That(tb.Count(x => l3 == x.T), Is.EqualTo(1), "long, reversed");
-				Assert.That(tb.Count(x => x.T != l3), Is.EqualTo(1), "long, not equal");
-				Assert.That(tb.Count(x => x.N == i3), Is.EqualTo(1), "nullable column, int");
-				Assert.That(tb.Count(x => x.N == l3), Is.EqualTo(1), "nullable column, long");
-				Assert.That(tb.Count(x => x.N == n3), Is.EqualTo(1), "nullable column, int?");
+				Assert.That(tb.Count(x => x.T == s3),        Is.EqualTo(1), "short");
+				Assert.That(tb.Count(x => x.T == i3),        Is.EqualTo(1), "int");
+				Assert.That(tb.Count(x => x.T == l3),        Is.EqualTo(1), "long");
+				Assert.That(tb.Count(x => x.T == n3),        Is.EqualTo(1), "int?");
+				Assert.That(tb.Count(x => x.T == u3),        Is.EqualTo(1), "uint");
+				Assert.That(tb.Count(x => x.T == 3L),        Is.EqualTo(1), "long constant");
+				Assert.That(tb.Count(x => l3 == x.T),        Is.EqualTo(1), "long, reversed");
+				Assert.That(tb.Count(x => x.T != l3),        Is.EqualTo(1), "long, not equal");
+				Assert.That(tb.Count(x => (long)x.T == l3),  Is.EqualTo(1), "long, explicit cast");
+				Assert.That(tb.Count(x => x.N == i3),        Is.EqualTo(1), "nullable column, int");
+				Assert.That(tb.Count(x => x.N == l3),        Is.EqualTo(1), "nullable column, long");
+				Assert.That(tb.Count(x => x.N == n3),        Is.EqualTo(1), "nullable column, int?");
+				Assert.That(tb.Count(x => x.N == nl),        Is.EqualTo(1), "nullable column, null long?");
+				Assert.That(tb.Count(x => x.N != nl),        Is.EqualTo(1), "nullable column, not null long?");
+				Assert.That(() => tb.Count(x => x.T == big), Throws.TypeOf<OverflowException>(), "long out of range");
+			}
+
+			// The query is cached with the value read on each run, null included.
+			foreach (var (value, count) in new (long? Value, int Count)[] { (3, 1), (null, 1), (5, 0), (3, 1) })
+			{
+				var v = value;
+
+				Assert.That(tb.Count(x => x.N == v), Is.EqualTo(count));
 			}
 		}
 
