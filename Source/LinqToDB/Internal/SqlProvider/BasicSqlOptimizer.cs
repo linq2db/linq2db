@@ -1759,6 +1759,7 @@ namespace LinqToDB.Internal.SqlProvider
 			// mutate the apply query in place. Collect replacements for a phase-2 rebuild.
 			var removedIndices = new HashSet<int>();
 			var replacements   = new Dictionary<int, SqlSetExpression>();
+			var hasTargetKey   = updateStatement.Update.Table?.GetKeys(false) is { Count: > 0 };
 
 			foreach (var kv in settersByApply)
 			{
@@ -1810,9 +1811,13 @@ namespace LinqToDB.Internal.SqlProvider
 				if (replacements.Values.Any(r => QueryHelper.IsDependsOnSources(r.Expression!, new ISqlTableSource[] { applyQuery })))
 					continue;
 
-				// check that provider can handle such move
-				if (!SqlProviderHelper.IsValidQuery(applyQuery, updateSq, null, 0, SqlProviderFlags, out _))
+				// Check that provider can handle such move. The fallback matches a target without a primary key by all its
+				// columns and fails on duplicate rows, so such a target is lifted anyway unless the provider refuses the fallback too.
+				if (!SqlProviderHelper.IsValidQuery(applyQuery, updateSq, null, 0, SqlProviderFlags, out _)
+					&& (hasTargetKey || !SqlProviderHelper.IsValidQuery(updateSq, null, null, null, SqlProviderFlags, out _)))
+				{
 					continue;
+				}
 
 				// Build new row setter: LHS = Row(setter.Column for each setter in original
 				// setter order); RHS = applyQuery with Select.Columns rewritten to the same order.

@@ -987,6 +987,91 @@ namespace Tests.xUpdate
 		}
 
 		[Table]
+		sealed class UpdateRowKeylessTarget
+		{
+			[Column] public int Code   { get; set; }
+			[Column] public int Value1 { get; set; }
+			[Column] public int Value2 { get; set; }
+		}
+
+		// Two equal rows: an UPDATE that joins the target to itself by all its columns fails on them.
+		static readonly UpdateRowKeylessTarget[] KeylessTargets =
+		[
+			new UpdateRowKeylessTarget { Code = 1 },
+			new UpdateRowKeylessTarget { Code = 1 },
+			new UpdateRowKeylessTarget { Code = 3 },
+		];
+
+		static string[] DumpKeylessTargets(ITable<UpdateRowKeylessTarget> targets)
+		{
+			return targets
+				.ToList()
+				.OrderBy(t => t.Code)
+				.Select(t => $"{t.Code}:{t.Value1}:{t.Value2}")
+				.ToArray();
+		}
+
+		// The `let`'s own LEFT JOIN reads a target without a primary key. Oracle's flags refuse such a sub-query in a column,
+		// but Oracle 12+ runs it in SET, so the two setters are still lifted there. Unlifted, the `let` stays an APPLY, which
+		// Oracle 11, MariaDB, MySQL 5.7 and the Microsoft Access drivers refuse; ClickHouse refuses the correlation, the DuckDB
+		// server the correlated LEFT JOIN, and the SQL CE server the sub-query in SET. YDB has no tables without a primary key.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/6553")]
+		[ThrowsRequiredOuterJoins(TestProvName.AllOracle11, TestProvName.AllMariaDB, TestProvName.AllMySql57, TestProvName.AllNativeAccess)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.Error_Correlated_Subqueries)]
+		[ThrowsForProvider("DuckDB.NET.Data.DuckDBException", TestProvName.AllDuckDB, ErrorMessage = "Non-inner join on correlated columns not supported")]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
+		public void UpdateKeylessTargetFromScalarSettersSharingJoinSubquery([DataSources(TestProvName.AllYdb)] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var targets = db.CreateLocalTable(KeylessTargets);
+			using var sources = db.CreateLocalTable(FlagSources);
+
+			var query =
+				from t in targets
+				let r = (
+					from c in db.SelectQuery(() => 1)
+					from s in sources.LeftJoin(s => s.Code == t.Code && s.Id != 11)
+					select new { Id = (int?)s.Id ?? -1, Code = (int?)s.Code ?? -1 }
+				)
+				.Single()
+				select new { t, r };
+
+			query.Update(x => x.t, x => new UpdateRowKeylessTarget { Value1 = x.r.Id, Value2 = x.r.Code });
+
+			DumpKeylessTargets(targets)
+				.ShouldBe(["1:10:1", "1:10:1", "3:12:3"]);
+		}
+
+		// The same target under a limited `let`. Informix's flags refuse one in a column, but its server runs it in SET. Sybase
+		// refuses both forms, ClickHouse a correlated UPDATE, and the SQL CE server the sub-query in SET; Access rejects the
+		// UPDATE itself. YDB has no tables without a primary key.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/6553")]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Sybase.Error_JoinToDerivedTableWithTakeInvalid)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = "Operation must use an updateable query")]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = "Operation must use an updateable query")]
+		public void UpdateKeylessTargetFromScalarSettersSharingTakeSubquery([DataSources(TestProvName.AllYdb)] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var targets = db.CreateLocalTable(KeylessTargets);
+			using var sources = db.CreateLocalTable(FlagSources);
+
+			var query =
+				from t in targets
+				let r = sources
+					.Where(s => s.Id > 11)
+					.Select(s => new { s.Id, s.Code })
+					.FirstOrDefault()
+				select new { t, r };
+
+			query.Update(x => x.t, x => new UpdateRowKeylessTarget { Value1 = x.r!.Id, Value2 = x.r.Code });
+
+			DumpKeylessTargets(targets)
+				.ShouldBe(["1:12:3", "1:12:3", "3:12:3"]);
+		}
+
+		[Table]
 		sealed class UpdateRowDiagnostic
 		{
 			[PrimaryKey] public int     Id           { get; set; }
