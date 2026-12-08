@@ -824,6 +824,28 @@ namespace Tests.Linq
 
 			AssertQuery(notGreaterOrEqual);
 
+			var notGreater =
+				from p in db.Parent
+				from v in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Select(c => (int?)c.ChildID)
+					.DefaultIfEmpty()
+				where !(v > 20)
+				select new { p.ParentID, V = v };
+
+			AssertQuery(notGreater);
+
+			var notLess =
+				from p in db.Parent
+				from v in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Select(c => (int?)c.ChildID)
+					.DefaultIfEmpty()
+				where !(v < 20)
+				select new { p.ParentID, V = v };
+
+			AssertQuery(notLess);
+
 			// the column on the right
 			var columnOnRight =
 				from p in db.Parent
@@ -923,6 +945,28 @@ namespace Tests.Linq
 				select new { p.ParentID, Name = n };
 
 			AssertQuery(columnOnRight);
+
+			var lessOrEqual =
+				from p in db.Parent
+				from n in db.Person
+					.Where(x => x.ID == p.ParentID)
+					.Select(x => x.FirstName)
+					.DefaultIfEmpty()
+				where string.Compare(n, "A") <= 0
+				select new { p.ParentID, Name = n };
+
+			AssertQuery(lessOrEqual);
+
+			var greaterOrEqualColumnOnRight =
+				from p in db.Parent
+				from n in db.Person
+					.Where(x => x.ID == p.ParentID)
+					.Select(x => x.FirstName)
+					.DefaultIfEmpty()
+				where string.Compare("A", n) >= 0
+				select new { p.ParentID, Name = n };
+
+			AssertQuery(greaterOrEqualColumnOnRight);
 		}
 
 		[Test]
@@ -977,6 +1021,44 @@ namespace Tests.Linq
 				.ShouldAllBe(j => j.JoinType == JoinType.Inner);
 
 			AssertQuery(equal);
+		}
+
+		[Test]
+		public void LeftJoinReplacedByComparisonOrEqual([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var greaterOrEqual =
+				from p in db.Parent
+				from v in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Select(c => (int?)c.ChildID)
+					.DefaultIfEmpty()
+				where v >= 21
+				select new { p.ParentID, V = v };
+
+			greaterOrEqual
+				.GetTableSource()
+				.Joins
+				.ShouldAllBe(j => j.JoinType == JoinType.Inner);
+
+			AssertQuery(greaterOrEqual);
+
+			var lessOrEqual =
+				from p in db.Parent
+				from v in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Select(c => (int?)c.ChildID)
+					.DefaultIfEmpty()
+				where v <= 20
+				select new { p.ParentID, V = v };
+
+			lessOrEqual
+				.GetTableSource()
+				.Joins
+				.ShouldAllBe(j => j.JoinType == JoinType.Inner);
+
+			AssertQuery(lessOrEqual);
 		}
 
 		// without CompareNulls.LikeClr a NULL satisfies no comparison, inverted or not

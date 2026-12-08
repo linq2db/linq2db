@@ -3680,9 +3680,10 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 					}
 					case SqlPredicate.ExprExpr exprExPredicate:
 					{
-						// UnknownAsValue == true (an inverted comparison, string.Compare): under CompareNulls.LikeClr a NULL satisfies > and < too
+						// an ordering comparison with UnknownAsValue == true (an inverted one, string.Compare, the LikeClr factory helpers)
+						// reduces under CompareNulls.LikeClr with an `OR a IS NULL` arm, which a NULL satisfies
 						if (exprExPredicate.Operator == SqlPredicate.Operator.Equal
-							|| (exprExPredicate.Operator is SqlPredicate.Operator.Greater or SqlPredicate.Operator.Less
+							|| (exprExPredicate.Operator is SqlPredicate.Operator.Greater or SqlPredicate.Operator.Less or SqlPredicate.Operator.GreaterOrEqual or SqlPredicate.Operator.LessOrEqual
 								&& (exprExPredicate.UnknownAsValue != true || _dataOptions.LinqOptions.CompareNulls != CompareNulls.LikeClr)))
 						{
 							var source = ExtractSource(exprExPredicate.Expr1);
