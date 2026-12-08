@@ -1,7 +1,10 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 
 using LinqToDB;
+using LinqToDB.Data;
 using LinqToDB.Mapping;
 
 using NUnit.Framework;
@@ -285,6 +288,48 @@ namespace Tests.Linq
 			db.DropTable<EmptyNameItem>("EmptyNameItem2", schemaName: "", databaseName: "", throwExceptionIfNotExists: false);
 			db.CreateTable<EmptyNameItem>("EmptyNameItem2", schemaName: "", databaseName: "");
 			db.DropTable<EmptyNameItem>("EmptyNameItem2", schemaName: "", databaseName: "");
+		}
+
+		[Table("BulkCopyResetNames", Schema = "sch6449", Database = "db6449")]
+		public class BulkCopyMappedNames
+		{
+			[PrimaryKey] public int  Id;
+			[Column    ] public int? Value;
+		}
+
+		[Table("BulkCopyResetNames")]
+		public class BulkCopyPlainNames
+		{
+			[PrimaryKey] public int  Id;
+			[Column    ] public int? Value;
+		}
+
+		// every BulkCopy mode writes to the table name the query source has, not back to the mapped one
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6449")]
+		public async Task BulkCopyAfterResettingMappedNames(
+			[DataSources(false)] string context,
+			[Values(BulkCopyType.RowByRow, BulkCopyType.MultipleRows, BulkCopyType.ProviderSpecific)] BulkCopyType copyType)
+		{
+			using var db = GetDataConnection(context);
+			using var tb = db.CreateLocalTable<BulkCopyPlainNames>();
+
+			var reset   = db.GetTable<BulkCopyMappedNames>().DatabaseName(null).SchemaName(null).ServerName(null);
+			var options = new BulkCopyOptions { BulkCopyType = copyType };
+
+			reset.BulkCopy(options, [new BulkCopyMappedNames { Id = 1, Value = 1 }]);
+			await reset.BulkCopyAsync(options, [new BulkCopyMappedNames { Id = 2, Value = 2 }]);
+			await reset.BulkCopyAsync(options, AsAsync([new BulkCopyMappedNames { Id = 3, Value = 3 }]));
+
+			tb.OrderBy(r => r.Id).Select(r => r.Id).ToArray().ShouldBe([1, 2, 3]);
+
+			static async IAsyncEnumerable<BulkCopyMappedNames> AsAsync(BulkCopyMappedNames[] items)
+			{
+				foreach (var item in items)
+				{
+					await Task.Yield();
+					yield return item;
+				}
+			}
 		}
 	}
 }
