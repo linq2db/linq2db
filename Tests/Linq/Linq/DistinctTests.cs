@@ -1,4 +1,5 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 
@@ -839,6 +840,14 @@ namespace Tests.Linq
 						.Select(c => c.ChildID)
 						.Distinct()
 						.Where(x => x > 20)
+						.Count(),
+					OfMethodCall = p.Children
+						.Select(c => Math.Abs(c.ChildID % 3))
+						.Distinct()
+						.Count(),
+					OfAnonymousMethodCall = p.Children
+						.Select(c => new { V = Math.Abs(c.ChildID % 3) })
+						.Distinct()
 						.Count(),
 				};
 
