@@ -210,8 +210,8 @@ namespace LinqToDB
 		/// <see cref="LinqExtensions.QueryBatch{T}(IDataContext, Expression{Func{T}})"/>.</exception>
 		/// <exception cref="LinqToDBException">The context has pending <see cref="IDataContext.QueryHints"/> or
 		/// <see cref="IDataContext.NextQueryHints"/>, the provider cannot translate the parts as one statement, an expression
-		/// in a part may create a task, which could run a query outside the batch, or a stream part loads a collection or is not
-		/// a query of the database.</exception>
+		/// in a part may create a task, which could run a query outside the batch, a stream part loads a collection or is not a
+		/// query of the database, or a batch with a stream part contains <c>InsertWithOutputQuery</c>.</exception>
 		public void Execute()
 		{
 			ThrowIfNotPending();
@@ -274,8 +274,8 @@ namespace LinqToDB
 		/// <see cref="LinqExtensions.QueryBatch{T}(IDataContext, Expression{Func{T}})"/>.</exception>
 		/// <exception cref="LinqToDBException">The context has pending <see cref="IDataContext.QueryHints"/> or
 		/// <see cref="IDataContext.NextQueryHints"/>, the provider cannot translate the parts as one statement, an expression
-		/// in a part may create a task, which could run a query outside the batch, or a stream part loads a collection or is not
-		/// a query of the database.</exception>
+		/// in a part may create a task, which could run a query outside the batch, a stream part loads a collection or is not a
+		/// query of the database, or a batch with a stream part contains <c>InsertWithOutputQuery</c>.</exception>
 		/// <exception cref="OperationCanceledException"><paramref name="token"/> was cancelled and the batch has parts.</exception>
 		public async Task ExecuteAsync(CancellationToken token = default)
 		{

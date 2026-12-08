@@ -1571,6 +1571,34 @@ namespace Tests.xUpdate
 		}
 
 		[Test]
+		public void QueryBatchStreamBesideOutputThrows([IncludeDataSources(FeatureOutputQuery)] string context, [Values] bool isCallback)
+		{
+			using var db     = GetDataConnection(context);
+			using var source = db.CreateLocalTable(GetSourceData());
+			using var target = db.CreateLocalTable<TargetTable>();
+			using var batch  = db.CreateQueryBatch();
+
+			// a stream that fails would undo the insert after its count was returned
+			batch.AddRequest(() => source
+				.Where(s => s.Id <= 3)
+				.InsertWithOutputQuery(target, s => new TargetTable { Id = s.Id, Value = s.Value, ValueStr = s.ValueStr })
+				.Count());
+
+			if (isCallback)
+				batch.AddStreamRequest(() => source.OrderBy(s => s.Id), _ => { });
+			else
+				batch.AddStreamRequest(() => source.OrderBy(s => s.Id));
+
+			Assert.That(
+				batch.Execute,
+				Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(LinqToDB.Internal.Common.ErrorHelper.Error_QueryBatch_StreamWithOutputQuery));
+
+			target
+				.Count()
+				.ShouldBe(0);
+		}
+
+		[Test]
 		public void MaterializationFailureKeepsInsert([IncludeDataSources(FeatureOutputQuery)] string context)
 		{
 			using var db     = GetDataConnection(context);

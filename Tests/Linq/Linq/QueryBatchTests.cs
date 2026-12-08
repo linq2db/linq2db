@@ -2598,6 +2598,7 @@ namespace Tests.Linq
 			SelectFirstOrDefault,
 			SelectFirstOrDefaultEntity,
 			SelectInWhere,
+			ExplicitBatchCount,
 		}
 
 		// The shape the other tests keep off Access: it refuses a subquery in a SELECT without FROM, here and in db.Select,
@@ -2635,6 +2636,15 @@ namespace Tests.Linq
 				FromlessShape.SelectInWhere              => () => items
 					.Where(i => i.Id == db.Select(() => items.Max(x => x.Id)))
 					.Count(),
+				FromlessShape.ExplicitBatchCount         => () =>
+				{
+					var batch = db.CreateQueryBatch();
+					var total = batch.AddRequest(() => items.Count());
+
+					batch.Execute();
+
+					return total.Value;
+				},
 				_                                        => throw new InvalidOperationException($"Unexpected shape {shape}."),
 			};
 
@@ -3580,7 +3590,10 @@ namespace Tests.Linq
 		// A stream's parameters are built with the batch row's, before any reader: SQLite combines the batch, SqlCe and remote
 		// run its streams as queries of their own.
 		[Test]
-		public void ResultReadInAStreamPredicateFails([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllSqlCe)] string context, [Values] bool isCallback)
+		public async Task ResultReadInAStreamPredicateFails(
+			[IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllSqlCe)] string context,
+			[Values] bool isCallback,
+			[Values] bool isAsync)
 		{
 			var trace = new CommandTrace();
 
@@ -3600,10 +3613,14 @@ namespace Tests.Linq
 
 			trace.Reset();
 
-			Assert.That(batch.Execute, Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(ErrorHelper.Error_QueryBatch_NotExecuted));
+			await Assert.ThatAsync(
+				() => Run(batch, isAsync),
+				Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(ErrorHelper.Error_QueryBatch_NotExecuted));
 
 			// Still pending: a second run fails the same way, not as an executed batch.
-			Assert.That(batch.Execute, Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(ErrorHelper.Error_QueryBatch_NotExecuted));
+			await Assert.ThatAsync(
+				() => Run(batch, isAsync),
+				Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(ErrorHelper.Error_QueryBatch_NotExecuted));
 			received.ShouldBe(0);
 			trace.Readers.ShouldBe(0);
 		}
@@ -3716,6 +3733,9 @@ namespace Tests.Linq
 			Assert.That(
 				() => batch.AddStreamRequest(() => items.OrderBy(i => i.Id)),
 				Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(ErrorHelper.Error_QueryBatch_AlreadyExecuted));
+			Assert.That(
+				() => batch.AddStreamRequest(() => items.OrderBy(i => i.Id), _ => { }),
+				Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(ErrorHelper.Error_QueryBatch_AlreadyExecuted));
 
 			var again = isAsync
 				? await Shouldly.Should.ThrowAsync<InvalidOperationException>(() => batch.ExecuteAsync())
@@ -3817,6 +3837,10 @@ namespace Tests.Linq
 				Assert.That(
 					() => batch.AddStreamRequest(() => items.OrderBy(i => i.Id)),
 					Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(ErrorHelper.Error_QueryBatch_Running));
+				Assert.That(
+					() => batch.AddStreamRequest(() => items.OrderBy(i => i.Id), _ => { }),
+					Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(ErrorHelper.Error_QueryBatch_Running));
+				Assert.That(batch.Execute, Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(ErrorHelper.Error_QueryBatch_Running));
 
 				// The refusal comes before any await; a second run would wait on the held reader instead.
 				var second = batch.ExecuteAsync();
@@ -4185,7 +4209,7 @@ namespace Tests.Linq
 		// AddRequest checks the part as written; a task hidden in a captured query appears only when the batch is built, and the
 		// QueryBatch node refuses it there. The part stays in the batch, so every run is refused.
 		[Test]
-		public void TaskInACapturedQueryIsRefusedAtExecute([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		public async Task TaskInACapturedQueryIsRefusedAtExecute([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
 			var trace = new CommandTrace();
 
@@ -4200,8 +4224,11 @@ namespace Tests.Linq
 			trace.Reset();
 
 			Assert.That(batch.Execute, Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Error_QueryBatch_TaskPart));
-			trace.Readers.ShouldBe(0);
 			Assert.That(batch.Execute, Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Error_QueryBatch_TaskPart));
+			await Assert.ThatAsync(
+				() => batch.ExecuteAsync(),
+				Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Error_QueryBatch_TaskPart));
+			trace.Readers.ShouldBe(0);
 		}
 
 		sealed class TaskHolder
@@ -4548,9 +4575,12 @@ namespace Tests.Linq
 			}
 		}
 
-		static void ShouldRefuse<T>(QueryBatchStream<T> stream, string message)
+		static void ShouldRefuse<T>(QueryBatchStream<T> stream, string message, bool isAsync = false)
 		{
-			Assert.That(stream.GetEnumerator, Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(message));
+			if (isAsync)
+				Assert.That(() => stream.GetAsyncEnumerator(), Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(message));
+			else
+				Assert.That(stream.GetEnumerator, Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(message));
 		}
 
 		static int[] IdsAbove(int id)
@@ -4562,7 +4592,7 @@ namespace Tests.Linq
 
 		// The handles' rules are the batch's own; SQLite reads them from its reader, SqlCe from buffers.
 		[Test]
-		public void StreamHandlesReadForward([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllSqlCe)] string context)
+		public async Task StreamHandlesReadForward([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllSqlCe)] string context, [Values] bool isAsync)
 		{
 			using var db    = GetDataContext(context, Traced(new CommandTrace()));
 			using var items = db.CreateLocalTable(BatchItem.Seed);
@@ -4575,18 +4605,16 @@ namespace Tests.Linq
 				.Where(i => i.Id > 5)
 				.OrderBy(i => i.Id));
 
-			ShouldRefuse(first, ErrorHelper.Error_QueryBatch_StreamNotReady);
+			ShouldRefuse(first, ErrorHelper.Error_QueryBatch_StreamNotReady, isAsync);
 
-			batch.Execute();
+			await Run(batch, isAsync);
 
-			third.AsEnumerable()
-				.Select(i => i.Id)
-				.ToArray()
+			Ids(await ReadAll(third, isAsync))
 				.ShouldBe(IdsAbove(5));
 
-			ShouldRefuse(first,  ErrorHelper.Error_QueryBatch_StreamAlreadyRead);
-			ShouldRefuse(second, ErrorHelper.Error_QueryBatch_StreamAlreadyRead);
-			ShouldRefuse(third,  ErrorHelper.Error_QueryBatch_StreamAlreadyRead);
+			ShouldRefuse(first,  ErrorHelper.Error_QueryBatch_StreamAlreadyRead, isAsync);
+			ShouldRefuse(second, ErrorHelper.Error_QueryBatch_StreamAlreadyRead, isAsync);
+			ShouldRefuse(third,  ErrorHelper.Error_QueryBatch_StreamAlreadyRead, isAsync);
 		}
 
 		// Decided before any row is read; SqlCe's handles are buffers and keep the rule.
@@ -4655,7 +4683,7 @@ namespace Tests.Linq
 		// A DataContext opens a connection per query and keeps the one a combined batch's unread stream holds: SQLite
 		// combines; SqlCe runs each stream inside Execute and holds nothing after it.
 		[Test]
-		public void StreamReleasesTheConnection([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllSqlCe)] string context)
+		public async Task StreamReleasesTheConnection([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllSqlCe)] string context)
 		{
 			using var setup = GetDataContext(context);
 			using var items = setup.CreateLocalTable(BatchItem.Seed);
@@ -4682,10 +4710,15 @@ namespace Tests.Linq
 			var refusal = combined ? ErrorHelper.Error_QueryBatch_StreamsOpen : ErrorHelper.Error_QueryBatch_AlreadyExecuted;
 
 			Assert.That(() => batch.AddRequest(() => 1), Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(refusal));
+			Assert.That(() => batch.AddRequest(() => 1, _ => { }), Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(refusal));
 			Assert.That(
 				() => batch.AddStreamRequest(() => items.OrderBy(i => i.Id)),
 				Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(refusal));
+			Assert.That(
+				() => batch.AddStreamRequest(() => items.OrderBy(i => i.Id), _ => { }),
+				Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(refusal));
 			Assert.That(batch.Execute, Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(refusal));
+			await Assert.ThatAsync(() => batch.ExecuteAsync(), Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(refusal));
 			counter.Opened.ShouldBe(combined ? afterExecute : afterExecute + 1);
 
 			handle.AsEnumerable()
@@ -4963,6 +4996,7 @@ namespace Tests.Linq
 
 			await Assert.ThatAsync(async () => await rows.MoveNextAsync(), Throws.InstanceOf<OperationCanceledException>());
 			ShouldRefuse(second, ErrorHelper.Error_QueryBatch_StreamClosed);
+			ShouldRefuse(second, ErrorHelper.Error_QueryBatch_StreamClosed, isAsync: true);
 		}
 
 		// A handle becomes readable once the execution has returned: a stream callback and a setter of the same batch are
@@ -5400,7 +5434,7 @@ namespace Tests.Linq
 		// Refused before any row is delivered: a collection inside a stream part while the batch is built, a client-side
 		// sequence by the marker when it is evaluated. One provider shows both.
 		[Test]
-		public void StreamPartsThatCannotStreamAreRefused([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		public async Task StreamPartsThatCannotStreamAreRefused([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
 			using var db     = GetDataContext(context);
 			using var items  = db.CreateLocalTable(BatchItem.Seed);
@@ -5419,6 +5453,9 @@ namespace Tests.Linq
 			Assert.That(
 				nested.Execute,
 				Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Error_QueryBatch_StreamCollectionPart));
+			await Assert.ThatAsync(
+				() => nested.ExecuteAsync(),
+				Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Error_QueryBatch_StreamCollectionPart));
 
 			var list   = new[] { 1, 2, 3 };
 			var client = db.CreateQueryBatch();
@@ -5428,6 +5465,9 @@ namespace Tests.Linq
 
 			Assert.That(
 				client.Execute,
+				Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Error_QueryBatch_StreamClientPart));
+			await Assert.ThatAsync(
+				() => client.ExecuteAsync(),
 				Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Error_QueryBatch_StreamClientPart));
 			Assert.That(
 				() => total.Value,

@@ -48,6 +48,7 @@
 		public const string Error_QueryBatch_StreamAlreadyRead     = "The query batch stream has already been read, or was skipped by reading a later stream.";
 		public const string Error_QueryBatch_StreamCollectionPart  = "A query batch stream part cannot load a collection.";
 		public const string Error_QueryBatch_StreamClientPart      = "A query batch stream part must query the database, not a client-side sequence.";
+		public const string Error_QueryBatch_StreamWithOutputQuery = "A query batch with a stream part cannot contain InsertWithOutputQuery: an error in the stream would undo an insert whose result the batch has already returned.";
 
 		internal const string Error_CombinedCommand_FewerResultSets = "Combined command returned fewer result sets than the scenario planned.";
 		internal const string Error_QueryBatch_NotAStreamStep       = "The step is not a stream of this batch.";
