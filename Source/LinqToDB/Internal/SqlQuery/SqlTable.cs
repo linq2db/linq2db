@@ -261,7 +261,7 @@ string.Equals(Alias, otherTable.Alias, StringComparison.Ordinal);
 		SqlObjectName _tableName;
 
 		// an empty server, database or schema name means no such name part, same as null
-		static SqlObjectName WithoutEmptyNameParts(SqlObjectName name)
+		internal static SqlObjectName WithoutEmptyNameParts(SqlObjectName name)
 		{
 			if (name.Server   is { Length: 0 }) name = name with { Server   = null };
 			if (name.Database is { Length: 0 }) name = name with { Database = null };

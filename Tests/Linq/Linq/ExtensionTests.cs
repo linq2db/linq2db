@@ -247,7 +247,12 @@ namespace Tests.Linq
 		{
 			using var db = GetDataContext(context);
 
-			db.GetTable<ParentEmptyNames>().Count().ShouldBe(Parent.Count());
+			var mapped = db.GetTable<ParentEmptyNames>();
+
+			mapped.SchemaName.ShouldBeNull();
+			mapped.DatabaseName.ShouldBeNull();
+			mapped.GetTableName().ShouldBe(db.GetTable<Parent>().GetTableName());
+			mapped.Count().ShouldBe(Parent.Count());
 
 			using (var tb = db.CreateLocalTable<EmptyNameItem>())
 			{
