@@ -1272,6 +1272,7 @@ namespace Tests.Linq
 			if (context.IsAnyOf(TestProvName.AllSqlServer2008) && component is MixedComponent.LagDefaultHour or MixedComponent.LagDefaultHourOffsetFirst)
 				Assert.Ignore("No LAG before SQL Server 2012");
 
+			using var _     = new DisableBaseline("The current time is in the SQL", component == MixedComponent.ConditionHourNow);
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(new[]
 			{
