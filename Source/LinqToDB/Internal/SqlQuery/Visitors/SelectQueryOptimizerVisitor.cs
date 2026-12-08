@@ -3091,8 +3091,9 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			return true;
 		}
 
-		// A column of the joined query that the ON condition of a LEFT join compares by `=` with a value that is never
-		// NULL: a matched row has it, the NULL-extended row does not. Unlike a constant, every database NULL-extends it.
+		// A column of the joined query that the ON condition of a LEFT join or OUTER APPLY, or the WHERE of the joined
+		// query, compares with a value that is never NULL, by `=` or by an ordering operator that does not take UNKNOWN as
+		// true: a matched row has it, the NULL-extended row does not. Unlike a constant, every database NULL-extends it.
 		static ISqlExpression? GetMatchedRowMarker(SelectQuery selectQuery, SqlJoinedTable joinTable, SelectQuery subQuery)
 		{
 			if (joinTable.JoinType is not (JoinType.Left or JoinType.OuterApply))
@@ -3110,19 +3111,30 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 
 				foreach (var predicate in condition.Predicates)
 				{
-					if (predicate is SqlPredicate.ExprExpr { Operator: SqlPredicate.Operator.Equal } equal)
+					if (predicate is SqlPredicate.ExprExpr compare && IsNullRejecting(compare))
 					{
 						nullability ??= NullabilityContext.GetContext(selectQuery);
 
-						if (GetOwnColumn(equal.Expr1) is { } column1 && !equal.Expr2.CanBeNullable(nullability))
+						if (GetOwnColumn(compare.Expr1) is { } column1 && !compare.Expr2.CanBeNullable(nullability))
 							return column1;
 
-						if (GetOwnColumn(equal.Expr2) is { } column2 && !equal.Expr1.CanBeNullable(nullability))
+						if (GetOwnColumn(compare.Expr2) is { } column2 && !compare.Expr1.CanBeNullable(nullability))
 							return column2;
 					}
 				}
 
 				return null;
+			}
+
+			// `<>`, and an ordering comparison with UnknownAsValue == true (an inverted one, or one built by the LikeClr
+			// factory helpers), reduce under CompareNulls.LikeClr with an `OR a IS NULL` arm, which a NULL column satisfies
+			static bool IsNullRejecting(SqlPredicate.ExprExpr compare)
+			{
+				if (compare.Operator == SqlPredicate.Operator.Equal)
+					return true;
+
+				return compare.Operator is SqlPredicate.Operator.Greater or SqlPredicate.Operator.GreaterOrEqual or SqlPredicate.Operator.Less or SqlPredicate.Operator.LessOrEqual
+					&& compare.UnknownAsValue != true;
 			}
 
 			ISqlExpression? GetOwnColumn(ISqlExpression expression)
@@ -4499,6 +4511,19 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 					}
 				}
 			}
+		}
+
+		protected override IQueryElement VisitNestedStatement(SqlStatement statement)
+		{
+			// The statement of a data-modifying table source is a root of its own, not a subquery of the CTE body that reads it.
+			var saveParent = _parentSelect;
+			_parentSelect = null;
+
+			var newElement = base.VisitNestedStatement(statement);
+
+			_parentSelect = saveParent;
+
+			return newElement;
 		}
 
 		protected internal override IQueryElement VisitCteClause(CteClause element)
