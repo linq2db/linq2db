@@ -26,8 +26,15 @@
 		public const string Error_RowNumber                        = "Provider does not support ROW_NUMBER function.";
 		public const string Error_OrderByRequiredForIndexing       = "For retrieving index of row, specify OrderBy part.";
 		public const string Error_DistinctByRequiresOrderBy        = "DistinctBy requires at least one ordering key.";
+		public const string Error_DistinctByOrderingInCte          = "DistinctBy cannot use an ordering inside a CTE body; order after AsCte() instead.";
 		public const string Error_LinqToDBQueryExpected            = "Linq To DB query expected";
 		public const string Error_EnumerationNotStarted            = "Enumeration not started.";
+		public const string Error_OutputQuery_EagerLoad           = "The output of InsertWithOutputQuery cannot be read by a query that runs as a separate statement, such as an eager-loaded child query or a collection inside a batch, and eager-loaded children must be matched to it by simple key comparisons. Execute the output query on its own, then load the children or run the batch from the returned records.";
+		public const string Error_OutputQuery_NotSupported         = "Provider does not support using the output of a data-modifying statement (INSERT ... RETURNING/OUTPUT) as a query source. Execute the statement with InsertWithOutput and compose the returned records on the client instead.";
+		public const string Error_OutputQuery_Projection           = "The output of InsertWithOutputQuery was shaped beyond a plain projection inside the data-modifying statement (a join, filter, grouping or ordering), which the database cannot express. This is an internal error, please report it.";
+		public const string Error_OutputQuery_Correlated           = "InsertWithOutputQuery cannot depend on the rows of the enclosing query: the insert runs once per statement, not once per row. Build its source and values without referencing the enclosing query, and join the output back to that query instead.";
+		public const string Error_OutputQuery_Duplicated           = "InsertWithOutputQuery produced more than one data-modifying statement for one call, which would run the insert more than once. This is an internal error, please report it.";
+		public const string Error_OutputQuery_NotTranslated        = "InsertWithOutputQuery produced no data-modifying statement for one call, so the insert would not run. This is an internal error, please report it.";
 		public const string Error_QueryHints_In_QueryBatch         = "QueryBatch cannot run while the context has pending QueryHints or NextQueryHints.";
 		public const string Error_QueryBatch_TaskPart              = "A query batch part cannot hold an expression that may create a task: it could run a separate query outside the batch.";
 		public const string Error_QueryMarkerInvoked               = "{0} is a query marker and must not be invoked directly.";
@@ -82,6 +89,26 @@
 		public const string Error_Interval_Shift                                  = "Adding a TimeSpan to a date/time value is not supported by current provider.";
 		/// <summary><c>{0}</c> - the requested component unit, <c>{1}</c> - the finest unit the provider resolves.</summary>
 		public const string Error_Interval_ComponentBelowResolution               = "Current provider measures elapsed time to the {1}, so the {0} component of an interval is always zero and is not translated.";
+
+		public const string Error_TimeZone_Conversion                             = "Time zone conversion is not supported by current provider.";
+		/// <summary>
+		/// Separate from <see cref="Error_TimeZone_Conversion"/> because the gap is the result type rather than the
+		/// conversion: a provider with no column type that carries an offset can still answer a component or the
+		/// wall-clock reading in a named zone, so the message points at that instead of refusing the whole idea.
+		/// </summary>
+		public const string Error_TimeZone_ZonedResult                            = "Producing an offset-carrying value from a time zone conversion is not supported by current provider. Read a component or .DateTime from it instead.";
+		/// <summary>
+		/// Separate again because the operand is what cannot be spelled, not the conversion or the result: a fixed
+		/// offset has to go where a zone name goes, and no dialect accepts one there for the wall-clock direction.
+		/// </summary>
+		public const string Error_TimeZone_OffsetFrame                            = "Reading a value through a fixed time zone offset is not supported by current provider. Use a named time zone instead.";
+		/// <summary>
+		/// A <see cref="System.DateTimeOffset"/> mapped onto a column without an offset holds a wall clock in SQL, not an
+		/// instant, so there is nothing to convert.
+		/// </summary>
+		public const string Error_TimeZone_OffsetlessValue                        = "Time zone conversion of a DateTimeOffset stored without an offset is not supported: its column holds a wall clock, not an instant. Map it to a type that carries an offset.";
+		/// <summary><c>{0}</c> - the offset asked for.</summary>
+		public const string Error_TimeZone_InvalidOffset                          = "Offset {0} cannot be carried by a DateTimeOffset: it must be whole minutes, at most 14 hours from UTC.";
 
 		/// <summary>
 		/// <c>{0}</c> and <c>{1}</c> - the two columns. Named rather than described, because two conversions are
