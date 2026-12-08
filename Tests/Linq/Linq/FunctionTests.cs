@@ -737,7 +737,9 @@ namespace Tests.Linq
 		{
 			using var db = GetDataContext(context);
 			AreEqual(
-				Child.GroupBy(c => c.ParentID).Select(g => g.Key * 2),
+				Child
+					.GroupBy(c => c.ParentID)
+					.Select(g => g.Key * 2),
 				db.Child
 					.GroupBy(c => c.ParentID)
 					.Select(g => new { Key = g.Key * 2 })
@@ -749,7 +751,9 @@ namespace Tests.Linq
 		{
 			using var db = GetDataContext(context);
 			AreEqual(
-				Child.GroupBy(c => c.ParentID).Select(g => g.Sum(x => x.ChildID)),
+				Child
+					.GroupBy(c => c.ParentID)
+					.Select(g => g.Sum(x => x.ChildID)),
 				db.Child
 					.GroupBy(c => c.ParentID)
 					.Select(g => new { g.Key, ChildID = g.Sum(x => x.ChildID) })
