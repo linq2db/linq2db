@@ -1132,11 +1132,8 @@ namespace Tests.xUpdate
 			TestProvName.AllClickHouse,
 			TestProvName.AllDB2,
 			TestProvName.AllOracle21Minus,
-			TestProvName.AllPostgreSQL,
 			TestProvName.AllSapHana,
-			TestProvName.AllSqlServer,
-			TestProvName.AllSybase,
-			TestProvName.AllDuckDB
+			TestProvName.AllSybase
 			)]
 			string context)
 		{

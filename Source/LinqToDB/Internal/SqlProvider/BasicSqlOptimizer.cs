@@ -1962,10 +1962,23 @@ namespace LinqToDB.Internal.SqlProvider
 			}
 		}
 
+		/// <summary>
+		/// Drops ORDER BY from an UPDATE without skip/take, for providers that have no UPDATE ... ORDER BY:
+		/// without a limit the order selects nothing, and rendered as is it is a syntax error.
+		/// With skip/take the order is kept, and goes into the subquery that selects the rows.
+		/// </summary>
+		protected static void RemoveUpdateOrderByWithoutLimit(SqlUpdateStatement statement)
+		{
+			if (!statement.SelectQuery.Select.HasModifier && !statement.SelectQuery.OrderBy.IsEmpty)
+				statement.SelectQuery.OrderBy.Items.Clear();
+		}
+
 		protected SqlStatement GetAlternativeUpdatePostgreSqlite(SqlUpdateStatement statement, DataOptions dataOptions, MappingSchema mappingSchema)
 		{
 			if (statement.Update.Table == null)
 				throw new InvalidOperationException("Update.Table is required.");
+
+			RemoveUpdateOrderByWithoutLimit(statement);
 
 			// If the provider can't carry skip/take on the outer UPDATE, wrap the query so modifiers
 			// live inside a subquery the WHERE clause can reference.

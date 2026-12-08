@@ -87,3 +87,4 @@ static LinqToDB.DataOptionsExtensions.UseEagerLoadingTransaction(this LinqToDB.D
 static LinqToDB.DataOptionsExtensions.WithEagerLoadingIsolationLevel(this LinqToDB.LinqOptions! options, System.Data.IsolationLevel? eagerLoadingIsolationLevel) -> LinqToDB.LinqOptions!
 static LinqToDB.DataOptionsExtensions.WithEagerLoadingTransaction(this LinqToDB.LinqOptions! options, bool useEagerLoadingTransaction) -> LinqToDB.LinqOptions!
 static readonly LinqToDB.Internal.Reflection.Methods.System.Convert_ObjectToString -> System.Reflection.MethodInfo!
+static LinqToDB.Internal.SqlProvider.BasicSqlOptimizer.RemoveUpdateOrderByWithoutLimit(LinqToDB.Internal.SqlQuery.SqlUpdateStatement! statement) -> void
