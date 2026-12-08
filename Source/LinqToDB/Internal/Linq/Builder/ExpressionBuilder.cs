@@ -386,7 +386,14 @@ namespace LinqToDB.Internal.Linq.Builder
 				convertVisitor.CanLowerIntervalPart,
 				convertVisitor.CanLowerIntervalShift,
 				convertVisitor.IntervalResolution,
-				convertVisitor.CanMeasureDifferenceInTicks);
+				convertVisitor.CanMeasureDifferenceInTicks,
+				convertVisitor.CanLowerTimeZoneConversion(SqlTimeZoneConversionKind.AttachZone),
+				convertVisitor.CanLowerTimeZoneConversion(SqlTimeZoneConversionKind.ConvertZone),
+				convertVisitor.CanLowerTimeZoneConversion(SqlTimeZoneConversionKind.ToWallTime),
+				convertVisitor.RequiresConstantTimeZone,
+				convertVisitor.CanLowerFixedOffsetConversion(SqlTimeZoneConversionKind.AttachZone),
+				convertVisitor.CanLowerFixedOffsetConversion(SqlTimeZoneConversionKind.ConvertZone),
+				convertVisitor.CanLowerFixedOffsetConversion(SqlTimeZoneConversionKind.ToWallTime));
 		}
 
 		#endregion
@@ -650,7 +657,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			using (ActivityService.Start(ActivityID.FinalizeQuery))
 			{
-				if (!query.IsFinalized)
+				if (!query.IsFinalized && _eagerLoadState?.QueryFinalizedRequested != true)
 				{
 					var queryInfo = query.QueryInfo;
 
