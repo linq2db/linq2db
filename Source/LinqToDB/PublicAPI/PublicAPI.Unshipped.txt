@@ -111,3 +111,5 @@ static LinqToDB.DataOptionsExtensions.WithEagerLoadingTransaction(this LinqToDB.
 static readonly LinqToDB.Internal.Reflection.Methods.System.Convert_ObjectToString -> System.Reflection.MethodInfo!
 static LinqToDB.WindowFunctionBuilder.Min<T>(this LinqToDB.Sql.IWindowFunction! window, T argument, System.Func<LinqToDB.WindowFunctionBuilder.IAggregateFinal!, LinqToDB.WindowFunctionBuilder.IDefinedFunction!>! func) -> T
 static LinqToDB.WindowFunctionBuilder.Max<T>(this LinqToDB.Sql.IWindowFunction! window, T argument, System.Func<LinqToDB.WindowFunctionBuilder.IAggregateFinal!, LinqToDB.WindowFunctionBuilder.IDefinedFunction!>! func) -> T
+virtual LinqToDB.Linq.Translation.WindowFunctionsMemberTranslator.IsMinMaxOverBooleanSupported.get -> bool
+override LinqToDB.Internal.DataProvider.ClickHouse.Translation.ClickHouseMemberTranslator.ClickHouseWindowFunctionsMemberTranslator.IsMinMaxOverBooleanSupported.get -> bool

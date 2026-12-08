@@ -28,6 +28,9 @@ namespace LinqToDB.Linq.Translation
 		// Narrower than the flag above: the provider has FIRST_VALUE/LAST_VALUE, but cannot apply them to a boolean
 		// value (Informix resolves the frame comparison to a lessthanorequal routine that has no boolean overload).
 		protected virtual bool IsFirstLastValueBooleanSupported => true;
+		// MIN/MAX over a boolean is rejected by most databases (MAX(bit), max(boolean)), so the flag is folded into 1/0,
+		// as the ordinary aggregate does (AggregateFunctionsMemberTranslatorBase.IsMinMaxOverBooleanSupported).
+		protected virtual bool IsMinMaxOverBooleanSupported     => false;
 		protected virtual bool IsPercentileContSupported        => true;
 		protected virtual bool IsPercentileDiscSupported           => true;
 		// PERCENTILE_DISC selects a stored value rather than interpolating, so a boolean sort key is meaningful
@@ -1390,16 +1393,47 @@ namespace LinqToDB.Linq.Translation
 
 		public virtual Expression? TranslateMin(ITranslationContext translationContext, MethodCallExpression methodCall, TranslationFlags translationFlags)
 		{
-			var dbDataType = translationContext.ExpressionFactory.GetDbDataType(methodCall.Type);
-
-			return TranslateWindowFunction(translationContext, methodCall, 1, 2, dbDataType, "MIN");
+			return TranslateMinMax(translationContext, methodCall, "MIN");
 		}
 
 		public virtual Expression? TranslateMax(ITranslationContext translationContext, MethodCallExpression methodCall, TranslationFlags translationFlags)
 		{
-			var dbDataType = translationContext.ExpressionFactory.GetDbDataType(methodCall.Type);
+			return TranslateMinMax(translationContext, methodCall, "MAX");
+		}
 
-			return TranslateWindowFunction(translationContext, methodCall, 1, 2, dbDataType, "MAX");
+		Expression TranslateMinMax(ITranslationContext translationContext, MethodCallExpression methodCall, string functionName)
+		{
+			var factory    = translationContext.ExpressionFactory;
+			var dbDataType = factory.GetDbDataType(methodCall.Type);
+
+			if (IsMinMaxOverBooleanSupported || methodCall.Type.ToUnderlying() != typeof(bool))
+				return TranslateWindowFunction(translationContext, methodCall, 1, 2, dbDataType, functionName);
+
+			// Fold the flag into 1/0 and type the function as int, as the ordinary aggregate does. A NULL bool? stays
+			// NULL, so a partition of NULLs still answers NULL. Done before the FILTER emulation, which wraps the folded
+			// value and keeps NULL for the filtered-out rows.
+			var isNullable = methodCall.Type.IsNullableType;
+			var intType    = factory.GetDbDataType(isNullable ? typeof(int?) : typeof(int));
+
+			return TranslateWindowFunction(translationContext, methodCall, 1, 2, intType, functionName,
+				adjustArguments: (arguments, _) =>
+				{
+					var argument  = arguments[0].Expression;
+					var predicate = argument as ISqlPredicate ?? new SqlPredicate.Expr(argument);
+					var folded    = factory.Condition(predicate, factory.Value(intType, 1), factory.Value(intType, 0));
+
+					if (isNullable)
+						folded = factory.Condition(factory.IsNull(argument), factory.Null(intType), folded);
+
+					arguments[0] = new SqlFunctionArgument(folded, arguments[0].Modifier);
+				},
+				// bool? is read back as a boolean value: a NULL int has no conversion to bool? in the reader
+				transform: isNullable
+					? f => factory.Condition(
+						factory.IsNull(f),
+						factory.Null(dbDataType),
+						factory.Condition(factory.Equal(f, factory.Value(intType, 1)), factory.Value(dbDataType, true), factory.Value(dbDataType, false)))
+					: null);
 		}
 
 		// Sample standard deviation. STDDEV on Oracle/DuckDB/PostgreSQL; STDEV on SQL Server / Sybase. Override per provider.
