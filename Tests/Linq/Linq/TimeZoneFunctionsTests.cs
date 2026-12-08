@@ -3267,8 +3267,11 @@ namespace Tests.Linq
 			)
 			.ToList();
 
+			// Outside the lambda: PostgreSQL before 9.4 cannot build the value on the server.
+			var wallClock = new DateTime(2020, 6, 15, 13, 20, 0);
+
 			var isNull   = table.Count(r => Sql.AtTimeZone(r.DtN, zone) == null);
-			var notEqual = table.Count(r => Sql.AtTimeZone(r.DtoN, zone)!.Value.DateTime != new DateTime(2020, 6, 15, 13, 20, 0));
+			var notEqual = table.Count(r => Sql.AtTimeZone(r.DtoN, zone)!.Value.DateTime != wallClock);
 
 			actual.Attached.ShouldBeNull();
 			actual.Date.ShouldBeNull();
