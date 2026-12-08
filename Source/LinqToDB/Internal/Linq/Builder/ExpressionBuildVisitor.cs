@@ -3322,8 +3322,8 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			_disableSubqueries.Push(traversed);
 			_disableSubqueries.Push(node);
-			IBuildContext? ctx;
-			bool           isSequence;
+			IBuildContext?      ctx;
+			bool                isSequence;
 			string?             errorMessage;
 			SqlErrorExpression? criticalError;
 			using (Builder.IsolateOrderBy())
