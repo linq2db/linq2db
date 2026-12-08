@@ -255,7 +255,7 @@ namespace LinqToDB.Internal.Linq.Builder
 					else
 					{
 						cut      = true;
-						cutInCte = within.CteQueries.Contains(placeholder.SelectQuery);
+						cutInCte = within.CteQueries.Contains(placeholder.SelectQuery) && IsKeptAboveCte(placeholder.Sql, keys, groupingKind, within);
 						break;
 					}
 				}
@@ -288,22 +288,36 @@ namespace LinqToDB.Internal.Linq.Builder
 				builder.MarkOrderByKeptThroughGrouping();
 		}
 
+		// Whether an entry from a CTE body would be kept if it were ordered after AsCte(). Selects the error message only: the
+		// entry itself is never kept, as a CTE does not pass its order on.
+		static bool IsKeptAboveCte(ISqlExpression sql, List<SqlPlaceholderExpression> keys, GroupingType groupingKind, QuerySources within)
+		{
+			var rewritten = RewriteOverKeys(sql, keys, keys.ConvertAll(static k => CollectColumnChain(k.Sql, throughCte: true)));
+
+			return keys.Exists(k => ReferenceEquals(k.Sql, rewritten))
+				|| groupingKind == GroupingType.Default && keys.Count > 0 && IsBuiltFromKeys(rewritten, keys, within);
+		}
+
 		// A column re-exposes its expression per row, so two expressions whose column chains share an element are the same
 		// value. A set-operation column takes its value from every leg, so the chain stops there.
-		static List<ISqlExpression> CollectColumnChain(ISqlExpression sql)
+		static List<ISqlExpression> CollectColumnChain(ISqlExpression sql, bool throughCte = false)
 		{
 			var chain   = new List<ISqlExpression>();
 			var current = Unwrap(sql);
 
 			chain.Add(current);
 
-			while (current is SqlColumn { Parent: not { HasSetOperators: true } } column)
+			while (true)
 			{
-				current = Unwrap(column.Expression);
+				if (current is SqlColumn { Parent: not { HasSetOperators: true } } column)
+					current = Unwrap(column.Expression);
+				else if (throughCte && current is SqlCteTableField { CteField.Column: { } bodyColumn } && !chain.Contains(bodyColumn))
+					current = bodyColumn;
+				else
+					return chain;
+
 				chain.Add(current);
 			}
-
-			return chain;
 
 			static ISqlExpression Unwrap(ISqlExpression expr)
 			{

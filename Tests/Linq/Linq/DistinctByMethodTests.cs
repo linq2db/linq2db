@@ -1640,8 +1640,27 @@ namespace Tests.Linq
 			query.ToList();
 		}
 
-		// As DistinctByAfterCteThenGroupByRequiresOrderBy, ordered by a non-key inside the body.
+		// As DistinctByAfterCteThenGroupByRequiresOrderBy, ordered by a function of the key inside the body.
 		[ThrowsForProvider(typeof(LinqToDBException), ErrorMessage = ErrorHelper.Error_DistinctByOrderingInCte)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6192")]
+		public void DistinctByAfterCteOrderedByFunctionOfKeyInBodyThenGroupByRequiresOrderBy([IncludeDataSources(TestProvName.AllPostgreSQL, TestProvName.AllDuckDB, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.OrderBy(p => -p.ParentID)
+				.AsCte()
+				.Where(p => p.ParentID > 0)
+				.GroupBy(p => p.ParentID)
+				.Select(g => new { g.Key, Count = g.Count() })
+				.DistinctBy(x => x.Key % 2);
+
+			query.ToList();
+		}
+
+		// As DistinctByAfterCteThenGroupByRequiresOrderBy, ordered by a non-key inside the body: ordering after AsCte() would
+		// not help, see DistinctByAfterCteOrderedByNonKeyThenGroupByRequiresOrderBy.
+		[ThrowsForProvider(typeof(LinqToDBException), ErrorMessage = ErrorHelper.Error_DistinctByRequiresOrderBy)]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6192")]
 		public void DistinctByAfterCteOrderedByNonKeyInBodyThenGroupByRequiresOrderBy([IncludeDataSources(TestProvName.AllPostgreSQL, TestProvName.AllDuckDB, TestProvName.AllSQLite)] string context)
 		{
