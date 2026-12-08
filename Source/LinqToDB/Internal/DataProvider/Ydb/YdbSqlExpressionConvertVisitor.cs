@@ -183,6 +183,9 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 			if (unwrapped is SqlBinaryExpression { Operation: "+" or "-" } binary)
 				return IsWide(binary.Expr1) || IsWide(binary.Expr2);
 
+			if (unwrapped is SqlColumn column)
+				return IsWide(column.Expression);
+
 			if (SplitValue(unwrapped) is { } split)
 				return IsWide(split);
 

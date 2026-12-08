@@ -3280,6 +3280,29 @@ namespace Tests.Linq
 		}
 
 		/// <summary>
+		/// The wall clock of a YDB 64-bit value stays 64-bit through a subquery, so a zone can be attached to it.
+		/// </summary>
+		[Test]
+		public void WideWallClockOfASubqueryTakesAZoneOnYdb(
+			// The types are YDB's, as in InstantStorageReadsInAZoneOnYdb.
+			[IncludeDataSources(false, TestProvName.AllYdb)] string context,
+			[Values(DataType.DateTime64, DataType.Timestamp64)] DataType dataType)
+		{
+			var zone = PragueZone(context);
+
+			using var db    = GetDataContext(context, InstantMapping(dataType, null));
+			using var table = db.CreateLocalTable(new[] { new InstantRow { Id = 1, V = Value } });
+
+			var actual = table
+				.Select(r => new { r.Id, WallClock = Sql.AtTimeZone(r.V, zone)!.Value.DateTime })
+				.Distinct()
+				.Select(r => Sql.AtTimeZone(r.WallClock, zone))
+				.Single();
+
+			actual!.Value.UtcDateTime.ShouldBe(Value.UtcDateTime);
+		}
+
+		/// <summary>
 		/// A <see cref="DateTimeOffset"/> mapped onto a date keeps the date only, so it has no instant to read, as on
 		/// master.
 		/// </summary>
