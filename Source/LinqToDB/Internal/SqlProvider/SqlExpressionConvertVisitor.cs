@@ -1868,6 +1868,22 @@ namespace LinqToDB.Internal.SqlProvider
 		}
 
 		/// <summary>
+		/// The SQL of a lowered time zone conversion, which is NULL where the value is.
+		/// </summary>
+		/// <remarks>
+		/// The zone counts only when it is computed, as a column is. A captured name always counts as nullable, so it
+		/// would add a NULL check to every comparison.
+		/// </remarks>
+		protected static ISqlExpression ZoneConversion(DbDataType type, int precedence, string expression, ISqlExpression value, ISqlExpression zone)
+		{
+			var nullability = QueryHelper.UnwrapNullablity(zone) is SqlValue or SqlParameter
+				? ParametersNullabilityType.SameAsFirstParameter
+				: ParametersNullabilityType.IfAnyParameterNullable;
+
+			return new SqlExpression(type, expression, precedence, SqlFlags.None, nullability, value, zone);
+		}
+
+		/// <summary>
 		/// Whether this provider can render the given time zone conversion. Answered before the node is built, so a
 		/// provider that cannot express one is refused by name at translation time rather than reaching the builder
 		/// and throwing.

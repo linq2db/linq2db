@@ -118,13 +118,13 @@ namespace LinqToDB.Internal.DataProvider.ClickHouse
 		{
 			return element.Kind switch
 			{
-				SqlTimeZoneConversionKind.ToWallTime => Factory.Expression(element.Type, Precedence.Primary, "toDateTime64(toString(toTimeZone({0}, {1})), 7, 'UTC')", element.Value, element.Zone),
+				SqlTimeZoneConversionKind.ToWallTime => ZoneConversion(element.Type, Precedence.Primary, "toDateTime64(toString(toTimeZone({0}, {1})), 7, 'UTC')", element.Value, element.Zone),
 
 				// An offset computed as an interval is taken off the wall clock, re-read as UTC.
 				SqlTimeZoneConversionKind.AttachZone when element.Zone.SystemType == typeof(TimeSpan) || element.Zone.SystemType == typeof(TimeSpan?)
-					=> Factory.Expression(element.Type, Precedence.Primary, "toTimeZone(toDateTime64(toString({0}), 7, 'UTC') - {1}, 'UTC')", element.Value, element.Zone),
+					=> ZoneConversion(element.Type, Precedence.Primary, "toTimeZone(toDateTime64(toString({0}), 7, 'UTC') - {1}, 'UTC')", element.Value, element.Zone),
 
-				SqlTimeZoneConversionKind.AttachZone => Factory.Expression(element.Type, Precedence.Primary, "toTimeZone(toDateTime64(toString({0}), 7, {1}), 'UTC')", element.Value, element.Zone),
+				SqlTimeZoneConversionKind.AttachZone => ZoneConversion(element.Type, Precedence.Primary, "toTimeZone(toDateTime64(toString({0}), 7, {1}), 'UTC')", element.Value, element.Zone),
 				_                                    => null,
 			};
 		}

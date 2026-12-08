@@ -108,13 +108,13 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 
 			var lowered = element.Kind switch
 			{
-				SqlTimeZoneConversionKind.ToWallTime => Factory.Expression(type, Precedence.Primary, $"DateTime::MakeTimestamp{suffix}(DateTime::Update(DateTime::Split(AddTimezone({{0}}, CAST({{1}} AS String))), \"GMT\" AS Timezone))", element.Value, element.Zone),
+				SqlTimeZoneConversionKind.ToWallTime => ZoneConversion(type, Precedence.Primary, $"DateTime::MakeTimestamp{suffix}(DateTime::Update(DateTime::Split(AddTimezone({{0}}, CAST({{1}} AS String))), \"GMT\" AS Timezone))", element.Value, element.Zone),
 
 				// An offset computed as an interval is taken off the wall clock, which leaves the instant.
 				SqlTimeZoneConversionKind.AttachZone when element.Zone.SystemType == typeof(TimeSpan) || element.Zone.SystemType == typeof(TimeSpan?)
-					=> Factory.Expression(type, Precedence.Subtraction, "{0} - {1}", element.Value, element.Zone),
+					=> ZoneConversion(type, Precedence.Subtraction, "{0} - {1}", element.Value, element.Zone),
 
-				SqlTimeZoneConversionKind.AttachZone => Factory.Expression(type, Precedence.Primary, $"RemoveTimezone(DateTime::MakeTzTimestamp{suffix}(DateTime::Update(DateTime::Split({{0}}), CAST({{1}} AS String) AS Timezone)))", element.Value, element.Zone),
+				SqlTimeZoneConversionKind.AttachZone => ZoneConversion(type, Precedence.Primary, $"RemoveTimezone(DateTime::MakeTzTimestamp{suffix}(DateTime::Update(DateTime::Split({{0}}), CAST({{1}} AS String) AS Timezone)))", element.Value, element.Zone),
 				_                                    => null,
 			};
 
@@ -139,7 +139,10 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 				}
 				&& QueryHelper.UnwrapNullablity(wallClock) is SqlTimeZoneConversionExpression { Kind: SqlTimeZoneConversionKind.ToWallTime } conversion)
 			{
-				var zoned = conversion.Value.CanBeNullable(NullabilityContext)
+				var canBeNull = conversion.Value.CanBeNullable(NullabilityContext)
+					|| (QueryHelper.UnwrapNullablity(conversion.Zone) is not (SqlValue or SqlParameter) && conversion.Zone.CanBeNullable(NullabilityContext));
+
+				var zoned = canBeNull
 					? "AddTimezone({0}, CAST({1} AS String))"
 					: "Unwrap(AddTimezone({0}, CAST({1} AS String)))";
 
@@ -149,7 +152,7 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 					element.Flags,
 					element.NullabilityType,
 					element.CanBeNullNullable,
-					Factory.Expression(conversion.Type, Precedence.Primary, zoned, conversion.Value, conversion.Zone));
+					ZoneConversion(conversion.Type, Precedence.Primary, zoned, conversion.Value, conversion.Zone));
 
 				return Visit(Optimize(NotifyReplaced(component, element)));
 			}

@@ -84,7 +84,7 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 			// zone, applied to a datetimeoffset it converts to it. The zone-less reading needs an explicit cast back,
 			// and that cast is mandatory - dropping it would leave a datetimeoffset, silently turning ToWallTime into
 			// ConvertZone.
-			var atTimeZone = Factory.Expression(
+			var atTimeZone = ZoneConversion(
 				Factory.GetDbDataType(typeof(DateTimeOffset)),
 				LinqToDB.SqlQuery.Precedence.Primary,
 				"({0} AT TIME ZONE {1})",

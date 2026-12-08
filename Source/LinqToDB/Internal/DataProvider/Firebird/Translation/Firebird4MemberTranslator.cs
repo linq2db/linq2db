@@ -54,7 +54,7 @@ namespace LinqToDB.Internal.DataProvider.Firebird.Translation
 			{
 				var factory = translationContext.ExpressionFactory;
 
-				return factory.Expression(factory.GetDbDataType(value), Precedence.Primary, "({0} AT TIME ZONE 'UTC')", value);
+				return factory.NonPureExpression(factory.GetDbDataType(value), "({0} AT TIME ZONE 'UTC')", value);
 			}
 
 			/// <summary>
@@ -65,9 +65,8 @@ namespace LinqToDB.Internal.DataProvider.Firebird.Translation
 			{
 				var factory = translationContext.ExpressionFactory;
 
-				return factory.Expression(
+				return factory.NonPureExpression(
 					factory.GetDbDataType(typeof(DateTime)).WithDataType(DataType.Date),
-					Precedence.Primary,
 					"CAST(SUBSTRING(CAST({0} AS VARCHAR(60)) FROM 1 FOR 10) AS DATE)",
 					dateExpression);
 			}
@@ -79,9 +78,8 @@ namespace LinqToDB.Internal.DataProvider.Firebird.Translation
 			{
 				var factory = translationContext.ExpressionFactory;
 
-				return factory.Expression(
+				return factory.NonPureExpression(
 					factory.GetDbDataType(typeof(TimeSpan)).WithDataType(DataType.Time),
-					Precedence.Primary,
 					"CAST(SUBSTRING(CAST({0} AS VARCHAR(60)) FROM 12 FOR 13) AS TIME)",
 					dateExpression);
 			}

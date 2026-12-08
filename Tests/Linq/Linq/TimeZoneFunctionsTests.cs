@@ -103,6 +103,22 @@ namespace Tests.Linq
 			[Column(DataType = DataType.Date)] public DateTimeOffset DateMapped { get; set; }
 		}
 
+		[Table]
+		sealed class NullableRow
+		{
+			[PrimaryKey] public int             Id   { get; set; }
+			[Column]     public DateTimeOffset  Dto  { get; set; }
+			[Column]     public DateTimeOffset? DtoN { get; set; }
+			[Column]     public DateTime?       DtN  { get; set; }
+		}
+
+		// The second row has no value, and no row follows it in a join on the next Id.
+		static NullableRow[] NullableRows()
+			=> [
+				new NullableRow { Id = 1, Dto = Value, DtoN = Value, DtN = Value.DateTime },
+				new NullableRow { Id = 2, Dto = Value },
+			];
+
 		static ZonedRow[] Rows(params DateTimeOffset[] values)
 			=> values
 				.Select((v, i) => new ZonedRow { Id = i + 1, Dto = v })
@@ -3180,6 +3196,87 @@ namespace Tests.Linq
 			table
 				.Select(r => Sql.AsSql(Sql.AtTimeZone(r.Dto, zone)!.Value.Hour))
 				.Single();
+		}
+
+		/// <summary>
+		/// A shift of a value that is NULL is NULL: in a check for it, in an inequality, under <c>??</c> and over an
+		/// outer join.
+		/// </summary>
+		[Test]
+		public void ShiftOfANullStaysNull([IncludeDataSources(true, ZoneReadingProviders)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(NullableRows());
+
+			var shifted = Value.AddMonths(1);
+
+			var isNull    = table.Count(r => Sql.DateAdd(Sql.DateParts.Month, 1, r.DtoN) == null);
+			var isNotNull = table.Count(r => Sql.DateAdd(Sql.DateParts.Month, 1, r.DtoN) != null);
+			var notEqual  = table.Count(r => r.DtoN!.Value.AddMonths(1) != shifted);
+
+			var outer =
+			(
+				from a in table
+				from b in table.LeftJoin(b => b.Id == a.Id + 1)
+				where b.Dto.AddMonths(1) != shifted
+				select a.Id
+			)
+			.Count();
+
+			var coalesced = table
+				.Where(r => r.Id == 2)
+				.Select(r => Sql.AsSql(Sql.DateAdd(Sql.DateParts.Month, 1, r.DtoN) ?? r.Dto))
+				.Single();
+
+			isNull.ShouldBe(1);
+			isNotNull.ShouldBe(1);
+			notEqual.ShouldBe(1);
+			outer.ShouldBe(1);
+			coalesced.UtcDateTime.ShouldBe(Value.UtcDateTime);
+		}
+
+		/// <summary>
+		/// A NULL read in a zone, or given one, is NULL, and does not fail the query.
+		/// </summary>
+		[Test]
+		public void ZoneConversionOfANullStaysNull([IncludeDataSources(true, ZoneReadingProviders)] string context)
+		{
+			var zone = PragueZone(context);
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(NullableRows());
+
+			var actual = table
+				.Where(r => r.Id == 2)
+				.Select(r => new
+				{
+					Attached  = Sql.AtTimeZone(r.DtN, zone),
+					Date      = (DateTime?)Sql.AsSql(Sql.AtTimeZone(r.DtoN, zone)!.Value.Date),
+					WallClock = (DateTime?)Sql.AsSql(Sql.AtTimeZone(r.DtoN, zone)!.Value.DateTime),
+					Hour      = (int?)Sql.AsSql(Sql.AtTimeZone(r.DtoN, zone)!.Value.Hour),
+				})
+				.Single();
+
+			// The unmatched row of an outer join has no instant either.
+			var unmatched =
+			(
+				from a in table
+				from b in table.LeftJoin(b => b.Id == a.Id + 1)
+				where a.Id == 2
+				select new { a.Id, Utc = (DateTime?)b.Dto.UtcDateTime }
+			)
+			.ToList();
+
+			var isNull   = table.Count(r => Sql.AtTimeZone(r.DtN, zone) == null);
+			var notEqual = table.Count(r => Sql.AtTimeZone(r.DtoN, zone)!.Value.DateTime != new DateTime(2020, 6, 15, 13, 20, 0));
+
+			actual.Attached.ShouldBeNull();
+			actual.Date.ShouldBeNull();
+			actual.WallClock.ShouldBeNull();
+			actual.Hour.ShouldBeNull();
+			unmatched.Count.ShouldBe(1);
+			isNull.ShouldBe(1);
+			notEqual.ShouldBe(1);
 		}
 
 		/// <summary>

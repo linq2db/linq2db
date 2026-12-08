@@ -144,7 +144,7 @@ namespace LinqToDB.Internal.DataProvider.PostgreSQL
 				// A fixed offset is taken off the wall clock and the result read as UTC: AT TIME ZONE over an
 				// interval does not answer the instant the offset denotes.
 				SqlTimeZoneConversionKind.AttachZone when element.Zone.SystemType == typeof(TimeSpan) || element.Zone.SystemType == typeof(TimeSpan?)
-					=> Factory.Expression(Factory.GetDbDataType(typeof(DateTimeOffset)), Precedence.Primary, "(({0} - {1}) AT TIME ZONE 'UTC')", element.Value, element.Zone),
+					=> ZoneConversion(Factory.GetDbDataType(typeof(DateTimeOffset)), Precedence.Primary, "(({0} - {1}) AT TIME ZONE 'UTC')", element.Value, element.Zone),
 
 				SqlTimeZoneConversionKind.AttachZone => AtTimeZone(element, Factory.GetDbDataType(typeof(DateTimeOffset))),
 				SqlTimeZoneConversionKind.ToWallTime => AtTimeZone(element, Factory.GetDbDataType(typeof(DateTime)).WithDataType(DataType.DateTime2)),
@@ -152,7 +152,7 @@ namespace LinqToDB.Internal.DataProvider.PostgreSQL
 			};
 
 			ISqlExpression AtTimeZone(SqlTimeZoneConversionExpression conversion, DbDataType resultType)
-				=> Factory.Expression(resultType, Precedence.Primary, "({0} AT TIME ZONE {1})", conversion.Value, conversion.Zone);
+				=> ZoneConversion(resultType, Precedence.Primary, "({0} AT TIME ZONE {1})", conversion.Value, conversion.Zone);
 		}
 
 		/// <summary>
