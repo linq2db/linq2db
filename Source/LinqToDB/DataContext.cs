@@ -1,10 +1,12 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Data;
 using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq.Expressions;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -13,7 +15,9 @@ using JetBrains.Annotations;
 using LinqToDB.Data;
 using LinqToDB.DataProvider;
 using LinqToDB.Internal.Common;
+using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.Infrastructure;
+using LinqToDB.Internal.Interceptors;
 using LinqToDB.Internal.Linq;
 using LinqToDB.Internal.SqlProvider;
 using LinqToDB.Mapping;
@@ -156,6 +160,7 @@ namespace LinqToDB
 						.Add(ConfigurationString)
 						.Add(Options)
 						.Add(GetType())
+						.AddTranslationInterceptors(this)
 						.CreateID();
 				}
 
@@ -381,6 +386,31 @@ namespace LinqToDB
 			AssertDisposed();
 
 			return new(options);
+		}
+
+		static readonly ConcurrentDictionary<Type,bool> _createDataConnectionOverrides = new();
+
+		// Whether the connection this context runs on overrides ProcessQuery. A type that does not override
+		// CreateDataConnection runs on a plain DataConnection, so answering for it creates no connection.
+		internal bool IsProcessQueryOverridden
+		{
+			get
+			{
+				var type = GetType();
+
+				if (type == typeof(DataContext))
+					return false;
+
+				var createsOwn = _createDataConnectionOverrides.GetOrAdd(
+					type,
+					static t => t.GetMethodEx(
+							nameof(CreateDataConnection),
+							BindingFlags.Instance | BindingFlags.NonPublic,
+							typeof(DataOptions))
+						?.DeclaringType != typeof(DataContext));
+
+				return createsOwn && GetDataConnection().IsProcessQueryOverridden;
+			}
 		}
 
 		/// <summary>
@@ -926,8 +956,6 @@ namespace LinqToDB
 			if (((IConfigurationID)prevOptions).ConfigurationID == ((IConfigurationID)newOptions).ConfigurationID)
 				return null;
 
-			var configurationID = _configurationID;
-
 			Options          = newOptions;
 			_configurationID = null;
 
@@ -936,12 +964,8 @@ namespace LinqToDB
 			action += () =>
 			{
 				Options          = prevOptions;
-
-#if DEBUG
+				// not restored: an interceptor added or removed inside the scope changes it
 				_configurationID = null;
-#else
-				_configurationID = configurationID;
-#endif
 			};
 
 			return new DisposableAction(action);
@@ -950,15 +974,14 @@ namespace LinqToDB
 		/// <inheritdoc cref="IDataContext.UseMappingSchema"/>
 		public IDisposable? UseMappingSchema(MappingSchema mappingSchema)
 		{
-			var oldSchema       = MappingSchema;
-			var configurationID = _configurationID;
+			var oldSchema = MappingSchema;
 
 			AddMappingSchema(mappingSchema);
 
 			return new DisposableAction(() =>
 			{
+				// resets the configuration ID, which is not restored: an interceptor added or removed inside the scope changes it
 				((IDataContext)this).SetMappingSchema(oldSchema);
-				_configurationID = configurationID;
 			});
 		}
 
