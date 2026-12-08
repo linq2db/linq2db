@@ -981,6 +981,9 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			if (_buildPurpose is BuildPurpose.Expression or BuildPurpose.Traverse or BuildPurpose.Expand or BuildPurpose.Extract or BuildPurpose.SubQuery)
 			{
+				// The descriptor describes the value the call returns, not the arguments it takes.
+				using var saveDescriptor = UsingColumnDescriptor(null);
+
 				var newNode = base.VisitMethodCall(node);
 				FoundRoot = null;
 				return newNode;

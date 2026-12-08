@@ -1,4 +1,5 @@
 ﻿using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 
 using LinqToDB;
@@ -1398,6 +1399,42 @@ namespace Tests.Linq
 				.ShouldBe(
 					Types
 						.Select(t => t.GuidValue)
+						.Distinct()
+						.Count());
+		}
+
+		// An argument without an SQL form stays on the client with the call that takes it.
+		[Test]
+		public void DistinctOfClientValueWithClientOnlyArgument([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var culture = CultureInfo.InvariantCulture;
+
+			AssertQuery(
+				db.Child
+					.Select(c => new { V = c.ChildID.ToString("D5", CultureInfo.InvariantCulture) })
+					.Distinct());
+
+			AssertQuery(
+				db.Child
+					.Select(c => new { V = string.Format(culture, "{0:D5}", c.ChildID) })
+					.Distinct());
+
+			AssertQuery(
+				db.Child
+					.Select(c => new { V = c.ChildID.ToString("D5", culture) })
+					.Concat(
+						db.Child
+							.Select(c => new { V = c.ChildID.ToString("D5", culture) })));
+
+			db.Child
+				.Select(c => new { V = c.ChildID.ToString("D5", culture) })
+				.Distinct()
+				.Count()
+				.ShouldBe(
+					Child
+						.Select(c => c.ChildID)
 						.Distinct()
 						.Count());
 		}
