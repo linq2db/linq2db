@@ -760,6 +760,67 @@ namespace Tests.Linq
 					.Select(r => Sql.Expr<int>($"{r.ChildID}")));
 		}
 
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6325")]
+		public void CustomAggregateReadsResultSelectorMember([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var expected = Child
+				.GroupBy(c => c.ParentID)
+				.Select(g => g.Sum(x => x.ChildID + g.Key * 2))
+				.ToList();
+
+			// a member named as the key, as a column of the row, and as neither
+			AreEqual(
+				expected,
+				db.Child
+					.GroupBy(c => c.ParentID, (key, g) => new { Key = key * 2, g })
+					.Select(r => r.g.MySum(x => x.ChildID + r.Key)));
+
+			AreEqual(
+				expected,
+				db.Child
+					.GroupBy(c => c.ParentID, (key, g) => new { ParentID = key * 2, g })
+					.Select(r => r.g.MySum(x => x.ChildID + r.ParentID)));
+
+			AreEqual(
+				expected,
+				db.Child
+					.GroupBy(c => c.ParentID, c => c.ChildID, (key, g) => new { Doubled = key * 2, g })
+					.Select(r => r.g.MySum(x => x + r.Doubled)));
+		}
+
+		// The resolution is engine behaviour, the same on every provider; a correlated subquery over a grouping is not portable.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6325")]
+		public void GroupExtensionReadsKeyOfAnotherGrouping([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+			AreEqual(
+				Child
+					.GroupBy(c => c.ParentID)
+					.Select(g => Child.Where(c => c.ParentID == g.Key + 1).Select(c => (int?)c.ParentID).FirstOrDefault()),
+				db.Child
+					.GroupBy(c => c.ParentID)
+					.Select(g => db.Child.GroupBy(c => c.ParentID).Where(h => h.Key == g.Key + 1).FirstOrDefault()!)
+					.Select(h => Sql.Expr<int?>($"{h.Key}")));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6325")]
+		public void GroupFilterBeforeLetReadsKey([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			AreEqual(
+				from c in Child
+				group c by c.ParentID into g
+				where g.Count() != 2
+				select new { Count = g.Count(), Value = g.Key, Sum = g.Sum(x => x.ChildID + g.Key) },
+				from c in db.Child
+				group c by c.ParentID into g
+				where Sql.NotBetween(g.Count(), 2, 2)
+				let count = g.Count()
+				select new { Count = count, Value = Sql.Expr<int>($"{g.Key}"), Sum = g.MySum(x => x.ChildID + g.Key) });
+		}
+
 		[Test]
 		public void GetValueOrDefault([DataSources] string context)
 		{

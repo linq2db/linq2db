@@ -1474,8 +1474,8 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		/// <summary>
 		/// Replaces a reference to <paramref name="grouping"/> through the contexts above it with a reference to the grouping.
-		/// A reference is resolved as the aggregation root is, so it reaches the grouping through the same contexts.
-		/// A reference to a projection over the grouping resolves to it too, but has another type and is kept.
+		/// A member of a projection that holds the grouping (<c>let</c>) is such a reference too. Not resolved as the aggregation
+		/// root is: that ignores what a projection returns, so a projection over the grouping would be taken for the grouping.
 		/// </summary>
 		Expression ReadGroupingDirectly(Expression expression, GroupByBuilder.GroupByContext grouping)
 		{
@@ -1483,13 +1483,11 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			var result = expression.Transform((buildVisitor: this, grouping), static (context, e) =>
 			{
-				if (e is ContextRefExpression contextRef
-					&& contextRef.BuildContext != context.grouping
-					&& contextRef.Type == context.grouping.ElementType
-					&& context.buildVisitor.BuildAggregationRoot(contextRef) is ContextRefExpression { BuildContext: var root }
-					&& root == context.grouping)
+				if (e is ContextRefExpression or MemberExpression
+					&& typeof(IGrouping<,>).IsSameOrParentOf(e.Type)
+					&& context.buildVisitor.IsReferenceTo(e, context.grouping))
 				{
-					return contextRef.WithContext(context.grouping);
+					return new ContextRefExpression(e.Type, context.grouping);
 				}
 
 				return e;
@@ -1498,6 +1496,17 @@ namespace LinqToDB.Internal.Linq.Builder
 			FoundRoot = saveRoot;
 
 			return result;
+		}
+
+		bool IsReferenceTo(Expression expression, IBuildContext target)
+		{
+			var resolved = BuildExpression(expression, BuildPurpose.Traverse);
+
+			// Distinct stops the traversal, but its row is still the row it reads
+			while (resolved is ContextRefExpression { BuildContext: PassThroughContext passThrough } reference)
+				resolved = BuildExpression(reference.WithContext(passThrough.Context), BuildPurpose.Traverse);
+
+			return resolved is ContextRefExpression { BuildContext: var context } && context == target;
 		}
 
 		/// <param name="nestUpTo">The query the converted argument is nested up to; <paramref name="context"/>'s query when <see langword="null"/>.</param>
