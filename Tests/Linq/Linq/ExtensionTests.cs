@@ -227,5 +227,40 @@ namespace Tests.Linq
 				select c,
 				query);
 		}
+
+		[Table("Parent", Schema = "", Database = "")]
+		public class ParentEmptyNames
+		{
+			[Column] public int  ParentID;
+			[Column] public int? Value1;
+		}
+
+		[Table("EmptyNameItem")]
+		public class EmptyNameItem
+		{
+			[PrimaryKey] public int Id    { get; set; }
+			[Column    ] public int Value { get; set; }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6614")]
+		public void EmptyNamesFromMappingAndArguments([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			db.GetTable<ParentEmptyNames>().Count().ShouldBe(Parent.Count());
+
+			using (var tb = db.CreateLocalTable<EmptyNameItem>())
+			{
+				db.Insert(new EmptyNameItem { Id = 1, Value = 1 }, schemaName: "", databaseName: "");
+				db.Update(new EmptyNameItem { Id = 1, Value = 2 }, schemaName: "", databaseName: "");
+				tb.Single().Value.ShouldBe(2);
+				db.Delete(new EmptyNameItem { Id = 1 }, schemaName: "", databaseName: "");
+				tb.Count().ShouldBe(0);
+			}
+
+			db.DropTable<EmptyNameItem>("EmptyNameItem2", schemaName: "", databaseName: "", throwExceptionIfNotExists: false);
+			db.CreateTable<EmptyNameItem>("EmptyNameItem2", schemaName: "", databaseName: "");
+			db.DropTable<EmptyNameItem>("EmptyNameItem2", schemaName: "", databaseName: "");
+		}
 	}
 }

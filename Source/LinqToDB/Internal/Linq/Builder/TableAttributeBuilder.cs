@@ -31,9 +31,9 @@ namespace LinqToDB.Internal.Linq.Builder
 			switch (methodCall.Method.Name)
 			{
 				case nameof(LinqExtensions.TableName)                 : table.SqlTable.TableName    = table.SqlTable.TableName with { Name     = (string)value! }; break;
-				case nameof(LinqExtensions.ServerName)                : table.SqlTable.TableName    = table.SqlTable.TableName with { Server   = NullIfEmpty(value) }; break;
-				case nameof(LinqExtensions.DatabaseName)              : table.SqlTable.TableName    = table.SqlTable.TableName with { Database = NullIfEmpty(value) }; break;
-				case nameof(LinqExtensions.SchemaName)                : table.SqlTable.TableName    = table.SqlTable.TableName with { Schema   = NullIfEmpty(value) }; break;
+				case nameof(LinqExtensions.ServerName)                : table.SqlTable.TableName    = table.SqlTable.TableName with { Server   = (string?)value }; break;
+				case nameof(LinqExtensions.DatabaseName)              : table.SqlTable.TableName    = table.SqlTable.TableName with { Database = (string?)value }; break;
+				case nameof(LinqExtensions.SchemaName)                : table.SqlTable.TableName    = table.SqlTable.TableName with { Schema   = (string?)value }; break;
 				case nameof(TableExtensions.TableOptions)             : table.SqlTable.TableOptions = (TableOptions)value!; break;
 				case nameof(LinqExtensions.TableID)                   : table.SqlTable.ID           = (string?)     value;  break;
 				case nameof(TableExtensions.IsTemporary)              : table.SqlTable.Set((bool)value!, TableOptions.IsTemporary); break;
@@ -42,10 +42,6 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			return BuildSequenceResult.FromContext(sequence);
 		}
-
-		// empty server, database or schema name means no such name part, same as null
-		static string? NullIfEmpty(object? value)
-			=> (string?)value is { Length: > 0 } name ? name : null;
 
 		static void MergeTableWithDescriptor(SqlTable table, EntityDescriptor entityDescriptor)
 		{

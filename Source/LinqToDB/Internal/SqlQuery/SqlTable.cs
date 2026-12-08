@@ -258,8 +258,20 @@ string.Equals(Alias, otherTable.Alias, StringComparison.Ordinal);
 			return field;
 		}
 
+		SqlObjectName _tableName;
+
+		// an empty server, database or schema name means no such name part, same as null
+		static SqlObjectName WithoutEmptyNameParts(SqlObjectName name)
+		{
+			if (name.Server   is { Length: 0 }) name = name with { Server   = null };
+			if (name.Database is { Length: 0 }) name = name with { Database = null };
+			if (name.Schema   is { Length: 0 }) name = name with { Schema   = null };
+
+			return name;
+		}
+
 		public         string?           Alias          { get; set; }
-		public virtual SqlObjectName     TableName      { get; set; }
+		public virtual SqlObjectName     TableName      { get => _tableName; set => _tableName = WithoutEmptyNameParts(value); }
 		public         Type              ObjectType     { get; protected internal set; }
 		public virtual SqlTableType      SqlTableType   { get; set; }
 		public         TableOptions      TableOptions   { get; set; }
