@@ -428,9 +428,11 @@ namespace Tests.Linq
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(testData);
 
+			// UPPER, not LOWER: with the same SQL text as DataParameterNamePreservedMultiple, this query can hit that test's
+			// cache entry and take its @p2 name.
 			var result = table
-				.Where(x => Sql.Expr<bool>($"LOWER({Sql.FieldExpr(x.Value)}) = LOWER({new DataParameter("@p1", "ONE", DataType.NVarChar)})") ||
-				             Sql.Expr<bool>($"LOWER({Sql.FieldExpr(x.Value)}) = LOWER({new DataParameter(null, "two", DataType.NVarChar)})"))
+				.Where(x => Sql.Expr<bool>($"UPPER({Sql.FieldExpr(x.Value)}) = UPPER({new DataParameter("@p1", "ONE", DataType.NVarChar)})") ||
+				             Sql.Expr<bool>($"UPPER({Sql.FieldExpr(x.Value)}) = UPPER({new DataParameter(null, "two", DataType.NVarChar)})"))
 				.OrderBy(x => x.Id)
 				.ToArray();
 
