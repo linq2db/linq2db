@@ -218,7 +218,11 @@ namespace Tests.Linq
 
 			var query =
 				from c in db.Child
-				where db.GetTable<Parent>().ServerName(empty).DatabaseName(empty).SchemaName("").Any(p => p.ParentID == c.ParentID)
+				where db.GetTable<Parent>()
+					.ServerName(empty)
+					.DatabaseName(empty)
+					.SchemaName("")
+					.Any(p => p.ParentID == c.ParentID)
 				select c;
 
 			AreEqual(
@@ -251,16 +255,31 @@ namespace Tests.Linq
 
 			mapped.SchemaName.ShouldBeNull();
 			mapped.DatabaseName.ShouldBeNull();
-			mapped.GetTableName().ShouldBe(db.GetTable<Parent>().GetTableName());
-			mapped.Count().ShouldBe(Parent.Count());
+
+			var mappedName   = mapped.GetTableName();
+			var expectedName = db.Parent.GetTableName();
+
+			mappedName.ShouldBe(expectedName);
+
+			var mappedCount   = mapped.Count();
+			var expectedCount = Parent.Count();
+
+			mappedCount.ShouldBe(expectedCount);
 
 			using (var tb = db.CreateLocalTable<EmptyNameItem>())
 			{
 				db.Insert(new EmptyNameItem { Id = 1, Value = 1 }, schemaName: "", databaseName: "");
 				db.Update(new EmptyNameItem { Id = 1, Value = 2 }, schemaName: "", databaseName: "");
-				tb.Single().Value.ShouldBe(2);
+
+				var updated = tb.Single();
+
+				updated.Value.ShouldBe(2);
+
 				db.Delete(new EmptyNameItem { Id = 1 }, schemaName: "", databaseName: "");
-				tb.Count().ShouldBe(0);
+
+				var left = tb.Count();
+
+				left.ShouldBe(0);
 			}
 
 			db.DropTable<EmptyNameItem>("EmptyNameItem2", schemaName: "", databaseName: "", throwExceptionIfNotExists: false);
