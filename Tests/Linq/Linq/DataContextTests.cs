@@ -51,10 +51,11 @@ namespace Tests.Linq
 
 			void IDisposable.Dispose()
 			{
-				DataConnection.DefaultConfiguration = _oldValue;
 #if !NETFRAMEWORK
+				// first: the setter applies DefaultConfiguration of assigned settings
 				DataConnection.DefaultSettings      = _oldSettings;
 #endif
+				DataConnection.DefaultConfiguration = _oldValue;
 			}
 		}
 
@@ -121,6 +122,7 @@ namespace Tests.Linq
 		}
 
 #if !NETFRAMEWORK
+		// not for netfx: replacing DefaultSettings drops connection strings TestConfiguration adds one-by-one there (see EmptyDefaultSetingsScope).
 		// NonParallelizable: replaces the process-global DataConnection.DefaultSettings / DefaultConfiguration / DefaultDataProvider.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6570"), NonParallelizable]
 		public void DefaultSettingsAssignedInCodeAppliesDefaultConfiguration()

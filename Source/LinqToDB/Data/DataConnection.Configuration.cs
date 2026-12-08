@@ -37,6 +37,7 @@ namespace LinqToDB.Data
 
 		/// <summary>
 		/// Gets or sets default connection settings. By default, contains settings from linq2db configuration section from configuration file (not supported by .Net Core).
+		/// Assigned non-null settings also set <see cref="DefaultConfiguration"/> and <see cref="DefaultDataProvider"/> and register their data providers.
 		/// <seealso cref="ILinqToDBSettings"/>
 		/// </summary>
 		public static ILinqToDBSettings? DefaultSettings
