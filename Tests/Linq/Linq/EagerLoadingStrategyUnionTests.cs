@@ -3867,9 +3867,7 @@ namespace Tests.Linq
 		// CteUnion belongs to the detached collection's query; the root, built by another strategy, still has to be optimized.
 		// Unoptimized, the root reaches the database as an APPLY or a FROM-less SELECT the database rejects.
 		// Jet / ACE refuse the root's FROM-less SELECT holding a subquery either way.
-		// Sybase takes no ORDER BY in a derived table, which the root's ordered First() becomes beside other members, with or without CteUnion.
 		[Test]
-		[ThrowsCannotBeConverted(TestProvName.AllSybase)]
 		public void NestedInDetachedCollection_RootIsOptimized([DataSources(TestProvName.AllNativeAccess)] string context)
 		{
 			var (companies, departments, _, _, _, _) = GenerateHierarchy();
@@ -3914,7 +3912,6 @@ namespace Tests.Linq
 
 		// A CteUnion query that pages shares its SelectQuery with the CTE body, which is why it skips finalization.
 		[Test]
-		[ThrowsCannotBeConverted(TestProvName.AllSybase)]
 		[ActiveIssue(6523, Configuration = TestProvName.AllInformix, ErrorMessage = "07001")]
 		public void NestedInPagedDetachedCollection_RootIsOptimized([DataSources(TestProvName.AllNativeAccess)] string context, [Values(0, 1)] int skip)
 		{
