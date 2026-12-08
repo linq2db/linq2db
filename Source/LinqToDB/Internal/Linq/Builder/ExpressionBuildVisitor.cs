@@ -4772,6 +4772,9 @@ namespace LinqToDB.Internal.Linq.Builder
 			left  = CollapseNullableConvert(left);
 			right = CollapseNullableConvert(right);
 
+			if (!UnwidenConvertedColumn(ref left, right))
+				UnwidenConvertedColumn(ref right, left);
+
 			if (BuildContext == null)
 				throw new InvalidOperationException();
 
@@ -5292,6 +5295,40 @@ namespace LinqToDB.Internal.Linq.Builder
 					? Expression.Convert(inner.Operand, outer.Type)
 					: expr;
 		}
+
+		// C# widens a narrower integer column to the type of the value it is compared with: (long)x.ShortColumn == longValue.
+		// For a column with a converter the widening is not a value of the column: cast in SQL, the stored value (which
+		// may not even be a number) would be compared with the model value. The comparison is made on the column
+		// itself instead; the value is narrowed to the converter's model type where its parameter is built (checked, so
+		// a value that does not fit throws). Only against a value computed on the client: against another column the
+		// widening is real.
+		bool UnwidenConvertedColumn(ref Expression column, Expression value)
+		{
+			if (column is not UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Method: null } conversion)
+				return false;
+
+			var operandType = conversion.Operand.Type.UnwrapNullableType();
+			var widenedType = conversion.Type.UnwrapNullableType();
+
+			if (operandType == widenedType || !IsIntegerType(operandType) || !IsIntegerType(widenedType) || !Builder.CanBeEvaluatedOnClient(value))
+				return false;
+
+			var descriptor = SuggestColumnDescriptor(conversion.Operand).Descriptor;
+
+			if (descriptor?.ValueConverter == null
+			    || descriptor.ValueConverter.ToProviderExpression.Parameters[0].Type.UnwrapNullableType() != operandType)
+				return false;
+
+			column = conversion.Type.IsNullableType && !conversion.Operand.Type.IsNullableType
+				? Expression.Convert(conversion.Operand, conversion.Operand.Type.MakeNullable())
+				: conversion.Operand;
+
+			return true;
+		}
+
+		internal static bool IsIntegerType(Type type) => !type.IsEnum && Type.GetTypeCode(type) is
+			TypeCode.SByte or TypeCode.Byte  or TypeCode.Int16  or TypeCode.UInt16 or
+			TypeCode.Int32 or TypeCode.UInt32 or TypeCode.Int64 or TypeCode.UInt64;
 
 		// restores original types, lost due to C# compiler optimizations
 		// e.g. see https://github.com/linq2db/linq2db/issues/2041

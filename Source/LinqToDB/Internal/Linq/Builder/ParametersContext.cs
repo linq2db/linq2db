@@ -421,15 +421,11 @@ namespace LinqToDB.Internal.Linq.Builder
 			var modelType = columnDescriptor.ValueConverter.ToProviderExpression.Parameters[0].Type.UnwrapNullableType();
 			var valueType = valueGetter.Type.UnwrapNullableType();
 
-			if (modelType == valueType || !IsIntegerType(modelType) || !IsIntegerType(valueType))
+			if (modelType == valueType || !ExpressionBuildVisitor.IsIntegerType(modelType) || !ExpressionBuildVisitor.IsIntegerType(valueType))
 				return false;
 
 			valueGetter = Expression.ConvertChecked(valueGetter, valueGetter.Type.IsNullableType ? modelType.MakeNullable() : modelType);
 			return true;
-
-			static bool IsIntegerType(Type type) => !type.IsEnum && Type.GetTypeCode(type) is
-				TypeCode.SByte or TypeCode.Byte  or TypeCode.Int16  or TypeCode.UInt16 or
-				TypeCode.Int32 or TypeCode.UInt32 or TypeCode.Int64 or TypeCode.UInt64;
 		}
 
 		static LambdaExpression? GenerateConvertFromObject(MappingSchema mappingSchema, Type toType)

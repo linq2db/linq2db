@@ -3280,6 +3280,51 @@ namespace Tests.Linq
 			}
 		}
 
+		// A converter that stores another type: the column must not be cast to the widened type, or the database
+		// compares the stored text with a number.
+		sealed class ShortAsTextConverter() : ValueConverter<short, string>(
+			v => "v" + v.ToString(CultureInfo.InvariantCulture),
+			v => short.Parse(v.Substring(1), CultureInfo.InvariantCulture),
+			false);
+
+		[Table]
+		sealed class WidenedShortAsText
+		{
+			[PrimaryKey]                                                                                                     public int    Id { get; set; }
+			[Column(DataType = DataType.NVarChar, Length = 20), ValueConverter(ConverterType = typeof(ShortAsTextConverter))] public short  T  { get; set; }
+			[Column(DataType = DataType.NVarChar, Length = 20), ValueConverter(ConverterType = typeof(ShortAsTextConverter))] public short? N  { get; set; }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6545")]
+		public void ConvertedShortStoredAsTextComparedWithWidenedValue([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(new[]
+			{
+				new WidenedShortAsText { Id = 1, T = 3, N = 3 },
+				new WidenedShortAsText { Id = 2, T = 5, N = null },
+			});
+
+			short s3 = 3;
+			int   i3 = 3;
+			long  l3 = 3;
+			int?  n3 = 3;
+
+			using (Assert.EnterMultipleScope())
+			{
+				Assert.That(tb.Count(x => x.T == s3), Is.EqualTo(1), "short");
+				Assert.That(tb.Count(x => x.T == i3), Is.EqualTo(1), "int");
+				Assert.That(tb.Count(x => x.T == l3), Is.EqualTo(1), "long");
+				Assert.That(tb.Count(x => x.T == n3), Is.EqualTo(1), "int?");
+				Assert.That(tb.Count(x => x.T == 3L), Is.EqualTo(1), "long constant");
+				Assert.That(tb.Count(x => l3 == x.T), Is.EqualTo(1), "long, reversed");
+				Assert.That(tb.Count(x => x.T != l3), Is.EqualTo(1), "long, not equal");
+				Assert.That(tb.Count(x => x.N == i3), Is.EqualTo(1), "nullable column, int");
+				Assert.That(tb.Count(x => x.N == l3), Is.EqualTo(1), "nullable column, long");
+				Assert.That(tb.Count(x => x.N == n3), Is.EqualTo(1), "nullable column, int?");
+			}
+		}
+
 		// The tests below pin how the parameter is prepared, which no provider takes part in, so they run on one.
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6545")]
