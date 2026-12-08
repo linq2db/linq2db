@@ -236,8 +236,16 @@ namespace LinqToDB.Data.RetryPolicy
 		/// </summary>
 		protected virtual void OnFirstExecution()
 		{
-			// a new list, not Clear(): a flow started from inside another execution inherits that execution's list
-			_exceptionsEncountered.Value = new List<Exception>();
+			// a new list, not Clear(): a flow started from another execution's flow inherits that execution's list
+			var exceptions = new List<Exception>();
+
+			_exceptionsEncountered.Value = exceptions;
+
+			// a derived policy that overrides ExceptionsEncountered with its own list still gets it cleared
+			var current = ExceptionsEncountered;
+
+			if (!ReferenceEquals(current, exceptions))
+				current.Clear();
 		}
 
 		/// <summary>
@@ -260,11 +268,12 @@ namespace LinqToDB.Data.RetryPolicy
 
 			if (currentRetryCount < MaxRetryCount)
 			{
+				var    random = Random;
 				double randomValue;
 
 				// System.Random is not thread-safe and the policy instance can be shared between connections
-				lock (Random)
-					randomValue = Random.NextDouble();
+				lock (random)
+					randomValue = random.NextDouble();
 
 				var delta =
 					(Math.Pow(ExponentialBase, currentRetryCount) - 1.0) *

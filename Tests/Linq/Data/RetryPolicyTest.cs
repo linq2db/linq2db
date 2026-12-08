@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -437,6 +438,88 @@ namespace Tests.Data
 				Throws.TypeOf<RetryableFailureException>());
 
 			attempts.ShouldBe(2);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6569")]
+		public void SharedRetryPolicyInstance_FlowStartedAfterExecution()
+		{
+			var policy   = new SingleRetryPolicy();
+			var attempts = 0;
+
+			// the worker's flow is started after this execution and inherits its execution context
+			policy.Execute(() => 0);
+
+			using var other = new SharedPolicyWorker(policy, false);
+
+			Assert.That(
+				() => policy.Execute(() =>
+				{
+					if (++attempts < 6)
+						other.RunOnce();
+
+					throw new RetryableFailureException();
+				}),
+				Throws.TypeOf<RetryableFailureException>());
+
+			attempts.ShouldBe(2);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6569")]
+		public async Task SharedRetryPolicyInstance_SameFlowAsync()
+		{
+			var policy        = new SingleRetryPolicy();
+			var attempts      = 0;
+			var secondStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+			var release       = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+			// both executions are started from this flow, as with Task.WhenAll over two connections
+			var failing = policy.ExecuteAsync<int>(async _ =>
+			{
+				if (++attempts > 1)
+				{
+					secondStarted.TrySetResult(true);
+					await release.Task;
+				}
+
+				throw new RetryableFailureException();
+			});
+
+			await secondStarted.Task;
+			await policy.ExecuteAsync(_ => Task.FromResult(0));
+
+			release.SetResult(true);
+
+			await Assert.ThatAsync(() => failing, Throws.TypeOf<RetryableFailureException>());
+
+			attempts.ShouldBe(2);
+		}
+
+		sealed class OwnListRetryPolicy() : RetryPolicyBase(1, TimeSpan.FromMilliseconds(1), 1.0, 2.0, TimeSpan.FromMilliseconds(1))
+		{
+			protected override List<Exception> ExceptionsEncountered { get; } = new ();
+
+			protected override bool ShouldRetryOn(Exception exception) => exception is RetryableFailureException;
+		}
+
+		[Test]
+		public void OverriddenExceptionsEncountered_ClearedOnFirstExecution()
+		{
+			var policy = new OwnListRetryPolicy();
+
+			for (var i = 0; i < 2; i++)
+			{
+				var attempts = 0;
+
+				Assert.That(
+					() => policy.Execute<int>(() =>
+					{
+						attempts++;
+						throw new RetryableFailureException();
+					}),
+					Throws.TypeOf<RetryableFailureException>());
+
+				attempts.ShouldBe(2);
+			}
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/1174")]
