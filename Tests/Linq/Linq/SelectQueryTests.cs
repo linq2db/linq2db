@@ -854,6 +854,51 @@ namespace Tests.Linq
 			AssertNoApply(context, query);
 		}
 
+		// The same body under DISTINCT, which a derived table inside the body cannot be merged through: a provider without APPLY
+		// needs the copies to make it a join. SAP HANA rejects the correlated projection in LATERAL, with and without this fix.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "correlated projection in LATERAL")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "correlated projection in LATERAL")]
+		public void CorrelatedSelectQueryInDistinctBodyUsedTwice([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from r in (
+					from c in db.Child.Where(c => c.ParentID == p.ParentID)
+					from x in db.SelectQuery(() => db.GrandChild
+						.Where(g => g.ParentID == p.ParentID)
+						.Max(g => (int?)g.GrandChildID))
+					select new { c.ParentID, Value = x + x }
+				)
+				.Distinct()
+				select new { p.ParentID, r.Value };
+
+			AssertQuery(query);
+		}
+
+		// The same body in EXISTS: a derived table there would read the outer query's row, which MariaDB, DB2 and Access LibRed reject.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
+		[ThrowsRequiresCorrelatedSubquery]
+		public void CorrelatedSelectQueryInExistsUsedTwice([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.Where(p => (
+					from c in db.Child.Where(c => c.ParentID == p.ParentID)
+					from x in db.SelectQuery(() => db.GrandChild
+						.Where(g => g.ParentID == p.ParentID)
+						.Max(g => (int?)g.GrandChildID))
+					select x + x
+				)
+				.Any(v => v > 5));
+
+			AssertQuery(query);
+		}
+
 		// The same body behind a one-row first source: the body still has many rows, so it stays a join.
 		// Sybase cannot translate the limited source, with and without this fix.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]

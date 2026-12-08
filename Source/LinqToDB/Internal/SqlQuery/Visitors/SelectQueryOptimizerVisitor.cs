@@ -1890,7 +1890,8 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 					{
 						if (QueryHelper.IsDependsOnOuterSources(column.Expression, currentSources: hoistSources)
 							&& !QueryHelper.IsDependsOnSources(column.Expression, hoistSources)
-							&& IsSubqueryColumnUsedMoreThanOnce(parentQuery, column, sql))
+							&& IsSubqueryColumnUsedMoreThanOnce(parentQuery, column, sql)
+							&& IsDerivedTableColumnAllowed(parentQuery, column.Expression))
 						{
 							wrapParent = true;
 							break;
@@ -4456,16 +4457,30 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			if (IsDmlStatementSource(consumer))
 				return false;
 
-			if (!_providerFlags.IsApplyJoinSupported)
-			{
-				if (_providerFlags.SupportedCorrelatedSubqueriesLevel != null)
-					return false;
+			return IsCorrelatedDerivedTableAllowed() && HasSubqueryColumnUsedMoreThanOnce(consumer, fromLess);
+		}
 
-				if (_applyDepth > 0 && !(_applyDepth == 1 && IsJoinedToUpdateQuery(_outerApplySelect)))
-					return false;
-			}
+		bool IsCorrelatedDerivedTableAllowed()
+		{
+			if (_providerFlags.IsApplyJoinSupported)
+				return true;
 
-			return HasSubqueryColumnUsedMoreThanOnce(consumer, fromLess);
+			if (_providerFlags.SupportedCorrelatedSubqueriesLevel != null)
+				return false;
+
+			return _applyDepth == 0 || (_applyDepth == 1 && IsJoinedToUpdateQuery(_outerApplySelect));
+		}
+
+		// A derived table over the query's own sources is correlated when its column reads a row outside the query. Outside an
+		// APPLY body (EXISTS, IN) it stays there, so a limited correlation level rejects it even with APPLY (Access LibRed).
+		bool IsDerivedTableColumnAllowed(SelectQuery query, ISqlExpression expression)
+		{
+			if (!QueryHelper.IsDependsOnOuterSources(expression, currentSources: QueryHelper.EnumerateAccessibleSources(query).ToList()))
+				return true;
+
+			return _applyDepth == 0
+				? _providerFlags.SupportedCorrelatedSubqueriesLevel == null
+				: IsCorrelatedDerivedTableAllowed();
 		}
 
 		// A FROM-less source that MoveSingleOuterJoinToSubQuery inlines at every reference (never empty, no aggregate) and
