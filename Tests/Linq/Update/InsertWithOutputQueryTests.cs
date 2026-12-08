@@ -1549,6 +1549,28 @@ namespace Tests.xUpdate
 		}
 
 		[Test]
+		public void QueryBatchStreamOverOutputThrows([IncludeDataSources(FeatureOutputQuery)] string context)
+		{
+			using var db     = GetDataConnection(context);
+			using var source = db.CreateLocalTable(GetSourceData());
+			using var target = db.CreateLocalTable<TargetTable>();
+			using var batch  = db.CreateQueryBatch();
+
+			// a stream part runs as a statement of its own, as a collection part does
+			batch.AddStreamRequest(() => source
+				.Where(s => s.Id <= 3)
+				.InsertWithOutputQuery(target, s => new TargetTable { Id = s.Id, Value = s.Value, ValueStr = s.ValueStr }));
+
+			Assert.That(
+				batch.Execute,
+				Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(LinqToDB.Internal.Common.ErrorHelper.Error_OutputQuery_EagerLoad));
+
+			target
+				.Count()
+				.ShouldBe(0);
+		}
+
+		[Test]
 		public void MaterializationFailureKeepsInsert([IncludeDataSources(FeatureOutputQuery)] string context)
 		{
 			using var db     = GetDataConnection(context);
