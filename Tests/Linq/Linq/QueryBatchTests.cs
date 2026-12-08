@@ -3257,10 +3257,10 @@ namespace Tests.Linq
 				.ShouldBe(PageIds(1, 2));
 		}
 
-		// A remote context runs the statements one after another on the server, where the client counts no readers; Access
-		// refuses the FROM-less subquery.
+		// The trace counts the readers of a remote context's server too: it runs the statements one after another, as
+		// db.QueryBatch of the same parts does. Access refuses the FROM-less subquery.
 		[Test]
-		public void ExplicitBatchSendsOneCommand([DataSources(false, NoFromlessSubquery)] string context, [Values] bool useCombinedCommands)
+		public void ExplicitBatchSendsOneCommand([DataSources(NoFromlessSubquery)] string context, [Values] bool useCombinedCommands)
 		{
 			var trace = new CommandTrace();
 
@@ -3440,9 +3440,9 @@ namespace Tests.Linq
 				_ => order.Add(2));
 
 			if (isAsync)
-				await Shouldly.Should.ThrowAsync<InvalidOperationException>(() => batch.ExecuteAsync());
+				await Assert.ThatAsync(() => batch.ExecuteAsync(), Throws.InstanceOf<InvalidOperationException>());
 			else
-				Shouldly.Should.Throw<InvalidOperationException>(batch.Execute);
+				Assert.That(batch.Execute, Throws.InstanceOf<InvalidOperationException>());
 
 			order.ShouldBeEmpty();
 
@@ -3481,14 +3481,12 @@ namespace Tests.Linq
 			first.ShouldBe(BatchItem.Seed.Length);
 			third.ShouldBeNull();
 			trace.Readers.ShouldBe(1);
-			Shouldly.Should
-				.Throw<InvalidOperationException>(batch.Execute)
-				.Message
-				.ShouldBe(ErrorHelper.Error_QueryBatch_AlreadyExecuted);
-			Shouldly.Should
-				.Throw<InvalidOperationException>(() => batch.AddRequest(() => items.Count(), _ => { }))
-				.Message
-				.ShouldBe(ErrorHelper.Error_QueryBatch_AlreadyExecuted);
+			Assert.That(
+				batch.Execute,
+				Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(ErrorHelper.Error_QueryBatch_AlreadyExecuted));
+			Assert.That(
+				() => batch.AddRequest(() => items.Count(), _ => { }),
+				Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(ErrorHelper.Error_QueryBatch_AlreadyExecuted));
 		}
 
 		// The direction of each assignment is the compiler's, so one provider shows the usage.
@@ -3532,10 +3530,9 @@ namespace Tests.Linq
 			var batch = db.CreateQueryBatch();
 			var total = batch.AddRequest(() => items.Count());
 
-			Shouldly.Should
-				.Throw<InvalidOperationException>(() => total.Value)
-				.Message
-				.ShouldBe(ErrorHelper.Error_QueryBatch_NotExecuted);
+			Assert.That(
+				() => total.Value,
+				Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(ErrorHelper.Error_QueryBatch_NotExecuted));
 			trace.Readers.ShouldBe(0);
 		}
 
@@ -3557,21 +3554,18 @@ namespace Tests.Linq
 				addReader(batch, total);
 				trace.Reset();
 
-				Shouldly.Should
-					.Throw<InvalidOperationException>(batch.Execute)
-					.Message
-					.ShouldBe(ErrorHelper.Error_QueryBatch_NotExecuted);
+				Assert.That(
+					batch.Execute,
+					Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(ErrorHelper.Error_QueryBatch_NotExecuted));
 				trace.Readers.ShouldBe(readers, cell);
-				Shouldly.Should
-					.Throw<InvalidOperationException>(() => total.Value)
-					.Message
-					.ShouldBe(ErrorHelper.Error_QueryBatch_NotExecuted);
+				Assert.That(
+					() => total.Value,
+					Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(ErrorHelper.Error_QueryBatch_NotExecuted));
 
 				// Still pending: a second run fails the same way, not as an executed batch.
-				Shouldly.Should
-					.Throw<InvalidOperationException>(batch.Execute)
-					.Message
-					.ShouldBe(ErrorHelper.Error_QueryBatch_NotExecuted);
+				Assert.That(
+					batch.Execute,
+					Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(ErrorHelper.Error_QueryBatch_NotExecuted));
 			}
 
 			ShouldFail("predicate", 0, (batch, total) => batch.AddRequest(() => items
@@ -3581,6 +3575,37 @@ namespace Tests.Linq
 				.Select(i => new { i.Id, Total = total.Value })
 				.ToList()));
 			ShouldFail("bare", 1, (batch, total) => batch.AddRequest(() => total.Value));
+		}
+
+		// A stream's parameters are built with the batch row's, before any reader: SQLite combines the batch, SqlCe and remote
+		// run its streams as queries of their own.
+		[Test]
+		public void ResultReadInAStreamPredicateFails([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllSqlCe)] string context, [Values] bool isCallback)
+		{
+			var trace = new CommandTrace();
+
+			using var db    = GetDataContext(context, Traced(trace));
+			using var items = db.CreateLocalTable(BatchItem.Seed);
+			using var batch = db.CreateQueryBatch();
+
+			var total    = batch.AddRequest(() => items.Count());
+			var received = 0;
+
+			Expression<Func<IQueryable<BatchItem>>> part = () => items.Where(i => i.Id > total.Value);
+
+			if (isCallback)
+				batch.AddStreamRequest(part, _ => received++);
+			else
+				batch.AddStreamRequest(part);
+
+			trace.Reset();
+
+			Assert.That(batch.Execute, Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(ErrorHelper.Error_QueryBatch_NotExecuted));
+
+			// Still pending: a second run fails the same way, not as an executed batch.
+			Assert.That(batch.Execute, Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(ErrorHelper.Error_QueryBatch_NotExecuted));
+			received.ShouldBe(0);
+			trace.Readers.ShouldBe(0);
 		}
 
 		// The order is the batch's own, after its one read, so one provider shows it.
@@ -3623,10 +3648,9 @@ namespace Tests.Linq
 			second.Value.ShouldBe(secondPart.Compile()());
 			last.Value.ShouldBe(lastPart.Compile()());
 			later.ShouldBeEmpty();
-			Shouldly.Should
-				.Throw<InvalidOperationException>(batch.Execute)
-				.Message
-				.ShouldBe(ErrorHelper.Error_QueryBatch_AlreadyExecuted);
+			Assert.That(
+				batch.Execute,
+				Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(ErrorHelper.Error_QueryBatch_AlreadyExecuted));
 		}
 
 		// The arguments are checked before anything is recorded, so one provider shows it.
@@ -3640,18 +3664,27 @@ namespace Tests.Linq
 
 			var batch = db.CreateQueryBatch();
 
-			Shouldly.Should
-				.Throw<ArgumentNullException>(() => batch.AddRequest<int>(null!))
-				.ParamName
-				.ShouldBe("query");
-			Shouldly.Should
-				.Throw<ArgumentNullException>(() => batch.AddRequest<int>(null!, _ => { }))
-				.ParamName
-				.ShouldBe("query");
-			Shouldly.Should
-				.Throw<ArgumentNullException>(() => batch.AddRequest(() => items.Count(), null!))
-				.ParamName
-				.ShouldBe("setter");
+			Assert.That(
+				() => batch.AddRequest<int>(null!),
+				Throws.TypeOf<ArgumentNullException>().With.Property(nameof(ArgumentNullException.ParamName)).EqualTo("query"));
+			Assert.That(
+				() => batch.AddRequest<int>(null!, _ => { }),
+				Throws.TypeOf<ArgumentNullException>().With.Property(nameof(ArgumentNullException.ParamName)).EqualTo("query"));
+			Assert.That(
+				() => batch.AddRequest(() => items.Count(), null!),
+				Throws.TypeOf<ArgumentNullException>().With.Property(nameof(ArgumentNullException.ParamName)).EqualTo("setter"));
+			Assert.That(
+				() => batch.AddStreamRequest<int>(null!),
+				Throws.TypeOf<ArgumentNullException>().With.Property(nameof(ArgumentNullException.ParamName)).EqualTo("query"));
+			Assert.That(
+				() => batch.AddStreamRequest<int>(null!, _ => { }),
+				Throws.TypeOf<ArgumentNullException>().With.Property(nameof(ArgumentNullException.ParamName)).EqualTo("query"));
+			Assert.That(
+				() => batch.AddStreamRequest<BatchItem>(() => items, null!),
+				Throws.TypeOf<ArgumentNullException>().With.Property(nameof(ArgumentNullException.ParamName)).EqualTo("onRow"));
+			Assert.That(
+				() => LinqExtensions.CreateQueryBatch(null!),
+				Throws.TypeOf<ArgumentNullException>().With.Property(nameof(ArgumentNullException.ParamName)).EqualTo("dataContext"));
 
 			// Nothing was recorded, so the batch runs empty.
 			trace.Reset();
@@ -3674,14 +3707,15 @@ namespace Tests.Linq
 
 			total.Value.ShouldBe(BatchItem.Seed.Length);
 
-			Shouldly.Should
-				.Throw<InvalidOperationException>(() => Receive(batch, () => items.Count()))
-				.Message
-				.ShouldBe(ErrorHelper.Error_QueryBatch_AlreadyExecuted);
-			Shouldly.Should
-				.Throw<InvalidOperationException>(() => batch.AddRequest(() => items.Count()))
-				.Message
-				.ShouldBe(ErrorHelper.Error_QueryBatch_AlreadyExecuted);
+			Assert.That(
+				() => Receive(batch, () => items.Count()),
+				Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(ErrorHelper.Error_QueryBatch_AlreadyExecuted));
+			Assert.That(
+				() => batch.AddRequest(() => items.Count()),
+				Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(ErrorHelper.Error_QueryBatch_AlreadyExecuted));
+			Assert.That(
+				() => batch.AddStreamRequest(() => items.OrderBy(i => i.Id)),
+				Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(ErrorHelper.Error_QueryBatch_AlreadyExecuted));
 
 			var again = isAsync
 				? await Shouldly.Should.ThrowAsync<InvalidOperationException>(() => batch.ExecuteAsync())
@@ -3722,10 +3756,9 @@ namespace Tests.Linq
 			trace.Readers.ShouldBe(0);
 			trace.Begins.ShouldBe(0);
 			db.NextQueryHints.ShouldBe([hint]);
-			Shouldly.Should
-				.Throw<InvalidOperationException>(() => Receive(batch, () => items.Count()))
-				.Message
-				.ShouldBe(ErrorHelper.Error_QueryBatch_AlreadyExecuted);
+			Assert.That(
+				() => Receive(batch, () => items.Count()),
+				Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(ErrorHelper.Error_QueryBatch_AlreadyExecuted));
 
 			db.NextQueryHints.Clear();
 		}
@@ -3772,27 +3805,25 @@ namespace Tests.Linq
 				timeout.Cancel();
 				entered.ShouldBeSameAs(interceptor.Entered.Task);
 
-				Shouldly.Should
-					.Throw<InvalidOperationException>(() => Receive(batch, () => items.Count()))
-					.Message
-					.ShouldBe(ErrorHelper.Error_QueryBatch_Running);
-				Shouldly.Should
-					.Throw<InvalidOperationException>(() => batch.AddRequest(() => items.Count()))
-					.Message
-					.ShouldBe(ErrorHelper.Error_QueryBatch_Running);
-				Shouldly.Should
-					.Throw<InvalidOperationException>(() => result.Value)
-					.Message
-					.ShouldBe(ErrorHelper.Error_QueryBatch_NotExecuted);
+				Assert.That(
+					() => Receive(batch, () => items.Count()),
+					Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(ErrorHelper.Error_QueryBatch_Running));
+				Assert.That(
+					() => batch.AddRequest(() => items.Count()),
+					Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(ErrorHelper.Error_QueryBatch_Running));
+				Assert.That(
+					() => result.Value,
+					Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(ErrorHelper.Error_QueryBatch_NotExecuted));
+				Assert.That(
+					() => batch.AddStreamRequest(() => items.OrderBy(i => i.Id)),
+					Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(ErrorHelper.Error_QueryBatch_Running));
 
 				// The refusal comes before any await; a second run would wait on the held reader instead.
 				var second = batch.ExecuteAsync();
 
 				second.IsCompleted.ShouldBeTrue();
 
-				var executeError = await Shouldly.Should.ThrowAsync<InvalidOperationException>(() => second);
-
-				executeError.Message.ShouldBe(ErrorHelper.Error_QueryBatch_Running);
+				await Assert.ThatAsync(() => second, Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(ErrorHelper.Error_QueryBatch_Running));
 				total.Count.ShouldBe(0);
 			}
 			finally
@@ -3820,9 +3851,9 @@ namespace Tests.Linq
 
 			db.NextQueryHints.Add(hint);
 
-			var refused = await Shouldly.Should.ThrowAsync<LinqToDBException>(() => batch.ExecuteAsync());
-
-			refused.Message.ShouldBe(ErrorHelper.Error_QueryHints_In_QueryBatch);
+			await Assert.ThatAsync(
+				() => batch.ExecuteAsync(),
+				Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Error_QueryHints_In_QueryBatch));
 
 			db.NextQueryHints.Clear();
 
@@ -3863,10 +3894,9 @@ namespace Tests.Linq
 			error.Message.ShouldBe(alone.Message);
 			first.Count.ShouldBe(0);
 			page.Count.ShouldBe(0);
-			Shouldly.Should
-				.Throw<InvalidOperationException>(() => count.Value)
-				.Message
-				.ShouldBe(ErrorHelper.Error_QueryBatch_NotExecuted);
+			Assert.That(
+				() => count.Value,
+				Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(ErrorHelper.Error_QueryBatch_NotExecuted));
 
 			items.Insert(() => new BatchItem { Id = 101, GroupId = 1 });
 
@@ -3904,7 +3934,11 @@ namespace Tests.Linq
 				.Take(2)
 				.ToList());
 
-			Shouldly.Should.Throw<Exception>(batch.Execute);
+			// The failure is the provider's, not a refusal of the batch.
+			var error = Shouldly.Should.Throw<Exception>(batch.Execute);
+
+			error.ShouldNotBeAssignableTo<InvalidOperationException>();
+			error.ShouldNotBeAssignableTo<LinqToDBException>();
 
 			using var created = db.CreateLocalTable<BatchLater>();
 
@@ -3937,7 +3971,7 @@ namespace Tests.Linq
 			cancelled.Cancel();
 			trace.Reset();
 
-			await Shouldly.Should.ThrowAsync<OperationCanceledException>(() => batch.ExecuteAsync(cancelled.Token));
+			await Assert.ThatAsync(() => batch.ExecuteAsync(cancelled.Token), Throws.InstanceOf<OperationCanceledException>());
 
 			trace.Readers.ShouldBe(0);
 			trace.Begins.ShouldBe(0);
@@ -4131,10 +4165,7 @@ namespace Tests.Linq
 
 			Receive(batch, () => items.Count());
 
-			Shouldly.Should
-				.Throw<LinqToDBException>(batch.Execute)
-				.Message
-				.ShouldBe(ErrorHelper.Error_QueryHints_In_QueryBatch);
+			Assert.That(batch.Execute, Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Error_QueryHints_In_QueryBatch));
 			trace.Readers.ShouldBe(0);
 			hints.ShouldBe([hint]);
 
@@ -4168,15 +4199,9 @@ namespace Tests.Linq
 
 			trace.Reset();
 
-			Shouldly.Should
-				.Throw<LinqToDBException>(batch.Execute)
-				.Message
-				.ShouldBe(ErrorHelper.Error_QueryBatch_TaskPart);
+			Assert.That(batch.Execute, Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Error_QueryBatch_TaskPart));
 			trace.Readers.ShouldBe(0);
-			Shouldly.Should
-				.Throw<LinqToDBException>(batch.Execute)
-				.Message
-				.ShouldBe(ErrorHelper.Error_QueryBatch_TaskPart);
+			Assert.That(batch.Execute, Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Error_QueryBatch_TaskPart));
 		}
 
 		sealed class TaskHolder
@@ -4207,10 +4232,7 @@ namespace Tests.Linq
 
 			void ShouldRefuse(Action add)
 			{
-				Shouldly.Should
-					.Throw<ArgumentException>(add)
-					.Message
-					.ShouldStartWith(ErrorHelper.Error_QueryBatch_TaskPart);
+				Assert.That(add, Throws.TypeOf<ArgumentException>().With.Message.StartsWith(ErrorHelper.Error_QueryBatch_TaskPart));
 			}
 
 			ShouldRefuse(() => Receive(batch, () => items.ToListAsync(default)));
@@ -4218,6 +4240,8 @@ namespace Tests.Linq
 			ShouldRefuse(() => Receive<object>(batch, () => items.ToListAsync(default)));
 			ShouldRefuse(() => Receive(batch, () => new { Rows = items.ToListAsync(default) }));
 			ShouldRefuse(() => Receive(batch, () => new ValueTask<int>(1)));
+			ShouldRefuse(() => batch.AddStreamRequest(() => items.Where(i => i.Id <= items.CountAsync(default).Result)));
+			ShouldRefuse(() => batch.AddStreamRequest(() => items.Where(i => i.Id <= items.CountAsync(default).Result), _ => { }));
 
 			// Recorded anyway, this part would fail the run below, so it shows that a refused part is not kept.
 			ShouldRefuse(() => Receive(batch, () => RefusedPartRuns()));
@@ -4526,10 +4550,7 @@ namespace Tests.Linq
 
 		static void ShouldRefuse<T>(QueryBatchStream<T> stream, string message)
 		{
-			Shouldly.Should
-				.Throw<InvalidOperationException>(stream.GetEnumerator)
-				.Message
-				.ShouldBe(message);
+			Assert.That(stream.GetEnumerator, Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(message));
 		}
 
 		static int[] IdsAbove(int id)
@@ -4593,10 +4614,18 @@ namespace Tests.Linq
 			}
 			else
 			{
-				Shouldly.Should
-					.Throw<InvalidOperationException>(() => handle.GetAsyncEnumerator())
-					.Message
-					.ShouldBe(ErrorHelper.Error_QueryBatch_StreamWrongMode);
+				Assert.That(
+					() => handle.GetAsyncEnumerator(),
+					Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(ErrorHelper.Error_QueryBatch_StreamWrongMode));
+
+				// AsAsyncEnumerable checks the mode when it is enumerated.
+				await using var rows = handle
+					.AsAsyncEnumerable()
+					.GetAsyncEnumerator();
+
+				await Assert.ThatAsync(
+					async () => await rows.MoveNextAsync(),
+					Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(ErrorHelper.Error_QueryBatch_StreamWrongMode));
 
 				foreach (var item in handle)
 				{
@@ -4650,10 +4679,13 @@ namespace Tests.Linq
 				.Count()
 				.ShouldBe(BatchItem.Seed.Length);
 
-			Shouldly.Should
-				.Throw<InvalidOperationException>(() => batch.AddRequest(() => 1))
-				.Message
-				.ShouldBe(combined ? ErrorHelper.Error_QueryBatch_StreamsOpen : ErrorHelper.Error_QueryBatch_AlreadyExecuted);
+			var refusal = combined ? ErrorHelper.Error_QueryBatch_StreamsOpen : ErrorHelper.Error_QueryBatch_AlreadyExecuted;
+
+			Assert.That(() => batch.AddRequest(() => 1), Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(refusal));
+			Assert.That(
+				() => batch.AddStreamRequest(() => items.OrderBy(i => i.Id)),
+				Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(refusal));
+			Assert.That(batch.Execute, Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(refusal));
 			counter.Opened.ShouldBe(combined ? afterExecute : afterExecute + 1);
 
 			handle.AsEnumerable()
@@ -4896,7 +4928,8 @@ namespace Tests.Linq
 			// SQLite, SQL Server and PostgreSQL read from the batch's reader (the servers in CI), SqlCe from buffers.
 			[IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllPostgreSQL, TestProvName.AllSqlCe)] string context,
 			// The rows read before the token is cancelled: none, one, every seeded row.
-			[Values(0, 1, 10)] int rowsRead)
+			[Values(0, 1, 10)] int rowsRead,
+			[Values] bool asEnumerable)
 		{
 			using var db    = GetDataContext(context);
 			using var items = db.CreateLocalTable(BatchItem.Seed);
@@ -4910,20 +4943,25 @@ namespace Tests.Linq
 
 			using var cancellation = new CancellationTokenSource();
 
-			await using var rows = first.GetAsyncEnumerator(cancellation.Token);
+			await using var rows = asEnumerable
+				? first
+					.AsAsyncEnumerable(cancellation.Token)
+					.GetAsyncEnumerator()
+				: first.GetAsyncEnumerator(cancellation.Token);
+
+			var ids = OrderedSeedIds();
 
 			for (var k = 0; k < rowsRead; k++)
 			{
 				var moved = await rows.MoveNextAsync();
 
 				moved.ShouldBeTrue();
+				rows.Current.Id.ShouldBe(ids[k]);
 			}
 
 			cancellation.Cancel();
 
-			var error = await Shouldly.Should.ThrowAsync<Exception>(async () => await rows.MoveNextAsync());
-
-			error.ShouldBeAssignableTo<OperationCanceledException>();
+			await Assert.ThatAsync(async () => await rows.MoveNextAsync(), Throws.InstanceOf<OperationCanceledException>());
 			ShouldRefuse(second, ErrorHelper.Error_QueryBatch_StreamClosed);
 		}
 
@@ -5063,10 +5101,9 @@ namespace Tests.Linq
 				.Count()
 				.ShouldBe(BatchItem.Seed.Length);
 			counter.Opened.ShouldBe(afterFirst + 1);
-			Shouldly.Should
-				.Throw<InvalidOperationException>(() => batch.AddRequest(() => 1))
-				.Message
-				.ShouldBe(ErrorHelper.Error_QueryBatch_AlreadyExecuted);
+			Assert.That(
+				() => batch.AddRequest(() => 1),
+				Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(ErrorHelper.Error_QueryBatch_AlreadyExecuted));
 		}
 
 		// A batch with a collection opens a read transaction (ReadsInOneTransaction); one with a stream reads while the
@@ -5212,10 +5249,9 @@ namespace Tests.Linq
 			total.Value.ShouldBe(BatchItem.Seed.Length + 1);
 			setters.ShouldBe(0);
 			ShouldRefuse(closed, ErrorHelper.Error_QueryBatch_StreamClosed);
-			Shouldly.Should
-				.Throw<InvalidOperationException>(throwing.Execute)
-				.Message
-				.ShouldBe(ErrorHelper.Error_QueryBatch_AlreadyExecuted);
+			Assert.That(
+				throwing.Execute,
+				Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(ErrorHelper.Error_QueryBatch_AlreadyExecuted));
 
 			// A handle stream over a missing table: combined, the setters have run and the enumeration fails, closing the
 			// handle after it; otherwise Execute fails before the setters. Either way the failure is the provider's, not a
@@ -5380,10 +5416,9 @@ namespace Tests.Linq
 					.ToList(),
 			}));
 
-			Shouldly.Should
-				.Throw<LinqToDBException>(nested.Execute)
-				.Message
-				.ShouldBe(ErrorHelper.Error_QueryBatch_StreamCollectionPart);
+			Assert.That(
+				nested.Execute,
+				Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Error_QueryBatch_StreamCollectionPart));
 
 			var list   = new[] { 1, 2, 3 };
 			var client = db.CreateQueryBatch();
@@ -5391,14 +5426,12 @@ namespace Tests.Linq
 
 			client.AddStreamRequest(() => list.AsQueryable());
 
-			Shouldly.Should
-				.Throw<LinqToDBException>(client.Execute)
-				.Message
-				.ShouldBe(ErrorHelper.Error_QueryBatch_StreamClientPart);
-			Shouldly.Should
-				.Throw<InvalidOperationException>(() => total.Value)
-				.Message
-				.ShouldBe(ErrorHelper.Error_QueryBatch_NotExecuted);
+			Assert.That(
+				client.Execute,
+				Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Error_QueryBatch_StreamClientPart));
+			Assert.That(
+				() => total.Value,
+				Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(ErrorHelper.Error_QueryBatch_NotExecuted));
 		}
 
 		static int ClientMinId(ITestDataContext db)

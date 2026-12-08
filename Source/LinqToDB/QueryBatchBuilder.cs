@@ -47,9 +47,9 @@ namespace LinqToDB
 	/// callback receives the rows during the execution, and its <see cref="QueryBatchStream{T}"/> reads them after it, from
 	/// the batch's open reader. Otherwise each stream runs as a query of its own during the execution, and a
 	/// <see cref="QueryBatchStream{T}"/> is read from memory. Either way a <see cref="QueryBatchStream{T}"/> is read once the
-	/// execution has returned; a stream callback or a setter of the same batch cannot read it. A batch whose streams are not
-	/// read yet holds its connection until the enumeration of the last one ends, read to its end or not, or until the batch is
-	/// disposed. A batch with a stream part opens no transaction of its own.
+	/// execution has returned; a stream callback or a setter of the same batch cannot read it. A batch sent as one command
+	/// whose streams are not read yet holds its connection until the enumeration of the last one ends, read to its end or not,
+	/// or until the batch is disposed. A batch with a stream part opens no transaction of its own.
 	/// </para>
 	/// <para>
 	/// A batch is executed once. The parts are read as one result, so a part that fails fails the whole batch; a batch that
@@ -80,10 +80,10 @@ namespace LinqToDB
 			Stream,
 		}
 
-		readonly IDataContext                                                             _dataContext;
-		readonly List<LambdaExpression>                                                   _parts   = new();
+		readonly IDataContext                                                               _dataContext;
+		readonly List<LambdaExpression>                                                     _parts   = new();
 		readonly List<(Action<object?>? Deliver, SinkKind Kind, IQueryBatchStream? Stream)> _sinks   = new();
-		readonly List<IQueryBatchStream>                                                  _streams = new();
+		readonly List<IQueryBatchStream>                                                    _streams = new();
 
 		State                _state;
 		IQueryBatchStream[]? _handles;

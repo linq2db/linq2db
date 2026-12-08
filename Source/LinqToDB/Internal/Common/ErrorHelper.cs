@@ -50,6 +50,8 @@
 		public const string Error_QueryBatch_StreamClientPart      = "A query batch stream part must query the database, not a client-side sequence.";
 
 		internal const string Error_CombinedCommand_FewerResultSets = "Combined command returned fewer result sets than the scenario planned.";
+		internal const string Error_QueryBatch_NotAStreamStep       = "The step is not a stream of this batch.";
+		internal const string Error_QueryBatch_StreamStepHarvested  = "A query batch stream step is read by the batch, not harvested.";
 
 		public const string Error_WindowFunctionsInSearchCondition                = "Window functions cannot be used in search condition.";
 		public const string Error_WindowFunction_PercentRank                      = "PERCENT_RANK is not supported by current provider.";

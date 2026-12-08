@@ -218,10 +218,10 @@ namespace LinqToDB.Internal.Linq.Builder
 			}
 
 			public object MaterializeFromReader(IDataContext dataContext, IQueryExpressions expressions, SqlCommandExecutionContext? context, DbDataReader dataReader)
-				=> throw new InvalidOperationException("A query batch stream step is read by the batch, not harvested.");
+				=> throw new InvalidOperationException(ErrorHelper.Error_QueryBatch_StreamStepHarvested);
 
 			public Task<object> MaterializeFromReaderAsync(IDataContext dataContext, IQueryExpressions expressions, SqlCommandExecutionContext? context, DbDataReader dataReader, CancellationToken cancellationToken)
-				=> throw new InvalidOperationException("A query batch stream step is read by the batch, not harvested.");
+				=> throw new InvalidOperationException(ErrorHelper.Error_QueryBatch_StreamStepHarvested);
 
 			public object CreateCombinedSource(QueryBatchStreamCursor cursor, int stepIndex, IDataContext dataContext, IQueryExpressions expressions, SqlCommandExecutionContext context)
 				=> new CombinedQueryBatchStreamSource<T>(cursor, stepIndex, query, dataContext, expressions, context);

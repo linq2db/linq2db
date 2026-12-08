@@ -28,7 +28,8 @@ namespace LinqToDB
 	/// </para>
 	/// <para>
 	/// Cancelling the token of an asynchronous read ends the batch as a failed read does: the read throws, and the streams
-	/// not read yet are closed.
+	/// not read yet are closed. Pass the token, and use <c>WithCancellation</c> or <c>ConfigureAwait</c>, through
+	/// <see cref="AsAsyncEnumerable"/>.
 	/// </para>
 	/// </remarks>
 	/// <typeparam name="T">Type of a row.</typeparam>

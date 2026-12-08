@@ -72,11 +72,11 @@ namespace LinqToDB.Internal.Linq
 
 	// A part read from the batch's combined reader, after the main row.
 	sealed class CombinedQueryBatchStreamSource<T>(
-		QueryBatchStreamCursor cursor,
-		int                    stepIndex,
-		Query<T>               query,
-		IDataContext           dataContext,
-		IQueryExpressions      expressions,
+		QueryBatchStreamCursor     cursor,
+		int                        stepIndex,
+		Query<T>                   query,
+		IDataContext               dataContext,
+		IQueryExpressions          expressions,
 		SqlCommandExecutionContext context)
 		: QueryBatchStreamSource<T>
 	{
@@ -144,12 +144,12 @@ namespace LinqToDB.Internal.Linq
 		// The stream steps in command order.
 		readonly int[] _order;
 
-		DataConnection?                   _dataConnection;
-		DataContext?                      _dataContext;
-		object?                           _lock;
-		bool                              _closeAfterUse;
-		DataReaderWrapper?                _reader;
-		IReadOnlyList<SqlCommandGroup>?   _groups;
+		DataConnection?                              _dataConnection;
+		DataContext?                                 _dataContext;
+		object?                                      _lock;
+		bool                                         _closeAfterUse;
+		DataReaderWrapper?                           _reader;
+		IReadOnlyList<SqlCommandGroup>?              _groups;
 		Func<SqlCommandGroup, int, CombinedCommand>? _getCommand;
 
 		int  _groupIndex;
@@ -164,14 +164,14 @@ namespace LinqToDB.Internal.Linq
 
 		// Takes over the reader positioned at the main row's result set, in the group that carries it.
 		public void Attach(
-			DataConnection                             dataConnection,
-			IDataContext                               dataContext,
-			bool                                       closeAfterUse,
-			DataReaderWrapper                          reader,
-			IReadOnlyList<SqlCommandGroup>             groups,
+			DataConnection                              dataConnection,
+			IDataContext                                dataContext,
+			bool                                        closeAfterUse,
+			DataReaderWrapper                           reader,
+			IReadOnlyList<SqlCommandGroup>              groups,
 			Func<SqlCommandGroup, int, CombinedCommand> getCommand,
-			int                                        groupIndex,
-			int                                        mainStepIndex)
+			int                                         groupIndex,
+			int                                         mainStepIndex)
 		{
 			// The cursor's own lock is taken before the enumerator releases its one, so the count never reaches zero between.
 			if (dataContext is DataContext context)
@@ -208,7 +208,7 @@ namespace LinqToDB.Internal.Linq
 					return i;
 			}
 
-			throw new InvalidOperationException("The step is not a stream of this batch.");
+			throw new InvalidOperationException(ErrorHelper.Error_QueryBatch_NotAStreamStep);
 		}
 
 		public DbDataReader MoveTo(int stepIndex)
