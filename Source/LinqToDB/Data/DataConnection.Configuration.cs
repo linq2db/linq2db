@@ -37,7 +37,7 @@ namespace LinqToDB.Data
 
 		/// <summary>
 		/// Gets or sets default connection settings. By default, contains settings from linq2db configuration section from configuration file (not supported by .Net Core).
-		/// Assigned non-null settings also set <see cref="DefaultConfiguration"/> and <see cref="DefaultDataProvider"/> and register their data providers.
+		/// Assigned non-null settings also set <see cref="DefaultConfiguration"/> and <see cref="DefaultDataProvider"/> (where the settings specify them) and register their data providers.
 		/// <seealso cref="ILinqToDBSettings"/>
 		/// </summary>
 		public static ILinqToDBSettings? DefaultSettings
@@ -49,11 +49,14 @@ namespace LinqToDB.Data
 #endif
 			set
 			{
+				// create the providers first: if one cannot be loaded, the setter throws before any static state changes
+				var dataProviders = value != null ? CreateDataProviders(value) : null;
+
 				field              = value;
 				DefaultDataOptions = null;
 
 				if (value != null)
-					ApplySettings(value);
+					ApplySettings(value, dataProviders!);
 
 				Configuration.EnsureInit();
 			}
@@ -218,13 +221,12 @@ namespace LinqToDB.Data
 			var section = DefaultSettings;
 
 			if (section != null)
-				ApplySettings(section);
+				ApplySettings(section, CreateDataProviders(section));
 		}
 
-		static void ApplySettings(ILinqToDBSettings section)
+		static List<KeyValuePair<string,IDataProvider>> CreateDataProviders(ILinqToDBSettings section)
 		{
-			DefaultConfiguration = section.DefaultConfiguration;
-			DefaultDataProvider  = section.DefaultDataProvider;
+			var dataProviders = new List<KeyValuePair<string,IDataProvider>>();
 
 			foreach (var provider in section.DataProviders)
 			{
@@ -232,8 +234,26 @@ namespace LinqToDB.Data
 				var providerInstance = ActivatorExt.CreateInstance<IDataProviderFactory>(dataProviderType);
 
 				if (!string.IsNullOrEmpty(provider.Name))
-					AddDataProvider(provider.Name!, providerInstance.GetDataProvider(provider.Attributes));
+					dataProviders.Add(new(provider.Name!, providerInstance.GetDataProvider(provider.Attributes)));
 			}
+
+			return dataProviders;
+		}
+
+		static void ApplySettings(ILinqToDBSettings section, List<KeyValuePair<string,IDataProvider>> dataProviders)
+		{
+			// null in the settings means "not specified": keep a value the application set in code
+			if (section.DefaultConfiguration != null)
+				DefaultConfiguration = section.DefaultConfiguration;
+			else if (DefaultConfiguration != null && !section.ConnectionStrings.Any(cs => string.Equals(cs.Name, DefaultConfiguration, StringComparison.Ordinal)))
+				// the new settings don't define it: let SetConnectionStrings pick their first connection string
+				DefaultConfiguration = null;
+
+			if (section.DefaultDataProvider != null)
+				DefaultDataProvider = section.DefaultDataProvider;
+
+			foreach (var provider in dataProviders)
+				AddDataProvider(provider.Key, provider.Value);
 		}
 
 		static readonly List<Func<ConnectionOptions,IDataProvider?>> _providerDetectors = new();

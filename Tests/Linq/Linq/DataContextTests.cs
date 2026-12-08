@@ -1,4 +1,4 @@
-extern alias MySqlData;
+﻿extern alias MySqlData;
 
 using System;
 using System.Collections.Generic;
@@ -134,7 +134,7 @@ namespace Tests.Linq
 			try
 			{
 				DataConnection.DefaultConfiguration = null;
-				DataConnection.DefaultSettings      = new Issue6570Settings();
+				DataConnection.DefaultSettings      = new Issue6570Settings(oldSettings);
 
 				DataConnection.DefaultConfiguration.ShouldBe("Issue6570Second");
 				DataConnection.DefaultDataProvider .ShouldBe(ProviderName.SQLiteMS);
@@ -151,7 +151,152 @@ namespace Tests.Linq
 			}
 		}
 
-		sealed class Issue6570Settings : ILinqToDBSettings
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6570"), NonParallelizable]
+		public void DefaultSettingsWithoutDefaultsKeepValuesSetInCode()
+		{
+			var oldSettings      = DataConnection.DefaultSettings;
+			var oldConfiguration = DataConnection.DefaultConfiguration;
+			var oldDataProvider  = DataConnection.DefaultDataProvider;
+
+			try
+			{
+				DataConnection.AddDataProvider("Issue6570Provider", SQLiteTools.GetDataProvider(SQLiteProvider.Microsoft));
+
+				DataConnection.DefaultConfiguration = "Issue6570Second";
+				DataConnection.DefaultDataProvider  = "Issue6570Provider";
+				DataConnection.DefaultSettings      = new Issue6570NoDefaultsSettings(oldSettings);
+
+				DataConnection.DefaultConfiguration.ShouldBe("Issue6570Second");
+				DataConnection.DefaultDataProvider .ShouldBe("Issue6570Provider");
+
+				using var db = new DataConnection();
+
+				db.ConfigurationString.ShouldBe("Issue6570Second");
+				db.DataProvider.Name.ShouldStartWith("SQLite");
+			}
+			finally
+			{
+				DataConnection.DefaultSettings      = oldSettings;
+				DataConnection.DefaultConfiguration = oldConfiguration;
+				DataConnection.DefaultDataProvider  = oldDataProvider;
+			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6570"), NonParallelizable]
+		public void DefaultSettingsWithoutDefaultsReplaceConfigurationTheyDoNotDefine()
+		{
+			var oldSettings      = DataConnection.DefaultSettings;
+			var oldConfiguration = DataConnection.DefaultConfiguration;
+			var oldDataProvider  = DataConnection.DefaultDataProvider;
+
+			try
+			{
+				DataConnection.DefaultSettings = new Issue6570Settings(oldSettings);
+				DataConnection.DefaultConfiguration.ShouldBe("Issue6570Second");
+
+				// the second settings don't define "Issue6570Second": their first connection string becomes the default
+				DataConnection.DefaultSettings = new Issue6570OtherSettings(oldSettings);
+
+				DataConnection.DefaultConfiguration.ShouldBe("Issue6570Other");
+
+				using var db = new DataConnection();
+
+				db.ConfigurationString.ShouldBe("Issue6570Other");
+			}
+			finally
+			{
+				DataConnection.DefaultSettings      = oldSettings;
+				DataConnection.DefaultConfiguration = oldConfiguration;
+				DataConnection.DefaultDataProvider  = oldDataProvider;
+			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6570"), NonParallelizable]
+		public void DefaultSettingsWithBadProviderLeaveStateUnchanged()
+		{
+			var oldSettings      = DataConnection.DefaultSettings;
+			var oldConfiguration = DataConnection.DefaultConfiguration;
+			var oldDataProvider  = DataConnection.DefaultDataProvider;
+
+			try
+			{
+				DataConnection.DefaultSettings = new Issue6570Settings(oldSettings);
+
+				Assert.That(() => DataConnection.DefaultSettings = new Issue6570BadProviderSettings(oldSettings), Throws.Exception);
+
+				DataConnection.DefaultSettings.ShouldBeOfType<Issue6570Settings>();
+				DataConnection.DefaultConfiguration.ShouldBe("Issue6570Second");
+				DataConnection.TryGetConnectionString("Issue6570Second").ShouldNotBeNull();
+				DataConnection.TryGetConnectionString("Issue6570Bad").ShouldBeNull();
+			}
+			finally
+			{
+				DataConnection.DefaultSettings      = oldSettings;
+				DataConnection.DefaultConfiguration = oldConfiguration;
+				DataConnection.DefaultDataProvider  = oldDataProvider;
+			}
+		}
+
+		sealed class Issue6570NoDefaultsSettings(ILinqToDBSettings? harness) : ILinqToDBSettings
+		{
+			public IEnumerable<IDataProviderSettings>     DataProviders        => [];
+			public string?                                DefaultConfiguration => null;
+			public string?                                DefaultDataProvider  => null;
+
+			public IEnumerable<IConnectionStringSettings> ConnectionStrings    =>
+			[
+				new Issue6570NoProviderConnectionString("Issue6570First"),
+				new Issue6570NoProviderConnectionString("Issue6570Second"),
+				// keep the test harness configurations registered: CreateDatabase runs outside the exclusive lock
+				.. harness?.ConnectionStrings ?? [],
+			];
+		}
+
+		sealed class Issue6570NoProviderConnectionString(string name) : IConnectionStringSettings
+		{
+			public string  ConnectionString => "Data Source=:memory:";
+			public string  Name             { get; } = name;
+			public string? ProviderName     => null;
+			public bool    IsGlobal         => false;
+		}
+
+		sealed class Issue6570OtherSettings(ILinqToDBSettings? harness) : ILinqToDBSettings
+		{
+			public IEnumerable<IDataProviderSettings>     DataProviders        => [];
+			public string?                                DefaultConfiguration => null;
+			public string?                                DefaultDataProvider  => null;
+
+			public IEnumerable<IConnectionStringSettings> ConnectionStrings    =>
+			[
+				new Issue6570ConnectionString("Issue6570Other", "Data Source=:memory:"),
+				// keep the test harness configurations registered: CreateDatabase runs outside the exclusive lock
+				.. harness?.ConnectionStrings ?? [],
+			];
+		}
+
+		sealed class Issue6570BadProviderSettings(ILinqToDBSettings? harness) : ILinqToDBSettings
+		{
+			public IEnumerable<IDataProviderSettings>     DataProviders        => [new Issue6570BadProvider()];
+			public string?                                DefaultConfiguration => "Issue6570Bad";
+			public string?                                DefaultDataProvider  => null;
+
+			public IEnumerable<IConnectionStringSettings> ConnectionStrings    =>
+			[
+				new Issue6570ConnectionString("Issue6570Bad", "Data Source=:memory:"),
+				// keep the test harness configurations registered: CreateDatabase runs outside the exclusive lock
+				.. harness?.ConnectionStrings ?? [],
+			];
+		}
+
+		sealed class Issue6570BadProvider : IDataProviderSettings
+		{
+			public string                  TypeName   => "No.Such.ProviderFactory, No.Such.Assembly";
+			public string?                 Name       => "Issue6570BadProvider";
+			public bool                    Default    => false;
+			public IEnumerable<NamedValue> Attributes => [];
+		}
+
+		sealed class Issue6570Settings(ILinqToDBSettings? harness) : ILinqToDBSettings
 		{
 			public IEnumerable<IDataProviderSettings>     DataProviders        => [];
 			public string?                                DefaultConfiguration => "Issue6570Second";
@@ -161,6 +306,8 @@ namespace Tests.Linq
 			[
 				new Issue6570ConnectionString("Issue6570First",  "Data Source=:memory:"),
 				new Issue6570ConnectionString("Issue6570Second", "Data Source=:memory:"),
+				// keep the test harness configurations registered: CreateDatabase runs outside the exclusive lock
+				.. harness?.ConnectionStrings ?? [],
 			];
 		}
 
