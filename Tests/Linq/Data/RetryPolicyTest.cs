@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -334,6 +334,60 @@ namespace Tests.Data
 				IRetryPolicy policy = new TestDelayRetryPolicy(1.0);
 				policy.Execute(() => throw new InvalidOperationException());
 			}, Throws.InstanceOf<InvalidOperationException>());
+		}
+
+		// The default policy factory creates a policy per connection; a long-lived flow (a console loop, a worker,
+		// a UI thread) runs synchronous queries through many such instances.
+		[Test]
+		public void PolicyPerConnection_SyncExecutions_DoNotGrowExecutionContext()
+		{
+			Func<int> op     = () => 0;
+			Action    action = () => { };
+
+			for (var i = 0; i < 5000; i++)
+			{
+				new SingleRetryPolicy().Execute(op);
+				new SingleRetryPolicy().Execute(action);
+			}
+
+			var before = GC.GetAllocatedBytesForCurrentThread();
+
+			for (var i = 0; i < 100; i++)
+				new SingleRetryPolicy().Execute(op);
+
+			var perExecution = (GC.GetAllocatedBytesForCurrentThread() - before) / 100;
+
+			// a few hundred bytes, independent of how many policies ran on this flow before
+			perExecution.ShouldBeLessThan(2048);
+		}
+
+		// The same through DataConnection: a policy per connection from a factory, one synchronous command each.
+		[Test]
+		public void PolicyFactory_SyncQueries_DoNotGrowExecutionContext([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var first = GetDataConnection(context);
+
+			var options = first.Options.UseFactory(_ => new TransientRetryPolicy());
+
+			for (var i = 0; i < 3000; i++)
+			{
+				using var db = new DataConnection(options);
+				db.Execute<int>("SELECT 1");
+			}
+
+			var before = GC.GetAllocatedBytesForCurrentThread();
+
+			for (var i = 0; i < 20; i++)
+			{
+				using var db = new DataConnection(options);
+				db.Execute<int>("SELECT 1");
+			}
+
+			var perConnection = (GC.GetAllocatedBytesForCurrentThread() - before) / 20;
+
+			// 15 KB (Microsoft.Data.Sqlite) to 100 KB (System.Data.SQLite) per connection and query without the leak,
+			// over 2 MB with an execution context entry left by each of the 3,000 policies before
+			perConnection.ShouldBeLessThan(512 * 1024);
 		}
 
 		sealed class RetryableFailureException : Exception;

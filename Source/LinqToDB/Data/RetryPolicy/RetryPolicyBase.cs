@@ -60,11 +60,15 @@ namespace LinqToDB.Data.RetryPolicy
 		/// <summary>
 		/// The list of exceptions that caused the operation to be retried so far, for the execution in progress
 		/// on the current execution flow.
+		/// It is meaningful only inside <see cref="ShouldRetryOn"/>, <see cref="GetNextDelay"/> and <see cref="OnRetry"/>
+		/// of that execution: once <c>Execute</c> or <c>ExecuteAsync</c> has returned, it is not the list of the last execution.
 		/// </summary>
 		protected virtual List<Exception> ExceptionsEncountered => _exceptionsEncountered.Value ??= new List<Exception>();
 
 		/// <summary>
 		/// A pseudo-random number generator that can be used to vary the delay between retries.
+		/// One instance is used by all executions of the policy, which can run concurrently, so a derived policy
+		/// has to lock it before using it (as <see cref="GetNextDelay"/> does).
 		/// </summary>
 		protected virtual Random Random { get; }
 
@@ -103,9 +107,19 @@ namespace LinqToDB.Data.RetryPolicy
 			if (Suspended)
 				return operation();
 
-			OnFirstExecution();
+			var outer = _exceptionsEncountered.Value;
 
-			return ExecuteImplementation(operation);
+			try
+			{
+				OnFirstExecution();
+
+				return ExecuteImplementation(operation);
+			}
+			finally
+			{
+				// leave the caller's execution context as it was found: with a policy per connection it would otherwise keep an entry per instance
+				_exceptionsEncountered.Value = outer;
+			}
 		}
 
 		public virtual void Execute(Action operation)
@@ -116,9 +130,19 @@ namespace LinqToDB.Data.RetryPolicy
 			}
 			else
 			{
-				OnFirstExecution();
+				var outer = _exceptionsEncountered.Value;
 
-				ExecuteImplementation(() => { operation(); return 0; });
+				try
+				{
+					OnFirstExecution();
+
+					ExecuteImplementation(() => { operation(); return 0; });
+				}
+				finally
+				{
+					// leave the caller's execution context as it was found: with a policy per connection it would otherwise keep an entry per instance
+					_exceptionsEncountered.Value = outer;
+				}
 			}
 		}
 
@@ -177,7 +201,6 @@ namespace LinqToDB.Data.RetryPolicy
 			if (Suspended)
 				return operation(cancellationToken);
 
-			OnFirstExecution();
 			return ExecuteImplementationAsync(operation, cancellationToken);
 		}
 
@@ -189,7 +212,6 @@ namespace LinqToDB.Data.RetryPolicy
 				return;
 			}
 
-			OnFirstExecution();
 			await ExecuteImplementationAsync(async ct => { await operation(ct).ConfigureAwait(false); return 0; }, cancellationToken).ConfigureAwait(false);
 		}
 
@@ -198,6 +220,9 @@ namespace LinqToDB.Data.RetryPolicy
 			Task<TResult>> operation,
 			CancellationToken cancellationToken)
 		{
+			// inside the async method, so the write stays in this execution's context and never reaches the caller's
+			OnFirstExecution();
+
 			while (true)
 			{
 				cancellationToken.ThrowIfCancellationRequested();
