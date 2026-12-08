@@ -1,4 +1,4 @@
-﻿extern alias MySqlData;
+extern alias MySqlData;
 
 using System;
 using System.Collections.Generic;
