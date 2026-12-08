@@ -1621,6 +1621,36 @@ namespace Tests.xUpdate
 		}
 
 		[Test]
+		public void FailedBatchRetryRepeatsInsert([IncludeDataSources(FeatureOutputQuery)] string context, [Values] bool withCollection)
+		{
+			using var db     = GetDataConnection(context);
+			using var source = db.CreateLocalTable(GetSourceData());
+			using var target = db.CreateLocalTable<IdentityTarget>();
+			using var batch  = db.CreateQueryBatch();
+
+			batch.AddRequest(() => source
+				.Where(s => s.Id <= 3)
+				.InsertWithOutputQuery(target, s => new IdentityTarget { Value = s.Value })
+				.Count());
+
+			// no such row: the batch fails after its statement has run
+			batch.AddRequest(() => source.First(s => s.Id < 0));
+
+			if (withCollection)
+				batch.AddRequest(() => source.ToList());
+
+			// only a collection part opens a load transaction, which undoes the insert
+			for (var run = 1; run <= 2; run++)
+			{
+				Assert.That(batch.Execute, Throws.TypeOf<InvalidOperationException>());
+
+				target
+					.Count()
+					.ShouldBe(withCollection ? 0 : run * 3);
+			}
+		}
+
+		[Test]
 		public void ReadOnlyServiceRefusesOutputQuery([IncludeDataSources(FeatureOutputQuery)] string context)
 		{
 			using var db     = GetDataConnection(context);
