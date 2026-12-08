@@ -42,6 +42,24 @@ namespace LinqToDB.Data.RetryPolicy
 		// so the per-execution state lives in the current execution flow, not in the instance.
 		readonly AsyncLocal<List<Exception>?> _exceptionsEncountered = new ();
 
+		// What ExceptionsEncountered returns when no execution is in progress on the current flow (a derived policy reads
+		// the count after a query, or runs its own retry loop): a list of the instance, as before, so that reading the
+		// property never writes to the caller's execution context and nothing added to the list is lost.
+		List<Exception>? _exceptionsOutsideExecution;
+
+		List<Exception> GetExceptionsOutsideExecution()
+		{
+			var exceptions = Volatile.Read(ref _exceptionsOutsideExecution);
+
+			if (exceptions == null)
+			{
+				exceptions = new List<Exception>();
+				exceptions = Interlocked.CompareExchange(ref _exceptionsOutsideExecution, exceptions, null) ?? exceptions;
+			}
+
+			return exceptions;
+		}
+
 		/// <summary>
 		/// The maximum random factor, must not be lesser than 1.
 		/// </summary>
@@ -63,7 +81,7 @@ namespace LinqToDB.Data.RetryPolicy
 		/// It is meaningful only inside <see cref="ShouldRetryOn"/>, <see cref="GetNextDelay"/> and <see cref="OnRetry"/>
 		/// of that execution: once <c>Execute</c> or <c>ExecuteAsync</c> has returned, it is not the list of the last execution.
 		/// </summary>
-		protected virtual List<Exception> ExceptionsEncountered => _exceptionsEncountered.Value ??= new List<Exception>();
+		protected virtual List<Exception> ExceptionsEncountered => _exceptionsEncountered.Value ?? GetExceptionsOutsideExecution();
 
 		/// <summary>
 		/// A pseudo-random number generator that can be used to vary the delay between retries.
@@ -111,7 +129,7 @@ namespace LinqToDB.Data.RetryPolicy
 
 			try
 			{
-				OnFirstExecution();
+				StartExecution();
 
 				return ExecuteImplementation(operation);
 			}
@@ -134,7 +152,7 @@ namespace LinqToDB.Data.RetryPolicy
 
 				try
 				{
-					OnFirstExecution();
+					StartExecution();
 
 					ExecuteImplementation(() => { operation(); return 0; });
 				}
@@ -221,7 +239,7 @@ namespace LinqToDB.Data.RetryPolicy
 			CancellationToken cancellationToken)
 		{
 			// inside the async method, so the write stays in this execution's context and never reaches the caller's
-			OnFirstExecution();
+			StartExecution();
 
 			while (true)
 			{
@@ -256,21 +274,23 @@ namespace LinqToDB.Data.RetryPolicy
 			}
 		}
 
+		void StartExecution()
+		{
+			// a new list, not Clear(): a flow started from another execution's flow inherits that execution's list.
+			// Set here and not in OnFirstExecution, so that an override without a call to the base method still gets its own list
+			_exceptionsEncountered.Value = new List<Exception>();
+
+			OnFirstExecution();
+		}
+
 		/// <summary>
 		///     Method called before the first operation execution
 		/// </summary>
 		protected virtual void OnFirstExecution()
 		{
-			// a new list, not Clear(): a flow started from another execution's flow inherits that execution's list
-			var exceptions = new List<Exception>();
-
-			_exceptionsEncountered.Value = exceptions;
-
-			// a derived policy that overrides ExceptionsEncountered with its own list still gets it cleared
-			var current = ExceptionsEncountered;
-
-			if (!ReferenceEquals(current, exceptions))
-				current.Clear();
+			// the list of this execution is new and empty; a derived policy that overrides ExceptionsEncountered
+			// with its own list gets it cleared here
+			ExceptionsEncountered.Clear();
 		}
 
 		/// <summary>

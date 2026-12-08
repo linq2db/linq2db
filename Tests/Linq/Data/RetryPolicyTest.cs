@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -336,6 +336,9 @@ namespace Tests.Data
 			}, Throws.InstanceOf<InvalidOperationException>());
 		}
 
+#if !NETFRAMEWORK
+		// not for netfx: GC.GetAllocatedBytesForCurrentThread is not available in .NET Framework 4.6.2
+
 		// The default policy factory creates a policy per connection; a long-lived flow (a console loop, a worker,
 		// a UI thread) runs synchronous queries through many such instances.
 		[Test]
@@ -390,10 +393,57 @@ namespace Tests.Data
 			perConnection.ShouldBeLessThan(512 * 1024);
 		}
 
+		// A policy that exposes the count (for logging or metrics) is read after the execution has returned:
+		// the read must not write to the caller's execution context either.
+		[Test]
+		public void PolicyPerConnection_ExceptionsEncounteredReadAfterExecution_DoesNotGrowExecutionContext()
+		{
+			Func<int> op = () => 0;
+
+			for (var i = 0; i < 5000; i++)
+			{
+				var policy = new CountingRetryPolicy();
+
+				policy.Execute(op);
+				policy.RetriesSoFar.ShouldBe(0);
+			}
+
+			var before = GC.GetAllocatedBytesForCurrentThread();
+
+			for (var i = 0; i < 100; i++)
+			{
+				var policy = new CountingRetryPolicy();
+
+				policy.Execute(op);
+				_ = policy.RetriesSoFar;
+			}
+
+			var perExecution = (GC.GetAllocatedBytesForCurrentThread() - before) / 100;
+
+			perExecution.ShouldBeLessThan(2048);
+		}
+#endif
+
 		sealed class RetryableFailureException : Exception;
 
 		sealed class SingleRetryPolicy() : RetryPolicyBase(1, TimeSpan.FromMilliseconds(1), 1.0, 2.0, TimeSpan.FromMilliseconds(1))
 		{
+			protected override bool ShouldRetryOn(Exception exception) => exception is RetryableFailureException;
+		}
+
+		sealed class CountingRetryPolicy() : RetryPolicyBase(1, TimeSpan.FromMilliseconds(1), 1.0, 2.0, TimeSpan.FromMilliseconds(1))
+		{
+			public int RetriesSoFar => ExceptionsEncountered.Count;
+
+			protected override bool ShouldRetryOn(Exception exception) => exception is RetryableFailureException;
+		}
+
+		sealed class OwnFirstExecutionRetryPolicy() : RetryPolicyBase(1, TimeSpan.FromMilliseconds(1), 1.0, 2.0, TimeSpan.FromMilliseconds(1))
+		{
+			protected override void OnFirstExecution()
+			{
+			}
+
 			protected override bool ShouldRetryOn(Exception exception) => exception is RetryableFailureException;
 		}
 
@@ -571,6 +621,42 @@ namespace Tests.Data
 						throw new RetryableFailureException();
 					}),
 					Throws.TypeOf<RetryableFailureException>());
+
+				attempts.ShouldBe(2);
+			}
+		}
+
+		// OnFirstExecution overridden without a call to the base method: every execution still counts its own retries
+		[Test]
+		public async Task OverriddenOnFirstExecution_RetriesCountedPerExecution([Values] bool async)
+		{
+			var policy = new OwnFirstExecutionRetryPolicy();
+
+			for (var i = 0; i < 2; i++)
+			{
+				var attempts = 0;
+
+				if (async)
+				{
+					await Assert.ThatAsync(
+						() => policy.ExecuteAsync<int>(async _ =>
+						{
+							attempts++;
+							await Task.Yield();
+							throw new RetryableFailureException();
+						}),
+						Throws.TypeOf<RetryableFailureException>());
+				}
+				else
+				{
+					Assert.That(
+						() => policy.Execute<int>(() =>
+						{
+							attempts++;
+							throw new RetryableFailureException();
+						}),
+						Throws.TypeOf<RetryableFailureException>());
+				}
 
 				attempts.ShouldBe(2);
 			}
