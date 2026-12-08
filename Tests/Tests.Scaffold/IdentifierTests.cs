@@ -67,6 +67,34 @@ namespace Tests.Scaffold
 			report.Rows.ShouldBe(ModelSmoke.RowCount);
 		}
 
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6486")]
+		public void LowerCaseClassNames()
+		{
+			var schema = ProviderProfile.SQLite.CreateSchema();
+
+			foreach (var table in new[] { "mytable", "async", "my_table", "table1", "größe" })
+				schema.AddTable(table, [Col("Id", "int")], primaryKey: ["Id"]);
+
+			schema.Tables[0] = schema.Tables[0] with { Description = "Table description" };
+			schema.AddTable(new SqlObjectName("nested", Database: "sch", Schema: "sch"), [Col("Id", "int")], primaryKey: ["Id"]);
+
+			var model = ScaffoldHarness.Build(
+				nameof(LowerCaseClassNames),
+				ScaffoldLanguage.CSharp,
+				ProviderProfile.SQLite,
+				schema,
+				options =>
+				{
+					RawNames(options);
+					options.DataModel.SchemaClassNameOptions = new() { Casing = NameCasing.None, Pluralization = Pluralization.None };
+					options.DataModel.IncludeDatabaseName    = true;
+				});
+
+			// suppression is emitted only for names that raise CS8981: mytable, sch, nested
+			model.Source.Code.Split("#pragma warning disable CS8981").Length.ShouldBe(4);
+			model.Source.Code.Split("#pragma warning restore CS8981").Length.ShouldBe(4);
+		}
+
 		[Test]
 		public void KeywordSchema([Values] ScaffoldLanguage language)
 		{
