@@ -51,6 +51,9 @@ namespace LinqToDB.Data
 				field              = value;
 				DefaultDataOptions = null;
 
+				if (value != null)
+					ApplySettings(value);
+
 				Configuration.EnsureInit();
 			}
 		}
@@ -214,18 +217,21 @@ namespace LinqToDB.Data
 			var section = DefaultSettings;
 
 			if (section != null)
+				ApplySettings(section);
+		}
+
+		static void ApplySettings(ILinqToDBSettings section)
+		{
+			DefaultConfiguration = section.DefaultConfiguration;
+			DefaultDataProvider  = section.DefaultDataProvider;
+
+			foreach (var provider in section.DataProviders)
 			{
-				DefaultConfiguration = section.DefaultConfiguration;
-				DefaultDataProvider  = section.DefaultDataProvider;
+				var dataProviderType = Type.GetType(provider.TypeName, true)!;
+				var providerInstance = ActivatorExt.CreateInstance<IDataProviderFactory>(dataProviderType);
 
-				foreach (var provider in section.DataProviders)
-				{
-					var dataProviderType = Type.GetType(provider.TypeName, true)!;
-					var providerInstance = ActivatorExt.CreateInstance<IDataProviderFactory>(dataProviderType);
-
-					if (!string.IsNullOrEmpty(provider.Name))
-						AddDataProvider(provider.Name!, providerInstance.GetDataProvider(provider.Attributes));
-				}
+				if (!string.IsNullOrEmpty(provider.Name))
+					AddDataProvider(provider.Name!, providerInstance.GetDataProvider(provider.Attributes));
 			}
 		}
 

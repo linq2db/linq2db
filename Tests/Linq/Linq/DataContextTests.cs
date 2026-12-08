@@ -17,6 +17,8 @@ using MySqlData::MySql.Data.MySqlClient;
 
 using NUnit.Framework;
 
+using Shouldly;
+
 using Tests.Model;
 
 namespace Tests.Linq
@@ -117,6 +119,57 @@ namespace Tests.Linq
 
 			_ = db.GetTable<Person>().ToArray();
 		}
+
+#if !NETFRAMEWORK
+		// NonParallelizable: replaces the process-global DataConnection.DefaultSettings / DefaultConfiguration / DefaultDataProvider.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6570"), NonParallelizable]
+		public void DefaultSettingsAssignedInCodeAppliesDefaultConfiguration()
+		{
+			var oldSettings      = DataConnection.DefaultSettings;
+			var oldConfiguration = DataConnection.DefaultConfiguration;
+			var oldDataProvider  = DataConnection.DefaultDataProvider;
+
+			try
+			{
+				DataConnection.DefaultConfiguration = null;
+				DataConnection.DefaultSettings      = new Issue6570Settings();
+
+				DataConnection.DefaultConfiguration.ShouldBe("Issue6570Second");
+				DataConnection.DefaultDataProvider .ShouldBe(ProviderName.SQLiteMS);
+
+				using var db = new DataConnection();
+
+				db.ConfigurationString.ShouldBe("Issue6570Second");
+			}
+			finally
+			{
+				DataConnection.DefaultSettings      = oldSettings;
+				DataConnection.DefaultConfiguration = oldConfiguration;
+				DataConnection.DefaultDataProvider  = oldDataProvider;
+			}
+		}
+
+		sealed class Issue6570Settings : ILinqToDBSettings
+		{
+			public IEnumerable<IDataProviderSettings>     DataProviders        => [];
+			public string?                                DefaultConfiguration => "Issue6570Second";
+			public string?                                DefaultDataProvider  => ProviderName.SQLiteMS;
+
+			public IEnumerable<IConnectionStringSettings> ConnectionStrings    =>
+			[
+				new Issue6570ConnectionString("Issue6570First",  "Data Source=:memory:"),
+				new Issue6570ConnectionString("Issue6570Second", "Data Source=:memory:"),
+			];
+		}
+
+		sealed class Issue6570ConnectionString(string name, string connectionString) : IConnectionStringSettings
+		{
+			public string  ConnectionString { get; } = connectionString;
+			public string  Name             { get; } = name;
+			public string? ProviderName     => LinqToDB.ProviderName.SQLiteMS;
+			public bool    IsGlobal         => false;
+		}
+#endif
 
 		[Test]
 		public void TestContext([IncludeDataSources(TestProvName.AllSqlServer2008Plus, TestProvName.AllSapHana, TestProvName.AllClickHouse)] string context)
