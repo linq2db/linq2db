@@ -3237,12 +3237,13 @@ namespace Tests.Linq
 
 			Assert.That(result, Has.Count.EqualTo(3));
 		}
+
 		sealed class ShortTimesTenConverter() : ValueConverter<short, short>(v => (short)(v * 10), v => (short)(v / 10), false);
 
 		[Table]
 		sealed class WidenedConvertedShort
 		{
-			[PrimaryKey]                                                         public int    Id { get; set; }
+			[PrimaryKey]                                                             public int    Id { get; set; }
 			[Column, ValueConverter(ConverterType = typeof(ShortTimesTenConverter))] public short  S  { get; set; }
 			[Column, ValueConverter(ConverterType = typeof(ShortTimesTenConverter))] public short? N  { get; set; }
 		}
@@ -3272,11 +3273,14 @@ namespace Tests.Linq
 				Assert.That(tb.Count(x => x.S != i3),     Is.EqualTo(1), "int, not equal");
 				Assert.That(tb.Count(x => x.S < i + 2),   Is.EqualTo(1), "int expression, less");
 				Assert.That(tb.Count(x => x.S >= l3 + 1), Is.EqualTo(1), "long expression, greater or equal");
+				Assert.That(tb.Count(x => x.S == n3),     Is.EqualTo(1), "int?");
 				Assert.That(tb.Count(x => x.N == i3),     Is.EqualTo(1), "nullable column, int");
 				Assert.That(tb.Count(x => x.N == n3),     Is.EqualTo(1), "nullable column, int?");
 				Assert.That(tb.Count(x => x.S == 3),      Is.EqualTo(1), "int constant");
 			}
 		}
+
+		// The tests below pin how the parameter is prepared, which no provider takes part in, so they run on one.
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6545")]
 		public void ConvertedShortComparedWithWidenedValueReadsNewValue([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
@@ -3288,10 +3292,18 @@ namespace Tests.Linq
 				new WidenedConvertedShort { Id = 2, S = 5 },
 			});
 
+			var compiled = CompiledQuery.Compile((IDataContext ctx, int v) => ctx.GetTable<WidenedConvertedShort>().Count(x => x.S == v));
+
+			// 30 is the stored form of 3: it must not match.
 			foreach (var (value, expected) in new[] { (3, 1), (5, 1), (4, 0), (30, 0) })
 			{
 				var v = value;
-				Assert.That(tb.Count(x => x.S == v), Is.EqualTo(expected), $"value {value}");
+
+				using (Assert.EnterMultipleScope())
+				{
+					Assert.That(tb.Count(x => x.S == v), Is.EqualTo(expected), $"value {value}");
+					Assert.That(compiled(db, value),     Is.EqualTo(expected), $"compiled, value {value}");
+				}
 			}
 		}
 
@@ -3299,11 +3311,80 @@ namespace Tests.Linq
 		public void ConvertedShortComparedWithOutOfRangeValue([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
 		{
 			using var db = GetDataContext(context);
-			using var tb = db.CreateLocalTable<WidenedConvertedShort>();
+			using var tb = db.CreateLocalTable(new[] { new WidenedConvertedShort { Id = 1, S = 3, N = 3 } });
+
+			int  big  = short.MaxValue + 1;
+			int? nBig = big;
+
+			using (Assert.EnterMultipleScope())
+			{
+				Assert.That(() => tb.Count(x => x.S == big),    Throws.TypeOf<OverflowException>(), "int");
+				Assert.That(() => tb.Count(x => x.S != big),    Throws.TypeOf<OverflowException>(), "int, not equal");
+				Assert.That(() => tb.Count(x => x.S < big + 1), Throws.TypeOf<OverflowException>(), "int expression");
+				Assert.That(() => tb.Count(x => x.S == nBig),   Throws.TypeOf<OverflowException>(), "int?");
+				Assert.That(() => tb.Count(x => x.N == big),    Throws.TypeOf<OverflowException>(), "nullable column, int");
+				Assert.That(() => tb.Count(x => x.N == nBig),   Throws.TypeOf<OverflowException>(), "nullable column, int?");
+			}
+
+			// The query is cached with the value read on each run: one that fits still works after one that did not.
+			foreach (var (value, fits) in new[] { (3, true), (big, false), (3, true) })
+			{
+				var v = value;
+
+				if (fits)
+					Assert.That(tb.Count(x => x.S == v), Is.EqualTo(1));
+				else
+					Assert.That(() => tb.Count(x => x.S == v), Throws.TypeOf<OverflowException>());
+			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6545")]
+		public void ConvertedShortPlusWidenedValueIsNotNarrowed([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(new[]
+			{
+				new WidenedConvertedShort { Id = 1, S = 3 },
+				new WidenedConvertedShort { Id = 2, S = 5 },
+			});
 
 			int big = short.MaxValue + 1;
 
-			Assert.That(() => tb.Count(x => x.S == big), Throws.Exception);
+			// An operand of arithmetic is not a value of the column: the sum is an int and need not fit a short.
+			Assert.That(tb.Count(x => x.S + big > 0), Is.EqualTo(2));
+		}
+
+		sealed class ByteTimesTwoConverter() : ValueConverter<byte, byte>(v => (byte)(v * 2), v => (byte)(v / 2), false);
+
+		[Table]
+		sealed class WidenedConvertedByte
+		{
+			[PrimaryKey]                                                            public int  Id { get; set; }
+			[Column, ValueConverter(ConverterType = typeof(ByteTimesTwoConverter))] public byte B  { get; set; }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6545")]
+		public void ConvertedByteComparedWithWidenedValue([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(new[]
+			{
+				new WidenedConvertedByte { Id = 1, B = 3 },
+				new WidenedConvertedByte { Id = 2, B = 5 },
+			});
+
+			int  i3       = 3;
+			long l3       = 3;
+			int  negative = -1;
+			int  big      = byte.MaxValue + 1;
+
+			using (Assert.EnterMultipleScope())
+			{
+				Assert.That(tb.Count(x => x.B == i3),             Is.EqualTo(1), "int");
+				Assert.That(tb.Count(x => x.B == l3),             Is.EqualTo(1), "long");
+				Assert.That(() => tb.Count(x => x.B == negative), Throws.TypeOf<OverflowException>(), "negative");
+				Assert.That(() => tb.Count(x => x.B == big),      Throws.TypeOf<OverflowException>(), "above the range");
+			}
 		}
 	}
 }

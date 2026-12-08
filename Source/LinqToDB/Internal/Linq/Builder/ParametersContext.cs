@@ -105,7 +105,8 @@ namespace LinqToDB.Internal.Linq.Builder
 			ColumnDescriptor?  columnDescriptor,
 			bool               doNotCheckCompatibility = false,
 			string?            alias                   = null,
-			BuildParameterType buildParameterType      = BuildParameterType.Default)
+			BuildParameterType buildParameterType      = BuildParameterType.Default,
+			bool               comparedWithColumn      = false)
 		{
 			if (columnDescriptor is null && expr is ConstantExpression { Value: null })
 				return null;
@@ -136,7 +137,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			// value is read from the store dictionary instead.
 			expr = ReplaceDynamicColumnGetters(expr, mappingSchema);
 
-			var entry       = PrepareParameterCacheEntry(mappingSchema, expr, parameterName, columnDescriptor, doNotCheckCompatibility, buildParameterType);
+			var entry       = PrepareParameterCacheEntry(mappingSchema, expr, parameterName, columnDescriptor, doNotCheckCompatibility, buildParameterType, comparedWithColumn);
 
 			if (entry is null)
 				return null;
@@ -211,7 +212,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			});
 		}
 
-		ParameterCacheEntry? PrepareParameterCacheEntry(MappingSchema mappingSchema, Expression paramExpression, string parameterName, ColumnDescriptor? columnDescriptor, bool doNotCheckCompatibility, BuildParameterType buildParameterType)
+		ParameterCacheEntry? PrepareParameterCacheEntry(MappingSchema mappingSchema, Expression paramExpression, string parameterName, ColumnDescriptor? columnDescriptor, bool doNotCheckCompatibility, BuildParameterType buildParameterType, bool comparedWithColumn)
 		{
 			Type? elementType     = null;
 			var   isParameterList = buildParameterType == BuildParameterType.InPredicate;
@@ -285,6 +286,10 @@ namespace LinqToDB.Internal.Linq.Builder
 								}
 							}
 
+							// Before the nullable conversion below: that one is unchecked and wraps a value that does not fit.
+							if (comparedWithColumn && ConvertToConverterModelType(columnDescriptor, ref providerValueGetter))
+								updateType = false;
+
 							if (providerValueGetter.Type.IsNullableType && providerValueGetter.Type.UnwrapNullableType() != memberType)
 							{
 								var toType = !memberType.IsNullableOrReferenceType
@@ -300,9 +305,6 @@ namespace LinqToDB.Internal.Linq.Builder
 					{
 						providerValueGetter = Expression.Convert(providerValueGetter, valueType);
 					}
-
-					if (ConvertToConverterModelType(columnDescriptor, ref providerValueGetter))
-						updateType = false;
 
 					if (updateType && paramDataType.SystemType.UnwrapNullableType() != paramType.UnwrapNullableType() && paramType != typeof(object))
 					{
@@ -335,7 +337,9 @@ namespace LinqToDB.Internal.Linq.Builder
 
 							if (columnDescriptor != null)
 							{
-								ConvertToConverterModelType(columnDescriptor, ref providerValueGetter);
+								if (comparedWithColumn)
+									ConvertToConverterModelType(columnDescriptor, ref providerValueGetter);
+
 								providerValueGetter = columnDescriptor.ApplyConversions(providerValueGetter, paramDataType, true);
 							}
 
@@ -407,6 +411,8 @@ namespace LinqToDB.Internal.Linq.Builder
 		// (x.ShortColumn == intValue), so the value reaches the column's converter as the wider type, which the
 		// converter does not accept, and was sent unconverted. Narrow it to the type the converter takes; the
 		// conversion is checked, so a value that does not fit the column throws instead of being sent as is.
+		// Only for a value compared with the column: an operand of arithmetic borrows the same descriptor, but
+		// x.ShortColumn + 100000 is an int sum whose operand need not fit the column.
 		static bool ConvertToConverterModelType(ColumnDescriptor columnDescriptor, ref Expression valueGetter)
 		{
 			if (columnDescriptor.ValueConverter == null)

@@ -52,6 +52,10 @@ namespace LinqToDB.Internal.Linq.Builder
 		ColumnDescriptor? ConstantDescriptor =>
 			ReferenceEquals(CurrentDescriptor, _suggestedDescriptor.Descriptor) ? _suggestedDescriptor.ForConstants : CurrentDescriptor;
 
+		// Whether the value built now is compared with the column CurrentDescriptor describes.
+		bool IsComparedWithColumn =>
+			_suggestedDescriptor.IsCompared && CurrentDescriptor != null && ReferenceEquals(CurrentDescriptor, _suggestedDescriptor.Descriptor);
+
 		public IBuildContext? BuildContext
 		{
 			get;
@@ -3120,7 +3124,7 @@ namespace LinqToDB.Internal.Linq.Builder
 		{
 			if (_buildPurpose is BuildPurpose.Sql && Builder.CanBeEvaluatedOnClient(node))
 			{
-				var sqlParam = Builder.ParametersContext.BuildParameter(BuildContext, node, CurrentDescriptor, alias: Alias);
+				var sqlParam = Builder.ParametersContext.BuildParameter(BuildContext, node, CurrentDescriptor, alias: Alias, comparedWithColumn: IsComparedWithColumn);
 
 				if (sqlParam != null)
 				{
@@ -3236,7 +3240,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 					if (toTranslate is not SqlGenericConstructorExpression)
 					{
-						sql = Builder.ParametersContext.BuildParameter(BuildContext, toTranslate, CurrentDescriptor, alias: Alias);
+						sql = Builder.ParametersContext.BuildParameter(BuildContext, toTranslate, CurrentDescriptor, alias: Alias, comparedWithColumn: IsComparedWithColumn);
 					}
 				}
 
@@ -3458,7 +3462,9 @@ namespace LinqToDB.Internal.Linq.Builder
 			return base.VisitContextRefExpression(node);
 		}
 
-		readonly record struct SuggestedDescriptor(ColumnDescriptor? Descriptor, ColumnDescriptor? ForConstants);
+		// IsCompared: the descriptor is lent to the other operand of a comparison, so that operand is a value of the column.
+		// An operand of arithmetic borrows the descriptor too, but is not one: x.ShortColumn + 100000 is an int sum.
+		readonly record struct SuggestedDescriptor(ColumnDescriptor? Descriptor, ColumnDescriptor? ForConstants, bool IsCompared = false);
 
 		SuggestedDescriptor SuggestColumnDescriptor(Expression expr)
 		{
@@ -4772,7 +4778,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			var nullability = NullabilityContext.GetContext(BuildContext.SelectQuery);
 
 			using var saveFlags      = UsingBuildFlags((_buildFlags | BuildFlags.ForKeys) & ~BuildFlags.ForMemberRoot);
-			using var saveDescriptor = UsingSuggestedDescriptor(SuggestColumnDescriptor(left, right));
+			using var saveDescriptor = UsingSuggestedDescriptor(SuggestColumnDescriptor(left, right) with { IsCompared = true });
 
 			var leftExpr = Visit(left);
 			if (leftExpr is SqlErrorExpression errorLeft)
