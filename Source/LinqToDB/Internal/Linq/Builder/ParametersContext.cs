@@ -301,6 +301,9 @@ namespace LinqToDB.Internal.Linq.Builder
 						providerValueGetter = Expression.Convert(providerValueGetter, valueType);
 					}
 
+					if (ConvertToConverterModelType(columnDescriptor, ref providerValueGetter))
+						updateType = false;
+
 					if (updateType && paramDataType.SystemType.UnwrapNullableType() != paramType.UnwrapNullableType() && paramType != typeof(object))
 					{
 						var newType = mappingSchema.GetDbDataType(paramType);
@@ -331,7 +334,10 @@ namespace LinqToDB.Internal.Linq.Builder
 							}
 
 							if (columnDescriptor != null)
+							{
+								ConvertToConverterModelType(columnDescriptor, ref providerValueGetter);
 								providerValueGetter = columnDescriptor.ApplyConversions(providerValueGetter, paramDataType, true);
+							}
 
 							providerValueGetter = convertExpr != null
 								? InternalExtensions.ApplyLambdaToExpression(convertExpr, providerValueGetter)
@@ -395,6 +401,29 @@ namespace LinqToDB.Internal.Linq.Builder
 				dbDataTypeExpression);
 
 			return parameterCacheEntry;
+		}
+
+		// C# widens a narrower integer column to int or long when it is compared with a wider value
+		// (x.ShortColumn == intValue), so the value reaches the column's converter as the wider type, which the
+		// converter does not accept, and was sent unconverted. Narrow it to the type the converter takes; the
+		// conversion is checked, so a value that does not fit the column throws instead of being sent as is.
+		static bool ConvertToConverterModelType(ColumnDescriptor columnDescriptor, ref Expression valueGetter)
+		{
+			if (columnDescriptor.ValueConverter == null)
+				return false;
+
+			var modelType = columnDescriptor.ValueConverter.ToProviderExpression.Parameters[0].Type.UnwrapNullableType();
+			var valueType = valueGetter.Type.UnwrapNullableType();
+
+			if (modelType == valueType || !IsIntegerType(modelType) || !IsIntegerType(valueType))
+				return false;
+
+			valueGetter = Expression.ConvertChecked(valueGetter, valueGetter.Type.IsNullableType ? modelType.MakeNullable() : modelType);
+			return true;
+
+			static bool IsIntegerType(Type type) => !type.IsEnum && Type.GetTypeCode(type) is
+				TypeCode.SByte or TypeCode.Byte  or TypeCode.Int16  or TypeCode.UInt16 or
+				TypeCode.Int32 or TypeCode.UInt32 or TypeCode.Int64 or TypeCode.UInt64;
 		}
 
 		static LambdaExpression? GenerateConvertFromObject(MappingSchema mappingSchema, Type toType)

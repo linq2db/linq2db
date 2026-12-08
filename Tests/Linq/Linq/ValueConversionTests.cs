@@ -3237,5 +3237,73 @@ namespace Tests.Linq
 
 			Assert.That(result, Has.Count.EqualTo(3));
 		}
+		sealed class ShortTimesTenConverter() : ValueConverter<short, short>(v => (short)(v * 10), v => (short)(v / 10), false);
+
+		[Table]
+		sealed class WidenedConvertedShort
+		{
+			[PrimaryKey]                                                         public int    Id { get; set; }
+			[Column, ValueConverter(ConverterType = typeof(ShortTimesTenConverter))] public short  S  { get; set; }
+			[Column, ValueConverter(ConverterType = typeof(ShortTimesTenConverter))] public short? N  { get; set; }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6545")]
+		public void ConvertedShortComparedWithWidenedValue([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(new[]
+			{
+				new WidenedConvertedShort { Id = 1, S = 3, N = 3 },
+				new WidenedConvertedShort { Id = 2, S = 5, N = null },
+			});
+
+			short s3 = 3;
+			int   i3 = 3;
+			long  l3 = 3;
+			int   i  = 2;
+			int?  n3 = 3;
+
+			using (Assert.EnterMultipleScope())
+			{
+				Assert.That(tb.Count(x => x.S == s3),     Is.EqualTo(1), "short");
+				Assert.That(tb.Count(x => x.S == i3),     Is.EqualTo(1), "int");
+				Assert.That(tb.Count(x => x.S == l3),     Is.EqualTo(1), "long");
+				Assert.That(tb.Count(x => i3 == x.S),     Is.EqualTo(1), "int, reversed");
+				Assert.That(tb.Count(x => x.S != i3),     Is.EqualTo(1), "int, not equal");
+				Assert.That(tb.Count(x => x.S < i + 2),   Is.EqualTo(1), "int expression, less");
+				Assert.That(tb.Count(x => x.S >= l3 + 1), Is.EqualTo(1), "long expression, greater or equal");
+				Assert.That(tb.Count(x => x.N == i3),     Is.EqualTo(1), "nullable column, int");
+				Assert.That(tb.Count(x => x.N == n3),     Is.EqualTo(1), "nullable column, int?");
+				Assert.That(tb.Count(x => x.S == 3),      Is.EqualTo(1), "int constant");
+			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6545")]
+		public void ConvertedShortComparedWithWidenedValueReadsNewValue([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(new[]
+			{
+				new WidenedConvertedShort { Id = 1, S = 3 },
+				new WidenedConvertedShort { Id = 2, S = 5 },
+			});
+
+			foreach (var (value, expected) in new[] { (3, 1), (5, 1), (4, 0), (30, 0) })
+			{
+				var v = value;
+				Assert.That(tb.Count(x => x.S == v), Is.EqualTo(expected), $"value {value}");
+			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6545")]
+		public void ConvertedShortComparedWithOutOfRangeValue([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable<WidenedConvertedShort>();
+
+			int big = short.MaxValue + 1;
+
+			Assert.That(() => tb.Count(x => x.S == big), Throws.Exception);
+		}
 	}
 }
