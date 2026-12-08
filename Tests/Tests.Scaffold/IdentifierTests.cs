@@ -98,6 +98,23 @@ namespace Tests.Scaffold
 			restores.ShouldBe(3);
 		}
 
+		// newer contextual keywords that are not valid as a C# type name, so they are written as verbatim identifiers
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6486")]
+		public void LowerCaseContextualKeywordClassNames([Values("file", "scoped", "required", "extension", "union", "closed")] string name)
+		{
+			var schema = ProviderProfile.SQLite.CreateSchema();
+			schema.AddTable(name, [Col("Id", "int")], primaryKey: ["Id"]);
+
+			var model = ScaffoldHarness.Build(
+				nameof(LowerCaseContextualKeywordClassNames) + "_" + name,
+				ScaffoldLanguage.CSharp,
+				ProviderProfile.SQLite,
+				schema,
+				RawNames);
+
+			model.Source.Code.ShouldContain("class @" + name);
+		}
+
 		[Test]
 		public void KeywordSchema([Values] ScaffoldLanguage language)
 		{

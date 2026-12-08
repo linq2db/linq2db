@@ -52,6 +52,8 @@ namespace LinqToDB.CodeModel
 			"from"    , "get"     , "global"   , "group"    , "init"     , "into"    , "join"   , "let"       , "managed"  , "nameof",
 			"nint"    , "not"     , "notnull"  , "nuint"    , "on"       , "or"      , "orderby", "partial"   , "record"   , "remove",
 			"select"  , "set"     , "unmanaged", "value"    , "var"      , "when"    , "where"  , "with"      , "yield",
+			// newer contextual words that are not valid as a type name written without @ (CS9056 and similar errors)
+			"closed"  , "extension", "file"    , "required" , "scoped"   , "union",
 		};
 
 		// generate NRT annotations
