@@ -52,8 +52,6 @@ namespace Tests.Scaffold
 		}
 
 		[TestCaseSource(nameof(NameCases))]
-		[ActiveIssue(6486, Details = "all-lowercase class name raises CS8981", Arguments = "CSharp,FSharpKeywords", ErrorMessage = "Compilation failed (CS8981):")]
-		[ActiveIssue(6486, Details = "all-lowercase class name raises CS8981", Arguments = "CSharp,NameWithSpace" , ErrorMessage = "Compilation failed (CS8981):")]
 		public void RoundTrip(ScaffoldLanguage language, NameCase nameCase)
 		{
 			var schema = ProviderProfile.SQLite.CreateSchema();

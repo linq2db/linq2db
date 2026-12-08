@@ -631,6 +631,12 @@ namespace LinqToDB.CodeModel
 			if (@class.Attributes.HasFlag(Modifiers.Record) || @class.Attributes.HasFlag(Modifiers.Module))
 				throw new NotSupportedException($"Class '{@class.Name.Name}' is marked as {(@class.Attributes.HasFlag(Modifiers.Record) ? "record" : "module")}, which is not supported by C# code generator");
 
+			// CS8981: all-lowercase type names may become reserved, so the warning (wave 7) breaks
+			// TreatWarningsAsErrors builds of generated models that keep raw table names
+			var suppressCS8981 = IsLowerCaseAsciiTypeName(@class.Name.Name);
+			if (suppressCS8981)
+				WriteUnindentedLine("#pragma warning disable CS8981");
+
 			if (@class.XmlDoc != null)
 				Visit(@class.XmlDoc);
 
@@ -663,6 +669,9 @@ namespace LinqToDB.CodeModel
 			}
 
 			WriteLine();
+
+			if (suppressCS8981)
+				WriteUnindentedLine("#pragma warning restore CS8981");
 
 			OpenBlock(false);
 
@@ -1049,6 +1058,19 @@ namespace LinqToDB.CodeModel
 		/// Writes C# identifier and generate verbatim identifier when it is needed.
 		/// </summary>
 		/// <param name="identifier">Identifier to generate.</param>
+		private static bool IsLowerCaseAsciiTypeName(string identifier)
+		{
+			// keywords are written as verbatim identifiers, which CS8981 doesn't report
+			if (identifier.Length == 0 || KeyWords.Contains(identifier))
+				return false;
+
+			foreach (var chr in identifier)
+				if (chr is < 'a' or > 'z')
+					return false;
+
+			return true;
+		}
+
 		private void WriteIdentifier(string identifier)
 		{
 			if (KeyWords.Contains(identifier))
