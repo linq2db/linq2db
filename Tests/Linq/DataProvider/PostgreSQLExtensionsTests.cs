@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Linq;
 using System.Linq.Expressions;
 
@@ -316,6 +316,33 @@ namespace Tests.DataProvider
 				Assert.That(result[0].Statuses![0], Is.EqualTo(StatusType.Value1));
 				Assert.That(result[0].Statuses![1], Is.EqualTo(StatusType.Value4));
 			}
+		}
+
+		[Sql.Extension("{array} && ARRAY[{values, ', '}]", ServerSideOnly = true, IsPredicate = true)]
+		static bool OverlapsAny<T>([ExprParameter] T[] array, [ExprParameter] params T[] values)
+		{
+			throw new InvalidOperationException();
+		}
+
+		// an inline array after a converted array column: each element is converted on its own, not like the column
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/4562")]
+		public void OverlapsAnyParamsAfterConvertedArrayColumn([IncludeDataSources(TestProvName.AllPostgreSQL95Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable<EnumArrayTable>();
+
+			db.Execute("INSERT INTO \"EnumArrayTable\"(\"Id\", \"Statuses\") VALUES(1, '{1, 2}')");
+			db.Execute("INSERT INTO \"EnumArrayTable\"(\"Id\", \"Statuses\") VALUES(2, '{4}')");
+
+			var result = tb.Where(x => OverlapsAny(x.Statuses!, StatusType.Value4, StatusType.Value3)).Select(x => x.Id).ToArray();
+
+			result.ShouldBe([2]);
+
+			var value = StatusType.Value2;
+
+			result = tb.Where(x => OverlapsAny(x.Statuses!, value)).Select(x => x.Id).ToArray();
+
+			result.ShouldBe([1]);
 		}
 
 		[Table]
