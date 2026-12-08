@@ -526,8 +526,8 @@ namespace Tests.Linq
 
 		// The same body through FirstOrDefault(): an OUTER APPLY with TAKE 1 whose body is never empty, lifted the same way.
 		// Oracle 11, Sybase and Informix cannot translate the limited correlated source; SAP HANA rejects the nested LATERAL; on
-		// SQLite, MariaDB, DB2, Firebird 3, PostgreSQL 9.2 and Access linq2db renders invalid SQL for this body - with and without
-		// this fix.
+		// SQLite, MariaDB, DB2, Firebird 3 and PostgreSQL 9.2 linq2db renders invalid SQL for this body - with and without this fix.
+		// Native Access has no subquery in a SELECT without FROM.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
 		[ThrowsRequiresCorrelatedSubquery]
 		[ThrowsCannotBeConverted(TestProvName.AllOracle11, TestProvName.AllSybase, ProviderName.InformixDB2)]
@@ -539,8 +539,7 @@ namespace Tests.Linq
 		[ThrowsForProvider("MySqlConnector.MySqlException", TestProvName.AllMariaDB, ErrorMessage = "SQL syntax")]
 		[ThrowsForProvider("IBM.Data.Db2.DB2Exception", TestProvName.AllDB2, ErrorMessage = "SQL0104N")]
 		[ThrowsForProvider("FirebirdSql.Data.FirebirdClient.FbException", ProviderName.Firebird3, ErrorMessage = "Dynamic SQL Error")]
-		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = "in query expression")]
-		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = "in query expression")]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllNativeAccess, ErrorMessage = ErrorHelper.Error_Subquery_in_Fromless_Select)]
 		public void LetOverOuterApplyInFromlessQueryIsNotCopied([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
