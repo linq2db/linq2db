@@ -98,7 +98,7 @@ namespace NUnit.ParallelByResource
 			{
 				foreach (var test in activeTests)
 				{
-					if (strategy.Classify(test)?.Disposition == LaneDisposition.Ungated && !IsInsideNonParallel(test))
+					if (!IsInsideNonParallel(test) && strategy.Classify(test)?.Disposition == LaneDisposition.Ungated)
 						_pendingUngated[test.Id] = test.FullName;
 				}
 			}
@@ -238,7 +238,7 @@ namespace NUnit.ParallelByResource
 		}
 
 		// Such a test runs on the exclusive lane, inline with the marked item: waiting for it there would
-		// never end.
+		// only run out the timeout.
 		static bool IsInsideNonParallel(ITest test)
 		{
 			for (var current = test; current != null; current = current.Parent)

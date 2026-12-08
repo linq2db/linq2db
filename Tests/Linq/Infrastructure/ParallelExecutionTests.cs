@@ -232,7 +232,10 @@ namespace Tests.Infrastructure
 
 			public DispatcherProbe(TimeSpan ungatedTimeout, params ITest[]? activeTests)
 			{
-				_dispatcher = new ResourceLaneDispatcher(new UnusedDispatcher(), new ProbeStrategy(), 1, this, activeTests, ungatedTimeout);
+				// The lane thread would inherit the context of the running test and report the timeout in the
+				// output of this run, where it reads as a lost CreateDatabase.
+				using (ExecutionContext.SuppressFlow())
+					_dispatcher = new ResourceLaneDispatcher(new UnusedDispatcher(), new ProbeStrategy(), 1, this, activeTests, ungatedTimeout);
 			}
 
 			public int CountMessages(string prefix) => _messages.Count(m => m.StartsWith(prefix, StringComparison.Ordinal));
@@ -357,7 +360,7 @@ namespace Tests.Infrastructure
 
 		/// <summary>
 		/// A filtered run without <c>CreateDatabase</c> must not wait. A test under a <c>[NonParallelizable]</c>
-		/// mark runs on the exclusive lane itself, so waiting for it there would never end.
+		/// mark runs on the exclusive lane itself, so waiting for it there would only run out the timeout.
 		/// </summary>
 		[TestCaseSource(nameof(ActiveTestsWithoutUngatedItems))]
 		public void ExclusiveItemDoesNotWaitWithoutUngatedItems(ITest[]? activeTests)
