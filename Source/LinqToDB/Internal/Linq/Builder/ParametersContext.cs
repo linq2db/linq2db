@@ -301,9 +301,9 @@ namespace LinqToDB.Internal.Linq.Builder
 						providerValueGetter = Expression.Convert(providerValueGetter, valueType);
 					}
 
-					// A value cast to the column's own type, such as (Enum)intVariable, is typed by the cast, not by the
-					// operand under it: typing it by the operand would skip the column's mapping (#6544).
-					var typeForUpdate = valueType.UnwrapNullableType() == columnDescriptor.MemberType.UnwrapNullableType()
+					// A value cast to the column's enum type, such as (Enum)intVariable, is typed by the cast, not by the
+					// operand under it: typing it by the operand would skip the enum's mapping (#6544).
+					var typeForUpdate = valueType.UnwrapNullableType().IsEnum && valueType.UnwrapNullableType() == columnDescriptor.MemberType.UnwrapNullableType()
 						? valueType
 						: paramType;
 

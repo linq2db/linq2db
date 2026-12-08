@@ -10,6 +10,8 @@ using LinqToDB.Mapping;
 
 using NUnit.Framework;
 
+using Shouldly;
+
 using Tests.Model;
 
 namespace Tests.Linq
@@ -3301,56 +3303,134 @@ namespace Tests.Linq
 			}
 		}
 
-		enum Issue6544ByteEnum : byte
+		enum ByteBackedStringEnum : byte
 		{
 			[MapValue("A")] A = 1,
 			[MapValue("B")] B = 2,
 		}
 
-		enum Issue6544IntEnum
+		enum IntBackedStringEnum
 		{
 			[MapValue("A")] A = 1,
 			[MapValue("B")] B = 2,
+		}
+
+		enum UnmappedEnum
+		{
+			A = 1,
+			B = 2,
+		}
+
+		enum NameStoredEnum
+		{
+			A = 1,
+			B = 2,
 		}
 
 		[Table]
-		sealed class Issue6544Table
+		sealed class CastToEnumTable
 		{
-			[PrimaryKey]                                       public int               Id { get; set; }
-			[Column(DataType = DataType.VarChar, Length = 10)] public Issue6544ByteEnum B  { get; set; }
-			[Column(DataType = DataType.VarChar, Length = 10)] public Issue6544IntEnum  I  { get; set; }
+			[PrimaryKey]                                       public int                  Id       { get; set; }
+			[Column(DataType = DataType.VarChar, Length = 10)] public ByteBackedStringEnum  ByteEnum { get; set; }
+			[Column(DataType = DataType.VarChar, Length = 10)] public ByteBackedStringEnum? Nullable { get; set; }
+			[Column(DataType = DataType.VarChar, Length = 10)] public IntBackedStringEnum   IntEnum  { get; set; }
+			[Column]                                           public UnmappedEnum          Unmapped { get; set; }
+			[Column(DataType = DataType.VarChar, Length = 10)] public NameStoredEnum        ByName   { get; set; }
+
+			public static readonly CastToEnumTable[] Data =
+			[
+				new() { Id = 1, ByteEnum = ByteBackedStringEnum.A, Nullable = null,                   IntEnum = IntBackedStringEnum.A, Unmapped = UnmappedEnum.A, ByName = NameStoredEnum.A },
+				new() { Id = 2, ByteEnum = ByteBackedStringEnum.B, Nullable = ByteBackedStringEnum.B, IntEnum = IntBackedStringEnum.B, Unmapped = UnmappedEnum.B, ByName = NameStoredEnum.B },
+			];
+		}
+
+		static int[] Ids(ITable<CastToEnumTable> table, Expression<Func<CastToEnumTable, bool>> predicate)
+		{
+			return table.Where(predicate).OrderBy(x => x.Id).Select(x => x.Id).ToArray();
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6544")]
-		public void MapValueEnumComparedWithCastIntVariable([DataSources] string context)
+		public void MapValueEnumComparedWithCastNumber([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
-			using var tb = db.CreateLocalTable(new[]
+			using var tb = db.CreateLocalTable(CastToEnumTable.Data);
+
+			var   i    = 2;
+			int?  n    = 2;
+			int?  none = null;
+			byte  b    = 2;
+			long  l    = 2;
+
+			Ids(tb, x => x.ByteEnum == (ByteBackedStringEnum)i).ShouldBe([2]);
+			Ids(tb, x => x.ByteEnum != (ByteBackedStringEnum)i).ShouldBe([1]);
+			Ids(tb, x => (ByteBackedStringEnum)i == x.ByteEnum).ShouldBe([2]);
+			Ids(tb, x => x.ByteEnum == (ByteBackedStringEnum)b).ShouldBe([2]);
+			Ids(tb, x => x.ByteEnum == (ByteBackedStringEnum)l).ShouldBe([2]);
+			Ids(tb, x => x.ByteEnum == (ByteBackedStringEnum?)n).ShouldBe([2]);
+			Ids(tb, x => x.ByteEnum.Equals((ByteBackedStringEnum)i)).ShouldBe([2]);
+			Ids(tb, x => x.Id == 2 && x.ByteEnum == (ByteBackedStringEnum)i).ShouldBe([2]);
+
+			Ids(tb, x => x.ByteEnum <  (ByteBackedStringEnum)i).ShouldBe([1]);
+			Ids(tb, x => x.ByteEnum >= (ByteBackedStringEnum)i).ShouldBe([2]);
+			Ids(tb, x => (ByteBackedStringEnum)i > x.ByteEnum).ShouldBe([1]);
+
+			Ids(tb, x => x.ByteEnum.In((ByteBackedStringEnum)i)).ShouldBe([2]);
+			Ids(tb, x => new[] { (ByteBackedStringEnum)i }.Contains(x.ByteEnum)).ShouldBe([2]);
+
+			Ids(tb, x => x.Nullable == (ByteBackedStringEnum)i).ShouldBe([2]);
+			Ids(tb, x => x.Nullable == (ByteBackedStringEnum?)n).ShouldBe([2]);
+			Ids(tb, x => x.Nullable != (ByteBackedStringEnum?)n).ShouldBe([1]);
+			Ids(tb, x => x.Nullable == (ByteBackedStringEnum?)none).ShouldBe([1]);
+
+			Ids(tb, x => x.IntEnum == (IntBackedStringEnum)i).ShouldBe([2]);
+			Ids(tb, x => x.IntEnum == (IntBackedStringEnum)b).ShouldBe([2]);
+			Ids(tb, x => x.IntEnum == (IntBackedStringEnum)l).ShouldBe([2]);
+			Ids(tb, x => x.IntEnum == (IntBackedStringEnum?)n).ShouldBe([2]);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6544")]
+		public void MapValueEnumComparedWithCastNumberReadsNewValue([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(CastToEnumTable.Data);
+
+			// the second and third runs take the query from the cache
+			foreach (var (value, expected) in new[] { (2, new[] { 2 }), (1, [1]), (3, []) })
 			{
-				new Issue6544Table { Id = 1, B = Issue6544ByteEnum.A, I = Issue6544IntEnum.A },
-				new Issue6544Table { Id = 2, B = Issue6544ByteEnum.B, I = Issue6544IntEnum.B },
-			});
+				int? nullable = value;
 
-			var  i = 2;
-			int? n = 2;
-			byte b = 2;
-
-			using (Assert.EnterMultipleScope())
-			{
-				Assert.That(tb.Count(x => x.B == (Issue6544ByteEnum)i), Is.EqualTo(1));
-				Assert.That(tb.Count(x => x.B != (Issue6544ByteEnum)i), Is.EqualTo(1));
-				Assert.That(tb.Count(x => (Issue6544ByteEnum)i == x.B), Is.EqualTo(1));
-				Assert.That(tb.Count(x => x.B == (Issue6544ByteEnum)b), Is.EqualTo(1));
-				Assert.That(tb.Count(x => x.B == (Issue6544ByteEnum?)n), Is.EqualTo(1));
-				Assert.That(tb.Count(x => x.Id == 2 && x.B == (Issue6544ByteEnum)i), Is.EqualTo(1));
-
-				Assert.That(tb.Count(x => x.I == (Issue6544IntEnum)i), Is.EqualTo(1));
-				Assert.That(tb.Count(x => x.I == (Issue6544IntEnum)b), Is.EqualTo(1));
-				Assert.That(tb.Count(x => x.I == (Issue6544IntEnum?)n), Is.EqualTo(1));
+				Ids(tb, x => x.ByteEnum == (ByteBackedStringEnum)value).ShouldBe(expected);
+				Ids(tb, x => x.Nullable == (ByteBackedStringEnum?)nullable).ShouldBe(value == 2 ? [2] : []);
 			}
 
-			i = 1;
-			Assert.That(tb.Where(x => x.B == (Issue6544ByteEnum)i).Select(x => x.Id).ToList(), Is.EqualTo(new[] { 1 }));
+			// a number with no MapValue behaves as the same value held in an enum variable does
+			var unmapped = (ByteBackedStringEnum)3;
+			Ids(tb, x => x.ByteEnum == unmapped).ShouldBe([]);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6544")]
+		public void EnumWithoutMapValueComparedWithCastNumber([DataSources] string context)
+		{
+			var ms = new MappingSchema();
+			ms.SetDefaultFromEnumType(typeof(NameStoredEnum), typeof(string));
+
+			using var db = GetDataContext(context, ms);
+			using var tb = db.CreateLocalTable(CastToEnumTable.Data);
+
+			var   i = 2;
+			int?  n = 2;
+			long  l = 2;
+
+			Ids(tb, x => x.Unmapped == (UnmappedEnum)i).ShouldBe([2]);
+			Ids(tb, x => (UnmappedEnum)i == x.Unmapped).ShouldBe([2]);
+			Ids(tb, x => x.Unmapped != (UnmappedEnum)i).ShouldBe([1]);
+			Ids(tb, x => x.Unmapped == (UnmappedEnum)l).ShouldBe([2]);
+			Ids(tb, x => x.Unmapped == (UnmappedEnum?)n).ShouldBe([2]);
+			Ids(tb, x => x.Unmapped <  (UnmappedEnum)i).ShouldBe([1]);
+			Ids(tb, x => x.Unmapped == (UnmappedEnum)x.Id).ShouldBe([1, 2]);
+
+			Ids(tb, x => x.ByName == (NameStoredEnum)i).ShouldBe([2]);
+			Ids(tb, x => x.ByName != (NameStoredEnum)i).ShouldBe([1]);
 		}
 	}
 }
