@@ -3751,7 +3751,7 @@ namespace Tests.Linq
 		// CteUnion needs a CTE and ROW_NUMBER(): Access has neither, Firebird < 3 has no ROW_NUMBER().
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6192")]
 		public void Confirm_Union_RootOrderAfterJoinWithOrderedInner(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			// The joined rows are ordered by company Name first, then by department Id descending; the inner ordering alone
 			// would put company 3's departments (301..305) first.
@@ -3784,11 +3784,12 @@ namespace Tests.Linq
 				.WithUnionLoadStrategy()
 				.ToList();
 
-			var expected = (
+			var joined =
 				from c in companies.OrderBy(c => c.Name)
 				join d in departments.OrderByDescending(d => d.Id) on c.Id equals d.CompanyId
-				select (c.Name, DepartmentId: d.Id, EmployeeCount: employees.Count(e => e.DepartmentId == d.Id))
-			).ToList();
+				select (c.Name, DepartmentId: d.Id, EmployeeCount: employees.Count(e => e.DepartmentId == d.Id));
+
+			var expected = joined.ToList();
 
 			var actual = result
 				.Select(r => (r.Name, r.DepartmentId, EmployeeCount: r.Employees.Count))
@@ -3800,7 +3801,7 @@ namespace Tests.Linq
 		// CteUnion needs a CTE and ROW_NUMBER(): Access has neither, Firebird < 3 has no ROW_NUMBER().
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6192")]
 		public void Confirm_Union_RootOrderAfterGroupByKeepsKeyOrdering(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			// An ordering by the grouping key survives the grouping, so the groups come back as 3, 2, 1; falling back to
 			// key order would give 1, 2, 3.
@@ -3834,7 +3835,7 @@ namespace Tests.Linq
 		// CteUnion needs a CTE and ROW_NUMBER(): Access has neither, Firebird < 3 has no ROW_NUMBER().
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6192")]
 		public void Confirm_Union_RootOrderAfterGroupByKeepsKeyFunctionOrdering(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			// An ordering computed from the grouping key survives the grouping, so the groups come back as 3, 2, 1; falling
 			// back to key order would give 1, 2, 3.
@@ -3868,7 +3869,7 @@ namespace Tests.Linq
 		// CteUnion needs a CTE and ROW_NUMBER(): Access has neither, Firebird < 3 has no ROW_NUMBER().
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6192")]
 		public void Confirm_Union_RootAfterGroupByDropsNonKeyOrdering(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			// Name is not a grouping key, so its ordering does not reach the root row number, which falls back to the keys.
 			// Names out of key order make a leaked Name ordering observable (2, 3, 1 instead of 1, 2, 3).
@@ -3911,7 +3912,7 @@ namespace Tests.Linq
 		[ThrowsCannotBeConverted([ProviderName.SqlCe, TestProvName.AllSybase, TestProvName.AllMySql57])]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6192")]
 		public void Confirm_Union_RootOrderAfterDistinctBy(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			// Company names are unique, so DistinctBy keeps every company and only the order is observable: Id descending,
 			// where falling back to the key columns gives 1, 2, 3.
@@ -3947,7 +3948,7 @@ namespace Tests.Linq
 		[ThrowsCannotBeConverted([ProviderName.SqlCe, TestProvName.AllSybase, TestProvName.AllMySql57])]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6192")]
 		public void Confirm_Union_RootOrderAfterDistinctByOnLeadingKey(
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			// The ordering already leads with the DistinctBy key, so DISTINCT ON keeps its ORDER BY and only publishes the
 			// ordering: Name ascending gives 2, 3, 1, where falling back to the key columns gives 1, 2, 3.
