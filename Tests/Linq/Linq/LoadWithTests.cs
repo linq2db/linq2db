@@ -1204,6 +1204,30 @@ namespace Tests.Linq
 				.ShouldBe(LinkedParentExpected());
 		}
 
+		[Test]
+		public void LoadWithAfterDistinctByQueryExpression([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var parents = db.GetTable<ParentWithLinkedChildren>()
+				.Distinct()
+				.LoadWith(p => p.Children)
+				.ToList();
+
+			parents.Count.ShouldBe(Parent.Count());
+			parents.Sum(p => p.Children.Count()).ShouldBe(Child.Count());
+
+			// The association's query reads ParentID, which this Distinct does not select: the collection is left unloaded.
+			var withoutKey = db.GetTable<ParentWithLinkedChildren>()
+				.Select(p => new ParentWithLinkedChildren { Value1 = p.Value1 })
+				.Distinct()
+				.LoadWith(p => p.Children)
+				.ToList();
+
+			withoutKey.Count.ShouldBe(Parent.Select(p => p.Value1).Distinct().Count());
+			withoutKey.ShouldAllBe(p => p.Children == null);
+		}
+
 		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3, TestProvName.AllMySql57, TestProvName.AllSybase], ErrorMessage = ErrorHelper.Error_OUTER_Joins)]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6208")]
 		public void SelectNullableJoinedAssociationKeepsUnmatchedRows([DataSources] string context)

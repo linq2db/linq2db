@@ -1881,6 +1881,10 @@ namespace LinqToDB.Internal.Linq.Builder
 				if (table.IsOptional)
 					isOptional = true;
 			}
+			else if (Builder.BuildTableExpression(rootContext) is ContextRefExpression { BuildContext: ILoadWithContext loadWithContext })
+			{
+				loadWith = loadWithContext.LoadWithRoot;
+			}
 
 			if (forContext?.IsOptional == true)
 				isOptional = true;

@@ -1,10 +1,13 @@
 ﻿using System.Collections.Generic;
+using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
 
 using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Expressions;
+using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.Reflection;
+using LinqToDB.Internal.SqlQuery;
 
 namespace LinqToDB.Internal.Linq.Builder
 {
@@ -34,6 +37,8 @@ namespace LinqToDB.Internal.Linq.Builder
 			subQueryContext.SelectQuery.Select.IsDistinct = true;
 
 			var outerSubqueryContext = new SubQueryContext(subQueryContext);
+
+			Expression? projection = null;
 
 			// We do not need all fields for SelectDistinct
 			//
@@ -68,7 +73,7 @@ namespace LinqToDB.Internal.Linq.Builder
 					builder.BuildEagerLoadKeys(outerSubqueryContext, sqlExpr);
 				}
 
-				sqlExpr = builder.UpdateNesting(outerSubqueryContext, sqlExpr);
+				projection = builder.UpdateNesting(outerSubqueryContext, sqlExpr);
 			}
 
 			// Drop captured OrderBy state entries that don't survive this Distinct projection.
@@ -114,24 +119,57 @@ namespace LinqToDB.Internal.Linq.Builder
 				}
 			}
 
-			return BuildSequenceResult.FromContext(new DistinctContext(outerSubqueryContext));
+			return BuildSequenceResult.FromContext(new DistinctContext(outerSubqueryContext, projection));
 		}
 
-		sealed class DistinctContext : PassThroughContext
+		sealed class DistinctContext : PassThroughContext, ILoadWithContext
 		{
-			public DistinctContext(IBuildContext context) : base(context)
+			// The projection the DISTINCT columns were built from. A row is read from it, so that it reads those columns
+			// and no others.
+			readonly Expression? _projection;
+
+			public DistinctContext(IBuildContext context, Expression? projection) : base(context)
 			{
+				_projection = projection;
 			}
+
+			// What a LoadWith applied after the Distinct asks for. It is loaded for the distinct rows, outside the DISTINCT.
+			public LoadWithEntity? LoadWithRoot { get; set; }
 
 			public override Expression MakeExpression(Expression path, ProjectFlags flags)
 			{
 				if (flags.IsTraverse() || flags.IsRoot() || flags.IsAssociationRoot())
 					return path;
 
+				// The distinct entity is what a later LoadWith loads for, not the table its rows came from.
+				if (flags.IsTable() && _projection is SqlGenericConstructorExpression && SequenceHelper.IsSameContext(path, this))
+					return path;
+
 				var corrected = SequenceHelper.CorrectExpression(path, this, Context);
 
 				if (flags.IsTable() || flags.IsSubquery())
 					return corrected;
+
+				if (_projection != null && (flags.IsExpression() || flags.IsSql()))
+				{
+					if (SequenceHelper.IsSameContext(path, this))
+					{
+						if (flags.IsExpression())
+						{
+							var row = WithLoadedMembers(path, _projection);
+
+							if (row.Type == path.Type)
+								return row;
+						}
+					}
+					else
+					{
+						var projected = Builder.Project(this, path, null, 0, flags, _projection, true);
+
+						if (projected is not SqlErrorExpression && projected.Type == path.Type)
+							return projected;
+					}
+				}
 
 				Expression result;
 				if (flags.IsSql() || flags.IsExpression())
@@ -147,9 +185,57 @@ namespace LinqToDB.Internal.Linq.Builder
 				return result;
 			}
 
+			Expression WithLoadedMembers(Expression path, Expression projection)
+			{
+				if (LoadWithRoot?.MembersToLoad is not { Count: > 0 } membersToLoad || projection is not SqlGenericConstructorExpression generic)
+					return projection;
+
+				foreach (var info in membersToLoad)
+				{
+					if (!info.ShouldLoad)
+						continue;
+
+					var member = path.Type.GetMemberEx(info.MemberInfo);
+
+					if (member == null || generic.Assignments.Any(a => MemberInfoComparer.Instance.Equals(a.MemberInfo, member)))
+						continue;
+
+					Expression expression = Expression.MakeMemberAccess(path, member);
+
+					// A collection that cannot be read from the distinct rows is left unloaded, as it is for any other projection.
+					if (Builder.GetAssociationDescriptor(expression, out _) is { IsList: true } && !CanBuild(expression))
+						continue;
+
+					if (Builder.DataOptions.LinqOptions.ImplicitCollectionLoading == ImplicitCollectionLoading.Throw)
+						expression = new MarkerExpression(expression, MarkerType.ExplicitEagerLoad);
+
+					generic = generic.AppendAssignment(new SqlGenericConstructorExpression.Assignment(member, expression, true, true));
+				}
+
+				return generic;
+			}
+
+			bool CanBuild(Expression collection)
+			{
+				using var snapshot = Builder.CreateSnapshot();
+
+				var result = Builder.TryBuildSequence(new BuildInfo(this, collection, new SelectQuery())
+				{
+					CreateSubQuery       = true,
+					IsSubqueryExpression = true,
+				});
+
+				result.BuildContext?.Detach();
+
+				return result.BuildContext != null;
+			}
+
 			public override IBuildContext Clone(CloningContext context)
 			{
-				return new DistinctContext(context.CloneContext(Context));
+				return new DistinctContext(context.CloneContext(Context), _projection == null ? null : context.CloneExpression(_projection))
+				{
+					LoadWithRoot = LoadWithRoot,
+				};
 			}
 		}
 	}

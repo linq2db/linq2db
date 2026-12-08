@@ -542,6 +542,38 @@ namespace Tests.Linq
 		}
 
 		[Test]
+		public void DistinctBeforeLoadWithCollection([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var result = db.Parent
+				.Distinct()
+				.LoadWith(p => p.Children)
+				.OrderBy(p => p.ParentID)
+				.ToList();
+
+			result.Count.ShouldBe(Parent.Count());
+			result
+				.Sum(p => p.Children.Count)
+				.ShouldBe(Child.Count());
+		}
+
+		[Test]
+		public void DistinctBeforeLoadWithNeedsKey([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Child
+				.Select(c => new Child { ChildID = c.ChildID })
+				.Distinct()
+				.LoadWith(c => c.Parent);
+
+			Assert.That(
+				() => query.ToList(),
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains("ParentID"));
+		}
+
+		[Test]
 		[ThrowsRequiresCorrelatedSubquery(simple: true)]
 		public void DistinctWithOneToManyAssociation([DataSources(TestProvName.AllClickHouse)] string context)
 		{
@@ -1401,6 +1433,23 @@ namespace Tests.Linq
 						.Select(t => t.GuidValue)
 						.Distinct()
 						.Count());
+		}
+
+		[Test]
+		public void DistinctOfClientValueOverExpressionMaterializes([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Child
+				.Select(c => new { Name = Label(c.ChildID % 3) })
+				.Distinct();
+
+			AssertQuery(query);
+
+			query
+				.ToList()
+				.Count
+				.ShouldBe(query.Count());
 		}
 
 		// An argument without an SQL form stays on the client with the call that takes it.
