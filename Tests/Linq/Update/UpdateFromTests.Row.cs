@@ -22,6 +22,8 @@ namespace Tests.xUpdate
 
 		[Test]
 		[ThrowsForProvider("DuckDB.NET.Data.DuckDBException", TestProvName.AllDuckDB, ErrorMessage = "Non-inner join on correlated columns not supported")]
+		// The row-subquery UPDATE families of #5486: a row SET from the sub-query on Oracle, PostgreSQL 9.5+ and SQLite, one
+		// sub-query per column on Informix, Firebird 5, PostgreSQL before 9.5 and DuckDB.
 		public void UpdateFromSubqueryRowCorrelatedValues([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllInformix, TestProvName.AllFirebird5Plus, TestProvName.AllDuckDB)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -67,6 +69,8 @@ namespace Tests.xUpdate
 		[ActiveIssue(6241, Configurations = [TestProvName.AllOracle11], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}\"ThirdTooth\"{1}but was")]
 		[Test]
 		[ThrowsForProvider("DuckDB.NET.Data.DuckDBException", TestProvName.AllDuckDB, ErrorMessage = "Non-inner join on correlated columns not supported")]
+		// The row-subquery UPDATE families of #5486, as in UpdateFromSubqueryRowCorrelatedValues: Oracle, PostgreSQL, SQLite,
+		// Informix, Firebird 5 and DuckDB.
 		public void UpdateFromSubqueryRowCorrelatedValuesKeepsUnmatched([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllInformix, TestProvName.AllFirebird5Plus, TestProvName.AllDuckDB)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -147,6 +151,8 @@ namespace Tests.xUpdate
 		}
 
 		[Test]
+		// The row-subquery UPDATE families of #5486: AssertRowUpdateOptimized checks the SQL of Oracle 12+, PostgreSQL 9.5+ and
+		// SQLite, and Informix, Firebird 5, PostgreSQL before 9.5 and DuckDB run the per-column form.
 		public void UpdateFromSubqueryRowSingle([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL, TestProvName.AllInformix, TestProvName.AllFirebird5Plus, TestProvName.AllDuckDB)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -172,6 +178,8 @@ namespace Tests.xUpdate
 		}
 
 		[Test]
+		// The row-subquery UPDATE families of #5486, as in UpdateFromSubqueryRowSingle: Oracle 12+, PostgreSQL, SQLite,
+		// Informix, Firebird 5 and DuckDB.
 		public void UpdateFromSubqueryRowSingleOrDefault([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL, TestProvName.AllInformix, TestProvName.AllFirebird5Plus, TestProvName.AllDuckDB)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -197,6 +205,8 @@ namespace Tests.xUpdate
 		}
 
 		[Test]
+		// The row-subquery UPDATE families of #5486, as in UpdateFromSubqueryRowSingle: Oracle 12+, PostgreSQL, SQLite,
+		// Informix, Firebird 5 and DuckDB.
 		public void UpdateFromSubqueryRowFirst([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL, TestProvName.AllInformix, TestProvName.AllFirebird5Plus, TestProvName.AllDuckDB)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -222,6 +232,8 @@ namespace Tests.xUpdate
 		}
 
 		[Test]
+		// The row-subquery UPDATE families of #5486, as in UpdateFromSubqueryRowSingle: Oracle 12+, PostgreSQL, SQLite,
+		// Informix, Firebird 5 and DuckDB.
 		public void UpdateFromScalarSettersSharingSubquery([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL, TestProvName.AllInformix, TestProvName.AllFirebird5Plus, TestProvName.AllDuckDB)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -396,6 +408,8 @@ namespace Tests.xUpdate
 		}
 
 		[Test]
+		// The row-subquery UPDATE families of #5486, as in UpdateFromSubqueryRowSingle: Oracle 12+, PostgreSQL, SQLite,
+		// Informix, Firebird 5 and DuckDB.
 		public void UpdateFromSubqueryRowFirstOrDefault([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL, TestProvName.AllInformix, TestProvName.AllFirebird5Plus, TestProvName.AllDuckDB)] string context)
 		{
 			using var db = GetDataContext(context);

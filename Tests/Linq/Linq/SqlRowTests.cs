@@ -561,6 +561,8 @@ namespace Tests.Linq
 				.ShouldBe(1);
 		}
 
+		// A literal row SET: DB2, PostgreSQL, SQLite and DuckDB take it as is (RowFeature.UpdateLiteral),
+		// and YDB gets one setter per column.
 		[Test]
 		public void UpdateRowLiteral(
 			[IncludeDataSources(true, ProviderName.DB2, TestProvName.AllPostgreSQL, TestProvName.AllSQLite, TestProvName.AllDuckDB, TestProvName.AllYdb)] string context)
