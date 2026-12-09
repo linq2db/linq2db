@@ -1332,7 +1332,8 @@ namespace Tests.Linq
 			{
 				t.Id,
 				Text        = FormatRowNumber(Sql.Window.RowNumber(w => w.OrderByDesc(t.Id))),
-				IsHighestId = (Sql.Window.RowNumber(w => w.OrderByDesc(t.Id)) == 1).ToString(),
+				IsHighestId = (Sql.Window.RowNumber(w => w.OrderByDesc(t.Id)) == 1)
+					.ToString(),
 				Position    = Sql.Window.RowNumber(w => w.OrderByDesc(t.Id)) == 1 ? "top" : "other",
 			});
 
@@ -1368,7 +1369,8 @@ namespace Tests.Linq
 				{
 					r.Id,
 					Text        = FormatRowNumber(r.RowNumber),
-					IsHighestId = (r.RowNumber == 1).ToString(),
+					IsHighestId = (r.RowNumber == 1)
+						.ToString(),
 					Position    = r.RowNumber == 1 ? "top" : "other",
 				})
 				.ToList();
