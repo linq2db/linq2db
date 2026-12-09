@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 
 using LinqToDB;
 using LinqToDB.Async;
+using LinqToDB.DataProvider.SqlServer;
 using LinqToDB.Interceptors;
 using LinqToDB.Internal.Common;
 using LinqToDB.Mapping;
@@ -3649,6 +3650,57 @@ namespace Tests.Linq
 
 			CountOccurrences(collector.Commands, "refused-chain")
 				.ShouldBe(untriedCount);
+		}
+
+		// The same for a query hint: a refused chain prints it as many times as a chain that is never tried.
+		// SQL Server only: the hint is SQL Server's, and SQLite cannot convert the correlated child of the chain that is never tried.
+		[Test]
+		public void Select_KeyedQuery_RefusedChainKeepsQueryHintCount(
+			[IncludeDataSources(false, TestProvName.AllSqlServer2019Plus)] string context)
+		{
+			var collector = new CommandTextCollector();
+
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.KeyedQuery));
+			db.AddInterceptor(collector);
+
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+
+			_ = tp
+				.Select(p => new
+				{
+					p.Id,
+					Counts = tc
+						.Where(c => c.ParentId == p.Id)
+						.QueryHint(SqlServerHints.Query.Recompile)
+						.GroupBy(c => c.ParentId)
+						.Select(g => g.Count())
+						.ToList(),
+				})
+				.ToList();
+
+			var refusedCount = CountOccurrences(collector.Commands, "RECOMPILE");
+
+			collector.Commands.Clear();
+
+			_ = tp
+				.Select(p => new
+				{
+					p.Id,
+					Counts = tc
+						.Where(c => c.ParentId == p.Id && c.Id >= p.Id)
+						.QueryHint(SqlServerHints.Query.Recompile)
+						.GroupBy(c => c.ParentId)
+						.Select(g => g.Count())
+						.ToList(),
+				})
+				.ToList();
+
+			var untriedCount = CountOccurrences(collector.Commands, "RECOMPILE");
+
+			untriedCount.ShouldBeGreaterThan(0);
+
+			refusedCount.ShouldBe(untriedCount);
 		}
 
 		// The child query keeps its key filter as an IN list and joins no key set.
