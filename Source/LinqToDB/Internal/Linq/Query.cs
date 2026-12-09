@@ -240,6 +240,10 @@ namespace LinqToDB.Internal.Linq
 		// stands for, except where the provider's support depends on the connection string (QueryRunner.CanCombineQueryBatch).
 		internal bool CombinedCommandsRequested { get; set; }
 
+		// Set for a query with an InsertWithOutputQuery call: a QueryBatch that fails after its statement ran stays pending, and
+		// without a transaction a retry would insert again.
+		internal bool HasInsertOutputQuery { get; set; }
+
 		// Query hints belong to one command, and a batch chooses its statements when it is built, before it can see them.
 		// The element entry points call this before the load transaction and the collections, which run before the row.
 		internal void ThrowIfQueryBatchHasQueryHints(IDataContext dataContext)
@@ -410,17 +414,21 @@ namespace LinqToDB.Internal.Linq
 
 		DataConnection? GetTransactionOwner(IDataContext dataContext)
 		{
-			// Do not start implicit transaction if there is no harvesters
+			// Do not start implicit transaction if there is no harvesters, except for a QueryBatch that inserts: a failed run
+			// stays pending, and the transaction rolls the insert back so that a retry does not repeat it.
 			//
-			if (!IsAnyHarvesters())
+			if (!IsAnyHarvesters() && !(CombinedCommandsRequested && HasInsertOutputQuery))
 				return null;
 
 			// An explicit query batch with a stream part reads it while the caller's code runs (a callback, or a handle after
 			// Execute), which a transaction this query opened must never span; the caller opens one for a single snapshot.
-			foreach (var harvester in _harvesters!)
+			if (_harvesters != null)
 			{
-				if (harvester is IStreamHarvester)
-					return null;
+				foreach (var harvester in _harvesters)
+				{
+					if (harvester is IStreamHarvester)
+						return null;
+				}
 			}
 
 			var dc = dataContext switch

@@ -54,12 +54,12 @@ namespace LinqToDB
 	/// <para>
 	/// A batch is executed once. The parts are read as one result, so a part that fails fails the whole batch; a batch that
 	/// failed before its results were set has set no result and assigned nothing, and can be executed again, in the
-	/// transaction of its context as that transaction stands. The failed run may have kept the rows an
-	/// <c>InsertWithOutputQuery</c> part inserted, and another run inserts them again: execute such a batch in a transaction,
-	/// and roll it back before executing the batch again. Once the results are set the batch is executed: a stream callback, a
-	/// stream's query or a setter that throws ends the run, the setters not yet run do not run, and the streams not read yet
-	/// are closed. A read of a <see cref="QueryBatchStream{T}"/> that fails, or whose token is cancelled, closes the streams
-	/// not read yet too. Executing an empty batch sends nothing.
+	/// transaction of its context as that transaction stands. A batch with an <c>InsertWithOutputQuery</c> part reads in a
+	/// transaction of its own as a batch with a collection part does, so the failure rolls the insert back; where it opens
+	/// none, the failed run may have kept the inserted rows, and another run inserts them again. Once the results are set the
+	/// batch is executed: a stream callback, a stream's query or a setter that throws ends the run, the setters not yet run do
+	/// not run, and the streams not read yet are closed. A read of a <see cref="QueryBatchStream{T}"/> that fails, or whose
+	/// token is cancelled, closes the streams not read yet too. Executing an empty batch sends nothing.
 	/// </para>
 	/// <para>
 	/// A batch is not thread-safe.

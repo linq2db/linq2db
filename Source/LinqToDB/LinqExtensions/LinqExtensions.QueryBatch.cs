@@ -34,7 +34,7 @@ namespace LinqToDB
 		/// or the provider cannot send them as one command, they run one after another.
 		/// </para>
 		/// <para>
-		/// When the selector reads a collection, the statements run in a transaction at
+		/// When the selector reads a collection or holds an <c>InsertWithOutputQuery</c> call, the statements run in a transaction at
 		/// <see cref="LinqOptions.EagerLoadingIsolationLevel"/> (by default the provider's level) unless
 		/// <see cref="LinqOptions.UseEagerLoadingTransaction"/> is off, the caller already holds one, a <c>TransactionScope</c> is
 		/// active or the provider has no transactions; beginning and committing it are round trips of their own. With no
