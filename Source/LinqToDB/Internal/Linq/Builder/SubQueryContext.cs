@@ -3,7 +3,6 @@ using System.Diagnostics;
 using System.Linq;
 using System.Linq.Expressions;
 
-using LinqToDB.Expressions;
 using LinqToDB.Internal.Expressions;
 using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.SqlQuery;
@@ -103,7 +102,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			// A window function or an aggregate call is not SQL yet, so it would cross this boundary as a call over
 			// lifted columns and be computed over this query's row set (after its WHERE). Translate it in the
 			// subquery instead, so it crosses the boundary as a column.
-			if (flags.IsExtractProjection() && result.Find(static e => e is MethodCallExpression) != null)
+			if (flags.IsExtractProjection())
 				result = new RowSetBoundCallMaterializer(this).Visit(result);
 
 			if (flags.IsTraverse() || flags.IsAggregationRoot() || flags.IsTable() || flags.IsAssociationRoot() || flags.IsRoot() || flags.IsSubquery())
