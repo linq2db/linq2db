@@ -5,6 +5,8 @@ using LinqToDB.Internal.Common;
 
 using NUnit.Framework;
 
+using Shouldly;
+
 namespace Tests.Linq
 {
 	[TestFixture]
@@ -368,7 +370,7 @@ namespace Tests.Linq
 					  from c in db.Child.Where(c => c.ParentID == p.ParentID)
 					  select new { p.ParentID, c.ChildID };
 
-			Assert.That(exp.Count(), Is.EqualTo(2));
+			exp.Count().ShouldBe(2);
 			AreEqual(exp, act);
 		}
 
@@ -386,7 +388,7 @@ namespace Tests.Linq
 					  from c in db.Child.Where(c => c.ParentID == 2)
 					  select new { p.ParentID, c.ChildID };
 
-			Assert.That(exp.Count(), Is.EqualTo(2));
+			exp.Count().ShouldBe(2);
 			AreEqual(exp, act);
 		}
 

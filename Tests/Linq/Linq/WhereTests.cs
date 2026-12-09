@@ -2203,8 +2203,8 @@ namespace Tests.Linq
 			}
 		}
 
-		// The First() subquery lands beside another source in the FROM clause, and Sybase applies its TOP
-		// to the whole joined result. Harmless under EXISTS, but the rule cannot see that from the shape.
+		// The First() subquery lands beside another source in the FROM clause, and Sybase does not apply its TOP
+		// before the join predicate - so even under EXISTS the answer can differ from the limited one.
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Sybase.Error_JoinToDerivedTableWithTakeInvalid)]
 		[Test]
 		public void SubQueryFilterOrUncorrelated([DataSources] string context)

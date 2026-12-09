@@ -3770,11 +3770,8 @@ namespace Tests.Linq
 				.LoadWith(p => p.Children)
 				.First();
 
-			using (Assert.EnterMultipleScope())
-			{
-				Assert.That(parent.ParentID, Is.EqualTo(2));
-				Assert.That(parent.Children, Has.Count.EqualTo(2));
-			}
+			parent.ParentID.ShouldBe(2);
+			parent.Children.Count.ShouldBe(2);
 		}
 
 		// Control for the test above: the same limit expressed as Take keeps the parent's TOP one level
@@ -3790,12 +3787,48 @@ namespace Tests.Linq
 				.Take(1)
 				.ToList();
 
-			using (Assert.EnterMultipleScope())
-			{
-				Assert.That(parents,             Has.Count.EqualTo(1));
-				Assert.That(parents[0].ParentID, Is.EqualTo(2));
-				Assert.That(parents[0].Children, Has.Count.EqualTo(2));
-			}
+			parents.Count.ShouldBe(1);
+			parents[0].ParentID.ShouldBe(2);
+			parents[0].Children.Count.ShouldBe(2);
+		}
+
+		[Table]
+		sealed class Issue5865Master
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			[Association(ThisKey = nameof(Id), OtherKey = nameof(Issue5865Detail.MasterId))]
+			public List<Issue5865Detail> Details { get; set; } = null!;
+		}
+
+		[Table]
+		sealed class Issue5865Detail
+		{
+			[PrimaryKey] public int Id       { get; set; }
+			[Column]     public int MasterId { get; set; }
+		}
+
+		// Take(n) must keep the join-based strategy. Routing it to the keyed one writes the parent keys out as
+		// an N-way UNION ALL derived table, which on Sybase exhausts the procedure cache from a few hundred
+		// parents up - so the parent count here has to stay above that threshold for the test to discriminate.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5865")]
+		public void LimitedFormLoadWithManyParents([DataSources] string context)
+		{
+			const int masterCount = 300;
+
+			using var db = GetDataContext(context);
+			using var tm = db.CreateLocalTable(Enumerable.Range(1, masterCount).Select(i => new Issue5865Master { Id = i }));
+			using var td = db.CreateLocalTable(Enumerable.Range(1, masterCount * 2).Select(i => new Issue5865Detail { Id = i, MasterId = (i + 1) / 2 }));
+
+			// No OrderBy: it would land in the preamble's derived table, which Sybase refuses for its own
+			// reason, and Take(masterCount) over exactly masterCount rows needs no ordering for the counts.
+			var masters = tm
+				.LoadWith(m => m.Details)
+				.Take(masterCount)
+				.ToList();
+
+			masters.Count.ShouldBe(masterCount);
+			masters.Sum(m => m.Details.Count).ShouldBe(masterCount * 2);
 		}
 
 		#endregion
