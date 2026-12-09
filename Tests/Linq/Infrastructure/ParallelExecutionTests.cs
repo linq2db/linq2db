@@ -126,6 +126,18 @@ namespace Tests.Infrastructure
 
 			assignment.Disposition.ShouldBe(LaneDisposition.Ungated);
 			assignment.ResourceKey.ShouldBe(context);
+
+			// The other dispatcher tests build their own dispatcher. The one the run installed knows its ungated
+			// tests only if the host handed it the run's tests; without them [NonParallelizable] tests would
+			// overlap CreateDatabase again.
+			if (TestBase.ParallelExecutionEnabled)
+			{
+				var dispatcher = TestExecutionContext.CurrentContext.Dispatcher.ShouldBeOfType<ResourceLaneDispatcher>();
+
+				dispatcher
+					.IsPendingUngated(TestExecutionContext.CurrentContext.CurrentTest.Id)
+					.ShouldBeTrue();
+			}
 		}
 
 		/// <summary>

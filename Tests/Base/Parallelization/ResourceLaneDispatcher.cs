@@ -68,7 +68,7 @@ namespace NUnit.ParallelByResource
 		readonly SerialLane                      _exclusiveLane;
 
 		// Ungated tests of this run that have not finished, by test id. They take no lock, so the write lock
-		// cannot exclude them: the exclusive lane waits for them before it takes that lock.
+		// cannot exclude them: the exclusive lane waits for them, for a bounded time, before it takes that lock.
 		readonly Lock                            _pendingUngatedLock = new();
 		readonly Dictionary<string, string>      _pendingUngated     = new Dictionary<string, string>();
 		readonly ManualResetEventSlim            _ungatedDone        = new ManualResetEventSlim(false);
@@ -139,6 +139,16 @@ namespace NUnit.ParallelByResource
 			}
 		}
 
+		/// <summary>
+		/// Whether the test was listed as ungated at the start of the run and has not finished yet. The exclusive lane
+		/// stops waiting for such tests after a timeout or a cancelled run, while they stay listed.
+		/// </summary>
+		public bool IsPendingUngated(string testId)
+		{
+			lock (_pendingUngatedLock)
+				return _pendingUngated.ContainsKey(testId);
+		}
+
 		public int LevelOfParallelism => _original.LevelOfParallelism;
 
 		public void Start(WorkItem topLevelWorkItem)
@@ -205,8 +215,8 @@ namespace NUnit.ParallelByResource
 				// CompositeWorkItem.RunChildren driving them one at a time on a single worker - which is
 				// what made the waiters' timeout budget cumulative across every provider in the run.
 				// Global state changed by a [NonParallelizable] test can still break the preparation, so the
-				// exclusive lane starts only after the run's ungated items (WaitForUngatedItems). It waits
-				// before taking the write lock, which keeps both points above true.
+				// exclusive lane waits for the run's ungated items, for a bounded time (WaitForUngatedItems). It
+				// waits before taking the write lock, which keeps both points above true.
 				case LaneDisposition.Ungated:
 					_diag.Log($"dispatch->ungated key={assignment.ResourceKey} test={work.Test.Name}");
 					GetUngatedLane(assignment.ResourceKey!).Enqueue(work);
