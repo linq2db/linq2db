@@ -2,7 +2,6 @@
 using System.Diagnostics;
 using System.Linq;
 using System.Linq.Expressions;
-using System.Reflection;
 
 using LinqToDB.Expressions;
 using LinqToDB.Internal.Expressions;
@@ -102,10 +101,10 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			// Extract hands the defining expressions of the members upward and lifts only what is already SQL.
 			// A window function or an aggregate call is not SQL yet, so it would cross this boundary as a call over
-			// lifted columns, alone or inside a conversion or an operator, and be computed over this query's row set
-			// (after its WHERE). Translate it in the subquery instead, so it crosses the boundary as a column.
-			if (flags.IsExtractProjection())
-				result = MaterializeRowSetBoundMembers(corrected, result);
+			// lifted columns and be computed over this query's row set (after its WHERE). Translate it in the
+			// subquery instead, so it crosses the boundary as a column.
+			if (flags.IsExtractProjection() && result.Find(static e => e is MethodCallExpression) != null)
+				result = new RowSetBoundCallMaterializer(this).Visit(result);
 
 			if (flags.IsTraverse() || flags.IsAggregationRoot() || flags.IsTable() || flags.IsAssociationRoot() || flags.IsRoot() || flags.IsSubquery())
 			{
@@ -131,86 +130,42 @@ namespace LinqToDB.Internal.Linq.Builder
 			return result;
 		}
 
-		// Walks an extracted projection by path, the way the Expand branch above reads one member: constructors are
-		// walked member by member, and any other value (a member, or the whole result when a single member was
-		// extracted) goes to MaterializeRowSetBoundValue.
-		Expression MaterializeRowSetBoundMembers(Expression path, Expression projection)
+		// Walks an extracted projection innermost call first. A call whose SQL holds a window function or an aggregate
+		// at this level becomes a placeholder, and whatever wraps it stays an expression over that placeholder, so a
+		// client method or a ToString() around it still runs on the client. Any other translation is rolled back: the
+		// build cache must not hand the caller SQL for a call it would have left on the client.
+		sealed class RowSetBoundCallMaterializer : ExpressionVisitorBase
 		{
-			switch (projection)
+			readonly SubQueryContext _context;
+
+			public RowSetBoundCallMaterializer(SubQueryContext context)
 			{
-				case MemberInitExpression memberInit:
-				{
-					var newExpression = (NewExpression)MaterializeRowSetBoundMembers(path, memberInit.NewExpression);
-					var bindings      = memberInit.Bindings
-						.Select(b => b is MemberAssignment ma ? ma.Update(MaterializeMember(path, ma.Member, ma.Expression)) : b)
-						.ToList();
-
-					return memberInit.Update(newExpression, bindings);
-				}
-
-				case NewExpression { Constructor: { } constructor } newExpression:
-				{
-					// An anonymous type names its members; a positional constructor (a record) is read through the
-					// member its parameter maps to, as Project reads it.
-					var members    = newExpression.Members;
-					var parameters = members == null ? constructor.GetParameters() : null;
-
-					var arguments = newExpression.Arguments
-						.Select((a, i) =>
-						{
-							var member = members != null
-								? members[i]
-								: SqlGenericConstructorExpression.FindMember(constructor.DeclaringType!, parameters![i]);
-
-							return member == null ? a : MaterializeMember(path, member, a);
-						})
-						.ToList();
-
-					return newExpression.Update(arguments);
-				}
-
-				case SqlGenericConstructorExpression generic:
-				{
-					var assignments = generic.Assignments
-						.Select(a => a.WithExpression(MaterializeMember(path, a.MemberInfo, a.Expression)))
-						.ToList();
-
-					var parameters = generic.Parameters
-						.Select(p => p.MemberInfo == null ? p : p.WithExpression(MaterializeMember(path, p.MemberInfo, p.Expression)))
-						.ToList();
-
-					return generic
-						.ReplaceAssignments(assignments.AsReadOnly())
-						.ReplaceParameters(parameters.AsReadOnly());
-				}
+				_context = context;
 			}
 
-			return MaterializeRowSetBoundValue(path, projection);
-		}
+			protected override Expression VisitLambda<T>(Expression<T> node) => node;
 
-		Expression MaterializeMember(Expression path, MemberInfo member, Expression value)
-		{
-			if (value is SqlPlaceholderExpression || member.DeclaringType?.IsAssignableFrom(path.Type) != true)
-				return value;
+			internal override Expression VisitSqlEagerLoadExpression(SqlEagerLoadExpression node) => node;
 
-			return MaterializeRowSetBoundMembers(Expression.MakeMemberAccess(path, member), value);
-		}
-
-		// A scalar value holding a call that is not SQL yet - the call itself, or one wrapped in a conversion,
-		// arithmetic, a comparison or a condition - is translated in the subquery by its path, and kept as a column
-		// when its SQL is bound to the subquery's row set.
-		Expression MaterializeRowSetBoundValue(Expression path, Expression value)
-		{
-			if (value is not SqlPlaceholderExpression
-				&& MappingSchema.IsScalarType(value.Type)
-				&& value.Find(static e => e is MethodCallExpression) != null
-				&& Builder.BuildSqlExpression(SubQuery, path) is SqlPlaceholderExpression placeholder
-				&& QueryHelper.ContainsAggregationOrWindowFunction(placeholder.Sql))
+			protected override Expression VisitMethodCall(MethodCallExpression node)
 			{
-				return placeholder;
-			}
+				var visited = base.VisitMethodCall(node);
 
-			return value;
+				if (!ReferenceEquals(visited, node) || !_context.MappingSchema.IsScalarType(node.Type))
+					return visited;
+
+				using var snapshot = _context.Builder.CreateSnapshot();
+
+				if (_context.Builder.BuildSqlExpression(_context.SubQuery, node) is SqlPlaceholderExpression placeholder
+					&& QueryHelper.ContainsAggregationOrWindowFunction(placeholder.Sql))
+				{
+					snapshot.Accept();
+
+					return placeholder.WithType(node.Type);
+				}
+
+				return node;
+			}
 		}
 
 		public virtual  bool NeedsSubqueryForComparison => false;

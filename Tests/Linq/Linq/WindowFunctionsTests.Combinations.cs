@@ -1,4 +1,6 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 
 using LinqToDB;
@@ -1305,6 +1307,193 @@ namespace Tests.Linq
 				.ShouldBe(expected);
 
 			selectMany
+				.ToList()
+				.OrderBy(r => r.Id)
+				.ShouldBe(expected);
+		}
+
+		static string FormatRowNumber(long rowNumber)
+		{
+			return "#" + rowNumber.ToString(CultureInfo.InvariantCulture);
+		}
+
+		// Window calls inside a client method, inside a ToString() and inside a condition, through a left join, through
+		// SelectMany without a result selector and through a filter with no join. Only the window call runs in SQL; the
+		// client method and the ToString() around it run on the client.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6507")]
+		public void WindowSubqueryClientWrappedWindowCall([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var ranked = table.Select(t => new
+			{
+				t.Id,
+				Text        = FormatRowNumber(Sql.Window.RowNumber(w => w.OrderByDesc(t.Id))),
+				IsHighestId = (Sql.Window.RowNumber(w => w.OrderByDesc(t.Id)) == 1).ToString(),
+				Position    = Sql.Window.RowNumber(w => w.OrderByDesc(t.Id)) == 1 ? "top" : "other",
+			});
+
+			var leftJoined =
+				from t in table.Where(t => t.Id % 2 == 0)
+				from r in ranked.LeftJoin(r => r.Id == t.Id)
+				select r;
+
+			// Method syntax on purpose: query syntax always passes a result selector.
+			var selectMany = table
+				.Where(t => t.Id % 2 == 0)
+				.SelectMany(t => ranked.Where(r => r.Id == t.Id));
+
+			var filtered = ranked
+				.Where(r => r.Id % 2 == 0)
+				.Select(r => new
+				{
+					r.Id,
+					r.Text,
+					r.IsHighestId,
+					r.Position,
+				});
+
+			var expected = data
+				.Where(t => t.Id % 2 == 0)
+				.OrderBy(t => t.Id)
+				.Select(t => new
+				{
+					t.Id,
+					RowNumber = data.Count(o => o.Id >= t.Id),
+				})
+				.Select(r => new
+				{
+					r.Id,
+					Text        = FormatRowNumber(r.RowNumber),
+					IsHighestId = (r.RowNumber == 1).ToString(),
+					Position    = r.RowNumber == 1 ? "top" : "other",
+				})
+				.ToList();
+
+			leftJoined
+				.ToList()
+				.OrderBy(r => r.Id)
+				.ShouldBe(expected);
+
+			selectMany
+				.ToList()
+				.OrderBy(r => r.Id)
+				.ShouldBe(expected);
+
+			filtered
+				.ToList()
+				.OrderBy(r => r.Id)
+				.ShouldBe(expected);
+		}
+
+		// Window calls inside values that are not scalars - a conditional object, a tuple and an array - through a left
+		// join and through SelectMany without a result selector.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6507")]
+		public void WindowSubqueryWindowCallInObjectValue([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var ranked = table.Select(t => new
+			{
+				t.Id,
+				Ranking = t.Id > 0
+					? new { RowNumber = Sql.Window.RowNumber(w => w.OrderByDesc(t.Id)) }
+					: null,
+				Pair    = Tuple.Create(t.Id, Sql.Window.RowNumber(w => w.OrderByDesc(t.Id))),
+				Numbers = new[] { Sql.Window.RowNumber(w => w.OrderByDesc(t.Id)) },
+			});
+
+			var leftJoined =
+				from t in table.Where(t => t.Id % 2 == 0)
+				from r in ranked.LeftJoin(r => r.Id == t.Id)
+				select r;
+
+			// Method syntax on purpose: query syntax always passes a result selector.
+			var selectMany = table
+				.Where(t => t.Id % 2 == 0)
+				.SelectMany(t => ranked.Where(r => r.Id == t.Id));
+
+			var expected = data
+				.Where(t => t.Id % 2 == 0)
+				.OrderBy(t => t.Id)
+				.Select(t => new
+				{
+					t.Id,
+					Ranking = (long)data.Count(o => o.Id >= t.Id),
+					Pair    = (long)data.Count(o => o.Id >= t.Id),
+					Numbers = (long)data.Count(o => o.Id >= t.Id),
+				})
+				.ToList();
+
+			leftJoined
+				.ToList()
+				.Select(r => new
+				{
+					r.Id,
+					Ranking = r.Ranking!.RowNumber,
+					Pair    = r.Pair.Item2,
+					Numbers = r.Numbers.Single(),
+				})
+				.OrderBy(r => r.Id)
+				.ShouldBe(expected);
+
+			selectMany
+				.ToList()
+				.Select(r => new
+				{
+					r.Id,
+					Ranking = r.Ranking!.RowNumber,
+					Pair    = r.Pair.Item2,
+					Numbers = r.Numbers.Single(),
+				})
+				.OrderBy(r => r.Id)
+				.ShouldBe(expected);
+		}
+
+		// A collection of single window values: the correlated filter does not narrow the window.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6507")]
+		public void WindowSubquerySingleValueDefaultIfEmpty([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var ranked = table.Select(t => new
+			{
+				t.Id,
+				RowNumber = Sql.Window.RowNumber(w => w.OrderByDesc(t.Id)),
+			});
+
+			var query =
+				from t in table.Where(t => t.Id % 2 == 0)
+				from n in ranked
+					.Where(r => r.Id == t.Id)
+					.Select(r => r.RowNumber)
+					.DefaultIfEmpty()
+				select new
+				{
+					t.Id,
+					RowNumber = n,
+				};
+
+			var expected = data
+				.Where(t => t.Id % 2 == 0)
+				.OrderBy(t => t.Id)
+				.Select(t => new
+				{
+					t.Id,
+					RowNumber = (long)data.Count(o => o.Id >= t.Id),
+				})
+				.ToList();
+
+			query
 				.ToList()
 				.OrderBy(r => r.Id)
 				.ShouldBe(expected);

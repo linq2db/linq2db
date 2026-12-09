@@ -2903,5 +2903,39 @@ namespace Tests.Linq
 
 			AreEqual(expected, result);
 		}
+
+		// ToString() in a projection runs on the client, also when a filter, a Take or another Select separates it from
+		// the final Select.
+		[Test]
+		public void ClientToStringAfterFilter([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var boolAfterWhere = db.Types
+				.Select(t => new { t.ID, Text = t.BoolValue.ToString() })
+				.Where(t => t.ID > 0)
+				.Select(t => new { t.ID, t.Text });
+
+			var enumAfterWhere = db.Person
+				.Select(p => new { p.ID, Gender = p.Gender.ToString() })
+				.Where(p => p.ID > 0)
+				.Select(p => new { p.ID, p.Gender });
+
+			var boolAfterTake = db.Types
+				.Select(t => new { t.ID, Text = t.BoolValue.ToString() })
+				.OrderBy(t => t.ID)
+				.Take(100)
+				.Select(t => new { t.ID, t.Text });
+
+			var boolAfterSelect = db.Types
+				.Select(t => new { t.ID, Text = t.BoolValue.ToString() })
+				.Select(t => new { t.ID, t.Text, Next = t.ID + 1 })
+				.Select(t => new { t.ID, t.Text });
+
+			AssertQuery(boolAfterWhere);
+			AssertQuery(enumAfterWhere);
+			AssertQuery(boolAfterTake);
+			AssertQuery(boolAfterSelect);
+		}
 	}
 }
