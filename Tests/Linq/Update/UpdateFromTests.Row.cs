@@ -159,12 +159,12 @@ namespace Tests.xUpdate
 			records[2].LastName .ShouldBe("ThirdFairy");
 		}
 
-		// AssertRowUpdateOptimized checks the SQL of Oracle 12+, PostgreSQL 9.5+ and SQLite. SQL Server and MySQL 8 cannot put a row
-		// on the left of SET, MySQL 5.7, MariaDB and Access cannot translate the APPLY, and ClickHouse the correlation. The Oracle 11,
-		// DB2, Sybase and YDB servers do not see the target's column inside the sub-query, and the SQL CE server rejects any
-		// sub-query in SET.
+		// AssertRowUpdateOptimized checks the SQL of Oracle 12+, PostgreSQL 9.5+ and SQLite. SQL Server, MySQL 8 and LibRed cannot put
+		// a row on the left of SET, MySQL 5.7, MariaDB and the Microsoft Access drivers cannot translate the APPLY, and ClickHouse the
+		// correlation. The Oracle 11, DB2, Sybase and YDB servers do not see the target's column inside the sub-query, and the SQL
+		// CE server rejects any sub-query in SET.
 		[Test]
-		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql80], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
+		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql80, TestProvName.AllAccessLibRed], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
 		[ThrowsRequiredOuterJoins(TestProvName.AllMySql57, TestProvName.AllMariaDB, TestProvName.AllNativeAccess)]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.Error_Correlated_Subqueries)]
 		[ThrowsForProvider("Oracle.ManagedDataAccess.Client.OracleException", ProviderName.Oracle11Managed, ErrorMessage = "ORA-00904")]
@@ -198,7 +198,7 @@ namespace Tests.xUpdate
 
 		// The refusals of UpdateFromSubqueryRowSingle.
 		[Test]
-		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql80], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
+		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql80, TestProvName.AllAccessLibRed], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
 		[ThrowsRequiredOuterJoins(TestProvName.AllMySql57, TestProvName.AllMariaDB, TestProvName.AllNativeAccess)]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.Error_Correlated_Subqueries)]
 		[ThrowsForProvider("Oracle.ManagedDataAccess.Client.OracleException", ProviderName.Oracle11Managed, ErrorMessage = "ORA-00904")]
@@ -233,7 +233,7 @@ namespace Tests.xUpdate
 		// The refusals of UpdateFromSubqueryRowSingle, except that the Sybase server rejects the sub-query's TOP and the SAP HANA
 		// server a limited sub-query.
 		[Test]
-		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql80], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
+		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql80, TestProvName.AllAccessLibRed], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
 		[ThrowsRequiredOuterJoins(TestProvName.AllMySql57, TestProvName.AllMariaDB, TestProvName.AllNativeAccess)]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.Error_Correlated_Subqueries)]
 		[ThrowsForProvider("Oracle.ManagedDataAccess.Client.OracleException", ProviderName.Oracle11Managed, ErrorMessage = "ORA-00904")]
@@ -449,7 +449,7 @@ namespace Tests.xUpdate
 
 		// The refusals of UpdateFromSubqueryRowFirst.
 		[Test]
-		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql80], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
+		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql80, TestProvName.AllAccessLibRed], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
 		[ThrowsRequiredOuterJoins(TestProvName.AllMySql57, TestProvName.AllMariaDB, TestProvName.AllNativeAccess)]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.Error_Correlated_Subqueries)]
 		[ThrowsForProvider("Oracle.ManagedDataAccess.Client.OracleException", ProviderName.Oracle11Managed, ErrorMessage = "ORA-00904")]
