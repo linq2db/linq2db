@@ -3772,8 +3772,10 @@ namespace Tests.Linq
 			parent.Children.Count.ShouldBe(2);
 		}
 
-		// Control for the test above: the same limit expressed as Take keeps the parent's TOP one level
-		// below the joined source, which Sybase handles correctly - so this shape must keep working there.
+		// Control for the test above: Take(n) must keep answering rather than be refused or remapped. Sybase
+		// does not keep the TOP local in this shape either - the detail preamble over-fetches - but the parent
+		// query loads only the limited row, and details of parents that were never loaded are dropped on
+		// attach, so the answer is still right. Under the element operators that discard does not save it.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5865")]
 		public void LimitedFormLoadWithReturnsAllDetails([DataSources] string context)
 		{
