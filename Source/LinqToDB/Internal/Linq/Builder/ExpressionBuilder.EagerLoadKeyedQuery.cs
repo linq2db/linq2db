@@ -763,7 +763,8 @@ namespace LinqToDB.Internal.Linq.Builder
 				return null;
 
 			// Translate the whole projection, which lifts the key column and puts every aggregate into its query,
-			// and only then check the queries the key travelled through: the check reads the SQL that will run.
+			// and only then check the queries the key travelled through. The check reads the built query, before the
+			// optimizer and the provider rewrites run.
 			_ = BuildSqlExpression(envelopeSequence, new ContextRefExpression(keyDetailType, envelopeSequence));
 
 			return CanCarryKeyColumn(envelopeSequence.SelectQuery, keyPlaceholder.SelectQuery ?? filterSequence.SelectQuery)
