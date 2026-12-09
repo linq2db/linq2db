@@ -684,8 +684,13 @@ namespace Tests.Linq
 			rows[0].Id.ShouldBe(1);
 		}
 
-		// ClickHouse has no UPDATE from a sub-query, and the DISTINCT one is not put into its ALTER TABLE ... UPDATE.
+		// The update reads the DISTINCT sub-query. ClickHouse has no UPDATE from a sub-query, and the DISTINCT one is not
+		// put into its ALTER TABLE ... UPDATE. Access does not update through a join with a DISTINCT sub-query. YDB
+		// would need it correlated.
 		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllYdb], ErrorMessage = ErrorHelper.Error_Correlated_Subqueries)]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc)]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb)]
 		[ThrowsForProvider("ClickHouse.Driver.ClickHouseServerException", ProviderName.ClickHouseDriver)]
 		[ThrowsForProvider("MySqlConnector.MySqlException", ProviderName.ClickHouseMySql)]
 		[ThrowsForProvider("Octonica.ClickHouseClient.Exceptions.ClickHouseServerException", ProviderName.ClickHouseOctonica)]
