@@ -1699,7 +1699,8 @@ namespace Tests.xUpdate
 			using var db          = GetDataConnection(context);
 			using var source      = db.CreateLocalTable(GetSourceData());
 			using var target      = db.CreateLocalTable<IdentityTarget>();
-			using var dataContext = new DataContext(new DataOptions().UseConfiguration(context));
+			using var dataContext = new DataContext(new DataOptions()
+				.UseConfiguration(context));
 
 			var batchContext = viaDataContext ? (IDataContext)dataContext : db;
 			var sources      = batchContext.GetTable<SourceTable>();
