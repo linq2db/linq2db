@@ -21,11 +21,16 @@ namespace Tests.xUpdate
 			[Column] public string? LastName { get; set; }
 		}
 
+		// SQL Server, MySQL, MariaDB, Sybase and Access cannot put a row on the left of SET, YDB cannot translate the
+		// correlation, and ClickHouse refuses a correlated UPDATE. The DuckDB server rejects the correlated LEFT JOIN and the
+		// SQL CE server any sub-query in SET.
 		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql, TestProvName.AllMariaDB, TestProvName.AllSybase, TestProvName.AllAccess], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
 		[ThrowsForProvider("DuckDB.NET.Data.DuckDBException", TestProvName.AllDuckDB, ErrorMessage = "Non-inner join on correlated columns not supported")]
-		// The row-subquery UPDATE families of #5486: a row SET from the sub-query on Oracle, PostgreSQL 9.5+ and SQLite, one
-		// sub-query per column on Informix, Firebird 5, PostgreSQL before 9.5 and DuckDB.
-		public void UpdateFromSubqueryRowCorrelatedValues([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllInformix, TestProvName.AllFirebird5Plus, TestProvName.AllDuckDB)] string context)
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
+		public void UpdateFromSubqueryRowCorrelatedValues([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -67,12 +72,15 @@ namespace Tests.xUpdate
 			records[2].LastName.ShouldBe("ThirdFairy");
 		}
 
+		// The refusals of UpdateFromSubqueryRowCorrelatedValues.
 		[ActiveIssue(6241, Configurations = [TestProvName.AllOracle11], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}\"ThirdTooth\"{1}but was")]
 		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql, TestProvName.AllMariaDB, TestProvName.AllSybase, TestProvName.AllAccess], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
 		[ThrowsForProvider("DuckDB.NET.Data.DuckDBException", TestProvName.AllDuckDB, ErrorMessage = "Non-inner join on correlated columns not supported")]
-		// The row-subquery UPDATE families of #5486, as in UpdateFromSubqueryRowCorrelatedValues: Oracle, PostgreSQL, SQLite,
-		// Informix, Firebird 5 and DuckDB.
-		public void UpdateFromSubqueryRowCorrelatedValuesKeepsUnmatched([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllInformix, TestProvName.AllFirebird5Plus, TestProvName.AllDuckDB)] string context)
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
+		public void UpdateFromSubqueryRowCorrelatedValuesKeepsUnmatched([DataSources(false)] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -151,10 +159,20 @@ namespace Tests.xUpdate
 			records[2].LastName .ShouldBe("ThirdFairy");
 		}
 
+		// AssertRowUpdateOptimized checks the SQL of Oracle 12+, PostgreSQL 9.5+ and SQLite. SQL Server and MySQL 8 cannot put a row
+		// on the left of SET, MySQL 5.7, MariaDB and Access cannot translate the APPLY, and ClickHouse the correlation. The Oracle 11,
+		// DB2, Sybase and YDB servers do not see the target's column inside the sub-query, and the SQL CE server rejects any
+		// sub-query in SET.
 		[Test]
-		// The row-subquery UPDATE families of #5486: AssertRowUpdateOptimized checks the SQL of Oracle 12+, PostgreSQL 9.5+ and
-		// SQLite, and Informix, Firebird 5, PostgreSQL before 9.5 and DuckDB run the per-column form.
-		public void UpdateFromSubqueryRowSingle([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL, TestProvName.AllInformix, TestProvName.AllFirebird5Plus, TestProvName.AllDuckDB)] string context)
+		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql80], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
+		[ThrowsRequiredOuterJoins(TestProvName.AllMySql57, TestProvName.AllMariaDB, TestProvName.AllNativeAccess)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.Error_Correlated_Subqueries)]
+		[ThrowsForProvider("Oracle.ManagedDataAccess.Client.OracleException", ProviderName.Oracle11Managed, ErrorMessage = "ORA-00904")]
+		[ThrowsForProvider("IBM.Data.Db2.DB2Exception", ProviderName.DB2, ErrorMessage = "SQL0204N")]
+		[ThrowsForProvider("AdoNetCore.AseClient.AseException", ProviderName.SybaseManaged, ErrorMessage = "The column prefix 'u1' does not match")]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = "Column references are not allowed without FROM")]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
+		public void UpdateFromSubqueryRowSingle([DataSources(false)] string context)
 		{
 			using var db = GetDataContext(context);
 			using var table1 = db.CreateLocalTable<NewEntities>();
@@ -178,10 +196,17 @@ namespace Tests.xUpdate
 			AssertRowUpdateOptimized(context);
 		}
 
+		// The refusals of UpdateFromSubqueryRowSingle.
 		[Test]
-		// The row-subquery UPDATE families of #5486, as in UpdateFromSubqueryRowSingle: Oracle 12+, PostgreSQL, SQLite,
-		// Informix, Firebird 5 and DuckDB.
-		public void UpdateFromSubqueryRowSingleOrDefault([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL, TestProvName.AllInformix, TestProvName.AllFirebird5Plus, TestProvName.AllDuckDB)] string context)
+		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql80], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
+		[ThrowsRequiredOuterJoins(TestProvName.AllMySql57, TestProvName.AllMariaDB, TestProvName.AllNativeAccess)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.Error_Correlated_Subqueries)]
+		[ThrowsForProvider("Oracle.ManagedDataAccess.Client.OracleException", ProviderName.Oracle11Managed, ErrorMessage = "ORA-00904")]
+		[ThrowsForProvider("IBM.Data.Db2.DB2Exception", ProviderName.DB2, ErrorMessage = "SQL0204N")]
+		[ThrowsForProvider("AdoNetCore.AseClient.AseException", ProviderName.SybaseManaged, ErrorMessage = "The column prefix 'u1' does not match")]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = "Column references are not allowed without FROM")]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
+		public void UpdateFromSubqueryRowSingleOrDefault([DataSources(false)] string context)
 		{
 			using var db = GetDataContext(context);
 			using var table1 = db.CreateLocalTable<NewEntities>();
@@ -205,10 +230,20 @@ namespace Tests.xUpdate
 			AssertRowUpdateOptimized(context);
 		}
 
+		// The refusals of UpdateFromSubqueryRowSingle, except that the Sybase server rejects the sub-query's TOP and the SAP HANA
+		// server a limited sub-query.
 		[Test]
-		// The row-subquery UPDATE families of #5486, as in UpdateFromSubqueryRowSingle: Oracle 12+, PostgreSQL, SQLite,
-		// Informix, Firebird 5 and DuckDB.
-		public void UpdateFromSubqueryRowFirst([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL, TestProvName.AllInformix, TestProvName.AllFirebird5Plus, TestProvName.AllDuckDB)] string context)
+		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql80], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
+		[ThrowsRequiredOuterJoins(TestProvName.AllMySql57, TestProvName.AllMariaDB, TestProvName.AllNativeAccess)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.Error_Correlated_Subqueries)]
+		[ThrowsForProvider("Oracle.ManagedDataAccess.Client.OracleException", ProviderName.Oracle11Managed, ErrorMessage = "ORA-00904")]
+		[ThrowsForProvider("IBM.Data.Db2.DB2Exception", ProviderName.DB2, ErrorMessage = "SQL0204N")]
+		[ThrowsForProvider("AdoNetCore.AseClient.AseException", ProviderName.SybaseManaged, ErrorMessage = "Incorrect syntax near the keyword 'TOP'")]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "feature not supported: subqueries with TOP/LIMIT clauses")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "feature not supported: subqueries with TOP/LIMIT clauses")]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = "Column references are not allowed without FROM")]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
+		public void UpdateFromSubqueryRowFirst([DataSources(false)] string context)
 		{
 			using var db = GetDataContext(context);
 			using var table1 = db.CreateLocalTable<NewEntities>();
@@ -232,10 +267,14 @@ namespace Tests.xUpdate
 			AssertRowUpdateOptimized(context);
 		}
 
+		// AssertRowUpdateOptimized checks the SQL of Oracle 12+, PostgreSQL 9.5+ and SQLite. Unlifted, the `let` stays an APPLY,
+		// which Oracle 11, DB2, Sybase, MySQL 5.7, MariaDB and Access refuse; YDB and ClickHouse refuse the correlation, and the
+		// SQL CE server rejects any sub-query in SET.
 		[Test]
-		// The row-subquery UPDATE families of #5486, as in UpdateFromSubqueryRowSingle: Oracle 12+, PostgreSQL, SQLite,
-		// Informix, Firebird 5 and DuckDB.
-		public void UpdateFromScalarSettersSharingSubquery([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL, TestProvName.AllInformix, TestProvName.AllFirebird5Plus, TestProvName.AllDuckDB)] string context)
+		[ThrowsRequiredOuterJoins(TestProvName.AllOracle11, ProviderName.DB2, TestProvName.AllSybase, TestProvName.AllMySql57, TestProvName.AllMariaDB, TestProvName.AllNativeAccess)]
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
+		public void UpdateFromScalarSettersSharingSubquery([DataSources(false)] string context)
 		{
 			using var db = GetDataContext(context);
 			using var table1 = db.CreateLocalTable<NewEntities>();
@@ -408,10 +447,19 @@ namespace Tests.xUpdate
 			LastQuery!.ShouldNotContain(") =");
 		}
 
+		// The refusals of UpdateFromSubqueryRowFirst.
 		[Test]
-		// The row-subquery UPDATE families of #5486, as in UpdateFromSubqueryRowSingle: Oracle 12+, PostgreSQL, SQLite,
-		// Informix, Firebird 5 and DuckDB.
-		public void UpdateFromSubqueryRowFirstOrDefault([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL, TestProvName.AllInformix, TestProvName.AllFirebird5Plus, TestProvName.AllDuckDB)] string context)
+		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql80], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
+		[ThrowsRequiredOuterJoins(TestProvName.AllMySql57, TestProvName.AllMariaDB, TestProvName.AllNativeAccess)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.Error_Correlated_Subqueries)]
+		[ThrowsForProvider("Oracle.ManagedDataAccess.Client.OracleException", ProviderName.Oracle11Managed, ErrorMessage = "ORA-00904")]
+		[ThrowsForProvider("IBM.Data.Db2.DB2Exception", ProviderName.DB2, ErrorMessage = "SQL0204N")]
+		[ThrowsForProvider("AdoNetCore.AseClient.AseException", ProviderName.SybaseManaged, ErrorMessage = "Incorrect syntax near the keyword 'TOP'")]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "feature not supported: subqueries with TOP/LIMIT clauses")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "feature not supported: subqueries with TOP/LIMIT clauses")]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = "Column references are not allowed without FROM")]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
+		public void UpdateFromSubqueryRowFirstOrDefault([DataSources(false)] string context)
 		{
 			using var db = GetDataContext(context);
 			using var table1 = db.CreateLocalTable<NewEntities>();
@@ -1190,9 +1238,10 @@ namespace Tests.xUpdate
 		}
 
 		// The search runs once: a `let` over an OUTER APPLY of a FROM-less anchor used in every Row slot.
-		// PostgreSQL 9.5+ (multi-column UPDATE ... = (SELECT ...))
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
-		public void UpdateFromSubqueryRowLetOverApplyIsNotCopied([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL95Plus, TestProvName.AllInformix, TestProvName.AllFirebird5Plus)] string context)
+		// The SQL is counted per provider: a row SET on Oracle 12+, PostgreSQL 9.5+ and SQLite, one sub-query per column on
+		// Firebird 5, PostgreSQL before 9.5 and DuckDB; Informix rows only.
+		public void UpdateFromSubqueryRowLetOverApplyIsNotCopied([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL, TestProvName.AllInformix, TestProvName.AllFirebird5Plus, TestProvName.AllDuckDB)] string context)
 		{
 			using var db      = GetDataContext(context);
 			using var targets = db.CreateLocalTable(DupTargets);
@@ -1215,17 +1264,17 @@ namespace Tests.xUpdate
 
 			// without a row SET (no RowFeature.Update) every column gets its own subquery; Informix is not measured, rows only
 			if (!context.IsAnyOf(TestProvName.AllInformix))
-				LastQuery!.ShouldContain(nameof(UpdateRowDupSearch), Exactly.Times(context.IsAnyOf(TestProvName.AllFirebird) ? 3 : 1));
+				LastQuery!.ShouldContain(nameof(UpdateRowDupSearch), Exactly.Times(context.IsAnyOf(TestProvName.AllFirebird, TestProvName.AllPostgreSQL93Minus, TestProvName.AllDuckDB) ? 3 : 1));
 
 			DumpDupTargets(targets)
 				.ShouldBe(["1:1:False:True:-", "2:2:True:False:Duplicate found", "3:3:False:True:-"]);
 		}
 
-		// PostgreSQL 9.5+ (multi-column UPDATE ... = (SELECT ...)); Informix stores NULL instead of the setter's value for a row
-		// without a match, with and without this fix.
+		// Informix stores NULL instead of the setter's value for a row without a match, with and without this fix.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
 		[ActiveIssue(6421, Configuration = ProviderName.InformixDB2, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "Cannot insert a null")]
-		public void UpdateFromSubqueryRowSelectQueryUsedTwiceIsNotCopied([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL95Plus, TestProvName.AllInformix, TestProvName.AllFirebird5Plus)] string context)
+		// The SQL is counted per provider, as in UpdateFromSubqueryRowLetOverApplyIsNotCopied.
+		public void UpdateFromSubqueryRowSelectQueryUsedTwiceIsNotCopied([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL, TestProvName.AllInformix, TestProvName.AllFirebird5Plus, TestProvName.AllDuckDB)] string context)
 		{
 			using var db      = GetDataContext(context);
 			using var targets = db.CreateLocalTable(DupTargets);
@@ -1248,7 +1297,7 @@ namespace Tests.xUpdate
 
 			// without a row SET (no RowFeature.Update) every column gets its own subquery; Informix is not measured, rows only
 			if (!context.IsAnyOf(TestProvName.AllInformix))
-				LastQuery!.ShouldContain(nameof(UpdateRowDupSearch), Exactly.Times(context.IsAnyOf(TestProvName.AllFirebird) ? 2 : 1));
+				LastQuery!.ShouldContain(nameof(UpdateRowDupSearch), Exactly.Times(context.IsAnyOf(TestProvName.AllFirebird, TestProvName.AllPostgreSQL93Minus, TestProvName.AllDuckDB) ? 2 : 1));
 
 			DumpDupTargets(targets)
 				.ShouldBe(["1:1:False:False:-", "2:2:True:False:Duplicate found", "3:3:False:False:-"]);

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 
 using LinqToDB;
+using LinqToDB.Internal.Common;
 using LinqToDB.Mapping;
 
 using NUnit.Framework;
@@ -561,11 +562,11 @@ namespace Tests.Linq
 				.ShouldBe(1);
 		}
 
-		// A literal row SET: DB2, PostgreSQL, SQLite and DuckDB take it as is (RowFeature.UpdateLiteral),
-		// and YDB gets one setter per column.
+		// SQL Server, MySQL, MariaDB, Sybase, Access and ClickHouse cannot put a row on the left of SET.
 		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql, TestProvName.AllMariaDB, TestProvName.AllSybase, TestProvName.AllAccess, TestProvName.AllClickHouse], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
 		public void UpdateRowLiteral(
-			[IncludeDataSources(true, ProviderName.DB2, TestProvName.AllPostgreSQL, TestProvName.AllSQLite, TestProvName.AllDuckDB, TestProvName.AllYdb)] string context)
+			[DataSources] string context)
 		{
 			var data = new[]
 			{
