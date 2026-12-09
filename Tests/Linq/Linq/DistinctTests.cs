@@ -1628,10 +1628,12 @@ namespace Tests.Linq
 					.Select(c => ValueTuple.Create(c.ParentID, c.ChildID % 2))
 					.Distinct());
 
+#if !NETFRAMEWORK
 			AssertQuery(
 				db.Child
 					.Select(c => KeyValuePair.Create(c.ParentID, c.ChildID % 2))
 					.Distinct());
+#endif
 		}
 
 		// The constructor of a scalar type is a call like any other: it is not a row of its arguments.
