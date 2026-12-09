@@ -1338,20 +1338,17 @@ namespace Tests.xUpdate
 
 		// The same holds for a query the UPDATE selects from: a derived table there would hide the UPDATE's target, which
 		// BasicSqlOptimizer then joins back to the source by its keys.
-		// Access (ODBC, OleDb) rejects the subqueries in SET. Oracle 11, SAP HANA, SQL CE and YDB fail through the row-setter coalescing
-		// of #6531: the provider rejects the SQL, and over LinqService the client fails before sending it (Informix over LinqService
-		// too).
+		// Access (ODBC, OleDb) rejects the subqueries in SET. The first `let` is the shape of #6531, so it is not lifted into SET where
+		// the provider cannot run that: Oracle 11 and Sybase then refuse the APPLY, YDB and ClickHouse the correlation, and the SAP
+		// HANA server the nested LATERAL. The SQL CE server rejects any sub-query in SET.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
-		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.Error_Correlated_Subqueries)]
-		[ThrowsCannotBeConverted(TestProvName.AllSybase)]
+		[ThrowsRequiredOuterJoins(TestProvName.AllOracle11, TestProvName.AllSybase)]
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "feature not supported: nested LATERAL")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "feature not supported: nested LATERAL")]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = "updateable query")]
 		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = "updateable query")]
-		[ActiveIssue(6531, Configuration = ProviderName.Oracle11Managed, SkipForLinqService = true, ErrorTypeName = "Oracle.ManagedDataAccess.Client.OracleException", ErrorMessage = "ORA-00904")]
-		[ActiveIssue(6531, Configuration = ProviderName.SapHanaNative, SkipForLinqService = true, ErrorTypeName = "Sap.Data.Hana.HanaException", ErrorMessage = "invalid identifier")]
-		[ActiveIssue(6531, Configuration = ProviderName.SapHanaOdbc, SkipForLinqService = true, ErrorTypeName = "System.Data.Odbc.OdbcException", ErrorMessage = "invalid identifier")]
-		[ActiveIssue(6531, Configuration = ProviderName.SqlCe, SkipForLinqService = true, ErrorTypeName = "System.Data.SqlServerCe.SqlCeException", ErrorMessage = "error parsing the query")]
-		[ActiveIssue(6531, Configuration = TestProvName.AllYdb, SkipForLinqService = true, ErrorTypeName = "Ydb.Sdk.Ado.YdbException", ErrorMessage = "unknown corellation name")]
-		[ActiveIssue(6531, Configurations = [ProviderName.Oracle11Managed, TestProvName.AllSapHana, ProviderName.SqlCe, TestProvName.AllYdb, ProviderName.InformixDB2], SkipForNonLinqService = true, ErrorType = typeof(System.Collections.Generic.KeyNotFoundException), ErrorMessage = "given key")]
 		public void DmlStatementSourceQueryKeepsSelectQuerySourceMerge([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
