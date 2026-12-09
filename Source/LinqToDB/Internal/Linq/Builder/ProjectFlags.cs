@@ -8,7 +8,7 @@ namespace LinqToDB.Internal.Linq.Builder
 	/// <see cref="AssociationRoot"/>, <see cref="Table"/>, <see cref="Traverse"/>, <see cref="Subquery"/>,
 	/// <see cref="Expand"/> - is mutually exclusive: exactly one is set on any value reaching
 	/// <see cref="IBuildContext.MakeExpression"/>. <b>Modifiers</b> - <see cref="Keys"/>,
-	/// <see cref="MemberRoot"/>, <see cref="ForSetProjection"/> - are independent, except that
+	/// <see cref="MemberRoot"/>, <see cref="ForSetProjection"/>, <see cref="ForLoadWith"/> - are independent, except that
 	/// <see cref="Keys"/> only ever accompanies <see cref="SQL"/>, <see cref="Expression"/> or
 	/// <see cref="ExtractProjection"/>.
 	/// <para>
@@ -60,5 +60,16 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		MemberRoot = 1 << 12,
 		ForSetProjection = 1 << 13,
+		/// <summary>
+		/// Accompanies <see cref="Table"/>: the context that keeps the LoadWith of the path is asked for, which is not
+		/// always the table its rows came from.
+		/// </summary>
+		/// <remarks>
+		/// Not a clean fit for a modifier: it has a meaning with <see cref="Table"/> only, and "who keeps the LoadWith"
+		/// is a question of its own, so it belongs with the purposes. It is a modifier because every context but one
+		/// answers it as it answers <see cref="Table"/>, and a purpose would have to be added to each of those answers.
+		/// It can be made a purpose.
+		/// </remarks>
+		ForLoadWith = 1 << 14,
 	}
 }

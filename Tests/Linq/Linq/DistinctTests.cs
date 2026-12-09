@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 
 using LinqToDB;
+using LinqToDB.Interceptors;
 using LinqToDB.Internal.Common;
 using LinqToDB.Mapping;
 
@@ -566,6 +567,152 @@ namespace Tests.Linq
 		}
 
 		[Test]
+		public void DistinctBeforeLoadWithFilterAndThenLoad([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var filtered = db.Parent
+				.Distinct()
+				.LoadWith(p => p.Children, q => q.Where(c => c.ChildID > 30))
+				.OrderBy(p => p.ParentID)
+				.ToList();
+
+			var expectedFiltered = db.Parent
+				.LoadWith(p => p.Children, q => q.Where(c => c.ChildID > 30))
+				.OrderBy(p => p.ParentID)
+				.ToList();
+
+			filtered
+				.Select(p => p.Children.Count)
+				.ShouldBe(expectedFiltered.Select(p => p.Children.Count));
+
+			filtered
+				.SelectMany(p => p.Children)
+				.ShouldAllBe(c => c.ChildID > 30);
+
+			var nested = db.Parent
+				.Distinct()
+				.LoadWith(p => p.Children)
+				.ThenLoad(c => c.GrandChildren)
+				.OrderBy(p => p.ParentID)
+				.ToList();
+
+			var expectedNested = db.Parent
+				.LoadWith(p => p.Children)
+				.ThenLoad(c => c.GrandChildren)
+				.OrderBy(p => p.ParentID)
+				.ToList();
+
+			nested
+				.SelectMany(p => p.Children)
+				.ShouldAllBe(c => c.GrandChildren != null);
+
+			nested
+				.Select(p => p.Children.Sum(c => c.GrandChildren.Count))
+				.ShouldBe(expectedNested.Select(p => p.Children.Sum(c => c.GrandChildren.Count)));
+		}
+
+		sealed class EntityCounter : EntityServiceInterceptor
+		{
+			public int Count { get; private set; }
+
+			public override object EntityCreated(EntityCreatedEventData eventData, object entity)
+			{
+				Count++;
+
+				return base.EntityCreated(eventData, entity);
+			}
+		}
+
+		// A distinct entity is still a row of its table for everything but the LoadWith applied to it.
+		[Test]
+		public void DistinctBeforeTypeCheck([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AssertQuery(
+				db.ParentInheritance
+					.Distinct()
+					.Where(p => p is ParentInheritance1));
+
+			var counter = new EntityCounter();
+
+			using var counted = GetDataContext(context);
+
+			counted.AddInterceptor(counter);
+
+			var typed = counted.ParentInheritance
+				.Distinct()
+				.OfType<ParentInheritance1>()
+				.ToList();
+
+			typed.ShouldNotBeEmpty();
+			counter.Count.ShouldBe(typed.Count);
+		}
+
+		[Table]
+		sealed class DistinctDmlRow
+		{
+			[PrimaryKey] public int Id    { get; set; }
+			[Column]     public int Value { get; set; }
+		}
+
+		[Test]
+		public void DistinctBeforeDelete([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(
+			[
+				new DistinctDmlRow { Id = 1, Value = 1 },
+				new DistinctDmlRow { Id = 2, Value = 2 },
+				new DistinctDmlRow { Id = 3, Value = 3 },
+			]);
+
+			table
+				.Where(x => x.Id == 3)
+				.Distinct()
+				.Delete();
+
+			table
+				.Distinct()
+				.Where(x => x.Id == 2)
+				.Delete();
+
+			var rows = table.ToList();
+
+			rows.Count.ShouldBe(1);
+			rows[0].Id.ShouldBe(1);
+		}
+
+		// ClickHouse has no UPDATE from a sub-query, and the DISTINCT one is not put into its ALTER TABLE ... UPDATE.
+		[Test]
+		[ThrowsForProvider("ClickHouse.Driver.ClickHouseServerException", ProviderName.ClickHouseDriver)]
+		[ThrowsForProvider("MySqlConnector.MySqlException", ProviderName.ClickHouseMySql)]
+		[ThrowsForProvider("Octonica.ClickHouseClient.Exceptions.ClickHouseServerException", ProviderName.ClickHouseOctonica)]
+		public void DistinctBeforeUpdate([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(
+			[
+				new DistinctDmlRow { Id = 1, Value = 1 },
+				new DistinctDmlRow { Id = 2, Value = 2 },
+			]);
+
+			table
+				.Where(x => x.Id == 1)
+				.Distinct()
+				.Update(x => new DistinctDmlRow { Value = 10 });
+
+			var rows = table
+				.OrderBy(x => x.Id)
+				.ToList();
+
+			rows.Count.ShouldBe(2);
+			rows[0].Value.ShouldBe(10);
+			rows[1].Value.ShouldBe(2);
+		}
+
+		[Test]
 		public void DistinctBeforeLoadWithNeedsKey([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
@@ -1076,6 +1223,13 @@ namespace Tests.Linq
 					.Distinct()
 					.ToList());
 
+			Assert.That(
+				() => db.Child
+					.Select(c => LastDigit(c.ChildID))
+					.Distinct()
+					.ToList(),
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains("compute the value after Distinct()"));
+
 			AssertNotConverted(
 				() => db.Child
 					.Select(c => new { V = LastDigit(c.ChildID) })
@@ -1085,12 +1239,6 @@ namespace Tests.Linq
 			AssertNotConverted(
 				() => db.Child
 					.Select(c => new { c.ParentID, Name = Label(c.ChildID) })
-					.Distinct()
-					.ToList());
-
-			AssertNotConverted(
-				() => db.Child
-					.Select(c => new { c.ChildID, Name = Label(c.ChildID) })
 					.Distinct()
 					.ToList());
 
@@ -1127,14 +1275,7 @@ namespace Tests.Linq
 
 			AssertNotConverted(
 				() => db.Child
-					.Select(c => new { c.ChildID, Name = Label(c.ChildID) })
-					.OrderBy(x => x.ChildID)
-					.Distinct()
-					.ToList());
-
-			AssertNotConverted(
-				() => db.Child
-					.Select(c => new { c.ChildID, Name = Label(c.ChildID) })
+					.Select(c => new { c.ParentID, Name = Label(c.ChildID) })
 					.Take(100)
 					.Distinct()
 					.ToList());
@@ -1168,22 +1309,15 @@ namespace Tests.Linq
 
 			AssertNotConverted(
 				() => db.Child
-					.Select(c => new { c.ChildID, Name = Label(c.ChildID) })
+					.Select(c => new { c.ParentID, Name = Label(c.ChildID) })
 					.Distinct()
 					.Count());
 
 			AssertNotConverted(
 				() => db.Child
-					.Select(c => new { c.ChildID, Name = Label(c.ChildID) })
+					.Select(c => new { c.ParentID, Name = Label(c.ChildID) })
 					.Distinct()
-					.Where(x => x.ChildID > 20)
-					.Count());
-
-			AssertNotConverted(
-				() => db.Child
-					.Select(c => new { c.ChildID, Name = Label(c.ChildID) })
-					.Distinct()
-					.Max(x => x.ChildID));
+					.Max(x => x.ParentID));
 
 			AssertNotConverted(
 				() => db.Child
@@ -1219,7 +1353,7 @@ namespace Tests.Linq
 					p.ParentID,
 					Count = db.Child
 						.Where(c => c.ParentID == p.ParentID)
-						.Select(c => new { c.ChildID, Name = Label(c.ChildID) })
+						.Select(c => new { c.ParentID, Name = Label(c.ChildID) })
 						.Distinct()
 						.Count(),
 				};
@@ -1282,34 +1416,543 @@ namespace Tests.Linq
 					.ToList());
 		}
 
+		// A client-side value that reads only what the row already holds cannot make two rows equal or different.
+		[Test]
+		public void DistinctOfClientValueOverRowColumns([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AssertQuery(
+				db.Child
+					.Select(c => new { c.ChildID, N = LastDigit(c.ChildID) })
+					.Distinct());
+
+			AssertQuery(
+				db.Child
+					.Select(c => new { c.ChildID, Name = Label(c.ChildID) })
+					.OrderBy(x => x.ChildID)
+					.Distinct());
+
+			AssertQuery(
+				db.Child
+					.Select(c => new { c.ParentID, c.ChildID, Name = Label(c.ParentID, c.ChildID) })
+					.Distinct());
+
+			db.Child
+				.Select(c => new { c, N = LastDigit(c.ChildID) })
+				.Distinct()
+				.ToList()
+				.Count
+				.ShouldBe(Child.Count());
+
+			db.Child
+				.Select(c => new { c.ChildID, N = LastDigit(c.ChildID) })
+				.Distinct()
+				.Count()
+				.ShouldBe(Child.Count());
+
+			db.Child
+				.Select(c => new { c, Name = Label(c) })
+				.Distinct()
+				.Count()
+				.ShouldBe(Child.Count());
+
+			db.Child
+				.Select(c => new { c.ChildID, Name = Label(c.ChildID) })
+				.Distinct()
+				.Where(x => x.ChildID > 20)
+				.Count()
+				.ShouldBe(Child.Count(c => c.ChildID > 20));
+
+			db.Child
+				.Select(c => new { c.ChildID, Name = Label(c.ChildID) })
+				.Distinct()
+				.Max(x => x.ChildID)
+				.ShouldBe(Child.Max(c => c.ChildID));
+		}
+
+		static string[] DigitRows<T>(IEnumerable<T> rows, Func<T, int?> key, Func<T, IEnumerable<int>> digits)
+		{
+			return rows
+				.OrderBy(key)
+				.Select(r => key(r) + ":" + string.Join(",", digits(r).OrderBy(d => d)))
+				.ToArray();
+		}
+
+		// A Distinct that ends in a list is loaded and compared on the client.
+		[Test]
+		public void DistinctOfClientValueInList([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var correlated =
+				from p in db.Parent
+				select new
+				{
+					p.ParentID,
+					Digits = db.GrandChild
+						.Where(g => g.ParentID == p.ParentID)
+						.Select(g => LastDigit(g.GrandChildID))
+						.Distinct()
+						.ToList(),
+				};
+
+			var expectedCorrelated =
+				from p in Parent
+				select new
+				{
+					p.ParentID,
+					Digits = GrandChild
+						.Where(g => g.ParentID == p.ParentID)
+						.Select(g => LastDigit(g.GrandChildID))
+						.Distinct()
+						.ToList(),
+				};
+
+			DigitRows(correlated.ToList(), r => r.ParentID, r => r.Digits)
+				.ShouldBe(DigitRows(expectedCorrelated, r => r.ParentID, r => r.Digits));
+
+			var onClient =
+				from p in db.Parent
+				select new
+				{
+					p.ParentID,
+					Digits = db.GrandChild
+						.Where(g => g.ParentID == p.ParentID)
+						.Select(g => LastDigit(g.GrandChildID))
+						.AsEnumerable()
+						.Distinct()
+						.ToList(),
+				};
+
+			DigitRows(onClient.ToList(), r => r.ParentID, r => r.Digits)
+				.ShouldBe(DigitRows(expectedCorrelated, r => r.ParentID, r => r.Digits));
+
+			var grouped =
+				from g in db.GrandChild
+				group g by g.ParentID into grp
+				select new
+				{
+					grp.Key,
+					Digits = grp
+						.Select(x => LastDigit(x.GrandChildID))
+						.Distinct()
+						.ToList(),
+				};
+
+			var expectedGrouped =
+				from g in GrandChild
+				group g by g.ParentID into grp
+				select new
+				{
+					grp.Key,
+					Digits = grp
+						.Select(x => LastDigit(x.GrandChildID))
+						.Distinct()
+						.ToList(),
+				};
+
+			DigitRows(grouped.ToList(), r => r.Key, r => r.Digits)
+				.ShouldBe(DigitRows(expectedGrouped, r => r.Key, r => r.Digits));
+		}
+
+		static bool IsOdd(int value) => value % 2 != 0;
+
+		// The test of a conditional decides the value as much as its branches do.
+		[Test]
+		public void DistinctOfClientValueInCondition([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AssertNotConverted(
+				() => db.Child
+					.Select(c => IsOdd(c.ChildID) ? 1 : 2)
+					.Distinct()
+					.ToList());
+
+			AssertNotConverted(
+				() => db.Child
+					.Select(c => IsOdd(c.ChildID) ? 1 : 2)
+					.Distinct()
+					.Count());
+
+			AssertNotConverted(
+				() => db.Child
+					.Select(c => new { V = IsOdd(c.ChildID) ? c.ParentID : 0 })
+					.Distinct()
+					.ToList());
+
+			AssertNotConverted(
+				() => db.Child
+					.Select(c => new { V = IsOdd(c.ChildID) ? c.ParentID : 0 })
+					.Distinct()
+					.Count());
+
+			AssertNotConverted(
+				() => db.Child
+					.Select(c => new { V = IsOdd(c.ChildID) ? new { c.ParentID } : null })
+					.Distinct()
+					.ToList());
+		}
+
+		sealed record Bucket(int Value);
+
+		static Bucket ToBucket(int id) => new(id % 3);
+
+		// A method that returns an object computes it as any other method does. It is read as a constructor only when
+		// each of its arguments is a member of that object.
+		[Test]
+		public void DistinctOfFactoryMethod([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AssertNotConverted(
+				() => db.Child
+					.Select(c => ToBucket(c.ChildID))
+					.Distinct()
+					.ToList());
+
+			AssertNotConverted(
+				() => db.Child
+					.Select(c => ToBucket(c.ChildID))
+					.Distinct()
+					.Count());
+
+			AssertQuery(
+				db.Child
+					.Select(c => Tuple.Create(c.ParentID, c.ChildID % 2))
+					.Distinct());
+
+			AssertQuery(
+				db.Child
+					.Select(c => ValueTuple.Create(c.ParentID, c.ChildID % 2))
+					.Distinct());
+
+			AssertQuery(
+				db.Child
+					.Select(c => KeyValuePair.Create(c.ParentID, c.ChildID % 2))
+					.Distinct());
+		}
+
+		// The constructor of a scalar type is a call like any other: it is not a row of its arguments.
+		[Test]
+		public void DistinctOfScalarConstructor([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AssertNotConverted(
+				() => db.Child
+					.Select(c => new TimeSpan(c.ChildID % 3, 0, 0))
+					.Distinct()
+					.ToList());
+
+			AssertNotConverted(
+				() => db.Child
+					.Select(c => new { c.ParentID, Time = new TimeSpan(c.ChildID % 3, 0, 0) })
+					.Distinct()
+					.ToList());
+
+			AssertQuery(
+				db.Child
+					.Select(c => new { c.ChildID, Time = new TimeSpan(c.ChildID, 0, 0) })
+					.Distinct());
+		}
+
+		sealed record DistinctTag(string Text)
+		{
+			public int Length => Text.Length;
+		}
+
+		sealed class DistinctTagRow
+		{
+			public int          Id  { get; set; }
+			public DistinctTag? Tag { get; set; }
+		}
+
+		static MappingSchema TagMappingSchema()
+		{
+			var ms = new MappingSchema();
+
+			new FluentMappingBuilder(ms)
+				.Entity<DistinctTagRow>()
+				.Property(e => e.Id)
+				.IsPrimaryKey()
+				.Property(e => e.Tag)
+				.HasDataType(DataType.VarChar)
+				.HasLength(20)
+				.HasConversion(v => v!.Text, v => new DistinctTag(v))
+				.Build();
+
+			return ms;
+		}
+
+		// A member of a converted column is read on the client from a column the row holds.
+		[Test]
+		public void DistinctOfConvertedColumnMember([DataSources] string context)
+		{
+			using var db    = GetDataContext(context, TagMappingSchema());
+			using var table = db.CreateLocalTable(
+			[
+				new DistinctTagRow { Id = 1, Tag = new("one")   },
+				new DistinctTagRow { Id = 2, Tag = new("one")   },
+				new DistinctTagRow { Id = 3, Tag = new("three") },
+			]);
+
+			var rows = table
+				.Select(x => new { x.Tag, x.Tag!.Length })
+				.Distinct()
+				.ToList()
+				.OrderBy(x => x.Length)
+				.ToList();
+
+			rows.Count.ShouldBe(2);
+			rows[0].ShouldBe(new { Tag = (DistinctTag?)new DistinctTag("one"),   Length = 3 });
+			rows[1].ShouldBe(new { Tag = (DistinctTag?)new DistinctTag("three"), Length = 5 });
+
+			table
+				.Select(x => new { x.Tag, x.Tag!.Length })
+				.Distinct()
+				.Count()
+				.ShouldBe(2);
+
+			AssertNotConverted(
+				() => table
+					.Select(x => x.Tag!.Length)
+					.Distinct()
+					.ToList());
+		}
+
+		// A correlated aggregate is a column of the row, with or without the check materialization puts around it.
+		[ThrowsRequiresCorrelatedSubquery]
+		[Test]
+		public void DistinctOfCorrelatedAggregate([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AssertQuery(
+				db.Parent
+					.LoadWith(p => p.Children) // for AssertQuery
+					.Where(p => p.Children.Any())
+					.Select(p => new { p.ParentID, Max = p.Children.Max(c => c.ChildID) })
+					.Distinct());
+
+			AssertQuery(
+				db.Parent
+					.LoadWith(p => p.Children) // for AssertQuery
+					.Where(p => p.Children.Any())
+					.Select(p => new { p.ParentID, Min = p.Children.Min(c => c.ChildID) })
+					.Distinct());
+
+			AssertQuery(
+				db.Parent
+					.LoadWith(p => p.Children) // for AssertQuery
+					.Where(p => p.Children.Any())
+					.Select(p => new { p.ParentID, Average = p.Children.Average(c => (double)c.ChildID) })
+					.Distinct());
+
+			AssertQuery(
+				db.Parent
+					.LoadWith(p => p.Children) // for AssertQuery
+					.Where(p => p.Children.Any())
+					.Select(p => new Child { ParentID = p.ParentID, ChildID = p.Children.Max(c => c.ChildID) })
+					.Distinct());
+
+			db.Parent
+				.Where(p => p.Children.Any())
+				.Select(p => new { p.ParentID, Max = p.Children.Max(c => c.ChildID) })
+				.Distinct()
+				.Count()
+				.ShouldBe(
+					Child
+						.Select(c => c.ParentID)
+						.Distinct()
+						.Count());
+
+			db.Parent
+				.Where(p => p.Children.Any())
+				.Select(p => new Child { ParentID = p.ParentID, ChildID = p.Children.Min(c => c.ChildID) })
+				.Distinct()
+				.Count()
+				.ShouldBe(
+					Child
+						.Select(c => c.ParentID)
+						.Distinct()
+						.Count());
+		}
+
+		// A wrapper that only passes a part of the row on is read through.
+		[Test]
+		public void DistinctOfWrappedRowParts([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			// The rows are compared as rows of the table, whichever type each is read as.
+			db.ParentInheritance
+				.Select(p => new { D = p as ParentInheritance1 })
+				.Distinct()
+				.ToList()
+				.Count
+				.ShouldBe(ParentInheritance.Count());
+
+			db.ParentInheritance
+				.Select(p => new { D = p as ParentInheritance1 })
+				.Distinct()
+				.Count()
+				.ShouldBe(ParentInheritance.Count());
+
+			AssertQuery(
+				db.Child
+					.Select(c => new { A = c.ParentID as int? })
+					.Distinct());
+
+			db.Child
+				.Select(c => new { A = c.ParentID as int? })
+				.Distinct()
+				.Count()
+				.ShouldBe(
+					Child
+						.Select(c => c.ParentID)
+						.Distinct()
+						.Count());
+
+			var coalesce =
+				from p in db.Parent
+				from c in db.Child
+					.Where(c => c.ParentID == p.ParentID && c.ChildID > 20)
+					.DefaultIfEmpty()
+				select new { A = c ?? new Child { ChildID = -1 } };
+
+			var expectedCoalesce =
+				from p in Parent
+				from c in Child
+					.Where(c => c.ParentID == p.ParentID && c.ChildID > 20)
+					.DefaultIfEmpty()
+				select new { A = c ?? new Child { ChildID = -1 } };
+
+			var expectedIds = expectedCoalesce
+				.Select(x => x.A.ChildID)
+				.Distinct()
+				.OrderBy(id => id)
+				.ToArray();
+
+			coalesce
+				.Distinct()
+				.ToList()
+				.Select(x => x.A.ChildID)
+				.OrderBy(id => id)
+				.ShouldBe(expectedIds);
+
+			coalesce
+				.Distinct()
+				.Count()
+				.ShouldBe(expectedIds.Length);
+
+			using var throwing = GetDataContext(context, o => o.UseImplicitCollectionLoading(ImplicitCollectionLoading.Throw));
+
+			var loaded = throwing.Child
+				.LoadWith(c => c.Parent)
+				.Distinct()
+				.ToList();
+
+			loaded.Count.ShouldBe(Child.Count());
+			loaded.ShouldAllBe(c => c.Parent != null);
+		}
+
+		// An array or a list has no value equality in .NET, so there is no LINQ to Objects result to compare with. In SQL
+		// its row is its elements, and a comparison among them is a column as it is anywhere else.
+		[Test]
+		public void DistinctOfComparisonInCollection([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AssertQuery(
+				db.Child
+					.Select(c => new { IsOne = c.ParentID == 1 })
+					.Distinct());
+
+			db.Child
+				.Select(c => new object[] { c.ParentID == 1 })
+				.Distinct()
+				.ToList()
+				.Count
+				.ShouldBe(2);
+
+			db.Child
+				.Select(c => new object[] { c.ParentID == 1 })
+				.Distinct()
+				.Count()
+				.ShouldBe(2);
+
+			db.Child
+				.Select(c => new List<bool> { c.ParentID == 1 })
+				.Distinct()
+				.ToList()
+				.Count
+				.ShouldBe(2);
+
+			db.Child
+				.Select(c => new List<bool> { c.ParentID == 1 })
+				.Distinct()
+				.Count()
+				.ShouldBe(2);
+		}
+
+		class ValueHolder
+		{
+			public int? V { get; set; }
+		}
+
+		sealed class FirstHolder : ValueHolder;
+
+		sealed class SecondHolder : ValueHolder;
+
+		[Test]
+		public void DistinctOfConcatenatedSubtypes([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var first = db.Parent
+				.Select(p => new { Id = (int?)p.ParentID, D = (ValueHolder)new FirstHolder { V = p.Value1 } });
+
+			var second = db.Parent
+				.Select(p => new { Id = (int?)null, D = (ValueHolder)new SecondHolder { V = p.Value1 } });
+
+			var expected = 2 * Parent
+				.Select(p => p.Value1)
+				.Distinct()
+				.Count();
+
+			first
+				.Concat(second)
+				.Select(r => r.D)
+				.Distinct()
+				.ToList()
+				.Count
+				.ShouldBe(expected);
+		}
+
 		[Test]
 		public void DistinctOfScalarComparison([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
-			AreEqual(
-				Child
-					.Select(c => c.ParentID == 1)
-					.Distinct(),
+			AssertQuery(
 				db.Child
 					.Select(c => c.ParentID == 1)
-					.Distinct());
-
-			AreEqual(
-				Child
-					.Select(c => c.ParentID != 1)
 					.Distinct(),
+				EqualityComparer<bool>.Default);
+
+			AssertQuery(
 				db.Child
 					.Select(c => c.ParentID != 1)
-					.Distinct());
-
-			AreEqual(
-				Parent
-					.Select(p => p.Value1 == null)
 					.Distinct(),
+				EqualityComparer<bool>.Default);
+
+			AssertQuery(
 				db.Parent
 					.Select(p => p.Value1 == null)
-					.Distinct());
+					.Distinct(),
+				EqualityComparer<bool>.Default);
 
 			db.Child
 				.Select(c => c.ParentID == 1)

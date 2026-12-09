@@ -76,6 +76,15 @@ namespace LinqToDB.Internal.Linq.Builder
 			return _buildVisitor.BuildExpression(expression, BuildPurpose.Table);
 		}
 
+		/// <summary>
+		/// Finds the context that keeps the LoadWith of <paramref name="expression"/>. It is the table the path leads to,
+		/// unless a context on the way keeps a LoadWith of its own.
+		/// </summary>
+		public Expression BuildLoadWithExpression(Expression expression)
+		{
+			return _buildVisitor.BuildExpression(expression, BuildPurpose.Table, BuildFlags.ForLoadWith);
+		}
+
 		public Expression BuildTraverseExpression(Expression expression)
 		{
 			return _buildVisitor.BuildExpression(expression, BuildPurpose.Traverse);

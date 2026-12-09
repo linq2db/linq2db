@@ -25,5 +25,8 @@ namespace LinqToDB.Internal.Linq.Builder
 		// set while a value of the query's projection is built, cleared where the build turns to query structure: a
 		// calculation there reads a non-nullable member of an unmatched row as default(T), as the reader does
 		ValueOfProjection   = 1 << 11,
+		// set while the context that keeps the LoadWith of a path is looked for; see ProjectFlags.ForLoadWith for why
+		// this is a flag and not a BuildPurpose
+		ForLoadWith         = 1 << 12,
 	}
 }

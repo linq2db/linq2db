@@ -71,8 +71,8 @@ namespace LinqToDB.Internal.Linq.Builder
 					SequenceHelper.EnsureNoErrors(sqlExpr);
 
 					// DISTINCT over the columns a client-side value reads is not DISTINCT over the value.
-					if (FindClientValue(sqlExpr) is { } clientValue)
-						return BuildSequenceResult.Error(new SqlErrorExpression(clientValue, null, clientValue.Type, true));
+					if (FindClientValue(builder, sqlExpr) is { } clientValue)
+						return BuildSequenceResult.Error(new SqlErrorExpression(clientValue, ErrorHelper.Error_Distinct_ClientValue, clientValue.Type, true));
 
 					// An eager-loaded collection is read by its keys, so they are DISTINCT columns too.
 					builder.BuildEagerLoadKeys(outerSubqueryContext, sqlExpr);
@@ -127,25 +127,54 @@ namespace LinqToDB.Internal.Linq.Builder
 			return BuildSequenceResult.FromContext(new DistinctContext(outerSubqueryContext, projection));
 		}
 
-		// A row is put together from constructors, columns and eager loads. Anything else is computed on the client.
-		static Expression? FindClientValue(Expression expression)
+		// A row is put together from constructors, columns and eager loads. Anything else is computed on the client. Such
+		// a value is refused unless the row holds every column it reads: there it tells no two rows apart, and makes no
+		// two rows equal, that the columns do not.
+		static Expression? FindClientValue(ExpressionBuilder builder, Expression expression)
+		{
+			var rowColumns = new HashSet<ISqlExpression>();
+
+			WalkRow(builder, expression, rowColumns, collect: true);
+
+			return WalkRow(builder, expression, rowColumns, collect: false);
+		}
+
+		// Collecting, puts the columns the row holds into rowColumns. Otherwise, finds a client-side value that reads
+		// a column outside of them.
+		static Expression? WalkRow(ExpressionBuilder builder, Expression expression, HashSet<ISqlExpression> rowColumns, bool collect)
 		{
 			switch (expression)
 			{
-				case SqlPlaceholderExpression or SqlEagerLoadExpression or ConstantExpression or DefaultExpression:
+				case SqlPlaceholderExpression placeholder:
+				{
+					if (collect)
+						rowColumns.Add(placeholder.Sql);
+
 					return null;
+				}
+
+				case SqlEagerLoadExpression or ConstantExpression or DefaultExpression:
+					return null;
+
+				// A method that returns an object computes it, as any other method does, unless each argument is a member
+				// of that object.
+				case SqlGenericConstructorExpression { ConstructType: SqlGenericConstructorExpression.CreateType.MethodCall } generic when generic.Parameters.Any(p => p.MemberInfo == null):
+					return FindOutsideRow(expression, rowColumns, collect);
+
+				case NewExpression or MemberInitExpression when builder.ParseGenericConstructor(expression, ProjectFlags.SQL, null) is SqlGenericConstructorExpression parsed:
+					return WalkRow(builder, parsed, rowColumns, collect);
 
 				case SqlGenericConstructorExpression generic:
 				{
 					foreach (var assignment in generic.Assignments)
 					{
-						if (FindClientValue(assignment.Expression) is { } found)
+						if (WalkRow(builder, assignment.Expression, rowColumns, collect) is { } found)
 							return found;
 					}
 
 					foreach (var parameter in generic.Parameters)
 					{
-						if (FindClientValue(parameter.Expression) is { } found)
+						if (WalkRow(builder, parameter.Expression, rowColumns, collect) is { } found)
 							return found;
 					}
 
@@ -153,59 +182,119 @@ namespace LinqToDB.Internal.Linq.Builder
 				}
 
 				case SqlDefaultIfEmptyExpression defaultIfEmpty:
-					return FindClientValue(defaultIfEmpty.InnerExpression);
+					return WalkRow(builder, defaultIfEmpty.InnerExpression, rowColumns, collect);
 
 				case SqlAdjustTypeExpression adjustType:
-					return FindClientValue(adjustType.Expression);
+					return WalkRow(builder, adjustType.Expression, rowColumns, collect);
+
+				case MarkerExpression marker:
+					return WalkRow(builder, marker.InnerExpression, rowColumns, collect);
 
 				case UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Method: null } convert:
-					return FindClientValue(convert.Operand);
+					return WalkRow(builder, convert.Operand, rowColumns, collect);
+
+				case UnaryExpression { NodeType: ExpressionType.TypeAs } typeAs:
+					return WalkRow(builder, typeAs.Operand, rowColumns, collect);
+
+				case BinaryExpression { NodeType: ExpressionType.Coalesce, Conversion: null } coalesce:
+				{
+					// Either side is the value, so neither is held by the row for certain.
+					if (collect)
+						return null;
+
+					return WalkRow(builder, coalesce.Left, rowColumns, collect) ?? WalkRow(builder, coalesce.Right, rowColumns, collect);
+				}
 
 				case ConditionalExpression conditional:
-					return FindClientValue(conditional.IfTrue) ?? FindClientValue(conditional.IfFalse);
+				{
+					if (collect)
+					{
+						// Where the row is NULL as a whole, so is every column of it.
+						if (IsNullCheck(builder, conditional))
+						{
+							WalkRow(builder, conditional.IfTrue,  rowColumns, collect);
+							WalkRow(builder, conditional.IfFalse, rowColumns, collect);
+						}
 
-				case NewExpression newExpression:
-					return FindClientValue(newExpression.Arguments);
+						return null;
+					}
+
+					return WalkTest(builder, conditional.Test, rowColumns)
+						?? WalkRow(builder, conditional.IfTrue,  rowColumns, collect)
+						?? WalkRow(builder, conditional.IfFalse, rowColumns, collect);
+				}
 
 				case NewArrayExpression { NodeType: ExpressionType.NewArrayInit } newArray:
-					return FindClientValue(newArray.Expressions);
-
-				case MemberInitExpression memberInit when memberInit.Bindings.All(b => b is MemberAssignment):
-					return FindClientValue(memberInit.NewExpression) ?? FindClientValue(memberInit.Bindings.Select(b => ((MemberAssignment)b).Expression));
+					return WalkRow(builder, newArray.Expressions, rowColumns, collect);
 
 				case ListInitExpression listInit:
-					return FindClientValue(listInit.NewExpression) ?? FindClientValue(listInit.Initializers.SelectMany(i => i.Arguments));
+					return WalkRow(builder, listInit.NewExpression, rowColumns, collect)
+						?? WalkRow(builder, listInit.Initializers.SelectMany(i => i.Arguments), rowColumns, collect);
 
 				default:
-					// A value that reads no column is the same for every row.
-					return ReadsColumn(expression) ? expression : null;
+					return FindOutsideRow(expression, rowColumns, collect);
 			}
 		}
 
-		static Expression? FindClientValue(IEnumerable<Expression> expressions)
+		static Expression? WalkRow(ExpressionBuilder builder, IEnumerable<Expression> expressions, HashSet<ISqlExpression> rowColumns, bool collect)
 		{
 			foreach (var expression in expressions)
 			{
-				if (FindClientValue(expression) is { } found)
+				if (WalkRow(builder, expression, rowColumns, collect) is { } found)
 					return found;
 			}
 
 			return null;
 		}
 
-		static bool ReadsColumn(Expression expression)
+		// The test of a conditional decides the value as much as its branches do. A test in SQL is a column. One left to
+		// the client is checked as the row is, and a column it compares has to be a column the row holds.
+		static Expression? WalkTest(ExpressionBuilder builder, Expression test, HashSet<ISqlExpression>? rowColumns, bool compared = false)
 		{
-			var readsColumn = false;
+			return test switch
+			{
+				BinaryExpression { NodeType: ExpressionType.AndAlso or ExpressionType.OrElse, Method: null } binary
+					=> WalkTest(builder, binary.Left, rowColumns) ?? WalkTest(builder, binary.Right, rowColumns),
+
+				BinaryExpression { NodeType: ExpressionType.Equal or ExpressionType.NotEqual, Method: null } binary
+					=> WalkTest(builder, binary.Left, rowColumns, compared: true) ?? WalkTest(builder, binary.Right, rowColumns, compared: true),
+
+				UnaryExpression { NodeType: ExpressionType.Not, Method: null } unary
+					=> WalkTest(builder, unary.Operand, rowColumns),
+
+				UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Method: null } unary
+					=> WalkTest(builder, unary.Operand, rowColumns, compared),
+
+				SqlPlaceholderExpression placeholder
+					=> !compared || rowColumns == null || rowColumns.Contains(placeholder.Sql) ? null : test,
+
+				_ => WalkRow(builder, test, rowColumns ?? [], collect: false),
+			};
+		}
+
+		static bool IsNullCheck(ExpressionBuilder builder, ConditionalExpression conditional)
+		{
+			return (conditional.IfTrue.IsNullValue || conditional.IfFalse.IsNullValue)
+				&& WalkTest(builder, conditional.Test, null) == null;
+		}
+
+		static Expression? FindOutsideRow(Expression expression, HashSet<ISqlExpression> rowColumns, bool collect)
+		{
+			if (collect)
+				return null;
+
+			var found = false;
 
 			expression.Visit(e =>
 			{
-				if (e is SqlPlaceholderExpression)
-					readsColumn = true;
+				if (e is SqlPlaceholderExpression placeholder && !rowColumns.Contains(placeholder.Sql) && !QueryHelper.IsConstant(placeholder.Sql))
+					found = true;
 
-				return !readsColumn && e is not SqlEagerLoadExpression;
+				return !found && e is not SqlEagerLoadExpression;
 			});
 
-			return readsColumn;
+			// A value that reads no column, or a column of a constant, is the same for every row.
+			return found ? expression : null;
 		}
 
 		sealed class DistinctContext : PassThroughContext, ILoadWithContext
@@ -228,7 +317,7 @@ namespace LinqToDB.Internal.Linq.Builder
 					return path;
 
 				// The distinct entity is what a later LoadWith loads for, not the table its rows came from.
-				if (flags.IsTable() && _projection is SqlGenericConstructorExpression && SequenceHelper.IsSameContext(path, this))
+				if (flags.IsTable() && flags.IsForLoadWith() && _projection is SqlGenericConstructorExpression && SequenceHelper.IsSameContext(path, this))
 					return path;
 
 				// Left as it is, the loaded entity is joined to the distinct rows. Read from the table, it is joined under
@@ -268,7 +357,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				return path is MemberExpression { Expression: { } entity } member
 					&& SequenceHelper.IsSameContext(entity, this)
 					&& LoadWithRoot?.MembersToLoad?.Exists(info => MemberInfoComparer.Instance.Equals(info.MemberInfo, member.Member)) == true
-					&& Builder.GetAssociationDescriptor(path, out _) is { IsList: false };
+					&& Builder.GetAssociationDescriptor(path, out _) != null;
 			}
 
 			Expression WithLoadedMembers(Expression path, Expression projection)

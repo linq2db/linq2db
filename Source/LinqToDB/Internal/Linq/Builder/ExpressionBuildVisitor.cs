@@ -591,6 +591,9 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (_buildFlags.HasFlag(BuildFlags.ForSetProjection))
 				flags |= ProjectFlags.ForSetProjection;
 
+			if (_buildFlags.HasFlag(BuildFlags.ForLoadWith))
+				flags |= ProjectFlags.ForLoadWith;
+
 			return flags;
 		}
 
@@ -1881,10 +1884,10 @@ namespace LinqToDB.Internal.Linq.Builder
 				if (table.IsOptional)
 					isOptional = true;
 			}
-			else if (Builder.BuildTableExpression(rootContext) is ContextRefExpression { BuildContext: ILoadWithContext loadWithContext })
-			{
-				loadWith = loadWithContext.LoadWithRoot;
-			}
+
+			// A context that keeps its own LoadWith is loaded by it, not by the table its rows came from.
+			if (Builder.BuildLoadWithExpression(rootContext) is ContextRefExpression { BuildContext: ILoadWithContext { LoadWithRoot: { } ownLoadWith } })
+				loadWith = ownLoadWith;
 
 			if (forContext?.IsOptional == true)
 				isOptional = true;
@@ -3334,8 +3337,9 @@ namespace LinqToDB.Internal.Linq.Builder
 			_disableSubqueries.Pop();
 			_disableSubqueries.Pop();
 
-			// A refusal that loading the rows and computing on the client would not answer either.
-			if (criticalError != null)
+			// A refusal that loading the rows and computing on the client would not answer either. A list is loaded and
+			// put together on the client, so it is left to that.
+			if (criticalError != null && !MappingSchema.IsCollectionType(node.Type))
 			{
 				subqueryExpression = criticalError.WithType(node.Type);
 				return true;
@@ -3605,7 +3609,8 @@ namespace LinqToDB.Internal.Linq.Builder
 						shouldSkipSqlConversion = true;
 					else if (SequenceHelper.IsSpecialProperty(node.Left, out _, out _) || SequenceHelper.IsSpecialProperty(node.Right, out _, out _))
 						shouldSkipSqlConversion = true;
-					else if (IsPrimitiveConstant(node.Left) || IsPrimitiveConstant(node.Right))
+					// A row of a set is not the final projection: left to the client, the comparison would make a column of its operand.
+					else if (!_buildFlags.HasFlag(BuildFlags.ForSetProjection) && (IsPrimitiveConstant(node.Left) || IsPrimitiveConstant(node.Right)))
 						shouldSkipSqlConversion = true;
 				}
 			}

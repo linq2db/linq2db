@@ -27,6 +27,12 @@
 		public const string Error_OrderByRequiredForIndexing       = "For retrieving index of row, specify OrderBy part.";
 		public const string Error_DistinctByRequiresOrderBy        = "DistinctBy requires at least one ordering key.";
 		public const string Error_DistinctByOrderingInCte          = "DistinctBy cannot use an ordering inside a CTE body; order after AsCte() instead.";
+		public const string Error_Distinct_ClientValue             =
+			"Distinct() cannot be applied to a value that is computed on the client from columns the row does not contain: "
+			+ "DISTINCT in SQL would compare those columns, not the value. Rewrite the query in one of these ways:\n"
+			+ "  - keep the columns in the row:        .Select(x => new { x.Id, Value = F(x.Id) }).Distinct()\n"
+			+ "  - compute the value after Distinct(): .Select(x => x.Id).Distinct().Select(id => F(id))\n"
+			+ "  - compare the values on the client:   .AsEnumerable().Select(x => F(x.Id)).Distinct()";
 		public const string Error_LinqToDBQueryExpected            = "Linq To DB query expected";
 		public const string Error_EnumerationNotStarted            = "Enumeration not started.";
 		public const string Error_OutputQuery_EagerLoad           = "The output of InsertWithOutputQuery cannot be read by a query that runs as a separate statement, such as an eager-loaded child query or a collection inside a batch, and eager-loaded children must be matched to it by simple key comparisons. Execute the output query on its own, then load the children or run the batch from the returned records.";

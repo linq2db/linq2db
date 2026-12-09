@@ -254,7 +254,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 				Expression result;
 
-				if (flags.IsExpression() && MaterializationCheck != null)
+				if (flags.IsExpression() && !flags.IsForSetProjection() && MaterializationCheck != null)
 				{
 					result = MaterializationCheck(Placeholder);
 				}
