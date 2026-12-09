@@ -3758,8 +3758,6 @@ namespace Tests.Linq
 
 		#endregion
 
-		#region Issue 5865
-
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5865")]
 		public void ElementFormLoadWithReturnsAllDetails([DataSources] string context)
 		{
@@ -3793,16 +3791,16 @@ namespace Tests.Linq
 		}
 
 		[Table]
-		sealed class Issue5865Master
+		sealed class ManyParentsMaster
 		{
 			[PrimaryKey] public int Id { get; set; }
 
-			[Association(ThisKey = nameof(Id), OtherKey = nameof(Issue5865Detail.MasterId))]
-			public List<Issue5865Detail> Details { get; set; } = null!;
+			[Association(ThisKey = nameof(Id), OtherKey = nameof(ManyParentsDetail.MasterId))]
+			public List<ManyParentsDetail> Details { get; set; } = null!;
 		}
 
 		[Table]
-		sealed class Issue5865Detail
+		sealed class ManyParentsDetail
 		{
 			[PrimaryKey] public int Id       { get; set; }
 			[Column]     public int MasterId { get; set; }
@@ -3817,8 +3815,8 @@ namespace Tests.Linq
 			const int masterCount = 300;
 
 			using var db = GetDataContext(context);
-			using var tm = db.CreateLocalTable(Enumerable.Range(1, masterCount).Select(i => new Issue5865Master { Id = i }));
-			using var td = db.CreateLocalTable(Enumerable.Range(1, masterCount * 2).Select(i => new Issue5865Detail { Id = i, MasterId = (i + 1) / 2 }));
+			using var tm = db.CreateLocalTable(Enumerable.Range(1, masterCount).Select(i => new ManyParentsMaster { Id = i }));
+			using var td = db.CreateLocalTable(Enumerable.Range(1, masterCount * 2).Select(i => new ManyParentsDetail { Id = i, MasterId = (i + 1) / 2 }));
 
 			// No OrderBy: it would land in the preamble's derived table, which Sybase refuses for its own
 			// reason, and Take(masterCount) over exactly masterCount rows needs no ordering for the counts.
@@ -3828,10 +3826,10 @@ namespace Tests.Linq
 				.ToList();
 
 			masters.Count.ShouldBe(masterCount);
-			masters.Sum(m => m.Details.Count).ShouldBe(masterCount * 2);
+			masters
+				.Sum(m => m.Details.Count)
+				.ShouldBe(masterCount * 2);
 		}
-
-		#endregion
 
 		#region Heterogeneous combinable eager children (keyed correlated + non-keyed detached) in one query
 
