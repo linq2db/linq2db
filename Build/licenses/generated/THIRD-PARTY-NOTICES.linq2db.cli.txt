@@ -106,7 +106,7 @@ COMPONENTS
    License: MIT  see [3]
    Copyright © 2017-2026 CirrusRed
 
-19. Microsoft.Bcl.Cryptography net10.0: 9.0.21, net10.0-windows7.0: 9.0.21, net11.0: 9.0.21, net462: 8.0.0, net472: 10.0.15
+19. Microsoft.Bcl.Cryptography net10.0: 9.0.21, net10.0-windows7.0: 9.0.21, net11.0: 9.0.21, net462: 8.0.0, net472: 10.0.16
    https://dot.net/
    License: MIT  see [7]
    © Microsoft Corporation. All rights reserved.
@@ -461,7 +461,7 @@ COMPONENTS
    License: MIT  see [15]
    © Microsoft Corporation. All rights reserved.
 
-91. System.Formats.Asn1 net462: 8.0.1, net472: 10.0.15
+91. System.Formats.Asn1 net462: 8.0.1, net472: 10.0.16
    https://dot.net/
    License: MIT  see [15]
    © Microsoft Corporation. All rights reserved.
@@ -471,7 +471,7 @@ COMPONENTS
    License: MIT  see [3]
    © Microsoft Corporation. All rights reserved.
 
-93. System.IO.Pipelines 10.0.9
+93. System.IO.Pipelines net462: 10.0.9, net472: 10.0.16
    https://dot.net/
    License: MIT  see [9]
    © Microsoft Corporation. All rights reserved.
@@ -481,7 +481,7 @@ COMPONENTS
    License: MIT  see [9]
    © Microsoft Corporation. All rights reserved.
 
-95. System.Security.Cryptography.Pkcs net10.0: 10.0.15, net11.0: 10.0.15, net462: 8.0.2, net472: 10.0.15
+95. System.Security.Cryptography.Pkcs net10.0: 10.0.16, net11.0: 10.0.16, net462: 8.0.2, net472: 10.0.16
    https://dot.net/
    License: MIT  see [7]
    © Microsoft Corporation. All rights reserved.
@@ -496,12 +496,12 @@ COMPONENTS
    License: MIT  see [3] [16]
    © Microsoft Corporation.  All rights reserved.
 
-98. System.Text.Encodings.Web 10.0.9
+98. System.Text.Encodings.Web net462: 10.0.9, net472: 10.0.16
    https://dot.net/
    License: MIT  see [9]
    © Microsoft Corporation. All rights reserved.
 
-99. System.Text.Json 10.0.9
+99. System.Text.Json net462: 10.0.9, net472: 10.0.16
    https://dot.net/
    License: MIT  see [9]
    © Microsoft Corporation. All rights reserved.
