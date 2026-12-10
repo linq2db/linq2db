@@ -471,7 +471,7 @@ COMPONENTS
    License: MIT  see [3]
    © Microsoft Corporation. All rights reserved.
 
-93. System.IO.Pipelines net462: 10.0.9, net472: 10.0.16
+93. System.IO.Pipelines 10.0.16
    https://dot.net/
    License: MIT  see [9]
    © Microsoft Corporation. All rights reserved.
@@ -496,12 +496,12 @@ COMPONENTS
    License: MIT  see [3] [16]
    © Microsoft Corporation.  All rights reserved.
 
-98. System.Text.Encodings.Web net462: 10.0.9, net472: 10.0.16
+98. System.Text.Encodings.Web 10.0.16
    https://dot.net/
    License: MIT  see [9]
    © Microsoft Corporation. All rights reserved.
 
-99. System.Text.Json net462: 10.0.9, net472: 10.0.16
+99. System.Text.Json 10.0.16
    https://dot.net/
    License: MIT  see [9]
    © Microsoft Corporation. All rights reserved.

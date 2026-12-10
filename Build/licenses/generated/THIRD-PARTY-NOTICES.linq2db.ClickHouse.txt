@@ -26,7 +26,7 @@ COMPONENTS
    License: MIT  see [1]
    Copyright (c) .NET Foundation and Contributors
 
-3. Microsoft.Bcl.AsyncInterfaces net462: 10.0.15, net472: 10.0.16
+3. Microsoft.Bcl.AsyncInterfaces 10.0.16
    https://dot.net/
    License: MIT  see [2]
    © Microsoft Corporation. All rights reserved.
@@ -70,7 +70,7 @@ COMPONENTS
    License: MIT  see [1]
    © Microsoft Corporation. All rights reserved.
 
-12. System.Text.Json net462: 10.0.9, net472: 10.0.16
+12. System.Text.Json 10.0.16
    https://dot.net/
    License: MIT  see [2]
    © Microsoft Corporation. All rights reserved.

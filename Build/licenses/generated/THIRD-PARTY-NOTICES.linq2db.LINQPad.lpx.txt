@@ -46,7 +46,7 @@ COMPONENTS
    https://github.com/LinqToDB4iSeries/Linq2DB4iSeries
    License: MIT  see [5]
 
-7. Microsoft.Bcl.AsyncInterfaces net462: 10.0.15, net472: 10.0.16
+7. Microsoft.Bcl.AsyncInterfaces 10.0.16
    https://dot.net/
    License: MIT  see [6]
    © Microsoft Corporation. All rights reserved.
@@ -276,7 +276,7 @@ COMPONENTS
    License: MIT  see [2]
    © Microsoft Corporation. All rights reserved.
 
-54. System.IO.Pipelines net462: 10.0.9, net472: 10.0.16
+54. System.IO.Pipelines 10.0.16
    https://dot.net/
    License: MIT  see [6]
    © Microsoft Corporation. All rights reserved.
@@ -311,12 +311,12 @@ COMPONENTS
    License: MIT  see [8]
    © Microsoft Corporation. All rights reserved.
 
-61. System.Text.Encodings.Web net462: 10.0.9, net472: 10.0.16
+61. System.Text.Encodings.Web 10.0.16
    https://dot.net/
    License: MIT  see [6]
    © Microsoft Corporation. All rights reserved.
 
-62. System.Text.Json net462: 10.0.9, net472: 10.0.16
+62. System.Text.Json 10.0.16
    https://dot.net/
    License: MIT  see [6]
    © Microsoft Corporation. All rights reserved.

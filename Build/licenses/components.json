@@ -694,7 +694,7 @@
       "displayName": "Microsoft.Bcl.AsyncInterfaces",
       "packageId": "Microsoft.Bcl.AsyncInterfaces",
       "versions": {
-        "net462": "10.0.15",
+        "net462": "10.0.16",
         "net472": "10.0.16"
       },
       "license": "MIT",
@@ -2773,7 +2773,7 @@
       "displayName": "System.IO.Pipelines",
       "packageId": "System.IO.Pipelines",
       "versions": {
-        "net462": "10.0.9",
+        "net462": "10.0.16",
         "net472": "10.0.16"
       },
       "license": "MIT",
@@ -2980,7 +2980,7 @@
       "displayName": "System.Text.Encodings.Web",
       "packageId": "System.Text.Encodings.Web",
       "versions": {
-        "net462": "10.0.9",
+        "net462": "10.0.16",
         "net472": "10.0.16"
       },
       "license": "MIT",
@@ -3003,7 +3003,7 @@
       "displayName": "System.Text.Json",
       "packageId": "System.Text.Json",
       "versions": {
-        "net462": "10.0.9",
+        "net462": "10.0.16",
         "net472": "10.0.16"
       },
       "license": "MIT",
