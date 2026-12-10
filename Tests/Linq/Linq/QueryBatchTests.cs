@@ -3126,7 +3126,7 @@ namespace Tests.Linq
 			trace.Readers.ShouldBe(2);
 		}
 
-		static async Task Run(QueryBatchBuilder batch, bool isAsync)
+		static async Task Run(QueryBatch batch, bool isAsync)
 		{
 			if (isAsync)
 				await batch.ExecuteAsync();
@@ -3141,7 +3141,7 @@ namespace Tests.Linq
 			public int Count;
 		}
 
-		static Received<T> Receive<T>(QueryBatchBuilder batch, Expression<Func<T>> query)
+		static Received<T> Receive<T>(QueryBatch batch, Expression<Func<T>> query)
 		{
 			var received = new Received<T>();
 
@@ -3308,12 +3308,12 @@ namespace Tests.Linq
 			public List<BatchItem> Rows = null!;
 		}
 
-		static Received<int> AddTotal(QueryBatchBuilder batch, IQueryable<BatchItem> items)
+		static Received<int> AddTotal(QueryBatch batch, IQueryable<BatchItem> items)
 		{
 			return Receive(batch, () => items.Count());
 		}
 
-		static Received<List<BatchItem>> AddRows(QueryBatchBuilder batch, IQueryable<BatchItem> items, int skip, int take)
+		static Received<List<BatchItem>> AddRows(QueryBatch batch, IQueryable<BatchItem> items, int skip, int take)
 		{
 			return Receive(batch, () => items
 				.OrderBy(i => i.Id)
@@ -3342,12 +3342,12 @@ namespace Tests.Linq
 				.ShouldBe(PageIds(4, 3));
 		}
 
-		static QueryBatchResult<int> RequestTotal(QueryBatchBuilder batch, IQueryable<BatchItem> items)
+		static QueryBatchResult<int> RequestTotal(QueryBatch batch, IQueryable<BatchItem> items)
 		{
 			return batch.AddRequest(() => items.Count());
 		}
 
-		static QueryBatchResult<List<BatchItem>> RequestRows(QueryBatchBuilder batch, IQueryable<BatchItem> items, int skip, int take)
+		static QueryBatchResult<List<BatchItem>> RequestRows(QueryBatch batch, IQueryable<BatchItem> items, int skip, int take)
 		{
 			return batch.AddRequest(() => items
 				.OrderBy(i => i.Id)
@@ -3356,7 +3356,7 @@ namespace Tests.Linq
 				.ToList());
 		}
 
-		static void RequestMaxId(QueryBatchBuilder batch, IQueryable<BatchItem> items, Action<int> setter)
+		static void RequestMaxId(QueryBatch batch, IQueryable<BatchItem> items, Action<int> setter)
 		{
 			batch.AddRequest(() => items.Max(i => i.Id), setter);
 		}
@@ -3556,7 +3556,7 @@ namespace Tests.Linq
 			using var db    = GetDataContext(context, Traced(trace));
 			using var items = db.CreateLocalTable(BatchItem.Seed);
 
-			void ShouldFail(string cell, int readers, Action<QueryBatchBuilder, QueryBatchResult<int>> addReader)
+			void ShouldFail(string cell, int readers, Action<QueryBatch, QueryBatchResult<int>> addReader)
 			{
 				var batch = db.CreateQueryBatch();
 				var total = batch.AddRequest(() => items.Count());
@@ -3973,7 +3973,7 @@ namespace Tests.Linq
 				.ShouldBe(PageIds(0, 2));
 		}
 
-		// The QueryBatch node checks the token before any command (CancelledTokenSendsNothing); this shows the explicit batch
+		// The LinqExtensions.QueryBatch node checks the token before any command (CancelledTokenSendsNothing); this shows the explicit batch
 		// reaches that check and stays retryable. SQLite and SQL Server are the two backends that would otherwise send first.
 		[Test]
 		public async Task ExplicitBatchCancelledTokenSendsNothing([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllSqlServer)] string context)
@@ -4207,7 +4207,7 @@ namespace Tests.Linq
 		}
 
 		// AddRequest checks the part as written; a task hidden in a captured query appears only when the batch is built, and the
-		// QueryBatch node refuses it there. The part stays in the batch, so every run is refused.
+		// LinqExtensions.QueryBatch node refuses it there. The part stays in the batch, so every run is refused.
 		[Test]
 		public async Task TaskInACapturedQueryIsRefusedAtExecute([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
@@ -4289,7 +4289,7 @@ namespace Tests.Linq
 			var constant   = Receive(batch, Expression.Lambda<Func<int>>(
 				Expression.Property(Expression.Constant(Task.FromResult(4)), nameof(Task<>.Result))));
 
-			// The held task itself is a value like any other, as the QueryBatch node allows.
+			// The held task itself is a value like any other, as the LinqExtensions.QueryBatch node allows.
 			var heldTask     = Receive(batch, () => ready);
 			var heldAsObject = Receive<object>(batch, () => ready);
 
@@ -5212,7 +5212,7 @@ namespace Tests.Linq
 			throw new InvalidOperationException("The stream has no row.");
 		}
 
-		static async Task<Exception> RunAndFail(QueryBatchBuilder batch, bool isAsync)
+		static async Task<Exception> RunAndFail(QueryBatch batch, bool isAsync)
 		{
 			return isAsync
 				? await Shouldly.Should.ThrowAsync<Exception>(() => batch.ExecuteAsync())

@@ -5,8 +5,8 @@ using LinqToDB.Internal.Common;
 namespace LinqToDB
 {
 	/// <summary>
-	/// The result of one read added to a <see cref="QueryBatchBuilder"/> by
-	/// <see cref="QueryBatchBuilder.AddRequest{T}(System.Linq.Expressions.Expression{Func{T}})"/>.
+	/// The result of one read added to a <see cref="QueryBatch"/> by
+	/// <see cref="QueryBatch.AddRequest{T}(System.Linq.Expressions.Expression{Func{T}})"/>.
 	/// </summary>
 	/// <typeparam name="T">Type of the result.</typeparam>
 	public sealed class QueryBatchResult<T>

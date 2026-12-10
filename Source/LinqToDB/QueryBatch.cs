@@ -49,7 +49,8 @@ namespace LinqToDB
 	/// <see cref="QueryBatchStream{T}"/> is read from memory. Either way a <see cref="QueryBatchStream{T}"/> is read once the
 	/// execution has returned; a stream callback or a setter of the same batch cannot read it. A batch sent as one command
 	/// whose streams are not read yet holds its connection until the enumeration of the last one ends, read to its end or not,
-	/// or until the batch is disposed. A batch with a stream part opens no transaction of its own.
+	/// or until the batch is disposed; until then another command on its context fails, unless the provider keeps several
+	/// readers open on one connection. A batch with a stream part opens no transaction of its own.
 	/// </para>
 	/// <para>
 	/// A batch is executed once. The parts are read as one result, so a part that fails fails the whole batch; a batch that
@@ -65,7 +66,7 @@ namespace LinqToDB
 	/// A batch is not thread-safe.
 	/// </para>
 	/// </remarks>
-	public sealed class QueryBatchBuilder : IDisposable, IAsyncDisposable
+	public sealed class QueryBatch : IDisposable, IAsyncDisposable
 	{
 		enum State
 		{
@@ -90,7 +91,7 @@ namespace LinqToDB
 		State                _state;
 		IQueryBatchStream[]? _handles;
 
-		internal QueryBatchBuilder(IDataContext dataContext)
+		internal QueryBatch(IDataContext dataContext)
 		{
 			_dataContext = dataContext;
 		}
@@ -143,6 +144,10 @@ namespace LinqToDB
 		/// <typeparam name="T">Type of a row.</typeparam>
 		/// <param name="query">The rows, written as a query of the database.</param>
 		/// <returns>The stream, read once after the batch is executed, in the order the streams were added.</returns>
+		/// <remarks>
+		/// Where the batch is sent as one command, the stream reads its rows from the batch's open reader after the execution;
+		/// otherwise the part is read whole during the execution, and the stream returns its rows from memory.
+		/// </remarks>
 		/// <exception cref="ArgumentNullException"><paramref name="query"/> is <see langword="null"/>.</exception>
 		/// <exception cref="ArgumentException">An expression in <paramref name="query"/> may create a task, which could run a query
 		/// outside the batch.</exception>
@@ -181,7 +186,7 @@ namespace LinqToDB
 		{
 			ThrowIfNotPending();
 
-			// The rule the QueryBatch node enforces when the batch is built; checked here so the part is never kept.
+			// The rule the LinqExtensions.QueryBatch node enforces when the batch is built; checked here so the part is never kept.
 			if (ScalarSelectBuilder.CreatesTask(query.Body))
 				throw new ArgumentException(ErrorHelper.Error_QueryBatch_TaskPart, nameof(query));
 
@@ -527,7 +532,7 @@ namespace LinqToDB
 	}
 
 	/// <summary>
-	/// A stream part of a <see cref="QueryBatchBuilder"/>, as the batch drives it: a handle read after the run, or a callback
+	/// A stream part of a <see cref="QueryBatch"/>, as the batch drives it: a handle read after the run, or a callback
 	/// run during it.
 	/// </summary>
 	interface IQueryBatchStream

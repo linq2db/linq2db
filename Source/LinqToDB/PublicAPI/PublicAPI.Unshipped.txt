@@ -147,16 +147,16 @@ static LinqToDB.LinqExtensions.QueryBatchAsync<T1, T2, T3, T4, T5>(this LinqToDB
 static LinqToDB.LinqExtensions.QueryBatchAsync<T1, T2, T3, T4, T5, T6>(this LinqToDB.IDataContext! dataContext, System.Linq.Expressions.Expression<System.Func<T1>!>! result1, System.Linq.Expressions.Expression<System.Func<T2>!>! result2, System.Linq.Expressions.Expression<System.Func<T3>!>! result3, System.Linq.Expressions.Expression<System.Func<T4>!>! result4, System.Linq.Expressions.Expression<System.Func<T5>!>! result5, System.Linq.Expressions.Expression<System.Func<T6>!>! result6, System.Threading.CancellationToken token = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<(T1, T2, T3, T4, T5, T6)>!
 static LinqToDB.LinqExtensions.QueryBatchAsync<T1, T2, T3, T4, T5, T6, T7>(this LinqToDB.IDataContext! dataContext, System.Linq.Expressions.Expression<System.Func<T1>!>! result1, System.Linq.Expressions.Expression<System.Func<T2>!>! result2, System.Linq.Expressions.Expression<System.Func<T3>!>! result3, System.Linq.Expressions.Expression<System.Func<T4>!>! result4, System.Linq.Expressions.Expression<System.Func<T5>!>! result5, System.Linq.Expressions.Expression<System.Func<T6>!>! result6, System.Linq.Expressions.Expression<System.Func<T7>!>! result7, System.Threading.CancellationToken token = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<(T1, T2, T3, T4, T5, T6, T7)>!
 static readonly LinqToDB.Internal.Reflection.Methods.LinqToDB.QueryBatch -> System.Reflection.MethodInfo!
-static LinqToDB.LinqExtensions.CreateQueryBatch(this LinqToDB.IDataContext! dataContext) -> LinqToDB.QueryBatchBuilder!
-LinqToDB.QueryBatchBuilder
-LinqToDB.QueryBatchBuilder.AddRequest<T>(System.Linq.Expressions.Expression<System.Func<T>!>! query) -> LinqToDB.QueryBatchResult<T>!
-LinqToDB.QueryBatchBuilder.AddRequest<T>(System.Linq.Expressions.Expression<System.Func<T>!>! query, System.Action<T>! setter) -> void
-LinqToDB.QueryBatchBuilder.AddStreamRequest<T>(System.Linq.Expressions.Expression<System.Func<System.Linq.IQueryable<T>!>!>! query) -> LinqToDB.QueryBatchStream<T>!
-LinqToDB.QueryBatchBuilder.AddStreamRequest<T>(System.Linq.Expressions.Expression<System.Func<System.Linq.IQueryable<T>!>!>! query, System.Action<T>! onRow) -> void
-LinqToDB.QueryBatchBuilder.Dispose() -> void
-LinqToDB.QueryBatchBuilder.DisposeAsync() -> System.Threading.Tasks.ValueTask
-LinqToDB.QueryBatchBuilder.Execute() -> void
-LinqToDB.QueryBatchBuilder.ExecuteAsync(System.Threading.CancellationToken token = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+static LinqToDB.LinqExtensions.CreateQueryBatch(this LinqToDB.IDataContext! dataContext) -> LinqToDB.QueryBatch!
+LinqToDB.QueryBatch
+LinqToDB.QueryBatch.AddRequest<T>(System.Linq.Expressions.Expression<System.Func<T>!>! query) -> LinqToDB.QueryBatchResult<T>!
+LinqToDB.QueryBatch.AddRequest<T>(System.Linq.Expressions.Expression<System.Func<T>!>! query, System.Action<T>! setter) -> void
+LinqToDB.QueryBatch.AddStreamRequest<T>(System.Linq.Expressions.Expression<System.Func<System.Linq.IQueryable<T>!>!>! query) -> LinqToDB.QueryBatchStream<T>!
+LinqToDB.QueryBatch.AddStreamRequest<T>(System.Linq.Expressions.Expression<System.Func<System.Linq.IQueryable<T>!>!>! query, System.Action<T>! onRow) -> void
+LinqToDB.QueryBatch.Dispose() -> void
+LinqToDB.QueryBatch.DisposeAsync() -> System.Threading.Tasks.ValueTask
+LinqToDB.QueryBatch.Execute() -> void
+LinqToDB.QueryBatch.ExecuteAsync(System.Threading.CancellationToken token = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 LinqToDB.QueryBatchResult<T>
 LinqToDB.QueryBatchResult<T>.Value.get -> T
 LinqToDB.QueryBatchStream<T>

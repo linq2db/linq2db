@@ -10,14 +10,14 @@ using LinqToDB.Internal.Linq;
 namespace LinqToDB
 {
 	/// <summary>
-	/// The rows of a stream part added to a <see cref="QueryBatchBuilder"/> by
-	/// <see cref="QueryBatchBuilder.AddStreamRequest{T}(System.Linq.Expressions.Expression{Func{System.Linq.IQueryable{T}}})"/>,
+	/// The rows of a stream part added to a <see cref="QueryBatch"/> by
+	/// <see cref="QueryBatch.AddStreamRequest{T}(System.Linq.Expressions.Expression{Func{System.Linq.IQueryable{T}}})"/>,
 	/// read once after the batch is executed.
 	/// </summary>
 	/// <remarks>
 	/// <para>
-	/// Read it the way the batch ran: with <see langword="foreach"/> after <see cref="QueryBatchBuilder.Execute"/>, with
-	/// <c>await foreach</c> after <see cref="QueryBatchBuilder.ExecuteAsync"/>. <see cref="AsEnumerable"/> and
+	/// Read it the way the batch ran: with <see langword="foreach"/> after <see cref="QueryBatch.Execute"/>, with
+	/// <c>await foreach</c> after <see cref="QueryBatch.ExecuteAsync"/>. <see cref="AsEnumerable"/> and
 	/// <see cref="AsAsyncEnumerable"/> give the same rows to LINQ, with the same rule, checked when they are enumerated.
 	/// </para>
 	/// <para>
@@ -25,6 +25,11 @@ namespace LinqToDB
 	/// streams added before it, which can then no longer be read, and an enumeration of one of them still open fails at its
 	/// next row. Each stream is read once, once the execution has returned: a stream callback or a setter of the same batch
 	/// cannot read it.
+	/// </para>
+	/// <para>
+	/// Where the batch is sent as one command, its streams read its open reader: until the enumeration of the last one ends,
+	/// or the batch is disposed, another command on the context fails, unless the provider keeps several readers open on one
+	/// connection.
 	/// </para>
 	/// <para>
 	/// Cancelling the token of an asynchronous read ends the batch as a failed read does: the read throws, and the streams
@@ -45,25 +50,25 @@ namespace LinqToDB
 			Closed,
 		}
 
-		readonly QueryBatchBuilder _batch;
+		readonly QueryBatch _batch;
 
 		State                      _state;
 		bool                       _readAsync;
 		QueryBatchStreamSource<T>? _source;
 		List<T>?                   _buffer;
 
-		internal QueryBatchStream(QueryBatchBuilder batch)
+		internal QueryBatchStream(QueryBatch batch)
 		{
 			_batch = batch;
 		}
 
 		/// <summary>
-		/// Returns an enumerator over the rows, after <see cref="QueryBatchBuilder.Execute"/>.
+		/// Returns an enumerator over the rows, after <see cref="QueryBatch.Execute"/>.
 		/// </summary>
 		/// <returns>An enumerator over the rows of the stream.</returns>
 		/// <exception cref="InvalidOperationException">The batch has not been executed or is being executed; failed after its
 		/// results were set, including a read of another of its streams that failed or was cancelled; was disposed while the
-		/// stream read from its reader; ran with <see cref="QueryBatchBuilder.ExecuteAsync"/>; or the stream was already read or
+		/// stream read from its reader; ran with <see cref="QueryBatch.ExecuteAsync"/>; or the stream was already read or
 		/// skipped.</exception>
 		public IEnumerator<T> GetEnumerator()
 		{
@@ -73,14 +78,14 @@ namespace LinqToDB
 		}
 
 		/// <summary>
-		/// Returns an asynchronous enumerator over the rows, after <see cref="QueryBatchBuilder.ExecuteAsync"/>.
+		/// Returns an asynchronous enumerator over the rows, after <see cref="QueryBatch.ExecuteAsync"/>.
 		/// </summary>
 		/// <param name="cancellationToken">Optional asynchronous operation cancellation token. Cancelling it ends the read and
 		/// closes the streams of the batch not read yet.</param>
 		/// <returns>An asynchronous enumerator over the rows of the stream.</returns>
 		/// <exception cref="InvalidOperationException">The batch has not been executed or is being executed; failed after its
 		/// results were set, including a read of another of its streams that failed or was cancelled; was disposed while the
-		/// stream read from its reader; ran with <see cref="QueryBatchBuilder.Execute"/>; or the stream was already read or
+		/// stream read from its reader; ran with <see cref="QueryBatch.Execute"/>; or the stream was already read or
 		/// skipped.</exception>
 		public IAsyncEnumerator<T> GetAsyncEnumerator(CancellationToken cancellationToken = default)
 		{
@@ -90,7 +95,7 @@ namespace LinqToDB
 		}
 
 		/// <summary>
-		/// The rows as an <see cref="IEnumerable{T}"/>, read after <see cref="QueryBatchBuilder.Execute"/>.
+		/// The rows as an <see cref="IEnumerable{T}"/>, read after <see cref="QueryBatch.Execute"/>.
 		/// </summary>
 		/// <returns>The rows of the stream; the stream's rules are checked when they are enumerated.</returns>
 		public IEnumerable<T> AsEnumerable()
@@ -104,7 +109,7 @@ namespace LinqToDB
 		}
 
 		/// <summary>
-		/// The rows as an <see cref="IAsyncEnumerable{T}"/>, read after <see cref="QueryBatchBuilder.ExecuteAsync"/>.
+		/// The rows as an <see cref="IAsyncEnumerable{T}"/>, read after <see cref="QueryBatch.ExecuteAsync"/>.
 		/// </summary>
 		/// <param name="cancellationToken">Optional asynchronous operation cancellation token. Cancelling it ends the read and
 		/// closes the streams of the batch not read yet.</param>

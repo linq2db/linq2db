@@ -450,7 +450,7 @@ namespace LinqToDB
 
 		/// <summary>
 		/// Creates a batch that collects reads from any number of call sites and runs them as one command, as one
-		/// <see cref="QueryBatch{T}(IDataContext, Expression{Func{T}})"/> call. See <see cref="QueryBatchBuilder"/>.
+		/// <see cref="QueryBatch{T}(IDataContext, Expression{Func{T}})"/> call. See <see cref="LinqToDB.QueryBatch"/>.
 		/// </summary>
 		/// <example>
 		/// <code>
@@ -468,11 +468,11 @@ namespace LinqToDB
 		/// <param name="dataContext">Database connection context the parts are read through.</param>
 		/// <returns>An empty batch.</returns>
 		[Pure]
-		public static QueryBatchBuilder CreateQueryBatch(this IDataContext dataContext)
+		public static QueryBatch CreateQueryBatch(this IDataContext dataContext)
 		{
 			ArgumentNullException.ThrowIfNull(dataContext);
 
-			return new QueryBatchBuilder(dataContext);
+			return new QueryBatch(dataContext);
 		}
 
 		internal static MethodCallExpression CreateQueryBatchExpression(IDataContext dataContext, LambdaExpression selector)
