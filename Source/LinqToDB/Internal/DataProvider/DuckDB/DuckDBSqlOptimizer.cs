@@ -1,4 +1,6 @@
 ﻿using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 
 using LinqToDB.Internal.Extensions;
@@ -20,9 +22,101 @@ namespace LinqToDB.Internal.DataProvider.DuckDB
 		{
 			statement = base.FinalizeStatement(statement, context, dataOptions, mappingSchema);
 
+			statement = MoveOuterReferencesOutOfJoinConditions(statement);
+
 			statement = TuneParameters(statement);
 
 			return statement;
+		}
+
+		/// <summary>
+		/// DuckDB refuses a LEFT JOIN inside a correlated query when its ON condition reads an outer column
+		/// ("Non-inner join on correlated columns not supported"), but runs the query once that part of the condition
+		/// filters a derived table over the joined source.
+		/// </summary>
+		static SqlStatement MoveOuterReferencesOutOfJoinConditions(SqlStatement statement)
+		{
+			var changed = false;
+
+			statement.VisitParentFirst(e =>
+			{
+				// The root query is skipped: the nesting corrector does not fix statement-level references (setters,
+				// OUTPUT), and the only outer source a root FROM can read is the DML target, which DuckDB refuses anyway.
+				if (e is SelectQuery query && !ReferenceEquals(query, statement.SelectQuery))
+				{
+					foreach (var join in QueryHelper.EnumerateJoins(query).ToList())
+						changed |= MoveOuterReferences(query, join);
+				}
+
+				return true;
+			});
+
+			if (changed)
+				statement = (SqlStatement)new SqlQueryColumnNestingCorrector().CorrectColumnNesting(statement);
+
+			return statement;
+		}
+
+		static bool MoveOuterReferences(SelectQuery query, SqlJoinedTable join)
+		{
+			// Only nested INNER joins are admitted: before a nested RIGHT / FULL join the filter would NULL-extend the rows it
+			// rejects instead of removing them, and no other nested join kind is produced on a joined side.
+			if (join.JoinType != JoinType.Left || join.Table.Joins.Exists(static j => j.JoinType != JoinType.Inner))
+				return false;
+
+			var condition = join.Condition;
+
+			// An OR moves whole: moving one disjunct alone changes the condition.
+			var isOr  = condition.IsOr && condition.Predicates.Count > 1;
+			var units = isOr ? new ISqlPredicate[] { condition } : condition.Predicates.ToArray();
+
+			List<ISqlTableSource>? current = null;
+			List<ISqlTableSource>? nested  = null;
+			List<ISqlPredicate>?   moved   = null;
+
+			foreach (var unit in units)
+			{
+				current ??= QueryHelper.EnumerateAccessibleSources(query).ToList();
+
+				if (!QueryHelper.IsDependsOnOuterSources(unit, currentSources: current))
+					continue;
+
+				// The derived table sees the joined source, the outer query and the left side, which DuckDB binds as an
+				// implicit LATERAL; a nested join's table joins after it, so a unit reading one stays in ON.
+				nested ??= join.Table.Joins
+					.SelectMany(static j => QueryHelper.EnumerateAccessibleSources(j.Table))
+					.ToList();
+
+				if (QueryHelper.IsDependsOnSources(unit, nested))
+					continue;
+
+				(moved ??= []).Add(unit);
+			}
+
+			if (moved == null)
+				return false;
+
+			var subQuery = new SelectQuery { DoNotRemove = true };
+
+			subQuery.From.Tables.Add(new SqlTableSource(join.Table.Source, join.Table.Alias));
+
+			if (isOr)
+			{
+				subQuery.Where.SearchCondition.Predicates.Add(new SqlSearchCondition(true, condition.CanReturnUnknown, condition.Predicates));
+				condition.Predicates.Clear();
+				condition.IsOr = false;
+			}
+			else
+			{
+				subQuery.Where.SearchCondition.Predicates.AddRange(moved);
+
+				foreach (var unit in moved)
+					condition.Predicates.Remove(unit);
+			}
+
+			join.Table.Source = subQuery;
+
+			return true;
 		}
 
 		public override SqlStatement TransformStatement(SqlStatement statement, DataOptions dataOptions, MappingSchema mappingSchema)

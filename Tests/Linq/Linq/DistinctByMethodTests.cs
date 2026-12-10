@@ -1520,7 +1520,7 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		// AssertQuery cannot run AsCte; CTE-capable providers covering both the DISTINCT ON and the ROW_NUMBER lowering.
+		// CTE-capable providers covering both the DISTINCT ON and the ROW_NUMBER lowering.
 		[ThrowsForProvider(typeof(LinqToDBException), ErrorMessage = ErrorHelper.Error_DistinctByOrderingInCte)]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6192")]
 		public void DistinctByAfterCteThenGroupByRequiresOrderBy([IncludeDataSources(TestProvName.AllPostgreSQL, TestProvName.AllDuckDB, TestProvName.AllSQLite)] string context)
@@ -1766,7 +1766,7 @@ namespace Tests.Linq
 		}
 
 		// A CTE body is built on first use, while the outer ordering is current: its GroupBy must leave that ordering alone.
-		// AssertQuery cannot run AsCte; CTE-capable providers covering both the DISTINCT ON and the ROW_NUMBER lowering.
+		// ShouldBe checks the row order, which AssertQuery does not; CTE-capable providers covering both the DISTINCT ON and the ROW_NUMBER lowering.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6192")]
 		public void DistinctByAfterJoinToGroupedCteKeepsOuterOrdering([IncludeDataSources(TestProvName.AllPostgreSQL, TestProvName.AllDuckDB, TestProvName.AllSQLite)] string context)
 		{
@@ -1954,7 +1954,7 @@ namespace Tests.Linq
 		}
 
 		// The body is built after the ordered side was joined and must not prune that side's ordering, the only one there is.
-		// AssertQuery cannot run AsCte; CTE-capable providers covering both the DISTINCT ON and the ROW_NUMBER lowering.
+		// ShouldBe checks the row order, which AssertQuery does not; CTE-capable providers covering both the DISTINCT ON and the ROW_NUMBER lowering.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6192")]
 		public void DistinctByOverGroupedCteJoinedToOrderedSourceKeepsItsOrdering([IncludeDataSources(TestProvName.AllPostgreSQL, TestProvName.AllDuckDB, TestProvName.AllSQLite)] string context)
 		{

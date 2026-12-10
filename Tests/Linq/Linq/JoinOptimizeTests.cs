@@ -1122,16 +1122,6 @@ namespace Tests.Linq
 				.Where(c => c.ChildID > 0)
 				.AsCte();
 
-			// AssertQuery cannot run AsCte in memory
-			var expected =
-				from p in Parent
-				where p.ParentID == 1 || p.ParentID == 4 || p.ParentID == 5
-				from x in Child
-					.Where(cc => cc.ParentID == p.ParentID)
-					.Select(cc => cc.ChildID > 40 ? (int?)p.Value1 : p.ParentID)
-					.DefaultIfEmpty()
-				select new { p.ParentID, X = x };
-
 			var query =
 				from p in db.Parent
 				where p.ParentID == 1 || p.ParentID == 4 || p.ParentID == 5
@@ -1141,7 +1131,7 @@ namespace Tests.Linq
 					.DefaultIfEmpty()
 				select new { p.ParentID, X = x };
 
-			AreEqual(expected, query);
+			AssertQuery(query);
 
 			var rangeQuery =
 				from p in db.Parent
@@ -1152,7 +1142,7 @@ namespace Tests.Linq
 					.DefaultIfEmpty()
 				select new { p.ParentID, X = x };
 
-			AreEqual(expected, rangeQuery);
+			AssertQuery(rangeQuery);
 
 			var orQuery =
 				from p in db.Parent
@@ -1163,7 +1153,7 @@ namespace Tests.Linq
 					.DefaultIfEmpty()
 				select new { p.ParentID, X = x };
 
-			AreEqual(expected, orQuery);
+			AssertQuery(orQuery);
 
 			// ChildID comes from a source the CTE body outer-joins: it is NULL on a row of the CTE
 			var joinedCte =
@@ -1176,22 +1166,6 @@ namespace Tests.Linq
 				)
 				.AsCte();
 
-			var joinedExpected =
-				from p in Parent
-				where p.ParentID == 1 || p.ParentID == 4 || p.ParentID == 5
-				from x in
-					(
-						from pp in Parent
-						from cc in Child
-							.Where(cc => cc.ParentID == pp.ParentID)
-							.DefaultIfEmpty()
-						select new { ChildID = cc == null ? null : (int?)cc.ChildID, pp.Value1 }
-					)
-					.Where(cc => cc.Value1 == p.ParentID)
-					.Select(cc => cc.ChildID > 40 ? (int?)p.Value1 : p.ParentID)
-					.DefaultIfEmpty()
-				select new { p.ParentID, X = x };
-
 			var joinedQuery =
 				from p in db.Parent
 				where p.ParentID == 1 || p.ParentID == 4 || p.ParentID == 5
@@ -1201,7 +1175,7 @@ namespace Tests.Linq
 					.DefaultIfEmpty()
 				select new { p.ParentID, X = x };
 
-			AreEqual(joinedExpected, joinedQuery);
+			AssertQuery(joinedQuery);
 
 			// an OR condition takes no marker, so the CTE column has to be refused as nullable here
 			var joinedOrQuery =
@@ -1213,7 +1187,7 @@ namespace Tests.Linq
 					.DefaultIfEmpty()
 				select new { p.ParentID, X = x };
 
-			AreEqual(joinedExpected, joinedOrQuery);
+			AssertQuery(joinedOrQuery);
 		}
 
 		[Test]

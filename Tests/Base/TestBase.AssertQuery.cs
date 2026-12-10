@@ -493,6 +493,10 @@ namespace Tests
 					if (mc.Method.Name == nameof(Methods.LinqToDB.AsSubQuery) || mc.Method.Name == nameof(LinqExtensions.TagQuery))
 						return new TransformInfo(mc.Arguments[0], false, true);
 
+					// In memory a CTE is its source query; AsCte(builder) records the internal AsCteInternal.
+					if (mc.Method.DeclaringType == typeof(LinqExtensions) && mc.Method.Name is nameof(LinqExtensions.AsCte) or "AsCteInternal")
+						return new TransformInfo(mc.Arguments[0], false, true);
+
 					if (typeof(ITable<>).IsSameOrParentOf(mc.Type) || typeof(ILoadWithQueryable<,>).IsSameOrParentOf(mc.Type))
 					{
 						var itemsExpression = RegisterLoaded(dc, mc);
