@@ -566,6 +566,33 @@ namespace Tests.Linq
 				.ShouldBe(Child.Count());
 		}
 
+		// A LoadWith after the Distinct is an explicit load, also where an implicit one is refused.
+		[Test]
+		public void DistinctBeforeLoadWithUnderExplicitLoading([DataSources] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseImplicitCollectionLoading(ImplicitCollectionLoading.Throw));
+
+			var parents = db.Parent
+				.Distinct()
+				.LoadWith(p => p.Children)
+				.OrderBy(p => p.ParentID)
+				.ToList();
+
+			parents.Count.ShouldBe(Parent.Count());
+			parents
+				.Sum(p => p.Children.Count)
+				.ShouldBe(Child.Count());
+
+			var children = db.Child
+				.Distinct()
+				.LoadWith(c => c.Parent)
+				.OrderBy(c => c.ChildID)
+				.ToList();
+
+			children.Count.ShouldBe(Child.Count());
+			children.ShouldAllBe(c => c.Parent != null && c.Parent.ParentID == c.ParentID);
+		}
+
 		[Test]
 		public void DistinctBeforeLoadWithFilterAndThenLoad([DataSources] string context)
 		{
@@ -689,11 +716,11 @@ namespace Tests.Linq
 		// would need it correlated.
 		[Test]
 		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllYdb], ErrorMessage = ErrorHelper.Error_Correlated_Subqueries)]
-		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc)]
-		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb)]
-		[ThrowsForProvider("ClickHouse.Driver.ClickHouseServerException", ProviderName.ClickHouseDriver)]
-		[ThrowsForProvider("MySqlConnector.MySqlException", ProviderName.ClickHouseMySql)]
-		[ThrowsForProvider("Octonica.ClickHouseClient.Exceptions.ClickHouseServerException", ProviderName.ClickHouseOctonica)]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = "Operation must use an updateable query")]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = "Operation must use an updateable query")]
+		[ThrowsForProvider("ClickHouse.Driver.ClickHouseServerException", ProviderName.ClickHouseDriver, ErrorMessage = "Expected one of: token, Equals")]
+		[ThrowsForProvider("MySqlConnector.MySqlException", ProviderName.ClickHouseMySql, ErrorMessage = "Expected one of: token, Equals")]
+		[ThrowsForProvider("Octonica.ClickHouseClient.Exceptions.ClickHouseServerException", ProviderName.ClickHouseOctonica, ErrorMessage = "Expected one of: token, Equals")]
 		public void DistinctBeforeUpdate([DataSources] string context)
 		{
 			using var db    = GetDataContext(context);
@@ -965,7 +992,7 @@ namespace Tests.Linq
 					.Where(g => g.ParentID == p.ParentID)
 					.Select(g => new { g.ChildID })
 					.Distinct()
-					.Count(x => x.ChildID > 20) > 1
+					.Count(x => x.ChildID > 20) > 2
 				orderby p.ParentID
 				select p.ParentID;
 
@@ -1043,7 +1070,7 @@ namespace Tests.Linq
 		[ThrowsCannotBeConverted(TestProvName.AllNativeAccess, TestProvName.AllOracle11, TestProvName.AllMySql57, TestProvName.AllMariaDB, TestProvName.AllDB2)]
 		[ThrowsRequiresCorrelatedSubquery]
 		[ActiveIssue(6166, Configuration = TestProvName.AllSybase, ErrorMessage = "does not match with a table name or alias name")]
-		[ActiveIssue(6175, Configuration = TestProvName.AllOracle12, ErrorMessage = "Expected: property Count equal to 3")]
+		[ActiveIssue(6175, Configuration = TestProvName.AllOracle12, ErrorMessage = "Expected: property Count equal to 1")]
 		[Test]
 		public void DistinctCountOfAnonymousInHaving([DataSources] string context)
 		{
@@ -1055,7 +1082,7 @@ namespace Tests.Linq
 				where grp
 					.Select(x => new { x.ChildID })
 					.Distinct()
-					.Count() > 1
+					.Count() > 2
 				orderby grp.Key
 				select grp.Key;
 
@@ -1443,6 +1470,30 @@ namespace Tests.Linq
 					.Select(c => new { c.ParentID, c.ChildID, Name = Label(c.ParentID, c.ChildID) })
 					.Distinct());
 
+			// ParentID repeats, so these rows have duplicates to remove.
+			AssertQuery(
+				db.Child
+					.Select(c => new { c.ParentID, N = LastDigit(c.ParentID) })
+					.Distinct());
+
+			var parentCount = Child
+				.Select(c => c.ParentID)
+				.Distinct()
+				.Count();
+
+			db.Child
+				.Select(c => new { c.ParentID, N = LastDigit(c.ParentID) })
+				.Distinct()
+				.ToList()
+				.Count
+				.ShouldBe(parentCount);
+
+			db.Child
+				.Select(c => new { c.ParentID, Name = Label(c.ParentID) })
+				.Distinct()
+				.Count()
+				.ShouldBe(parentCount);
+
 			db.Child
 				.Select(c => new { c, N = LastDigit(c.ChildID) })
 				.Distinct()
@@ -1533,6 +1584,20 @@ namespace Tests.Linq
 			DigitRows(onClient.ToList(), r => r.ParentID, r => r.Digits)
 				.ShouldBe(DigitRows(expectedCorrelated, r => r.ParentID, r => r.Digits));
 
+			var association =
+				from p in db.Parent
+				select new
+				{
+					p.ParentID,
+					Digits = p.GrandChildren
+						.Select(g => LastDigit(g.GrandChildID))
+						.Distinct()
+						.ToList(),
+				};
+
+			DigitRows(association.ToList(), r => r.ParentID, r => r.Digits)
+				.ShouldBe(DigitRows(expectedCorrelated, r => r.ParentID, r => r.Digits));
+
 			var grouped =
 				from g in db.GrandChild
 				group g by g.ParentID into grp
@@ -1598,6 +1663,71 @@ namespace Tests.Linq
 					.Select(c => new { V = IsOdd(c.ChildID) ? new { c.ParentID } : null })
 					.Distinct()
 					.ToList());
+
+			AssertNotConverted(
+				() => db.Child
+					.Select(c => new { V = !IsOdd(c.ChildID) ? 1 : 2 })
+					.Distinct()
+					.ToList());
+
+			AssertNotConverted(
+				() => db.Child
+					.Select(c => new { V = IsOdd(c.ParentID) && IsOdd(c.ChildID) ? 1 : 2 })
+					.Distinct()
+					.ToList());
+
+			// The row holds what the call reads, and not the column it is compared with.
+			AssertNotConverted(
+				() => db.Child
+					.Select(c => new { c.ChildID, V = c.ParentID == LastDigit(c.ChildID) ? 1 : 2 })
+					.Distinct()
+					.ToList());
+		}
+
+		// A test left to the client that reads only what the row holds cannot make two rows equal or different.
+		[Test]
+		public void DistinctOfClientConditionOverRowColumns([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var local = 5;
+
+			AssertQuery(
+				db.Child
+					.Select(c => new { c.ParentID, V = IsOdd(c.ParentID) ? 1 : 2 })
+					.Distinct());
+
+			AssertQuery(
+				db.Child
+					.Select(c => new { c.ParentID, V = !IsOdd(c.ParentID) ? 1 : 2 })
+					.Distinct());
+
+			AssertQuery(
+				db.Child
+					.Select(c => new { c.ParentID, V = IsOdd(c.ParentID) || LastDigit(c.ParentID) == 4 ? 1 : 2 })
+					.Distinct());
+
+			AssertQuery(
+				db.Child
+					.Select(c => new { c.ParentID, V = c.ParentID == LastDigit(c.ParentID) ? 1 : 2 })
+					.Distinct());
+
+			// A value that reads no column is the same for every row.
+			AssertQuery(
+				db.Child
+					.Select(c => new { c.ParentID, Name = Label(local) })
+					.Distinct());
+
+			var parentCount = Child
+				.Select(c => c.ParentID)
+				.Distinct()
+				.Count();
+
+			db.Child
+				.Select(c => new { c.ParentID, V = IsOdd(c.ParentID) ? 1 : 2 })
+				.Distinct()
+				.Count()
+				.ShouldBe(parentCount);
 		}
 
 		sealed record Bucket(int Value);
@@ -1632,14 +1762,20 @@ namespace Tests.Linq
 				db.Child
 					.Select(c => ValueTuple.Create(c.ParentID, c.ChildID % 2))
 					.Distinct());
+		}
 
 #if !NETFRAMEWORK
+		[Test]
+		public void DistinctOfKeyValuePairFactoryMethod([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
 			AssertQuery(
 				db.Child
 					.Select(c => KeyValuePair.Create(c.ParentID, c.ChildID % 2))
 					.Distinct());
-#endif
 		}
+#endif
 
 		// The constructor of a scalar type is a call like any other: it is not a row of its arguments.
 		[Test]
@@ -1988,12 +2124,7 @@ namespace Tests.Linq
 				.Select(p => new { p.Value1, Kids = p.Children.Select(c => c.ChildID).ToList() })
 				.Distinct()
 				.Count()
-				.ShouldBe(
-					db.Parent
-						.Select(p => new { p.Value1, Kids = p.Children.Select(c => c.ChildID).ToList() })
-						.Distinct()
-						.ToList()
-						.Count);
+				.ShouldBe(Parent.Count());
 
 			// The columns an eager load reads stay DISTINCT columns when a later Select drops the collection.
 			AreEqual(

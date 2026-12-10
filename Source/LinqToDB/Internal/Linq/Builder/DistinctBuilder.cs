@@ -266,7 +266,7 @@ namespace LinqToDB.Internal.Linq.Builder
 					=> WalkTest(builder, unary.Operand, rowColumns, compared),
 
 				SqlPlaceholderExpression placeholder
-					=> !compared || rowColumns == null || rowColumns.Contains(placeholder.Sql) ? null : test,
+					=> !compared || rowColumns == null || rowColumns.Contains(placeholder.Sql) || QueryHelper.IsConstant(placeholder.Sql) ? null : test,
 
 				_ => WalkRow(builder, test, rowColumns ?? [], collect: false),
 			};
@@ -322,7 +322,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 				// Left as it is, the loaded entity is joined to the distinct rows. Read from the table, it is joined under
 				// the DISTINCT and its columns become DISTINCT columns.
-				if ((flags.IsSql() || flags.IsExpression()) && IsLoadedEntity(path))
+				if (IsLoadedEntity(path))
 					return path;
 
 				var corrected = SequenceHelper.CorrectExpression(path, this, Context);
