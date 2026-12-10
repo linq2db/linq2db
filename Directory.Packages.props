@@ -139,7 +139,7 @@
 
 		<!--GHSA-47j5-f64q-w7xc: first versions whose Identity.Core is patched; a shipped package's direct dependency must not be vulnerable-->
 		<PackageVersion Include="Microsoft.Extensions.Identity.Stores"                  Version="$(LegacyNetPackageLatest)"    Condition="'$(BandLatestForNuget)'=='' or '$(TargetFramework)'=='net10.0'" />
-		<PackageVersion Include="Microsoft.Extensions.Identity.Stores"                  Version="11.0.1"                       Condition="'$(TargetFramework)'=='net11.0'" />
+		<PackageVersion Include="Microsoft.Extensions.Identity.Stores"                  Version="11.0.1"                       Condition="'$(BandLatestForNuget)'!='' and '$(TargetFramework)'=='net11.0'" />
 	</ItemGroup>
 
 	<ItemGroup Label="LINQPad-only">
