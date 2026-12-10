@@ -37,7 +37,7 @@
 		<LegacyNetPackageVersion>10.0.0</LegacyNetPackageVersion>
 		<!--Same band, newest patch. For pins that must not sit on a known-vulnerable build - the floor
 		    release is routinely the one an advisory names - and for test-only packages.-->
-		<LegacyNetPackageLatest>10.0.15</LegacyNetPackageLatest>
+		<LegacyNetPackageLatest>10.0.16</LegacyNetPackageLatest>
 
 		<!--FSharp.Core floor for linq2db.FSharp, referenced from nuspec: the FSharp.Core the band's first SDK shipped
 		    with; net462/netstandard2.0 take the lowest supported band's, as $(LegacyNetPackageVersion) does.-->
@@ -136,8 +136,10 @@
 		<PackageVersion Include="Microsoft.Extensions.DependencyInjection"              Version="$(BandLatestForNuget)"        Condition="'$(BandLatestForNuget)'!=''" />
 		<PackageVersion Include="Microsoft.Extensions.Logging.Abstractions"             Version="$(LegacyNetPackageVersion)"   Condition="'$(BandLatestForNuget)'==''" />
 		<PackageVersion Include="Microsoft.Extensions.Logging.Abstractions"             Version="$(BandLatestForNuget)"        Condition="'$(BandLatestForNuget)'!=''" />
-		<PackageVersion Include="Microsoft.Extensions.Identity.Stores"                  Version="$(LegacyNetPackageVersion)"   Condition="'$(BandLatestForNuget)'==''" />
-		<PackageVersion Include="Microsoft.Extensions.Identity.Stores"                  Version="$(BandLatestForNuget)"        Condition="'$(BandLatestForNuget)'!=''" />
+
+		<!--GHSA-47j5-f64q-w7xc: first versions whose Identity.Core is patched; a shipped package's direct dependency must not be vulnerable-->
+		<PackageVersion Include="Microsoft.Extensions.Identity.Stores"                  Version="$(LegacyNetPackageLatest)"    Condition="'$(BandLatestForNuget)'=='' or '$(TargetFramework)'=='net10.0'" />
+		<PackageVersion Include="Microsoft.Extensions.Identity.Stores"                  Version="11.0.1"                       Condition="'$(TargetFramework)'=='net11.0'" />
 	</ItemGroup>
 
 	<ItemGroup Label="LINQPad-only">
