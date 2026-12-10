@@ -54,12 +54,11 @@ namespace LinqToDB.CodeModel
 			"select"  , "set"     , "unmanaged", "value"    , "var"      , "when"    , "where"  , "with"      , "yield",
 		};
 
-		// newer contextual words that are valid member names but not type names (CS9029, CS9056, CS9062, CS9306, CS9380;
-		// "union" starts a union declaration in C# 15), so they are written as verbatim identifiers only where a type name
-		// is written
+		// newer contextual words that are valid member names but not type names (CS9029, CS9056, CS9062, CS9306),
+		// so they are written as verbatim identifiers only where a type name is written
 		private static readonly HashSet<string> TypeNameKeyWords = new (StringComparer.Ordinal)
 		{
-			"closed", "extension", "file", "required", "scoped", "union",
+			"extension", "file", "required", "scoped",
 		};
 
 		// generate NRT annotations
