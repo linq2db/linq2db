@@ -27,12 +27,6 @@
 		</None>
 	</ItemGroup>
 
-	<!-- GHSA-jhxf-6qff-p2jg: Oracle.ManagedDataAccess 21.24.0 resolves a vulnerable System.Text.Json on netfx;
-	     newer frameworks supply it themselves -->
-	<ItemGroup Condition=" '$(TargetFramework)' == 'net462' ">
-		<PackageReference Include="System.Text.Json" />
-	</ItemGroup>
-
 	<ItemGroup Condition=" '$(TargetFramework)' != 'net462' ">
 		<FrameworkReference Include="Microsoft.AspNetCore.App" />
 
