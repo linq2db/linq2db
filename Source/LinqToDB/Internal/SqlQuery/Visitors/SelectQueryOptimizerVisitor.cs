@@ -3121,7 +3121,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 						{
 							ownSources ??= QueryHelper.EnumerateAccessibleSources(subQuery).ToList();
 
-							if (!IsNullPropagating(c.Expression, ownSources) && QueryHelper.IsDependsOn(selectQuery, c, [joinTable]))
+							if (!IsNullPropagating(c.Expression, ownSources, _providerFlags) && QueryHelper.IsDependsOn(selectQuery, c, [joinTable]))
 								(nullGuarded ??= []).Add(c);
 						}
 					}
@@ -3435,7 +3435,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 		// outer join over them. Follows the null-propagation rules of ReduceIsNullExpressionVisitor; a conditional
 		// qualifies when each branch it can take does. Anything not provably NULL there (a constant, an outer
 		// reference, a predicate, an impure function) is false.
-		bool IsNullPropagating(ISqlExpression expression, List<ISqlTableSource> ownSources)
+		internal static bool IsNullPropagating(ISqlExpression expression, List<ISqlTableSource> ownSources, SqlProviderFlags providerFlags)
 		{
 			if (expression.IsNullValue)
 				return true;
@@ -3446,42 +3446,42 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 				SqlCteTableField { Table:  { } table  } => ownSources.Contains(table,  QueryElement.ReferenceComparer),
 				SqlColumn        { Parent: { } parent } => ownSources.Contains(parent, QueryElement.ReferenceComparer),
 
-				SqlNullabilityExpression nullability => IsNullPropagating(nullability.SqlExpression, ownSources),
-				SqlCastExpression        cast        => IsNullPropagating(cast.Expression,          ownSources),
-				SqlUnaryExpression       unary       => IsNullPropagating(unary.Expr,               ownSources),
+				SqlNullabilityExpression nullability => IsNullPropagating(nullability.SqlExpression, ownSources, providerFlags),
+				SqlCastExpression        cast        => IsNullPropagating(cast.Expression,          ownSources, providerFlags),
+				SqlUnaryExpression       unary       => IsNullPropagating(unary.Expr,               ownSources, providerFlags),
 
 				SqlBinaryExpression { Operation: "+" or "-" or "*" or "/" or "%" or "&" } binary =>
-					IsNullPropagating(binary.Expr1, ownSources) || IsNullPropagating(binary.Expr2, ownSources),
+					IsNullPropagating(binary.Expr1, ownSources, providerFlags) || IsNullPropagating(binary.Expr2, ownSources, providerFlags),
 
 				// Oracle's `||` takes a NULL operand for the empty string: `NULL || 'a'` is 'a'
-				SqlBinaryExpression { Operation: "||" } binary when !_providerFlags.DoesProviderTreatsEmptyStringAsNull =>
-					IsNullPropagating(binary.Expr1, ownSources) || IsNullPropagating(binary.Expr2, ownSources),
+				SqlBinaryExpression { Operation: "||" } binary when !providerFlags.DoesProviderTreatsEmptyStringAsNull =>
+					IsNullPropagating(binary.Expr1, ownSources, providerFlags) || IsNullPropagating(binary.Expr2, ownSources, providerFlags),
 
-				SqlConcatExpression { PreserveNull: true } concat when !_providerFlags.DoesProviderTreatsEmptyStringAsNull =>
-					concat.Expressions.Any(e => IsNullPropagating(e, ownSources)),
+				SqlConcatExpression { PreserveNull: true } concat when !providerFlags.DoesProviderTreatsEmptyStringAsNull =>
+					concat.Expressions.Any(e => IsNullPropagating(e, ownSources, providerFlags)),
 
 				SqlConditionExpression condition =>
-					IsNullPropagating(condition.TrueValue, ownSources) && IsNullPropagating(condition.FalseValue, ownSources),
+					IsNullPropagating(condition.TrueValue, ownSources, providerFlags) && IsNullPropagating(condition.FalseValue, ownSources, providerFlags),
 
 				SqlCaseExpression caseExpression =>
-					caseExpression.Cases.All(c => IsNullPropagating(c.ResultExpression, ownSources))
-					&& (caseExpression.ElseExpression == null || IsNullPropagating(caseExpression.ElseExpression, ownSources)),
+					caseExpression.Cases.All(c => IsNullPropagating(c.ResultExpression, ownSources, providerFlags))
+					&& (caseExpression.ElseExpression == null || IsNullPropagating(caseExpression.ElseExpression, ownSources, providerFlags)),
 
 				SqlCoalesceExpression coalesce =>
-					coalesce.Expressions.All(e => IsNullPropagating(e, ownSources)),
+					coalesce.Expressions.All(e => IsNullPropagating(e, ownSources, providerFlags)),
 
 				SqlParameterizedExpressionBase { IsAggregate: false, IsPure: true, Parameters: var parameters } function =>
 					function.NullabilityType switch
 					{
-						ParametersNullabilityType.IfAnyParameterNullable       => parameters.Any(p => IsNullPropagating(p, ownSources)),
-						ParametersNullabilityType.IfAllParametersNullable      => parameters.Length > 0 && parameters.All(p => IsNullPropagating(p, ownSources)),
-						ParametersNullabilityType.SameAsFirstParameter         => parameters.Length > 0 && IsNullPropagating(parameters[0], ownSources),
-						ParametersNullabilityType.SameAsSecondParameter        => parameters.Length > 1 && IsNullPropagating(parameters[1], ownSources),
-						ParametersNullabilityType.SameAsThirdParameter         => parameters.Length > 2 && IsNullPropagating(parameters[2], ownSources),
-						ParametersNullabilityType.SameAsLastParameter          => parameters.Length > 0 && IsNullPropagating(parameters[^1], ownSources),
+						ParametersNullabilityType.IfAnyParameterNullable       => parameters.Any(p => IsNullPropagating(p, ownSources, providerFlags)),
+						ParametersNullabilityType.IfAllParametersNullable      => parameters.Length > 0 && parameters.All(p => IsNullPropagating(p, ownSources, providerFlags)),
+						ParametersNullabilityType.SameAsFirstParameter         => parameters.Length > 0 && IsNullPropagating(parameters[0], ownSources, providerFlags),
+						ParametersNullabilityType.SameAsSecondParameter        => parameters.Length > 1 && IsNullPropagating(parameters[1], ownSources, providerFlags),
+						ParametersNullabilityType.SameAsThirdParameter         => parameters.Length > 2 && IsNullPropagating(parameters[2], ownSources, providerFlags),
+						ParametersNullabilityType.SameAsLastParameter          => parameters.Length > 0 && IsNullPropagating(parameters[^1], ownSources, providerFlags),
 						ParametersNullabilityType.SameAsFirstOrSecondParameter =>
-							(parameters.Length > 0 && IsNullPropagating(parameters[0], ownSources))
-							|| (parameters.Length > 1 && IsNullPropagating(parameters[1], ownSources)),
+							(parameters.Length > 0 && IsNullPropagating(parameters[0], ownSources, providerFlags))
+							|| (parameters.Length > 1 && IsNullPropagating(parameters[1], ownSources, providerFlags)),
 						_ => false,
 					},
 

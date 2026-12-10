@@ -266,6 +266,14 @@ namespace LinqToDB.Internal.SqlProvider
 		protected static void ApplyUpdateTableComparison(SqlSearchCondition searchCondition,
 			SqlUpdateClause updateClause, ISqlNamedTable inQueryTable, DataOptions dataOptions)
 		{
+			ApplyUpdateTableComparison(searchCondition, null, updateClause, inQueryTable, dataOptions);
+		}
+
+		// Matches each target row to its row in the query (AddRowIdentityEqual). Without the query the outer-join exception
+		// (IsNullExtendedAllNullable) cannot be checked, so the NULL arm is applied.
+		static void ApplyUpdateTableComparison(SqlSearchCondition searchCondition, SelectQuery? query,
+			SqlUpdateClause updateClause, ISqlNamedTable inQueryTable, DataOptions dataOptions)
+		{
 			var compareKeys = inQueryTable.GetKeys(true);
 			var tableKeys   = updateClause.Table!.GetKeys(true);
 
@@ -273,12 +281,14 @@ namespace LinqToDB.Internal.SqlProvider
 
 			if (tableKeys != null && compareKeys != null)
 			{
+				var keepComparison = query != null && IsNullExtendedAllNullable(query, inQueryTable, compareKeys);
+
 				for (var i = 0; i < tableKeys.Count; i++)
 				{
 					var tableKey = tableKeys[i];
 
 					found = true;
-					searchCondition.AddEqual(tableKey, compareKeys[i], dataOptions.LinqOptions.CompareNulls);
+					AddRowIdentityEqual(searchCondition, tableKey, compareKeys[i], dataOptions.LinqOptions.CompareNulls, keepComparison);
 				}
 			}
 
@@ -286,9 +296,40 @@ namespace LinqToDB.Internal.SqlProvider
 				throw new LinqToDBException("Could not generate update statement.");
 		}
 
+		// True when an outer join in the query can NULL-extend the table and none of its key columns is non-nullable: a
+		// NULL-extended row then has a NULL in every key, and the NULL arm would pair it with a target row of all NULLs.
+		static bool IsNullExtendedAllNullable(SelectQuery query, ISqlTableSource table, IEnumerable<ISqlExpression> keys)
+		{
+			return NullabilityContext.GetContext(query).CanBeNullSource(table) == true
+				&& keys.All(static k => k.CanBeNullable(NullabilityContext.NonQuery));
+		}
+
+		// Matches a target row to its own copy: on its primary key, which keeps `=`, or on every column of a keyless one, where
+		// NULLs must compare as equal whatever compareNulls says. CompareNulls.LikeSql and LikeSqlExceptParameters leave `=`
+		// as it is, so that case is spelled out. keepComparison (IsNullExtendedAllNullable) leaves it as compareNulls makes it.
+		static void AddRowIdentityEqual(SqlSearchCondition searchCondition, ISqlExpression left, ISqlExpression right, CompareNulls compareNulls, bool keepComparison)
+		{
+			if (!keepComparison
+				&& compareNulls != CompareNulls.LikeClr
+				&& left  is not SqlField { IsPrimaryKey: true }
+				&& right is not SqlField { IsPrimaryKey: true }
+				&& (left.CanBeNullable(NullabilityContext.NonQuery) || right.CanBeNullable(NullabilityContext.NonQuery)))
+			{
+				searchCondition.Add(new SqlSearchCondition(true)
+					.Add(new SqlPredicate.ExprExpr(left, SqlPredicate.Operator.Equal, right, null))
+					.AddAnd(sc => sc
+						.Add(new SqlPredicate.IsNull(left, false))
+						.Add(new SqlPredicate.IsNull(right, false))));
+			}
+			else
+			{
+				searchCondition.AddEqual(left, right, compareNulls);
+			}
+		}
+
 		protected static void ApplyUpdateTableComparison(SelectQuery updateQuery, SqlUpdateClause updateClause, ISqlNamedTable inQueryTable, DataOptions dataOptions)
 		{
-			ApplyUpdateTableComparison(updateQuery.Where.EnsureConjunction(), updateClause, inQueryTable, dataOptions);
+			ApplyUpdateTableComparison(updateQuery.Where.EnsureConjunction(), updateQuery, updateClause, inQueryTable, dataOptions);
 		}
 
 		protected virtual SqlUpdateStatement BasicCorrectUpdate(SqlUpdateStatement statement, DataOptions dataOptions, bool wrapForOutput)
@@ -345,6 +386,8 @@ namespace LinqToDB.Internal.SqlProvider
 
 						var sc    = new SqlSearchCondition();
 
+						var keepComparison = IsNullExtendedAllNullable(statement.SelectQuery, updateTable, keys);
+
 						for (var index = 0; index < keys.Count; index++)
 						{
 							var originalField = keys[index];
@@ -356,7 +399,7 @@ namespace LinqToDB.Internal.SqlProvider
 
 							var originalColumn = keysColumns[index];
 
-							sc.AddEqual((ISqlExpression)newField, originalColumn, dataOptions.LinqOptions.CompareNulls);
+							AddRowIdentityEqual(sc, (ISqlExpression)newField, originalColumn, dataOptions.LinqOptions.CompareNulls, keepComparison);
 						}
 
 						if (!SqlProviderFlags.IsUpdateFromSupported)
@@ -909,8 +952,11 @@ namespace LinqToDB.Internal.SqlProvider
 					throw new LinqToDBException("Could not generate comparison between tables.");
 				}
 
+				// A keyless target's nullable columns get the NULL arm in every mode, except where IsNullExtendedAllNullable keeps `=`
+				var keepComparison = IsNullExtendedAllNullable(deleteStatement.SelectQuery, table, tableKeys);
+
 				for (var i = 0; i < tableKeys.Count; i++)
-					wsc.AddEqual(copyKeys[i], tableKeys[i], CompareNulls.LikeSql);
+					AddRowIdentityEqual(wsc, copyKeys[i], tableKeys[i], CompareNulls.LikeSql, keepComparison);
 
 				newDeleteStatement.SelectQuery.From.Table(copy).Where.SearchCondition.AddExists(deleteStatement.SelectQuery);
 				newDeleteStatement.With = deleteStatement.With;
@@ -1205,18 +1251,23 @@ namespace LinqToDB.Internal.SqlProvider
 			if (!tableSource.Joins.TrueForAll(IsLiftableJoin))
 				return false;
 
+			if (!AreMovedValuesNullWithoutMatch(updateStatement, tableSource))
+				return false;
+
 			// Build a correlated subquery from the outer joins. The first join is folded into
 			// `FROM <table> WHERE <cond>`, deliberately dropping its `JoinType`: the subquery is
 			// consumed as a *scalar* SET expression, and a scalar subquery returning zero rows
-			// yields NULL — which matches LEFT/OUTER-APPLY "no match" semantics. Subsequent
-			// joins keep their original JoinType (they compose against the first table).
+			// yields NULL. That matches LEFT/OUTER-APPLY "no match" semantics only for a value
+			// that is NULL on the NULL-extended row, so AreMovedValuesNullWithoutMatch above keeps
+			// any other value out of the fold. Subsequent joins keep their original JoinType (they
+			// compose against the first table), so they find no row either when the first one does not.
 			//
 			// For `(JoinType.Inner | JoinType.CrossApply) && IsSubqueryExpression`, the original
 			// INNER / CROSS APPLY semantics would filter the outer UPDATE row when no match
 			// exists — but after this rewrite the outer UPDATE row is kept and the setter becomes
 			// NULL. This is tolerated because `IsSubqueryExpression` joins are synthesized from
 			// subquery-in-expression LINQ which, combined with the `IsLimitedToOneRecord` check
-			// above, acts as the same "at most one row" scalar-subquery contract — callers
+			// in IsLiftableJoin, acts as the same "at most one row" scalar-subquery contract — callers
 			// expecting this shape treat NULL-on-no-match as equivalent to the original behavior.
 			// TODO: revisit if the `IsSubqueryExpression` upstream contract ever relaxes to
 			// allow shapes that could produce zero rows without a compensating `DefaultIfEmpty`.
@@ -1263,6 +1314,63 @@ namespace LinqToDB.Internal.SqlProvider
 			OptimizeQueries(updateStatement, updateStatement, dataOptions, mappingSchema, new EvaluationContext());
 
 			return true;
+		}
+
+		// TryMoveUpdateToSubQuery folds the first join into the WHERE of its correlated subquery, so when a LEFT / OUTER APPLY
+		// first join finds no row the subquery is empty and every value moved into it becomes NULL. That is the outer join's
+		// own result only for a value that is NULL on the NULL-extended row of the first join's sources - not for a fallback
+		// to the target or to a constant (`c != null ? c.A : x.A`, `c.A ?? "none"`), nor for a read of a later join, which
+		// would have found its row (#6241, #6421). The values checked are the ones ProcessUpdateItemsWithRows /
+		// ProcessUpdateItemsWithoutRows move into the subquery.
+		bool AreMovedValuesNullWithoutMatch(SqlUpdateStatement updateStatement, SqlTableSource tableSource)
+		{
+			var firstJoin = tableSource.Joins[0];
+
+			if (firstJoin.JoinType is not (JoinType.Left or JoinType.OuterApply))
+				return true;
+
+			var target     = updateStatement.Update.Table!;
+			var ownSources = QueryHelper.EnumerateAccessibleSources(firstJoin.Table).ToList();
+
+			foreach (var item in updateStatement.Update.Items)
+			{
+				if (item.Expression is not { } expression)
+					continue;
+
+				expression = UnwrapUpdateColumn(expression);
+
+				// a setter that reads no source but the target stays outside the subquery
+				if (!IsDependedExceptedSource(expression, target))
+					continue;
+
+				IEnumerable<ISqlExpression> values = (item.Column, expression) switch
+				{
+					(SqlRowExpression, SqlRowExpression row) => row.Values,
+					(SqlRowExpression, SelectQuery query)    => query.Select.Columns.Select(static c => c.Expression),
+					_                                        => [expression],
+				};
+
+				foreach (var value in values)
+				{
+					var unwrapped = UnwrapUpdateColumn(value);
+
+					if (IsDependedExceptedSource(unwrapped, target)
+						&& !SelectQueryOptimizerVisitor.IsNullPropagating(unwrapped, ownSources, SqlProviderFlags))
+					{
+						return false;
+					}
+				}
+			}
+
+			return true;
+
+			ISqlExpression UnwrapUpdateColumn(ISqlExpression expression)
+			{
+				while (expression is SqlColumn column && ReferenceEquals(column.Parent, updateStatement.SelectQuery))
+					expression = column.Expression;
+
+				return expression;
+			}
 		}
 
 		void ProcessUpdateItemsWithoutRows(SqlUpdateStatement updateStatement, SelectQuery subquery, Dictionary<IQueryElement, IQueryElement>? replaceTree)
@@ -1661,12 +1769,14 @@ namespace LinqToDB.Internal.SqlProvider
 		}
 
 		// True when a join's source is safe to lift into a scalar subquery. Accepts:
-		//   - OuterApply / Left: "no match → NULL" semantics match a scalar subquery.
+		//   - OuterApply / Left: a scalar subquery gives NULL where the join finds no row, which
+		//     matches the join for values that are NULL on its NULL-extended row; TryMoveUpdateToSubQuery
+		//     checks the others (AreMovedValuesNullWithoutMatch).
 		//   - Inner / CrossApply && IsSubqueryExpression: synthesized from subquery-in-expression
 		//     LINQ (FirstSingleContext.CreateJoin uses CrossApply for non-weak Single/First and
 		//     OuterApply for the *OrDefault variants; both receive IsSubqueryExpression=true).
 		//     The IsLimitedToOneRecord bound makes the "drop outer row on no match" divergence
-		//     benign — see the long comment in TryMoveUpdateToSubQuery below.
+		//     benign — see the long comment in TryMoveUpdateToSubQuery above.
 		static bool IsLiftableJoin(SqlJoinedTable join)
 		{
 			var typeOk = join.JoinType is JoinType.OuterApply or JoinType.Left

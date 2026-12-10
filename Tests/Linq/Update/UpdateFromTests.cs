@@ -668,6 +668,364 @@ namespace Tests.xUpdate
 			records[2].LastName.ShouldBe("ThirdFairy");
 		}
 
+		static readonly UpdateSubquerySourceTable[] UnmatchedSourceData =
+		[
+			new UpdateSubquerySourceTable { Id = 1, FirstName = "FirstTooth",  LastName = "FirstFairy"  },
+			new UpdateSubquerySourceTable { Id = 2, FirstName = "SecondTooth", LastName = null          },
+			new UpdateSubquerySourceTable { Id = 3, FirstName = "ThirdTooth",  LastName = "ThirdFairy"  },
+		];
+
+		static string[] DumpSourceTable(ITable<UpdateSubquerySourceTable> table)
+		{
+			return table
+				.OrderBy(x => x.Id)
+				.ToList()
+				.Select(x => $"{x.FirstName ?? "-"}:{x.LastName ?? "-"}")
+				.ToArray();
+		}
+
+		// Row 3 has no Id 4 neighbour: its setter falls back to the row's own value. SQL CE rejects the statement; DuckDB
+		// rejects the correlated LEFT JOIN (#6637).
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6241")]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", ProviderName.SqlCe, ErrorMessage = "error parsing the query")]
+		[ThrowsForProvider("DuckDB.NET.Data.DuckDBException", TestProvName.AllDuckDB, ErrorMessage = "Not implemented Error: Non-inner join on correlated columns not supported")]
+		public void UpdateFromSubqueryScalarCorrelatedValueKeepsUnmatched([DataSources] string context)
+		{
+			using var db          = GetDataContext(context);
+			using var sourceTable = db.CreateLocalTable(UnmatchedSourceData);
+
+			sourceTable
+				.Where(x => x.Id == 1 || x.Id == 3)
+				.Set(
+					x => x.FirstName,
+					x => (
+						from s in db.SelectQuery(() => 1)
+						from canChange in sourceTable
+							.Where(t => t.Id == x.Id + 1)
+							.DefaultIfEmpty()
+						select canChange != null ? canChange.FirstName : x.FirstName
+					)
+					.Single())
+				.Update();
+
+			DumpSourceTable(sourceTable)
+				.ShouldBe(["SecondTooth:FirstFairy", "SecondTooth:-", "ThirdTooth:ThirdFairy"]);
+		}
+
+		public enum LeftJoinSetterFallback
+		{
+			CoalesceToTarget,
+			Constant,
+			Concat,
+			SecondJoin,
+		}
+
+		// Each setter computes a value that is not NULL when the first LEFT JOIN finds no row: row 3 has no Id 4 neighbour,
+		// row 1 has one. SecondJoin reads a second LEFT JOIN that finds Id 2 for row 3. SQL CE rejects the statement.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6421")]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", ProviderName.SqlCe, ErrorMessage = "error parsing the query")]
+		public void UpdateFromLeftJoinKeepsSetterValueWithoutMatch([DataSources] string context, [Values] LeftJoinSetterFallback fallback)
+		{
+			using var db          = GetDataContext(context);
+			using var sourceTable = db.CreateLocalTable(UnmatchedSourceData);
+
+			var query =
+				from x in sourceTable
+				from a in sourceTable.LeftJoin(a => a.Id == x.Id + 1)
+				where x.Id == 1 || x.Id == 3
+				select new { x, a };
+
+			switch (fallback)
+			{
+				case LeftJoinSetterFallback.CoalesceToTarget:
+				{
+					query
+						.Set(r => r.x.FirstName, r => r.a.FirstName ?? r.x.FirstName)
+						.Set(r => r.x.LastName,  r => r.a.LastName  ?? r.x.LastName)
+						.Update();
+					break;
+				}
+
+				case LeftJoinSetterFallback.Constant:
+				{
+					query
+						.Set(r => r.x.FirstName, r => r.a != null ? r.a.FirstName : "none")
+						.Update();
+					break;
+				}
+
+				case LeftJoinSetterFallback.Concat:
+				{
+					query
+						.Set(r => r.x.LastName, r => r.a.FirstName + "!")
+						.Update();
+					break;
+				}
+
+				case LeftJoinSetterFallback.SecondJoin:
+				{
+					var twoJoins =
+						from x in sourceTable
+						from a in sourceTable.LeftJoin(a => a.Id == x.Id + 1)
+						from b in sourceTable.LeftJoin(b => b.Id == x.Id - 1)
+						where x.Id == 1 || x.Id == 3
+						select new { x, a, b };
+
+					twoJoins
+						.Set(r => r.x.LastName, r => r.a.FirstName ?? r.b.FirstName)
+						.Update();
+					break;
+				}
+			}
+
+			// ASE stores the empty string the NULL operand becomes as a single space
+			var emptyConcat = context.IsAnyOf(TestProvName.AllSybase) ? " !" : "!";
+
+			string[] expected = fallback switch
+			{
+				LeftJoinSetterFallback.CoalesceToTarget => ["SecondTooth:FirstFairy", "SecondTooth:-", "ThirdTooth:ThirdFairy"],
+				LeftJoinSetterFallback.Constant         => ["SecondTooth:FirstFairy", "SecondTooth:-", "none:ThirdFairy"],
+				LeftJoinSetterFallback.Concat           => ["FirstTooth:SecondTooth!", "SecondTooth:-", $"ThirdTooth:{emptyConcat}"],
+				_                                       => ["FirstTooth:SecondTooth", "SecondTooth:-", "ThirdTooth:SecondTooth"],
+			};
+
+			DumpSourceTable(sourceTable)
+				.ShouldBe(expected);
+		}
+
+		[Table]
+		sealed class UpdateKeylessTarget
+		{
+			[Column] public int     Id        { get; set; }
+			[Column] public string? FirstName { get; set; }
+			[Column] public string? LastName  { get; set; }
+		}
+
+		// A keyless target is matched to its own row on every column, NULLs included, under every CompareNulls mode: row 1
+		// has a NULL there and a neighbour, row 3 has neither, and the two Id 5 rows differ only by a NULL. SQL CE rejects
+		// the statement. YDB is left out: it needs a primary key on every table, and this target must have none.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6421")]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", ProviderName.SqlCe, ErrorMessage = "error parsing the query")]
+		public void UpdateFromLeftJoinKeylessTargetRowWithNull([DataSources(TestProvName.AllYdb)] string context, [Values] CompareNulls compareNulls)
+		{
+			using var db          = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+			using var sourceTable = db.CreateLocalTable(UnmatchedSourceData);
+			using var targets     = db.CreateLocalTable(
+			[
+				new UpdateKeylessTarget { Id = 1, FirstName = "One",   LastName = null },
+				new UpdateKeylessTarget { Id = 3, FirstName = "Three", LastName = "B"  },
+				new UpdateKeylessTarget { Id = 5, FirstName = "P",     LastName = null },
+				new UpdateKeylessTarget { Id = 5, FirstName = "P",     LastName = "B"  },
+			]);
+
+			var query =
+				from x in targets
+				from a in sourceTable.LeftJoin(a => a.Id == x.Id + 1)
+				select new { x, a };
+
+			query
+				.Set(r => r.x.FirstName, r => r.a.FirstName ?? r.x.LastName)
+				.Update();
+
+			var records = targets
+				.ToList()
+				.Select(x => $"{x.Id}:{x.FirstName ?? "-"}:{x.LastName ?? "-"}")
+				.OrderBy(x => x, StringComparer.Ordinal)
+				.ToArray();
+
+			records.ShouldBe(["1:SecondTooth:-", "3:B:B", "5:-:-", "5:B:B"]);
+		}
+
+		// The same keyless match with the target second in FROM: the later join reads it, so the target is joined back to
+		// its own rows. YDB is left out, as above.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6421")]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", ProviderName.SqlCe, ErrorMessage = "error parsing the query")]
+		public void UpdateFromJoinedKeylessTargetRowWithNull([DataSources(TestProvName.AllYdb)] string context, [Values] CompareNulls compareNulls)
+		{
+			using var db          = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+			using var sourceTable = db.CreateLocalTable(UnmatchedSourceData);
+			using var targets     = db.CreateLocalTable(
+			[
+				new UpdateKeylessTarget { Id = 1, FirstName = "One",   LastName = null },
+				new UpdateKeylessTarget { Id = 3, FirstName = "Three", LastName = "B"  },
+			]);
+
+			var query =
+				from s in sourceTable
+				from x in targets.InnerJoin(x => x.Id == s.Id)
+				from a in sourceTable.LeftJoin(a => a.Id == x.Id + 1)
+				select new { x, a };
+
+			query
+				.Set(r => r.x.FirstName, r => r.a.FirstName ?? r.x.LastName)
+				.Update();
+
+			var records = targets
+				.ToList()
+				.Select(x => $"{x.Id}:{x.FirstName ?? "-"}:{x.LastName ?? "-"}")
+				.OrderBy(x => x, StringComparer.Ordinal)
+				.ToArray();
+
+			records.ShouldBe(["1:SecondTooth:-", "3:B:B"]);
+		}
+
+		// The same keyless match under DISTINCT, which keeps the target out of a plain UPDATE: it is joined back to its own
+		// rows. Access rejects the statement; ClickHouse is sent an UPDATE it cannot parse, where the other shapes get the
+		// correlated-update error. YDB is left out, as above.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6421")]
+		[ActiveIssue(6641, Configuration = ProviderName.ClickHouseDriver, ErrorTypeName = "ClickHouse.Driver.ClickHouseServerException", ErrorMessage = "Syntax error")]
+		[ActiveIssue(6641, Configuration = ProviderName.ClickHouseOctonica, ErrorTypeName = "Octonica.ClickHouseClient.Exceptions.ClickHouseServerException", ErrorMessage = "Syntax error")]
+		[ActiveIssue(6641, Configuration = ProviderName.ClickHouseMySql, ErrorTypeName = "MySqlConnector.MySqlException", ErrorMessage = "Syntax error")]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", ProviderName.SqlCe, ErrorMessage = "error parsing the query")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = "updateable query")]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = "updateable query")]
+		public void UpdateFromDistinctKeylessTargetRowWithNull([DataSources(TestProvName.AllYdb)] string context, [Values] CompareNulls compareNulls)
+		{
+			using var db          = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+			using var sourceTable = db.CreateLocalTable(UnmatchedSourceData);
+			using var targets     = db.CreateLocalTable(
+			[
+				new UpdateKeylessTarget { Id = 1, FirstName = "One",   LastName = null },
+				new UpdateKeylessTarget { Id = 3, FirstName = "Three", LastName = "B"  },
+			]);
+
+			var query =
+				from x in targets
+				from a in sourceTable.LeftJoin(a => a.Id == x.Id + 1)
+				select new { x, a };
+
+			query
+				.Distinct()
+				.Set(r => r.x.FirstName, r => r.a.FirstName ?? r.x.LastName)
+				.Update();
+
+			var records = targets
+				.ToList()
+				.Select(x => $"{x.Id}:{x.FirstName ?? "-"}:{x.LastName ?? "-"}")
+				.OrderBy(x => x, StringComparer.Ordinal)
+				.ToArray();
+
+			records.ShouldBe(["1:SecondTooth:-", "3:B:B"]);
+		}
+
+		[Table]
+		sealed class UpdateAllNullableTarget
+		{
+			[Column] public int?    Id   { get; set; }
+			[Column] public string? Name { get; set; }
+		}
+
+		// The target on the NULL-extended side of a LEFT JOIN, every column nullable: parent 1 finds its row, which is
+		// updated; parent 2 finds none, and the all-NULL row must not stand in for that missing row. The LikeSql modes only:
+		// under LikeClr the WHERE EXISTS rewrite (Oracle, DB2, Firebird, SAP HANA) updates that row, as it does on master.
+		// YDB is left out, as above.
+		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
+		public void UpdateOuterJoinedKeylessTargetKeepsAllNullRow(
+			[DataSources(TestProvName.AllYdb)]                                    string       context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
+		{
+			using var db      = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+			using var targets = db.CreateLocalTable(
+			[
+				new UpdateAllNullableTarget { Id = null, Name = null },
+				new UpdateAllNullableTarget { Id = 1,    Name = "B"  },
+			]);
+
+			var query =
+				from p in db.Parent
+				from t in targets.LeftJoin(t => t.Id == p.ParentID)
+				where p.ParentID == 1 || p.ParentID == 2
+				select t;
+
+			query
+				.Set(t => t.Name, "x")
+				.Update();
+
+			var records = targets
+				.ToList()
+				.Select(t => $"{t.Id?.ToString() ?? "-"}:{t.Name ?? "-"}")
+				.OrderBy(x => x, StringComparer.Ordinal)
+				.ToArray();
+
+			records.ShouldBe(["-:-", "1:x"]);
+		}
+
+		// The same under DISTINCT, which keeps the target out of a plain UPDATE: it is joined back to its own rows. The LikeSql
+		// modes only: under LikeClr that match takes the all-NULL row for the missing one on every provider, as on master.
+		// Access rejects the statement; ClickHouse is sent one it cannot parse. YDB is left out, as above.
+		[Test]
+		[ActiveIssue(6641, Configuration = ProviderName.ClickHouseDriver, ErrorTypeName = "ClickHouse.Driver.ClickHouseServerException", ErrorMessage = "Syntax error")]
+		[ActiveIssue(6641, Configuration = ProviderName.ClickHouseOctonica, ErrorTypeName = "Octonica.ClickHouseClient.Exceptions.ClickHouseServerException", ErrorMessage = "Syntax error")]
+		[ActiveIssue(6641, Configuration = ProviderName.ClickHouseMySql, ErrorTypeName = "MySqlConnector.MySqlException", ErrorMessage = "Syntax error")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = "updateable query")]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = "updateable query")]
+		public void UpdateOuterJoinedDistinctKeylessTargetKeepsAllNullRow(
+			[DataSources(TestProvName.AllYdb)]                                    string       context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
+		{
+			using var db      = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+			using var targets = db.CreateLocalTable(
+			[
+				new UpdateAllNullableTarget { Id = null, Name = null },
+				new UpdateAllNullableTarget { Id = 1,    Name = "B"  },
+			]);
+
+			var query =
+				from p in db.Parent
+				from t in targets.LeftJoin(t => t.Id == p.ParentID)
+				where p.ParentID == 1 || p.ParentID == 2
+				select t;
+
+			query
+				.Distinct()
+				.Set(t => t.Name, "x")
+				.Update();
+
+			var records = targets
+				.ToList()
+				.Select(t => $"{t.Id?.ToString() ?? "-"}:{t.Name ?? "-"}")
+				.OrderBy(x => x, StringComparer.Ordinal)
+				.ToArray();
+
+			records.ShouldBe(["-:-", "1:x"]);
+		}
+
+		// A setter that is NULL whenever the LEFT JOIN finds no row keeps the correlated SET subquery: no WHERE EXISTS on
+		// the providers that rewrite UPDATE FROM through it. SQL CE rejects the statement.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6421")]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", ProviderName.SqlCe, ErrorMessage = "error parsing the query")]
+		public void UpdateFromLeftJoinNullPropagatingSettersKeepFold([DataSources] string context)
+		{
+			using var db          = GetDataContext(context);
+			using var sourceTable = db.CreateLocalTable(UnmatchedSourceData);
+
+			var query =
+				from x in sourceTable
+				from a in sourceTable.LeftJoin(a => a.Id == x.Id + 1)
+				where x.Id == 1 || x.Id == 3
+				select new { x, a };
+
+			query
+				.Set(r => r.x.FirstName, r => r.a.FirstName)
+				.Set(r => r.x.LastName,  r => r.a.FirstName!.ToUpper())
+				.Update();
+
+			if (context.IsAnyOf(TestProvName.AllOracle, TestProvName.AllFirebird, TestProvName.AllDB2, TestProvName.AllSapHana, TestProvName.AllSybase))
+				LastQuery!.ShouldNotContain("EXISTS");
+
+			DumpSourceTable(sourceTable)
+				.ShouldBe(["SecondTooth:SECONDTOOTH", "SecondTooth:-", "-:-"]);
+		}
+
 		[Obsolete("Remove test after API removed")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/2330")]
 		[ThrowsRequiresCorrelatedSubquery(simple: true)]
