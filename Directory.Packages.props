@@ -283,9 +283,10 @@
 		<PackageVersion Include="OpenTelemetry.Exporter.Console"                        Version="$(OpenTelemetryVersion)"      />
 		<PackageVersion Include="System.Runtime.InteropServices.RuntimeInformation"     Version="4.3.0"                        />
 
-		<PackageVersion Include="Microsoft.AspNetCore.Components.WebAssembly"           Version="$(Net10Latest)"               />
-		<PackageVersion Include="Microsoft.AspNetCore.Components.WebAssembly.Server"    Version="$(Net10Latest)"               />
-		<PackageVersion Include="Microsoft.AspNetCore.Components.WebAssembly.DevServer" Version="$(Net10Latest)"               />
+		<!--GHSA-rqwp-67g9-2w53: first versions whose Components.Forms takes a patched Microsoft.Extensions.Validation-->
+		<PackageVersion Include="Microsoft.AspNetCore.Components.WebAssembly"           Version="$(LegacyNetPackageLatest)"    />
+		<PackageVersion Include="Microsoft.AspNetCore.Components.WebAssembly.Server"    Version="$(LegacyNetPackageLatest)"    />
+		<PackageVersion Include="Microsoft.AspNetCore.Components.WebAssembly.DevServer" Version="$(LegacyNetPackageLatest)"    />
 	</ItemGroup>
 
 	<ItemGroup Label="Compat">
