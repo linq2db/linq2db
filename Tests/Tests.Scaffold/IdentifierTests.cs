@@ -100,7 +100,7 @@ namespace Tests.Scaffold
 
 		// newer contextual keywords that are not valid as a C# type name, so they are written as verbatim identifiers
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6486")]
-		public void LowerCaseContextualKeywordClassNames([Values("file", "scoped", "required", "extension", "union", "closed")] string name)
+		public void LowerCaseContextualKeywordClassNames([Values("file", "scoped", "required", "extension", "closed", "union")] string name)
 		{
 			var schema = ProviderProfile.SQLite.CreateSchema();
 			schema.AddTable(name, [Col("Id", "int")], primaryKey: ["Id"]);
@@ -116,6 +116,32 @@ namespace Tests.Scaffold
 
 			code.ShouldContain("class @" + name);
 			code.ShouldNotContain("CS8981");
+		}
+
+		// the same words are valid member names, so columns keep their names as they are
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6486")]
+		public void ContextualKeywordColumnNames()
+		{
+			var schema = ProviderProfile.SQLite.CreateSchema();
+			schema.AddTable(
+				"Data",
+				[Col("Id", "int"), Col("file", "int"), Col("scoped", "int"), Col("required", "int"), Col("extension", "int"), Col("closed", "int"), Col("union", "int")],
+				primaryKey: ["Id"]);
+
+			var model = ScaffoldHarness.Build(
+				nameof(ContextualKeywordColumnNames),
+				ScaffoldLanguage.CSharp,
+				ProviderProfile.SQLite,
+				schema,
+				RawNames);
+
+			var code = model.Source.Code;
+
+			foreach (var name in new[] { "file", "scoped", "required", "extension", "closed", "union" })
+			{
+				code.ShouldContain(" " + name + " ");
+				code.ShouldNotContain("@" + name);
+			}
 		}
 
 		[Test]
