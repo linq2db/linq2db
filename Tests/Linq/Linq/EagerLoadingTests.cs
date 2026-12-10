@@ -1261,6 +1261,7 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
+		// SQLite only: the defect is in the expression build passes, not in any provider's SQL.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6643")]
 		public void AssociationFilterIsNullOrWhiteSpace([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
@@ -1286,12 +1287,15 @@ namespace Tests.Linq
 				select new
 				{
 					m.Id1,
-					Details = m.Details.Where(d => !string.IsNullOrWhiteSpace(d.DetailValue)).ToList()
+					Details = m.Details
+						.Where(d => !string.IsNullOrWhiteSpace(d.DetailValue))
+						.ToList()
 				};
 
 			AssertQuery(query);
 		}
 
+		// SQLite only: the defect is in the expression build passes, not in any provider's SQL.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6643")]
 		public void AssociationFilterSqlLike([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
@@ -1305,7 +1309,9 @@ namespace Tests.Linq
 				.Select(m => new
 				{
 					m.Id1,
-					Details = m.Details.Where(d => Sql.Like(d.DetailValue, "%1")).ToList()
+					Details = m.Details
+						.Where(d => Sql.Like(d.DetailValue, "%1"))
+						.ToList()
 				})
 				.ToList();
 
@@ -1316,7 +1322,7 @@ namespace Tests.Linq
 				.ToArray();
 
 			var expected = detailRecords
-				.Where(d => d.DetailValue!.EndsWith("1", StringComparison.Ordinal))
+				.Where(d => d.DetailValue!.EndsWith('1'))
 				.Select(d => (Id1: d.MasterId!.Value, d.DetailId))
 				.OrderBy(p => p.DetailId)
 				.ToArray();

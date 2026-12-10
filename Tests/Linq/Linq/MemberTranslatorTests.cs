@@ -160,22 +160,38 @@ namespace Tests.Linq
 				.Select(m => new
 				{
 					m.Id,
-					ByOuter  = table.Where(o => m.Value.Contains("amp", StringComparison.OrdinalIgnoreCase)).Select(o => o.Id).ToList(),
-					ByLoaded = table.Where(o => o.Value.Contains("amp", StringComparison.OrdinalIgnoreCase)).Select(o => o.Id).ToList(),
+					ByOuter  = table
+						.Where(o => m.Value.Contains("amp", StringComparison.OrdinalIgnoreCase))
+						.Select(o => o.Id)
+						.ToList(),
+					ByLoaded = table
+						.Where(o => o.Value.Contains("amp", StringComparison.OrdinalIgnoreCase))
+						.Select(o => o.Id)
+						.ToList(),
 				})
 				.ToList()
 				.OrderBy(r => r.Id)
 				.ToList();
 
-			result.Select(r => r.Id).ShouldBe(new[] { 1, 2, 3 });
+			result
+				.Select(r => r.Id)
+				.ShouldBe(new[] { 1, 2, 3 });
 
 			result[0].ByOuter.ShouldBeEmpty();
-			result[1].ByOuter.OrderBy(id => id).ShouldBe(new[] { 1, 2, 3 });
-			result[2].ByOuter.OrderBy(id => id).ShouldBe(new[] { 1, 2, 3 });
+
+			result[1].ByOuter
+				.OrderBy(id => id)
+				.ShouldBe(new[] { 1, 2, 3 });
+
+			result[2].ByOuter
+				.OrderBy(id => id)
+				.ShouldBe(new[] { 1, 2, 3 });
 
 			foreach (var r in result)
 			{
-				r.ByLoaded.OrderBy(id => id).ShouldBe(new[] { 2, 3 });
+				r.ByLoaded
+					.OrderBy(id => id)
+					.ShouldBe(new[] { 2, 3 });
 			}
 		}
 	}
