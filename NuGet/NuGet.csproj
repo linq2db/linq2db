@@ -17,6 +17,8 @@
 		<PackageReference Include="Humanizer.Core" />
 		<PackageReference Include="FirebirdSql.Data.FirebirdClient" />
 		<PackageReference Include="Oracle.ManagedDataAccess" />
+		<!--GHSA-jhxf-6qff-p2jg: transitive vulnerable package (via Oracle.ManagedDataAccess): the T4 packages bundle it in tools/-->
+		<PackageReference Include="System.Text.Json" />
 		<PackageReference Include="Npgsql" />
 		<PackageReference Include="System.Data.SQLite" />
 		<PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" GeneratePathProperty="true" />
