@@ -822,10 +822,8 @@ namespace Tests.xUpdate
 				.ShouldBe(["1:1:False:True:-", "2:2:True:False:Duplicate found", "3:3:False:True:-"]);
 		}
 
-		// PostgreSQL 9.5+ (multi-column UPDATE ... = (SELECT ...)); Informix stores NULL instead of the setter's value for a row
-		// without a match, with and without this fix.
+		// PostgreSQL 9.5+ (multi-column UPDATE ... = (SELECT ...))
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
-		[ActiveIssue(6421, Configuration = ProviderName.InformixDB2, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "Cannot insert a null")]
 		public void UpdateFromSubqueryRowSelectQueryUsedTwiceIsNotCopied([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL95Plus, TestProvName.AllInformix, TestProvName.AllFirebird5Plus)] string context)
 		{
 			using var db      = GetDataContext(context);

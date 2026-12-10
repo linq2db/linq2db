@@ -728,6 +728,10 @@ namespace Tests.xUpdate
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
 		[ThrowsRequiresCorrelatedSubquery(simple: true)]
 		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", ProviderName.SqlCe, ErrorMessage = "error parsing the query")]
+		// Informix stores the concatenation blank-padded (#6645)
+		[ThrowsForProvider("Shouldly.ShouldAssertException", TestProvName.AllInformix,
+			ErrorMessage = "[\"FirstTooth:SecondTooth! {0}\", \"SecondTooth:-\", \"ThirdTooth:! ",
+			AlsoWhenParameter = "fallback", AlsoWhenValue = LeftJoinSetterFallback.Concat)]
 		public void UpdateFromLeftJoinKeepsSetterValueWithoutMatch([DataSources] string context, [Values] LeftJoinSetterFallback fallback)
 		{
 			using var db          = GetDataContext(context);
