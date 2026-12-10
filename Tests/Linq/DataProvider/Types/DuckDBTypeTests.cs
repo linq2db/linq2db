@@ -4,6 +4,7 @@ using System.Collections;
 using System.Data.Linq;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Numerics;
 using System.Threading.Tasks;
 
@@ -11,6 +12,7 @@ using DuckDB.NET.Native;
 
 using LinqToDB;
 using LinqToDB.Data;
+using LinqToDB.Mapping;
 
 using NUnit.Framework;
 
@@ -648,6 +650,61 @@ namespace Tests.DataProvider
 			await TestType<string, string?>(context, new(typeof(string), DataType.Json), "false", "true");
 			await TestType<string, string?>(context, new(typeof(string), DataType.Json), "\"test\"", "123");
 			await TestType<string, string?>(context, new(typeof(string), DataType.Json), /*lang=json,strict*/ "{\"ы\": 1.23}", /*lang=json,strict*/ "{\"prop\": false }");
+		}
+
+		#endregion
+
+		#region BulkCopy
+
+		[Table]
+		sealed class ColumnTypeMismatchTable
+		{
+			[PrimaryKey                         ] public long   Id       { get; set; }
+			[Column(DataType = DataType.Int64  )] public int    BigInt   { get; set; }
+			[Column(DataType = DataType.Int64  )] public int?   BigIntN  { get; set; }
+			[Column(DataType = DataType.Int32  )] public short  Integer  { get; set; }
+			[Column(DataType = DataType.Int16  )] public long   SmallInt { get; set; }
+			[Column(DataType = DataType.UInt64 )] public uint   UBigInt  { get; set; }
+			[Column(DataType = DataType.Double )] public float  Double   { get; set; }
+			[Column(DataType = DataType.Single )] public double Float    { get; set; }
+			[Column(DataType = DataType.Decimal)] public int    Decimal  { get; set; }
+		}
+
+		[Test]
+		public void TestBulkCopyColumnTypeMismatch([DuckDBDataSources] string context, [Values(BulkCopyType.MultipleRows, BulkCopyType.ProviderSpecific)] BulkCopyType copyType)
+		{
+			var data = new[]
+			{
+				new ColumnTypeMismatchTable { Id = 1, BigInt = 5           , BigIntN = 1   , Integer = 1             , SmallInt = 2             , UBigInt = 3            , Double = 1.5f , Float = 2.5 , Decimal = 4            },
+				new ColumnTypeMismatchTable { Id = 2, BigInt = 20          , BigIntN = null, Integer = short.MinValue, SmallInt = short.MinValue, UBigInt = uint.MinValue, Double = -0.5f, Float = -1.5, Decimal = int.MinValue },
+				new ColumnTypeMismatchTable { Id = 3, BigInt = int.MaxValue, BigIntN = -1  , Integer = short.MaxValue, SmallInt = short.MaxValue, UBigInt = uint.MaxValue, Double = 0.25f, Float = 0.75, Decimal = int.MaxValue },
+				new ColumnTypeMismatchTable { Id = 4, BigInt = int.MinValue, BigIntN = 20  , Integer = -1            , SmallInt = -1            , UBigInt = 20           , Double = 100f , Float = -100, Decimal = -1           },
+			};
+
+			using var db    = GetDataConnection(context);
+			using var table = db.CreateLocalTable<ColumnTypeMismatchTable>();
+
+			db.BulkCopy(GetDefaultBulkCopyOptions(context) with { BulkCopyType = copyType }, data);
+
+			var result = table.OrderBy(r => r.Id).ToArray();
+
+			Assert.That(result, Has.Length.EqualTo(data.Length));
+
+			for (var i = 0; i < data.Length; i++)
+			{
+				using (Assert.EnterMultipleScope())
+				{
+					Assert.That(result[i].Id      , Is.EqualTo(data[i].Id      ));
+					Assert.That(result[i].BigInt  , Is.EqualTo(data[i].BigInt  ));
+					Assert.That(result[i].BigIntN , Is.EqualTo(data[i].BigIntN ));
+					Assert.That(result[i].Integer , Is.EqualTo(data[i].Integer ));
+					Assert.That(result[i].SmallInt, Is.EqualTo(data[i].SmallInt));
+					Assert.That(result[i].UBigInt , Is.EqualTo(data[i].UBigInt ));
+					Assert.That(result[i].Double  , Is.EqualTo(data[i].Double  ));
+					Assert.That(result[i].Float   , Is.EqualTo(data[i].Float   ));
+					Assert.That(result[i].Decimal , Is.EqualTo(data[i].Decimal ));
+				}
+			}
 		}
 
 		#endregion
