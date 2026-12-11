@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -13,6 +14,8 @@ using LinqToDB.DataProvider.SqlServer;
 using LinqToDB.Mapping;
 
 using NUnit.Framework;
+
+using Shouldly;
 
 namespace Tests.Data
 {
@@ -331,6 +334,332 @@ namespace Tests.Data
 				IRetryPolicy policy = new TestDelayRetryPolicy(1.0);
 				policy.Execute(() => throw new InvalidOperationException());
 			}, Throws.InstanceOf<InvalidOperationException>());
+		}
+
+#if !NETFRAMEWORK
+		// not for netfx: GC.GetAllocatedBytesForCurrentThread is not available in .NET Framework 4.6.2
+
+		// The default policy factory creates a policy per connection; a long-lived flow (a console loop, a worker,
+		// a UI thread) runs synchronous queries through many such instances.
+		[Test]
+		public void PolicyPerConnection_SyncExecutions_DoNotGrowExecutionContext()
+		{
+			Func<int> op     = () => 0;
+			Action    action = () => { };
+
+			for (var i = 0; i < 5000; i++)
+			{
+				new SingleRetryPolicy().Execute(op);
+				new SingleRetryPolicy().Execute(action);
+			}
+
+			var before = GC.GetAllocatedBytesForCurrentThread();
+
+			for (var i = 0; i < 100; i++)
+				new SingleRetryPolicy().Execute(op);
+
+			var perExecution = (GC.GetAllocatedBytesForCurrentThread() - before) / 100;
+
+			// a few hundred bytes, independent of how many policies ran on this flow before
+			perExecution.ShouldBeLessThan(2048);
+		}
+
+		// The same through DataConnection: a policy per connection from a factory, one synchronous command each.
+		[Test]
+		public void PolicyFactory_SyncQueries_DoNotGrowExecutionContext([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var first = GetDataConnection(context);
+
+			var options = first.Options.UseFactory(_ => new TransientRetryPolicy());
+
+			for (var i = 0; i < 3000; i++)
+			{
+				using var db = new DataConnection(options);
+				db.Execute<int>("SELECT 1");
+			}
+
+			var before = GC.GetAllocatedBytesForCurrentThread();
+
+			for (var i = 0; i < 20; i++)
+			{
+				using var db = new DataConnection(options);
+				db.Execute<int>("SELECT 1");
+			}
+
+			var perConnection = (GC.GetAllocatedBytesForCurrentThread() - before) / 20;
+
+			// 15 KB (Microsoft.Data.Sqlite) to 100 KB (System.Data.SQLite) per connection and query without the leak,
+			// over 2 MB with an execution context entry left by each of the 3,000 policies before
+			perConnection.ShouldBeLessThan(512 * 1024);
+		}
+
+		// A policy that exposes the count (for logging or metrics) is read after the execution has returned:
+		// the read must not write to the caller's execution context either.
+		[Test]
+		public void PolicyPerConnection_ExceptionsEncounteredReadAfterExecution_DoesNotGrowExecutionContext()
+		{
+			Func<int> op = () => 0;
+
+			for (var i = 0; i < 5000; i++)
+			{
+				var policy = new CountingRetryPolicy();
+
+				policy.Execute(op);
+				policy.RetriesSoFar.ShouldBe(0);
+			}
+
+			var before = GC.GetAllocatedBytesForCurrentThread();
+
+			for (var i = 0; i < 100; i++)
+			{
+				var policy = new CountingRetryPolicy();
+
+				policy.Execute(op);
+				_ = policy.RetriesSoFar;
+			}
+
+			var perExecution = (GC.GetAllocatedBytesForCurrentThread() - before) / 100;
+
+			perExecution.ShouldBeLessThan(2048);
+		}
+#endif
+
+		sealed class RetryableFailureException : Exception;
+
+		sealed class SingleRetryPolicy() : RetryPolicyBase(1, TimeSpan.FromMilliseconds(1), 1.0, 2.0, TimeSpan.FromMilliseconds(1))
+		{
+			protected override bool ShouldRetryOn(Exception exception) => exception is RetryableFailureException;
+		}
+
+		sealed class CountingRetryPolicy() : RetryPolicyBase(1, TimeSpan.FromMilliseconds(1), 1.0, 2.0, TimeSpan.FromMilliseconds(1))
+		{
+			public int RetriesSoFar => ExceptionsEncountered.Count;
+
+			protected override bool ShouldRetryOn(Exception exception) => exception is RetryableFailureException;
+		}
+
+		sealed class OwnFirstExecutionRetryPolicy() : RetryPolicyBase(1, TimeSpan.FromMilliseconds(1), 1.0, 2.0, TimeSpan.FromMilliseconds(1))
+		{
+			protected override void OnFirstExecution()
+			{
+			}
+
+			protected override bool ShouldRetryOn(Exception exception) => exception is RetryableFailureException;
+		}
+
+		// Runs policy.Execute on its own thread, on request. The thread is started before the execution under test,
+		// so it shares the policy instance (as connections created from one DataOptions do) but not the execution flow.
+		sealed class SharedPolicyWorker : IDisposable
+		{
+			readonly SemaphoreSlim _request = new (0);
+			readonly SemaphoreSlim _done    = new (0);
+			readonly Task          _worker;
+			volatile bool          _stop;
+
+			public SharedPolicyWorker(IRetryPolicy policy, bool async)
+			{
+				_worker = Task.Factory.StartNew(() =>
+				{
+					while (true)
+					{
+						_request.Wait();
+
+						if (_stop)
+							return;
+
+						try
+						{
+							if (async)
+								policy.ExecuteAsync(_ => Task.FromResult(0)).GetAwaiter().GetResult();
+							else
+								policy.Execute(() => 0);
+						}
+						finally
+						{
+							_done.Release();
+						}
+					}
+				}, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+			}
+
+			public void RunOnce()
+			{
+				_request.Release();
+				_done.Wait(TimeSpan.FromSeconds(30)).ShouldBeTrue();
+			}
+
+			public void Dispose()
+			{
+				_stop = true;
+				_request.Release();
+				_worker.Wait();
+				_request.Dispose();
+				_done.Dispose();
+			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6569")]
+		public void SharedRetryPolicyInstance_MaxRetryCount([Values] bool otherExecutionAsync)
+		{
+			var policy   = new SingleRetryPolicy();
+			var attempts = 0;
+
+			using var other = new SharedPolicyWorker(policy, otherExecutionAsync);
+
+			Assert.That(
+				() => policy.Execute(() =>
+				{
+					// another connection starts an execution with the same policy instance during each attempt
+					if (++attempts < 6)
+						other.RunOnce();
+
+					throw new RetryableFailureException();
+				}),
+				Throws.TypeOf<RetryableFailureException>());
+
+			// MaxRetryCount = 1: the first attempt plus one retry
+			attempts.ShouldBe(2);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6569")]
+		public async Task SharedRetryPolicyInstance_MaxRetryCountAsync([Values] bool otherExecutionAsync)
+		{
+			var policy   = new SingleRetryPolicy();
+			var attempts = 0;
+
+			using var other = new SharedPolicyWorker(policy, otherExecutionAsync);
+
+			await Assert.ThatAsync(
+				() => policy.ExecuteAsync<int>(async _ =>
+				{
+					await Task.Yield();
+
+					if (++attempts < 6)
+						other.RunOnce();
+
+					throw new RetryableFailureException();
+				}),
+				Throws.TypeOf<RetryableFailureException>());
+
+			attempts.ShouldBe(2);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6569")]
+		public void SharedRetryPolicyInstance_FlowStartedAfterExecution()
+		{
+			var policy   = new SingleRetryPolicy();
+			var attempts = 0;
+
+			// the worker's flow is started after this execution and inherits its execution context
+			policy.Execute(() => 0);
+
+			using var other = new SharedPolicyWorker(policy, false);
+
+			Assert.That(
+				() => policy.Execute(() =>
+				{
+					if (++attempts < 6)
+						other.RunOnce();
+
+					throw new RetryableFailureException();
+				}),
+				Throws.TypeOf<RetryableFailureException>());
+
+			attempts.ShouldBe(2);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6569")]
+		public async Task SharedRetryPolicyInstance_SameFlowAsync()
+		{
+			var policy        = new SingleRetryPolicy();
+			var attempts      = 0;
+			var secondStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+			var release       = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+			// both executions are started from this flow, as with Task.WhenAll over two connections
+			var failing = policy.ExecuteAsync<int>(async _ =>
+			{
+				if (++attempts > 1)
+				{
+					secondStarted.TrySetResult(true);
+					await release.Task;
+				}
+
+				throw new RetryableFailureException();
+			});
+
+			await secondStarted.Task;
+			await policy.ExecuteAsync(_ => Task.FromResult(0));
+
+			release.SetResult(true);
+
+			await Assert.ThatAsync(() => failing, Throws.TypeOf<RetryableFailureException>());
+
+			attempts.ShouldBe(2);
+		}
+
+		sealed class OwnListRetryPolicy() : RetryPolicyBase(1, TimeSpan.FromMilliseconds(1), 1.0, 2.0, TimeSpan.FromMilliseconds(1))
+		{
+			protected override List<Exception> ExceptionsEncountered { get; } = new ();
+
+			protected override bool ShouldRetryOn(Exception exception) => exception is RetryableFailureException;
+		}
+
+		[Test]
+		public void OverriddenExceptionsEncountered_ClearedOnFirstExecution()
+		{
+			var policy = new OwnListRetryPolicy();
+
+			for (var i = 0; i < 2; i++)
+			{
+				var attempts = 0;
+
+				Assert.That(
+					() => policy.Execute<int>(() =>
+					{
+						attempts++;
+						throw new RetryableFailureException();
+					}),
+					Throws.TypeOf<RetryableFailureException>());
+
+				attempts.ShouldBe(2);
+			}
+		}
+
+		// OnFirstExecution overridden without a call to the base method: every execution still counts its own retries
+		[Test]
+		public async Task OverriddenOnFirstExecution_RetriesCountedPerExecution([Values] bool async)
+		{
+			var policy = new OwnFirstExecutionRetryPolicy();
+
+			for (var i = 0; i < 2; i++)
+			{
+				var attempts = 0;
+
+				if (async)
+				{
+					await Assert.ThatAsync(
+						() => policy.ExecuteAsync<int>(async _ =>
+						{
+							attempts++;
+							await Task.Yield();
+							throw new RetryableFailureException();
+						}),
+						Throws.TypeOf<RetryableFailureException>());
+				}
+				else
+				{
+					Assert.That(
+						() => policy.Execute<int>(() =>
+						{
+							attempts++;
+							throw new RetryableFailureException();
+						}),
+						Throws.TypeOf<RetryableFailureException>());
+				}
+
+				attempts.ShouldBe(2);
+			}
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/1174")]
