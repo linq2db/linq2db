@@ -52,6 +52,10 @@ namespace LinqToDB.Internal.Linq.Builder
 		ColumnDescriptor? ConstantDescriptor =>
 			ReferenceEquals(CurrentDescriptor, _suggestedDescriptor.Descriptor) ? _suggestedDescriptor.ForConstants : CurrentDescriptor;
 
+		// Whether the value built now is compared with the column CurrentDescriptor describes.
+		bool IsComparedWithColumn =>
+			_suggestedDescriptor.IsCompared && CurrentDescriptor != null && ReferenceEquals(CurrentDescriptor, _suggestedDescriptor.Descriptor);
+
 		public IBuildContext? BuildContext
 		{
 			get;
@@ -3120,7 +3124,7 @@ namespace LinqToDB.Internal.Linq.Builder
 		{
 			if (_buildPurpose is BuildPurpose.Sql && Builder.CanBeEvaluatedOnClient(node))
 			{
-				var sqlParam = Builder.ParametersContext.BuildParameter(BuildContext, node, CurrentDescriptor, alias: Alias);
+				var sqlParam = Builder.ParametersContext.BuildParameter(BuildContext, node, CurrentDescriptor, alias: Alias, comparedWithColumn: IsComparedWithColumn);
 
 				if (sqlParam != null)
 				{
@@ -3236,7 +3240,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 					if (toTranslate is not SqlGenericConstructorExpression)
 					{
-						sql = Builder.ParametersContext.BuildParameter(BuildContext, toTranslate, CurrentDescriptor, alias: Alias);
+						sql = Builder.ParametersContext.BuildParameter(BuildContext, toTranslate, CurrentDescriptor, alias: Alias, comparedWithColumn: IsComparedWithColumn);
 					}
 				}
 
@@ -3458,7 +3462,9 @@ namespace LinqToDB.Internal.Linq.Builder
 			return base.VisitContextRefExpression(node);
 		}
 
-		readonly record struct SuggestedDescriptor(ColumnDescriptor? Descriptor, ColumnDescriptor? ForConstants);
+		// IsCompared: the descriptor is lent to the other operand of a comparison, so that operand is a value of the column.
+		// An operand of arithmetic borrows the descriptor too, but is not one: x.ShortColumn + 100000 is an int sum.
+		readonly record struct SuggestedDescriptor(ColumnDescriptor? Descriptor, ColumnDescriptor? ForConstants, bool IsCompared = false);
 
 		SuggestedDescriptor SuggestColumnDescriptor(Expression expr)
 		{
@@ -4766,13 +4772,16 @@ namespace LinqToDB.Internal.Linq.Builder
 			left  = CollapseNullableConvert(left);
 			right = CollapseNullableConvert(right);
 
+			if (!UnwidenConvertedColumn(ref left, right))
+				UnwidenConvertedColumn(ref right, left);
+
 			if (BuildContext == null)
 				throw new InvalidOperationException();
 
 			var nullability = NullabilityContext.GetContext(BuildContext.SelectQuery);
 
 			using var saveFlags      = UsingBuildFlags((_buildFlags | BuildFlags.ForKeys) & ~BuildFlags.ForMemberRoot);
-			using var saveDescriptor = UsingSuggestedDescriptor(SuggestColumnDescriptor(left, right));
+			using var saveDescriptor = UsingSuggestedDescriptor(SuggestColumnDescriptor(left, right) with { IsCompared = true });
 
 			var leftExpr = Visit(left);
 			if (leftExpr is SqlErrorExpression errorLeft)
@@ -5286,6 +5295,39 @@ namespace LinqToDB.Internal.Linq.Builder
 					? Expression.Convert(inner.Operand, outer.Type)
 					: expr;
 		}
+
+		// C# widens a narrower integer column to the type of the value it is compared with: (long)x.ShortColumn == longValue.
+		// For a column with a converter the widening is not a value of the column: cast in SQL, the stored value (which
+		// may not even be a number) would be compared with the model value. The comparison is made on the column
+		// itself instead; the value is narrowed to the converter's model type where its parameter is built (checked, so
+		// a value that does not fit throws). Only against a value computed on the client: against another column the
+		// widening is real.
+		bool UnwidenConvertedColumn(ref Expression column, Expression value)
+		{
+			if (column is not UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Method: null } conversion)
+				return false;
+
+			var operandType = conversion.Operand.Type.UnwrapNullableType();
+			var widenedType = conversion.Type.UnwrapNullableType();
+
+			if (operandType == widenedType || !IsNonEnumInteger(operandType) || !IsNonEnumInteger(widenedType) || !Builder.CanBeEvaluatedOnClient(value))
+				return false;
+
+			var descriptor = SuggestColumnDescriptor(conversion.Operand).Descriptor;
+
+			if (descriptor?.ValueConverter == null
+			    || descriptor.ValueConverter.ToProviderExpression.Parameters[0].Type.UnwrapNullableType() != operandType)
+				return false;
+
+			column = conversion.Type.IsNullableType && !conversion.Operand.Type.IsNullableType
+				? Expression.Convert(conversion.Operand, conversion.Operand.Type.MakeNullable())
+				: conversion.Operand;
+
+			return true;
+		}
+
+		// an enum reports the type code of its underlying type
+		internal static bool IsNonEnumInteger(Type type) => type is { IsEnum: false, IsIntegerType: true };
 
 		// restores original types, lost due to C# compiler optimizations
 		// e.g. see https://github.com/linq2db/linq2db/issues/2041
