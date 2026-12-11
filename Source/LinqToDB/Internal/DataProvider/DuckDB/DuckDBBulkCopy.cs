@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Data.Common;
 using System.Data.Linq;
+using System.Globalization;
 using System.Linq;
 using System.Numerics;
 using System.Threading;
@@ -320,6 +321,10 @@ namespace LinqToDB.Internal.DataProvider.DuckDB
 			{
 				value = b.ToArray();
 			}
+			else
+			{
+				value = ConvertToColumnType(type.DataType, value);
+			}
 
 			switch (value)
 			{
@@ -361,6 +366,30 @@ namespace LinqToDB.Internal.DataProvider.DuckDB
 				row.AppendDuckDBTimestamp(value);
 			else
 				throw new LinqToDBException($"DuckDB Appender: unsupported value type '{valueType}'.");
+		}
+
+		// Appender writes numeric value as-is, using the size of its own type instead of the column type,
+		// so value of a different type must be converted to the column type first
+		static object ConvertToColumnType(DataType dataType, object value)
+		{
+			if (value is not (sbyte or byte or short or ushort or int or uint or long or ulong or float or double or decimal))
+				return value;
+
+			return dataType switch
+			{
+				DataType.SByte   => value is sbyte   ? value : Convert.ToSByte  (value, CultureInfo.InvariantCulture),
+				DataType.Byte    => value is byte    ? value : Convert.ToByte   (value, CultureInfo.InvariantCulture),
+				DataType.Int16   => value is short   ? value : Convert.ToInt16  (value, CultureInfo.InvariantCulture),
+				DataType.UInt16  => value is ushort  ? value : Convert.ToUInt16 (value, CultureInfo.InvariantCulture),
+				DataType.Int32   => value is int     ? value : Convert.ToInt32  (value, CultureInfo.InvariantCulture),
+				DataType.UInt32  => value is uint    ? value : Convert.ToUInt32 (value, CultureInfo.InvariantCulture),
+				DataType.Int64   => value is long    ? value : Convert.ToInt64  (value, CultureInfo.InvariantCulture),
+				DataType.UInt64  => value is ulong   ? value : Convert.ToUInt64 (value, CultureInfo.InvariantCulture),
+				DataType.Single  => value is float   ? value : Convert.ToSingle (value, CultureInfo.InvariantCulture),
+				DataType.Double  => value is double  ? value : Convert.ToDouble (value, CultureInfo.InvariantCulture),
+				DataType.Decimal => value is decimal ? value : Convert.ToDecimal(value, CultureInfo.InvariantCulture),
+				_                => value,
+			};
 		}
 
 		#endregion
