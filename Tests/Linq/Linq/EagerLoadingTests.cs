@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data.Common;
 using System.Linq;
@@ -3757,6 +3757,81 @@ namespace Tests.Linq
 		}
 
 		#endregion
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5865")]
+		public void ElementFormLoadWithReturnsAllDetails([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var parent = db.Parent
+				.Where(p => p.ParentID == 2)
+				.LoadWith(p => p.Children)
+				.First();
+
+			parent.ParentID.ShouldBe(2);
+			parent.Children.Count.ShouldBe(2);
+		}
+
+		// Control for the test above: Take(n) must keep answering rather than be refused or remapped. Sybase
+		// does not keep the TOP local in this shape either - the detail preamble over-fetches - but the parent
+		// query loads only the limited row, and details of parents that were never loaded are dropped on
+		// attach, so the answer is still right. Under the element operators that discard does not save it.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5865")]
+		public void LimitedFormLoadWithReturnsAllDetails([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var parents = db.Parent
+				.Where(p => p.ParentID == 2)
+				.LoadWith(p => p.Children)
+				.Take(1)
+				.ToList();
+
+			parents.Count.ShouldBe(1);
+			parents[0].ParentID.ShouldBe(2);
+			parents[0].Children.Count.ShouldBe(2);
+		}
+
+		[Table]
+		sealed class ManyParentsMaster
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			[Association(ThisKey = nameof(Id), OtherKey = nameof(ManyParentsDetail.MasterId))]
+			public List<ManyParentsDetail> Details { get; set; } = null!;
+		}
+
+		[Table]
+		sealed class ManyParentsDetail
+		{
+			[PrimaryKey] public int Id       { get; set; }
+			[Column]     public int MasterId { get; set; }
+		}
+
+		// Take(n) must keep the join-based strategy. Routing it to the keyed one writes the parent keys out as
+		// an N-way UNION ALL derived table, which on Sybase exhausts the procedure cache from a few hundred
+		// parents up - so the parent count here has to stay above that threshold for the test to discriminate.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5865")]
+		public void LimitedFormLoadWithManyParents([DataSources] string context)
+		{
+			const int masterCount = 300;
+
+			using var db = GetDataContext(context);
+			using var tm = db.CreateLocalTable(Enumerable.Range(1, masterCount).Select(i => new ManyParentsMaster { Id = i }));
+			using var td = db.CreateLocalTable(Enumerable.Range(1, masterCount * 2).Select(i => new ManyParentsDetail { Id = i, MasterId = (i + 1) / 2 }));
+
+			// No OrderBy: it would land in the preamble's derived table, which Sybase refuses for its own
+			// reason, and Take(masterCount) over exactly masterCount rows needs no ordering for the counts.
+			var masters = tm
+				.LoadWith(m => m.Details)
+				.Take(masterCount)
+				.ToList();
+
+			masters.Count.ShouldBe(masterCount);
+			masters
+				.Sum(m => m.Details.Count)
+				.ShouldBe(masterCount * 2);
+		}
 
 		#region Heterogeneous combinable eager children (keyed correlated + non-keyed detached) in one query
 
