@@ -18,6 +18,11 @@ _disableContribution: true
 <a href="documentation/get-started/overview.md" class="btn btn-primary btn-lg landing-btn-primary">Get Started <i class="bi bi-arrow-right"></i></a>
 <a href="https://github.com/linq2db/linq2db" class="btn btn-outline-light btn-lg landing-btn-secondary"><i class="bi bi-github"></i> GitHub</a>
 </div>
+<div class="landing-whats-new mt-3">
+<!-- rn:latest:start -->
+<a href="documentation/release-notes/6.6.0.md" class="btn btn-link px-0"><i class="bi bi-megaphone"></i> What's new</a>
+<!-- rn:latest:end -->
+</div>
 <div class="landing-install mt-4">
 <code>dotnet add package linq2db</code>
 </div>
