@@ -1,6 +1,5 @@
 ﻿using System;
 using System.Linq;
-using System.Text.RegularExpressions;
 
 using LinqToDB;
 using LinqToDB.Data;
@@ -619,8 +618,8 @@ namespace Tests.xUpdate
 				}
 				else if (context.IsAnyOf(TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL95Plus, TestProvName.AllFirebird5Plus))
 				{
-					Regex.Matches(sql, "APPLY|LATERAL").Count.ShouldBe(1);
-					Regex.Matches(sql, "Field2").Count.ShouldBe(2);
+					(sql.Split(["APPLY", "LATERAL"], StringSplitOptions.None).Length - 1).ShouldBe(1);
+					sql.ShouldContain("Field2", Exactly.Times(2));
 				}
 			}
 

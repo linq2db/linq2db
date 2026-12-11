@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using System.Text.RegularExpressions;
 
 using LinqToDB;
 using LinqToDB.Data;
@@ -519,9 +518,9 @@ namespace Tests.Linq
 		{
 			if (ExpectedShape(context, withApply, 0) is int expected)
 			{
-				Regex.Matches(query.ToSqlQuery().Sql, "APPLY|LATERAL")
-					.Count
-					.ShouldBe(expected);
+				var sql = query.ToSqlQuery().Sql;
+
+				(sql.Split(["APPLY", "LATERAL"], StringSplitOptions.None).Length - 1).ShouldBe(expected);
 			}
 		}
 
