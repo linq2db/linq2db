@@ -618,7 +618,9 @@ namespace Tests.xUpdate
 				}
 				else if (context.IsAnyOf(TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL95Plus, TestProvName.AllFirebird5Plus))
 				{
-					(sql.Split(["APPLY", "LATERAL"], StringSplitOptions.None).Length - 1).ShouldBe(1);
+					var applies = sql.Split(["APPLY", "LATERAL"], StringSplitOptions.None).Length - 1;
+
+					applies.ShouldBe(1);
 					sql.ShouldContain("Field2", Exactly.Times(2));
 				}
 			}

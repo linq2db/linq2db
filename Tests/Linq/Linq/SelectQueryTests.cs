@@ -518,9 +518,10 @@ namespace Tests.Linq
 		{
 			if (ExpectedShape(context, withApply, 0) is int expected)
 			{
-				var sql = query.ToSqlQuery().Sql;
+				var sql     = query.ToSqlQuery().Sql;
+				var applies = sql.Split(["APPLY", "LATERAL"], StringSplitOptions.None).Length - 1;
 
-				(sql.Split(["APPLY", "LATERAL"], StringSplitOptions.None).Length - 1).ShouldBe(expected);
+				applies.ShouldBe(expected);
 			}
 		}
 
