@@ -371,7 +371,7 @@ namespace Tests.xUpdate
 			LastQuery!.ShouldNotContain("EXISTS");
 		}
 
-		// The assertion is SQL text for Oracle 12+, where the row lift keeps this #5413 shape free of EXISTS.
+		// The assertion is SQL text for Oracle 12+, where the row lift keeps this shape free of EXISTS.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5413")]
 		public void UpdateFromSubqueryRowShouldRemainSimple2([IncludeDataSources(true, TestProvName.AllOracle12Plus)] string context)
 		{
@@ -1107,13 +1107,14 @@ namespace Tests.xUpdate
 
 		// The same target under a limited `let`. Informix's flags refuse one in a column, but its server runs it in SET. Sybase
 		// refuses both forms, ClickHouse a correlated UPDATE, and the SQL CE server the sub-query in SET; Access rejects the
-		// UPDATE itself. YDB has no tables without a primary key.
+		// UPDATE itself.
 		[Test(Description = "https://github.com/linq2db/linq2db/pull/6553")]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Sybase.Error_JoinToDerivedTableWithTakeInvalid)]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
 		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = "Operation must use an updateable query")]
 		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = "Operation must use an updateable query")]
+		// YDB has no tables without a primary key.
 		public void UpdateKeylessTargetFromScalarSettersSharingTakeSubquery([DataSources(TestProvName.AllYdb)] string context)
 		{
 			using var db      = GetDataContext(context);
