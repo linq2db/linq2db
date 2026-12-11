@@ -5495,7 +5495,18 @@ namespace LinqToDB.Internal.Linq.Builder
 				case ExpressionType.Convert:
 				case ExpressionType.ConvertChecked:
 				{
-					value = ((UnaryExpression)value).Operand;
+					var valueOperand = ((UnaryExpression)value).Operand;
+					var enumType     = type.UnwrapNullableType();
+
+					// A cast to the enum over a client-side value, such as (Enum)intVariable, is kept: the value has to go
+					// through the enum's mapping like any other value of the column's type, not be sent as the number under
+					// it (#6544). A cast over a server-side expression is still removed, as is a cast away from the enum.
+					var isCastToEnum = value.Type.UnwrapNullableType() == enumType
+						&& valueOperand.Type.UnwrapNullableType() != enumType
+						&& Builder.CanBeEvaluatedOnClient(value);
+
+					if (!isCastToEnum)
+						value = valueOperand;
 
 					SqlPlaceholderExpression? leftPlaceholder;
 					SqlPlaceholderExpression? rightPlaceholder;
