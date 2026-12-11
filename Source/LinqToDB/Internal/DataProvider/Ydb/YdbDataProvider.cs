@@ -41,7 +41,7 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 			SqlProviderFlags.DefaultNullsOrdering             = NullsDefaultOrdering.Smallest;
 			// only Serializable supported
 			SqlProviderFlags.DefaultMultiQueryIsolationLevel   = IsolationLevel.Serializable;
-			SqlProviderFlags.RowConstructorSupport             = RowFeature.Equality | RowFeature.Comparisons | RowFeature.Between | RowFeature.In | RowFeature.UpdateLiteral;
+			SqlProviderFlags.RowConstructorSupport             = RowFeature.Equality | RowFeature.Comparisons | RowFeature.Between | RowFeature.In;
 			SqlProviderFlags.SupportsPredicatesComparison      = true;
 			SqlProviderFlags.IsDistinctFromSupported           = true;
 

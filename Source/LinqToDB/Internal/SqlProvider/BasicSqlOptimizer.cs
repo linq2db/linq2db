@@ -1368,6 +1368,18 @@ namespace LinqToDB.Internal.SqlProvider
 							newItems.Add(new SqlSetExpression(independentPairs[0].column, independentPairs[0].value));
 						}
 					}
+					else if (item.Expression is SelectQuery { HasNoTables: false } setterQuery && setterQuery.Select.Columns.Count == columnsRow.Values.Length)
+					{
+						// The setter's query reads a source that moves into `subquery`, so it moves there too, as an APPLY.
+						var applied = RemapCloned(setterQuery, replaceTree);
+
+						subquery.From.Tables[^1].Joins.Add(new SqlJoinedTable(JoinType.OuterApply, applied, null, false));
+
+						for (var i = 0; i < columnsRow.Values.Length; i++)
+						{
+							dependentArguments.Add(new SqlSetExpression(columnsRow.Values[i], applied.Select.Columns[i]));
+						}
+					}
 					else if (item.Expression is SelectQuery updateSubquery && updateSubquery.Select.Columns.Count == columnsRow.Values.Length)
 					{
 						for (int i = 0; i < columnsRow.Values.Length; i++)
@@ -1486,8 +1498,7 @@ namespace LinqToDB.Internal.SqlProvider
 		// Expands `SET (c1, c2, ...) = <rhs>` setters into individual `c_i = v_i` setters when
 		// the provider doesn't support the rhs shape natively. Two rhs shapes are handled:
 		//   - SelectQuery  → flattened when the provider lacks RowFeature.Update (subquery rhs).
-		//                    The subquery is re-attached as OUTER APPLY so column references
-		//                    stay resolvable.
+		//                    Every column gets its own copy of the subquery.
 		//   - SqlRowExpression → flattened when the provider lacks RowFeature.UpdateLiteral
 		//                        (literal row rhs).
 		// Shapes the provider supports natively are left alone. Any other shape is a logic
@@ -1544,19 +1555,7 @@ namespace LinqToDB.Internal.SqlProvider
 						}
 					}
 
-					if (!updateStatement.SelectQuery.HasElement(updateSubquery))
-					{
-						if (updateStatement.SelectQuery.HasNoTables)
-						{
-							updateStatement.SelectQuery.From.Table(updateSubquery);
-						}
-						else
-						{
-							updateStatement.SelectQuery.From.Tables[^1].Joins.Add(new SqlJoinedTable(JoinType.OuterApply, updateSubquery, null, false));
-						}
-					}
-
-					// optimize apply
+					// the dropped columns can leave joins unused
 					OptimizeQueries(updateStatement, updateStatement, dataOptions, mappingSchema, evaluationContext);
 				}
 				else if (item.Expression is SqlRowExpression updateRow && updateRow.Values.Length == row.Values.Length)
@@ -1635,10 +1634,11 @@ namespace LinqToDB.Internal.SqlProvider
 
 				var join = hostTs.Joins[joinIdx];
 
-				// Skip if innerQuery is referenced anywhere in the statement other than
-				// the setter we're rewriting and the join we're detaching.
-				var ignore = new HashSet<IQueryElement> { item, join };
-				if (QueryHelper.IsDependsOn(updateStatement, innerQuery, ignore))
+				// Skip if innerQuery or its columns are referenced anywhere in the statement other than
+				// the setter we're rewriting, the join we're detaching and the update query's own SELECT;
+				// the SELECT columns that read innerQuery are dropped below.
+				var owners = new HashSet<IQueryElement> { item, join };
+				if (!TryCollectLiftedProjection(updateStatement, innerQuery, owners, out var liftedProjection))
 					continue;
 
 				// Rewrite innerQuery's columns: replace the single SqlRowExpression column with
@@ -1648,6 +1648,11 @@ namespace LinqToDB.Internal.SqlProvider
 					innerQuery.Select.AddNew(colRow.Values[vi]);
 
 				FoldJoinConditionAndDetach(hostTs, joinIdx, innerQuery);
+
+				foreach (var column in liftedProjection)
+				{
+					updateSq.Select.Columns.Remove(column);
+				}
 
 				item.Expression = innerQuery;
 				changed         = true;
@@ -1724,6 +1729,32 @@ namespace LinqToDB.Internal.SqlProvider
 			hostTs.Joins.RemoveAt(joinIdx);
 		}
 
+		// The update query keeps projecting the columns its setters were built from after CorrectSetters pointed the
+		// setters past them, and nothing else reads that projection. Nothing renders it either, but a column of it that
+		// reads `liftedQuery` would dangle once `liftedQuery` leaves the FROM, so the caller removes the columns
+		// collected here. Returns false when `liftedQuery` or one of its columns is read by anything other than `owners`
+		// (the setters and the join being rewritten) and the update query's SELECT.
+		static bool TryCollectLiftedProjection(SqlUpdateStatement updateStatement, SelectQuery liftedQuery, HashSet<IQueryElement> owners, out List<SqlColumn> projection)
+		{
+			var updateSq = updateStatement.SelectQuery;
+			var lifted   = new ISqlTableSource[] { liftedQuery };
+
+			projection = new List<SqlColumn>();
+
+			foreach (var column in updateSq.Select.Columns)
+			{
+				if (QueryHelper.IsDependsOnSources(column.Expression, lifted))
+					projection.Add(column);
+			}
+
+			// The SELECT columns are settled above: each one either reads `liftedQuery` and goes with it, or does not
+			// read it, and the clause's TAKE / SKIP hold client values. The clause is skipped as a whole because the
+			// parent-first walk visits a column definition's expression even when the column itself is ignored.
+			var ignore = new HashSet<IQueryElement>(owners) { updateSq.Select };
+
+			return !QueryHelper.IsDependsOnSources(updateStatement, lifted, ignore);
+		}
+
 		// Handles the `let row = (...).Single()` pattern: scalar setters that each access a
 		// component of a shared row-expression subquery. Without this pass, the builder emits N
 		// independent scalar setters each referring to a different column of the same liftable
@@ -1777,10 +1808,11 @@ namespace LinqToDB.Internal.SqlProvider
 				group.Add((si, colIdx));
 			}
 
-			// Phase 1: validate each group (≥ 2 setters, liftable join exists, dedication OK) and
+			// Phase 1: validate each group (≥ 2 setters, liftable join exists, dedication OK, provider accepts it) and
 			// mutate the apply query in place. Collect replacements for a phase-2 rebuild.
 			var removedIndices = new HashSet<int>();
 			var replacements   = new Dictionary<int, SqlSetExpression>();
+			var hasTargetKey   = updateStatement.Update.Table?.GetKeys(false) is { Count: > 0 };
 
 			foreach (var kv in settersByApply)
 			{
@@ -1816,13 +1848,29 @@ namespace LinqToDB.Internal.SqlProvider
 
 				var join = hostTs.Joins[joinIdx];
 
-				// Dedication: applyQuery must not be referenced anywhere other than the setters
-				// we're about to remove and the join we're about to detach.
-				var ignore = new HashSet<IQueryElement> { join };
+				// Dedication: applyQuery and its columns must not be referenced anywhere other than the setters
+				// we're about to remove, the join we're about to detach and the update query's own SELECT, whose
+				// columns that read applyQuery are dropped after the fold.
+				var owners = new HashSet<IQueryElement> { join };
 				foreach (var (si, _) in group)
-					ignore.Add(setters[si]);
-				if (QueryHelper.IsDependsOn(updateStatement, applyQuery, ignore))
+				{
+					owners.Add(setters[si]);
+				}
+
+				if (!TryCollectLiftedProjection(updateStatement, applyQuery, owners, out var liftedProjection))
 					continue;
+
+				// A sub-query lifted earlier in this pass has left the FROM, so the walk above cannot see it reading applyQuery.
+				if (replacements.Values.Any(r => QueryHelper.IsDependsOnSources(r.Expression!, new ISqlTableSource[] { applyQuery })))
+					continue;
+
+				// Check that provider can handle such move. The fallback matches a target without a primary key by all its
+				// columns and fails on duplicate rows, so such a target is lifted anyway unless the provider refuses the fallback too.
+				if (!SqlProviderHelper.IsValidQuery(applyQuery, updateSq, null, 0, SqlProviderFlags, out _)
+					&& (hasTargetKey || !SqlProviderHelper.IsValidQuery(updateSq, null, null, null, SqlProviderFlags, out _)))
+				{
+					continue;
+				}
 
 				// Build new row setter: LHS = Row(setter.Column for each setter in original
 				// setter order); RHS = applyQuery with Select.Columns rewritten to the same order.
@@ -1846,6 +1894,11 @@ namespace LinqToDB.Internal.SqlProvider
 					applyQuery.Select.AddNew(e);
 
 				FoldJoinConditionAndDetach(hostTs, joinIdx, applyQuery);
+
+				foreach (var column in liftedProjection)
+				{
+					updateSq.Select.Columns.Remove(column);
+				}
 
 				replacements[group[0].idx] = new SqlSetExpression(new SqlRowExpression(lhsCols), applyQuery);
 			}
@@ -2065,6 +2118,9 @@ namespace LinqToDB.Internal.SqlProvider
 			// Placed at the end (not the beginning) so the HasTableInQuery / RemoveUpdateTable
 			// logic sees the original tree, and only post-reconciliation tree receives the lift.
 			MoveOuterJoinsToUpdateSetters(statement, dataOptions, mappingSchema);
+
+			if (!SqlProviderFlags.RowConstructorSupport.HasFlag(RowFeature.Update))
+				FlattenRowConstructors(statement, dataOptions, mappingSchema);
 
 			return statement;
 		}

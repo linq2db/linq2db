@@ -671,6 +671,22 @@ namespace LinqToDB.Internal.Linq.Builder
 							return false;
 						}
 					}
+
+					// A row setter no lift took can still read a sub-query column that FinalizeSelect expanded away. A remote context
+					// cannot serialize that column, so the SQL builder's refusal of the row setter is given here for both contexts.
+					if (queryInfo.Statement is SqlUpdateStatement updateStatement)
+					{
+						foreach (var setter in updateStatement.Update.Items)
+						{
+							if (setter.Expression is SqlColumn { Parent: { } parent } column
+								&& !parent.Select.Columns.Contains(column)
+								&& SqlProviderHelper.GetUnsupportedRowSetterError(setter, DataContext.SqlProviderFlags) is { } rowError)
+							{
+								query.ErrorExpression = new SqlErrorExpression(Expression, rowError, Expression.Type);
+								return false;
+							}
+						}
+					}
 				}
 
 				// Applying accessors to all found constants in mapping expression

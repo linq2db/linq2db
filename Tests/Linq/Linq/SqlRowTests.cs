@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 
 using LinqToDB;
+using LinqToDB.Internal.Common;
 using LinqToDB.Mapping;
 
 using NUnit.Framework;
@@ -561,9 +562,11 @@ namespace Tests.Linq
 				.ShouldBe(1);
 		}
 
+		// SQL Server, MySQL, MariaDB, Sybase, Access and ClickHouse cannot put a row on the left of SET.
 		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql, TestProvName.AllMariaDB, TestProvName.AllSybase, TestProvName.AllAccess, TestProvName.AllClickHouse], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
 		public void UpdateRowLiteral(
-			[IncludeDataSources(true, ProviderName.DB2, TestProvName.AllPostgreSQL, TestProvName.AllSQLite)] string context)
+			[DataSources] string context)
 		{
 			var data = new[]
 			{
@@ -595,8 +598,9 @@ namespace Tests.Linq
 		public void UpdateRowSelect(
 			[IncludeDataSources(true,
 				ProviderName.DB2,
-				TestProvName.AllPostgreSQL95Plus,
+				TestProvName.AllPostgreSQL,
 				TestProvName.AllSQLite,
+				TestProvName.AllDuckDB,
 				TestProvName.AllOracle)] string context)
 		{
 			var data = new[]
@@ -636,8 +640,9 @@ namespace Tests.Linq
 		public void UpdateRowWithConverters(
 			[IncludeDataSources(true,
 				ProviderName.DB2,
-				TestProvName.AllPostgreSQL95Plus,
+				TestProvName.AllPostgreSQL,
 				TestProvName.AllSQLite,
+				TestProvName.AllDuckDB,
 				TestProvName.AllOracle)] string context)
 		{
 			var data = new ConvertedInts[]
