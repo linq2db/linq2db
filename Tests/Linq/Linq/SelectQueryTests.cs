@@ -329,11 +329,9 @@ namespace Tests.Linq
 		}
 
 		// A SelectQuery kept as its own query by AsSubQuery and correlated to sibling sources stays one APPLY that computes the
-		// whole expression, read by the parent as a column, or is inlined where APPLY is unsupported: as a plain LEFT JOIN it
-		// would reference those sources out of scope. Without AsSubQuery it is inlined everywhere.
+		// whole expression, read by the parent as a column, or is inlined where APPLY is unsupported or cannot compute it (SAP
+		// HANA): as a plain LEFT JOIN it would reference those sources out of scope. Without AsSubQuery it is inlined everywhere.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6326")]
-		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "SET operator in LATERAL")]
-		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "SET operator in LATERAL")]
 		public void CorrelatedSelectQueryDefaultIfEmpty([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
@@ -376,8 +374,6 @@ namespace Tests.Linq
 		// Without APPLY the expression is inlined at each read; native Access then rejects the empty FROM-less query left
 		// joined, as before this fix.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6326")]
-		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "SET operator in LATERAL")]
-		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "SET operator in LATERAL")]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = "Query input must contain at least one table or query")]
 		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = "Query input must contain at least one table or query")]
 		public void CorrelatedSelectQueryKeepsProjection([DataSources] string context)
@@ -396,9 +392,9 @@ namespace Tests.Linq
 				from p in db.Parent
 				from c in db.Child
 				where c.ParentID == p.ParentID
-				from error in db.SelectQuery(() => c.ChildID != p.ParentID * 10 + 1 || p.Value1 != c.ParentID ? "bad" : null)
+				from e in db.SelectQuery(() => c.ChildID != p.ParentID * 10 + 1 || p.Value1 != c.ParentID ? "bad" : null)
 					.AsSubQuery()
-				select new { c.ChildID, Status = error != null ? 5 : 3, Error = error };
+				select new { c.ChildID, Status = e != null ? 5 : 3, Error = e };
 
 			var computed =
 				from p in db.Parent
@@ -424,8 +420,6 @@ namespace Tests.Linq
 		// The same projections under DefaultIfEmpty: an OUTER APPLY. As a plain LEFT JOIN the arithmetic one referenced the
 		// parent's sources out of scope.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6326")]
-		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "SET operator in LATERAL")]
-		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "SET operator in LATERAL")]
 		public void CorrelatedSelectQueryKeepsProjectionDefaultIfEmpty([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
@@ -443,10 +437,10 @@ namespace Tests.Linq
 				from p in db.Parent
 				from c in db.Child
 				where c.ParentID == p.ParentID
-				from error in db.SelectQuery(() => c.ChildID != p.ParentID * 10 + 1 || p.Value1 != c.ParentID ? "bad" : null)
+				from e in db.SelectQuery(() => c.ChildID != p.ParentID * 10 + 1 || p.Value1 != c.ParentID ? "bad" : null)
 					.AsSubQuery()
 					.DefaultIfEmpty()
-				select new { c.ChildID, Status = error != null ? 5 : 3, Error = error };
+				select new { c.ChildID, Status = e != null ? 5 : 3, Error = e };
 
 			var computed =
 				from p in db.Parent
