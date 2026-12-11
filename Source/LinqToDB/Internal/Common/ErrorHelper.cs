@@ -175,6 +175,10 @@
 			"Implicit eager loading is not allowed (LinqOptions.ImplicitCollectionLoading = Throw): a collection was projected without an explicit eager-load request. "
 			+ "To allow it, request the load explicitly with LoadWith()/ThenLoad(), or opt the whole query in with WithUnionLoadStrategy()/WithKeyedLoadStrategy()/WithSeparateLoadStrategy() — or set ImplicitCollectionLoading = Allow to turn the guard off.";
 
+		public const string Error_Cte_OuterReference =
+			"A common table expression cannot reference the query it is used in. "
+			+ "Call AsCte() before any operator that refers to the outer query, or remove it.";
+
 		public static class Oracle
 		{
 			public const string Error_ColumnSubqueryShouldNotContainParentIsNotNull = "Column expression should not contain parent's IS NOT NULL condition.";

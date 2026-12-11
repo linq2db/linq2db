@@ -4539,6 +4539,69 @@ namespace Tests.Linq
 			}
 		}
 
+		// Each collection reshapes its rows before the terminal Select, which then reads a grouping or an anonymous
+		// row instead of a department. Providers without CTE support run it through the KeyedQuery fallback.
+		// Native Access fails on the KeyedQuery fallback of a correlated collection: "Query input must contain at least one table or query".
+		[Test]
+		public void DetailReshapedBeforeTerminalSelect(
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
+		{
+			var (companies, departments, _, _, _, _) = GenerateHierarchy();
+
+			using var db   = GetDataContext(context);
+			using var tCo  = db.CreateLocalTable(companies);
+			using var tDep = db.CreateLocalTable(departments);
+
+			var result = tCo
+				.OrderBy(c => c.Id)
+				.Select(c => new
+				{
+					c.Id,
+					Sums = tDep
+						.Where(d => d.CompanyId == c.Id)
+						.GroupBy(d => d.CompanyId)
+						.Select(g => new { S = g.Sum(x => x.Id) })
+						.Select(r => r.S)
+						.ToList(),
+					ActiveCounts = tDep
+						.Where(d => d.CompanyId == c.Id)
+						.GroupBy(d => d.IsActive)
+						.Select(g => new { g.Key, Count = g.Count() })
+						.ToList(),
+					Names = tDep
+						.Where(d => d.CompanyId == c.Id)
+						.Select(d => new { d.Id, d.Name })
+						.Select(r => r.Name)
+						.ToList(),
+				})
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			result.Count.ShouldBe(companies.Length);
+
+			foreach (var row in result)
+			{
+				var children = departments
+					.Where(d => d.CompanyId == row.Id)
+					.ToList();
+
+				row.Sums
+					.ShouldBe(new[] { children.Sum(d => d.Id) });
+				row.ActiveCounts
+					.OrderBy(g => g.Key)
+					.Select(g => (g.Key, g.Count))
+					.ShouldBe(children
+						.GroupBy(d => d.IsActive)
+						.OrderBy(g => g.Key)
+						.Select(g => (g.Key, g.Count())));
+				row.Names
+					.OrderBy(n => n)
+					.ShouldBe(children
+						.Select(d => d.Name)
+						.OrderBy(n => n));
+			}
+		}
+
 		// The parent row reads no column, and its collection does not correlate with it: the parent's rows still
 		// come from its table, one per company, and none when the table yields none.
 		[Test]

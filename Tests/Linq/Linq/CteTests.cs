@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using LinqToDB;
 using LinqToDB.Async;
 using LinqToDB.Data;
+using LinqToDB.Internal.Common;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Mapping;
 
@@ -132,6 +133,34 @@ namespace Tests.Linq
 				.ToList();
 
 			AreSame(expected, result);
+		}
+
+		// A CTE is a query of its own: its body cannot read the row of the query it is used in.
+		[Test]
+		public void BodyReferencingOuterQueryThrows([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var joined =
+				from p in db.Parent
+				from c in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.AsCte()
+				select c.ChildID;
+
+			var counted = db.Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					Count = db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.AsCte()
+						.Select(c => 1)
+						.Count(),
+				});
+
+			Assert.That(() => joined.ToList(),  Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Error_Cte_OuterReference));
+			Assert.That(() => counted.ToList(), Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Error_Cte_OuterReference));
 		}
 
 		[Test]

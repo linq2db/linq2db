@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.Data.Common;
+using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 
 using LinqToDB;
 using LinqToDB.Async;
+using LinqToDB.DataProvider.SqlServer;
 using LinqToDB.Interceptors;
 using LinqToDB.Internal.Common;
 using LinqToDB.Mapping;
@@ -1706,6 +1708,73 @@ namespace Tests.Linq
 
 		#endregion
 
+		// HANA's LATERAL only correlates to a base-table field, and KeyedQuery correlates these collections to the
+		// literal VALUES key set — the limitation linq2db#5940 tracks.
+		[Test]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "non-field expression with LATERAL")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "non-field expression with LATERAL")]
+		public void Select_KeyedQuery_DetailReshapedBeforeTerminalSelect(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+		{
+			var (companies, departments, _, _, _) = GenerateHierarchy();
+
+			using var db   = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.KeyedQuery));
+			using var tCo  = db.CreateLocalTable(companies);
+			using var tDep = db.CreateLocalTable(departments);
+
+			// Each collection filters on CompanyId == c.Id, then reshapes the rows before the terminal Select:
+			// a grouping projected twice, a grouping on a column other than the parent key, and a projection
+			// projected again. The terminal Select reads a grouping or an anonymous row, which has no CompanyId.
+			var query =
+				from c in tCo
+				orderby c.Id
+				select new
+				{
+					c.Id,
+					Sums = tDep
+						.Where(d => d.CompanyId == c.Id)
+						.GroupBy(d => d.CompanyId)
+						.Select(g => new { S = g.Sum(x => x.Id) })
+						.Select(r => r.S)
+						.ToList(),
+					ActiveCounts = tDep
+						.Where(d => d.CompanyId == c.Id)
+						.GroupBy(d => d.IsActive)
+						.Select(g => new { g.Key, Count = g.Count() })
+						.ToList(),
+					Names = tDep
+						.Where(d => d.CompanyId == c.Id)
+						.Select(d => new { d.Id, d.Name })
+						.Select(r => r.Name)
+						.ToList(),
+				};
+
+			var result = query.ToList();
+
+			result.Count.ShouldBe(companies.Length);
+			foreach (var c in result)
+			{
+				var children = departments
+					.Where(d => d.CompanyId == c.Id)
+					.ToList();
+
+				c.Sums
+					.ShouldBe(new[] { children.Sum(d => d.Id) });
+				c.ActiveCounts
+					.OrderBy(g => g.Key)
+					.Select(g => (g.Key, g.Count))
+					.ShouldBe(children
+						.GroupBy(d => d.IsActive)
+						.OrderBy(g => g.Key)
+						.Select(g => (g.Key, g.Count())));
+				c.Names
+					.OrderBy(n => n)
+					.ShouldBe(children
+						.Select(d => d.Name)
+						.OrderBy(n => n));
+			}
+		}
+
 		#region Detail-side Take/Skip — scoped per parent (#5936)
 
 		// Gated for now: HANA's LATERAL only correlates to a base-table field, and KeyedQuery's correlates to the
@@ -2550,6 +2619,1419 @@ namespace Tests.Linq
 		}
 
 		#endregion
+
+		[Table]
+		sealed class PkParent
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			// parents 1..4
+			public static readonly PkParent[] Data = Enumerable
+				.Range(1, 4)
+				.Select(i => new PkParent { Id = i })
+				.ToArray();
+		}
+
+		public interface IPkHasParent
+		{
+			int ParentId { get; }
+		}
+
+		[Table]
+		sealed class PkChild : IPkHasParent
+		{
+			[PrimaryKey] public int Id       { get; set; }
+			[Column]     public int ParentId { get; set; }
+
+			[Association(ThisKey = nameof(ParentId), OtherKey = nameof(PkParent.Id), CanBeNull = false)]
+			public PkParent Parent { get; set; } = null!;
+
+			// parent p owns p children with ids p * 10 .. p * 10 + p - 1
+			public static readonly PkChild[] Data = Enumerable.Range(1, 4)
+				.SelectMany(p => Enumerable.Range(0, p).Select(i => new PkChild { Id = p * 10 + i, ParentId = p }))
+				.ToArray();
+		}
+
+		[Table]
+		sealed class PkGrandChild
+		{
+			[PrimaryKey] public int Id       { get; set; }
+			[Column]     public int ChildId  { get; set; }
+			[Column]     public int ParentId { get; set; }
+
+			// one grandchild per child, carrying the child's parent
+			public static readonly PkGrandChild[] Data = PkChild.Data
+				.Select(c => new PkGrandChild { Id = c.Id * 100, ChildId = c.Id, ParentId = c.ParentId })
+				.ToArray();
+		}
+
+		static string FormatList<T>(IEnumerable<T> items, Func<T, string> format)
+		{
+			var sorted = items
+				.Select(format)
+				.OrderBy(s => s, StringComparer.Ordinal);
+
+			return string.Join(",", sorted);
+		}
+
+		static string FormatIds(IEnumerable<int> ids)
+		{
+			var sorted = ids
+				.OrderBy(i => i)
+				.Select(i => i.ToString(CultureInfo.InvariantCulture));
+
+			return string.Join("+", sorted);
+		}
+
+		static string FormatParent(int id, string children)
+		{
+			return id.ToString(CultureInfo.InvariantCulture) + "=" + children;
+		}
+
+		// The issue shape: a second Select over the child projection, with a nested collection keyed by a computed member.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
+		public void Select_KeyedQuery_ProjectionChainWithoutKey_NestedComputedKey(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.KeyedQuery));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+			using var tg = db.CreateLocalTable(PkGrandChild.Data);
+
+			var result = tp
+				.Select(p => new
+				{
+					p.Id,
+					Children = tc.Where(c => c.ParentId == p.Id)
+						.Select(c => new { c.Id, K = c.Id % 10 })
+						.Select(x => new { x.Id, Grand = tg.Where(g => g.ParentId == x.K).Select(g => g.Id).ToList() })
+						.ToList(),
+				})
+				.ToList();
+
+			// child p * 10 + k carries the grandchildren of parent k
+			result
+				.Select(r => FormatParent(r.Id, FormatList(r.Children, c => c.Id + ":" + FormatIds(c.Grand))))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=10:", "2=20:,21:1000", "3=30:,31:1000,32:2000+2100", "4=40:,41:1000,42:2000+2100,43:3000+3100+3200"]);
+		}
+
+		// The same chain without a nested collection: the terminal Select still reads a row that lacks the key.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
+		public void Select_KeyedQuery_ProjectionChainWithoutKey(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.KeyedQuery));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+
+			var result = tp
+				.Select(p => new
+				{
+					p.Id,
+					Children = tc.Where(c => c.ParentId == p.Id)
+						.Select(c => new { c.Id, K = c.Id % 10 })
+						.Where(x => x.K > 0)
+						.Select(x => new { x.Id, Twice = x.K * 2 })
+						.OrderByDescending(x => x.Id)
+						.ToList(),
+				})
+				.ToList();
+
+			// the children keep the descending order
+			result
+				.Select(r => FormatParent(r.Id, string.Join(",", r.Children.Select(c => c.Id + ":" + c.Twice))))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=", "2=21:2", "3=32:4,31:2", "4=43:6,42:4,41:2"]);
+		}
+
+		// Distinct over a projection that drops the key is per parent, as under the Default strategy.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
+		public void Select_KeyedQuery_DistinctProjectionWithoutKey(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+
+			var result = tp
+				.Select(p => new
+				{
+					p.Id,
+					Children = tc.Where(c => c.ParentId == p.Id)
+						.Select(c => new { M = c.Id % 2 })
+						.Distinct()
+						.Select(x => new { x.M })
+						.ToList(),
+				})
+				.ToList();
+
+			result
+				.Select(r => FormatParent(r.Id, FormatList(r.Children, c => c.M.ToString(CultureInfo.InvariantCulture))))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=0", "2=0,1", "3=0,1", "4=0,1"]);
+		}
+
+		// Distinct as the last operator of a projection that drops the key.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
+		public void Select_KeyedQuery_DistinctLastWithoutKey(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+
+			var result = tp
+				.Select(p => new
+				{
+					p.Id,
+					Children = tc.Where(c => c.ParentId == p.Id)
+						.Select(c => new { M = c.Id % 2 })
+						.Distinct()
+						.ToList(),
+				})
+				.ToList();
+
+			result
+				.Select(r => FormatParent(r.Id, FormatList(r.Children, c => c.M.ToString(CultureInfo.InvariantCulture))))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=0", "2=0,1", "3=0,1", "4=0,1"]);
+		}
+
+		// Distinct over a projection without the key, then a nested collection keyed by a projected column.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
+		public void Select_KeyedQuery_DistinctProjectionWithoutKey_NestedCollection(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+			using var tg = db.CreateLocalTable(PkGrandChild.Data);
+
+			var result = tp
+				.Select(p => new
+				{
+					p.Id,
+					Children = tc.Where(c => c.ParentId == p.Id)
+						.Select(c => new { c.ParentId })
+						.Distinct()
+						.Select(x => new { x.ParentId, Grand = tg.Where(g => g.ParentId == x.ParentId).Select(g => g.Id).ToList() })
+						.ToList(),
+				})
+				.ToList();
+
+			result
+				.Select(r => FormatParent(r.Id, FormatList(r.Children, c => c.ParentId + ":" + FormatIds(c.Grand))))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=1:1000", "2=2:2000+2100", "3=3:3000+3100+3200", "4=4:4000+4100+4200+4300"]);
+		}
+
+		// The issue's CteUnion shape, where CteUnion falls back to KeyedQuery. Past that fallback the innermost collection,
+		// keyed by a computed member of the middle projection, meets a CteUnion failure tracked separately. The providers
+		// left out of the gate run the whole query through the fallback and pass.
+		[ActiveIssue(6525,
+			Configurations =
+			[
+				TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllPostgreSQL, TestProvName.AllOracle,
+				TestProvName.AllMySqlWithCTE, TestProvName.AllFirebird3Plus, TestProvName.AllClickHouse, TestProvName.AllYdb,
+				TestProvName.AllDuckDB, TestProvName.AllDB2, TestProvName.AllInformix, TestProvName.AllSapHana,
+			],
+			ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "must be reducible node")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
+		public void Select_CteUnion_FallbackToKeyed_ProjectionChainWithoutKey(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+			using var tg = db.CreateLocalTable(PkGrandChild.Data);
+
+			var result = tp
+				.Select(p => new
+				{
+					p.Id,
+					Children = tc.Where(c => c.ParentId == p.Id)
+						.Select(c => new { c.Id, K = c.Id % 10 })
+						.Select(x => new
+						{
+							x.Id,
+							Grand = tg.Where(g => g.ChildId == x.Id)
+								.Select(g => new { g.Id, Deep = tc.Where(c2 => c2.ParentId == x.K).Select(c2 => c2.Id).ToList() })
+								.ToList(),
+						})
+						.ToList(),
+				})
+				.ToList();
+
+			// child p * 10 + k has one grandchild, which carries the children of parent k
+			result
+				.Select(r => FormatParent(r.Id, FormatList(r.Children, c => c.Id + ":" + FormatList(c.Grand, g => g.Id + "/" + FormatIds(g.Deep)))))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=10:1000/", "2=20:2000/,21:2100/10", "3=30:3000/,31:3100/10,32:3200/20+21", "4=40:4000/,41:4100/10,42:4200/20+21,43:4300/30+31+32"]);
+		}
+
+		// The key equality sits inside a subquery over another table: the projected row does not carry that column.
+		// YDB has no correlated subqueries; ClickHouse rejects one that reads the key set joined to the detail.
+		[ThrowsCannotBeConverted(TestProvName.AllYdb)]
+		[ThrowsForProvider("ClickHouse.Driver.ClickHouseServerException", ProviderName.ClickHouseDriver, ErrorMessage = "Correlated subqueries in join expression are not supported")]
+		[ThrowsForProvider("MySqlConnector.MySqlException", ProviderName.ClickHouseMySql, ErrorMessage = "Correlated subqueries in join expression are not supported")]
+		[ThrowsForProvider("Octonica.ClickHouseClient.Exceptions.ClickHouseServerException", ProviderName.ClickHouseOctonica, ErrorMessage = "Correlated subqueries in join expression are not supported")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
+		public void Select_KeyedQuery_KeyInSubqueryOverOtherTable(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.KeyedQuery));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+			using var tg = db.CreateLocalTable(PkGrandChild.Data);
+
+			var result = tp
+				.Select(p => new
+				{
+					p.Id,
+					Children = tc.Where(c => tg.Any(g => g.ChildId == c.Id && g.ParentId == p.Id))
+						.Select(c => new { c.Id })
+						.ToList(),
+				})
+				.ToList();
+
+			result
+				.Select(r => FormatParent(r.Id, FormatIds(r.Children.Select(c => c.Id))))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=10", "2=20+21", "3=30+31+32", "4=40+41+42+43"]);
+		}
+
+		// The key equality sits inside a subquery over the same table: its column must not be read from the outer row.
+		// YDB has no correlated subqueries; ClickHouse rejects one that reads the key set joined to the detail.
+		[ThrowsCannotBeConverted(TestProvName.AllYdb)]
+		[ThrowsForProvider("ClickHouse.Driver.ClickHouseServerException", ProviderName.ClickHouseDriver, ErrorMessage = "Correlated subqueries in join expression are not supported")]
+		[ThrowsForProvider("MySqlConnector.MySqlException", ProviderName.ClickHouseMySql, ErrorMessage = "Correlated subqueries in join expression are not supported")]
+		[ThrowsForProvider("Octonica.ClickHouseClient.Exceptions.ClickHouseServerException", ProviderName.ClickHouseOctonica, ErrorMessage = "Correlated subqueries in join expression are not supported")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
+		public void Select_KeyedQuery_KeyInSubqueryOverSameTable(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.KeyedQuery));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+
+			// children of the next parent: the inner row matches the parent, the outer row belongs to parent + 1
+			var result = tp
+				.Select(p => new
+				{
+					p.Id,
+					Children = tc.Where(c => tc.Any(c2 => c2.ParentId == p.Id && c2.ParentId == c.ParentId - 1))
+						.Select(c => new { c.Id })
+						.ToList(),
+				})
+				.ToList();
+
+			result
+				.Select(r => FormatParent(r.Id, FormatIds(r.Children.Select(c => c.Id))))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=20+21", "2=30+31+32", "3=40+41+42+43", "4="]);
+		}
+
+		// The key is reached through an association of the child row.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
+		public void Select_KeyedQuery_KeyThroughAssociation(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.KeyedQuery));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+
+			var result = tp
+				.Select(p => new
+				{
+					p.Id,
+					Children = tc.Where(c => c.Parent.Id == p.Id)
+						.Select(c => new { c.Id })
+						.ToList(),
+				})
+				.ToList();
+
+			result
+				.Select(r => FormatParent(r.Id, FormatIds(r.Children.Select(c => c.Id))))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=10", "2=20+21", "3=30+31+32", "4=40+41+42+43"]);
+		}
+
+		// A second equality with the parent key (here inside an OR) must stay correlated to its own parent.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
+		public void Select_KeyedQuery_SecondKeyEqualityInOr_Chain(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+
+			var result = tp
+				.Select(p => new
+				{
+					p.Id,
+					Children = tc.Where(c => c.ParentId == p.Id && (c.Id < 30 || c.Id == p.Id))
+						.Select(c => new { c.Id })
+						.Select(x => new { x.Id })
+						.ToList(),
+				})
+				.ToList();
+
+			result
+				.Select(r => FormatParent(r.Id, FormatIds(r.Children.Select(c => c.Id))))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=10", "2=20+21", "3=", "4="]);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
+		public void Select_KeyedQuery_SecondKeyEqualityInOr_Single(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+
+			var result = tp
+				.Select(p => new
+				{
+					p.Id,
+					Children = tc.Where(c => c.ParentId == p.Id && (c.Id < 30 || c.Id == p.Id))
+						.Select(c => new { c.Id })
+						.ToList(),
+				})
+				.ToList();
+
+			result
+				.Select(r => FormatParent(r.Id, FormatIds(r.Children.Select(c => c.Id))))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=10", "2=20+21", "3=", "4="]);
+		}
+
+		// The key equality on the child row comes first; a subquery repeats the parent key on another table.
+		// YDB has no correlated subqueries; ClickHouse rejects one that reads the key set joined to the detail.
+		[ThrowsCannotBeConverted(TestProvName.AllYdb)]
+		[ThrowsForProvider("ClickHouse.Driver.ClickHouseServerException", ProviderName.ClickHouseDriver, ErrorMessage = "Correlated subqueries in join expression are not supported")]
+		[ThrowsForProvider("MySqlConnector.MySqlException", ProviderName.ClickHouseMySql, ErrorMessage = "Correlated subqueries in join expression are not supported")]
+		[ThrowsForProvider("Octonica.ClickHouseClient.Exceptions.ClickHouseServerException", ProviderName.ClickHouseOctonica, ErrorMessage = "Correlated subqueries in join expression are not supported")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
+		public void Select_KeyedQuery_SubqueryRepeatsKey_Chain(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+			using var tg = db.CreateLocalTable(PkGrandChild.Data);
+
+			// only parent 1 owns grandchild 1000
+			var result = tp
+				.Select(p => new
+				{
+					p.Id,
+					Children = tc.Where(c => c.ParentId == p.Id && tg.Any(g => g.ParentId == p.Id && g.Id == 1000))
+						.Select(c => new { c.Id })
+						.Select(x => new { x.Id })
+						.ToList(),
+				})
+				.ToList();
+
+			result
+				.Select(r => FormatParent(r.Id, FormatIds(r.Children.Select(c => c.Id))))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=10", "2=", "3=", "4="]);
+		}
+
+		[ThrowsCannotBeConverted(TestProvName.AllYdb)]
+		[ThrowsForProvider("ClickHouse.Driver.ClickHouseServerException", ProviderName.ClickHouseDriver, ErrorMessage = "Correlated subqueries in join expression are not supported")]
+		[ThrowsForProvider("MySqlConnector.MySqlException", ProviderName.ClickHouseMySql, ErrorMessage = "Correlated subqueries in join expression are not supported")]
+		[ThrowsForProvider("Octonica.ClickHouseClient.Exceptions.ClickHouseServerException", ProviderName.ClickHouseOctonica, ErrorMessage = "Correlated subqueries in join expression are not supported")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
+		public void Select_KeyedQuery_SubqueryRepeatsKey_Single(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+			using var tg = db.CreateLocalTable(PkGrandChild.Data);
+
+			var result = tp
+				.Select(p => new
+				{
+					p.Id,
+					Children = tc.Where(c => c.ParentId == p.Id && tg.Any(g => g.ParentId == p.Id && g.Id == 1000))
+						.Select(c => new { c.Id })
+						.ToList(),
+				})
+				.ToList();
+
+			result
+				.Select(r => FormatParent(r.Id, FormatIds(r.Children.Select(c => c.Id))))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=10", "2=", "3=", "4="]);
+		}
+
+		// A second equality with the parent key in a Where above the projection, on a projected member.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
+		public void Select_KeyedQuery_SecondKeyEqualityAboveProjection(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+
+			var result = tp
+				.Select(p => new
+				{
+					p.Id,
+					Children = tc.Where(c => c.ParentId == p.Id)
+						.Select(c => new { c.Id, Q = c.Id % 10 + 1 })
+						.Where(x => x.Q == p.Id)
+						.Select(x => new { x.Id })
+						.ToList(),
+				})
+				.ToList();
+
+			result
+				.Select(r => FormatParent(r.Id, FormatIds(r.Children.Select(c => c.Id))))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=10", "2=21", "3=32", "4=43"]);
+		}
+
+		// The key is read through a cast to an interface the child implements.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
+		public void Select_KeyedQuery_KeyThroughInterfaceCast(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context,
+			[Values] bool chain)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.KeyedQuery));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+
+			var result = chain
+				? tp
+					.Select(p => new
+					{
+						p.Id,
+						Children = tc.Where(c => ((IPkHasParent)c).ParentId == p.Id)
+							.Select(c => new { c.Id })
+							.Select(x => new { x.Id })
+							.ToList(),
+					})
+					.ToList()
+				: tp
+					.Select(p => new
+					{
+						p.Id,
+						Children = tc.Where(c => ((IPkHasParent)c).ParentId == p.Id)
+							.Select(c => new { c.Id })
+							.ToList(),
+					})
+					.ToList();
+
+			result
+				.Select(r => FormatParent(r.Id, FormatIds(r.Children.Select(c => c.Id))))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=10", "2=20+21", "3=30+31+32", "4=40+41+42+43"]);
+		}
+
+		// The single key equality under a negation: the rows it admits are not the parent's own.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
+		public void Select_KeyedQuery_NegatedKeyEquality(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy,
+			[Values] bool chain)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+
+			var result = chain
+				? tp
+					.Select(p => new
+					{
+						p.Id,
+						Children = tc
+							.Where(c => !(c.ParentId == p.Id) && c.Id < 22)
+							.Select(c => new { c.Id })
+							.Select(x => new { x.Id })
+							.ToList(),
+					})
+					.ToList()
+				: tp
+					.Select(p => new
+					{
+						p.Id,
+						Children = tc
+							.Where(c => !(c.ParentId == p.Id) && c.Id < 22)
+							.Select(c => new { c.Id })
+							.ToList(),
+					})
+					.ToList();
+
+			result
+				.Select(r => FormatParent(r.Id, FormatIds(r.Children.Select(c => c.Id))))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=20+21", "2=10", "3=10+20+21", "4=10+20+21"]);
+		}
+
+		// The single key equality in one branch of a conditional: children with Id <= 20 belong to every parent.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
+		public void Select_KeyedQuery_KeyEqualityInConditional(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy,
+			[Values] bool chain)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+
+			var result = chain
+				? tp
+					.Select(p => new
+					{
+						p.Id,
+						Children = tc
+							.Where(c => c.Id > 20 ? c.ParentId == p.Id : true)
+							.Select(c => new { c.Id })
+							.Select(x => new { x.Id })
+							.ToList(),
+					})
+					.ToList()
+				: tp
+					.Select(p => new
+					{
+						p.Id,
+						Children = tc
+							.Where(c => c.Id > 20 ? c.ParentId == p.Id : true)
+							.Select(c => new { c.Id })
+							.ToList(),
+					})
+					.ToList();
+
+			result
+				.Select(r => FormatParent(r.Id, FormatIds(r.Children.Select(c => c.Id))))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=10+20", "2=10+20+21", "3=10+20+30+31+32", "4=10+20+40+41+42+43"]);
+		}
+
+		// The single key equality inside All: vacuously true for children without a matching grandchild (Id <= 20),
+		// which then belong to every parent.
+		// YDB has no correlated subqueries; ClickHouse rejects one that reads the key set joined to the detail.
+		[ThrowsCannotBeConverted(TestProvName.AllYdb)]
+		[ThrowsForProvider("ClickHouse.Driver.ClickHouseServerException", ProviderName.ClickHouseDriver, ErrorMessage = "Correlated subqueries in join expression are not supported")]
+		[ThrowsForProvider("MySqlConnector.MySqlException", ProviderName.ClickHouseMySql, ErrorMessage = "Correlated subqueries in join expression are not supported")]
+		[ThrowsForProvider("Octonica.ClickHouseClient.Exceptions.ClickHouseServerException", ProviderName.ClickHouseOctonica, ErrorMessage = "Correlated subqueries in join expression are not supported")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
+		public void Select_KeyedQuery_KeyEqualityInsideAll(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy,
+			[Values] bool chain)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+			using var tg = db.CreateLocalTable(PkGrandChild.Data);
+
+			var result = chain
+				? tp
+					.Select(p => new
+					{
+						p.Id,
+						Children = tc
+							.Where(c => tg
+								.Where(g => g.ChildId == c.Id && g.Id > 2000)
+								.All(g => c.ParentId == p.Id))
+							.Select(c => new { c.Id })
+							.Select(x => new { x.Id })
+							.ToList(),
+					})
+					.ToList()
+				: tp
+					.Select(p => new
+					{
+						p.Id,
+						Children = tc
+							.Where(c => tg
+								.Where(g => g.ChildId == c.Id && g.Id > 2000)
+								.All(g => c.ParentId == p.Id))
+							.Select(c => new { c.Id })
+							.ToList(),
+					})
+					.ToList();
+
+			result
+				.Select(r => FormatParent(r.Id, FormatIds(r.Children.Select(c => c.Id))))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=10+20", "2=10+20+21", "3=10+20+30+31+32", "4=10+20+40+41+42+43"]);
+		}
+
+		// Control: the key filter comes after a projection that keeps the key column.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
+		public void Select_KeyedQuery_KeyFilterAfterProjection(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.KeyedQuery));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+
+			var result = tp
+				.Select(p => new
+				{
+					p.Id,
+					Children = tc.Select(c => new { c.Id, c.ParentId })
+						.Where(x => x.ParentId == p.Id)
+						.Select(x => new { x.Id })
+						.ToList(),
+				})
+				.ToList();
+
+			result
+				.Select(r => FormatParent(r.Id, FormatIds(r.Children.Select(c => c.Id))))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=10", "2=20+21", "3=30+31+32", "4=40+41+42+43"]);
+		}
+
+		// An aggregate over a constant group: the key cannot be a column of an aggregated query.
+		// Runs where the correlated child is supported: SQLite cannot convert it under either strategy.
+		[Test]
+		public void Select_KeyedQuery_AggregateOverConstantGroup(
+			[IncludeDataSources(true, TestProvName.AllSqlServer2019Plus, TestProvName.AllPostgreSQL15Plus)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+
+			var result = tp
+				.Select(p => new
+				{
+					p.Id,
+					Sums = tc
+						.Where(c => c.ParentId == p.Id)
+						.GroupBy(c => 1)
+						.Select(g => g.Sum(x => x.Id))
+						.ToList(),
+				})
+				.ToList();
+
+			result
+				.Select(r => FormatParent(r.Id, FormatIds(r.Sums)))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=10", "2=41", "3=93", "4=166"]);
+		}
+
+		// A childless parent gets exactly one default row.
+		[Test]
+		public void Select_KeyedQuery_DefaultIfEmptyOverFilter(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+
+			var result = tp
+				.Select(p => new
+				{
+					p.Id,
+					Ids = tc
+						.Where(c => c.ParentId == p.Id && c.Id > 25)
+						.Select(c => (int?)c.Id)
+						.DefaultIfEmpty()
+						.ToList(),
+				})
+				.ToList();
+
+			result
+				.Select(r => FormatParent(r.Id, FormatList(r.Ids, i => i == null ? "null" : i.Value.ToString(CultureInfo.InvariantCulture))))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=null", "2=null", "3=30,31,32", "4=40,41,42,43"]);
+		}
+
+		// The same with the entity as the element: the default row is a null entity.
+		[Test]
+		public void Select_KeyedQuery_DefaultIfEmptyEntityOverFilter(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+
+			var result = tp
+				.Select(p => new
+				{
+					p.Id,
+					Children = tc
+						.Where(c => c.ParentId == p.Id && c.Id > 25)
+						.DefaultIfEmpty()
+						.ToList(),
+				})
+				.ToList();
+
+			result
+				.Select(r => FormatParent(r.Id, FormatList(r.Children, c => c == null ? "null" : c.Id.ToString(CultureInfo.InvariantCulture))))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=null", "2=null", "3=30,31,32", "4=40,41,42,43"]);
+		}
+
+		// A RIGHT or FULL join above the key filter adds rows that have no filtered row:
+		// every parent sees all 10 grandchildren, its own children are the matched ones.
+		// Runs where the correlated child is supported: SQLite returns only the matched rows under either strategy (linq2db#6538).
+		[Test]
+		public void Select_KeyedQuery_RowAddingJoinOverFilter(
+			[IncludeDataSources(true, TestProvName.AllSqlServer2019Plus, TestProvName.AllPostgreSQL15Plus)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy,
+			[Values] bool full)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+			using var tg = db.CreateLocalTable(PkGrandChild.Data);
+
+			var result = full
+				? tp
+					.Select(p => new
+					{
+						p.Id,
+						Rows = tc
+							.Where(c => c.ParentId == p.Id)
+							.FullJoin(tg, (c, g) => c.Id == g.ChildId, (c, g) => new { CId = (int?)c.Id, GId = (int?)g.Id })
+							.ToList(),
+					})
+					.ToList()
+				: tp
+					.Select(p => new
+					{
+						p.Id,
+						Rows = tc
+							.Where(c => c.ParentId == p.Id)
+							.RightJoin(tg, (c, g) => c.Id == g.ChildId, (c, g) => new { CId = (int?)c.Id, GId = (int?)g.Id })
+							.ToList(),
+					})
+					.ToList();
+
+			result
+				.Select(r => FormatParent(r.Id, r.Rows.Count(x => x.CId != null) + "/" + r.Rows.Count))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=1/10", "2=2/10", "3=3/10", "4=4/10"]);
+		}
+
+		// A window function above the key filter numbers each parent's rows from 1.
+		// Runs where the correlated child is supported: SQLite evaluates the window function on the client under either strategy.
+		[Test]
+		public void Select_KeyedQuery_WindowOverFilter(
+			[IncludeDataSources(true, TestProvName.AllSqlServer2019Plus, TestProvName.AllPostgreSQL15Plus)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+
+			var result = tp
+				.Select(p => new
+				{
+					p.Id,
+					Rows = tc
+						.Where(c => c.ParentId == p.Id)
+						.Select(c => new { c.Id, Rn = Sql.Window.RowNumber(w => w.OrderBy(c.Id)) })
+						.ToList(),
+				})
+				.ToList();
+
+			result
+				.Select(r => FormatParent(r.Id, FormatList(r.Rows, x => x.Id + ":" + x.Rn)))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=10:1", "2=20:1,21:2", "3=30:1,31:2,32:3", "4=40:1,41:2,42:3,43:4"]);
+		}
+
+#if NET8_0_OR_GREATER
+		// DistinctBy above the key filter keeps one row per parity for each parent.
+		// HANA's LATERAL only correlates to a base-table field, and the fallback correlates to the VALUES key set (linq2db#5940).
+		[Test]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "non-field expression with LATERAL",
+			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "non-field expression with LATERAL",
+			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
+		// Without LATERAL the parent filter leaves the DISTINCT ON subquery, under every strategy.
+		[ActiveIssue(6636, Configuration = ProviderName.PostgreSQL92,
+			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}2=20+21{1}but was")]
+		public void Select_KeyedQuery_DistinctByOverFilter(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+
+			var result = tp
+				.Select(p => new
+				{
+					p.Id,
+					Ids = tc
+						.Where(c => c.ParentId == p.Id)
+						.OrderBy(c => c.Id)
+						.DistinctBy(c => c.Id % 2)
+						.Select(c => c.Id)
+						.ToList(),
+				})
+				.ToList();
+
+			result
+				.Select(r => FormatParent(r.Id, FormatIds(r.Ids)))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=10", "2=20+21", "3=30+31", "4=40+41"]);
+		}
+#endif
+
+		// GROUP BY above the key filter groups each parent's rows.
+		// HANA's LATERAL only correlates to a base-table field, and the fallback correlates to the VALUES key set (linq2db#5940).
+		[Test]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "non-field expression with LATERAL",
+			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "non-field expression with LATERAL",
+			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
+		public void Select_KeyedQuery_GroupByOverFilter(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+
+			var result = tp
+				.Select(p => new
+				{
+					p.Id,
+					Keys = tc
+						.Where(c => c.ParentId == p.Id)
+						.GroupBy(c => c.Id % 2)
+						.Select(g => g.Key)
+						.ToList(),
+				})
+				.ToList();
+
+			result
+				.Select(r => FormatParent(r.Id, FormatIds(r.Keys)))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=0", "2=0+1", "3=0+1", "4=0+1"]);
+		}
+
+		// HAVING over a constant group: no GROUP BY item and no aggregate column show the grouping.
+		// Runs where the correlated child is supported: SQLite stops at the GroupBy guard under either strategy.
+		[Test]
+		public void Select_KeyedQuery_HavingOverConstantGroup(
+			[IncludeDataSources(true, TestProvName.AllSqlServer2019Plus, TestProvName.AllPostgreSQL15Plus)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+
+			var result = tp
+				.Select(p => new
+				{
+					p.Id,
+					Keys = tc
+						.Where(c => c.ParentId == p.Id)
+						.GroupBy(c => 1)
+						.Where(g => g.Count() > 1)
+						.Select(g => g.Key)
+						.ToList(),
+				})
+				.ToList();
+
+			result
+				.Select(r => FormatParent(r.Id, FormatIds(r.Keys)))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=", "2=1", "3=1", "4=1"]);
+		}
+
+		// HAVING over a grouping key counts each parent's rows.
+		// HANA's LATERAL only correlates to a base-table field, and the fallback correlates to the VALUES key set (linq2db#5940).
+		[Test]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "non-field expression with LATERAL",
+			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "non-field expression with LATERAL",
+			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
+		public void Select_KeyedQuery_HavingOverFilter(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+
+			var result = tp
+				.Select(p => new
+				{
+					p.Id,
+					Keys = tc
+						.Where(c => c.ParentId == p.Id)
+						.GroupBy(c => c.Id % 2)
+						.Where(g => g.Count() > 1)
+						.Select(g => g.Key)
+						.ToList(),
+				})
+				.ToList();
+
+			result
+				.Select(r => FormatParent(r.Id, FormatIds(r.Keys)))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=", "2=", "3=0", "4=0+1"]);
+		}
+
+		static int CountOccurrences(IEnumerable<string> commands, string text)
+		{
+			return commands.Sum(sql => sql.Split([text], StringSplitOptions.None).Length - 1);
+		}
+
+		// A chain refused after its SQL was built must not leave its query tag behind: it prints the tag as many
+		// times as a chain that is never tried, because it refers to the parent key twice.
+		// SQL Server only: SQLite cannot convert the correlated child of the chain that is never tried.
+		[Test]
+		public void Select_KeyedQuery_RefusedChainKeepsQueryTagCount(
+			[IncludeDataSources(false, TestProvName.AllSqlServer2019Plus)] string context)
+		{
+			var collector = new CommandTextCollector();
+
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.KeyedQuery));
+			db.AddInterceptor(collector);
+
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+
+			var refused = tp
+				.Select(p => new
+				{
+					p.Id,
+					Counts = tc
+						.Where(c => c.ParentId == p.Id)
+						.TagQuery("refused-chain")
+						.GroupBy(c => c.ParentId)
+						.Select(g => g.Count())
+						.ToList(),
+				})
+				.ToList();
+
+			var untried = tp
+				.Select(p => new
+				{
+					p.Id,
+					Counts = tc
+						.Where(c => c.ParentId == p.Id && c.Id >= p.Id)
+						.TagQuery("untried-chain")
+						.GroupBy(c => c.ParentId)
+						.Select(g => g.Count())
+						.ToList(),
+				})
+				.ToList();
+
+			refused
+				.Select(r => FormatParent(r.Id, FormatIds(r.Counts)))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=1", "2=2", "3=3", "4=4"]);
+
+			untried
+				.Select(r => FormatParent(r.Id, FormatIds(r.Counts)))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=1", "2=2", "3=3", "4=4"]);
+
+			var untriedCount = CountOccurrences(collector.Commands, "untried-chain");
+
+			untriedCount.ShouldBeGreaterThan(0);
+
+			CountOccurrences(collector.Commands, "refused-chain")
+				.ShouldBe(untriedCount);
+		}
+
+		// The same for a query hint: a refused chain prints it as many times as a chain that is never tried.
+		// SQL Server only: the hint is SQL Server's, and SQLite cannot convert the correlated child of the chain that is never tried.
+		[Test]
+		public void Select_KeyedQuery_RefusedChainKeepsQueryHintCount(
+			[IncludeDataSources(false, TestProvName.AllSqlServer2019Plus)] string context)
+		{
+			var collector = new CommandTextCollector();
+
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.KeyedQuery));
+			db.AddInterceptor(collector);
+
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+
+			_ = tp
+				.Select(p => new
+				{
+					p.Id,
+					Counts = tc
+						.Where(c => c.ParentId == p.Id)
+						.QueryHint(SqlServerHints.Query.Recompile)
+						.GroupBy(c => c.ParentId)
+						.Select(g => g.Count())
+						.ToList(),
+				})
+				.ToList();
+
+			var refusedCount = CountOccurrences(collector.Commands, "RECOMPILE");
+
+			collector.Commands.Clear();
+
+			_ = tp
+				.Select(p => new
+				{
+					p.Id,
+					Counts = tc
+						.Where(c => c.ParentId == p.Id && c.Id >= p.Id)
+						.QueryHint(SqlServerHints.Query.Recompile)
+						.GroupBy(c => c.ParentId)
+						.Select(g => g.Count())
+						.ToList(),
+				})
+				.ToList();
+
+			var untriedCount = CountOccurrences(collector.Commands, "RECOMPILE");
+
+			untriedCount.ShouldBeGreaterThan(0);
+
+			refusedCount.ShouldBe(untriedCount);
+		}
+
+		// The child query keeps its key filter as an IN list and joins no key set.
+		[Test]
+		public void Select_KeyedQuery_ChildFiltersByKeyList(
+			[IncludeDataSources(false, TestProvName.AllSQLite, TestProvName.AllSqlServer2019, TestProvName.AllPostgreSQL)] string context)
+		{
+			var collector = new CommandTextCollector();
+
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.KeyedQuery));
+			db.AddInterceptor(collector);
+
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+
+			collector.Commands.Clear();
+
+			var entities = tp
+				.Where(p => p.Id > 2)
+				.Select(p => new
+				{
+					p.Id,
+					Children = tc
+						.Where(c => c.ParentId == p.Id)
+						.ToList(),
+				})
+				.ToList();
+
+			var entitySql = collector.Commands.Single(sql => sql.Contains(nameof(PkChild), StringComparison.Ordinal) && !sql.Contains(nameof(PkParent), StringComparison.Ordinal));
+
+			collector.Commands.Clear();
+
+			var projected = tp
+				.Where(p => p.Id > 2)
+				.Select(p => new
+				{
+					p.Id,
+					Ids = tc
+						.Where(c => c.ParentId == p.Id)
+						.Select(c => new { c.Id })
+						.Select(x => x.Id)
+						.ToList(),
+				})
+				.ToList();
+
+			var projectedSql = collector.Commands.Single(sql => sql.Contains(nameof(PkChild), StringComparison.Ordinal) && !sql.Contains(nameof(PkParent), StringComparison.Ordinal));
+
+			entities
+				.Select(r => FormatParent(r.Id, FormatIds(r.Children.Select(c => c.Id))))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["3=30+31+32", "4=40+41+42+43"]);
+
+			projected
+				.Select(r => FormatParent(r.Id, FormatIds(r.Ids)))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["3=30+31+32", "4=40+41+42+43"]);
+
+			entitySql.ShouldContain("IN (");
+			entitySql.ShouldNotContain("JOIN");
+			projectedSql.ShouldContain("IN (");
+			projectedSql.ShouldNotContain("JOIN");
+		}
+
+		// A strategy set by a marker on the query reaches the nested collection: it filters by its own parent's keys.
+		[Test]
+		public void Select_KeyedQuery_MarkerReachesNestedCollection(
+			[IncludeDataSources(false, TestProvName.AllSQLite, TestProvName.AllSqlServer2019, TestProvName.AllPostgreSQL)] string context)
+		{
+			var (companies, departments, employees, _, _) = GenerateHierarchy();
+
+			var collector = new CommandTextCollector();
+
+			using var db = GetDataContext(context);
+			db.AddInterceptor(collector);
+
+			using var tCo  = db.CreateLocalTable(companies);
+			using var tDep = db.CreateLocalTable(departments);
+			using var tEmp = db.CreateLocalTable(employees);
+
+			collector.Commands.Clear();
+
+			var result = tCo
+				.WithKeyedLoadStrategy()
+				.Select(c => new
+				{
+					c.Id,
+					Departments = c.Departments
+						.Select(d => new { d.Id, Employees = d.Employees.Select(e => e.Id).ToList() })
+						.ToList(),
+				})
+				.ToList();
+
+			var employeeSql = collector.Commands.Single(sql => sql.Contains(nameof(Employee), StringComparison.Ordinal));
+
+			// company c has departments c * 100 + d, department n has employees n * 100 + e
+			result
+				.Select(r => FormatParent(r.Id, FormatList(r.Departments, d => d.Id + ":" + FormatIds(d.Employees))))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(
+				[
+					"1=101:10101,102:10201+10202,103:10301+10302+10303",
+					"2=201:20101,202:20201+20202,203:20301+20302+20303,204:20401+20402+20403+20404",
+					"3=301:30101,302:30201+30202,303:30301+30302+30303,304:30401+30402+30403+30404,305:30501+30502+30503+30504+30505",
+				]);
+
+			employeeSql.ShouldContain("IN (");
+			employeeSql.ShouldNotContain("JOIN");
+		}
+
+		// IgnoreFilters above the key filter covers the table below it.
+		[Test]
+		public void Select_KeyedQuery_IgnoreFiltersAboveKeyFilter(
+			[IncludeDataSources(false, TestProvName.AllSQLite, TestProvName.AllSqlServer2019, TestProvName.AllPostgreSQL)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			var ms = new FluentMappingBuilder(new MappingSchema())
+				.Entity<PkChild>()
+					.HasQueryFilter(c => c.Id % 10 == 0)
+				.Build()
+				.MappingSchema;
+
+			using var db = GetDataContext(
+				context,
+				o => o
+					.UseMappingSchema(ms)
+					.UseDefaultEagerLoadingStrategy(strategy));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+
+			var result = tp
+				.Where(p => p.Id > 2)
+				.Select(p => new
+				{
+					p.Id,
+					Filtered = tc
+						.Where(c => c.ParentId == p.Id)
+						.Select(c => c.Id)
+						.ToList(),
+					All = tc
+						.Where(c => c.ParentId == p.Id)
+						.IgnoreFilters()
+						.Select(c => c.Id)
+						.ToList(),
+				})
+				.ToList();
+
+			result
+				.Select(r => FormatParent(r.Id, FormatIds(r.Filtered) + "/" + FormatIds(r.All)))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["3=30/30+31+32", "4=40/40+41+42+43"]);
+		}
+
+		// A CTE below the key filter does not refer to the parent.
+		[Test]
+		public void Select_AsCteBelowKeyFilter(
+			[CteContextSource] string context,
+			[Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+
+			var result = tp
+				.Select(p => new
+				{
+					p.Id,
+					Ids = tc
+						.AsCte()
+						.Where(c => c.ParentId == p.Id)
+						.Select(c => c.Id)
+						.ToList(),
+				})
+				.ToList();
+
+			result
+				.Select(r => FormatParent(r.Id, FormatIds(r.Ids)))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=10", "2=20+21", "3=30+31+32", "4=40+41+42+43"]);
+		}
+
+		// A CTE that is an argument of a join above the key filter does not refer to the parent either.
+		[Test]
+		public void Select_AsCteJoinedAboveKeyFilter(
+			[CteContextSource] string context,
+			[Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+
+			var result = tp
+				.Select(p => new
+				{
+					p.Id,
+					Ids = tc
+						.Where(c => c.ParentId == p.Id)
+						.InnerJoin(tc.AsCte(), (c, g) => c.Id == g.Id, (c, g) => g.Id)
+						.ToList(),
+				})
+				.ToList();
+
+			result
+				.Select(r => FormatParent(r.Id, FormatIds(r.Ids)))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=10", "2=20+21", "3=30+31+32", "4=40+41+42+43"]);
+		}
+
+		// A CTE above the key filter has the parent reference in its body, whatever is read from it.
+		[Test]
+		public void Select_AsCteAboveKeyFilterThrows(
+			[CteContextSource] string context,
+			[Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+
+			var member = tp
+				.Select(p => new
+				{
+					p.Id,
+					Ids = tc
+						.Where(c => c.ParentId == p.Id)
+						.AsCte()
+						.Select(c => c.Id)
+						.ToList(),
+				});
+
+			var constant = tp
+				.Select(p => new
+				{
+					p.Id,
+					Ones = tc
+						.Where(c => c.ParentId == p.Id)
+						.AsCte()
+						.Select(c => 1)
+						.ToList(),
+				});
+
+			var named = tp
+				.Select(p => new
+				{
+					p.Id,
+					Ids = tc
+						.Where(c => c.ParentId == p.Id)
+						.AsCte("kids")
+						.Select(c => c.Id)
+						.ToList(),
+				});
+
+			var twice = tp
+				.Select(p => new
+				{
+					p.Id,
+					Ids = tc
+						.Where(c => c.ParentId == p.Id)
+						.AsCte()
+						.AsCte()
+						.Select(c => c.Id)
+						.ToList(),
+				});
+
+			var count = tp
+				.Select(p => new
+				{
+					p.Id,
+					Count = tc
+						.Where(c => c.ParentId == p.Id)
+						.AsCte()
+						.Count(),
+				});
+
+			var any = tp
+				.Select(p => new
+				{
+					p.Id,
+					Any = tc
+						.Where(c => c.ParentId == p.Id)
+						.AsCte()
+						.Any(),
+				});
+
+			Assert.That(() => member.ToList(),   Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Error_Cte_OuterReference));
+			Assert.That(() => constant.ToList(), Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Error_Cte_OuterReference));
+			Assert.That(() => named.ToList(),    Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Error_Cte_OuterReference));
+			Assert.That(() => twice.ToList(),    Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Error_Cte_OuterReference));
+			Assert.That(() => count.ToList(),    Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Error_Cte_OuterReference));
+			Assert.That(() => any.ToList(),      Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Error_Cte_OuterReference));
+
+			// the same collection without AsCte loads
+			var result = tp
+				.Select(p => new
+				{
+					p.Id,
+					Ids = tc
+						.Where(c => c.ParentId == p.Id)
+						.Select(c => c.Id)
+						.ToList(),
+				})
+				.ToList();
+
+			result
+				.Select(r => FormatParent(r.Id, FormatIds(r.Ids)))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=10", "2=20+21", "3=30+31+32", "4=40+41+42+43"]);
+		}
+
+		// The parent is read only in the projection of the CTE body.
+		[Test]
+		public void Select_AsCteProjectingParentThrows(
+			[CteContextSource] string context,
+			[Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+
+			var query = tp
+				.Select(p => new
+				{
+					p.Id,
+					Ids = tc
+						.Select(c => new { c.Id, Pid = p.Id })
+						.AsCte()
+						.Where(x => x.Pid == p.Id)
+						.Select(x => x.Id)
+						.ToList(),
+				});
+
+			Assert.That(() => query.ToList(), Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Error_Cte_OuterReference));
+		}
 
 		static readonly EagerOrderItem[] ItemData =
 		[

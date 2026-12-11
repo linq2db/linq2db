@@ -189,7 +189,7 @@ namespace LinqToDB.Internal.Linq.Builder
 					.MakeGenericMethod(keyType)
 					.InvokeExt<Expression>(null, new object[] { keysDataIndex });
 
-				Expression childQueryCall = null!;
+				Expression? containsSequence = null;
 
 				// Determine if we can use Contains optimization (single key with FK found as MemberExpression).
 				// Also require that every reference to the detail key inside the child sequence appears as an
@@ -204,7 +204,8 @@ namespace LinqToDB.Internal.Linq.Builder
 					childFkExpr = FindChildFkExpression(correctedSequence, detailKeys[0]);
 
 					if (childFkExpr is MemberExpression fkMember &&
-						HasOnlyEqualityKeyReferences(correctedSequence, detailKeys[0]))
+						HasOnlyEqualityKeyReferences(correctedSequence, detailKeys[0]) &&
+						CountKeyReferences(correctedSequence, detailKeys[0]) == 1)
 					{
 						canUseContains = true;
 					}
@@ -235,29 +236,14 @@ namespace LinqToDB.Internal.Linq.Builder
 							return e;
 						});
 
-					// Always wrap the terminal Select with KeyDetailEnvelope, extracting FK from the
-					// entity parameter (pre-projection). This avoids member-name-based type introspection
-					// and works uniformly whether FK is in the projection or not.
-					{
-						var (terminalSelect, _) = UnwrapOrderingToSelect(modifiedSequence);
-
-						if (terminalSelect != null)
-						{
-							childQueryCall = WrapTerminalSelectWithEnvelope(
-								modifiedSequence, (MemberExpression)childFkExpr!, keyType, detailType, keyDetailType);
-						}
-						else
-						{
-							// No terminal Select found (e.g., FK is inside a subquery like Any()).
-							// Fall back to SelectMany + VALUES JOIN.
-							canUseContains = false;
-						}
-					}
+					// The key is carried as an SQL column from the query the filter is applied to;
+					// see BuildKeyColumnDetailSequence. Built below, after the key extraction query.
+					containsSequence = modifiedSequence;
 				}
 
-				if (!canUseContains)
+				Expression BuildCorrelatedChild()
 				{
-					// --- Composite key or inaccessible FK: SelectMany + VALUES JOIN ---
+					// --- Composite key, inaccessible FK or a chain the key column cannot be carried through: SelectMany + VALUES JOIN ---
 					var correctedSequenceWithLocalKey = ReplaceDetailKeysWithParameter(
 						correctedSequence, detailKeys, keyParameter);
 
@@ -291,7 +277,7 @@ namespace LinqToDB.Internal.Linq.Builder
 						Methods.Queryable.AsQueryable.MakeGenericMethod(keyType),
 						sourceExpr);
 
-					childQueryCall = Expression.Call(
+					return Expression.Call(
 						Methods.Queryable.SelectManyProjection.MakeGenericMethod(keyType, detailType, keyDetailType),
 						sourceQuery, Expression.Quote(detailSelector), Expression.Quote(selector));
 				}
@@ -357,7 +343,27 @@ namespace LinqToDB.Internal.Linq.Builder
 				// its own local keys (VALUES) and doesn't reference the outer context.
 				_buildVisitor = saveVisitor;
 
-				var detailSequence = BuildSequence(new BuildInfo((IBuildContext?)null, childQueryCall,
+				IBuildContext? detailSequence = null;
+
+				if (containsSequence != null)
+				{
+					var tagLines   = Tag?.Lines.Count ?? 0;
+					var extensions = SqlQueryExtensions?.Count ?? 0;
+
+					detailSequence = BuildKeyColumnDetailSequence(containsSequence, sourceExpr, childFkExpr!, keyType, detailType, keyDetailType);
+
+					if (detailSequence == null)
+					{
+						// The refused build has recorded the chain's query tags and hints; the correlated build records them again.
+						if (Tag != null && Tag.Lines.Count > tagLines)
+							Tag.Lines.RemoveRange(tagLines, Tag.Lines.Count - tagLines);
+
+						if (SqlQueryExtensions != null && SqlQueryExtensions.Count > extensions)
+							SqlQueryExtensions.RemoveRange(extensions, SqlQueryExtensions.Count - extensions);
+					}
+				}
+
+				detailSequence ??= BuildSequence(new BuildInfo((IBuildContext?)null, BuildCorrelatedChild(),
 					new SelectQuery()));
 
 				var parameters = new object?[] { detailSequence, mainKeyExpression, queryParameter, harvesters, orderByToApply, detailKeys, keysDataIndex, keyExtractionSequence, state };
@@ -572,119 +578,277 @@ namespace LinqToDB.Internal.Linq.Builder
 		}
 
 		/// <summary>
-		/// When the FK is not in the final projected type (stripped by a terminal Select),
-		/// modifies that Select to wrap its body in <c>KeyDetailEnvelope</c> using the FK
-		/// from the pre-projection entity parameter.
+		/// Counts the references to <paramref name="detailKey"/> in <paramref name="sequence"/>. The Contains rewrite
+		/// replaces every equality with the parent key by the same <c>keys.Contains(childFk)</c>, so it is correct
+		/// only when the parent key is referenced exactly once.
 		/// </summary>
-		/// <example>
-		/// Input:  source.Where(...).Select(d => new { d.Id, d.Name })
-		/// Output: source.Where(...).Select(d => new KeyDetailEnvelope(d.CompanyId, new { d.Id, d.Name }))
-		/// </example>
-		static Expression WrapTerminalSelectWithEnvelope(
-			Expression       modifiedSequence,
-			MemberExpression childFkMember,
-			Type             keyType,
-			Type             detailType,
-			Type             keyDetailType)
+		static int CountKeyReferences(Expression sequence, Expression detailKey)
 		{
-			// Walk past OrderBy/ThenBy/ThenByDescending to find the terminal Select.
-			// Caller must ensure terminal Select exists (checked via UnwrapOrderingToSelect beforehand).
-			var (terminalSelect, outerChain) = UnwrapOrderingToSelect(modifiedSequence);
+			var count = 0;
 
-			var selectLambda = terminalSelect!.Arguments[1].UnwrapLambda()!;
-
-			// selectLambda: d => new { d.Id, d.Name, ... }
-			// selectLambda.Parameters[0] is the pre-projection entity parameter
-			var entityParam = selectLambda.Parameters[0];
-
-			// Build FK access: entityParam.FK (e.g., d.CompanyId)
-			Expression fkAccess = Expression.MakeMemberAccess(entityParam, childFkMember.Member);
-			if (fkAccess.Type != keyType)
-				fkAccess = Expression.Convert(fkAccess, keyType);
-
-			// Build: new KeyDetailEnvelope(d.CompanyId, <original body producing detailType>)
-			var envelopeCtor = keyDetailType.GetConstructorEx([keyType, detailType])!;
-			var envelopeBody = Expression.New(envelopeCtor, fkAccess, selectLambda.Body);
-
-			// New lambda: d => new KeyDetailEnvelope(d.CompanyId, new { d.Id, d.Name, ... })
-			var newLambda = Expression.Lambda(envelopeBody, entityParam);
-
-			// The source of the original Select (everything before it)
-			var selectSource = terminalSelect.Arguments[0];
-			var entityType   = entityParam.Type;
-
-			// Build new Select call producing KeyDetailEnvelope instead of detailType.
-			// Reuse the original Select's generic definition (Queryable.Select or Enumerable.Select)
-			// to handle both IQueryable and IEnumerable sources (e.g., navigation properties).
-			var selectGenericDef  = terminalSelect.Method.GetGenericMethodDefinition();
-			var isQueryableSelect = terminalSelect.Method.DeclaringType == typeof(Queryable);
-
-			Expression newSelect = Expression.Call(
-				selectGenericDef.MakeGenericMethod(entityType, keyDetailType),
-				selectSource,
-				isQueryableSelect ? Expression.Quote(newLambda) : newLambda);
-
-			// Re-apply any OrderBy/ThenBy chain that was on top of the Select
-			foreach (var (method, lambda) in outerChain)
+			sequence.Visit(e =>
 			{
-				// Ordering methods have signature: OrderBy<TSource, TKey>(source, keySelector)
-				// The TSource was detailType, now it's keyDetailType — we need to rebuild the key selector
-				// to access the Detail property of KeyDetailEnvelope.
-				var origParam = lambda.Parameters[0]; // was of type detailType
-				var envelopeParam = Expression.Parameter(keyDetailType, origParam.Name);
-				var detailAccess = Expression.Field(envelopeParam, "Detail");
+				if (ExpressionEqualityComparer.Instance.Equals(e, detailKey))
+				{
+					count++;
+					return false;
+				}
 
-				// Replace original parameter with envelope.Detail access
-				var newKeyBody = lambda.Body.Transform(
-					(origParam, detailAccess),
-					static (ctx, e) => e == ctx.origParam ? ctx.detailAccess : e);
+				return true;
+			});
 
-				var newKeyLambda = Expression.Lambda(newKeyBody, envelopeParam);
-
-				// Rebuild the ordering call with the new source type.
-				// Preserve original declaring type (Queryable vs Enumerable).
-				var isQueryableOrdering = method.DeclaringType == typeof(Queryable);
-				var genericMethod = method.GetGenericMethodDefinition()
-					.MakeGenericMethod(keyDetailType, lambda.Body.Type);
-
-				newSelect = Expression.Call(
-					genericMethod,
-					newSelect,
-					isQueryableOrdering ? Expression.Quote(newKeyLambda) : newKeyLambda);
-			}
-
-			return newSelect;
+			return count;
 		}
 
 		/// <summary>
-		/// Unwraps OrderBy/ThenBy/OrderByDescending/ThenByDescending calls to find the underlying Select call.
-		/// Returns the Select MethodCallExpression and the chain of ordering operations to re-apply.
+		/// Returns <see langword="true"/> when the rewritten <c>keys.Contains(childFk)</c> is a conjunct of
+		/// <paramref name="body"/>, connected to the rest of the predicate by <c>&amp;&amp;</c> only.
 		/// </summary>
-		static (MethodCallExpression? select, List<(MethodInfo method, LambdaExpression lambda)> orderingChain) UnwrapOrderingToSelect(
-			Expression expression)
+		static bool IsTopLevelKeyConjunct(Expression body, Expression keysSource, Expression childFk)
 		{
-			var chain = new List<(MethodInfo, LambdaExpression)>();
+			if (body is BinaryExpression { NodeType: ExpressionType.AndAlso or ExpressionType.And } and)
+				return IsTopLevelKeyConjunct(and.Left, keysSource, childFk) || IsTopLevelKeyConjunct(and.Right, keysSource, childFk);
 
-			var current = expression;
-			while (current is MethodCallExpression mce)
+			return body is MethodCallExpression { Method.Name: nameof(Enumerable.Contains), Arguments.Count: 2 } contains
+				&& contains.Arguments[0] == keysSource
+				&& contains.Arguments[1] == childFk;
+		}
+
+		/// <summary>
+		/// Builds the keyed child for the <c>IN</c> path with the key carried as an SQL column.
+		/// The chain is built up to the <c>Where</c> that holds <c>keys.Contains(childFk)</c>; the FK is translated
+		/// in that query; the rest of the chain is built over it unchanged; and the last step projects
+		/// <c>KeyDetailEnvelope(fk, detail)</c>, where the FK column is lifted from the filter's query.
+		/// Returns <see langword="null"/> when the filter is not on the chain itself, is not a top-level conjunct,
+		/// a CTE sits above the filter, or a query between the filter and the result fails <see cref="CanCarryKeyColumn"/>.
+		/// </summary>
+		IBuildContext? BuildKeyColumnDetailSequence(
+			Expression sequence,
+			Expression keysSource,
+			Expression childFk,
+			Type       keyType,
+			Type       detailType,
+			Type       keyDetailType)
+		{
+			var fkRoot = childFk;
+
+			while (true)
 			{
-				if (mce.IsOrderByMethodName)
+				if (fkRoot is MemberExpression { Expression: { } memberOwner })
+					fkRoot = memberOwner;
+				else if (fkRoot is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked or ExpressionType.TypeAs } cast)
+					fkRoot = cast.Operand;
+				else
+					break;
+			}
+
+			if (fkRoot is not ParameterExpression fkParameter)
+				return null;
+
+			// Find the key filter on the chain itself. Operators above it are not classified here: whether the
+			// key can be carried past them is decided on the built SQL.
+			MethodCallExpression?       filter       = null;
+			LambdaExpression?           filterLambda = null;
+			List<MethodCallExpression>? scopes       = null;
+			var                         current      = sequence;
+
+			while (filter == null)
+			{
+				if (current is SqlAdjustTypeExpression adjustType)
 				{
-					chain.Add((mce.Method, mce.Arguments[1].UnwrapLambda()!));
-					current = mce.Arguments[0];
+					current = adjustType.Expression;
 				}
-				else if (mce.Method.Name is nameof(Enumerable.Select))
+				else if (current is UnaryExpression { NodeType: ExpressionType.Convert } convert)
 				{
-					chain.Reverse(); // restore original order (innermost first → outermost first)
-					return (mce, chain);
+					current = convert.Operand;
+				}
+				else if (current is MethodCallExpression { Arguments.Count: > 0 } call && call.IsQueryable)
+				{
+					if (call.Method.Name is nameof(Queryable.Where)
+						&& call.Arguments.Count == 2
+						&& call.Arguments[1].UnwrapLambda() is { Parameters.Count: 1 } lambda
+						&& lambda.Parameters[0] == fkParameter)
+					{
+						filter       = call;
+						filterLambda = lambda;
+					}
+					else
+					{
+						// A CTE takes its source as a separate query, so the key column cannot be lifted through it.
+						if (call.Method.Name is nameof(LinqExtensions.AsCte) or "AsCteInternal")
+							return null;
+
+						if (IsTranslationModifierScope(call))
+							(scopes ??= []).Add(call);
+
+						current = call.Arguments[0];
+					}
 				}
 				else
 				{
-					break;
+					return null;
 				}
 			}
 
-			return (null, chain);
+			if (!IsTopLevelKeyConjunct(filterLambda!.Body, keysSource, childFk))
+				return null;
+
+			// The filter is built apart from the calls above it, so the ones that scope a translation modifier
+			// (an association's modifier, IgnoreFilters, InlineParameters, a load strategy marker) are applied to it again.
+			Expression filterExpression = filter;
+
+			if (scopes != null)
+			{
+				if (!typeof(IQueryable<>).MakeGenericType(fkParameter.Type).IsAssignableFrom(filter.Type))
+					return null;
+
+				for (var i = scopes.Count - 1; i >= 0; i--)
+				{
+					var scope     = scopes[i];
+					var arguments = scope.Arguments.ToArray();
+
+					arguments[0]     = filterExpression;
+					filterExpression = Expression.Call(
+						scope.Method.GetGenericMethodDefinition().MakeGenericMethod(fkParameter.Type),
+						arguments);
+				}
+			}
+
+			// A chain a builder cannot build over the anchored reference takes the correlated path as well.
+			var filterSequence = TryBuildSequence(new BuildInfo((IBuildContext?)null, filterExpression, new SelectQuery())).BuildContext;
+
+			if (filterSequence == null)
+				return null;
+
+			var rowRef = new ContextRefExpression(fkParameter.Type, filterSequence);
+
+			if (BuildSqlExpression(filterSequence, childFk.Replace(fkParameter, rowRef)) is not SqlPlaceholderExpression keyPlaceholder)
+				return null;
+
+			// EagerContext keeps a reference to the built sequence from being expanded to the query below it,
+			// which would bypass the filter.
+			IBuildContext detailSequence = new EagerContext(filterSequence, filterSequence.ElementType);
+
+			if (!ReferenceEquals(sequence, filter))
+			{
+				var filterRef = new ContextRefExpression(filter.Type, detailSequence);
+				var built     = TryBuildSequence(new BuildInfo((IBuildContext?)null, sequence.Replace(filter, filterRef), filterSequence.SelectQuery)).BuildContext;
+
+				if (built == null)
+					return null;
+
+				detailSequence = new EagerContext(built, built.ElementType);
+			}
+
+			var detailRef       = new ContextRefExpression(typeof(IQueryable<>).MakeGenericType(detailType), detailSequence);
+			// Unnamed, so the envelope does not rename the alias the chain gave its table.
+			var detailParameter = Expression.Parameter(detailType);
+
+			Expression key = keyPlaceholder;
+			if (key.Type != keyType)
+				key = Expression.Convert(key, keyType);
+
+			var envelopeLambda = Expression.Lambda(
+				Expression.New(keyDetailType.GetConstructorEx([keyType, detailType])!, key, detailParameter),
+				detailParameter);
+
+			var envelopeSelect = Expression.Call(
+				Methods.Queryable.Select.MakeGenericMethod(detailType, keyDetailType),
+				detailRef,
+				Expression.Quote(envelopeLambda));
+
+			var envelopeSequence = TryBuildSequence(new BuildInfo((IBuildContext?)null, envelopeSelect, detailSequence.SelectQuery)).BuildContext;
+
+			if (envelopeSequence == null)
+				return null;
+
+			// Translate the whole projection, which lifts the key column and puts every aggregate into its query,
+			// and only then check the queries the key travelled through. The check reads the built query, before the
+			// optimizer and the provider rewrites run.
+			_ = BuildSqlExpression(envelopeSequence, new ContextRefExpression(keyDetailType, envelopeSequence));
+
+			return CanCarryKeyColumn(envelopeSequence.SelectQuery, keyPlaceholder.SelectQuery ?? filterSequence.SelectQuery)
+				? envelopeSequence
+				: null;
+		}
+
+		/// <summary>
+		/// Returns <see langword="true"/> for a call whose builder pushes a translation modifier for the sequence below it.
+		/// </summary>
+		static bool IsTranslationModifierScope(MethodCallExpression call)
+		{
+			if (call.Arguments.Count == 0 || !call.Method.IsGenericMethod || call.Method.GetGenericArguments().Length != 1)
+				return false;
+
+			if (call.IsSameGenericMethod(Methods.LinqToDB.ApplyModifierInternal))
+				return true;
+
+			return call.Method.DeclaringType == typeof(LinqExtensions)
+				&& call.Method.Name is nameof(LinqExtensions.IgnoreFilters)
+					or nameof(LinqExtensions.InlineParameters)
+					or nameof(LinqExtensions.WithUnionLoadStrategy)
+					or nameof(LinqExtensions.WithSeparateLoadStrategy)
+					or nameof(LinqExtensions.WithKeyedLoadStrategy);
+		}
+
+		/// <summary>
+		/// Returns <see langword="true"/> when a column of <paramref name="owner"/> can be added to every query from
+		/// <paramref name="query"/> down to it without changing the rows: the path follows FROM sources only, and no
+		/// query on it has DISTINCT ON, GROUP BY, HAVING, a set operation, Take/Skip, a RIGHT or FULL join, an aggregate
+		/// or a window function. A plain DISTINCT is allowed.
+		/// </summary>
+		static bool CanCarryKeyColumn(SelectQuery query, SelectQuery owner)
+		{
+			// A plain DISTINCT is safe: with the key in its list it is DISTINCT per parent. DISTINCT ON and Take/Skip
+			// pick rows across all parents.
+			if (query.Select.IsDistinctOn
+				|| query.Select.TakeValue != null || query.Select.SkipValue != null
+				|| !query.GroupBy.IsEmpty
+				|| !query.Having.IsEmpty
+				|| query.HasSetOperators)
+			{
+				return false;
+			}
+
+			// A RIGHT or FULL join adds rows that have no filtered row, so no key.
+			foreach (var tableSource in query.From.Tables)
+			{
+				if (HasRowAddingJoin(tableSource))
+					return false;
+			}
+
+			// An aggregate collapses the rows; a window function would be computed over every parent's rows.
+			// QueryHelper.IsAggregationQuery is not usable here: it answers false once the key column is present.
+			foreach (var column in query.Select.Columns)
+			{
+				if (QueryHelper.IsAggregationOrWindowExpression(column.Expression))
+					return false;
+			}
+
+			if (ReferenceEquals(query, owner))
+				return true;
+
+			foreach (var tableSource in query.From.Tables)
+			{
+				if (tableSource.Source is SelectQuery subQuery && CanCarryKeyColumn(subQuery, owner))
+					return true;
+			}
+
+			return false;
+		}
+
+		static bool HasRowAddingJoin(SqlTableSource tableSource)
+		{
+			foreach (var join in tableSource.Joins)
+			{
+				if (join.JoinType is JoinType.Right or JoinType.Full or JoinType.RightApply or JoinType.FullApply)
+					return true;
+
+				if (HasRowAddingJoin(join.Table))
+					return true;
+			}
+
+			return false;
 		}
 
 		static Expression ReplaceDetailKeysWithParameter(
