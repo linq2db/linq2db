@@ -1724,6 +1724,7 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 							Append(elem.Tag);
 							Append(elem.With);
 							Append(elem.Hint);
+							Append(elem.KeepIdentity);
 							Append(elem.Target);
 							Append(elem.Source);
 							Append(elem.On);
@@ -3051,17 +3052,18 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 
 					case QueryElementType.MergeStatement:
 						{
-							var tag        = Read<SqlComment>();
-							var with       = Read<SqlWithClause>();
-							var hint       = ReadString();
-							var target     = Read<SqlTableSource>()!;
-							var source     = Read<SqlTableLikeSource>()!;
-							var on         = Read<SqlSearchCondition>()!;
-							var operations = ReadArray<SqlMergeOperationClause>()!;
-							var output     = Read<SqlOutputClause>();
-							var extensions = ReadList<SqlQueryExtension>();
+							var tag          = Read<SqlComment>();
+							var with         = Read<SqlWithClause>();
+							var hint         = ReadString();
+							var keepIdentity = ReadBool();
+							var target       = Read<SqlTableSource>()!;
+							var source       = Read<SqlTableLikeSource>()!;
+							var on           = Read<SqlSearchCondition>()!;
+							var operations   = ReadArray<SqlMergeOperationClause>()!;
+							var output       = Read<SqlOutputClause>();
+							var extensions   = ReadList<SqlQueryExtension>();
 
-							obj = _statement = new SqlMergeStatement(with, hint, target, source, on, operations)
+							obj = _statement = new SqlMergeStatement(with, hint, keepIdentity, target, source, on, operations)
 							{
 								Tag    = tag,
 								Output = output,

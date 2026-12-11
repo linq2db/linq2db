@@ -1052,6 +1052,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 							new SqlMergeStatement(
 								with,
 								element.Hint,
+								element.KeepIdentity,
 								target,
 								source,
 								on,
