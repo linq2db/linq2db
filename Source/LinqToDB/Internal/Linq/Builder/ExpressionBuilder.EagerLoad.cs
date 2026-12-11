@@ -705,6 +705,13 @@ namespace LinqToDB.Internal.Linq.Builder
 			List<T>?                   _prevList;
 			readonly IEqualityComparer<TKey>? _comparer;
 
+			// The key of a single nullable correlation value (a column, a window value, a nested
+			// branch's key boxed to object) can be NULL. A parent row with a NULL key gets the detail
+			// rows the SQL matched to it: none for `= NULL`, the NULL-keyed rows when the predicate
+			// compares NULLs as equal (CompareNulls.LikeClr). A dictionary rejects a null key, so
+			// those rows are kept apart.
+			List<T>?                   _nullKeyItems;
+
 			public HarvesterResult()
 			{
 			}
@@ -717,6 +724,14 @@ namespace LinqToDB.Internal.Linq.Builder
 			public void Add(TKey key, T item)
 			{
 				List<T>? list;
+
+				if (key is null)
+				{
+					_nullKeyItems ??= new List<T>();
+					_nullKeyItems.Add(item);
+
+					return;
+				}
 
 				if (_prevList != null && (_comparer != null ? _comparer.Equals(_prevKey, key) : _prevKey!.Equals(key)))
 				{
@@ -746,6 +761,9 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			public List<T> GetList(TKey key)
 			{
+				if (key is null)
+					return _nullKeyItems ?? new List<T>();
+
 				if (_items == null || !_items.TryGetValue(key, out var list))
 					return new List<T>();
 				return list;
