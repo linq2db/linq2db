@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Text.RegularExpressions;
 
 using LinqToDB;
 using LinqToDB.Data;
@@ -328,9 +329,9 @@ namespace Tests.Linq
 			Assert.That(res[0].ID, Is.EqualTo(1));
 		}
 
-		// A SelectQuery kept as its own query by AsSubQuery and correlated to sibling sources has to stay an APPLY, or be
-		// inlined where APPLY is unsupported: as a plain LEFT JOIN it would reference those sources out of scope. Without
-		// AsSubQuery it is inlined everywhere.
+		// A SelectQuery kept as its own query by AsSubQuery and correlated to sibling sources stays one APPLY that computes the
+		// whole expression, read by the parent as a column, or is inlined where APPLY is unsupported: as a plain LEFT JOIN it
+		// would reference those sources out of scope. Without AsSubQuery it is inlined everywhere.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6326")]
 		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "SET operator in LATERAL")]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "SET operator in LATERAL")]
@@ -352,6 +353,10 @@ namespace Tests.Linq
 
 			AssertQuery(subQuery);
 
+			// `error` is read twice: once in the APPLY, or once per read where it is inlined
+			AssertShape(context, subQuery, "* 10 + 1", withApply: 1, withoutApply: 2);
+			AssertApplyCount(context, subQuery, withApply: 1);
+
 			var inlined =
 				from p in db.Parent
 				from c in db.Child
@@ -364,6 +369,106 @@ namespace Tests.Linq
 				select new { c.ChildID, Status = error != null ? 5 : 3, Error = error };
 
 			AssertQuery(inlined);
+			AssertNoApply(context, inlined);
+		}
+
+		// Whatever the expression - a boolean method a member translator translates, a comparison, arithmetic - an AsSubQuery
+		// SelectQuery computes its whole projection itself: one APPLY that the parent reads through its column, here twice.
+		// Without APPLY the expression is inlined at each read; native Access then rejects the empty FROM-less query left
+		// joined, as before this fix.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6326")]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "SET operator in LATERAL")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "SET operator in LATERAL")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = "Query input must contain at least one table or query")]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = "Query input must contain at least one table or query")]
+		public void CorrelatedSelectQueryKeepsProjection([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var translated =
+				from p in db.Parent
+				from c in db.Child
+				where c.ParentID == p.ParentID
+				from b in db.SelectQuery(() => c.ChildID.IsDistinctFrom(p.ParentID * 10 + 1))
+					.AsSubQuery()
+				select new { c.ChildID, Status = b ? 5 : 3, Error = b ? "bad" : null };
+
+			var compared =
+				from p in db.Parent
+				from c in db.Child
+				where c.ParentID == p.ParentID
+				from error in db.SelectQuery(() => c.ChildID != p.ParentID * 10 + 1 || p.Value1 != c.ParentID ? "bad" : null)
+					.AsSubQuery()
+				select new { c.ChildID, Status = error != null ? 5 : 3, Error = error };
+
+			var computed =
+				from p in db.Parent
+				from c in db.Child
+				where c.ParentID == p.ParentID
+				from e in db.SelectQuery(() => c.ChildID + p.ParentID * 10 + 1)
+					.AsSubQuery()
+				select new { c.ChildID, E = e, Twice = e * 2 };
+
+			AssertQuery(translated);
+			AssertQuery(compared);
+			AssertQuery(computed);
+
+			AssertShape(context, translated, "* 10 + 1", withApply: 1, withoutApply: 2);
+			AssertShape(context, compared,   "* 10 + 1", withApply: 1, withoutApply: 2);
+			AssertShape(context, computed,   "* 10 + 1", withApply: 1, withoutApply: 2);
+
+			AssertApplyCount(context, translated, withApply: 1);
+			AssertApplyCount(context, compared,   withApply: 1);
+			AssertApplyCount(context, computed,   withApply: 1);
+		}
+
+		// The same projections under DefaultIfEmpty: an OUTER APPLY. As a plain LEFT JOIN the arithmetic one referenced the
+		// parent's sources out of scope.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6326")]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "SET operator in LATERAL")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "SET operator in LATERAL")]
+		public void CorrelatedSelectQueryKeepsProjectionDefaultIfEmpty([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var translated =
+				from p in db.Parent
+				from c in db.Child
+				where c.ParentID == p.ParentID
+				from b in db.SelectQuery(() => c.ChildID.IsDistinctFrom(p.ParentID * 10 + 1))
+					.AsSubQuery()
+					.DefaultIfEmpty()
+				select new { c.ChildID, Status = b ? 5 : 3, Error = b ? "bad" : null };
+
+			var compared =
+				from p in db.Parent
+				from c in db.Child
+				where c.ParentID == p.ParentID
+				from error in db.SelectQuery(() => c.ChildID != p.ParentID * 10 + 1 || p.Value1 != c.ParentID ? "bad" : null)
+					.AsSubQuery()
+					.DefaultIfEmpty()
+				select new { c.ChildID, Status = error != null ? 5 : 3, Error = error };
+
+			var computed =
+				from p in db.Parent
+				from c in db.Child
+				where c.ParentID == p.ParentID
+				from e in db.SelectQuery(() => c.ChildID + p.ParentID * 10 + 1)
+					.AsSubQuery()
+					.DefaultIfEmpty()
+				select new { c.ChildID, E = e, Twice = e * 2 };
+
+			AssertQuery(translated);
+			AssertQuery(compared);
+			AssertQuery(computed);
+
+			AssertShape(context, translated, "* 10 + 1", withApply: 1, withoutApply: 2);
+			AssertShape(context, compared,   "* 10 + 1", withApply: 1, withoutApply: 2);
+			AssertShape(context, computed,   "* 10 + 1", withApply: 1, withoutApply: 2);
+
+			AssertApplyCount(context, translated, withApply: 1);
+			AssertApplyCount(context, compared,   withApply: 1);
+			AssertApplyCount(context, computed,   withApply: 1);
 		}
 
 		// SQL shape is asserted on the provider families it was measured on; the others check rows only.
@@ -406,6 +511,17 @@ namespace Tests.Linq
 			{
 				getSql()
 					.ShouldNotContainAny("APPLY", "LATERAL");
+			}
+		}
+
+		// APPLY / LATERAL joins: the given number where the provider has them, none where it has not
+		static void AssertApplyCount<T>(string context, IQueryable<T> query, int withApply)
+		{
+			if (ExpectedShape(context, withApply, 0) is int expected)
+			{
+				Regex.Matches(query.ToSqlQuery().Sql, "APPLY|LATERAL")
+					.Count
+					.ShouldBe(expected);
 			}
 		}
 

@@ -16,7 +16,10 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		public override Expression MakeExpression(Expression path, ProjectFlags flags)
 		{
-			if (flags.IsRoot() || flags.IsAggregationRoot())
+			// The projection is computed by the subquery itself: extracting it would hand the caller the expression to
+			// compute in its own query, with only the parts that are already SQL left inside (#6326). Every value is read
+			// through this context instead, which builds it here and returns its column.
+			if (flags.IsRoot() || flags.IsAggregationRoot() || flags.IsExtractProjection())
 				return path;
 
 			return base.MakeExpression(path, flags);

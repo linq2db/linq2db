@@ -1,7 +1,9 @@
 ﻿using System;
 using System.Linq;
+using System.Text.RegularExpressions;
 
 using LinqToDB;
+using LinqToDB.Data;
 using LinqToDB.Internal.Common;
 using LinqToDB.Mapping;
 
@@ -605,6 +607,22 @@ namespace Tests.xUpdate
 						select Sql.Row(error != null ? 5 : 3, (string?)error)
 					).Single())
 				.Update();
+
+			// both columns read `error`: the comparison is computed once, in the APPLY, where the provider has APPLY
+			if (!context.IsRemote())
+			{
+				var sql = ((DataConnection)db).LastQuery!;
+
+				if (context.IsAnyOf(TestProvName.AllSQLite))
+				{
+					sql.ShouldNotContainAny("APPLY", "LATERAL");
+				}
+				else if (context.IsAnyOf(TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL95Plus, TestProvName.AllFirebird5Plus))
+				{
+					Regex.Matches(sql, "APPLY|LATERAL").Count.ShouldBe(1);
+					Regex.Matches(sql, "Field2").Count.ShouldBe(2);
+				}
+			}
 
 			updated.ShouldBe(2);
 
