@@ -4218,8 +4218,14 @@ namespace LinqToDB.Internal.Linq.Builder
 			// predicate translation below.
 			if (BuildContext != null && TranslateMember(BuildContext, node, out var translatedMember))
 			{
-				result = translatedMember;
-				return true;
+				// Outside Sql / Expression a refusal is not the last word: the operands can still be parameters of a
+				// lambda that only a later pass binds to a sequence (an association filter in an eager load, #6643).
+				// The call is kept for that pass, which translates it or reports the error itself.
+				if (IsSqlOrExpression() || !SequenceHelper.HasError(translatedMember))
+				{
+					result = translatedMember;
+					return true;
+				}
 			}
 
 			ISqlExpression? IsCaseSensitive(MethodCallExpression mc)
