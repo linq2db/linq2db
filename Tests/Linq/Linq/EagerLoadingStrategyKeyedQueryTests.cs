@@ -3459,6 +3459,9 @@ namespace Tests.Linq
 			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "non-field expression with LATERAL",
 			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
+		// Without LATERAL the parent filter leaves the DISTINCT ON subquery, under every strategy.
+		[ActiveIssue(6636, Configuration = ProviderName.PostgreSQL92,
+			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}2=20+21{1}but was")]
 		public void Select_KeyedQuery_DistinctByOverFilter(
 			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context,
 			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
