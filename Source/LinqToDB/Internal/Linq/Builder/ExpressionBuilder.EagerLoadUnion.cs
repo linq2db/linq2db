@@ -509,6 +509,19 @@ namespace LinqToDB.Internal.Linq.Builder
 									break;
 								}
 							}
+
+							// The parent row looks its nested collection up by this key, so the key must reach
+							// the carrier. A key that the parent's projection does not read (a computed member
+							// of the child projection used only to correlate) is not among the parent's values:
+							// carry it as one more value of the parent branch.
+							if (nestedKeyPhIdxs[nk] < 0
+								&& BuildSqlExpression(curCtx, nestedMainKeys[nk]) is SqlPlaceholderExpression keyPlaceholder)
+							{
+								curParentBranch.Placeholders.Add(keyPlaceholder);
+								curParentBranch.PlaceholderVFs.Add(((CteTableContext)curCtx).RegisterVirtualField(keyPlaceholder));
+
+								nestedKeyPhIdxs[nk] = curParentBranch.Placeholders.Count - 1;
+							}
 						}
 
 						var nestedBranchIdx = branches.Count;
@@ -1186,8 +1199,10 @@ namespace LinqToDB.Internal.Linq.Builder
 			// Build the UNION ALL mapper
 			try
 			{
+				// The combined query records why it cannot be built (a correlated subquery the provider does not
+				// support, say); that reason is the error to report.
 				if (!BuildQuery(unionQuery, info.CombinedSequence, queryParameter, ref harvesters!, []))
-					throw new LinqToDBException("Failed to build CteUnion combined query.");
+					throw unionQuery.ErrorExpression?.CreateException() ?? new LinqToDBException("Failed to build CteUnion combined query.");
 			}
 			catch (LinqToDBException) { throw; }
 			catch (Exception ex)
