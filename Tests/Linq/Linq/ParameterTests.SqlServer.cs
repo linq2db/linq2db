@@ -7,6 +7,8 @@ using LinqToDB.Mapping;
 
 using NUnit.Framework;
 
+using Shouldly;
+
 using Tests.Model;
 
 namespace Tests.Linq
@@ -703,6 +705,46 @@ namespace Tests.Linq
 				Assert.That(records[0].VarBinary!.Value, Is.EqualTo(value));
 				Assert.That(sql, Does.Contain("VarBinary(10000) -- Binary"));
 			}
+		}
+
+		sealed class LengthRow
+		{
+			[Column] public int Length { get; set; }
+		}
+
+		// concatenating two non-max strings gives a non-max result capped at 4000 / 8000; the result
+		// keeps all characters only when the parameter is declared (max)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6648")]
+		public void SqlServerNVarCharMaxDataParameterSize([IncludeDataSources(TestProvName.AllSqlServer)] string context, [Values(-1, int.MaxValue)] int size)
+		{
+			using var db = GetDataContext(context);
+			var p = new DataParameter("p", "abc", DataType.NVarChar) { Size = size };
+
+			var length = db.FromSql<LengthRow>("SELECT LEN({0} + REPLICATE(N'x', 4000)) AS [Length]", p).Single().Length;
+
+			length.ShouldBe(4003);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6648")]
+		public void SqlServerVarCharMaxDataParameterSize([IncludeDataSources(TestProvName.AllSqlServer)] string context, [Values(-1, int.MaxValue)] int size)
+		{
+			using var db = GetDataContext(context);
+			var p = new DataParameter("p", "abc", DataType.VarChar) { Size = size };
+
+			var length = db.FromSql<LengthRow>("SELECT LEN({0} + REPLICATE('x', 8000)) AS [Length]", p).Single().Length;
+
+			length.ShouldBe(8003);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6648")]
+		public void SqlServerVarBinaryMaxDataParameterSize([IncludeDataSources(TestProvName.AllSqlServer)] string context, [Values(-1, int.MaxValue)] int size)
+		{
+			using var db = GetDataContext(context);
+			var p = new DataParameter("p", new byte[] { 1, 2, 3 }, DataType.VarBinary) { Size = size };
+
+			var length = db.FromSql<LengthRow>("SELECT DATALENGTH({0} + CAST(REPLICATE('x', 8000) AS VARBINARY(8000))) AS [Length]", p).Single().Length;
+
+			length.ShouldBe(8003);
 		}
 
 		private void SetupCustomTypes(MappingSchema ms, bool asDataParameter = false)

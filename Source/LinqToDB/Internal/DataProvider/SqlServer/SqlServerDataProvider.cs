@@ -557,6 +557,7 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 			if (param != null)
 			{
 				// Setting for NVarChar and VarChar constant size. It reduces count of cached plans.
+				// A declared length above the type's limit (or -1) means (max) and is kept for every value.
 				switch (Adapter.GetDbType(param))
 				{
 					case SqlDbType.Structured:
@@ -573,7 +574,7 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 					case SqlDbType.VarChar:
 					{
 						var strValue = value as string;
-						if ((strValue != null && strValue.Length > 8000) || (!value.IsNullValue && strValue == null))
+						if ((strValue != null && strValue.Length > 8000) || (!value.IsNullValue && strValue == null) || dataType.Length is < 0 or > 8000)
 							parameter.Size = -1;
 						else if (dataType.Length != null && dataType.Length <= 8000 && (strValue == null || strValue.Length <= dataType.Length))
 							parameter.Size = dataType.Length.Value;
@@ -585,7 +586,7 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 					case SqlDbType.NVarChar:
 					{
 						var strValue = value as string;
-						if ((strValue != null && strValue.Length > 4000) || (!value.IsNullValue && strValue == null))
+						if ((strValue != null && strValue.Length > 4000) || (!value.IsNullValue && strValue == null) || dataType.Length is < 0 or > 4000)
 							parameter.Size = -1;
 						else if (dataType.Length != null && dataType.Length <= 4000 && (strValue == null || strValue.Length <= dataType.Length))
 							parameter.Size = dataType.Length.Value;
@@ -597,7 +598,7 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 					case SqlDbType.VarBinary:
 					{
 						var binaryValue = value as byte[];
-						if ((binaryValue != null && binaryValue.Length > 8000) || (!value.IsNullValue && binaryValue == null))
+						if ((binaryValue != null && binaryValue.Length > 8000) || (!value.IsNullValue && binaryValue == null) || dataType.Length is < 0 or > 8000)
 							parameter.Size = -1;
 						else if (dataType.Length != null && dataType.Length <= 8000 && (binaryValue == null || binaryValue.Length <= dataType.Length))
 							parameter.Size = dataType.Length.Value;
