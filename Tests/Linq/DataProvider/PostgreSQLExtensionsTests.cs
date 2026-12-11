@@ -289,8 +289,6 @@ namespace Tests.DataProvider
 			var result = query.ToArray();
 		}
 
-		[ActiveIssue(4562, ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "The LINQ expression could not be converted to SQL.",
-			Details = "Sql.Ext.PostgreSQL().Overlaps is not translated, as #4562 reports.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4562")]
 		public void OverlapsWithEnumArrayConverter([IncludeDataSources(TestProvName.AllPostgreSQL95Plus)] string context)
 		{
@@ -320,6 +318,33 @@ namespace Tests.DataProvider
 			}
 		}
 
+		[Sql.Extension("{array} && ARRAY[{values, ', '}]", ServerSideOnly = true, IsPredicate = true)]
+		static bool OverlapsAny<T>([ExprParameter] T[] array, [ExprParameter] params T[] values)
+		{
+			throw new InvalidOperationException();
+		}
+
+		// an inline array after a converted array column: each element is converted on its own, not like the column
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/4562")]
+		public void OverlapsAnyParamsAfterConvertedArrayColumn([IncludeDataSources(TestProvName.AllPostgreSQL95Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable<EnumArrayTable>();
+
+			db.Execute("INSERT INTO \"EnumArrayTable\"(\"Id\", \"Statuses\") VALUES(1, '{1, 2}')");
+			db.Execute("INSERT INTO \"EnumArrayTable\"(\"Id\", \"Statuses\") VALUES(2, '{4}')");
+
+			var result = tb.Where(x => OverlapsAny(x.Statuses!, StatusType.Value4, StatusType.Value3)).Select(x => x.Id).ToArray();
+
+			result.ShouldBe([2]);
+
+			var value = StatusType.Value2;
+
+			result = tb.Where(x => OverlapsAny(x.Statuses!, value)).Select(x => x.Id).ToArray();
+
+			result.ShouldBe([1]);
+		}
+
 		[Table]
 		sealed class EnumArrayTable
 		{
@@ -330,15 +355,15 @@ namespace Tests.DataProvider
 			{
 				bool IValueConverter.HandlesNulls => true;
 
-				LambdaExpression IValueConverter.FromProviderExpression => (StatusType[] x) => x.Select(y => (int)y).ToArray();
+				LambdaExpression IValueConverter.FromProviderExpression => (int[] x) => x.Select(y => (StatusType)y).ToArray();
 
-				LambdaExpression IValueConverter.ToProviderExpression => (int[] x) => x.Select(y => (StatusType)y).ToArray();
+				LambdaExpression IValueConverter.ToProviderExpression => (StatusType[] x) => x.Select(y => (int)y).ToArray();
 			}
 		}
 
 		enum StatusType
 		{
-			Value1,
+			Value1 = 1,
 			Value2,
 			Value3,
 			Value4,
