@@ -227,6 +227,7 @@ namespace LinqToDB.Internal.SqlQuery
 			public override void Cleanup()
 			{
 				NotNullOverrides?.Clear();
+				_isOr = false;
 
 				base.Cleanup();
 			}
