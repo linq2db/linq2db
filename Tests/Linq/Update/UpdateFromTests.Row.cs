@@ -885,10 +885,18 @@ namespace Tests.xUpdate
 
 		// A second source next to a row setter whose sub-query starts from a table and reads the target in a LEFT JOIN.
 		// Expanded into one sub-query per column, the sub-query must not stay behind as a join: the UPDATE's FROM cannot
-		// read the target on PostgreSQL before 9.5 and DuckDB.
+		// read the target on PostgreSQL before 9.5 and DuckDB. SQL Server, Sybase, MySQL 8 and LibRed cannot put a row on the
+		// left of SET, MySQL 5.7, MariaDB and the Microsoft Access drivers cannot translate the APPLY, and YDB and ClickHouse the
+		// correlation. The Oracle 11 server does not see the target's column inside the sub-query, the SQL CE server rejects
+		// any sub-query in SET, and the DuckDB server the correlated LEFT JOIN.
 		[Test(Description = "https://github.com/linq2db/linq2db/pull/6553")]
+		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllSybase, TestProvName.AllMySql80, TestProvName.AllAccessLibRed], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
+		[ThrowsRequiredOuterJoins(TestProvName.AllMySql57, TestProvName.AllMariaDB, TestProvName.AllNativeAccess)]
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsForProvider("Oracle.ManagedDataAccess.Client.OracleException", ProviderName.Oracle11Managed, ErrorMessage = "ORA-00904")]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
 		[ThrowsForProvider("DuckDB.NET.Data.DuckDBException", TestProvName.AllDuckDB, ErrorMessage = "Non-inner join on correlated columns not supported")]
-		public void UpdateFromSubqueryRowWithSecondSource([IncludeDataSources(true, ProviderName.DB2, TestProvName.AllSQLite, TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL, TestProvName.AllInformix, TestProvName.AllFirebird, TestProvName.AllDuckDB)] string context)
+		public void UpdateFromSubqueryRowWithSecondSource([DataSources] string context)
 		{
 			using var db      = GetDataContext(context);
 			using var targets = db.CreateLocalTable(FlagTargets);
@@ -1154,9 +1162,17 @@ namespace Tests.xUpdate
 		}
 
 		// The SelectQuery is correlated to the check row and to the updated row; kept as its own query by AsSubQuery,
-		// it must not become a plain LEFT JOIN referencing them out of scope.
+		// it must not become a plain LEFT JOIN referencing them out of scope. SQL Server, MySQL, MariaDB and LibRed cannot
+		// put a row on the left of SET, the Microsoft Access drivers cannot join the sub-query without a condition, and
+		// ClickHouse cannot run a correlated UPDATE. The YDB server rejects the correlated sub-queries in SET, and the SQL CE
+		// server any sub-query in SET.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6326")]
-		public void UpdateFromSubqueryRowCorrelatedSelectQuery([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllInformix, TestProvName.AllFirebird5Plus, TestProvName.AllDuckDB)] string context)
+		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql, TestProvName.AllMariaDB, TestProvName.AllAccessLibRed], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllNativeAccess, ErrorMessage = ErrorHelper.Error_Join_Without_Condition)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = "Name not found")]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
+		public void UpdateFromSubqueryRowCorrelatedSelectQuery([DataSources(false)] string context)
 		{
 			using var db          = GetDataContext(context);
 			using var diagnostics = db.CreateLocalTable(
