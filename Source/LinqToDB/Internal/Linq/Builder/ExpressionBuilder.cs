@@ -765,6 +765,11 @@ namespace LinqToDB.Internal.Linq.Builder
 		/// </summary>
 		internal bool IsRecursiveBuild => _recursiveBuildItems?.Count > 0;
 
+		// changes when SQL a column-descriptor probe has already read is completed later, so an earlier answer is not reused
+		internal int DescriptorStateVersion { get; private set; }
+
+		internal void DescriptorStateChanged() => DescriptorStateVersion++;
+
 		/// <summary>
 		/// Contains information from which expression sequence were built. Used for Eager Loading.
 		/// </summary>

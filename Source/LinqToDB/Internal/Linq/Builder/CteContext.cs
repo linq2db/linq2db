@@ -229,6 +229,9 @@ namespace LinqToDB.Internal.Linq.Builder
 				{
 					cteField      = recursiveField;
 					cteField.Type = dataType;
+
+					// the field was read without a column while the body was built
+					Builder.DescriptorStateChanged();
 				}
 				else
 				{
