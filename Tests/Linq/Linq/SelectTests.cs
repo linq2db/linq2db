@@ -2945,7 +2945,7 @@ namespace Tests.Linq
 			AssertQuery(boolAfterWhere);
 			AssertQuery(enumAfterWhere);
 			AssertQuery(dateAfterWhere);
-			AssertQuery(textAfterWhere, EqualityComparer<string>.Default);
+			AssertQuery(textAfterWhere, StringComparer.Ordinal);
 			AssertQuery(boolAfterTake);
 			AssertQuery(boolAfterSelect);
 		}
