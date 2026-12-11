@@ -532,8 +532,9 @@ namespace Tests.Linq
 
 		[Test]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Error_OrderBy_in_Derived)]
+		[ActiveIssue(6523, Configuration = TestProvName.AllInformix, ErrorMessage = "07001")]
 		public void Select_Union_ParentWithTake(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllInformix, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var (companies, departments, _, _, _, _) = GenerateHierarchy();
 
@@ -3748,6 +3749,275 @@ namespace Tests.Linq
 			result.Select(r => r.Name).ShouldBe(new[] { "A", "B", "C" });
 		}
 
+		// CteUnion needs a CTE and ROW_NUMBER(): Access has neither, Firebird < 3 has no ROW_NUMBER().
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6192")]
+		public void Confirm_Union_RootOrderAfterJoinWithOrderedInner(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
+		{
+			// The joined rows are ordered by company Name first, then by department Id descending; the inner ordering alone
+			// would put company 3's departments (301..305) first.
+			var companies = new[]
+			{
+				new Company { Id = 1, Name = "C" },
+				new Company { Id = 2, Name = "A" },
+				new Company { Id = 3, Name = "B" },
+			};
+			var (_, departments, employees, _, _, _) = GenerateHierarchy();
+
+			using var db   = GetDataContext(context);
+			using var tCo  = db.CreateLocalTable(companies);
+			using var tDep = db.CreateLocalTable(departments);
+			using var tEmp = db.CreateLocalTable(employees);
+
+			var query =
+				from c in tCo.OrderBy(c => c.Name)
+				join d in tDep.OrderByDescending(d => d.Id) on c.Id equals d.CompanyId
+				select new
+				{
+					c.Name,
+					DepartmentId = d.Id,
+					Employees = tEmp
+						.Where(e => e.DepartmentId == d.Id)
+						.ToList(),
+				};
+
+			var result = query
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			var joined =
+				from c in companies.OrderBy(c => c.Name)
+				join d in departments.OrderByDescending(d => d.Id) on c.Id equals d.CompanyId
+				select (c.Name, DepartmentId: d.Id, EmployeeCount: employees.Count(e => e.DepartmentId == d.Id));
+
+			var expected = joined.ToList();
+
+			var actual = result
+				.Select(r => (r.Name, r.DepartmentId, EmployeeCount: r.Employees.Count))
+				.ToList();
+
+			actual.ShouldBe(expected);
+		}
+
+		// CteUnion needs a CTE and ROW_NUMBER(): Access has neither, Firebird < 3 has no ROW_NUMBER().
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6192")]
+		public void Confirm_Union_RootOrderAfterGroupByKeepsKeyOrdering(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
+		{
+			// An ordering by the grouping key survives the grouping, so the groups come back as 3, 2, 1; falling back to
+			// key order would give 1, 2, 3.
+			var (companies, departments, _, _, _, _) = GenerateHierarchy();
+
+			using var db   = GetDataContext(context);
+			using var tCo  = db.CreateLocalTable(companies);
+			using var tDep = db.CreateLocalTable(departments);
+
+			var query =
+				from c in tCo.OrderByDescending(c => c.Id)
+				group c by c.Id into g
+				select new
+				{
+					g.Key,
+					Departments = tDep
+						.Where(d => d.CompanyId == g.Key)
+						.ToList(),
+				};
+
+			var result = query
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			result
+				.Select(r => (r.Key, r.Departments.Count))
+				.ToList()
+				.ShouldBe(new[] { (3, 5), (2, 4), (1, 3) });
+		}
+
+		// CteUnion needs a CTE and ROW_NUMBER(): Access has neither, Firebird < 3 has no ROW_NUMBER().
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6192")]
+		public void Confirm_Union_RootOrderAfterGroupByKeepsKeyFunctionOrdering(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
+		{
+			// An ordering computed from the grouping key survives the grouping, so the groups come back as 3, 2, 1; falling
+			// back to key order would give 1, 2, 3.
+			var (companies, departments, _, _, _, _) = GenerateHierarchy();
+
+			using var db   = GetDataContext(context);
+			using var tCo  = db.CreateLocalTable(companies);
+			using var tDep = db.CreateLocalTable(departments);
+
+			var query =
+				from c in tCo.OrderBy(c => -c.Id)
+				group c by c.Id into g
+				select new
+				{
+					g.Key,
+					Departments = tDep
+						.Where(d => d.CompanyId == g.Key)
+						.ToList(),
+				};
+
+			var result = query
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			result
+				.Select(r => (r.Key, r.Departments.Count))
+				.ToList()
+				.ShouldBe(new[] { (3, 5), (2, 4), (1, 3) });
+		}
+
+		// CteUnion needs a CTE and ROW_NUMBER(): Access has neither, Firebird < 3 has no ROW_NUMBER().
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6192")]
+		public void Confirm_Union_RootAfterGroupByDropsNonKeyOrdering(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
+		{
+			// Name is not a grouping key, so its ordering does not reach the root row number, which falls back to the keys.
+			// Names out of key order make a leaked Name ordering observable (2, 3, 1 instead of 1, 2, 3).
+			var companies = new[]
+			{
+				new Company { Id = 1, Name = "C" },
+				new Company { Id = 2, Name = "A" },
+				new Company { Id = 3, Name = "B" },
+			};
+			var (_, departments, _, _, _, _) = GenerateHierarchy();
+
+			using var db   = GetDataContext(context);
+			using var tCo  = db.CreateLocalTable(companies);
+			using var tDep = db.CreateLocalTable(departments);
+
+			var query =
+				from c in tCo.OrderBy(c => c.Name)
+				group c by c.Id into g
+				select new
+				{
+					g.Key,
+					Departments = tDep
+						.Where(d => d.CompanyId == g.Key)
+						.ToList(),
+				};
+
+			var result = query
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			result
+				.Select(r => (r.Key, r.Departments.Count))
+				.ToList()
+				.ShouldBe(new[] { (1, 3), (2, 4), (3, 5) });
+		}
+
+#if NET5_0_OR_GREATER
+		// CteUnion needs a CTE and ROW_NUMBER(): Access has neither, Firebird < 3 has no ROW_NUMBER(). DistinctBy cannot be
+		// converted on the rest of DistinctByMethodTests' gate.
+		[ThrowsCannotBeConverted([ProviderName.SqlCe, TestProvName.AllSybase, TestProvName.AllMySql57])]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6192")]
+		public void Confirm_Union_RootOrderAfterDistinctBy(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
+		{
+			// Company names are unique, so DistinctBy keeps every company and only the order is observable: Id descending,
+			// where falling back to the key columns gives 1, 2, 3.
+			var (companies, departments, _, _, _, _) = GenerateHierarchy();
+
+			using var db   = GetDataContext(context);
+			using var tCo  = db.CreateLocalTable(companies);
+			using var tDep = db.CreateLocalTable(departments);
+
+			var query = tCo
+				.OrderByDescending(c => c.Id)
+				.DistinctBy(c => c.Name)
+				.Select(c => new
+				{
+					c.Id,
+					Departments = tDep
+						.Where(d => d.CompanyId == c.Id)
+						.ToList(),
+				});
+
+			var result = query
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			result
+				.Select(r => (r.Id, r.Departments.Count))
+				.ToList()
+				.ShouldBe(new[] { (3, 5), (2, 4), (1, 3) });
+		}
+
+		// CteUnion needs a CTE and ROW_NUMBER(): Access has neither, Firebird < 3 has no ROW_NUMBER(). DistinctBy cannot be
+		// converted on the rest of DistinctByMethodTests' gate.
+		[ThrowsCannotBeConverted([ProviderName.SqlCe, TestProvName.AllSybase, TestProvName.AllMySql57])]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6192")]
+		public void Confirm_Union_RootOrderAfterDistinctByOnLeadingKey(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
+		{
+			// The ordering already leads with the DistinctBy key, so DISTINCT ON keeps its ORDER BY and only publishes the
+			// ordering: Name ascending gives 2, 3, 1, where falling back to the key columns gives 1, 2, 3.
+			var companies = new[]
+			{
+				new Company { Id = 1, Name = "C" },
+				new Company { Id = 2, Name = "A" },
+				new Company { Id = 3, Name = "B" },
+			};
+			var (_, departments, _, _, _, _) = GenerateHierarchy();
+
+			using var db   = GetDataContext(context);
+			using var tCo  = db.CreateLocalTable(companies);
+			using var tDep = db.CreateLocalTable(departments);
+
+			var query = tCo
+				.OrderBy(c => c.Name)
+				.DistinctBy(c => c.Name)
+				.Select(c => new
+				{
+					c.Id,
+					Departments = tDep
+						.Where(d => d.CompanyId == c.Id)
+						.ToList(),
+				});
+
+			var result = query
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			result
+				.Select(r => (r.Id, r.Departments.Count))
+				.ToList()
+				.ShouldBe(new[] { (2, 4), (3, 5), (1, 3) });
+		}
+
+		// An ordering anchored inside the CTE body cannot reach the DISTINCT ON query, which would keep an arbitrary row per key;
+		// only the DISTINCT ON lowering (PostgreSQL, DuckDB) reaches that check.
+		[ThrowsForProvider(typeof(LinqToDBException), ErrorMessage = ErrorHelper.Error_DistinctByOrderingInCte)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6192")]
+		public void Confirm_Union_RootAfterCteDistinctByRequiresOrderBy(
+			[IncludeDataSources(true, TestProvName.AllPostgreSQL, TestProvName.AllDuckDB)] string context)
+		{
+			var (companies, departments, _, _, _, _) = GenerateHierarchy();
+
+			using var db   = GetDataContext(context);
+			using var tCo  = db.CreateLocalTable(companies);
+			using var tDep = db.CreateLocalTable(departments);
+
+			var query = tCo
+				.OrderByDescending(c => c.Id)
+				.AsCte()
+				.Where(c => c.Id > 0)
+				.DistinctBy(c => c.Name)
+				.Select(c => new
+				{
+					c.Id,
+					Departments = tDep
+						.Where(d => d.CompanyId == c.Id)
+						.ToList(),
+				});
+
+			query
+				.WithUnionLoadStrategy()
+				.ToList();
+		}
+#endif
+
 		#endregion
 
 		#region IOrderedEnumerable child projection — PassThroughOrderedCollection adapter
@@ -3862,5 +4132,645 @@ namespace Tests.Linq
 		}
 
 		#endregion
+
+		// CteUnion belongs to the detached collection's query; the root, built by another strategy, still has to be optimized.
+		// Unoptimized, the root reaches the database as an APPLY or a FROM-less SELECT the database rejects.
+		// Jet / ACE refuse the root's FROM-less SELECT holding a subquery either way.
+		[Test]
+		public void NestedInDetachedCollection_RootIsOptimized([DataSources(TestProvName.AllNativeAccess)] string context)
+		{
+			var (companies, departments, _, _, _, _) = GenerateHierarchy();
+
+			using var db   = GetDataContext(context);
+			using var tCo  = db.CreateLocalTable(companies);
+			using var tDep = db.CreateLocalTable(departments);
+
+			var result = db.Select(() => new
+			{
+				First     = tCo
+					.OrderBy(c => c.Id)
+					.Select(c => new { c.Id, c.Name })
+					.First(),
+				Companies = tCo
+					.OrderBy(c => c.Id)
+					.Select(c => new
+					{
+						c.Id,
+						Departments = tDep
+							.Where(d => d.CompanyId == c.Id)
+							.OrderBy(d => d.Id)
+							.ToList(),
+					})
+					.WithUnionLoadStrategy()
+					.ToList(),
+			});
+
+			result.First.Id.ShouldBe(companies[0].Id);
+			result.Companies.Count.ShouldBe(companies.Length);
+
+			foreach (var company in result.Companies)
+			{
+				var expected = departments
+					.Where(d => d.CompanyId == company.Id)
+					.OrderBy(d => d.Id)
+					.ToList();
+
+				company.Departments.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
+			}
+		}
+
+		// A CteUnion query that pages shares its SelectQuery with the CTE body, which is why it skips finalization.
+		[Test]
+		[ActiveIssue(6523, Configuration = TestProvName.AllInformix, ErrorMessage = "07001")]
+		public void NestedInPagedDetachedCollection_RootIsOptimized([DataSources(TestProvName.AllNativeAccess)] string context, [Values(0, 1)] int skip)
+		{
+			var (companies, departments, _, _, _, _) = GenerateHierarchy();
+
+			using var db   = GetDataContext(context);
+			using var tCo  = db.CreateLocalTable(companies);
+			using var tDep = db.CreateLocalTable(departments);
+
+			var result = db.Select(() => new
+			{
+				First     = tCo
+					.OrderBy(c => c.Id)
+					.Select(c => c.Id)
+					.First(),
+				Companies = tCo
+					.OrderBy(c => c.Id)
+					.Skip(skip)
+					.Take(2)
+					.Select(c => new
+					{
+						c.Id,
+						Departments = tDep
+							.Where(d => d.CompanyId == c.Id)
+							.OrderBy(d => d.Id)
+							.ToList(),
+					})
+					.WithUnionLoadStrategy()
+					.ToList(),
+			});
+
+			var expectedIds = companies
+				.OrderBy(c => c.Id)
+				.Skip(skip)
+				.Take(2)
+				.Select(c => c.Id)
+				.ToList();
+
+			result.First.ShouldBe(companies[0].Id);
+			result.Companies
+				.Select(c => c.Id)
+				.ShouldBe(expectedIds);
+
+			foreach (var company in result.Companies)
+			{
+				var expected = departments
+					.Where(d => d.CompanyId == company.Id)
+					.OrderBy(d => d.Id)
+					.ToList();
+
+				company.Departments.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
+			}
+		}
+
+		// The parent row reads the computed value and, for the collection, the correlation key.
+		// Native Access fails on the KeyedQuery fallback of a correlated collection: "Query input must contain at least one table or query".
+		[Test]
+		public void ParentReadsComputedMember(
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
+		{
+			var (companies, departments, _, _, _, _) = GenerateHierarchy();
+
+			using var db   = GetDataContext(context);
+			using var tCo  = db.CreateLocalTable(companies);
+			using var tDep = db.CreateLocalTable(departments);
+
+			var result = tCo
+				.OrderBy(c => c.Id)
+				.Select(c => new
+				{
+					Tag         = c.Name + "_x",
+					Departments = tDep
+						.Where(d => d.CompanyId == c.Id)
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			result.Count.ShouldBe(companies.Length);
+
+			for (var i = 0; i < result.Count; i++)
+			{
+				var company = companies[i];
+
+				var expected = departments
+					.Where(d => d.CompanyId == company.Id)
+					.OrderBy(d => d.Id)
+					.ToList();
+
+				result[i].Tag.ShouldBe(company.Name + "_x");
+				result[i].Departments.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
+			}
+		}
+
+		// The correlation key is read only for the collection.
+		// Native Access fails on the KeyedQuery fallback of a correlated collection: "Query input must contain at least one table or query".
+		[Test]
+		public void ParentReadsKeyItDoesNotProject(
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
+		{
+			var (companies, departments, _, _, _, _) = GenerateHierarchy();
+
+			using var db   = GetDataContext(context);
+			using var tCo  = db.CreateLocalTable(companies);
+			using var tDep = db.CreateLocalTable(departments);
+
+			var result = tCo
+				.OrderBy(c => c.Id)
+				.Select(c => new
+				{
+					c.Name,
+					Departments = tDep
+						.Where(d => d.CompanyId == c.Id)
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			result.Count.ShouldBe(companies.Length);
+
+			for (var i = 0; i < result.Count; i++)
+			{
+				var company = companies[i];
+
+				var expected = departments
+					.Where(d => d.CompanyId == company.Id)
+					.OrderBy(d => d.Id)
+					.ToList();
+
+				result[i].Name.ShouldBe(company.Name);
+				result[i].Departments.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
+			}
+		}
+
+		// A value computed on the client reads its column, which the projection does not hold as a member.
+		// Native Access fails on the KeyedQuery fallback of a correlated collection: "Query input must contain at least one table or query".
+		[Test]
+		public void ParentReadsColumnsOfAClientValue(
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
+		{
+			var (companies, departments, _, _, _, _) = GenerateHierarchy();
+
+			using var db   = GetDataContext(context);
+			using var tCo  = db.CreateLocalTable(companies);
+			using var tDep = db.CreateLocalTable(departments);
+
+			var result = tCo
+				.OrderBy(c => c.Id)
+				.Select(c => new
+				{
+					Tag         = ClientTag(c.Name, c.Id),
+					Departments = tDep
+						.Where(d => d.CompanyId == c.Id)
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			result.Count.ShouldBe(companies.Length);
+
+			for (var i = 0; i < result.Count; i++)
+			{
+				var company = companies[i];
+
+				var expected = departments
+					.Where(d => d.CompanyId == company.Id)
+					.OrderBy(d => d.Id)
+					.ToList();
+
+				result[i].Tag.ShouldBe(ClientTag(company.Name, company.Id));
+				result[i].Departments.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
+			}
+		}
+
+		// A concatenation with no SQL translation for its operand is computed from the column on the client.
+		// Native Access fails on the KeyedQuery fallback of a correlated collection: "Query input must contain at least one table or query".
+		[Test]
+		public void ParentReadsColumnOfAnUntranslatedConcat(
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
+		{
+			var (companies, departments, _, _, _, _) = GenerateHierarchy();
+
+			using var db   = GetDataContext(context);
+			using var tCo  = db.CreateLocalTable(companies);
+			using var tDep = db.CreateLocalTable(departments);
+
+			var result = tCo
+				.OrderBy(c => c.Id)
+				.Select(c => new
+				{
+					Tag         = "p_" + c.Id.ToString("D3", System.Globalization.CultureInfo.InvariantCulture),
+					Departments = tDep
+						.Where(d => d.CompanyId == c.Id)
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			result.Count.ShouldBe(companies.Length);
+
+			for (var i = 0; i < result.Count; i++)
+			{
+				var company = companies[i];
+
+				var expected = departments
+					.Where(d => d.CompanyId == company.Id)
+					.OrderBy(d => d.Id)
+					.ToList();
+
+				result[i].Tag.ShouldBe("p_" + company.Id.ToString("D3", System.Globalization.CultureInfo.InvariantCulture));
+				result[i].Departments.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
+			}
+		}
+
+		// The parent row reads nothing but the key of its collection, and stays in the one statement where CteUnion runs:
+		// Firebird 2.5 has no window functions, so it falls back to KeyedQuery like the providers without CTEs.
+		// Native Access fails on the KeyedQuery fallback of a correlated collection: "Query input must contain at least one table or query".
+		[Test]
+		public void ParentReadsOnlyTheKey(
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
+		{
+			var (companies, departments, _, _, _, _) = GenerateHierarchy();
+
+			using var db = GetDataContext(context);
+
+			var counter = new SelectQueryCounter();
+			if (!context.IsRemote()) db.AddInterceptor(counter);
+
+			using var tCo  = db.CreateLocalTable(companies);
+			using var tDep = db.CreateLocalTable(departments);
+
+			if (!context.IsRemote()) counter.Count = 0;
+
+			var result = tCo
+				.OrderBy(c => c.Id)
+				.Select(c => new
+				{
+					Departments = tDep
+						.Where(d => d.CompanyId == c.Id)
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			result.Count.ShouldBe(companies.Length);
+			if (!context.IsRemote()) counter.Count.ShouldBe(IsCteSupported(context) && !context.IsAnyOf(TestProvName.AllFirebirdLess3) ? 1 : 2);
+
+			for (var i = 0; i < result.Count; i++)
+			{
+				var company = companies[i];
+
+				var expected = departments
+					.Where(d => d.CompanyId == company.Id)
+					.OrderBy(d => d.Id)
+					.ToList();
+
+				result[i].Departments.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
+			}
+		}
+
+		// An aggregate of a non-nullable value checks its slot for NULL as it is read.
+		// Native Access fails on the KeyedQuery fallback of a correlated collection: "Query input must contain at least one table or query".
+		[Test]
+		[ThrowsRequiresCorrelatedSubquery]
+		public void ParentReadsCheckedAggregate(
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
+		{
+			var (companies, departments, _, _, _, _) = GenerateHierarchy();
+
+			var companyIds = departments
+				.Select(d => d.CompanyId)
+				.Distinct()
+				.ToArray();
+
+			using var db   = GetDataContext(context);
+			using var tCo  = db.CreateLocalTable(companies.Where(c => companyIds.Contains(c.Id)));
+			using var tDep = db.CreateLocalTable(departments);
+
+			var result = tCo
+				.OrderBy(c => c.Id)
+				.Select(c => new
+				{
+					c.Id,
+					MaxId       = tDep
+						.Where(d => d.CompanyId == c.Id)
+						.Max(d => d.Id),
+					Departments = tDep
+						.Where(d => d.CompanyId == c.Id)
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			result.Count.ShouldBe(companyIds.Length);
+
+			foreach (var row in result)
+			{
+				var expected = departments
+					.Where(d => d.CompanyId == row.Id)
+					.OrderBy(d => d.Id)
+					.ToList();
+
+				row.MaxId.ShouldBe(expected.Max(d => d.Id));
+				row.Departments.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
+			}
+		}
+
+		// The parent's columns come out of a grouping rather than a table.
+		// Native Access fails on the KeyedQuery fallback of a correlated collection: "Query input must contain at least one table or query".
+		[Test]
+		public void ParentIsAGrouping(
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
+		{
+			var (_, departments, _, _, _, _) = GenerateHierarchy();
+
+			using var db   = GetDataContext(context);
+			using var tDep = db.CreateLocalTable(departments);
+
+			var result = tDep
+				.GroupBy(d => d.CompanyId)
+				.OrderBy(g => g.Key)
+				.Select(g => new
+				{
+					g.Key,
+					Total = g.Count(),
+					Items = tDep
+						.Where(d => d.CompanyId == g.Key)
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			var groups = departments
+				.GroupBy(d => d.CompanyId)
+				.OrderBy(g => g.Key)
+				.ToList();
+
+			result.Count.ShouldBe(groups.Count);
+
+			for (var i = 0; i < result.Count; i++)
+			{
+				var expected = groups[i]
+					.OrderBy(d => d.Id)
+					.ToList();
+
+				result[i].Key.ShouldBe(groups[i].Key);
+				result[i].Total.ShouldBe(expected.Count);
+				result[i].Items.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
+			}
+		}
+
+		// The parent row reads no column, and its collection does not correlate with it: the parent's rows still
+		// come from its table, one per company, and none when the table yields none.
+		[Test]
+		public void ParentReadsNoColumn(
+			[DataSources(true)] string context)
+		{
+			var (companies, departments, _, _, _, _) = GenerateHierarchy();
+
+			using var db   = GetDataContext(context);
+			using var tCo  = db.CreateLocalTable(companies);
+			using var tDep = db.CreateLocalTable(departments);
+
+			var tag = 5;
+
+			var expected = departments
+				.OrderBy(d => d.Id)
+				.ToList();
+
+			var withConstant = tCo
+				.Select(c => new
+				{
+					Tag         = 1,
+					Departments = tDep
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			var withCapturedValue = tCo
+				.Select(c => new
+				{
+					Tag         = tag,
+					Departments = tDep
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			var collectionOnly = tCo
+				.Select(c => new
+				{
+					Departments = tDep
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			var noParentRows = tCo
+				.Where(c => c.Id < 0)
+				.Select(c => new
+				{
+					Tag         = 1,
+					Departments = tDep
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			var ordered = tCo
+				.OrderBy(c => c.Id)
+				.Select(c => new
+				{
+					Tag         = 1,
+					Departments = tDep
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			var firstOfNoParentRows = tCo
+				.Where(c => c.Id < 0)
+				.Select(c => new
+				{
+					Tag         = 1,
+					Departments = tDep
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.WithUnionLoadStrategy()
+				.FirstOrDefault();
+
+			withConstant.Count.ShouldBe(companies.Length);
+			withCapturedValue.Count.ShouldBe(companies.Length);
+			collectionOnly.Count.ShouldBe(companies.Length);
+			noParentRows.ShouldBeEmpty();
+			ordered.Count.ShouldBe(companies.Length);
+			firstOfNoParentRows.ShouldBeNull();
+
+			foreach (var row in withConstant)
+			{
+				row.Tag.ShouldBe(1);
+				row.Departments.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
+			}
+
+			foreach (var row in withCapturedValue)
+			{
+				row.Tag.ShouldBe(tag);
+				row.Departments.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
+			}
+
+			foreach (var row in collectionOnly)
+			{
+				row.Departments.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
+			}
+
+			foreach (var row in ordered)
+			{
+				row.Departments.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
+			}
+		}
+
+		// A constructed root is one row until a filter removes it, and then it returns none.
+		// Native Access rejects the constructed root's FROM-less select: "Syntax error (missing operator) in query expression".
+		[Test]
+		public void ConstructedParentFilteredToNoRow(
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
+		{
+			var (_, departments, _, _, _, _) = GenerateHierarchy();
+
+			using var db   = GetDataContext(context);
+			using var tDep = db.CreateLocalTable(departments);
+
+			var flag = false;
+
+			var filtered = db
+				.SelectQuery(() => new
+				{
+					Tag         = 1,
+					Departments = tDep
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.Where(_ => flag)
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			var filteredCollectionOnly = db
+				.SelectQuery(() => new
+				{
+					Departments = tDep
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.Where(_ => flag)
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			filtered.ShouldBeEmpty();
+			filteredCollectionOnly.ShouldBeEmpty();
+		}
+
+		// A Take can empty a constructed root too; only a known positive one, such as First()'s, leaves its one row.
+		// Native Access rejects the constructed root's FROM-less select: "Syntax error (missing operator) in query expression".
+		[Test]
+		[ActiveIssue(6540, Configurations = [TestProvName.AllFirebirdLess3, TestProvName.AllInformix], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be empty but had{0}1{1}item")]
+		public void ConstructedParentTakenToNoRow(
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
+		{
+			var (_, departments, _, _, _, _) = GenerateHierarchy();
+
+			using var db   = GetDataContext(context);
+			using var tDep = db.CreateLocalTable(departments);
+
+			var take = 0;
+
+			var expected = departments
+				.OrderBy(d => d.Id)
+				.ToList();
+
+			var takeZero = db
+				.SelectQuery(() => new
+				{
+					Tag         = 1,
+					Departments = tDep
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.Take(0)
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			var takeParameter = db
+				.SelectQuery(() => new
+				{
+					Tag         = 1,
+					Departments = tDep
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.Take(take)
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			var takeZeroConstant = db
+				.SelectQuery(() => new
+				{
+					Tag         = 1,
+					Departments = tDep
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.Take(() => 0)
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			var takeOneConstant = db
+				.SelectQuery(() => new
+				{
+					Tag         = 1,
+					Departments = tDep
+						.OrderBy(d => d.Id)
+						.ToList(),
+				})
+				.Take(() => 1)
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			takeZero.ShouldBeEmpty();
+			takeParameter.ShouldBeEmpty();
+			takeZeroConstant.ShouldBeEmpty();
+			takeOneConstant.Count.ShouldBe(1);
+			takeOneConstant[0].Departments.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
+		}
+
+		static string ClientTag(string? name, int id)
+		{
+			return name + "#" + id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+		}
 	}
 }

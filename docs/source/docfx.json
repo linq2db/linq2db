@@ -18,8 +18,8 @@
 	// carry the assembly. `assemblyLabel` is left unset, which is what keeps it that way; setting it to
 	// `suffix` would append the assembly to every namespace label and page title.
 	//
-	// LinqToDB.Identity is deliberately absent: its namespace does not collide and nothing else here
-	// references it.
+	// LinqToDB.Identity and LinqToDB.EntityFrameworkCore are deliberately absent: their namespaces do not
+	// collide and nothing else here references them.
 	"assemblyUids": [
 		"linq2db",
 		"linq2db.Extensions",
@@ -35,17 +35,9 @@
 		"linq2db.Remote.SignalR.Server"
 	],
 	"metadata": [
-		// The three EntityFrameworkCore entries all build an assembly named `linq2db.EntityFrameworkCore`,
-		// so they cannot be told apart by assembly name. Each uses `assemblyUidOverride` instead, which
-		// names the entry rather than the assembly. That works here only because nothing else in this
-		// project references the EF Core packages: a reference into them from another entry could not say
-		// which of the three versions it meant.
-		//
-		// docfx documents one target framework per project, the first one unless `TargetFramework` is set.
-		// Entries whose project targets net11.0 set it, so the site shows the API of current .NET rather than
-		// of .NET Framework. The property is global, so it reaches every referenced project as well; the two
-		// netstandard2.0 analyzer projects they all reference keep their own framework through
-		// TreatAsLocalProperty (https://github.com/dotnet/docfx/issues/10772).
+		// Entries with `targetFrameworks` document every framework of the project on one set of pages, with
+		// the content of `defaultFramework` and what differs in the others. `variantIgnore` leaves out
+		// differences that are not API: attributes, and text inherited from each framework's own docs.
 		{
 			"src": [
 				{
@@ -55,9 +47,9 @@
 					"src": "../.."
 				}
 			],
-			"properties": {
-				"TargetFramework": "net11.0"
-			},
+			"targetFrameworks": "*",
+			"defaultFramework": "net11.0",
+			"variantIgnore": [ "attributes", "inheritdoc" ],
 			"filter": "filter.yml",
 			"output": "api/linq2db"
 		},
@@ -70,9 +62,9 @@
 					"src": "../.."
 				}
 			],
-			"properties": {
-				"TargetFramework": "net11.0"
-			},
+			"targetFrameworks": "*",
+			"defaultFramework": "net11.0",
+			"variantIgnore": [ "attributes", "inheritdoc" ],
 			"filter": "filter.yml",
 			"output": "api/linq2db.extensions"
 		},
@@ -85,9 +77,9 @@
 					"src": "../.."
 				}
 			],
-			"properties": {
-				"TargetFramework": "net11.0"
-			},
+			"targetFrameworks": "*",
+			"defaultFramework": "net11.0",
+			"variantIgnore": [ "attributes", "inheritdoc" ],
 			"filter": "filter.yml",
 			"output": "api/linq2db.compat"
 		},
@@ -126,9 +118,9 @@
 					"src": "../.."
 				}
 			],
-			"properties": {
-				"TargetFramework": "net11.0"
-			},
+			"targetFrameworks": "*",
+			"defaultFramework": "net11.0",
+			"variantIgnore": [ "attributes", "inheritdoc" ],
 			"filter": "filter.yml",
 			"output": "api/linq2db.remote.grpc"
 		},
@@ -153,9 +145,9 @@
 					"src": "../.."
 				}
 			],
-			"properties": {
-				"TargetFramework": "net11.0"
-			},
+			"targetFrameworks": "*",
+			"defaultFramework": "net11.0",
+			"variantIgnore": [ "attributes", "inheritdoc" ],
 			"filter": "filter.yml",
 			"output": "api/linq2db.tools"
 		},
@@ -168,9 +160,9 @@
 					"src": "../.."
 				}
 			],
-			"properties": {
-				"TargetFramework": "net11.0"
-			},
+			"targetFrameworks": "*",
+			"defaultFramework": "net11.0",
+			"variantIgnore": [ "attributes", "inheritdoc" ],
 			"filter": "filter.yml",
 			"output": "api/linq2db.scaffold"
 		},
@@ -178,40 +170,29 @@
 			"src": [
 				{
 					"files": [
-						"Source/LinqToDB.EntityFrameworkCore/LinqToDB.EntityFrameworkCore.EF3.csproj"
-					],
-					"src": "../.."
-				}
-			],
-			"filter": "filter.yml",
-			"output": "api/linq2db.efcore.3",
-			"assemblyUidOverride": "linq2db.EntityFrameworkCore.EF3"
-		},
-		{
-			"src": [
-				{
-					"files": [
-						"Source/LinqToDB.EntityFrameworkCore/LinqToDB.EntityFrameworkCore.EF10.csproj"
-					],
-					"src": "../.."
-				}
-			],
-			"filter": "filter.yml",
-			"output": "api/linq2db.efcore.10",
-			"assemblyUidOverride": "linq2db.EntityFrameworkCore.EF10"
-		},
-		{
-			"src": [
-				{
-					"files": [
+						"Source/LinqToDB.EntityFrameworkCore/LinqToDB.EntityFrameworkCore.EF3.csproj",
+						"Source/LinqToDB.EntityFrameworkCore/LinqToDB.EntityFrameworkCore.EF10.csproj",
 						"Source/LinqToDB.EntityFrameworkCore/LinqToDB.EntityFrameworkCore.EF11.csproj"
 					],
 					"src": "../.."
 				}
 			],
+			// `?ef-core=<id>` in a link picks a version
+			"axes": [
+				{
+					"name": "EF Core",
+					"values": [
+						{ "id": "ef3",  "label": "EF Core 3.1", "files": [ "**/*.EF3.csproj" ] },
+						{ "id": "ef10", "label": "EF Core 10",  "files": [ "**/*.EF10.csproj" ] },
+						{ "id": "ef11", "label": "EF Core 11",  "files": [ "**/*.EF11.csproj" ] }
+					],
+					"default": "ef11"
+				}
+			],
+			// EF Core rewords the documentation linq2db inherits from it between versions
+			"variantIgnore": [ "attributes", "documentation" ],
 			"filter": "filter.yml",
-			"output": "api/linq2db.efcore.11",
-			"assemblyUidOverride": "linq2db.EntityFrameworkCore.EF11"
+			"output": "api/linq2db.efcore"
 		},
 		{
 			"src": [
@@ -222,9 +203,9 @@
 					"src": "../.."
 				}
 			],
-			"properties": {
-				"TargetFramework": "net11.0"
-			},
+			"targetFrameworks": "*",
+			"defaultFramework": "net11.0",
+			"variantIgnore": [ "attributes", "inheritdoc" ],
 			"filter": "filter.yml",
 			"output": "api/linq2db.identity"
 		},
@@ -237,9 +218,9 @@
 					"src": "../.."
 				}
 			],
-			"properties": {
-				"TargetFramework": "net11.0"
-			},
+			"targetFrameworks": "*",
+			"defaultFramework": "net11.0",
+			"variantIgnore": [ "attributes", "inheritdoc" ],
 			"filter": "filter.yml",
 			"output": "api/linq2db.remote.httpclient.client"
 		},
@@ -252,9 +233,9 @@
 					"src": "../.."
 				}
 			],
-			"properties": {
-				"TargetFramework": "net11.0"
-			},
+			"targetFrameworks": "*",
+			"defaultFramework": "net11.0",
+			"variantIgnore": [ "attributes", "inheritdoc" ],
 			"filter": "filter.yml",
 			"output": "api/linq2db.remote.httpclient.server"
 		},
@@ -267,9 +248,9 @@
 					"src": "../.."
 				}
 			],
-			"properties": {
-				"TargetFramework": "net11.0"
-			},
+			"targetFrameworks": "*",
+			"defaultFramework": "net11.0",
+			"variantIgnore": [ "attributes", "inheritdoc" ],
 			"filter": "filter.yml",
 			"output": "api/linq2db.remote.signalr.client"
 		},
@@ -282,9 +263,9 @@
 					"src": "../.."
 				}
 			],
-			"properties": {
-				"TargetFramework": "net11.0"
-			},
+			"targetFrameworks": "*",
+			"defaultFramework": "net11.0",
+			"variantIgnore": [ "attributes", "inheritdoc" ],
 			"filter": "filter.yml",
 			"output": "api/linq2db.remote.signalr.server"
 		}
@@ -295,6 +276,7 @@
 				"files": [
 					"api/**/*.{md,yml}",
 					"articles/**/*.{md,yml}",
+					"documentation/**/*.{md,yml}",
 					"toc.yml",
 					"*.md"
 				]
@@ -306,23 +288,46 @@
 					"images/**",
 					"**.png",
 					"**.jpg",
-					"articles/cli-help.txt",
+					"documentation/cli-help.txt",
 					".nojekyll"
 				]
+			},
+			{
+				// Redirect stubs: one page per article that moved from articles/ to documentation/, so the
+				// old URLs keep working. Plain HTML copied as is (a `redirect_url` page would drop the
+				// #anchor); `src` keeps them out of the real articles/ folder, they are published under
+				// articles/ all the same.
+				"files": [
+					"articles/**/*.html"
+				],
+				"src": "redirects"
 			}
 		],
 		"dest": "../../.build/docs/_site",
 		"globalMetadataFiles": [],
 		"globalMetadata": {
 			//https://github.com/dotnet/docfx/blob/main/docs/docs/template.md#modern-template
+			"_lang": "en",
 			"_appTitle": "Linq To DB",
 			"_appName": "Linq To DB",
-			"_appFooter": "© 2011-2026 Linq To DB Team<br/>Generated by <strong><a href='https://github.com/dotnet/docfx' target='_blank'>DocFX</a></strong>",
+			"_appFooter": "<a href='https://github.com/linq2db/linq2db'>GitHub</a> · <a href='https://www.nuget.org/packages/linq2db'>NuGet</a> · <a href='https://github.com/linq2db/linq2db/wiki/Releases-and-Roadmap'>Release notes</a> · <a href='https://github.com/linq2db/linq2db/discussions'>Discussions</a> · <a href='https://github.com/linq2db/linq2db/blob/master/MIT-LICENSE.txt'>MIT License</a><br/>© 2011-2026 Linq To DB Team · Generated by <a href='https://github.com/dotnet/docfx' target='_blank'>DocFX</a>",
 			"_appLogoPath": "images/icon.png",
 			"_appFaviconPath": "images/icon.ico",
 			"_enableSearch": true,
 			"_disableNewTab": false,
-			"_disableContribution": true
+			"_enableApiAppliesToPicker": true,
+			// `Applies to` on EF Core pages lists EF Core versions without their frameworks
+			"_disableApiAppliesToFrameworks": true,
+			"_enableApiImplementingTypes": true,
+			"_gitContribute": {
+				"repo": "https://github.com/linq2db/linq2db",
+				"branch": "master"
+			}
+		},
+		"fileMetadata": {
+			"_disableContribution": {
+				"api/**": true
+			}
 		},
 		"fileMetadataFiles": [],
 		"template": [

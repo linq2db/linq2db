@@ -411,7 +411,8 @@ namespace LinqToDB.Internal.Linq.Builder
 			query.Init(sequence);
 			query.SetParametersAccessors(_parametersContext.CurrentSqlParameters.ToList());
 
-			BuildQuery(query, sequence, queryParameter, ref harvesters!, []);
+			if (!BuildQuery(query, sequence, queryParameter, ref harvesters!, []))
+				return query.ErrorExpression!;
 
 			var idx       = harvesters.Count;
 			var harvester = new DetachedHarvester<T>(query);
@@ -545,6 +546,11 @@ namespace LinqToDB.Internal.Linq.Builder
 		/// </summary>
 		EagerLoadingStrategy ResolveStrategy(IBuildContext buildContext)
 		{
+			// Default and CteUnion re-query the main query, which would run its data-modifying CTE again.
+			// KeyedQuery matches children to the buffered main rows instead.
+			if (HasInsertOutputQuery)
+				return EagerLoadingStrategy.KeyedQuery;
+
 			var strategy = buildContext.TranslationModifier.EagerLoadingStrategy
 			            ?? DataContext.Options.LinqOptions.DefaultEagerLoadingStrategy;
 
@@ -601,7 +607,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				Dictionary<Expression, Expression>? cteUnionCache = null;
 
 				if (strategy == EagerLoadingStrategy.CteUnion)
-					cteUnionCache = ProcessCteUnionBatch(expression, buildContext, queryParameter, localHarvesters, previousKeys, attempt);
+					cteUnionCache = ProcessCteUnionBatch(expression, buildContext, localHarvesters, previousKeys, attempt);
 
 				// Phase 2: Process each remaining eager load with the current strategy
 				var failed             = false;
@@ -614,6 +620,10 @@ namespace LinqToDB.Internal.Linq.Builder
 
 					if (e.NodeType != ExpressionType.Extension || e is not SqlEagerLoadExpression eagerLoad)
 						return e;
+
+					// A child query runs as its own statement: a data-modifying CTE in it would insert again.
+					if (HasInsertOutputQuery && eagerLoad.SequenceExpression.Find(static se => IsInsertOutputQueryCall(se)) != null)
+						throw new LinqToDBException(ErrorHelper.Error_OutputQuery_EagerLoad);
 
 					if (cteUnionCache != null && cteUnionCache.TryGetValue(eagerLoad.SequenceExpression, out var cachedExpression))
 						return cachedExpression;
@@ -657,12 +667,10 @@ namespace LinqToDB.Internal.Linq.Builder
 					// Commit the attempt and apply any deferred query-level effects.
 					_eagerLoadState                = attempt;
 					LastEagerLoadFallbackChain     = fallbackChain;
-					if (attempt.QueryFinalizedRequested)
-						_query.IsFinalized = true;
 
-					// Single-query CteUnion (parent branch inlined into carrier) reconstructs from
-					// path-based carrier slots — ToColumns must be skipped. All other modes (harvester-only
-					// CteUnion, KeyedQuery, Default) use column-index-based projection via ToColumns.
+					// CteUnion (parent branch inlined into carrier) reconstructs from path-based carrier
+					// slots — ToColumns must be skipped. KeyedQuery and Default use column-index-based
+					// projection via ToColumns.
 					finalizer = attempt.HasCteUnionQuery
 						? static e => e
 						: e => ToColumns(buildContext.GetResultQuery(), e);
@@ -676,6 +684,9 @@ namespace LinqToDB.Internal.Linq.Builder
 				(fallbackChain ??= new()).Add((strategy, attempt.FallbackReason));
 
 				localHarvesters.RemoveRange(harvesterSnapshot, localHarvesters.Count - harvesterSnapshot);
+
+				if (HasInsertOutputQuery)
+					throw new LinqToDBException(ErrorHelper.Error_OutputQuery_EagerLoad);
 
 				strategy = strategy switch
 				{
