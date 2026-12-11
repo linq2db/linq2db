@@ -3712,6 +3712,95 @@ namespace Tests.Linq
 			projectedSql.ShouldNotContain("JOIN");
 		}
 
+		// A strategy set by a marker on the query reaches the nested collection: it filters by its own parent's keys.
+		[Test]
+		public void Select_KeyedQuery_MarkerReachesNestedCollection(
+			[IncludeDataSources(false, TestProvName.AllSQLite, TestProvName.AllSqlServer2019, TestProvName.AllPostgreSQL)] string context)
+		{
+			var (companies, departments, employees, _, _) = GenerateHierarchy();
+
+			var collector = new CommandTextCollector();
+
+			using var db = GetDataContext(context);
+			db.AddInterceptor(collector);
+
+			using var tCo  = db.CreateLocalTable(companies);
+			using var tDep = db.CreateLocalTable(departments);
+			using var tEmp = db.CreateLocalTable(employees);
+
+			collector.Commands.Clear();
+
+			var result = tCo
+				.WithKeyedLoadStrategy()
+				.Select(c => new
+				{
+					c.Id,
+					Departments = c.Departments
+						.Select(d => new { d.Id, Employees = d.Employees.Select(e => e.Id).ToList() })
+						.ToList(),
+				})
+				.ToList();
+
+			var employeeSql = collector.Commands.Single(sql => sql.Contains(nameof(Employee), StringComparison.Ordinal));
+
+			// company c has departments c * 100 + d, department n has employees n * 100 + e
+			result
+				.Select(r => FormatParent(r.Id, FormatList(r.Departments, d => d.Id + ":" + FormatIds(d.Employees))))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(
+				[
+					"1=101:10101,102:10201+10202,103:10301+10302+10303",
+					"2=201:20101,202:20201+20202,203:20301+20302+20303,204:20401+20402+20403+20404",
+					"3=301:30101,302:30201+30202,303:30301+30302+30303,304:30401+30402+30403+30404,305:30501+30502+30503+30504+30505",
+				]);
+
+			employeeSql.ShouldContain("IN (");
+			employeeSql.ShouldNotContain("JOIN");
+		}
+
+		// IgnoreFilters above the key filter covers the table below it.
+		[Test]
+		public void Select_KeyedQuery_IgnoreFiltersAboveKeyFilter(
+			[IncludeDataSources(false, TestProvName.AllSQLite, TestProvName.AllSqlServer2019, TestProvName.AllPostgreSQL)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			var ms = new FluentMappingBuilder(new MappingSchema())
+				.Entity<PkChild>()
+					.HasQueryFilter(c => c.Id % 10 == 0)
+				.Build()
+				.MappingSchema;
+
+			using var db = GetDataContext(
+				context,
+				o => o
+					.UseMappingSchema(ms)
+					.UseDefaultEagerLoadingStrategy(strategy));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+
+			var result = tp
+				.Where(p => p.Id > 2)
+				.Select(p => new
+				{
+					p.Id,
+					Filtered = tc
+						.Where(c => c.ParentId == p.Id)
+						.Select(c => c.Id)
+						.ToList(),
+					All = tc
+						.Where(c => c.ParentId == p.Id)
+						.IgnoreFilters()
+						.Select(c => c.Id)
+						.ToList(),
+				})
+				.ToList();
+
+			result
+				.Select(r => FormatParent(r.Id, FormatIds(r.Filtered) + "/" + FormatIds(r.All)))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["3=30/30+31+32", "4=40/40+41+42+43"]);
+		}
+
 		// A CTE below the key filter does not refer to the parent.
 		[Test]
 		public void Select_AsCteBelowKeyFilter(

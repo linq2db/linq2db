@@ -647,9 +647,10 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			// Find the key filter on the chain itself. Operators above it are not classified here: whether the
 			// key can be carried past them is decided on the built SQL.
-			MethodCallExpression? filter       = null;
-			LambdaExpression?     filterLambda = null;
-			var                   current      = sequence;
+			MethodCallExpression?       filter       = null;
+			LambdaExpression?           filterLambda = null;
+			List<MethodCallExpression>? scopes       = null;
+			var                         current      = sequence;
 
 			while (filter == null)
 			{
@@ -677,6 +678,9 @@ namespace LinqToDB.Internal.Linq.Builder
 						if (call.Method.Name is nameof(LinqExtensions.AsCte) or "AsCteInternal")
 							return null;
 
+						if (IsTranslationModifierScope(call))
+							(scopes ??= []).Add(call);
+
 						current = call.Arguments[0];
 					}
 				}
@@ -689,8 +693,29 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (!IsTopLevelKeyConjunct(filterLambda!.Body, keysSource, childFk))
 				return null;
 
+			// The filter is built apart from the calls above it, so the ones that scope a translation modifier
+			// (an association's modifier, IgnoreFilters, InlineParameters, a load strategy marker) are applied to it again.
+			Expression filterExpression = filter;
+
+			if (scopes != null)
+			{
+				if (!typeof(IQueryable<>).MakeGenericType(fkParameter.Type).IsAssignableFrom(filter.Type))
+					return null;
+
+				for (var i = scopes.Count - 1; i >= 0; i--)
+				{
+					var scope     = scopes[i];
+					var arguments = scope.Arguments.ToArray();
+
+					arguments[0]     = filterExpression;
+					filterExpression = Expression.Call(
+						scope.Method.GetGenericMethodDefinition().MakeGenericMethod(fkParameter.Type),
+						arguments);
+				}
+			}
+
 			// A chain a builder cannot build over the anchored reference takes the correlated path as well.
-			var filterSequence = TryBuildSequence(new BuildInfo((IBuildContext?)null, filter, new SelectQuery())).BuildContext;
+			var filterSequence = TryBuildSequence(new BuildInfo((IBuildContext?)null, filterExpression, new SelectQuery())).BuildContext;
 
 			if (filterSequence == null)
 				return null;
@@ -744,6 +769,25 @@ namespace LinqToDB.Internal.Linq.Builder
 			return CanCarryKeyColumn(envelopeSequence.SelectQuery, keyPlaceholder.SelectQuery ?? filterSequence.SelectQuery)
 				? envelopeSequence
 				: null;
+		}
+
+		/// <summary>
+		/// Returns <see langword="true"/> for a call whose builder pushes a translation modifier for the sequence below it.
+		/// </summary>
+		static bool IsTranslationModifierScope(MethodCallExpression call)
+		{
+			if (call.Arguments.Count == 0 || !call.Method.IsGenericMethod || call.Method.GetGenericArguments().Length != 1)
+				return false;
+
+			if (call.IsSameGenericMethod(Methods.LinqToDB.ApplyModifierInternal))
+				return true;
+
+			return call.Method.DeclaringType == typeof(LinqExtensions)
+				&& call.Method.Name is nameof(LinqExtensions.IgnoreFilters)
+					or nameof(LinqExtensions.InlineParameters)
+					or nameof(LinqExtensions.WithUnionLoadStrategy)
+					or nameof(LinqExtensions.WithSeparateLoadStrategy)
+					or nameof(LinqExtensions.WithKeyedLoadStrategy);
 		}
 
 		/// <summary>
