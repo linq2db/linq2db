@@ -7,6 +7,7 @@
 		<EF3Version>3.37.0</EF3Version>
 		<EF10Version>10.9.0</EF10Version>
 		<EF11Version>11.1.0</EF11Version>
+		<NH5Version>5.0.0</NH5Version>
 
 		<!-- Baselines update on next major release -->
 		<BaselineVersion>6.0.0</BaselineVersion>
