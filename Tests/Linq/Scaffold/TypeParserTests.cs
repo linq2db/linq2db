@@ -1,8 +1,13 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Threading.Tasks;
 
 using LinqToDB.CodeModel;
 
 using NUnit.Framework;
+
+using Shouldly;
 
 namespace Tests.Scaffold
 {
@@ -154,6 +159,52 @@ namespace Tests.Scaffold
 			// nunit API just doesn't work
 			//Assert.That(parsedType, Is.EqualTo(expectedType).Using(LanguageProviders.CSharp.TypeEqualityComparerWithNRT));
 			Assert.That(LanguageProviders.CSharp.TypeEqualityComparerWithNRT.Equals(parsedType, expectedType), Is.True);
+		}
+
+		// CLR type with known hash code: cache compares it with other types with the same hash code
+		private sealed class HashedType(int hashCode, Action? onCompare = null) : TypeDelegator(typeof(object))
+		{
+			public override int  GetHashCode()     => hashCode;
+			public override bool Equals(Type? o)   => Equals((object?)o);
+			public override bool Equals(object? o)
+			{
+				onCompare?.Invoke();
+				return ReferenceEquals(this, o);
+			}
+		}
+
+		// The cache of parsed CLR types is shared by all language providers, which could be used by several threads.
+		// The test stops one thread in the middle of cache write and adds types from another thread.
+		[Test]
+		public async Task ParsedTypesCacheIsThreadSafe()
+		{
+			var parser      = LanguageProviders.CSharp.TypeParser;
+			var compares    = 0;
+			var otherThread = (Task?)null;
+
+			parser.Parse(new HashedType(int.MaxValue, () =>
+			{
+				// type is compared twice: by cache lookup and by cache write
+				if (++compares != 2)
+					return;
+
+				// number of types should be big enough to resize the cache
+				otherThread = Task.Run(() =>
+				{
+					for (var i = 0; i < 5000; i++)
+						parser.Parse(new HashedType(i));
+				});
+
+				// thread-safe cache doesn't let another thread finish before current write completed, so don't wait for it forever
+				otherThread.Wait(TimeSpan.FromSeconds(1));
+			}));
+
+			var type   = new HashedType(int.MaxValue);
+			var parsed = parser.Parse(type);
+
+			await otherThread.ShouldNotBeNull();
+
+			parser.Parse(type).ShouldBeSameAs(parsed);
 		}
 	}
 }
