@@ -257,3 +257,4 @@ static LinqToDB.DataOptionsExtensions.WithEagerLoadingIsolationLevel(this LinqTo
 static LinqToDB.DataOptionsExtensions.WithEagerLoadingTransaction(this LinqToDB.LinqOptions! options, bool useEagerLoadingTransaction) -> LinqToDB.LinqOptions!
 const LinqToDB.Internal.Common.ErrorHelper.Error_DistinctByOrderingInCte = "DistinctBy cannot use an ordering inside a CTE body; order after AsCte() instead." -> string!
 static readonly LinqToDB.Internal.Reflection.Methods.System.Convert_ObjectToString -> System.Reflection.MethodInfo!
+static LinqToDB.Internal.SqlProvider.BasicSqlOptimizer.RemoveUpdateOrderByWithoutLimit(LinqToDB.Internal.SqlQuery.SqlUpdateStatement! statement) -> void

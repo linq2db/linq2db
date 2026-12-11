@@ -40,6 +40,9 @@ namespace LinqToDB.Internal.DataProvider.SQLite
 					}
 					else
 					{
+						// SQLite before 3.33: GetAlternativeUpdate does not drop ORDER BY, the path above does
+						RemoveUpdateOrderByWithoutLimit((SqlUpdateStatement)statement);
+
 						statement = GetAlternativeUpdate((SqlUpdateStatement)statement, dataOptions, mappingSchema);
 					}
 
