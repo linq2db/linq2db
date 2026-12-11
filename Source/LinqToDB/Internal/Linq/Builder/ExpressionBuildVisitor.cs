@@ -433,8 +433,9 @@ namespace LinqToDB.Internal.Linq.Builder
 		}
 
 		/// <summary>
-		/// Cheap syntactic check for <see cref="HandleExtractedWindowOrAggregate"/>: the call, or a call it is chained on,
-		/// is a <see cref="Sql.Window"/> function or a mapped function marked as a window function or an aggregate.
+		/// Cheap syntactic check for <see cref="HandleExtractedWindowOrAggregate"/>: the call, or a call it is chained on
+		/// through mapped calls only, is a <see cref="Sql.Window"/> function or a mapped function marked as a window function
+		/// or an aggregate.
 		/// </summary>
 		bool IsWindowOrAggregateCall(MethodCallExpression node)
 		{
@@ -445,8 +446,16 @@ namespace LinqToDB.Internal.Linq.Builder
 				if (call.Method.DeclaringType == typeof(WindowFunctionBuilder))
 					return true;
 
-				if (call.Method.GetExpressionAttribute(MappingSchema) is { IsWindowFunction: true } or { IsAggregate: true })
+				var attribute = call.Method.GetExpressionAttribute(MappingSchema);
+
+				if (attribute is { IsWindowFunction: true } or { IsAggregate: true })
 					return true;
+
+				// A call without a mapping attribute is a client call (ToString(), Math.Round(), a user method) made on
+				// the value: it ends the walk, so the window call under it is handled on its own and the client call is
+				// evaluated where the caller evaluates it.
+				if (attribute == null)
+					return false;
 
 				current = call.Object ?? (call.Arguments.Count > 0 ? call.Arguments[0] : null);
 			}
