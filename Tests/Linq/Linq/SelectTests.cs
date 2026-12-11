@@ -2921,6 +2921,16 @@ namespace Tests.Linq
 				.Where(p => p.ID > 0)
 				.Select(p => new { p.ID, p.Gender });
 
+			var dateAfterWhere = db.Types
+				.Select(t => new { t.ID, Text = t.DateTimeValue.ToString() })
+				.Where(t => t.ID > 0)
+				.Select(t => new { t.ID, t.Text });
+
+			var textAfterWhere = db.Types
+				.Select(t => new { t.ID, Text = t.BoolValue.ToString() })
+				.Where(t => t.ID > 0)
+				.Select(t => t.Text);
+
 			var boolAfterTake = db.Types
 				.Select(t => new { t.ID, Text = t.BoolValue.ToString() })
 				.OrderBy(t => t.ID)
@@ -2934,6 +2944,8 @@ namespace Tests.Linq
 
 			AssertQuery(boolAfterWhere);
 			AssertQuery(enumAfterWhere);
+			AssertQuery(dateAfterWhere);
+			AssertQuery(textAfterWhere, EqualityComparer<string>.Default);
 			AssertQuery(boolAfterTake);
 			AssertQuery(boolAfterSelect);
 		}

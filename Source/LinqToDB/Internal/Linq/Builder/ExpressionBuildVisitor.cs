@@ -571,6 +571,8 @@ namespace LinqToDB.Internal.Linq.Builder
 					flags |= ProjectFlags.ExtractProjection;
 					if (_buildFlags.HasFlag(BuildFlags.ForKeys))
 						flags |= ProjectFlags.Keys;
+					if (_buildFlags.HasFlag(BuildFlags.ForJoinedProjection))
+						flags |= ProjectFlags.ForJoinedProjection;
 					break;
 				case BuildPurpose.Traverse:
 					flags |= ProjectFlags.Traverse;

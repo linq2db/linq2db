@@ -100,9 +100,9 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			// Extract hands the defining expressions of the members upward and lifts only what is already SQL.
 			// A window function or an aggregate call is not SQL yet, so it would cross this boundary as a call over
-			// lifted columns and be computed over this query's row set (after its WHERE). Translate it in the
-			// subquery instead, so it crosses the boundary as a column.
-			if (flags.IsExtractProjection())
+			// lifted columns and be computed over this query's row set: after its WHERE, where the condition of a join
+			// goes. Translate it in the subquery instead, so it crosses the boundary as a column.
+			if (flags.IsForJoinedProjection())
 				result = new RowSetBoundCallMaterializer(this).Visit(result);
 
 			if (flags.IsTraverse() || flags.IsAggregationRoot() || flags.IsTable() || flags.IsAssociationRoot() || flags.IsRoot() || flags.IsSubquery())
