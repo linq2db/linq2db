@@ -423,7 +423,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			return resultExpression;
 		}
 
-		static Type BuildValueTupleType(Type[] types)
+		internal static Type BuildValueTupleType(Type[] types)
 		{
 			if (types.Length == 0)
 				throw new ArgumentException("Cannot build ValueTuple for 0 fields.", nameof(types));
@@ -441,7 +441,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			return typeof(ValueTuple<,,,,,,,>).MakeGenericType(topTypes);
 		}
 
-		static Expression BuildValueTupleNew(Type tupleType, Expression[] args)
+		internal static Expression BuildValueTupleNew(Type tupleType, Expression[] args)
 		{
 			if (args.Length <= 7)
 			{
@@ -624,6 +624,17 @@ namespace LinqToDB.Internal.Linq.Builder
 					// A child query runs as its own statement: a data-modifying CTE in it would insert again.
 					if (HasInsertOutputQuery && eagerLoad.SequenceExpression.Find(static se => IsInsertOutputQueryCall(se)) != null)
 						throw new LinqToDBException(ErrorHelper.Error_OutputQuery_EagerLoad);
+
+					// A query batch stream has a harvester of its own whatever the strategy: it is read after the main row, so
+					// it shares nothing with a buffered load of the same sequence.
+					if (eagerLoad.Stream != null)
+					{
+						// The command commits after its last stream, so a stream that fails would undo an insert already reported.
+						if (HasInsertOutputQuery)
+							throw new LinqToDBException(ErrorHelper.Error_QueryBatch_StreamWithOutputQuery);
+
+						return ProcessStreamedEagerLoad(eagerLoad, queryParameter, localHarvesters);
+					}
 
 					if (cteUnionCache != null && cteUnionCache.TryGetValue(eagerLoad.SequenceExpression, out var cachedExpression))
 						return cachedExpression;

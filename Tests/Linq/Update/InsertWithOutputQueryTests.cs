@@ -1549,6 +1549,56 @@ namespace Tests.xUpdate
 		}
 
 		[Test]
+		public void QueryBatchStreamOverOutputThrows([IncludeDataSources(FeatureOutputQuery)] string context)
+		{
+			using var db     = GetDataConnection(context);
+			using var source = db.CreateLocalTable(GetSourceData());
+			using var target = db.CreateLocalTable<TargetTable>();
+			using var batch  = db.CreateQueryBatch();
+
+			// a stream part runs as a statement of its own, as a collection part does
+			batch.AddStreamRequest(() => source
+				.Where(s => s.Id <= 3)
+				.InsertWithOutputQuery(target, s => new TargetTable { Id = s.Id, Value = s.Value, ValueStr = s.ValueStr }));
+
+			Assert.That(
+				batch.Execute,
+				Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(LinqToDB.Internal.Common.ErrorHelper.Error_OutputQuery_EagerLoad));
+
+			target
+				.Count()
+				.ShouldBe(0);
+		}
+
+		[Test]
+		public void QueryBatchStreamBesideOutputThrows([IncludeDataSources(FeatureOutputQuery)] string context, [Values] bool isCallback)
+		{
+			using var db     = GetDataConnection(context);
+			using var source = db.CreateLocalTable(GetSourceData());
+			using var target = db.CreateLocalTable<TargetTable>();
+			using var batch  = db.CreateQueryBatch();
+
+			// a stream that fails would undo the insert after its count was returned
+			batch.AddRequest(() => source
+				.Where(s => s.Id <= 3)
+				.InsertWithOutputQuery(target, s => new TargetTable { Id = s.Id, Value = s.Value, ValueStr = s.ValueStr })
+				.Count());
+
+			if (isCallback)
+				batch.AddStreamRequest(() => source.OrderBy(s => s.Id), _ => { });
+			else
+				batch.AddStreamRequest(() => source.OrderBy(s => s.Id));
+
+			Assert.That(
+				batch.Execute,
+				Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(LinqToDB.Internal.Common.ErrorHelper.Error_QueryBatch_StreamWithOutputQuery));
+
+			target
+				.Count()
+				.ShouldBe(0);
+		}
+
+		[Test]
 		public void MaterializationFailureKeepsInsert([IncludeDataSources(FeatureOutputQuery)] string context)
 		{
 			using var db     = GetDataConnection(context);
@@ -1568,6 +1618,141 @@ namespace Tests.xUpdate
 			target
 				.Count()
 				.ShouldBe(3);
+		}
+
+		[Test]
+		public async Task FailedBatchRollsBackInsert(
+			[IncludeDataSources(FeatureOutputQuery)] string context,
+			[Values] bool withCollection,
+			[Values] bool isAsync,
+			[Values] bool useTransaction)
+		{
+			var committed = 0;
+
+			using var db = GetDataConnection(context, o => o
+				.UseEagerLoadingTransaction(useTransaction)
+				.UseTracing(e =>
+				{
+					DataConnection.DefaultOnTraceConnection(e);
+
+					if (e.TraceInfoStep == TraceInfoStep.BeforeExecute && e.Operation == TraceOperation.CommitTransaction)
+						committed++;
+				}));
+
+			using var source = db.CreateLocalTable(GetSourceData());
+			using var target = db.CreateLocalTable<IdentityTarget>();
+			using var batch  = db.CreateQueryBatch();
+
+			committed = 0;
+
+			batch.AddRequest(() => source
+				.Where(s => s.Id <= 3)
+				.InsertWithOutputQuery(target, s => new IdentityTarget { Value = s.Value })
+				.Count());
+
+			// no such row: the batch fails after its statement has run
+			batch.AddRequest(() => source.First(s => s.Id < 0));
+
+			if (withCollection)
+				batch.AddRequest(() => source.ToList());
+
+			// the batch reads in a transaction of its own, which the failure rolls back; with the option off it opens none
+			for (var run = 1; run <= 2; run++)
+			{
+				if (isAsync)
+					await Assert.ThatAsync(() => batch.ExecuteAsync(), Throws.TypeOf<InvalidOperationException>());
+				else
+					Assert.That(batch.Execute, Throws.TypeOf<InvalidOperationException>());
+
+				target
+					.Count()
+					.ShouldBe(useTransaction ? 0 : run * 3);
+			}
+
+			committed.ShouldBe(0);
+			db.Transaction.ShouldBeNull();
+
+			// the same insert in a batch that succeeds commits once
+			using var succeeding = db.CreateQueryBatch();
+
+			var inserted = succeeding.AddRequest(() => source
+				.Where(s => s.Id <= 3)
+				.InsertWithOutputQuery(target, s => new IdentityTarget { Value = s.Value })
+				.Count());
+
+			if (isAsync)
+				await succeeding.ExecuteAsync();
+			else
+				succeeding.Execute();
+
+			inserted.Value.ShouldBe(3);
+			committed.ShouldBe(useTransaction ? 1 : 0);
+			db.Transaction.ShouldBeNull();
+			target
+				.Count()
+				.ShouldBe(useTransaction ? 3 : 9);
+		}
+
+		[Test]
+		public void FailedQueryBatchRollsBackInsert([IncludeDataSources(FeatureOutputQuery)] string context, [Values] bool viaDataContext)
+		{
+			using var db          = GetDataConnection(context);
+			using var source      = db.CreateLocalTable(GetSourceData());
+			using var target      = db.CreateLocalTable<IdentityTarget>();
+			using var dataContext = new DataContext(new DataOptions()
+				.UseConfiguration(context));
+
+			var batchContext = viaDataContext ? (IDataContext)dataContext : db;
+			var sources      = batchContext.GetTable<SourceTable>();
+			var targets      = batchContext.GetTable<IdentityTarget>();
+
+			// db.QueryBatch with no collection part reads in a transaction too
+			Assert.That(
+				() => batchContext.QueryBatch(() => new
+				{
+					Inserted = sources
+						.Where(s => s.Id <= 3)
+						.InsertWithOutputQuery(targets, s => new IdentityTarget { Value = s.Value })
+						.Count(),
+					Missing  = sources.First(s => s.Id < 0),
+				}),
+				Throws.TypeOf<InvalidOperationException>());
+
+			target
+				.Count()
+				.ShouldBe(0);
+		}
+
+		[Test]
+		public void FailedBatchLeavesTheCallerTransaction([IncludeDataSources(FeatureOutputQuery)] string context)
+		{
+			using var db     = GetDataConnection(context);
+			using var source = db.CreateLocalTable(GetSourceData());
+			using var target = db.CreateLocalTable<IdentityTarget>();
+			using var batch  = db.CreateQueryBatch();
+
+			batch.AddRequest(() => source
+				.Where(s => s.Id <= 3)
+				.InsertWithOutputQuery(target, s => new IdentityTarget { Value = s.Value })
+				.Count());
+			batch.AddRequest(() => source.First(s => s.Id < 0));
+
+			// in the caller's transaction the batch opens none of its own, and neither commits nor rolls back the caller's
+			using (var transaction = db.BeginTransaction())
+			{
+				Assert.That(batch.Execute, Throws.TypeOf<InvalidOperationException>());
+
+				db.Transaction.ShouldNotBeNull();
+				target
+					.Count()
+					.ShouldBe(3);
+
+				transaction.Rollback();
+			}
+
+			target
+				.Count()
+				.ShouldBe(0);
 		}
 
 		[Test]
