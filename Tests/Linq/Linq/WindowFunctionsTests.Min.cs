@@ -1,15 +1,19 @@
+using System;
 using System.Linq;
 
 using LinqToDB;
 using LinqToDB.Internal.Common;
+using LinqToDB.Mapping;
 
 using NUnit.Framework;
+
+using Shouldly;
 
 namespace Tests.Linq
 {
 	partial class WindowFunctionsTests
 	{
-		// MIN takes only numeric arguments, so a boolean can reach this function only through the window clause.
+		// Here a boolean reaches the function only through the window clause.
 		// ORDER BY / PARTITION BY are value positions: providers without a native boolean type reject a bare
 		// predicate there, so it has to be folded into a value.
 		[Test]
@@ -121,6 +125,224 @@ namespace Tests.Linq
 				query.ToList();
 		}
 
+		[Test]
+		public void MinNonNumericTypes([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var result =
+			(
+				from t in table
+				select new
+				{
+					t.Id,
+					Name      = Sql.Window.Min(t.Name,      w => w.PartitionBy(t.CategoryId)),
+					Timestamp = Sql.Window.Min(t.Timestamp, w => w.PartitionBy(t.CategoryId)),
+				}
+			).ToList();
+
+			result.Count.ShouldBe(data.Length);
+
+			foreach (var row in result)
+			{
+				var categoryId = data.Single(d => d.Id == row.Id).CategoryId;
+				var group      = data.Where(d => d.CategoryId == categoryId).ToList();
+
+				row.Name     .ShouldBe(group.Where(g => g.Name != null).Select(g => g.Name).OrderBy(n => n, StringComparer.Ordinal).First());
+				row.Timestamp.ShouldBe(group.Where(g => g.Timestamp != null).Select(g => g.Timestamp).Min());
+			}
+		}
+
+		[Test]
+		public void MinMaxBooleanArgument([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var result =
+			(
+				from t in table
+				select new
+				{
+					t.Id,
+					Min         = Sql.Window.Min(t.BoolValue,         w => w.PartitionBy(t.CategoryId)),
+					Max         = Sql.Window.Max(t.BoolValue,         w => w.PartitionBy(t.CategoryId)),
+					NullableMin = Sql.Window.Min(t.NullableBoolValue, w => w.PartitionBy(t.CategoryId)),
+					NullableMax = Sql.Window.Max(t.NullableBoolValue, w => w.PartitionBy(t.CategoryId)),
+				}
+			).ToList();
+
+			result.Count.ShouldBe(data.Length);
+
+			foreach (var row in result)
+			{
+				var categoryId = data.Single(d => d.Id == row.Id).CategoryId;
+				var group      = data.Where(d => d.CategoryId == categoryId).ToList();
+
+				row.Min        .ShouldBe(group.Min(g => g.BoolValue));
+				row.Max        .ShouldBe(group.Max(g => g.BoolValue));
+				row.NullableMin.ShouldBe(group.Min(g => g.NullableBoolValue));
+				row.NullableMax.ShouldBe(group.Max(g => g.NullableBoolValue));
+			}
+		}
+
+		// An all-NULL partition answers NULL, not false: the folded value keeps NULL.
+		[Test]
+		public void MinMaxNullableBooleanAllNull([SupportsAnalyticFunctionsContext] string context)
+		{
+			MinMaxBoolEntity[] data =
+			[
+				new() { Id = 1, CategoryId = 1, Flag = null  },
+				new() { Id = 2, CategoryId = 1, Flag = null  },
+				new() { Id = 3, CategoryId = 2, Flag = true  },
+				new() { Id = 4, CategoryId = 2, Flag = null  },
+				new() { Id = 5, CategoryId = 2, Flag = false },
+			];
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var result =
+			(
+				from t in table
+				orderby t.Id
+				select new
+				{
+					t.Id,
+					Min = Sql.Window.Min(t.Flag, w => w.PartitionBy(t.CategoryId)),
+					Max = Sql.Window.Max(t.Flag, w => w.PartitionBy(t.CategoryId)),
+				}
+			).ToList();
+
+			result.Select(r => r.Min).ShouldBe(new bool?[] { null, null, false, false, false });
+			result.Select(r => r.Max).ShouldBe(new bool?[] { null, null, true,  true,  true  });
+		}
+
+		// No rows left by the filter: NULL from the database reads as false for bool, the default value, and as null for bool?.
+		[Test]
+		public void MinMaxBooleanNoRows([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var result =
+			(
+				from t in table
+				select new
+				{
+					t.Id,
+					Min         = Sql.Window.Min(t.BoolValue,         w => w.Filter(t.Id < 0).PartitionBy(t.CategoryId)),
+					Max         = Sql.Window.Max(t.BoolValue,         w => w.Filter(t.Id < 0).PartitionBy(t.CategoryId)),
+					NullableMin = Sql.Window.Min(t.NullableBoolValue, w => w.Filter(t.Id < 0).PartitionBy(t.CategoryId)),
+					NullableMax = Sql.Window.Max(t.NullableBoolValue, w => w.Filter(t.Id < 0).PartitionBy(t.CategoryId)),
+				}
+			).ToList();
+
+			result.Count.ShouldBe(data.Length);
+
+			foreach (var row in result)
+			{
+				row.Min        .ShouldBeFalse();
+				row.Max        .ShouldBeFalse();
+				row.NullableMin.ShouldBeNull();
+				row.NullableMax.ShouldBeNull();
+			}
+		}
+
+		// The result is a boolean value for the outer query too, where it is used as a predicate.
+		[Test]
+		public void MinMaxBooleanInOuterPredicate([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var query =
+				from t in table
+				select new
+				{
+					t.Id,
+					Max         = Sql.Window.Max(t.BoolValue,         w => w.PartitionBy(t.CategoryId)),
+					NullableMin = Sql.Window.Min(t.NullableBoolValue, w => w.PartitionBy(t.CategoryId)),
+				};
+
+			var result = query.AsSubQuery().Where(r => r.Max && r.NullableMin == false).Select(r => r.Id).ToList();
+
+			var expected =
+			(
+				from d in data
+				let grp = data.Where(g => g.CategoryId == d.CategoryId).ToList()
+				where grp.Max(g => g.BoolValue) && grp.Min(g => g.NullableBoolValue) == false
+				select d.Id
+			).ToList();
+
+			expected.ShouldNotBeEmpty();
+			result.OrderBy(id => id).ShouldBe(expected.OrderBy(id => id));
+		}
+
+		sealed class MinMaxBoolEntity
+		{
+			[PrimaryKey] public int   Id         { get; set; }
+			[Column    ] public int   CategoryId { get; set; }
+			[Column    ] public bool? Flag       { get; set; }
+		}
+
+		// The comparison runs on the stored values, and the result is read back through the mapping.
+		enum MinMaxMappedKind
+		{
+			[MapValue("B")] First,
+			[MapValue("A")] Second,
+			[MapValue("C")] Third,
+		}
+
+		sealed class MinMaxEnumEntity
+		{
+			[PrimaryKey                  ] public int               Id           { get; set; }
+			[Column                      ] public int               CategoryId   { get; set; }
+			[Column(Length = 1), NotNull ] public MinMaxMappedKind  Kind         { get; set; }
+			[Column(Length = 1), Nullable] public MinMaxMappedKind? NullableKind { get; set; }
+		}
+
+		[Test]
+		public void MinMaxMappedEnum([SupportsAnalyticFunctionsContext] string context)
+		{
+			MinMaxEnumEntity[] data =
+			[
+				new() { Id = 1, CategoryId = 1, Kind = MinMaxMappedKind.First,  NullableKind = null                    },
+				new() { Id = 2, CategoryId = 1, Kind = MinMaxMappedKind.Second, NullableKind = MinMaxMappedKind.Third  },
+				new() { Id = 3, CategoryId = 1, Kind = MinMaxMappedKind.Third,  NullableKind = MinMaxMappedKind.First  },
+				new() { Id = 4, CategoryId = 2, Kind = MinMaxMappedKind.Third,  NullableKind = null                    },
+			];
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var result =
+			(
+				from t in table
+				orderby t.Id
+				select new
+				{
+					t.Id,
+					Min         = Sql.Window.Min(t.Kind,         w => w.PartitionBy(t.CategoryId)),
+					Max         = Sql.Window.Max(t.Kind,         w => w.PartitionBy(t.CategoryId)),
+					NullableMin = Sql.Window.Min(t.NullableKind, w => w.PartitionBy(t.CategoryId)),
+				}
+			).ToList();
+
+			// stored order: "A" (Second) < "B" (First) < "C" (Third)
+			result.Select(r => r.Min).ShouldBe([MinMaxMappedKind.Second, MinMaxMappedKind.Second, MinMaxMappedKind.Second, MinMaxMappedKind.Third]);
+			result.Select(r => r.Max).ShouldBe([MinMaxMappedKind.Third,  MinMaxMappedKind.Third,  MinMaxMappedKind.Third,  MinMaxMappedKind.Third]);
+			result.Select(r => r.NullableMin).ShouldBe(new MinMaxMappedKind?[] { MinMaxMappedKind.First, MinMaxMappedKind.First, MinMaxMappedKind.First, null });
+		}
 	}
 
 }

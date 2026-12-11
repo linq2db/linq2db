@@ -257,3 +257,7 @@ static LinqToDB.DataOptionsExtensions.WithEagerLoadingIsolationLevel(this LinqTo
 static LinqToDB.DataOptionsExtensions.WithEagerLoadingTransaction(this LinqToDB.LinqOptions! options, bool useEagerLoadingTransaction) -> LinqToDB.LinqOptions!
 const LinqToDB.Internal.Common.ErrorHelper.Error_DistinctByOrderingInCte = "DistinctBy cannot use an ordering inside a CTE body; order after AsCte() instead." -> string!
 static readonly LinqToDB.Internal.Reflection.Methods.System.Convert_ObjectToString -> System.Reflection.MethodInfo!
+static LinqToDB.WindowFunctionBuilder.Min<T>(this LinqToDB.Sql.IWindowFunction! window, T argument, System.Func<LinqToDB.WindowFunctionBuilder.IAggregateFinal!, LinqToDB.WindowFunctionBuilder.IDefinedFunction!>! func) -> T
+static LinqToDB.WindowFunctionBuilder.Max<T>(this LinqToDB.Sql.IWindowFunction! window, T argument, System.Func<LinqToDB.WindowFunctionBuilder.IAggregateFinal!, LinqToDB.WindowFunctionBuilder.IDefinedFunction!>! func) -> T
+virtual LinqToDB.Linq.Translation.WindowFunctionsMemberTranslator.IsMinMaxOverBooleanSupported.get -> bool
+override LinqToDB.Internal.DataProvider.ClickHouse.Translation.ClickHouseMemberTranslator.ClickHouseWindowFunctionsMemberTranslator.IsMinMaxOverBooleanSupported.get -> bool

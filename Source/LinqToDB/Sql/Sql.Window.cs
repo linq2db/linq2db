@@ -2222,6 +2222,36 @@ namespace LinqToDB
 		public static byte? Min(this Sql.IWindowFunction window, byte? argument, Func<IAggregateFinal, IDefinedFunction> func)
 			=> throw new ServerSideOnlyException(nameof(Min));
 
+		/// <summary>
+		/// Generates SQL <c>MIN()</c> window function for an argument of any type (string, date/time, enum, etc.).
+		/// Returns the minimum value within the window frame. Numeric arguments bind to the dedicated overloads.
+		/// </summary>
+		/// <remarks>
+		/// <para>The argument is passed to <c>MIN</c> as is, so its type must be one the database accepts there (for example, PostgreSQL has no <c>MIN</c> over <c>uuid</c>). A <see langword="bool"/> / <c>bool?</c> argument is the exception: where the database has no <c>MIN</c> over its boolean type, the values are compared as 1 / 0 (<see langword="false"/> is less than <see langword="true"/>, NULL stays NULL) and the result is turned back into a boolean value.</para>
+		/// <para><b>Syntax:</b> <c>Sql.Window.Min(expr, f =&gt; f.[Distinct()][.Filter(...)][.PartitionBy(...)][.OrderBy(...)][.RowsBetween|RangeBetween...])</c></para>
+		/// <para><b>C# usage:</b></para>
+		/// <code>
+		/// var query =
+		///     from t in db.Table
+		///     select new
+		///     {
+		///         MinName = Sql.Window.Min(t.Name, f =&gt; f.PartitionBy(t.Dept)),
+		///     };
+		///
+		/// </code>
+		/// <para><b>Generated SQL:</b></para>
+		/// <code>
+		/// SELECT
+		///   MIN(t.Name) OVER (PARTITION BY t.Dept)
+		/// FROM Table t
+		///
+		/// </code>
+		/// </remarks>
+		/// <typeparam name="T">Type of the argument and of the result.</typeparam>
+		[ServerSideOnly]
+		public static T Min<T>(this Sql.IWindowFunction window, T argument, Func<IAggregateFinal, IDefinedFunction> func)
+			=> throw new ServerSideOnlyException(nameof(Min));
+
 		#endregion Min
 
 		#region Max
@@ -2647,6 +2677,36 @@ namespace LinqToDB
 		/// </remarks>
 		[ServerSideOnly]
 		public static byte? Max(this Sql.IWindowFunction window, byte? argument, Func<IAggregateFinal, IDefinedFunction> func)
+			=> throw new ServerSideOnlyException(nameof(Max));
+
+		/// <summary>
+		/// Generates SQL <c>MAX()</c> window function for an argument of any type (string, date/time, enum, etc.).
+		/// Returns the maximum value within the window frame. Numeric arguments bind to the dedicated overloads.
+		/// </summary>
+		/// <remarks>
+		/// <para>The argument is passed to <c>MAX</c> as is, so its type must be one the database accepts there (for example, PostgreSQL has no <c>MAX</c> over <c>uuid</c>). A <see langword="bool"/> / <c>bool?</c> argument is the exception: where the database has no <c>MAX</c> over its boolean type, the values are compared as 1 / 0 (<see langword="false"/> is less than <see langword="true"/>, NULL stays NULL) and the result is turned back into a boolean value.</para>
+		/// <para><b>Syntax:</b> <c>Sql.Window.Max(expr, f =&gt; f.[Distinct()][.Filter(...)][.PartitionBy(...)][.OrderBy(...)][.RowsBetween|RangeBetween...])</c></para>
+		/// <para><b>C# usage:</b></para>
+		/// <code>
+		/// var query =
+		///     from t in db.Table
+		///     select new
+		///     {
+		///         MaxName = Sql.Window.Max(t.Name, f =&gt; f.PartitionBy(t.Dept)),
+		///     };
+		///
+		/// </code>
+		/// <para><b>Generated SQL:</b></para>
+		/// <code>
+		/// SELECT
+		///   MAX(t.Name) OVER (PARTITION BY t.Dept)
+		/// FROM Table t
+		///
+		/// </code>
+		/// </remarks>
+		/// <typeparam name="T">Type of the argument and of the result.</typeparam>
+		[ServerSideOnly]
+		public static T Max<T>(this Sql.IWindowFunction window, T argument, Func<IAggregateFinal, IDefinedFunction> func)
 			=> throw new ServerSideOnlyException(nameof(Max));
 
 		#endregion Max
