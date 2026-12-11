@@ -1475,6 +1475,8 @@ namespace Tests.Linq
 		// filter separates the projection that defines the window from the final Select: only the window call is
 		// translated, so the text is formatted by .NET, not by the database.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6507")]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_FirstLastValue)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllInformix, ErrorMessage = ErrorHelper.Error_WindowFunction_FirstLastValueBoolean)]
 		public void WindowSubqueryClientToStringAfterFilter([SupportsAnalyticFunctionsContext] string context)
 		{
 			var data = WindowFunctionTestEntity.Seed();
