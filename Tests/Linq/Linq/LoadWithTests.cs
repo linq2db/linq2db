@@ -1237,6 +1237,7 @@ namespace Tests.Linq
 
 		// The filter of a LoadWith is the filter of the association, also where the association is read by the query.
 		[Test]
+		[ThrowsRequiresCorrelatedSubquery]
 		public void LoadWithFilterInLaterNavigation([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
