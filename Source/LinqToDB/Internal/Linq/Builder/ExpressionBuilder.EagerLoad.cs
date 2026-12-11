@@ -75,6 +75,33 @@ namespace LinqToDB.Internal.Linq.Builder
 			});
 		}
 
+		/// <summary>
+		/// Builds the keys that the eager loads in <paramref name="expression"/> read from <paramref name="context"/>
+		/// as columns of that context.
+		/// </summary>
+		internal void BuildEagerLoadKeys(IBuildContext context, Expression expression)
+		{
+			HashSet<Expression>? dependencies = null;
+
+			expression.Visit(e =>
+			{
+				if (e is SqlEagerLoadExpression eagerLoad)
+				{
+					dependencies ??= new HashSet<Expression>(ExpressionEqualityComparer.Instance);
+					CollectDependencies(context, ExpandContexts(context, eagerLoad.SequenceExpression), dependencies);
+					return false;
+				}
+
+				return true;
+			});
+
+			if (dependencies == null)
+				return;
+
+			foreach (var dependency in dependencies)
+				BuildSqlExpression(context, dependency, BuildPurpose.Sql, BuildFlags.ForKeys);
+		}
+
 		private static readonly Type[] ValueTupleTypes =
 		[
 			typeof(ValueTuple<>),

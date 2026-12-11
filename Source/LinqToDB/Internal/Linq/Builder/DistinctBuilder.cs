@@ -1,10 +1,14 @@
 ﻿using System.Collections.Generic;
+using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
 
+using LinqToDB.Expressions;
 using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Expressions;
+using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.Reflection;
+using LinqToDB.Internal.SqlQuery;
 
 namespace LinqToDB.Internal.Linq.Builder
 {
@@ -35,6 +39,8 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			var outerSubqueryContext = new SubQueryContext(subQueryContext);
 
+			Expression? projection = null;
+
 			// We do not need all fields for SelectDistinct
 			//
 			if (methodCall.IsSameGenericMethod(Methods.LinqToDB.SelectDistinct))
@@ -44,16 +50,35 @@ namespace LinqToDB.Internal.Linq.Builder
 			else
 			{
 				// create all columns
-				var sqlExpr = builder.BuildSqlExpression(
-					outerSubqueryContext,
-					new ContextRefExpression(
-						methodCall.Method.GetGenericArguments()[0],
-						subQueryContext
-					)
-				);
+				var elementType = methodCall.Method.GetGenericArguments()[0];
+				var elementRef  = new ContextRefExpression(elementType, subQueryContext);
 
-				SequenceHelper.EnsureNoErrors(sqlExpr);
-				sqlExpr = builder.UpdateNesting(outerSubqueryContext, sqlExpr);
+				// A scalar that translates is its own DISTINCT column. Built as a projection, a comparison such as
+				// `x == 1` would stay on the client and leave its operand as the column instead.
+				var sqlExpr = builder.MappingSchema.IsScalarType(elementType)
+					? builder.BuildSqlExpression(outerSubqueryContext, elementRef)
+					: null;
+
+				if (sqlExpr is not SqlPlaceholderExpression)
+				{
+					sqlExpr = builder.BuildSqlExpression(
+						outerSubqueryContext,
+						elementRef,
+						BuildPurpose.Expression,
+						BuildFlags.ForSetProjection
+					);
+
+					SequenceHelper.EnsureNoErrors(sqlExpr);
+
+					// DISTINCT over the columns a client-side value reads is not DISTINCT over the value.
+					if (FindClientValue(builder, sqlExpr) is { } clientValue)
+						return BuildSequenceResult.Error(new SqlErrorExpression(clientValue, ErrorHelper.Error_Distinct_ClientValue, clientValue.Type, true));
+
+					// An eager-loaded collection is read by its keys, so they are DISTINCT columns too.
+					builder.BuildEagerLoadKeys(outerSubqueryContext, sqlExpr);
+				}
+
+				projection = builder.UpdateNesting(outerSubqueryContext, sqlExpr);
 			}
 
 			// Drop captured OrderBy state entries that don't survive this Distinct projection.
@@ -99,24 +124,219 @@ namespace LinqToDB.Internal.Linq.Builder
 				}
 			}
 
-			return BuildSequenceResult.FromContext(new DistinctContext(outerSubqueryContext));
+			return BuildSequenceResult.FromContext(new DistinctContext(outerSubqueryContext, projection));
 		}
 
-		sealed class DistinctContext : PassThroughContext
+		// A row is put together from constructors, columns and eager loads. Anything else is computed on the client. Such
+		// a value is refused unless the row holds every column it reads: there it tells no two rows apart, and makes no
+		// two rows equal, that the columns do not.
+		static Expression? FindClientValue(ExpressionBuilder builder, Expression expression)
 		{
-			public DistinctContext(IBuildContext context) : base(context)
+			var rowColumns = new HashSet<ISqlExpression>();
+
+			WalkRow(builder, expression, rowColumns, collect: true);
+
+			return WalkRow(builder, expression, rowColumns, collect: false);
+		}
+
+		// Collecting, puts the columns the row holds into rowColumns. Otherwise, finds a client-side value that reads
+		// a column outside of them.
+		static Expression? WalkRow(ExpressionBuilder builder, Expression expression, HashSet<ISqlExpression> rowColumns, bool collect)
+		{
+			switch (expression)
 			{
+				case SqlPlaceholderExpression placeholder:
+				{
+					if (collect)
+						rowColumns.Add(placeholder.Sql);
+
+					return null;
+				}
+
+				case SqlEagerLoadExpression or ConstantExpression or DefaultExpression:
+					return null;
+
+				// A method that returns an object computes it, as any other method does, unless each argument is a member
+				// of that object.
+				case SqlGenericConstructorExpression { ConstructType: SqlGenericConstructorExpression.CreateType.MethodCall } generic when generic.Parameters.Any(p => p.MemberInfo == null):
+					return FindOutsideRow(expression, rowColumns, collect);
+
+				case NewExpression or MemberInitExpression when builder.ParseGenericConstructor(expression, ProjectFlags.SQL, null) is SqlGenericConstructorExpression parsed:
+					return WalkRow(builder, parsed, rowColumns, collect);
+
+				case SqlGenericConstructorExpression generic:
+				{
+					foreach (var assignment in generic.Assignments)
+					{
+						if (WalkRow(builder, assignment.Expression, rowColumns, collect) is { } found)
+							return found;
+					}
+
+					foreach (var parameter in generic.Parameters)
+					{
+						if (WalkRow(builder, parameter.Expression, rowColumns, collect) is { } found)
+							return found;
+					}
+
+					return null;
+				}
+
+				case SqlDefaultIfEmptyExpression defaultIfEmpty:
+					return WalkRow(builder, defaultIfEmpty.InnerExpression, rowColumns, collect);
+
+				case SqlAdjustTypeExpression adjustType:
+					return WalkRow(builder, adjustType.Expression, rowColumns, collect);
+
+				case MarkerExpression marker:
+					return WalkRow(builder, marker.InnerExpression, rowColumns, collect);
+
+				case UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Method: null } convert:
+					return WalkRow(builder, convert.Operand, rowColumns, collect);
+
+				case UnaryExpression { NodeType: ExpressionType.TypeAs } typeAs:
+					return WalkRow(builder, typeAs.Operand, rowColumns, collect);
+
+				case BinaryExpression { NodeType: ExpressionType.Coalesce, Conversion: null } coalesce:
+				{
+					// Either side is the value, so neither is held by the row for certain.
+					if (collect)
+						return null;
+
+					return WalkRow(builder, coalesce.Left, rowColumns, collect) ?? WalkRow(builder, coalesce.Right, rowColumns, collect);
+				}
+
+				case ConditionalExpression conditional:
+				{
+					if (collect)
+					{
+						// Where the row is NULL as a whole, so is every column of it.
+						if (IsNullCheck(builder, conditional))
+						{
+							WalkRow(builder, conditional.IfTrue,  rowColumns, collect);
+							WalkRow(builder, conditional.IfFalse, rowColumns, collect);
+						}
+
+						return null;
+					}
+
+					return WalkTest(builder, conditional.Test, rowColumns)
+						?? WalkRow(builder, conditional.IfTrue,  rowColumns, collect)
+						?? WalkRow(builder, conditional.IfFalse, rowColumns, collect);
+				}
+
+				case NewArrayExpression { NodeType: ExpressionType.NewArrayInit } newArray:
+					return WalkRow(builder, newArray.Expressions, rowColumns, collect);
+
+				case ListInitExpression listInit:
+					return WalkRow(builder, listInit.NewExpression, rowColumns, collect)
+						?? WalkRow(builder, listInit.Initializers.SelectMany(i => i.Arguments), rowColumns, collect);
+
+				default:
+					return FindOutsideRow(expression, rowColumns, collect);
 			}
+		}
+
+		static Expression? WalkRow(ExpressionBuilder builder, IEnumerable<Expression> expressions, HashSet<ISqlExpression> rowColumns, bool collect)
+		{
+			foreach (var expression in expressions)
+			{
+				if (WalkRow(builder, expression, rowColumns, collect) is { } found)
+					return found;
+			}
+
+			return null;
+		}
+
+		// The test of a conditional decides the value as much as its branches do. A test in SQL is a column. One left to
+		// the client is checked as the row is, and a column it compares has to be a column the row holds.
+		static Expression? WalkTest(ExpressionBuilder builder, Expression test, HashSet<ISqlExpression>? rowColumns, bool compared = false)
+		{
+			return test switch
+			{
+				BinaryExpression { NodeType: ExpressionType.AndAlso or ExpressionType.OrElse, Method: null } binary
+					=> WalkTest(builder, binary.Left, rowColumns) ?? WalkTest(builder, binary.Right, rowColumns),
+
+				BinaryExpression { NodeType: ExpressionType.Equal or ExpressionType.NotEqual, Method: null } binary
+					=> WalkTest(builder, binary.Left, rowColumns, compared: true) ?? WalkTest(builder, binary.Right, rowColumns, compared: true),
+
+				UnaryExpression { NodeType: ExpressionType.Not, Method: null } unary
+					=> WalkTest(builder, unary.Operand, rowColumns),
+
+				UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Method: null } unary
+					=> WalkTest(builder, unary.Operand, rowColumns, compared),
+
+				SqlPlaceholderExpression placeholder
+					=> !compared || rowColumns == null || rowColumns.Contains(placeholder.Sql) || QueryHelper.IsConstant(placeholder.Sql) ? null : test,
+
+				_ => WalkRow(builder, test, rowColumns ?? [], collect: false),
+			};
+		}
+
+		static bool IsNullCheck(ExpressionBuilder builder, ConditionalExpression conditional)
+		{
+			return (conditional.IfTrue.IsNullValue || conditional.IfFalse.IsNullValue)
+				&& WalkTest(builder, conditional.Test, null) == null;
+		}
+
+		static Expression? FindOutsideRow(Expression expression, HashSet<ISqlExpression> rowColumns, bool collect)
+		{
+			if (collect)
+				return null;
+
+			var found = false;
+
+			expression.Visit(e =>
+			{
+				if (e is SqlPlaceholderExpression placeholder && !rowColumns.Contains(placeholder.Sql) && !QueryHelper.IsConstant(placeholder.Sql))
+					found = true;
+
+				return !found && e is not SqlEagerLoadExpression;
+			});
+
+			// A value that reads no column, or a column of a constant, is the same for every row.
+			return found ? expression : null;
+		}
+
+		sealed class DistinctContext : PassThroughContext, ILoadWithContext
+		{
+			// The projection the DISTINCT columns were built from. A row is read from it, so that it reads those columns
+			// and no others.
+			readonly Expression? _projection;
+
+			public DistinctContext(IBuildContext context, Expression? projection) : base(context)
+			{
+				_projection = projection;
+			}
+
+			// What a LoadWith applied after the Distinct asks for. It is loaded for the distinct rows, outside the DISTINCT.
+			public LoadWithEntity? LoadWithRoot { get; set; }
 
 			public override Expression MakeExpression(Expression path, ProjectFlags flags)
 			{
 				if (flags.IsTraverse() || flags.IsRoot() || flags.IsAssociationRoot())
 					return path;
 
+				// The distinct entity is what a later LoadWith loads for, not the table its rows came from.
+				if (flags.IsTable() && flags.IsForLoadWith() && _projection is SqlGenericConstructorExpression && SequenceHelper.IsSameContext(path, this))
+					return path;
+
+				// Left as it is, the loaded entity is joined to the distinct rows. Read from the table, it is joined under
+				// the DISTINCT and its columns become DISTINCT columns.
+				if (IsLoadedEntity(path))
+					return path;
+
 				var corrected = SequenceHelper.CorrectExpression(path, this, Context);
 
 				if (flags.IsTable() || flags.IsSubquery())
 					return corrected;
+
+				if (_projection != null && flags.IsExpression() && SequenceHelper.IsSameContext(path, this))
+				{
+					var row = WithLoadedMembers(path, _projection);
+
+					if (row.Type == path.Type)
+						return row;
+				}
 
 				Expression result;
 				if (flags.IsSql() || flags.IsExpression())
@@ -132,9 +352,65 @@ namespace LinqToDB.Internal.Linq.Builder
 				return result;
 			}
 
+			bool IsLoadedEntity(Expression path)
+			{
+				return path is MemberExpression { Expression: { } entity } member
+					&& SequenceHelper.IsSameContext(entity, this)
+					&& LoadWithRoot?.MembersToLoad?.Exists(info => MemberInfoComparer.Instance.Equals(info.MemberInfo, member.Member)) == true
+					&& Builder.GetAssociationDescriptor(path, out _) != null;
+			}
+
+			Expression WithLoadedMembers(Expression path, Expression projection)
+			{
+				if (LoadWithRoot?.MembersToLoad is not { Count: > 0 } membersToLoad || projection is not SqlGenericConstructorExpression generic)
+					return projection;
+
+				foreach (var info in membersToLoad)
+				{
+					if (!info.ShouldLoad)
+						continue;
+
+					var member = path.Type.GetMemberEx(info.MemberInfo);
+
+					if (member == null || generic.Assignments.Any(a => MemberInfoComparer.Instance.Equals(a.MemberInfo, member)))
+						continue;
+
+					Expression expression = Expression.MakeMemberAccess(path, member);
+
+					// A collection that cannot be read from the distinct rows is left unloaded, as it is for any other projection.
+					if (Builder.GetAssociationDescriptor(expression, out _) is { IsList: true } && !CanBuild(expression))
+						continue;
+
+					if (Builder.DataOptions.LinqOptions.ImplicitCollectionLoading == ImplicitCollectionLoading.Throw)
+						expression = new MarkerExpression(expression, MarkerType.ExplicitEagerLoad);
+
+					generic = generic.AppendAssignment(new SqlGenericConstructorExpression.Assignment(member, expression, true, true));
+				}
+
+				return generic;
+			}
+
+			bool CanBuild(Expression collection)
+			{
+				using var snapshot = Builder.CreateSnapshot();
+
+				var result = Builder.TryBuildSequence(new BuildInfo(this, collection, new SelectQuery())
+				{
+					CreateSubQuery       = true,
+					IsSubqueryExpression = true,
+				});
+
+				result.BuildContext?.Detach();
+
+				return result.BuildContext != null;
+			}
+
 			public override IBuildContext Clone(CloningContext context)
 			{
-				return new DistinctContext(context.CloneContext(Context));
+				return new DistinctContext(context.CloneContext(Context), _projection == null ? null : context.CloneExpression(_projection))
+				{
+					LoadWithRoot = LoadWithRoot,
+				};
 			}
 		}
 	}

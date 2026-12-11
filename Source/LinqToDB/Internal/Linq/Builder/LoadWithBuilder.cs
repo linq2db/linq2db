@@ -281,7 +281,7 @@ namespace LinqToDB.Internal.Linq.Builder
 					{
 						if (expression is ContextRefExpression contextRef)
 						{
-							var newExpression = builder.BuildTableExpression(expression);
+							var newExpression = builder.BuildLoadWithExpression(expression);
 							if (!ReferenceEquals(newExpression, expression))
 							{
 								expression = newExpression;

@@ -591,6 +591,9 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (_buildFlags.HasFlag(BuildFlags.ForSetProjection))
 				flags |= ProjectFlags.ForSetProjection;
 
+			if (_buildFlags.HasFlag(BuildFlags.ForLoadWith))
+				flags |= ProjectFlags.ForLoadWith;
+
 			return flags;
 		}
 
@@ -972,7 +975,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (HandleSqlRelated(node, out var translatedSqlRelated))
 				return translatedSqlRelated;
 
-			if (_buildPurpose is BuildPurpose.Sql || _buildFlags.HasFlag(BuildFlags.ForSetProjection))
+			if (_buildPurpose is BuildPurpose.Sql || (_buildPurpose is BuildPurpose.Expression && _buildFlags.HasFlag(BuildFlags.ForSetProjection)))
 			{
 				var generic = Builder.ParseGenericConstructor(node, ProjectFlags.SQL, CurrentDescriptor);
 				if (!IsSame(generic, node))
@@ -981,6 +984,9 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			if (_buildPurpose is BuildPurpose.Expression or BuildPurpose.Traverse or BuildPurpose.Expand or BuildPurpose.Extract or BuildPurpose.SubQuery)
 			{
+				// The descriptor describes the value the call returns, not the arguments it takes.
+				using var saveDescriptor = UsingColumnDescriptor(null);
+
 				var newNode = base.VisitMethodCall(node);
 				FoundRoot = null;
 				return newNode;
@@ -1878,6 +1884,10 @@ namespace LinqToDB.Internal.Linq.Builder
 				if (table.IsOptional)
 					isOptional = true;
 			}
+
+			// A context that keeps its own LoadWith is loaded by it, not by the table its rows came from.
+			if (Builder.BuildLoadWithExpression(rootContext) is ContextRefExpression { BuildContext: ILoadWithContext { LoadWithRoot: { } ownLoadWith } })
+				loadWith = ownLoadWith;
 
 			if (forContext?.IsOptional == true)
 				isOptional = true;
@@ -3315,16 +3325,25 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			_disableSubqueries.Push(traversed);
 			_disableSubqueries.Push(node);
-			IBuildContext? ctx;
-			bool           isSequence;
-			string?        errorMessage;
+			IBuildContext?      ctx;
+			bool                isSequence;
+			string?             errorMessage;
+			SqlErrorExpression? criticalError;
 			using (Builder.IsolateOrderBy())
 			{
-				ctx = GetSubQuery(node, onContext, out isSequence, out errorMessage);
+				ctx = GetSubQuery(node, onContext, out isSequence, out errorMessage, out criticalError);
 			}
 
 			_disableSubqueries.Pop();
 			_disableSubqueries.Pop();
+
+			// A refusal that loading the rows and computing on the client would not answer either. A list is loaded and
+			// put together on the client, so it is left to that.
+			if (criticalError != null && !MappingSchema.IsCollectionType(node.Type))
+			{
+				subqueryExpression = criticalError.WithType(node.Type);
+				return true;
+			}
 
 			if (ctx is null || errorMessage is not null)
 			{
@@ -3590,7 +3609,8 @@ namespace LinqToDB.Internal.Linq.Builder
 						shouldSkipSqlConversion = true;
 					else if (SequenceHelper.IsSpecialProperty(node.Left, out _, out _) || SequenceHelper.IsSpecialProperty(node.Right, out _, out _))
 						shouldSkipSqlConversion = true;
-					else if (IsPrimitiveConstant(node.Left) || IsPrimitiveConstant(node.Right))
+					// A row of a set is not the final projection: left to the client, the comparison would make a column of its operand.
+					else if (!_buildFlags.HasFlag(BuildFlags.ForSetProjection) && (IsPrimitiveConstant(node.Left) || IsPrimitiveConstant(node.Right)))
 						shouldSkipSqlConversion = true;
 				}
 			}
@@ -5902,8 +5922,10 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		int _gettingSubquery;
 
-		public IBuildContext? GetSubQuery(Expression expr, IBuildContext onContext, out bool isSequence, out string? errorMessage)
+		public IBuildContext? GetSubQuery(Expression expr, IBuildContext onContext, out bool isSequence, out string? errorMessage, out SqlErrorExpression? criticalError)
 		{
+			criticalError = null;
+
 			var info = new BuildInfo(onContext, expr, new SelectQuery())
 			{
 				CreateSubQuery       = true,
@@ -5952,7 +5974,8 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			snapshot?.Accept();
 
-			errorMessage = buildResult.AdditionalDetails;
+			errorMessage  = buildResult.AdditionalDetails;
+			criticalError = buildResult.ErrorExpression as SqlErrorExpression is { IsCritical: true } critical ? critical : null;
 			return buildResult.BuildContext;
 		}
 
