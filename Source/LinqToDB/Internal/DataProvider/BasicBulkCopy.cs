@@ -133,14 +133,16 @@ namespace LinqToDB.Internal.DataProvider
 
 			using var _ = table.DataContext is DataContext dctx ? (IDisposable)dctx.AcquireLock() : null;
 
+			// a part the table has no name for is passed as "" rather than null: null would take the mapped name back
+			// after DatabaseName(null) and the like removed it, while an empty name part means none (SqlTable.TableName)
 			foreach (var item in source)
 			{
 				table.DataContext.Insert(
 					item,
 					options.TableName    ?? table.TableName,
-					options.DatabaseName ?? table.DatabaseName,
-					options.SchemaName   ?? table.SchemaName,
-					options.ServerName   ?? table.ServerName,
+					options.DatabaseName ?? table.DatabaseName ?? "",
+					options.SchemaName   ?? table.SchemaName   ?? "",
+					options.ServerName   ?? table.ServerName   ?? "",
 					options.TableOptions.Or(table.TableOptions));
 
 				rowsCopied.RowsCopied++;
@@ -178,9 +180,9 @@ namespace LinqToDB.Internal.DataProvider
 					.InsertAsync(
 						item,
 						options.TableName    ?? table.TableName,
-						options.DatabaseName ?? table.DatabaseName,
-						options.SchemaName   ?? table.SchemaName,
-						options.ServerName   ?? table.ServerName,
+						options.DatabaseName ?? table.DatabaseName ?? "",
+						options.SchemaName   ?? table.SchemaName   ?? "",
+						options.ServerName   ?? table.ServerName   ?? "",
 						options.TableOptions.Or(table.TableOptions),
 						cancellationToken)
 					.ConfigureAwait(false);
@@ -217,7 +219,7 @@ namespace LinqToDB.Internal.DataProvider
 			await foreach (var item in source.ConfigureAwait(false).WithCancellation(cancellationToken))
 			{
 				await table.DataContext
-					.InsertAsync(item, options.TableName ?? table.TableName, options.DatabaseName ?? table.DatabaseName, options.SchemaName ?? table.SchemaName, options.ServerName ?? table.ServerName, options.TableOptions.Or(table.TableOptions), cancellationToken)
+					.InsertAsync(item, options.TableName ?? table.TableName, options.DatabaseName ?? table.DatabaseName ?? "", options.SchemaName ?? table.SchemaName ?? "", options.ServerName ?? table.ServerName ?? "", options.TableOptions.Or(table.TableOptions), cancellationToken)
 					.ConfigureAwait(false);
 				rowsCopied.RowsCopied++;
 

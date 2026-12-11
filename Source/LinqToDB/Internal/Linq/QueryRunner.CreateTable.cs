@@ -1,4 +1,5 @@
-﻿using System.Threading;
+﻿using System;
+using System.Threading;
 using System.Threading.Tasks;
 
 using LinqToDB.Internal.Expressions;
@@ -53,9 +54,10 @@ namespace LinqToDB.Internal.Linq
 				ITable<T> table = new Table<T>(dataContext, tableDescriptor);
 
 				if (sqlTable.TableName.Name     != null) table = table.TableName   (sqlTable.TableName.Name);
-				if (sqlTable.TableName.Server   != null) table = table.ServerName  (sqlTable.TableName.Server);
-				if (sqlTable.TableName.Database != null) table = table.DatabaseName(sqlTable.TableName.Database);
-				if (sqlTable.TableName.Schema   != null) table = table.SchemaName  (sqlTable.TableName.Schema);
+				// also a name part that was removed: the table must not go back to the mapped one
+				if (!string.Equals(sqlTable.TableName.Server  , table.ServerName  , StringComparison.Ordinal)) table = table.ServerName  (sqlTable.TableName.Server);
+				if (!string.Equals(sqlTable.TableName.Database, table.DatabaseName, StringComparison.Ordinal)) table = table.DatabaseName(sqlTable.TableName.Database);
+				if (!string.Equals(sqlTable.TableName.Schema  , table.SchemaName  , StringComparison.Ordinal)) table = table.SchemaName  (sqlTable.TableName.Schema);
 				if (sqlTable.TableOptions.IsSet()) table = table.TableOptions(sqlTable.TableOptions);
 
 				return table;
@@ -99,9 +101,10 @@ namespace LinqToDB.Internal.Linq
 					ITable<T> table = new Table<T>(dataContext, tableDescriptor?.EntityDescriptor);
 
 					if (sqlTable.TableName.Name     != null) table = table.TableName   (sqlTable.TableName.Name);
-					if (sqlTable.TableName.Server   != null) table = table.ServerName  (sqlTable.TableName.Server);
-					if (sqlTable.TableName.Database != null) table = table.DatabaseName(sqlTable.TableName.Database);
-					if (sqlTable.TableName.Schema   != null) table = table.SchemaName  (sqlTable.TableName.Schema);
+					// also a name part that was removed: the table must not go back to the mapped one
+					if (!string.Equals(sqlTable.TableName.Server  , table.ServerName  , StringComparison.Ordinal)) table = table.ServerName  (sqlTable.TableName.Server);
+					if (!string.Equals(sqlTable.TableName.Database, table.DatabaseName, StringComparison.Ordinal)) table = table.DatabaseName(sqlTable.TableName.Database);
+					if (!string.Equals(sqlTable.TableName.Schema  , table.SchemaName  , StringComparison.Ordinal)) table = table.SchemaName  (sqlTable.TableName.Schema);
 					if (sqlTable.TableOptions.IsSet()) table       = table.TableOptions(sqlTable.TableOptions);
 
 					return table;

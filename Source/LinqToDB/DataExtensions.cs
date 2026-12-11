@@ -1265,9 +1265,9 @@ namespace LinqToDB
 			QueryRunner.DropTable<T>.Query(
 				table.DataContext,
 				tableName:    tableName    ?? table.TableName,
-				serverName:   serverName   ?? table.ServerName,
-				databaseName: databaseName ?? table.DatabaseName,
-				schemaName:   schemaName   ?? table.SchemaName,
+				serverName:   serverName   ?? table.ServerName   ?? "",
+				databaseName: databaseName ?? table.DatabaseName ?? "",
+				schemaName:   schemaName   ?? table.SchemaName   ?? "",
 				!throwExceptionIfNotExists,
 				tableOptions.IsSet() ? tableOptions : table.TableOptions);
 		}
@@ -1347,9 +1347,9 @@ namespace LinqToDB
 			return QueryRunner.DropTable<T>.QueryAsync(
 				table.DataContext,
 				tableName:    tableName    ?? table.TableName,
-				serverName:   serverName   ?? table.ServerName,
-				databaseName: databaseName ?? table.DatabaseName,
-				schemaName:   schemaName   ?? table.SchemaName,
+				serverName:   serverName   ?? table.ServerName   ?? "",
+				databaseName: databaseName ?? table.DatabaseName ?? "",
+				schemaName:   schemaName   ?? table.SchemaName   ?? "",
 				!throwExceptionIfNotExists,
 				tableOptions.IsSet() ? tableOptions : table.TableOptions,
 				token);

@@ -5,6 +5,7 @@ using System.Reflection;
 using LinqToDB.Internal.Expressions;
 using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.Reflection;
+using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Mapping;
 using LinqToDB.SqlQuery;
 
@@ -69,7 +70,7 @@ namespace LinqToDB.Internal.Linq
 
 			var ed = tableDescriptor ?? dataContext.MappingSchema.GetEntityDescriptor(typeof(T), dataContext.Options.ConnectionOptions.OnEntityDescriptorCreated);
 
-			_name         = ed.Name;
+			_name         = SqlTable.WithoutEmptyNameParts(ed.Name);
 			TableOptions  = ed.TableOptions;
 		}
 
@@ -108,7 +109,7 @@ namespace LinqToDB.Internal.Linq
 			expression = Expression.Call(
 				null,
 				_databaseNameMethodInfo ??= Methods.LinqToDB.Table.DatabaseName.MakeGenericMethod(typeof(T)),
-				expression, Expression.Constant(databaseName));
+				expression, Expression.Constant(databaseName, typeof(string)));
 			return expression;
 		}
 
@@ -117,7 +118,7 @@ namespace LinqToDB.Internal.Linq
 			expression = Expression.Call(
 				null,
 				_schemaNameMethodInfo ??= Methods.LinqToDB.Table.SchemaName.MakeGenericMethod(typeof(T)),
-				expression, Expression.Constant(schemaName));
+				expression, Expression.Constant(schemaName, typeof(string)));
 			return expression;
 		}
 
@@ -126,7 +127,7 @@ namespace LinqToDB.Internal.Linq
 			expression = Expression.Call(
 				null,
 				_serverNameMethodInfo ??= Methods.LinqToDB.Table.ServerName.MakeGenericMethod(typeof(T)),
-				expression, Expression.Constant(serverName));
+				expression, Expression.Constant(serverName, typeof(string)));
 			return expression;
 		}
 
@@ -156,6 +157,10 @@ namespace LinqToDB.Internal.Linq
 			get => _name.Server;
 			set
 			{
+				// empty name means no server name, same as null
+				if (string.IsNullOrEmpty(value))
+					value = null;
+
 				if (!string.Equals(_name.Server, value, System.StringComparison.Ordinal))
 				{
 					Expression = ApplyServerName(Expression, value);
@@ -170,6 +175,10 @@ namespace LinqToDB.Internal.Linq
 			get => _name.Database;
 			set
 			{
+				// empty name means no database name, same as null
+				if (string.IsNullOrEmpty(value))
+					value = null;
+
 				if (!string.Equals(_name.Database, value, System.StringComparison.Ordinal))
 				{
 					Expression = ApplyDatabaseName(Expression, value);
@@ -184,6 +193,10 @@ namespace LinqToDB.Internal.Linq
 			get => _name.Schema;
 			set
 			{
+				// empty name means no schema name, same as null
+				if (string.IsNullOrEmpty(value))
+					value = null;
+
 				if (!string.Equals(_name.Schema, value, System.StringComparison.Ordinal))
 				{
 					Expression = ApplySchemaName(Expression, value);
