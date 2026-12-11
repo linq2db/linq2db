@@ -98,6 +98,13 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			var result = Builder.BuildExpression(SubQuery, corrected);
 
+			// Extract hands the defining expressions of the members upward and lifts only what is already SQL.
+			// A window function or an aggregate call is not SQL yet, so it would cross this boundary as a call over
+			// lifted columns and be computed over this query's row set: after its WHERE, where the condition of a join
+			// goes. Translate it in the subquery instead, so it crosses the boundary as a column.
+			if (flags.IsForJoinedProjection())
+				result = new RowSetBoundCallMaterializer(this).Visit(result);
+
 			if (flags.IsTraverse() || flags.IsAggregationRoot() || flags.IsTable() || flags.IsAssociationRoot() || flags.IsRoot() || flags.IsSubquery())
 			{
 				return result;
@@ -120,6 +127,44 @@ namespace LinqToDB.Internal.Linq.Builder
 			result = SequenceHelper.ReplaceContext(result, SubQuery, this);
 
 			return result;
+		}
+
+		// Walks an extracted projection innermost call first. A call whose SQL holds a window function or an aggregate
+		// at this level becomes a placeholder, and whatever wraps it stays an expression over that placeholder, so a
+		// client method or a ToString() around it still runs on the client. Any other translation is rolled back: the
+		// build cache must not hand the caller SQL for a call it would have left on the client.
+		sealed class RowSetBoundCallMaterializer : ExpressionVisitorBase
+		{
+			readonly SubQueryContext _context;
+
+			public RowSetBoundCallMaterializer(SubQueryContext context)
+			{
+				_context = context;
+			}
+
+			protected override Expression VisitLambda<T>(Expression<T> node) => node;
+
+			internal override Expression VisitSqlEagerLoadExpression(SqlEagerLoadExpression node) => node;
+
+			protected override Expression VisitMethodCall(MethodCallExpression node)
+			{
+				var visited = base.VisitMethodCall(node);
+
+				if (!ReferenceEquals(visited, node) || !_context.MappingSchema.IsScalarType(node.Type))
+					return visited;
+
+				using var snapshot = _context.Builder.CreateSnapshot();
+
+				if (_context.Builder.BuildSqlExpression(_context.SubQuery, node) is SqlPlaceholderExpression placeholder
+					&& QueryHelper.ContainsAggregationOrWindowFunction(placeholder.Sql))
+				{
+					snapshot.Accept();
+
+					return placeholder.WithType(node.Type);
+				}
+
+				return node;
+			}
 		}
 
 		public virtual  bool NeedsSubqueryForComparison => false;
