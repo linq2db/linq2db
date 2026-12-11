@@ -182,25 +182,6 @@ namespace LinqToDB.DataProvider.Oracle
 
 		#region Row locking
 
-		sealed class ForUpdateColumnsAttribute : SqlQueryDependentAttribute
-		{
-			public override Expression PrepareForCache(Expression expression, LinqToDB.Expressions.IExpressionEvaluator evaluator)
-			{
-				// Keep selectors as quoted lambdas for QueryExtensionBuilder, including captured arrays.
-				if (expression is not NewArrayExpression && evaluator.CanBeEvaluated(expression)
-					&& evaluator.Evaluate(expression) is LambdaExpression[] columns)
-					return Expression.NewArrayInit(expression.Type.GetElementType()!, columns);
-				return expression;
-			}
-
-			// Selector lambdas must compare structurally rather than by object identity.
-			public override bool ExpressionsEqual<TContext>(TContext context, Expression expr1, Expression expr2,
-				Func<TContext, Expression, Expression, bool> comparer)
-			{
-				return comparer(context, expr1, expr2);
-			}
-		}
-
 		internal sealed class ForUpdateHintExtensionBuilder : ISqlQueryExtensionBuilder
 		{
 			void ISqlQueryExtensionBuilder.Build(NullabilityContext nullability, ISqlBuilder sqlBuilder, StringBuilder stringBuilder, SqlQueryExtension sqlQueryExtension)
@@ -232,7 +213,7 @@ namespace LinqToDB.DataProvider.Oracle
 		static IOracleSpecificQueryable<TSource> ForUpdateSubQueryHint<TSource>(
 			IOracleSpecificQueryable<TSource> source,
 			[SqlQueryDependent] string hint,
-			[ForUpdateColumns] params Expression<Func<TSource, object?>>[] columns)
+			params Expression<Func<TSource, object?>>[] columns)
 			where TSource : notnull
 		{
 			var currentSource = source.ProcessIQueryable();

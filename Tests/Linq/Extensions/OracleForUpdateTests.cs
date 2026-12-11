@@ -456,6 +456,48 @@ namespace Tests.Extensions
 			}
 		}
 
+		// The selectors are read on every execution: a compiled query must not keep locking the columns of its first one.
+		[Test]
+		public void CompiledQueryRendersChangedCapturedSelectors([Values(OracleVersion.v11, OracleVersion.v12)] OracleVersion version)
+		{
+			using var db = CreateConnection(version);
+			var columns  = new Expression<Func<LockRow, object?>>[] { r => r.Id };
+			var compiled = CompiledQuery.Compile<DataConnection, IQueryable<LockRow>>(connection => connection
+				.GetTable<LockRow>()
+				.AsQueryable()
+				.AsOracle()
+				.ForUpdateHint(columns));
+
+			compiled(db)
+				.ToSqlQuery()
+				.Sql
+				.ShouldMatch("FOR UPDATE OF [A-Za-z0-9_]+\\.\"LockId\"");
+
+			columns[0] = r => r.Value;
+
+			compiled(db)
+				.ToSqlQuery()
+				.Sql
+				.ShouldMatch("FOR UPDATE OF [A-Za-z0-9_]+\\.\"Value\"");
+
+			columns = new Expression<Func<LockRow, object?>>[] { r => r.Value, r => r.Id };
+
+			compiled(db)
+				.ToSqlQuery()
+				.Sql
+				.ShouldMatch("FOR UPDATE OF [A-Za-z0-9_]+\\.\"Value\", [A-Za-z0-9_]+\\.\"LockId\"");
+		}
+
+		[Test]
+		public void NullColumnSelectorRejected([Values(OracleVersion.v11, OracleVersion.v12)] OracleVersion version)
+		{
+			using var db = CreateConnection(version);
+			var table   = db.GetTable<LockRow>();
+			var columns = new Expression<Func<LockRow, object?>>[] { null! };
+
+			Assert.That(() => LockSql(table, "Expression", columns), Throws.TypeOf<LinqToDBException>().With.Message.Contains("could not be converted to SQL"));
+		}
+
 		static IOracleSpecificQueryable<LockRow> OptimizedSource(DataConnection db)
 		{
 			return OracleSource(db)
