@@ -521,6 +521,53 @@ namespace Tests.Linq
 				});
 		}
 
+		// Row 3 has no other row with its Id: string.Join over nothing is an empty string, not NULL.
+		// Two setters read the result, so it stays a joined subquery instead of being inlined into the setter.
+		[ThrowsCannotBeConverted(TestProvName.AllNativeAccess, TestProvName.AllSqlServer2016Minus, ProviderName.SqlCe, TestProvName.AllInformix, TestProvName.AllSybase)]
+		[ThrowsRequiresCorrelatedSubquery]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6421")]
+		public void StringJoinAssociationSubqueryUpdateWithoutChildren([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(
+			[
+				new SampleClass { PK = 1, Id = 1, NotNullableValue = "A", VarcharValue = "old", NVarcharValue = "old" },
+				new SampleClass { PK = 2, Id = 1, NotNullableValue = "B", VarcharValue = "old", NVarcharValue = "old" },
+				new SampleClass { PK = 3, Id = 2, NotNullableValue = "C", VarcharValue = "old", NVarcharValue = "old" },
+			]);
+
+			var query =
+				from t in table
+				select new
+				{
+					t,
+					Result = string.Join(
+						", ",
+						t.Children
+							.Where(c => c.PK != t.PK)
+							.Select(c => c.NotNullableValue))
+				};
+
+			query.Update(
+				r => r.t,
+				r => new SampleClass
+				{
+					VarcharValue  = r.Result,
+					NVarcharValue = r.Result
+				});
+
+			var records = table
+				.OrderBy(t => t.PK)
+				.ToList()
+				.Select(t => $"{t.PK}:{t.VarcharValue ?? "-"}:{t.NVarcharValue ?? "-"}")
+				.ToArray();
+
+			// Oracle stores an empty string as NULL
+			var empty = context.IsAnyOf(TestProvName.AllOracle) ? "-" : "";
+
+			records.ShouldBe(["1:B:B", "2:A:A", $"3:{empty}:{empty}"]);
+		}
+
 		#region Issue 5984
 
 		[Table]
