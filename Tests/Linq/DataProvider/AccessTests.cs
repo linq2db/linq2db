@@ -1093,5 +1093,104 @@ namespace Tests.DataProvider
 
 			Assert.That(schema, Is.Not.Null);
 		}
+
+		[Table]
+		sealed class LikeBracketTable
+		{
+			[PrimaryKey         ] public int     Id    { get; set; }
+			[Column(Length = 50)] public string? Value { get; set; }
+		}
+
+		// Access only: its LIKE has no ESCAPE clause, so the provider escapes '[' as '[[]' in the pattern itself. A pattern
+		// with both a closed bracket pair and an unclosed '[' must escape the pair too, or '[b]' stays a character class:
+		// row 1 then matches and rows 2 and 3 do not
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6334")]
+		public void LikeEscapesClosedBracketPairNextToUnclosedBracket([IncludeDataSources(TestProvName.AllAccess)] string context, [Values] bool inline)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[]
+			{
+				new LikeBracketTable { Id = 1, Value = "abc[d"     },
+				new LikeBracketTable { Id = 2, Value = "a[b]c[d"   },
+				new LikeBracketTable { Id = 3, Value = "xa[b]c[dx" },
+			});
+
+			db.InlineParameters = inline;
+
+			var pattern = "a[b]c[d";
+
+			table
+				.Where(r => r.Value!.Contains(pattern))
+				.Select(r => r.Id)
+				.OrderBy(id => id)
+				.ToArray()
+				.ShouldBe([2, 3]);
+
+			table
+				.Where(r => r.Value!.StartsWith(pattern))
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([2]);
+
+			table
+				.Where(r => r.Value!.EndsWith(pattern))
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([2]);
+		}
+
+		// Same Access-only mechanism for the rest of the family: an unclosed '[' after the pair ([b][) or before it ([[b]).
+		// The decoys (b, b[, [b, ...) match only if a pair is left a character class
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6334")]
+		public void LikeEscapesBracketPairPatternFamily(
+			[IncludeDataSources(TestProvName.AllAccess)] string context,
+			[Values("a[b]c[d", "[b][", "[[b]")]          string pattern,
+			[Values]                                     bool   inline)
+		{
+			var data = new[] { "b", "b[", "[b", "[b]", "[b][", "[[b]", "x[b][x", "x[[b]x", "abc[d", "a[b]c[d", "xa[b]c[dx" }
+				.Select((value, i) => new LikeBracketTable { Id = i + 1, Value = value })
+				.ToArray();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			db.InlineParameters = inline;
+
+			var contains = table
+				.Where(r => r.Value!.Contains(pattern))
+				.Select(r => r.Id)
+				.OrderBy(id => id)
+				.ToArray();
+
+			var startsWith = table
+				.Where(r => r.Value!.StartsWith(pattern))
+				.Select(r => r.Id)
+				.OrderBy(id => id)
+				.ToArray();
+
+			var endsWith = table
+				.Where(r => r.Value!.EndsWith(pattern))
+				.Select(r => r.Id)
+				.OrderBy(id => id)
+				.ToArray();
+
+			contains.ShouldBe(
+				data
+					.Where(r => r.Value!.Contains(pattern, StringComparison.Ordinal))
+					.Select(r => r.Id)
+					.ToArray());
+
+			startsWith.ShouldBe(
+				data
+					.Where(r => r.Value!.StartsWith(pattern, StringComparison.Ordinal))
+					.Select(r => r.Id)
+					.ToArray());
+
+			endsWith.ShouldBe(
+				data
+					.Where(r => r.Value!.EndsWith(pattern, StringComparison.Ordinal))
+					.Select(r => r.Id)
+					.ToArray());
+		}
 	}
 }
