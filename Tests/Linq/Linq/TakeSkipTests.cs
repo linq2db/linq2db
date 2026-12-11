@@ -2,12 +2,14 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Linq.Expressions;
 using System.Threading.Tasks;
 
 using LinqToDB;
 using LinqToDB.Async;
 using LinqToDB.Data;
 using LinqToDB.Internal.DataProvider.Ydb;
+using LinqToDB.Internal.Linq;
 using LinqToDB.Mapping;
 
 using NUnit.Framework;
@@ -1389,6 +1391,578 @@ namespace Tests.Linq
 			// case to run, and a first execution registers more than one miss.
 			if (skip > 1 || take > 1)
 				db.Parent.GetCacheMissCount().ShouldBe(cacheMissCount);
+		}
+
+		// A TAKE/SKIP that is a constant of the query (First/Single, the Expression<Func<int>> overloads with a
+		// literal) cannot change between executions, so the command text must be built once and then reused
+		// instead of being rendered on every execution.
+		[Test, QueryCacheTest]
+		public void ConstantTakeSkipReusesCommand([DataSources(false)] string context, [Values] bool parameterizeTakeSkip, [Values] bool inlineParameters)
+		{
+			using var db = GetDataContext(context, o => o.UseParameterizeTakeSkip(parameterizeTakeSkip));
+			db.InlineParameters = inlineParameters;
+
+			var persons = db.Person.OrderBy(p => p.ID);
+
+			var expected = Person
+				.OrderBy(p => p.ID)
+				.Select(p => p.ID)
+				.ToArray();
+
+			ShouldReuseCommand(persons, q => q.First(),            r => r.ID.ShouldBe(expected[0]));
+			ShouldReuseCommand(persons, q => q.ElementAt(() => 1), r => r.ID.ShouldBe(expected[1]));
+
+			ShouldReuseCommand(
+				persons,
+				q => q.FirstOrDefault(),
+				r => r
+					.ShouldNotBeNull()
+					.ID
+					.ShouldBe(expected[0]));
+
+			ShouldReuseCommand(
+				persons,
+				q => q
+					.Take(() => 1)
+					.Single(),
+				r => r.ID.ShouldBe(expected[0]));
+
+			ShouldReuseCommand(
+				persons,
+				q => q
+					.Take(() => 1)
+					.SingleOrDefault(),
+				r => r
+					.ShouldNotBeNull()
+					.ID
+					.ShouldBe(expected[0]));
+
+			ShouldReuseCommand(
+				persons
+					.Take(() => 2)
+					.Select(p => p.ID),
+				r => r.ShouldBe(expected.Take(2)));
+
+			ShouldReuseCommand(
+				persons
+					.Skip(() => 1)
+					.Take(() => 2)
+					.Select(p => p.ID),
+				r => r.ShouldBe(expected.Skip(1).Take(2)));
+
+			// different literals are different queries, not one cached text
+			persons
+				.Take(() => 3)
+				.Select(p => p.ID)
+				.ToArray()
+				.ShouldBe(expected.Take(3));
+
+			persons
+				.Skip(() => 2)
+				.Take(() => 1)
+				.Select(p => p.ID)
+				.ToArray()
+				.ShouldBe(expected.Skip(2).Take(1));
+
+			persons
+				.ElementAt(() => 2)
+				.ID
+				.ShouldBe(expected[2]);
+		}
+
+		// Access and Informix cannot render a zero TOP/FIRST
+		static int[] GetCounts(string context)
+		{
+			return context.IsAnyOf(TestProvName.AllAccess, TestProvName.AllInformix) ? new[] { 2, 1, 3, 2 } : new[] { 0, 2, 0, 1, 3, 0 };
+		}
+
+		// The number of statements rendered into command text on this thread. The rendered commands are cached
+		// inside the query and are not reachable from the tests, so reuse is observed as the absence of a render.
+		// Only BUGCHECK builds (Debug, Azure) have the counter; elsewhere reuse is not checked.
+		static long GetRenderCount()
+		{
+#if BUGCHECK
+			return LinqToDB.Internal.SqlProvider.RenderDiagnostics.BuildSqlCount;
+#else
+			return 0;
+#endif
+		}
+
+		// Runs the query twice and checks that the second execution reuses the command built by the first.
+		static void ShouldReuseCommand<T, TResult>(IQueryable<T> query, Expression<Func<IQueryable<T>, TResult>> execute, Action<TResult> check)
+		{
+			var run = execute.Compile();
+
+			check(run(query));
+
+			var renders = GetRenderCount();
+
+			check(run(query));
+
+			GetRenderCount().ShouldBe(renders, "the second execution rendered the command text again");
+		}
+
+		// Runs the query twice and checks that the second execution reuses the command built by the first.
+		static void ShouldReuseCommand<T>(IQueryable<T> query, Action<T[]> check)
+		{
+			check(query.ToArray());
+
+			var renders = GetRenderCount();
+
+			check(query.ToArray());
+
+			GetRenderCount().ShouldBe(renders, "the second execution rendered the command text again");
+		}
+
+		// A TAKE/SKIP taken from a variable must render its current value on every execution, whether it is
+		// sent as a parameter or inlined into the SQL text.
+		[Test, QueryCacheTest]
+		public void VariableTakeSkipUsesCurrentValue([DataSources] string context, [Values] bool parameterizeTakeSkip, [Values] bool inlineParameters)
+		{
+			using var db = GetDataContext(context, o => o.UseParameterizeTakeSkip(parameterizeTakeSkip));
+			db.InlineParameters = inlineParameters;
+
+			var persons  = db.Person.OrderBy(p => p.ID);
+			var sqlTexts = new HashSet<string>();
+
+			var expected = Person
+				.OrderBy(p => p.ID)
+				.Select(p => p.ID)
+				.ToArray();
+
+			for (var n = 1; n <= 3; n++)
+			{
+				persons
+					.Take(n)
+					.Select(p => p.ID)
+					.ToArray()
+					.ShouldBe(expected.Take(n));
+
+				if (db is DataConnection dc)
+					sqlTexts.Add(dc.LastQuery!);
+
+				persons
+					.Take(() => n)
+					.Select(p => p.ID)
+					.ToArray()
+					.ShouldBe(expected.Take(n));
+
+				persons
+					.Skip(n)
+					.Take(1)
+					.Select(p => p.ID)
+					.ToArray()
+					.ShouldBe(expected.Skip(n).Take(1));
+
+				persons
+					.Skip(() => n)
+					.Select(p => p.ID)
+					.ToArray()
+					.ShouldBe(expected.Skip(n));
+
+				persons
+					.ElementAt(n)
+					.ID
+					.ShouldBe(expected[n]);
+
+				persons
+					.ElementAt(() => n)
+					.ID
+					.ShouldBe(expected[n]);
+
+				persons
+					.Skip(n)
+					.First()
+					.ID
+					.ShouldBe(expected[n]);
+
+				persons
+					.Skip(1)
+					.Skip(n)
+					.Select(p => p.ID)
+					.ToArray()
+					.ShouldBe(expected.Skip(1 + n));
+
+				persons
+					.Take(3)
+					.Take(n)
+					.Select(p => p.ID)
+					.ToArray()
+					.ShouldBe(expected.Take(n));
+			}
+
+			if (!parameterizeTakeSkip)
+			{
+				// the value is inlined into the SQL text, so the text must be rendered per execution
+				var query = persons.Take(1);
+
+				query
+					.ToArray()
+					.Length
+					.ShouldBe(1);
+
+				// a remote context marks the statement on the server, not the client's copy
+				if (db is DataConnection)
+				{
+					query
+						.GetStatement()
+						.IsParameterDependent
+						.ShouldBeTrue();
+
+					sqlTexts.Count.ShouldBe(3);
+				}
+			}
+		}
+
+		sealed class CountHolder
+		{
+			public int Count;
+		}
+
+		// Pins a query's cached state after its first run, so later runs can check that they reused it.
+		sealed class CachedQueryState
+		{
+			public CachedQueryState(Func<QueryInfo> getInfo)
+			{
+				_getInfo = getInfo;
+				_info    = getInfo();
+			}
+
+			readonly Func<QueryInfo> _getInfo;
+			readonly QueryInfo       _info;
+
+			// The same compiled query ran.
+			public void ShouldBeReused()
+			{
+				ShouldBeReused(_getInfo());
+			}
+
+			public void ShouldBeReused(QueryInfo info)
+			{
+				info.ShouldBeSameAs(_info);
+			}
+		}
+
+		// The count is read when the query runs: re-running the same query after the value it reads has
+		// changed, including to and from zero, must use the new value. The runs must reuse the query (and its
+		// commands, when they are cached), so a fresh build cannot hide a stale SQL text.
+		[Test, QueryCacheTest]
+		public void TakeSkipFollowChangedValue([DataSources] string context, [Values] bool parameterizeTakeSkip, [Values] bool inlineParameters)
+		{
+			using var db = GetDataContext(context, o => o.UseParameterizeTakeSkip(parameterizeTakeSkip));
+			db.InlineParameters = inlineParameters;
+
+			var persons = db.Person.OrderBy(p => p.ID);
+			var holder  = new CountHolder();
+			var count   = 0;
+
+			var expected = Person
+				.OrderBy(p => p.ID)
+				.Select(p => p.ID)
+				.ToArray();
+
+			var takeField = persons
+				.Take(() => holder.Count)
+				.Select(p => p.ID);
+
+			var skipField = persons
+				.Skip(() => holder.Count)
+				.Select(p => p.ID);
+
+			var skipTakeField = persons
+				.Skip(() => holder.Count)
+				.Take(() => holder.Count + 1)
+				.Select(p => p.ID);
+
+			var takeLocal = persons
+				.Take(() => count)
+				.Select(p => p.ID);
+
+			var skipLocal = persons
+				.Skip(() => count)
+				.Select(p => p.ID);
+
+			CachedQueryState[]? states = null;
+
+			foreach (var n in GetCounts(context))
+			{
+				holder.Count = n;
+				count        = n;
+
+				takeField
+					.ToArray()
+					.ShouldBe(expected.Take(n));
+
+				skipField
+					.ToArray()
+					.ShouldBe(expected.Skip(n));
+
+				skipTakeField
+					.ToArray()
+					.ShouldBe(expected.Skip(n).Take(n + 1));
+
+				takeLocal
+					.ToArray()
+					.ShouldBe(expected.Take(n));
+
+				skipLocal
+					.ToArray()
+					.ShouldBe(expected.Skip(n));
+
+				persons
+					.ElementAt(() => holder.Count)
+					.ID
+					.ShouldBe(expected[n]);
+
+				persons
+					.Take(n)
+					.Select(p => p.ID)
+					.ToArray()
+					.ShouldBe(expected.Take(n));
+
+				persons
+					.Skip(n)
+					.Select(p => p.ID)
+					.ToArray()
+					.ShouldBe(expected.Skip(n));
+
+				persons
+					.Skip(n)
+					.Take(n + 1)
+					.Select(p => p.ID)
+					.ToArray()
+					.ShouldBe(expected.Skip(n).Take(n + 1));
+
+				persons
+					.Skip(n)
+					.First()
+					.ID
+					.ShouldBe(expected[n]);
+
+				persons
+					.ElementAt(n)
+					.ID
+					.ShouldBe(expected[n]);
+
+				if (states == null)
+				{
+					states = new[]
+					{
+						new CachedQueryState(() => takeField.GetQueryInfo()),
+						new CachedQueryState(() => skipField.GetQueryInfo()),
+						new CachedQueryState(() => skipTakeField.GetQueryInfo()),
+						new CachedQueryState(() => takeLocal.GetQueryInfo()),
+						new CachedQueryState(() => skipLocal.GetQueryInfo()),
+						new CachedQueryState(() => persons.GetQueryInfo(q => q.ElementAt(() => holder.Count))),
+					};
+				}
+				else
+				{
+					foreach (var state in states)
+						state.ShouldBeReused();
+				}
+			}
+		}
+
+		// A compiled query returns the built query memoised on its IQueryable, so for the queries returning a
+		// sequence the second invocation must return the same built query with the same cached commands, as
+		// ConstantTakeSkipReusesCommand checks for the LINQ form (none when the count is rendered per
+		// execution). The queries returning an element check results only.
+		[Test]
+		public void CompiledTakeSkip([DataSources] string context, [Values] bool parameterizeTakeSkip, [Values] bool inlineParameters)
+		{
+			using var db = GetDataContext(context, o => o.UseParameterizeTakeSkip(parameterizeTakeSkip));
+			db.InlineParameters = inlineParameters;
+
+			var expected = Person
+				.OrderBy(p => p.ID)
+				.Select(p => p.ID)
+				.ToArray();
+
+			var first = CompiledQuery.Compile((IDataContext dc) => dc
+				.GetTable<Person>()
+				.OrderBy(p => p.ID)
+				.First());
+
+			var single = CompiledQuery.Compile((IDataContext dc) => dc
+				.GetTable<Person>()
+				.OrderBy(p => p.ID)
+				.Take(() => 1)
+				.Single());
+
+			var takeConst = CompiledQuery.Compile((IDataContext dc) => dc
+				.GetTable<Person>()
+				.OrderBy(p => p.ID)
+				.Take(2)
+				.Select(p => p.ID));
+
+			var takeLambda = CompiledQuery.Compile((IDataContext dc) => dc
+				.GetTable<Person>()
+				.OrderBy(p => p.ID)
+				.Skip(() => 1)
+				.Take(() => 2)
+				.Select(p => p.ID));
+
+			var take = CompiledQuery.Compile((IDataContext dc, int n) => dc
+				.GetTable<Person>()
+				.OrderBy(p => p.ID)
+				.Take(n)
+				.Select(p => p.ID));
+
+			var skip = CompiledQuery.Compile((IDataContext dc, int n) => dc
+				.GetTable<Person>()
+				.OrderBy(p => p.ID)
+				.Skip(n)
+				.Select(p => p.ID));
+
+			var skipTake = CompiledQuery.Compile((IDataContext dc, int n) => dc
+				.GetTable<Person>()
+				.OrderBy(p => p.ID)
+				.Skip(n)
+				.Take(n + 1)
+				.Select(p => p.ID));
+
+			var skipFirst = CompiledQuery.Compile((IDataContext dc, int n) => dc
+				.GetTable<Person>()
+				.OrderBy(p => p.ID)
+				.Skip(n)
+				.First());
+
+			CachedQueryState[]? states = null;
+
+			for (var i = 0; i < 2; i++)
+			{
+				var renders = GetRenderCount();
+
+				first(db)
+					.ID
+					.ShouldBe(expected[0]);
+
+				single(db)
+					.ID
+					.ShouldBe(expected[0]);
+
+				// the counts of these two are constants of the query, so their commands are cached from the first run
+				if (i > 0)
+					GetRenderCount().ShouldBe(renders, "a constant TAKE/SKIP rendered the command text again");
+
+				var takeConstQuery = takeConst(db);
+
+				takeConstQuery
+					.ToArray()
+					.ShouldBe(expected.Take(2));
+
+				// a plain constant count may still be rendered per execution, so reuse is checked for the lambda form only
+				renders = GetRenderCount();
+
+				var takeLambdaQuery = takeLambda(db);
+
+				takeLambdaQuery
+					.ToArray()
+					.ShouldBe(expected.Skip(1).Take(2));
+
+				if (i > 0)
+					GetRenderCount().ShouldBe(renders, "a constant TAKE/SKIP rendered the command text again");
+
+				// a remote context marks the statement on the server, not the client's copy
+				if (db is DataConnection)
+				{
+					if (i == 0)
+					{
+						states = new[]
+						{
+							new CachedQueryState(() => GetCompiledCommands(takeConstQuery)),
+							new CachedQueryState(() => GetCompiledCommands(takeLambdaQuery)),
+						};
+					}
+					else
+					{
+						states![0].ShouldBeReused(GetCompiledCommands(takeConstQuery));
+						states![1].ShouldBeReused(GetCompiledCommands(takeLambdaQuery));
+					}
+				}
+			}
+
+			CachedQueryState[]? countStates = null;
+
+			foreach (var n in GetCounts(context))
+			{
+				var takeQuery     = take(db, n);
+				var skipQuery     = skip(db, n);
+				var skipTakeQuery = skipTake(db, n);
+
+				takeQuery
+					.ToArray()
+					.ShouldBe(expected.Take(n));
+
+				skipQuery
+					.ToArray()
+					.ShouldBe(expected.Skip(n));
+
+				skipTakeQuery
+					.ToArray()
+					.ShouldBe(expected.Skip(n).Take(n + 1));
+
+				skipFirst(db, n)
+					.ID
+					.ShouldBe(expected[n]);
+
+				if (db is DataConnection)
+				{
+					if (countStates == null)
+					{
+						countStates = new[]
+						{
+							new CachedQueryState(() => GetCompiledCommands(takeQuery)),
+							new CachedQueryState(() => GetCompiledCommands(skipQuery)),
+							new CachedQueryState(() => GetCompiledCommands(skipTakeQuery)),
+						};
+					}
+					else
+					{
+						countStates[0].ShouldBeReused(GetCompiledCommands(takeQuery));
+						countStates[1].ShouldBeReused(GetCompiledCommands(skipQuery));
+						countStates[2].ShouldBeReused(GetCompiledCommands(skipTakeQuery));
+					}
+				}
+			}
+		}
+
+		static QueryInfo GetCompiledCommands<T>(IQueryable<T> query)
+		{
+			return ((Query)query.GetCompiledQueryInfo())
+				.GetQueries()
+				.Single();
+		}
+
+		[Test, QueryCacheTest]
+		public void ConstantTakeWithHintsReusesCommand([IncludeDataSources(TestProvName.AllSqlServer)] string context, [Values] bool parameterizeTakeSkip, [Values] bool inlineParameters)
+		{
+			using var db = GetDataContext(context, o => o.UseParameterizeTakeSkip(parameterizeTakeSkip));
+			db.InlineParameters = inlineParameters;
+
+			var persons = db.Person.OrderBy(p => p.ID);
+			var count   = Person.Count();
+
+			ShouldReuseCommand(persons.Take(() => 50, TakeHints.Percent),  r => r.Length.ShouldBe((count + 1) / 2));
+			ShouldReuseCommand(persons.Take(() => 100, TakeHints.Percent), r => r.Length.ShouldBe(count));
+
+			foreach (var percent in new[] { 50, 100 })
+			{
+				var expected = percent == 100 ? count : (count + 1) / 2;
+
+				persons
+					.Take(percent, TakeHints.Percent)
+					.ToArray()
+					.Length
+					.ShouldBe(expected);
+
+				persons
+					.Take(() => percent, TakeHints.Percent)
+					.ToArray()
+					.Length
+					.ShouldBe(expected);
+			}
 		}
 
 		[AttributeUsage(AttributeTargets.Parameter)]
