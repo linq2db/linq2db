@@ -4645,6 +4645,43 @@ END convert_bool;");
 			Execute().ShouldBe(new string?[] { "varchar", "nvarchar" });
 		}
 
+		// Oracle's TRIM, LTRIM, RTRIM, UPPER and LOWER return the charset of their argument, so the operands below still
+		// mix VARCHAR2 and NVARCHAR2 and need the same To_NChar unification (#6322). TrimStart/TrimEnd worked before and
+		// stay as a guard.
+		[Test]
+		public void CoalesceWithInconsistentCharsetThroughStringFunctions([IncludeDataSources(true, TestProvName.AllOracle)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<CoalesceCharsetTable>();
+
+			db.Insert(new CoalesceCharsetTable { Id = 1, NValue = null,         VValue = " varchar " });
+			db.Insert(new CoalesceCharsetTable { Id = 2, NValue = " nvarchar ", VValue = " varchar " });
+
+			table
+				.OrderBy(x => x.Id)
+				.Select(x => x.NValue!.Trim() ?? x.VValue!.Trim())
+				.ToArray()
+				.ShouldBe(new string?[] { "varchar", "nvarchar" });
+
+			table
+				.OrderBy(x => x.Id)
+				.Select(x => x.NValue!.TrimStart() ?? x.VValue!.TrimEnd())
+				.ToArray()
+				.ShouldBe(new string?[] { " varchar", "nvarchar " });
+
+			table
+				.OrderBy(x => x.Id)
+				.Select(x => x.NValue!.ToUpper() ?? x.VValue!.Trim().ToLower())
+				.ToArray()
+				.ShouldBe(new string?[] { "varchar", " NVARCHAR " });
+
+			table
+				.OrderBy(x => x.Id)
+				.Select(x => x.Id == 1 ? x.VValue!.Trim() : x.NValue!.Trim())
+				.ToArray()
+				.ShouldBe(new string?[] { "varchar", "nvarchar" });
+		}
+
 		#endregion
 	}
 }
