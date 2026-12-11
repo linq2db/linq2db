@@ -42,3 +42,10 @@ When performing a code review, **comment on formatting only when it is clearly p
 - **New test code puts one call per line in a method chain**, for LINQ queries and assertion chains alike. A single call followed by an assertion (`query.ToList().ShouldBeEmpty();`) is a chain too. Prefer the query in a variable, asserted separately. Existing tests the PR does not rewrite are left as they are.
 - **A test's own `UseTracing` callback calls `DataConnection.DefaultOnTraceConnection(info);` first.** The callback replaces the harness's default trace handler, which records the SQL baselines and the SQL in the test log; without the forward, the test writes no baseline and a CI failure shows no SQL.
 - **A narrowed provider set is a claim.** `[DataSources]` runs every configured provider. An exclusion in `[DataSources(...)]`, or an `[IncludeDataSources(...)]` that is not a single-provider translator test, needs a `//` line above the test naming why each provider is in or out: a measured failure, or the provider-specific mechanism the test exists for. A test of a provider-independent fix (shared optimizer, evaluator or builder code) with a narrowed set and no stated reason is a finding: widen it to `[DataSources]` and let a real failure justify each exclusion. This holds in particular when a reviewer proposed the test as `[DataSources]` and the committed version narrows it.
+
+## Agent skill consistency
+
+`Source/Skills/linq2db/` is an Agent Skill that ships in the `linq2db` package (`SKILL.md` plus references in `references/`). When reviewing a pull request, flag as a comment, unless the PR already updates the skill:
+
+- a public API, option, default or behaviour that the skill names is renamed, removed or changed;
+- a new public API that replaces a common pattern (query, DML, mapping, configuration) has no entry in `Source/Skills/linq2db/references/recent-changes.md`.
