@@ -836,6 +836,15 @@ namespace LinqToDB.Internal.SqlProvider
 		[DataMember(Order = 87), DefaultValue(false)]
 		public bool IsInsertOutputQuerySupported { get; set; }
 
+		/// <summary>
+		/// Indicates that the projection of an <c>APPLY</c> / <c>LATERAL</c> subquery can reference the outer sources:
+		/// <code>OUTER APPLY (SELECT t.Field1 + 1 as c1)</code>
+		/// Has no effect unless <see cref="IsApplyJoinSupported"/> is also set.
+		/// Default: <see langword="true"/>.
+		/// </summary>
+		[DataMember(Order = 88), DefaultValue(true)]
+		public bool IsCorrelatedProjectionInApplySupported { get; set; } = true;
+
 		public bool GetAcceptsTakeAsParameterFlag(SelectQuery selectQuery)
 		{
 			return AcceptsTakeAsParameter || (AcceptsTakeAsParameterIfSkip && selectQuery.Select.SkipValue != null);
@@ -945,6 +954,7 @@ namespace LinqToDB.Internal.SqlProvider
 				^ IsMultiStatementBatchConnectionDependent             .GetHashCode()
 				^ IsFromRequiredForSubQueryColumn                      .GetHashCode()
 				^ IsInsertOutputQuerySupported                         .GetHashCode()
+				^ IsCorrelatedProjectionInApplySupported               .GetHashCode()
 				^ CustomFlags.Aggregate(0, (hash, flag) => StringComparer.Ordinal.GetHashCode(flag) ^ hash);
 	}
 
@@ -1036,6 +1046,7 @@ namespace LinqToDB.Internal.SqlProvider
 				&& IsMultiStatementBatchConnectionDependent              == other.IsMultiStatementBatchConnectionDependent
 				&& IsFromRequiredForSubQueryColumn                       == other.IsFromRequiredForSubQueryColumn
 				&& IsInsertOutputQuerySupported                          == other.IsInsertOutputQuerySupported
+				&& IsCorrelatedProjectionInApplySupported                == other.IsCorrelatedProjectionInApplySupported
 				&& CustomFlags.SetEquals(other.CustomFlags);
 		}
 		#endregion
