@@ -1500,5 +1500,167 @@ namespace Tests.Linq
 				.OrderBy(r => r.Id)
 				.ShouldBe(expected);
 		}
+
+		sealed record CategoryCount(int CategoryId, int Count);
+
+		static CategoryCount[] CountByCategory(WindowFunctionTestEntity[] data)
+		{
+			return data
+				.GroupBy(t => t.CategoryId)
+				.Select(g => new CategoryCount(g.Key, g.Count()))
+				.OrderBy(c => c.CategoryId)
+				.ToArray();
+		}
+
+		// A ranking window over an aggregate of a grouped collection: the join condition does not narrow the window.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6507")]
+		public void WindowSubqueryRankOverAggregate([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var ranked = table
+				.GroupBy(t => t.CategoryId)
+				.Select(g => new
+				{
+					CategoryId = g.Key,
+					Count      = g.Count(),
+					Rank       = Sql.Ext.Rank().Over().OrderByDesc(g.Count()).ThenBy(g.Key).ToValue(),
+				});
+
+			var leftJoined =
+				from t in table.Where(t => t.Id % 2 == 0)
+				from r in ranked.LeftJoin(r => r.CategoryId == t.CategoryId)
+				select new
+				{
+					t.Id,
+					r.CategoryId,
+					r.Count,
+					r.Rank,
+				};
+
+			// Method syntax on purpose: query syntax always passes a result selector.
+			var selectMany = table
+				.Where(t => t.Id % 2 == 0)
+				.SelectMany(t => ranked.Where(r => r.CategoryId == t.CategoryId));
+
+			var counts = CountByCategory(data);
+
+			var stats = counts
+				.Select(c => new
+				{
+					c.CategoryId,
+					c.Count,
+					Rank = 1L + counts.Count(o => o.Count > c.Count || (o.Count == c.Count && o.CategoryId < c.CategoryId)),
+				})
+				.ToList();
+
+			var expectedJoined = data
+				.Where(t => t.Id % 2 == 0)
+				.OrderBy(t => t.Id)
+				.Select(t => stats.Single(s => s.CategoryId == t.CategoryId))
+				.ToList();
+
+			var expectedJoinedWithId = data
+				.Where(t => t.Id % 2 == 0)
+				.OrderBy(t => t.Id)
+				.Select(t => new
+				{
+					t.Id,
+					t.CategoryId,
+					stats.Single(s => s.CategoryId == t.CategoryId).Count,
+					stats.Single(s => s.CategoryId == t.CategoryId).Rank,
+				})
+				.ToList();
+
+			leftJoined
+				.ToList()
+				.OrderBy(r => r.Id)
+				.ShouldBe(expectedJoinedWithId);
+
+			selectMany
+				.ToList()
+				.OrderBy(r => r.CategoryId)
+				.ShouldBe(expectedJoined.OrderBy(r => r.CategoryId));
+		}
+
+		// A running aggregate window over an aggregate of a grouped collection: the join condition does not narrow the window.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6507")]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_AggregateWindowFunctions)]
+		public void WindowSubqueryRunningSumOverAggregate([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var running = table
+				.GroupBy(t => t.CategoryId)
+				.Select(g => new
+				{
+					CategoryId = g.Key,
+					Count      = g.Count(),
+					Running    = Sql.Window.Sum(g.Count(), w => w.OrderBy(g.Key)),
+				});
+
+			var leftJoined =
+				from t in table.Where(t => t.Id % 2 == 0)
+				from r in running.LeftJoin(r => r.CategoryId == t.CategoryId)
+				select new
+				{
+					t.Id,
+					r.CategoryId,
+					r.Count,
+					r.Running,
+				};
+
+			// Method syntax on purpose: query syntax always passes a result selector.
+			var selectMany = table
+				.Where(t => t.Id % 2 == 0)
+				.SelectMany(t => running.Where(r => r.CategoryId == t.CategoryId));
+
+			var counts = CountByCategory(data);
+
+			var stats = counts
+				.Select(c => new
+				{
+					c.CategoryId,
+					c.Count,
+					Running = counts
+						.Where(o => o.CategoryId <= c.CategoryId)
+						.Sum(o => o.Count),
+				})
+				.ToList();
+
+			var expectedJoined = data
+				.Where(t => t.Id % 2 == 0)
+				.OrderBy(t => t.Id)
+				.Select(t => stats.Single(s => s.CategoryId == t.CategoryId))
+				.ToList();
+
+			var expectedJoinedWithId = data
+				.Where(t => t.Id % 2 == 0)
+				.OrderBy(t => t.Id)
+				.Select(t => new
+				{
+					t.Id,
+					t.CategoryId,
+					stats.Single(s => s.CategoryId == t.CategoryId).Count,
+					stats.Single(s => s.CategoryId == t.CategoryId).Running,
+				})
+				.ToList();
+
+			leftJoined
+				.ToList()
+				.OrderBy(r => r.Id)
+				.ShouldBe(expectedJoinedWithId);
+
+			selectMany
+				.ToList()
+				.OrderBy(r => r.CategoryId)
+				.ShouldBe(expectedJoined.OrderBy(r => r.CategoryId));
+		}
 	}
 }
