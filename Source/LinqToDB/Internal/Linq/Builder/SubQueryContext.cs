@@ -131,8 +131,9 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		// Walks an extracted projection innermost call first. A call whose SQL holds a window function or an aggregate
 		// at this level becomes a placeholder, and whatever wraps it stays an expression over that placeholder, so a
-		// client method or a ToString() around it still runs on the client. Any other translation is rolled back: the
-		// build cache must not hand the caller SQL for a call it would have left on the client.
+		// client method or a ToString() around it still runs on the client. Any other translation is dropped and the build
+		// cache restored, so it does not hand the caller SQL for a call it would have left on the client. The snapshot
+		// covers the cache only: a column or an APPLY that the dropped translation added to the query stays there.
 		sealed class RowSetBoundCallMaterializer : ExpressionVisitorBase
 		{
 			readonly SubQueryContext _context;

@@ -1527,7 +1527,12 @@ namespace Tests.Linq
 				{
 					CategoryId = g.Key,
 					Count      = g.Count(),
-					Rank       = Sql.Ext.Rank().Over().OrderByDesc(g.Count()).ThenBy(g.Key).ToValue(),
+					Rank       = Sql.Ext
+						.Rank()
+						.Over()
+						.OrderByDesc(g.Count())
+						.ThenBy(g.Key)
+						.ToValue(),
 				});
 
 			var leftJoined =
