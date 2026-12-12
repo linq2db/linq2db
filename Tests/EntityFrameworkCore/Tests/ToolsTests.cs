@@ -929,7 +929,7 @@ namespace LinqToDB.EntityFrameworkCore.Tests
 #endif
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6345")]
-		public void Issue6345_AddDaysClientSide([EFIncludeDataSources(ProviderName.SQLiteMS)] string provider)
+		public void TestAddDaysOnClientValue([EFIncludeDataSources(ProviderName.SQLiteMS)] string provider)
 		{
 			using var ctx = CreateContext(provider);
 
@@ -948,7 +948,7 @@ namespace LinqToDB.EntityFrameworkCore.Tests
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6345")]
-		public void Issue6345_AddDaysColumn([EFIncludeDataSources(ProviderName.SQLiteMS)] string provider)
+		public void TestAddDaysOnColumn([EFIncludeDataSources(ProviderName.SQLiteMS)] string provider)
 		{
 			using var ctx = CreateContext(provider);
 
@@ -967,7 +967,7 @@ namespace LinqToDB.EntityFrameworkCore.Tests
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6345")]
-		public void Issue6345_StringLength([EFIncludeDataSources(ProviderName.SQLiteMS)] string provider)
+		public void TestStringLength([EFIncludeDataSources(ProviderName.SQLiteMS)] string provider)
 		{
 			using var ctx = CreateContext(provider);
 
@@ -984,7 +984,7 @@ namespace LinqToDB.EntityFrameworkCore.Tests
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6345")]
-		public void Issue6345_ToUnixTimeSeconds([EFIncludeDataSources(ProviderName.SQLiteMS)] string provider)
+		public void TestToUnixTimeSeconds([EFIncludeDataSources(ProviderName.SQLiteMS)] string provider)
 		{
 			using var ctx = CreateContext(provider);
 
@@ -1001,7 +1001,7 @@ namespace LinqToDB.EntityFrameworkCore.Tests
 		// SQL Server translations of these members contain constants added by EF Core translators; the mapping
 		// must not lose them (NULL) or bind them to the instance placeholder. The context doesn't connect.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6345")]
-		public void Issue6345_SqlServerTranslationTemplates()
+		public void TestSqlServerTranslationTemplates()
 		{
 			using var ctx = new SQLServerNorthwindContext(
 				new DbContextOptionsBuilder<NorthwindContextBase>()
