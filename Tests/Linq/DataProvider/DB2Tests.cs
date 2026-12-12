@@ -526,7 +526,7 @@ namespace Tests.DataProvider
 			}
 			finally
 			{
-				conn.GetTable<ALLTYPE>().Delete(p => p.ID > maxId);
+				DeleteAllTypesAbove(conn, maxId);
 			}
 		}
 
@@ -573,7 +573,33 @@ namespace Tests.DataProvider
 			}
 			finally
 			{
-				await conn.GetTable<ALLTYPE>().DeleteAsync(p => p.ID > maxId);
+				await DeleteAllTypesAboveAsync(conn, maxId);
+			}
+		}
+
+		// A single DELETE of the 100 001 copied rows can fill the DB2 transaction log (SQL0964C) and leave them
+		// all behind, so the cleanup commits in chunks.
+		const int CleanupChunkSize = 10000;
+
+		static void DeleteAllTypesAbove(IDataContext db, int maxId)
+		{
+			var top = db.GetTable<ALLTYPE>().Select(_ => _.ID).Max();
+
+			for (var lo = maxId; lo < top; lo += CleanupChunkSize)
+			{
+				var hi = lo + CleanupChunkSize;
+				db.GetTable<ALLTYPE>().Delete(p => p.ID > lo && p.ID <= hi);
+			}
+		}
+
+		static async Task DeleteAllTypesAboveAsync(IDataContext db, int maxId)
+		{
+			var top = db.GetTable<ALLTYPE>().Select(_ => _.ID).Max();
+
+			for (var lo = maxId; lo < top; lo += CleanupChunkSize)
+			{
+				var hi = lo + CleanupChunkSize;
+				await db.GetTable<ALLTYPE>().DeleteAsync(p => p.ID > lo && p.ID <= hi);
 			}
 		}
 
