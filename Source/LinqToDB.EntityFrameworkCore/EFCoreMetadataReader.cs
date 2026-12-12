@@ -945,30 +945,20 @@ namespace LinqToDB.EntityFrameworkCore
 			return found;
 		}
 
-		private static Sql.ExpressionAttribute ConvertToExpressionAttribute(MemberInfo memberInfo, Expression newExpression, Expression[] parameters)
+		/// <summary>
+		/// Converts EF Core translation into expression template.
+		/// Returns <c>null</c> when translation contains expression, which cannot be represented in template
+		/// (e.g. constant, added by translator), so the member is handled by linq2db itself.
+		/// </summary>
+		private static Sql.ExpressionAttribute? ConvertToExpressionAttribute(MemberInfo memberInfo, Expression newExpression, Expression[] parameters)
 		{
-			string PrepareExpressionText(Expression? expr)
+			string? PrepareExpressionText(Expression? expr)
 			{
 				var idx = -1;
 
 				for (var index = 0; index < parameters.Length; index++)
 				{
-					var param = parameters[index];
-					var found = ReferenceEquals(expr, param);
-					if (!found)
-					{
-						if (param is SqlTransparentExpression transparent)
-						{
-							if (transparent.Expression is ConstantExpression &&
-								expr is SqlConstantExpression)
-							{
-								//found = sqlConstantExpr.Value.Equals(constantExpr.Value);
-								found = true;
-							}
-						}
-					}
-
-					if (found)
+					if (ReferenceEquals(expr, parameters[index]))
 					{
 						idx = index;
 						break;
@@ -993,6 +983,9 @@ namespace LinqToDB.EntityFrameworkCore
 						for (var i = 0; i < sqlFunction.Arguments.Count; i++)
 						{
 							var paramText = PrepareExpressionText(sqlFunction.Arguments[i]);
+							if (paramText == null)
+								return null;
+
 							if (i > 0)
 								text += ", ";
 							text += paramText;
@@ -1006,30 +999,37 @@ namespace LinqToDB.EntityFrameworkCore
 
 				// https://github.com/npgsql/efcore.pg/blob/main/src/EFCore.PG/Query/Expressions/Internal/PgBinaryExpression.cs
 #if EF31
-				if (newExpression.GetType().GetProperty("Left") != null &&
-				    newExpression.GetType().GetProperty("Right") != null &&
-				    newExpression.GetType().GetProperty("Operator") != null)
+				if (expr != null &&
+				    expr.GetType().GetProperty("Left") != null &&
+				    expr.GetType().GetProperty("Right") != null &&
+				    expr.GetType().GetProperty("Operator") != null)
 				{
 					// Handling NpgSql's CustomBinaryExpression
 
-					var left = newExpression.GetType().GetProperty("Left")?.GetValue(newExpression) as Expression;
-					var right = newExpression.GetType().GetProperty("Right")?.GetValue(newExpression) as Expression;
+					var left = expr.GetType().GetProperty("Left")?.GetValue(expr) as Expression;
+					var right = expr.GetType().GetProperty("Right")?.GetValue(expr) as Expression;
 
-					var operand = newExpression.GetType().GetProperty("Operator")?.GetValue(newExpression) as string;
+					var operand = expr.GetType().GetProperty("Operator")?.GetValue(expr) as string;
 
-					var text = $"{PrepareExpressionText(left)} {operand} {PrepareExpressionText(right)}";
+					var leftText  = PrepareExpressionText(left);
+					var rightText = PrepareExpressionText(right);
+
+					if (leftText == null || rightText == null || operand == null)
+						return null;
+
+					var text = $"{leftText} {operand} {rightText}";
 
 					return text;
 				}
 #else
-				if (string.Equals(newExpression.GetType().Name, PgBinaryExpressionName, StringComparison.Ordinal))
+				if (expr != null && string.Equals(expr.GetType().Name, PgBinaryExpressionName, StringComparison.Ordinal))
 				{
 					// Handling Npgsql PgBinaryExpression
 
-					var left  = (Expression)newExpression.GetType().GetProperty("Left")!.GetValue(newExpression)!;
-					var right = (Expression)newExpression.GetType().GetProperty("Right")!.GetValue(newExpression)!;
+					var left  = (Expression)expr.GetType().GetProperty("Left")!.GetValue(expr)!;
+					var right = (Expression)expr.GetType().GetProperty("Right")!.GetValue(expr)!;
 
-					var operand = string.Format(CultureInfo.InvariantCulture, "{0}", newExpression.GetType().GetProperty("OperatorType")!.GetValue(newExpression));
+					var operand = string.Format(CultureInfo.InvariantCulture, "{0}", expr.GetType().GetProperty("OperatorType")!.GetValue(expr));
 
 					var operandExpr = operand switch
 					{
@@ -1073,17 +1073,26 @@ namespace LinqToDB.EntityFrameworkCore
 							operandExpr = "&&"; break;
 					}
 
-					var text = $"{PrepareExpressionText(left)} {operandExpr} {PrepareExpressionText(right)}";
+					var leftText  = PrepareExpressionText(left);
+					var rightText = PrepareExpressionText(right);
+
+					if (leftText == null || rightText == null)
+						return null;
+
+					var text = $"{leftText} {operandExpr} {rightText}";
 
 					return text;
 				}
 #endif
 
-				return "NULL";
+				return null;
 			}
 
 			var converted = UnwrapConverted(newExpression);
 			var expressionText = PrepareExpressionText(converted);
+			if (expressionText == null)
+				return null;
+
 			var result = new Sql.ExpressionAttribute(expressionText)
 			{ ServerSideOnly = true, IsPredicate = memberInfo.GetMemberType() == typeof(bool) };
 
