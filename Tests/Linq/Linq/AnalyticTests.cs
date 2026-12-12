@@ -2426,5 +2426,113 @@ namespace Tests.Linq
 					.ShouldBe(Enumerable.Range(1, partition.Count()).Select(n => (long)n));
 			}
 		}
+
+		[Table]
+		sealed class NullCheckWindowRecord
+		{
+			[PrimaryKey] public int  Id { get; set; }
+			[Column]     public int? N1 { get; set; }
+		}
+
+		static readonly NullCheckWindowRecord[] NullCheckWindowData =
+		[
+			new() { Id = 1, N1 = null },
+			new() { Id = 2, N1 = 5    },
+		];
+
+		// #6621: the IS NOT NULL check holds for the current row only, while the window function beside it reads
+		// every row of its frame. Row 2 passes the check, and the window still sees row 1's NULL.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6621")]
+		public void WindowCountBesideNullCheck([SupportsAnalyticFunctionsContext] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(NullCheckWindowData);
+
+			var result = table
+				.Select(r => new
+				{
+					r.Id,
+					Value = r.N1 != null && Sql.Ext.Count(r.N1 == null ? (int?)1 : null)
+						.Over()
+						.ToValue() > 0 ? 1 : 0,
+				})
+				.ToList();
+
+			result
+				.OrderBy(r => r.Id)
+				.Select(r => r.Value)
+				.ShouldBe([0, 1]);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6621")]
+		public void WindowSumBesideNullCheck([SupportsAnalyticFunctionsContext] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(NullCheckWindowData);
+
+			var result = table
+				.Select(r => new
+				{
+					r.Id,
+					Value = r.N1 != null && Sql.Ext.Sum(r.N1 ?? 100)
+						.Over()
+						.ToValue() > 100 ? 1 : 0,
+				})
+				.ToList();
+
+			// 100 for row 1's NULL plus 5
+			result
+				.OrderBy(r => r.Id)
+				.Select(r => r.Value)
+				.ShouldBe([0, 1]);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6621")]
+		public void WindowPartitionByBesideNullCheck([SupportsAnalyticFunctionsContext] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(NullCheckWindowData);
+
+			var result = table
+				.Select(r => new
+				{
+					r.Id,
+					Value = r.N1 != null && Sql.Ext.Count(r.Id)
+						.Over()
+						.PartitionBy(r.N1 == null ? 1 : 0)
+						.ToValue() == 1 ? 1 : 0,
+				})
+				.ToList();
+
+			// one row in each partition
+			result
+				.OrderBy(r => r.Id)
+				.Select(r => r.Value)
+				.ShouldBe([0, 1]);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6621")]
+		public void WindowOrderByNullsLastBesideNullCheck([SupportsAnalyticFunctionsContext] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(NullCheckWindowData);
+
+			var result = table
+				.Select(r => new
+				{
+					r.Id,
+					Value = r.N1 != null && Sql.Ext.RowNumber()
+						.Over()
+						.OrderBy(r.N1, Sql.NullsPosition.Last)
+						.ToValue() == 1 ? 1 : 0,
+				})
+				.ToList();
+
+			// NULLS LAST puts row 2 first, whatever the provider's natural NULL ordering
+			result
+				.OrderBy(r => r.Id)
+				.Select(r => r.Value)
+				.ShouldBe([0, 1]);
+		}
 	}
 }
