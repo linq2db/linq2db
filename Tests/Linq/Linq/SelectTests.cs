@@ -2903,5 +2903,30 @@ namespace Tests.Linq
 
 			AreEqual(expected, result);
 		}
+
+		// Range variables become table aliases. Informix rejects these words there unless they are quoted.
+		[Test]
+		public void KeywordRangeVariables([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from error in db.Parent
+				join account in db.Child on error.ParentID equals account.ParentID
+				join document in db.Child
+					.Select(c => new { c.ParentID })
+					.Distinct() on account.ParentID equals document.ParentID
+				where error.ParentID > 1 && document.ParentID < 5
+				orderby error.ParentID, account.ChildID
+				select new
+				{
+					error.ParentID,
+					account.ChildID,
+					Document = document.ParentID,
+					IsFirst  = account.ChildID == error.ParentID * 10 + 1 ? 1 : 0,
+				};
+
+			AssertQuery(query);
+		}
 	}
 }
