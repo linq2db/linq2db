@@ -128,6 +128,15 @@ LinqToDB.Internal.DataProvider.PostgreSQL.PostgreSQLMappingSchema.PostgreSQL11Ma
 LinqToDB.Internal.DataProvider.PostgreSQL.PostgreSQLMappingSchema.PostgreSQL11MappingSchema.PostgreSQL11MappingSchema() -> void
 LinqToDB.Internal.DataProvider.PostgreSQL.PostgreSQLMappingSchema.PostgreSQL12MappingSchema
 LinqToDB.Internal.DataProvider.PostgreSQL.PostgreSQLMappingSchema.PostgreSQL12MappingSchema.PostgreSQL12MappingSchema() -> void
+const LinqToDB.DataProvider.Oracle.OracleHints.ForUpdate = "FOR UPDATE" -> string!
+const LinqToDB.DataProvider.Oracle.OracleHints.NoWait = "NOWAIT" -> string!
+const LinqToDB.DataProvider.Oracle.OracleHints.SkipLocked = "SKIP LOCKED" -> string!
+static LinqToDB.DataProvider.Oracle.OracleHints.Wait(int seconds) -> string!
+override LinqToDB.Internal.DataProvider.Oracle.OracleSqlBuilderBase.BuildSubQueryExtensions(LinqToDB.Internal.SqlQuery.SqlStatement! statement) -> void
+static LinqToDB.DataProvider.Oracle.OracleHints.ForUpdateHint<TSource>(this LinqToDB.DataProvider.Oracle.IOracleSpecificQueryable<TSource>! source, params System.Linq.Expressions.Expression<System.Func<TSource, object?>!>![]! columns) -> LinqToDB.DataProvider.Oracle.IOracleSpecificQueryable<TSource>!
+static LinqToDB.DataProvider.Oracle.OracleHints.ForUpdateNoWaitHint<TSource>(this LinqToDB.DataProvider.Oracle.IOracleSpecificQueryable<TSource>! source, params System.Linq.Expressions.Expression<System.Func<TSource, object?>!>![]! columns) -> LinqToDB.DataProvider.Oracle.IOracleSpecificQueryable<TSource>!
+static LinqToDB.DataProvider.Oracle.OracleHints.ForUpdateSkipLockedHint<TSource>(this LinqToDB.DataProvider.Oracle.IOracleSpecificQueryable<TSource>! source, params System.Linq.Expressions.Expression<System.Func<TSource, object?>!>![]! columns) -> LinqToDB.DataProvider.Oracle.IOracleSpecificQueryable<TSource>!
+static LinqToDB.DataProvider.Oracle.OracleHints.ForUpdateWaitHint<TSource>(this LinqToDB.DataProvider.Oracle.IOracleSpecificQueryable<TSource>! source, int seconds, params System.Linq.Expressions.Expression<System.Func<TSource, object?>!>![]! columns) -> LinqToDB.DataProvider.Oracle.IOracleSpecificQueryable<TSource>!
 LinqToDB.Internal.SqlProvider.SqlProviderFlags.IsMultiStatementBatchConnectionDependent.get -> bool
 LinqToDB.Internal.SqlProvider.SqlProviderFlags.IsMultiStatementBatchConnectionDependent.set -> void
 LinqToDB.Internal.SqlProvider.SqlProviderFlags.IsFromRequiredForSubQueryColumn.get -> bool
@@ -257,3 +266,13 @@ static LinqToDB.DataOptionsExtensions.WithEagerLoadingIsolationLevel(this LinqTo
 static LinqToDB.DataOptionsExtensions.WithEagerLoadingTransaction(this LinqToDB.LinqOptions! options, bool useEagerLoadingTransaction) -> LinqToDB.LinqOptions!
 const LinqToDB.Internal.Common.ErrorHelper.Error_DistinctByOrderingInCte = "DistinctBy cannot use an ordering inside a CTE body; order after AsCte() instead." -> string!
 static readonly LinqToDB.Internal.Reflection.Methods.System.Convert_ObjectToString -> System.Reflection.MethodInfo!
+
+const LinqToDB.Internal.Common.ErrorHelper.Oracle.Error_ForUpdateNestedQuery = "Oracle FOR UPDATE is only supported on the outermost SELECT, not in nested queries, CTE bodies or set operations." -> string!
+const LinqToDB.Internal.Common.ErrorHelper.Oracle.Error_ForUpdateUnsupportedHint = "Oracle only supports FOR UPDATE subquery hints." -> string!
+const LinqToDB.Internal.Common.ErrorHelper.Oracle.Error_ForUpdateHintParameters = "Oracle subquery hints cannot take hint parameters: pass the FOR UPDATE clause to SubQueryHint(string) or use an OracleHints.ForUpdate*Hint method." -> string!
+const LinqToDB.Internal.Common.ErrorHelper.Oracle.Error_ForUpdateMultipleClauses = "Oracle SELECT supports only one FOR UPDATE clause." -> string!
+const LinqToDB.Internal.Common.ErrorHelper.Oracle.Error_ForUpdateAggregation = "Oracle FOR UPDATE cannot be used with DISTINCT, grouping or aggregate queries." -> string!
+const LinqToDB.Internal.Common.ErrorHelper.Oracle.Error_ForUpdateSkipLockedLimit = "Oracle FOR UPDATE SKIP LOCKED cannot be combined with row limiting (Take, First or Single): Oracle limits candidates before skipping locked rows." -> string!
+const LinqToDB.Internal.Common.ErrorHelper.Oracle.Error_ForUpdateLimit = "Oracle FOR UPDATE cannot be combined with Skip or ordered row limiting." -> string!
+const LinqToDB.Internal.Common.ErrorHelper.Oracle.Error_ForUpdateWindowLimit = "Oracle FOR UPDATE cannot be combined with row limiting in a query with window functions: ROWNUM limits the rows before they are computed." -> string!
+const LinqToDB.Internal.Common.ErrorHelper.Oracle.Error_ForUpdateColumns = "Oracle FOR UPDATE OF requires mapped column selectors." -> string!

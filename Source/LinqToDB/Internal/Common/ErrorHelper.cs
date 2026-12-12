@@ -177,6 +177,25 @@
 
 		public static class Oracle
 		{
+			/// <summary>Oracle row-locking validation error.</summary>
+			public const string Error_ForUpdateNestedQuery     = "Oracle FOR UPDATE is only supported on the outermost SELECT, not in nested queries, CTE bodies or set operations.";
+			/// <summary>Oracle row-locking validation error.</summary>
+			public const string Error_ForUpdateUnsupportedHint = "Oracle only supports FOR UPDATE subquery hints.";
+			/// <summary>Oracle row-locking validation error.</summary>
+			public const string Error_ForUpdateHintParameters  = "Oracle subquery hints cannot take hint parameters: pass the FOR UPDATE clause to SubQueryHint(string) or use an OracleHints.ForUpdate*Hint method.";
+			/// <summary>Oracle row-locking validation error.</summary>
+			public const string Error_ForUpdateMultipleClauses = "Oracle SELECT supports only one FOR UPDATE clause.";
+			/// <summary>Oracle row-locking validation error.</summary>
+			public const string Error_ForUpdateAggregation     = "Oracle FOR UPDATE cannot be used with DISTINCT, grouping or aggregate queries.";
+			/// <summary>Oracle row-locking validation error.</summary>
+			public const string Error_ForUpdateSkipLockedLimit = "Oracle FOR UPDATE SKIP LOCKED cannot be combined with row limiting (Take, First or Single): Oracle limits candidates before skipping locked rows.";
+			/// <summary>Oracle row-locking validation error.</summary>
+			public const string Error_ForUpdateLimit           = "Oracle FOR UPDATE cannot be combined with Skip or ordered row limiting.";
+			/// <summary>Oracle row-locking validation error.</summary>
+			public const string Error_ForUpdateWindowLimit     = "Oracle FOR UPDATE cannot be combined with row limiting in a query with window functions: ROWNUM limits the rows before they are computed.";
+			/// <summary>Oracle row-locking validation error.</summary>
+			public const string Error_ForUpdateColumns         = "Oracle FOR UPDATE OF requires mapped column selectors.";
+
 			public const string Error_ColumnSubqueryShouldNotContainParentIsNotNull = "Column expression should not contain parent's IS NOT NULL condition.";
 		}
 
