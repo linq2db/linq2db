@@ -270,6 +270,46 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
+		[Table]
+		sealed class NullablePair
+		{
+			[PrimaryKey] public int  Id { get; set; }
+			[Column    ] public int? A  { get; set; }
+			[Column    ] public int? B  { get; set; }
+		}
+
+		private static readonly NullablePair[] NullablePairs =
+			(
+				from a in new int?[] { null, 1, 2 }
+				from b in new int?[] { null, 1, 2 }
+				select new NullablePair { Id = (a ?? 0) * 10 + (b ?? 0), A = a, B = b }
+			).ToArray();
+
+		// A < B is false and !(A >= B) is true when an operand is null, so one cannot stand in for the other
+		[Test]
+		public void ComparisonBesideNegatedOpposite([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var pairs = db.CreateLocalTable(NullablePairs);
+
+			AssertQuery(pairs.Where(r => r.A < r.B || !(r.A >= r.B)));
+			AssertQuery(pairs.Where(r => !(r.A >= r.B) || r.A < r.B));
+			AssertQuery(pairs.Where(r => r.A < r.B && !(r.A >= r.B)));
+			AssertQuery(pairs.Where(r => !(r.A >= r.B) && r.A < r.B));
+		}
+
+		[Test]
+		public void ComparisonBesideNegatedOppositeWithSwappedOperands([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var pairs = db.CreateLocalTable(NullablePairs);
+
+			AssertQuery(pairs.Where(r => r.B > r.A || !(r.A >= r.B)));
+			AssertQuery(pairs.Where(r => !(r.A >= r.B) || r.B > r.A));
+			AssertQuery(pairs.Where(r => r.B > r.A && !(r.A >= r.B)));
+			AssertQuery(pairs.Where(r => !(r.A >= r.B) && r.B > r.A));
+		}
+
 		public class Src
 		{
 			public int     Id     { get; set; }
