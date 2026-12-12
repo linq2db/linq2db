@@ -947,7 +947,7 @@ namespace LinqToDB.EntityFrameworkCore
 
 		/// <summary>
 		/// Converts EF Core translation into expression template.
-		/// Returns <c>null</c> when translation contains expression, which cannot be represented in template
+		/// Returns <see langword="null"/> when translation contains expression, which cannot be represented in template
 		/// (e.g. constant, added by translator), so the member is handled by linq2db itself.
 		/// </summary>
 		private static Sql.ExpressionAttribute? ConvertToExpressionAttribute(MemberInfo memberInfo, Expression newExpression, Expression[] parameters)
@@ -1009,12 +1009,13 @@ namespace LinqToDB.EntityFrameworkCore
 					var left = expr.GetType().GetProperty("Left")?.GetValue(expr) as Expression;
 					var right = expr.GetType().GetProperty("Right")?.GetValue(expr) as Expression;
 
-					var operand = expr.GetType().GetProperty("Operator")?.GetValue(expr) as string;
+					if (expr.GetType().GetProperty("Operator")?.GetValue(expr) is not string operand)
+						return null;
 
 					var leftText  = PrepareExpressionText(left);
 					var rightText = PrepareExpressionText(right);
 
-					if (leftText == null || rightText == null || operand == null)
+					if (leftText == null || rightText == null)
 						return null;
 
 					var text = $"{leftText} {operand} {rightText}";
