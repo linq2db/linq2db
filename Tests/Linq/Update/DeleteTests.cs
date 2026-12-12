@@ -10,6 +10,8 @@ using LinqToDB.Mapping;
 
 using NUnit.Framework;
 
+using Shouldly;
+
 using Tests.Model;
 
 #region ReSharper disable
@@ -704,6 +706,84 @@ namespace Tests.xUpdate
 
 				var rows = db.Delete(query);
 			}
+		}
+
+		[Table]
+		sealed class DeleteKeylessTarget
+		{
+			[Column] public int     Id   { get; set; }
+			[Column] public string? Name { get; set; }
+		}
+
+		// A DELETE over a join removes each target row through a copy of the table, matched on every column of a keyless
+		// target, NULLs included, under every CompareNulls mode: Id 1 with a NULL is deleted, its twin that differs only by
+		// that NULL is kept, and so is the row without a parent. YDB is left out: it needs a primary key on every table, and
+		// this target must have none.
+		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedDelete)]
+		public void DeleteJoinedKeylessTargetRowWithNull([DataSources(TestProvName.AllYdb)] string context, [Values] CompareNulls compareNulls)
+		{
+			using var db      = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+			using var targets = db.CreateLocalTable(
+			[
+				new DeleteKeylessTarget { Id = 1,   Name = null },
+				new DeleteKeylessTarget { Id = 1,   Name = "B"  },
+				new DeleteKeylessTarget { Id = 100, Name = null },
+			]);
+
+			var query =
+				from t in targets
+				from p in db.Parent.InnerJoin(p => p.ParentID == t.Id)
+				where t.Name == null
+				select t;
+
+			query.Delete();
+
+			var records = targets
+				.ToList()
+				.Select(t => $"{t.Id}:{t.Name ?? "-"}")
+				.OrderBy(t => t, StringComparer.Ordinal)
+				.ToArray();
+
+			records.ShouldBe(["100:-", "1:B"]);
+		}
+
+		[Table]
+		sealed class DeleteAllNullableTarget
+		{
+			[Column] public int?    Id   { get; set; }
+			[Column] public string? Name { get; set; }
+		}
+
+		// The target on the NULL-extended side of a LEFT JOIN, every column nullable: parent 1 finds its row, which is
+		// deleted; the other parents find none, and the all-NULL row must not stand in for that missing row. YDB is left
+		// out, as above; Sybase refuses a DELETE from the inner table of an outer join.
+		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedDelete)]
+		[ThrowsForProvider("AdoNetCore.AseClient.AseException", ProviderName.SybaseManaged, ErrorMessage = "inner table of an outerjoin")]
+		public void DeleteOuterJoinedKeylessTargetKeepsAllNullRow([DataSources(TestProvName.AllYdb)] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var targets = db.CreateLocalTable(
+			[
+				new DeleteAllNullableTarget { Id = null, Name = null },
+				new DeleteAllNullableTarget { Id = 1,    Name = "B"  },
+			]);
+
+			var query =
+				from p in db.Parent
+				from t in targets.LeftJoin(t => t.Id == p.ParentID)
+				where p.ParentID == 1 || p.ParentID == 2
+				select t;
+
+			query.Delete();
+
+			var records = targets
+				.ToList()
+				.Select(t => $"{t.Id?.ToString() ?? "-"}:{t.Name ?? "-"}")
+				.ToArray();
+
+			records.ShouldBe(["-:-"]);
 		}
 
 		[Table]

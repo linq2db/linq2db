@@ -65,7 +65,6 @@ namespace Tests.xUpdate
 			records[2].LastName.ShouldBe("ThirdFairy");
 		}
 
-		[ActiveIssue(6241, Configurations = [TestProvName.AllOracle11], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}\"ThirdTooth\"{1}but was")]
 		[Test]
 		public void UpdateFromSubqueryRowCorrelatedValuesKeepsUnmatched([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle, TestProvName.AllPostgreSQL95Plus, TestProvName.AllInformix, TestProvName.AllFirebird5Plus)] string context)
 		{
@@ -106,6 +105,132 @@ namespace Tests.xUpdate
 			records[2].LastName.ShouldBe("ThirdFairy");
 		}
 
+		// Row values that are NULL whenever the LEFT JOIN finds no row keep the correlated SET subquery (no WHERE EXISTS).
+		// PostgreSQL 9.5+ (multi-column UPDATE ... = (SELECT ...))
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6421")]
+		public void UpdateFromSubqueryRowNullPropagatingValuesKeepFold([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle, TestProvName.AllPostgreSQL95Plus, TestProvName.AllInformix, TestProvName.AllFirebird5Plus)] string context)
+		{
+			using var db          = GetDataContext(context);
+			using var sourceTable = db.CreateLocalTable(
+			[
+				new UpdateSubquerySourceTable { Id = 1, FirstName = "FirstTooth",  LastName = "FirstFairy"  },
+				new UpdateSubquerySourceTable { Id = 2, FirstName = "SecondTooth", LastName = "SecondFairy" },
+				new UpdateSubquerySourceTable { Id = 3, FirstName = "ThirdTooth",  LastName = "ThirdFairy"  },
+			]);
+
+			sourceTable
+				.Where(x => x.Id == 1 || x.Id == 3)
+				.Set(
+					x => Sql.Row(x.FirstName, x.LastName),
+					x => (
+						from s in db.SelectQuery(() => 1)
+						from canChange in sourceTable
+							.Where(t => t.Id == x.Id + 1)
+							.DefaultIfEmpty()
+						select Sql.Row(canChange.FirstName, canChange.LastName)
+					)
+					.Single())
+				.Update();
+
+			if (context.IsAnyOf(TestProvName.AllOracle))
+				LastQuery!.ShouldNotContain("EXISTS");
+
+			var records = sourceTable
+				.OrderBy(x => x.Id)
+				.ToList()
+				.Select(x => $"{x.FirstName ?? "-"}:{x.LastName ?? "-"}")
+				.ToArray();
+
+			records.ShouldBe(["SecondTooth:SecondFairy", "SecondTooth:SecondFairy", "-:-"]);
+		}
+
+		// A row read from a query of its own (not flattened: its inner join is not on a key) beside a LEFT JOIN setter
+		// reads no joined source, so it does not move the UPDATE to WHERE EXISTS on Oracle and DB2, which reach that check
+		// through their row SET (RowFeature.Update).
+		// PostgreSQL 9.5+ (multi-column UPDATE ... = (SELECT ...)); DB2 for its row SET.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6421")]
+		[ActiveIssue(6639, Configurations = [TestProvName.AllSQLite, TestProvName.AllPostgreSQL95Plus], ErrorType = typeof(LinqToDBException), ErrorMessage = "Table not found for")]
+		public void UpdateFromSubqueryRowFromOwnQueryKeepsFold([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle, TestProvName.AllPostgreSQL95Plus, TestProvName.AllInformix, TestProvName.AllFirebird5Plus, TestProvName.AllDB2)] string context)
+		{
+			using var db          = GetDataContext(context);
+			using var diagnostics = db.CreateLocalTable(
+			[
+				new UpdateRowDiagnostic { Id = 1, Field1 = 1, Field2 = 2, ErrorMessage = "e1" },
+				new UpdateRowDiagnostic { Id = 2, Field1 = 2, Field2 = 3, ErrorMessage = "e2" },
+				new UpdateRowDiagnostic { Id = 3, Field1 = 3, Field2 = 4, ErrorMessage = "e3" },
+			]);
+
+			var query =
+				from d in diagnostics
+				from next in diagnostics.LeftJoin(n => n.Id == d.Id + 1)
+				where d.Id == 1 || d.Id == 3
+				select new { d, next };
+
+			query
+				.Set(
+					r => Sql.Row(r.d.Field1, r.d.Field2),
+					r => (
+						from s in diagnostics
+						from m in diagnostics.LeftJoin(m => m.Field1 == s.Field2)
+						where s.Id == r.d.Id
+						select Sql.Row(s.Field2, m.Field2)
+					)
+					.Single())
+				.Set(r => r.d.ErrorMessage, r => r.next.ErrorMessage)
+				.Update();
+
+			if (context.IsAnyOf(TestProvName.AllOracle, TestProvName.AllDB2))
+				LastQuery!.ShouldNotContain("EXISTS");
+
+			var records = diagnostics
+				.OrderBy(d => d.Id)
+				.ToList()
+				.Select(d => $"{d.Field1}:{d.Field2?.ToString() ?? "-"}:{d.ErrorMessage ?? "-"}")
+				.ToArray();
+
+			records.ShouldBe(["2:3:e2", "2:3:e2", "4:-:-"]);
+		}
+
+		// #5413's own shape: the fallback reads a FROM-less source, which always has a row, so the statement keeps its
+		// simple form.
+		// PostgreSQL 9.5+ (multi-column UPDATE ... = (SELECT ...))
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5413")]
+		public void UpdateFromSubqueryRowFromLessSourceKeepsShape([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle, TestProvName.AllPostgreSQL95Plus, TestProvName.AllInformix, TestProvName.AllFirebird5Plus)] string context)
+		{
+			using var db          = GetDataContext(context);
+			using var sourceTable = db.CreateLocalTable(
+			[
+				new UpdateSubquerySourceTable { Id = 1, FirstName = "FirstTooth",  LastName = "FirstFairy"  },
+				new UpdateSubquerySourceTable { Id = 2, FirstName = "SecondTooth", LastName = "SecondFairy" },
+				new UpdateSubquerySourceTable { Id = 3, FirstName = "ThirdTooth",  LastName = "ThirdFairy"  },
+			]);
+
+			sourceTable
+				.Where(x => x.Id == 1 || x.Id == 3)
+				.Set(
+					x => Sql.Row(x.FirstName, x.LastName),
+					x => (
+						from start in db.SelectQuery(() => 1)
+						from canChange in db
+							.SelectQuery(() => x.Id > 2)
+							.DefaultIfEmpty()
+						select Sql.Row(canChange ? "Tooth" : x.FirstName, canChange ? "Fairy" : x.LastName)
+					)
+					.Single())
+				.Update();
+
+			if (context.IsAnyOf(TestProvName.AllOracle, TestProvName.AllFirebird5Plus))
+				LastQuery!.ShouldNotContain("EXISTS");
+
+			var records = sourceTable
+				.OrderBy(x => x.Id)
+				.ToList()
+				.Select(x => $"{x.FirstName}:{x.LastName}")
+				.ToArray();
+
+			records.ShouldBe(["FirstTooth:FirstFairy", "SecondTooth:SecondFairy", "Tooth:Fairy"]);
+		}
+
 		[Test]
 		public void UpdateFromSubqueryRowMixedIndependentAndDependent([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllInformix, TestProvName.AllFirebird5Plus)] string context)
 		{
@@ -133,6 +258,10 @@ namespace Tests.xUpdate
 				.Update();
 
 			affectedCount.ShouldBe(1);
+
+			// the literal stays outside the correlated SET subquery, so it does not move the UPDATE to WHERE EXISTS
+			if (context.IsAnyOf(TestProvName.AllOracle))
+				LastQuery!.ShouldNotContain("EXISTS");
 
 			var records = sourceTable.OrderBy(x => x.Id).ToList();
 
@@ -693,10 +822,8 @@ namespace Tests.xUpdate
 				.ShouldBe(["1:1:False:True:-", "2:2:True:False:Duplicate found", "3:3:False:True:-"]);
 		}
 
-		// PostgreSQL 9.5+ (multi-column UPDATE ... = (SELECT ...)); Informix stores NULL instead of the setter's value for a row
-		// without a match, with and without this fix.
+		// PostgreSQL 9.5+ (multi-column UPDATE ... = (SELECT ...))
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
-		[ActiveIssue(6421, Configuration = ProviderName.InformixDB2, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "Cannot insert a null")]
 		public void UpdateFromSubqueryRowSelectQueryUsedTwiceIsNotCopied([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL95Plus, TestProvName.AllInformix, TestProvName.AllFirebird5Plus)] string context)
 		{
 			using var db      = GetDataContext(context);

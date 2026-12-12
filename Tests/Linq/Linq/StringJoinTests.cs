@@ -56,6 +56,9 @@ namespace Tests.Linq
 
 			[Association(ThisKey = nameof(Id), OtherKey = nameof(Id), CanBeNull = true)]
 			public List<SampleClass> Children { get; set; } = null!;
+
+			[Association(ThisKey = nameof(PK), OtherKey = nameof(Id), CanBeNull = true)]
+			public List<SampleClass> ChildrenByPK { get; set; } = null!;
 		}
 
 		[Test]
@@ -519,6 +522,52 @@ namespace Tests.Linq
 					VarcharValue  = t.Result,
 					NVarcharValue = t.Result
 				});
+		}
+
+		// No row has Id 3, so row 3 has no children: string.Join over nothing is an empty string, not NULL.
+		// Two setters read the result, so it stays a joined subquery instead of being inlined into the setter.
+		[ThrowsCannotBeConverted(TestProvName.AllNativeAccess, TestProvName.AllSqlServer2016Minus, ProviderName.SqlCe, TestProvName.AllInformix, TestProvName.AllSybase)]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ActiveIssue(6641, Configuration = ProviderName.ClickHouseDriver, ErrorTypeName = "ClickHouse.Driver.ClickHouseServerException", ErrorMessage = "Unknown expression")]
+		[ActiveIssue(6641, Configuration = ProviderName.ClickHouseOctonica, ErrorTypeName = "Octonica.ClickHouseClient.Exceptions.ClickHouseServerException", ErrorMessage = "Unknown expression")]
+		[ActiveIssue(6641, Configuration = ProviderName.ClickHouseMySql, ErrorTypeName = "MySqlConnector.MySqlException", ErrorMessage = "Unknown expression")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6421")]
+		public void StringJoinAssociationSubqueryUpdateWithoutChildren([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(
+			[
+				new SampleClass { PK = 1, Id = 2, NotNullableValue = "A", VarcharValue = "old", NVarcharValue = "old" },
+				new SampleClass { PK = 2, Id = 1, NotNullableValue = "B", VarcharValue = "old", NVarcharValue = "old" },
+				new SampleClass { PK = 3, Id = 0, NotNullableValue = "C", VarcharValue = "old", NVarcharValue = "old" },
+			]);
+
+			var query =
+				from t in table
+				select new
+				{
+					t,
+					Result = string.Join(", ", t.ChildrenByPK.Select(c => c.NotNullableValue))
+				};
+
+			query.Update(
+				r => r.t,
+				r => new SampleClass
+				{
+					VarcharValue  = r.Result,
+					NVarcharValue = r.Result
+				});
+
+			var records = table
+				.OrderBy(t => t.PK)
+				.ToList()
+				.Select(t => $"{t.PK}:{t.VarcharValue ?? "-"}:{t.NVarcharValue ?? "-"}")
+				.ToArray();
+
+			// Oracle stores an empty string as NULL
+			var empty = context.IsAnyOf(TestProvName.AllOracle) ? "-" : "";
+
+			records.ShouldBe(["1:B:B", "2:A:A", $"3:{empty}:{empty}"]);
 		}
 
 		#region Issue 5984
