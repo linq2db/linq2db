@@ -1714,7 +1714,8 @@ namespace Tests.Linq
 		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "non-field expression with LATERAL")]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "non-field expression with LATERAL")]
 		public void Select_KeyedQuery_DetailReshapedBeforeTerminalSelect(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+			// Native Access: the key set is a FROM-less UNION ALL, "Query input must contain at least one table or query".
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -2691,7 +2692,7 @@ namespace Tests.Linq
 		// The issue shape: a second Select over the child projection, with a nested collection keyed by a computed member.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
 		public void Select_KeyedQuery_ProjectionChainWithoutKey_NestedComputedKey(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true)] string context)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.KeyedQuery));
 			using var tp = db.CreateLocalTable(PkParent.Data);
@@ -2719,7 +2720,7 @@ namespace Tests.Linq
 		// The same chain without a nested collection: the terminal Select still reads a row that lacks the key.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
 		public void Select_KeyedQuery_ProjectionChainWithoutKey(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true)] string context)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.KeyedQuery));
 			using var tp = db.CreateLocalTable(PkParent.Data);
@@ -2748,7 +2749,7 @@ namespace Tests.Linq
 		// Distinct over a projection that drops the key is per parent, as under the Default strategy.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
 		public void Select_KeyedQuery_DistinctProjectionWithoutKey(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context,
+			[DataSources(true)] string context,
 			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
@@ -2776,7 +2777,7 @@ namespace Tests.Linq
 		// Distinct as the last operator of a projection that drops the key.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
 		public void Select_KeyedQuery_DistinctLastWithoutKey(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context,
+			[DataSources(true)] string context,
 			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
@@ -2803,7 +2804,7 @@ namespace Tests.Linq
 		// Distinct over a projection without the key, then a nested collection keyed by a projected column.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
 		public void Select_KeyedQuery_DistinctProjectionWithoutKey_NestedCollection(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context,
+			[DataSources(true)] string context,
 			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
@@ -2842,7 +2843,8 @@ namespace Tests.Linq
 			ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "must be reducible node")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
 		public void Select_CteUnion_FallbackToKeyed_ProjectionChainWithoutKey(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+			// Native Access: the key set is a FROM-less UNION ALL, "Query input must contain at least one table or query".
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
 			using var tp = db.CreateLocalTable(PkParent.Data);
@@ -2881,7 +2883,8 @@ namespace Tests.Linq
 		[ThrowsForProvider("Octonica.ClickHouseClient.Exceptions.ClickHouseServerException", ProviderName.ClickHouseOctonica, ErrorMessage = "Correlated subqueries in join expression are not supported")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
 		public void Select_KeyedQuery_KeyInSubqueryOverOtherTable(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+			// Native Access: syntax error at the EXISTS subquery, under Default too.
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.KeyedQuery));
 			using var tp = db.CreateLocalTable(PkParent.Data);
@@ -2912,7 +2915,8 @@ namespace Tests.Linq
 		[ThrowsForProvider("Octonica.ClickHouseClient.Exceptions.ClickHouseServerException", ProviderName.ClickHouseOctonica, ErrorMessage = "Correlated subqueries in join expression are not supported")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
 		public void Select_KeyedQuery_KeyInSubqueryOverSameTable(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+			// Native Access: syntax error at the EXISTS subquery, under Default too.
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.KeyedQuery));
 			using var tp = db.CreateLocalTable(PkParent.Data);
@@ -2938,7 +2942,7 @@ namespace Tests.Linq
 		// The key is reached through an association of the child row.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
 		public void Select_KeyedQuery_KeyThroughAssociation(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true)] string context)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.KeyedQuery));
 			using var tp = db.CreateLocalTable(PkParent.Data);
@@ -2963,7 +2967,8 @@ namespace Tests.Linq
 		// A second equality with the parent key (here inside an OR) must stay correlated to its own parent.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
 		public void Select_KeyedQuery_SecondKeyEqualityInOr_Chain(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context,
+			// Native Access: the key set is a FROM-less UNION ALL, "Query input must contain at least one table or query".
+			[DataSources(true, TestProvName.AllNativeAccess)] string context,
 			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
@@ -2989,7 +2994,8 @@ namespace Tests.Linq
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
 		public void Select_KeyedQuery_SecondKeyEqualityInOr_Single(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context,
+			// Native Access: the key set is a FROM-less UNION ALL, "Query input must contain at least one table or query".
+			[DataSources(true, TestProvName.AllNativeAccess)] string context,
 			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
@@ -3020,7 +3026,8 @@ namespace Tests.Linq
 		[ThrowsForProvider("Octonica.ClickHouseClient.Exceptions.ClickHouseServerException", ProviderName.ClickHouseOctonica, ErrorMessage = "Correlated subqueries in join expression are not supported")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
 		public void Select_KeyedQuery_SubqueryRepeatsKey_Chain(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context,
+			// Native Access: syntax error at the EXISTS subquery, under Default too.
+			[DataSources(true, TestProvName.AllNativeAccess)] string context,
 			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
@@ -3052,7 +3059,8 @@ namespace Tests.Linq
 		[ThrowsForProvider("Octonica.ClickHouseClient.Exceptions.ClickHouseServerException", ProviderName.ClickHouseOctonica, ErrorMessage = "Correlated subqueries in join expression are not supported")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
 		public void Select_KeyedQuery_SubqueryRepeatsKey_Single(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context,
+			// Native Access: syntax error at the EXISTS subquery, under Default too.
+			[DataSources(true, TestProvName.AllNativeAccess)] string context,
 			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
@@ -3079,7 +3087,8 @@ namespace Tests.Linq
 		// A second equality with the parent key in a Where above the projection, on a projected member.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
 		public void Select_KeyedQuery_SecondKeyEqualityAboveProjection(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context,
+			// Native Access: the key set is a FROM-less UNION ALL, "Query input must contain at least one table or query".
+			[DataSources(true, TestProvName.AllNativeAccess)] string context,
 			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
@@ -3107,7 +3116,7 @@ namespace Tests.Linq
 		// The key is read through a cast to an interface the child implements.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
 		public void Select_KeyedQuery_KeyThroughInterfaceCast(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context,
+			[DataSources(true)] string context,
 			[Values] bool chain)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.KeyedQuery));
@@ -3144,7 +3153,8 @@ namespace Tests.Linq
 		// The single key equality under a negation: the rows it admits are not the parent's own.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
 		public void Select_KeyedQuery_NegatedKeyEquality(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context,
+			// Native Access: the key set is a FROM-less UNION ALL, "Query input must contain at least one table or query".
+			[DataSources(true, TestProvName.AllNativeAccess)] string context,
 			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy,
 			[Values] bool chain)
 		{
@@ -3184,7 +3194,8 @@ namespace Tests.Linq
 		// The single key equality in one branch of a conditional: children with Id <= 20 belong to every parent.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
 		public void Select_KeyedQuery_KeyEqualityInConditional(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context,
+			// Native Access: the key set is a FROM-less UNION ALL, "Query input must contain at least one table or query".
+			[DataSources(true, TestProvName.AllNativeAccess)] string context,
 			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy,
 			[Values] bool chain)
 		{
@@ -3230,7 +3241,8 @@ namespace Tests.Linq
 		[ThrowsForProvider("Octonica.ClickHouseClient.Exceptions.ClickHouseServerException", ProviderName.ClickHouseOctonica, ErrorMessage = "Correlated subqueries in join expression are not supported")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
 		public void Select_KeyedQuery_KeyEqualityInsideAll(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context,
+			// Native Access: syntax error at the EXISTS subquery, under Default too.
+			[DataSources(true, TestProvName.AllNativeAccess)] string context,
 			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy,
 			[Values] bool chain)
 		{
@@ -3275,7 +3287,7 @@ namespace Tests.Linq
 		// Control: the key filter comes after a projection that keeps the key column.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
 		public void Select_KeyedQuery_KeyFilterAfterProjection(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true)] string context)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.KeyedQuery));
 			using var tp = db.CreateLocalTable(PkParent.Data);
@@ -3299,10 +3311,12 @@ namespace Tests.Linq
 		}
 
 		// An aggregate over a constant group: the key cannot be a column of an aggregated query.
-		// Runs where the correlated child is supported: SQLite cannot convert it under either strategy.
+		// The gated providers refuse the query under either strategy.
 		[Test]
+		[ThrowsCannotBeConverted(TestProvName.AllSQLite, TestProvName.AllSybase, TestProvName.AllNativeAccess)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.Error_GroupGuard)]
 		public void Select_KeyedQuery_AggregateOverConstantGroup(
-			[IncludeDataSources(true, TestProvName.AllSqlServer2019Plus, TestProvName.AllPostgreSQL15Plus)] string context,
+			[DataSources(true)] string context,
 			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
@@ -3330,7 +3344,8 @@ namespace Tests.Linq
 		// A childless parent gets exactly one default row.
 		[Test]
 		public void Select_KeyedQuery_DefaultIfEmptyOverFilter(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context,
+			// Native Access: the key set is a FROM-less UNION ALL, "Query input must contain at least one table or query".
+			[DataSources(true, TestProvName.AllNativeAccess)] string context,
 			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
@@ -3358,7 +3373,8 @@ namespace Tests.Linq
 		// The same with the entity as the element: the default row is a null entity.
 		[Test]
 		public void Select_KeyedQuery_DefaultIfEmptyEntityOverFilter(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context,
+			// Native Access: the key set is a FROM-less UNION ALL, "Query input must contain at least one table or query".
+			[DataSources(true, TestProvName.AllNativeAccess)] string context,
 			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
@@ -3382,41 +3398,69 @@ namespace Tests.Linq
 				.ShouldBe(["1=null", "2=null", "3=30,31,32", "4=40,41,42,43"]);
 		}
 
-		// A RIGHT or FULL join above the key filter adds rows that have no filtered row:
+		// A RIGHT join above the key filter adds rows that have no filtered row:
 		// every parent sees all 10 grandchildren, its own children are the matched ones.
-		// Runs where the correlated child is supported: SQLite returns only the matched rows under either strategy (linq2db#6538).
+		// The gated providers return only the matched rows under either strategy.
 		[Test]
-		public void Select_KeyedQuery_RowAddingJoinOverFilter(
-			[IncludeDataSources(true, TestProvName.AllSqlServer2019Plus, TestProvName.AllPostgreSQL15Plus)] string context,
-			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy,
-			[Values] bool full)
+		[ActiveIssue(6538,
+			Configurations = [TestProvName.AllSQLite, TestProvName.AllClickHouse, TestProvName.AllSybase],
+			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}1=1/10{1}but was")]
+		public void Select_KeyedQuery_RightJoinOverFilter(
+			// Native Access: the matched rows only under Default (#6538), "Query input must contain at least one table or query" under KeyedQuery.
+			[DataSources(true, TestProvName.AllNativeAccess)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
 			using var tp = db.CreateLocalTable(PkParent.Data);
 			using var tc = db.CreateLocalTable(PkChild.Data);
 			using var tg = db.CreateLocalTable(PkGrandChild.Data);
 
-			var result = full
-				? tp
-					.Select(p => new
-					{
-						p.Id,
-						Rows = tc
-							.Where(c => c.ParentId == p.Id)
-							.FullJoin(tg, (c, g) => c.Id == g.ChildId, (c, g) => new { CId = (int?)c.Id, GId = (int?)g.Id })
-							.ToList(),
-					})
-					.ToList()
-				: tp
-					.Select(p => new
-					{
-						p.Id,
-						Rows = tc
-							.Where(c => c.ParentId == p.Id)
-							.RightJoin(tg, (c, g) => c.Id == g.ChildId, (c, g) => new { CId = (int?)c.Id, GId = (int?)g.Id })
-							.ToList(),
-					})
-					.ToList();
+			var result = tp
+				.Select(p => new
+				{
+					p.Id,
+					Rows = tc
+						.Where(c => c.ParentId == p.Id)
+						.RightJoin(tg, (c, g) => c.Id == g.ChildId, (c, g) => new { CId = (int?)c.Id, GId = (int?)g.Id })
+						.Select(r => new { r.CId, r.GId })
+						.ToList(),
+				})
+				.ToList();
+
+			result
+				.Select(r => FormatParent(r.Id, r.Rows.Count(x => x.CId != null) + "/" + r.Rows.Count))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=1/10", "2=2/10", "3=3/10", "4=4/10"]);
+		}
+
+		// The same for a FULL join. SQLite and ClickHouse return only the matched rows under either strategy;
+		// DuckDB cannot decorrelate a FULL join.
+		[Test]
+		[ActiveIssue(6538,
+			Configurations = [TestProvName.AllSQLite, TestProvName.AllClickHouse],
+			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}1=1/10{1}but was")]
+		[ThrowsForProvider("DuckDB.NET.Data.DuckDBException", TestProvName.AllDuckDB, ErrorMessage = "Unsupported join type for flattening correlated subquery")]
+		public void Select_KeyedQuery_FullJoinOverFilter(
+			// No FULL JOIN on these providers.
+			[DataSources(true, TestProvName.AllNativeAccess, ProviderName.SqlCe, TestProvName.AllMySql, TestProvName.AllSybase)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+			using var tg = db.CreateLocalTable(PkGrandChild.Data);
+
+			var result = tp
+				.Select(p => new
+				{
+					p.Id,
+					Rows = tc
+						.Where(c => c.ParentId == p.Id)
+						.FullJoin(tg, (c, g) => c.Id == g.ChildId, (c, g) => new { CId = (int?)c.Id, GId = (int?)g.Id })
+						.Select(r => new { r.CId, r.GId })
+						.ToList(),
+				})
+				.ToList();
 
 			result
 				.Select(r => FormatParent(r.Id, r.Rows.Count(x => x.CId != null) + "/" + r.Rows.Count))
@@ -3425,10 +3469,12 @@ namespace Tests.Linq
 		}
 
 		// A window function above the key filter numbers each parent's rows from 1.
-		// Runs where the correlated child is supported: SQLite evaluates the window function on the client under either strategy.
+		// The gated providers refuse the query under either strategy.
 		[Test]
+		[ThrowsForProvider(typeof(ServerSideOnlyException), TestProvName.AllSQLite, TestProvName.AllClickHouse, ErrorMessage = "'RowNumber' is server-side API.")]
+		[ThrowsCannotBeConverted(TestProvName.AllSybase, TestProvName.AllNativeAccess)]
 		public void Select_KeyedQuery_WindowOverFilter(
-			[IncludeDataSources(true, TestProvName.AllSqlServer2019Plus, TestProvName.AllPostgreSQL15Plus)] string context,
+			[DataSources(true)] string context,
 			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
@@ -3464,7 +3510,8 @@ namespace Tests.Linq
 		[ActiveIssue(6636, Configuration = ProviderName.PostgreSQL92,
 			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}2=20+21{1}but was")]
 		public void Select_KeyedQuery_DistinctByOverFilter(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context,
+			// Native Access: the key set is a FROM-less UNION ALL, "Query input must contain at least one table or query".
+			[DataSources(true, TestProvName.AllNativeAccess)] string context,
 			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
@@ -3499,7 +3546,8 @@ namespace Tests.Linq
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "non-field expression with LATERAL",
 			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
 		public void Select_KeyedQuery_GroupByOverFilter(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context,
+			// Native Access: the key set is a FROM-less UNION ALL, "Query input must contain at least one table or query".
+			[DataSources(true, TestProvName.AllNativeAccess)] string context,
 			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
@@ -3525,10 +3573,11 @@ namespace Tests.Linq
 		}
 
 		// HAVING over a constant group: no GROUP BY item and no aggregate column show the grouping.
-		// Runs where the correlated child is supported: SQLite stops at the GroupBy guard under either strategy.
+		// The gated providers stop at the GroupBy guard under either strategy.
 		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSQLite, TestProvName.AllClickHouse, TestProvName.AllSybase, TestProvName.AllNativeAccess, ErrorMessage = ErrorHelper.Error_GroupGuard)]
 		public void Select_KeyedQuery_HavingOverConstantGroup(
-			[IncludeDataSources(true, TestProvName.AllSqlServer2019Plus, TestProvName.AllPostgreSQL15Plus)] string context,
+			[DataSources(true)] string context,
 			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
@@ -3562,7 +3611,8 @@ namespace Tests.Linq
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "non-field expression with LATERAL",
 			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
 		public void Select_KeyedQuery_HavingOverFilter(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context,
+			// Native Access: the key set is a FROM-less UNION ALL, "Query input must contain at least one table or query".
+			[DataSources(true, TestProvName.AllNativeAccess)] string context,
 			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
@@ -3703,9 +3753,10 @@ namespace Tests.Linq
 			refusedCount.ShouldBe(untriedCount);
 		}
 
-		// The child query keeps its key filter as an IN list and joins no key set.
+		// A projected child keeps its key filter as an IN list and joins no key set; a child returned as it is joins the key set.
 		[Test]
 		public void Select_KeyedQuery_ChildFiltersByKeyList(
+			// SQL text is asserted, so the providers are the ones whose text was read.
 			[IncludeDataSources(false, TestProvName.AllSQLite, TestProvName.AllSqlServer2019, TestProvName.AllPostgreSQL)] string context)
 		{
 			var collector = new CommandTextCollector();
@@ -3758,8 +3809,8 @@ namespace Tests.Linq
 				.OrderBy(s => s, StringComparer.Ordinal)
 				.ShouldBe(["3=30+31+32", "4=40+41+42+43"]);
 
-			entitySql.ShouldContain("IN (");
-			entitySql.ShouldNotContain("JOIN");
+			entitySql.ShouldContain("JOIN");
+			entitySql.ShouldNotContain("IN (");
 			projectedSql.ShouldContain("IN (");
 			projectedSql.ShouldNotContain("JOIN");
 		}
@@ -3767,6 +3818,7 @@ namespace Tests.Linq
 		// A strategy set by a marker on the query reaches the nested collection: it filters by its own parent's keys.
 		[Test]
 		public void Select_KeyedQuery_MarkerReachesNestedCollection(
+			// SQL text is asserted, so the providers are the ones whose text was read.
 			[IncludeDataSources(false, TestProvName.AllSQLite, TestProvName.AllSqlServer2019, TestProvName.AllPostgreSQL)] string context)
 		{
 			var (companies, departments, employees, _, _) = GenerateHierarchy();
@@ -3813,7 +3865,7 @@ namespace Tests.Linq
 		// IgnoreFilters above the key filter covers the table below it.
 		[Test]
 		public void Select_KeyedQuery_IgnoreFiltersAboveKeyFilter(
-			[IncludeDataSources(false, TestProvName.AllSQLite, TestProvName.AllSqlServer2019, TestProvName.AllPostgreSQL)] string context,
+			[DataSources(false)] string context,
 			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
 		{
 			var ms = new FluentMappingBuilder(new MappingSchema())
@@ -3851,6 +3903,48 @@ namespace Tests.Linq
 				.Select(r => FormatParent(r.Id, FormatIds(r.Filtered) + "/" + FormatIds(r.All)))
 				.OrderBy(s => s, StringComparer.Ordinal)
 				.ShouldBe(["3=30/30+31+32", "4=40/40+41+42+43"]);
+		}
+
+		[Table]
+		sealed class PaddedKeyParent
+		{
+			[PrimaryKey]          public int    Id   { get; set; }
+			[Column(Length = 10)] public string Code { get; set; } = null!;
+
+			[Association(ThisKey = nameof(Code), OtherKey = nameof(PaddedKeyChild.Code))]
+			public List<PaddedKeyChild> Children { get; set; } = null!;
+		}
+
+		[Table]
+		sealed class PaddedKeyChild
+		{
+			[PrimaryKey]          public int    Id   { get; set; }
+			[Column(Length = 10)] public string Code { get; set; } = null!;
+		}
+
+		// SQL Server only: its "=" ignores trailing spaces, so the database matches a child the CLR comparison does not.
+		[Test]
+		public void LoadWith_KeyedQuery_KeepsChildMatchedByPaddedKey(
+			[IncludeDataSources(false, TestProvName.AllSqlServer2019Plus)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tp = db.CreateLocalTable(new[] { new PaddedKeyParent { Id = 1, Code = "ABC" } });
+			using var tc = db.CreateLocalTable(new[]
+			{
+				new PaddedKeyChild { Id = 10, Code = "ABC"  },
+				new PaddedKeyChild { Id = 12, Code = "ABC " },
+				new PaddedKeyChild { Id = 13, Code = "XYZ"  },
+			});
+
+			var result = tp
+				.LoadWith(p => p.Children)
+				.ToList();
+
+			result[0].Children
+				.Select(c => c.Id)
+				.OrderBy(i => i)
+				.ShouldBe([10, 12]);
 		}
 
 		// A CTE below the key filter does not refer to the parent.

@@ -199,7 +199,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				// result set, so the limit has to stay on the SelectMany + VALUES JOIN path (#5936).
 				var canUseContains = false;
 				Expression? childFkExpr = null;
-				if (mainKeys.Length == 1 && !HasChainLimit(correctedSequence))
+				if (mainKeys.Length == 1 && !HasChainLimit(correctedSequence) && HasTerminalSelect(correctedSequence))
 				{
 					childFkExpr = FindChildFkExpression(correctedSequence, detailKeys[0]);
 
@@ -466,6 +466,29 @@ namespace LinqToDB.Internal.Linq.Builder
 						ctx.found.Add(binary.Right);
 				}
 			});
+		}
+
+		/// <summary>
+		/// Returns <see langword="true"/> when the chain ends in a <c>Select</c>, with only ordering calls above it.
+		/// A chain that returns the child rows as they are keeps the VALUES join: it carries the parent's key, so the
+		/// children the database matched by a looser comparison than the CLR one stay with their parent (#6635).
+		/// </summary>
+		static bool HasTerminalSelect(Expression sequence)
+		{
+			var current = sequence;
+
+			while (current is MethodCallExpression call)
+			{
+				if (call.Method.Name is nameof(Enumerable.Select))
+					return true;
+
+				if (!call.IsOrderByMethodName)
+					break;
+
+				current = call.Arguments[0];
+			}
+
+			return false;
 		}
 
 		/// <summary>
