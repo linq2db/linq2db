@@ -805,6 +805,37 @@ namespace LinqToDB.Internal.SqlProvider
 		[DataMember(Order = 84)]
 		public int MaxCombinedCommandParameters { get; set; }
 
+		/// <summary>
+		/// Indicates that <see cref="IsMultiStatementBatchSupported"/> holds only for some connection strings (MySql.Data with
+		/// <c>AllowBatch=false</c> rejects several statements in one command), so statements are combined only where
+		/// <see cref="LinqOptions.UseCombinedCommands"/> asks for it and never because a <c>QueryBatch</c> requests it.
+		/// Default: <see langword="false"/>.
+		/// </summary>
+		[DataMember(Order = 85)]
+		public bool IsMultiStatementBatchConnectionDependent { get; set; }
+
+		/// <summary>
+		/// Indicates that a subquery in a column needs its enclosing <c>SELECT</c> to have a <c>FROM</c> clause: the provider
+		/// rejects <c>SELECT (SELECT ...)</c> on its own. Default: <see langword="false"/>.
+		/// </summary>
+		[DataMember(Order = 86)]
+		public bool IsFromRequiredForSubQueryColumn { get; set; }
+
+		/// <summary>
+		/// Provider can use the rows returned by an <c>INSERT</c> statement (<c>INSERT ... RETURNING</c> / <c>OUTPUT</c>)
+		/// as a query source inside the same SQL statement, e.g. PostgreSQL data-modifying CTE
+		/// (<c>WITH t AS (INSERT ... RETURNING ...) SELECT ... FROM t</c>).
+		/// <para>
+		/// Used by <see cref="LinqExtensions.InsertWithOutputQuery{TTarget}(ITable{TTarget}, System.Linq.Expressions.Expression{System.Func{TTarget}})"/>
+		/// and its overloads. When <see langword="false"/>, such queries fail at build time.
+		/// Covers <c>INSERT</c> only: other data-modifying statements need their own flags, as engines differ in which ones they accept.
+		/// Not implied by <see cref="IsCommonTableExpressionsSupported"/>: many providers accept only <c>SELECT</c> in a CTE.
+		/// </para>
+		/// Default: <see langword="false"/>.
+		/// </summary>
+		[DataMember(Order = 87), DefaultValue(false)]
+		public bool IsInsertOutputQuerySupported { get; set; }
+
 		public bool GetAcceptsTakeAsParameterFlag(SelectQuery selectQuery)
 		{
 			return AcceptsTakeAsParameter || (AcceptsTakeAsParameterIfSkip && selectQuery.Select.SkipValue != null);
@@ -911,6 +942,9 @@ namespace LinqToDB.Internal.SqlProvider
 				^ MaxCombinedCommandLength                             .GetHashCode()
 				^ MaxStatementsPerCombinedGroup                        .GetHashCode()
 				^ MaxCombinedCommandParameters                         .GetHashCode()
+				^ IsMultiStatementBatchConnectionDependent             .GetHashCode()
+				^ IsFromRequiredForSubQueryColumn                      .GetHashCode()
+				^ IsInsertOutputQuerySupported                         .GetHashCode()
 				^ CustomFlags.Aggregate(0, (hash, flag) => StringComparer.Ordinal.GetHashCode(flag) ^ hash);
 	}
 
@@ -999,6 +1033,9 @@ namespace LinqToDB.Internal.SqlProvider
 				&& MaxCombinedCommandLength                              == other.MaxCombinedCommandLength
 				&& MaxStatementsPerCombinedGroup                         == other.MaxStatementsPerCombinedGroup
 				&& MaxCombinedCommandParameters                          == other.MaxCombinedCommandParameters
+				&& IsMultiStatementBatchConnectionDependent              == other.IsMultiStatementBatchConnectionDependent
+				&& IsFromRequiredForSubQueryColumn                       == other.IsFromRequiredForSubQueryColumn
+				&& IsInsertOutputQuerySupported                          == other.IsInsertOutputQuerySupported
 				&& CustomFlags.SetEquals(other.CustomFlags);
 		}
 		#endregion
