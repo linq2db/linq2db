@@ -264,3 +264,4 @@ override LinqToDB.Internal.DataProvider.Firebird.FirebirdSqlBuilder.BuildMergeSt
 override LinqToDB.Internal.DataProvider.PostgreSQL.PostgreSQLSqlBuilder.BuildInsertValuesOverrideClause(LinqToDB.Internal.SqlQuery.SqlStatement! statement, LinqToDB.Internal.SqlQuery.SqlInsertClause! insertClause) -> void
 static LinqToDB.LinqExtensions.KeepIdentity<TTarget, TSource>(this LinqToDB.Linq.IMergeableOn<TTarget, TSource>! merge) -> LinqToDB.Linq.IMergeableOn<TTarget, TSource>!
 static readonly LinqToDB.Internal.Reflection.Methods.LinqToDB.Merge.KeepIdentityMethodInfo -> System.Reflection.MethodInfo!
+override LinqToDB.Internal.DataProvider.SqlServer.SqlServerBulkCopy.GetInsertInto(LinqToDB.Internal.DataProvider.MultipleRowsHelper! helper) -> string!

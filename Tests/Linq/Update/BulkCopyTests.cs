@@ -301,12 +301,16 @@ namespace Tests.xUpdate
 
 		// MultipleRows with KeepIdentity turns IDENTITY_INSERT on for the copy; a failed insert must not leave it on for
 		// the session, or every later insert relying on the identity fails. SQL Server and SQL CE are the providers that
-		// emit SET IDENTITY_INSERT for it.
+		// emit SET IDENTITY_INSERT for it. On SQL Server every batch turns it on and off itself and runs in an sp_executesql
+		// scope, which restores it however the batch ends: a batch with parameters is sent so by the client, one without is
+		// wrapped in EXEC sp_executesql. useParameters selects the form; failInSecondBatch lets the first batch succeed.
 		[Test]
 		public async Task KeepIdentity_MultipleRowsFailure_ResetsIdentityInsert(
 			[IncludeDataSources(TestProvName.AllSqlServer, TestProvName.AllSqlCe)] string context,
 			[Values(0, 1, 2)] int asyncMode, // 0 == sync, 1 == async, 2 == async with IAsyncEnumerable
-			[Values] IdentityInsertLeakTransaction transaction)
+			[Values] IdentityInsertLeakTransaction transaction,
+			[Values] bool useParameters,
+			[Values] bool failInSecondBatch)
 		{
 			if (transaction == IdentityInsertLeakTransaction.XactAbortTransaction && context.IsAnyOf(TestProvName.AllSqlCe))
 				Assert.Ignore("SQL CE has no XACT_ABORT");
@@ -320,14 +324,29 @@ namespace Tests.xUpdate
 			if (transaction != IdentityInsertLeakTransaction.None)
 				db.BeginTransaction();
 
-			var options = new BulkCopyOptions { BulkCopyType = BulkCopyType.MultipleRows, KeepIdentity = true };
+			// 10 is the smallest batch size MultipleRows uses
+			var options = new BulkCopyOptions
+			{
+				BulkCopyType  = BulkCopyType.MultipleRows,
+				KeepIdentity  = true,
+				UseParameters = useParameters,
+				MaxBatchSize  = 10,
+			};
+
+			var firstBatch = failInSecondBatch
+				? Enumerable
+					.Range(1, 10)
+					.Select(i => new IdentityInsertLeak { Id = i, Value = "first" })
+				: [];
 
 			// duplicate primary key
-			var rows = new[]
-			{
-				new IdentityInsertLeak { Id = 10, Value = "a" },
-				new IdentityInsertLeak { Id = 10, Value = "b" },
-			};
+			var rows = firstBatch
+				.Concat(
+				[
+					new IdentityInsertLeak { Id = 20, Value = "a" },
+					new IdentityInsertLeak { Id = 20, Value = "b" },
+				])
+				.ToArray();
 
 			switch (asyncMode)
 			{
@@ -342,6 +361,18 @@ namespace Tests.xUpdate
 					break;
 			}
 
+			if (context.IsAnyOf(TestProvName.AllSqlServer))
+			{
+				var lastQuery = db.LastQuery.ShouldNotBeNull();
+
+				lastQuery.ShouldContain("SET IDENTITY_INSERT");
+
+				if (useParameters)
+					lastQuery.ShouldNotContain("sp_executesql");
+				else
+					lastQuery.ShouldContain("EXEC sp_executesql N'");
+			}
+
 			if (transaction != IdentityInsertLeakTransaction.None)
 				db.RollbackTransaction();
 
@@ -353,6 +384,10 @@ namespace Tests.xUpdate
 			table
 				.Count(r => r.Value == "after")
 				.ShouldBe(1);
+
+			table
+				.Count(r => r.Value == "first")
+				.ShouldBe(failInSecondBatch && transaction == IdentityInsertLeakTransaction.None ? 10 : 0);
 		}
 
 		// DB2:

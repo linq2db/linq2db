@@ -501,18 +501,26 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 
 				StringBuilder.Length = start;
 
-				StringBuilder.Append("EXEC sp_executesql N'");
-
-				foreach (var c in batch)
-				{
-					if (c == '\'')
-						StringBuilder.Append('\'');
-
-					StringBuilder.Append(c);
-				}
-
-				StringBuilder.AppendLine("'");
+				AppendSpExecuteSql(StringBuilder, batch);
+				StringBuilder.AppendLine();
 			}
+		}
+
+		// Appends EXEC sp_executesql N'<batch>' with the quotes of the batch doubled. The batch then runs in a scope of its
+		// own, and SET options it changes (IDENTITY_INSERT among them) are restored when that scope ends, however it ends.
+		internal static void AppendSpExecuteSql(StringBuilder sb, string batch)
+		{
+			sb.Append("EXEC sp_executesql N'");
+
+			foreach (var c in batch)
+			{
+				if (c == '\'')
+					sb.Append('\'');
+
+				sb.Append(c);
+			}
+
+			sb.Append('\'');
 		}
 
 		sealed class ParameterCountingRenderContext(ISqlBuilderRenderContext inner) : ISqlBuilderRenderContext

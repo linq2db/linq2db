@@ -205,8 +205,12 @@ namespace Tests.xUpdate
 		// SQL Server allows one insert operation per command; Sybase ASE turns IDENTITY_INSERT on for the whole command and
 		// rejects the insert that leaves the identity column out.
 		[Test]
+		[ThrowsForProvider("System.Data.SqlClient.SqlException",    TestProvName.AllSqlServerSystem, ErrorMessage = "An action of type 'WHEN NOT MATCHED' cannot appear more than once")]
+		[ThrowsForProvider("Microsoft.Data.SqlClient.SqlException", TestProvName.AllSqlServerMS,     ErrorMessage = "An action of type 'WHEN NOT MATCHED' cannot appear more than once")]
+		[ThrowsForProvider("AdoNetCore.AseClient.AseException",     ProviderName.SybaseManaged,      ErrorMessage = "Explicit value must be specified for identity field")]
+		[ThrowsForProvider("Sybase.Data.AseClient.AseException",    ProviderName.Sybase,             ErrorMessage = "Explicit value must be specified for identity field")]
 		public void KeepIdentity_TwoInsertOperations(
-			[IdentityInsertMergeDataContextSource(TestProvName.AllSqlServer, TestProvName.AllSybase)] string context)
+			[IdentityInsertMergeDataContextSource] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable<KeepIdentityTarget>();

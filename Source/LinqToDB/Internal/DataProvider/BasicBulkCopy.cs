@@ -37,6 +37,14 @@ namespace LinqToDB.Internal.DataProvider
 		protected virtual string? GetMultipleRowsSuffix(BulkCopyOptions options) => null;
 
 		/// <summary>
+		/// Returns the SQL suffix of a MultipleRows batch for providers that need the batch's table as well.
+		/// </summary>
+		private protected virtual string? GetMultipleRowsSuffix(MultipleRowsHelper helper)
+		{
+			return GetMultipleRowsSuffix(helper.Options.BulkCopyOptions);
+		}
+
+		/// <summary>
 		/// Returns the <c>INSERT INTO {tableName}</c> fragment used at the start of bulk INSERT statements in MultipleRows bulk copy mode.
 		/// Override in provider-specific bulk copy classes to inject directives between <c>INSERT</c> and <c>INTO</c>, such as <c>OR IGNORE</c>.
 		/// </summary>
@@ -672,7 +680,7 @@ namespace LinqToDB.Internal.DataProvider
 		private void MultipleRowsCopy1Finish(MultipleRowsHelper helper)
 		{
 			helper.StringBuilder.Length--;
-			var suffix = GetMultipleRowsSuffix(helper.Options.BulkCopyOptions);
+			var suffix = GetMultipleRowsSuffix(helper);
 			if (suffix != null)
 				helper.StringBuilder.Append(suffix);
 		}
@@ -765,7 +773,7 @@ namespace LinqToDB.Internal.DataProvider
 		private void MultipleRowsCopy2Finish(MultipleRowsHelper helper)
 		{
 			helper.StringBuilder.Length -= " UNION ALL".Length;
-			var suffix = GetMultipleRowsSuffix(helper.Options.BulkCopyOptions);
+			var suffix = GetMultipleRowsSuffix(helper);
 			if (suffix != null)
 				helper.StringBuilder.Append(suffix);
 		}
@@ -824,7 +832,7 @@ namespace LinqToDB.Internal.DataProvider
 			helper.StringBuilder
 				.AppendLine()
 				.Append(')');
-			var suffix = GetMultipleRowsSuffix(helper.Options.BulkCopyOptions);
+			var suffix = GetMultipleRowsSuffix(helper);
 			if (suffix != null)
 				helper.StringBuilder.Append(suffix);
 		}

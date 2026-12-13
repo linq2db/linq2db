@@ -319,6 +319,8 @@ namespace Tests.xUpdate
 			GetErrorNumber(ex)
 				.ShouldBe(245);
 
+			AssertSentThroughSpExecuteSql(db, parameterized);
+
 			AssertIdentityInsertIsOff(target, other);
 		}
 
@@ -356,6 +358,8 @@ namespace Tests.xUpdate
 
 			GetErrorNumber(ex)
 				.ShouldBe(8672);
+
+			AssertSentThroughSpExecuteSql(db, parameterized);
 
 			AssertIdentityInsertIsOff(target, other);
 		}
@@ -434,6 +438,8 @@ namespace Tests.xUpdate
 
 			db.ResetCommandTimeout();
 
+			AssertSentThroughSpExecuteSql(db, parameterized);
+
 			AssertIdentityInsertIsOff(target, other);
 		}
 
@@ -487,6 +493,8 @@ namespace Tests.xUpdate
 
 			ids.Count.ShouldBe(readToEnd ? 2 : 1);
 
+			AssertSentThroughSpExecuteSql(db, parameterized);
+
 			AssertIdentityInsertIsOff(target, other);
 		}
 
@@ -529,6 +537,8 @@ namespace Tests.xUpdate
 
 				Assert.That(() => output.ToList(), Throws.InstanceOf<DbException>());
 			}
+
+			AssertSentThroughSpExecuteSql(db, parameterized);
 
 			AssertIdentityInsertIsOff(target, other);
 		}
@@ -606,6 +616,21 @@ namespace Tests.xUpdate
 			db.InlineParameters = !parameterized;
 
 			return db;
+		}
+
+		// parameterized selects the form the merge reaches the server in: a command with parameters is sent through
+		// sp_executesql by the client, one without is wrapped in EXEC sp_executesql. Were a merge of a parameterized test to
+		// stop producing a parameter, both arms would run the wrapped form.
+		static void AssertSentThroughSpExecuteSql(DataConnection db, bool parameterized)
+		{
+			var lastQuery = db.LastQuery.ShouldNotBeNull();
+
+			lastQuery.ShouldContain("MERGE");
+
+			if (parameterized)
+				lastQuery.ShouldNotContain("sp_executesql");
+			else
+				lastQuery.ShouldContain("EXEC sp_executesql N'");
 		}
 
 		// IDENTITY_INSERT is off again on this session: an insert relying on the identity works, and IDENTITY_INSERT can be

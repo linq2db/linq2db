@@ -78,6 +78,22 @@ namespace LinqToDB.Internal.DataProvider
 
 		public bool SuppressCloseAfterUse { get; set; }
 
+		/// <summary>
+		/// Rewrites the text of a batch that has no parameters before it is sent. It is applied to the text being sent only,
+		/// so the header and the row offsets in <see cref="StringBuilder"/> stay valid, and it is decided per batch.
+		/// </summary>
+		internal Func<string, string>? WrapBatchWithoutParameters { get; set; }
+
+		string GetBatchText()
+		{
+			var commandSql = StringBuilder.AppendLine().ToString();
+
+			if (Parameters.Count == 0 && WrapBatchWithoutParameters != null)
+				commandSql = WrapBatchWithoutParameters(commandSql);
+
+			return commandSql;
+		}
+
 		protected Func<DataOptions, DbDataType, object?, bool> ConvertToParameter { get; } = _defaultConvertToParameter;
 
 		public void SetHeader()
@@ -149,7 +165,7 @@ namespace LinqToDB.Internal.DataProvider
 
 		public bool Execute()
 		{
-			var commandSql = StringBuilder.AppendLine().ToString();
+			var commandSql = GetBatchText();
 			var parameters = Parameters.ToArray();
 
 			DataConnection.Execute(commandSql, parameters);
@@ -174,7 +190,7 @@ namespace LinqToDB.Internal.DataProvider
 
 		internal bool ExecuteCustom(Func<DataConnection, string, DataParameter[], int> customExecute)
 		{
-			var commandSql = StringBuilder.AppendLine().ToString();
+			var commandSql = GetBatchText();
 			var parameters = Parameters.ToArray();
 
 			customExecute(DataConnection, commandSql, parameters);
@@ -199,7 +215,7 @@ namespace LinqToDB.Internal.DataProvider
 
 		public async Task<bool> ExecuteAsync(CancellationToken cancellationToken)
 		{
-			await DataConnection.ExecuteAsync(StringBuilder.AppendLine().ToString(), cancellationToken, Parameters.ToArray())
+			await DataConnection.ExecuteAsync(GetBatchText(), cancellationToken, Parameters.ToArray())
 				.ConfigureAwait(false);
 
 			if (Options.BulkCopyOptions.RowsCopiedCallback != null)
