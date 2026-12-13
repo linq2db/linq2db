@@ -596,6 +596,231 @@ namespace Tests.Linq
 				});
 		}
 
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6325")]
+		public void CustomAggregateWithGroupFilter([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			AreEqual(
+				from p in Person
+				group p by p.FirstName into g
+				where Sql.NotBetween(g.Sum(i => i.ID), 2, 3)
+				select new
+				{
+					g.Key,
+					Sum       = g.Sum(i => i.ID),
+					Length    = (int?)g.Sum(i => i.LastName.Length),
+					KeyLength = (int?)g.Sum(i => i.ID + g.Key.Length),
+				},
+				from p in db.Person
+				group p by p.FirstName into g
+				where Sql.NotBetween(g.Sum(i => i.ID), 2, 3)
+				select new
+				{
+					g.Key,
+					Sum       = g.MySum(i => i.ID),
+					Length    = g.MySum(i => Sql.Length(i.LastName)),
+					KeyLength = g.MySum(i => i.ID + Sql.Length(g.Key)),
+				});
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6325")]
+		public void CustomAggregateWithGroupFilterAfterTake([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			AreEqual(
+				Person
+					.GroupBy(p => p.FirstName)
+					.Where(g => Sql.NotBetween(g.Sum(i => i.ID), 2, 3))
+					.Select(g => new { g.Key, KeyLength = (int?)g.Sum(i => i.ID + g.Key.Length) }),
+				db.Person
+					.GroupBy(p => p.FirstName)
+					.Take(100)
+					.Where(g => Sql.NotBetween(g.Sum(i => i.ID), 2, 3))
+					.Select(g => new { g.Key, KeyLength = g.MySum(i => i.ID + Sql.Length(g.Key)) }));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6325")]
+		public void CustomAggregateWithGroupFilterAfterDistinctProjection([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			AreEqual(
+				Person
+					.GroupBy(p => p.FirstName)
+					.Where(g => g.Key != "John")
+					.Select(g => new { g.Key, KeyLength = (int?)g.Sum(i => i.ID + g.Key.Length) }),
+				db.Person
+					.GroupBy(p => p.FirstName)
+					.Select(g => g)
+					.Distinct()
+					.Where(g => g.Key != "John")
+					.Select(g => new { g.Key, KeyLength = g.MySum(i => i.ID + Sql.Length(g.Key)) }));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6325")]
+		public void CustomAggregateOfRowAndComputedKey([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AreEqual(
+				from c in Child
+				group c by c.ChildID % 3 into g
+				select new
+				{
+					g.Key,
+					Sum         = g.Sum(x => x.ChildID + g.Key),
+					SumOfMapped = g.Sum(x => x.ChildID + Math.Abs(g.Key)),
+				},
+				from c in db.Child
+				group c by c.ChildID % 3 into g
+				select new
+				{
+					g.Key,
+					Sum         = g.MySum(x => x.ChildID + g.Key),
+					SumOfMapped = g.MySum(x => x.ChildID + Abs(g.Key)),
+				});
+
+			AreEqual(
+				from c in Child
+				group c by new { c.ParentID, Odd = c.ChildID % 2 } into g
+				select new { g.Key.ParentID, g.Key.Odd, Sum = g.Sum(x => x.ChildID + g.Key.ParentID) },
+				from c in db.Child
+				group c by new { c.ParentID, Odd = c.ChildID % 2 } into g
+				select new { g.Key.ParentID, g.Key.Odd, Sum = g.MySum(x => x.ChildID + g.Key.ParentID) });
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6325")]
+		public void CustomAggregateOfRowAndComputedKeyWithGroupFilter([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AreEqual(
+				from c in Child
+				group c by new { c.ParentID, Odd = c.ChildID % 2 } into g
+				where g.Count() != 2
+				select new { g.Key.ParentID, g.Key.Odd, Sum = g.Sum(x => x.ChildID + g.Key.ParentID) },
+				from c in db.Child
+				group c by new { c.ParentID, Odd = c.ChildID % 2 } into g
+				where Sql.NotBetween(g.Count(), 2, 2)
+				select new { g.Key.ParentID, g.Key.Odd, Sum = g.MySum(x => x.ChildID + g.Key.ParentID) });
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6325")]
+		public void GroupExtensionAfterLetReadsKey([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			AreEqual(
+				from p in Person
+				group p by p.FirstName into g
+				select new { Count = g.Count(), Value = g.Key },
+				from p in db.Person
+				group p by p.FirstName into g
+				let count = g.Count()
+				select new { Count = count, Value = Sql.Expr<string>($"{g.Key}") });
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6325")]
+		public void CustomAggregateAfterLetReadsKey([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			AreEqual(
+				from c in Child
+				group c by c.ParentID into g
+				select new { Count = g.Count(), Sum = g.Sum(x => x.ChildID + g.Key) },
+				from c in db.Child
+				group c by c.ParentID into g
+				let count = g.Count()
+				select new { Count = count, Sum = g.MySum(x => x.ChildID + g.Key) });
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6325")]
+		public void GroupExtensionReadsProjectedKeyMember([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			AreEqual(
+				Child
+					.GroupBy(c => c.ParentID)
+					.Select(g => g.Key * 2),
+				db.Child
+					.GroupBy(c => c.ParentID)
+					.Select(g => new { Key = g.Key * 2 })
+					.Select(r => Sql.Expr<int>($"{r.Key}")));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6325")]
+		public void GroupExtensionReadsProjectedAggregateMember([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			AreEqual(
+				Child
+					.GroupBy(c => c.ParentID)
+					.Select(g => g.Sum(x => x.ChildID)),
+				db.Child
+					.GroupBy(c => c.ParentID)
+					.Select(g => new { g.Key, ChildID = g.Sum(x => x.ChildID) })
+					.Select(r => Sql.Expr<int>($"{r.ChildID}")));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6325")]
+		public void CustomAggregateReadsResultSelectorMember([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var expected = Child
+				.GroupBy(c => c.ParentID)
+				.Select(g => g.Sum(x => x.ChildID + g.Key * 2))
+				.ToList();
+
+			// a member named as the key, as a column of the row, and as neither
+			AreEqual(
+				expected,
+				db.Child
+					.GroupBy(c => c.ParentID, (key, g) => new { Key = key * 2, g })
+					.Select(r => r.g.MySum(x => x.ChildID + r.Key)));
+
+			AreEqual(
+				expected,
+				db.Child
+					.GroupBy(c => c.ParentID, (key, g) => new { ParentID = key * 2, g })
+					.Select(r => r.g.MySum(x => x.ChildID + r.ParentID)));
+
+			AreEqual(
+				expected,
+				db.Child
+					.GroupBy(c => c.ParentID, c => c.ChildID, (key, g) => new { Doubled = key * 2, g })
+					.Select(r => r.g.MySum(x => x + r.Doubled)));
+		}
+
+		// The resolution is engine behaviour, the same on every provider; a correlated subquery over a grouping is not portable.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6325")]
+		public void GroupExtensionReadsKeyOfAnotherGrouping([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+			AreEqual(
+				Child
+					.GroupBy(c => c.ParentID)
+					.Select(g => Child.Where(c => c.ParentID == g.Key + 1).Select(c => (int?)c.ParentID).FirstOrDefault()),
+				db.Child
+					.GroupBy(c => c.ParentID)
+					.Select(g => db.Child.GroupBy(c => c.ParentID).Where(h => h.Key == g.Key + 1).FirstOrDefault()!)
+					.Select(h => Sql.Expr<int?>($"{h.Key}")));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6325")]
+		public void GroupFilterBeforeLetReadsKey([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			AreEqual(
+				from c in Child
+				group c by c.ParentID into g
+				where g.Count() != 2
+				select new { Count = g.Count(), Value = g.Key, Sum = g.Sum(x => x.ChildID + g.Key) },
+				from c in db.Child
+				group c by c.ParentID into g
+				where Sql.NotBetween(g.Count(), 2, 2)
+				let count = g.Count()
+				select new { Count = count, Value = Sql.Expr<int>($"{g.Key}"), Sum = g.MySum(x => x.ChildID + g.Key) });
+		}
+
 		[Test]
 		public void GetValueOrDefault([DataSources] string context)
 		{
@@ -961,6 +1186,9 @@ namespace Tests.Linq
 
 		[Sql.Function("COALESCE", ServerSideOnly = true)]
 		static int Coalesce(int? value, int defaultValue) => throw new ServerSideOnlyException(nameof(Coalesce));
+
+		[Sql.Function("Abs", ServerSideOnly = true)]
+		static int Abs(int value) => throw new ServerSideOnlyException(nameof(Abs));
 	}
 
 	public static class SqlLite
