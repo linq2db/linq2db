@@ -14,6 +14,7 @@ override LinqToDB.Internal.DataProvider.SQLite.SQLiteSqlOptimizer.IsParameterDep
 override LinqToDB.Internal.DataProvider.Sybase.SybaseSqlExpressionConvertVisitor.VisitBetweenPredicate(LinqToDB.Internal.SqlQuery.SqlPredicate.Between! predicate) -> LinqToDB.Internal.SqlQuery.IQueryElement!
 override LinqToDB.Internal.DataProvider.Sybase.SybaseSqlOptimizer.IsParameterDependedElement(LinqToDB.Internal.SqlQuery.NullabilityContext! nullability, LinqToDB.Internal.SqlQuery.IQueryElement! element, LinqToDB.DataOptions! dataOptions, LinqToDB.Mapping.MappingSchema! mappingSchema) -> bool
 static LinqToDB.Internal.SqlQuery.QueryHelper.ConvertBetweenToComparisons(LinqToDB.Internal.SqlQuery.SqlPredicate.Between! between) -> LinqToDB.Internal.SqlQuery.SqlSearchCondition!
+static LinqToDB.Internal.SqlQuery.QueryHelper.IsTimestampParameterBesideDate(LinqToDB.Internal.SqlQuery.SqlPredicate.Between! between, LinqToDB.Mapping.MappingSchema! mappingSchema) -> bool
 LinqToDB.Internal.SqlProvider.SqlProviderFlags.IsMultiStatementBatchConnectionDependent.get -> bool
 LinqToDB.Internal.SqlProvider.SqlProviderFlags.IsMultiStatementBatchConnectionDependent.set -> void
 LinqToDB.Internal.SqlProvider.SqlProviderFlags.IsFromRequiredForSubQueryColumn.get -> bool

@@ -1109,10 +1109,12 @@ namespace Tests.Linq
 			var rows =
 				(
 					from r in table
-					from d in table.Where(d => d.Id == r.Id - 1).DefaultIfEmpty()
+					from d in table
+						.Where(d => d.Id == r.Id - 1)
+						.DefaultIfEmpty()
 					select new
 					{
-						Stored                  = Sql.Between(r.Day, BetweenDayLow, BetweenDayHigh),
+						Stored                 = Sql.Between(r.Day, BetweenDayLow, BetweenDayHigh),
 						StoredCompared          = r.Day >= BetweenDayLow && r.Day <= BetweenDayHigh,
 						Computed                = Sql.Between(r.Other ?? r.Day, BetweenDayLow, BetweenDayHigh),
 						ComputedCompared        = (r.Other ?? r.Day) >= BetweenDayLow && (r.Other ?? r.Day) <= BetweenDayHigh,
@@ -1183,7 +1185,9 @@ namespace Tests.Linq
 			var rows =
 				(
 					from r in table
-					from d in table.Where(d => d.Id == r.Id - 1).DefaultIfEmpty()
+					from d in table
+						.Where(d => d.Id == r.Id - 1)
+						.DefaultIfEmpty()
 					orderby r.Id
 					select new
 					{
@@ -1210,7 +1214,9 @@ namespace Tests.Linq
 
 			var optional =
 				from r in table
-				from d in table.Where(d => d.Id == r.Id - 1).DefaultIfEmpty()
+				from d in table
+					.Where(d => d.Id == r.Id - 1)
+					.DefaultIfEmpty()
 				where !Sql.Between(value, d!.Day, later)
 				select r.Id;
 

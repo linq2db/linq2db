@@ -2203,6 +2203,26 @@ namespace LinqToDB.Internal.SqlQuery
 					.AddLessOrEqual(between.Expr1, between.Expr3, CompareNulls.LikeSql);
 		}
 
+		/// <summary>
+		/// Checks that the value of <paramref name="between"/> is a timestamp query parameter and at least one bound is a date
+		/// that is not a parameter. Some servers type such a parameter as the date, dropping its time.
+		/// </summary>
+		/// <param name="between">The predicate to check.</param>
+		/// <param name="mappingSchema">The mapping schema that types an operand carrying no type of its own.</param>
+		/// <returns><see langword="true"/> when the value is a timestamp parameter beside a date.</returns>
+		public static bool IsTimestampParameterBesideDate(SqlPredicate.Between between, MappingSchema mappingSchema)
+		{
+			return UnwrapNullablity(between.Expr1) is SqlParameter { IsQueryParameter: true }
+				&& GetDbDataType(between.Expr1, mappingSchema).DataType is DataType.DateTime or DataType.DateTime2
+				&& (IsDate(between.Expr2, mappingSchema) || IsDate(between.Expr3, mappingSchema));
+
+			static bool IsDate(ISqlExpression expression, MappingSchema mappingSchema)
+			{
+				return UnwrapNullablity(expression) is not SqlParameter
+					&& GetDbDataType(expression, mappingSchema).DataType == DataType.Date;
+			}
+		}
+
 		public static bool CanBeNullableOrUnknown(this ISqlExpression expr, NullabilityContext nullabilityContext, bool withoutUnknownErased)
 		{
 			if (expr is ISqlPredicate predicate)
