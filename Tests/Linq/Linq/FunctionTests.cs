@@ -1114,7 +1114,7 @@ namespace Tests.Linq
 						.DefaultIfEmpty()
 					select new
 					{
-						Stored                 = Sql.Between(r.Day, BetweenDayLow, BetweenDayHigh),
+						Stored                  = Sql.Between(r.Day, BetweenDayLow, BetweenDayHigh),
 						StoredCompared          = r.Day >= BetweenDayLow && r.Day <= BetweenDayHigh,
 						Computed                = Sql.Between(r.Other ?? r.Day, BetweenDayLow, BetweenDayHigh),
 						ComputedCompared        = (r.Other ?? r.Day) >= BetweenDayLow && (r.Other ?? r.Day) <= BetweenDayHigh,
