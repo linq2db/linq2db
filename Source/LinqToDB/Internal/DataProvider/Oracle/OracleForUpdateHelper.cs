@@ -70,21 +70,47 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 				throw new LinqToDBException(ErrorHelper.Oracle.Error_ForUpdateNestedQuery);
 		}
 
+		/// <summary>
+		/// Rejects locks that cannot reach the outermost SELECT, before the optimizer removes an unread source together with its lock.
+		/// Only subqueries in FROM are merged into the outermost SELECT with their hints.
+		/// </summary>
+		internal static void ValidateLockSources(SqlStatement statement)
+		{
+			statement.VisitParentFirst(statement.SelectQuery, static (root, e) =>
+			{
+				if (e is SelectQuery { SqlQueryExtensions: { Count: > 0 } extensions } query && !IsFromSource(root, query))
+					ValidateNestedQuery(extensions);
+
+				return true;
+			});
+		}
+
+		static bool IsFromSource(SelectQuery? root, SelectQuery query)
+		{
+			return root != null
+				&& (ReferenceEquals(root, query)
+					|| root.From.Tables.Exists(table => IsFromSource(table.Source as SelectQuery, query)));
+		}
+
 		internal static void PrepareRootQuery(SqlStatement statement, MappingSchema mappingSchema)
 		{
 			if (statement.SelectQuery is not { SqlQueryExtensions: { Count: > 0 } extensions } query
 				|| FindLockHint(extensions, out var count) is not { } hint)
 				return;
 
+			if (count != 1)
+				throw new LinqToDBException(ErrorHelper.Oracle.Error_ForUpdateMultipleClauses);
+
 			if (statement is not SqlSelectStatement)
 			{
-				// DML already locks its target rows; a SELECT locking suffix is invalid here.
+				// UPDATE and DELETE wait for the rows they change and lock them, which is all a plain FOR UPDATE asks for.
+				if (statement is not (SqlUpdateStatement or SqlDeleteStatement) || HasWaitMode(hint))
+					throw new LinqToDBException(ErrorHelper.Oracle.Error_ForUpdateDml);
+
 				extensions.RemoveAll(static extension => extension.Scope == Sql.QueryExtensionScope.SubQueryHint);
 				return;
 			}
 
-			if (count != 1)
-				throw new LinqToDBException(ErrorHelper.Oracle.Error_ForUpdateMultipleClauses);
 			if (query.HasSetOperators)
 				throw new LinqToDBException(ErrorHelper.Oracle.Error_ForUpdateNestedQuery);
 			if (query.Select.IsDistinct || !query.GroupBy.IsEmpty || QueryHelper.IsAggregationQuery(query))
@@ -107,7 +133,7 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 			query.Select.Take(null, null);
 		}
 
-		const string HintTokenPattern = "--[^\\r\\n]*|/\\*[\\s\\S]*?\\*/|\"(?:\"\"|[^\"])*\"|[A-Za-z_][A-Za-z_0-9$#]*|\\S";
+		const string HintTokenPattern = "--[^\\r\\n]*|/\\*[\\s\\S]*?\\*/|\"(?:\"\"|[^\"])*\"|[A-Za-z_][A-Za-z_0-9$#]*|[0-9]+|\\S";
 
 #if SUPPORTS_REGEX_GENERATORS
 		[GeneratedRegex(HintTokenPattern, RegexOptions.ExplicitCapture)]
@@ -119,15 +145,30 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 
 		static bool IsSkipLocked(SqlQueryExtension extension)
 		{
+			var (previous, last) = GetLastTokens(extension);
+
+			return IsKeyword(previous, "SKIP") && IsKeyword(last, "LOCKED");
+		}
+
+		/// <summary>Checks for NOWAIT, SKIP LOCKED or WAIT n at the end of the hint.</summary>
+		static bool HasWaitMode(SqlQueryExtension extension)
+		{
+			var (previous, last) = GetLastTokens(extension);
+
+			return IsKeyword(last, "NOWAIT") || IsKeyword(previous, "WAIT") || IsSkipLocked(extension);
+		}
+
+		static bool IsKeyword(string? token, string keyword) => string.Equals(token, keyword, StringComparison.OrdinalIgnoreCase);
+
+		static (string? Previous, string? Last) GetLastTokens(SqlQueryExtension extension)
+		{
 			if (!extension.Arguments.TryGetValue("hint", out var hint) || hint is not SqlValue { Value: string text })
-				return false;
+				return default;
 
-			if (extension.BuilderType == typeof(OracleHints.ForUpdateHintExtensionBuilder))
-				return string.Equals(text, OracleHints.SkipLocked, StringComparison.Ordinal);
-
-			// Keep quoted identifiers and punctuation intact, but ignore SQL comments.
 			string? previous = null;
 			string? last = null;
+
+			// Keep quoted identifiers and punctuation intact, but ignore SQL comments.
 			foreach (Match token in HintTokenRegex().Matches(text))
 			{
 				var value = token.Value;
@@ -137,8 +178,7 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 				last = value;
 			}
 
-			return string.Equals(previous, "SKIP", StringComparison.OrdinalIgnoreCase)
-				&& string.Equals(last, "LOCKED", StringComparison.OrdinalIgnoreCase);
+			return (previous, last);
 		}
 	}
 }

@@ -165,14 +165,14 @@ namespace LinqToDB.DataProvider.Oracle
 		//
 		/// <summary>Locks the selected rows until the transaction ends.</summary>
 		public const string ForUpdate  = "FOR UPDATE";
-		/// <summary>Fails immediately when a selected row is already locked.</summary>
+		/// <summary>Fails immediately when a selected row is already locked. Append it to <see cref="ForUpdate"/>.</summary>
 		public const string NoWait     = "NOWAIT";
-		/// <summary>Skips rows that are already locked by another transaction.</summary>
+		/// <summary>Skips rows that are already locked by another transaction. Append it to <see cref="ForUpdate"/>.</summary>
 		public const string SkipLocked = "SKIP LOCKED";
 
-		/// <summary>Returns a WAIT locking clause for use with a generic subquery hint.</summary>
+		/// <summary>Returns the WAIT suffix to append to <see cref="ForUpdate"/> in a generic subquery hint.</summary>
 		/// <param name="seconds">Maximum number of seconds to wait for a row lock.</param>
-		/// <returns>The SQL locking wait clause.</returns>
+		/// <returns>The SQL locking wait suffix.</returns>
 		/// <exception cref="ArgumentOutOfRangeException">The wait is negative.</exception>
 		public static string Wait(int seconds)
 		{
@@ -227,17 +227,18 @@ namespace LinqToDB.DataProvider.Oracle
 
 		/// <summary>Adds a <c>FOR UPDATE</c> row-locking clause to the query.</summary>
 		/// <remarks>
-		/// Apply to the outermost SELECT. Nested queries, CTE bodies, MERGE sources, multi-table INSERT sources, set operations, DISTINCT,
+		/// Apply to the outermost SELECT. Nested queries, CTE bodies, MERGE sources, INSERT sources, set operations, DISTINCT,
 		/// grouping and aggregates cannot be locked. Simple unordered Take/First/Single queries without window functions
 		/// use ROWNUM; ordered row limiting and Skip are not supported with row locks.
 		/// LoadWith may nest the hinted query and is then rejected by the outermost SELECT restriction.
-		/// A subsequent single-table INSERT, UPDATE or DELETE omits the clause and uses that statement's own locks.
+		/// WithKeyedLoadStrategy avoids the nesting when the locked table has a mapped primary key.
+		/// A subsequent UPDATE or DELETE omits the clause and locks only the rows it changes.
 		/// </remarks>
 		/// <typeparam name="TSource">Query record type.</typeparam>
 		/// <param name="source">Query source.</param>
 		/// <param name="columns">Optional mapped columns for OF, for example <c>r => r.Id</c>.
 		/// In a join, select a column of the table to lock, for example <c>r => r.Parent.Id</c>.
-		/// Without columns, Oracle locks rows of every selected table.</param>
+		/// Without columns, Oracle locks rows of every table in the generated SELECT.</param>
 		/// <returns>The query with the row-locking clause.</returns>
 		/// <exception cref="LinqToDBException">The query shape or a column selector does not support row locking.</exception>
 		[ExpressionMethod(nameof(ForUpdateHintImpl))]
@@ -256,17 +257,18 @@ namespace LinqToDB.DataProvider.Oracle
 
 		/// <summary>Adds a <c>FOR UPDATE NOWAIT</c> row-locking clause to the query.</summary>
 		/// <remarks>
-		/// Apply to the outermost SELECT. Nested queries, CTE bodies, MERGE sources, multi-table INSERT sources, set operations, DISTINCT,
+		/// Apply to the outermost SELECT. Nested queries, CTE bodies, MERGE sources, INSERT sources, set operations, DISTINCT,
 		/// grouping and aggregates cannot be locked. Simple unordered Take/First/Single queries without window functions
 		/// use ROWNUM; ordered row limiting and Skip are not supported with row locks.
 		/// LoadWith may nest the hinted query and is then rejected by the outermost SELECT restriction.
-		/// A subsequent single-table INSERT, UPDATE or DELETE omits the clause and uses that statement's own locks.
+		/// WithKeyedLoadStrategy avoids the nesting when the locked table has a mapped primary key.
+		/// A subsequent UPDATE or DELETE cannot apply this clause and throws LinqToDBException.
 		/// </remarks>
 		/// <typeparam name="TSource">Query record type.</typeparam>
 		/// <param name="source">Query source.</param>
 		/// <param name="columns">Optional mapped columns for OF, for example <c>r => r.Id</c>.
 		/// In a join, select a column of the table to lock, for example <c>r => r.Parent.Id</c>.
-		/// Without columns, Oracle locks rows of every selected table.</param>
+		/// Without columns, Oracle locks rows of every table in the generated SELECT.</param>
 		/// <returns>The query with the row-locking clause.</returns>
 		/// <exception cref="LinqToDBException">The query shape or a column selector does not support row locking.</exception>
 		[ExpressionMethod(nameof(ForUpdateNoWaitHintImpl))]
@@ -285,18 +287,19 @@ namespace LinqToDB.DataProvider.Oracle
 
 		/// <summary>Adds a <c>FOR UPDATE SKIP LOCKED</c> row-locking clause to the query.</summary>
 		/// <remarks>
-		/// Apply to the outermost SELECT. Nested queries, CTE bodies, MERGE sources, multi-table INSERT sources, set operations, DISTINCT,
+		/// Apply to the outermost SELECT. Nested queries, CTE bodies, MERGE sources, INSERT sources, set operations, DISTINCT,
 		/// grouping, aggregates and Skip are not supported. LoadWith may nest the hinted query and is then rejected.
+		/// WithKeyedLoadStrategy avoids the nesting when the locked table has a mapped primary key.
 		/// Row limiting (Take, First, FirstOrDefault, Single and SingleOrDefault) throws LinqToDBException:
 		/// Oracle limits candidate rows before skipping locks, which could hide available unlocked rows.
 		/// Queries without a row limit are supported.
-		/// A subsequent single-table INSERT, UPDATE or DELETE omits this clause and uses the statement's own locks.
+		/// A subsequent UPDATE or DELETE cannot apply this clause and throws LinqToDBException.
 		/// </remarks>
 		/// <typeparam name="TSource">Query record type.</typeparam>
 		/// <param name="source">Query source.</param>
 		/// <param name="columns">Optional mapped columns for OF, for example <c>r => r.Id</c>.
 		/// In a join, select a column of the table to lock, for example <c>r => r.Parent.Id</c>.
-		/// Without columns, Oracle locks rows of every selected table.</param>
+		/// Without columns, Oracle locks rows of every table in the generated SELECT.</param>
 		/// <returns>The query with the row-locking clause.</returns>
 		/// <exception cref="LinqToDBException">The query shape or a column selector does not support row locking.</exception>
 		[ExpressionMethod(nameof(ForUpdateSkipLockedHintImpl))]
@@ -315,17 +318,18 @@ namespace LinqToDB.DataProvider.Oracle
 
 		/// <summary>Adds a <c>FOR UPDATE WAIT</c> row-locking clause to the query.</summary>
 		/// <remarks>
-		/// Apply to the outermost SELECT. Nested queries, CTE bodies, MERGE sources, multi-table INSERT sources, set operations, DISTINCT,
+		/// Apply to the outermost SELECT. Nested queries, CTE bodies, MERGE sources, INSERT sources, set operations, DISTINCT,
 		/// grouping and aggregates cannot be locked. Simple unordered Take/First/Single queries without window functions
 		/// use ROWNUM; ordered row limiting and Skip are not supported with row locks.
 		/// LoadWith may nest the hinted query and is then rejected by the outermost SELECT restriction.
-		/// A subsequent single-table INSERT, UPDATE or DELETE omits the clause and uses that statement's own locks.
+		/// WithKeyedLoadStrategy avoids the nesting when the locked table has a mapped primary key.
+		/// A subsequent UPDATE or DELETE cannot apply this clause and throws LinqToDBException.
 		/// </remarks>
 		/// <typeparam name="TSource">Query record type.</typeparam>
 		/// <param name="source">Query source.</param>
 		/// <param name="columns">Optional mapped columns for OF, for example <c>r => r.Id</c>.
 		/// In a join, select a column of the table to lock, for example <c>r => r.Parent.Id</c>.
-		/// Without columns, Oracle locks rows of every selected table.</param>
+		/// Without columns, Oracle locks rows of every table in the generated SELECT.</param>
 		/// <param name="seconds">Maximum wait in seconds; must be nonnegative.</param>
 		/// <exception cref="ArgumentOutOfRangeException">The wait is negative.</exception>
 		/// <returns>The query with the row-locking clause.</returns>

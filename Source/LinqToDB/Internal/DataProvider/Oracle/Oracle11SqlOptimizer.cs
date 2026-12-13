@@ -19,6 +19,13 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 			return new OracleSqlExpressionConvertVisitor(allowModify);
 		}
 
+		public override SqlStatement Finalize(MappingSchema mappingSchema, SqlStatement statement, DataOptions dataOptions)
+		{
+			OracleForUpdateHelper.ValidateLockSources(statement);
+
+			return base.Finalize(mappingSchema, statement, dataOptions);
+		}
+
 		public override SqlStatement TransformStatement(SqlStatement statement, DataOptions dataOptions, MappingSchema mappingSchema)
 		{
 			OracleForUpdateHelper.PrepareRootQuery(statement, mappingSchema);

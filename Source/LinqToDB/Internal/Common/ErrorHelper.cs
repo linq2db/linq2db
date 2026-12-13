@@ -195,6 +195,8 @@
 			public const string Error_ForUpdateWindowLimit     = "Oracle FOR UPDATE cannot be combined with row limiting in a query with window functions: ROWNUM limits the rows before they are computed.";
 			/// <summary>Oracle row-locking validation error.</summary>
 			public const string Error_ForUpdateColumns         = "Oracle FOR UPDATE OF requires mapped column selectors.";
+			/// <summary>Oracle row-locking validation error.</summary>
+			public const string Error_ForUpdateDml             = "Oracle UPDATE and DELETE cannot apply NOWAIT, WAIT or SKIP LOCKED, and INSERT cannot lock the rows it reads: select the rows with the lock first, then change them by key in the same transaction.";
 
 			public const string Error_ColumnSubqueryShouldNotContainParentIsNotNull = "Column expression should not contain parent's IS NOT NULL condition.";
 		}

@@ -43,14 +43,47 @@ namespace Tests.Extensions
 				.AsOracle();
 		}
 
-		static IQueryable<LockRow> LockedSource(ITable<LockRow> table, bool generic)
+		static IQueryable<LockRow> LockedSource(ITable<LockRow> table, bool generic, string mode = "Update")
 		{
-			return generic
-				? table.SubQueryHint("FOR UPDATE")
-				: table
-					.AsQueryable()
-					.AsOracle()
-					.ForUpdateHint();
+			var source = table
+				.AsQueryable()
+				.AsOracle();
+
+			return (mode, generic) switch
+			{
+				("Update",     true)  => table.SubQueryHint("FOR UPDATE"),
+				("NoWait",     true)  => table.SubQueryHint("FOR UPDATE NOWAIT"),
+				("SkipLocked", true)  => table.SubQueryHint("FOR UPDATE SKIP LOCKED"),
+				("Wait",       true)  => table.SubQueryHint("FOR UPDATE WAIT 10"),
+				("Update",     false) => source.ForUpdateHint(),
+				("NoWait",     false) => source.ForUpdateNoWaitHint(),
+				("SkipLocked", false) => source.ForUpdateSkipLockedHint(),
+				("Wait",       false) => source.ForUpdateWaitHint(10),
+				_                     => throw new ArgumentOutOfRangeException(nameof(mode)),
+			};
+		}
+
+		static string DmlSql(ITable<LockRow> table, IQueryable<LockRow> source, string operation)
+		{
+			Expression<Func<int>> expression = operation switch
+			{
+				"Delete" => () => source
+					.Where(r => r.Id == 1)
+					.Delete(),
+				"Update" => () => source
+					.Where(r => r.Id == 1)
+					.Set(r => r.Value, 42)
+					.Update(),
+				"Insert" => () => source
+					.Insert(table, r => new LockRow { Id = r.Id + 10, Value = r.Value }),
+				_        => throw new ArgumentOutOfRangeException(nameof(operation)),
+			};
+
+			return table
+				.Provider
+				.CreateQuery<int>(expression.Body)
+				.ToSqlQuery()
+				.Sql;
 		}
 
 		static void AssertRejected(Action action, string message)
@@ -338,7 +371,26 @@ namespace Tests.Extensions
 			var computed = OracleSource(db)
 				.ForUpdateHint(r => r.Id + 1);
 
-			Assert.That(() => computed.ToSqlQuery(), Throws.TypeOf<LinqToDBException>());
+			AssertRejected(() => computed.ToSqlQuery(), ErrorHelper.Oracle.Error_ForUpdateColumns);
+		}
+
+		// The selector reads a column of the derived table, which still maps to a field below it.
+		[Test]
+		public void DerivedTableColumnSelector([Values(OracleVersion.v11, OracleVersion.v12)] OracleVersion version)
+		{
+			using var db = CreateConnection(version);
+
+			var sql = db
+				.GetTable<LockRow>()
+				.AsSubQuery()
+				.Where(r => r.Id > 0)
+				.AsOracle()
+				.ForUpdateHint(r => r.Id)
+				.ToSqlQuery()
+				.Sql;
+
+			sql.ShouldContain("r.\"LockId\" as \"Id\"");
+			sql.ShouldMatch("FOR UPDATE OF [A-Za-z0-9_]+\\.\"Id\"");
 		}
 
 		[Test]
@@ -349,7 +401,18 @@ namespace Tests.Extensions
 				.ForUpdateHint()
 				.ForUpdateNoWaitHint();
 
-			Assert.That(() => duplicate.ToSqlQuery(), Throws.TypeOf<LinqToDBException>());
+			AssertRejected(() => duplicate.ToSqlQuery(), ErrorHelper.Oracle.Error_ForUpdateMultipleClauses);
+		}
+
+		[Test]
+		public void DuplicateLockHintsInDmlRejected([Values(OracleVersion.v11, OracleVersion.v12)] OracleVersion version)
+		{
+			using var db = CreateConnection(version);
+			var duplicate = OracleSource(db)
+				.ForUpdateHint()
+				.ForUpdateSkipLockedHint();
+
+			AssertRejected(() => DmlSql(db.GetTable<LockRow>(), duplicate, "Delete"), ErrorHelper.Oracle.Error_ForUpdateMultipleClauses);
 		}
 
 		[Test]
@@ -368,20 +431,20 @@ namespace Tests.Extensions
 			for (var i = 0; i < targets.Length; i++)
 			{
 				var columns = targets[i];
-				Expression<Func<IOracleSpecificQueryable<LockRow>>>[] expressions =
+				(string Ending, Expression<Func<IOracleSpecificQueryable<LockRow>>> Expression)[] overloads =
 				{
-					() => source.ForUpdateHint(columns),
-					() => source.ForUpdateNoWaitHint(columns),
-					() => source.ForUpdateSkipLockedHint(columns),
-					() => source.ForUpdateWaitHint(5, columns),
-					() => db
+					("\"",           () => source.ForUpdateHint(columns)),
+					(" NOWAIT",      () => source.ForUpdateNoWaitHint(columns)),
+					(" SKIP LOCKED", () => source.ForUpdateSkipLockedHint(columns)),
+					(" WAIT 5",      () => source.ForUpdateWaitHint(5, columns)),
+					("\"",           () => db
 						.GetTable<LockRow>()
 						.Where(r => r.Id > 0)
 						.AsOracle()
-						.ForUpdateHint(columns),
+						.ForUpdateHint(columns)),
 				};
 
-				foreach (var expression in expressions)
+				foreach (var (ending, expression) in overloads)
 				{
 					var sql = source
 						.Provider
@@ -392,6 +455,9 @@ namespace Tests.Extensions
 					sql.ShouldContain("FOR UPDATE OF ");
 					var suffix = sql.Substring(sql.IndexOf("FOR UPDATE", StringComparison.Ordinal));
 					suffix.ShouldContain($".\"{physicalColumns[i]}\"");
+					suffix
+						.TrimEnd()
+						.ShouldEndWith(ending);
 					if (i == 1)
 						suffix.ShouldNotContain("\"LockId\"");
 				}
@@ -752,34 +818,165 @@ namespace Tests.Extensions
 		}
 
 		[Test]
-		public void DmlSql([Values(OracleVersion.v11, OracleVersion.v12)] OracleVersion version,
-			[Values("Delete", "Update", "Insert")] string operation, [Values] bool generic)
+		public void DmlOmitsPlainLock([Values(OracleVersion.v11, OracleVersion.v12)] OracleVersion version,
+			[Values("Delete", "Update")] string operation, [Values] bool generic)
 		{
 			using var db = CreateConnection(version);
 			var table = db.GetTable<LockRow>();
-			var source = LockedSource(table, generic);
-			Expression<Func<int>> expression = operation switch
-			{
-				"Delete" => () => source
-					.Where(r => r.Id == 1)
-					.Delete(),
-				"Update" => () => source
-					.Where(r => r.Id == 1)
-					.Set(r => r.Value, 42)
-					.Update(),
-				"Insert" => () => source
-					.Insert(table, r => new LockRow { Id = r.Id + 10, Value = r.Value }),
-				_ => throw new ArgumentOutOfRangeException(nameof(operation)),
-			};
 
-			var sql = table
-				.Provider
-				.CreateQuery<int>(expression.Body)
-				.ToSqlQuery()
-				.Sql;
+			var sql = DmlSql(table, LockedSource(table, generic), operation);
 
 			sql.ShouldNotContain("FOR UPDATE");
 			sql.ShouldContain(operation.ToUpperInvariant());
+		}
+
+		// The joined source moves into EXISTS, which cannot carry the clause either.
+		[Test]
+		public void JoinedDmlOmitsPlainLock([Values(OracleVersion.v11, OracleVersion.v12)] OracleVersion version,
+			[Values("Delete", "Update")] string operation, [Values] bool generic)
+		{
+			using var db = CreateConnection(version);
+			var table = db.GetTable<LockRow>();
+			var joined =
+				from left in table
+				join right in table on left.Value equals right.Id
+				select left;
+			var source = generic
+				? joined.SubQueryHint("FOR UPDATE")
+				: joined
+					.AsOracle()
+					.ForUpdateHint();
+
+			var sql = DmlSql(table, source, operation);
+
+			sql.ShouldContain("EXISTS");
+			sql.ShouldNotContain("FOR UPDATE");
+		}
+
+		// UPDATE and DELETE always wait for locked rows, so dropping the mode would change the rows they touch.
+		[Test]
+		public void DmlLockModesRejected([Values(OracleVersion.v11, OracleVersion.v12)] OracleVersion version,
+			[Values("Delete", "Update", "Insert")] string operation, [Values("NoWait", "SkipLocked", "Wait")] string mode, [Values] bool generic)
+		{
+			using var db = CreateConnection(version);
+			var table = db.GetTable<LockRow>();
+
+			AssertRejected(() => DmlSql(table, LockedSource(table, generic, mode), operation), ErrorHelper.Oracle.Error_ForUpdateDml);
+		}
+
+		// INSERT ... SELECT does not lock the rows it reads, so even the plain clause would be lost.
+		[Test]
+		public void InsertFromLockedSourceRejected([Values(OracleVersion.v11, OracleVersion.v12)] OracleVersion version,
+			[Values] bool generic)
+		{
+			using var db = CreateConnection(version);
+			var table = db.GetTable<LockRow>();
+
+			AssertRejected(() => DmlSql(table, LockedSource(table, generic), "Insert"), ErrorHelper.Oracle.Error_ForUpdateDml);
+		}
+
+		[Test]
+		public void GenericDmlLockModesRejected([Values(OracleVersion.v11, OracleVersion.v12)] OracleVersion version,
+			[Values("for update nowait", "FOR UPDATE WAIT 0", "FOR UPDATE WAIT 15 /* tail */", "FOR UPDATE WAIT /* middle */ 5 -- tail", "FOR UPDATE OF \"LockId\" NOWAIT")] string hint)
+		{
+			using var db = CreateConnection(version);
+			var table = db.GetTable<LockRow>();
+
+			AssertRejected(() => DmlSql(table, table.SubQueryHint(hint), "Delete"), ErrorHelper.Oracle.Error_ForUpdateDml);
+		}
+
+		// Comments and column names that look like a mode leave the clause plain.
+		[Test]
+		public void GenericDmlPlainLocks([Values(OracleVersion.v11, OracleVersion.v12)] OracleVersion version,
+			[Values("FOR UPDATE /* NOWAIT */", "FOR UPDATE -- WAIT 5", "FOR UPDATE OF WAIT", "FOR UPDATE OF \"NOWAIT\"", "FOR UPDATE OF \"WAIT\", \"5\"")] string hint)
+		{
+			using var db = CreateConnection(version);
+			var table = db.GetTable<LockRow>();
+
+			DmlSql(table, table.SubQueryHint(hint), "Delete")
+				.ShouldNotContain("FOR UPDATE");
+		}
+
+		static IQueryable<LockRow> SourceWithUnreadLock(ITable<LockRow> table, IQueryable<LockRow> locked, string shape)
+		{
+			return shape switch
+			{
+				"Apply"         =>
+					from x in table
+					from y in locked
+						.Where(y => y.Id == x.Id)
+						.Take(1)
+						.DefaultIfEmpty()
+					select x,
+				"UniqueKeyJoin" =>
+					from x in table
+					from y in locked
+						.HasUniqueKey(r => r.Id)
+						.LeftJoin(y => y.Id == x.Value)
+					select x,
+				"FalseJoin"     =>
+					from x in table
+					from y in locked.LeftJoin(y => false)
+					select x,
+				"FoldedExists"  => table.Where(x => locked.Any(y => y.Id == x.Id) || true),
+				_               => throw new ArgumentOutOfRangeException(nameof(shape)),
+			};
+		}
+
+		// The optimizer drops these sources together with their lock, so the rows would stay unlocked.
+		[Test]
+		public void LockOnRemovedSourceRejected([Values(OracleVersion.v11, OracleVersion.v12)] OracleVersion version,
+			[Values("Apply", "UniqueKeyJoin", "FalseJoin", "FoldedExists")] string shape, [Values] bool generic, [Values] bool lockedRoot)
+		{
+			using var db = CreateConnection(version);
+			var table = db.GetTable<LockRow>();
+			var query = SourceWithUnreadLock(table, LockedSource(table, generic), shape);
+			if (lockedRoot)
+				query = query.SubQueryHint("FOR UPDATE");
+
+			AssertRejected(() => query.ToSqlQuery(), ErrorHelper.Oracle.Error_ForUpdateNestedQuery);
+		}
+
+		[Test]
+		public void LockOnRemovedDmlSourceRejected([Values(OracleVersion.v11, OracleVersion.v12)] OracleVersion version,
+			[Values("Apply", "UniqueKeyJoin", "FalseJoin", "FoldedExists")] string shape, [Values("Delete", "Update", "Insert")] string operation)
+		{
+			using var db = CreateConnection(version);
+			var table = db.GetTable<LockRow>();
+			var source = SourceWithUnreadLock(table, LockedSource(table, true), shape);
+
+			AssertRejected(() => DmlSql(table, source, operation), ErrorHelper.Oracle.Error_ForUpdateNestedQuery);
+		}
+
+		// The lock starts on a subquery in FROM, and the optimizer merges that subquery into the outermost SELECT.
+		[Test]
+		public void LockMergedIntoOutermostSelect([Values(OracleVersion.v11, OracleVersion.v12)] OracleVersion version,
+			[Values] bool generic)
+		{
+			using var db = CreateConnection(version);
+			var table = db.GetTable<LockRow>();
+			var joined =
+				from x in table
+				from y in table
+					.HasUniqueKey(r => r.Id)
+					.LeftJoin(y => y.Id == x.Value)
+				select x;
+			var locked = generic
+				? joined.SubQueryHint("FOR UPDATE")
+				: joined
+					.AsOracle()
+					.ForUpdateHint();
+
+			var sql = locked
+				.Where(x => x.Id > 0)
+				.OrderBy(x => x.Id)
+				.ToSqlQuery()
+				.Sql;
+
+			sql.ShouldNotContain("JOIN");
+			sql
+				.TrimEnd()
+				.ShouldEndWith("FOR UPDATE");
 		}
 
 		[Test]
@@ -816,7 +1013,7 @@ namespace Tests.Extensions
 				.GetTable<LockRow>()
 				.SubQueryHint("/* FOR UPDATE */");
 
-			Assert.That(() => commented.ToSqlQuery(), Throws.TypeOf<LinqToDBException>());
+			AssertRejected(() => commented.ToSqlQuery(), ErrorHelper.Oracle.Error_ForUpdateUnsupportedHint);
 		}
 
 		[Test]
@@ -832,6 +1029,26 @@ namespace Tests.Extensions
 				.WithSeparateLoadStrategy();
 
 			AssertRejected(() => query.ToSqlQuery(), ErrorHelper.Oracle.Error_ForUpdateNestedQuery);
+		}
+
+		// Parent has no primary key on Oracle, so the key query keeps its DISTINCT.
+		[Test]
+		public void KeyedLoadWithoutPrimaryKeyRejected([Values(OracleVersion.v11, OracleVersion.v12)] OracleVersion version,
+			[Values] bool generic)
+		{
+			using var db = CreateConnection(version);
+			var table = db.GetTable<Tests.Model.Parent>();
+			var locked = generic
+				? table.SubQueryHint("FOR UPDATE")
+				: table
+					.AsQueryable()
+					.AsOracle()
+					.ForUpdateHint();
+			var query = locked
+				.LoadWith(r => r.Children)
+				.WithKeyedLoadStrategy();
+
+			AssertRejected(() => query.ToSqlQuery(), ErrorHelper.Oracle.Error_ForUpdateAggregation);
 		}
 
 		[Test]

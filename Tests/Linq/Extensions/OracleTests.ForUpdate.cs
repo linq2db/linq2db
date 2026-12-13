@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Linq.Expressions;
@@ -156,6 +157,44 @@ namespace Tests.Extensions
 			readers.ShouldBe(0);
 		}
 
+		// The keyed strategy loads children by the keys of the locked rows, so the hinted query stays outermost.
+		[Test]
+		public void ForUpdateKeyedLoadWith([IncludeDataSources(TestProvName.AllOracle)] string context,
+			[Values] bool generic)
+		{
+			var commands = new List<string>();
+			using var db = GetDataConnection(context, options => options.UseTracing(TraceLevel.Info, info =>
+			{
+				DataConnection.DefaultOnTraceConnection(info);
+				if (info.TraceInfoStep == TraceInfoStep.BeforeExecute && info.Operation == TraceOperation.ExecuteReader)
+					commands.Add(info.SqlText);
+			}));
+			using var parents = db.CreateLocalTable(Rows());
+			using var children = db.CreateLocalTable(new[]
+			{
+				new LockChild { Id = 1, ParentId = 1 },
+				new LockChild { Id = 2, ParentId = 3 },
+				new LockChild { Id = 3, ParentId = 3 },
+			});
+			using var transaction = db.BeginTransaction();
+			var query = LockedSource(parents, generic)
+				.LoadWith(r => r.Children)
+				.WithKeyedLoadStrategy();
+			commands.Clear();
+
+			var rows = query.ToArray();
+
+			rows
+				.OrderBy(r => r.Id)
+				.Select(r => r.Children.Length)
+				.ToArray()
+				.ShouldBe(new[] { 1, 0, 2, 0, 0 });
+			commands.Count.ShouldBe(2);
+			commands
+				.Count(c => c.TrimEnd().EndsWith("FOR UPDATE", StringComparison.Ordinal))
+				.ShouldBe(1);
+		}
+
 		// Both Oracle dialects must support the implicit limits used by these terminal operators.
 		[Test]
 		public void LimitedLockingQuery([IncludeDataSources(TestProvName.AllOracle)] string context,
@@ -299,10 +338,10 @@ namespace Tests.Extensions
 			sql.ShouldContain($"FOR UPDATE OF {leftAlias}.\"LockId\"");
 		}
 
-		// Root DML obtains its own row locks and cannot carry a SELECT locking suffix.
+		// UPDATE and DELETE lock the rows they change and cannot carry a SELECT locking suffix.
 		[Test]
 		public void DmlOverLockedSource([IncludeDataSources(TestProvName.AllOracle)] string context,
-			[Values("Update", "Insert", "Delete")] string operation, [Values] bool generic)
+			[Values("Update", "Delete")] string operation, [Values] bool generic)
 		{
 			using var db = GetDataConnection(context);
 			using var table = db.CreateLocalTable(Rows());
@@ -314,9 +353,6 @@ namespace Tests.Extensions
 					.Where(r => r.Id == 1)
 					.Set(r => r.Value, 42)
 					.Update(),
-				"Insert" => source
-					.Where(r => r.Id == 1)
-					.Insert(table, r => new LockRow { Id = r.Id + 10, Value = r.Value }),
 				"Delete" => source
 					.Where(r => r.Id == 2)
 					.Delete(),
@@ -327,6 +363,53 @@ namespace Tests.Extensions
 			LastQuery
 				.ShouldNotBeNull()
 				.ShouldNotContain("FOR UPDATE");
+		}
+
+		// Row 1 is locked by another session: a DML that lost SKIP LOCKED would wait for it and then change it.
+		[Test]
+		public void DmlOverSkipLockedSourceRejected([IncludeDataSources(TestProvName.AllOracle)] string context,
+			[Values("Update", "Insert", "Delete")] string operation, [Values] bool generic)
+		{
+			using var first = GetDataConnection(context);
+			using var second = GetDataConnection(context);
+			second.CommandTimeout = 5;
+			using var table = first.CreateLocalTable(Rows());
+			using var firstTransaction = first.BeginTransaction();
+
+			var locked = table
+				.Where(r => r.Id == 1)
+				.AsOracle()
+				.ForUpdateHint()
+				.ToArray();
+
+			locked.Length.ShouldBe(1);
+
+			var other = second
+				.GetTable<LockRow>()
+				.TableName(table.TableName);
+			var source = generic
+				? other.SubQueryHint("FOR UPDATE SKIP LOCKED")
+				: other
+					.AsQueryable()
+					.AsOracle()
+					.ForUpdateSkipLockedHint();
+			Action action = operation switch
+			{
+				"Update" => () => source
+					.Set(r => r.Value, 42)
+					.Update(),
+				"Insert" => () => source
+					.Insert(other, r => new LockRow { Id = r.Id + 10, Value = r.Value }),
+				"Delete" => () => source.Delete(),
+				_        => throw new ArgumentOutOfRangeException(nameof(operation)),
+			};
+
+			AssertRejected(action, ErrorHelper.Oracle.Error_ForUpdateDml);
+			table
+				.OrderBy(r => r.Id)
+				.Select(r => r.Value)
+				.ToArray()
+				.ShouldBe(new[] { 10, 20, 30, 40, 50 });
 		}
 
 		// A missing locking clause makes the second query succeed and this assertion fail.
@@ -427,7 +510,7 @@ namespace Tests.Extensions
 		// Unsupported nesting must fail before invalid Oracle SQL is sent to the server.
 		[Test]
 		public void UnsupportedComposition([IncludeDataSources(TestProvName.AllOracle)] string context,
-			[Values("Join", "Exists", "Cte", "Concat", "OrderedTake", "Skip")] string shape, [Values] bool generic)
+			[Values("Join", "Exists", "Cte", "Concat", "OrderedTake", "Skip", "UnreadJoin", "UnreadApply")] string shape, [Values] bool generic)
 		{
 			using var db = GetDataConnection(context);
 			using var table = db.CreateLocalTable(Rows());
@@ -447,6 +530,19 @@ namespace Tests.Extensions
 				"Skip"        => locked
 					.Skip(1)
 					.Take(1),
+				"UnreadJoin"  =>
+					from x in table
+					from y in locked
+						.HasUniqueKey(r => r.Id)
+						.LeftJoin(y => y.Id == x.Value)
+					select x,
+				"UnreadApply" =>
+					from x in table
+					from y in locked
+						.Where(y => y.Id == x.Id)
+						.Take(1)
+						.DefaultIfEmpty()
+					select x,
 				_             => throw new ArgumentOutOfRangeException(nameof(shape)),
 			};
 
