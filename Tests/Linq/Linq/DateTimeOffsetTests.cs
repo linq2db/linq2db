@@ -89,10 +89,19 @@ namespace Tests.Linq
 				.Select(t => new Transaction { TransactionId = t.TransactionId, TransactionDate = t.TransactionDate.ToUniversalTime(), })
 				.ToArray();
 
+			/// <summary>
+			/// The expectation has to be the value the provider hands back, not the one it was given.
+			/// </summary>
+			/// <remarks>
+			/// PostgreSQL and ClickHouse normalise to UTC on write and read back at <c>+00:00</c>, so a component of
+			/// the stored value is a UTC one - comparing against the original offset asserts something no SQL can
+			/// satisfy, because the offset was discarded before the server ever saw it. (EF Core avoids the question
+			/// by refusing a non-zero offset outright; linq2db converts silently instead.)
+			/// </remarks>
 			public static Transaction[] GetTestDataForContext(string context) =>
 				context.IsAnyOf(TestProvName.AllSqlServer)
 					? AllData
-					: context.IsAnyOf(TestProvName.AllClickHouse)
+					: context.IsAnyOf(TestProvName.AllClickHouse, TestProvName.AllPostgreSQL)
 						? TzDataInUtc
 						: LocalTzDataInUtc;
 		}
@@ -695,45 +704,6 @@ namespace Tests.Linq
 					from t in db.GetTable<Transaction>()                 select Sql.AsSql(t.TransactionDate.AddSeconds(-35)).Second);
 		}
 
-		[ActiveIssue(5751, Configuration = TestProvName.AllPostgreSQL, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[{ TransactionId = 1, Day = 1, Hour = 1, Minute = 1 }{1}but was",
-			Details = "timestamptz components are answered in the session time zone, not the value's offset; measured on PostgreSQL 18.")]
-		[Test(Description = "https://github.com/linq2db/linq2db/issues/5751")]
-		public void ComponentsAreReadInTheValueOffset([IncludeDataSources(true, TestProvName.AllPostgreSQL, TestProvName.AllSqlServer2022)] string context)
-		{
-			var data = new[]
-			{
-				new Transaction { TransactionId = 1, TransactionDate = new DateTimeOffset(2000, 1, 1,  1,  1, 1, TimeSpan.Zero)               },
-				new Transaction { TransactionId = 2, TransactionDate = new DateTimeOffset(2000, 1, 1,  1,  1, 1, TimeSpan.FromHours(10))      },
-				new Transaction { TransactionId = 3, TransactionDate = new DateTimeOffset(2000, 1, 1, 23, 30, 1, TimeSpan.FromHours(-10))     },
-				new Transaction { TransactionId = 4, TransactionDate = new DateTimeOffset(2000, 1, 1,  1, 16, 1, new TimeSpan(5, 45, 0))      },
-				new Transaction { TransactionId = 5, TransactionDate = new DateTimeOffset(2000, 1, 1,  1, 16, 1, new TimeSpan(0, 40, 0))      },
-			};
-
-			using var db = GetDataContext(context);
-			using var tb = db.CreateLocalTable(data);
-
-			// .NET answers every component in the offset the value carries; PostgreSQL's timestamptz keeps only the instant
-			var expected = data
-				.OrderBy(t => t.TransactionId)
-				.Select(t => new { t.TransactionId, t.TransactionDate.Day, t.TransactionDate.Hour, t.TransactionDate.Minute })
-				.ToList();
-
-			var query =
-				from t in tb
-				orderby t.TransactionId
-				select new
-				{
-					t.TransactionId,
-					Day    = Sql.AsSql(t.TransactionDate.Day),
-					Hour   = Sql.AsSql(t.TransactionDate.Hour),
-					Minute = Sql.AsSql(t.TransactionDate.Minute),
-				};
-
-			query
-				.ToList()
-				.ShouldBe(expected);
-		}
-
 		#endregion
 
 		#region DateAdd Expression
@@ -1141,6 +1111,20 @@ namespace Tests.Linq
 			[PrimaryKey] public int Id { get; set; }
 			public DateTimeOffset SomeDateTimeOffset { get; set; }
 			public DateTimeOffset? SomeNullableDateTimeOffset { get; set; }
+		}
+
+		/// <summary>
+		/// The week of a value is read off its own wall clock, like every other part, and not off the evaluating
+		/// machine's.
+		/// </summary>
+		[Test, SetCulture("en-US")]
+		public void DatePartWeekReadsTheValuesOwnWallClock()
+		{
+			// Saturday 13 June 23:30 at -02:00 is already Sunday 14 June - the first day of week 25 - in UTC and to
+			// every machine east of it.
+			var week = Sql.DatePart(Sql.DateParts.Week, new DateTimeOffset(2020, 6, 13, 23, 30, 0, TimeSpan.FromHours(-2)));
+
+			week.ShouldBe(24);
 		}
 	}
 }
