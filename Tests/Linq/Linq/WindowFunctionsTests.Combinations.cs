@@ -2,9 +2,13 @@
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Linq.Expressions;
 
 using LinqToDB;
 using LinqToDB.Internal.Common;
+using LinqToDB.Internal.DataProvider.Translation;
+using LinqToDB.Linq.Translation;
+using LinqToDB.SqlQuery;
 
 using NUnit.Framework;
 
@@ -1501,6 +1505,82 @@ namespace Tests.Linq
 				.ShouldBe(expected);
 		}
 
+		static long RowNumberByIdDesc(int id) => throw new InvalidOperationException("The call is translated by " + nameof(RowNumberByIdDescTranslator));
+
+		sealed class RowNumberByIdDescTranslator : MemberTranslatorBase
+		{
+			public static readonly RowNumberByIdDescTranslator Instance = new();
+
+			RowNumberByIdDescTranslator()
+			{
+				Registration.RegisterMethod(() => RowNumberByIdDesc(0), TranslateRowNumberByIdDesc);
+			}
+
+			static Expression? TranslateRowNumberByIdDesc(ITranslationContext translationContext, MethodCallExpression methodCall, TranslationFlags translationFlags)
+			{
+				if (!translationContext.TranslateToSqlExpression(methodCall.Arguments[0], out var id, out var error))
+					return error;
+
+				var factory   = translationContext.ExpressionFactory;
+				var rowNumber = factory.Function(
+					factory.GetDbDataType(typeof(long)),
+					"ROW_NUMBER",
+					[],
+					[],
+					canBeNull: false,
+					orderBy: [new SqlWindowOrderItem(id, isDescending: true, Sql.NullsPosition.None)]);
+
+				return translationContext.CreatePlaceholder(translationContext.CurrentSelectQuery, rowNumber, methodCall);
+			}
+		}
+
+		// A window function only a member translator knows: no mapping attribute and no Sql.Window builder marks the call,
+		// so nothing but its translated SQL tells that it is computed over the rows of the subquery.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6507")]
+		public void WindowSubqueryMemberTranslatorWindowCall([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context, o => o.UseMemberTranslator(RowNumberByIdDescTranslator.Instance));
+			using var table = db.CreateLocalTable(data);
+
+			var ranked = table.Select(t => new
+			{
+				t.Id,
+				RowNumber = RowNumberByIdDesc(t.Id),
+			});
+
+			var leftJoined =
+				from t in table.Where(t => t.Id % 2 == 0)
+				from r in ranked.LeftJoin(r => r.Id == t.Id)
+				select r;
+
+			// Method syntax on purpose: query syntax always passes a result selector.
+			var selectMany = table
+				.Where(t => t.Id % 2 == 0)
+				.SelectMany(t => ranked.Where(r => r.Id == t.Id));
+
+			var expected = data
+				.Where(t => t.Id % 2 == 0)
+				.OrderBy(t => t.Id)
+				.Select(t => new
+				{
+					t.Id,
+					RowNumber = (long)data.Count(o => o.Id >= t.Id),
+				})
+				.ToList();
+
+			leftJoined
+				.ToList()
+				.OrderBy(r => r.Id)
+				.ShouldBe(expected);
+
+			selectMany
+				.ToList()
+				.OrderBy(r => r.Id)
+				.ShouldBe(expected);
+		}
+
 		sealed record CategoryCount(int CategoryId, int Count);
 
 		static CategoryCount[] CountByCategory(WindowFunctionTestEntity[] data)
@@ -1527,12 +1607,7 @@ namespace Tests.Linq
 				{
 					CategoryId = g.Key,
 					Count      = g.Count(),
-					Rank       = Sql.Ext
-						.Rank()
-						.Over()
-						.OrderByDesc(g.Count())
-						.ThenBy(g.Key)
-						.ToValue(),
+					Rank       = Sql.Window.Rank(w => w.OrderByDesc(g.Count()).ThenBy(g.Key)),
 				});
 
 			var leftJoined =
