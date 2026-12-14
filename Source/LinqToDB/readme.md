@@ -740,7 +740,7 @@ Turn all of them off for a project:
 </PropertyGroup>
 ```
 
-To run the rules against an older linq2db — sizing and applying a migration before upgrading — reference `linq2db.Analyzers` directly; it carries no `linq2db` dependency, so it composes with any version. See its [readme](https://www.nuget.org/packages/linq2db.Analyzers).
+To run the rules against an older linq2db — sizing a migration before upgrading — reference `linq2db.Analyzers` directly; it carries no `linq2db` dependency, so it composes with any version. The L2DB1001 code fix needs linq2db 6.4.0 or later; on an older version the rule only reports. See its [readme](https://www.nuget.org/packages/linq2db.Analyzers).
 
 ## MiniProfiler
 

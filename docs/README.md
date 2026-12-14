@@ -74,8 +74,9 @@ lists only its components there and that its footer still names the versions.
 matter `uid: analyzers-<id in lower case>`, first heading `# <id>: <title>`), plus a hand-maintained
 `index.md` table and `toc.yml`. Each rule's `helpLinkUri` points at the page's site URL. A new or changed
 rule updates its page, index row and toc entry in the same PR; `Tests/Tests.Analyzers/AnalyzerDocumentationTests`
-fails when a help link, page, index or toc entry, packed readme link or `AnalyzerReleases.*.md` link is missing
-or disagrees.
+fails when a page, its index link or its toc entry is missing, or when a help link, packed readme link or
+`AnalyzerReleases.*.md` link is missing or is not the page's site URL. It does not compare titles, severities or
+versions: check those by hand.
 
 ## Why a custom docfx build
 

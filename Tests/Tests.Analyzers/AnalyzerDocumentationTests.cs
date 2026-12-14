@@ -168,17 +168,27 @@ namespace Tests.Analyzers
 			problems.ShouldBeEmpty();
 		}
 
-		[TestCase("AnalyzerReleases.Shipped.md")]
-		[TestCase("AnalyzerReleases.Unshipped.md")]
-		public void ReleaseTrackingLinksTheSite(string file)
+		[Test]
+		public void ReleaseTrackingLinksTheSite()
 		{
-			var problems = File
-				.ReadLines(Path.Combine(RepoRoot, "Source", "LinqToDB.Analyzers", file))
+			// Both files together: a rule's row starts in Unshipped.md and moves to Shipped.md with the release.
+			var links = new[] { "AnalyzerReleases.Shipped.md", "AnalyzerReleases.Unshipped.md" }
+				.SelectMany(f => File.ReadLines(Path.Combine(RepoRoot, "Source", "LinqToDB.Analyzers", f)))
 				.Select(l => ReleaseTrackingRowRegex().Match(l))
 				.Where(m => m.Success)
-				.Where(m => !string.Equals(m.Groups["url"].Value, SiteUrl(m.Groups["id"].Value), StringComparison.Ordinal))
-				.Select(m => $"{m.Groups["id"].Value}: links {m.Groups["url"].Value}")
+				.Select(m => (id: m.Groups["id"].Value, url: m.Groups["url"].Value))
 				.ToList();
+
+			var problems = links
+				.Where(l => !string.Equals(l.url, SiteUrl(l.id), StringComparison.Ordinal))
+				.Select(l => $"{l.id}: links {l.url}")
+				.ToList();
+
+			foreach (var id in ShippedIds())
+			{
+				if (!links.Any(l => string.Equals(l.id, id, StringComparison.Ordinal)))
+					problems.Add($"{id}: no [documentation](…) link");
+			}
 
 			problems.ShouldBeEmpty();
 		}

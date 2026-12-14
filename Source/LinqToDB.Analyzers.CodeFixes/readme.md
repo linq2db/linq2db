@@ -9,8 +9,10 @@ including in a project that references only a satellite package (`linq2db.Tools`
 `linq2db.EntityFrameworkCore`). They require Roslyn 5.0 or later (.NET SDK 10.0.100+, Visual Studio 2026)
 and are silently skipped on older toolchains.
 
-Reference it directly only to run the rules against an **older** linq2db — e.g. to size and apply a
-migration before upgrading. It carries no `linq2db` dependency, so any combination restores:
+Reference it directly only to run the rules against an **older** linq2db — e.g. to size a migration before
+upgrading. The L2DB1001 code fix needs linq2db 6.4.0 or later, where the `Sql.Window` functions became
+public; on an older version the rule only reports. The package carries no `linq2db` dependency, so any
+combination restores:
 
 ```xml
 <PackageReference Include="linq2db"           Version="6.3.0" />
@@ -39,15 +41,16 @@ var r = Sql.Ext.RowNumber().Over().PartitionBy(x.Category).OrderBy(x.Date).ToVal
 var r = Sql.Window.RowNumber(f => f.PartitionBy(x.Category).OrderBy(x.Date));
 ```
 
-The `Sql.Ext` window API still works but will be removed in a future major release. The code fix preserves
-your comments and formatting. Chains that have no direct `Sql.Window` equivalent (e.g. an aggregate without
-`.Over()`) are reported but left for you to migrate manually.
+The `Sql.Ext` window API still works but will be removed in a future major release. The code fix keeps your
+argument expressions and comments, but not the line breaks between the chain's calls. Chains that have no
+direct `Sql.Window` equivalent (e.g. `ListAgg`) are reported but left for you to migrate manually. An
+aggregate without `.Over()` is not a window function and is not reported.
 
 The code fix withholds itself when the `Sql.Window` return type differs from the legacy `ToValue<TR>()`
 slot (e.g. a `double` slot vs `Sql.Window`'s `double?`), so it never turns compiling code into a type
 error. To apply it anyway and resolve the type change yourself, opt in (see below).
 
-### L2DB1002 — a duration comparison the declared unit can never match
+### L2DB1002 — duration comparison against a value the declared unit cannot represent
 
 ```csharp
 [Column, Duration(DurationUnit.Second)] public TimeSpan InSeconds { get; set; }
@@ -79,10 +82,10 @@ Only a unit declared through the **attribute** is visible to an analyzer. One co
 
 ### L2DB1003 / L2DB1004 — keep a server-side-only member's declaration and implementation in step
 
-A member that only makes sense on the server is declared so by `[ServerSideOnly]`, by `ServerSideOnly = true`
-on an `Sql.*` attribute (every `Sql.Extension` constructor sets it, so a bare `[Sql.Extension("…")]` already
-counts), by an `Sql.TableFunction`-derived attribute, or by `[ExpressionMethod]`. Its body is then a stub
-that throws. These two rules check the halves agree.
+These rules accept four declarations of a member that only makes sense on the server: `[ServerSideOnly]`,
+`ServerSideOnly = true` on an `Sql.*` attribute (every `Sql.Extension` constructor sets it, so a bare
+`[Sql.Extension("…")]` already counts), an `Sql.TableFunction`-derived attribute, or `[ExpressionMethod]`. Its
+body is then a stub that throws. These two rules check the halves agree.
 
 ```csharp
 // L2DB1003 - a stub with nothing declaring it server-side only
