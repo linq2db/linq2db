@@ -361,16 +361,20 @@ Fill in the sections of the pull request template. Every pull request, from main
 
 These rules apply to every author without write access to the repository, whether it is their first pull request or not.
 
+**The contributor demonstrates understanding and verification; the maintainer then decides whether to review.** A pull request description has to show that you understand the problem and have checked the change yourself. A change that only looks plausible is not enough, and a maintainer does not owe a review to a description that does not show this.
+
 * **Issue first.** A pull request is accepted for an issue a maintainer has confirmed (labelled, commented on or opened). An issue and a fix opened on the same day by the same author are reviewed as the issue only.
 * **The description must include:**
   * **Reproduction**: the smallest query or test that fails on `master`.
-  * **Root cause**: why it fails, in terms of this codebase, not only what the change does. A plausible change that does not remove the cause is not a fix.
+  * **Root cause**: the mechanism, in terms of this codebase: which code path produces the wrong result and why. Restating the symptom or the change is not a root cause, and a plausible change that does not remove the cause is not a fix.
+  * **Why here**: why the change belongs at this layer, and which other paths or query shapes share the cause and how you checked them.
   * **Regression test**: fails on `master` and passes with the change.
   * **Provider impact**: which providers the change can affect, and which of them you ran.
+  * **Verification**: what you ran and what it showed: test names, providers, results before and after the change.
   * **AI assistance**: as above. A fully AI-generated pull request says so in this section.
 * **You own the change.** Answer review questions and fix findings yourself.
 * **At most two open pull requests** per outside contributor at a time.
-* **Maintainers may close a pull request without a detailed review** when a required section is missing, when the author cannot explain the change, when AI use is evident but not disclosed, or after 14 days without a response to review.
+* **Maintainers may close a pull request without a detailed review** when a required section is missing, when the description does not show understanding of the problem, when the author cannot explain the change, when AI use is evident but not disclosed, or after 14 days without a response to review.
 
 ## Other Topics
 

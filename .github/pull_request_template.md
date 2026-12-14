@@ -11,7 +11,11 @@ Fixes #
 
 ## Root cause
 
-<!-- Why it fails, in terms of this codebase: not only what the change does. -->
+<!-- The mechanism: which code path produces the wrong result, and why. Not the symptom, not the change. -->
+
+## Why here
+
+<!-- Why the change belongs at this layer; which other paths or query shapes share the cause and how you checked them. -->
 
 ## Change
 
@@ -22,6 +26,10 @@ Fixes #
 ## Provider impact
 
 <!-- Which providers the change can affect, and which of them you ran. -->
+
+## Verification
+
+<!-- What you ran and what it showed: test names, providers, results before and after the change. -->
 
 ## AI assistance
 
