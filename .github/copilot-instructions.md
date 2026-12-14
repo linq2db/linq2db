@@ -12,6 +12,10 @@ This file is **self-contained on purpose.** The full contributor ruleset lives i
 - **Modern runtimes load the `netstandard2.0` build too**: an app gets it through a netstandard2.0 library, or because its runtime's TFM was dropped. A new `#if NETx_0_OR_GREATER` / `SUPPORTS_*` / `ADO_*` gate may withhold an opt-in feature (`DateOnly`, `DistinctBy`, …). It must not withhold recognition of a shape that net462-compilable source produces on a modern compiler or BCL, such as C# 14's span-based `array.Contains` (#6067), an overload re-binding, or a driver returning a modern type for a classic column. The same goes for a provider-discovery path (assembly names, probe lists). Those need name-based or `Type.GetType` detection instead.
 - **Don't propose reformatting, renaming, or cleanup of lines the PR doesn't already touch** — the column-aligned formatting in this codebase is deliberate (see below).
 
+## Pull request description
+
+- **Only for an author without write access** (CONTRIBUTING.md › *Pull requests from outside contributors*): the description needs `Reproduction`, `Root cause`, `Why here`, `Tests`, `Provider impact`, `Verification` and `AI assistance`, and has to show understanding of the problem and that the author checked the change. Flag a missing or empty section, a root cause that only restates the symptom or the change, and a verification section with no concrete runs. Don't apply this to maintainers' pull requests.
+
 ## Pull request review — formatting
 
 When performing a code review, **ignore minor or intentional formatting differences**, including:

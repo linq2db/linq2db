@@ -1,5 +1,9 @@
+- name: Documentation
+  href: documentation/
+  topicHref: documentation/index.md
 - name: Articles
   href: articles/
+  topicHref: articles/index.md
 - name: API Documentation
   dropdown: true
   items:
@@ -25,12 +29,8 @@
     href: api/linq2db.tools/
   - name: Linq To DB Scaffold Framework
     href: api/linq2db.scaffold/
-  - name: Linq To DB for Entity Framework Core 3
-    href: api/linq2db.efcore.3/
-  - name: Linq To DB for Entity Framework Core 10
-    href: api/linq2db.efcore.10/
-  - name: Linq To DB for Entity Framework Core 11
-    href: api/linq2db.efcore.11/
+  - name: Linq To DB for Entity Framework Core
+    href: api/linq2db.efcore/
   - name: Linq To DB Compat
     href: api/linq2db.compat/
   - name: Linq To DB ASP.NET Identity Provider
