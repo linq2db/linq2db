@@ -14,8 +14,7 @@ This file is **self-contained on purpose.** The full contributor ruleset lives i
 
 ## Pull request description
 
-- **Every pull request has an `AI assistance` section** (`none`, `assisted` or `generated`), from maintainers too. A missing one is a finding.
-- **From an author without write access, the description also needs `Reproduction`, `Root cause`, `Why here`, `Tests`, `Provider impact` and `Verification`** (CONTRIBUTING.md › *Pull requests from outside contributors*): it has to show understanding of the problem and that the author checked the change. Flag a missing or empty section, a root cause that only restates the symptom or the change, and a verification section with no concrete runs.
+- **Only for an author without write access** (CONTRIBUTING.md › *Pull requests from outside contributors*): the description needs `Reproduction`, `Root cause`, `Why here`, `Tests`, `Provider impact`, `Verification` and `AI assistance`, and has to show understanding of the problem and that the author checked the change. Flag a missing or empty section, a root cause that only restates the symptom or the change, and a verification section with no concrete runs. Don't apply this to maintainers' pull requests.
 
 ## Pull request review — formatting
 

@@ -1,6 +1,7 @@
 <!--
-Fill in every section. For authors without write access to the repository all of them are required:
-see "Pull requests from outside contributors" in CONTRIBUTING.md.
+Authors without write access to the repository: every section below is required, see
+"Pull requests from outside contributors" in CONTRIBUTING.md.
+Maintainers and contributors with write access: replace this template with your own description.
 -->
 
 Fixes #

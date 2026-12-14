@@ -353,15 +353,11 @@ In general you should follow simple rules:
 * Read issues and help users
 * Do not EF :)
 
-### Pull requests
-
-Fill in the sections of the pull request template. Every pull request, from maintainers too, states in its **AI assistance** section whether AI tools were used: `none`, `assisted` (AI helped, a person wrote and checked the result) or `generated` (most of the code, tests or description came from an AI tool). Tools that add a `Co-Authored-By` trailer or a "Generated with" line already show it; say it in the section anyway.
-
 ### Pull requests from outside contributors
 
-These rules apply to every author without write access to the repository, whether it is their first pull request or not.
+These rules apply to every author without write access to the repository, whether it is their first pull request or not. Maintainers and contributors with write access are not bound by them.
 
-**The contributor demonstrates understanding and verification; the maintainer then decides whether to review.** A pull request description has to show that you understand the problem and have checked the change yourself. A change that only looks plausible is not enough, and a maintainer does not owe a review to a description that does not show this.
+**The contributor demonstrates understanding and verification; the maintainer then decides whether to review.** The description has to justify the change and demonstrate a deep understanding of the problem, and show that you have checked the change yourself. A change that only looks plausible is not enough, and a maintainer does not owe a review to a description that does not show this.
 
 * **Issue first.** A pull request is accepted for an issue a maintainer has confirmed (labelled, commented on or opened). An issue and a fix opened on the same day by the same author are reviewed as the issue only.
 * **The description must include:**
@@ -371,7 +367,7 @@ These rules apply to every author without write access to the repository, whethe
   * **Tests**: a regression test that fails on `master` and passes with the change.
   * **Provider impact**: which providers the change can affect, and which of them you ran.
   * **Verification**: what you ran and what it showed: test names, providers, results before and after the change.
-  * **AI assistance**: as above. A fully AI-generated pull request says so in this section.
+  * **AI assistance**: `none`, `assisted` (AI helped, you wrote and checked the result) or `generated` (most of the code, tests or description came from an AI tool), with the tools named. A fully AI-generated pull request must say so.
 * **You own the change.** Answer review questions and fix findings yourself.
 * **At most two open pull requests** per outside contributor at a time.
 * **Maintainers may close a pull request without a detailed review** when a required section is missing, when the description does not show understanding of the problem, when the author cannot explain the change, when AI use is evident but not disclosed, or after 14 days without a response to review.
