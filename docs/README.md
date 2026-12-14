@@ -43,10 +43,11 @@ To re-publish the latest release:
 gh workflow run docs.yml --repo linq2db/linq2db --ref v<version> -f deploy=true
 ```
 
-Only ever re-publish the highest version, whether by dispatch, by re-running a docs run or by
-re-publishing a GitHub release: the workflow of an older tag has no version guard and would replace the
-site with that tag's tree. To check what the guard
-decides for a tag without deploying, dispatch with `-f guard_tag=v<version>` and read the `Release guard`
+The same version check applies to a dispatch, so it deploys nothing from a lower tag. Tags up to v6.6.0
+carry a workflow without the check: never dispatch, re-run or re-publish those, as that would replace the
+site with that tag's tree. Don't re-run an older deploying run either: "Re-run failed jobs" and a re-run of a
+single job reuse the answer the check gave back then, and can deploy over a newer release. To check what the
+guard decides for a tag without deploying, dispatch with `-f guard_tag=v<version>` and read the `Release guard`
 step of the build.
 
 Deployment uses the `DOCS_DEPLOY_KEY` secret of the `docs` environment, which only accepts `v*` tags.
