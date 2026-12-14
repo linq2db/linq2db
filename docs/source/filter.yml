@@ -2,3 +2,7 @@ apiRules:
 - exclude:
     uidRegex: .*System\.Object
     type: Type
+# COM interfaces that .NET Framework attributes, exceptions and reflection types implement
+- exclude:
+    uidRegex: ^System\.Runtime\.InteropServices\._
+    type: Type
