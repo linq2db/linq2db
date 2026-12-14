@@ -2775,6 +2775,11 @@ namespace Tests.Linq
 		}
 
 		// Distinct as the last operator of a projection that drops the key.
+		// HANA's LATERAL only correlates to a base-table field, and the fallback correlates to the VALUES key set (linq2db#5940).
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "non-field expression with LATERAL",
+			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "non-field expression with LATERAL",
+			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
 		public void Select_KeyedQuery_DistinctLastWithoutKey(
 			[DataSources(true)] string context,
@@ -3311,10 +3316,16 @@ namespace Tests.Linq
 		}
 
 		// An aggregate over a constant group: the key cannot be a column of an aggregated query.
-		// The gated providers refuse the query under either strategy.
+		// The gated providers refuse the query under either strategy, SAP HANA under KeyedQuery only.
+		// HANA's LATERAL only correlates to a base-table field, and the fallback correlates to the VALUES key set (linq2db#5940).
 		[Test]
-		[ThrowsCannotBeConverted(TestProvName.AllSQLite, TestProvName.AllSybase, TestProvName.AllNativeAccess)]
-		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.Error_GroupGuard)]
+		[ThrowsCannotBeConverted(TestProvName.AllSQLite, TestProvName.AllSybase, TestProvName.AllNativeAccess, TestProvName.AllDB2, TestProvName.AllFirebirdLess4,
+			TestProvName.AllInformix, TestProvName.AllMariaDB, TestProvName.AllMySql57, TestProvName.AllOracle11, ProviderName.PostgreSQL92)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, TestProvName.AllYdb, ErrorMessage = ErrorHelper.Error_GroupGuard)]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "non-field expression with LATERAL",
+			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "non-field expression with LATERAL",
+			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
 		public void Select_KeyedQuery_AggregateOverConstantGroup(
 			[DataSources(true)] string context,
 			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
@@ -3400,11 +3411,21 @@ namespace Tests.Linq
 
 		// A RIGHT join above the key filter adds rows that have no filtered row:
 		// every parent sees all 10 grandchildren, its own children are the matched ones.
-		// The gated providers return only the matched rows under either strategy.
+		// The providers gated on #6538 return only the matched rows.
+		// HANA's LATERAL only correlates to a base-table field, and the fallback correlates to the VALUES key set (linq2db#5940).
 		[Test]
 		[ActiveIssue(6538,
-			Configurations = [TestProvName.AllSQLite, TestProvName.AllClickHouse, TestProvName.AllSybase],
+			Configurations = [TestProvName.AllSQLite, TestProvName.AllClickHouse, TestProvName.AllSybase, TestProvName.AllDB2, TestProvName.AllFirebirdLess4,
+				TestProvName.AllInformix, TestProvName.AllMariaDB, TestProvName.AllMySql57, TestProvName.AllOracle11, ProviderName.PostgreSQL92, TestProvName.AllYdb],
 			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}1=1/10{1}but was")]
+		// YDB: wrong rows under Default, the key set's join condition is refused under KeyedQuery.
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = "JOIN ON expression must be a conjunction of equality predicates",
+			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
+		[ThrowsForProvider("Oracle.ManagedDataAccess.Client.OracleException", TestProvName.Oracle12Managed, ErrorMessage = "ORA-01468")]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "non-field expression with LATERAL",
+			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "non-field expression with LATERAL",
+			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
 		public void Select_KeyedQuery_RightJoinOverFilter(
 			// Native Access: the matched rows only under Default (#6538), "Query input must contain at least one table or query" under KeyedQuery.
 			[DataSources(true, TestProvName.AllNativeAccess)] string context,
@@ -3433,12 +3454,20 @@ namespace Tests.Linq
 				.ShouldBe(["1=1/10", "2=2/10", "3=3/10", "4=4/10"]);
 		}
 
-		// The same for a FULL join. SQLite and ClickHouse return only the matched rows under either strategy;
-		// DuckDB cannot decorrelate a FULL join.
+		// The same for a FULL join. DuckDB cannot decorrelate a FULL join.
+		// HANA's LATERAL only correlates to a base-table field, and the fallback correlates to the VALUES key set (linq2db#5940).
 		[Test]
 		[ActiveIssue(6538,
-			Configurations = [TestProvName.AllSQLite, TestProvName.AllClickHouse],
+			Configurations = [TestProvName.AllSQLite, TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllFirebirdLess4,
+				TestProvName.AllInformix, TestProvName.AllOracle11, ProviderName.PostgreSQL92, TestProvName.AllYdb],
 			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}1=1/10{1}but was")]
+		// YDB: wrong rows under Default, the key set's join condition is refused under KeyedQuery.
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = "JOIN ON expression must be a conjunction of equality predicates",
+			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "non-field expression with LATERAL",
+			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "non-field expression with LATERAL",
+			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
 		[ThrowsForProvider("DuckDB.NET.Data.DuckDBException", TestProvName.AllDuckDB, ErrorMessage = "Unsupported join type for flattening correlated subquery")]
 		public void Select_KeyedQuery_FullJoinOverFilter(
 			// No FULL JOIN on these providers.
@@ -3469,12 +3498,19 @@ namespace Tests.Linq
 		}
 
 		// A window function above the key filter numbers each parent's rows from 1.
-		// The gated providers refuse the query under either strategy.
+		// The gated providers refuse the query under either strategy, SAP HANA under KeyedQuery only.
+		// HANA's LATERAL only correlates to a base-table field, and the fallback correlates to the VALUES key set (linq2db#5940).
 		[Test]
-		[ThrowsForProvider(typeof(ServerSideOnlyException), TestProvName.AllSQLite, TestProvName.AllClickHouse, ErrorMessage = "'RowNumber' is server-side API.")]
-		[ThrowsCannotBeConverted(TestProvName.AllSybase, TestProvName.AllNativeAccess)]
+		[ThrowsForProvider(typeof(ServerSideOnlyException), TestProvName.AllSQLite, TestProvName.AllClickHouse, TestProvName.AllDB2, ProviderName.Firebird3,
+			TestProvName.AllInformix, TestProvName.AllMariaDB, TestProvName.AllOracle11, ProviderName.PostgreSQL92, ErrorMessage = "'RowNumber' is server-side API.")]
+		[ThrowsCannotBeConverted(TestProvName.AllSybase, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3, TestProvName.AllMySql57, ProviderName.SqlCe)]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "non-field expression with LATERAL",
+			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "non-field expression with LATERAL",
+			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
 		public void Select_KeyedQuery_WindowOverFilter(
-			[DataSources(true)] string context,
+			// YDB refuses the query as well, but its reader's dispose error can replace the exception: "YdbDataReader was closed during transaction execution".
+			[DataSources(true, TestProvName.AllYdb)] string context,
 			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
@@ -3612,8 +3648,15 @@ namespace Tests.Linq
 
 		// HAVING over a constant group: no GROUP BY item and no aggregate column show the grouping.
 		// The gated providers stop at the GroupBy guard under either strategy.
+		// HANA's LATERAL only correlates to a base-table field, and the fallback correlates to the VALUES key set (linq2db#5940).
 		[Test]
-		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSQLite, TestProvName.AllClickHouse, TestProvName.AllSybase, TestProvName.AllNativeAccess, ErrorMessage = ErrorHelper.Error_GroupGuard)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSQLite, TestProvName.AllClickHouse, TestProvName.AllSybase, TestProvName.AllNativeAccess, TestProvName.AllDB2,
+			TestProvName.AllFirebirdLess4, TestProvName.AllInformix, TestProvName.AllMariaDB, TestProvName.AllMySql57, TestProvName.AllOracle11, ProviderName.PostgreSQL92,
+			TestProvName.AllYdb, ErrorMessage = ErrorHelper.Error_GroupGuard)]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "non-field expression with LATERAL",
+			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "non-field expression with LATERAL",
+			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
 		public void Select_KeyedQuery_HavingOverConstantGroup(
 			[DataSources(true)] string context,
 			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
@@ -3963,7 +4006,7 @@ namespace Tests.Linq
 		// SQL Server only: its "=" ignores trailing spaces, so the database matches a child the CLR comparison does not.
 		[Test]
 		public void LoadWith_KeyedQuery_KeepsChildMatchedByPaddedKey(
-			[IncludeDataSources(false, TestProvName.AllSqlServer2019Plus)] string context,
+			[IncludeDataSources(false, TestProvName.AllSqlServer)] string context,
 			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
@@ -4030,6 +4073,34 @@ namespace Tests.Linq
 					Ids = tc
 						.Where(c => c.ParentId == p.Id)
 						.InnerJoin(tc.AsCte(), (c, g) => c.Id == g.Id, (c, g) => g.Id)
+						.ToList(),
+				})
+				.ToList();
+
+			result
+				.Select(r => FormatParent(r.Id, FormatIds(r.Ids)))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=10", "2=20+21", "3=30+31+32", "4=40+41+42+43"]);
+		}
+
+		// The same with a Select above the join: the key column is carried through it.
+		[Test]
+		public void Select_AsCteJoinedAboveKeyFilterProjected(
+			[CteContextSource] string context,
+			[Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+
+			var result = tp
+				.Select(p => new
+				{
+					p.Id,
+					Ids = tc
+						.Where(c => c.ParentId == p.Id)
+						.InnerJoin(tc.AsCte(), (c, g) => c.Id == g.Id, (c, g) => new { g.Id })
+						.Select(x => x.Id)
 						.ToList(),
 				})
 				.ToList();
