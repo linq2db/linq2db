@@ -368,7 +368,7 @@ These rules apply to every author without write access to the repository, whethe
   * **Reproduction**: the smallest query or test that fails on `master`.
   * **Root cause**: the mechanism, in terms of this codebase: which code path produces the wrong result and why. Restating the symptom or the change is not a root cause, and a plausible change that does not remove the cause is not a fix.
   * **Why here**: why the change belongs at this layer, and which other paths or query shapes share the cause and how you checked them.
-  * **Regression test**: fails on `master` and passes with the change.
+  * **Tests**: a regression test that fails on `master` and passes with the change.
   * **Provider impact**: which providers the change can affect, and which of them you ran.
   * **Verification**: what you ran and what it showed: test names, providers, results before and after the change.
   * **AI assistance**: as above. A fully AI-generated pull request says so in this section.
