@@ -232,7 +232,8 @@ namespace LinqToDB.DataProvider.Oracle
 		/// use ROWNUM; ordered row limiting and Skip are not supported with row locks.
 		/// LoadWith may nest the hinted query and is then rejected by the outermost SELECT restriction.
 		/// WithKeyedLoadStrategy avoids the nesting when the locked table has a mapped primary key.
-		/// A subsequent UPDATE or DELETE omits the clause and locks only the rows it changes.
+		/// UPDATE and DELETE omit the clause only when the target is the sole source and any OF columns belong to it.
+		/// Joined sources and updates of a different table throw LinqToDBException.
 		/// </remarks>
 		/// <typeparam name="TSource">Query record type.</typeparam>
 		/// <param name="source">Query source.</param>

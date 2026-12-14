@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Text.RegularExpressions;
 
 using LinqToDB.DataProvider.Oracle;
@@ -76,10 +77,16 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 		/// </summary>
 		internal static void ValidateLockSources(SqlStatement statement)
 		{
-			statement.VisitParentFirst(statement.SelectQuery, static (root, e) =>
+			statement.VisitParentFirst(statement, static (stmt, e) =>
 			{
-				if (e is SelectQuery { SqlQueryExtensions: { Count: > 0 } extensions } query && !IsFromSource(root, query))
-					ValidateNestedQuery(extensions);
+				if (e is SelectQuery { SqlQueryExtensions: { Count: > 0 } extensions } query)
+				{
+					if (!IsFromSource(stmt.SelectQuery, query))
+						ValidateNestedQuery(extensions);
+					else if (stmt is SqlUpdateStatement or SqlDeleteStatement
+						&& FindLockHint(extensions, out var count) is { } hint && count == 1)
+						ValidateDmlTarget(stmt, hint);
+				}
 
 				return true;
 			});
@@ -90,6 +97,35 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 			return root != null
 				&& (ReferenceEquals(root, query)
 					|| root.From.Tables.Exists(table => IsFromSource(table.Source as SelectQuery, query)));
+		}
+
+		// Check before join elimination. A lock can cover a table even when no selected value reads it.
+		static void ValidateDmlTarget(SqlStatement statement, SqlQueryExtension hint)
+		{
+			var target = statement switch
+			{
+				SqlUpdateStatement update => update.Update.Table,
+				SqlDeleteStatement delete => delete.Table,
+				_                         => null,
+			};
+
+			var query = statement.SelectQuery;
+			while (query is { HasSetOperators: false, From.Tables: [{ Joins.Count: 0, Source: SelectQuery inner }] })
+				query = inner;
+
+			if (query is not { HasSetOperators: false, From.Tables: [{ Joins.Count: 0, Source: SqlTable table }] }
+				|| !ReferenceEquals(table, target))
+				throw new LinqToDBException(ErrorHelper.Oracle.Error_ForUpdateDml);
+
+			if (hint.Arguments.TryGetValue("columns.Count", out var columns) && columns is SqlValue { Value: int count })
+			{
+				for (var i = 0; i < count; i++)
+				{
+					var column = hint.Arguments[string.Create(CultureInfo.InvariantCulture, $"columns.{i}")];
+					if (!ReferenceEquals(QueryHelper.GetUnderlyingField(QueryHelper.UnwrapNullablity(column))?.Table, target))
+						throw new LinqToDBException(ErrorHelper.Oracle.Error_ForUpdateDml);
+				}
+			}
 		}
 
 		internal static void PrepareRootQuery(SqlStatement statement, MappingSchema mappingSchema)
@@ -103,7 +139,7 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 
 			if (statement is not SqlSelectStatement)
 			{
-				// UPDATE and DELETE wait for the rows they change and lock them, which is all a plain FOR UPDATE asks for.
+				// ValidateDmlTarget already checked the source before optimization.
 				if (statement is not (SqlUpdateStatement or SqlDeleteStatement) || HasWaitMode(hint))
 					throw new LinqToDBException(ErrorHelper.Oracle.Error_ForUpdateDml);
 

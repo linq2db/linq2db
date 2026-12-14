@@ -339,6 +339,10 @@ var locked = db.Parent
         .ForUpdateNoWaitHint(r => r.ParentID);
 ```
 
+Oracle `UPDATE` and `DELETE` already lock the rows they change, so LINQ to DB omits a plain `FOR UPDATE` when the target is the only source.
+Joined sources, updates of a different table, and `INSERT … SELECT` cannot guarantee the requested locks.
+For those cases or for `NOWAIT`, `WAIT` or `SKIP LOCKED`, select and lock the rows first, then change them by key in the same transaction.
+
 ### SQL
 
 #### Access

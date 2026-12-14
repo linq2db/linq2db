@@ -830,9 +830,8 @@ namespace Tests.Extensions
 			sql.ShouldContain(operation.ToUpperInvariant());
 		}
 
-		// The joined source moves into EXISTS, which cannot carry the clause either.
 		[Test]
-		public void JoinedDmlOmitsPlainLock([Values(OracleVersion.v11, OracleVersion.v12)] OracleVersion version,
+		public void JoinedDmlLockRejected([Values(OracleVersion.v11, OracleVersion.v12)] OracleVersion version,
 			[Values("Delete", "Update")] string operation, [Values] bool generic)
 		{
 			using var db = CreateConnection(version);
@@ -847,10 +846,60 @@ namespace Tests.Extensions
 					.AsOracle()
 					.ForUpdateHint();
 
-			var sql = DmlSql(table, source, operation);
+			DmlSql(table, joined, operation)
+				.ShouldContain("EXISTS");
+			AssertRejected(() => DmlSql(table, source, operation), ErrorHelper.Oracle.Error_ForUpdateDml);
+		}
 
-			sql.ShouldContain("EXISTS");
-			sql.ShouldNotContain("FOR UPDATE");
+		[Test]
+		public void AssociationDmlLockRejected([Values(OracleVersion.v11, OracleVersion.v12)] OracleVersion version,
+			[Values("Delete", "Update")] string operation)
+		{
+			using var db = CreateConnection(version);
+			var source = db.GetTable<Tests.Model.Child>()
+				.Where(c => c.ParentID == 1)
+				.AsOracle()
+				.ForUpdateHint(c => c.Parent!.ParentID);
+
+			Expression<Func<int>> command = operation == "Delete"
+				? () => source.Delete()
+				: () => source
+					.Set(c => c.ChildID, 7)
+					.Update();
+
+			var query = source.Provider.CreateQuery<int>(command.Body);
+			AssertRejected(() => query.ToSqlQuery(), ErrorHelper.Oracle.Error_ForUpdateDml);
+		}
+
+		[Test]
+		public void DifferentTargetUpdateRejected([Values(OracleVersion.v11, OracleVersion.v12)] OracleVersion version,
+			[Values] bool generic)
+		{
+			using var db = CreateConnection(version);
+			var table  = db.GetTable<LockRow>();
+			var target = table.TableName("OtherRows");
+			var source = LockedSource(table, generic);
+
+#pragma warning disable CS0618 // This overload can update a table absent from the source query.
+			Expression<Func<int>> command = () => source.Update(target, r => new LockRow { Value = r.Value });
+#pragma warning restore CS0618
+			var query = source.Provider.CreateQuery<int>(command.Body);
+			AssertRejected(() => query.ToSqlQuery(), ErrorHelper.Oracle.Error_ForUpdateDml);
+		}
+
+		[Test]
+		public void DmlTargetColumnLock([Values(OracleVersion.v11, OracleVersion.v12)] OracleVersion version,
+			[Values("Delete", "Update")] string operation)
+		{
+			using var db = CreateConnection(version);
+			var table = db.GetTable<LockRow>();
+			var source = table
+				.AsQueryable()
+				.AsOracle()
+				.ForUpdateHint(r => r.Id);
+
+			DmlSql(table, source, operation)
+				.ShouldNotContain("FOR UPDATE");
 		}
 
 		// UPDATE and DELETE always wait for locked rows, so dropping the mode would change the rows they touch.

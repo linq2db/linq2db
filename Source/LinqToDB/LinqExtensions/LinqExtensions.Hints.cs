@@ -339,8 +339,8 @@ namespace LinqToDB
 		/// throw LinqToDBException instead of being ignored. Nested queries (including LoadWith nesting),
 		/// CTE bodies, MERGE sources, INSERT sources, set operations, DISTINCT, grouping and aggregates cannot be locked.
 		/// Skip, ordered row limits and limits over window functions are unsupported; SKIP LOCKED rejects any row limit, including First and Single.
-		/// Other locking modes support simple unordered limits using ROWNUM. UPDATE and DELETE omit a plain FOR UPDATE,
-		/// locking only the rows they change, and reject NOWAIT, WAIT and SKIP LOCKED.
+		/// Other locking modes support simple unordered limits using ROWNUM. UPDATE and DELETE omit a plain FOR UPDATE
+		/// only when the target is the sole source. They reject joins, a different target, NOWAIT, WAIT and SKIP LOCKED.
 		/// </remarks>
 		/// <returns>Query source with hints.</returns>
 		[LinqTunnel, Pure, IsQueryable]
@@ -406,8 +406,8 @@ namespace LinqToDB
 		/// throw LinqToDBException instead of being ignored. Nested queries (including LoadWith nesting),
 		/// CTE bodies, MERGE sources, INSERT sources, set operations, DISTINCT, grouping and aggregates cannot be locked.
 		/// Skip, ordered row limits and limits over window functions are unsupported; SKIP LOCKED rejects any row limit, including First and Single.
-		/// Other locking modes support simple unordered limits using ROWNUM. UPDATE and DELETE omit a plain FOR UPDATE,
-		/// locking only the rows they change, and reject NOWAIT, WAIT and SKIP LOCKED.
+		/// Other locking modes support simple unordered limits using ROWNUM. UPDATE and DELETE omit a plain FOR UPDATE
+		/// only when the target is the sole source. They reject joins, a different target, NOWAIT, WAIT and SKIP LOCKED.
 		/// </remarks>
 		/// <returns>Table-like query source with hints.</returns>
 		[LinqTunnel, Pure, IsQueryable]
