@@ -204,7 +204,9 @@ namespace Tests.Scaffold
 
 			await otherThread.ShouldNotBeNull();
 
-			parser.Parse(type).ShouldBeSameAs(parsed);
+			var cached = parser.Parse(type);
+
+			cached.ShouldBeSameAs(parsed);
 		}
 	}
 }
