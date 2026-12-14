@@ -3572,6 +3572,80 @@ namespace Tests.Linq
 				.ShouldBe(["1=10:1/10", "2=20:1,21:2/21", "3=30:1,31:2,32:3/32", "4=40:1,41:2,42:3,43:4/43"]);
 		}
 
+		// A window function partitioned by something other than the key still numbers each parent's rows from 1.
+		// The gated providers refuse the query under either strategy, SAP HANA under KeyedQuery only.
+		// HANA's LATERAL only correlates to a base-table field, and the fallback correlates to the VALUES key set (linq2db#5940).
+		[Test]
+		[ThrowsForProvider(typeof(ServerSideOnlyException), TestProvName.AllSQLite, TestProvName.AllClickHouse, TestProvName.AllDB2, ProviderName.Firebird3,
+			TestProvName.AllInformix, TestProvName.AllMariaDB, TestProvName.AllOracle11, ProviderName.PostgreSQL92, ErrorMessage = "'RowNumber' is server-side API.")]
+		[ThrowsCannotBeConverted(TestProvName.AllSybase, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3, TestProvName.AllMySql57, ProviderName.SqlCe)]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "non-field expression with LATERAL",
+			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "non-field expression with LATERAL",
+			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
+		public void Select_KeyedQuery_WindowPartitionedByOtherColumn(
+			// YDB refuses the query as well, but its reader's dispose error can replace the exception: "YdbDataReader was closed during transaction execution".
+			[DataSources(true, TestProvName.AllYdb)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+
+			var result = tp
+				.Select(p => new
+				{
+					p.Id,
+					Rows = tc
+						.Where(c => c.ParentId == p.Id)
+						.Select(c => new { c.Id, Rn = Sql.Window.RowNumber(w => w.PartitionBy(c.Id % 2).OrderBy(c.Id)) })
+						.ToList(),
+				})
+				.ToList();
+
+			result
+				.Select(r => FormatParent(r.Id, FormatList(r.Rows, x => x.Id + ":" + x.Rn)))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=10:1", "2=20:1,21:1", "3=30:1,31:1,32:2", "4=40:1,41:1,42:2,43:2"]);
+		}
+
+		// Owner and Grp read the same field in the first branch of the Concat, but not in the second one: a window
+		// partitioned by Grp is not partitioned by the key.
+		// The gated providers refuse the query under either strategy.
+		[Test]
+		[ThrowsForProvider(typeof(ServerSideOnlyException), TestProvName.AllSQLite, TestProvName.AllClickHouse, TestProvName.AllDB2, ProviderName.Firebird3,
+			TestProvName.AllInformix, TestProvName.AllMariaDB, TestProvName.AllOracle11, ProviderName.PostgreSQL92, ErrorMessage = "'RowNumber' is server-side API.")]
+		[ThrowsCannotBeConverted(TestProvName.AllSybase, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3, TestProvName.AllMySql57, ProviderName.SqlCe)]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "SET operator in LATERAL")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "SET operator in LATERAL")]
+		public void Select_KeyedQuery_WindowPartitionedBySetOperationColumn(
+			// YDB refuses the query as well, but its reader's dispose error can replace the exception: "YdbDataReader was closed during transaction execution".
+			[DataSources(true, TestProvName.AllYdb)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+
+			var result = tp
+				.Select(p => new
+				{
+					p.Id,
+					Rows = tc
+						.Select(c => new { c.Id, Owner = c.ParentId, Grp = c.ParentId })
+						.Concat(tc.Select(c => new { c.Id, Owner = c.Id % 10, Grp = c.ParentId }))
+						.Where(x => x.Owner == p.Id)
+						.Select(x => new { x.Id, Rn = Sql.Window.RowNumber(w => w.PartitionBy(x.Grp).OrderBy(x.Id)) })
+						.ToList(),
+				})
+				.ToList();
+
+			result
+				.Select(r => FormatParent(r.Id, FormatList(r.Rows, x => x.Id + ":" + x.Rn)))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=10:1,21:1,31:1,41:1", "2=20:1,21:2,32:1,42:1", "3=30:1,31:2,32:3,43:1", "4=40:1,41:2,42:3,43:4"]);
+		}
+
 #if NET8_0_OR_GREATER
 		// DistinctBy above the key filter keeps one row per parity for each parent.
 		// HANA's LATERAL only correlates to a base-table field, and the fallback correlates to the VALUES key set (linq2db#5940).

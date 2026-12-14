@@ -883,7 +883,8 @@ namespace LinqToDB.Internal.Linq.Builder
 		}
 
 		/// <summary>
-		/// Follows a column to the expression it reads in the innermost query.
+		/// Follows a column to the expression it reads in the innermost query. A set operation column takes its value
+		/// from every branch, so the chain stops there.
 		/// </summary>
 		static ISqlExpression UnwrapColumn(ISqlExpression expression)
 		{
@@ -891,7 +892,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			{
 				expression = QueryHelper.UnwrapNullablity(expression);
 
-				if (expression is not SqlColumn column)
+				if (expression is not SqlColumn { Parent: not { HasSetOperators: true } } column)
 					return expression;
 
 				expression = column.Expression;
