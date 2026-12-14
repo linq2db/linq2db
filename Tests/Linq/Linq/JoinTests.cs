@@ -3747,6 +3747,35 @@ namespace Tests.Linq
 				.ShouldBe(["orphan"]);
 		}
 
+		[ActiveIssue(6667, Configuration = TestProvName.AllAccessOleDb, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[\"orphan\"]{1}but was",
+			Details = "The two values are swapped, so no row is returned; measured on Access.Ace.OleDb")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6667")]
+		// Access OLE DB counts the WHERE marker before the one in ON; Access ODBC, LibRed and SQLite are the controls
+		public void ParameterInLeftJoinConditionBesideParameterInWhere([IncludeDataSources(true, TestProvName.AllAccess, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			using var folders   = db.CreateLocalTable(new[] { new RightJoinFolder { Id = 1, TenantId = 7 } });
+			using var documents = db.CreateLocalTable(
+			[
+				new RightJoinDocument { Id = 10, FolderId = 1,  Text = "private" },
+				new RightJoinDocument { Id = 11, FolderId = 99, Text = "orphan"  },
+			]);
+
+			var tenantId   = 7;
+			var documentId = 11;
+
+			var query =
+				from document in documents
+				from folder in folders.LeftJoin(f => document.FolderId == f.Id && f.TenantId == tenantId)
+				where document.Id == documentId
+				select document.Text;
+
+			query
+				.ToList()
+				.ShouldBe(["orphan"]);
+		}
+
 		[ActiveIssue(6536, Configuration = ProviderName.SQLiteMS, ErrorTypeName = "Microsoft.Data.Sqlite.SqliteException", ErrorMessage = "no such column: p.ParentID",
 			Details = "The ROW_NUMBER derived table selects the outer table's column out of scope; measured on SQLite.MS")]
 		[ActiveIssue(6536, Configuration = ProviderName.Oracle11Managed, ErrorTypeName = "Oracle.ManagedDataAccess.Client.OracleException", ErrorMessage = "ORA-00904: \"P\".\"Value1\": invalid identifier",
