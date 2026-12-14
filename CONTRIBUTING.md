@@ -353,6 +353,25 @@ In general you should follow simple rules:
 * Read issues and help users
 * Do not EF :)
 
+### Pull requests
+
+Fill in the sections of the pull request template. Every pull request, from maintainers too, states in its **AI assistance** section whether AI tools were used: `none`, `assisted` (AI helped, a person wrote and checked the result) or `generated` (most of the code, tests or description came from an AI tool). Tools that add a `Co-Authored-By` trailer or a "Generated with" line already show it; say it in the section anyway.
+
+### Pull requests from outside contributors
+
+These rules apply to every author without write access to the repository, whether it is their first pull request or not.
+
+* **Issue first.** A pull request is accepted for an issue a maintainer has confirmed (labelled, commented on or opened). An issue and a fix opened on the same day by the same author are reviewed as the issue only.
+* **The description must include:**
+  * **Reproduction**: the smallest query or test that fails on `master`.
+  * **Root cause**: why it fails, in terms of this codebase, not only what the change does. A plausible change that does not remove the cause is not a fix.
+  * **Regression test**: fails on `master` and passes with the change.
+  * **Provider impact**: which providers the change can affect, and which of them you ran.
+  * **AI assistance**: as above. A fully AI-generated pull request says so in this section.
+* **You own the change.** Answer review questions and fix findings yourself.
+* **At most two open pull requests** per outside contributor at a time.
+* **Maintainers may close a pull request without a detailed review** when a required section is missing, when the author cannot explain the change, when AI use is evident but not disclosed, or after 14 days without a response to review.
+
 ## Other Topics
 
 ### LINQPad Testing
