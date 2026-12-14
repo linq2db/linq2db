@@ -430,6 +430,11 @@ namespace LinqToDB.Analyzers.CodeFixes
 				newExpression.DescendantNodes().OfType<IdentifierNameSyntax>().Where(n => placeholders.ContainsKey(n.Identifier.Text)),
 				(original, _) => placeholders[original.Identifier.Text]);
 
+			// Sql.Window may have no overload for these arguments (Min / Max over DateTime or string). Checked apart from
+			// the return type below, because the opt-in accepts a changed type, not a call that does not bind.
+			if (model.GetSpeculativeSymbolInfo(toValueInvocation.SpanStart, newExpression, SpeculativeBindingOption.BindAsExpression).Symbol is null)
+				return null;
+
 			// The Sql.Window overload's return type may differ from the legacy ToValue<TR>() slot (ranking returns
 			// long/double, statistical/percentile families differ), so a mechanical rewrite can be a narrowing
 			// assignment that won't compile. Only offer the fix when the rewritten call's type fits the target slot —
