@@ -77,8 +77,11 @@ namespace LinqToDB.Internal.DataProvider.PostgreSQL
 
 			SqlProviderFlags.RowConstructorSupport = RowFeature.Equality        | RowFeature.Comparisons |
 			                                         RowFeature.CompareToSelect | RowFeature.In | RowFeature.IsNull |
-			                                         RowFeature.Update          | RowFeature.UpdateLiteral |
+			                                         RowFeature.UpdateLiteral   |
 			                                         RowFeature.Overlaps        | RowFeature.Between;
+
+			if (version >= PostgreSQLVersion.v95)
+				SqlProviderFlags.RowConstructorSupport |= RowFeature.Update;
 
 			SetCharFieldToType<char>("bpchar"   , DataTools.GetCharExpression);
 			SetCharFieldToType<char>("character", DataTools.GetCharExpression);
