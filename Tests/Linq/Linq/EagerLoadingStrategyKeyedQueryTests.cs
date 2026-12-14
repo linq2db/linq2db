@@ -3498,6 +3498,44 @@ namespace Tests.Linq
 				.ShouldBe(["1=10:1", "2=20:1,21:2", "3=30:1,31:2,32:3", "4=40:1,41:2,42:3,43:4"]);
 		}
 
+		// A window function partitioned by the key is already computed per parent, so the key column can be carried.
+		// The gated providers refuse the query under either strategy.
+		[Test]
+		[ThrowsForProvider(typeof(ServerSideOnlyException), TestProvName.AllSQLite, TestProvName.AllClickHouse, TestProvName.AllDB2, ProviderName.Firebird3,
+			TestProvName.AllInformix, TestProvName.AllMariaDB, TestProvName.AllOracle11, ProviderName.PostgreSQL92, ErrorMessage = "'RowNumber' is server-side API.")]
+		[ThrowsCannotBeConverted(TestProvName.AllSybase, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3, TestProvName.AllMySql57, ProviderName.SqlCe)]
+		public void Select_KeyedQuery_WindowPartitionedByKey(
+			// YDB refuses the query as well, but its reader's dispose error can replace the exception: "YdbDataReader was closed during transaction execution".
+			[DataSources(true, TestProvName.AllYdb)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(PkChild.Data);
+
+			var result = tp
+				.Select(p => new
+				{
+					p.Id,
+					Rows = tc
+						.Where(c => c.ParentId == p.Id)
+						.Select(c => new { c.Id, Rn = Sql.Window.RowNumber(w => w.PartitionBy(c.ParentId).OrderBy(c.Id)) })
+						.ToList(),
+					Filtered = tc
+						.Where(c => c.ParentId == p.Id)
+						.Select(c => new { c.Id, Rn = Sql.Window.RowNumber(w => w.PartitionBy(c.ParentId).OrderByDesc(c.Id)) })
+						.Where(x => x.Rn == 1)
+						.Select(x => new { x.Id })
+						.ToList(),
+				})
+				.ToList();
+
+			result
+				.Select(r => FormatParent(r.Id, FormatList(r.Rows, x => x.Id + ":" + x.Rn) + "/" + FormatIds(r.Filtered.Select(x => x.Id))))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(["1=10:1/10", "2=20:1,21:2/21", "3=30:1,31:2,32:3/32", "4=40:1,41:2,42:3,43:4/43"]);
+		}
+
 #if NET8_0_OR_GREATER
 		// DistinctBy above the key filter keeps one row per parity for each parent.
 		// HANA's LATERAL only correlates to a base-table field, and the fallback correlates to the VALUES key set (linq2db#5940).

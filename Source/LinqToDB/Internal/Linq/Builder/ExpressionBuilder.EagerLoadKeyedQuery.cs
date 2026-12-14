@@ -787,7 +787,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			// optimizer and the provider rewrites run.
 			_ = BuildSqlExpression(envelopeSequence, new ContextRefExpression(keyDetailType, envelopeSequence));
 
-			return CanCarryKeyColumn(envelopeSequence.SelectQuery, keyPlaceholder.SelectQuery ?? filterSequence.SelectQuery)
+			return CanCarryKeyColumn(envelopeSequence.SelectQuery, keyPlaceholder.SelectQuery ?? filterSequence.SelectQuery, UnwrapColumn(keyPlaceholder.Sql))
 				? envelopeSequence
 				: null;
 		}
@@ -815,9 +815,9 @@ namespace LinqToDB.Internal.Linq.Builder
 		/// Returns <see langword="true"/> when a column of <paramref name="owner"/> can be added to every query from
 		/// <paramref name="query"/> down to it without changing the rows: the path follows FROM sources only, and no
 		/// query on it has DISTINCT ON, GROUP BY, HAVING, a set operation, Take/Skip, a RIGHT or FULL join, an aggregate
-		/// or a window function. A plain DISTINCT is allowed.
+		/// or a window function that is not partitioned by the key. A plain DISTINCT is allowed.
 		/// </summary>
-		static bool CanCarryKeyColumn(SelectQuery query, SelectQuery owner)
+		static bool CanCarryKeyColumn(SelectQuery query, SelectQuery owner, ISqlExpression key)
 		{
 			// A plain DISTINCT is safe: with the key in its list it is DISTINCT per parent. DISTINCT ON and Take/Skip
 			// pick rows across all parents.
@@ -837,11 +837,12 @@ namespace LinqToDB.Internal.Linq.Builder
 					return false;
 			}
 
-			// An aggregate collapses the rows; a window function would be computed over every parent's rows.
+			// An aggregate collapses the rows; a window function would be computed over every parent's rows,
+			// unless it is partitioned by the key.
 			// QueryHelper.IsAggregationQuery is not usable here: it answers false once the key column is present.
 			foreach (var column in query.Select.Columns)
 			{
-				if (QueryHelper.IsAggregationOrWindowExpression(column.Expression))
+				if (QueryHelper.IsAggregationOrWindowExpression(column.Expression) && !IsPartitionedByKey(column.Expression, key))
 					return false;
 			}
 
@@ -850,11 +851,51 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			foreach (var tableSource in query.From.Tables)
 			{
-				if (tableSource.Source is SelectQuery subQuery && CanCarryKeyColumn(subQuery, owner))
+				if (tableSource.Source is SelectQuery subQuery && CanCarryKeyColumn(subQuery, owner, key))
 					return true;
 			}
 
 			return false;
+		}
+
+		/// <summary>
+		/// Returns <see langword="true"/> when every aggregate and window function of <paramref name="expression"/> is
+		/// a window function partitioned by <paramref name="key"/>.
+		/// </summary>
+		static bool IsPartitionedByKey(ISqlExpression expression, ISqlExpression key)
+		{
+			var result = true;
+
+			expression.VisitParentFirst(e =>
+			{
+				if (!result || e is SelectQuery or SqlColumn)
+					return false;
+
+				if (QueryHelper.IsWindowFunction(e))
+					result = e is SqlExtendedFunction { PartitionBy: { } partitionBy } && partitionBy.Exists(p => UnwrapColumn(p).Equals(key));
+				else if (QueryHelper.IsAggregationFunction(e))
+					result = false;
+
+				return result;
+			});
+
+			return result;
+		}
+
+		/// <summary>
+		/// Follows a column to the expression it reads in the innermost query.
+		/// </summary>
+		static ISqlExpression UnwrapColumn(ISqlExpression expression)
+		{
+			while (true)
+			{
+				expression = QueryHelper.UnwrapNullablity(expression);
+
+				if (expression is not SqlColumn column)
+					return expression;
+
+				expression = column.Expression;
+			}
 		}
 
 		static bool HasRowAddingJoin(SqlTableSource tableSource)
