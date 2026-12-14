@@ -7,8 +7,8 @@ is maintained with `tools/sql-demo/`.
 
 `source/redirects/` keeps old URLs working: each file there is a static HTML page that sends the browser to
 the new location, `#anchor` included, published at the path it has under `redirects/`
-(`redirects/articles/faq.html` becomes `articles/faq.html`). When a page moves or is renamed, add a stub for
-its old path; the site is on GitHub Pages, which has no server-side redirects.
+(`redirects/articles/faq.html` becomes `articles/faq.html`). When an article moves or is renamed, add a stub
+for its old path; the site is on GitHub Pages, which has no server-side redirects. API pages get no stubs.
 
 ## Building locally
 
@@ -49,22 +49,29 @@ most of all `LinqToDB`. A docfx UID is derived from the fully qualified name of 
 APIs collide: pages overwrite each other, `DuplicateUids` is reported and links resolve to whichever
 assembly happened to win. See <https://github.com/dotnet/docfx/issues/8966>.
 
-`source/docfx.json` therefore uses two options that are not in released docfx yet
+`source/docfx.json` therefore uses an option that is not in released docfx yet
 (<https://github.com/dotnet/docfx/pull/11090>):
 
 - **`assemblyUids`** — the assemblies whose APIs carry the assembly they are declared in as a component of
   their UID, as in `linq2db.Tools::LinqToDB.Tools.Activity.ActivityStatistics`. It sits at the top level of
   `docfx.json` next to `metadata`, because every metadata entry has to agree: an entry mints UIDs for the
   APIs it references as well as the ones it documents.
-- **`assemblyUidOverride`** — the component to use for the assemblies one entry documents. The four
-  Entity Framework Core entries all build an assembly named `linq2db.EntityFrameworkCore` (see
-  `LinqToDB.EntityFrameworkCore.props`), so they cannot be told apart by assembly name and this is the only
-  thing that separates them.
 
 The assembly is a component of the identity, not a namespace segment: `LinqToDB` still reads as `LinqToDB`
 in titles, breadcrumbs and links, and only the UID and the file name carry the assembly (`::` becomes `--`
 in file names). Nothing displayed names the assembly, because `assemblyLabel` is left at its default of
 `none`.
+
+It also uses options that exist only in the fork:
+
+- **`targetFrameworks`** with **`defaultFramework`** and **`variantIgnore`** — every target framework of a
+  project on one set of pages, which say what each API applies to and what differs.
+- **`axes`** — the same for the Entity Framework Core projects, which build one assembly,
+  `linq2db.EntityFrameworkCore`, against different EF Core versions. To add a version, add its project to
+  `files` and a value to the axis.
+- **`_enableApiAppliesToPicker`**, **`_disableApiAppliesToFrameworks`** and **`_enableApiImplementingTypes`** —
+  the framework and EF Core pickers in the navigation bar, `Applies to` without frameworks on EF Core
+  pages, and the list of implementing types on interface pages.
 
 ## How the docfx build is produced
 
@@ -85,5 +92,5 @@ upstream and checks this.
 
 ## When can this go away
 
-Once `assemblyUids` and `assemblyUidOverride` ship in a released docfx, replace the download in `build.ps1`
-with the `docfx` tool and drop `docfx-version.json`. `source/docfx.json` does not need to change.
+Once `assemblyUids` and the fork's options above ship in a released docfx, replace the download in
+`build.ps1` with the `docfx` tool and drop `docfx-version.json`. `source/docfx.json` does not need to change.
