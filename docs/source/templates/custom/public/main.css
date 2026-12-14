@@ -59,6 +59,12 @@ body:has(article[data-uid^="release-notes-"]) #nextArticle .next > a::after {
 	max-width: 32rem;
 }
 
+/* on the overview page itself, not in the version cards */
+.release-current,
+article > .release-list {
+	margin-bottom: 1.5rem;
+}
+
 .release-list li {
 	display: flex;
 	justify-content: space-between;

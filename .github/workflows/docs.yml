@@ -11,8 +11,9 @@
 #   packages link to. A release whose tag predates this file has no run at all, as the workflow is read
 #   from the tag's tree.
 # - workflow_dispatch: rebuild the dispatch ref; `deploy` publishes it, which the `docs` environment
-#   allows only from a v* tag (gh workflow run docs.yml --ref v<ver> -f deploy=true). `guard_tag` only
-#   runs the `latest` check for that tag and logs its answer; it changes nothing else.
+#   allows only from a v* tag (gh workflow run docs.yml --ref v<ver> -f deploy=true) and the `latest` job
+#   only for the highest version, as for a release. `guard_tag` runs the `latest` check for that tag and
+#   logs its answer without deploying; it is ignored when `deploy` is set.
 #
 # Actions are pinned by SHA and limited to GitHub-owned ones, matching the repository's
 # `allowed_actions: selected` + `github_owned_allowed` policy.
@@ -25,11 +26,11 @@ on:
   workflow_dispatch:
     inputs:
       deploy:
-        description: Publish the built site to linq2db.github.io (allowed from a v* tag only).
+        description: Publish the built site to linq2db.github.io (allowed from the highest v* tag only).
         type: boolean
         default: false
       guard_tag:
-        description: Diagnostic - evaluate the release guard for this tag (e.g. v6.7.0) and log the result.
+        description: Diagnostic - evaluate the release guard for this tag (e.g. v6.7.0) and log the result. Ignored with deploy.
         type: string
         default: ''
 
@@ -69,7 +70,7 @@ jobs:
 
   latest:
     name: Check the release is the highest version
-    if: ${{ github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.guard_tag != '') }}
+    if: ${{ github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && (inputs.deploy || inputs.guard_tag != '')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -77,7 +78,7 @@ jobs:
     steps:
       - id: check
         env:
-          TAG: ${{ github.event.release.tag_name || inputs.guard_tag }}
+          TAG: ${{ github.event.release.tag_name || (inputs.deploy && github.ref_name) || inputs.guard_tag }}
           REPO: ${{ github.repository }}
         run: |
           # fail closed: a failing ls-remote (or an empty tag list) fails the job, so the build is skipped
@@ -95,8 +96,8 @@ jobs:
   build:
     name: Build docs
     needs: [changes, latest]
-    # a release builds (and deploys) only when `latest` says so; a failed or skipped `latest` leaves the output empty
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.docs == 'true') && (github.event_name != 'release' || needs.latest.outputs.deploy == 'true') }}
+    # a release or a deploying dispatch builds only when `latest` says so; a failed or skipped `latest` leaves the output empty
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.docs == 'true') && ((github.event_name != 'release' && !inputs.deploy) || needs.latest.outputs.deploy == 'true') }}
     runs-on: windows-2025
     timeout-minutes: 120
     steps:
