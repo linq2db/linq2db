@@ -1233,6 +1233,7 @@ namespace Tests.xUpdate
 		[ActiveIssue(6366, Configuration = ProviderName.DuckDB, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}\"00:01:30.5000000\"{1}but was",
 			Details = "BulkCopy drops the converter's DataType.VarChar and DuckDB stores the TimeSpan as an interval text; measured on DuckDB.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6366")]
+		// SQLite and DuckDB: BulkCopy drops the DataType of the converter's DataParameter, unlike Insert; all measured affected, direct only, no control
 		public void BulkCopyHonorsConverterDataParameterType([IncludeDataSources(false, TestProvName.AllSQLite, ProviderName.DuckDB)] string context)
 		{
 			var ms = new MappingSchema();

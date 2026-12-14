@@ -418,6 +418,7 @@ namespace Tests.xUpdate
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6326")]
+		// Oracle and SQLite: a correlated SelectQuery under DefaultIfEmpty was emitted as an uncorrelated LEFT JOIN; fixed, Oracle 11 and 19 and SQLite pass
 		public void UpdateSetRowFromSelectQueryAsSubQueryDefaultIfEmptyCorrelated([IncludeDataSources(true, TestProvName.AllOracle, TestProvName.AllSQLiteBase)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -479,7 +480,8 @@ namespace Tests.xUpdate
 		[Table]
 		sealed class RowUpdateShow
 		{
-			[Column] public string? Name { get; set; }
+			[Column] public string? Name  { get; set; }
+			[Column] public string? Venue { get; set; }
 		}
 
 		[Table]
@@ -488,12 +490,10 @@ namespace Tests.xUpdate
 			[PrimaryKey] public int Id { get; set; }
 		}
 
-		[ActiveIssue(6337, Configuration = TestProvName.AllSQLite, ErrorMessage = "2 columns assigned 1 values",
-			Details = "Sql.Row(s.Name, s.Name) collapses to one column, a different defect than the issue's WHERE EXISTS; measured on SQLite.MS and SQLite.Classic")]
-		[ActiveIssue(6337, Configuration = TestProvName.AllOracle12Plus, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should not contain (case insensitive comparison){0}\"EXISTS\"{1}but did",
+		[ActiveIssue(6337, Configuration = TestProvName.AllOracle12Plus, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should not contain (case insensitive comparison){0}\"EXISTS\"",
 			Details = "The setter subquery is copied into the outer WHERE EXISTS; measured on CI: Oracle.12/18/19/21/23 Managed")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6337")]
-		// Oracle 11: no APPLY support for the correlated UNION ALL branch
+		// Oracle 12+: copies the setter sub-query into WHERE EXISTS; Oracle 11 has no APPLY for the correlated UNION ALL branch; SQLite is the control
 		public void UpdateSetRowUnionAllInnerJoinKeepsSimpleWhere([IncludeDataSources(TestProvName.AllOracle12Plus, TestProvName.AllSQLiteBase)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -506,7 +506,7 @@ namespace Tests.xUpdate
 
 			using var shows = db.CreateLocalTable(
 			[
-				new RowUpdateShow { Name = "show" },
+				new RowUpdateShow { Name = "show", Venue = "hall" },
 			]);
 
 			// no event matches ShowId, so the inner join branch of the union yields no rows and Single() sees one row
@@ -521,13 +521,13 @@ namespace Tests.xUpdate
 					b => Sql.Row(b.Name, b.Venue),
 					b => (
 						shows
-							.Select(x => new { x.Name })
+							.Select(x => new { x.Name, x.Venue })
 							.UnionAll(
 								from s in shows
 								from ev in events.InnerJoin(e => b.ShowId == e.Id)
-								select new { s.Name }
+								select new { s.Name, s.Venue }
 							)
-							.Select(s => Sql.Row(s.Name, s.Name))
+							.Select(s => Sql.Row(s.Name, s.Venue))
 					)
 					.Single()
 				)
@@ -544,10 +544,47 @@ namespace Tests.xUpdate
 				.ToList();
 
 			records[0].Name.ShouldBe("show");
-			records[0].Venue.ShouldBe("show");
+			records[0].Venue.ShouldBe("hall");
 
 			records[1].Name.ShouldBe("old");
 			records[1].Venue.ShouldBe("old");
+		}
+
+		[ActiveIssue(6664, Configuration = TestProvName.AllSQLite, SkipForLinqService = true, ErrorMessage = "2 columns assigned 1 values",
+			Details = "The column read twice is selected once; measured on SQLite.MS and SQLite.Classic")]
+		[ActiveIssue(6664, Configuration = TestProvName.AllPostgreSQL95Plus, SkipForLinqService = true, ErrorMessage = "number of columns does not match number of values",
+			Details = "The column read twice is selected once; measured on PostgreSQL 18")]
+		[ActiveIssue(6664, Configurations = [TestProvName.AllSQLite, TestProvName.AllPostgreSQL95Plus], SkipForNonLinqService = true, ErrorMessage = "Arity of row expression and subquery do not match",
+			Details = "Remote: the same query fails while the server builds the SQL; measured on SQLite and PostgreSQL 18")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6664")]
+		// SQLite and PostgreSQL 9.5+ take a row setter from a sub-query; Oracle and DB2 do too, pass and are the control
+		public void UpdateSetRowReadingOneColumnTwice([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllPostgreSQL95Plus, TestProvName.AllOracle, TestProvName.AllDB2)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			using var bookings = db.CreateLocalTable(
+			[
+				new RowUpdateBooking { Id = 42, Name = "old", Venue = "old", ShowId = 1 },
+			]);
+
+			using var shows = db.CreateLocalTable(
+			[
+				new RowUpdateShow { Name = "show", Venue = "hall" },
+			]);
+
+			bookings
+				.Where(b => b.Id == 42)
+				.Set(
+					b => Sql.Row(b.Name, b.Venue),
+					b => shows
+						.Select(s => Sql.Row(s.Name, s.Name))
+						.Single())
+				.Update();
+
+			var record = bookings.Single();
+
+			record.Name.ShouldBe("show");
+			record.Venue.ShouldBe("show");
 		}
 
 		[Table]
@@ -566,17 +603,13 @@ namespace Tests.xUpdate
 			[Column    ] public int    Amount { get; set; }
 		}
 
-		[ActiveIssue(6422, Configurations = [TestProvName.AllSQLite, TestProvName.AllPostgreSQL95Plus, TestProvName.AllFirebird, TestProvName.AllOracle12Plus, TestProvName.AllDB2], SkipForLinqService = true, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}null{1}but was",
-			Details = "Coalesced row setter folds the LEFT JOIN condition below Take(1), so a non-matching row gets the top bid; measured on SQLite, PostgreSQL 18, Firebird 5, DB2 and Oracle 12+ from the issue's SQL; CI also: Firebird 2.5, 3, 4")]
-		[ActiveIssue(6422, Configuration = TestProvName.AllPostgreSQL93Minus, SkipForLinqService = true, ErrorTypeName = "Npgsql.PostgresException", ErrorMessage = "42601: syntax error at or near \"SELECT\"",
-			Details = "PostgreSQL before 9.5 rejects the generated UPDATE; measured on CI: PostgreSQL.9.2, PostgreSQL.9.3")]
-		[ActiveIssue(6422, Configuration = TestProvName.AllOracle11, SkipForLinqService = true, ErrorMessage = "ORA-00904: \"MEMBER_1\".\"Name\": invalid identifier",
+		[ActiveIssue(6422, Configurations = [TestProvName.AllDuckDB, TestProvName.AllSQLite, TestProvName.AllPostgreSQL, TestProvName.AllFirebird, TestProvName.AllOracle12Plus, TestProvName.AllDB2], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}null{1}but was",
+			Details = "Coalesced row setter folds the LEFT JOIN condition below Take(1), so a non-matching row gets the top bid; measured on DuckDB, SQLite, PostgreSQL 9.2, 9.3 and 18, Firebird 2.5, 3 and 5, DB2 and Oracle 19")]
+		[ActiveIssue(6422, Configuration = TestProvName.AllOracle11, ErrorMessage = "ORA-00904: \"MEMBER_1\".\"Name\": invalid identifier",
 			Details = "The folded LEFT JOIN condition lands inside the ROWNUM wrapper, out of reach of the outer alias; measured on Oracle 11 Managed")]
-		[ActiveIssue(6422, SkipForNonLinqService = true, ErrorTypeName = "System.Collections.Generic.KeyNotFoundException", ErrorMessage = "SqlField",
-			Details = "Remote only: the coalesced row setter fails to resolve a field while the query is built; measured on every included provider's LinqService context")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6422")]
-		// DuckDB: rejects a multi-column SET from a sub-query
-		public void UpdateFromLeftJoinTakeOneCoalescedSettersKeepOnCondition([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllPostgreSQL, TestProvName.AllOracle, TestProvName.AllDB2, TestProvName.AllFirebird)] string context)
+		// the providers of the issue, plus DuckDB; all measured affected, so there is no control
+		public void UpdateFromLeftJoinTakeOneCoalescedSettersKeepOnCondition([IncludeDataSources(true, TestProvName.AllDuckDB, TestProvName.AllSQLite, TestProvName.AllPostgreSQL, TestProvName.AllOracle, TestProvName.AllDB2, TestProvName.AllFirebird)] string context)
 		{
 			using var db = GetDataContext(context);
 

@@ -383,6 +383,7 @@ namespace Tests.Linq
 		[ActiveIssue(5989, Configuration = TestProvName.AllSQLiteClassic, ErrorTypeName = "System.InvalidCastException", ErrorMessage = "Unable to cast object of type 'System.TimeSpan' to type 'System.IConvertible'",
 			Details = "The difference is sent as a TimeSpan parameter, which System.Data.SQLite cannot bind; measured on SQLite.Classic.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5989")]
+		// Access, DB2, Firebird: the difference is sent as a TIME and read back truncated or unparsable; SQLite.MS is the control, Classic cannot bind it
 		public void ProjectedDifferenceOfTwoLocalDateTimes([IncludeDataSources(true, TestProvName.AllAccess, TestProvName.AllDB2, TestProvName.AllFirebird, TestProvName.AllSQLiteBase)] string context)
 		{
 			var b = new DateTime(2026, 1, 1);

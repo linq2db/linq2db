@@ -97,6 +97,7 @@ namespace Tests.Linq
 		[ActiveIssue(6080, Configuration = TestProvName.AllYdb, ErrorMessage = "Default value argument for LEAD/LAG{0}could not be converted to SQL",
 			Details = "The LEAD/LAG default refusal reason is replaced by a generic 'could not be converted to SQL' through AsSubQuery; measured on YDB")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6080")]
+		// YDB: it refuses the LEAD/LAG default argument, and AsSubQuery replaces the refusal reason with a generic message; SQLite is the control
 		public void LagDefaultRefusalReasonKeptThroughAsSubQueryFilter([IncludeDataSources(true, TestProvName.AllYdb, TestProvName.AllSQLiteBase)] string context)
 		{
 			var data = WindowFunctionTestEntity.Seed();

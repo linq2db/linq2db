@@ -113,9 +113,9 @@ namespace Tests.Linq
 			             public string? Region { get; set; }
 		}
 
-		[ActiveIssue(6022, Configurations = [TestProvName.AllSqlServer, TestProvName.AllSQLite, TestProvName.AllAccess, ProviderName.SqlCe, TestProvName.AllSybase], SkipForLinqService = true, ErrorMessage = "bracketed.ToList(), Throws.Exception){0}Expected: an exception to be thrown",
+		[ActiveIssue(6022, Configurations = [TestProvName.AllSqlServer, TestProvName.AllSQLite, TestProvName.AllAccess, ProviderName.SqlCe, TestProvName.AllSybase], ErrorMessage = "bracketed.ToList(), Throws.Exception){0}Expected: an exception to be thrown",
 			Details = "A [..]-quoted Sql.Property name is passed through unquoted and executes; measured on SqlServer.2022, SQLite, Access.Ace.OleDb, SqlCe, Sybase.Managed")]
-		[ActiveIssue(6022, Configurations = [TestProvName.AllDB2, TestProvName.AllSapHana], SkipForLinqService = true, ErrorMessage = "doubleQuoted.ToList(), Throws.Exception){0}Expected: an exception to be thrown",
+		[ActiveIssue(6022, Configurations = [TestProvName.AllDB2, TestProvName.AllSapHana], ErrorMessage = "doubleQuoted.ToList(), Throws.Exception){0}Expected: an exception to be thrown",
 			Details = "A \"..\"-quoted Sql.Property name is passed through unquoted and executes; measured on DB2, SAP HANA CI-only")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6022")]
 		public void SqlPropertyNameIsAlwaysQuoted([DataSources] string context)
@@ -129,10 +129,10 @@ namespace Tests.Linq
 
 			// a name that looks already quoted must be quoted as a whole, so it is an unknown column and not executable SQL
 			var bracketed = tb
-				.Select(x => new { x.Id, Value = Sql.Property<object>(x, "[Id] + 100 AS [Q1], [Region]") });
+				.Select(x => Sql.Property<int>(x, "[Id] + 100"));
 
 			var doubleQuoted = tb
-				.Select(x => new { x.Id, Value = Sql.Property<object>(x, "\"Id\" + 100 AS \"Q1\", \"Region\"") });
+				.Select(x => Sql.Property<int>(x, "\"Id\" + 100"));
 
 			Assert.That(() => bracketed.ToList(), Throws.Exception);
 			Assert.That(() => doubleQuoted.ToList(), Throws.Exception);

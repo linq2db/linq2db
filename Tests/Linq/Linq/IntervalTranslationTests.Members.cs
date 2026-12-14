@@ -429,6 +429,7 @@ namespace Tests.Linq
 		[ActiveIssue(5993, Configuration = TestProvName.AllAccessOdbc, ErrorTypeName = "System.Data.Odbc.OdbcException", ErrorMessage = "Query is too complex",
 			Details = "Several members of one date difference are translated separately, so Access rejects the query; measured on CI: Access.Ace.Odbc, Access.Jet.Odbc")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5993")]
+		// Native Access: each member of one date difference repeats the operands, so Access rejects the query as too complex; SQLite is the control
 		public void SeveralMembersOfOneDateDifferenceMatchClr([IncludeDataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSQLiteBase)] string context)
 		{
 			var asOf = new DateTime(2024, 6, 15, 12, 30, 45);

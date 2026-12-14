@@ -608,6 +608,7 @@ namespace Tests.DataProvider
 		[ActiveIssue(6397, Configuration = TestProvName.AllInformix, SkipForLinqService = true, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[3]{1}but was",
 			Details = "A date parameter inside a CASE in a NOT EXISTS predicate returns [1, 3] instead of [3]; measured on CI: Informix.DB2 direct (the remote context passes).")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6397")]
+		// Informix: the convert visitor inlines a date parameter in CASE but IsParameterDependedElement does not declare it; SQLite is the control
 		public void DateParameterInCaseInsideNotExists([IncludeDataSources(true, TestProvName.AllInformix, TestProvName.AllSQLiteBase)] string context)
 		{
 			using var db       = GetDataContext(context);
@@ -640,6 +641,98 @@ namespace Tests.DataProvider
 			query
 				.ToArray()
 				.ShouldBe([2, 3]);
+		}
+
+		[Table]
+		sealed class ConcatUpdateRow
+		{
+			[PrimaryKey] public int     Id        { get; set; }
+			[Column]     public string? FirstName { get; set; }
+			[Column]     public string? LastName  { get; set; }
+		}
+
+		[ActiveIssue(6645, Configuration = TestProvName.AllInformix, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}\"SecondTooth!\"{1}but was",
+			Details = "The concatenation is stored padded with blanks; measured on Informix.DB2 with the default string length, a column of length 50 is not padded")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6645")]
+		// Informix: a concatenation over a nullable column is stored blank-padded by UPDATE; SQLite is the control
+		public void ConcatOverNullableColumnIsNotPaddedByUpdate([IncludeDataSources(true, TestProvName.AllInformix, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db   = GetDataContext(context);
+			using var rows = db.CreateLocalTable<ConcatUpdateRow>(
+			[
+				new() { Id = 1, FirstName = "First",       LastName = "old" },
+				new() { Id = 2, FirstName = "SecondTooth", LastName = "old" },
+				new() { Id = 3, FirstName = "Third",       LastName = "old" },
+			]);
+
+			// the setter is a sub-query on purpose: an UPDATE over the joined query itself stores NULL for the unmatched row
+			rows
+				.Where(r => r.Id == 1 || r.Id == 3)
+				.Set(
+					r => r.LastName,
+					r => (
+						from x in rows
+						from a in rows.LeftJoin(a => a.Id == x.Id + 1)
+						where x.Id == r.Id
+						select a.FirstName + "!"
+					)
+					.Single())
+				.Update();
+
+			var result = rows
+				.OrderBy(r => r.Id)
+				.Select(r => r.LastName)
+				.ToArray();
+
+			result[0].ShouldBe("SecondTooth!");
+			result[1].ShouldBe("old");
+			result[2].ShouldBe("!");
+		}
+
+		[Table]
+		sealed class NvlParameterRow
+		{
+			[PrimaryKey] public int  Id     { get; set; }
+			[Column]     public int  UserId { get; set; }
+			[Column]     public int? N      { get; set; }
+		}
+
+		[ActiveIssue(6397, Configuration = TestProvName.AllInformix, SkipForLinqService = true, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "ERROR [42000]",
+			Details = "The parameter below Nvl is inlined without its value; a remote context passes; the local client hides the server text, so the pin is the SQLSTATE; measured on Informix.DB2")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6397")]
+		// Informix: every parameter below a coalesce is inlined (Nvl) but IsParameterDependedElement does not declare it; SQLite is the control
+		public void ParameterBelowNvlInSubquery([IncludeDataSources(true, TestProvName.AllInformix, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db   = GetDataContext(context);
+			using var rows = db.CreateLocalTable<NvlParameterRow>(
+			[
+				new() { Id = 1, UserId = 1, N = null },
+				new() { Id = 2, UserId = 1, N = 0    },
+				new() { Id = 3, UserId = 2, N = null },
+				new() { Id = 4, UserId = 1, N = 5    },
+				new() { Id = 5, UserId = 2, N = 0    },
+			]);
+
+			// the only parameter is a non-nullable int, used twice
+			var userId = 1;
+
+			var query =
+				from x in rows
+				where x.UserId == userId && (x.N ?? rows.Count(y => y.UserId == userId)) == 0
+				orderby x.Id
+				select x.Id;
+
+			// N = NULL falls back to the user's row count, which is not 0
+			query
+				.ToArray()
+				.ShouldBe([2]);
+
+			// same cached query, different parameter value
+			userId = 2;
+
+			query
+				.ToArray()
+				.ShouldBe([5]);
 		}
 
 		sealed class DateTime2FractionRow

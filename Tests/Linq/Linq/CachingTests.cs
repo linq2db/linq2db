@@ -1843,6 +1843,7 @@ namespace Tests.Linq
 		[ActiveIssue(6420, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should not contain{0}\"O''Brien\"",
 			Details = "After ToSqlQuery(InlineParameters = true) the same query executes with the literal inlined; measured on SQLite.MS and DuckDB.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6420"), QueryCacheTest]
+		// SQLite and DuckDB: ToSqlQuery(InlineParameters) caches the inline Query on the IQueryable, so a later run inlines the literal; measured on SQLite.MS and DuckDB
 		public void ToSqlQueryInlineParametersKeepsLaterExecutionParameterized([IncludeDataSources(TestProvName.AllSQLite, ProviderName.DuckDB)] string context)
 		{
 			LinqToDB.Internal.Linq.Query.ClearCaches();
@@ -1868,6 +1869,7 @@ namespace Tests.Linq
 		[ActiveIssue(6420, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}False{1}but was",
 			Details = "DataContext.InlineParameters stays true after a throwing ToSqlQuery(InlineParameters = true); measured on SQLite.Classic, SQLite.MS and DuckDB.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6420")]
+		// SQLite and DuckDB: DataContext.InlineParameters stays true after a throwing ToSqlQuery; measured on SQLite.Classic, SQLite.MS and DuckDB
 		public void ToSqlQueryInlineParametersRestoredAfterFailure([IncludeDataSources(TestProvName.AllSQLite, ProviderName.DuckDB)] string context)
 		{
 			using var db = GetDataConnection(context);
@@ -1884,6 +1886,7 @@ namespace Tests.Linq
 		[ActiveIssue(6420, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should contain{0}\"O''Brien\"",
 			Details = "After the query was executed, ToSqlQuery(InlineParameters = true) returns parameterized text from the cached query; measured on SQLite.Classic, SQLite.MS and DuckDB; confirmed on CI: DuckDB.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6420"), QueryCacheTest]
+		// SQLite and DuckDB: after the query ran, ToSqlQuery(InlineParameters) returns the cached parameterized text; measured on SQLite.Classic, SQLite.MS and DuckDB
 		public void ToSqlQueryInlineParametersAfterExecution([IncludeDataSources(TestProvName.AllSQLite, ProviderName.DuckDB)] string context)
 		{
 			LinqToDB.Internal.Linq.Query.ClearCaches();
@@ -1917,6 +1920,7 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6206"), QueryCacheTest]
+		// SQLite: the issue's stale-cache repro; the cache-key defect was provider-neutral and is fixed; DuckDB is the control
 		public void SqlQueryDependentConstantCollectionAlsoParameter([IncludeDataSources(true, TestProvName.AllSQLiteBase, ProviderName.DuckDB)] string context)
 		{
 			LinqToDB.Internal.Linq.Query.ClearCaches();

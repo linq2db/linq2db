@@ -5509,6 +5509,7 @@ namespace Tests.Linq
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6228")]
 		public void SumOfConvertedColumnComparedWithParameter(
+			// SQLite and SQL Server 2022: SUM of a converted column compared with a parameter sent it unconverted; fixed, so none is gated; DuckDB is the control
 			[IncludeDataSources(true, TestProvName.AllSQLiteBase, TestProvName.AllSqlServer2022, ProviderName.DuckDB)] string context)
 		{
 			var ms = new MappingSchema();
@@ -5660,6 +5661,80 @@ namespace Tests.Linq
 				.OrderBy(r => r.FirstName)
 				.ToList()
 				.ShouldBe(expected);
+		}
+
+		sealed class CountedRow
+		{
+			public int C;
+		}
+
+		[ActiveIssue(6604, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1]{1}but was", Details = "The inner aggregate is dropped and the source rows are counted; measured on every local provider")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6604")]
+		public void AggregateOverRowOfEarlierAggregate([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var expected = Child
+				.GroupBy(t => 0)
+				.Select(g => new CountedRow { C = g.Count() })
+				.GroupBy(c => 0)
+				.Select(g => g.Count())
+				.ToList();
+
+			expected.ShouldBe(new[] { 1 });
+
+			var actual = db.Child
+				.GroupBy(t => 0)
+				.Select(g => new CountedRow { C = g.Count() })
+				.GroupBy(c => 0)
+				.Select(g => g.Count())
+				.ToList();
+
+			actual.ShouldBe(expected);
+		}
+
+		[ActiveIssue(6604, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1]{1}but was", Details = "The inner aggregate is dropped and the source rows are counted; measured on every local provider")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6604")]
+		public void AggregateOverRowOfEarlierAggregateAnonymous([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var actual = db.Child
+				.GroupBy(t => 0)
+				.Select(g => new { C = g.Count() })
+				.GroupBy(c => 0)
+				.Select(g => g.Count())
+				.ToList();
+
+			actual.ShouldBe(new[] { 1 });
+		}
+
+		sealed class AsSqlGroupedRow
+		{
+			[PrimaryKey] public int Id { get; set; }
+			             public int V  { get; set; }
+
+			public static AsSqlGroupedRow[] Data =>
+			[
+				new() { Id = 1, V = 5 },
+				new() { Id = 2, V = 7 },
+			];
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6609")]
+		public void AsSqlOverAggregateGroupedByPrimaryKey([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(AsSqlGroupedRow.Data);
+
+			var query = table
+				.GroupBy(r => r.Id)
+				.Select(g => Sql.AsSql(g.Max(r => r.V) + 1));
+
+			query
+				.ToList()
+				.OrderBy(v => v)
+				.ShouldBe(new[] { 6, 8 });
 		}
 	}
 }

@@ -301,6 +301,7 @@ namespace Tests.Linq
 			Details = "1.0m and 1.00m are Equals-equal, so the second query reuses the cached SQL rendered for 1.0m; measured on SQLite.MS and DuckDB.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6059")]
 		[QueryCacheTest]
+		// SQLite.MS and DuckDB: Equals-equal 1.0m and 1.00m share one cache entry but render differently; both affected, no control
 		public void SqlQueryDependentValuesRenderingDifferentlyDoNotShareCacheEntry([IncludeDataSources(true, ProviderName.SQLiteMS, ProviderName.DuckDB)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -320,6 +321,7 @@ namespace Tests.Linq
 			Details = "The compiled query reuses the SQL rendered for 1.0m when called with the Equals-equal 1.00m; measured on SQLite.MS and DuckDB.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6059")]
 		[QueryCacheTest]
+		// SQLite.MS and DuckDB: a compiled query reuses the SQL rendered for 1.0m when called with 1.00m; both affected, no control
 		public void SqlQueryDependentValuesRenderingDifferentlyCompiled([IncludeDataSources(true, ProviderName.SQLiteMS, ProviderName.DuckDB)] string context)
 		{
 			using var db = GetDataContext(context);

@@ -978,6 +978,7 @@ namespace Tests.Linq
 		[ActiveIssue(6365, Configuration = TestProvName.AllNativeAccess, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}True{1}but was",
 			Details = "Contains on a set operation compares the value with the first SELECT only; measured on Access.Ace.OleDb; Access LibRed passes (CI).")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6365")]
+		// Access: Contains on a Concat/Union compares only the first SELECT; native Access fails, Access LibRed and SQLite are controls
 		public void ContainsOnSetOperationChecksAllBranches([IncludeDataSources(true, TestProvName.AllAccess, TestProvName.AllSQLiteBase)] string context, [Values] bool union)
 		{
 			using var db = GetDataContext(context);
@@ -2950,7 +2951,7 @@ namespace Tests.Linq
 		[ActiveIssue(6094, Configuration = TestProvName.AllMariaDB, ErrorTypeName = "MySqlConnector.MySqlException", ErrorMessage = "Unknown data type: 'Variant'",
 			Details = "the marker column is rendered as a NULL cast to the struct type; measured on CI: MariaDB 11.")]
 		[ActiveIssue(6094, Configuration = TestProvName.AllMySqlData, ErrorTypeName = "MySql.Data.MySqlClient.MySqlException", ErrorMessage = "near 'Variant)",
-			Details = "the marker column is rendered as a NULL cast to the struct type; same SQL as MySqlConnector 8.0, not measured with MySql.Data.")]
+			Details = "the marker column is rendered as a NULL cast to the struct type; measured on CI with MySql.Data.")]
 		[ActiveIssue(6094, Configuration = ProviderName.ClickHouseDriver, ErrorTypeName = "ClickHouse.Driver.ClickHouseServerException", ErrorMessage = "Unknown expression identifier `as`",
 			Details = "the marker column is rendered without an expression; measured on ClickHouse.Driver.")]
 		[ActiveIssue(6094, Configuration = ProviderName.ClickHouseOctonica, ErrorTypeName = "Octonica.ClickHouseClient.Exceptions.ClickHouseServerException", ErrorMessage = "Unknown expression identifier `as`",
@@ -2998,7 +2999,7 @@ namespace Tests.Linq
 		[ActiveIssue(6094, Configuration = TestProvName.AllMariaDB, ErrorTypeName = "MySqlConnector.MySqlException", ErrorMessage = "Unknown data type: 'Variant'",
 			Details = "the marker column is rendered as a NULL cast to the struct type; measured on CI: MariaDB 11.")]
 		[ActiveIssue(6094, Configuration = TestProvName.AllMySqlData, ErrorTypeName = "MySql.Data.MySqlClient.MySqlException", ErrorMessage = "near 'Variant)",
-			Details = "the marker column is rendered as a NULL cast to the struct type; same SQL as MySqlConnector 8.0, not measured with MySql.Data.")]
+			Details = "the marker column is rendered as a NULL cast to the struct type; measured on CI with MySql.Data.")]
 		[ActiveIssue(6094, Configuration = ProviderName.ClickHouseDriver, ErrorTypeName = "ClickHouse.Driver.ClickHouseServerException", ErrorMessage = "Unknown expression identifier `as`",
 			Details = "the marker column is rendered without an expression; measured on ClickHouse.Driver.")]
 		[ActiveIssue(6094, Configuration = ProviderName.ClickHouseOctonica, ErrorTypeName = "Octonica.ClickHouseClient.Exceptions.ClickHouseServerException", ErrorMessage = "Unknown expression identifier `as`",

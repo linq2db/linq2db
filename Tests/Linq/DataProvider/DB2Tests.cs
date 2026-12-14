@@ -328,6 +328,7 @@ namespace Tests.DataProvider
 
 		[ActiveIssue(6237, Configuration = TestProvName.AllDB2, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}1{1}but was", Details = "Convert to NVarChar(n) renders blank-padded Char(column, n), so LIKE 'A' matches nothing; measured on DB2 LUW")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6237")]
+		// DB2: Sql.Convert to NVarChar(n) renders blank-padded Char(column, n), so LIKE 'A' matches nothing
 		public void ConvertToNVarCharIsNotBlankPadded([IncludeDataSources(true, TestProvName.AllDB2)] string context)
 		{
 			using var db    = GetDataContext(context);
@@ -345,6 +346,7 @@ namespace Tests.DataProvider
 
 		[ActiveIssue(6381, Configuration = TestProvName.AllDB2, ErrorMessage = "-01:00:00{0}Expected: an exception to be thrown", Details = "A negative TimeSpan is rendered as TIME literal '01:00:00' instead of being rejected; measured on DB2 LUW")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6381")]
+		// DB2: DB2MappingSchema renders a TimeSpan literal as hh:mm:ss, so sign and days are dropped instead of rejected
 		public void TimeSpanLiteralOutOfTimeRange([IncludeDataSources(TestProvName.AllDB2)] string context)
 		{
 			using var db = GetDataContext(context);

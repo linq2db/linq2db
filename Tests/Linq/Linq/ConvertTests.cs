@@ -531,6 +531,7 @@ namespace Tests.Linq
 		[ActiveIssue(6383, Configuration = TestProvName.AllDB2, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1]{1}but was",
 			Details = "RTrim(Char(Separator)) turns a space into an empty string, so the interpolated key does not match; measured on DB2 LUW")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6383")]
+		// DB2: a char to string conversion renders RTRIM(CHAR(x)), so a space becomes an empty string; SQLite is the control
 		public void CharSpaceToStringKeepsBlank([IncludeDataSources(true, TestProvName.AllDB2, TestProvName.AllSQLiteBase)] string context)
 		{
 			var data = new[]
@@ -665,6 +666,7 @@ namespace Tests.Linq
 		[ActiveIssue(6543, Configuration = TestProvName.AllClickHouse, ErrorTypeName = "LinqToDB.Common.LinqToDBConvertException", ErrorMessage = "Unsupported Double type mapping: SByte",
 			Details = "The ClickHouse mapping schema converts a double only from Int32; measured on ClickHouse.Driver and ClickHouse.Octonica")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6543")]
+		// ClickHouse: ConvertDouble accepts only Int32, so a float column beside another integer type throws; SQLite is the control
 		public void FloatingColumnWithIntegerVariableOfOtherType([IncludeDataSources(true, TestProvName.AllClickHouse, TestProvName.AllSQLiteBase)] string context)
 		{
 			var data = new[]

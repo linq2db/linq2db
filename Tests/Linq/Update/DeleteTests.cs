@@ -425,6 +425,7 @@ namespace Tests.xUpdate
 		[ActiveIssue(6394, Configuration = TestProvName.AllFirebird, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}7{1}but was",
 			Details = "Skip(2) without Take is dropped from the Firebird DELETE, so all 9 matching rows are deleted; measured on Firebird 5")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6394")]
+		// Firebird: BuildOffsetLimit renders paging for UPDATE and DELETE only with a Take, so a Skip alone is dropped; DuckDB cannot be the control
 		public void DeleteSkipWithoutTakeFirebird([IncludeDataSources(true, TestProvName.AllFirebird)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -467,6 +468,7 @@ namespace Tests.xUpdate
 		[ActiveIssue(6411, Configuration = TestProvName.AllSQLite, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}8{1}but was",
 			Details = "Skip(2) without Take is dropped from the SQLite DELETE, so all 10 rows are deleted; measured on SQLite.MS and SQLite.Classic")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6411")]
+		// SQLite: it cannot render Skip without Take, so a Skip-only DELETE removes every row; DuckDB cannot be the control (invalid DELETE ... OFFSET)
 		public void DeleteSkipWithoutTakeNotSilentlyDropped([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
 		{
 			using var db = GetDataContext(context);

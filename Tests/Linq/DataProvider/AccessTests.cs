@@ -663,6 +663,7 @@ namespace Tests.DataProvider
 		[ActiveIssue(6360, Configuration = TestProvName.AllAccess, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1]{1}but was",
 			Details = "DateTimeOffset parameters bind dto.DateTime, so one instant with two offsets stores two values; measured on Access.Ace.OleDb")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6360")]
+		// Access: DateTimeOffset parameters bind dto.DateTime and drop the offset; SQL CE, the issue's other provider, is covered in SqlCeTests; no control
 		public void DateTimeOffsetSameInstantDifferentOffsetsStoreSameValue([IncludeDataSources(true, TestProvName.AllAccess)] string context)
 		{
 			using var db    = GetDataContext(context);
@@ -679,6 +680,30 @@ namespace Tests.DataProvider
 				select a.Id;
 
 			var ids = query.ToList();
+
+			ids.ShouldBe([1]);
+		}
+
+		[ActiveIssue(6360, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1]{1}but was", Details = "The literal keeps the clock reading and drops the offset; measured on Access.Ace.OleDb and Access.LibRed")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6360")]
+		// Access: the DateTimeOffset literal drops the offset (DateTime) while a stored value of the same instant must compare equal; no control
+		public void DateTimeOffsetLiteralOfSameInstantMatchesStoredValue([IncludeDataSources(true, TestProvName.AllAccess)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<DateTimeOffsetAsDateTimeRow>();
+
+			// 23:00 at +14:00 is the instant 09:00 UTC; the 14-hour offset is far from any usual host offset, so any
+			// convention that drops the offset without converting stores a different clock reading
+			db.Insert(new DateTimeOffsetAsDateTimeRow { Id = 1, Value = new DateTimeOffset(2026, 1, 1, 23, 0, 0, TimeSpan.FromHours(14)) });
+
+			var sameInstant = new DateTimeOffset(2026, 1, 1, 9, 0, 0, TimeSpan.Zero);
+
+			db.InlineParameters = true;
+
+			var ids = table
+				.Where(r => r.Value == sameInstant)
+				.Select(r => r.Id)
+				.ToList();
 
 			ids.ShouldBe([1]);
 		}

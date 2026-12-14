@@ -258,6 +258,7 @@ namespace Tests.Linq
 		[ActiveIssue(6363, Configuration = TestProvName.AllNativeAccess, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[False, True]{1}but was",
 			Details = "AccessSqlOptimizer.CorrectExistsAndIn drops the Concat operand of a SelectQuery(Any); measured on Access.Ace.OleDb, LibRed skips that rewrite.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6363")]
+		// Access: CorrectExistsAndIn drops the Where and Concat of a SelectQuery over Any(); native Access fails, LibRed skips that rewrite, SQLite is the control
 		public void SelectQueryAnyKeepsWhereAndSetOperators([IncludeDataSources(true, TestProvName.AllAccess, TestProvName.AllSQLiteBase)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -286,6 +287,7 @@ namespace Tests.Linq
 		[ActiveIssue(6494, Configuration = TestProvName.AllSybase, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}{ ParentID = 5, A = b }{1}but was",
 			Details = "The NULL check on the DefaultIfEmpty SelectQuery source is folded to 'a' for every row; measured on Sybase.Managed.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6494")]
+		// Sybase: the NULL check on a DefaultIfEmpty SelectQuery source is folded to a constant; SQLite is the control
 		public void DefaultIfEmptyOverCorrelatedSelectQueryNullCheck([IncludeDataSources(true, TestProvName.AllSybase, TestProvName.AllSQLiteBase)] string context)
 		{
 			using var db = GetDataContext(context);

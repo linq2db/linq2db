@@ -450,6 +450,7 @@ namespace Tests.Linq
 		[ActiveIssue(6040, Configuration = TestProvName.SqlServer2022MS, ErrorTypeName = "Microsoft.Data.SqlClient.SqlException", ErrorMessage = "Conversion failed when converting the nvarchar value 'John' to data type int",
 			Details = "The generated positional parameter takes @p, so FirstName = @p binds the int; same server error as the measured System.Data.SqlClient run")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6040")]
+		// SQLite and SQL Server 2022: the raw SQL hard-codes @p, which the generated parameter claims first; '@'-prefixed providers only, both affected
 		public void ExplicitDataParameterNameKeptWhenGeneratedParameterClaimsIt([IncludeDataSources(true, TestProvName.AllSQLiteBase, TestProvName.AllSqlServer2022)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -461,6 +462,36 @@ namespace Tests.Linq
 			var result = query.ToArray();
 
 			result.ShouldBe([1]);
+		}
+
+		[QueryCacheTest]
+		[ActiveIssue(6629, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should contain (case insensitive comparison){0}\"cacheNameSecond\"", Details = "The second query is served the first one's cached SQL with its parameter name; measured on SQLite and PostgreSQL 9.2, 9.3 and 18")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6629")]
+		// PostgreSQL and SQLite: the defect is in the provider-neutral cache key, measured on these two
+		public void ExplicitDataParameterNameIsPartOfTheCacheKey([IncludeDataSources(TestProvName.AllPostgreSQL, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db    = GetDataConnection(context);
+			using var table = db.CreateLocalTable(
+			[
+				new NamedParameterItem { Id = 1, Value = "one" },
+			]);
+
+			var first = table
+				.Where(x => Sql.Expr<bool>($"UPPER(TRIM({Sql.FieldExpr(x.Value)})) = UPPER(TRIM({new DataParameter("@cacheNameFirst", "ONE", DataType.NVarChar)}))"))
+				.Select(x => x.Id)
+				.ToArray();
+
+			first.ShouldBe([1]);
+			db.LastQuery!.ShouldContain("cacheNameFirst");
+
+			var second = table
+				.Where(x => Sql.Expr<bool>($"UPPER(TRIM({Sql.FieldExpr(x.Value)})) = UPPER(TRIM({new DataParameter("@cacheNameSecond", "ONE", DataType.NVarChar)}))"))
+				.Select(x => x.Id)
+				.ToArray();
+
+			second.ShouldBe([1]);
+			db.LastQuery!.ShouldContain("cacheNameSecond");
+			db.LastQuery!.ShouldNotContain("cacheNameFirst");
 		}
 	}
 }

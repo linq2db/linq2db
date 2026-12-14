@@ -613,6 +613,7 @@ namespace Tests.DataProvider
 		[ActiveIssue(6360, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1]{1}but was",
 			Details = "DateTimeOffset parameter is bound as local time but the literal as DateTime, so the inlined comparison misses the row; measured on SqlCe.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6360")]
+		// SQL CE: the DateTimeOffset parameter binds as local time but the literal as DateTime, so they disagree; Access is covered in AccessTests
 		public void DateTimeOffsetParameterAndLiteralAgree([IncludeDataSources(true, TestProvName.AllSqlCe)] string context)
 		{
 			using var db    = GetDataContext(context);

@@ -371,6 +371,7 @@ namespace Tests.Linq
 		[ActiveIssue(5977, Configuration = TestProvName.AllDuckDB, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}1:01:01{1}but was",
 			Details = "the TIMESTAMP parameter in a CASE with now() is shifted by the session zone offset; measured on DuckDB with TimeZone Asia/Tokyo.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5977")]
+		// DuckDB: now() is TIMESTAMPTZ, so a TIMESTAMP parameter in the same CASE is shifted by the session zone; SQLite is the control
 		public void UpdateConditionalParameterOrCurrentTimestamp([IncludeDataSources(TestProvName.AllDuckDB, TestProvName.AllSQLiteBase)] string context)
 		{
 			using var db = GetDataConnection(context);
@@ -505,6 +506,7 @@ namespace Tests.Linq
 		[ActiveIssue(6071, Configuration = TestProvName.AllInformix, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "A field in a datetime or interval value is incorrect",
 			Details = "the text to date conversion fails on Informix with a datetime field error; measured on CI: Informix.DB2.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6071")]
+		// SQLite, Informix and YDB: the cast from text back to a date is wrong or yields no value; DuckDB is the control
 		public void DateConvertedThroughTextKeepsValue([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllInformix, TestProvName.AllYdb, TestProvName.AllDuckDB)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -523,6 +525,41 @@ namespace Tests.Linq
 			var result = query.ToArray();
 
 			result.ShouldBe(expected);
+		}
+
+		[Table]
+		sealed class TextRoundTripDateTimeRow
+		{
+			[PrimaryKey]                           public int      Id    { get; set; }
+			[Column(DataType = DataType.DateTime)] public DateTime Value { get; set; }
+		}
+
+		[ActiveIssue(6071, Configuration = TestProvName.AllInformix, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "IX000",
+			Details = "The text to date-time conversion fails; the local client hides the server text, so the pin is the SQLSTATE; measured on Informix.DB2")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6071")]
+		// Informix: a cast of text to DateTime2 takes the '%Y-%m-%d %H:%M:%S' To_Date branch, which cannot read the fraction its own To_Char writes; DuckDB is the control
+		public void DateTimeConvertedThroughTextKeepsValue([IncludeDataSources(true, TestProvName.AllInformix, TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(new[]
+			{
+				new TextRoundTripDateTimeRow { Id = 1, Value = new DateTime(2001, 1, 11, 13, 14, 15) },
+				new TextRoundTripDateTimeRow { Id = 2, Value = new DateTime(2020, 12, 31, 23, 59, 58) },
+			});
+
+			// the outer type (DateTime2) differs from the column's DateTime, so the text round trip is not folded away
+			var query =
+				from t in tb
+				orderby t.Id
+				select Sql.Convert(Sql.Types.DateTime2, Sql.Convert(Sql.Types.VarChar(30), t.Value));
+
+			var result = query.ToArray();
+
+			result.ShouldBe(
+			[
+				new DateTime(2001, 1, 11, 13, 14, 15),
+				new DateTime(2020, 12, 31, 23, 59, 58),
+			]);
 		}
 
 		#region DatePart
@@ -915,6 +952,7 @@ namespace Tests.Linq
 		[ActiveIssue(6410, Configuration = ProviderName.SQLiteMS, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1, 2]{1}but was",
 			Details = "CAST(x AS Time) comparison keeps only the leading hour under NUMERIC affinity; measured on SQLite.MS.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6410")]
+		// SQLite.MS: CAST(x AS Time) has NUMERIC affinity and keeps only the leading hour; Classic cannot bind TimeOnly, DuckDB is the control
 		public void TimeOnlyComparisonUsesFullTime([IncludeDataSources(true, ProviderName.SQLiteMS, TestProvName.AllDuckDB)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -1322,6 +1360,7 @@ namespace Tests.Linq
 		[ActiveIssue(6378, Configuration = TestProvName.AllClickHouse, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be empty but had",
 			Details = "new DateTime(1951, 1, 1) renders makeDateTime, which cannot go before 1970, so earlier rows match; measured on ClickHouse.Driver and ClickHouse.Octonica.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6378")]
+		// ClickHouse: new DateTime renders makeDateTime, which covers only 1970 to 2106; SQLite is the control
 		public void NewDateTimeOutside1970To2106Range([IncludeDataSources(true, TestProvName.AllClickHouse, TestProvName.AllSQLiteBase)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -1416,6 +1455,7 @@ namespace Tests.Linq
 		[ActiveIssue(6407, Configuration = TestProvName.AllSQLite, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[2023-02-28T00:00:00.0000000{1}but was",
 			Details = "AddMonths rolls past the month end instead of clamping (2023-01-31 + 1 month = 2023-03-03); measured on SQLite.Classic and SQLite.MS.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6407")]
+		// SQLite: AddMonths/AddYears roll past the month end instead of clamping to it; DuckDB is the control
 		public void AddMonthsAddYearsClampToMonthEnd([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -1486,6 +1526,7 @@ namespace Tests.Linq
 		[ActiveIssue(6371, Configuration = TestProvName.AllClickHouse, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}11:54:00{1}but was",
 			Details = "addHours with a fractional count truncates it to a whole number; measured on ClickHouse.Driver and ClickHouse.Octonica.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6371")]
+		// ClickHouse: the add* functions convert a Float64 count to an integer and drop the fraction; SQLite is the control
 		public void AddFractionalCountKeepsFraction([IncludeDataSources(true, TestProvName.AllClickHouse, TestProvName.AllSQLiteBase)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -1534,6 +1575,7 @@ namespace Tests.Linq
 		[ActiveIssue(6382, Configuration = TestProvName.AllDB2, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}11:45:00{1}but was",
 			Details = "AddHours with a fractional column amount drops the fraction (labeled duration); measured on DB2.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6382")]
+		// DB2: a fractional amount before a labeled-duration unit is converted to DECIMAL(15,0) and loses its fraction; SQLite is the control
 		public void AddFractionalAmountFromColumnKeepsFraction([IncludeDataSources(true, TestProvName.AllDB2, TestProvName.AllSQLiteBase)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -3131,6 +3173,7 @@ namespace Tests.Linq
 		[ActiveIssue(6408, Configuration = ProviderName.SQLiteMS, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[2]{1}but was",
 			Details = "date + captured TimeSpan is rendered as a plain + and the predicate matches every row; measured on SQLite.MS.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6408")]
+		// SQLite.MS: date + TimeSpan renders a plain +, which SQLite coerces to numbers; Classic cannot bind TimeSpan, DuckDB is the control
 		public void DateTimeAddCapturedTimeSpanInComparison([IncludeDataSources(ProviderName.SQLiteMS, TestProvName.AllDuckDB)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -3358,6 +3401,7 @@ namespace Tests.Linq
 		[ActiveIssue(6484, Configuration = TestProvName.AllDuckDB, ErrorTypeName = "DuckDB.NET.Data.DuckDBException", ErrorMessage = "Could not choose a best candidate function for the function call \"date_part(STRING_LITERAL, STRING_LITERAL)\"",
 			Details = "a DateTime parameter in EXTRACT is bound untyped and DuckDB cannot resolve date_part; measured on DuckDB.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6484")]
+		// DuckDB: a DateTime parameter in date_part or + INTERVAL stays untyped because the overloads differ, so binding fails; SQLite is the control
 		public void DateTimeParameterInDatePartAndDateAdd([IncludeDataSources(true, TestProvName.AllDuckDB, TestProvName.AllSQLiteBase)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -3657,6 +3701,7 @@ namespace Tests.Linq
 		[ActiveIssue(6372, Configuration = TestProvName.AllClickHouse, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[2, 3, 4]{1}but was",
 			Details = "TimeOfDay (ticks) compared with a captured TimeSpan (INTERVAL SECOND) returns wrong rows; measured on ClickHouse.Driver and ClickHouse.Octonica.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6372")]
+		// ClickHouse: TimeOfDay is ticks but a captured TimeSpan renders INTERVAL n SECOND; SQL Server 2022 is the control, SQLite compares TimeSpan wrongly
 		public void TimeOfDayComparedWithCapturedTimeSpan([IncludeDataSources(true, TestProvName.AllClickHouse, TestProvName.AllSqlServer2022)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -3724,6 +3769,7 @@ namespace Tests.Linq
 		[ActiveIssue(6499, Configuration = TestProvName.AllOracle, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}12:00:00.5000000{1}but was",
 			Details = "TimeOfDay of a TIMESTAMP drops the fraction of a second (TO_CHAR 'HH24:MI:SS'); measured on Oracle 11 managed.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6499")]
+		// Oracle: TimeOfDay is TO_CHAR 'HH24:MI:SS', which drops the fraction and fails against a TimeSpan; SQL Server 2022 is the control
 		public void TimeOfDayOfTimestampKeepsFractionAndComparesWithTimeSpan([IncludeDataSources(true, TestProvName.AllOracle, TestProvName.AllSqlServer2022)] string context)
 		{
 			using var db = GetDataContext(context);

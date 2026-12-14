@@ -288,6 +288,7 @@ namespace Tests.Linq
 		[ActiveIssue(6446, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "\"/* child-tag */\"",
 			Details = "The tag is not applied to the eager-loaded collection statement; measured on SQLite and SQL Server 2022")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6446")]
+		// SQLite and SQL Server: a tag inside an eager-loaded collection lands on the main statement, not the collection's; direct only, no control
 		public void TagInsideEagerLoadedCollectionAppliesToCollectionStatement([IncludeDataSources(false, TestProvName.AllSQLite, TestProvName.AllSqlServer)] string context)
 		{
 			var tag     = "child-tag";

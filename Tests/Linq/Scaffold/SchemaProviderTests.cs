@@ -69,6 +69,7 @@ namespace Tests.Scaffold
 		[ActiveIssue(4606, Configuration = TestProvName.AllSqlServer, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "database part of the table name",
 			Details = "include-db-name alone emits no database: the schema provider drops it unless schema.database-in-name is also set; measured on SQL Server 2022 and on CI (all SQL Server versions)")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4606")]
+		// SQL Server: the reporter's provider; the test reads DB_NAME() and expects include-db-name to put it in the table mapping; direct only
 		public void IncludeDatabaseNameAddsDatabaseToTableMapping([IncludeDataSources(false, TestProvName.AllSqlServer)] string context)
 		{
 			using var db = GetDataConnection(context);

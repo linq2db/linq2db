@@ -1175,6 +1175,7 @@ namespace Tests.xUpdate
 			Details = "ORDER BY of the source query is emitted into UPDATE; same SQL as the measured SqlServer.2022, not measured on Microsoft.Data.SqlClient.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6180")]
 		public void UpdateOrderedIgnoresOrderByWhereUnsupported(
+			// SQLite and SQL Server: the source query's ORDER BY is emitted into the UPDATE; both affected, no control
 			[IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllSqlServer)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -2108,6 +2109,7 @@ namespace Tests.xUpdate
 			Details = "BasicCorrectUpdate cannot find the update target on the preserved side of a nested RIGHT JOIN; measured on Access.Ace.OleDb.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6240")]
 		public void UpdateTargetOnPreservedSideOfRightJoinNestedInLeftJoin(
+			// Access: with no UPDATE FROM, BasicCorrectUpdate cannot find the target on the preserved side of a nested RIGHT JOIN; SQLite is the control
 			[IncludeDataSources(true, TestProvName.AllAccess, TestProvName.AllSQLiteBase)] string context,
 			[Values(2, 3)] int id)
 		{

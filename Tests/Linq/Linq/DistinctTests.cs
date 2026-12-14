@@ -130,24 +130,22 @@ namespace Tests.Linq
 			[Column]     public int? Value   { get; set; }
 		}
 
-		// Native Access has no COUNT(DISTINCT): the grouped Distinct().Count() is not translated.
-		[ActiveIssue(6165, Configurations = [TestProvName.AllSQLite, TestProvName.AllPostgreSQL, TestProvName.AllMySql, TestProvName.AllOracle, TestProvName.AllFirebird, TestProvName.AllSqlServer, TestProvName.AllSybase, TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllAccessLibRed, TestProvName.AllInformix, TestProvName.AllSapHana],
-			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}(2, 2){1}but was",
-			Details = "Grouped and correlated Distinct().Count() become COUNT(DISTINCT x), which skips NULL; measured on SQLite, PostgreSQL 18, MySqlConnector 8.0, Oracle 11 Managed, Firebird 5, SQL Server 2022, Sybase.Managed, DB2, DuckDB; CI also: Access.LibRed, Informix.DB2, SapHana; SqlCe passes.")]
-		[ActiveIssue(6165, Configurations = [TestProvName.AllClickHouse, TestProvName.AllYdb], ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "could not be converted to SQL",
-			Details = "The top-level Select(Value).Distinct().Count() is not translated; measured on ClickHouse.Driver, ClickHouse.Octonica and YDB")]
-		[Test(Description = "https://github.com/linq2db/linq2db/issues/6165")]
-		public void DistinctCountCountsNullInGroupedAndCorrelated([DataSources(TestProvName.AllNativeAccess)] string context)
-		{
-			DistinctNullItem[] data =
-			[
-				new() { Id = 1, GroupId = 1, Value = null },
-				new() { Id = 2, GroupId = 1, Value = 1    },
-				new() { Id = 3, GroupId = 1, Value = 1    },
-			];
+		static readonly DistinctNullItem[] _distinctNullItems =
+		[
+			new() { Id = 1, GroupId = 1, Value = null },
+			new() { Id = 2, GroupId = 1, Value = 1    },
+			new() { Id = 3, GroupId = 1, Value = 1    },
+		];
 
+		[ActiveIssue(6165, Configurations = [TestProvName.AllSQLite, TestProvName.AllPostgreSQL, TestProvName.AllMySql, TestProvName.AllOracle, TestProvName.AllFirebird, TestProvName.AllSqlServer, TestProvName.AllSybase, TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllAccessLibRed, TestProvName.AllInformix, TestProvName.AllSapHana, TestProvName.AllClickHouse, TestProvName.AllYdb],
+			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "grouped Distinct().Count()",
+			Details = "Grouped Distinct().Count() becomes COUNT(DISTINCT x), which skips NULL; measured on SQLite, PostgreSQL 18, MySqlConnector 8.0, Oracle 11 Managed, Firebird 5, SQL Server 2022, Sybase.Managed, DB2, DuckDB, ClickHouse.Driver, YDB; CI also: Access.LibRed, Informix.DB2, SapHana; SqlCe passes.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6165")]
+		// Native Access has no COUNT(DISTINCT): the grouped Distinct().Count() is not translated.
+		public void DistinctCountCountsNullInGrouped([DataSources(TestProvName.AllNativeAccess)] string context)
+		{
 			using var db = GetDataContext(context);
-			using var t  = db.CreateLocalTable(data);
+			using var t  = db.CreateLocalTable(_distinctNullItems);
 
 			var topLevel = t
 				.Select(o => o.Value)
@@ -162,6 +160,21 @@ namespace Tests.Linq
 					.Count())
 				.Single();
 
+			topLevel.ShouldBe(2);
+			grouped.ShouldBe(2, "grouped Distinct().Count()");
+		}
+
+		[ThrowsRequiresCorrelatedSubquery]
+		[ActiveIssue(6165, Configurations = [TestProvName.AllSQLite, TestProvName.AllPostgreSQL, TestProvName.AllMySql, TestProvName.AllOracle, TestProvName.AllFirebird, TestProvName.AllSqlServer, TestProvName.AllSybase, TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllAccessLibRed, TestProvName.AllInformix, TestProvName.AllSapHana],
+			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}2{1}but was",
+			Details = "Correlated Distinct().Count() becomes COUNT(DISTINCT x), which skips NULL; SqlCe passes")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6165")]
+		// Native Access has no COUNT(DISTINCT): the correlated Distinct().Count() is not translated.
+		public void DistinctCountCountsNullInCorrelated([DataSources(TestProvName.AllNativeAccess)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(_distinctNullItems);
+
 			var correlated = t
 				.Where(o => o.Id == 1)
 				.Select(o => new
@@ -175,9 +188,7 @@ namespace Tests.Linq
 				.Single()
 				.Cnt;
 
-			topLevel.ShouldBe(2);
-			(grouped, correlated)
-				.ShouldBe((2, 2));
+			correlated.ShouldBe(2);
 		}
 
 		sealed class DistinctClientItem
@@ -192,6 +203,7 @@ namespace Tests.Linq
 			Details = "Distinct().Count() over a client-method projection counts SELECT DISTINCT 1 and returns 1; measured on SQLite and SQL Server 2022.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6226")]
 		public void DistinctCountWithClientMethodProjection(
+			// SQLite and SQL Server 2022: a client-method projection under Distinct() becomes SELECT DISTINCT 1; both reported affected, no control
 			[IncludeDataSources(true, TestProvName.AllSQLiteBase, TestProvName.AllSqlServer2022)] string context)
 		{
 			DistinctClientItem[] data =

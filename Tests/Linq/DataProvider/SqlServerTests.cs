@@ -2567,6 +2567,7 @@ DROP TABLE IF EXISTS TemporalTable3History
 		[ActiveIssue(6078, Configuration = TestProvName.AllSqlServer2016Plus, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "datetime literal compared with MAX",
 			Details = "The literal beside MAX / COALESCE of a datetime column is written as DATETIME2FROMPARTS, so the stored value does not match; measured on SQL Server 2022 and on CI: SQL Server 2016-2025 (2005-2014 pass)")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6078")]
+		// SQL Server: a datetime literal beside MAX/COALESCE of a datetime column is written as DATETIME2FROMPARTS; 2016+ fail, 2005-2014 pass
 		public void DateTimeLiteralComparedWithComputedValue([IncludeDataSources(true, TestProvName.AllSqlServer)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -2601,6 +2602,7 @@ DROP TABLE IF EXISTS TemporalTable3History
 		[ActiveIssue(6247, Configuration = TestProvName.AllSqlServer, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}0{1}but was",
 			Details = "Value compared with Sql.Convert(NVarChar) over the converted VarChar column takes the column's VarChar type and matches 'x:?'; measured on SqlServer.2022, other versions CI-only")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6247")]
+		// SQL Server: a value compared with Sql.Convert(NVarChar) over a converted VarChar column takes the column's VarChar type and matches '?'
 		public void ConvertToNVarCharOverConvertedVarCharColumnKeepsUnicodeValue([IncludeDataSources(true, TestProvName.AllSqlServer)] string context)
 		{
 			var ms = new MappingSchema();
@@ -2654,6 +2656,7 @@ DROP TABLE IF EXISTS TemporalTable3History
 		[ActiveIssue(6546, Configuration = TestProvName.AllSqlServerMS, ErrorTypeName = "Microsoft.Data.SqlClient.SqlException", ErrorMessage = "Arithmetic overflow error converting int to data type numeric",
 			Details = "Int column compared with a decimal variable is cast to Decimal(18, 10) and overflows; CI-only, same server SQL as the measured SqlServer.2022")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6546")]
+		// SQL Server: an int column compared with a decimal variable is cast to Decimal(18, 10), which overflows above 99,999,999; SQLite is the control
 		public void IntColumnComparedWithDecimalVariableDoesNotOverflow([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllSQLiteBase)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -2742,6 +2745,7 @@ DROP TABLE IF EXISTS TemporalTable3History
 		[ActiveIssue(4967, Configuration = TestProvName.AllSqlServer, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "retry policy did not see the UPDATE ... OUTPUT exception",
 			Details = "UPDATE ... OUTPUT unique violation is thrown while the reader is consumed, outside the retry policy; measured on SqlServer.2022, other versions CI-only")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4967")]
+		// SQL Server: UPDATE ... OUTPUT throws its unique violation while the reader is consumed, outside the retry policy and trace; direct connection only
 		public async Task UpdateWithOutputUniqueViolationGoesThroughRetryPolicyAndTrace([IncludeDataSources(false, TestProvName.AllSqlServer)] string context)
 		{
 			var policy    = new RecordingRetryPolicy();
@@ -2753,6 +2757,8 @@ DROP TABLE IF EXISTS TemporalTable3History
 					.UseRetryPolicy(policy)
 					.UseTracing(System.Diagnostics.TraceLevel.Info, info =>
 					{
+						DataConnection.DefaultOnTraceConnection(info);
+
 						if (info.Exception != null)
 							traceErrs.Add(info.Exception);
 					}));

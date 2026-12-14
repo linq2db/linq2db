@@ -1464,6 +1464,7 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6209")]
+		// SQLite, Access, Informix: an unknown comparison result sorted apart from false in ORDER BY; fixed, so none is gated; DuckDB is the control
 		public void OrderByNullableComparisonKeepsUnknownWithFalse([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllAccess, TestProvName.AllInformix, ProviderName.DuckDB)] string context)
 		{
 			using var db = GetDataContext(context);

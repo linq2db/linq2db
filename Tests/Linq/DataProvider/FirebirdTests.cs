@@ -543,27 +543,27 @@ namespace Tests.DataProvider
 			[Column]     public DateTimeOffset Dto { get; set; }
 		}
 
-		// direct connection only: InlineParameters is a DataConnection setting
 		[ActiveIssue(5915, Configuration = TestProvName.AllFirebird4Plus, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}11:20:00{1}but was", Details = "A DateTimeOffset literal is stored as its wall clock and read back as UTC; measured on Firebird 5")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5915")]
 		public void DateTimeOffsetLiteralRoundTripKeepsInstant(
-			[IncludeDataSources(false, TestProvName.AllFirebird4Plus, TestProvName.AllSQLiteBase)] string context)
+			// Firebird 4+: the literal converter writes the wall clock and drops the offset, so the instant shifts; SQLite is the control
+			[IncludeDataSources(true, TestProvName.AllFirebird4Plus, TestProvName.AllSQLiteBase)] string context)
 		{
 			DateTimeOffsetRoundTrip(context, inline: true);
 		}
 
-		// direct connection only: InlineParameters is a DataConnection setting
 		[ActiveIssue(5915, Configuration = TestProvName.AllFirebird4Plus, ErrorTypeName = "System.InvalidOperationException", ErrorMessage = "Incorrect time zone value", Details = "FirebirdClient rejects a DateTimeOffset parameter with a non-zone offset; measured on Firebird 5")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5915")]
 		public void DateTimeOffsetParameterRoundTripKeepsInstant(
-			[IncludeDataSources(false, TestProvName.AllFirebird4Plus, TestProvName.AllSQLiteBase)] string context)
+			// Firebird 4+: FirebirdClient rejects a DateTimeOffset parameter whose offset is not a zone ('Incorrect time zone value'); SQLite is the control
+			[IncludeDataSources(true, TestProvName.AllFirebird4Plus, TestProvName.AllSQLiteBase)] string context)
 		{
 			DateTimeOffsetRoundTrip(context, inline: false);
 		}
 
-		static void DateTimeOffsetRoundTrip(string context, bool inline)
+		void DateTimeOffsetRoundTrip(string context, bool inline)
 		{
-			using var db = new TestDataConnection(context);
+			using var db = GetDataContext(context);
 			using var tb = db.CreateLocalTable<DateTimeOffsetRoundTripRow>();
 
 			db.InlineParameters = inline;
@@ -586,7 +586,7 @@ namespace Tests.DataProvider
 		[Table("FbDateOnlyDoc")]
 		sealed class DateOnlyTimeOnlyDoc
 		{
-			[PrimaryKey]                                      public int      Id          { get; set; }
+			[PrimaryKey]                                       public int      Id          { get; set; }
 			[Column(DataType = DataType.VarChar, Length = 20)] public DateOnly PublishedOn { get; set; }
 			[Column(DataType = DataType.VarChar, Length = 20)] public TimeOnly StartsAt    { get; set; }
 		}
@@ -603,6 +603,7 @@ namespace Tests.DataProvider
 		[ActiveIssue(6386, Configuration = ProviderName.SQLiteClassic, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}\"10:31:45\"{1}but was", Details = "A TimeOnly bound to a VarChar parameter loses its seconds (\"10:31\"); measured on SQLite.Classic")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6386")]
 		public void DateOnlyTimeOnlyToVarCharParameterIsIsoText(
+			// Firebird: FirebirdClient 9+ gets DateOnly/TimeOnly for a VarChar parameter and picks the text itself; SQLite.MS is the control, Classic is gated
 			[IncludeDataSources(true, TestProvName.AllFirebird, TestProvName.AllSQLiteBase)] string context)
 		{
 			using var _  = new CultureRegion("de-DE");

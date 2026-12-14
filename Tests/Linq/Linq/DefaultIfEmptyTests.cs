@@ -82,7 +82,7 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6535")]
-		public void DefaultIfEmptyCapturedValueWhereNull([DataSources(true, TestProvName.AllClickHouse)] string context)
+		public void DefaultIfEmptyCapturedValueWhereNull([DataSources(true)] string context)
 		{
 			int? local = 77;
 
@@ -103,7 +103,7 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6539")]
-		public void DefaultIfEmptyValueComputedFromOuterSourceIsNullOnMissingRow([DataSources(true, TestProvName.AllClickHouse)] string context)
+		public void DefaultIfEmptyValueComputedFromOuterSourceIsNullOnMissingRow([DataSources(true)] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -156,8 +156,10 @@ namespace Tests.Linq
 			Details = "The derived table references the outer source out of scope; measured on CI: Access.LibRed.Accdb/Mdb")]
 		[ActiveIssue(6539, Configuration = TestProvName.AllAccessOdbc, ErrorMessage = "Too few parameters. Expected 1",
 			Details = "The derived table references the outer source out of scope, so Access reads it as a parameter; measured on CI: Access.Ace.Odbc, Access.Jet.Odbc")]
+		[ActiveIssue(6539, Configuration = TestProvName.AllClickHouse, ErrorMessage = "Correlated subqueries are not supported in JOINs",
+			Details = "The derived table references the outer source out of scope, which ClickHouse reads as a correlated join; measured on ClickHouse.Driver")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6539")]
-		public void DefaultIfEmptyValueComputedFromOuterKeyStaysInScope([DataSources(true, TestProvName.AllClickHouse)] string context)
+		public void DefaultIfEmptyValueComputedFromOuterKeyStaysInScope([DataSources(true)] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -172,6 +174,33 @@ namespace Tests.Linq
 				select new { c.ChildID, V = v };
 
 			AssertQuery(query);
+		}
+
+		[ActiveIssue(6628, ErrorMessage = "property Count equal to 17{0}But was:{1}16", Details = "The unmatched LEFT JOIN row is lost: the later source's != has no IS NULL arm; measured on every local provider that runs it")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6628")]
+		// Native Access rejects the generated join ("JOIN expression not supported")
+		public void NotEqualOnLeftJoinedMemberInLaterSourceKeepsUnmatchedRows([DataSources(TestProvName.AllNativeAccess)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from c in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+				from p2 in db.Parent.Where(p2 => p2.ParentID == p.ParentID && c.ChildID != 11)
+				select new { p2.ParentID, ChildID = (int?)c.ChildID };
+
+			// not AssertQuery: LINQ to Objects throws on the member of a missing child, the database reads it as NULL
+			var expected =
+				from p in Parent
+				from c in Child
+					.Where(c => c.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+				from p2 in Parent.Where(p2 => p2.ParentID == p.ParentID && (c == null ? (int?)null : c.ChildID) != 11)
+				select new { p2.ParentID, ChildID = c == null ? (int?)null : c.ChildID };
+
+			AreEqual(expected, query);
 		}
 	}
 }

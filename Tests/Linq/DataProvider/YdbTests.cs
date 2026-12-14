@@ -210,6 +210,7 @@ namespace Tests.DataProvider
 		[ActiveIssue(5749, ErrorTypeName = "Ydb.Sdk.Ado.YdbException", ErrorMessage = "no viable alternative at input",
 			Details = "a column named after a YQL type keyword (Optional, ...) is emitted unquoted in CREATE TABLE; measured on YDB")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5749")]
+		// YDB: a column named after a YQL type keyword is emitted unquoted in CREATE TABLE; YDB-specific quoting, no control
 		public void CreateTableWithColumnNamedAsYqlTypeKeyword([IncludeDataSources(true, TestProvName.AllYdb)] string context)
 		{
 			using var db    = GetDataContext(context);
@@ -252,18 +253,18 @@ namespace Tests.DataProvider
 			[Column(Precision = 30)] public decimal Value { get; set; }
 		}
 
-		[ActiveIssue(6063, SkipForNonLinqService = true, ErrorTypeName = "System.OverflowException", ErrorMessage = "does not fit Decimal(30, 0)",
-			Details = "a Precision-only decimal parameter gets scale 0 and rejects the fraction; measured on YDB remote, the direct connection passes")]
+		[ActiveIssue(6063, ErrorMessage = "does not fit Decimal(30, 0)",
+			Details = "a Precision-only decimal parameter gets scale 0 and rejects the fraction; measured on YDB, direct and remote")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6063")]
+		// YDB: a Precision-only decimal is written through a Decimal(P, 0) parameter; other providers create it with scale 0, so there is no control
 		public void PrecisionOnlyDecimalWrittenThroughParameter([IncludeDataSources(true, TestProvName.AllYdb)] string context)
 		{
 			// no control provider: others create a Precision-only decimal with scale 0 and would round the fraction
 			using var db    = GetDataContext(context);
-			using var table = db.CreateLocalTable(
-				new[]
-				{
-					new PrecisionOnlyDecimalRow { Id = 1, Value = 123456789012345678.125m }
-				});
+			using var table = db.CreateLocalTable<PrecisionOnlyDecimalRow>();
+
+			// CreateLocalTable(items) writes literals on a direct connection
+			db.Insert(new PrecisionOnlyDecimalRow { Id = 1, Value = 123456789012345678.125m });
 
 			var value = table
 				.Select(r => r.Value)
@@ -282,6 +283,7 @@ namespace Tests.DataProvider
 		[ActiveIssue(6368, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should contain (case insensitive comparison){0}\"2024-05-11\"",
 			Details = "the Date literal for a DateTimeOffset takes the local day instead of the UTC day the parameter uses; measured on YDB")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6368")]
+		// YDB: the Date literal for a DateTimeOffset takes the local day while the parameter path takes the UTC day; no control
 		public void DateLiteralForDateTimeOffsetMatchesParameterDay([IncludeDataSources(TestProvName.AllYdb)] string context)
 		{
 			using var db = GetDataConnection(context);

@@ -399,6 +399,7 @@ namespace Tests.Linq
 
 		[ActiveIssue(6117, Configuration = TestProvName.AllClickHouse, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}10:00:00.5000000{1}but was", Details = "TimeSpan constant is written as INTERVAL 0 SECOND, dropping 500 ms; measured on ClickHouse.Driver and ClickHouse.Octonica")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6117")]
+		// ClickHouse: a captured TimeSpan is written as whole INTERVAL SECOND, dropping the fraction; no control
 		public void CapturedSubSecondTimeSpanAddedToDate([IncludeDataSources(true, TestProvName.AllClickHouse)] string context)
 		{
 			var at   = new DateTime(2026, 6, 1, 10, 0, 0);

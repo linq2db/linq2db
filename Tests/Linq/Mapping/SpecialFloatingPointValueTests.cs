@@ -112,6 +112,7 @@ namespace Tests.Mapping
 		[ActiveIssue(6389, Configuration = TestProvName.AllDuckDB, ErrorMessage = "Expected: property Count equal to 0{0}But was:{0}1",
 			Details = "The bare G17 literal 0.19999999999999998 is typed DECIMAL(17,16) and rounds to 0.2, so IN matches the 0.2 row; measured on DuckDB.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6389")]
+		// DuckDB: a bare G17 double literal is typed DECIMAL(17,16) and rounds, so IN matches a neighbouring double; SQLite is the control
 		public void DoubleLiteralsInListKeepExactValue([IncludeDataSources(true, TestProvName.AllDuckDB, TestProvName.AllSQLiteBase)] string context)
 		{
 			DoubleRateRow[] data =

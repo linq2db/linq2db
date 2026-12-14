@@ -4768,7 +4768,7 @@ namespace Tests.Linq
 			takeOneConstant[0].Departments.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
 		}
 
-		[ActiveIssue(6293, Configuration = $"{TestProvName.AllSQLite},{TestProvName.AllPostgreSQL},{TestProvName.AllSqlServer},{TestProvName.AllOracle},{TestProvName.AllDB2},{TestProvName.AllInformix},{TestProvName.AllSapHana},{TestProvName.AllMySql},{TestProvName.AllClickHouse},{TestProvName.AllFirebird3Plus},{ProviderName.DuckDB},{TestProvName.AllYdb}",
+		[ActiveIssue(6293, Configurations = [TestProvName.AllSQLite, TestProvName.AllPostgreSQL, TestProvName.AllSqlServer, TestProvName.AllOracle, TestProvName.AllDB2, TestProvName.AllInformix, TestProvName.AllSapHana, TestProvName.AllMySql, TestProvName.AllClickHouse, TestProvName.AllFirebird3Plus, ProviderName.DuckDB, TestProvName.AllYdb],
 			ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "Table '[Child({0})]' not found.",
 			Details = "Row-number ordering picks up the CTE body ordering whose table is out of scope; measured on all CTE-capable local providers except Firebird.2.5, which passes on CI")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6293")]
@@ -4841,6 +4841,7 @@ namespace Tests.Linq
 			Details = "CteUnion row number nests ROW_NUMBER() inside ROW_NUMBER(); measured on DuckDB")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6513")]
 		public void CteUnionEagerKeyedByWindowValue(
+			// SQLite, PostgreSQL, SQL Server 2022, DuckDB: CteUnion nests ROW_NUMBER() inside ROW_NUMBER(); all measured affected, no healthy control
 			[IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllPostgreSQL, TestProvName.AllSqlServer2022, ProviderName.DuckDB)] string context)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
@@ -4936,12 +4937,10 @@ namespace Tests.Linq
 
 		[ActiveIssue(6525, ErrorTypeName = "System.ArgumentOutOfRangeException", ErrorMessage = "Index must be within the bounds of the List",
 			Details = "a nested collection keyed by a computed child member reaches CteContext.RegisterField with a missing field; measured on every CTE-capable local provider")]
-		[ActiveIssue(6525, Configuration = TestProvName.AllFirebirdLess3, ErrorTypeName = "System.ArgumentException", ErrorMessage = "Property 'Int32 ParentID' is not defined for type",
-			Details = "a nested collection keyed by a computed child member fails on a missing property of the anonymous key type; measured on CI: Firebird.2.5")]
+		[ActiveIssue(6542, Configurations = [TestProvName.AllAccess, TestProvName.AllSqlCe, TestProvName.AllSybase, TestProvName.AllMySql57, TestProvName.AllFirebirdLess3], ErrorTypeName = "System.ArgumentException", ErrorMessage = "Property 'Int32 ParentID' is not defined for type",
+			Details = "CteUnion falls back to KeyedQuery without CTE or window functions, and KeyedQuery needs the foreign key the child projection omits; measured on SqlCe and Access.Ace.OleDb, CI: Firebird.2.5")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6525")]
-		public void NestedCollectionKeyedByComputedChildMember(
-			// providers without CTE support fail earlier with "Property 'Int32 ParentID' is not defined for type <anonymous>", a different defect
-			[DataSources(true, TestProvName.AllAccess, TestProvName.AllSqlCe, TestProvName.AllSybase, TestProvName.AllMySql57)] string context)
+		public void NestedCollectionKeyedByComputedChildMember([DataSources] string context)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
 

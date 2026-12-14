@@ -1418,6 +1418,7 @@ namespace Tests.Linq
 		[ActiveIssue(6212, Configuration = TestProvName.AllSqlServer2022, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}5000{1}but was",
 			Details = "NVarChar(3000) column + 2000-char parameter is truncated to 4000 characters; measured on SqlServer.2022")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6212")]
+		// SQL Server 2022: a non-MAX nvarchar concatenation is capped at 4000 characters; SQLite is the control
 		public void ConcatNVarCharColumnWithLongParameterIsNotTruncated([IncludeDataSources(true, TestProvName.AllSqlServer2022, TestProvName.AllSQLiteBase)] string context)
 		{
 			var suffix = new string('x', 2000);

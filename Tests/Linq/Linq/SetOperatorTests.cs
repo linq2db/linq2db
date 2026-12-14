@@ -112,6 +112,7 @@ namespace Tests.Linq
 		[ActiveIssue(6457, ErrorMessage = "Expected: property Count equal to 1{0}But was:  2",
 			Details = "AssertQuery's ExceptAll replay drops every duplicate left row, so it expects 1 row where the native EXCEPT ALL returns 2; measured on PostgreSQL 18 and DuckDB")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6457")]
+		// PostgreSQL and DuckDB run native EXCEPT ALL; AssertQuery's expected side drops duplicates, so both fail and there is no control
 		public void ExceptAllIntersectAllMultisetSemantics([IncludeDataSources(true, TestProvName.AllPostgreSQL, ProviderName.DuckDB)] string context)
 		{
 			using var db = GetDataContext(context);

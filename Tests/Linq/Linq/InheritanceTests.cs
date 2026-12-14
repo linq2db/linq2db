@@ -1709,7 +1709,7 @@ namespace Tests.Linq
 			output.Id.ShouldBe(70);
 		}
 
-		[Test(Description = "https://github.com/linq2db/linq2db/issues/5838")]
+		[Test]
 		public void UpdateWithOutputExplicitProjectionOverInheritanceRoot([IncludeDataSources(true, FeatureUpdateOutput)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -1759,6 +1759,48 @@ namespace Tests.Linq
 			result.ShouldBe(expected);
 		}
 
+		[Table]
+		sealed class ReferralRow
+		{
+			[PrimaryKey] public int     Id    { get; set; }
+			[Column]     public string? Email { get; set; }
+		}
+
+		[ActiveIssue(6418, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1]{1}but was",
+			Details = "The aggregate ignores Take and counts every row; measured on every local provider that runs it")]
+		[ActiveIssue(6418, Configuration = TestProvName.AllSybase, ErrorMessage = "Incorrect syntax near the keyword 'TOP'",
+			Details = "The limit is rendered beside the aggregate instead of in a derived table, which Sybase rejects; measured on Sybase.Managed")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6418")]
+		// Native Access has no COUNT(DISTINCT), SQL CE no scalar sub-query in WHERE
+		public void ExtensionAggregateAfterTakeAppliesToWindow([DataSources(TestProvName.AllNativeAccess, TestProvName.AllSqlCe)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			// The first two rows hold one distinct email, all five rows hold four.
+			ReferralRow[] data =
+			[
+				new() { Id = 1, Email = "a" },
+				new() { Id = 2, Email = "a" },
+				new() { Id = 3, Email = "b" },
+				new() { Id = 4, Email = "c" },
+				new() { Id = 5, Email = "d" },
+			];
+
+			using var table = db.CreateLocalTable(data);
+
+			var firstTwo = table
+				.OrderBy(r => r.Id)
+				.Take(2);
+
+			var result = table
+				.Where(a => a.Id <= firstTwo.CountExt(r => r.Email, Sql.AggregateModifier.Distinct))
+				.Select(a => a.Id)
+				.ToList();
+
+			// the window holds one distinct email, so only Id = 1 qualifies
+			result.ShouldBe([1]);
+		}
+
 		[Table("InheritanceMultiLvl")]
 		[InheritanceMapping(Code = "B", Type = typeof(MultiLevelBicycle))]
 		[InheritanceMapping(Code = "C", Type = typeof(MultiLevelCar))]
@@ -1778,7 +1820,7 @@ namespace Tests.Linq
 		sealed class MultiLevelCar     : MultiLevelAutomobile;
 		sealed class MultiLevelLorry   : MultiLevelAutomobile;
 
-		[Test(Description = "https://github.com/linq2db/linq2db/issues/3184")]
+		[Test]
 		public void ReadThroughMultiLevelAbstractInheritance([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
@@ -1810,6 +1852,176 @@ namespace Tests.Linq
 			automobiles.Count.ShouldBe(1);
 			automobiles[0].ShouldBeOfType<MultiLevelLorry>();
 			automobiles[0].CargoCapacity.ShouldBe(5);
+		}
+
+		enum DualVehicleKind    { Bicycle, Automobile }
+		enum DualAutomobileKind { Lorry, Car }
+
+		[Table]
+		sealed class DualVehicleRow
+		{
+			[PrimaryKey]               public int                  Id             { get; set; }
+			[Column]                   public DualVehicleKind      Kind           { get; set; }
+			[Column(CanBeNull = true)] public DualAutomobileKind?  AutomobileKind { get; set; }
+			[Column(CanBeNull = true)] public double?              CargoCapacity  { get; set; }
+			[Column(CanBeNull = true)] public int?                 MaxOccupancy   { get; set; }
+
+			public static readonly DualVehicleRow[] Data =
+			[
+				new() { Id = 1, Kind = DualVehicleKind.Bicycle },
+				new() { Id = 2, Kind = DualVehicleKind.Automobile, AutomobileKind = DualAutomobileKind.Lorry, CargoCapacity = 5 },
+				new() { Id = 3, Kind = DualVehicleKind.Automobile, AutomobileKind = DualAutomobileKind.Car,   MaxOccupancy  = 4 },
+			];
+		}
+
+		[Table("InheritanceDualSet")]
+		[InheritanceMapping(Code = DualVehicleKind.Bicycle,    Type = typeof(DualBicycle))]
+		[InheritanceMapping(Code = DualVehicleKind.Automobile, Type = typeof(DualAutomobile))]
+		abstract class DualVehicle
+		{
+			[PrimaryKey]                     public int             Id   { get; set; }
+			[Column(IsDiscriminator = true)] public DualVehicleKind Kind { get; set; }
+		}
+
+		sealed class DualBicycle : DualVehicle;
+
+		[InheritanceMapping(Code = DualAutomobileKind.Lorry, Type = typeof(DualLorry))]
+		[InheritanceMapping(Code = DualAutomobileKind.Car,   Type = typeof(DualCar))]
+		abstract class DualAutomobile : DualVehicle
+		{
+			[Column(IsDiscriminator = true)] public DualAutomobileKind AutomobileKind { get; set; }
+		}
+
+		sealed class DualLorry : DualAutomobile
+		{
+			[Column] public double CargoCapacity { get; set; }
+		}
+
+		sealed class DualCar : DualAutomobile
+		{
+			[Column] public int MaxOccupancy { get; set; }
+		}
+
+		[ActiveIssue(3184, ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "Inheritance mapping is not defined for discriminator value 'Automobile'", Details = "A code mapped to an abstract type with its own discriminator is skipped; measured on every local provider")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3184")]
+		public void ReadAbstractMiddleTypeWithOwnDiscriminator([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var _  = db.CreateLocalTable("InheritanceDualSet", DualVehicleRow.Data);
+
+			var vehicles = db
+				.GetTable<DualVehicle>()
+				.OrderBy(v => v.Id)
+				.ToList();
+
+			vehicles.Count.ShouldBe(3);
+			vehicles[0].ShouldBeOfType<DualBicycle>();
+			vehicles[0].Id.ShouldBe(1);
+			vehicles[1].ShouldBeOfType<DualLorry>();
+			vehicles[1].Id.ShouldBe(2);
+			((DualLorry)vehicles[1])
+				.CargoCapacity
+				.ShouldBe(5);
+			vehicles[2].ShouldBeOfType<DualCar>();
+			vehicles[2].Id.ShouldBe(3);
+			((DualCar)vehicles[2])
+				.MaxOccupancy
+				.ShouldBe(4);
+
+			var automobiles = db
+				.GetTable<DualAutomobile>()
+				.OrderBy(v => v.Id)
+				.ToList();
+
+			automobiles.Count.ShouldBe(2);
+			automobiles[0].ShouldBeOfType<DualLorry>();
+			automobiles[0].Id.ShouldBe(2);
+			((DualLorry)automobiles[0])
+				.CargoCapacity
+				.ShouldBe(5);
+			automobiles[1].ShouldBeOfType<DualCar>();
+			automobiles[1].Id.ShouldBe(3);
+			((DualCar)automobiles[1])
+				.MaxOccupancy
+				.ShouldBe(4);
+		}
+
+		[Table("InheritanceDualGet")]
+		[InheritanceMapping(Code = DualVehicleKind.Bicycle,    Type = typeof(DualGetBicycle))]
+		[InheritanceMapping(Code = DualVehicleKind.Automobile, Type = typeof(DualGetAutomobile))]
+		abstract class DualGetVehicle
+		{
+			[PrimaryKey]                     public         int             Id   { get; set; }
+			[Column(IsDiscriminator = true)] public virtual DualVehicleKind Kind { get; set; }
+		}
+
+		sealed class DualGetBicycle : DualGetVehicle
+		{
+			[Column] public override DualVehicleKind Kind => DualVehicleKind.Bicycle;
+		}
+
+		[InheritanceMapping(Code = DualAutomobileKind.Lorry, Type = typeof(DualGetLorry))]
+		[InheritanceMapping(Code = DualAutomobileKind.Car,   Type = typeof(DualGetCar))]
+		abstract class DualGetAutomobile : DualGetVehicle
+		{
+			[Column]                         public override DualVehicleKind    Kind           => DualVehicleKind.Automobile;
+			[Column(IsDiscriminator = true)] public virtual  DualAutomobileKind AutomobileKind { get; set; }
+		}
+
+		sealed class DualGetLorry : DualGetAutomobile
+		{
+			[Column] public override DualAutomobileKind AutomobileKind => DualAutomobileKind.Lorry;
+			[Column] public          double             CargoCapacity  { get; set; }
+		}
+
+		sealed class DualGetCar : DualGetAutomobile
+		{
+			[Column] public override DualAutomobileKind AutomobileKind => DualAutomobileKind.Car;
+			[Column] public          int                MaxOccupancy   { get; set; }
+		}
+
+		[ActiveIssue(3184, ErrorTypeName = "System.InvalidOperationException", ErrorMessage = "Following members are not assignable: Kind.", Details = "The report's get-only discriminator overrides cannot be assigned on the base type; measured on every local provider")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3184")]
+		public void ReadAbstractMiddleTypeWithGetOnlyDiscriminators([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var _  = db.CreateLocalTable("InheritanceDualGet", DualVehicleRow.Data);
+
+			var vehicles = db
+				.GetTable<DualGetVehicle>()
+				.OrderBy(v => v.Id)
+				.ToList();
+
+			vehicles.Count.ShouldBe(3);
+			vehicles[0].ShouldBeOfType<DualGetBicycle>();
+			vehicles[0].Id.ShouldBe(1);
+			vehicles[1].ShouldBeOfType<DualGetLorry>();
+			vehicles[1].Id.ShouldBe(2);
+			((DualGetLorry)vehicles[1])
+				.CargoCapacity
+				.ShouldBe(5);
+			vehicles[2].ShouldBeOfType<DualGetCar>();
+			vehicles[2].Id.ShouldBe(3);
+			((DualGetCar)vehicles[2])
+				.MaxOccupancy
+				.ShouldBe(4);
+
+			var automobiles = db
+				.GetTable<DualGetAutomobile>()
+				.OrderBy(v => v.Id)
+				.ToList();
+
+			automobiles.Count.ShouldBe(2);
+			automobiles[0].ShouldBeOfType<DualGetLorry>();
+			automobiles[0].Id.ShouldBe(2);
+			((DualGetLorry)automobiles[0])
+				.CargoCapacity
+				.ShouldBe(5);
+			automobiles[1].ShouldBeOfType<DualGetCar>();
+			automobiles[1].Id.ShouldBe(3);
+			((DualGetCar)automobiles[1])
+				.MaxOccupancy
+				.ShouldBe(4);
 		}
 
 		[Table("InheritanceCteShape")]

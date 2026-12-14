@@ -221,6 +221,7 @@ namespace Tests.SchemaProvider
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4708")]
+		// PostgreSQL: the schema provider's serial-style identity detection over nextval DEFAULT columns; the schema API is direct only, no control
 		public void PostgreSqlTableWithSerialAndNextvalDefaultColumns([IncludeDataSources(false, TestProvName.AllPostgreSQL)] string context)
 		{
 			using var db = GetDataConnection(context);

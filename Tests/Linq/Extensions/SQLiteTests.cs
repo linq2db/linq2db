@@ -110,6 +110,7 @@ namespace Tests.Extensions
 		[ActiveIssue(5815, ErrorTypeName = "System.InvalidCastException", ErrorMessage = "SQLiteSpecificTable`1[Tests.Model.Child]' to type 'LinqToDB.Internal.Linq.ITableMutable`1",
 			Details = "TableName() after AsSQLite() casts the provider wrapper to ITableMutable<T>; measured on SQLite.MS and SQLite.Classic.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5815")]
+		// SQLite: the test goes through AsSQLite(), whose SQLiteSpecificTable lacks ITableMutable<T>; other provider wrappers share the cast but are not covered
 		public void TableMutatorsAfterProviderHintWrapper([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
 		{
 			using var db = GetDataContext(context);

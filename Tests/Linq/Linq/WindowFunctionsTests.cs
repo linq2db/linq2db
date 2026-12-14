@@ -272,6 +272,7 @@ namespace Tests.Linq
 			Details = "ROW_NUMBER of the correlated FROM-less subquery is lifted into the parent query and numbers 1..7; measured on SQLite, PostgreSQL 18, SQL Server 2022, MySqlConnector 8.0, Oracle 11, DB2, Firebird 5, ClickHouse")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6566")]
 		public void WindowFunctionInCorrelatedFromlessSelectQuery(
+			// WithWindowFunctions and SQLite: the ROW_NUMBER of a correlated FROM-less SelectQuery is lifted into the parent; every provider measured so far fails, so there is no control
 			[IncludeDataSources(true, TestProvName.WithWindowFunctions, TestProvName.AllSQLiteBase)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -302,6 +303,7 @@ namespace Tests.Linq
 			Details = "COUNT(*) OVER () is computed after ROWNUM <= :take, over the limited rows; measured on Oracle 11 Managed")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6573")]
 		public void WindowCountWithTakeWithoutOrderBy(
+			// Oracle 11: Take becomes ROWNUM <= n in the same block, so COUNT(*) OVER () runs over the limited rows; SQLite is the control
 			[IncludeDataSources(true, TestProvName.AllOracle11, TestProvName.AllSQLiteBase)] string context)
 		{
 			using var db    = GetDataContext(context);

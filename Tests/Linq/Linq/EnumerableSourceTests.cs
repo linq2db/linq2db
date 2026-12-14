@@ -808,6 +808,7 @@ namespace Tests.Linq
 
 		[ActiveIssue(6548, Configuration = TestProvName.AllDB2, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "ERROR [42601]", Details = "An empty in-memory source renders SELECT ... WHERE 1 = 0 without FROM SYSIBM.SYSDUMMY1; measured on DB2 LUW")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6548")]
+		// DB2: an empty in-memory source renders SELECT ... WHERE 1 = 0 without FROM SYSIBM.SYSDUMMY1, which DB2 rejects; SQLite is the control
 		public void EmptyCollectionAsQuerySourceRendersFrom([IncludeDataSources(true, TestProvName.AllDB2, TestProvName.AllSQLiteBase)] string context)
 		{
 			using var db = GetDataContext(context);

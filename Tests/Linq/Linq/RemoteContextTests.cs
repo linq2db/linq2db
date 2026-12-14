@@ -710,6 +710,7 @@ namespace Tests.Linq
 			Details = "The HttpClient transport puts a configuration name containing '/' into the route unescaped; measured on SQLite.MS and SQLite.Classic")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6176")]
 		[UsesRemoteContext]
+		// SQLite is only the backing database; the HttpClient transport puts the configuration name unescaped into the route, so the provider does not matter
 		public void HttpClientConfigurationNameWithSlashReachesService([IncludeDataSources(false, TestProvName.AllSQLiteBase)] string context)
 		{
 			// the alias shares the real configuration's connection and provider; only its name carries the slash

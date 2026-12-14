@@ -167,6 +167,7 @@ namespace Tests.Linq
 
 		[ActiveIssue(6217, Configuration = TestProvName.AllSQLiteBase, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[3, 6]{1}but was", Details = "ROW_NUMBER lowering ranks by the last OrderBy only under ConcatenateOrderBy; measured on SQLite.MS and SQLite.Classic")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6217")]
+		// SQLite: the ROW_NUMBER lowering of DistinctBy ranks by the last OrderBy only under ConcatenateOrderBy; DuckDB is the control
 		public void DistinctByWithConcatenateOrderBy([IncludeDataSources(true, TestProvName.AllSQLiteBase, ProviderName.DuckDB)] string context)
 		{
 			using var db = GetDataContext(context, o => o.UseConcatenateOrderBy(true));
@@ -186,6 +187,7 @@ namespace Tests.Linq
 
 		[ActiveIssue(6218, ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "could not be converted to SQL.{0}.DistinctBy(c => c.ParentID)", Details = "DistinctBy inside Contains loses its preceding OrderBy and is rejected; measured on SQLite, DuckDB and PostgreSQL 18")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6218")]
+		// SQLite, DuckDB and PostgreSQL 18: DistinctBy inside Contains loses its preceding OrderBy and is rejected; all three fail, no healthy control
 		public void DistinctByAfterOrderByInsideContains([IncludeDataSources(true, TestProvName.AllSQLiteBase, ProviderName.DuckDB, ProviderName.PostgreSQL18)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -261,7 +263,7 @@ namespace Tests.Linq
 		}
 
 		[ThrowsCannotBeConverted([TestProvName.AllNativeAccess, ProviderName.SqlCe, TestProvName.AllSybase, TestProvName.AllMySql57, TestProvName.AllFirebirdLess3])]
-		[ActiveIssue(6284, Configuration = TestProvName.AllAccessLibRed, ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "do not supports Common Table Expressions", Details = "Access LibRed has no CTE support, so the ordered CTE is rejected before DistinctBy is reached; measured on CI: Access LibRed")]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllAccessLibRed, ErrorMessage = "do not supports Common Table Expressions")]
 		[ActiveIssue(6284, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}3:31{0}4:41{0}6:61{0}7:77{1}but was", Details = "DistinctBy ranks by the correlated collection's OrderBy instead of the ordered CTE; measured on every local provider that runs it")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6284")]
 		public void DistinctByOrderedCteWithCorrelatedOrderedCollection([DataSources] string context)

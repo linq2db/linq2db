@@ -1406,6 +1406,7 @@ namespace Tests.DataProvider
 		[ActiveIssue(6417, Configuration = TestProvName.AllSqlServer, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be within{0}3d{1}but was",
 			Details = "SqlFn.Log10 is mapped to LOG (natural log), so Log10(1000) returns 6.9; measured on SQL Server 2022")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6417")]
+		// SQL Server: SqlFn is the SQL Server-only function set and its Log10 attribute names LOG (natural log); no control
 		public void Log10DistinguishesFromNaturalLog([IncludeDataSources(TestProvName.AllSqlServer)] string context)
 		{
 			using var db = new SystemDB(context);

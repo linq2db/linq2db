@@ -2257,13 +2257,14 @@ namespace Tests.DataProvider
 		[Table]
 		sealed class MicrosecondLiteralRow
 		{
-			[PrimaryKey]                                       public int      Id        { get; set; }
+			[PrimaryKey]                                           public int      Id        { get; set; }
 			[Column(DataType = DataType.DateTime2, Precision = 6)] public DateTime CreatedAt { get; set; }
 		}
 
 		[ActiveIssue(6402, Configurations = [TestProvName.AllPostgreSQL, TestProvName.AllMySql], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1, 2]{1}but was",
 			Details = "DateTime literals drop sub-millisecond digits (inline insert and Contains list), so all four rows match; measured on PostgreSQL 18 and MySqlConnector 8.0.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6402")]
+		// PostgreSQL and MySQL: DateTime literals drop sub-millisecond digits; DuckDB is the control (SQLite also writes .fff)
 		public void DateTimeLiteralKeepsMicroseconds([IncludeDataSources(true, TestProvName.AllPostgreSQL, TestProvName.AllMySql, ProviderName.DuckDB)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -2300,13 +2301,14 @@ namespace Tests.DataProvider
 		[Table]
 		sealed class LocalDateTimeTimestampTzRow
 		{
-			[PrimaryKey]                                                          public int      Id     { get; set; }
+			[PrimaryKey]                                                         public int      Id     { get; set; }
 			[Column(DataType = DataType.DateTimeOffset, DbType = "timestamptz")] public DateTime Stored { get; set; }
 		}
 
 		[ActiveIssue(6404, Configuration = TestProvName.AllPostgreSQL, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}but was",
 			Details = "Local DateTime is relabelled as UTC instead of converted, so the stored epoch is off by the host offset; measured on PostgreSQL 18 on a UTC+1 host (ignored on UTC hosts).")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6404")]
+		// PostgreSQL: NormalizeTimestampData relabels a Local DateTime bound to timestamptz as UTC; no control, the epoch check is PostgreSQL SQL
 		public void LocalDateTimeToTimestampTzIsConvertedToUtc([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
 		{
 			// the bug is only observable when the host zone is not UTC

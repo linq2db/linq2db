@@ -2932,5 +2932,63 @@ namespace Tests.Linq
 
 			AreEqual(expected, result);
 		}
+
+		sealed class NullableBoolConditionRow
+		{
+			[PrimaryKey] public int  Id { get; set; }
+			             public int? N1 { get; set; }
+			             public int? N2 { get; set; }
+
+			public static NullableBoolConditionRow[] Data { get; } = CreateData();
+
+			static NullableBoolConditionRow[] CreateData()
+			{
+				int?[] values = [null, 0, 3];
+				var    rows   = new List<NullableBoolConditionRow>();
+				var    id     = 1;
+
+				foreach (var n1 in values)
+				{
+					foreach (var n2 in values)
+						rows.Add(new NullableBoolConditionRow { Id = id++, N1 = n1, N2 = n2 });
+				}
+
+				return rows.ToArray();
+			}
+		}
+
+		[ActiveIssue(6622, Configurations = [TestProvName.AllSQLite, ProviderName.DuckDB, TestProvName.AllAccess, TestProvName.AllPostgreSQL, TestProvName.AllMySql, TestProvName.AllFirebird3Plus, TestProvName.AllInformix, TestProvName.AllClickHouse, TestProvName.AllYdb], SkipForLinqService = true,
+			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1, 2, 3, 4, 5, 6, 7, 8]{1}but was",
+			Details = "The selected condition is NULL instead of false; a remote context selects a CASE and passes, as do providers without a boolean type; measured on every listed family")]
+		[ActiveIssue(6622, Configuration = ProviderName.DB2, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1, 2, 3, 4, 5, 6, 7, 8]{1}but was",
+			Details = "The selected condition is NULL instead of false, on a remote context too; measured on DB2")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6622")]
+		public void OuterFilterOnNegatedSelectedBoolCondition([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(NullableBoolConditionRow.Data);
+
+#pragma warning disable MA0213 // Simplify negated boolean expression: the negation is the repro
+			var expected = NullableBoolConditionRow.Data
+				.Select(r => new { r.Id, Q = r.N2 > 0 && !(r.N2 != null && !(r.N1 == r.N2)) })
+				.Where(x => !x.Q)
+				.Select(x => x.Id)
+				.OrderBy(id => id)
+				.ToList();
+
+			expected.Count.ShouldBe(8);
+
+			var query = table
+				.Select(r => new { r.Id, Q = r.N2 > 0 && !(r.N2 != null && !(r.N1 == r.N2)) })
+				.AsSubQuery()
+				.Where(x => !x.Q)
+				.Select(x => x.Id);
+#pragma warning restore MA0213
+
+			query
+				.ToList()
+				.OrderBy(id => id)
+				.ShouldBe(expected);
+		}
 	}
 }

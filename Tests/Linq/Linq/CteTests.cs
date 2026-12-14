@@ -1384,31 +1384,23 @@ namespace Tests.Linq
 			Details = "The UNION stays wrapped in a derived table around the recursive reference; measured on SQLite.MS")]
 		[ActiveIssue(5822, Configuration = TestProvName.AllDuckDB, ErrorTypeName = "DuckDB.NET.Data.DuckDBException", ErrorMessage = "Circular reference to CTE \"x\"",
 			Details = "The UNION stays wrapped in a derived table around the recursive reference; measured on DuckDB")]
-		[ActiveIssue(5822, Configuration = ProviderName.ClickHouseDriver, ErrorTypeName = "ClickHouse.Driver.ClickHouseServerException", ErrorMessage = "Unknown table expression identifier 'x'",
-			Details = "The UNION stays wrapped in a derived table around the recursive reference; measured on ClickHouse.Driver")]
-		[ActiveIssue(5822, Configuration = ProviderName.ClickHouseOctonica, ErrorTypeName = "Octonica.ClickHouseClient.Exceptions.ClickHouseServerException", ErrorMessage = "Unknown table expression identifier 'x'",
-			Details = "The UNION stays wrapped in a derived table around the recursive reference; measured on ClickHouse.Octonica")]
-		[ActiveIssue(5822, Configuration = ProviderName.DB2, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "ERROR [42836]",
-			Details = "The UNION stays wrapped in a derived table around the recursive reference (invalid recursive table); measured on DB2")]
-		[ActiveIssue(5822, Configuration = TestProvName.AllFirebird, ErrorTypeName = "FirebirdSql.Data.FirebirdClient.FbException", ErrorMessage = "Table unknown",
-			Details = "The UNION stays wrapped in a derived table around the recursive reference; measured on Firebird 5")]
 		[ActiveIssue(5822, Configuration = ProviderName.MySql80, ErrorTypeName = "MySql.Data.MySqlClient.MySqlException", ErrorMessage = "the recursive table must be referenced only once, and not in any subquery",
 			Details = "The UNION stays wrapped in a derived table around the recursive reference; same server error as the measured MySqlConnector 8.0 run")]
 		[ActiveIssue(5822, Configuration = TestProvName.MySql80Connector, ErrorTypeName = "MySqlConnector.MySqlException", ErrorMessage = "the recursive table must be referenced only once, and not in any subquery",
 			Details = "The UNION stays wrapped in a derived table around the recursive reference; measured on MySqlConnector 8.0")]
 		[ActiveIssue(5822, Configuration = TestProvName.AllPostgreSQL, ErrorTypeName = "Npgsql.PostgresException", ErrorMessage = "does not have the form non-recursive-term UNION [ALL] recursive-term",
 			Details = "The UNION stays wrapped in a derived table around the recursive reference; measured on PostgreSQL 18")]
-		[ActiveIssue(5822, Configuration = TestProvName.AllInformix, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "A CTE must have a non-recursive sub-query and at most one recursive sub-query",
-			Details = "The UNION stays wrapped in a derived table around the recursive reference; measured on CI: Informix.DB2")]
-		[ActiveIssue(5822, Configuration = ProviderName.ClickHouseMySql, ErrorTypeName = "MySqlConnector.MySqlException", ErrorMessage = "Unknown table expression identifier 'x'",
-			Details = "The UNION stays wrapped in a derived table around the recursive reference; measured on CI: ClickHouse.MySql")]
 		[ActiveIssue(5822, Configuration = TestProvName.AllMariaDB, ErrorTypeName = "MySqlConnector.MySqlException", ErrorMessage = "No anchors for recursive WITH element 'x'",
 			Details = "The UNION stays wrapped in a derived table around the recursive reference; measured on CI: MariaDB.11")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5822")]
 		public void RecursiveCteUnionBodyComputedProjection([RecursiveCteContextSource(
 			true,
-			TestProvName.AllOracle,    // ORA-32040: recursive WITH clause must use a UNION ALL operation
-			TestProvName.AllSqlServer  // recursive common table expression must contain a top-level UNION ALL operator
+			TestProvName.AllOracle,     // ORA-32040: recursive WITH clause must use a UNION ALL operation
+			TestProvName.AllFirebird,   // recursive members of CTE must be linked with another members via UNION ALL
+			ProviderName.DB2,           // SQLSTATE 42925: a recursive common table expression must use UNION ALL
+			TestProvName.AllInformix,   // refuses UNION in a recursive CTE, runs the same query with UNION ALL
+			TestProvName.AllClickHouse, // recursive CTE: only UNION ALL union mode is supported
+			TestProvName.AllSqlServer   // recursive common table expression must contain a top-level UNION ALL operator
 			)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -1436,6 +1428,106 @@ namespace Tests.Linq
 			result
 				.Select(r => r.Year)
 				.ShouldBe(new DateTime?[] { new DateTime(2024, 1, 1), new DateTime(2024, 1, 1), new DateTime(2024, 1, 1) });
+		}
+
+		sealed class ScaledRow
+		{
+			[PrimaryKey] public int Id    { get; set; }
+			             public int Value { get; set; }
+
+			public static ScaledRow[] Data =>
+			[
+				new() { Id = 1, Value = 1 },
+				new() { Id = 2, Value = 1 },
+				new() { Id = 3, Value = 1 },
+			];
+		}
+
+		sealed class ScaledChain
+		{
+			public int Id    { get; set; }
+			public int Value { get; set; }
+		}
+
+		static MappingSchema CreateScaledRowSchema()
+		{
+			var ms = new MappingSchema();
+
+			new FluentMappingBuilder(ms)
+				.Entity<ScaledRow>()
+					.Property(e => e.Value)
+						.HasConversion(v => v * 10, p => p / 10)
+				.Build();
+
+			return ms;
+		}
+
+		[ActiveIssue(6594, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "converted column in the recursive part", Details = "The recursive part selects NULL for the expression over the converted column; measured on every local provider with recursive CTEs")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6594")]
+		public void RecursivePartOverConvertedColumn([RecursiveCteContextSource] string context)
+		{
+			using var db = GetDataContext(context, CreateScaledRowSchema());
+			using var t  = db.CreateLocalTable(ScaledRow.Data);
+
+			var chain = db.GetCte<ScaledChain>(self =>
+				(
+					from r in t
+					where r.Id == 1
+					select new ScaledChain { Id = r.Id, Value = r.Value }
+				)
+				.Concat(
+					from r in t
+					from c in self.InnerJoin(c => r.Id == c.Id + 1)
+					select new ScaledChain { Id = r.Id, Value = c.Value + 1 }));
+
+			var result = chain
+				.OrderBy(r => r.Id)
+				.ToList();
+
+			result
+				.Select(r => r.Id)
+				.ShouldBe(new[] { 1, 2, 3 });
+
+			result
+				.Select(r => r.Value)
+				.ShouldBe(new[] { 1, 2, 3 }, "converted column in the recursive part");
+		}
+
+		[ActiveIssue(6594, Configurations = [TestProvName.AllSQLite, TestProvName.AllPostgreSQL, TestProvName.AllFirebird, TestProvName.AllMySql, TestProvName.AllClickHouse], ErrorMessage = "r_1.Value",
+			Details = "The converted column is dropped from the CTE, so the outer query names a column that does not exist; measured on SQLite, PostgreSQL 9.2, 9.3 and 18, Firebird 2.5, 3 and 5, MySqlConnector 8.0 and ClickHouse.Driver")]
+		[ActiveIssue(6594, Configuration = ProviderName.DuckDB, ErrorMessage = "\"r_1\" does not have a column named \"Value\"",
+			Details = "The converted column is dropped from the CTE; measured on DuckDB")]
+		[ActiveIssue(6594, Configuration = TestProvName.AllOracle, ErrorMessage = "ORA-00904: \"R_1\".\"Value\": invalid identifier",
+			Details = "The converted column is dropped from the CTE; measured on Oracle 11 and 19 Managed")]
+		[ActiveIssue(6594, Configuration = TestProvName.AllSqlServer, ErrorMessage = "Invalid column name 'Value'",
+			Details = "The converted column is dropped from the CTE; measured on SqlServer.2022")]
+		[ActiveIssue(6594, Configuration = ProviderName.DB2, ErrorMessage = "42703",
+			Details = "The converted column is dropped from the CTE (SQLSTATE 42703, undefined column); measured on DB2")]
+		[ActiveIssue(6594, Configuration = TestProvName.AllInformix, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1, 2, 3]{1}but was",
+			Details = "The converted column is dropped from the CTE and Informix returns 0 for it; measured on Informix.DB2")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6594")]
+		public void RecursiveCteConvertedColumnSelectedAlone([RecursiveCteContextSource] string context)
+		{
+			using var db = GetDataContext(context, CreateScaledRowSchema());
+			using var t  = db.CreateLocalTable(ScaledRow.Data);
+
+			var chain = db.GetCte<ScaledChain>(self =>
+				(
+					from r in t
+					where r.Id == 1
+					select new ScaledChain { Id = r.Id, Value = r.Value }
+				)
+				.Concat(
+					from r in t
+					from c in self.InnerJoin(c => r.Id == c.Id + 1)
+					select new ScaledChain { Id = r.Id, Value = c.Value + 1 }));
+
+			var result = chain
+				.OrderBy(r => r.Id)
+				.Select(r => r.Value)
+				.ToList();
+
+			result.ShouldBe(new[] { 1, 2, 3 });
 		}
 
 		public record class CteRecordClass(int Id, string FirstName, string LastName);

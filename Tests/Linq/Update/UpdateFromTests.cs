@@ -690,14 +690,15 @@ namespace Tests.xUpdate
 			Details = "Alternative UPDATE writes NULL instead of the setter fallback when the LEFT JOIN finds no row; measured on Oracle 11 Managed.")]
 		[ActiveIssue(6421, Configuration = TestProvName.AllDB2, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "23502",
 			Details = "Alternative UPDATE writes NULL into a NOT NULL column (SQLSTATE 23502) when the LEFT JOIN finds no row; measured on DB2.")]
-		[ActiveIssue(6421, Configuration = TestProvName.AllSqlCe, ErrorTypeName = "System.Data.SqlServerCe.SqlCeException", ErrorMessage = "There was an error parsing the query",
-			Details = "SqlCe cannot parse the generated UPDATE with a sub-query setter; measured on SqlCe.")]
+		// the SQL CE server rejects any sub-query in SET
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
 		[ActiveIssue(6421, Configuration = TestProvName.AllInformix, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "Cannot insert a null into column",
 			Details = "Alternative UPDATE writes NULL into a NOT NULL column when the LEFT JOIN finds no row; measured on CI: Informix.DB2.")]
 		[ActiveIssue(6421, Configuration = TestProvName.AllSapHana, ErrorMessage = "cannot insert NULL or update to NULL",
 			Details = "Alternative UPDATE writes NULL into a NOT NULL column when the LEFT JOIN finds no row; measured on CI: SapHana.Native, SapHana.Odbc.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6421")]
 		public void UpdateFromLeftJoinOnKeyKeepsSetterFallbackForUnmatched(
+			// Oracle, DB2, Firebird, Informix, SAP HANA: UPDATE FROM goes through GetAlternativeUpdate, which writes NULL for an unmatched LEFT JOIN row; SQLite is the control
 			[IncludeDataSources(true, TestProvName.AllOracle, TestProvName.AllDB2, TestProvName.AllFirebird, TestProvName.AllInformix, TestProvName.AllSapHana, TestProvName.AllSqlCe, TestProvName.AllSQLiteBase)] string context)
 		{
 			var originalEnd = new DateTime(2026, 1, 1, 0, 0, 0);

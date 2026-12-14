@@ -77,6 +77,7 @@ namespace Tests.xUpdate
 		[ActiveIssue(4659, Configuration = ProviderName.SQLiteMS, ErrorTypeName = "Microsoft.Data.Sqlite.SqliteException", ErrorMessage = "near \")\": syntax error",
 			Details = "A temp table over primitive string generates invalid SQL; measured on SQLite.MS")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4659")]
+		// SQL Server and SQLite: a temp table over a primitive string generates invalid SQL; both affected, direct only (one connection for the temp table)
 		public void InPredicateWithPrimitiveStringTempTable([IncludeDataSources(false, TestProvName.AllSqlServer, TestProvName.AllSQLiteBase)] string context)
 		{
 			using var db = GetDataContext(context);

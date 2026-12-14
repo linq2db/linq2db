@@ -291,6 +291,7 @@ namespace Tests.Linq
 		[ActiveIssue(6244, Configuration = TestProvName.AllSQLiteBase, ErrorMessage = "{ Id = 1, And = , Or = True } <> { Id = 1, And = , Or =  }",
 			Details = "Lifted bool? | over a comparison is rendered as bitwise |, so NULL | true gives NULL instead of true; measured on SQLite.MS and SQLite.Classic")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6244")]
+		// SQL Server, Firebird and SQLite: a lifted bool? &/| over a comparison renders a bitwise operator over a predicate; all affected, no control
 		public void LiftedBoolAndOrOverNullableComparison([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllFirebird, TestProvName.AllSQLiteBase)] string context)
 		{
 			var data = new List<LiftedBoolOperandRow>();

@@ -192,7 +192,8 @@ namespace Tests.Linq
 		[ActiveIssue(5952, Configuration = TestProvName.AllPostgreSQL93Minus, ErrorTypeName = "Npgsql.PostgresException", ErrorMessage = "syntax error at or near \"FILTER\"", Details = "STRING_AGG(...) FILTER (WHERE ...) needs PostgreSQL 9.4+; measured on CI: PostgreSQL 9.2 and 9.3")]
 		[ThrowsRequiresCorrelatedSubquery]
 		[Test]
-		public void JoinWithGroupingOrdered([DataSources(TestProvName.AllYdb, TestProvName.AllSqlServer2016Plus, TestProvName.AllOracle)] string context)
+		// SQL Server 2017+ refuses several ordered STRING_AGG with different orderings in one scope, 2016 was not checked; Oracle stores '' as NULL, so the joined values differ
+		public void JoinWithGroupingOrdered([DataSources(TestProvName.AllSqlServer2016Plus, TestProvName.AllOracle)] string context)
 		{
 			var       data  = SampleClass.GenerateDataNotUniqueId();
 			using var db    = GetDataContext(context);
@@ -523,6 +524,7 @@ namespace Tests.Linq
 
 		[ActiveIssue(6200, Configurations = [TestProvName.AllDuckDB, TestProvName.AllPostgreSQL], ErrorTypeName = "LinqToDB.Common.LinqToDBConvertException", ErrorMessage = "Mapping of column 'concat_ws", Details = "CONCAT_WS typed as its int first item fails to materialize '1,7,1'; measured on DuckDB and PostgreSQL 18")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6200")]
+		// DuckDB and PostgreSQL: native CONCAT_WS is typed as its first (int) item and fails to materialize; SQLite (|| path) is the control
 		public void StringJoinObjectItemsFirstItemNotString([IncludeDataSources(true, TestProvName.AllDuckDB, TestProvName.AllPostgreSQL, TestProvName.AllSQLiteBase)] string context)
 		{
 			using var db    = GetDataContext(context);
@@ -537,6 +539,7 @@ namespace Tests.Linq
 
 		[ActiveIssue(6283, Configuration = TestProvName.AllDuckDB, ErrorTypeName = "DuckDB.NET.Data.DuckDBException", ErrorMessage = "column \"ChildID\" must appear in the GROUP BY clause", Details = "Outer ORDER BY on the non-grouped ChildID is kept after GROUP BY; measured on DuckDB")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6283")]
+		// DuckDB: an ORDER BY on a non-grouped column survives GROUP BY and DuckDB rejects it; SQLite is the control
 		public void StringAggregateOverOrderedNonKeyColumnGroupBy([IncludeDataSources(true, TestProvName.AllDuckDB, TestProvName.AllSQLiteBase)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -590,6 +593,7 @@ namespace Tests.Linq
 		[ActiveIssue(6401, Configuration = TestProvName.AllOracle, ErrorTypeName = "Oracle.ManagedDataAccess.Client.OracleException", ErrorMessage = "ORA-01722", Details = "Unparenthesized Seq - :ahead after || is evaluated as (Name || Seq) - :ahead; measured on Oracle 11 Managed")]
 		[ActiveIssue(6401, Configuration = TestProvName.AllDB2, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "ERROR [22018]", Details = "Unparenthesized Seq - :ahead after || is evaluated as (Name || Seq) - :ahead (invalid cast, SQLSTATE 22018); measured on DB2 LUW")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6401")]
+		// Oracle and DB2: string.Join leaves an arithmetic item as a bare operand of ||, and both group it differently; SQLite is the control
 		public void StringJoinArithmeticOperandAfterString([IncludeDataSources(true, TestProvName.AllOracle, TestProvName.AllDB2, TestProvName.AllSQLiteBase)] string context)
 		{
 			using var db    = GetDataContext(context);
@@ -613,6 +617,7 @@ namespace Tests.Linq
 		[ActiveIssue(6492, Configuration = TestProvName.AllDuckDB, ErrorTypeName = "DuckDB.NET.Data.DuckDBException", ErrorMessage = "Could not convert string '' to INT32", Details = "Coalesce(Value1, '') is typed as INT32; measured on DuckDB")]
 		[ActiveIssue(6492, Configuration = ProviderName.PostgreSQL18, ErrorTypeName = "Npgsql.PostgresException", ErrorMessage = "invalid input syntax for type integer", Details = "Coalesce(Value1, '') is typed as integer; measured on PostgreSQL 18")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6492")]
+		// The '' replacing a NULL item takes the item's type: SqlCe, DuckDB, PostgreSQL 18 and Access LibRed fail here; SQLite and native Access are reported affected but pass
 		public void StringJoinNullableNonStringItem([IncludeDataSources(true, TestProvName.AllSqlCe, TestProvName.AllSQLite, TestProvName.AllAccess, TestProvName.AllDuckDB, ProviderName.PostgreSQL18)] string context)
 		{
 			using var db = GetDataContext(context);

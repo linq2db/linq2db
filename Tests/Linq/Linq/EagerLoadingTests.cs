@@ -4501,7 +4501,7 @@ namespace Tests.Linq
 			Details = "CteContext.RegisterField gets column index -1 for a computed detail column; only providers that run the CTE union strategy fail (SqlCe, Sybase fall back to keyed query and pass); measured on SQLite, SqlServer.2022, PostgreSQL.18, MySqlConnector.8.0, Oracle.11.Managed, Firebird.5, DB2, ClickHouse, DuckDB, YDB; CI also: Informix.DB2, SapHana")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6152")]
 		public void UnionLoadStrategyComputedDetailColumn(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true)] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -4536,6 +4536,121 @@ namespace Tests.Linq
 					.Children;
 
 				parent.Children.ShouldBe(expectedChildren, ignoreOrder: true);
+			}
+		}
+
+		[Table]
+		sealed class ConcatBranchParent
+		{
+			[Column, PrimaryKey] public int Id { get; set; }
+
+			public static ConcatBranchParent[] Data =>
+			[
+				new() { Id = 1 },
+				new() { Id = 2 },
+				new() { Id = 3 },
+			];
+		}
+
+		[Table]
+		sealed class ConcatBranchChild
+		{
+			[Column, PrimaryKey] public int Id       { get; set; }
+			[Column]             public int ParentId { get; set; }
+
+			public static ConcatBranchChild[] Data =>
+			[
+				new() { Id = 10, ParentId = 1 },
+				new() { Id = 11, ParentId = 1 },
+				new() { Id = 12, ParentId = 1 },
+				new() { Id = 20, ParentId = 2 },
+				new() { Id = 21, ParentId = 2 },
+				new() { Id = 30, ParentId = 3 },
+			];
+		}
+
+		[ActiveIssue(6653, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be (ignoring order){0}[20, 21, 10]{1}is missing", Details = "A row of the uncorrelated branch goes only to the parent it references; measured on every local provider")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6653")]
+		public void ConcatWithUncorrelatedBranchGivesItsRowsToEveryParent([DataSources(true)] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var parents  = db.CreateLocalTable(ConcatBranchParent.Data);
+			using var children = db.CreateLocalTable(ConcatBranchChild.Data);
+
+			var query = parents
+				.OrderBy(p => p.Id)
+				.Select(p => new
+				{
+					p.Id,
+					Children = children
+						.Where(c => c.ParentId == p.Id)
+						.Concat(children.Where(c => c.Id == 10))
+						.ToList(),
+				});
+
+			var expected = ConcatBranchParent.Data
+				.OrderBy(p => p.Id)
+				.Select(p => new
+				{
+					p.Id,
+					Children = ConcatBranchChild.Data
+						.Where(c => c.ParentId == p.Id)
+						.Concat(ConcatBranchChild.Data.Where(c => c.Id == 10))
+						.Select(c => c.Id)
+						.ToList(),
+				})
+				.ToList();
+
+			var result = query.ToList();
+
+			result.Count.ShouldBe(expected.Count);
+
+			foreach (var parent in result)
+			{
+				parent.Children
+					.Select(c => c.Id)
+					.ShouldBe(expected.Single(e => e.Id == parent.Id).Children, ignoreOrder: true);
+			}
+		}
+
+		[ActiveIssue(6654, ErrorTypeName = "System.ArgumentOutOfRangeException", ErrorMessage = "Index was out of range", Details = "The query fails while it is built; measured on every local provider")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6654")]
+		public void ProjectedConcatInCollectionLoads([DataSources(true)] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var parents  = db.CreateLocalTable(ConcatBranchParent.Data);
+			using var children = db.CreateLocalTable(ConcatBranchChild.Data);
+
+			var query = parents
+				.Select(p => new
+				{
+					p.Id,
+					Ids = children
+						.Where(c => c.ParentId == p.Id)
+						.Select(c => c.Id)
+						.Concat(children.Where(c => c.Id == 10).Select(c => c.Id))
+						.ToList(),
+				});
+
+			var expected = ConcatBranchParent.Data
+				.Select(p => new
+				{
+					p.Id,
+					Ids = ConcatBranchChild.Data
+						.Where(c => c.ParentId == p.Id)
+						.Select(c => c.Id)
+						.Concat(ConcatBranchChild.Data.Where(c => c.Id == 10).Select(c => c.Id))
+						.ToList(),
+				})
+				.ToList();
+
+			var result = query.ToList();
+
+			result.Count.ShouldBe(expected.Count);
+
+			foreach (var parent in result)
+			{
+				parent.Ids.ShouldBe(expected.Single(e => e.Id == parent.Id).Ids, ignoreOrder: true);
 			}
 		}
 

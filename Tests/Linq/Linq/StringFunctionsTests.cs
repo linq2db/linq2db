@@ -814,6 +814,7 @@ namespace Tests.Linq
 		[ActiveIssue(6370, Configurations = [TestProvName.AllClickHouse, TestProvName.AllMySql], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1]{1}but was",
 			Details = "The negated Contains with a NULL pattern folds to TRUE and the WHERE is dropped, returning every row; measured on ClickHouse.Driver, ClickHouse.Octonica and MySqlConnector 8.0.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6370")]
+		// ClickHouse and MySQL: a negated Contains with a null value folds to TRUE and drops the WHERE; SQLite is the control
 		public void NegatedContainsWithNullValue([IncludeDataSources(true, TestProvName.AllClickHouse, TestProvName.AllMySql, TestProvName.AllSQLiteBase)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -835,8 +836,8 @@ namespace Tests.Linq
 		[Table]
 		sealed class TrimCharsetRow
 		{
-			[PrimaryKey]                                                         public int     Id   { get; set; }
-			[Column(Length = 50, DataType = DataType.VarChar)]                   public string  Code { get; set; } = null!;
+			[PrimaryKey]                                                          public int     Id   { get; set; }
+			[Column(Length = 50, DataType = DataType.VarChar)]                    public string  Code { get; set; } = null!;
 			[Column(Length = 50, CanBeNull = true, DataType = DataType.NVarChar)] public string? Name { get; set; }
 		}
 
@@ -847,6 +848,7 @@ namespace Tests.Linq
 		[ActiveIssue(6322, Configuration = TestProvName.AllOracleDevart, ErrorTypeName = "Devart.Data.Oracle.OracleException", ErrorMessage = "ORA-12704: character set mismatch",
 			Details = "TRIM over the VARCHAR operand loses TO_NCHAR inside COALESCE with an NVARCHAR operand; measured on Oracle 11 Managed only.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6322")]
+		// Oracle: Trim over the VARCHAR operand loses TO_NCHAR inside COALESCE with an NVARCHAR operand (ORA-12704); SQLite is the control
 		public void TrimKeepsNationalCharsetInCoalesce([IncludeDataSources(true, TestProvName.AllOracle, TestProvName.AllSQLiteBase)] string context)
 		{
 			using var db    = GetDataContext(context);

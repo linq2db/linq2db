@@ -272,6 +272,7 @@ namespace Tests.Linq
 		[ActiveIssue(5851, Configuration = TestProvName.AllSqlServerMS, ErrorTypeName = "Microsoft.Data.SqlClient.SqlException", ErrorMessage = "do not support integer indices as ORDER BY clause expressions",
 			Details = "Constant WITHIN GROUP sort key reaches the server verbatim (error 5308); same SQL as the measured SqlServer.2022, not measured on Microsoft.Data.SqlClient.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5851")]
+		// SQL Server 2012+: a constant WITHIN GROUP sort key reaches the server verbatim and fails with error 5308; no control
 		public void ConstantWithinGroupOrderBy([IncludeDataSources(true, TestProvName.AllSqlServer2012Plus)] string context)
 		{
 			var data = WindowFunctionTestEntity.Seed();

@@ -177,6 +177,7 @@ namespace Tests.Linq
 			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1]{1}but was",
 			Details = "The engine's DEGREES keeps the fraction, so Degrees((int)M) = 57 matches no row; measured on SQLite.Classic, SQLite.MS and DuckDB")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6072")]
+		// SQLite and DuckDB: the engine's DEGREES returns a float, so Degrees((int)M) = 57 matches no row; SQL Server 2022 is the control
 		public void DegreesOfIntComparedInPredicate([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB, TestProvName.AllSqlServer2022)] string context)
 		{
 			var data = new[]
@@ -549,6 +550,7 @@ namespace Tests.Linq
 			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1]{1}but was",
 			Details = "The divisor's parentheses are dropped, so the filter sees 205 instead of 100; measured on ClickHouse.Driver and ClickHouse.Octonica")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6376")]
+		// ClickHouse: the divisor's parentheses are dropped, so Total / (Units + n) is sent as Total / Units + n; SQLite is the control
 		public void DecimalDivisionKeepsDivisorGrouping([IncludeDataSources(true, TestProvName.AllClickHouse, TestProvName.AllSQLiteBase)] string context)
 		{
 			var data = new[]
@@ -586,6 +588,7 @@ namespace Tests.Linq
 			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[2]{1}but was",
 			Details = "Mod(Int(AMOUNT), 1) drops the fraction, so 10.75 % 1 = 0 matches; measured on DB2")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6384")]
+		// DB2: % on a fractional left operand renders MOD(INT(left), right) and drops the fraction; DuckDB is the control, SQLite's % truncates
 		public void ModuloFractionalLeftOperand([IncludeDataSources(true, TestProvName.AllDB2, TestProvName.AllDuckDB)] string context)
 		{
 			var data = new[]
@@ -1881,7 +1884,7 @@ namespace Tests.Linq
 
 		sealed class WholePartDecimal
 		{
-			[PrimaryKey                                                   ] public int     Id { get; set; }
+			[PrimaryKey                                                    ] public int     Id { get; set; }
 			[Column(DataType = DataType.Decimal, Precision = 22, Scale = 9)] public decimal D  { get; set; }
 		}
 
@@ -1890,6 +1893,7 @@ namespace Tests.Linq
 			ErrorMessage = "should be{0}{ Floor = 1234567890123, Ceiling = 1234567890124, Truncate = 1234567890123 }{1}but was",
 			Details = "Floor, Ceiling and Truncate go through Double and land one unit off; measured on YDB")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6041")]
+		// YDB: Math::Floor/Ceil/Trunc are Double-only UDFs, so a Decimal(22,9) loses digits; DuckDB is the control
 		public void FloorCeilingTruncateKeepDecimalPrecision([IncludeDataSources(true, TestProvName.AllYdb, TestProvName.AllDuckDB)] string context)
 		{
 			var data = new[]
@@ -1936,10 +1940,11 @@ namespace Tests.Linq
 		[ActiveIssue(6266, Configuration = TestProvName.AllPostgreSQL, ErrorTypeName = "Shouldly.ShouldAssertException",
 			ErrorMessage = "should be{0}[0d, 0d, 4503599627370497d]{1}but was",
 			Details = "The FLOOR(v + 0.5) emulation rounds in the addition: 0.49999999999999994 gives 1 and 2^52 + 1 gives 2^52 + 2; measured on PostgreSQL 18")]
-		[ActiveIssue(6266, Configuration = TestProvName.AllSQLiteBase, ErrorTypeName = "Shouldly.ShouldAssertException",
+		[ActiveIssue(6663, Configuration = TestProvName.AllSQLiteBase, ErrorTypeName = "Shouldly.ShouldAssertException",
 			ErrorMessage = "should be{0}[0d, 0d, 4503599627370497d]{1}but was",
 			Details = "SQLite's own ROUND adds 0.5 too, so 0.49999999999999994 gives 1 and -0.49999999999999994 gives -1; measured on SQLite.Classic and SQLite.MS")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6266")]
+		// PostgreSQL emulates it as FLOOR(v + 0.5) and SQLite's ROUND adds 0.5 too; both round in the addition, so both are affected and gated
 		public void RoundAwayFromZeroDoubleNearMidpointAndAbove2Pow52([IncludeDataSources(true, TestProvName.AllPostgreSQL, TestProvName.AllSQLiteBase)] string context)
 		{
 			var data = new[]
@@ -1983,10 +1988,11 @@ namespace Tests.Linq
 		[ActiveIssue(6273, Configuration = TestProvName.AllFirebird, ErrorTypeName = "Shouldly.ShouldAssertException",
 			ErrorMessage = "should be{0}[1d, 0d, -1d]{1}but was",
 			Details = "Firebird's ROUND(v, 0) rounds values just below a midpoint away from zero; measured on Firebird 5")]
-		[ActiveIssue(6273, Configuration = TestProvName.AllSQLiteBase, ErrorTypeName = "Shouldly.ShouldAssertException",
+		[ActiveIssue(6663, Configuration = TestProvName.AllSQLiteBase, ErrorTypeName = "Shouldly.ShouldAssertException",
 			ErrorMessage = "should be{0}[1d, 0d, -1d]{1}but was",
 			Details = "SQLite's ROUND adds 0.5, so 0.49999999999999994 gives 1; measured on SQLite.Classic and SQLite.MS")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6273")]
+		// Firebird's ROUND rounds a value just below a midpoint up and SQLite's ROUND adds 0.5 too; both are affected and gated, no healthy control
 		public void RoundDoubleJustBelowMidpoint([IncludeDataSources(true, TestProvName.AllFirebird, TestProvName.AllSQLiteBase)] string context)
 		{
 			var data = new[]
@@ -2031,6 +2037,7 @@ namespace Tests.Linq
 			ErrorMessage = "Overflow in multiplication of DECIMAL(18)",
 			Details = "The value * 2 round-to-even emulation overflows Decimal(18); measured on DuckDB")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6275")]
+		// DuckDB: the round-to-even emulation multiplies value * 2 and overflows Decimal(18); PostgreSQL 18 is the control, SQLite cannot hold 18 digits
 		public void RoundToEvenLargeDecimalWithPrecision([IncludeDataSources(true, TestProvName.AllDuckDB, ProviderName.PostgreSQL18)] string context)
 		{
 			var data = new[]
@@ -2068,6 +2075,7 @@ namespace Tests.Linq
 			ErrorMessage = "should be{0}[-9m, -2m, -3m, -3m, -100m]{1}but was",
 			Details = "Int(x - 0.5) floors a negative value one unit too low; measured on Access.Ace.OleDb")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6361")]
+		// Access: Int() floors, so AwayFromZero on a negative value lands one unit low; SQLite is no control, its REAL storage returns Round(-2.4, 2) inexactly
 		public void RoundAwayFromZeroNegativeValues([IncludeDataSources(true, TestProvName.AllAccess)] string context)
 		{
 			var data = new[]
@@ -2111,6 +2119,7 @@ namespace Tests.Linq
 			ErrorMessage = "should be empty but had",
 			Details = "Sql.Round(v, 0) falls through to the six-digit branch, so 99.996 stays below 100; measured on Access.Ace.OleDb")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6362")]
+		// Access: Sql.Round(v, 0) falls through to the six-digit branch of the mapping; SQLite is the control
 		public void SqlRoundWithZeroPrecisionRoundsToWholeNumber([IncludeDataSources(true, TestProvName.AllAccess, TestProvName.AllSQLiteBase)] string context)
 		{
 			var data = new[]
@@ -2163,6 +2172,7 @@ namespace Tests.Linq
 		[ActiveIssue(6369, Configuration = TestProvName.AllClickHouse, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[2]{1}but was",
 			Details = "the decimal literal is cast to the column's scale, so a row it should exclude matches; measured on ClickHouse.Driver and ClickHouse.Octonica")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6369")]
+		// ClickHouse and YDB: a decimal beside a stored column takes the column's scale (cut on ClickHouse, overflow on YDB); SQLite is the control
 		public void DecimalLiteralBesideStoredColumnKeepsScale([IncludeDataSources(true, TestProvName.AllClickHouse, TestProvName.AllYdb, TestProvName.AllSQLiteBase)] string context)
 		{
 			var data = new[]
@@ -2185,11 +2195,39 @@ namespace Tests.Linq
 			ids.ShouldBe(new[] { 2 });
 		}
 
+		[ActiveIssue(6369, Configuration = TestProvName.AllClickHouse, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[2]{1}but was", Details = "The literal is cut to the column's scale; measured on ClickHouse.Driver. YDB passes")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6369")]
+		// ClickHouse cuts an inlined decimal literal to the scale of the stored column beside it; the issue also names YDB, which passes; SQLite is the control
+		public void DecimalInlinedLiteralBesideStoredColumnKeepsScale([IncludeDataSources(true, TestProvName.AllClickHouse, TestProvName.AllYdb, TestProvName.AllSQLiteBase)] string context)
+		{
+			var data = new[]
+			{
+				new DecimalBalance { Id = 1, Balance = 10.00m },
+				new DecimalBalance { Id = 2, Balance = 10.01m },
+			};
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			db.InlineParameters = true;
+
+			var amount = 10.009m;
+
+			var ids = t
+				.Where(a => a.Balance >= amount)
+				.OrderBy(a => a.Id)
+				.Select(a => a.Id)
+				.ToArray();
+
+			ids.ShouldBe(new[] { 2 });
+		}
+
 		// ClickHouse rounds a Float at a midpoint to even, so 2.5 must not stay 2 under AwayFromZero.
 		[ActiveIssue(6373, Configuration = TestProvName.AllClickHouse, ErrorTypeName = "Shouldly.ShouldAssertException",
 			ErrorMessage = "should be{0}[1d, 2d, 3d, -3d]{1}but was",
 			Details = "ROUND on a Float rounds midpoints to even, so 0.5, 2.5 and -2.5 give 0, 2 and -2; measured on ClickHouse.Driver and ClickHouse.Octonica")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6373")]
+		// ClickHouse: ROUND on Float32/Float64 uses banker's rounding at a midpoint, unlike Decimal; SQLite is the control
 		public void RoundDoubleAwayFromZeroMidpoints([IncludeDataSources(true, TestProvName.AllClickHouse, TestProvName.AllSQLiteBase)] string context)
 		{
 			var data = new[]

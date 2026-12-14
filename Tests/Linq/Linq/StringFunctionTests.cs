@@ -351,6 +351,7 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6227")]
+		// SQL Server: Length rendered LEN(x + N'.') - 1 and the nvarchar marker truncated a VarChar over 4000; fixed; SQLite is the control
 		public void LengthOfLongVarCharColumn([IncludeDataSources(true, TestProvName.AllSqlServer2022, TestProvName.AllSQLiteBase)] string context)
 		{
 			using var db    = GetDataContext(context);
@@ -1289,6 +1290,7 @@ namespace Tests.Linq
 		[ActiveIssue(6238, Configuration = TestProvName.AllSqlServer2022, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[6000, 6000]{1}but was",
 			Details = "REPLICATE over N'b' returns non-MAX nvarchar, cutting PadRight / Sql.PadLeft at 4000; measured on SQL Server 2022")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6238")]
+		// SQL Server: REPLICATE over N'b' returns a non-MAX nvarchar, cutting PadRight and Sql.PadLeft at 4000; SQLite is the control
 		public void PadRightAndSqlPadLeftPast4000BesideVarChar([IncludeDataSources(true, TestProvName.AllSqlServer2022, TestProvName.AllSQLiteBase)] string context)
 		{
 			using var db    = GetDataContext(context);
@@ -1547,6 +1549,7 @@ namespace Tests.Linq
 		[ActiveIssue(6403, Configurations = [TestProvName.AllPostgreSQL, TestProvName.AllDuckDB, TestProvName.AllSybase], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[-1, -1, -1]{1}but was",
 			Details = "IndexOf(value, startIndex) adds the start offset to a miss and reports 0 instead of -1; measured on PostgreSQL 18, DuckDB and Sybase.Managed")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6403")]
+		// PostgreSQL, DuckDB, Sybase: IndexOf(value, start) adds the start offset to a miss; SQL Server 2022 is the control, SQLite lacks the 3-argument CharIndex
 		public void IndexOfWithStartIndexNotFound([IncludeDataSources(true, TestProvName.AllPostgreSQL, TestProvName.AllDuckDB, TestProvName.AllSybase, TestProvName.AllSqlServer2022)] string context)
 		{
 			var start = 1;
@@ -1590,6 +1593,7 @@ namespace Tests.Linq
 		[ActiveIssue(6412, Configurations = [TestProvName.AllSQLite, TestProvName.AllDuckDB], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[0, 0, null]{1}but was",
 			Details = "INSTR(s, '') / Position('' in s) return 1 for an empty substring where the client returns 0; measured on SQLite MS/Classic and DuckDB")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6412")]
+		// SQLite and DuckDB: INSTR(s, '') and Position('' in s) return 1 for an empty substring, the client returns 0; SQL Server 2022 is the control
 		public void CharIndexEmptySubstring([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB, TestProvName.AllSqlServer2022)] string context)
 		{
 			var value = "";
@@ -1765,6 +1769,7 @@ namespace Tests.Linq
 		[ActiveIssue(6262, Configuration = TestProvName.AllYdb, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be null but was",
 			Details = "Unicode::Substring treats a NULL length as 'to the end' and returns the string instead of NULL; measured on YDB (local and CI)")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6262")]
+		// YDB: Unicode::Substring reads a NULL length as 'to the end', so Substring and Left return the string; SQLite is the control
 		public void SubstringAndLeftWithNullLengthReturnNull([IncludeDataSources(true, TestProvName.AllYdb, TestProvName.AllSQLiteBase)] string context)
 		{
 			int? length = null;
@@ -1856,6 +1861,7 @@ namespace Tests.Linq
 			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[\"****mnop\", null]{1}but was",
 			Details = "AltStuff concatenates a NULL string as empty and returns \"****\"; measured on SQLite MS/Classic, PostgreSQL 18, MySqlConnector 8.0, Oracle 11 Managed and Firebird 5")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6414")]
+		// SQLite, PostgreSQL, MySQL, Oracle, Firebird: AltStuff concatenates a NULL string as empty; DuckDB has its own Stuff and is the control
 		public void StuffNullArgumentReturnsNull([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllPostgreSQL, TestProvName.AllMySql, TestProvName.AllOracle, TestProvName.AllFirebird, TestProvName.AllDuckDB)] string context)
 		{
 			string? replacement = null;
@@ -1923,6 +1929,7 @@ namespace Tests.Linq
 		[ActiveIssue(6261, Configuration = TestProvName.AllSqlServer, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[5999, 6000]{1}but was",
 			Details = "STUFF(..., N'') returns nvarchar(4000), cutting Remove over a 6000-char VarChar at 4000; measured on SQL Server 2022")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6261")]
+		// SQL Server: Remove renders STUFF with N'', which returns nvarchar(4000) and cuts a long VarChar; SQLite is the control
 		public void RemoveOfLongVarChar([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllSQLiteBase)] string context)
 		{
 			var suffix = "x";
@@ -1963,6 +1970,7 @@ namespace Tests.Linq
 		[ActiveIssue(6405, Configuration = TestProvName.AllSqlServer2012Plus, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[\"00042\", \"00007\", null]{1}but was",
 			Details = "format(x, 'd@digits') puts the width parameter inside the format literal and returns the format text; measured on SQL Server 2022 and on CI: SQL Server 2012-2025")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6405")]
+		// SQLite and SQL Server 2012+: ZeroPad pastes a parameter or column width into the format literal; DuckDB is the control
 		public void ZeroPadNonConstantWidth([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllSqlServer2012Plus, TestProvName.AllDuckDB)] string context)
 		{
 			var digits = 5;
@@ -2510,6 +2518,7 @@ namespace Tests.Linq
 		[ActiveIssue(6375, Configuration = TestProvName.AllClickHouse, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1]{1}but was",
 			Details = "positionCaseInsensitive folds only ASCII, so the Cyrillic OrdinalIgnoreCase Contains finds no row; measured on ClickHouse.Driver and ClickHouse.Octonica")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6375")]
+		// ClickHouse: positionCaseInsensitive folds ASCII only; DuckDB is the control, SQLite's lower() and LIKE are ASCII-only too
 		public void ExplicitOrdinalIgnoreCase_ContainsNonAscii([IncludeDataSources(true, TestProvName.AllClickHouse, TestProvName.AllDuckDB)] string context)
 		{
 			using var db    = GetDataContext(context);

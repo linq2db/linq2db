@@ -903,6 +903,7 @@ namespace Tests.DataProvider
 		[ActiveIssue(6031, Configuration = ProviderName.SQLiteMS, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}05:00:00{1}but was",
 			Details = "Microsoft.Data.Sqlite reads the DateTimeOffset through GetDateTime, so the +05:00 offset comes back as +00:00; measured on SQLite.MS, SQLite.Classic passes.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6031")]
+		// SQLite.MS: Microsoft.Data.Sqlite reads DateTimeOffset via GetDateTime and loses the offset; SQLite.Classic and SQL Server 2022 are controls
 		public void DateTimeOffsetRoundTripKeepsOffset([IncludeDataSources(true, TestProvName.AllSQLiteBase, TestProvName.AllSqlServer2022)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -953,6 +954,7 @@ namespace Tests.DataProvider
 		[ActiveIssue(6204, Configuration = ProviderName.SQLiteMS, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}\"SQLite.MS\"{1}but was",
 			Details = "AutoDetect picks the provider by assembly presence, so a Microsoft.Data.Sqlite connection gets SQLite.Classic; measured on SQLite.MS.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6204")]
+		// SQLite: AutoDetect picks the provider by assembly presence, so a Microsoft.Data.Sqlite connection gets SQLite.Classic; Classic context passes
 		public void AutoDetectProviderFromConnectionType([IncludeDataSources(TestProvName.AllSQLiteBase)] string context)
 		{
 			// the data source's own driver connection: AutoDetect must pick the provider matching the connection type
@@ -969,6 +971,7 @@ namespace Tests.DataProvider
 		[ActiveIssue(6409, Configuration = ProviderName.SQLiteMS, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}2{1}but was",
 			Details = "The IN-list DateTimeOffset literal carries .fff while the parameter-written value does not, so Contains finds no row; measured on SQLite.MS.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6409")]
+		// SQLite.MS: the IN-list DateTimeOffset literal carries .fff, the parameter-written text does not; DuckDB is the control, Classic not measured
 		public void DateTimeOffsetContainsFindsInsertedRow([IncludeDataSources(true, ProviderName.SQLiteMS, ProviderName.DuckDB)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -1009,6 +1012,7 @@ namespace Tests.DataProvider
 			Details = "A float literal is written with 9 digits and differs from the same float bound as a parameter; measured on SQLite.MS and SQLite.Classic.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6424")]
 		public void FloatLiteralMatchesFloatParameter(
+			// SQLite: a float literal is written with 9 digits and differs from the same float bound as a parameter; DuckDB is the control
 			[IncludeDataSources(true, TestProvName.AllSQLite, ProviderName.DuckDB)] string context,
 			[Values(0.1f, 0.01f, 0.3f, 0.7f)] float level)
 		{
@@ -1050,9 +1054,12 @@ namespace Tests.DataProvider
 			[Column]     public float Level { get; set; }
 		}
 
-		[ActiveIssue(6428, Configurations = [TestProvName.AllSQLite, ProviderName.DuckDB], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}1{1}but was",
-			Details = "an inlined string literal containing NUL is cut at the NUL, so the stored value no longer matches; measured on SQLite.MS, SQLite.Classic and DuckDB")]
+		[ActiveIssue(6428, Configuration = TestProvName.AllSQLite, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}1{1}but was",
+			Details = "the literal is rendered as 'a' + char(0) + 'b', which SQLite adds as numbers; measured on SQLite.MS and SQLite.Classic")]
+		[ActiveIssue(6661, Configuration = ProviderName.DuckDB, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}1{1}but was",
+			Details = "the literal is right, but the inserted parameter is stored cut at the NUL; measured on DuckDB")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6428")]
+		// SQLite adds the parts of the literal as numbers, DuckDB's driver cuts the stored parameter at NUL; both fail, so there is no control
 		public void StringLiteralWithNulCharacter([IncludeDataSources(true, TestProvName.AllSQLite, ProviderName.DuckDB)] string context)
 		{
 			using var db = GetDataContext(context);

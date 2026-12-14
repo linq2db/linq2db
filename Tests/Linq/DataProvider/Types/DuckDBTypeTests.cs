@@ -488,6 +488,60 @@ namespace Tests.DataProvider
 				.ShouldBe(1);
 		}
 
+		[Table]
+		sealed class DateParameterComparisonRow
+		{
+			[PrimaryKey] public int      Id    { get; set; }
+			[Column]     public DateTime Stamp { get; set; }
+
+			public static DateParameterComparisonRow[] Data =>
+			[
+				new() { Id = 1, Stamp = new DateTime(2020, 1, 1, 0, 15, 0) },
+				new() { Id = 2, Stamp = new DateTime(2020, 1, 2, 12, 0, 0) },
+			];
+		}
+
+		[ActiveIssue(6659, Configuration = TestProvName.AllDuckDB, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be (ignoring order){0}[]",
+			Details = "The parameter is typed as a date and loses its time, so <= matches a row; measured on DuckDB")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6659")]
+		// DuckDB: types a bare parameter from the operand beside it, as a date; SQLite is the control
+		public void DateTimeParameterComparedWithDateKeepsItsTime([IncludeDataSources(true, TestProvName.AllDuckDB, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(DateParameterComparisonRow.Data);
+
+			var value = new DateTime(2020, 1, 2, 12, 0, 0);
+			var data  = DateParameterComparisonRow.Data;
+
+			// 1. <=
+			table
+				.Where(r => value <= r.Stamp.Date)
+				.Select(r => r.Id)
+				.ToList()
+				.ShouldBe(data.Where(r => value <= r.Stamp.Date).Select(r => r.Id), ignoreOrder: true);
+
+			// 2. >
+			table
+				.Where(r => value > r.Stamp.Date)
+				.Select(r => r.Id)
+				.ToList()
+				.ShouldBe(data.Where(r => value > r.Stamp.Date).Select(r => r.Id), ignoreOrder: true);
+
+			// 3. ==
+			table
+				.Where(r => value == r.Stamp.Date)
+				.Select(r => r.Id)
+				.ToList()
+				.ShouldBe(data.Where(r => value == r.Stamp.Date).Select(r => r.Id), ignoreOrder: true);
+
+			// 4. the same parameter beside both a date and a timestamp
+			table
+				.Where(r => value >= r.Stamp.Date && value <= r.Stamp)
+				.Select(r => r.Id)
+				.ToList()
+				.ShouldBe(data.Where(r => value >= r.Stamp.Date && value <= r.Stamp).Select(r => r.Id), ignoreOrder: true);
+		}
+
 		[Test]
 		public async ValueTask TestInterval([DuckDBDataSources] string context)
 		{

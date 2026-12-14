@@ -86,12 +86,14 @@ namespace Tests.Linq
 		[ActiveIssue(5985, Configuration = ProviderName.SQLiteMS, ErrorTypeName = "Microsoft.Data.Sqlite.SqliteException", ErrorMessage = "no such column: j.Value1",
 			Details = "The outer join column is referenced inside the ROW_NUMBER derived table; measured on SQLite.MS")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5985")]
+		// SQLite: with PreferClientCalculation on, the outer join column is read inside the ROW_NUMBER derived table; DuckDB is the control
 		public void CorrelatedFirstOrDefaultWithOuterJoinColumnCalculation([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
 		{
 			CorrelatedFirstOrDefaultWithOuterJoinColumn(context, preferClient: true);
 		}
 
 		[Test]
+		// SQLite and DuckDB: the option-off arm of the PreferClientCalculation repro runs on both, so it needs no gate
 		public void CorrelatedFirstOrDefaultWithOuterJoinColumnCalculationWithOptionOff([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
 		{
 			CorrelatedFirstOrDefaultWithOuterJoinColumn(context, preferClient: false);
@@ -905,9 +907,13 @@ namespace Tests.Linq
 			MathFunctionOverMissedLeftJoin(context, preferClient: true);
 		}
 
-		// YDB has no Sign builtin; Access fails to read the NULL Double ("could not determine the Double value"), unrelated to the issue.
+		[ActiveIssue(6665, Configuration = TestProvName.AllAccessOleDb, ErrorMessage = "could not determine the Double value",
+			Details = "Sqr over the NULL of a missed LEFT JOIN row fails, Int and Sgn return NULL; measured on Access.Ace.OleDb")]
+		[ActiveIssue(6665, Configuration = TestProvName.AllAccessOdbc, ErrorMessage = "Data type mismatch in criteria expression",
+			Details = "The same failure with the ODBC driver's message; measured on Access.Ace.Odbc")]
 		[Test]
-		public void MathFunctionOverMissedLeftJoinRowWithOptionOff([DataSources(TestProvName.AllYdb, TestProvName.AllAccess)] string context)
+		// YDB has no Sign builtin
+		public void MathFunctionOverMissedLeftJoinRowWithOptionOff([DataSources(TestProvName.AllYdb)] string context)
 		{
 			MathFunctionOverMissedLeftJoin(context, preferClient: false);
 		}

@@ -723,6 +723,7 @@ namespace Tests.Linq
 		[ActiveIssue(5789, Configuration = TestProvName.AllClickHouse, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be empty but had{0}2{1}items",
 			Details = "a decimal probe finer than the column scale is narrowed to the column type, so both rows match; measured on ClickHouse.Driver and ClickHouse.Octonica")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5789")]
+		// ClickHouse: a decimal probe finer than the column scale is narrowed to the column type inside IN; SQLite is the control
 		public void ContainsDecimalProbeFinerThanColumnScale([IncludeDataSources(true, TestProvName.AllClickHouse, TestProvName.AllSQLiteBase)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -752,6 +753,7 @@ namespace Tests.Linq
 		[ActiveIssue(6066, Configurations = [TestProvName.AllSQLite, TestProvName.AllDB2, TestProvName.AllDuckDB], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be one of{0}1:false{1}but was",
 			Details = "the concatenated IN over a list holding NULL is UNKNOWN, so the whole string reads NULL; measured on SQLite.MS, SQLite.Classic, DB2 and DuckDB; confirmed on CI: DB2, DuckDB")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6066")]
+		// SQLite, DB2 and DuckDB: an IN over a list holding NULL is UNKNOWN, so the cast to string reads NULL; all three measured affected, no control
 		public void NullableInlineArrayContainsConcatenatedToString([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDB2, TestProvName.AllDuckDB)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -769,6 +771,7 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6079")]
+		// ClickHouse, DuckDB, SQL Server 2022+: an inline IN value was typed through SUM and narrowed to the column scale; fixed, so none is gated; SQLite is the control
 		public void InlineInListValueNotNarrowedThroughSum([IncludeDataSources(true, TestProvName.AllClickHouse, TestProvName.AllDuckDB, TestProvName.AllSqlServer2022Plus, TestProvName.AllSQLiteBase)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -782,6 +785,7 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6079")]
+		// ClickHouse, DuckDB, SQL Server 2022+: a type-changing cast narrowed an inline IN value to the source column type; fixed, so none is gated; SQLite is the control
 		public void InlineInListValueNotNarrowedThroughConvert([IncludeDataSources(true, TestProvName.AllClickHouse, TestProvName.AllDuckDB, TestProvName.AllSqlServer2022Plus, TestProvName.AllSQLiteBase)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -819,6 +823,7 @@ namespace Tests.Linq
 		[ActiveIssue(6081, Configuration = TestProvName.AllSQLite, SkipForLinqService = true, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}1{1}but was{1}date IN datetime columns",
 			Details = "a DATE column IN a list of DATETIME columns compares text and misses the match == finds; measured on SQLite.MS and SQLite.Classic, the remote contexts pass")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6081")]
+		// SQLite compares a date and a datetime column as text, ClickHouse converts the list to the date type; DuckDB is the control
 		public void StoredDateInListOfDateTimeColumns([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllClickHouse, TestProvName.AllDuckDB)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -891,9 +896,10 @@ namespace Tests.Linq
 
 		// the comparer cannot be translated: the query either honours it or fails with LinqToDBException, never silently ignores it
 		[ActiveIssue(6317, Configurations = [TestProvName.AllAccess, TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllFirebird, TestProvName.AllInformix, TestProvName.AllMySql, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllSapHana, TestProvName.AllSqlCe, TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllSybase], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}10{1}but was",
-			Details = "the comparer is dropped and the groups match exactly; measured on Access, DB2, DuckDB, Firebird 5, MySQL 8, Oracle 11, PostgreSQL 18, SqlCe, SQLite, SQL Server 2022 and Sybase, Informix and SAP HANA unmeasured")]
+			Details = "the comparer is dropped and the groups match exactly; measured on Access, DB2, DuckDB, Firebird 5, MySQL 8, Oracle 11, PostgreSQL 18, SqlCe, SQLite, SQL Server 2022 and Sybase; CI also: Informix and SAP HANA")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6317")]
-		public void GroupJoinWithNonNullComparerIsNotSilentlyIgnored([DataSources] string context)
+		// ClickHouse and YDB refuse the correlated count with or without a comparer, which the catch below would take for a refused comparer
+		public void GroupJoinWithNonNullComparerIsNotSilentlyIgnored([DataSources(TestProvName.AllClickHouse, TestProvName.AllYdb)] string context)
 		{
 			using var db = GetDataContext(context);
 
