@@ -1038,6 +1038,13 @@ namespace Tests.Linq
 			[Column] public int? B { get; set; }
 		}
 
+		sealed class KeyedNullableRow
+		{
+			[PrimaryKey] public int  Id { get; set; }
+			[Column]     public int? A  { get; set; }
+			[Column]     public int? B  { get; set; }
+		}
+
 		// The joined source has no non-nullable column to mark a matched row. The projection references a sibling
 		// source, so it cannot stay in a derived table under a LEFT JOIN, and it still reads NULL for an outer row
 		// without a match (ChildID 22).
@@ -1111,13 +1118,19 @@ namespace Tests.Linq
 		}
 
 		// As OuterJoinedSiblingProjectionWithoutAnyMarker over a DISTINCT source: a column added to it must not change its
-		// rows, so the marker is a constant column of the DISTINCT subquery itself.
+		// rows, so the marker is a constant column of the DISTINCT subquery itself and not the key, which differs between
+		// the two equal rows.
 		[Test]
 		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn)]
 		[ActiveIssue(6534, Configurations = [TestProvName.AllNativeAccess], ErrorMessage = "{ ChildID = 22, N =  } <> { ChildID = 22, N = 2 }")]
 		public void OuterJoinedSiblingProjectionOverDistinctWithoutAnyMarker([DataSources] string context)
 		{
-			NullableOnlyRow[] rows = [new() { A = 11, B = null }, new() { A = 21, B = 1 }, new() { A = 21, B = 1 }];
+			KeyedNullableRow[] rows =
+			[
+				new() { Id = 1, A = 11, B = null },
+				new() { Id = 2, A = 21, B = 1 },
+				new() { Id = 3, A = 21, B = 1 },
+			];
 
 			using var db = GetDataContext(context);
 			using var t  = db.CreateLocalTable(rows);
@@ -1933,6 +1946,27 @@ namespace Tests.Linq
 				};
 
 			AreEqual(expected, query);
+		}
+
+		// Without a guard on the enclosing value nothing reads the join, so it is removed with its filter and parents 1 and 5
+		// read their own ParentID (#6534). LibRed only: it took the unguarded native Access path, and SQLite has no APPLY.
+		[Test]
+		public void OuterSourceProjectionOverScalarSubqueryReadsNullWithoutMatch([IncludeDataSources(true, TestProvName.AllAccessLibRed)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from v in db
+					.SelectQuery(() => db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Max(c => (int?)c.ChildID))
+					.Where(id => id > 11)
+					.Select(id => new { P = (int?)p.ParentID })
+					.DefaultIfEmpty()
+				select new { p.ParentID, v.P };
+
+			AssertQuery(query);
 		}
 
 		// Native Access does not NULL-extend the constant marker, so a sequence without a non-nullable value of its own keeps
