@@ -752,16 +752,13 @@ namespace LinqToDB.Internal.Linq.Builder
 			// which would bypass the filter.
 			IBuildContext detailSequence = new EagerContext(filterSequence, filterSequence.ElementType);
 
-			if (!ReferenceEquals(sequence, filter))
-			{
-				var filterRef = new ContextRefExpression(filter.Type, detailSequence);
-				var built     = TryBuildSequence(new BuildInfo((IBuildContext?)null, sequence.Replace(filter, filterRef), filterSequence.SelectQuery)).BuildContext;
+			var filterRef = new ContextRefExpression(filter.Type, detailSequence);
+			var built     = TryBuildSequence(new BuildInfo((IBuildContext?)null, sequence.Replace(filter, filterRef), filterSequence.SelectQuery)).BuildContext;
 
-				if (built == null)
-					return null;
+			if (built == null)
+				return null;
 
-				detailSequence = new EagerContext(built, built.ElementType);
-			}
+			detailSequence = new EagerContext(built, built.ElementType);
 
 			var detailRef       = new ContextRefExpression(typeof(IQueryable<>).MakeGenericType(detailType), detailSequence);
 			// Unnamed, so the envelope does not rename the alias the chain gave its table.
