@@ -1874,10 +1874,11 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 				if (QueryHelper.IsDependsOnOuterSources(sql, whereToIgnore))
 					return optimized;
 
-				// #6326: a DoNotRemove query (AsSubQuery) computes its projection itself. A column that reads an outer source would
-				// be out of scope in a plain join, and hoisting it into the parent (CrossApply, below) computes it there instead, so
-				// where APPLY can compute it such a query stays an APPLY.
+				// #6326: a FROM-less DoNotRemove query (AsSubQuery) computes its projection itself. A column that reads an outer
+				// source would be out of scope in a plain join, and hoisting it into the parent (CrossApply, below) computes it there
+				// instead, so where APPLY can compute it such a query stays an APPLY. A query over tables is joined as before.
 				if (sql.DoNotRemove
+					&& sql.HasNoTables
 					&& isApplySupported
 					&& _providerFlags.IsCorrelatedProjectionInApplySupported
 					&& sql.Select.Columns.Exists(c => QueryHelper.IsDependsOnOuterSources(c.Expression, currentSources: accessible)))

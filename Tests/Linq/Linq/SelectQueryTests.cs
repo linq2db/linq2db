@@ -465,6 +465,30 @@ namespace Tests.Linq
 			AssertApplyCount(context, computed,   withApply: 1);
 		}
 
+		// Only a FROM-less query keeps its projection in an APPLY: an AsSubQuery query over a table, correlated only in its
+		// filter, is still joined, and its column that reads the parent alone is computed by the parent.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6326")]
+		public void CorrelatedAsSubQueryOuterOnlyColumnIsJoined([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from x in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Select(c => new { c.ChildID, PX = p.ParentID * 3 })
+					.AsSubQuery()
+				select new { p.ParentID, x.ChildID, x.PX, Again = x.PX + 1 };
+
+			AssertQuery(query);
+
+			if (!context.IsRemote())
+			{
+				query.ToSqlQuery().Sql
+					.ShouldNotContainAny("APPLY", "LATERAL");
+			}
+		}
+
 		// SQL shape is asserted on the provider families it was measured on; the others check rows only.
 		static int? ExpectedShape(string context, int withApply, int withoutApply)
 		{
