@@ -4032,6 +4032,89 @@ namespace Tests.Linq
 			projectedSql.ShouldNotContain("JOIN");
 		}
 
+		// AsQueryable / AsEnumerable over a navigation build their source unchanged, so the key list is kept.
+		// On native Access the VALUES join they used to fall back to throws "Query input must contain at least one table or query".
+		[Test]
+		public void Select_KeyedQuery_PassThroughAboveKeyFilter(
+			[DataSources(true)] string context,
+			[Values] bool asEnumerable)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.KeyedQuery));
+
+			var result = asEnumerable
+				? db.Parent
+					.Select(p => new
+					{
+						p.ParentID,
+						Ids = p.Children
+							.AsEnumerable()
+							.Select(c => c.ChildID)
+							.ToList(),
+					})
+					.ToList()
+				: db.Parent
+					.Select(p => new
+					{
+						p.ParentID,
+						Ids = p.Children
+							.AsQueryable()
+							.Select(c => c.ChildID)
+							.ToList(),
+					})
+					.ToList();
+
+			var expected = Parent
+				.Select(p => p.ParentID + "=" + string.Join(",", Child.Where(c => c.ParentID == p.ParentID).Select(c => c.ChildID).OrderBy(i => i)))
+				.OrderBy(s => s, StringComparer.Ordinal);
+
+			result
+				.Select(r => r.ParentID + "=" + string.Join(",", r.Ids.OrderBy(i => i)))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(expected);
+		}
+
+		// The same chains keep the key list rather than joining the key set.
+		[Test]
+		public void Select_KeyedQuery_PassThroughAboveKeyFilterKeepsKeyList(
+			// SQL text is asserted, so the providers are the ones whose text was read.
+			[IncludeDataSources(false, TestProvName.AllSQLite, TestProvName.AllSqlServer2019, TestProvName.AllPostgreSQL)] string context,
+			[Values] bool asEnumerable)
+		{
+			var collector = new CommandTextCollector();
+
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.KeyedQuery));
+			db.AddInterceptor(collector);
+
+			collector.Commands.Clear();
+
+			_ = asEnumerable
+				? db.Parent
+					.Select(p => new
+					{
+						p.ParentID,
+						Ids = p.Children
+							.AsEnumerable()
+							.Select(c => c.ChildID)
+							.ToList(),
+					})
+					.ToList()
+				: db.Parent
+					.Select(p => new
+					{
+						p.ParentID,
+						Ids = p.Children
+							.AsQueryable()
+							.Select(c => c.ChildID)
+							.ToList(),
+					})
+					.ToList();
+
+			var childSql = collector.Commands.Single(sql => sql.Contains("[Child]", StringComparison.Ordinal) || sql.Contains("\"Child\"", StringComparison.Ordinal));
+
+			childSql.ShouldContain("IN (");
+			childSql.ShouldNotContain("VALUES");
+		}
+
 		// A strategy set by a marker on the query reaches the nested collection: it filters by its own parent's keys.
 		[Test]
 		public void Select_KeyedQuery_MarkerReachesNestedCollection(

@@ -822,6 +822,10 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (call.IsSameGenericMethod(Methods.LinqToDB.LoadWithInternal))
 				return true;
 
+			// Built by PassThroughBuilder. Matched by identity: LinqExtensions.AsQueryable(source, dataContext) shares the name.
+			if (call.IsSameGenericMethod(Methods.Queryable.AsQueryable) || call.IsSameGenericMethod(Methods.Enumerable.AsEnumerable))
+				return true;
+
 			var declaringType = call.Method.DeclaringType;
 
 			if (declaringType != typeof(Queryable) && declaringType != typeof(Enumerable) && declaringType != typeof(LinqExtensions))
