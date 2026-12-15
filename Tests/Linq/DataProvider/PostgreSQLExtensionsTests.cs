@@ -334,13 +334,19 @@ namespace Tests.DataProvider
 			db.Execute("INSERT INTO \"EnumArrayTable\"(\"Id\", \"Statuses\") VALUES(1, '{1, 2}')");
 			db.Execute("INSERT INTO \"EnumArrayTable\"(\"Id\", \"Statuses\") VALUES(2, '{4}')");
 
-			var result = tb.Where(x => OverlapsAny(x.Statuses!, StatusType.Value4, StatusType.Value3)).Select(x => x.Id).ToArray();
+			var result = tb
+				.Where(x => OverlapsAny(x.Statuses!, StatusType.Value4, StatusType.Value3))
+				.Select(x => x.Id)
+				.ToArray();
 
 			result.ShouldBe([2]);
 
 			var value = StatusType.Value2;
 
-			result = tb.Where(x => OverlapsAny(x.Statuses!, value)).Select(x => x.Id).ToArray();
+			result = tb
+				.Where(x => OverlapsAny(x.Statuses!, value))
+				.Select(x => x.Id)
+				.ToArray();
 
 			result.ShouldBe([1]);
 		}
@@ -355,9 +361,13 @@ namespace Tests.DataProvider
 			{
 				bool IValueConverter.HandlesNulls => true;
 
-				LambdaExpression IValueConverter.FromProviderExpression => (int[] x) => x.Select(y => (StatusType)y).ToArray();
+				LambdaExpression IValueConverter.FromProviderExpression => (int[] x) => x
+					.Select(y => (StatusType)y)
+					.ToArray();
 
-				LambdaExpression IValueConverter.ToProviderExpression => (StatusType[] x) => x.Select(y => (int)y).ToArray();
+				LambdaExpression IValueConverter.ToProviderExpression => (StatusType[] x) => x
+					.Select(y => (int)y)
+					.ToArray();
 			}
 		}
 
