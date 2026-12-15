@@ -191,6 +191,8 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			QueryElementType.SqlIntervalDifference    or
 			QueryElementType.SqlIntervalPart          or
 			QueryElementType.SqlTemporalArithmetic    or
+			// time zones
+			QueryElementType.SqlTimeZoneConversion    or
 			// predicates / search conditions
 			QueryElementType.SearchCondition          or
 			QueryElementType.NotPredicate             or
@@ -345,6 +347,19 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			_parentQueryNesting = saveQueryNesting;
 
 			return newQuery;
+		}
+
+		protected override IQueryElement VisitNestedStatement(SqlStatement statement)
+		{
+			// A nested statement is corrected as a root: its queries are not subqueries of the query that reads its table.
+			var saveQueryNesting = _parentQueryNesting;
+			_parentQueryNesting = null;
+
+			var newElement = base.VisitNestedStatement(statement);
+
+			_parentQueryNesting = saveQueryNesting;
+
+			return newElement;
 		}
 
 		protected internal override IQueryElement VisitSqlTableSource(SqlTableSource element)

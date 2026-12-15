@@ -3395,6 +3395,9 @@ namespace Tests.Data
 			}
 		}
 
+		// The server sleeps after the first rows, so the command is still running when the cancel request arrives.
+		const string CancelledQuery = "SELECT * FROM generate_series(1,10000) UNION ALL SELECT 10001 FROM pg_sleep(20)";
+
 		[Test]
 		public void CancelCommandInterceptorTest([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
 		{
@@ -3405,7 +3408,7 @@ namespace Tests.Data
 			var lastId = 0L;
 			try
 			{
-				foreach (var id in db.Query<long>("SELECT * FROM generate_series(1,1000000)"))
+				foreach (var id in db.Query<long>(CancelledQuery))
 				{
 					lastId = id;
 					if (id == 10)
@@ -3418,7 +3421,7 @@ namespace Tests.Data
 			}
 			catch (OperationCanceledException)
 			{
-				Assert.That(lastId, Is.LessThan(1_000_000));
+				lastId.ShouldBeInRange(10, 10000);
 			}
 		}
 
@@ -3432,7 +3435,7 @@ namespace Tests.Data
 			var lastId = 0L;
 			try
 			{
-				await foreach (var id in db.QueryToAsyncEnumerable<long>("SELECT * FROM generate_series(1,1000000)"))
+				await foreach (var id in db.QueryToAsyncEnumerable<long>(CancelledQuery))
 				{
 					lastId = id;
 					if (id == 10)
@@ -3445,7 +3448,7 @@ namespace Tests.Data
 			}
 			catch (OperationCanceledException)
 			{
-				Assert.That(lastId, Is.LessThan(1_000_000));
+				lastId.ShouldBeInRange(10, 10000);
 			}
 		}
 
@@ -3461,7 +3464,7 @@ namespace Tests.Data
 			var lastId = 0L;
 			try
 			{
-				await foreach (var id in db.QueryToAsyncEnumerable<long>("SELECT * FROM generate_series(1,1000000)")
+				await foreach (var id in db.QueryToAsyncEnumerable<long>(CancelledQuery)
 					.WithCancellation(cts.Token))
 				{
 					lastId = id;
@@ -3475,7 +3478,7 @@ namespace Tests.Data
 			}
 			catch (OperationCanceledException)
 			{
-				Assert.That(lastId, Is.LessThan(1_000_000));
+				lastId.ShouldBeInRange(10, 10000);
 			}
 		}
 	}
