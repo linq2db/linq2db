@@ -433,6 +433,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 				_query.SetHarvesters(harvesters);
 				_query.CombinedCommandsRequested = CombinedCommandsRequested;
+				_query.HasInsertOutputQuery      = HasInsertOutputQuery;
 
 				expressions = FinalizeQueryCacheInformation((Query<T>)_query, harvesters);
 			}
@@ -669,6 +670,22 @@ namespace LinqToDB.Internal.Linq.Builder
 						{
 							query.ErrorExpression = new SqlErrorExpression(Expression, errorMessage, Expression.Type);
 							return false;
+						}
+					}
+
+					// A row setter no lift took can still read a sub-query column that FinalizeSelect expanded away. A remote context
+					// cannot serialize that column, so the SQL builder's refusal of the row setter is given here for both contexts.
+					if (queryInfo.Statement is SqlUpdateStatement updateStatement)
+					{
+						foreach (var setter in updateStatement.Update.Items)
+						{
+							if (setter.Expression is SqlColumn { Parent: { } parent } column
+								&& !parent.Select.Columns.Contains(column)
+								&& SqlProviderHelper.GetUnsupportedRowSetterError(setter, DataContext.SqlProviderFlags) is { } rowError)
+							{
+								query.ErrorExpression = new SqlErrorExpression(Expression, rowError, Expression.Type);
+								return false;
+							}
 						}
 					}
 				}
