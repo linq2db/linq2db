@@ -210,6 +210,15 @@ namespace LinqToDB.Internal.DataProvider.DuckDB
 
 		protected override DataType GetDataType(string? dataType, string? columnType, int? length, int? precision, int? scale)
 		{
+			return GetDataType(dataType);
+		}
+
+		static DataType GetDataType(string? dataType)
+		{
+			// information_schema reports DECIMAL with its precision and scale
+			if (dataType?.StartsWith("DECIMAL(", StringComparison.Ordinal) == true)
+				return DataType.Decimal;
+
 			return dataType?.ToUpperInvariant() switch
 			{
 				"BOOLEAN"                  => DataType.Boolean,
@@ -351,10 +360,10 @@ namespace LinqToDB.Internal.DataProvider.DuckDB
 		#endregion
 
 		/// <summary>
-		/// Query ordered list of table column names from information_schema.
-		/// DuckDB Appender requires values for ALL columns in table order.
+		/// Query ordered list of table columns with their types from information_schema.
+		/// DuckDB Appender requires values for ALL columns in table order, each one of the type of its column.
 		/// </summary>
-		internal static string[] GetTableColumns(DataConnection dataConnection, string? catalog, string? schemaName, string tableName)
+		internal static (string Name, DataType DataType)[] GetTableColumns(DataConnection dataConnection, string? catalog, string? schemaName, string tableName)
 		{
 			var columns = dataConnection
 				.GetTable<InformationSchemaColumn>()
@@ -365,10 +374,12 @@ namespace LinqToDB.Internal.DataProvider.DuckDB
 			if (schemaName != null)
 				columns = columns.Where(c => c.TableSchema == schemaName);
 
-			return columns
+			var tableColumns = columns
 				.OrderBy(c => c.OrdinalPosition)
-				.Select(c => c.ColumnName)
+				.Select(c => new { c.ColumnName, c.DataType })
 				.ToArray();
+
+			return Array.ConvertAll(tableColumns, c => (c.ColumnName, GetDataType(c.DataType)));
 		}
 	}
 }

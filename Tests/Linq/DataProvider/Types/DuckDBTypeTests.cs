@@ -16,6 +16,8 @@ using LinqToDB.Mapping;
 
 using NUnit.Framework;
 
+using Shouldly;
+
 namespace Tests.DataProvider
 {
 	/*
@@ -670,7 +672,7 @@ namespace Tests.DataProvider
 			[Column(DataType = DataType.Decimal)] public int    Decimal  { get; set; }
 		}
 
-		[Test]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6605")]
 		public void TestBulkCopyColumnTypeMismatch([DuckDBDataSources] string context, [Values(BulkCopyType.MultipleRows, BulkCopyType.ProviderSpecific)] BulkCopyType copyType)
 		{
 			var data = new[]
@@ -686,25 +688,151 @@ namespace Tests.DataProvider
 
 			db.BulkCopy(GetDefaultBulkCopyOptions(context) with { BulkCopyType = copyType }, data);
 
-			var result = table.OrderBy(r => r.Id).ToArray();
+			var result = table
+				.OrderBy(r => r.Id)
+				.ToArray();
 
-			Assert.That(result, Has.Length.EqualTo(data.Length));
+			result.Length.ShouldBe(data.Length);
 
 			for (var i = 0; i < data.Length; i++)
 			{
-				using (Assert.EnterMultipleScope())
-				{
-					Assert.That(result[i].Id      , Is.EqualTo(data[i].Id      ));
-					Assert.That(result[i].BigInt  , Is.EqualTo(data[i].BigInt  ));
-					Assert.That(result[i].BigIntN , Is.EqualTo(data[i].BigIntN ));
-					Assert.That(result[i].Integer , Is.EqualTo(data[i].Integer ));
-					Assert.That(result[i].SmallInt, Is.EqualTo(data[i].SmallInt));
-					Assert.That(result[i].UBigInt , Is.EqualTo(data[i].UBigInt ));
-					Assert.That(result[i].Double  , Is.EqualTo(data[i].Double  ));
-					Assert.That(result[i].Float   , Is.EqualTo(data[i].Float   ));
-					Assert.That(result[i].Decimal , Is.EqualTo(data[i].Decimal ));
-				}
+				result[i].Id      .ShouldBe(data[i].Id      );
+				result[i].BigInt  .ShouldBe(data[i].BigInt  );
+				result[i].BigIntN .ShouldBe(data[i].BigIntN );
+				result[i].Integer .ShouldBe(data[i].Integer );
+				result[i].SmallInt.ShouldBe(data[i].SmallInt);
+				result[i].UBigInt .ShouldBe(data[i].UBigInt );
+				result[i].Double  .ShouldBe(data[i].Double  );
+				result[i].Float   .ShouldBe(data[i].Float   );
+				result[i].Decimal .ShouldBe(data[i].Decimal );
 			}
+		}
+
+		[Table("BulkCopyColumnTypeFromTable")]
+		sealed class WideColumnsTable
+		{
+			[PrimaryKey] public long Id       { get; set; }
+			[Column    ] public long Declared { get; set; }
+			[Column    ] public long DbTyped  { get; set; }
+			[Column    ] public long Plain    { get; set; }
+		}
+
+		// Same table, with mappings that are narrower than its BIGINT columns or don't say what the column is
+		[Table("BulkCopyColumnTypeFromTable")]
+		sealed class NarrowMappingTable
+		{
+			[PrimaryKey                       ] public long Id       { get; set; }
+			[Column(DataType = DataType.Int32)] public long Declared { get; set; }
+			[Column(DbType = "BIGINT"        )] public int  DbTyped  { get; set; }
+			[Column                           ] public int  Plain    { get; set; }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6605")]
+		public void TestBulkCopyColumnTypeFromTable([DuckDBDataSources] string context, [Values(BulkCopyType.MultipleRows, BulkCopyType.ProviderSpecific)] BulkCopyType copyType)
+		{
+			var data = new[]
+			{
+				new NarrowMappingTable { Id = 1, Declared = 5            , DbTyped = 5           , Plain = 5            },
+				new NarrowMappingTable { Id = 2, Declared = 20           , DbTyped = 20          , Plain = 20           },
+				new NarrowMappingTable { Id = 3, Declared = 30           , DbTyped = int.MaxValue, Plain = int.MinValue },
+				new NarrowMappingTable { Id = 4, Declared = 5_000_000_000, DbTyped = -1          , Plain = -1           },
+			};
+
+			using var db    = GetDataConnection(context);
+			using var table = db.CreateLocalTable<WideColumnsTable>();
+
+			db.BulkCopy(GetDefaultBulkCopyOptions(context) with { BulkCopyType = copyType }, data);
+
+			var result = table
+				.OrderBy(r => r.Id)
+				.ToArray();
+
+			result.Length.ShouldBe(data.Length);
+
+			for (var i = 0; i < data.Length; i++)
+			{
+				result[i].Id      .ShouldBe(data[i].Id      );
+				result[i].Declared.ShouldBe(data[i].Declared);
+				result[i].DbTyped .ShouldBe(data[i].DbTyped );
+				result[i].Plain   .ShouldBe(data[i].Plain   );
+			}
+		}
+
+		[Table("BulkCopyHugeInt")]
+		sealed class HugeIntColumnsTable
+		{
+			[PrimaryKey                         ] public long       Id       { get; set; }
+			[Column(DataType = DataType.Int128 )] public BigInteger HugeInt  { get; set; }
+			[Column(DataType = DataType.UInt128)] public BigInteger UHugeInt { get; set; }
+		}
+
+		[Table("BulkCopyHugeInt")]
+		sealed class HugeIntMappingTable
+		{
+			[PrimaryKey                         ] public long Id       { get; set; }
+			[Column(DataType = DataType.Int128 )] public long HugeInt  { get; set; }
+			[Column(DataType = DataType.UInt128)] public uint UHugeInt { get; set; }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6605")]
+		public void TestBulkCopyIntegerToHugeInt([DuckDBDataSources] string context, [Values(BulkCopyType.MultipleRows, BulkCopyType.ProviderSpecific)] BulkCopyType copyType)
+		{
+			var data = new[]
+			{
+				new HugeIntMappingTable { Id = 1, HugeInt = 5            , UHugeInt = 5             },
+				new HugeIntMappingTable { Id = 2, HugeInt = long.MinValue, UHugeInt = uint.MinValue },
+				new HugeIntMappingTable { Id = 3, HugeInt = long.MaxValue, UHugeInt = uint.MaxValue },
+			};
+
+			using var db    = GetDataConnection(context);
+			using var table = db.CreateLocalTable<HugeIntColumnsTable>();
+
+			db.BulkCopy(GetDefaultBulkCopyOptions(context) with { BulkCopyType = copyType }, data);
+
+			var result = table
+				.OrderBy(r => r.Id)
+				.ToArray();
+
+			result.Length.ShouldBe(data.Length);
+
+			for (var i = 0; i < data.Length; i++)
+			{
+				result[i].Id      .ShouldBe(data[i].Id                  );
+				result[i].HugeInt .ShouldBe(new BigInteger(data[i].HugeInt ));
+				result[i].UHugeInt.ShouldBe(new BigInteger(data[i].UHugeInt));
+			}
+		}
+
+		[Table]
+		sealed class DecimalToIntegerTable
+		{
+			[PrimaryKey                       ] public long    Id    { get; set; }
+			[Column(DataType = DataType.Int32)] public decimal Value { get; set; }
+		}
+
+		// DuckDB rounds DECIMAL half away from zero when it casts it to INTEGER
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6605")]
+		public void TestBulkCopyDecimalMidpointToInteger([DuckDBDataSources] string context, [Values(BulkCopyType.MultipleRows, BulkCopyType.ProviderSpecific)] BulkCopyType copyType)
+		{
+			var data = new[]
+			{
+				new DecimalToIntegerTable { Id = 1, Value =  2.5m },
+				new DecimalToIntegerTable { Id = 2, Value =  0.5m },
+				new DecimalToIntegerTable { Id = 3, Value = -2.5m },
+				new DecimalToIntegerTable { Id = 4, Value =  3.5m },
+			};
+
+			using var db    = GetDataConnection(context);
+			using var table = db.CreateLocalTable<DecimalToIntegerTable>();
+
+			db.BulkCopy(GetDefaultBulkCopyOptions(context) with { BulkCopyType = copyType }, data);
+
+			var result = table
+				.OrderBy(r => r.Id)
+				.Select(r => r.Value)
+				.ToArray();
+
+			result.ShouldBe([3m, 1m, -3m, 4m]);
 		}
 
 		#endregion
