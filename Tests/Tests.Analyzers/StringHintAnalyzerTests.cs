@@ -225,9 +225,7 @@ namespace Tests.Analyzers
 				t.TableHint("FORCESCAN");
 				q.TablesInScopeHint("SNAPSHOT");
 				q.QueryHint("NO_PERFORMANCE_SPOOL");
-				q
-					.AsSqlServer()
-					.QueryHint("OPTIMIZE FOR UNKNOWN");
+				q.AsSqlServer().QueryHint("OPTIMIZE FOR UNKNOWN");
 				"""));
 		}
 
@@ -250,13 +248,8 @@ namespace Tests.Analyzers
 		{
 			await Verify.VerifyAsync(Source(
 				"""
-				t
-					.AsSqlServer()
-					.WithNoLock();
-				q
-					.AsSqlServer()
-					.WithNoLockInScope()
-					.OptionRecompile();
+				t.AsSqlServer().WithNoLock();
+				q.AsSqlServer().WithNoLockInScope().OptionRecompile();
 				"""));
 		}
 

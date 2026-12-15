@@ -58,8 +58,7 @@ namespace Tests.Analyzers
 				{
 					void M(ITable<Row> t)
 					{
-						var r = t
-							.[|TableHint("NOLOCK")|];
+						var r = t.[|TableHint("NOLOCK")|];
 					}
 				}
 				""",
@@ -73,8 +72,7 @@ namespace Tests.Analyzers
 				{
 					void M(ITable<Row> t)
 					{
-						var r = t
-							.AsSqlServer().WithNoLock();
+						var r = t.AsSqlServer().WithNoLock();
 					}
 				}
 				""",
@@ -94,8 +92,7 @@ namespace Tests.Analyzers
 				{
 					void M(ITable<Row> t)
 					{
-						var r = t
-							.[|With("NOLOCK")|];
+						var r = t.[|With("NOLOCK")|];
 					}
 				}
 				""",
@@ -109,8 +106,7 @@ namespace Tests.Analyzers
 				{
 					void M(ITable<Row> t)
 					{
-						var r = t
-							.AsSqlCe().WithNoLock();
+						var r = t.AsSqlCe().WithNoLock();
 					}
 				}
 				""",
@@ -177,8 +173,7 @@ namespace Tests.Analyzers
 				{
 					void M(IQueryable<Row> q)
 					{
-						var r = q
-							.[|QueryHint("RECOMPILE")|].ToList();
+						var r = q.[|QueryHint("RECOMPILE")|].ToList();
 					}
 				}
 				""",
@@ -194,8 +189,7 @@ namespace Tests.Analyzers
 				{
 					void M(IQueryable<Row> q)
 					{
-						var r = q
-							.AsSqlServer().OptionRecompile().ToList();
+						var r = q.AsSqlServer().OptionRecompile().ToList();
 					}
 				}
 				""",
@@ -215,8 +209,7 @@ namespace Tests.Analyzers
 				{
 					void M(ITable<Row> t)
 					{
-						var r = t
-							.[|TablesInScopeHint("NOLOCK")|];
+						var r = t.[|TablesInScopeHint("NOLOCK")|];
 					}
 				}
 				""",
@@ -231,8 +224,7 @@ namespace Tests.Analyzers
 				{
 					void M(ITable<Row> t)
 					{
-						var r = t
-							.AsQueryable().AsSqlServer().WithNoLockInScope();
+						var r = t.AsQueryable().AsSqlServer().WithNoLockInScope();
 					}
 				}
 				""",
@@ -291,8 +283,7 @@ namespace Tests.Analyzers
 					{
 						void M(ITable<Row> t)
 						{
-							var r = t
-								.[|TableHint("NOLOCK")|];
+							var r = t.[|TableHint("NOLOCK")|];
 						}
 					}
 				}
@@ -310,8 +301,7 @@ namespace Tests.Analyzers
 					{
 						void M(ITable<Row> t)
 						{
-							var r = t
-								.AsSqlServer().WithNoLock();
+							var r = t.AsSqlServer().WithNoLock();
 						}
 					}
 				}
@@ -368,8 +358,7 @@ namespace Tests.Analyzers
 				{
 					void M(ITable<Row> t)
 					{
-						var r = t
-							.AsSqlServer().[|With("NOLOCK")|];
+						var r = t.AsSqlServer().[|With("NOLOCK")|];
 					}
 				}
 				""",
@@ -384,8 +373,7 @@ namespace Tests.Analyzers
 				{
 					void M(ITable<Row> t)
 					{
-						var r = t
-							.AsSqlServer().AsSqlCe().WithNoLock();
+						var r = t.AsSqlServer().AsSqlCe().WithNoLock();
 					}
 				}
 				""",
@@ -406,8 +394,7 @@ namespace Tests.Analyzers
 				{
 					void M(ITable<Row> t)
 					{
-						var r = t
-							.AsSqlServer().[|With("NOLOCK")|];
+						var r = t.AsSqlServer().[|With("NOLOCK")|];
 					}
 				}
 				""",
@@ -421,8 +408,7 @@ namespace Tests.Analyzers
 				{
 					void M(ITable<Row> t)
 					{
-						var r = t
-							.AsSqlServer().WithNoLock();
+						var r = t.AsSqlServer().WithNoLock();
 					}
 				}
 				""",
@@ -443,8 +429,7 @@ namespace Tests.Analyzers
 				{
 					void M(ITable<Row> t)
 					{
-						var r = t
-							.[|TablesInScopeHint("NOLOCK")|];
+						var r = t.[|TablesInScopeHint("NOLOCK")|];
 					}
 				}
 				""",
@@ -460,8 +445,7 @@ namespace Tests.Analyzers
 				{
 					void M(ITable<Row> t)
 					{
-						var r = t
-							.AsQueryable().AsSqlServer().WithNoLockInScope();
+						var r = t.AsQueryable().AsSqlServer().WithNoLockInScope();
 					}
 				}
 				""",
@@ -482,11 +466,9 @@ namespace Tests.Analyzers
 				{
 					void M(ITable<Row> t)
 					{
-						var a = t
-							.AsSqlServer().[|TableHint("NOLOCK")|];
+						var a = t.AsSqlServer().[|TableHint("NOLOCK")|];
 						var b = t.[|With("NOLOCK")|];
-						var c = t
-							.AsSqlServer().[|TableHint("NOLOCK")|];
+						var c = t.AsSqlServer().[|TableHint("NOLOCK")|];
 					}
 				}
 				""",
@@ -500,11 +482,9 @@ namespace Tests.Analyzers
 				{
 					void M(ITable<Row> t)
 					{
-						var a = t
-							.AsSqlServer().WithNoLock();
+						var a = t.AsSqlServer().WithNoLock();
 						var b = t.[|With("NOLOCK")|];
-						var c = t
-							.AsSqlServer().WithNoLock();
+						var c = t.AsSqlServer().WithNoLock();
 					}
 				}
 				""",
@@ -533,11 +513,9 @@ namespace Tests.Analyzers
 				{
 					void M(ITable<Row> t)
 					{
-						var a = t
-							.[|TableHint("NOLOCK")|];
+						var a = t.[|TableHint("NOLOCK")|];
 						var b = t.AsSqlServer().[|TableHint("NOLOCK")|];
-						var c = t
-							.[|With("NOLOCK")|];
+						var c = t.[|With("NOLOCK")|];
 					}
 				}
 				""",
@@ -551,11 +529,9 @@ namespace Tests.Analyzers
 				{
 					void M(ITable<Row> t)
 					{
-						var a = t
-							.AsSqlServer().WithNoLock();
+						var a = t.AsSqlServer().WithNoLock();
 						var b = t.AsSqlServer().[|TableHint("NOLOCK")|];
-						var c = t
-							.AsSqlServer().WithNoLock();
+						var c = t.AsSqlServer().WithNoLock();
 					}
 				}
 				""",
@@ -587,8 +563,7 @@ namespace Tests.Analyzers
 				{
 					void M(IQueryable<Row> source, bool f)
 					{
-						var q = source
-							.[|QueryHint("RECOMPILE")|];
+						var q = source.[|QueryHint("RECOMPILE")|];
 
 						if (f)
 							q = q.Where(x => x.Id > 0);
@@ -607,8 +582,7 @@ namespace Tests.Analyzers
 				{
 					void M(IQueryable<Row> source, bool f)
 					{
-						IQueryable<Row> q = source
-							.AsSqlServer().OptionRecompile();
+						IQueryable<Row> q = source.AsSqlServer().OptionRecompile();
 
 						if (f)
 							q = q.Where(x => x.Id > 0);
@@ -679,8 +653,7 @@ namespace Tests.Analyzers
 				{
 					void M(ITable<Row> t)
 					{
-						var r = t
-							.AsSqlServer().[|TableHint("NOLOCK")|];
+						var r = t.AsSqlServer().[|TableHint("NOLOCK")|];
 						r = t.AsSqlServer();
 					}
 				}
@@ -695,8 +668,7 @@ namespace Tests.Analyzers
 				{
 					void M(ITable<Row> t)
 					{
-						var r = t
-							.AsSqlServer().WithNoLock();
+						var r = t.AsSqlServer().WithNoLock();
 						r = t.AsSqlServer();
 					}
 				}
@@ -747,8 +719,7 @@ namespace Tests.Analyzers
 				{
 					void M(ITable<Row> t)
 					{
-						var r = t
-							.[|TablesInScopeHint("NOLOCK")|];
+						var r = t.[|TablesInScopeHint("NOLOCK")|];
 					}
 				}
 				""",
@@ -761,8 +732,7 @@ namespace Tests.Analyzers
 				{
 					void M(ITable<Row> t)
 					{
-						var r = t
-							.AsQueryable().AsSqlServer().WithNoLockInScope();
+						var r = t.AsQueryable().AsSqlServer().WithNoLockInScope();
 					}
 				}
 				""",
@@ -789,8 +759,7 @@ namespace Tests.Analyzers
 				{
 					void M(ITable<Row> t)
 					{
-						var r = t
-							.[|TablesInScopeHint("NOLOCK")|];
+						var r = t.[|TablesInScopeHint("NOLOCK")|];
 					}
 				}
 				""",
@@ -806,8 +775,7 @@ namespace Tests.Analyzers
 				{
 					void M(ITable<Row> t)
 					{
-						var r = t
-							.AsQueryable().AsSqlServer().WithNoLockInScope();
+						var r = t.AsQueryable().AsSqlServer().WithNoLockInScope();
 					}
 				}
 				""",
@@ -829,8 +797,7 @@ namespace Tests.Analyzers
 				{
 					void M(ITable<Row> t)
 					{
-						var r = t
-							.[|TableHint("NOLOCK")|];
+						var r = t.[|TableHint("NOLOCK")|];
 					}
 				}
 				""",
@@ -846,8 +813,7 @@ namespace Tests.Analyzers
 				{
 					void M(ITable<Row> t)
 					{
-						var r = t
-							.AsSqlServer().WithNoLock();
+						var r = t.AsSqlServer().WithNoLock();
 					}
 				}
 				""",
@@ -875,8 +841,7 @@ namespace Tests.Analyzers
 				{
 					void M(ITable<Row> t)
 					{
-						var r = t
-							.[|TablesInScopeHint("NOLOCK")|];
+						var r = t.[|TablesInScopeHint("NOLOCK")|];
 					}
 				}
 				""",
@@ -893,8 +858,7 @@ namespace Tests.Analyzers
 				{
 					void M(ITable<Row> t)
 					{
-						var r = t
-							.AsQueryable().AsSqlServer().WithNoLockInScope();
+						var r = t.AsQueryable().AsSqlServer().WithNoLockInScope();
 					}
 				}
 				""",
@@ -914,8 +878,7 @@ namespace Tests.Analyzers
 				{
 					void M(ITable<Row> t)
 					{
-						var r = t
-							.[|TableHint("NOLOCK")|];
+						var r = t.[|TableHint("NOLOCK")|];
 					}
 				}
 				""",
@@ -929,8 +892,7 @@ namespace Tests.Analyzers
 				{
 					void M(ITable<Row> t)
 					{
-						var r = t
-							.AsSqlServer().WithNoLock();
+						var r = t.AsSqlServer().WithNoLock();
 					}
 				}
 				""",
@@ -957,8 +919,7 @@ namespace Tests.Analyzers
 				{
 					void M(ITable<Row> t)
 					{
-						var r = t
-							.[|TableHint("NOLOCK")|].[|TableHint("READPAST")|];
+						var r = t.[|TableHint("NOLOCK")|].[|TableHint("READPAST")|];
 					}
 				}
 				""",
@@ -972,8 +933,7 @@ namespace Tests.Analyzers
 				{
 					void M(ITable<Row> t)
 					{
-						var r = t
-							.AsSqlServer().WithNoLock().WithReadPast();
+						var r = t.AsSqlServer().WithNoLock().WithReadPast();
 					}
 				}
 				""",
@@ -1001,10 +961,8 @@ namespace Tests.Analyzers
 				{
 					void M(ITable<Row> t)
 					{
-						var a = t
-							.[|TableHint("NOLOCK")|];
-						var b = t
-							.[|With("READPAST")|];
+						var a = t.[|TableHint("NOLOCK")|];
+						var b = t.[|With("READPAST")|];
 					}
 				}
 				""",
@@ -1018,10 +976,8 @@ namespace Tests.Analyzers
 				{
 					void M(ITable<Row> t)
 					{
-						var a = t
-							.AsSqlServer().WithNoLock();
-						var b = t
-							.AsSqlServer().WithReadPast();
+						var a = t.AsSqlServer().WithNoLock();
+						var b = t.AsSqlServer().WithReadPast();
 					}
 				}
 				""",
@@ -1047,8 +1003,7 @@ namespace Tests.Analyzers
 				{
 					void M(ITable<Row> t)
 					{
-						var r = t
-							.[|TableHint("NOLOCK")|];
+						var r = t.[|TableHint("NOLOCK")|];
 					}
 				}
 				#endif
@@ -1063,8 +1018,7 @@ namespace Tests.Analyzers
 				{
 					void M(ITable<Row> t)
 					{
-						var r = t
-							.AsSqlServer().WithNoLock();
+						var r = t.AsSqlServer().WithNoLock();
 					}
 				}
 				#endif
@@ -1100,8 +1054,7 @@ namespace Tests.Analyzers
 				{
 					void M(ITable<Row> t)
 					{
-						var r = t
-							.[|TableHint("NOLOCK")|];
+						var r = t.[|TableHint("NOLOCK")|];
 					}
 				}
 				#endif
@@ -1120,8 +1073,7 @@ namespace Tests.Analyzers
 				{
 					void M(ITable<Row> t)
 					{
-						var r = t
-							.AsSqlServer().WithNoLock();
+						var r = t.AsSqlServer().WithNoLock();
 					}
 				}
 				#endif
@@ -1158,8 +1110,7 @@ namespace Tests.Analyzers
 				{
 					void M(ITable<Row> t, DataConnection db, Logger logger)
 					{
-						var r = t
-							.[|TableHint("NOLOCK")|];
+						var r = t.[|TableHint("NOLOCK")|];
 					}
 				}
 
@@ -1181,8 +1132,7 @@ namespace Tests.Analyzers
 				{
 					void M(ITable<Row> t, DataConnection db, Logger logger)
 					{
-						var r = t
-							.AsSqlServer().WithNoLock();
+						var r = t.AsSqlServer().WithNoLock();
 					}
 				}
 
@@ -1209,8 +1159,7 @@ namespace Tests.Analyzers
 				{
 					void M(ITable<Row> t)
 					{
-						var r = t
-							.[|TableHint("NOLOCK")|].TableHint("INDEX(IX_PROBE)");
+						var r = t.[|TableHint("NOLOCK")|].TableHint("INDEX(IX_PROBE)");
 					}
 				}
 				""",
@@ -1224,8 +1173,7 @@ namespace Tests.Analyzers
 				{
 					void M(ITable<Row> t)
 					{
-						var r = t
-							.AsSqlServer().WithNoLock().TableHint("INDEX(IX_PROBE)");
+						var r = t.AsSqlServer().WithNoLock().TableHint("INDEX(IX_PROBE)");
 					}
 				}
 				""",
@@ -1254,8 +1202,7 @@ namespace Tests.Analyzers
 				{
 					void M(IQueryable<Row> source, ITable<Row> t, bool f)
 					{
-						var q = source
-							.[|QueryHint("RECOMPILE")|];
+						var q = source.[|QueryHint("RECOMPILE")|];
 						var r = f ? q : t;
 					}
 				}
@@ -1272,8 +1219,7 @@ namespace Tests.Analyzers
 				{
 					void M(IQueryable<Row> source, ITable<Row> t, bool f)
 					{
-						IQueryable<Row> q = source
-							.AsSqlServer().OptionRecompile();
+						IQueryable<Row> q = source.AsSqlServer().OptionRecompile();
 						var r = f ? q : t;
 					}
 				}
@@ -1345,9 +1291,7 @@ namespace Tests.Analyzers
 				{
 					void M(ITable<Row> t)
 					{
-						var q = t
-							.[|TableHint("NOLOCK")|]
-							.TableHint("INDEX(IX_1)");
+						var q = t.[|TableHint("NOLOCK")|].TableHint("INDEX(IX_1)");
 						q = t;
 					}
 				}
@@ -1362,9 +1306,7 @@ namespace Tests.Analyzers
 				{
 					void M(ITable<Row> t)
 					{
-						ITable<Row> q = t
-							.AsSqlServer().WithNoLock()
-							.TableHint("INDEX(IX_1)");
+						ITable<Row> q = t.AsSqlServer().WithNoLock().TableHint("INDEX(IX_1)");
 						q = t;
 					}
 				}
@@ -1445,8 +1387,7 @@ namespace Tests.Analyzers
 				{
 					void M(LinqToDB.ITable<Row> t)
 					{
-						var r = t
-							.[|TableHint("NOLOCK")|];
+						var r = t.[|TableHint("NOLOCK")|];
 					}
 				}
 				#endif
@@ -1462,8 +1403,7 @@ namespace Tests.Analyzers
 				{
 					void M(LinqToDB.ITable<Row> t)
 					{
-						var r = t
-							.AsSqlServer().WithNoLock();
+						var r = t.AsSqlServer().WithNoLock();
 					}
 				}
 				#endif
@@ -1493,8 +1433,7 @@ namespace Tests.Analyzers
 				{
 					void M(ITable<Row> t)
 					{
-						var r = t
-							.[|TableHint("NOLOCK")|];
+						var r = t.[|TableHint("NOLOCK")|];
 					}
 				}
 				""",
@@ -1511,8 +1450,7 @@ namespace Tests.Analyzers
 				{
 					void M(ITable<Row> t)
 					{
-						var r = t
-							.AsSqlServer().WithNoLock();
+						var r = t.AsSqlServer().WithNoLock();
 					}
 				}
 				""",
@@ -1539,8 +1477,7 @@ namespace Tests.Analyzers
 				{
 					void M(ITable<Row> t)
 					{
-						var r = t
-							.[|TableHint("NOLOCK")|];
+						var r = t.[|TableHint("NOLOCK")|];
 					}
 				}
 				""",
@@ -1559,8 +1496,7 @@ namespace Tests.Analyzers
 				{
 					void M(ITable<Row> t)
 					{
-						var r = t
-							.AsSqlServer().WithNoLock();
+						var r = t.AsSqlServer().WithNoLock();
 					}
 				}
 				""",
@@ -1584,8 +1520,7 @@ namespace Tests.Analyzers
 				{
 					void M(LinqToDB.ITable<Row> t)
 					{
-						var r = t
-							.[|TableHint("NOLOCK")|];
+						var r = t.[|TableHint("NOLOCK")|];
 					}
 				}
 				#endif
@@ -1603,8 +1538,7 @@ namespace Tests.Analyzers
 				{
 					void M(LinqToDB.ITable<Row> t)
 					{
-						var r = t
-							.AsSqlServer().WithNoLock();
+						var r = t.AsSqlServer().WithNoLock();
 					}
 				}
 				#endif
@@ -1629,9 +1563,7 @@ namespace Tests.Analyzers
 				{
 					void M(IQueryable<Row> src)
 					{
-						var q = src
-							?.Where(r => r.Id > 0)
-							.[|QueryHint("RECOMPILE")|];
+						var q = src?.Where(r => r.Id > 0).[|QueryHint("RECOMPILE")|];
 						q = src;
 					}
 				}
@@ -1648,9 +1580,7 @@ namespace Tests.Analyzers
 				{
 					void M(IQueryable<Row> src)
 					{
-						IQueryable<Row> q = src
-							?.Where(r => r.Id > 0)
-							.AsSqlServer().OptionRecompile();
+						IQueryable<Row> q = src?.Where(r => r.Id > 0).AsSqlServer().OptionRecompile();
 						q = src;
 					}
 				}
