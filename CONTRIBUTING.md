@@ -327,7 +327,7 @@ CI builds are done for all branches and PRs.
 
 ## Building releases
 
-1. Update [Release Notes](https://github.com/linq2db/linq2db/wiki/Releases-and-Roadmap) and create empty entry for vNext release
+1. Add the release's [release notes](https://linq2db.github.io/documentation/release-notes/index.html) page (`docs/source/documentation/release-notes/<version>.md`) to the release preparation PR
 1. Create PR from `master` to `release` branch, in comments add [@testers](https://github.com/linq2db/linq2db/wiki/How-can-i-help#testing-how-to) to notify all testers that we are ready to release
 1. Wait few days for feedback from testers and approval from contributors
 1. Merge PR
@@ -352,6 +352,28 @@ In general you should follow simple rules:
 * Do not add new public classes, properties, methods without XML documentation on them
 * Read issues and help users
 * Do not EF :)
+
+### Pull requests from outside contributors
+
+These rules apply to every author without write access to the repository, whether it is their first pull request or not. Maintainers and contributors with write access are not bound by them.
+
+**The contributor demonstrates understanding and verification; the maintainer then decides whether to review.** The description has to justify the change and demonstrate a deep understanding of the problem, and show that you have checked the change yourself. A change that only looks plausible is not enough, and a maintainer does not owe a review to a description that does not show this.
+
+A contribution has to give the project more than it costs to review, integrate and maintain. Showing that is the contributor's job, not the maintainers'. This holds whether a change was written by hand or with AI tools: using AI is not the problem, unverified and disproportionate contributions are.
+
+* **Issue first.** A pull request is accepted for an issue a maintainer has confirmed (labelled, commented on or opened). An issue and a fix opened on the same day by the same author are reviewed as the issue only.
+* **The description must include:**
+  * **Reproduction**: the smallest query or test that fails on `master`.
+  * **Root cause**: the mechanism, in terms of this codebase: which code path produces the wrong result and why. Restating the symptom or the change is not a root cause, and a plausible change that does not remove the cause is not a fix.
+  * **Why here**: why the change belongs at this layer, and which other paths or query shapes share the cause and how you checked them. Fix the class of the defect, not only the reported query: a fix that makes the reproduction pass and leaves the same defect next to it is incomplete.
+  * **Tests**: a regression test that fails on `master` and passes with the change.
+  * **Provider impact**: which providers the change can affect, and which of them you ran.
+  * **Verification**: what you ran and what it showed: test names, providers, results before and after the change.
+  * **AI assistance**: `none`, `assisted` (AI helped, you wrote and checked the result) or `generated` (most of the code, tests or description came from an AI tool), with the tools named. A fully AI-generated pull request must say so.
+* **Only the change the issue needs.** No unrelated refactoring, renaming or reformatting.
+* **You own the change.** Answer review questions and fix findings yourself, and help fix a regression it causes after the merge.
+* **At most two open pull requests in this repository** per outside contributor at a time. Don't open new ones while earlier ones wait for your response.
+* **Maintainers may close a pull request without a detailed review** when a required section is missing, when the description does not show understanding of the problem, when the author cannot explain the change, when AI use is evident but not disclosed, when the change costs more to review and maintain than it gives, or after 14 days without a response to review. Pull requests sent in bulk across many projects for the sake of activity are closed.
 
 ## Other Topics
 

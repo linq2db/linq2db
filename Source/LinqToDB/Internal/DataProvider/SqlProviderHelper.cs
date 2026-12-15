@@ -15,5 +15,21 @@ namespace LinqToDB.Internal.DataProvider
 
 			return visitor.Value.IsValidQuery(element, parentQuery, fakeJoin, columnSubqueryLevel, providerFlags, out errorMessage);
 		}
+
+		public static string? GetUnsupportedRowSetterError(SqlSetExpression setter, SqlProviderFlags providerFlags)
+		{
+			if (setter.Column is not SqlRowExpression)
+				return null;
+
+			var supportsUpdate        = providerFlags.RowConstructorSupport.HasFlag(RowFeature.Update);
+			var supportsUpdateLiteral = providerFlags.RowConstructorSupport.HasFlag(RowFeature.UpdateLiteral);
+
+			if (!supportsUpdate && (!supportsUpdateLiteral || setter.Expression is SelectQuery))
+				return ErrorHelper.Error_SqlRow_in_Update;
+			if (!supportsUpdateLiteral && setter.Expression is not SelectQuery)
+				return ErrorHelper.Error_SqlRow_in_Update_Value;
+
+			return null;
+		}
 	}
 }
