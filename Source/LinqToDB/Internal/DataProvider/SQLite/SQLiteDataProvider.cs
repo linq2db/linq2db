@@ -302,6 +302,14 @@ namespace LinqToDB.Internal.DataProvider.SQLite
 					dataType = dataType.WithDataType(DataType.VarChar);
 			}
 
+			// System.Data.SQLite stores a DateTimeOffset through its culture-dependent ToString(), which SQLite's date
+			// functions cannot parse and the inlined literal does not match. Microsoft.Data.Sqlite already writes ISO.
+			if (value is DateTimeOffset dto && string.Equals(Name, ProviderName.SQLiteClassic, StringComparison.Ordinal))
+			{
+				value    = dto.ToString(SQLiteMappingSchema.DATETIMEOFFSET_FORMAT_RAW, DateTimeFormatInfo.InvariantInfo);
+				dataType = dataType.WithDataType(DataType.VarChar);
+			}
+
 #if SUPPORTS_DATEONLY
 			if (!Adapter.SupportsDateOnly && value is DateOnly d)
 			{

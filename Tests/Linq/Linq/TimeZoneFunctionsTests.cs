@@ -2164,7 +2164,6 @@ namespace Tests.Linq
 		/// A constructor over captured values only is a value, built on the client and compared as a parameter.
 		/// </summary>
 		[Test]
-		[ActiveIssue(1855, Configurations = [TestProvName.AllSQLiteClassic], ErrorType = typeof(ShouldAssertException), Details = "strftime over the stored text and over the parameter compare unequal for the same value - the DateTimeOffset comparison Issue1855Test records.")]
 		public void ConstructorOverCapturedValuesIsAParameter([SupportsDateTimeOffsetContext] string context)
 		{
 			using var db    = GetDataContext(context);

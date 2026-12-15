@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Data.Common;
+using System.Globalization;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
@@ -1668,6 +1669,14 @@ namespace Tests.Linq
 			}
 		}
 
+		// SQLite Classic binds a DateTimeOffset as its ISO text, which still carries the offset.
+		static TimeSpan BoundOffset(object? value)
+		{
+			return value is string text
+				? DateTimeOffset.Parse(text, CultureInfo.InvariantCulture).Offset
+				: value.ShouldBeOfType<DateTimeOffset>().Offset;
+		}
+
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6000")]
 		public void FromSql_Compiled_EqualArgumentsBindCurrentValue([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
@@ -1685,14 +1694,12 @@ namespace Tests.Linq
 
 			var query1 = formattable(db, $"SELECT 1 AS value WHERE {d1} IS NOT NULL");
 			query1.ToArray().ShouldBe([1]);
+			BoundOffset(interceptor.Value).ShouldBe(TimeSpan.FromHours(2));
 
 			var query2 = formattable(db, $"SELECT 1 AS value WHERE {d2} IS NOT NULL");
 			query2.ToArray().ShouldBe([1]);
 			query2.GetCompiledQueryInfo().ShouldBeSameAs(query1.GetCompiledQueryInfo());
-			interceptor.Value
-				.ShouldBeOfType<DateTimeOffset>()
-				.Offset
-				.ShouldBe(TimeSpan.Zero);
+			BoundOffset(interceptor.Value).ShouldBe(TimeSpan.Zero);
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6000")]
@@ -1713,14 +1720,12 @@ namespace Tests.Linq
 
 			var query1 = array(db, [d1]);
 			query1.ToArray().ShouldNotBeEmpty();
+			BoundOffset(interceptor.Value).ShouldBe(TimeSpan.FromHours(2));
 
 			var query2 = array(db, [d2]);
 			query2.ToArray().ShouldNotBeEmpty();
 			query2.GetCompiledQueryInfo().ShouldBeSameAs(query1.GetCompiledQueryInfo());
-			interceptor.Value
-				.ShouldBeOfType<DateTimeOffset>()
-				.Offset
-				.ShouldBe(TimeSpan.Zero);
+			BoundOffset(interceptor.Value).ShouldBe(TimeSpan.Zero);
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6000")]

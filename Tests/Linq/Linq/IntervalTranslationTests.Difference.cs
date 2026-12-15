@@ -24,10 +24,6 @@ namespace Tests.Linq
 		/// rows are chosen so that reading the offset and ignoring it give different answers in both directions -
 		/// one is zero only if offsets are honoured, the other is non-zero only if they are.
 		/// </remarks>
-		// Oracle was gated here too and no longer is: the elapsed lowering goes through SYS_EXTRACT_UTC instead of
-		// the cast that dropped the zone.
-		[ActiveIssue(5797, Configuration = TestProvName.AllSQLiteClassic, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}2d{1}but was",
-			Details = "The storage keeps the instant - the round-trip guard inside the test passes - but the difference is measured on the local reading: SQLite's julianday ignores the offset suffix. A wrong number rather than a refusal, so it is recorded rather than skipped.")]
 		[Test]
 		[ThrowsForProvider(typeof(LinqToDBException), UnsupportedDifferenceProviders, ErrorMessage = ErrorHelper.Error_Interval_Difference)]
 		public void ZonedDifferenceMeasuresInstantsNotLocalTime(
@@ -88,10 +84,6 @@ namespace Tests.Linq
 		/// <c>timestamptz</c> can hold, so the expectation needs no per-provider tolerance.
 		/// </para>
 		/// </remarks>
-		// Oracle was gated here too and no longer is: the elapsed lowering goes through SYS_EXTRACT_UTC instead of
-		// the cast that dropped the zone.
-		[ActiveIssue(5797, Configuration = TestProvName.AllSQLiteClassic, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}2{1}but was",
-			Details = "The storage keeps the instant - the round-trip guard inside the test passes - but the difference is measured on the local reading: SQLite's julianday ignores the offset suffix, so Days is zero. A wrong number rather than a refusal, so it is recorded rather than skipped.")]
 		[Test]
 		[ThrowsForProvider(typeof(LinqToDBException), UnsupportedDifferenceProviders, ErrorMessage = ErrorHelper.Error_Interval_Difference)]
 		public void ZonedDifferenceMembersMatchClr(
