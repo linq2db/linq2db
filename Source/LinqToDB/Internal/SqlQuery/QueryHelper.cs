@@ -2189,6 +2189,47 @@ namespace LinqToDB.Internal.SqlQuery
 			return expression is SqlParameter parameter ? new SqlParameterCastExpression(parameter) : expression;
 		}
 
+		/// <summary>
+		/// Writes <paramref name="between"/> as its two comparisons with SQL's NULL semantics: <c>x &gt;= low AND x &lt;= high</c>,
+		/// and for <c>NOT BETWEEN</c> <c>x &lt; low OR x &gt; high</c>.
+		/// </summary>
+		/// <remarks>
+		/// The negated form carries no enclosing <c>NOT</c>: a comparison of two client values is folded per execution, a NULL
+		/// operand to FALSE, which a <c>NOT</c> around the comparisons would turn into TRUE where <c>NOT BETWEEN</c> is unknown.
+		/// </remarks>
+		/// <param name="between">The predicate to write as comparisons.</param>
+		/// <returns>The comparisons, joined by AND, or by OR for <c>NOT BETWEEN</c>.</returns>
+		public static SqlSearchCondition ConvertBetweenToComparisons(SqlPredicate.Between between)
+		{
+			return between.IsNot
+				? new SqlSearchCondition(true)
+					.AddLess(between.Expr1, between.Expr2, CompareNulls.LikeSql)
+					.AddGreater(between.Expr1, between.Expr3, CompareNulls.LikeSql)
+				: new SqlSearchCondition()
+					.AddGreaterOrEqual(between.Expr1, between.Expr2, CompareNulls.LikeSql)
+					.AddLessOrEqual(between.Expr1, between.Expr3, CompareNulls.LikeSql);
+		}
+
+		/// <summary>
+		/// Checks that the value of <paramref name="between"/> is a timestamp query parameter and at least one bound is a date
+		/// that is not a parameter. Some servers type such a parameter as the date, dropping its time.
+		/// </summary>
+		/// <param name="between">The predicate to check.</param>
+		/// <param name="mappingSchema">The mapping schema that types an operand carrying no type of its own.</param>
+		/// <returns><see langword="true"/> when the value is a timestamp parameter beside a date.</returns>
+		public static bool IsTimestampParameterBesideDate(SqlPredicate.Between between, MappingSchema mappingSchema)
+		{
+			return UnwrapNullablity(between.Expr1) is SqlParameter { IsQueryParameter: true }
+				&& GetDbDataType(between.Expr1, mappingSchema).DataType is DataType.DateTime or DataType.DateTime2
+				&& (IsDate(between.Expr2, mappingSchema) || IsDate(between.Expr3, mappingSchema));
+
+			static bool IsDate(ISqlExpression expression, MappingSchema mappingSchema)
+			{
+				return UnwrapNullablity(expression) is not SqlParameter
+					&& GetDbDataType(expression, mappingSchema).DataType == DataType.Date;
+			}
+		}
+
 		public static bool CanBeNullableOrUnknown(this ISqlExpression expr, NullabilityContext nullabilityContext, bool withoutUnknownErased)
 		{
 			if (expr is ISqlPredicate predicate)
