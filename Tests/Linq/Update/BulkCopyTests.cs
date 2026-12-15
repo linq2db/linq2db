@@ -333,9 +333,10 @@ namespace Tests.xUpdate
 				MaxBatchSize  = 10,
 			};
 
+			// SQL CE does not advance the identity counter for explicit values, so ids from 1 would collide with the generated one
 			var firstBatch = failInSecondBatch
 				? Enumerable
-					.Range(1, 10)
+					.Range(101, 10)
 					.Select(i => new IdentityInsertLeak { Id = i, Value = "first" })
 				: [];
 
