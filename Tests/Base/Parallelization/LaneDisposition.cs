@@ -27,6 +27,7 @@ namespace NUnit.ParallelByResource
 		/// <see cref="GatedInline"/>/<see cref="SerialLane"/> in both respects: taking no lock keeps it
 		/// reachable while a globally-exclusive item holds the write lock, and having its own thread keeps
 		/// it from occupying a dispatching worker - so different resources' preparation also overlaps.
+		/// Globally-exclusive items wait for the run's ungated items before they start, for a bounded time.
 		/// </summary>
 		Ungated,
 	}
