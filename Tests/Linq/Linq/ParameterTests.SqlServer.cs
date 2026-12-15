@@ -747,6 +747,37 @@ namespace Tests.Linq
 			length.ShouldBe(8003);
 		}
 
+		[Table]
+		sealed class MaxLengthColumns
+		{
+			[PrimaryKey]                                                   public int     ID        { get; set; }
+			[Column(DataType = DataType.NVarChar,  Length = int.MaxValue)] public string? NVarChar  { get; set; }
+			[Column(DataType = DataType.VarChar,   Length = int.MaxValue)] public string? VarChar   { get; set; }
+			[Column(DataType = DataType.VarBinary, Length = int.MaxValue)] public byte[]? VarBinary { get; set; }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6648")]
+		public void SqlServerMaxLengthColumnParameterSize([IncludeDataSources(TestProvName.AllSqlServer)] string context, [Values(3, 10000)] int length)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<MaxLengthColumns>();
+
+			var interceptor = new SaveCommandInterceptor();
+			db.AddInterceptor(interceptor);
+
+			var str    = new string('a', length);
+			var binary = new byte[length];
+
+			_ = table.Where(t => t.NVarChar == str).ToList();
+			interceptor.Parameters.ShouldHaveSingleItem().Size.ShouldBe(-1);
+
+			_ = table.Where(t => t.VarChar == str).ToList();
+			interceptor.Parameters.ShouldHaveSingleItem().Size.ShouldBe(-1);
+
+			_ = table.Where(t => t.VarBinary == binary).ToList();
+			interceptor.Parameters.ShouldHaveSingleItem().Size.ShouldBe(-1);
+		}
+
 		private void SetupCustomTypes(MappingSchema ms, bool asDataParameter = false)
 		{
 			ms.AddScalarType(typeof(VarBinary), DataType.VarBinary);
