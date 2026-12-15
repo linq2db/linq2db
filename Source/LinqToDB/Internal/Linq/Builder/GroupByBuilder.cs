@@ -841,7 +841,9 @@ namespace LinqToDB.Internal.Linq.Builder
 				{
 					if (flags.IsExpand())
 					{
-						if (flags.IsMemberRoot())
+						// A translator still stands where the group is, so the aggregates it meets are the group's own. Any other
+						// caller needs the group as a query.
+						if (flags.IsMemberRoot() || flags.IsForTranslation())
 							return path;
 
 						return MakeSubQueryExpression(path);

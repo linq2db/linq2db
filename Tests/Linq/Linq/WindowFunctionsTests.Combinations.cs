@@ -657,5 +657,279 @@ namespace Tests.Linq
 
 			AreEqual(expected, result);
 		}
+
+		// The seed has five rows in category 1 and two rows in each of categories 2 and 3, so an ordering by the group's
+		// row count ties categories 2 and 3.
+
+		static void ShouldReadTableOnce<T>(IQueryable<T> query)
+		{
+			query
+				.CountTables()
+				.ShouldBe(1);
+		}
+
+		// One function per query: here a second read of the source table gives the right rows, so only the statement
+		// tells the difference.
+		[Test]
+		public void DefinedWindowReadsGroupAggregatesOnce([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var orderBy =
+				from t in table
+				group t by t.CategoryId into g
+				let wnd = Sql.Window.DefineWindow(w => w
+					.OrderByDesc(g.Count())
+					.ThenByDesc(g.Key))
+				select new
+				{
+					CategoryId = g.Key,
+					Number     = Sql.Window.Rank(f => f.UseWindow(wnd)),
+				};
+
+			var thenBy =
+				from t in table
+				group t by t.CategoryId into g
+				let wnd = Sql.Window.DefineWindow(w => w
+					.OrderBy(g.Count())
+					.ThenByDesc(g.Sum(t => t.IntValue)))
+				select new
+				{
+					CategoryId = g.Key,
+					Number     = Sql.Window.RowNumber(f => f.UseWindow(wnd)),
+				};
+
+			var partitionBy =
+				from t in table
+				group t by t.CategoryId into g
+				let wnd = Sql.Window.DefineWindow(w => w
+					.PartitionBy(g.Count())
+					.OrderBy(g.Key))
+				select new
+				{
+					CategoryId = g.Key,
+					Number     = Sql.Window.RowNumber(f => f.UseWindow(wnd)),
+				};
+
+			// The filter of the aggregate reads the group's key.
+			var filtered =
+				from t in table
+				group t by t.CategoryId into g
+				let wnd = Sql.Window.DefineWindow(w => w
+					.OrderBy(g.Count(t => t.IntValue > g.Key * 30))
+					.ThenBy(g.Key))
+				select new
+				{
+					CategoryId = g.Key,
+					Number     = Sql.Window.RowNumber(f => f.UseWindow(wnd)),
+				};
+
+			orderBy
+				.ToList()
+				.OrderBy(r => r.CategoryId)
+				.Select(r => r.Number)
+				.ShouldBe([1L, 3L, 2L]);
+
+			thenBy
+				.ToList()
+				.OrderBy(r => r.CategoryId)
+				.Select(r => r.Number)
+				.ShouldBe([3L, 2L, 1L]);
+
+			partitionBy
+				.ToList()
+				.OrderBy(r => r.CategoryId)
+				.Select(r => r.Number)
+				.ShouldBe([1L, 1L, 2L]);
+
+			filtered
+				.ToList()
+				.OrderBy(r => r.CategoryId)
+				.Select(r => r.Number)
+				.ShouldBe([3L, 1L, 2L]);
+
+			ShouldReadTableOnce(orderBy);
+			ShouldReadTableOnce(thenBy);
+			ShouldReadTableOnce(partitionBy);
+			ShouldReadTableOnce(filtered);
+		}
+
+		// Two functions share the window. The aggregates in it are the group's own: they are not computed again over the
+		// source table.
+		[Test]
+		public void DefinedWindowOverGroupAggregatesShared([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var query =
+				from t in table
+				group t by t.CategoryId into g
+				let wnd = Sql.Window.DefineWindow(w => w.OrderBy(g.Count()))
+				select new
+				{
+					CategoryId = g.Key,
+					Rank       = Sql.Window.Rank(f => f.UseWindow(wnd)),
+					DenseRank  = Sql.Window.DenseRank(f => f.UseWindow(wnd)),
+				};
+
+			var result = query
+				.ToList()
+				.OrderBy(r => r.CategoryId);
+
+			result.ShouldBe(
+			[
+				new { CategoryId = 1, Rank = 3L, DenseRank = 2L },
+				new { CategoryId = 2, Rank = 1L, DenseRank = 1L },
+				new { CategoryId = 3, Rank = 1L, DenseRank = 1L },
+			]);
+
+			ShouldReadTableOnce(query);
+		}
+
+		[Test]
+		public void DefinedWindowOverFilteredGroupAggregates([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var query =
+				from t in table
+				group t by t.CategoryId into g
+				where g.Sum(t => t.IntValue) > 100
+				let wnd = Sql.Window.DefineWindow(w => w
+					.OrderBy(g.Count())
+					.ThenBy(g.Key))
+				select new
+				{
+					CategoryId = g.Key,
+					Count      = g.Count(),
+					RowNumber  = Sql.Window.RowNumber(f => f.UseWindow(wnd)),
+					Rank       = Sql.Window.Rank(f => f.UseWindow(wnd)),
+				};
+
+			var result = query
+				.ToList()
+				.OrderBy(r => r.CategoryId);
+
+			result.ShouldBe(
+			[
+				new { CategoryId = 1, Count = 5, RowNumber = 2L, Rank = 2L },
+				new { CategoryId = 3, Count = 2, RowNumber = 1L, Rank = 1L },
+			]);
+
+			ShouldReadTableOnce(query);
+		}
+
+		// The window is defined inside the subquery that groups, and used outside it.
+		[Test]
+		public void DefinedWindowOverGroupAggregatesThroughSubquery([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var grouped =
+				from t in table
+				group t by t.CategoryId into g
+				let wnd = Sql.Window.DefineWindow(w => w
+					.OrderBy(g.Count())
+					.ThenBy(g.Key))
+				select new
+				{
+					CategoryId = g.Key,
+					wnd,
+				};
+
+			var query =
+				from g in grouped.AsSubQuery()
+				select new
+				{
+					g.CategoryId,
+					RowNumber = Sql.Window.RowNumber(f => f.UseWindow(g.wnd)),
+					Rank      = Sql.Window.Rank(f => f.UseWindow(g.wnd)),
+				};
+
+			var result = query
+				.ToList()
+				.OrderBy(r => r.CategoryId);
+
+			result.ShouldBe(
+			[
+				new { CategoryId = 1, RowNumber = 3L, Rank = 3L },
+				new { CategoryId = 2, RowNumber = 1L, Rank = 1L },
+				new { CategoryId = 3, RowNumber = 2L, Rank = 2L },
+			]);
+
+			ShouldReadTableOnce(query);
+		}
+
+		// Eager loading runs the detail in a query of its own, where the parent's group does not exist: there the
+		// aggregate has to be computed over the source table. DuckDB and SQL Server only: SQLite and ClickHouse do not
+		// load a detail whose window reads the parent.
+		[Test]
+		public void DefinedWindowInDetailReadsParentGroupAggregate([IncludeDataSources(true, TestProvName.AllDuckDB, TestProvName.AllSqlServer2012Plus)] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var query =
+				from t in table
+				group t by t.CategoryId into g
+				orderby g.Key
+				select new
+				{
+					CategoryId = g.Key,
+					Details    =
+						(
+							from d in table
+							where d.CategoryId == g.Key
+							let wnd = Sql.Window.DefineWindow(w => w
+								.OrderBy((d.Id + g.Count()) % 3)
+								.ThenBy(d.Id))
+							orderby d.Id
+							select new
+							{
+								d.Id,
+								RowNumber = Sql.Window.RowNumber(f => f.UseWindow(wnd)),
+							}
+						)
+						.ToList(),
+				};
+
+			var expected =
+				from d in data
+				group d by d.CategoryId into g
+				from d in g
+					.OrderBy(d => (d.Id + g.Count()) % 3)
+					.ThenBy(d => d.Id)
+					.Select((d, i) => new { d.Id, RowNumber = i + 1L })
+				orderby d.Id
+				select d;
+
+			var separate = query
+				.ToList()
+				.SelectMany(r => r.Details)
+				.OrderBy(d => d.Id);
+
+			var union = query
+				.WithUnionLoadStrategy()
+				.ToList()
+				.SelectMany(r => r.Details)
+				.OrderBy(d => d.Id);
+
+			separate.ShouldBe(expected);
+			union.ShouldBe(expected);
+		}
 	}
 }

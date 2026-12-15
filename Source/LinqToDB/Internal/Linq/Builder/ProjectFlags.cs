@@ -8,9 +8,9 @@ namespace LinqToDB.Internal.Linq.Builder
 	/// <see cref="AssociationRoot"/>, <see cref="Table"/>, <see cref="Traverse"/>, <see cref="Subquery"/>,
 	/// <see cref="Expand"/> - is mutually exclusive: exactly one is set on any value reaching
 	/// <see cref="IBuildContext.MakeExpression"/>. <b>Modifiers</b> - <see cref="Keys"/>,
-	/// <see cref="MemberRoot"/>, <see cref="ForSetProjection"/> - are independent, except that
-	/// <see cref="Keys"/> only ever accompanies <see cref="SQL"/>, <see cref="Expression"/> or
-	/// <see cref="ExtractProjection"/>.
+	/// <see cref="MemberRoot"/>, <see cref="ForSetProjection"/>, <see cref="ForTranslation"/> - are independent,
+	/// except that <see cref="Keys"/> only ever accompanies <see cref="SQL"/>, <see cref="Expression"/> or
+	/// <see cref="ExtractProjection"/>, and <see cref="ForTranslation"/> only <see cref="Expand"/>.
 	/// <para>
 	/// Neither split is expressible in the type system, so both are enforced by the <c>LINQ2DB0004</c> /
 	/// <c>LINQ2DB0005</c> analyzer, which derives them from <c>ExpressionBuildVisitor.GetProjectFlags</c> -
@@ -60,5 +60,10 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		MemberRoot = 1 << 12,
 		ForSetProjection = 1 << 13,
+		/// <summary>
+		/// Specify that a member translator expands a reference to translate the result in place, where eager loading
+		/// expands it into a query of its own
+		/// </summary>
+		ForTranslation = 1 << 14,
 	}
 }
