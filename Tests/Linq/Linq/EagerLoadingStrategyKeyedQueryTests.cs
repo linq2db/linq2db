@@ -3674,7 +3674,9 @@ namespace Tests.Linq
 						.Select(p => p.ParentID + "=" + string.Join(",", Child.Where(c => c.ParentID == p.ParentID).Select(c => c.ChildID).OrderBy(i => i)))
 						.OrderBy(s => s, StringComparer.Ordinal));
 
-			GetCurrentBaselines().ShouldMatch(@"(?s).*\[Child\] \[\w+\] WITH \(NoLock\).*");
+			var baselines = GetCurrentBaselines();
+
+			baselines.ShouldMatch(@"(?s).*\[Child\] \[\w+\] WITH \(NoLock\).*");
 		}
 
 		// DisableGuard above the key filter lets the grouping be projected, with the guard on.
@@ -3684,7 +3686,9 @@ namespace Tests.Linq
 			// The guard throws while the query is built, before any provider-specific step; measured on these.
 			[IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllPostgreSQL)] string context)
 		{
-			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.KeyedQuery).UseGuardGrouping(true));
+			using var db = GetDataContext(context, o => o
+				.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.KeyedQuery)
+				.UseGuardGrouping(true));
 
 			var result = db.Parent
 				.Select(p => new
