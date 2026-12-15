@@ -433,6 +433,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 				_query.SetHarvesters(harvesters);
 				_query.CombinedCommandsRequested = CombinedCommandsRequested;
+				_query.HasInsertOutputQuery      = HasInsertOutputQuery;
 
 				expressions = FinalizeQueryCacheInformation((Query<T>)_query, harvesters);
 			}
