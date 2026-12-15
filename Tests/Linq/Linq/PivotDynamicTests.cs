@@ -2576,7 +2576,7 @@ namespace Tests.Linq
 			Templates,
 		}
 
-		[Test]
+		[Test, QueryCacheTest]
 		public void AnEmptyCellOverANonNullableColumnReadsNull([DataSources] string context, [Values] CellFeed feed)
 		{
 			using var db = GetDataContext(context);
@@ -3289,7 +3289,7 @@ namespace Tests.Linq
 		/// like any other value the compiled query folds into its shape.
 		/// </summary>
 		// Compiled-query build identity, independent of the provider: SQLite runs it without a server.
-		[Test]
+		[Test, QueryCacheTest]
 		public void CompiledPivotOverAValueSetItHolds([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
 			using var db = GetDataContext(context);
