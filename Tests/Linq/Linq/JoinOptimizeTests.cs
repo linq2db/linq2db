@@ -1038,6 +1038,13 @@ namespace Tests.Linq
 			[Column] public int? B { get; set; }
 		}
 
+		sealed class KeyedNullableRow
+		{
+			[PrimaryKey] public int  Id { get; set; }
+			[Column]     public int? A  { get; set; }
+			[Column]     public int? B  { get; set; }
+		}
+
 		// The joined source has no non-nullable column to mark a matched row. The projection references a sibling
 		// source, so it cannot stay in a derived table under a LEFT JOIN, and it still reads NULL for an outer row
 		// without a match (ChildID 22).
@@ -1062,7 +1069,7 @@ namespace Tests.Linq
 		}
 
 		// The source has no non-nullable column, but the range condition compares one with a never-NULL value, so a
-		// matched row has it: it marks the row on every database. Access and Oracle 11 read the sibling value for an
+		// matched row has it: it marks the row on every database. Native Access and Oracle 11 read the sibling value for an
 		// unmatched row as long as the only marker was the constant one (#6534).
 		[Test]
 		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn)]
@@ -1086,11 +1093,11 @@ namespace Tests.Linq
 		}
 
 		// No column marks a matched row: the source has no non-nullable one, and the comparisons of the OR condition do not
-		// each hold on a matched row. The FROM moves into a subquery with a constant marker; Access does not NULL-extend a
-		// constant, so there the wrapper is skipped and the column is lifted unguarded, reading the sibling value.
+		// each hold on a matched row. The FROM moves into a subquery with a constant marker; native Access does not NULL-extend
+		// a constant, so there the wrapper is skipped and the column is lifted unguarded, reading the sibling value.
 		[Test]
 		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn)]
-		[ActiveIssue(6534, Configurations = [TestProvName.AllAccess], ErrorMessage = "{ ChildID = 22, N =  } <> { ChildID = 22, N = 2 }")]
+		[ActiveIssue(6534, Configurations = [TestProvName.AllNativeAccess], ErrorMessage = "{ ChildID = 22, N =  } <> { ChildID = 22, N = 2 }")]
 		public void OuterJoinedSiblingProjectionWithoutAnyMarker([DataSources] string context)
 		{
 			NullableOnlyRow[] rows = [new() { A = 11, B = null }, new() { A = 21, B = 1 }];
@@ -1102,6 +1109,38 @@ namespace Tests.Linq
 				from c in db.Child
 				where c.ChildID == 11 || c.ChildID == 21 || c.ChildID == 22
 				from n in t
+					.Where(n => n.A == c.ChildID || n.A == -1)
+					.Select(n => n.B == null ? (int?)c.ParentID : null)
+					.DefaultIfEmpty()
+				select new { c.ChildID, N = n };
+
+			AssertQuery(query);
+		}
+
+		// As OuterJoinedSiblingProjectionWithoutAnyMarker over a DISTINCT source: a column added to it must not change its
+		// rows, so the marker is a constant column of the DISTINCT subquery itself and not the key, which differs between
+		// the two equal rows.
+		[Test]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn)]
+		[ActiveIssue(6534, Configurations = [TestProvName.AllNativeAccess], ErrorMessage = "{ ChildID = 22, N =  } <> { ChildID = 22, N = 2 }")]
+		public void OuterJoinedSiblingProjectionOverDistinctWithoutAnyMarker([DataSources] string context)
+		{
+			KeyedNullableRow[] rows =
+			[
+				new() { Id = 1, A = 11, B = null },
+				new() { Id = 2, A = 21, B = 1 },
+				new() { Id = 3, A = 21, B = 1 },
+			];
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(rows);
+
+			var query =
+				from c in db.Child
+				where c.ChildID == 11 || c.ChildID == 21 || c.ChildID == 22
+				from n in t
+					.Select(n => new { n.A, n.B })
+					.Distinct()
 					.Where(n => n.A == c.ChildID || n.A == -1)
 					.Select(n => n.B == null ? (int?)c.ParentID : null)
 					.DefaultIfEmpty()
@@ -1295,10 +1334,9 @@ namespace Tests.Linq
 		}
 
 		// The OR condition takes no marker, so the VALUES source moves into a subquery with a constant marker, as in
-		// OuterJoinedSiblingProjectionWithoutAnyMarker; Access skips that wrapper and reads the sibling value.
+		// OuterJoinedSiblingProjectionWithoutAnyMarker.
 		[Test]
 		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn)]
-		[ActiveIssue(6534, Configurations = [TestProvName.AllAccess], ErrorMessage = "{ ChildID = 22, N =  } <> { ChildID = 22, N = 2 }")]
 		public void OuterJoinedSiblingProjectionOverValuesWithoutAnyMarker([DataSources(TestProvName.AllNativeAccess)] string context)
 		{
 			NullableOnlyRow[] rows = [new() { A = 11, B = null }, new() { A = 21, B = 1 }];
@@ -1423,11 +1461,12 @@ namespace Tests.Linq
 			AssertQuery(inWhere);
 		}
 
-		// The builder builds the guard before any provider code runs, so SQLite covers it; .LinqService takes the guarded SQL
-		// through the remote path. Access and Oracle 11 still read the enclosing value on these shapes: Oracle 11 does not
-		// NULL-extend the constant marker the guard tests, and Access keeps its old markers (see the Access-only test below).
+		// The builder builds the guard from a provider flag, before any SQL is generated: SQLite covers the general arm, LibRed
+		// shows the flag reaching the builder, and .LinqService takes the guarded SQL through the remote path. Native Access
+		// and Oracle 11 still read the enclosing value on these shapes: Oracle 11 does not NULL-extend the constant marker the
+		// guard tests, and native Access keeps its old markers (see the Access test below).
 		[Test]
-		public void OuterSourceProjectionReadsNullWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		public void OuterSourceProjectionReadsNullWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllAccessLibRed)] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1446,9 +1485,9 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		// SQLite only, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision
+		// SQLite and LibRed, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision
 		[Test]
-		public void NonNullableOuterSourceProjectionReadsDefaultWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		public void NonNullableOuterSourceProjectionReadsDefaultWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllAccessLibRed)] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1478,9 +1517,9 @@ namespace Tests.Linq
 			AssertQuery(notNullable);
 		}
 
-		// SQLite only, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision
+		// SQLite and LibRed, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision
 		[Test]
-		public void NonNullableOuterSourceProjectionReadsExplicitDefaultWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		public void NonNullableOuterSourceProjectionReadsExplicitDefaultWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllAccessLibRed)] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1499,9 +1538,9 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		// SQLite only, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision
+		// SQLite and LibRed, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision
 		[Test]
-		public void OuterAndOwnMembersReadNullWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		public void OuterAndOwnMembersReadNullWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllAccessLibRed)] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1523,9 +1562,9 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		// SQLite only, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision
+		// SQLite and LibRed, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision
 		[Test]
-		public void OuterSourceProjectionFiltersAsNullWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		public void OuterSourceProjectionFiltersAsNullWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllAccessLibRed)] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1543,9 +1582,9 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		// SQLite only, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision
+		// SQLite and LibRed, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision
 		[Test]
-		public void OuterSourceProjectionCountsAsNullWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		public void OuterSourceProjectionCountsAsNullWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllAccessLibRed)] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1567,9 +1606,9 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		// SQLite only, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision
+		// SQLite and LibRed, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision
 		[Test]
-		public void OuterSourceProjectionGroupsAsNullWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		public void OuterSourceProjectionGroupsAsNullWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllAccessLibRed)] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1591,9 +1630,9 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		// SQLite only, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision
+		// SQLite and LibRed, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision
 		[Test]
-		public void OuterEntityProjectionIsNullWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		public void OuterEntityProjectionIsNullWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllAccessLibRed)] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1614,10 +1653,10 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		// SQLite only, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision. Access and Oracle 11 fail differently here:
-		// they cannot convert DefaultIfEmpty().Max() over this projection to SQL, before or after the fix
+		// SQLite and LibRed, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision. Native Access and Oracle 11
+		// fail differently here: they cannot convert DefaultIfEmpty().Max() over this projection to SQL, before or after the fix
 		[Test]
-		public void OuterSourceProjectionAggregatesOverEmptySequence([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		public void OuterSourceProjectionAggregatesOverEmptySequence([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllAccessLibRed)] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1652,9 +1691,9 @@ namespace Tests.Linq
 			AssertQuery(grouped);
 		}
 
-		// SQLite only, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision
+		// SQLite and LibRed, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision
 		[Test]
-		public void OuterSourceProjectionAggregatesOverExplicitDefault([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		public void OuterSourceProjectionAggregatesOverExplicitDefault([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllAccessLibRed)] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1693,9 +1732,9 @@ namespace Tests.Linq
 			AssertQuery(notNullable);
 		}
 
-		// SQLite only, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision
+		// SQLite and LibRed, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision
 		[Test]
-		public void OuterSourceProjectionThroughAssociationReadsNullWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		public void OuterSourceProjectionThroughAssociationReadsNullWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllAccessLibRed)] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1721,9 +1760,9 @@ namespace Tests.Linq
 			AreEqual(expected, query);
 		}
 
-		// SQLite only, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision
+		// SQLite and LibRed, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision
 		[Test]
-		public void OuterSourceProjectionThroughGroupJoinReadsNullWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		public void OuterSourceProjectionThroughGroupJoinReadsNullWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllAccessLibRed)] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1738,9 +1777,9 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		// SQLite only, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision
+		// SQLite and LibRed, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision
 		[Test]
-		public void OuterSourceProjectionThroughLeftJoinReadsNullWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		public void OuterSourceProjectionThroughLeftJoinReadsNullWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllAccessLibRed)] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1756,9 +1795,9 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		// SQLite only, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision
+		// SQLite and LibRed, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision
 		[Test]
-		public void OuterSourceProjectionAfterTakeReadsNullWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		public void OuterSourceProjectionAfterTakeReadsNullWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllAccessLibRed)] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1776,9 +1815,9 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		// SQLite only, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision
+		// SQLite and LibRed, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision
 		[Test]
-		public void OuterSourceProjectionInEagerLoadReadsNullWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		public void OuterSourceProjectionInEagerLoadReadsNullWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllAccessLibRed)] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1799,9 +1838,9 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		// SQLite only, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision
+		// SQLite and LibRed, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision
 		[Test]
-		public void OuterSourceProjectionOrdersAsNullWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		public void OuterSourceProjectionOrdersAsNullWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllAccessLibRed)] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1833,9 +1872,9 @@ namespace Tests.Linq
 				.ShouldBe(expected.ToList());
 		}
 
-		// SQLite only, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision
+		// SQLite and LibRed, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision
 		[Test]
-		public void OuterSourceProjectionInsertsNullWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		public void OuterSourceProjectionInsertsNullWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllAccessLibRed)] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable<Parent>("OuterValueTarget");
@@ -1872,10 +1911,10 @@ namespace Tests.Linq
 				.ShouldBe(expected.ToList());
 		}
 
-		// SQLite only, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision. Access and Oracle 11 fail differently here:
-		// they cannot convert DefaultIfEmpty().Max() over this projection to SQL, before or after the fix
+		// SQLite and LibRed, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision. Native Access and Oracle 11
+		// fail differently here: they cannot convert DefaultIfEmpty().Max() over this projection to SQL, before or after the fix
 		[Test]
-		public void OuterSourceProjectionAggregatesThroughAssociation([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		public void OuterSourceProjectionAggregatesThroughAssociation([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllAccessLibRed)] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1909,8 +1948,30 @@ namespace Tests.Linq
 			AreEqual(expected, query);
 		}
 
-		// Access only: it does not NULL-extend the constant marker, so a sequence without a non-nullable value of its own keeps
-		// the markers it always had. Only matched parents are read, because the unmatched ones still get the enclosing value there.
+		// Without a guard on the enclosing value nothing reads the join, so it is removed with its filter and parents 1 and 5
+		// read their own ParentID (#6534). LibRed only: it took the unguarded native Access path, and SQLite has no APPLY.
+		[Test]
+		public void OuterSourceProjectionOverScalarSubqueryReadsNullWithoutMatch([IncludeDataSources(true, TestProvName.AllAccessLibRed)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from v in db
+					.SelectQuery(() => db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Max(c => (int?)c.ChildID))
+					.Where(id => id > 11)
+					.Select(id => new { P = (int?)p.ParentID })
+					.DefaultIfEmpty()
+				select new { p.ParentID, v.P };
+
+			AssertQuery(query);
+		}
+
+		// Native Access does not NULL-extend the constant marker, so a sequence without a non-nullable value of its own keeps
+		// the markers it always had. Only matched parents are read, because the unmatched ones still get the enclosing value
+		// there; LibRed reads the same matched rows through the guard.
 		[Test]
 		public void OuterSourceProjectionKeepsMatchedRowsOnAccess([IncludeDataSources(true, TestProvName.AllAccess)] string context)
 		{
