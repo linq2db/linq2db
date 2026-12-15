@@ -1,3 +1,5 @@
+using System.Linq;
+using System.Reflection;
 using System.Threading.Tasks;
 
 using LinqToDB.Analyzers;
@@ -1029,5 +1031,28 @@ namespace Tests.Analyzers
 				linq2db.L2DB1001.apply_fix_on_return_type_mismatch = true
 				""");
 		}
+
+		[TestCase("Sql.Ext.LongCount().Over().OrderBy(x).ToValue()")]
+		[TestCase("Sql.Ext.FirstValue(x, Sql.Nulls.Ignore).Over().OrderBy(x).ToValue()")]
+		public Task DoesNotOfferFixBeforeSqlWindowFunctionsArePublic(string chain)
+		{
+			// linq2db 6.3.0 has Sql.Window, but its functions are internal. An object slot takes any return type, so the binding
+			// check is all that keeps the fix from writing a call that does not compile, also with the option off.
+			var source = $$"""
+				using LinqToDB;
+
+				class C
+				{
+					object M(int x) => {|L2DB1001:{{chain}}|};
+				}
+				""";
+
+			return Verify.VerifyAgainstAsync(LinqToDB630Path, source, source);
+		}
+
+		static string LinqToDB630Path => typeof(WindowFunctionApiCodeFixTests).Assembly
+			.GetCustomAttributes<AssemblyMetadataAttribute>()
+			.Single(a => a.Key == "LinqToDB630")
+			.Value!;
 	}
 }
