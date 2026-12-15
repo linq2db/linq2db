@@ -21,9 +21,16 @@ namespace Tests.xUpdate
 			[Column] public string? LastName { get; set; }
 		}
 
+		// SQL Server, MySQL, MariaDB, Sybase and Access cannot put a row on the left of SET, YDB cannot translate the
+		// correlation, and ClickHouse refuses a correlated UPDATE. The DuckDB server rejects the correlated LEFT JOIN and the
+		// SQL CE server any sub-query in SET.
 		[Test]
-		// PostgreSQL 9.5+ (multi-column UPDATE ... = (SELECT ...))
-		public void UpdateFromSubqueryRowCorrelatedValues([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle, TestProvName.AllPostgreSQL95Plus, TestProvName.AllInformix, TestProvName.AllFirebird5Plus)] string context)
+		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql, TestProvName.AllMariaDB, TestProvName.AllSybase, TestProvName.AllAccess], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
+		[ThrowsForProvider("DuckDB.NET.Data.DuckDBException", TestProvName.AllDuckDB, ErrorMessage = "Non-inner join on correlated columns not supported")]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
+		public void UpdateFromSubqueryRowCorrelatedValues([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -65,9 +72,15 @@ namespace Tests.xUpdate
 			records[2].LastName.ShouldBe("ThirdFairy");
 		}
 
+		// The refusals of UpdateFromSubqueryRowCorrelatedValues.
 		[ActiveIssue(6241, Configurations = [TestProvName.AllOracle11], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}\"ThirdTooth\"{1}but was")]
 		[Test]
-		public void UpdateFromSubqueryRowCorrelatedValuesKeepsUnmatched([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle, TestProvName.AllPostgreSQL95Plus, TestProvName.AllInformix, TestProvName.AllFirebird5Plus)] string context)
+		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql, TestProvName.AllMariaDB, TestProvName.AllSybase, TestProvName.AllAccess], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
+		[ThrowsForProvider("DuckDB.NET.Data.DuckDBException", TestProvName.AllDuckDB, ErrorMessage = "Non-inner join on correlated columns not supported")]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
+		public void UpdateFromSubqueryRowCorrelatedValuesKeepsUnmatched([DataSources(false)] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -146,9 +159,20 @@ namespace Tests.xUpdate
 			records[2].LastName .ShouldBe("ThirdFairy");
 		}
 
+		// AssertRowUpdateOptimized checks the SQL of Oracle 12+, PostgreSQL 9.5+ and SQLite. SQL Server, MySQL 8 and LibRed cannot put
+		// a row on the left of SET, MySQL 5.7, MariaDB and the Microsoft Access drivers cannot translate the APPLY, and ClickHouse the
+		// correlation. The Oracle 11, DB2, Sybase and YDB servers do not see the target's column inside the sub-query, and the SQL
+		// CE server rejects any sub-query in SET.
 		[Test]
-		// PostgreSQL 9.5+ (multi-column UPDATE ... = (SELECT ...))
-		public void UpdateFromSubqueryRowSingle([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL95Plus, TestProvName.AllInformix, TestProvName.AllFirebird5Plus)] string context)
+		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql80, TestProvName.AllAccessLibRed], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
+		[ThrowsRequiredOuterJoins(TestProvName.AllMySql57, TestProvName.AllMariaDB, TestProvName.AllNativeAccess)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.Error_Correlated_Subqueries)]
+		[ThrowsForProvider("Oracle.ManagedDataAccess.Client.OracleException", ProviderName.Oracle11Managed, ErrorMessage = "ORA-00904")]
+		[ThrowsForProvider("IBM.Data.Db2.DB2Exception", ProviderName.DB2, ErrorMessage = "SQL0204N")]
+		[ThrowsForProvider("AdoNetCore.AseClient.AseException", ProviderName.SybaseManaged, ErrorMessage = "The column prefix 'u1' does not match")]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = "Column references are not allowed without FROM")]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
+		public void UpdateFromSubqueryRowSingle([DataSources(false)] string context)
 		{
 			using var db = GetDataContext(context);
 			using var table1 = db.CreateLocalTable<NewEntities>();
@@ -172,9 +196,17 @@ namespace Tests.xUpdate
 			AssertRowUpdateOptimized(context);
 		}
 
+		// The refusals of UpdateFromSubqueryRowSingle.
 		[Test]
-		// PostgreSQL 9.5+ (multi-column UPDATE ... = (SELECT ...))
-		public void UpdateFromSubqueryRowSingleOrDefault([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL95Plus, TestProvName.AllInformix, TestProvName.AllFirebird5Plus)] string context)
+		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql80, TestProvName.AllAccessLibRed], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
+		[ThrowsRequiredOuterJoins(TestProvName.AllMySql57, TestProvName.AllMariaDB, TestProvName.AllNativeAccess)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.Error_Correlated_Subqueries)]
+		[ThrowsForProvider("Oracle.ManagedDataAccess.Client.OracleException", ProviderName.Oracle11Managed, ErrorMessage = "ORA-00904")]
+		[ThrowsForProvider("IBM.Data.Db2.DB2Exception", ProviderName.DB2, ErrorMessage = "SQL0204N")]
+		[ThrowsForProvider("AdoNetCore.AseClient.AseException", ProviderName.SybaseManaged, ErrorMessage = "The column prefix 'u1' does not match")]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = "Column references are not allowed without FROM")]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
+		public void UpdateFromSubqueryRowSingleOrDefault([DataSources(false)] string context)
 		{
 			using var db = GetDataContext(context);
 			using var table1 = db.CreateLocalTable<NewEntities>();
@@ -198,9 +230,20 @@ namespace Tests.xUpdate
 			AssertRowUpdateOptimized(context);
 		}
 
+		// The refusals of UpdateFromSubqueryRowSingle, except that the Sybase server rejects the sub-query's TOP and the SAP HANA
+		// server a limited sub-query.
 		[Test]
-		// PostgreSQL 9.5+ (multi-column UPDATE ... = (SELECT ...))
-		public void UpdateFromSubqueryRowFirst([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL95Plus, TestProvName.AllInformix, TestProvName.AllFirebird5Plus)] string context)
+		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql80, TestProvName.AllAccessLibRed], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
+		[ThrowsRequiredOuterJoins(TestProvName.AllMySql57, TestProvName.AllMariaDB, TestProvName.AllNativeAccess)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.Error_Correlated_Subqueries)]
+		[ThrowsForProvider("Oracle.ManagedDataAccess.Client.OracleException", ProviderName.Oracle11Managed, ErrorMessage = "ORA-00904")]
+		[ThrowsForProvider("IBM.Data.Db2.DB2Exception", ProviderName.DB2, ErrorMessage = "SQL0204N")]
+		[ThrowsForProvider("AdoNetCore.AseClient.AseException", ProviderName.SybaseManaged, ErrorMessage = "Incorrect syntax near the keyword 'TOP'")]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "feature not supported: subqueries with TOP/LIMIT clauses")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "feature not supported: subqueries with TOP/LIMIT clauses")]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = "Column references are not allowed without FROM")]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
+		public void UpdateFromSubqueryRowFirst([DataSources(false)] string context)
 		{
 			using var db = GetDataContext(context);
 			using var table1 = db.CreateLocalTable<NewEntities>();
@@ -224,9 +267,14 @@ namespace Tests.xUpdate
 			AssertRowUpdateOptimized(context);
 		}
 
+		// AssertRowUpdateOptimized checks the SQL of Oracle 12+, PostgreSQL 9.5+ and SQLite. Unlifted, the `let` stays an APPLY,
+		// which Oracle 11, DB2, Sybase, MySQL 5.7, MariaDB and Access refuse; YDB and ClickHouse refuse the correlation, and the
+		// SQL CE server rejects any sub-query in SET.
 		[Test]
-		// PostgreSQL 9.5+ (multi-column UPDATE ... = (SELECT ...))
-		public void UpdateFromScalarSettersSharingSubquery([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL95Plus, TestProvName.AllInformix, TestProvName.AllFirebird5Plus)] string context)
+		[ThrowsRequiredOuterJoins(TestProvName.AllOracle11, ProviderName.DB2, TestProvName.AllSybase, TestProvName.AllMySql57, TestProvName.AllMariaDB, TestProvName.AllNativeAccess)]
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
+		public void UpdateFromScalarSettersSharingSubquery([DataSources(false)] string context)
 		{
 			using var db = GetDataContext(context);
 			using var table1 = db.CreateLocalTable<NewEntities>();
@@ -323,8 +371,9 @@ namespace Tests.xUpdate
 			LastQuery!.ShouldNotContain("EXISTS");
 		}
 
+		// The assertion is SQL text for Oracle 12+, where the row lift keeps this shape free of EXISTS.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5413")]
-		public void UpdateFromSubqueryRowShouldRemainSimple2([IncludeDataSources(TestProvName.AllOracle12Plus)] string context)
+		public void UpdateFromSubqueryRowShouldRemainSimple2([IncludeDataSources(true, TestProvName.AllOracle12Plus)] string context)
 		{
 			using var db = GetDataContext(context);
 			using var table1 = db.CreateLocalTable<NewEntities>();
@@ -398,9 +447,19 @@ namespace Tests.xUpdate
 			LastQuery!.ShouldNotContain(") =");
 		}
 
+		// The refusals of UpdateFromSubqueryRowFirst.
 		[Test]
-		// PostgreSQL 9.5+ (multi-column UPDATE ... = (SELECT ...))
-		public void UpdateFromSubqueryRowFirstOrDefault([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL95Plus, TestProvName.AllInformix, TestProvName.AllFirebird5Plus)] string context)
+		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql80, TestProvName.AllAccessLibRed], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
+		[ThrowsRequiredOuterJoins(TestProvName.AllMySql57, TestProvName.AllMariaDB, TestProvName.AllNativeAccess)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.Error_Correlated_Subqueries)]
+		[ThrowsForProvider("Oracle.ManagedDataAccess.Client.OracleException", ProviderName.Oracle11Managed, ErrorMessage = "ORA-00904")]
+		[ThrowsForProvider("IBM.Data.Db2.DB2Exception", ProviderName.DB2, ErrorMessage = "SQL0204N")]
+		[ThrowsForProvider("AdoNetCore.AseClient.AseException", ProviderName.SybaseManaged, ErrorMessage = "Incorrect syntax near the keyword 'TOP'")]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "feature not supported: subqueries with TOP/LIMIT clauses")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "feature not supported: subqueries with TOP/LIMIT clauses")]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = "Column references are not allowed without FROM")]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
+		public void UpdateFromSubqueryRowFirstOrDefault([DataSources(false)] string context)
 		{
 			using var db = GetDataContext(context);
 			using var table1 = db.CreateLocalTable<NewEntities>();
@@ -445,7 +504,7 @@ namespace Tests.xUpdate
 					LastQuery!.ShouldNotContain("EXISTS");
 					break;
 
-				case string when context.IsAnyOf(TestProvName.AllPostgreSQL):
+				case string when context.IsAnyOf(TestProvName.AllPostgreSQL95Plus):
 					// PostgreSQL emits the UPDATE target unaliased, so NewEntities appears
 					// multiple times by name (UPDATE, inner correlation, outer WHERE). Only the
 					// inner tables must be exactly once each.
@@ -460,10 +519,10 @@ namespace Tests.xUpdate
 					LastQuery!.ShouldNotContain("EXISTS");
 					break;
 
+				// PostgreSQL before 9.5 and DuckDB fall through: FlattenRowConstructors repeats the sub-query per setter.
 				// Informix/Firebird5 fall through: both now build valid SQL (FlattenRowConstructors
 				// puts the row subquery's OUTER joins inside per-setter scalar subqueries, which both
-				// accept), but their shapes differ (Informix keeps an EXISTS filter) enough that a
-				// shape assertion isn't meaningful here.
+				// accept), but their shapes differ enough that a shape assertion isn't meaningful here.
 			}
 		}
 
@@ -558,6 +617,533 @@ namespace Tests.xUpdate
 		}
 
 		[Table]
+		sealed class UpdateRowFlagTarget
+		{
+			[PrimaryKey] public int     Id      { get; set; }
+			[Column]     public int     Code    { get; set; }
+			[Column]     public bool    Fatal   { get; set; }
+			[Column]     public bool    Skip    { get; set; }
+			[Column]     public string? Message { get; set; }
+		}
+
+		[Table]
+		sealed class UpdateRowFlagSource
+		{
+			[PrimaryKey] public int Id   { get; set; }
+			[Column]     public int Code { get; set; }
+		}
+
+		// Codes 1 and 3 have a source row (two for code 1), code 2 has none. Under the found / not-found setters every column
+		// of every row changes; the Id > 10 / Id < 11 setters leave row 3's Fatal and Skip as seeded.
+		static readonly UpdateRowFlagTarget[] FlagTargets =
+		[
+			new UpdateRowFlagTarget { Id = 1, Code = 1, Fatal = true,  Skip = false, Message = "stale" },
+			new UpdateRowFlagTarget { Id = 2, Code = 2, Fatal = false, Skip = true,  Message = null    },
+			new UpdateRowFlagTarget { Id = 3, Code = 3, Fatal = true,  Skip = false, Message = "stale" },
+		];
+
+		static readonly UpdateRowFlagSource[] FlagSources =
+		[
+			new UpdateRowFlagSource { Id = 10, Code = 1 },
+			new UpdateRowFlagSource { Id = 11, Code = 1 },
+			new UpdateRowFlagSource { Id = 12, Code = 3 },
+		];
+
+		static string[] DumpFlagTargets(ITable<UpdateRowFlagTarget> targets)
+		{
+			return targets
+				.ToList()
+				.OrderBy(t => t.Id)
+				.Select(t => $"{t.Id}:{t.Fatal}:{t.Skip}:{t.Message ?? "-"}")
+				.ToArray();
+		}
+
+		// Scalar setters that each read one column of a `let` over a FROM-less query with a correlated
+		// `Take(1).DefaultIfEmpty()`. Its own join reads the UPDATE target, so it is not lifted into SET where the provider
+		// cannot run that: Oracle 11 and Sybase then refuse the APPLY, YDB and ClickHouse the correlation, and the SAP HANA
+		// server the nested LATERAL. The SQL CE server rejects any sub-query in SET; Access rejects the UPDATE itself.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6531")]
+		[ThrowsRequiredOuterJoins(TestProvName.AllOracle11, TestProvName.AllSybase)]
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "feature not supported: nested LATERAL")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "feature not supported: nested LATERAL")]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = "Operation must use an updateable query")]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = "Operation must use an updateable query")]
+		public void UpdateFromScalarSettersSharingCorrelatedTakeSubquery([DataSources] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var targets = db.CreateLocalTable(FlagTargets);
+			using var sources = db.CreateLocalTable(FlagSources);
+
+			var query =
+				from t in targets
+				let r = (
+					from _ in db.SelectQuery(() => 1)
+					from s in sources
+						.Where(s => s.Code == t.Code)
+						.Take(1)
+						.DefaultIfEmpty()
+					let found = Sql.ToNullable(s.Id) != null
+					select new
+					{
+						Fatal   = found ? false : true,
+						Skip    = found ? true : false,
+						Message = found ? null : "Duplicate found",
+					}
+				)
+				.Single()
+				select new { t, r };
+
+			query.Update(x => x.t, x => new UpdateRowFlagTarget { Fatal = x.r.Fatal, Skip = x.r.Skip, Message = x.r.Message });
+
+			DumpFlagTargets(targets)
+				.ShouldBe(["1:False:True:-", "2:True:False:Duplicate found", "3:False:True:-"]);
+		}
+
+		// Two setters read columns of the `let`, a third reads an expression over another of its columns, so the two cannot
+		// be lifted into SET alone. Unlifted, the `let` stays an APPLY: Oracle 11, DB2, MariaDB, MySQL 5.7, Sybase and the
+		// Microsoft Access drivers refuse it, YDB and ClickHouse refuse the correlation, the SQL CE server rejects the
+		// sub-query in SET, and the Informix server the target column linq2db's Informix fallback reads inside a derived table.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6531")]
+		[ThrowsRequiredOuterJoins(TestProvName.AllOracle11, TestProvName.AllDB2, TestProvName.AllMariaDB, TestProvName.AllMySql57, TestProvName.AllSybase, TestProvName.AllNativeAccess)]
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
+		[ThrowsForProvider("IBM.Data.Db2.DB2Exception", TestProvName.AllInformix, ErrorMessage = "Column (code) not found")]
+		public void UpdateFromScalarSettersSharingSubqueryWithDerivedSetter([DataSources] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var targets = db.CreateLocalTable(FlagTargets);
+			using var sources = db.CreateLocalTable(FlagSources);
+
+			var query =
+				from t in targets
+				let r = (
+					from c in db.SelectQuery(() => t.Code)
+					from s in sources.LeftJoin(s => s.Code == c && s.Id != 11)
+					select new
+					{
+						Fatal = s.Id > 10,
+						Skip  = s.Id < 11,
+						Size  = s.Id > 10 ? "large" : "small",
+					}
+				)
+				.Single()
+				where t.Code != 2
+				select new { t, r };
+
+			query.Update(x => x.t, x => new UpdateRowFlagTarget { Fatal = x.r.Fatal, Skip = x.r.Skip, Message = x.r.Size + "!" });
+
+			DumpFlagTargets(targets)
+				.ShouldBe(["1:False:True:small!", "2:False:True:-", "3:True:False:large!"]);
+		}
+
+		// Two setters read columns of the `let`, the UPDATE's WHERE reads another of its columns, so the two cannot be
+		// lifted into SET alone. Unlifted, the WHERE keeps the `let` an APPLY: SQLite, PostgreSQL 9.2, Oracle 11, DB2,
+		// Informix, MariaDB, MySQL 5.7, Sybase, Firebird before 4 and the Microsoft Access drivers refuse it, YDB and
+		// ClickHouse refuse the correlation, the SAP HANA server the correlated projection, and the SQL CE server the
+		// sub-query in SET.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6531")]
+		[ThrowsRequiredOuterJoins(TestProvName.AllSQLite, ProviderName.PostgreSQL92, TestProvName.AllOracle11, TestProvName.AllDB2, TestProvName.AllInformix, TestProvName.AllMariaDB, TestProvName.AllMySql57, TestProvName.AllSybase, TestProvName.AllFirebirdLess4, TestProvName.AllNativeAccess)]
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "feature not supported: correlated projection in LATERAL")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "feature not supported: correlated projection in LATERAL")]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
+		public void UpdateFromScalarSettersSharingSubqueryFilteredByItsColumn([DataSources] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var targets = db.CreateLocalTable(FlagTargets);
+			using var sources = db.CreateLocalTable(FlagSources);
+
+			var query =
+				from t in targets
+				let r = (
+					from c in db.SelectQuery(() => t.Code)
+					from s in sources.LeftJoin(s => s.Code == c && s.Id != 11)
+					select new
+					{
+						Fatal = s.Id > 10,
+						Skip  = s.Id < 11,
+						Size  = s.Id > 10 ? "large" : "small",
+					}
+				)
+				.Single()
+				where t.Code != 2 && r.Size != "none"
+				select new { t, r };
+
+			query.Update(x => x.t, x => new UpdateRowFlagTarget { Fatal = x.r.Fatal, Skip = x.r.Skip });
+
+			DumpFlagTargets(targets)
+				.ShouldBe(["1:False:True:stale", "2:False:True:-", "3:True:False:stale"]);
+		}
+
+		// Two `let`s, each read by two setters, where the second reads a column of the first. The first cannot be lifted
+		// into SET while the second reads it, whichever group of setters comes first. Unlifted, it stays an APPLY: SQLite,
+		// PostgreSQL 9.2, Oracle 11, DB2, MariaDB, MySQL 5.7, Sybase and the Microsoft Access drivers refuse it, YDB and
+		// ClickHouse refuse the correlation, the SQL CE server the sub-query in SET, and the Informix server the target
+		// column linq2db's Informix fallback reads inside a derived table. ThrowsCannotBeConverted lists the providers whose
+		// error names no reason when the reader's setters come first.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6531")]
+		[ThrowsRequiredOuterJoins(TestProvName.AllSQLite, ProviderName.PostgreSQL92)]
+		[ThrowsCannotBeConverted(TestProvName.AllOracle11, TestProvName.AllDB2, TestProvName.AllMariaDB, TestProvName.AllMySql57, TestProvName.AllSybase, TestProvName.AllNativeAccess, TestProvName.AllClickHouse, TestProvName.AllYdb)]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
+		[ThrowsForProvider("IBM.Data.Db2.DB2Exception", TestProvName.AllInformix, ErrorMessage = "Column (code) not found")]
+		public void UpdateFromScalarSettersSharingSubqueryReadByAnother([DataSources] string context, [Values] bool readerFirst)
+		{
+			using var db      = GetDataContext(context);
+			using var targets = db.CreateLocalTable(FlagTargets);
+			using var sources = db.CreateLocalTable(FlagSources);
+
+			var query =
+				from t in targets
+				let r1 = (
+					from c in db.SelectQuery(() => t.Code)
+					from s in sources.LeftJoin(s => s.Code == c && s.Id != 11)
+					select new
+					{
+						Fatal = s.Id > 10,
+						Skip  = s.Id < 11,
+						SrcId = (int?)s.Id,
+					}
+				)
+				.Single()
+				let r2 = (
+					from c in db.SelectQuery(() => r1.SrcId)
+					from s in sources.LeftJoin(s => s.Id == c)
+					select new
+					{
+						Message = s.Code > 2 ? "large" : "small",
+						Code    = s.Code,
+					}
+				)
+				.Single()
+				where t.Code != 2
+				select new { t, r1, r2 };
+
+			var update = readerFirst
+				? query
+					.Set(x => x.t.Message, x => x.r2.Message)
+					.Set(x => x.t.Code,    x => x.r2.Code)
+					.Set(x => x.t.Fatal,   x => x.r1.Fatal)
+					.Set(x => x.t.Skip,    x => x.r1.Skip)
+				: query
+					.Set(x => x.t.Fatal,   x => x.r1.Fatal)
+					.Set(x => x.t.Skip,    x => x.r1.Skip)
+					.Set(x => x.t.Message, x => x.r2.Message)
+					.Set(x => x.t.Code,    x => x.r2.Code);
+
+			update.Update();
+
+			DumpFlagTargets(targets)
+				.ShouldBe(["1:False:True:small", "2:False:True:-", "3:True:False:large"]);
+		}
+
+		// The same two `let`s, where the UPDATE's WHERE reads the first one, so Oracle 12+ takes the EXISTS form. The refusals
+		// are those of UpdateFromScalarSettersSharingSubqueryFilteredByItsColumn, whose WHERE reads its only `let`.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6531")]
+		[ThrowsRequiredOuterJoins(TestProvName.AllSQLite, ProviderName.PostgreSQL92, TestProvName.AllOracle11, TestProvName.AllDB2, TestProvName.AllInformix, TestProvName.AllMariaDB, TestProvName.AllMySql57, TestProvName.AllSybase, TestProvName.AllFirebirdLess4, TestProvName.AllNativeAccess)]
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "feature not supported: correlated projection in LATERAL")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "feature not supported: correlated projection in LATERAL")]
+		public void UpdateFromScalarSettersSharingSubqueryReadingFilterSubquery([DataSources] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var targets = db.CreateLocalTable(FlagTargets);
+			using var sources = db.CreateLocalTable(FlagSources);
+
+			var query =
+				from t in targets
+				let r1 = (
+					from c in db.SelectQuery(() => t.Code)
+					from s in sources.LeftJoin(s => s.Code == c && s.Id != 11)
+					select new
+					{
+						Fatal = s.Id > 10,
+						SrcId = (int?)s.Id,
+					}
+				)
+				.Single()
+				let r2 = (
+					from c in db.SelectQuery(() => r1.SrcId)
+					from s in sources.LeftJoin(s => s.Id == c)
+					select new
+					{
+						Message = s.Code > 2 ? "large" : "small",
+						Code    = s.Code,
+					}
+				)
+				.Single()
+				where r1.SrcId != null
+				select new { t, r1, r2 };
+
+			query.Update(x => x.t, x => new UpdateRowFlagTarget { Message = x.r2.Message, Code = x.r2.Code, Fatal = x.r1.Fatal });
+
+			DumpFlagTargets(targets)
+				.ShouldBe(["1:False:False:small", "2:False:True:-", "3:True:False:large"]);
+		}
+
+		// A second source next to a row setter whose sub-query starts from a table and reads the target in a LEFT JOIN.
+		// Expanded into one sub-query per column, the sub-query must not stay behind as a join: the UPDATE's FROM cannot
+		// read the target on PostgreSQL before 9.5 and DuckDB. SQL Server, Sybase, MySQL 8 and LibRed cannot put a row on the
+		// left of SET, MySQL 5.7, MariaDB and the Microsoft Access drivers cannot translate the APPLY, and YDB and ClickHouse the
+		// correlation. The Oracle 11 server does not see the target's column inside the sub-query, the SQL CE server rejects
+		// any sub-query in SET, and the DuckDB server the correlated LEFT JOIN.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/6553")]
+		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllSybase, TestProvName.AllMySql80, TestProvName.AllAccessLibRed], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
+		[ThrowsRequiredOuterJoins(TestProvName.AllMySql57, TestProvName.AllMariaDB, TestProvName.AllNativeAccess)]
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsForProvider("Oracle.ManagedDataAccess.Client.OracleException", ProviderName.Oracle11Managed, ErrorMessage = "ORA-00904")]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
+		[ThrowsForProvider("DuckDB.NET.Data.DuckDBException", TestProvName.AllDuckDB, ErrorMessage = "Non-inner join on correlated columns not supported")]
+		public void UpdateFromSubqueryRowWithSecondSource([DataSources] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var targets = db.CreateLocalTable(FlagTargets);
+			using var sources = db.CreateLocalTable(FlagSources);
+
+			var query =
+				from t in targets
+				from j in sources.InnerJoin(j => j.Code == t.Code && j.Id != 11)
+				select new { t, j };
+
+			query
+				.Set(
+					x => Sql.Row(x.t.Message, x.t.Code),
+					x => (
+						from s in sources
+						from k in sources.LeftJoin(k => k.Code == x.t.Code && k.Id != 11)
+						where s.Id == 10
+						select Sql.Row(k.Id > 11 ? "large" : "small", s.Code)
+					)
+					.Single())
+				.Set(x => x.t.Skip, x => x.j.Id > 11)
+				.Update();
+
+			DumpFlagTargets(targets)
+				.ShouldBe(["1:True:False:small", "2:False:True:-", "3:True:True:large"]);
+		}
+
+		// Two setters read columns of the `let`, the OUTPUT clause reads another of its columns, so the two cannot be
+		// lifted into SET alone. The providers UpdateWithOutputTests runs a multi-row OUTPUT of source expressions on
+		// (FeatureUpdateOutputWithoutOldMultipleWithExpressions, which leaves out YDB). The DuckDB server refuses a
+		// RETURNING that reads a joined table.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6531")]
+		[ThrowsForProvider("DuckDB.NET.Data.DuckDBException", TestProvName.AllDuckDB, ErrorMessage = "Referenced table")]
+		[ActiveIssue(6554, Configuration = TestProvName.AllFirebird5Plus, SkipForLinqService = true, ErrorMessage = "Table not found")]
+		[ActiveIssue(6554, Configuration = TestProvName.AllFirebird5Plus, SkipForNonLinqService = true, ErrorMessage = "was not present in the dictionary")]
+		public void UpdateWithOutputFromScalarSettersSharingSubquery([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllFirebird5Plus, TestProvName.AllPostgreSQL, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var targets = db.CreateLocalTable(FlagTargets);
+			using var sources = db.CreateLocalTable(FlagSources);
+
+			var query =
+				from t in targets
+				let r = (
+					from c in db.SelectQuery(() => t.Code)
+					from s in sources.LeftJoin(s => s.Code == c && s.Id != 11)
+					select new
+					{
+						Fatal = s.Id > 10,
+						Skip  = s.Id < 11,
+						Size  = s.Id > 10 ? "large" : "small",
+					}
+				)
+				.Single()
+				where t.Code != 2
+				select new { t, r };
+
+			query
+				.UpdateWithOutput(
+					x => x.t,
+					x => new UpdateRowFlagTarget { Fatal = x.r.Fatal, Skip = x.r.Skip },
+					(x, deleted, inserted) => new { inserted.Id, x.r.Size })
+				.OrderBy(o => o.Id)
+				.Select(o => $"{o.Id}:{o.Size}")
+				.ToArray()
+				.ShouldBe(["1:small", "3:large"]);
+
+			DumpFlagTargets(targets)
+				.ShouldBe(["1:False:True:stale", "2:False:True:-", "3:True:False:stale"]);
+		}
+
+		// Scalar setters over the shape of UpdateFromSubqueryRowCorrelatedValues: the sub-query's own LEFT JOIN
+		// condition reads the UPDATE target. The DuckDB server rejects that correlation, ClickHouse a correlated UPDATE,
+		// YDB the correlation, and the SQL CE server the sub-query in SET.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6531")]
+		[ThrowsForProvider("DuckDB.NET.Data.DuckDBException", TestProvName.AllDuckDB, ErrorMessage = "Non-inner join on correlated columns not supported")]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
+		public void UpdateFromScalarSettersSharingCorrelatedJoinSubquery([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			using var sourceTable = db.CreateLocalTable(
+			[
+				new UpdateSubquerySourceTable { Id = 1, FirstName = "FirstTooth",  LastName = "FirstFairy"  },
+				new UpdateSubquerySourceTable { Id = 2, FirstName = "SecondTooth", LastName = "SecondFairy" },
+				new UpdateSubquerySourceTable { Id = 3, FirstName = "ThirdTooth",  LastName = "ThirdFairy"  }
+			]);
+
+			var query =
+				from x in sourceTable
+				let r = (
+					from s in db.SelectQuery(() => 1)
+					from canChange in sourceTable
+						.Where(t => t.Id == x.Id + 1)
+						.DefaultIfEmpty()
+					select new
+					{
+						FirstName = canChange != null ? canChange.FirstName : x.FirstName,
+						LastName  = canChange != null ? canChange.LastName  : x.LastName,
+					}
+				)
+				.Single()
+				where x.Id == 1
+				select new { x, r };
+
+			query.Update(q => q.x, q => new UpdateSubquerySourceTable { FirstName = q.r.FirstName, LastName = q.r.LastName });
+
+			// PostgreSQL still coalesces the two setters, so its remote case is the one that serializes the dropped projection.
+			if (context.IsAnyOf(TestProvName.AllPostgreSQL95Plus))
+				LastQuery!.ShouldContain("(\"FirstName\", \"LastName\") =");
+
+			sourceTable
+				.ToList()
+				.OrderBy(x => x.Id)
+				.Select(x => $"{x.Id}:{x.FirstName}:{x.LastName}")
+				.ToArray()
+				.ShouldBe(["1:SecondTooth:SecondFairy", "2:SecondTooth:SecondFairy", "3:ThirdTooth:ThirdFairy"]);
+		}
+
+		// The same `let`, read by one row setter. SAP HANA's server rejects the lifted sub-query's correlated join, and the
+		// SQL CE server the sub-query in SET. SQL Server, MySQL, MariaDB and Access have no row setter, Sybase no row
+		// value, ClickHouse no correlated UPDATE, and YDB refuses the correlation.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6531")]
+		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllAccess, TestProvName.AllMySql, TestProvName.AllSqlServer], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = "Sql.Row(...) cannot be top level expression.")]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "invalid identifier")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "invalid identifier")]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
+		public void UpdateFromRowSetterReadingCorrelatedTakeSubquery([DataSources] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var targets = db.CreateLocalTable(FlagTargets);
+			using var sources = db.CreateLocalTable(FlagSources);
+
+			var query =
+				from t in targets
+				let r = (
+					from _ in db.SelectQuery(() => 1)
+					from s in sources
+						.Where(s => s.Code == t.Code)
+						.Take(1)
+						.DefaultIfEmpty()
+					let found = Sql.ToNullable(s.Id) != null
+					select Sql.Row(found ? false : true, found ? true : false)
+				)
+				.Single()
+				select new { t, r };
+
+			query
+				.Set(x => Sql.Row(x.t.Fatal, x.t.Skip), x => x.r)
+				.Update();
+
+			DumpFlagTargets(targets)
+				.ShouldBe(["1:False:True:stale", "2:True:False:-", "3:False:True:stale"]);
+		}
+
+		[Table]
+		sealed class UpdateRowKeylessTarget
+		{
+			[Column] public int Code   { get; set; }
+			[Column] public int Value1 { get; set; }
+			[Column] public int Value2 { get; set; }
+		}
+
+		// Two equal rows: an UPDATE that joins the target to itself by all its columns fails on them.
+		static readonly UpdateRowKeylessTarget[] KeylessTargets =
+		[
+			new UpdateRowKeylessTarget { Code = 1 },
+			new UpdateRowKeylessTarget { Code = 1 },
+			new UpdateRowKeylessTarget { Code = 3 },
+		];
+
+		static string[] DumpKeylessTargets(ITable<UpdateRowKeylessTarget> targets)
+		{
+			return targets
+				.ToList()
+				.OrderBy(t => t.Code)
+				.Select(t => $"{t.Code}:{t.Value1}:{t.Value2}")
+				.ToArray();
+		}
+
+		// The `let`'s own LEFT JOIN reads a target without a primary key. Oracle's flags refuse such a sub-query in a column,
+		// but Oracle 12+ runs it in SET, so the two setters are still lifted there. Unlifted, the `let` stays an APPLY, which
+		// Oracle 11, MariaDB, MySQL 5.7 and the Microsoft Access drivers refuse; ClickHouse refuses the correlation, the DuckDB
+		// server the correlated LEFT JOIN, and the SQL CE server the sub-query in SET. YDB has no tables without a primary key.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/6553")]
+		[ThrowsRequiredOuterJoins(TestProvName.AllOracle11, TestProvName.AllMariaDB, TestProvName.AllMySql57, TestProvName.AllNativeAccess)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.Error_Correlated_Subqueries)]
+		[ThrowsForProvider("DuckDB.NET.Data.DuckDBException", TestProvName.AllDuckDB, ErrorMessage = "Non-inner join on correlated columns not supported")]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
+		public void UpdateKeylessTargetFromScalarSettersSharingJoinSubquery([DataSources(TestProvName.AllYdb)] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var targets = db.CreateLocalTable(KeylessTargets);
+			using var sources = db.CreateLocalTable(FlagSources);
+
+			var query =
+				from t in targets
+				let r = (
+					from c in db.SelectQuery(() => 1)
+					from s in sources.LeftJoin(s => s.Code == t.Code && s.Id != 11)
+					select new { Id = (int?)s.Id ?? -1, Code = (int?)s.Code ?? -1 }
+				)
+				.Single()
+				select new { t, r };
+
+			query.Update(x => x.t, x => new UpdateRowKeylessTarget { Value1 = x.r.Id, Value2 = x.r.Code });
+
+			DumpKeylessTargets(targets)
+				.ShouldBe(["1:10:1", "1:10:1", "3:12:3"]);
+		}
+
+		// The same target under a limited `let`. Informix's flags refuse one in a column, but its server runs it in SET. Sybase
+		// refuses both forms, ClickHouse a correlated UPDATE, and the SQL CE server the sub-query in SET; Access rejects the
+		// UPDATE itself.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/6553")]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Sybase.Error_JoinToDerivedTableWithTakeInvalid)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = "Operation must use an updateable query")]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = "Operation must use an updateable query")]
+		// YDB has no tables without a primary key.
+		public void UpdateKeylessTargetFromScalarSettersSharingTakeSubquery([DataSources(TestProvName.AllYdb)] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var targets = db.CreateLocalTable(KeylessTargets);
+			using var sources = db.CreateLocalTable(FlagSources);
+
+			var query =
+				from t in targets
+				let r = sources
+					.Where(s => s.Id > 11)
+					.Select(s => new { s.Id, s.Code })
+					.FirstOrDefault()
+				select new { t, r };
+
+			query.Update(x => x.t, x => new UpdateRowKeylessTarget { Value1 = x.r!.Id, Value2 = x.r.Code });
+
+			DumpKeylessTargets(targets)
+				.ShouldBe(["1:12:3", "1:12:3", "3:12:3"]);
+		}
+
+		[Table]
 		sealed class UpdateRowDiagnostic
 		{
 			[PrimaryKey] public int     Id           { get; set; }
@@ -576,10 +1162,17 @@ namespace Tests.xUpdate
 		}
 
 		// The SelectQuery is correlated to the check row and to the updated row; kept as its own query by AsSubQuery,
-		// it must not become a plain LEFT JOIN referencing them out of scope.
+		// it must not become a plain LEFT JOIN referencing them out of scope. SQL Server, MySQL, MariaDB and LibRed cannot
+		// put a row on the left of SET, the Microsoft Access drivers cannot join the sub-query without a condition, and
+		// ClickHouse cannot run a correlated UPDATE. The YDB server rejects the correlated sub-queries in SET, and the SQL CE
+		// server any sub-query in SET.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6326")]
-		// PostgreSQL 9.5+ (multi-column UPDATE ... = (SELECT ...))
-		public void UpdateFromSubqueryRowCorrelatedSelectQuery([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle, TestProvName.AllPostgreSQL95Plus, TestProvName.AllInformix, TestProvName.AllFirebird5Plus)] string context)
+		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql, TestProvName.AllMariaDB, TestProvName.AllAccessLibRed], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllNativeAccess, ErrorMessage = ErrorHelper.Error_Join_Without_Condition)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = "Name not found")]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
+		public void UpdateFromSubqueryRowCorrelatedSelectQuery([DataSources(false)] string context)
 		{
 			using var db          = GetDataContext(context);
 			using var diagnostics = db.CreateLocalTable(
@@ -662,9 +1255,10 @@ namespace Tests.xUpdate
 		}
 
 		// The search runs once: a `let` over an OUTER APPLY of a FROM-less anchor used in every Row slot.
-		// PostgreSQL 9.5+ (multi-column UPDATE ... = (SELECT ...))
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
-		public void UpdateFromSubqueryRowLetOverApplyIsNotCopied([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL95Plus, TestProvName.AllInformix, TestProvName.AllFirebird5Plus)] string context)
+		// The SQL is counted per provider: a row SET on Oracle 12+, PostgreSQL 9.5+ and SQLite, one sub-query per column on
+		// Firebird 5, PostgreSQL before 9.5 and DuckDB; Informix rows only.
+		public void UpdateFromSubqueryRowLetOverApplyIsNotCopied([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL, TestProvName.AllInformix, TestProvName.AllFirebird5Plus, TestProvName.AllDuckDB)] string context)
 		{
 			using var db      = GetDataContext(context);
 			using var targets = db.CreateLocalTable(DupTargets);
@@ -687,17 +1281,17 @@ namespace Tests.xUpdate
 
 			// without a row SET (no RowFeature.Update) every column gets its own subquery; Informix is not measured, rows only
 			if (!context.IsAnyOf(TestProvName.AllInformix))
-				LastQuery!.ShouldContain(nameof(UpdateRowDupSearch), Exactly.Times(context.IsAnyOf(TestProvName.AllFirebird) ? 3 : 1));
+				LastQuery!.ShouldContain(nameof(UpdateRowDupSearch), Exactly.Times(context.IsAnyOf(TestProvName.AllFirebird, TestProvName.AllPostgreSQL93Minus, TestProvName.AllDuckDB) ? 3 : 1));
 
 			DumpDupTargets(targets)
 				.ShouldBe(["1:1:False:True:-", "2:2:True:False:Duplicate found", "3:3:False:True:-"]);
 		}
 
-		// PostgreSQL 9.5+ (multi-column UPDATE ... = (SELECT ...)); Informix stores NULL instead of the setter's value for a row
-		// without a match, with and without this fix.
+		// Informix stores NULL instead of the setter's value for a row without a match, with and without this fix.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
 		[ActiveIssue(6421, Configuration = ProviderName.InformixDB2, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "Cannot insert a null")]
-		public void UpdateFromSubqueryRowSelectQueryUsedTwiceIsNotCopied([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL95Plus, TestProvName.AllInformix, TestProvName.AllFirebird5Plus)] string context)
+		// The SQL is counted per provider, as in UpdateFromSubqueryRowLetOverApplyIsNotCopied.
+		public void UpdateFromSubqueryRowSelectQueryUsedTwiceIsNotCopied([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL, TestProvName.AllInformix, TestProvName.AllFirebird5Plus, TestProvName.AllDuckDB)] string context)
 		{
 			using var db      = GetDataContext(context);
 			using var targets = db.CreateLocalTable(DupTargets);
@@ -720,7 +1314,7 @@ namespace Tests.xUpdate
 
 			// without a row SET (no RowFeature.Update) every column gets its own subquery; Informix is not measured, rows only
 			if (!context.IsAnyOf(TestProvName.AllInformix))
-				LastQuery!.ShouldContain(nameof(UpdateRowDupSearch), Exactly.Times(context.IsAnyOf(TestProvName.AllFirebird) ? 2 : 1));
+				LastQuery!.ShouldContain(nameof(UpdateRowDupSearch), Exactly.Times(context.IsAnyOf(TestProvName.AllFirebird, TestProvName.AllPostgreSQL93Minus, TestProvName.AllDuckDB) ? 2 : 1));
 
 			DumpDupTargets(targets)
 				.ShouldBe(["1:1:False:False:-", "2:2:True:False:Duplicate found", "3:3:False:False:-"]);
@@ -810,20 +1404,17 @@ namespace Tests.xUpdate
 
 		// The same holds for a query the UPDATE selects from: a derived table there would hide the UPDATE's target, which
 		// BasicSqlOptimizer then joins back to the source by its keys.
-		// Access (ODBC, OleDb) rejects the subqueries in SET. Oracle 11, SAP HANA, SQL CE and YDB fail through the row-setter coalescing
-		// of #6531: the provider rejects the SQL, and over LinqService the client fails before sending it (Informix over LinqService
-		// too).
+		// Access (ODBC, OleDb) rejects the subqueries in SET. The first `let` is the shape of #6531, so it is not lifted into SET where
+		// the provider cannot run that: Oracle 11 and Sybase then refuse the APPLY, YDB and ClickHouse the correlation, and the SAP
+		// HANA server the nested LATERAL. The SQL CE server rejects any sub-query in SET.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
-		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.Error_Correlated_Subqueries)]
-		[ThrowsCannotBeConverted(TestProvName.AllSybase)]
+		[ThrowsRequiredOuterJoins(TestProvName.AllOracle11, TestProvName.AllSybase)]
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "feature not supported: nested LATERAL")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "feature not supported: nested LATERAL")]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = "updateable query")]
 		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = "updateable query")]
-		[ActiveIssue(6531, Configuration = ProviderName.Oracle11Managed, SkipForLinqService = true, ErrorTypeName = "Oracle.ManagedDataAccess.Client.OracleException", ErrorMessage = "ORA-00904")]
-		[ActiveIssue(6531, Configuration = ProviderName.SapHanaNative, SkipForLinqService = true, ErrorTypeName = "Sap.Data.Hana.HanaException", ErrorMessage = "invalid identifier")]
-		[ActiveIssue(6531, Configuration = ProviderName.SapHanaOdbc, SkipForLinqService = true, ErrorTypeName = "System.Data.Odbc.OdbcException", ErrorMessage = "invalid identifier")]
-		[ActiveIssue(6531, Configuration = ProviderName.SqlCe, SkipForLinqService = true, ErrorTypeName = "System.Data.SqlServerCe.SqlCeException", ErrorMessage = "error parsing the query")]
-		[ActiveIssue(6531, Configuration = TestProvName.AllYdb, SkipForLinqService = true, ErrorTypeName = "Ydb.Sdk.Ado.YdbException", ErrorMessage = "unknown corellation name")]
-		[ActiveIssue(6531, Configurations = [ProviderName.Oracle11Managed, TestProvName.AllSapHana, ProviderName.SqlCe, TestProvName.AllYdb, ProviderName.InformixDB2], SkipForNonLinqService = true, ErrorType = typeof(System.Collections.Generic.KeyNotFoundException), ErrorMessage = "given key")]
 		public void DmlStatementSourceQueryKeepsSelectQuerySourceMerge([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
