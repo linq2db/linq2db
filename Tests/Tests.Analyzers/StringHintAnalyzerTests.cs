@@ -49,8 +49,6 @@ namespace Tests.Analyzers
 
 		const string NoLockOnGenericTable = "AsSqlServer().WithNoLock() for SQL Server, AsSqlCe().WithNoLock() for SQL Server CE";
 
-		#region Positives
-
 		[Test]
 		public async Task TableHintOnGenericTable()
 		{
@@ -190,10 +188,6 @@ namespace Tests.Analyzers
 				Expected("NOLOCK", NoLockOnGenericTable));
 		}
 
-		#endregion
-
-		#region Negatives
-
 		[Test]
 		public async Task RuntimeStringIsIgnored()
 		{
@@ -231,7 +225,9 @@ namespace Tests.Analyzers
 				t.TableHint("FORCESCAN");
 				q.TablesInScopeHint("SNAPSHOT");
 				q.QueryHint("NO_PERFORMANCE_SPOOL");
-				q.AsSqlServer().QueryHint("OPTIMIZE FOR UNKNOWN");
+				q
+					.AsSqlServer()
+					.QueryHint("OPTIMIZE FOR UNKNOWN");
 				"""));
 		}
 
@@ -254,8 +250,13 @@ namespace Tests.Analyzers
 		{
 			await Verify.VerifyAsync(Source(
 				"""
-				t.AsSqlServer().WithNoLock();
-				q.AsSqlServer().WithNoLockInScope().OptionRecompile();
+				t
+					.AsSqlServer()
+					.WithNoLock();
+				q
+					.AsSqlServer()
+					.WithNoLockInScope()
+					.OptionRecompile();
 				"""));
 		}
 
@@ -294,8 +295,6 @@ namespace Tests.Analyzers
 				#pragma warning restore L2DB1005
 				"""));
 		}
-
-		#endregion
 
 		[Test]
 		public void MessagePutsTheCodeFactFirstAndThePackagePathLast()
