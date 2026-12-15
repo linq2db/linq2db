@@ -10,14 +10,31 @@
 # 2. Refuse staged edits to the root AGENTS.md / CLAUDE.md trampolines. They are pointers
 #    into the corpus; the rules themselves are edited in .claude/. (Legitimate exception:
 #    adding a new always-loaded corpus file to CLAUDE.md's import list - use --no-verify.)
+#
+# Neither guard fires on what a merge brings: during a merge, a staged entry equal to a
+# merged parent's is that branch's version (master's, when syncing), not an edit made here.
 
 # No HEAD yet (brand-new repo) - nothing to compare against.
 git rev-parse --verify HEAD >/dev/null 2>&1 || exit 0
 
+merge_heads=$(git rev-parse --git-path MERGE_HEAD)
+
+# True when a merge is in progress and the index entry for $1 equals a merged parent's
+# (both absent counts: the merge takes that parent's deletion).
+from_merged_parent() {
+  [ -f "$merge_heads" ] || return 1
+  staged=$(git ls-files -s -- "$1" | awk '{print $2}')
+  while read -r parent || [ -n "$parent" ]; do
+    [ -n "$parent" ] || continue
+    [ "$staged" = "$(git rev-parse -q --verify "$parent:$1")" ] && return 0
+  done < "$merge_heads"
+  return 1
+}
+
 staged_link=$(git ls-files -s -- .claude | awk '{print $2}')
 head_link=$(git rev-parse -q --verify HEAD:.claude)
 
-if [ -n "$staged_link" ] && [ -n "$head_link" ] && [ "$staged_link" != "$head_link" ]; then
+if [ -n "$staged_link" ] && [ -n "$head_link" ] && [ "$staged_link" != "$head_link" ] && ! from_merged_parent .claude; then
   echo "pre-commit: refusing to commit a .claude submodule pointer bump." >&2
   echo "  The gitlink is a bootstrap pointer, not a version pin - corpus commits go to" >&2
   echo "  github.com/linq2db/agents (git -C .claude commit && git -C .claude push)." >&2
@@ -25,10 +42,12 @@ if [ -n "$staged_link" ] && [ -n "$head_link" ] && [ "$staged_link" != "$head_li
   exit 1
 fi
 
-if ! git diff --cached --quiet -- AGENTS.md CLAUDE.md; then
+for trampoline in AGENTS.md CLAUDE.md; do
+  git diff --cached --quiet -- "$trampoline" && continue
+  from_merged_parent "$trampoline" && continue
   echo "pre-commit: refusing to commit an edit to AGENTS.md / CLAUDE.md." >&2
   echo "  Those are trampolines into the corpus; edit .claude/AGENTS.md or .claude/CLAUDE.md." >&2
   echo "  Override intentionally with: git commit --no-verify" >&2
   exit 1
-fi
+done
 exit 0
