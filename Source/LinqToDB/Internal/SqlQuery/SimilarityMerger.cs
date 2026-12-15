@@ -88,9 +88,10 @@ namespace LinqToDB.Internal.SqlQuery
 			{
 				if (exprExpr1.Operator == exprExpr2.Operator
 				    && exprExpr1.Expr1.Equals(exprExpr2.Expr1, SqlExtensions.DefaultComparer)
-				    && exprExpr1.Expr2.Equals(exprExpr2.Expr2, SqlExtensions.DefaultComparer)
-				    && TryMergeUnknownAsValue(exprExpr1.UnknownAsValue, exprExpr2.UnknownAsValue, isLogicalOr, out var unknownAsValue))
+				    && exprExpr1.Expr2.Equals(exprExpr2.Expr2, SqlExtensions.DefaultComparer))
 				{
+					var unknownAsValue = MergeUnknownAsValue(exprExpr1.UnknownAsValue, exprExpr2.UnknownAsValue, isLogicalOr);
+
 					if (exprExpr1.NotNullableExpr1 != exprExpr2.NotNullableExpr1 || exprExpr1.NotNullableExpr2 != exprExpr2.NotNullableExpr2)
 					{
 						if (!isLogicalOr)
@@ -111,9 +112,10 @@ namespace LinqToDB.Internal.SqlQuery
 
 				if (SqlPredicate.ExprExpr.SwapOperator(exprExpr1.Operator) == exprExpr2.Operator
 				    && exprExpr1.Expr1.Equals(exprExpr2.Expr2, SqlExtensions.DefaultComparer)
-				    && exprExpr1.Expr2.Equals(exprExpr2.Expr1, SqlExtensions.DefaultComparer)
-				    && TryMergeUnknownAsValue(exprExpr1.UnknownAsValue, exprExpr2.UnknownAsValue, isLogicalOr, out unknownAsValue))
+				    && exprExpr1.Expr2.Equals(exprExpr2.Expr1, SqlExtensions.DefaultComparer))
 				{
+					var unknownAsValue = MergeUnknownAsValue(exprExpr1.UnknownAsValue, exprExpr2.UnknownAsValue, isLogicalOr);
+
 					if (exprExpr1.NotNullableExpr1 != exprExpr2.NotNullableExpr2 || exprExpr1.NotNullableExpr2 != exprExpr2.NotNullableExpr1)
 					{
 						if (!isLogicalOr)
@@ -156,23 +158,17 @@ namespace LinqToDB.Internal.SqlQuery
 		}
 
 		// The same comparison can carry different UNKNOWN replacements: A < B reads a NULL operand as false, the inverted
-		// !(A >= B) reads it as true. OR of the two is true for a NULL operand, AND is false.
-		static bool TryMergeUnknownAsValue(bool? unknownAsValue1, bool? unknownAsValue2, bool isLogicalOr, out bool? unknownAsValue)
+		// !(A >= B) reads it as true. They combine as in three-valued logic, where null keeps UNKNOWN: OR of the two is true
+		// for a NULL operand, AND is false.
+		static bool? MergeUnknownAsValue(bool? unknownAsValue1, bool? unknownAsValue2, bool isLogicalOr)
 		{
 			if (unknownAsValue1 == unknownAsValue2)
-			{
-				unknownAsValue = unknownAsValue1;
-				return true;
-			}
+				return unknownAsValue1;
 
-			if (unknownAsValue1 == null || unknownAsValue2 == null)
-			{
-				unknownAsValue = null;
-				return false;
-			}
+			if (isLogicalOr)
+				return unknownAsValue1 == true || unknownAsValue2 == true ? true : null;
 
-			unknownAsValue = isLogicalOr;
-			return true;
+			return unknownAsValue1 == false || unknownAsValue2 == false ? false : null;
 		}
 
 		public bool TryMerge(NullabilityContext nullabilityContext, bool isNestedPredicate, ISqlPredicate single, ISqlPredicate predicateFromList, bool isLogicalOr, out ISqlPredicate? mergedSinglePredicate,
