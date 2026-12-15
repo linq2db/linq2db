@@ -3646,6 +3646,70 @@ namespace Tests.Linq
 				.ShouldBe(["1=10:1,21:1,31:1,41:1", "2=20:1,21:2,32:1,42:1", "3=30:1,31:2,32:3,43:1", "4=40:1,41:2,42:3,43:4"]);
 		}
 
+		// A tables-in-scope hint above the key filter applies to the child table.
+		// The filter is built apart from the calls above it, so the hint's scope collects no table and WITH (NoLock) is lost.
+		[Test]
+		[ActiveIssue(6615, ErrorType = typeof(ShouldAssertException), ErrorMessage = "should match")]
+		public void Select_KeyedQuery_TablesInScopeHintAboveKeyFilter([IncludeDataSources(true, TestProvName.AllSqlServer)] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.KeyedQuery));
+
+			var result = db.Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					Ids = db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.AsSqlServer()
+						.WithNoLockInScope()
+						.Select(c => c.ChildID)
+						.ToList(),
+				})
+				.ToList();
+
+			result
+				.Select(r => r.ParentID + "=" + string.Join(",", r.Ids.OrderBy(i => i)))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(
+					Parent
+						.Select(p => p.ParentID + "=" + string.Join(",", Child.Where(c => c.ParentID == p.ParentID).Select(c => c.ChildID).OrderBy(i => i)))
+						.OrderBy(s => s, StringComparer.Ordinal));
+
+			GetCurrentBaselines().ShouldMatch(@"(?s).*\[Child\] \[\w+\] WITH \(NoLock\).*");
+		}
+
+		// DisableGuard above the key filter lets the grouping be projected, with the guard on.
+		// The GroupBy is built with the filter, apart from DisableGuard, so the guard stays on and throws.
+		[Test]
+		[ActiveIssue(6615, ErrorType = typeof(LinqToDBException), ErrorMessage = ErrorHelper.Error_GroupGuard)]
+		public void Select_KeyedQuery_DisableGuardAboveKeyFilter(
+			// The guard throws while the query is built, before any provider-specific step; measured on these.
+			[IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllPostgreSQL)] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.KeyedQuery).UseGuardGrouping(true));
+
+			var result = db.Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					Groups = db.Child
+						.GroupBy(c => c.ParentID)
+						.Where(g => g.Key == p.ParentID)
+						.DisableGuard()
+						.Select(g => new { g.Key, Items = g })
+						.ToList(),
+				})
+				.ToList();
+
+			result
+				.Select(r => r.ParentID + "=" + string.Join(",", r.Groups.SelectMany(g => g.Items).Select(c => c.ChildID).OrderBy(i => i)))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(
+					Parent
+						.Select(p => p.ParentID + "=" + string.Join(",", Child.Where(c => c.ParentID == p.ParentID).Select(c => c.ChildID).OrderBy(i => i)))
+						.OrderBy(s => s, StringComparer.Ordinal));
+		}
+
 #if NET8_0_OR_GREATER
 		// DistinctBy above the key filter keeps one row per parity for each parent.
 		// HANA's LATERAL only correlates to a base-table field, and the fallback correlates to the VALUES key set (linq2db#5940).
