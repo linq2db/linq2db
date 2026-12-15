@@ -3209,7 +3209,7 @@ namespace Tests.Linq
 		/// replayed build would read the wrong cell.
 		/// </summary>
 		// Compiled-query build identity, independent of the provider: SQLite runs it without a server.
-		[Test]
+		[Test, QueryCacheTest]
 		public void CompiledPivotKeysOnItsValueSet([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
 			using var db = GetDataContext(context);
