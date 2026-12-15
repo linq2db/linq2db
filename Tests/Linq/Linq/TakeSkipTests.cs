@@ -1499,7 +1499,8 @@ namespace Tests.Linq
 
 			check(run(query));
 
-			GetRenderCount().ShouldBe(renders, "the second execution rendered the command text again");
+			GetRenderCount()
+				.ShouldBe(renders, "the second execution rendered the command text again");
 		}
 
 		// Runs the query twice and checks that the second execution reuses the command built by the first.
@@ -1511,7 +1512,8 @@ namespace Tests.Linq
 
 			check(query.ToArray());
 
-			GetRenderCount().ShouldBe(renders, "the second execution rendered the command text again");
+			GetRenderCount()
+				.ShouldBe(renders, "the second execution rendered the command text again");
 		}
 
 		// A TAKE/SKIP taken from a variable must render its current value on every execution, whether it is
@@ -1844,7 +1846,8 @@ namespace Tests.Linq
 
 				// the counts of these two are constants of the query, so their commands are cached from the first run
 				if (i > 0)
-					GetRenderCount().ShouldBe(renders, "a constant TAKE/SKIP rendered the command text again");
+					GetRenderCount()
+						.ShouldBe(renders, "a constant TAKE/SKIP rendered the command text again");
 
 				var takeConstQuery = takeConst(db);
 
@@ -1862,7 +1865,8 @@ namespace Tests.Linq
 					.ShouldBe(expected.Skip(1).Take(2));
 
 				if (i > 0)
-					GetRenderCount().ShouldBe(renders, "a constant TAKE/SKIP rendered the command text again");
+					GetRenderCount()
+						.ShouldBe(renders, "a constant TAKE/SKIP rendered the command text again");
 
 				// a remote context marks the statement on the server, not the client's copy
 				if (db is DataConnection)
@@ -1935,6 +1939,8 @@ namespace Tests.Linq
 				.Single();
 		}
 
+		// Only SQL Server and Access list TakeHints.Percent in SqlProviderFlags.TakeHintsSupported; SQLite throws "TakeHints are Percent not supported by current database" (run on SQLite.MS),
+		// so the other providers are out. Access supports Percent but is out too: it cannot be run here to confirm this cache check on it.
 		[Test, QueryCacheTest]
 		public void ConstantTakeWithHintsReusesCommand([IncludeDataSources(TestProvName.AllSqlServer)] string context, [Values] bool parameterizeTakeSkip, [Values] bool inlineParameters)
 		{

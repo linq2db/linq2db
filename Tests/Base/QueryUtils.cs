@@ -112,12 +112,16 @@ namespace Tests
 			if (Query<T>.CacheMissCount != missCount)
 				throw new InvalidOperationException("The query is not in the query cache: it was not executed or has been evicted.");
 
-			return info.GetQueries().Single();
+			return info
+				.GetQueries()
+				.Single();
 		}
 
 		private static void InitParameters<T>(IExpressionQuery eq, Query<T> info, IQueryExpressions expressions)
 		{
-			eq.DataContext.GetQueryRunner(info, eq.DataContext, 0, expressions, null, null).GetSqlText();
+			eq.DataContext
+				.GetQueryRunner(info, eq.DataContext, 0, expressions, null, null)
+				.GetSqlText();
 		}
 
 		public static SelectQuery GetSelectQuery<T>(this IQueryable<T> query)
