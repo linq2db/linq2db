@@ -252,7 +252,9 @@ namespace Tests.Linq
 
 				db.CreateTable<QuotedNameTable>(tableOptions : TableOptions.CreateIfNotExists);
 
-				db.GetTable<QuotedNameTable>().Count().ShouldBe(1);
+				db.GetTable<QuotedNameTable>()
+					.Count()
+					.ShouldBe(1);
 			}
 			finally
 			{
