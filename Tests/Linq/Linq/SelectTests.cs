@@ -2926,7 +2926,21 @@ namespace Tests.Linq
 					IsFirst  = account.ChildID == error.ParentID * 10 + 1 ? 1 : 0,
 				};
 
+			// keywords of the server's parser that the IBM keyword list does not name
+			var parserKeywords =
+				from dbmoney in db.Parent
+				join import     in db.Parent on dbmoney.ParentID    equals import.ParentID
+				join invisible  in db.Parent on import.ParentID     equals invisible.ParentID
+				join partitions in db.Parent on invisible.ParentID  equals partitions.ParentID
+				join replcheck  in db.Parent on partitions.ParentID equals replcheck.ParentID
+				join respect    in db.Parent on replcheck.ParentID  equals respect.ParentID
+				join small      in db.Parent on respect.ParentID    equals small.ParentID
+				join unwind     in db.Parent on small.ParentID      equals unwind.ParentID
+				join visible    in db.Parent on unwind.ParentID     equals visible.ParentID
+				select new { dbmoney.ParentID, visible.Value1 };
+
 			AssertQuery(query);
+			AssertQuery(parserKeywords);
 		}
 	}
 }

@@ -138,28 +138,29 @@ namespace LinqToDB.Internal.DataProvider.Informix
 		}
 
 		// Keywords that Informix rejects as an unquoted table alias, but accepts as a column name. Only the alias is quoted:
-		// a quoted column name is case-sensitive and does not match a column created without quotes.
+		// a quoted column name is case-sensitive and does not match a column created without quotes. Found by trying every
+		// word of the IBM keyword list and of the server parser's keyword table as an alias on Informix 15.
 		static readonly HashSet<string> _tableAliasKeywords = new (StringComparer.OrdinalIgnoreCase)
 		{
 			"access_method", "account", "address", "alignment", "all_rows", "ansi", "append", "attach", "attributes",
 			"authentication", "authid", "authorized", "auto", "avoid_execute", "based", "bigserial", "buckets", "buffered",
 			"byte", "cannothash", "client", "collection", "commutator", "component", "components", "compressed",
-			"connect_by_root", "context", "costfunc", "crcols", "datafiles", "dataskip", "datetime", "dbdate", "dbpassword",
-			"dbsecadm", "debug", "decrypt_binary", "decrypt_char", "define", "deluxe", "detach", "directives", "dirty",
-			"disabled", "discard", "distributions", "document", "elif", "enabled", "encrypt_aes", "encrypt_tdes", "encryption",
-			"environment", "erkey", "error", "exemption", "explicit", "express", "expression", "fillfactor", "filtering",
-			"first_rows", "following", "foreach", "format", "fraction", "fragment", "fragments", "gethint", "grid",
-			"handlesnulls", "hash", "high", "hint", "home", "idslbacrules", "informix", "init", "int8", "integ", "internal",
-			"internallength", "iterator", "keep", "label", "let", "list", "listing", "locks", "log", "low", "matched", "matches",
-			"maxerrors", "maxlen", "medium", "memory_resident", "moderate", "money", "name", "negator", "nlscase",
-			"non_resident", "notemplatearg", "novalidate", "nulls", "numrows", "nvarchar", "opaque", "opclass", "optimization",
-			"override", "page", "parallelizable", "passedbyvalue", "password", "pdqpriority", "percall_cost", "policy",
-			"preceding", "properties", "put", "recordend", "rejectfile", "remainder", "replication", "resolution", "restart",
-			"resume", "retain", "returning", "robin", "rolling", "root", "round", "rowids", "sameas", "sampling", "save",
-			"secondary", "secured", "selconst", "selfunc", "serial", "serial8", "setsessionauth", "siblings", "smallfloat",
-			"stability", "stack", "standard", "statchange", "statlevel", "step", "strategies", "support", "text", "trace",
-			"transition", "unbounded", "units", "unlock", "upon", "variant", "vercols", "violations", "wait", "warning",
-			"xadatasource",
+			"connect_by_root", "context", "costfunc", "crcols", "datafiles", "dataskip", "datetime", "dbdate", "dbmoney",
+			"dbpassword", "dbsecadm", "debug", "decrypt_binary", "decrypt_char", "define", "deluxe", "detach", "directives",
+			"dirty", "disabled", "discard", "distributions", "document", "elif", "enabled", "encrypt_aes", "encrypt_tdes",
+			"encryption", "environment", "erkey", "error", "exemption", "explicit", "express", "expression", "fillfactor",
+			"filtering", "first_rows", "following", "foreach", "format", "fraction", "fragment", "fragments", "gethint", "grid",
+			"handlesnulls", "hash", "high", "hint", "home", "idslbacrules", "import", "informix", "init", "int8", "integ",
+			"internal", "internallength", "invisible", "iterator", "keep", "label", "let", "list", "listing", "locks", "log",
+			"low", "matched", "matches", "maxerrors", "maxlen", "medium", "memory_resident", "moderate", "money", "name",
+			"negator", "nlscase", "non_resident", "notemplatearg", "novalidate", "nulls", "numrows", "nvarchar", "opaque",
+			"opclass", "optimization", "override", "page", "parallelizable", "partitions", "passedbyvalue", "password",
+			"pdqpriority", "percall_cost", "policy", "preceding", "properties", "put", "recordend", "rejectfile", "remainder",
+			"replcheck", "replication", "resolution", "respect", "restart", "resume", "retain", "returning", "robin", "rolling",
+			"root", "round", "rowids", "sameas", "sampling", "save", "secondary", "secured", "selconst", "selfunc", "serial",
+			"serial8", "setsessionauth", "siblings", "small", "smallfloat", "stability", "stack", "standard", "statchange",
+			"statlevel", "step", "strategies", "support", "text", "trace", "transition", "unbounded", "units", "unlock",
+			"unwind", "upon", "variant", "vercols", "violations", "visible", "wait", "warning", "xadatasource",
 		};
 
 		/// <summary>
