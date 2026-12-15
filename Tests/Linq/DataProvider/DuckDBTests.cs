@@ -17,7 +17,7 @@ namespace Tests.DataProvider
 	{
 		const string NonInnerCorrelatedJoinError = "Not implemented Error: Non-inner join on correlated columns not supported";
 
-		// DuckDB's own rewrite: an UPDATE setter whose correlated LEFT JOIN DuckDB refused.
+		// The DuckDB rewrite: an UPDATE setter whose correlated LEFT JOIN DuckDB refused.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6637")]
 		public void CorrelatedLeftJoinInUpdateSetter([IncludeDataSources(true, TestProvName.AllDuckDB)] string context)
 		{
@@ -55,7 +55,7 @@ namespace Tests.DataProvider
 				.ShouldBe(expected);
 		}
 
-		// DuckDB's own rewrite: EXISTS and IN over a correlated LEFT JOIN, both refused by DuckDB.
+		// The DuckDB rewrite: EXISTS and IN over a correlated LEFT JOIN, both refused by DuckDB.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6637")]
 		public void CorrelatedLeftJoinInExpressionSubquery([IncludeDataSources(true, TestProvName.AllDuckDB)] string context)
 		{
@@ -82,7 +82,7 @@ namespace Tests.DataProvider
 			AssertQuery(contains);
 		}
 
-		// DuckDB's own rewrite: only the outer-reading conjunct moves, the one reading no outer column stays in ON.
+		// The DuckDB rewrite: only the outer-reading conjunct moves, the one reading no outer column stays in ON.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6637")]
 		public void CorrelatedLeftJoinKeepsLocalCondition([IncludeDataSources(true, TestProvName.AllDuckDB)] string context)
 		{
@@ -106,7 +106,7 @@ namespace Tests.DataProvider
 			AssertQuery(query);
 		}
 
-		// DuckDB's own rewrite: a conjunct reading only the outer query, which DuckDB refused in ON.
+		// The DuckDB rewrite: a conjunct reading only the outer query, which DuckDB refused in ON.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6637")]
 		public void CorrelatedLeftJoinOuterOnlyCondition([IncludeDataSources(true, TestProvName.AllDuckDB)] string context)
 		{
@@ -128,7 +128,7 @@ namespace Tests.DataProvider
 			AssertQuery(query);
 		}
 
-		// DuckDB's own rewrite: a conjunct reading the left side and the outer query moves, DuckDB binds it as an implicit LATERAL.
+		// The DuckDB rewrite: a conjunct reading the left side and the outer query moves, DuckDB binds it as an implicit LATERAL.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6637")]
 		public void CorrelatedLeftJoinReadingLeftAndOuterCondition([IncludeDataSources(true, TestProvName.AllDuckDB)] string context)
 		{
@@ -150,7 +150,7 @@ namespace Tests.DataProvider
 			AssertQuery(query);
 		}
 
-		// DuckDB's own rewrite, with a derived query as the left side the moved conjunct reads.
+		// The DuckDB rewrite, with a derived query as the left side the moved conjunct reads.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6637")]
 		public void CorrelatedLeftJoinReadingDerivedLeftSide([IncludeDataSources(true, TestProvName.AllDuckDB)] string context)
 		{
@@ -191,7 +191,7 @@ namespace Tests.DataProvider
 			[Column]     public int  V  { get; set; }
 		}
 
-		// DuckDB's own rewrite: a moved comparison of nullable keys still matches NULL to NULL.
+		// The DuckDB rewrite: a moved comparison of nullable keys still matches NULL to NULL.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6637")]
 		public void CorrelatedLeftJoinMovedComparisonKeepsNullMatch([IncludeDataSources(true, TestProvName.AllDuckDB)] string context)
 		{
@@ -227,7 +227,7 @@ namespace Tests.DataProvider
 			AssertQuery(query);
 		}
 
-		// DuckDB's own rewrite: a correlated LEFT JOIN inside a LATERAL body, which DuckDB refused.
+		// The DuckDB rewrite: a correlated LEFT JOIN inside a LATERAL body, which DuckDB refused.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6637")]
 		public void CorrelatedLeftJoinInLateralBody([IncludeDataSources(true, TestProvName.AllDuckDB)] string context)
 		{
@@ -255,7 +255,7 @@ namespace Tests.DataProvider
 			AssertQuery(query);
 		}
 
-		// DuckDB's own rewrite, with a derived query as the joined source.
+		// The DuckDB rewrite, with a derived query as the joined source.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6637")]
 		public void CorrelatedLeftJoinOverDerivedSource([IncludeDataSources(true, TestProvName.AllDuckDB)] string context)
 		{
@@ -281,7 +281,7 @@ namespace Tests.DataProvider
 			AssertQuery(query);
 		}
 
-		// DuckDB's own rewrite, with a CTE as the joined source.
+		// The DuckDB rewrite, with a CTE as the joined source.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6637")]
 		public void CorrelatedLeftJoinOverCteSource([IncludeDataSources(true, TestProvName.AllDuckDB)] string context)
 		{
@@ -307,7 +307,7 @@ namespace Tests.DataProvider
 			AssertQuery(query);
 		}
 
-		// DuckDB's own rewrite: the wrapper reads no column and renders SELECT * over its source.
+		// The DuckDB rewrite: the wrapper reads no column and renders SELECT * over its source.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6637")]
 		public void CorrelatedLeftJoinWithNoReadColumn([IncludeDataSources(true, TestProvName.AllDuckDB)] string context)
 		{
@@ -326,7 +326,7 @@ namespace Tests.DataProvider
 			AssertQuery(query);
 		}
 
-		// DuckDB's own rewrite: the moved conjunct reads two outer query levels.
+		// The DuckDB rewrite: the moved conjunct reads two outer query levels.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6637")]
 		public void CorrelatedLeftJoinReadingTwoOuterLevels([IncludeDataSources(true, TestProvName.AllDuckDB)] string context)
 		{
@@ -352,7 +352,7 @@ namespace Tests.DataProvider
 			AssertQuery(query);
 		}
 
-		// DuckDB's own rewrite, inside each leg of a Concat.
+		// The DuckDB rewrite, inside each leg of a Concat.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6637")]
 		public void CorrelatedLeftJoinInSetOperationLeg([IncludeDataSources(true, TestProvName.AllDuckDB)] string context)
 		{
@@ -378,7 +378,7 @@ namespace Tests.DataProvider
 			AssertQuery(query);
 		}
 
-		// DuckDB's own rewrite: a DELETE filtered through a correlated LEFT JOIN, which DuckDB refused.
+		// The DuckDB rewrite: a DELETE filtered through a correlated LEFT JOIN, which DuckDB refused.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6637")]
 		public void CorrelatedLeftJoinInDelete([IncludeDataSources(true, TestProvName.AllDuckDB)] string context)
 		{
@@ -407,7 +407,7 @@ namespace Tests.DataProvider
 				.ShouldBe(expected);
 		}
 
-		// DuckDB's own rewrite: an INSERT ... SELECT value read through a correlated LEFT JOIN, which DuckDB refused.
+		// The DuckDB rewrite: an INSERT ... SELECT value read through a correlated LEFT JOIN, which DuckDB refused.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6637")]
 		public void CorrelatedLeftJoinInInsertSelect([IncludeDataSources(true, TestProvName.AllDuckDB)] string context)
 		{
@@ -447,7 +447,7 @@ namespace Tests.DataProvider
 				.ShouldBe(expected);
 		}
 
-		// DuckDB's own rewrite: the joined side's nested INNER join stays on the wrapper.
+		// The DuckDB rewrite: the joined side's nested INNER join stays on the wrapper.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6637")]
 		public void CorrelatedLeftJoinWithNestedInnerJoin([IncludeDataSources(true, TestProvName.AllDuckDB)] string context)
 		{
@@ -475,7 +475,7 @@ namespace Tests.DataProvider
 			AssertQuery(query);
 		}
 
-		// DuckDB's own rewrite: a moved unit reads the left side while the joined side carries a nested INNER join.
+		// The DuckDB rewrite: a moved unit reads the left side while the joined side carries a nested INNER join.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6637")]
 		public void CorrelatedLeftJoinReadingLeftWithNestedInnerJoin([IncludeDataSources(true, TestProvName.AllDuckDB)] string context)
 		{
@@ -503,7 +503,7 @@ namespace Tests.DataProvider
 			AssertQuery(query);
 		}
 
-		// DuckDB's own rewrite: the second LEFT JOIN's moved OR reads the first join's source, which the same pass wrapped.
+		// The DuckDB rewrite: the second LEFT JOIN's moved OR reads the first join's source, which the same pass wrapped.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6637")]
 		public void CorrelatedLeftJoinReadingEarlierWrappedSource([IncludeDataSources(true, TestProvName.AllDuckDB)] string context)
 		{
@@ -526,7 +526,7 @@ namespace Tests.DataProvider
 			AssertQuery(query);
 		}
 
-		// DuckDB's own rewrite: an OR condition reading the outer query moves whole.
+		// The DuckDB rewrite: an OR condition reading the outer query moves whole.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6637")]
 		public void CorrelatedLeftJoinOrConditionMovesWhole([IncludeDataSources(true, TestProvName.AllDuckDB)] string context)
 		{
@@ -629,7 +629,7 @@ namespace Tests.DataProvider
 			query.ToList();
 		}
 
-		// DuckDB's own rewrite: an OR reading the left side and the outer query moves whole into an implicit LATERAL.
+		// The DuckDB rewrite: an OR reading the left side and the outer query moves whole into an implicit LATERAL.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6637")]
 		public void CorrelatedLeftJoinOrReadingLeftAndOuter([IncludeDataSources(true, TestProvName.AllDuckDB)] string context)
 		{
