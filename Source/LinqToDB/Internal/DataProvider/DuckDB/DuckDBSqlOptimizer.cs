@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 
+using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.SqlProvider;
 using LinqToDB.Internal.SqlQuery;
@@ -25,6 +26,7 @@ namespace LinqToDB.Internal.DataProvider.DuckDB
 			statement = MoveOuterReferencesOutOfJoinConditions(statement);
 
 			statement = TuneParameters(statement);
+			statement = CastTimestampValuesOfBetween(statement, mappingSchema);
 
 			return statement;
 		}
@@ -117,6 +119,54 @@ namespace LinqToDB.Internal.DataProvider.DuckDB
 			join.Table.Source = subQuery;
 
 			return true;
+		}
+
+		// DuckDB types a parameter value of BETWEEN by a date bound beside it, dropping its time, and binds a parameter its uses
+		// type differently as text, which fails. Such a value is cast to its own type wherever the statement uses it.
+		static SqlStatement CastTimestampValuesOfBetween(SqlStatement statement, MappingSchema mappingSchema)
+		{
+			var values = new HashSet<SqlParameter>(Utils.ObjectReferenceEqualityComparer<SqlParameter>.Default);
+
+			statement.VisitAll((values, mappingSchema), static (context, e) =>
+			{
+				if (e is SqlPredicate.Between between && QueryHelper.IsTimestampParameterBesideDate(between, context.mappingSchema))
+					context.values.Add((SqlParameter)QueryHelper.UnwrapNullablity(between.Expr1));
+			});
+
+			if (values.Count == 0)
+				return statement;
+
+			return (SqlStatement)new CastParametersVisitor(values, mappingSchema).ProcessElement(statement);
+		}
+
+		sealed class CastParametersVisitor(HashSet<SqlParameter> parameters, MappingSchema mappingSchema) : SqlQueryVisitor(VisitMode.Modify, null)
+		{
+			protected internal override IQueryElement VisitSqlParameter(SqlParameter sqlParameter)
+			{
+				return parameters.Contains(sqlParameter) ? Cast(sqlParameter) : base.VisitSqlParameter(sqlParameter);
+			}
+
+			// The nodes below keep their parameter in a SqlParameter-typed field, which a cast does not fit: a marked one
+			// is replaced by the cast, and an inlined one is rendered as a literal.
+			protected internal override IQueryElement VisitSqlParameterCastExpression(SqlParameterCastExpression element)
+			{
+				return parameters.Contains(element.Parameter) ? Cast(element.Parameter) : element;
+			}
+
+			protected internal override IQueryElement VisitSqlInlinedSqlExpression(SqlInlinedSqlExpression element)
+			{
+				return element;
+			}
+
+			protected internal override IQueryElement VisitSqlInlinedToSqlExpression(SqlInlinedToSqlExpression element)
+			{
+				return element;
+			}
+
+			SqlCastExpression Cast(SqlParameter parameter)
+			{
+				return new SqlCastExpression(parameter, QueryHelper.GetDbDataType(parameter, mappingSchema), null, isMandatory: true);
+			}
 		}
 
 		public override SqlStatement TransformStatement(SqlStatement statement, DataOptions dataOptions, MappingSchema mappingSchema)
