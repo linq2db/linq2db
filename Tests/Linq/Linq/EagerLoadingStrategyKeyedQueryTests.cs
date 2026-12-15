@@ -3647,9 +3647,8 @@ namespace Tests.Linq
 		}
 
 		// A tables-in-scope hint above the key filter applies to the child table.
-		// The filter is built apart from the calls above it, so the hint's scope collects no table and WITH (NoLock) is lost.
+		// Such a chain takes the VALUES join: built apart from the filter, the hint's scope would collect no table.
 		[Test]
-		[ActiveIssue(6615, ErrorType = typeof(ShouldAssertException), ErrorMessage = "should match")]
 		public void Select_KeyedQuery_TablesInScopeHintAboveKeyFilter([IncludeDataSources(true, TestProvName.AllSqlServer)] string context)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.KeyedQuery));
@@ -3679,9 +3678,8 @@ namespace Tests.Linq
 		}
 
 		// DisableGuard above the key filter lets the grouping be projected, with the guard on.
-		// The GroupBy is built with the filter, apart from DisableGuard, so the guard stays on and throws.
+		// Such a chain takes the VALUES join: built apart from DisableGuard, the GroupBy would keep the guard on.
 		[Test]
-		[ActiveIssue(6615, ErrorType = typeof(LinqToDBException), ErrorMessage = ErrorHelper.Error_GroupGuard)]
 		public void Select_KeyedQuery_DisableGuardAboveKeyFilter(
 			// The guard throws while the query is built, before any provider-specific step; measured on these.
 			[IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllPostgreSQL)] string context)
@@ -3884,8 +3882,7 @@ namespace Tests.Linq
 					Counts = tc
 						.Where(c => c.ParentId == p.Id)
 						.TagQuery("refused-chain")
-						.GroupBy(c => c.ParentId)
-						.Select(g => g.Count())
+						.Select(c => Sql.Window.RowNumber(w => w.OrderBy(c.Id)))
 						.ToList(),
 				})
 				.ToList();
@@ -3897,21 +3894,20 @@ namespace Tests.Linq
 					Counts = tc
 						.Where(c => c.ParentId == p.Id && c.Id >= p.Id)
 						.TagQuery("untried-chain")
-						.GroupBy(c => c.ParentId)
-						.Select(g => g.Count())
+						.Select(c => Sql.Window.RowNumber(w => w.OrderBy(c.Id)))
 						.ToList(),
 				})
 				.ToList();
 
 			refused
-				.Select(r => FormatParent(r.Id, FormatIds(r.Counts)))
+				.Select(r => FormatParent(r.Id, FormatIds(r.Counts.Select(n => (int)n))))
 				.OrderBy(s => s, StringComparer.Ordinal)
-				.ShouldBe(["1=1", "2=2", "3=3", "4=4"]);
+				.ShouldBe(["1=1", "2=1+2", "3=1+2+3", "4=1+2+3+4"]);
 
 			untried
-				.Select(r => FormatParent(r.Id, FormatIds(r.Counts)))
+				.Select(r => FormatParent(r.Id, FormatIds(r.Counts.Select(n => (int)n))))
 				.OrderBy(s => s, StringComparer.Ordinal)
-				.ShouldBe(["1=1", "2=2", "3=3", "4=4"]);
+				.ShouldBe(["1=1", "2=1+2", "3=1+2+3", "4=1+2+3+4"]);
 
 			var untriedCount = CountOccurrences(collector.Commands, "untried-chain");
 
@@ -3940,10 +3936,9 @@ namespace Tests.Linq
 				{
 					p.Id,
 					Counts = tc
-						.Where(c => c.ParentId == p.Id)
 						.QueryHint(SqlServerHints.Query.Recompile)
-						.GroupBy(c => c.ParentId)
-						.Select(g => g.Count())
+						.Where(c => c.ParentId == p.Id)
+						.Select(c => Sql.Window.RowNumber(w => w.OrderBy(c.Id)))
 						.ToList(),
 				})
 				.ToList();
@@ -3957,10 +3952,9 @@ namespace Tests.Linq
 				{
 					p.Id,
 					Counts = tc
-						.Where(c => c.ParentId == p.Id && c.Id >= p.Id)
 						.QueryHint(SqlServerHints.Query.Recompile)
-						.GroupBy(c => c.ParentId)
-						.Select(g => g.Count())
+						.Where(c => c.ParentId == p.Id && c.Id >= p.Id)
+						.Select(c => Sql.Window.RowNumber(w => w.OrderBy(c.Id)))
 						.ToList(),
 				})
 				.ToList();
@@ -4347,6 +4341,28 @@ namespace Tests.Linq
 				.Select(r => FormatParent(r.Id, FormatIds(r.Ids)))
 				.OrderBy(s => s, StringComparer.Ordinal)
 				.ShouldBe(["1=10", "2=20+21", "3=30+31+32", "4=40+41+42+43"]);
+		}
+
+		// The same for a CTE over an association: its body holds the association's parent predicate.
+		[Test]
+		public void Select_AsCteAboveAssociationThrows(
+			[CteContextSource] string context,
+			[Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			var query = db.Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					Ids = p.Children
+						.AsQueryable()
+						.AsCte()
+						.Select(c => c.ChildID)
+						.ToList(),
+				});
+
+			Assert.That(() => query.ToList(), Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Error_Cte_OuterReference));
 		}
 
 		// The parent is read only in the projection of the CTE body.

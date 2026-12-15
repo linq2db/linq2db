@@ -643,7 +643,7 @@ namespace LinqToDB.Internal.Linq.Builder
 		/// in that query; the rest of the chain is built over it unchanged; and the last step projects
 		/// <c>KeyDetailEnvelope(fk, detail)</c>, where the FK column is lifted from the filter's query.
 		/// Returns <see langword="null"/> when the filter is not on the chain itself, is not a top-level conjunct,
-		/// a CTE sits above the filter, or a query between the filter and the result fails <see cref="CanCarryKeyColumn"/>.
+		/// a call above the filter is not one of <see cref="IsStatelessAboveKeyFilter"/>, or a query between the filter and the result fails <see cref="CanCarryKeyColumn"/>.
 		/// </summary>
 		IBuildContext? BuildKeyColumnDetailSequence(
 			Expression sequence,
@@ -697,12 +697,13 @@ namespace LinqToDB.Internal.Linq.Builder
 					}
 					else
 					{
-						// A CTE takes its source as a separate query, so the key column cannot be lifted through it.
-						if (call.Method.Name is nameof(LinqExtensions.AsCte) or "AsCteInternal")
-							return null;
-
+						// The filter is built apart from the calls above it. A call whose builder keeps state for the
+						// sequence below it (a tables-in-scope hint, DisableGuard) would lose it for the filter's tables,
+						// and a CTE takes its source as a separate query. Only the calls known to keep none pass.
 						if (IsTranslationModifierScope(call))
 							(scopes ??= []).Add(call);
+						else if (!IsStatelessAboveKeyFilter(call))
+							return null;
 
 						current = call.Arguments[0];
 					}
@@ -809,6 +810,40 @@ namespace LinqToDB.Internal.Linq.Builder
 					or nameof(LinqExtensions.WithUnionLoadStrategy)
 					or nameof(LinqExtensions.WithSeparateLoadStrategy)
 					or nameof(LinqExtensions.WithKeyedLoadStrategy);
+		}
+
+		/// <summary>
+		/// Returns <see langword="true"/> for a call whose builder keeps no builder state for the sequence below it,
+		/// so the sequence can be built apart from the call.
+		/// </summary>
+		static bool IsStatelessAboveKeyFilter(MethodCallExpression call)
+		{
+			// An association's nested collections reach the chain as this internal form of LoadWith.
+			if (call.IsSameGenericMethod(Methods.LinqToDB.LoadWithInternal))
+				return true;
+
+			var declaringType = call.Method.DeclaringType;
+
+			if (declaringType != typeof(Queryable) && declaringType != typeof(Enumerable) && declaringType != typeof(LinqExtensions))
+				return false;
+
+			return call.IsOrderByMethodName
+				|| call.Method.Name is nameof(Queryable.Select)
+					or nameof(Queryable.Where)
+					or nameof(Queryable.Distinct)
+					or nameof(Queryable.SelectMany)
+					or nameof(Queryable.Join)
+					or nameof(Queryable.GroupJoin)
+					or nameof(LinqExtensions.InnerJoin)
+					or nameof(LinqExtensions.LeftJoin)
+					or nameof(LinqExtensions.RightJoin)
+					or nameof(LinqExtensions.FullJoin)
+					or nameof(LinqExtensions.CrossJoin)
+					or nameof(Queryable.DefaultIfEmpty)
+					or nameof(LinqExtensions.LoadWith)
+					or nameof(LinqExtensions.ThenLoad)
+					or nameof(LinqExtensions.AsSubQuery)
+					or nameof(LinqExtensions.TagQuery);
 		}
 
 		/// <summary>
