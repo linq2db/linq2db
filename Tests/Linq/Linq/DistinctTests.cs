@@ -711,16 +711,13 @@ namespace Tests.Linq
 			rows[0].Id.ShouldBe(1);
 		}
 
-		// The update reads the DISTINCT sub-query. ClickHouse has no UPDATE from a sub-query, and the DISTINCT one is not
-		// put into its ALTER TABLE ... UPDATE. Access does not update through a join with a DISTINCT sub-query. YDB
+		// The update reads the DISTINCT sub-query. Access does not update through a join with a DISTINCT sub-query. YDB
 		// would need it correlated.
 		[Test]
 		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllYdb], ErrorMessage = ErrorHelper.Error_Correlated_Subqueries)]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = "Operation must use an updateable query")]
 		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = "Operation must use an updateable query")]
-		[ThrowsForProvider("ClickHouse.Driver.ClickHouseServerException", ProviderName.ClickHouseDriver, ErrorMessage = "Expected one of: token, Equals")]
-		[ThrowsForProvider("MySqlConnector.MySqlException", ProviderName.ClickHouseMySql, ErrorMessage = "Expected one of: token, Equals")]
-		[ThrowsForProvider("Octonica.ClickHouseClient.Exceptions.ClickHouseServerException", ProviderName.ClickHouseOctonica, ErrorMessage = "Expected one of: token, Equals")]
+		[ActiveIssue(6641, Configuration = TestProvName.AllClickHouse, ErrorMessage = "Expected one of: token, Equals")]
 		public void DistinctBeforeUpdate([DataSources] string context)
 		{
 			using var db    = GetDataContext(context);
@@ -2127,13 +2124,13 @@ namespace Tests.Linq
 				.ShouldBe(Parent.Count());
 
 			// The columns an eager load reads stay DISTINCT columns when a later Select drops the collection.
-			AreEqual(
-				Parent
-					.Select(p => p.Value1),
+			AssertQuery(
 				db.Parent
+					.LoadWith(p => p.Children) // for AssertQuery
 					.Select(p => new { p.Value1, Kids = p.Children.Select(c => c.ChildID).ToList() })
 					.Distinct()
-					.Select(x => x.Value1));
+					.Select(x => x.Value1),
+				EqualityComparer<int?>.Default);
 		}
 
 		[Test]

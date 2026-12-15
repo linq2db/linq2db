@@ -187,6 +187,18 @@ namespace LinqToDB.Internal.Linq.Builder
 				case SqlAdjustTypeExpression adjustType:
 					return WalkRow(builder, adjustType.Expression, rowColumns, collect);
 
+				// A checked read is the column it reads.
+				case MarkerExpression { MarkerType: MarkerType.CheckedRead } checkedRead:
+				{
+					if (collect)
+					{
+						foreach (var placeholder in ExpressionBuilder.CollectDistinctPlaceholders(checkedRead.InnerExpression, false))
+							rowColumns.Add(placeholder.Sql);
+					}
+
+					return null;
+				}
+
 				case MarkerExpression marker:
 					return WalkRow(builder, marker.InnerExpression, rowColumns, collect);
 

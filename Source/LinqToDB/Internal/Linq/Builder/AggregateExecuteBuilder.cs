@@ -254,9 +254,9 @@ namespace LinqToDB.Internal.Linq.Builder
 
 				Expression result;
 
-				if (flags.IsExpression() && !flags.IsForSetProjection() && MaterializationCheck != null)
+				if (flags.IsExpression() && MaterializationCheck != null)
 				{
-					result = MaterializationCheck(Placeholder);
+					result = new MarkerExpression(MaterializationCheck(Placeholder), MarkerType.CheckedRead);
 				}
 				else
 				{
