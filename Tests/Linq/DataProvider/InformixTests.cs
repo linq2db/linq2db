@@ -697,8 +697,8 @@ namespace Tests.DataProvider
 			[Column]     public int? N      { get; set; }
 		}
 
-		[ActiveIssue(6397, Configuration = TestProvName.AllInformix, SkipForLinqService = true, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "ERROR [42000]",
-			Details = "The parameter below Nvl is inlined without its value; a remote context passes; the local client hides the server text, so the pin is the SQLSTATE; measured on Informix.DB2")]
+		[ActiveIssue(6397, Configuration = TestProvName.AllInformix, Platforms = TestPlatform.Linux, SkipForLinqService = true, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "A syntax error has occurred",
+			Details = "The parameter below Nvl is inlined without its value; a remote context passes; measured on CI: Informix.DB2 on Linux, where the client reports the server text")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6397")]
 		// Informix: every parameter below a coalesce is inlined (Nvl) but IsParameterDependedElement does not declare it; SQLite is the control
 		public void ParameterBelowNvlInSubquery([IncludeDataSources(true, TestProvName.AllInformix, TestProvName.AllSQLiteBase)] string context)

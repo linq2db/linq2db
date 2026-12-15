@@ -534,8 +534,8 @@ namespace Tests.Linq
 			[Column(DataType = DataType.DateTime)] public DateTime Value { get; set; }
 		}
 
-		[ActiveIssue(6071, Configuration = TestProvName.AllInformix, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "IX000",
-			Details = "The text to date-time conversion fails; the local client hides the server text, so the pin is the SQLSTATE; measured on Informix.DB2")]
+		[ActiveIssue(6071, Configuration = TestProvName.AllInformix, Platforms = TestPlatform.Linux, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "A field in a datetime or interval value is incorrect",
+			Details = "The text to date-time conversion fails with a datetime field error; measured on CI: Informix.DB2 on Linux, where the client reports the server text")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6071")]
 		// Informix: a cast of text to DateTime2 takes the '%Y-%m-%d %H:%M:%S' To_Date branch, which cannot read the fraction its own To_Char writes; DuckDB is the control
 		public void DateTimeConvertedThroughTextKeepsValue([IncludeDataSources(true, TestProvName.AllInformix, TestProvName.AllDuckDB)] string context)
