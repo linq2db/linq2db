@@ -4825,23 +4825,9 @@ namespace Tests.Linq
 			result.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
 		}
 
-		[ActiveIssue(6513, Configuration = ProviderName.SQLiteMS, ErrorTypeName = "Microsoft.Data.Sqlite.SqliteException", ErrorMessage = "misuse of window function ROW_NUMBER()",
-			Details = "CteUnion row number nests ROW_NUMBER() inside ROW_NUMBER(); measured on SQLite.MS")]
-		[ActiveIssue(6513, Configuration = TestProvName.AllSQLiteClassic, ErrorTypeName = "System.Data.SQLite.SQLiteException", ErrorMessage = "misuse of window function ROW_NUMBER()",
-			Details = "CteUnion row number nests ROW_NUMBER() inside ROW_NUMBER(); measured on SQLite.Classic, MiniProfiler variants CI-only")]
-		[ActiveIssue(6513, Configuration = TestProvName.AllPostgreSQL93Plus, ErrorTypeName = "Npgsql.PostgresException", ErrorMessage = "42P20: window functions are not allowed in window definitions",
-			Details = "CteUnion row number nests ROW_NUMBER() inside ROW_NUMBER(); measured on PostgreSQL 18, other versions CI-only")]
-		[ActiveIssue(6513, Configuration = ProviderName.PostgreSQL92, ErrorTypeName = "Npgsql.PostgresException", ErrorMessage = "42P20: window functions not allowed in window definition",
-			Details = "CteUnion row number nests ROW_NUMBER() inside ROW_NUMBER(); PostgreSQL 9.2 words the error differently; measured on CI: PostgreSQL.9.2")]
-		[ActiveIssue(6513, Configuration = ProviderName.SqlServer2022, ErrorTypeName = "System.Data.SqlClient.SqlException", ErrorMessage = "Windowed functions cannot be used in the context of another windowed function",
-			Details = "CteUnion row number nests ROW_NUMBER() inside ROW_NUMBER(); measured on SqlServer.2022")]
-		[ActiveIssue(6513, Configuration = TestProvName.SqlServer2022MS, ErrorTypeName = "Microsoft.Data.SqlClient.SqlException", ErrorMessage = "Windowed functions cannot be used in the context of another windowed function",
-			Details = "CteUnion row number nests ROW_NUMBER() inside ROW_NUMBER(); CI-only, same server as the measured SqlServer.2022")]
-		[ActiveIssue(6513, Configuration = ProviderName.DuckDB, ErrorTypeName = "DuckDB.NET.Data.DuckDBException", ErrorMessage = "window functions are not allowed in window definitions",
-			Details = "CteUnion row number nests ROW_NUMBER() inside ROW_NUMBER(); measured on DuckDB")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6513")]
 		public void CteUnionEagerKeyedByWindowValue(
-			// SQLite, PostgreSQL, SQL Server 2022, DuckDB: CteUnion nests ROW_NUMBER() inside ROW_NUMBER(); all measured affected, no healthy control
+			// SQLite, PostgreSQL, SQL Server 2022, DuckDB: the providers where CteUnion nested ROW_NUMBER() inside ROW_NUMBER()
 			[IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllPostgreSQL, TestProvName.AllSqlServer2022, ProviderName.DuckDB)] string context)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
@@ -4892,8 +4878,6 @@ namespace Tests.Linq
 		}
 
 		// A parent whose key is NULL matches no collection element; a NULL-key parent gets an empty list, not an exception.
-		[ActiveIssue(6524, ErrorTypeName = "System.ArgumentNullException", ErrorMessage = "Value cannot be null.{0}key",
-			Details = "NULL parent key reaches the harvester dictionary lookup; measured on all local providers")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6524")]
 		public void NullParentKeyGetsEmptyCollection([DataSources(true)] string context)
 		{
@@ -4935,8 +4919,6 @@ namespace Tests.Linq
 			result.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
 		}
 
-		[ActiveIssue(6525, ErrorTypeName = "System.ArgumentOutOfRangeException", ErrorMessage = "Index must be within the bounds of the List",
-			Details = "a nested collection keyed by a computed child member reaches CteContext.RegisterField with a missing field; measured on every CTE-capable local provider")]
 		[ActiveIssue(6542, Configurations = [TestProvName.AllAccess, TestProvName.AllSqlCe, TestProvName.AllSybase, TestProvName.AllMySql57, TestProvName.AllFirebirdLess3], ErrorTypeName = "System.ArgumentException", ErrorMessage = "Property 'Int32 ParentID' is not defined for type",
 			Details = "CteUnion falls back to KeyedQuery without CTE or window functions, and KeyedQuery needs the foreign key the child projection omits; measured on SqlCe and Access.Ace.OleDb, CI: Firebird.2.5")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6525")]
