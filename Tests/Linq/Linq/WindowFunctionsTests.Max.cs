@@ -141,14 +141,17 @@ namespace Tests.Linq
 					Name      = Sql.Window.Max(t.Name,      w => w.PartitionBy(t.CategoryId)),
 					Timestamp = Sql.Window.Max(t.Timestamp, w => w.PartitionBy(t.CategoryId)),
 				}
-			).ToList();
+			)
+			.ToList();
 
 			result.Count.ShouldBe(data.Length);
 
 			foreach (var row in result)
 			{
 				var categoryId = data.Single(d => d.Id == row.Id).CategoryId;
-				var group      = data.Where(d => d.CategoryId == categoryId).ToList();
+				var group      = data
+					.Where(d => d.CategoryId == categoryId)
+					.ToList();
 
 				row.Name     .ShouldBe(group.Where(g => g.Name != null).Select(g => g.Name).OrderBy(n => n, StringComparer.Ordinal).Last());
 				row.Timestamp.ShouldBe(group.Where(g => g.Timestamp != null).Select(g => g.Timestamp).Max());
