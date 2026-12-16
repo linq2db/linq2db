@@ -4772,5 +4772,594 @@ namespace Tests.Linq
 		{
 			return name + "#" + id.ToString(System.Globalization.CultureInfo.InvariantCulture);
 		}
+
+		// Native Access fails on the KeyedQuery fallback of a correlated collection: "Query input must contain at least one table or query".
+		// Firebird 2.5 has no window functions, so it falls back to KeyedQuery like the providers without CTEs.
+		// Without CTEs the union strategy falls back to KeyedQuery, which reads the child key from the child
+		// projection and fails on these (https://github.com/linq2db/linq2db/issues/6542).
+		[ActiveIssue(6542, Configurations = [TestProvName.AllAccess, TestProvName.AllSqlCe, TestProvName.AllSybase, TestProvName.AllMySql57], ErrorType = typeof(ArgumentException), ErrorMessage = "is not defined for type")]
+		[Test]
+		public void CteUnion_NestedKeyedByComputedMember(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context,
+			[Values] bool filterByKey)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
+
+			var query = db.Parent
+				.Where(p => p.ParentID <= 4)
+				.Select(p => new
+				{
+					p.ParentID,
+					Children = db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Select(c => new { c.ChildID, K = c.ChildID % 10 })
+						.Where(x => !filterByKey || x.K <= 2)
+						.Select(x => new
+						{
+							x.ChildID,
+							x.K,
+							GrandChildren = db.GrandChild
+								.Where(g => g.ParentID == x.K)
+								.Select(g => g.GrandChildID)
+								.ToList(),
+						})
+						.ToList(),
+				});
+
+			var result = query
+				.ToList()
+				.OrderBy(r => r.ParentID)
+				.ToList();
+
+			var expected = Parent
+				.Where(p => p.ParentID <= 4)
+				.OrderBy(p => p.ParentID)
+				.Select(p => new
+				{
+					p.ParentID,
+					Children = Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Select(c => new { c.ChildID, K = c.ChildID % 10 })
+						.Where(x => !filterByKey || x.K <= 2)
+						.Select(x => new
+						{
+							x.ChildID,
+							x.K,
+							GrandChildren = GrandChild
+								.Where(g => g.ParentID == x.K)
+								.Select(g => g.GrandChildID)
+								.OrderBy(id => id)
+								.ToList(),
+						})
+						.OrderBy(x => x.ChildID)
+						.ToList(),
+				})
+				.ToList();
+
+			result
+				.Select(r => r.ParentID)
+				.ShouldBe(expected.Select(r => r.ParentID));
+
+			for (var i = 0; i < result.Count; i++)
+			{
+				var actualChildren   = result[i].Children
+					.OrderBy(c => c.ChildID)
+					.ToList();
+				var expectedChildren = expected[i].Children;
+
+				actualChildren
+					.Select(c => (c.ChildID, c.K))
+					.ShouldBe(expectedChildren.Select(c => (c.ChildID, c.K)));
+
+				for (var j = 0; j < actualChildren.Count; j++)
+				{
+					actualChildren[j].GrandChildren
+						.OrderBy(id => id)
+						.ShouldBe(expectedChildren[j].GrandChildren);
+				}
+			}
+		}
+
+		// Native Access fails on the KeyedQuery fallback of a correlated collection: "Query input must contain at least one table or query".
+		// Firebird 2.5 has no window functions, so it falls back to KeyedQuery like the providers without CTEs.
+		// Without CTEs the union strategy falls back to KeyedQuery, which reads the child key from the child
+		// projection and fails on these (https://github.com/linq2db/linq2db/issues/6542).
+		[ActiveIssue(6542, Configurations = [TestProvName.AllAccess, TestProvName.AllSqlCe, TestProvName.AllSybase, TestProvName.AllMySql57], ErrorType = typeof(ArgumentException), ErrorMessage = "is not defined for type")]
+		[Test]
+		public void CteUnion_NestedKeyedByComputedMemberNotProjected(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context,
+			[Values] bool filterByKey)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
+
+			// The inner projection does not select K: the key reaches the parent rows only to correlate.
+			var query = db.Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					Children = db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Select(c => new { c.ChildID, K = c.ChildID % 10 })
+						.Where(x => !filterByKey || x.K <= 2)
+						.Select(x => new
+						{
+							x.ChildID,
+							GrandChildren = db.GrandChild
+								.Where(g => g.ParentID == x.K)
+								.Select(g => g.GrandChildID)
+								.ToList(),
+						})
+						.ToList(),
+				});
+
+			var result = query
+				.ToList()
+				.OrderBy(r => r.ParentID)
+				.ToList();
+
+			var expected = Parent
+				.OrderBy(p => p.ParentID)
+				.Select(p => new
+				{
+					p.ParentID,
+					Children = Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Select(c => new { c.ChildID, K = c.ChildID % 10 })
+						.Where(x => !filterByKey || x.K <= 2)
+						.Select(x => new
+						{
+							x.ChildID,
+							GrandChildren = GrandChild
+								.Where(g => g.ParentID == x.K)
+								.Select(g => g.GrandChildID)
+								.OrderBy(id => id)
+								.ToList(),
+						})
+						.OrderBy(x => x.ChildID)
+						.ToList(),
+				})
+				.ToList();
+
+			result
+				.Select(r => r.ParentID)
+				.ShouldBe(expected.Select(r => r.ParentID));
+
+			for (var i = 0; i < result.Count; i++)
+			{
+				var actualChildren   = result[i].Children
+					.OrderBy(c => c.ChildID)
+					.ToList();
+				var expectedChildren = expected[i].Children;
+
+				actualChildren
+					.Select(c => c.ChildID)
+					.ShouldBe(expectedChildren.Select(c => c.ChildID));
+
+				for (var j = 0; j < actualChildren.Count; j++)
+				{
+					actualChildren[j].GrandChildren
+						.OrderBy(id => id)
+						.ShouldBe(expectedChildren[j].GrandChildren);
+				}
+			}
+		}
+
+		// The nested collection is keyed by a member of the child projection that the child projection
+		// also selects, converted to another type.
+		// Without CTEs the union strategy falls back to KeyedQuery, which reads the child key from the child
+		// projection and fails on these (https://github.com/linq2db/linq2db/issues/6542).
+		// Native Access fails on the KeyedQuery fallback of a correlated collection: "Query input must contain at least one table or query".
+		// Firebird 2.5 has no window functions, so it falls back to KeyedQuery like the providers without CTEs.
+		[ActiveIssue(6542, Configurations = [TestProvName.AllAccess, TestProvName.AllSqlCe, TestProvName.AllSybase, TestProvName.AllMySql57], ErrorType = typeof(ArgumentException), ErrorMessage = "is not defined for type")]
+		[Test]
+		public void CteUnion_NestedKeyProjectedAsOtherType(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context,
+			[Values] bool computedKey)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
+
+			var query = db.Parent
+				.Where(p => p.ParentID <= 4)
+				.Select(p => new
+				{
+					p.ParentID,
+					Children = db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Select(c => new { c.ChildID, K = computedKey ? c.ChildID % 10 : c.ParentID })
+						.Select(x => new
+						{
+							x.ChildID,
+							KN            = (int?)x.K,
+							GrandChildren = db.GrandChild
+								.Where(g => g.ParentID == x.K)
+								.Select(g => g.GrandChildID)
+								.ToList(),
+						})
+						.ToList(),
+				});
+
+			var result = query
+				.ToList()
+				.OrderBy(r => r.ParentID)
+				.ToList();
+
+			var expected = Parent
+				.Where(p => p.ParentID <= 4)
+				.OrderBy(p => p.ParentID)
+				.Select(p => new
+				{
+					p.ParentID,
+					Children = Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Select(c => new { c.ChildID, K = computedKey ? c.ChildID % 10 : c.ParentID })
+						.Select(x => new
+						{
+							x.ChildID,
+							KN            = (int?)x.K,
+							GrandChildren = GrandChild
+								.Where(g => g.ParentID == x.K)
+								.Select(g => g.GrandChildID)
+								.OrderBy(id => id)
+								.ToList(),
+						})
+						.OrderBy(x => x.ChildID)
+						.ToList(),
+				})
+				.ToList();
+
+			result
+				.Select(r => r.ParentID)
+				.ShouldBe(expected.Select(r => r.ParentID));
+
+			for (var i = 0; i < result.Count; i++)
+			{
+				var actualChildren   = result[i].Children
+					.OrderBy(c => c.ChildID)
+					.ToList();
+				var expectedChildren = expected[i].Children;
+
+				actualChildren
+					.Select(c => (c.ChildID, c.KN))
+					.ShouldBe(expectedChildren.Select(c => (c.ChildID, c.KN)));
+
+				for (var j = 0; j < actualChildren.Count; j++)
+				{
+					actualChildren[j].GrandChildren
+						.OrderBy(id => id)
+						.ShouldBe(expectedChildren[j].GrandChildren);
+				}
+			}
+		}
+
+		// Native Access fails on the KeyedQuery fallback of a correlated collection: "Query input must contain at least one table or query".
+		// Firebird 2.5 has no window functions, so it falls back to KeyedQuery like the providers without CTEs.
+		[Test]
+		public void CteUnion_DistinctChildProjectionOverComputedMember(
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context,
+			[Values(EagerLoadingStrategy.CteUnion, EagerLoadingStrategy.Default)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			// DISTINCT keeps every column of its select: a second column for K (or for the ChildID it is computed
+			// from) would return one row per child instead of one per distinct K.
+			// The remainder is taken off before dividing: C# truncates an integer division, but Oracle, MySQL, Access,
+			// ClickHouse, Informix and SAP HANA divide exactly, and a bare ChildID / 10 is a value of its own per child there.
+			var result = db.Parent
+				.Where(p => p.ParentID <= 5)
+				.Select(p => new
+				{
+					p.ParentID,
+					Children = db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Select(c => new { K = (c.ChildID - c.ChildID % 10) / 10 })
+						.Distinct()
+						.ToList(),
+				})
+				.ToList()
+				.OrderBy(r => r.ParentID)
+				.ToList();
+
+			var expected = Parent
+				.Where(p => p.ParentID <= 5)
+				.OrderBy(p => p.ParentID)
+				.Select(p => new
+				{
+					p.ParentID,
+					Children = Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Select(c => c.ChildID / 10)
+						.Distinct()
+						.OrderBy(k => k)
+						.ToList(),
+				})
+				.ToList();
+
+			result
+				.Select(r => r.ParentID)
+				.ShouldBe(expected.Select(r => r.ParentID));
+
+			for (var i = 0; i < result.Count; i++)
+			{
+				result[i].Children
+					.Select(c => c.K)
+					.OrderBy(k => k)
+					.ShouldBe(expected[i].Children);
+			}
+		}
+
+		// Firebird 2.5 has no window functions, so it falls back to KeyedQuery like the providers without CTEs.
+		// The nested select reads a column of the child row, so CteUnion builds it as a correlated subquery.
+		[Test]
+		[ThrowsRequiresCorrelatedSubquery]
+		public void CteUnion_NestedSelectInChildProjection(
+			[DataSources(true, TestProvName.AllFirebirdLess3)] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
+
+			var result = db.Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					Children = p.Children
+						.Select(c => new { c.ChildID, Next = db.Select(() => c.ChildID + 1) })
+						.ToList(),
+				})
+				.ToList()
+				.OrderBy(r => r.ParentID)
+				.ToList();
+
+			var expected = Parent
+				.OrderBy(p => p.ParentID)
+				.Select(p => new
+				{
+					p.ParentID,
+					Children = Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Select(c => (c.ChildID, Next: c.ChildID + 1))
+						.OrderBy(c => c.ChildID)
+						.ToList(),
+				})
+				.ToList();
+
+			result
+				.Select(r => r.ParentID)
+				.ShouldBe(expected.Select(r => r.ParentID));
+
+			for (var i = 0; i < result.Count; i++)
+			{
+				result[i].Children
+					.Select(c => (c.ChildID, c.Next))
+					.OrderBy(c => c.ChildID)
+					.ShouldBe(expected[i].Children);
+			}
+		}
+
+		static void AssertWindowKeyed(
+			IEnumerable<(int ParentID, long Value, int[] Children)> result,
+			IEnumerable<(int ParentID, long Value, int[] Children)> expected)
+		{
+			var actualList   = result
+				.OrderBy(r => r.ParentID)
+				.ToList();
+			var expectedList = expected
+				.OrderBy(r => r.ParentID)
+				.ToList();
+
+			actualList
+				.Select(r => (r.ParentID, r.Value))
+				.ShouldBe(expectedList.Select(r => (r.ParentID, r.Value)));
+
+			for (var i = 0; i < actualList.Count; i++)
+				actualList[i].Children.ShouldBe(expectedList[i].Children);
+		}
+
+		[Test]
+		public void CteUnion_KeyedByRowNumber([SupportsAnalyticFunctionsContext] string context, [Values] bool keyByWindow)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
+
+			var query =
+				from r in db.Parent.Select(p => new { p.ParentID, Rn = Sql.Window.RowNumber(w => w.OrderBy(p.ParentID)) })
+				where r.Rn <= 3
+				select new
+				{
+					r.ParentID,
+					r.Rn,
+					Children = db.Child
+						.Where(c => c.ParentID == (keyByWindow ? r.Rn : r.ParentID))
+						.Select(c => c.ChildID)
+						.OrderBy(id => id)
+						.ToList(),
+				};
+
+			var result = query.ToList();
+
+			var expected = Parent
+				.OrderBy(p => p.ParentID)
+				.Select((p, i) => new { p.ParentID, Rn = i + 1L })
+				.Where(r => r.Rn <= 3)
+				.Select(r => (r.ParentID, r.Rn, Child.Where(c => c.ParentID == (keyByWindow ? r.Rn : r.ParentID)).Select(c => c.ChildID).OrderBy(id => id).ToArray()));
+
+			AssertWindowKeyed(result.Select(r => (r.ParentID, r.Rn, r.Children.ToArray())), expected);
+		}
+
+		[Test]
+		public void CteUnion_KeyedByRowNumber_OrderedByRowNumber([SupportsAnalyticFunctionsContext] string context, [Values] bool keyByWindow)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
+
+			var query =
+				from r in db.Parent.Select(p => new { p.ParentID, Rn = Sql.Window.RowNumber(w => w.OrderByDesc(p.ParentID)) })
+				where r.Rn <= 3
+				orderby r.Rn
+				select new
+				{
+					r.ParentID,
+					r.Rn,
+					Children = db.Child
+						.Where(c => c.ParentID == (keyByWindow ? r.Rn : r.ParentID))
+						.Select(c => c.ChildID)
+						.OrderBy(id => id)
+						.ToList(),
+				};
+
+			var result = query.ToList();
+
+			var expected = Parent
+				.OrderByDescending(p => p.ParentID)
+				.Select((p, i) => new { p.ParentID, Rn = i + 1L })
+				.Where(r => r.Rn <= 3)
+				.Select(r => (r.ParentID, r.Rn, Child.Where(c => c.ParentID == (keyByWindow ? r.Rn : r.ParentID)).Select(c => c.ChildID).OrderBy(id => id).ToArray()))
+				.ToList();
+
+			result
+				.Select(r => r.Rn)
+				.ShouldBe(expected.Select(r => r.Rn));
+
+			AssertWindowKeyed(result.Select(r => (r.ParentID, r.Rn, r.Children.ToArray())), expected);
+		}
+
+		[Test]
+		public void CteUnion_NestedKeyedByRowNumber([SupportsAnalyticFunctionsContext] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
+
+			var query =
+				from p in db.Parent
+				where p.ParentID <= 3
+				select new
+				{
+					p.ParentID,
+					Children = (
+						from x in db.Child.Select(c => new { c.ParentID, c.ChildID, Rn = Sql.Window.RowNumber(w => w.OrderBy(c.ChildID)) })
+						where x.ParentID == p.ParentID
+						select new
+						{
+							x.ChildID,
+							x.Rn,
+							GrandChildren = db.GrandChild
+								.Where(g => g.ParentID == x.Rn)
+								.Select(g => g.GrandChildID)
+								.OrderBy(id => id)
+								.ToList(),
+						})
+						.ToList(),
+				};
+
+			var result = query
+				.ToList()
+				.OrderBy(r => r.ParentID)
+				.ToList();
+
+			var numbered = Child
+				.OrderBy(c => c.ChildID)
+				.Select((c, i) => new { c.ParentID, c.ChildID, Rn = i + 1L })
+				.ToList();
+
+			var expected = Parent
+				.Where(p => p.ParentID <= 3)
+				.OrderBy(p => p.ParentID)
+				.Select(p => new
+				{
+					p.ParentID,
+					Children = numbered
+						.Where(x => x.ParentID == p.ParentID)
+						.Select(x => new
+						{
+							x.ChildID,
+							x.Rn,
+							GrandChildren = GrandChild
+								.Where(g => g.ParentID == x.Rn)
+								.Select(g => g.GrandChildID)
+								.OrderBy(id => id)
+								.ToList(),
+						})
+						.ToList(),
+				})
+				.ToList();
+
+			result
+				.Select(r => r.ParentID)
+				.ShouldBe(expected.Select(r => r.ParentID));
+
+			for (var i = 0; i < result.Count; i++)
+			{
+				var actualChildren   = result[i].Children
+					.OrderBy(c => c.ChildID)
+					.ToList();
+				var expectedChildren = expected[i].Children;
+
+				actualChildren
+					.Select(c => (c.ChildID, c.Rn))
+					.ShouldBe(expectedChildren.Select(c => (c.ChildID, c.Rn)));
+
+				for (var j = 0; j < actualChildren.Count; j++)
+					actualChildren[j].GrandChildren.ShouldBe(expectedChildren[j].GrandChildren);
+			}
+		}
+
+		[Test]
+		public void CteUnion_KeyedByRank([SupportsAnalyticFunctionsContext] string context, [Values] bool keyByWindow)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
+
+			var query =
+				// The buckets are spelled out: an integer division is not one on every database (Oracle, MySQL and ClickHouse
+				// divide 1 / 3 to a fraction), and the ranks need ties.
+				from r in db.Parent.Select(p => new { p.ParentID, Rank = Sql.Window.Rank(w => w.OrderBy(p.ParentID < 3 ? 0 : p.ParentID < 6 ? 1 : 2)) })
+				select new
+				{
+					r.ParentID,
+					r.Rank,
+					Children = db.Child
+						.Where(c => c.ParentID == (keyByWindow ? r.Rank : r.ParentID))
+						.Select(c => c.ChildID)
+						.OrderBy(id => id)
+						.ToList(),
+				};
+
+			var result = query.ToList();
+
+			var expected = Parent
+				.Select(p => new { p.ParentID, Rank = 1L + Parent.Count(o => Bucket(o.ParentID) < Bucket(p.ParentID)) })
+				.Select(r => (r.ParentID, r.Rank, Child.Where(c => c.ParentID == (keyByWindow ? r.Rank : r.ParentID)).Select(c => c.ChildID).OrderBy(id => id).ToArray()));
+
+			AssertWindowKeyed(result.Select(r => (r.ParentID, r.Rank, r.Children.ToArray())), expected);
+
+			static int Bucket(int parentId)
+			{
+				return parentId < 3 ? 0 : parentId < 6 ? 1 : 2;
+			}
+		}
+
+		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_AggregateWindowFunctions)]
+		public void CteUnion_KeyedBySumOver([SupportsAnalyticFunctionsContext] string context, [Values] bool keyByWindow)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
+
+			var query =
+				from r in db.Parent.Select(p => new { p.ParentID, Total = Sql.Window.Sum(p.ParentID, w => w.OrderBy(p.ParentID)) })
+				where r.Total <= 10
+				select new
+				{
+					r.ParentID,
+					r.Total,
+					Children = db.Child
+						.Where(c => c.ParentID == (keyByWindow ? r.Total : r.ParentID))
+						.Select(c => c.ChildID)
+						.OrderBy(id => id)
+						.ToList(),
+				};
+
+			var result = query.ToList();
+
+			var expected = Parent
+				.Select(p => new { p.ParentID, Total = Parent.Where(o => o.ParentID <= p.ParentID).Sum(o => o.ParentID) })
+				.Where(r => r.Total <= 10)
+				.Select(r => (r.ParentID, (long)r.Total, Child.Where(c => c.ParentID == (keyByWindow ? r.Total : r.ParentID)).Select(c => c.ChildID).OrderBy(id => id).ToArray()));
+
+			AssertWindowKeyed(result.Select(r => (r.ParentID, (long)r.Total, r.Children.ToArray())), expected);
+		}
 	}
 }
