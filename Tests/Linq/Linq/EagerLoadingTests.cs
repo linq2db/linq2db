@@ -2022,6 +2022,7 @@ namespace Tests.Linq
 
 		// The projections of a set operation are built for its first reader. Here that is the filter, while Math.Abs is
 		// translated, and the detail still needs the parent's group as a query.
+		// The merge for the first reader is builder behaviour; SQLite, which loads such a detail, is enough to show it.
 		[Test]
 		public void DetailOverParentGroupAfterConcatFilteredByFunction([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
 		{

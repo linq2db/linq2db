@@ -401,7 +401,8 @@ namespace Tests.Linq
 
 		/// <summary>
 		/// A difference of two aggregates of one group, read through a <c>let</c>, is computed from that group's
-		/// aggregates. They are not computed again over the source table.
+		/// aggregates. They are not computed again over the source table. Whether they are is decided when the query is
+		/// built, so SQLite is enough to show it.
 		/// </summary>
 		[Test]
 		public void DifferenceOfGroupAggregatesReadsTheTableOnce([IncludeDataSources(TestProvName.AllSQLite)] string context)
