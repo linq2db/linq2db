@@ -26,7 +26,12 @@ namespace LinqToDB.Common
 	[PublicAPI]
 	public static class Converter
 	{
-		static readonly ConcurrentDictionary<(Type from, Type to), LambdaExpression> _expressions = new ();
+		// The built-in converter table sits in its own holder: callers of the placeholder helpers below
+		// (every mapping schema setup) must not pay for building it.
+		static class ExpressionTable
+		{
+			public static readonly ConcurrentDictionary<(Type from, Type to), LambdaExpression> Expressions = Create();
+		}
 
 		static XmlDocument CreateXmlDocument(string str)
 		{
@@ -38,45 +43,54 @@ namespace LinqToDB.Common
 			return xml;
 		}
 
-		static Converter()
+		static ConcurrentDictionary<(Type from, Type to), LambdaExpression> Create()
 		{
-			SetConverter<string,         char>          (v => v.Length == 0 ? '\0' : v[0]);
-			SetConverter<string,         Binary>        (v => new Binary(Convert.FromBase64String(v)));
-			SetConverter<Binary,         string>        (v => Convert.ToBase64String(v.ToArray()));
-			SetConverter<Binary,         byte[]>        (v => v.ToArray());
-			SetConverter<bool,           decimal>       (v => v ? 1m : 0m);
-			SetConverter<DateTimeOffset, DateTime>      (v => v.LocalDateTime);
-			SetConverter<string,         XmlDocument>   (v => CreateXmlDocument(v));
-			SetConverter<string,         byte[]>        (v => Convert.FromBase64String(v));
-			SetConverter<byte[],         string>        (v => Convert.ToBase64String(v));
-			SetConverter<TimeSpan,       DateTime>      (v => DateTime.MinValue + v);
-			SetConverter<DateTime,       TimeSpan>      (v => v - DateTime.MinValue);
-			SetConverter<string,         DateTime>      (v => DateTime.Parse(v, CultureInfo.InvariantCulture, DateTimeStyles.NoCurrentDateDefault));
-			SetConverter<char,           bool>          (v => ToBoolean(v));
-			SetConverter<string,         bool>          (v => v.Length == 1 ? ToBoolean(v[0]) : bool.Parse(v));
+			var expressions = new ConcurrentDictionary<(Type from, Type to), LambdaExpression>();
+
+			Add<string,         char>          (expressions, v => v.Length == 0 ? '\0' : v[0]);
+			Add<string,         Binary>        (expressions, v => new Binary(Convert.FromBase64String(v)));
+			Add<Binary,         string>        (expressions, v => Convert.ToBase64String(v.ToArray()));
+			Add<Binary,         byte[]>        (expressions, v => v.ToArray());
+			Add<bool,           decimal>       (expressions, v => v ? 1m : 0m);
+			Add<DateTimeOffset, DateTime>      (expressions, v => v.LocalDateTime);
+			Add<string,         XmlDocument>   (expressions, v => CreateXmlDocument(v));
+			Add<string,         byte[]>        (expressions, v => Convert.FromBase64String(v));
+			Add<byte[],         string>        (expressions, v => Convert.ToBase64String(v));
+			Add<TimeSpan,       DateTime>      (expressions, v => DateTime.MinValue + v);
+			Add<DateTime,       TimeSpan>      (expressions, v => v - DateTime.MinValue);
+			Add<string,         DateTime>      (expressions, v => DateTime.Parse(v, CultureInfo.InvariantCulture, DateTimeStyles.NoCurrentDateDefault));
+			Add<char,           bool>          (expressions, v => ToBoolean(v));
+			Add<string,         bool>          (expressions, v => v.Length == 1 ? ToBoolean(v[0]) : bool.Parse(v));
 
 #if SUPPORTS_DATEONLY
-			SetConverter<DateTime,       DateOnly>      (v => DateOnly.FromDateTime(v));
+			Add<DateTime,       DateOnly>      (expressions, v => DateOnly.FromDateTime(v));
 
 			// use DateTime.Parse() because db processing may return strings that are full date/time.
-			SetConverter<string,         DateOnly>      (v => DateOnly.FromDateTime(DateTime.Parse(v, CultureInfo.InvariantCulture, DateTimeStyles.None)));
+			Add<string,         DateOnly>      (expressions, v => DateOnly.FromDateTime(DateTime.Parse(v, CultureInfo.InvariantCulture, DateTimeStyles.None)));
 #endif
 
-			SetDateOnlyToDateTimeConverter();
+			SetDateOnlyToDateTimeConverter(expressions);
 
-			SetConverter<byte  , BitArray>(v => new BitArray(new byte[] { v }));
-			SetConverter<sbyte , BitArray>(v => new BitArray(new byte[] { unchecked((byte)v) }));
-			SetConverter<short , BitArray>(v => new BitArray(BitConverter.GetBytes(v)));
-			SetConverter<ushort, BitArray>(v => new BitArray(BitConverter.GetBytes(v)));
-			SetConverter<int   , BitArray>(v => new BitArray(BitConverter.GetBytes(v)));
-			SetConverter<uint  , BitArray>(v => new BitArray(BitConverter.GetBytes(v)));
-			SetConverter<long  , BitArray>(v => new BitArray(BitConverter.GetBytes(v)));
-			SetConverter<ulong , BitArray>(v => new BitArray(BitConverter.GetBytes(v)));
+			Add<byte  , BitArray>(expressions, v => new BitArray(new byte[] { v }));
+			Add<sbyte , BitArray>(expressions, v => new BitArray(new byte[] { unchecked((byte)v) }));
+			Add<short , BitArray>(expressions, v => new BitArray(BitConverter.GetBytes(v)));
+			Add<ushort, BitArray>(expressions, v => new BitArray(BitConverter.GetBytes(v)));
+			Add<int   , BitArray>(expressions, v => new BitArray(BitConverter.GetBytes(v)));
+			Add<uint  , BitArray>(expressions, v => new BitArray(BitConverter.GetBytes(v)));
+			Add<long  , BitArray>(expressions, v => new BitArray(BitConverter.GetBytes(v)));
+			Add<ulong , BitArray>(expressions, v => new BitArray(BitConverter.GetBytes(v)));
+
+			return expressions;
+		}
+
+		static void Add<TFrom,TTo>(ConcurrentDictionary<(Type from, Type to), LambdaExpression> expressions, Expression<Func<TFrom,TTo>> expr)
+		{
+			expressions[(typeof(TFrom), typeof(TTo))] = expr;
 		}
 
 		// Resolved at runtime: drivers return DateOnly for date columns, and modern runtimes also load the
 		// netstandard2.0 build, which can't name the type (#6077). Same lambda shape as `v => v.ToDateTime(TimeOnly.MinValue)`.
-		static void SetDateOnlyToDateTimeConverter()
+		static void SetDateOnlyToDateTimeConverter(ConcurrentDictionary<(Type from, Type to), LambdaExpression> expressions)
 		{
 			if (Type.GetType("System.DateOnly")                                                              is not { } dateOnly
 				|| Type.GetType("System.TimeOnly")                                                           is not { } timeOnly
@@ -86,7 +100,7 @@ namespace LinqToDB.Common
 
 			var v = Expression.Parameter(dateOnly, "v");
 
-			_expressions[(dateOnly, typeof(DateTime))] = Expression.Lambda(Expression.Call(v, toDateTime, Expression.Property(null, minValue)), v);
+			expressions[(dateOnly, typeof(DateTime))] = Expression.Lambda(Expression.Call(v, toDateTime, Expression.Property(null, minValue)), v);
 		}
 
 		static bool ToBoolean(char ch)
@@ -110,7 +124,7 @@ namespace LinqToDB.Common
 		/// <param name="expr">Converter expression.</param>
 		public static void SetConverter<TFrom,TTo>(Expression<Func<TFrom,TTo>> expr)
 		{
-			_expressions[(typeof(TFrom), typeof(TTo))] = expr;
+			ExpressionTable.Expressions[(typeof(TFrom), typeof(TTo))] = expr;
 		}
 
 		/// <summary>
@@ -121,7 +135,7 @@ namespace LinqToDB.Common
 		/// <returns>Conversion expression or null, of converter not found.</returns>
 		internal static LambdaExpression? GetConverter(Type from, Type to)
 		{
-			_expressions.TryGetValue((from, to), out var l);
+			ExpressionTable.Expressions.TryGetValue((from, to), out var l);
 			return l;
 		}
 

@@ -231,12 +231,20 @@ namespace LinqToDB.Internal.DataProvider.SQLite
 			return new SQLiteSqlBuilder(this, mappingSchema, dataOptions, GetSqlOptimizer(dataOptions), SqlProviderFlags);
 		}
 
+		// One holder per schema: an application uses one SQLite provider and should build only its schema.
 		static class MappingSchemaInstance
 		{
-			public static readonly MappingSchema ClassicMappingSchema   = new SQLiteMappingSchema.ClassicMappingSchema();
-			public static readonly MappingSchema MicrosoftMappingSchema = new SQLiteMappingSchema.MicrosoftMappingSchema();
+			static class Classic
+			{
+				public static readonly MappingSchema Instance = new SQLiteMappingSchema.ClassicMappingSchema();
+			}
 
-			public static MappingSchema Get(SQLiteProvider provider) => provider == SQLiteProvider.System ? ClassicMappingSchema : MicrosoftMappingSchema;
+			static class Microsoft
+			{
+				public static readonly MappingSchema Instance = new SQLiteMappingSchema.MicrosoftMappingSchema();
+			}
+
+			public static MappingSchema Get(SQLiteProvider provider) => provider == SQLiteProvider.System ? Classic.Instance : Microsoft.Instance;
 		}
 
 		readonly ISqlOptimizer _sqlOptimizer;
