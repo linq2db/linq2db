@@ -673,7 +673,10 @@ namespace Tests.Linq
 			AssertShape(context, query, "MAX(", withApply: 1, withoutApply: 1);
 			AssertNoApply(context, query);
 
-			query.GetSelectQuery().Select.Columns.Count.ShouldBe(4);
+			query
+				.GetSelectQuery()
+				.Select.Columns.Count
+				.ShouldBe(4);
 		}
 
 		// Sybase cannot translate the correlated source; SAP HANA rejects the nested LATERAL, with and without this fix.
