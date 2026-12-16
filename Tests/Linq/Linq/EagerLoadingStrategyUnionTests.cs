@@ -5559,11 +5559,13 @@ namespace Tests.Linq
 			[Values(CompareNulls.LikeClr, CompareNulls.LikeSql)] CompareNulls compareNulls,
 			[Values(EagerLoadingStrategy.CteUnion, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
 		{
+			// Two parents with a NULL key: under LikeClr each gets the NULL-keyed children, and gets them once.
 			NullKeyParent[] parents =
 			[
 				new() { Id = 1, Key = 1    },
 				new() { Id = 2, Key = null },
 				new() { Id = 3, Key = 3    },
+				new() { Id = 4, Key = null },
 			];
 
 			NullKeyChild[] children =
@@ -5574,7 +5576,9 @@ namespace Tests.Linq
 				new() { Id = 13, ParentKey = 3    },
 			];
 
-			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy).UseCompareNulls(compareNulls));
+			using var db = GetDataContext(context, o => o
+				.UseDefaultEagerLoadingStrategy(strategy)
+				.UseCompareNulls(compareNulls));
 
 			using var tParent = db.CreateLocalTable(parents);
 			using var tChild  = db.CreateLocalTable(children);
@@ -5619,6 +5623,7 @@ namespace Tests.Linq
 				new() { Id = 1, Code = "a"  },
 				new() { Id = 2, Code = null },
 				new() { Id = 3, Code = "c"  },
+				new() { Id = 4, Code = null },
 			];
 
 			NullKeyStringChild[] children =
@@ -5632,7 +5637,9 @@ namespace Tests.Linq
 				new() { Id = 30, ParentCode = "c"  },
 			];
 
-			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy).UseCompareNulls(compareNulls));
+			using var db = GetDataContext(context, o => o
+				.UseDefaultEagerLoadingStrategy(strategy)
+				.UseCompareNulls(compareNulls));
 
 			using var tParent = db.CreateLocalTable(parents);
 			using var tChild  = db.CreateLocalTable(children);
@@ -5682,8 +5689,9 @@ namespace Tests.Linq
 
 		// HANA refuses the parent key read inside the LATERAL that takes each parent's children: KeyedQuery's LATERAL
 		// correlates to the literal VALUES key set (linq2db#5940), and CteUnion's projects the outer key column.
-		// MariaDB, Firebird 3 and Informix build KeyedQuery's VALUES key set as a UNION ALL of SELECTs, and rendering it
-		// for this shape fails in BuildValuesAsSelectsUnion with or without a NULL key.
+		// MariaDB, Firebird 3, Informix, Oracle 11 and ClickHouse build KeyedQuery's VALUES key set as a UNION ALL of SELECTs,
+		// and rendering it for this shape fails in BuildValuesAsSelectsUnion with or without a NULL key: a row of the key set
+		// holds more values than the set has fields.
 		[Test]
 		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "non-field expression with LATERAL",
 			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
@@ -5694,14 +5702,15 @@ namespace Tests.Linq
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "correlated projection in LATERAL",
 			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.CteUnion)]
 		[ThrowsForProvider(typeof(IndexOutOfRangeException), TestProvName.AllMariaDB, ProviderName.InformixDB2,
+			ErrorMessage = "Index was outside the bounds of the array",
 			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
-		[ThrowsForProvider(typeof(ArgumentOutOfRangeException), ProviderName.Firebird3,
+		[ThrowsForProvider(typeof(ArgumentOutOfRangeException), ProviderName.Firebird3, TestProvName.AllOracle11, TestProvName.AllClickHouse,
+			ErrorMessage = "Index was out of range",
 			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
-		// Oracle and ClickHouse are left out for the same rendering failure (Oracle 11: ArgumentOutOfRangeException under
-		// KeyedQuery, also on master). Native Access fails on the KeyedQuery fallback of a correlated collection: "Query
-		// input must contain at least one table or query".
+		// Native Access fails on the KeyedQuery fallback of a correlated collection: "Query input must contain at least one
+		// table or query".
 		public void KeyedQuery_NullStringParentKeyReadInChild(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllOracle, TestProvName.AllClickHouse)] string context,
+			[DataSources(true, TestProvName.AllNativeAccess)] string context,
 			[Values(CompareNulls.LikeClr, CompareNulls.LikeSql)] CompareNulls compareNulls,
 			[Values(EagerLoadingStrategy.CteUnion, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
 		{
@@ -5710,6 +5719,7 @@ namespace Tests.Linq
 				new() { Id = 1, Code = "a"  },
 				new() { Id = 2, Code = null },
 				new() { Id = 3, Code = "c"  },
+				new() { Id = 4, Code = null },
 			];
 
 			NullKeyStringChild[] children =
@@ -5723,7 +5733,9 @@ namespace Tests.Linq
 				new() { Id = 30, ParentCode = "c"  },
 			];
 
-			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy).UseCompareNulls(compareNulls));
+			using var db = GetDataContext(context, o => o
+				.UseDefaultEagerLoadingStrategy(strategy)
+				.UseCompareNulls(compareNulls));
 
 			using var tParent = db.CreateLocalTable(parents);
 			using var tChild  = db.CreateLocalTable(children);
@@ -5784,6 +5796,7 @@ namespace Tests.Linq
 				new() { Id = 1, Key = 1    },
 				new() { Id = 2, Key = null },
 				new() { Id = 3, Key = 3    },
+				new() { Id = 4, Key = null },
 			];
 
 			NullKeyIntChild[] children =
@@ -5793,7 +5806,9 @@ namespace Tests.Linq
 				new() { Id = 30, ParentKey = 3 },
 			];
 
-			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy).UseCompareNulls(compareNulls));
+			using var db = GetDataContext(context, o => o
+				.UseDefaultEagerLoadingStrategy(strategy)
+				.UseCompareNulls(compareNulls));
 
 			using var tParent = db.CreateLocalTable(parents);
 			using var tChild  = db.CreateLocalTable(children);

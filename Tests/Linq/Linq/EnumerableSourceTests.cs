@@ -4,6 +4,7 @@ using System.Linq;
 
 using LinqToDB;
 using LinqToDB.Data;
+using LinqToDB.Internal.Common;
 using LinqToDB.Mapping;
 
 using NUnit.Framework;
@@ -1151,28 +1152,12 @@ namespace Tests.Linq
 
 			using var db = GetDataContext(context);
 
-			var result =
-				(
-					from k in keys.AsQueryable(db)
-					from p in db.Parent.Where(p => p.Value1 == k || k == null)
-					select new { k, p.ParentID }
-				)
-				.ToList()
-				.OrderBy(r => r.k)
-				.ThenBy(r => r.ParentID)
-				.ToList();
+			var query =
+				from k in keys.AsQueryable(db)
+				from p in db.Parent.Where(p => p.Value1 == k || k == null)
+				select new { k, p.ParentID };
 
-			var expected =
-				(
-					from k in keys
-					from p in Parent.Where(p => p.Value1 == k || k == null)
-					select new { k, p.ParentID }
-				)
-				.OrderBy(r => r.k)
-				.ThenBy(r => r.ParentID)
-				.ToList();
-
-			result.ShouldBe(expected);
+			AssertQuery(query);
 		}
 
 		// Native Access rejects the FROM-less SELECTs the source rows are built from: "Query input must contain at least one
@@ -1184,22 +1169,12 @@ namespace Tests.Linq
 
 			using var db = GetDataContext(context);
 
-			var result =
-				(
-					from k in keys.AsQueryable(db)
-					from p in db.Parent.Where(p => p.Value1 == k || k == null)
-					select p.ParentID
-				)
-				.ToList()
-				.OrderBy(id => id)
-				.ToList();
+			var query =
+				from k in keys.AsQueryable(db)
+				from p in db.Parent.Where(p => p.Value1 == k || k == null)
+				select p.ParentID;
 
-			var expected = keys
-				.SelectMany(_ => Parent.Select(p => p.ParentID))
-				.OrderBy(id => id)
-				.ToList();
-
-			result.ShouldBe(expected);
+			AssertQuery(query);
 		}
 
 		// Native Access rejects the FROM-less SELECTs the source rows are built from: "Query input must contain at least one
@@ -1211,28 +1186,12 @@ namespace Tests.Linq
 
 			using var db = GetDataContext(context);
 
-			var result =
-				(
-					from n in names.AsQueryable(db)
-					from p in db.Person.Where(p => p.FirstName == n || n == null)
-					select new { n, p.ID }
-				)
-				.ToList()
-				.OrderBy(r => r.n, StringComparer.Ordinal)
-				.ThenBy(r => r.ID)
-				.ToList();
+			var query =
+				from n in names.AsQueryable(db)
+				from p in db.Person.Where(p => p.FirstName == n || n == null)
+				select new { n, p.ID };
 
-			var expected =
-				(
-					from n in names
-					from p in Person.Where(p => p.FirstName == n || n == null)
-					select new { n, p.ID }
-				)
-				.OrderBy(r => r.n, StringComparer.Ordinal)
-				.ThenBy(r => r.ID)
-				.ToList();
-
-			result.ShouldBe(expected);
+			AssertQuery(query);
 		}
 
 		// Native Access rejects the FROM-less SELECTs the source rows are built from: "Query input must contain at least one
@@ -1289,7 +1248,7 @@ namespace Tests.Linq
 				join r in rows on p.ID equals r.Id
 				select new { r.Id, r.Value };
 
-			Assert.That(() => query.ToList(), Throws.TypeOf<LinqToDBException>().With.Message.Contains("cannot hold null records"));
+			Assert.That(() => query.ToList(), Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Error_EnumerableSource_NullRecord));
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/3847")]
