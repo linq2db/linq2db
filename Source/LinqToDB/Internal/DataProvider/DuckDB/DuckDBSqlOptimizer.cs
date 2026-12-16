@@ -62,7 +62,7 @@ namespace LinqToDB.Internal.DataProvider.DuckDB
 		static bool MoveOuterReferences(SelectQuery query, SqlJoinedTable join)
 		{
 			// Only nested INNER joins are admitted: before a nested RIGHT / FULL join the filter would NULL-extend the rows it
-			// rejects instead of removing them, and no other nested join kind is produced on a joined side.
+			// rejects instead of removing them. No probe produced another nested join kind on a joined side; one keeps DuckDB's refusal.
 			if (join.JoinType != JoinType.Left || join.Table.Joins.Exists(static j => j.JoinType != JoinType.Inner))
 				return false;
 
