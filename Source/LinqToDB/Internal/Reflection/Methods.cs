@@ -12,6 +12,7 @@ using LinqToDB.Internal.DataProvider.SqlServer;
 using LinqToDB.Internal.Expressions;
 using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.Linq;
+using LinqToDB.Internal.Linq.Builder;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Linq;
 
@@ -25,9 +26,9 @@ namespace LinqToDB.Internal.Reflection
 	{
 		public static class ADONet
 		{
-			public static readonly MethodInfo   IsDBNull         = MemberHelper.MethodOf  <DbDataReader>(r => r.IsDBNull(0));
-			public static readonly MethodInfo   IsDBNullAsync    = MemberHelper.MethodOf  <DbDataReader>(r => r.IsDBNullAsync(0));
-			public static readonly PropertyInfo ConnectionString = MemberHelper.PropertyOf<DbConnection>(c => c.ConnectionString);
+			public static readonly MethodInfo   IsDBNull         = typeof(DbDataReader).GetMethodEx(nameof(DbDataReader.IsDBNull), BindingFlags.Public | BindingFlags.Instance, typeof(int))!;
+			public static readonly MethodInfo   IsDBNullAsync    = typeof(DbDataReader).GetMethodEx(nameof(DbDataReader.IsDBNullAsync), BindingFlags.Public | BindingFlags.Instance, typeof(int))!;
+			public static readonly PropertyInfo ConnectionString = typeof(DbConnection).GetProperty(nameof(DbConnection.ConnectionString))!;
 		}
 
 		public static class System
@@ -176,64 +177,64 @@ namespace LinqToDB.Internal.Reflection
 
 		public static class LinqToDB
 		{
-			internal static readonly MethodInfo EvaluateExpression = MemberHelper.MethodOf(() => ExpressionEvaluator.EvaluateExpression(null));
+			internal static readonly MethodInfo EvaluateExpression = new Func<Expression?, object?>(ExpressionEvaluator.EvaluateExpression).Method;
 
-			public static readonly MethodInfo GetTable = MemberHelper.MethodOfGeneric<IDataContext>(dc => dc.GetTable<object>());
+			public static readonly MethodInfo GetTable = new Func<IDataContext, ITable<object>>(DataExtensions.GetTable<object>).Method.GetGenericMethodDefinition();
 
-			public static readonly MethodInfo LoadWithAsTable = MemberHelper.MethodOfGeneric<ITable<LW1>>(q => q.LoadWithAsTable(e => e.Single2));
+			public static readonly MethodInfo LoadWithAsTable = new Func<ITable<LW1>, Expression<Func<LW1, object?>>, ITable<LW1>>(LinqExtensions.LoadWithAsTable).Method.GetGenericMethodDefinition();
 
-			internal static readonly MethodInfo DisableFilterInternal = MemberHelper.MethodOfGeneric<IQueryable<object>>(q => q.DisableFilterInternal());
-			internal static readonly MethodInfo ApplyModifierInternal = MemberHelper.MethodOfGeneric<IQueryable<object>>(q => q.ApplyModifierInternal(null!));
+			internal static readonly MethodInfo DisableFilterInternal = new Func<IQueryable<object>, IQueryable<object>>(LinqInternalExtensions.DisableFilterInternal).Method.GetGenericMethodDefinition();
+			internal static readonly MethodInfo ApplyModifierInternal = new Func<IQueryable<object>, TranslationModifier, IQueryable<object>>(LinqInternalExtensions.ApplyModifierInternal).Method.GetGenericMethodDefinition();
 
-			public static readonly MethodInfo LoadWith              = MemberHelper.MethodOfGeneric<IQueryable<LW1>>(q => q.LoadWith(e => e.Single2));
-			public static readonly MethodInfo LoadWithSingleFilter  = MemberHelper.MethodOfGeneric<IQueryable<LW1>>(q => q.LoadWith(e => e.Single2, eq => eq.Where(e => e.Value2 == 1)));
-			public static readonly MethodInfo LoadWithManyFilter    = MemberHelper.MethodOfGeneric<IQueryable<LW1>>(q => q.LoadWith(e => e.Many2,   eq => eq.Where(e => e.Value2 == 1)));
+			public static readonly MethodInfo LoadWith              = new Func<IQueryable<LW1>, Expression<Func<LW1, LW2?>>, ILoadWithQueryable<LW1, LW2>>(LinqExtensions.LoadWith).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo LoadWithSingleFilter  = new Func<IQueryable<LW1>, Expression<Func<LW1, LW2?>>, Expression<Func<IQueryable<LW2>, IQueryable<LW2>>>, ILoadWithQueryable<LW1, LW2>>(LinqExtensions.LoadWith).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo LoadWithManyFilter    = new Func<IQueryable<LW1>, Expression<Func<LW1, IEnumerable<LW2>?>>, Expression<Func<IQueryable<LW2>, IQueryable<LW2>>>, ILoadWithQueryable<LW1, LW2>>(LinqExtensions.LoadWith).Method.GetGenericMethodDefinition();
 
-			public static readonly MethodInfo WithUnionLoadStrategyQueryable     = MemberHelper.MethodOfGeneric<IQueryable<LW1>>(q => q.WithUnionLoadStrategy());
-			public static readonly MethodInfo WithSeparateLoadStrategyQueryable  = MemberHelper.MethodOfGeneric<IQueryable<LW1>>(q => q.WithSeparateLoadStrategy());
-			public static readonly MethodInfo WithKeyedLoadStrategyQueryable     = MemberHelper.MethodOfGeneric<IQueryable<LW1>>(q => q.WithKeyedLoadStrategy());
+			public static readonly MethodInfo WithUnionLoadStrategyQueryable     = new Func<IQueryable<LW1>, IQueryable<LW1>>(LinqExtensions.WithUnionLoadStrategy).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo WithSeparateLoadStrategyQueryable  = new Func<IQueryable<LW1>, IQueryable<LW1>>(LinqExtensions.WithSeparateLoadStrategy).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo WithKeyedLoadStrategyQueryable     = new Func<IQueryable<LW1>, IQueryable<LW1>>(LinqExtensions.WithKeyedLoadStrategy).Method.GetGenericMethodDefinition();
 
-			public static readonly MethodInfo ThenLoadFromSingle             = MemberHelper.MethodOfGeneric<IQueryable<LW1>>(q => q.LoadWith(e => e.Single2).ThenLoad(e => e.Single3));
-			public static readonly MethodInfo ThenLoadFromMany               = MemberHelper.MethodOfGeneric<IQueryable<LW1>>(q => q.LoadWith(e => e.Many2).ThenLoad(e => e.Single3));
+			public static readonly MethodInfo ThenLoadFromSingle             = new Func<ILoadWithQueryable<LW1, LW2>, Expression<Func<LW2, LW3?>>, ILoadWithQueryable<LW1, LW3>>(LinqExtensions.ThenLoad).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo ThenLoadFromMany               = new Func<ILoadWithQueryable<LW1, IEnumerable<LW2>>, Expression<Func<LW2, LW3?>>, ILoadWithQueryable<LW1, LW3>>(LinqExtensions.ThenLoad).Method.GetGenericMethodDefinition();
 
-			public static readonly MethodInfo ThenLoadFromSingleSingleFilter = MemberHelper.MethodOfGeneric<IQueryable<LW1>>(q => q.LoadWith(e => e.Single2).ThenLoad(e => e.Single3, eq => eq.Where(e => e.Value3 == 3)));
-			public static readonly MethodInfo ThenLoadFromSingleManyFilter   = MemberHelper.MethodOfGeneric<IQueryable<LW1>>(q => q.LoadWith(e => e.Single2).ThenLoad(e => e.Many3,   eq => eq.Where(e => e.Value3 == 3)));
-			public static readonly MethodInfo ThenLoadFromManySingleFilter   = MemberHelper.MethodOfGeneric<IQueryable<LW1>>(q => q.LoadWith(e => e.Many2).ThenLoad(e => e.Single3,   eq => eq.Where(e => e.Value3 == 3)));
-			public static readonly MethodInfo ThenLoadFromManyManyFilter     = MemberHelper.MethodOfGeneric<IQueryable<LW1>>(q => q.LoadWith(e => e.Many2).ThenLoad(e => e.Many3,     eq => eq.Where(e => e.Value3 == 3)));
+			public static readonly MethodInfo ThenLoadFromSingleSingleFilter = new Func<ILoadWithQueryable<LW1, LW2>, Expression<Func<LW2, LW3?>>, Expression<Func<IQueryable<LW3>, IQueryable<LW3>>>, ILoadWithQueryable<LW1, LW3>>(LinqExtensions.ThenLoad).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo ThenLoadFromSingleManyFilter   = new Func<ILoadWithQueryable<LW1, LW2>, Expression<Func<LW2, IEnumerable<LW3>?>>, Expression<Func<IQueryable<LW3>, IQueryable<LW3>>>, ILoadWithQueryable<LW1, LW3>>(LinqExtensions.ThenLoad).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo ThenLoadFromManySingleFilter   = new Func<ILoadWithQueryable<LW1, IEnumerable<LW2>>, Expression<Func<LW2, LW3?>>, Expression<Func<IQueryable<LW3>, IQueryable<LW3>>>, ILoadWithQueryable<LW1, LW3>>(LinqExtensions.ThenLoad).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo ThenLoadFromManyManyFilter     = new Func<ILoadWithQueryable<LW1, IEnumerable<LW2>>, Expression<Func<LW2, IEnumerable<LW3>>>, Expression<Func<IQueryable<LW3>, IQueryable<LW3>>>, ILoadWithQueryable<LW1, LW3>>(LinqExtensions.ThenLoad).Method.GetGenericMethodDefinition();
 
-			public static readonly MethodInfo ElementAtLambda = MemberHelper.MethodOfGeneric<IQueryable<LW1>>(q => q.ElementAt(() => 1));
-			public static readonly MethodInfo SkipLambda      = MemberHelper.MethodOfGeneric<IQueryable<LW1>>(q => q.Skip(() => 1));
+			public static readonly MethodInfo ElementAtLambda = new Func<IQueryable<LW1>, Expression<Func<int>>, LW1>(LinqExtensions.ElementAt).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo SkipLambda      = new Func<IQueryable<LW1>, Expression<Func<int>>, IQueryable<LW1>>(LinqExtensions.Skip).Method.GetGenericMethodDefinition();
 
-			public static readonly MethodInfo RemoveOrderBy             = MemberHelper.MethodOfGeneric<IQueryable<object>>(q => q.RemoveOrderBy());
-			public static readonly MethodInfo IgnoreFilters             = MemberHelper.MethodOfGeneric<IQueryable<object>>(q => q.IgnoreFilters());
-			public static readonly MethodInfo IgnoreFiltersByKey        = MemberHelper.MethodOfGeneric<IQueryable<object>>(q => q.IgnoreFilters(Array.Empty<string>()));
-			public static readonly MethodInfo DisableGuard              = MemberHelper.MethodOfGeneric<IQueryable<IGrouping<int, object>>>(q => q.DisableGuard());
-			public static readonly MethodInfo InlineParameters          = MemberHelper.MethodOfGeneric<IQueryable<object>>(q => q.InlineParameters());
+			public static readonly MethodInfo RemoveOrderBy             = new Func<IQueryable<object>, IQueryable<object>>(LinqExtensions.RemoveOrderBy).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo IgnoreFilters             = new Func<IQueryable<object>, Type[], IQueryable<object>>(LinqExtensions.IgnoreFilters).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo IgnoreFiltersByKey        = new Func<IQueryable<object>, IEnumerable<string>, Type[], IQueryable<object>>(LinqExtensions.IgnoreFilters).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo DisableGuard              = new Func<IQueryable<IGrouping<int, object>>, IQueryable<IGrouping<int, object>>>(LinqExtensions.DisableGuard).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo InlineParameters          = new Func<IQueryable<object>, IQueryable<object>>(LinqExtensions.InlineParameters).Method.GetGenericMethodDefinition();
 
-			public static readonly MethodInfo Select     = MemberHelper.MethodOfGeneric<IDataContext>(dc => dc.Select(() => 1));
-			public static readonly MethodInfo QueryBatch = MemberHelper.MethodOfGeneric<IDataContext>(dc => dc.QueryBatch(() => 1));
+			public static readonly MethodInfo Select     = new Func<IDataContext, Expression<Func<int>>, int>(LinqExtensions.Select).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo QueryBatch = new Func<IDataContext, Expression<Func<int>>, int>(LinqExtensions.QueryBatch).Method.GetGenericMethodDefinition();
 
-			public static readonly MethodInfo AsQueryable           = MemberHelper.MethodOfGeneric<IQueryable<object>>(q => q.AsQueryable(null!));
-			public static readonly MethodInfo AsQueryableConfigured = MemberHelper.MethodOfGeneric<IEnumerable<object>>(e => e.AsQueryable(null!, b => b.Parameterize()));
-			public static readonly MethodInfo AsSubQuery            = MemberHelper.MethodOfGeneric<IQueryable<object>>(q => q.AsSubQuery());
+			public static readonly MethodInfo AsQueryable           = new Func<IEnumerable<object>, IDataContext, IQueryable<object>>(LinqExtensions.AsQueryable).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo AsQueryableConfigured = new Func<IEnumerable<object>, IDataContext, Expression<Func<IAsQueryableBuilder<object>, IAsQueryableExceptBuilder<object>>>, IQueryable<object>>(LinqExtensions.AsQueryable).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo AsSubQuery            = new Func<IQueryable<object>, IQueryable<object>>(LinqExtensions.AsSubQuery).Method.GetGenericMethodDefinition();
 
-			public static readonly MethodInfo TagQuery = MemberHelper.MethodOfGeneric<IQueryable<object>>(q => q.TagQuery(string.Empty));
+			public static readonly MethodInfo TagQuery = new Func<IQueryable<object>, string, IQueryable<object>>(LinqExtensions.TagQuery).Method.GetGenericMethodDefinition();
 
-			public static readonly MethodInfo JoinTypePredicateSelector = MemberHelper.MethodOfGeneric((IQueryable<object> q1, IQueryable<object> q2, Expression<Func<object, object, bool>> p, Expression<Func<object, object, object>> r) => q1.Join(q2, default(SqlJoinType), p, r));
+			public static readonly MethodInfo JoinTypePredicateSelector = new Func<IQueryable<object>, IQueryable<object>, SqlJoinType, Expression<Func<object, object, bool>>, Expression<Func<object, object, object>>, IQueryable<object>>(LinqExtensions.Join).Method.GetGenericMethodDefinition();
 
-			public static readonly MethodInfo SqlParameter = MemberHelper.MethodOfGeneric<int>(p => global::LinqToDB.Sql.Parameter(p));
-			public static readonly MethodInfo SqlConstant  = MemberHelper.MethodOfGeneric<int>(p => global::LinqToDB.Sql.Constant(p));
+			public static readonly MethodInfo SqlParameter = new Func<int, int>(global::LinqToDB.Sql.Parameter).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo SqlConstant  = new Func<int, int>(global::LinqToDB.Sql.Constant).Method.GetGenericMethodDefinition();
 
 			#region Internal methods
 
-			internal static readonly MethodInfo LoadWithInternal          = MemberHelper.MethodOfGeneric<IQueryable<object>>(q => q.LoadWithInternal(null!));
-			internal static readonly MethodInfo AssociationRecord         = MemberHelper.MethodOfGeneric<IQueryable<int>>(q => q.AssociationRecord());
-			internal static readonly MethodInfo AssociationOptionalRecord = MemberHelper.MethodOfGeneric<IQueryable<int>>(q => q.AssociationOptionalRecord());
-			internal static readonly MethodInfo SelectDistinct            = MemberHelper.MethodOfGeneric<IQueryable<int>>(q => q.SelectDistinct());
-			internal static readonly MethodInfo AggregateExecute          = MemberHelper.MethodOfGeneric<IQueryable<object>>(q => q.AggregateExecute(e => 1));
-			internal static readonly MethodInfo AsCte                     = MemberHelper.MethodOfGeneric<IQueryable<int>>(q => q.AsCte());
-			internal static readonly MethodInfo FromSqlFormattable        = MemberHelper.MethodOfGeneric<IDataContext>(dc => dc.FromSql<int>((FormattableString)null!));
-			internal static readonly MethodInfo FromSqlRaw                = MemberHelper.MethodOfGeneric<IDataContext>(dc => dc.FromSql<int>(default(RawSqlString)));
+			internal static readonly MethodInfo LoadWithInternal          = new Func<IQueryable<object>, LoadWithEntity, IQueryable<object>>(LinqInternalExtensions.LoadWithInternal).Method.GetGenericMethodDefinition();
+			internal static readonly MethodInfo AssociationRecord         = new Func<IQueryable<int>, int>(LinqInternalExtensions.AssociationRecord).Method.GetGenericMethodDefinition();
+			internal static readonly MethodInfo AssociationOptionalRecord = new Func<IQueryable<int>, int>(LinqInternalExtensions.AssociationOptionalRecord).Method.GetGenericMethodDefinition();
+			internal static readonly MethodInfo SelectDistinct            = new Func<IQueryable<int>, IQueryable<int>>(LinqInternalExtensions.SelectDistinct).Method.GetGenericMethodDefinition();
+			internal static readonly MethodInfo AggregateExecute          = new Func<IQueryable<object>, Expression<Func<IEnumerable<object>, int>>, int>(LinqExtensions.AggregateExecute).Method.GetGenericMethodDefinition();
+			internal static readonly MethodInfo AsCte                     = new Func<IQueryable<int>, IQueryable<int>>(LinqExtensions.AsCte).Method.GetGenericMethodDefinition();
+			internal static readonly MethodInfo FromSqlFormattable        = new Func<IDataContext, FormattableString, IQueryable<int>>(DataExtensions.FromSql<int>).Method.GetGenericMethodDefinition();
+			internal static readonly MethodInfo FromSqlRaw                = new Func<IDataContext, RawSqlString, object?[], IQueryable<int>>(DataExtensions.FromSql<int>).Method.GetGenericMethodDefinition();
 
 			#endregion
 
@@ -263,14 +264,14 @@ namespace LinqToDB.Internal.Reflection
 
 			public static class SqlExt
 			{
-				public static readonly MethodInfo ToNotNull        = MemberHelper.MethodOfGeneric<int?>(i => global::LinqToDB.Sql.ToNotNull(i));
-				public static readonly MethodInfo ToNotNullable    = MemberHelper.MethodOfGeneric<int?>(i => global::LinqToDB.Sql.ToNotNullable(i));
-				public static readonly MethodInfo Alias            = MemberHelper.MethodOfGeneric<int?>(i => global::LinqToDB.Sql.Alias(i, ""));
+				public static readonly MethodInfo ToNotNull        = new Func<int?, int>(global::LinqToDB.Sql.ToNotNull).Method.GetGenericMethodDefinition();
+				public static readonly MethodInfo ToNotNullable    = new Func<int?, int>(global::LinqToDB.Sql.ToNotNullable).Method.GetGenericMethodDefinition();
+				public static readonly MethodInfo Alias            = new Func<int?, string, int?>(global::LinqToDB.Sql.Alias).Method.GetGenericMethodDefinition();
 				// don't use MethodOfGeneric here (Sql.Property treatened in special way by it)
 				public static readonly MethodInfo Property         = typeof(global::LinqToDB.Sql).GetMethodEx(nameof(global::LinqToDB.Sql.Property))!.GetGenericMethodDefinition();
 
-				internal static readonly MethodInfo ExprFormattable = MemberHelper.MethodOfGeneric(() => global::LinqToDB.Sql.Expr<int>((FormattableString)null!));
-				internal static readonly MethodInfo ExprRaw         = MemberHelper.MethodOfGeneric(() => global::LinqToDB.Sql.Expr<int>(default(RawSqlString)));
+				internal static readonly MethodInfo ExprFormattable = new Func<FormattableString, int>(global::LinqToDB.Sql.Expr<int>).Method.GetGenericMethodDefinition();
+				internal static readonly MethodInfo ExprRaw         = new Func<RawSqlString, object[], int>(global::LinqToDB.Sql.Expr<int>).Method.GetGenericMethodDefinition();
 			}
 
 			internal static class PivotCells
