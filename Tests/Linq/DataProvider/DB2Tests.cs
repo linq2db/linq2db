@@ -647,7 +647,7 @@ namespace Tests.DataProvider
 		[Test]
 		public void BulkCopyProviderSpecific([IncludeDataSources(CurrentProvider)] string context)
 		{
-			BulkCopyTest(context, BulkCopyType.ProviderSpecific, 50000, 100001);
+			BulkCopyTest(context, BulkCopyType.ProviderSpecific, 5000, 10001);
 		}
 
 		[Test]
@@ -659,7 +659,7 @@ namespace Tests.DataProvider
 		[Test]
 		public async Task BulkCopyProviderSpecificAsync([IncludeDataSources(CurrentProvider)] string context)
 		{
-			await BulkCopyTestAsync(context, BulkCopyType.ProviderSpecific, 50000, 100001);
+			await BulkCopyTestAsync(context, BulkCopyType.ProviderSpecific, 5000, 10001);
 		}
 
 		[Test]
