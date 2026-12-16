@@ -3225,7 +3225,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				return node.Update(Visit(node.InnerExpression));
 			}
 
-			// MarkerType.AggregationFallback or MarkerType.None
+			// What any other marker marks is left as it is.
 			return node;
 		}
 

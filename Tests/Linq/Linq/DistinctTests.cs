@@ -2563,6 +2563,7 @@ namespace Tests.Linq
 			AssertQuery(rows.Select(r => new { r.Value }));
 		}
 
+		// SQLite only: the guard is raised while the query is built, before any provider takes part.
 		[Test]
 		public void DistinctOfGroupMeetsGuardWhenRead([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
 		{
