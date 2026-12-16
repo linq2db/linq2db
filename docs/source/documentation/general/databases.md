@@ -31,3 +31,5 @@ One database may have several providers because of:
 |Sybase ASE |Sybase - using Native SAP/Sybase ASE provider<br/>Sybase.Managed - using Managed Sybase/SAP ASE provider from [DataAction](https://github.com/DataAction/AdoNetCore.AseClient) |
 |YDB |YDB |
 |[DB2 iSeries](https://github.com/LinqToDB4iSeries/Linq2DB4iSeries) |iSeriesProvider |
+
+Haven't found your database? [Check this issue](https://github.com/linq2db/linq2db/issues/1014).
