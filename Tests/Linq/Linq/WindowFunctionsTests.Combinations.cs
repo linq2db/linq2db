@@ -1,4 +1,5 @@
-﻿using System.Linq;
+﻿using System;
+using System.Linq;
 
 using LinqToDB;
 using LinqToDB.Internal.Common;
@@ -873,10 +874,12 @@ namespace Tests.Linq
 		}
 
 		// Eager loading runs the detail in a query of its own, where the parent's group does not exist: there the
-		// aggregate has to be computed over the source table. DuckDB and SQL Server only: SQLite and ClickHouse do not
-		// load a detail whose window reads the parent.
+		// aggregate has to be computed over the source table, in a subquery correlated to the detail's row.
 		[Test]
-		public void DefinedWindowInDetailReadsParentGroupAggregate([IncludeDataSources(true, TestProvName.AllDuckDB, TestProvName.AllSqlServer2012Plus)] string context)
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSQLite, TestProvName.AllMariaDB, TestProvName.AllOracle11, TestProvName.AllDB2, TestProvName.AllInformix, ProviderName.PostgreSQL92, ErrorMessage = ErrorHelper.Error_Correlated_Subqueries)]
+		[ActiveIssue(6562, Configuration = TestProvName.AllAccessLibRed, ErrorType = typeof(ArgumentException), ErrorMessage = "is not defined for type")]
+		public void DefinedWindowInDetailReadsParentGroupAggregate([SupportsAnalyticFunctionsContext] string context)
 		{
 			var data = WindowFunctionTestEntity.Seed();
 
