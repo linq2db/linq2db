@@ -28,5 +28,7 @@ namespace LinqToDB.Internal.Linq.Builder
 		// set while the context that keeps the LoadWith of a path is looked for; see ProjectFlags.ForLoadWith for why
 		// this is a flag and not a BuildPurpose
 		ForLoadWith         = 1 << 12,
+		// set while the columns of a row are built for a row that is read later, by another build
+		RowReadLater        = 1 << 13,
 	}
 }

@@ -858,6 +858,11 @@ namespace LinqToDB.Internal.Linq.Builder
 				{
 					if (!IsGroupingGuardDisabled)
 					{
+						// The guard is for the build that reads the group. The marker keeps the reference from being built
+						// as a sub-query here.
+						if (flags.IsRowReadLater())
+							return new MarkerExpression(path, MarkerType.None);
+
 						var ex = new LinqToDBException(ErrorHelper.Error_GroupGuard)
 						{
 							HelpLink = "https://github.com/linq2db/linq2db/issues/365",

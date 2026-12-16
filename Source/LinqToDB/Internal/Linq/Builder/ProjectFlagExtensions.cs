@@ -110,5 +110,12 @@ namespace LinqToDB.Internal.Linq.Builder
 			return flags.HasFlag(ProjectFlags.ForLoadWith);
 		}
 
+		[DebuggerStepThrough]
+		[MethodImpl(MethodImplOptions.AggressiveInlining)]
+		public static bool IsRowReadLater(this ProjectFlags flags)
+		{
+			return flags.HasFlag(ProjectFlags.RowReadLater);
+		}
+
 	}
 }

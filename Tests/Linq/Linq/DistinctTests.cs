@@ -2536,5 +2536,44 @@ namespace Tests.Linq
 
 			AssertQuery(db.Parent.Distinct().OrderByDescending(_ => _.ParentID).Skip(1).Take(1));
 		}
+
+		[Test]
+		public void DistinctOfGroupReadByPartOfKey([DataSources] string context, [Values] bool guardGrouping)
+		{
+			using var db = GetDataContext(context, o => o.UseGuardGrouping(guardGrouping));
+
+			AssertQuery(
+				db.Child
+					.GroupBy(c => new { c.ParentID, c.ChildID })
+					.Distinct()
+					.Select(g => new { g.Key.ParentID }));
+		}
+
+		[Test]
+		public void DistinctOfRowWithGroup([DataSources] string context, [Values] bool guardGrouping)
+		{
+			using var db = GetDataContext(context, o => o.UseGuardGrouping(guardGrouping));
+
+			var rows = db.Child
+				.GroupBy(c => c.ParentID)
+				.Select(g => new { Group = g, Value = 1 })
+				.Distinct();
+
+			AssertQuery(rows.Select(r => new { r.Group.Key, r.Value }));
+			AssertQuery(rows.Select(r => new { r.Value }));
+		}
+
+		[Test]
+		public void DistinctOfGroupMeetsGuardWhenRead([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseGuardGrouping(true));
+
+			var groups = db.Child.GroupBy(c => c.ParentID);
+			var rows   = groups.Select(g => new { Group = g, Value = 1 });
+
+			Assert.That(() => groups.Distinct().ToList(),     Throws.TypeOf<LinqToDBException>().With.Message.Contains("GuardGrouping"));
+			Assert.That(() => rows.Distinct().ToList(),       Throws.TypeOf<LinqToDBException>().With.Message.Contains("GuardGrouping"));
+			Assert.That(() => groups.Concat(groups).ToList(), Throws.TypeOf<LinqToDBException>().With.Message.Contains("GuardGrouping"));
+		}
 	}
 }

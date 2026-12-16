@@ -8,7 +8,8 @@ namespace LinqToDB.Internal.Linq.Builder
 	/// <see cref="AssociationRoot"/>, <see cref="Table"/>, <see cref="Traverse"/>, <see cref="Subquery"/>,
 	/// <see cref="Expand"/> - is mutually exclusive: exactly one is set on any value reaching
 	/// <see cref="IBuildContext.MakeExpression"/>. <b>Modifiers</b> - <see cref="Keys"/>,
-	/// <see cref="MemberRoot"/>, <see cref="ForSetProjection"/>, <see cref="ForLoadWith"/> - are independent, except that
+	/// <see cref="MemberRoot"/>, <see cref="ForSetProjection"/>, <see cref="ForLoadWith"/>,
+	/// <see cref="RowReadLater"/> - are independent, except that
 	/// <see cref="Keys"/> only ever accompanies <see cref="SQL"/>, <see cref="Expression"/> or
 	/// <see cref="ExtractProjection"/>.
 	/// <para>
@@ -71,5 +72,9 @@ namespace LinqToDB.Internal.Linq.Builder
 		/// It can be made a purpose.
 		/// </remarks>
 		ForLoadWith = 1 << 14,
+		/// <summary>
+		/// The columns of a row are asked for, and the row is read later, by another build.
+		/// </summary>
+		RowReadLater = 1 << 15,
 	}
 }

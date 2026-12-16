@@ -52,6 +52,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				// create all columns
 				var elementType = methodCall.Method.GetGenericArguments()[0];
 				var elementRef  = new ContextRefExpression(elementType, subQueryContext);
+				var isReadable  = true;
 
 				// A scalar that translates is its own DISTINCT column. Built as a projection, a comparison such as
 				// `x == 1` would stay on the client and leave its operand as the column instead.
@@ -65,7 +66,7 @@ namespace LinqToDB.Internal.Linq.Builder
 						outerSubqueryContext,
 						elementRef,
 						BuildPurpose.Expression,
-						BuildFlags.ForSetProjection
+						BuildFlags.ForSetProjection | BuildFlags.RowReadLater
 					);
 
 					SequenceHelper.EnsureNoErrors(sqlExpr);
@@ -76,9 +77,14 @@ namespace LinqToDB.Internal.Linq.Builder
 
 					// An eager-loaded collection is read by its keys, so they are DISTINCT columns too.
 					builder.BuildEagerLoadKeys(outerSubqueryContext, sqlExpr);
+
+					// What the row holds by reference, such as a group, is told apart by its keys as well. Such a row cannot
+					// be read from the projection.
+					isReadable = !BuildReferenceKeys(builder, outerSubqueryContext, sqlExpr);
 				}
 
-				projection = builder.UpdateNesting(outerSubqueryContext, sqlExpr);
+				if (isReadable)
+					projection = builder.UpdateNesting(outerSubqueryContext, sqlExpr);
 			}
 
 			// Drop captured OrderBy state entries that don't survive this Distinct projection.
@@ -125,6 +131,24 @@ namespace LinqToDB.Internal.Linq.Builder
 			}
 
 			return BuildSequenceResult.FromContext(new DistinctContext(outerSubqueryContext, projection));
+		}
+
+		static bool BuildReferenceKeys(ExpressionBuilder builder, IBuildContext context, Expression expression)
+		{
+			var found = false;
+
+			expression.Visit(e =>
+			{
+				if (e is ContextRefExpression reference)
+				{
+					builder.BuildSqlExpression(context, reference, BuildPurpose.Sql, BuildFlags.ForKeys);
+					found = true;
+				}
+
+				return e is not SqlEagerLoadExpression;
+			});
+
+			return found;
 		}
 
 		// A row is put together from constructors, columns and eager loads. Anything else is computed on the client. Such

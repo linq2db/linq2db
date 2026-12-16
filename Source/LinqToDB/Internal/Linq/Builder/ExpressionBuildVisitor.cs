@@ -612,6 +612,9 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (_buildFlags.HasFlag(BuildFlags.ForLoadWith))
 				flags |= ProjectFlags.ForLoadWith;
 
+			if (_buildFlags.HasFlag(BuildFlags.RowReadLater))
+				flags |= ProjectFlags.RowReadLater;
+
 			return flags;
 		}
 
