@@ -877,7 +877,7 @@ namespace Tests.Linq
 		// aggregate has to be computed over the source table, in a subquery correlated to the detail's row.
 		[Test]
 		[ThrowsRequiresCorrelatedSubquery]
-		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSQLite, TestProvName.AllMariaDB, TestProvName.AllOracle11, TestProvName.AllDB2, TestProvName.AllInformix, ProviderName.PostgreSQL92, ErrorMessage = ErrorHelper.Error_Correlated_Subqueries)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSQLite, TestProvName.AllMariaDB, TestProvName.AllOracle11, TestProvName.AllDB2, TestProvName.AllInformix, ProviderName.PostgreSQL92, ProviderName.Firebird3, ErrorMessage = ErrorHelper.Error_Correlated_Subqueries)]
 		[ActiveIssue(6562, Configuration = TestProvName.AllAccessLibRed, ErrorType = typeof(ArgumentException), ErrorMessage = "is not defined for type")]
 		public void DefinedWindowInDetailReadsParentGroupAggregate([SupportsAnalyticFunctionsContext] string context)
 		{
