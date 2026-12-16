@@ -5,6 +5,8 @@ using System.Data.Common;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
 
 using LinqToDB.DataProvider.SqlServer;
 using LinqToDB.Expressions;
@@ -49,129 +51,129 @@ namespace LinqToDB.Internal.Reflection
 
 		public static class Enumerable
 		{
-			public static readonly MethodInfo ToArray      = MemberHelper.MethodOfGeneric<IEnumerable<int>>(e => e.ToArray());
-			public static readonly MethodInfo ToList       = MemberHelper.MethodOfGeneric<IEnumerable<int>>(e => e.ToList());
-			public static readonly MethodInfo AsEnumerable = MemberHelper.MethodOfGeneric<IQueryable<int>>(e => e.AsEnumerable());
+			public static readonly MethodInfo ToArray      = new Func<IEnumerable<int>, int[]>(global::System.Linq.Enumerable.ToArray).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo ToList       = new Func<IEnumerable<int>, List<int>>(global::System.Linq.Enumerable.ToList).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo AsEnumerable = new Func<IEnumerable<int>, IEnumerable<int>>(global::System.Linq.Enumerable.AsEnumerable).Method.GetGenericMethodDefinition();
 
-			public static readonly MethodInfo Select      = MemberHelper.MethodOfGeneric<IEnumerable<int>>(e => e.Select(p => p));
-			public static readonly MethodInfo Where       = MemberHelper.MethodOfGeneric<IEnumerable<int>>(q => q.Where((Func<int, bool>)null!));
-			public static readonly MethodInfo Take        = MemberHelper.MethodOfGeneric<IEnumerable<int>>(q => q.Take(1));
-			public static readonly MethodInfo Skip        = MemberHelper.MethodOfGeneric<IEnumerable<int>>(q => q.Skip(1));
-			public static readonly MethodInfo Contains    = MemberHelper.MethodOfGeneric<IEnumerable<int>>(q => q.Contains(1));
+			public static readonly MethodInfo Select      = new Func<IEnumerable<int>, Func<int, int>, IEnumerable<int>>(global::System.Linq.Enumerable.Select).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo Where       = new Func<IEnumerable<int>, Func<int, bool>, IEnumerable<int>>(global::System.Linq.Enumerable.Where).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo Take        = new Func<IEnumerable<int>, int, IEnumerable<int>>(global::System.Linq.Enumerable.Take).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo Skip        = new Func<IEnumerable<int>, int, IEnumerable<int>>(global::System.Linq.Enumerable.Skip).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo Contains    = new Func<IEnumerable<int>, int, bool>(global::System.Linq.Enumerable.Contains).Method.GetGenericMethodDefinition();
 
-			public static readonly MethodInfo First                    = MemberHelper.MethodOfGeneric<IEnumerable<int>>(q => q.First());
-			public static readonly MethodInfo FirstOrDefault           = MemberHelper.MethodOfGeneric<IEnumerable<int>>(q => q.FirstOrDefault());
-			public static readonly MethodInfo FirstOrDefaultCondition  = MemberHelper.MethodOfGeneric<IEnumerable<int>>(q => q.FirstOrDefault(e => true));
+			public static readonly MethodInfo First                    = new Func<IEnumerable<int>, int>(global::System.Linq.Enumerable.First).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo FirstOrDefault           = new Func<IEnumerable<int>, int>(global::System.Linq.Enumerable.FirstOrDefault).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo FirstOrDefaultCondition  = new Func<IEnumerable<int>, Func<int, bool>, int>(global::System.Linq.Enumerable.FirstOrDefault).Method.GetGenericMethodDefinition();
 
-			public static readonly MethodInfo Single                   = MemberHelper.MethodOfGeneric<IEnumerable<int>>(q => q.Single());
-			public static readonly MethodInfo SingleOrDefault          = MemberHelper.MethodOfGeneric<IEnumerable<int>>(q => q.SingleOrDefault());
-			public static readonly MethodInfo SingleOrDefaultCondition = MemberHelper.MethodOfGeneric<IEnumerable<int>>(q => q.SingleOrDefault(e => true));
+			public static readonly MethodInfo Single                   = new Func<IEnumerable<int>, int>(global::System.Linq.Enumerable.Single).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo SingleOrDefault          = new Func<IEnumerable<int>, int>(global::System.Linq.Enumerable.SingleOrDefault).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo SingleOrDefaultCondition = new Func<IEnumerable<int>, Func<int, bool>, int>(global::System.Linq.Enumerable.SingleOrDefault).Method.GetGenericMethodDefinition();
 
-			public static readonly MethodInfo ElementAt               = MemberHelper.MethodOfGeneric<IEnumerable<int>>(q => q.ElementAt(0));
-			public static readonly MethodInfo ElementAtOrDefault      = MemberHelper.MethodOfGeneric<IEnumerable<int>>(q => q.ElementAtOrDefault(0));
+			public static readonly MethodInfo ElementAt               = new Func<IEnumerable<int>, int, int>(global::System.Linq.Enumerable.ElementAt).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo ElementAtOrDefault      = new Func<IEnumerable<int>, int, int>(global::System.Linq.Enumerable.ElementAtOrDefault).Method.GetGenericMethodDefinition();
 
-			public static readonly MethodInfo DefaultIfEmpty       = MemberHelper.MethodOfGeneric<IEnumerable<int>>(q => q.DefaultIfEmpty());
-			public static readonly MethodInfo DefaultIfEmptyValue  = MemberHelper.MethodOfGeneric<IEnumerable<int>>(q => q.DefaultIfEmpty(0));
+			public static readonly MethodInfo DefaultIfEmpty       = new Func<IEnumerable<int>, IEnumerable<int>>(global::System.Linq.Enumerable.DefaultIfEmpty).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo DefaultIfEmptyValue  = new Func<IEnumerable<int>, int, IEnumerable<int>>(global::System.Linq.Enumerable.DefaultIfEmpty).Method.GetGenericMethodDefinition();
 
-			public static readonly MethodInfo OfType               = MemberHelper.MethodOfGeneric<IEnumerable<int>>(q => q.OfType<int>());
+			public static readonly MethodInfo OfType               = new Func<global::System.Collections.IEnumerable, IEnumerable<int>>(global::System.Linq.Enumerable.OfType<int>).Method.GetGenericMethodDefinition();
 
-			public static readonly MethodInfo SelectManySimple     = MemberHelper.MethodOfGeneric<IEnumerable<int>>(q => q.SelectMany(a => Array.Empty<int>()));
-			public static readonly MethodInfo SelectManyProjection = MemberHelper.MethodOfGeneric<IEnumerable<int>>(q => q.SelectMany(a => Array.Empty<int>(), (m, d) => d));
+			public static readonly MethodInfo SelectManySimple     = new Func<IEnumerable<int>, Func<int, IEnumerable<int>>, IEnumerable<int>>(global::System.Linq.Enumerable.SelectMany).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo SelectManyProjection = new Func<IEnumerable<int>, Func<int, IEnumerable<int>>, Func<int, int, int>, IEnumerable<int>>(global::System.Linq.Enumerable.SelectMany).Method.GetGenericMethodDefinition();
 
-			public static readonly MethodInfo Join      = MemberHelper.MethodOfGeneric<IEnumerable<LW1>, IEnumerable<LW2>>((m, d) => m.Join(d, _ => _.Value1, _ => _.Value2, (m, d) => d));
-			public static readonly MethodInfo GroupJoin = MemberHelper.MethodOfGeneric<IEnumerable<LW1>, IEnumerable<LW2>>((m, d) => m.GroupJoin(d, _ => _.Value1, _ => _.Value2, (m, d) => d));
+			public static readonly MethodInfo Join      = new Func<IEnumerable<LW1>, IEnumerable<LW2>, Func<LW1, int>, Func<LW2, int>, Func<LW1, LW2, LW2>, IEnumerable<LW2>>(global::System.Linq.Enumerable.Join).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo GroupJoin = new Func<IEnumerable<LW1>, IEnumerable<LW2>, Func<LW1, int>, Func<LW2, int>, Func<LW1, IEnumerable<LW2>, IEnumerable<LW2>>, IEnumerable<IEnumerable<LW2>>>(global::System.Linq.Enumerable.GroupJoin).Method.GetGenericMethodDefinition();
 
-			public static readonly MethodInfo Count       = MemberHelper.MethodOfGeneric<IEnumerable<int>>(q => q.Count());
-			public static readonly MethodInfo Distinct    = MemberHelper.MethodOfGeneric<IEnumerable<int>>(q => q.Distinct());
-			public static readonly MethodInfo Union       = MemberHelper.MethodOfGeneric<IEnumerable<int>>(q => q.Union(Array.Empty<int>()));
-			public static readonly MethodInfo Except      = MemberHelper.MethodOfGeneric<IEnumerable<int>>(q => q.Except(Array.Empty<int>()));
-			public static readonly MethodInfo Intersect   = MemberHelper.MethodOfGeneric<IEnumerable<int>>(q => q.Intersect(Array.Empty<int>()));
+			public static readonly MethodInfo Count       = new Func<IEnumerable<int>, int>(global::System.Linq.Enumerable.Count).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo Distinct    = new Func<IEnumerable<int>, IEnumerable<int>>(global::System.Linq.Enumerable.Distinct).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo Union       = new Func<IEnumerable<int>, IEnumerable<int>, IEnumerable<int>>(global::System.Linq.Enumerable.Union).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo Except      = new Func<IEnumerable<int>, IEnumerable<int>, IEnumerable<int>>(global::System.Linq.Enumerable.Except).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo Intersect   = new Func<IEnumerable<int>, IEnumerable<int>, IEnumerable<int>>(global::System.Linq.Enumerable.Intersect).Method.GetGenericMethodDefinition();
 
 #if NET8_0_OR_GREATER
-			public static readonly MethodInfo DistinctBy  = MemberHelper.MethodOfGeneric<IEnumerable<int>>(q => q.DistinctBy(x => 1));
-			public static readonly MethodInfo MinBy       = MemberHelper.MethodOfGeneric<IEnumerable<int>>(q => q.MinBy(x => 1));
-			public static readonly MethodInfo MaxBy       = MemberHelper.MethodOfGeneric<IEnumerable<int>>(q => q.MaxBy(x => 1));
-			public static readonly MethodInfo UnionBy     = MemberHelper.MethodOfGeneric<IEnumerable<int>>(q => q.UnionBy(Array.Empty<int>(), x => 1));
-			public static readonly MethodInfo ExceptBy    = MemberHelper.MethodOfGeneric<IEnumerable<int>>(q => q.ExceptBy(Array.Empty<int>(), x => 1));
-			public static readonly MethodInfo IntersectBy = MemberHelper.MethodOfGeneric<IEnumerable<int>>(q => q.IntersectBy(Array.Empty<int>(), x => 1));
+			public static readonly MethodInfo DistinctBy  = new Func<IEnumerable<int>, Func<int, int>, IEnumerable<int>>(global::System.Linq.Enumerable.DistinctBy).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo MinBy       = new Func<IEnumerable<int>, Func<int, int>, int>(global::System.Linq.Enumerable.MinBy).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo MaxBy       = new Func<IEnumerable<int>, Func<int, int>, int>(global::System.Linq.Enumerable.MaxBy).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo UnionBy     = new Func<IEnumerable<int>, IEnumerable<int>, Func<int, int>, IEnumerable<int>>(global::System.Linq.Enumerable.UnionBy).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo ExceptBy    = new Func<IEnumerable<int>, IEnumerable<int>, Func<int, int>, IEnumerable<int>>(global::System.Linq.Enumerable.ExceptBy).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo IntersectBy = new Func<IEnumerable<int>, IEnumerable<int>, Func<int, int>, IEnumerable<int>>(global::System.Linq.Enumerable.IntersectBy).Method.GetGenericMethodDefinition();
 #endif
 
 #if NET9_0_OR_GREATER
-			public static readonly MethodInfo Index   = MemberHelper.MethodOfGeneric<IEnumerable<int>>(q => q.Index());
-			public static readonly MethodInfo CountBy = MemberHelper.MethodOfGeneric<IEnumerable<int>>(q => q.CountBy(x => 1));
+			public static readonly MethodInfo Index   = new Func<IEnumerable<int>, IEnumerable<(int Index, int Item)>>(global::System.Linq.Enumerable.Index).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo CountBy = new Func<IEnumerable<int>, Func<int, int>, IEqualityComparer<int>?, IEnumerable<KeyValuePair<int, int>>>(global::System.Linq.Enumerable.CountBy).Method.GetGenericMethodDefinition();
 #endif
 
 #if NET10_0_OR_GREATER
-			public static readonly MethodInfo LeftJoin    = MemberHelper.MethodOfGeneric<IEnumerable<LW1>, IEnumerable<LW2>>((m, d) => m.LeftJoin(d, _ => _.Value1, _ => _.Value2, (m, d) => d));
-			public static readonly MethodInfo RightJoin   = MemberHelper.MethodOfGeneric<IEnumerable<LW1>, IEnumerable<LW2>>((m, d) => m.RightJoin(d, _ => _.Value1, _ => _.Value2, (m, d) => d));
+			public static readonly MethodInfo LeftJoin    = new Func<IEnumerable<LW1>, IEnumerable<LW2>, Func<LW1, int>, Func<LW2, int>, Func<LW1, LW2?, LW2>, IEnumerable<LW2>>(global::System.Linq.Enumerable.LeftJoin).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo RightJoin   = new Func<IEnumerable<LW1>, IEnumerable<LW2>, Func<LW1, int>, Func<LW2, int>, Func<LW1?, LW2, LW2>, IEnumerable<LW2>>(global::System.Linq.Enumerable.RightJoin).Method.GetGenericMethodDefinition();
 #endif
 		}
 
 		public static class Queryable
 		{
-			public static readonly MethodInfo ToArray      = MemberHelper.MethodOfGeneric<IQueryable<int>>(e => e.ToArray());
-			public static readonly MethodInfo ToList       = MemberHelper.MethodOfGeneric<IQueryable<int>>(e => e.ToList());
-			public static readonly MethodInfo AsQueryable  = MemberHelper.MethodOfGeneric<IEnumerable<int>>(e => e.AsQueryable());
+			public static readonly MethodInfo ToArray      = new Func<IEnumerable<int>, int[]>(global::System.Linq.Enumerable.ToArray).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo ToList       = new Func<IEnumerable<int>, List<int>>(global::System.Linq.Enumerable.ToList).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo AsQueryable  = new Func<IEnumerable<int>, IQueryable<int>>(global::System.Linq.Queryable.AsQueryable).Method.GetGenericMethodDefinition();
 
-			public static readonly MethodInfo Select   = MemberHelper.MethodOfGeneric<IQueryable<int>>(q => q.Select(p => p));
-			public static readonly MethodInfo Where    = MemberHelper.MethodOfGeneric<IQueryable<int>>(q => q.Where((Expression<Func<int, bool>>)null!));
-			public static readonly MethodInfo Take     = MemberHelper.MethodOfGeneric<IQueryable<int>>(q => q.Take(1));
-			public static readonly MethodInfo Skip     = MemberHelper.MethodOfGeneric<IQueryable<int>>(q => q.Skip(1));
-			public static readonly MethodInfo Contains = MemberHelper.MethodOfGeneric<IQueryable<int>>(q => q.Contains(1));
+			public static readonly MethodInfo Select   = new Func<IQueryable<int>, Expression<Func<int, int>>, IQueryable<int>>(global::System.Linq.Queryable.Select).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo Where    = new Func<IQueryable<int>, Expression<Func<int, bool>>, IQueryable<int>>(global::System.Linq.Queryable.Where).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo Take     = new Func<IQueryable<int>, int, IQueryable<int>>(global::System.Linq.Queryable.Take).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo Skip     = new Func<IQueryable<int>, int, IQueryable<int>>(global::System.Linq.Queryable.Skip).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo Contains = new Func<IQueryable<int>, int, bool>(global::System.Linq.Queryable.Contains).Method.GetGenericMethodDefinition();
 
-			public static readonly MethodInfo First                   = MemberHelper.MethodOfGeneric<IQueryable<int>>(q => q.First());
-			public static readonly MethodInfo FirstOrDefault          = MemberHelper.MethodOfGeneric<IQueryable<int>>(q => q.FirstOrDefault());
-			public static readonly MethodInfo FirstOrDefaultCondition = MemberHelper.MethodOfGeneric<IQueryable<int>>(q => q.FirstOrDefault(e => true));
+			public static readonly MethodInfo First                   = new Func<IQueryable<int>, int>(global::System.Linq.Queryable.First).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo FirstOrDefault          = new Func<IQueryable<int>, int>(global::System.Linq.Queryable.FirstOrDefault).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo FirstOrDefaultCondition = new Func<IQueryable<int>, Expression<Func<int, bool>>, int>(global::System.Linq.Queryable.FirstOrDefault).Method.GetGenericMethodDefinition();
 
-			public static readonly MethodInfo Single                   = MemberHelper.MethodOfGeneric<IQueryable<int>>(q => q.Single());
-			public static readonly MethodInfo SingleOrDefault          = MemberHelper.MethodOfGeneric<IQueryable<int>>(q => q.SingleOrDefault());
-			public static readonly MethodInfo SingleOrDefaultCondition = MemberHelper.MethodOfGeneric<IQueryable<int>>(q => q.SingleOrDefault(e => true));
+			public static readonly MethodInfo Single                   = new Func<IQueryable<int>, int>(global::System.Linq.Queryable.Single).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo SingleOrDefault          = new Func<IQueryable<int>, int>(global::System.Linq.Queryable.SingleOrDefault).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo SingleOrDefaultCondition = new Func<IQueryable<int>, Expression<Func<int, bool>>, int>(global::System.Linq.Queryable.SingleOrDefault).Method.GetGenericMethodDefinition();
 
-			public static readonly MethodInfo ElementAt               = MemberHelper.MethodOfGeneric<IQueryable<int>>(q => q.ElementAt(0));
-			public static readonly MethodInfo ElementAtOrDefault      = MemberHelper.MethodOfGeneric<IQueryable<int>>(q => q.ElementAtOrDefault(0));
-			public static readonly MethodInfo ElementAtAsync          = MemberHelper.MethodOfGeneric<IQueryable<int>>(q => q.ElementAtAsync(() => 0, default));
-			public static readonly MethodInfo ElementAtOrDefaultAsync = MemberHelper.MethodOfGeneric<IQueryable<int>>(q => q.ElementAtOrDefaultAsync(() => 0, default));
+			public static readonly MethodInfo ElementAt               = new Func<IQueryable<int>, int, int>(global::System.Linq.Queryable.ElementAt).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo ElementAtOrDefault      = new Func<IQueryable<int>, int, int>(global::System.Linq.Queryable.ElementAtOrDefault).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo ElementAtAsync          = new Func<IQueryable<int>, Expression<Func<int>>, CancellationToken, Task<int>>(LinqExtensions.ElementAtAsync).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo ElementAtOrDefaultAsync = new Func<IQueryable<int>, Expression<Func<int>>, CancellationToken, Task<int>>(LinqExtensions.ElementAtOrDefaultAsync).Method.GetGenericMethodDefinition();
 
-			public static readonly MethodInfo DefaultIfEmpty      = MemberHelper.MethodOfGeneric<IQueryable<int>>(q => q.DefaultIfEmpty());
-			public static readonly MethodInfo DefaultIfEmptyValue = MemberHelper.MethodOfGeneric<IQueryable<int>>(q => q.DefaultIfEmpty(0));
+			public static readonly MethodInfo DefaultIfEmpty      = new Func<IQueryable<int>, IQueryable<int>>(global::System.Linq.Queryable.DefaultIfEmpty).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo DefaultIfEmptyValue = new Func<IQueryable<int>, int, IQueryable<int>>(global::System.Linq.Queryable.DefaultIfEmpty).Method.GetGenericMethodDefinition();
 
-			public static readonly MethodInfo OfType               = MemberHelper.MethodOfGeneric<IQueryable<int>>(q => q.OfType<double>());
+			public static readonly MethodInfo OfType               = new Func<IQueryable, IQueryable<double>>(global::System.Linq.Queryable.OfType<double>).Method.GetGenericMethodDefinition();
 
-			public static readonly MethodInfo SelectManySimple     = MemberHelper.MethodOfGeneric<IQueryable<int>>(q => q.SelectMany(a => Array.Empty<int>()));
-			public static readonly MethodInfo SelectManyProjection = MemberHelper.MethodOfGeneric<IQueryable<int>>(q => q.SelectMany(a => Array.Empty<int>(), (m, d) => d));
+			public static readonly MethodInfo SelectManySimple     = new Func<IQueryable<int>, Expression<Func<int, IEnumerable<int>>>, IQueryable<int>>(global::System.Linq.Queryable.SelectMany).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo SelectManyProjection = new Func<IQueryable<int>, Expression<Func<int, IEnumerable<int>>>, Expression<Func<int, int, int>>, IQueryable<int>>(global::System.Linq.Queryable.SelectMany).Method.GetGenericMethodDefinition();
 
-			public static readonly MethodInfo Join      = MemberHelper.MethodOfGeneric<IQueryable<LW1>, IQueryable<LW2>>((m, d) => m.Join(d, _ => _.Value1, _ => _.Value2, (m,      d) => d));
-			public static readonly MethodInfo GroupJoin = MemberHelper.MethodOfGeneric<IQueryable<LW1>, IQueryable<LW2>>((m, d) => m.GroupJoin(d, _ => _.Value1, _ => _.Value2, (m, d) => d));
+			public static readonly MethodInfo Join      = new Func<IQueryable<LW1>, IEnumerable<LW2>, Expression<Func<LW1, int>>, Expression<Func<LW2, int>>, Expression<Func<LW1, LW2, LW2>>, IQueryable<LW2>>(global::System.Linq.Queryable.Join).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo GroupJoin = new Func<IQueryable<LW1>, IEnumerable<LW2>, Expression<Func<LW1, int>>, Expression<Func<LW2, int>>, Expression<Func<LW1, IEnumerable<LW2>, IEnumerable<LW2>>>, IQueryable<IEnumerable<LW2>>>(global::System.Linq.Queryable.GroupJoin).Method.GetGenericMethodDefinition();
 
-			public static readonly MethodInfo Distinct    = MemberHelper.MethodOfGeneric<IQueryable<int>>(q => q.Distinct());
-			public static readonly MethodInfo Union       = MemberHelper.MethodOfGeneric<IQueryable<int>>(q => q.Union(Array.Empty<int>().AsQueryable()));
-			public static readonly MethodInfo Concat      = MemberHelper.MethodOfGeneric<IQueryable<int>>(q => q.Concat(Array.Empty<int>().AsQueryable()));
-			public static readonly MethodInfo Except      = MemberHelper.MethodOfGeneric<IQueryable<int>>(q => q.Except(Array.Empty<int>().AsQueryable()));
-			public static readonly MethodInfo Intersect   = MemberHelper.MethodOfGeneric<IQueryable<int>>(q => q.Intersect(Array.Empty<int>().AsQueryable()));
+			public static readonly MethodInfo Distinct    = new Func<IQueryable<int>, IQueryable<int>>(global::System.Linq.Queryable.Distinct).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo Union       = new Func<IQueryable<int>, IEnumerable<int>, IQueryable<int>>(global::System.Linq.Queryable.Union).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo Concat      = new Func<IQueryable<int>, IEnumerable<int>, IQueryable<int>>(global::System.Linq.Queryable.Concat).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo Except      = new Func<IQueryable<int>, IEnumerable<int>, IQueryable<int>>(global::System.Linq.Queryable.Except).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo Intersect   = new Func<IQueryable<int>, IEnumerable<int>, IQueryable<int>>(global::System.Linq.Queryable.Intersect).Method.GetGenericMethodDefinition();
 
-			public static readonly MethodInfo OrderBy            = MemberHelper.MethodOfGeneric<IQueryable<int>>(q => q.OrderBy(x => 1));
-			public static readonly MethodInfo OrderByDescending  = MemberHelper.MethodOfGeneric<IQueryable<int>>(q => q.OrderByDescending(x => 1));
-			public static readonly MethodInfo ThenBy             = MemberHelper.MethodOfGeneric<IOrderedQueryable<int>>(q => q.ThenBy(x => 1));
-			public static readonly MethodInfo ThenByDescending   = MemberHelper.MethodOfGeneric<IOrderedQueryable<int>>(q => q.ThenByDescending(x => 1));
-			public static readonly MethodInfo GroupBy            = MemberHelper.MethodOfGeneric<IQueryable<int>>(q => q.GroupBy(x => 1));
+			public static readonly MethodInfo OrderBy            = new Func<IQueryable<int>, Expression<Func<int, int>>, IOrderedQueryable<int>>(global::System.Linq.Queryable.OrderBy).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo OrderByDescending  = new Func<IQueryable<int>, Expression<Func<int, int>>, IOrderedQueryable<int>>(global::System.Linq.Queryable.OrderByDescending).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo ThenBy             = new Func<IOrderedQueryable<int>, Expression<Func<int, int>>, IOrderedQueryable<int>>(global::System.Linq.Queryable.ThenBy).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo ThenByDescending   = new Func<IOrderedQueryable<int>, Expression<Func<int, int>>, IOrderedQueryable<int>>(global::System.Linq.Queryable.ThenByDescending).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo GroupBy            = new Func<IQueryable<int>, Expression<Func<int, int>>, IQueryable<IGrouping<int, int>>>(global::System.Linq.Queryable.GroupBy).Method.GetGenericMethodDefinition();
 
 #if NET8_0_OR_GREATER
-			public static readonly MethodInfo DistinctBy  = MemberHelper.MethodOfGeneric<IQueryable<int>>(q => q.DistinctBy(x => 1));
-			public static readonly MethodInfo MinBy       = MemberHelper.MethodOfGeneric<IQueryable<int>>(q => q.MinBy(x => 1));
-			public static readonly MethodInfo MaxBy       = MemberHelper.MethodOfGeneric<IQueryable<int>>(q => q.MaxBy(x => 1));
-			public static readonly MethodInfo UnionBy     = MemberHelper.MethodOfGeneric<IQueryable<int>>(q => q.UnionBy(Array.Empty<int>(), x => 1));
-			public static readonly MethodInfo ExceptBy    = MemberHelper.MethodOfGeneric<IQueryable<int>>(q => q.ExceptBy(Array.Empty<int>(), x => 1));
-			public static readonly MethodInfo IntersectBy = MemberHelper.MethodOfGeneric<IQueryable<int>>(q => q.IntersectBy(Array.Empty<int>(), x => 1));
+			public static readonly MethodInfo DistinctBy  = new Func<IQueryable<int>, Expression<Func<int, int>>, IQueryable<int>>(global::System.Linq.Queryable.DistinctBy).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo MinBy       = new Func<IQueryable<int>, Expression<Func<int, int>>, int>(global::System.Linq.Queryable.MinBy).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo MaxBy       = new Func<IQueryable<int>, Expression<Func<int, int>>, int>(global::System.Linq.Queryable.MaxBy).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo UnionBy     = new Func<IQueryable<int>, IEnumerable<int>, Expression<Func<int, int>>, IQueryable<int>>(global::System.Linq.Queryable.UnionBy).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo ExceptBy    = new Func<IQueryable<int>, IEnumerable<int>, Expression<Func<int, int>>, IQueryable<int>>(global::System.Linq.Queryable.ExceptBy).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo IntersectBy = new Func<IQueryable<int>, IEnumerable<int>, Expression<Func<int, int>>, IQueryable<int>>(global::System.Linq.Queryable.IntersectBy).Method.GetGenericMethodDefinition();
 #endif
 
 #if NET9_0_OR_GREATER
-			public static readonly MethodInfo Index   = MemberHelper.MethodOfGeneric<IQueryable<int>>(q => q.Index());
-			public static readonly MethodInfo CountBy = MemberHelper.MethodOfGeneric<IQueryable<int>>(q => q.CountBy(x => 1));
+			public static readonly MethodInfo Index   = new Func<IQueryable<int>, IQueryable<(int Index, int Item)>>(global::System.Linq.Queryable.Index).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo CountBy = new Func<IQueryable<int>, Expression<Func<int, int>>, IEqualityComparer<int>?, IQueryable<KeyValuePair<int, int>>>(global::System.Linq.Queryable.CountBy).Method.GetGenericMethodDefinition();
 #endif
 
 #if NET10_0_OR_GREATER
-			public static readonly MethodInfo LeftJoin    = MemberHelper.MethodOfGeneric<IQueryable<LW1>, IQueryable<LW2>>((m, d) => m.LeftJoin(d, _ => _.Value1, _ => _.Value2, (m, d) => d));
-			public static readonly MethodInfo RightJoin   = MemberHelper.MethodOfGeneric<IQueryable<LW1>, IQueryable<LW2>>((m, d) => m.RightJoin(d, _ => _.Value1, _ => _.Value2, (m, d) => d));
+			public static readonly MethodInfo LeftJoin    = new Func<IQueryable<LW1>, IEnumerable<LW2>, Expression<Func<LW1, int>>, Expression<Func<LW2, int>>, Expression<Func<LW1, LW2?, LW2>>, IQueryable<LW2>>(global::System.Linq.Queryable.LeftJoin).Method.GetGenericMethodDefinition();
+			public static readonly MethodInfo RightJoin   = new Func<IQueryable<LW1>, IEnumerable<LW2>, Expression<Func<LW1, int>>, Expression<Func<LW2, int>>, Expression<Func<LW1?, LW2, LW2>>, IQueryable<LW2>>(global::System.Linq.Queryable.RightJoin).Method.GetGenericMethodDefinition();
 #endif
 		}
 
