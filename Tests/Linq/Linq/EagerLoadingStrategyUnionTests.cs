@@ -5447,8 +5447,8 @@ namespace Tests.Linq
 
 		[Test]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_LeadLag)]
-		[ActiveIssue(Configuration = TestProvName.AllClickHouse, ErrorMessage = "[*(1, 0)*",
-			Details = "no-issue: ClickHouse LAG over a non-Nullable column returns the type's default (0), not NULL, for the first row, and LAG is not given a toNullable argument when the result type is nullable.")]
+		[ActiveIssue(6688, Configuration = TestProvName.AllClickHouse, ErrorMessage = "[*(1, 0)*",
+			Details = "ClickHouse LAG over a non-Nullable column returns the type's default (0), not NULL, for the first row, and LAG is not given a toNullable argument when the result type is nullable.")]
 		public void CteUnion_NullableWindowKey([SupportsAnalyticFunctionsContext] string context)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
@@ -5691,7 +5691,7 @@ namespace Tests.Linq
 		// correlates to the literal VALUES key set (linq2db#5940), and CteUnion's projects the outer key column.
 		// MariaDB, Firebird 3, Informix, Oracle 11 and ClickHouse build KeyedQuery's VALUES key set as a UNION ALL of SELECTs,
 		// and rendering it for this shape fails in BuildValuesAsSelectsUnion with or without a NULL key: a row of the key set
-		// holds more values than the set has fields.
+		// holds more values than the set has fields (linq2db#6690).
 		[Test]
 		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "non-field expression with LATERAL",
 			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]

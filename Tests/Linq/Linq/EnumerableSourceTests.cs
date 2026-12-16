@@ -1214,8 +1214,8 @@ namespace Tests.Linq
 				.ShouldBe(2);
 		}
 
-		[ActiveIssue(Configuration = ProviderName.InformixDB2, ErrorMessage = "-2147483648",
-			Details = "no-issue: Informix through the DB2 driver reads this COUNT(*) over the UNION ALL source as int.MinValue; the cause is not established.")]
+		[ActiveIssue(6689, Configuration = ProviderName.InformixDB2, ErrorMessage = "-2147483648",
+			Details = "Informix through the DB2 driver reads this COUNT(*) over the UNION ALL source as int.MinValue; the cause is not established.")]
 		// Native Access rejects the FROM-less SELECTs the source rows are built from: "Query input must contain at least one
 		// table or query".
 		[Test]
