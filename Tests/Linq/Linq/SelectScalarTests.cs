@@ -356,7 +356,6 @@ namespace Tests.Linq
 
 		// SQLite only, as above.
 		[Test]
-		[ActiveIssue(6294, ErrorType = typeof(ArgumentOutOfRangeException), ErrorMessage = "Index must be within the bounds of the List.")]
 		public void NestedSelectWithEagerLoadedCollectionsUnderCteUnion([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
 			AssertNestedSelectWithEagerLoadedCollections(context, EagerLoadingStrategy.CteUnion);
