@@ -1419,7 +1419,7 @@ namespace LinqToDB.Linq.Translation
 				adjustArguments: (arguments, _) =>
 				{
 					var argument  = arguments[0].Expression;
-					var predicate = argument as ISqlPredicate ?? new SqlPredicate.Expr(argument);
+					var predicate = argument as ISqlPredicate ?? ConvertedIsTrue(translationContext, argument) ?? new SqlPredicate.Expr(argument);
 					var folded    = factory.Condition(predicate, factory.Value(intType, 1), factory.Value(intType, 0));
 
 					if (isNullable)
@@ -1438,6 +1438,23 @@ namespace LinqToDB.Linq.Translation
 						? factory.Condition(factory.IsNull(f), factory.Null(dbDataType), value)
 						: value;
 				});
+		}
+
+		// A bool stored through a value converter ('Y'/'N') is compared with the true and false values written in the column's
+		// terms, as ExpressionBuildVisitor.ConvertExpressionToPredicate does; the bare value is not a predicate there.
+		static ISqlPredicate? ConvertedIsTrue(ITranslationContext translationContext, ISqlExpression argument)
+		{
+			var descriptor = QueryHelper.GetColumnDescriptor(argument);
+			if (descriptor?.ValueConverter == null)
+				return null;
+
+			using var descriptorScope = translationContext.UsingColumnDescriptor(descriptor);
+
+			if (translationContext.Translate(ExpressionInstances.True)  is not SqlPlaceholderExpression trueValue
+			 || translationContext.Translate(ExpressionInstances.False) is not SqlPlaceholderExpression falseValue)
+				return null;
+
+			return new SqlPredicate.IsTrue(argument, trueValue.Sql, falseValue.Sql, null, false);
 		}
 
 		// Sample standard deviation. STDDEV on Oracle/DuckDB/PostgreSQL; STDEV on SQL Server / Sybase. Override per provider.
