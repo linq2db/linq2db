@@ -5089,7 +5089,6 @@ namespace Tests.Linq
 
 		// Firebird 2.5 has no window functions, so it falls back to KeyedQuery like the providers without CTEs.
 		// The nested select reads a column of the child row, so CteUnion builds it as a correlated subquery.
-		[ActiveIssue(6592, Configurations = [TestProvName.AllAccess, TestProvName.AllSqlCe, TestProvName.AllSybase, TestProvName.AllMySql57])]
 		[Test]
 		[ThrowsRequiresCorrelatedSubquery]
 		public void CteUnion_NestedSelectInChildProjection(
