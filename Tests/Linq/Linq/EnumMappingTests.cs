@@ -3355,7 +3355,11 @@ namespace Tests.Linq
 
 		static int[] Ids(ITable<CastToEnumTable> table, Expression<Func<CastToEnumTable, bool>> predicate)
 		{
-			return table.Where(predicate).OrderBy(x => x.Id).Select(x => x.Id).ToArray();
+			return table
+				.Where(predicate)
+				.OrderBy(x => x.Id)
+				.Select(x => x.Id)
+				.ToArray();
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6544")]
@@ -3370,31 +3374,52 @@ namespace Tests.Linq
 			byte  b    = 2;
 			long  l    = 2;
 
-			Ids(tb, x => x.ByteEnum == (ByteBackedStringEnum)i).ShouldBe([2]);
-			Ids(tb, x => x.ByteEnum != (ByteBackedStringEnum)i).ShouldBe([1]);
-			Ids(tb, x => (ByteBackedStringEnum)i == x.ByteEnum).ShouldBe([2]);
-			Ids(tb, x => x.ByteEnum == (ByteBackedStringEnum)b).ShouldBe([2]);
-			Ids(tb, x => x.ByteEnum == (ByteBackedStringEnum)l).ShouldBe([2]);
-			Ids(tb, x => x.ByteEnum == (ByteBackedStringEnum?)n).ShouldBe([2]);
-			Ids(tb, x => x.ByteEnum.Equals((ByteBackedStringEnum)i)).ShouldBe([2]);
-			Ids(tb, x => x.Id == 2 && x.ByteEnum == (ByteBackedStringEnum)i).ShouldBe([2]);
+			Ids(tb, x => x.ByteEnum == (ByteBackedStringEnum)i)
+				.ShouldBe([2]);
+			Ids(tb, x => x.ByteEnum != (ByteBackedStringEnum)i)
+				.ShouldBe([1]);
+			Ids(tb, x => (ByteBackedStringEnum)i == x.ByteEnum)
+				.ShouldBe([2]);
+			Ids(tb, x => x.ByteEnum == (ByteBackedStringEnum)b)
+				.ShouldBe([2]);
+			Ids(tb, x => x.ByteEnum == (ByteBackedStringEnum)l)
+				.ShouldBe([2]);
+			Ids(tb, x => x.ByteEnum == (ByteBackedStringEnum?)n)
+				.ShouldBe([2]);
+			Ids(tb, x => x.ByteEnum.Equals((ByteBackedStringEnum)i))
+				.ShouldBe([2]);
+			Ids(tb, x => x.Id == 2 && x.ByteEnum == (ByteBackedStringEnum)i)
+				.ShouldBe([2]);
 
-			Ids(tb, x => x.ByteEnum <  (ByteBackedStringEnum)i).ShouldBe([1]);
-			Ids(tb, x => x.ByteEnum >= (ByteBackedStringEnum)i).ShouldBe([2]);
-			Ids(tb, x => (ByteBackedStringEnum)i > x.ByteEnum).ShouldBe([1]);
+			Ids(tb, x => x.ByteEnum <  (ByteBackedStringEnum)i)
+				.ShouldBe([1]);
+			Ids(tb, x => x.ByteEnum >= (ByteBackedStringEnum)i)
+				.ShouldBe([2]);
+			Ids(tb, x => (ByteBackedStringEnum)i > x.ByteEnum)
+				.ShouldBe([1]);
 
-			Ids(tb, x => x.ByteEnum.In((ByteBackedStringEnum)i)).ShouldBe([2]);
-			Ids(tb, x => new[] { (ByteBackedStringEnum)i }.Contains(x.ByteEnum)).ShouldBe([2]);
+			Ids(tb, x => x.ByteEnum.In((ByteBackedStringEnum)i))
+				.ShouldBe([2]);
+			Ids(tb, x => new[] { (ByteBackedStringEnum)i }.Contains(x.ByteEnum))
+				.ShouldBe([2]);
 
-			Ids(tb, x => x.Nullable == (ByteBackedStringEnum)i).ShouldBe([2]);
-			Ids(tb, x => x.Nullable == (ByteBackedStringEnum?)n).ShouldBe([2]);
-			Ids(tb, x => x.Nullable != (ByteBackedStringEnum?)n).ShouldBe([1]);
-			Ids(tb, x => x.Nullable == (ByteBackedStringEnum?)none).ShouldBe([1]);
+			Ids(tb, x => x.Nullable == (ByteBackedStringEnum)i)
+				.ShouldBe([2]);
+			Ids(tb, x => x.Nullable == (ByteBackedStringEnum?)n)
+				.ShouldBe([2]);
+			Ids(tb, x => x.Nullable != (ByteBackedStringEnum?)n)
+				.ShouldBe([1]);
+			Ids(tb, x => x.Nullable == (ByteBackedStringEnum?)none)
+				.ShouldBe([1]);
 
-			Ids(tb, x => x.IntEnum == (IntBackedStringEnum)i).ShouldBe([2]);
-			Ids(tb, x => x.IntEnum == (IntBackedStringEnum)b).ShouldBe([2]);
-			Ids(tb, x => x.IntEnum == (IntBackedStringEnum)l).ShouldBe([2]);
-			Ids(tb, x => x.IntEnum == (IntBackedStringEnum?)n).ShouldBe([2]);
+			Ids(tb, x => x.IntEnum == (IntBackedStringEnum)i)
+				.ShouldBe([2]);
+			Ids(tb, x => x.IntEnum == (IntBackedStringEnum)b)
+				.ShouldBe([2]);
+			Ids(tb, x => x.IntEnum == (IntBackedStringEnum)l)
+				.ShouldBe([2]);
+			Ids(tb, x => x.IntEnum == (IntBackedStringEnum?)n)
+				.ShouldBe([2]);
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6544")]
@@ -3408,13 +3433,16 @@ namespace Tests.Linq
 			{
 				int? nullable = value;
 
-				Ids(tb, x => x.ByteEnum == (ByteBackedStringEnum)value).ShouldBe(expected);
-				Ids(tb, x => x.Nullable == (ByteBackedStringEnum?)nullable).ShouldBe(value == 2 ? [2] : []);
+				Ids(tb, x => x.ByteEnum == (ByteBackedStringEnum)value)
+					.ShouldBe(expected);
+				Ids(tb, x => x.Nullable == (ByteBackedStringEnum?)nullable)
+					.ShouldBe(value == 2 ? [2] : []);
 			}
 
 			// a number with no MapValue behaves as the same value held in an enum variable does
 			var unmapped = (ByteBackedStringEnum)3;
-			Ids(tb, x => x.ByteEnum == unmapped).ShouldBe([]);
+			Ids(tb, x => x.ByteEnum == unmapped)
+				.ShouldBe([]);
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6544")]
@@ -3427,16 +3455,25 @@ namespace Tests.Linq
 			int?  n = 2;
 			long  l = 2;
 
-			Ids(tb, x => x.Unmapped == (UnmappedEnum)i).ShouldBe([2]);
-			Ids(tb, x => (UnmappedEnum)i == x.Unmapped).ShouldBe([2]);
-			Ids(tb, x => x.Unmapped != (UnmappedEnum)i).ShouldBe([1]);
-			Ids(tb, x => x.Unmapped == (UnmappedEnum)l).ShouldBe([2]);
-			Ids(tb, x => x.Unmapped == (UnmappedEnum?)n).ShouldBe([2]);
-			Ids(tb, x => x.Unmapped <  (UnmappedEnum)i).ShouldBe([1]);
-			Ids(tb, x => x.Unmapped == (UnmappedEnum)x.Id).ShouldBe([1, 2]);
+			Ids(tb, x => x.Unmapped == (UnmappedEnum)i)
+				.ShouldBe([2]);
+			Ids(tb, x => (UnmappedEnum)i == x.Unmapped)
+				.ShouldBe([2]);
+			Ids(tb, x => x.Unmapped != (UnmappedEnum)i)
+				.ShouldBe([1]);
+			Ids(tb, x => x.Unmapped == (UnmappedEnum)l)
+				.ShouldBe([2]);
+			Ids(tb, x => x.Unmapped == (UnmappedEnum?)n)
+				.ShouldBe([2]);
+			Ids(tb, x => x.Unmapped <  (UnmappedEnum)i)
+				.ShouldBe([1]);
+			Ids(tb, x => x.Unmapped == (UnmappedEnum)x.Id)
+				.ShouldBe([1, 2]);
 
-			Ids(tb, x => x.ByName == (NameStoredEnum)i).ShouldBe([2]);
-			Ids(tb, x => x.ByName != (NameStoredEnum)i).ShouldBe([1]);
+			Ids(tb, x => x.ByName == (NameStoredEnum)i)
+				.ShouldBe([2]);
+			Ids(tb, x => x.ByName != (NameStoredEnum)i)
+				.ShouldBe([1]);
 		}
 
 		[Table]
@@ -3460,9 +3497,13 @@ namespace Tests.Linq
 			tb.Insert(() => new CastToEnumInsertTable { Id = 1, ByteEnum = (ByteBackedStringEnum)i, Nullable = (ByteBackedStringEnum?)n });
 			tb.Insert(() => new CastToEnumInsertTable { Id = 2, ByteEnum = (ByteBackedStringEnum)i, Nullable = (ByteBackedStringEnum?)none });
 
-			tb.Count(x => x.ByteEnum == ByteBackedStringEnum.B && x.Nullable == ByteBackedStringEnum.B).ShouldBe(1);
+			tb
+				.Count(x => x.ByteEnum == ByteBackedStringEnum.B && x.Nullable == ByteBackedStringEnum.B)
+				.ShouldBe(1);
 
-			var rows = tb.OrderBy(x => x.Id).ToArray();
+			var rows = tb
+				.OrderBy(x => x.Id)
+				.ToArray();
 
 			rows[0].ByteEnum.ShouldBe(ByteBackedStringEnum.B);
 			rows[0].Nullable.ShouldBe(ByteBackedStringEnum.B);
