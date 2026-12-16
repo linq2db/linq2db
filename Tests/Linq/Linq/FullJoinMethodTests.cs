@@ -151,8 +151,6 @@ namespace Tests.Linq
 			public long Weight { get; set; }
 		}
 
-		[ActiveIssue(6506, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1, 2, 3, 4]{1}but was",
-			Details = "FullJoin of two CTEs drops the x != null check and returns Ids 0, 1, 2, 3; measured on every local provider with FULL JOIN")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6506")]
 		public void FullJoinOfCtesKeepsNullChecks([DataSources(
 			true,

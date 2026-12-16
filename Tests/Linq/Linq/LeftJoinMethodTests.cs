@@ -148,8 +148,6 @@ namespace Tests.Linq
 			public int Id { get; set; }
 		}
 
-		[ActiveIssue(6508, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[0, 0, 1, 1]{1}but was",
-			Details = "LeftJoin row != null over a CTE with a non-nullable key folds to a constant; measured on every local CTE provider")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6508")]
 		public void LeftJoinToCteRowNullCheckNonNullableKey([CteContextSource] string context)
 		{
