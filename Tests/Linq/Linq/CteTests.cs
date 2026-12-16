@@ -5536,5 +5536,121 @@ namespace Tests.Linq
 				.Select(r => r.Missing)
 				.ShouldBe([0, 0, 1, 1]);
 		}
+
+		[Test]
+		public void LeftJoinCteNotEqualTest([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t1 = db.CreateLocalTable("CteNullTestA", CteNullTestSeed(1, 4));
+			using var t2 = db.CreateLocalTable("CteNullTestB", CteNullTestSeed(1, 2));
+
+			var tier = t2.AsCte("tier");
+
+			var result =
+				(
+					from o in t1
+					from k in tier.LeftJoin(k => k.Id == o.Id)
+					where k.Value != 10
+					select o.Id
+				)
+				.ToList()
+				.OrderBy(id => id)
+				.ToList();
+
+			result.ShouldBe([2, 3, 4]);
+		}
+
+		[ActiveIssue(3015, Configuration = TestProvName.AllSapHana, ErrorMessage = "sql syntax error: incorrect syntax near \"INSERT\"",
+			Details = "HANA will not take an INSERT whose source is a CTE.")]
+		[ActiveIssue(3015, Configuration = ProviderName.InformixDB2, ErrorTypeName = "IBM.Data.Db2.DB2Exception",
+			ErrorMessage = "Cursor must be declared on an INSERT statement with a VALUES clause.",
+			Details = "Informix will not take an INSERT ... SELECT whose source is a CTE.")]
+		[Test]
+		public void LeftJoinCteInsertSelectTest([CteContextSource(true, ProviderName.DB2)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t1 = db.CreateLocalTable("CteNullTestA", CteNullTestSeed(1, 4));
+			using var t2 = db.CreateLocalTable("CteNullTestB", CteNullTestSeed(1, 2));
+			using var t3 = db.CreateLocalTable<CteNullTestRow>("CteNullTestC");
+
+			var tier = t2
+				.Select(e => new CteNullTestKey { Id = e.Id })
+				.AsCte("tier");
+
+			(
+				from o in t1
+				from k in tier.LeftJoin(k => k.Id == o.Id)
+				select new CteNullTestRow { Id = o.Id, Value = k == null ? 1 : 0 }
+			)
+			.Insert(t3, r => r);
+
+			t3
+				.OrderBy(r => r.Id)
+				.Select(r => r.Value)
+				.ToList()
+				.ShouldBe([0, 0, 1, 1]);
+		}
+
+		[ActiveIssue(3015, Configuration = TestProvName.AllSapHana, ErrorMessage = "sql syntax error: incorrect syntax near \"UPDATE\"",
+			Details = "HANA will not take an UPDATE driven by a CTE join.")]
+		[ActiveIssue(3015, Configuration = ProviderName.InformixDB2, ErrorTypeName = "IBM.Data.Db2.DB2Exception",
+			ErrorMessage = "CURSOR not on SELECT statement.",
+			Details = "Informix will not take an UPDATE driven by a CTE join.")]
+		[Test]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		public void LeftJoinCteUpdateFromTest(
+			[CteContextSource(true, TestProvName.AllFirebird, ProviderName.DB2, TestProvName.AllClickHouse, TestProvName.AllOracle, TestProvName.AllMariaDB)]
+			string context)
+		{
+			using var db = GetDataContext(context);
+			using var t1 = db.CreateLocalTable("CteNullTestA", CteNullTestSeed(1, 4));
+			using var t2 = db.CreateLocalTable("CteNullTestB", CteNullTestSeed(1, 2));
+
+			var tier = t2
+				.Select(e => new CteNullTestKey { Id = e.Id })
+				.AsCte("tier");
+
+			(
+				from o in t1
+				from k in tier.LeftJoin(k => k.Id == o.Id)
+				select new { o, k }
+			)
+			.Update(q => q.o, q => new CteNullTestRow { Value = q.k == null ? 1 : 0 });
+
+			t1
+				.OrderBy(r => r.Id)
+				.Select(r => r.Value)
+				.ToList()
+				.ShouldBe([0, 0, 1, 1]);
+		}
+
+		// MERGE with a CTE in its source runs on SQL Server only, as MergeFromCte.
+		[Test]
+		public void LeftJoinCteMergeTest([IncludeDataSources(true, TestProvName.AllSqlServer2008Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t1 = db.CreateLocalTable("CteNullTestA", CteNullTestSeed(1, 4));
+			using var t2 = db.CreateLocalTable("CteNullTestB", CteNullTestSeed(1, 2));
+
+			var tier = t2
+				.Select(e => new CteNullTestKey { Id = e.Id })
+				.AsCte("tier");
+
+			t1
+				.Merge()
+				.Using(
+					from o in t1
+					from k in tier.LeftJoin(k => k.Id == o.Id)
+					select new { o.Id, Missing = k == null ? 1 : 0 })
+				.On((t, s) => t.Id == s.Id)
+				.UpdateWhenMatched((t, s) => new CteNullTestRow { Value = s.Missing })
+				.Merge();
+
+			t1
+				.OrderBy(r => r.Id)
+				.Select(r => r.Value)
+				.ToList()
+				.ShouldBe([0, 0, 1, 1]);
+		}
 	}
 }
