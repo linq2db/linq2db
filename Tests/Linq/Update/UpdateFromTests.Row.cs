@@ -1292,14 +1292,12 @@ namespace Tests.xUpdate
 
 		// The SelectQuery is correlated to the check row and to the updated row; kept as its own query by AsSubQuery,
 		// it must not become a plain LEFT JOIN referencing them out of scope. SQL Server, MySQL, MariaDB and LibRed cannot
-		// put a row on the left of SET, the Microsoft Access drivers cannot join the sub-query without a condition, and
-		// ClickHouse cannot run a correlated UPDATE. The YDB server rejects the correlated sub-queries in SET, and the SQL CE
-		// server any sub-query in SET.
+		// put a row on the left of SET, the Microsoft Access drivers and YDB cannot join the sub-query without a condition,
+		// and ClickHouse cannot run a correlated UPDATE. The SQL CE server rejects any sub-query in SET.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6326")]
 		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql, TestProvName.AllMariaDB, TestProvName.AllAccessLibRed], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
-		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllNativeAccess, ErrorMessage = ErrorHelper.Error_Join_Without_Condition)]
+		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllNativeAccess, TestProvName.AllYdb], ErrorMessage = ErrorHelper.Error_Join_Without_Condition)]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
-		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = "Name not found")]
 		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
 		public void UpdateFromSubqueryRowCorrelatedSelectQuery([DataSources(false)] string context)
 		{

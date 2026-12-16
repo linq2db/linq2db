@@ -932,7 +932,7 @@ namespace Tests.xUpdate
 		[Test]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
 		public void UpdateOuterJoinedKeylessTargetKeepsAllNullRow(
-			[DataSources(TestProvName.AllYdb)]                                    string       context,
+			[DataSources(TestProvName.AllYdb)]                                   string       context,
 			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
 		{
 			using var db      = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
@@ -971,7 +971,7 @@ namespace Tests.xUpdate
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = "updateable query")]
 		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = "updateable query")]
 		public void UpdateOuterJoinedDistinctKeylessTargetKeepsAllNullRow(
-			[DataSources(TestProvName.AllYdb)]                                    string       context,
+			[DataSources(TestProvName.AllYdb)]                                   string       context,
 			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
 		{
 			using var db      = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
