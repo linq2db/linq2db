@@ -212,6 +212,36 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6570"), NonParallelizable]
+		public void DefaultSettingsWithoutDefaultsKeepConfigurationSetInCodeAndAddedLater()
+		{
+			var oldSettings      = DataConnection.DefaultSettings;
+			var oldConfiguration = DataConnection.DefaultConfiguration;
+			var oldDataProvider  = DataConnection.DefaultDataProvider;
+
+			try
+			{
+				DataConnection.DefaultConfiguration = "Issue6570InCode";
+
+				// the settings have no default and don't define "Issue6570InCode": the value set in code stays
+				DataConnection.DefaultSettings = new Issue6570OtherSettings(oldSettings);
+
+				DataConnection.DefaultConfiguration.ShouldBe("Issue6570InCode");
+
+				DataConnection.AddConfiguration("Issue6570InCode", "Data Source=:memory:", SQLiteTools.GetDataProvider(SQLiteProvider.Microsoft));
+
+				using var db = new DataConnection();
+
+				db.ConfigurationString.ShouldBe("Issue6570InCode");
+			}
+			finally
+			{
+				DataConnection.DefaultSettings      = oldSettings;
+				DataConnection.DefaultConfiguration = oldConfiguration;
+				DataConnection.DefaultDataProvider  = oldDataProvider;
+			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6570"), NonParallelizable]
 		public void DefaultSettingsWithBadProviderLeaveStateUnchanged()
 		{
 			var oldSettings      = DataConnection.DefaultSettings;
@@ -226,8 +256,11 @@ namespace Tests.Linq
 
 				DataConnection.DefaultSettings.ShouldBeOfType<Issue6570Settings>();
 				DataConnection.DefaultConfiguration.ShouldBe("Issue6570Second");
-				DataConnection.TryGetConnectionString("Issue6570Second").ShouldNotBeNull();
-				DataConnection.TryGetConnectionString("Issue6570Bad").ShouldBeNull();
+				var kept     = DataConnection.TryGetConnectionString("Issue6570Second");
+				var notAdded = DataConnection.TryGetConnectionString("Issue6570Bad");
+
+				kept    .ShouldNotBeNull();
+				notAdded.ShouldBeNull();
 			}
 			finally
 			{

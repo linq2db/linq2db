@@ -50,7 +50,8 @@ namespace LinqToDB.Data
 			set
 			{
 				// create the providers first: if one cannot be loaded, the setter throws before any static state changes
-				var dataProviders = value != null ? CreateDataProviders(value) : null;
+				var dataProviders   = value != null ? CreateDataProviders(value) : null;
+				var previousDefault = DefaultConfiguration;
 
 				field              = value;
 				DefaultDataOptions = null;
@@ -59,8 +60,15 @@ namespace LinqToDB.Data
 					ApplySettings(value, dataProviders!);
 
 				Configuration.EnsureInit();
+
+				// remember a default these settings chose, so later settings replace only that one, not a value set in code
+				if (value != null && (value.DefaultConfiguration != null || !string.Equals(DefaultConfiguration, previousDefault, StringComparison.Ordinal)))
+					_defaultConfigurationFromSettings = DefaultConfiguration;
 			}
 		}
+
+		// the DefaultConfiguration that the last assigned DefaultSettings named or picked (its first connection string)
+		static string? _defaultConfigurationFromSettings;
 
 		/// <summary>
 		/// Register connection strings for use by data connection class.
@@ -245,8 +253,8 @@ namespace LinqToDB.Data
 			// null in the settings means "not specified": keep a value the application set in code
 			if (section.DefaultConfiguration != null)
 				DefaultConfiguration = section.DefaultConfiguration;
-			else if (DefaultConfiguration != null && !section.ConnectionStrings.Any(cs => string.Equals(cs.Name, DefaultConfiguration, StringComparison.Ordinal)))
-				// the new settings don't define it: let SetConnectionStrings pick their first connection string
+			else if (DefaultConfiguration != null && string.Equals(DefaultConfiguration, _defaultConfigurationFromSettings, StringComparison.Ordinal) && !section.ConnectionStrings.Any(cs => string.Equals(cs.Name, DefaultConfiguration, StringComparison.Ordinal)))
+				// earlier settings chose it and the new settings don't define it: let SetConnectionStrings pick their first connection string
 				DefaultConfiguration = null;
 
 			if (section.DefaultDataProvider != null)
