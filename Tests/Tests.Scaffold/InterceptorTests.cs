@@ -240,6 +240,39 @@ namespace Tests.Scaffold
 				.ShouldBe(2);
 		}
 
+		// the generated source must compile: DataAnnotations namespace import must not make DataType ambiguous
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/4384")]
+		[ActiveIssue(4384, Details = "DataAnnotations import makes generated DataType ambiguous", ErrorMessage = "Error CS0104")]
+		public void CustomAttributeNameConflictWithGeneratedDataType()
+		{
+			var interceptors = new TestInterceptors
+			{
+				Entity = static (parser, entity) =>
+				{
+					if (entity.Metadata.Name?.Name != "Parent")
+						return;
+
+					(entity.Columns.Single(static c => c.Metadata.Name == "Name").Property.CustomAttributes ??= [])
+						.Add(new CodeAttribute(parser.Parse<System.ComponentModel.DataAnnotations.RequiredAttribute>()));
+				},
+			};
+
+			var model = ScaffoldHarness.Build(
+				$"{nameof(InterceptorTests)}_{nameof(CustomAttributeNameConflictWithGeneratedDataType)}",
+				ScaffoldLanguage.CSharp,
+				ProviderProfile.SQLite,
+				TablesSchema(),
+				options => options.DataModel.GenerateDataType = true,
+				interceptors);
+
+			model
+				.GetType("Parent")
+				.GetProperty("Name")
+				.ShouldNotBeNull()
+				.GetAttributes<System.ComponentModel.DataAnnotations.RequiredAttribute>(false)
+				.ShouldNotBeEmpty();
+		}
+
 		[Test]
 		public void PreprocessAssociation([Values] ScaffoldLanguage language)
 		{
