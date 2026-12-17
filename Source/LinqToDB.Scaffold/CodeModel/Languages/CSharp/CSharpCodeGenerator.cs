@@ -1350,7 +1350,9 @@ namespace LinqToDB.CodeModel
 
 						if (renderedParts != null)
 						{
-							foreach (var part in renderedParts)
+							// A partial namespace need not be in scope, even when its types are imported.
+							Write("global::");
+							foreach (var part in remainingName.Concat(renderedParts))
 							{
 								WriteIdentifier(part.Name);
 								Write('.');
