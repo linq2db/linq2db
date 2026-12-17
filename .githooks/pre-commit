@@ -10,14 +10,24 @@
 # 2. Refuse staged edits to the root AGENTS.md / CLAUDE.md trampolines. They are pointers
 #    into the corpus; the rules themselves are edited in .claude/. (Legitimate exception:
 #    adding a new always-loaded corpus file to CLAUDE.md's import list - use --no-verify.)
+#
+# In a merge commit, an entry taken unchanged from the merged branch passes both guards:
+# syncing a branch with master brings master's gitlink and trampolines, which is no edit.
 
 # No HEAD yet (brand-new repo) - nothing to compare against.
 git rev-parse --verify HEAD >/dev/null 2>&1 || exit 0
 
+merge_head=$(git rev-parse -q --verify MERGE_HEAD)
+
+# $1 = staged object id, $2 = path: true when a merge is in progress and the merged branch has the same object there.
+taken_from_merge() {
+  [ -n "$merge_head" ] && [ -n "$1" ] && [ "$1" = "$(git rev-parse -q --verify "MERGE_HEAD:$2")" ]
+}
+
 staged_link=$(git ls-files -s -- .claude | awk '{print $2}')
 head_link=$(git rev-parse -q --verify HEAD:.claude)
 
-if [ -n "$staged_link" ] && [ -n "$head_link" ] && [ "$staged_link" != "$head_link" ]; then
+if [ -n "$staged_link" ] && [ -n "$head_link" ] && [ "$staged_link" != "$head_link" ] && ! taken_from_merge "$staged_link" .claude; then
   echo "pre-commit: refusing to commit a .claude submodule pointer bump." >&2
   echo "  The gitlink is a bootstrap pointer, not a version pin - corpus commits go to" >&2
   echo "  github.com/linq2db/agents (git -C .claude commit && git -C .claude push)." >&2
@@ -25,10 +35,13 @@ if [ -n "$staged_link" ] && [ -n "$head_link" ] && [ "$staged_link" != "$head_li
   exit 1
 fi
 
-if ! git diff --cached --quiet -- AGENTS.md CLAUDE.md; then
+for trampoline in AGENTS.md CLAUDE.md; do
+  git diff --cached --quiet -- "$trampoline" && continue
+  taken_from_merge "$(git rev-parse -q --verify ":$trampoline")" "$trampoline" && continue
+
   echo "pre-commit: refusing to commit an edit to AGENTS.md / CLAUDE.md." >&2
   echo "  Those are trampolines into the corpus; edit .claude/AGENTS.md or .claude/CLAUDE.md." >&2
   echo "  Override intentionally with: git commit --no-verify" >&2
   exit 1
-fi
+done
 exit 0

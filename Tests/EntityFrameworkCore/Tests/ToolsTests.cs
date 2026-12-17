@@ -896,6 +896,68 @@ namespace LinqToDB.EntityFrameworkCore.Tests
 			str.ShouldContain("Tagged query");
 		}
 
+		[ActiveIssue(6345, Configuration = TestProvName.AllSqlServer, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "\"NULL,\"",
+			Details = "The AddDays increment of a nullable captured date is lost and rendered as NULL; measured on SqlServer.2022.MS")]
+		[ActiveIssue(6345, Configuration = TestProvName.AllSQLite, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "filter keeps the AddDays increment",
+			Details = "The AddDays increment of a nullable captured date is lost, so the filter matches no rows; measured on SQLite.MS and on CI: SQLite.MS")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6345")]
+		public void ClientSideDateTimeAddDaysKeepsIncrement([EFIncludeDataSources(TestProvName.AllSqlServer, TestProvName.AllSQLite)] string provider)
+		{
+			using var ctx = CreateContext(provider);
+			using var db  = ctx.CreateLinqToDBConnection();
+
+			DateTime? end = new DateTime(2026, 11, 18);
+
+			var query = db
+				.GetTable<Order>()
+				.Where(o => o.OrderDate < end.Value.AddDays(1));
+
+			var sql = query
+				.ToSqlQuery()
+				.Sql;
+
+			sql.ShouldNotContain("NULL,");
+
+			var expected = ctx
+				.Orders
+				.Count(o => o.OrderDate < new DateTime(2026, 11, 19));
+
+			query
+				.Count()
+				.ShouldBe(expected, "filter keeps the AddDays increment");
+		}
+
+#if !NETFRAMEWORK // EF Core 3.1 does not translate ToUnixTimeSeconds, so the call stays on the client
+		[ActiveIssue(6345, Configuration = TestProvName.AllSqlServer, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}1795003200L{1}but was",
+			Details = "ToUnixTimeSeconds() of a captured value reads as 0; measured on SqlServer.2022.MS with EF Core 10. SQLite passes")]
+#endif
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6345")]
+		public void ClientSideDateTimeOffsetToUnixTimeIsNotZero([EFIncludeDataSources(TestProvName.AllSqlServer, TestProvName.AllSQLite)] string provider)
+		{
+			using var ctx = CreateContext(provider);
+			using var db  = ctx.CreateLinqToDBConnection();
+
+			var moment = new DateTimeOffset(2026, 11, 18, 12, 0, 0, TimeSpan.Zero);
+
+			var result = db
+				.GetTable<Order>()
+				.OrderBy(o => o.OrderId)
+				.Select(o => new
+				{
+					o.OrderId,
+					Seconds      = moment.ToUnixTimeSeconds(),
+					Milliseconds = moment.ToUnixTimeMilliseconds(),
+				})
+				.Take(1)
+				.ToList();
+
+			result.Count.ShouldBe(1);
+			result[0].Seconds.ShouldBe(moment.ToUnixTimeSeconds());
+			result[0].Seconds.ShouldNotBe(0);
+			result[0].Milliseconds.ShouldBe(moment.ToUnixTimeMilliseconds());
+			result[0].Milliseconds.ShouldNotBe(0);
+		}
+
 #if !NETFRAMEWORK
 		[Test]
 		[NoBaselines("Use of DateTime.UtcNow")]

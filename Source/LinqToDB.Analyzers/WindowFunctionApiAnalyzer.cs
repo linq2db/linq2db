@@ -31,7 +31,7 @@ namespace LinqToDB.Analyzers
 			defaultSeverity:    DiagnosticSeverity.Info,
 			isEnabledByDefault: true,
 			description:        "The Sql.Ext analytic / window-function API is superseded by the Sql.Window API and will be removed in a future major release. Where the call chain is mechanically convertible a code fix rewrites it to the equivalent Sql.Window call.",
-			helpLinkUri:        "https://github.com/linq2db/linq2db/wiki/L2DB1001");
+			helpLinkUri:        AnalyzerDocumentation.HelpLinkBase + DiagnosticId + ".html");
 
 		/// <inheritdoc/>
 		public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];
