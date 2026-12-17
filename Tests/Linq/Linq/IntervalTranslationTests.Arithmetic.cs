@@ -54,6 +54,23 @@ namespace Tests.Linq
 			bare  .ShouldThrow<LinqToDBException>().Message.ShouldContain(ErrorHelper.Error_Interval_UndeclaredOperand);
 		}
 
+		[ActiveIssue(5924, ErrorMessage = "Cannot combine a duration whose unit is declared{0}no exception thrown",
+			Details = "Under PreferClientCalculation the undeclared-unit operand is summed client-side instead of refused; measured on every local provider")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5924")]
+		public void UndeclaredOperandRefusedUnderPreferClientCalculation([DataSources] string context)
+		{
+			using var db = GetDataContext(context, o => o
+				.UseMappingSchema(BuildSchema())
+				.UsePreferClientCalculation(true));
+			using var t  = db.CreateLocalTable<DurationRow>();
+			Seed(db, TimeSpan.FromMinutes(90));
+
+			var query = t
+				.Select(r => r.InTicks + r.UndeclaredSeconds);
+
+			Assert.That(() => query.ToArray(), Throws.TypeOf<LinqToDBException>().With.Message.Contains(ErrorHelper.Error_Interval_UndeclaredOperand));
+		}
+
 		/// <summary>
 		/// The same pairing, compared rather than combined.
 		/// </summary>
@@ -535,6 +552,40 @@ namespace Tests.Linq
 				: t.Select(r => new { Seconds = r.InSeconds, Ticks = r.InTicks }).Select(x => x.Seconds + x.Ticks).Single();
 
 			projected.ShouldBe(value + value);
+		}
+
+		/// <summary>
+		/// A sum of durations declared in different units is a computed tick count with no column converter, so an
+		/// ordinary value beside it is counted in ticks too - in either order, subtracted, and compared.
+		/// </summary>
+		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), NoTickTotalProviders, ErrorMessage = ErrorHelper.Error_Interval_Operation)]
+		[ThrowsForProvider(typeof(LinqToDBException), DeclaredMoneyDurationProviders, ErrorMessage = ErrorHelper.Error_Interval_Operation)]
+		public void AComputedSumCombinesWithAPlainValue([DataSources] string context)
+		{
+			var value = TimeSpan.FromMinutes(90);
+			var extra = TimeSpan.FromMinutes(5);
+			var sum   = value + value;
+
+			using var db = GetDataContext(context, BuildSchema());
+			using var t  = db.CreateLocalTable<DurationRow>();
+			Seed(db, value);
+
+			var row = t
+				.Select(r => new
+				{
+					SumPlusValue = Sql.AsSql((r.InSeconds + r.InTicks) + extra),
+					ValuePlusSum = Sql.AsSql(extra + (r.InSeconds + r.InTicks)),
+					SumLessValue = Sql.AsSql((r.InSeconds + r.InTicks) - extra),
+				})
+				.Single();
+
+			var matching = t.Count(r => r.InSeconds + r.InTicks == sum);
+
+			row.SumPlusValue.ShouldBe(sum + extra);
+			row.ValuePlusSum.ShouldBe(sum + extra);
+			row.SumLessValue.ShouldBe(sum - extra);
+			matching.ShouldBe(1);
 		}
 
 		/// <summary>

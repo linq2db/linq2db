@@ -39,7 +39,11 @@ namespace LinqToDB.Internal.Linq.Builder
 		{
 			CteClause     = default!;
 			CteExpression = default!;
+
+			_creationOrderByScope = builder.CurrentOrderByScope;
 		}
+
+		readonly IDisposable? _creationOrderByScope;
 
 		readonly Dictionary<Expression, SqlPlaceholderExpression>                               _knownMap     = new(ExpressionEqualityComparer.Instance);
 		readonly Dictionary<Expression, (SqlCteField field, SqlPlaceholderExpression placeholder)> _fieldsMap    = new(ExpressionEqualityComparer.Instance);
@@ -58,6 +62,12 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			if (_isRecursiveCall)
 				return;
+
+			// The body is built on first use, so the ordering current here is never one its builders may touch. Its own ordering
+			// leads the sequence when the CTE is in that sequence's chain (read under the scope that created it); on a joined side
+			// it is dropped, unless no other ordering exists.
+			using var orderByScope = Builder.IsolateOrderBy(
+				publishOnDispose: Builder.CurrentOrderBy is not { Count: > 0 } || Builder.IsWithinOrderByScope(_creationOrderByScope));
 
 			var thisRef = new ContextRefExpression(ElementType, this);
 
@@ -288,12 +298,46 @@ namespace LinqToDB.Internal.Linq.Builder
 			return false;
 		}
 
+		/// <summary>
+		/// Returns the value of a CTE field as the SQL of the CTE body column that computes it. An expression built over
+		/// the field inside the CTE body (such as the ROW_NUMBER OVER clause that CteUnion adds) must reference that value.
+		/// Rebuilding the field from its defining expression would inline the definition instead: a window function or an
+		/// aggregate computed one level down would be computed again (nested inside the new window), and any other
+		/// expression would be evaluated twice.
+		/// </summary>
+		bool GetPlaceholderColumnExpression(SqlPlaceholderExpression placeholder, [NotNullWhen(true)] out Expression? columnExpression)
+		{
+			foreach (var map in _fieldsMap)
+			{
+				if (map.Value.placeholder.Equals(placeholder))
+				{
+					if (map.Value.field.Column is { } innerColumn)
+					{
+						columnExpression = new SqlPlaceholderExpression(CteInnerQueryContext?.SelectQuery, innerColumn.Expression, map.Key, placeholder.Type);
+						return true;
+					}
+
+					break;
+				}
+			}
+
+			return GetPlaceholderBaseExpression(placeholder, out columnExpression);
+		}
+
 		public MemberExpression RegisterVirtualField(Expression expression)
 		{
 			InitQuery();
 
 			if (SubQueryContext == null)
 				throw new InvalidOperationException("Context is not initialized.");
+
+			// A value that is already a field of this CTE is that field. Building its defining expression
+			// again in the CTE body would add a second body column for the same value, with no field of its
+			// own. Inside a DISTINCT, GROUP BY or set-operation body such a column also changes the rows.
+			if (expression is SqlPlaceholderExpression fieldPlaceholder && IsFieldPlaceholder(fieldPlaceholder))
+			{
+				return GetOrCreateVirtualField(fieldPlaceholder, fieldPlaceholder.Type);
+			}
 
 			expression = expression.Transform(1, (ctx, e) =>
 			{
@@ -304,7 +348,7 @@ namespace LinqToDB.Internal.Linq.Builder
 						throw new InvalidOperationException("Virtual field placeholder not found.");
 					}
 
-					if (!GetPlaceholderBaseExpression(specialPlaceholder, out var baseExpression))
+					if (!GetPlaceholderColumnExpression(specialPlaceholder, out var baseExpression))
 					{
 						throw new InvalidOperationException("Field placeholder not found for virtual field.");
 					}
@@ -314,7 +358,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 				if (e is SqlPlaceholderExpression innerPlaceholder)
 				{
-					if (GetPlaceholderBaseExpression(innerPlaceholder, out var baseExpression))
+					if (GetPlaceholderColumnExpression(innerPlaceholder, out var baseExpression))
 					{
 						return baseExpression;
 					}
@@ -332,6 +376,12 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			if (builtExpression is not SqlPlaceholderExpression placeholder)
 				throw new InvalidOperationException("Expression is not a placeholder.");
+
+			// The same for an expression that resolves to a field of this CTE, such as a member path through it.
+			if (IsFieldPlaceholder(placeholder))
+			{
+				return GetOrCreateVirtualField(placeholder, placeholder.Type);
+			}
 
 			if (placeholder.Sql is SqlField or SqlCteField or SqlCteTableField)
 			{
@@ -360,6 +410,28 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (resolvedFieldPlaceholder == null)
 				throw new InvalidOperationException();
 
+			return GetOrCreateVirtualField(resolvedFieldPlaceholder, placeholder.Type);
+		}
+
+		// A field is identified by its SqlCteField, not by the placeholder: the same field can be read at another
+		// CLR type (a projection that converts it), and its placeholder then differs in the type only. Each type
+		// gets its own virtual field.
+		bool IsFieldPlaceholder(SqlPlaceholderExpression placeholder)
+		{
+			if (placeholder.Sql is not SqlCteField)
+				return false;
+
+			foreach (var map in _fieldsMap.Values)
+			{
+				if (ReferenceEquals(map.placeholder.Sql, placeholder.Sql))
+					return true;
+			}
+
+			return false;
+		}
+
+		MemberExpression GetOrCreateVirtualField(SqlPlaceholderExpression resolvedFieldPlaceholder, Type type)
+		{
 			if (_placeholderToVirtualField.TryGetValue(resolvedFieldPlaceholder, out var virtualField))
 			{
 				return virtualField;
@@ -369,7 +441,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			var fieldName = $"$v[{_virtualFieldToCteFieldPlaceholder.Count.ToString(CultureInfo.InvariantCulture)}]-{cteFieldName}";
 
-			virtualField = SequenceHelper.CreateSpecialProperty(SequenceHelper.CreateRef(this), placeholder.Type, fieldName);
+			virtualField = SequenceHelper.CreateSpecialProperty(SequenceHelper.CreateRef(this), type, fieldName);
 			_placeholderToVirtualField[resolvedFieldPlaceholder] = virtualField;
 			_virtualFieldToCteFieldPlaceholder[virtualField] = resolvedFieldPlaceholder;
 

@@ -4,6 +4,7 @@ using System.Collections;
 using System.Data.Linq;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Numerics;
 using System.Threading.Tasks;
 
@@ -11,8 +12,11 @@ using DuckDB.NET.Native;
 
 using LinqToDB;
 using LinqToDB.Data;
+using LinqToDB.Mapping;
 
 using NUnit.Framework;
+
+using Shouldly;
 
 namespace Tests.DataProvider
 {
@@ -444,6 +448,98 @@ namespace Tests.DataProvider
 			// provider reads TIMETZ as DateTimeOffset dated 0001-01-02
 			await TestType<DateTimeOffset, DateTimeOffset?>(context, new(typeof(DateTimeOffset), DataType.TimeTZ), default, default, getExpectedValue: v => v.AddDays(1), getExpectedNullableValue: v => v?.AddDays(1));
 			await TestType<DateTimeOffset, DateTimeOffset?>(context, new(typeof(DateTimeOffset), DataType.TimeTZ), new DateTimeOffset(1, 1, 1, 1, 2, 3, 456, 789, TimeSpan.FromMinutes(45)), new DateTimeOffset(1, 1, 1, 5, 2, 3, 456, 789, TimeSpan.FromMinutes(-45)), getExpectedValue: v => v.AddDays(1), getExpectedNullableValue: v => v?.AddDays(1));
+		}
+
+		[Table]
+		sealed class TimeTzSpanRow
+		{
+			[PrimaryKey]                           public int      Id    { get; set; }
+			[Column(DataType = DataType.TimeTZ)]   public TimeSpan Start { get; set; }
+		}
+
+		[ActiveIssue(6388, ErrorMessage = "db.BulkCopy({0}Expected: an exception to be thrown",
+			Details = "TimeSpan(25:00:00) on a TimeTZ column is wrapped to 01:00:00 by bulk copy instead of rejected; measured on DuckDB")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6388")]
+		public void TimeTZTimeSpanOutOfRangeIsRejected([DuckDBDataSources] string context)
+		{
+			using var db    = GetDataConnection(context);
+			using var table = db.CreateLocalTable([new TimeTzSpanRow { Id = 1, Start = new TimeSpan(1, 0, 0) }]);
+
+			var outOfRange = new TimeSpan(25, 0, 0);
+
+			// the same value must be rejected on every write path, not wrapped to 01:00:00
+			Assert.That(
+				() => db.BulkCopy(
+					new BulkCopyOptions { BulkCopyType = BulkCopyType.ProviderSpecific },
+					new[] { new TimeTzSpanRow { Id = 2, Start = outOfRange } }),
+				Throws.Exception);
+
+			Assert.That(() => db.Insert(new TimeTzSpanRow { Id = 3, Start = outOfRange }), Throws.Exception);
+
+			Assert.That(
+				() => table
+					.Where(r => r.Start >= outOfRange)
+					.ToArray(),
+				Throws.Exception);
+
+			// no partial row left behind by the failed writes
+			table
+				.Count()
+				.ShouldBe(1);
+		}
+
+		[Table]
+		sealed class DateParameterComparisonRow
+		{
+			[PrimaryKey] public int      Id    { get; set; }
+			[Column]     public DateTime Stamp { get; set; }
+
+			public static DateParameterComparisonRow[] Data =>
+			[
+				new() { Id = 1, Stamp = new DateTime(2020, 1, 1, 0, 15, 0) },
+				new() { Id = 2, Stamp = new DateTime(2020, 1, 2, 12, 0, 0) },
+			];
+		}
+
+		[ActiveIssue(6659, Configuration = TestProvName.AllDuckDB, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be (ignoring order){0}[]",
+			Details = "The parameter is typed as a date and loses its time, so <= matches a row; measured on DuckDB")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6659")]
+		// DuckDB: types a bare parameter from the operand beside it, as a date; SQLite is the control
+		public void DateTimeParameterComparedWithDateKeepsItsTime([IncludeDataSources(true, TestProvName.AllDuckDB, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(DateParameterComparisonRow.Data);
+
+			var value = new DateTime(2020, 1, 2, 12, 0, 0);
+			var data  = DateParameterComparisonRow.Data;
+
+			// 1. <=
+			table
+				.Where(r => value <= r.Stamp.Date)
+				.Select(r => r.Id)
+				.ToList()
+				.ShouldBe(data.Where(r => value <= r.Stamp.Date).Select(r => r.Id), ignoreOrder: true);
+
+			// 2. >
+			table
+				.Where(r => value > r.Stamp.Date)
+				.Select(r => r.Id)
+				.ToList()
+				.ShouldBe(data.Where(r => value > r.Stamp.Date).Select(r => r.Id), ignoreOrder: true);
+
+			// 3. ==
+			table
+				.Where(r => value == r.Stamp.Date)
+				.Select(r => r.Id)
+				.ToList()
+				.ShouldBe(data.Where(r => value == r.Stamp.Date).Select(r => r.Id), ignoreOrder: true);
+
+			// 4. the same parameter beside both a date and a timestamp
+			table
+				.Where(r => value >= r.Stamp.Date && value <= r.Stamp)
+				.Select(r => r.Id)
+				.ToList()
+				.ShouldBe(data.Where(r => value >= r.Stamp.Date && value <= r.Stamp).Select(r => r.Id), ignoreOrder: true);
 		}
 
 		[Test]

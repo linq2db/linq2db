@@ -26,7 +26,7 @@ call firebird50.cmd
 
 echo ========== Informix ==========
 
-call informix.cmd
+call informix14.cmd
 
 echo ========== MariaDB ==========
 
@@ -105,7 +105,7 @@ docker update --restart unless-stopped db2
 docker update --restart unless-stopped firebird25
 docker update --restart unless-stopped firebird30
 docker update --restart unless-stopped firebird40
-docker update --restart unless-stopped informix
+docker update --restart unless-stopped informix14
 docker update --restart unless-stopped mariadb
 docker update --restart unless-stopped mysql57
 docker update --restart unless-stopped mysql
