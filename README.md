@@ -1,7 +1,6 @@
 # LINQ to DB
 
 [![Discord](https://img.shields.io/discord/1089930409577545948?label=discord)](https://discord.gg/PcV6pTXt4s) [![NuGet Version](https://img.shields.io/nuget/vpre/linq2db)](https://www.nuget.org/profiles/LinqToDB) [![License](https://img.shields.io/github/license/linq2db/linq2db)](https://github.com/linq2db/linq2db/blob/master/MIT-LICENSE.txt)
- [!["good first issue" tasks](https://img.shields.io/github/issues/linq2db/linq2db/good%20first%20issue.svg)](https://github.com/linq2db/linq2db/issues?q=is%3Aopen+is%3Aissue+label%3A%22good+first+issue%22)
 
 [![Master branch build](https://img.shields.io/azure-devops/build/linq2db/linq2db/5/master?label=build%20(master))](https://dev.azure.com/linq2db/linq2db/_build?definitionId=5&_a=summary) [![Latest build](https://img.shields.io/azure-devops/build/linq2db/linq2db/5?label=build%20(latest))](https://dev.azure.com/linq2db/linq2db/_build?definitionId=5&_a=summary)
 
@@ -34,7 +33,7 @@ See [Github.io documentation](https://linq2db.github.io/index.html) for more det
 
 Code examples and demos can be found [here](https://github.com/linq2db/examples) or in [tests](https://github.com/linq2db/linq2db/tree/master/Tests/Linq).
 
-[Release notes](https://github.com/linq2db/linq2db/wiki/Releases-and-Roadmap) page.
+[Release notes](https://linq2db.github.io/documentation/release-notes/index.html) page.
 
 ### Related Linq To DB and 3rd-party projects
 
@@ -758,6 +757,10 @@ let getPerson (db: IDataContext) (id: int) =
 ## More
 
 Still have questions left? Check out our [documentation site](https://linq2db.github.io) and [FAQ](https://linq2db.github.io/documentation/faq.html)
+
+## Contributing
+
+Bug reports, fixes and features are welcome. See [CONTRIBUTING.md](https://github.com/linq2db/linq2db/blob/master/CONTRIBUTING.md) for building, testing and the pull request process. Authors without write access to the repository: read *Pull requests from outside contributors* there before opening a pull request — the description has to show that you understand the problem and have verified the change, and has to state any AI assistance.
 
 ### Supported by
 [![JetBrains logo.](https://resources.jetbrains.com/storage/products/company/brand/logos/jetbrains.svg)](https://jb.gg/OpenSource)
