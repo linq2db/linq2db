@@ -1,11 +1,17 @@
 #!/bin/bash
+
+. "$(dirname "$0")/docker-pull.sh"
+
 sudo systemctl stop mysql
 
 # Start all three MySQL-family servers, each on its own host port (matching CommonConnectionStrings:
 # mysql latest -> 3306, mysql 5.7 -> 3307, mariadb -> 3316), so all five MySql/MariaDB providers run
 # as concurrent lanes within a single CI job.
+pull_image mysql:latest
 docker run -d --name mysql   -e MYSQL_ROOT_PASSWORD=root -p 3306:3306 mysql:latest
+pull_image mysql:5.7
 docker run -d --name mysql57 -e MYSQL_ROOT_PASSWORD=root -p 3307:3306 mysql:5.7
+pull_image mariadb:12
 docker run -d --name mariadb -e MYSQL_ROOT_PASSWORD=root -p 3316:3306 mariadb:12
 docker ps -a
 
