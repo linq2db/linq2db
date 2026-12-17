@@ -2835,17 +2835,7 @@ namespace Tests.Linq
 				.ShouldBe(["1=1:1000", "2=2:2000+2100", "3=3:3000+3100+3200", "4=4:4000+4100+4200+4300"]);
 		}
 
-		// The issue's CteUnion shape, where CteUnion falls back to KeyedQuery. Past that fallback the innermost collection,
-		// keyed by a computed member of the middle projection, meets a CteUnion failure tracked separately. The providers
-		// left out of the gate run the whole query through the fallback and pass.
-		[ActiveIssue(6525,
-			Configurations =
-			[
-				TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllPostgreSQL, TestProvName.AllOracle,
-				TestProvName.AllMySqlWithCTE, TestProvName.AllFirebird3Plus, TestProvName.AllClickHouse, TestProvName.AllYdb,
-				TestProvName.AllDuckDB, TestProvName.AllDB2, TestProvName.AllInformix, TestProvName.AllSapHana,
-			],
-			ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "must be reducible node")]
+		// The issue's CteUnion shape, where CteUnion falls back to KeyedQuery.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6542")]
 		public void Select_CteUnion_FallbackToKeyed_ProjectionChainWithoutKey(
 			// Native Access: the key set is a FROM-less UNION ALL, "Query input must contain at least one table or query".
