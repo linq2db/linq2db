@@ -3897,6 +3897,28 @@ namespace Tests.Linq
 			}
 		}
 
+		static int NotTranslatable(int id) => id * 7;
+
+		// A detached child whose query fails to build reports its error, not a NullReferenceException on execution.
+		[Test]
+		public void DetachedChildThatFailsToBuildReportsItsError([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					Ids = db.Child
+						.Select(c => Sql.AsSql(NotTranslatable(c.ChildID)))
+						.ToList(),
+				});
+
+			var error = Shouldly.Should.Throw<LinqToDBException>(() => query.ToList());
+
+			error.Message.ShouldContain("could not be converted to SQL");
+		}
+
 		static FormattableString DetachedInList(string tableName, IEnumerable<int> values)
 		{
 			var arguments = values
@@ -4472,6 +4494,161 @@ namespace Tests.Linq
 
 			firstIds.ShouldBe(Enumerable.Range(1, 10), ignoreOrder: true);
 			secondIds.ShouldBe(Enumerable.Range(31, 10), ignoreOrder: true);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6152")]
+		public void UnionLoadStrategyComputedDetailColumn(
+			[DataSources(true)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					Children = p.Children
+						.Select(c => c.ChildID + 1)
+						.ToList(),
+				})
+				.WithUnionLoadStrategy();
+
+			var expected = Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					Children = p.Children
+						.Select(c => c.ChildID + 1)
+						.ToList(),
+				})
+				.ToList();
+
+			var result = query.ToList();
+
+			result.Count.ShouldBe(expected.Count);
+
+			foreach (var parent in result)
+			{
+				var expectedChildren = expected
+					.Single(e => e.ParentID == parent.ParentID)
+					.Children;
+
+				parent.Children.ShouldBe(expectedChildren, ignoreOrder: true);
+			}
+		}
+
+		[Table]
+		sealed class ConcatBranchParent
+		{
+			[Column, PrimaryKey] public int Id { get; set; }
+
+			public static ConcatBranchParent[] Data =>
+			[
+				new() { Id = 1 },
+				new() { Id = 2 },
+				new() { Id = 3 },
+			];
+		}
+
+		[Table]
+		sealed class ConcatBranchChild
+		{
+			[Column, PrimaryKey] public int Id       { get; set; }
+			[Column]             public int ParentId { get; set; }
+
+			public static ConcatBranchChild[] Data =>
+			[
+				new() { Id = 10, ParentId = 1 },
+				new() { Id = 11, ParentId = 1 },
+				new() { Id = 12, ParentId = 1 },
+				new() { Id = 20, ParentId = 2 },
+				new() { Id = 21, ParentId = 2 },
+				new() { Id = 30, ParentId = 3 },
+			];
+		}
+
+		[ActiveIssue(6653, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be (ignoring order){0}[20, 21, 10]{1}is missing", Details = "A row of the uncorrelated branch goes only to the parent it references; measured on every local provider")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6653")]
+		public void ConcatWithUncorrelatedBranchGivesItsRowsToEveryParent([DataSources(true)] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var parents  = db.CreateLocalTable(ConcatBranchParent.Data);
+			using var children = db.CreateLocalTable(ConcatBranchChild.Data);
+
+			var query = parents
+				.OrderBy(p => p.Id)
+				.Select(p => new
+				{
+					p.Id,
+					Children = children
+						.Where(c => c.ParentId == p.Id)
+						.Concat(children.Where(c => c.Id == 10))
+						.ToList(),
+				});
+
+			var expected = ConcatBranchParent.Data
+				.OrderBy(p => p.Id)
+				.Select(p => new
+				{
+					p.Id,
+					Children = ConcatBranchChild.Data
+						.Where(c => c.ParentId == p.Id)
+						.Concat(ConcatBranchChild.Data.Where(c => c.Id == 10))
+						.Select(c => c.Id)
+						.ToList(),
+				})
+				.ToList();
+
+			var result = query.ToList();
+
+			result.Count.ShouldBe(expected.Count);
+
+			foreach (var parent in result)
+			{
+				parent.Children
+					.Select(c => c.Id)
+					.ShouldBe(expected.Single(e => e.Id == parent.Id).Children, ignoreOrder: true);
+			}
+		}
+
+		[ActiveIssue(6654, ErrorTypeName = "System.ArgumentOutOfRangeException", ErrorMessage = "Index was out of range", Details = "The query fails while it is built; measured on every local provider")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6654")]
+		public void ProjectedConcatInCollectionLoads([DataSources(true)] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var parents  = db.CreateLocalTable(ConcatBranchParent.Data);
+			using var children = db.CreateLocalTable(ConcatBranchChild.Data);
+
+			var query = parents
+				.Select(p => new
+				{
+					p.Id,
+					Ids = children
+						.Where(c => c.ParentId == p.Id)
+						.Select(c => c.Id)
+						.Concat(children.Where(c => c.Id == 10).Select(c => c.Id))
+						.ToList(),
+				});
+
+			var expected = ConcatBranchParent.Data
+				.Select(p => new
+				{
+					p.Id,
+					Ids = ConcatBranchChild.Data
+						.Where(c => c.ParentId == p.Id)
+						.Select(c => c.Id)
+						.Concat(ConcatBranchChild.Data.Where(c => c.Id == 10).Select(c => c.Id))
+						.ToList(),
+				})
+				.ToList();
+
+			var result = query.ToList();
+
+			result.Count.ShouldBe(expected.Count);
+
+			foreach (var parent in result)
+			{
+				parent.Ids.ShouldBe(expected.Single(e => e.Id == parent.Id).Ids, ignoreOrder: true);
+			}
 		}
 
 		#endregion
