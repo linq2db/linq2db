@@ -349,14 +349,17 @@ namespace Tests.Data
 
 			for (var i = 0; i < 5000; i++)
 			{
-				new SingleRetryPolicy().Execute(op);
-				new SingleRetryPolicy().Execute(action);
+				new SingleRetryPolicy()
+					.Execute(op);
+				new SingleRetryPolicy()
+					.Execute(action);
 			}
 
 			var before = GC.GetAllocatedBytesForCurrentThread();
 
 			for (var i = 0; i < 100; i++)
-				new SingleRetryPolicy().Execute(op);
+				new SingleRetryPolicy()
+					.Execute(op);
 
 			var perExecution = (GC.GetAllocatedBytesForCurrentThread() - before) / 100;
 
@@ -444,7 +447,10 @@ namespace Tests.Data
 			for (var i = 0; i < 100; i++)
 			{
 				if (async)
-					policy.ExecuteAsync(asyncOp).GetAwaiter().GetResult();
+					policy
+						.ExecuteAsync(asyncOp)
+						.GetAwaiter()
+						.GetResult();
 				else
 					policy.Execute(op);
 			}
@@ -502,7 +508,10 @@ namespace Tests.Data
 						try
 						{
 							if (async)
-								policy.ExecuteAsync(_ => Task.FromResult(0)).GetAwaiter().GetResult();
+								policy
+									.ExecuteAsync(_ => Task.FromResult(0))
+									.GetAwaiter()
+									.GetResult();
 							else
 								policy.Execute(() => 0);
 						}
@@ -517,7 +526,9 @@ namespace Tests.Data
 			public void RunOnce()
 			{
 				_request.Release();
-				_done.Wait(TimeSpan.FromSeconds(30)).ShouldBeTrue();
+				_done
+					.Wait(TimeSpan.FromSeconds(30))
+					.ShouldBeTrue();
 			}
 
 			public void Dispose()

@@ -309,7 +309,7 @@ namespace LinqToDB.Data.RetryPolicy
 				}
 
 				exceptionsEncountered.Value = new List<Exception>();
-				failed                       = true;
+				failed                      = true;
 			}
 		}
 
