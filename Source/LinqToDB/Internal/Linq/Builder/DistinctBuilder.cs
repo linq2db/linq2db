@@ -71,16 +71,18 @@ namespace LinqToDB.Internal.Linq.Builder
 
 					SequenceHelper.EnsureNoErrors(sqlExpr);
 
+					// What the row holds by reference, such as a group, is told apart by its keys, so they are DISTINCT
+					// columns too. Such a row cannot be read from the projection.
+					var keyedRow = BuildReferenceKeys(builder, outerSubqueryContext, sqlExpr);
+
+					isReadable = keyedRow == null;
+
 					// DISTINCT over the columns a client-side value reads is not DISTINCT over the value.
-					if (FindClientValue(builder, sqlExpr) is { } clientValue)
+					if (FindClientValue(builder, keyedRow ?? sqlExpr) is { } clientValue)
 						return BuildSequenceResult.Error(new SqlErrorExpression(clientValue, ErrorHelper.Error_Distinct_ClientValue, clientValue.Type, true));
 
 					// An eager-loaded collection is read by its keys, so they are DISTINCT columns too.
 					builder.BuildEagerLoadKeys(outerSubqueryContext, sqlExpr);
-
-					// What the row holds by reference, such as a group, is told apart by its keys as well. Such a row cannot
-					// be read from the projection.
-					isReadable = !BuildReferenceKeys(builder, outerSubqueryContext, sqlExpr);
 				}
 
 				if (isReadable)
@@ -133,22 +135,26 @@ namespace LinqToDB.Internal.Linq.Builder
 			return BuildSequenceResult.FromContext(new DistinctContext(outerSubqueryContext, projection));
 		}
 
-		static bool BuildReferenceKeys(ExpressionBuilder builder, IBuildContext context, Expression expression)
+		// Returns the row with the keys in place of the references, or null when it holds none.
+		static Expression? BuildReferenceKeys(ExpressionBuilder builder, IBuildContext context, Expression expression)
 		{
 			var found = false;
 
-			expression.Visit(e =>
+			var keyed = expression.Transform(e =>
 			{
 				if (e is ContextRefExpression reference)
 				{
-					builder.BuildSqlExpression(context, reference, BuildPurpose.Sql, BuildFlags.ForKeys);
 					found = true;
+
+					var keys = builder.BuildSqlExpression(context, reference, BuildPurpose.Sql, BuildFlags.ForKeys);
+
+					return new TransformInfo(new SqlAdjustTypeExpression(keys, reference.Type, builder.MappingSchema), true);
 				}
 
-				return e is not SqlEagerLoadExpression;
+				return new TransformInfo(e, e is SqlEagerLoadExpression);
 			});
 
-			return found;
+			return found ? keyed : null;
 		}
 
 		// A row is put together from constructors, columns and eager loads. Anything else is computed on the client. Such
@@ -172,7 +178,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				case SqlPlaceholderExpression placeholder:
 				{
 					if (collect)
-						rowColumns.Add(placeholder.Sql);
+						rowColumns.Add(GetReadColumn(placeholder.Sql));
 
 					return null;
 				}
@@ -217,7 +223,7 @@ namespace LinqToDB.Internal.Linq.Builder
 					if (collect)
 					{
 						foreach (var placeholder in ExpressionBuilder.CollectDistinctPlaceholders(checkedRead.InnerExpression, false))
-							rowColumns.Add(placeholder.Sql);
+							rowColumns.Add(GetReadColumn(placeholder.Sql));
 					}
 
 					return null;
@@ -302,7 +308,7 @@ namespace LinqToDB.Internal.Linq.Builder
 					=> WalkTest(builder, unary.Operand, rowColumns, compared),
 
 				SqlPlaceholderExpression placeholder
-					=> !compared || rowColumns == null || rowColumns.Contains(placeholder.Sql) || QueryHelper.IsConstant(placeholder.Sql) ? null : test,
+					=> !compared || rowColumns == null || rowColumns.Contains(GetReadColumn(placeholder.Sql)) || QueryHelper.IsConstant(placeholder.Sql) ? null : test,
 
 				_ => WalkRow(builder, test, rowColumns ?? [], collect: false),
 			};
@@ -323,7 +329,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			expression.Visit(e =>
 			{
-				if (e is SqlPlaceholderExpression placeholder && !rowColumns.Contains(placeholder.Sql) && !QueryHelper.IsConstant(placeholder.Sql))
+				if (e is SqlPlaceholderExpression placeholder && !rowColumns.Contains(GetReadColumn(placeholder.Sql)) && !QueryHelper.IsConstant(placeholder.Sql))
 					found = true;
 
 				return !found && e is not SqlEagerLoadExpression;
@@ -331,6 +337,16 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			// A value that reads no column, or a column of a constant, is the same for every row.
 			return found ? expression : null;
+		}
+
+		// Two columns can read the same column of a nested query, as the key of a group does, read on its own and with the
+		// group. A column of a set operation reads another column in each of its queries, so it is not looked through.
+		static ISqlExpression GetReadColumn(ISqlExpression expression)
+		{
+			while (expression is SqlColumn { Expression: SqlColumn nested, Parent.HasSetOperators: false })
+				expression = nested;
+
+			return expression;
 		}
 
 		sealed class DistinctContext : PassThroughContext, ILoadWithContext

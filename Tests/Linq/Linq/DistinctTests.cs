@@ -2563,6 +2563,73 @@ namespace Tests.Linq
 			AssertQuery(rows.Select(r => new { r.Value }));
 		}
 
+		static int Parity(IGrouping<int, Child> group) => group.Key % 2;
+
+		[Test]
+		public void DistinctOfClientValueOverGroup([DataSources] string context, [Values] bool guardGrouping)
+		{
+			using var db = GetDataContext(context, o => o.UseGuardGrouping(guardGrouping));
+
+			var groups = db.Child.GroupBy(c => c.ParentID);
+
+			AssertNotConverted(
+				() => groups
+					.Select(g => Parity(g))
+					.Distinct()
+					.Count());
+
+			AssertNotConverted(
+				() => groups
+					.Select(g => new { V = 1, X = Parity(g) })
+					.Distinct()
+					.Count());
+
+			AssertNotConverted(
+				() => groups
+					.Select(g => new { X = Parity(g) })
+					.Distinct()
+					.ToList());
+		}
+
+		[Test]
+		public void DistinctOfClientValueOverGroupAndKey([DataSources] string context, [Values] bool guardGrouping)
+		{
+			using var db = GetDataContext(context, o => o.UseGuardGrouping(guardGrouping));
+
+			var rows = db.Child
+				.GroupBy(c => c.ParentID)
+				.Select(g => new { g.Key, X = Parity(g) })
+				.Distinct();
+
+			AssertQuery(rows.Select(r => new { r.Key }));
+
+			rows
+				.Count()
+				.ShouldBe(Child.Select(c => c.ParentID).Distinct().Count());
+		}
+
+		// The first query of the Concat reads one column for both members, the second does not.
+		[Test]
+		public void DistinctOfClientValueOverSetOperation([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var rows = db.Child
+				.Select(c => new { A = c.ParentID, B = c.ParentID })
+				.Concat(db.Child.Select(c => new { A = c.ParentID, B = c.ChildID }));
+
+			AssertNotConverted(
+				() => rows
+					.Select(r => new { r.A, N = LastDigit(r.B) })
+					.Distinct()
+					.ToList());
+
+			AssertQuery(
+				rows
+					.Select(r => new { r.B, N = LastDigit(r.B) })
+					.Distinct());
+		}
+
 		// SQLite only: the guard is raised while the query is built, before any provider takes part.
 		[Test]
 		public void DistinctOfGroupMeetsGuardWhenRead([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
