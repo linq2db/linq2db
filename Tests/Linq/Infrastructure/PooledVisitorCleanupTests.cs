@@ -23,38 +23,65 @@ namespace Tests.Infrastructure
 		const BindingFlags InstanceFields = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
 		const BindingFlags StaticFields   = BindingFlags.Static   | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
 
-		// every static pool of a query visitor, generic holders closed over object, so a pool added later is covered
+		// every static pool of a linq2db type (query and expression visitors, builder state), generic holders closed, so a
+		// pool added later is covered
 		static IEnumerable<FieldInfo> PoolFields()
 		{
 			foreach (var type in typeof(QueryElementVisitor).Assembly.GetTypes())
 			{
-				var closed = type;
-
-				if (type.IsGenericTypeDefinition)
-				{
-					var arguments = type
-						.GetGenericArguments()
-						.Select(static _ => typeof(object))
-						.ToArray();
-
-					try
-					{
-						closed = type.MakeGenericType(arguments);
-					}
-					catch (ArgumentException)
-					{
-						continue;
-					}
-				}
+				if (Close(type) is not { } closed)
+					continue;
 
 				foreach (var field in closed.GetFields(StaticFields))
 				{
-					if (field.FieldType.IsGenericType
-						&& field.FieldType.GetGenericTypeDefinition() == typeof(ObjectPool<>)
-						&& typeof(QueryElementVisitor).IsAssignableFrom(field.FieldType.GetGenericArguments()[0]))
+					if (IsPool(field) && field.FieldType.GetGenericArguments()[0].Assembly == typeof(QueryElementVisitor).Assembly)
 						yield return field;
 				}
 			}
+		}
+
+		static bool IsPool(FieldInfo field)
+		{
+			return field.FieldType.IsGenericType && field.FieldType.GetGenericTypeDefinition() == typeof(ObjectPool<>);
+		}
+
+		// a generic holder closed over object, or over its parameters' constraints when it rejects object
+		static Type? Close(Type type)
+		{
+			if (!type.IsGenericTypeDefinition)
+				return type;
+
+			var picks = new Func<Type, Type>[] { static _ => typeof(object), ConstraintOf };
+
+			foreach (var pick in picks)
+			{
+				var arguments = type
+					.GetGenericArguments()
+					.Select(pick)
+					.ToArray();
+
+				try
+				{
+					return type.MakeGenericType(arguments);
+				}
+				catch (ArgumentException)
+				{
+				}
+			}
+
+			return null;
+		}
+
+		static Type ConstraintOf(Type parameter)
+		{
+			var constraint = parameter
+				.GetGenericParameterConstraints()
+				.FirstOrDefault(static c => !c.ContainsGenericParameters);
+
+			if (constraint != null)
+				return constraint;
+
+			return parameter.GenericParameterAttributes.HasFlag(GenericParameterAttributes.NotNullableValueTypeConstraint) ? typeof(int) : typeof(object);
 		}
 
 		static IEnumerable<TestCaseData> Pools()
@@ -68,6 +95,22 @@ namespace Tests.Infrastructure
 			PoolFields()
 				.Select(static f => f.FieldType.GetGenericArguments()[0])
 				.ShouldContain(typeof(SelectQueryOptimizerVisitor));
+
+			// an expression visitor's pool, which the type is internal for
+			PoolFields()
+				.Select(static f => f.FieldType.GetGenericArguments()[0].Name)
+				.ShouldContain("FindVisitor");
+		}
+
+		// a pool in a generic holder that cannot be closed would not be checked at all
+		[Test]
+		public void EveryPoolHolderIsClosed()
+		{
+			typeof(QueryElementVisitor).Assembly
+				.GetTypes()
+				.Where(static t => Close(t) == null && t.GetFields(StaticFields).Any(IsPool))
+				.Select(static t => t.FullName)
+				.ShouldBeEmpty();
 		}
 
 		[TestCaseSource(nameof(Pools))]
@@ -124,6 +167,10 @@ namespace Tests.Infrastructure
 			{
 				foreach (var field in type.GetFields(InstanceFields))
 				{
+					// a cached delegate to the instance's own base.Visit: every walk would set the same value
+					if (type == typeof(LinqToDB.Internal.Expressions.ExpressionVisitorBase) && field.Name == "_baseVisit")
+						continue;
+
 					var name       = $"{path}.{field.Name}";
 					var freshValue = field.GetValue(fresh);
 					var usedValue  = field.GetValue(used);
@@ -142,24 +189,37 @@ namespace Tests.Infrastructure
 					if (field.IsInitOnly)
 					{
 						// a walk collection the instance owns: filled, then expected back at its fresh count
-						if (usedValue != null && Count(usedValue) is { } before && TryAddItem(usedValue) && Count(usedValue) > before)
+						if (usedValue != null && Count(usedValue) is { } before)
 						{
-							var expected = Count(freshValue!);
-
-							checks.Add(stale =>
+							if (TryAddItem(usedValue) && Count(usedValue) > before)
 							{
-								var after = Count(field.GetValue(used)!);
+								var expected = Count(freshValue!);
 
-								if (after != expected)
-									stale.Add($"{name}: {after} items, fresh {expected}");
-							});
+								checks.Add(stale =>
+								{
+									var after = Count(field.GetValue(used)!);
+
+									if (after != expected)
+										stale.Add($"{name}: {after} items, fresh {expected}");
+								});
+							}
+							else
+							{
+								checks.Add(stale => stale.Add($"{name}: cannot fill {field.FieldType}"));
+							}
 						}
 
 						continue;
 					}
 
 					if (!TryChange(field.FieldType, freshValue, out var changed))
+					{
+						// a walk field the guard cannot set would pass unchecked
+						if (freshValue == null || field.FieldType.IsValueType)
+							checks.Add(stale => stale.Add($"{name}: cannot sample {field.FieldType}"));
+
 						continue;
+					}
 
 					field.SetValue(used, changed);
 
@@ -188,7 +248,18 @@ namespace Tests.Infrastructure
 				.GetType()
 				.GetProperty("Count", BindingFlags.Instance | BindingFlags.Public);
 
-			return property != null && property.PropertyType == typeof(int) ? (int)property.GetValue(value)! : null;
+			if (property == null || property.PropertyType != typeof(int))
+				return null;
+
+			try
+			{
+				return (int)property.GetValue(value)!;
+			}
+			catch (TargetInvocationException)
+			{
+				// a sample created without a constructor
+				return null;
+			}
 		}
 
 		static bool TryAddItem(object collection)
@@ -229,24 +300,53 @@ namespace Tests.Infrastructure
 		{
 			changed = null;
 
-			var underlying = Nullable.GetUnderlyingType(type);
+			if (Nullable.GetUnderlyingType(type) is { } underlying)
+			{
+				// null and a value differ whatever the value is
+				if (fresh == null)
+					changed = Activator.CreateInstance(underlying);
+
+				return true;
+			}
 
 			if (type == typeof(bool))
 				changed = !(bool)fresh!;
 			else if (type.IsEnum)
-				changed = Enum
-					.GetValues(type)
-					.Cast<object>()
-					.FirstOrDefault(v => !v.Equals(fresh));
+				// any value of the underlying type is a valid enum value, also for an enum with a single member
+				changed = Enum.ToObject(type, Convert.ToInt64(fresh!, System.Globalization.CultureInfo.InvariantCulture) + 1);
 			else if (type.IsPrimitive && type != typeof(IntPtr) && type != typeof(UIntPtr))
 				changed = Convert.ChangeType(Convert.ToInt64(fresh!, System.Globalization.CultureInfo.InvariantCulture) + 1, type, System.Globalization.CultureInfo.InvariantCulture);
-			else if (underlying != null)
-				changed = fresh == null && underlying.IsPrimitive && underlying != typeof(bool) ? Convert.ChangeType(7, underlying, System.Globalization.CultureInfo.InvariantCulture) : null;
-			else if (!type.IsValueType && fresh == null)
+			else if (type.IsValueType)
+				changed = ChangeStruct(fresh!);
+			else if (fresh == null)
 				// an empty collection is filled, so that a reset that clears it can be told from one that does not
 				changed = Sample(type) is { } sample && (Count(sample) is not 0 || TryAddItem(sample)) ? sample : null;
 
 			return changed != null;
+		}
+
+		// a copy of the struct with the first field that can be changed changed
+		static object? ChangeStruct(object fresh)
+		{
+			// GetObjectValue boxes a copy, so the fresh value is not changed with it
+			var copy = System.Runtime.CompilerServices.RuntimeHelpers.GetObjectValue(fresh);
+
+			var fields = copy
+				.GetType()
+				.GetFields(InstanceFields);
+
+			foreach (var field in fields)
+			{
+				if (TryChange(field.FieldType, field.GetValue(copy), out var changed))
+				{
+					field.SetValue(copy, changed);
+
+					if (!copy.Equals(fresh))
+						return copy;
+				}
+			}
+
+			return null;
 		}
 
 		static object? Sample(Type type)
@@ -266,6 +366,9 @@ namespace Tests.Infrastructure
 			if (type.IsAssignableFrom(typeof(SelectQuery)))
 				return new SelectQuery();
 
+			if (type.IsAssignableFrom(typeof(Expression<Func<int>>)))
+				return Expression.Lambda<Func<int>>(Expression.Constant(1));
+
 			if (typeof(Delegate).IsAssignableFrom(type) && !type.IsAbstract)
 			{
 				var invoke     = type.GetMethod("Invoke")!;
@@ -279,7 +382,7 @@ namespace Tests.Infrastructure
 			}
 
 			if (type.IsAbstract || type.IsInterface)
-				return null;
+				return SampleImplementation(type);
 
 			if (type.GetConstructor(Type.EmptyTypes) != null)
 			{
@@ -293,6 +396,36 @@ namespace Tests.Infrastructure
 				}
 			}
 
+			return Uninitialized(type);
+		}
+
+		// a collection interface gets a list or a dictionary, any other interface or abstract type its first implementation
+		static object? SampleImplementation(Type type)
+		{
+			if (type.IsGenericType)
+			{
+				var arguments = type.GetGenericArguments();
+				var candidate = arguments.Length switch
+				{
+					1 => typeof(List<>).MakeGenericType(arguments),
+					2 => typeof(Dictionary<,>).MakeGenericType(arguments),
+					_ => null,
+				};
+
+				if (candidate != null && type.IsAssignableFrom(candidate))
+					return Activator.CreateInstance(candidate);
+			}
+
+			var implementation = type.Assembly
+				.GetTypes()
+				.Concat(typeof(QueryElementVisitor).Assembly.GetTypes())
+				.FirstOrDefault(t => t is { IsAbstract: false, IsInterface: false, ContainsGenericParameters: false } && type.IsAssignableFrom(t));
+
+			return implementation == null ? null : Uninitialized(implementation);
+		}
+
+		static object Uninitialized(Type type)
+		{
 #if NET
 			return System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(type);
 #else
