@@ -40,7 +40,8 @@ namespace LinqToDB.Data.RetryPolicy
 
 		// One instance can be shared by every connection created from the same options (UseRetryPolicy(instance)),
 		// so the per-execution state lives in the current execution flow, not in the instance.
-		readonly AsyncLocal<List<Exception>?> _exceptionsEncountered = new ();
+		// Created on the first failure, so a policy whose executions all succeed costs no more than before.
+		AsyncLocal<List<Exception>?>? _exceptionsEncountered;
 
 		// What ExceptionsEncountered returns when no execution is in progress on the current flow (a derived policy reads
 		// the count after a query, or runs its own retry loop): a list of the instance, as before, so that reading the
@@ -81,7 +82,7 @@ namespace LinqToDB.Data.RetryPolicy
 		/// It is meaningful only inside <see cref="ShouldRetryOn"/>, <see cref="GetNextDelay"/> and <see cref="OnRetry"/>
 		/// of that execution: once <c>Execute</c> or <c>ExecuteAsync</c> has returned, it is not the list of the last execution.
 		/// </summary>
-		protected virtual List<Exception> ExceptionsEncountered => _exceptionsEncountered.Value ?? GetExceptionsOutsideExecution();
+		protected virtual List<Exception> ExceptionsEncountered => _exceptionsEncountered?.Value ?? GetExceptionsOutsideExecution();
 
 		/// <summary>
 		/// A pseudo-random number generator that can be used to vary the delay between retries.
@@ -125,7 +126,7 @@ namespace LinqToDB.Data.RetryPolicy
 			if (Suspended)
 				return operation();
 
-			var outer = _exceptionsEncountered.Value;
+			var outer = _exceptionsEncountered?.Value;
 
 			try
 			{
@@ -135,8 +136,7 @@ namespace LinqToDB.Data.RetryPolicy
 			}
 			finally
 			{
-				// leave the caller's execution context as it was found: with a policy per connection it would otherwise keep an entry per instance
-				_exceptionsEncountered.Value = outer;
+				RestoreExceptions(outer);
 			}
 		}
 
@@ -148,7 +148,7 @@ namespace LinqToDB.Data.RetryPolicy
 			}
 			else
 			{
-				var outer = _exceptionsEncountered.Value;
+				var outer = _exceptionsEncountered?.Value;
 
 				try
 				{
@@ -158,14 +158,15 @@ namespace LinqToDB.Data.RetryPolicy
 				}
 				finally
 				{
-					// leave the caller's execution context as it was found: with a policy per connection it would otherwise keep an entry per instance
-					_exceptionsEncountered.Value = outer;
+					RestoreExceptions(outer);
 				}
 			}
 		}
 
 		TResult ExecuteImplementation<TResult>(Func<TResult> operation)
 		{
+			var failed = false;
+
 			while (true)
 			{
 				TimeSpan? delay;
@@ -180,6 +181,9 @@ namespace LinqToDB.Data.RetryPolicy
 				catch (Exception ex)
 				{
 					Suspended = false;
+
+					StartFailures(ref failed);
+
 					if (!ShouldRetryOn(ex))
 						throw;
 
@@ -238,8 +242,10 @@ namespace LinqToDB.Data.RetryPolicy
 			Task<TResult>> operation,
 			CancellationToken cancellationToken)
 		{
-			// inside the async method, so the write stays in this execution's context and never reaches the caller's
+			// inside the async method, so a write stays in this execution's context and never reaches the caller's
 			StartExecution();
+
+			var failed = false;
 
 			while (true)
 			{
@@ -257,6 +263,8 @@ namespace LinqToDB.Data.RetryPolicy
 				catch (Exception ex)
 				{
 					Suspended = false;
+
+					StartFailures(ref failed);
 
 					if (!ShouldRetryOn(ex))
 						throw;
@@ -276,11 +284,43 @@ namespace LinqToDB.Data.RetryPolicy
 
 		void StartExecution()
 		{
-			// a new list, not Clear(): a flow started from another execution's flow inherits that execution's list.
-			// Set here and not in OnFirstExecution, so that an override without a call to the base method still gets its own list
-			_exceptionsEncountered.Value = new List<Exception>();
+			// No list yet: an execution that succeeds on the first attempt allocates nothing and writes nothing to the
+			// execution context. Only a list inherited from an execution in progress (a nested call from ShouldRetryOn,
+			// GetNextDelay or OnRetry) is detached, so that this execution neither clears nor extends it.
+			if (_exceptionsEncountered?.Value != null)
+				_exceptionsEncountered.Value = null;
 
 			OnFirstExecution();
+		}
+
+		// The list of this execution is created on its first failure, before ShouldRetryOn sees it. A new list, not Clear():
+		// another execution's flow can hold the previous one. Created here and not in OnFirstExecution, so that an override
+		// without a call to the base method still gets its own list.
+		void StartFailures(ref bool failed)
+		{
+			if (!failed)
+			{
+				var exceptionsEncountered = Volatile.Read(ref _exceptionsEncountered);
+
+				if (exceptionsEncountered == null)
+				{
+					exceptionsEncountered = new AsyncLocal<List<Exception>?>();
+					exceptionsEncountered = Interlocked.CompareExchange(ref _exceptionsEncountered, exceptionsEncountered, null) ?? exceptionsEncountered;
+				}
+
+				exceptionsEncountered.Value = new List<Exception>();
+				failed                       = true;
+			}
+		}
+
+		void RestoreExceptions(List<Exception>? outer)
+		{
+			// leave the caller's execution context as it was found: with a policy per connection it would otherwise keep an
+			// entry per instance. Written only when this execution changed it, so the success path writes nothing.
+			var exceptionsEncountered = _exceptionsEncountered;
+
+			if (exceptionsEncountered != null && !ReferenceEquals(exceptionsEncountered.Value, outer))
+				exceptionsEncountered.Value = outer;
 		}
 
 		/// <summary>
@@ -288,8 +328,8 @@ namespace LinqToDB.Data.RetryPolicy
 		/// </summary>
 		protected virtual void OnFirstExecution()
 		{
-			// the list of this execution is new and empty; a derived policy that overrides ExceptionsEncountered
-			// with its own list gets it cleared here
+			// before the first failure this is the list of the instance, as on master; a derived policy that overrides
+			// ExceptionsEncountered with its own list gets it cleared here
 			ExceptionsEncountered.Clear();
 		}
 

@@ -422,6 +422,38 @@ namespace Tests.Data
 
 			perExecution.ShouldBeLessThan(2048);
 		}
+
+		// The exception list is created on the first failure: an execution that succeeds on its first attempt allocates
+		// only what master does (the two writes of Suspended, about 450 bytes), not a list and an execution context entry.
+		[Test]
+		public async Task SharedPolicy_SuccessfulExecutions_AllocateNoExceptionList([Values] bool async)
+		{
+			var policy = new SingleRetryPolicy();
+
+			Func<int>                          op      = () => 0;
+			Func<CancellationToken, Task<int>> asyncOp = _ => Task.FromResult(0);
+
+			for (var i = 0; i < 1000; i++)
+			{
+				policy.Execute(op);
+				await policy.ExecuteAsync(asyncOp);
+			}
+
+			var before = GC.GetAllocatedBytesForCurrentThread();
+
+			for (var i = 0; i < 100; i++)
+			{
+				if (async)
+					policy.ExecuteAsync(asyncOp).GetAwaiter().GetResult();
+				else
+					policy.Execute(op);
+			}
+
+			var perExecution = (GC.GetAllocatedBytesForCurrentThread() - before) / 100;
+
+			// 448 bytes on master and with this change; 928 (sync) and 728 (async) with a list per execution
+			perExecution.ShouldBeLessThan(600);
+		}
 #endif
 
 		sealed class RetryableFailureException : Exception;
