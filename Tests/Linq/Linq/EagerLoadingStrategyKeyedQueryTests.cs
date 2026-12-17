@@ -4197,9 +4197,21 @@ namespace Tests.Linq
 				.Select(p => new
 				{
 					p.Id,
-					FromObject    = tc.Where(c => c.ParentId == p.Id).Cast<object>().Select(c => ((CastChild)c).Id).ToList(),
-					FromInterface = tc.Where(c => c.ParentId == p.Id).Cast<ICastChild>().Select(c => c.Id).ToList(),
-					FromBase      = tc.Where(c => c.ParentId == p.Id).Cast<CastChildBase>().Select(c => c.Id).ToList(),
+					FromObject = tc
+						.Where(c => c.ParentId == p.Id)
+						.Cast<object>()
+						.Select(c => ((CastChild)c).Id)
+						.ToList(),
+					FromInterface = tc
+						.Where(c => c.ParentId == p.Id)
+						.Cast<ICastChild>()
+						.Select(c => c.Id)
+						.ToList(),
+					FromBase = tc
+						.Where(c => c.ParentId == p.Id)
+						.Cast<CastChildBase>()
+						.Select(c => c.Id)
+						.ToList(),
 				})
 				.ToList();
 
@@ -4236,9 +4248,21 @@ namespace Tests.Linq
 				.Select(p => new
 				{
 					p.Id,
-					FromObject    = tc.Where(c => c.ParentId == p.Id).Cast<object>().Select(c => ((CastChild)c).Id).ToList(),
-					FromInterface = tc.Where(c => c.ParentId == p.Id).Cast<ICastChild>().Select(c => c.Id).ToList(),
-					FromBase      = tc.Where(c => c.ParentId == p.Id).Cast<CastChildBase>().Select(c => c.Id).ToList(),
+					FromObject = tc
+						.Where(c => c.ParentId == p.Id)
+						.Cast<object>()
+						.Select(c => ((CastChild)c).Id)
+						.ToList(),
+					FromInterface = tc
+						.Where(c => c.ParentId == p.Id)
+						.Cast<ICastChild>()
+						.Select(c => c.Id)
+						.ToList(),
+					FromBase = tc
+						.Where(c => c.ParentId == p.Id)
+						.Cast<CastChildBase>()
+						.Select(c => c.Id)
+						.ToList(),
 				})
 				.ToList();
 
