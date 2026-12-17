@@ -4164,6 +4164,92 @@ namespace Tests.Linq
 			childSql.ShouldNotContain("VALUES");
 		}
 
+		public interface ICastChild
+		{
+			int Id { get; }
+		}
+
+		abstract class CastChildBase
+		{
+			[PrimaryKey] public int Id       { get; set; }
+			[Column]     public int ParentId { get; set; }
+		}
+
+		[Table]
+		sealed class CastChild : CastChildBase, ICastChild
+		{
+			// parent p owns p children with ids p * 10 .. p * 10 + p - 1
+			public static readonly CastChild[] Data = PkChild.Data
+				.Select(c => new CastChild { Id = c.Id, ParentId = c.ParentId })
+				.ToArray();
+		}
+
+		// A cast to another type adds a conversion over the filter built apart from it.
+		[Test]
+		public void Select_KeyedQuery_CastToOtherTypeAboveKeyFilter(
+			[DataSources(true)] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.KeyedQuery));
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(CastChild.Data);
+
+			var result = tp
+				.Select(p => new
+				{
+					p.Id,
+					FromObject    = tc.Where(c => c.ParentId == p.Id).Cast<object>().Select(c => ((CastChild)c).Id).ToList(),
+					FromInterface = tc.Where(c => c.ParentId == p.Id).Cast<ICastChild>().Select(c => c.Id).ToList(),
+					FromBase      = tc.Where(c => c.ParentId == p.Id).Cast<CastChildBase>().Select(c => c.Id).ToList(),
+				})
+				.ToList();
+
+			string[] expected = ["1=10", "2=20+21", "3=30+31+32", "4=40+41+42+43"];
+
+			result
+				.Select(r => FormatParent(r.Id, FormatIds(r.FromObject)))
+				.ShouldBe(expected, ignoreOrder: true);
+			result
+				.Select(r => FormatParent(r.Id, FormatIds(r.FromInterface)))
+				.ShouldBe(expected, ignoreOrder: true);
+			result
+				.Select(r => FormatParent(r.Id, FormatIds(r.FromBase)))
+				.ShouldBe(expected, ignoreOrder: true);
+		}
+
+		// The same chains keep the key list rather than joining the key set.
+		[Test]
+		public void Select_KeyedQuery_CastToOtherTypeAboveKeyFilterKeepsKeyList(
+			// SQL text is asserted, so the providers are the ones whose text was read.
+			[IncludeDataSources(false, TestProvName.AllSQLite, TestProvName.AllSqlServer2019, TestProvName.AllPostgreSQL)] string context)
+		{
+			var collector = new CommandTextCollector();
+
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.KeyedQuery));
+			db.AddInterceptor(collector);
+
+			using var tp = db.CreateLocalTable(PkParent.Data);
+			using var tc = db.CreateLocalTable(CastChild.Data);
+
+			collector.Commands.Clear();
+
+			_ = tp
+				.Select(p => new
+				{
+					p.Id,
+					FromObject    = tc.Where(c => c.ParentId == p.Id).Cast<object>().Select(c => ((CastChild)c).Id).ToList(),
+					FromInterface = tc.Where(c => c.ParentId == p.Id).Cast<ICastChild>().Select(c => c.Id).ToList(),
+					FromBase      = tc.Where(c => c.ParentId == p.Id).Cast<CastChildBase>().Select(c => c.Id).ToList(),
+				})
+				.ToList();
+
+			var childSql = collector.Commands
+				.Where(sql => sql.Contains("CastChild", StringComparison.Ordinal))
+				.ToList();
+
+			childSql.Count.ShouldBe(3);
+			childSql.ShouldAllBe(sql => sql.Contains("IN (", StringComparison.Ordinal) && !sql.Contains("VALUES", StringComparison.Ordinal));
+		}
+
 		// A strategy set by a marker on the query reaches the nested collection: it filters by its own parent's keys.
 		[Test]
 		public void Select_KeyedQuery_MarkerReachesNestedCollection(
