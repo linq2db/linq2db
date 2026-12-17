@@ -342,6 +342,17 @@ namespace LinqToDB.Internal.SqlQuery
 			GroupBy.Cleanup();
 			Having.Cleanup();
 			OrderBy.Cleanup();
+
+			Properties.Clear();
+
+			IsParameterDependent = false;
+			DoNotRemove          = false;
+			QueryName            = null;
+			SqlQueryExtensions   = null;
+			DoNotSetAliases      = false;
+			_uniqueKeys          = null;
+			_setOperators        = null;
+			All                  = null!;
 		}
 
 		public SelectQuery CloneQuery()
