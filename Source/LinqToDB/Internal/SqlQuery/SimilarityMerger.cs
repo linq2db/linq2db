@@ -90,18 +90,22 @@ namespace LinqToDB.Internal.SqlQuery
 				    && exprExpr1.Expr1.Equals(exprExpr2.Expr1, SqlExtensions.DefaultComparer)
 				    && exprExpr1.Expr2.Equals(exprExpr2.Expr2, SqlExtensions.DefaultComparer))
 				{
+					var unknownAsValue = MergeUnknownAsValue(exprExpr1.UnknownAsValue, exprExpr2.UnknownAsValue, isLogicalOr);
+
 					if (exprExpr1.NotNullableExpr1 != exprExpr2.NotNullableExpr1 || exprExpr1.NotNullableExpr2 != exprExpr2.NotNullableExpr2)
 					{
 						if (!isLogicalOr)
 						{
-							mergedPredicate = new SqlPredicate.ExprExpr(exprExpr1.Expr1, exprExpr1.Operator, exprExpr1.Expr2, exprExpr1.UnknownAsValue,
+							mergedPredicate = new SqlPredicate.ExprExpr(exprExpr1.Expr1, exprExpr1.Operator, exprExpr1.Expr2, unknownAsValue,
 								exprExpr1.NotNullableExpr1 || exprExpr2.NotNullableExpr1, exprExpr1.NotNullableExpr2 || exprExpr2.NotNullableExpr2);
 							return true;
 						}
 					}
 					else
 					{
-						mergedPredicate = predicate1;
+						mergedPredicate = unknownAsValue == exprExpr1.UnknownAsValue
+							? predicate1
+							: new SqlPredicate.ExprExpr(exprExpr1.Expr1, exprExpr1.Operator, exprExpr1.Expr2, unknownAsValue, exprExpr1.NotNullableExpr1, exprExpr1.NotNullableExpr2);
 						return true;
 					}
 				}
@@ -110,18 +114,22 @@ namespace LinqToDB.Internal.SqlQuery
 				    && exprExpr1.Expr1.Equals(exprExpr2.Expr2, SqlExtensions.DefaultComparer)
 				    && exprExpr1.Expr2.Equals(exprExpr2.Expr1, SqlExtensions.DefaultComparer))
 				{
+					var unknownAsValue = MergeUnknownAsValue(exprExpr1.UnknownAsValue, exprExpr2.UnknownAsValue, isLogicalOr);
+
 					if (exprExpr1.NotNullableExpr1 != exprExpr2.NotNullableExpr2 || exprExpr1.NotNullableExpr2 != exprExpr2.NotNullableExpr1)
 					{
 						if (!isLogicalOr)
 						{
-							mergedPredicate = new SqlPredicate.ExprExpr(exprExpr1.Expr1, exprExpr1.Operator, exprExpr1.Expr2, exprExpr1.UnknownAsValue,
+							mergedPredicate = new SqlPredicate.ExprExpr(exprExpr1.Expr1, exprExpr1.Operator, exprExpr1.Expr2, unknownAsValue,
 								exprExpr1.NotNullableExpr1 || exprExpr2.NotNullableExpr2, exprExpr1.NotNullableExpr2 || exprExpr2.NotNullableExpr1);
 							return true;
 						}
 					}
 					else
 					{
-						mergedPredicate = predicate1;
+						mergedPredicate = unknownAsValue == exprExpr1.UnknownAsValue
+							? predicate1
+							: new SqlPredicate.ExprExpr(exprExpr1.Expr1, exprExpr1.Operator, exprExpr1.Expr2, unknownAsValue, exprExpr1.NotNullableExpr1, exprExpr1.NotNullableExpr2);
 						return true;
 					}
 				}
@@ -147,6 +155,20 @@ namespace LinqToDB.Internal.SqlQuery
 
 			mergedPredicate = null;
 			return false;
+		}
+
+		// The same comparison can carry different UNKNOWN replacements: A < B reads a NULL operand as false, the inverted
+		// !(A >= B) reads it as true. They combine as in three-valued logic, where null keeps UNKNOWN: OR of the two is true
+		// for a NULL operand, AND is false.
+		static bool? MergeUnknownAsValue(bool? unknownAsValue1, bool? unknownAsValue2, bool isLogicalOr)
+		{
+			if (unknownAsValue1 == unknownAsValue2)
+				return unknownAsValue1;
+
+			if (isLogicalOr)
+				return unknownAsValue1 == true || unknownAsValue2 == true ? true : null;
+
+			return unknownAsValue1 == false || unknownAsValue2 == false ? false : null;
 		}
 
 		public bool TryMerge(NullabilityContext nullabilityContext, bool isNestedPredicate, ISqlPredicate single, ISqlPredicate predicateFromList, bool isLogicalOr, out ISqlPredicate? mergedSinglePredicate,

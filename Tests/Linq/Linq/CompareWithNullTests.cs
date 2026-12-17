@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Linq;
 using System.Linq.Expressions;
+using System.Text.RegularExpressions;
 
 using LinqToDB;
 using LinqToDB.Internal.Expressions;
@@ -268,6 +269,72 @@ namespace Tests.Linq
 				.Where(c => !new int?[] { c.RegionId, HeadOfficeRegion }.Contains(selectedRegion));
 
 			AssertQuery(query);
+		}
+
+		[Table]
+		sealed class NullablePair
+		{
+			[PrimaryKey] public int  Id { get; set; }
+			[Column    ] public int? A  { get; set; }
+			[Column    ] public int? B  { get; set; }
+		}
+
+		private static readonly NullablePair[] NullablePairs =
+			(
+				from a in new int?[] { null, 1, 2 }
+				from b in new int?[] { null, 1, 2 }
+				select new NullablePair { Id = (a ?? 0) * 10 + (b ?? 0), A = a, B = b }
+			).ToArray();
+
+		// A < B is false and !(A >= B) is true when an operand is null, so one cannot stand in for the other
+		[Test]
+		public void ComparisonBesideNegatedOpposite([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var pairs = db.CreateLocalTable(NullablePairs);
+
+			AssertQuery(pairs.Where(r => r.A < r.B || !(r.A >= r.B)));
+			AssertQuery(pairs.Where(r => !(r.A >= r.B) || r.A < r.B));
+			AssertQuery(pairs.Where(r => r.A < r.B && !(r.A >= r.B)));
+			AssertQuery(pairs.Where(r => !(r.A >= r.B) && r.A < r.B));
+		}
+
+		[Test]
+		public void ComparisonBesideNegatedOppositeWithSwappedOperands([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var pairs = db.CreateLocalTable(NullablePairs);
+
+			AssertQuery(pairs.Where(r => r.B > r.A || !(r.A >= r.B)));
+			AssertQuery(pairs.Where(r => !(r.A >= r.B) || r.B > r.A));
+			AssertQuery(pairs.Where(r => r.B > r.A && !(r.A >= r.B)));
+			AssertQuery(pairs.Where(r => !(r.A >= r.B) && r.B > r.A));
+		}
+
+		// Under LikeSql a comparison keeps UNKNOWN and its inverted opposite reads it as true: they still merge into one
+		[Test]
+		public void ComparisonBesideNegatedOppositeLikeSqlIsMerged(
+			// The test reads the generated SQL, one provider family is enough
+			[IncludeDataSources(TestProvName.AllSQLite)]                         string       context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
+		{
+			using var db    = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+			using var pairs = db.CreateLocalTable(NullablePairs);
+
+			var orQuery  = pairs.Where(r => r.A < r.B || !(r.A >= r.B));
+			var andQuery = pairs.Where(r => r.A < r.B && !(r.A >= r.B));
+
+			var orRows  = orQuery.ToArray();
+			var andRows = andQuery.ToArray();
+
+			orRows.Length.ShouldBe(1);
+			andRows.Length.ShouldBe(1);
+
+			var orSql  = orQuery.ToSqlQuery().Sql;
+			var andSql = andQuery.ToSqlQuery().Sql;
+
+			Assert.That(Regex.Matches(orSql,  " < "), Has.Count.EqualTo(1), orSql);
+			Assert.That(Regex.Matches(andSql, " < "), Has.Count.EqualTo(1), andSql);
 		}
 
 		public class Src
