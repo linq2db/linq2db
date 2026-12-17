@@ -1440,12 +1440,13 @@ namespace LinqToDB.Linq.Translation
 				});
 		}
 
-		// A bool stored through a value converter ('Y'/'N') is compared with the true and false values written in the column's
-		// terms, as ExpressionBuildVisitor.ConvertExpressionToPredicate does; the bare value is not a predicate there.
+		// A bool column stored as something other than a boolean ('Y'/'N' through a value converter, or a Char column with
+		// mapping-schema conversions) is compared with the true and false values written in the column's terms, as
+		// ExpressionBuildVisitor.ConvertExpressionToPredicate does; the bare value is not a predicate there.
 		static ISqlPredicate? ConvertedIsTrue(ITranslationContext translationContext, ISqlExpression argument)
 		{
 			var descriptor = QueryHelper.GetColumnDescriptor(argument);
-			if (descriptor?.ValueConverter == null)
+			if (descriptor == null || descriptor.ValueConverter == null && descriptor.GetDbDataType(true).DataType is DataType.Boolean)
 				return null;
 
 			using var descriptorScope = translationContext.UsingColumnDescriptor(descriptor);

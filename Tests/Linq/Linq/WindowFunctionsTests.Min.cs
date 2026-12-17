@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 
 using LinqToDB;
+using LinqToDB.Data;
 using LinqToDB.Internal.Common;
 using LinqToDB.Mapping;
 
@@ -401,6 +402,54 @@ namespace Tests.Linq
 			];
 
 			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var result =
+			(
+				from t in table
+				orderby t.Id
+				select new
+				{
+					t.Id,
+					Min = Sql.Window.Min(t.Flag, w => w.PartitionBy(t.CategoryId)),
+					Max = Sql.Window.Max(t.Flag, w => w.PartitionBy(t.CategoryId)),
+				}
+			)
+			.ToList();
+
+			result
+				.Select(r => r.Max)
+				.ShouldBe([true,  true,  false]);
+			result
+				.Select(r => r.Min)
+				.ShouldBe([false, false, false]);
+		}
+
+		// A bool stored in a Char column, written and read through mapping-schema conversions (no value converter).
+		sealed class MinMaxCharBoolEntity
+		{
+			[PrimaryKey                      ] public int  Id         { get; set; }
+			[Column                          ] public int  CategoryId { get; set; }
+			[Column(DataType = DataType.Char)] public bool Flag       { get; set; }
+		}
+
+		[Test]
+		public void MinMaxCharBoolean([SupportsAnalyticFunctionsContext] string context)
+		{
+			var ms = new MappingSchema();
+
+			ms.SetConvertExpression<bool,   DataParameter>(v => DataParameter.Char(null, v ? 'Y' : 'N'));
+			ms.SetConvertExpression<char,   bool>(v => v == 'Y');
+			ms.SetConvertExpression<string, bool>(v => v.Trim() == "Y");
+
+			MinMaxCharBoolEntity[] data =
+			[
+				new() { Id = 1, CategoryId = 1, Flag = false },
+				new() { Id = 2, CategoryId = 1, Flag = true  },
+				new() { Id = 3, CategoryId = 2, Flag = false },
+			];
+
+			using var db    = GetDataContext(context, ms);
 			using var table = db.CreateLocalTable(data);
 
 			var result =
