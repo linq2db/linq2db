@@ -1032,6 +1032,42 @@ namespace Tests.Analyzers
 				""");
 		}
 
+		[TestCase("int?",    "Max", "")]
+		[TestCase("decimal", "Min", "")]
+		// No char overload: the call binds to Max(int) by implicit conversion, so the fix is offered and the user resolves
+		// the int result in the char slot, as the option promises.
+		[TestCase("char",    "Max", "CS0266")]
+		public Task AppliesFixWithMatchingOverloadWhenOptionEnabled(string type, string function, string expectedError)
+		{
+			var rewritten = $"Sql.Window.{function}(v, f => f.PartitionBy(x))";
+			if (expectedError.Length > 0)
+				rewritten = $"{{|{expectedError}:{rewritten}|}}";
+
+			return Verify.VerifyAsync(
+				$$"""
+				using LinqToDB;
+
+				class C
+				{
+					{{type}} M({{type}} v, int x) => {|L2DB1001:Sql.Ext.{{function}}(v).Over().PartitionBy(x).ToValue()|};
+				}
+				""",
+				$$"""
+				using LinqToDB;
+
+				class C
+				{
+					{{type}} M({{type}} v, int x) => {{rewritten}};
+				}
+				""",
+				"""
+				root = true
+
+				[*.cs]
+				linq2db.L2DB1001.apply_fix_on_return_type_mismatch = true
+				""");
+		}
+
 		[TestCase("Sql.Ext.LongCount().Over().OrderBy(x).ToValue()")]
 		[TestCase("Sql.Ext.FirstValue(x, Sql.Nulls.Ignore).Over().OrderBy(x).ToValue()")]
 		public Task DoesNotOfferFixBeforeSqlWindowFunctionsArePublic(string chain)
