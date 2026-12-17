@@ -1077,13 +1077,8 @@ namespace LinqToDB.Internal.SqlProvider
 
 				AppendIndent();
 
-				if (expr.Column is SqlRowExpression)
-				{
-					if (!SqlProviderFlags.RowConstructorSupport.HasFlag(RowFeature.Update))
-						throw new LinqToDBException(ErrorHelper.Error_SqlRow_in_Update);
-					if (!SqlProviderFlags.RowConstructorSupport.HasFlag(RowFeature.UpdateLiteral) && expr.Expression is not SelectQuery)
-						throw new LinqToDBException(ErrorHelper.Error_SqlRow_in_Update_Value);
-				}
+				if (SqlProviderHelper.GetUnsupportedRowSetterError(expr, SqlProviderFlags) is { } rowError)
+					throw new LinqToDBException(rowError);
 
 				BuildExpression(expr.Column, updateClause.TableSource != null, true, false);
 

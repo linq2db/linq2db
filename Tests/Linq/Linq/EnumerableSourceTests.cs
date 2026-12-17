@@ -1140,6 +1140,158 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
+		// A NULL element is a NULL value of the source column, not a missing record. `k == null` must stay a test on
+		// that column: folding it to false would silently drop the NULL rows.
+		// Native Access rejects the FROM-less SELECTs the source rows are built from: "Query input must contain at least one
+		// table or query".
+		[Test]
+		public void NullableScalarSourceWithNull([DataSources(TestProvName.AllNativeAccess)] string context, [Values] bool nullFirst)
+		{
+			int?[] keys = nullFirst ? [null, 1, 3] : [1, null, 3];
+
+			using var db = GetDataContext(context);
+
+			var result =
+				(
+					from k in keys.AsQueryable(db)
+					from p in db.Parent.Where(p => p.Value1 == k || k == null)
+					select new { k, p.ParentID }
+				)
+				.ToList()
+				.OrderBy(r => r.k)
+				.ThenBy(r => r.ParentID)
+				.ToList();
+
+			var expected =
+				(
+					from k in keys
+					from p in Parent.Where(p => p.Value1 == k || k == null)
+					select new { k, p.ParentID }
+				)
+				.OrderBy(r => r.k)
+				.ThenBy(r => r.ParentID)
+				.ToList();
+
+			result.ShouldBe(expected);
+		}
+
+		// Native Access rejects the FROM-less SELECTs the source rows are built from: "Query input must contain at least one
+		// table or query".
+		[Test]
+		public void NullableScalarSourceAllNull([DataSources(TestProvName.AllNativeAccess)] string context)
+		{
+			int?[] keys = [null, null];
+
+			using var db = GetDataContext(context);
+
+			var result =
+				(
+					from k in keys.AsQueryable(db)
+					from p in db.Parent.Where(p => p.Value1 == k || k == null)
+					select p.ParentID
+				)
+				.ToList()
+				.OrderBy(id => id)
+				.ToList();
+
+			var expected = keys
+				.SelectMany(_ => Parent.Select(p => p.ParentID))
+				.OrderBy(id => id)
+				.ToList();
+
+			result.ShouldBe(expected);
+		}
+
+		// Native Access rejects the FROM-less SELECTs the source rows are built from: "Query input must contain at least one
+		// table or query".
+		[Test]
+		public void StringScalarSourceWithNull([DataSources(TestProvName.AllNativeAccess)] string context, [Values] bool nullFirst)
+		{
+			string?[] names = nullFirst ? [null, "John", "Jane"] : ["John", null, "Jane"];
+
+			using var db = GetDataContext(context);
+
+			var result =
+				(
+					from n in names.AsQueryable(db)
+					from p in db.Person.Where(p => p.FirstName == n || n == null)
+					select new { n, p.ID }
+				)
+				.ToList()
+				.OrderBy(r => r.n, StringComparer.Ordinal)
+				.ThenBy(r => r.ID)
+				.ToList();
+
+			var expected =
+				(
+					from n in names
+					from p in Person.Where(p => p.FirstName == n || n == null)
+					select new { n, p.ID }
+				)
+				.OrderBy(r => r.n, StringComparer.Ordinal)
+				.ThenBy(r => r.ID)
+				.ToList();
+
+			result.ShouldBe(expected);
+		}
+
+		// Native Access rejects the FROM-less SELECTs the source rows are built from: "Query input must contain at least one
+		// table or query".
+		[Test]
+		public void NullableScalarSourceCount([DataSources(TestProvName.AllNativeAccess)] string context)
+		{
+			int?[] keys = [null, 1, null];
+
+			using var db = GetDataContext(context);
+
+			// No column of the source is read here: each element is still a row.
+			keys
+				.AsQueryable(db)
+				.Count()
+				.ShouldBe(3);
+			keys
+				.AsQueryable(db)
+				.Count(k => k == null)
+				.ShouldBe(2);
+		}
+
+		[ActiveIssue(Configuration = ProviderName.InformixDB2, ErrorMessage = "-2147483648",
+			Details = "no-issue: Informix through the DB2 driver reads this COUNT(*) over the UNION ALL source as int.MinValue; the cause is not established.")]
+		// Native Access rejects the FROM-less SELECTs the source rows are built from: "Query input must contain at least one
+		// table or query".
+		[Test]
+		public void StringScalarSourceIsNullOrEmpty([DataSources(TestProvName.AllNativeAccess)] string context)
+		{
+			string?[] names = ["a", null, ""];
+
+			using var db = GetDataContext(context);
+
+			// string.IsNullOrEmpty(n) reads n.Length: a member read of a NULL element gives NULL, not an error.
+			names
+				.AsQueryable(db)
+				.Count(n => string.IsNullOrEmpty(n))
+				.ShouldBe(2);
+		}
+
+		[Test]
+		public void EntitySourceWithNullRecord([DataSources] string context)
+		{
+			NullableRow[] rows =
+			[
+				new() { Id = 1, Value = 1 },
+				null!,
+			];
+
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Person
+				join r in rows on p.ID equals r.Id
+				select new { r.Id, r.Value };
+
+			Assert.That(() => query.ToList(), Throws.TypeOf<LinqToDBException>().With.Message.Contains("cannot hold null records"));
+		}
+
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/3847")]
 		public void DictionaryAsQueryableInProjectionSubqueries([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllPostgreSQL)] string configuration)
 		{

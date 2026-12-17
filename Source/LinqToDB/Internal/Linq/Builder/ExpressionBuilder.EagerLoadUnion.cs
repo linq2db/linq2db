@@ -43,9 +43,10 @@ namespace LinqToDB.Internal.Linq.Builder
 			// Collect all eager loads in this expression
 			var cteUnionLoads = new List<SqlEagerLoadExpression>();
 
+			// A query batch stream is read as a result set of its own, never through the union.
 			expression.Visit(cteUnionLoads, static (ctx, e) =>
 			{
-				if (e.NodeType == ExpressionType.Extension && e is SqlEagerLoadExpression eagerLoad)
+				if (e.NodeType == ExpressionType.Extension && e is SqlEagerLoadExpression { Stream: null } eagerLoad)
 					ctx.Add(eagerLoad);
 			});
 
@@ -508,6 +509,19 @@ namespace LinqToDB.Internal.Linq.Builder
 									nestedKeyPhIdxs[nk] = pvi;
 									break;
 								}
+							}
+
+							// The parent row looks its nested collection up by this key, so the key must reach
+							// the carrier. A key that the parent's projection does not read (a computed member
+							// of the child projection used only to correlate) is not among the parent's values:
+							// carry it as one more value of the parent branch.
+							if (nestedKeyPhIdxs[nk] < 0
+								&& BuildSqlExpression(curCtx, nestedMainKeys[nk]) is SqlPlaceholderExpression keyPlaceholder)
+							{
+								curParentBranch.Placeholders.Add(keyPlaceholder);
+								curParentBranch.PlaceholderVFs.Add(((CteTableContext)curCtx).RegisterVirtualField(keyPlaceholder));
+
+								nestedKeyPhIdxs[nk] = curParentBranch.Placeholders.Count - 1;
 							}
 						}
 
@@ -976,11 +990,12 @@ namespace LinqToDB.Internal.Linq.Builder
 			};
 			state.HasCteUnionQuery = true;
 
-			// Request that the main query be marked finalized on commit — its statement shares the
+			// Request that the query being built skips finalization — its statement shares the
 			// SelectQuery with the CTE body and must not be finalized separately (mutations like
 			// Oracle 11's ReplaceTakeSkipWithRowNum would corrupt the shared CTE body). The union
-			// query built in SetupCteUnionQuery has its own independent finalization. The actual
-			// _query.IsFinalized = true is applied only when CompleteEagerLoadingExpressions commits.
+			// query built in SetupCteUnionQuery has its own independent finalization. BuildQuery of
+			// that query applies this after CompleteEagerLoadingExpressions commits; it may be a
+			// detached child's, not the root's.
 			state.QueryFinalizedRequested = true;
 
 			// Phase 7b: Build result expressions. HarvesterResult access is resolved at runtime in Phase 2.
@@ -1185,8 +1200,10 @@ namespace LinqToDB.Internal.Linq.Builder
 			// Build the UNION ALL mapper
 			try
 			{
+				// The combined query records why it cannot be built (a correlated subquery the provider does not
+				// support, say); that reason is the error to report.
 				if (!BuildQuery(unionQuery, info.CombinedSequence, queryParameter, ref harvesters!, []))
-					throw new LinqToDBException("Failed to build CteUnion combined query.");
+					throw unionQuery.ErrorExpression?.CreateException() ?? new LinqToDBException("Failed to build CteUnion combined query.");
 			}
 			catch (LinqToDBException) { throw; }
 			catch (Exception ex)
