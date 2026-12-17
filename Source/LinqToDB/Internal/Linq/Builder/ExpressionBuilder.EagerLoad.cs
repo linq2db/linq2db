@@ -79,27 +79,24 @@ namespace LinqToDB.Internal.Linq.Builder
 		/// Builds the keys that the eager loads in <paramref name="expression"/> read from <paramref name="context"/>
 		/// as columns of that context.
 		/// </summary>
-		internal void BuildEagerLoadKeys(IBuildContext context, Expression expression)
+		/// <returns><paramref name="expression"/> with the keys in place of the eager loads.</returns>
+		internal Expression BuildEagerLoadKeys(IBuildContext context, Expression expression)
 		{
-			HashSet<Expression>? dependencies = null;
-
-			expression.Visit(e =>
+			return expression.Transform(e =>
 			{
-				if (e is SqlEagerLoadExpression eagerLoad)
-				{
-					dependencies ??= new HashSet<Expression>(ExpressionEqualityComparer.Instance);
-					CollectDependencies(context, ExpandContexts(context, eagerLoad.SequenceExpression), dependencies);
-					return false;
-				}
+				if (e is not SqlEagerLoadExpression eagerLoad)
+					return new TransformInfo(e);
 
-				return true;
+				var dependencies = new HashSet<Expression>(ExpressionEqualityComparer.Instance);
+
+				CollectDependencies(context, ExpandContexts(context, eagerLoad.SequenceExpression), dependencies);
+
+				var keys = dependencies
+					.Select(d => BuildSqlExpression(context, d, BuildPurpose.Sql, BuildFlags.ForKeys))
+					.Select(k => Expression.Convert(k, typeof(object)));
+
+				return new TransformInfo(new SqlAdjustTypeExpression(Expression.NewArrayInit(typeof(object), keys), eagerLoad.Type, MappingSchema), true);
 			});
-
-			if (dependencies == null)
-				return;
-
-			foreach (var dependency in dependencies)
-				BuildSqlExpression(context, dependency, BuildPurpose.Sql, BuildFlags.ForKeys);
 		}
 
 		private static readonly Type[] ValueTupleTypes =

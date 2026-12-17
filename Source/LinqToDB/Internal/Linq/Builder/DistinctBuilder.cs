@@ -1,4 +1,5 @@
-﻿using System.Collections.Generic;
+﻿using System.Collections;
+using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
@@ -77,12 +78,12 @@ namespace LinqToDB.Internal.Linq.Builder
 
 					isReadable = keyedRow == null;
 
-					// DISTINCT over the columns a client-side value reads is not DISTINCT over the value.
-					if (FindClientValue(builder, keyedRow ?? sqlExpr) is { } clientValue)
-						return BuildSequenceResult.Error(new SqlErrorExpression(clientValue, ErrorHelper.Error_Distinct_ClientValue, clientValue.Type, true));
-
 					// An eager-loaded collection is read by its keys, so they are DISTINCT columns too.
-					builder.BuildEagerLoadKeys(outerSubqueryContext, sqlExpr);
+					var columnRow = builder.BuildEagerLoadKeys(outerSubqueryContext, keyedRow ?? sqlExpr);
+
+					// DISTINCT over the columns a client-side value reads is not DISTINCT over the value.
+					if (FindClientValue(builder, columnRow) is { } clientValue)
+						return BuildSequenceResult.Error(new SqlErrorExpression(clientValue, ErrorHelper.Error_Distinct_ClientValue, clientValue.Type, true));
 				}
 
 				if (isReadable)
@@ -183,7 +184,7 @@ namespace LinqToDB.Internal.Linq.Builder
 					return null;
 				}
 
-				case SqlEagerLoadExpression or ConstantExpression or DefaultExpression:
+				case ConstantExpression or DefaultExpression:
 					return null;
 
 				// A method that returns an object computes it, as any other method does, unless each argument is a member
@@ -273,6 +274,24 @@ namespace LinqToDB.Internal.Linq.Builder
 					return WalkRow(builder, listInit.NewExpression, rowColumns, collect)
 						?? WalkRow(builder, listInit.Initializers.SelectMany(i => i.Arguments), rowColumns, collect);
 
+				// A collection made from a loaded one is another object for each row, as the loaded one is.
+				case MethodCallExpression { Object: null, Arguments: [SqlAdjustTypeExpression { Expression: NewArrayExpression } loaded, ..] } call
+					when call.Method.DeclaringType == typeof(Enumerable)
+						&& call.Type != typeof(string)
+						&& typeof(IEnumerable).IsAssignableFrom(call.Type):
+				{
+					if (WalkRow(builder, loaded, rowColumns, collect) is { } found)
+						return found;
+
+					foreach (var argument in call.Arguments.Skip(1))
+					{
+						if (FindOutsideRow(argument, rowColumns, collect) is { } outside)
+							return outside;
+					}
+
+					return null;
+				}
+
 				default:
 					return FindOutsideRow(expression, rowColumns, collect);
 			}
@@ -332,7 +351,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				if (e is SqlPlaceholderExpression placeholder && !rowColumns.Contains(GetReadColumn(placeholder.Sql)) && !QueryHelper.IsConstant(placeholder.Sql))
 					found = true;
 
-				return !found && e is not SqlEagerLoadExpression;
+				return !found;
 			});
 
 			// A value that reads no column, or a column of a constant, is the same for every row.

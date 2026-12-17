@@ -2134,6 +2134,94 @@ namespace Tests.Linq
 		}
 
 		[Test]
+		public void DistinctCountOfCollectionsMadeFromEagerLoad([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			db.Parent
+				.Select(p => new { p.Value1, Kids = p.Children.Select(c => c.ChildID).ToArray() })
+				.Distinct()
+				.Count()
+				.ShouldBe(Parent.Count());
+
+			db.Parent
+				.Select(p => new { p.Value1, Kids = p.Children.ToDictionary(c => c.ChildID) })
+				.Distinct()
+				.Count()
+				.ShouldBe(Parent.Count());
+		}
+
+		static int CountParity(IEnumerable<Child> children) => children.Count() % 2;
+
+		[Test]
+		public void DistinctOfClientValueOverEagerLoad([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AssertNotConverted(
+				() => db.Parent
+					.Select(p => CountParity(p.Children))
+					.Distinct()
+					.Count());
+
+			AssertNotConverted(
+				() => db.Parent
+					.Select(p => new { N = CountParity(p.Children) })
+					.Distinct()
+					.ToList());
+
+			AssertNotConverted(
+				() => db.Parent
+					.Select(p => new { p.Value1, N = CountParity(p.Children) })
+					.Distinct()
+					.Count());
+
+			AssertNotConverted(
+				() => db.Parent
+					.Select(p => new { N = p.ParentID == 1 ? 0 : CountParity(p.Children) })
+					.Distinct()
+					.Count());
+
+			// The filter of the collection reads a column that the row does not hold.
+			AssertNotConverted(
+				() => db.Parent
+					.Select(p => new { p.ParentID, N = CountParity(p.Children.Where(c => c.ChildID > p.Value1).ToList()) })
+					.Distinct()
+					.ToList());
+		}
+
+		[Test]
+		public void DistinctOfClientValueOverEagerLoadAndKey([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var parents = db.Parent.LoadWith(p => p.Children); // for AssertQuery
+
+			AssertQuery(
+				parents
+					.Select(p => new { p.ParentID, N = CountParity(p.Children) })
+					.Distinct());
+
+			AssertQuery(
+				parents
+					.Select(p => new { p.ParentID, N = p.ParentID == 1 ? 0 : CountParity(p.Children) })
+					.Distinct());
+
+			db.Parent
+				.Select(p => new { p.ParentID, N = CountParity(p.Children) })
+				.Distinct()
+				.Count()
+				.ShouldBe(Parent.Count());
+
+			// Each row has its own list, so the rows differ whatever the client-side value is.
+			db.Parent
+				.Select(p => new { Kids = p.Children.Select(c => c.ChildID).ToList(), N = CountParity(p.Children) })
+				.Distinct()
+				.Count()
+				.ShouldBe(Parent.Count());
+		}
+
+		[Test]
 		public void DistinctWithNestedAssociationNavigation([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
