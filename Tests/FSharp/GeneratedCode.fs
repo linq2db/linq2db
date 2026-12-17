@@ -6,6 +6,7 @@ open System.Linq
 
 open LinqToDB
 open LinqToDB.Data
+open LinqToDB.Mapping
 
 open NUnit.Framework
 
@@ -123,6 +124,32 @@ let TestGeneratedFunctionArguments (db : DataConnection) =
                 for c in ctx.GetParentById(p.ParentId.Value) do
                 select (SqlServer.ExtensionMethods.ScalarFunction(c.Value1.Value)) }
     Assert.That(sortedValues correlated, Is.EqualTo<int option>(parentValue1))
+
+// an F# record whose option columns hold a provider-specific scalar type (SqlInt32 option)
+// https://github.com/linq2db/linq2db/issues/6445
+[<Table("Parent")>]
+type SqlTypeOptionParent =
+    { [<Column("ParentID", DataType = DataType.Int32, DbType = "int")>] ParentId : SqlInt32 option
+      [<Column("Value1",   DataType = DataType.Int32, DbType = "int")>] Value1   : SqlInt32 option }
+
+let TestSelectEntityWithSqlInt32Option (db : DataConnection) =
+    let rows =
+        db.GetTable<SqlTypeOptionParent>()
+        |> Seq.toList
+
+    let values =
+        rows
+        |> List.map (fun r -> r.Value1 |> Option.map (fun (s : SqlInt32) -> s.Value))
+        |> List.sort
+
+    Assert.That(values, Is.EqualTo<int option>(parentValue1))
+
+    let ids =
+        rows
+        |> List.map (fun r -> r.ParentId |> Option.isSome)
+        |> List.forall id
+
+    Assert.That(ids, Is.True)
 
 // the same calls through the fluent-mapped model, whose mapping self-calls pass typed default arguments
 let TestGeneratedFluentFunctionArguments (db : DataConnection) =
