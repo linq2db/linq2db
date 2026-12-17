@@ -796,8 +796,10 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
+		// The COALESCE column is never NULL inside the subquery: it is lifted only behind the key of Person, so an unmatched row
+		// still reads "default2" (#6534).
 		[Test]
-		public void LeftJoinSubqueryDoNotOptimize([DataSources(TestProvName.AllNativeAccess)] string context)
+		public void LeftJoinSubqueryLiftedBehindKey([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -824,14 +826,13 @@ namespace Tests.Linq
 			sql.ShouldContain("default1");
 			sql.ShouldContain("default2");
 
-			sql.ShouldContain("SELECT", Exactly.Twice());
+			sql.ShouldContain("SELECT", Exactly.Once());
 
 			AssertQuery(q2);
 		}
 
-		[ActiveIssue("Oracle 11g bug: merged outer-joined view returns COALESCE constant for null-extended row", Configurations = [TestProvName.AllOracle11])]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5970")]
-		public void LeftJoinOverCoalescedProjection([DataSources(TestProvName.AllNativeAccess)] string context, [Values] bool parameterDependent)
+		public void LeftJoinOverCoalescedProjection([DataSources] string context, [Values] bool parameterDependent)
 		{
 			using var db = GetDataContext(context);
 
