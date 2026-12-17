@@ -4262,6 +4262,275 @@ namespace Tests.Linq
 			lengths.ShouldBe([3]);
 		}
 
+		// The grouping's query computes an aggregate from the rows it groups. One whose input reads another aggregate of
+		// the group, or a source joined beside the grouping, is read from the group's rows in a subquery of its own.
+		// The builder decides that, so SQLite is enough; the window test runs the subquery on the other providers.
+		[Test]
+		public void AggregateReadingOutsideTheGroup([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var nested =
+				from c in db.Child
+				group c by c.ParentID into g
+				select new
+				{
+					g.Key,
+					Count = g.Count(c => c.ChildID > g.Average(x => x.ChildID)),
+				};
+
+			var joined =
+				from g in db.Child.GroupBy(c => c.ParentID)
+				join p in db.Parent on g.Key equals p.ParentID
+				select new
+				{
+					g.Key,
+					Count = g.Count(c => c.ChildID > p.Value1),
+				};
+
+			var crossed =
+				from p in db.Parent
+				from g in db.Child.GroupBy(c => c.ParentID)
+				where g.Key == p.ParentID
+				select new
+				{
+					p.ParentID,
+					Sum = g.Sum(c => c.ChildID + p.ParentID),
+				};
+
+			var ordered =
+				from c in db.Child
+				group c by c.ParentID into g
+				orderby g.Count(c => c.ChildID > g.Average(x => x.ChildID)), g.Key
+				select g.Key;
+
+			AssertQuery(nested);
+			AssertQuery(joined);
+			AssertQuery(crossed);
+			AssertQuery(ordered);
+		}
+
+		sealed record NullableGroupKey
+		{
+			public int? Value1 { get; init; }
+			public int  Odd    { get; init; }
+		}
+
+		sealed record PositionalGroupKey(int? Value1, int Odd);
+
+		// GROUP BY puts the NULL keys together, so an aggregate read from a group's rows in a subquery finds them by the key
+		// with NULL matching NULL, whatever CompareNulls says about a comparison the query writes. The builder writes that
+		// correlation, so SQLite is enough.
+		[Test]
+		public void NullKeyGroupReadsItsRows([IncludeDataSources(TestProvName.AllSQLite)] string context, [Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+
+			var counted =
+				from p in db.Parent
+				group p by p.Value1 into g
+				select new
+				{
+					g.Key,
+					Count = g.Count(p => p.ParentID >= g.Average(x => x.ParentID)),
+				};
+
+			var anonymousKey =
+				from p in db.Parent
+				group p by new { p.Value1, Odd = p.ParentID % 2 } into g
+				select new
+				{
+					g.Key,
+					Count = g.Count(p => p.ParentID >= g.Average(x => x.ParentID)),
+				};
+
+			var recordKey =
+				from p in db.Parent
+				group p by new NullableGroupKey { Value1 = p.Value1, Odd = p.ParentID % 2 } into g
+				select new
+				{
+					g.Key,
+					Count = g.Count(p => p.ParentID >= g.Average(x => x.ParentID)),
+				};
+
+			var positionalKey =
+				from p in db.Parent
+				group p by new PositionalGroupKey(p.Value1, p.ParentID % 2) into g
+				select new
+				{
+					g.Key,
+					Count = g.Count(p => p.ParentID >= g.Average(x => x.ParentID)),
+				};
+
+			var tupleKey =
+				from p in db.Parent
+				group p by new ValueTuple<int?, int>(p.Value1, p.ParentID % 2) into g
+				select new
+				{
+					g.Key.Item1,
+					g.Key.Item2,
+					Count = g.Count(p => p.ParentID >= g.Average(x => x.ParentID)),
+				};
+
+			var stringKey =
+				from p in db.Person
+				group p by p.MiddleName into g
+				select new
+				{
+					g.Key,
+					Count = g.Count(p => p.ID >= g.Average(x => x.ID)),
+				};
+
+			// An entity key compares every column, Parent.Value1 included.
+			var entityKey =
+				from c in db.Child
+				group c by c.Parent into g
+				select new
+				{
+					g.Key!.ParentID,
+					Count = g.Count(c => c.ChildID >= g.Average(x => x.ChildID)),
+				};
+
+			var selfKey =
+				from p in db.Parent
+				group p by p into g
+				select new
+				{
+					g.Key.ParentID,
+					Count = g.Count(p => p.ParentID >= g.Average(x => x.ParentID)),
+				};
+
+			AssertQuery(counted);
+			AssertQuery(anonymousKey);
+			AssertQuery(recordKey);
+			AssertQuery(positionalKey);
+			AssertQuery(tupleKey);
+			AssertQuery(stringKey);
+
+			var expectedByParent = Child
+				.GroupBy(c => c.ParentID)
+				.Select(g => new { ParentID = g.Key, Count = g.Count(c => c.ChildID >= g.Average(x => x.ChildID)) })
+				.OrderBy(r => r.ParentID);
+
+			var expectedByItself = Parent
+				.Select(p => new { p.ParentID, Count = 1 })
+				.OrderBy(r => r.ParentID);
+
+			entityKey
+				.ToList()
+				.OrderBy(r => r.ParentID)
+				.ShouldBe(expectedByParent);
+
+			selfKey
+				.ToList()
+				.OrderBy(r => r.ParentID)
+				.ShouldBe(expectedByItself);
+		}
+
+		// The items of a group are loaded by its key the same way, a NULL key included. The builder writes that
+		// correlation, so SQLite is enough.
+		[Test]
+		public void NullKeyGroupLoadsItsItems(
+			[IncludeDataSources(TestProvName.AllSQLite)]                            string               context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)]    CompareNulls         compareNulls,
+			[Values]                                                                EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o
+				.UseCompareNulls(compareNulls)
+				.UseDefaultEagerLoadingStrategy(strategy)
+				.UseGuardGrouping(false));
+
+			var loaded =
+				from p in db.Parent
+				group p by p.Value1 into g
+				select new
+				{
+					g.Key,
+					Items = g.ToList(),
+				};
+
+			// An entity key compares every column, Parent.Value1 included.
+			var entityLoaded =
+				from c in db.Child
+				group c by c.Parent into g
+				select new
+				{
+					g.Key!.ParentID,
+					Items = g.ToList(),
+				};
+
+			var expected = Parent
+				.GroupBy(p => p.Value1)
+				.Select(g => new { g.Key, Count = g.Count() })
+				.OrderBy(r => r.Key);
+
+			var expectedByParent = Child
+				.GroupBy(c => c.ParentID)
+				.Select(g => new { ParentID = g.Key, Count = g.Count() })
+				.OrderBy(r => r.ParentID);
+
+			loaded
+				.ToList()
+				.Select(r => new { r.Key, Count = r.Items.Count })
+				.OrderBy(r => r.Key)
+				.ShouldBe(expected);
+
+			entityLoaded
+				.ToList()
+				.Select(r => new { r.ParentID, Count = r.Items.Count })
+				.OrderBy(r => r.ParentID)
+				.ShouldBe(expectedByParent);
+		}
+
+		// An input over the grouping's own rows and key keeps the aggregate in the grouping's query. The builder decides
+		// that, so SQLite is enough.
+		[Test]
+		public void AggregateOverTheGroupReadsTheTableOnce([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from c in db.Child
+				group c by c.ParentID into g
+				select new
+				{
+					g.Key,
+					Count = g.Count(c => c.ChildID > g.Key * 10),
+				};
+
+			AssertQuery(query);
+
+			query
+				.CountTables()
+				.ShouldBe(1);
+		}
+
+		// A grouping correlated to a joined source can read it in its aggregates too, so they stay in the grouping's query.
+		// Only providers with a lateral join run it: SQLite has none, and SQL Server refuses an outer reference beside
+		// another column in an aggregate.
+		[Test]
+		public void CorrelatedGroupAggregateReadsTheTableOnce([IncludeDataSources(TestProvName.AllPostgreSQL93Plus, TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from g in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.GroupBy(c => c.ParentID)
+				select new
+				{
+					p.ParentID,
+					Sum = g.Sum(c => c.ChildID * p.ParentID),
+				};
+
+			AssertQuery(query);
+
+			query
+				.CountTables()
+				.ShouldBe(2);
+		}
+
 		[Table]
 		sealed class GroupedTask
 		{

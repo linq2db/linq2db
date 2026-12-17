@@ -873,6 +873,104 @@ namespace Tests.Linq
 			ShouldReadTableOnce(query);
 		}
 
+		// An aggregate the grouping's query cannot compute row by row is read from the group's rows in a subquery of its own:
+		// one whose input reads another aggregate of the group, a source joined to the grouping, or the key of a grouping
+		// that is joined itself. The row whose Id is a category's id supplies that category's threshold.
+		[Test]
+		[ThrowsRequiresCorrelatedSubquery]
+		// Informix does not accept a subquery as a key of a window.
+		[ThrowsForProvider("IBM.Data.Db2.DB2Exception", TestProvName.AllInformix, ErrorMessage = "not supported with window aggregates")]
+		public void DefinedWindowOverGroupAggregatesReadingOutsideTheGroup([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var nested =
+				from t in table
+				group t by t.CategoryId into g
+				let wnd = Sql.Window.DefineWindow(w => w
+					.OrderBy(g.Count(t => t.IntValue > g.Average(x => x.IntValue)))
+					.ThenBy(g.Key))
+				select new
+				{
+					CategoryId = g.Key,
+					Number     = Sql.Window.RowNumber(f => f.UseWindow(wnd)),
+				};
+
+			var joined =
+				from g in table.GroupBy(t => t.CategoryId)
+				join c in table on g.Key equals c.Id
+				let wnd = Sql.Window.DefineWindow(w => w
+					.OrderBy(g.Count(t => t.IntValue > c.IntValue))
+					.ThenBy(g.Key))
+				select new
+				{
+					CategoryId = g.Key,
+					Number     = Sql.Window.RowNumber(f => f.UseWindow(wnd)),
+				};
+
+			var joinedKey =
+				from g in table.GroupBy(t => t.CategoryId)
+				join c in table on g.Key equals c.Id
+				let wnd = Sql.Window.DefineWindow(w => w
+					.OrderBy(g.Count(t => t.IntValue > g.Key * 30))
+					.ThenBy(g.Key))
+				select new
+				{
+					CategoryId = g.Key,
+					Number     = Sql.Window.RowNumber(f => f.UseWindow(wnd)),
+				};
+
+			var inline =
+				from t in table
+				group t by t.CategoryId into g
+				select new
+				{
+					CategoryId = g.Key,
+					Number     = Sql.Window.RowNumber(f => f
+						.OrderBy(g.Count(t => t.IntValue > g.Average(x => x.IntValue)))
+						.ThenBy(g.Key)),
+				};
+
+			long[] Numbers(Func<IGrouping<int, WindowFunctionTestEntity>, int> key)
+			{
+				return data
+					.GroupBy(t => t.CategoryId)
+					.OrderBy(key)
+					.ThenBy(g => g.Key)
+					.Select((g, i) => new { g.Key, Number = i + 1L })
+					.OrderBy(r => r.Key)
+					.Select(r => r.Number)
+					.ToArray();
+			}
+
+			nested
+				.ToList()
+				.OrderBy(r => r.CategoryId)
+				.Select(r => r.Number)
+				.ShouldBe(Numbers(g => g.Count(t => t.IntValue > g.Average(x => x.IntValue))));
+
+			joined
+				.ToList()
+				.OrderBy(r => r.CategoryId)
+				.Select(r => r.Number)
+				.ShouldBe(Numbers(g => g.Count(t => t.IntValue > data.Single(c => c.Id == g.Key).IntValue)));
+
+			joinedKey
+				.ToList()
+				.OrderBy(r => r.CategoryId)
+				.Select(r => r.Number)
+				.ShouldBe(Numbers(g => g.Count(t => t.IntValue > g.Key * 30)));
+
+			inline
+				.ToList()
+				.OrderBy(r => r.CategoryId)
+				.Select(r => r.Number)
+				.ShouldBe(Numbers(g => g.Count(t => t.IntValue > g.Average(x => x.IntValue))));
+		}
+
 		// Eager loading runs the detail in a query of its own, where the parent's group does not exist: there the
 		// aggregate has to be computed over the source table, in a subquery correlated to the detail's row.
 		[Test]

@@ -32,6 +32,8 @@ namespace LinqToDB.Internal.Linq.Builder
 			public bool                                     IsEmptyGroupBy    { get; init; }
 			public ContextRefExpression?                    SqlContext        { get; init; }
 			public SelectQuery?                             SelectQuery       => SqlContext?.BuildContext.SelectQuery;
+			public SelectQuery?                             ConsumerQuery     { get; init; }
+			public bool                                     ReadsOutsideGroup { get; private set; }
 
 			public bool TranslateExpression(Expression expression, [NotNullWhen(true)] out ISqlExpression? sql, [NotNullWhen(false)] out SqlErrorExpression? error)
 			{
@@ -76,6 +78,36 @@ namespace LinqToDB.Internal.Linq.Builder
 					var nullability       = NullabilityContext.GetContext(SqlContext?.BuildContext.SelectQuery);
 					var optimized         = optimizer.Optimize(evaluationContext, nullability, builder.DataOptions, contextToUse.MappingSchema, sql, true, true);
 					sql = (ISqlExpression)optimized;
+				}
+
+				if (IsGroupBy && !ReadsOutsideGroup && SelectQuery != null && !IsComputedInGroup(sql, SelectQuery, ConsumerQuery))
+					ReadsOutsideGroup = true;
+
+				return true;
+			}
+
+			// Whether the grouping's query can compute an input of its aggregate row by row. It cannot when the input reads a
+			// column of that query, such as another of its aggregates, or a source joined beside it that the query does not
+			// read already. A query it is nested in is read as a correlation.
+			static bool IsComputedInGroup(ISqlExpression sql, SelectQuery groupQuery, SelectQuery? consumerQuery)
+			{
+				if (QueryHelper.IsDependsOnSource(sql, groupQuery))
+					return false;
+
+				if (consumerQuery == null)
+					return true;
+
+				HashSet<ISqlTableSource>? inside = null;
+
+				foreach (var source in QueryHelper.EnumerateAccessibleSources(consumerQuery))
+				{
+					if (!QueryHelper.IsDependsOnSource(sql, source))
+						continue;
+
+					inside ??= new HashSet<ISqlTableSource>(groupQuery.Select.From.Tables.SelectMany(QueryHelper.EnumerateAccessibleSources), QueryElement.ReferenceComparer);
+
+					if (!inside.Contains(source) && !QueryHelper.IsDependsOnSource(groupQuery, source))
+						return false;
 				}
 
 				return true;
@@ -514,6 +546,9 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			ContextRefExpression? contextRef         = null;
 
+			// the sequence as the call spells it, before it is resolved to its context
+			Expression? sourceInCall = null;
+
 			var orderDefined = false;
 
 			while (true)
@@ -523,7 +558,8 @@ namespace LinqToDB.Internal.Linq.Builder
 					var root = TraverseToAggregate(current);
 					if (ExpressionEqualityComparer.Instance.Equals(root, current))
 					{
-						contextRef = refExpression;
+						contextRef     =   refExpression;
+						sourceInCall ??= refExpression;
 						break;
 					}
 
@@ -536,7 +572,8 @@ namespace LinqToDB.Internal.Linq.Builder
 						}
 					}
 
-					current = root;
+					sourceInCall ??= current;
+					current        =   root;
 					continue;
 				}
 
@@ -587,7 +624,8 @@ namespace LinqToDB.Internal.Linq.Builder
 						chain[0] = (MethodCallExpression)chain[0].Replace(current, root);
 					}
 
-					current = root;
+					sourceInCall ??= current;
+					current        =   root;
 					continue;
 				}
 
@@ -760,9 +798,19 @@ namespace LinqToDB.Internal.Linq.Builder
 				IsDistinct        = isDistinct,
 				IsGroupBy         = isGroupBy,
 				IsEmptyGroupBy    = isEmptyGroupBy,
+				ConsumerQuery     = _buildVisitor.BuildContext?.SelectQuery,
 			};
 
 			var result = functionFactory(aggregationInfo);
+
+			if (aggregationInfo.ReadsOutsideGroup && sourceInCall != null && contextRef.BuildContext is GroupByBuilder.GroupByContext groupContext)
+			{
+				// The grouping's query cannot compute this aggregate: read the group's rows in a query of their own.
+				var groupRows = groupContext.MakeSubQueryExpression(sourceInCall);
+
+				return BuildSqlExpression(_buildVisitor.BuildContext, functionExpression.Replace(sourceInCall, groupRows));
+			}
+
 			if (result.SqlExpression != null)
 			{
 				var alias       = _buildVisitor.Alias ?? (functionExpression as MethodCallExpression)?.Method.Name;

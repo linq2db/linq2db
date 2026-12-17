@@ -15,6 +15,7 @@ using LinqToDB.Internal.Async;
 using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Expressions;
 using LinqToDB.Internal.Extensions;
+using LinqToDB.Internal.Mapping;
 using LinqToDB.Internal.Reflection;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Internal.SqlQuery.Visitors;
@@ -985,21 +986,89 @@ namespace LinqToDB.Internal.Linq.Builder
 				return clone;
 			}
 
-			static Expression MakeSubQueryExpression(MappingSchema mappingSchema, Expression sequence,
-				ParameterExpression                                param,         Expression expr1, Expression expr2)
+			// A row belongs to the group of its key, a NULL key included, as GROUP BY puts NULLs together. With
+			// CompareNulls.LikeClr the equality says so already; otherwise each part of the key that can be NULL matches NULL
+			// too. A composite key that cannot be split part by part is compared whole, as the equality does.
+			Expression KeyEqual(Expression groupKey, Expression rowKey)
 			{
-				var filterLambda = Expression.Lambda(ExpressionBuilder.Equal(mappingSchema, expr1, expr2), param);
-				return TypeHelper.MakeMethodCall(Methods.Enumerable.Where, sequence, filterLambda);
+				if (Builder.CompareNulls is CompareNulls.LikeClr)
+					return ExpressionBuilder.Equal(MappingSchema, groupKey, rowKey);
+
+				if (!MappingSchema.IsScalarType(rowKey.Type))
+					return SplitKeyEqual(groupKey, rowKey) ?? ExpressionBuilder.Equal(MappingSchema, groupKey, rowKey);
+
+				var equal = ExpressionBuilder.Equal(MappingSchema, groupKey, rowKey);
+
+				if (rowKey.Type.IsValueType && !rowKey.Type.IsNullableType)
+					return equal;
+
+				return Expression.OrElse(
+					equal,
+					Expression.AndAlso(
+						Expression.Equal(groupKey, Expression.Constant(null, groupKey.Type)),
+						Expression.Equal(rowKey,   Expression.Constant(null, rowKey.Type))));
+			}
+
+			Expression? SplitKeyEqual(Expression groupKey, Expression rowKey)
+			{
+				switch (rowKey)
+				{
+					case NewExpression newKey:
+						return newKey.Arguments.Count > 0 && GetKeyMembers(newKey) is { } members
+							? newKey.Arguments
+								.Select((part, i) => KeyEqual(Expression.MakeMemberAccess(groupKey, members[i]), part))
+								.Aggregate(Expression.AndAlso)
+							: null;
+
+					case MemberInitExpression initKey:
+						return initKey is { NewExpression.Arguments.Count: 0, Bindings.Count: > 0 } && initKey.Bindings.All(b => b is MemberAssignment)
+							? initKey.Bindings
+								.Cast<MemberAssignment>()
+								.Select(b => KeyEqual(Expression.MakeMemberAccess(groupKey, b.Member), b.Expression))
+								.Aggregate(Expression.AndAlso)
+							: null;
+
+					// an entity reached by a path, compared column by column
+					case MemberExpression or ParameterExpression:
+						var columns = MappingSchema.GetEntityDescriptor(rowKey.Type, Builder.DataOptions.ConnectionOptions.OnEntityDescriptorCreated).Columns;
+
+						return columns.Count > 0
+							? columns
+								.Select(c => KeyEqual(c.GetMemberAccessExpression(groupKey), c.GetMemberAccessExpression(rowKey)))
+								.Aggregate(Expression.AndAlso)
+							: null;
+				}
+
+				return null;
+			}
+
+			// An anonymous type names its members; a positional constructor (a record, a tuple) names its parameters after its
+			// properties or fields. A parameter that names no single one of them leaves the key whole.
+			static MemberInfo[]? GetKeyMembers(NewExpression newKey)
+			{
+				if (newKey.Members != null)
+					return newKey.Members.Select(m => m is MethodInfo getter ? getter.GetPropertyInfo() : m).ToArray();
+
+				var parameters = newKey.Constructor!.GetParameters();
+				var members    = new MemberInfo[parameters.Length];
+
+				for (var i = 0; i < parameters.Length; i++)
+				{
+					var found = newKey.Type.GetMember(parameters[i].Name!, MemberTypes.Property | MemberTypes.Field, BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase);
+
+					if (found.Length != 1)
+						return null;
+
+					members[i] = found[0];
+				}
+
+				return members;
 			}
 
 			public Expression MakeSubQueryExpression(Expression buildExpression)
 			{
-				var expr = MakeSubQueryExpression(
-					MappingSchema,
-					_sequenceExpr,
-					_key.Lambda.Parameters[0],
-					ExpressionHelper.PropertyOrField(buildExpression, "Key"),
-					_key.Lambda.Body);
+				var filter = Expression.Lambda(KeyEqual(ExpressionHelper.PropertyOrField(buildExpression, "Key"), _key.Lambda.Body), _key.Lambda.Parameters[0]);
+				var expr   = TypeHelper.MakeMethodCall(Methods.Enumerable.Where, _sequenceExpr, filter);
 
 				// do not repeat simple projection
 				if (Element.Body != Element.Lambda.Parameters[0])
