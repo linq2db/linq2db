@@ -1218,7 +1218,8 @@ namespace Tests.Linq
 					join p in db.Parent on g.ParentID equals p.ParentID
 					where g.ChildID == c.ChildID
 					select (int?)5
-				).DefaultIfEmpty()
+				)
+				.DefaultIfEmpty()
 				select new { c.ChildID, V = v };
 
 			AssertQuery(query);
@@ -1240,7 +1241,8 @@ namespace Tests.Linq
 					join ch in db.Child on p.ParentID equals ch.ParentID
 					where p.ParentID * 10 + 1 == c.ChildID || p.ParentID == -1
 					select (int?)5
-				).DefaultIfEmpty()
+				)
+				.DefaultIfEmpty()
 				select new { c.ChildID, V = v };
 
 			AssertQuery(keyed);
@@ -1252,14 +1254,17 @@ namespace Tests.Linq
 					join p in db.Parent on g.ParentID equals p.ParentID
 					where g.ChildID == c.ChildID || g.ChildID == -1
 					select (int?)5
-				).DefaultIfEmpty()
+				)
+				.DefaultIfEmpty()
 				select new { c.ChildID, V = v };
 
 			AssertQuery(query);
 		}
 
-		// The body selects from two sources: the ON condition's GrandChild.ChildID marks a matched row (#6534).
+		// The body selects from two sources: the ON condition's GrandChild.ChildID marks a matched row (#6534). YDB rejects the
+		// lifted `p.ParentID = 1` left in ON, as it does for the same body projecting a non-nullable column, lifted on master too.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6534")]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = "each equality predicate argument must depend on exactly one JOIN input")]
 		public void OuterJoinedTwoSourceBodyReadsMissingWithoutMatch([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
@@ -1271,7 +1276,8 @@ namespace Tests.Linq
 					from p in db.Parent
 					where g.ChildID == c.ChildID && p.ParentID == 1
 					select new { g.GrandChildID }
-				).DefaultIfEmpty()
+				)
+				.DefaultIfEmpty()
 				select new { c.ChildID, Missing = v == null };
 
 			AssertQuery(query);
@@ -1703,7 +1709,7 @@ namespace Tests.Linq
 
 		// The builder builds the guard before any SQL is generated: SQLite covers it, and .LinqService takes the guarded SQL
 		// through the remote path. Native Access and Oracle 11 do not NULL-extend the constant marker the guard tests, so the
-		// optimizer reads it through a column of the joined source there (#6534).
+		// optimizer reads it through a column of the joined source there.
 		[Test]
 		public void OuterSourceProjectionReadsNullWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllAccess, TestProvName.AllOracle11)] string context)
 		{

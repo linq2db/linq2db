@@ -953,10 +953,9 @@ namespace Tests.Linq
 
 		// LetOverApplyInFromlessQueryIsNotCopied's query as an INSERT source: an APPLY of the INSERT's own query is not
 		// lifted, so its FROM-less source is merged into the body as usual instead of keeping the APPLY around one copy.
-		// Oracle 11, Sybase, ClickHouse and YDB cannot translate the limited correlated source; SAP HANA rejects the nested LATERAL,
-		// with and without this fix.
+		// Sybase cannot translate the limited correlated source; SAP HANA rejects the nested LATERAL, with and without this fix.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
-		[ThrowsCannotBeConverted(TestProvName.AllOracle11, TestProvName.AllSybase, TestProvName.AllClickHouse, TestProvName.AllYdb)]
+		[ThrowsCannotBeConverted(TestProvName.AllSybase)]
 		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "nested LATERAL")]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "nested LATERAL")]
 		public void LetOverApplyInFromlessInsertSourceKeepsNoApply([DataSources] string context)
