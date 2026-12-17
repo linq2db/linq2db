@@ -165,6 +165,24 @@ namespace Tests.Scaffold
 		}
 
 		[Test]
+		public void AssociationKeepsReachablePartialName()
+		{
+			var schema = ProviderProfile.SQLite.CreateSchema();
+
+			schema.AddTable("Parent", [Col("Id", "int")], primaryKey: ["Id"]);
+			schema.AddTable("Child" , [Col("Id", "int"), Col("ParentId", "int")], primaryKey: ["Id"]);
+			schema.AddForeignKey("FK_Child_Parent", new SqlObjectName("Child"), new SqlObjectName("Parent"), ("ParentId", "Id"));
+
+			var source = Generator.Generate(nameof(AssociationKeepsReachablePartialName), ScaffoldLanguage.CSharp, ProviderProfile.SQLite, schema, RawNames);
+
+			// the association property "Parent" shadows the entity type; the enclosing namespace's last segment reaches it
+			source.Code.ShouldContain($"nameof({nameof(AssociationKeepsReachablePartialName)}.Parent.Id)");
+			source.Code.ShouldNotContain("global::");
+
+			ScaffoldHarness.Compile(source);
+		}
+
+		[Test]
 		public void PropertyShadowsExpressionType()
 		{
 			var schema = ProviderProfile.SQLite.CreateSchema();
