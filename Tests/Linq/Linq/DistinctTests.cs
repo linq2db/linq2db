@@ -203,11 +203,10 @@ namespace Tests.Linq
 
 		static int DistinctClientMethod(int value) => value * 2;
 
-		[ActiveIssue(6226, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}3{1}but was",
-			Details = "Distinct().Count() over a client-method projection counts SELECT DISTINCT 1 and returns 1; measured on SQLite and SQL Server 2022.")]
+		[ThrowsCannotBeConverted]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6226")]
 		public void DistinctCountWithClientMethodProjection(
-			// SQLite and SQL Server 2022: a client-method projection under Distinct() becomes SELECT DISTINCT 1; both reported affected, no control
+			// SQLite and SQL Server 2022: both were reported to count SELECT DISTINCT 1, no control
 			[IncludeDataSources(true, TestProvName.AllSQLiteBase, TestProvName.AllSqlServer2022)] string context)
 		{
 			DistinctClientItem[] data =
@@ -243,8 +242,7 @@ namespace Tests.Linq
 
 		static int DistinctLastDigit(int v) => v % 10;
 
-		[ActiveIssue(6250, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}7{1}but was",
-			Details = "Distinct() over a client-computed value deduplicates on the input column and returns 17 rows; measured on every local provider.")]
+		[ThrowsCannotBeConverted]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6250")]
 		public void DistinctOverClientSideComputedValue([DataSources] string context)
 		{
