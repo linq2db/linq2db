@@ -17,7 +17,7 @@ echo pause to wait for YDB startup completion
 ./wait-err.sh ydb "Table profiles were not loaded" || exit 1
 
 # in-memory PDisks don't survive a restart: ydb-preinit.sh makes every later start a fresh deploy
-docker exec ydb mkdir -p /preinit.d
-docker cp ydb-preinit.sh ydb:/preinit.d/ydb-preinit.sh
+docker exec ydb mkdir -p /preinit.d || exit 1
+docker cp ydb-preinit.sh ydb:/preinit.d/ydb-preinit.sh || exit 1
 
 # UI at http://127.0.0.1:8765
