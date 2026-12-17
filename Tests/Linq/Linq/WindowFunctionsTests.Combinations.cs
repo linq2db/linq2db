@@ -1607,7 +1607,9 @@ namespace Tests.Linq
 				{
 					CategoryId = g.Key,
 					Count      = g.Count(),
-					Rank       = Sql.Window.Rank(w => w.OrderByDesc(g.Count()).ThenBy(g.Key)),
+					Rank       = Sql.Window.Rank(w => w
+						.OrderByDesc(g.Count())
+						.ThenBy(g.Key)),
 				});
 
 			var leftJoined =
