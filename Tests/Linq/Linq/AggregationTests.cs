@@ -489,6 +489,14 @@ namespace Tests.Linq
 			db.LastQuery.ShouldBeNull();
 		}
 
+		/// <summary>
+		/// <c>Max</c>, <c>Sum</c>, <c>Average</c> and a direct <c>AggregateExecute</c> call refuse inside a projection as
+		/// <c>Min</c> does.
+		/// </summary>
+		/// <remarks>
+		/// Provider-independent for the same reason as the test above: no provider translates
+		/// <see cref="DateTime.ToBinary"/>.
+		/// </remarks>
 		[Test]
 		public void UntranslatableAggregateInProjectionRefusesForEveryAggregate([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
@@ -512,9 +520,13 @@ namespace Tests.Linq
 		}
 
 		/// <summary>
-		/// The other positions an aggregate can take. The <c>OrderBy</c> case is the one that used to fail silently:
-		/// the untranslatable aggregate was dropped from the ordering and the query ran.
+		/// The other positions an aggregate can take. An uncorrelated <c>OrderBy</c> key used to be dropped as a
+		/// per-query constant and the query ran; it now refuses like the bare form.
 		/// </summary>
+		/// <remarks>
+		/// Provider-independent for the same reason as the tests above: no provider translates
+		/// <see cref="DateTime.ToBinary"/>.
+		/// </remarks>
 		[Test]
 		public void UntranslatableAggregateRefusesInPredicateOrderByAndGrouping([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
@@ -534,11 +546,69 @@ namespace Tests.Linq
 				.ToArray(), Throws.TypeOf<LinqToDBException>());
 		}
 
+		/// <summary>
+		/// The correlated forms refuse too: a filtered subquery and a navigation inside a projection, and a filtered
+		/// subquery inside a predicate.
+		/// </summary>
+		/// <remarks>
+		/// Inside a projection the correlated form used to run the query and only then fail, with
+		/// <c>must be reducible node</c> for the subquery and <c>There is no method 'AggregateExecute'</c> for the
+		/// navigation. Inside a predicate it refused already, but its message named the internal <c>AggregateExecute</c>
+		/// call.
+		/// <para>
+		/// Provider-independent for the same reason as the tests above: no provider translates
+		/// <see cref="DateTime.ToBinary"/> or <see cref="NoTranslation"/>.
+		/// </para>
+		/// </remarks>
+		[Test]
+		public void UntranslatableCorrelatedAggregateRefuses([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataConnection(context);
+
+			Assert.That(() => db.Types
+				.Select(x => new
+				{
+					x.ID,
+					Min = db.Types
+						.Where(t => t.ID == x.ID)
+						.Min(t => t.DateTimeValue.ToBinary()),
+				})
+				.ToArray(), Throws.TypeOf<LinqToDBException>());
+
+			Assert.That(() => db.Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					Max = p.Children.Max(c => NoTranslation(c.ChildID)),
+				})
+				.ToArray(), Throws.TypeOf<LinqToDBException>());
+
+			var predicate = Shouldly.Should.Throw<LinqToDBException>(() => db.Types
+				.Where(x => db.Types
+					.Where(t => t.ID == x.ID)
+					.Min(t => t.DateTimeValue.ToBinary()) > 0)
+				.ToArray());
+
+			predicate.Message.ShouldNotContain(nameof(LinqExtensions.AggregateExecute));
+
+			// Every refusal happens while building the query, so nothing was ever sent.
+			db.LastQuery.ShouldBeNull();
+		}
+
+		/// <summary>
+		/// A method linq2db has no SQL translation for.
+		/// </summary>
+		static long NoTranslation(int value) => value;
+
 #if NET8_0_OR_GREATER
 		/// <summary>
 		/// The aggregate's own body translates; its <b>source</b> is what refuses, and it refuses with a detail
 		/// message rather than an error expression. That detail must survive into the projection form too.
 		/// </summary>
+		/// <remarks>
+		/// Provider-independent: <c>DistinctBy</c> without an ordering key is refused by the query builder itself, before
+		/// any provider is asked for SQL.
+		/// </remarks>
 		[Test]
 		public void UnbuildableAggregateSourceKeepsItsDetailMessage([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
@@ -561,6 +631,10 @@ namespace Tests.Linq
 		/// The unchanged path: an aggregate the provider can translate still builds and runs inside the same
 		/// projection shape the refusals above use.
 		/// </summary>
+		/// <remarks>
+		/// SQLite only because it is the control for the SQLite-only refusals above: it runs the same projection shape on
+		/// the same providers.
+		/// </remarks>
 		[Test]
 		public void TranslatableAggregateInProjectionStillRuns([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
