@@ -4794,6 +4794,77 @@ namespace Tests.Linq
 		}
 
 		[Table]
+		sealed class LooseKeyParent
+		{
+			[Column, PrimaryKey] public int     Id   { get; set; }
+			[Column]             public string? Code { get; set; }
+		}
+
+		[Table]
+		sealed class LooseKeyChild
+		{
+			[Column, PrimaryKey] public int     Id   { get; set; }
+			[Column]             public string? Code { get; set; }
+		}
+
+		[ActiveIssue(6635, Configurations = [TestProvName.AllMySql, TestProvName.AllSqlServer2022], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[(1, 10,1{1}but was",
+			Details = "The IN path files a child under its own key, so one the database matched loosely is lost; measured on MySqlConnector 5.7 and 8.0 and SqlServer.2022")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6635")]
+		// MySQL compares keys case-insensitively and SQL Server ignores trailing spaces; SQLite compares strictly and is the control
+		public void KeyedQueryKeepsChildrenMatchedByLooseKeyComparison([IncludeDataSources(true, TestProvName.AllMySql, TestProvName.AllSqlServer2022, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db      = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.Default));
+			using var parents = db.CreateLocalTable(
+			[
+				new LooseKeyParent { Id = 1, Code = "ABC" },
+				new LooseKeyParent { Id = 2, Code = "XYZ" },
+			]);
+			using var children = db.CreateLocalTable(
+			[
+				new LooseKeyChild { Id = 10, Code = "ABC"  },
+				new LooseKeyChild { Id = 11, Code = "abc"  },
+				new LooseKeyChild { Id = 12, Code = "ABC " },
+				new LooseKeyChild { Id = 20, Code = "XYZ"  },
+			]);
+
+			var defaultQuery = parents
+				.Select(p => new
+				{
+					p.Id,
+					Ids = children
+						.Where(c => c.Code == p.Code)
+						.Select(c => c.Id)
+						.ToList(),
+				});
+
+			var keyedQuery = parents
+				.Select(p => new
+				{
+					p.Id,
+					Ids = children
+						.Where(c => c.Code == p.Code)
+						.Select(c => c.Id)
+						.ToList(),
+				})
+				.WithKeyedLoadStrategy();
+
+			var expected = defaultQuery
+				.ToList()
+				.OrderBy(r => r.Id)
+				.Select(r => (r.Id, Ids: string.Join(",", r.Ids.OrderBy(i => i))))
+				.ToList();
+
+			var actual = keyedQuery
+				.ToList()
+				.OrderBy(r => r.Id)
+				.Select(r => (r.Id, Ids: string.Join(",", r.Ids.OrderBy(i => i))))
+				.ToList();
+
+			// expected: whatever the database matched for parent 1, 10,11,12, or 10,12 under a case-sensitive collation
+			actual.ShouldBe(expected);
+		}
+
+		[Table]
 		sealed class EagerOrderItem
 		{
 			[Column, PrimaryKey] public int     Id    { get; set; }

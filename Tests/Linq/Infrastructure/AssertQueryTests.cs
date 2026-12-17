@@ -126,6 +126,22 @@ namespace Tests.Infrastructure
 			AreEqualWithComparer(new[] { new Person(1, "John") }, new[] { new Person(1, "John") });
 		}
 
+		[ActiveIssue(6179, ErrorMessage = "But was:{0}no exception thrown",
+			Details = "The default comparer ignores IGrouping.Key, so groupings with different keys compare equal.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6179")]
+		public void GroupingWithDifferentKeysAreNotEqual()
+		{
+			var expected = new[] { 1, 2 }
+				.GroupBy(x => 0)
+				.ToArray();
+
+			var actual = new[] { 1, 2 }
+				.GroupBy(x => 1)
+				.ToArray();
+
+			Assert.That(() => AreEqualWithComparer(expected, actual), Throws.TypeOf<AssertionException>());
+		}
+
 		[Test]
 		public void DateTime_KeepsMemberComparison()
 		{

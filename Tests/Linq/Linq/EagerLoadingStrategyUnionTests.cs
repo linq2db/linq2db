@@ -4831,6 +4831,218 @@ namespace Tests.Linq
 			takeOneConstant[0].Departments.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
 		}
 
+		[ActiveIssue(6293, Configurations = [TestProvName.AllSQLite, TestProvName.AllPostgreSQL, TestProvName.AllSqlServer, TestProvName.AllOracle, TestProvName.AllDB2, TestProvName.AllInformix, TestProvName.AllSapHana, TestProvName.AllMySql, TestProvName.AllClickHouse, TestProvName.AllFirebird3Plus, ProviderName.DuckDB, TestProvName.AllYdb],
+			ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "Table '[Child({0})]' not found.",
+			Details = "Row-number ordering picks up the CTE body ordering whose table is out of scope; measured on all CTE-capable local providers except Firebird.2.5, which passes on CI")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6293")]
+		public void UnionLoadStrategyOverJoinToOrderedCte(
+			// AsCte needs CTE support (same set as IsCteSupported)
+			[DataSources(true, TestProvName.AllAccess, TestProvName.AllSqlCe, TestProvName.AllSybase, TestProvName.AllMySql57)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var cte = db.Child
+				.OrderByDescending(c => c.ChildID)
+				.AsCte();
+
+			var query =
+				from p in db.Parent
+				join c in cte on p.ParentID equals c.ParentID
+				select new
+				{
+					p.ParentID,
+					c.ChildID,
+					Kids = db.GrandChild
+						.Where(g => g.ChildID == c.ChildID)
+						.OrderBy(g => g.GrandChildID)
+						.Select(g => g.GrandChildID)
+						.ToList(),
+				};
+
+			var result = query
+				.WithUnionLoadStrategy()
+				.ToList()
+				.OrderBy(r => r.ParentID)
+				.ThenBy(r => r.ChildID)
+				.ToList();
+
+			var expected =
+				(
+					from p in Parent
+					join c in Child on p.ParentID equals c.ParentID
+					select new
+					{
+						p.ParentID,
+						c.ChildID,
+						Kids = GrandChild
+							.Where(g => g.ChildID == c.ChildID)
+							.OrderBy(g => g.GrandChildID)
+							.Select(g => g.GrandChildID)
+							.ToList(),
+					}
+				)
+				.OrderBy(r => r.ParentID)
+				.ThenBy(r => r.ChildID)
+				.ToList();
+
+			result.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6513")]
+		public void CteUnionEagerKeyedByWindowValue(
+			// SQLite, PostgreSQL, SQL Server 2022, DuckDB: the providers where CteUnion nested ROW_NUMBER() inside ROW_NUMBER()
+			[IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllPostgreSQL, TestProvName.AllSqlServer2022, ProviderName.DuckDB)] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
+
+			var numbered = db.Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					Rn = Sql.Window.RowNumber(w => w.OrderBy(p.ParentID)),
+				});
+
+			var query =
+				from r in numbered
+				where r.Rn <= 3
+				select new
+				{
+					r.ParentID,
+					r.Rn,
+					Children = db.Child
+						.Where(c => c.ParentID == r.Rn)
+						.OrderBy(c => c.ChildID)
+						.Select(c => c.ChildID)
+						.ToList(),
+				};
+
+			var result = query
+				.ToList()
+				.OrderBy(r => r.ParentID)
+				.ToList();
+
+			var expected = Parent
+				.OrderBy(p => p.ParentID)
+				.Take(3)
+				.Select((p, i) => new
+				{
+					p.ParentID,
+					Rn       = (long)(i + 1),
+					Children = Child
+						.Where(c => c.ParentID == i + 1)
+						.OrderBy(c => c.ChildID)
+						.Select(c => c.ChildID)
+						.ToList(),
+				})
+				.ToList();
+
+			result.Count.ShouldBe(3);
+			result.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
+		}
+
+		// A parent whose key is NULL matches no collection element; a NULL-key parent gets an empty list, not an exception.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6524")]
+		public void NullParentKeyGetsEmptyCollection([DataSources(true)] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
+
+			var query = db.Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					p.Value1,
+					Children = db.GrandChild
+						.Where(g => g.ParentID == p.Value1)
+						.OrderBy(g => g.GrandChildID)
+						.Select(g => g.GrandChildID)
+						.ToList(),
+				});
+
+			var result = query
+				.ToList()
+				.OrderBy(r => r.ParentID)
+				.ToList();
+
+			// NULL never equals a value, so a NULL key matches nothing (the issue's expectation, same as the default strategy)
+			var expected = Parent
+				.OrderBy(p => p.ParentID)
+				.Select(p => new
+				{
+					p.ParentID,
+					p.Value1,
+					Children = GrandChild
+						.Where(g => p.Value1 != null && g.ParentID == p.Value1)
+						.OrderBy(g => g.GrandChildID)
+						.Select(g => g.GrandChildID)
+						.ToList(),
+				})
+				.ToList();
+
+			expected.ShouldContain(r => r.Value1 == null);
+			result.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6525")]
+		public void NestedCollectionKeyedByComputedChildMember([DataSources] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
+
+			var query = db.Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					Children = db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Select(c => new { c.ChildID, K = c.ChildID % 10 })
+						.Select(x => new
+						{
+							x.ChildID,
+							GrandChildren = db.GrandChild
+								.Where(g => g.ParentID == x.K)
+								.OrderBy(g => g.GrandChildID)
+								.Select(g => g.GrandChildID)
+								.ToList(),
+						})
+						.ToList(),
+				});
+
+			var result = query
+				.ToList()
+				.Select(r => new
+				{
+					r.ParentID,
+					Children = r.Children
+						.OrderBy(x => x.ChildID)
+						.ToList(),
+				})
+				.OrderBy(r => r.ParentID)
+				.ToList();
+
+			var expected = Parent
+				.OrderBy(p => p.ParentID)
+				.Select(p => new
+				{
+					p.ParentID,
+					Children = Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Select(c => new { c.ChildID, K = c.ChildID % 10 })
+						.Select(x => new
+						{
+							x.ChildID,
+							GrandChildren = GrandChild
+								.Where(g => g.ParentID == x.K)
+								.OrderBy(g => g.GrandChildID)
+								.Select(g => g.GrandChildID)
+								.ToList(),
+						})
+						.OrderBy(x => x.ChildID)
+						.ToList(),
+				})
+				.ToList();
+
+			result.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
+		}
+
 		static string ClientTag(string? name, int id)
 		{
 			return name + "#" + id.ToString(System.Globalization.CultureInfo.InvariantCulture);
