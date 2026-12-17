@@ -934,6 +934,32 @@ namespace Tests.Linq
 						.ThenBy(g.Key)),
 				};
 
+			// The aggregate's sequence reaches the grouping through a let, and its filter stays on the group's rows.
+			var filtered =
+				from g in table.GroupBy(t => t.CategoryId)
+				join c in table on g.Key equals c.Id
+				let small = g.Where(t => t.IntValue < 50)
+				let wnd   = Sql.Window.DefineWindow(w => w
+					.OrderBy(small.Count(t => t.IntValue > c.IntValue))
+					.ThenBy(g.Key))
+				select new
+				{
+					CategoryId = g.Key,
+					Number     = Sql.Window.RowNumber(f => f.UseWindow(wnd)),
+				};
+
+			var filteredInline =
+				from g in table.GroupBy(t => t.CategoryId)
+				join c in table on g.Key equals c.Id
+				let small = g.Where(t => t.IntValue < 50)
+				select new
+				{
+					CategoryId = g.Key,
+					Number     = Sql.Window.RowNumber(f => f
+						.OrderBy(small.Count(t => t.IntValue > c.IntValue))
+						.ThenBy(g.Key)),
+				};
+
 			long[] Numbers(Func<IGrouping<int, WindowFunctionTestEntity>, int> key)
 			{
 				return data
@@ -969,6 +995,109 @@ namespace Tests.Linq
 				.OrderBy(r => r.CategoryId)
 				.Select(r => r.Number)
 				.ShouldBe(Numbers(g => g.Count(t => t.IntValue > g.Average(x => x.IntValue))));
+
+			var smallCount = Numbers(g => g.Count(t => t.IntValue < 50 && t.IntValue > data.Single(c => c.Id == g.Key).IntValue));
+
+			filtered
+				.ToList()
+				.OrderBy(r => r.CategoryId)
+				.Select(r => r.Number)
+				.ShouldBe(smallCount);
+
+			filteredInline
+				.ToList()
+				.OrderBy(r => r.CategoryId)
+				.Select(r => r.Number)
+				.ShouldBe(smallCount);
+		}
+
+		// With the grouping on the optional side of an outer join, a row without a group orders by the joined count, NULL,
+		// whichever form the window is written in.
+		[Test]
+		public void DefinedWindowOverOuterJoinedGroupOrdersAsTheInlineWindow([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var groups = table.GroupBy(t => t.CategoryId);
+
+			var defined =
+				from c in table
+				from g in groups
+					.Where(g => g.Key == c.Id)
+					.DefaultIfEmpty()
+				let wnd = Sql.Window.DefineWindow(w => w
+					.OrderBy(g.Count())
+					.ThenBy(c.Id))
+				select new
+				{
+					c.Id,
+					Number = Sql.Window.RowNumber(f => f.UseWindow(wnd)),
+				};
+
+			var inline =
+				from c in table
+				from g in groups
+					.Where(g => g.Key == c.Id)
+					.DefaultIfEmpty()
+				select new
+				{
+					c.Id,
+					Number = Sql.Window.RowNumber(f => f
+						.OrderBy(g.Count())
+						.ThenBy(c.Id)),
+				};
+
+			defined
+				.ToList()
+				.OrderBy(r => r.Id)
+				.ShouldBe(inline
+					.ToList()
+					.OrderBy(r => r.Id));
+		}
+
+		// The value of a defined window over a grouping, read by an outer query: filtered there, and ordered by.
+		[Test]
+		public void DefinedWindowValueReadByOuterQuery([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var top =
+				from r in
+					from t in table
+					group t by t.CategoryId into g
+					let wnd = Sql.Window.DefineWindow(w => w
+						.OrderByDesc(g.Count())
+						.ThenBy(g.Key))
+					select new
+					{
+						CategoryId = g.Key,
+						Number     = Sql.Window.RowNumber(f => f.UseWindow(wnd)),
+					}
+				where r.Number == 1
+				select r.CategoryId;
+
+			var ordered =
+				from t in table
+				group t by t.CategoryId into g
+				let wnd = Sql.Window.DefineWindow(w => w
+					.OrderBy(g.Count())
+					.ThenBy(g.Key))
+				orderby Sql.Window.RowNumber(f => f.UseWindow(wnd))
+				select g.Key;
+
+			top
+				.ToList()
+				.ShouldBe([1]);
+
+			ordered
+				.ToList()
+				.ShouldBe([2, 3, 1]);
 		}
 
 		// Eager loading runs the detail in a query of its own, where the parent's group does not exist: there the
@@ -976,6 +1105,9 @@ namespace Tests.Linq
 		[Test]
 		[ThrowsRequiresCorrelatedSubquery]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSQLite, TestProvName.AllMariaDB, TestProvName.AllOracle11, TestProvName.AllDB2, TestProvName.AllInformix, ProviderName.PostgreSQL92, ProviderName.Firebird3, ErrorMessage = ErrorHelper.Error_Correlated_Subqueries)]
+		// SAP HANA does not accept the parent's column projected in the LATERAL detail.
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "correlated projection in LATERAL")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "correlated projection in LATERAL")]
 		[ActiveIssue(6562, Configuration = TestProvName.AllAccessLibRed, ErrorType = typeof(ArgumentException), ErrorMessage = "is not defined for type")]
 		public void DefinedWindowInDetailReadsParentGroupAggregate([SupportsAnalyticFunctionsContext] string context)
 		{

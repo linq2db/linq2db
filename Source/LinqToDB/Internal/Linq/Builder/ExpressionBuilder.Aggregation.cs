@@ -526,7 +526,23 @@ namespace LinqToDB.Internal.Linq.Builder
 			return root;
 		}
 
-		public Expression? BuildAggregationFunction( 
+		// The sequence with the grouping it starts from replaced; the operators applied over the grouping stay. Null when
+		// the grouping is not where the sequence starts.
+		static Expression? ReplaceSequenceRoot(Expression sequence, Expression root, Expression replacement)
+		{
+			if (ReferenceEquals(sequence, root))
+				return replacement;
+
+			if (sequence is MethodCallExpression { Arguments.Count: > 0 } call
+				&& ReplaceSequenceRoot(call.Arguments[0], root, replacement) is { } replaced)
+			{
+				return call.Update(call.Object, [replaced, .. call.Arguments.Skip(1)]);
+			}
+
+			return null;
+		}
+
+		public Expression? BuildAggregationFunction(
 			int                                                       sequenceExpressionIndex,
 			Expression                                                functionExpression,
 			ITranslationContext.AllowedAggregationOperators           allowedOperations,
@@ -546,8 +562,9 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			ContextRefExpression? contextRef         = null;
 
-			// the sequence as the call spells it, before it is resolved to its context
-			Expression? sourceInCall = null;
+			// the sequence as the call spells it, before it is resolved to its context, and what a member it spells resolves to
+			Expression? sourceInCall   = null;
+			Expression? resolvedSource = null;
 
 			var orderDefined = false;
 
@@ -619,13 +636,22 @@ namespace LinqToDB.Internal.Linq.Builder
 
 					root = root.UnwrapConvert();
 
+					// A sequence on the optional side of an outer join is read as its context, as TraverseToAggregate reads one.
+					if (root is SqlDefaultIfEmptyExpression { InnerExpression: ContextRefExpression innerRef })
+						root = innerRef;
+
 					if (chain?.Count > 0)
 					{
 						chain[0] = (MethodCallExpression)chain[0].Replace(current, root);
 					}
 
-					sourceInCall ??= current;
-					current        =   root;
+					if (sourceInCall == null)
+					{
+						sourceInCall   = current;
+						resolvedSource = root;
+					}
+
+					current = root;
 					continue;
 				}
 
@@ -805,10 +831,14 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			if (aggregationInfo.ReadsOutsideGroup && sourceInCall != null && contextRef.BuildContext is GroupByBuilder.GroupByContext groupContext)
 			{
-				// The grouping's query cannot compute this aggregate: read the group's rows in a query of their own.
-				var groupRows = groupContext.MakeSubQueryExpression(sourceInCall);
+				// The grouping's query cannot compute this aggregate: read the group's rows in a query of their own. A
+				// sequence the call reaches through a member (`let big = g.Where(…)`) keeps what it applies to those rows.
+				var rows = groupContext.GetInterfaceGroupingType().IsSameOrParentOf(sourceInCall.Type) || resolvedSource == null
+					? groupContext.MakeSubQueryExpression(sourceInCall)
+					: ReplaceSequenceRoot(resolvedSource, contextRef, groupContext.MakeSubQueryExpression(contextRef));
 
-				return BuildSqlExpression(_buildVisitor.BuildContext, functionExpression.Replace(sourceInCall, groupRows));
+				if (rows != null)
+					return BuildSqlExpression(_buildVisitor.BuildContext, functionExpression.Replace(sourceInCall, rows));
 			}
 
 			if (result.SqlExpression != null)

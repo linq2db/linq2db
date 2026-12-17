@@ -4304,10 +4304,30 @@ namespace Tests.Linq
 				orderby g.Count(c => c.ChildID > g.Average(x => x.ChildID)), g.Key
 				select g.Key;
 
+			// The sequence reaches the grouping through a let, and its filter stays on the group's rows.
+			var filtered =
+				from p in db.Parent
+				join g in db.Child.GroupBy(c => c.ParentID) on p.ParentID equals g.Key
+				let big = g.Where(c => c.ChildID > 20)
+				select new
+				{
+					p.ParentID,
+					Count = big.Count(c => c.ChildID > p.Value1),
+				};
+
+			var expectedOrder = Child
+				.GroupBy(c => c.ParentID)
+				.OrderBy(g => g.Count(c => c.ChildID > g.Average(x => x.ChildID)))
+				.ThenBy(g => g.Key)
+				.Select(g => g.Key);
+
 			AssertQuery(nested);
 			AssertQuery(joined);
 			AssertQuery(crossed);
-			AssertQuery(ordered);
+			AssertQuery(filtered);
+
+			AssertQuery(ordered)
+				.ShouldBe(expectedOrder);
 		}
 
 		sealed record NullableGroupKey
@@ -4381,7 +4401,7 @@ namespace Tests.Linq
 					Count = g.Count(p => p.ID >= g.Average(x => x.ID)),
 				};
 
-			// An entity key compares every column, Parent.Value1 included.
+			// Parent has no primary key, so an entity key compares every column, Value1 included.
 			var entityKey =
 				from c in db.Child
 				group c by c.Parent into g
@@ -4389,6 +4409,19 @@ namespace Tests.Linq
 				{
 					g.Key!.ParentID,
 					Count = g.Count(c => c.ChildID >= g.Average(x => x.ChildID)),
+				};
+
+			// A key typed int is NULL in SQL for a parent without children, read through the optional side of the join.
+			var outerJoinedKey =
+				from p in db.Parent
+				from c in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+				group p by c.ChildID into g
+				select new
+				{
+					g.Key,
+					Count = g.Count(p => p.ParentID >= g.Average(x => x.ParentID)),
 				};
 
 			var selfKey =
@@ -4406,6 +4439,7 @@ namespace Tests.Linq
 			AssertQuery(positionalKey);
 			AssertQuery(tupleKey);
 			AssertQuery(stringKey);
+			AssertQuery(outerJoinedKey);
 
 			var expectedByParent = Child
 				.GroupBy(c => c.ParentID)
@@ -4449,7 +4483,7 @@ namespace Tests.Linq
 					Items = g.ToList(),
 				};
 
-			// An entity key compares every column, Parent.Value1 included.
+			// Parent has no primary key, so an entity key compares every column, Value1 included.
 			var entityLoaded =
 				from c in db.Child
 				group c by c.Parent into g
@@ -4482,6 +4516,164 @@ namespace Tests.Linq
 				.ShouldBe(expectedByParent);
 		}
 
+		// A key typed int is NULL in SQL for a parent without children, read through the optional side of the join, and
+		// its group's items are loaded with it. The builder writes that correlation, so SQLite is enough. The default
+		// strategy only: the keyed and union strategies read such a key as an int and fail on master already (#6699).
+		[Test]
+		public void OuterJoinedIntKeyGroupLoadsItsItems(
+			[IncludeDataSources(TestProvName.AllSQLite)]                            string       context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)]    CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o
+				.UseCompareNulls(compareNulls)
+				.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.Default)
+				.UseGuardGrouping(false));
+
+			var loaded =
+				from p in db.Parent
+				from c in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+				group p by c.ChildID into g
+				select new
+				{
+					g.Key,
+					Items = g.ToList(),
+				};
+
+			var expected =
+				from p in Parent
+				from c in Child
+					.Where(c => c.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+				group p by c?.ChildID ?? 0 into g
+				orderby g.Key
+				select new { g.Key, Count = g.Count() };
+
+			loaded
+				.ToList()
+				.Select(r => new { r.Key, Count = r.Items.Count })
+				.OrderBy(r => r.Key)
+				.ShouldBe(expected);
+		}
+
+		sealed class ChildKeyProjection
+		{
+			public int ParentID { get; set; }
+			public int ChildID  { get; set; }
+		}
+
+		// A key compared part by part keeps what the equality compares: a row of a table, reached through an association or
+		// a join, by its primary key or without one by every column, and a projected value whole, a nested part or a
+		// member it does not assign included. The builder writes that correlation, so SQLite is enough.
+		[Test]
+		public void GroupKeyLoadsItsItemsByItsWholeValue(
+			[IncludeDataSources(TestProvName.AllSQLite)]                            string               context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)]    CompareNulls         compareNulls,
+			[Values]                                                                EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o
+				.UseCompareNulls(compareNulls)
+				.UseDefaultEagerLoadingStrategy(strategy)
+				.UseGuardGrouping(false));
+
+			var nestedElement =
+				from x in db.Child.Select(c => new { c.ParentID, Sub = new { c.ChildID } })
+				group x by x into g
+				select new
+				{
+					g.Key.ParentID,
+					g.Key.Sub.ChildID,
+					Items = g.ToList(),
+				};
+
+			var nestedMember =
+				from x in db.Child.Select(c => new { Key = new { c.ParentID, Sub = new { c.ChildID } } })
+				group x by x.Key into g
+				select new
+				{
+					g.Key.ParentID,
+					g.Key.Sub.ChildID,
+					Items = g.ToList(),
+				};
+
+			var partlyAssigned =
+				from x in db.Child.Select(c => new ChildKeyProjection { ParentID = c.ParentID })
+				group x by x into g
+				select new
+				{
+					g.Key.ParentID,
+					Items = g.ToList(),
+				};
+
+			var keyedEntity =
+				from p in db.Patient
+				group p by p.Person into g
+				select new
+				{
+					g.Key.ID,
+					Items = g.ToList(),
+				};
+
+			// A row of a table reached through a join, not an association: Parent has no primary key, so every column.
+			var joinedEntity =
+				from c in db.Child
+				join p in db.Parent on c.ParentID equals p.ParentID
+				group c by p into g
+				select new
+				{
+					g.Key.ParentID,
+					Items = g.ToList(),
+				};
+
+			var expectedByChild = Child
+				.Select(c => new { c.ParentID, c.ChildID, Count = 1 })
+				.OrderBy(r => r.ParentID)
+				.ThenBy(r => r.ChildID);
+
+			var expectedByParent = Child
+				.GroupBy(c => c.ParentID)
+				.Select(g => new { ParentID = g.Key, Count = g.Count() })
+				.OrderBy(r => r.ParentID);
+
+			var expectedByPerson = Patient
+				.GroupBy(p => p.PersonID)
+				.Select(g => new { ID = g.Key, Count = g.Count() })
+				.OrderBy(r => r.ID);
+
+			nestedElement
+				.ToList()
+				.Select(r => new { r.ParentID, r.ChildID, Count = r.Items.Count })
+				.OrderBy(r => r.ParentID)
+				.ThenBy(r => r.ChildID)
+				.ShouldBe(expectedByChild);
+
+			nestedMember
+				.ToList()
+				.Select(r => new { r.ParentID, r.ChildID, Count = r.Items.Count })
+				.OrderBy(r => r.ParentID)
+				.ThenBy(r => r.ChildID)
+				.ShouldBe(expectedByChild);
+
+			partlyAssigned
+				.ToList()
+				.Select(r => new { r.ParentID, Count = r.Items.Count })
+				.OrderBy(r => r.ParentID)
+				.ShouldBe(expectedByParent);
+
+			keyedEntity
+				.ToList()
+				.Select(r => new { r.ID, Count = r.Items.Count })
+				.OrderBy(r => r.ID)
+				.ShouldBe(expectedByPerson);
+
+			joinedEntity
+				.ToList()
+				.Select(r => new { r.ParentID, Count = r.Items.Count })
+				.OrderBy(r => r.ParentID)
+				.ShouldBe(expectedByParent);
+		}
+
 		// An input over the grouping's own rows and key keeps the aggregate in the grouping's query. The builder decides
 		// that, so SQLite is enough.
 		[Test]
@@ -4506,8 +4698,8 @@ namespace Tests.Linq
 		}
 
 		// A grouping correlated to a joined source can read it in its aggregates too, so they stay in the grouping's query.
-		// Only providers with a lateral join run it: SQLite has none, and SQL Server refuses an outer reference beside
-		// another column in an aggregate.
+		// The builder decides it, so two providers with a lateral join are enough: SQLite has none, and SQL Server refuses
+		// an outer reference beside another column in an aggregate.
 		[Test]
 		public void CorrelatedGroupAggregateReadsTheTableOnce([IncludeDataSources(TestProvName.AllPostgreSQL93Plus, TestProvName.AllDuckDB)] string context)
 		{

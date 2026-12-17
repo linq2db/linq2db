@@ -6207,9 +6207,16 @@ namespace LinqToDB.Internal.Linq.Builder
 				if (CurrentContext == null)
 					throw new InvalidOperationException("CurrentContext not initialized");
 
-				using var saveFlags = Visitor.UsingBuildFlags(IsOperandOutsideDefaultDomain(Member, expression)
+				var buildFlags = IsOperandOutsideDefaultDomain(Member, expression)
 					? Visitor._buildFlags & ~BuildFlags.ValueOfProjection
-					: Visitor._buildFlags);
+					: Visitor._buildFlags;
+
+				// Expand asks for what the expression is defined as. A comparison around the member asks for keys of what
+				// the member returns, not of what its definition reads: a grouping read there is the grouping, not its key.
+				if (buildPurpose is BuildPurpose.Expand)
+					buildFlags &= ~BuildFlags.ForKeys;
+
+				using var saveFlags = Visitor.UsingBuildFlags(buildFlags);
 
 				using var purpose = Visitor.UsingBuildPurpose(buildPurpose, expandForTranslation: buildPurpose is BuildPurpose.Expand);
 
