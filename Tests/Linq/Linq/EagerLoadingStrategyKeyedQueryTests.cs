@@ -4115,6 +4115,65 @@ namespace Tests.Linq
 			childSql.ShouldNotContain("VALUES");
 		}
 
+		// Cast builds its source first and wraps it, so the key list is kept as well.
+		// Native Access rejects the VALUES join such a chain would otherwise take.
+		[Test]
+		public void Select_KeyedQuery_CastAboveKeyFilter(
+			[DataSources(true)] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.KeyedQuery));
+
+			var result = db.Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					Ids = p.Children
+						.Cast<Model.Child>()
+						.Select(c => c.ChildID)
+						.ToList(),
+				})
+				.ToList();
+
+			var expected = Parent
+				.Select(p => p.ParentID + "=" + string.Join(",", Child.Where(c => c.ParentID == p.ParentID).Select(c => c.ChildID).OrderBy(i => i)))
+				.OrderBy(s => s, StringComparer.Ordinal);
+
+			result
+				.Select(r => r.ParentID + "=" + string.Join(",", r.Ids.OrderBy(i => i)))
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ShouldBe(expected);
+		}
+
+		// The same chain keeps the key list rather than joining the key set.
+		[Test]
+		public void Select_KeyedQuery_CastAboveKeyFilterKeepsKeyList(
+			// SQL text is asserted, so the providers are the ones whose text was read.
+			[IncludeDataSources(false, TestProvName.AllSQLite, TestProvName.AllSqlServer2019, TestProvName.AllPostgreSQL)] string context)
+		{
+			var collector = new CommandTextCollector();
+
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.KeyedQuery));
+			db.AddInterceptor(collector);
+
+			collector.Commands.Clear();
+
+			_ = db.Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					Ids = p.Children
+						.Cast<Model.Child>()
+						.Select(c => c.ChildID)
+						.ToList(),
+				})
+				.ToList();
+
+			var childSql = collector.Commands.Single(sql => sql.Contains("[Child]", StringComparison.Ordinal) || sql.Contains("\"Child\"", StringComparison.Ordinal));
+
+			childSql.ShouldContain("IN (");
+			childSql.ShouldNotContain("VALUES");
+		}
+
 		// A strategy set by a marker on the query reaches the nested collection: it filters by its own parent's keys.
 		[Test]
 		public void Select_KeyedQuery_MarkerReachesNestedCollection(

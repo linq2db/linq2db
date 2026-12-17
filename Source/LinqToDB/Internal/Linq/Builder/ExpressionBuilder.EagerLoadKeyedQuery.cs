@@ -673,6 +673,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			MethodCallExpression?       filter       = null;
 			LambdaExpression?           filterLambda = null;
 			List<MethodCallExpression>? scopes       = null;
+			string?                     tableAlias   = null;
 			var                         current      = sequence;
 
 			while (filter == null)
@@ -704,6 +705,9 @@ namespace LinqToDB.Internal.Linq.Builder
 							(scopes ??= []).Add(call);
 						else if (!IsStatelessAboveKeyFilter(call))
 							return null;
+
+						if (call.Method.Name is nameof(Queryable.Select))
+							tableAlias ??= call.Arguments[1].UnwrapLambda().Parameters[0].Name;
 
 						current = call.Arguments[0];
 					}
@@ -762,8 +766,8 @@ namespace LinqToDB.Internal.Linq.Builder
 			detailSequence = new EagerContext(built, built.ElementType);
 
 			var detailRef       = new ContextRefExpression(typeof(IQueryable<>).MakeGenericType(detailType), detailSequence);
-			// Unnamed, so the envelope does not rename the alias the chain gave its table.
-			var detailParameter = Expression.Parameter(detailType);
+			// The filter is built first, so its parameter named the table. This replaces that name with the last Select's.
+			var detailParameter = Expression.Parameter(detailType, tableAlias);
 
 			Expression key = keyPlaceholder;
 			if (key.Type != keyType)
@@ -844,6 +848,7 @@ namespace LinqToDB.Internal.Linq.Builder
 					or nameof(LinqExtensions.FullJoin)
 					or nameof(LinqExtensions.CrossJoin)
 					or nameof(Queryable.DefaultIfEmpty)
+					or nameof(Queryable.Cast)
 					or nameof(LinqExtensions.LoadWith)
 					or nameof(LinqExtensions.ThenLoad)
 					or nameof(LinqExtensions.AsSubQuery)
