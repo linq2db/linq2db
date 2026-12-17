@@ -153,8 +153,18 @@ namespace Tests.Linq
 					.Where(d => d.CategoryId == categoryId)
 					.ToList();
 
-				row.Name     .ShouldBe(group.Where(g => g.Name != null).Select(g => g.Name).OrderBy(n => n, StringComparer.Ordinal).Last());
-				row.Timestamp.ShouldBe(group.Where(g => g.Timestamp != null).Select(g => g.Timestamp).Max());
+				var expectedName = group
+					.Where(g => g.Name != null)
+					.Select(g => g.Name)
+					.OrderBy(n => n, StringComparer.Ordinal)
+					.Last();
+				var expectedTimestamp = group
+					.Where(g => g.Timestamp != null)
+					.Select(g => g.Timestamp)
+					.Max();
+
+				row.Name     .ShouldBe(expectedName);
+				row.Timestamp.ShouldBe(expectedTimestamp);
 			}
 		}
 	}
