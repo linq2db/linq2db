@@ -360,7 +360,7 @@ namespace LinqToDB.Internal.Linq.Builder
 		{
 			var read = GetReadColumn(expression);
 
-			if (rowColumns.Contains(read) || QueryHelper.IsConstant(expression))
+			if (rowColumns.Contains(read) || QueryHelper.IsConstant(expression) || IsJoinedOnHeld(expression, rowColumns))
 				return true;
 
 			if (expression is not SqlColumn { Parent.Select.IsDistinct: true, Expression: var computed })
@@ -382,6 +382,90 @@ namespace LinqToDB.Internal.Linq.Builder
 			});
 
 			return outside == null;
+		}
+
+		// A column of a joined source that the join makes equal to a column the row holds has one value for each row.
+		static bool IsJoinedOnHeld(ISqlExpression expression, HashSet<ISqlExpression> rowColumns)
+		{
+			while (expression is SqlColumn { Parent: { HasSetOperators: false } query, Expression: var read })
+			{
+				if (read is SqlColumn { Parent: { } source } && QueryHelper.EnumerateJoins(query).FirstOrDefault(j => j.Table.Source == source) is { } join)
+					return IsEqualToHeld(join, source, read, rowColumns);
+
+				expression = read;
+			}
+
+			return false;
+		}
+
+		static bool IsEqualToHeld(SqlJoinedTable join, SelectQuery source, ISqlExpression joined, HashSet<ISqlExpression> rowColumns)
+		{
+			if (join.JoinType is not (JoinType.Inner or JoinType.Left or JoinType.CrossApply or JoinType.OuterApply))
+				return false;
+
+			var held   = new HashSet<ISqlExpression>(rowColumns.Select(GetReadSource));
+			var inside = new HashSet<ISqlTableSource>(QueryHelper.EnumerateAccessibleSources(source));
+
+			// Whether the join finds a row has to be decided by the joined source and the row alone.
+			if (join.Condition.Find(IsOutside) != null || source.Find(IsOutside) != null)
+				return false;
+
+			if (IsEqual(join.Condition))
+				return true;
+
+			// The condition of an association is in the query that is applied.
+			for (var query = source; query != null; query = query.From.Tables is [{ Joins.Count: 0, Source: SelectQuery nested }] ? nested : null)
+			{
+				if (query.HasSetOperators)
+					return false;
+
+				if (IsEqual(query.Where.SearchCondition))
+					return true;
+			}
+
+			return false;
+
+			bool IsOutside(IQueryElement element)
+			{
+				return element switch
+				{
+					SqlColumn column => column.Parent != null && !inside.Contains(column.Parent) && !held.Contains(GetReadSource(column)),
+					SqlField field   => field.Table   != null && !inside.Contains(field.Table)   && !held.Contains(field),
+					_                => false,
+				};
+			}
+
+			bool IsEqual(SqlSearchCondition condition)
+			{
+				if (condition.IsOr)
+					return false;
+
+				foreach (var predicate in condition.Predicates)
+				{
+					if (predicate is SqlSearchCondition nested && IsEqual(nested))
+						return true;
+
+					if (predicate is not SqlPredicate.ExprExpr { Operator: SqlPredicate.Operator.Equal } equal)
+						continue;
+
+					var left  = GetReadSource(QueryHelper.UnwrapNullablity(equal.Expr1));
+					var right = GetReadSource(QueryHelper.UnwrapNullablity(equal.Expr2));
+					var read  = GetReadSource(joined);
+
+					if ((ReferenceEquals(left, read) && held.Contains(right)) || (ReferenceEquals(right, read) && held.Contains(left)))
+						return true;
+				}
+
+				return false;
+			}
+		}
+
+		// The field of a table that a column reads, or the column where it reads none.
+		static ISqlExpression GetReadSource(ISqlExpression expression)
+		{
+			var read = GetReadColumn(expression);
+
+			return read is SqlColumn { Expression: SqlField field } ? field : read;
 		}
 
 		// The collection that a method of Enumerable or List<T> makes another collection from.

@@ -2378,10 +2378,7 @@ namespace Tests.Linq
 
 		// The collection is keyed by the parent's key, which equals the foreign key the row holds.
 		[Test]
-		[ActiveIssue(6581, ErrorMessage = "could not be converted to SQL")]
-		public void DistinctOfClientValueOverEagerLoadKeyedByRowForeignKey(
-			// SQLite only: the query is refused while it is built, before any provider takes part.
-			[IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		public void DistinctOfClientValueOverEagerLoadKeyedByRowForeignKey([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -2390,11 +2387,46 @@ namespace Tests.Linq
 				.Distinct()
 				.Count();
 
-			db.Child
+			var navigation = db.Child
 				.Select(c => new { c.ParentID, N = CountParity(c.Parent!.Children) })
-				.Distinct()
+				.Distinct();
+
+			AreEqual(
+				Child
+					.Select(c => new { c.ParentID, N = CountParity(c.Parent!.Children) })
+					.Distinct(),
+				navigation);
+
+			navigation
 				.Count()
 				.ShouldBe(expected);
+
+			var joined =
+				(
+					from c in db.Child
+					join p in db.Parent on c.ParentID equals p.ParentID
+					select new { c.ParentID, N = CountParity(p.Children) }
+				)
+				.Distinct();
+
+			AreEqual(
+				(
+					from c in Child
+					join p in Parent on c.ParentID equals p.ParentID
+					select new { c.ParentID, N = CountParity(p.Children) }
+				)
+				.Distinct(),
+				joined);
+
+			joined
+				.Count()
+				.ShouldBe(expected);
+
+			// Another column of the joined table is not decided by the foreign key in SQL.
+			AssertNotConverted(() => db.Child
+				.Select(c => new { c.ParentID, N = LastDigit(c.Parent!.Value1) })
+				.Distinct()
+				.ToList());
 		}
 
 		// A collection made from a loaded one in more than one step is still another object for each row.
