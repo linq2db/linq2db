@@ -486,5 +486,53 @@ namespace Tests.Linq
 		}
 
 		#endregion
+
+		#region Three values with one name merged into one parameter keep their cache check
+
+		static IQueryable<ParameterDeduplication> WhereInt1Equals(IQueryable<ParameterDeduplication> query, int value)
+		{
+			return query.Where(t => t.Int1 == value);
+		}
+
+		static IQueryable<ParameterDeduplication> WhereInt2Equals(IQueryable<ParameterDeduplication> query, int value)
+		{
+			return query.Where(t => t.Int2 == value);
+		}
+
+		static IQueryable<ParameterDeduplication> WhereIntN1Equals(IQueryable<ParameterDeduplication> query, int value)
+		{
+			return query.Where(t => t.IntN1 == value);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6696")]
+		public void ParameterReuse_ThreeFilters_SameName_CachedQueryWithDifferentValues([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[]
+			{
+				new ParameterDeduplication { Id = 1, Int1 = 2, Int2 = 2, IntN1 = 2 },
+				new ParameterDeduplication { Id = 2, Int1 = 2, Int2 = 2, IntN1 = 3 },
+			});
+
+			// The first query merges the three equal values into one parameter, the second one reuses
+			// the cached query and must notice that the third value differs.
+			var first = Query(2, 2, 2)
+				.Select(t => t.Id)
+				.ToArray();
+
+			var second = Query(2, 2, 3)
+				.Select(t => t.Id)
+				.ToArray();
+
+			first.ShouldBe([1]);
+			second.ShouldBe([2]);
+
+			IQueryable<ParameterDeduplication> Query(int x, int y, int z)
+			{
+				return WhereIntN1Equals(WhereInt2Equals(WhereInt1Equals(table, x), y), z);
+			}
+		}
+
+		#endregion
 	}
 }
