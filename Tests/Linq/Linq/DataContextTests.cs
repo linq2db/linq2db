@@ -242,6 +242,38 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6570"), NonParallelizable]
+		public void DefaultSettingsWithoutDefaultsKeepConfigurationSetInCodeEvenIfSettingsChoseIt()
+		{
+			var oldSettings      = DataConnection.DefaultSettings;
+			var oldConfiguration = DataConnection.DefaultConfiguration;
+			var oldDataProvider  = DataConnection.DefaultDataProvider;
+
+			try
+			{
+				DataConnection.DefaultSettings = new Issue6570Settings(oldSettings);
+
+				// the application names the same configuration in code: from now on it is the application's value
+				DataConnection.DefaultConfiguration = "Issue6570Second";
+
+				DataConnection.DefaultSettings = new Issue6570OtherSettings(oldSettings);
+
+				DataConnection.DefaultConfiguration.ShouldBe("Issue6570Second");
+
+				DataConnection.AddConfiguration("Issue6570Second", "Data Source=:memory:", SQLiteTools.GetDataProvider(SQLiteProvider.Microsoft));
+
+				using var db = new DataConnection();
+
+				db.ConfigurationString.ShouldBe("Issue6570Second");
+			}
+			finally
+			{
+				DataConnection.DefaultSettings      = oldSettings;
+				DataConnection.DefaultConfiguration = oldConfiguration;
+				DataConnection.DefaultDataProvider  = oldDataProvider;
+			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6570"), NonParallelizable]
 		public void DefaultSettingsWithBadProviderLeaveStateUnchanged()
 		{
 			var oldSettings      = DataConnection.DefaultSettings;

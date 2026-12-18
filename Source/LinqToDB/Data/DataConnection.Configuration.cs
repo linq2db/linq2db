@@ -494,6 +494,10 @@ namespace LinqToDB.Data
 			{
 				field              = value;
 				DefaultDataOptions = null;
+
+				// a value assigned here belongs to the application, even if it equals the one the settings chose;
+				// the DefaultSettings setter records its own choice again after it has applied the settings
+				_defaultConfigurationFromSettings = null;
 			}
 		}
 
