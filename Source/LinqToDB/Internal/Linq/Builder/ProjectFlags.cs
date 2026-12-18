@@ -9,9 +9,9 @@ namespace LinqToDB.Internal.Linq.Builder
 	/// <see cref="Expand"/> - is mutually exclusive: exactly one is set on any value reaching
 	/// <see cref="IBuildContext.MakeExpression"/>. <b>Modifiers</b> - <see cref="Keys"/>,
 	/// <see cref="MemberRoot"/>, <see cref="ForSetProjection"/>, <see cref="ForLoadWith"/>,
-	/// <see cref="RowReadLater"/> - are independent, except that
+	/// <see cref="RowReadLater"/>, <see cref="ForJoinedProjection"/> - are independent, except that
 	/// <see cref="Keys"/> only ever accompanies <see cref="SQL"/>, <see cref="Expression"/> or
-	/// <see cref="ExtractProjection"/>.
+	/// <see cref="ExtractProjection"/>, and <see cref="ForJoinedProjection"/> only <see cref="ExtractProjection"/>.
 	/// <para>
 	/// Neither split is expressible in the type system, so both are enforced by the <c>LINQ2DB0004</c> /
 	/// <c>LINQ2DB0005</c> analyzer, which derives them from <c>ExpressionBuildVisitor.GetProjectFlags</c> -
@@ -76,5 +76,9 @@ namespace LinqToDB.Internal.Linq.Builder
 		/// The columns of a row are asked for, and the row is read later, by another build.
 		/// </summary>
 		RowReadLater = 1 << 15,
+		/// <summary>
+		/// Specify that the extracted projection belongs to a joined collection, whose rows the join condition filters
+		/// </summary>
+		ForJoinedProjection = 1 << 16,
 	}
 }

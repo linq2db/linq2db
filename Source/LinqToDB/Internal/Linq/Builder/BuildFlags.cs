@@ -30,5 +30,8 @@ namespace LinqToDB.Internal.Linq.Builder
 		ForLoadWith         = 1 << 12,
 		// set while the columns of a row are built for a row that is read later, by another build
 		RowReadLater        = 1 << 13,
+		// set while the projection of a joined collection is extracted: the join condition filters its rows, so a window
+		// function or an aggregate must reach the caller as a column of the query that computes it
+		ForJoinedProjection = 1 << 14,
 	}
 }
