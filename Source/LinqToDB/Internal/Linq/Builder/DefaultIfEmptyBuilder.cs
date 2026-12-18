@@ -1,5 +1,4 @@
-﻿using System;
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.Linq;
 using System.Linq.Expressions;
 
@@ -16,7 +15,7 @@ namespace LinqToDB.Internal.Linq.Builder
 		public static bool CanBuildMethod(MethodCallExpression call)
 			=> call.IsQueryable;
 
-		static ReadOnlyCollection<Expression>? PrepareNoNullConditions(ExpressionBuilder builder, IBuildContext notNullHandlerSequence, IBuildContext sequence, IBuildContext nullabilitySequence, out bool guardsEnclosingValues)
+		static ReadOnlyCollection<Expression> PrepareNoNullConditions(ExpressionBuilder builder, IBuildContext notNullHandlerSequence, IBuildContext sequence, IBuildContext nullabilitySequence)
 		{
 			var sequenceRef     = new ContextRefExpression(sequence.ElementType, sequence);
 			var translated      = builder.BuildSqlExpression(sequence, sequenceRef);
@@ -35,42 +34,17 @@ namespace LinqToDB.Internal.Linq.Builder
 				.Cast<Expression>()
 				.ToList();
 
-			guardsEnclosingValues = true;
-
+			// Native Access does not NULL-extend this constant: the optimizer reads it there through a column of the joined
+			// source (SelectQueryOptimizerVisitor.GuardAccessOuterJoinedConstants).
 			if (notNull.Count == 0)
 			{
-				if (builder.DataContext.SqlProviderFlags.IsAccessBuggyLeftJoinConstantNullability)
-				{
-					// Native Access does not NULL-extend the constant marker below, and a nullable marker reads a matched row holding
-					// a NULL as missing. Without a non-nullable value of its own the sequence keeps the markers it always had,
-					// enclosing values included, and they guard no enclosing value.
-					guardsEnclosingValues = false;
-
-					notNull = allPlaceholders
-						.Where(p => !p.Sql.CanBeNullable(nullability))
-						.Take(1)
-						.Cast<Expression>()
-						.ToList();
-
-					if (notNull.Count == 0)
-					{
-						if (allPlaceholders.Count == 0)
-							return null;
-
-						notNull = allPlaceholders.Cast<Expression>().ToList();
-					}
-				}
-				else
-				{
-					notNull.Add(
-						SequenceHelper.CreateSpecialProperty(
-							new ContextRefExpression(notNullHandlerSequence.ElementType, notNullHandlerSequence),
-							typeof(int?),
-							DefaultIfEmptyContext.NotNullPropName
-						)
-					);
-				}
-
+				notNull.Add(
+					SequenceHelper.CreateSpecialProperty(
+						new ContextRefExpression(notNullHandlerSequence.ElementType, notNullHandlerSequence),
+						typeof(int?),
+						DefaultIfEmptyContext.NotNullPropName
+					)
+				);
 			}
 			else if (notNull.Count > 0)
 			{
@@ -166,7 +140,6 @@ namespace LinqToDB.Internal.Linq.Builder
 			readonly IBuildContext _nullabilitySequence;
 
 			ReadOnlyCollection<Expression>? _notNullConditions;
-			bool                            _guardsEnclosingValues;
 
 			public DefaultIfEmptyContext(IBuildContext? parent, IBuildContext sequence, IBuildContext nullabilitySequence, Expression? defaultValue, bool isNullValidationDisabled)
 				: base(parent, sequence, null)
@@ -183,7 +156,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			public ReadOnlyCollection<Expression> GetNotNullConditions()
 			{
-				return _notNullConditions ??= PrepareNoNullConditions(Builder, this, Sequence, _nullabilitySequence, out _guardsEnclosingValues) ?? throw new InvalidOperationException();
+				return _notNullConditions ??= PrepareNoNullConditions(Builder, this, Sequence, _nullabilitySequence);
 			}
 
 			public override Expression MakeExpression(Expression path, ProjectFlags flags)
@@ -235,16 +208,10 @@ namespace LinqToDB.Internal.Linq.Builder
 					if (expr is SqlPlaceholderExpression placeholder)
 					{
 						// A value of an enclosing source is not a column of this query, so the outer join does not
-						// NULL-extend it: it is read only when the markers say the row is there. Markers that cannot say
-						// so (see PrepareNoNullConditions) leave it as it is.
+						// NULL-extend it: it is read only when the markers say the row is there.
 						if (!ReferenceEquals(placeholder.SelectQuery, SelectQuery))
 						{
-							_notNullConditions ??= PrepareNoNullConditions(Builder, this, Sequence, _nullabilitySequence, out _guardsEnclosingValues);
-
-							if (_notNullConditions == null || !_guardsEnclosingValues)
-								return placeholder;
-
-							var notNullTest = _notNullConditions.Select(SequenceHelper.MakeNotNullCondition).Aggregate(Expression.AndAlso);
+							var notNullTest = GetNotNullConditions().Select(SequenceHelper.MakeNotNullCondition).Aggregate(Expression.AndAlso);
 
 							return Expression.Condition(notNullTest, placeholder, new DefaultValueExpression(MappingSchema, placeholder.Type, true));
 						}
@@ -263,13 +230,7 @@ namespace LinqToDB.Internal.Linq.Builder
 						return placeholder;
 					}
 
-					_notNullConditions ??= PrepareNoNullConditions(Builder, this, Sequence, _nullabilitySequence, out _guardsEnclosingValues);
-
-					if (_notNullConditions != null)
-					{
-						expr = new SqlDefaultIfEmptyExpression(expr, _notNullConditions);
-						return expr;
-					}
+					return new SqlDefaultIfEmptyExpression(expr, GetNotNullConditions());
 				}
 
 				return expr;

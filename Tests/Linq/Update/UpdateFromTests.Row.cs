@@ -914,11 +914,12 @@ namespace Tests.xUpdate
 
 		// Scalar setters that each read one column of a `let` over a FROM-less query with a correlated
 		// `Take(1).DefaultIfEmpty()`. Its own join reads the UPDATE target, so it is not lifted into SET where the provider
-		// cannot run that: Oracle 11 and Sybase then refuse the APPLY, YDB and ClickHouse the correlation, and the SAP HANA
-		// server the nested LATERAL. The SQL CE server rejects any sub-query in SET; Access rejects the UPDATE itself.
+		// cannot run that: Sybase then refuses the APPLY, YDB the correlation, ClickHouse the correlated UPDATE, and the SAP
+		// HANA server the nested LATERAL. The SQL CE server rejects any sub-query in SET; Access rejects the UPDATE itself.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6531")]
-		[ThrowsRequiredOuterJoins(TestProvName.AllOracle11, TestProvName.AllSybase)]
-		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsRequiredOuterJoins(TestProvName.AllSybase)]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
 		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "feature not supported: nested LATERAL")]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "feature not supported: nested LATERAL")]
 		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
@@ -1659,11 +1660,14 @@ namespace Tests.xUpdate
 		// The same holds for a query the UPDATE selects from: a derived table there would hide the UPDATE's target, which
 		// BasicSqlOptimizer then joins back to the source by its keys.
 		// Access (ODBC, OleDb) rejects the subqueries in SET. The first `let` is the shape of #6531, so it is not lifted into SET where
-		// the provider cannot run that: Oracle 11 and Sybase then refuse the APPLY, YDB and ClickHouse the correlation, and the SAP
-		// HANA server the nested LATERAL. The SQL CE server rejects any sub-query in SET.
+		// the provider cannot run that: Sybase then refuses the APPLY, YDB the correlation, ClickHouse the correlated UPDATE, and the
+		// SAP HANA server the nested LATERAL. The SQL CE server rejects any sub-query in SET. On Oracle 11 the second UPDATE runs
+		// over a LEFT JOIN and writes NULL for the target it does not match.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
-		[ThrowsRequiredOuterJoins(TestProvName.AllOracle11, TestProvName.AllSybase)]
-		[ThrowsRequiresCorrelatedSubquery]
+		[ActiveIssue(6421, Configurations = [TestProvName.AllOracle11], ErrorMessage = "ORA-01407")]
+		[ThrowsRequiredOuterJoins(TestProvName.AllSybase)]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
 		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "feature not supported: nested LATERAL")]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "feature not supported: nested LATERAL")]
 		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
@@ -1697,8 +1701,9 @@ namespace Tests.xUpdate
 
 				query.Update(x => x.t, x => new UpdateRowDupTarget { Fatal = x.r.Fatal, Skip = x.r.Skip, Message = x.r.Message });
 
-				// Informix is not measured, rows only
-				if (!context.IsAnyOf(TestProvName.AllInformix))
+				// Informix is not measured, rows only. Oracle 11 has no APPLY: the limited source becomes a ROW_NUMBER join, and the
+				// UPDATE over that join reads its target back by key.
+				if (!context.IsAnyOf(TestProvName.AllInformix, TestProvName.AllOracle11))
 					LastQuery!.ShouldNotContain("EXISTS");
 
 				DumpDupTargets(targets)
@@ -1724,7 +1729,7 @@ namespace Tests.xUpdate
 
 				query.Update(x => x.t, x => new UpdateRowDupTarget { Fatal = x.r.Fatal, Message = x.r.Message });
 
-				if (!context.IsAnyOf(TestProvName.AllInformix))
+				if (!context.IsAnyOf(TestProvName.AllInformix, TestProvName.AllOracle11))
 					LastQuery!.ShouldNotContain("EXISTS");
 
 				DumpDupTargets(targets)
