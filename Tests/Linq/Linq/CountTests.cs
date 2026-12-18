@@ -714,10 +714,8 @@ namespace Tests.Linq
 
 		static bool IsBigChildId(int? id) => id > 20;
 
-		[ActiveIssue(6169, ErrorTypeName = "System.ArgumentException", ErrorMessage = "must be reducible node",
-			Details = "A client-only predicate in a correlated Count() leaves a ContextRefExpression in the client aggregate lambda; client-side, measured on every local provider")]
-		[ActiveIssue(6169, Configuration = TestProvName.AllYdb, SkipForLinqService = true, ErrorTypeName = "Ydb.Sdk.Ado.YdbException", ErrorMessage = "Transaction is broken",
-			Details = "YDB's reader disposal masks the ArgumentException raised with the reader open; measured on YDB")]
+		[ActiveIssue(6169, ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "could not be converted to SQL.",
+			Details = "A client-only predicate in a correlated Count() needs the aggregate evaluated on the client, which is refused while the query is built; measured on every provider")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6169")]
 		public void CorrelatedCountWithClientOnlyPredicate([DataSources(true)] string context)
 		{
