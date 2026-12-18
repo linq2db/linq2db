@@ -419,6 +419,12 @@ namespace Tests.Linq
 		{
 			var data = WindowFunctionTestEntity.Seed();
 
+			// Ties among the values and among the NULLs: an extra sort key that split a peer group would show.
+			foreach (var item in data)
+			{
+				item.NullableIntValue = item.CategoryId == 2 ? null : item.CategoryId;
+			}
+
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(data);
 
@@ -428,7 +434,7 @@ namespace Tests.Linq
 				{
 					t.Id,
 					Preceding = Sql.Window.Sum(t.IntValue, w => w
-						.OrderBy(t.NullableDoubleValue, Sql.NullsPosition.Last)
+						.OrderBy(t.NullableIntValue, Sql.NullsPosition.Last)
 						.GroupsBetween
 						.ValuePreceding(1)
 						.And
@@ -439,7 +445,7 @@ namespace Tests.Linq
 			{
 				var entity = data.Single(d => d.Id == row.Id);
 
-				row.Preceding.ShouldBe(ExpectedGroupsFrameSum(data, entity, d => (d.NullableDoubleValue == null, d.NullableDoubleValue ?? 0), 1, 0));
+				row.Preceding.ShouldBe(ExpectedGroupsFrameSum(data, entity, d => (d.NullableIntValue == null, d.NullableIntValue ?? 0), 1, 0));
 			}
 		}
 
