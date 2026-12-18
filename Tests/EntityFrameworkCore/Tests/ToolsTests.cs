@@ -989,5 +989,113 @@ namespace LinqToDB.EntityFrameworkCore.Tests
 			var result = allQuery.ToArray();
 		}
 #endif
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6345")]
+		public void TestAddDaysOnClientValue([EFIncludeDataSources(ProviderName.SQLiteMS)] string provider)
+		{
+			using var ctx = CreateContext(provider);
+
+			DateTime? end = new DateTime(1996, 7, 10);
+
+			var expected = ctx.Orders
+				.AsEnumerable()
+				.Count(o => o.OrderDate < end.Value.AddDays(1));
+
+			var actual = ctx.Orders
+				.ToLinqToDB()
+				.Count(o => o.OrderDate < end.Value.AddDays(1));
+
+			expected.ShouldBeGreaterThan(0);
+			actual.ShouldBe(expected);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6345")]
+		public void TestAddDaysOnColumn([EFIncludeDataSources(ProviderName.SQLiteMS)] string provider)
+		{
+			using var ctx = CreateContext(provider);
+
+			var end = new DateTime(1996, 7, 10);
+
+			var expected = ctx.Orders
+				.AsEnumerable()
+				.Count(o => o.OrderDate!.Value.AddDays(1) < end);
+
+			var actual = ctx.Orders
+				.ToLinqToDB()
+				.Count(o => o.OrderDate!.Value.AddDays(1) < end);
+
+			expected.ShouldBeGreaterThan(0);
+			actual.ShouldBe(expected);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6345")]
+		public void TestStringLength([EFIncludeDataSources(ProviderName.SQLiteMS)] string provider)
+		{
+			using var ctx = CreateContext(provider);
+
+			var expected = ctx.Orders
+				.AsEnumerable()
+				.Count(o => o.ShipName!.Length > 20);
+
+			var actual = ctx.Orders
+				.ToLinqToDB()
+				.Count(o => o.ShipName!.Length > 20);
+
+			expected.ShouldBeGreaterThan(0);
+			actual.ShouldBe(expected);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6345")]
+		public void TestToUnixTimeSeconds([EFIncludeDataSources(ProviderName.SQLiteMS)] string provider)
+		{
+			using var ctx = CreateContext(provider);
+
+			var date = new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
+			var actual = ctx.Orders
+				.ToLinqToDB()
+				.Select(o => date.ToUnixTimeSeconds())
+				.First();
+
+			actual.ShouldBe(1577836800L);
+		}
+
+		// SQL Server translations of these members contain constants added by EF Core translators; the mapping
+		// must not lose them (NULL) or bind them to the instance placeholder. The context doesn't connect.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6345")]
+		public void TestSqlServerTranslationTemplates()
+		{
+			using var ctx = new SQLServerNorthwindContext(
+				new DbContextOptionsBuilder<NorthwindContextBase>()
+					.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
+					.UseSqlServer("Server=.;Database=Issue6345;Integrated Security=SSPI;TrustServerCertificate=true")
+					.Options);
+
+			var reader = LinqToDBForEFTools.GetMetadataReader(ctx.Model, ctx)!;
+
+			string[] GetTemplates(Type type, System.Reflection.MemberInfo member)
+			{
+				return reader
+					.GetAttributes(type, member)
+					.OfType<Sql.ExpressionAttribute>()
+					.Select(a => a.Expression!)
+					.ToArray();
+			}
+
+			var addDays           = GetTemplates(typeof(DateTime), typeof(DateTime).GetMethod(nameof(DateTime.AddDays))!);
+			var length            = GetTemplates(typeof(string), typeof(string).GetProperty(nameof(string.Length))!);
+			var toUnixTimeSeconds = GetTemplates(typeof(DateTimeOffset), typeof(DateTimeOffset).GetMethod(nameof(DateTimeOffset.ToUnixTimeSeconds))!);
+
+			using (Assert.EnterMultipleScope())
+			{
+				// translations contain constants/casts, which cannot be represented in template, so no attribute is produced
+				Assert.That(addDays,           Is.Empty);
+				Assert.That(length,            Is.Empty);
+				Assert.That(toUnixTimeSeconds, Is.Empty);
+
+				// control: translation without translator-added parts is still mapped
+				Assert.That(GetTemplates(typeof(string), typeof(string).GetMethod(nameof(string.ToUpper), Type.EmptyTypes)!), Is.EqualTo(new[] { "UPPER({0})" }));
+			}
+		}
 	}
 }
