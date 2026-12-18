@@ -3732,7 +3732,7 @@ namespace Tests.Linq
 				};
 		}
 
-		[Test]
+		[Test, QueryCacheTest]
 		public void PivotsProductionShapeIntoUserType([DataSources] string context)
 		{
 			using var db      = GetDataContext(context);
