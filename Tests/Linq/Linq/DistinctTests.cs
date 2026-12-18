@@ -2399,10 +2399,7 @@ namespace Tests.Linq
 
 		// A collection made from a loaded one in more than one step is still another object for each row.
 		[Test]
-		[ActiveIssue(6581, ErrorMessage = "could not be converted to SQL")]
-		public void DistinctCountOfCollectionsChainedFromEagerLoad(
-			// SQLite only: the query is refused while it is built, before any provider takes part.
-			[IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		public void DistinctCountOfCollectionsChainedFromEagerLoad([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -2423,6 +2420,141 @@ namespace Tests.Linq
 				.Distinct()
 				.Count()
 				.ShouldBe(Parent.Count());
+		}
+
+		// A method of the loaded list, or a conversion of it, makes such a collection as a method of Enumerable does.
+		[Test]
+		public void DistinctOfCollectionsMadeByListMethodOrCast([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var arrays = db.Parent
+				.Select(p => new { p.Value1, Kids = p.Children.ToArray() })
+				.Distinct()
+				.ToList();
+
+			arrays.Count.ShouldBe(Parent.Count());
+			arrays.Sum(r => r.Kids.Length).ShouldBe(Child.Count());
+
+			var readOnly = db.Parent
+				.Select(p => new { p.Value1, Kids = p.Children.AsReadOnly() })
+				.Distinct()
+				.ToList();
+
+			readOnly.Count.ShouldBe(Parent.Count());
+			readOnly.Sum(r => r.Kids.Count).ShouldBe(Child.Count());
+
+			var cast = db.Parent
+				.Select(p => new { p.Value1, Kids = ((IEnumerable<Child>)p.Children).ToList() })
+				.Distinct()
+				.ToList();
+
+			cast.Count.ShouldBe(Parent.Count());
+			cast.Sum(r => r.Kids.Count).ShouldBe(Child.Count());
+		}
+
+		[Test]
+		public void DistinctOfNullCheckedCollection([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var lists = db.Parent
+				.Select(p => new { p.ParentID, Kids = p.Children == null ? null : p.Children.ToList() })
+				.Distinct();
+
+			lists.Count().ShouldBe(Parent.Count());
+			lists.ToList().Sum(r => r.Kids?.Count ?? 0).ShouldBe(Child.Count());
+
+			AreEqual(
+				Parent
+					.Select(p => new { p.ParentID, N = p.Children == null ? 0 : CountParity(p.Children) })
+					.Distinct(),
+				db.Parent
+					.Select(p => new { p.ParentID, N = p.Children == null ? 0 : CountParity(p.Children) })
+					.Distinct());
+		}
+
+		static int Twice(int value) => value * 2;
+
+		static int Plus(int value, int add) => value + add;
+
+		// What is computed in SQL from columns the row holds has one value for each row.
+		[Test]
+		public void DistinctOfClientValueOverColumnExpression([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var arithmetic = db.Parent
+				.Select(p => new { p.ParentID, N = Twice(p.ParentID + 1) })
+				.Distinct();
+
+			AssertQuery(arithmetic);
+
+			arithmetic
+				.Count()
+				.ShouldBe(Parent.Count());
+
+			var coalesce = db.Parent
+				.Select(p => new { p.Value1, N = Twice(p.Value1 ?? -1) })
+				.Distinct();
+
+			AssertQuery(coalesce);
+
+			coalesce
+				.Count()
+				.ShouldBe(Parent.Select(p => p.Value1).Distinct().Count());
+
+			AssertNotConverted(() => db.Child
+				.Select(c => new { c.ParentID, N = Twice(c.ParentID * c.ChildID) })
+				.Distinct()
+				.ToList());
+		}
+
+		// A constant or a variable does not tell two rows apart, so it is not a DISTINCT column.
+		[Test]
+		public void DistinctOfClientValueWithConstantArgument([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var add = 3;
+
+			var constant = db.Parent
+				.Select(p => new { p.ParentID, N = Plus(p.ParentID, 5) })
+				.Distinct();
+
+			AssertQuery(constant);
+
+			constant
+				.EnumQueries()
+				.Single(q => q.Select.IsDistinct)
+				.Select.Columns.Count.ShouldBe(1);
+
+			var variable = db.Parent
+				.Select(p => new { p.ParentID, N = Plus(p.ParentID, add) })
+				.Distinct();
+
+			AssertQuery(variable);
+
+			variable
+				.EnumQueries()
+				.Single(q => q.Select.IsDistinct)
+				.Select.Columns.Count.ShouldBe(1);
+		}
+
+		[Test]
+		public void DistinctCountOfConditionalSelectsTestOnce([DataSources(false)] string context)
+		{
+			using var db = GetDataConnection(context);
+
+			db.Parent
+				.Select(p => new { p.ParentID, N = p.Value1 == null ? 0 : Twice(p.ParentID) })
+				.Distinct()
+				.Count()
+				.ShouldBe(Parent.Count());
+
+			var sql = db.LastQuery!;
+
+			(sql.Length - sql.Replace("IS NULL", "").Length).ShouldBe("IS NULL".Length, sql);
 		}
 
 		[Test]

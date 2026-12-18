@@ -275,17 +275,14 @@ namespace LinqToDB.Internal.Linq.Builder
 						?? WalkRow(builder, listInit.Initializers.SelectMany(i => i.Arguments), rowColumns, collect);
 
 				// A collection made from a loaded one is another object for each row, as the loaded one is.
-				case MethodCallExpression { Object: null, Arguments: [SqlAdjustTypeExpression { Expression: NewArrayExpression } loaded, ..] } call
-					when call.Method.DeclaringType == typeof(Enumerable)
-						&& call.Type != typeof(string)
-						&& typeof(IEnumerable).IsAssignableFrom(call.Type):
+				case MethodCallExpression call when GetCollectionSource(call) is { } source && IsLoadedCollection(source):
 				{
-					if (WalkRow(builder, loaded, rowColumns, collect) is { } found)
+					if (WalkRow(builder, source, rowColumns, collect) is { } found)
 						return found;
 
-					foreach (var argument in call.Arguments.Skip(1))
+					foreach (var argument in call.Arguments)
 					{
-						if (FindOutsideRow(argument, rowColumns, collect) is { } outside)
+						if (argument != source && FindOutsideRow(argument, rowColumns, collect) is { } outside)
 							return outside;
 					}
 
@@ -327,7 +324,7 @@ namespace LinqToDB.Internal.Linq.Builder
 					=> WalkTest(builder, unary.Operand, rowColumns, compared),
 
 				SqlPlaceholderExpression placeholder
-					=> !compared || rowColumns == null || rowColumns.Contains(GetReadColumn(placeholder.Sql)) || QueryHelper.IsConstant(placeholder.Sql) ? null : test,
+					=> !compared || rowColumns == null || IsHeld(placeholder.Sql, rowColumns) ? null : test,
 
 				_ => WalkRow(builder, test, rowColumns ?? [], collect: false),
 			};
@@ -348,14 +345,68 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			expression.Visit(e =>
 			{
-				if (e is SqlPlaceholderExpression placeholder && !rowColumns.Contains(GetReadColumn(placeholder.Sql)) && !QueryHelper.IsConstant(placeholder.Sql))
+				if (e is SqlPlaceholderExpression placeholder && !IsHeld(placeholder.Sql, rowColumns))
 					found = true;
 
 				return !found;
 			});
 
-			// A value that reads no column, or a column of a constant, is the same for every row.
 			return found ? expression : null;
+		}
+
+		// A constant is the same for every row, and what the DISTINCT is computed over from columns the row holds, such as
+		// p.ParentID + 1, has one value for each row.
+		static bool IsHeld(ISqlExpression expression, HashSet<ISqlExpression> rowColumns)
+		{
+			var read = GetReadColumn(expression);
+
+			if (rowColumns.Contains(read) || QueryHelper.IsConstant(expression))
+				return true;
+
+			if (expression is not SqlColumn { Parent.Select.IsDistinct: true, Expression: var computed })
+				return false;
+
+			// The DISTINCT query selects from the query its row is put together in.
+			if (computed is SqlColumn { Parent.HasSetOperators: false, Expression: var nested })
+				computed = nested;
+
+			if (computed is SqlColumn or SqlField || QueryHelper.ContainsAggregationOrWindowFunction(computed))
+				return false;
+
+			var outside = computed.Find(rowColumns, static (rowColumns, e) => e switch
+			{
+				SelectQuery                                     => true,
+				SqlParameterizedExpressionBase { IsPure: false } => true,
+				SqlColumn or SqlField                           => !rowColumns.Contains(GetReadColumn((ISqlExpression)e)),
+				_                                               => false,
+			});
+
+			return outside == null;
+		}
+
+		// The collection that a method of Enumerable or List<T> makes another collection from.
+		static Expression? GetCollectionSource(MethodCallExpression call)
+		{
+			if (call.Type == typeof(string) || !typeof(IEnumerable).IsAssignableFrom(call.Type))
+				return null;
+
+			if (call.Object != null)
+				return call.Object.Type.IsGenericType && call.Object.Type.GetGenericTypeDefinition() == typeof(List<>) ? call.Object : null;
+
+			return call.Method.DeclaringType == typeof(Enumerable) && call.Arguments.Count > 0 ? call.Arguments[0] : null;
+		}
+
+		// An eager load or a group, standing as its keys, under any conversions and such methods.
+		static bool IsLoadedCollection(Expression expression)
+		{
+			return expression switch
+			{
+				SqlAdjustTypeExpression { Expression: NewArrayExpression }                                        => true,
+				SqlAdjustTypeExpression or SqlGenericConstructorExpression                                        => typeof(IGrouping<,>).IsSameOrParentOf(expression.Type),
+				UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.TypeAs, Method: null } unary => IsLoadedCollection(unary.Operand),
+				MethodCallExpression call                                                                         => GetCollectionSource(call) is { } source && IsLoadedCollection(source),
+				_                                                                                                 => false,
+			};
 		}
 
 		// Two columns can read the same column of a nested query, as the key of a group does, read on its own and with the

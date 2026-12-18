@@ -3322,7 +3322,9 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (Builder.PreferServerSide(node, false))
 				return false;
 
-			return _buildPurpose is BuildPurpose.Sql || (_buildPurpose is BuildPurpose.Expression && _buildFlags.HasFlag(BuildFlags.ForSetProjection));
+			// A value that reads no column does not tell two rows of a DISTINCT apart, so it is not a column there.
+			return _buildPurpose is BuildPurpose.Sql
+				|| (_buildPurpose is BuildPurpose.Expression && _buildFlags.HasFlag(BuildFlags.ForSetProjection) && !_buildFlags.HasFlag(BuildFlags.RowReadLater));
 		}
 
 		public bool HandleValue(Expression node, [NotNullWhen(true)] out Expression? translated)
@@ -3727,7 +3729,10 @@ namespace LinqToDB.Internal.Linq.Builder
 					// Small tuning of final Expression generation
 					//
 					if (node.Left.IsNullValue || node.Right.IsNullValue)
-						shouldSkipSqlConversion = true;
+					{
+						// In a DISTINCT row the null test of a column is a column: left to the client, it would read the column.
+						shouldSkipSqlConversion = !(_buildFlags.HasFlag(BuildFlags.RowReadLater) && MappingSchema.IsScalarType((node.Left.IsNullValue ? node.Right : node.Left).Type));
+					}
 					else if (SequenceHelper.IsSpecialProperty(node.Left, out _, out _) || SequenceHelper.IsSpecialProperty(node.Right, out _, out _))
 						shouldSkipSqlConversion = true;
 					// A row of a set is not the final projection: left to the client, the comparison would make a column of its operand.
