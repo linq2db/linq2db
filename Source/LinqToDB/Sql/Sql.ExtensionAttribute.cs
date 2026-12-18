@@ -686,7 +686,19 @@ namespace LinqToDB
 								{
 									sqlExpressions = new Expression[arrayInit.Expressions.Count];
 									for (var j = 0; j < sqlExpressions.Length; j++)
-										sqlExpressions[j] = converter(context, arrayInit.Expressions[j], descriptor, inlineParameters);
+									{
+										var element           = arrayInit.Expressions[j];
+										var elementDescriptor = descriptor;
+
+										// the same type check as for a single argument: the descriptor found for T[] (an array column)
+										// must not convert and type each element of an inline array like the whole column
+										if (elementDescriptor != null && elementDescriptor.MemberType != element.Type && !(elementDescriptor.MemberType.IsAssignableFrom(element.Type) || element.Type.IsAssignableFrom(elementDescriptor.MemberType)))
+										{
+											elementDescriptor = null;
+										}
+
+										sqlExpressions[j] = converter(context, element, elementDescriptor, inlineParameters);
+									}
 								}
 								else
 								{
@@ -706,6 +718,9 @@ namespace LinqToDB
 									descriptor = sqlExpressions.OfType<SqlPlaceholderExpression>().Select(p => QueryHelper.GetColumnDescriptor(p.Sql)).FirstOrDefault(static d => d != null);
 									if (descriptor != null)
 									{
+										if (elementType.ContainsGenericParameters)
+											descriptorMapping.TryAdd(elementType, descriptor);
+
 										foreach (var (template, _) in TypeHelper.EnumTypeRemapping(elementType, argElementType, templateGenericArguments))
 										{
 											descriptorMapping.TryAdd(template, descriptor);
