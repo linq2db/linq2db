@@ -10,6 +10,7 @@ using System.Transactions;
 
 using LinqToDB;
 using LinqToDB.Async;
+using LinqToDB.Configuration;
 using LinqToDB.Data;
 using LinqToDB.DataProvider;
 using LinqToDB.DataProvider.DB2;
@@ -25,6 +26,8 @@ using LinqToDB.Remote;
 using Microsoft.Extensions.DependencyInjection;
 
 using NUnit.Framework;
+
+using Shouldly;
 
 using Tests.Model;
 
@@ -59,6 +62,59 @@ namespace Tests.Data
 				Assert.That(conn.ConfigurationString, Is.EqualTo(DataConnection.DefaultConfiguration));
 			}
 		}
+
+#if !NETFRAMEWORK
+		sealed class CodeSettings : ILinqToDBSettings
+		{
+			public IEnumerable<IDataProviderSettings>     DataProviders        => [];
+			public string?                                DefaultConfiguration => "Second";
+			public string?                                DefaultDataProvider  => null;
+			public IEnumerable<IConnectionStringSettings> ConnectionStrings    =>
+			[
+				new CodeConnectionString("First",  "Data Source=first.db"),
+				new CodeConnectionString("Second", "Data Source=second.db"),
+			];
+		}
+
+		sealed class CodeConnectionString(string name, string connectionString) : IConnectionStringSettings
+		{
+			public string  ConnectionString => connectionString;
+			public string  Name             => name;
+			public string? ProviderName     => LinqToDB.ProviderName.SQLiteMS;
+			public bool    IsGlobal         => false;
+		}
+
+		// NonParallelizable: replaces the process-global DataConnection.DefaultSettings / DefaultConfiguration (restored in finally).
+		// Not built for .NET Framework: there DefaultSettings reset would drop the connection strings the test configuration registers one by one.
+		[ActiveIssue(6570, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}\"Second\"{1}but was",
+			Details = "DefaultSettings assigned in code does not apply its DefaultConfiguration; the first connection string wins. Provider-independent.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6570"), NonParallelizable]
+		public void DefaultSettingsDefaultConfigurationIsApplied()
+		{
+			var oldSettings      = DataConnection.DefaultSettings;
+			var oldConfiguration = DataConnection.DefaultConfiguration;
+			var oldProvider      = DataConnection.DefaultDataProvider;
+
+			try
+			{
+				// as in a fresh process: no default configuration yet
+				DataConnection.DefaultConfiguration = null;
+				DataConnection.DefaultSettings      = new CodeSettings();
+
+				DataConnection.DefaultConfiguration.ShouldBe("Second");
+
+				using var db = new DataConnection();
+
+				db.ConfigurationString.ShouldBe("Second");
+			}
+			finally
+			{
+				DataConnection.DefaultSettings      = oldSettings;
+				DataConnection.DefaultConfiguration = oldConfiguration;
+				DataConnection.DefaultDataProvider  = oldProvider;
+			}
+		}
+#endif
 
 		[Test]
 		public void Test3([IncludeDataSources(
