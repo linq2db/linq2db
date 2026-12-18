@@ -103,5 +103,12 @@ namespace LinqToDB.Internal.Linq.Builder
 			return flags.HasFlag(ProjectFlags.ForSetProjection);
 		}
 
+		[DebuggerStepThrough]
+		[MethodImpl(MethodImplOptions.AggressiveInlining)]
+		public static bool IsForJoinedProjection(this ProjectFlags flags)
+		{
+			return flags.HasFlag(ProjectFlags.ForJoinedProjection);
+		}
+
 	}
 }
