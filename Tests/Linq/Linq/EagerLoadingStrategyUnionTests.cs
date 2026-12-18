@@ -5246,10 +5246,9 @@ namespace Tests.Linq
 		}
 
 		// Native Access fails on the KeyedQuery fallback of a correlated collection: "Query input must contain at least one table or query".
-		// Firebird 2.5 has no window functions, so it falls back to KeyedQuery like the providers without CTEs.
 		[Test]
 		public void CteUnion_DistinctChildProjectionOverComputedMember(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context,
+			[DataSources(true, TestProvName.AllNativeAccess)] string context,
 			[Values(EagerLoadingStrategy.CteUnion, EagerLoadingStrategy.Default)] EagerLoadingStrategy strategy)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
@@ -5301,12 +5300,11 @@ namespace Tests.Linq
 			}
 		}
 
-		// Firebird 2.5 has no window functions, so it falls back to KeyedQuery like the providers without CTEs.
 		// The nested select reads a column of the child row, so CteUnion builds it as a correlated subquery.
 		[Test]
 		[ThrowsRequiresCorrelatedSubquery]
 		public void CteUnion_NestedSelectInChildProjection(
-			[DataSources(true, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true)] string context)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
 
@@ -5348,6 +5346,113 @@ namespace Tests.Linq
 			}
 		}
 
+		// Three levels: the third-level collection is keyed by a computed member of the second-level projection,
+		// and the second-level projection does not select that member.
+		// Without CTEs the union strategy falls back to KeyedQuery, which reads the child key from the child
+		// projection and fails on these (https://github.com/linq2db/linq2db/issues/6542).
+		// Native Access fails on the KeyedQuery fallback of a correlated collection: "Query input must contain at least one table or query".
+		[ActiveIssue(6542, Configurations = [TestProvName.AllAccess, TestProvName.AllSqlCe, TestProvName.AllSybase, TestProvName.AllMySql57], ErrorType = typeof(ArgumentException), ErrorMessage = "is not defined for type")]
+		[Test]
+		public void CteUnion_ThirdLevelKeyedByComputedMemberNotProjected(
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
+
+			var result = db.Parent
+				.Where(p => p.ParentID <= 3)
+				.Select(p => new
+				{
+					p.ParentID,
+					Children = db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Select(c => new
+						{
+							c.ChildID,
+							GrandChildren = db.GrandChild
+								.Where(g => g.ChildID == c.ChildID)
+								.Select(g => new { g.GrandChildID, K = g.GrandChildID % 10 })
+								.Select(x => new
+								{
+									x.GrandChildID,
+									Siblings = db.Child
+										.Where(s => s.ParentID == x.K)
+										.Select(s => s.ChildID)
+										.ToList(),
+								})
+								.ToList(),
+						})
+						.ToList(),
+				})
+				.ToList()
+				.OrderBy(r => r.ParentID)
+				.ToList();
+
+			var expected = Parent
+				.Where(p => p.ParentID <= 3)
+				.OrderBy(p => p.ParentID)
+				.Select(p => new
+				{
+					p.ParentID,
+					Children = Child
+						.Where(c => c.ParentID == p.ParentID)
+						.OrderBy(c => c.ChildID)
+						.Select(c => new
+						{
+							c.ChildID,
+							GrandChildren = GrandChild
+								.Where(g => g.ChildID == c.ChildID)
+								.OrderBy(g => g.GrandChildID)
+								.Select(g => new
+								{
+									g.GrandChildID,
+									Siblings = Child
+										.Where(s => s.ParentID == g.GrandChildID % 10)
+										.Select(s => s.ChildID)
+										.OrderBy(id => id)
+										.ToList(),
+								})
+								.ToList(),
+						})
+						.ToList(),
+				})
+				.ToList();
+
+			result
+				.Select(r => r.ParentID)
+				.ShouldBe(expected.Select(r => r.ParentID));
+
+			for (var i = 0; i < result.Count; i++)
+			{
+				var actualChildren   = result[i].Children
+					.OrderBy(c => c.ChildID)
+					.ToList();
+				var expectedChildren = expected[i].Children;
+
+				actualChildren
+					.Select(c => c.ChildID)
+					.ShouldBe(expectedChildren.Select(c => c.ChildID));
+
+				for (var j = 0; j < actualChildren.Count; j++)
+				{
+					var actualGrandChildren = actualChildren[j].GrandChildren
+						.OrderBy(g => g.GrandChildID)
+						.ToList();
+					var expectedGrandChildren = expectedChildren[j].GrandChildren;
+
+					actualGrandChildren
+						.Select(g => g.GrandChildID)
+						.ShouldBe(expectedGrandChildren.Select(g => g.GrandChildID));
+
+					for (var k = 0; k < actualGrandChildren.Count; k++)
+					{
+						actualGrandChildren[k].Siblings
+							.OrderBy(id => id)
+							.ShouldBe(expectedGrandChildren[k].Siblings);
+					}
+				}
+			}
+		}
+
 		static void AssertWindowKeyed(
 			IEnumerable<(int ParentID, long Value, int[] Children)> result,
 			IEnumerable<(int ParentID, long Value, int[] Children)> expected)
@@ -5364,7 +5469,8 @@ namespace Tests.Linq
 				.ShouldBe(expectedList.Select(r => (r.ParentID, r.Value)));
 
 			for (var i = 0; i < actualList.Count; i++)
-				actualList[i].Children.ShouldBe(expectedList[i].Children);
+				actualList[i].Children
+					.ShouldBe(expectedList[i].Children);
 		}
 
 		[Test]
@@ -5388,11 +5494,16 @@ namespace Tests.Linq
 
 			var result = query.ToList();
 
+			// Sql.Window.* is server-side only, so AssertQuery cannot build the expected side.
 			var expected = Parent
 				.OrderBy(p => p.ParentID)
 				.Select((p, i) => new { p.ParentID, Rn = i + 1L })
 				.Where(r => r.Rn <= 3)
-				.Select(r => (r.ParentID, r.Rn, Child.Where(c => c.ParentID == (keyByWindow ? r.Rn : r.ParentID)).Select(c => c.ChildID).OrderBy(id => id).ToArray()));
+				.Select(r => (r.ParentID, r.Rn, Child
+					.Where(c => c.ParentID == (keyByWindow ? r.Rn : r.ParentID))
+					.Select(c => c.ChildID)
+					.OrderBy(id => id)
+					.ToArray()));
 
 			AssertWindowKeyed(result.Select(r => (r.ParentID, r.Rn, r.Children.ToArray())), expected);
 		}
@@ -5419,11 +5530,16 @@ namespace Tests.Linq
 
 			var result = query.ToList();
 
+			// Sql.Window.* is server-side only, so AssertQuery cannot build the expected side.
 			var expected = Parent
 				.OrderByDescending(p => p.ParentID)
 				.Select((p, i) => new { p.ParentID, Rn = i + 1L })
 				.Where(r => r.Rn <= 3)
-				.Select(r => (r.ParentID, r.Rn, Child.Where(c => c.ParentID == (keyByWindow ? r.Rn : r.ParentID)).Select(c => c.ChildID).OrderBy(id => id).ToArray()))
+				.Select(r => (r.ParentID, r.Rn, Child
+					.Where(c => c.ParentID == (keyByWindow ? r.Rn : r.ParentID))
+					.Select(c => c.ChildID)
+					.OrderBy(id => id)
+					.ToArray()))
 				.ToList();
 
 			result
@@ -5465,6 +5581,7 @@ namespace Tests.Linq
 				.OrderBy(r => r.ParentID)
 				.ToList();
 
+			// Sql.Window.* is server-side only, so AssertQuery cannot build the expected side.
 			var numbered = Child
 				.OrderBy(c => c.ChildID)
 				.Select((c, i) => new { c.ParentID, c.ChildID, Rn = i + 1L })
@@ -5508,7 +5625,10 @@ namespace Tests.Linq
 					.ShouldBe(expectedChildren.Select(c => (c.ChildID, c.Rn)));
 
 				for (var j = 0; j < actualChildren.Count; j++)
-					actualChildren[j].GrandChildren.ShouldBe(expectedChildren[j].GrandChildren);
+				{
+					actualChildren[j].GrandChildren
+						.ShouldBe(expectedChildren[j].GrandChildren);
+				}
 			}
 		}
 
@@ -5534,9 +5654,14 @@ namespace Tests.Linq
 
 			var result = query.ToList();
 
+			// Sql.Window.* is server-side only, so AssertQuery cannot build the expected side.
 			var expected = Parent
 				.Select(p => new { p.ParentID, Rank = 1L + Parent.Count(o => Bucket(o.ParentID) < Bucket(p.ParentID)) })
-				.Select(r => (r.ParentID, r.Rank, Child.Where(c => c.ParentID == (keyByWindow ? r.Rank : r.ParentID)).Select(c => c.ChildID).OrderBy(id => id).ToArray()));
+				.Select(r => (r.ParentID, r.Rank, Child
+					.Where(c => c.ParentID == (keyByWindow ? r.Rank : r.ParentID))
+					.Select(c => c.ChildID)
+					.OrderBy(id => id)
+					.ToArray()));
 
 			AssertWindowKeyed(result.Select(r => (r.ParentID, r.Rank, r.Children.ToArray())), expected);
 
@@ -5568,19 +5693,23 @@ namespace Tests.Linq
 
 			var result = query.ToList();
 
+			// Sql.Window.* is server-side only, so AssertQuery cannot build the expected side.
 			var expected = Parent
-				.Select(p => new { p.ParentID, Total = Parent.Where(o => o.ParentID <= p.ParentID).Sum(o => o.ParentID) })
+				.Select(p => new
+				{
+					p.ParentID,
+					Total = Parent
+						.Where(o => o.ParentID <= p.ParentID)
+						.Sum(o => o.ParentID),
+				})
 				.Where(r => r.Total <= 10)
-				.Select(r => (r.ParentID, (long)r.Total, Child.Where(c => c.ParentID == (keyByWindow ? r.Total : r.ParentID)).Select(c => c.ChildID).OrderBy(id => id).ToArray()));
+				.Select(r => (r.ParentID, (long)r.Total, Child
+					.Where(c => c.ParentID == (keyByWindow ? r.Total : r.ParentID))
+					.Select(c => c.ChildID)
+					.OrderBy(id => id)
+					.ToArray()));
 
 			AssertWindowKeyed(result.Select(r => (r.ParentID, (long)r.Total, r.Children.ToArray())), expected);
-		}
-
-		[Table]
-		sealed class NullKeyParent
-		{
-			[Column, PrimaryKey] public int  Id  { get; set; }
-			[Column]             public int? Key { get; set; }
 		}
 
 		[Table]
@@ -5602,13 +5731,6 @@ namespace Tests.Linq
 		{
 			[Column, PrimaryKey]  public int     Id         { get; set; }
 			[Column(Length = 10)] public string? ParentCode { get; set; }
-		}
-
-		[Table]
-		sealed class NullKeyIntChild
-		{
-			[Column, PrimaryKey] public int Id        { get; set; }
-			[Column]             public int ParentKey { get; set; }
 		}
 
 		static void AssertNullKeyed(
@@ -5661,8 +5783,8 @@ namespace Tests.Linq
 
 		[Test]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_LeadLag)]
-		[ActiveIssue(Configuration = TestProvName.AllClickHouse, ErrorMessage = "[*(1, 0)*",
-			Details = "no-issue: ClickHouse LAG over a non-Nullable column returns the type's default (0), not NULL, for the first row, and LAG is not given a toNullable argument when the result type is nullable.")]
+		[ActiveIssue(6688, Configuration = TestProvName.AllClickHouse, ErrorMessage = "[*(1, 0)*",
+			Details = "ClickHouse LAG over a non-Nullable column returns the type's default (0), not NULL, for the first row, and LAG is not given a toNullable argument when the result type is nullable.")]
 		public void CteUnion_NullableWindowKey([SupportsAnalyticFunctionsContext] string context)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
@@ -5771,15 +5893,9 @@ namespace Tests.Linq
 		public void CteUnion_NullParentKeyMatchesNullChildKey(
 			[DataSources(true)] string context,
 			[Values(CompareNulls.LikeClr, CompareNulls.LikeSql)] CompareNulls compareNulls,
-			[Values(EagerLoadingStrategy.CteUnion, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+			[Values] EagerLoadingStrategy strategy)
 		{
-			NullKeyParent[] parents =
-			[
-				new() { Id = 1, Key = 1    },
-				new() { Id = 2, Key = null },
-				new() { Id = 3, Key = 3    },
-			];
-
+			// Parent.Value1 holds two NULLs: under LikeClr each of those parents gets the NULL-keyed children, and gets them once.
 			NullKeyChild[] children =
 			[
 				new() { Id = 10, ParentKey = 1    },
@@ -5788,31 +5904,32 @@ namespace Tests.Linq
 				new() { Id = 13, ParentKey = 3    },
 			];
 
-			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy).UseCompareNulls(compareNulls));
+			using var db = GetDataContext(context, o => o
+				.UseDefaultEagerLoadingStrategy(strategy)
+				.UseCompareNulls(compareNulls));
 
-			using var tParent = db.CreateLocalTable(parents);
-			using var tChild  = db.CreateLocalTable(children);
+			using var tChild = db.CreateLocalTable(children);
 
-			var result = tParent
+			var result = db.Parent
 				.Select(p => new
 				{
-					p.Id,
-					p.Key,
+					p.ParentID,
+					p.Value1,
 					Children = tChild
-						.Where(c => c.ParentKey == p.Key)
+						.Where(c => c.ParentKey == p.Value1)
 						.Select(c => (int?)c.Id)
 						.ToList(),
 				})
 				.ToList();
 
 			// CompareNulls.LikeClr matches a NULL parent key to the NULL child keys, as in C#; LikeSql matches nothing.
-			var expected = parents
-				.Select(p => (p.Id, p.Key, children
-					.Where(c => compareNulls == CompareNulls.LikeClr ? c.ParentKey == p.Key : c.ParentKey != null && c.ParentKey == p.Key)
+			var expected = Parent
+				.Select(p => (p.ParentID, p.Value1, children
+					.Where(c => compareNulls == CompareNulls.LikeClr ? c.ParentKey == p.Value1 : c.ParentKey != null && c.ParentKey == p.Value1)
 					.Select(c => (int?)c.Id)
 					.ToArray()));
 
-			AssertNullKeyed(result.Select(r => (r.Id, r.Key, r.Children.ToArray())), expected);
+			AssertNullKeyed(result.Select(r => (r.ParentID, r.Value1, r.Children.ToArray())), expected);
 		}
 
 		// HANA's LATERAL only correlates to a base-table field, and KeyedQuery's correlates to the literal VALUES key set
@@ -5826,13 +5943,14 @@ namespace Tests.Linq
 		public void KeyedQuery_NullStringParentKeyWithTake(
 			[DataSources(true, TestProvName.AllNativeAccess)] string context,
 			[Values(CompareNulls.LikeClr, CompareNulls.LikeSql)] CompareNulls compareNulls,
-			[Values(EagerLoadingStrategy.CteUnion, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+			[Values] EagerLoadingStrategy strategy)
 		{
 			NullKeyStringParent[] parents =
 			[
 				new() { Id = 1, Code = "a"  },
 				new() { Id = 2, Code = null },
 				new() { Id = 3, Code = "c"  },
+				new() { Id = 4, Code = null },
 			];
 
 			NullKeyStringChild[] children =
@@ -5846,7 +5964,9 @@ namespace Tests.Linq
 				new() { Id = 30, ParentCode = "c"  },
 			];
 
-			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy).UseCompareNulls(compareNulls));
+			using var db = GetDataContext(context, o => o
+				.UseDefaultEagerLoadingStrategy(strategy)
+				.UseCompareNulls(compareNulls));
 
 			using var tParent = db.CreateLocalTable(parents);
 			using var tChild  = db.CreateLocalTable(children);
@@ -5896,8 +6016,9 @@ namespace Tests.Linq
 
 		// HANA refuses the parent key read inside the LATERAL that takes each parent's children: KeyedQuery's LATERAL
 		// correlates to the literal VALUES key set (linq2db#5940), and CteUnion's projects the outer key column.
-		// MariaDB, Firebird 3 and Informix build KeyedQuery's VALUES key set as a UNION ALL of SELECTs, and rendering it
-		// for this shape fails in BuildValuesAsSelectsUnion with or without a NULL key.
+		// MariaDB, Firebird 3, Informix, Oracle 11 and ClickHouse build KeyedQuery's VALUES key set as a UNION ALL of SELECTs,
+		// and rendering it for this shape fails in BuildValuesAsSelectsUnion with or without a NULL key: a row of the key set
+		// holds more values than the set has fields (linq2db#6690).
 		[Test]
 		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "non-field expression with LATERAL",
 			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
@@ -5908,22 +6029,24 @@ namespace Tests.Linq
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "correlated projection in LATERAL",
 			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.CteUnion)]
 		[ThrowsForProvider(typeof(IndexOutOfRangeException), TestProvName.AllMariaDB, ProviderName.InformixDB2,
+			ErrorMessage = "Index was outside the bounds of the array",
 			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
-		[ThrowsForProvider(typeof(ArgumentOutOfRangeException), ProviderName.Firebird3,
+		[ThrowsForProvider(typeof(ArgumentOutOfRangeException), ProviderName.Firebird3, TestProvName.AllOracle11, TestProvName.AllClickHouse,
+			ErrorMessage = "Index was out of range",
 			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
-		// Oracle and ClickHouse are left out for the same rendering failure (Oracle 11: ArgumentOutOfRangeException under
-		// KeyedQuery, also on master). Native Access fails on the KeyedQuery fallback of a correlated collection: "Query
-		// input must contain at least one table or query".
+		// Native Access fails on the KeyedQuery fallback of a correlated collection: "Query input must contain at least one
+		// table or query".
 		public void KeyedQuery_NullStringParentKeyReadInChild(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllOracle, TestProvName.AllClickHouse)] string context,
+			[DataSources(true, TestProvName.AllNativeAccess)] string context,
 			[Values(CompareNulls.LikeClr, CompareNulls.LikeSql)] CompareNulls compareNulls,
-			[Values(EagerLoadingStrategy.CteUnion, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+			[Values] EagerLoadingStrategy strategy)
 		{
 			NullKeyStringParent[] parents =
 			[
 				new() { Id = 1, Code = "a"  },
 				new() { Id = 2, Code = null },
 				new() { Id = 3, Code = "c"  },
+				new() { Id = 4, Code = null },
 			];
 
 			NullKeyStringChild[] children =
@@ -5937,7 +6060,9 @@ namespace Tests.Linq
 				new() { Id = 30, ParentCode = "c"  },
 			];
 
-			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy).UseCompareNulls(compareNulls));
+			using var db = GetDataContext(context, o => o
+				.UseDefaultEagerLoadingStrategy(strategy)
+				.UseCompareNulls(compareNulls));
 
 			using var tParent = db.CreateLocalTable(parents);
 			using var tChild  = db.CreateLocalTable(children);
@@ -5990,49 +6115,34 @@ namespace Tests.Linq
 		public void KeyedQuery_NullParentKeyNonNullableChildKey(
 			[DataSources(true, TestProvName.AllNativeAccess)] string context,
 			[Values(CompareNulls.LikeClr, CompareNulls.LikeSql)] CompareNulls compareNulls,
-			[Values(EagerLoadingStrategy.CteUnion, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy,
+			[Values] EagerLoadingStrategy strategy,
 			[Values] bool orKeyIsNull)
 		{
-			NullKeyParent[] parents =
-			[
-				new() { Id = 1, Key = 1    },
-				new() { Id = 2, Key = null },
-				new() { Id = 3, Key = 3    },
-			];
+			using var db = GetDataContext(context, o => o
+				.UseDefaultEagerLoadingStrategy(strategy)
+				.UseCompareNulls(compareNulls));
 
-			NullKeyIntChild[] children =
-			[
-				new() { Id = 10, ParentKey = 1 },
-				new() { Id = 11, ParentKey = 1 },
-				new() { Id = 30, ParentKey = 3 },
-			];
-
-			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy).UseCompareNulls(compareNulls));
-
-			using var tParent = db.CreateLocalTable(parents);
-			using var tChild  = db.CreateLocalTable(children);
-
-			// The child key is not nullable: `c.ParentKey == p.Key` matches nothing for a NULL parent key, while
-			// `|| p.Key == null` matches every child for it.
-			var result = tParent
+			// Child.ParentID is not nullable: `c.ParentID == p.Value1` matches nothing for a NULL parent key, while
+			// `|| p.Value1 == null` matches every child for it.
+			var result = db.Parent
 				.Select(p => new
 				{
-					p.Id,
-					p.Key,
-					Children = tChild
-						.Where(c => c.ParentKey == p.Key || orKeyIsNull && p.Key == null)
-						.Select(c => (int?)c.Id)
+					p.ParentID,
+					p.Value1,
+					Children = db.Child
+						.Where(c => c.ParentID == p.Value1 || orKeyIsNull && p.Value1 == null)
+						.Select(c => (int?)c.ChildID)
 						.ToList(),
 				})
 				.ToList();
 
-			var expected = parents
-				.Select(p => (p.Id, p.Key, children
-					.Where(c => c.ParentKey == p.Key || orKeyIsNull && p.Key == null)
-					.Select(c => (int?)c.Id)
+			var expected = Parent
+				.Select(p => (p.ParentID, p.Value1, Child
+					.Where(c => c.ParentID == p.Value1 || orKeyIsNull && p.Value1 == null)
+					.Select(c => (int?)c.ChildID)
 					.ToArray()));
 
-			AssertNullKeyed(result.Select(r => (r.Id, r.Key, r.Children.ToArray())), expected);
+			AssertNullKeyed(result.Select(r => (r.ParentID, r.Value1, r.Children.ToArray())), expected);
 		}
 	}
 }
