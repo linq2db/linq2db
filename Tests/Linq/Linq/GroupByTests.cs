@@ -4697,9 +4697,9 @@ namespace Tests.Linq
 				.ShouldBe(1);
 		}
 
-		// A grouping correlated to a joined source can read it in its aggregates too, so they stay in the grouping's query.
-		// The builder decides it, so two providers with a lateral join are enough: SQLite has none, and SQL Server refuses
-		// an outer reference beside another column in an aggregate.
+		// A grouping correlated to a joined source, before or after `GroupBy`, can read it in its aggregates too, so they stay
+		// in the grouping's query. The builder decides it, so two providers with a lateral join are enough: SQLite has none,
+		// and SQL Server refuses an outer reference beside another column in an aggregate.
 		[Test]
 		public void CorrelatedGroupAggregateReadsTheTableOnce([IncludeDataSources(TestProvName.AllPostgreSQL93Plus, TestProvName.AllDuckDB)] string context)
 		{
@@ -4716,11 +4716,116 @@ namespace Tests.Linq
 					Sum = g.Sum(c => c.ChildID * p.ParentID),
 				};
 
+			var correlatedAfter =
+				from p in db.Parent
+				from g in db.Child
+					.GroupBy(c => c.ParentID)
+					.Where(g => g.Key == p.ParentID)
+				select new
+				{
+					p.ParentID,
+					Sum = g.Sum(c => c.ChildID * p.ParentID),
+				};
+
 			AssertQuery(query);
+			AssertQuery(correlatedAfter);
 
 			query
 				.CountTables()
 				.ShouldBe(2);
+
+			correlatedAfter
+				.CountTables()
+				.ShouldBe(2);
+		}
+
+		// On the optional side of an outer join a missing group reads NULL in every aggregate. One the grouping's query cannot
+		// compute is read in a subquery by the group's key, which is NULL for a missing group and finds the rows of the group
+		// keyed by NULL. Where the grouping reads the outer row, providers with a lateral join keep the aggregate in its query
+		// and the others read it in the subquery too, so SQLite and two providers with one.
+		[Test]
+		public void OptionalGroupAggregateReadsNullForAMissingGroup([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllPostgreSQL93Plus, TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var outerRow =
+				from p in db.Parent
+				from g in db.Parent
+					.GroupBy(x => x.Value1)
+					.Where(g => g.Key == p.ParentID)
+					.DefaultIfEmpty()
+				select new
+				{
+					p.ParentID,
+					Count = (int?)g.Count(),
+					Sum   = (int?)g.Sum(x => x.ParentID + p.ParentID),
+				};
+
+			// The ordering puts a subquery between, which reads the grouping through a member.
+			var ordered =
+				from p in db.Parent
+				from g in db.Parent
+					.GroupBy(x => x.Value1)
+					.Where(g => g.Key == p.ParentID)
+					.DefaultIfEmpty()
+				orderby p.ParentID
+				select new
+				{
+					p.ParentID,
+					Count = (int?)g.Count(),
+					Sum   = (int?)g.Sum(x => x.ParentID + p.ParentID),
+				};
+
+			var nested =
+				from p in db.Parent
+				from g in db.Parent
+					.GroupBy(x => x.Value1)
+					.Where(g => g.Key == p.ParentID)
+					.DefaultIfEmpty()
+				select new
+				{
+					p.ParentID,
+					Count = (int?)g.Count(),
+					Above = (int?)g.Count(x => x.ParentID >= g.Average(y => y.ParentID)),
+				};
+
+			var expectedOuterRow =
+				from p in Parent
+				let items = Parent
+					.Where(x => x.Value1 == p.ParentID)
+					.ToList()
+				select new
+				{
+					p.ParentID,
+					Count = items.Count == 0 ? (int?)null : items.Count,
+					Sum   = items.Count == 0 ? (int?)null : items.Sum(x => x.ParentID + p.ParentID),
+				};
+
+			var expectedNested =
+				from p in Parent
+				let items = Parent
+					.Where(x => x.Value1 == p.ParentID)
+					.ToList()
+				select new
+				{
+					p.ParentID,
+					Count = items.Count == 0 ? (int?)null : items.Count,
+					Above = items.Count == 0 ? (int?)null : items.Count(x => x.ParentID >= items.Average(y => y.ParentID)),
+				};
+
+			outerRow
+				.ToList()
+				.OrderBy(r => r.ParentID)
+				.ShouldBe(expectedOuterRow.OrderBy(r => r.ParentID));
+
+			ordered
+				.ToList()
+				.ShouldBe(expectedOuterRow.OrderBy(r => r.ParentID));
+
+			nested
+				.ToList()
+				.OrderBy(r => r.ParentID)
+				.ShouldBe(expectedNested.OrderBy(r => r.ParentID));
 		}
 
 		[Table]

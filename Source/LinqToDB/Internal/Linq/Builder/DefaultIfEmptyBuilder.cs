@@ -186,6 +186,15 @@ namespace LinqToDB.Internal.Linq.Builder
 				return _notNullConditions ??= PrepareNoNullConditions(Builder, this, Sequence, _nullabilitySequence, out _guardsEnclosingValues) ?? throw new InvalidOperationException();
 			}
 
+			// The markers that say whether the row is there, for a value the outer join does not NULL-extend: one of an
+			// enclosing source, or a subquery over the sequence's rows. Null when they cannot say so (see PrepareNoNullConditions).
+			public ReadOnlyCollection<Expression>? GetEnclosingValueGuard()
+			{
+				_notNullConditions ??= PrepareNoNullConditions(Builder, this, Sequence, _nullabilitySequence, out _guardsEnclosingValues);
+
+				return _guardsEnclosingValues ? _notNullConditions : null;
+			}
+
 			public override Expression MakeExpression(Expression path, ProjectFlags flags)
 			{
 				if (flags.IsTraverse())
@@ -239,12 +248,12 @@ namespace LinqToDB.Internal.Linq.Builder
 						// so (see PrepareNoNullConditions) leave it as it is.
 						if (!ReferenceEquals(placeholder.SelectQuery, SelectQuery))
 						{
-							_notNullConditions ??= PrepareNoNullConditions(Builder, this, Sequence, _nullabilitySequence, out _guardsEnclosingValues);
+							var guard = GetEnclosingValueGuard();
 
-							if (_notNullConditions == null || !_guardsEnclosingValues)
+							if (guard == null)
 								return placeholder;
 
-							var notNullTest = _notNullConditions.Select(SequenceHelper.MakeNotNullCondition).Aggregate(Expression.AndAlso);
+							var notNullTest = guard.Select(SequenceHelper.MakeNotNullCondition).Aggregate(Expression.AndAlso);
 
 							return Expression.Condition(notNullTest, placeholder, new DefaultValueExpression(MappingSchema, placeholder.Type, true));
 						}
