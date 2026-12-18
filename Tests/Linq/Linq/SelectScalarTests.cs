@@ -383,7 +383,15 @@ namespace Tests.Linq
 
 			var expected = Parent
 				.OrderBy(p => p.ParentID)
-				.Select(p => $"{p.ParentID}:{Child.Count(c => c.ParentID == p.ParentID)}:{string.Join(",", Child.Where(c => c.ParentID == p.ParentID).Select(c => c.ChildID).OrderBy(id => id))}")
+				.Select(p =>
+				{
+					var kids = Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Select(c => c.ChildID)
+						.OrderBy(id => id);
+
+					return $"{p.ParentID}:{kids.Count()}:{string.Join(",", kids)}";
+				})
 				.ToArray();
 
 			result.ShouldBe(expected);
