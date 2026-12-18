@@ -2258,11 +2258,7 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		[ThrowsCannotBeConverted([TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllMariaDB, TestProvName.AllOracle11, TestProvName.AllYdb])]
-		[ActiveIssue(5787, Configuration = ProviderName.SqlCe, ErrorTypeName = "System.InvalidOperationException", ErrorMessage = "There is no method 'AggregateExecute'")]
-		[ActiveIssue(5787, Configurations = [TestProvName.AllNativeAccess, TestProvName.AllMySql57, TestProvName.AllFirebirdLess3], ErrorTypeName = "System.IndexOutOfRangeException")]
-		[ActiveIssue(5787, Configuration = TestProvName.AllSybase, SkipForLinqService = true, ErrorTypeName = "AdoNetCore.AseClient.AseException")]
-		[ActiveIssue(5787, Configuration = TestProvName.AllSybase, SkipForNonLinqService = true, ErrorTypeName = "System.IndexOutOfRangeException")]
+		[ThrowsCannotBeConverted([TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllMariaDB, TestProvName.AllOracle11, TestProvName.AllYdb, TestProvName.AllNativeAccess, ProviderName.SqlCe, TestProvName.AllSybase, TestProvName.AllMySql57, TestProvName.AllFirebirdLess3])]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6192")]
 		public void DistinctByInSubQueryAfterGroupByWithOuterOrderingKey([DataSources] string context)
 		{
@@ -2281,9 +2277,8 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		[ThrowsCannotBeConverted([TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllMariaDB, TestProvName.AllOracle11, TestProvName.AllYdb])]
-		[ActiveIssue(5787, Configurations = [TestProvName.AllNativeAccess, TestProvName.AllSybase, TestProvName.AllMySql57, TestProvName.AllFirebirdLess3], ErrorTypeName = "System.InvalidOperationException", ErrorMessage = "There is no method 'AggregateExecute'")]
-		[ActiveIssue(6234, Configurations = [TestProvName.AllSqlServer, ProviderName.SqlCe], ErrorMessage = "Each GROUP BY expression must contain at least one column that is not an outer reference")]
+		[ThrowsCannotBeConverted([TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllMariaDB, TestProvName.AllOracle11, TestProvName.AllYdb, TestProvName.AllNativeAccess, ProviderName.SqlCe, TestProvName.AllSybase, TestProvName.AllMySql57, TestProvName.AllFirebirdLess3])]
+		[ActiveIssue(6234, Configuration = TestProvName.AllSqlServer, ErrorMessage = "Each GROUP BY expression must contain at least one column that is not an outer reference")]
 		[ActiveIssue(6234, Configuration = TestProvName.AllFirebird3Plus, ErrorTypeName = "FirebirdSql.Data.FirebirdClient.FbException", ErrorMessage = "Cannot use an aggregate or window function in a GROUP BY clause")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6192")]
 		public void DistinctByInSubQueryAfterGroupByOuterAndInnerKeyOrderedByFunctionOfKey([DataSources] string context)

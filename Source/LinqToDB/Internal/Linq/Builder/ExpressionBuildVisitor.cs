@@ -3432,13 +3432,13 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			_disableSubqueries.Push(traversed);
 			_disableSubqueries.Push(node);
-			IBuildContext?      ctx;
-			bool                isSequence;
-			string?             errorMessage;
-			SqlErrorExpression? criticalError;
+			IBuildContext? ctx;
+			bool           isSequence;
+			string?        errorMessage;
+			Expression?    errorExpression;
 			using (Builder.IsolateOrderBy())
 			{
-				ctx = GetSubQuery(node, onContext, out isSequence, out errorMessage, out criticalError);
+				ctx = GetSubQuery(node, onContext, out isSequence, out errorMessage, out errorExpression);
 			}
 
 			_disableSubqueries.Pop();
@@ -3446,7 +3446,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			// A refusal that loading the rows and computing on the client would not answer either. A list is loaded and
 			// put together on the client, so it is left to that.
-			if (criticalError != null && !MappingSchema.IsCollectionType(node.Type))
+			if (errorExpression is SqlErrorExpression { IsCritical: true } criticalError && !MappingSchema.IsCollectionType(node.Type))
 			{
 				subqueryExpression = criticalError.WithType(node.Type);
 				return true;
@@ -3474,6 +3474,9 @@ namespace LinqToDB.Internal.Linq.Builder
 							return true;
 						}
 
+						if (IsUnbuildableAggregateExecute(node, errorExpression, errorMessage, out subqueryExpression))
+							return true;
+
 						return false;
 					}
 
@@ -3484,6 +3487,9 @@ namespace LinqToDB.Internal.Linq.Builder
 							subqueryExpression = new SqlErrorExpression(node, errorMessage, node.Type);
 							return true;
 						}
+
+						if (IsUnbuildableAggregateExecute(node, errorExpression, errorMessage, out subqueryExpression))
+							return true;
 					}
 				}
 
@@ -3515,6 +3521,29 @@ namespace LinqToDB.Internal.Linq.Builder
 				_translationCache[cacheKey] = subqueryExpression;
 
 			return true;
+		}
+
+		/// <summary>
+		/// <see cref="LinqExtensions.AggregateExecute{TSource,TResult}"/> re-dispatches to
+		/// <see cref="IQueryProvider.Execute{TResult}"/>, so the client-evaluation fallback cannot run it — leaving it
+		/// in the materialization lambda ends in <c>There is no method 'AggregateExecute'</c> from
+		/// <c>EnumerableRewriter</c> instead of the translation error. Surface that error here.
+		/// </summary>
+		static bool IsUnbuildableAggregateExecute(Expression node, Expression? errorExpression, string? errorMessage, [NotNullWhen(true)] out Expression? subqueryExpression)
+		{
+			if (node is MethodCallExpression mc && mc.IsSameGenericMethod(Methods.LinqToDB.AggregateExecute))
+			{
+				// Same shape as ExpressionBuilder.BuildSequence, so the message matches the one the aggregate
+				// produces outside a projection.
+				subqueryExpression = errorExpression is SqlErrorExpression error
+					? error.WithType(node.Type)
+					: new SqlErrorExpression(errorExpression ?? node, errorMessage, node.Type);
+
+				return true;
+			}
+
+			subqueryExpression = null;
+			return false;
 		}
 
 		public override Expression VisitSqlPlaceholderExpression(SqlPlaceholderExpression node)
@@ -6048,9 +6077,9 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		int _gettingSubquery;
 
-		public IBuildContext? GetSubQuery(Expression expr, IBuildContext onContext, out bool isSequence, out string? errorMessage, out SqlErrorExpression? criticalError)
+		public IBuildContext? GetSubQuery(Expression expr, IBuildContext onContext, out bool isSequence, out string? errorMessage, out Expression? errorExpression)
 		{
-			criticalError = null;
+			errorExpression = null;
 
 			var info = new BuildInfo(onContext, expr, new SelectQuery())
 			{
@@ -6100,8 +6129,9 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			snapshot?.Accept();
 
-			errorMessage  = buildResult.AdditionalDetails;
-			criticalError = buildResult.ErrorExpression as SqlErrorExpression is { IsCritical: true } critical ? critical : null;
+			errorMessage    = buildResult.AdditionalDetails;
+			errorExpression = buildResult.ErrorExpression;
+
 			return buildResult.BuildContext;
 		}
 
