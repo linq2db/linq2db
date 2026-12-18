@@ -132,7 +132,7 @@ namespace Tests.Common
 		[Test]
 		public void DigitLessAndDigitDefaultsOverOneBaseKeepTheirNames()
 		{
-			var items    = new[] { "t", "t1", "t", "t2", "t", "t1" }
+			var items    = new[] { "t5", "t", "t1", "t", "t2", "t", "t1" }
 				.Select(d => new NamedItem { Default = d })
 				.ToList();
 			var expected = items

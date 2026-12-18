@@ -23,12 +23,14 @@ namespace Tests.Infrastructure
 			[Column] public int Id { get; set; }
 		}
 
-		// t.Id + 1 + 1 + ... + 1, left-nested, as a sum built in a loop produces
-		static SqlSelectStatement LeftNestedSum(int depth)
+		// t.Id + 1 + 1 + ... + 1, left-nested, as a sum built in a loop produces; @p + 1 + ... + 1 with parameterRoot
+		static SqlSelectStatement LeftNestedSum(int depth, bool parameterRoot = false)
 		{
 			var table = new SqlTable(new MappingSchema().GetEntityDescriptor(typeof(ChainRow)));
 
-			ISqlExpression sum = table.FindFieldByMemberName(nameof(ChainRow.Id))!;
+			ISqlExpression sum = parameterRoot
+				? new SqlParameter(new DbDataType(typeof(int)), "p", 1)
+				: table.FindFieldByMemberName(nameof(ChainRow.Id))!;
 
 			for (var i = 0; i < depth; i++)
 				sum = new SqlBinaryExpression(typeof(int), sum, "+", new SqlValue(1), Precedence.Additive);
@@ -62,12 +64,21 @@ namespace Tests.Infrastructure
 				.ShouldBeFalse();
 		}
 
-		static (bool Dependent, TimeSpan Elapsed) CheckLeftNestedSum(int depth)
+		// The shared evaluation context carries no parameter values: with them the whole chain would evaluate and the
+		// innermost @p + 1 would no longer make the statement parameter-dependent.
+		[Test]
+		public void LeftNestedParameterSumIsParameterDependent()
+		{
+			CheckLeftNestedSum(300, parameterRoot: true).Dependent
+				.ShouldBeTrue();
+		}
+
+		static (bool Dependent, TimeSpan Elapsed) CheckLeftNestedSum(int depth, bool parameterRoot = false)
 		{
 			var provider  = SQLiteTools.GetDataProvider(SQLiteProvider.System);
 			var options   = new DataOptions();
 			var optimizer = (BasicSqlOptimizer)provider.GetSqlOptimizer(options);
-			var statement = LeftNestedSum(depth);
+			var statement = LeftNestedSum(depth, parameterRoot);
 
 			var        dependent = true;
 			var        elapsed   = TimeSpan.Zero;
