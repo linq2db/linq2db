@@ -213,12 +213,14 @@ namespace Tests.Linq
 			using var db = GetDataContext(context);
 			AreEqual(
 				from p in Parent
+				orderby p.ParentID
 				select
 					from c in p.Children
 					group c by c.ParentID into g
 					select g.Key,
 
 				from p in db.Parent
+				orderby p.ParentID
 				select
 					from c in p.Children
 					group c by c.ParentID into g
