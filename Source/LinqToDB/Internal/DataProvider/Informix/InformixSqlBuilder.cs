@@ -2,7 +2,6 @@
 using System.Collections.Generic;
 using System.Data.Common;
 using System.Globalization;
-using System.IO;
 using System.Linq;
 using System.Text;
 
@@ -138,30 +137,6 @@ namespace LinqToDB.Internal.DataProvider.Informix
 			base.BuildDataTypeFromDataType(type, forCreateTable, canBeNull);
 		}
 
-		// Keywords that Informix rejects as an unquoted table alias, but accepts as a column name; the list and its sources are in
-		// Resources/TableAliasKeywordsInformix.txt. Only the alias is quoted: a quoted column name is case-sensitive and does not
-		// match a column created without quotes.
-		static readonly HashSet<string> _tableAliasKeywords = ReadTableAliasKeywords();
-
-		static HashSet<string> ReadTableAliasKeywords()
-		{
-			var words    = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-			var assembly = typeof(InformixSqlBuilder).Assembly;
-			var name     = assembly.GetManifestResourceNames().Single(static n => n.EndsWith("TableAliasKeywordsInformix.txt", StringComparison.Ordinal));
-
-			using var stream = assembly.GetManifestResourceStream(name)!;
-			using var reader = new StreamReader(stream);
-
-			string? s;
-			while ((s = reader.ReadLine()) != null)
-			{
-				if (!s.StartsWith('#'))
-					words.Add(s);
-			}
-
-			return words;
-		}
-
 		/// <summary>
 		/// Check if identifier is valid without quotation. Expects non-zero length string as input.
 		/// </summary>
@@ -201,7 +176,10 @@ namespace LinqToDB.Internal.DataProvider.Informix
 					break;
 
 				case ConvertType.NameToQueryTableAlias:
-					if (_tableAliasKeywords.Contains(value))
+					// Keywords that Informix rejects as an unquoted table alias, but accepts as a column name; the list and its sources
+					// are in Resources/ReservedWordsInformix.txt. Only the alias is quoted: a quoted column name is case-sensitive and
+					// does not match a column created without quotes.
+					if (ReservedWords.IsReservedTableAlias(value, ProviderName.Informix))
 						return sb.Append('"').Append(value).Append('"');
 
 					break;
