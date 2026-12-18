@@ -520,8 +520,8 @@ namespace Tests.Linq
 		}
 
 		/// <summary>
-		/// The other positions an aggregate can take. An uncorrelated <c>OrderBy</c> key used to be dropped as a
-		/// per-query constant and the query ran; it now refuses like the bare form.
+		/// The other positions an aggregate can take. An uncorrelated <c>OrderBy</c> or <c>GroupBy</c> key used to be
+		/// dropped as a per-query constant and the query ran; it now refuses like the bare form.
 		/// </summary>
 		/// <remarks>
 		/// Provider-independent for the same reason as the tests above: no provider translates
@@ -538,6 +538,11 @@ namespace Tests.Linq
 
 			Assert.That(() => db.Types
 				.OrderBy(_ => db.Types.Min(t => t.DateTimeValue.ToBinary()))
+				.ToArray(), Throws.TypeOf<LinqToDBException>());
+
+			Assert.That(() => db.Types
+				.GroupBy(_ => db.Types.Max(t => t.DateTimeValue.ToBinary()))
+				.Select(g => g.Count())
 				.ToArray(), Throws.TypeOf<LinqToDBException>());
 
 			Assert.That(() => db.Types
