@@ -10,6 +10,8 @@ using LinqToDB.Mapping;
 
 using NUnit.Framework;
 
+using Shouldly;
+
 using Tests.Model;
 
 namespace Tests.Linq
@@ -2318,6 +2320,67 @@ namespace Tests.Linq
 					: EnumMethodArgumentModel.TestStatus.Outstanding))
 				})
 				.ToList();
+		}
+
+		enum ByteMappedToStringEnum : byte
+		{
+			[MapValue("A")] A = 1,
+			[MapValue("B")] B = 2,
+		}
+
+		[Table]
+		sealed class StringMappedEnumRow
+		{
+			[PrimaryKey]
+			public int Id { get; set; }
+
+			[Column(DataType = DataType.VarChar, Length = 10)]
+			public ByteMappedToStringEnum M { get; set; }
+		}
+
+		[ActiveIssue(6544, Configurations = [TestProvName.AllSQLite, TestProvName.AllAccess, TestProvName.AllDB2, TestProvName.AllFirebird, TestProvName.AllMySql, TestProvName.AllSapHana], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}1{1}but was",
+			Details = "The (Enum)int value is sent as an integer, so the varchar column never matches; measured on SQLite, Access ACE OleDb, DB2, Firebird 5, MySqlConnector 8.0, and on CI: SAP HANA Native/ODBC.")]
+		[ActiveIssue(6544, Configuration = TestProvName.AllInformix, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "A character to numeric conversion process failed",
+			Details = "Integer parameter compared with the varchar column; measured on CI: Informix.DB2.")]
+		[ActiveIssue(6544, Configuration = ProviderName.ClickHouseMySql, ErrorTypeName = "MySqlConnector.MySqlException", ErrorMessage = "There is no supertype for types String, UInt8",
+			Details = "Integer parameter compared with the String column; measured on CI: ClickHouse.MySql.")]
+		[ActiveIssue(6544, Configuration = ProviderName.ClickHouseDriver, ErrorTypeName = "ClickHouse.Driver.ClickHouseServerException", ErrorMessage = "There is no supertype for types String, UInt8",
+			Details = "Integer parameter compared with the String column.")]
+		[ActiveIssue(6544, Configuration = ProviderName.ClickHouseOctonica, ErrorTypeName = "Octonica.ClickHouseClient.Exceptions.ClickHouseServerException", ErrorMessage = "There is no supertype for types String, UInt8",
+			Details = "Integer parameter compared with the String column.")]
+		[ActiveIssue(6544, Configuration = TestProvName.AllDuckDB, ErrorTypeName = "DuckDB.NET.Data.DuckDBException", ErrorMessage = "Could not convert string 'A' to INT32",
+			Details = "Integer parameter compared with the varchar column.")]
+		[ActiveIssue(6544, Configuration = TestProvName.AllOracleManaged, ErrorTypeName = "Oracle.ManagedDataAccess.Client.OracleException", ErrorMessage = "ORA-01722",
+			Details = "Integer parameter compared with the varchar column; measured on Oracle 11 managed.")]
+		[ActiveIssue(6544, Configuration = TestProvName.AllPostgreSQL, ErrorTypeName = "Npgsql.PostgresException", ErrorMessage = "operator does not exist: character varying = integer",
+			Details = "Integer parameter compared with the varchar column; measured on PostgreSQL 18.")]
+		[ActiveIssue(6544, Configuration = ProviderName.SqlCe, ErrorTypeName = "System.Data.SqlServerCe.SqlCeException", ErrorMessage = "Data conversion failed",
+			Details = "Integer parameter compared with the varchar column.")]
+		[ActiveIssue(6544, Configuration = TestProvName.AllSqlServerSystem, ErrorTypeName = "System.Data.SqlClient.SqlException", ErrorMessage = "Conversion failed when converting the varchar value 'A' to data type int",
+			Details = "Integer parameter compared with the varchar column; measured on SQL Server 2022.")]
+		[ActiveIssue(6544, Configuration = TestProvName.AllSqlServerMS, ErrorTypeName = "Microsoft.Data.SqlClient.SqlException", ErrorMessage = "Conversion failed when converting the varchar value 'A' to data type int",
+			Details = "Integer parameter compared with the varchar column; same server error as the measured System.Data.SqlClient run on SQL Server 2022.")]
+		[ActiveIssue(6544, Configuration = ProviderName.SybaseManaged, ErrorTypeName = "AdoNetCore.AseClient.AseException", ErrorMessage = "Implicit conversion from datatype 'VARCHAR' to 'INT' is not allowed",
+			Details = "Integer parameter compared with the varchar column.")]
+		[ActiveIssue(6544, Configuration = TestProvName.AllYdb, ErrorTypeName = "Ydb.Sdk.Ado.YdbException", ErrorMessage = "Uncompatible types in compare: Utf8 '==' Int32",
+			Details = "Integer parameter compared with the Utf8 column.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6544")]
+		public void CompareStringMappedEnumColumnWithCastIntVariable([DataSources] string context)
+		{
+			StringMappedEnumRow[] data =
+			[
+				new () { Id = 1, M = ByteMappedToStringEnum.A },
+				new () { Id = 2, M = ByteMappedToStringEnum.B },
+			];
+
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(data);
+
+			var i = 2;
+
+			var count = tb.Count(x => x.M == (ByteMappedToStringEnum)i);
+
+			count.ShouldBe(1);
 		}
 
 		enum ItemTypeEnum
