@@ -778,6 +778,207 @@ namespace Tests.Linq
 					.OrderBy(x6 => x6.Parent.ParentID));
 		}
 
+		// `IS NOT NULL` over a column of the left-joined source rejects the unmatched row, whether the column is nullable or not.
+		// The join type is decided in the shared optimizer, and no provider rewrites `IS NOT NULL`: SQLite is enough.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6705")]
+		public void LeftJoinReplacedByNotNullCheck([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var entity =
+				from p in db.Parent
+				from c in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+				where c != null
+				select new { p.ParentID, c.ChildID };
+
+			AssertQuery(entity);
+
+			entity
+				.GetTableSource()
+				.Joins
+				.ShouldAllBe(j => j.JoinType == JoinType.Inner);
+
+			var value =
+				from p in db.Parent
+				from v in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Select(c => (int?)c.ChildID)
+					.DefaultIfEmpty()
+				where v != null
+				select new { p.ParentID, V = v };
+
+			AssertQuery(value);
+
+			value
+				.GetTableSource()
+				.Joins
+				.ShouldAllBe(j => j.JoinType == JoinType.Inner);
+
+			// the check comes before a comparison on the same source
+			var checkThenComparison =
+				from p in db.Parent
+				from c in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+				where c != null && c.ChildID > 20
+				select new { p.ParentID, c.ChildID };
+
+			AssertQuery(checkThenComparison);
+
+			checkThenComparison
+				.GetTableSource()
+				.Joins
+				.ShouldAllBe(j => j.JoinType == JoinType.Inner);
+
+			// an `IS NOT NULL` over another source comes before a comparison on the left-joined one
+			var otherSourceFirst =
+				from p in db.Parent
+				from c in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+				where p.Value1 != null && c.ChildID > 20
+				select new { p.ParentID, c.ChildID };
+
+			AssertQuery(otherSourceFirst);
+
+			otherSourceFirst
+				.GetTableSource()
+				.Joins
+				.ShouldAllBe(j => j.JoinType == JoinType.Inner);
+
+			var inNextJoin =
+				from p in db.Parent
+				from c in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+				from p2 in db.Parent
+					.Where(p2 => p2.ParentID == p.ParentID && c != null)
+				select new { p2.ParentID, c.ChildID };
+
+			AssertQuery(inNextJoin);
+
+			inNextJoin
+				.GetTableSource()
+				.Joins
+				.ShouldAllBe(j => j.JoinType == JoinType.Inner);
+
+			var derivedTable =
+				from p in db.Parent
+				join c in db.Child
+					.Select(c => new { c.ParentID, c.ChildID })
+					.Distinct()
+					on p.ParentID equals c.ParentID into g
+				from c in g.DefaultIfEmpty()
+				where c != null
+				select new { p.ParentID, c.ChildID };
+
+			AssertQuery(derivedTable);
+
+			derivedTable
+				.GetTableSource()
+				.Joins
+				.ShouldAllBe(j => j.JoinType == JoinType.Inner);
+
+			var nullableColumn =
+				from c in db.Child
+				from p in db.Parent
+					.Where(p => p.ParentID == c.ParentID)
+					.DefaultIfEmpty()
+				where p.Value1 != null
+				select new { c.ChildID, p.Value1 };
+
+			AssertQuery(nullableColumn);
+
+			nullableColumn
+				.GetTableSource()
+				.Joins
+				.ShouldAllBe(j => j.JoinType == JoinType.Inner);
+		}
+
+		// The join type is decided in the shared optimizer, and no provider rewrites `IS NULL` / `IS NOT NULL`: SQLite is enough.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6705")]
+		public void LeftJoinKeptByNullCheck([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			// takes the unmatched row only
+			var isNull =
+				from p in db.Parent
+				from c in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+				where c == null
+				select new { p.ParentID };
+
+			AssertQuery(isNull);
+
+			isNull
+				.GetTableSource()
+				.Joins
+				.ShouldHaveSingleItem()
+				.JoinType
+				.ShouldBe(JoinType.Left);
+
+			// rejects a row of another source, not the unmatched one
+			var otherSource =
+				from p in db.Parent
+				from c in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+				where p.Value1 != null
+				select new { p.ParentID, ChildID = (int?)c.ChildID };
+
+			AssertQuery(otherSource);
+
+			otherSource
+				.GetTableSource()
+				.Joins
+				.ShouldHaveSingleItem()
+				.JoinType
+				.ShouldBe(JoinType.Left);
+		}
+
+		// `x ?? ""` is not nullable, so the check folds away once the join is INNER; Oracle reads '' as NULL,
+		// and the LEFT JOIN kept the check and dropped the persons without a middle name
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6705")]
+		public void LeftJoinReplacedByNotNullCheckOnCoalescedColumn([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			// the self-join on the key is removed
+			var plain =
+				from p in db.Person
+				join d in db.Person
+					.Select(x => new { x.ID, M = x.MiddleName ?? "" })
+					on p.ID equals d.ID into g
+				from d in g.DefaultIfEmpty()
+				where d.M != null
+				select new { p.ID };
+
+			AssertQuery(plain);
+
+			var distinct =
+				from p in db.Person
+				join d in db.Person
+					.Select(x => new { x.ID, M = x.MiddleName ?? "" })
+					.Distinct()
+					on p.ID equals d.ID into g
+				from d in g.DefaultIfEmpty()
+				where d.M != null
+				select new { p.ID };
+
+			AssertQuery(distinct);
+
+			distinct
+				.GetTableSource()
+				.Joins
+				.ShouldHaveSingleItem()
+				.JoinType
+				.ShouldBe(JoinType.Inner);
+		}
+
 		[Test]
 		public void LeftJoinRemoval([DataSources] string context)
 		{

@@ -3852,15 +3852,9 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 				{
 					case SqlPredicate.IsNull isNullPredicate:
 					{
-						if (isNullPredicate.IsNot)
-						{
-							var source = ExtractSource(isNullPredicate.Expr1);
-							if (source == testedSource)
-							{
-								var local = NullabilityContext.GetContext(source as SelectQuery);
-								return local.CanBeNull(isNullPredicate.Expr1);
-							}
-						}
+						// every column of the NULL-extended row is NULL, whatever its own nullability
+						if (isNullPredicate.IsNot && ExtractSource(isNullPredicate.Expr1) == testedSource)
+							return true;
 
 						break;
 					}
