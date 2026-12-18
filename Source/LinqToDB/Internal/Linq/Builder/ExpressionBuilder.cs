@@ -386,7 +386,14 @@ namespace LinqToDB.Internal.Linq.Builder
 				convertVisitor.CanLowerIntervalPart,
 				convertVisitor.CanLowerIntervalShift,
 				convertVisitor.IntervalResolution,
-				convertVisitor.CanMeasureDifferenceInTicks);
+				convertVisitor.CanMeasureDifferenceInTicks,
+				convertVisitor.CanLowerTimeZoneConversion(SqlTimeZoneConversionKind.AttachZone),
+				convertVisitor.CanLowerTimeZoneConversion(SqlTimeZoneConversionKind.ConvertZone),
+				convertVisitor.CanLowerTimeZoneConversion(SqlTimeZoneConversionKind.ToWallTime),
+				convertVisitor.RequiresConstantTimeZone,
+				convertVisitor.CanLowerFixedOffsetConversion(SqlTimeZoneConversionKind.AttachZone),
+				convertVisitor.CanLowerFixedOffsetConversion(SqlTimeZoneConversionKind.ConvertZone),
+				convertVisitor.CanLowerFixedOffsetConversion(SqlTimeZoneConversionKind.ToWallTime));
 		}
 
 		#endregion
@@ -426,6 +433,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 				_query.SetHarvesters(harvesters);
 				_query.CombinedCommandsRequested = CombinedCommandsRequested;
+				_query.HasInsertOutputQuery      = HasInsertOutputQuery;
 
 				expressions = FinalizeQueryCacheInformation((Query<T>)_query, harvesters);
 			}
@@ -650,7 +658,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			using (ActivityService.Start(ActivityID.FinalizeQuery))
 			{
-				if (!query.IsFinalized)
+				if (!query.IsFinalized && _eagerLoadState?.QueryFinalizedRequested != true)
 				{
 					var queryInfo = query.QueryInfo;
 
@@ -662,6 +670,22 @@ namespace LinqToDB.Internal.Linq.Builder
 						{
 							query.ErrorExpression = new SqlErrorExpression(Expression, errorMessage, Expression.Type);
 							return false;
+						}
+					}
+
+					// A row setter no lift took can still read a sub-query column that FinalizeSelect expanded away. A remote context
+					// cannot serialize that column, so the SQL builder's refusal of the row setter is given here for both contexts.
+					if (queryInfo.Statement is SqlUpdateStatement updateStatement)
+					{
+						foreach (var setter in updateStatement.Update.Items)
+						{
+							if (setter.Expression is SqlColumn { Parent: { } parent } column
+								&& !parent.Select.Columns.Contains(column)
+								&& SqlProviderHelper.GetUnsupportedRowSetterError(setter, DataContext.SqlProviderFlags) is { } rowError)
+							{
+								query.ErrorExpression = new SqlErrorExpression(Expression, rowError, Expression.Type);
+								return false;
+							}
 						}
 					}
 				}
