@@ -1048,7 +1048,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			}
 
 			// Whether the key is a row of a table: an association, or a path the builder traverses to a table's context,
-			// through subqueries and the optional side of an outer join.
+			// through subqueries, the optional side of an outer join and a projection of a context as it is.
 			bool IsTableRow(Expression rowKey)
 			{
 				if (rowKey is MemberExpression { Expression: { } owner } member
@@ -1067,6 +1067,8 @@ namespace LinqToDB.Internal.Linq.Builder
 						context = subQuery.SubQuery;
 					else if (context is DefaultIfEmptyBuilder.DefaultIfEmptyContext defaultIfEmpty)
 						context = defaultIfEmpty.Sequence;
+					else if (context is SelectContext { Body: ContextRefExpression bodyRef } && !ReferenceEquals(bodyRef.BuildContext, context))
+						context = bodyRef.BuildContext;
 					else
 						break;
 				}

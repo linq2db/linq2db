@@ -4433,6 +4433,45 @@ namespace Tests.Linq
 					Count = g.Count(p => p.ParentID >= g.Average(x => x.ParentID)),
 				};
 
+			// A row of a table joined by hand on the optional side is NULL for a person without a patient, and is compared by
+			// its primary key, as an association is.
+			var joinedEntityKey =
+				from p in db.Person
+				from pt in db.Patient
+					.Where(pt => pt.PersonID == p.ID)
+					.DefaultIfEmpty()
+				group p by pt into g
+				select new
+				{
+					PersonID = (int?)g.Key!.PersonID,
+					Count    = g.Count(p => p.ID >= g.Average(x => x.ID)),
+				};
+
+			var groupJoinedEntityKey =
+				from p in db.Person
+				join pt in db.Patient on p.ID equals pt.PersonID into pts
+				from pt in pts.DefaultIfEmpty()
+				group p by pt into g
+				select new
+				{
+					PersonID = (int?)g.Key!.PersonID,
+					Count    = g.Count(p => p.ID >= g.Average(x => x.ID)),
+				};
+
+			var projectedPairKey =
+				from x in
+					from p in db.Person
+					from pt in db.Patient
+						.Where(pt => pt.PersonID == p.ID)
+						.DefaultIfEmpty()
+					select new { p, pt }
+				group x.p by x.pt into g
+				select new
+				{
+					PersonID = (int?)g.Key!.PersonID,
+					Count    = g.Count(p => p.ID >= g.Average(x => x.ID)),
+				};
+
 			AssertQuery(counted);
 			AssertQuery(anonymousKey);
 			AssertQuery(recordKey);
@@ -4459,6 +4498,26 @@ namespace Tests.Linq
 				.ToList()
 				.OrderBy(r => r.ParentID)
 				.ShouldBe(expectedByItself);
+
+			var expectedByPatient = Person
+				.GroupBy(p => Patient.Any(pt => pt.PersonID == p.ID) ? p.ID : (int?)null)
+				.Select(g => new { PersonID = g.Key, Count = g.Count(p => p.ID >= g.Average(x => x.ID)) })
+				.OrderBy(r => r.PersonID);
+
+			joinedEntityKey
+				.ToList()
+				.OrderBy(r => r.PersonID)
+				.ShouldBe(expectedByPatient);
+
+			groupJoinedEntityKey
+				.ToList()
+				.OrderBy(r => r.PersonID)
+				.ShouldBe(expectedByPatient);
+
+			projectedPairKey
+				.ToList()
+				.OrderBy(r => r.PersonID)
+				.ShouldBe(expectedByPatient);
 		}
 
 		// The items of a group are loaded by its key the same way, a NULL key included. The builder writes that
