@@ -1100,6 +1100,213 @@ namespace Tests.Linq
 				.ShouldBe([2, 3, 1]);
 		}
 
+		// A window function the query orders by is computed over the rows being ordered, as a column, and the ordering
+		// reads the column: YDB refuses a window in ORDER BY. The DISTINCT and TAKE forms check that the window sees the
+		// rows the ordering reads, not the rows of the query below a DISTINCT or a TAKE.
+		[Test]
+		public void WindowFunctionOrdersAsAColumn([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var inline =
+				from t in table
+				orderby Sql.Window.RowNumber(f => f.OrderByDesc(t.IntValue))
+				select t.Id;
+
+			var defined =
+				from t in table
+				let wnd = Sql.Window.DefineWindow(w => w.OrderByDesc(t.IntValue))
+				orderby Sql.Window.RowNumber(f => f.UseWindow(wnd))
+				select t.Id;
+
+			var groupInline =
+				from t in table
+				group t by t.CategoryId into g
+				orderby Sql.Window.RowNumber(f => f
+					.OrderBy(g.Count())
+					.ThenBy(g.Key))
+				select g.Key;
+
+			var groupDefined =
+				from t in table
+				group t by t.CategoryId into g
+				let wnd = Sql.Window.DefineWindow(w => w
+					.OrderBy(g.Count())
+					.ThenBy(g.Key))
+				orderby Sql.Window.RowNumber(f => f.UseWindow(wnd))
+				select g.Key;
+
+			var projected =
+				from r in
+					from t in table
+					group t by t.CategoryId into g
+					select new
+					{
+						g.Key,
+						Number = Sql.Window.RowNumber(f => f
+							.OrderBy(g.Count())
+							.ThenBy(g.Key)),
+					}
+				orderby r.Number
+				select r.Key;
+
+			var columnThenWindow =
+				from t in table
+				orderby t.CategoryId, Sql.Window.RowNumber(f => f.OrderBy(t.IntValue)) descending
+				select t.Id;
+
+			var overDistinct =
+				from c in table
+					.Select(t => t.CategoryId)
+					.Distinct()
+				orderby Sql.Window.RowNumber(f => f.OrderByDesc(c))
+				select c;
+
+			var afterTake =
+				from t in table
+					.OrderBy(t => t.Id)
+					.Take(4)
+				orderby Sql.Window.Count(f => f.PartitionBy(t.CategoryId)), t.Id
+				select t.Id;
+
+			var beforeTake = inline.Take(3);
+
+			var skipTake = inline
+				.Skip(2)
+				.Take(3);
+
+			var windowThenWindow =
+				from t in table
+				orderby Sql.Window.DenseRank(f => f.OrderBy(t.CategoryId)), Sql.Window.RowNumber(f => f.OrderBy(t.IntValue)) descending
+				select t.Id;
+
+			inline
+				.ToList()
+				.ShouldBe([9, 8, 7, 6, 5, 4, 3, 2, 1]);
+
+			defined
+				.ToList()
+				.ShouldBe([9, 8, 7, 6, 5, 4, 3, 2, 1]);
+
+			groupInline
+				.ToList()
+				.ShouldBe([2, 3, 1]);
+
+			groupDefined
+				.ToList()
+				.ShouldBe([2, 3, 1]);
+
+			projected
+				.ToList()
+				.ShouldBe([2, 3, 1]);
+
+			columnThenWindow
+				.ToList()
+				.ShouldBe([9, 8, 5, 2, 1, 4, 3, 7, 6]);
+
+			overDistinct
+				.ToList()
+				.ShouldBe([3, 2, 1]);
+
+			// Two rows of each category among the first four; over all rows category 2 has fewer and comes first.
+			afterTake
+				.ToList()
+				.ShouldBe([1, 2, 3, 4]);
+
+			beforeTake
+				.ToList()
+				.ShouldBe([9, 8, 7]);
+
+			skipTake
+				.ToList()
+				.ShouldBe([7, 6, 5]);
+
+			windowThenWindow
+				.ToList()
+				.ShouldBe([9, 8, 5, 2, 1, 4, 3, 7, 6]);
+		}
+
+#if NET5_0_OR_GREATER
+		// DistinctBy keeps the first row of each category by the ordering and orders the survivors by it again: both
+		// orderings read the window as a column.
+		[Test]
+		public void WindowFunctionOrderingSurvivesDistinctBy([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			table
+				.OrderBy(t => Sql.Window.RowNumber(f => f.OrderByDesc(t.IntValue)))
+				.DistinctBy(t => t.CategoryId)
+				.Select(t => t.Id)
+				.ToList()
+				.ShouldBe([9, 7, 4]);
+		}
+#endif
+
+		// A detail ordered by a window is ordered by the window computed over that parent's rows, not over the rows of
+		// every parent the detail query reads (#6676). Category 3 tells them apart: its ids tie per category (6, 7) but
+		// not over all rows, where odd ids outnumber even ones (7, 6). Without an APPLY join the detail is read whole and
+		// ordered on the client, where the window cannot run, as a window projected from such a detail already cannot.
+		[Test]
+		[ThrowsForProvider(typeof(ServerSideOnlyException), TestProvName.AllSQLite, TestProvName.AllClickHouse, TestProvName.AllMariaDB, TestProvName.AllOracle11, TestProvName.AllDB2, TestProvName.AllInformix, ProviderName.PostgreSQL92, ProviderName.Firebird3, ProviderName.Ydb + LinqServiceSuffix, ErrorMessage = "is server-side API")]
+		[ActiveIssue(6289, Configuration = TestProvName.AllYdb, SkipForLinqService = true, ErrorTypeName = "Ydb.Sdk.Ado.YdbException", ErrorMessage = "YdbDataReader was closed during transaction execution")]
+		public void WindowFunctionOrdersDetailPerParent([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var ordered =
+				from c in table
+					.Select(t => t.CategoryId)
+					.Distinct()
+				orderby c
+				select new
+				{
+					CategoryId = c,
+					Ids = table
+						.Where(t => t.CategoryId == c)
+						.OrderByDescending(t => Sql.Window.Count(w => w.PartitionBy(t.Id % 2)))
+						.ThenBy(t => t.Id)
+						.Select(t => t.Id)
+						.ToList(),
+				};
+
+			var projected =
+				from c in table
+					.Select(t => t.CategoryId)
+					.Distinct()
+				orderby c
+				select new
+				{
+					CategoryId = c,
+					Ids = table
+						.Where(t => t.CategoryId == c)
+						.Select(t => new { t.Id, Count = Sql.Window.Count(w => w.PartitionBy(t.Id % 2)) })
+						.OrderByDescending(r => r.Count)
+						.ThenBy(r => r.Id)
+						.Select(r => r.Id)
+						.ToList(),
+				};
+
+			ordered
+				.ToList()
+				.Select(r => string.Join(",", r.Ids))
+				.ShouldBe(["1,5,9,2,8", "3,4", "6,7"]);
+
+			projected
+				.ToList()
+				.Select(r => string.Join(",", r.Ids))
+				.ShouldBe(["1,5,9,2,8", "3,4", "6,7"]);
+		}
+
 		// Eager loading runs the detail in a query of its own, where the parent's group does not exist: there the
 		// aggregate has to be computed over the source table, in a subquery correlated to the detail's row.
 		[Test]

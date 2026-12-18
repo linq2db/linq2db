@@ -174,6 +174,22 @@ namespace LinqToDB.Internal.Linq.Builder
 				addedOrderBy = true;
 			}
 
+			// A window function is computed over the rows being ordered, which are this query's rows: it becomes a column
+			// here, and the ordering moves one level up, where it reads columns only. No provider gets a window in ORDER BY.
+			if (addedOrderBy && sequence.SelectQuery.OrderBy.Items.Exists(static item => QueryHelper.ContainsWindowFunction(item.Expression)))
+			{
+				var ordered = new SubQueryContext(sequence);
+
+				foreach (var item in sequence.SelectQuery.OrderBy.Items)
+				{
+					var column = sequence.SelectQuery.Select.AddNewColumn(item.Expression);
+					ordered.SelectQuery.OrderBy.Expr(column, item.IsDescending, item.IsPositioned, item.NullsPosition);
+				}
+
+				sequence.SelectQuery.OrderBy.Items.Clear();
+				sequence = ordered;
+			}
+
 			// Record the prepared OrderBy body on the builder so eager-load strategies (CteUnion)
 			// can recover user-visible ordering. Skip positional Sql.Ordinal (no meaningful expression
 			// for window-function OVER) and constant-only orderings (no SQL items emitted).
