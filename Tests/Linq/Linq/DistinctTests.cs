@@ -261,24 +261,48 @@ namespace Tests.Linq
 			result.Count.ShouldBe(expected.Count);
 		}
 
-		[ActiveIssue(6250, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}7{1}but was",
-			Details = "Distinct().Count() over a client-constructed value with custom Equals counts input rows and returns 17; measured on every local provider.")]
+		// A constructor parameter that no member holds is computed by the constructor, as a method computes its result.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6250")]
 		public void DistinctCountOverClientSideConstructedValue([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
-			var expected = Child
-				.Select(c => new DistinctLastDigitHolder(c.ChildID))
-				.Distinct()
-				.Count();
+			Assert.That(
+				() => db.Child
+					.Select(c => new DistinctLastDigitHolder(c.ChildID))
+					.Distinct()
+					.Count(),
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains("compute the value after Distinct()"));
 
-			var result = db.Child
-				.Select(c => new DistinctLastDigitHolder(c.ChildID))
-				.Distinct()
-				.Count();
+			AssertNotConverted(
+				() => db.Child
+					.Select(c => new DistinctLastDigitHolder(c.ChildID))
+					.Distinct()
+					.ToList());
 
-			result.ShouldBe(expected);
+			var held = db.Child
+				.Select(c => new { c.ChildID, Holder = new DistinctLastDigitHolder(c.ChildID) })
+				.Distinct();
+
+			AreEqual(
+				Child
+					.Select(c => new { c.ChildID, Holder = new DistinctLastDigitHolder(c.ChildID) })
+					.Distinct(),
+				held);
+
+			held
+				.Count()
+				.ShouldBe(Child.Select(c => c.ChildID).Distinct().Count());
+
+			// The rewrite the message names.
+			db.Child
+				.Select(c => c.ChildID)
+				.Distinct()
+				.AsEnumerable()
+				.Select(id => new DistinctLastDigitHolder(id))
+				.Distinct()
+				.Count()
+				.ShouldBe(Child.Select(c => new DistinctLastDigitHolder(c.ChildID)).Distinct().Count());
 		}
 
 		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllSybase], ErrorMessage = ErrorHelper.Error_OrderBy_in_Derived)]

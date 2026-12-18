@@ -192,6 +192,11 @@ namespace LinqToDB.Internal.Linq.Builder
 				case SqlGenericConstructorExpression { ConstructType: SqlGenericConstructorExpression.CreateType.MethodCall } generic when generic.Parameters.Any(p => p.MemberInfo == null):
 					return FindOutsideRow(expression, rowColumns, collect);
 
+				// So does a constructor, unless it builds a collection, which is compared by reference.
+				case SqlGenericConstructorExpression { ConstructType: SqlGenericConstructorExpression.CreateType.New or SqlGenericConstructorExpression.CreateType.MemberInit } generic
+					when generic.Parameters.Any(p => p.MemberInfo == null) && !typeof(IEnumerable).IsAssignableFrom(generic.Type):
+					return FindOutsideRow(expression, rowColumns, collect);
+
 				case NewExpression or MemberInitExpression when builder.ParseGenericConstructor(expression, ProjectFlags.SQL, null) is SqlGenericConstructorExpression parsed:
 					return WalkRow(builder, parsed, rowColumns, collect);
 
