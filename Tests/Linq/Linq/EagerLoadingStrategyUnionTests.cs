@@ -5246,10 +5246,9 @@ namespace Tests.Linq
 		}
 
 		// Native Access fails on the KeyedQuery fallback of a correlated collection: "Query input must contain at least one table or query".
-		// Firebird 2.5 has no window functions, so it falls back to KeyedQuery like the providers without CTEs.
 		[Test]
 		public void CteUnion_DistinctChildProjectionOverComputedMember(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context,
+			[DataSources(true, TestProvName.AllNativeAccess)] string context,
 			[Values(EagerLoadingStrategy.CteUnion, EagerLoadingStrategy.Default)] EagerLoadingStrategy strategy)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
@@ -5301,12 +5300,11 @@ namespace Tests.Linq
 			}
 		}
 
-		// Firebird 2.5 has no window functions, so it falls back to KeyedQuery like the providers without CTEs.
 		// The nested select reads a column of the child row, so CteUnion builds it as a correlated subquery.
 		[Test]
 		[ThrowsRequiresCorrelatedSubquery]
 		public void CteUnion_NestedSelectInChildProjection(
-			[DataSources(true, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true)] string context)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
 
@@ -5348,6 +5346,113 @@ namespace Tests.Linq
 			}
 		}
 
+		// Three levels: the third-level collection is keyed by a computed member of the second-level projection,
+		// and the second-level projection does not select that member.
+		// Without CTEs the union strategy falls back to KeyedQuery, which reads the child key from the child
+		// projection and fails on these (https://github.com/linq2db/linq2db/issues/6542).
+		// Native Access fails on the KeyedQuery fallback of a correlated collection: "Query input must contain at least one table or query".
+		[ActiveIssue(6542, Configurations = [TestProvName.AllAccess, TestProvName.AllSqlCe, TestProvName.AllSybase, TestProvName.AllMySql57], ErrorType = typeof(ArgumentException), ErrorMessage = "is not defined for type")]
+		[Test]
+		public void CteUnion_ThirdLevelKeyedByComputedMemberNotProjected(
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
+
+			var result = db.Parent
+				.Where(p => p.ParentID <= 3)
+				.Select(p => new
+				{
+					p.ParentID,
+					Children = db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Select(c => new
+						{
+							c.ChildID,
+							GrandChildren = db.GrandChild
+								.Where(g => g.ChildID == c.ChildID)
+								.Select(g => new { g.GrandChildID, K = g.GrandChildID % 10 })
+								.Select(x => new
+								{
+									x.GrandChildID,
+									Siblings = db.Child
+										.Where(s => s.ParentID == x.K)
+										.Select(s => s.ChildID)
+										.ToList(),
+								})
+								.ToList(),
+						})
+						.ToList(),
+				})
+				.ToList()
+				.OrderBy(r => r.ParentID)
+				.ToList();
+
+			var expected = Parent
+				.Where(p => p.ParentID <= 3)
+				.OrderBy(p => p.ParentID)
+				.Select(p => new
+				{
+					p.ParentID,
+					Children = Child
+						.Where(c => c.ParentID == p.ParentID)
+						.OrderBy(c => c.ChildID)
+						.Select(c => new
+						{
+							c.ChildID,
+							GrandChildren = GrandChild
+								.Where(g => g.ChildID == c.ChildID)
+								.OrderBy(g => g.GrandChildID)
+								.Select(g => new
+								{
+									g.GrandChildID,
+									Siblings = Child
+										.Where(s => s.ParentID == g.GrandChildID % 10)
+										.Select(s => s.ChildID)
+										.OrderBy(id => id)
+										.ToList(),
+								})
+								.ToList(),
+						})
+						.ToList(),
+				})
+				.ToList();
+
+			result
+				.Select(r => r.ParentID)
+				.ShouldBe(expected.Select(r => r.ParentID));
+
+			for (var i = 0; i < result.Count; i++)
+			{
+				var actualChildren   = result[i].Children
+					.OrderBy(c => c.ChildID)
+					.ToList();
+				var expectedChildren = expected[i].Children;
+
+				actualChildren
+					.Select(c => c.ChildID)
+					.ShouldBe(expectedChildren.Select(c => c.ChildID));
+
+				for (var j = 0; j < actualChildren.Count; j++)
+				{
+					var actualGrandChildren = actualChildren[j].GrandChildren
+						.OrderBy(g => g.GrandChildID)
+						.ToList();
+					var expectedGrandChildren = expectedChildren[j].GrandChildren;
+
+					actualGrandChildren
+						.Select(g => g.GrandChildID)
+						.ShouldBe(expectedGrandChildren.Select(g => g.GrandChildID));
+
+					for (var k = 0; k < actualGrandChildren.Count; k++)
+					{
+						actualGrandChildren[k].Siblings
+							.OrderBy(id => id)
+							.ShouldBe(expectedGrandChildren[k].Siblings);
+					}
+				}
+			}
+		}
+
 		static void AssertWindowKeyed(
 			IEnumerable<(int ParentID, long Value, int[] Children)> result,
 			IEnumerable<(int ParentID, long Value, int[] Children)> expected)
@@ -5364,7 +5469,8 @@ namespace Tests.Linq
 				.ShouldBe(expectedList.Select(r => (r.ParentID, r.Value)));
 
 			for (var i = 0; i < actualList.Count; i++)
-				actualList[i].Children.ShouldBe(expectedList[i].Children);
+				actualList[i].Children
+					.ShouldBe(expectedList[i].Children);
 		}
 
 		[Test]
@@ -5388,11 +5494,16 @@ namespace Tests.Linq
 
 			var result = query.ToList();
 
+			// Sql.Window.* is server-side only, so AssertQuery cannot build the expected side.
 			var expected = Parent
 				.OrderBy(p => p.ParentID)
 				.Select((p, i) => new { p.ParentID, Rn = i + 1L })
 				.Where(r => r.Rn <= 3)
-				.Select(r => (r.ParentID, r.Rn, Child.Where(c => c.ParentID == (keyByWindow ? r.Rn : r.ParentID)).Select(c => c.ChildID).OrderBy(id => id).ToArray()));
+				.Select(r => (r.ParentID, r.Rn, Child
+					.Where(c => c.ParentID == (keyByWindow ? r.Rn : r.ParentID))
+					.Select(c => c.ChildID)
+					.OrderBy(id => id)
+					.ToArray()));
 
 			AssertWindowKeyed(result.Select(r => (r.ParentID, r.Rn, r.Children.ToArray())), expected);
 		}
@@ -5419,11 +5530,16 @@ namespace Tests.Linq
 
 			var result = query.ToList();
 
+			// Sql.Window.* is server-side only, so AssertQuery cannot build the expected side.
 			var expected = Parent
 				.OrderByDescending(p => p.ParentID)
 				.Select((p, i) => new { p.ParentID, Rn = i + 1L })
 				.Where(r => r.Rn <= 3)
-				.Select(r => (r.ParentID, r.Rn, Child.Where(c => c.ParentID == (keyByWindow ? r.Rn : r.ParentID)).Select(c => c.ChildID).OrderBy(id => id).ToArray()))
+				.Select(r => (r.ParentID, r.Rn, Child
+					.Where(c => c.ParentID == (keyByWindow ? r.Rn : r.ParentID))
+					.Select(c => c.ChildID)
+					.OrderBy(id => id)
+					.ToArray()))
 				.ToList();
 
 			result
@@ -5465,6 +5581,7 @@ namespace Tests.Linq
 				.OrderBy(r => r.ParentID)
 				.ToList();
 
+			// Sql.Window.* is server-side only, so AssertQuery cannot build the expected side.
 			var numbered = Child
 				.OrderBy(c => c.ChildID)
 				.Select((c, i) => new { c.ParentID, c.ChildID, Rn = i + 1L })
@@ -5508,7 +5625,10 @@ namespace Tests.Linq
 					.ShouldBe(expectedChildren.Select(c => (c.ChildID, c.Rn)));
 
 				for (var j = 0; j < actualChildren.Count; j++)
-					actualChildren[j].GrandChildren.ShouldBe(expectedChildren[j].GrandChildren);
+				{
+					actualChildren[j].GrandChildren
+						.ShouldBe(expectedChildren[j].GrandChildren);
+				}
 			}
 		}
 
@@ -5534,9 +5654,14 @@ namespace Tests.Linq
 
 			var result = query.ToList();
 
+			// Sql.Window.* is server-side only, so AssertQuery cannot build the expected side.
 			var expected = Parent
 				.Select(p => new { p.ParentID, Rank = 1L + Parent.Count(o => Bucket(o.ParentID) < Bucket(p.ParentID)) })
-				.Select(r => (r.ParentID, r.Rank, Child.Where(c => c.ParentID == (keyByWindow ? r.Rank : r.ParentID)).Select(c => c.ChildID).OrderBy(id => id).ToArray()));
+				.Select(r => (r.ParentID, r.Rank, Child
+					.Where(c => c.ParentID == (keyByWindow ? r.Rank : r.ParentID))
+					.Select(c => c.ChildID)
+					.OrderBy(id => id)
+					.ToArray()));
 
 			AssertWindowKeyed(result.Select(r => (r.ParentID, r.Rank, r.Children.ToArray())), expected);
 
@@ -5568,10 +5693,21 @@ namespace Tests.Linq
 
 			var result = query.ToList();
 
+			// Sql.Window.* is server-side only, so AssertQuery cannot build the expected side.
 			var expected = Parent
-				.Select(p => new { p.ParentID, Total = Parent.Where(o => o.ParentID <= p.ParentID).Sum(o => o.ParentID) })
+				.Select(p => new
+				{
+					p.ParentID,
+					Total = Parent
+						.Where(o => o.ParentID <= p.ParentID)
+						.Sum(o => o.ParentID),
+				})
 				.Where(r => r.Total <= 10)
-				.Select(r => (r.ParentID, (long)r.Total, Child.Where(c => c.ParentID == (keyByWindow ? r.Total : r.ParentID)).Select(c => c.ChildID).OrderBy(id => id).ToArray()));
+				.Select(r => (r.ParentID, (long)r.Total, Child
+					.Where(c => c.ParentID == (keyByWindow ? r.Total : r.ParentID))
+					.Select(c => c.ChildID)
+					.OrderBy(id => id)
+					.ToArray()));
 
 			AssertWindowKeyed(result.Select(r => (r.ParentID, (long)r.Total, r.Children.ToArray())), expected);
 		}
@@ -5771,7 +5907,7 @@ namespace Tests.Linq
 		public void CteUnion_NullParentKeyMatchesNullChildKey(
 			[DataSources(true)] string context,
 			[Values(CompareNulls.LikeClr, CompareNulls.LikeSql)] CompareNulls compareNulls,
-			[Values(EagerLoadingStrategy.CteUnion, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+			[Values] EagerLoadingStrategy strategy)
 		{
 			// Two parents with a NULL key: under LikeClr each gets the NULL-keyed children, and gets them once.
 			NullKeyParent[] parents =
@@ -5830,7 +5966,7 @@ namespace Tests.Linq
 		public void KeyedQuery_NullStringParentKeyWithTake(
 			[DataSources(true, TestProvName.AllNativeAccess)] string context,
 			[Values(CompareNulls.LikeClr, CompareNulls.LikeSql)] CompareNulls compareNulls,
-			[Values(EagerLoadingStrategy.CteUnion, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+			[Values] EagerLoadingStrategy strategy)
 		{
 			NullKeyStringParent[] parents =
 			[
@@ -5926,7 +6062,7 @@ namespace Tests.Linq
 		public void KeyedQuery_NullStringParentKeyReadInChild(
 			[DataSources(true, TestProvName.AllNativeAccess)] string context,
 			[Values(CompareNulls.LikeClr, CompareNulls.LikeSql)] CompareNulls compareNulls,
-			[Values(EagerLoadingStrategy.CteUnion, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+			[Values] EagerLoadingStrategy strategy)
 		{
 			NullKeyStringParent[] parents =
 			[
@@ -6002,7 +6138,7 @@ namespace Tests.Linq
 		public void KeyedQuery_NullParentKeyNonNullableChildKey(
 			[DataSources(true, TestProvName.AllNativeAccess)] string context,
 			[Values(CompareNulls.LikeClr, CompareNulls.LikeSql)] CompareNulls compareNulls,
-			[Values(EagerLoadingStrategy.CteUnion, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy,
+			[Values] EagerLoadingStrategy strategy,
 			[Values] bool orKeyIsNull)
 		{
 			NullKeyParent[] parents =

@@ -361,6 +361,34 @@ namespace Tests.Linq
 			AssertNestedSelectWithEagerLoadedCollections(context, EagerLoadingStrategy.CteUnion);
 		}
 
+		// A nested select beside a collection of plain scalars, under CteUnion. SQLite only, as above.
+		[Test]
+		public void NestedSelectBesideEagerLoadedScalarCollectionUnderCteUnion([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
+
+			var result = db.Parent
+				.OrderBy(p => p.ParentID)
+				.Select(p => new
+				{
+					p.ParentID,
+					Count = db.Select(() => db.Child.Count(c => c.ParentID == p.ParentID)),
+					Kids  = p.Children
+						.Select(c => c.ChildID)
+						.ToList(),
+				})
+				.ToList()
+				.Select(r => $"{r.ParentID}:{r.Count}:{string.Join(",", r.Kids.OrderBy(id => id))}")
+				.ToArray();
+
+			var expected = Parent
+				.OrderBy(p => p.ParentID)
+				.Select(p => $"{p.ParentID}:{Child.Count(c => c.ParentID == p.ParentID)}:{string.Join(",", Child.Where(c => c.ParentID == p.ParentID).Select(c => c.ChildID).OrderBy(id => id))}")
+				.ToArray();
+
+			result.ShouldBe(expected);
+		}
+
 		void AssertNestedSelectWithEagerLoadedCollections(string context, EagerLoadingStrategy strategy)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
