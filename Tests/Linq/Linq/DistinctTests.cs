@@ -2376,6 +2376,55 @@ namespace Tests.Linq
 				.ShouldBe(Parent.Count());
 		}
 
+		// The collection is keyed by the parent's key, which equals the foreign key the row holds.
+		[Test]
+		[ActiveIssue(6581, ErrorMessage = "could not be converted to SQL")]
+		public void DistinctOfClientValueOverEagerLoadKeyedByRowForeignKey(
+			// SQLite only: the query is refused while it is built, before any provider takes part.
+			[IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var expected = Child
+				.Select(c => c.ParentID)
+				.Distinct()
+				.Count();
+
+			db.Child
+				.Select(c => new { c.ParentID, N = CountParity(c.Parent!.Children) })
+				.Distinct()
+				.Count()
+				.ShouldBe(expected);
+		}
+
+		// A collection made from a loaded one in more than one step is still another object for each row.
+		[Test]
+		[ActiveIssue(6581, ErrorMessage = "could not be converted to SQL")]
+		public void DistinctCountOfCollectionsChainedFromEagerLoad(
+			// SQLite only: the query is refused while it is built, before any provider takes part.
+			[IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			db.Parent
+				.Select(p => new { p.Value1, Kids = p.Children.ToDictionary(c => c.ChildID).ToList() })
+				.Distinct()
+				.Count()
+				.ShouldBe(Parent.Count());
+
+			db.Parent
+				.Select(p => new { p.Value1, Kids = p.Children.Select(c => c.ChildID).ToList().ToArray() })
+				.Distinct()
+				.Count()
+				.ShouldBe(Parent.Count());
+
+			db.Parent
+				.Select(p => new { p.Value1, Kids = p.Children.Select(c => c.ChildID).ToList().AsReadOnly() })
+				.Distinct()
+				.Count()
+				.ShouldBe(Parent.Count());
+		}
+
 		[Test]
 		public void DistinctWithNestedAssociationNavigation([DataSources] string context)
 		{
