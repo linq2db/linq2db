@@ -2490,7 +2490,9 @@ namespace Tests.Linq
 				.ToList();
 
 			arrays.Count.ShouldBe(Parent.Count());
-			arrays.Sum(r => r.Kids.Length).ShouldBe(Child.Count());
+			arrays
+				.Sum(r => r.Kids.Length)
+				.ShouldBe(Child.Count());
 
 			var readOnly = db.Parent
 				.Select(p => new { p.Value1, Kids = p.Children.AsReadOnly() })
@@ -2498,7 +2500,9 @@ namespace Tests.Linq
 				.ToList();
 
 			readOnly.Count.ShouldBe(Parent.Count());
-			readOnly.Sum(r => r.Kids.Count).ShouldBe(Child.Count());
+			readOnly
+				.Sum(r => r.Kids.Count)
+				.ShouldBe(Child.Count());
 
 			var cast = db.Parent
 				.Select(p => new { p.Value1, Kids = ((IEnumerable<Child>)p.Children).ToList() })
@@ -2506,7 +2510,9 @@ namespace Tests.Linq
 				.ToList();
 
 			cast.Count.ShouldBe(Parent.Count());
-			cast.Sum(r => r.Kids.Count).ShouldBe(Child.Count());
+			cast
+				.Sum(r => r.Kids.Count)
+				.ShouldBe(Child.Count());
 		}
 
 		[Test]
@@ -2518,8 +2524,14 @@ namespace Tests.Linq
 				.Select(p => new { p.ParentID, Kids = p.Children == null ? null : p.Children.ToList() })
 				.Distinct();
 
-			lists.Count().ShouldBe(Parent.Count());
-			lists.ToList().Sum(r => r.Kids?.Count ?? 0).ShouldBe(Child.Count());
+			lists
+				.Count()
+				.ShouldBe(Parent.Count());
+
+			lists
+				.ToList()
+				.Sum(r => r.Kids?.Count ?? 0)
+				.ShouldBe(Child.Count());
 
 			AreEqual(
 				Parent
@@ -2610,7 +2622,130 @@ namespace Tests.Linq
 
 			var sql = db.LastQuery!;
 
-			(sql.Length - sql.Replace("IS NULL", "").Length).ShouldBe("IS NULL".Length, sql);
+			var tests = sql.Split(["IS NULL"], StringSplitOptions.None).Length - 1;
+
+			tests.ShouldBe(1, sql);
+		}
+
+		// An operator between the Select and the Distinct only wraps the query the expression is computed in.
+		[Test]
+		public void DistinctOfClientValueOverNestedColumnExpression([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.Select(p => new { p.ParentID, N = Twice(p.ParentID + 1) });
+
+			AssertQuery(query.Where(x => x.ParentID > 0).Distinct());
+			AssertQuery(query.OrderBy(x => x.ParentID).Distinct());
+			AssertQuery(query.Select(x => new { x.ParentID, x.N }).Distinct());
+
+			query
+				.Where(x => x.ParentID > 0)
+				.Distinct()
+				.Count()
+				.ShouldBe(Parent.Count());
+		}
+
+		// The key a collection is loaded by is a DISTINCT column, so the row has to hold it.
+		[Test]
+		public void DistinctOfNullCheckedCollectionWithoutKey([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AssertNotConverted(() => db.Parent
+				.Select(p => new { p.Value1, N = p.Children == null ? 0 : Twice(p.Value1 ?? -1) })
+				.Distinct()
+				.ToList());
+		}
+
+		// A list made from a group is another object for each group, whether the guard leaves the group in the row or not.
+		[Test]
+		public void DistinctCountOfListMadeFromGroup([DataSources] string context, [Values] bool guardGrouping)
+		{
+			using var db = GetDataContext(context, o => o.UseGuardGrouping(guardGrouping));
+
+			db.Child
+				.GroupBy(c => c.ParentID)
+				.Select(g => new { Items = g.ToList() })
+				.Distinct()
+				.Count()
+				.ShouldBe(Child.Select(c => c.ParentID).Distinct().Count());
+		}
+
+		// The join makes the parent's key equal to the foreign key the row holds, whatever else its condition reads.
+		[Test]
+		public void DistinctOfClientValueOverJoinedKey([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var expected = Child
+				.Select(c => c.ParentID)
+				.Distinct()
+				.Count();
+
+			var inner = db.Child
+				.InnerJoin(
+					db.Parent,
+					(c, p) => c.ParentID == p.ParentID && c.ChildID > p.ParentID,
+					(c, p) => new { c.ParentID, N = CountParity(p.Children) })
+				.Distinct();
+
+			inner
+				.Count()
+				.ShouldBe(expected);
+
+			inner
+				.ToList()
+				.Count
+				.ShouldBe(expected);
+
+			var expression = db.Child
+				.Select(c => new { c.ParentID, N = Twice(c.Parent!.ParentID + 1) })
+				.Distinct();
+
+			expression
+				.Count()
+				.ShouldBe(expected);
+
+			expression
+				.ToList()
+				.Count
+				.ShouldBe(expected);
+
+			// Whether a left join finds the parent depends on ChildID, which the row does not hold.
+			AssertNotConverted(() => db.Child
+				.LeftJoin(
+					db.Parent,
+					(c, p) => c.ParentID == p.ParentID && c.ChildID > 21,
+					(c, p) => new { c.ParentID, N = CountParity(p!.Children) })
+				.Distinct()
+				.ToList());
+		}
+
+		[Test]
+		public void DistinctOfClientValueOverJoinedKeyOfCte([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Child
+				.AsCte()
+				.Select(c => new { c.ParentID, N = CountParity(c.Parent!.Children) })
+				.Distinct();
+
+			var expected = Child
+				.Select(c => c.ParentID)
+				.Distinct()
+				.Count();
+
+			query
+				.Count()
+				.ShouldBe(expected);
+
+			query
+				.ToList()
+				.Count
+				.ShouldBe(expected);
 		}
 
 		[Test]

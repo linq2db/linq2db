@@ -331,6 +331,10 @@ namespace LinqToDB.Internal.Linq.Builder
 				SqlPlaceholderExpression placeholder
 					=> !compared || rowColumns == null || IsHeld(placeholder.Sql, rowColumns) ? null : test,
 
+				// The keys a compared collection is loaded by are DISTINCT columns too.
+				_ when compared && rowColumns != null && IsLoadedCollection(test)
+					=> FindOutsideRow(test, rowColumns, collect: false),
+
 				_ => WalkRow(builder, test, rowColumns ?? [], collect: false),
 			};
 		}
@@ -371,18 +375,26 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (expression is not SqlColumn { Parent.Select.IsDistinct: true, Expression: var computed })
 				return false;
 
-			// The DISTINCT query selects from the query its row is put together in.
-			if (computed is SqlColumn { Parent.HasSetOperators: false, Expression: var nested })
-				computed = nested;
+			// The DISTINCT query selects from the query its row is put together in, possibly under a Where, an OrderBy, a Take
+			// or another Select.
+			var query = ((SqlColumn)expression).Parent!;
 
-			if (computed is SqlColumn or SqlField || QueryHelper.ContainsAggregationOrWindowFunction(computed))
+			while (computed is SqlColumn { Parent: { HasSetOperators: false } source, Expression: var nested }
+				&& query.From.Tables is [{ Joins.Count: 0 } table]
+				&& ReferenceEquals(table.Source, source))
+			{
+				computed = nested;
+				query    = source;
+			}
+
+			if (computed is SqlColumn or SqlFieldBase || QueryHelper.ContainsAggregationOrWindowFunction(computed))
 				return false;
 
 			var outside = computed.Find(rowColumns, static (rowColumns, e) => e switch
 			{
 				SelectQuery                                     => true,
 				SqlParameterizedExpressionBase { IsPure: false } => true,
-				SqlColumn or SqlField                           => !rowColumns.Contains(GetReadColumn((ISqlExpression)e)),
+				SqlColumn or SqlFieldBase                       => !rowColumns.Contains(GetReadColumn((ISqlExpression)e)) && !IsJoinedOnHeld((ISqlExpression)e, rowColumns),
 				_                                               => false,
 			});
 
@@ -411,9 +423,12 @@ namespace LinqToDB.Internal.Linq.Builder
 			var held   = new HashSet<ISqlExpression>(rowColumns.Select(GetReadSource));
 			var inside = new HashSet<ISqlTableSource>(QueryHelper.EnumerateAccessibleSources(source));
 
-			// Whether the join finds a row has to be decided by the joined source and the row alone.
-			if (join.Condition.Find(IsOutside) != null || source.Find(IsOutside) != null)
+			// Where the join can find no row, whether it does has to be decided by the joined source and the row alone.
+			if (join.JoinType is JoinType.Left or JoinType.OuterApply
+				&& (join.Condition.Find(IsOutside) != null || source.Find(IsOutside) != null))
+			{
 				return false;
+			}
 
 			if (IsEqual(join.Condition))
 				return true;
@@ -436,6 +451,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				{
 					SqlColumn column => column.Parent != null && !inside.Contains(column.Parent) && !held.Contains(GetReadSource(column)),
 					SqlField field   => field.Table   != null && !inside.Contains(field.Table)   && !held.Contains(field),
+					SqlCteTableField field => field.Table != null && !inside.Contains(field.Table) && !held.Contains(field),
 					_                => false,
 				};
 			}
@@ -470,7 +486,7 @@ namespace LinqToDB.Internal.Linq.Builder
 		{
 			var read = GetReadColumn(expression);
 
-			return read is SqlColumn { Expression: SqlField field } ? field : read;
+			return read is SqlColumn { Expression: SqlFieldBase field } ? field : read;
 		}
 
 		// The collection that a method of Enumerable or List<T> makes another collection from.
@@ -493,6 +509,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				SqlAdjustTypeExpression { Expression: NewArrayExpression }                                        => true,
 				SqlAdjustTypeExpression or SqlGenericConstructorExpression                                        => typeof(IGrouping<,>).IsSameOrParentOf(expression.Type),
 				UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.TypeAs, Method: null } unary => IsLoadedCollection(unary.Operand),
+				MarkerExpression marker                                                                           => IsLoadedCollection(marker.InnerExpression),
 				MethodCallExpression call                                                                         => GetCollectionSource(call) is { } source && IsLoadedCollection(source),
 				_                                                                                                 => false,
 			};
