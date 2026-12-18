@@ -5713,13 +5713,6 @@ namespace Tests.Linq
 		}
 
 		[Table]
-		sealed class NullKeyParent
-		{
-			[Column, PrimaryKey] public int  Id  { get; set; }
-			[Column]             public int? Key { get; set; }
-		}
-
-		[Table]
 		sealed class NullKeyChild
 		{
 			[Column, PrimaryKey] public int  Id        { get; set; }
@@ -5738,13 +5731,6 @@ namespace Tests.Linq
 		{
 			[Column, PrimaryKey]  public int     Id         { get; set; }
 			[Column(Length = 10)] public string? ParentCode { get; set; }
-		}
-
-		[Table]
-		sealed class NullKeyIntChild
-		{
-			[Column, PrimaryKey] public int Id        { get; set; }
-			[Column]             public int ParentKey { get; set; }
 		}
 
 		static void AssertNullKeyed(
@@ -5909,15 +5895,7 @@ namespace Tests.Linq
 			[Values(CompareNulls.LikeClr, CompareNulls.LikeSql)] CompareNulls compareNulls,
 			[Values] EagerLoadingStrategy strategy)
 		{
-			// Two parents with a NULL key: under LikeClr each gets the NULL-keyed children, and gets them once.
-			NullKeyParent[] parents =
-			[
-				new() { Id = 1, Key = 1    },
-				new() { Id = 2, Key = null },
-				new() { Id = 3, Key = 3    },
-				new() { Id = 4, Key = null },
-			];
-
+			// Parent.Value1 holds two NULLs: under LikeClr each of those parents gets the NULL-keyed children, and gets them once.
 			NullKeyChild[] children =
 			[
 				new() { Id = 10, ParentKey = 1    },
@@ -5930,29 +5908,28 @@ namespace Tests.Linq
 				.UseDefaultEagerLoadingStrategy(strategy)
 				.UseCompareNulls(compareNulls));
 
-			using var tParent = db.CreateLocalTable(parents);
-			using var tChild  = db.CreateLocalTable(children);
+			using var tChild = db.CreateLocalTable(children);
 
-			var result = tParent
+			var result = db.Parent
 				.Select(p => new
 				{
-					p.Id,
-					p.Key,
+					p.ParentID,
+					p.Value1,
 					Children = tChild
-						.Where(c => c.ParentKey == p.Key)
+						.Where(c => c.ParentKey == p.Value1)
 						.Select(c => (int?)c.Id)
 						.ToList(),
 				})
 				.ToList();
 
 			// CompareNulls.LikeClr matches a NULL parent key to the NULL child keys, as in C#; LikeSql matches nothing.
-			var expected = parents
-				.Select(p => (p.Id, p.Key, children
-					.Where(c => compareNulls == CompareNulls.LikeClr ? c.ParentKey == p.Key : c.ParentKey != null && c.ParentKey == p.Key)
+			var expected = Parent
+				.Select(p => (p.ParentID, p.Value1, children
+					.Where(c => compareNulls == CompareNulls.LikeClr ? c.ParentKey == p.Value1 : c.ParentKey != null && c.ParentKey == p.Value1)
 					.Select(c => (int?)c.Id)
 					.ToArray()));
 
-			AssertNullKeyed(result.Select(r => (r.Id, r.Key, r.Children.ToArray())), expected);
+			AssertNullKeyed(result.Select(r => (r.ParentID, r.Value1, r.Children.ToArray())), expected);
 		}
 
 		// HANA's LATERAL only correlates to a base-table field, and KeyedQuery's correlates to the literal VALUES key set
@@ -6141,49 +6118,31 @@ namespace Tests.Linq
 			[Values] EagerLoadingStrategy strategy,
 			[Values] bool orKeyIsNull)
 		{
-			NullKeyParent[] parents =
-			[
-				new() { Id = 1, Key = 1    },
-				new() { Id = 2, Key = null },
-				new() { Id = 3, Key = 3    },
-				new() { Id = 4, Key = null },
-			];
-
-			NullKeyIntChild[] children =
-			[
-				new() { Id = 10, ParentKey = 1 },
-				new() { Id = 11, ParentKey = 1 },
-				new() { Id = 30, ParentKey = 3 },
-			];
-
 			using var db = GetDataContext(context, o => o
 				.UseDefaultEagerLoadingStrategy(strategy)
 				.UseCompareNulls(compareNulls));
 
-			using var tParent = db.CreateLocalTable(parents);
-			using var tChild  = db.CreateLocalTable(children);
-
-			// The child key is not nullable: `c.ParentKey == p.Key` matches nothing for a NULL parent key, while
-			// `|| p.Key == null` matches every child for it.
-			var result = tParent
+			// Child.ParentID is not nullable: `c.ParentID == p.Value1` matches nothing for a NULL parent key, while
+			// `|| p.Value1 == null` matches every child for it.
+			var result = db.Parent
 				.Select(p => new
 				{
-					p.Id,
-					p.Key,
-					Children = tChild
-						.Where(c => c.ParentKey == p.Key || orKeyIsNull && p.Key == null)
-						.Select(c => (int?)c.Id)
+					p.ParentID,
+					p.Value1,
+					Children = db.Child
+						.Where(c => c.ParentID == p.Value1 || orKeyIsNull && p.Value1 == null)
+						.Select(c => (int?)c.ChildID)
 						.ToList(),
 				})
 				.ToList();
 
-			var expected = parents
-				.Select(p => (p.Id, p.Key, children
-					.Where(c => c.ParentKey == p.Key || orKeyIsNull && p.Key == null)
-					.Select(c => (int?)c.Id)
+			var expected = Parent
+				.Select(p => (p.ParentID, p.Value1, Child
+					.Where(c => c.ParentID == p.Value1 || orKeyIsNull && p.Value1 == null)
+					.Select(c => (int?)c.ChildID)
 					.ToArray()));
 
-			AssertNullKeyed(result.Select(r => (r.Id, r.Key, r.Children.ToArray())), expected);
+			AssertNullKeyed(result.Select(r => (r.ParentID, r.Value1, r.Children.ToArray())), expected);
 		}
 	}
 }

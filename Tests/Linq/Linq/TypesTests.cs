@@ -1159,7 +1159,7 @@ namespace Tests.Linq
 			}
 		}
 
-		// Access has no 64-bit integer type: CREATE TABLE fails with "Syntax error in field definition".
+		// The Jet/ACE drivers and the LibRed MDB format have no 64-bit integer type: CREATE TABLE fails with "Syntax error in field definition".
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6526")]
 		public void FractionalValueBesideWidenedLongKeepsItsType([DataSources(TestProvName.AllNativeAccess, TestProvName.AccessLibRedMdb)] string context)
 		{
