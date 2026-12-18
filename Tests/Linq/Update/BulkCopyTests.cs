@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Data.Common;
 using System.Linq;
 using System.Threading.Tasks;
 
@@ -281,6 +282,113 @@ namespace Tests.xUpdate
 
 			await perform();
 			return true;
+		}
+
+		[Table("BulkCopyIdentityInsertLeak")]
+		sealed class IdentityInsertLeak
+		{
+			[PrimaryKey, Identity] public int     Id    { get; set; }
+			[Column              ] public string? Value { get; set; }
+		}
+
+		public enum IdentityInsertLeakTransaction
+		{
+			None,
+			Transaction,
+			// the duplicate key error rolls the transaction back on the server
+			XactAbortTransaction,
+		}
+
+		// MultipleRows with KeepIdentity turns IDENTITY_INSERT on for the copy; a failed insert must not leave it on for
+		// the session, or every later insert relying on the identity fails. SQL Server and SQL CE are the providers that
+		// emit SET IDENTITY_INSERT for it. On SQL Server every batch turns it on and off itself and runs in an sp_executesql
+		// scope, which restores it however the batch ends: a batch with parameters is sent so by the client, one without is
+		// wrapped in EXEC sp_executesql. useParameters selects the form; failInSecondBatch lets the first batch succeed.
+		[Test]
+		public async Task KeepIdentity_MultipleRowsFailure_ResetsIdentityInsert(
+			[IncludeDataSources(TestProvName.AllSqlServer, TestProvName.AllSqlCe)] string context,
+			[Values(0, 1, 2)] int asyncMode, // 0 == sync, 1 == async, 2 == async with IAsyncEnumerable
+			[Values] IdentityInsertLeakTransaction transaction,
+			[Values] bool useParameters,
+			[Values] bool failInSecondBatch)
+		{
+			if (transaction == IdentityInsertLeakTransaction.XactAbortTransaction && context.IsAnyOf(TestProvName.AllSqlCe))
+				Assert.Ignore("SQL CE has no XACT_ABORT");
+
+			using var db    = GetDataConnection(context);
+			using var table = db.CreateLocalTable<IdentityInsertLeak>();
+
+			if (transaction == IdentityInsertLeakTransaction.XactAbortTransaction)
+				db.Execute("SET XACT_ABORT ON");
+
+			if (transaction != IdentityInsertLeakTransaction.None)
+				db.BeginTransaction();
+
+			// 10 is the smallest batch size MultipleRows uses
+			var options = new BulkCopyOptions
+			{
+				BulkCopyType  = BulkCopyType.MultipleRows,
+				KeepIdentity  = true,
+				UseParameters = useParameters,
+				MaxBatchSize  = 10,
+			};
+
+			// SQL CE does not advance the identity counter for explicit values, so ids from 1 would collide with the generated one
+			var firstBatch = failInSecondBatch
+				? Enumerable
+					.Range(101, 10)
+					.Select(i => new IdentityInsertLeak { Id = i, Value = "first" })
+				: [];
+
+			// duplicate primary key
+			var rows = firstBatch
+				.Concat(
+				[
+					new IdentityInsertLeak { Id = 20, Value = "a" },
+					new IdentityInsertLeak { Id = 20, Value = "b" },
+				])
+				.ToArray();
+
+			switch (asyncMode)
+			{
+				case 0:
+					Assert.That(() => table.BulkCopy(options, rows), Throws.InstanceOf<DbException>());
+					break;
+				case 1:
+					await Assert.ThatAsync(() => table.BulkCopyAsync(options, rows), Throws.InstanceOf<DbException>());
+					break;
+				default:
+					await Assert.ThatAsync(() => table.BulkCopyAsync(options, AsAsyncEnumerable(rows)), Throws.InstanceOf<DbException>());
+					break;
+			}
+
+			if (context.IsAnyOf(TestProvName.AllSqlServer))
+			{
+				var lastQuery = db.LastQuery.ShouldNotBeNull();
+
+				lastQuery.ShouldContain("SET IDENTITY_INSERT");
+
+				if (useParameters)
+					lastQuery.ShouldNotContain("sp_executesql");
+				else
+					lastQuery.ShouldContain("EXEC sp_executesql N'");
+			}
+
+			if (transaction != IdentityInsertLeakTransaction.None)
+				db.RollbackTransaction();
+
+			if (transaction == IdentityInsertLeakTransaction.XactAbortTransaction)
+				db.Execute("SET XACT_ABORT OFF");
+
+			table.Insert(() => new IdentityInsertLeak { Value = "after" });
+
+			table
+				.Count(r => r.Value == "after")
+				.ShouldBe(1);
+
+			table
+				.Count(r => r.Value == "first")
+				.ShouldBe(failInSecondBatch && transaction == IdentityInsertLeakTransaction.None ? 10 : 0);
 		}
 
 		// DB2:

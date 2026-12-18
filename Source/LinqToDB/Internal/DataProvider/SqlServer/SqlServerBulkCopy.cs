@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -303,23 +304,11 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 		{
 			var helper = CreateRowsHelper(table, options);
 
-			if (options.BulkCopyOptions.KeepIdentity == true)
-				helper.DataConnection.Execute("SET IDENTITY_INSERT " + helper.TableName + " ON");
-
-			var ret = ((SqlServerDataProvider)helper.DataConnection.DataProvider).Version switch
+			return ((SqlServerDataProvider)helper.DataConnection.DataProvider).Version switch
 			{
 				SqlServerVersion.v2005 => MultipleRowsCopy2(helper, source, ""),
 				_                      => MultipleRowsCopy1(helper, source),
 			};
-
-			if (options.BulkCopyOptions.KeepIdentity == true)
-			{
-				helper.DataConnection.Execute("SET IDENTITY_INSERT " + helper.TableName + " OFF");
-
-				CloseConnectionIfNecessary(helper.OriginalContext);
-			}
-
-			return ret;
 		}
 
 		protected override async Task<BulkCopyRowsCopied> MultipleRowsCopyAsync<T>(
@@ -327,29 +316,13 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 		{
 			var helper = CreateRowsHelper(table, options);
 
-			if (options.BulkCopyOptions.KeepIdentity == true)
-			{
-				await helper.DataConnection.ExecuteAsync("SET IDENTITY_INSERT " + helper.TableName + " ON", cancellationToken)
-					.ConfigureAwait(false);
-			}
-
-			var ret = ((SqlServerDataProvider)helper.DataConnection.DataProvider).Version switch
+			return ((SqlServerDataProvider)helper.DataConnection.DataProvider).Version switch
 			{
 				SqlServerVersion.v2005 => await MultipleRowsCopy2Async(helper, source, "", cancellationToken)
 										.ConfigureAwait(false),
 				_ => await MultipleRowsCopy1Async(helper, source, cancellationToken)
 										.ConfigureAwait(false),
 			};
-
-			if (options.BulkCopyOptions.KeepIdentity == true)
-			{
-				await helper.DataConnection.ExecuteAsync("SET IDENTITY_INSERT " + helper.TableName + " OFF", cancellationToken)
-					.ConfigureAwait(false);
-
-				await CloseConnectionIfNecessaryAsync(helper.OriginalContext).ConfigureAwait(false);
-			}
-
-			return ret;
 		}
 
 		protected override async Task<BulkCopyRowsCopied> MultipleRowsCopyAsync<T>(
@@ -357,13 +330,7 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 		{
 			var helper = CreateRowsHelper(table, options);
 
-			if (options.BulkCopyOptions.KeepIdentity == true)
-			{
-				await helper.DataConnection.ExecuteAsync("SET IDENTITY_INSERT " + helper.TableName + " ON", cancellationToken)
-					.ConfigureAwait(false);
-			}
-
-			var ret = ((SqlServerDataProvider)helper.DataConnection.DataProvider).Version switch
+			return ((SqlServerDataProvider)helper.DataConnection.DataProvider).Version switch
 			{
 				SqlServerVersion.v2005 =>
 					await MultipleRowsCopy2Async(helper, source, "", cancellationToken).ConfigureAwait(false),
@@ -371,16 +338,31 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 				_ =>
 					await MultipleRowsCopy1Async(helper, source, cancellationToken).ConfigureAwait(false),
 			};
+		}
 
-			if (options.BulkCopyOptions.KeepIdentity == true)
-			{
-				await helper.DataConnection.ExecuteAsync("SET IDENTITY_INSERT " + helper.TableName + " OFF", cancellationToken)
-					.ConfigureAwait(false);
+		// With KeepIdentity every batch carries its own SET IDENTITY_INSERT ON and OFF, so no session state outlives a
+		// command. An error that aborts the batch, a timeout or a cancellation skips the trailing OFF; SQL Server restores
+		// IDENTITY_INSERT when the sp_executesql scope that set it ends, however the scope ends. A batch with parameters is
+		// sent through sp_executesql by the client already; a batch without parameters would be a plain batch, so it is
+		// wrapped in EXEC sp_executesql (see CreateRowsHelper).
+		protected override string GetInsertInto(MultipleRowsHelper helper)
+		{
+			var insertInto = base.GetInsertInto(helper);
 
-				await CloseConnectionIfNecessaryAsync(helper.OriginalContext).ConfigureAwait(false);
-			}
+			if (helper.Options.BulkCopyOptions.KeepIdentity == true)
+				return "SET IDENTITY_INSERT " + helper.TableName + " ON;" + Environment.NewLine + insertInto;
 
-			return ret;
+			return insertInto;
+		}
+
+		private protected override string? GetMultipleRowsSuffix(MultipleRowsHelper helper)
+		{
+			var suffix = base.GetMultipleRowsSuffix(helper);
+
+			if (helper.Options.BulkCopyOptions.KeepIdentity == true)
+				return suffix + ";" + Environment.NewLine + "SET IDENTITY_INSERT " + helper.TableName + " OFF";
+
+			return suffix;
 		}
 
 		private static readonly Func<DataOptions, DbDataType, object?, bool> _convertToParameter =
@@ -397,9 +379,19 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 				options,
 				_provider.Provider == SqlServerProvider.SystemDataSqlClient ? _convertToParameter : null);
 
-			helper.SuppressCloseAfterUse = options.BulkCopyOptions.KeepIdentity == true;
+			if (options.BulkCopyOptions.KeepIdentity == true)
+				helper.WrapBatchWithoutParameters = WrapInSpExecuteSql;
 
 			return helper;
+		}
+
+		static string WrapInSpExecuteSql(string batch)
+		{
+			var sb = new StringBuilder(batch.Length + 32);
+
+			SqlServerSqlBuilder.AppendSpExecuteSql(sb, batch.TrimEnd());
+
+			return sb.AppendLine().ToString();
+		}
 	}
-}
 }

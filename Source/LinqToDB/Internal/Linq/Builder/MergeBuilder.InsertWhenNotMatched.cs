@@ -43,7 +43,9 @@ namespace LinqToDB.Internal.Linq.Builder
 					setterExpression = builder.BuildFullEntityExpression(
 						builder.MappingSchema, mergeContext.SourceContext.SourcePropAccess,
 						mergeContext.SourceContext.SourceContextRef.Type, ProjectFlags.SQL,
-						EntityConstructorBase.FullEntityPurpose.Insert);
+						statement.KeepIdentity
+							? EntityConstructorBase.FullEntityPurpose.InsertKeepIdentity
+							: EntityConstructorBase.FullEntityPurpose.Insert);
 				}
 
 				var setterExpressions    = new List<UpdateBuilder.SetExpressionEnvelope>();

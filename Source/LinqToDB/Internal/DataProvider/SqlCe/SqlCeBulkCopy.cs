@@ -17,14 +17,20 @@ namespace LinqToDB.Internal.DataProvider.SqlCe
 			if (options.BulkCopyOptions.KeepIdentity == true)
 				helper.DataConnection.Execute("SET IDENTITY_INSERT " + helper.TableName + " ON");
 
-			var ret = MultipleRowsCopy2(helper, source, "");
+			BulkCopyRowsCopied ret;
+
+			try
+			{
+				ret = MultipleRowsCopy2(helper, source, "");
+			}
+			finally
+			{
+				if (options.BulkCopyOptions.KeepIdentity == true)
+					helper.DataConnection.Execute("SET IDENTITY_INSERT " + helper.TableName + " OFF");
+			}
 
 			if (options.BulkCopyOptions.KeepIdentity == true)
-			{
-				helper.DataConnection.Execute("SET IDENTITY_INSERT " + helper.TableName + " OFF");
-
 				CloseConnectionIfNecessary(helper.OriginalContext);
-			}
 
 			return ret;
 		}
@@ -39,16 +45,22 @@ namespace LinqToDB.Internal.DataProvider.SqlCe
 				await helper.DataConnection.ExecuteAsync("SET IDENTITY_INSERT " + helper.TableName + " ON", cancellationToken)
 					.ConfigureAwait(false);
 
-			var ret = await MultipleRowsCopy2Async(helper, source, "", cancellationToken)
+			BulkCopyRowsCopied ret;
+
+			try
+			{
+				ret = await MultipleRowsCopy2Async(helper, source, "", cancellationToken)
 					.ConfigureAwait(false);
+			}
+			finally
+			{
+				if (options.BulkCopyOptions.KeepIdentity == true)
+					await helper.DataConnection.ExecuteAsync("SET IDENTITY_INSERT " + helper.TableName + " OFF", CancellationToken.None)
+						.ConfigureAwait(false);
+			}
 
 			if (options.BulkCopyOptions.KeepIdentity == true)
-			{
-				await helper.DataConnection.ExecuteAsync("SET IDENTITY_INSERT " + helper.TableName + " OFF", cancellationToken)
-					.ConfigureAwait(false);
-
 				await CloseConnectionIfNecessaryAsync(helper.OriginalContext).ConfigureAwait(false);
-			}
 
 			return ret;
 		}
@@ -63,16 +75,22 @@ namespace LinqToDB.Internal.DataProvider.SqlCe
 				await helper.DataConnection.ExecuteAsync("SET IDENTITY_INSERT " + helper.TableName + " ON", cancellationToken)
 					.ConfigureAwait(false);
 
-			var ret = await MultipleRowsCopy2Async(helper, source, "", cancellationToken)
+			BulkCopyRowsCopied ret;
+
+			try
+			{
+				ret = await MultipleRowsCopy2Async(helper, source, "", cancellationToken)
 					.ConfigureAwait(false);
+			}
+			finally
+			{
+				if (options.BulkCopyOptions.KeepIdentity == true)
+					await helper.DataConnection.ExecuteAsync("SET IDENTITY_INSERT " + helper.TableName + " OFF", CancellationToken.None)
+						.ConfigureAwait(false);
+			}
 
 			if (options.BulkCopyOptions.KeepIdentity == true)
-			{
-				await helper.DataConnection.ExecuteAsync("SET IDENTITY_INSERT " + helper.TableName + " OFF", cancellationToken)
-					.ConfigureAwait(false);
-
 				await CloseConnectionIfNecessaryAsync(helper.OriginalContext).ConfigureAwait(false);
-			}
 
 			return ret;
 		}
