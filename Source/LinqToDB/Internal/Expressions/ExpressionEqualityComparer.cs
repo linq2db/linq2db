@@ -10,6 +10,7 @@ using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
 
+using LinqToDB.Internal.Expressions.ExpressionVisitors;
 using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.Linq;
 using LinqToDB.Internal.Reflection;
@@ -388,15 +389,25 @@ namespace LinqToDB.Internal.Expressions
 				UpdateHashCode(ref hashCode, e);
 		}
 
-		public bool Equals(Expression? x, Expression? y) => new ExpressionComparer().Compare(x, y);
-
-		sealed class ExpressionComparer
+		public bool Equals(Expression? x, Expression? y)
 		{
-			ScopedDictionary<ParameterExpression, ParameterExpression>? _parameterScope;
+			if (ReferenceEquals(x, y))
+			{
+				return true;
+			}
+
+			using var bindings = EqualsToVisitor.BindingsPool.Allocate();
+			return new ExpressionComparer(bindings.Value).Compare(x, y);
+		}
+
+		readonly struct ExpressionComparer(EqualsToVisitor.ParameterBindings bindings)
+		{
+			// A shared subtree can read different declarations on the two sides of a scope.
+			bool CanSkip(object? a, object? b) => ReferenceEquals(a, b) && (a == null || bindings.Count == 0 || bindings.AreIdentical);
 
 			public bool Compare(Expression? a, Expression? b)
 			{
-				if (a == b)
+				if (CanSkip(a, b))
 				{
 					return true;
 				}
@@ -460,7 +471,7 @@ namespace LinqToDB.Internal.Expressions
 					ExpressionType.Conditional => CompareConditional((ConditionalExpression)a, (ConditionalExpression)b),
 					ExpressionType.Default => true,
 					ExpressionType.Constant => CompareConstant((ConstantExpression)a, (ConstantExpression)b),
-					ExpressionType.Parameter => CompareParameter((ParameterExpression)a, (ParameterExpression)b),
+					ExpressionType.Parameter => bindings.Compare((ParameterExpression)a, (ParameterExpression)b),
 					ExpressionType.MemberAccess => CompareMemberAccess((MemberExpression)a, (MemberExpression)b),
 					ExpressionType.Call => CompareMethodCall((MethodCallExpression)a, (MethodCallExpression)b),
 					ExpressionType.Lambda => CompareLambda((LambdaExpression)a, (LambdaExpression)b),
@@ -480,6 +491,7 @@ namespace LinqToDB.Internal.Expressions
 					ExpressionType.Index => CompareIndex((IndexExpression)a, (IndexExpression)b),
 					ExpressionType.Switch => CompareSwitch((SwitchExpression)a, (SwitchExpression)b),
 
+					_ when ReferenceEquals(a, b) => !bindings.AffectSharedSubtree(a),
 					_ => throw new InvalidOperationException($"Unsupported ExpressionType `{a.NodeType}`."),
 				};
 			}
@@ -571,19 +583,6 @@ namespace LinqToDB.Internal.Expressions
 				return Equals(a.Value, b.Value);
 			}
 
-			bool CompareParameter(ParameterExpression a, ParameterExpression b)
-			{
-				if (_parameterScope != null)
-				{
-					if (_parameterScope.TryGetValue(a, out var mapped))
-					{
-						return ReferenceEquals(mapped, b);
-					}
-				}
-
-				return string.Equals(a.Name, b.Name, StringComparison.Ordinal) && a.Type == b.Type;
-			}
-
 			bool CompareMemberAccess(MemberExpression a, MemberExpression b)
 				=> MemberInfoEqualityComparer.Default.Equals(a.Member, b.Member)
 				   && Compare(a.Expression, b.Expression);
@@ -595,39 +594,35 @@ namespace LinqToDB.Internal.Expressions
 
 			bool CompareLambda(LambdaExpression a, LambdaExpression b)
 			{
-				var n = a.Parameters.Count;
+				var count = bindings.Count;
+				try
+				{
+					return Bind(a.Parameters, b.Parameters) && Compare(a.Body, b.Body);
+				}
+				finally
+				{
+					bindings.Pop(count);
+				}
+			}
 
-				if (b.Parameters.Count != n)
+			bool Bind(IReadOnlyList<ParameterExpression> left, IReadOnlyList<ParameterExpression> right)
+			{
+				if (left.Count != right.Count)
 				{
 					return false;
 				}
 
-				// all must have same type
-				for (var i = 0; i < n; i++)
+				for (var i = 0; i < left.Count; i++)
 				{
-					if (a.Parameters[i].Type != b.Parameters[i].Type)
+					if (left[i].Type != right[i].Type)
 					{
 						return false;
 					}
+
+					bindings.Add(left[i], right[i]);
 				}
 
-				var save = _parameterScope;
-
-				_parameterScope = new ScopedDictionary<ParameterExpression, ParameterExpression>(_parameterScope);
-
-				try
-				{
-					for (var i = 0; i < n; i++)
-					{
-						_parameterScope.Add(a.Parameters[i], b.Parameters[i]);
-					}
-
-					return Compare(a.Body, b.Body);
-				}
-				finally
-				{
-					_parameterScope = save;
-				}
+				return true;
 			}
 
 			bool CompareNew(NewExpression a, NewExpression b)
@@ -637,7 +632,7 @@ namespace LinqToDB.Internal.Expressions
 
 			bool CompareExpressionList(IReadOnlyList<Expression>? a, IReadOnlyList<Expression>? b)
 			{
-				if (Equals(a, b))
+				if (CanSkip(a, b))
 				{
 					return true;
 				}
@@ -703,7 +698,15 @@ namespace LinqToDB.Internal.Expressions
 
 			bool CompareBlock(BlockExpression a, BlockExpression b)
 			{
-				return CompareExpressionList(a.Variables, b.Variables) && CompareExpressionList(a.Expressions, b.Expressions);
+				var count = bindings.Count;
+				try
+				{
+					return Bind(a.Variables, b.Variables) && CompareExpressionList(a.Expressions, b.Expressions);
+				}
+				finally
+				{
+					bindings.Pop(count);
+				}
 			}
 
 			bool CompareInvocation(InvocationExpression a, InvocationExpression b)
@@ -716,7 +719,7 @@ namespace LinqToDB.Internal.Expressions
 
 			bool CompareBindingList(IReadOnlyList<MemberBinding>? a, IReadOnlyList<MemberBinding>? b)
 			{
-				if (ReferenceEquals(a, b))
+				if (CanSkip(a, b))
 				{
 					return true;
 				}
@@ -745,7 +748,7 @@ namespace LinqToDB.Internal.Expressions
 
 			bool CompareBinding(MemberBinding? a, MemberBinding? b)
 			{
-				if (a == b)
+				if (CanSkip(a, b))
 				{
 					return true;
 				}
@@ -793,7 +796,7 @@ namespace LinqToDB.Internal.Expressions
 
 			bool CompareElementInitList(IReadOnlyList<ElementInit>? a, IReadOnlyList<ElementInit>? b)
 			{
-				if (ReferenceEquals(a, b))
+				if (CanSkip(a, b))
 				{
 					return true;
 				}
@@ -822,36 +825,6 @@ namespace LinqToDB.Internal.Expressions
 			bool CompareElementInit(ElementInit a, ElementInit b)
 				=> Equals(a.AddMethod, b.AddMethod)
 				   && CompareExpressionList(a.Arguments, b.Arguments);
-
-			sealed class ScopedDictionary<TKey, TValue>
-				where TKey : notnull
-			{
-				readonly ScopedDictionary<TKey, TValue>? _previous;
-				readonly Dictionary<TKey, TValue>        _map;
-
-				public ScopedDictionary(ScopedDictionary<TKey, TValue>? previous)
-				{
-					_previous = previous;
-					_map = new Dictionary<TKey, TValue>();
-				}
-
-				public void Add(TKey key, TValue value) => _map.Add(key, value);
-
-				public bool TryGetValue(TKey key, out TValue? value)
-				{
-					for (var scope = this; scope != null; scope = scope._previous!)
-					{
-						if (scope._map.TryGetValue(key, out value))
-						{
-							return true;
-						}
-					}
-
-					value = default;
-
-					return false;
-				}
-			}
 		}
 	}
 }

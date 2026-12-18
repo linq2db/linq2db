@@ -8,7 +8,7 @@ namespace LinqToDB.Internal.Expressions.ExpressionVisitors
 {
 	static class EqualsToVisitor
 	{
-		static readonly ObjectPool<ParameterBindings> BindingsPool = new(() => new ParameterBindings(), b => b.Clear(), 100);
+		internal static readonly ObjectPool<ParameterBindings> BindingsPool = new(() => new ParameterBindings(), b => b.Clear(), 100);
 
 		internal static bool EqualsTo(this Expression? expr1, Expression? expr2)
 		{
@@ -422,11 +422,13 @@ namespace LinqToDB.Internal.Expressions.ExpressionVisitors
 			return arg1.EqualsTo(arg2, bindings);
 		}
 
-		sealed class ParameterBindings
+		internal sealed class ParameterBindings
 		{
 			readonly List<(ParameterExpression First, ParameterExpression Second)> _pairs = new(8);
 
 			public int Count => _pairs.Count;
+
+			public void Add(ParameterExpression first, ParameterExpression second) => _pairs.Add((first, second));
 
 			public bool AreIdentical
 			{
@@ -454,7 +456,7 @@ namespace LinqToDB.Internal.Expressions.ExpressionVisitors
 						return false;
 
 				for (var i = 0; i < first.Count; i++)
-					_pairs.Add((first[i], second[i]));
+					Add(first[i], second[i]);
 
 				return true;
 			}
@@ -467,7 +469,7 @@ namespace LinqToDB.Internal.Expressions.ExpressionVisitors
 				if (!AreCompatible(first, second))
 					return false;
 
-				_pairs.Add((first, second));
+				Add(first, second);
 				return true;
 			}
 
