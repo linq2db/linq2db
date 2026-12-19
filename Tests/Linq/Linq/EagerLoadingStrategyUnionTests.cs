@@ -4539,6 +4539,69 @@ namespace Tests.Linq
 			}
 		}
 
+		// Each collection reshapes its rows before the terminal Select, which then reads a grouping or an anonymous
+		// row instead of a department. Providers without CTE support run it through the KeyedQuery fallback.
+		// Native Access fails on the KeyedQuery fallback of a correlated collection: "Query input must contain at least one table or query".
+		[Test]
+		public void DetailReshapedBeforeTerminalSelect(
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
+		{
+			var (companies, departments, _, _, _, _) = GenerateHierarchy();
+
+			using var db   = GetDataContext(context);
+			using var tCo  = db.CreateLocalTable(companies);
+			using var tDep = db.CreateLocalTable(departments);
+
+			var result = tCo
+				.OrderBy(c => c.Id)
+				.Select(c => new
+				{
+					c.Id,
+					Sums = tDep
+						.Where(d => d.CompanyId == c.Id)
+						.GroupBy(d => d.CompanyId)
+						.Select(g => new { S = g.Sum(x => x.Id) })
+						.Select(r => r.S)
+						.ToList(),
+					ActiveCounts = tDep
+						.Where(d => d.CompanyId == c.Id)
+						.GroupBy(d => d.IsActive)
+						.Select(g => new { g.Key, Count = g.Count() })
+						.ToList(),
+					Names = tDep
+						.Where(d => d.CompanyId == c.Id)
+						.Select(d => new { d.Id, d.Name })
+						.Select(r => r.Name)
+						.ToList(),
+				})
+				.WithUnionLoadStrategy()
+				.ToList();
+
+			result.Count.ShouldBe(companies.Length);
+
+			foreach (var row in result)
+			{
+				var children = departments
+					.Where(d => d.CompanyId == row.Id)
+					.ToList();
+
+				row.Sums
+					.ShouldBe(new[] { children.Sum(d => d.Id) });
+				row.ActiveCounts
+					.OrderBy(g => g.Key)
+					.Select(g => (g.Key, g.Count))
+					.ShouldBe(children
+						.GroupBy(d => d.IsActive)
+						.OrderBy(g => g.Key)
+						.Select(g => (g.Key, g.Count())));
+				row.Names
+					.OrderBy(n => n)
+					.ShouldBe(children
+						.Select(d => d.Name)
+						.OrderBy(n => n));
+			}
+		}
+
 		// The parent row reads no column, and its collection does not correlate with it: the parent's rows still
 		// come from its table, one per company, and none when the table yields none.
 		[Test]
@@ -4919,8 +4982,6 @@ namespace Tests.Linq
 			result.ShouldBe(expected, ComparerBuilder.GetEqualityComparer(expected));
 		}
 
-		[ActiveIssue(6542, Configurations = [TestProvName.AllAccess, TestProvName.AllSqlCe, TestProvName.AllSybase, TestProvName.AllMySql57, TestProvName.AllFirebirdLess3], ErrorTypeName = "System.ArgumentException", ErrorMessage = "Property 'Int32 ParentID' is not defined for type",
-			Details = "CteUnion falls back to KeyedQuery without CTE or window functions, and KeyedQuery needs the foreign key the child projection omits; measured on SqlCe and Access.Ace.OleDb, CI: Firebird.2.5")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6525")]
 		public void NestedCollectionKeyedByComputedChildMember([DataSources] string context)
 		{
@@ -4987,14 +5048,9 @@ namespace Tests.Linq
 			return name + "#" + id.ToString(System.Globalization.CultureInfo.InvariantCulture);
 		}
 
-		// Native Access fails on the KeyedQuery fallback of a correlated collection: "Query input must contain at least one table or query".
-		// Firebird 2.5 has no window functions, so it falls back to KeyedQuery like the providers without CTEs.
-		// Without CTEs the union strategy falls back to KeyedQuery, which reads the child key from the child
-		// projection and fails on these (https://github.com/linq2db/linq2db/issues/6542).
-		[ActiveIssue(6542, Configurations = [TestProvName.AllAccess, TestProvName.AllSqlCe, TestProvName.AllSybase, TestProvName.AllMySql57], ErrorType = typeof(ArgumentException), ErrorMessage = "is not defined for type")]
 		[Test]
 		public void CteUnion_NestedKeyedByComputedMember(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context,
+			[DataSources(true)] string context,
 			[Values] bool filterByKey)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
@@ -5074,14 +5130,9 @@ namespace Tests.Linq
 			}
 		}
 
-		// Native Access fails on the KeyedQuery fallback of a correlated collection: "Query input must contain at least one table or query".
-		// Firebird 2.5 has no window functions, so it falls back to KeyedQuery like the providers without CTEs.
-		// Without CTEs the union strategy falls back to KeyedQuery, which reads the child key from the child
-		// projection and fails on these (https://github.com/linq2db/linq2db/issues/6542).
-		[ActiveIssue(6542, Configurations = [TestProvName.AllAccess, TestProvName.AllSqlCe, TestProvName.AllSybase, TestProvName.AllMySql57], ErrorType = typeof(ArgumentException), ErrorMessage = "is not defined for type")]
 		[Test]
 		public void CteUnion_NestedKeyedByComputedMemberNotProjected(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context,
+			[DataSources(true)] string context,
 			[Values] bool filterByKey)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
@@ -5160,14 +5211,9 @@ namespace Tests.Linq
 
 		// The nested collection is keyed by a member of the child projection that the child projection
 		// also selects, converted to another type.
-		// Without CTEs the union strategy falls back to KeyedQuery, which reads the child key from the child
-		// projection and fails on these (https://github.com/linq2db/linq2db/issues/6542).
-		// Native Access fails on the KeyedQuery fallback of a correlated collection: "Query input must contain at least one table or query".
-		// Firebird 2.5 has no window functions, so it falls back to KeyedQuery like the providers without CTEs.
-		[ActiveIssue(6542, Configurations = [TestProvName.AllAccess, TestProvName.AllSqlCe, TestProvName.AllSybase, TestProvName.AllMySql57], ErrorType = typeof(ArgumentException), ErrorMessage = "is not defined for type")]
 		[Test]
 		public void CteUnion_NestedKeyProjectedAsOtherType(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context,
+			[DataSources(true)] string context,
 			[Values] bool computedKey)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
@@ -5348,13 +5394,9 @@ namespace Tests.Linq
 
 		// Three levels: the third-level collection is keyed by a computed member of the second-level projection,
 		// and the second-level projection does not select that member.
-		// Without CTEs the union strategy falls back to KeyedQuery, which reads the child key from the child
-		// projection and fails on these (https://github.com/linq2db/linq2db/issues/6542).
-		// Native Access fails on the KeyedQuery fallback of a correlated collection: "Query input must contain at least one table or query".
-		[ActiveIssue(6542, Configurations = [TestProvName.AllAccess, TestProvName.AllSqlCe, TestProvName.AllSybase, TestProvName.AllMySql57], ErrorType = typeof(ArgumentException), ErrorMessage = "is not defined for type")]
 		[Test]
 		public void CteUnion_ThirdLevelKeyedByComputedMemberNotProjected(
-			[DataSources(true, TestProvName.AllNativeAccess)] string context)
+			[DataSources(true)] string context)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
 
