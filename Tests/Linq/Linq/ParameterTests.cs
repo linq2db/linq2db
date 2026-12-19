@@ -132,7 +132,6 @@ namespace Tests.Linq
 				TestProvName.AllPostgreSQL,
 				TestProvName.AllOracleDevartOCI,
 				TestProvName.AllInformix,
-				TestProvName.AllSapHana,
 				// looks like somebody use nul-terminated strings (yuck...). works with literals
 				TestProvName.AllDuckDB)]
 			string context)
@@ -152,7 +151,6 @@ namespace Tests.Linq
 				TestProvName.AllPostgreSQL,
 				TestProvName.AllOracleDevartOCI,
 				TestProvName.AllInformix,
-				TestProvName.AllSapHana,
 				// looks like somebody use nul-terminated strings (yuck...). works with literals
 				TestProvName.AllDuckDB)]
 			string context)
@@ -171,7 +169,6 @@ namespace Tests.Linq
 				TestProvName.AllPostgreSQL,
 				TestProvName.AllOracleDevartOCI,
 				TestProvName.AllInformix,
-				TestProvName.AllSapHana,
 				// looks like somebody use nul-terminated strings (yuck...). works with literals
 				TestProvName.AllDuckDB)]
 			string context)
@@ -221,7 +218,7 @@ namespace Tests.Linq
 
 		// Excluded providers inline such parameter or miss mappings/don't infer facets
 		[Test]
-		public void ExposeSqlDecimalParameter([DataSources(false, ProviderName.SqlCe, TestProvName.AllSybase, TestProvName.AllSapHana, TestProvName.AllPostgreSQL, TestProvName.AllOracle, TestProvName.AllDB2, TestProvName.AllFirebird, TestProvName.AllInformix, TestProvName.AllClickHouse, TestProvName.AllYdb)] string context)
+		public void ExposeSqlDecimalParameter([DataSources(false, ProviderName.SqlCe, TestProvName.AllSybase, TestProvName.AllPostgreSQL, TestProvName.AllOracle, TestProvName.AllDB2, TestProvName.AllFirebird, TestProvName.AllInformix, TestProvName.AllClickHouse, TestProvName.AllYdb)] string context)
 		{
 			using var db = GetDataContext(context);
 			var p   = 123.456m;
@@ -234,7 +231,7 @@ namespace Tests.Linq
 
 		// Excluded providers inline such parameter or miss mappings
 		[Test]
-		public void ExposeSqlBinaryParameter([DataSources(false, ProviderName.SqlCe, TestProvName.AllSybase, TestProvName.AllDB2, TestProvName.AllSapHana, TestProvName.AllPostgreSQL, TestProvName.AllOracle, TestProvName.AllInformix, TestProvName.AllFirebird, TestProvName.AllClickHouse, TestProvName.AllYdb)] string context)
+		public void ExposeSqlBinaryParameter([DataSources(false, ProviderName.SqlCe, TestProvName.AllSybase, TestProvName.AllDB2, TestProvName.AllPostgreSQL, TestProvName.AllOracle, TestProvName.AllInformix, TestProvName.AllFirebird, TestProvName.AllClickHouse, TestProvName.AllYdb)] string context)
 		{
 			using var db = GetDataContext(context);
 			var p   = new byte[] { 0, 1, 2 };

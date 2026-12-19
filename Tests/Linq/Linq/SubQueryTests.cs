@@ -545,7 +545,7 @@ namespace Tests.Linq
 		[ThrowsRequiresCorrelatedSubquery]
 		public void SubSub22([DataSources(
 			ProviderName.SqlCe, ProviderName.DB2,
-			TestProvName.AllOracle, TestProvName.AllSapHana)]
+			TestProvName.AllOracle)]
 			string context)
 		{
 			using var db = GetDataContext(context);

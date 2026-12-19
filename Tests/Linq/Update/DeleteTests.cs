@@ -642,7 +642,6 @@ namespace Tests.xUpdate
 				TestProvName.AllSQLite,
 				TestProvName.AllOracle,
 				TestProvName.AllPostgreSQL,
-				TestProvName.AllSapHana,
 				TestProvName.AllSqlServer,
 				TestProvName.AllSybase
 			)] string context)
