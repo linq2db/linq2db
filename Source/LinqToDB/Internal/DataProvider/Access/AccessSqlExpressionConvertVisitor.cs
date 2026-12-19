@@ -328,9 +328,8 @@ namespace LinqToDB.Internal.DataProvider.Access
 
 		protected override string EscapeLikePattern(string str)
 		{
-			var newStr = DataTools.EscapeUnterminatedBracket(str);
-			if (string.Equals(newStr, str, StringComparison.Ordinal))
-				newStr = newStr.Replace("[", "[[]", StringComparison.Ordinal);
+			// must run before the loop below: the loop emits "[x]", whose '[' must not be escaped again
+			var newStr = str.Replace("[", "[[]", StringComparison.Ordinal);
 
 			foreach (var s in LikeCharactersToEscape)
 				newStr = newStr.Replace(s, "[" + s + "]", StringComparison.Ordinal);
