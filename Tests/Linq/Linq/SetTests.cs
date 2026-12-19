@@ -46,6 +46,50 @@ namespace Tests.Linq
 				db.Child.Intersect(db.Child.Where(p => p.ParentID == 3)));
 		}
 
+		[ActiveIssue(6393, Configurations = [TestProvName.AllNativeAccess, TestProvName.AllFirebird, TestProvName.AllMySql57, TestProvName.AllSqlCe, TestProvName.AllSybase],
+			ErrorMessage = "{ ParentID = 2, Count = 2 } <> { ParentID = 2, Count = 1 }",
+			Details = "emulated EXCEPT applies DISTINCT to ParentID only, so the grouped Count collapses to 1; measured on Access ACE OleDb, Firebird 5, SqlCe, Sybase Managed (MySQL 5.7 emulates the same way, CI-only); Access LibRed passes (CI)")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6393")]
+		public void ExceptThenGroupByKeepsAllRecords([IncludeDataSources(true,
+			TestProvName.AllAccess,
+			TestProvName.AllFirebird,
+			TestProvName.AllMySql57,
+			TestProvName.AllSqlCe,
+			TestProvName.AllSybase,
+			TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Child
+				.Except(db.Child.Where(c => c.ParentID == 3))
+				.GroupBy(c => c.ParentID)
+				.Select(g => new { ParentID = g.Key, Count = g.Count() });
+
+			AssertQuery(query);
+		}
+
+		[ActiveIssue(6393, Configurations = [TestProvName.AllNativeAccess, TestProvName.AllFirebird, TestProvName.AllMySql57, TestProvName.AllSqlCe, TestProvName.AllSybase],
+			ErrorMessage = "{ ParentID = 2, Count = 2 } <> { ParentID = 2, Count = 1 }",
+			Details = "emulated INTERSECT applies DISTINCT to ParentID only, so the grouped Count collapses to 1; measured on Access ACE OleDb, Firebird 5, SqlCe, Sybase Managed (MySQL 5.7 emulates the same way, CI-only); Access LibRed passes (CI)")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6393")]
+		public void IntersectThenGroupByKeepsAllRecords([IncludeDataSources(true,
+			TestProvName.AllAccess,
+			TestProvName.AllFirebird,
+			TestProvName.AllMySql57,
+			TestProvName.AllSqlCe,
+			TestProvName.AllSybase,
+			TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Child
+				.Intersect(db.Child.Where(c => c.ParentID > 1))
+				.GroupBy(c => c.ParentID)
+				.Select(g => new { ParentID = g.Key, Count = g.Count() });
+
+			AssertQuery(query);
+		}
+
 		[Test]
 		public void Contains1([DataSources(TestProvName.AllClickHouse)] string context)
 		{
@@ -386,16 +430,16 @@ namespace Tests.Linq
 			GetData(db, new List<int?> { 3 });
 		}
 
-		[Test]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3017")]
 		[NoBaselines("Multithreading")]
-		public void Issue3017([IncludeDataSources(/*TestProvName.AllSqlServer, */TestProvName.AllClickHouse)] string context)
+		public void ConcurrentInWithAnonymousKeysList([IncludeDataSources(/*TestProvName.AllSqlServer, */TestProvName.AllClickHouse)] string context)
 		{
 			var tasks = new List<Task>();
 
 			for (var i = 0; i < 30; i++)
 			{
 				var local = i;
-				tasks.Add(Task.Run(() => Issue3017Action(context)));
+				tasks.Add(Task.Run(() => InWithAnonymousKeysAction(context)));
 			}
 
 			Task.WaitAll(tasks.ToArray());
@@ -404,7 +448,7 @@ namespace Tests.Linq
 				Assert.That(task.IsFaulted, Is.False);
 		}
 
-		private async Task Issue3017Action(string context)
+		private async Task InWithAnonymousKeysAction(string context)
 		{
 			using var db = GetDataContext(context);
 

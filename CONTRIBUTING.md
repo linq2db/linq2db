@@ -66,8 +66,8 @@ Already cloned? `git submodule update --init`, then `git -C .claude switch maste
 #### Solutions
 
 * `.\linq2db.slnx` - full linq2db solution
-* `.\linq2db.playground.slnf` - ligthweight linq2db test solution. Used to work on specific test without loading of all payload of full solution
-* `.\linq2db.Benchmarks.slnf` - ligthweight linq2db benchmarks solution. Used to work on benchmarks without loading of all payload of full solution
+* `.\linq2db.playground.slnf` - lightweight linq2db test solution. Used to work on specific test without loading of all payload of full solution
+* `.\linq2db.Benchmarks.slnf` - lightweight linq2db benchmarks solution. Used to work on benchmarks without loading of all payload of full solution
 * `.\Tests\Tests.T4.Nugets\Tests.T4.Nugets.slnx` - separate solution for T4 nugets testing
 
 #### Source projects
@@ -82,7 +82,9 @@ Custom debugging symbols:
 
 #### Test projects
 
-Tests targets: `net462`, `net8.0`, `net9.0`, `net10.0`. In general we test 3 configurations: lowest supported .NET Framework, lowest supported .NET version, highest supported .NET version.
+Tests targets: `net462`, `net10.0`, `net11.0`. In general we test 3 configurations: lowest supported .NET Framework, lowest supported .NET version, highest supported .NET version.
+
+The target-framework lists live in `Build/TargetFrameworks.props` - `ModernTargetFrameworks` and `LatestTargetFramework` there, plus one band row in `Directory.Packages.props`, are the only lines a new .NET release has to touch; every project's `TargetFrameworks` derives from them.
 
 Custom symbols:
 
@@ -95,12 +97,12 @@ You can use solution to build and run tests. Also you can build whole solution o
 * `.\Build.cmd` - builds all the projects in the solution for Debug, Release and Azure configurations
 * `.\Compile.cmd` - builds LinqToDB project for Debug and Release configurations
 * `.\Clean.cmd` - cleanups solution projects for Debug, Release and Azure configurations
-* `.\Test.cmd` - builds and runs tests with `Debug` configuration for all supported TFMs and produces a `trx` report. Parameters supported to change build configuration and executed TFMs, plus extra arguments forwarded to the test runner
+* `.\Test.cmd` - builds and runs tests with `Debug` configuration for all supported TFMs and produces a `trx` report. Parameters are `<configuration> <net462> <net10.0> <net11.0> <extra args>`, where each TFM flag is `1` (run) or `0` (skip) and the extra arguments are forwarded to the test runner
 
-Example of running `Release` build tests for `net9.0` only:
+Example of running `Release` build tests for `net11.0` only:
 
 ```cmd
-test.cmd Release 0 0 1 0
+test.cmd Release 0 0 1
 ```
 
 ### Different platforms support
@@ -233,52 +235,30 @@ The `[User]DataProviders.json` is a regular JSON file:
 
     },
 
-    // .net 8.0 test configuration
-    "NET80" :
-    {
-        "BasedOn"              : "LocalConnectionStrings",
-        "Providers"            :
-        [
-            "SQLite.MS",
-            "Northwind.SQLite.MS",
-            "SqlServer.2014",
-            "SqlServer.2012",
-            "SqlServer.2008",
-            "SqlServer.2005",
-            "SqlServer.Azure",
-            "Firebird.5",
-            "MySql.8.0",
-            "MariaDB.11",
-            "PostgreSQL",
-            "SqlServer.Northwind",
-            "TestNoopProvider"
-        ]
-    },
-
-    // .net 9.0 test configuration
-    "NET90" :
-    {
-        "BasedOn"              : "LocalConnectionStrings",
-        "Providers"            :
-        [
-            "SQLite.MS",
-            "Northwind.SQLite.MS",
-            "SqlServer.2014",
-            "SqlServer.2012",
-            "SqlServer.2008",
-            "SqlServer.2005",
-            "SqlServer.Azure",
-            "Firebird.5",
-            "MySql.8.0",
-            "MariaDB.11",
-            "PostgreSQL",
-            "SqlServer.Northwind",
-            "TestNoopProvider"
-        ]
-    },
-
     // .net 10.0 test configuration
     "NET100" :
+    {
+        "BasedOn"              : "LocalConnectionStrings",
+        "Providers"            :
+        [
+            "SQLite.MS",
+            "Northwind.SQLite.MS",
+            "SqlServer.2014",
+            "SqlServer.2012",
+            "SqlServer.2008",
+            "SqlServer.2005",
+            "SqlServer.Azure",
+            "Firebird.5",
+            "MySql.8.0",
+            "MariaDB.11",
+            "PostgreSQL",
+            "SqlServer.Northwind",
+            "TestNoopProvider"
+        ]
+    },
+
+    // .net 11.0 test configuration
+    "NET110" :
     {
         "BasedOn"              : "LocalConnectionStrings",
         "Providers"            :
@@ -330,9 +310,8 @@ We do run builds and tests with:
 * [Azure Pipelines](https://dev.azure.com/linq2db/linq2db/_build?definitionId=3) [pipelines/default.yml](https://github.com/linq2db/linq2db/blob/master/Build/Azure/pipelines/default.yml).
 It builds solution, generate and publish nugets and runs tests for:
   * .NET Framework 4.6.2
-  * .NET 8 (Windows, Linux and MacOS)
-  * .NET 9 (Windows, Linux and MacOS)
   * .NET 10 (Windows, Linux and MacOS)
+  * .NET 11 (Windows, Linux and MacOS)
 For more details check [readme](https://github.com/linq2db/linq2db/blob/master/Build/Azure/README.md)
 
 CI builds are done for all branches and PRs.
@@ -346,11 +325,27 @@ CI builds are done for all branches and PRs.
 * **"Nightly" builds** packages are published to [Azure feeds](https://dev.azure.com/linq2db/linq2db/_packaging?_a=feed&feed=linq2db) for each successful build of **master** branch.
 * **Release** packages are published to [Nuget.org](https://www.nuget.org/profiles/LinqToDB) for each successful build of **release** branch.
 
+## How you can help
+
+Certainly the best help will be pull requests with fixes (please read the sections above before creating a PR).
+
+If you are not ready to start as developer you can:
+
+1. Write XML documentation. Yes, this thing we do really need - XML documentation with samples. You can take any undocumented public class or method and document it and make pull requests.
+1. Stories - you can tell your friends about Linq To DB, also you can post some samples and guides, it would be really great.
+1. Testing! It is really great if you can spend some of your time to run your projects tests with new RC version. See [Testing a release candidate](#testing-a-release-candidate).
+1. Proof-reading. If you are native English speaker, it would be nice if you can spend some time proof-reading documentation.
+
+### Testing a release candidate
+
+1. Update your project to the latest prerelease packages from the [Azure Artifacts feed](https://dev.azure.com/linq2db/linq2db/_artifacts/feed/linq2db) and run your tests.
+1. If something is wrong, please [open an issue](https://github.com/linq2db/linq2db/issues/new/choose).
+
 ## Building releases
 
-1. Update [Release Notes](https://github.com/linq2db/linq2db/wiki/Releases-and-Roadmap) and create empty entry for vNext release
-1. Create PR from `master` to `release` branch, in comments add [@testers](https://github.com/linq2db/linq2db/wiki/How-can-i-help#testing-how-to) to notify all testers that we are ready to release
-1. Wait few days for feedback from testers and approval from contributors
+1. Add the release's [release notes](https://linq2db.github.io/documentation/release-notes/index.html) page (`docs/source/documentation/release-notes/<version>.md`) to the release preparation PR
+1. Create PR from `master` to `release` branch
+1. Wait few days for feedback and approval from contributors
 1. Merge PR
 1. [Tag release](https://github.com/linq2db/linq2db/releases) on `master` branch
 1. Update versions in `master` branch (this will lead to publish all next `master` builds as new version RC):
@@ -360,9 +355,11 @@ CI builds are done for all branches and PRs.
 
 In general you should follow simple rules:
 
-* Code style should match exising code
+* Code style should match existing code
 * There should be no compilation warnings (will fail CI builds)
 * Do not add new features without tests
+* Put a regression test in the fixture that owns the behaviour, or in a new fixture named for it (`Tests/Linq/<Area>/<Behaviour>Tests.cs`), with the issue in `[Test(Description = "<url>")]`. Do not add new `Issue<N>Tests.cs` fixtures or extend existing ones
+* In new test code, put one call per line in a method chain, for both LINQ queries and assertions
 * Avoid direct pushes to `master` and `release` branches
 * To fix some issue or implement new feature create new branch and make pull request after you are ready to merge or create pull request as `work-in-progress` pull request. Merge your PR only after contributors' review.
 * bugfix branches must use `issue/<issue_id>` naming format
@@ -371,6 +368,28 @@ In general you should follow simple rules:
 * Do not add new public classes, properties, methods without XML documentation on them
 * Read issues and help users
 * Do not EF :)
+
+### Pull requests from outside contributors
+
+These rules apply to every author without write access to the repository, whether it is their first pull request or not. Maintainers and contributors with write access are not bound by them.
+
+**The contributor demonstrates understanding and verification; the maintainer then decides whether to review.** The description has to justify the change and demonstrate a deep understanding of the problem, and show that you have checked the change yourself. A change that only looks plausible is not enough, and a maintainer does not owe a review to a description that does not show this.
+
+A contribution has to give the project more than it costs to review, integrate and maintain. Showing that is the contributor's job, not the maintainers'. This holds whether a change was written by hand or with AI tools: using AI is not the problem, unverified and disproportionate contributions are.
+
+* **Issue first.** A pull request is accepted for an issue a maintainer has confirmed (labelled, commented on or opened). An issue and a fix opened on the same day by the same author are reviewed as the issue only.
+* **The description must include:**
+  * **Reproduction**: the smallest query or test that fails on `master`.
+  * **Root cause**: the mechanism, in terms of this codebase: which code path produces the wrong result and why. Restating the symptom or the change is not a root cause, and a plausible change that does not remove the cause is not a fix.
+  * **Why here**: why the change belongs at this layer, and which other paths or query shapes share the cause and how you checked them. Fix the class of the defect, not only the reported query: a fix that makes the reproduction pass and leaves the same defect next to it is incomplete.
+  * **Tests**: a regression test that fails on `master` and passes with the change.
+  * **Provider impact**: which providers the change can affect, and which of them you ran.
+  * **Verification**: what you ran and what it showed: test names, providers, results before and after the change.
+  * **AI assistance**: `none`, `assisted` (AI helped, you wrote and checked the result) or `generated` (most of the code, tests or description came from an AI tool), with the tools named. A fully AI-generated pull request must say so.
+* **Only the change the issue needs.** No unrelated refactoring, renaming or reformatting.
+* **You own the change.** Answer review questions and fix findings yourself, and help fix a regression it causes after the merge.
+* **At most two open pull requests in this repository** per outside contributor at a time. Don't open new ones while earlier ones wait for your response.
+* **Maintainers may close a pull request without a detailed review** when a required section is missing, when the description does not show understanding of the problem, when the author cannot explain the change, when AI use is evident but not disclosed, when the change costs more to review and maintain than it gives, or after 14 days without a response to review. Pull requests sent in bulk across many projects for the sake of activity are closed.
 
 ## Other Topics
 

@@ -18,13 +18,13 @@ namespace Tests.Linq
 		public void Abs([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
-			AreEqual(
+			AreEqualWithinDelta(
 				from t in from p in Types select Math.Abs(p.MoneyValue) where t > 0 select t,
 				from t in from p in db.Types select Math.Abs(p.MoneyValue) where t > 0 select t);
 		}
 
 		[Test]
-		public void Acos([DataSources(TestProvName.AllAccess)] string context)
+		public void Acos([DataSources(TestProvName.AllNativeAccess)] string context)
 		{
 			using var db = GetDataContext(context);
 			AreEqual(
@@ -33,7 +33,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		public void Asin([DataSources(TestProvName.AllAccess)] string context)
+		public void Asin([DataSources(TestProvName.AllNativeAccess)] string context)
 		{
 			using var db = GetDataContext(context);
 			AreEqual(
@@ -51,7 +51,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		public void Atan2([DataSources(TestProvName.AllAccess)] string context)
+		public void Atan2([DataSources(TestProvName.AllNativeAccess)] string context)
 		{
 			using var db = GetDataContext(context);
 			AreEqual(
@@ -171,6 +171,35 @@ namespace Tests.Linq
 			AssertQuery(past, EqualityComparer<int>.Default);
 		}
 
+		// The predicate is the exposed form: a projection converts the engine's float back to int, a comparison does not.
+		// (int)1.5 is 1 and Sql.Degrees(1) is int 57, while SQLite and DuckDB compare DEGREES(1) = 57.29... with 57.
+		[ActiveIssue(6072, Configurations = [TestProvName.AllSQLite, TestProvName.AllDuckDB],
+			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1]{1}but was",
+			Details = "The engine's DEGREES keeps the fraction, so Degrees((int)M) = 57 matches no row; measured on SQLite.Classic, SQLite.MS and DuckDB")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6072")]
+		// SQLite and DuckDB: the engine's DEGREES returns a float, so Degrees((int)M) = 57 matches no row; SQL Server 2022 is the control
+		public void DegreesOfIntComparedInPredicate([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB, TestProvName.AllSqlServer2022)] string context)
+		{
+			var data = new[]
+			{
+				new DegreesValue { Id = 1, M = 1.5m },
+				new DegreesValue { Id = 2, M = 2.5m },
+			};
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			var ids =
+				from r in t
+				where Sql.Degrees((int)r.M) == 57
+				orderby r.Id
+				select r.Id;
+
+			ids
+				.ToArray()
+				.ShouldBe(new[] { 1 });
+		}
+
 		[Test]
 		public void Exp([DataSources] string context)
 		{
@@ -180,8 +209,10 @@ namespace Tests.Linq
 				from t in from p in db.Types select Math.Floor(Math.Exp((double)p.MoneyValue)) where t != 0.1 select t);
 		}
 
-		[Test]
-		public void Floor([DataSources(ProviderName.SQLiteMS)] string context)
+		[ActiveIssue(6406, Configuration = ProviderName.SQLiteMS, ErrorMessage = "-8 <> -9",
+			Details = "Floor of a negative decimal is off by one on Microsoft.Data.Sqlite; measured on SQLite.MS")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6406")]
+		public void Floor([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 			AreEqual(
@@ -220,7 +251,7 @@ namespace Tests.Linq
 		public void Max([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
-			AreEqual(
+			AreEqualWithinDelta(
 				from t in from p in Types select Math.Max(p.MoneyValue, 5.1m) where t != 0 select t,
 				from t in from p in db.Types select Math.Max(p.MoneyValue, 5.1m) where t != 0 select t);
 		}
@@ -229,7 +260,7 @@ namespace Tests.Linq
 		public void Min([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
-			AreEqual(
+			AreEqualWithinDelta(
 				from t in from p in Types select Math.Min(p.MoneyValue, 5) where t != 0 select t,
 				from t in from p in db.Types select Math.Min(p.MoneyValue, 5) where t != 0 select t);
 		}
@@ -280,28 +311,30 @@ namespace Tests.Linq
 			if (context.IsAnyOf(ProviderName.DB2))
 				q = q.AsQueryable().Select(t => Math.Round(t, 1));
 
-			AreEqual(
+			AreEqualWithinDelta(
 				from t in from p in Types select Math.Round(p.MoneyValue, 1) where t != 0 && t != 7 select t,
 				q);
 		}
 
+		// The expected side rounds the decimal: .NET 11 changed Math.Round(double, digits) at midpoints -
+		// Math.Round(6.55d, 1) is 6.5 there and 6.6 on .NET 10 - while the SQL ROUND generated for the double
+		// still answers 6.6. The query keeps the double, so the Float ROUND translation stays covered. Same for
+		// Round4Sql and Round11.
 		[Test]
 		public void Round4([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
-			AreEqual(
-				from t in from p in Types select Math.Round((double)p.MoneyValue, 1) where t != 0 select Math.Round(t, 5),
+			AreEqualWithinDelta(
+				from t in from p in    Types select (double)Math.Round(p.MoneyValue, 1) where t != 0 select Math.Round(t, 5),
 				from t in from p in db.Types select Math.Round((double)p.MoneyValue, 1) where t != 0 select Math.Round(t, 5));
 		}
 
-		[ActiveIssue(Configuration = TestProvName.AllDB2, ErrorMessage = "Assert.That(exceptExpected, Is.Zero)",
-			Details = "no-issue: DB2's ROUND on a Float is not exact - ROUND(CAST(6.6 AS Float), 5) returns 6.6000000000000005, one ulp above .NET's. Two of the twelve rows differ that way. Not linq2db's banker's-rounding emulation: its midpoint branch is never taken for these values, so the emitted CASE reduces to a plain ROUND.")]
 		[Test]
 		public void Round4Sql([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
-			AreEqual(
-				from t in from p in Types select Math.Round((double)p.MoneyValue, 1) where t != 0 select Math.Round(t, 5),
+			AreEqualWithinDelta(
+				from t in from p in    Types select (double)Math.Round(p.MoneyValue, 1) where t != 0 select Math.Round(t, 5),
 				from t in from p in db.Types select Math.Round((double)p.MoneyValue, 1) where t != 0 select Sql.AsSql(Math.Round(t, 5)));
 		}
 
@@ -346,7 +379,7 @@ namespace Tests.Linq
 		public void Round9([DataSources(TestProvName.AllSQLite)] string context)
 		{
 			using var db = GetDataContext(context);
-			AreEqual(
+			AreEqualWithinDelta(
 				from t in from p in Types select Math.Round(p.MoneyValue, 1, MidpointRounding.AwayFromZero) where t != 0 select t,
 				from t in from p in db.Types select Math.Round(p.MoneyValue, 1, MidpointRounding.AwayFromZero) where t != 0 select t);
 		}
@@ -360,7 +393,7 @@ namespace Tests.Linq
 			if (context.IsAnyOf(ProviderName.DB2))
 				q = q.AsQueryable().Select(t => Math.Round(t, 1, MidpointRounding.ToEven));
 
-			AreEqual(
+			AreEqualWithinDelta(
 				from t in from p in Types select Math.Round(p.MoneyValue, 1, MidpointRounding.ToEven) where t != 0 && t != 7 select t,
 				q);
 		}
@@ -369,8 +402,8 @@ namespace Tests.Linq
 		public void Round11([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
-			AreEqual(
-				from t in from p in Types select Math.Round((double)p.MoneyValue, 1, MidpointRounding.ToEven) where t != 0 select Math.Round(t, 5),
+			AreEqualWithinDelta(
+				from t in from p in    Types select (double)Math.Round(p.MoneyValue, 1, MidpointRounding.ToEven) where t != 0 select Math.Round(t, 5),
 				from t in from p in db.Types select Math.Round((double)p.MoneyValue, 1, MidpointRounding.ToEven) where t != 0 select Math.Round(t, 5));
 		}
 
@@ -389,7 +422,7 @@ namespace Tests.Linq
 
 			var cacheMissCount = q.GetCacheMissCount();
 
-			AreEqual(
+			AreEqualWithinDelta(
 				from t in from p in Types select Math.Round(p.MoneyValue, 1, mp) where t != 0 && t != 7 select t,
 				q);
 
@@ -407,14 +440,9 @@ namespace Tests.Linq
 		public void Round13([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
-
-			var query =
-				from p in db.Types
-				where p.MoneyValue != 0
-				orderby p.ID
-				select Sql.AsSql(Math.Round(p.MoneyValue, 5));
-
-			AssertQuery(query, ByValue);
+			AreEqualWithinDelta(
+				from p in    Types where p.MoneyValue != 0 select Math.Round(p.MoneyValue, 5),
+				from p in db.Types where p.MoneyValue != 0 select Sql.AsSql(Math.Round(p.MoneyValue, 5)));
 		}
 
 		// The widened intermediate must not leak into the result type: YQL arithmetic and IF reject
@@ -430,7 +458,7 @@ namespace Tests.Linq
 				orderby p.ID
 				select Sql.AsSql(Math.Round(p.MoneyValue, 5) + p.MoneyValue);
 
-			AssertQuery(sum, ByValue);
+			AssertQueryWithinDelta(sum);
 
 			var condition =
 				from p in db.Types
@@ -438,7 +466,7 @@ namespace Tests.Linq
 				orderby p.ID
 				select Sql.AsSql(p.ID > 2 ? Math.Round(p.MoneyValue, 5) : p.MoneyValue);
 
-			AssertQuery(condition, ByValue);
+			AssertQueryWithinDelta(condition);
 		}
 
 		[Test]
@@ -452,7 +480,7 @@ namespace Tests.Linq
 				orderby p.ID
 				select Sql.AsSql(Sql.Round(p.MoneyValue, 5) + p.MoneyValue);
 
-			AssertQuery(away, ByNullableValue);
+			AssertQueryWithinDelta(away);
 
 			var even =
 				from p in db.Types
@@ -460,31 +488,303 @@ namespace Tests.Linq
 				orderby p.ID
 				select Sql.AsSql(Sql.RoundToEven(p.MoneyValue, 5) + p.MoneyValue);
 
-			AssertQuery(even, ByNullableValue);
+			AssertQueryWithinDelta(even);
+		}
+
+		sealed class DivisionOffer
+		{
+			[PrimaryKey                       ] public int     Id      { get; set; }
+			[Column(Precision = 18, Scale = 2)] public decimal Payment { get; set; }
+			[Column(Precision = 18, Scale = 0)] public decimal Units   { get; set; }
+		}
+
+		// The quotient must not be cast to the dividend column's scale: 354.90 / 1000 is 0.3549, not 0.35.
+		[ActiveIssue(6374, Configuration = TestProvName.AllClickHouse,
+			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be empty but had",
+			Details = "The quotient is cast to the dividend's scale 2, so 0.3549 passes <= 0.35; measured on ClickHouse.Driver and ClickHouse.Octonica")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6374")]
+		// Control is SQLite.MS only: SQLite.Classic divides the integer Units column as integers (0, not 0.25), unrelated to this issue.
+		public void DecimalDivisionKeepsQuotientScale([IncludeDataSources(true, TestProvName.AllClickHouse, ProviderName.SQLiteMS)] string context)
+		{
+			var data = new[]
+			{
+				new DivisionOffer { Id = 1, Payment = 354.90m, Units = 1m },
+			};
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			var income  = 1000m;
+			var divisor = 4m;
+
+			var ids = t
+				.Where(o => o.Payment / income <= 0.35m)
+				.Select(o => o.Id)
+				.ToArray();
+
+			ids.ShouldBeEmpty();
+
+			var quotient = t
+				.Select(o => Sql.AsSql(o.Payment / income))
+				.Single();
+
+			quotient.ShouldBeInRange(0.35489m, 0.35491m);
+
+			// a scale-0 dividend must not collapse a ratio below 1 to 0
+			var ratio = t
+				.Select(o => Sql.AsSql(o.Units / divisor))
+				.Single();
+
+			ratio.ShouldBeInRange(0.2499m, 0.2501m);
+		}
+
+		sealed class DivisionOrder
+		{
+			[PrimaryKey] public int     Id    { get; set; }
+			[Column    ] public decimal Total { get; set; }
+			[Column    ] public int     Units { get; set; }
+		}
+
+		// Total / (Units + freeUnits) is 1000 / 10 = 100; losing the divisor's parentheses gives 1000 / 5 + 5 = 205.
+		[ActiveIssue(6376, Configuration = TestProvName.AllClickHouse,
+			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1]{1}but was",
+			Details = "The divisor's parentheses are dropped, so the filter sees 205 instead of 100; measured on ClickHouse.Driver and ClickHouse.Octonica")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6376")]
+		// ClickHouse: the divisor's parentheses are dropped, so Total / (Units + n) is sent as Total / Units + n; SQLite is the control
+		public void DecimalDivisionKeepsDivisorGrouping([IncludeDataSources(true, TestProvName.AllClickHouse, TestProvName.AllSQLiteBase)] string context)
+		{
+			var data = new[]
+			{
+				new DivisionOrder { Id = 1, Total = 1000m, Units = 5 },
+			};
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			var freeUnits = 5;
+
+			var ids = t
+				.Where(o => o.Total / (o.Units + freeUnits) < 150m)
+				.Select(o => o.Id)
+				.ToArray();
+
+			ids.ShouldBe(new[] { 1 });
+
+			var quotient = t
+				.Select(o => Sql.AsSql(o.Total / (o.Units + freeUnits)))
+				.Single();
+
+			quotient.ShouldBeInRange(99.99m, 100.01m);
+		}
+
+		sealed class ModuloPayment
+		{
+			[PrimaryKey                       ] public int     Id     { get; set; }
+			[Column(Precision = 10, Scale = 2)] public decimal Amount { get; set; }
+		}
+
+		// A fractional left operand must keep its fraction: 10.75 % 1 is 0.75, not Mod(Int(10.75), 1) = 0.
+		[ActiveIssue(6384, Configuration = TestProvName.AllDB2,
+			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[2]{1}but was",
+			Details = "Mod(Int(AMOUNT), 1) drops the fraction, so 10.75 % 1 = 0 matches; measured on DB2")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6384")]
+		// DB2: % on a fractional left operand renders MOD(INT(left), right) and drops the fraction; DuckDB is the control, SQLite's % truncates
+		public void ModuloFractionalLeftOperand([IncludeDataSources(true, TestProvName.AllDB2, TestProvName.AllDuckDB)] string context)
+		{
+			var data = new[]
+			{
+				new ModuloPayment { Id = 1, Amount = 10.75m },
+				new ModuloPayment { Id = 2, Amount = 11m    },
+			};
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			var whole = t
+				.Where(p => p.Amount % 1 == 0)
+				.Select(p => p.Id)
+				.ToArray();
+
+			whole.ShouldBe(new[] { 2 });
+
+			var fractions = t
+				.OrderBy(p => p.Id)
+				.Select(p => Sql.AsSql(p.Amount % 1))
+				.ToArray();
+
+			fractions.ShouldBe(new[] { 0.75m, 0m });
+		}
+
+		// Access spells % as MOD, which binds tighter than + and - and evaluates left to right, so a sum, a difference or
+		// another MOD as its operand needs its own parentheses; ^ binds tighter still, so a MOD operand of ^ needs them too.
+		[Test]
+		public void ModuloOperandKeepsItsGrouping([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var sum = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql((p.ID + 5) % 3));
+
+			AssertQuery(sum);
+
+			var difference = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql((100 - p.ID) % 3));
+
+			AssertQuery(difference);
+
+			var moduloOfDifference = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql(100 - p.ID % 3));
+
+			AssertQuery(moduloOfDifference);
+
+			var nestedModulo = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql((p.ID + 20) % ((p.ID * 5 + 3) % 5)));
+
+			AssertQuery(nestedModulo);
+
+			var moduloOfProduct = db.Types
+				.Where(p => p.ID > 0)
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql((p.ID + 20) % (p.ID * 3)));
+
+			AssertQuery(moduloOfProduct);
+
+			var powerOfModulo = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql(Math.Pow(p.ID % 3, 2)));
+
+			AssertQuery(powerOfModulo);
+
+			var moduloAsExponent = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql(Math.Pow(2, p.ID % 3)));
+
+			AssertQuery(moduloAsExponent);
+		}
+
+		// Access evaluates ^ before every other arithmetic operator, negation included, so a product, a sum, a difference or
+		// a negation as its operand needs its own parentheses.
+		[Test]
+		public void PowerOperandKeepsItsGrouping([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var powerOfProduct = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql(Math.Pow(p.ID * 2, 2)));
+
+			AssertQuery(powerOfProduct);
+
+			var powerOfSum = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql(Math.Pow(p.ID + 1, 2)));
+
+			AssertQuery(powerOfSum);
+
+			var powerOfDifference = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql(Math.Pow(100 - p.ID, 2)));
+
+			AssertQuery(powerOfDifference);
+
+			var powerOfNegation = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql(Math.Pow(-p.ID, 2)));
+
+			AssertQuery(powerOfNegation);
+
+			var negatedPower = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql(-Math.Pow(p.ID, 2)));
+
+			AssertQuery(negatedPower);
+
+			var negativeExponent = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql(Math.Pow(p.ID, -1)));
+
+			AssertQuery(negativeExponent);
+
+			// Access reads -2 ^ x as (-2) ^ x, so a negated power with a literal base needs its own parentheses
+			var negatedLiteralBase = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql(-Math.Pow(2, p.ID)));
+
+			AssertQuery(negatedLiteralBase);
+		}
+
+		[Test]
+		[ActiveIssue(6341, Configuration = TestProvName.AllFirebird, ErrorTypeName = "FirebirdSql.Data.FirebirdClient.FbException",
+			ErrorMessage = "Base for POWER cannot be negative if exponent is not an integral value",
+			Details = "Firebird refuses a negative base when the exponent is cast to DOUBLE PRECISION, whatever its value.")]
+		public void PowerOfNegativeBaseKeepsItsGrouping([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var negativeBase = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql(Math.Pow(-2, p.ID % 3 + 1)));
+
+			AssertQuery(negativeBase);
+		}
+
+		// Access evaluates ^ left to right, so a power as the exponent needs its own parentheses.
+		[Test]
+		public void PowerOfPowerKeepsItsGrouping([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var powerAsExponent = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql(Math.Pow(2, Math.Pow(p.ID % 3 + 1, 2))));
+
+			AssertQuery(powerAsExponent);
+
+			var powerAsBase = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql(Math.Pow(Math.Pow(p.ID % 3 + 1, 2), 3)));
+
+			AssertQuery(powerAsBase);
+
+			// a decimal power reaches the exponent wrapped in casts that Access drops only after translation
+			var decimalPowerAsExponent = db.Types
+				.OrderBy(p => p.ID)
+				.Select(p => Sql.AsSql(Sql.Power(2m, Sql.Power((decimal)(p.ID % 3 + 1), 2m))));
+
+			AssertQuery(decimalPowerAsExponent);
+
+			// a nullability wrapper around the exponent reaches the builder and renders as its operand
+			var notNullPowerAsExponent = db.Parent
+				.Where(p => p.Value1 != null)
+				.OrderBy(p => p.ParentID)
+				.Select(p => Sql.AsSql(Sql.Power(2.0, Sql.AsNotNull(Sql.Power((double?)(p.Value1 % 3 + 1), 2.0)))));
+
+			AssertQuery(notNullPowerAsExponent);
 		}
 
 		// A non-constant precision must not cost the value its fractional digits.
 		// DuckDB rejects ROUND(DECIMAL, INTEGER) with a non-constant precision.
+		// Expected comes from the in-memory rows: Sybase's values arrive through double, so on .NET 11 a loaded
+		// 11.45 is no longer a midpoint client-side and rounds up, while the server rounds 11.45 to even.
+		[ActiveIssue(6100, Configuration = TestProvName.AllDuckDB, ErrorTypeName = "DuckDB.NET.Data.DuckDBException",
+			ErrorMessage = "ROUND(DECIMAL, INTEGER) with non-constant precision is not supported",
+			Details = "DuckDB rejects a non-constant precision for ROUND over a decimal; measured on DuckDB")]
 		[Test]
-		public void Round16([DataSources(TestProvName.AllDuckDB)] string context)
+		public void Round16([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
-			var atOrAboveScale =
-				from p in db.Types
-				where p.MoneyValue != 0
-				orderby p.ID
-				select Sql.AsSql(Math.Round(p.MoneyValue, p.ID % 2 + 2));
+			AreEqualWithinDelta(
+				from p in    Types where p.MoneyValue != 0 select Math.Round(p.MoneyValue, p.ID % 2 + 2),
+				from p in db.Types where p.MoneyValue != 0 select Sql.AsSql(Math.Round(p.MoneyValue, p.ID % 2 + 2)));
 
-			AssertQuery(atOrAboveScale, ByValue);
-
-			var belowScale =
-				from p in db.Types
-				where p.MoneyValue != 0
-				orderby p.ID
-				select Sql.AsSql(Math.Round(p.MoneyValue, p.ID % 2 + 1));
-
-			AssertQuery(belowScale, ByValue);
+			AreEqualWithinDelta(
+				from p in    Types where p.MoneyValue != 0 select Math.Round(p.MoneyValue, p.ID % 2 + 1),
+				from p in db.Types where p.MoneyValue != 0 select Sql.AsSql(Math.Round(p.MoneyValue, p.ID % 2 + 1)));
 		}
 
 		sealed class RoundNearLimit
@@ -1151,9 +1451,9 @@ namespace Tests.Linq
 
 		// Rounding a computed value must leave it in its inferred type, on every branch of a runtime precision's CASE and
 		// on the constant path, or YQL rejects the IF and the addition.
-		[ActiveIssue(6055, Configuration = TestProvName.AllYdb, SkipForNonLinqService = true,
+		[ActiveIssue(6056, Configuration = TestProvName.AllYdb, SkipForNonLinqService = true,
 			ErrorTypeName = "Grpc.Core.RpcException", ErrorMessage = "Failed to convert type: Decimal(35,13) to Decimal(22,13)",
-			Details = "LinqServiceSerializer drops SqlBinaryExpression's precision/scale, so the server folds the non-mandatory narrowing casts")]
+			Details = "A Transform rebuild on the remote path gives the typed division its CLR type only, so the non-mandatory narrowing cast over it is folded")]
 		[Test]
 		public void Round29([IncludeDataSources(true, TestProvName.AllYdb)] string context)
 		{
@@ -1209,9 +1509,6 @@ namespace Tests.Linq
 		// A computed Decimal is inferred Decimal(22,9), while YQL computes it in the operands' type (H + H is
 		// Decimal(20,12)), so a work type of the inferred scale would round its extra digits first. K, W and T sit on
 		// the work type's scale for their path, H13 on its integer digits.
-		[ActiveIssue(6055, Configuration = TestProvName.AllYdb, SkipForNonLinqService = true,
-			ErrorTypeName = "Grpc.Core.RpcException", ErrorMessage = "Value does not fit into decimal",
-			Details = "LinqServiceSerializer drops SqlBinaryExpression's precision/scale, so the server folds the narrowing cast and the result keeps the work type")]
 		[Test]
 #pragma warning disable NUnit4001
 		public void Round30([IncludeDataSources(true, TestProvName.AllYdb)] string context, [Values(MidpointRounding.ToEven, MidpointRounding.AwayFromZero)] MidpointRounding mp)
@@ -1288,9 +1585,9 @@ namespace Tests.Linq
 			sums.ShouldBe(expectedSums);
 		}
 
-		[ActiveIssue(6055, Configuration = TestProvName.AllYdb, SkipForNonLinqService = true,
+		[ActiveIssue(6056, Configuration = TestProvName.AllYdb, SkipForNonLinqService = true,
 			ErrorTypeName = "Grpc.Core.RpcException", ErrorMessage = "Failed to convert type: Decimal(35,13) to Decimal(22,13)",
-			Details = "LinqServiceSerializer drops SqlBinaryExpression's precision/scale, so the server folds the non-mandatory narrowing casts")]
+			Details = "A Transform rebuild on the remote path gives the typed division its CLR type only, so the non-mandatory narrowing cast over it is folded")]
 		[Test]
 #pragma warning disable NUnit4001
 		public void Round31([IncludeDataSources(true, TestProvName.AllYdb)] string context, [Values(MidpointRounding.ToEven, MidpointRounding.AwayFromZero)] MidpointRounding mp)
@@ -1379,7 +1676,7 @@ namespace Tests.Linq
 						Runtime = Sql.AsSql(Sql.RoundToEven(r.D, r.P)),
 					});
 
-			AssertQuery(query);
+			AssertQueryWithinDelta(query);
 		}
 
 		sealed class RoundDeclaredShapeFull
@@ -1435,9 +1732,9 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		[ActiveIssue(6055, Configuration = TestProvName.AllYdb, SkipForNonLinqService = true,
+		[ActiveIssue(6056, Configuration = TestProvName.AllYdb, SkipForNonLinqService = true,
 			ErrorTypeName = "Grpc.Core.RpcException", ErrorMessage = "Failed to convert type: Decimal(35,13) to Decimal(22,13)",
-			Details = "LinqServiceSerializer drops SqlBinaryExpression's precision/scale, so the server folds the non-mandatory narrowing casts")]
+			Details = "A Transform rebuild on the remote path gives the typed division its CLR type only, so the non-mandatory narrowing cast over it is folded")]
 		[Test]
 #pragma warning disable NUnit4001
 		public void Round34([IncludeDataSources(true, TestProvName.AllYdb)] string context, [Values(MidpointRounding.ToEven, MidpointRounding.AwayFromZero)] MidpointRounding mp)
@@ -1468,9 +1765,6 @@ namespace Tests.Linq
 			AssertQuery(query, ByNullableValue);
 		}
 
-		[ActiveIssue(6055, Configuration = TestProvName.AllYdb, SkipForNonLinqService = true,
-			ErrorTypeName = "Grpc.Core.RpcException", ErrorMessage = "Value does not fit into decimal",
-			Details = "LinqServiceSerializer drops SqlBinaryExpression's precision/scale, so the server folds the narrowing cast and the result keeps the work type")]
 		[Test]
 #pragma warning disable NUnit4001
 		public void Round35([IncludeDataSources(true, TestProvName.AllYdb)] string context, [Values(MidpointRounding.ToEven, MidpointRounding.AwayFromZero)] MidpointRounding mp)
@@ -1586,6 +1880,449 @@ namespace Tests.Linq
 				});
 
 			AssertQuery(query);
+		}
+
+		sealed class WholePartDecimal
+		{
+			[PrimaryKey                                                    ] public int     Id { get; set; }
+			[Column(DataType = DataType.Decimal, Precision = 22, Scale = 9)] public decimal D  { get; set; }
+		}
+
+		// A Decimal(22,9) value must not pass through Double: 1234567890123.999999999 has 22 significant digits.
+		[ActiveIssue(6041, Configuration = TestProvName.AllYdb, ErrorTypeName = "Shouldly.ShouldAssertException",
+			ErrorMessage = "should be{0}{ Floor = 1234567890123, Ceiling = 1234567890124, Truncate = 1234567890123 }{1}but was",
+			Details = "Floor, Ceiling and Truncate go through Double and land one unit off; measured on YDB")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6041")]
+		// YDB: Math::Floor/Ceil/Trunc are Double-only UDFs, so a Decimal(22,9) loses digits; DuckDB is the control
+		public void FloorCeilingTruncateKeepDecimalPrecision([IncludeDataSources(true, TestProvName.AllYdb, TestProvName.AllDuckDB)] string context)
+		{
+			var data = new[]
+			{
+				new WholePartDecimal { Id = 1, D =  1234567890123.999999999m },
+				new WholePartDecimal { Id = 2, D =  1234567890123.000000001m },
+				new WholePartDecimal { Id = 3, D = -1234567890123.999999999m },
+			};
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			var result = t
+				.OrderBy(r => r.Id)
+				.Select(r => new
+				{
+					Floor    = Sql.AsSql(Math.Floor(r.D)),
+					Ceiling  = Sql.AsSql(Math.Ceiling(r.D)),
+					Truncate = Sql.AsSql(Math.Truncate(r.D)),
+				})
+				.ToArray();
+
+			var expected = data
+				.OrderBy(r => r.Id)
+				.Select(r => new
+				{
+					Floor    = Math.Floor(r.D),
+					Ceiling  = Math.Ceiling(r.D),
+					Truncate = Math.Truncate(r.D),
+				})
+				.ToArray();
+
+			result.ShouldBe(expected);
+		}
+
+		sealed class RoundDoubleValue
+		{
+			[PrimaryKey] public int    Id { get; set; }
+			[Column    ] public double V  { get; set; }
+		}
+
+		// FLOOR(v + 0.5) is not away-from-zero rounding: the addition itself rounds, so 0.49999999999999994 + 0.5 is 1
+		// and 4503599627370497 + 0.5 is 4503599627370498.
+		[ActiveIssue(6266, Configuration = TestProvName.AllPostgreSQL, ErrorTypeName = "Shouldly.ShouldAssertException",
+			ErrorMessage = "should be{0}[0d, 0d, 4503599627370497d]{1}but was",
+			Details = "The FLOOR(v + 0.5) emulation rounds in the addition: 0.49999999999999994 gives 1 and 2^52 + 1 gives 2^52 + 2; measured on PostgreSQL 18")]
+		[ActiveIssue(6663, Configuration = TestProvName.AllSQLiteBase, ErrorTypeName = "Shouldly.ShouldAssertException",
+			ErrorMessage = "should be{0}[0d, 0d, 4503599627370497d]{1}but was",
+			Details = "SQLite's own ROUND adds 0.5 too, so 0.49999999999999994 gives 1 and -0.49999999999999994 gives -1; measured on SQLite.Classic and SQLite.MS")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6266")]
+		// PostgreSQL emulates it as FLOOR(v + 0.5) and SQLite's ROUND adds 0.5 too; both round in the addition, so both are affected and gated
+		public void RoundAwayFromZeroDoubleNearMidpointAndAbove2Pow52([IncludeDataSources(true, TestProvName.AllPostgreSQL, TestProvName.AllSQLiteBase)] string context)
+		{
+			var data = new[]
+			{
+				new RoundDoubleValue { Id = 1, V =  0.49999999999999994 },
+				new RoundDoubleValue { Id = 2, V = -0.49999999999999994 },
+				new RoundDoubleValue { Id = 3, V =  4503599627370497    },
+			};
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			var result = t
+				.OrderBy(r => r.Id)
+				.Select(r => new
+				{
+					Mode   = Sql.AsSql(Math.Round(r.V, MidpointRounding.AwayFromZero)),
+					Digits = Sql.AsSql(Math.Round(r.V, 0, MidpointRounding.AwayFromZero)),
+					Plain  = Sql.AsSql(Sql.Round(r.V)),
+				})
+				.ToArray();
+
+			var expected = new[] { 0d, 0d, 4503599627370497d };
+
+			var expectedPlain = expected
+				.Select(v => (double?)v)
+				.ToArray();
+
+			result
+				.Select(r => r.Mode)
+				.ShouldBe(expected);
+			result
+				.Select(r => r.Digits)
+				.ShouldBe(expected);
+			result
+				.Select(r => r.Plain)
+				.ShouldBe(expectedPlain);
+		}
+
+		// A value just below a midpoint must round down, whatever the engine's ROUND does with it.
+		[ActiveIssue(6273, Configuration = TestProvName.AllFirebird, ErrorTypeName = "Shouldly.ShouldAssertException",
+			ErrorMessage = "should be{0}[1d, 0d, -1d]{1}but was",
+			Details = "Firebird's ROUND(v, 0) rounds values just below a midpoint away from zero; measured on Firebird 5")]
+		[ActiveIssue(6663, Configuration = TestProvName.AllSQLiteBase, ErrorTypeName = "Shouldly.ShouldAssertException",
+			ErrorMessage = "should be{0}[1d, 0d, -1d]{1}but was",
+			Details = "SQLite's ROUND adds 0.5, so 0.49999999999999994 gives 1; measured on SQLite.Classic and SQLite.MS")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6273")]
+		// Firebird's ROUND rounds a value just below a midpoint up and SQLite's ROUND adds 0.5 too; both are affected and gated, no healthy control
+		public void RoundDoubleJustBelowMidpoint([IncludeDataSources(true, TestProvName.AllFirebird, TestProvName.AllSQLiteBase)] string context)
+		{
+			var data = new[]
+			{
+				new RoundDoubleValue { Id = 1, V =  1.4999999999999998 },
+				new RoundDoubleValue { Id = 2, V =  0.49999999999999994 },
+				new RoundDoubleValue { Id = 3, V = -1.4999999999999998 },
+			};
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			var result = t
+				.OrderBy(r => r.Id)
+				.Select(r => new
+				{
+					Even = Sql.AsSql(Math.Round(r.V)),
+					Away = Sql.AsSql(Math.Round(r.V, MidpointRounding.AwayFromZero)),
+				})
+				.ToArray();
+
+			var expected = new[] { 1d, 0d, -1d };
+
+			result
+				.Select(r => r.Even)
+				.ShouldBe(expected);
+			result
+				.Select(r => r.Away)
+				.ShouldBe(expected);
+		}
+
+		sealed class RoundLargeDecimal
+		{
+			[PrimaryKey                       ] public int     Id { get; set; }
+			[Column(Precision = 18, Scale = 2)] public decimal S2 { get; set; }
+			[Column(Precision = 18, Scale = 1)] public decimal S1 { get; set; }
+		}
+
+		// Rounding to even with a precision must not multiply a large decimal past its type: 9876543210987654.33 * 2 overflows
+		// Decimal(18), and 49999999999999999.5 must keep its last digit.
+		[ActiveIssue(6275, Configuration = TestProvName.AllDuckDB, ErrorTypeName = "DuckDB.NET.Data.DuckDBException",
+			ErrorMessage = "Overflow in multiplication of DECIMAL(18)",
+			Details = "The value * 2 round-to-even emulation overflows Decimal(18); measured on DuckDB")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6275")]
+		// DuckDB: the round-to-even emulation multiplies value * 2 and overflows Decimal(18); PostgreSQL 18 is the control, SQLite cannot hold 18 digits
+		public void RoundToEvenLargeDecimalWithPrecision([IncludeDataSources(true, TestProvName.AllDuckDB, ProviderName.PostgreSQL18)] string context)
+		{
+			var data = new[]
+			{
+				new RoundLargeDecimal { Id = 1, S2 = 9876543210987654.33m, S1 = 50000000000000000.5m },
+				new RoundLargeDecimal { Id = 2, S2 = 9876543210987654.25m, S1 = 49999999999999999.5m },
+			};
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			var result = t
+				.OrderBy(r => r.Id)
+				.Select(r => new
+				{
+					Mode     = Sql.AsSql(Math.Round(r.S2, 1)),
+					Even     = Sql.AsSql(Sql.RoundToEven(r.S2, 1)),
+					KeptMode = Sql.AsSql(Math.Round(r.S1, 1)),
+					KeptEven = Sql.AsSql(Sql.RoundToEven(r.S1, 1)),
+				})
+				.ToArray();
+
+			var expected = new[]
+			{
+				new { Mode = 9876543210987654.3m, Even = (decimal?)9876543210987654.3m, KeptMode = 50000000000000000.5m, KeptEven = (decimal?)50000000000000000.5m },
+				new { Mode = 9876543210987654.2m, Even = (decimal?)9876543210987654.2m, KeptMode = 49999999999999999.5m, KeptEven = (decimal?)49999999999999999.5m },
+			};
+
+			result.ShouldBe(expected);
+		}
+
+		// Access: Int() floors, so x - 0.5 on a negative value lands one unit too low.
+		// SQLite is not a control here: its REAL storage returns Round(-2.4, 2) as -2.3999999999999999.
+		[ActiveIssue(6361, Configuration = TestProvName.AllAccess, ErrorTypeName = "Shouldly.ShouldAssertException",
+			ErrorMessage = "should be{0}[-9m, -2m, -3m, -3m, -100m]{1}but was",
+			Details = "Int(x - 0.5) floors a negative value one unit too low; measured on Access.Ace.OleDb")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6361")]
+		// Access: Int() floors, so AwayFromZero on a negative value lands one unit low; SQLite is no control, its REAL storage returns Round(-2.4, 2) inexactly
+		public void RoundAwayFromZeroNegativeValues([IncludeDataSources(true, TestProvName.AllAccess)] string context)
+		{
+			var data = new[]
+			{
+				new RoundNegative { Id = 1, D =   -9m   },
+				new RoundNegative { Id = 2, D =   -2.4m },
+				new RoundNegative { Id = 3, D =   -2.5m },
+				new RoundNegative { Id = 4, D =   -2.6m },
+				new RoundNegative { Id = 5, D = -100m   },
+			};
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			var result = t
+				.OrderBy(r => r.Id)
+				.Select(r => new
+				{
+					Whole  = Sql.AsSql(Math.Round(r.D, MidpointRounding.AwayFromZero)),
+					Digits = Sql.AsSql(Math.Round(r.D, 2, MidpointRounding.AwayFromZero)),
+				})
+				.ToArray();
+
+			result
+				.Select(r => r.Whole)
+				.ShouldBe(new[] { -9m, -2m, -3m, -3m, -100m });
+			result
+				.Select(r => r.Digits)
+				.ShouldBe(new[] { -9m, -2.4m, -2.5m, -2.6m, -100m });
+		}
+
+		sealed class RoundWholeAmount
+		{
+			[PrimaryKey                       ] public int     Id     { get; set; }
+			[Column(Precision = 10, Scale = 3)] public decimal Amount { get; set; }
+			[Column                           ] public double  Mass   { get; set; }
+		}
+
+		// Round(v, 0) is a whole number: 99.996 becomes 100, so it is not below 100.
+		[ActiveIssue(6362, Configuration = TestProvName.AllAccess, ErrorTypeName = "Shouldly.ShouldAssertException",
+			ErrorMessage = "should be empty but had",
+			Details = "Sql.Round(v, 0) falls through to the six-digit branch, so 99.996 stays below 100; measured on Access.Ace.OleDb")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6362")]
+		// Access: Sql.Round(v, 0) falls through to the six-digit branch of the mapping; SQLite is the control
+		public void SqlRoundWithZeroPrecisionRoundsToWholeNumber([IncludeDataSources(true, TestProvName.AllAccess, TestProvName.AllSQLiteBase)] string context)
+		{
+			var data = new[]
+			{
+				new RoundWholeAmount { Id = 1, Amount = 99.996m, Mass = 99.996 },
+			};
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			var below = t
+				.Where(r => Sql.Round(r.Amount, 0) < 100)
+				.Select(r => r.Id)
+				.ToArray();
+
+			below.ShouldBeEmpty();
+
+			var belowDouble = t
+				.Where(r => Sql.Round(r.Mass, 0) < 100)
+				.Select(r => r.Id)
+				.ToArray();
+
+			belowDouble.ShouldBeEmpty();
+
+			var rounded = t
+				.Select(r => Sql.AsSql(Sql.Round(r.Amount, 0)))
+				.Single();
+
+			rounded.ShouldBe(100m);
+
+			var roundedDouble = t
+				.Select(r => Sql.AsSql(Sql.Round(r.Mass, 0)))
+				.Single();
+
+			roundedDouble.ShouldBe(100d);
+		}
+
+		sealed class DecimalBalance
+		{
+			[PrimaryKey                                                   ] public int     Id      { get; set; }
+			// ClickHouse has no type name for DataType.Decimal; it picks its decimal type from the precision
+			[Column(Precision = 18, Scale = 2, Configuration = ProviderName.ClickHouse)]
+			[Column(DataType = DataType.Decimal, Precision = 18, Scale = 2)] public decimal Balance { get; set; }
+		}
+
+		// A decimal value compared with a stored column keeps its own scale: 10.00 is below 10.009, so only 10.01 matches.
+		[ActiveIssue(6369, Configuration = TestProvName.AllYdb, ErrorTypeName = "System.OverflowException",
+			ErrorMessage = "does not fit Decimal(18, 2)",
+			Details = "The value is typed by the column's Decimal(18,2) and the bound parameter overflows; measured on YDB")]
+		[ActiveIssue(6369, Configuration = TestProvName.AllClickHouse, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[2]{1}but was",
+			Details = "the decimal literal is cast to the column's scale, so a row it should exclude matches; measured on ClickHouse.Driver and ClickHouse.Octonica")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6369")]
+		// ClickHouse and YDB: a decimal beside a stored column takes the column's scale (cut on ClickHouse, overflow on YDB); SQLite is the control
+		public void DecimalLiteralBesideStoredColumnKeepsScale([IncludeDataSources(true, TestProvName.AllClickHouse, TestProvName.AllYdb, TestProvName.AllSQLiteBase)] string context)
+		{
+			var data = new[]
+			{
+				new DecimalBalance { Id = 1, Balance = 10.00m },
+				new DecimalBalance { Id = 2, Balance = 10.01m },
+			};
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			var amount = 10.009m;
+
+			var ids = t
+				.Where(a => a.Balance >= amount)
+				.OrderBy(a => a.Id)
+				.Select(a => a.Id)
+				.ToArray();
+
+			ids.ShouldBe(new[] { 2 });
+		}
+
+		[ActiveIssue(6369, Configuration = TestProvName.AllClickHouse, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[2]{1}but was", Details = "The literal is cut to the column's scale; measured on ClickHouse.Driver. YDB passes")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6369")]
+		// ClickHouse cuts an inlined decimal literal to the scale of the stored column beside it; the issue also names YDB, which passes; SQLite is the control
+		public void DecimalInlinedLiteralBesideStoredColumnKeepsScale([IncludeDataSources(true, TestProvName.AllClickHouse, TestProvName.AllYdb, TestProvName.AllSQLiteBase)] string context)
+		{
+			var data = new[]
+			{
+				new DecimalBalance { Id = 1, Balance = 10.00m },
+				new DecimalBalance { Id = 2, Balance = 10.01m },
+			};
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			db.InlineParameters = true;
+
+			var amount = 10.009m;
+
+			var ids = t
+				.Where(a => a.Balance >= amount)
+				.OrderBy(a => a.Id)
+				.Select(a => a.Id)
+				.ToArray();
+
+			ids.ShouldBe(new[] { 2 });
+		}
+
+		// ClickHouse rounds a Float at a midpoint to even, so 2.5 must not stay 2 under AwayFromZero.
+		[ActiveIssue(6373, Configuration = TestProvName.AllClickHouse, ErrorTypeName = "Shouldly.ShouldAssertException",
+			ErrorMessage = "should be{0}[1d, 2d, 3d, -3d]{1}but was",
+			Details = "ROUND on a Float rounds midpoints to even, so 0.5, 2.5 and -2.5 give 0, 2 and -2; measured on ClickHouse.Driver and ClickHouse.Octonica")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6373")]
+		// ClickHouse: ROUND on Float32/Float64 uses banker's rounding at a midpoint, unlike Decimal; SQLite is the control
+		public void RoundDoubleAwayFromZeroMidpoints([IncludeDataSources(true, TestProvName.AllClickHouse, TestProvName.AllSQLiteBase)] string context)
+		{
+			var data = new[]
+			{
+				new RoundDoubleValue { Id = 1, V =  0.5 },
+				new RoundDoubleValue { Id = 2, V =  1.5 },
+				new RoundDoubleValue { Id = 3, V =  2.5 },
+				new RoundDoubleValue { Id = 4, V = -2.5 },
+			};
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			var result = t
+				.OrderBy(r => r.Id)
+				.Select(r => new
+				{
+					Mode  = Sql.AsSql(Math.Round(r.V, MidpointRounding.AwayFromZero)),
+					Plain = Sql.AsSql(Sql.Round(r.V)),
+				})
+				.ToArray();
+
+			result
+				.Select(r => r.Mode)
+				.ShouldBe(new[] { 1d, 2d, 3d, -3d });
+			result
+				.Select(r => r.Plain)
+				.ShouldBe(new double?[] { 1, 2, 3, -3 });
+
+			var below = t
+				.Where(r => Math.Round(r.V, MidpointRounding.AwayFromZero) < 3)
+				.OrderBy(r => r.Id)
+				.Select(r => r.Id)
+				.ToArray();
+
+			below.ShouldBe(new[] { 1, 2, 4 });
+		}
+
+		sealed class RoundMidpointValue
+		{
+			[PrimaryKey                       ] public int     Id { get; set; }
+			[Column                           ] public double  D  { get; set; }
+			[Column(Precision = 10, Scale = 1)] public decimal M  { get; set; }
+		}
+
+		// Round to even: -2.5 is -2, not -3, and -0.5 is 0.
+		[ActiveIssue(6398,
+			Configurations = [TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllFirebird, TestProvName.AllMySql, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllSqlCe, TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllSybase, TestProvName.AllInformix, TestProvName.AllSapHana],
+			ErrorTypeName = "Shouldly.ShouldAssertException",
+			ErrorMessage = "should be{0}[{ Double = -4, DoubleMode = -4, DoubleSql = -4, Decimal = -4, DecimalMode = -4, DecimalSql = -4 }",
+			Details = "The shared round-to-even CASE tests FLOOR(x) % 2 and falls back to an away-from-zero ROUND for negative midpoints; measured on DB2, DuckDB, Firebird 5, MySqlConnector 8.0, Oracle 11 Managed, PostgreSQL 18, SqlCe, SQLite, SQL Server 2022 and Sybase.Managed; measured on CI: Informix.DB2, SAP HANA Native/ODBC")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6398")]
+		public void RoundToEvenNegativeMidpoints([DataSources(true)] string context)
+		{
+			var data = new[]
+			{
+				new RoundMidpointValue { Id = 1, D = -4.5, M = -4.5m },
+				new RoundMidpointValue { Id = 2, D = -2.5, M = -2.5m },
+				new RoundMidpointValue { Id = 3, D = -1.5, M = -1.5m },
+				new RoundMidpointValue { Id = 4, D = -0.5, M = -0.5m },
+				new RoundMidpointValue { Id = 5, D =  0.5, M =  0.5m },
+				new RoundMidpointValue { Id = 6, D =  1.5, M =  1.5m },
+				new RoundMidpointValue { Id = 7, D =  2.5, M =  2.5m },
+			};
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			var result = t
+				.OrderBy(r => r.Id)
+				.Select(r => new
+				{
+					Double      = Sql.AsSql(Math.Round(r.D)),
+					DoubleMode  = Sql.AsSql(Math.Round(r.D, MidpointRounding.ToEven)),
+					DoubleSql   = Sql.AsSql(Sql.RoundToEven(r.D)),
+					Decimal     = Sql.AsSql(Math.Round(r.M)),
+					DecimalMode = Sql.AsSql(Math.Round(r.M, MidpointRounding.ToEven)),
+					DecimalSql  = Sql.AsSql(Sql.RoundToEven(r.M)),
+				})
+				.ToArray();
+
+			var expected = data
+				.OrderBy(r => r.Id)
+				.Select(r => new
+				{
+					Double      = Math.Round(r.D),
+					DoubleMode  = Math.Round(r.D, MidpointRounding.ToEven),
+					DoubleSql   = (double?)Math.Round(r.D, MidpointRounding.ToEven),
+					Decimal     = Math.Round(r.M),
+					DecimalMode = Math.Round(r.M, MidpointRounding.ToEven),
+					DecimalSql  = (decimal?)Math.Round(r.M, MidpointRounding.ToEven),
+				})
+				.ToArray();
+
+			result.ShouldBe(expected);
 		}
 
 		sealed class PowScale

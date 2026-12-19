@@ -15,7 +15,7 @@ namespace Tests.Linq
 	[TestFixture]
 	public class TagTests : TestBase
 	{
-		public const string NOT_SUPPORTED = TestProvName.AllAccess;
+		public const string NOT_SUPPORTED = TestProvName.AllNativeAccess;
 
 		[Test]
 		public void Test_OneLineComment([DataSources(NOT_SUPPORTED)] string context)
@@ -95,12 +95,12 @@ namespace Tests.Linq
 		public void Test_Null([DataSources(NOT_SUPPORTED)] string context)
 		{
 			using var db = GetDataContext(context);
-			Assert.Throws<ArgumentNullException>(() =>
+			Assert.That(() =>
 			{
 				var query =
 					from x in db.Person.TagQuery(null!)
 					select x;
-			});
+			}, Throws.TypeOf<ArgumentNullException>());
 		}
 
 		[Test]
@@ -283,6 +283,53 @@ namespace Tests.Linq
 			var commandSql = GetCurrentBaselines();
 
 			commandSql.ShouldContain(expected);
+		}
+
+		[ActiveIssue(6446, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "\"/* child-tag */\"",
+			Details = "The tag is not applied to the eager-loaded collection statement; measured on SQLite and SQL Server 2022")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6446")]
+		// SQLite and SQL Server: a tag inside an eager-loaded collection lands on the main statement, not the collection's; direct only, no control
+		public void TagInsideEagerLoadedCollectionAppliesToCollectionStatement([IncludeDataSources(false, TestProvName.AllSQLite, TestProvName.AllSqlServer)] string context)
+		{
+			var tag     = "child-tag";
+			var queries = new SaveQueriesInterceptor();
+
+			using var db = GetDataConnection(context);
+
+			db.AddInterceptor(queries);
+
+			var query =
+				from p in db.Parent
+				select new
+				{
+					p.ParentID,
+					Kids = db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.TagQuery(tag)
+						.ToList(),
+				};
+
+			query.ToList();
+
+			queries.Queries.Count.ShouldBe(2);
+
+			// told apart by content, not by execution order: only the collection statement reads Child
+			var collection = queries.Queries
+				.Where(q => q.Contains("Child"))
+				.ShouldHaveSingleItem();
+
+			var main = queries.Queries
+				.Where(q => !q.Contains("Child"))
+				.ShouldHaveSingleItem();
+
+			collection.ShouldContain($"/* {tag} */");
+
+			collection
+				.Split(new[] { $"/* {tag} */" }, StringSplitOptions.None)
+				.Length
+				.ShouldBe(2);
+
+			main.ShouldNotContain(tag);
 		}
 
 		[Table]

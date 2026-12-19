@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Globalization;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Threading.Tasks;
@@ -8,10 +9,13 @@ using LinqToDB.Async;
 using LinqToDB.Data;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Mapping;
+using LinqToDB.SqlQuery;
 
 using NUnit.Framework;
 
 using Shouldly;
+
+using Tests.Model;
 
 namespace Tests.Linq
 {
@@ -201,6 +205,141 @@ namespace Tests.Linq
 			Assert.That(tb.GetCacheMissCount(), Is.EqualTo(currentMiss));
 		}
 
+		[ActiveIssue(6002, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[\"John-B\"]{1}but was",
+			Details = "The string.Format format is evaluated by the builder but not compared by the query cache, so the second execution reuses the first SQL; measured on every local provider.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6002")]
+		[QueryCacheTest]
+		public void CapturedStringFormatChangesBetweenExecutions([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var format = "{0}-A";
+
+			string[] Query() => db.Person
+				.Where(p => p.ID == 1)
+				.Select(p => string.Format(format, p.FirstName))
+				.ToArray();
+
+			Query()
+				.ShouldBe(["John-A"]);
+
+			format = "{0}-B";
+
+			Query()
+				.ShouldBe(["John-B"]);
+		}
+
+		[ActiveIssue(6002, ErrorTypeName = "System.InvalidOperationException", ErrorMessage = "variable 'ps' of type 'System.Object[]' referenced from scope",
+			Details = "The builder evaluates the string.Format format at build time, where the compiled-query argument array is not in scope; measured on every local provider.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6002")]
+		[QueryCacheTest]
+		public void CompiledStringFormatArgumentChangesBetweenExecutions([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = CompiledQuery.Compile((IDataContext dc, string format) =>
+				dc.GetTable<Person>()
+					.Where(p => p.ID == 1)
+					.Select(p => string.Format(format, p.FirstName)));
+
+			query(db, "{0}-A")
+				.ToArray()
+				.ShouldBe(["John-A"]);
+
+			query(db, "{0}-B")
+				.ToArray()
+				.ShouldBe(["John-B"]);
+		}
+
+		[ActiveIssue(6002, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should contain{0}\"cte_name_b\"",
+			Details = "The AsCte name is not compared by the query cache, so the second SQL keeps the first CTE name; measured on every local CTE provider and on CI.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6002")]
+		[QueryCacheTest]
+		public void CapturedCteNameChangesBetweenExecutions([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var name = "cte_name_a";
+
+			string Query()
+			{
+				var query =
+					from p in db.Person
+					where db.Person
+						.Select(x => x.ID)
+						.AsCte(name)
+						.Contains(p.ID)
+					select p.ID;
+
+				return query.ToSqlQuery().Sql;
+			}
+
+			Query()
+				.ShouldContain("cte_name_a");
+
+			name = "cte_name_b";
+
+			var sql = Query();
+
+			sql.ShouldContain("cte_name_b");
+			sql.ShouldNotContain("cte_name_a");
+		}
+
+		sealed class InlineFormatBuilder : Sql.IExtensionCallBuilder
+		{
+			public void Build(Sql.ISqlExtensionBuilder builder)
+			{
+				var sql = builder.GetValue<FormattableString>("sql");
+				builder.ResultExpression = new SqlExpression(builder.Mapping.GetDbDataType(typeof(int)), sql.ToString(CultureInfo.InvariantCulture), Precedence.Primary);
+			}
+		}
+
+		[Sql.Extension("", BuilderType = typeof(InlineFormatBuilder), ServerSideOnly = true)]
+		static int InlineFormat([SqlQueryDependent] FormattableString sql) => throw new ServerSideOnlyException(nameof(InlineFormat));
+
+		[ActiveIssue(6059, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[4]{1}but was",
+			Details = "1.0m and 1.00m are Equals-equal, so the second query reuses the cached SQL rendered for 1.0m; measured on SQLite.MS and DuckDB.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6059")]
+		[QueryCacheTest]
+		// SQLite.MS and DuckDB: Equals-equal 1.0m and 1.00m share one cache entry but render differently; both affected, no control
+		public void SqlQueryDependentValuesRenderingDifferentlyDoNotShareCacheEntry([IncludeDataSources(true, ProviderName.SQLiteMS, ProviderName.DuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			int[] Query(decimal value) => db.Person
+				.Where(p => p.ID == 1)
+				.Select(_ => InlineFormat($"LENGTH('{value}')"))
+				.ToArray();
+
+			Query(1.0m)
+				.ShouldBe([3]);
+			Query(1.00m)
+				.ShouldBe([4]);
+		}
+
+		[ActiveIssue(6059, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[4]{1}but was",
+			Details = "The compiled query reuses the SQL rendered for 1.0m when called with the Equals-equal 1.00m; measured on SQLite.MS and DuckDB.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6059")]
+		[QueryCacheTest]
+		// SQLite.MS and DuckDB: a compiled query reuses the SQL rendered for 1.0m when called with 1.00m; both affected, no control
+		public void SqlQueryDependentValuesRenderingDifferentlyCompiled([IncludeDataSources(true, ProviderName.SQLiteMS, ProviderName.DuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = CompiledQuery.Compile((IDataContext dc, decimal value) =>
+				dc.GetTable<Person>()
+					.Where(p => p.ID == 1)
+					.Select(_ => InlineFormat($"LENGTH('{value}')")));
+
+			query(db, 1.0m)
+				.ToArray()
+				.ShouldBe([3]);
+
+			query(db, 1.00m)
+				.ToArray()
+				.ShouldBe([4]);
+		}
+
 		[Test]
 		public void TestContextLeak([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
@@ -218,6 +357,266 @@ namespace Tests.Linq
 
 				return new WeakReference<IDataContext>(db);
 			}
+		}
+
+		// Query-cache test: provider-independent.
+		[Test]
+		[QueryCacheTest]
+		public void LambdaParameterBindingIsPartOfTheKey([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			Expression<Func<Model.Person, bool>> P(bool correlated)
+			{
+				var a = Expression.Parameter(typeof(Model.Person), "p");
+				var b = Expression.Parameter(typeof(Model.Person), "p");
+				var inner = Expression.Lambda(
+					Expression.GreaterThan(
+						Expression.Field(b, nameof(Model.Person.ID)),
+						Expression.Field(correlated ? a : b, nameof(Model.Person.ID))), b);
+				var body = Expression.Call(typeof(Queryable), nameof(Queryable.Any),
+					[typeof(Model.Person)], db.Person.Expression, Expression.Quote(inner));
+				return Expression.Lambda<Func<Model.Person, bool>>(body, a);
+			}
+
+			var uncorrelated = db.Person
+				.Where(P(false))
+				.Select(p => p.ID);
+			uncorrelated.ClearCache();
+			var missCount = uncorrelated.GetCacheMissCount();
+			uncorrelated
+				.ToArray()
+				.ShouldBeEmpty();
+			uncorrelated
+				.GetCacheMissCount()
+				.ShouldBe(missCount + 1);
+
+			var correlated = db.Person
+				.Where(P(true))
+				.Select(p => p.ID);
+			correlated
+				.ToArray()
+				.OrderBy(id => id)
+				.ToArray()
+				.ShouldBe([1, 2, 3]);
+			correlated
+				.GetCacheMissCount()
+				.ShouldBe(missCount + 2);
+
+			var correlatedAgain = db.Person
+				.Where(P(true))
+				.Select(p => p.ID);
+			correlatedAgain
+				.ToArray()
+				.Length
+				.ShouldBe(3);
+			correlatedAgain
+				.GetCacheMissCount()
+				.ShouldBe(missCount + 2);
+
+			var uncorrelatedAgain = db.Person
+				.Where(P(false))
+				.Select(p => p.ID);
+			uncorrelatedAgain
+				.ToArray()
+				.ShouldBeEmpty();
+			uncorrelatedAgain
+				.GetCacheMissCount()
+				.ShouldBe(missCount + 2);
+		}
+
+		// Query-cache test: provider-independent.
+		[Test]
+		[QueryCacheTest]
+		public void CompilerLambdaParameterBindingsAndAccessors([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			IQueryable<int> Query(int minimumId, bool rename, bool reverse = false)
+			{
+				if (reverse)
+					return db.Person
+						.Where(p2 => db.Person.Any(p => p2.ID > p.ID) && p2.ID >= minimumId)
+						.Select(p2 => p2.ID);
+
+				if (rename)
+					return db.Person
+						.Where(p2 => db.Person.Any(p => p.ID > p2.ID) && p2.ID >= minimumId)
+						.Select(p2 => p2.ID);
+
+				return db.Person
+					.Where(p => db.Person.Any(p2 => p2.ID > p.ID) && p.ID >= minimumId)
+					.Select(p => p.ID);
+			}
+
+			var original = Query(1, false);
+			original.ClearCache();
+			var missCount = original.GetCacheMissCount();
+			original
+				.ToArray()
+				.OrderBy(id => id)
+				.ToArray()
+				.ShouldBe([1, 2, 3]);
+			original
+				.GetCacheMissCount()
+				.ShouldBe(missCount + 1);
+
+			// Swapping names preserves bindings, but the names become table aliases in the SQL, so this is a new entry.
+			var renamed = Query(2, true);
+			renamed
+				.ToArray()
+				.OrderBy(id => id)
+				.ToArray()
+				.ShouldBe([2, 3]);
+			renamed
+				.GetCacheMissCount()
+				.ShouldBe(missCount + 2);
+
+			var reversed = Query(2, true, reverse: true);
+			reversed
+				.ToArray()
+				.OrderBy(id => id)
+				.ToArray()
+				.ShouldBe([2, 3, 4]);
+			reversed
+				.GetCacheMissCount()
+				.ShouldBe(missCount + 3);
+
+			var originalAgain = Query(3, false);
+			originalAgain
+				.ToArray()
+				.OrderBy(id => id)
+				.ToArray()
+				.ShouldBe([3]);
+			originalAgain
+				.GetCacheMissCount()
+				.ShouldBe(missCount + 3);
+
+			var renamedAgain = Query(3, true);
+			renamedAgain
+				.ToArray()
+				.OrderBy(id => id)
+				.ToArray()
+				.ShouldBe([3]);
+			renamedAgain
+				.GetCacheMissCount()
+				.ShouldBe(missCount + 3);
+
+			var reversedAgain = Query(3, true, reverse: true);
+			reversedAgain
+				.ToArray()
+				.OrderBy(id => id)
+				.ToArray()
+				.ShouldBe([3, 4]);
+			reversedAgain
+				.GetCacheMissCount()
+				.ShouldBe(missCount + 3);
+		}
+
+		// Query-cache test: provider-independent.
+		[Test]
+		[QueryCacheTest]
+		public void CompilerLambdaShadowingIsPartOfTheKey([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var shadowed = db.Person
+				.Where(p => db.Person.Any(p => p.ID > p.ID + 0))
+				.Select(p => p.ID);
+			shadowed.ClearCache();
+			var missCount = shadowed.GetCacheMissCount();
+			shadowed
+				.ToArray()
+				.ShouldBeEmpty();
+			shadowed
+				.GetCacheMissCount()
+				.ShouldBe(missCount + 1);
+
+			var correlated = db.Person
+				.Where(p => db.Person.Any(p2 => p2.ID > p.ID + 0))
+				.Select(p => p.ID);
+			correlated
+				.ToArray()
+				.OrderBy(id => id)
+				.ToArray()
+				.ShouldBe([1, 2, 3]);
+			correlated
+				.GetCacheMissCount()
+				.ShouldBe(missCount + 2);
+
+			long Nested(int minimumId)
+			{
+				var query = db.Person
+					.Where(p => db.Person.Any(p2 => p2.ID > p.ID) && p.ID >= minimumId)
+					.Select(p => p.ID);
+				query.ToArray();
+				return query.GetCacheMissCount();
+			}
+
+			var nestedMisses = Nested(1);
+			Nested(2)
+				.ShouldBe(nestedMisses);
+			Nested(3)
+				.ShouldBe(nestedMisses);
+		}
+
+		// Query-cache test: provider-independent.
+		[Test]
+		[QueryCacheTest]
+		public void CapturedQueryableInstanceHitsTheCache([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			// The captured table and query are inlined as the same instances on every run, inside lambdas whose
+			// parameters are new on every run.
+			var children = db.GetTable<Model.Child>();
+			var filtered = db.Child.Where(c => c.ChildID > 0);
+
+			IQueryable<int> Table(int id)
+			{
+				return db.Parent
+					.Where(p => children.Any(c => c.ParentID == p.ParentID) && p.ParentID >= id)
+					.Select(p => p.ParentID);
+			}
+
+			IQueryable<int> Query(int id)
+			{
+				return db.Parent
+					.Where(p => filtered.Any(c => c.ParentID == p.ParentID) && p.ParentID >= id)
+					.Select(p => p.ParentID);
+			}
+
+			int[] Expected(int id)
+			{
+				return Parent
+					.Where(p => Child.Any(c => c.ChildID > 0 && c.ParentID == p.ParentID) && p.ParentID >= id)
+					.Select(p => p.ParentID)
+					.OrderBy(v => v)
+					.ToArray();
+			}
+
+			void Check(Func<int, IQueryable<int>> build)
+			{
+				var first = build(1);
+				first.ClearCache();
+				var missCount = first.GetCacheMissCount();
+
+				for (var id = 1; id <= 3; id++)
+				{
+					var query = id == 1 ? first : build(id);
+					query
+						.ToArray()
+						.OrderBy(v => v)
+						.ToArray()
+						.ShouldBe(Expected(id));
+					query
+						.GetCacheMissCount()
+						.ShouldBe(missCount + 1);
+				}
+			}
+
+			Check(Table);
+			Check(Query);
 		}
 
 		static int ClientSide(Sql.IQueryableContainer? container) => container == null ? 1 : 2;

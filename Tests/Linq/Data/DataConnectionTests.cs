@@ -10,6 +10,7 @@ using System.Transactions;
 
 using LinqToDB;
 using LinqToDB.Async;
+using LinqToDB.Configuration;
 using LinqToDB.Data;
 using LinqToDB.DataProvider;
 using LinqToDB.DataProvider.DB2;
@@ -25,6 +26,8 @@ using LinqToDB.Remote;
 using Microsoft.Extensions.DependencyInjection;
 
 using NUnit.Framework;
+
+using Shouldly;
 
 using Tests.Model;
 
@@ -59,6 +62,59 @@ namespace Tests.Data
 				Assert.That(conn.ConfigurationString, Is.EqualTo(DataConnection.DefaultConfiguration));
 			}
 		}
+
+#if !NETFRAMEWORK
+		sealed class CodeSettings : ILinqToDBSettings
+		{
+			public IEnumerable<IDataProviderSettings>     DataProviders        => [];
+			public string?                                DefaultConfiguration => "Second";
+			public string?                                DefaultDataProvider  => null;
+			public IEnumerable<IConnectionStringSettings> ConnectionStrings    =>
+			[
+				new CodeConnectionString("First",  "Data Source=first.db"),
+				new CodeConnectionString("Second", "Data Source=second.db"),
+			];
+		}
+
+		sealed class CodeConnectionString(string name, string connectionString) : IConnectionStringSettings
+		{
+			public string  ConnectionString => connectionString;
+			public string  Name             => name;
+			public string? ProviderName     => LinqToDB.ProviderName.SQLiteMS;
+			public bool    IsGlobal         => false;
+		}
+
+		// NonParallelizable: replaces the process-global DataConnection.DefaultSettings / DefaultConfiguration (restored in finally).
+		// Not built for .NET Framework: there DefaultSettings reset would drop the connection strings the test configuration registers one by one.
+		[ActiveIssue(6570, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}\"Second\"{1}but was",
+			Details = "DefaultSettings assigned in code does not apply its DefaultConfiguration; the first connection string wins. Provider-independent.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6570"), NonParallelizable]
+		public void DefaultSettingsDefaultConfigurationIsApplied()
+		{
+			var oldSettings      = DataConnection.DefaultSettings;
+			var oldConfiguration = DataConnection.DefaultConfiguration;
+			var oldProvider      = DataConnection.DefaultDataProvider;
+
+			try
+			{
+				// as in a fresh process: no default configuration yet
+				DataConnection.DefaultConfiguration = null;
+				DataConnection.DefaultSettings      = new CodeSettings();
+
+				DataConnection.DefaultConfiguration.ShouldBe("Second");
+
+				using var db = new DataConnection();
+
+				db.ConfigurationString.ShouldBe("Second");
+			}
+			finally
+			{
+				DataConnection.DefaultSettings      = oldSettings;
+				DataConnection.DefaultConfiguration = oldConfiguration;
+				DataConnection.DefaultDataProvider  = oldProvider;
+			}
+		}
+#endif
 
 		[Test]
 		public void Test3([IncludeDataSources(
@@ -393,8 +449,8 @@ namespace Tests.Data
 			Assert.That(con.ConfigurationString, Is.EqualTo(context));
 		}
 
-		[Test]
-		public void TestServiceCollection_Issue4326_Positive([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/4326")]
+		public void TestServiceCollection_ServiceTypeWithImplementationOptions([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
 			var collection = new ServiceCollection();
 			collection.AddLinqToDBContext<IDataContext, DbConnection1>((serviceProvider, options) => options.UseConfiguration(context));
@@ -404,8 +460,8 @@ namespace Tests.Data
 			Assert.That(con.ConfigurationString, Is.EqualTo(context));
 		}
 
-		[Test]
-		public void TestServiceCollection_Issue4326_Compat([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/4326")]
+		public void TestServiceCollection_ServiceTypeWithServiceTypeOptions([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
 			var collection = new ServiceCollection();
 			collection.AddLinqToDBContext<IDataContext, DbConnection4>((serviceProvider, options) => options.UseConfiguration(context));
@@ -457,8 +513,8 @@ namespace Tests.Data
 			}
 		}
 
-		[Test]
-		public void TestServiceCollection_Issue4476([DataSources(false)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/4476")]
+		public void TestServiceCollection_CommandTimeoutPreserved([DataSources(false)] string context)
 		{
 			var collection = new ServiceCollection();
 
@@ -487,9 +543,8 @@ namespace Tests.Data
 			}
 		}
 
-		#region issue 4811
-		[Test]
-		public void Issue4811Test1()
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/4811")]
+		public void TestServiceCollection_DistinctConnectionStringPerContextType()
 		{
 			var collection = new ServiceCollection();
 			var cs1 = "cs1";
@@ -525,7 +580,7 @@ namespace Tests.Data
 		[ActiveIssue(4811, ErrorMessage = "Assert.That(c2.ConnectionString, Is.EqualTo(cs2))",
 			Details = "the second registration comes back with the first one's connection string - #4811's subject.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4811")]
-		public void Issue4811Test2()
+		public void TestServiceCollection_DistinctConnectionStringPerContextTypeWithPlainOptions()
 		{
 			var collection = new ServiceCollection();
 			var cs1 = "cs1";
@@ -543,8 +598,6 @@ namespace Tests.Data
 				Assert.That(c2.ConnectionString, Is.EqualTo(cs2));
 			}
 		}
-
-		#endregion
 
 		// informix connection limits interfere with test
 		[Test]
@@ -729,7 +782,6 @@ namespace Tests.Data
 			Assert.That(time2, Is.LessThan(TimeSpan.FromSeconds(62)));
 		}
 
-		#region issue 962
 		[Table("Categories")]
 		public class Category
 		{
@@ -767,8 +819,8 @@ namespace Tests.Data
 			};
 		}
 
-		[Test]
-		public void TestDisposeFlagCloning962Test1([DataSources(false)] string context, [Values] bool withScope)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/962")]
+		public void DisposeFlagIsKeptOnConnectionCloning([DataSources(false)] string context, [Values] bool withScope)
 		{
 			if (withScope && (
 				context == ProviderName.DB2                     ||
@@ -805,7 +857,6 @@ namespace Tests.Data
 			using var tp     = db.CreateLocalTable(Product.Data);
 			var categoryDtos = db.GetTable<Category>().LoadWith(c => c.Products).ToList();
 		}
-		#endregion
 
 		[Table]
 		sealed class TransactionScopeTable
@@ -813,8 +864,8 @@ namespace Tests.Data
 			[Column] public int Id { get; set; }
 		}
 
-		[Test]
-		public void Issue2676TransactionScopeTest1([IncludeDataSources(false, TestProvName.AllSqlServer)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/2676")]
+		public void TransactionScopeIgnoredForAlreadyOpenedConnection([IncludeDataSources(false, TestProvName.AllSqlServer)] string context)
 		{
 			using (var db = GetDataContext(context))
 			{
@@ -848,8 +899,8 @@ namespace Tests.Data
 			}
 		}
 
-		[Test]
-		public void Issue2676TransactionScopeTest2([IncludeDataSources(false, TestProvName.AllSqlServer)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/2676")]
+		public void TransactionScopeEnlistsConnectionOpenedInsideScope([IncludeDataSources(false, TestProvName.AllSqlServer)] string context)
 		{
 			using (var db = GetDataContext(context))
 			{
@@ -881,8 +932,8 @@ namespace Tests.Data
 			}
 		}
 
-		[Test]
-		public void Issue2676TransactionScopeTest3([IncludeDataSources(false, TestProvName.AllSqlServer)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/2676")]
+		public void TransactionScopeEnlistsExplicitlyForOpenedConnection([IncludeDataSources(false, TestProvName.AllSqlServer)] string context)
 		{
 			using (var db = GetDataContext(context))
 			{
@@ -928,6 +979,7 @@ namespace Tests.Data
 		// SQLCE : System.Data.SqlServerCe
 		// SQLITE: Microsoft.Data.Sqlite (prior to v2.1.0)
 		// SYBASE: AdoNetCore.AseClient
+		// ACCESS: LibRed.Ado
 		[Test]
 		public void MARS_MultipleDataReadersOnSameCommand_Supported(
 			[IncludeDataSources(false,
@@ -935,7 +987,8 @@ namespace Tests.Data
 				ProviderName.SqlCe,
 				// depends on connection pool size
 				//ProviderName.ClickHouseDriver,
-				ProviderName.SybaseManaged)] string context)
+				ProviderName.SybaseManaged,
+				TestProvName.AllAccessLibRed)] string context)
 		{
 			using var db = GetDataConnection(context);
 			if (db.DataProvider is SqlServerDataProvider && !IsSqlServerMarsEnabled(db))
@@ -984,7 +1037,8 @@ namespace Tests.Data
 				ProviderName.SqlCe,
 				ProviderName.SQLiteMS,
 				ProviderName.SybaseManaged,
-				TestProvName.AllDuckDB)] string context)
+				TestProvName.AllDuckDB,
+				TestProvName.AllAccessLibRed)] string context)
 		{
 			using (var db = GetDataConnection(context))
 			{
@@ -1434,6 +1488,247 @@ namespace Tests.Data
 			using var cn2 = GetDataContext(context, ms);
 
 			Assert.That(cn2.MappingSchema, Is.EqualTo(cn1.MappingSchema));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1486")]
+		public void LoadWithOnConnectionFactoryDataConnection([DataSources(false)] string context)
+		{
+			using var db = new ConnectionFactoryDataConnection(context);
+			db.GetTable<Child>().LoadWith(p => p.Parent!.Children).First();
+		}
+
+		public class ConnectionFactoryDataConnection : DataConnection
+		{
+			public ConnectionFactoryDataConnection(string configuration)
+				: base(new DataOptions().UseConnectionFactory(GetDataProvider(configuration), _ => GetConnection(configuration)))
+			{
+				// to avoid mapper conflict with SequentialAccess test provider
+				AddMappingSchema(new MappingSchema());
+			}
+
+			private static new IDataProvider GetDataProvider(string configuration)
+			{
+				return DataConnection.GetDataProvider(configuration);
+			}
+
+			private static DbConnection GetConnection(string configuration)
+			{
+				string connStr = GetConnectionString(configuration);
+
+				return DataConnection.GetDataProvider(configuration).CreateConnection(connStr);
+			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/445")]
+		public void ContextDisposeReleasesPooledConnection([ConnectionLifetimeContextSource] string context)
+		{
+			for (var i = 0; i < 1000; i++)
+				using (var db = GetDataContext(context))
+				{
+					AreEqual(Person.Where(_ => _.ID == 1), db.Person.Where(_ => _.ID == 1));
+				}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/445")]
+		public void DataConnectionDisposeReleasesPooledConnection([ConnectionLifetimeContextSource(false)] string context)
+		{
+			for (var i = 0; i < 1000; i++)
+				using (var db = (DataConnection)GetDataContext(context))
+				{
+					AreEqual(Person.Where(_ => _.ID == 1), db.GetTable<Person>().Where(_ => _.ID == 1));
+				}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/445")]
+		public void DataContextClosesConnectionAfterQuery([ConnectionLifetimeContextSource(false)] string context)
+		{
+			for (var i = 0; i < 1000; i++)
+			{
+#pragma warning disable CA2000 // Dispose objects before losing scope
+				var dc = new DataContext(context);
+#pragma warning restore CA2000 // Dispose objects before losing scope
+				AreEqual(Person.Where(_ => _.ID == 1), dc.GetTable<Person>().Where(_ => _.ID == 1));
+			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/445")]
+		public void DataConnectionDisposeReleasesPooledConnectionAsync([ConnectionLifetimeContextSource(false)] string context)
+		{
+			for (var i = 0; i < 1000; i++)
+				using (var db = (DataConnection)GetDataContext(context))
+				{
+					AreEqual(Person.Where(_ => _.ID == 1), db.GetTable<Person>().Where(_ => _.ID == 1).ToArrayAsync().Result);
+				}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/445")]
+		public void DataContextClosesConnectionAfterQueryAsync([ConnectionLifetimeContextSource(false)] string context)
+		{
+			for (var i = 0; i < 1000; i++)
+			{
+#pragma warning disable CA2000 // Dispose objects before losing scope
+				var dc = new DataContext(context);
+#pragma warning restore CA2000 // Dispose objects before losing scope
+				AreEqual(Person.Where(_ => _.ID == 1), dc.GetTable<Person>().Where(_ => _.ID == 1).ToArrayAsync().Result);
+			}
+		}
+
+		IEnumerable<Person> GetPersonsQueryFromDisposedContext(string context)
+		{
+			using var db = GetDataContext(context);
+			return db.GetTable<Person>().Where(_ => _.ID == 1);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/445")]
+		public void DeferredQueryOnDisposedContextThrows([ConnectionLifetimeContextSource] string context)
+		{
+			Assert.That(() =>
+			{
+				AreEqual(Person.Where(_ => _.ID == 1), GetPersonsQueryFromDisposedContext(context));
+			}, Throws.TypeOf<ObjectDisposedException>());
+		}
+
+		IEnumerable<Person> GetPersonsEnumerableFromDisposedContext(string context)
+		{
+			using var db = GetDataContext(context);
+			return db.GetTable<Person>().Where(_ => _.ID == 1).AsEnumerable();
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/445")]
+		public void EnumerableQueryOnDisposedContextThrows([ConnectionLifetimeContextSource] string context)
+		{
+			Assert.That(() =>
+			{
+				AreEqual(Person.Where(_ => _.ID == 1), GetPersonsEnumerableFromDisposedContext(context));
+			}, Throws.TypeOf<ObjectDisposedException>());
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/445")]
+		[Explicit("Too slow")]
+		[NoBaselines("Output depends on pool size")]
+		public void UndisposedContextsExhaustConnectionPool([IncludeDataSources(TestProvName.AllSqlServer2008Plus)] string context)
+		{
+			Assert.That(() =>
+			{
+				for (var i = 0; i < 1000; i++)
+				{
+					var db = GetDataContext(context);
+					AreEqual(Person.Where(_ => _.ID == 1), db.GetTable<Person>().Where(_ => _.ID == 1));
+				}
+			}, Throws.TypeOf<InvalidOperationException>());
+		}
+
+		[AttributeUsage(AttributeTargets.Parameter)]
+		sealed class ConnectionLifetimeContextSourceAttribute : IncludeDataSourcesAttribute
+		{
+			public ConnectionLifetimeContextSourceAttribute(bool includeLinqService = true)
+				: base(includeLinqService, TestProvName.AllSQLite, TestProvName.AllSqlServer2008Plus, TestProvName.AllClickHouse, TestProvName.AllDuckDB)
+			{ }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/4883")]
+		public async Task AsyncQueryOpensConnectionAsyncInDataConnection()
+		{
+			using var dbConn = new AsyncOpenTrackingConnection();
+			using var db     = new DataConnection(new DataOptions().UseConnection(new TestNoopProvider(), dbConn));
+
+			_ = await db.GetTable<AsyncOpenEntity>().SingleOrDefaultAsync();
+		
+			Assert.That(dbConn.OpenedAsync, Is.True);
+		}
+	
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/4883")]
+		public async Task AsyncQueryOpensConnectionAsyncInDataContext()
+		{
+			using var dbConn = new AsyncOpenTrackingConnection();
+			using var db     = new DataContext(new DataOptions().UseConnection(new TestNoopProvider(), dbConn));
+
+			_ = await db.GetTable<AsyncOpenEntity>().SingleOrDefaultAsync();
+		
+			Assert.That(dbConn.OpenedAsync, Is.True);
+		}
+
+		class AsyncOpenEntity;
+
+		class AsyncOpenTrackingConnection() : TestNoopConnection(string.Empty)
+		{
+			public bool OpenedAsync { get; private set; }
+
+			public override void Open()
+			{
+				OpenedAsync = false;
+				base.Open();
+			}
+
+			public override Task OpenAsync(CancellationToken cancellationToken)
+			{
+				OpenedAsync = true;
+				base.Open();
+				return Task.CompletedTask;
+			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/927")]
+		public void ExternalConnectionDisposing([Values] bool dispose)
+		{
+#pragma warning disable CA2000 // Dispose objects before losing scope
+			var connection = new TestNoopConnection("");
+#pragma warning restore CA2000 // Dispose objects before losing scope
+			Assert.That(connection.State, Is.EqualTo(ConnectionState.Closed));
+
+			using (var db = new DataConnection(new DataOptions().UseConnection(new TestNoopProvider(), connection, dispose)))
+			{
+				var c = db.OpenDbConnection();
+				Assert.That(c.State, Is.EqualTo(ConnectionState.Open));
+			}
+
+			using (Assert.EnterMultipleScope())
+			{
+				Assert.That(connection.State, Is.EqualTo(ConnectionState.Closed));
+				Assert.That(connection.IsDisposed, Is.EqualTo(dispose));
+			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/927")]
+		public void InternalConnectionDisposed()
+		{
+			TestNoopConnection? connection;
+
+			using (var db = new DataConnection(new DataOptions().UseConnectionString(new TestNoopProvider(), "")))
+			{
+				connection = db.OpenDbConnection() as TestNoopConnection;
+				Assert.That(connection!.State, Is.EqualTo(ConnectionState.Open));
+			}
+
+			using (Assert.EnterMultipleScope())
+			{
+				Assert.That(connection.State, Is.EqualTo(ConnectionState.Closed));
+				Assert.That(connection.IsDisposed, Is.True);
+			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/927")]
+		public void ExternalConnectionNotClosed()
+		{
+#pragma warning disable CA2000 // Dispose objects before losing scope
+			var connection = new TestNoopConnection("");
+#pragma warning restore CA2000 // Dispose objects before losing scope
+			connection.Open();
+
+			Assert.That(connection.State, Is.EqualTo(ConnectionState.Open));
+
+			using (var db = new DataConnection(new DataOptions().UseConnection(new TestNoopProvider(), connection, false)))
+			{
+				var c = db.TryGetDbConnection();
+				Assert.That(c, Is.Not.Null);
+				Assert.That(c.State, Is.EqualTo(ConnectionState.Open));
+			}
+
+			using (Assert.EnterMultipleScope())
+			{
+				Assert.That(connection.State, Is.EqualTo(ConnectionState.Open));
+				Assert.That(connection.IsDisposed, Is.False);
+			}
 		}
 	}
 }

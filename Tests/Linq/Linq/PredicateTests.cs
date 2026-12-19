@@ -205,6 +205,7 @@ namespace Tests.Linq
 
 		// Supported: ClickHouse, Firebird3+, MySQL, PostgreSQL
 		[Test(Description = "<PREDICATE> IS [NOT] UNKNOWN")]
+		[ThrowsForProvider("LibRed.Sql.Parsing.SqlParseException", TestProvName.AllAccessLibRed)]
 		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb)]
 		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative)]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, TestProvName.AllAccessOdbc)]
@@ -341,6 +342,7 @@ namespace Tests.Linq
 
 		// Supported: Firebird3+
 		[Test(Description = "<PREDICATE> <>/= UNKNOWN")]
+		[ThrowsForProvider("System.InvalidOperationException", TestProvName.AllAccessLibRed)]
 		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb)]
 		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative)]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, TestProvName.AllAccessOdbc)]
@@ -520,6 +522,7 @@ namespace Tests.Linq
 		// Supported: MySQL
 		// ClickHouse: tracked by https://github.com/ClickHouse/ClickHouse/issues/58145
 		[Test(Description = "<A> <=> <B>")]
+		[ThrowsForProvider("LibRed.Sql.Parsing.SqlParseException", TestProvName.AllAccessLibRed)]
 		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb)]
 		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative)]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, TestProvName.AllAccessOdbc)]
@@ -559,6 +562,7 @@ namespace Tests.Linq
 
 		// Supported: SQLite
 		[Test(Description = "<A> IS <B>")]
+		[ThrowsForProvider("LibRed.Sql.Parsing.SqlParseException", TestProvName.AllAccessLibRed)]
 		[ThrowsForProvider("FirebirdSql.Data.FirebirdClient.FbException", TestProvName.AllFirebird)]
 		[ThrowsForProvider("ClickHouse.Driver.ClickHouseServerException", ProviderName.ClickHouseDriver)]
 		[ThrowsForProvider("MySqlConnector.MySqlException", ProviderName.ClickHouseMySql, TestProvName.AllMySqlConnector)]
@@ -601,6 +605,7 @@ namespace Tests.Linq
 		// Supported: DB2, Oracle
 		// Firebird: doesn't work for NULLs
 		[Test(Description = "DECODE function")]
+		[ThrowsForProvider("System.NotSupportedException", TestProvName.AllAccessLibRed)]
 		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb)]
 		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative)]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, TestProvName.AllAccessOdbc)]
@@ -684,7 +689,7 @@ namespace Tests.Linq
 
 			void AssertIntersect()
 			{
-				if (context.IsAnyOf(TestProvName.AllDB2, TestProvName.AllInformix, TestProvName.AllMySql8Plus, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllSapHana, TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllDuckDB))
+				if (context.IsAnyOf(TestProvName.AllDB2, TestProvName.AllInformix, TestProvName.AllMySql8Plus, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllSapHana, TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllDuckDB, TestProvName.AllAccessLibRed))
 					Assert.That(db.LastQuery!.ToUpperInvariant(), Does.Contain("INTERSECT"));
 				else
 					Assert.That(db.LastQuery!.ToUpperInvariant(), Does.Not.Contain("INTERSECT"));
@@ -1435,7 +1440,6 @@ namespace Tests.Linq
 			AssertQuery(tb.Select(r => new { r.Id, Value = Sql.AsSql(first) ? null : Sql.AsSql(second) ? (bool?)true : (bool?)(r.A == r.B) }));
 		}
 
-		[ActiveIssue(6203, Configuration = TestProvName.AllAccess, ErrorTypeName = "Shouldly.ShouldAssertException")]
 		[Test]
 		public void Test_ConditionalOnParameterWithNullableComparisonAsOrderBy([DataSources(TestProvName.AllSybase)] string context)
 		{
@@ -1457,6 +1461,28 @@ namespace Tests.Linq
 				.Select(r => r.Id)
 				.ToArray()
 				.ShouldBe(expected);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6209")]
+		// SQLite, Access, Informix: an unknown comparison result sorted apart from false in ORDER BY; fixed, so none is gated; DuckDB is the control
+		public void OrderByNullableComparisonKeepsUnknownWithFalse([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllAccess, TestProvName.AllInformix, ProviderName.DuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			// Parent.Value1 is NULL for ParentID 2 and 4: .NET orders the lifted comparison's unknown rows with false
+			var expected = Parent
+				.OrderBy(p => p.Value1 > 1)
+				.ThenBy(p => p.ParentID)
+				.Select(p => p.ParentID)
+				.ToArray();
+
+			var result = db.Parent
+				.OrderBy(p => p.Value1 > 1)
+				.ThenBy(p => p.ParentID)
+				.Select(p => p.ParentID)
+				.ToArray();
+
+			result.ShouldBe(expected);
 		}
 
 		[Test]
@@ -1514,7 +1540,6 @@ namespace Tests.Linq
 				.ShouldBe(expected);
 		}
 
-		[ActiveIssue(6203, Configuration = TestProvName.AllAccess, ErrorTypeName = "Shouldly.ShouldAssertException")]
 		[Test]
 		public void Test_NullableComparisonAsOrderByItem([DataSources] string context)
 		{

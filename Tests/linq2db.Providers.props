@@ -23,6 +23,8 @@
 
 	<ItemGroup Condition=" '$(TargetFramework)' == 'net462' ">
 		<PackageReference Include="Oracle.ManagedDataAccess" />
+		<!--GHSA-jhxf-6qff-p2jg: Oracle.ManagedDataAccess 21.24.0 resolves a vulnerable System.Text.Json; newer frameworks supply it themselves-->
+		<PackageReference Include="System.Text.Json" />
 		<PackageReference Include="Microsoft.SqlServer.Types" GeneratePathProperty="true" />
 
 		<Reference Include="IBM.Data.Informix" Condition=" $(PlatformTarget) != 'x86' ">
@@ -59,6 +61,12 @@
 		<Reference Include="Microsoft.SqlServer.Types">
 			<HintPath>$(MSBuildThisFileDirectory)\..\Redist\dotMorten.Microsoft.SqlServer.Types\Microsoft.SqlServer.Types.dll</HintPath>
 		</Reference>
+	</ItemGroup>
+
+	<ItemGroup Condition=" '$(TargetFramework)' == 'net10.0' or '$(TargetFramework)' == 'net11.0' ">
+		<!--the managed Access engine; no netfx build, which is why the Access.LibRed.* test configs are
+		    never listed for NETFX-->
+		<PackageReference Include="LibRed.Ado" />
 	</ItemGroup>
 
 	<!--some magic to not include x64 reference to IBM.Data.DB2.Core in x86 builds, as it fails x86 tests-->

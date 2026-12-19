@@ -372,6 +372,14 @@ namespace Tests
 				return RemapNullsOrdering(mc);
 			}
 
+			// otherwise the expected side queries the database too, once per outer row when correlated
+			if (mc.Method.DeclaringType == typeof(LinqExtensions)
+				&& mc.Method.Name == nameof(LinqExtensions.AsQueryable)
+				&& mc.Arguments.Count == 2)
+			{
+				return Expression.Call(Methods.Queryable.AsQueryable.MakeGenericMethod(mc.Method.GetGenericArguments()[0]), mc.Arguments[0]);
+			}
+
 			return mc;
 		}
 
@@ -483,6 +491,10 @@ namespace Tests
 					var mc = (MethodCallExpression)e;
 
 					if (mc.Method.Name == nameof(Methods.LinqToDB.AsSubQuery) || mc.Method.Name == nameof(LinqExtensions.TagQuery))
+						return new TransformInfo(mc.Arguments[0], false, true);
+
+					// In memory a CTE is its source query; AsCte(builder) records the internal AsCteInternal.
+					if (mc.Method.DeclaringType == typeof(LinqExtensions) && mc.Method.Name is nameof(LinqExtensions.AsCte) or "AsCteInternal")
 						return new TransformInfo(mc.Arguments[0], false, true);
 
 					if (typeof(ITable<>).IsSameOrParentOf(mc.Type) || typeof(ILoadWithQueryable<,>).IsSameOrParentOf(mc.Type))

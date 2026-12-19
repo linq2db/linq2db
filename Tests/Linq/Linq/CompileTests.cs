@@ -38,6 +38,42 @@ namespace Tests.Linq
 			}
 		}
 
+		// A compiled scalar select runs as an element query, so a collection in it has to load on that path too; the path is
+		// provider-independent.
+		[Test]
+		public void CompiledScalarSelectWithCollection([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			var query = CompiledQuery.Compile((ITestDataContext db, int take) => db.Select(() => new
+			{
+				Total    = db.Parent.Count(),
+				Children = db.Child
+					.OrderBy(c => c.ChildID)
+					.Take(take)
+					.ToList(),
+			}));
+
+			using var db = GetDataContext(context);
+
+			var result = query(db, 3);
+
+			result.Total.ShouldBe(Parent.Count());
+			result.Children.Count.ShouldBe(3);
+		}
+
+		// Without a collection, too.
+		[Test]
+		public void CompiledScalarSelect([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			var query = CompiledQuery.Compile((ITestDataContext db, int min) => db.Select(() => db.Parent.Count(p => p.ParentID >= min)));
+
+			using var db = GetDataContext(context);
+
+			query(db, 3)
+				.ShouldBe(Parent.Count(p => p.ParentID >= 3));
+			query(db, 5)
+				.ShouldBe(Parent.Count(p => p.ParentID >= 5));
+		}
+
 		[Test]
 		public void CompiledTest2([DataSources] string context)
 		{
@@ -134,7 +170,7 @@ namespace Tests.Linq
 				query(db).ToList();
 		}
 
-		[Test, Order(100)]
+		[Test]
 		[NoBaselines("Multi-threading")]
 		public void ConcurrentTest1([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
@@ -165,7 +201,7 @@ namespace Tests.Linq
 				Assert.That(results[i, 1], Is.EqualTo(results[i, 0]));
 		}
 
-		[Test, Order(100)]
+		[Test]
 		[NoBaselines("Multi-threading")]
 		public void ConcurrentTestWithOptmization([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllClickHouse)] string context)
 		{
@@ -802,15 +838,13 @@ namespace Tests.Linq
 
 			using var db = GetDataContext(context);
 
-			var ex = Assert.Throws<LinqToDBException>(() => query(db, 1));
-
-			using (Assert.EnterMultipleScope())
-			{
-				// Both halves matter: the declared type is what tells the reader which annotation to change,
-				// and the advice is what tells them what to change it to.
-				Assert.That(ex!.Message, Contains.Substring("ILoadWithQueryable"));
-				Assert.That(ex.Message,  Contains.Substring("IQueryable<T>"));
-			}
+			// Both halves matter: the declared type is what tells the reader which annotation to change,
+			// and the advice is what tells them what to change it to.
+			Assert.That(
+				() => query(db, 1),
+				Throws.TypeOf<LinqToDBException>()
+					.With.Message.Contains("ILoadWithQueryable")
+					.And.Message.Contains("IQueryable<T>"));
 		}
 
 		[Table]
@@ -1113,9 +1147,9 @@ namespace Tests.Linq
 			// values in the compiled table's cache key, the way materialised dependent arguments already are.
 			// The type alone does not identify the decline - LinqToDBException is what a mapping, provider or
 			// unrelated build failure raises too, so the message is what pins it to the builder.
-			var ex = Assert.Throws<LinqToDBException>(() => query(db, 1).ToList());
-
-			Assert.That(ex!.Message, Contains.Substring("could not be converted to SQL."));
+			Assert.That(
+				() => query(db, 1).ToList(),
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains("could not be converted to SQL."));
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/pull/5844#issuecomment-5538235961")]
@@ -1250,6 +1284,125 @@ namespace Tests.Linq
 				Assert.That(applied, Is.EquivalentTo(new[] { 1 }));
 			}
 		}
+
+		// The IQueryable a compiled query returns, enumerated after the caller changed a [SqlQueryDependent] argument in place:
+		// the query it runs follows the argument, as a new call would.
+		// Query-cache behaviour, independent of the provider.
+		[Test]
+		public void QueryableFormDependentArgumentChangedTest(
+			[IncludeDataSources(true, TestProvName.AllSQLite)] string context,
+			[Values]                                           bool   enumeratedBefore)
+		{
+			var ms = new MappingSchema();
+
+			new FluentMappingBuilder(ms)
+				.Entity<FilteredRow>()
+					.HasQueryFilter((q, dc) => q.Where(r => !r.Hidden))
+				.Build();
+
+			using var db = GetDataContext(context, ms);
+			using var tb = db.CreateLocalTable(
+			[
+				new FilteredRow { Id = 1, Hidden = false },
+				new FilteredRow { Id = 2, Hidden = true  },
+			]);
+
+			var query = CompiledQuery.Compile<IDataContext,Type[],IQueryable<FilteredRow>>(
+				static (dc, types) => dc
+					.GetTable<FilteredRow>()
+					.IgnoreFilters(types));
+
+			var types     = new[] { typeof(FilteredRow) };
+			var queryable = query(db, types);
+
+			if (enumeratedBefore)
+			{
+				queryable.ToList()
+					.Select(r => r.Id)
+					.ShouldBe([1, 2], ignoreOrder: true);
+			}
+
+			types[0] = typeof(Parent);
+
+			queryable.ToList()
+				.Select(r => r.Id)
+				.ShouldBe([1], ignoreOrder: true);
+		}
+
+		[ActiveIssue(6352, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1, 2]{1}but was",
+			Details = "IgnoreFilters with List<string> keys in a compiled query ignores no filter and returns no rows; measured on every local provider.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6352"), QueryCacheTest]
+		public void CompiledIgnoreFiltersWithListOfKeys([DataSources] string context)
+		{
+			// a prior run of the same shape with a string[] would mask the defect through the query cache
+			LinqToDB.Internal.Linq.Query.ClearCaches();
+
+			var ms = new FluentMappingBuilder(new MappingSchema())
+				.Entity<Person>()
+					.HasQueryFilter("low",  p => p.ID <= 2)
+					.HasQueryFilter("high", p => p.ID >= 3)
+				.Build()
+				.MappingSchema;
+
+			var compiled = CompiledQuery.Compile((IDataContext dc, List<string> ignored) =>
+				dc.GetTable<Person>()
+					.IgnoreFilters(ignored));
+
+			using var db = GetDataContext(context, o => o.UseMappingSchema(ms));
+
+			var ids = compiled(db, ["high"])
+				.Select(p => p.ID)
+				.OrderBy(id => id)
+				.ToArray();
+
+			ids.ShouldBe([1, 2]);
+		}
+
+#if NET9_0_OR_GREATER
+		[ActiveIssue(6139, ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "The LINQ expression could not be converted to SQL.{0}.CountBy(",
+			Details = "A captured array element evaluated at build time reads the compiled-query argument array instead; measured on every local provider.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6139")]
+		public void CapturedArrayElementInCompiledQueryBuildTimeEvaluation([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var comparers = new IEqualityComparer<string>?[] { null, null };
+
+			// the array element is evaluated while the query is built; it must not be read from the compiled-query arguments
+			var withArgument = CompiledQuery.Compile((ITestDataContext dc, int id) =>
+				dc.Person
+					.Where(p => p.ID == id)
+					.CountBy(p => p.FirstName, comparers[1]));
+
+			var withoutArgument = CompiledQuery.Compile((ITestDataContext dc) =>
+				dc.Person
+					.Where(p => p.ID == 1)
+					.CountBy(p => p.FirstName, comparers[1]));
+
+			var firstElementWithArgument = CompiledQuery.Compile((ITestDataContext dc, int id) =>
+				dc.Person
+					.Where(p => p.ID == id)
+					.CountBy(p => p.FirstName, comparers[0]));
+
+			using (Assert.EnterMultipleScope())
+			{
+				withArgument(db, 1)
+					.ToArray()
+					.Length
+					.ShouldBe(1);
+
+				withoutArgument(db)
+					.ToArray()
+					.Length
+					.ShouldBe(1);
+
+				firstElementWithArgument(db, 1)
+					.ToArray()
+					.Length
+					.ShouldBe(1);
+			}
+		}
+#endif
 	}
 
 	static class CompiledQueryWrapperExtensions

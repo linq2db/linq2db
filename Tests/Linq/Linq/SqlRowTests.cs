@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 
 using LinqToDB;
+using LinqToDB.Internal.Common;
 using LinqToDB.Mapping;
 
 using NUnit.Framework;
@@ -561,9 +562,11 @@ namespace Tests.Linq
 				.ShouldBe(1);
 		}
 
+		// SQL Server, MySQL, MariaDB, Sybase, Access and ClickHouse cannot put a row on the left of SET.
 		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql, TestProvName.AllMariaDB, TestProvName.AllSybase, TestProvName.AllAccess, TestProvName.AllClickHouse], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
 		public void UpdateRowLiteral(
-			[IncludeDataSources(true, ProviderName.DB2, TestProvName.AllPostgreSQL, TestProvName.AllSQLite)] string context)
+			[DataSources] string context)
 		{
 			var data = new[]
 			{
@@ -591,13 +594,16 @@ namespace Tests.Linq
 		}
 
 		// TODO: this test should be rewritten to use different table as values source as currently update optimizer removes subquery for most of providers
+		// SQL Server, MySQL, MariaDB, Sybase and Access cannot put a row on the left of SET, and ClickHouse refuses a correlated
+		// UPDATE. The YDB server does not assign a scalar sub-query to a NOT NULL column, and the SQL CE server rejects any
+		// sub-query in SET.
 		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql, TestProvName.AllMariaDB, TestProvName.AllSybase, TestProvName.AllAccess], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = "Can't set NULL or optional value to not null column")]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
 		public void UpdateRowSelect(
-			[IncludeDataSources(true,
-				ProviderName.DB2,
-				TestProvName.AllPostgreSQL95Plus,
-				TestProvName.AllSQLite,
-				TestProvName.AllOracle)] string context)
+			[DataSources] string context)
 		{
 			var data = new[]
 			{
@@ -632,13 +638,15 @@ namespace Tests.Linq
 				});
 		}
 
+		// SQL Server, MySQL, MariaDB and Access cannot put a row on the left of SET, YDB cannot translate the correlation, and
+		// ClickHouse refuses a correlated UPDATE. The SQL CE server rejects any sub-query in SET.
 		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql, TestProvName.AllMariaDB, TestProvName.AllAccess], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
 		public void UpdateRowWithConverters(
-			[IncludeDataSources(true,
-				ProviderName.DB2,
-				TestProvName.AllPostgreSQL95Plus,
-				TestProvName.AllSQLite,
-				TestProvName.AllOracle)] string context)
+			[DataSources] string context)
 		{
 			var data = new ConvertedInts[]
 			{
@@ -751,12 +759,11 @@ namespace Tests.Linq
 		// Stores values in cents
 		sealed class CentsConverter() : ValueConverter<int, int>(net => 100 * net, sql => sql / 100, false);
 
-		#region Issue 3631
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/3631")]
-		public void Issue3631Test1([DataSources] string context)
+		public void RowInConstantRows([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
-			using var tb = db.CreateLocalTable(Issue3631Table.Data);
+			using var tb = db.CreateLocalTable(CountryStateTable.Data);
 
 			var result = tb
 					.Where(x => Row(x.Country, x.State).In(Row("US", "CA"), Row("US", "NY")))
@@ -792,10 +799,10 @@ namespace Tests.Linq
 			ErrorMessage = "Cannot convert value 'LinqToDB.Sql+SqlRow", SkipForNonLinqService = true,
 			Details = "no-declaration: over a remote context the SqlRow value does not round-trip, so every provider that gets past linq2db's own refusal fails here instead of in its own driver.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/3631")]
-		public void Issue3631Test2([DataSources] string context)
+		public void RowInMaterializedRowList([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
-			using var tb = db.CreateLocalTable(Issue3631Table.Data);
+			using var tb = db.CreateLocalTable(CountryStateTable.Data);
 
 			var items = new List<(string Country, string State)>();
 			items.Add(("US", "CA"));
@@ -808,10 +815,10 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/3631")]
-		public void Issue3631Test3([DataSources(TestProvName.AllAccess, TestProvName.AllSqlServer, TestProvName.AllSybase, ProviderName.SqlCe)] string context)
+		public void RowInInlineProjectionOfLocalCollection([DataSources(TestProvName.AllAccess, TestProvName.AllSqlServer, TestProvName.AllSybase, ProviderName.SqlCe)] string context)
 		{
 			using var db = GetDataContext(context);
-			using var tb = db.CreateLocalTable(Issue3631Table.Data);
+			using var tb = db.CreateLocalTable(CountryStateTable.Data);
 
 			var items = new List<(string Country, string State)>();
 			items.Add(("US", "CA"));
@@ -824,10 +831,10 @@ namespace Tests.Linq
 
 		// missing API
 		//[Test(Description = "https://github.com/linq2db/linq2db/issues/3631")]
-		//public void Issue3631Test4([DataSources] string context)
+		//public void RowInLocalCollection([DataSources] string context)
 		//{
 		//	using var db = GetDataContext(context);
-		//	using var tb = db.CreateLocalTable(Issue3631Table.Data);
+		//	using var tb = db.CreateLocalTable(CountryStateTable.Data);
 
 		//	var items = new List<(string Country, string State)>();
 		//	items.Add(("US", "CA"));
@@ -839,25 +846,24 @@ namespace Tests.Linq
 		//}
 
 		[Table]
-		sealed class Issue3631Table
+		sealed class CountryStateTable
 		{
 			[PrimaryKey] public int Id { get; set; }
 			[Column(Length = 2), NotNull] public string Country { get; set; } = null!;
 			[Column(Length = 2), NotNull] public string State { get; set; } = null!;
 
-			public static readonly Issue3631Table[] Data = new[]
+			public static readonly CountryStateTable[] Data = new[]
 			{
-				new Issue3631Table() { Id = 1, Country = "US", State = "AL" },
-				new Issue3631Table() { Id = 2, Country = "US", State = "AZ" },
-				new Issue3631Table() { Id = 3, Country = "US", State = "CA" },
-				new Issue3631Table() { Id = 4, Country = "US", State = "FL" },
-				new Issue3631Table() { Id = 5, Country = "US", State = "IN" },
-				new Issue3631Table() { Id = 6, Country = "US", State = "OH" },
-				new Issue3631Table() { Id = 7, Country = "US", State = "NY" },
-				new Issue3631Table() { Id = 8, Country = "CA", State = "AB" },
-				new Issue3631Table() { Id = 9, Country = "CA", State = "ON" },
+				new CountryStateTable() { Id = 1, Country = "US", State = "AL" },
+				new CountryStateTable() { Id = 2, Country = "US", State = "AZ" },
+				new CountryStateTable() { Id = 3, Country = "US", State = "CA" },
+				new CountryStateTable() { Id = 4, Country = "US", State = "FL" },
+				new CountryStateTable() { Id = 5, Country = "US", State = "IN" },
+				new CountryStateTable() { Id = 6, Country = "US", State = "OH" },
+				new CountryStateTable() { Id = 7, Country = "US", State = "NY" },
+				new CountryStateTable() { Id = 8, Country = "CA", State = "AB" },
+				new CountryStateTable() { Id = 9, Country = "CA", State = "ON" },
 			};
 		}
-		#endregion
 	}
 }

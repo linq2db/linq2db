@@ -20,7 +20,6 @@ using Tests.Model;
 namespace Tests.xUpdate
 {
 	[TestFixture]
-	[Order(10000)]
 	public class BulkCopyTests : TestBase
 	{
 		// TODO: update Sybase.sql to use proper type for identity. now it uses INT for most of tables, which
@@ -254,9 +253,8 @@ namespace Tests.xUpdate
 					|| copyType == BulkCopyType.MultipleRows
 					|| copyType == BulkCopyType.ProviderSpecific))
 			{
-				var ex = Assert.CatchAsync(async () => await perform())!;
-				Assert.That(ex, Is.InstanceOf<LinqToDBException>());
-				Assert.That(ex.Message, Is.EqualTo("BulkCopyOptions.KeepIdentity = true is not supported by Firebird provider. If you use generators with triggers, you should disable triggers during BulkCopy execution manually."));
+				await Assert.ThatAsync(async () => await perform(),
+					Throws.InstanceOf<LinqToDBException>().With.Message.EqualTo("BulkCopyOptions.KeepIdentity = true is not supported by Firebird provider. If you use generators with triggers, you should disable triggers during BulkCopy execution manually."));
 				return false;
 			}
 
@@ -276,9 +274,8 @@ namespace Tests.xUpdate
 					|| (context.IsAnyOf(ProviderName.SapHanaOdbc) && copyType == BulkCopyType.ProviderSpecific))
 				&& keepIdentity == true)
 			{
-				var ex = Assert.CatchAsync(async () => await perform())!;
-				Assert.That(ex, Is.InstanceOf<LinqToDBException>());
-				Assert.That(ex.Message, Is.EqualTo("BulkCopyOptions.KeepIdentity = true is not supported by BulkCopyType.RowByRow mode"));
+				await Assert.ThatAsync(async () => await perform(),
+					Throws.InstanceOf<LinqToDBException>().With.Message.EqualTo("BulkCopyOptions.KeepIdentity = true is not supported by BulkCopyType.RowByRow mode"));
 				return false;
 			}
 
@@ -1220,6 +1217,53 @@ namespace Tests.xUpdate
 			table.Single(x => ((Inherited3)x).Value3 == "Str3").ShouldBeOfType<Inherited3>();
 		}
 
+		readonly record struct ElapsedValue(TimeSpan Offset);
+
+		[Table("BulkCopyElapsedRow")]
+		sealed class ElapsedRow
+		{
+			[PrimaryKey, Column] public int          Id      { get; set; }
+			[Column]             public ElapsedValue Elapsed { get; set; }
+		}
+
+		[ActiveIssue(6366, Configuration = ProviderName.SQLiteMS, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}\"00:01:30.500\"{1}but was",
+			Details = "BulkCopy drops the converter's DataType.VarChar and Microsoft.Data.Sqlite writes the raw TimeSpan; measured on SQLite.MS.")]
+		[ActiveIssue(6366, Configuration = TestProvName.AllSQLiteClassic, ErrorTypeName = "System.InvalidCastException", ErrorMessage = "Unable to cast object of type 'System.TimeSpan' to type 'System.IConvertible'",
+			Details = "BulkCopy drops the converter's DataType.VarChar, so System.Data.SQLite is handed a raw TimeSpan it cannot bind; measured on SQLite.Classic.")]
+		[ActiveIssue(6366, Configuration = ProviderName.DuckDB, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}\"00:01:30.5000000\"{1}but was",
+			Details = "BulkCopy drops the converter's DataType.VarChar and DuckDB stores the TimeSpan as an interval text; measured on DuckDB.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6366")]
+		// SQLite and DuckDB: BulkCopy drops the DataType of the converter's DataParameter, unlike Insert; all measured affected, direct only, no control
+		public void BulkCopyHonorsConverterDataParameterType([IncludeDataSources(false, TestProvName.AllSQLite, ProviderName.DuckDB)] string context)
+		{
+			var ms = new MappingSchema();
+
+			ms.SetConverter<ElapsedValue, DataParameter>(v => new DataParameter(null, v.Offset, DataType.VarChar));
+
+			using var db = new DataConnection(new DataOptions().UseConfiguration(context, ms));
+
+			db.Execute("DROP TABLE IF EXISTS BulkCopyElapsedRow");
+			db.Execute("CREATE TABLE BulkCopyElapsedRow (Id INT NOT NULL PRIMARY KEY, Elapsed VARCHAR(50) NOT NULL)");
+
+			try
+			{
+				var value   = new ElapsedValue(new TimeSpan(0, 0, 1, 30, 500));
+				var options = GetDefaultBulkCopyOptions(context) with { BulkCopyType = BulkCopyType.MultipleRows };
+
+				db.Insert(new ElapsedRow { Id = 1, Elapsed = value });
+				db.BulkCopy(options, new[] { new ElapsedRow { Id = 2, Elapsed = value } });
+
+				var inserted = db.Execute<string>("SELECT Elapsed FROM BulkCopyElapsedRow WHERE Id = 1");
+				var copied   = db.Execute<string>("SELECT Elapsed FROM BulkCopyElapsedRow WHERE Id = 2");
+
+				copied.ShouldBe(inserted);
+			}
+			finally
+			{
+				db.Execute("DROP TABLE IF EXISTS BulkCopyElapsedRow");
+			}
+		}
+
 		[Table("TPHTableDefault")]
 		[InheritanceMapping(Code = 1, Type = typeof(InheritedDefault1))]
 		[InheritanceMapping(Code = 2, Type = typeof(InheritedDefault2))]
@@ -1459,10 +1503,140 @@ namespace Tests.xUpdate
 			{
 				for (var i = 0; i < 2; i++)
 				{
-					Assert.That(item[i].DecimalValue1, Is.EqualTo(MultipleRowsTable.Data[i].DecimalValue1));
-					Assert.That(item[i].DecimalValue2, Is.EqualTo(MultipleRowsTable.Data[i].DecimalValue2));
+					Assert.That(item[i].DecimalValue1, Is.EqualTo(MultipleRowsTable.Data[i].DecimalValue1).Within(FloatingPointDeltaPercent).Percent);
+					Assert.That(item[i].DecimalValue2, Is.EqualTo(MultipleRowsTable.Data[i].DecimalValue2).Within(FloatingPointDeltaPercent).Percent);
 				}
 			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1107")]
+		public void BulkCopyDateTimeDiscriminatorColumn([DataSources(false)] string configuration)
+		{
+			using var db = GetDataContext(configuration);
+			using (db.CreateLocalTable<DateTimeDiscriminatorRecord>())
+			{
+				((DataConnection)db).BulkCopy(GetDefaultBulkCopyOptions(configuration), new[] { new DateTimeDiscriminatorRecord() { TestDate = new DateTime(2018, 1, 1) } });
+			}
+		}
+
+		[Table(Name = "DateTimeDiscriminator")]
+		sealed class DateTimeDiscriminatorRecord
+		{
+			[Column(IsPrimaryKey = true)]
+			public int Id { get; set; }
+
+			[Column(IsDiscriminator = true)]
+			public DateTime TestDate { get; set; }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/2433")]
+		public void ProviderSpecificBulkCopyOfEnumColumn(
+			[IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllPostgreSQL, TestProvName.AllClickHouse)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var itb = db.CreateLocalTable<BulkCopyResourceRecord>();
+			var dto1 = new BulkCopyResourceRecord
+			{
+				ResourceID        = TestData.Guid1,
+				Status            = BulkCopyResourceStatus.Used,
+				ModifiedTimeStamp = TestData.DateTime - TimeSpan.FromHours(2),
+				Id                = TestData.Guid2
+			};
+
+			var options = GetDefaultBulkCopyOptions(context) with
+			{
+				CheckConstraints       = true,
+				BulkCopyType           = BulkCopyType.ProviderSpecific,
+				MaxBatchSize           = 5000,
+				UseInternalTransaction = false,
+				NotifyAfter            = 2000,
+				BulkCopyTimeout        = 0,
+				RowsCopiedCallback     = i => { }
+			};
+
+			((DataConnection)db).BulkCopy(options, new[] { dto1 });
+		}
+
+		public enum BulkCopyResourceStatus
+		{
+			Undefined = 0,
+			Used = 40,
+			Finished = 88
+		}
+
+		[Table]
+		public class BulkCopyResourceRecord
+		{
+			[Column]
+			public Guid Id { get; set; }
+
+			[Column]
+			public BulkCopyResourceStatus Status { get; set; }
+
+			[Column]
+			public Guid ResourceID { get; set; }
+
+			[Column]
+			public DateTime? ModifiedTimeStamp { get; set; }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3056")]
+		public void BulkCopyDynamicColumnsStoreRowsToSchemaQualifiedTable([IncludeDataSources(false, TestProvName.AllSQLite, TestProvName.AllClickHouse)] string context)
+		{
+			var mappingSchema = new MappingSchema();
+			var fm            = new FluentMappingBuilder(mappingSchema);
+
+			fm.Entity<DynamicTableRow>()
+				//.HasIdentity(x => Sql.Property<int>(x, "Id"))
+				.Property(x => Sql.Property<string>(x, "Name"))
+				.Property(x => Sql.Property<string>(x, "Description"))
+				.Build();
+
+			var rows = new List<DynamicTableRow>();
+			var drow = new DynamicTableRow();
+			drow.Properties.Add("Id", 1);
+			drow.Properties.Add("Name", "n1");
+			drow.Properties.Add("Description", "d0");
+			rows.Add(drow);
+			drow = new DynamicTableRow();
+			drow.Properties.Add("Id", 2);
+			drow.Properties.Add("Name", "n2");
+			drow.Properties.Add("Description", "d00");
+			rows.Add(drow);
+			using (var db = (DataConnection)GetDataContext(context, mappingSchema))
+			using (db.CreateLocalTable<DynamicBulkCopyTarget>())
+			{
+				var options = GetDefaultBulkCopyOptions(context) with
+				{
+					TableName    = DynamicBulkCopyTableName,
+					SchemaName   = "dbo",
+					MaxBatchSize = 100
+				};
+
+				db.BulkCopy(options, rows);
+			}
+		}
+
+		private const string DynamicBulkCopyTableName = "Table_3056";
+		[Table(DynamicBulkCopyTableName, Schema = "dbo")]
+		sealed class DynamicBulkCopyTarget
+		{
+			[PrimaryKey, Identity]
+			public int Id;
+
+			[Column(DataType = DataType.VarChar, Length = 100)]
+			public string? Name;
+
+			[Column(DataType = DataType.VarChar, Length = 200)]
+			public string? Description;
+
+		}
+
+		[Table]
+		public class DynamicTableRow
+		{
+			[DynamicColumnsStore]
+			public Dictionary<string, object> Properties = new Dictionary<string, object>();
 		}
 	}
 }

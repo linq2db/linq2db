@@ -9,6 +9,8 @@ using NUnit.Framework;
 
 using Shouldly;
 
+using Tests.Model;
+
 namespace Tests.Linq
 {
 	public partial class IntervalTranslationTests
@@ -24,12 +26,10 @@ namespace Tests.Linq
 		/// rows are chosen so that reading the offset and ignoring it give different answers in both directions -
 		/// one is zero only if offsets are honoured, the other is non-zero only if they are.
 		/// </remarks>
-		// The two providers fail on different rows, so they carry different declarations: SQLite reads row 1 as zero,
-		// Oracle reads row 0 as two hours.
+		// Oracle was gated here too and no longer is: the elapsed lowering goes through SYS_EXTRACT_UTC instead of
+		// the cast that dropped the zone.
 		[ActiveIssue(5797, Configuration = TestProvName.AllSQLiteClassic, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}2d{1}but was",
 			Details = "The storage keeps the instant - the round-trip guard inside the test passes - but the difference is measured on the local reading: SQLite's julianday ignores the offset suffix. A wrong number rather than a refusal, so it is recorded rather than skipped.")]
-		[ActiveIssue(5797, Configuration = TestProvName.AllOracle, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}0d{1}but was",
-			Details = "Every Oracle version loses the zone in the CAST(x AS timestamp) the elapsed lowering uses, so the same instant written in two zones reads two hours apart.")]
 		[Test]
 		[ThrowsForProvider(typeof(LinqToDBException), UnsupportedDifferenceProviders, ErrorMessage = ErrorHelper.Error_Interval_Difference)]
 		public void ZonedDifferenceMeasuresInstantsNotLocalTime(
@@ -90,12 +90,10 @@ namespace Tests.Linq
 		/// <c>timestamptz</c> can hold, so the expectation needs no per-provider tolerance.
 		/// </para>
 		/// </remarks>
-		// The zone loss shows up on a different member per provider - SQLite drops the whole two days, Oracle keeps
-		// them and is two hours out - so each half declares the member that fails first.
+		// Oracle was gated here too and no longer is: the elapsed lowering goes through SYS_EXTRACT_UTC instead of
+		// the cast that dropped the zone.
 		[ActiveIssue(5797, Configuration = TestProvName.AllSQLiteClassic, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}2{1}but was",
 			Details = "The storage keeps the instant - the round-trip guard inside the test passes - but the difference is measured on the local reading: SQLite's julianday ignores the offset suffix, so Days is zero. A wrong number rather than a refusal, so it is recorded rather than skipped.")]
-		[ActiveIssue(5797, Configuration = TestProvName.AllOracle, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}3{1}but was",
-			Details = "Every Oracle version loses the zone in the CAST(x AS timestamp) the elapsed lowering uses, so Hours is five where three is due - the offset added back on top of the difference.")]
 		[Test]
 		[ThrowsForProvider(typeof(LinqToDBException), UnsupportedDifferenceProviders, ErrorMessage = ErrorHelper.Error_Interval_Difference)]
 		public void ZonedDifferenceMembersMatchClr(
@@ -376,6 +374,44 @@ namespace Tests.Linq
 			t.Where(r => r.FinishedOn > later + (later - earlier)).Select(r => r.Id).ToList().ShouldBe([1]);
 		}
 
+		[ActiveIssue(5989, Configurations = [TestProvName.AllAccessOleDb, TestProvName.AllAccessLibRed, TestProvName.AllDB2], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}00:00:00.0001234{1}but was",
+			Details = "The difference is sent as a TIME parameter and read back without its fraction, so it is zero; measured on Access.Ace.OleDb and DB2, and on CI: Access.LibRed.Accdb/Mdb.")]
+		[ActiveIssue(5989, Configuration = TestProvName.AllFirebird, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}00:00:00.0001234{1}but was",
+			Details = "The difference is sent as a TIME parameter and read back at TIME's 100-microsecond resolution; measured on Firebird.5.")]
+		[ActiveIssue(5989, Configuration = TestProvName.AllAccessOdbc, ErrorTypeName = "LinqToDB.Common.LinqToDBConvertException", ErrorMessage = "Mapping of column '{0}' value failed",
+			Details = "The TIME value read back does not parse as a TimeSpan; reported in the issue for Access.Ace.Odbc, not measured locally.")]
+		[ActiveIssue(5989, Configuration = TestProvName.AllSQLiteClassic, ErrorTypeName = "System.InvalidCastException", ErrorMessage = "Unable to cast object of type 'System.TimeSpan' to type 'System.IConvertible'",
+			Details = "The difference is sent as a TimeSpan parameter, which System.Data.SQLite cannot bind; measured on SQLite.Classic.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5989")]
+		// Access, DB2, Firebird: the difference is sent as a TIME and read back truncated or unparsable; SQLite.MS is the control, Classic cannot bind it
+		public void ProjectedDifferenceOfTwoLocalDateTimes([IncludeDataSources(true, TestProvName.AllAccess, TestProvName.AllDB2, TestProvName.AllFirebird, TestProvName.AllSQLiteBase)] string context)
+		{
+			var b = new DateTime(2026, 1, 1);
+			var a = b.AddTicks(1234);
+
+			using var db = GetDataContext(context);
+
+			var span = db.Person
+				.Where(p => p.ID == 1)
+				.Select(p => new { p.ID, Span = a - b })
+				.Single();
+
+			var ticks = db.Person
+				.Where(p => p.ID == 1)
+				.Select(p => (a - b).Ticks)
+				.Single();
+
+			var both = db.Person
+				.Where(p => p.ID == 1)
+				.Select(p => new { p.ID, Ticks = (a - b).Ticks, Milliseconds = (a - b).TotalMilliseconds })
+				.Single();
+
+			span.Span.ShouldBe(TimeSpan.FromTicks(1234));
+			ticks.ShouldBe(1234);
+			both.Ticks.ShouldBe(1234);
+			both.Milliseconds.ShouldBe(0.1234, 1e-12);
+		}
+
 		[Table]
 		sealed class MeasuredPeriodRow
 		{
@@ -511,7 +547,7 @@ namespace Tests.Linq
 		/// </para>
 		/// </remarks>
 		[Test]
-		public void ATickTotalTheProviderCannotReachStaysReadable([IncludeDataSources(false, TestProvName.AllAccess)] string context)
+		public void ATickTotalTheProviderCannotReachStaysReadable([IncludeDataSources(false, TestProvName.AllNativeAccess)] string context)
 		{
 			var start = new DateTime(2026, 1, 1, 10, 0, 0);
 			var end   = new DateTime(2026, 1, 1, 11, 0, 0);
@@ -544,7 +580,7 @@ namespace Tests.Linq
 		/// </para>
 		/// </remarks>
 		[Test]
-		public void AComponentBelowTheResolutionStaysReadable([IncludeDataSources(false, TestProvName.AllAccess)] string context)
+		public void AComponentBelowTheResolutionStaysReadable([IncludeDataSources(false, TestProvName.AllNativeAccess)] string context)
 		{
 			using var db = GetDataContext(context);
 			using var t  = db.CreateLocalTable<EventRow>();
@@ -984,7 +1020,7 @@ namespace Tests.Linq
 		[Test]
 		// PostgreSQL is absent here although EXTRACT names no field below the second: the components are reached
 		// from its own exact tick count instead, so it answers them like everyone else.
-		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllAccess, ErrorMessage = ErrorHelper.Error_Interval_ComponentBelowResolution)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllNativeAccess, ErrorMessage = ErrorHelper.Error_Interval_ComponentBelowResolution)]
 		[ThrowsForProvider(typeof(LinqToDBException), UnsupportedDifferenceProviders, ErrorMessage = ErrorHelper.Error_Interval_Difference)]
 		public void DateDifferenceSubSecondComponentsAgreeWithStorage([DataSources] string context)
 		{
@@ -1012,6 +1048,59 @@ namespace Tests.Linq
 
 			row.Seconds.ShouldBe(expected.Seconds);
 			row.Milliseconds.ShouldBe(expected.Milliseconds);
+		}
+
+		/// <summary>
+		/// The millisecond component over spans whose millisecond count no 32-bit integer holds.
+		/// </summary>
+		/// <remarks>
+		/// A provider that forms the component by shifting the start by the whole elapsed millisecond count shifts it by
+		/// more than <see cref="int.MaxValue"/> once the span passes about twenty-five days. Both spans are past that, the
+		/// longer one past sixty-eight years as well, and the short span keeps a component broken outright from passing
+		/// as one that merely reaches far.
+		/// </remarks>
+		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllNativeAccess, ErrorMessage = ErrorHelper.Error_Interval_ComponentBelowResolution)]
+		[ThrowsForProvider(typeof(LinqToDBException), UnsupportedDifferenceProviders, ErrorMessage = ErrorHelper.Error_Interval_Difference)]
+		public void MillisecondComponentHoldsPastTheRangeOfItsCounter([DataSources] string context, [Values(1, -1)] int direction)
+		{
+			// Whole multiples of ten milliseconds: a datetime type that stores 1/300 s (SQL CE, SQL Server's datetime) holds
+			// them exactly, so the stored value and the server's count cannot disagree by a rounding step.
+			var earlier = new DateTime(1970, 1, 2, 0, 0, 0);
+			var spans   = new[]
+			{
+				new DateTime(1970, 2, 3, 4, 5, 6, 780) - earlier,
+				new DateTime(2045, 6, 5, 4, 3, 2, 340) - earlier,
+				TimeSpan.FromMilliseconds(125_250),
+			};
+
+			// The guard against the case quietly ceasing to test anything: shorter, these spans stop crossing the range.
+			spans[0].TotalMilliseconds.ShouldBeGreaterThan((double)int.MaxValue);
+			spans[1].TotalSeconds.ShouldBeGreaterThan((double)int.MaxValue);
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable<EventRow>();
+
+			for (var i = 0; i < spans.Length; i++)
+			{
+				var start = direction > 0 ? earlier : earlier + spans[i];
+				var end   = direction > 0 ? earlier + spans[i] : earlier;
+
+				db.Insert(new EventRow { Id = i + 1, StartedOn = start, FinishedOn = end });
+			}
+
+			var stored = t
+				.OrderBy(r => r.Id)
+				.Select(r => new { r.StartedOn, r.FinishedOn })
+				.ToList();
+
+			var milliseconds = t
+				.OrderBy(r => r.Id)
+				.Select(r => Sql.AsSql((r.FinishedOn - r.StartedOn).Milliseconds))
+				.ToList();
+
+			for (var i = 0; i < spans.Length; i++)
+				milliseconds[i].ShouldBe((stored[i].FinishedOn - stored[i].StartedOn).Milliseconds);
 		}
 
 		[Table]

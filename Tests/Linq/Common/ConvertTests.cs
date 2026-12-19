@@ -9,6 +9,8 @@ using LinqToDB.Mapping;
 
 using NUnit.Framework;
 
+using Shouldly;
+
 // ReSharper disable UnusedMember.Local
 // ReSharper disable InconsistentNaming
 
@@ -144,6 +146,41 @@ namespace Tests.Common
 				Assert.That(ConvertTo<DateTime>.From("2012-1-1"), Is.EqualTo(new DateTime(2012, 1, 1)));
 			}
 		}
+
+		[ActiveIssue(6387, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}\"2026-03-01 22:30:00\"{1}but was",
+			Details = "The default DateTime-to-string converter formats with a 12-hour clock (hh), so 22:30 becomes 10:30; provider-independent")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6387")]
+		public void DateTimeToStringUses24HourClock()
+		{
+			using (Assert.EnterMultipleScope())
+			{
+				ConvertTo<string>
+					.From(new DateTime(2026, 3, 1, 22, 30, 0))
+					.ShouldBe("2026-03-01 22:30:00");
+
+				ConvertTo<string>
+					.From(new DateTime(2026, 3, 1, 0, 15, 0))
+					.ShouldBe("2026-03-01 00:15:00");
+			}
+		}
+
+#if NET8_0_OR_GREATER
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6077")]
+		public void DateOnlyToDateTime()
+		{
+			ConvertTo<DateTime>
+				.From(new DateOnly(2012, 12, 12))
+				.ShouldBe(new DateTime(2012, 12, 12));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6077")]
+		public void DateOnlyToString()
+		{
+			ConvertTo<string>
+				.From(new DateOnly(2012, 12, 12))
+				.ShouldBe("2012-12-12");
+		}
+#endif
 
 		[Test]
 		public void ParseChar()
@@ -427,12 +464,12 @@ namespace Tests.Common
 		{
 			var cf = new MappingSchema("1").GetConverter<Enum10,Enum11>()!;
 
-			Assert.Throws<LinqToDBConvertException>(
+			Assert.That(
 				() => cf(Enum10.Value2),
-				"Mapping ambiguity. 'Tests.Common.ConvertTest+Enum10.Value1' can be mapped to either 'Tests.Common.ConvertTest+Enum11.Value2' or 'Tests.Common.ConvertTest+Enum11.Value3'.");
-			Assert.Throws<LinqToDBConvertException>(
+				Throws.TypeOf<LinqToDBConvertException>().With.Message.EqualTo("Mapping ambiguity. 'Tests.Common.ConvertTests+Enum10.Value1' can be mapped to either 'Tests.Common.ConvertTests+Enum11.Value2' or 'Tests.Common.ConvertTests+Enum11.Value3'."));
+			Assert.That(
 				() => cf(Enum10.Value1),
-				"Mapping ambiguity. 'Tests.Common.ConvertTest+Enum10.Value1' can be mapped to either 'Tests.Common.ConvertTest+Enum11.Value2' or 'Tests.Common.ConvertTest+Enum11.Value3'.");
+				Throws.TypeOf<LinqToDBConvertException>().With.Message.EqualTo("Mapping ambiguity. 'Tests.Common.ConvertTests+Enum10.Value1' can be mapped to either 'Tests.Common.ConvertTests+Enum11.Value2' or 'Tests.Common.ConvertTests+Enum11.Value3'."));
 		}
 
 		[Test]
@@ -474,9 +511,9 @@ namespace Tests.Common
 		[Test]
 		public void ConvertToEnum14()
 		{
-			Assert.Throws<LinqToDBConvertException>(
+			Assert.That(
 				() => ConvertTo<Enum13>.From(Enum12.Value2),
-				"Mapping ambiguity. 'Tests.Common.ConvertTest+Enum12.Value2' can be mapped to either 'Tests.Common.ConvertTest+Enum13.Value1' or 'Tests.Common.ConvertTest+Enum13.Value3'.");
+				Throws.TypeOf<LinqToDBConvertException>().With.Message.EqualTo("Mapping ambiguity. 'Tests.Common.ConvertTests+Enum12.Value2' can be mapped to either 'Tests.Common.ConvertTests+Enum13.Value1' or 'Tests.Common.ConvertTests+Enum13.Value3'."));
 		}
 
 		enum Enum14

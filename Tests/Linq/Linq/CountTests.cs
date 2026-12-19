@@ -206,7 +206,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		public void GroupBy23([DataSources(ProviderName.SqlCe, TestProvName.AllOracle, TestProvName.AllAccess, TestProvName.AllClickHouse)] string context)
+		public void GroupBy23([DataSources(ProviderName.SqlCe, TestProvName.AllOracle, TestProvName.AllNativeAccess, TestProvName.AllClickHouse)] string context)
 		{
 			using var db = GetDataContext(context);
 			AreEqual(
@@ -707,6 +707,28 @@ namespace Tests.Linq
 					Count2 = p.Children.AsQueryable().Count(ch => ch.ChildID                                            > 20),
 					Count3 = p.Children.AsEnumerable().AsQueryable().Count(ch => ch.ChildID                             > 20),
 					Count4 = p.Children.AsQueryable().AsEnumerable().AsQueryable().AsQueryable().Count(ch => ch.ChildID > 20),
+				};
+
+			AssertQuery(query);
+		}
+
+		static bool IsBigChildId(int? id) => id > 20;
+
+		[ActiveIssue(6169, ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "could not be converted to SQL.",
+			Details = "A client-only predicate in a correlated Count() needs the aggregate evaluated on the client, which is refused while the query is built; measured on every provider")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6169")]
+		public void CorrelatedCountWithClientOnlyPredicate([DataSources(true)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				select new
+				{
+					p.ParentID,
+					Count = db.GrandChild
+						.Where(g => g.ParentID == p.ParentID && IsBigChildId(g.ChildID))
+						.Count(),
 				};
 
 			AssertQuery(query);

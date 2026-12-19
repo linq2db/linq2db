@@ -2,8 +2,12 @@
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
+using System.Linq.Expressions;
+using System.Threading.Tasks;
 
 using LinqToDB;
+using LinqToDB.Async;
+using LinqToDB.Internal.Common;
 using LinqToDB.Mapping;
 
 using NUnit.Framework;
@@ -79,6 +83,20 @@ namespace Tests.Linq
 			[Column]     public int ItemsCount { get; set; }
 		}
 
+		[Table]
+		sealed class ParentRow
+		{
+			[Column, PrimaryKey] public int Id { get; set; }
+		}
+
+		[Table]
+		sealed class Row
+		{
+			[Column, PrimaryKey] public int     Id       { get; set; }
+			[Column]             public int     ParentId { get; set; }
+			[Column]             public decimal Value    { get; set; }
+		}
+
 		#endregion
 
 		[Test]
@@ -101,6 +119,91 @@ namespace Tests.Linq
 				};
 
 			AssertQuery(query);
+		}
+
+		// SqlCe: seeding the decimal rows overflows in BulkCopy (#4438).
+		[ThrowsRequiresCorrelatedSubquery]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6210")]
+		public async Task SumClampedValues(
+			[DataSources(ProviderName.SqlCe)] string context,
+			[Values] bool useSelector)
+		{
+			using var db      = GetDataContext(context);
+			using var parents = db.CreateLocalTable(new[]
+			{
+				new ParentRow { Id = 1 },
+				new ParentRow { Id = 2 },
+				new ParentRow { Id = 3 },
+			});
+			using var rows = db.CreateLocalTable(new[]
+			{
+				new Row { Id = 1, ParentId = 1, Value =    5.5m  },
+				new Row { Id = 2, ParentId = 1, Value = -100m    },
+				new Row { Id = 3, ParentId = 1, Value =    2.25m },
+				new Row { Id = 4, ParentId = 1, Value =    0m    },
+				new Row { Id = 5, ParentId = 2, Value =   -4m    },
+			});
+
+			var query = useSelector
+				? parents.OrderBy(parent => parent.Id)
+					.Select(parent => rows
+						.Where(row => row.ParentId == parent.Id)
+						.Sum(row => Math.Max(0m, row.Value)))
+				: parents.OrderBy(parent => parent.Id)
+					.Select(parent => rows
+						.Where(row => row.ParentId == parent.Id)
+						.Select(row => Math.Max(0m, row.Value))
+						.Sum());
+
+			var totals = await query.ToListAsync();
+
+			// Mixed values, only negative values, and no rows must all use LINQ Sum semantics.
+			// Rounded rather than compared within a delta, so the totals stay ordered by parent: AseClient on
+			// .NET 11 reads 7.75 as 7.7500000000000001613292832525 (AseClient#240).
+			totals.Select(t => Math.Round(t, 10)).ShouldBe([7.75m, 0m, 0m]);
+		}
+
+		// SqlCe: seeding the decimal rows overflows in BulkCopy (#4438).
+		[ThrowsRequiresCorrelatedSubquery]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6210")]
+		public async Task SumClampedValuesPreservesOuterOperators(
+			[DataSources(ProviderName.SqlCe)] string context,
+			[Values] bool applyFilter)
+		{
+			using var db      = GetDataContext(context);
+			using var parents = db.CreateLocalTable(new[]
+			{
+				new ParentRow { Id = 1 },
+				new ParentRow { Id = 2 },
+				new ParentRow { Id = 3 },
+			});
+			using var rows = db.CreateLocalTable(new[]
+			{
+				new Row { Id = 1, ParentId = 1, Value =    5.5m  },
+				new Row { Id = 2, ParentId = 1, Value = -100m    },
+				new Row { Id = 3, ParentId = 1, Value =    2.25m },
+				new Row { Id = 4, ParentId = 1, Value =    0m    },
+				new Row { Id = 5, ParentId = 2, Value =   -4m    },
+			});
+
+			var query = applyFilter
+				? parents.OrderBy(parent => parent.Id)
+					.Select(parent => rows
+						.Where(row => row.ParentId == parent.Id)
+						.Select(row => Math.Max(0m, row.Value))
+						.Where(value => value > 3m)
+						.Sum())
+				: parents.OrderBy(parent => parent.Id)
+					.Select(parent => rows
+						.Where(row => row.ParentId == parent.Id)
+						.Select(row => Math.Max(0m, row.Value))
+						.Select(value => value + 1m)
+						.Sum());
+
+			var totals   = await query.ToListAsync();
+			var expected = applyFilter ? new[] { 5.5m, 0m, 0m } : new[] { 11.75m, 1m, 0m };
+
+			totals.Select(t => Math.Round(t, 10)).ShouldBe(expected);
 		}
 
 		class User
@@ -357,6 +460,207 @@ namespace Tests.Linq
 		}
 
 		/// <summary>
+		/// An aggregate whose selector cannot be translated refuses the same way inside a projection as it does on
+		/// its own, and refuses while the query is still being built.
+		/// </summary>
+		/// <remarks>
+		/// The projection form used to leave the internal <c>AggregateExecute</c> marker in the materialization
+		/// lambda: the query ran without its aggregate and then failed on the client with
+		/// <c>There is no method 'AggregateExecute'</c>. https://github.com/linq2db/linq2db/issues/5787
+		/// <para>
+		/// <see cref="DateTime.ToBinary"/> is a selector no provider translates, so the refusal is
+		/// provider-independent and SQLite alone covers it.
+		/// </para>
+		/// </remarks>
+		[Test]
+		public void UntranslatableAggregateInProjectionRefusesLikeTheBareForm([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataConnection(context);
+
+			var bare = Shouldly.Should.Throw<LinqToDBException>(() => db.Types.Min(t => t.DateTimeValue.ToBinary()));
+
+			var projected = Shouldly.Should.Throw<LinqToDBException>(() => db.Types
+				.Select(_ => new { Min = db.Types.Min(t => t.DateTimeValue.ToBinary()) })
+				.First());
+
+			projected.Message.ShouldBe(bare.Message);
+
+			// Both refusals happen while building the query, so nothing was ever sent.
+			db.LastQuery.ShouldBeNull();
+		}
+
+		/// <summary>
+		/// <c>Max</c>, <c>Sum</c>, <c>Average</c> and a direct <c>AggregateExecute</c> call refuse inside a projection as
+		/// <c>Min</c> does.
+		/// </summary>
+		/// <remarks>
+		/// Provider-independent for the same reason as the test above: no provider translates
+		/// <see cref="DateTime.ToBinary"/>.
+		/// </remarks>
+		[Test]
+		public void UntranslatableAggregateInProjectionRefusesForEveryAggregate([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataConnection(context);
+
+			Assert.That(() => db.Types
+				.Select(_ => new { Value = db.Types.Max(t => t.DateTimeValue.ToBinary()) })
+				.First(), Throws.TypeOf<LinqToDBException>());
+
+			Assert.That(() => db.Types
+				.Select(_ => new { Value = db.Types.Sum(t => t.DateTimeValue.ToBinary()) })
+				.First(), Throws.TypeOf<LinqToDBException>());
+
+			Assert.That(() => db.Types
+				.Select(_ => new { Value = db.Types.Average(t => t.DateTimeValue.ToBinary()) })
+				.First(), Throws.TypeOf<LinqToDBException>());
+
+			Assert.That(() => db.Types
+				.Select(_ => new { Value = db.Types.AggregateExecute(e => e.Min(t => t.DateTimeValue.ToBinary())) })
+				.First(), Throws.TypeOf<LinqToDBException>());
+		}
+
+		/// <summary>
+		/// The other positions an aggregate can take. An uncorrelated <c>OrderBy</c> or <c>GroupBy</c> key used to be
+		/// dropped as a per-query constant and the query ran; it now refuses like the bare form.
+		/// </summary>
+		/// <remarks>
+		/// Provider-independent for the same reason as the tests above: no provider translates
+		/// <see cref="DateTime.ToBinary"/>.
+		/// </remarks>
+		[Test]
+		public void UntranslatableAggregateRefusesInPredicateOrderByAndGrouping([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataConnection(context);
+
+			Assert.That(() => db.Types
+				.Where(_ => db.Types.Min(t => t.DateTimeValue.ToBinary()) > 0)
+				.ToArray(), Throws.TypeOf<LinqToDBException>());
+
+			Assert.That(() => db.Types
+				.OrderBy(_ => db.Types.Min(t => t.DateTimeValue.ToBinary()))
+				.ToArray(), Throws.TypeOf<LinqToDBException>());
+
+			Assert.That(() => db.Types
+				.GroupBy(_ => db.Types.Max(t => t.DateTimeValue.ToBinary()))
+				.Select(g => g.Count())
+				.ToArray(), Throws.TypeOf<LinqToDBException>());
+
+			Assert.That(() => db.Types
+				.GroupBy(t => t.ID)
+				.Select(g => new { Min = g.Min(t => t.DateTimeValue.ToBinary()) })
+				.ToArray(), Throws.TypeOf<LinqToDBException>());
+		}
+
+		/// <summary>
+		/// The correlated forms refuse too: a filtered subquery and a navigation inside a projection, and a filtered
+		/// subquery inside a predicate.
+		/// </summary>
+		/// <remarks>
+		/// Inside a projection the correlated form used to run the query and only then fail, with
+		/// <c>must be reducible node</c> for the subquery and <c>There is no method 'AggregateExecute'</c> for the
+		/// navigation. Inside a predicate it refused already, but its message named the internal <c>AggregateExecute</c>
+		/// call.
+		/// <para>
+		/// Provider-independent for the same reason as the tests above: no provider translates
+		/// <see cref="DateTime.ToBinary"/> or <see cref="NoTranslation"/>.
+		/// </para>
+		/// </remarks>
+		[Test]
+		public void UntranslatableCorrelatedAggregateRefuses([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataConnection(context);
+
+			Assert.That(() => db.Types
+				.Select(x => new
+				{
+					x.ID,
+					Min = db.Types
+						.Where(t => t.ID == x.ID)
+						.Min(t => t.DateTimeValue.ToBinary()),
+				})
+				.ToArray(), Throws.TypeOf<LinqToDBException>());
+
+			Assert.That(() => db.Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					Max = p.Children.Max(c => NoTranslation(c.ChildID)),
+				})
+				.ToArray(), Throws.TypeOf<LinqToDBException>());
+
+			var predicate = Shouldly.Should.Throw<LinqToDBException>(() => db.Types
+				.Where(x => db.Types
+					.Where(t => t.ID == x.ID)
+					.Min(t => t.DateTimeValue.ToBinary()) > 0)
+				.ToArray());
+
+			predicate.Message.ShouldNotContain(nameof(LinqExtensions.AggregateExecute));
+
+			// Every refusal happens while building the query, so nothing was ever sent.
+			db.LastQuery.ShouldBeNull();
+		}
+
+		/// <summary>
+		/// A method linq2db has no SQL translation for.
+		/// </summary>
+		static long NoTranslation(int value) => value;
+
+#if NET8_0_OR_GREATER
+		/// <summary>
+		/// The aggregate's own body translates; its <b>source</b> is what refuses, and it refuses with a detail
+		/// message rather than an error expression. That detail must survive into the projection form too.
+		/// </summary>
+		/// <remarks>
+		/// Provider-independent: <c>DistinctBy</c> without an ordering key is refused by the query builder itself, before
+		/// any provider is asked for SQL.
+		/// </remarks>
+		[Test]
+		public void UnbuildableAggregateSourceKeepsItsDetailMessage([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataConnection(context);
+
+			var bare = Shouldly.Should.Throw<LinqToDBException>(() => db.Types
+				.DistinctBy(t => t.SmallIntValue)
+				.Min(t => t.ID));
+
+			var projected = Shouldly.Should.Throw<LinqToDBException>(() => db.Types
+				.Select(_ => new { Min = db.Types.DistinctBy(t => t.SmallIntValue).Min(t => t.ID) })
+				.First());
+
+			bare.Message.ShouldContain(ErrorHelper.Error_DistinctByRequiresOrderBy);
+			projected.Message.ShouldBe(bare.Message);
+		}
+#endif
+
+		/// <summary>
+		/// The unchanged path: an aggregate the provider can translate still builds and runs inside the same
+		/// projection shape the refusals above use.
+		/// </summary>
+		/// <remarks>
+		/// SQLite only because it is the control for the SQLite-only refusals above: it runs the same projection shape on
+		/// the same providers.
+		/// </remarks>
+		[Test]
+		public void TranslatableAggregateInProjectionStillRuns([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db    = GetDataConnection(context);
+			using var items = db.CreateLocalTable(Item.Data);
+
+			var row = items
+				.Select(_ => new
+				{
+					Min = items.Min(i => i.Id),
+					Max = items.Max(i => i.Id),
+					Sum = items.Sum(i => i.Id),
+				})
+				.First();
+
+			row.Min.ShouldBe(Item.Data.Min(i => i.Id));
+			row.Max.ShouldBe(Item.Data.Max(i => i.Id));
+			row.Sum.ShouldBe(Item.Data.Sum(i => i.Id));
+		}
+
+		/// <summary>
 		/// A value added to a sum keeps its own precision rather than the summand column's.
 		/// </summary>
 		/// <remarks>
@@ -604,6 +908,288 @@ namespace Tests.Linq
 			var finerInList = t.Count(r => finerCaptured.Contains(Math.Abs(r.Value)));
 
 			finerInList.ShouldBe(0);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/82")]
+		public void GroupJoinCountAndSum([DataSources(TestProvName.AllClickHouse, TestProvName.AllYdb)] string context)
+		{
+			using var db = GetDataContext(context);
+			var resultQuery =
+					from o in db.Parent
+					join od in db.Child on o.ParentID equals od.ParentID into irc
+					select new
+					{
+						ParentID    = o.ParentID,
+						CountResult = irc.Count(),
+						SumResult   = irc.Sum(x => x.ParentID)
+					};
+
+			var expectedQuery =
+					from o in Parent
+					join od in Child on o.ParentID equals od.ParentID into irc
+					select new
+					{
+						ParentID    = o.ParentID,
+						CountResult = irc.Count(),
+						SumResult   = irc.Sum(x => x.ParentID)
+					};
+
+			AreEqual(expectedQuery, resultQuery);
+
+			Assert.That(expectedQuery.Count(), Is.EqualTo(resultQuery.Count()));
+
+			AreEqual(
+				expectedQuery.Where(x => x.CountResult > 0),
+				resultQuery.Where(x => x.CountResult > 0));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/82")]
+		[ThrowsRequiresCorrelatedSubquery]
+		public void AssociationCountAndSum([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var resultQuery =
+							from o in db.Parent
+							select new
+							{
+								ParentID    = o.ParentID,
+								CountResult = o.Children.Count(),
+								SumResult   = o.Children.Sum(x => x.ParentID)
+							};
+
+			var expectedQuery =
+							from o in Parent
+							select new
+							{
+								ParentID    = o.ParentID,
+								CountResult = o.Children.Count(),
+								SumResult   = o.Children.Sum(x => x.ParentID)
+							};
+
+			AreEqual(expectedQuery, resultQuery);
+
+			Assert.That(expectedQuery.Count(), Is.EqualTo(resultQuery.Count()));
+
+			AreEqual(expectedQuery.Where(x => x.CountResult > 0),
+					 resultQuery.Where(x => x.CountResult > 0));
+		}
+
+		public class EmployeeTimeOffBalance
+		{
+			public virtual int              Id               { get; set; }
+			public virtual TrackingTimeType TrackingTimeType { get; set; }
+			public virtual TimeOffEmployee         Employee         { get; set; } = null!;
+			public virtual int              EmployeeId       { get; set; }
+		}
+
+		public class TimeOffEmployee
+		{
+			public virtual int Id { get; set; }
+
+			public virtual ICollection<TimeOffLeaveRequest> LeaveRequests { get; set; } = null!;
+		}
+
+		public class TimeOffLeaveRequest
+		{
+			public virtual int                                Id                      { get; set; }
+			public virtual int                                EmployeeId              { get; set; }
+			public virtual ICollection<TimeOffLeaveRequestDateEntry> LeaveRequestDateEntries { get; set; } = null!;
+		}
+
+		public class TimeOffLeaveRequestDateEntry
+		{
+			public virtual int      Id             { get; set; }
+			public virtual decimal? EndHour        { get; set; }
+			public virtual decimal? StartHour      { get; set; }
+			public virtual int      LeaveRequestId { get; set; }
+		}
+
+		public enum TrackingTimeType
+		{
+			Hour,
+			Day
+		}
+
+		[Sql.Extension("Sum({expr})", IsAggregate = true, ServerSideOnly = true)]
+		private static TV SumCustom<T, TV>(IEnumerable<T> items, [ExprParameter] Expression<Func<T, TV>> expr)
+		{
+			throw new ServerSideOnlyException(nameof(SumCustom));
+		}
+
+		[Sql.Extension("Sum({items})", IsAggregate = true, ServerSideOnly = true)]
+		private static T SumCustom<T>([ExprParameter] IEnumerable<T> items)
+		{
+			throw new ServerSideOnlyException(nameof(SumCustom));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3259")]
+		public void SubqueryAggregation([IncludeDataSources(TestProvName.AllPostgreSQL, TestProvName.AllSQLite, TestProvName.AllSqlServer2008Plus)] string context)
+		{
+			var ms      = new MappingSchema();
+			var builder = new FluentMappingBuilder(ms);
+
+			builder.Entity<EmployeeTimeOffBalance>()
+				.HasPrimaryKey(x => x.Id)
+				.Association(x => x.Employee, x => x.EmployeeId, x => x.Id, canBeNull: false);
+
+			builder.Entity<TimeOffEmployee>()
+				.Property(e => e.Id).HasColumnName("EmployeeId").IsPrimaryKey()
+				.Association(x => x.LeaveRequests, x => x.Id, x => x.EmployeeId, canBeNull: false);
+
+			builder.Entity<TimeOffLeaveRequest>()
+				.HasPrimaryKey(x => x.Id)
+				.Association(x => x.LeaveRequestDateEntries, x => x.Id, x => x.LeaveRequestId, canBeNull: false);
+
+			builder.Entity<TimeOffLeaveRequestDateEntry>()
+				.HasPrimaryKey(x => x.Id);
+
+			builder.Build();
+
+			var timeOffBalances = new EmployeeTimeOffBalance[]{new()
+				{
+					Id               = 1,
+					EmployeeId       = 1,
+					TrackingTimeType = TrackingTimeType.Hour
+				},
+				new ()
+				{
+					Id               = 2,
+					EmployeeId       = 2,
+					TrackingTimeType = TrackingTimeType.Day
+				}};
+
+			var employees = new TimeOffEmployee[] { new() { Id = 1 }, new() { Id = 2 } };
+
+			var leaveRequests = new TimeOffLeaveRequest[]
+			{
+				new() { EmployeeId = 1, Id = 1 }, new() { EmployeeId = 1, Id = 2 },
+				new() { EmployeeId = 2, Id = 3 }, new() { EmployeeId = 2, Id = 4 }
+			};
+
+			var dateEntry = new TimeOffLeaveRequestDateEntry[]
+			{
+				new() { Id = 1, StartHour = 1, EndHour = 12, LeaveRequestId = 1 },
+				new() { Id = 2, StartHour = 2, EndHour = 13, LeaveRequestId = 1 },
+				new() { Id = 3, StartHour = 3, EndHour = 14, LeaveRequestId = 2 },
+				new() { Id = 4, StartHour = 4, EndHour = 15, LeaveRequestId = 2 },
+			};
+
+			using var db = GetDataContext(context, ms);
+			using (var employeeTimeOffBalances = db.CreateLocalTable(timeOffBalances))
+			using (db.CreateLocalTable(employees))
+			using (db.CreateLocalTable(leaveRequests))
+			using (db.CreateLocalTable(dateEntry))
+			{
+				var query = employeeTimeOffBalances
+						.Select(tracking => new
+						{
+							WithParentReference = (decimal?)tracking.Employee.LeaveRequests
+								.SelectMany(e => e.LeaveRequestDateEntries)
+								.Select(e =>
+									tracking.TrackingTimeType == TrackingTimeType.Hour ? e.StartHour : e.EndHour)
+								.DefaultIfEmpty(0)
+								.Sum(),
+							WithParentReferenceCustom1 = SumCustom(tracking.Employee.LeaveRequests
+								.SelectMany(e => e.LeaveRequestDateEntries)
+								.Select(e =>
+									tracking.TrackingTimeType == TrackingTimeType.Hour ? e.StartHour : e.EndHour)
+								.DefaultIfEmpty(0), x => x),
+							WithParentReferenceCustom2 = SumCustom(tracking.Employee.LeaveRequests
+								.SelectMany(e => e.LeaveRequestDateEntries)
+								.Select(e =>
+									tracking.TrackingTimeType == TrackingTimeType.Hour ? e.StartHour : e.EndHour)
+								.DefaultIfEmpty(0)),
+							WithoutParentReference = (decimal?)tracking.Employee.LeaveRequests
+								.SelectMany(e => e.LeaveRequestDateEntries)
+								.Select(e => e.StartHour != null ? e.StartHour : e.EndHour)
+								.DefaultIfEmpty(0)
+								.Sum()
+						});
+
+				var result = query.OrderBy(x => x.WithParentReference ?? 0)
+						.ThenBy(x => x.WithParentReferenceCustom1         ?? 0)
+						.ThenBy(x => x.WithParentReferenceCustom2         ?? 0)
+						.ThenByDescending(x => x.WithoutParentReference   ?? 0)
+						.ToArray();
+
+				var expectedQuery = timeOffBalances
+						.Select(tracking => new
+						{
+							WithParentReference = leaveRequests.Where(lr => lr.EmployeeId == tracking.EmployeeId)
+								.SelectMany(e => dateEntry.Where(d => d.LeaveRequestId == e.Id))
+								.Select(e =>
+									tracking.TrackingTimeType == TrackingTimeType.Hour ? e.StartHour : e.EndHour)
+								.DefaultIfEmpty(0)
+								.Sum(),
+
+							WithoutParentReference = leaveRequests.Where(lr => lr.EmployeeId == tracking.EmployeeId)
+								.SelectMany(e => dateEntry.Where(d => d.LeaveRequestId == e.Id))
+								.Select(e => e.StartHour != null ? e.StartHour : e.EndHour)
+								.DefaultIfEmpty(0)
+								.Sum()
+						});
+
+				var expected = expectedQuery
+						.OrderBy(x => x.WithParentReference             ?? 0)
+						.ThenByDescending(x => x.WithoutParentReference ?? 0)
+						.ToArray();
+
+				result.Length.ShouldBe(expected.Length);
+
+				for (int i = 0; i < result.Length; i++)
+				{
+					result[i].WithParentReference.ShouldBe(expected[i].WithParentReference);
+					result[i].WithoutParentReference.ShouldBe(expected[i].WithoutParentReference);
+				}
+
+			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/75")]
+		[ThrowsRequiresCorrelatedSubquery]
+		public void CorrelatedAggregatesInProjectionJoinedLater([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			var result = db.Child.Select(c => new
+			{
+				c.ChildID,
+				c.ParentID,
+				CountChildren  = db.Child.Count(c2 => c2.ParentID == c.ParentID),
+				CountChildren2 = db.Child.Count(c2 => c2.ParentID == c.ParentID),
+				HasChildren    = db.Child.Any  (c2 => c2.ParentID == c.ParentID),
+				HasChildren2   = db.Child.Any  (c2 => c2.ParentID == c.ParentID),
+				AllChildren    = db.Child.All  (c2 => c2.ParentID == c.ParentID),
+				AllChildrenMin = db.Child.Where(c2 => c2.ParentID == c.ParentID).Min(c2 => c2.ChildID),
+				AllChildrenMax = db.Child.Where(c2 => c2.ParentID == c.ParentID).Max(c2 => c2.ChildID)
+			});
+
+			result =
+				from child in result
+				join parent in db.Parent on child.ParentID equals parent.ParentID
+				where parent.Value1 < 7
+				select child;
+
+			var expected = Child.Select(c => new
+			{
+				c.ChildID,
+				c.ParentID,
+				CountChildren  = Child.Count(c2 => c2.ParentID == c.ParentID),
+				CountChildren2 = Child.Count(c2 => c2.ParentID == c.ParentID),
+				HasChildren    = Child.Any  (c2 => c2.ParentID == c.ParentID),
+				HasChildren2   = Child.Any  (c2 => c2.ParentID == c.ParentID),
+				AllChildren    = Child.All  (c2 => c2.ParentID == c.ParentID),
+				AllChildrenMin = Child.Where(c2 => c2.ParentID == c.ParentID).Min(c2 => c2.ChildID),
+				AllChildrenMax = Child.Where(c2 => c2.ParentID == c.ParentID).Max(c2 => c2.ChildID)
+			});
+
+			expected =
+				from child in expected
+				join parent in Parent on child.ParentID equals parent.ParentID
+				where parent.Value1 < 7
+				select child;
+
+			AreEqual(expected, result);
 		}
 	}
 }

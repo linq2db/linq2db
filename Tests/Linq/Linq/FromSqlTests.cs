@@ -1077,8 +1077,8 @@ namespace Tests.Linq
 
 		const string MyTableNameStringConstant = "Person";
 
-		[Test]
-		public void Issue3782Test1([IncludeDataSources(true, TestProvName.AllPostgreSQL)] string context, [Values] bool inline)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3782")]
+		public void FromSqlScalarConstantParameterPostgreSQL([IncludeDataSources(true, TestProvName.AllPostgreSQL)] string context, [Values] bool inline)
 		{
 			using var db = GetDataContext(context);
 			db.InlineParameters = inline;
@@ -1099,8 +1099,8 @@ namespace Tests.Linq
 			Assert.That(exists, Is.True);
 		}
 
-		[Test]
-		public void Issue3782Test2([IncludeDataSources(true, TestProvName.AllPostgreSQL)] string context, [Values] bool inline)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3782")]
+		public void FromSqlScalarConstantParameterInSubqueryPostgreSQL([IncludeDataSources(true, TestProvName.AllPostgreSQL)] string context, [Values] bool inline)
 		{
 			using var db = GetDataContext(context);
 			db.InlineParameters = inline;
@@ -1123,8 +1123,8 @@ namespace Tests.Linq
 			query.ToArray();
 		}
 
-		[Test]
-		public void Issue3782Test3([IncludeDataSources(true, TestProvName.AllSqlServer2012Plus)] string context, [Values] bool inline)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3782")]
+		public void FromSqlScalarConstantParameterSqlServer([IncludeDataSources(true, TestProvName.AllSqlServer2012Plus)] string context, [Values] bool inline)
 		{
 			using var db = GetDataContext(context);
 			db.InlineParameters = inline;
@@ -1136,8 +1136,8 @@ namespace Tests.Linq
 			Assert.That(tableExists, Is.True);
 		}
 
-		[Test]
-		public void Issue3782Test4([IncludeDataSources(true, TestProvName.AllSqlServer2012Plus)] string context, [Values] bool inline)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3782")]
+		public void FromSqlScalarConstantParameterInSubquerySqlServer([IncludeDataSources(true, TestProvName.AllSqlServer2012Plus)] string context, [Values] bool inline)
 		{
 			using var db = GetDataContext(context);
 			db.InlineParameters = inline;
@@ -1434,6 +1434,9 @@ namespace Tests.Linq
 			query.GetCompiledQueryInfo().ShouldNotBeNull();
 		}
 
+		[ActiveIssue(Configuration = TestProvName.AllAccessLibRed, ErrorTypeName = "System.NotSupportedException",
+			ErrorMessage = "Positional ('?') parameters are not supported yet",
+			Details = "LibRed binds parameters by name only. LibRed.Ado 11.0.0-alpha.4 and beta.1; re-check when a newer LibRed ships.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6000")]
 		public void FromSql_PositionalPlaceholder_DataParameter([IncludeDataSources(TestProvName.AllAccess)] string context)
 		{
@@ -1895,7 +1898,7 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/pull/6008")]
-		public void UnreferencedExprArgumentIsNotSent([DataSources(TestProvName.AllAccess, TestProvName.AllSapHana, ProviderName.Informix)] string context)
+		public void UnreferencedExprArgumentIsNotSent([DataSources(TestProvName.AllNativeAccess, TestProvName.AllSapHana, ProviderName.Informix)] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -2030,6 +2033,9 @@ namespace Tests.Linq
 			AssertArgumentReferencedByName(db, context, prefix);
 		}
 
+		[ActiveIssue(Configuration = TestProvName.AllAccessLibRed, ErrorTypeName = "System.NotSupportedException",
+			ErrorMessage = "Positional ('?') parameters are not supported yet",
+			Details = "LibRed binds parameters by name only. LibRed.Ado 11.0.0-alpha.4 and beta.1; re-check when a newer LibRed ships.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/pull/6008")]
 		public void ArgumentReferencedByPositionIsSent([IncludeDataSources(true, TestProvName.AllAccess, TestProvName.AllSapHana, TestProvName.AllSQLiteClassic, TestProvName.AllMySql)] string context, [Values] bool dataParameter)
 		{
@@ -2045,8 +2051,9 @@ namespace Tests.Linq
 				.ShouldBe([2]);
 		}
 
+		// positional binding only: on a provider that binds by name (LibRed) an argument no {n} references is not sent
 		[Test(Description = "https://github.com/linq2db/linq2db/pull/6008")]
-		public void PlainArgumentReferencedByPositionIsSent([IncludeDataSources(true, TestProvName.AllAccess, TestProvName.AllSapHana)] string context)
+		public void PlainArgumentReferencedByPositionIsSent([IncludeDataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSapHana)] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -2065,8 +2072,9 @@ namespace Tests.Linq
 				.ShouldBe([1, 2]);
 		}
 
+		// positional binding only: on a provider that binds by name (LibRed) an argument no {n} references is not sent
 		[Test(Description = "https://github.com/linq2db/linq2db/pull/6008")]
-		public void PlainExprArgumentReferencedByPositionIsSent([IncludeDataSources(true, TestProvName.AllAccess, TestProvName.AllSapHana)] string context)
+		public void PlainExprArgumentReferencedByPositionIsSent([IncludeDataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSapHana)] string context)
 		{
 			using var db = GetDataContext(context);
 

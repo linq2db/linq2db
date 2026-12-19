@@ -122,6 +122,163 @@ namespace Tests.Linq
 			Assert.That(result.Distinct().Max(p => p.ParentID), Is.EqualTo(expected.Distinct().Max(p => p.ParentID)));
 		}
 
+		[Table]
+		sealed class DistinctNullItem
+		{
+			[PrimaryKey] public int  Id      { get; set; }
+			[Column]     public int  GroupId { get; set; }
+			[Column]     public int? Value   { get; set; }
+		}
+
+		static readonly DistinctNullItem[] _distinctNullItems =
+		[
+			new() { Id = 1, GroupId = 1, Value = null },
+			new() { Id = 2, GroupId = 1, Value = 1    },
+			new() { Id = 3, GroupId = 1, Value = 1    },
+		];
+
+		[ActiveIssue(6165, Configurations = [TestProvName.AllSQLite, TestProvName.AllPostgreSQL, TestProvName.AllMySql, TestProvName.AllOracle, TestProvName.AllFirebird, TestProvName.AllSqlServer, TestProvName.AllSybase, TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllAccessLibRed, TestProvName.AllInformix, TestProvName.AllSapHana, TestProvName.AllClickHouse, TestProvName.AllYdb],
+			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "grouped Distinct().Count()",
+			Details = "Grouped Distinct().Count() becomes COUNT(DISTINCT x), which skips NULL; measured on SQLite, PostgreSQL 18, MySqlConnector 8.0, Oracle 11 Managed, Firebird 5, SQL Server 2022, Sybase.Managed, DB2, DuckDB, ClickHouse.Driver, YDB; CI also: Access.LibRed, Informix.DB2, SapHana; SqlCe passes.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6165")]
+		// Native Access has no COUNT(DISTINCT): the grouped Distinct().Count() is not translated.
+		public void DistinctCountCountsNullInGrouped([DataSources(TestProvName.AllNativeAccess)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(_distinctNullItems);
+
+			var topLevel = t
+				.Select(o => o.Value)
+				.Distinct()
+				.Count();
+
+			var grouped = t
+				.GroupBy(o => o.GroupId)
+				.Select(g => g
+					.Select(x => x.Value)
+					.Distinct()
+					.Count())
+				.Single();
+
+			topLevel.ShouldBe(2);
+			grouped.ShouldBe(2, "grouped Distinct().Count()");
+		}
+
+		[ThrowsRequiresCorrelatedSubquery]
+		[ActiveIssue(6165, Configurations = [TestProvName.AllSQLite, TestProvName.AllPostgreSQL, TestProvName.AllMySql, TestProvName.AllOracle, TestProvName.AllFirebird, TestProvName.AllSqlServer, TestProvName.AllSybase, TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllAccessLibRed, TestProvName.AllInformix, TestProvName.AllSapHana],
+			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}2{1}but was",
+			Details = "Correlated Distinct().Count() becomes COUNT(DISTINCT x), which skips NULL; SqlCe passes")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6165")]
+		// Native Access has no COUNT(DISTINCT): the correlated Distinct().Count() is not translated.
+		public void DistinctCountCountsNullInCorrelated([DataSources(TestProvName.AllNativeAccess)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(_distinctNullItems);
+
+			var correlated = t
+				.Where(o => o.Id == 1)
+				.Select(o => new
+				{
+					Cnt = t
+						.Where(i => i.GroupId == o.GroupId)
+						.Select(i => i.Value)
+						.Distinct()
+						.Count(),
+				})
+				.Single()
+				.Cnt;
+
+			correlated.ShouldBe(2);
+		}
+
+		sealed class DistinctClientItem
+		{
+			public int Id { get; set; }
+			public int A  { get; set; }
+		}
+
+		static int DistinctClientMethod(int value) => value * 2;
+
+		[ActiveIssue(6226, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}3{1}but was",
+			Details = "Distinct().Count() over a client-method projection counts SELECT DISTINCT 1 and returns 1; measured on SQLite and SQL Server 2022.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6226")]
+		public void DistinctCountWithClientMethodProjection(
+			// SQLite and SQL Server 2022: a client-method projection under Distinct() becomes SELECT DISTINCT 1; both reported affected, no control
+			[IncludeDataSources(true, TestProvName.AllSQLiteBase, TestProvName.AllSqlServer2022)] string context)
+		{
+			DistinctClientItem[] data =
+			[
+				new() { Id = 1, A = 1 },
+				new() { Id = 2, A = 2 },
+				new() { Id = 3, A = 3 },
+			];
+
+			using var db  = GetDataContext(context);
+			using var tbl = db.CreateLocalTable(data);
+
+			var count = tbl
+				.Select(x => new { V = DistinctClientMethod(x.A) })
+				.Distinct()
+				.Count();
+
+			count.ShouldBe(3);
+		}
+
+		sealed class DistinctLastDigitHolder
+		{
+			public DistinctLastDigitHolder(int value)
+			{
+				V = value % 10;
+			}
+
+			public int V { get; }
+
+			public override bool Equals(object? obj) => obj is DistinctLastDigitHolder h && h.V == V;
+			public override int  GetHashCode()       => V;
+		}
+
+		static int DistinctLastDigit(int v) => v % 10;
+
+		[ActiveIssue(6250, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}7{1}but was",
+			Details = "Distinct() over a client-computed value deduplicates on the input column and returns 17 rows; measured on every local provider.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6250")]
+		public void DistinctOverClientSideComputedValue([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var expected = Child
+				.Select(c => new { V = DistinctLastDigit(c.ChildID) })
+				.Distinct()
+				.ToList();
+
+			var result = db.Child
+				.Select(c => new { V = DistinctLastDigit(c.ChildID) })
+				.Distinct()
+				.ToList();
+
+			result.Count.ShouldBe(expected.Count);
+		}
+
+		[ActiveIssue(6250, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}7{1}but was",
+			Details = "Distinct().Count() over a client-constructed value with custom Equals counts input rows and returns 17; measured on every local provider.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6250")]
+		public void DistinctCountOverClientSideConstructedValue([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var expected = Child
+				.Select(c => new DistinctLastDigitHolder(c.ChildID))
+				.Distinct()
+				.Count();
+
+			var result = db.Child
+				.Select(c => new DistinctLastDigitHolder(c.ChildID))
+				.Distinct()
+				.Count();
+
+			result.ShouldBe(expected);
+		}
+
 		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllSybase], ErrorMessage = ErrorHelper.Error_OrderBy_in_Derived)]
 		[Test]
 		public void TakeDistinct([DataSources] string context)
@@ -171,6 +328,214 @@ namespace Tests.Linq
 				.OrderBy(ch => ch ?? "-1");
 
 			AssertQuery(query);
+		}
+
+		[Test]
+		public void DistinctOrderByBoolean([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Types
+				.Select(t => new { t.ID, t.BoolValue })
+				.Distinct()
+				.OrderBy(t => t.BoolValue)
+				.ThenBy(t => t.ID);
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void DistinctOrderByNullableBoolean([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Types2
+				.Select(t => new { t.ID, t.BoolValue })
+				.Distinct()
+				.OrderBy(t => t.BoolValue)
+				.ThenBy(t => t.ID);
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void GroupByNullableBooleanOrderByKey([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Types2
+				.GroupBy(t => t.BoolValue)
+				.Select(g => new { g.Key, Count = g.Count() })
+				.OrderBy(g => g.Key);
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void ConcatOrderByBoolean([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Types
+				.Select(t => new { t.ID, t.BoolValue })
+				.Concat(db.Types.Where(t => t.ID > 5).Select(t => new { t.ID, t.BoolValue }))
+				.OrderBy(t => t.BoolValue)
+				.ThenBy(t => t.ID);
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void GroupByBooleanOrderByKey([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Types
+				.GroupBy(t => t.BoolValue)
+				.Select(g => new { g.Key, Count = g.Count() })
+				.OrderBy(g => g.Key);
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void DistinctOrderByBooleanSequence([DataSources] string context, [Values] bool descending)
+		{
+			using var db = GetDataContext(context);
+
+			var source = Types
+				.Select(t => new { t.ID, t.BoolValue })
+				.Distinct();
+
+			var query = db.Types
+				.Select(t => new { t.ID, t.BoolValue })
+				.Distinct();
+
+			var expected = (descending ? source.OrderByDescending(t => t.BoolValue) : source.OrderBy(t => t.BoolValue))
+				.ThenBy(t => t.ID)
+				.Select(t => t.ID)
+				.ToArray();
+
+			var ordered = descending ? query.OrderByDescending(t => t.BoolValue) : query.OrderBy(t => t.BoolValue);
+
+			ordered
+				.ThenBy(t => t.ID)
+				.Select(t => t.ID)
+				.ToArray()
+				.ShouldBe(expected);
+		}
+
+		// Access-only: under DISTINCT Jet and ACE read an outer-joined Yes/No column as False, not NULL; LibRed reads NULL.
+		[Test]
+		public void DistinctOrderByOuterJoinedBooleanKey([IncludeDataSources(true, TestProvName.AllAccess)] string context, [Values] bool descending)
+		{
+			using var db = GetDataContext(context);
+
+			var unmatchedIsNull = context.IsAnyOf(TestProvName.AllAccessLibRed);
+
+			var source =
+				(
+					from p in Parent
+					join t in Types2 on p.ParentID + 8 equals t.ID into g
+					from t in g.DefaultIfEmpty()
+					select new { p.ParentID, BoolValue = unmatchedIsNull ? t?.BoolValue : (t?.BoolValue ?? false) }
+				)
+				.Distinct();
+
+			var query =
+				(
+					from p in db.Parent
+					join t in db.Types2 on p.ParentID + 8 equals t.ID into g
+					from t in g.DefaultIfEmpty()
+					select new { p.ParentID, BoolValue = t!.BoolValue }
+				)
+				.Distinct();
+
+			var expected = (descending ? source.OrderByDescending(r => r.BoolValue) : source.OrderBy(r => r.BoolValue))
+				.ThenBy(r => r.ParentID)
+				.Select(r => (r.ParentID, r.BoolValue))
+				.ToArray();
+
+			var ordered = descending ? query.OrderByDescending(r => r.BoolValue) : query.OrderBy(r => r.BoolValue);
+
+			ordered
+				.ThenBy(r => r.ParentID)
+				.ToArray()
+				.Select(r => (r.ParentID, r.BoolValue))
+				.ToArray()
+				.ShouldBe(expected);
+		}
+
+		// Access-only: the other providers place NULL by their own DefaultNullsOrdering.
+		[Test]
+		public void DistinctOrderByNullableBooleanExpression([IncludeDataSources(true, TestProvName.AllAccess)] string context, [Values] bool descending)
+		{
+			using var db = GetDataContext(context);
+
+			var source = Types2
+				.Select(t => new { t.ID, Value = t.ID > 8 ? null : t.BoolValue })
+				.Distinct();
+
+			var query = db.Types2
+				.Select(t => new { t.ID, Value = t.ID > 8 ? null : t.BoolValue })
+				.Distinct();
+
+			var expected = (descending ? source.OrderByDescending(r => r.Value) : source.OrderBy(r => r.Value))
+				.ThenBy(r => r.ID)
+				.Select(r => (r.ID, r.Value))
+				.ToArray();
+
+			var ordered = descending ? query.OrderByDescending(r => r.Value) : query.OrderBy(r => r.Value);
+
+			ordered
+				.ThenBy(r => r.ID)
+				.ToArray()
+				.Select(r => (r.ID, r.Value))
+				.ToArray()
+				.ShouldBe(expected);
+		}
+
+		// Access-only, pins a known Jet / ACE limitation: under DISTINCT a nullable key can only be flipped, not negated,
+		// so NULL sorts after True instead of before False. LibRed accepts the negation and keeps the .NET order.
+		[Test]
+		public void DistinctOrderByNullableBooleanSubQueryColumn([IncludeDataSources(true, TestProvName.AllAccess)] string context, [Values] bool descending)
+		{
+			using var db = GetDataContext(context);
+
+			var source = Types2
+				.Select(t => new { t.ID, Value = t.ID > 8 ? null : t.BoolValue })
+				.Distinct();
+
+			var query = db.Types2
+				.Select(t => new { t.ID, Value = t.ID > 8 ? null : t.BoolValue })
+				.AsSubQuery()
+				.Distinct();
+
+			var flipOnly = !context.IsAnyOf(TestProvName.AllAccessLibRed);
+
+			var expected = (flipOnly
+					? descending
+						? source
+							.OrderBy(r => r.Value != null)
+							.ThenByDescending(r => r.Value)
+						: source
+							.OrderBy(r => r.Value == null)
+							.ThenBy(r => r.Value)
+					: descending
+						? source.OrderByDescending(r => r.Value)
+						: source.OrderBy(r => r.Value))
+				.ThenBy(r => r.ID)
+				.Select(r => (r.ID, r.Value))
+				.ToArray();
+
+			var ordered = descending ? query.OrderByDescending(r => r.Value) : query.OrderBy(r => r.Value);
+
+			ordered
+				.ThenBy(r => r.ID)
+				.ToArray()
+				.Select(r => (r.ID, r.Value))
+				.ToArray()
+				.ShouldBe(expected);
 		}
 
 		[Test]
@@ -342,7 +707,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		public void AssociationAfterDistinctWithGroupBy([DataSources(TestProvName.AllAccess, TestProvName.AllClickHouse)] string context)
+		public void AssociationAfterDistinctWithGroupBy([DataSources(TestProvName.AllNativeAccess, TestProvName.AllClickHouse)] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -389,7 +754,7 @@ namespace Tests.Linq
 			AssertQuery(query2);
 		}
 
-		[ThrowsRequiredOuterJoins(TestProvName.AllAccess)]
+		[ThrowsRequiredOuterJoins(TestProvName.AllNativeAccess)]
 		[ThrowsRequiresCorrelatedSubquery]
 		[Test]
 		public void DistinctWithAssociationInSubquery([DataSources] string context)
@@ -611,7 +976,7 @@ namespace Tests.Linq
 		}
 
 		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllSybase], ErrorMessage = ErrorHelper.Error_OrderBy_in_Derived)]
-		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllAccess], ErrorMessage = ErrorHelper.Error_Skip_in_Subquery)]
+		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllNativeAccess], ErrorMessage = ErrorHelper.Error_Skip_in_Subquery)]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/2943")]
 		public void OrderByDistinctSkipTakeFirst([DataSources] string context)
 		{
@@ -649,7 +1014,7 @@ namespace Tests.Linq
 		}
 
 		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllSybase], ErrorMessage = ErrorHelper.Error_OrderBy_in_Derived)]
-		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllYdb, TestProvName.AllAccess, TestProvName.AllSQLite], ErrorMessage = ErrorHelper.Error_Skip_in_Subquery)]
+		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllYdb, TestProvName.AllNativeAccess, TestProvName.AllSQLite], ErrorMessage = ErrorHelper.Error_Skip_in_Subquery)]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/2943")]
 		public void OrderByDistinctSkipFirst([DataSources] string context)
 		{
@@ -670,7 +1035,7 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/2943")]
-		public void Test2943Test1([DataSources] string context)
+		public void DistinctAfterOrderByThenByProjection([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 			using var t = db.CreateLocalTable(DistinctOrderByTable.Data);
@@ -689,7 +1054,7 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/2943")]
-		public void Test2943Test2([DataSources] string context)
+		public void DistinctAfterOrderByProjection([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 			using var t = db.CreateLocalTable(DistinctOrderByTable.Data);
@@ -783,6 +1148,30 @@ namespace Tests.Linq
 			using var t3 = db.CreateLocalTable(Level3AllNull.Data);
 
 			t1.Select(c => c.Lvl2.Lvl3AllNull).Where(p => p.Id == 21).Distinct().Select(p => p.Value).Single();
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/424")]
+		public void DistinctOrderByTakeOne([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AssertQuery(db.Parent.Distinct().OrderBy(_ => _.ParentID).Take(1));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/424")]
+		public void DistinctOrderBySkipOneTakeOne([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AssertQuery(db.Parent.Distinct().OrderBy(_ => _.ParentID).Skip(1).Take(1));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/424")]
+		public void DistinctOrderByDescendingSkipOneTakeOne([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AssertQuery(db.Parent.Distinct().OrderByDescending(_ => _.ParentID).Skip(1).Take(1));
 		}
 	}
 }
