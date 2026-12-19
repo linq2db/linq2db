@@ -1906,6 +1906,39 @@ namespace Tests.Linq
 				.ShouldBe(parentCount);
 		}
 
+		// Put together with a client-side test, a column the row does not hold makes rows with the same value different.
+		[Test]
+		public void DistinctOfClientConditionOverOutsideColumn([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AssertNotConverted(() => db.Child
+				.Select(c => new { c.ParentID, V = c.ChildID > 42 && IsOdd(c.ParentID) ? 1 : 2 })
+				.Distinct()
+				.ToList());
+
+			AssertNotConverted(() => db.Child
+				.Select(c => new { c.ParentID, V = IsOdd(c.ParentID) || c.ChildID > 32 ? 1 : 2 })
+				.Distinct()
+				.Count());
+
+			AssertNotConverted(() =>
+				(
+					from p in db.Parent
+					from c in db.Child
+						.Where(c => c.ParentID == p.ParentID && c.ChildID > 30)
+						.DefaultIfEmpty()
+					select new { p.Value1, V = c != null && IsOdd(p.Value1 ?? 0) ? 1 : 2 }
+				)
+				.Distinct()
+				.Count());
+
+			AssertQuery(
+				db.Child
+					.Select(c => new { c.ParentID, V = c.ParentID > 3 && IsOdd(c.ParentID) ? 1 : 2 })
+					.Distinct());
+		}
+
 		sealed record Bucket(int Value);
 
 		static Bucket ToBucket(int id) => new(id % 3);
@@ -2636,15 +2669,189 @@ namespace Tests.Linq
 			var query = db.Parent
 				.Select(p => new { p.ParentID, N = Twice(p.ParentID + 1) });
 
-			AssertQuery(query.Where(x => x.ParentID > 0).Distinct());
-			AssertQuery(query.OrderBy(x => x.ParentID).Distinct());
-			AssertQuery(query.Select(x => new { x.ParentID, x.N }).Distinct());
+			AssertQuery(
+				query
+					.Where(x => x.ParentID > 0)
+					.Distinct());
+
+			AssertQuery(
+				query
+					.OrderBy(x => x.ParentID)
+					.Distinct());
+
+			AssertQuery(
+				query
+					.OrderBy(x => x.ParentID)
+					.Take(100)
+					.Distinct());
+
+			AssertQuery(
+				query
+					.Select(x => new { x.ParentID, x.N })
+					.Distinct());
 
 			query
 				.Where(x => x.ParentID > 0)
 				.Distinct()
 				.Count()
 				.ShouldBe(Parent.Count());
+		}
+
+		// So does a join that keeps the values of the rows it joins to.
+		[Test]
+		public void DistinctOfClientValueOverColumnExpressionBeforeJoin([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var inner =
+				(
+					from x in db.Child.Select(c => new { c.ParentID, N = Twice(c.ParentID + 1) })
+					join p in db.Parent on x.ParentID equals p.ParentID
+					select new { x.ParentID, x.N }
+				)
+				.Distinct();
+
+			AssertQuery(inner);
+
+			var left = db.Child
+				.Select(c => new { c.ParentID, N = Twice(c.ParentID + 1) })
+				.LeftJoin(
+					db.Parent,
+					(x, p) => x.ParentID == p!.ParentID,
+					(x, p) => new { x.ParentID, x.N })
+				.Distinct();
+
+			var expected = Child
+				.Select(c => new { c.ParentID, N = Twice(c.ParentID + 1) })
+				.Distinct()
+				.ToList();
+
+			AreEqual(expected, left);
+
+			left
+				.Count()
+				.ShouldBe(expected.Count);
+		}
+
+		public sealed record ParentWithTest(int ParentID, bool HasChild);
+
+		// The null test of an entity is a column. Left to the client, it would make DISTINCT columns of the whole entity.
+		[Test]
+		public void DistinctOfNullCheckedEntity([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var withoutKey = db.Parent
+				.Select(p => new { p.Value1, N = p == null ? 0 : Twice(p.Value1 ?? -1) })
+				.Distinct();
+
+			AssertQuery(withoutKey);
+
+			withoutKey
+				.Count()
+				.ShouldBe(
+					Parent
+						.Select(p => p.Value1)
+						.Distinct()
+						.Count());
+
+			var withClientTest =
+				(
+					from p in db.Parent
+					from c in db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.DefaultIfEmpty()
+					select new { p.ParentID, N = c != null && IsOdd(p.ParentID) ? 1 : 2 }
+				)
+				.Distinct();
+
+			AssertQuery(withClientTest);
+
+			withClientTest
+				.Count()
+				.ShouldBe(Parent.Count());
+
+			var asArgument =
+				(
+					from p in db.Parent
+					from c in db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.DefaultIfEmpty()
+					select new ParentWithTest(p.ParentID, c != null)
+				)
+				.Distinct();
+
+			AssertQuery(asArgument);
+
+			asArgument
+				.Count()
+				.ShouldBe(Parent.Count());
+		}
+
+		// The constant of a joined source is NULL where the join finds no row, so the row has to decide whether it does.
+		[Test]
+		public void DistinctOfClientValueOverJoinedConstant([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var decided =
+				(
+					from p in db.Parent
+					from c in db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Select(c => new { Flag = (int?)Sql.AsSql(1) })
+						.DefaultIfEmpty()
+					select new { p.ParentID, N = LastDigit(c.Flag) }
+				)
+				.Distinct();
+
+			AreEqual(
+				Parent.Select(p => new { p.ParentID, N = Child.Any(c => c.ParentID == p.ParentID) ? 1 : 0 }),
+				decided);
+
+			decided
+				.Count()
+				.ShouldBe(Parent.Count());
+
+			AssertNotConverted(() =>
+				(
+					from p in db.Parent
+					from c in db.Child
+						.Where(c => c.ParentID == p.ParentID && c.ChildID > 30)
+						.Select(c => new { Flag = (int?)Sql.AsSql(1) })
+						.DefaultIfEmpty()
+					select new { p.Value1, N = LastDigit(c.Flag) }
+				)
+				.Distinct()
+				.Count());
+		}
+
+		// Counted on the client, the rows would be numbered after the DISTINCT.
+		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllNativeAccess, ProviderName.Firebird25, TestProvName.AllMySql57, ProviderName.SqlCe, TestProvName.AllSybase, ErrorMessage = ErrorHelper.Error_RowNumber)]
+		public void DistinctOfRowIndex([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			db.Child
+				.OrderBy(c => c.ChildID)
+				.Select((c, i) => new { c.ParentID, Index = i })
+				.Distinct()
+				.ToList()
+				.Count
+				.ShouldBe(Child.Count());
+		}
+
+		[Test]
+		public void DistinctOfClientValueOverRowIndex([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AssertNotConverted(() => db.Child
+				.OrderBy(c => c.ChildID)
+				.Select((c, i) => new { c.ParentID, N = Twice(i) })
+				.Distinct()
+				.ToList());
 		}
 
 		// The key a collection is loaded by is a DISTINCT column, so the row has to hold it.
@@ -2657,6 +2864,11 @@ namespace Tests.Linq
 				.Select(p => new { p.Value1, N = p.Children == null ? 0 : Twice(p.Value1 ?? -1) })
 				.Distinct()
 				.ToList());
+
+			AssertNotConverted(() => db.Parent
+				.Select(p => new { p.Value1, N = p.Children == null ? 0 : Twice(p.Value1 ?? -1) })
+				.Distinct()
+				.Count());
 		}
 
 		// A list made from a group is another object for each group, whether the guard leaves the group in the row or not.
@@ -2670,7 +2882,11 @@ namespace Tests.Linq
 				.Select(g => new { Items = g.ToList() })
 				.Distinct()
 				.Count()
-				.ShouldBe(Child.Select(c => c.ParentID).Distinct().Count());
+				.ShouldBe(
+					Child
+						.Select(c => c.ParentID)
+						.Distinct()
+						.Count());
 		}
 
 		// The join makes the parent's key equal to the foreign key the row holds, whatever else its condition reads.
@@ -2695,10 +2911,15 @@ namespace Tests.Linq
 				.Count()
 				.ShouldBe(expected);
 
-			inner
-				.ToList()
-				.Count
-				.ShouldBe(expected);
+			AreEqual(
+				(
+					from c in Child
+					join p in Parent on c.ParentID equals p.ParentID
+					where c.ChildID > p.ParentID
+					select new { c.ParentID, N = CountParity(p.Children) }
+				)
+				.Distinct(),
+				inner);
 
 			var expression = db.Child
 				.Select(c => new { c.ParentID, N = Twice(c.Parent!.ParentID + 1) })
@@ -2708,10 +2929,11 @@ namespace Tests.Linq
 				.Count()
 				.ShouldBe(expected);
 
-			expression
-				.ToList()
-				.Count
-				.ShouldBe(expected);
+			AreEqual(
+				Child
+					.Select(c => new { c.ParentID, N = Twice(c.Parent!.ParentID + 1) })
+					.Distinct(),
+				expression);
 
 			// Whether a left join finds the parent depends on ChildID, which the row does not hold.
 			AssertNotConverted(() => db.Child

@@ -3759,8 +3759,9 @@ namespace LinqToDB.Internal.Linq.Builder
 					//
 					if (node.Left.IsNullValue || node.Right.IsNullValue)
 					{
-						// In a DISTINCT row the null test of a column is a column: left to the client, it would read the column.
-						shouldSkipSqlConversion = !(_buildFlags.HasFlag(BuildFlags.RowReadLater) && MappingSchema.IsScalarType((node.Left.IsNullValue ? node.Right : node.Left).Type));
+						// In a DISTINCT row a null test is a column: left to the client, it would read the columns of what it tests.
+						// A collection is loaded separately, so its null test stays on the client.
+						shouldSkipSqlConversion = !_buildFlags.HasFlag(BuildFlags.RowReadLater) || MappingSchema.IsCollectionType((node.Left.IsNullValue ? node.Right : node.Left).Type);
 					}
 					else if (SequenceHelper.IsSpecialProperty(node.Left, out _, out _) || SequenceHelper.IsSpecialProperty(node.Right, out _, out _))
 						shouldSkipSqlConversion = true;

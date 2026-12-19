@@ -311,19 +311,20 @@ namespace LinqToDB.Internal.Linq.Builder
 		}
 
 		// The test of a conditional decides the value as much as its branches do. A test in SQL is a column. One left to
-		// the client is checked as the row is, and a column it compares has to be a column the row holds.
+		// the client is checked as the row is, and a column it compares has to be a column the row holds. So does a column it
+		// puts together with a value computed on the client: the DISTINCT compares the column, not the result.
 		static Expression? WalkTest(ExpressionBuilder builder, Expression test, HashSet<ISqlExpression>? rowColumns, bool compared = false)
 		{
 			return test switch
 			{
 				BinaryExpression { NodeType: ExpressionType.AndAlso or ExpressionType.OrElse, Method: null } binary
-					=> WalkTest(builder, binary.Left, rowColumns) ?? WalkTest(builder, binary.Right, rowColumns),
+					=> WalkTest(builder, binary.Left, rowColumns, compared || !IsSqlTest(binary)) ?? WalkTest(builder, binary.Right, rowColumns, compared || !IsSqlTest(binary)),
 
 				BinaryExpression { NodeType: ExpressionType.Equal or ExpressionType.NotEqual, Method: null } binary
 					=> WalkTest(builder, binary.Left, rowColumns, compared: true) ?? WalkTest(builder, binary.Right, rowColumns, compared: true),
 
 				UnaryExpression { NodeType: ExpressionType.Not, Method: null } unary
-					=> WalkTest(builder, unary.Operand, rowColumns),
+					=> WalkTest(builder, unary.Operand, rowColumns, compared),
 
 				UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Method: null } unary
 					=> WalkTest(builder, unary.Operand, rowColumns, compared),
@@ -331,11 +332,31 @@ namespace LinqToDB.Internal.Linq.Builder
 				SqlPlaceholderExpression placeholder
 					=> !compared || rowColumns == null || IsHeld(placeholder.Sql, rowColumns) ? null : test,
 
-				// The keys a compared collection is loaded by are DISTINCT columns too.
-				_ when compared && rowColumns != null && IsLoadedCollection(test)
+				// What is compared on the client becomes DISTINCT columns too: the columns of an entity, the keys of a collection.
+				_ when compared && rowColumns != null
 					=> FindOutsideRow(test, rowColumns, collect: false),
 
 				_ => WalkRow(builder, test, rowColumns ?? [], collect: false),
+			};
+		}
+
+		// Whether a test is made of columns only. The null test of a collection stays on the client, but computes nothing there.
+		static bool IsSqlTest(Expression test)
+		{
+			return test switch
+			{
+				SqlPlaceholderExpression or ConstantExpression => true,
+
+				BinaryExpression { NodeType: ExpressionType.AndAlso or ExpressionType.OrElse, Method: null } binary
+					=> IsSqlTest(binary.Left) && IsSqlTest(binary.Right),
+
+				BinaryExpression { NodeType: ExpressionType.Equal or ExpressionType.NotEqual, Method: null } binary
+					=> (binary.Left.IsNullValue && IsLoadedCollection(binary.Right)) || (binary.Right.IsNullValue && IsLoadedCollection(binary.Left)),
+
+				UnaryExpression { NodeType: ExpressionType.Not or ExpressionType.Convert or ExpressionType.ConvertChecked, Method: null } unary
+					=> IsSqlTest(unary.Operand),
+
+				_ => false,
 			};
 		}
 
@@ -369,18 +390,22 @@ namespace LinqToDB.Internal.Linq.Builder
 		{
 			var read = GetReadColumn(expression);
 
-			if (rowColumns.Contains(read) || QueryHelper.IsConstant(expression) || IsJoinedOnHeld(expression, rowColumns))
+			if (rowColumns.Contains(read) || IsJoinedOnHeld(expression, rowColumns))
 				return true;
+
+			if (QueryHelper.IsConstant(expression))
+				return !ReadsUnmatched(null, expression, rowColumns);
 
 			if (expression is not SqlColumn { Parent.Select.IsDistinct: true, Expression: var computed })
 				return false;
 
-			// The DISTINCT query selects from the query its row is put together in, possibly under a Where, an OrderBy, a Take
-			// or another Select.
+			// The DISTINCT query selects from the query its row is put together in, possibly under a Where, an OrderBy, a Take,
+			// another Select or a join that leaves the values of that query as they are.
 			var query = ((SqlColumn)expression).Parent!;
 
 			while (computed is SqlColumn { Parent: { HasSetOperators: false } source, Expression: var nested }
-				&& query.From.Tables is [{ Joins.Count: 0 } table]
+				&& query.From.Tables is [{ } table]
+				&& table.Joins.TrueForAll(static j => j.JoinType is JoinType.Inner or JoinType.Left or JoinType.CrossApply or JoinType.OuterApply)
 				&& ReferenceEquals(table.Source, source))
 			{
 				computed = nested;
@@ -415,20 +440,64 @@ namespace LinqToDB.Internal.Linq.Builder
 			return false;
 		}
 
-		static bool IsEqualToHeld(SqlJoinedTable join, SelectQuery source, ISqlExpression joined, HashSet<ISqlExpression> rowColumns)
+		// Where a join can find no row, whether it does has to be decided by the joined source and the row alone.
+		static bool IsMatchHeld(SqlJoinedTable join, SelectQuery source, HashSet<ISqlExpression> rowColumns)
 		{
-			if (join.JoinType is not (JoinType.Inner or JoinType.Left or JoinType.CrossApply or JoinType.OuterApply))
+			if (join.JoinType is JoinType.Inner or JoinType.CrossApply)
+				return true;
+
+			if (join.JoinType is not (JoinType.Left or JoinType.OuterApply))
 				return false;
 
 			var held   = new HashSet<ISqlExpression>(rowColumns.Select(GetReadSource));
 			var inside = new HashSet<ISqlTableSource>(QueryHelper.EnumerateAccessibleSources(source));
 
-			// Where the join can find no row, whether it does has to be decided by the joined source and the row alone.
-			if (join.JoinType is JoinType.Left or JoinType.OuterApply
-				&& (join.Condition.Find(IsOutside) != null || source.Find(IsOutside) != null))
+			return join.Condition.Find(IsOutside) == null && source.Find(IsOutside) == null;
+
+			bool IsOutside(IQueryElement element)
 			{
+				return element switch
+				{
+					SqlColumn column => column.Parent != null && !inside.Contains(column.Parent) && !held.Contains(GetReadSource(column)),
+					SqlField field   => field.Table   != null && !inside.Contains(field.Table)   && !held.Contains(field),
+					SqlCteTableField field => field.Table != null && !inside.Contains(field.Table) && !held.Contains(field),
+					_                => false,
+				};
+			}
+		}
+
+		// The constant of a joined source is NULL where the join finds no row, so it is the same for every row only where
+		// the row decides that.
+		static bool ReadsUnmatched(SelectQuery? query, ISqlExpression expression, HashSet<ISqlExpression> rowColumns)
+		{
+			return expression.Find(e => e is SqlColumn { Parent: { } source } column
+				&& (IsUnmatched(source) || ReadsUnmatched(source, column.Expression, rowColumns))) != null;
+
+			bool IsUnmatched(SelectQuery source)
+			{
+				if (query == null)
+					return false;
+
+				foreach (var join in QueryHelper.EnumerateJoins(query))
+				{
+					// A right or a full join leaves the other sources without a row too.
+					if (join.JoinType is not (JoinType.Inner or JoinType.Left or JoinType.CrossApply or JoinType.OuterApply))
+						return true;
+
+					if (join.Table.Source == source && !IsMatchHeld(join, source, rowColumns))
+						return true;
+				}
+
 				return false;
 			}
+		}
+
+		static bool IsEqualToHeld(SqlJoinedTable join, SelectQuery source, ISqlExpression joined, HashSet<ISqlExpression> rowColumns)
+		{
+			if (!IsMatchHeld(join, source, rowColumns))
+				return false;
+
+			var held = new HashSet<ISqlExpression>(rowColumns.Select(GetReadSource));
 
 			if (IsEqual(join.Condition))
 				return true;
@@ -444,17 +513,6 @@ namespace LinqToDB.Internal.Linq.Builder
 			}
 
 			return false;
-
-			bool IsOutside(IQueryElement element)
-			{
-				return element switch
-				{
-					SqlColumn column => column.Parent != null && !inside.Contains(column.Parent) && !held.Contains(GetReadSource(column)),
-					SqlField field   => field.Table   != null && !inside.Contains(field.Table)   && !held.Contains(field),
-					SqlCteTableField field => field.Table != null && !inside.Contains(field.Table) && !held.Contains(field),
-					_                => false,
-				};
-			}
 
 			bool IsEqual(SqlSearchCondition condition)
 			{
