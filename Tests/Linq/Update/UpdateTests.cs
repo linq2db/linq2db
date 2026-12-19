@@ -1131,13 +1131,9 @@ namespace Tests.xUpdate
 			TestProvName.AllInformix,
 			TestProvName.AllClickHouse,
 			TestProvName.AllDB2,
-			TestProvName.AllSQLite,
 			TestProvName.AllOracle21Minus,
-			TestProvName.AllPostgreSQL,
 			TestProvName.AllSapHana,
-			TestProvName.AllSqlServer,
-			TestProvName.AllSybase,
-			TestProvName.AllDuckDB
+			TestProvName.AllSybase
 			)]
 			string context)
 		{
@@ -1165,17 +1161,9 @@ namespace Tests.xUpdate
 			}
 		}
 
-		[ActiveIssue(6180, Configuration = ProviderName.SQLiteMS, ErrorTypeName = "Microsoft.Data.Sqlite.SqliteException", ErrorMessage = "near \"ORDER\": syntax error",
-			Details = "ORDER BY of the source query is emitted into UPDATE; measured on SQLite.MS.")]
-		[ActiveIssue(6180, Configuration = TestProvName.AllSQLiteClassic, ErrorTypeName = "System.Data.SQLite.SQLiteException", ErrorMessage = "near \"ORDER\": syntax error",
-			Details = "ORDER BY of the source query is emitted into UPDATE; measured on SQLite.Classic.")]
-		[ActiveIssue(6180, Configuration = TestProvName.AllSqlServerSystem, ErrorTypeName = "System.Data.SqlClient.SqlException", ErrorMessage = "Incorrect syntax near the keyword 'ORDER'",
-			Details = "ORDER BY of the source query is emitted into UPDATE; measured on SqlServer.2022.")]
-		[ActiveIssue(6180, Configuration = TestProvName.AllSqlServerMS, ErrorTypeName = "Microsoft.Data.SqlClient.SqlException", ErrorMessage = "Incorrect syntax near the keyword 'ORDER'",
-			Details = "ORDER BY of the source query is emitted into UPDATE; same SQL as the measured SqlServer.2022, not measured on Microsoft.Data.SqlClient.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6180")]
 		public void UpdateOrderedIgnoresOrderByWhereUnsupported(
-			// SQLite and SQL Server: the source query's ORDER BY is emitted into the UPDATE; both affected, no control
+			// SQLite and SQL Server: the source query's ORDER BY used to be emitted into the UPDATE (#6180)
 			[IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllSqlServer)] string context)
 		{
 			using var db = GetDataContext(context);

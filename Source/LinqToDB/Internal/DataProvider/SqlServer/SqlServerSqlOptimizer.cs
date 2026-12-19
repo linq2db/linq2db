@@ -33,6 +33,10 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 			if (query == null)
 				return statement;
 
+			// ORDER BY without TOP/OFFSET has no effect on an UPDATE; dropping it avoids an invalid wrap
+			if (statement is SqlUpdateStatement update)
+				RemoveUpdateOrderByWithoutLimit(update);
+
 			if (query.Select.SkipValue != null ||
 				!query.Select.OrderBy.IsEmpty)
 			{
