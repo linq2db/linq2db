@@ -589,6 +589,8 @@ namespace LinqToDB.Internal.Linq.Builder
 					flags |= ProjectFlags.ExtractProjection;
 					if (_buildFlags.HasFlag(BuildFlags.ForKeys))
 						flags |= ProjectFlags.Keys;
+					if (_buildFlags.HasFlag(BuildFlags.ForJoinedProjection))
+						flags |= ProjectFlags.ForJoinedProjection;
 					break;
 				case BuildPurpose.Traverse:
 					flags |= ProjectFlags.Traverse;
@@ -844,6 +846,18 @@ namespace LinqToDB.Internal.Linq.Builder
 				var newNode = base.VisitMethodCall(node);
 				FoundRoot = null;
 				return newNode;
+			}
+
+			// A stream part of an explicit query batch is loaded as a streamed eager load; one that the client could evaluate
+			// is left to the marker's body, which refuses it.
+			if (_buildPurpose is BuildPurpose.Expression && QueryBatchStreamMarker.IsMarker(node) && !Builder.CanBeEvaluatedOnClient(node))
+			{
+				// The batch writes both as constants (QueryBatchStreamMarker.MakePart).
+				var stream = new QueryBatchStreamInfo(
+					(int)((ConstantExpression)node.Arguments[1]).Value!,
+					(bool)((ConstantExpression)node.Arguments[2]).Value!);
+
+				return new SqlEagerLoadExpression(node.Arguments[0], null, stream, node.Type);
 			}
 
 			// A bare indexer arrives where a key is unwrapped of its conversion (OrderBy), and as an uncast projected read.
@@ -3406,9 +3420,10 @@ namespace LinqToDB.Internal.Linq.Builder
 			IBuildContext? ctx;
 			bool           isSequence;
 			string?        errorMessage;
+			Expression?    errorExpression;
 			using (Builder.IsolateOrderBy())
 			{
-				ctx = GetSubQuery(node, onContext, out isSequence, out errorMessage);
+				ctx = GetSubQuery(node, onContext, out isSequence, out errorMessage, out errorExpression);
 			}
 
 			_disableSubqueries.Pop();
@@ -3436,6 +3451,9 @@ namespace LinqToDB.Internal.Linq.Builder
 							return true;
 						}
 
+						if (IsUnbuildableAggregateExecute(node, errorExpression, errorMessage, out subqueryExpression))
+							return true;
+
 						return false;
 					}
 
@@ -3446,6 +3464,9 @@ namespace LinqToDB.Internal.Linq.Builder
 							subqueryExpression = new SqlErrorExpression(node, errorMessage, node.Type);
 							return true;
 						}
+
+						if (IsUnbuildableAggregateExecute(node, errorExpression, errorMessage, out subqueryExpression))
+							return true;
 					}
 				}
 
@@ -3477,6 +3498,29 @@ namespace LinqToDB.Internal.Linq.Builder
 				_translationCache[cacheKey] = subqueryExpression;
 
 			return true;
+		}
+
+		/// <summary>
+		/// <see cref="LinqExtensions.AggregateExecute{TSource,TResult}"/> re-dispatches to
+		/// <see cref="IQueryProvider.Execute{TResult}"/>, so the client-evaluation fallback cannot run it — leaving it
+		/// in the materialization lambda ends in <c>There is no method 'AggregateExecute'</c> from
+		/// <c>EnumerableRewriter</c> instead of the translation error. Surface that error here.
+		/// </summary>
+		static bool IsUnbuildableAggregateExecute(Expression node, Expression? errorExpression, string? errorMessage, [NotNullWhen(true)] out Expression? subqueryExpression)
+		{
+			if (node is MethodCallExpression mc && mc.IsSameGenericMethod(Methods.LinqToDB.AggregateExecute))
+			{
+				// Same shape as ExpressionBuilder.BuildSequence, so the message matches the one the aggregate
+				// produces outside a projection.
+				subqueryExpression = errorExpression is SqlErrorExpression error
+					? error.WithType(node.Type)
+					: new SqlErrorExpression(errorExpression ?? node, errorMessage, node.Type);
+
+				return true;
+			}
+
+			subqueryExpression = null;
+			return false;
 		}
 
 		public override Expression VisitSqlPlaceholderExpression(SqlPlaceholderExpression node)
@@ -3550,7 +3594,14 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		SuggestedDescriptor SuggestColumnDescriptor(Expression expr)
 		{
-			expr = expr.Unwrap();
+			var unwrapped = expr.Unwrap();
+
+			// A conversion to another number type makes a value of that type: (double)x.Int is not stored in x.Int, so
+			// a value written beside it is not given the integer column's type - 0.5 would be written as 0.
+			if (ChangesNumberType(unwrapped.Type, expr.Type))
+				return default;
+
+			expr = unwrapped;
 
 			Expression converted;
 
@@ -3566,6 +3617,15 @@ namespace LinqToDB.Internal.Linq.Builder
 			// here, so a column that cannot lend its declared width - one reached through a SUM - is not offered,
 			// unless it carries a converter or unit the value must go through to be comparable.
 			return SuggestColumnDescriptor(QueryHelper.GetColumnDescriptorForComparedValue(placeholderTest.Sql), placeholderTest.Sql);
+		}
+
+		/// <summary>
+		/// A conversion from <paramref name="from"/> to <paramref name="to"/> changes the number type: an enum counts as
+		/// its underlying type, and a nullable as the type it wraps.
+		/// </summary>
+		static bool ChangesNumberType(Type from, Type to)
+		{
+			return from.IsNumberType && to.IsNumberType && from.UnwrappedNullableType.TypeCode != to.UnwrappedNullableType.TypeCode;
 		}
 
 		SuggestedDescriptor SuggestColumnDescriptor(ColumnDescriptor? descriptor, ISqlExpression expr)
@@ -4306,8 +4366,14 @@ namespace LinqToDB.Internal.Linq.Builder
 			// predicate translation below.
 			if (BuildContext != null && TranslateMember(BuildContext, node, out var translatedMember))
 			{
-				result = translatedMember;
-				return true;
+				// Outside Sql / Expression a refusal is not the last word: the operands can still be parameters of a
+				// lambda that only a later pass binds to a sequence (an association filter in an eager load, #6643).
+				// The call is kept for that pass, which translates it or reports the error itself.
+				if (IsSqlOrExpression() || !SequenceHelper.HasError(translatedMember))
+				{
+					result = translatedMember;
+					return true;
+				}
 			}
 
 			ISqlExpression? IsCaseSensitive(MethodCallExpression mc)
@@ -5990,8 +6056,10 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		int _gettingSubquery;
 
-		public IBuildContext? GetSubQuery(Expression expr, IBuildContext onContext, out bool isSequence, out string? errorMessage)
+		public IBuildContext? GetSubQuery(Expression expr, IBuildContext onContext, out bool isSequence, out string? errorMessage, out Expression? errorExpression)
 		{
+			errorExpression = null;
+
 			var info = new BuildInfo(onContext, expr, new SelectQuery())
 			{
 				CreateSubQuery       = true,
@@ -6040,7 +6108,9 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			snapshot?.Accept();
 
-			errorMessage = buildResult.AdditionalDetails;
+			errorMessage    = buildResult.AdditionalDetails;
+			errorExpression = buildResult.ErrorExpression;
+
 			return buildResult.BuildContext;
 		}
 
