@@ -1754,6 +1754,8 @@ namespace Tests.Linq
 				Assert.That(l.Where(_ => _.Doc == null), Is.Not.Empty);
 				Assert.That(l.Where(_ => _.Doc != null), Is.Not.Empty);
 			}
+
+			l.OrderBy(_ => _.Id).Select(_ => _.Name).ShouldBe(db.Person.OrderBy(_ => _.ID).Select(_ => _.FirstName).ToList());
 		}
 	}
 

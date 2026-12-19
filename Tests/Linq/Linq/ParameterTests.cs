@@ -1880,6 +1880,86 @@ namespace Tests.Linq
 		}
 #endif
 
+		[ActiveIssue(6385, Configurations = [TestProvName.AllSQLiteClassic, TestProvName.AllSqlServer, TestProvName.AllPostgreSQL], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}0.4m{1}but was",
+			Details = "A reused DataParameter keeps the Int64 type of its first value, so 0.4m is sent as 0; measured on SQLite.Classic, SQL Server 2022, PostgreSQL 18.")]
+		[ActiveIssue(6385, Configuration = ProviderName.SQLiteMS, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}System.Decimal{1}but was",
+			Details = "Microsoft.Data.Sqlite returns 0.4 but the cached DbDataType stays Int64; measured on SQLite.MS.")]
+		// no remote contexts: raw-SQL Execute needs a DataConnection
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6385")]
+		public void ReusedDataParameterRebindsTypeOfCurrentValue([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllSqlServer, ProviderName.PostgreSQL18)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var amount = new DataParameter { Name = "amount" };
+
+			amount.Value = 1L;
+			db
+				.Execute<long>("SELECT @amount", amount)
+				.ShouldBe(1L);
+
+			amount.Value = 0.4m;
+			db
+				.Execute<decimal>("SELECT @amount", amount)
+				.ShouldBe(0.4m);
+
+			amount
+				.DbDataType
+				.SystemType
+				.ShouldBe(typeof(decimal));
+		}
+
+		[Table]
+		public sealed class BoxedValueStringTable
+		{
+			[PrimaryKey] public int     Id      { get; set; }
+			[Column]     public string? Version { get; set; }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6400")]
+		public void BoxedValueComparedWithStringColumnUsesInvariantCulture([DataSources] string context, [Values("de-DE", "sv-SE")] string culture)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(new[]
+			{
+				new BoxedValueStringTable { Id = 1, Version = "1.5" },
+				new BoxedValueStringTable { Id = 2, Version = "-5"  },
+				new BoxedValueStringTable { Id = 3, Version = "3"   },
+				new BoxedValueStringTable { Id = 4, Version = null  },
+			});
+
+			// de-DE formats 1.5 as "1,5" and sv-SE formats -5 with U+2212 MINUS SIGN
+			using var _ = new CultureRegion(culture);
+
+			List<object?> hidden = [1.5, -5];
+			tb
+				.Where(r => !hidden.Contains(r.Version))
+				.Select(r => r.Id)
+				.OrderBy(id => id)
+				.ToArray()
+				.ShouldBe([3, 4]);
+
+			object version = 1.5;
+			tb
+				.Where(r => r.Version!.Equals(version))
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+			tb
+				.Where(r => Sql.Property<object>(r, nameof(BoxedValueStringTable.Version)) != version)
+				.Select(r => r.Id)
+				.OrderBy(id => id)
+				.ToArray()
+				.ShouldBe([2, 3, 4]);
+
+			List<object?> shown = [1.5, null];
+			tb
+				.Where(r => shown.Contains(Sql.Property<object>(r, nameof(BoxedValueStringTable.Version))))
+				.Select(r => r.Id)
+				.OrderBy(id => id)
+				.ToArray()
+				.ShouldBe([1, 4]);
+		}
+
 		[Table]
 		public sealed class CultureDateTimeTable
 		{

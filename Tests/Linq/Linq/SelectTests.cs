@@ -2415,6 +2415,35 @@ namespace Tests.Linq
 
 			AssertQuery(query);
 		}
+
+		[ActiveIssue(6093, ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "The LINQ expression 'm.Info.Value.Id' could not be converted to SQL.",
+			Details = "Member access through .Value of a nullable struct built in an inner projection is not translated; every measured provider.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6093")]
+		public void NullableStructFromInnerProjectionValueAndHasValue([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var valueQuery = db.Parent
+				.Select(p => new { p.ParentID, Info = (ParentPoint?)new ParentPoint(p.ParentID, p.Value1) })
+				.Where(m => m.Info!.Value.Id > 2)
+				.Select(m => new { m.ParentID, Id = m.Info!.Value.Id });
+
+			AssertQuery(valueQuery);
+
+			var hasValueQuery = db.Parent
+				.Select(p => new { p.ParentID, Info = (ParentPoint?)new ParentPoint(p.ParentID, p.Value1) })
+				.Where(m => m.Info.HasValue)
+				.Select(m => new { m.ParentID });
+
+			AssertQuery(hasValueQuery);
+
+			var conditionalHasValueQuery = db.Parent
+				.Select(p => new { p.ParentID, Info = p.Value1 == null ? null : (ParentPoint?)new ParentPoint(p.ParentID, p.Value1) })
+				.Where(m => m.Info.HasValue)
+				.Select(m => new { m.ParentID });
+
+			AssertQuery(conditionalHasValueQuery);
+		}
 		#endregion
 
 		#region Upcast value from an inner projection
@@ -2902,6 +2931,149 @@ namespace Tests.Linq
 			expected = expected.Where(_ => _.id == 1);
 
 			AreEqual(expected, result);
+		}
+
+		// Range variables become table aliases. Informix rejects these words there unless they are quoted.
+		[Test]
+		public void KeywordRangeVariables([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from error in db.Parent
+				join account in db.Child on error.ParentID equals account.ParentID
+				join document in db.Child
+					.Select(c => new { c.ParentID })
+					.Distinct() on account.ParentID equals document.ParentID
+				where error.ParentID > 1 && document.ParentID < 5
+				orderby error.ParentID, account.ChildID
+				select new
+				{
+					error.ParentID,
+					account.ChildID,
+					Document = document.ParentID,
+					IsFirst  = account.ChildID == error.ParentID * 10 + 1 ? 1 : 0,
+				};
+
+			// keywords of the server's parser that the IBM keyword list does not name
+			var parserKeywords =
+				from dbmoney in db.Parent
+				join import     in db.Parent on dbmoney.ParentID    equals import.ParentID
+				join invisible  in db.Parent on import.ParentID     equals invisible.ParentID
+				join partitions in db.Parent on invisible.ParentID  equals partitions.ParentID
+				join replcheck  in db.Parent on partitions.ParentID equals replcheck.ParentID
+				join respect    in db.Parent on replcheck.ParentID  equals respect.ParentID
+				join small      in db.Parent on respect.ParentID    equals small.ParentID
+				join unwind     in db.Parent on small.ParentID      equals unwind.ParentID
+				join visible    in db.Parent on unwind.ParentID     equals visible.ParentID
+				select new { dbmoney.ParentID, visible.Value1 };
+
+			AssertQuery(query);
+			AssertQuery(parserKeywords);
+		}
+
+		// ToString() in a projection runs on the client, also when a filter, a Take or another Select separates it from
+		// the final Select.
+		[Test]
+		public void ClientToStringAfterFilter([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var boolAfterWhere = db.Types
+				.Select(t => new { t.ID, Text = t.BoolValue.ToString() })
+				.Where(t => t.ID > 0)
+				.Select(t => new { t.ID, t.Text });
+
+			var enumAfterWhere = db.Person
+				.Select(p => new { p.ID, Gender = p.Gender.ToString() })
+				.Where(p => p.ID > 0)
+				.Select(p => new { p.ID, p.Gender });
+
+			var dateAfterWhere = db.Types
+				.Select(t => new { t.ID, Text = t.DateTimeValue.ToString() })
+				.Where(t => t.ID > 0)
+				.Select(t => new { t.ID, t.Text });
+
+			var textAfterWhere = db.Types
+				.Select(t => new { t.ID, Text = t.BoolValue.ToString() })
+				.Where(t => t.ID > 0)
+				.Select(t => t.Text);
+
+			var boolAfterTake = db.Types
+				.Select(t => new { t.ID, Text = t.BoolValue.ToString() })
+				.OrderBy(t => t.ID)
+				.Take(100)
+				.Select(t => new { t.ID, t.Text });
+
+			var boolAfterSelect = db.Types
+				.Select(t => new { t.ID, Text = t.BoolValue.ToString() })
+				.Select(t => new { t.ID, t.Text, Next = t.ID + 1 })
+				.Select(t => new { t.ID, t.Text });
+
+			AssertQuery(boolAfterWhere);
+			AssertQuery(enumAfterWhere);
+			AssertQuery(dateAfterWhere);
+			AssertQuery(textAfterWhere, StringComparer.Ordinal);
+			AssertQuery(boolAfterTake);
+			AssertQuery(boolAfterSelect);
+		}
+
+		sealed class NullableBoolConditionRow
+		{
+			[PrimaryKey] public int  Id { get; set; }
+			             public int? N1 { get; set; }
+			             public int? N2 { get; set; }
+
+			public static NullableBoolConditionRow[] Data { get; } = CreateData();
+
+			static NullableBoolConditionRow[] CreateData()
+			{
+				int?[] values = [null, 0, 3];
+				var    rows   = new List<NullableBoolConditionRow>();
+				var    id     = 1;
+
+				foreach (var n1 in values)
+				{
+					foreach (var n2 in values)
+						rows.Add(new NullableBoolConditionRow { Id = id++, N1 = n1, N2 = n2 });
+				}
+
+				return rows.ToArray();
+			}
+		}
+
+		[ActiveIssue(6622, Configurations = [TestProvName.AllSQLite, ProviderName.DuckDB, TestProvName.AllAccess, TestProvName.AllPostgreSQL, TestProvName.AllMySql, TestProvName.AllFirebird3Plus, TestProvName.AllInformix, TestProvName.AllClickHouse, TestProvName.AllYdb], SkipForLinqService = true,
+			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1, 2, 3, 4, 5, 6, 7, 8]{1}but was",
+			Details = "The selected condition is NULL instead of false; a remote context selects a CASE and passes, as do providers without a boolean type; measured on every listed family")]
+		[ActiveIssue(6622, Configuration = ProviderName.DB2, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1, 2, 3, 4, 5, 6, 7, 8]{1}but was",
+			Details = "The selected condition is NULL instead of false, on a remote context too; measured on DB2")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6622")]
+		public void OuterFilterOnNegatedSelectedBoolCondition([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(NullableBoolConditionRow.Data);
+
+#pragma warning disable MA0213 // Simplify negated boolean expression: the negation is the repro
+			var expected = NullableBoolConditionRow.Data
+				.Select(r => new { r.Id, Q = r.N2 > 0 && !(r.N2 != null && !(r.N1 == r.N2)) })
+				.Where(x => !x.Q)
+				.Select(x => x.Id)
+				.OrderBy(id => id)
+				.ToList();
+
+			expected.Count.ShouldBe(8);
+
+			var query = table
+				.Select(r => new { r.Id, Q = r.N2 > 0 && !(r.N2 != null && !(r.N1 == r.N2)) })
+				.AsSubQuery()
+				.Where(x => !x.Q)
+				.Select(x => x.Id);
+#pragma warning restore MA0213
+
+			query
+				.ToList()
+				.OrderBy(id => id)
+				.ShouldBe(expected);
 		}
 	}
 }
