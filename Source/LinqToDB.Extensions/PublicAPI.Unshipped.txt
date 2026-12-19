@@ -1,1 +1,4 @@
 ﻿#nullable enable
+LinqToDB.Extensions.Logging.LinqToDBLoggerFactoryAdapter.LinqToDBLoggerFactoryAdapter(Microsoft.Extensions.Logging.ILoggerFactory! loggerFactory, Microsoft.Extensions.Logging.LogLevel logLevel) -> void
+static LinqToDB.Extensions.Logging.OptionsBuilderExtensions.UseDefaultLogging(this LinqToDB.DataOptions! options, System.IServiceProvider! provider, Microsoft.Extensions.Logging.LogLevel logLevel) -> LinqToDB.DataOptions!
+static LinqToDB.Extensions.Logging.OptionsBuilderExtensions.UseLoggerFactory(this LinqToDB.DataOptions! options, Microsoft.Extensions.Logging.ILoggerFactory! factory, Microsoft.Extensions.Logging.LogLevel logLevel) -> LinqToDB.DataOptions!
