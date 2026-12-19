@@ -122,22 +122,26 @@ namespace Tests.Infrastructure
 
 			var fresh  = factory.DynamicInvoke()!;
 			var used   = factory.DynamicInvoke()!;
-			var checks = new List<Action<List<string>>>();
+			var checks = new List<(string Name, Func<string?> Stale)>();
 
 			// a reset may start a walk's fields from other values than their defaults: the reference is a reset fresh instance
 			cleanup.DynamicInvoke(fresh);
 
-			Mutate(fresh, used, used.GetType().Name, checks, new List<object>());
+			Mutate(fresh, used, used.GetType().Name, checks, new List<object> { used });
+
+			// a check that finds nothing before the reset could not report a field the reset misses
+			checks
+				.Where(static c => c.Stale() == null)
+				.Select(static c => c.Name)
+				.ShouldBeEmpty("the sample does not differ from the fresh value");
 
 			// the pool's own reset, as it runs when the instance is returned
 			cleanup.DynamicInvoke(used);
 
-			var stale = new List<string>();
-
-			foreach (var check in checks)
-				check(stale);
-
-			stale.ShouldBeEmpty();
+			checks
+				.Select(static c => c.Stale())
+				.Where(static s => s != null)
+				.ShouldBeEmpty();
 		}
 
 		static Delegate PoolDelegate(object pool, string name)
@@ -149,8 +153,9 @@ namespace Tests.Infrastructure
 			return (Delegate)field.GetValue(pool)!;
 		}
 
-		// a visitor, the stack guard and any other object with a Cleanup method are walk state owned by the instance
-		static bool IsOwnedState(object value)
+		// a visitor, the stack guard and any other object with a Cleanup method are walk state owned by the instance; so is a
+		// linq2db object without one in a settable field, which the owner's reset has to restore
+		static bool IsOwnedState(object value, bool settable)
 		{
 			if (value is QueryElementVisitor or StackGuard)
 				return true;
@@ -158,80 +163,114 @@ namespace Tests.Infrastructure
 			var type    = value.GetType();
 			var cleanup = type.GetMethod("Cleanup", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, Type.EmptyTypes, null);
 
-			return type.Assembly == typeof(QueryElementVisitor).Assembly && cleanup != null;
+			return type.Assembly == typeof(QueryElementVisitor).Assembly
+				&& (cleanup != null || (settable && !type.IsValueType && value is not Delegate && Count(value) == null));
 		}
 
-		static void Mutate(object fresh, object used, string path, List<Action<List<string>>> checks, List<object> visited)
+		// fields no walk can leave stale, as DeclaringType.Field; any other field the guard adds no check for fails the test
+		static readonly HashSet<string> _exemptFields =
+		[
+			// a cached delegate to the instance's own base.Visit: every walk would set the same value
+			"ExpressionVisitorBase._baseVisit",
+			// get-only, set by the constructor
+			"QueryElementVisitor.<VisitMode>k__BackingField",
+			"QueryElement.<UniqueId>k__BackingField",
+			"SelectQuery.<SourceID>k__BackingField",
+			"SqlSearchCondition.<CanReturnUnknown>k__BackingField",
+			"TranslationContext.<ExpressionFactory>k__BackingField",
+			// a clause's reference back to the query that owns it
+			"ClauseBase.<SelectQuery>k__BackingField",
+			"ClauseBase`1.<SelectQuery>k__BackingField",
+		];
+
+		static void Mutate(object fresh, object used, string path, List<(string Name, Func<string?> Stale)> checks, List<object> visited)
 		{
 			for (var type = used.GetType(); type != null && type != typeof(object); type = type.BaseType)
 			{
 				foreach (var field in type.GetFields(InstanceFields))
 				{
-					// a cached delegate to the instance's own base.Visit: every walk would set the same value
-					if (type == typeof(LinqToDB.Internal.Expressions.ExpressionVisitorBase) && field.Name == "_baseVisit")
+					if (_exemptFields.Contains($"{type.Name}.{field.Name}"))
 						continue;
 
-					var name       = $"{path}.{field.Name}";
-					var freshValue = field.GetValue(fresh);
-					var usedValue  = field.GetValue(used);
+					var name   = $"{path}.{field.Name}";
+					var before = checks.Count;
 
-					if (freshValue != null && usedValue != null && !ReferenceEquals(freshValue, usedValue) && IsOwnedState(usedValue))
-					{
-						if (!visited.Any(v => ReferenceEquals(v, usedValue)))
-						{
-							visited.Add(usedValue);
-							Mutate(freshValue, usedValue, name, checks, visited);
-						}
+					MutateField(field, fresh, used, name, checks, visited);
 
-						continue;
-					}
-
-					if (field.IsInitOnly)
-					{
-						// a walk collection the instance owns: filled, then expected back at its fresh count
-						if (usedValue != null && Count(usedValue) is { } before)
-						{
-							if (TryAddItem(usedValue) && Count(usedValue) > before)
-							{
-								var expected = Count(freshValue!);
-
-								checks.Add(stale =>
-								{
-									var after = Count(field.GetValue(used)!);
-
-									if (after != expected)
-										stale.Add($"{name}: {after} items, fresh {expected}");
-								});
-							}
-							else
-							{
-								checks.Add(stale => stale.Add($"{name}: cannot fill {field.FieldType}"));
-							}
-						}
-
-						continue;
-					}
-
-					if (!TryChange(field.FieldType, freshValue, out var changed))
-					{
-						// a walk field the guard cannot set would pass unchecked
-						if (freshValue == null || field.FieldType.IsValueType)
-							checks.Add(stale => stale.Add($"{name}: cannot sample {field.FieldType}"));
-
-						continue;
-					}
-
-					field.SetValue(used, changed);
-
-					checks.Add(stale =>
-					{
-						var after = field.GetValue(used);
-
-						if (!SameAsFresh(freshValue, after))
-							stale.Add($"{name}: {after ?? "null"}, fresh {freshValue ?? "null"}");
-					});
+					if (checks.Count == before)
+						checks.Add((name, () => $"{name}: not checked"));
 				}
 			}
+		}
+
+		static void MutateField(FieldInfo field, object fresh, object used, string name, List<(string Name, Func<string?> Stale)> checks, List<object> visited)
+		{
+			var freshValue = field.GetValue(fresh);
+			var usedValue  = field.GetValue(used);
+			var isOwn      = freshValue != null && usedValue != null && !ReferenceEquals(freshValue, usedValue);
+
+			if (isOwn && IsOwnedState(usedValue!, !field.IsInitOnly))
+			{
+				if (!visited.Any(v => ReferenceEquals(v, usedValue)))
+				{
+					visited.Add(usedValue!);
+					Mutate(freshValue!, usedValue!, name, checks, visited);
+				}
+
+				return;
+			}
+
+			// a walk collection the instance owns: filled, then expected back at its fresh count
+			if (isOwn && !field.FieldType.IsValueType && Count(usedValue!) != null)
+			{
+				if (TryAddItem(usedValue!))
+				{
+					var expected = Count(freshValue!);
+
+					checks.Add((name, () =>
+					{
+						var after = field.GetValue(used) is { } value ? Count(value) : null;
+
+						return after == expected ? null : $"{name}: {Describe(after)} items, fresh {expected}";
+					}));
+				}
+				else
+				{
+					checks.Add((name, () => $"{name}: cannot fill {field.FieldType}"));
+				}
+
+				return;
+			}
+
+			if (field.IsInitOnly)
+				return;
+
+			if (!TryChange(field.FieldType, freshValue, out var changed))
+			{
+				checks.Add((name, () => $"{name}: cannot sample {field.FieldType}"));
+				return;
+			}
+
+			field.SetValue(used, changed);
+
+			checks.Add((name, () =>
+			{
+				var after = field.GetValue(used);
+
+				return SameAsFresh(freshValue, after) ? null : $"{name}: {Describe(after)}, fresh {Describe(freshValue)}";
+			}));
+		}
+
+		// a sample can be created without a constructor, so its own ToString may throw
+		static string? Describe(object? value)
+		{
+			return value switch
+			{
+				null        => "null",
+				string text => text,
+				ValueType   => value.ToString(),
+				_           => value.GetType().Name,
+			};
 		}
 
 		static bool SameAsFresh(object? fresh, object? after)
@@ -239,7 +278,11 @@ namespace Tests.Infrastructure
 			if (fresh == null)
 				return after == null || Count(after) == 0;
 
-			return fresh.GetType().IsValueType ? fresh.Equals(after) : ReferenceEquals(fresh, after);
+			if (fresh.GetType().IsValueType)
+				return fresh.Equals(after);
+
+			// a collection the reset itself creates is another instance with the same content
+			return ReferenceEquals(fresh, after) || (after != null && Count(fresh) is { } count && Count(after) == count);
 		}
 
 		static int? Count(object value)
@@ -262,8 +305,11 @@ namespace Tests.Infrastructure
 			}
 		}
 
+		// false unless the collection grew: an overload can accept the samples and add nothing
 		static bool TryAddItem(object collection)
 		{
+			var before = Count(collection);
+
 			var methods = collection
 				.GetType()
 				.GetMethods(BindingFlags.Instance | BindingFlags.Public);
@@ -284,7 +330,9 @@ namespace Tests.Infrastructure
 				try
 				{
 					method.Invoke(collection, args);
-					return true;
+
+					if (Count(collection) > before)
+						return true;
 				}
 				catch (TargetInvocationException)
 				{
@@ -294,8 +342,7 @@ namespace Tests.Infrastructure
 			return false;
 		}
 
-		// a value of the field's type that differs from the fresh one; reference fields a fresh instance already holds are
-		// constructed with it (an owned object, or the visitor's configuration), not walk state
+		// a value of the field's type that differs from the fresh one
 		static bool TryChange(Type type, object? fresh, out object? changed)
 		{
 			changed = null;
@@ -318,9 +365,9 @@ namespace Tests.Infrastructure
 				changed = Convert.ChangeType(Convert.ToInt64(fresh!, System.Globalization.CultureInfo.InvariantCulture) + 1, type, System.Globalization.CultureInfo.InvariantCulture);
 			else if (type.IsValueType)
 				changed = ChangeStruct(fresh!);
-			else if (fresh == null)
+			else
 				// an empty collection is filled, so that a reset that clears it can be told from one that does not
-				changed = Sample(type) is { } sample && (Count(sample) is not 0 || TryAddItem(sample)) ? sample : null;
+				changed = Sample(type) is { } sample && !ReferenceEquals(sample, fresh) && (Count(sample) is not 0 || TryAddItem(sample)) ? sample : null;
 
 			return changed != null;
 		}
