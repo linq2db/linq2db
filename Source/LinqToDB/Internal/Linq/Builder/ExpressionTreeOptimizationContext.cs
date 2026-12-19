@@ -194,7 +194,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				if (!CanBeEvaluated)
 					return node;
 
-				if (node.IsSameGenericMethod(Methods.LinqToDB.Select))
+				if (node.IsSameGenericMethod(Methods.LinqToDB.Select) || ScalarSelectBuilder.IsQueryBatch(node))
 				{
 					CanBeEvaluated = false;
 					return node;

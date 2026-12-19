@@ -2,9 +2,12 @@
 
 using JetBrains.Annotations;
 
+using LinqToDB.Internal.Common;
 using LinqToDB.Mapping;
 
 using NUnit.Framework;
+
+using Shouldly;
 
 namespace Tests.Mapping
 {
@@ -96,6 +99,29 @@ namespace Tests.Mapping
 			_ = tmp3.ToList();
 
 			Assert.That(LastQuery, Does.Contain("Field1"));
+		}
+
+		// the direct contexts of the matrix are the control: they restore the very same schema and id
+		[ActiveIssue(6270, SkipForNonLinqService = true, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be same as{0}LinqToDB.Mapping.MappingSchema{1}but was", Details = "A remote context does not restore its MappingSchema after a UseMappingSchema scope; measured on SQLite.Classic and SQLite.MS remote")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6270")]
+		public void UseMappingSchemaScopeRestoresSchemaAndConfigurationId([IncludeDataSources(true, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var schemaBefore = db.MappingSchema;
+			var idBefore     = ((IConfigurationID)db).ConfigurationID;
+
+			using (db.UseMappingSchema(new MappingSchema()))
+			{
+			}
+
+			db
+				.MappingSchema
+				.ShouldBeSameAs(schemaBefore);
+
+			((IConfigurationID)db)
+				.ConfigurationID
+				.ShouldBe(idBefore);
 		}
 	}
 }
