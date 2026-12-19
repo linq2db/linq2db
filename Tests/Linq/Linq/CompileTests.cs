@@ -179,23 +179,15 @@ namespace Tests.Linq
 
 			const int count = 100;
 
-			var threads = new Task[count];
 			var results = new int [count, 2];
 
-			for (var i = 0; i < count; i++)
+			RunConcurrently(count, n =>
 			{
-				var n = i;
-
-				threads[i] = Task.Run(() =>
-				{
-					using var db = GetDataContext(context);
-					var id = (n % 6) + 1;
-					results[n, 0] = id;
-					results[n, 1] = query(db, id);
-				});
-			}
-
-			Task.WaitAll(threads);
+				using var db = GetDataContext(context);
+				var id = (n % 6) + 1;
+				results[n, 0] = id;
+				results[n, 1] = query(db, id);
+			});
 
 			for (var i = 0; i < count; i++)
 				Assert.That(results[i, 1], Is.EqualTo(results[i, 0]));
@@ -210,23 +202,15 @@ namespace Tests.Linq
 
 			const int count = 100;
 
-			var threads = new Task[count];
 			var results = new int [count, 2];
 
-			for (var i = 0; i < count; i++)
+			RunConcurrently(count, n =>
 			{
-				var n = i;
-
-				threads[i] = Task.Run(() =>
-				{
-					using var db = GetDataContext(context);
-					var id = (n % 6) + 1;
-					results[n, 0] = id;
-					results[n, 1] = query(db, id, id);
-				});
-			}
-
-			Task.WaitAll(threads);
+				using var db = GetDataContext(context);
+				var id = (n % 6) + 1;
+				results[n, 0] = id;
+				results[n, 1] = query(db, id, id);
+			});
 
 			for (var i = 0; i < count; i++)
 				Assert.That(results[i, 1], Is.EqualTo(results[i, 0]));
@@ -236,23 +220,18 @@ namespace Tests.Linq
 		[NoBaselines("Multi-threading")]
 		public void ConcurrentTest2([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
-			var threads = new Task[100];
 			var results = new int [100,2];
 
-			for (var i = 0; i < 100; i++)
+			RunConcurrently(100, n =>
 			{
-				var n = i;
-
-				threads[i] = Task.Run(() =>
-				{
-					using var db = GetDataContext(context);
-					var id = (n % 6) + 1;
-					results[n, 0] = id;
-					results[n, 1] = db.Parent.Where(p => p.ParentID == id).First().ParentID;
-				});
-			}
-
-			Task.WaitAll(threads);
+				using var db = GetDataContext(context);
+				var id = (n % 6) + 1;
+				results[n, 0] = id;
+				results[n, 1] = db.Parent
+					.Where(p => p.ParentID == id)
+					.First()
+					.ParentID;
+			});
 
 			for (var i = 0; i < 100; i++)
 				Assert.That(results[i, 1], Is.EqualTo(results[i, 0]));
@@ -262,27 +241,22 @@ namespace Tests.Linq
 		[NoBaselines("Multi-threading")]
 		public void ConcurrentTest3([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
-			var threadCount = 100;
+			const int count = 100;
 
-			var threads = new Task[threadCount];
-			var results = new int [threadCount,2];
+			var results = new int [count,2];
 
-			for (var i = 0; i < threadCount; i++)
+			RunConcurrently(count, n =>
 			{
-				var n = i;
+				using var db = GetDataContext(context);
+				var id = (n % 6) + 1;
+				results[n, 0] = id;
+				results[n, 1] = db.Parent
+					.Where(p => p.ParentID == id && id >= 0)
+					.First()
+					.ParentID;
+			});
 
-				threads[i] = Task.Run(() =>
-				{
-					using var db = GetDataContext(context);
-					var id = (n % 6) + 1;
-					results[n, 0] = id;
-					results[n, 1] = db.Parent.Where(p => p.ParentID == id && id >= 0).First().ParentID;
-				});
-			}
-
-			Task.WaitAll(threads);
-
-			for (var i = 0; i < threadCount; i++)
+			for (var i = 0; i < count; i++)
 				Assert.That(results[i, 1], Is.EqualTo(results[i, 0]));
 		}
 
