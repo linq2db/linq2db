@@ -225,6 +225,7 @@
     <File Path="Data/Setup Scripts/wait-exit.sh" />
     <File Path="Data/Setup Scripts/wait.cmd" />
     <File Path="Data/Setup Scripts/wait.sh" />
+    <File Path="Data/Setup Scripts/ydb-preinit.sh" />
     <File Path="Data/Setup Scripts/ydb.cmd" />
     <File Path="Data/Setup Scripts/ydb.sh" />
   </Folder>

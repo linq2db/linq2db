@@ -1,3 +1,5 @@
+using System.Linq;
+using System.Reflection;
 using System.Threading.Tasks;
 
 using LinqToDB.Analyzers;
@@ -1005,5 +1007,88 @@ namespace Tests.Analyzers
 				[*.cs]
 				linq2db.L2DB1001.apply_fix_on_return_type_mismatch = true
 				""");
+
+		[TestCase("DateTime", "Max")]
+		[TestCase("string",   "Min")]
+		public Task DoesNotOfferFixWithoutMatchingOverloadWhenOptionEnabled(string type, string function)
+		{
+			// Sql.Window.Min / Max are numeric only. The option accepts a different return type, not a call that does
+			// not bind at all, so the fix stays withheld.
+			var source = $$"""
+				using System;
+				using LinqToDB;
+
+				class C
+				{
+					{{type}} M({{type}} v, int x) => {|L2DB1001:Sql.Ext.{{function}}(v).Over().PartitionBy(x).ToValue()|};
+				}
+				""";
+
+			return Verify.VerifyAsync(source, source, """
+				root = true
+
+				[*.cs]
+				linq2db.L2DB1001.apply_fix_on_return_type_mismatch = true
+				""");
+		}
+
+		[TestCase("int?",    "Max", "")]
+		[TestCase("decimal", "Min", "")]
+		// No char overload: the call binds to Max(int) by implicit conversion, so the fix is offered and the user resolves
+		// the int result in the char slot, as the option promises.
+		[TestCase("char",    "Max", "CS0266")]
+		public Task AppliesFixWithMatchingOverloadWhenOptionEnabled(string type, string function, string expectedError)
+		{
+			var rewritten = $"Sql.Window.{function}(v, f => f.PartitionBy(x))";
+			if (expectedError.Length > 0)
+				rewritten = $"{{|{expectedError}:{rewritten}|}}";
+
+			return Verify.VerifyAsync(
+				$$"""
+				using LinqToDB;
+
+				class C
+				{
+					{{type}} M({{type}} v, int x) => {|L2DB1001:Sql.Ext.{{function}}(v).Over().PartitionBy(x).ToValue()|};
+				}
+				""",
+				$$"""
+				using LinqToDB;
+
+				class C
+				{
+					{{type}} M({{type}} v, int x) => {{rewritten}};
+				}
+				""",
+				"""
+				root = true
+
+				[*.cs]
+				linq2db.L2DB1001.apply_fix_on_return_type_mismatch = true
+				""");
+		}
+
+		[TestCase("Sql.Ext.LongCount().Over().OrderBy(x).ToValue()")]
+		[TestCase("Sql.Ext.FirstValue(x, Sql.Nulls.Ignore).Over().OrderBy(x).ToValue()")]
+		public Task DoesNotOfferFixBeforeSqlWindowFunctionsArePublic(string chain)
+		{
+			// linq2db 6.3.0 has Sql.Window, but its functions are internal. An object slot takes any return type, so the binding
+			// check is all that keeps the fix from writing a call that does not compile, also with the option off.
+			var source = $$"""
+				using LinqToDB;
+
+				class C
+				{
+					object M(int x) => {|L2DB1001:{{chain}}|};
+				}
+				""";
+
+			return Verify.VerifyAgainstAsync(LinqToDB630Path, source, source);
+		}
+
+		static string LinqToDB630Path => typeof(WindowFunctionApiCodeFixTests).Assembly
+			.GetCustomAttributes<AssemblyMetadataAttribute>()
+			.Single(a => a.Key == "LinqToDB630")
+			.Value!;
 	}
 }

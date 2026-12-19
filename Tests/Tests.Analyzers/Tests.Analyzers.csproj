@@ -36,6 +36,15 @@
 		<PackageReference Include="Oracle.ManagedDataAccess.Core" />
 		<PackageReference Include="System.Data.Odbc" />
 
+		<!-- The last release before the Sql.Window functions were public. Snippets compile against it; it is never loaded. -->
+		<PackageDownload Include="linq2db" Version="[6.3.0]" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+			<_Parameter1>LinqToDB630</_Parameter1>
+			<_Parameter2>$(NuGetPackageRoot)linq2db/6.3.0/lib/$(TargetFramework)/linq2db.dll</_Parameter2>
+		</AssemblyAttribute>
 	</ItemGroup>
 
 	<ItemGroup>

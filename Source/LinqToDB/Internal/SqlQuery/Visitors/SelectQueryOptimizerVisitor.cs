@@ -3160,7 +3160,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			if (nullGuarded != null)
 			{
 				// The subquery levels a marker could come from are merged by now, so the FROM gets one back as a subquery
-				// with a constant marker. Access does not NULL-extend that constant: there the columns are lifted unguarded.
+				// with a constant marker. Native Access does not NULL-extend that constant: there the columns are lifted unguarded.
 				// Oracle 11 does not either when it merges the wrapper over a table, and reads the column as without it.
 				if (rowMarkers == null && !_providerFlags.IsAccessBuggyLeftJoinConstantNullability)
 					rowMarkers = [WrapFromWithConstantMarker(subQuery)];
@@ -3374,7 +3374,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 
 		// An expression of the source that is never NULL on a row the source returns: a non-nullable field, or a
 		// subquery column referencing one - projected from the subquery's main source when it has none. A constant
-		// column is the last resort: Access does not NULL-extend a constant of an outer-joined subquery, nor does
+		// column is the last resort: native Access does not NULL-extend a constant of an outer-joined subquery, nor does
 		// Oracle 11 when it merges the subquery over a table.
 		ISqlExpression? GetNotNullMarker(ISqlTableSource source)
 		{
@@ -3841,7 +3841,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			return isModified;
 		}
 
-		static bool IsStrictCondition(NullabilityContext nullability, SqlSearchCondition condition, ISqlTableSource testedSource)
+		bool IsStrictCondition(NullabilityContext nullability, SqlSearchCondition condition, ISqlTableSource testedSource)
 		{
 			if (condition.IsOr || condition.Predicates.Count > 10)
 				return false;
@@ -3866,7 +3866,11 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 					}
 					case SqlPredicate.ExprExpr exprExPredicate:
 					{
-						if (exprExPredicate.Operator is SqlPredicate.Operator.Equal or SqlPredicate.Operator.Greater or SqlPredicate.Operator.Less)
+						// an ordering comparison with UnknownAsValue == true (an inverted one, string.Compare, the LikeClr factory helpers)
+						// reduces under CompareNulls.LikeClr with an `OR a IS NULL` arm, which a NULL satisfies
+						if (exprExPredicate.Operator == SqlPredicate.Operator.Equal
+							|| (exprExPredicate.Operator is SqlPredicate.Operator.Greater or SqlPredicate.Operator.Less or SqlPredicate.Operator.GreaterOrEqual or SqlPredicate.Operator.LessOrEqual
+								&& (exprExPredicate.UnknownAsValue != true || _dataOptions.LinqOptions.CompareNulls != CompareNulls.LikeClr)))
 						{
 							var source = ExtractSource(exprExPredicate.Expr1);
 							if (source == testedSource)

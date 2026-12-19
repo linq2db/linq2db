@@ -706,11 +706,11 @@ Roslyn analyzers and code fixes that flag legacy API usage, offer automatic migr
 
 | Id | Severity | Description |
 |----|----------|-------------|
-| [L2DB1001](https://github.com/linq2db/linq2db/wiki/L2DB1001) | Info | Legacy `Sql.Ext` analytic / window-function API is superseded by `Sql.Window`. A code fix migrates convertible chains. |
-| [L2DB1002](https://github.com/linq2db/linq2db/wiki/L2DB1002) | Info | An `==` / `!=` against a `[Duration]` column compares a duration the declared unit cannot represent, so the comparison is degenerate — it can never match, or always does. Reported only; no code fix. |
-| [L2DB1003](https://github.com/linq2db/linq2db/wiki/L2DB1003) | Info | A throw-only stub that nothing declares server-side-only. A code fix adds the marker. |
-| [L2DB1004](https://github.com/linq2db/linq2db/wiki/L2DB1004) | Info | A server-side-only stub throwing something other than `ServerSideOnlyException`. A code fix replaces it. |
-| [L2DB1005](https://github.com/linq2db/linq2db/wiki/L2DB1005) | Info | A hint passed as text (`TableHint("NOLOCK")`, `With`, `TablesInScopeHint`, `QueryHint`) has a typed provider helper that emits the same SQL (`AsSqlServer().WithNoLock()`). A code fix rewrites the call; on a generic receiver it offers one rewrite per provider, each restricting the hint to that provider. |
+| [L2DB1001](https://linq2db.github.io/documentation/analyzers/L2DB1001.html) | Info | Legacy `Sql.Ext` analytic / window-function API is superseded by `Sql.Window`. A code fix migrates convertible chains. |
+| [L2DB1002](https://linq2db.github.io/documentation/analyzers/L2DB1002.html) | Info | An `==` / `!=` against a `[Duration]` column compares a duration the declared unit cannot represent, so the comparison is degenerate — it can never match, or always does. Reported only; no code fix. |
+| [L2DB1003](https://linq2db.github.io/documentation/analyzers/L2DB1003.html) | Info | A throw-only stub that nothing declares server-side-only. A code fix adds the marker. |
+| [L2DB1004](https://linq2db.github.io/documentation/analyzers/L2DB1004.html) | Info | A server-side-only stub throwing something other than `ServerSideOnlyException`. A code fix replaces it. |
+| [L2DB1005](https://linq2db.github.io/documentation/analyzers/L2DB1005.html) | Info | A hint passed as text (`TableHint("NOLOCK")`, `With`, `TablesInScopeHint`, `QueryHint`) has a typed provider helper that emits the same SQL (`AsSqlServer().WithNoLock()`). A code fix rewrites the call; on a generic receiver it offers one rewrite per provider, each restricting the hint to that provider. |
 
 Adjust a rule's severity in `.editorconfig` (`none` disables the rule):
 
@@ -750,7 +750,7 @@ Turn all of them off for a project:
 </PropertyGroup>
 ```
 
-To run the rules against an older linq2db — sizing and applying a migration before upgrading — reference `linq2db.Analyzers` directly; it carries no `linq2db` dependency, so it composes with any version. See its [readme](https://www.nuget.org/packages/linq2db.Analyzers).
+To run the rules against an older linq2db — sizing a migration before upgrading — reference `linq2db.Analyzers` directly; it carries no `linq2db` dependency, so it composes with any version. The L2DB1001 code fix needs linq2db 6.4.0 or later; on an older version the rule only reports. See its [readme](https://www.nuget.org/packages/linq2db.Analyzers).
 
 ## Agent Skill
 
