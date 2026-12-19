@@ -12,8 +12,8 @@ Sum  = Sql.Window.Sum(s.Amount, w => w.PartitionBy(s.RegionId).OrderBy(s.Date).R
 builder.Entity<Order>().HasQueryFilter("SoftDelete", o => !o.IsDeleted);
 db.GetTable<Order>().IgnoreFilters(["SoftDelete"]);
 
-// 6.4 insert-or-update, matched on the primary key (Sku) by default; a Match on other
-// columns needs MERGE (not on SQLite, MySQL, PostgreSQL before 15)
+// 6.4 insert-or-update, matched on the primary key (Sku) by default; a Match on other columns
+// needs MERGE (not on SQLite, MySQL, PostgreSQL before 15, nor on SAP HANA); none on ClickHouse, YDB
 db.GetTable<Product>().Upsert(product, u => u
     .Update(v => v.Ignore(x => x.CreatedAt)));
 
@@ -29,11 +29,11 @@ db.GetTable<Ticket>().OrderBy(t => t.DueDate, Sql.NullsPosition.Last);
   comparisons and arithmetic translate.
 - 6.5 `db.UpdateOptimisticWithRefresh(entity)` (`LinqToDB.Concurrency`) also refreshes the entity's version
   column, so the instance can be updated again.
-- 6.6 `UseCombinedCommands(true)` sends an eager load in one round trip.
+- 6.6 `UseCombinedCommands(true)` sends an eager load in one round trip on SQL Server, PostgreSQL, MySQL and SQLite;
+  keyed and union loads still run their queries separately.
 - 6.6 a nullable comparison used as a value (`IsOne = p.Value1 == 1`) is `false`, not `NULL`, when an operand is
   `NULL`; an eager load outside a transaction of yours reads all parent rows before returning the first one.
-- 6.7 an eager load opens its own transaction (`RepeatableRead` on most providers; SQLite and YDB
-  `Serializable`, Oracle `ReadCommitted`).
-  `UseEagerLoadingTransaction(false)` turns it off (against deadlocks; reads are then not consistent),
-  `UseEagerLoadingIsolationLevel(IsolationLevel.ReadCommitted)` changes the level. Parent rows are still read to
-  the end first.
+- 6.7 `UseEagerLoadingTransaction(false)` turns off the transaction eager loads open in every 6.x (`RepeatableRead` on
+  most providers; SQLite and YDB `Serializable`, Oracle `ReadCommitted`): against deadlocks, reads are then not
+  consistent. `UseEagerLoadingIsolationLevel(IsolationLevel.ReadCommitted)` changes its level. Parent rows are still
+  read to the end first.

@@ -6,7 +6,8 @@ connection must stay open (temp tables, session settings), or you mix linq2db wi
 - `DataConnection` opens its connection on first use and keeps it until `Dispose`. `DataContext` opens one per
   command and closes it after; it keeps it open while a transaction is active or after `SetKeepConnectionAlive(true)`.
 - Explicit transaction: `using var tr = db.BeginTransaction(IsolationLevel.ReadCommitted);` ... `tr.Commit();`.
-  Disposing it without `Commit` rolls back. `BeginTransactionAsync` / `CommitAsync` for async code.
+  Disposing it without `Commit` rolls back. `BeginTransactionAsync` / `CommitAsync` for async code. On a
+  `DataContext` it returns a `DataContextTransaction`: `CommitTransaction()` / `CommitTransactionAsync()`.
 - `TransactionScope`: create it before the connection opens (before the first query of a new `DataConnection`), with
   `TransactionScopeAsyncFlowOption.Enabled` around `await`; then `scope.Complete()`.
 - Existing ADO.NET objects: `new DataOptions().UseConnection(provider, dbConnection)` or

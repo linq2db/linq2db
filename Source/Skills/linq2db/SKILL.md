@@ -41,7 +41,8 @@ description: Guidance for LINQ to DB (linq2db), the .NET LINQ-to-SQL library, ma
    `[ExpressionMethod]` or `[Sql.Expression]`.
 4. **Parameters and literals.** Captured variables become SQL parameters; constants written in the
    expression become literals and part of the cache key. Do not build queries from varying constants;
-   `Sql.Parameter(x)` forces a parameter (`Sql.Constant(x)` does not reliably force a literal).
+   `Sql.Parameter(x)` forces a parameter; `Sql.Constant(x)` a literal only where the provider can write the type as
+   one (a `TimeSpan` on SQLite stays a parameter).
 5. **Writes are explicit.** Loading entities, changing them and expecting them saved does nothing. Update in
    place with `table.Where(...).Set(...).Update()`; `InsertOrReplace` needs a caller-supplied key, not an
    identity.
@@ -65,14 +66,16 @@ description: Guidance for LINQ to DB (linq2db), the .NET LINQ-to-SQL library, ma
   [eager-loading.md](references/eager-loading.md)
 - Insert, update, delete, identity, `OUTPUT`, optimistic concurrency.
   [writes.md](references/writes.md)
-- Merge, upsert: no `MERGE` on SQLite, MySQL, PostgreSQL before 15; there `Upsert` works only matched on the
-  primary key, `InsertOrUpdate` with a key selector on any unique column. [merge.md](references/merge.md)
+- Merge, upsert: no `MERGE` on SQLite, MySQL, PostgreSQL before 15; there and on SAP HANA `Upsert` works only matched
+  on the primary key, `InsertOrUpdate` with a key selector on any unique column; neither on ClickHouse or YDB.
+  [merge.md](references/merge.md)
 - Bulk copy: only SQL Server, ClickHouse, DuckDB, Informix, YDB default to the native API.
   [bulk-copy.md](references/bulk-copy.md)
-- Raw SQL: `FromSql($"...{v}")` parameterizes; `Query<T>` / `Execute` take a plain string: `@name` + `new { name }`.
+- Raw SQL: `FromSql($"...{v}")` parameterizes; `Query<T>` / `Execute` take a plain string: `@name` (Oracle `:name`) +
+  `new { name }`.
   [raw-sql.md](references/raw-sql.md)
 - .NET methods as SQL: `[ExpressionMethod]`, `[Sql.Expression]`. [sql-extensions.md](references/sql-extensions.md)
-- Interceptors: on async calls `ConnectionInterceptor` runs only its `...Async` overrides.
+- Interceptors: on async calls `CommandInterceptor` and `ConnectionInterceptor` run only their `...Async` overrides.
   [interceptors.md](references/interceptors.md)
 - Query and table hints, typed and text. [hints.md](references/hints.md)
 - APIs added in 6.4 and later (window functions, eager-load strategies and transaction, keyed filters, `Upsert`,

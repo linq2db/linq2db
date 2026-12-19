@@ -14,8 +14,9 @@ mapping, column types, conversions, enums, inheritance, query filters.
   `.Property(x => x.P).IsNotColumn()`.
 - Enums: stored as their underlying number unless members carry `[MapValue("A")]` (then the given values).
 - Conversions: `.Property(x => x.Status).HasConversion(v => v.ToString(), s => Enum.Parse<Status>(s))`,
-  `[ValueConverter(ConverterType = typeof(MyConverter))]`, or for a type everywhere
-  `ms.SetConverter<Money, decimal>(m => m.Amount)` plus the reverse.
+  `[ValueConverter(ConverterType = typeof(MyConverter))]`, or for a type everywhere `ms.SetScalarType(typeof(Money))`,
+  `ms.SetConverter<Money, DataParameter>(m => new DataParameter { DataType = DataType.Decimal, Value = m.Amount })`
+  (writes and parameters look this one up, not `<Money, decimal>`) and `ms.SetConverter<decimal, Money>(...)` for reads.
 - Inheritance in one table: `[InheritanceMapping(Code = "C", Type = typeof(Car))]` on the base class and
   `[Column(IsDiscriminator = true)]` on the discriminator; `db.GetTable<Car>()` filters by it.
 - Query filters: `.Entity<T>().HasQueryFilter(x => !x.IsDeleted)` (6.4 adds named filters, [recent-changes.md](recent-changes.md));

@@ -8,9 +8,11 @@ data) or a bulk insert is slow.
   on `DataOptions`.
 - `BulkCopyType`: `ProviderSpecific` (the driver's bulk API: `SqlBulkCopy`, PostgreSQL binary `COPY`, ...),
   `MultipleRows` (multi-row `INSERT` batches), `RowByRow`. `Default` takes the provider's default, which is
-  `ProviderSpecific` only for SQL Server, ClickHouse, DuckDB, Informix and YDB. PostgreSQL, MySQL, Oracle, SQLite,
-  Firebird, DB2 and the rest default to `MultipleRows`: ask for `ProviderSpecific` explicitly for large loads there.
-- Identity columns are skipped and the database generates them; `KeepIdentity = true` writes the values you supply.
+  `ProviderSpecific` only for SQL Server, ClickHouse, DuckDB, Informix and YDB. PostgreSQL, MySQL, Oracle, DB2, SAP
+  HANA and Sybase ASE default to `MultipleRows`: ask for `ProviderSpecific` explicitly for large loads there. SQLite,
+  Firebird, Access and SQL CE have no native API: `ProviderSpecific` falls back to `MultipleRows`.
+- Identity columns are skipped and the database generates them; `KeepIdentity = true` writes the values you supply
+  (it throws with `RowByRow`).
   The objects are not updated with generated keys: read them back or use `InsertWithOutput` for small sets.
 - Leave `MaxBatchSize` unset unless you measured a reason: `0` does not mean one batch (PostgreSQL `COPY` then
   restarts every 10 rows). `BulkCopyTimeout`, `NotifyAfter` + `RowsCopiedCallback` for progress; `TableName` /
@@ -23,7 +25,7 @@ data) or a bulk insert is slow.
 using LinqToDB.Data;
 
 var copied = await db.BulkCopyAsync(
-    new BulkCopyOptions { BulkCopyType = BulkCopyType.ProviderSpecific, MaxBatchSize = 10_000 },
+    new BulkCopyOptions { BulkCopyType = BulkCopyType.ProviderSpecific },
     products);
 ```
 

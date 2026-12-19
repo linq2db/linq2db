@@ -11,13 +11,15 @@ upserts and `MERGE` in [merge.md](merge.md).
   `table.Where(...).Update(x => new T { Col = ... })`, `table.Where(...).Delete()`.
 - Insert from values or a query: `table.Value(x => x.Name, name).Value(x => x.Qty, 1).Insert()`;
   `source.Into(target).Value(t => t.Id, s => s.Id).Insert()`; `source.Insert(target, s => new T { ... })`.
-- Rows back from the statement: `InsertWithOutput`, `UpdateWithOutput`, `DeleteWithOutput` on SQL Server,
-  PostgreSQL, SQLite, Firebird, MariaDB, DuckDB and YDB (`OUTPUT` / `RETURNING`); `...WithOutputInto(table)` on SQL
-  Server only.
+- Rows back from the statement: `InsertWithOutput` and `DeleteWithOutput` on SQL Server, PostgreSQL, SQLite,
+  Firebird, MariaDB, DuckDB and YDB (`OUTPUT` / `RETURNING`); `UpdateWithOutput` on the same but MariaDB;
+  `...WithOutputInto(table)` on SQL Server only. Old values of an update (`deleted`, also in `UpdateWithOutput()`
+  without an output expression) only on SQL Server, Firebird and PostgreSQL 18+: elsewhere they silently hold the new
+  values, so read only `inserted` there.
 - Optimistic concurrency: mark a version column `[OptimisticLockProperty(VersionBehavior.AutoIncrement)]` (or
   `Guid`, or `Auto` for database-generated `rowversion`), then `db.UpdateOptimistic(item)` / `DeleteOptimistic(item)`
-  from `LinqToDB.Concurrency`. They return 0 on a conflict rather than throwing. Plain `db.Update(item)` does not
-  check the version.
+  from `LinqToDB.Concurrency`. They return 0 on a conflict rather than throwing (on ClickHouse, which reports no
+  affected rows, always 0: no conflict check there). Plain `db.Update(item)` does not check the version.
 - An `[Identity]` column is never written by `Insert` and `Update`; `[Column(SkipOnInsert = true)]` / `SkipOnUpdate` skip
   other columns. `db.GetTable<T>().Update(item, u => u.Ignore(...))`
   (6.4, on `ITable<T>`) skips columns in one call.
