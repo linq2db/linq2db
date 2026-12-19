@@ -214,6 +214,7 @@ virtual LinqToDB.Internal.SqlQuery.Visitors.QueryElementVisitor.VisitNestedState
 virtual LinqToDB.Internal.SqlQuery.Visitors.QueryElementVisitor.VisitSqlDataModificationTable(LinqToDB.Internal.SqlQuery.SqlDataModificationTable! element) -> LinqToDB.Internal.SqlQuery.IQueryElement!
 const LinqToDB.Internal.Common.ErrorHelper.DynamicColumns.Error_DynamicColumnShadowsMember = "Dynamic column name '{0}' collides with a member of '{1}', which would be resolved instead of the generated column." -> string!
 const LinqToDB.Internal.Common.ErrorHelper.DynamicColumns.Error_NoDynamicColumnsStore = "Type '{0}' has no member marked with DynamicColumnsStoreAttribute, so its initializer cannot set a dynamic column." -> string!
+const LinqToDB.Internal.Common.ErrorHelper.Error_Cte_OuterReference = "A common table expression cannot reference the query it is used in. Call AsCte() before any operator that refers to the outer query, or remove it." -> string!
 const LinqToDB.Internal.Common.ErrorHelper.Error_QueryMarkerInvoked = "{0} is a query marker and must not be invoked directly." -> string!
 LinqToDB.Internal.Common.ErrorHelper.DynamicColumns
 const LinqToDB.Internal.Common.ErrorHelper.Pivot.Error_PivotAggregateNotInline = "A pivot cell's aggregate must be written as an inline lambda; pass one built elsewhere through Cells and PivotCell.Create." -> string!
@@ -295,3 +296,5 @@ const LinqToDB.Internal.Common.ErrorHelper.Error_DistinctByOrderingInCte = "Dist
 static readonly LinqToDB.Internal.Reflection.Methods.System.Convert_ObjectToString -> System.Reflection.MethodInfo!
 const LinqToDB.Internal.Common.ErrorHelper.Error_Distinct_ClientValue = "Distinct() cannot be applied to a value that is computed on the client from columns the row does not contain: DISTINCT in SQL would compare those columns, not the value. Rewrite the query in one of these ways:\n  - compare the values on the client:   .AsEnumerable().Select(x => F(x.Id)).Distinct()\n  - keep the columns in the row:        .Select(x => new { x.Id, Value = F(x.Id) }).Distinct() (one row per distinct Id)\n  - compute the value after Distinct(): .Select(x => x.Id).Distinct().Select(id => F(id)) (one value per distinct Id)" -> string!
 LinqToDB.Internal.Expressions.MarkerType.CheckedRead = 4 -> LinqToDB.Internal.Expressions.MarkerType
+static LinqToDB.Internal.DataProvider.ReservedWords.AddTableAlias(string! word, string! providerName) -> void
+static LinqToDB.Internal.DataProvider.ReservedWords.IsReservedTableAlias(string! word, string! providerName) -> bool
