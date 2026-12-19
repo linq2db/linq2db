@@ -476,8 +476,8 @@ namespace LinqToDB.Internal.DataProvider.Translation
 					END
 
 					Half a midpoint is never itself a midpoint, so rounding it lands on the even neighbour whichever way the
-					engine breaks ties, and for either sign. A multiplication keeps a decimal exact where a division may not
-					(DuckDB divides a DECIMAL into a DOUBLE).
+					engine breaks ties, and for either sign. A multiplication keeps a decimal a decimal where a division may not.
+					DuckDB overrides the decimal case: there the multiplication overflows a DECIMAL(18).
 				 */
 
 				var valueFloor = factory.Function(valueType, "FLOOR", value);

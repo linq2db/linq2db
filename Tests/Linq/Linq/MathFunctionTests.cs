@@ -2068,10 +2068,8 @@ namespace Tests.Linq
 			result.ShouldBe(expected);
 		}
 
-		// Access: Int() floors, so x - 0.5 on a negative value lands one unit too low.
-		// SQLite is not a control here: its REAL storage returns Round(-2.4, 2) as -2.3999999999999999.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6361")]
-		// Access: Int() floors, so Int(x - 0.5) took a negative value one unit low; fixed; SQLite is no control, its REAL storage returns Round(-2.4, 2) inexactly
+		// Access: Int() floors, so Int(x - 0.5) would take a negative value one unit low; SQLite is no control, its REAL storage returns Round(-2.4, 2) inexactly
 		public void RoundAwayFromZeroNegativeValues([IncludeDataSources(true, TestProvName.AllAccess)] string context)
 		{
 			var data = new[]
@@ -2098,9 +2096,9 @@ namespace Tests.Linq
 			result
 				.Select(r => r.Whole)
 				.ShouldBe(new[] { -9m, -2m, -3m, -3m, -100m });
-			result
-				.Select(r => r.Digits)
-				.ShouldBe(new[] { -9m, -2.4m, -2.5m, -2.6m, -100m });
+
+			// Jet and ACE return Digits through a Double, which .NET 11 converts to decimal exactly
+			AreEqualWithinDelta(new[] { -9m, -2.4m, -2.5m, -2.6m, -100m }, result.Select(r => r.Digits));
 		}
 
 		sealed class RoundWholeAmount
@@ -2110,9 +2108,8 @@ namespace Tests.Linq
 			[Column                           ] public double  Mass   { get; set; }
 		}
 
-		// Round(v, 0) is a whole number: 99.996 becomes 100, so it is not below 100.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6362")]
-		// Access: Sql.Round(v, 0) fell through to the six-digit branch of the mapping; fixed; SQLite is the control
+		// Round(v, 0) is a whole number: 99.996 becomes 100, so it is not below 100. The issue is Access-only; SQLite is the control
 		public void SqlRoundWithZeroPrecisionRoundsToWholeNumber([IncludeDataSources(true, TestProvName.AllAccess, TestProvName.AllSQLiteBase)] string context)
 		{
 			var data = new[]
@@ -2611,8 +2608,9 @@ namespace Tests.Linq
 				}));
 		}
 
-		// DuckDB cannot round a DECIMAL to a precision taken from a column.
-		[ThrowsForProvider("DuckDB.NET.Data.DuckDBException", TestProvName.AllDuckDB, ErrorMessage = "with non-constant precision is not supported")]
+		[ActiveIssue(6100, Configuration = TestProvName.AllDuckDB, ErrorTypeName = "DuckDB.NET.Data.DuckDBException",
+			ErrorMessage = "ROUND(DECIMAL, INTEGER) with non-constant precision is not supported",
+			Details = "DuckDB rejects a non-constant precision for ROUND over a decimal, as in Round16; measured on DuckDB")]
 		[ActiveIssue(6056, Configuration = TestProvName.AllYdb, SkipForNonLinqService = true,
 			ErrorTypeName = "Grpc.Core.RpcException", ErrorMessage = "Failed to convert type: Optional<Decimal(35,13)> to Optional<Decimal(22,13)>",
 			Details = "Remote context only, the same narrowing rejection as the Round29 / Round31 / Round34 gates; the direct context passes")]
