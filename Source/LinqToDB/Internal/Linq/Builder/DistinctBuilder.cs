@@ -82,7 +82,7 @@ namespace LinqToDB.Internal.Linq.Builder
 					var columnRow = builder.BuildEagerLoadKeys(outerSubqueryContext, keyedRow ?? sqlExpr);
 
 					// DISTINCT over the columns a client-side value reads is not DISTINCT over the value.
-					if (FindClientValue(builder, columnRow) is { } clientValue)
+					if (FindClientValue(builder, subQueryContext.SelectQuery, columnRow) is { } clientValue)
 						return BuildSequenceResult.Error(new SqlErrorExpression(clientValue, ErrorHelper.Error_Distinct_ClientValue, clientValue.Type, true));
 				}
 
@@ -161,9 +161,9 @@ namespace LinqToDB.Internal.Linq.Builder
 		// A row is put together from constructors, columns and eager loads. Anything else is computed on the client. Such
 		// a value is refused unless the row holds every column it reads: there it tells no two rows apart, and makes no
 		// two rows equal, that the columns do not.
-		static Expression? FindClientValue(ExpressionBuilder builder, Expression expression)
+		static Expression? FindClientValue(ExpressionBuilder builder, SelectQuery query, Expression expression)
 		{
-			var rowColumns = new HashSet<ISqlExpression>();
+			var rowColumns = new RowColumns(query);
 
 			WalkRow(builder, expression, rowColumns, collect: true);
 
@@ -172,14 +172,14 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		// Collecting, puts the columns the row holds into rowColumns. Otherwise, finds a client-side value that reads
 		// a column outside of them.
-		static Expression? WalkRow(ExpressionBuilder builder, Expression expression, HashSet<ISqlExpression> rowColumns, bool collect)
+		static Expression? WalkRow(ExpressionBuilder builder, Expression expression, RowColumns rowColumns, bool collect)
 		{
 			switch (expression)
 			{
 				case SqlPlaceholderExpression placeholder:
 				{
 					if (collect)
-						rowColumns.Add(GetReadColumn(placeholder.Sql));
+						rowColumns.Add(placeholder.Sql);
 
 					return null;
 				}
@@ -229,7 +229,7 @@ namespace LinqToDB.Internal.Linq.Builder
 					if (collect)
 					{
 						foreach (var placeholder in ExpressionBuilder.CollectDistinctPlaceholders(checkedRead.InnerExpression, false))
-							rowColumns.Add(GetReadColumn(placeholder.Sql));
+							rowColumns.Add(placeholder.Sql);
 					}
 
 					return null;
@@ -299,7 +299,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			}
 		}
 
-		static Expression? WalkRow(ExpressionBuilder builder, IEnumerable<Expression> expressions, HashSet<ISqlExpression> rowColumns, bool collect)
+		static Expression? WalkRow(ExpressionBuilder builder, IEnumerable<Expression> expressions, RowColumns rowColumns, bool collect)
 		{
 			foreach (var expression in expressions)
 			{
@@ -313,7 +313,7 @@ namespace LinqToDB.Internal.Linq.Builder
 		// The test of a conditional decides the value as much as its branches do. A test in SQL is a column. One left to
 		// the client is checked as the row is, and a column it compares has to be a column the row holds. So does a column it
 		// puts together with a value computed on the client: the DISTINCT compares the column, not the result.
-		static Expression? WalkTest(ExpressionBuilder builder, Expression test, HashSet<ISqlExpression>? rowColumns, bool compared = false)
+		static Expression? WalkTest(ExpressionBuilder builder, Expression test, RowColumns? rowColumns, bool compared = false)
 		{
 			return test switch
 			{
@@ -336,7 +336,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				_ when compared && rowColumns != null
 					=> FindOutsideRow(test, rowColumns, collect: false),
 
-				_ => WalkRow(builder, test, rowColumns ?? [], collect: false),
+				_ => WalkRow(builder, test, rowColumns ?? new RowColumns(null), collect: false),
 			};
 		}
 
@@ -366,7 +366,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				&& WalkTest(builder, conditional.Test, null) == null;
 		}
 
-		static Expression? FindOutsideRow(Expression expression, HashSet<ISqlExpression> rowColumns, bool collect)
+		static Expression? FindOutsideRow(Expression expression, RowColumns rowColumns, bool collect)
 		{
 			if (collect)
 				return null;
@@ -386,11 +386,9 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		// A constant is the same for every row, and what the DISTINCT is computed over from columns the row holds, such as
 		// p.ParentID + 1, has one value for each row.
-		static bool IsHeld(ISqlExpression expression, HashSet<ISqlExpression> rowColumns)
+		static bool IsHeld(ISqlExpression expression, RowColumns rowColumns)
 		{
-			var read = GetReadColumn(expression);
-
-			if (rowColumns.Contains(read) || IsJoinedOnHeld(expression, rowColumns))
+			if (rowColumns.Contains(expression))
 				return true;
 
 			if (QueryHelper.IsConstant(expression))
@@ -419,56 +417,16 @@ namespace LinqToDB.Internal.Linq.Builder
 			{
 				SelectQuery                                     => true,
 				SqlParameterizedExpressionBase { IsPure: false } => true,
-				SqlColumn or SqlFieldBase                       => !rowColumns.Contains(GetReadColumn((ISqlExpression)e)) && !IsJoinedOnHeld((ISqlExpression)e, rowColumns),
+				SqlColumn or SqlFieldBase                       => !rowColumns.Contains((ISqlExpression)e),
 				_                                               => false,
 			});
 
 			return outside == null;
 		}
 
-		// A column of a joined source that the join makes equal to a column the row holds has one value for each row.
-		static bool IsJoinedOnHeld(ISqlExpression expression, HashSet<ISqlExpression> rowColumns)
-		{
-			while (expression is SqlColumn { Parent: { HasSetOperators: false } query, Expression: var read })
-			{
-				if (read is SqlColumn { Parent: { } source } && QueryHelper.EnumerateJoins(query).FirstOrDefault(j => j.Table.Source == source) is { } join)
-					return IsEqualToHeld(join, source, read, rowColumns);
-
-				expression = read;
-			}
-
-			return false;
-		}
-
-		// Where a join can find no row, whether it does has to be decided by the joined source and the row alone.
-		static bool IsMatchHeld(SqlJoinedTable join, SelectQuery source, HashSet<ISqlExpression> rowColumns)
-		{
-			if (join.JoinType is JoinType.Inner or JoinType.CrossApply)
-				return true;
-
-			if (join.JoinType is not (JoinType.Left or JoinType.OuterApply))
-				return false;
-
-			var held   = new HashSet<ISqlExpression>(rowColumns.Select(GetReadSource));
-			var inside = new HashSet<ISqlTableSource>(QueryHelper.EnumerateAccessibleSources(source));
-
-			return join.Condition.Find(IsOutside) == null && source.Find(IsOutside) == null;
-
-			bool IsOutside(IQueryElement element)
-			{
-				return element switch
-				{
-					SqlColumn column => column.Parent != null && !inside.Contains(column.Parent) && !held.Contains(GetReadSource(column)),
-					SqlField field   => field.Table   != null && !inside.Contains(field.Table)   && !held.Contains(field),
-					SqlCteTableField field => field.Table != null && !inside.Contains(field.Table) && !held.Contains(field),
-					_                => false,
-				};
-			}
-		}
-
 		// The constant of a joined source is NULL where the join finds no row, so it is the same for every row only where
 		// the row decides that.
-		static bool ReadsUnmatched(SelectQuery? query, ISqlExpression expression, HashSet<ISqlExpression> rowColumns)
+		static bool ReadsUnmatched(SelectQuery? query, ISqlExpression expression, RowColumns rowColumns)
 		{
 			return expression.Find(e => e is SqlColumn { Parent: { } source } column
 				&& (IsUnmatched(source) || ReadsUnmatched(source, column.Expression, rowColumns))) != null;
@@ -484,7 +442,7 @@ namespace LinqToDB.Internal.Linq.Builder
 					if (join.JoinType is not (JoinType.Inner or JoinType.Left or JoinType.CrossApply or JoinType.OuterApply))
 						return true;
 
-					if (join.Table.Source == source && !IsMatchHeld(join, source, rowColumns))
+					if (join.Table.Source == source && !rowColumns.IsMatchHeld(join))
 						return true;
 				}
 
@@ -492,59 +450,13 @@ namespace LinqToDB.Internal.Linq.Builder
 			}
 		}
 
-		static bool IsEqualToHeld(SqlJoinedTable join, SelectQuery source, ISqlExpression joined, HashSet<ISqlExpression> rowColumns)
-		{
-			if (!IsMatchHeld(join, source, rowColumns))
-				return false;
-
-			var held = new HashSet<ISqlExpression>(rowColumns.Select(GetReadSource));
-
-			if (IsEqual(join.Condition))
-				return true;
-
-			// The condition of an association is in the query that is applied.
-			for (var query = source; query != null; query = query.From.Tables is [{ Joins.Count: 0, Source: SelectQuery nested }] ? nested : null)
-			{
-				if (query.HasSetOperators)
-					return false;
-
-				if (IsEqual(query.Where.SearchCondition))
-					return true;
-			}
-
-			return false;
-
-			bool IsEqual(SqlSearchCondition condition)
-			{
-				if (condition.IsOr)
-					return false;
-
-				foreach (var predicate in condition.Predicates)
-				{
-					if (predicate is SqlSearchCondition nested && IsEqual(nested))
-						return true;
-
-					if (predicate is not SqlPredicate.ExprExpr { Operator: SqlPredicate.Operator.Equal } equal)
-						continue;
-
-					var left  = GetReadSource(QueryHelper.UnwrapNullablity(equal.Expr1));
-					var right = GetReadSource(QueryHelper.UnwrapNullablity(equal.Expr2));
-					var read  = GetReadSource(joined);
-
-					if ((ReferenceEquals(left, read) && held.Contains(right)) || (ReferenceEquals(right, read) && held.Contains(left)))
-						return true;
-				}
-
-				return false;
-			}
-		}
-
-		// The field of a table that a column reads, or the column where it reads none.
+		// The field of a table that a column reads, or the column where it reads none. A column of a set operation reads another
+		// field in each of its queries.
 		static ISqlExpression GetReadSource(ISqlExpression expression)
 		{
 			var read = GetReadColumn(expression);
 
-			return read is SqlColumn { Expression: SqlFieldBase field } ? field : read;
+			return read is SqlColumn { Parent.HasSetOperators: false, Expression: SqlFieldBase field } ? field : read;
 		}
 
 		// The collection that a method of Enumerable or List<T> makes another collection from.
@@ -583,6 +495,198 @@ namespace LinqToDB.Internal.Linq.Builder
 			return expression;
 		}
 
+		// The columns a row holds, and those that have one value for each row because the query makes them equal to one of these.
+		sealed class RowColumns
+		{
+			readonly SelectQuery?            _query;
+			readonly HashSet<ISqlExpression> _held = [];
+
+			bool _isCompleted;
+
+			public RowColumns(SelectQuery? query)
+			{
+				_query = query;
+			}
+
+			public void Add(ISqlExpression expression)
+			{
+				_held.Add(GetReadSource(expression));
+			}
+
+			public bool Contains(ISqlExpression expression)
+			{
+				if (!_isCompleted)
+				{
+					_isCompleted = true;
+
+					if (_query != null && _held.Count > 0)
+						AddEqualColumns(_query);
+				}
+
+				return _held.Contains(GetReadSource(expression));
+			}
+
+			// Where a join can find no row, whether it does has to be decided by the joined source and the row alone.
+			public bool IsMatchHeld(SqlJoinedTable join)
+			{
+				if (join.JoinType is JoinType.Inner or JoinType.CrossApply)
+					return true;
+
+				if (join.JoinType is not (JoinType.Left or JoinType.OuterApply))
+					return false;
+
+				var inside = GetInside(join);
+
+				return join.Condition.Find(IsOutside) == null && join.Table.Source.Find(IsOutside) == null;
+
+				bool IsOutside(IQueryElement element)
+				{
+					return element is SqlColumn or SqlFieldBase
+						&& GetSource((ISqlExpression)element) is { } source
+						&& !inside.Contains(source)
+						&& !_held.Contains(GetReadSource((ISqlExpression)element));
+				}
+			}
+
+			void AddEqualColumns(SelectQuery query)
+			{
+				var equalities = new List<(ISqlExpression Left, ISqlExpression Right)>();
+				var outerJoins = new List<OuterJoin>();
+
+				CollectEqualities(query, null, equalities, outerJoins);
+
+				bool added;
+
+				do
+				{
+					added = false;
+
+					foreach (var (left, right) in equalities)
+					{
+						if (_held.Contains(left))
+							added |= _held.Add(right);
+						else if (_held.Contains(right))
+							added |= _held.Add(left);
+					}
+
+					foreach (var outerJoin in outerJoins)
+					{
+						if (!outerJoin.Equalities.Exists(e => _held.Contains(e.Outside) && !_held.Contains(e.Inside)) || !IsMatchHeld(outerJoin))
+							continue;
+
+						// Not the other way round: where the join finds no row, its column is NULL whatever the other one is.
+						foreach (var (inside, outside) in outerJoin.Equalities)
+						{
+							if (_held.Contains(outside))
+								added |= _held.Add(inside);
+						}
+					}
+				}
+				while (added);
+			}
+
+			bool IsMatchHeld(OuterJoin outerJoin)
+			{
+				for (var current = outerJoin; current != null; current = current.Parent)
+				{
+					if (!IsMatchHeld(current.Join))
+						return false;
+				}
+
+				return true;
+			}
+
+			static void CollectEqualities(SelectQuery query, OuterJoin? outerJoin, List<(ISqlExpression Left, ISqlExpression Right)> equalities, List<OuterJoin> outerJoins)
+			{
+				if (query.HasSetOperators)
+					return;
+
+				AddEqualities(query.Where.SearchCondition, outerJoin, equalities);
+
+				foreach (var table in query.From.Tables)
+				{
+					if (table.Source is SelectQuery source)
+						CollectEqualities(source, outerJoin, equalities, outerJoins);
+
+					foreach (var join in table.Joins)
+					{
+						var joined = outerJoin;
+
+						if (join.JoinType is not (JoinType.Inner or JoinType.CrossApply))
+						{
+							joined = new OuterJoin(join, GetInside(join), outerJoin);
+							outerJoins.Add(joined);
+						}
+
+						// A right or a full join returns the rows its condition does not hold for.
+						if (join.JoinType is JoinType.Inner or JoinType.CrossApply or JoinType.Left or JoinType.OuterApply)
+							AddEqualities(join.Condition, joined, equalities);
+
+						if (join.Table.Source is SelectQuery joinedSource)
+							CollectEqualities(joinedSource, joined, equalities, outerJoins);
+					}
+				}
+			}
+
+			static void AddEqualities(SqlSearchCondition condition, OuterJoin? outerJoin, List<(ISqlExpression Left, ISqlExpression Right)> equalities)
+			{
+				if (condition.IsOr)
+					return;
+
+				foreach (var predicate in condition.Predicates)
+				{
+					if (predicate is SqlSearchCondition nested)
+					{
+						AddEqualities(nested, outerJoin, equalities);
+						continue;
+					}
+
+					if (predicate is not SqlPredicate.ExprExpr { Operator: SqlPredicate.Operator.Equal } equal)
+						continue;
+
+					var left  = GetReadSource(QueryHelper.UnwrapNullablity(equal.Expr1));
+					var right = GetReadSource(QueryHelper.UnwrapNullablity(equal.Expr2));
+
+					if (left is not (SqlColumn or SqlFieldBase) || right is not (SqlColumn or SqlFieldBase))
+						continue;
+
+					var isLeftInside  = outerJoin == null || outerJoin.IsInside(left);
+					var isRightInside = outerJoin == null || outerJoin.IsInside(right);
+
+					// Where the join finds no row, both columns of the joined source are NULL, so they are equal there too.
+					if (isLeftInside && isRightInside)
+						equalities.Add((left, right));
+					else if (isLeftInside)
+						outerJoin!.Equalities.Add((left, right));
+					else if (isRightInside)
+						outerJoin!.Equalities.Add((right, left));
+				}
+			}
+
+			static HashSet<ISqlTableSource> GetInside(SqlJoinedTable join) => [.. QueryHelper.EnumerateAccessibleSources(join.Table)];
+
+			static ISqlTableSource? GetSource(ISqlExpression expression)
+			{
+				return expression switch
+				{
+					SqlColumn column       => column.Parent,
+					SqlField field         => field.Table,
+					SqlCteTableField field => field.Table,
+					_                      => null,
+				};
+			}
+
+			// A join that can find no row, with the equalities between a column of the joined source and one outside of it.
+			sealed class OuterJoin(SqlJoinedTable join, HashSet<ISqlTableSource> inside, OuterJoin? parent)
+			{
+				public SqlJoinedTable Join   { get; } = join;
+				public OuterJoin?     Parent { get; } = parent;
+
+				public List<(ISqlExpression Inside, ISqlExpression Outside)> Equalities { get; } = [];
+
+				public bool IsInside(ISqlExpression expression) => GetSource(expression) is { } source && inside.Contains(source);
+			}
+		}
 		sealed class DistinctContext : PassThroughContext, ILoadWithContext
 		{
 			// The projection the DISTINCT columns were built from. A row is read from it, so that it reads those columns

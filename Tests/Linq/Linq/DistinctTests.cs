@@ -2733,6 +2733,79 @@ namespace Tests.Linq
 				.ShouldBe(expected.Count);
 		}
 
+		// A column that the query makes equal to one the row holds has one value for each row, wherever the equality stands.
+		[Test]
+		public void DistinctOfClientValueOverEqualColumn([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var mainTable =
+				(
+					from c in db.Child
+					join p in db.Parent on c.ParentID equals p.ParentID
+					select new { p.ParentID, N = Twice(c.ParentID) }
+				)
+				.Distinct();
+
+			AssertQuery(mainTable);
+
+			var twoJoins =
+				(
+					from c in db.Child
+					join p in db.Parent on c.ParentID equals p.ParentID
+					join g in db.GrandChild on (int?)p.ParentID equals g.ParentID
+					select new { c.ParentID, N = LastDigit(g.ParentID) }
+				)
+				.Distinct();
+
+			AssertQuery(twoJoins);
+
+			var where =
+				(
+					from c in db.Child
+					from p in db.Parent
+					where c.ParentID == p.ParentID
+					select new { c.ParentID, N = Twice(p.ParentID) }
+				)
+				.Distinct();
+
+			AssertQuery(where);
+
+			where
+				.Count()
+				.ShouldBe(
+					Child
+						.Select(c => c.ParentID)
+						.Distinct()
+						.Count());
+
+			// Where a left join finds no row, the key of the joined table does not tell the other one.
+			AssertNotConverted(() =>
+				(
+					from p in db.Parent
+					from c in db.Child
+						.Where(c => c.ParentID == p.ParentID && c.ChildID > 30)
+						.DefaultIfEmpty()
+					select new { Key = (int?)c.ParentID, N = Twice(p.ParentID) }
+				)
+				.Distinct()
+				.ToList());
+		}
+
+		// The columns of a set operation read other columns in each of its queries.
+		[Test]
+		public void DistinctOfClientValueOverSetOperationColumns([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AssertNotConverted(() => db.Parent
+				.Select(p => new { X = p.ParentID, Y = p.ParentID })
+				.Concat(db.Child.Select(c => new { X = c.ParentID, Y = c.ChildID }))
+				.Select(r => new { r.X, N = Twice(r.Y) })
+				.Distinct()
+				.ToList());
+		}
+
 		public sealed record ParentWithTest(int ParentID, bool HasChild);
 
 		// The null test of an entity is a column. Left to the client, it would make DISTINCT columns of the whole entity.
