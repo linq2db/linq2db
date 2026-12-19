@@ -13,7 +13,7 @@ The `QueryExtensionScope` enumeration defines a scope where this extension is ap
 | TablesInScopeHint | `TablesInScopeHint` | `IQueryable` | This method applies provided hint to all the tables in scope of this method. It is supported by the same database providers as TableHint. |
 | IndexHint | `IndexHint` | `ITable` | MySql supports both hint styles: Oracle Optimizer Hints and SqlServer Table Hints. The TableHint extension generates Oracle hints, whereas this extension supports SqlServer hint style. |
 | JoinHint | `JoinHint` | `IQueryable` | Generates join hints. |
-| SubQueryHint | `SubQueryHint` | `IQueryable` | Generates subquery or statement hints. Supported by PostgreSQL. |
+| SubQueryHint | `SubQueryHint` | `IQueryable` | Generates subquery or statement hints. Supported by Access, MySql, PostgreSQL and YDB. Oracle supports only `FOR UPDATE` on the outermost SELECT. |
 | QueryHint | `QueryHint` | `IQueryable` | Generates statement hints. |
 
 ### TableID method and Sql.SqlID class
@@ -330,6 +330,19 @@ var q =
 ;
 ```
 
+Row locks on Oracle are also hint methods. The optional column selector becomes the `OF` list:
+
+```c#
+var locked = db.Parent
+    .Where(r => r.ParentID == 1)
+    .AsOracle()
+        .ForUpdateNoWaitHint(r => r.ParentID);
+```
+
+Oracle `UPDATE` and `DELETE` already lock the rows they change, so LINQ to DB omits a plain `FOR UPDATE` when the target is the only source.
+Joined sources, updates of a different table, and `INSERT … SELECT` cannot guarantee the requested locks.
+For those cases or for `NOWAIT`, `WAIT` or `SKIP LOCKED`, select and lock the rows first, then change them by key in the same transaction.
+
 ### SQL
 
 #### Access
@@ -382,6 +395,19 @@ FROM
             "Child" c_1
     ) t1
         INNER JOIN "Patient" t ON t1."ParentID" = t."PersonID"
+```
+
+The row lock query:
+
+```sql
+SELECT
+    r."ParentID",
+    r."Value1"
+FROM
+    "Parent" r
+WHERE
+    r."ParentID" = 1
+FOR UPDATE OF r."ParentID" NOWAIT
 ```
 
 #### PostgreSQL

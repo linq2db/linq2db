@@ -334,6 +334,14 @@ namespace LinqToDB
 		/// <typeparam name="TSource">Table record mapping class.</typeparam>
 		/// <param name="source">Query source.</param>
 		/// <param name="hint">SQL text, added as a database specific hint to generated query.</param>
+		/// <remarks>
+		/// On Oracle, only FOR UPDATE clauses on the outermost SELECT are accepted. Other subquery hints
+		/// throw LinqToDBException instead of being ignored. Nested queries (including LoadWith nesting),
+		/// CTE bodies, MERGE sources, INSERT sources, set operations, DISTINCT, grouping and aggregates cannot be locked.
+		/// Skip, ordered row limits and limits over window functions are unsupported; SKIP LOCKED rejects any row limit, including First and Single.
+		/// Other locking modes support simple unordered limits using ROWNUM. UPDATE and DELETE omit a plain FOR UPDATE
+		/// only when the target is the sole source. They reject joins, a different target, NOWAIT, WAIT and SKIP LOCKED.
+		/// </remarks>
 		/// <returns>Query source with hints.</returns>
 		[LinqTunnel, Pure, IsQueryable]
 		[Sql.QueryExtension(null, Sql.QueryExtensionScope.SubQueryHint, typeof(HintExtensionBuilder))]
@@ -358,6 +366,11 @@ namespace LinqToDB
 		/// <param name="source">Query source.</param>
 		/// <param name="hint">SQL text, added as a database specific hint to generated query.</param>
 		/// <param name="hintParameter">Hint parameter.</param>
+		/// <remarks>
+		/// On Oracle, this overload throws LinqToDBException because it renders hint(parameter),
+		/// which is invalid for FOR UPDATE. Use the overload without hint parameters or the
+		/// Oracle-specific ForUpdateHint, ForUpdateNoWaitHint, ForUpdateSkipLockedHint or ForUpdateWaitHint methods.
+		/// </remarks>
 		/// <returns>Query source with hints.</returns>
 		[LinqTunnel, Pure, IsQueryable]
 		[Sql.QueryExtension(null, Sql.QueryExtensionScope.SubQueryHint, typeof(HintWithParameterExtensionBuilder))]
@@ -387,6 +400,15 @@ namespace LinqToDB
 		/// <param name="source">Query source.</param>
 		/// <param name="hint">SQL text, added as a database specific hint to generated query.</param>
 		/// <param name="hintParameters">Table hint parameters.</param>
+		/// <remarks>
+		/// On Oracle, the hint parameter array must be empty; nonempty arrays render hint(parameters) and throw LinqToDBException.
+		/// On Oracle, only FOR UPDATE clauses on the outermost SELECT are accepted. Other subquery hints
+		/// throw LinqToDBException instead of being ignored. Nested queries (including LoadWith nesting),
+		/// CTE bodies, MERGE sources, INSERT sources, set operations, DISTINCT, grouping and aggregates cannot be locked.
+		/// Skip, ordered row limits and limits over window functions are unsupported; SKIP LOCKED rejects any row limit, including First and Single.
+		/// Other locking modes support simple unordered limits using ROWNUM. UPDATE and DELETE omit a plain FOR UPDATE
+		/// only when the target is the sole source. They reject joins, a different target, NOWAIT, WAIT and SKIP LOCKED.
+		/// </remarks>
 		/// <returns>Table-like query source with hints.</returns>
 		[LinqTunnel, Pure, IsQueryable]
 		[Sql.QueryExtension(null, Sql.QueryExtensionScope.SubQueryHint, typeof(HintWithParametersExtensionBuilder))]
