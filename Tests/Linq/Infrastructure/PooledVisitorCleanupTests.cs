@@ -173,15 +173,19 @@ namespace Tests.Infrastructure
 			// a cached delegate to the instance's own base.Visit: every walk would set the same value
 			"ExpressionVisitorBase._baseVisit",
 			// get-only, set by the constructor
-			"QueryElementVisitor.<VisitMode>k__BackingField",
-			"QueryElement.<UniqueId>k__BackingField",
-			"SelectQuery.<SourceID>k__BackingField",
-			"SqlSearchCondition.<CanReturnUnknown>k__BackingField",
 			"TranslationContext.<ExpressionFactory>k__BackingField",
 			// a clause's reference back to the query that owns it
 			"ClauseBase.<SelectQuery>k__BackingField",
 			"ClauseBase`1.<SelectQuery>k__BackingField",
 		];
+
+		// a readonly number, flag or enum: only the constructor sets it
+		static bool IsConstant(FieldInfo field)
+		{
+			var type = Nullable.GetUnderlyingType(field.FieldType) ?? field.FieldType;
+
+			return field.IsInitOnly && (type.IsPrimitive || type.IsEnum);
+		}
 
 		static void Mutate(object fresh, object used, string path, List<(string Name, Func<string?> Stale)> checks, List<object> visited)
 		{
@@ -189,7 +193,7 @@ namespace Tests.Infrastructure
 			{
 				foreach (var field in type.GetFields(InstanceFields))
 				{
-					if (_exemptFields.Contains($"{type.Name}.{field.Name}"))
+					if (IsConstant(field) || _exemptFields.Contains($"{type.Name}.{field.Name}"))
 						continue;
 
 					var name   = $"{path}.{field.Name}";
@@ -209,6 +213,7 @@ namespace Tests.Infrastructure
 			var usedValue  = field.GetValue(used);
 			var isOwn      = freshValue != null && usedValue != null && !ReferenceEquals(freshValue, usedValue);
 
+			// only the object's state is checked: a walk that replaces the object itself is not noticed
 			if (isOwn && IsOwnedState(usedValue!, !field.IsInitOnly))
 			{
 				if (!visited.Any(v => ReferenceEquals(v, usedValue)))
