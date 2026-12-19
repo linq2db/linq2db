@@ -355,8 +355,32 @@
     <File Path="Source/Skills/linq2db/SKILL.md" />
   </Folder>
   <Folder Name="/Source/Skills/linq2db/references/">
+    <File Path="Source/Skills/linq2db/references/analyzers.md" />
+    <File Path="Source/Skills/linq2db/references/bulk-copy.md" />
+    <File Path="Source/Skills/linq2db/references/compat.md" />
+    <File Path="Source/Skills/linq2db/references/configuration.md" />
+    <File Path="Source/Skills/linq2db/references/ddl.md" />
+    <File Path="Source/Skills/linq2db/references/dependency-injection.md" />
+    <File Path="Source/Skills/linq2db/references/eager-loading.md" />
+    <File Path="Source/Skills/linq2db/references/efcore.md" />
+    <File Path="Source/Skills/linq2db/references/fsharp.md" />
     <File Path="Source/Skills/linq2db/references/hints.md" />
+    <File Path="Source/Skills/linq2db/references/interceptors.md" />
+    <File Path="Source/Skills/linq2db/references/mapping.md" />
+    <File Path="Source/Skills/linq2db/references/merge.md" />
+    <File Path="Source/Skills/linq2db/references/migration-v6.md" />
+    <File Path="Source/Skills/linq2db/references/null-comparison.md" />
+    <File Path="Source/Skills/linq2db/references/performance.md" />
+    <File Path="Source/Skills/linq2db/references/providers.md" />
+    <File Path="Source/Skills/linq2db/references/queries.md" />
+    <File Path="Source/Skills/linq2db/references/raw-sql.md" />
     <File Path="Source/Skills/linq2db/references/recent-changes.md" />
+    <File Path="Source/Skills/linq2db/references/remote.md" />
+    <File Path="Source/Skills/linq2db/references/scaffolding.md" />
+    <File Path="Source/Skills/linq2db/references/sql-extensions.md" />
+    <File Path="Source/Skills/linq2db/references/testing.md" />
+    <File Path="Source/Skills/linq2db/references/transactions.md" />
+    <File Path="Source/Skills/linq2db/references/writes.md" />
   </Folder>
   <Folder Name="/Tests/">
     <File Path="DataProviders.json" />
