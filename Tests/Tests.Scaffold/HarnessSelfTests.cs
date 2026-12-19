@@ -273,6 +273,27 @@ namespace Tests.Scaffold
 		}
 
 		[Test]
+		public void SmokeRejectsRequiredAssociationOverNullableForeignKey([Values] ScaffoldLanguage language)
+		{
+			var schema = ProviderProfile.SQLite.CreateSchema();
+
+			schema.AddTable("Parent", [Col("Id", "int"), Col("Name", "text")], primaryKey: ["Id"]);
+			schema.AddTable("Child" , [Col("Id", "int"), Col("ParentId", "int", nullable: true)], primaryKey: ["Id"]);
+			schema.AddForeignKey("FK_Child_Parent", new SqlObjectName("Child"), new SqlObjectName("Parent"), ("ParentId", "Id"));
+
+			// required association renders INNER JOIN in LoadWith: child with NULL ParentId is lost
+			var interceptors = new SmokeMutation
+			{
+				Association = static association => association.SourceMetadata.CanBeNull = false,
+			};
+
+			var model = ScaffoldHarness.Build(nameof(SmokeRejectsRequiredAssociationOverNullableForeignKey), language, ProviderProfile.SQLite, schema, interceptors: interceptors);
+
+			SmokeFailure(model)
+				.ShouldContain("rows loaded with association Child.");
+		}
+
+		[Test]
 		public void SmokeRejectsAssociationOnOtherForeignKey([Values] ScaffoldLanguage language)
 		{
 			var schema = ProviderProfile.SQLite.CreateSchema();
