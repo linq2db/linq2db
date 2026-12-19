@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Composition;
@@ -230,8 +230,9 @@ namespace LinqToDB.Analyzers.CodeFixes
 				if (invocation.Span.End != span.End)
 					continue;
 
-				// Extension form (receiver.TableHint("…")) or static form (LinqExtensions.TableHint(receiver, "…")).
-				if (invocation.Expression is MemberAccessExpressionSyntax or IdentifierNameSyntax or GenericNameSyntax)
+				// Extension form (receiver.TableHint("…"), receiver?.TableHint("…")) or static form
+				// (LinqExtensions.TableHint(receiver, "…")).
+				if (invocation.Expression is MemberAccessExpressionSyntax or MemberBindingExpressionSyntax or IdentifierNameSyntax or GenericNameSyntax)
 					return invocation;
 			}
 
@@ -341,9 +342,9 @@ namespace LinqToDB.Analyzers.CodeFixes
 			return new Plan(type, SyntaxFactory.ParseTypeName(original.ToMinimalDisplayString(model, type.SpanStart)));
 		}
 
-		// The outermost expression whose type follows the call's: through parentheses, calls chained on it that return
-		// their receiver's type (another hint, `Where` on a query) but not past one that returns another type
-		// (`ToList()`), and out of `?.` when the chain is the part after it.
+		// The outermost expression whose type follows the call's: through parentheses and the null-forgiving `!`, calls
+		// chained on it that return their receiver's type (another hint, `Where` on a query) but not past one that returns
+		// another type (`ToList()`), and out of `?.` when the chain is the part after it.
 		static ExpressionSyntax GetChainTop(ExpressionSyntax expression, SemanticModel model, CancellationToken cancellationToken)
 		{
 			var node = expression;
@@ -354,6 +355,9 @@ namespace LinqToDB.Analyzers.CodeFixes
 				{
 					case ParenthesizedExpressionSyntax parenthesized:
 						node = parenthesized;
+						break;
+					case PostfixUnaryExpressionSyntax suppression when suppression.IsKind(SyntaxKind.SuppressNullableWarningExpression):
+						node = suppression;
 						break;
 					case MemberAccessExpressionSyntax memberAccess when memberAccess.Expression == node && memberAccess.Parent is InvocationExpressionSyntax chained && chained.Expression == memberAccess:
 						if (!HasSameType(chained, node, model, cancellationToken))
@@ -386,9 +390,10 @@ namespace LinqToDB.Analyzers.CodeFixes
 		// Whether the expression's own type is captured where it stands, so the provider's type would end up in another
 		// type or variable instead of converting to the one expected there: a branch of `?:` or `??`, a switch expression
 		// arm, an element of `new[]`, a tuple or an anonymous object, a value matched by `is var x` / `is { } x`, a query's
-		// `select` or `let`, the result of a lambda whose return type is inferred (also through an async lambda's Task<T>), an argument or `?.` / extension receiver bound to a parameter
-		// typed as a bare type parameter of a generic method (`Wrap<T>(this T value)`). A parameter of a type built on the
-		// type parameter (`IEnumerable<TInner>` of `Join`) infers the element type, which the provider's type keeps.
+		// `select` or `let`, the result of a lambda whose return type is inferred (also through an async lambda's Task<T>),
+		// an argument or `?.` / extension receiver bound to a parameter typed as a bare type parameter of a generic method
+		// (`Wrap<T>(this T value)`). A parameter of a type built on the type parameter (`IEnumerable<TInner>` of `Join`)
+		// infers the element type, which the provider's type keeps.
 		static bool CapturesType(ExpressionSyntax expression, SemanticModel model, CancellationToken cancellationToken)
 		{
 			return expression.Parent switch
@@ -534,8 +539,8 @@ namespace LinqToDB.Analyzers.CodeFixes
 			return false;
 		}
 
-		// An assignment target (simple, compound, `??=`, or an element of a deconstruction), a ref / out argument, a
-		// `ref` alias, or an increment.
+		// An assignment target (simple, compound, `??=`, or an element of a deconstruction), a ref / out / in argument (an
+		// `in` argument needs the parameter's own type too), a `ref` alias, or an increment.
 		static bool IsWriteTarget(ExpressionSyntax identifier)
 		{
 			SyntaxNode node = identifier;
@@ -550,7 +555,7 @@ namespace LinqToDB.Analyzers.CodeFixes
 				case PrefixUnaryExpressionSyntax  { RawKind: (int)SyntaxKind.PreIncrementExpression or (int)SyntaxKind.PreDecrementExpression }:
 				case PostfixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.PostIncrementExpression or (int)SyntaxKind.PostDecrementExpression }:
 					return true;
-				case ArgumentSyntax argument when !argument.RefKindKeyword.IsKind(SyntaxKind.None) && !argument.RefKindKeyword.IsKind(SyntaxKind.InKeyword):
+				case ArgumentSyntax argument when !argument.RefKindKeyword.IsKind(SyntaxKind.None):
 					return true;
 				case ArgumentSyntax { Parent: TupleExpressionSyntax tuple }:
 					// (q, x) = ...: climb the nested tuples to the assignment.
@@ -604,18 +609,24 @@ namespace LinqToDB.Analyzers.CodeFixes
 
 			var isReducedCall = model.GetSymbolInfo(original, cancellationToken).Symbol is IMethodSymbol { ReducedFrom: not null };
 
-			if (isReducedCall && current.Expression is MemberAccessExpressionSyntax memberAccess)
+			// receiver<trivia>.TableHint("…") -> receiver<trivia>.AsSqlServer().WithNoLock(), receiver?.TableHint("…") ->
+			// receiver?.AsSqlServer().WithNoLock(): the first call reuses the original dot and its trivia, so a chain broken
+			// over lines keeps its layout.
+			ExpressionSyntax? first = current.Expression switch
 			{
-				// receiver<trivia>.TableHint("…") -> receiver<trivia>.AsSqlServer().WithNoLock(): the first call reuses the
-				// original dot and its trivia, so a chain broken over lines keeps its layout.
-				ExpressionSyntax result = SyntaxFactory.InvocationExpression(
-					memberAccess.WithName(Name(names[0]).WithTriviaFrom(memberAccess.Name)),
-					EmptyArguments());
+				MemberAccessExpressionSyntax  memberAccess  => memberAccess .WithName(Name(names[0]).WithTriviaFrom(memberAccess.Name)),
+				MemberBindingExpressionSyntax memberBinding => memberBinding.WithName(Name(names[0]).WithTriviaFrom(memberBinding.Name)),
+				_                                           => null,
+			};
+
+			if (isReducedCall && first is not null)
+			{
+				var result = SyntaxFactory.InvocationExpression(first, EmptyArguments());
 
 				for (var i = 1; i < names.Count; i++)
 					result = Call(result, names[i]);
 
-				return result;
+				return KeepComments(result, current.ArgumentList, null);
 			}
 
 			if (!isReducedCall
@@ -629,7 +640,8 @@ namespace LinqToDB.Analyzers.CodeFixes
 				if (index < 0 || index >= current.ArgumentList.Arguments.Count)
 					return null;
 
-				var result = current.ArgumentList.Arguments[index].Expression.WithoutTrivia();
+				var receiver = current.ArgumentList.Arguments[index].Expression;
+				var result   = receiver.WithoutTrivia();
 
 				if (result is not (IdentifierNameSyntax or MemberAccessExpressionSyntax or InvocationExpressionSyntax or ElementAccessExpressionSyntax or ThisExpressionSyntax or ParenthesizedExpressionSyntax))
 					result = SyntaxFactory.ParenthesizedExpression(result);
@@ -637,10 +649,49 @@ namespace LinqToDB.Analyzers.CodeFixes
 				foreach (var name in names)
 					result = Call(result, name);
 
-				return result;
+				return KeepComments((InvocationExpressionSyntax)result, current.ArgumentList, receiver);
 			}
 
 			return null;
+		}
+
+		// The hint's argument list is dropped: its comments move into the new last call's argument list
+		// (WithNoLock(/* why */)). The receiver argument of the static form stays in the code, so only the comments around
+		// it move; those inside it stay where they are.
+		static InvocationExpressionSyntax KeepComments(InvocationExpressionSyntax result, ArgumentListSyntax arguments, ExpressionSyntax? receiver)
+		{
+			var trivia = new List<SyntaxTrivia>();
+
+			foreach (var item in arguments.DescendantTrivia())
+			{
+				if (!(item.IsKind(SyntaxKind.SingleLineCommentTrivia) || item.IsKind(SyntaxKind.MultiLineCommentTrivia))
+					|| !arguments.Span.Contains(item.Span)
+					|| (receiver is not null && receiver.Span.Contains(item.Span)))
+					continue;
+
+				if (trivia.Count > 0 && !trivia[trivia.Count - 1].IsKind(SyntaxKind.EndOfLineTrivia))
+					trivia.Add(SyntaxFactory.Space);
+
+				trivia.Add(item);
+
+				// A single-line comment ends its line: `)` goes on the next one, indented as it was.
+				if (item.IsKind(SyntaxKind.SingleLineCommentTrivia))
+				{
+					var endOfLine = arguments.DescendantTrivia().FirstOrDefault(t => t.IsKind(SyntaxKind.EndOfLineTrivia));
+
+					trivia.Add(endOfLine == default ? SyntaxFactory.CarriageReturnLineFeed : endOfLine);
+				}
+			}
+
+			if (trivia.Count == 0)
+				return result;
+
+			if (trivia[trivia.Count - 1].IsKind(SyntaxKind.EndOfLineTrivia))
+				trivia.AddRange(arguments.CloseParenToken.LeadingTrivia.Where(t => t.IsKind(SyntaxKind.WhitespaceTrivia)));
+
+			var closeParen = result.ArgumentList.CloseParenToken;
+
+			return result.ReplaceToken(closeParen, closeParen.WithLeadingTrivia(trivia));
 		}
 
 		// The new tokens carry plain (not elastic) empty trivia: elastic trivia would let the formatter that runs after
@@ -745,7 +796,9 @@ namespace LinqToDB.Analyzers.CodeFixes
 			if (depth[takeOver ? index + 1 : index] == 0)
 				return InsertUsing(unit, index, directive, takeOver);
 
-			if (index < usings.Count && depth[takeOver ? index : index + 1] == 0)
+			// Not in front of the first directive: its leading trivia holds the file header, which the code below keeps above
+			// the new directive.
+			if (index > 0 && index < usings.Count && depth[takeOver ? index : index + 1] == 0)
 				return InsertUsing(unit, index, directive, !takeOver);
 
 			if (index == usings.Count)
