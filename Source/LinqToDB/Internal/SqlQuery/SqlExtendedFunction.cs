@@ -411,6 +411,10 @@ namespace LinqToDB.Internal.SqlQuery
 			if (CanBeNull.HasValue)
 				return CanBeNull.Value;
 
+			// A window function reads its arguments from every row of its frame, not only from the row a null check was made on
+			if (IsWindowFunction)
+				nullability = nullability.WithoutNullabilityOverrides();
+
 			for (var i = 0; i < Arguments.Count; i++)
 			{
 				if (ArgumentsNullability.Length > i && !ArgumentsNullability[i])

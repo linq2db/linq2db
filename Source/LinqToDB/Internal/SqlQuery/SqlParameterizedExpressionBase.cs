@@ -52,6 +52,10 @@ namespace LinqToDB.Internal.SqlQuery
 
 		public override bool CanBeNullable(NullabilityContext nullability)
 		{
+			// A window function reads its arguments from every row of its frame, not only from the row a null check was made on
+			if (IsWindowFunction)
+				nullability = nullability.WithoutNullabilityOverrides();
+
 			return QueryHelper.CalcCanBeNull(
 				SystemType, CanBeNullNullable, NullabilityType,
 				Parameters.Select(p => p.CanBeNullable(nullability)));

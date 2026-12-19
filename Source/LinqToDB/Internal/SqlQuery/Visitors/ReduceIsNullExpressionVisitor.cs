@@ -112,7 +112,8 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 
 		protected internal override IQueryElement VisitSqlFunction(SqlFunction element)
 		{
-			if (element is { IsAggregate: false, IsPure: true })
+			// An aggregate or a window function reads other rows, its NULL doesn't come down to its parameters on this one
+			if (element is { IsAggregate: false, IsWindowFunction: false, IsPure: true })
 			{
 				ReduceSqlExpressionBase(element.Parameters, element.NullabilityType);
 			}
@@ -122,7 +123,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 
 		protected internal override IQueryElement VisitSqlExpression(SqlExpression element)
 		{
-			if (element is { IsAggregate: false, IsPure: true })
+			if (element is { IsAggregate: false, IsWindowFunction: false, IsPure: true })
 			{
 				ReduceSqlExpressionBase(element.Parameters, element.NullabilityType);
 			}

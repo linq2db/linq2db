@@ -205,6 +205,39 @@ namespace LinqToDB.Internal.SqlProvider
 			return newElement;
 		}
 
+		protected internal override IQueryElement VisitSqlExtendedFunction(SqlExtendedFunction element)
+		{
+			if (!element.IsWindowFunction)
+				return base.VisitSqlExtendedFunction(element);
+
+			// A window function reads every row of its frame, so an IS [NOT] NULL check on the current row says nothing
+			// about its arguments, PARTITION BY or ORDER BY: visit them without the overrides such checks add.
+			var saveNullabilityContext = NullabilityContext;
+			NullabilityContext = NullabilityContext.WithoutNullabilityOverrides();
+
+			var newElement = base.VisitSqlExtendedFunction(element);
+
+			NullabilityContext = saveNullabilityContext;
+
+			return newElement;
+		}
+
+		protected internal override IQueryElement VisitSqlExpression(SqlExpression element)
+		{
+			if (!element.IsWindowFunction)
+				return base.VisitSqlExpression(element);
+
+			// Same for a window function declared with [Sql.Expression(..., IsWindowFunction = true)]
+			var saveNullabilityContext = NullabilityContext;
+			NullabilityContext = NullabilityContext.WithoutNullabilityOverrides();
+
+			var newElement = base.VisitSqlExpression(element);
+
+			NullabilityContext = saveNullabilityContext;
+
+			return newElement;
+		}
+
 		protected internal override IQueryElement VisitIsTruePredicate(SqlPredicate.IsTrue predicate)
 		{
 			// Unwrapped before the operand is visited: its comparisons must be handled knowing whether they sit under a NOT.
@@ -1748,6 +1781,22 @@ string.Equals(be2.Operation, "*", StringComparison.Ordinal) &&
 		}
 
 		protected internal override IQueryElement VisitSqlFunction(SqlFunction element)
+		{
+			if (!element.IsWindowFunction)
+				return VisitSqlFunctionCore(element);
+
+			// Same for a window function declared with [Sql.Function(..., IsWindowFunction = true)]
+			var saveNullabilityContext = NullabilityContext;
+			NullabilityContext = NullabilityContext.WithoutNullabilityOverrides();
+
+			var newElement = VisitSqlFunctionCore(element);
+
+			NullabilityContext = saveNullabilityContext;
+
+			return newElement;
+		}
+
+		IQueryElement VisitSqlFunctionCore(SqlFunction element)
 		{
 			var newElement = base.VisitSqlFunction(element);
 

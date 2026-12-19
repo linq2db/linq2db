@@ -2426,5 +2426,213 @@ namespace Tests.Linq
 					.ShouldBe(Enumerable.Range(1, partition.Count()).Select(n => (long)n));
 			}
 		}
+
+		[Table]
+		sealed class NullCheckWindowRecord
+		{
+			[PrimaryKey] public int  Id { get; set; }
+			[Column]     public int? N1 { get; set; }
+		}
+
+		static readonly NullCheckWindowRecord[] NullCheckWindowData =
+		[
+			new() { Id = 1, N1 = null },
+			new() { Id = 2, N1 = 5    },
+		];
+
+		// #6621: the IS NOT NULL check holds for the current row only, while the window function beside it reads
+		// every row of its frame. Row 2 passes the check, and the window still sees row 1's NULL.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6621")]
+		public void WindowCountBesideNullCheck([SupportsAnalyticFunctionsContext] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(NullCheckWindowData);
+
+			var result = table
+				.Select(r => new
+				{
+					r.Id,
+					Value = r.N1 != null && Sql.Ext.Count(r.N1 == null ? (int?)1 : null)
+						.Over()
+						.ToValue() > 0 ? 1 : 0,
+				})
+				.ToList();
+
+			result
+				.OrderBy(r => r.Id)
+				.Select(r => r.Value)
+				.ShouldBe([0, 1]);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6621")]
+		public void WindowSumBesideNullCheck([SupportsAnalyticFunctionsContext] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(NullCheckWindowData);
+
+			var result = table
+				.Select(r => new
+				{
+					r.Id,
+					Value = r.N1 != null && Sql.Ext.Sum(r.N1 ?? 100)
+						.Over()
+						.ToValue() > 100 ? 1 : 0,
+				})
+				.ToList();
+
+			// 100 for row 1's NULL plus 5
+			result
+				.OrderBy(r => r.Id)
+				.Select(r => r.Value)
+				.ShouldBe([0, 1]);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6621")]
+		public void WindowPartitionByBesideNullCheck([SupportsAnalyticFunctionsContext] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(NullCheckWindowData);
+
+			var result = table
+				.Select(r => new
+				{
+					r.Id,
+					Value = r.N1 != null && Sql.Ext.Count(r.Id)
+						.Over()
+						.PartitionBy(r.N1 == null ? 1 : 0)
+						.ToValue() == 1 ? 1 : 0,
+				})
+				.ToList();
+
+			// one row in each partition
+			result
+				.OrderBy(r => r.Id)
+				.Select(r => r.Value)
+				.ShouldBe([0, 1]);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6621")]
+		public void WindowOrderByNullsLastBesideNullCheck([SupportsAnalyticFunctionsContext] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(NullCheckWindowData);
+
+			var result = table
+				.Select(r => new
+				{
+					r.Id,
+					Value = r.N1 != null && Sql.Ext.RowNumber()
+						.Over()
+						.OrderBy(r.N1, Sql.NullsPosition.Last)
+						.ToValue() == 1 ? 1 : 0,
+				})
+				.ToList();
+
+			// NULLS LAST puts row 2 first, whatever the provider's natural NULL ordering
+			result
+				.OrderBy(r => r.Id)
+				.Select(r => r.Value)
+				.ShouldBe([0, 1]);
+		}
+
+		[Sql.Expression("SUM({0}) OVER ()", IsWindowFunction = true, ServerSideOnly = true)]
+		static int? SumOverAll(int? value) => throw new ServerSideOnlyException(nameof(SumOverAll));
+
+		[Sql.Expression("COUNT({0}) OVER ()", IsWindowFunction = true, ServerSideOnly = true)]
+		static int CountOverAll(int? value) => throw new ServerSideOnlyException(nameof(CountOverAll));
+
+		[Sql.Expression("SUM({0}) OVER (ORDER BY {1} ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING)", IsWindowFunction = true, ServerSideOnly = true, IsNullable = Sql.IsNullableType.SameAsFirstParameter)]
+		static int? SumOverPrecedingRows(int? value, int order) => throw new ServerSideOnlyException(nameof(SumOverPrecedingRows));
+
+		// Same as WindowSumBesideNullCheck, with a window function declared by [Sql.Expression]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6621")]
+		public void DeclaredWindowSumBesideNullCheck([SupportsAnalyticFunctionsContext] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(NullCheckWindowData);
+
+			var result = table
+				.Select(r => new
+				{
+					r.Id,
+					Value = r.N1 != null && SumOverAll(r.N1 ?? 100) > 100 ? 1 : 0,
+				})
+				.ToList();
+
+			// 100 for row 1's NULL plus 5
+			result
+				.OrderBy(r => r.Id)
+				.Select(r => r.Value)
+				.ShouldBe([0, 1]);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6621")]
+		public void DeclaredWindowCountBesideNullCheck([SupportsAnalyticFunctionsContext] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(NullCheckWindowData);
+
+			var result = table
+				.Select(r => new
+				{
+					r.Id,
+					Value = r.N1 != null && CountOverAll(r.N1 == null ? (int?)1 : null) > 0 ? 1 : 0,
+				})
+				.ToList();
+
+			result
+				.OrderBy(r => r.Id)
+				.Select(r => r.Value)
+				.ShouldBe([0, 1]);
+		}
+
+		// The frame of row 2 holds row 1 only: the sum is NULL there, although row 2 passes the IS NOT NULL check
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6621")]
+		public void WindowResultIsNullBesideNullCheck(
+			// An aggregate over a ROWS frame needs SQL Server 2012+ and Firebird 4+
+			[SupportsAnalyticFunctionsContext(TestProvName.AllSqlServer2008Minus, ProviderName.Firebird3)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(NullCheckWindowData);
+
+			var result = table
+				.Select(r => new
+				{
+					r.Id,
+					Value = r.N1 != null && Sql.Ext.Sum(r.N1)
+						.Over()
+						.OrderBy(r.Id)
+						.Rows.Between.UnboundedPreceding.And.ValuePreceding(1)
+						.ToValue() == null ? 1 : 0,
+				})
+				.ToList();
+
+			result
+				.OrderBy(r => r.Id)
+				.Select(r => r.Value)
+				.ShouldBe([0, 1]);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6621")]
+		public void DeclaredWindowResultIsNullBesideNullCheck(
+			// An aggregate over a ROWS frame needs SQL Server 2012+ and Firebird 4+
+			[SupportsAnalyticFunctionsContext(TestProvName.AllSqlServer2008Minus, ProviderName.Firebird3)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(NullCheckWindowData);
+
+			var result = table
+				.Select(r => new
+				{
+					r.Id,
+					Value = r.N1 != null && SumOverPrecedingRows(r.N1, r.Id) == null ? 1 : 0,
+				})
+				.ToList();
+
+			result
+				.OrderBy(r => r.Id)
+				.Select(r => r.Value)
+				.ShouldBe([0, 1]);
+		}
 	}
 }

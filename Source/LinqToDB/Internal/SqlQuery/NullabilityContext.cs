@@ -68,6 +68,20 @@ namespace LinqToDB.Internal.SqlQuery
 			return new NullabilityContext([..Queries, inQuery], _nullabilityCache, JoinSource, _transformationInfo);
 		}
 
+		/// <summary>
+		/// Returns the context these nullability overrides were added to, for an expression that reads other rows than
+		/// the one the overriding null checks were made on.
+		/// </summary>
+		internal NullabilityContext WithoutNullabilityOverrides()
+		{
+			var context = this;
+
+			while (context._parentContext != null)
+				context = context._parentContext;
+
+			return context;
+		}
+
 		public NullabilityContext(NullabilityContext parentContext, Dictionary<ISqlExpression, bool> nullabilityOverrides)
 		{
 			_parentContext        = parentContext;
