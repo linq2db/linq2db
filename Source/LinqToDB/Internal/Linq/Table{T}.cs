@@ -108,7 +108,7 @@ namespace LinqToDB.Internal.Linq
 			expression = Expression.Call(
 				null,
 				_databaseNameMethodInfo ??= Methods.LinqToDB.Table.DatabaseName.MakeGenericMethod(typeof(T)),
-				expression, Expression.Constant(databaseName));
+				expression, Expression.Constant(databaseName, typeof(string)));
 			return expression;
 		}
 
@@ -117,7 +117,7 @@ namespace LinqToDB.Internal.Linq
 			expression = Expression.Call(
 				null,
 				_schemaNameMethodInfo ??= Methods.LinqToDB.Table.SchemaName.MakeGenericMethod(typeof(T)),
-				expression, Expression.Constant(schemaName));
+				expression, Expression.Constant(schemaName, typeof(string)));
 			return expression;
 		}
 
@@ -126,7 +126,7 @@ namespace LinqToDB.Internal.Linq
 			expression = Expression.Call(
 				null,
 				_serverNameMethodInfo ??= Methods.LinqToDB.Table.ServerName.MakeGenericMethod(typeof(T)),
-				expression, Expression.Constant(serverName));
+				expression, Expression.Constant(serverName, typeof(string)));
 			return expression;
 		}
 
