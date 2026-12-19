@@ -258,6 +258,24 @@ namespace LinqToDB.Internal.Linq.Builder
 			return UsingSuggestedDescriptor(SuggestColumnDescriptor(descriptor, expr));
 		}
 
+		/// <summary>
+		/// Types what is built within as a comparison between <paramref name="left"/> and <paramref name="right"/> types its
+		/// operands.
+		/// </summary>
+		internal IDisposable UsingComparisonDescriptor(IBuildContext? buildContext, Expression left, Expression right)
+		{
+			SuggestedDescriptor suggested;
+
+			// A comparison looks its operands up while it builds SQL.
+			using (UsingBuildContext(buildContext))
+			using (UsingBuildPurpose(BuildPurpose.Sql))
+			{
+				suggested = SuggestColumnDescriptor(left, right);
+			}
+
+			return UsingSuggestedDescriptor(suggested);
+		}
+
 		StateHolder<(ColumnDescriptor? Current, SuggestedDescriptor Suggested)> UsingSuggestedDescriptor(SuggestedDescriptor suggested)
 		{
 			return new StateHolder<(ColumnDescriptor? Current, SuggestedDescriptor Suggested)>(this, (suggested.Descriptor, suggested),
@@ -571,6 +589,8 @@ namespace LinqToDB.Internal.Linq.Builder
 					flags |= ProjectFlags.ExtractProjection;
 					if (_buildFlags.HasFlag(BuildFlags.ForKeys))
 						flags |= ProjectFlags.Keys;
+					if (_buildFlags.HasFlag(BuildFlags.ForJoinedProjection))
+						flags |= ProjectFlags.ForJoinedProjection;
 					break;
 				case BuildPurpose.Traverse:
 					flags |= ProjectFlags.Traverse;
@@ -826,6 +846,18 @@ namespace LinqToDB.Internal.Linq.Builder
 				var newNode = base.VisitMethodCall(node);
 				FoundRoot = null;
 				return newNode;
+			}
+
+			// A stream part of an explicit query batch is loaded as a streamed eager load; one that the client could evaluate
+			// is left to the marker's body, which refuses it.
+			if (_buildPurpose is BuildPurpose.Expression && QueryBatchStreamMarker.IsMarker(node) && !Builder.CanBeEvaluatedOnClient(node))
+			{
+				// The batch writes both as constants (QueryBatchStreamMarker.MakePart).
+				var stream = new QueryBatchStreamInfo(
+					(int)((ConstantExpression)node.Arguments[1]).Value!,
+					(bool)((ConstantExpression)node.Arguments[2]).Value!);
+
+				return new SqlEagerLoadExpression(node.Arguments[0], null, stream, node.Type);
 			}
 
 			// A bare indexer arrives where a key is unwrapped of its conversion (OrderBy), and as an uncast projected read.
@@ -1320,6 +1352,12 @@ namespace LinqToDB.Internal.Linq.Builder
 			var rootContext     = context;
 			var rootSelectQuery = context.SelectQuery;
 
+			// Over a grouping, a function of its rows is an aggregate, while a function of the values it reads - a key, an
+			// aggregate's result - is calculated where those values are read. Not marked as one, a call is taken for a function of
+			// the rows when it is a function of a set (above), takes the rows (a sequence or a per-row lambda) or takes nothing at
+			// all: a raw SQL aggregate such as COUNT(*).
+			var readsGroupRows = isSetFunction || IsSetFunctionCall(expr) || !HasArguments(expr);
+
 			var root = GetAggregationRootContext(expr);
 			if (root != null)
 			{
@@ -1345,7 +1383,7 @@ namespace LinqToDB.Internal.Linq.Builder
 						}
 						else if (current is GroupByBuilder.GroupByContext)
 						{
-							findAggregationRoot = true;
+							findAggregationRoot = readsGroupRows;
 							break;
 						}
 						else
@@ -1368,9 +1406,20 @@ namespace LinqToDB.Internal.Linq.Builder
 				}
 			}
 
-			if (rootContext is GroupByBuilder.GroupByContext groupBy)
+			// A function of the grouping's rows is calculated by the GROUP BY query, and its arguments are nested up to that query:
+			// nested up to the grouping's own query, which reads the GROUP BY query as a subquery, an argument would be a column of
+			// the GROUP BY query read from inside it. A per-row lambda reads a row of the grouping, not the grouping, so its
+			// parameter is the grouping's element, while its body is built in the GROUP BY query: built in the element's query, a
+			// key it reads would be a column of the GROUP BY query read from inside the element's subquery. An argument reads the
+			// grouping itself, not a context above it: read through one, a key is a column of the GROUP BY query.
+			SelectQuery?                   argumentsQuery = null;
+			GroupByBuilder.GroupByContext? grouping       = null;
+
+			if (readsGroupRows && rootContext is GroupByBuilder.GroupByContext groupBy)
 			{
 				rootSelectQuery = groupBy.SubQuery.SelectQuery;
+				argumentsQuery  = rootSelectQuery;
+				grouping        = groupBy;
 			}
 
 			Expression           transformed;
@@ -1385,14 +1434,28 @@ namespace LinqToDB.Internal.Linq.Builder
 			{
 				translatedToSql = new HashSet<Expression>(Utils.ObjectReferenceEqualityComparer<Expression>.Default);
 
-				transformed = attr.GetExpression((buildVisitor: this, context: rootContext, translatedToSql, argumentsAreOperands),
+				transformed = attr.GetExpression((buildVisitor: this, context: rootContext, argumentsQuery, grouping, translatedToSql, argumentsAreOperands),
 					Builder.DataContext,
 					Builder,
 					rootSelectQuery,
 					expr,
 					static (context, e, descriptor, inline) =>
 					{
-						var result = context.buildVisitor.ConvertToExtensionSql(context.context, e, descriptor, inline);
+						var argumentContext = context.context;
+						var argument        = e;
+
+						if (context.grouping != null)
+						{
+							argument = context.buildVisitor.ReadGroupingDirectly(argument, context.grouping);
+
+							if (argument.UnwrapConvertToObject().Unwrap() is LambdaExpression lambda)
+							{
+								argument        = lambda.GetBody(new ContextRefExpression(lambda.Parameters[0].Type, context.grouping.Element));
+								argumentContext = context.grouping.SubQuery;
+							}
+						}
+
+						var result = context.buildVisitor.ConvertToExtensionSql(argumentContext, argument, descriptor, inline, context.argumentsQuery);
 
 						if (result is SqlPlaceholderExpression placeholder)
 						{
@@ -1441,8 +1504,47 @@ namespace LinqToDB.Internal.Linq.Builder
 			return expr;
 		}
 
-		public Expression ConvertToExtensionSql(IBuildContext context, Expression expression, ColumnDescriptor? columnDescriptor, bool? inlineParameters)
+		/// <summary>
+		/// Replaces a reference to <paramref name="grouping"/> through the contexts above it with a reference to the grouping.
+		/// A member of a projection that holds the grouping (<c>let</c>) is such a reference too. Not resolved as the aggregation
+		/// root is: that ignores what a projection returns, so a projection over the grouping would be taken for the grouping.
+		/// </summary>
+		Expression ReadGroupingDirectly(Expression expression, GroupByBuilder.GroupByContext grouping)
 		{
+			var saveRoot = FoundRoot;
+
+			var result = expression.Transform((buildVisitor: this, grouping), static (context, e) =>
+			{
+				if (e is ContextRefExpression or MemberExpression
+					&& typeof(IGrouping<,>).IsSameOrParentOf(e.Type)
+					&& context.buildVisitor.IsReferenceTo(e, context.grouping))
+				{
+					return new ContextRefExpression(e.Type, context.grouping);
+				}
+
+				return e;
+			});
+
+			FoundRoot = saveRoot;
+
+			return result;
+		}
+
+		bool IsReferenceTo(Expression expression, IBuildContext target)
+		{
+			var resolved = BuildExpression(expression, BuildPurpose.Traverse);
+
+			// Distinct stops the traversal, but its row is still the row it reads
+			while (resolved is ContextRefExpression { BuildContext: PassThroughContext passThrough } reference)
+				resolved = BuildExpression(reference.WithContext(passThrough.Context), BuildPurpose.Traverse);
+
+			return resolved is ContextRefExpression { BuildContext: var context } && context == target;
+		}
+
+		/// <param name="nestUpTo">The query the converted argument is nested up to; <paramref name="context"/>'s query when <see langword="null"/>.</param>
+		public Expression ConvertToExtensionSql(IBuildContext context, Expression expression, ColumnDescriptor? columnDescriptor, bool? inlineParameters, SelectQuery? nestUpTo = null)
+		{
+			var nestingQuery        = nestUpTo ?? context.SelectQuery;
 			var translationModifier = context.TranslationModifier;
 			if (inlineParameters == true)
 				translationModifier = translationModifier.WithInlineParameters(true);
@@ -1462,7 +1564,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 					var body = lambda.GetBody(contextRefExpression);
 
-					return BuildSqlExpression(context, body);
+					return Builder.UpdateNesting(nestingQuery, BuildExpression(context, body, BuildPurpose.Sql));
 				}
 
 				if (unwrapped is ContextRefExpression contextRef)
@@ -1478,7 +1580,7 @@ namespace LinqToDB.Internal.Linq.Builder
 							result = placeholder.WithType(expression.Type);
 						}
 
-						result = Builder.UpdateNesting(context, result);
+						result = Builder.UpdateNesting(nestingQuery, result);
 
 						return result;
 					}
@@ -1488,7 +1590,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				}
 				else
 				{
-					var converted = BuildSqlExpression(context, expression);
+					var converted = Builder.UpdateNesting(nestingQuery, BuildExpression(context, expression, BuildPurpose.Sql));
 
 					if (converted is SqlPlaceholderExpression or SqlErrorExpression)
 					{
@@ -1927,7 +2029,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				using var snapshot = CreateSnapshot();
 				var       sequence = Builder.BuildSequence(buildInfo);
 
-				if (!Builder.IsSupportedSubquery(rootContext.BuildContext, sequence, out var errorMessage))
+				if (!Builder.IsSupportedSubquery(rootContext.BuildContext, sequence, loadedSeparately: false, out var errorMessage))
 				{
 					sequence.Detach();
 					return new SqlErrorExpression(expression, errorMessage, expression.Type, true);
@@ -3318,9 +3420,10 @@ namespace LinqToDB.Internal.Linq.Builder
 			IBuildContext? ctx;
 			bool           isSequence;
 			string?        errorMessage;
+			Expression?    errorExpression;
 			using (Builder.IsolateOrderBy())
 			{
-				ctx = GetSubQuery(node, onContext, out isSequence, out errorMessage);
+				ctx = GetSubQuery(node, onContext, out isSequence, out errorMessage, out errorExpression);
 			}
 
 			_disableSubqueries.Pop();
@@ -3348,6 +3451,9 @@ namespace LinqToDB.Internal.Linq.Builder
 							return true;
 						}
 
+						if (IsUnbuildableAggregateExecute(node, errorExpression, errorMessage, out subqueryExpression))
+							return true;
+
 						return false;
 					}
 
@@ -3358,6 +3464,9 @@ namespace LinqToDB.Internal.Linq.Builder
 							subqueryExpression = new SqlErrorExpression(node, errorMessage, node.Type);
 							return true;
 						}
+
+						if (IsUnbuildableAggregateExecute(node, errorExpression, errorMessage, out subqueryExpression))
+							return true;
 					}
 				}
 
@@ -3389,6 +3498,29 @@ namespace LinqToDB.Internal.Linq.Builder
 				_translationCache[cacheKey] = subqueryExpression;
 
 			return true;
+		}
+
+		/// <summary>
+		/// <see cref="LinqExtensions.AggregateExecute{TSource,TResult}"/> re-dispatches to
+		/// <see cref="IQueryProvider.Execute{TResult}"/>, so the client-evaluation fallback cannot run it — leaving it
+		/// in the materialization lambda ends in <c>There is no method 'AggregateExecute'</c> from
+		/// <c>EnumerableRewriter</c> instead of the translation error. Surface that error here.
+		/// </summary>
+		static bool IsUnbuildableAggregateExecute(Expression node, Expression? errorExpression, string? errorMessage, [NotNullWhen(true)] out Expression? subqueryExpression)
+		{
+			if (node is MethodCallExpression mc && mc.IsSameGenericMethod(Methods.LinqToDB.AggregateExecute))
+			{
+				// Same shape as ExpressionBuilder.BuildSequence, so the message matches the one the aggregate
+				// produces outside a projection.
+				subqueryExpression = errorExpression is SqlErrorExpression error
+					? error.WithType(node.Type)
+					: new SqlErrorExpression(errorExpression ?? node, errorMessage, node.Type);
+
+				return true;
+			}
+
+			subqueryExpression = null;
+			return false;
 		}
 
 		public override Expression VisitSqlPlaceholderExpression(SqlPlaceholderExpression node)
@@ -3462,7 +3594,14 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		SuggestedDescriptor SuggestColumnDescriptor(Expression expr)
 		{
-			expr = expr.Unwrap();
+			var unwrapped = expr.Unwrap();
+
+			// A conversion to another number type makes a value of that type: (double)x.Int is not stored in x.Int, so
+			// a value written beside it is not given the integer column's type - 0.5 would be written as 0.
+			if (ChangesNumberType(unwrapped.Type, expr.Type))
+				return default;
+
+			expr = unwrapped;
 
 			Expression converted;
 
@@ -3478,6 +3617,15 @@ namespace LinqToDB.Internal.Linq.Builder
 			// here, so a column that cannot lend its declared width - one reached through a SUM - is not offered,
 			// unless it carries a converter or unit the value must go through to be comparable.
 			return SuggestColumnDescriptor(QueryHelper.GetColumnDescriptorForComparedValue(placeholderTest.Sql), placeholderTest.Sql);
+		}
+
+		/// <summary>
+		/// A conversion from <paramref name="from"/> to <paramref name="to"/> changes the number type: an enum counts as
+		/// its underlying type, and a nullable as the type it wraps.
+		/// </summary>
+		static bool ChangesNumberType(Type from, Type to)
+		{
+			return from.IsNumberType && to.IsNumberType && from.UnwrappedNullableType.TypeCode != to.UnwrappedNullableType.TypeCode;
 		}
 
 		SuggestedDescriptor SuggestColumnDescriptor(ColumnDescriptor? descriptor, ISqlExpression expr)
@@ -4218,8 +4366,14 @@ namespace LinqToDB.Internal.Linq.Builder
 			// predicate translation below.
 			if (BuildContext != null && TranslateMember(BuildContext, node, out var translatedMember))
 			{
-				result = translatedMember;
-				return true;
+				// Outside Sql / Expression a refusal is not the last word: the operands can still be parameters of a
+				// lambda that only a later pass binds to a sequence (an association filter in an eager load, #6643).
+				// The call is kept for that pass, which translates it or reports the error itself.
+				if (IsSqlOrExpression() || !SequenceHelper.HasError(translatedMember))
+				{
+					result = translatedMember;
+					return true;
+				}
 			}
 
 			ISqlExpression? IsCaseSensitive(MethodCallExpression mc)
@@ -5902,8 +6056,10 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		int _gettingSubquery;
 
-		public IBuildContext? GetSubQuery(Expression expr, IBuildContext onContext, out bool isSequence, out string? errorMessage)
+		public IBuildContext? GetSubQuery(Expression expr, IBuildContext onContext, out bool isSequence, out string? errorMessage, out Expression? errorExpression)
 		{
+			errorExpression = null;
+
 			var info = new BuildInfo(onContext, expr, new SelectQuery())
 			{
 				CreateSubQuery       = true,
@@ -5940,7 +6096,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				if (_gettingSubquery == 0)
 				{
 					++_gettingSubquery;
-					var isSupported = Builder.IsSupportedSubquery(onContext, buildResult.BuildContext, out errorMessage);
+					var isSupported = Builder.IsSupportedSubquery(onContext, buildResult.BuildContext, loadedSeparately: _buildPurpose is BuildPurpose.Expression, out errorMessage);
 					--_gettingSubquery;
 					if (!isSupported)
 					{
@@ -5952,7 +6108,9 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			snapshot?.Accept();
 
-			errorMessage = buildResult.AdditionalDetails;
+			errorMessage    = buildResult.AdditionalDetails;
+			errorExpression = buildResult.ErrorExpression;
+
 			return buildResult.BuildContext;
 		}
 
@@ -6229,6 +6387,11 @@ namespace LinqToDB.Internal.Linq.Builder
 				return Visitor.UsingColumnDescriptor(columnDescriptor);
 			}
 
+			public IDisposable UsingComparisonDescriptor(Expression left, Expression right)
+			{
+				return Visitor.UsingComparisonDescriptor(CurrentContext, left, right);
+			}
+
 			public IDisposable UsingCurrentAggregationContext(Expression basedOn)
 			{
 				return basedOn switch
@@ -6327,8 +6490,8 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		/// <summary>
 		/// A call that takes a sequence or a per-element lambda is a function of a set (an aggregate, a window function).
-		/// An inline array passed to a <see langword="params"/> parameter, or to a <see cref="string"/> method, is a list of
-		/// values, not a set.
+		/// A <see cref="string"/> or a <see langword="byte"/> array is one value, not a sequence. An inline array passed to a
+		/// <see langword="params"/> parameter, or to a <see cref="string"/> method, is a list of values, not a set.
 		/// </summary>
 		static bool IsSetFunctionCall(Expression expression)
 		{
@@ -6362,8 +6525,21 @@ namespace LinqToDB.Internal.Linq.Builder
 
 				return typeof(Delegate).IsAssignableFrom(type)
 					|| typeof(LambdaExpression).IsAssignableFrom(type)
-					|| type != typeof(string) && typeof(IEnumerable).IsAssignableFrom(type);
+					|| type != typeof(string) && type != typeof(byte[]) && typeof(IEnumerable).IsAssignableFrom(type);
 			}
+		}
+
+		/// <summary>
+		/// Whether a call reads any value: an argument, or the instance it is called on.
+		/// </summary>
+		static bool HasArguments(Expression expression)
+		{
+			return expression switch
+			{
+				MethodCallExpression call   => call.Object != null || call.Arguments.Count > 0,
+				MemberExpression     member => member.Expression != null,
+				_                           => true,
+			};
 		}
 
 		// BuildArrayAggregationFunction reads an inline array through these wrappers as the same list of values. Its chain

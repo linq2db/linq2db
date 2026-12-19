@@ -2138,6 +2138,30 @@ namespace Tests.Linq
 				.ShouldContain(refusal);
 		}
 
+		[ActiveIssue(6188, ErrorMessage = "<System.ArgumentException: Argument types do not match",
+			Details = "Sql.AsSql over a conditional of two differently converted columns fails in Expression.Condition instead of the divergent-operands refusal; every measured provider.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6188")]
+		public void AsSqlConditionalOfDivergentConvertersIsRefused([DataSources] string context)
+		{
+			var ms = NullableSpellingMappingSchema(
+				v => v != null ? (DateTime?)v.Value.AddHours(2)  : null,
+				v => v != null ? (DateTime?)v.Value.AddHours(-2) : null);
+
+			using var db = GetDataContext(context, ms);
+			using var t  = db.CreateLocalTable<ShiftedDateRow>();
+
+			var query = t
+				.Select(r => Sql.AsSql(r.Id == 1 ? (DateTime?)r.Plain : r.Date));
+
+			var refusal = string.Format(
+				CultureInfo.InvariantCulture,
+				ErrorHelper.Error_ValueConverter_DivergentOperands,
+				nameof(ShiftedDateRow.Plain),
+				nameof(ShiftedDateRow.Date));
+
+			Assert.That(() => query.ToArray(), Throws.TypeOf<LinqToDBException>().And.Message.Contains(refusal));
+		}
+
 		/// <summary>
 		/// A reference type that answers its own null test: <see cref="HasValue"/> and the equality operators treat an
 		/// instance without a value as null.

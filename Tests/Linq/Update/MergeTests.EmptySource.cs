@@ -69,5 +69,26 @@ namespace Tests.xUpdate
 			AssertRow(InitialTargetData[2], result[2], null, 203);
 			AssertRow(InitialTargetData[3], result[3], null, null);
 		}
+
+		[Test]
+		public void MergeSourceWithNullRecord([MergeDataContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+
+			PrepareData(db);
+
+			var table = GetTarget(db);
+
+			TestMapping1[] source = [new() { Id = 10, Field1 = 1 }, null!];
+
+			Assert.That(
+				() => table
+					.Merge()
+					.Using(source)
+					.OnTargetKey()
+					.InsertWhenNotMatched()
+					.Merge(),
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains("cannot hold null records"));
+		}
 	}
 }
