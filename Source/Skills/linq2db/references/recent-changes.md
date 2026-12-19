@@ -19,6 +19,26 @@ db.GetTable<Product>().Upsert(product, u => u
 
 // 6.4 NULLS FIRST / LAST
 db.GetTable<Ticket>().OrderBy(t => t.DueDate, Sql.NullsPosition.Last);
+
+// 6.7 several reads in one command: a page and its total
+var (total, page) = db.QueryBatch(
+    () => db.GetTable<Product>().Count(),
+    () => db.GetTable<Product>().OrderBy(p => p.Id).Skip(skip).Take(take).ToList());
+
+// 6.7 pivot of a group: one cell per value of a set known only at run time
+var byYear = db.GetTable<Sale>()
+    .GroupBy(s => s.Category)
+    .Select(g => new
+    {
+        g.Key,
+        Cells = g.Pivot(s => s.Year, years).Cell(rows => rows.Sum(s => s.Amount), y => $"Y{y}").AsDictionary(),
+    })
+    .ToList();                                         // byYear[0].Cells.Get<decimal>("Y2025")
+
+// 6.7 unpivot: columns to rows (name, value); NULL cells dropped unless UnpivotNulls.IncludeNulls
+var quarters = db.GetTable<Plan>()
+    .Unpivot((p, name, value) => new { p.Id, Quarter = name, Amount = value },
+        p => p.Q1, p => p.Q2, p => p.Q3, p => p.Q4);
 ```
 
 - 6.4 eager loading per query: `.LoadWith(...).WithKeyedLoadStrategy()` (children by `WHERE key IN`) or
@@ -37,3 +57,9 @@ db.GetTable<Ticket>().OrderBy(t => t.DueDate, Sql.NullsPosition.Last);
   most providers; SQLite and YDB `Serializable`, Oracle `ReadCommitted`): against deadlocks, reads are then not
   consistent. `UseEagerLoadingIsolationLevel(IsolationLevel.ReadCommitted)` changes its level. Parent rows are still
   read to the end first.
+- 6.7 `QueryBatch` combines its statements without `UseCombinedCommands`; `db.CreateQueryBatch()` collects reads from
+  several call sites (`AddRequest(() => ...)`, then `Execute()`).
+- 6.7 `Sql.AtTimeZone(value, "Europe/Berlin")`: server side only; a `DateTimeOffset` result on SQL Server 2016+ and
+  Oracle.
+- 6.7 `table.InsertWithOutputQuery(() => new T { ... })`: the inserted rows as a composable query, in one statement;
+  PostgreSQL only.
