@@ -122,7 +122,7 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 		{
 			var maxMs = CalculateBackoff(backoffBaseMs, capMs, ceiling, attempt);
 			// Random.Next(max) — [0..max-1], in SDK they add +1 to avoid a strictly zero delay
-			return TimeSpan.FromMilliseconds(Random.Next(maxMs + 1));
+			return TimeSpan.FromMilliseconds(NextRandom(maxMs + 1));
 		}
 
 		/// <summary>
@@ -133,7 +133,16 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 			var calc = CalculateBackoff(backoffBaseMs, capMs, ceiling, attempt);
 			var half = calc / 2;
 			// SDK: temp + calculatedBackoff % 2 + random.Next(temp + 1)
-			return TimeSpan.FromMilliseconds(half + calc % 2 + Random.Next(half + 1));
+			return TimeSpan.FromMilliseconds(half + calc % 2 + NextRandom(half + 1));
+		}
+
+		// System.Random is not thread-safe and the policy instance can be shared between connections
+		private int NextRandom(int maxValue)
+		{
+			var random = Random;
+
+			lock (random)
+				return random.Next(maxValue);
 		}
 
 		/// <summary>
