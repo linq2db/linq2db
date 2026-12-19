@@ -79,7 +79,7 @@ description: Guidance for LINQ to DB (linq2db), the .NET LINQ-to-SQL library, ma
   [interceptors.md](references/interceptors.md)
 - Query and table hints, typed and text. [hints.md](references/hints.md)
 - APIs added in 6.4 and later (window functions, eager-load strategies and transaction, keyed filters, `Upsert`,
-  `NULLS LAST`, durations, combined commands). [recent-changes.md](references/recent-changes.md)
+  `NULLS LAST`, durations, combined commands, query batches, pivot). [recent-changes.md](references/recent-changes.md)
 - `CreateTable`, temp tables, schema reading: no foreign keys, indexes or migrations. [ddl.md](references/ddl.md)
 - Performance: [performance.md](references/performance.md). Tests, tracing: [testing.md](references/testing.md)
 - Analyzers L2DB1001-1005 (Info by default). [analyzers.md](references/analyzers.md)
