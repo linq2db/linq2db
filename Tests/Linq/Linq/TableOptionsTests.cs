@@ -9,6 +9,8 @@ using LinqToDB.Mapping;
 
 using NUnit.Framework;
 
+using Shouldly;
+
 namespace Tests.Linq
 {
 	[TestFixture]
@@ -219,6 +221,47 @@ namespace Tests.Linq
 		{
 			[PrimaryKey] public int Id    { get; set; }
 			[Column] public int Value { get; set; }
+		}
+
+		[Table("Quote'Name_6672")]
+		[UsedImplicitly]
+		sealed class QuotedNameTable
+		{
+			[PrimaryKey] public int Id    { get; set; }
+			[Column]     public int Value { get; set; }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6672")]
+		public void CheckExistenceQuotedNameTest([IncludeDataSources(
+			TestProvName.AllPostgreSQL,
+			TestProvName.AllSQLite,
+			TestProvName.AllSqlServer,
+			TestProvName.AllSybase,
+			TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			// drop of a missing table, create, create over an existing table, drop of an existing table
+			db.DropTable<QuotedNameTable>(tableOptions : TableOptions.DropIfExists);
+
+			try
+			{
+				var table = db.CreateTable<QuotedNameTable>(tableOptions : TableOptions.CreateIfNotExists);
+
+				table.Insert(() => new QuotedNameTable { Id = 1, Value = 2 });
+
+				db.CreateTable<QuotedNameTable>(tableOptions : TableOptions.CreateIfNotExists);
+
+				db.GetTable<QuotedNameTable>()
+					.Count()
+					.ShouldBe(1);
+			}
+			finally
+			{
+				db.DropTable<QuotedNameTable>(tableOptions : TableOptions.DropIfExists);
+			}
+
+			db.DropTable<QuotedNameTable>(tableOptions : TableOptions.DropIfExists);
 		}
 
 		[ActiveIssue(Configuration = TestProvName.AllYdb, ErrorTypeName = "Ydb.Sdk.Ado.YdbException", ErrorMessage = "Creating temporary table is not supported.",
