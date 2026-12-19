@@ -10,6 +10,7 @@ VERSION_PROP should be one of:
 - EF3Version - version for EF.Core 3.1 integration
 - EF10Version - version for EF.Core 10 integration
 - EF11Version - version for EF.Core 11 integration
+- NH5Version - version for NHibernate 5 integration
 
 Usage:
 
