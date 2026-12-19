@@ -5,6 +5,8 @@ using LinqToDB.Internal.Common;
 
 using NUnit.Framework;
 
+using Shouldly;
+
 namespace Tests.Linq
 {
 	[TestFixture]
@@ -345,6 +347,64 @@ namespace Tests.Linq
 					  from c in cg.Distinct()
 					  select new { o, c };
 
+			AreEqual(exp, act);
+		}
+
+		// Both tests below put a limited query on the FROM side of a multi-source FROM and read more rows
+		// than its own limit, so a provider that escalates the TOP to the whole joined result returns one
+		// row instead of two. The count assertion on the expected side is what keeps them sensitive: with
+		// a single child the two outcomes coincide and the tests would pass against the defect.
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Sybase.Error_JoinToDerivedTableWithTakeInvalid)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5865")]
+		public void JoinFromLimited([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var expParents = Parent
+				.Where(p => p.ParentID == 2)
+				.Take(1);
+
+			var actParents = db.Parent
+				.Where(p => p.ParentID == 2)
+				.Take(1);
+
+			var exp = from p in expParents
+					  from c in Child.Where(c => c.ParentID == p.ParentID)
+					  select new { p.ParentID, c.ChildID };
+
+			var act = from p in actParents
+					  from c in db.Child.Where(c => c.ParentID == p.ParentID)
+					  select new { p.ParentID, c.ChildID };
+
+			exp.Count()
+				.ShouldBe(2);
+			AreEqual(exp, act);
+		}
+
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Sybase.Error_JoinToDerivedTableWithTakeInvalid)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5865")]
+		public void CrossJoinFromLimited([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var expParents = Parent
+				.Where(p => p.ParentID == 2)
+				.Take(1);
+
+			var actParents = db.Parent
+				.Where(p => p.ParentID == 2)
+				.Take(1);
+
+			var exp = from p in expParents
+					  from c in Child.Where(c => c.ParentID == 2)
+					  select new { p.ParentID, c.ChildID };
+
+			var act = from p in actParents
+					  from c in db.Child.Where(c => c.ParentID == 2)
+					  select new { p.ParentID, c.ChildID };
+
+			exp.Count()
+				.ShouldBe(2);
 			AreEqual(exp, act);
 		}
 	}

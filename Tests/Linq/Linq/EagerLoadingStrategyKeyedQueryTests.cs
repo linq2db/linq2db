@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data.Common;
 using System.Globalization;
@@ -159,7 +159,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_GlobalKeyedQuery_InlineCollection(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -211,7 +211,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_GlobalKeyedQuery_MultipleAssociations(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
 		{
 			var (_, departments, employees, contractors, _) = GenerateHierarchy();
 			var rootDepts = departments.Where(d => d.CompanyId == 1).ToArray();
@@ -262,7 +262,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_GlobalKeyedQuery_NestedTwoLevel(
-			[DataSources(TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+			[DataSources(TestProvName.AllNativeAccess)] string context)
 		{
 			var (companies, departments, employees, _, _) = GenerateHierarchy();
 
@@ -324,7 +324,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void LoadWith_GlobalKeyedQuery_SingleLevel(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -360,7 +360,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_GlobalKeyedQuery_FirstOrDefault(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -410,7 +410,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_KeyedQuery_ChildProjectsParentFieldFallback(
-			[DataSources(TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+			[DataSources(TestProvName.AllNativeAccess)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -463,7 +463,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_KeyedQuery_NestedChildProjectsGrandparentFieldFallback(
-			[DataSources(TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+			[DataSources(TestProvName.AllNativeAccess)] string context)
 		{
 			var (companies, departments, employees, _, _) = GenerateHierarchy();
 
@@ -533,7 +533,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_KeyedQuery_ChildProjectsParentFieldVerifyValuesFallback(
-			[DataSources(TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+			[DataSources(TestProvName.AllNativeAccess)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -577,7 +577,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_KeyedQuery_MixedChildrenSomeWithParentFieldsFallback(
-			[DataSources(TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+			[DataSources(TestProvName.AllNativeAccess)] string context)
 		{
 			var (companies, departments, employees, _, _) = GenerateHierarchy();
 
@@ -813,7 +813,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_KeyedQuery_ChildProjectsParentExpressionFallback(
-			[DataSources(TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+			[DataSources(TestProvName.AllNativeAccess)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -867,7 +867,7 @@ namespace Tests.Linq
 			Details = "no-issue: YDB Re2.PatternFromLike (LIKE UDF) requires a non-nullable String pattern; building it from a nullable column (the parent Name referenced in the child-filter method call) yields Optional<Utf8>. Needs nullable-pattern coercion in the YDB LIKE translation.")]
 		[Test]
 		public void Select_KeyedQuery_ChildFilterUsesParentInMethodCallFallback(
-			[DataSources(TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+			[DataSources(TestProvName.AllNativeAccess)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -913,7 +913,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Concat_KeyedQuery_EagerLoadDifferentDetails(
-			[DataSources(TestProvName.AllNativeAccess, TestProvName.AllSybase, TestProvName.AllClickHouse)] string context)
+			[DataSources(TestProvName.AllNativeAccess, TestProvName.AllClickHouse)] string context)
 		{
 			var (companies, departments, employees, contractors, _) = GenerateHierarchy();
 
@@ -989,7 +989,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void LoadWith_KeyedQuery_SingleLevel(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -1016,7 +1016,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_KeyedQuery_InlineCollection(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -1059,7 +1059,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_KeyedQuery_FilteredChildren(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -1100,7 +1100,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_KeyedQuery_MultipleAssociations(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
 		{
 			var (_, departments, employees, contractors, _) = GenerateHierarchy();
 
@@ -1142,7 +1142,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_KeyedQuery_NestedTwoLevel(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
 		{
 			var (companies, departments, employees, _, _) = GenerateHierarchy();
 
@@ -1199,7 +1199,7 @@ namespace Tests.Linq
 		[ThrowsRequiresCorrelatedSubquery]
 		[Test]
 		public void Select_KeyedQuery_ScalarAndCollection(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase, TestProvName.AllInformix)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllInformix)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -1248,7 +1248,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_KeyedQuery_FirstOrDefault_SingleAssociation(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -1280,7 +1280,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_KeyedQuery_EmptyMaster_OnlyOneQuery(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
 		{
 			using var db      = GetDataContext(context);
 			using var tCo     = db.CreateLocalTable<Company>();
@@ -1316,7 +1316,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Association_KeyedQuery_LoadWithSingleLevel(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -1348,7 +1348,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Association_KeyedQuery_LoadWithThenLoad(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
 		{
 			var (companies, departments, employees, _, _) = GenerateHierarchy();
 
@@ -1388,7 +1388,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void RootWithKeyedLoadStrategy_SingleChild(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -1429,7 +1429,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void RootWithKeyedLoadStrategy_MultipleChildren(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
 		{
 			var (_, departments, employees, contractors, _) = GenerateHierarchy();
 
@@ -1473,7 +1473,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_KeyedQuery_ToDictionaryInSelect(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -1532,7 +1532,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_KeyedQuery_Single_OneParent(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -1560,7 +1560,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_KeyedQuery_Single_MultipleParents_Throws(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -1589,7 +1589,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_KeyedQuery_SingleOrDefault_MultipleParents_Throws(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -1616,7 +1616,7 @@ namespace Tests.Linq
 
 		[Test]
 		public async Task Select_KeyedQuery_SingleAsync_MultipleParents_Throws(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -1642,7 +1642,7 @@ namespace Tests.Linq
 
 		[Test]
 		public async Task Select_KeyedQuery_FirstAsync_OneParent(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -1675,7 +1675,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void LoadWith_KeyedQuery_MixedOperatorDependency(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -1787,7 +1787,7 @@ namespace Tests.Linq
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "non-field expression with LATERAL",
 			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
 		public void Select_KeyedQuery_DetailTakeIsPerParent(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context,
+			[DataSources(true, TestProvName.AllNativeAccess)] string context,
 			[Values] EagerLoadingStrategy strategy)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
@@ -1827,7 +1827,7 @@ namespace Tests.Linq
 		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "non-field expression with LATERAL")]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "non-field expression with LATERAL")]
 		public void Select_KeyedQuery_AssociationDetailSkipTakeIsPerParent(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -1868,7 +1868,7 @@ namespace Tests.Linq
 		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "non-field expression with LATERAL")]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "non-field expression with LATERAL")]
 		public void Select_KeyedQuery_AssociationDetailTakeIsPerParent(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -1911,7 +1911,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_KeyedQuery_WideProjection(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -2058,7 +2058,7 @@ namespace Tests.Linq
 		// This test ensures that a captured local variable (minId) reaches the detail query correctly.
 		[Test]
 		public void Select_DefaultStrategy_RuntimeParameterReachesDetailQuery(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
 		{
 			var (_, departments, employees, _, _) = GenerateHierarchy();
 
@@ -2117,7 +2117,7 @@ namespace Tests.Linq
 		// MAJ001: root marker — global KeyedQuery overridden to Default.
 		[Test]
 		public void WithSeparateLoadStrategy_OverridesGlobalKeyedQuery(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
 		{
 			var (companies, departments, employees, _, _) = GenerateHierarchy();
 
@@ -2184,7 +2184,7 @@ namespace Tests.Linq
 		// child collections into a single UNION ALL query (counter == 1 on CTE providers).
 		[Test]
 		public void WithUnionLoadStrategy_OverridesGlobalDefault_QueryCountDistinguishesStrategy(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase, TestProvName.AllFirebirdLess3)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
 		{
 			var (_, departments, employees, contractors, _) = GenerateHierarchy();
 
@@ -2374,7 +2374,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_KeyedQuery_CompositeKey_ChildrenAttachedCorrectly(
-			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+			[DataSources(true, TestProvName.AllNativeAccess)] string context)
 		{
 			var parents = new[]
 			{
@@ -2539,7 +2539,7 @@ namespace Tests.Linq
 
 		[Test]
 		public void Select_KeyedQuery_NullableFK_OrphanChildrenNotAttachedToAnyParent(
-			[DataSources(TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+			[DataSources(TestProvName.AllNativeAccess)] string context)
 		{
 			var parents = new[]
 			{
