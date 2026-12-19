@@ -3,6 +3,15 @@ Contains database setup scripts for local testing
 - `wait.cmd` : helper script to pause caller till specific string not found in docker logs. Accepts docker image name and string to look for
 - `wait-err.cmd` : helper script to pause caller till specific string not found in docker error logs. Accepts docker container name and string to look for
 - `wait-exit.cmd` : helper script to pause caller till specific docker container not stopped. Accepts docker container name and string to look for
+- `ydb-preinit.sh` : not a setup script - `ydb.cmd` / `ydb.sh` copy it into the YDB container, where it empties the data directory before every start, so a restarted container comes up as a fresh, empty database instead of losing its in-memory storage. A container created by an older `ydb.cmd` / `ydb.sh` lacks it: run the script once more to recreate it
+
+### Linux hosts
+
+Every `.cmd` script below that runs a Linux image, except `all.cmd`, has a `.sh` counterpart next to it (`clickhouse.sh`, `pgsql17.sh`, ...) doing the same steps with plain `docker`, and so do the helpers (`wait.sh`, `wait-err.sh`, `wait-exit.sh`, `pgsql-createdb.sh`). They can be run from any directory. Differences from the `.cmd` versions:
+
+- `wait.sh`, `wait-err.sh` and `pgsql-createdb.sh` fail instead of waiting forever when the container stops, and the calling script stops too;
+- PostgreSQL containers don't mount `/var/run/postgresql` (on Linux it is the host's own socket directory, which every container would share);
+- `saphana2.sh` runs the `hdbsql` shipped in the HANA container instead of `Redist/SapHana/hdbsql.exe`.
 
 ### Linux (WSL2) images
 
@@ -13,7 +22,7 @@ Contains database setup scripts for local testing
 - `firebird30.cmd` : Windows script to create or update docker container with FFirebird 3.0 instance
 - `firebird40.cmd` : Windows script to create or update docker container with FFirebird 4.0 instance
 - `firebird50.cmd` : Windows script to create or update docker container with FFirebird 5.0 instance
-- `informix.cmd` : Windows script to create or update docker container with Informix instance
+- `informix14.cmd` : Windows script to create or update docker container with Informix instance
 - `mariadb.cmd` : Windows script to create or update docker container with MariaDB instance
 - `mysql.cmd` : Windows script to create or update docker container with latest MySQL 9.x instance
 - `mysql57.cmd` : Windows script to create or update docker container with MySQL 5.7 instance

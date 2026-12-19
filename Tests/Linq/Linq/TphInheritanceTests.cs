@@ -490,6 +490,96 @@ namespace Tests.Linq
 		class TphDupColSecond : TphDupColBase { [Column("Payload")] public int  Payload { get; set; } }
 		class TphDupColThird  : TphDupColBase { [Column("Payload")] public int  Payload { get; set; } }
 
+		[Table("TphDupCol")]
+		sealed class TphDupColRaw
+		{
+			[PrimaryKey] public int  Id      { get; set; }
+			[Column]     public long Payload { get; set; }
+		}
+
+		[Test]
+		public void TPH_SiblingColumn_BulkCopy_DifferentMemberTypes([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			// One base-typed (mixed) copy into a column mapped as long by the first type and as int by the others.
+			using var tb = db.CreateLocalTable(new TphDupColBase[]
+			{
+				new TphDupColFirst  { Id = 1, Payload = 10 },
+				new TphDupColSecond { Id = 2, Payload = 20 },
+				new TphDupColThird  { Id = 3, Payload = 30 },
+			});
+
+			var payloads = db.GetTable<TphDupColRaw>()
+				.OrderBy(r => r.Id)
+				.Select(r => r.Payload)
+				.ToArray();
+
+			payloads.ShouldBe([10, 20, 30]);
+		}
+
+		[Test]
+		public void TPH_SiblingColumn_BulkCopy_DifferentMemberTypes_TypedWriter([IncludeDataSources(ProviderName.DuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable<TphDupColBase>();
+
+			// The DuckDB appender picks its write method by the value's runtime type, so every row must reach it as the
+			// column's long. With the sibling's value boxed as int, both rows are stored with wrong values.
+			tb.BulkCopy(new BulkCopyOptions { BulkCopyType = BulkCopyType.ProviderSpecific }, new TphDupColBase[]
+			{
+				new TphDupColFirst  { Id = 1, Payload = 5_000_000_000L },
+				new TphDupColSecond { Id = 2, Payload = 20 },
+			});
+
+			var payloads = db.GetTable<TphDupColRaw>()
+				.OrderBy(r => r.Id)
+				.Select(r => r.Payload)
+				.ToArray();
+
+			payloads.ShouldBe([5_000_000_000L, 20]);
+		}
+
+		[Test]
+		public void TPH_SiblingColumn_BulkCopy_NullableSiblingMemberType([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			// The first type maps the column as long, the second as int?: its NULL must stay NULL, not become 0.
+			using var tb = db.CreateLocalTable(new TphNullSiblingBase[]
+			{
+				new TphNullSiblingLong        { Id = 1, Kind = 1, Amount = 10   },
+				new TphNullSiblingNullableInt { Id = 2, Kind = 2, Amount = null },
+				new TphNullSiblingNullableInt { Id = 3, Kind = 2, Amount = 30   },
+			});
+
+			var amounts = db.GetTable<TphNullSiblingRaw>()
+				.OrderBy(r => r.Id)
+				.Select(r => r.Amount)
+				.ToArray();
+
+			amounts.ShouldBe([10, null, 30]);
+		}
+
+		[Table("TphNullSibling")]
+		[InheritanceMapping(Code = 1, IsDefault = true, Type = typeof(TphNullSiblingLong))]
+		[InheritanceMapping(Code = 2, Type = typeof(TphNullSiblingNullableInt))]
+		abstract class TphNullSiblingBase
+		{
+			[Column(IsDiscriminator = true)] public int Kind { get; set; }
+			[PrimaryKey]                     public int Id   { get; set; }
+		}
+
+		sealed class TphNullSiblingLong        : TphNullSiblingBase { [Column("Amount"), LinqToDB.Mapping.Nullable] public long Amount { get; set; } }
+		sealed class TphNullSiblingNullableInt : TphNullSiblingBase { [Column("Amount")]                             public int? Amount { get; set; } }
+
+		[Table("TphNullSibling")]
+		sealed class TphNullSiblingRaw
+		{
+			[PrimaryKey] public int   Id     { get; set; }
+			[Column]     public long? Amount { get; set; }
+		}
+
 		[ActiveIssue(ErrorMessage = "Assert.That(((TphConvScaled)all[1]).Value, Is.EqualTo(7))",
 			Details = "no-issue: Sibling subtypes mapping the same physical column with different ValueConverters share one SqlField/ColumnDescriptor, so the second sibling's converter is not applied on read (pre-existing, independent of the duplicate-column projection fix).")]
 		[Test]
@@ -2236,6 +2326,46 @@ namespace Tests.Linq
 				.Select(g => $"{g.Key.Type.Name} emitted {g.Count()} times")
 				.ToArray()
 				.ShouldBeEmpty();
+		}
+
+		[Table("TphShapeAsValue")]
+		[InheritanceMapping(Code = "C", Type = typeof(TphShapeCircle))]
+		[InheritanceMapping(Code = "S", Type = typeof(TphShapeSquare))]
+		abstract class TphShapeBase
+		{
+			[PrimaryKey] public int Id { get; set; }
+			[Column(IsDiscriminator = true)] public string Kind { get; set; } = null!;
+		}
+
+		sealed class TphShapeCircle : TphShapeBase;
+
+		sealed class TphShapeSquare : TphShapeBase;
+
+		[ActiveIssue(6143, ErrorTypeName = "System.ArgumentException", ErrorMessage = "Argument types do not match",
+			Details = "Reading a value-type member after 'as Derived' builds a null constant of the member type; measured on every local provider")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6143")]
+		public void TypeAsProjectionReadsValueTypeMember([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable<TphShapeBase>();
+
+			db.Insert(new TphShapeCircle() { Id = 1 });
+			db.Insert(new TphShapeSquare() { Id = 2 });
+
+			var query = db
+				.GetTable<TphShapeBase>()
+				.OrderBy(s => s.Id)
+				.Select(s => s as TphShapeCircle)
+				.Select(c => c!.Id);
+
+			var result = query.ToList();
+
+			// the value for the row of the other type is not specified by the issue: only the circle row and the row count are asserted
+			result
+				.Count
+				.ShouldBe(2);
+			result[0]
+				.ShouldBe(1);
 		}
 	}
 }

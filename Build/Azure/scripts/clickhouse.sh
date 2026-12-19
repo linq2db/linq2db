@@ -1,5 +1,8 @@
 #!/bin/bash
 
+. "$(dirname "$0")/docker-pull.sh"
+
+pull_image clickhouse/clickhouse-server:latest
 docker run -d --name clickhouse --ulimit nofile=262144:262144 -p 8123:8123 -p 9000:9000 -p 9004:9004 -p 9005:9005 -e CLICKHOUSE_USER=testuser -e CLICKHOUSE_PASSWORD=testuser clickhouse/clickhouse-server:latest
 
 docker ps -a

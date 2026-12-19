@@ -277,7 +277,6 @@ namespace Tests.Linq
 			];
 		}
 
-		[ActiveIssue(6255, ErrorMessage = "{ Id = 1, V = False } <> { Id = 1, V = True }")]
 		[Test]
 		public void NestedConditionWithSwappedValues([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllPostgreSQL)] string context)
 		{
@@ -288,7 +287,6 @@ namespace Tests.Linq
 			AssertQuery(tb.Where(r => (r.C == null ? r.A == 1 : r.B == 1) ? r.B == 1 : r.A == 1));
 		}
 
-		[ActiveIssue(6255, ErrorMessage = "{ Id = 3, V = True } <> { Id = 3, V = False }")]
 		[Test]
 		public void NestedConditionWithSameValues([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllPostgreSQL)] string context)
 		{
@@ -298,7 +296,6 @@ namespace Tests.Linq
 			AssertQuery(tb.Select(r => new { r.Id, V = (r.C == null ? r.A == 1 : r.B == 1) ? r.A == 1 : r.B == 1 }));
 		}
 
-		[ActiveIssue(6255, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[False, True, False, True, False, True, True]{1}but was")]
 		[Test]
 		public void NestedConditionWithSwappedValuesAsSetValue([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllPostgreSQL)] string context)
 		{
