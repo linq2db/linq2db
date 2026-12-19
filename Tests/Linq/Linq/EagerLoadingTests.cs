@@ -1261,6 +1261,76 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
+		// SQLite only: the defect is in the expression build passes, not in any provider's SQL.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6643")]
+		public void AssociationFilterIsNullOrWhiteSpace([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			var (masterRecords, detailRecords) = GenerateData();
+
+			// null, blank and real values, so the filter has rows to drop and rows to keep
+			foreach (var d in detailRecords)
+			{
+				d.DetailValue = (d.DetailId % 3) switch
+				{
+					0 => null,
+					1 => "  ",
+					_ => d.DetailValue,
+				};
+			}
+
+			using var db = GetDataContext(context);
+			using var master = db.CreateLocalTable(masterRecords);
+			using var detail = db.CreateLocalTable(detailRecords);
+
+			var query =
+				from m in master.LoadWith(m => m.Details)
+				select new
+				{
+					m.Id1,
+					Details = m.Details
+						.Where(d => !string.IsNullOrWhiteSpace(d.DetailValue))
+						.ToList()
+				};
+
+			AssertQuery(query);
+		}
+
+		// SQLite only: the defect is in the expression build passes, not in any provider's SQL.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6643")]
+		public void AssociationFilterSqlLike([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			var (masterRecords, detailRecords) = GenerateData();
+
+			using var db = GetDataContext(context);
+			using var master = db.CreateLocalTable(masterRecords);
+			using var detail = db.CreateLocalTable(detailRecords);
+
+			var result = master
+				.Select(m => new
+				{
+					m.Id1,
+					Details = m.Details
+						.Where(d => Sql.Like(d.DetailValue, "%1"))
+						.ToList()
+				})
+				.ToList();
+
+			// Sql.Like has no client-side implementation, so the expected rows come from the source data
+			var actual = result
+				.SelectMany(r => r.Details, (r, d) => (r.Id1, d.DetailId))
+				.OrderBy(p => p.DetailId)
+				.ToArray();
+
+			var expected = detailRecords
+				.Where(d => d.DetailValue!.EndsWith('1'))
+				.Select(d => (Id1: d.MasterId!.Value, d.DetailId))
+				.OrderBy(p => p.DetailId)
+				.ToArray();
+
+			result.Count.ShouldBe(masterRecords.Length);
+			actual.ShouldBe(expected);
+		}
+
 		[Test]
 		[ThrowsRequiresCorrelatedSubquery]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllNativeAccess, TestProvName.AllMySql57, TestProvName.AllSybase, TestProvName.AllOracle11, TestProvName.AllMariaDB, TestProvName.AllDB2, TestProvName.AllInformix, ErrorMessage = ErrorHelper.Error_OUTER_Joins)]
