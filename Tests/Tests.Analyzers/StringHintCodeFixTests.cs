@@ -1708,6 +1708,265 @@ namespace Tests.Analyzers
 			await VerifyAsync(source, source, SqlServerRestrictedKey);
 		}
 
+		// The file's first using is inside a conditional block and the new one sorts in front of it: the new using goes
+		// below the #define that heads the file (CS1032 otherwise) and above the block.
+		[Test]
+		public async Task NewFirstUsingInFrontOfAConditionalBlockStaysBelowTheDefine()
+		{
+			await VerifyAsync(
+				"""
+				#define LOCAL
+				#if LOCAL
+				using System.Text;
+				#endif
+				using LinqToDB;
+
+				class Row { }
+
+				class C
+				{
+					void M(ITable<Row> t)
+					{
+						var r = t.[|TablesInScopeHint("NOLOCK")|];
+					}
+				}
+				""",
+				"""
+				#define LOCAL
+				using System.Linq;
+				#if LOCAL
+				using System.Text;
+				#endif
+				using LinqToDB;
+				using LinqToDB.DataProvider.SqlServer;
+
+				class Row { }
+
+				class C
+				{
+					void M(ITable<Row> t)
+					{
+						var r = t.AsQueryable().AsSqlServer().WithNoLockInScope();
+					}
+				}
+				""",
+				SqlServerRestrictedKey);
+		}
+
+		// An `in` argument needs the parameter's exact type: the var local passed with `in` keeps the table type.
+		[Test]
+		public async Task VarLocalPassedWithInKeepsTheTableType()
+		{
+			await VerifyAsync(
+				"""
+				using LinqToDB;
+
+				class Row { }
+
+				class C
+				{
+					void M(ITable<Row> t)
+					{
+						var r = t.[|TableHint("NOLOCK")|];
+						Use(in r);
+					}
+
+					static void Use(in ITable<Row> x)
+					{
+					}
+				}
+				""",
+				"""
+				using LinqToDB;
+				using LinqToDB.DataProvider.SqlServer;
+
+				class Row { }
+
+				class C
+				{
+					void M(ITable<Row> t)
+					{
+						ITable<Row> r = t.AsSqlServer().WithNoLock();
+						Use(in r);
+					}
+
+					static void Use(in ITable<Row> x)
+					{
+					}
+				}
+				""",
+				SqlServerRestrictedKey);
+		}
+
+		// The null-forgiving operator keeps the chain's type: the var local it initializes, written later, keeps the
+		// table type.
+		[Test]
+		public async Task NullForgivingChainVarLocalWrittenLaterKeepsTheTableType()
+		{
+			await VerifyAsync(
+				"""
+				#nullable enable
+
+				using LinqToDB;
+
+				class Row { }
+
+				class C
+				{
+					void M(ITable<Row> t)
+					{
+						var r = t.[|TableHint("NOLOCK")|]!;
+						r = t;
+					}
+				}
+				""",
+				"""
+				#nullable enable
+
+				using LinqToDB;
+				using LinqToDB.DataProvider.SqlServer;
+
+				class Row { }
+
+				class C
+				{
+					void M(ITable<Row> t)
+					{
+						ITable<Row> r = t.AsSqlServer().WithNoLock()!;
+						r = t;
+					}
+				}
+				""",
+				SqlServerRestrictedKey);
+		}
+
+		// A hint called right after `?.` is rewritten in place.
+		[Test]
+		public async Task HintAfterConditionalAccessIsRewritten()
+		{
+			await VerifyAsync(
+				"""
+				using System.Linq;
+
+				using LinqToDB;
+
+				class Row { }
+
+				class C
+				{
+					void M(ITable<Row> t, IQueryable<Row> q)
+					{
+						var r = t?.[|TableHint("NOLOCK")|];
+						var s = q?.[|QueryHint("RECOMPILE")|];
+						var u = t?.[|TablesInScopeHint("NOLOCK")|];
+					}
+				}
+				""",
+				"""
+				using System.Linq;
+
+				using LinqToDB;
+				using LinqToDB.DataProvider.SqlServer;
+
+				class Row { }
+
+				class C
+				{
+					void M(ITable<Row> t, IQueryable<Row> q)
+					{
+						var r = t?.AsSqlServer().WithNoLock();
+						var s = q?.AsSqlServer().OptionRecompile();
+						var u = t?.AsQueryable().AsSqlServer().WithNoLockInScope();
+					}
+				}
+				""",
+				SqlServerRestrictedKey,
+				static test =>
+				{
+					test.NumberOfIncrementalIterations = 3;
+				});
+		}
+
+		// A comment inside the hint's argument list moves into the new call's argument list.
+		[Test]
+		public async Task CommentInTheArgumentListIsKept()
+		{
+			await VerifyAsync(
+				"""
+				using LinqToDB;
+				using LinqToDB.DataProvider.SqlServer;
+
+				class Row { }
+
+				class C
+				{
+					void M(ITable<Row> t)
+					{
+						var r = t.AsSqlServer().[|TableHint("NOLOCK" /* dirty reads are fine */)|];
+						var s = t.AsSqlServer().[|TableHint("NOLOCK" // dirty reads are fine
+							)|];
+					}
+				}
+				""",
+				"""
+				using LinqToDB;
+				using LinqToDB.DataProvider.SqlServer;
+
+				class Row { }
+
+				class C
+				{
+					void M(ITable<Row> t)
+					{
+						var r = t.AsSqlServer().WithNoLock(/* dirty reads are fine */);
+						var s = t.AsSqlServer().WithNoLock(// dirty reads are fine
+							);
+					}
+				}
+				""",
+				SqlServerKey,
+				static test =>
+				{
+					test.NumberOfIncrementalIterations = 2;
+				});
+		}
+
+		// The static form: comments around the receiver argument and the hint move into the new call's argument list.
+		[Test]
+		public async Task CommentInTheStaticFormsArgumentListIsKept()
+		{
+			await VerifyAsync(
+				"""
+				using LinqToDB;
+				using LinqToDB.DataProvider.SqlServer;
+
+				class Row { }
+
+				class C
+				{
+					void M(ITable<Row> t)
+					{
+						var r = LinqExtensions.[|TableHint(t /* source */, "NOLOCK" /* dirty reads are fine */)|];
+					}
+				}
+				""",
+				"""
+				using LinqToDB;
+				using LinqToDB.DataProvider.SqlServer;
+
+				class Row { }
+
+				class C
+				{
+					void M(ITable<Row> t)
+					{
+						var r = t.AsSqlServer().WithNoLock(/* source */ /* dirty reads are fine */);
+					}
+				}
+				""",
+				SqlServerRestrictedKey);
+		}
+
 		static void AddGlobalLinqToDBUsing(CSharpCodeFixTest<StringHintAnalyzer, StringHintCodeFixProvider, DefaultVerifier> test)
 		{
 			test.TestState.Sources.Add(("/0/GlobalUsings.cs", "global using LinqToDB;"));
