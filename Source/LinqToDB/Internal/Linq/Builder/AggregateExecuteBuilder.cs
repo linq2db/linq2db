@@ -257,6 +257,10 @@ namespace LinqToDB.Internal.Linq.Builder
 				if (flags.IsExpression() && MaterializationCheck != null)
 				{
 					result = MaterializationCheck(Placeholder);
+
+					// A nullable aggregate gets no check, and stays the column it is.
+					if (!ReferenceEquals(result, Placeholder))
+						result = new MarkerExpression(result, MarkerType.CheckedRead);
 				}
 				else
 				{

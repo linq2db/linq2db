@@ -611,6 +611,12 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (_buildFlags.HasFlag(BuildFlags.ForSetProjection))
 				flags |= ProjectFlags.ForSetProjection;
 
+			if (_buildFlags.HasFlag(BuildFlags.ForLoadWith))
+				flags |= ProjectFlags.ForLoadWith;
+
+			if (_buildFlags.HasFlag(BuildFlags.RowReadLater))
+				flags |= ProjectFlags.RowReadLater;
+
 			return flags;
 		}
 
@@ -1004,7 +1010,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (HandleSqlRelated(node, out var translatedSqlRelated))
 				return translatedSqlRelated;
 
-			if (_buildPurpose is BuildPurpose.Sql || _buildFlags.HasFlag(BuildFlags.ForSetProjection))
+			if (_buildPurpose is BuildPurpose.Sql || (_buildPurpose is BuildPurpose.Expression && _buildFlags.HasFlag(BuildFlags.ForSetProjection)))
 			{
 				var generic = Builder.ParseGenericConstructor(node, ProjectFlags.SQL, CurrentDescriptor);
 				if (!IsSame(generic, node))
@@ -1013,6 +1019,9 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			if (_buildPurpose is BuildPurpose.Expression or BuildPurpose.Traverse or BuildPurpose.Expand or BuildPurpose.Extract or BuildPurpose.SubQuery)
 			{
+				// The descriptor describes the value the call returns, not the arguments it takes.
+				using var saveDescriptor = UsingColumnDescriptor(null);
+
 				var newNode = base.VisitMethodCall(node);
 				FoundRoot = null;
 				return newNode;
@@ -1980,6 +1989,10 @@ namespace LinqToDB.Internal.Linq.Builder
 				if (table.IsOptional)
 					isOptional = true;
 			}
+
+			// A context that keeps its own LoadWith is loaded by it, not by the table its rows came from.
+			if (Builder.BuildLoadWithExpression(rootContext) is ContextRefExpression { BuildContext: ILoadWithContext { LoadWithRoot: { } ownLoadWith } })
+				loadWith = ownLoadWith;
 
 			if (forContext?.IsOptional == true)
 				isOptional = true;
@@ -3214,7 +3227,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				return node.Update(Visit(node.InnerExpression));
 			}
 
-			// MarkerType.AggregationFallback or MarkerType.None
+			// What any other marker marks is left as it is.
 			return node;
 		}
 
@@ -3309,7 +3322,9 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (Builder.PreferServerSide(node, false))
 				return false;
 
-			return _buildPurpose is BuildPurpose.Sql || (_buildPurpose is BuildPurpose.Expression && _buildFlags.HasFlag(BuildFlags.ForSetProjection));
+			// A value that reads no column does not tell two rows of a DISTINCT apart, so it is not a column there.
+			return _buildPurpose is BuildPurpose.Sql
+				|| (_buildPurpose is BuildPurpose.Expression && _buildFlags.HasFlag(BuildFlags.ForSetProjection) && !_buildFlags.HasFlag(BuildFlags.RowReadLater));
 		}
 
 		public bool HandleValue(Expression node, [NotNullWhen(true)] out Expression? translated)
@@ -3428,6 +3443,14 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			_disableSubqueries.Pop();
 			_disableSubqueries.Pop();
+
+			// A refusal that loading the rows and computing on the client would not answer either. A list is loaded and
+			// put together on the client, so it is left to that.
+			if (errorExpression is SqlErrorExpression { IsCritical: true } criticalError && !MappingSchema.IsCollectionType(node.Type))
+			{
+				subqueryExpression = criticalError.WithType(node.Type);
+				return true;
+			}
 
 			if (ctx is null || errorMessage is not null)
 			{
@@ -3735,10 +3758,14 @@ namespace LinqToDB.Internal.Linq.Builder
 					// Small tuning of final Expression generation
 					//
 					if (node.Left.IsNullValue || node.Right.IsNullValue)
-						shouldSkipSqlConversion = true;
+					{
+						// In a DISTINCT row the null test of a column is a column: left to the client, it would read the column.
+						shouldSkipSqlConversion = !(_buildFlags.HasFlag(BuildFlags.RowReadLater) && MappingSchema.IsScalarType((node.Left.IsNullValue ? node.Right : node.Left).Type));
+					}
 					else if (SequenceHelper.IsSpecialProperty(node.Left, out _, out _) || SequenceHelper.IsSpecialProperty(node.Right, out _, out _))
 						shouldSkipSqlConversion = true;
-					else if (IsPrimitiveConstant(node.Left) || IsPrimitiveConstant(node.Right))
+					// A row of a set is not the final projection: left to the client, the comparison would make a column of its operand.
+					else if (!_buildFlags.HasFlag(BuildFlags.ForSetProjection) && (IsPrimitiveConstant(node.Left) || IsPrimitiveConstant(node.Right)))
 						shouldSkipSqlConversion = true;
 				}
 			}
