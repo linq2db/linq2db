@@ -10,8 +10,8 @@ service spends CPU or memory in linq2db rather than in the database.
   lookup; store the delegate in a static field and call it with the context and arguments.
 - Look at the SQL first ([testing.md](testing.md)): an unexpected `IS NULL` / `OR` ([null-comparison.md](null-comparison.md)),
   a subquery per row, or client-side work in the final `Select`.
-- Several statements per operation: `UseCombinedCommands(true)` (6.6) sends an eager load or a multi-step DML in one
-  round trip where the provider supports it.
+- Several statements per operation: `UseCombinedCommands(true)` (6.6) sends an eager load of the default strategy or a
+  multi-step DML in one round trip on SQL Server, PostgreSQL, MySQL and SQLite.
 - Many rows: `BulkCopy` with `ProviderSpecific` ([bulk-copy.md](bulk-copy.md)); set-based `Update` / `Delete`
   instead of loading entities ([writes.md](writes.md)).
 - Wide parent rows in eager loads: `WithKeyedLoadStrategy()` ([eager-loading.md](eager-loading.md)).

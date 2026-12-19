@@ -18,8 +18,10 @@ context lifetime, entity creation or query expressions (session settings, auditi
 - `UseBeforeConnectionOpened` / `UseAfterConnectionOpened` are shortcuts for a connection interceptor; call them once
   when building shared options, never per context.
 
+`CommandInterceptor` (`ExecuteReaderAsync`, `ExecuteNonQueryAsync`, `ExecuteScalarAsync`, `BeforeReaderDisposeAsync`),
 `ConnectionInterceptor` and `DataContextInterceptor` have separate `...Async` methods, and async calls (`ToListAsync`,
-...) run only those; their base versions do nothing. Override both, as below, or the setup is skipped in async code.
+...) run only those; their base versions do nothing. Override both, as below, or the hook is skipped in async code.
+`CommandInitialized` runs for sync and async calls alike.
 
 ```csharp
 sealed class SessionContextInterceptor(string tenant) : ConnectionInterceptor

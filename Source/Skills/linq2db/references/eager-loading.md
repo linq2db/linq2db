@@ -13,7 +13,8 @@ must load with the parent, or an eager load is slow, deadlocks or reads too much
   `DISTINCT` parent query), `.WithKeyedLoadStrategy()` (parents buffered, children by `WHERE key IN`; for wide or
   costly parent queries), `.WithUnionLoadStrategy()` (two or more child collections at one level in one
   `UNION ALL` query). For every query: `UseDefaultEagerLoadingStrategy(...)`. `UseCombinedCommands(true)` (6.6) sends
-  all the queries in one round trip.
+  the default strategy's queries in one round trip on SQL Server, PostgreSQL, MySQL and SQLite; keyed and union loads
+  still run theirs separately.
 - Parent rows are read to the end before the first one is returned, and the queries run in a transaction linq2db
   opens unless one is active (`RepeatableRead` on most providers; SQLite and YDB
   `Serializable`, Oracle `ReadCommitted`). Against deadlocks or long
@@ -23,6 +24,7 @@ must load with the parent, or an eager load is slow, deadlocks or reads too much
 [Table] public class Order
 {
     [PrimaryKey, Identity] public int Id { get; set; }
+    [Column] public DateTime Created { get; set; }
     [Association(ThisKey = nameof(Id), OtherKey = nameof(OrderItem.OrderId))]
     public List<OrderItem> Items { get; set; } = null!;
 }

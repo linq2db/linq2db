@@ -10,7 +10,8 @@ stored procedure, a statement with no result.
   is already text in the SQL. Pass values as `{0}` placeholders with arguments (`db.FromSql<T>("... {0}", value)`) or
   write the interpolated literal inside the call.
 - Not composable, materialized directly (`LinqToDB.Data`): `db.Query<T>(sql, new { id })` (an anonymous object or
-  `DataParameter`s; `@id` in SQL is the parameter `id`), `db.Execute(sql, ...)` returns the affected count,
+  `DataParameter`s; the SQL names the parameter `id` with the driver's own marker: `@id` on SQL Server, PostgreSQL,
+  MySQL and SQLite, `:id` on Oracle), `db.Execute(sql, ...)` returns the affected count,
   `db.Execute<T>(sql, ...)` a scalar, `db.QueryProc<T>("proc", ...)` / `db.ExecuteProc("proc", ...)` call a stored
   procedure. Async forms: `QueryToListAsync`, `ExecuteAsync`, `QueryProcAsync`.
 - Typed parameters: `new DataParameter("id", value, DataType.Int32)`; output parameters with
@@ -29,4 +30,5 @@ var updated = db.Execute("UPDATE orders SET archived = 1 WHERE created < @cutoff
 
 Wrong: `db.FromSql<Order>("SELECT * FROM orders WHERE name = '" + name + "'")`, building the interpolated string into a
 `string` variable first, or `db.Query<T>($"... {value}")` / `db.Execute($"... {value}")`: those take a plain
-`string`, so the value is pasted into the SQL text (SQL injection). Use `@name` with `new { name }` there.
+`string`, so the value is pasted into the SQL text (SQL injection). Use `@name` (Oracle `:name`) with `new { name }`
+there, or `FromSql($"...")`, which writes the right marker.

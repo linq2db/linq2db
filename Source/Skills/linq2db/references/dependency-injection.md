@@ -5,8 +5,10 @@ Part of the linq2db skill ([SKILL.md](../SKILL.md)). You are here if you registe
 
 - Package `linq2db.Extensions`; namespaces `LinqToDB.Extensions.DependencyInjection` and `LinqToDB.Extensions.Logging`.
 - `services.AddLinqToDBContext<TContext>((sp, options) => options.UseXxx(...))` registers the context (scoped by
-  default; the container disposes it) and `IDataContextFactory<TContext>` (`LinqToDB.Remote`) for code that needs a
-  context outside a scope. `AddLinqToDBContext<TService, TImplementation>` registers an interface or base type.
+  default; the container disposes it) and `IDataContextFactory<TContext>` (`LinqToDB.Remote`) with the context's
+  lifetime: `CreateDataContext()` returns the container's context, with the default lifetime the scope's own instance on
+  every call (do not dispose it). A singleton or hosted service creates a scope with `IServiceScopeFactory` and
+  resolves the context there. `AddLinqToDBContext<TService, TImplementation>` registers an interface or base type.
 - The context needs a public constructor that takes `DataOptions<TContext>` and passes `.Options` to the base. A
   constructor that takes plain `DataOptions` works for one context only: a second context registered that way gets
   the first one's options.
