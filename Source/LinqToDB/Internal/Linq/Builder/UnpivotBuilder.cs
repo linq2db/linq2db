@@ -28,12 +28,17 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			var info = UnpivotInfo.Parse(builder, methodCall);
 
+			BuildSequenceResult sourceResult;
+
 			// Resolve the name column through the source's own mapping schema: build the source ahead of the lowering, and
 			// at the root reuse that build as the first branch so builder-wide state (query tags, hints) is not repeated.
 			// A sub-query re-resolves a context reference through GetContext, which a projected source cannot answer.
 			// The reuse goes through EagerContext, which stops the reference expanding to the source's root table and
 			// so dropping its Where / OrderBy / Take.
-			var sourceResult = builder.TryBuildSequence(new BuildInfo(buildInfo, info.Source, new SelectQuery()));
+			//
+			// UNION ALL branches do not carry the source's ordering; a single branch is the source itself and does.
+			using (info.Columns.Count > 1 ? builder.IsolateOrderBy() : null)
+				sourceResult = builder.TryBuildSequence(new BuildInfo(buildInfo, info.Source, new SelectQuery()));
 
 			if (sourceResult.BuildContext == null)
 				return sourceResult;
