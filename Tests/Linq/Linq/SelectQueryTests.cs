@@ -458,7 +458,6 @@ namespace Tests.Linq
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6326")]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = "Query input must contain at least one table or query")]
 		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = "Query input must contain at least one table or query")]
-		[ActiveIssue(6501, Configuration = TestProvName.AllInformix)]
 		public void CorrelatedSelectQueryKeepsProjection([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
