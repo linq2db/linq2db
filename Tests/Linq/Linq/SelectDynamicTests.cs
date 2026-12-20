@@ -82,6 +82,7 @@ namespace Tests.Linq
 
 		/// <summary>A dynamic projection written inline in a sub-query, over a source that is itself a query.</summary>
 		[Test]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
 		public void SelectDynamicInlineInASubQuery([DataSources] string context)
 		{
 			using var db = GetDataContext(context);

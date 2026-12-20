@@ -4444,6 +4444,8 @@ namespace Tests.Linq
 
 		/// <summary>Each branch of <c>Concat</c> reads its own cell.</summary>
 		[Test]
+		// YDB types each UNION ALL arm's aggregate on its own (SUM over an int and over a decimal) and rejects the mix.
+		[ActiveIssue(3360, Configurations = [TestProvName.AllYdb], ErrorTypeName = "Ydb.Sdk.Ado.YdbException", ErrorMessage = "Uncompatible member")]
 		public void ConcatReadsEachBranchCells([DataSources] string context)
 		{
 			using var db = GetDataContext(context);

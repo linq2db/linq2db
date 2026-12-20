@@ -68,7 +68,7 @@ namespace LinqToDB
 		/// <remarks>
 		/// <para>
 		/// The keys and the names are read once, when <c>SelectDynamic</c> is called. Written inside a lambda of another query,
-		/// the call is part of that query, and they are read each time it runs.
+		/// the call is part of that query, and they are read each time it runs, except in a compiled query (see below).
 		/// </para>
 		/// <para>
 		/// When the branches of a set operation (<c>Concat</c>, <c>Union</c>, ...) select different key sets, every row
