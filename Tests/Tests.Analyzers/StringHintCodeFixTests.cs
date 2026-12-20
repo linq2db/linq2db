@@ -1799,7 +1799,7 @@ namespace Tests.Analyzers
 		}
 
 		// The null-forgiving operator keeps the chain's type: the var local it initializes, written later, keeps the
-		// table type.
+		// table type (nullable, as a `var` local is in nullable code).
 		[Test]
 		public async Task NullForgivingChainVarLocalWrittenLaterKeepsTheTableType()
 		{
@@ -1832,7 +1832,7 @@ namespace Tests.Analyzers
 				{
 					void M(ITable<Row> t)
 					{
-						ITable<Row> r = t.AsSqlServer().WithNoLock()!;
+						ITable<Row>? r = t.AsSqlServer().WithNoLock()!;
 						r = t;
 					}
 				}
@@ -1965,6 +1965,126 @@ namespace Tests.Analyzers
 				}
 				""",
 				SqlServerRestrictedKey);
+		}
+
+		// In nullable code a `var` local is nullable: the written-out type keeps the `?`, so a later null assignment still
+		// compiles.
+		[Test]
+		public async Task VarLocalWrittenOutInNullableCodeStaysNullable()
+		{
+			await VerifyAsync(
+				"""
+				#nullable enable
+
+				using LinqToDB;
+
+				class Row { }
+
+				class C
+				{
+					void M(ITable<Row> t, ITable<Row>? u)
+					{
+						var r = t.[|TableHint("NOLOCK")|];
+						r = u;
+					}
+				}
+				""",
+				"""
+				#nullable enable
+
+				using LinqToDB;
+				using LinqToDB.DataProvider.SqlServer;
+
+				class Row { }
+
+				class C
+				{
+					void M(ITable<Row> t, ITable<Row>? u)
+					{
+						ITable<Row>? r = t.AsSqlServer().WithNoLock();
+						r = u;
+					}
+				}
+				""",
+				SqlServerRestrictedKey);
+		}
+
+		// A conditional block inside the argument list holds code of another configuration, which a rewrite would drop:
+		// no fix is offered.
+		[Test]
+		public async Task ConditionalBlockInTheArgumentListGetsNoFix()
+		{
+			const string source = """
+				using LinqToDB;
+				using LinqToDB.DataProvider.SqlServer;
+
+				class Row { }
+
+				class C
+				{
+					void M(ITable<Row> t)
+					{
+						var r = t.AsSqlServer().[|TableHint(
+				#if DEBUG
+							"NOLOCK"
+				#else
+							"READPAST"
+				#endif
+							)|];
+					}
+				}
+				""";
+
+			await VerifyAsync(source, source, SqlServerKey, DefineDebug);
+		}
+
+		// A single-line comment above the hint, with `)` right after the hint: `)` goes on the next line, indented as the
+		// hint's line, not to column 0. A `)` on its own line below comment lines keeps its own indentation only.
+		[Test]
+		public async Task CommentLineAboveTheHintKeepsTheCloseParenIndented()
+		{
+			await VerifyAsync(
+				"""
+				using LinqToDB;
+				using LinqToDB.DataProvider.SqlServer;
+
+				class Row { }
+
+				class C
+				{
+					void M(ITable<Row> t)
+					{
+						var r = t.AsSqlServer().[|TableHint(
+							// dirty reads are fine
+							"NOLOCK")|];
+						var s = t.AsSqlServer().[|TableHint("NOLOCK"
+							// dirty reads are fine
+							)|];
+					}
+				}
+				""",
+				"""
+				using LinqToDB;
+				using LinqToDB.DataProvider.SqlServer;
+
+				class Row { }
+
+				class C
+				{
+					void M(ITable<Row> t)
+					{
+						var r = t.AsSqlServer().WithNoLock(// dirty reads are fine
+							);
+						var s = t.AsSqlServer().WithNoLock(// dirty reads are fine
+							);
+					}
+				}
+				""",
+				SqlServerKey,
+				static test =>
+				{
+					test.NumberOfIncrementalIterations = 2;
+				});
 		}
 
 		static void AddGlobalLinqToDBUsing(CSharpCodeFixTest<StringHintAnalyzer, StringHintCodeFixProvider, DefaultVerifier> test)

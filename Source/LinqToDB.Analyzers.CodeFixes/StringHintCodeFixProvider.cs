@@ -4,6 +4,7 @@ using System.Collections.Immutable;
 using System.Composition;
 using System.Globalization;
 using System.Linq;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -219,7 +220,9 @@ namespace LinqToDB.Analyzers.CodeFixes
 			return fixes;
 		}
 
-		// The diagnostic spans the hint call's name and argument list; the invocation ends where the diagnostic does.
+		// The diagnostic spans the hint call's name and argument list; the invocation ends where the diagnostic does. None
+		// when the argument list holds a preprocessor directive: the argument list is dropped, and with it the code of the
+		// configurations not compiled now (#if A "NOLOCK" #else "READPAST" #endif).
 		static InvocationExpressionSyntax? FindInvocation(SyntaxNode root, Diagnostic diagnostic)
 		{
 			var span = diagnostic.Location.SourceSpan;
@@ -229,6 +232,9 @@ namespace LinqToDB.Analyzers.CodeFixes
 			{
 				if (invocation.Span.End != span.End)
 					continue;
+
+				if (invocation.ArgumentList.ContainsDirectives)
+					return null;
 
 				// Extension form (receiver.TableHint("…"), receiver?.TableHint("…")) or static form
 				// (LinqExtensions.TableHint(receiver, "…")).
@@ -334,9 +340,11 @@ namespace LinqToDB.Analyzers.CodeFixes
 			if (!UseNeedsOriginalType(local, declarator, model, cancellationToken))
 				return Plan.Keep;
 
-			var original = model.GetTypeInfo(top, cancellationToken).Type;
+			// The local's own type, not the initializer's: in nullable code a `var` local is nullable, and a later null
+			// assignment needs the `?`.
+			var original = local.Type;
 
-			if (original is null || original.TypeKind == TypeKind.Error || ContainsAnonymousType(original))
+			if (original.TypeKind == TypeKind.Error || ContainsAnonymousType(original))
 				return null;
 
 			return new Plan(type, SyntaxFactory.ParseTypeName(original.ToMinimalDisplayString(model, type.SpanStart)));
@@ -674,7 +682,7 @@ namespace LinqToDB.Analyzers.CodeFixes
 
 				trivia.Add(item);
 
-				// A single-line comment ends its line: `)` goes on the next one, indented as it was.
+				// A single-line comment ends its line: `)` goes on the next one (GetCloseParenIndentation).
 				if (item.IsKind(SyntaxKind.SingleLineCommentTrivia))
 				{
 					var endOfLine = arguments.DescendantTrivia().FirstOrDefault(t => t.IsKind(SyntaxKind.EndOfLineTrivia));
@@ -687,11 +695,58 @@ namespace LinqToDB.Analyzers.CodeFixes
 				return result;
 
 			if (trivia[trivia.Count - 1].IsKind(SyntaxKind.EndOfLineTrivia))
-				trivia.AddRange(arguments.CloseParenToken.LeadingTrivia.Where(t => t.IsKind(SyntaxKind.WhitespaceTrivia)));
+			{
+				var indentation = GetCloseParenIndentation(arguments);
+
+				if (indentation.Length > 0)
+					trivia.Add(SyntaxFactory.Whitespace(indentation));
+			}
 
 			var closeParen = result.ArgumentList.CloseParenToken;
 
 			return result.ReplaceToken(closeParen, closeParen.WithLeadingTrivia(trivia));
+		}
+
+		// The indentation `)` gets on its own line: its own when it starts a line (the whitespace after the last line break,
+		// so comment lines above it add none), else that of the last argument's line (`"NOLOCK")` below a comment line).
+		static string GetCloseParenIndentation(ArgumentListSyntax arguments)
+		{
+			var closeParen = arguments.CloseParenToken;
+			var leading    = closeParen.LeadingTrivia;
+			var previous   = closeParen.GetPreviousToken();
+
+			if (leading.Any(t => t.IsKind(SyntaxKind.EndOfLineTrivia)) || previous.TrailingTrivia.Any(t => t.IsKind(SyntaxKind.EndOfLineTrivia)))
+			{
+				var indentation = new StringBuilder();
+
+				foreach (var item in leading)
+				{
+					if (item.IsKind(SyntaxKind.EndOfLineTrivia))
+						indentation.Clear();
+					else if (item.IsKind(SyntaxKind.WhitespaceTrivia))
+						indentation.Append(item.ToFullString());
+				}
+
+				return indentation.ToString();
+			}
+
+			if (arguments.Arguments.Count == 0)
+				return string.Empty;
+
+			// The text of the argument list up to the last argument: the indentation of the line that argument starts on.
+			var text  = arguments.ToFullString();
+			var end   = arguments.Arguments[arguments.Arguments.Count - 1].SpanStart - arguments.FullSpan.Start;
+			var start = text.LastIndexOfAny(['\r', '\n'], end - 1) + 1;
+
+			if (start == 0)
+				return string.Empty;
+
+			var length = 0;
+
+			while (start + length < end && text[start + length] is ' ' or '\t')
+				length++;
+
+			return text.Substring(start, length);
 		}
 
 		// The new tokens carry plain (not elastic) empty trivia: elastic trivia would let the formatter that runs after
