@@ -2322,6 +2322,75 @@ namespace Tests.Linq
 				.ToList();
 		}
 
+		[Test]
+		public void EnumConditionalEqualInlinedParameter([DataSources] string context, [Values] bool female)
+		{
+			using var db = GetDataContext(context);
+
+			// Inlined, the parameter is evaluated beside the mapped literals 'F' and 'M'.
+			db.InlineParameters = true;
+
+			var gender = female ? Gender.Female : Gender.Male;
+
+			var query = db.Person
+				.Where(p => (p.ID > 2 ? Gender.Female : Gender.Male) == gender);
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void EnumCaseEqualInlinedParameter([DataSources] string context, [Values] Gender gender)
+		{
+			using var db = GetDataContext(context);
+
+			db.InlineParameters = true;
+
+			// Other matches a WHEN, Female the ELSE, Unknown nothing.
+			var query = db.Person
+				.Where(p => (p.ID > 3 ? Gender.Male : p.ID > 2 ? Gender.Other : Gender.Female) == gender);
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void EnumConditionalOverColumnEqualInlinedParameter([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			db.InlineParameters = true;
+
+			var gender = Gender.Female;
+
+			// Only one result is a constant; direct access has to fold 'F' = 'F' as the remote server does.
+			var query = db.Person
+				.Where(p => (p.ID > 2 ? Gender.Female : p.Gender) == gender);
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void EnumConditionalWithValueToSqlConverterEqualParameter([DataSources] string context, [Values] bool inline)
+		{
+			var ms = new MappingSchema();
+
+			// Keeps Gender literals as enum values instead of mapping them to 'M' / 'F'.
+			ms.SetValueToSqlConverter(typeof(Gender), (sb, dt, v) => sb
+				.Append('\'')
+				.Append((Gender)v switch { Gender.Male => "M", Gender.Female => "F", Gender.Unknown => "U", _ => "O" })
+				.Append('\''));
+
+			using var db = GetDataContext(context, ms);
+
+			db.InlineParameters = inline;
+
+			var gender = Gender.Female;
+
+			var query = db.Person
+				.Where(p => (p.ID > 2 ? Gender.Female : Gender.Male) == gender);
+
+			AssertQuery(query);
+		}
+
 		enum ByteMappedToStringEnum : byte
 		{
 			[MapValue("A")] A = 1,
