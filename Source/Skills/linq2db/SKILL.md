@@ -75,7 +75,8 @@ description: Guidance for LINQ to DB (linq2db), the .NET LINQ-to-SQL library, ma
   `new { name }`.
   [raw-sql.md](references/raw-sql.md)
 - .NET methods as SQL: `[ExpressionMethod]`, `[Sql.Expression]`. [sql-extensions.md](references/sql-extensions.md)
-- Interceptors: on async calls `CommandInterceptor` and `ConnectionInterceptor` run only their `...Async` overrides.
+- Interceptors: on async calls `CommandInterceptor` and `ConnectionInterceptor` run their `...Async` overrides, not the
+  sync ones (`CommandInitialized` runs for both).
   [interceptors.md](references/interceptors.md)
 - Query and table hints, typed and text. [hints.md](references/hints.md)
 - APIs added in 6.4 and later (window functions, eager-load strategies and transaction, keyed filters, `Upsert`,
