@@ -6,6 +6,7 @@ using JetBrains.Annotations;
 
 using LinqToDB;
 using LinqToDB.Data;
+using LinqToDB.Internal.Common;
 using LinqToDB.Mapping;
 
 using NUnit.Framework;
@@ -483,10 +484,8 @@ namespace Tests.Mapping
 
 		// An association declared on a derived type joins on that type's discriminator, which only the handle's
 		// schema knows here.
-		[ActiveIssue(Configuration = TestProvName.AllAccess, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1, null]{1}but was",
+		[ActiveIssue(Configuration = TestProvName.AllNativeAccess, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1, null]{1}but was",
 			Details = "no-issue: Access filters the outer row on an ON predicate that references only the outer side of a LEFT JOIN; the generated SQL keeps it in ON.")]
-		[ActiveIssue(6148, Configuration = TestProvName.AllYdb, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1, null]{1}but was",
-			Details = "OptimizeJoinConditions moves the LEFT JOIN's outer-only discriminator predicate from ON to WHERE.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5951")]
 		public void DerivedAssociationFollowsHandleSchema([DataSources] string context)
 		{
@@ -1207,6 +1206,29 @@ namespace Tests.Mapping
 				.ToList()
 				.Select(c => c.Parent?.ParentID)
 				.ShouldBe(expected);
+		}
+
+		// the direct contexts of the matrix are the control: they restore the very same schema and id
+		[ActiveIssue(6270, SkipForNonLinqService = true, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be same as{0}LinqToDB.Mapping.MappingSchema{1}but was", Details = "A remote context does not restore its MappingSchema after a UseMappingSchema scope; measured on SQLite.Classic and SQLite.MS remote")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6270")]
+		public void UseMappingSchemaScopeRestoresSchemaAndConfigurationId([IncludeDataSources(true, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var schemaBefore = db.MappingSchema;
+			var idBefore     = ((IConfigurationID)db).ConfigurationID;
+
+			using (db.UseMappingSchema(new MappingSchema()))
+			{
+			}
+
+			db
+				.MappingSchema
+				.ShouldBeSameAs(schemaBefore);
+
+			((IConfigurationID)db)
+				.ConfigurationID
+				.ShouldBe(idBefore);
 		}
 	}
 }

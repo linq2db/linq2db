@@ -1178,6 +1178,7 @@ namespace Tests.Linq
 			public User? User { get; set; }
 		}
 
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = "each equality predicate argument must depend on exactly one JOIN input")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/1614")]
 		public void LoadWithQueryExpressionAssociation([DataSources(TestProvName.AllNativeAccess)] string context)
 		{

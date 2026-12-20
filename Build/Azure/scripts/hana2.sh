@@ -1,5 +1,8 @@
 #!/bin/bash
 
+. "$(dirname "$0")/docker-pull.sh"
+
+pull_image saplabs/hanaexpress:latest
 docker run -h hxehost -d --name hana2 -p 39017:39017 saplabs/hanaexpress:latest --agree-to-sap-license --passwords-url file:///hana/password.json
 #echo Generate password file
 cat <<-EOJSON > hana_password.json
