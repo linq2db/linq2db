@@ -2368,6 +2368,46 @@ namespace Tests.Linq
 		}
 
 		[Test]
+		public void EnumCaseOverNullableConditionEqualInlinedParameter([DataSources] string context, [Values] Gender gender)
+		{
+			using var db = GetDataContext(context);
+
+			db.InlineParameters = true;
+
+			// Value1 is NULL for two parents: no WHEN matches them, so they take the ELSE.
+			var query = db.Parent
+				.Where(p => (p.Value1 > 4 ? Gender.Male : p.Value1 > 2 ? Gender.Other : Gender.Female) == gender);
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void EnumCaseOverNullableConditionInsideNot([DataSources] string context, [Values] Gender gender)
+		{
+			using var db = GetDataContext(context);
+
+			db.InlineParameters = true;
+
+			var query = db.Parent
+				.Where(p => !((p.Value1 > 4 ? Gender.Male : p.Value1 > 2 ? Gender.Other : Gender.Female) == gender && p.ParentID > 0));
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void EnumCaseWithNullResultNotEqualInlinedParameter([DataSources] string context, [Values] Gender gender)
+		{
+			using var db = GetDataContext(context);
+
+			db.InlineParameters = true;
+
+			var query = db.Parent
+				.Where(p => (p.ParentID > 4 ? Gender.Male : p.ParentID > 2 ? Gender.Other : (Gender?)null) != gender);
+
+			AssertQuery(query);
+		}
+
+		[Test]
 		public void EnumConditionalOverColumnEqualInlinedParameter([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
