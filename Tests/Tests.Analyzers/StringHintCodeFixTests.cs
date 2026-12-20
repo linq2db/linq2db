@@ -2608,6 +2608,395 @@ namespace Tests.Analyzers
 				SqlServerRestrictedKey);
 		}
 
+		// Inside namespace App a namespace or type App.LinqToDB hides the global LinqToDB, so a using placed there would
+		// name App.LinqToDB.DataProvider…: the new using goes to the top of the file instead.
+		[TestCase("namespace App.LinqToDB { class Marker { } }")]
+		[TestCase("namespace App { class LinqToDB { } }")]
+		public async Task NewUsingWhoseNameIsHiddenInsideTheNamespaceGoesToTheTop(string hiding)
+		{
+			await VerifyAsync(
+				$$"""
+				namespace App
+				{
+					using global::LinqToDB;
+
+					class Row { }
+
+					class C
+					{
+						void M(ITable<Row> t)
+						{
+							var r = t.[|TableHint("NOLOCK")|];
+						}
+					}
+				}
+
+				{{hiding}}
+				""",
+				$$"""
+				using LinqToDB.DataProvider.SqlServer;
+
+				namespace App
+				{
+					using global::LinqToDB;
+
+					class Row { }
+
+					class C
+					{
+						void M(ITable<Row> t)
+						{
+							var r = t.AsSqlServer().WithNoLock();
+						}
+					}
+				}
+
+				{{hiding}}
+				""",
+				SqlServerRestrictedKey);
+		}
+
+		// Fix-All over calls in a namespace and in one nested in it, both with usings: the outer namespace's using covers
+		// the inner one, which gets none.
+		[Test]
+		public async Task FixAllAddsNoUsingToANamespaceInsideOneThatGetsIt()
+		{
+			// One fix at a time cannot know about the next one: fixing the inner call first gives the inner namespace its
+			// own using.
+			const string batchFixed = """
+				namespace Outer
+				{
+					using LinqToDB;
+					using LinqToDB.DataProvider.SqlServer;
+
+					public class Row { }
+
+					namespace Inner
+					{
+						using System;
+
+						class C
+						{
+							void M(ITable<Row> t)
+							{
+								var r = t.AsSqlServer().WithNoLock();
+							}
+						}
+					}
+
+					class D
+					{
+						void M(ITable<Row> t)
+						{
+							var r = t.AsSqlServer().WithNoLock();
+						}
+					}
+				}
+				""";
+
+			await VerifyAsync(
+				"""
+				namespace Outer
+				{
+					using LinqToDB;
+
+					public class Row { }
+
+					namespace Inner
+					{
+						using System;
+
+						class C
+						{
+							void M(ITable<Row> t)
+							{
+								var r = t.[|TableHint("NOLOCK")|];
+							}
+						}
+					}
+
+					class D
+					{
+						void M(ITable<Row> t)
+						{
+							var r = t.[|TableHint("NOLOCK")|];
+						}
+					}
+				}
+				""",
+				"""
+				namespace Outer
+				{
+					using LinqToDB;
+					using LinqToDB.DataProvider.SqlServer;
+
+					public class Row { }
+
+					namespace Inner
+					{
+						using System;
+						using LinqToDB.DataProvider.SqlServer;
+
+						class C
+						{
+							void M(ITable<Row> t)
+							{
+								var r = t.AsSqlServer().WithNoLock();
+							}
+						}
+					}
+
+					class D
+					{
+						void M(ITable<Row> t)
+						{
+							var r = t.AsSqlServer().WithNoLock();
+						}
+					}
+				}
+				""",
+				SqlServerRestrictedKey,
+				static test =>
+				{
+					test.BatchFixedCode = batchFixed;
+				});
+		}
+
+		// Fix-All over a call in a namespace with usings and one in a namespace without: the using at the top of the file,
+		// which the second call needs, covers the first namespace too.
+		[Test]
+		public async Task FixAllAddsNoUsingToANamespaceWhenTheTopOfTheFileGetsIt()
+		{
+			// One fix at a time cannot know about the next one: fixing the call in A first gives A its own using.
+			const string batchFixed = """
+				using LinqToDB.DataProvider.SqlServer;
+
+				namespace A
+				{
+					using LinqToDB;
+
+					public class Row { }
+
+					class C
+					{
+						void M(ITable<Row> t)
+						{
+							var r = t.AsSqlServer().WithNoLock();
+						}
+					}
+				}
+
+				namespace B
+				{
+					class D
+					{
+						void M(LinqToDB.ITable<A.Row> t)
+						{
+							var r = t.AsSqlServer().WithNoLock();
+						}
+					}
+				}
+				""";
+
+			await VerifyAsync(
+				"""
+				namespace A
+				{
+					using LinqToDB;
+
+					public class Row { }
+
+					class C
+					{
+						void M(ITable<Row> t)
+						{
+							var r = t.[|TableHint("NOLOCK")|];
+						}
+					}
+				}
+
+				namespace B
+				{
+					class D
+					{
+						void M(LinqToDB.ITable<A.Row> t)
+						{
+							var r = LinqToDB.LinqExtensions.[|TableHint(t, "NOLOCK")|];
+						}
+					}
+				}
+				""",
+				"""
+				using LinqToDB.DataProvider.SqlServer;
+
+				namespace A
+				{
+					using LinqToDB;
+					using LinqToDB.DataProvider.SqlServer;
+
+					public class Row { }
+
+					class C
+					{
+						void M(ITable<Row> t)
+						{
+							var r = t.AsSqlServer().WithNoLock();
+						}
+					}
+				}
+
+				namespace B
+				{
+					class D
+					{
+						void M(LinqToDB.ITable<A.Row> t)
+						{
+							var r = t.AsSqlServer().WithNoLock();
+						}
+					}
+				}
+				""",
+				SqlServerRestrictedKey,
+				static test =>
+				{
+					test.BatchFixedCode = batchFixed;
+				});
+		}
+
+		// Global usings at the top of the file do not count: the ordinary ones are inside the namespace, so the new one
+		// goes there.
+		[Test]
+		public async Task NewUsingJoinsTheNamespacesUsingsBelowGlobalUsings()
+		{
+			await VerifyAsync(
+				"""
+				global using System.Collections.Generic;
+
+				namespace App
+				{
+					using LinqToDB;
+
+					class Row { }
+
+					class C
+					{
+						void M(ITable<Row> t)
+						{
+							var r = t.[|TableHint("NOLOCK")|];
+						}
+					}
+				}
+				""",
+				"""
+				global using System.Collections.Generic;
+
+				namespace App
+				{
+					using LinqToDB;
+					using LinqToDB.DataProvider.SqlServer;
+
+					class Row { }
+
+					class C
+					{
+						void M(ITable<Row> t)
+						{
+							var r = t.AsSqlServer().WithNoLock();
+						}
+					}
+				}
+				""",
+				SqlServerRestrictedKey);
+		}
+
+		// Usings on one line with the code: the new one joins them on that line.
+		[Test]
+		public async Task NewUsingJoinsUsingsOnOneLineWithTheCode()
+		{
+			await VerifyAsync(
+				"""
+				namespace App { using LinqToDB; class Row { } class C { void M(ITable<Row> t) { var r = t.[|TableHint("NOLOCK")|]; } } }
+				""",
+				"""
+				namespace App { using LinqToDB; using LinqToDB.DataProvider.SqlServer; class Row { } class C { void M(ITable<Row> t) { var r = t.AsSqlServer().WithNoLock(); } } }
+				""",
+				SqlServerRestrictedKey);
+		}
+
+		// A hint call in parentheses as the static form's receiver: both calls are fixed.
+		[Test]
+		public async Task HintCallInParenthesesAsTheStaticFormsReceiverIsFixed()
+		{
+			await VerifyAsync(
+				"""
+				using LinqToDB;
+				using LinqToDB.DataProvider.SqlServer;
+
+				class Row { }
+
+				class C
+				{
+					void M(ITable<Row> t)
+					{
+						var r = LinqExtensions.[|TableHint((t.[|TableHint("NOLOCK")|]), "READPAST")|];
+					}
+				}
+				""",
+				"""
+				using LinqToDB;
+				using LinqToDB.DataProvider.SqlServer;
+
+				class Row { }
+
+				class C
+				{
+					void M(ITable<Row> t)
+					{
+						var r = (t.AsSqlServer().WithNoLock()).AsSqlServer().WithReadPast();
+					}
+				}
+				""",
+				SqlServerRestrictedKey);
+		}
+
+		// A null-forgiving receiver needs no parentheses in front of the new call.
+		[Test]
+		public async Task StaticFormWithANullForgivingReceiver()
+		{
+			await VerifyAsync(
+				"""
+				#nullable enable
+				using LinqToDB;
+				using LinqToDB.DataProvider.SqlServer;
+
+				class Row { }
+
+				class C
+				{
+					void M(ITable<Row>? t)
+					{
+						var r = LinqExtensions.[|TableHint(t!, "NOLOCK")|];
+					}
+				}
+				""",
+				"""
+				#nullable enable
+				using LinqToDB;
+				using LinqToDB.DataProvider.SqlServer;
+
+				class Row { }
+
+				class C
+				{
+					void M(ITable<Row>? t)
+					{
+						var r = t!.AsSqlServer().WithNoLock();
+					}
+				}
+				""",
+				SqlServerRestrictedKey);
+		}
+
 		static void AddGlobalLinqToDBUsing(CSharpCodeFixTest<StringHintAnalyzer, StringHintCodeFixProvider, DefaultVerifier> test)
 		{
 			test.TestState.Sources.Add(("/0/GlobalUsings.cs", "global using LinqToDB;"));

@@ -279,28 +279,53 @@ namespace LinqToDB.Analyzers.CodeFixes
 				if (item.Plan.VarType is { } varType && item.Plan.ExplicitType is { } explicitType)
 					retypes[varType] = explicitType;
 
-			// Where the file keeps its usings inside namespaces (none at the top), a new one joins those of the nearest
-			// namespace around the call that has some, as StyleCop (SA1200) and csharp_using_directive_placement =
-			// inside_namespace (IDE0065) want them. The declaration is found again in the rewritten tree by its annotation.
-			var namespaces = new Dictionary<SyntaxNode, SyntaxAnnotation>();
-			var containers = new Dictionary<Item, SyntaxAnnotation>();
+			// The usings to add, each with the namespace declaration whose usings it joins (null: the compilation unit's),
+			// decided on the original tree. Where the file keeps its ordinary usings inside namespaces (at the top at most
+			// global ones), a new one joins those of the nearest namespace around the call that has some, as StyleCop
+			// (SA1200) and csharp_using_directive_placement = inside_namespace (IDE0065) want them. Not where the name's
+			// first segment means something else there (a namespace or type App.LinqToDB hides the global LinqToDB inside
+			// namespace App): then it goes to the top of the file, where it means the global one.
+			var hasOrdinaryUsings = root is CompilationUnitSyntax { Usings: var unitUsings } && unitUsings.Any(u => u.GlobalKeyword == default);
+			var planned           = new List<(string Namespace, BaseNamespaceDeclarationSyntax? Declaration)>();
 
-			if (root is CompilationUnitSyntax { Usings.Count: 0 })
+			foreach (var item in items)
 			{
-				foreach (var item in items)
+				var position = item.Invocation.SpanStart;
+
+				foreach (var ns in item.Fix.AsQueryable ? new[] { item.Fix.Namespace, SystemLinqNamespace } : new[] { item.Fix.Namespace })
 				{
-					if (item.Invocation.Ancestors().OfType<BaseNamespaceDeclarationSyntax>().FirstOrDefault(n => n.Usings.Count > 0) is not { } declaration)
+					if (IsImported(model, position, ns))
 						continue;
 
-					if (!namespaces.TryGetValue(declaration, out var annotation))
-					{
-						annotation = new SyntaxAnnotation();
-						namespaces.Add(declaration, annotation);
-					}
+					BaseNamespaceDeclarationSyntax? declaration = null;
+					var firstSegment = model.LookupNamespacesAndTypes(position, name: GetGroup(ns));
 
-					containers.Add(item, annotation);
+					if (!hasOrdinaryUsings && firstSegment.Length == 1 && firstSegment[0] is INamespaceSymbol { ContainingNamespace.IsGlobalNamespace: true })
+						declaration = item.Invocation.Ancestors().OfType<BaseNamespaceDeclarationSyntax>().FirstOrDefault(n => n.Usings.Count > 0);
+
+					planned.Add((ns, declaration));
 				}
 			}
+
+			// Outer scopes first: a using added there (one Fix-All adds several) covers the namespaces inside it, which then
+			// get none.
+			var usings = new List<(string Namespace, BaseNamespaceDeclarationSyntax? Declaration)>();
+
+			foreach (var candidate in planned.OrderBy(p => p.Declaration?.Ancestors().Count() ?? -1))
+			{
+				if (usings.Exists(u => string.Equals(u.Namespace, candidate.Namespace, StringComparison.Ordinal)
+					&& (u.Declaration is null || candidate.Declaration?.AncestorsAndSelf().Contains(u.Declaration) == true)))
+					continue;
+
+				usings.Add(candidate);
+			}
+
+			// The declarations are found again in the rewritten tree by their annotations.
+			var namespaces = new Dictionary<SyntaxNode, SyntaxAnnotation>();
+
+			foreach (var (_, declaration) in usings)
+				if (declaration is not null && !namespaces.ContainsKey(declaration))
+					namespaces.Add(declaration, new SyntaxAnnotation());
 
 			var newRoot = root.ReplaceNodes(
 				byInvocation.Keys.Concat(retypes.Keys).Concat(namespaces.Keys),
@@ -321,18 +346,17 @@ namespace LinqToDB.Analyzers.CodeFixes
 
 			if (newRoot is CompilationUnitSyntax unit)
 			{
-				// Namespace and container (null for the compilation unit): one using per container.
-				var added = new HashSet<(string, SyntaxAnnotation?)>();
-
-				foreach (var item in items)
+				foreach (var (ns, declaration) in usings)
 				{
-					var position  = item.Invocation.SpanStart;
-					var container = containers.TryGetValue(item, out var annotation) ? annotation : null;
+					if (declaration is null)
+					{
+						unit = (CompilationUnitSyntax)AddUsing(unit, ns);
+						continue;
+					}
 
-					unit = AddUsingIfMissing(unit, container, model, position, item.Fix.Namespace, added);
+					var annotated = unit.GetAnnotatedNodes(namespaces[declaration]).First();
 
-					if (item.Fix.AsQueryable)
-						unit = AddUsingIfMissing(unit, container, model, position, SystemLinqNamespace, added);
+					unit = unit.ReplaceNode(annotated, AddUsing(annotated, ns));
 				}
 
 				newRoot = unit;
@@ -568,9 +592,22 @@ namespace LinqToDB.Analyzers.CodeFixes
 			return IsMethodTypeParameter(type);
 		}
 
+		// An argument in parentheses (Wrap((t.TableHint("NOLOCK")))) binds to no operation of its own: the argument
+		// operation's syntax is the value inside them, so the operation is found from there, climbing through its implicit
+		// conversion.
 		static IParameterSymbol? GetParameter(ArgumentSyntax argument, SemanticModel model, CancellationToken cancellationToken)
 		{
-			return model.GetOperation(argument, cancellationToken) is IArgumentOperation { Parameter: { } parameter } ? parameter : null;
+			var value = argument.Expression;
+
+			while (value is ParenthesizedExpressionSyntax parenthesized)
+				value = parenthesized.Expression;
+
+			var operation = model.GetOperation(argument, cancellationToken) ?? model.GetOperation(value, cancellationToken);
+
+			while (operation is not null and not IArgumentOperation && operation.Parent?.Syntax is { } parent && argument.Span.Contains(parent.Span))
+				operation = operation.Parent;
+
+			return operation is IArgumentOperation { Parameter: { } parameter } ? parameter : null;
 		}
 
 		static bool IsMethodTypeParameter(ITypeSymbol type)
@@ -708,7 +745,8 @@ namespace LinqToDB.Analyzers.CodeFixes
 				var receiver = current.ArgumentList.Arguments[index].Expression;
 				var result   = receiver.WithoutTrivia();
 
-				if (result is not (IdentifierNameSyntax or MemberAccessExpressionSyntax or InvocationExpressionSyntax or ElementAccessExpressionSyntax or ThisExpressionSyntax or ParenthesizedExpressionSyntax))
+				if (result is not (IdentifierNameSyntax or MemberAccessExpressionSyntax or InvocationExpressionSyntax or ElementAccessExpressionSyntax or ThisExpressionSyntax or ParenthesizedExpressionSyntax)
+					&& !result.IsKind(SyntaxKind.SuppressNullableWarningExpression))
 					result = SyntaxFactory.ParenthesizedExpression(result);
 
 				foreach (var name in names)
@@ -822,22 +860,6 @@ namespace LinqToDB.Analyzers.CodeFixes
 				SyntaxFactory.Token(SyntaxTriviaList.Empty, SyntaxKind.CloseParenToken, SyntaxTriviaList.Empty));
 		}
 
-		// `container` names the namespace declaration whose usings the new one joins; null for the compilation unit.
-		static CompilationUnitSyntax AddUsingIfMissing(CompilationUnitSyntax unit, SyntaxAnnotation? container, SemanticModel model, int position, string ns, HashSet<(string, SyntaxAnnotation?)> added)
-		{
-			if (added.Contains((ns, container)) || IsImported(model, position, ns))
-				return unit;
-
-			added.Add((ns, container));
-
-			if (container is null)
-				return (CompilationUnitSyntax)AddUsing(unit, ns);
-
-			var declaration = unit.GetAnnotatedNodes(container).First();
-
-			return unit.ReplaceNode(declaration, AddUsing(declaration, ns));
-		}
-
 		// Adds the using to the usings of `container`, a compilation unit or a namespace declaration that has some.
 		static SyntaxNode AddUsing(SyntaxNode container, string ns)
 		{
@@ -881,6 +903,11 @@ namespace LinqToDB.Analyzers.CodeFixes
 					start--;
 
 				indentation = SyntaxFactory.TriviaList(leading.Skip(start));
+
+				// Usings on one line with the code (namespace App { using LinqToDB; class C … }): a space, not a line break,
+				// after the new one, which would move the code after it to the start of the next line.
+				if (!usings[usings.Count - 1].GetTrailingTrivia().Any(t => t.IsKind(SyntaxKind.EndOfLineTrivia)))
+					directive = directive.WithSemicolonToken(directive.SemicolonToken.WithTrailingTrivia(SyntaxFactory.Space));
 			}
 
 			directive = directive.WithLeadingTrivia(indentation);
