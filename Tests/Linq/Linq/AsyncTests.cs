@@ -254,6 +254,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
+		[NoBaselines("SQL is captured only when the pool already holds an open connection")]
 		public async Task CancellableAsyncEnumerableTest([DataSources] string context)
 		{
 			using var cts = new CancellationTokenSource();

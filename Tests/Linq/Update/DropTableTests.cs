@@ -280,6 +280,7 @@ namespace Tests.xUpdate
 		}
 
 		[Test]
+		[NoBaselines("SQL is captured only when the pool already holds an open connection")]
 		public async Task DropAsync_Canceled([DataSources] string context, [Values] bool throwIfNotExists)
 		{
 			await using var db = GetDataContext(context);
