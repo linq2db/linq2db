@@ -78,8 +78,7 @@ namespace Tests
 		}
 
 		/// <summary>
-		/// Returns the cached query info the query ran with, without executing it. Its <see cref="QueryInfo.Context"/>
-		/// holds the built commands once they are cached for reuse. Throws when the query is not in the query cache,
+		/// Returns the cached query info the query ran with, without executing it. Throws when the query is not in the query cache,
 		/// so a test using it must have executed the query and must keep it from being evicted (<c>[QueryCacheTest]</c>).
 		/// </summary>
 		public static QueryInfo GetQueryInfo<T>(this IQueryable<T> query)
@@ -90,8 +89,7 @@ namespace Tests
 		}
 
 		/// <summary>
-		/// Returns the cached query info <paramref name="executeBody"/> ran with, without executing it. Its
-		/// <see cref="QueryInfo.Context"/> holds the built commands once they are cached for reuse. Throws when the
+		/// Returns the cached query info <paramref name="executeBody"/> ran with, without executing it. Throws when the
 		/// query is not in the query cache, so a test using it must have executed the query and must keep it from
 		/// being evicted (<c>[QueryCacheTest]</c>).
 		/// </summary>

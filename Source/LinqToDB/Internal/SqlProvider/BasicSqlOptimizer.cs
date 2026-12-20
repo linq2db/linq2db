@@ -2191,7 +2191,7 @@ namespace LinqToDB.Internal.SqlProvider
 					if (takeValue.ElementType != QueryElementType.SqlValue && takeValue.CanBeEvaluated(true))
 						return true;
 				}
-				// ConvertSkipTake renders a parameter or a constant as is; anything else is evaluated per execution
+				// ResolveSkipTakeValues renders a parameter or a constant as is; anything else is evaluated per execution
 				else if (takeValue.ElementType is not QueryElementType.SqlParameter and not QueryElementType.SqlValue)
 					return true;
 

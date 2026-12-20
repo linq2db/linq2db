@@ -1682,8 +1682,8 @@ namespace Tests.Linq
 		}
 
 		// The count is read when the query runs: re-running the same query after the value it reads has
-		// changed, including to and from zero, must use the new value. The runs must reuse the query (and its
-		// commands, when they are cached), so a fresh build cannot hide a stale SQL text.
+		// changed, including to and from zero, must use the new value. The runs must reuse the query, so a
+		// fresh build cannot hide a stale SQL text.
 		[Test, QueryCacheTest]
 		public void TakeSkipFollowChangedValue([DataSources] string context, [Values] bool parameterizeTakeSkip, [Values] bool inlineParameters)
 		{
@@ -1803,9 +1803,9 @@ namespace Tests.Linq
 		}
 
 		// A compiled query returns the built query memoised on its IQueryable, so for the queries returning a
-		// sequence the second invocation must return the same built query with the same cached commands, as
-		// ConstantTakeSkipReusesCommand checks for the LINQ form (none when the count is rendered per
-		// execution). The queries returning an element check results only.
+		// sequence the second invocation must return the same built query. First and the queries with a literal
+		// lambda count must also not render their command again, as ConstantTakeSkipReusesCommand checks for the
+		// LINQ form.
 		[Test]
 		public void CompiledTakeSkip([DataSources] string context, [Values] bool parameterizeTakeSkip, [Values] bool inlineParameters)
 		{
