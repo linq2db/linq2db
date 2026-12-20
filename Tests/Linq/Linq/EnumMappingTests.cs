@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Runtime.InteropServices;
@@ -2763,6 +2764,553 @@ namespace Tests.Linq
 			Assert.That(() => query.ToList(), Throws.TypeOf<LinqToDBConvertException>().With.Message.Contains("Cannot convert value '1: System.Int32' to type 'Tests.Linq.EnumMappingTests+ApiGender'"));
 		}
 
+		public enum OtherTypeShape
+		{
+			StringLiteral,
+			StringLiteralAsObject,
+			IntLiteral,
+			StringValue,
+			IntValue,
+			StringMirrored,
+			IntMirrored,
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]
+		public void RegisteredEnumEqualsTypedValueOfOtherTypeThrows([DataSources] string context, [Values] OtherTypeShape shape, [Values] bool projected)
+		{
+			using var db = GetDataContext(context, CreateApiGenderSchema());
+
+			var str = "F";
+			var num = 1;
+
+			var direct = db.Person;
+			var cast   = db.Person
+				.Select(p => new { p.ID, Gender = (ApiGender)p.Gender });
+
+			// ApiGender.Equals(object) is false in C# for a string or a number, whatever static type the value has.
+			var query = (shape, projected) switch
+			{
+				(OtherTypeShape.StringLiteral,         false) => direct
+					.Where(p => ((ApiGender)p.Gender).Equals("F"))
+					.Select(p => p.ID),
+				(OtherTypeShape.StringLiteralAsObject, false) => direct
+					.Where(p => ((ApiGender)p.Gender).Equals((object)"F"))
+					.Select(p => p.ID),
+				(OtherTypeShape.IntLiteral,            false) => direct
+					.Where(p => ((ApiGender)p.Gender).Equals(1))
+					.Select(p => p.ID),
+				(OtherTypeShape.StringValue,           false) => direct
+					.Where(p => ((ApiGender)p.Gender).Equals(str))
+					.Select(p => p.ID),
+				(OtherTypeShape.IntValue,              false) => direct
+					.Where(p => ((ApiGender)p.Gender).Equals(num))
+					.Select(p => p.ID),
+				(OtherTypeShape.StringMirrored,        false) => direct
+					.Where(p => str.Equals((object)(ApiGender)p.Gender))
+					.Select(p => p.ID),
+				(OtherTypeShape.IntMirrored,           false) => direct
+					.Where(p => num.Equals((object)(ApiGender)p.Gender))
+					.Select(p => p.ID),
+				(OtherTypeShape.StringLiteral,         true)  => cast
+					.Where(p => p.Gender.Equals("F"))
+					.Select(p => p.ID),
+				(OtherTypeShape.StringLiteralAsObject, true)  => cast
+					.Where(p => p.Gender.Equals((object)"F"))
+					.Select(p => p.ID),
+				(OtherTypeShape.IntLiteral,            true)  => cast
+					.Where(p => p.Gender.Equals(1))
+					.Select(p => p.ID),
+				(OtherTypeShape.StringValue,           true)  => cast
+					.Where(p => p.Gender.Equals(str))
+					.Select(p => p.ID),
+				(OtherTypeShape.IntValue,              true)  => cast
+					.Where(p => p.Gender.Equals(num))
+					.Select(p => p.ID),
+				(OtherTypeShape.StringMirrored,        true)  => cast
+					.Where(p => str.Equals((object)p.Gender))
+					.Select(p => p.ID),
+				_                                             => cast
+					.Where(p => num.Equals((object)p.Gender))
+					.Select(p => p.ID),
+			};
+
+			Assert.That(() => query.ToList(), Throws.TypeOf<LinqToDBConvertException>().With.Message.Contains("to type 'Tests.Linq.EnumMappingTests+ApiGender'"));
+		}
+
+		public enum TypedEqualsShape
+		{
+			Direct,
+			DirectConstant,
+			Mirrored,
+			Projected,
+			ProjectedMirrored,
+			ColumnLess,
+			ColumnLessMirrored,
+			Nullable,
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]
+		public void RegisteredEnumEqualsTypedValue([DataSources] string context, [Values] TypedEqualsShape shape)
+		{
+			using var db = GetDataContext(context, CreateApiGenderSchema());
+
+			var        api      = ApiGender.Female;
+			ApiGender? nullable = ApiGender.Female;
+
+			var persons = db.Person;
+			var cast    = db.Person
+				.Select(p => new { p.ID, Gender = (ApiGender)p.Gender });
+
+			// The compiler boxes the value for Equals(object); it compares as == does.
+			var query = shape switch
+			{
+				TypedEqualsShape.Direct             => persons
+					.Where(p => ((ApiGender)p.Gender).Equals(api))
+					.Select(p => p.ID),
+				TypedEqualsShape.DirectConstant     => persons
+					.Where(p => ((ApiGender)p.Gender).Equals(ApiGender.Female))
+					.Select(p => p.ID),
+				TypedEqualsShape.Mirrored           => persons
+					.Where(p => api.Equals((ApiGender)p.Gender))
+					.Select(p => p.ID),
+				TypedEqualsShape.Projected          => cast
+					.Where(p => p.Gender.Equals(api))
+					.Select(p => p.ID),
+				TypedEqualsShape.ProjectedMirrored  => cast
+					.Where(p => api.Equals(p.Gender))
+					.Select(p => p.ID),
+				TypedEqualsShape.ColumnLess         => persons
+					.Where(p => ((ApiGender)(p.ID > 2 ? Gender.Male : Gender.Female)).Equals(api))
+					.Select(p => p.ID),
+				TypedEqualsShape.ColumnLessMirrored => persons
+					.Where(p => api.Equals((ApiGender)(p.ID > 2 ? Gender.Male : Gender.Female)))
+					.Select(p => p.ID),
+				_                                   => persons
+					.Where(p => ((ApiGender)p.Gender).Equals(nullable))
+					.Select(p => p.ID),
+			};
+
+			AssertQuery(query);
+		}
+
+		enum ByteApiGender : byte
+		{
+			Male,
+			Female,
+			Unknown,
+			Other,
+		}
+
+		public enum ByteEnumShape
+		{
+			Compare,
+			EqualsTyped,
+			EqualsBoxed,
+			List,
+			InlineList,
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]
+		public void RegisteredByteEnumComparedWithIntEnumColumn([DataSources] string context, [Values] ByteEnumShape shape, [Values] bool projected)
+		{
+			var ms = new MappingSchema();
+
+			ms.SetDefaultFromEnumType(typeof(ByteApiGender), typeof(Gender));
+
+			using var db = GetDataContext(context, ms);
+
+			var    api   = ByteApiGender.Female;
+			object boxed = ByteApiGender.Female;
+			var    list  = new[] { ByteApiGender.Female };
+
+			var persons = db.Person;
+			var cast    = db.Person
+				.Select(p => new { p.ID, Gender = (ByteApiGender)p.Gender });
+
+			// The two enums have different underlying types, so the cast also changes the number type.
+			var query = (shape, projected) switch
+			{
+				(ByteEnumShape.Compare,     false) => persons
+					.Where(p => (ByteApiGender)p.Gender == api)
+					.Select(p => p.ID),
+				(ByteEnumShape.EqualsTyped, false) => persons
+					.Where(p => ((ByteApiGender)p.Gender).Equals(api))
+					.Select(p => p.ID),
+				(ByteEnumShape.EqualsBoxed, false) => persons
+					.Where(p => ((ByteApiGender)p.Gender).Equals(boxed))
+					.Select(p => p.ID),
+				(ByteEnumShape.List,        false) => persons
+					.Where(p => list.Contains((ByteApiGender)p.Gender))
+					.Select(p => p.ID),
+				(ByteEnumShape.InlineList,  false) => persons
+					.Where(p => new[] { api }.Contains((ByteApiGender)p.Gender))
+					.Select(p => p.ID),
+				(ByteEnumShape.Compare,     true)  => cast
+					.Where(p => p.Gender == api)
+					.Select(p => p.ID),
+				(ByteEnumShape.EqualsTyped, true)  => cast
+					.Where(p => p.Gender.Equals(api))
+					.Select(p => p.ID),
+				(ByteEnumShape.EqualsBoxed, true)  => cast
+					.Where(p => p.Gender.Equals(boxed))
+					.Select(p => p.ID),
+				(ByteEnumShape.List,        true)  => cast
+					.Where(p => list.Contains(p.Gender))
+					.Select(p => p.ID),
+				_                                  => cast
+					.Where(p => new[] { api }.Contains(p.Gender))
+					.Select(p => p.ID),
+			};
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]
+		public void ProjectedColumnLessEnumCastJoinThrows([DataSources] string context)
+		{
+			using var db = GetDataContext(context, CreateApiGenderSchema());
+
+			var cast = db.Person
+				.Select(p => new { p.ID, Gender = (ApiGender)(p.ID > 2 ? Gender.Male : Gender.Female) });
+
+			// Both keys hold Gender's mapped values, but a key cannot see its partner: refused as for a client value.
+			var query =
+				from l in cast
+				join r in cast on l.Gender equals r.Gender
+				select new { LeftId = l.ID, RightId = r.ID };
+
+			Assert.That(() => query.ToList(), Throws.TypeOf<LinqToDBException>());
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]
+		public void ProjectedColumnLessEnumCastThrows([DataSources] string context, [Values] bool list)
+		{
+			using var db = GetDataContext(context, CreateApiGenderSchema());
+
+			var api  = ApiGender.Female;
+			var apis = new[] { ApiGender.Female };
+
+			var cast = db.Person
+				.Select(p => new { p.ID, Gender = (ApiGender)(p.ID > 2 ? Gender.Male : Gender.Female) });
+
+			// Read through the projection, neither side names a column whose mapping the value could take.
+			var query = list
+				? cast
+					.Where(p => apis.Contains(p.Gender))
+					.Select(p => p.ID)
+				: cast
+					.Where(p => p.Gender == api)
+					.Select(p => p.ID);
+
+			Assert.That(() => query.ToList(), Throws.TypeOf<LinqToDBException>());
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]
+		public void DirectEnumCastComparedWithConvertedValueMarker([DataSources] string context, [Values] bool constant, [Values] bool inList, [Values] bool narrowed)
+		{
+			using var db = GetDataContext(context, CreateApiGenderSchema());
+
+			ApiGender? nullable = ApiGender.Female;
+
+			// (byte)257 is ApiGender.Female.
+			var wide = 257;
+
+			var persons = db.Person;
+
+			var query = (constant, inList, narrowed) switch
+			{
+				(true,  false, false) => persons.Where(p => (ApiGender)p.Gender == (ApiGender)Sql.Constant(nullable)!),
+				(true,  true,  false) => persons.Where(p => new[] { (ApiGender)Sql.Constant(nullable)! }.Contains((ApiGender)p.Gender)),
+				(false, false, false) => persons.Where(p => (ApiGender)p.Gender == (ApiGender)Sql.Parameter(nullable)!),
+				(false, true,  false) => persons.Where(p => new[] { (ApiGender)Sql.Parameter(nullable)! }.Contains((ApiGender)p.Gender)),
+				(true,  false, true)  => persons.Where(p => (ApiGender)p.Gender == (ApiGender)(byte)Sql.Constant(wide)),
+				(true,  true,  true)  => persons.Where(p => new[] { (ApiGender)(byte)Sql.Constant(wide) }.Contains((ApiGender)p.Gender)),
+				(false, false, true)  => persons.Where(p => (ApiGender)p.Gender == (ApiGender)(byte)Sql.Parameter(wide)),
+				_                     => persons.Where(p => new[] { (ApiGender)(byte)Sql.Parameter(wide) }.Contains((ApiGender)p.Gender)),
+			};
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]
+		public void DirectEnumCastContainsStructCollection([DataSources] string context)
+		{
+			using var db = GetDataContext(context, CreateApiGenderSchema());
+
+			var genders = ImmutableArray.Create(ApiGender.Female, ApiGender.Other);
+
+			var query = db.Person
+				.Where(p => genders.Contains((ApiGender)p.Gender));
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]
+		public void EnumCastContainsNullList([DataSources] string context, [Values] bool projected)
+		{
+			using var db = GetDataContext(context, CreateApiGenderSchema());
+
+			ApiGender[]? genders = null;
+
+			var query = projected
+				? db.Person
+					.Select(p => new { p.ID, Gender = (ApiGender)p.Gender })
+					.Where(p => genders!.Contains(p.Gender))
+					.Select(p => p.ID)
+				: db.Person
+					.Where(p => genders!.Contains((ApiGender)p.Gender))
+					.Select(p => p.ID);
+
+			// As a null list searched for a plain column.
+			query
+				.ToArray()
+				.ShouldBeEmpty();
+		}
+
+		[Table]
+		sealed class NullableGenderRow
+		{
+			[PrimaryKey]
+			public int Id { get; set; }
+
+			[Column(DataType = DataType.Char, Length = 1)]
+			public Gender? Gender { get; set; }
+
+			public static readonly NullableGenderRow[] Data =
+			[
+				new () { Id = 1, Gender = Model.Gender.Male },
+				new () { Id = 2, Gender = Model.Gender.Female },
+				new () { Id = 3 },
+			];
+		}
+
+		public enum NullableSourceShape
+		{
+			Compare,
+			NotEqual,
+			EqualsBoxed,
+			List,
+			InlineList,
+			ObjectList,
+			InlineObjectList,
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]
+		public void RegisteredEnumCastOfNullableColumn([DataSources] string context, [Values] NullableSourceShape shape, [Values] bool projected)
+		{
+			using var db = GetDataContext(context, CreateApiGenderSchema());
+			using var tb = db.CreateLocalTable(NullableGenderRow.Data);
+
+			var    api   = ApiGender.Female;
+			object boxed = ApiGender.Female;
+			var    list  = new ApiGender?[] { ApiGender.Female };
+			var    items = new object?[] { ApiGender.Female, null };
+
+			var cast = tb
+				.Select(r => new { r.Id, Gender = (ApiGender?)r.Gender });
+
+			var query = (shape, projected) switch
+			{
+				(NullableSourceShape.Compare,     false) => tb
+					.Where(r => (ApiGender?)r.Gender == api)
+					.Select(r => r.Id),
+				(NullableSourceShape.NotEqual,    false) => tb
+					.Where(r => (ApiGender?)r.Gender != api)
+					.Select(r => r.Id),
+				(NullableSourceShape.EqualsBoxed, false) => tb
+					.Where(r => ((ApiGender?)r.Gender).Equals(boxed))
+					.Select(r => r.Id),
+				(NullableSourceShape.List,        false) => tb
+					.Where(r => list.Contains((ApiGender?)r.Gender))
+					.Select(r => r.Id),
+				(NullableSourceShape.InlineList,  false) => tb
+					.Where(r => new ApiGender?[] { api }.Contains((ApiGender?)r.Gender))
+					.Select(r => r.Id),
+				(NullableSourceShape.ObjectList,  false) => tb
+					.Where(r => items.Contains((object?)(ApiGender?)r.Gender))
+					.Select(r => r.Id),
+				(NullableSourceShape.InlineObjectList, false) => tb
+					.Where(r => new object?[] { api, null }.Contains((object?)(ApiGender?)r.Gender))
+					.Select(r => r.Id),
+				(NullableSourceShape.ObjectList,  true)  => cast
+					.Where(r => items.Contains((object?)r.Gender))
+					.Select(r => r.Id),
+				(NullableSourceShape.InlineObjectList, true)  => cast
+					.Where(r => new object?[] { api, null }.Contains((object?)r.Gender))
+					.Select(r => r.Id),
+				(NullableSourceShape.Compare,     true)  => cast
+					.Where(r => r.Gender == api)
+					.Select(r => r.Id),
+				(NullableSourceShape.NotEqual,    true)  => cast
+					.Where(r => r.Gender != api)
+					.Select(r => r.Id),
+				(NullableSourceShape.EqualsBoxed, true)  => cast
+					.Where(r => r.Gender.Equals(boxed))
+					.Select(r => r.Id),
+				(NullableSourceShape.List,        true)  => cast
+					.Where(r => list.Contains(r.Gender))
+					.Select(r => r.Id),
+				_                                        => cast
+					.Where(r => new ApiGender?[] { api }.Contains(r.Gender))
+					.Select(r => r.Id),
+			};
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]
+		public void EnumEqualsObjectValueMarker([DataSources] string context, [Values] bool constant, [Values] bool registered)
+		{
+			using var db = GetDataContext(context, CreateApiGenderSchema());
+
+			object api    = ApiGender.Female;
+			object gender = Gender.Female;
+
+			var query = registered
+				? constant
+					? db.Person.Where(p => ((ApiGender)p.Gender).Equals(Sql.Constant(api)))
+					: db.Person.Where(p => ((ApiGender)p.Gender).Equals(Sql.Parameter(api)))
+				: constant
+					? db.Person.Where(p => p.Gender.Equals(Sql.Constant(gender)))
+					: db.Person.Where(p => p.Gender.Equals(Sql.Parameter(gender)));
+
+			AssertQuery(query);
+
+			var sql = query.ToSqlQuery();
+
+			if (constant)
+				sql.Parameters.ShouldBeEmpty();
+			else if (!context.IsAnyOf(TestProvName.AllClickHouse))
+				sql.Parameters.ShouldNotBeEmpty();
+
+			// A literal of the first run must not be served to the second.
+			api    = ApiGender.Male;
+			gender = Gender.Male;
+
+			AssertQuery(query);
+		}
+
+		enum StoredLevel
+		{
+			Low  = 1,
+			High = 2,
+		}
+
+		enum ApiLevel
+		{
+			Low  = 1,
+			High = 2,
+		}
+
+		[Table]
+		sealed class StoredLevelRow
+		{
+			[PrimaryKey]
+			public int Id { get; set; }
+
+			[Column(DataType = DataType.Int32)]
+			public StoredLevel Level { get; set; }
+
+			public static readonly StoredLevelRow[] Data =
+			[
+				new () { Id = 1, Level = StoredLevel.Low },
+				new () { Id = 2, Level = StoredLevel.High },
+			];
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]
+		public void NumberEqualsRegisteredCastReadAsNumber([DataSources] string context)
+		{
+			var ms = new MappingSchema();
+
+			ms.SetDefaultFromEnumType(typeof(ApiLevel), typeof(StoredLevel));
+
+			using var db = GetDataContext(context, ms);
+			using var tb = db.CreateLocalTable(StoredLevelRow.Data);
+
+			var num = 2;
+
+			// int.Equals(int), not ApiLevel.Equals(object): the number is compared, not refused.
+			var query = tb
+				.Where(r => num.Equals((int)(ApiLevel)r.Level))
+				.Select(r => r.Id);
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]
+		public void ContainsObjectStructCollectionSearchedForRegisteredCast([DataSources] string context)
+		{
+			using var db = GetDataContext(context, CreateApiGenderSchema());
+
+			var items = ImmutableArray.Create<object>(ApiGender.Female, ApiGender.Other);
+
+			var query = db.Person
+				.Where(p => items.Contains((object)(ApiGender)p.Gender));
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]
+		public void ContainsObjectSearchedForRegisteredCast([DataSources] string context, [Values] bool inline, [Values] bool projected)
+		{
+			using var db = GetDataContext(context, CreateApiGenderSchema());
+
+			object api   = ApiGender.Female;
+			var    items = new object?[] { ApiGender.Female, null };
+
+			var cast = db.Person
+				.Select(p => new { p.ID, Gender = (ApiGender)p.Gender });
+
+			var query = (inline, projected) switch
+			{
+				(true,  false) => db.Person
+					.Where(p => new object?[] { api, null }.Contains((object)(ApiGender)p.Gender))
+					.Select(p => p.ID),
+				(false, false) => db.Person
+					.Where(p => items.Contains((object)(ApiGender)p.Gender))
+					.Select(p => p.ID),
+				(true,  true)  => cast
+					.Where(p => new object?[] { api, null }.Contains((object)p.Gender))
+					.Select(p => p.ID),
+				_              => cast
+					.Where(p => items.Contains((object)p.Gender))
+					.Select(p => p.ID),
+			};
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]
+		public void ContainsObjectOfOtherTypeSearchedForRegisteredCastThrows([DataSources] string context, [Values] bool inline, [Values] bool projected)
+		{
+			using var db = GetDataContext(context, CreateApiGenderSchema());
+
+			var items = new object[] { ApiGender.Male, "F" };
+
+			var cast = db.Person
+				.Select(p => new { p.ID, Gender = (ApiGender)p.Gender });
+
+			// ApiGender.Equals("F") is false in C#: the item is refused, as Equals refuses it.
+			var query = (inline, projected) switch
+			{
+				(true,  false) => db.Person
+					.Where(p => new object[] { ApiGender.Male, "F" }.Contains((object)(ApiGender)p.Gender))
+					.Select(p => p.ID),
+				(false, false) => db.Person
+					.Where(p => items.Contains((object)(ApiGender)p.Gender))
+					.Select(p => p.ID),
+				(true,  true)  => cast
+					.Where(p => new object[] { ApiGender.Male, "F" }.Contains((object)p.Gender))
+					.Select(p => p.ID),
+				_              => cast
+					.Where(p => items.Contains((object)p.Gender))
+					.Select(p => p.ID),
+			};
+
+			Assert.That(() => query.ToList(), Throws.TypeOf<LinqToDBConvertException>().With.Message.Contains("to type 'Tests.Linq.EnumMappingTests+ApiGender'"));
+		}
+
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]
 		public void EnumEqualsColumn([DataSources] string context)
 		{
@@ -2828,7 +3376,7 @@ namespace Tests.Linq
 		}
 
 #if NET8_0_OR_GREATER
-		[ThrowsCannotBeConverted([TestProvName.AllAccess, ProviderName.SqlCe, TestProvName.AllSybase, TestProvName.AllMySql57, TestProvName.AllFirebirdLess3])]
+		[ThrowsCannotBeConverted([TestProvName.AllNativeAccess, ProviderName.SqlCe, TestProvName.AllSybase, TestProvName.AllMySql57, TestProvName.AllFirebirdLess3])]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]
 		public void ProjectedEnumCastDistinctBy([DataSources] string context)
 		{
@@ -3623,8 +4171,9 @@ namespace Tests.Linq
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272"), QueryCacheTest]
 		public void EqualsInstanceValueCheckedPerInstance([DataSources] string context, [Values] bool converted)
 		{
-			var ms     = CreateApiGenderSchema();
-			var entity = new FluentMappingBuilder(ms).Entity<ConvertedGenderRow>();
+			var ms      = CreateApiGenderSchema();
+			var builder = new FluentMappingBuilder(ms);
+			var entity  = builder.Entity<ConvertedGenderRow>();
 
 			entity.Property(e => e.Gender)
 				.HasDataType(DataType.VarChar)
@@ -3664,7 +4213,9 @@ namespace Tests.Linq
 			Assert.That(() => others.ToArray(), Throws.TypeOf<LinqToDBConvertException>());
 
 			// The second instance is served the first build, so the check has to run per execution.
-			others.GetCacheMissCount().ShouldBe(misses);
+			others
+				.GetCacheMissCount()
+				.ShouldBe(misses);
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]

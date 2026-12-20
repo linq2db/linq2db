@@ -3087,7 +3087,10 @@ namespace LinqToDB.Internal.Linq.Builder
 								{
 									if (_buildPurpose is BuildPurpose.Sql
 									    && _buildFlags.HasFlag(BuildFlags.ForKeys)
-									    && enumMappingType.UnwrapNullableType() == node.Operand.Type.UnwrapNullableType())
+									    && enumMappingType.UnwrapNullableType() == node.Operand.Type.UnwrapNullableType()
+									    // With no column to type the other side, the source's stored value would meet the target enum's ordinal.
+									    && (QueryHelper.GetColumnDescriptorForComparedValue(placeholder.Sql) != null
+									        || MappingSchema.GetConvertExpression(unwrapped, typeof(DataParameter), false, false) != null))
 									{
 										return Visit(placeholder.WithType(node.Type));
 									}
@@ -4428,14 +4431,14 @@ namespace LinqToDB.Internal.Linq.Builder
 				// Two client values never meet the column's converter.
 				var guarded      = !(Builder.CanBeEvaluatedOnClient(receiver) && Builder.CanBeEvaluatedOnClient(argument));
 				var receiverEnum = guarded && receiver.Type.UnwrapNullableType() is { IsEnum: true } re ? re : null;
-				var argumentEnum = guarded && argument is UnaryExpression { NodeType: ExpressionType.Convert } convert && convert.Operand.Type.UnwrapNullableType() is { IsEnum: true } ae ? ae : null;
+				var argumentEnum = guarded && argument is UnaryExpression { NodeType: ExpressionType.Convert, Type.IsValueType: false } convert && convert.Operand.Type.UnwrapNullableType() is { IsEnum: true } ae ? ae : null;
 
-				if (receiverEnum != null && !argument.Type.IsValueType && argument.Type.IsAssignableFrom(receiverEnum))
+				if (receiverEnum != null)
 					argument = AsRegisteredEnumValue(argument, receiverEnum) ?? GuardEnumEqualsValue(argument, receiverEnum);
 
-				if (argumentEnum != null && (receiverEnum != null || !receiver.Type.IsValueType && receiver.Type.IsAssignableFrom(argumentEnum)))
+				if (argumentEnum != null)
 				{
-					if (receiverEnum == null && AsRegisteredEnumValue(receiver, argumentEnum) is { } typedReceiver)
+					if (AsRegisteredEnumValue(receiver, argumentEnum) is { } typedReceiver)
 					{
 						receiver = typedReceiver;
 						argument = ((UnaryExpression)argument).Operand;
@@ -4564,11 +4567,11 @@ namespace LinqToDB.Internal.Linq.Builder
 			// A typed enum keeps its own type, so a null is built as master builds it.
 			if (underlying.IsEnum)
 			{
-				var checkedOperand = Expression.Call(CheckTypedEnumEqualsArgumentMethod.MakeGenericMethod(operand.Type, enumType), operand);
+				var checkedOperand = BuildUnderValueMarker(operand, v => Expression.Call(CheckTypedEnumEqualsArgumentMethod.MakeGenericMethod(v.Type, enumType), v));
 				return ReferenceEquals(operand, value) ? checkedOperand : Expression.Convert(checkedOperand, value.Type);
 			}
 
-			return Expression.Call(CheckEnumEqualsArgumentMethod.MakeGenericMethod(enumType), value);
+			return BuildUnderValueMarker(value, v => Expression.Call(CheckEnumEqualsArgumentMethod.MakeGenericMethod(enumType), v));
 		}
 
 		internal static readonly MethodInfo ToRegisteredEnumMethod = MemberHelper.MethodOfGeneric(() => ToRegisteredEnum<DataType>(null));
@@ -4586,13 +4589,74 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			var operand = value.UnwrapConvertToObject();
 
-			if (operand.Type.IsValueType || !operand.Type.IsAssignableFrom(enumType))
-				return null;
+			// Boxed by the compiler: an E is compared as == writes it, and GuardEnumEqualsValue refuses any other enum.
+			if (operand.Type.UnwrapNullableType() is { IsEnum: true } operandEnum)
+				return operandEnum == enumType ? operand : null;
 
-			if (value.UnwrapConvert() is ConstantExpression { Value: var literal })
-				return Expression.Constant(ToRegisteredEnum(enumType, literal), enumType.MakeNullable());
+			if (value.UnwrapConvert() is ConstantExpression)
+				return Expression.Constant(ToRegisteredEnum(enumType, value.EvaluateExpression()), enumType.MakeNullable());
 
-			return Expression.Call(ToRegisteredEnumMethod.MakeGenericMethod(enumType), ExpressionHelpers.EnsureObject(operand));
+			return BuildUnderValueMarker(operand, v => Expression.Call(ToRegisteredEnumMethod.MakeGenericMethod(enumType), ExpressionHelpers.EnsureObject(v)));
+		}
+
+		// A Sql.Constant / Sql.Parameter request stays outermost, where it is read. The casts written over it, (E)(byte)Sql.Constant(n),
+		// are applied to its argument.
+		static Expression BuildUnderValueMarker(Expression value, Func<Expression, Expression> build)
+		{
+			return ExpressionHelpers.MoveValueMarkerOutside(value, unmarked => build(ReferenceEquals(unmarked, value) ? value : ConvertAs(value, unmarked)));
+
+			static Expression ConvertAs(Expression converted, Expression operand)
+			{
+				return converted is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } convert
+					? convert.Update(ConvertAs(convert.Operand, operand))
+					: operand;
+			}
+		}
+
+		internal static readonly MethodInfo ToRegisteredEnumItemsMethod = MemberHelper.MethodOfGeneric(() => ToRegisteredEnumItems<DataType>(null));
+
+		static IEnumerable<TEnum?>? ToRegisteredEnumItems<TEnum>(IEnumerable? items)
+			where TEnum : struct, Enum
+		{
+			return items?.Cast<object?>().Select(ToRegisteredEnum<TEnum>);
+		}
+
+		// (object)e searched in an object list, E registered onto another enum: each item compares as e.Equals(item) does, as an E?.
+		void SearchAsRegisteredEnum(ref Expression value, ref Expression arr, NewArrayExpression? inline)
+		{
+			if (value is not UnaryExpression { NodeType: ExpressionType.Convert, Method: null, Type.IsValueType: false } boxing
+				|| boxing.Operand.Type.UnwrapNullableType() is not { IsEnum: true } enumType
+				|| Converter.GetDefaultMappingFromEnumType(MappingSchema, enumType)?.UnwrapNullableType() is not { IsEnum: true } mapped
+				|| mapped == enumType
+				|| Builder.CanBeEvaluatedOnClient(value))
+			{
+				return;
+			}
+
+			var itemType = enumType.MakeNullable();
+
+			if (inline is { NodeType: ExpressionType.NewArrayInit })
+			{
+				var items = new List<Expression>(inline.Expressions.Count);
+
+				foreach (var element in inline.Expressions)
+				{
+					var item = AsRegisteredEnumValue(element, enumType) ?? GuardEnumEqualsValue(element, enumType).UnwrapConvertToObject();
+
+					if (item.Type.UnwrapNullableType() != enumType)
+						return;
+
+					items.Add(item.Type == itemType ? item : Expression.Convert(item, itemType));
+				}
+
+				arr = Expression.NewArrayInit(itemType, items);
+			}
+			else if (Builder.CanBeEvaluatedOnClient(arr))
+				arr = Expression.Call(ToRegisteredEnumItemsMethod.MakeGenericMethod(enumType), Expression.Convert(arr, typeof(IEnumerable)));
+			else
+				return;
+
+			value = boxing.Operand.Type == itemType ? boxing.Operand : Expression.Convert(boxing.Operand, itemType);
 		}
 
 		static TEnum? ToRegisteredEnum<TEnum>(object? value)
@@ -5759,16 +5823,13 @@ namespace LinqToDB.Internal.Linq.Builder
 		// A Sql.Constant / Sql.Parameter request is moved onto the cast value, which is what reaches the statement.
 		static Expression CastRegisteredEnum(Expression value, Type toEnum, bool nullable)
 		{
-			return ExpressionHelpers.MoveValueMarkerOutside(value, unmarked =>
+			return BuildUnderValueMarker(value, unmarked =>
 			{
-				// The marker can sit under the cast: (E)Sql.Constant(n).
-				if (!unmarked.Type.UnwrapNullableType().IsEnum)
-					unmarked = Expression.Convert(unmarked, value.Type);
-
 				var fromEnum = unmarked.Type.UnwrapNullableType();
 
-				if (unmarked.UnwrapConvert() is ConstantExpression { Value: var constant })
+				if (unmarked.UnwrapConvert() is ConstantExpression)
 				{
+					var constant  = unmarked.EvaluateExpression();
 					var converted = constant == null ? null : Enum.ToObject(toEnum, constant);
 					return Expression.Constant(converted, nullable ? toEnum.MakeNullable() : toEnum);
 				}
@@ -5777,6 +5838,14 @@ namespace LinqToDB.Internal.Linq.Builder
 					? Expression.Call(CastNullableEnumMethod.MakeGenericMethod(fromEnum, toEnum), unmarked.Type.IsNullableType ? unmarked : Expression.Convert(unmarked, fromEnum.MakeNullable()))
 					: Expression.Call(CastEnumMethod.MakeGenericMethod(fromEnum, toEnum), unmarked);
 			});
+		}
+
+		internal static readonly MethodInfo CastEnumItemsMethod = MemberHelper.MethodOfGeneric(() => CastEnumItems<DataType, DataType>(null, null!));
+
+		// A null list stays null and matches nothing, as it does beside a plain column.
+		static IEnumerable<TTo>? CastEnumItems<TFrom, TTo>(IEnumerable<TFrom>? items, Func<TFrom, TTo> cast)
+		{
+			return items?.Select(cast);
 		}
 
 		internal static readonly MethodInfo CastEnumMethod         = MemberHelper.MethodOfGeneric(() => CastEnum<DataType, DataType>(default));
@@ -6089,6 +6158,10 @@ namespace LinqToDB.Internal.Linq.Builder
 			// As below: a wrapped inline array is the same list unless it is a client value, which stays a parameter.
 			var mappableInline = arr as NewArrayExpression ?? (Builder.CanBeEvaluatedOnClient(arr) ? null : UnwrapInlineArray(arr));
 
+			SearchAsRegisteredEnum(ref value, ref arr, mappableInline);
+
+			mappableInline = arr as NewArrayExpression ?? mappableInline;
+
 			if (arr.Type.GetItemType() is { } itemType && TryGetRegisteredEnumCast(UnwrapLiftedEnumCast(value), itemType, out var enumCast))
 			{
 				var sourceEnum = enumCast.Operand.Type.UnwrapNullableType();
@@ -6104,7 +6177,11 @@ namespace LinqToDB.Internal.Linq.Builder
 				else if (Builder.CanBeEvaluatedOnClient(arr))
 				{
 					var item = Expression.Parameter(itemType, "item");
-					mapped = Expression.Call(Methods.Enumerable.Select.MakeGenericMethod(itemType, sourceType), arr, Expression.Lambda(Expression.Convert(item, sourceType), item));
+
+					mapped = Expression.Call(
+						CastEnumItemsMethod.MakeGenericMethod(itemType, sourceType),
+						Expression.Convert(arr, typeof(IEnumerable<>).MakeGenericType(itemType)),
+						Expression.Lambda(Expression.Convert(item, sourceType), item));
 				}
 
 				if (mapped != null)
