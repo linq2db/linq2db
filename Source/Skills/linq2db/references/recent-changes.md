@@ -20,7 +20,7 @@ db.GetTable<Product>().Upsert(product, u => u
 // 6.4 NULLS FIRST / LAST
 db.GetTable<Ticket>().OrderBy(t => t.DueDate, Sql.NullsPosition.Last);
 
-// 6.7 several reads in one command: a page and its total
+// 6.7 several reads in one batch: a page and its total
 var (total, page) = db.QueryBatch(
     () => db.GetTable<Product>().Count(),
     () => db.GetTable<Product>().OrderBy(p => p.Id).Skip(skip).Take(take).ToList());
@@ -57,9 +57,12 @@ var quarters = db.GetTable<Plan>()
   most providers; SQLite and YDB `Serializable`, Oracle `ReadCommitted`): against deadlocks, reads are then not
   consistent. `UseEagerLoadingIsolationLevel(IsolationLevel.ReadCommitted)` changes its level. Parent rows are still
   read to the end first.
-- 6.7 `QueryBatch` combines its statements without `UseCombinedCommands`; `db.CreateQueryBatch()` collects reads from
-  several call sites (`AddRequest(() => ...)`, then `Execute()`).
-- 6.7 `Sql.AtTimeZone(value, "Europe/Berlin")`: server side only; a `DateTimeOffset` result on SQL Server 2016+ and
-  Oracle.
+- 6.7 `QueryBatch` sends one command on SQL Server, PostgreSQL, SQLite and MySQL without `UseCombinedCommands`
+  (`MySql.Data` needs it); elsewhere and on remote contexts its statements run one after another.
+  `db.CreateQueryBatch()` collects reads from several call sites (`AddRequest(() => ...)`, then `Execute()`).
+- 6.7 `Sql.AtTimeZone(value, zone)`: server side only; the database reads the zone name: Windows
+  (`"Central European Standard Time"`) on SQL Server 2016+, IANA (`"Europe/Berlin"`) on PostgreSQL, Oracle, DuckDB,
+  ClickHouse and YDB. Only SQL Server and Oracle return the zone's offset; elsewhere a `DateTime` value comes back at
+  `+00:00`, and only components can be read from a converted `DateTimeOffset`.
 - 6.7 `table.InsertWithOutputQuery(() => new T { ... })`: the inserted rows as a composable query, in one statement;
   PostgreSQL only.
