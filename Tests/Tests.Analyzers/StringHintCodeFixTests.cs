@@ -2006,7 +2006,120 @@ namespace Tests.Analyzers
 					}
 				}
 				""",
-				SqlServerRestrictedKey);
+				SqlServerRestrictedKey,
+				static test =>
+				{
+					test.CompilerDiagnostics = CompilerDiagnostics.Warnings;
+				});
+		}
+
+		// The `?` is written only where annotations are on; elsewhere it would be CS8632, an error under
+		// warnings-as-errors.
+		[TestCase("enable",             "ITable<Row>?")]
+		[TestCase("enable annotations", "ITable<Row>?")]
+		[TestCase("enable warnings",    "ITable<Row>")]
+		[TestCase("disable",            "ITable<Row>")]
+		public async Task VarLocalWrittenOutFollowsTheNullableAnnotationContext(string context, string writtenType)
+		{
+			await VerifyAsync(
+				$$"""
+				#nullable disable
+
+				using LinqToDB;
+
+				class Row { }
+
+				class C
+				{
+				#nullable {{context}}
+					void M(ITable<Row> t)
+					{
+						var r = t.[|TableHint("NOLOCK")|];
+						r = t;
+					}
+				}
+				""",
+				$$"""
+				#nullable disable
+
+				using LinqToDB;
+				using LinqToDB.DataProvider.SqlServer;
+
+				class Row { }
+
+				class C
+				{
+				#nullable {{context}}
+					void M(ITable<Row> t)
+					{
+						{{writtenType}} r = t.AsSqlServer().WithNoLock();
+						r = t;
+					}
+				}
+				""",
+				SqlServerRestrictedKey,
+				static test =>
+				{
+					test.CompilerDiagnostics = CompilerDiagnostics.Warnings;
+				});
+		}
+
+		// Where annotations are off (a `#nullable disable` region in a nullable file), no `?` is written, also not in type
+		// arguments of a type read from code with annotations on.
+		[Test]
+		public async Task VarLocalWrittenOutWhereAnnotationsAreOffDropsTheTypeArgumentsQuestionMarks()
+		{
+			await VerifyAsync(
+				"""
+				#nullable enable
+
+				using System.Linq;
+
+				using LinqToDB;
+
+				class Row { }
+
+				class C
+				{
+					void M(IQueryable<string?>? q, ITable<Row> t, ITable<Row>? u)
+					{
+				#nullable disable
+						var r = q.[|QueryHint("RECOMPILE")|];
+						r = q;
+						var s = t.[|TableHint("NOLOCK")|];
+						s = u;
+				#nullable restore
+					}
+				}
+				""",
+				"""
+				#nullable enable
+
+				using System.Linq;
+
+				using LinqToDB;
+				using LinqToDB.DataProvider.SqlServer;
+
+				class Row { }
+
+				class C
+				{
+					void M(IQueryable<string?>? q, ITable<Row> t, ITable<Row>? u)
+					{
+				#nullable disable
+						IQueryable<string> r = q.AsSqlServer().OptionRecompile();
+						r = q;
+						ITable<Row> s = t.AsSqlServer().WithNoLock();
+						s = u;
+				#nullable restore
+					}
+				}
+				""",
+				SqlServerRestrictedKey,
+				static test =>
+				{
+					test.CompilerDiagnostics = CompilerDiagnostics.Warnings;
+				});
 		}
 
 		// A conditional block inside the argument list holds code of another configuration, which a rewrite would drop:
@@ -2077,6 +2190,112 @@ namespace Tests.Analyzers
 							);
 						var s = t.AsSqlServer().WithNoLock(// dirty reads are fine
 							);
+					}
+				}
+				""",
+				SqlServerKey,
+				static test =>
+				{
+					test.NumberOfIncrementalIterations = 2;
+				});
+		}
+
+		// The last argument starts on the call's own line: `)` below a single-line comment inside it is indented as that
+		// line.
+		[Test]
+		public async Task CommentInsideAnArgumentOnTheCallsLineKeepsTheCloseParenIndented()
+		{
+			await VerifyAsync(
+				"""
+				using LinqToDB;
+				using LinqToDB.DataProvider.SqlServer;
+
+				class Row { }
+
+				static class H
+				{
+					public const string NoLock = "NOLOCK";
+				}
+
+				class C
+				{
+					void M(ITable<Row> t)
+					{
+						var r = t.AsSqlServer().[|TableHint("NO" + // why
+							"LOCK")|];
+						var s = t.AsSqlServer().[|TableHint(H // why
+							.NoLock)|];
+					}
+				}
+				""",
+				"""
+				using LinqToDB;
+				using LinqToDB.DataProvider.SqlServer;
+
+				class Row { }
+
+				static class H
+				{
+					public const string NoLock = "NOLOCK";
+				}
+
+				class C
+				{
+					void M(ITable<Row> t)
+					{
+						var r = t.AsSqlServer().WithNoLock(// why
+						);
+						var s = t.AsSqlServer().WithNoLock(// why
+						);
+					}
+				}
+				""",
+				SqlServerKey,
+				static test =>
+				{
+					test.NumberOfIncrementalIterations = 2;
+				});
+		}
+
+		// A comment that follows a moved single-line comment starts the next line, indented like `)`.
+		[Test]
+		public async Task CommentAfterAMovedSingleLineCommentIsIndented()
+		{
+			await VerifyAsync(
+				"""
+				using LinqToDB;
+				using LinqToDB.DataProvider.SqlServer;
+
+				class Row { }
+
+				class C
+				{
+					void M(ITable<Row> t)
+					{
+						var r = t.AsSqlServer().[|TableHint(
+							// a
+							// b
+							"NOLOCK")|];
+						var s = t.AsSqlServer().[|TableHint("NOLOCK" // a
+							/* b */)|];
+					}
+				}
+				""",
+				"""
+				using LinqToDB;
+				using LinqToDB.DataProvider.SqlServer;
+
+				class Row { }
+
+				class C
+				{
+					void M(ITable<Row> t)
+					{
+						var r = t.AsSqlServer().WithNoLock(// a
+							// b
+							);
+						var s = t.AsSqlServer().WithNoLock(// a
+						/* b */);
 					}
 				}
 				""",

@@ -4,7 +4,6 @@ using System.Collections.Immutable;
 using System.Composition;
 using System.Globalization;
 using System.Linq;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -16,6 +15,7 @@ using Microsoft.CodeAnalysis.CodeFixes;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Operations;
+using Microsoft.CodeAnalysis.Text;
 
 namespace LinqToDB.Analyzers.CodeFixes
 {
@@ -340,14 +340,28 @@ namespace LinqToDB.Analyzers.CodeFixes
 			if (!UseNeedsOriginalType(local, declarator, model, cancellationToken))
 				return Plan.Keep;
 
-			// The local's own type, not the initializer's: in nullable code a `var` local is nullable, and a later null
-			// assignment needs the `?`.
+			// The local's own type, not the initializer's. Where annotations are on, a `var` local of a reference type is
+			// nullable (also with warnings off, where the symbol does not say so), and a later null assignment needs the `?`.
+			// Where they are off, a `?` is a warning (CS8632), so none is written, also not in type arguments
+			// (`IQueryable<string?>` read from code with annotations on).
 			var original = local.Type;
 
 			if (original.TypeKind == TypeKind.Error || ContainsAnonymousType(original))
 				return null;
 
-			return new Plan(type, SyntaxFactory.ParseTypeName(original.ToMinimalDisplayString(model, type.SpanStart)));
+			var format = SymbolDisplayFormat.MinimallyQualifiedFormat;
+
+			if (model.GetNullableContext(type.SpanStart).AnnotationsEnabled())
+			{
+				if (original.IsReferenceType)
+					original = original.WithNullableAnnotation(NullableAnnotation.Annotated);
+			}
+			else
+			{
+				format = format.RemoveMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
+			}
+
+			return new Plan(type, SyntaxFactory.ParseTypeName(original.ToMinimalDisplayString(model, type.SpanStart, format)));
 		}
 
 		// The outermost expression whose type follows the call's: through parentheses and the null-forgiving `!`, calls
@@ -634,7 +648,7 @@ namespace LinqToDB.Analyzers.CodeFixes
 				for (var i = 1; i < names.Count; i++)
 					result = Call(result, names[i]);
 
-				return KeepComments(result, current.ArgumentList, null);
+				return KeepComments(result, current.ArgumentList, original.ArgumentList, null);
 			}
 
 			if (!isReducedCall
@@ -657,7 +671,7 @@ namespace LinqToDB.Analyzers.CodeFixes
 				foreach (var name in names)
 					result = Call(result, name);
 
-				return KeepComments((InvocationExpressionSyntax)result, current.ArgumentList, receiver);
+				return KeepComments((InvocationExpressionSyntax)result, current.ArgumentList, original.ArgumentList, receiver);
 			}
 
 			return null;
@@ -665,10 +679,12 @@ namespace LinqToDB.Analyzers.CodeFixes
 
 		// The hint's argument list is dropped: its comments move into the new last call's argument list
 		// (WithNoLock(/* why */)). The receiver argument of the static form stays in the code, so only the comments around
-		// it move; those inside it stay where they are.
-		static InvocationExpressionSyntax KeepComments(InvocationExpressionSyntax result, ArgumentListSyntax arguments, ExpressionSyntax? receiver)
+		// it move; those inside it stay where they are. `arguments` is the list with any rewrites inside it made (for the
+		// comments); `original` is the same list in the document (for the indentation of its lines).
+		static InvocationExpressionSyntax KeepComments(InvocationExpressionSyntax result, ArgumentListSyntax arguments, ArgumentListSyntax original, ExpressionSyntax? receiver)
 		{
-			var trivia = new List<SyntaxTrivia>();
+			var trivia      = new List<SyntaxTrivia>();
+			var indentation = GetCloseParenIndentation(original);
 
 			foreach (var item in arguments.DescendantTrivia())
 			{
@@ -677,12 +693,15 @@ namespace LinqToDB.Analyzers.CodeFixes
 					|| (receiver is not null && receiver.Span.Contains(item.Span)))
 					continue;
 
-				if (trivia.Count > 0 && !trivia[trivia.Count - 1].IsKind(SyntaxKind.EndOfLineTrivia))
+				AddIndentation(trivia, indentation);
+
+				if (trivia.Count > 0 && !trivia[trivia.Count - 1].IsKind(SyntaxKind.EndOfLineTrivia) && !trivia[trivia.Count - 1].IsKind(SyntaxKind.WhitespaceTrivia))
 					trivia.Add(SyntaxFactory.Space);
 
 				trivia.Add(item);
 
-				// A single-line comment ends its line: `)` goes on the next one (GetCloseParenIndentation).
+				// A single-line comment ends its line: what follows it (another comment, `)`) goes on the next one, indented
+				// as GetCloseParenIndentation says.
 				if (item.IsKind(SyntaxKind.SingleLineCommentTrivia))
 				{
 					var endOfLine = arguments.DescendantTrivia().FirstOrDefault(t => t.IsKind(SyntaxKind.EndOfLineTrivia));
@@ -694,59 +713,41 @@ namespace LinqToDB.Analyzers.CodeFixes
 			if (trivia.Count == 0)
 				return result;
 
-			if (trivia[trivia.Count - 1].IsKind(SyntaxKind.EndOfLineTrivia))
-			{
-				var indentation = GetCloseParenIndentation(arguments);
-
-				if (indentation.Length > 0)
-					trivia.Add(SyntaxFactory.Whitespace(indentation));
-			}
+			AddIndentation(trivia, indentation);
 
 			var closeParen = result.ArgumentList.CloseParenToken;
 
 			return result.ReplaceToken(closeParen, closeParen.WithLeadingTrivia(trivia));
 		}
 
-		// The indentation `)` gets on its own line: its own when it starts a line (the whitespace after the last line break,
-		// so comment lines above it add none), else that of the last argument's line (`"NOLOCK")` below a comment line).
+		// Indents the line a moved single-line comment's line break starts.
+		static void AddIndentation(List<SyntaxTrivia> trivia, string indentation)
+		{
+			if (trivia.Count > 0 && trivia[trivia.Count - 1].IsKind(SyntaxKind.EndOfLineTrivia) && indentation.Length > 0)
+				trivia.Add(SyntaxFactory.Whitespace(indentation));
+		}
+
+		// The indentation of a line that a moved single-line comment starts: that of the line `)` is on when it starts that
+		// line, else that of the line the last argument starts on (`"NOLOCK")` below a comment line, or the call's own line
+		// for `TableHint("NO" + // why`), else that of the line of `(`.
 		static string GetCloseParenIndentation(ArgumentListSyntax arguments)
 		{
+			var text       = arguments.SyntaxTree.GetText();
 			var closeParen = arguments.CloseParenToken;
-			var leading    = closeParen.LeadingTrivia;
-			var previous   = closeParen.GetPreviousToken();
+			var line       = text.Lines.GetLineFromPosition(closeParen.SpanStart);
+			var before     = text.ToString(TextSpan.FromBounds(line.Start, closeParen.SpanStart));
 
-			if (leading.Any(t => t.IsKind(SyntaxKind.EndOfLineTrivia)) || previous.TrailingTrivia.Any(t => t.IsKind(SyntaxKind.EndOfLineTrivia)))
-			{
-				var indentation = new StringBuilder();
+			if (before.Trim().Length == 0)
+				return before;
 
-				foreach (var item in leading)
-				{
-					if (item.IsKind(SyntaxKind.EndOfLineTrivia))
-						indentation.Clear();
-					else if (item.IsKind(SyntaxKind.WhitespaceTrivia))
-						indentation.Append(item.ToFullString());
-				}
+			var position = arguments.Arguments.Count > 0 ? arguments.Arguments[arguments.Arguments.Count - 1].SpanStart : arguments.OpenParenToken.SpanStart;
+			var start    = text.Lines.GetLineFromPosition(position).Start;
+			var length   = 0;
 
-				return indentation.ToString();
-			}
-
-			if (arguments.Arguments.Count == 0)
-				return string.Empty;
-
-			// The text of the argument list up to the last argument: the indentation of the line that argument starts on.
-			var text  = arguments.ToFullString();
-			var end   = arguments.Arguments[arguments.Arguments.Count - 1].SpanStart - arguments.FullSpan.Start;
-			var start = text.LastIndexOfAny(['\r', '\n'], end - 1) + 1;
-
-			if (start == 0)
-				return string.Empty;
-
-			var length = 0;
-
-			while (start + length < end && text[start + length] is ' ' or '\t')
+			while (start + length < position && text[start + length] is ' ' or '\t')
 				length++;
 
-			return text.Substring(start, length);
+			return text.ToString(new TextSpan(start, length));
 		}
 
 		// The new tokens carry plain (not elastic) empty trivia: elastic trivia would let the formatter that runs after
