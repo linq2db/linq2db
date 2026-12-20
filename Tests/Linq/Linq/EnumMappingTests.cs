@@ -2408,6 +2408,19 @@ namespace Tests.Linq
 		}
 
 		[Test]
+		public void EnumLiteralIsDistinctFromParameter([DataSources] string context, [Values] bool inline, [Values(Gender.Male, Gender.Female)] Gender gender)
+		{
+			using var db = GetDataContext(context);
+
+			db.InlineParameters = inline;
+
+			var query = db.Person
+				.Where(p => Sql.AsSql(Gender.Female).IsDistinctFrom(gender));
+
+			AssertQuery(query);
+		}
+
+		[Test]
 		public void EnumConditionalOverColumnEqualInlinedParameter([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
