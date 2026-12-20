@@ -589,6 +589,43 @@ namespace LinqToDB.Internal.Linq.Builder
 				return null;
 			}
 
+			if (IsNestedKeyReadApart())
+			{
+				state.FallbackReason = EagerLoadFallbackReason.KeySchemaMismatch;
+				return null;
+			}
+
+			// The key column of the carrier is read once for all branches, the way the top-level key is. A nested collection is
+			// looked up by its parent row's own column, so that column has to be read with the same schema.
+			bool IsNestedKeyReadApart()
+			{
+				foreach (var branch in branches)
+				{
+					if (branch.NestedEagerLoads == null)
+						continue;
+
+					foreach (var nested in branch.NestedEagerLoads)
+					{
+						var keyIndices = branches[nested.NestedBranchIndex].MainKeyPlaceholderIndices;
+
+						if (keyIndices == null)
+							continue;
+
+						for (var k = 0; k < keyVirtualFields.Length && k < keyIndices.Length; k++)
+						{
+							if (keyIndices[k] >= 0
+								&& BuildSqlExpression(rootCteTableCtx, keyVirtualFields[k]) is SqlPlaceholderExpression topLevelKey
+								&& !GetReadSchema(topLevelKey.Sql).Equals(GetReadSchema(branch.Placeholders[keyIndices[k]].Sql)))
+							{
+								return true;
+							}
+						}
+					}
+				}
+
+				return false;
+			}
+
 			// Note: allDependencies only contains actual correlation columns (from CollectDependencies).
 			// Parent entity data columns are in CTE.Data — they don't need to be in the Key.
 
@@ -597,24 +634,26 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			// Phase 3b: Build carrier type with slot reuse.
 			// Slots: 0=setId, 1=key, 2=RN. Data slots start at 3.
-			// A slot is reusable across branches only when three things match:
+			// A slot is reusable across branches only when four things match:
 			//   1. the nullable CLR type (the ValueTuple<> slot type),
 			//   2. the underlying DbDataType (so the UNION ALL column has a single compatible SQL type),
 			//   3. the value converter attached to the originating column (so materialization reads through
-			//      the right conversion).
+			//      the right conversion),
+			//   4. the schema the column is read with, which may convert the same type differently.
 			// Without (2) branches could emit e.g. int vs varchar into the same union column; without (3)
 			// two columns sharing the same DB storage but different ValueConverters could be read through
-			// the wrong conversion.
+			// the wrong conversion, and without (4) so could columns of two handles mapped under different schemas.
 			const int dataSlotOffset = 3;
 			var slotTypes      = new List<Type>            { typeof(int), carrierKeyType, typeof(long) };
 			var slotDbTypes    = new List<DbDataType>();                     // parallel to slotOwners (data slots only)
 			var slotConverters = new List<IValueConverter?>();               // parallel to slotOwners
+			var slotSchemas    = new List<MappingSchema>();                  // parallel to slotOwners
 			var slotOwners     = new List<int>();                            // parallel to slotDbTypes; -1 = shared
 
 			// For each branch, slotMap[b][c] = carrier slot index for column c of branch b
 			var slotMaps = new int[branches.Count + 1][]; // +1 for parent branch
 
-			int AllocateSlot(int branchIndex, Type colType, DbDataType dbType, IValueConverter? converter, int[] currentSlotMap, int columnsBuiltSoFar)
+			int AllocateSlot(int branchIndex, Type colType, DbDataType dbType, IValueConverter? converter, MappingSchema readSchema, int[] currentSlotMap, int columnsBuiltSoFar)
 			{
 				nextSlot: for (int s = 0; s < slotOwners.Count; s++)
 				{
@@ -628,6 +667,9 @@ namespace LinqToDB.Internal.Linq.Builder
 						continue;
 
 					if (!ReferenceEquals(slotConverters[s], converter))
+						continue;
+
+					if (!slotSchemas[s].Equals(readSchema))
 						continue;
 
 					for (int pc = 0; pc < columnsBuiltSoFar; pc++)
@@ -645,15 +687,16 @@ namespace LinqToDB.Internal.Linq.Builder
 				slotTypes     .Add(colType);
 				slotDbTypes   .Add(dbType);
 				slotConverters.Add(converter);
+				slotSchemas   .Add(readSchema);
 				return newSlot;
 			}
 
-			(DbDataType DbType, IValueConverter? Converter) GetSlotMetadata(SqlPlaceholderExpression placeholder, Type nullableClrType, MappingSchema mappingSchema)
+			(DbDataType DbType, IValueConverter? Converter, MappingSchema ReadSchema) GetSlotMetadata(SqlPlaceholderExpression placeholder, Type nullableClrType, MappingSchema mappingSchema)
 			{
 				var descriptor = QueryHelper.GetColumnDescriptor(placeholder.Sql);
 				var dbType     = (descriptor?.GetDbDataType(true) ?? QueryHelper.GetDbDataType(placeholder.Sql, mappingSchema))
 					.WithSystemType(nullableClrType);
-				return (dbType, descriptor?.ValueConverter);
+				return (dbType, descriptor?.ValueConverter, GetReadSchema(placeholder.Sql));
 			}
 
 			for (int b = 0; b < branches.Count; b++)
@@ -667,8 +710,8 @@ namespace LinqToDB.Internal.Linq.Builder
 					if (colType.IsValueType && Nullable.GetUnderlyingType(colType) == null)
 						colType = typeof(Nullable<>).MakeGenericType(colType);
 
-					var (dbType, converter) = GetSlotMetadata(phs[c], colType, branches[b].DetailContext.MappingSchema);
-					slotMaps[b][c] = AllocateSlot(b, colType, dbType, converter, slotMaps[b], c);
+					var (dbType, converter, readSchema) = GetSlotMetadata(phs[c], colType, branches[b].DetailContext.MappingSchema);
+					slotMaps[b][c] = AllocateSlot(b, colType, dbType, converter, readSchema, slotMaps[b], c);
 				}
 			}
 
@@ -684,8 +727,8 @@ namespace LinqToDB.Internal.Linq.Builder
 				if (colType.IsValueType && Nullable.GetUnderlyingType(colType) == null)
 					colType = typeof(Nullable<>).MakeGenericType(colType);
 
-				var (dbType, converter) = GetSlotMetadata(mainPlaceholders[c], colType, buildContext.MappingSchema);
-				parentSlotMap[c] = AllocateSlot(parentSetId, colType, dbType, converter, parentSlotMap, c);
+				var (dbType, converter, readSchema) = GetSlotMetadata(mainPlaceholders[c], colType, buildContext.MappingSchema);
+				parentSlotMap[c] = AllocateSlot(parentSetId, colType, dbType, converter, readSchema, parentSlotMap, c);
 			}
 
 			var maxColumns = DataContext.SqlProviderFlags.MaxColumnCount;

@@ -214,17 +214,8 @@ namespace LinqToDB.Internal.Linq.Builder
 					insertStatement.Output = new SqlOutputClause();
 					insertContext.OutputExpression = outputExpression;
 
-					SqlTable? insertedTable = null;
-
-					if (insertContext.Into != null)
-					{
-						insertedTable = SequenceHelper.GetTableContext(insertContext.Into)?.SqlTable;
-					}
-
-					if (insertedTable == null)
-						throw new InvalidOperationException("Cannot find target table for INSERT statement");
-
-					var outputTableContext = new TableBuilder.TableContext(builder.GetTranslationModifier(), builder, sequence.MappingSchema, new SelectQuery(), insertedTable, false);
+					var targetContext      = GetTargetContext(insertContext);
+					var outputTableContext = new TableBuilder.TableContext(builder.GetTranslationModifier(), builder, targetContext.MappingSchema, new SelectQuery(), targetContext.SqlTable, false);
 					var outputAnchor       = new AnchorContext(buildInfo.Parent, outputTableContext, SqlAnchor.AnchorKindEnum.Inserted);
 					insertContext.OutputContext = outputAnchor;
 
@@ -263,17 +254,22 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			if (insertType is InsertContext.InsertTypeEnum.InsertOutputQuery)
 			{
-				var insertedTable = (insertContext.Into == null ? null : SequenceHelper.GetTableContext(insertContext.Into)?.SqlTable)
-					?? throw new InvalidOperationException("Cannot find target table for INSERT statement");
+				var targetContext = GetTargetContext(insertContext);
 
 				// The output rows of the insert, built as the body of the CTE that DataModificationReference registered.
-				var table        = new SqlDataModificationTable(insertedTable, insertStatement, LinqExtensions.GetDataModificationIdentity(methodCall));
-				var tableContext = new TableBuilder.TableContext(builder.GetTranslationModifier(), builder, sequence.MappingSchema, new SelectQuery(), table, false);
+				var table        = new SqlDataModificationTable(targetContext.SqlTable, insertStatement, LinqExtensions.GetDataModificationIdentity(methodCall));
+				var tableContext = new TableBuilder.TableContext(builder.GetTranslationModifier(), builder, targetContext.MappingSchema, new SelectQuery(), table, false);
 
 				return BuildSequenceResult.FromContext(tableContext);
 			}
 
 			return BuildSequenceResult.FromContext(insertContext);
+		}
+
+		static TableBuilder.TableContext GetTargetContext(InsertContext insertContext)
+		{
+			return (insertContext.Into == null ? null : SequenceHelper.GetTableContext(insertContext.Into))
+				?? throw new InvalidOperationException("Cannot find target table for INSERT statement");
 		}
 
 		static readonly MethodInfo _dataModificationSourceMethod =

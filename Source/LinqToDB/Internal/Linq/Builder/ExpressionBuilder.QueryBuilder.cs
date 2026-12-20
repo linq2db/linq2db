@@ -749,6 +749,15 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		#region Build Mapper
 
+		int ContextSchemaID => ((IConfigurationID)MappingSchema).ConfigurationID;
+
+		bool IsContextSchema(MappingSchema mappingSchema) => ((IConfigurationID)mappingSchema).ConfigurationID == ContextSchemaID;
+
+		/// <summary>
+		/// The schema whose conversions <see cref="ToReadExpression"/> reads <paramref name="sql"/> with.
+		/// </summary>
+		MappingSchema GetReadSchema(ISqlExpression sql) => QueryHelper.GetColumnDescriptor(sql)?.MappingSchema ?? MappingSchema;
+
 		public Expression ToReadExpression(
 			ExpressionGenerator expressionGenerator,
 			NullabilityContext  nullability,

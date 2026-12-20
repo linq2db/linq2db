@@ -1,17 +1,22 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Data.Common;
 using System.Linq;
+using System.Linq.Expressions;
 
 using JetBrains.Annotations;
 
 using LinqToDB;
 using LinqToDB.Data;
+using LinqToDB.Interceptors;
 using LinqToDB.Internal.Common;
 using LinqToDB.Mapping;
 
 using NUnit.Framework;
 
 using Shouldly;
+
+using Tests.xUpdate;
 
 namespace Tests.Mapping
 {
@@ -484,8 +489,8 @@ namespace Tests.Mapping
 
 		// An association declared on a derived type joins on that type's discriminator, which only the handle's
 		// schema knows here.
-		[ActiveIssue(Configuration = TestProvName.AllNativeAccess, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1, null]{1}but was",
-			Details = "no-issue: Access filters the outer row on an ON predicate that references only the outer side of a LEFT JOIN; the generated SQL keeps it in ON.")]
+		[ActiveIssue(6215, Configuration = TestProvName.AllNativeAccess, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1, null]{1}but was")]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = "each equality predicate argument must depend on exactly one JOIN input")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5951")]
 		public void DerivedAssociationFollowsHandleSchema([DataSources] string context)
 		{
@@ -512,27 +517,28 @@ namespace Tests.Mapping
 				.ShouldBe([1, null]);
 		}
 
-		// A parameter compared with a column of another type is converted by the handle's schema.
+		// A parameter compared with an enum column is converted to the enum by the handle's schema.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5951")]
 		public void ParameterConversionFollowsHandleSchema([DataSources] string context)
 		{
-			using var db = GetDataContext(context);
+			using var db  = GetDataContext(context);
+			using var tmp = db.CreateLocalTable(new[] { new ShapeCodeRow { Id = 1, Kind = 1 }, new ShapeCodeRow { Id = 2, Kind = 2 } });
 
 			var schema = new MappingSchema();
-			schema.SetConvertExpression<long, int>(value => (int)value + 1);
+			schema.SetConvertExpression<int, ShapeKind>(value => (ShapeKind)(value + 1));
 
-			ITable<Model.Parent> parents;
+			ITable<ShapeKindRow> rows;
 
 			using (db.UseMappingSchema(schema))
 			{
-				parents = db.GetTable<Model.Parent>();
+				rows = db.GetTable<ShapeKindRow>();
 			}
 
-			var id = 1L;
+			var kind = 1;
 
-			parents
-				.Where(p => p.ParentID == id)
-				.Select(p => p.ParentID)
+			rows
+				.Where(r => (int)r.Kind == kind)
+				.Select(r => r.Id)
 				.ToList()
 				.ShouldBe([2]);
 		}
@@ -1206,6 +1212,422 @@ namespace Tests.Mapping
 				.ToList()
 				.Select(c => c.Parent?.ParentID)
 				.ShouldBe(expected);
+		}
+
+		static MappingSchema ShiftedShapeKinds()
+		{
+			var schema = new MappingSchema();
+			schema.SetConvertExpression<ShapeKind, int>(kind => (int)kind + 101);
+			schema.SetConvertExpression<int, ShapeKind>(value => (ShapeKind)(value - 101));
+			return schema;
+		}
+
+		static ITable<T> GetShiftedTable<T>(IDataContext db)
+			where T : class
+		{
+			using (db.UseMappingSchema(ShiftedShapeKinds()))
+			{
+				return db.GetTable<T>();
+			}
+		}
+
+		static IQueryable<T> WithStrategy<T>(IQueryable<T> query, EagerLoadingStrategy strategy)
+		{
+			return strategy switch
+			{
+				EagerLoadingStrategy.CteUnion   => query.WithUnionLoadStrategy(),
+				EagerLoadingStrategy.KeyedQuery => query.WithKeyedLoadStrategy(),
+				_                               => query.WithSeparateLoadStrategy(),
+			};
+		}
+
+		// Two handles of one table joined by its key stay two tables: each column is read with its own handle's conversions.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5951")]
+		public void SelfJoinOfTwoHandlesReadsEachWithItsSchema([DataSources] string context, [Values] bool shiftedFirst)
+		{
+			using var db  = GetDataContext(context);
+			using var tmp = db.CreateLocalTable(new[] { new ShapeCodeRow { Id = 1, Kind = 101 }, new ShapeCodeRow { Id = 2, Kind = 102 } });
+
+			var plain   = db.GetTable<ShapeKindRow>();
+			var shifted = GetShiftedTable<ShapeKindRow>(db);
+
+			var query =
+				from l in shiftedFirst ? shifted : plain
+				join r in shiftedFirst ? plain : shifted on l.Id equals r.Id
+				select new { l.Id, Left = l.Kind, Right = r.Kind };
+
+			string[] expected = shiftedFirst ? ["0:101", "1:102"] : ["101:0", "102:1"];
+
+			query
+				.ToArray()
+				.OrderBy(r => r.Id)
+				.Select(r => $"{(int)r.Left}:{(int)r.Right}")
+				.ToArray()
+				.ShouldBe(expected);
+		}
+
+		// Parent and child columns that differ only in their handles' conversions are read apart, whatever the strategy.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5951")]
+		public void EagerLoadReadsEachSideWithItsSchema([DataSources] string context, [Values] EagerLoadingStrategy strategy, [Values] bool shiftedParent)
+		{
+			using var db  = GetDataContext(context);
+			using var tmp = db.CreateLocalTable(new[] { new ShapeCodeRow { Id = 1, Kind = 101 }, new ShapeCodeRow { Id = 2, Kind = 102 } });
+
+			var plain    = db.GetTable<ShapeKindRow>();
+			var shifted  = GetShiftedTable<ShapeKindRow>(db);
+			var parents  = shiftedParent ? shifted : plain;
+			var children = shiftedParent ? plain : shifted;
+
+			var query = parents
+				.Select(p => new
+				{
+					p.Id,
+					p.Kind,
+					Kinds = children
+						.Where(c => c.Id == p.Id)
+						.Select(c => c.Kind)
+						.ToList(),
+				});
+
+			string[] expected = shiftedParent ? ["0:101", "1:102"] : ["101:0", "102:1"];
+
+			WithStrategy(query, strategy)
+				.ToArray()
+				.OrderBy(r => r.Id)
+				.Select(r => $"{(int)r.Kind}:{string.Join(",", r.Kinds.Select(k => (int)k))}")
+				.ToArray()
+				.ShouldBe(expected);
+		}
+
+		[Table("SourceSchemaKindChild")]
+		sealed class KindChildCode
+		{
+			[PrimaryKey] public int ChildId { get; set; }
+			[Column]     public int ShapeId { get; set; }
+			[Column]     public int Kind    { get; set; }
+		}
+
+		[Table("SourceSchemaKindChild")]
+		sealed class KindChild
+		{
+			[PrimaryKey] public int       ChildId { get; set; }
+			[Column]     public int       ShapeId { get; set; }
+			[Column]     public ShapeKind Kind    { get; set; }
+		}
+
+		[Table("SourceSchemaShape")]
+		sealed class KindParent
+		{
+			[PrimaryKey] public int       Id   { get; set; }
+			[Column]     public ShapeKind Kind { get; set; }
+
+			[Association(ThisKey = nameof(Id) + "," + nameof(Kind), OtherKey = nameof(KindChild.ShapeId) + "," + nameof(KindChild.Kind))]
+			public List<KindChild> Children { get; set; } = null!;
+		}
+
+		static ShapeCodeRow[]  KindParentRows => [new() { Id = 1, Kind = 101 }, new() { Id = 2, Kind = 102 }];
+		static KindChildCode[] KindChildRows  => [new() { ChildId = 11, ShapeId = 1, Kind = 101 }, new() { ChildId = 12, ShapeId = 2, Kind = 102 }];
+
+		// A composite key read with the handle's conversions finds its children inside a scope that converts it differently.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5951")]
+		public void EagerLoadKeyFollowsHandleSchema([DataSources] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db       = GetDataContext(context);
+			using var parents  = db.CreateLocalTable(KindParentRows);
+			using var children = db.CreateLocalTable(KindChildRows);
+
+			var handle = db.GetTable<KindParent>();
+
+			using (db.UseMappingSchema(ShiftedShapeKinds()))
+			{
+				string[] expected = ["1:11", "2:12"];
+
+				WithStrategy(handle.LoadWith(p => p.Children), strategy)
+					.ToArray()
+					.OrderBy(p => p.Id)
+					.Select(p => $"{p.Id}:{string.Join(",", p.Children.Select(c => c.ChildId))}")
+					.ToArray()
+					.ShouldBe(expected);
+			}
+		}
+
+		// Grandchildren are looked up by their parent row's key, read as the children's handle reads it.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5951")]
+		public void EagerLoadNestedKeyFollowsItsSchema([DataSources] string context, [Values] EagerLoadingStrategy strategy, [Values] bool shiftedParent)
+		{
+			using var db     = GetDataContext(context);
+			using var shapes = db.CreateLocalTable(KindParentRows);
+			using var kinds  = db.CreateLocalTable(KindChildRows);
+
+			var parents       = shiftedParent ? GetShiftedTable<ShapeKindRow>(db) : db.GetTable<ShapeKindRow>();
+			var children      = shiftedParent ? db.GetTable<KindChild>()          : GetShiftedTable<KindChild>(db);
+			var grandchildren = shiftedParent ? db.GetTable<ShapeKindRow>()       : GetShiftedTable<ShapeKindRow>(db);
+
+			var query = parents
+				.Select(p => new
+				{
+					p.Id,
+					Children = children
+						.Where(c => c.Kind == p.Kind)
+						.Select(c => new
+						{
+							c.ChildId,
+							Ids = grandchildren
+								.Where(g => g.Kind == c.Kind)
+								.Select(g => g.Id)
+								.ToList(),
+						})
+						.ToList(),
+				});
+
+			string[] expected = ["1:11(1)", "2:12(2)"];
+
+			WithStrategy(query, strategy)
+				.ToArray()
+				.OrderBy(r => r.Id)
+				.Select(r => $"{r.Id}:{string.Join(";", r.Children.Select(c => $"{c.ChildId}({string.Join(",", c.Ids)})"))}")
+				.ToArray()
+				.ShouldBe(expected);
+		}
+
+		// Compares the enums themselves. C# writes the comparison over integers, which the keyed strategy does not take as a key.
+		[ExpressionMethod(nameof(SameKindExpression))]
+		static bool SameKind(ShapeKindRow shape, KindChild child) => shape.Kind == child.Kind;
+
+		static Expression<Func<ShapeKindRow, KindChild, bool>> SameKindExpression()
+		{
+			var shape = Expression.Parameter(typeof(ShapeKindRow), "shape");
+			var child = Expression.Parameter(typeof(KindChild), "child");
+
+			return Expression.Lambda<Func<ShapeKindRow, KindChild, bool>>(
+				Expression.Equal(
+					Expression.Property(shape, nameof(ShapeKindRow.Kind)),
+					Expression.Property(child, nameof(KindChild.Kind))),
+				shape,
+				child);
+		}
+
+		// The key columns are equal in the database, so they match whichever of the two handles converts them. A projected
+		// child is keyed with IN, a whole one with a join.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5951")]
+		public void EagerLoadKeyMatchesAcrossHandles([DataSources] string context, [Values] EagerLoadingStrategy strategy, [Values] bool shiftedParent, [Values] bool projected)
+		{
+			using var db     = GetDataContext(context);
+			using var shapes = db.CreateLocalTable(KindParentRows);
+			using var kinds  = db.CreateLocalTable(KindChildRows);
+
+			var parents  = shiftedParent ? GetShiftedTable<ShapeKindRow>(db) : db.GetTable<ShapeKindRow>();
+			var children = shiftedParent ? db.GetTable<KindChild>()          : GetShiftedTable<KindChild>(db);
+
+			var ids = parents
+				.Select(p => new
+				{
+					p.Id,
+					Children = children
+						.Where(c => SameKind(p, c))
+						.Select(c => c.ChildId)
+						.ToList(),
+				});
+
+			var rows = parents
+				.Select(p => new
+				{
+					p.Id,
+					Children = children
+						.Where(c => SameKind(p, c))
+						.ToList(),
+				});
+
+			var actual = projected
+				? WithStrategy(ids, strategy)
+					.ToArray()
+					.Select(r => $"{r.Id}:{string.Join(",", r.Children)}")
+				: WithStrategy(rows, strategy)
+					.ToArray()
+					.Select(r => $"{r.Id}:{string.Join(",", r.Children.Select(c => c.ChildId))}");
+
+			string[] expected = ["1:11", "2:12"];
+
+			actual
+				.OrderBy(r => r, StringComparer.Ordinal)
+				.ToArray()
+				.ShouldBe(expected);
+		}
+
+		sealed class SqlCollector : CommandInterceptor
+		{
+			public List<string> Commands { get; } = new();
+
+			public override DbCommand CommandInitialized(CommandEventData eventData, DbCommand command)
+			{
+				Commands.Add(command.CommandText);
+
+				return command;
+			}
+		}
+
+		// With one schema throughout, the keyed strategy stays keyed: its child query does not read the parent table again.
+		// Native Access and Sybase have no VALUES source to join the keys with; a remote context runs its commands elsewhere.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5951")]
+		public void KeyedLoadStaysKeyedUnderOneSchema([DataSources(false, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var parents  = db.CreateLocalTable(KindParentRows);
+			using var children = db.CreateLocalTable(KindChildRows);
+
+			var collector = new SqlCollector();
+
+			db.AddInterceptor(collector);
+
+			string[] expected = ["1:11", "2:12"];
+
+			db.GetTable<KindParent>()
+				.LoadWith(p => p.Children)
+				.WithKeyedLoadStrategy()
+				.ToArray()
+				.OrderBy(p => p.Id)
+				.Select(p => $"{p.Id}:{string.Join(",", p.Children.Select(c => c.ChildId))}")
+				.ToArray()
+				.ShouldBe(expected);
+
+			var childQueries = collector.Commands
+				.Where(sql => sql.Contains("SourceSchemaKindChild", StringComparison.Ordinal))
+				.ToArray();
+
+			childQueries.Length.ShouldBe(1);
+			childQueries[0].ShouldNotContain("SourceSchemaShape");
+		}
+
+		[Table("SourceSchemaTarget")]
+		sealed class TargetCode
+		{
+			[PrimaryKey] public int Id    { get; set; }
+			[Column]     public int Value { get; set; }
+		}
+
+		// Value is a column only for a schema that maps it.
+		[Table("SourceSchemaTarget", IsColumnAttributeRequired = true)]
+		sealed class TargetRow
+		{
+			[PrimaryKey] public int Id    { get; set; }
+			             public int Value { get; set; }
+		}
+
+		static ITable<TargetRow> GetMappedTarget(IDataContext db)
+		{
+			using (db.UseMappingSchema(new FluentMappingBuilder(new())
+				.Entity<TargetRow>()
+					.Property(t => t.Value)
+						.HasColumnName("Value")
+				.Build()
+				.MappingSchema))
+			{
+				return db.GetTable<TargetRow>();
+			}
+		}
+
+		// The output row of an insert is the target's, so it has the columns of the target's schema, not of the source's.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5951")]
+		public void InsertOutputFollowsTargetSchema([IncludeDataSources(true, InsertWithOutputTests.FeatureInsertOutputMultiple)] string context, [Values] bool joinSource)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<TargetCode>();
+
+			var target = GetMappedTarget(db);
+			var source = db.Parent.Where(p => p.ParentID == 1);
+
+			if (joinSource)
+			{
+				source =
+					from p in source
+					join c in db.Child on p.ParentID equals c.ParentID
+					select p;
+			}
+
+			source
+				.InsertWithOutput(target, p => new TargetRow { Id = p.ParentID, Value = p.ParentID + 100 })
+				.Select(t => t.Value)
+				.ToArray()
+				.ShouldBe(new[] { 101 });
+		}
+
+		// The output row of a delete over a join is the deleted table's, so it has the columns of that table's schema.
+		// SQL Server only: the other providers rewrite such a delete and do not support its output.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5951")]
+		public void DeleteOutputFollowsTargetSchema([IncludeDataSources(true, TestProvName.AllSqlServer)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[] { new TargetCode { Id = 1, Value = 101 } });
+
+			var target = GetMappedTarget(db);
+
+			var query =
+				from p in db.Parent
+				join t in target on p.ParentID equals t.Id
+				select t;
+
+			query
+				.DeleteWithOutput()
+				.Select(t => t.Value)
+				.ToArray()
+				.ShouldBe(new[] { 101 });
+		}
+
+		// The same row read through a composable output query, which only PostgreSQL supports.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5951")]
+		public void InsertOutputQueryFollowsTargetSchema([IncludeDataSources(true, TestProvName.AllPostgreSQL)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<TargetCode>();
+
+			db.Parent
+				.Where(p => p.ParentID == 1)
+				.InsertWithOutputQuery(GetMappedTarget(db), p => new TargetRow { Id = p.ParentID, Value = p.ParentID + 100 })
+				.ToArray()
+				.Select(t => t.Value)
+				.ToArray()
+				.ShouldBe(new[] { 101 });
+		}
+
+		// The name column of an unpivot after a join comes from the table the rows are read from.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5951")]
+		public void UnpivotOnSecondHandleFollowsItsSchema([DataSources] string context)
+		{
+			using var db  = GetDataContext(context);
+			using var tmp = db.CreateLocalTable(new[] { new SourceSchemaRow { Id = 1, Value = 10 } });
+
+			ITable<RenamedRow> renamed;
+
+			using (db.UseMappingSchema(new FluentMappingBuilder(new())
+				.Entity<RenamedRow>()
+					.Property(r => r.Amount)
+						.HasColumnName("Value")
+				.Build()
+				.MappingSchema))
+			{
+				renamed = db.GetTable<RenamedRow>();
+			}
+
+			var query =
+				from p in db.Parent
+				join r in renamed on p.ParentID equals r.Id
+				select r;
+
+			string[] expected = ["Value:10"];
+
+			query
+				.Unpivot((row, name, value) => new { Name = name, Value = value }, r => r.Amount)
+				.ToArray()
+				.Select(r => $"{r.Name}:{r.Value}")
+				.ToArray()
+				.ShouldBe(expected);
+		}
+
+		[Table("SourceSchemaRow")]
+		sealed class RenamedRow
+		{
+			[PrimaryKey] public int Id     { get; set; }
+			[Column]     public int Amount { get; set; }
 		}
 
 		// the direct contexts of the matrix are the control: they restore the very same schema and id

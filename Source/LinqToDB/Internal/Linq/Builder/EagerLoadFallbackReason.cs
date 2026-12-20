@@ -29,6 +29,9 @@ namespace LinqToDB.Internal.Linq.Builder
 		/// <summary>KeyedQuery: the child references a parent expression that can't be expressed as a <c>VALUES</c> key (e.g. <c>Contains</c> / <c>Any</c> on a parent collection, or a parent ref used only in a projection).</summary>
 		ComplexParentReference,
 
+		/// <summary>KeyedQuery: a key or the child is mapped under another schema than the executing context's, so a key would not survive the trip to the client and back. CteUnion: a nested collection's key is read with another schema than the top-level key it shares the carrier column with.</summary>
+		KeySchemaMismatch,
+
 		/// <summary>CteUnion: the batch succeeded for some eager loads but did not include this one (e.g. a branch with zero detail placeholders was skipped).</summary>
 		BatchCacheMiss,
 
