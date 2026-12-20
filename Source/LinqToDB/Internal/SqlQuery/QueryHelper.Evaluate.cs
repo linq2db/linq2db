@@ -106,6 +106,21 @@ namespace LinqToDB.Internal.SqlQuery
 				|| UnwrapNullablity(exprExpr.Expr2) is SqlValue { Value: null };
 		}
 
+		/// <summary>
+		/// An enum's client value doesn't compare with a mapped literal, its provider value does. Replaces the values of such a
+		/// pair with provider values; returns <see langword="false"/> when those still differ in type.
+		/// </summary>
+		static bool TryReconcileEnumOperands(ISqlExpression expr1, ISqlExpression expr2, bool forServer, EvaluationContext context, ref object? value1, ref object? value2)
+		{
+			if (value1 == null || value2 == null || value1.GetType().IsEnum == value2.GetType().IsEnum)
+				return true;
+
+			return !forServer
+				&& expr1.TryEvaluateExpression(true, context, out value1)
+				&& expr2.TryEvaluateExpression(true, context, out value2)
+				&& value1?.GetType() == value2?.GetType();
+		}
+
 		static bool TryEvaluateExpressionInternal(this IQueryElement expr, bool forServer, EvaluationContext context, out object? result)
 		{
 			result = null;
@@ -162,20 +177,8 @@ namespace LinqToDB.Internal.SqlQuery
 					    !exprExpr.Expr2.TryEvaluateExpression(forServer, context, out var value2))
 						return false;
 
-					if (value1 != null && value2 != null)
-					{
-						if (value1.GetType().IsEnum != value2.GetType().IsEnum)
-						{
-							// An enum's client value doesn't compare with a mapped literal, its provider value does.
-							if (forServer
-								|| !exprExpr.Expr1.TryEvaluateExpression(true, context, out value1)
-								|| !exprExpr.Expr2.TryEvaluateExpression(true, context, out value2)
-								|| value1?.GetType() != value2?.GetType())
-							{
-								return false;
-							}
-						}
-					}
+					if (!TryReconcileEnumOperands(exprExpr.Expr1, exprExpr.Expr2, forServer, context, ref value1, ref value2))
+						return false;
 
 					switch (exprExpr.Operator)
 					{
@@ -691,6 +694,9 @@ namespace LinqToDB.Internal.SqlQuery
 				{
 					var isDistinct = (SqlPredicate.IsDistinct)expr;
 					if (!isDistinct.Expr1.TryEvaluateExpression(forServer, context, out var value1) || !isDistinct.Expr2.TryEvaluateExpression(forServer, context, out var value2))
+						return false;
+
+					if (!TryReconcileEnumOperands(isDistinct.Expr1, isDistinct.Expr2, forServer, context, ref value1, ref value2))
 						return false;
 
 					if (value1 == null)

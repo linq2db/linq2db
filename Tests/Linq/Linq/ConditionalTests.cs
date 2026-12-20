@@ -436,5 +436,127 @@ namespace Tests.Linq
 				.ToList();
 			Assert.That(db.LastQuery, Does.Not.Contain(" = "));
 		}
+
+		[Test]
+		public void CaseOverNullableConditionEqual([DataSources] string context, [Values(1, 2, 3)] int value)
+		{
+			using var db = GetDataContext(context);
+
+			db.InlineParameters = true;
+
+			// Value1 is NULL for two parents: no WHEN matches them, so they take the ELSE.
+			var query = db.Parent
+				.Where(p => (p.Value1 > 4 ? 1 : p.Value1 > 2 ? 2 : 3) == value);
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void CaseOverNullableConditionEqualLikeSql([DataSources] string context, [Values(1, 2, 3)] int value)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(CompareNulls.LikeSql));
+
+			db.InlineParameters = true;
+
+			var query = db.Parent
+				.Where(p => (p.Value1 > 4 ? 1 : p.Value1 > 2 ? 2 : 3) == value);
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void CaseWithNullResultNotEqual([DataSources] string context, [Values(1, 2, 3)] int value)
+		{
+			using var db = GetDataContext(context);
+
+			db.InlineParameters = true;
+
+			var query = db.Parent
+				.Where(p => (p.ParentID > 4 ? 1 : p.ParentID > 2 ? 2 : (int?)null) != value);
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void ConditionalResultIsComparedValue([DataSources] string context, [Values] bool inline, [Values(1, 2)] int value)
+		{
+			using var db = GetDataContext(context);
+
+			db.InlineParameters = inline;
+
+			// The other result can be equal to the value too.
+			var equal = db.Parent
+				.Where(p => (p.ParentID > 2 ? value : 1) == value);
+
+			AssertQuery(equal);
+
+			var notEqual = db.Parent
+				.Where(p => (p.ParentID > 2 ? 1 : value) != value);
+
+			AssertQuery(notEqual);
+		}
+
+		[Test]
+		public void ConditionalResultIsComparedNullValue([DataSources] string context, [Values] CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+
+			db.InlineParameters = true;
+
+			int? value = null;
+
+			var ids = db.Parent
+				.Where(p => p.ParentID <= 7 && (p.ParentID > 5 ? 1 : value) != value)
+				.Select(p => p.ParentID)
+				.OrderBy(id => id)
+				.ToArray();
+
+			// LikeSqlExceptParameters compares with a NULL parameter as IS NOT NULL.
+			ids.ShouldBe(compareNulls == CompareNulls.LikeSql ? [] : [6, 7]);
+		}
+
+		[Test]
+		public void ConditionalNullResultNotEqualColumn([DataSources] string context, [Values] CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+
+			var ids = db.Parent
+				.Where(p => p.ParentID <= 7 && (p.ParentID > 2 ? p.ParentID : (int?)null) != p.ParentID)
+				.Select(p => p.ParentID)
+				.OrderBy(id => id)
+				.ToArray();
+
+			ids.ShouldBe(compareNulls == CompareNulls.LikeClr ? [1, 2] : []);
+		}
+
+		[Test]
+		public void CaseOverNegatedNullableCondition([DataSources] string context, [Values] CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+
+			db.InlineParameters = true;
+
+			var value = 3;
+
+			var ids = db.Parent
+				.Where(p => p.ParentID <= 7 && (!(p.Value1 > 4) ? 1 : p.Value1 > 2 ? 2 : 3) == value)
+				.Select(p => p.ParentID)
+				.OrderBy(id => id)
+				.ToArray();
+
+			// Value1 is NULL for parents 2 and 4: NOT (NULL > 4) is true in C# and UNKNOWN in SQL, where they take the ELSE.
+			ids.ShouldBe(compareNulls == CompareNulls.LikeClr ? [] : [2, 4]);
+		}
+
+		[Test]
+		public void ConditionalResultIsComparedColumn([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.Where(p => (p.ParentID > 2 ? p.Value1 : 1) == p.Value1);
+
+			AssertQuery(query);
+		}
 	}
 }

@@ -2324,6 +2324,143 @@ namespace Tests.Linq
 				.ToList();
 		}
 
+		[Test]
+		public void EnumConditionalEqualInlinedParameter([DataSources] string context, [Values] bool female)
+		{
+			using var db = GetDataContext(context);
+
+			// Inlined, the parameter is evaluated beside the mapped literals 'F' and 'M'.
+			db.InlineParameters = true;
+
+			var gender = female ? Gender.Female : Gender.Male;
+
+			var query = db.Person
+				.Where(p => (p.ID > 2 ? Gender.Female : Gender.Male) == gender);
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void EnumConditionalNotEqualInlinedParameter([DataSources] string context, [Values] bool female)
+		{
+			using var db = GetDataContext(context);
+
+			db.InlineParameters = true;
+
+			var gender = female ? Gender.Female : Gender.Male;
+
+			var query = db.Person
+				.Where(p => (p.ID > 2 ? Gender.Female : Gender.Male) != gender);
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void EnumCaseEqualInlinedParameter([DataSources] string context, [Values] Gender gender)
+		{
+			using var db = GetDataContext(context);
+
+			db.InlineParameters = true;
+
+			// Other matches a WHEN, Female the ELSE, Unknown nothing.
+			var query = db.Person
+				.Where(p => (p.ID > 3 ? Gender.Male : p.ID > 2 ? Gender.Other : Gender.Female) == gender);
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void EnumCaseOverNullableConditionEqualInlinedParameter([DataSources] string context, [Values] Gender gender)
+		{
+			using var db = GetDataContext(context);
+
+			db.InlineParameters = true;
+
+			// Value1 is NULL for two parents: no WHEN matches them, so they take the ELSE.
+			var query = db.Parent
+				.Where(p => (p.Value1 > 4 ? Gender.Male : p.Value1 > 2 ? Gender.Other : Gender.Female) == gender);
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void EnumCaseOverNullableConditionInsideNot([DataSources] string context, [Values] Gender gender)
+		{
+			using var db = GetDataContext(context);
+
+			db.InlineParameters = true;
+
+			var query = db.Parent
+				.Where(p => !((p.Value1 > 4 ? Gender.Male : p.Value1 > 2 ? Gender.Other : Gender.Female) == gender && p.ParentID > 0));
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void EnumCaseWithNullResultNotEqualInlinedParameter([DataSources] string context, [Values] Gender gender)
+		{
+			using var db = GetDataContext(context);
+
+			db.InlineParameters = true;
+
+			var query = db.Parent
+				.Where(p => (p.ParentID > 4 ? Gender.Male : p.ParentID > 2 ? Gender.Other : (Gender?)null) != gender);
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void EnumLiteralIsDistinctFromParameter([DataSources] string context, [Values] bool inline, [Values(Gender.Male, Gender.Female)] Gender gender)
+		{
+			using var db = GetDataContext(context);
+
+			db.InlineParameters = inline;
+
+			var query = db.Person
+				.Where(p => Sql.AsSql(Gender.Female).IsDistinctFrom(gender));
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void EnumConditionalOverColumnEqualInlinedParameter([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			db.InlineParameters = true;
+
+			var gender = Gender.Female;
+
+			// Only one result is a constant; direct access has to fold 'F' = 'F' as the remote server does.
+			var query = db.Person
+				.Where(p => (p.ID > 2 ? Gender.Female : p.Gender) == gender);
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void EnumConditionalWithValueToSqlConverterEqualParameter([DataSources] string context, [Values] bool inline)
+		{
+			var ms = new MappingSchema();
+
+			// Keeps Gender literals as enum values instead of mapping them to 'M' / 'F'.
+			ms.SetValueToSqlConverter(typeof(Gender), (sb, dt, v) => sb
+				.Append('\'')
+				.Append((Gender)v switch { Gender.Male => "M", Gender.Female => "F", Gender.Unknown => "U", _ => "O" })
+				.Append('\''));
+
+			using var db = GetDataContext(context, ms);
+
+			db.InlineParameters = inline;
+
+			var gender = Gender.Female;
+
+			var query = db.Person
+				.Where(p => (p.ID > 2 ? Gender.Female : Gender.Male) == gender);
+
+			AssertQuery(query);
+		}
+
 		enum ByteMappedToStringEnum : byte
 		{
 			[MapValue("A")] A = 1,
@@ -3615,25 +3752,6 @@ namespace Tests.Linq
 			ids.ShouldBe(expected);
 		}
 
-		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]
-		public void EnumConditionalWithValueToSqlConverterEqualParameter([DataSources] string context, [Values] bool inline)
-		{
-			var ms = new MappingSchema();
-
-			SetGenderLiteralConverter(ms);
-
-			using var db = GetDataContext(context, ms);
-
-			db.InlineParameters = inline;
-
-			var gender = Gender.Female;
-
-			var query = db.Person
-				.Where(p => (p.ID > 2 ? Gender.Female : Gender.Male) == gender);
-
-			AssertQuery(query);
-		}
-
 		enum ConvertedLevel
 		{
 			Low  = 1,
@@ -4502,22 +4620,6 @@ namespace Tests.Linq
 				: inList
 					? db.Person.Where(p => new[] { (ApiGender)Sql.Parameter(value) }.Contains((ApiGender)p.Gender))
 					: db.Person.Where(p => (ApiGender)p.Gender == (ApiGender)Sql.Parameter(value));
-
-			AssertQuery(query);
-		}
-
-		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]
-		public void EnumConditionalEqualInlinedParameterWithoutRegistration([DataSources] string context)
-		{
-			using var db = GetDataContext(context);
-
-			// No SetDefaultFromEnumType: the inlined parameter's enum still compares with the mapped CASE literals.
-			db.InlineParameters = true;
-
-			var gender = Gender.Female;
-
-			var query = db.Person
-				.Where(p => (p.ID > 2 ? Gender.Female : Gender.Male) == gender);
 
 			AssertQuery(query);
 		}
