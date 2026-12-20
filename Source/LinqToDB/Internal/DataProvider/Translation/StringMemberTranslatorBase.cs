@@ -542,8 +542,7 @@ namespace LinqToDB.Internal.DataProvider.Translation
 				if (trimCharsArg.Type == typeof(char[]))
 					translationContext.MarkAsNonParameter(
 						Expression.Call(_buildCharsCacheKeyMethod, trimCharsArg),
-						BuildCharsCacheKey(trimCharsArray),
-						trimCharsArg);
+						BuildCharsCacheKey(trimCharsArray));
 				else
 					translationContext.MarkAsNonParameter(trimCharsArg, trimCharsSingle);
 			}

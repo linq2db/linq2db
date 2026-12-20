@@ -720,7 +720,7 @@ namespace LinqToDB.Internal.Linq.Builder
 		IQueryExpressions FinalizeQueryCacheInformation<T>(Query<T> query, List<Harvester>? harvesters)
 		{
 			List<SqlParameter>? builtParameters = null;
-			HashSet<SqlValue>?  builtValues     = null;
+			List<SqlValue>?     builtValues     = null;
 
 			if (ParametersContext.CacheManager.HasParameters || ParametersContext.CacheManager.HasConstants)
 			{
@@ -738,7 +738,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				}
 
 				builtParameters = usedParameters.ToList();
-				builtValues     = usedValues;
+				builtValues     = usedValues.ToList();
 			}
 
 			ParametersContext.CacheManager.RegisterCteConstantsPattern();

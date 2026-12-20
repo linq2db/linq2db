@@ -831,6 +831,7 @@ namespace Tests.Linq
 			}
 		}
 
+#if !NETFRAMEWORK
 		// Query-cache test: provider-independent.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
 		[QueryCacheTest]
@@ -870,6 +871,7 @@ namespace Tests.Linq
 				_foldedSegmented[0] = 2;
 			}
 		}
+#endif
 
 		// Query-cache test: provider-independent.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
@@ -1089,6 +1091,108 @@ namespace Tests.Linq
 				.CollectParameters()
 				.Length
 				.ShouldBe(0);
+		}
+
+		sealed class FixedHolder
+		{
+			public string Name { get; } = "John";
+		}
+
+		static readonly FixedHolder _fixedHolder = new();
+		static readonly decimal     _foldedRate  = 1.5m;
+
+		// Query-cache test: provider-independent.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
+		public void AnonymousObjectMemberStaysLiteral([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			db.Person
+				.Where(p => p.FirstName == new { Name = "John" }.Name)
+				.GetStatement()
+				.CollectParameters()
+				.Length
+				.ShouldBe(0);
+
+			db.Person
+				.Where(p => p.FirstName == new { Person = new { Name = "John" } }.Person.Name)
+				.GetStatement()
+				.CollectParameters()
+				.Length
+				.ShouldBe(0);
+		}
+
+		// Query-cache test: provider-independent.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
+		public void GetOnlyAutoPropertyOfStaticHolderStaysLiteral([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			db.Person
+				.Where(p => p.FirstName == _fixedHolder.Name)
+				.GetStatement()
+				.CollectParameters()
+				.Length
+				.ShouldBe(0);
+		}
+
+		// Query-cache test: provider-independent.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
+		[QueryCacheTest]
+		public void FoldedToStringSeesCulture([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			IQueryable<int> Query()
+			{
+				return db.Person
+					.Where(p => _foldedRate.ToString() == "1.5" && p.ID == 2)
+					.Select(p => p.ID);
+			}
+
+			using (new CultureRegion("en-US"))
+			{
+				Query()
+					.ToArray()
+					.ShouldBe([2]);
+			}
+
+			using (new CultureRegion("de-DE"))
+			{
+				Query()
+					.ToArray()
+					.ShouldBeEmpty();
+			}
+		}
+
+		// The compiler turns "x" + decimal into an Add node implemented by string.Concat.
+		// Query-cache test: provider-independent.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
+		[QueryCacheTest]
+		public void FoldedConcatSeesCulture([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			IQueryable<int> Query()
+			{
+				return db.Person
+					.Where(p => ("x" + _foldedRate) == "x1.5" && p.ID == 2)
+					.Select(p => p.ID);
+			}
+
+			using (new CultureRegion("en-US"))
+			{
+				Query()
+					.ToArray()
+					.ShouldBe([2]);
+			}
+
+			using (new CultureRegion("de-DE"))
+			{
+				Query()
+					.ToArray()
+					.ShouldBeEmpty();
+			}
 		}
 
 		static Expression<Func<Model.Person, bool>> IdIsTwoWhen(Expression condition)
@@ -1912,6 +2016,217 @@ namespace Tests.Linq
 			}
 
 			ShouldHitCacheOnRebuild(Query, new[] { 'x', 'y' }, 1, new[] { 'x', 'y' }, 1);
+		}
+
+		// Both calls share one translation while the arrays are equal, and the second array is also read as a parameter.
+		// Query-cache test: provider-independent.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
+		[QueryCacheTest]
+		public void TrimsOverEqualArraysBesideElement([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			IQueryable<int> Query(char[] a, char[] b)
+			{
+				var p    = Expression.Parameter(typeof(Model.Person), "p");
+				var c1   = Expression.Constant(a);
+				var c2   = Expression.Constant(b);
+				var name = Expression.PropertyOrField(p, nameof(Model.Person.FirstName));
+				var trim = typeof(string).GetMethod(nameof(string.TrimStart), [typeof(char[])])!;
+
+				var body = Expression.AndAlso(
+					Expression.AndAlso(
+						Expression.Equal(Expression.Call(name, trim, c1), Expression.Constant("John")),
+						Expression.Equal(Expression.Call(name, trim, c2), Expression.Constant("John"))),
+					Expression.NotEqual(Expression.ArrayIndex(c2, Expression.Constant(0)), Expression.Constant('\0')));
+
+				return db.Person
+					.Where(Expression.Lambda<Func<Model.Person, bool>>(body, p))
+					.Select(p => p.ID);
+			}
+
+			Query(['x'], ['x'])
+				.ToArray()
+				.ShouldBe([1]);
+
+			Query(['x'], ['J'])
+				.ToArray()
+				.ShouldBeEmpty();
+		}
+
+		// As TrimsOverEqualArraysBesideElement, but the translation is reused one level up, for the Length of the call.
+		// Query-cache test: provider-independent.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
+		[QueryCacheTest]
+		public void TrimLengthsOverEqualArraysBesideElement([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			IQueryable<int> Query(char[] a, char[] b)
+			{
+				var p    = Expression.Parameter(typeof(Model.Person), "p");
+				var c1   = Expression.Constant(a);
+				var c2   = Expression.Constant(b);
+				var name = Expression.PropertyOrField(p, nameof(Model.Person.FirstName));
+				var trim = typeof(string).GetMethod(nameof(string.TrimStart), [typeof(char[])])!;
+
+				Expression TrimmedToFour(Expression chars)
+				{
+					return Expression.Equal(
+						Expression.Property(Expression.Call(name, trim, chars), nameof(string.Length)),
+						Expression.Constant(4));
+				}
+
+				var body = Expression.AndAlso(
+					Expression.AndAlso(
+						Expression.AndAlso(TrimmedToFour(c1), TrimmedToFour(c2)),
+						Expression.NotEqual(Expression.ArrayIndex(c2, Expression.Constant(0)), Expression.Constant('\0'))),
+					Expression.Equal(Expression.PropertyOrField(p, nameof(Model.Person.ID)), Expression.Constant(1)));
+
+				return db.Person
+					.Where(Expression.Lambda<Func<Model.Person, bool>>(body, p))
+					.Select(p => p.ID);
+			}
+
+			Query(['x'], ['x'])
+				.ToArray()
+				.ShouldBe([1]);
+
+			Query(['x'], ['J'])
+				.ToArray()
+				.ShouldBeEmpty();
+		}
+
+		// Only parameters read the constant, so other contents reuse the query.
+		// Query-cache test: provider-independent.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
+		[QueryCacheTest]
+		public void SharedConstantArrayElementsReuseQuery([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			IQueryable<int> Query(int[] ids)
+			{
+				var p  = Expression.Parameter(typeof(Model.Person), "p");
+				var c  = Expression.Constant(ids);
+				var id = Expression.PropertyOrField(p, nameof(Model.Person.ID));
+
+				var body = Expression.OrElse(
+					Expression.Equal(id, Expression.ArrayIndex(c, Expression.Constant(0))),
+					Expression.Equal(id, Expression.ArrayIndex(c, Expression.Constant(1))));
+
+				return db.Person
+					.Where(Expression.Lambda<Func<Model.Person, bool>>(body, p))
+					.OrderBy(p => p.ID)
+					.Select(p => p.ID);
+			}
+
+			var query = Query([1, 2]);
+
+			query
+				.ToArray()
+				.ShouldBe([1, 2]);
+
+			var missCount = query.GetCacheMissCount();
+
+			Query([2, 3])
+				.ToArray()
+				.ShouldBe([2, 3]);
+
+			query
+				.GetCacheMissCount()
+				.ShouldBe(missCount);
+		}
+
+		// One constant in two IN lists is a parameter at both: other contents reuse the query.
+		// Query-cache test: provider-independent.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
+		[QueryCacheTest]
+		public void ContainsOverSharedConstantArray([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			IQueryable<int> Query(int[] ids)
+			{
+				var p  = Expression.Parameter(typeof(Model.Person), "p");
+				var c  = Expression.Constant(ids);
+				var id = Expression.PropertyOrField(p, nameof(Model.Person.ID));
+
+				Expression In(Expression value)
+				{
+					return Expression.Call(typeof(Enumerable), nameof(Enumerable.Contains), [typeof(int)], c, value);
+				}
+
+				var body = Expression.OrElse(In(id), In(Expression.Add(id, Expression.Constant(1))));
+
+				return db.Person
+					.Where(Expression.Lambda<Func<Model.Person, bool>>(body, p))
+					.OrderBy(p => p.ID)
+					.Select(p => p.ID);
+			}
+
+			var query = Query([2]);
+
+			query
+				.ToArray()
+				.ShouldBe([1, 2]);
+
+			var missCount = query.GetCacheMissCount();
+
+			Query([3])
+				.ToArray()
+				.ShouldBe([2, 3]);
+
+			query
+				.GetCacheMissCount()
+				.ShouldBe(missCount);
+		}
+
+		// ConstantArrayElementsOverSharedNode inside a query filter, which is a tree of its own in the cache key.
+		// Query-cache test: provider-independent.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
+		[QueryCacheTest]
+		public void QueryFilterElementsOverSharedNode([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			var first  = new[] { 2 };
+			var second = first;
+
+			var ms = new MappingSchema();
+
+			new FluentMappingBuilder(ms)
+				.Entity<Model.Person>()
+					// keyed per context and test: another schema would share this ID and its cached query (#6235)
+					.HasQueryFilter(context + nameof(QueryFilterElementsOverSharedNode), (q, _) =>
+					{
+						var p  = Expression.Parameter(typeof(Model.Person), "p");
+						var c1 = Expression.Constant(first);
+						var c2 = ReferenceEquals(first, second) ? c1 : Expression.Constant(second);
+						var id = Expression.PropertyOrField(p, nameof(Model.Person.ID));
+
+						var body = Expression.OrElse(
+							Expression.Equal(id, Expression.ArrayIndex(c1, Expression.Constant(0))),
+							Expression.Equal(id, Expression.ArrayIndex(c2, Expression.Constant(0))));
+
+						return q.Where(Expression.Lambda<Func<Model.Person, bool>>(body, p));
+					})
+				.Build();
+
+			using var db = GetDataContext(context, ms);
+
+			db.Person
+				.OrderBy(p => p.ID)
+				.Select(p => p.ID)
+				.ToArray()
+				.ShouldBe([2]);
+
+			first  = [2];
+			second = [3];
+
+			db.Person
+				.OrderBy(p => p.ID)
+				.Select(p => p.ID)
+				.ToArray()
+				.ShouldBe([2, 3]);
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5879")]

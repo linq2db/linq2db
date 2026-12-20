@@ -476,7 +476,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				sqlValue.ValueType = dbType;
 			}
 
-			ParametersContext.RegisterSqlValue(expr, sqlValue, key.expr);
+			ParametersContext.RegisterSqlValue(expr, sqlValue);
 			_constants.Add(key, sqlValue);
 
 			return sqlValue;

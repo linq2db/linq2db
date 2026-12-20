@@ -366,6 +366,16 @@ namespace LinqToDB.Internal.Linq.Builder
 				return false;
 			}
 
+			// { get; } with no accessor body: only the constructor sets it. An override could return anything else.
+			static bool IsGetOnlyAutoProperty(PropertyInfo property)
+			{
+				return property.SetMethod == null
+					&& property.GetMethod is { IsStatic: false } getter
+					&& (!getter.IsVirtual || getter.IsFinal || property.DeclaringType!.IsSealed)
+					&& getter.IsDefined(typeof(CompilerGeneratedAttribute), false)
+					&& property.DeclaringType!.GetField($"<{property.Name}>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic) is { IsInitOnly: true };
+			}
+
 			bool IsReadOnlyMethod(MethodInfo method)
 			{
 				// Check if the method is marked with [IsReadOnly] (for .NET 5+)
@@ -472,6 +482,19 @@ namespace LinqToDB.Internal.Linq.Builder
 				return expression.UnwrapConvert() is ConstantExpression { Value: null };
 			}
 
+			// new { A = new { B = x } }.A.B is x.
+			static Expression? GetCreatedValue(MemberExpression node)
+			{
+				var holder = node.Expression?.UnwrapConvert();
+
+				if (holder is MemberExpression member)
+					holder = GetCreatedValue(member)?.UnwrapConvert();
+
+				return holder is NewExpression { Members: { } members } created && members.IndexOf(node.Member) is >= 0 and var index
+					? created.Arguments[index]
+					: null;
+			}
+
 			void VisitHolder(Expression holder)
 			{
 				if (holder.UnwrapConvert() is MemberExpression member)
@@ -509,8 +532,19 @@ namespace LinqToDB.Internal.Linq.Builder
 				{
 					if (node.Expression.UnwrapConvert() is not ConstantExpression)
 					{
+						// A member of an object created in place is the argument it was created with.
+						if (GetCreatedValue(node) is { } created)
+						{
+							if (asHolder)
+								VisitHolder(created);
+							else
+								Visit(created);
+
+							return node;
+						}
+
 						// A member read through a static holder must itself be read-only; the key holds only the member chain.
-						if (node.Member is FieldInfo { IsInitOnly: false } || (node.Member is PropertyInfo p && !IsReadOnlyProperty(p)))
+						if (node.Member is FieldInfo { IsInitOnly: false } || (node.Member is PropertyInfo p && !IsReadOnlyProperty(p) && !IsGetOnlyAutoProperty(p)))
 						{
 							if (!(node.Expression.Type.IsValueType && node.Expression.UnwrapConvert() is MemberExpression { Member: FieldInfo { IsInitOnly: true } } ))
 							{

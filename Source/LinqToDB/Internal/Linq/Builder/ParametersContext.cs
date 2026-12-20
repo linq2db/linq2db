@@ -613,19 +613,14 @@ namespace LinqToDB.Internal.Linq.Builder
 			return true;
 		}
 
-		public void MarkAsValue(Expression expression, object? value, Expression? source = null)
+		public void MarkAsValue(Expression expression, object? value)
 		{
-			CacheManager.MarkAsValue(expression, value, source);
+			CacheManager.MarkAsValue(expression, value);
 		}
 
-		public void RegisterSqlValue(Expression constantExpr, SqlValue value, Expression source)
+		public void RegisterSqlValue(Expression constantExpr, SqlValue value)
 		{
-			CacheManager.RegisterSqlValue(constantExpr, value, source);
-		}
-
-		public void RegisterComposedSource(Expression composed, List<Expression> parts)
-		{
-			CacheManager.RegisterComposedSource(composed, parts);
+			CacheManager.RegisterSqlValue(constantExpr, value);
 		}
 	}
 }

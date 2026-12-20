@@ -32,5 +32,13 @@ namespace LinqToDB.Internal.Linq
 		{
 			return !ShouldRemoveConstantFromCache(constant, mappingSchema) && constant.Value is string or not IEnumerable;
 		}
+
+		/// <summary>
+		/// Whether <paramref name="constant"/> is a collection the cache key keeps, and so compares by reference.
+		/// </summary>
+		public static bool IsCollectionInKey(ConstantExpression constant, MappingSchema mappingSchema)
+		{
+			return constant.Value is IEnumerable and not string && !ShouldRemoveConstantFromCache(constant, mappingSchema);
+		}
 	}
 }
