@@ -73,6 +73,7 @@ namespace LinqToDB.Internal.Linq.Builder
 		SnapshotDictionary<ExprCacheKey, Expression>                 _translationCache             = new(ExprCacheKey.SqlCacheKeyComparer);
 		SnapshotDictionary<ColumnCacheKey, SqlPlaceholderExpression> _columnCache                  = new(ColumnCacheKey.ColumnCacheKeyComparer);
 		SnapshotDictionary<ProbeCacheKey, SuggestedDescriptor>       _probedDescriptors            = new(ProbeCacheKey.Comparer);
+		SnapshotDictionary<ProbeCacheKey, bool>                      _comparisonsOfSqlValues       = new(ProbeCacheKey.Comparer);
 
 		public ExpressionBuildVisitor(ExpressionBuilder builder)
 		{
@@ -159,6 +160,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			readonly SnapshotDictionary<ExprCacheKey, Expression>                 _savedTranslationCache;
 			readonly SnapshotDictionary<ColumnCacheKey, SqlPlaceholderExpression> _savedColumnCache;
 			readonly SnapshotDictionary<ProbeCacheKey, SuggestedDescriptor>       _savedProbedDescriptors;
+			readonly SnapshotDictionary<ProbeCacheKey, bool>                      _savedComparisonsOfSqlValues;
 			bool                                                                  _isAccepted;
 
 			public CacheSnapshot(ExpressionBuildVisitor visitor)
@@ -169,11 +171,13 @@ namespace LinqToDB.Internal.Linq.Builder
 				_savedTranslationCache = visitor._translationCache;
 				_savedColumnCache = visitor._columnCache;
 				_savedProbedDescriptors = visitor._probedDescriptors;
+				_savedComparisonsOfSqlValues = visitor._comparisonsOfSqlValues;
 
 				_savedAssociations?.TakeSnapshot();
 				_savedTranslationCache.TakeSnapshot();
 				_savedColumnCache.TakeSnapshot();
 				_savedProbedDescriptors.TakeSnapshot();
+				_savedComparisonsOfSqlValues.TakeSnapshot();
 			}
 
 			public void Accept()
@@ -189,6 +193,7 @@ namespace LinqToDB.Internal.Linq.Builder
 					_savedTranslationCache.Commit();
 					_savedColumnCache.Commit();
 					_savedProbedDescriptors.Commit();
+					_savedComparisonsOfSqlValues.Commit();
 				}
 				else
 				{
@@ -201,6 +206,7 @@ namespace LinqToDB.Internal.Linq.Builder
 					_savedTranslationCache.Rollback();
 					_savedColumnCache.Rollback();
 					_savedProbedDescriptors.Rollback();
+					_savedComparisonsOfSqlValues.Rollback();
 				}
 			}
 		}
@@ -3619,7 +3625,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			// The operand is translated here only to read its descriptor and translated again by the caller, so in a left-deep
 			// chain every level would double the work below it: the answer is kept per operand, per visitor state the
 			// translation reads and per version of the SQL it reads.
-			var key = new ProbeCacheKey(expr, BuildContext, _buildPurpose, _buildFlags, _preferClientSide, Alias, _disableSubqueriesState, _disableNew, _gettingSubquery, Builder.DescriptorStateVersion);
+			var key = GetProbeCacheKey(expr);
 
 			if (_probedDescriptors.TryGetValue(key, out var probed))
 				return probed;
@@ -3645,6 +3651,11 @@ namespace LinqToDB.Internal.Linq.Builder
 				_probedDescriptors.Add(key, suggested);
 
 			return suggested;
+		}
+
+		ProbeCacheKey GetProbeCacheKey(Expression expr)
+		{
+			return new ProbeCacheKey(expr, BuildContext, _buildPurpose, _buildFlags, _preferClientSide, Alias, _disableSubqueriesState, _disableNew, _gettingSubquery, Builder.DescriptorStateVersion);
 		}
 
 		/// <summary>
@@ -3887,17 +3898,29 @@ namespace LinqToDB.Internal.Linq.Builder
 		{
 			translated = node;
 
-			Expression left;
-			Expression right;
+			Expression? left  = null;
+			Expression? right = null;
 			using (UsingAlias(null))
 			using (UsingBuildFlags(_buildFlags | BuildFlags.ForKeys))
 			using (UsingColumnDescriptor(null))
 			{
-				left  = Visit(node.Left);
-				right = Visit(node.Right);
+				// The operands are translated here only for HandleEquality and translated again by ConvertCompareExpression, so
+				// comparisons nested in each other's operands would double the work per level. HandleEquality never rewrites a
+				// comparison of two SQL values, so such a comparison is remembered and not translated for it again.
+				var key = GetProbeCacheKey(node);
+
+				if (!_comparisonsOfSqlValues.ContainsKey(key))
+				{
+					left  = Visit(node.Left);
+					right = Visit(node.Right);
+
+					// a re-entrant visit of this comparison may have remembered it first
+					if (left is SqlPlaceholderExpression && right is SqlPlaceholderExpression && !_comparisonsOfSqlValues.ContainsKey(key))
+						_comparisonsOfSqlValues.Add(key, true);
+				}
 			}
 
-			if (node.NodeType is ExpressionType.Equal or ExpressionType.NotEqual)
+			if (left != null && right != null && node.NodeType is ExpressionType.Equal or ExpressionType.NotEqual)
 			{
 				if (HandleEquality(node.NodeType is ExpressionType.NotEqual,    left,  right, out var optimized)
 				    || HandleEquality(node.NodeType is ExpressionType.NotEqual, right, left,  out optimized))
@@ -6926,7 +6949,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			public static IEqualityComparer<ColumnCacheKey> ColumnCacheKeyComparer { get; } = new ColumnCacheKeyEqualityComparer();
 		}
 
-		// the operand by reference, the visitor state its translation reads and the builder's descriptor-state version; the
+		// the expression by reference, the visitor state its translation reads and the builder's descriptor-state version; the
 		// descriptor is not part of it, because the probe translates under none
 		readonly record struct ProbeCacheKey(
 			Expression     Expression,

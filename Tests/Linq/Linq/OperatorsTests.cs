@@ -875,6 +875,15 @@ namespace Tests.Linq
 			MethodLeaf,
 		}
 
+		public enum NestedComparisonShape
+		{
+			Conditional,
+			SeveralArms,
+			NullableArms,
+			Ordering,
+			PredicateChain,
+		}
+
 		sealed class NullableValue
 		{
 			public int? Value;
@@ -910,6 +919,39 @@ namespace Tests.Linq
 				sum = Expression.Add(sum, Expression.Field(p, nameof(Model.Person.ID)));
 
 			return Expression.Lambda<Func<Model.Person, bool>>(Expression.Equal(Expression.Field(p, nameof(Model.Person.ID)), sum), p);
+		}
+
+		// (p.ID > i ? 1 : <the level before> ? 2 : 0) == 0: each comparison has the one before it inside its operand
+		static Expression<Func<Model.Person, bool>> NestedComparison(NestedComparisonShape shape, int depth)
+		{
+			var p    = Expression.Parameter(typeof(Model.Person), "p");
+			var id   = Expression.Field(p, nameof(Model.Person.ID));
+			var type = shape == NestedComparisonShape.NullableArms ? typeof(int?) : typeof(int);
+
+			Expression body = Expression.GreaterThan(id, Expression.Constant(100));
+
+			for (var i = 0; i < depth; i++)
+			{
+				var test = Expression.GreaterThan(id, Expression.Constant(i));
+
+				if (shape == NestedComparisonShape.PredicateChain)
+				{
+					body = Expression.Equal(body, test);
+					continue;
+				}
+
+				Expression value = Expression.Condition(body, Expression.Constant(2, type), Expression.Constant(0, type));
+
+				if (shape == NestedComparisonShape.SeveralArms)
+					value = Expression.Condition(Expression.LessThan(id, Expression.Constant(-i)), Expression.Constant(3, type), value);
+
+				value = Expression.Condition(test, Expression.Constant(1, type), value);
+				body  = shape == NestedComparisonShape.Ordering
+					? Expression.GreaterThan(value, Expression.Constant(0, type))
+					: Expression.Equal(value, Expression.Constant(0, type));
+			}
+
+			return Expression.Lambda<Func<Model.Person, bool>>(body, p);
 		}
 
 		// (double)p.ID + 1.0 + …: the widened leaf lends no column descriptor, so no level of the chain has one
@@ -971,22 +1013,27 @@ namespace Tests.Linq
 		// operand is translated twice per level, it fails within seconds instead of running depth 40 for hours.
 		static void AssertTranslatesInBoundedWork(Func<int, string> translate)
 		{
+			AssertTranslatesInBoundedWork(translate, 32, 16, 40);
+		}
+
+		static void AssertTranslatesInBoundedWork(Func<int, string> translate, int megabytes, params int[] depths)
+		{
 			translate(1);
 
 #if NET
-			foreach (var depth in new[] { 16, 40 })
+			foreach (var depth in depths)
 			{
 				var before = GC.GetAllocatedBytesForCurrentThread();
 				var sql    = translate(depth);
 
 				(GC.GetAllocatedBytesForCurrentThread() - before)
-					.ShouldBeLessThan(32L * 1024 * 1024, $"depth {depth}");
+					.ShouldBeLessThan(megabytes * 1024L * 1024, $"depth {depth}");
 
 				sql.ShouldContain("PersonID", Case.Insensitive);
 			}
 #else
 			// no per-thread allocation counter: the translation and its SQL only
-			translate(16)
+			translate(depths[0])
 				.ShouldContain("PersonID", Case.Insensitive);
 #endif
 		}
@@ -1071,6 +1118,25 @@ namespace Tests.Linq
 				.Where(CoalesceChainOfValuesComparedWithOne(depth))
 				.ToSqlQuery()
 				.Sql);
+		}
+
+		[Test]
+		public void NestedComparisonTranslatesInBoundedWork([DataSources] string context, [Values] NestedComparisonShape shape)
+		{
+			using var db = GetDataContext(context);
+
+			// the work grows with the cube of the depth: measured at most 35 MB here, and over 250 MB where a level doubles it
+			var depth = shape == NestedComparisonShape.PredicateChain ? 16 : 12;
+
+			AssertTranslatesInBoundedWork(d => db.Person
+				.Where(NestedComparison(shape, d))
+				.ToSqlQuery()
+				.Sql, 96, depth);
+
+			AssertTranslatesInBoundedWork(d => db.Person
+				.Select(NestedComparison(shape, d))
+				.ToSqlQuery()
+				.Sql, 96, depth);
 		}
 	}
 }
