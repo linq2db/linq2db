@@ -280,7 +280,7 @@ namespace Tests.xUpdate
 		}
 
 		[Test]
-		[NoBaselines("SQL is captured only when the pool already holds an open connection")]
+		[NoBaselines("With a cancelled token, whether the SQL is captured depends on the driver and its connection pool")]
 		public async Task DropAsync_Canceled([DataSources] string context, [Values] bool throwIfNotExists)
 		{
 			await using var db = GetDataContext(context);
