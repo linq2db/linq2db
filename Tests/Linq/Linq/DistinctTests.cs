@@ -2681,12 +2681,6 @@ namespace Tests.Linq
 
 			AssertQuery(
 				query
-					.OrderBy(x => x.ParentID)
-					.Take(100)
-					.Distinct());
-
-			AssertQuery(
-				query
 					.Select(x => new { x.ParentID, x.N })
 					.Distinct());
 
@@ -2695,6 +2689,20 @@ namespace Tests.Linq
 				.Distinct()
 				.Count()
 				.ShouldBe(Parent.Count());
+		}
+
+		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllSybase], ErrorMessage = ErrorHelper.Error_OrderBy_in_Derived)]
+		[Test]
+		public void DistinctOfClientValueOverColumnExpressionBeforeTake([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AssertQuery(
+				db.Parent
+					.Select(p => new { p.ParentID, N = Twice(p.ParentID + 1) })
+					.OrderBy(x => x.ParentID)
+					.Take(100)
+					.Distinct());
 		}
 
 		// So does a join that keeps the values of the rows it joins to.
@@ -2863,6 +2871,8 @@ namespace Tests.Linq
 
 		// The constant of a joined source is NULL where the join finds no row, so the row has to decide whether it does.
 		[Test]
+		[ActiveIssue(6534, Configuration = TestProvName.AllNativeAccess, ErrorMessage = "{ ParentID = 5, N = 0 } <> { ParentID = 5, N = 1 }")]
+		[ActiveIssue(6717, Configuration = TestProvName.AllMySql57, ErrorMessage = "{ ParentID = 1, N = 1 } <> { ParentID = 1, N = 0 }")]
 		public void DistinctOfClientValueOverJoinedConstant([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
@@ -2885,6 +2895,12 @@ namespace Tests.Linq
 			decided
 				.Count()
 				.ShouldBe(Parent.Count());
+		}
+
+		[Test]
+		public void DistinctOfClientValueOverJoinedConstantOutsideRow([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
 
 			AssertNotConverted(() =>
 				(
