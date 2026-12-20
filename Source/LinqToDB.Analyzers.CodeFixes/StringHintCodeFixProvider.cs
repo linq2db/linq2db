@@ -745,8 +745,12 @@ namespace LinqToDB.Analyzers.CodeFixes
 				var receiver = current.ArgumentList.Arguments[index].Expression;
 				var result   = receiver.WithoutTrivia();
 
-				if (result is not (IdentifierNameSyntax or MemberAccessExpressionSyntax or InvocationExpressionSyntax or ElementAccessExpressionSyntax or ThisExpressionSyntax or ParenthesizedExpressionSyntax)
-					&& !result.IsKind(SyntaxKind.SuppressNullableWarningExpression))
+				// `t!` needs none either, but `h?.T!` does: `!` does not end a `?.` chain, which would take in the new calls.
+				var operand = result is PostfixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.SuppressNullableWarningExpression } suppression
+					? suppression.Operand
+					: result;
+
+				if (operand is not (IdentifierNameSyntax or MemberAccessExpressionSyntax or InvocationExpressionSyntax or ElementAccessExpressionSyntax or ThisExpressionSyntax or ParenthesizedExpressionSyntax))
 					result = SyntaxFactory.ParenthesizedExpression(result);
 
 				foreach (var name in names)
@@ -892,7 +896,8 @@ namespace LinqToDB.Analyzers.CodeFixes
 
 			// The indentation of the usings inside a block namespace: the whitespace that ends the first one's leading
 			// trivia. Every line the new directive starts gets it, and so does a directive whose leading trivia it takes.
-			var indentation = SyntaxTriviaList.Empty;
+			var indentation  = SyntaxTriviaList.Empty;
+			var lastEndsLine = true;
 
 			if (usings.Count > 0)
 			{
@@ -904,13 +909,14 @@ namespace LinqToDB.Analyzers.CodeFixes
 
 				indentation = SyntaxFactory.TriviaList(leading.Skip(start));
 
-				// Usings on one line with the code (namespace App { using LinqToDB; class C … }): a space, not a line break,
-				// after the new one, which would move the code after it to the start of the next line.
-				if (!usings[usings.Count - 1].GetTrailingTrivia().Any(t => t.IsKind(SyntaxKind.EndOfLineTrivia)))
+				// The last using on one line with the code (namespace App { using LinqToDB; class C … }): a space, not a line
+				// break, after the new one, which would move the code after it to the start of the next line; and no
+				// indentation in front of it when it goes after that one, on its line.
+				lastEndsLine = usings[usings.Count - 1].GetTrailingTrivia().Any(t => t.IsKind(SyntaxKind.EndOfLineTrivia));
+
+				if (!lastEndsLine)
 					directive = directive.WithSemicolonToken(directive.SemicolonToken.WithTrailingTrivia(SyntaxFactory.Space));
 			}
-
-			directive = directive.WithLeadingTrivia(indentation);
 
 			var index = usings.Count;
 
@@ -933,6 +939,8 @@ namespace LinqToDB.Analyzers.CodeFixes
 					}
 				}
 			}
+
+			directive = directive.WithLeadingTrivia(index == usings.Count && !lastEndsLine ? SyntaxTriviaList.Empty : indentation);
 
 			// Take over the leading trivia (blank-line grouping, file header) of the directive it goes in front of, unless it
 			// sorts last in the previous group of usings grouped by blank lines (by first namespace segment, or System and

@@ -2997,6 +2997,90 @@ namespace Tests.Analyzers
 				SqlServerRestrictedKey);
 		}
 
+		// `!` does not end a `?.` chain: without the parentheses the new calls would run only when `h` is not null.
+		[Test]
+		public async Task StaticFormWithANullForgivingConditionalAccessReceiverKeepsTheParentheses()
+		{
+			await VerifyAsync(
+				"""
+				#nullable enable
+				using LinqToDB;
+				using LinqToDB.DataProvider.SqlServer;
+
+				class Row { }
+
+				class H
+				{
+					public ITable<Row>? T;
+				}
+
+				class C
+				{
+					void M(H? h)
+					{
+						var r = LinqExtensions.[|TableHint(h?.T!, "NOLOCK")|];
+					}
+				}
+				""",
+				"""
+				#nullable enable
+				using LinqToDB;
+				using LinqToDB.DataProvider.SqlServer;
+
+				class Row { }
+
+				class H
+				{
+					public ITable<Row>? T;
+				}
+
+				class C
+				{
+					void M(H? h)
+					{
+						var r = (h?.T!).AsSqlServer().WithNoLock();
+					}
+				}
+				""",
+				SqlServerRestrictedKey);
+		}
+
+		// The last using has code after it on its line: the new one goes between them, with single spaces.
+		[Test]
+		public async Task NewUsingAfterAUsingWithCodeOnItsLine()
+		{
+			await VerifyAsync(
+				"""
+				namespace App
+				{
+					using LinqToDB; class Row { }
+
+					class C
+					{
+						void M(ITable<Row> t)
+						{
+							var r = t.[|TableHint("NOLOCK")|];
+						}
+					}
+				}
+				""",
+				"""
+				namespace App
+				{
+					using LinqToDB; using LinqToDB.DataProvider.SqlServer; class Row { }
+
+					class C
+					{
+						void M(ITable<Row> t)
+						{
+							var r = t.AsSqlServer().WithNoLock();
+						}
+					}
+				}
+				""",
+				SqlServerRestrictedKey);
+		}
+
 		static void AddGlobalLinqToDBUsing(CSharpCodeFixTest<StringHintAnalyzer, StringHintCodeFixProvider, DefaultVerifier> test)
 		{
 			test.TestState.Sources.Add(("/0/GlobalUsings.cs", "global using LinqToDB;"));
