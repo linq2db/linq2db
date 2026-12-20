@@ -64,9 +64,14 @@ namespace LinqToDB.Analyzers.CodeFixes
 			if (root is null)
 				return;
 
+			var model = await document.GetSemanticModelAsync(context.CancellationToken).ConfigureAwait(false);
+
+			if (model is null)
+				return;
+
 			var diagnostic = context.Diagnostics[0];
 
-			if (FindInvocation(root, diagnostic) is not { } invocation)
+			if (FindInvocation(root, diagnostic, model, context.CancellationToken) is not { } invocation)
 				return;
 
 			var fixes = ReadFixes(diagnostic);
@@ -75,9 +80,7 @@ namespace LinqToDB.Analyzers.CodeFixes
 			// The restricting rewrites of one call differ in the provider only; they share the plan.
 			if (fixes.Count > 0 && fixes[0].GenericOverload)
 			{
-				var model = await document.GetSemanticModelAsync(context.CancellationToken).ConfigureAwait(false);
-
-				if (model is null || PlanRestricting(invocation, model, context.CancellationToken) is not { } restricting)
+				if (PlanRestricting(invocation, model, context.CancellationToken) is not { } restricting)
 					return;
 
 				plan = restricting;
@@ -114,7 +117,7 @@ namespace LinqToDB.Analyzers.CodeFixes
 
 			foreach (var diagnostic in diagnostics.OrderBy(d => d.Location.SourceSpan.Start))
 			{
-				if (FindInvocation(root, diagnostic) is not { } invocation || !seen.Add(invocation))
+				if (FindInvocation(root, diagnostic, model, cancellationToken) is not { } invocation || !seen.Add(invocation))
 					continue;
 
 				var fix = ReadFixes(diagnostic).Find(f => string.Equals(GetEquivalenceKey(f), context.CodeActionEquivalenceKey, StringComparison.Ordinal));
@@ -221,9 +224,10 @@ namespace LinqToDB.Analyzers.CodeFixes
 		}
 
 		// The diagnostic spans the hint call's name and argument list; the invocation ends where the diagnostic does. None
-		// when the argument list holds a preprocessor directive: the argument list is dropped, and with it the code of the
-		// configurations not compiled now (#if A "NOLOCK" #else "READPAST" #endif).
-		static InvocationExpressionSyntax? FindInvocation(SyntaxNode root, Diagnostic diagnostic)
+		// when a preprocessor directive is in the code the rewrite drops, as that drops the code of the configurations not
+		// compiled now too (#if A "NOLOCK" #else "READPAST" #endif): the argument list, and in the static form also the
+		// qualifier in front of the name (LinqExtensions.#if A TableHint(…) #else …), but not the trivia in front of it.
+		static InvocationExpressionSyntax? FindInvocation(SyntaxNode root, Diagnostic diagnostic, SemanticModel model, CancellationToken cancellationToken)
 		{
 			var span = diagnostic.Location.SourceSpan;
 			var node = root.FindNode(span, getInnermostNodeForTie: true);
@@ -238,8 +242,17 @@ namespace LinqToDB.Analyzers.CodeFixes
 
 				// Extension form (receiver.TableHint("…"), receiver?.TableHint("…")) or static form
 				// (LinqExtensions.TableHint(receiver, "…")).
-				if (invocation.Expression is MemberAccessExpressionSyntax or MemberBindingExpressionSyntax or IdentifierNameSyntax or GenericNameSyntax)
-					return invocation;
+				if (invocation.Expression is not (MemberAccessExpressionSyntax or MemberBindingExpressionSyntax or IdentifierNameSyntax or GenericNameSyntax))
+					continue;
+
+				var expression = invocation.Expression;
+
+				if (expression.ContainsDirectives
+					&& model.GetSymbolInfo(invocation, cancellationToken).Symbol is IMethodSymbol { ReducedFrom: null }
+					&& expression.DescendantTrivia().Any(t => t.IsDirective && t.SpanStart >= expression.SpanStart))
+					return null;
+
+				return invocation;
 			}
 
 			return null;
@@ -266,10 +279,36 @@ namespace LinqToDB.Analyzers.CodeFixes
 				if (item.Plan.VarType is { } varType && item.Plan.ExplicitType is { } explicitType)
 					retypes[varType] = explicitType;
 
+			// Where the file keeps its usings inside namespaces (none at the top), a new one joins those of the nearest
+			// namespace around the call that has some, as StyleCop (SA1200) and csharp_using_directive_placement =
+			// inside_namespace (IDE0065) want them. The declaration is found again in the rewritten tree by its annotation.
+			var namespaces = new Dictionary<SyntaxNode, SyntaxAnnotation>();
+			var containers = new Dictionary<Item, SyntaxAnnotation>();
+
+			if (root is CompilationUnitSyntax { Usings.Count: 0 })
+			{
+				foreach (var item in items)
+				{
+					if (item.Invocation.Ancestors().OfType<BaseNamespaceDeclarationSyntax>().FirstOrDefault(n => n.Usings.Count > 0) is not { } declaration)
+						continue;
+
+					if (!namespaces.TryGetValue(declaration, out var annotation))
+					{
+						annotation = new SyntaxAnnotation();
+						namespaces.Add(declaration, annotation);
+					}
+
+					containers.Add(item, annotation);
+				}
+			}
+
 			var newRoot = root.ReplaceNodes(
-				byInvocation.Keys.Concat(retypes.Keys),
+				byInvocation.Keys.Concat(retypes.Keys).Concat(namespaces.Keys),
 				(original, rewritten) =>
 				{
+					if (namespaces.TryGetValue(original, out var annotation))
+						return rewritten.WithAdditionalAnnotations(annotation);
+
 					if (retypes.TryGetValue(original, out var explicitType))
 						return explicitType.WithTriviaFrom(original);
 
@@ -282,16 +321,18 @@ namespace LinqToDB.Analyzers.CodeFixes
 
 			if (newRoot is CompilationUnitSyntax unit)
 			{
-				var added = new HashSet<string>(StringComparer.Ordinal);
+				// Namespace and container (null for the compilation unit): one using per container.
+				var added = new HashSet<(string, SyntaxAnnotation?)>();
 
 				foreach (var item in items)
 				{
-					var position = item.Invocation.SpanStart;
+					var position  = item.Invocation.SpanStart;
+					var container = containers.TryGetValue(item, out var annotation) ? annotation : null;
 
-					unit = AddUsingIfMissing(unit, model, position, item.Fix.Namespace, added);
+					unit = AddUsingIfMissing(unit, container, model, position, item.Fix.Namespace, added);
 
 					if (item.Fix.AsQueryable)
-						unit = AddUsingIfMissing(unit, model, position, SystemLinqNamespace, added);
+						unit = AddUsingIfMissing(unit, container, model, position, SystemLinqNamespace, added);
 				}
 
 				newRoot = unit;
@@ -651,9 +692,11 @@ namespace LinqToDB.Analyzers.CodeFixes
 				return KeepComments(result, current.ArgumentList, original.ArgumentList, null);
 			}
 
+			// The argument operation's syntax is the value inside the parentheses for a receiver in parentheses
+			// (TableHint((t), "NOLOCK")), which binds to no node of its own: its argument is the nearest one around it.
 			if (!isReducedCall
 				&& model.GetOperation(original, cancellationToken) is IInvocationOperation operation
-				&& operation.Arguments.FirstOrDefault(a => a.Parameter?.Ordinal == 0)?.Syntax is ArgumentSyntax receiverArgument)
+				&& operation.Arguments.FirstOrDefault(a => a.Parameter?.Ordinal == 0)?.Syntax.FirstAncestorOrSelf<ArgumentSyntax>() is { } receiverArgument)
 			{
 				// Static form: the receiver is the argument bound to the first parameter, which a named argument can
 				// put anywhere in the list (TableHint(hint: "NOLOCK", table: t)).
@@ -671,25 +714,28 @@ namespace LinqToDB.Analyzers.CodeFixes
 				foreach (var name in names)
 					result = Call(result, name);
 
-				return KeepComments((InvocationExpressionSyntax)result, current.ArgumentList, original.ArgumentList, receiver);
+				// The whole call is dropped but for the receiver and the trivia around the call: the comments in the
+				// qualifier (LinqExtensions // why .TableHint) move too.
+				return KeepComments((InvocationExpressionSyntax)result, current, original.ArgumentList, receiver);
 			}
 
 			return null;
 		}
 
-		// The hint's argument list is dropped: its comments move into the new last call's argument list
-		// (WithNoLock(/* why */)). The receiver argument of the static form stays in the code, so only the comments around
-		// it move; those inside it stay where they are. `arguments` is the list with any rewrites inside it made (for the
-		// comments); `original` is the same list in the document (for the indentation of its lines).
-		static InvocationExpressionSyntax KeepComments(InvocationExpressionSyntax result, ArgumentListSyntax arguments, ArgumentListSyntax original, ExpressionSyntax? receiver)
+		// The hint's argument list is dropped, in the static form also the qualifier in front of the name: their comments
+		// move into the new last call's argument list (WithNoLock(/* why */)). The receiver argument of the static form
+		// stays in the code, so only the comments around it move; those inside it stay where they are. `dropped` is the
+		// dropped code with any rewrites inside it made (for the comments); `original` is the argument list in the document
+		// (for the indentation of its lines).
+		static InvocationExpressionSyntax KeepComments(InvocationExpressionSyntax result, SyntaxNode dropped, ArgumentListSyntax original, ExpressionSyntax? receiver)
 		{
 			var trivia      = new List<SyntaxTrivia>();
 			var indentation = GetCloseParenIndentation(original);
 
-			foreach (var item in arguments.DescendantTrivia())
+			foreach (var item in dropped.DescendantTrivia())
 			{
 				if (!(item.IsKind(SyntaxKind.SingleLineCommentTrivia) || item.IsKind(SyntaxKind.MultiLineCommentTrivia))
-					|| !arguments.Span.Contains(item.Span)
+					|| !dropped.Span.Contains(item.Span)
 					|| (receiver is not null && receiver.Span.Contains(item.Span)))
 					continue;
 
@@ -704,7 +750,7 @@ namespace LinqToDB.Analyzers.CodeFixes
 				// as GetCloseParenIndentation says.
 				if (item.IsKind(SyntaxKind.SingleLineCommentTrivia))
 				{
-					var endOfLine = arguments.DescendantTrivia().FirstOrDefault(t => t.IsKind(SyntaxKind.EndOfLineTrivia));
+					var endOfLine = dropped.DescendantTrivia().FirstOrDefault(t => t.IsKind(SyntaxKind.EndOfLineTrivia));
 
 					trivia.Add(endOfLine == default ? SyntaxFactory.CarriageReturnLineFeed : endOfLine);
 				}
@@ -776,26 +822,39 @@ namespace LinqToDB.Analyzers.CodeFixes
 				SyntaxFactory.Token(SyntaxTriviaList.Empty, SyntaxKind.CloseParenToken, SyntaxTriviaList.Empty));
 		}
 
-		static CompilationUnitSyntax AddUsingIfMissing(CompilationUnitSyntax unit, SemanticModel model, int position, string ns, HashSet<string> added)
+		// `container` names the namespace declaration whose usings the new one joins; null for the compilation unit.
+		static CompilationUnitSyntax AddUsingIfMissing(CompilationUnitSyntax unit, SyntaxAnnotation? container, SemanticModel model, int position, string ns, HashSet<(string, SyntaxAnnotation?)> added)
 		{
-			if (added.Contains(ns) || IsImported(model, position, ns))
+			if (added.Contains((ns, container)) || IsImported(model, position, ns))
 				return unit;
 
-			added.Add(ns);
+			added.Add((ns, container));
 
+			if (container is null)
+				return (CompilationUnitSyntax)AddUsing(unit, ns);
+
+			var declaration = unit.GetAnnotatedNodes(container).First();
+
+			return unit.ReplaceNode(declaration, AddUsing(declaration, ns));
+		}
+
+		// Adds the using to the usings of `container`, a compilation unit or a namespace declaration that has some.
+		static SyntaxNode AddUsing(SyntaxNode container, string ns)
+		{
 			// Leaves the original file's line ending on the new directive.
-			var endOfLine = unit.DescendantTrivia().FirstOrDefault(t => t.IsKind(SyntaxKind.EndOfLineTrivia));
+			var endOfLine = container.DescendantTrivia().FirstOrDefault(t => t.IsKind(SyntaxKind.EndOfLineTrivia));
 
 			if (endOfLine == default)
 				endOfLine = SyntaxFactory.CarriageReturnLineFeed;
 
+			// Plain (not elastic) trivia, as in Call: the formatter would re-indent the code around an elastic one.
 			var directive = SyntaxFactory.UsingDirective(SyntaxFactory.ParseName(ns))
-				.WithUsingKeyword(SyntaxFactory.Token(SyntaxKind.UsingKeyword).WithTrailingTrivia(SyntaxFactory.Space))
-				.WithTrailingTrivia(endOfLine);
+				.WithUsingKeyword(SyntaxFactory.Token(SyntaxTriviaList.Empty, SyntaxKind.UsingKeyword, SyntaxFactory.TriviaList(SyntaxFactory.Space)))
+				.WithSemicolonToken(SyntaxFactory.Token(SyntaxTriviaList.Empty, SyntaxKind.SemicolonToken, SyntaxFactory.TriviaList(endOfLine)));
 
-			var usings = unit.Usings;
+			var usings = GetUsings(container);
 
-			if (usings.Count == 0 && unit.Externs.Count == 0)
+			if (usings.Count == 0 && container is CompilationUnitSyntax { Externs.Count: 0 } unit)
 			{
 				// The first using of the file goes below the file header (comments, #nullable, #define), with a blank line
 				// before the code that follows; trivia that belongs to the first declaration (a doc comment) stays on it.
@@ -808,6 +867,23 @@ namespace LinqToDB.Analyzers.CodeFixes
 
 				return unit.WithUsings(usings.Add(directive));
 			}
+
+			// The indentation of the usings inside a block namespace: the whitespace that ends the first one's leading
+			// trivia. Every line the new directive starts gets it, and so does a directive whose leading trivia it takes.
+			var indentation = SyntaxTriviaList.Empty;
+
+			if (usings.Count > 0)
+			{
+				var leading = usings[0].GetLeadingTrivia();
+				var start   = leading.Count;
+
+				while (start > 0 && leading[start - 1].IsKind(SyntaxKind.WhitespaceTrivia))
+					start--;
+
+				indentation = SyntaxFactory.TriviaList(leading.Skip(start));
+			}
+
+			directive = directive.WithLeadingTrivia(indentation);
 
 			var index = usings.Count;
 
@@ -850,12 +926,12 @@ namespace LinqToDB.Analyzers.CodeFixes
 			// directive goes after the block's #endif (in front of the next directive, or of the code after the usings),
 			// else in front of the block, else below the file header.
 			if (depth[takeOver ? index + 1 : index] == 0)
-				return InsertUsing(unit, index, directive, takeOver);
+				return InsertUsing(container, index, directive, takeOver, indentation);
 
 			// Not in front of the first directive: its leading trivia holds the file header, which the code below keeps above
 			// the new directive.
 			if (index > 0 && index < usings.Count && depth[takeOver ? index : index + 1] == 0)
-				return InsertUsing(unit, index, directive, !takeOver);
+				return InsertUsing(container, index, directive, !takeOver, indentation);
 
 			if (index == usings.Count)
 			{
@@ -864,15 +940,15 @@ namespace LinqToDB.Analyzers.CodeFixes
 
 				if (closeAt > 0)
 				{
-					unit = unit.ReplaceToken(next, next.WithLeadingTrivia(next.LeadingTrivia.Skip(closeAt)));
+					container = container.ReplaceToken(next, next.WithLeadingTrivia(next.LeadingTrivia.Skip(closeAt)));
 
-					return unit.WithUsings(unit.Usings.Add(directive.WithLeadingTrivia(next.LeadingTrivia.Take(closeAt))));
+					return WithUsings(container, GetUsings(container).Add(directive.WithLeadingTrivia(next.LeadingTrivia.Take(closeAt).Concat(indentation))));
 				}
 			}
 
 			for (var i = Math.Min(index, usings.Count) - 1; i >= Math.Max(firstLocal, 1); i--)
 				if (depth[i] == 0)
-					return InsertUsing(unit, i, directive, takeOver: false);
+					return InsertUsing(container, i, directive, takeOver: false, indentation);
 
 			if (firstLocal == 0)
 			{
@@ -883,26 +959,46 @@ namespace LinqToDB.Analyzers.CodeFixes
 				{
 					usings = usings.Replace(usings[0], usings[0].WithLeadingTrivia(trivia.Skip(headerEnd)));
 
-					return unit.WithUsings(usings.Insert(0, directive.WithLeadingTrivia(trivia.Take(headerEnd))));
+					return WithUsings(container, usings.Insert(0, directive.WithLeadingTrivia(trivia.Take(headerEnd).Concat(indentation))));
 				}
 			}
 
-			return InsertUsing(unit, index, directive, takeOver);
+			return InsertUsing(container, index, directive, takeOver, indentation);
 		}
 
-		static CompilationUnitSyntax InsertUsing(CompilationUnitSyntax unit, int index, UsingDirectiveSyntax directive, bool takeOver)
+		static SyntaxNode InsertUsing(SyntaxNode container, int index, UsingDirectiveSyntax directive, bool takeOver, SyntaxTriviaList indentation)
 		{
-			var usings = unit.Usings;
+			var usings = GetUsings(container);
 
 			if (takeOver)
 			{
 				var next = usings[index];
 
 				directive = directive.WithLeadingTrivia(next.GetLeadingTrivia());
-				usings    = usings.Replace(next, next.WithoutLeadingTrivia());
+				usings    = usings.Replace(next, next.WithLeadingTrivia(indentation));
 			}
 
-			return unit.WithUsings(usings.Insert(index, directive));
+			return WithUsings(container, usings.Insert(index, directive));
+		}
+
+		static SyntaxList<UsingDirectiveSyntax> GetUsings(SyntaxNode container)
+		{
+			return container switch
+			{
+				CompilationUnitSyntax unit                 => unit.Usings,
+				BaseNamespaceDeclarationSyntax declaration => declaration.Usings,
+				_                                          => default,
+			};
+		}
+
+		static SyntaxNode WithUsings(SyntaxNode container, SyntaxList<UsingDirectiveSyntax> usings)
+		{
+			return container switch
+			{
+				CompilationUnitSyntax unit                 => unit.WithUsings(usings),
+				BaseNamespaceDeclarationSyntax declaration => declaration.WithUsings(usings),
+				_                                          => container,
+			};
 		}
 
 		static int GetConditionalDepthChange(IEnumerable<SyntaxTrivia> trivia)
@@ -1046,14 +1142,7 @@ namespace LinqToDB.Analyzers.CodeFixes
 
 			foreach (var node in token.Parent?.AncestorsAndSelf() ?? Enumerable.Empty<SyntaxNode>())
 			{
-				var usings = node switch
-				{
-					CompilationUnitSyntax unit                  => unit.Usings,
-					BaseNamespaceDeclarationSyntax declaration  => declaration.Usings,
-					_                                           => default,
-				};
-
-				foreach (var directive in usings)
+				foreach (var directive in GetUsings(node))
 					if (directive.Alias is null && directive.StaticKeyword == default && NamesNamespace(directive, ns))
 						return true;
 			}

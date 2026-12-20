@@ -146,7 +146,9 @@ Each fix title says which provider it restricts the hint to. Such a rewrite also
 server version on (`WithForceScan`, `WithSnapshot`, `OptionNoPerformanceSpool` and a few other SQL Server ones)
 are not offered: on an older server the rewrite would drop a hint the string still emits. A tables-in-scope or query hint on a
 table goes through `AsQueryable()` first, since `AsSqlServer()` on a table yields the table form. No fix is offered
-when the hint's argument list holds a preprocessor directive (`#if`): the rewrite would drop the branches not compiled now.
+when the hint's argument list, or in the static form (`LinqExtensions.TableHint(t, "NOLOCK")`) the qualifier in
+front of the hint's name, holds a preprocessor directive (`#if`): the rewrite would drop the branches not compiled now.
+A new `using` joins the file's usings, or those of the enclosing namespace where the file keeps them inside namespaces.
 
 Against linq2db 6.7 or later, the first version that ships it, the message ends with the path of the hints guide inside the `linq2db` package (`skills/linq2db/references/hints.md`); against an older linq2db it does not cite the guide. To have that guide in the repository for an agent, copy the package's skills into `.agents/skills/` with NuGet's `dotnet-package-skills install` (guide: `.agents/skills/linq2db/references/hints.md`).
 

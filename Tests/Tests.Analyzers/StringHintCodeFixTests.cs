@@ -2306,6 +2306,308 @@ namespace Tests.Analyzers
 				});
 		}
 
+		// The static form drops its qualifier (`LinqExtensions .`) along with the argument list: a comment inside it moves
+		// into the new last call's argument list too.
+		[Test]
+		public async Task CommentInTheStaticFormsQualifierIsKept()
+		{
+			await VerifyAsync(
+				"""
+				using LinqToDB;
+				using LinqToDB.DataProvider.SqlServer;
+
+				class Row { }
+
+				class C
+				{
+					void M(ITable<Row> t)
+					{
+						var r = LinqExtensions
+							// why
+							.[|TableHint(t, "NOLOCK")|];
+					}
+				}
+				""",
+				"""
+				using LinqToDB;
+				using LinqToDB.DataProvider.SqlServer;
+
+				class Row { }
+
+				class C
+				{
+					void M(ITable<Row> t)
+					{
+						var r = t.AsSqlServer().WithNoLock(// why
+							);
+					}
+				}
+				""",
+				SqlServerRestrictedKey);
+		}
+
+		// A conditional block inside the static form's qualifier would be dropped with it, leaving its #else / #endif
+		// orphaned: no fix.
+		[Test]
+		public async Task ConditionalBlockInTheStaticFormsQualifierGetsNoFix()
+		{
+			const string source = """
+				using LinqToDB;
+				using LinqToDB.DataProvider.SqlServer;
+
+				class Row { }
+
+				class C
+				{
+					void M(ITable<Row> t)
+					{
+						var r = LinqExtensions.
+				#if DEBUG
+							[|TableHint(t, "NOLOCK")|]
+				#else
+							TableHint(t, "READPAST")
+				#endif
+							;
+					}
+				}
+				""";
+
+			await VerifyAsync(source, source, SqlServerRestrictedKey, DefineDebug);
+		}
+
+		// The static form's receiver argument in parentheses stays as written, as the extension form's does.
+		[Test]
+		public async Task StaticFormWithAParenthesizedReceiver()
+		{
+			await VerifyAsync(
+				"""
+				using LinqToDB;
+				using LinqToDB.DataProvider.SqlServer;
+
+				class Row { }
+
+				class C
+				{
+					void M(ITable<Row> t)
+					{
+						var r = LinqExtensions.[|TableHint((t), "NOLOCK")|];
+						var s = LinqExtensions.[|TableHint((t /* inner */), "NOLOCK")|];
+					}
+				}
+				""",
+				"""
+				using LinqToDB;
+				using LinqToDB.DataProvider.SqlServer;
+
+				class Row { }
+
+				class C
+				{
+					void M(ITable<Row> t)
+					{
+						var r = (t).AsSqlServer().WithNoLock();
+						var s = (t /* inner */).AsSqlServer().WithNoLock();
+					}
+				}
+				""",
+				SqlServerRestrictedKey);
+		}
+
+		// Usings inside a namespace (and none at the top of the file): the new one joins them, sorted and indented.
+		[Test]
+		public async Task NewUsingJoinsTheUsingsInsideABlockNamespace()
+		{
+			await VerifyAsync(
+				"""
+				namespace App
+				{
+					using LinqToDB;
+					using LinqToDB.Mapping;
+
+					[Table]
+					class Row { }
+
+					class C
+					{
+						void M(ITable<Row> t)
+						{
+							var r = t.[|TableHint("NOLOCK")|];
+						}
+					}
+				}
+				""",
+				"""
+				namespace App
+				{
+					using LinqToDB;
+					using LinqToDB.DataProvider.SqlServer;
+					using LinqToDB.Mapping;
+
+					[Table]
+					class Row { }
+
+					class C
+					{
+						void M(ITable<Row> t)
+						{
+							var r = t.AsSqlServer().WithNoLock();
+						}
+					}
+				}
+				""",
+				SqlServerRestrictedKey);
+		}
+
+		[Test]
+		public async Task NewUsingJoinsTheUsingsInsideAFileScopedNamespace()
+		{
+			await VerifyAsync(
+				"""
+				namespace App;
+
+				using LinqToDB;
+
+				class Row { }
+
+				class C
+				{
+					void M(ITable<Row> t)
+					{
+						var r = t.[|TableHint("NOLOCK")|];
+					}
+				}
+				""",
+				"""
+				namespace App;
+
+				using LinqToDB;
+				using LinqToDB.DataProvider.SqlServer;
+
+				class Row { }
+
+				class C
+				{
+					void M(ITable<Row> t)
+					{
+						var r = t.AsSqlServer().WithNoLock();
+					}
+				}
+				""",
+				SqlServerRestrictedKey);
+		}
+
+		// The new using goes after the last one inside the namespace, indented like the others.
+		[Test]
+		public async Task NewUsingAfterTheLastUsingInsideABlockNamespaceIsIndented()
+		{
+			await VerifyAsync(
+				"""
+				namespace App
+				{
+					using LinqToDB;
+
+					class Row { }
+
+					class C
+					{
+						void M(ITable<Row> t)
+						{
+							var r = t.[|TablesInScopeHint("NOLOCK")|];
+						}
+					}
+				}
+				""",
+				"""
+				namespace App
+				{
+					using System.Linq;
+					using LinqToDB;
+					using LinqToDB.DataProvider.SqlServer;
+
+					class Row { }
+
+					class C
+					{
+						void M(ITable<Row> t)
+						{
+							var r = t.AsQueryable().AsSqlServer().WithNoLockInScope();
+						}
+					}
+				}
+				""",
+				SqlServerRestrictedKey);
+		}
+
+		// Fix-All over calls in two namespaces with their own usings: each namespace gets the using once.
+		[Test]
+		public async Task FixAllAddsTheUsingToEachNamespace()
+		{
+			await VerifyAsync(
+				"""
+				namespace A
+				{
+					using LinqToDB;
+
+					class Row { }
+
+					class C
+					{
+						void M(ITable<Row> t)
+						{
+							var r = t.[|TableHint("NOLOCK")|];
+							var s = t.[|TableHint("NOLOCK")|];
+						}
+					}
+				}
+
+				namespace B
+				{
+					using LinqToDB;
+
+					class D
+					{
+						void M(ITable<A.Row> t)
+						{
+							var r = t.[|TableHint("NOLOCK")|];
+						}
+					}
+				}
+				""",
+				"""
+				namespace A
+				{
+					using LinqToDB;
+					using LinqToDB.DataProvider.SqlServer;
+
+					class Row { }
+
+					class C
+					{
+						void M(ITable<Row> t)
+						{
+							var r = t.AsSqlServer().WithNoLock();
+							var s = t.AsSqlServer().WithNoLock();
+						}
+					}
+				}
+
+				namespace B
+				{
+					using LinqToDB;
+					using LinqToDB.DataProvider.SqlServer;
+
+					class D
+					{
+						void M(ITable<A.Row> t)
+						{
+							var r = t.AsSqlServer().WithNoLock();
+						}
+					}
+				}
+				""",
+				SqlServerRestrictedKey);
+		}
+
 		static void AddGlobalLinqToDBUsing(CSharpCodeFixTest<StringHintAnalyzer, StringHintCodeFixProvider, DefaultVerifier> test)
 		{
 			test.TestState.Sources.Add(("/0/GlobalUsings.cs", "global using LinqToDB;"));
