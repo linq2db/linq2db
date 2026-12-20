@@ -113,6 +113,50 @@ namespace Tests.xUpdate
 			row.Version.ShouldBe(99);
 		}
 
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6213")]
+		public void Set_ConvertedSelector([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[] { Seed(1), Seed(2), Seed(3), Seed(4), Seed(5) });
+
+			table.Update(Seed(1, version: 9), b => b.Set(x => Sql.Property<int?>(x, "Version"), () => (int?)5));
+			table.Update(Seed(2, version: 9), b => b.Set(x => Sql.Property<object>(x, "Version"), () => (object)5));
+			table.Update(Seed(3, version: 9), b => b.Set(x => Sql.Property<decimal>(x, "Version"), () => 5m));
+			table.Update(Seed(4, version: 9), b => b.Set(x => (int?)x.Version, () => (int?)5));
+			table.Update(Seed(5, version: 4), b => b.Set(x => Sql.Property<int?>(x, "Version"), (t, s) => t.Version + s.Version));
+
+			var versions = table
+				.OrderBy(r => r.Id)
+				.Select(r => r.Version)
+				.ToArray();
+
+			versions.ShouldBe([5, 5, 5, 5, 5]);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6213")]
+		public void Ignore_ConvertedSelector([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[] { Seed(1), Seed(2), Seed(3), Seed(4) });
+
+			table.Update(Seed(1, name: "new", version: 9), b => b.Ignore(x => Sql.Property<int?>(x, "Version")));
+			table.Update(Seed(2, name: "new", version: 9), b => b.Ignore(x => Sql.Property<object>(x, "Version")));
+			table.Update(Seed(3, name: "new", version: 9), b => b.Ignore(x => Sql.Property<decimal>(x, "Version")));
+			table.Update(Seed(4, name: "new", version: 9), b => b.Ignore(x => (int?)x.Version));
+
+			var rows = table
+				.OrderBy(r => r.Id)
+				.ToArray();
+
+			rows
+				.Select(r => r.Version)
+				.ShouldBe([1, 1, 1, 1]);
+
+			rows
+				.Select(r => r.Name)
+				.ShouldBe(["new", "new", "new", "new"]);
+		}
+
 		[Test]
 		public async Task Async_Update([DataSources] string context)
 		{

@@ -378,10 +378,13 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 
 				var memberAccess = Expression.MakeMemberAccess(entity, memberInfo);
 
-				// Sql.Property<T> may request a value type other than the member's own (decimal? over a decimal member).
-				// A reference T keeps the plain member access: callers use e.g. Sql.Property<object> over an int member.
-				if (memberAccess.Type != node.Type && node.Type.IsValueType)
+				// T may differ from the member's type: decimal? or object over a decimal member. A reference T the member
+				// can't be boxed to keeps the plain access: Sql.Property<TEntity>(x, "Id").Equals(id) over an int member.
+				if (memberAccess.Type != node.Type
+					&& (node.Type.IsValueType || (memberAccess.Type.IsValueType && node.Type.IsAssignableFrom(memberAccess.Type))))
+				{
 					return Expression.Convert(memberAccess, node.Type);
+				}
 
 				return memberAccess;
 			}
@@ -1018,8 +1021,33 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 			};
 		}
 
+		/// <summary>
+		/// Visits <paramref name="node"/>; a <c>Sql.Property&lt;T&gt;</c> call comes back as the member itself, without the
+		/// conversion to <c>T</c>.
+		/// </summary>
+		Expression VisitAsMember(Expression node)
+		{
+			var visited = Visit(node);
+
+			return node is MethodCallExpression { Method.IsSqlPropertyMethod: true } && visited is UnaryExpression { NodeType: ExpressionType.Convert } converted
+				? converted.Operand
+				: visited;
+		}
+
 		protected override Expression VisitUnary(UnaryExpression node)
 		{
+			// A cast applies to the member rather than to T. Otherwise (int)Sql.Property<object>(x, "Usd") would unbox a decimal
+			// as an int, and (int?)Sql.Property<int>(x, "Rank") would read a NULL as 0.
+			if (node is
+				{
+					Method  : null,
+					NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked or ExpressionType.TypeAs,
+					Operand : MethodCallExpression { Method.IsSqlPropertyMethod: true },
+				})
+			{
+				return node.Update(VisitAsMember(node.Operand));
+			}
+
 			if (node.Method != null)
 			{
 				var convertedMember = _memberConverter.Convert(node, _convertContext, out var handled);

@@ -90,6 +90,46 @@ namespace Tests.xUpdate
 			db.GetTable<EntityRow>().Single().CreatedBy.ShouldBeNull();
 		}
 
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6213")]
+		public void Set_ConvertedSelector([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<EntityRow>();
+
+			table.Insert(new EntityRow { Id = 1, Name = "n", Version = 9 }, b => b.Set(x => Sql.Property<int?>(x, "Version"), () => (int?)5));
+			table.Insert(new EntityRow { Id = 2, Name = "n", Version = 9 }, b => b.Set(x => Sql.Property<object>(x, "Version"), () => (object)5));
+			table.Insert(new EntityRow { Id = 3, Name = "n", Version = 9 }, b => b.Set(x => Sql.Property<decimal>(x, "Version"), () => 5m));
+			table.Insert(new EntityRow { Id = 4, Name = "n", Version = 9 }, b => b.Set(x => (int?)x.Version, () => (int?)5));
+			table.Insert(new EntityRow { Id = 5, Name = "n", Version = 4 }, b => b.Set(x => Sql.Property<int?>(x, "Version"), s => s.Version + 1));
+
+			var versions = table
+				.OrderBy(r => r.Id)
+				.Select(r => r.Version)
+				.ToArray();
+
+			versions.ShouldBe([5, 5, 5, 5, 5]);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6213")]
+		public void Ignore_ConvertedSelector([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<EntityRow>();
+
+			var stamp = new DateTime(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc);
+
+			table.Insert(new EntityRow { Id = 1, Name = "n", CreatedAt = stamp }, b => b.Ignore(x => Sql.Property<DateTime>(x, "CreatedAt")));
+			table.Insert(new EntityRow { Id = 2, Name = "n", CreatedAt = stamp }, b => b.Ignore(x => Sql.Property<object>(x, "CreatedAt")));
+			table.Insert(new EntityRow { Id = 3, Name = "n", CreatedAt = stamp }, b => b.Ignore(x => (DateTime)x.CreatedAt!));
+
+			var stamps = table
+				.OrderBy(r => r.Id)
+				.Select(r => r.CreatedAt)
+				.ToArray();
+
+			stamps.ShouldBe([null, null, null]);
+		}
+
 		[Test]
 		public void Multiple_SetAndIgnore([DataSources] string context)
 		{

@@ -71,10 +71,20 @@ namespace LinqToDB.Internal.Linq.Builder
 		/// Rewrite a field-selector lambda <c>x =&gt; x.Col</c> so its body references the shared
 		/// <paramref name="entityParameter"/>. Two field selectors that referred to different source
 		/// parameters now produce structurally-equal expressions, so
-		/// <see cref="ExpressionEqualityComparer"/> can match them.
+		/// <see cref="ExpressionEqualityComparer"/> can match them. A conversion around the member access
+		/// (<c>x =&gt; (decimal?)x.Col</c>, <c>x =&gt; Sql.Property&lt;decimal?&gt;(x, "Col")</c>) is dropped.
 		/// </summary>
 		public static Expression Canonicalise(LambdaExpression fieldLambda, ParameterExpression entityParameter)
-			=> fieldLambda.GetBody(entityParameter);
+		{
+			var body = fieldLambda.GetBody(entityParameter);
+
+			// Not UnwrapConvert: it keeps a conversion made by an operator (int to decimal), and a selector that
+			// matches no column is ignored without an error.
+			while (body is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } convert)
+				body = convert.Operand;
+
+			return body;
+		}
 
 		/// <summary>
 		/// True when <paramref name="call"/> is the entity-builder 3-arg shape

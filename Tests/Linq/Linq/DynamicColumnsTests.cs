@@ -1055,5 +1055,191 @@ namespace Tests.Linq
 
 			Assert.That(res, Has.Count.EqualTo(1));
 		}
+
+		[Table]
+		sealed class ExchangeRate
+		{
+			[PrimaryKey] public int     Id   { get; set; }
+			[Column]     public decimal Usd  { get; set; }
+			[Column]     public int?    Rank { get; set; }
+
+			public static readonly ExchangeRate[] Data =
+			[
+				new() { Id = 1, Usd = 10m },
+				new() { Id = 2, Usd = 30m, Rank = 5 },
+			];
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6213")]
+		public void SqlPropertyOfOtherTypeInAnonymousType([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(ExchangeRate.Data);
+
+			var result = tb
+				.OrderBy(x => x.Id)
+				.Select(x => new
+				{
+					Nullable = Sql.Property<decimal?>(x, "Usd"),
+					Boxed    = Sql.Property<object>(x, "Usd"),
+					Widened  = Sql.Property<long>(x, "Id"),
+				})
+				.ToArray();
+
+			result
+				.Select(x => x.Nullable)
+				.ShouldBe([10m, 30m]);
+
+			result
+				.Select(x => x.Boxed)
+				.ShouldBe([10m, 30m]);
+
+			result
+				.Select(x => x.Widened)
+				.ShouldBe([1L, 2L]);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6213")]
+		public void SqlPropertyOfOtherTypeAsScalar([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(ExchangeRate.Data);
+
+			var nullable = tb
+				.Where(x => x.Id == 2)
+				.Select(x => Sql.Property<decimal?>(x, "Usd"))
+				.Single();
+
+			nullable.ShouldBe(30m);
+
+			var boxed = tb
+				.Where(x => x.Id == 2)
+				.Select(x => Sql.Property<object>(x, "Id"))
+				.Single();
+
+			boxed.ShouldBe(2);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6213")]
+		public void SqlPropertyOfOtherTypeInPredicate([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(ExchangeRate.Data);
+
+			var nullable = tb
+				.Where(x => Sql.Property<decimal?>(x, "Usd") > 20)
+				.Select(x => x.Id)
+				.ToArray();
+
+			nullable.ShouldBe([2]);
+
+			object id = 2;
+
+			var boxed = tb
+				.Where(x => Sql.Property<object>(x, "Id") == id)
+				.Select(x => x.Id)
+				.ToArray();
+
+			boxed.ShouldBe([2]);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6213")]
+		public void SqlPropertyOfOtherTypeUnderCast([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(ExchangeRate.Data);
+
+			var result = tb
+				.OrderBy(x => x.Id)
+				.Select(x => new
+				{
+					Usd  = (int)Sql.Property<object>(x, "Usd"),
+					Rank = (int?)Sql.Property<int>(x, "Rank"),
+				})
+				.ToArray();
+
+			result
+				.Select(x => x.Usd)
+				.ShouldBe([10, 30]);
+
+			result
+				.Select(x => x.Rank)
+				.ShouldBe([null, 5]);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6213")]
+		public void SqlPropertyOfOtherTypeInUpdateSetter([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(ExchangeRate.Data);
+
+			tb
+				.Where(x => x.Id == 1)
+				.Set(x => Sql.Property<decimal?>(x, "Usd"), (decimal?)5m)
+				.Update();
+
+			object usd = 7m;
+
+			tb
+				.Where(x => x.Id == 2)
+				.Set(x => Sql.Property<object>(x, "Usd"), usd)
+				.Update();
+
+			var result = tb
+				.OrderBy(x => x.Id)
+				.Select(x => x.Usd)
+				.ToArray();
+
+			result.ShouldBe([5m, 7m]);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6213")]
+		public void SqlPropertyOfOtherTypeInInsertValue([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable<ExchangeRate>();
+
+			tb
+				.Value(x => x.Id, 1)
+				.Value(x => Sql.Property<decimal?>(x, "Usd"), (decimal?)5m)
+				.Insert();
+
+			tb
+				.Single()
+				.Usd
+				.ShouldBe(5m);
+		}
+
+		struct RateValue
+		{
+			public decimal Usd { get; set; }
+		}
+
+		[Table]
+		[Column("ValueUsd", "Value.Usd")]
+		sealed class NestedExchangeRate
+		{
+			[PrimaryKey] public int       Id    { get; set; }
+			[Column]     public decimal   Usd   { get; set; }
+			             public RateValue Value { get; set; }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6213")]
+		public void SqlPropertyThroughBoxedStructMember([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(
+			[
+				new NestedExchangeRate { Id = 1, Usd = 30m, Value = new RateValue { Usd = 10m } },
+				new NestedExchangeRate { Id = 2, Usd = 10m, Value = new RateValue { Usd = 30m } },
+			]);
+
+			var result = tb
+				.Where(x => Sql.Property<decimal>(Sql.Property<object>(x, "Value"), "Usd") > 20)
+				.Select(x => x.Id)
+				.ToArray();
+
+			result.ShouldBe([2]);
+		}
 	}
 }
