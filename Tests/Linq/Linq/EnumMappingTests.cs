@@ -2339,6 +2339,21 @@ namespace Tests.Linq
 		}
 
 		[Test]
+		public void EnumConditionalNotEqualInlinedParameter([DataSources] string context, [Values] bool female)
+		{
+			using var db = GetDataContext(context);
+
+			db.InlineParameters = true;
+
+			var gender = female ? Gender.Female : Gender.Male;
+
+			var query = db.Person
+				.Where(p => (p.ID > 2 ? Gender.Female : Gender.Male) != gender);
+
+			AssertQuery(query);
+		}
+
+		[Test]
 		public void EnumCaseEqualInlinedParameter([DataSources] string context, [Values] Gender gender)
 		{
 			using var db = GetDataContext(context);
