@@ -66,8 +66,9 @@ description: Guidance for LINQ to DB (linq2db), the .NET LINQ-to-SQL library, ma
   [eager-loading.md](references/eager-loading.md)
 - Insert, update, delete, identity, `OUTPUT`, optimistic concurrency.
   [writes.md](references/writes.md)
-- Merge, upsert: no `MERGE` on SQLite, MySQL, PostgreSQL before 15; there and on SAP HANA `Upsert` works only matched
-  on the primary key, `InsertOrUpdate` with a key selector on any unique column; neither on ClickHouse or YDB.
+- Merge, upsert: no `MERGE` on SQLite, MySQL, PostgreSQL before 15, SQL Server 2005, Access, SQL CE; there and on SAP
+  HANA `Upsert` works only matched on the primary key, `InsertOrUpdate` with a key selector on any unique column;
+  neither on ClickHouse or YDB.
   [merge.md](references/merge.md)
 - Bulk copy: only SQL Server, ClickHouse, DuckDB, Informix, YDB default to the native API.
   [bulk-copy.md](references/bulk-copy.md)

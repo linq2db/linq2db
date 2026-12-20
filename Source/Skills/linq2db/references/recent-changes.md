@@ -13,7 +13,8 @@ builder.Entity<Order>().HasQueryFilter("SoftDelete", o => !o.IsDeleted);
 db.GetTable<Order>().IgnoreFilters(["SoftDelete"]);
 
 // 6.4 insert-or-update, matched on the primary key (Sku) by default; a Match on other columns
-// needs MERGE (not on SQLite, MySQL, PostgreSQL before 15, nor on SAP HANA); none on ClickHouse, YDB
+// needs MERGE (not on SQLite, MySQL, PostgreSQL before 15, SQL Server 2005, Access, SQL CE, nor on
+// SAP HANA); none on ClickHouse, YDB
 db.GetTable<Product>().Upsert(product, u => u
     .Update(v => v.Ignore(x => x.CreatedAt)));
 
@@ -50,7 +51,8 @@ var quarters = db.GetTable<Plan>()
 - 6.5 `db.UpdateOptimisticWithRefresh(entity)` (`LinqToDB.Concurrency`) also refreshes the entity's version
   column, so the instance can be updated again.
 - 6.6 `UseCombinedCommands(true)` sends an eager load in one round trip on SQL Server, PostgreSQL, MySQL and SQLite;
-  keyed and union loads still run their queries separately.
+  keyed loads still run their queries separately; a union load is one command already where the database has CTEs
+  and window functions.
 - 6.6 a nullable comparison used as a value (`IsOne = p.Value1 == 1`) is `false`, not `NULL`, when an operand is
   `NULL`; an eager load outside a transaction of yours reads all parent rows before returning the first one.
 - 6.7 `UseEagerLoadingTransaction(false)` turns off the transaction eager loads open in every 6.x (`RepeatableRead` on

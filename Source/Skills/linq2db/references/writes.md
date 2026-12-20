@@ -18,8 +18,9 @@ upserts and `MERGE` in [merge.md](merge.md).
   values, so read only `inserted` there.
 - Optimistic concurrency: mark a version column `[OptimisticLockProperty(VersionBehavior.AutoIncrement)]` (or
   `Guid`, or `Auto` for database-generated `rowversion`), then `db.UpdateOptimistic(item)` / `DeleteOptimistic(item)`
-  from `LinqToDB.Concurrency`. They return 0 on a conflict rather than throwing (on ClickHouse, which reports no
-  affected rows, always 0: no conflict check there). Plain `db.Update(item)` does not check the version.
+  from `LinqToDB.Concurrency`. They return 0 on a conflict rather than throwing. ClickHouse and YDB report no affected
+  rows, so the count checks nothing there (always 0 on ClickHouse); on YDB `UpdateOptimisticWithRefresh` reads it
+  through `RETURNING` and is reliable. Plain `db.Update(item)` does not check the version.
 - An `[Identity]` column is never written by `Insert` and `Update`; `[Column(SkipOnInsert = true)]` / `SkipOnUpdate` skip
   other columns. `db.GetTable<T>().Update(item, u => u.Ignore(...))`
   (6.4, on `ITable<T>`) skips columns in one call.

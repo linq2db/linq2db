@@ -11,10 +11,10 @@ must load with the parent, or an eager load is slow, deadlocks or reads too much
   (`Items = o.Items.ToList()`) loads the same way.
 - One query per loaded collection, not one per parent. Strategies (6.4): default (children joined to the
   `DISTINCT` parent query), `.WithKeyedLoadStrategy()` (parents buffered, children by `WHERE key IN`; for wide or
-  costly parent queries), `.WithUnionLoadStrategy()` (two or more child collections at one level in one
-  `UNION ALL` query). For every query: `UseDefaultEagerLoadingStrategy(...)`. `UseCombinedCommands(true)` (6.6) sends
-  the default strategy's queries in one round trip on SQL Server, PostgreSQL, MySQL and SQLite; keyed and union loads
-  still run theirs separately.
+  costly parent queries), `.WithUnionLoadStrategy()` (parents and all child collections in one `UNION ALL` query
+  where the database has CTEs and window functions, else keyed). For every query: `UseDefaultEagerLoadingStrategy(...)`.
+  `UseCombinedCommands(true)` (6.6) sends the default strategy's queries in one round trip on SQL Server, PostgreSQL,
+  MySQL and SQLite; keyed loads still run theirs separately.
 - Parent rows are read to the end before the first one is returned, and the queries run in a transaction linq2db
   opens unless one is active (`RepeatableRead` on most providers; SQLite and YDB
   `Serializable`, Oracle `ReadCommitted`). Against deadlocks or long
