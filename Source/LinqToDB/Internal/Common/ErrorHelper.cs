@@ -227,6 +227,8 @@
 			public const string Error_StaticProjectionNotAnObject = "The static projection must construct an object (new T { ... }).";
 			public const string Error_ArgumentDependsOnQuery      = "The '{0}' argument of SelectDynamic must not depend on the query's range variables: the column set is decided when the query is built, not per row.";
 			public const string Error_ArgumentIsAQuery            = "The '{0}' argument of SelectDynamic is a query or a deferred sequence, which a sub-query or a compiled query would enumerate on every execution. Materialize it (ToArray, ToList) and pass the collection.";
+			public const string Error_ArgumentIsCaptured          = "The '{0}' argument of SelectDynamic reads a captured value that can change after the compiled query is built. Pass it as a parameter of the compiled query.";
+			public const string Error_LambdaIsAParameter          = "The '{0}' argument of SelectDynamic cannot be a parameter of a compiled query, which would reuse the first call's lambda. Write the lambda in the query.";
 		}
 
 		public static class DynamicColumns

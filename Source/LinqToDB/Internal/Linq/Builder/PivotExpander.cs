@@ -211,7 +211,7 @@ namespace LinqToDB.Internal.Linq.Builder
 		}
 
 		// A parameter no lambda inside the argument declares is the group, a row, or an outer query's parameter.
-		static bool ReadsQueryParameter(Expression argument)
+		internal static bool ReadsQueryParameter(Expression argument)
 		{
 			var declared = new HashSet<ParameterExpression>();
 

@@ -413,10 +413,10 @@ namespace LinqToDB.Internal.Linq.Builder
 			}
 
 			// A dynamic column is named rather than declared, so two branches can put values of different types under one
-			// name, and a shared column would be read as either.
-			static bool IsDynamicColumnOfDifferentTypes(Expression[] path, SqlPlaceholderExpression placeholder1, SqlPlaceholderExpression placeholder2)
-				=> path.Length > 0
-					&& path[path.Length - 1] is ConstantExpression { Value: DynamicColumnInfo }
+			// name, and a shared column would be read as either. EXCEPT returns rows of the first branch only, read as its type.
+			bool IsDynamicColumnOfDifferentTypes(Expression[] path, SqlPlaceholderExpression placeholder1, SqlPlaceholderExpression placeholder2)
+				=> _setOperation is not (SetOperation.Except or SetOperation.ExceptAll)
+					&& path is [.., ConstantExpression { Value: DynamicColumnInfo }]
 					&& placeholder1.Type.UnwrapNullableType() != placeholder2.Type.UnwrapNullableType();
 
 			Expression MergeProjections(Expression path, Expression projection1, Expression projection2, ProjectFlags flags)

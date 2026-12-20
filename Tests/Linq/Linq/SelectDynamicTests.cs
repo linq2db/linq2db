@@ -82,7 +82,6 @@ namespace Tests.Linq
 
 		/// <summary>A dynamic projection written inline in a sub-query, over a source that is itself a query.</summary>
 		[Test]
-		[ActiveIssue(5953, ErrorType = typeof(InvalidOperationException), ErrorMessage = "variable 'n' of type 'System.String' referenced from scope '', but it is not defined")]
 		public void SelectDynamicInlineInASubQuery([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
@@ -107,10 +106,9 @@ namespace Tests.Linq
 		static int CurrentKey(string context) => _currentKeys[context];
 
 		/// <summary>
-		/// Written inline in a sub-query, the projection is built after the query cache key was taken, so what the name
-		/// selector reads has to take part in the query's identity.
+		/// Written inline in a sub-query, the name selector runs on every execution, so a changed name is another query.
 		/// </summary>
-		// SQLite only: this pins how the query cache compares the name selector's reads, which no provider affects.
+		// SQLite only: this pins what the query cache compares, which no provider affects.
 		[Test]
 		public void InlineSelectDynamicRereadsWhatTheNameSelectorReads([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
@@ -194,9 +192,11 @@ namespace Tests.Linq
 			using var db = GetDataContext(context);
 			using var t  = db.CreateLocalTable(_data);
 
-			var rows = t.Where(x => x.Id == 1)
-					.SelectDynamic(x => new AmountsDto { Id = x.Id }, new[] { "Usd" }, (x, n) => Sql.Property<decimal>(x, n))
-				.Concat(t.Where(x => x.Id == 2)
+			var rows = t
+				.Where(x => x.Id == 1)
+				.SelectDynamic(x => new AmountsDto { Id = x.Id }, new[] { "Usd" }, (x, n) => Sql.Property<decimal>(x, n))
+				.Concat(t
+					.Where(x => x.Id == 2)
 					.SelectDynamic(x => new AmountsDto { Id = x.Id }, new[] { "Eur" }, (x, n) => Sql.Property<decimal>(x, n)))
 				.ToList()
 				.OrderBy(r => r.Id)
@@ -214,9 +214,11 @@ namespace Tests.Linq
 			using var db = GetDataContext(context);
 			using var t  = db.CreateLocalTable(_data);
 
-			var rows = t.Where(x => x.Id == 1)
-					.SelectDynamic(x => new AmountsDto { Id = x.Id }, new[] { 1 }, (x, k) => (decimal?)(x.Usd * k))
-				.Concat(t.Where(x => x.Id == 2)
+			var rows = t
+				.Where(x => x.Id == 1)
+				.SelectDynamic(x => new AmountsDto { Id = x.Id }, new[] { 1 }, (x, k) => (decimal?)(x.Usd * k))
+				.Concat(t
+					.Where(x => x.Id == 2)
 					.SelectDynamic(x => new AmountsDto { Id = x.Id }, new[] { 2 }, (x, k) => (decimal?)(x.Usd * k)))
 				.ToList()
 				.OrderBy(r => r.Id)
@@ -238,9 +240,11 @@ namespace Tests.Linq
 			using var db = GetDataContext(context);
 			using var t  = db.CreateLocalTable(_data);
 
-			var rows = t.Where(x => x.Id == 1)
-					.SelectDynamic(x => new AmountsDto { Id = x.Id }, new[] { "A" }, (x, n) => x.Usd)
-				.Concat(t.Where(x => x.Id == 2)
+			var rows = t
+				.Where(x => x.Id == 1)
+				.SelectDynamic(x => new AmountsDto { Id = x.Id }, new[] { "A" }, (x, n) => x.Usd)
+				.Concat(t
+					.Where(x => x.Id == 2)
 					.SelectDynamic(x => new AmountsDto { Id = x.Id }, new[] { "A" }, (x, n) => x.Id))
 				.ToList()
 				.OrderBy(r => r.Id)
@@ -256,9 +260,11 @@ namespace Tests.Linq
 			using var db = GetDataContext(context);
 			using var t  = db.CreateLocalTable(_data);
 
-			var rows = t.Where(x => x.Id == 1)
-					.SelectDynamic(x => new AmountsDto { Id = x.Id }, new[] { "A" }, (x, n) => x.Usd)
-				.Concat(t.Where(x => x.Id == 2)
+			var rows = t
+				.Where(x => x.Id == 1)
+				.SelectDynamic(x => new AmountsDto { Id = x.Id }, new[] { "A" }, (x, n) => x.Usd)
+				.Concat(t
+					.Where(x => x.Id == 2)
 					.SelectDynamic(x => new AmountsDto { Id = x.Id }, new[] { "A" }, (x, n) => x.Id == 2 ? (decimal?)null : x.Usd))
 				.ToList()
 				.OrderBy(r => r.Id)
@@ -274,9 +280,11 @@ namespace Tests.Linq
 			using var db = GetDataContext(context);
 			using var t  = db.CreateLocalTable(_data);
 
-			var rows = t.Where(x => x.Id == 1)
-					.SelectDynamic(x => new AmountsDto { Id = x.Id }, new[] { "A" }, (x, n) => x.Usd)
-				.Union(t.Where(x => x.Id == 2)
+			var rows = t
+				.Where(x => x.Id == 1)
+				.SelectDynamic(x => new AmountsDto { Id = x.Id }, new[] { "A" }, (x, n) => x.Usd)
+				.Union(t
+					.Where(x => x.Id == 2)
 					.SelectDynamic(x => new AmountsDto { Id = x.Id }, new[] { "A" }, (x, n) => x.Id == 2 ? (decimal?)null : x.Usd))
 				.ToList()
 				.OrderBy(r => r.Id)
@@ -285,27 +293,6 @@ namespace Tests.Linq
 			rows.Count.ShouldBe(2);
 			rows[0].Values!["A"].ShouldBe(10.5m);
 			rows[1].Values!["A"].ShouldBeNull();
-		}
-
-		/// <summary>A set operation that compares rows cannot compare values of different types under one name.</summary>
-		// SQLite only: the builder throws before any SQL is built.
-		[Test]
-		public void UnionOfOneNameWithDifferentCellTypesThrows([IncludeDataSources(TestProvName.AllSQLite)] string context)
-		{
-			using var db = GetDataContext(context);
-			using var t  = db.CreateLocalTable(_data);
-
-			var query = t.Where(x => x.Id == 1)
-					.SelectDynamic(x => new AmountsDto { Id = x.Id }, new[] { "A" }, (x, n) => x.Usd)
-				.Union(t.Where(x => x.Id == 2)
-					.SelectDynamic(x => new AmountsDto { Id = x.Id }, new[] { "A" }, (x, n) => x.Id));
-
-			var act = () => query.ToList();
-
-			act
-				.ShouldThrow<LinqToDBException>()
-				.Message
-				.ShouldContain("store 'A' in different terms");
 		}
 
 		/// <summary>Keys passed as a compiled query's parameter: each call gets its own column set.</summary>
@@ -347,11 +334,10 @@ namespace Tests.Linq
 			third.Values!.Keys.ShouldBe(new[] { "1" });
 		}
 
-		/// <summary>A compiled query is built like a sub-query, so a template passing the key to Sql.Property hits #5953 too.</summary>
+		/// <summary>A value template may pass the key to <c>Sql.Property</c> in a compiled query too.</summary>
 		// SQLite only: the SQL is the plain projection ProjectsRuntimeColumnSetIntoStore runs everywhere; this pins how
 		// a compiled query builds the template.
 		[Test]
-		[ActiveIssue(5953, ErrorType = typeof(InvalidOperationException), ErrorMessage = "variable 'n' of type 'System.String' referenced from scope '', but it is not defined")]
 		public void SelectDynamicInCompiledQueryWithPropertyTemplate([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -385,13 +371,10 @@ namespace Tests.Linq
 				.Where(x => x.Id == 1)
 				.Select(x => "Usd");
 
-			var act = () => query(db, keys)
-				.ToList();
-
-			act
-				.ShouldThrow<LinqToDBException>()
-				.Message
-				.ShouldContain("is a query");
+			Assert.That(
+				() => query(db, keys)
+					.ToList(),
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains("is a query"));
 		}
 
 		/// <summary>
@@ -414,13 +397,10 @@ namespace Tests.Linq
 				.AsEnumerable()
 				.Select(x => "Usd");
 
-			var act = () => query(db, keys)
-				.ToList();
-
-			act
-				.ShouldThrow<LinqToDBException>()
-				.Message
-				.ShouldContain("is a query");
+			Assert.That(
+				() => query(db, keys)
+					.ToList(),
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains("is a query"));
 		}
 
 		// SQLite only: the SQL is the plain projection ProjectsRuntimeColumnSetIntoStore runs everywhere; this pins how
@@ -465,11 +445,11 @@ namespace Tests.Linq
 
 			var factors = new[] { 1, 2 };
 
-			var query = CompiledQuery.Compile((IDataContext dc, string prefix) => dc
+			var query = CompiledQuery.Compile((IDataContext dc, int[] keys, string prefix) => dc
 				.GetTable<Amounts>()
-				.SelectDynamic(x => new AmountsDto { Id = x.Id }, factors, (x, k) => x.Usd * k, k => prefix + k));
+				.SelectDynamic(x => new AmountsDto { Id = x.Id }, keys, (x, k) => x.Usd * k, k => prefix + k));
 
-			var a = query(db, "a_")
+			var a = query(db, factors, "a_")
 				.ToList()
 				.OrderBy(r => r.Id)
 				.First();
@@ -478,7 +458,7 @@ namespace Tests.Linq
 				.OrderBy(k => k)
 				.ShouldBe(new[] { "a_1", "a_2" });
 
-			var b = query(db, "b_")
+			var b = query(db, factors, "b_")
 				.ToList()
 				.OrderBy(r => r.Id)
 				.First();
@@ -491,8 +471,8 @@ namespace Tests.Linq
 		}
 
 		/// <summary>
-		/// A name selector reading a compiled query's parameter is materialised with that parameter's value only: the
-		/// cached query does not keep the first call's data context alive.
+		/// The names are computed when the compiled query is built: the cached query keeps neither the selector nor the
+		/// first call's data context alive.
 		/// </summary>
 		// SQLite only: this pins what the compiled query's cache holds on to, which no provider affects.
 		[Test]
@@ -500,9 +480,9 @@ namespace Tests.Linq
 		{
 			var factors = new[] { 1, 2 };
 
-			var query = CompiledQuery.Compile((IDataContext dc, string prefix) => dc
+			var query = CompiledQuery.Compile((IDataContext dc, int[] keys, string prefix) => dc
 				.GetTable<Amounts>()
-				.SelectDynamic(x => new AmountsDto { Id = x.Id }, factors, (x, k) => x.Usd * k, k => prefix + k));
+				.SelectDynamic(x => new AmountsDto { Id = x.Id }, keys, (x, k) => x.Usd * k, k => prefix + k));
 
 			[MethodImpl(MethodImplOptions.NoInlining)]
 			WeakReference RunOnce(string ctx)
@@ -511,7 +491,7 @@ namespace Tests.Linq
 
 				using (db.CreateLocalTable(_data))
 				{
-					query(db, "a_")
+					query(db, factors, "a_")
 						.ToList();
 				}
 
@@ -559,10 +539,10 @@ namespace Tests.Linq
 						.AsEnumerable()
 						.Select(x => "Usd");
 
-					var act = () => query(db, keys)
-						.ToList();
-
-					act.ShouldThrow<LinqToDBException>();
+					Assert.That(
+						() => query(db, keys)
+							.ToList(),
+						Throws.TypeOf<LinqToDBException>());
 				}
 
 				db.Dispose();
@@ -596,11 +576,11 @@ namespace Tests.Linq
 
 			var factors = new[] { 1, 2 };
 
-			var query = CompiledQuery.Compile((IDataContext dc, Func<int, string> nameSelector) => dc
+			var query = CompiledQuery.Compile((IDataContext dc, int[] keys, Func<int, string> nameSelector) => dc
 				.GetTable<Amounts>()
-				.SelectDynamic(x => new AmountsDto { Id = x.Id }, factors, (x, k) => x.Usd * k, nameSelector));
+				.SelectDynamic(x => new AmountsDto { Id = x.Id }, keys, (x, k) => x.Usd * k, nameSelector));
 
-			var first = query(db, k => "x" + k)
+			var first = query(db, factors, k => "x" + k)
 				.ToList()
 				.OrderBy(r => r.Id)
 				.First();
@@ -609,7 +589,7 @@ namespace Tests.Linq
 				.OrderBy(k => k)
 				.ShouldBe(new[] { "x1", "x2" });
 
-			var second = query(db, k => "y" + k)
+			var second = query(db, factors, k => "y" + k)
 				.ToList()
 				.OrderBy(r => r.Id)
 				.First();
@@ -620,12 +600,11 @@ namespace Tests.Linq
 		}
 
 		/// <summary>
-		/// The name selector's reads are compared at every cache lookup, including a lazy read it never reaches: one that
-		/// would throw must not escape the lookup.
+		/// The name selector only runs on the keys, so a read it never reaches does not run either.
 		/// </summary>
-		// SQLite only: this pins the query cache's lookup, which no provider affects.
+		// SQLite only: this pins how the selector is evaluated, which no provider affects.
 		[Test]
-		public void InlineNameSelectorUnreachedLazyReadDoesNotThrowOnLookup([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		public void InlineNameSelectorDoesNotRunAReadItNeverReaches([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
 			using var db = GetDataContext(context);
 			using var t  = db.CreateLocalTable(_data);
@@ -670,12 +649,9 @@ namespace Tests.Linq
 					.SelectDynamic(x => new AmountsDto { Id = x.Id }, new[] { a.Id }, (x, k) => x.Usd * k)
 				select r.Id;
 
-			var act = () => query.ToArray();
-
-			act
-				.ShouldThrow<LinqToDBException>()
-				.Message
-				.ShouldContain("'keys' argument of SelectDynamic must not depend on the query's range variables");
+			Assert.That(
+				() => query.ToArray(),
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains("'keys' argument of SelectDynamic must not depend on the query's range variables"));
 		}
 
 		// SQLite only: the builder throws before any SQL is built.
@@ -693,17 +669,13 @@ namespace Tests.Linq
 					.SelectDynamic(x => new AmountsDto { Id = x.Id }, factors, (x, k) => x.Usd * k, k => a.Id + "_" + k)
 				select r.Id;
 
-			var act = () => query.ToArray();
-
-			act
-				.ShouldThrow<LinqToDBException>()
-				.Message
-				.ShouldContain("'nameSelector' argument of SelectDynamic must not depend on the query's range variables");
+			Assert.That(
+				() => query.ToArray(),
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains("'nameSelector' argument of SelectDynamic must not depend on the query's range variables"));
 		}
 
 		/// <summary>
-		/// Keys that are a query declared as a plain sequence are rejected inline too: run while the query is built, they
-		/// would be read once and reused by every later execution.
+		/// Keys that are a query declared as a plain sequence are rejected inline too: they would run on each execution.
 		/// </summary>
 		// SQLite only: the builder throws before any SQL is built.
 		[Test]
@@ -721,17 +693,13 @@ namespace Tests.Linq
 					.Any(r => r.Id == a.Id && Sql.Property<decimal>(r, "W2") > 50)
 				select a.Id;
 
-			var act = () => query.ToArray();
-
-			act
-				.ShouldThrow<LinqToDBException>()
-				.Message
-				.ShouldContain("'keys' argument of SelectDynamic is a query");
+			Assert.That(
+				() => query.ToArray(),
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains("'keys' argument of SelectDynamic is a query"));
 		}
 
 		/// <summary>
-		/// Keys that are a deferred sequence over a query are rejected inline: read while the query is built and again at
-		/// every cache lookup, they would run that query on each execution.
+		/// Keys that are a deferred sequence over a query are rejected inline: they would run that query on each execution.
 		/// </summary>
 		// SQLite only: the builder throws before any SQL is built.
 		[Test]
@@ -752,12 +720,534 @@ namespace Tests.Linq
 					.Any(r => r.Id == a.Id && Sql.Property<decimal>(r, "W2") > 50)
 				select a.Id;
 
-			var act = () => query.ToArray();
+			Assert.That(
+				() => query.ToArray(),
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains("'keys' argument of SelectDynamic is a query"));
+		}
 
-			act
-				.ShouldThrow<LinqToDBException>()
-				.Message
-				.ShouldContain("'keys' argument of SelectDynamic is a query");
+		static IEnumerable<int> Counted(int[] keys, Action onStart)
+		{
+			onStart();
+
+			foreach (var key in keys)
+				yield return key;
+		}
+
+		/// <summary>
+		/// Deferred keys in a sub-query are refused before they are enumerated, also when the same query is cached for a
+		/// collection with the same items.
+		/// </summary>
+		// SQLite only: the query throws before any SQL is built.
+		[Test]
+		public void DeferredKeysInASubQueryAreNotEnumerated([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(_data);
+
+			int[] Run(IEnumerable<int> keys)
+			{
+				var query =
+					from a in t
+					where t.Where(x => x.Id > 0)
+						.SelectDynamic(x => new AmountsDto { Id = x.Id }, keys, (x, k) => x.Eur * k, k => "Deferred" + k)
+						.Any(r => r.Id == a.Id && Sql.Property<decimal>(r, "Deferred2") > 50)
+					select a.Id;
+
+				return query.ToArray();
+			}
+
+			void AssertRefused()
+			{
+				var reads = 0;
+				var keys  = Counted([1, 2], () => reads++);
+
+				Assert.That(
+					() => Run(keys),
+					Throws.TypeOf<LinqToDBException>().With.Message.Contains("'keys' argument of SelectDynamic is a query"));
+
+				reads.ShouldBe(0);
+			}
+
+			AssertRefused();
+
+			Run([1, 2])
+				.ShouldBe(new[] { 2 });
+
+			AssertRefused();
+		}
+
+		/// <summary>
+		/// Deferred keys passed to a compiled query are refused. The first call does not enumerate them; once the query keys
+		/// its cache on the parameter, hashing the key enumerates them once.
+		/// </summary>
+		// SQLite only: the query throws before any SQL is built.
+		[Test]
+		public void DeferredKeysInACompiledQueryThrow([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(_data);
+
+			var query = CompiledQuery.Compile((IDataContext dc, IEnumerable<int> keys) => dc
+				.GetTable<Amounts>()
+				.SelectDynamic(x => new AmountsDto { Id = x.Id }, keys, (x, k) => x.Usd * k));
+
+			void AssertRefused(int expectedReads)
+			{
+				var reads = 0;
+				var keys  = Counted([1, 2], () => reads++);
+
+				Assert.That(
+					() => query(db, keys)
+						.ToList(),
+					Throws.TypeOf<LinqToDBException>().With.Message.Contains("'keys' argument of SelectDynamic is a query"));
+
+				reads.ShouldBe(expectedReads);
+			}
+
+			AssertRefused(0);
+
+			query(db, new[] { 1, 2 })
+				.ToList()
+				.Count
+				.ShouldBe(2);
+
+			AssertRefused(1);
+		}
+
+		/// <summary>Keys changed in place between two calls of a compiled query; both sets have one hash code.</summary>
+		// SQLite only: this pins how CompiledTable keys the column set, which no provider affects.
+		[Test]
+		public void CompiledQueryFollowsKeysChangedInPlace([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(_data);
+
+			var query = CompiledQuery.Compile((IDataContext dc, int[] keys) => dc
+				.GetTable<Amounts>()
+				.SelectDynamic(x => new AmountsDto { Id = x.Id }, keys, (x, k) => x.Usd * k));
+
+			var keys = new[] { 1, 398 };
+
+			ColumnNames(query(db, keys))
+				.ShouldBe("1,398");
+
+			keys[0] = 2;
+			keys[1] = 1;
+
+			ColumnNames(query(db, keys))
+				.ShouldBe("1,2");
+		}
+
+		static string ColumnNames(IQueryable<AmountsDto> query)
+		{
+			var row = query
+				.ToList()
+				.First();
+
+			return string.Join(",", row.Values!.Keys.OrderBy(k => k, StringComparer.Ordinal));
+		}
+
+		/// <summary>A key may itself be a collection.</summary>
+		// SQLite only: the SQL is the sub-query InlineSelectDynamicCachesByKeySet runs; this pins how inline keys are read.
+		[Test]
+		public void InlineKeysThatAreLists([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(_data);
+
+			var list = new List<int> { 1, 2 };
+
+			var query =
+				from a in t
+				where t.Where(x => x.Id > 0)
+					.SelectDynamic(x => new AmountsDto { Id = x.Id }, new[] { list }, (x, k) => x.Usd * 2, k => "W" + k.Count)
+					.Any(r => r.Id == a.Id && Sql.Property<decimal>(r, "W2") > 50)
+				select a.Id;
+
+			query
+				.ToArray()
+				.ShouldBe(new[] { 2 });
+		}
+
+		sealed class KeySettings
+		{
+			public static readonly KeySettings Instance = new();
+			public static readonly int[]       Fixed    = [1, 2];
+
+			public static int[] SharedField = [1, 2];
+
+			public static int[] Shared { get; set; } = [1, 2];
+
+			public int[] Keys { get; set; } = [1, 2];
+
+			public int[] GetKeys() => Keys;
+
+			public string Name(int key) => "N" + key + Keys.Length;
+
+			public static int[] GetFixed() => Fixed;
+
+			public static string FixedName(int key) => "N" + key;
+		}
+
+		public enum CapturedValue
+		{
+			Variable,
+			VariableInAnArray,
+			InstanceMember,
+			InstanceMethod,
+			StaticField,
+			StaticProperty,
+			BareConstant,
+			VariableInANameSelector,
+			InstanceMethodGroup,
+		}
+
+		// The tree F# builds for a captured array: the array itself as a constant, without a closure around it.
+		static Expression<Func<IDataContext, IQueryable<AmountsDto>>> WithConstantKeys(
+			Expression<Func<IDataContext, int[], IQueryable<AmountsDto>>> query,
+			int[]                                                         keys)
+			=> Expression.Lambda<Func<IDataContext, IQueryable<AmountsDto>>>(
+				query.GetBody(query.Parameters[0], Expression.Constant(keys)),
+				query.Parameters[0]);
+
+		/// <summary>
+		/// A compiled query reads its keys and names when it is built, so a captured value that may change afterwards is
+		/// refused rather than left to return an old column set.
+		/// </summary>
+		// SQLite only: the query throws before any SQL is built.
+		[Test]
+		public void CompiledQueryRefusesACapturedValue([IncludeDataSources(true, TestProvName.AllSQLite)] string context, [Values] CapturedValue captured)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(_data);
+
+			var keys     = new[] { 1, 2 };
+			var key      = 1;
+			var prefix   = "W";
+			var settings = new KeySettings();
+
+			Func<IDataContext, IQueryable<AmountsDto>> query = captured switch
+			{
+				CapturedValue.Variable => CompiledQuery.Compile((IDataContext dc) => dc
+					.GetTable<Amounts>()
+					.SelectDynamic(x => new AmountsDto { Id = x.Id }, keys, (x, k) => x.Usd * k)),
+				CapturedValue.VariableInAnArray => CompiledQuery.Compile((IDataContext dc) => dc
+					.GetTable<Amounts>()
+					.SelectDynamic(x => new AmountsDto { Id = x.Id }, new[] { key, 2 }, (x, k) => x.Usd * k)),
+				CapturedValue.InstanceMember => CompiledQuery.Compile((IDataContext dc) => dc
+					.GetTable<Amounts>()
+					.SelectDynamic(x => new AmountsDto { Id = x.Id }, settings.Keys, (x, k) => x.Usd * k)),
+				CapturedValue.InstanceMethod => CompiledQuery.Compile((IDataContext dc) => dc
+					.GetTable<Amounts>()
+					.SelectDynamic(x => new AmountsDto { Id = x.Id }, settings.GetKeys(), (x, k) => x.Usd * k)),
+				CapturedValue.StaticField => CompiledQuery.Compile((IDataContext dc) => dc
+					.GetTable<Amounts>()
+					.SelectDynamic(x => new AmountsDto { Id = x.Id }, KeySettings.SharedField, (x, k) => x.Usd * k)),
+				CapturedValue.StaticProperty => CompiledQuery.Compile((IDataContext dc) => dc
+					.GetTable<Amounts>()
+					.SelectDynamic(x => new AmountsDto { Id = x.Id }, KeySettings.Shared, (x, k) => x.Usd * k)),
+				CapturedValue.BareConstant => CompiledQuery.Compile(WithConstantKeys(
+					(dc, constant) => dc
+						.GetTable<Amounts>()
+						.SelectDynamic(x => new AmountsDto { Id = x.Id }, constant, (x, k) => x.Usd * k),
+					keys)),
+				CapturedValue.VariableInANameSelector => CompiledQuery.Compile((IDataContext dc) => dc
+					.GetTable<Amounts>()
+					.SelectDynamic(x => new AmountsDto { Id = x.Id }, new[] { 1, 2 }, (x, k) => x.Usd * k, k => prefix + k)),
+				CapturedValue.InstanceMethodGroup => CompiledQuery.Compile((IDataContext dc) => dc
+					.GetTable<Amounts>()
+					.SelectDynamic(x => new AmountsDto { Id = x.Id }, new[] { 1, 2 }, (x, k) => x.Usd * k, settings.Name)),
+				_ => throw new ArgumentOutOfRangeException(nameof(captured)),
+			};
+
+			var argument = captured is CapturedValue.VariableInANameSelector or CapturedValue.InstanceMethodGroup ? "nameSelector" : "keys";
+
+			Assert.That(
+				() => query(db)
+					.ToList(),
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains($"'{argument}' argument of SelectDynamic reads a captured value"));
+		}
+
+		public enum FixedValue
+		{
+			Literals,
+			ReadOnlyField,
+			MemberOfAReadOnlyField,
+			StaticMethod,
+			StaticMethodGroup,
+			InvariantCulture,
+			NestedLambda,
+			MethodOfAParameter,
+			MemberOfAParameter,
+		}
+
+		/// <summary>What a compiled query accepts as keys and names: the counterpart of the refusals above.</summary>
+		// SQLite only: the SQL is the plain projection ProjectsRuntimeColumnSetIntoStore runs everywhere; this pins which
+		// values the expansion accepts.
+		[Test]
+		public void CompiledQueryAcceptsAFixedValue([IncludeDataSources(true, TestProvName.AllSQLite)] string context, [Values] FixedValue value)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(_data);
+
+			Func<IDataContext, KeySettings, IQueryable<AmountsDto>> query = value switch
+			{
+				FixedValue.Literals => CompiledQuery.Compile((IDataContext dc, KeySettings s) => dc
+					.GetTable<Amounts>()
+					.SelectDynamic(x => new AmountsDto { Id = x.Id }, new[] { 1, 2 }, (x, k) => x.Usd * k, k => "N" + k)),
+				FixedValue.ReadOnlyField => CompiledQuery.Compile((IDataContext dc, KeySettings s) => dc
+					.GetTable<Amounts>()
+					.SelectDynamic(x => new AmountsDto { Id = x.Id }, KeySettings.Fixed, (x, k) => x.Usd * k, k => "N" + k)),
+				FixedValue.MemberOfAReadOnlyField => CompiledQuery.Compile((IDataContext dc, KeySettings s) => dc
+					.GetTable<Amounts>()
+					.SelectDynamic(x => new AmountsDto { Id = x.Id }, KeySettings.Instance.Keys, (x, k) => x.Usd * k, k => "N" + k)),
+				FixedValue.StaticMethod => CompiledQuery.Compile((IDataContext dc, KeySettings s) => dc
+					.GetTable<Amounts>()
+					.SelectDynamic(x => new AmountsDto { Id = x.Id }, KeySettings.GetFixed(), (x, k) => x.Usd * k, k => "N" + k)),
+				FixedValue.StaticMethodGroup => CompiledQuery.Compile((IDataContext dc, KeySettings s) => dc
+					.GetTable<Amounts>()
+					.SelectDynamic(x => new AmountsDto { Id = x.Id }, new[] { 1, 2 }, (x, k) => x.Usd * k, KeySettings.FixedName)),
+				FixedValue.InvariantCulture => CompiledQuery.Compile((IDataContext dc, KeySettings s) => dc
+					.GetTable<Amounts>()
+					.SelectDynamic(x => new AmountsDto { Id = x.Id }, new[] { 1, 2 }, (x, k) => x.Usd * k, k => "N" + k.ToString(CultureInfo.InvariantCulture.NumberFormat))),
+				FixedValue.NestedLambda => CompiledQuery.Compile((IDataContext dc, KeySettings s) => dc
+					.GetTable<Amounts>()
+					.SelectDynamic(x => new AmountsDto { Id = x.Id }, KeySettings.Fixed.Where(f => f > 0).ToArray(), (x, k) => x.Usd * k, k => "N" + k)),
+				FixedValue.MethodOfAParameter => CompiledQuery.Compile((IDataContext dc, KeySettings s) => dc
+					.GetTable<Amounts>()
+					.SelectDynamic(x => new AmountsDto { Id = x.Id }, s.GetKeys(), (x, k) => x.Usd * k, k => "N" + k)),
+				FixedValue.MemberOfAParameter => CompiledQuery.Compile((IDataContext dc, KeySettings s) => dc
+					.GetTable<Amounts>()
+					.SelectDynamic(x => new AmountsDto { Id = x.Id }, s.Keys, (x, k) => x.Usd * k, k => "N" + k)),
+				_ => throw new ArgumentOutOfRangeException(nameof(value)),
+			};
+
+			ColumnNames(query(db, new KeySettings()))
+				.ShouldBe("N1,N2");
+		}
+
+		/// <summary>
+		/// A lambda passed as a compiled query's parameter is refused: the query would be built from the first call's lambda
+		/// and reuse it for every other one.
+		/// </summary>
+		// SQLite only: the query throws before any SQL is built.
+		[Test]
+		public void CompiledQueryRefusesALambdaParameter([IncludeDataSources(true, TestProvName.AllSQLite)] string context, [Values("staticSelector", "valueTemplate")] string argument)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(_data);
+
+			var withSelector = CompiledQuery.Compile((IDataContext dc, Expression<Func<Amounts, AmountsDto>> selector) => dc
+				.GetTable<Amounts>()
+				.SelectDynamic(selector, new[] { 1 }, (x, k) => x.Usd * k));
+
+			var withTemplate = CompiledQuery.Compile((IDataContext dc, Expression<Func<Amounts, int, decimal>> template) => dc
+				.GetTable<Amounts>()
+				.SelectDynamic(x => new AmountsDto { Id = x.Id }, new[] { 1 }, template));
+
+			IQueryable<AmountsDto> Run()
+				=> argument == "staticSelector"
+					? withSelector(db, x => new AmountsDto { Id = x.Id })
+					: withTemplate(db, (x, k) => x.Usd * k);
+
+			Assert.That(
+				() => Run()
+					.ToList(),
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains($"'{argument}' argument of SelectDynamic cannot be a parameter of a compiled query"));
+		}
+
+		static readonly Amounts[] _equalCells =
+		[
+			new Amounts { Id = 1, Usd = 10.5m },
+			new Amounts { Id = 2, Usd = 2m    },
+		];
+
+		/// <summary>The first branch's cell is an <see cref="int"/>, the second's a <see cref="decimal"/>; the cells of row 2 are equal.</summary>
+		static (IQueryable<AmountsDto> first, IQueryable<AmountsDto> second) CellsOfDifferentTypes(IQueryable<Amounts> source)
+			=> (
+				source.SelectDynamic(x => new AmountsDto { Id = x.Id }, new[] { "A" }, (x, n) => x.Id),
+				source.SelectDynamic(x => new AmountsDto { Id = x.Id }, new[] { "A" }, (x, n) => x.Usd));
+
+		/// <summary>A row of these set operations belongs to both branches, so its cell has no one type to be read as.</summary>
+		// SQLite only: the builder throws before any SQL is built.
+		[Test]
+		public void SetOperationsOfBothBranchesRefuseDifferentCellTypes([IncludeDataSources(true, TestProvName.AllSQLite)] string context, [Values("Union", "Intersect", "IntersectAll")] string operation)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(_equalCells);
+
+			var (first, second) = CellsOfDifferentTypes(t);
+
+			var query = operation switch
+			{
+				"Union"     => first.Union(second),
+				"Intersect" => first.Intersect(second),
+				_           => first.IntersectAll(second),
+			};
+
+			Assert.That(
+				() => query.ToList(),
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains("store 'A' in different terms"));
+		}
+
+		/// <summary><c>Except</c> returns rows of its first branch only, so they are read with that branch's cell type.</summary>
+		// SQLite has a native EXCEPT, SqlCe an emulated one.
+		[Test]
+		public void ExceptReadsItsFirstBranchCells([IncludeDataSources(true, TestProvName.AllSQLite, ProviderName.SqlCe)] string context, [Values] bool all)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(_equalCells);
+
+			var (first, second) = CellsOfDifferentTypes(t);
+
+			var query = all
+				? first.ExceptAll(second)
+				: first.Except(second);
+
+			var row = query
+				.ToList()
+				.ShouldHaveSingleItem();
+
+			row.Id.ShouldBe(1);
+			row.Values!["A"].ShouldBe(1);
+		}
+
+		[Test]
+		public void InMemorySourceThrows()
+		{
+			Assert.That(
+				() => _data
+					.AsQueryable()
+					.SelectDynamic(x => new AmountsDto { Id = x.Id }, new[] { "Usd" }, (x, n) => x.Usd),
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains("'SelectDynamic' called on non-LinqToDB IQueryable"));
+		}
+
+		sealed class GenericDto<T>
+		{
+			public T Id { get; set; } = default!;
+
+			[DynamicColumnsStore]
+			public IDictionary<string, object>? Values { get; set; }
+		}
+
+		// SQLite only: the call throws before any SQL is built.
+		[Test]
+		public void NameCollidingWithAMemberOfAGenericResultThrows([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(_data);
+
+			Assert.That(
+				() => t
+					.SelectDynamic(x => new GenericDto<int> { Id = x.Id }, new[] { "Id" }, (x, n) => x.Usd),
+				Throws.TypeOf<ArgumentException>().With.Message.Contains("collides with a member of 'GenericDto<int>'"));
+		}
+
+		/// <summary>A table held in a variable is a source inside a query too, and its keys follow the same rules.</summary>
+		// SQLite only: the SQL is the sub-query InlineSelectDynamicCachesByKeySet runs; this pins that the call is not run on
+		// its own, which no provider affects.
+		[Test]
+		public void InlineCallOverATable([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(_data);
+
+			int[] Run(IEnumerable<int> keys)
+			{
+				var query =
+					from a in t
+					where t
+						.SelectDynamic(x => new AmountsDto { Id = x.Id }, keys, (x, k) => x.Usd * k, k => "Table" + k)
+						.Any(r => r.Id == a.Id && Sql.Property<decimal>(r, "Table2") > 50)
+					select a.Id;
+
+				return query.ToArray();
+			}
+
+			Run([1, 2])
+				.ShouldBe(new[] { 2 });
+
+			var reads = 0;
+			var lazy  = Counted([1, 2], () => reads++);
+
+			Assert.That(
+				() => Run(lazy),
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains("'keys' argument of SelectDynamic is a query"));
+
+			reads.ShouldBe(0);
+		}
+
+		sealed record ColumnKey(string Column, int Factor);
+
+		/// <summary>
+		/// Two key sets that give the same names are still two queries: the key is in the column's value, whatever its type.
+		/// </summary>
+		// SQLite only: this pins what the query cache compares, which no provider affects.
+		[Test]
+		public void SameNamesWithOtherKeysAreAnotherQuery([IncludeDataSources(true, TestProvName.AllSQLite)] string context, [Values] bool inline)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(_data);
+
+			decimal Read<TKey>(TKey key, Expression<Func<Amounts, TKey, decimal>> template)
+			{
+				var keys = new[] { key };
+
+				if (!inline)
+				{
+					var row = t
+						.SelectDynamic(x => new AmountsDto { Id = x.Id }, keys, template, _ => "Same")
+						.ToList()
+						.Single(r => r.Id == 2);
+
+					return (decimal)row.Values!["Same"];
+				}
+
+				var query =
+					from a in t
+					from r in t
+						.SelectDynamic(x => new AmountsDto { Id = x.Id }, keys, template, _ => "Same")
+						.Where(r => r.Id == a.Id)
+					where a.Id == 2
+					select Sql.Property<decimal>(r, "Same");
+
+				return query.Single();
+			}
+
+			Read("Usd", (x, k) => k == "Usd" ? x.Usd : x.Eur)
+				.ShouldBe(30m);
+			Read("Eur", (x, k) => k == "Usd" ? x.Usd : x.Eur)
+				.ShouldBe(40m);
+
+			Read(new ColumnKey("Usd", 2), (x, k) => Sql.Property<decimal>(x, k.Column) * k.Factor)
+				.ShouldBe(60m);
+			Read(new ColumnKey("Eur", 2), (x, k) => Sql.Property<decimal>(x, k.Column) * k.Factor)
+				.ShouldBe(80m);
+			Read(new ColumnKey("Eur", 3), (x, k) => Sql.Property<decimal>(x, k.Column) * k.Factor)
+				.ShouldBe(120m);
+		}
+
+		/// <summary>A collection inside a query is a source like any other.</summary>
+		// SQLite only: the SQL is a VALUES source, which EnumerableSourceTests run everywhere.
+		[Test]
+		public void InMemorySourceInsideAQuery([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(_data);
+
+			var local = _data.ToArray();
+
+			var query =
+				from a in t
+				where local
+					.AsQueryable()
+					.SelectDynamic(x => new AmountsDto { Id = x.Id }, new[] { 2 }, (x, k) => x.Usd * k, k => "W" + k)
+					.Any(r => r.Id == a.Id && Sql.Property<decimal>(r, "W2") > 50)
+				select a.Id;
+
+			query
+				.ToArray()
+				.ShouldBe(new[] { 2 });
 		}
 
 		/// <summary>A materialized collection that is not a list or an array is accepted inline.</summary>
@@ -784,7 +1274,6 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		[ActiveIssue(5953, ErrorType = typeof(InvalidOperationException), ErrorMessage = "variable 'n' of type 'System.String' referenced from scope '', but it is not defined")]
 		public void SelectDynamicOverACorrelatedSource([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
@@ -839,16 +1328,13 @@ namespace Tests.Linq
 			using var t  = db.CreateLocalTable(_data);
 
 			// Fails at the call, before the query is enumerated.
-			Action act = () => t
-				.SelectDynamic(
-					x => new NoStoreDto { Id = x.Id },
-					new[] { "Usd" },
-					(x, n) => Sql.Property<decimal>(x, n));
-
-			act
-				.ShouldThrow<LinqToDBException>()
-				.Message
-				.ShouldContain("has no dynamic column setter");
+			Assert.That(
+				() => t
+					.SelectDynamic(
+						x => new NoStoreDto { Id = x.Id },
+						new[] { "Usd" },
+						(x, n) => Sql.Property<decimal>(x, n)),
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains("has no dynamic column setter"));
 		}
 
 		const string GenericNoStoreDtoMessage = "Type 'GenericNoStoreDto<int>' has no dynamic column setter, so the generated columns would have nowhere to go. Add a member marked with DynamicColumnsStoreAttribute, or configure a setter through DynamicColumnAccessorAttribute or DynamicPropertyAccessors.";
@@ -874,7 +1360,6 @@ namespace Tests.Linq
 
 			var names = new[] { "Usd" };
 
-			// The source reads the outer row, so the call runs while the query is built, over a stand-in source.
 			var ids =
 				from a in t
 				where t
@@ -890,9 +1375,7 @@ namespace Tests.Linq
 
 		/// <summary>
 		/// The runtime key set decides the output column set, so two different sets must never share a compiled
-		/// query. The <see cref="List{T}"/> legs are the regression guard: a <c>List&lt;T&gt;</c> constant is
-		/// dropped from the query cache key, after which the <c>SqlQueryDependent</c> comparison is skipped
-		/// entirely - so if the operator ever stops materializing the keys to an array, the last leg collides.
+		/// query. The <see cref="List{T}"/> legs cover keys that are not an array.
 		/// </summary>
 		// SQLite only: a query-cache test.
 		[Test, QueryCacheTest]
@@ -1013,17 +1496,14 @@ namespace Tests.Linq
 			using var db = GetDataContext(context);
 			using var t  = db.CreateLocalTable(_data);
 
-			Action act = () => t
-				.SelectDynamic(
-					x => new AmountsDto { Id = x.Id },
-					new[] { "Usd", "Usd" },
-					(x, n) => Sql.Property<decimal>(x, n))
-				.ToList();
-
-			act
-				.ShouldThrow<ArgumentException>()
-				.Message
-				.ShouldContain("Duplicate dynamic column name");
+			Assert.That(
+				() => t
+					.SelectDynamic(
+						x => new AmountsDto { Id = x.Id },
+						new[] { "Usd", "Usd" },
+						(x, n) => Sql.Property<decimal>(x, n))
+					.ToList(),
+				Throws.TypeOf<ArgumentException>().With.Message.Contains("Duplicate dynamic column name"));
 		}
 
 		// SQLite only: the call throws before any SQL is built.
@@ -1033,18 +1513,15 @@ namespace Tests.Linq
 			using var db = GetDataContext(context);
 			using var t  = db.CreateLocalTable(_data);
 
-			Action act = () => t
-				.SelectDynamic(
-					x => new AmountsDto { Id = x.Id },
-					new[] { "Usd" },
-					(x, n) => Sql.Property<decimal>(x, n),
-					_ => "")
-				.ToList();
-
-			act
-				.ShouldThrow<ArgumentException>()
-				.Message
-				.ShouldContain("empty dynamic column name");
+			Assert.That(
+				() => t
+					.SelectDynamic(
+						x => new AmountsDto { Id = x.Id },
+						new[] { "Usd" },
+						(x, n) => Sql.Property<decimal>(x, n),
+						_ => "")
+					.ToList(),
+				Throws.TypeOf<ArgumentException>().With.Message.Contains("empty dynamic column name"));
 		}
 
 		/// <summary>A generated column named after a real member would be shadowed by it, silently.</summary>
@@ -1055,21 +1532,16 @@ namespace Tests.Linq
 			using var db = GetDataContext(context);
 			using var t  = db.CreateLocalTable(_data);
 
-			Action act = () => t
-				.SelectDynamic(
-					x => new AmountsDto { Id = x.Id },
-					new[] { "Usd" },
-					(x, n) => Sql.Property<decimal>(x, n),
-					_ => nameof(AmountsDto.Id))
-				.ToList();
-
-			act
-				.ShouldThrow<ArgumentException>()
-				.Message
-				.ShouldContain("collides with a member");
+			Assert.That(
+				() => t
+					.SelectDynamic(
+						x => new AmountsDto { Id = x.Id },
+						new[] { "Usd" },
+						(x, n) => Sql.Property<decimal>(x, n),
+						_ => nameof(AmountsDto.Id))
+					.ToList(),
+				Throws.TypeOf<ArgumentException>().With.Message.Contains("collides with a member"));
 		}
-
-		#region The cases this operator was justified by
 
 		[Table]
 		sealed class Balance
@@ -1149,7 +1621,8 @@ namespace Tests.Linq
 				.Select(r => r.Id)
 				.ShouldBe(new[] { 1, 2 });
 
-			rows[0].Amounts!.Keys.OrderBy(k => k, StringComparer.Ordinal)
+			rows[0].Amounts!.Keys
+				.OrderBy(k => k, StringComparer.Ordinal)
 				.ShouldBe(new[] { "Currency1Amount", "Currency2Amount" });
 
 			rows[0].Amounts!["Currency1Amount"].ShouldBe(10.5m);
@@ -1322,7 +1795,5 @@ namespace Tests.Linq
 			rows[0].Id.ShouldBe(1);
 			rows[0].Props!["Name"].ShouldBe("first");
 		}
-
-		#endregion
 	}
 }

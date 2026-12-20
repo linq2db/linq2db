@@ -6,6 +6,7 @@ using System.Linq.Expressions;
 
 using LinqToDB.Internal.Expressions;
 using LinqToDB.Internal.Extensions;
+using LinqToDB.Internal.Mapping;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Mapping;
 
@@ -100,8 +101,9 @@ namespace LinqToDB.Internal.Linq.Builder
 				return true;
 			}
 
-			// One place read as a type by one branch and as its nullable form by the other: the nullable reading holds both.
-			if (projection1 is SqlPathExpression path1 && projection2 is SqlPathExpression path2
+			// One dynamic column read as a type by one branch and as its nullable form by the other: the nullable reading holds both.
+			if (projection1 is SqlPathExpression { Path: [.., ConstantExpression { Value: DynamicColumnInfo }] } path1
+				&& projection2 is SqlPathExpression path2
 				&& path1.Path.SequenceEqual(path2.Path, ExpressionEqualityComparer.Instance))
 			{
 				merged = path1.Type.IsNullableType ? path1 : path2;
@@ -158,7 +160,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 						// A dynamic column is matched by name, so branches can disagree on whether its cell is nullable;
 						// the shared cell is read as the nullable type, which holds both.
-						if (expr1.Type != expr2.Type && expr1.Type.UnwrapNullableType() == expr2.Type.UnwrapNullableType())
+						if (a1.MemberInfo.IsDynamicColumnProperty && expr1.Type != expr2.Type && expr1.Type.UnwrapNullableType() == expr2.Type.UnwrapNullableType())
 						{
 							var nullableType = expr1.Type.MakeNullable();
 
