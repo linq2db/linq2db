@@ -4,6 +4,7 @@ using System.Linq;
 using System.Linq.Expressions;
 
 using LinqToDB;
+using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Linq.Translation;
 
@@ -323,12 +324,12 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			if (translationFlags.HasFlag(TranslationFlags.Expression) && translationContext.CanBeEvaluatedOnClient(methodCall))
 				return null;
 
-			if (!translationContext.TranslateToSqlExpression(methodCall.Arguments[0], out var translatedX))
+			if (!translationContext.TranslateToSqlExpression(AsNullableOperand(methodCall.Arguments[0]), out var translatedX))
 				return null;
 
 			using var descriptorScope = translationContext.UsingColumnDescriptor(null);
 
-			if (!translationContext.TranslateToSqlExpression(methodCall.Arguments[1], out var translatedY))
+			if (!translationContext.TranslateToSqlExpression(AsNullableOperand(methodCall.Arguments[1]), out var translatedY))
 				return null;
 
 			var translated = TranslatePow(translationContext, methodCall, translatedX, translatedY);
@@ -337,6 +338,16 @@ namespace LinqToDB.Internal.DataProvider.Translation
 				return null;
 
 			return translationContext.CreatePlaceholder(translationContext.CurrentSelectQuery, translated, methodCall);
+		}
+
+		// Math.Pow's operands are read as nullable, as its former Sql.Power(double?, double?) map entry read them: over a LEFT
+		// JOIN row that is not matched, an operand keeps SQL's NULL as for the other mapped Math functions, rather than being
+		// read as 0 (0 ^ -1 raises on most servers).
+		static Expression AsNullableOperand(Expression operand)
+		{
+			var type = operand.Type.MakeNullable();
+
+			return type == operand.Type ? operand : Expression.Convert(operand, type);
 		}
 
 		protected virtual ISqlExpression? TranslateRoundToEven(ITranslationContext translationContext, MethodCallExpression methodCall, ISqlExpression value, ISqlExpression? precision)
