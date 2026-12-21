@@ -1838,17 +1838,31 @@ namespace Tests.Linq
 				.ShouldBe(["hn"]);
 
 			// the client runs Sql.Right's own body: a zero length is empty, a length beyond the string is the whole string
-			db.Person
+			var zero = db.Person
 				.Where(p => p.ID == 1)
 				.Select(p => Sql.Right(AppendMark(p.FirstName), 0))
-				.ToList()
-				.ShouldBe([""]);
+				.Single();
+
+			var beyond = db.Person
+				.Where(p => p.ID == 1)
+				.Select(p => Sql.Right(AppendMark(p.FirstName), 9))
+				.Single();
+
+			(zero, beyond).ShouldBe(("", "John!"));
+		}
+
+		// Sql.Stuff maps to AltStuff, which reaches Sql.Right; with constant arguments and the option on, the result is the
+		// client's either way.
+		[Test]
+		public void InsertConstantArgumentsWithPreferClientCalculation([DataSources] string context)
+		{
+			using var db = GetDataContext(context, o => o.UsePreferClientCalculation(true));
 
 			db.Person
 				.Where(p => p.ID == 1)
-				.Select(p => Sql.Right(AppendMark(p.FirstName), 9))
+				.Select(p => "John".Insert(1, "x"))
 				.ToList()
-				.ShouldBe(["John!"]);
+				.ShouldBe(["Jxohn"]);
 		}
 
 		// A captured length is a parameter, which the substring emulations reference more than once; the second run takes
