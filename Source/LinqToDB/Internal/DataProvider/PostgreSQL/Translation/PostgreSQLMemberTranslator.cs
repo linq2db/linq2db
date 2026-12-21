@@ -399,6 +399,15 @@ namespace LinqToDB.Internal.DataProvider.PostgreSQL.Translation
 
 				return result;
 			}
+
+			// Sql.Round(double, precision) rounds through numeric, as Math.Round does not.
+			protected override ISqlExpression? TranslateSqlRoundAwayFromZero(ITranslationContext translationContext, MethodCallExpression methodCall, ISqlExpression value, ISqlExpression? precision)
+			{
+				if (methodCall.Arguments.Count < 2 || methodCall.Arguments[0].Type == typeof(decimal?))
+					return base.TranslateSqlRoundAwayFromZero(translationContext, methodCall, value, precision);
+
+				return RoundThroughDecimal(translationContext, value, v => TranslateRoundAwayFromZero(translationContext, methodCall, v, precision));
+			}
 		}
 
 		protected class GuidMemberTranslator : GuidMemberTranslatorBase

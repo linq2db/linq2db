@@ -321,6 +321,18 @@ namespace LinqToDB.Internal.DataProvider.ClickHouse.Translation
 				
 				return result;
 			}
+
+			// round() on a Float rounds a midpoint to even.
+			protected override ISqlExpression? TranslateRoundAwayFromZero(ITranslationContext translationContext, MethodCallExpression methodCall, ISqlExpression value, ISqlExpression? precision)
+			{
+				var factory = translationContext.ExpressionFactory;
+				var type    = factory.GetDbDataType(value);
+
+				if (type.SystemType.UnwrapNullableType() == typeof(decimal))
+					return base.TranslateRoundAwayFromZero(translationContext, methodCall, value, precision);
+
+				return RoundAwayFromZeroByMagnitude(factory, value, precision, factory.Value(type, 10.0));
+			}
 		}
 
 		protected class StringMemberTranslator : StringMemberTranslatorBase

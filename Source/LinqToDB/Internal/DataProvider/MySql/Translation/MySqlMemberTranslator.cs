@@ -7,6 +7,7 @@ using System.Linq.Expressions;
 using LinqToDB;
 using LinqToDB.Internal.Common;
 using LinqToDB.Internal.DataProvider.Translation;
+using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Linq.Translation;
 using LinqToDB.SqlQuery;
@@ -418,6 +419,26 @@ namespace LinqToDB.Internal.DataProvider.MySql.Translation
 		protected override IMemberTranslator CreateGuidMemberTranslator()
 		{
 			return new GuidMemberTranslator();
+		}
+
+		protected override IMemberTranslator CreateMathMemberTranslator()
+		{
+			return new MySqlMathMemberTranslator();
+		}
+
+		protected class MySqlMathMemberTranslator : MathMemberTranslatorBase
+		{
+			// ROUND() on an approximate value rounds a midpoint to even.
+			protected override ISqlExpression? TranslateRoundAwayFromZero(ITranslationContext translationContext, MethodCallExpression methodCall, ISqlExpression value, ISqlExpression? precision)
+			{
+				var factory = translationContext.ExpressionFactory;
+				var type    = factory.GetDbDataType(value);
+
+				if (type.SystemType.UnwrapNullableType() == typeof(decimal))
+					return base.TranslateRoundAwayFromZero(translationContext, methodCall, value, precision);
+
+				return RoundAwayFromZeroByMagnitude(factory, value, precision, factory.Value(type, 10.0));
+			}
 		}
 
 		protected override ISqlExpression? TranslateNewGuidMethod(ITranslationContext translationContext, TranslationFlags translationFlags)
