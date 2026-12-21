@@ -3081,6 +3081,170 @@ namespace Tests.Analyzers
 				SqlServerRestrictedKey);
 		}
 
+		// A comment before the first using of the file is not an indentation: the new using starts at the line start.
+		[Test]
+		public async Task NewUsingInTheCompilationUnitGetsNoIndentationFromAHeaderComment()
+		{
+			await VerifyAsync(
+				"""
+				/* header */ using LinqToDB;
+
+				class Row { }
+
+				class C
+				{
+					void M(ITable<Row> t)
+					{
+						var r = t.[|TableHint("NOLOCK")|];
+					}
+				}
+				""",
+				"""
+				/* header */ using LinqToDB;
+				using LinqToDB.DataProvider.SqlServer;
+
+				class Row { }
+
+				class C
+				{
+					void M(ITable<Row> t)
+					{
+						var r = t.AsSqlServer().WithNoLock();
+					}
+				}
+				""",
+				SqlServerRestrictedKey);
+		}
+
+		// An indented using inside a conditional block of the file does not indent the new using.
+		[Test]
+		public async Task NewUsingInTheCompilationUnitGetsNoIndentationFromAConditionalUsing()
+		{
+			await VerifyAsync(
+				"""
+				#if DEBUG
+					using System.Text;
+				#endif
+				using LinqToDB;
+
+				class Row { }
+
+				class C
+				{
+					void M(ITable<Row> t)
+					{
+						var r = t.[|TableHint("NOLOCK")|];
+					}
+				}
+				""",
+				"""
+				#if DEBUG
+					using System.Text;
+				#endif
+				using LinqToDB;
+				using LinqToDB.DataProvider.SqlServer;
+
+				class Row { }
+
+				class C
+				{
+					void M(ITable<Row> t)
+					{
+						var r = t.AsSqlServer().WithNoLock();
+					}
+				}
+				""",
+				SqlServerRestrictedKey,
+				DefineDebug);
+		}
+
+		// The first using of a namespace sits in an indented conditional block: the new one is indented like its neighbour.
+		[Test]
+		public async Task NewUsingInANamespaceTakesTheIndentationOfItsNeighbourInAConditionalBlock()
+		{
+			await VerifyAsync(
+				"""
+				namespace App
+				{
+				#if DEBUG
+					using System.Text;
+				#endif
+					using LinqToDB;
+
+					class Row { }
+
+					class C
+					{
+						void M(ITable<Row> t)
+						{
+							var r = t.[|TableHint("NOLOCK")|];
+						}
+					}
+				}
+				""",
+				"""
+				namespace App
+				{
+				#if DEBUG
+					using System.Text;
+				#endif
+					using LinqToDB;
+					using LinqToDB.DataProvider.SqlServer;
+
+					class Row { }
+
+					class C
+					{
+						void M(ITable<Row> t)
+						{
+							var r = t.AsSqlServer().WithNoLock();
+						}
+					}
+				}
+				""",
+				SqlServerRestrictedKey,
+				DefineDebug);
+		}
+
+		// Only the last using has code after it on its line: a new using in front of it still ends with a line break.
+		[Test]
+		public async Task NewUsingBeforeAUsingWithCodeOnItsLineEndsTheLine()
+		{
+			await VerifyAsync(
+				"""
+				namespace App
+				{
+					using LinqToDB;
+					using LinqToDB.Mapping; class Row { }
+
+				class C
+				{
+					void M(ITable<Row> t)
+					{
+						var r = t.[|TableHint("NOLOCK")|];
+					}
+				}
+				}
+				""",
+				"""
+				namespace App
+				{
+					using LinqToDB;
+					using LinqToDB.DataProvider.SqlServer;
+					using LinqToDB.Mapping; class Row { }
+
+				class C
+				{
+					void M(ITable<Row> t)
+					{
+						var r = t.AsSqlServer().WithNoLock();
+					}
+				}
+				}
+				""",
+				SqlServerRestrictedKey);
+		}
+
 		static void AddGlobalLinqToDBUsing(CSharpCodeFixTest<StringHintAnalyzer, StringHintCodeFixProvider, DefaultVerifier> test)
 		{
 			test.TestState.Sources.Add(("/0/GlobalUsings.cs", "global using LinqToDB;"));

@@ -894,30 +894,6 @@ namespace LinqToDB.Analyzers.CodeFixes
 				return unit.WithUsings(usings.Add(directive));
 			}
 
-			// The indentation of the usings inside a block namespace: the whitespace that ends the first one's leading
-			// trivia. Every line the new directive starts gets it, and so does a directive whose leading trivia it takes.
-			var indentation  = SyntaxTriviaList.Empty;
-			var lastEndsLine = true;
-
-			if (usings.Count > 0)
-			{
-				var leading = usings[0].GetLeadingTrivia();
-				var start   = leading.Count;
-
-				while (start > 0 && leading[start - 1].IsKind(SyntaxKind.WhitespaceTrivia))
-					start--;
-
-				indentation = SyntaxFactory.TriviaList(leading.Skip(start));
-
-				// The last using on one line with the code (namespace App { using LinqToDB; class C … }): a space, not a line
-				// break, after the new one, which would move the code after it to the start of the next line; and no
-				// indentation in front of it when it goes after that one, on its line.
-				lastEndsLine = usings[usings.Count - 1].GetTrailingTrivia().Any(t => t.IsKind(SyntaxKind.EndOfLineTrivia));
-
-				if (!lastEndsLine)
-					directive = directive.WithSemicolonToken(directive.SemicolonToken.WithTrailingTrivia(SyntaxFactory.Space));
-			}
-
 			var index = usings.Count;
 
 			// Global usings must precede every other using (CS8915), so the new directive never goes in front of one.
@@ -940,7 +916,37 @@ namespace LinqToDB.Analyzers.CodeFixes
 				}
 			}
 
-			directive = directive.WithLeadingTrivia(index == usings.Count && !lastEndsLine ? SyntaxTriviaList.Empty : indentation);
+			// The neighbour of the new directive: the one in front of it, or the first one when it goes first.
+			var indentation  = SyntaxTriviaList.Empty;
+			var lastEndsLine = true;
+
+			if (usings.Count > 0)
+			{
+				var neighbour = usings[index > 0 ? index - 1 : 0];
+
+				// Inside a block namespace the usings are indented: the whitespace that ends the neighbour's leading trivia.
+				// In a compilation unit that whitespace is not an indentation level, so the directive gets none.
+				if (container is BaseNamespaceDeclarationSyntax)
+				{
+					var leading = neighbour.GetLeadingTrivia();
+					var start   = leading.Count;
+
+					while (start > 0 && leading[start - 1].IsKind(SyntaxKind.WhitespaceTrivia))
+						start--;
+
+					indentation = SyntaxFactory.TriviaList(leading.Skip(start));
+				}
+
+				// The neighbour on one line with the code (namespace App { using LinqToDB; class C … }): a space, not a line
+				// break, after the new directive, which would move the code after it to the start of the next line; and no
+				// indentation in front of it when it goes after the neighbour, on its line.
+				lastEndsLine = neighbour.GetTrailingTrivia().Any(t => t.IsKind(SyntaxKind.EndOfLineTrivia));
+
+				if (!lastEndsLine)
+					directive = directive.WithSemicolonToken(directive.SemicolonToken.WithTrailingTrivia(SyntaxFactory.Space));
+			}
+
+			directive = directive.WithLeadingTrivia(index > 0 && !lastEndsLine ? SyntaxTriviaList.Empty : indentation);
 
 			// Take over the leading trivia (blank-line grouping, file header) of the directive it goes in front of, unless it
 			// sorts last in the previous group of usings grouped by blank lines (by first namespace segment, or System and
