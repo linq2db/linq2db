@@ -315,6 +315,11 @@ namespace LinqToDB.Internal.DataProvider.Access.Translation
 				return result;
 			}
 
+			protected override ISqlExpression? TranslateTruncate(ITranslationContext translationContext, MethodCallExpression methodCall, ISqlExpression value)
+			{
+				return TranslateTruncateAsFloorOrCeiling(translationContext, methodCall);
+			}
+
 			protected override ISqlExpression? TranslatePow(ITranslationContext translationContext, MethodCallExpression methodCall, ISqlExpression xValue, ISqlExpression yValue)
 			{
 				var factory = translationContext.ExpressionFactory;

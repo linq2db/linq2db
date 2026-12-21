@@ -2571,5 +2571,86 @@ namespace Tests.Linq
 				from t in from p in Types select Math.Truncate((double)-p.MoneyValue) where t != 0.1 select t,
 				from t in from p in db.Types select Math.Truncate((double)-p.MoneyValue) where t != 0.1 select t);
 		}
+
+		sealed class TruncateValues
+		{
+			[PrimaryKey] public int      Id { get; set; }
+			[Column    ] public decimal? D  { get; set; }
+			[Column    ] public double?  F  { get; set; }
+			[Column    ] public decimal  N  { get; set; }
+			[Column    ] public double   G  { get; set; }
+		}
+
+		[Test]
+		public void SqlTruncateOverloads([DataSources] string context)
+		{
+			var data = new[]
+			{
+				new TruncateValues { Id = 1, D =  2.7m, F =  2.7, N =  2.7m, G =  2.7 },
+				new TruncateValues { Id = 2, D = -2.7m, F = -2.7, N = -2.7m, G = -2.7 },
+				new TruncateValues { Id = 3, D =  0.5m, F =  0.5, N =  0.5m, G =  0.5 },
+				new TruncateValues { Id = 4, D = -0.5m, F = -0.5, N = -0.5m, G = -0.5 },
+				new TruncateValues { Id = 5, D =  null, F =  null, N = 0m,    G = 0    },
+			};
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			var query = t
+				.OrderBy(r => r.Id)
+				.Select(r => new
+				{
+					r.Id,
+					SqlDecimal         = Sql.AsSql(Sql.Truncate(r.D)),
+					SqlDouble          = Sql.AsSql(Sql.Truncate(r.F)),
+					MathDecimal        = Sql.AsSql(Math.Truncate(r.N)),
+					MathDouble         = Sql.AsSql(Math.Truncate(r.G)),
+					SqlDecimalNoAsSql  = Sql.Truncate(r.D),
+					SqlDoubleNoAsSql   = Sql.Truncate(r.F),
+				});
+
+			AssertQuery(query);
+		}
+
+		// A Sql.Truncate call over constants is evaluated on the client, in a projection and in a predicate alike: it
+		// never reaches SQL as a function call.
+		[Test]
+		public void SqlTruncateConstantArgumentIsClientSide([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var projection = db.Person
+				.Where(p => p.ID == 1)
+				.Select(p => Sql.Truncate(2.7m));
+
+			projection
+				.ToList()
+				.ShouldBe([2m]);
+
+			projection
+				.ToSqlQuery()
+				.Sql
+				.ShouldNotContain("2.7");
+
+			var predicate = db.Person
+				.Where(p => p.ID == 1 && Sql.Truncate(2.7m) == 2m);
+
+			predicate
+				.Count()
+				.ShouldBe(1);
+
+			// compared with a column, so the predicate is not folded whole before translation
+			var compared = db.Person
+				.Where(p => p.ID == Sql.Truncate(1.7m));
+
+			compared
+				.Count()
+				.ShouldBe(1);
+
+			compared
+				.ToSqlQuery()
+				.Sql
+				.ShouldNotContain("1.7");
+		}
 	}
 }

@@ -37,6 +37,19 @@ namespace LinqToDB.Internal.DataProvider.SQLite.Translation
 			return new GuidMemberTranslator();
 		}
 
+		protected override IMemberTranslator CreateMathMemberTranslator()
+		{
+			return new SQLiteMathMemberTranslator();
+		}
+
+		protected class SQLiteMathMemberTranslator : MathMemberTranslatorBase
+		{
+			protected override ISqlExpression? TranslateTruncate(ITranslationContext translationContext, MethodCallExpression methodCall, ISqlExpression value)
+			{
+				return TranslateTruncateAsFloorOrCeiling(translationContext, methodCall);
+			}
+		}
+
 		protected class DateFunctionsTranslator : DateFunctionsTranslatorBase
 		{
 			const string StrFTimeFuncName = "strftime";

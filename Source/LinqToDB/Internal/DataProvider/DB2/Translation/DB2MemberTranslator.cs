@@ -302,6 +302,13 @@ namespace LinqToDB.Internal.DataProvider.DB2.Translation
 
 				return factory.Function(dbType, "LEAST", xValue, yValue);
 			}
+
+			protected override ISqlExpression? TranslateTruncate(ITranslationContext translationContext, MethodCallExpression methodCall, ISqlExpression value)
+			{
+				var factory = translationContext.ExpressionFactory;
+
+				return factory.Function(factory.GetDbDataType(methodCall.Type), "Truncate", value, factory.Value(0));
+			}
 		}
 
 		protected class StringMemberTranslator : StringMemberTranslatorBase

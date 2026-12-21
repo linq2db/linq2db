@@ -420,6 +420,21 @@ namespace LinqToDB.Internal.DataProvider.MySql.Translation
 			return new GuidMemberTranslator();
 		}
 
+		protected override IMemberTranslator CreateMathMemberTranslator()
+		{
+			return new MySqlMathMemberTranslator();
+		}
+
+		protected class MySqlMathMemberTranslator : MathMemberTranslatorBase
+		{
+			protected override ISqlExpression? TranslateTruncate(ITranslationContext translationContext, MethodCallExpression methodCall, ISqlExpression value)
+			{
+				var factory = translationContext.ExpressionFactory;
+
+				return factory.Function(factory.GetDbDataType(methodCall.Type), "Truncate", value, factory.Value(0));
+			}
+		}
+
 		protected override ISqlExpression? TranslateNewGuidMethod(ITranslationContext translationContext, TranslationFlags translationFlags)
 		{
 			var factory = translationContext.ExpressionFactory;

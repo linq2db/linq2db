@@ -4,6 +4,7 @@ using System.Linq;
 using System.Linq.Expressions;
 
 using LinqToDB;
+using LinqToDB.Expressions;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Linq.Translation;
 
@@ -18,6 +19,7 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			RegisterAbs();
 			RegisterRound();
 			RgisterPow();
+			RegisterTruncate();
 		}
 
 		void RegisterMax()
@@ -104,6 +106,12 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			Registration.RegisterMethod((double  x, double  y) => Math.Pow(x, y), TranslatePow);
 			Registration.RegisterMethod((double  x, double  y) => Sql.Power(x, y), TranslatePow);
 			Registration.RegisterMethod((decimal x, decimal y) => Sql.Power(x, y), TranslatePow);
+		}
+
+		void RegisterTruncate()
+		{
+			Registration.RegisterMethod((decimal? v) => Sql.Truncate(v), TranslateTruncateMethod);
+			Registration.RegisterMethod((double?  v) => Sql.Truncate(v), TranslateTruncateMethod);
 		}
 
 		Expression? TranslateMaxMethod(ITranslationContext translationContext, MethodCallExpression methodCall, TranslationFlags translationFlags)
@@ -337,6 +345,55 @@ namespace LinqToDB.Internal.DataProvider.Translation
 				return null;
 
 			return translationContext.CreatePlaceholder(translationContext.CurrentSelectQuery, translated, methodCall);
+		}
+
+		Expression? TranslateTruncateMethod(ITranslationContext translationContext, MethodCallExpression methodCall, TranslationFlags translationFlags)
+		{
+			// Unconditional, unlike the Round handlers: Sql.Truncate's attributes did not prefer the server, so a call the client
+			// can evaluate stayed on the client in every translation mode.
+			if (translationContext.CanBeEvaluatedOnClient(methodCall))
+				return null;
+
+			if (!translationContext.TranslateToSqlExpression(methodCall.Arguments[0], out var translatedValue))
+				return null;
+
+			var translated = TranslateTruncate(translationContext, methodCall, translatedValue);
+
+			if (translated == null)
+				return null;
+
+			return translationContext.CreatePlaceholder(translationContext.CurrentSelectQuery, translated, methodCall);
+		}
+
+		/// <summary>
+		/// Translates <c>Sql.Truncate</c>.
+		/// </summary>
+		protected virtual ISqlExpression? TranslateTruncate(ITranslationContext translationContext, MethodCallExpression methodCall, ISqlExpression value)
+		{
+			var factory = translationContext.ExpressionFactory;
+
+			return factory.Function(factory.GetDbDataType(methodCall.Type), "Truncate", value);
+		}
+
+		/// <summary>
+		/// Translates <c>Sql.Truncate(v)</c> as <c>v &gt;= 0 ? Sql.Floor(v) : Sql.Ceiling(v)</c>, for a provider without a
+		/// truncating function.
+		/// </summary>
+		protected static ISqlExpression? TranslateTruncateAsFloorOrCeiling(ITranslationContext translationContext, MethodCallExpression methodCall)
+		{
+			var value     = methodCall.Arguments[0];
+			var isDecimal = value.Type == typeof(decimal?);
+
+			var zero    = isDecimal ? Expression.Constant(0m, typeof(decimal?)) : Expression.Constant(0.0, typeof(double?));
+			var floor   = isDecimal ? MemberHelper.MethodOf(() => Sql.Floor  ((decimal?)null)) : MemberHelper.MethodOf(() => Sql.Floor  ((double?)null));
+			var ceiling = isDecimal ? MemberHelper.MethodOf(() => Sql.Ceiling((decimal?)null)) : MemberHelper.MethodOf(() => Sql.Ceiling((double?)null));
+
+			var emulation = Expression.Condition(
+				Expression.GreaterThanOrEqual(value, zero),
+				Expression.Call(floor,   value),
+				Expression.Call(ceiling, value));
+
+			return translationContext.TranslateToSqlExpression(emulation, out var translated) ? translated : null;
 		}
 
 		protected virtual ISqlExpression? TranslateRoundToEven(ITranslationContext translationContext, MethodCallExpression methodCall, ISqlExpression value, ISqlExpression? precision)

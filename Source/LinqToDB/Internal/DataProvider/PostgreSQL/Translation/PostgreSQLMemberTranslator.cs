@@ -399,6 +399,23 @@ namespace LinqToDB.Internal.DataProvider.PostgreSQL.Translation
 
 				return result;
 			}
+
+			// trunc(double precision, int) does not exist, so a double truncates through numeric.
+			protected override ISqlExpression? TranslateTruncate(ITranslationContext translationContext, MethodCallExpression methodCall, ISqlExpression value)
+			{
+				var factory     = translationContext.ExpressionFactory;
+				var resultType  = factory.GetDbDataType(methodCall.Type);
+				var decimalType = factory.GetDbDataType(typeof(decimal));
+
+				if (methodCall.Type != typeof(decimal?))
+				{
+					var truncated = factory.Function(decimalType, "Trunc", factory.Cast(value, decimalType), factory.Value(0));
+
+					return factory.Cast(truncated, resultType);
+				}
+
+				return factory.Function(resultType, "Trunc", value, factory.Value(0));
+			}
 		}
 
 		protected class GuidMemberTranslator : GuidMemberTranslatorBase

@@ -289,6 +289,13 @@ namespace LinqToDB.Internal.DataProvider.SapHana.Translation
 
 				return factory.Function(dbType, "LEAST", xValue, yValue);
 			}
+
+			protected override ISqlExpression? TranslateTruncate(ITranslationContext translationContext, MethodCallExpression methodCall, ISqlExpression value)
+			{
+				var factory = translationContext.ExpressionFactory;
+
+				return new SqlExpression(factory.GetDbDataType(methodCall.Type), "Round({0}, 0, ROUND_DOWN)", Precedence.Primary, SqlFlags.IsPure, ParametersNullabilityType.IfAnyParameterNullable, value);
+			}
 		}
 
 		protected override ISqlExpression? TranslateNewGuidMethod(ITranslationContext translationContext, TranslationFlags translationFlags)
