@@ -940,6 +940,31 @@ namespace Tests.Linq
 			rows.ShouldAllBe(r => r.Sqrt == 0 && r.Floor == 0 && r.Sign == 0);
 		}
 
+		// Math.Pow keeps SQL's NULL for a missed row's operand, as the mapped Math functions do, and the reader reads the result
+		// as 0: an operand read as 0 would make 0 ^ 0 and 2 ^ 0 answer 1, and 0 ^ -1 raise on most servers.
+		[Test]
+		public void PowerOverMissedLeftJoinRow([DataSources] string context, [Values] bool preferClient)
+		{
+			using var db    = GetDataContext(context, o => o.UsePreferClientCalculation(preferClient));
+			using var table = db.CreateLocalTable(MissedDivisorEntity.Seed);
+
+			var query =
+				from e in table
+				from j in table.LeftJoin(j => j.Id == e.Id + 1000)
+				select new
+				{
+					Squared  = Math.Pow(j.Dbl, 2),
+					ToZero   = Math.Pow(j.Dbl, 0),
+					Exponent = Math.Pow(2, j.Dbl),
+					Negative = Math.Pow(j.Dbl, -1),
+				};
+
+			var rows = query.ToArray();
+
+			rows.Length.ShouldBe(MissedDivisorEntity.Seed.Length);
+			rows.ShouldAllBe(r => r.Squared == 0 && r.ToZero == 0 && r.Exponent == 0 && r.Negative == 0);
+		}
+
 		// A date shift's operand is not defaulted: its default is the type's least value, and a negative shift of it underflows
 		// on the server. Over a missed row the shift keeps SQL's NULL and reads the reader's default. Informix cannot put a row
 		// value inside an INTERVAL.
