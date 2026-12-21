@@ -329,9 +329,26 @@ namespace LinqToDB.Internal.Linq.Builder
 					typeof(DateOnly),
 					typeof(TimeOnly),
 #endif
-				typeof(Index),
-				typeof(Range),
 			};
+
+			// Index, Range, IsExternalInit and IsReadOnlyAttribute are matched by name: an assembly whose target lacks them
+			// compiles its own copy (a polyfill, or the compiler's embedded attribute).
+			static bool IsImmutableInstanceType(Type type)
+			{
+				return _immutableInstanceMembers.Contains(type) || type.FullName is "System.Index" or "System.Range";
+			}
+
+			static readonly ConcurrentDictionary<MemberInfo, bool> _readOnlyMarked = new();
+
+			static bool IsMarkedReadOnly(MemberInfo member)
+			{
+				return _readOnlyMarked.GetOrAdd(member, static m => m.CustomAttributes.Any(static a => string.Equals(a.AttributeType.FullName, "System.Runtime.CompilerServices.IsReadOnlyAttribute", StringComparison.Ordinal)));
+			}
+
+			static bool IsInitOnly(MethodInfo setter)
+			{
+				return setter.ReturnParameter.GetRequiredCustomModifiers().Any(static m => string.Equals(m.FullName, "System.Runtime.CompilerServices.IsExternalInit", StringComparison.Ordinal));
+			}
 
 			bool IsReadOnlyProperty(PropertyInfo property)
 			{
@@ -342,34 +359,31 @@ namespace LinqToDB.Internal.Linq.Builder
 						return true;
 					}
 
-					if (_immutableInstanceMembers.Contains(property.DeclaringType) && property.GetMethod != null && !property.GetMethod.IsStatic)
+					if (IsImmutableInstanceType(property.DeclaringType) && property.GetMethod != null && !property.GetMethod.IsStatic)
 					{
 						return true;
 					}
 				}
 
-				var setMethod = property.SetMethod;
-				if (setMethod != null)
-				{
-					// Check if the SetMethod is init-only
-					return setMethod.ReturnParameter.GetRequiredCustomModifiers().Contains(typeof(IsExternalInit));
-				}
-
-#if SUPPORTS_READONLY
-				// Check if the property belongs to a readonly struct and is not modifying state
-				if (property.DeclaringType?.IsValueType == true &&
-				    property.DeclaringType.IsDefined(typeof(IsReadOnlyAttribute), false))
+				// readonly fixes the struct's instance fields only, so a static property is not covered.
+				if (property.DeclaringType?.IsValueType == true && property.GetMethod is { IsStatic: false } && IsMarkedReadOnly(property.DeclaringType))
 				{
 					return true;
 				}
-#endif
+
+				if (property.SetMethod != null)
+				{
+					return IsReadOnlyAutoProperty(property);
+				}
+
 				return false;
 			}
 
-			// { get; } with no accessor body: only the constructor sets it. An override could return anything else.
-			static bool IsGetOnlyAutoProperty(PropertyInfo property)
+			// { get; } or { get; init; } with no accessor body: only the constructor or an initializer sets it. An override could
+			// return anything else.
+			static bool IsReadOnlyAutoProperty(PropertyInfo property)
 			{
-				return property.SetMethod == null
+				return (property.SetMethod == null || IsInitOnly(property.SetMethod))
 					&& property.GetMethod is { IsStatic: false } getter
 					&& (!getter.IsVirtual || getter.IsFinal || property.DeclaringType!.IsSealed)
 					&& getter.IsDefined(typeof(CompilerGeneratedAttribute), false)
@@ -378,16 +392,14 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			bool IsReadOnlyMethod(MethodInfo method)
 			{
-				// Check if the method is marked with [IsReadOnly] (for .NET 5+)
-#if SUPPORTS_READONLY
-				if (method.GetAttributes<IsReadOnlyAttribute>().Length > 0)
+				// Check if the method is marked with [IsReadOnly]
+				if (IsMarkedReadOnly(method))
 				{
 					return true;
 				}
 
 				// Check if the method belongs to a readonly struct and is not modifying state
-				if (method.DeclaringType?.IsValueType == true &&
-				    method.DeclaringType.IsDefined(typeof(IsReadOnlyAttribute), false))
+				if (method.DeclaringType?.IsValueType == true && IsMarkedReadOnly(method.DeclaringType))
 				{
 					// Instance methods in readonly structs are implicitly read-only
 					if (!method.IsStatic && !string.Equals(method.Name, ".ctor", StringComparison.Ordinal))
@@ -395,7 +407,7 @@ namespace LinqToDB.Internal.Linq.Builder
 						return true;
 					}
 				}
-#endif
+
 				if (method.DeclaringType != null)
 				{
 					if (_wholeImmutableTypes.Contains(method.DeclaringType))
@@ -421,7 +433,7 @@ namespace LinqToDB.Internal.Linq.Builder
 					}
 					else
 					{
-						if (method.DeclaringType != null && _immutableInstanceMembers.Contains(method.DeclaringType))
+						if (method.DeclaringType != null && IsImmutableInstanceType(method.DeclaringType))
 						{
 							return true;
 						}
@@ -459,7 +471,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			{
 				type = type.UnwrapNullableType();
 
-				if (type.IsPrimitive || type.IsEnum || _wholeImmutableTypes.Contains(type) || _immutableInstanceMembers.Contains(type))
+				if (type.IsPrimitive || type.IsEnum || _wholeImmutableTypes.Contains(type) || IsImmutableInstanceType(type))
 					return true;
 
 				if (!type.IsValueType)
@@ -544,7 +556,7 @@ namespace LinqToDB.Internal.Linq.Builder
 						}
 
 						// A member read through a static holder must itself be read-only; the key holds only the member chain.
-						if (node.Member is FieldInfo { IsInitOnly: false } || (node.Member is PropertyInfo p && !IsReadOnlyProperty(p) && !IsGetOnlyAutoProperty(p)))
+						if (node.Member is FieldInfo { IsInitOnly: false } || (node.Member is PropertyInfo p && !IsReadOnlyProperty(p) && !IsReadOnlyAutoProperty(p)))
 						{
 							if (!(node.Expression.Type.IsValueType && node.Expression.UnwrapConvert() is MemberExpression { Member: FieldInfo { IsInitOnly: true } } ))
 							{
