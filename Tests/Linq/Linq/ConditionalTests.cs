@@ -497,7 +497,24 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		public void ConditionalResultIsComparedNullValue([DataSources] string context, [Values] CompareNulls compareNulls)
+		public void ConditionalResultIsComparedNullValue([DataSources] string context, [Values(CompareNulls.LikeClr, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
+		{
+			// LikeSqlExceptParameters compares with a NULL parameter as IS NOT NULL.
+			SelectConditionalComparedWithNull(context, compareNulls).ShouldBe([6, 7]);
+		}
+
+		// Split from the other modes because a gate targets a provider, not one value of a [Values] axis.
+		[ActiveIssue(6684, Configuration = TestProvName.AllInformix, ErrorMessage = "A syntax error has occurred",
+			Details = "The inlined NULL parameter is rendered as `<> NULL`; measured on CI: Informix.DB2")]
+		[ActiveIssue(6720, Configuration = TestProvName.AllNativeAccess, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be empty",
+			Details = "Access reads `<> NULL` as IS NOT NULL; measured locally on Access.Ace.OleDb/Odbc and on CI on all four native Access legs")]
+		[Test]
+		public void ConditionalResultIsComparedNullValueLikeSql([DataSources] string context)
+		{
+			SelectConditionalComparedWithNull(context, CompareNulls.LikeSql).ShouldBeEmpty();
+		}
+
+		int[] SelectConditionalComparedWithNull(string context, CompareNulls compareNulls)
 		{
 			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
 
@@ -505,14 +522,11 @@ namespace Tests.Linq
 
 			int? value = null;
 
-			var ids = db.Parent
+			return db.Parent
 				.Where(p => p.ParentID <= 7 && (p.ParentID > 5 ? 1 : value) != value)
 				.Select(p => p.ParentID)
 				.OrderBy(id => id)
 				.ToArray();
-
-			// LikeSqlExceptParameters compares with a NULL parameter as IS NOT NULL.
-			ids.ShouldBe(compareNulls == CompareNulls.LikeSql ? [] : [6, 7]);
 		}
 
 		[Test]
