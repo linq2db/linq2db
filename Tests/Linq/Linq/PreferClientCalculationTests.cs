@@ -965,6 +965,62 @@ namespace Tests.Linq
 			rows.ShouldAllBe(r => r.Squared == 0 && r.ToZero == 0 && r.Exponent == 0 && r.Negative == 0);
 		}
 
+		// Captured values in either operand are parameters; the second run takes the cached query with new values.
+		[Test]
+		public void PowerCapturedOperands([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(MissedDivisorEntity.Seed);
+
+			var exponent = 2.0;
+			var @base    = 3.0;
+
+			IQueryable<PowerRow> Query(IQueryable<MissedDivisorEntity> source) => source
+				.OrderBy(r => r.Id)
+				.Select(r => new PowerRow { ByExponent = Math.Pow(r.Dbl, exponent), ByBase = Math.Pow(@base, r.Value1 / 10) });
+
+			var seed = MissedDivisorEntity.Seed.AsQueryable();
+
+			AreEqualWithinDelta(Query(seed), Query(table));
+
+			exponent = 3;
+			@base    = 2;
+
+			AreEqualWithinDelta(Query(seed), Query(table));
+		}
+
+		sealed class PowerRow
+		{
+			public double ByExponent { get; set; }
+			public double ByBase     { get; set; }
+		}
+
+		[ActiveIssue(6665, Configuration = TestProvName.AllAccessOleDb, ErrorMessage = "could not determine the Double value",
+			Details = "Sqr over the NULL of a missed LEFT JOIN row fails; measured on Access.Ace.OleDb, on master as on this branch")]
+		[ActiveIssue(6665, Configuration = TestProvName.AllAccessOdbc, ErrorMessage = "Data type mismatch in criteria expression",
+			Details = "The same failure with the ODBC driver's message; measured on Access.Ace.Odbc")]
+		[Test]
+		// Math.Pow as an operand of another calculation over a missed row reads back 0, as on master
+		public void PowerAsOperandOverMissedLeftJoinRow([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(MissedDivisorEntity.Seed);
+
+			var query =
+				from e in table
+				from j in table.LeftJoin(j => j.Id == e.Id + 1000)
+				select new
+				{
+					Plus = 1 + Math.Pow(j.Dbl, 0),
+					Sqrt = Math.Sqrt(Math.Pow(j.Dbl, 0)),
+				};
+
+			var rows = query.ToArray();
+
+			rows.Length.ShouldBe(MissedDivisorEntity.Seed.Length);
+			rows.ShouldAllBe(r => r.Plus == 0 && r.Sqrt == 0);
+		}
+
 		// A date shift's operand is not defaulted: its default is the type's least value, and a negative shift of it underflows
 		// on the server. Over a missed row the shift keeps SQL's NULL and reads the reader's default. Informix cannot put a row
 		// value inside an INTERVAL.
