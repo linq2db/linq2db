@@ -294,6 +294,7 @@ static LinqToDB.DataOptionsExtensions.WithEagerLoadingIsolationLevel(this LinqTo
 static LinqToDB.DataOptionsExtensions.WithEagerLoadingTransaction(this LinqToDB.LinqOptions! options, bool useEagerLoadingTransaction) -> LinqToDB.LinqOptions!
 LinqToDB.Internal.DataProvider.DuckDB.Translation.DuckDBMemberTranslator.DuckDBMathMemberTranslator
 LinqToDB.Internal.DataProvider.DuckDB.Translation.DuckDBMemberTranslator.DuckDBMathMemberTranslator.DuckDBMathMemberTranslator() -> void
+override LinqToDB.Internal.DataProvider.DuckDB.Translation.DuckDBMemberTranslator.DuckDBMathMemberTranslator.TranslateRoundToEven(LinqToDB.Linq.Translation.ITranslationContext! translationContext, System.Linq.Expressions.MethodCallExpression! methodCall, LinqToDB.Internal.SqlQuery.ISqlExpression! value, LinqToDB.Internal.SqlQuery.ISqlExpression? precision) -> LinqToDB.Internal.SqlQuery.ISqlExpression?
 LinqToDB.Internal.DataProvider.Firebird.Translation.FirebirdMemberTranslator.FirebirdMathMemberTranslator
 LinqToDB.Internal.DataProvider.Firebird.Translation.FirebirdMemberTranslator.FirebirdMathMemberTranslator.FirebirdMathMemberTranslator() -> void
 LinqToDB.Internal.DataProvider.MySql.Translation.MySqlMemberTranslator.MySqlMathMemberTranslator
