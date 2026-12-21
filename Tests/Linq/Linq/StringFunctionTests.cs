@@ -1836,28 +1836,52 @@ namespace Tests.Linq
 				.Select(p => Sql.Right(p.FirstName, PlusOne(p.ID)))
 				.ToList()
 				.ShouldBe(["hn"]);
+
+			// the client runs Sql.Right's own body: a zero length is empty, a length beyond the string is the whole string
+			db.Person
+				.Where(p => p.ID == 1)
+				.Select(p => Sql.Right(AppendMark(p.FirstName), 0))
+				.ToList()
+				.ShouldBe([""]);
+
+			db.Person
+				.Where(p => p.ID == 1)
+				.Select(p => Sql.Right(AppendMark(p.FirstName), 9))
+				.ToList()
+				.ShouldBe(["John!"]);
 		}
 
-		// A captured length is a parameter, which the substring emulations reference more than once.
+		// A captured length is a parameter, which the substring emulations reference more than once; the second run takes
+		// the cached query with a new value.
 		[Test]
 		public void RightCapturedLength([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
+			var id     = 1;
 			var length = 3;
 
-			db.Person
-				.Where(p => p.ID == 1)
-				.Select(p => Sql.Right(p.FirstName, length))
+			var query = db.Person
+				.Where(p => p.ID == id)
+				.Select(p => Sql.Right(p.FirstName, length));
+
+			query
 				.ToList()
 				.ShouldBe(["ohn"]);
+
+			length = 2;
+
+			query
+				.ToList()
+				.ShouldBe(["hn"]);
 		}
 
-		// Sql.Right prefers the server: with constant arguments it still becomes SQL rather than a client call.
+		// Sql.Right prefers the server: with constant arguments it still becomes SQL rather than a client call, also when
+		// the context prefers client calculation.
 		[Test]
-		public void RightConstantArgumentIsServerSide([DataSources] string context)
+		public void RightConstantArgumentIsServerSide([DataSources] string context, [Values] bool preferClient)
 		{
-			using var db = GetDataContext(context);
+			using var db = GetDataContext(context, o => o.UsePreferClientCalculation(preferClient));
 
 			var query = db.Person
 				.Where(p => p.ID == 1)
