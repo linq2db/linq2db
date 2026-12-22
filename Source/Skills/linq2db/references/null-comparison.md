@@ -14,6 +14,8 @@ unexpected `IS NULL` / `OR` terms, or rows with `NULL` appear or vanish.
   for index-friendly SQL where `Where(x => x.City == city)` must still find `NULL` rows when `city` is `null`. It is what the
   obsolete `UseCompareNullsAsValues(false)` maps to, not `LikeSql`.
 - Set it in `DataOptions` for all queries, or for a block with `using (db.UseLinqOptions(o => o with { CompareNulls = ... }))`.
+- 6.6 a nullable comparison used as a value (`IsOne = p.Value1 == 1`) is `false`, not `NULL`, when an operand is
+  `NULL`.
 - Where only the SQL form matters, write it: `x.Value != 10 && x.Value != null`.
 
 ```csharp

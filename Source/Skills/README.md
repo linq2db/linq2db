@@ -106,7 +106,7 @@ rules, one minimal correct example and the common wrong way.
 | `linq2db.Remote.*` | `references/remote.md` |
 | `linq2db.FSharp` | `references/fsharp.md` |
 | `linq2db.cli`, T4 templates | `references/scaffolding.md` |
-| APIs that postdate model training data | `references/recent-changes.md` |
+| Map to the APIs that postdate model training data | `references/recent-changes.md` |
 
 Companion packages are covered here rather than by skills of their own: only `linq2db` carries a skill (see Layout),
 and every companion package depends on it, so the skill is restored with any of them (installed with
@@ -122,20 +122,23 @@ its area file once agents know the API without it.
 
 The skill is loaded into the agent's context: the `description` always, `SKILL.md` when the skill is
 activated, a reference when the agent opens it. Budgets, in estimated tokens (UTF-8 bytes with LF line
-endings / 3.5, rounded up; an estimate, not the count of a particular tokenizer):
+endings / 3.5, rounded up; an estimate, not the count of a particular tokenizer: it is close to GPT and Qwen
+tokenizers, and Claude's tokenizer counts about 1.5 times as many tokens for the same text):
 
 | Part | Budget |
 | --- | --- |
 | `description` | 500 characters |
-| `SKILL.md` | 2,200 tokens and 500 lines |
+| `SKILL.md` | 2,600 tokens and 500 lines |
 | each file in `references/` | 1,500 tokens |
 | the whole skill | 20,000 tokens |
 
 An agent pays for `SKILL.md` on activation and for the one or two references its task needs, not for the whole
 skill: the whole-skill budget bounds the package content, not what a task loads. `SKILL.md` was raised from 2,000 to
 2,200 tokens for the Areas list, which covers every area of linq2db and its companion packages; a new area adds one
-line there and a reference. The whole skill was raised from 18,000 to 20,000 tokens for the 6.7 APIs in
-`recent-changes.md` and for provider limits that a review found missing (where `UpdateWithOutput`, `Upsert`,
+line there and a reference, and then to 2,600 for the namespaces block that a coverage study of agent errors
+asked for. `SKILL.md` stays in context for the whole session and Claude counts about 1.5 times the estimate, which keeps
+it under the 5,000 tokens the specification recommends. The whole skill was raised from 18,000 to 20,000 tokens for
+the 6.7 APIs in `recent-changes.md` and for provider limits that a review found missing (where `UpdateWithOutput`, `Upsert`,
 `CreateIfNotExists`, combined commands and native bulk copy do not apply).
 
 A budget is raised in the PR that needs it, with the reason (for example, a measured agent error that the

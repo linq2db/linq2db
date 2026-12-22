@@ -27,7 +27,9 @@ namespace Tests.Analyzers
 		const double BytesPerToken = 3.5;
 
 		const int DescriptionMaxCharacters = 500;
-		const int SkillMaxTokens           = 2_200;
+		// SKILL.md stays in the agent's context for the whole session. Claude's tokenizer counts about 1.5 times this
+		// estimate, so the limit is about 3,900 Claude tokens, under the 5,000 that the Agent Skills specification recommends.
+		const int SkillMaxTokens           = 2_600;
 		const int SkillMaxLines            = 500;
 		const int ReferenceMaxTokens       = 1_500;
 		const int TotalMaxTokens           = 20_000;

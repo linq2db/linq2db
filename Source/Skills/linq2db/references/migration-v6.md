@@ -21,4 +21,4 @@ an example you remember) does not compile or warns about obsolete APIs against 6
 - Many implementation types (SQL AST, provider classes, query builders) moved to `LinqToDB.Internal.*` in 6.0. Code
   that needs one is usually better written with a public API; do not reference `LinqToDB.Internal` in applications.
 - Changed defaults to check after an upgrade: null comparison (`CompareNulls`), and on 6.6 a nullable comparison
-  used as a value ([recent-changes.md](recent-changes.md)).
+  used as a value ([null-comparison.md](null-comparison.md)).

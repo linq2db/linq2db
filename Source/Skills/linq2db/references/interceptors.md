@@ -23,6 +23,28 @@ context lifetime, entity creation or query expressions (session settings, auditi
 ...) run only those; their base versions do nothing. Override both, as below, or the hook is skipped in async code.
 `CommandInitialized` runs for sync and async calls alike.
 
+Signatures of `CommandInterceptor` (usings: `System.Data`, `System.Data.Common`, `LinqToDB.Common` for `Option<T>`,
+`LinqToDB.Interceptors`). Return `result` to let the command run, or `Option<T>.Some(x)` to answer in its place.
+The `...Async` form of a method has the
+same parameters plus a trailing `CancellationToken` and returns `Task<...>`, except `BeforeReaderDisposeAsync`, which
+has no token. `ExecuteNonQuery` and `ExecuteScalar` take `Option<int>` / `Option<object?>` in the `result` position.
+
+```csharp
+public override DbCommand CommandInitialized(CommandEventData eventData, DbCommand command)
+public override Option<DbDataReader> ExecuteReader(
+    CommandEventData eventData, DbCommand command, CommandBehavior commandBehavior, Option<DbDataReader> result)
+public override Task<Option<DbDataReader>> ExecuteReaderAsync(
+    CommandEventData eventData, DbCommand command, CommandBehavior commandBehavior, Option<DbDataReader> result,
+    CancellationToken cancellationToken)
+public override void AfterExecuteReader(
+    CommandEventData eventData, DbCommand command, CommandBehavior commandBehavior, DbDataReader dataReader)
+public override void BeforeReaderDispose(CommandEventData eventData, DbCommand? command, DbDataReader dataReader)
+public override Task BeforeReaderDisposeAsync(CommandEventData eventData, DbCommand? command, DbDataReader dataReader)
+```
+
+Connection and context hooks: `ConnectionOpening` / `ConnectionOpened(ConnectionEventData, DbConnection)` and
+`OnClosing` / `OnClosed(DataContextEventData)`.
+
 ```csharp
 sealed class SessionContextInterceptor(string tenant) : ConnectionInterceptor
 {

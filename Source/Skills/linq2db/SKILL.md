@@ -22,7 +22,18 @@ description: Guidance for LINQ to DB (linq2db), the .NET LINQ-to-SQL library, ma
 - A provider is `UseSqlServer(...)`, `UsePostgreSQL(...)`, ... plus the database's ADO.NET package
   (`Microsoft.Data.SqlClient`, `Npgsql`, ...), which linq2db does not bring.
 - A query is an expression tree, translated to a SQL AST, optimized, rendered by the provider, and cached by
-  expression shape. Async materializers (`ToListAsync`, ...) are in `LinqToDB.Async`.
+  expression shape.
+
+## Namespaces
+
+- `LinqToDB`: `DataOptions` (`UseXxx`), `Sql`, `ITable<T>`, LINQ extensions (`Set`, `Merge`, `LoadWith`).
+- `LinqToDB.Async`: `ToListAsync`, `CountAsync`, `AsAsyncEnumerable`; without it .NET 10 binds them to
+  `System.Linq.AsyncEnumerable` and the call does not compile.
+- `LinqToDB.Data`: `DataConnection`, `DataParameter`, `BulkCopyOptions`, `Query` / `Execute` with SQL text.
+- `LinqToDB.Mapping`: attributes, `MappingSchema`, `FluentMappingBuilder`, `ValueConverter<,>`.
+- `LinqToDB.Interceptors`: `CommandInterceptor` ...; `LinqToDB.Common`: `Option<T>`.
+- `LinqToDB.DataProvider.<Db>`: `SQLiteProvider`, `SqlServerVersion`, `OracleVersion`, hint markers.
+- `LinqToDB.Concurrency`: `UpdateOptimistic`. `TraceLevel`: `System.Diagnostics`.
 
 ## Traps
 
@@ -60,7 +71,8 @@ description: Guidance for LINQ to DB (linq2db), the .NET LINQ-to-SQL library, ma
   [mapping.md](references/mapping.md)
 - Null comparison: the default adds `IS NULL` terms; `CompareNulls.LikeSql` changes results.
   [null-comparison.md](references/null-comparison.md)
-- Joins, `GroupBy`, CTEs (recursive too), set operations: `GroupBy` must end in aggregates.
+- Joins, `GroupBy`, CTEs (recursive too), set operations, window functions, pivot, `NULLS LAST`: `GroupBy` must end in
+  aggregates.
   [queries.md](references/queries.md)
 - Associations, eager loading: never lazy; `LoadWith`, strategies, transaction.
   [eager-loading.md](references/eager-loading.md)
@@ -73,15 +85,15 @@ description: Guidance for LINQ to DB (linq2db), the .NET LINQ-to-SQL library, ma
 - Bulk copy: only SQL Server, ClickHouse, DuckDB, Informix, YDB default to the native API.
   [bulk-copy.md](references/bulk-copy.md)
 - Raw SQL: `FromSql($"...{v}")` parameterizes; `Query<T>` / `Execute` take a plain string: `@name` (Oracle `:name`) +
-  `new { name }`.
+  `new { name }`; both work on a `DataContext`.
   [raw-sql.md](references/raw-sql.md)
 - .NET methods as SQL: `[ExpressionMethod]`, `[Sql.Expression]`. [sql-extensions.md](references/sql-extensions.md)
 - Interceptors: on async calls `CommandInterceptor` and `ConnectionInterceptor` run their `...Async` overrides, not the
   sync ones (`CommandInitialized` runs for both).
   [interceptors.md](references/interceptors.md)
-- Query and table hints, typed and text. [hints.md](references/hints.md)
-- APIs added in 6.4 and later (window functions, eager-load strategies and transaction, keyed filters, `Upsert`,
-  `NULLS LAST`, durations, combined commands, query batches, pivot). [recent-changes.md](references/recent-changes.md)
+- Query and table hints, typed and text; row locks (`NOLOCK`, `UPDLOCK`, `FOR UPDATE SKIP LOCKED`).
+  [hints.md](references/hints.md)
+- APIs added in 6.4 and later: where each one lives. [recent-changes.md](references/recent-changes.md)
 - `CreateTable`, temp tables, schema reading: no foreign keys, indexes or migrations. [ddl.md](references/ddl.md)
 - Performance: [performance.md](references/performance.md). Tests, tracing: [testing.md](references/testing.md)
 - Analyzers L2DB1001-1005 (Info by default). [analyzers.md](references/analyzers.md)

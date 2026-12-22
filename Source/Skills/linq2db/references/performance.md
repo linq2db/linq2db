@@ -12,6 +12,11 @@ service spends CPU or memory in linq2db rather than in the database.
   a subquery per row, or client-side work in the final `Select`.
 - Several statements per operation: `UseCombinedCommands(true)` (6.6) sends an eager load of the default strategy or a
   multi-step DML in one round trip on SQL Server, PostgreSQL, MySQL and SQLite.
+- Several reads in one round trip (6.7):
+  `var (total, page) = db.QueryBatch(() => table.Count(), () => table.OrderBy(p => p.Id).Take(n).ToList());`.
+  One command on SQL Server, PostgreSQL, SQLite and MySQL without `UseCombinedCommands` (`MySql.Data` needs it);
+  elsewhere and on remote contexts the statements run one after another. `db.CreateQueryBatch()` collects reads
+  from several call sites (`AddRequest(() => ...)`, then `Execute()`).
 - Many rows: `BulkCopy` with `ProviderSpecific` ([bulk-copy.md](bulk-copy.md)); set-based `Update` / `Delete`
   instead of loading entities ([writes.md](writes.md)).
 - Wide parent rows in eager loads: `WithKeyedLoadStrategy()` ([eager-loading.md](eager-loading.md)).

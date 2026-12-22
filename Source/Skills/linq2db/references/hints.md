@@ -30,6 +30,19 @@ db.GetTable<Order>().Where(o => o.Total > 100).AsSqlServer().OptionRecompile()  
 - Hints for several providers can be chained; only the active provider's hints are emitted.
 - DB2, Firebird, Informix, SAP HANA, Sybase ASE and DuckDB have no hint helpers.
 
+## Row locks
+
+A row lock is a hint too: SQL Server table hints `WithUpdLock()` / `WithRowLock()` (`GetTable<T>().AsSqlServer()`),
+PostgreSQL and MySQL query hints `ForUpdateHint()` / `ForUpdateSkipLockedHint()`. Take it inside a transaction, on a
+query (after `Where`, before `OrderBy` and `Take`):
+
+```csharp
+using var tr = db.BeginTransaction();
+var job = db.GetTable<Job>().Where(j => j.Status == "new")
+    .AsPostgreSQL().ForUpdateSkipLockedHint()      // FOR UPDATE SKIP LOCKED
+    .OrderBy(j => j.Id).Take(1).ToList();
+```
+
 ## Text hints
 
 When no typed helper exists: `TableHint("...")` / `With("...")` and `IndexHint("...")` on a table,

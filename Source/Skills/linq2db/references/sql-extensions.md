@@ -17,6 +17,10 @@ know, a reusable expression, or a computed property that must translate.
 - Many SQL functions already exist under `Sql.*` (`Sql.DateDiff`, `Sql.Like`, `Sql.Between`, `Sql.Lower`, ...); check
   `linq2db.xml` before writing your own.
 - A raw fragment once: `Sql.Expr<T>($"...")`.
+- 6.7 `Sql.AtTimeZone(value, zone)`: server side only; the database reads the zone name: Windows
+  (`"Central European Standard Time"`) on SQL Server 2016+, IANA (`"Europe/Berlin"`) on PostgreSQL, Oracle, DuckDB,
+  ClickHouse and YDB. Only SQL Server and Oracle return the zone's offset; elsewhere a `DateTime` value comes back at
+  `+00:00`, and only components can be read from a converted `DateTimeOffset`.
 
 ```csharp
 public static class Db

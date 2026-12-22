@@ -9,8 +9,10 @@ stored procedure, a statement with no result.
 - A `string` built beforehand (`var sql = $"... {value}"; db.FromSql<T>(sql)`) is not interpolated by linq2db: the value
   is already text in the SQL. Pass values as `{0}` placeholders with arguments (`db.FromSql<T>("... {0}", value)`) or
   write the interpolated literal inside the call.
-- Not composable, materialized directly (`LinqToDB.Data`): `db.Query<T>(sql, new { id })` (an anonymous object or
-  `DataParameter`s; the SQL names the parameter `id` with the driver's own marker: `@id` on SQL Server, PostgreSQL,
+- Not composable, materialized directly. These are extension methods of `IDataContext` in `LinqToDB.Data` (without
+  that `using` they do not resolve), so a `DataContext` has them as well as a `DataConnection`:
+  `db.Query<T>(sql, new { id })` (an anonymous object or `DataParameter`s; the SQL names the parameter `id` with the
+  driver's own marker: `@id` on SQL Server, PostgreSQL,
   MySQL and SQLite, `:id` on Oracle), `db.Execute(sql, ...)` returns the affected count,
   `db.Execute<T>(sql, ...)` a scalar, `db.QueryProc<T>("proc", ...)` / `db.ExecuteProc("proc", ...)` call a stored
   procedure. Async forms: `QueryToListAsync`, `ExecuteAsync`, `QueryProcAsync`.

@@ -14,13 +14,21 @@ mapping, column types, conversions, enums, inheritance, query filters.
   `.Property(x => x.P).IsNotColumn()`.
 - Enums: stored as their underlying number unless members carry `[MapValue("A")]` (then the given values).
 - Conversions: `.Property(x => x.Status).HasConversion(v => v.ToString(), s => Enum.Parse<Status>(s))`,
-  `[ValueConverter(ConverterType = typeof(MyConverter))]`, or for a type everywhere `ms.SetScalarType(typeof(Money))`,
+  `[ValueConverter(ConverterType = typeof(MyConverter))]` (a class deriving from
+  `ValueConverter<TModel, TProvider>(toProvider, fromProvider, handlesNulls)`; the last argument is required, and `false`
+  keeps `null` out of your lambdas), or for a type everywhere `ms.SetScalarType(typeof(Money))`,
   `ms.SetConverter<Money, DataParameter>(m => new DataParameter { DataType = DataType.Decimal, Value = m.Amount })`
   (writes and parameters look this one up, not `<Money, decimal>`) and `ms.SetConverter<decimal, Money>(...)` for reads.
+  Register converters on a `MappingSchema` you build before the options (`UseMappingSchema(ms)`), never on
+  `db.MappingSchema`: it can be the provider's shared schema, and `SetConverter` then throws "MappingSchema ... is
+  locked".
 - Inheritance in one table: `[InheritanceMapping(Code = "C", Type = typeof(Car))]` on the base class and
   `[Column(IsDiscriminator = true)]` on the discriminator; `db.GetTable<Car>()` filters by it.
-- Query filters: `.Entity<T>().HasQueryFilter(x => !x.IsDeleted)` (6.4 adds named filters, [recent-changes.md](recent-changes.md));
-  `query.IgnoreFilters()` turns them off for a query.
+- Query filters: `.Entity<T>().HasQueryFilter(x => !x.IsDeleted)` (6.4 adds named filters:
+  `HasQueryFilter("SoftDelete", o => !o.IsDeleted)`); `query.IgnoreFilters()` turns them off for a query,
+  `IgnoreFilters(["SoftDelete"])` drops one by key (6.4).
+- 6.5 `[Duration(DurationUnit.Second)]` on a `TimeSpan` column stored as a number makes `TimeSpan` comparisons and
+  arithmetic translate.
 - Associations: [eager-loading.md](eager-loading.md).
 
 ```csharp
@@ -35,4 +43,21 @@ new FluentMappingBuilder(ms)
 var options = new DataOptions().UsePostgreSQL(cs).UseMappingSchema(ms);
 ```
 
-Wrong: a fluent chain without `.Build()`, or a new `MappingSchema` and builder per context.
+```csharp
+sealed class TagsConverter : ValueConverter<List<string>, string>
+{
+    public TagsConverter()
+        : base(
+            v => string.Join(',', v),
+            s => s.Split(',', StringSplitOptions.RemoveEmptyEntries).ToList(),
+            handlesNulls: false)
+    {
+    }
+}
+
+[Column(DataType = DataType.NVarChar), ValueConverter(ConverterType = typeof(TagsConverter))]
+public List<string> Tags { get; set; } = [];
+```
+
+Wrong: a fluent chain without `.Build()`, a new `MappingSchema` and builder per context, or
+`db.MappingSchema.SetConverter(...)`.

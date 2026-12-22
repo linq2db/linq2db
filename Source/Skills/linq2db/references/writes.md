@@ -22,8 +22,13 @@ upserts and `MERGE` in [merge.md](merge.md).
   rows, so the count checks nothing there (always 0 on ClickHouse); on YDB `UpdateOptimisticWithRefresh` reads it
   through `RETURNING` and is reliable. Plain `db.Update(item)` does not check the version.
 - An `[Identity]` column is never written by `Insert` and `Update`; `[Column(SkipOnInsert = true)]` / `SkipOnUpdate` skip
-  other columns. `db.GetTable<T>().Update(item, u => u.Ignore(...))`
-  (6.4, on `ITable<T>`) skips columns in one call.
+  other columns. `db.GetTable<T>().Update(item, u => u.Ignore(...))` and
+  `Insert(item, i => i.Set(x => x.Col, () => value))` (6.4, on `ITable<T>`, not on the context) change columns in
+  one call. `Sql.NewGuid7()` (6.4) is a time-ordered `Guid`.
+- 6.5 `db.UpdateOptimisticWithRefresh(entity)` also refreshes the entity's version column, so the instance can be
+  updated again.
+- 6.7 `table.InsertWithOutputQuery(() => new T { ... })`: the inserted rows as a composable query, in one statement;
+  PostgreSQL only.
 
 ```csharp
 var n = db.GetTable<Order>()

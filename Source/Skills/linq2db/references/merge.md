@@ -3,13 +3,15 @@
 Part of the linq2db skill ([SKILL.md](../SKILL.md)). You are here if you synchronize a table with a source (insert new,
 update existing, maybe delete missing) or insert-or-update one row.
 
-- One row or a few, by key: `table.Upsert(item, u => ...)` (6.4, [recent-changes.md](recent-changes.md)) or the older
+- One row or a few, by key: `table.Upsert(item, u => ...)` (6.4) or the older
   `table.InsertOrUpdate(() => new T { ... }, old => new T { ... })` / `db.InsertOrReplace(item)`. Without `MERGE`
   (SQLite, MySQL, PostgreSQL before 15, SQL Server 2005, Access, SQL CE) and on SAP HANA `Upsert` works only for one
   item matched on the primary key (the default `Match`); a `Match` on other columns, a set source, `SkipInsert` or a
   conditional insert throw there. The key must be one you supply: `Upsert` matched on an identity primary key does not
   translate, and `InsertOrReplace` throws on an identity column. ClickHouse and YDB have none of `Upsert`,
   `InsertOrUpdate` and `InsertOrReplace`.
+- `table.Upsert(product, u => u.Update(v => v.Ignore(x => x.CreatedAt)))` inserts or updates one entity, matched on
+  the primary key by default, and leaves `CreatedAt` out of the update.
 - Upsert by a unique non-key column (a `Sku` with a unique index) on any other database: `InsertOrUpdate` with a key
   selector, `table.InsertOrUpdate(() => new T { Sku = sku, ... }, old => new T { ... }, () => new T { Sku = sku })`;
   SQLite and PostgreSQL render `INSERT ... ON CONFLICT (Sku) DO UPDATE`. No update-then-insert loop needed.

@@ -14,7 +14,8 @@ must load with the parent, or an eager load is slow, deadlocks or reads too much
   costly parent queries), `.WithUnionLoadStrategy()` (parents and all child collections in one `UNION ALL` query
   where the database has CTEs and window functions, else keyed). For every query: `UseDefaultEagerLoadingStrategy(...)`.
   `UseCombinedCommands(true)` (6.6) sends the default strategy's queries in one round trip on SQL Server, PostgreSQL,
-  MySQL and SQLite; keyed loads still run theirs separately.
+  MySQL and SQLite; keyed loads still run theirs separately; a union load is one command already where the database has
+  CTEs and window functions.
 - Parent rows are read to the end before the first one is returned, and the queries run in a transaction linq2db
   opens unless one is active (`RepeatableRead` on most providers; SQLite and YDB
   `Serializable`, Oracle `ReadCommitted`). Against deadlocks or long
