@@ -649,5 +649,58 @@ namespace Tests.Linq
 				.GetCacheMissCount()
 				.ShouldBe(missCount);
 		}
+
+		// All shapes below share one query-cache bucket: the bucket key is built from the method
+		// chain (Table -> Select), which is the same for every member-init set.
+		static Expression<Func<ManyFields, ManyFields>> ColumnSetProjection(int mask)
+		{
+			var source  = Expression.Parameter(typeof(ManyFields), "x");
+			var members = new[]
+			{
+				nameof(ManyFields.Id),
+				nameof(ManyFields.Field1),
+				nameof(ManyFields.Field2),
+				nameof(ManyFields.Field3),
+				nameof(ManyFields.Field4),
+				nameof(ManyFields.Field5),
+			};
+
+			var bindings = members
+				.Where((_, index) => (mask & (1 << index)) != 0)
+				.Select(name =>
+				{
+					var property = typeof(ManyFields).GetProperty(name)!;
+					return (MemberBinding)Expression.Bind(property, Expression.Property(source, property));
+				});
+
+			return Expression.Lambda<Func<ManyFields, ManyFields>>(
+				Expression.MemberInit(Expression.New(typeof(ManyFields)), bindings),
+				source);
+		}
+
+		[Test]
+		[QueryCacheTest]
+		public void ColumnSetRotationMisses(
+			[IncludeDataSources(true, ProviderName.SQLiteMS)] string context,
+			[Values(8, 16, 17, 32, 50)]                       int    shapeCount)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(new[] { new ManyFields { Id = 1, Field1 = 1, Field2 = 2, Field3 = 3, Field4 = 4, Field5 = 5 } });
+
+			// Masks 1..shapeCount select distinct non-empty column sets of the six columns.
+			for (var mask = 1; mask <= shapeCount; mask++)
+				tb.Select(ColumnSetProjection(mask)).ToList().Count.ShouldBe(1);
+
+			var missCount = tb.GetCacheMissCount();
+
+			for (var mask = 1; mask <= shapeCount; mask++)
+				tb.Select(ColumnSetProjection(mask)).ToList().Count.ShouldBe(1);
+
+			// The bucket holds 16 entries. Up to that the second pass hits every shape; above it the
+			// rotation evicts each shape before it comes round again, so every lookup recompiles.
+			var expectedMisses = shapeCount <= 16 ? 0 : shapeCount;
+
+			(tb.GetCacheMissCount() - missCount).ShouldBe(expectedMisses);
+		}
 	}
 }
