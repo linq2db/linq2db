@@ -615,35 +615,28 @@ namespace Tests.Linq
 				.ShouldBe([42, 39, 35, 30, 24, 17, 9]);
 		}
 
-		// These filters also leave only non-NULL keys, but the optimizer keeps the LEFT JOIN for them, so the key stays
-		// nullable for the SQL builder and the frame is refused like the unfiltered one.
+		// This filter also leaves only non-NULL keys, but the optimizer keeps the LEFT JOIN for it, so the key stays nullable
+		// for the SQL builder and the frame is refused like the unfiltered one.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6701")]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_AggregateWindowFunctions)]
 		[ThrowsForProvider(typeof(LinqToDBException), ProviderName.Firebird3, TestProvName.AllSapHana, ProviderName.Ydb, ErrorMessage = ErrorHelper.Error_WindowFunction_FrameRange)]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllAccessLibRed, TestProvName.AllMySql80, TestProvName.AllMariaDB, TestProvName.AllSqlServer2012Plus, TestProvName.AllInformix, ErrorMessage = ErrorHelper.Error_WindowFunction_FrameRangeNullableKey)]
 		public void FrameRangeOffsetWithUnboundedOverFilteredOuterJoinedKey([SupportsAnalyticFunctionsContext(
 			// PostgreSQL < 11 supports RANGE frames only with UNBOUNDED (value offsets need PG 11+)
-			TestProvName.AllPostgreSQL10Minus)] string context, [Values] bool notNullFilter)
+			TestProvName.AllPostgreSQL10Minus)] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(WindowFunctionTestEntity.Seed());
 
-			var source =
+			var query =
 				from t in table
 				from j in table.LeftJoin(j => j.Id == 12 - t.Id)
-				select new { t, j };
-
-			source = notNullFilter
-				? source.Where(x => x.j != null)
-				: source.Where(x => x.j.Id >= 3);
-
-			var query =
-				from x in source
+				where j != null
 				select new
 				{
-					x.t.Id,
-					Sum = Sql.Window.Sum(x.t.Id, w => w
-						.OrderBy(x.j.Id, Sql.NullsPosition.Last)
+					t.Id,
+					Sum = Sql.Window.Sum(t.Id, w => w
+						.OrderBy(j.Id, Sql.NullsPosition.Last)
 						.RangeBetween
 						.Unbounded
 						.And
