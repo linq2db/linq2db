@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using LinqToDB;
 using LinqToDB.Async;
 using LinqToDB.Data;
+using LinqToDB.Internal.Common;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Mapping;
 
@@ -41,6 +42,68 @@ namespace Tests.Linq
 				select p;
 
 			AreEqual(expected, query);
+		}
+
+		[ActiveIssue(6292, Configuration = TestProvName.AllSQLiteClassic, ErrorTypeName = "System.Data.SQLite.SQLiteException", ErrorMessage = "no such column: g_1.ChildID",
+			Details = "The ordered CTE is emitted without the ChildID join column; measured on SQLite.Classic")]
+		[ActiveIssue(6292, Configuration = ProviderName.SQLiteMS, ErrorTypeName = "Microsoft.Data.Sqlite.SqliteException", ErrorMessage = "no such column: g_1.ChildID",
+			Details = "The ordered CTE is emitted without the ChildID join column; measured on SQLite.MS")]
+		[ActiveIssue(6292, Configuration = TestProvName.AllDuckDB, ErrorTypeName = "DuckDB.NET.Data.DuckDBException", ErrorMessage = "does not have a column named \"ChildID\"",
+			Details = "The ordered CTE is emitted without the ChildID join column; measured on DuckDB")]
+		[ActiveIssue(6292, Configuration = ProviderName.ClickHouseDriver, ErrorTypeName = "ClickHouse.Driver.ClickHouseServerException", ErrorMessage = "Identifier 'g_1.ChildID' cannot be resolved",
+			Details = "The ordered CTE is emitted without the ChildID join column; measured on ClickHouse.Driver")]
+		[ActiveIssue(6292, Configuration = ProviderName.ClickHouseOctonica, ErrorTypeName = "Octonica.ClickHouseClient.Exceptions.ClickHouseServerException", ErrorMessage = "Identifier 'g_1.ChildID' cannot be resolved",
+			Details = "The ordered CTE is emitted without the ChildID join column; measured on ClickHouse.Octonica")]
+		[ActiveIssue(6292, Configuration = ProviderName.DB2, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "ERROR [42703]",
+			Details = "The ordered CTE is emitted without the ChildID join column (undefined column); measured on DB2")]
+		[ActiveIssue(6292, Configuration = TestProvName.AllFirebird, ErrorTypeName = "FirebirdSql.Data.FirebirdClient.FbException", ErrorMessage = "Column unknown",
+			Details = "The ordered CTE is emitted without the ChildID join column; measured on Firebird 5")]
+		[ActiveIssue(6292, Configuration = ProviderName.MySql80, ErrorTypeName = "MySql.Data.MySqlClient.MySqlException", ErrorMessage = "Unknown column 'g_1.ChildID'",
+			Details = "The ordered CTE is emitted without the ChildID join column; same server error as the measured MySqlConnector 8.0 run")]
+		[ActiveIssue(6292, Configurations = [TestProvName.MySql80Connector, TestProvName.MariaDB11Connector], ErrorTypeName = "MySqlConnector.MySqlException", ErrorMessage = "Unknown column 'g_1.ChildID'",
+			Details = "The ordered CTE is emitted without the ChildID join column; measured on MySqlConnector 8.0")]
+		[ActiveIssue(6292, Configuration = TestProvName.AllOracleManaged, ErrorTypeName = "Oracle.ManagedDataAccess.Client.OracleException", ErrorMessage = "ORA-00904",
+			Details = "The ordered CTE is emitted without the ChildID join column (invalid identifier); measured on Oracle 11 Managed")]
+		[ActiveIssue(6292, Configuration = TestProvName.AllPostgreSQL, ErrorTypeName = "Npgsql.PostgresException", ErrorMessage = "column g_1.ChildID does not exist",
+			Details = "The ordered CTE is emitted without the ChildID join column; measured on PostgreSQL 18")]
+		[ActiveIssue(6292, Configuration = TestProvName.AllSqlServerSystem, ErrorTypeName = "System.Data.SqlClient.SqlException", ErrorMessage = "Invalid column name 'ChildID'",
+			Details = "The ordered CTE is emitted without the ChildID join column; measured on SQL Server 2022 with System.Data.SqlClient")]
+		[ActiveIssue(6292, Configuration = TestProvName.AllSqlServerMS, ErrorTypeName = "Microsoft.Data.SqlClient.SqlException", ErrorMessage = "Invalid column name 'ChildID'",
+			Details = "The ordered CTE is emitted without the ChildID join column; same server error as the measured System.Data.SqlClient run")]
+		[ActiveIssue(6292, Configuration = TestProvName.AllYdb, ErrorTypeName = "Ydb.Sdk.Ado.YdbException", ErrorMessage = "Column ChildID is not in source column set",
+			Details = "The ordered CTE is emitted without the ChildID join column; measured on YDB")]
+		[ActiveIssue(6292, Configuration = TestProvName.AllInformix, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "Column (childid) not found in any table in the query",
+			Details = "The ordered CTE is emitted without the ChildID join column; measured on CI: Informix.DB2")]
+		[ActiveIssue(6292, Configuration = ProviderName.ClickHouseMySql, ErrorTypeName = "MySqlConnector.MySqlException", ErrorMessage = "Identifier 'g_1.ChildID' cannot be resolved",
+			Details = "The ordered CTE is emitted without the ChildID join column; measured on CI: ClickHouse.MySql")]
+		[ActiveIssue(6292, Configuration = TestProvName.AllSapHana, ErrorMessage = "invalid column name: g_1.ChildID",
+			Details = "The ordered CTE is emitted without the ChildID join column; measured on CI: SapHana.Native, SapHana.Odbc")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6292")]
+		public void EagerLoadCollectionJoinedToOrderedCte([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var cte = db.GrandChild
+				.OrderByDescending(g => g.GrandChildID)
+				.AsCte();
+
+			var query =
+				from p in db.Parent
+				orderby p.ParentID
+				select new
+				{
+					p.ParentID,
+					Kids = (
+						from c in db.Child
+						join g in cte on (int?)c.ChildID equals g.ChildID
+						where c.ParentID == p.ParentID
+						orderby c.ChildID, g.GrandChildID
+						select new { c.ChildID, g.GrandChildID }
+					)
+					.ToList(),
+				};
+
+			AssertQuery(query);
 		}
 
 		[Test]
@@ -132,6 +195,34 @@ namespace Tests.Linq
 				.ToList();
 
 			AreSame(expected, result);
+		}
+
+		// A CTE is a query of its own: its body cannot read the row of the query it is used in.
+		[Test]
+		public void BodyReferencingOuterQueryThrows([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var joined =
+				from p in db.Parent
+				from c in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.AsCte()
+				select c.ChildID;
+
+			var counted = db.Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					Count = db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.AsCte()
+						.Select(c => 1)
+						.Count(),
+				});
+
+			Assert.That(() => joined.ToList(),  Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Error_Cte_OuterReference));
+			Assert.That(() => counted.ToList(), Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Error_Cte_OuterReference));
 		}
 
 		[Test]
@@ -1308,6 +1399,164 @@ namespace Tests.Linq
 
 			if (db is TestDataConnection cn)
 				cn.LastQuery!.ShouldContain("SELECT", Exactly.Times(4));
+		}
+
+		sealed class RecursiveCteDateRow
+		{
+			public int      Counter { get; set; }
+			public DateTime Date    { get; set; }
+		}
+
+		[ActiveIssue(5822, Configuration = TestProvName.AllSQLiteClassic, ErrorTypeName = "System.Data.SQLite.SQLiteException", ErrorMessage = "circular reference: x",
+			Details = "The UNION stays wrapped in a derived table around the recursive reference; measured on SQLite.Classic")]
+		[ActiveIssue(5822, Configuration = ProviderName.SQLiteMS, ErrorTypeName = "Microsoft.Data.Sqlite.SqliteException", ErrorMessage = "circular reference: x",
+			Details = "The UNION stays wrapped in a derived table around the recursive reference; measured on SQLite.MS")]
+		[ActiveIssue(5822, Configuration = TestProvName.AllDuckDB, ErrorTypeName = "DuckDB.NET.Data.DuckDBException", ErrorMessage = "Circular reference to CTE \"x\"",
+			Details = "The UNION stays wrapped in a derived table around the recursive reference; measured on DuckDB")]
+		[ActiveIssue(5822, Configuration = ProviderName.MySql80, ErrorTypeName = "MySql.Data.MySqlClient.MySqlException", ErrorMessage = "the recursive table must be referenced only once, and not in any subquery",
+			Details = "The UNION stays wrapped in a derived table around the recursive reference; same server error as the measured MySqlConnector 8.0 run")]
+		[ActiveIssue(5822, Configuration = TestProvName.MySql80Connector, ErrorTypeName = "MySqlConnector.MySqlException", ErrorMessage = "the recursive table must be referenced only once, and not in any subquery",
+			Details = "The UNION stays wrapped in a derived table around the recursive reference; measured on MySqlConnector 8.0")]
+		[ActiveIssue(5822, Configuration = TestProvName.AllPostgreSQL, ErrorTypeName = "Npgsql.PostgresException", ErrorMessage = "does not have the form non-recursive-term UNION [ALL] recursive-term",
+			Details = "The UNION stays wrapped in a derived table around the recursive reference; measured on PostgreSQL 18")]
+		[ActiveIssue(5822, Configuration = TestProvName.AllMariaDB, ErrorTypeName = "MySqlConnector.MySqlException", ErrorMessage = "No anchors for recursive WITH element 'x'",
+			Details = "The UNION stays wrapped in a derived table around the recursive reference; measured on CI: MariaDB.11")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5822")]
+		public void RecursiveCteUnionBodyComputedProjection([RecursiveCteContextSource(
+			true,
+			TestProvName.AllOracle,     // ORA-32040: recursive WITH clause must use a UNION ALL operation
+			TestProvName.AllFirebird,   // recursive members of CTE must be linked with another members via UNION ALL
+			ProviderName.DB2,           // SQLSTATE 42925: a recursive common table expression must use UNION ALL
+			TestProvName.AllInformix,   // refuses UNION in a recursive CTE, runs the same query with UNION ALL
+			TestProvName.AllClickHouse, // recursive CTE: only UNION ALL union mode is supported
+			TestProvName.AllSqlServer   // recursive common table expression must contain a top-level UNION ALL operator
+			)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var dateFrom = new DateTime(2024, 1, 1);
+			var dateTo   = new DateTime(2024, 1, 4);
+
+			var cte = db.GetCte<RecursiveCteDateRow>(x =>
+				db
+					.SelectQuery(() => new RecursiveCteDateRow { Counter = 1, Date = dateFrom.Date })
+					.Union(
+						x
+							.Select(r => new RecursiveCteDateRow { Counter = r.Counter + 1, Date = r.Date.AddDays(1) })
+							.Where(r => r.Date < dateTo)));
+
+			var result = cte
+				.Select(r => new { r.Date, Year = Sql.MakeDateTime(r.Date.Year, 1, 1) })
+				.ToList();
+
+			result
+				.Select(r => r.Date)
+				.OrderBy(d => d)
+				.ShouldBe(new[] { new DateTime(2024, 1, 1), new DateTime(2024, 1, 2), new DateTime(2024, 1, 3) });
+
+			result
+				.Select(r => r.Year)
+				.ShouldBe(new DateTime?[] { new DateTime(2024, 1, 1), new DateTime(2024, 1, 1), new DateTime(2024, 1, 1) });
+		}
+
+		sealed class ScaledRow
+		{
+			[PrimaryKey] public int Id    { get; set; }
+			             public int Value { get; set; }
+
+			public static ScaledRow[] Data =>
+			[
+				new() { Id = 1, Value = 1 },
+				new() { Id = 2, Value = 1 },
+				new() { Id = 3, Value = 1 },
+			];
+		}
+
+		sealed class ScaledChain
+		{
+			public int Id    { get; set; }
+			public int Value { get; set; }
+		}
+
+		static MappingSchema CreateScaledRowSchema()
+		{
+			var ms = new MappingSchema();
+
+			new FluentMappingBuilder(ms)
+				.Entity<ScaledRow>()
+					.Property(e => e.Value)
+						.HasConversion(v => v * 10, p => p / 10)
+				.Build();
+
+			return ms;
+		}
+
+		[ActiveIssue(6594, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "converted column in the recursive part", Details = "The recursive part selects NULL for the expression over the converted column; measured on every local provider with recursive CTEs")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6594")]
+		public void RecursivePartOverConvertedColumn([RecursiveCteContextSource] string context)
+		{
+			using var db = GetDataContext(context, CreateScaledRowSchema());
+			using var t  = db.CreateLocalTable(ScaledRow.Data);
+
+			var chain = db.GetCte<ScaledChain>(self =>
+				(
+					from r in t
+					where r.Id == 1
+					select new ScaledChain { Id = r.Id, Value = r.Value }
+				)
+				.Concat(
+					from r in t
+					from c in self.InnerJoin(c => r.Id == c.Id + 1)
+					select new ScaledChain { Id = r.Id, Value = c.Value + 1 }));
+
+			var result = chain
+				.OrderBy(r => r.Id)
+				.ToList();
+
+			result
+				.Select(r => r.Id)
+				.ShouldBe(new[] { 1, 2, 3 });
+
+			result
+				.Select(r => r.Value)
+				.ShouldBe(new[] { 1, 2, 3 }, "converted column in the recursive part");
+		}
+
+		[ActiveIssue(6594, Configurations = [TestProvName.AllSQLite, TestProvName.AllPostgreSQL, TestProvName.AllFirebird, TestProvName.AllMySql, TestProvName.AllClickHouse], ErrorMessage = "r_1.Value",
+			Details = "The converted column is dropped from the CTE, so the outer query names a column that does not exist; measured on SQLite, PostgreSQL 9.2, 9.3 and 18, Firebird 2.5, 3 and 5, MySqlConnector 8.0 and ClickHouse.Driver")]
+		[ActiveIssue(6594, Configuration = ProviderName.DuckDB, ErrorMessage = "\"r_1\" does not have a column named \"Value\"",
+			Details = "The converted column is dropped from the CTE; measured on DuckDB")]
+		[ActiveIssue(6594, Configuration = TestProvName.AllOracle, ErrorMessage = "ORA-00904: \"R_1\".\"Value\": invalid identifier",
+			Details = "The converted column is dropped from the CTE; measured on Oracle 11 and 19 Managed")]
+		[ActiveIssue(6594, Configuration = TestProvName.AllSqlServer, ErrorMessage = "Invalid column name 'Value'",
+			Details = "The converted column is dropped from the CTE; measured on SqlServer.2022")]
+		[ActiveIssue(6594, Configuration = ProviderName.DB2, ErrorMessage = "42703",
+			Details = "The converted column is dropped from the CTE (SQLSTATE 42703, undefined column); measured on DB2")]
+		[ActiveIssue(6594, Configuration = TestProvName.AllInformix, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1, 2, 3]{1}but was",
+			Details = "The converted column is dropped from the CTE and Informix returns 0 for it; measured on Informix.DB2")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6594")]
+		public void RecursiveCteConvertedColumnSelectedAlone([RecursiveCteContextSource] string context)
+		{
+			using var db = GetDataContext(context, CreateScaledRowSchema());
+			using var t  = db.CreateLocalTable(ScaledRow.Data);
+
+			var chain = db.GetCte<ScaledChain>(self =>
+				(
+					from r in t
+					where r.Id == 1
+					select new ScaledChain { Id = r.Id, Value = r.Value }
+				)
+				.Concat(
+					from r in t
+					from c in self.InnerJoin(c => r.Id == c.Id + 1)
+					select new ScaledChain { Id = r.Id, Value = c.Value + 1 }));
+
+			var result = chain
+				.OrderBy(r => r.Id)
+				.Select(r => r.Value)
+				.ToList();
+
+			result.ShouldBe(new[] { 1, 2, 3 });
 		}
 
 		public record class CteRecordClass(int Id, string FirstName, string LastName);
@@ -3413,6 +3662,217 @@ namespace Tests.Linq
 			query.AsCte().ToArray();
 		}
 
+		static IQueryable<Child> ChildrenAbove(IDataContext db, int id)
+		{
+			return db.GetTable<Child>()
+				.Where(c => c.ChildID > id)
+				.AsCte();
+		}
+
+		static IQueryable<Child> ChildrenFrom(IDataContext db, int id)
+		{
+			return db.GetTable<Child>()
+				.Where(c => c.ChildID >= id)
+				.AsCte();
+		}
+
+		// The two queries of each cache test below have the same shape, so the second one meets the first one's cache
+		// entry: one CTE referenced twice must not be confused with two CTEs that differ only in a value.
+
+		[Test, QueryCacheTest]
+		public void CacheSharedCteThenTwoCapturedCtes([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var cte = ChildrenAbove(db, 30);
+
+			var shared = cte
+				.Select(c => c.ChildID)
+				.Concat(cte.Select(c => c.ChildID))
+				.Count();
+
+			var distinct = ChildrenAbove(db, 30)
+				.Select(c => c.ChildID)
+				.Concat(
+					ChildrenAbove(db, 40)
+						.Select(c => c.ChildID))
+				.Count();
+
+			shared.ShouldBe(Child.Count(c => c.ChildID > 30) * 2);
+			distinct.ShouldBe(Child.Count(c => c.ChildID > 30) + Child.Count(c => c.ChildID > 40));
+		}
+
+		[Test, QueryCacheTest]
+		public void CacheTwoCapturedCtesThenSharedCte([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var distinct = ChildrenFrom(db, 30)
+				.Select(c => c.ChildID)
+				.Concat(
+					ChildrenFrom(db, 40)
+						.Select(c => c.ChildID))
+				.Count();
+
+			var cte = ChildrenFrom(db, 30);
+
+			var shared = cte
+				.Select(c => c.ChildID)
+				.Concat(cte.Select(c => c.ChildID))
+				.Count();
+
+			distinct.ShouldBe(Child.Count(c => c.ChildID >= 30) + Child.Count(c => c.ChildID >= 40));
+			shared.ShouldBe(Child.Count(c => c.ChildID >= 30) * 2);
+		}
+
+		[Test, QueryCacheTest]
+		public void CacheSharedCteThenTwoLiteralCtes([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var cte = db.GetTable<Child>()
+				.Where(c => c.ParentID > 2)
+				.AsCte();
+
+			var shared = cte
+				.Select(c => c.ParentID)
+				.Concat(cte.Select(c => c.ParentID))
+				.Count();
+
+			var distinct = db.GetTable<Child>()
+				.Where(c => c.ParentID > 2)
+				.AsCte()
+				.Select(c => c.ParentID)
+				.Concat(
+					db.GetTable<Child>()
+						.Where(c => c.ParentID > 4)
+						.AsCte()
+						.Select(c => c.ParentID))
+				.Count();
+
+			shared.ShouldBe(Child.Count(c => c.ParentID > 2) * 2);
+			distinct.ShouldBe(Child.Count(c => c.ParentID > 2) + Child.Count(c => c.ParentID > 4));
+		}
+
+		[Test, QueryCacheTest]
+		public void CacheTwoLiteralCtesThenSharedCte([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var distinct = db.GetTable<Child>()
+				.Where(c => c.ParentID >= 2)
+				.AsCte()
+				.Select(c => c.ParentID)
+				.Concat(
+					db.GetTable<Child>()
+						.Where(c => c.ParentID >= 4)
+						.AsCte()
+						.Select(c => c.ParentID))
+				.Count();
+
+			var cte = db.GetTable<Child>()
+				.Where(c => c.ParentID >= 2)
+				.AsCte();
+
+			var shared = cte
+				.Select(c => c.ParentID)
+				.Concat(cte.Select(c => c.ParentID))
+				.Count();
+
+			distinct.ShouldBe(Child.Count(c => c.ParentID >= 2) + Child.Count(c => c.ParentID >= 4));
+			shared.ShouldBe(Child.Count(c => c.ParentID >= 2) * 2);
+		}
+
+		[Test, QueryCacheTest]
+		public void CacheValueEqualCtesThenTwoLiteralCtes([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var merged = db.GetTable<Child>()
+				.Where(c => c.ChildID < 40)
+				.AsCte()
+				.Select(c => c.ChildID)
+				.Concat(
+					db.GetTable<Child>()
+						.Where(c => c.ChildID < 40)
+						.AsCte()
+						.Select(c => c.ChildID))
+				.Count();
+
+			var distinct = db.GetTable<Child>()
+				.Where(c => c.ChildID < 40)
+				.AsCte()
+				.Select(c => c.ChildID)
+				.Concat(
+					db.GetTable<Child>()
+						.Where(c => c.ChildID < 30)
+						.AsCte()
+						.Select(c => c.ChildID))
+				.Count();
+
+			merged.ShouldBe(Child.Count(c => c.ChildID < 40) * 2);
+			distinct.ShouldBe(Child.Count(c => c.ChildID < 40) + Child.Count(c => c.ChildID < 30));
+		}
+
+		[Test, QueryCacheTest]
+		public void CacheTwoLiteralCtesThenValueEqualCtes([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var distinct = db.GetTable<Child>()
+				.Where(c => c.ChildID <= 40)
+				.AsCte()
+				.Select(c => c.ChildID)
+				.Concat(
+					db.GetTable<Child>()
+						.Where(c => c.ChildID <= 30)
+						.AsCte()
+						.Select(c => c.ChildID))
+				.Count();
+
+			var merged = db.GetTable<Child>()
+				.Where(c => c.ChildID <= 40)
+				.AsCte()
+				.Select(c => c.ChildID)
+				.Concat(
+					db.GetTable<Child>()
+						.Where(c => c.ChildID <= 40)
+						.AsCte()
+						.Select(c => c.ChildID))
+				.Count();
+
+			distinct.ShouldBe(Child.Count(c => c.ChildID <= 40) + Child.Count(c => c.ChildID <= 30));
+			merged.ShouldBe(Child.Count(c => c.ChildID <= 40) * 2);
+		}
+
+		[Test, QueryCacheTest]
+		public void CacheTwoCapturedCtesHit([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+
+			// two CTE calls in one query record the constants pattern in the cache key, which must still match
+			ChildrenAbove(db, 30)
+				.Select(c => c.ChildID)
+				.Concat(
+					ChildrenAbove(db, 40)
+						.Select(c => c.ChildID))
+				.ToArray();
+
+			var query = ChildrenAbove(db, 20)
+				.Select(c => c.ChildID)
+				.Concat(
+					ChildrenAbove(db, 50)
+						.Select(c => c.ChildID));
+			var miss  = query.GetCacheMissCount();
+
+			var ids = query.ToArray();
+
+			query
+				.GetCacheMissCount()
+				.ShouldBe(miss);
+			ids.Length.ShouldBe(Child.Count(c => c.ChildID > 20) + Child.Count(c => c.ChildID > 50));
+		}
+
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/1284")]
 		public void CteExpressionIsNotATable([CteContextSource] string context)
 		{
@@ -4994,5 +5454,336 @@ namespace Tests.Linq
 		}
 
 		private sealed record CteNodeRecord(int Id);
+
+		[Table]
+		sealed class CteNullTestRow
+		{
+			[PrimaryKey] public int Id    { get; set; }
+			[Column]     public int Value { get; set; }
+		}
+
+		sealed class CteNullTestKey
+		{
+			public int Id { get; set; }
+		}
+
+		sealed class CteNullTestNullableKey
+		{
+			public int? Id { get; set; }
+		}
+
+		static CteNullTestRow[] CteNullTestSeed(int from, int to)
+		{
+			return Enumerable
+				.Range(from, to - from + 1)
+				.Select(i => new CteNullTestRow { Id = i, Value = i * 10 })
+				.ToArray();
+		}
+
+		[Test]
+		public void FullJoinCteProjectionNullTest([CteContextSource(true, TestProvName.AllMySql)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t1 = db.CreateLocalTable("CteNullTestA", CteNullTestSeed(1, 3));
+			using var t2 = db.CreateLocalTable("CteNullTestB", CteNullTestSeed(2, 4));
+
+			var a = t1
+				.Select(e => new CteNullTestKey { Id = e.Id })
+				.AsCte("a");
+			var b = t2
+				.Select(e => new CteNullTestKey { Id = e.Id })
+				.AsCte("b");
+
+			var result = a
+				.FullJoin(b, (x, y) => x.Id == y.Id, (x, y) => new
+				{
+					Id   = x != null ? x.Id : y.Id,
+					HasX = x != null,
+					HasY = y != null,
+				})
+				.ToList()
+				.OrderBy(r => r.Id)
+				.ToList();
+
+			result
+				.Select(r => r.Id)
+				.ShouldBe([1, 2, 3, 4]);
+			result
+				.Select(r => r.HasX)
+				.ShouldBe([true, true, true, false]);
+			result
+				.Select(r => r.HasY)
+				.ShouldBe([false, true, true, true]);
+		}
+
+		[Test]
+		public void FullJoinCteTableNullTest([CteContextSource(true, TestProvName.AllMySql)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t1 = db.CreateLocalTable("CteNullTestA", CteNullTestSeed(1, 3));
+			using var t2 = db.CreateLocalTable("CteNullTestB", CteNullTestSeed(2, 4));
+
+			var result = t1.AsCte("a")
+				.FullJoin(t2.AsCte("b"), (x, y) => x.Id == y.Id, (x, y) => new
+				{
+					Id    = x != null ? x.Id : y.Id,
+					Value = (x != null ? x.Value : 0) + (y != null ? y.Value : 0),
+				})
+				.ToList()
+				.OrderBy(r => r.Id)
+				.ToList();
+
+			result
+				.Select(r => r.Id)
+				.ShouldBe([1, 2, 3, 4]);
+			result
+				.Select(r => r.Value)
+				.ShouldBe([10, 40, 60, 40]);
+		}
+
+		[Test]
+		public void LeftJoinCteProjectionNullTest([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t1 = db.CreateLocalTable("CteNullTestA", CteNullTestSeed(1, 4));
+			using var t2 = db.CreateLocalTable("CteNullTestB", CteNullTestSeed(1, 2));
+
+			var tier = t2
+				.Select(e => new CteNullTestKey { Id = e.Id })
+				.AsCte("tier");
+
+			var result =
+				(
+					from o in t1
+					from k in tier.LeftJoin(k => k.Id == o.Id)
+					select new { o.Id, Missing = k == null ? 1 : 0 }
+				)
+				.ToList()
+				.OrderBy(r => r.Id)
+				.ToList();
+
+			result
+				.Select(r => r.Missing)
+				.ShouldBe([0, 0, 1, 1]);
+		}
+
+		[Test]
+		public void LeftJoinCteNullableProjectionNullTest([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t1 = db.CreateLocalTable("CteNullTestA", CteNullTestSeed(1, 4));
+			using var t2 = db.CreateLocalTable("CteNullTestB", CteNullTestSeed(1, 2));
+
+			var tier = t2
+				.Select(e => new CteNullTestNullableKey { Id = e.Id })
+				.AsCte("tier");
+
+			var result =
+				(
+					from o in t1
+					from k in tier.LeftJoin(k => k.Id == o.Id)
+					select new { o.Id, Missing = k == null ? 1 : 0 }
+				)
+				.ToList()
+				.OrderBy(r => r.Id)
+				.ToList();
+
+			result
+				.Select(r => r.Missing)
+				.ShouldBe([0, 0, 1, 1]);
+		}
+
+		[Test]
+		public void LeftJoinCteTableNullTest([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t1 = db.CreateLocalTable("CteNullTestA", CteNullTestSeed(1, 4));
+			using var t2 = db.CreateLocalTable("CteNullTestB", CteNullTestSeed(1, 2));
+
+			var tier = t2.AsCte("tier");
+
+			var result =
+				(
+					from o in t1
+					from k in tier.LeftJoin(k => k.Id == o.Id)
+					select new { o.Id, Missing = k == null ? 1 : 0, Value = k != null ? k.Value : -1 }
+				)
+				.ToList()
+				.OrderBy(r => r.Id)
+				.ToList();
+
+			result
+				.Select(r => r.Missing)
+				.ShouldBe([0, 0, 1, 1]);
+			result
+				.Select(r => r.Value)
+				.ShouldBe([10, 20, -1, -1]);
+		}
+
+		[Test]
+		public void RightJoinCteProjectionNullTest([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t1 = db.CreateLocalTable("CteNullTestA", CteNullTestSeed(1, 4));
+			using var t2 = db.CreateLocalTable("CteNullTestB", CteNullTestSeed(1, 2));
+
+			var tier = t2
+				.Select(e => new CteNullTestKey { Id = e.Id })
+				.AsCte("tier");
+
+			var result = tier
+				.RightJoin(t1, (k, o) => k.Id == o.Id, (k, o) => new { o.Id, Missing = k == null ? 1 : 0 })
+				.ToList()
+				.OrderBy(r => r.Id)
+				.ToList();
+
+			result
+				.Select(r => r.Missing)
+				.ShouldBe([0, 0, 1, 1]);
+		}
+
+		// The raw SQL has no FROM clause, which Oracle, Firebird, DB2 and Informix reject, so the FromSql tests run
+		// on SQLite, PostgreSQL and SQL Server only.
+		const string CteNullTestFromSql = "SELECT 1 AS \"Id\" UNION ALL SELECT 2";
+
+		// The raw SQL has no FROM clause, which Oracle, Firebird, DB2 and Informix reject: SQLite, PostgreSQL and SQL Server only.
+		[Test]
+		public void LeftJoinCteFromSqlNullTest([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllPostgreSQL, TestProvName.AllSqlServer)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t1 = db.CreateLocalTable("CteNullTestA", CteNullTestSeed(1, 4));
+
+			var tier = db
+				.FromSql<CteNullTestKey>(CteNullTestFromSql)
+				.AsCte("tier");
+
+			var result =
+				(
+					from o in t1
+					from k in tier.LeftJoin(k => k.Id == o.Id)
+					select new { o.Id, Missing = k == null ? 1 : 0 }
+				)
+				.ToList()
+				.OrderBy(r => r.Id)
+				.ToList();
+
+			result
+				.Select(r => r.Missing)
+				.ShouldBe([0, 0, 1, 1]);
+		}
+
+		// A nullable key makes the null test use a marker column; this shape was not affected.
+		[Test]
+		public void LeftJoinCteFromSqlNullableKeyNullTest([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllPostgreSQL, TestProvName.AllSqlServer)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t1 = db.CreateLocalTable("CteNullTestA", CteNullTestSeed(1, 4));
+
+			var tier = db
+				.FromSql<CteNullTestNullableKey>(CteNullTestFromSql)
+				.AsCte("tier");
+
+			var result =
+				(
+					from o in t1
+					from k in tier.LeftJoin(k => k.Id == o.Id)
+					select new { o.Id, Missing = k == null ? 1 : 0 }
+				)
+				.ToList()
+				.OrderBy(r => r.Id)
+				.ToList();
+
+			result
+				.Select(r => r.Missing)
+				.ShouldBe([0, 0, 1, 1]);
+		}
+
+		[Test]
+		public void LeftJoinCteAntiJoinTest([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t1 = db.CreateLocalTable("CteNullTestA", CteNullTestSeed(1, 4));
+			using var t2 = db.CreateLocalTable("CteNullTestB", CteNullTestSeed(1, 2));
+
+			var tier = t2
+				.Select(e => new CteNullTestKey { Id = e.Id })
+				.AsCte("tier");
+
+			var result =
+				(
+					from o in t1
+					from k in tier.LeftJoin(k => k.Id == o.Id)
+					where k == null
+					select o.Id
+				)
+				.ToList()
+				.OrderBy(id => id)
+				.ToList();
+
+			result.ShouldBe([3, 4]);
+		}
+
+		[ActiveIssue(3015, Configuration = TestProvName.AllSapHana, ErrorMessage = "sql syntax error: incorrect syntax near \"DELETE\"",
+			Details = "HANA will not take a DELETE driven by a CTE join.")]
+		[ActiveIssue(3015, Configuration = ProviderName.InformixDB2, ErrorTypeName = "IBM.Data.Db2.DB2Exception",
+			ErrorMessage = "CURSOR not on SELECT statement.",
+			Details = "Informix will not take a DELETE driven by a CTE join.")]
+		[Test]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		public void LeftJoinCteAntiJoinDeleteTest([CteContextSource(true, TestProvName.AllFirebird, ProviderName.DB2, TestProvName.AllMariaDB, TestProvName.AllClickHouse)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t1 = db.CreateLocalTable("CteNullTestA", CteNullTestSeed(1, 4));
+			using var t2 = db.CreateLocalTable("CteNullTestB", CteNullTestSeed(1, 2));
+
+			var tier = t2
+				.Select(e => new CteNullTestKey { Id = e.Id })
+				.AsCte("tier");
+
+			(
+				from o in t1
+				from k in tier.LeftJoin(k => k.Id == o.Id)
+				where k == null
+				select o
+			)
+			.Delete();
+
+			t1
+				.Select(o => o.Id)
+				.ToList()
+				.OrderBy(id => id)
+				.ShouldBe([1, 2]);
+		}
+
+		[Test]
+		public void LeftJoinRecursiveCteNullTest([RecursiveCteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t1 = db.CreateLocalTable("CteNullTestA", CteNullTestSeed(1, 4));
+
+			var tier = db.GetCte<CteNullTestKey>(cte =>
+				t1
+					.Where(e => e.Id == 1)
+					.Select(e => new CteNullTestKey { Id = e.Id })
+					.Concat(
+						from c in cte
+						where c.Id < 2
+						select new CteNullTestKey { Id = c.Id + 1 }),
+				"tier");
+
+			var result =
+				(
+					from o in t1
+					from k in tier.LeftJoin(k => k.Id == o.Id)
+					select new { o.Id, Missing = k == null ? 1 : 0 }
+				)
+				.ToList()
+				.OrderBy(r => r.Id)
+				.ToList();
+
+			result
+				.Select(r => r.Missing)
+				.ShouldBe([0, 0, 1, 1]);
+		}
 	}
 }
