@@ -10,8 +10,8 @@ namespace LinqToDB.Tools.Linq
 	public sealed class OrderByColumn
 	{
 		/// <summary>
-		/// Name of a selected member of the projection, or a dot-separated path to a member of a nested projection
-		/// (<c>Customer.Name</c>). Matched by the comparer given to <c>OrderByColumns</c>; case-sensitively (ordinal) by default.
+		/// Name of a selected member of the projection. Matched by the comparer given to <c>OrderByColumns</c>;
+		/// case-sensitively (ordinal) by default.
 		/// </summary>
 		public string Name       { get; set; } = null!;
 

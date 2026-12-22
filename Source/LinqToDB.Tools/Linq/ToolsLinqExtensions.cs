@@ -28,7 +28,6 @@ namespace LinqToDB.Tools.Linq
 		// Limits on client input. They bound the size of the query a single request can produce.
 		const int MaxColumns      = 256;
 		const int MaxOrderColumns = 8;
-		const int MaxPathSegments = 5;
 		const int MaxNameLength   = 256;
 
 		/// <summary>
@@ -63,17 +62,16 @@ namespace LinqToDB.Tools.Linq
 		/// <typeparam name="TResult">Projection type.</typeparam>
 		/// <param name="source">Source query.</param>
 		/// <param name="projection">
-		/// Projection whose members are the columns a client may request. Its body must be an object initializer with a
-		/// parameterless constructor (<c>new Dto { A = ..., B = ... }</c>) or an anonymous type (<c>new { o.A, o.B }</c>);
-		/// a member whose value is such an initializer is a nested projection, addressed by a dot-separated path
-		/// (<c>Customer.Name</c>).
+		/// Projection whose members are the columns a client may request. When <paramref name="columns"/> names any
+		/// member, its body must be an object initializer with a parameterless constructor
+		/// (<c>new Dto { A = ..., B = ... }</c>) or an anonymous type (<c>new { o.A, o.B }</c>). A member is kept or
+		/// dropped whole, whatever its value is.
 		/// </param>
 		/// <param name="columns">
-		/// Names of the members to keep, or dot-separated paths into nested projections. Names are matched
-		/// case-sensitively (ordinal): <c>total</c> does not match <c>Total</c>; to match them otherwise, use the
-		/// overload that takes a comparer. <see langword="null"/> or empty
-		/// keeps the whole projection. Duplicates are ignored, and members keep their order in <paramref name="projection"/>.
-		/// Naming a nested projection keeps it whole; a member whose value is not a nested projection cannot be entered by a path.
+		/// Names of the members to keep. Names are matched case-sensitively (ordinal): <c>total</c> does not match
+		/// <c>Total</c>; to match them otherwise, use the overload that takes a comparer. <see langword="null"/> or empty
+		/// keeps the whole projection and returns <c>source.Select(projection)</c> without checking its form.
+		/// Duplicates are ignored, and members keep their order in <paramref name="projection"/>.
 		/// </param>
 		/// <returns>Query that returns <typeparamref name="TResult"/> with only the requested members set.</returns>
 		/// <remarks>
@@ -95,11 +93,11 @@ namespace LinqToDB.Tools.Linq
 		/// </para>
 		/// </remarks>
 		/// <exception cref="ArgumentException">
-		/// <paramref name="columns"/> names a member that is not in <paramref name="projection"/>, enters a member that is
-		/// not a nested projection, contains <see langword="null"/>, or exceeds the size limits (256 names, 256 characters,
-		/// 5 path segments) — <see cref="ArgumentException.ParamName"/> is <c>"columns"</c>;
-		/// or the body of <paramref name="projection"/> has an unsupported form —
-		/// <see cref="ArgumentException.ParamName"/> is <c>"projection"</c>.
+		/// <paramref name="columns"/> names a member that is not in <paramref name="projection"/>, contains
+		/// <see langword="null"/>, or exceeds the size limits (256 names, 256 characters) —
+		/// <see cref="ArgumentException.ParamName"/> is <c>"columns"</c>;
+		/// or <paramref name="columns"/> names members and the body of <paramref name="projection"/> has an unsupported
+		/// form — <see cref="ArgumentException.ParamName"/> is <c>"projection"</c>.
 		/// </exception>
 		[Pure]
 		public static IQueryable<TResult> SelectColumns<T,TResult>(
@@ -120,19 +118,18 @@ namespace LinqToDB.Tools.Linq
 		/// <typeparam name="TResult">Projection type.</typeparam>
 		/// <param name="source">Source query.</param>
 		/// <param name="projection">
-		/// Projection whose members are the columns a client may request. Its body must be an object initializer with a
-		/// parameterless constructor (<c>new Dto { A = ..., B = ... }</c>) or an anonymous type (<c>new { o.A, o.B }</c>);
-		/// a member whose value is such an initializer is a nested projection, addressed by a dot-separated path
-		/// (<c>Customer.Name</c>).
+		/// Projection whose members are the columns a client may request. When <paramref name="columns"/> names any
+		/// member, its body must be an object initializer with a parameterless constructor
+		/// (<c>new Dto { A = ..., B = ... }</c>) or an anonymous type (<c>new { o.A, o.B }</c>). A member is kept or
+		/// dropped whole, whatever its value is.
 		/// </param>
 		/// <param name="columns">
-		/// Names of the members to keep, or dot-separated paths into nested projections. <see langword="null"/> or empty
-		/// keeps the whole projection. Duplicates (under <paramref name="comparer"/>) are ignored, and members keep their
-		/// order in <paramref name="projection"/>. Naming a nested projection keeps it whole; a member whose value is not
-		/// a nested projection cannot be entered by a path.
+		/// Names of the members to keep. <see langword="null"/> or empty keeps the whole projection and returns
+		/// <c>source.Select(projection)</c> without checking its form. Duplicates (under <paramref name="comparer"/>) are
+		/// ignored, and members keep their order in <paramref name="projection"/>.
 		/// </param>
 		/// <param name="comparer">
-		/// Compares each name, or each segment of a path, with the member names of the projection. Typical arguments are
+		/// Compares each name with the member names of the projection. Typical arguments are
 		/// <see cref="StringComparer.OrdinalIgnoreCase"/> and <see cref="StringComparer.Create(CultureInfo, bool)"/> for a
 		/// culture. A name must match exactly one member; a name that matches several (<c>Total</c> and <c>total</c> under
 		/// <see cref="StringComparer.OrdinalIgnoreCase"/>) is an error, never resolved to one of them. The reduced
@@ -160,11 +157,10 @@ namespace LinqToDB.Tools.Linq
 		/// </remarks>
 		/// <exception cref="ArgumentException">
 		/// <paramref name="columns"/> names a member that is not in <paramref name="projection"/>, names a member
-		/// ambiguously under <paramref name="comparer"/>, enters a member that is not a nested projection, contains
-		/// <see langword="null"/>, or exceeds the size limits (256 names, 256 characters, 5 path segments) —
-		/// <see cref="ArgumentException.ParamName"/> is <c>"columns"</c>;
-		/// or the body of <paramref name="projection"/> has an unsupported form —
-		/// <see cref="ArgumentException.ParamName"/> is <c>"projection"</c>.
+		/// ambiguously under <paramref name="comparer"/>, contains <see langword="null"/>, or exceeds the size limits
+		/// (256 names, 256 characters) — <see cref="ArgumentException.ParamName"/> is <c>"columns"</c>;
+		/// or <paramref name="columns"/> names members and the body of <paramref name="projection"/> has an unsupported
+		/// form — <see cref="ArgumentException.ParamName"/> is <c>"projection"</c>.
 		/// </exception>
 		[Pure]
 		public static IQueryable<TResult> SelectColumns<T,TResult>(
@@ -177,15 +173,11 @@ namespace LinqToDB.Tools.Linq
 			ArgumentNullException.ThrowIfNull(projection);
 			ArgumentNullException.ThrowIfNull(comparer);
 
-			var members = GetMembers(projection.Body)
-				?? throw new ArgumentException(
-					"The projection must be an object initializer with a parameterless constructor or an anonymous type.",
-					nameof(projection));
-
 			if (columns == null)
 				return source.Select(projection);
 
-			var selection = new MemberSelection();
+			// Requested names under the comparer, each with the position it was first given at.
+			var requested = new Dictionary<string,RequestedColumn>(comparer);
 			var index     = 0;
 
 			foreach (var column in columns)
@@ -197,49 +189,76 @@ namespace LinqToDB.Tools.Linq
 						nameof(columns));
 				}
 
-				var path    = SplitPath(column, nameof(columns), index);
-				var level   = selection;
-				var current = members;
+				var name = CheckName(column, nameof(columns), index);
 
-				for (var i = 0; i < path.Length; i++)
-				{
-					var member = FindMember(current, path[i], comparer, nameof(columns), index)
-						?? throw new ArgumentException(
-							string.Create(CultureInfo.InvariantCulture, $"columns[{index}] is not a member of the projection."),
-							nameof(columns));
-
-					// The selection is keyed by the member's own name, so names that differ only as the comparer
-					// allows produce the same projection.
-					var name = member.Member.Name;
-
-					if (i == path.Length - 1)
-					{
-						level?.Members[name] = null;
-						break;
-					}
-
-					current = GetMembers(member.Value)
-						?? throw new ArgumentException(
-							string.Create(CultureInfo.InvariantCulture, $"columns[{index}] is not a member of the projection."),
-							nameof(columns));
-
-					// A member already requested whole stays whole; the rest of the path is only validated.
-					if (level != null)
-					{
-						if (!level.Members.TryGetValue(name, out var next))
-							level.Members[name] = next = new MemberSelection();
-
-						level = next;
-					}
-				}
+				if (!requested.ContainsKey(name))
+					requested.Add(name, new RequestedColumn(index));
 
 				index++;
 			}
 
-			if (index == 0)
+			if (requested.Count == 0)
 				return source.Select(projection);
 
-			return source.Select(projection.Update(ReduceProjection(projection.Body, selection), projection.Parameters));
+			Expression body;
+
+			if (projection.Body is MemberInitExpression { NewExpression.Arguments.Count: 0 } init
+				&& init.Bindings.All(static binding => binding is MemberAssignment))
+			{
+				var bindings = new List<MemberBinding>(requested.Count);
+
+				foreach (var binding in init.Bindings)
+				{
+					if (IsRequested(binding.Member))
+						bindings.Add(binding);
+				}
+
+				body = init.Update(init.NewExpression, bindings);
+			}
+			else if (projection.Body is NewExpression { Members: { } members } newExpression)
+			{
+				var arguments = new Expression[members.Count];
+
+				for (var i = 0; i < arguments.Length; i++)
+				{
+					var argument = newExpression.Arguments[i];
+
+					arguments[i] = IsRequested(members[i]) ? argument : Expression.Default(argument.Type);
+				}
+
+				body = newExpression.Update(arguments);
+			}
+			else
+			{
+				throw new ArgumentException(
+					"The projection must be an object initializer with a parameterless constructor or an anonymous type.",
+					nameof(projection));
+			}
+
+			foreach (var column in requested.Values)
+			{
+				if (column.Members == null)
+				{
+					throw new ArgumentException(
+						string.Create(CultureInfo.InvariantCulture, $"columns[{column.Index}] is not a member of the projection."),
+						nameof(columns));
+				}
+
+				if (column.Members.Count > 1)
+					throw MatchesSeveralMembers(nameof(columns), column.Index, column.Members);
+			}
+
+			return source.Select(projection.Update(body, projection.Parameters));
+
+			bool IsRequested(MemberInfo member)
+			{
+				if (!requested.TryGetValue(member.Name, out var column))
+					return false;
+
+				(column.Members ??= []).Add(member.Name);
+
+				return true;
+			}
 		}
 
 		/// <summary>
@@ -251,9 +270,8 @@ namespace LinqToDB.Tools.Linq
 		/// <typeparam name="TKey">Type of the <paramref name="thenBy"/> key.</typeparam>
 		/// <param name="source">Query whose last call is <c>SelectColumns</c> or <c>Select</c>.</param>
 		/// <param name="order">
-		/// Sort items, applied in order. Each name must be a selected scalar member of the projection, or a dot-separated
-		/// path to one in a nested projection. Names are matched case-sensitively (ordinal); to match them otherwise,
-		/// use the overload that takes a comparer.
+		/// Sort items, applied in order. Each name must be a selected scalar member of the projection. Names are matched
+		/// case-sensitively (ordinal); to match them otherwise, use the overload that takes a comparer.
 		/// <see langword="null"/> or empty sorts by <paramref name="thenBy"/> only.
 		/// </param>
 		/// <param name="thenBy">
@@ -268,7 +286,7 @@ namespace LinqToDB.Tools.Linq
 		/// </remarks>
 		/// <exception cref="ArgumentException">
 		/// <paramref name="order"/> names a member that is not selected or not scalar, contains <see langword="null"/> or
-		/// a <see langword="null"/> name, or exceeds the size limits (8 items, 256 characters, 5 path segments) —
+		/// a <see langword="null"/> name, or exceeds the size limits (8 items, 256 characters) —
 		/// <see cref="ArgumentException.ParamName"/> is <c>"order"</c>;
 		/// or the last call of <paramref name="source"/> is not a supported <c>Select</c> —
 		/// <see cref="ArgumentException.ParamName"/> is <c>"source"</c>.
@@ -291,15 +309,15 @@ namespace LinqToDB.Tools.Linq
 		/// <typeparam name="TKey">Type of the <paramref name="thenBy"/> key.</typeparam>
 		/// <param name="source">Query whose last call is <c>SelectColumns</c> or <c>Select</c>.</param>
 		/// <param name="order">
-		/// Sort items, applied in order. Each name must be a selected scalar member of the projection, or a dot-separated
-		/// path to one in a nested projection. <see langword="null"/> or empty sorts by <paramref name="thenBy"/> only.
+		/// Sort items, applied in order. Each name must be a selected scalar member of the projection.
+		/// <see langword="null"/> or empty sorts by <paramref name="thenBy"/> only.
 		/// </param>
 		/// <param name="thenBy">
 		/// Final key that makes the order deterministic, typically the row key, so that paging with <c>Skip</c>/<c>Take</c>
 		/// is stable. It must be a selected member: see the remarks of <c>SelectColumns</c>.
 		/// </param>
 		/// <param name="comparer">
-		/// Compares each name, or each segment of a path, with the names of the selected members. Typical arguments are
+		/// Compares each name with the names of the selected members. Typical arguments are
 		/// <see cref="StringComparer.OrdinalIgnoreCase"/> and <see cref="StringComparer.Create(CultureInfo, bool)"/> for a
 		/// culture. Pass the comparer given to <c>SelectColumns</c>, so that a column a client can select can also be
 		/// sorted by the same name. A name must match exactly one selected member; a name that matches several
@@ -316,7 +334,7 @@ namespace LinqToDB.Tools.Linq
 		/// <exception cref="ArgumentException">
 		/// <paramref name="order"/> names a member that is not selected or not scalar, names a selected member
 		/// ambiguously under <paramref name="comparer"/>, contains <see langword="null"/> or a <see langword="null"/>
-		/// name, or exceeds the size limits (8 items, 256 characters, 5 path segments) —
+		/// name, or exceeds the size limits (8 items, 256 characters) —
 		/// <see cref="ArgumentException.ParamName"/> is <c>"order"</c>;
 		/// or the last call of <paramref name="source"/> is not a supported <c>Select</c> —
 		/// <see cref="ArgumentException.ParamName"/> is <c>"source"</c>.
@@ -333,19 +351,43 @@ namespace LinqToDB.Tools.Linq
 			ArgumentNullException.ThrowIfNull(comparer);
 
 			// The selected columns are the members the selector of the last Select assigns.
-			var members =
+			var body =
 				source.Expression is MethodCallExpression { Method.IsGenericMethod: true } call
 				&& call.Method.GetGenericMethodDefinition() == Methods.Queryable.Select
 				&& call.Arguments[1] is UnaryExpression { NodeType: ExpressionType.Quote, Operand: LambdaExpression selector }
-					? GetMembers(selector.Body)
+					? selector.Body
 					: null;
 
-			if (members == null)
+			var members = new List<MemberInfo>();
+
+			if (body is MemberInitExpression { NewExpression.Arguments.Count: 0 } init
+				&& init.Bindings.All(static binding => binding is MemberAssignment))
+			{
+				foreach (var binding in init.Bindings)
+					members.Add(binding.Member);
+			}
+			else if (body is NewExpression { Members: { } newMembers } newExpression)
+			{
+				for (var i = 0; i < newMembers.Count; i++)
+				{
+					// SelectColumns sets an anonymous type member it did not keep to a DefaultExpression. The C# compiler
+					// represents default in a lambda as a constant, so a projection written in code never contains one.
+					if (newExpression.Arguments[i] is not DefaultExpression)
+						members.Add(newMembers[i]);
+				}
+			}
+			else
 			{
 				throw new ArgumentException(
 					"OrderByColumns must directly follow SelectColumns, or a Select with an object initializer or an anonymous type.",
 					nameof(source));
 			}
+
+			// Selected members by name under the comparer; null marks a name that several members share.
+			var selected = new Dictionary<string,MemberInfo?>(members.Count, comparer);
+
+			foreach (var member in members)
+				selected[member.Name] = selected.ContainsKey(member.Name) ? null : member;
 
 			var mappingSchema = source is IExpressionQuery query ? query.DataContext.MappingSchema : MappingSchema.Default;
 			var parameter     = Expression.Parameter(typeof(T), "column");
@@ -370,41 +412,38 @@ namespace LinqToDB.Tools.Linq
 							nameof(order));
 					}
 
-					var path    = SplitPath(column.Name, nameof(order), index);
-					var current = members;
-					var key     = (Expression)parameter;
+					var name = CheckName(column.Name, nameof(order), index);
 
-					for (var i = 0; i < path.Length; i++)
+					if (!selected.TryGetValue(name, out var member))
 					{
-						var member = FindMember(current, path[i], comparer, nameof(order), index)
-							?? throw new ArgumentException(
-								string.Create(CultureInfo.InvariantCulture, $"order[{index}] is not a selected column."),
-								nameof(order));
+						throw new ArgumentException(
+							string.Create(CultureInfo.InvariantCulture, $"order[{index}] is not a selected column."),
+							nameof(order));
+					}
 
-						// The value may be built as a type derived from the declared one (a nested object, or the whole
-						// projection typed as its base class or interface); its own members need the derived type.
-						var declaringType = member.Member.DeclaringType!;
+					if (member == null)
+					{
+						throw MatchesSeveralMembers(
+							nameof(order),
+							index,
+							members.Where(m => comparer.Equals(m.Name, name)).Select(static m => m.Name));
+					}
 
-						if (!declaringType.IsAssignableFrom(key.Type))
-							key = Expression.Convert(key, declaringType);
+					// The projection may be built as a type derived from T (typed as its base class or interface);
+					// a member of the derived type needs a cast.
+					var        declaringType = member.DeclaringType!;
+					Expression instance      = parameter;
 
-						key = Expression.MakeMemberAccess(key, member.Member);
+					if (!declaringType.IsAssignableFrom(typeof(T)))
+						instance = Expression.Convert(parameter, declaringType);
 
-						var nested = GetMembers(member.Value);
+					var key = Expression.MakeMemberAccess(instance, member);
 
-						if (i < path.Length - 1)
-						{
-							current = nested
-								?? throw new ArgumentException(
-									string.Create(CultureInfo.InvariantCulture, $"order[{index}] is not a selected column."),
-									nameof(order));
-						}
-						else if (nested != null || !mappingSchema.IsScalarType(key.Type))
-						{
-							throw new ArgumentException(
-								string.Create(CultureInfo.InvariantCulture, $"order[{index}] is not a scalar column."),
-								nameof(order));
-						}
+					if (!mappingSchema.IsScalarType(key.Type))
+					{
+						throw new ArgumentException(
+							string.Create(CultureInfo.InvariantCulture, $"order[{index}] is not a scalar column."),
+							nameof(order));
 					}
 
 					var method = index == 0
@@ -429,102 +468,16 @@ namespace LinqToDB.Tools.Linq
 		}
 
 		/// <summary>
-		/// A member of a projection body: the member it sets and the expression it is set to.
+		/// A name requested by <c>SelectColumns</c>: the position it was first given at and the names of the members it
+		/// matched.
 		/// </summary>
-		readonly record struct ProjectionMember(MemberInfo Member, Expression Value);
-
-		/// <summary>
-		/// Requested members of one projection level; a <see langword="null"/> value means the member is kept whole.
-		/// </summary>
-		sealed class MemberSelection
+		sealed class RequestedColumn(int index)
 		{
-			public readonly Dictionary<string,MemberSelection?> Members = new(StringComparer.Ordinal);
+			public readonly int           Index = index;
+			public          List<string>? Members;
 		}
 
-		/// <summary>
-		/// Returns the members a projection body sets, or <see langword="null"/> when the body is not an object initializer
-		/// with a parameterless constructor or an anonymous type. An anonymous type member set to a
-		/// <see cref="DefaultExpression"/> is one <c>SelectColumns</c> did not keep and is not returned; the C# compiler
-		/// represents <see langword="default"/> in a lambda as a constant, so a projection written in code never contains one.
-		/// </summary>
-		static List<ProjectionMember>? GetMembers(Expression body)
-		{
-			if (body is MemberInitExpression init)
-			{
-				if (init.NewExpression.Arguments.Count > 0)
-					return null;
-
-				var members = new List<ProjectionMember>(init.Bindings.Count);
-
-				foreach (var binding in init.Bindings)
-				{
-					if (binding is not MemberAssignment assignment)
-						return null;
-
-					members.Add(new ProjectionMember(assignment.Member, assignment.Expression));
-				}
-
-				return members;
-			}
-
-			if (body is NewExpression { Members: { } newMembers } newExpression)
-			{
-				var members = new List<ProjectionMember>(newMembers.Count);
-
-				for (var i = 0; i < newMembers.Count; i++)
-				{
-					var argument = newExpression.Arguments[i];
-
-					if (argument is DefaultExpression)
-						continue;
-
-					members.Add(new ProjectionMember(newMembers[i], argument));
-				}
-
-				return members;
-			}
-
-			return null;
-		}
-
-		/// <summary>
-		/// Returns the member whose name <paramref name="comparer"/> equates with <paramref name="name"/>, or
-		/// <see langword="null"/> when there is none. Throws when several members match: the request is ambiguous and
-		/// picking one would depend on the declaration order.
-		/// </summary>
-		static ProjectionMember? FindMember(List<ProjectionMember> members, string name, IEqualityComparer<string> comparer, string parameterName, int index)
-		{
-			ProjectionMember? found      = null;
-			List<string>?     candidates = null;
-
-			foreach (var member in members)
-			{
-				if (!comparer.Equals(member.Member.Name, name))
-					continue;
-
-				if (found == null)
-				{
-					found = member;
-				}
-				else
-				{
-					candidates ??= [found.Value.Member.Name];
-					candidates.Add(member.Member.Name);
-				}
-			}
-
-			if (candidates != null)
-			{
-				// The candidates are member names of the projection, not client text.
-				throw new ArgumentException(
-					string.Create(CultureInfo.InvariantCulture, $"{parameterName}[{index}] matches several members: {string.Join(", ", candidates)}."),
-					parameterName);
-			}
-
-			return found;
-		}
-
-		static string[] SplitPath(string? name, string parameterName, int index)
+		static string CheckName(string? name, string parameterName, int index)
 		{
 			if (name == null)
 			{
@@ -540,56 +493,18 @@ namespace LinqToDB.Tools.Linq
 					parameterName);
 			}
 
-			var path = name.Split('.');
-
-			if (path.Length > MaxPathSegments)
-			{
-				throw new ArgumentException(
-					string.Create(CultureInfo.InvariantCulture, $"{parameterName}[{index}] has more than {MaxPathSegments} path segments."),
-					parameterName);
-			}
-
-			return path;
+			return name;
 		}
 
 		/// <summary>
-		/// Removes the members of a projection body that are not in <paramref name="selection"/>: object initializer
-		/// bindings are dropped, anonymous type arguments become <see langword="default"/>. Kept members stay in their
-		/// original order, so one set of columns always produces the same expression.
+		/// The error for a name that the comparer equates with several members: picking one would depend on the
+		/// declaration order. The candidates are member names of the projection, not client text.
 		/// </summary>
-		static Expression ReduceProjection(Expression body, MemberSelection selection)
+		static ArgumentException MatchesSeveralMembers(string parameterName, int index, IEnumerable<string> candidates)
 		{
-			if (body is MemberInitExpression init)
-			{
-				var bindings = new List<MemberBinding>(selection.Members.Count);
-
-				foreach (var binding in init.Bindings)
-				{
-					if (selection.Members.TryGetValue(binding.Member.Name, out var nested))
-					{
-						var assignment = (MemberAssignment)binding;
-
-						bindings.Add(nested == null ? assignment : assignment.Update(ReduceProjection(assignment.Expression, nested)));
-					}
-				}
-
-				return init.Update(init.NewExpression, bindings);
-			}
-
-			var newExpression = (NewExpression)body;
-			var arguments     = new Expression[newExpression.Arguments.Count];
-
-			for (var i = 0; i < arguments.Length; i++)
-			{
-				var argument = newExpression.Arguments[i];
-				var name     = newExpression.Members![i].Name;
-
-				arguments[i] = !selection.Members.TryGetValue(name, out var nested) ? Expression.Default(argument.Type)
-					: nested == null                                               ? argument
-					:                                                                 ReduceProjection(argument, nested);
-			}
-
-			return newExpression.Update(arguments);
+			return new ArgumentException(
+				string.Create(CultureInfo.InvariantCulture, $"{parameterName}[{index}] matches several members: {string.Join(", ", candidates)}."),
+				parameterName);
 		}
 	}
 }
