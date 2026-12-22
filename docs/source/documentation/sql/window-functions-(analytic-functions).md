@@ -4,7 +4,7 @@ A window function computes a value for each row from a set of rows related to it
 
 In `LINQ To DB` window functions are methods of the static `Sql.Window` property. Each method takes the function arguments followed by a lambda that describes the `OVER` clause.
 
-> The legacy `Sql.Ext.[Function]().Over()...ToValue()` chain, declared in [AnalyticFunctions.cs](https://github.com/linq2db/linq2db/blob/master/Source/LinqToDB/AnalyticFunctions.cs), is superseded by `Sql.Window`. Both produce the same SQL, but some result types differ: `Sql.Ext.NTile(4)` is `int` where `Sql.Window.NTile` is `long`, and `Sql.Ext.Average<double>(...)` reads a `NULL` average as `0` where `Sql.Window.Average` over a nullable column returns `null`. The [L2DB1001](https://github.com/linq2db/linq2db/wiki/L2DB1001) analyzer reports it and offers a code fix that migrates it.
+> The legacy `Sql.Ext.[Function]().Over()...ToValue()` chain, declared in [AnalyticFunctions.cs](https://github.com/linq2db/linq2db/blob/master/Source/LinqToDB/AnalyticFunctions.cs), is superseded by `Sql.Window`. Both produce the same SQL, but some result types differ: `Sql.Ext.NTile(4)` is `int` where `Sql.Window.NTile` is `long`, and `Sql.Ext.Average<double>(...)` reads a `NULL` average as `0` where `Sql.Window.Average` over a nullable column returns `null`. The [L2DB1001](../analyzers/L2DB1001.md) analyzer reports it and offers a code fix that migrates it.
 
 ## A First Example
 
@@ -185,7 +185,7 @@ FROM
 	[Child] [c_1]
 ```
 
-`ROWS` counts physical rows. `RANGE` and `GROUPS` work with the values of the sort key, so a `RANGE` or `GROUPS` frame with a value offset needs exactly one sort key:
+`ROWS` counts physical rows, `RANGE` works with the value of the sort key, and `GROUPS` with groups of rows that have equal sort keys. A `RANGE` frame with a value offset therefore needs exactly one sort key, and a `GROUPS` frame with a value offset at least one:
 
 ```cs
 var q =
@@ -245,7 +245,7 @@ These functions take their modifiers at the start of the lambda, before the wind
 
 ## Aggregate Modifiers: Filter and Distinct
 
-Aggregate functions accept `Filter(condition)`, which limits the rows the aggregate sees, as the first call of the lambda. Where the database has no `FILTER (WHERE ...)` clause - everywhere but PostgreSQL, DuckDB and Access (LibRed) - the condition moves inside the aggregate:
+Aggregate functions accept `Filter(condition)`, which limits the rows the aggregate sees, at the start of the lambda - after `Distinct()` when both are used. Where the database has no `FILTER (WHERE ...)` clause - everywhere but PostgreSQL, DuckDB and Access (LibRed) - the condition moves inside the aggregate:
 
 ```cs
 var q =
@@ -350,10 +350,10 @@ The builder lambdas are typed so that most invalid `OVER` clauses do not compile
 What the types cannot express is checked when the query is translated, before anything is sent to the database, and reported as a `LinqToDBException`. The reason is at the end of the exception message, after `Additional details:`.
 
 - A function or clause the current database does not support, e.g. `NTH_VALUE is not supported by current provider.` on SQL Server, or `KEEP clause is not supported by current provider.` on any database but Oracle. Some clauses are emulated rather than rejected: `Filter(...)` becomes a `CASE WHEN` inside the aggregate, and `NULLS FIRST` / `NULLS LAST` become an extra sort key.
-- A `RANGE` or `GROUPS` frame with a value offset, such as `RangeBetween.ValuePreceding(1)`, with more than one sort key: `A RANGE or GROUPS frame with a value offset requires exactly one ORDER BY expression.`
+- A `RANGE` frame with a value offset, such as `RangeBetween.ValuePreceding(1)`, with more than one sort key, or a `RANGE` or `GROUPS` frame with a value offset and no sort key, as in `w.PartitionBy(x).GroupsBetweenValues(1, 1)`: `A RANGE frame with a value offset requires exactly one ORDER BY expression, and a GROUPS frame with a value offset at least one.`
 - A window function in a `where` condition: `Window functions cannot be used in search condition.` See [Filtering by a Window Function](#filtering-by-a-window-function).
 
-Two shapes compile without an ordering and are not rejected: a frame given before `OrderBy`, as in `w.PartitionBy(x).RowsBetweenValues(1, 1)`, and a `DefineWindow` window without `OrderBy` passed to a ranking function. Databases that require an ordering there get a constant stand-in, such as `ORDER BY (SELECT 1)` on SQL Server, and the others run the window unordered. Either way the rows are taken in whatever order the database reads them, so add an `OrderBy` when the result depends on it.
+Two shapes compile without an ordering and are not rejected: a frame given before `OrderBy`, as in `w.PartitionBy(x).RowsBetweenValues(1, 1)` (a `RANGE` or `GROUPS` frame with a value offset is the exception above), and a `DefineWindow` window without `OrderBy` passed to a ranking function. Databases that require an ordering there get a constant stand-in, such as `ORDER BY (SELECT 1)` on SQL Server, and the others run the window unordered. Either way the rows are taken in whatever order the database reads them, so add an `OrderBy` when the result depends on it.
 
 ## Reference
 
