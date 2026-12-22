@@ -430,12 +430,17 @@ namespace LinqToDB.Analyzers.CodeFixes
 				newExpression.DescendantNodes().OfType<IdentifierNameSyntax>().Where(n => placeholders.ContainsKey(n.Identifier.Text)),
 				(original, _) => placeholders[original.Identifier.Text]);
 
+			// Sql.Window may have no overload for these arguments (Min / Max over DateTime or string). Checked apart from
+			// the return type below, because the opt-in accepts a changed type, not a call that does not bind.
+			if (model.GetSpeculativeSymbolInfo(toValueInvocation.SpanStart, newExpression, SpeculativeBindingOption.BindAsExpression).Symbol is not IMethodSymbol windowMethod)
+				return null;
+
 			// The Sql.Window overload's return type may differ from the legacy ToValue<TR>() slot (ranking returns
 			// long/double, statistical/percentile families differ), so a mechanical rewrite can be a narrowing
 			// assignment that won't compile. Only offer the fix when the rewritten call's type fits the target slot —
 			// unless the user opted into applying it regardless (linq2db.L2DB1001.apply_fix_on_return_type_mismatch),
 			// electing to resolve any resulting type error by hand.
-			if (!ignoreReturnTypeMismatch && !ReturnTypeFitsTarget(toValueInvocation, newExpression, model))
+			if (!ignoreReturnTypeMismatch && !ReturnTypeFitsTarget(toValueInvocation, windowMethod.ReturnType, model))
 				return null;
 
 			// Preserve outer trivia and salvage any comments that lived on the original chain's scaffolding so none is lost.
@@ -482,12 +487,11 @@ namespace LinqToDB.Analyzers.CodeFixes
 
 		// True when the rewritten Sql.Window call's return type is accepted at the original expression's position:
 		// it converts implicitly to the target slot, the target is unknown, or the context infers its type from the
-		// expression and the rewritten type is identical to the legacy one. The rewritten expression is bound
-		// speculatively at the original position so the check covers every family without enumerating return types.
-		static bool ReturnTypeFitsTarget(ExpressionSyntax legacyExpression, ExpressionSyntax rewritten, SemanticModel model)
+		// expression and the rewritten type is identical to the legacy one. The new type comes from the overload the
+		// rewritten call binds to at the original position, so the check covers every family without enumerating return types.
+		static bool ReturnTypeFitsTarget(ExpressionSyntax legacyExpression, ITypeSymbol newType, SemanticModel model)
 		{
-			var newType = model.GetSpeculativeTypeInfo(legacyExpression.SpanStart, rewritten, SpeculativeBindingOption.BindAsExpression).Type;
-			if (newType is null || newType.TypeKind == TypeKind.Error)
+			if (newType.TypeKind == TypeKind.Error)
 				return false;
 
 			// A type-inferred context (var initializer / anonymous-object member) imposes no explicit slot to

@@ -214,6 +214,7 @@ virtual LinqToDB.Internal.SqlQuery.Visitors.QueryElementVisitor.VisitNestedState
 virtual LinqToDB.Internal.SqlQuery.Visitors.QueryElementVisitor.VisitSqlDataModificationTable(LinqToDB.Internal.SqlQuery.SqlDataModificationTable! element) -> LinqToDB.Internal.SqlQuery.IQueryElement!
 const LinqToDB.Internal.Common.ErrorHelper.DynamicColumns.Error_DynamicColumnShadowsMember = "Dynamic column name '{0}' collides with a member of '{1}', which would be resolved instead of the generated column." -> string!
 const LinqToDB.Internal.Common.ErrorHelper.DynamicColumns.Error_NoDynamicColumnsStore = "Type '{0}' has no member marked with DynamicColumnsStoreAttribute, so its initializer cannot set a dynamic column." -> string!
+const LinqToDB.Internal.Common.ErrorHelper.Error_Cte_OuterReference = "A common table expression cannot reference the query it is used in. Call AsCte() before any operator that refers to the outer query, or remove it." -> string!
 const LinqToDB.Internal.Common.ErrorHelper.Error_QueryMarkerInvoked = "{0} is a query marker and must not be invoked directly." -> string!
 LinqToDB.Internal.Common.ErrorHelper.DynamicColumns
 const LinqToDB.Internal.Common.ErrorHelper.Pivot.Error_PivotAggregateNotInline = "A pivot cell's aggregate must be written as an inline lambda; pass one built elsewhere through Cells and PivotCell.Create." -> string!
@@ -293,3 +294,9 @@ static LinqToDB.DataOptionsExtensions.WithEagerLoadingIsolationLevel(this LinqTo
 static LinqToDB.DataOptionsExtensions.WithEagerLoadingTransaction(this LinqToDB.LinqOptions! options, bool useEagerLoadingTransaction) -> LinqToDB.LinqOptions!
 const LinqToDB.Internal.Common.ErrorHelper.Error_DistinctByOrderingInCte = "DistinctBy cannot use an ordering inside a CTE body; order after AsCte() instead." -> string!
 static readonly LinqToDB.Internal.Reflection.Methods.System.Convert_ObjectToString -> System.Reflection.MethodInfo!
+*REMOVED*const LinqToDB.Internal.Common.ErrorHelper.Error_WindowFunction_FrameRangeGroupsNullsEmulation = "A RANGE or GROUPS frame with a value offset requires a single ORDER BY key, but the requested NULLS ordering is emulated with an extra sort key on this provider. Use a non-nullable ORDER BY key, drop the explicit NULLS position, or use a ROWS frame." -> string!
+*REMOVED*const LinqToDB.Internal.Common.ErrorHelper.Error_WindowFunction_FrameRangeGroupsOrderBy = "A RANGE or GROUPS frame with a value offset requires exactly one ORDER BY expression." -> string!
+const LinqToDB.Internal.Common.ErrorHelper.Error_WindowFunction_FrameRangeGroupsNullsEmulation = "A RANGE frame with a value offset requires a single ORDER BY key, but the requested NULLS ordering is emulated with an extra sort key on this provider. Use a non-nullable ORDER BY key, drop the explicit NULLS position, or use a ROWS frame." -> string!
+const LinqToDB.Internal.Common.ErrorHelper.Error_WindowFunction_FrameRangeGroupsOrderBy = "A RANGE frame with a value offset requires exactly one ORDER BY expression, and a GROUPS frame with a value offset at least one." -> string!
+static LinqToDB.Internal.DataProvider.ReservedWords.AddTableAlias(string! word, string! providerName) -> void
+static LinqToDB.Internal.DataProvider.ReservedWords.IsReservedTableAlias(string! word, string! providerName) -> bool

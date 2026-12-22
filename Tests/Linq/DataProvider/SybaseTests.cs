@@ -757,6 +757,39 @@ namespace Tests.DataProvider
 				.Update();
 		}
 
+		[Table]
+		sealed class ScaledNumericRecord
+		{
+			[PrimaryKey]                        public int     Id    { get; set; }
+			[Column(DbType = "numeric(18,10)")] public decimal Value { get; set; }
+		}
+
+		// .NET 10 rounds the driver's double to 15 digits, which hides the error; the attribute cannot target a framework
+#if NET11_0_OR_GREATER
+		[ActiveIssue(6593, Configuration = ProviderName.SybaseManaged, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}2.5m{1}but was",
+			Details = "AdoNetCore.AseClient converts NUMERIC through double; measured on Sybase.Managed, net11.0")]
+#endif
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6593")]
+		// Sybase.Managed: the driver converts NUMERIC through double, inexact on .NET 11; SQLite is the control
+		public void NumericWithScaleReadsExactly([IncludeDataSources(true, TestProvName.AllSybase, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(
+			[
+				new ScaledNumericRecord { Id = 1, Value =  2.5m },
+				new ScaledNumericRecord { Id = 2, Value = -2.5m },
+			]);
+
+			var result = table
+				.OrderBy(r => r.Id)
+				.Select(r => r.Value)
+				.ToList();
+
+			result.Count.ShouldBe(2);
+			result[0].ShouldBe(2.5m);
+			result[1].ShouldBe(-2.5m);
+		}
+
 		#region BulkCopy
 
 		[Table("AllTypes")]

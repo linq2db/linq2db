@@ -22,13 +22,11 @@ namespace Tests.xUpdate
 		}
 
 		// SQL Server, MySQL, MariaDB, Sybase and Access cannot put a row on the left of SET, YDB cannot translate the
-		// correlation, and ClickHouse refuses a correlated UPDATE. The DuckDB server rejects the correlated LEFT JOIN and the
-		// SQL CE server any sub-query in SET.
+		// correlation, and ClickHouse refuses a correlated UPDATE. The SQL CE server rejects any sub-query in SET.
 		[Test]
 		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql, TestProvName.AllMariaDB, TestProvName.AllSybase, TestProvName.AllAccess], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
 		[ThrowsRequiresCorrelatedSubquery(simple: true)]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
-		[ThrowsForProvider("DuckDB.NET.Data.DuckDBException", TestProvName.AllDuckDB, ErrorMessage = "Non-inner join on correlated columns not supported")]
 		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
 		public void UpdateFromSubqueryRowCorrelatedValues([DataSources] string context)
 		{
@@ -77,7 +75,6 @@ namespace Tests.xUpdate
 		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql, TestProvName.AllMariaDB, TestProvName.AllSybase, TestProvName.AllAccess], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
 		[ThrowsRequiresCorrelatedSubquery(simple: true)]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
-		[ThrowsForProvider("DuckDB.NET.Data.DuckDBException", TestProvName.AllDuckDB, ErrorMessage = "Non-inner join on correlated columns not supported")]
 		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
 		public void UpdateFromSubqueryRowCorrelatedValuesKeepsUnmatched([DataSources(false)] string context)
 		{
@@ -526,6 +523,260 @@ namespace Tests.xUpdate
 				.Update();
 
 			LastQuery!.ShouldNotContain("EXISTS");
+		}
+
+		[Table]
+		sealed class RowUpdateDiagnostic
+		{
+			[PrimaryKey] public int     Id           { get; set; }
+			[Column    ] public int     Status       { get; set; }
+			[Column    ] public string? ErrorMessage { get; set; }
+			[Column    ] public int?    Field1       { get; set; }
+			[Column    ] public int?    Field2       { get; set; }
+		}
+
+		[Table]
+		sealed class RowUpdateCheck
+		{
+			[PrimaryKey] public int  Id     { get; set; }
+			[Column    ] public int? Field1 { get; set; }
+			[Column    ] public int? Field2 { get; set; }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6326")]
+		// Oracle and SQLite: a correlated SelectQuery under DefaultIfEmpty was emitted as an uncorrelated LEFT JOIN; fixed, Oracle 11 and 19 and SQLite pass
+		public void UpdateSetRowFromSelectQueryAsSubQueryDefaultIfEmptyCorrelated([IncludeDataSources(true, TestProvName.AllOracle, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			using var diagnostics = db.CreateLocalTable(
+			[
+				new RowUpdateDiagnostic { Id = 1, Status = 0, Field1 = 1, Field2 = 2 },
+				new RowUpdateDiagnostic { Id = 2, Status = 0, Field1 = 1, Field2 = 3 },
+				new RowUpdateDiagnostic { Id = 3, Status = 5, Field1 = 1, Field2 = 3 },
+			]);
+
+			using var checks = db.CreateLocalTable(
+			[
+				new RowUpdateCheck { Id = 1, Field1 = 1, Field2 = 2 },
+			]);
+
+			var affected = diagnostics
+				.Where(d => d.Status == 0)
+				.Set(
+					d => Sql.Row(d.Status, d.ErrorMessage),
+					d => (
+						from c in checks
+						from error in db
+							.SelectQuery(() => c.Field1.IsDistinctFrom(d.Field1) || c.Field2.IsDistinctFrom(d.Field2) ? "bad" : null)
+							.AsSubQuery()
+							.DefaultIfEmpty()
+						select Sql.Row(error != null ? 1 : 2, (string?)error)
+					)
+					.Single()
+				)
+				.Update();
+
+			affected.ShouldBe(2);
+
+			var records = diagnostics
+				.OrderBy(d => d.Id)
+				.ToList();
+
+			// row 1 matches the check (no difference), row 2 differs, row 3 is outside the filter
+			records[0].Status.ShouldBe(2);
+			records[0].ErrorMessage.ShouldBeNull();
+
+			records[1].Status.ShouldBe(1);
+			records[1].ErrorMessage.ShouldBe("bad");
+
+			records[2].Status.ShouldBe(5);
+			records[2].ErrorMessage.ShouldBeNull();
+		}
+
+		[Table]
+		sealed class RowUpdateBooking
+		{
+			[PrimaryKey] public int     Id     { get; set; }
+			[Column    ] public string? Name   { get; set; }
+			[Column    ] public string? Venue  { get; set; }
+			[Column    ] public int     ShowId { get; set; }
+		}
+
+		[Table]
+		sealed class RowUpdateShow
+		{
+			[Column] public string? Name  { get; set; }
+			[Column] public string? Venue { get; set; }
+		}
+
+		[Table]
+		sealed class RowUpdateEvent
+		{
+			[PrimaryKey] public int Id { get; set; }
+		}
+
+		[ActiveIssue(6337, Configuration = TestProvName.AllOracle12Plus, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should not contain (case insensitive comparison){0}\"EXISTS\"",
+			Details = "The setter subquery is copied into the outer WHERE EXISTS; measured on CI: Oracle.12/18/19/21/23 Managed")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6337")]
+		// Oracle 12+: copies the setter sub-query into WHERE EXISTS; Oracle 11 has no APPLY for the correlated UNION ALL branch; SQLite is the control
+		public void UpdateSetRowUnionAllInnerJoinKeepsSimpleWhere([IncludeDataSources(TestProvName.AllOracle12Plus, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			using var bookings = db.CreateLocalTable(
+			[
+				new RowUpdateBooking { Id = 42, Name = "old", Venue = "old", ShowId = 1 },
+				new RowUpdateBooking { Id = 43, Name = "old", Venue = "old", ShowId = 1 },
+			]);
+
+			using var shows = db.CreateLocalTable(
+			[
+				new RowUpdateShow { Name = "show", Venue = "hall" },
+			]);
+
+			// no event matches ShowId, so the inner join branch of the union yields no rows and Single() sees one row
+			using var events = db.CreateLocalTable(
+			[
+				new RowUpdateEvent { Id = 100 },
+			]);
+
+			var affected = bookings
+				.Where(b => b.Id == 42)
+				.Set(
+					b => Sql.Row(b.Name, b.Venue),
+					b => (
+						shows
+							.Select(x => new { x.Name, x.Venue })
+							.UnionAll(
+								from s in shows
+								from ev in events.InnerJoin(e => b.ShowId == e.Id)
+								select new { s.Name, s.Venue }
+							)
+							.Select(s => Sql.Row(s.Name, s.Venue))
+					)
+					.Single()
+				)
+				.Update();
+
+			// the outer WHERE must stay "id = 42" and not copy the setter subquery into WHERE EXISTS
+			if (context.IsAnyOf(TestProvName.AllOracle))
+				LastQuery!.ShouldNotContain("EXISTS");
+
+			affected.ShouldBe(1);
+
+			var records = bookings
+				.OrderBy(b => b.Id)
+				.ToList();
+
+			records[0].Name.ShouldBe("show");
+			records[0].Venue.ShouldBe("hall");
+
+			records[1].Name.ShouldBe("old");
+			records[1].Venue.ShouldBe("old");
+		}
+
+		[ActiveIssue(6664, Configuration = TestProvName.AllSQLite, SkipForLinqService = true, ErrorMessage = "2 columns assigned 1 values",
+			Details = "The column read twice is selected once; measured on SQLite.MS and SQLite.Classic")]
+		[ActiveIssue(6664, Configuration = TestProvName.AllPostgreSQL95Plus, SkipForLinqService = true, ErrorMessage = "number of columns does not match number of values",
+			Details = "The column read twice is selected once; measured on PostgreSQL 18")]
+		[ActiveIssue(6664, Configurations = [TestProvName.AllSQLite, TestProvName.AllPostgreSQL95Plus], SkipForNonLinqService = true, ErrorMessage = "Arity of row expression and subquery do not match",
+			Details = "Remote: the same query fails while the server builds the SQL; measured on SQLite and PostgreSQL 18")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6664")]
+		// SQLite and PostgreSQL 9.5+ take a row setter from a sub-query; Oracle and DB2 do too, pass and are the control
+		public void UpdateSetRowReadingOneColumnTwice([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllPostgreSQL95Plus, TestProvName.AllOracle, TestProvName.AllDB2)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			using var bookings = db.CreateLocalTable(
+			[
+				new RowUpdateBooking { Id = 42, Name = "old", Venue = "old", ShowId = 1 },
+			]);
+
+			using var shows = db.CreateLocalTable(
+			[
+				new RowUpdateShow { Name = "show", Venue = "hall" },
+			]);
+
+			bookings
+				.Where(b => b.Id == 42)
+				.Set(
+					b => Sql.Row(b.Name, b.Venue),
+					b => shows
+						.Select(s => Sql.Row(s.Name, s.Name))
+						.Single())
+				.Update();
+
+			var record = bookings.Single();
+
+			record.Name.ShouldBe("show");
+			record.Venue.ShouldBe("show");
+		}
+
+		[Table]
+		sealed class RowUpdateMember
+		{
+			[PrimaryKey, NotNull] public string  Name         { get; set; } = null!;
+			[Column             ] public int?    WinningBidId { get; set; }
+			[Column             ] public int?    PriceToPay   { get; set; }
+		}
+
+		[Table]
+		sealed class RowUpdateBid
+		{
+			[PrimaryKey] public int    Id     { get; set; }
+			[Column    ] public string Bidder { get; set; } = null!;
+			[Column    ] public int    Amount { get; set; }
+		}
+
+		[ActiveIssue(6422, Configurations = [TestProvName.AllDuckDB, TestProvName.AllSQLite, TestProvName.AllPostgreSQL, TestProvName.AllFirebird, TestProvName.AllOracle12Plus, TestProvName.AllDB2], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}null{1}but was",
+			Details = "Coalesced row setter folds the LEFT JOIN condition below Take(1), so a non-matching row gets the top bid; measured on DuckDB, SQLite, PostgreSQL 9.2, 9.3 and 18, Firebird 2.5, 3 and 5, DB2 and Oracle 19")]
+		[ActiveIssue(6422, Configuration = TestProvName.AllOracle11, ErrorMessage = "ORA-00904: \"MEMBER_1\".\"Name\": invalid identifier",
+			Details = "The folded LEFT JOIN condition lands inside the ROWNUM wrapper, out of reach of the outer alias; measured on Oracle 11 Managed")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6422")]
+		// the providers of the issue, plus DuckDB; all measured affected, so there is no control
+		public void UpdateFromLeftJoinTakeOneCoalescedSettersKeepOnCondition([IncludeDataSources(true, TestProvName.AllDuckDB, TestProvName.AllSQLite, TestProvName.AllPostgreSQL, TestProvName.AllOracle, TestProvName.AllDB2, TestProvName.AllFirebird)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			using var members = db.CreateLocalTable(
+			[
+				new RowUpdateMember { Name = "alice" },
+				new RowUpdateMember { Name = "mallory" },
+			]);
+
+			using var bids = db.CreateLocalTable(
+			[
+				new RowUpdateBid { Id = 1, Bidder = "alice",   Amount = 100 },
+				new RowUpdateBid { Id = 2, Bidder = "mallory", Amount = 1   },
+			]);
+
+			var highestBid = bids
+				.OrderByDescending(b => b.Amount)
+				.Take(1);
+
+			var award =
+				from member in members
+				from bid in highestBid.LeftJoin(b => b.Bidder == member.Name)
+				select new { member, bid };
+
+			// only the highest bid (alice's) may be joined; mallory has no match and must get NULLs
+			award
+				.Set(a => a.member.WinningBidId, a => (int?)a.bid.Id)
+				.Set(a => a.member.PriceToPay,   a => (int?)a.bid.Amount)
+				.Update();
+
+			var records = members
+				.OrderBy(m => m.Name)
+				.ToList();
+
+			records[0].Name.ShouldBe("alice");
+			records[0].WinningBidId.ShouldBe(1);
+			records[0].PriceToPay.ShouldBe(100);
+
+			records[1].Name.ShouldBe("mallory");
+			records[1].WinningBidId.ShouldBeNull();
+			records[1].PriceToPay.ShouldBeNull();
 		}
 
 		[Test]
@@ -1016,15 +1267,14 @@ namespace Tests.xUpdate
 		// Expanded into one sub-query per column, the sub-query must not stay behind as a join: the UPDATE's FROM cannot
 		// read the target on PostgreSQL before 9.5 and DuckDB. SQL Server, Sybase, MySQL 8 and LibRed cannot put a row on the
 		// left of SET, MySQL 5.7, MariaDB and the Microsoft Access drivers cannot translate the APPLY, and YDB and ClickHouse the
-		// correlation. The Oracle 11 server does not see the target's column inside the sub-query, the SQL CE server rejects
-		// any sub-query in SET, and the DuckDB server the correlated LEFT JOIN.
+		// correlation. The Oracle 11 server does not see the target's column inside the sub-query, and the SQL CE server
+		// rejects any sub-query in SET.
 		[Test(Description = "https://github.com/linq2db/linq2db/pull/6553")]
 		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllSybase, TestProvName.AllMySql80, TestProvName.AllAccessLibRed], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
 		[ThrowsRequiredOuterJoins(TestProvName.AllMySql57, TestProvName.AllMariaDB, TestProvName.AllNativeAccess)]
 		[ThrowsRequiresCorrelatedSubquery]
 		[ThrowsForProvider("Oracle.ManagedDataAccess.Client.OracleException", ProviderName.Oracle11Managed, ErrorMessage = "ORA-00904")]
 		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
-		[ThrowsForProvider("DuckDB.NET.Data.DuckDBException", TestProvName.AllDuckDB, ErrorMessage = "Non-inner join on correlated columns not supported")]
 		public void UpdateFromSubqueryRowWithSecondSource([DataSources] string context)
 		{
 			using var db      = GetDataContext(context);
@@ -1098,10 +1348,9 @@ namespace Tests.xUpdate
 		}
 
 		// Scalar setters over the shape of UpdateFromSubqueryRowCorrelatedValues: the sub-query's own LEFT JOIN
-		// condition reads the UPDATE target. The DuckDB server rejects that correlation, ClickHouse a correlated UPDATE,
-		// YDB the correlation, and the SQL CE server the sub-query in SET.
+		// condition reads the UPDATE target. ClickHouse refuses a correlated UPDATE, YDB the correlation, and the SQL CE
+		// server the sub-query in SET.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6531")]
-		[ThrowsForProvider("DuckDB.NET.Data.DuckDBException", TestProvName.AllDuckDB, ErrorMessage = "Non-inner join on correlated columns not supported")]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
 		[ThrowsRequiresCorrelatedSubquery(simple: true)]
 		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
@@ -1213,12 +1462,11 @@ namespace Tests.xUpdate
 
 		// The `let`'s own LEFT JOIN reads a target without a primary key. Oracle's flags refuse such a sub-query in a column,
 		// but Oracle 12+ runs it in SET, so the two setters are still lifted there. Unlifted, the `let` stays an APPLY, which
-		// Oracle 11, MariaDB, MySQL 5.7 and the Microsoft Access drivers refuse; ClickHouse refuses the correlation, the DuckDB
-		// server the correlated LEFT JOIN, and the SQL CE server the sub-query in SET. YDB has no tables without a primary key.
+		// Oracle 11, MariaDB, MySQL 5.7 and the Microsoft Access drivers refuse; ClickHouse refuses the correlation, and the
+		// SQL CE server the sub-query in SET. YDB has no tables without a primary key.
 		[Test(Description = "https://github.com/linq2db/linq2db/pull/6553")]
 		[ThrowsRequiredOuterJoins(TestProvName.AllOracle11, TestProvName.AllMariaDB, TestProvName.AllMySql57, TestProvName.AllNativeAccess)]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.Error_Correlated_Subqueries)]
-		[ThrowsForProvider("DuckDB.NET.Data.DuckDBException", TestProvName.AllDuckDB, ErrorMessage = "Non-inner join on correlated columns not supported")]
 		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
 		public void UpdateKeylessTargetFromScalarSettersSharingJoinSubquery([DataSources(TestProvName.AllYdb)] string context)
 		{
