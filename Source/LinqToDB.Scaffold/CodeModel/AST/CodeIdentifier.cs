@@ -10,7 +10,8 @@ namespace LinqToDB.CodeModel
 	[DebuggerDisplay("{Name}")]
 	public sealed class CodeIdentifier : ICodeElement
 	{
-		private string _name;
+		private string          _name;
+		private Action<string>? _onChange;
 
 		public CodeIdentifier(string name, bool immutable)
 		{
@@ -49,7 +50,7 @@ namespace LinqToDB.CodeModel
 				if (!string.Equals(_name, value, StringComparison.Ordinal))
 				{
 					_name = value;
-					OnChange?.Invoke(value);
+					_onChange?.Invoke(value);
 				}
 			}
 		}
@@ -64,6 +65,22 @@ namespace LinqToDB.CodeModel
 
 		CodeElementType ICodeElement.ElementType => CodeElementType.Identifier;
 
-		internal event Action<string>? OnChange;
+		/// <summary>
+		/// Raised when <see cref="Name"/> changes. Immutable identifier never raises it and ignores subscriptions: it could be
+		/// shared by all models (e.g. name of CLR type), so subscribers would stay in memory till the end of process.
+		/// </summary>
+		internal event Action<string>? OnChange
+		{
+			add
+			{
+				if (!Immutable)
+					_onChange += value;
+			}
+			remove
+			{
+				if (!Immutable)
+					_onChange -= value;
+			}
+		}
 	}
 }
