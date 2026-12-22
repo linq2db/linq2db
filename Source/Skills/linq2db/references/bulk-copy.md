@@ -12,8 +12,8 @@ data) or a bulk insert is slow.
   HANA and Sybase ASE default to `MultipleRows`: ask for `ProviderSpecific` explicitly for large loads there. SQLite,
   Firebird, Access and SQL CE have no native API: `ProviderSpecific` falls back to `MultipleRows`.
 - Identity columns are skipped and the database generates them; `KeepIdentity = true` writes the values you supply.
-  It throws with `RowByRow`, on Firebird and Access in every mode, on SAP HANA with `MultipleRows` (its default), and
-  on Informix with `MultipleRows` or inside a transaction.
+  It throws with `RowByRow`, on Firebird and Access in every mode, on SAP HANA with `MultipleRows` (its default) or
+  over ODBC, and on Informix with `MultipleRows`, inside a transaction or over the SQLI client (no bulk API).
   The objects are not updated with generated keys: read them back or use `InsertWithOutput` for small sets.
 - Leave `MaxBatchSize` unset unless you measured a reason: `0` does not mean one batch (PostgreSQL `COPY` then
   restarts every 10 rows). `BulkCopyTimeout`, `NotifyAfter` + `RowsCopiedCallback` for progress; `TableName` /
