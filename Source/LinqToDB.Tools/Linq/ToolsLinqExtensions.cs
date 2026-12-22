@@ -46,7 +46,7 @@ namespace LinqToDB.Tools.Linq
 		/// namespace declaration, or call <c>ToolsLinqExtensions.WhereIf(...)</c> explicitly.
 		/// </remarks>
 		[Pure]
-		public static IQueryable<T> WhereIf<T>(this IQueryable<T> source, bool condition, Expression<Func<T, bool>> predicate)
+		public static IQueryable<T> WhereIf<T>(this IQueryable<T> source, bool condition, Expression<Func<T,bool>> predicate)
 		{
 			ArgumentNullException.ThrowIfNull(source);
 			ArgumentNullException.ThrowIfNull(predicate);
@@ -102,10 +102,10 @@ namespace LinqToDB.Tools.Linq
 		/// <see cref="ArgumentException.ParamName"/> is <c>"projection"</c>.
 		/// </exception>
 		[Pure]
-		public static IQueryable<TResult> SelectColumns<T, TResult>(
-			this IQueryable<T>           source,
-			Expression<Func<T, TResult>> projection,
-			IEnumerable<string>?         columns)
+		public static IQueryable<TResult> SelectColumns<T,TResult>(
+			this IQueryable<T>          source,
+			Expression<Func<T,TResult>> projection,
+			IEnumerable<string>?        columns)
 		{
 			return SelectColumns(source, projection, columns, StringComparer.Ordinal);
 		}
@@ -167,11 +167,11 @@ namespace LinqToDB.Tools.Linq
 		/// <see cref="ArgumentException.ParamName"/> is <c>"projection"</c>.
 		/// </exception>
 		[Pure]
-		public static IQueryable<TResult> SelectColumns<T, TResult>(
-			this IQueryable<T>           source,
-			Expression<Func<T, TResult>> projection,
-			IEnumerable<string>?         columns,
-			IEqualityComparer<string>    comparer)
+		public static IQueryable<TResult> SelectColumns<T,TResult>(
+			this IQueryable<T>          source,
+			Expression<Func<T,TResult>> projection,
+			IEnumerable<string>?        columns,
+			IEqualityComparer<string>   comparer)
 		{
 			ArgumentNullException.ThrowIfNull(source);
 			ArgumentNullException.ThrowIfNull(projection);
@@ -274,10 +274,10 @@ namespace LinqToDB.Tools.Linq
 		/// <see cref="ArgumentException.ParamName"/> is <c>"source"</c>.
 		/// </exception>
 		[Pure]
-		public static IOrderedQueryable<T> OrderByColumns<T, TKey>(
+		public static IOrderedQueryable<T> OrderByColumns<T,TKey>(
 			this IQueryable<T>          source,
 			IEnumerable<OrderByColumn>? order,
-			Expression<Func<T, TKey>>   thenBy)
+			Expression<Func<T,TKey>>    thenBy)
 		{
 			return OrderByColumns(source, order, thenBy, StringComparer.Ordinal);
 		}
@@ -322,10 +322,10 @@ namespace LinqToDB.Tools.Linq
 		/// <see cref="ArgumentException.ParamName"/> is <c>"source"</c>.
 		/// </exception>
 		[Pure]
-		public static IOrderedQueryable<T> OrderByColumns<T, TKey>(
+		public static IOrderedQueryable<T> OrderByColumns<T,TKey>(
 			this IQueryable<T>          source,
 			IEnumerable<OrderByColumn>? order,
-			Expression<Func<T, TKey>>   thenBy,
+			Expression<Func<T,TKey>>    thenBy,
 			IEqualityComparer<string>   comparer)
 		{
 			ArgumentNullException.ThrowIfNull(source);
@@ -438,7 +438,7 @@ namespace LinqToDB.Tools.Linq
 		/// </summary>
 		sealed class MemberSelection
 		{
-			public readonly Dictionary<string, MemberSelection?> Members = new(StringComparer.Ordinal);
+			public readonly Dictionary<string,MemberSelection?> Members = new(StringComparer.Ordinal);
 		}
 
 		/// <summary>

@@ -159,7 +159,7 @@ namespace Tests.Tools
 			return ToolsLinqOrderLine.Data.Where(l => l.OrderId == orderId).Sum(l => l.Qty * l.Price);
 		}
 
-		static readonly Expression<Func<ToolsLinqOrder, OrderDto>> OrderProjection = o => new OrderDto
+		static readonly Expression<Func<ToolsLinqOrder,OrderDto>> OrderProjection = o => new OrderDto
 		{
 			Id       = o.Id,
 			Code     = o.Code,
@@ -716,7 +716,7 @@ namespace Tests.Tools
 
 			// The projection is typed as a base class; Code is a member of the derived class only.
 			var rows = tables.Orders
-				.SelectColumns<ToolsLinqOrder, BaseOrderDto>(o => new DerivedOrderDto { Id = o.Id, Name = o.Code, Code = o.Code }, ["Id", "Code"])
+				.SelectColumns<ToolsLinqOrder,BaseOrderDto>(o => new DerivedOrderDto { Id = o.Id, Name = o.Code, Code = o.Code }, ["Id", "Code"])
 				.OrderByColumns(Order(("Code", true)), d => d.Id)
 				.Skip(2)
 				.Take(4)
