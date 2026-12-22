@@ -1,0 +1,26 @@
+<Project>
+
+	<!--
+	SQL Server Compact for the tests, from its NuGet package (no build assets, so files are copied by hand).
+	The natives' private Microsoft.VC90.CRT folder is left out on purpose: SQL CE checks that CRT's signature,
+	which fails intermittently, and loads the WinSxS-serviced CRT either way.
+	-->
+	<ItemGroup>
+		<PackageReference Include="Microsoft.SqlServer.Compact" GeneratePathProperty="true" ExcludeAssets="all" NoWarn="NU1701" />
+
+		<None Include="$(PkgMicrosoft_SqlServer_Compact)\lib\net40\System.Data.SqlServerCe.dll" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+
+		<SqlCeNatives64 Include="$(PkgMicrosoft_SqlServer_Compact)\NativeBinaries\amd64\*.dll" />
+		<SqlCeNatives86 Include="$(PkgMicrosoft_SqlServer_Compact)\NativeBinaries\x86\*.dll" />
+		<None Include="@(SqlCeNatives64)" Link="amd64\%(FileName)%(Extension)" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+		<None Include="@(SqlCeNatives86)" Link="x86\%(FileName)%(Extension)"   CopyToOutputDirectory="PreserveNewest" Visible="false" />
+	</ItemGroup>
+
+	<Target Name="CheckSqlCeRuntime" BeforeTargets="AssignTargetPaths">
+		<Error Condition=" !Exists('$(PkgMicrosoft_SqlServer_Compact)\lib\net40\System.Data.SqlServerCe.dll') " Text="SQL CE assembly not found at '$(PkgMicrosoft_SqlServer_Compact)\lib\net40\System.Data.SqlServerCe.dll' - restore Microsoft.SqlServer.Compact." />
+		<Error Condition=" '@(SqlCeNatives64)' == '' " Text="SQL CE amd64 natives not found under '$(PkgMicrosoft_SqlServer_Compact)\NativeBinaries\amd64' - restore Microsoft.SqlServer.Compact." />
+		<Error Condition=" '@(SqlCeNatives86)' == '' " Text="SQL CE x86 natives not found under '$(PkgMicrosoft_SqlServer_Compact)\NativeBinaries\x86' - restore Microsoft.SqlServer.Compact." />
+		<Error Condition=" '@(SqlCeNatives64->WithMetadataValue('Filename', 'msvcr90'))@(SqlCeNatives86->WithMetadataValue('Filename', 'msvcr90'))' != '' " Text="SQL CE natives must not include msvcr90.dll: SQL CE would check its signature (see SqlCe.Runtime.props)." />
+	</Target>
+
+</Project>

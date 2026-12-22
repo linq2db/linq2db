@@ -193,7 +193,7 @@ steps:
   inputs:
     filePath: '$(System.DefaultWorkingDirectory)/scripts/ramdisk.ps1'
     workingDirectory: '$(System.DefaultWorkingDirectory)/scripts'
-  condition: and(variables.title, eq(variables.psscript_global, 'sqlce.ps1'), eq(variables.use_ramdisk, 'true'), succeeded())
+  condition: and(variables.title, eq(variables.config, 'sqlce'), eq(variables.use_ramdisk, 'true'), succeeded())
   displayName: 'Mount RAM disk (opt-in)'
 
 # One block per TFM, run in list order. $(arch) is resolved per matrix leg in test-jobs.yml, so the

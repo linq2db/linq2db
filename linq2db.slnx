@@ -115,7 +115,6 @@
     <File Path="Build/Azure/scripts/pgsql1.sh" />
     <File Path="Build/Azure/scripts/pgsql2.sh" />
     <File Path="Build/Azure/scripts/ramdisk.ps1" />
-    <File Path="Build/Azure/scripts/sqlce.ps1" />
     <File Path="Build/Azure/scripts/sqlserver.2005.cmd" />
     <File Path="Build/Azure/scripts/sqlserver.2008.cmd" />
     <File Path="Build/Azure/scripts/sqlserver.2012.cmd" />

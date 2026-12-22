@@ -170,8 +170,7 @@ public class TestsInitialization
 		//LinqToDB.Common.Configuration.OptimizeForSequentialAccess = true;
 		//DbCommandProcessorExtensions.Instance = new SequentialAccessCommandProcessor();
 
-		// netcoreapp2.1 adds DbProviderFactories support, but providers should be registered by application itself
-		// this code allows to load assembly using factory without adding explicit reference to project
+		// SQL CE comes from the test output (SqlCe.Runtime.props); on .NET its DbProviderFactories entry is registered here
 		RegisterSqlCEFactory();
 
 		// enable ora11 protocol with v23 client
@@ -262,18 +261,36 @@ public class TestsInitialization
 
 	private void RegisterSqlCEFactory()
 	{
-#if !NETFRAMEWORK
+		if (!TestConfiguration.UserProviders.Contains(LinqToDB.ProviderName.SqlCe))
+			return;
+
+		// SQL CE's natives bind the WinSxS VC90 CRT (no private copy is deployed, see SqlCe.Runtime.props);
+		// logged so a native-load failure on CI shows whether the runner has it
 		try
 		{
-			// default install pathes. Hardcoded for now as hardly anyone will need other location in near future
-			var pathx64 = @"c:\Program Files\Microsoft SQL Server Compact Edition\v4.0\Private\System.Data.SqlServerCe.dll";
-			var pathx86 = @"c:\Program Files (x86)\Microsoft SQL Server Compact Edition\v4.0\Private\System.Data.SqlServerCe.dll";
-			var path = IntPtr.Size == 4 ? pathx86 : pathx64;
-			var assembly = Assembly.LoadFrom(path);
-			DbProviderFactories.RegisterFactory("System.Data.SqlServerCe.4.0", assembly.GetType("System.Data.SqlServerCe.SqlCeProviderFactory")!);
+			var arch     = Environment.Is64BitProcess ? "amd64" : "x86";
+			var winSxS   = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "WinSxS");
+			var versions = Directory.Exists(winSxS)
+				? Directory
+					.GetDirectories(winSxS, $"{arch}_microsoft.vc90.crt_*")
+					.Select(d => Path.GetFileName(d).Split('_')[3])
+					.ToArray()
+				: [];
+
+			TestContext.Progress.WriteLine($"[sqlce] WinSxS vc90.crt {arch}: {(versions.Length == 0 ? "none" : string.Join(", ", versions))}");
 		}
-		catch { }
+		catch (Exception ex)
+		{
+			TestContext.Progress.WriteLine($"[sqlce] WinSxS listing failed: {ex.Message}");
+		}
+
+#if !NETFRAMEWORK
+		var assembly = Assembly.LoadFrom(Path.Combine(Path.GetDirectoryName(typeof(TestsInitialization).Assembly.Location)!, "System.Data.SqlServerCe.dll"));
+		DbProviderFactories.RegisterFactory("System.Data.SqlServerCe.4.0", assembly.GetType("System.Data.SqlServerCe.SqlCeProviderFactory", true)!);
 #endif
+
+		var location = LinqToDB.Internal.DataProvider.SqlCe.SqlCeProviderAdapter.GetInstance().ConnectionType.Assembly.Location;
+		TestContext.Progress.WriteLine($"[sqlce] System.Data.SqlServerCe: {location} {FileVersionInfo.GetVersionInfo(location).FileVersion}");
 	}
 
 	// Route SQLite/DuckDB CI runs to in-memory databases (connection strings in Build/Azure/*/sqlite.json
