@@ -23,7 +23,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		protected override BuildSequenceResult BuildMethodCall(ExpressionBuilder builder, MethodCallExpression methodCall, BuildInfo buildInfo)
 		{
-			var buildResult = builder.TryBuildSequence(new BuildInfo(buildInfo, methodCall.Arguments[0]));
+			var buildResult = builder.TryBuildSequence(new BuildInfo(buildInfo, methodCall.Arguments[0]) { IsExistenceTest = buildInfo.IsExistenceTest });
 			if (buildResult.BuildContext == null)
 				return buildResult;
 			var sequence = buildResult.BuildContext;
@@ -81,8 +81,9 @@ namespace LinqToDB.Internal.Linq.Builder
 					// An eager-loaded collection is read by its keys, so they are DISTINCT columns too.
 					var columnRow = builder.BuildEagerLoadKeys(outerSubqueryContext, keyedRow ?? sqlExpr);
 
-					// DISTINCT over the columns a client-side value reads is not DISTINCT over the value.
-					if (FindClientValue(builder, subQueryContext.SelectQuery, columnRow) is { } clientValue)
+					// DISTINCT over the columns a client-side value reads is not DISTINCT over the value. Whether a row exists
+					// is the same over either.
+					if (!buildInfo.IsExistenceTest && FindClientValue(builder, subQueryContext.SelectQuery, columnRow) is { } clientValue)
 						return BuildSequenceResult.Error(new SqlErrorExpression(clientValue, ErrorHelper.Error_Distinct_ClientValue, clientValue.Type, true));
 				}
 
@@ -267,8 +268,18 @@ namespace LinqToDB.Internal.Linq.Builder
 						return null;
 					}
 
-					return WalkTest(builder, conditional.Test, rowColumns)
-						?? WalkRow(builder, conditional.IfTrue,  rowColumns, collect)
+					if (WalkTest(builder, conditional.Test, rowColumns) is { } inTest)
+						return inTest;
+
+					// A test left to the client hides which branch a row takes, so a column of a branch is compared where
+					// the value does not read it.
+					if (!IsSqlTest(conditional.Test)
+						&& (FindOutsideRow(conditional.IfTrue, rowColumns, collect) ?? FindOutsideRow(conditional.IfFalse, rowColumns, collect)) != null)
+					{
+						return conditional;
+					}
+
+					return WalkRow(builder, conditional.IfTrue,  rowColumns, collect)
 						?? WalkRow(builder, conditional.IfFalse, rowColumns, collect);
 				}
 

@@ -1933,10 +1933,62 @@ namespace Tests.Linq
 				.Distinct()
 				.Count());
 
+			// So does such a column in a branch that a client-side test chooses.
+			AssertNotConverted(() => db.Child
+				.Select(c => new { c.ParentID, V = IsOdd(c.ParentID) ? 0 : c.ChildID })
+				.Distinct()
+				.ToList());
+
+			AssertNotConverted(() => db.Child
+				.Select(c => new { c.ParentID, V = IsOdd(c.ParentID) ? (int?)null : c.ChildID })
+				.Distinct()
+				.Count());
+
 			AssertQuery(
 				db.Child
 					.Select(c => new { c.ParentID, V = c.ParentID > 3 && IsOdd(c.ParentID) ? 1 : 2 })
 					.Distinct());
+
+			AssertQuery(
+				db.Child
+					.Select(c => new { c.ParentID, V = IsOdd(c.ParentID) ? 0 : c.ParentID })
+					.Distinct());
+
+			AssertQuery(
+				db.Child
+					.Select(c => new { c.ParentID, V = c.ParentID > 2 ? 0 : c.ChildID })
+					.Distinct());
+		}
+
+		// Distinct does not change whether a row exists, so Any and All do not need its row.
+		[Test]
+		public void DistinctOfClientValueUnderAnyAll([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			db.Child
+				.Select(c => new { c.ParentID, N = Twice(c.ChildID) })
+				.Distinct()
+				.Any()
+				.ShouldBeTrue();
+
+			db.Child
+				.Select(c => new { c.ParentID, N = Twice(c.ChildID) })
+				.Distinct()
+				.Any(x => x.ParentID > 3)
+				.ShouldBe(Child.Any(c => c.ParentID > 3));
+
+			db.Child
+				.Select(c => new { c.ParentID, N = Twice(c.ChildID) })
+				.Distinct()
+				.All(x => x.ParentID > 0)
+				.ShouldBe(Child.All(c => c.ParentID > 0));
+
+			db.Child
+				.Select(c => new { c.ParentID, N = Twice(c.ChildID) })
+				.Distinct()
+				.Any(x => x.ParentID > 1000)
+				.ShouldBeFalse();
 		}
 
 		sealed record Bucket(int Value);

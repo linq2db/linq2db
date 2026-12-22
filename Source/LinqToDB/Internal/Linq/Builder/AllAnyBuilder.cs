@@ -22,6 +22,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			{
 				/*CopyTable = true,*/
 				CreateSubQuery = true,
+				IsExistenceTest = true,
 				SourceCardinality = SourceCardinality.Unknown,
 				SelectQuery = new SelectQuery(),
 			};
