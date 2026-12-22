@@ -472,7 +472,11 @@ namespace Tests.Linq
 			var qn = q.Where(v => v.OrderID1 == null);
 #pragma warning restore CS0472
 			qw.ToArray();
-			Assert.That(qw.GetTableSource().Joins, Has.Count.EqualTo(1), "LEFT join rejected by the where condition becomes INNER and absorbs the duplicate join");
+			qw
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(1, "LEFT join rejected by the where condition becomes INNER and absorbs the duplicate join");
 
 			qn.ToArray();
 			qn

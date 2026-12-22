@@ -798,7 +798,9 @@ namespace Tests.Linq
 			entity
 				.GetTableSource()
 				.Joins
-				.ShouldAllBe(j => j.JoinType == JoinType.Inner);
+				.ShouldHaveSingleItem()
+				.JoinType
+				.ShouldBe(JoinType.Inner);
 
 			var value =
 				from p in db.Parent
@@ -814,7 +816,9 @@ namespace Tests.Linq
 			value
 				.GetTableSource()
 				.Joins
-				.ShouldAllBe(j => j.JoinType == JoinType.Inner);
+				.ShouldHaveSingleItem()
+				.JoinType
+				.ShouldBe(JoinType.Inner);
 
 			// the check comes before a comparison on the same source
 			var checkThenComparison =
@@ -830,7 +834,9 @@ namespace Tests.Linq
 			checkThenComparison
 				.GetTableSource()
 				.Joins
-				.ShouldAllBe(j => j.JoinType == JoinType.Inner);
+				.ShouldHaveSingleItem()
+				.JoinType
+				.ShouldBe(JoinType.Inner);
 
 			// an `IS NOT NULL` over another source comes before a comparison on the left-joined one
 			var otherSourceFirst =
@@ -846,7 +852,9 @@ namespace Tests.Linq
 			otherSourceFirst
 				.GetTableSource()
 				.Joins
-				.ShouldAllBe(j => j.JoinType == JoinType.Inner);
+				.ShouldHaveSingleItem()
+				.JoinType
+				.ShouldBe(JoinType.Inner);
 
 			var inNextJoin =
 				from p in db.Parent
@@ -862,7 +870,8 @@ namespace Tests.Linq
 			inNextJoin
 				.GetTableSource()
 				.Joins
-				.ShouldAllBe(j => j.JoinType == JoinType.Inner);
+				.Select(j => j.JoinType)
+				.ShouldBe(new[] { JoinType.Inner, JoinType.Inner });
 
 			var derivedTable =
 				from p in db.Parent
@@ -879,7 +888,9 @@ namespace Tests.Linq
 			derivedTable
 				.GetTableSource()
 				.Joins
-				.ShouldAllBe(j => j.JoinType == JoinType.Inner);
+				.ShouldHaveSingleItem()
+				.JoinType
+				.ShouldBe(JoinType.Inner);
 
 			var nullableColumn =
 				from c in db.Child
@@ -894,7 +905,9 @@ namespace Tests.Linq
 			nullableColumn
 				.GetTableSource()
 				.Joins
-				.ShouldAllBe(j => j.JoinType == JoinType.Inner);
+				.ShouldHaveSingleItem()
+				.JoinType
+				.ShouldBe(JoinType.Inner);
 		}
 
 		// The join type is decided in the shared optimizer, and no provider rewrites `IS NULL` / `IS NOT NULL`: SQLite is enough.

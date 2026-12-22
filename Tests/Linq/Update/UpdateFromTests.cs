@@ -553,6 +553,42 @@ namespace Tests.xUpdate
 			Assert.That(parentRecord.Value, Is.EqualTo(20));
 		}
 
+		// `c != null` turns the LEFT JOIN into an INNER one, and the UPDATE strategy follows the join type;
+		// a keyed copy of Parent, because a provider without UPDATE FROM correlates the target by its key
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6705")]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
+		public void UpdateThroughLeftJoinReplacedByNotNullCheck([DataSources(false)] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var parents = db.CreateLocalTable("ParentCopy", Parent.Select(p => new Model.Parent1 { ParentID = p.ParentID, Value1 = p.Value1 }));
+
+			var query =
+				from p in parents
+				from c in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+				where c != null
+				select p;
+
+			query
+				.Set(p => p.Value1, 1000)
+				.Update();
+
+			var expected = Parent
+				.Where(p => Child.Any(c => c.ParentID == p.ParentID))
+				.Select(p => p.ParentID)
+				.OrderBy(id => id)
+				.ToArray();
+
+			parents
+				.Where(p => p.Value1 == 1000)
+				.Select(p => p.ParentID)
+				.OrderBy(id => id)
+				.ToArray()
+				.ShouldBe(expected);
+		}
+
 		sealed class InsertFromWithConstantsTable
 		{
 			[PrimaryKey]
