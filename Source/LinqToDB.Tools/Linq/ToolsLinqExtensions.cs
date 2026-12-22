@@ -70,7 +70,8 @@ namespace LinqToDB.Tools.Linq
 		/// </param>
 		/// <param name="columns">
 		/// Names of the members to keep, or dot-separated paths into nested projections. Names are matched
-		/// case-sensitively (ordinal): <c>total</c> does not match <c>Total</c>. <see langword="null"/> or empty
+		/// case-sensitively (ordinal): <c>total</c> does not match <c>Total</c>; to match them otherwise, use the
+		/// overload that takes a <see cref="StringComparer"/>. <see langword="null"/> or empty
 		/// keeps the whole projection. Duplicates are ignored, and members keep their order in <paramref name="projection"/>.
 		/// Naming a nested projection keeps it whole; a member whose value is not a nested projection cannot be entered by a path.
 		/// </param>
@@ -106,8 +107,75 @@ namespace LinqToDB.Tools.Linq
 			Expression<Func<T, TResult>> projection,
 			IEnumerable<string>?         columns)
 		{
+			return SelectColumns(source, projection, columns, StringComparer.Ordinal);
+		}
+
+		/// <summary>
+		/// Projects each element like <see cref="Queryable.Select{TSource, TResult}(IQueryable{TSource}, Expression{Func{TSource, TResult}})"/>,
+		/// keeping only the members of <paramref name="projection"/> named in <paramref name="columns"/>, matched by
+		/// <paramref name="comparer"/>.
+		/// Columns, joins and subqueries needed only by the other members are not part of the generated SQL.
+		/// </summary>
+		/// <typeparam name="T">Source element type.</typeparam>
+		/// <typeparam name="TResult">Projection type.</typeparam>
+		/// <param name="source">Source query.</param>
+		/// <param name="projection">
+		/// Projection whose members are the columns a client may request. Its body must be an object initializer with a
+		/// parameterless constructor (<c>new Dto { A = ..., B = ... }</c>) or an anonymous type (<c>new { o.A, o.B }</c>);
+		/// a member whose value is such an initializer is a nested projection, addressed by a dot-separated path
+		/// (<c>Customer.Name</c>).
+		/// </param>
+		/// <param name="columns">
+		/// Names of the members to keep, or dot-separated paths into nested projections. <see langword="null"/> or empty
+		/// keeps the whole projection. Duplicates (under <paramref name="comparer"/>) are ignored, and members keep their
+		/// order in <paramref name="projection"/>. Naming a nested projection keeps it whole; a member whose value is not
+		/// a nested projection cannot be entered by a path.
+		/// </param>
+		/// <param name="comparer">
+		/// Compares each name, or each segment of a path, with the member names of the projection, for example
+		/// <see cref="StringComparer.OrdinalIgnoreCase"/> or <see cref="StringComparer.Create(CultureInfo, bool)"/> for a culture. A name
+		/// must match exactly one member; a name that matches several (<c>Total</c> and <c>total</c> under
+		/// <see cref="StringComparer.OrdinalIgnoreCase"/>) is an error, never resolved to one of them. Matched names are
+		/// replaced by the member names, so names that differ only as the comparer allows give the same query and
+		/// share one compiled query.
+		/// </param>
+		/// <returns>Query that returns <typeparamref name="TResult"/> with only the requested members set.</returns>
+		/// <remarks>
+		/// <para>
+		/// A member that is not requested is not assigned (class) or is set to <see langword="default"/> (anonymous type).
+		/// After <c>SelectColumns</c>, refer only to requested members. linq2db cannot translate a query that uses an
+		/// unassigned class member; an unrequested member of an anonymous type equals <see langword="default"/>, so a
+		/// filter or sort on it silently gives a wrong result. This includes the <c>thenBy</c> key of
+		/// <see cref="OrderByColumns{T, TKey}(IQueryable{T}, IEnumerable{OrderByColumn}?, Expression{Func{T, TKey}}, StringComparer)"/>:
+		/// add the row key to a non-empty <paramref name="columns"/> list. Filter by members that may not be requested
+		/// before <c>SelectColumns</c>, on the source entity.
+		/// </para>
+		/// <para>
+		/// Every distinct set of columns is a separate compiled query. All sets of one query share one query cache
+		/// bucket, which holds at most 16 compiled queries (the bucket capacity of linq2db's query cache). With more
+		/// than 16 sets in active use, cached queries are evicted and requests recompile even when
+		/// every set is legitimate. Bound the number of sets clients can produce (for example, offer a few column
+		/// presets), and rate-limit requests if clients can vary columns freely.
+		/// </para>
+		/// </remarks>
+		/// <exception cref="ArgumentException">
+		/// <paramref name="columns"/> names a member that is not in <paramref name="projection"/>, names a member
+		/// ambiguously under <paramref name="comparer"/>, enters a member that is not a nested projection, contains
+		/// <see langword="null"/>, or exceeds the size limits (256 names, 256 characters, 5 path segments) —
+		/// <see cref="ArgumentException.ParamName"/> is <c>"columns"</c>;
+		/// or the body of <paramref name="projection"/> has an unsupported form —
+		/// <see cref="ArgumentException.ParamName"/> is <c>"projection"</c>.
+		/// </exception>
+		[Pure]
+		public static IQueryable<TResult> SelectColumns<T, TResult>(
+			this IQueryable<T>           source,
+			Expression<Func<T, TResult>> projection,
+			IEnumerable<string>?         columns,
+			StringComparer               comparer)
+		{
 			ArgumentNullException.ThrowIfNull(source);
 			ArgumentNullException.ThrowIfNull(projection);
+			ArgumentNullException.ThrowIfNull(comparer);
 
 			var members = GetMembers(projection.Body)
 				?? throw new ArgumentException(
@@ -135,14 +203,18 @@ namespace LinqToDB.Tools.Linq
 
 				for (var i = 0; i < path.Length; i++)
 				{
-					var member = FindMember(current, path[i])
+					var member = FindMember(current, path[i], comparer, nameof(columns), index)
 						?? throw new ArgumentException(
 							string.Create(CultureInfo.InvariantCulture, $"columns[{index}] is not a member of the projection."),
 							nameof(columns));
 
+					// The selection is keyed by the member's own name, so names that differ only as the comparer
+					// allows produce the same projection.
+					var name = member.Member.Name;
+
 					if (i == path.Length - 1)
 					{
-						level?.Members[path[i]] = null;
+						level?.Members[name] = null;
 						break;
 					}
 
@@ -154,8 +226,8 @@ namespace LinqToDB.Tools.Linq
 					// A member already requested whole stays whole; the rest of the path is only validated.
 					if (level != null)
 					{
-						if (!level.Members.TryGetValue(path[i], out var next))
-							level.Members[path[i]] = next = new MemberSelection();
+						if (!level.Members.TryGetValue(name, out var next))
+							level.Members[name] = next = new MemberSelection();
 
 						level = next;
 					}
@@ -180,7 +252,8 @@ namespace LinqToDB.Tools.Linq
 		/// <param name="source">Query whose last call is <c>SelectColumns</c> or <c>Select</c>.</param>
 		/// <param name="order">
 		/// Sort items, applied in order. Each name must be a selected scalar member of the projection, or a dot-separated
-		/// path to one in a nested projection. Names are matched case-sensitively (ordinal).
+		/// path to one in a nested projection. Names are matched case-sensitively (ordinal); to match them otherwise,
+		/// use the overload that takes a <see cref="StringComparer"/>.
 		/// <see langword="null"/> or empty sorts by <paramref name="thenBy"/> only.
 		/// </param>
 		/// <param name="thenBy">
@@ -206,8 +279,58 @@ namespace LinqToDB.Tools.Linq
 			IEnumerable<OrderByColumn>? order,
 			Expression<Func<T, TKey>>   thenBy)
 		{
+			return OrderByColumns(source, order, thenBy, StringComparer.Ordinal);
+		}
+
+		/// <summary>
+		/// Sorts the result of <see cref="SelectColumns{T, TResult}(IQueryable{T}, Expression{Func{T, TResult}}, IEnumerable{string}?, StringComparer)"/>
+		/// (or of a <c>Select</c> with an object initializer or an anonymous type) by the requested columns, matched by
+		/// <paramref name="comparer"/>, then by <paramref name="thenBy"/>.
+		/// </summary>
+		/// <typeparam name="T">Projection type.</typeparam>
+		/// <typeparam name="TKey">Type of the <paramref name="thenBy"/> key.</typeparam>
+		/// <param name="source">Query whose last call is <c>SelectColumns</c> or <c>Select</c>.</param>
+		/// <param name="order">
+		/// Sort items, applied in order. Each name must be a selected scalar member of the projection, or a dot-separated
+		/// path to one in a nested projection. <see langword="null"/> or empty sorts by <paramref name="thenBy"/> only.
+		/// </param>
+		/// <param name="thenBy">
+		/// Final key that makes the order deterministic, typically the row key, so that paging with <c>Skip</c>/<c>Take</c>
+		/// is stable. It must be a selected member: see the remarks of <c>SelectColumns</c>.
+		/// </param>
+		/// <param name="comparer">
+		/// Compares each name, or each segment of a path, with the names of the selected members, for example
+		/// <see cref="StringComparer.OrdinalIgnoreCase"/> or <see cref="StringComparer.Create(CultureInfo, bool)"/> for a culture. Pass the
+		/// comparer given to <c>SelectColumns</c>, so that a column a client can select can also be sorted by the same
+		/// name. A name must match exactly one selected member; a name that matches several (<c>Total</c> and
+		/// <c>total</c> under <see cref="StringComparer.OrdinalIgnoreCase"/>) is an error, never resolved to one of them.
+		/// The sort key refers to the matched member, so names that differ only as the comparer allows give the same
+		/// query and share one compiled query.
+		/// </param>
+		/// <returns>Ordered query.</returns>
+		/// <remarks>
+		/// Every distinct order (its columns and directions) is a separate compiled query. Orders with the same number of
+		/// items, directions and key types share one query cache bucket of at most 16 compiled queries, together with the
+		/// column sets of the projection; see the remarks of <c>SelectColumns</c>.
+		/// </remarks>
+		/// <exception cref="ArgumentException">
+		/// <paramref name="order"/> names a member that is not selected or not scalar, names a selected member
+		/// ambiguously under <paramref name="comparer"/>, contains <see langword="null"/> or a <see langword="null"/>
+		/// name, or exceeds the size limits (8 items, 256 characters, 5 path segments) —
+		/// <see cref="ArgumentException.ParamName"/> is <c>"order"</c>;
+		/// or the last call of <paramref name="source"/> is not a supported <c>Select</c> —
+		/// <see cref="ArgumentException.ParamName"/> is <c>"source"</c>.
+		/// </exception>
+		[Pure]
+		public static IOrderedQueryable<T> OrderByColumns<T, TKey>(
+			this IQueryable<T>          source,
+			IEnumerable<OrderByColumn>? order,
+			Expression<Func<T, TKey>>   thenBy,
+			StringComparer              comparer)
+		{
 			ArgumentNullException.ThrowIfNull(source);
 			ArgumentNullException.ThrowIfNull(thenBy);
+			ArgumentNullException.ThrowIfNull(comparer);
 
 			// The selected columns are the members the selector of the last Select assigns.
 			var members =
@@ -253,7 +376,7 @@ namespace LinqToDB.Tools.Linq
 
 					for (var i = 0; i < path.Length; i++)
 					{
-						var member = FindMember(current, path[i])
+						var member = FindMember(current, path[i], comparer, nameof(order), index)
 							?? throw new ArgumentException(
 								string.Create(CultureInfo.InvariantCulture, $"order[{index}] is not a selected column."),
 								nameof(order));
@@ -364,13 +487,41 @@ namespace LinqToDB.Tools.Linq
 			return null;
 		}
 
-		static ProjectionMember? FindMember(List<ProjectionMember> members, string name)
+		/// <summary>
+		/// Returns the member whose name <paramref name="comparer"/> equates with <paramref name="name"/>, or
+		/// <see langword="null"/> when there is none. Throws when several members match: the request is ambiguous and
+		/// picking one would depend on the declaration order.
+		/// </summary>
+		static ProjectionMember? FindMember(List<ProjectionMember> members, string name, StringComparer comparer, string parameterName, int index)
 		{
-			foreach (var member in members)
-				if (string.Equals(member.Member.Name, name, StringComparison.Ordinal))
-					return member;
+			ProjectionMember? found      = null;
+			List<string>?     candidates = null;
 
-			return null;
+			foreach (var member in members)
+			{
+				if (!comparer.Equals(member.Member.Name, name))
+					continue;
+
+				if (found == null)
+				{
+					found = member;
+				}
+				else
+				{
+					candidates ??= [found.Value.Member.Name];
+					candidates.Add(member.Member.Name);
+				}
+			}
+
+			if (candidates != null)
+			{
+				// The candidates are member names of the projection, not client text.
+				throw new ArgumentException(
+					string.Create(CultureInfo.InvariantCulture, $"{parameterName}[{index}] matches several members: {string.Join(", ", candidates)}."),
+					parameterName);
+			}
+
+			return found;
 		}
 
 		static string[] SplitPath(string? name, string parameterName, int index)

@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
+using System.Linq.Expressions;
 
 using LinqToDB;
 using LinqToDB.Data;
@@ -157,18 +159,23 @@ namespace Tests.Tools
 			return ToolsLinqOrderLine.Data.Where(l => l.OrderId == orderId).Sum(l => l.Qty * l.Price);
 		}
 
+		static readonly Expression<Func<ToolsLinqOrder, OrderDto>> OrderProjection = o => new OrderDto
+		{
+			Id       = o.Id,
+			Code     = o.Code,
+			Customer = o.Customer!.Name,
+			Total    = o.Lines.Sum(l => l.Qty * l.Price),
+			Info     = new CustomerInfo { Name = o.Customer!.Name, Secret = o.Customer!.Secret },
+		};
+
 		static IQueryable<OrderDto> SelectOrders(IQueryable<ToolsLinqOrder> orders, IEnumerable<string>? columns)
 		{
-			return orders.SelectColumns(
-				o => new OrderDto
-				{
-					Id       = o.Id,
-					Code     = o.Code,
-					Customer = o.Customer!.Name,
-					Total    = o.Lines.Sum(l => l.Qty * l.Price),
-					Info     = new CustomerInfo { Name = o.Customer!.Name, Secret = o.Customer!.Secret },
-				},
-				columns);
+			return orders.SelectColumns(OrderProjection, columns);
+		}
+
+		static IQueryable<OrderDto> SelectOrders(IQueryable<ToolsLinqOrder> orders, IEnumerable<string>? columns, StringComparer comparer)
+		{
+			return orders.SelectColumns(OrderProjection, columns, comparer);
 		}
 
 		static OrderByColumn[] Order(params (string Name, bool Descending)[] items)
@@ -796,6 +803,213 @@ namespace Tests.Tools
 			Assert.That(
 				() => orders.Select(o => o.Id).OrderByColumns(null, id => id),
 				Throws.ArgumentException.With.Property(nameof(ArgumentException.ParamName)).EqualTo("source"));
+		}
+
+		#endregion
+
+		#region Name comparer
+
+		[Test]
+		public void SelectColumnsIgnoreCase([DataSources] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var tables = new Tables(db);
+
+			var query = SelectOrders(tables.Orders, ["code", "ID", "info.NAME"], StringComparer.OrdinalIgnoreCase);
+			var sql   = query.ToSqlQuery().Sql;
+
+			sql.ShouldNotContain(nameof(ToolsLinqOrderLine), Case.Insensitive);
+			sql.ShouldNotContain(nameof(ToolsLinqCustomer.Secret), Case.Insensitive);
+
+			var rows = query.OrderBy(d => d.Id).ToArray();
+
+			rows.Length.ShouldBe(10);
+			rows[2].Id.ShouldBe(3);
+			rows[2].Code.ShouldBe("N03");
+			rows[2].Customer.ShouldBeNull();
+			rows[2].Total.ShouldBe(0);
+			rows[2].Info.ShouldNotBeNull();
+			rows[2].Info!.Name.ShouldBe("Alpha");
+			rows[2].Info!.Secret.ShouldBeNull();
+		}
+
+		[Test]
+		public void SelectColumnsOrdinalComparerSameAsDefault([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var tables = new Tables(db);
+
+			var expected = SelectOrders(tables.Orders, ["Code", "Id"]).ToSqlQuery().Sql;
+
+			SelectOrders(tables.Orders, ["Code", "Id"], StringComparer.Ordinal).ToSqlQuery().Sql.ShouldBe(expected);
+
+			// Ignore-case names resolve to the same members and give the same SQL.
+			SelectOrders(tables.Orders, ["code", "ID"], StringComparer.OrdinalIgnoreCase).ToSqlQuery().Sql.ShouldBe(expected);
+
+			Assert.That(
+				() => SelectOrders(tables.Orders, ["code"], StringComparer.Ordinal),
+				Throws.ArgumentException
+					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("columns")
+					.And.Message.Contains("columns[0] is not a member of the projection"));
+		}
+
+		[Test]
+		public void SelectColumnsCultureComparer()
+		{
+			var orders  = ToolsLinqOrder.Data.AsQueryable();
+			var turkish = StringComparer.Create(new CultureInfo("tr-TR"), true);
+
+			// In Turkish, the lower case of I is dotless ı, and i is the lower case of İ: "id" does not match "Id".
+			Assert.That(
+				() => orders.SelectColumns(o => new { o.Id, o.Code }, ["id"], turkish),
+				Throws.ArgumentException
+					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("columns")
+					.And.Message.Contains("columns[0] is not a member of the projection"));
+
+			var rows = orders.SelectColumns(o => new { o.Id, o.Code }, ["ıd"], turkish).ToArray();
+
+			rows[2].Id.ShouldBe(3);
+			rows[2].Code.ShouldBeNull();
+
+			// The same name under an invariant comparison does match.
+			orders.SelectColumns(o => new { o.Id, o.Code }, ["id"], StringComparer.OrdinalIgnoreCase).ToArray()[2].Id.ShouldBe(3);
+		}
+
+		[Test]
+		public void SelectColumnsAmbiguousName()
+		{
+			var orders = Array.Empty<ToolsLinqOrder>().AsQueryable();
+
+			Assert.That(
+				() => orders.SelectColumns(o => new { o.Id, Code = o.Code, code = o.Code + "x" }, ["Id", "CODE"], StringComparer.OrdinalIgnoreCase),
+				Throws.ArgumentException
+					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("columns")
+					.And.Message.Contains("columns[1] matches several members: Code, code"));
+
+			// A name that is exact under the comparer still needs a single match.
+			Assert.That(
+				() => orders.SelectColumns(o => new { o.Id, Code = o.Code, code = o.Code + "x" }, ["Code"], StringComparer.OrdinalIgnoreCase),
+				Throws.ArgumentException
+					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("columns")
+					.And.Message.Contains("columns[0] matches several members"));
+
+			// Under the ordinal comparer the names are distinct.
+			orders.SelectColumns(o => new { o.Id, Code = o.Code, code = o.Code + "x" }, ["code"], StringComparer.Ordinal);
+
+			// Unknown names keep their own error.
+			Assert.That(
+				() => SelectOrders(orders, ["Password"], StringComparer.OrdinalIgnoreCase),
+				Throws.ArgumentException
+					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("columns")
+					.And.Message.Contains("columns[0] is not a member of the projection"));
+
+			Assert.That(
+				() => orders.SelectColumns(o => new { o.Id }, ["Id"], null!),
+				Throws.ArgumentNullException.With.Property(nameof(ArgumentException.ParamName)).EqualTo("comparer"));
+		}
+
+		[Test]
+		public void OrderByColumnsIgnoreCase([DataSources] string context, [Values] bool descending)
+		{
+			using var db     = GetDataContext(context);
+			using var tables = new Tables(db);
+
+			var comparer = StringComparer.OrdinalIgnoreCase;
+
+			var rows = SelectOrders(tables.Orders, ["id", "TOTAL", "info.name"], comparer)
+				.OrderByColumns(Order(("total", descending)), d => d.Id, comparer)
+				.Skip(2)
+				.Take(4)
+				.ToArray();
+
+			var expected = ToolsLinqOrder.Data
+				.Select(o => new { o.Id, Total = ExpectedTotal(o.Id) })
+				.OrderBy(o => descending ? -o.Total : o.Total)
+				.ThenBy(o => o.Id)
+				.Skip(2)
+				.Take(4)
+				.Select(o => o.Id)
+				.ToArray();
+
+			rows.Select(r => r.Id).ToArray().ShouldBe(expected);
+			rows.Select(r => r.Total).ToArray().ShouldBe(expected.Select(ExpectedTotal).ToArray());
+
+			var byName = SelectOrders(tables.Orders, ["ID", "Info.Name"], comparer)
+				.OrderByColumns(Order(("INFO.NAME", true), ("iD", true)), d => d.Id, comparer)
+				.ToArray();
+
+			var expectedByName = ToolsLinqOrder.Data
+				.OrderByDescending(o => ToolsLinqCustomer.Data.Single(c => c.Id == o.CustomerId).Name, StringComparer.Ordinal)
+				.ThenByDescending(o => o.Id)
+				.Select(o => o.Id)
+				.ToArray();
+
+			byName.Select(r => r.Id).ToArray().ShouldBe(expectedByName);
+		}
+
+		[Test]
+		public void OrderByColumnsComparerUsesSelectedMembers()
+		{
+			var orders = Array.Empty<ToolsLinqOrder>().AsQueryable();
+
+			// The ordinal overload does not match another case.
+			Assert.That(
+				() => SelectOrders(orders, ["Id", "Total"]).OrderByColumns(Order(("total", false)), d => d.Id),
+				Throws.ArgumentException
+					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("order")
+					.And.Message.Contains("order[0] is not a selected column"));
+
+			// A column that is not selected stays unsortable under any comparer.
+			Assert.That(
+				() => SelectOrders(orders, ["Id", "Total"], StringComparer.OrdinalIgnoreCase)
+					.OrderByColumns(Order(("code", false)), d => d.Id, StringComparer.OrdinalIgnoreCase),
+				Throws.ArgumentException
+					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("order")
+					.And.Message.Contains("order[0] is not a selected column"));
+
+			// Both members selected: the name is ambiguous.
+			var both = orders.Select(o => new { o.Id, Code = o.Code, code = o.Code + "x" });
+
+			Assert.That(
+				() => both.OrderByColumns(Order(("Id", false), ("CODE", false)), d => d.Id, StringComparer.OrdinalIgnoreCase),
+				Throws.ArgumentException
+					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("order")
+					.And.Message.Contains("order[1] matches several members: Code, code"));
+
+			// Only one of them selected: the selected set is what the name is matched against, so it is not ambiguous.
+			var one = orders.SelectColumns(o => new { o.Id, Code = o.Code, code = o.Code + "x" }, ["Id", "Code"]);
+
+			one.OrderByColumns(Order(("CODE", false)), d => d.Id, StringComparer.OrdinalIgnoreCase);
+
+			Assert.That(
+				() => one.OrderByColumns(Order(("Id", false)), d => d.Id, null!),
+				Throws.ArgumentNullException.With.Property(nameof(ArgumentException.ParamName)).EqualTo("comparer"));
+		}
+
+		[Test, QueryCacheTest]
+		public void ComparerQueryCache([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var tables = new Tables(db);
+
+			var comparer = StringComparer.OrdinalIgnoreCase;
+
+			// A shape no other test uses: the query cache is shared, and the other cache tests count their own misses.
+			var query = SelectOrders(tables.Orders, ["Id", "Code", "Info.Name"])
+				.OrderByColumns(Order(("Info.Name", true)), d => d.Id)
+				.Take(3);
+
+			query.ToArray();
+
+			var missCount = query.GetCacheMissCount();
+
+			// Names that differ only in case resolve to the same members, so the query is the same.
+			SelectOrders(tables.Orders, ["id", "CODE", "info.name"], comparer)
+				.OrderByColumns(Order(("INFO.NAME", true)), d => d.Id, comparer)
+				.Take(3)
+				.ToArray();
+
+			query.GetCacheMissCount().ShouldBe(missCount);
 		}
 
 		#endregion
