@@ -536,7 +536,8 @@ namespace LinqToDB.Internal.Linq
 
 		/// <summary>
 		/// Walks the LINQ source chain from <paramref name="main"/> for up to 8 levels and
-		/// hashes each method/member identity.
+		/// hashes each method/member identity, plus the shape of a projecting selector
+		/// (see <see cref="AddProjectionShape"/>).
 		/// </summary>
 		static int ComputeChainHash(Expression main)
 		{
@@ -549,6 +550,10 @@ namespace LinqToDB.Internal.Linq
 				{
 					case MethodCallExpression mc:
 						hash.Add(mc.Method);
+
+						if (mc.Arguments.Count > 1 && mc.Arguments[1] is UnaryExpression { NodeType: ExpressionType.Quote, Operand: LambdaExpression selector })
+							AddProjectionShape(ref hash, selector.Body, 0);
+
 						current = mc.Arguments.Count > 0 ? mc.Arguments[0] : null;
 						break;
 
@@ -566,6 +571,60 @@ namespace LinqToDB.Internal.Linq
 			}
 
 			return hash.ToHashCode();
+		}
+
+		/// <summary>
+		/// Hashes the shape of a projection body: the members a member-init binds and the node
+		/// type of each constructor argument, descending into nested projections.
+		/// </summary>
+		/// <remarks>
+		/// Projections of one query into different member sets of one type share the method chain
+		/// and the result type: <c>new T { A = x.A }</c> and <c>new T { B = x.B }</c>, or an anonymous
+		/// type with the members left out set to <see langword="default"/>. Without their shape in the
+		/// key they all crowd one bucket. Queries that
+		/// <see cref="Query.Compare(IDataContext, IQueryExpressions, out IQueryExpressions)"/> treats as
+		/// equal have identical projection trees, so they still share a key.
+		/// </remarks>
+		static void AddProjectionShape(ref HashCode hash, Expression body, int depth)
+		{
+			const int MaxProjectionDepth = 3;
+
+			switch (body)
+			{
+				case MemberInitExpression memberInit:
+				{
+					var bindings = memberInit.Bindings;
+
+					for (var i = 0; i < bindings.Count; i++)
+					{
+						var binding = bindings[i];
+
+						hash.Add(binding.Member);
+
+						if (depth < MaxProjectionDepth && binding is MemberAssignment assignment)
+							AddProjectionShape(ref hash, assignment.Expression, depth + 1);
+					}
+
+					break;
+				}
+
+				case NewExpression newExpression:
+				{
+					var arguments = newExpression.Arguments;
+
+					for (var i = 0; i < arguments.Count; i++)
+					{
+						var argument = arguments[i];
+
+						hash.Add(argument.NodeType);
+
+						if (depth < MaxProjectionDepth)
+							AddProjectionShape(ref hash, argument, depth + 1);
+					}
+
+					break;
+				}
+			}
 		}
 
 		TimeSpan ResolveBaseTimeout(IDataContext dataContext)

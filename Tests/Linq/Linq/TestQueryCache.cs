@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Linq.Expressions;
@@ -651,9 +652,11 @@ namespace Tests.Linq
 				.ShouldBe(missCount);
 		}
 
-		// All shapes below share one query-cache bucket: the bucket key is built from the method
-		// chain (Table -> Select), which is the same for every member-init set.
-		static Expression<Func<ManyFields, ManyFields>> ColumnSetProjection(int mask)
+		// Each mask selects a subset of the six columns. With distinctMembers the projection binds that
+		// subset ("new ManyFields { Field1 = x.Field1, Field3 = x.Field3 }"), so every mask has its own
+		// member set; without it the projection always binds Field1, to the sum of the subset
+		// ("new ManyFields { Field1 = x.Field1 + x.Field3 }"), so every mask has the same member set.
+		static Expression<Func<ManyFields, ManyFields>> ColumnSetProjection(int mask, bool distinctMembers)
 		{
 			var source  = Expression.Parameter(typeof(ManyFields), "x");
 			var members = new[]
@@ -666,13 +669,25 @@ namespace Tests.Linq
 				nameof(ManyFields.Field5),
 			};
 
-			var bindings = members
+			var selected = members
 				.Where((_, index) => (mask & (1 << index)) != 0)
-				.Select(name =>
-				{
-					var property = typeof(ManyFields).GetProperty(name)!;
-					return (MemberBinding)Expression.Bind(property, Expression.Property(source, property));
-				});
+				.Select(name => typeof(ManyFields).GetProperty(name)!)
+				.ToList();
+
+			IEnumerable<MemberBinding> bindings;
+
+			if (distinctMembers)
+			{
+				bindings = selected.Select(property => (MemberBinding)Expression.Bind(property, Expression.Property(source, property)));
+			}
+			else
+			{
+				var sum = selected
+					.Select(property => (Expression)Expression.Convert(Expression.Property(source, property), typeof(int?)))
+					.Aggregate(Expression.Add);
+
+				bindings = [Expression.Bind(typeof(ManyFields).GetProperty(nameof(ManyFields.Field1))!, sum)];
+			}
 
 			return Expression.Lambda<Func<ManyFields, ManyFields>>(
 				Expression.MemberInit(Expression.New(typeof(ManyFields)), bindings),
@@ -699,7 +714,8 @@ namespace Tests.Linq
 		public void ColumnSetRotationMisses(
 			[IncludeDataSources(true, ProviderName.SQLiteMS)] string context,
 			[Values(8, 16, 17, 32, 50)]                       int    shapeCount,
-			[Values(null, 32, 64)]                            int?   bucketCapacity)
+			[Values(null, 32, 64)]                            int?   bucketCapacity,
+			[Values]                                          bool   distinctMembers)
 		{
 			using var capacity = new BucketCapacityScope(bucketCapacity);
 
@@ -712,18 +728,63 @@ namespace Tests.Linq
 
 			// Masks 1..shapeCount select distinct non-empty column sets of the six columns.
 			for (var mask = 1; mask <= shapeCount; mask++)
-				tb.Select(ColumnSetProjection(mask)).ToList().Count.ShouldBe(1);
+				tb.Select(ColumnSetProjection(mask, distinctMembers)).ToList().Count.ShouldBe(1);
 
 			var missCount = tb.GetCacheMissCount();
 
 			for (var mask = 1; mask <= shapeCount; mask++)
-				tb.Select(ColumnSetProjection(mask)).ToList().Count.ShouldBe(1);
+				tb.Select(ColumnSetProjection(mask, distinctMembers)).ToList().Count.ShouldBe(1);
 
-			// The bucket holds 16 entries by default. Up to its capacity the second pass hits every shape;
-			// above it the rotation evicts each shape before it comes round again, so every lookup recompiles.
-			var expectedMisses = shapeCount <= (bucketCapacity ?? 16) ? 0 : shapeCount;
+			// The members a projection binds are part of the bucket key, so distinct member sets land in
+			// distinct buckets and all stay cached. Shapes with one member set share a bucket of 16
+			// entries by default: up to its capacity the second pass hits every shape; above it the
+			// rotation evicts each shape before it comes round again, so every lookup recompiles.
+			var expectedMisses = distinctMembers || shapeCount <= (bucketCapacity ?? 16) ? 0 : shapeCount;
 
 			(tb.GetCacheMissCount() - missCount).ShouldBe(expectedMisses);
+		}
+
+		// An anonymous type cannot drop members, so a column set leaves the members it does not
+		// select at default ("new { Id = x.Id, Field1 = default(int?), ... }"): every mask projects
+		// into the same type with the same members.
+		static Expression<Func<ManyFields, T>> AnonymousColumnSetProjection<T>(T sample, int mask)
+		{
+			var source      = Expression.Parameter(typeof(ManyFields), "x");
+			var constructor = typeof(T).GetConstructors().Single();
+			var members     = typeof(T).GetProperties();
+
+			var arguments = members.Select((member, index) => (mask & (1 << index)) != 0
+				? (Expression)Expression.Property(source, typeof(ManyFields).GetProperty(member.Name)!)
+				: Expression.Default(member.PropertyType));
+
+			return Expression.Lambda<Func<ManyFields, T>>(Expression.New(constructor, arguments, members), source);
+		}
+
+		[Test]
+		[QueryCacheTest]
+		public void AnonymousColumnSetRotationMisses(
+			[IncludeDataSources(true, ProviderName.SQLiteMS)] string context,
+			[Values(8, 16, 17, 32, 50)]                       int    shapeCount)
+		{
+			var sample = new { Id = 0, Field1 = (int?)0, Field2 = (int?)0, Field3 = (int?)0, Field4 = (int?)0, Field5 = (int?)0 };
+
+			// Start from an empty bucket, as in ColumnSetRotationMisses.
+			QueryCache.Default.ClearForType(sample.GetType());
+
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(new[] { new ManyFields { Id = 1, Field1 = 1, Field2 = 2, Field3 = 3, Field4 = 4, Field5 = 5 } });
+
+			for (var mask = 1; mask <= shapeCount; mask++)
+				tb.Select(AnonymousColumnSetProjection(sample, mask)).ToList().Count.ShouldBe(1);
+
+			var missCount = tb.Select(AnonymousColumnSetProjection(sample, 1)).GetCacheMissCount();
+
+			for (var mask = 1; mask <= shapeCount; mask++)
+				tb.Select(AnonymousColumnSetProjection(sample, mask)).ToList().Count.ShouldBe(1);
+
+			// Which members are left at default is part of the bucket key, so every column set has
+			// its own bucket and the second pass hits every shape.
+			(tb.Select(AnonymousColumnSetProjection(sample, 1)).GetCacheMissCount() - missCount).ShouldBe(0);
 		}
 	}
 }
