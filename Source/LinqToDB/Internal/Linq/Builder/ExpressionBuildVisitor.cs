@@ -3338,7 +3338,14 @@ namespace LinqToDB.Internal.Linq.Builder
 
 					if (toTranslate is not SqlGenericConstructorExpression)
 					{
-						sql = Builder.ParametersContext.BuildParameter(BuildContext, toTranslate, CurrentDescriptor, alias: Alias);
+						// Written as a literal, but read on every execution: not every provider takes such a value as a parameter.
+						var inline = CurrentDescriptor?.ValueConverter == null
+							&& !_buildFlags.HasFlag(BuildFlags.ForceParameter)
+							&& Builder.IsImmutableButStaticValue(node);
+
+						sql = inline
+							? Builder.ParametersContext.BuildParameter(BuildContext, toTranslate, ConstantDescriptor, alias: Alias)?.WithIsQueryParameter(false)
+							: Builder.ParametersContext.BuildParameter(BuildContext, toTranslate, CurrentDescriptor, alias: Alias);
 					}
 				}
 

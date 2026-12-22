@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
+using System.Threading;
 
 using LinqToDB;
 using LinqToDB.Data;
@@ -451,6 +452,80 @@ namespace Tests.Linq
 				$"client {now:O}, db full {row.Full:O}");
 
 			Assert.That(row.Full.Kind, Is.Not.EqualTo(DateTimeKind.Local));
+		}
+
+		// DuckDB has no translation for DateTime.UtcNow, so the client's value is written into the SQL.
+		[Test, QueryCacheTest]
+		[NoBaselines("Client-side date in the SQL")]
+		public void UtcNowOfCachedQuery([IncludeDataSources(true, TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Person
+				.Where(p => p.ID == 1)
+				.Select(_ => Sql.AsSql(DateTime.UtcNow))
+				.Select(v => new { Full = v, v.Year });
+
+			var first  = query.First();
+			var misses = query.GetCacheMissCount();
+
+			Thread.Sleep(50);
+
+			query
+				.First()
+				.Full
+				.ShouldBeGreaterThan(first.Full);
+			query
+				.GetCacheMissCount()
+				.ShouldBe(misses);
+		}
+
+		// DuckDB, as above: a provider that translates DateTime.UtcNow has no client value to write.
+		[Test]
+		[NoBaselines("Client-side date in the SQL")]
+		public void UtcNowAsForcedParameter([IncludeDataSources(true, TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var inlined = db.Person
+				.Where(p => p.ID == 1)
+				.Select(_ => Sql.AsSql(DateTime.UtcNow));
+			var forced = db.Person
+				.Where(p => p.ID == 1)
+				.Select(_ => Sql.AsSql(Sql.Parameter(DateTime.UtcNow)));
+
+			inlined
+				.GetStatement()
+				.CollectParameters()
+				.Length
+				.ShouldBe(0);
+			forced
+				.GetStatement()
+				.CollectParameters()
+				.Length
+				.ShouldBe(1);
+		}
+
+		sealed class DateWithSeconds
+		{
+			[Column(DataType = DataType.Date)] public DateTime Date    { get; set; }
+			[Column]                           public int      Seconds { get; set; }
+		}
+
+		// The value is compared with one computed from a DATE column, so it must keep its time part.
+		[Test]
+		[NoBaselines("Client-side date in the SQL")]
+		public void UtcNowBesideComputedDate([IncludeDataSources(true, TestProvName.AllDuckDB)] string context)
+		{
+			var now  = DateTime.UtcNow;
+			var date = now.Date.AddDays(-1);
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable([new DateWithSeconds { Date = date, Seconds = (int)(now - date).TotalSeconds - 1 }]);
+
+			table
+				.Count(t => t.Date.AddSeconds(t.Seconds) < DateTime.UtcNow)
+				.ShouldBe(1);
 		}
 
 		[Test]

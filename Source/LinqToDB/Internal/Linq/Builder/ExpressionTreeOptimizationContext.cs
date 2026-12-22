@@ -260,8 +260,8 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		#region CanBeConstant
 
-		Expression? _lastExpr1;
-		bool        _lastResult1;
+		Expression?                               _lastExpr1;
+		(bool isImmutable, bool readsStaticValue) _lastResult1;
 
 		static readonly ObjectPool<IsImmutableVisitor> _isImmutableVisitorPool = new(() => new IsImmutableVisitor(), v => v.Cleanup(), 100);
 
@@ -269,20 +269,23 @@ namespace LinqToDB.Internal.Linq.Builder
 		{
 			MappingSchema _mappingSchema = default!;
 
-			bool          IsImmutable { get; set; }
+			bool          IsImmutable      { get; set; }
+			bool          ReadsStaticValue { get; set; }
 
-			public bool CanBeImmutable(Expression expression, MappingSchema mappingSchema)
+			public (bool isImmutable, bool readsStaticValue) CanBeImmutable(Expression expression, MappingSchema mappingSchema)
 			{
-				_mappingSchema = mappingSchema;
-				IsImmutable = true;
+				_mappingSchema   = mappingSchema;
+				IsImmutable      = true;
+				ReadsStaticValue = false;
 				Visit(expression);
-				return IsImmutable;
+				return (IsImmutable, ReadsStaticValue);
 			}
 
 			public override void Cleanup()
 			{
-				_mappingSchema = default!;
-				IsImmutable    = true;
+				_mappingSchema   = default!;
+				IsImmutable      = true;
+				ReadsStaticValue = false;
 
 				base.Cleanup();
 			}
@@ -538,6 +541,13 @@ namespace LinqToDB.Internal.Linq.Builder
 						return node;
 					}
 
+					// DateTime.Now and the like: the value changes between executions, its type does not.
+					if (node.Member is PropertyInfo { SetMethod: null, DeclaringType: { } declaringType } && IsImmutableInstanceType(declaringType))
+					{
+						ReadsStaticValue = true;
+						return node;
+					}
+
 					IsImmutable = false;
 				}
 				else
@@ -648,6 +658,24 @@ namespace LinqToDB.Internal.Linq.Builder
 		}
 
 		public bool IsImmutable(Expression expr)
+		{
+			var (isImmutable, readsStaticValue) = GetImmutability(expr);
+
+			return isImmutable && !readsStaticValue;
+		}
+
+		/// <summary>
+		/// Whether only a static property of a framework value type (<see cref="DateTime.Now"/>) keeps
+		/// <paramref name="expr"/> from being immutable.
+		/// </summary>
+		internal bool IsImmutableButStaticValue(Expression expr)
+		{
+			var (isImmutable, readsStaticValue) = GetImmutability(expr);
+
+			return isImmutable && readsStaticValue;
+		}
+
+		(bool isImmutable, bool readsStaticValue) GetImmutability(Expression expr)
 		{
 			if (_lastExpr1 == expr)
 				return _lastResult1;
