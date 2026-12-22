@@ -71,7 +71,7 @@ namespace LinqToDB.Tools.Linq
 		/// <param name="columns">
 		/// Names of the members to keep, or dot-separated paths into nested projections. Names are matched
 		/// case-sensitively (ordinal): <c>total</c> does not match <c>Total</c>; to match them otherwise, use the
-		/// overload that takes a <see cref="StringComparer"/>. <see langword="null"/> or empty
+		/// overload that takes a comparer. <see langword="null"/> or empty
 		/// keeps the whole projection. Duplicates are ignored, and members keep their order in <paramref name="projection"/>.
 		/// Naming a nested projection keeps it whole; a member whose value is not a nested projection cannot be entered by a path.
 		/// </param>
@@ -132,12 +132,12 @@ namespace LinqToDB.Tools.Linq
 		/// a nested projection cannot be entered by a path.
 		/// </param>
 		/// <param name="comparer">
-		/// Compares each name, or each segment of a path, with the member names of the projection, for example
-		/// <see cref="StringComparer.OrdinalIgnoreCase"/> or <see cref="StringComparer.Create(CultureInfo, bool)"/> for a culture. A name
-		/// must match exactly one member; a name that matches several (<c>Total</c> and <c>total</c> under
-		/// <see cref="StringComparer.OrdinalIgnoreCase"/>) is an error, never resolved to one of them. Matched names are
-		/// replaced by the member names, so names that differ only as the comparer allows give the same query and
-		/// share one compiled query.
+		/// Compares each name, or each segment of a path, with the member names of the projection. Typical arguments are
+		/// <see cref="StringComparer.OrdinalIgnoreCase"/> and <see cref="StringComparer.Create(CultureInfo, bool)"/> for a
+		/// culture. A name must match exactly one member; a name that matches several (<c>Total</c> and <c>total</c> under
+		/// <see cref="StringComparer.OrdinalIgnoreCase"/>) is an error, never resolved to one of them. The reduced
+		/// projection is built from the projection's own members, never from the requested text, so names that differ
+		/// only as the comparer allows give the same query and share one compiled query.
 		/// </param>
 		/// <returns>Query that returns <typeparamref name="TResult"/> with only the requested members set.</returns>
 		/// <remarks>
@@ -146,7 +146,7 @@ namespace LinqToDB.Tools.Linq
 		/// After <c>SelectColumns</c>, refer only to requested members. linq2db cannot translate a query that uses an
 		/// unassigned class member; an unrequested member of an anonymous type equals <see langword="default"/>, so a
 		/// filter or sort on it silently gives a wrong result. This includes the <c>thenBy</c> key of
-		/// <see cref="OrderByColumns{T, TKey}(IQueryable{T}, IEnumerable{OrderByColumn}?, Expression{Func{T, TKey}}, StringComparer)"/>:
+		/// <see cref="OrderByColumns{T, TKey}(IQueryable{T}, IEnumerable{OrderByColumn}?, Expression{Func{T, TKey}}, IEqualityComparer{string})"/>:
 		/// add the row key to a non-empty <paramref name="columns"/> list. Filter by members that may not be requested
 		/// before <c>SelectColumns</c>, on the source entity.
 		/// </para>
@@ -171,7 +171,7 @@ namespace LinqToDB.Tools.Linq
 			this IQueryable<T>           source,
 			Expression<Func<T, TResult>> projection,
 			IEnumerable<string>?         columns,
-			StringComparer               comparer)
+			IEqualityComparer<string>    comparer)
 		{
 			ArgumentNullException.ThrowIfNull(source);
 			ArgumentNullException.ThrowIfNull(projection);
@@ -253,7 +253,7 @@ namespace LinqToDB.Tools.Linq
 		/// <param name="order">
 		/// Sort items, applied in order. Each name must be a selected scalar member of the projection, or a dot-separated
 		/// path to one in a nested projection. Names are matched case-sensitively (ordinal); to match them otherwise,
-		/// use the overload that takes a <see cref="StringComparer"/>.
+		/// use the overload that takes a comparer.
 		/// <see langword="null"/> or empty sorts by <paramref name="thenBy"/> only.
 		/// </param>
 		/// <param name="thenBy">
@@ -283,7 +283,7 @@ namespace LinqToDB.Tools.Linq
 		}
 
 		/// <summary>
-		/// Sorts the result of <see cref="SelectColumns{T, TResult}(IQueryable{T}, Expression{Func{T, TResult}}, IEnumerable{string}?, StringComparer)"/>
+		/// Sorts the result of <see cref="SelectColumns{T, TResult}(IQueryable{T}, Expression{Func{T, TResult}}, IEnumerable{string}?, IEqualityComparer{string})"/>
 		/// (or of a <c>Select</c> with an object initializer or an anonymous type) by the requested columns, matched by
 		/// <paramref name="comparer"/>, then by <paramref name="thenBy"/>.
 		/// </summary>
@@ -299,13 +299,13 @@ namespace LinqToDB.Tools.Linq
 		/// is stable. It must be a selected member: see the remarks of <c>SelectColumns</c>.
 		/// </param>
 		/// <param name="comparer">
-		/// Compares each name, or each segment of a path, with the names of the selected members, for example
-		/// <see cref="StringComparer.OrdinalIgnoreCase"/> or <see cref="StringComparer.Create(CultureInfo, bool)"/> for a culture. Pass the
-		/// comparer given to <c>SelectColumns</c>, so that a column a client can select can also be sorted by the same
-		/// name. A name must match exactly one selected member; a name that matches several (<c>Total</c> and
-		/// <c>total</c> under <see cref="StringComparer.OrdinalIgnoreCase"/>) is an error, never resolved to one of them.
-		/// The sort key refers to the matched member, so names that differ only as the comparer allows give the same
-		/// query and share one compiled query.
+		/// Compares each name, or each segment of a path, with the names of the selected members. Typical arguments are
+		/// <see cref="StringComparer.OrdinalIgnoreCase"/> and <see cref="StringComparer.Create(CultureInfo, bool)"/> for a
+		/// culture. Pass the comparer given to <c>SelectColumns</c>, so that a column a client can select can also be
+		/// sorted by the same name. A name must match exactly one selected member; a name that matches several
+		/// (<c>Total</c> and <c>total</c> under <see cref="StringComparer.OrdinalIgnoreCase"/>) is an error, never
+		/// resolved to one of them. The sort keys are built from the matched members, never from the requested text, so
+		/// names that differ only as the comparer allows give the same query and share one compiled query.
 		/// </param>
 		/// <returns>Ordered query.</returns>
 		/// <remarks>
@@ -326,7 +326,7 @@ namespace LinqToDB.Tools.Linq
 			this IQueryable<T>          source,
 			IEnumerable<OrderByColumn>? order,
 			Expression<Func<T, TKey>>   thenBy,
-			StringComparer              comparer)
+			IEqualityComparer<string>   comparer)
 		{
 			ArgumentNullException.ThrowIfNull(source);
 			ArgumentNullException.ThrowIfNull(thenBy);
@@ -492,7 +492,7 @@ namespace LinqToDB.Tools.Linq
 		/// <see langword="null"/> when there is none. Throws when several members match: the request is ambiguous and
 		/// picking one would depend on the declaration order.
 		/// </summary>
-		static ProjectionMember? FindMember(List<ProjectionMember> members, string name, StringComparer comparer, string parameterName, int index)
+		static ProjectionMember? FindMember(List<ProjectionMember> members, string name, IEqualityComparer<string> comparer, string parameterName, int index)
 		{
 			ProjectionMember? found      = null;
 			List<string>?     candidates = null;

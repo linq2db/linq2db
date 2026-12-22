@@ -173,7 +173,7 @@ namespace Tests.Tools
 			return orders.SelectColumns(OrderProjection, columns);
 		}
 
-		static IQueryable<OrderDto> SelectOrders(IQueryable<ToolsLinqOrder> orders, IEnumerable<string>? columns, StringComparer comparer)
+		static IQueryable<OrderDto> SelectOrders(IQueryable<ToolsLinqOrder> orders, IEnumerable<string>? columns, IEqualityComparer<string> comparer)
 		{
 			return orders.SelectColumns(OrderProjection, columns, comparer);
 		}
@@ -809,6 +809,27 @@ namespace Tests.Tools
 
 		#region Name comparer
 
+		/// <summary>
+		/// Matches snake_case names with PascalCase member names: ignores case and underscores.
+		/// </summary>
+		sealed class SnakeCaseComparer : IEqualityComparer<string>
+		{
+			public bool Equals(string? x, string? y)
+			{
+				return StringComparer.OrdinalIgnoreCase.Equals(RemoveUnderscores(x), RemoveUnderscores(y));
+			}
+
+			public int GetHashCode(string obj)
+			{
+				return StringComparer.OrdinalIgnoreCase.GetHashCode(RemoveUnderscores(obj)!);
+			}
+
+			static string? RemoveUnderscores(string? name)
+			{
+				return name == null ? null : string.Concat(name.Where(c => c != '_'));
+			}
+		}
+
 		[Test]
 		public void SelectColumnsIgnoreCase([DataSources] string context)
 		{
@@ -845,6 +866,9 @@ namespace Tests.Tools
 
 			// Ignore-case names resolve to the same members and give the same SQL.
 			SelectOrders(tables.Orders, ["code", "ID"], StringComparer.OrdinalIgnoreCase).ToSqlQuery().Sql.ShouldBe(expected);
+
+			// Any equality comparer, not only a StringComparer.
+			SelectOrders(tables.Orders, ["co_de", "i_d"], new SnakeCaseComparer()).ToSqlQuery().Sql.ShouldBe(expected);
 
 			Assert.That(
 				() => SelectOrders(tables.Orders, ["code"], StringComparer.Ordinal),

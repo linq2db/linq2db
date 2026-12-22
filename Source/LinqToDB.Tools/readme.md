@@ -8,4 +8,4 @@ This package contains additional `Linq To DB` entity services:
 - generators of entity mappers from one type to another
 - entity map classes
 - SQL Server system schema mappings
-- LINQ extensions for request-shaped queries (`LinqToDB.Tools.Linq`): `WhereIf`, `SelectColumns`, `OrderByColumns` (column names matched ordinally, or by a supplied `StringComparer`)
+- LINQ extensions for request-shaped queries (`LinqToDB.Tools.Linq`): `WhereIf`, `SelectColumns`, `OrderByColumns`
