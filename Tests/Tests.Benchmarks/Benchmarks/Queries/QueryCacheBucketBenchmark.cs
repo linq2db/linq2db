@@ -70,6 +70,9 @@ namespace LinqToDB.Benchmarks.Queries
 		[Params(1, 4, 16, 32, 50, 64)]
 		public int ShapeCount { get; set; }
 
+		[Params(16, 64)]
+		public int BucketCapacity { get; set; }
+
 		DbConnection   _cn = null!;
 		DataConnection _db = null!;
 		int            _id = 1;
@@ -106,6 +109,8 @@ namespace LinqToDB.Benchmarks.Queries
 
 			Query.ClearCaches();
 
+			QueryCache.Default.BucketCapacityOverride = BucketCapacity;
+
 			// Warm every shape once, so a rotation that fits the bucket measures hits only.
 			for (var shape = 1; shape <= ShapeCount; shape++)
 				Translate(_db.GetTable<Row>().Select(Projection(shape)));
@@ -116,6 +121,8 @@ namespace LinqToDB.Benchmarks.Queries
 		{
 			_db.Dispose();
 			_cn.Dispose();
+
+			QueryCache.Default.BucketCapacityOverride = null;
 		}
 
 		[Benchmark(OperationsPerInvoke = LookupsPerInvoke)]

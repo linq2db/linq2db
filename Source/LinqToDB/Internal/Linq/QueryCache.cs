@@ -27,7 +27,8 @@ namespace LinqToDB.Internal.Linq
 	/// - Sweeps never shorten an already-earned deadline.
 	///
 	/// Capacity:
-	/// - Each bucket is capped by <see cref="BucketCap"/>.
+	/// - Each bucket is capped by <see cref="DefaultBucketCapacity"/>, overridable through
+	///   <see cref="BucketCapacityOverride"/>.
 	/// - Full buckets evict the entry with the earliest expiration deadline, then oldest access time,
 	///   then lowest hit rate.
 	/// - The whole cache is also approximately capped by <see cref="DefaultMaxEntries"/>, overridable
@@ -54,7 +55,7 @@ namespace LinqToDB.Internal.Linq
 			return cache;
 		}
 
-		const int  BucketCap              = 16;
+		const int  DefaultBucketCapacity  = 16;
 		const int  DefaultMaxEntries      = 10_000;
 		const long DefaultSweepIntervalMs = 5L * 60 * 1000; // 5 minutes
 
@@ -94,6 +95,16 @@ namespace LinqToDB.Internal.Linq
 		/// Set to <c>0</c> to prevent new entries from being cached.
 		/// </summary>
 		public int? MaxEntriesOverride { get; set; }
+
+		/// <summary>
+		/// Per-instance override for the number of entries one bucket holds. All shapes of a query
+		/// that differ only below the method chain (for example, projections into different member
+		/// sets of one type) share a bucket, so a workload rotating through more such shapes than the
+		/// bucket holds recompiles on every lookup. A hit scans the bucket linearly.
+		/// When <see langword="null"/>, the cache uses <see cref="DefaultBucketCapacity"/>.
+		/// Values below <c>1</c> are treated as <c>1</c>.
+		/// </summary>
+		public int? BucketCapacityOverride { get; set; }
 
 		// Note: dataContext.InlineParameters and the IEntityServiceInterceptor presence are both
 		// encoded in QueryFlags by QueryFlagsHelper.GetQueryFlags, so we don't carry them as
@@ -471,8 +482,9 @@ namespace LinqToDB.Internal.Linq
 					}
 
 					var removedEntries = current.Length - survivors.Count;
+					var bucketCapacity = ResolveBucketCapacity();
 
-					while (survivors.Count >= BucketCap)
+					while (survivors.Count >= bucketCapacity)
 					{
 						var victimIndex = FindBucketVictimIndex(survivors);
 						survivors.RemoveAt(victimIndex);
@@ -569,6 +581,12 @@ namespace LinqToDB.Internal.Linq
 		{
 			var value = MaxEntriesOverride ?? DefaultMaxEntries;
 			return value < 0 ? 0 : value;
+		}
+
+		int ResolveBucketCapacity()
+		{
+			var value = BucketCapacityOverride ?? DefaultBucketCapacity;
+			return value < 1 ? 1 : value;
 		}
 
 		void MaybeSweepGlobal(long now)

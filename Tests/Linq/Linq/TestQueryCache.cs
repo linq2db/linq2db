@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using LinqToDB;
 using LinqToDB.Async;
 using LinqToDB.Data;
+using LinqToDB.Internal.Linq;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Mapping;
 using LinqToDB.SqlQuery;
@@ -678,12 +679,34 @@ namespace Tests.Linq
 				source);
 		}
 
+		sealed class BucketCapacityScope : IDisposable
+		{
+			readonly int? _saved = QueryCache.Default.BucketCapacityOverride;
+
+			public BucketCapacityScope(int? capacity)
+			{
+				QueryCache.Default.BucketCapacityOverride = capacity;
+			}
+
+			public void Dispose()
+			{
+				QueryCache.Default.BucketCapacityOverride = _saved;
+			}
+		}
+
 		[Test]
 		[QueryCacheTest]
 		public void ColumnSetRotationMisses(
 			[IncludeDataSources(true, ProviderName.SQLiteMS)] string context,
-			[Values(8, 16, 17, 32, 50)]                       int    shapeCount)
+			[Values(8, 16, 17, 32, 50)]                       int    shapeCount,
+			[Values(null, 32, 64)]                            int?   bucketCapacity)
 		{
+			using var capacity = new BucketCapacityScope(bucketCapacity);
+
+			// Start from an empty bucket: entries an earlier case left behind have earned longer
+			// deadlines through their hits, and eviction keeps them in favour of the new shapes.
+			QueryCache.Default.ClearForType(typeof(ManyFields));
+
 			using var db = GetDataContext(context);
 			using var tb = db.CreateLocalTable(new[] { new ManyFields { Id = 1, Field1 = 1, Field2 = 2, Field3 = 3, Field4 = 4, Field5 = 5 } });
 
@@ -696,9 +719,9 @@ namespace Tests.Linq
 			for (var mask = 1; mask <= shapeCount; mask++)
 				tb.Select(ColumnSetProjection(mask)).ToList().Count.ShouldBe(1);
 
-			// The bucket holds 16 entries. Up to that the second pass hits every shape; above it the
-			// rotation evicts each shape before it comes round again, so every lookup recompiles.
-			var expectedMisses = shapeCount <= 16 ? 0 : shapeCount;
+			// The bucket holds 16 entries by default. Up to its capacity the second pass hits every shape;
+			// above it the rotation evicts each shape before it comes round again, so every lookup recompiles.
+			var expectedMisses = shapeCount <= (bucketCapacity ?? 16) ? 0 : shapeCount;
 
 			(tb.GetCacheMissCount() - missCount).ShouldBe(expectedMisses);
 		}
