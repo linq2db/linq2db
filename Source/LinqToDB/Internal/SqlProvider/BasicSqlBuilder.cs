@@ -3959,7 +3959,7 @@ namespace LinqToDB.Internal.SqlProvider
 				{
 					if (extendedFunction.PartitionBy?.Count > 0)
 						StringBuilder.Append(' ');
-					BuildOrderBy(extendedFunction.OrderBy!);
+					BuildOrderBy(extendedFunction.OrderBy!, extendedFunction.FrameClause);
 				}
 
 				if (extendedFunction.FrameClause != null)
@@ -4040,7 +4040,7 @@ namespace LinqToDB.Internal.SqlProvider
 				StringBuilder.Append(')');
 			}
 
-			void BuildOrderBy(List<SqlWindowOrderItem> orderBy)
+			void BuildOrderBy(List<SqlWindowOrderItem> orderBy, SqlFrameClause? frame = null)
 			{
 				StringBuilder.Append("ORDER BY ");
 				for (var i = 0; i < orderBy.Count; i++)
@@ -4057,9 +4057,16 @@ namespace LinqToDB.Internal.SqlProvider
 						&& !QueryHelper.MatchesNaturalNullsPosition(SqlProviderFlags.DefaultNullsOrdering, orderItem.NullsPosition, orderItem.IsDescending);
 
 					// Emulate NULLS positioning inside OVER (...)/WITHIN GROUP for providers without native support
-					// by prepending a CASE sort key. OVER ordering has no select-list constraint, so this is safe here.
+					// by prepending a CASE sort key. OVER ordering has no select-list constraint, so this is safe here,
+					// except under a RANGE frame with a value offset, which measures distance on its only sort key.
 					if (hasNulls && !SqlProviderFlags.IsNullsOrderingSupported)
 					{
+						if (frame is { FrameType: SqlFrameClause.FrameTypeKind.Range }
+							&& (frame.Start.BoundaryType == SqlFrameBoundary.FrameBoundaryType.Offset || frame.End.BoundaryType == SqlFrameBoundary.FrameBoundaryType.Offset))
+						{
+							throw new LinqToDBException(ErrorHelper.Error_WindowFunction_FrameRangeNullableKey);
+						}
+
 						var nullsLast = orderItem.NullsPosition == Sql.NullsPosition.Last;
 						BuildExpression(new SqlConditionExpression(
 							new SqlPredicate.IsNull(orderItem.Expression, false),

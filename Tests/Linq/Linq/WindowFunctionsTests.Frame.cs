@@ -309,5 +309,451 @@ namespace Tests.Linq
 			control.ToList();
 		}
 
+		// The frames below order by j.Id, which is non-nullable by mapping but NULL for t.Id 1 and 2 (no row has Id 11 or 10);
+		// for t.Id 3..9 the key is 12 - t.Id, so the keys 3..9 come in the reverse order of t.Id. Expected sums are indexed by t.Id.
+
+		// With an UNBOUNDED bound the NULLS position decides which rows a RANGE frame reaches, and a value offset allows one
+		// sort key only: a provider without NULLS FIRST/LAST would need a second one, so the SQL builder refuses the frame.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6701")]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_AggregateWindowFunctions)]
+		[ThrowsForProvider(typeof(LinqToDBException), ProviderName.Firebird3, TestProvName.AllSapHana, ProviderName.Ydb, ErrorMessage = ErrorHelper.Error_WindowFunction_FrameRange)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllAccessLibRed, TestProvName.AllMySql80, TestProvName.AllMariaDB, TestProvName.AllSqlServer2012Plus, TestProvName.AllInformix, ErrorMessage = ErrorHelper.Error_WindowFunction_FrameRangeNullableKey)]
+		public void FrameRangeOffsetWithUnboundedOverOuterJoinedKey([SupportsAnalyticFunctionsContext(
+			// PostgreSQL < 11 supports RANGE frames only with UNBOUNDED (value offsets need PG 11+)
+			TestProvName.AllPostgreSQL10Minus)] string context, [Values] bool offsetAtStart)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(WindowFunctionTestEntity.Seed());
+
+			var query = offsetAtStart
+				?
+					from t in table
+					from j in table.LeftJoin(j => j.Id == 12 - t.Id)
+					select new
+					{
+						t.Id,
+						Sum = Sql.Window.Sum(t.Id, w => w
+							.OrderBy(j.Id, Sql.NullsPosition.Last)
+							.RangeBetween
+							.ValuePreceding(0)
+							.And
+							.Unbounded),
+					}
+				:
+					from t in table
+					from j in table.LeftJoin(j => j.Id == 12 - t.Id)
+					select new
+					{
+						t.Id,
+						Sum = Sql.Window.Sum(t.Id, w => w
+							.OrderBy(j.Id, Sql.NullsPosition.Last)
+							.RangeBetween
+							.Unbounded
+							.And
+							.ValueFollowing(0)),
+					};
+
+			// NULLs last: the NULL rows (t.Id 1, 2) follow every key, so their frame reaches back to all rows with an
+			// UNBOUNDED start and holds only themselves with an UNBOUNDED end.
+			int[] expected = offsetAtStart
+				? [3, 3, 6, 10, 15, 21, 28, 36, 45]
+				: [45, 45, 42, 39, 35, 30, 24, 17, 9];
+
+			query
+				.ToList()
+				.OrderBy(r => r.Id)
+				.Select(r => r.Sum)
+				.ShouldBe(expected);
+		}
+
+		// A filter the optimizer turns into an INNER JOIN leaves the key non-nullable, so the same frame needs no NULLS
+		// emulation key and runs on every provider that supports it.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6701")]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_AggregateWindowFunctions)]
+		[ThrowsForProvider(typeof(LinqToDBException), ProviderName.Firebird3, TestProvName.AllSapHana, ProviderName.Ydb, ErrorMessage = ErrorHelper.Error_WindowFunction_FrameRange)]
+		public void FrameRangeOffsetWithUnboundedOverInnerJoinedKey([SupportsAnalyticFunctionsContext(
+			// SQL Server does not support RANGE with value offsets
+			TestProvName.AllSqlServer,
+			// PostgreSQL < 11 supports RANGE frames only with UNBOUNDED (value offsets need PG 11+)
+			TestProvName.AllPostgreSQL10Minus)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(WindowFunctionTestEntity.Seed());
+
+			var query =
+				from t in table
+				from j in table.LeftJoin(j => j.Id == 12 - t.Id)
+				where j.Id > 0
+				select new
+				{
+					t.Id,
+					Sum = Sql.Window.Sum(t.Id, w => w
+						.OrderBy(j.Id, Sql.NullsPosition.Last)
+						.RangeBetween
+						.Unbounded
+						.And
+						.ValueFollowing(0)),
+				};
+
+			query
+				.ToList()
+				.OrderBy(r => r.Id)
+				.Select(r => r.Sum)
+				.ShouldBe([42, 39, 35, 30, 24, 17, 9]);
+		}
+
+		// These filters also leave only non-NULL keys, but the optimizer keeps the LEFT JOIN for them, so the key stays
+		// nullable for the SQL builder and the frame is refused like the unfiltered one.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6701")]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_AggregateWindowFunctions)]
+		[ThrowsForProvider(typeof(LinqToDBException), ProviderName.Firebird3, TestProvName.AllSapHana, ProviderName.Ydb, ErrorMessage = ErrorHelper.Error_WindowFunction_FrameRange)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllAccessLibRed, TestProvName.AllMySql80, TestProvName.AllMariaDB, TestProvName.AllSqlServer2012Plus, TestProvName.AllInformix, ErrorMessage = ErrorHelper.Error_WindowFunction_FrameRangeNullableKey)]
+		public void FrameRangeOffsetWithUnboundedOverFilteredOuterJoinedKey([SupportsAnalyticFunctionsContext(
+			// PostgreSQL < 11 supports RANGE frames only with UNBOUNDED (value offsets need PG 11+)
+			TestProvName.AllPostgreSQL10Minus)] string context, [Values] bool notNullFilter)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(WindowFunctionTestEntity.Seed());
+
+			var source =
+				from t in table
+				from j in table.LeftJoin(j => j.Id == 12 - t.Id)
+				select new { t, j };
+
+			source = notNullFilter
+				? source.Where(x => x.j != null)
+				: source.Where(x => x.j.Id >= 3);
+
+			var query =
+				from x in source
+				select new
+				{
+					x.t.Id,
+					Sum = Sql.Window.Sum(x.t.Id, w => w
+						.OrderBy(x.j.Id, Sql.NullsPosition.Last)
+						.RangeBetween
+						.Unbounded
+						.And
+						.ValueFollowing(0)),
+				};
+
+			query
+				.ToList()
+				.OrderBy(r => r.Id)
+				.Select(r => r.Sum)
+				.ShouldBe([42, 39, 35, 30, 24, 17, 9]);
+		}
+
+		// Without an UNBOUNDED bound the NULLS position cannot change a RANGE frame: a non-NULL row's value range never
+		// reaches a NULL key, and a NULL row's offset or CURRENT ROW bound stops at its NULL peers. No emulation key is
+		// needed, so the frame runs everywhere and matches the native result.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6701")]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_AggregateWindowFunctions)]
+		[ThrowsForProvider(typeof(LinqToDBException), ProviderName.Firebird3, TestProvName.AllSapHana, ProviderName.Ydb, ErrorMessage = ErrorHelper.Error_WindowFunction_FrameRange)]
+		public void FrameRangeOffsetBoundedOverOuterJoinedKey([SupportsAnalyticFunctionsContext(
+			// SQL Server does not support RANGE with value offsets
+			TestProvName.AllSqlServer,
+			// PostgreSQL < 11 supports RANGE frames only with UNBOUNDED (value offsets need PG 11+)
+			TestProvName.AllPostgreSQL10Minus)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(WindowFunctionTestEntity.Seed());
+
+			var query =
+				from t in table
+				from j in table.LeftJoin(j => j.Id == 12 - t.Id)
+				select new
+				{
+					t.Id,
+					Around = Sql.Window.Sum(t.Id, w => w
+						.OrderBy(j.Id, Sql.NullsPosition.Last)
+						.RangeBetween
+						.ValuePreceding(1)
+						.And
+						.ValueFollowing(1)),
+					Ahead  = Sql.Window.Sum(t.Id, w => w
+						.OrderBy(j.Id, Sql.NullsPosition.Last)
+						.RangeBetween
+						.CurrentRow
+						.And
+						.ValueFollowing(2)),
+					Behind = Sql.Window.Sum(t.Id, w => w
+						.OrderByDesc(j.Id, Sql.NullsPosition.First)
+						.RangeBetween
+						.ValuePreceding(2)
+						.And
+						.CurrentRow),
+					Before = Sql.Window.Sum(t.Id, w => w
+						.OrderBy(j.Id, Sql.NullsPosition.Last)
+						.RangeBetween
+						.ValuePreceding(2)
+						.And
+						.ValuePreceding(1)),
+					Peers  = Sql.Window.Sum(t.Id, w => w
+						.OrderBy(j.Id, Sql.NullsPosition.Last)
+						.RangeBetween
+						.ValuePreceding(0)
+						.And
+						.ValueFollowing(0)),
+					First  = Sql.Window.FirstValue(t.Id, w => w
+						.OrderBy(j.Id, Sql.NullsPosition.Last)
+						.RangeBetween
+						.ValuePreceding(1)
+						.And
+						.ValueFollowing(1)),
+					Last   = Sql.Window.LastValue(t.Id, w => w
+						.OrderBy(j.Id, Sql.NullsPosition.Last)
+						.RangeBetween
+						.ValuePreceding(1)
+						.And
+						.ValueFollowing(1)),
+				};
+
+			var result = query
+				.ToList()
+				.OrderBy(r => r.Id)
+				.ToList();
+
+			result
+				.Select(r => r.Around)
+				.ShouldBe([3, 3, 7, 12, 15, 18, 21, 24, 17]);
+
+			result
+				.Select(r => r.Ahead)
+				.ShouldBe([3, 3, 3, 7, 12, 15, 18, 21, 24]);
+
+			result
+				.Select(r => r.Behind)
+				.ShouldBe([3, 3, 3, 7, 12, 15, 18, 21, 24]);
+
+			// An empty frame (key 3 has nothing 1..2 below it) sums to NULL, read back as 0.
+			result
+				.Select(r => r.Before)
+				.ShouldBe([3, 3, 9, 11, 13, 15, 17, 9, 0]);
+
+			result
+				.Select(r => r.Peers)
+				.ShouldBe([3, 3, 3, 4, 5, 6, 7, 8, 9]);
+
+			// The NULL rows' frame is their two peers in an undefined order, so only the other rows' ends are fixed.
+			result
+				.Skip(2)
+				.Select(r => r.First)
+				.ShouldBe([4, 5, 6, 7, 8, 9, 9]);
+
+			result
+				.Skip(2)
+				.Select(r => r.Last)
+				.ShouldBe([3, 3, 4, 5, 6, 7, 8]);
+
+			result
+				.Take(2)
+				.SelectMany(r => new[] { r.First, r.Last })
+				.ShouldAllBe(v => v == 1 || v == 2);
+		}
+
+		// A window definition can put a RANGE value-offset frame under the ranking and offset functions. They answer from the
+		// row's position in the ORDER BY rather than from the frame, so the NULLS position matters and needs the emulation key a
+		// value offset cannot take. MySQL would run the query with the frame ignored and the NULL rows on the wrong side.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6701")]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllAccessLibRed, TestProvName.AllMySql80, TestProvName.AllMariaDB, TestProvName.AllSqlServer2012Plus, TestProvName.AllInformix, ErrorMessage = ErrorHelper.Error_WindowFunction_FrameRangeNullableKey)]
+		public void FrameRangeOffsetOrderDependentFunctionOverOuterJoinedKey([IncludeDataSources(true,
+			TestProvName.AllAccessLibRed, TestProvName.AllMySql80, TestProvName.AllMariaDB, TestProvName.AllSqlServer2012Plus, TestProvName.AllInformix)] string context,
+			[Values("ROW_NUMBER", "RANK", "DENSE_RANK", "PERCENT_RANK", "CUME_DIST", "NTILE", "LAG", "LEAD")] string function)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(WindowFunctionTestEntity.Seed());
+
+			// One query per function, so each one has to be refused on its own.
+			var query = function switch
+			{
+				"ROW_NUMBER" =>
+					from t in table
+					from j in table.LeftJoin(j => j.Id == 12 - t.Id)
+					let wnd = Sql.Window.DefineWindow(w => w
+						.OrderBy(j.Id, Sql.NullsPosition.Last)
+						.RangeBetween
+						.ValuePreceding(1)
+						.And
+						.ValueFollowing(1))
+					select (double)Sql.Window.RowNumber(w => w.UseWindow(wnd)),
+				"RANK" =>
+					from t in table
+					from j in table.LeftJoin(j => j.Id == 12 - t.Id)
+					let wnd = Sql.Window.DefineWindow(w => w
+						.OrderBy(j.Id, Sql.NullsPosition.Last)
+						.RangeBetween
+						.ValuePreceding(1)
+						.And
+						.ValueFollowing(1))
+					select (double)Sql.Window.Rank(w => w.UseWindow(wnd)),
+				"DENSE_RANK" =>
+					from t in table
+					from j in table.LeftJoin(j => j.Id == 12 - t.Id)
+					let wnd = Sql.Window.DefineWindow(w => w
+						.OrderBy(j.Id, Sql.NullsPosition.Last)
+						.RangeBetween
+						.ValuePreceding(1)
+						.And
+						.ValueFollowing(1))
+					select (double)Sql.Window.DenseRank(w => w.UseWindow(wnd)),
+				"PERCENT_RANK" =>
+					from t in table
+					from j in table.LeftJoin(j => j.Id == 12 - t.Id)
+					let wnd = Sql.Window.DefineWindow(w => w
+						.OrderBy(j.Id, Sql.NullsPosition.Last)
+						.RangeBetween
+						.ValuePreceding(1)
+						.And
+						.ValueFollowing(1))
+					select Sql.Window.PercentRank(w => w.UseWindow(wnd)),
+				"CUME_DIST" =>
+					from t in table
+					from j in table.LeftJoin(j => j.Id == 12 - t.Id)
+					let wnd = Sql.Window.DefineWindow(w => w
+						.OrderBy(j.Id, Sql.NullsPosition.Last)
+						.RangeBetween
+						.ValuePreceding(1)
+						.And
+						.ValueFollowing(1))
+					select Sql.Window.CumeDist(w => w.UseWindow(wnd)),
+				"NTILE" =>
+					from t in table
+					from j in table.LeftJoin(j => j.Id == 12 - t.Id)
+					let wnd = Sql.Window.DefineWindow(w => w
+						.OrderBy(j.Id, Sql.NullsPosition.Last)
+						.RangeBetween
+						.ValuePreceding(1)
+						.And
+						.ValueFollowing(1))
+					select (double)Sql.Window.NTile(3, w => w.UseWindow(wnd)),
+				"LAG" =>
+					from t in table
+					from j in table.LeftJoin(j => j.Id == 12 - t.Id)
+					let wnd = Sql.Window.DefineWindow(w => w
+						.OrderBy(j.Id, Sql.NullsPosition.Last)
+						.RangeBetween
+						.ValuePreceding(1)
+						.And
+						.ValueFollowing(1))
+					select (double)Sql.Window.Lag(t.Id, w => w.UseWindow(wnd)),
+				_ =>
+					from t in table
+					from j in table.LeftJoin(j => j.Id == 12 - t.Id)
+					let wnd = Sql.Window.DefineWindow(w => w
+						.OrderBy(j.Id, Sql.NullsPosition.Last)
+						.RangeBetween
+						.ValuePreceding(1)
+						.And
+						.ValueFollowing(1))
+					select (double)Sql.Window.Lead(t.Id, w => w.UseWindow(wnd)),
+			};
+
+			_ = query.ToList();
+		}
+
+		// RANGE without a value offset takes any number of sort keys, so the NULLS emulation key is allowed. NULLs last: the NULL
+		// rows' running total is every row. The second column has no frame, which defaults to the same RANGE frame.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6701")]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_AggregateWindowFunctions)]
+		[ThrowsForProvider(typeof(LinqToDBException), ProviderName.Firebird3, TestProvName.AllSapHana, ProviderName.Ydb, ErrorMessage = ErrorHelper.Error_WindowFunction_FrameRange)]
+		public void FrameRangeNoOffsetOverOuterJoinedKey([SupportsAnalyticFunctionsContext] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(WindowFunctionTestEntity.Seed());
+
+			var query =
+				from t in table
+				from j in table.LeftJoin(j => j.Id == 12 - t.Id)
+				select new
+				{
+					t.Id,
+					Explicit = Sql.Window.Sum(t.Id, w => w
+						.OrderBy(j.Id, Sql.NullsPosition.Last)
+						.RangeBetween
+						.Unbounded
+						.And
+						.CurrentRow),
+					Default  = Sql.Window.Sum(t.Id, w => w
+						.OrderBy(j.Id, Sql.NullsPosition.Last)),
+				};
+
+			var result = query
+				.ToList()
+				.OrderBy(r => r.Id)
+				.ToList();
+
+			result
+				.Select(r => r.Explicit)
+				.ShouldBe([45, 45, 42, 39, 35, 30, 24, 17, 9]);
+
+			result
+				.Select(r => r.Default)
+				.ShouldBe([45, 45, 42, 39, 35, 30, 24, 17, 9]);
+		}
+
+		// A GROUPS value offset accepts several sort keys, so the NULLS emulation key is allowed: the NULL rows form the last
+		// peer group (keys 3..9, then NULL).
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6701")]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_AggregateWindowFunctions)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllPostgreSQL10Minus, TestProvName.AllClickHouse, TestProvName.AllSqlServer2012Plus, TestProvName.AllMySql80, TestProvName.AllMariaDB, ProviderName.Firebird3, ProviderName.Firebird4, ProviderName.Firebird5, TestProvName.AllDB2, TestProvName.AllSapHana, TestProvName.AllInformix, ProviderName.Ydb, TestProvName.AllOracle, ErrorMessage = ErrorHelper.Error_WindowFunction_FrameGroups)]
+		public void FrameGroupsOffsetOverOuterJoinedKey([SupportsAnalyticFunctionsContext] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(WindowFunctionTestEntity.Seed());
+
+			var query =
+				from t in table
+				from j in table.LeftJoin(j => j.Id == 12 - t.Id)
+				select new
+				{
+					t.Id,
+					Sum = Sql.Window.Sum(t.Id, w => w
+						.OrderBy(j.Id, Sql.NullsPosition.Last)
+						.GroupsBetween
+						.ValuePreceding(1)
+						.And
+						.ValueFollowing(1)),
+				};
+
+			query
+				.ToList()
+				.OrderBy(r => r.Id)
+				.Select(r => r.Sum)
+				.ShouldBe([6, 6, 10, 12, 15, 18, 21, 24, 17]);
+		}
+
+		// ROWS frames take any number of sort keys, so the NULLS emulation key is allowed: in the order 9, 8, ..., 3, 1, 2
+		// each row sums itself and its two neighbours.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6701")]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_AggregateWindowFunctions)]
+		[ThrowsForProvider(typeof(LinqToDBException), ProviderName.Firebird3, ErrorMessage = ErrorHelper.Error_WindowFunction_FrameRows)]
+		public void FrameRowsOffsetOverOuterJoinedKey([SupportsAnalyticFunctionsContext] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(WindowFunctionTestEntity.Seed());
+
+			var query =
+				from t in table
+				from j in table.LeftJoin(j => j.Id == 12 - t.Id)
+				select new
+				{
+					t.Id,
+					Sum = Sql.Window.Sum(t.Id, w => w
+						.OrderBy(j.Id, Sql.NullsPosition.Last)
+						.ThenBy(t.Id)
+						.RowsBetween
+						.ValuePreceding(1)
+						.And
+						.ValueFollowing(1)),
+				};
+
+			query
+				.ToList()
+				.OrderBy(r => r.Id)
+				.Select(r => r.Sum)
+				.ShouldBe([6, 3, 8, 12, 15, 18, 21, 24, 17]);
+		}
+
 	}
 }
