@@ -2408,6 +2408,38 @@ namespace Tests.Linq
 		}
 
 		[Test]
+		public void EnumCaseWithNullResultNotEqualInsideNot([DataSources] string context, [Values] CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+
+			db.InlineParameters = true;
+
+			var gender = Gender.Other;
+
+			// NULL <> 'O' is true in C# and UNKNOWN in SQL: NOT gives no rows for the NULL result in either.
+			var query = db.Parent
+				.Where(p => !((p.ParentID > 4 ? (Gender?)null : p.ParentID > 2 ? Gender.Other : Gender.Male) != gender && p.ParentID > 0));
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void EnumCaseConditionUsedByTwoBranches([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			db.InlineParameters = true;
+
+			var gender = Gender.Other;
+
+			// The first condition is negated for both the NULL result and the ELSE.
+			var query = db.Parent
+				.Where(p => (!(p.Value1 > 2) ? Gender.Other : p.Value1 != null ? (Gender?)null : Gender.Male) != gender);
+
+			AssertQuery(query);
+		}
+
+		[Test]
 		public void EnumLiteralIsDistinctFromParameter([DataSources] string context, [Values] bool inline, [Values(Gender.Male, Gender.Female)] Gender gender)
 		{
 			using var db = GetDataContext(context);

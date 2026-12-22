@@ -499,8 +499,10 @@ namespace Tests.Linq
 		[Test]
 		public void ConditionalResultIsComparedNullValue([DataSources] string context, [Values(CompareNulls.LikeClr, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
 		{
+			var ids = SelectConditionalComparedWithNull(context, compareNulls);
+
 			// LikeSqlExceptParameters compares with a NULL parameter as IS NOT NULL.
-			SelectConditionalComparedWithNull(context, compareNulls).ShouldBe([6, 7]);
+			ids.ShouldBe([6, 7]);
 		}
 
 		// Split from the other modes because a gate targets a provider, not one value of a [Values] axis.
@@ -511,7 +513,9 @@ namespace Tests.Linq
 		[Test]
 		public void ConditionalResultIsComparedNullValueLikeSql([DataSources] string context)
 		{
-			SelectConditionalComparedWithNull(context, CompareNulls.LikeSql).ShouldBeEmpty();
+			var ids = SelectConditionalComparedWithNull(context, CompareNulls.LikeSql);
+
+			ids.ShouldBeEmpty();
 		}
 
 		int[] SelectConditionalComparedWithNull(string context, CompareNulls compareNulls)
@@ -560,6 +564,110 @@ namespace Tests.Linq
 
 			// Value1 is NULL for parents 2 and 4: NOT (NULL > 4) is true in C# and UNKNOWN in SQL, where they take the ELSE.
 			ids.ShouldBe(compareNulls == CompareNulls.LikeClr ? [] : [2, 4]);
+		}
+
+		[Test]
+		public void CaseWithNullResultNotEqualInsideNot([DataSources] string context, [Values] CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+
+			db.InlineParameters = true;
+
+			var value = 2;
+
+			// NULL <> 2 is true in C# and UNKNOWN in SQL: NOT gives no rows for the NULL result in either.
+			var query = db.Parent
+				.Where(p => !((p.ParentID > 4 ? (int?)null : p.ParentID > 2 ? 2 : 1) != value && p.ParentID > 0));
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void ConditionalNullResultNegatedOrdering([DataSources] string context, [Values(4, 5)] int value)
+		{
+			using var db = GetDataContext(context);
+
+			db.InlineParameters = true;
+
+			// NULL >= value is false in C#, so NOT keeps the rows with the NULL result.
+			var query = db.Parent
+				.Where(p => !((p.ParentID > 3 ? (int?)null : 5) >= value));
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void CaseConditionUsedByTwoBranches([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			db.InlineParameters = true;
+
+			var value = 2;
+
+			// The first condition is negated for both the NULL result and the ELSE.
+			var query = db.Parent
+				.Where(p => (!(p.Value1 > 2) ? 2 : p.Value1 != null ? (int?)null : 0) != value);
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void ConditionalNullableColumnResultNegatedOrdering([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			db.InlineParameters = true;
+
+			var value = 3;
+
+			var query = db.Parent
+				.Where(p => !((p.ParentID > 1 ? p.Value1 : 5) > value));
+
+			AssertQuery(query);
+		}
+
+		// The SQL shape doesn't depend on the provider, so SQLite stands for all.
+		[Test]
+		public void ConditionalNullResultFoldsOutsidePredicate(
+			[IncludeDataSources(TestProvName.AllSQLite)] string context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+
+			var equal = db.Parent
+				.Where(p => (p.ParentID > 2 ? p.Value1 : null) == 3);
+
+			AssertQuery(equal);
+
+			var equalSql = equal.ToSqlQuery().Sql;
+			equalSql.ShouldNotContain("CASE");
+
+			var ordering = db.Parent
+				.Where(p => (p.ParentID > 2 ? p.Value1 : null) >= 3);
+
+			AssertQuery(ordering);
+
+			var orderingSql = ordering.ToSqlQuery().Sql;
+			orderingSql.ShouldNotContain("CASE");
+		}
+
+		// The SQL shape doesn't depend on the provider, so SQLite stands for all.
+		[Test]
+		public void CaseWithAllResultsMatchedFoldsInsideNot(
+			[IncludeDataSources(TestProvName.AllSQLite)] string context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+
+			// The first condition is UNKNOWN for a NULL Value1, but every result is less than or equal to 5.
+			var query = db.Parent
+				.Where(p => !((p.Value1 > 4 ? 5 : p.ParentID > 3 ? 3 : 1) <= 5 && p.ParentID > 2));
+
+			AssertQuery(query);
+
+			var sql = query.ToSqlQuery().Sql;
+			sql.ShouldNotContain("CASE");
 		}
 
 		[Test]
