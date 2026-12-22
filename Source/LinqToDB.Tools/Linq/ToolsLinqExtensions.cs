@@ -69,7 +69,8 @@ namespace LinqToDB.Tools.Linq
 		/// (<c>Customer.Name</c>).
 		/// </param>
 		/// <param name="columns">
-		/// Names of the members to keep, or dot-separated paths into nested projections. <see langword="null"/> or empty
+		/// Names of the members to keep, or dot-separated paths into nested projections. Names are matched
+		/// case-sensitively (ordinal): <c>total</c> does not match <c>Total</c>. <see langword="null"/> or empty
 		/// keeps the whole projection. Duplicates are ignored, and members keep their order in <paramref name="projection"/>.
 		/// Naming a nested projection keeps it whole; a member whose value is not a nested projection cannot be entered by a path.
 		/// </param>
@@ -85,8 +86,11 @@ namespace LinqToDB.Tools.Linq
 		/// before <c>SelectColumns</c>, on the source entity.
 		/// </para>
 		/// <para>
-		/// Every distinct set of columns is a separate query shape for the query cache. Rate-limit requests at the
-		/// application level if clients can vary columns freely.
+		/// Every distinct set of columns is a separate compiled query. All sets of one query share one query cache
+		/// bucket, which holds at most 16 compiled queries (the bucket capacity of linq2db's query cache). With more
+		/// than 16 sets in active use, cached queries are evicted and requests recompile even when
+		/// every set is legitimate. Bound the number of sets clients can produce (for example, offer a few column
+		/// presets), and rate-limit requests if clients can vary columns freely.
 		/// </para>
 		/// </remarks>
 		/// <exception cref="ArgumentException">
@@ -176,13 +180,19 @@ namespace LinqToDB.Tools.Linq
 		/// <param name="source">Query whose last call is <c>SelectColumns</c> or <c>Select</c>.</param>
 		/// <param name="order">
 		/// Sort items, applied in order. Each name must be a selected scalar member of the projection, or a dot-separated
-		/// path to one in a nested projection. <see langword="null"/> or empty sorts by <paramref name="thenBy"/> only.
+		/// path to one in a nested projection. Names are matched case-sensitively (ordinal).
+		/// <see langword="null"/> or empty sorts by <paramref name="thenBy"/> only.
 		/// </param>
 		/// <param name="thenBy">
 		/// Final key that makes the order deterministic, typically the row key, so that paging with <c>Skip</c>/<c>Take</c>
 		/// is stable. It must be a selected member: see the remarks of <c>SelectColumns</c>.
 		/// </param>
 		/// <returns>Ordered query.</returns>
+		/// <remarks>
+		/// Every distinct order (its columns and directions) is a separate compiled query. Orders with the same number of
+		/// items, directions and key types share one query cache bucket of at most 16 compiled queries, together with the
+		/// column sets of the projection; see the remarks of <c>SelectColumns</c>.
+		/// </remarks>
 		/// <exception cref="ArgumentException">
 		/// <paramref name="order"/> names a member that is not selected or not scalar, contains <see langword="null"/> or
 		/// a <see langword="null"/> name, or exceeds the size limits (8 items, 256 characters, 5 path segments) —
@@ -248,6 +258,13 @@ namespace LinqToDB.Tools.Linq
 								string.Create(CultureInfo.InvariantCulture, $"order[{index}] is not a selected column."),
 								nameof(order));
 
+						// The value may be built as a type derived from the declared one (a nested object, or the whole
+						// projection typed as its base class or interface); its own members need the derived type.
+						var declaringType = member.Member.DeclaringType!;
+
+						if (!declaringType.IsAssignableFrom(key.Type))
+							key = Expression.Convert(key, declaringType);
+
 						key = Expression.MakeMemberAccess(key, member.Member);
 
 						var nested = GetMembers(member.Value);
@@ -291,7 +308,7 @@ namespace LinqToDB.Tools.Linq
 		/// <summary>
 		/// A member of a projection body: the member it sets and the expression it is set to.
 		/// </summary>
-		readonly record struct ProjectionMember(string Name, MemberInfo Member, Expression Value);
+		readonly record struct ProjectionMember(MemberInfo Member, Expression Value);
 
 		/// <summary>
 		/// Requested members of one projection level; a <see langword="null"/> value means the member is kept whole.
@@ -321,7 +338,7 @@ namespace LinqToDB.Tools.Linq
 					if (binding is not MemberAssignment assignment)
 						return null;
 
-					members.Add(new ProjectionMember(assignment.Member.Name, assignment.Member, assignment.Expression));
+					members.Add(new ProjectionMember(assignment.Member, assignment.Expression));
 				}
 
 				return members;
@@ -338,14 +355,7 @@ namespace LinqToDB.Tools.Linq
 					if (argument is DefaultExpression)
 						continue;
 
-					var member = newMembers[i];
-					var name   = GetAnonymousMemberName(member);
-
-					// Anonymous type members may be given as property getters; member access needs the property.
-					if (member is MethodInfo)
-						member = member.DeclaringType!.GetProperty(name)!;
-
-					members.Add(new ProjectionMember(name, member, argument));
+					members.Add(new ProjectionMember(newMembers[i], argument));
 				}
 
 				return members;
@@ -354,20 +364,10 @@ namespace LinqToDB.Tools.Linq
 			return null;
 		}
 
-		/// <summary>
-		/// Returns the property name of an anonymous type member, which may be given as its getter (<c>get_Name</c>).
-		/// </summary>
-		static string GetAnonymousMemberName(MemberInfo member)
-		{
-			return member is MethodInfo && member.Name.StartsWith("get_", StringComparison.Ordinal)
-				? member.Name.Substring(4)
-				: member.Name;
-		}
-
 		static ProjectionMember? FindMember(List<ProjectionMember> members, string name)
 		{
 			foreach (var member in members)
-				if (string.Equals(member.Name, name, StringComparison.Ordinal))
+				if (string.Equals(member.Member.Name, name, StringComparison.Ordinal))
 					return member;
 
 			return null;
@@ -431,7 +431,7 @@ namespace LinqToDB.Tools.Linq
 			for (var i = 0; i < arguments.Length; i++)
 			{
 				var argument = newExpression.Arguments[i];
-				var name     = GetAnonymousMemberName(newExpression.Members![i]);
+				var name     = newExpression.Members![i].Name;
 
 				arguments[i] = !selection.Members.TryGetValue(name, out var nested) ? Expression.Default(argument.Type)
 					: nested == null                                               ? argument

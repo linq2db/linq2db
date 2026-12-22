@@ -11,7 +11,7 @@ namespace LinqToDB.Tools.Linq
 	{
 		/// <summary>
 		/// Name of a selected member of the projection, or a dot-separated path to a member of a nested projection
-		/// (<c>Customer.Name</c>).
+		/// (<c>Customer.Name</c>). Matched case-sensitively (ordinal).
 		/// </summary>
 		public string Name       { get; set; } = null!;
 

@@ -84,6 +84,51 @@ namespace Tests.Tools
 
 		sealed record PositionalOrderDto(int Id, string? Code);
 
+		public enum OrderKind
+		{
+			Small,
+			Large,
+		}
+
+		class BaseInfo
+		{
+			public string? Name { get; set; }
+		}
+
+		sealed class DerivedInfo : BaseInfo
+		{
+			public int Extra { get; set; }
+		}
+
+		interface IInfo
+		{
+			string? Name { get; set; }
+		}
+
+		sealed class InfoImplementation : IInfo
+		{
+			public string? Name  { get; set; }
+			public int     Extra { get; set; }
+		}
+
+		sealed class PolymorphicDto
+		{
+			public int       Id            { get; set; }
+			public BaseInfo? Info          { get; set; }
+			public IInfo?    InterfaceInfo { get; set; }
+		}
+
+		class BaseOrderDto
+		{
+			public int     Id   { get; set; }
+			public string? Name { get; set; }
+		}
+
+		sealed class DerivedOrderDto : BaseOrderDto
+		{
+			public string? Code { get; set; }
+		}
+
 		sealed class Tables : IDisposable
 		{
 			readonly LinqToDB.TempTable<ToolsLinqCustomer>  _customers;
@@ -284,6 +329,41 @@ namespace Tests.Tools
 		}
 
 		[Test]
+		public void SelectColumnsAnonymousDefaults([DataSources] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var tables = new Tables(db);
+
+			var query = tables.Orders.SelectColumns(
+				o => new
+				{
+					o.Id,
+					NullableId   = (int?)o.CustomerId,
+					LongId       = (long)o.Id,
+					Kind         = o.Id > 5 ? OrderKind.Large : OrderKind.Small,
+					NullableKind = (OrderKind?)OrderKind.Large,
+					Entity       = o.Customer,
+					Info         = new { o.Customer!.Name, o.Customer!.Secret },
+					HasCode      = o.Code != null,
+				},
+				["Id"]);
+
+			query.ToSqlQuery().Sql.ShouldNotContain(nameof(ToolsLinqCustomer), Case.Insensitive);
+
+			AssertQuery(query);
+
+			var row = query.Single(d => d.Id == 7);
+
+			row.NullableId.ShouldBeNull();
+			row.LongId.ShouldBe(0L);
+			row.Kind.ShouldBe(OrderKind.Small);
+			row.NullableKind.ShouldBeNull();
+			row.Entity.ShouldBeNull();
+			row.Info.ShouldBeNull();
+			row.HasCode.ShouldBeFalse();
+		}
+
+		[Test]
 		public void SelectColumnsCollectionMember([IncludeDataSources(TestProvName.AllSQLite)] string context, [Values] bool selectLines)
 		{
 			using var db     = GetDataConnection(context);
@@ -379,6 +459,25 @@ namespace Tests.Tools
 					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("columns")
 					.And.Message.Contains("more than 5 path segments"));
 
+			Assert.That(
+				() => SelectOrders(orders, ["Id", ""]),
+				Throws.ArgumentException
+					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("columns")
+					.And.Message.Contains("columns[1] is not a member of the projection"));
+
+			Assert.That(
+				() => SelectOrders(orders, ["Info."]),
+				Throws.ArgumentException
+					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("columns")
+					.And.Message.Contains("columns[0] is not a member of the projection"));
+
+			// Names are matched case-sensitively.
+			Assert.That(
+				() => SelectOrders(orders, ["id"]),
+				Throws.ArgumentException
+					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("columns")
+					.And.Message.Contains("columns[0] is not a member of the projection"));
+
 			// 256 names are within the limit.
 			SelectOrders(orders, Enumerable.Repeat("Id", 256));
 		}
@@ -471,9 +570,9 @@ namespace Tests.Tools
 
 			var query = tables.Orders.SelectColumns(o => new { o.Id, o.Code, Customer = o.Customer!.Name }, ["Id", "Code"]);
 
-			var rows = query.OrderByColumns(Order(("Code", true)), d => d.Id).ToArray();
+			var rows = AssertQuery(query.OrderByColumns(Order(("Code", true)), d => d.Id).Skip(2).Take(4));
 
-			rows.Select(r => r.Id).ToArray().ShouldBe(Enumerable.Range(1, 10).Reverse().ToArray());
+			rows.Select(r => r.Id).ToArray().ShouldBe([8, 7, 6, 5]);
 
 			// An anonymous member that was not selected is not a selected column.
 			Assert.That(
@@ -532,9 +631,153 @@ namespace Tests.Tools
 					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("order")
 					.And.Message.Contains("more than 8 items"));
 
+			Assert.That(
+				() => query.OrderByColumns(Order(("id", false)), d => d.Id),
+				Throws.ArgumentException
+					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("order")
+					.And.Message.Contains("order[0] is not a selected column"));
+
+			Assert.That(
+				() => query.OrderByColumns(Order(("", false)), d => d.Id),
+				Throws.ArgumentException
+					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("order")
+					.And.Message.Contains("order[0] is not a selected column"));
+
+			Assert.That(
+				() => query.OrderByColumns(Order(("Id.", false)), d => d.Id),
+				Throws.ArgumentException
+					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("order")
+					.And.Message.Contains("order[0] is not a selected column"));
+
+			Assert.That(
+				() => query.OrderByColumns(Order((new string('a', 257), false)), d => d.Id),
+				Throws.ArgumentException
+					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("order")
+					.And.Message.Contains("longer than 256 characters"));
+
+			Assert.That(
+				() => query.OrderByColumns(Order(("Info.a.b.c.d.e", false)), d => d.Id),
+				Throws.ArgumentException
+					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("order")
+					.And.Message.Contains("more than 5 path segments"));
+
+			// Only the selected member of a partly selected nested projection can be sorted by.
+			var partial = SelectOrders(orders, ["Id", "Info.Name"]);
+
+			Assert.That(
+				() => partial.OrderByColumns(Order(("Info.Secret", false)), d => d.Id),
+				Throws.ArgumentException
+					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("order")
+					.And.Message.Contains("order[0] is not a selected column"));
+
+			partial.OrderByColumns(Order(("Info.Name", false)), d => d.Id);
+
 			// The nested projection was selected whole, so its members are selected columns.
 			query.OrderByColumns(Order(("Info.Secret", false)), d => d.Id);
 			query.OrderByColumns(Enumerable.Repeat(new OrderByColumn { Name = "Id" }, 8), d => d.Id);
+		}
+
+		[Test]
+		public void OrderByColumnsDerivedNestedTypes([DataSources] string context, [Values] bool viaInterface)
+		{
+			using var db     = GetDataContext(context);
+			using var tables = new Tables(db);
+
+			// The nested objects are built as types derived from (or implementing) the declared member type.
+			var query = viaInterface
+				? tables.Orders.SelectColumns(
+					o => new PolymorphicDto { Id = o.Id, InterfaceInfo = new InfoImplementation { Name = o.Code, Extra = o.Id } },
+					["Id", "InterfaceInfo.Extra"])
+				: tables.Orders.SelectColumns(
+					o => new PolymorphicDto { Id = o.Id, Info = new DerivedInfo { Name = o.Code, Extra = o.Id } },
+					["Id", "Info.Extra"]);
+
+			var rows = query
+				.OrderByColumns(Order((viaInterface ? "InterfaceInfo.Extra" : "Info.Extra", true)), d => d.Id)
+				.Skip(2)
+				.Take(4)
+				.ToArray();
+
+			rows.Select(r => r.Id).ToArray().ShouldBe([8, 7, 6, 5]);
+		}
+
+		[Test]
+		public void OrderByColumnsBaseTypedProjection([DataSources] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var tables = new Tables(db);
+
+			// The projection is typed as a base class; Code is a member of the derived class only.
+			var rows = tables.Orders
+				.SelectColumns<ToolsLinqOrder, BaseOrderDto>(o => new DerivedOrderDto { Id = o.Id, Name = o.Code, Code = o.Code }, ["Id", "Code"])
+				.OrderByColumns(Order(("Code", true)), d => d.Id)
+				.Skip(2)
+				.Take(4)
+				.ToArray();
+
+			rows.Select(r => r.Id).ToArray().ShouldBe([8, 7, 6, 5]);
+			rows.ShouldAllBe(r => r.Name == null);
+			rows.Select(r => ((DerivedOrderDto)r).Code).ToArray().ShouldBe(["N08", "N07", "N06", "N05"]);
+		}
+
+		[Test]
+		public void OrderByColumnsPagingSql([Values(ProviderName.SqlServer2005, ProviderName.SqlServer2008, ProviderName.Oracle11Managed)] string provider)
+		{
+			// Dialects that page with ROW_NUMBER or ROWNUM; the SQL is built without a connection.
+			using var db = new DataConnection(new DataOptions().UseConnectionString(provider, provider == ProviderName.Oracle11Managed ? "Data Source=none" : "Server=none"));
+
+			var sql = SelectOrders(db.GetTable<ToolsLinqOrder>(), ["Id", "Total"])
+				.OrderByColumns(Order(("Total", true)), d => d.Id)
+				.Skip(2)
+				.Take(4)
+				.ToSqlQuery()
+				.Sql;
+
+			// The outermost ORDER BY keeps every sort key, so rows inside the page stay in order.
+			var outerOrder = sql.Substring(sql.LastIndexOf("ORDER BY", StringComparison.Ordinal));
+
+			outerOrder.ShouldContain("Total", Case.Insensitive);
+			outerOrder.ShouldContain("DESC",  Case.Insensitive);
+			outerOrder.ShouldContain("Id",    Case.Insensitive);
+		}
+
+		[Test, QueryCacheTest]
+		public void OrderByColumnsQueryCache([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var tables = new Tables(db);
+
+			IQueryable<OrderDto> Query(string column, bool descending)
+			{
+				return SelectOrders(tables.Orders, ["Id", "Code", "Total"])
+					.OrderByColumns(Order((column, descending)), d => d.Id)
+					.Skip(1)
+					.Take(3);
+			}
+
+			var query = Query("Code", false);
+
+			query.ToArray();
+
+			var missCount = query.GetCacheMissCount();
+
+			Query("Code", false).ToArray();
+
+			query.GetCacheMissCount().ShouldBe(missCount);
+
+			// Another column or another direction is another query.
+			Query("Total", false).ToArray();
+
+			query.GetCacheMissCount().ShouldBe(missCount + 1);
+
+			Query("Code", true).ToArray();
+
+			query.GetCacheMissCount().ShouldBe(missCount + 2);
+
+			Query("Total", false).ToArray();
+			Query("Code", true).ToArray();
+
+			query.GetCacheMissCount().ShouldBe(missCount + 2);
 		}
 
 		[Test]
