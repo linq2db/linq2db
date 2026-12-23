@@ -179,6 +179,11 @@ namespace LinqToDB.Internal.Linq.Builder
 			public bool        IsNullValidationDisabled { get; set; }
 			public Expression? DefaultValue             { get; }
 
+			/// <summary>
+			/// The context whose query holds the outer join, when this sequence is its joined side.
+			/// </summary>
+			public IBuildContext? JoinedTo { get; init; }
+
 			public const string NotNullPropName = "not_null";
 
 			public ReadOnlyCollection<Expression> GetNotNullConditions()
@@ -187,6 +192,18 @@ namespace LinqToDB.Internal.Linq.Builder
 			}
 
 			public override Expression MakeExpression(Expression path, ProjectFlags flags)
+			{
+				var result = MakeJoinedExpression(path, flags);
+
+				// A query nested in the outer one cannot reach the joined query, so a value is handed out as a column of the
+				// joined query: only the column is NULL when the row is missing.
+				if (JoinedTo != null && (flags.IsSql() || flags.IsExpression()))
+					result = Builder.UpdateNesting(JoinedTo, result);
+
+				return result;
+			}
+
+			Expression MakeJoinedExpression(Expression path, ProjectFlags flags)
 			{
 				if (flags.IsTraverse())
 					return path;
@@ -301,7 +318,10 @@ namespace LinqToDB.Internal.Linq.Builder
 					context.CloneContext(Sequence),
 					context.CloneContext(_nullabilitySequence),
 					context.CloneExpression(DefaultValue),
-					IsNullValidationDisabled);
+					IsNullValidationDisabled)
+				{
+					JoinedTo = context.CloneContext(JoinedTo),
+				};
 			}
 
 			public override IBuildContext? GetContext(Expression expression, BuildInfo buildInfo)
