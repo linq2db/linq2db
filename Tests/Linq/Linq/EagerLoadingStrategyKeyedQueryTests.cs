@@ -413,10 +413,9 @@ namespace Tests.Linq
 
 		#region Child projection referencing non-key parent fields
 
-		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		[Test]
 		public void Select_KeyedQuery_ChildProjectsParentFieldFallback(
-			[DataSources(TestProvName.AllNativeAccess)] string context)
+			[DataSources] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -538,10 +537,9 @@ namespace Tests.Linq
 			AreEqual(expected, result, ComparerBuilder.GetEqualityComparer(expected));
 		}
 
-		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		[Test]
 		public void Select_KeyedQuery_ChildProjectsParentFieldVerifyValuesFallback(
-			[DataSources(TestProvName.AllNativeAccess)] string context)
+			[DataSources] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -583,10 +581,9 @@ namespace Tests.Linq
 			}
 		}
 
-		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		[Test]
 		public void Select_KeyedQuery_MixedChildrenSomeWithParentFieldsFallback(
-			[DataSources(TestProvName.AllNativeAccess)] string context)
+			[DataSources] string context)
 		{
 			var (companies, departments, employees, _, _) = GenerateHierarchy();
 
@@ -820,10 +817,9 @@ namespace Tests.Linq
 			return counter.Count;
 		}
 
-		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		[Test]
 		public void Select_KeyedQuery_ChildProjectsParentExpressionFallback(
-			[DataSources(TestProvName.AllNativeAccess)] string context)
+			[DataSources] string context)
 		{
 			var (companies, departments, _, _, _) = GenerateHierarchy();
 
@@ -1156,10 +1152,9 @@ namespace Tests.Linq
 			AreEqual(expected, result, ComparerBuilder.GetEqualityComparer(expected));
 		}
 
-		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		[Test]
 		public void Select_KeyedQuery_NestedTwoLevel(
-			[DataSources(true, TestProvName.AllNativeAccess)] string context)
+			[DataSources(true)] string context)
 		{
 			var (companies, departments, employees, _, _) = GenerateHierarchy();
 
@@ -1297,10 +1292,9 @@ namespace Tests.Linq
 			result.Departments.Count.ShouldBe(departments.Count(d => d.CompanyId == 1));
 		}
 
-		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		[Test]
 		public void Select_KeyedQuery_EmptyMaster_OnlyOneQuery(
-			[DataSources(true, TestProvName.AllNativeAccess)] string context)
+			[DataSources(true)] string context)
 		{
 			using var db      = GetDataContext(context);
 			using var tCo     = db.CreateLocalTable<Company>();
@@ -2091,10 +2085,9 @@ namespace Tests.Linq
 		// the parameters and harvesters slots. Any captured local variable that feeds a SQL parameter on
 		// the detail query arrived as null (or empty) because the real parameters array was never forwarded.
 		// This test ensures that a captured local variable (minId) reaches the detail query correctly.
-		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		[Test]
 		public void Select_DefaultStrategy_RuntimeParameterReachesDetailQuery(
-			[DataSources(true, TestProvName.AllNativeAccess)] string context)
+			[DataSources(true)] string context)
 		{
 			var (_, departments, employees, _, _) = GenerateHierarchy();
 
@@ -2151,10 +2144,9 @@ namespace Tests.Linq
 			=> !context.IsAnyOf(TestProvName.AllAccess, TestProvName.AllSqlCe, TestProvName.AllSybase, TestProvName.AllMySql57);
 
 		// MAJ001: root marker — global KeyedQuery overridden to Default.
-		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		[Test]
 		public void WithSeparateLoadStrategy_OverridesGlobalKeyedQuery(
-			[DataSources(true, TestProvName.AllNativeAccess)] string context)
+			[DataSources(true)] string context)
 		{
 			var (companies, departments, employees, _, _) = GenerateHierarchy();
 
@@ -2576,10 +2568,9 @@ namespace Tests.Linq
 			[Column]             public string? Name     { get; set; }
 		}
 
-		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		[Test]
 		public void Select_KeyedQuery_NullableFK_OrphanChildrenNotAttachedToAnyParent(
-			[DataSources(TestProvName.AllNativeAccess)] string context)
+			[DataSources] string context)
 		{
 			var parents = new[]
 			{

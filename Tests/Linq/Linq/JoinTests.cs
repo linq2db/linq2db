@@ -1869,7 +1869,7 @@ namespace Tests.Linq
 		// Sybase applies a derived table's TOP to the whole multi-source result, so this used to return 10
 		// rows where 70 are due (#5895; not the cross join - without Take the same query answers 7 x 17 =
 		// 119 correctly). ASE has no window function to page with and refuses the query outright once
-		// IsDerivedTableTakeSupported is cleared, so the shape is declined rather than answered short.
+		// IsJoinDerivedTableWithTakeInvalid is set, so the shape is declined rather than answered short.
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Sybase.Error_JoinToDerivedTableWithTakeInvalid)]
 		[Test]
 		public void SqlLinqCrossJoinSubQuery([DataSources] string context)
