@@ -80,13 +80,7 @@ namespace Tests.Linq
 			query.GetSelectQuery().Select.Columns.All(c => c.Expression is SqlField).ShouldBe(preferClient);
 		}
 
-		// Only the option-on arm is gated: with the option off the query runs.
-		[ActiveIssue(5985, Configuration = TestProvName.AllSQLiteClassic, ErrorTypeName = "System.Data.SQLite.SQLiteException", ErrorMessage = "no such column: j.Value1",
-			Details = "The outer join column is referenced inside the ROW_NUMBER derived table; measured on SQLite.Classic")]
-		[ActiveIssue(5985, Configuration = ProviderName.SQLiteMS, ErrorTypeName = "Microsoft.Data.Sqlite.SqliteException", ErrorMessage = "no such column: j.Value1",
-			Details = "The outer join column is referenced inside the ROW_NUMBER derived table; measured on SQLite.MS")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5985")]
-		// SQLite: with PreferClientCalculation on, the outer join column is read inside the ROW_NUMBER derived table; DuckDB is the control
 		public void CorrelatedFirstOrDefaultWithOuterJoinColumnCalculation([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
 		{
 			CorrelatedFirstOrDefaultWithOuterJoinColumn(context, preferClient: true);

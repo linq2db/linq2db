@@ -607,20 +607,13 @@ namespace Tests.Linq
 		}
 
 		// The same body through FirstOrDefault(): an OUTER APPLY with TAKE 1 whose body is never empty, lifted the same way.
-		// Oracle 11, Sybase and Informix cannot translate the limited correlated source; SAP HANA rejects the nested LATERAL; on
-		// SQLite, MariaDB, DB2, Firebird 3 and PostgreSQL 9.2 linq2db renders invalid SQL for this body - with and without this fix.
-		// Native Access has no subquery in a SELECT without FROM.
+		// Oracle 11, Sybase and Informix cannot translate the limited correlated source; SAP HANA rejects the nested LATERAL. Native
+		// Access has no subquery in a SELECT without FROM.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
 		[ThrowsRequiresCorrelatedSubquery]
 		[ThrowsCannotBeConverted(TestProvName.AllOracle11, TestProvName.AllSybase, ProviderName.InformixDB2)]
-		[ThrowsForProvider("Npgsql.PostgresException", ProviderName.PostgreSQL92, ErrorMessage = "invalid reference to FROM-clause entry")]
 		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "nested LATERAL")]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "nested LATERAL")]
-		[ThrowsForProvider("Microsoft.Data.Sqlite.SqliteException", ProviderName.SQLiteMS, ErrorMessage = "no such column")]
-		[ThrowsForProvider("System.Data.SQLite.SQLiteException", TestProvName.AllSQLiteClassic, ErrorMessage = "no such column")]
-		[ThrowsForProvider("MySqlConnector.MySqlException", TestProvName.AllMariaDB, ErrorMessage = "SQL syntax")]
-		[ThrowsForProvider("IBM.Data.Db2.DB2Exception", TestProvName.AllDB2, ErrorMessage = "SQL0104N")]
-		[ThrowsForProvider("FirebirdSql.Data.FirebirdClient.FbException", ProviderName.Firebird3, ErrorMessage = "Dynamic SQL Error")]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllNativeAccess, ErrorMessage = ErrorHelper.Error_Subquery_in_Fromless_Select)]
 		public void LetOverOuterApplyInFromlessQueryIsNotCopied([DataSources] string context)
 		{
@@ -854,14 +847,11 @@ namespace Tests.Linq
 			AssertNoApply(context, query);
 		}
 
-		// The cross source inside a column subquery, correlated with the outer query's row. Oracle 11 and Informix reject the outer
-		// reference two levels down, SAP HANA the correlated projection in LATERAL, and Sybase cannot translate the limited
-		// subquery - with and without this fix.
+		// The cross source inside a column subquery, correlated with the outer query's row. Oracle 11, Informix and Sybase cannot
+		// translate the limited subquery, and SAP HANA rejects the correlated projection in LATERAL.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
 		[ThrowsRequiresCorrelatedSubquery]
-		[ThrowsCannotBeConverted(TestProvName.AllSybase)]
-		[ThrowsForProvider("Oracle.ManagedDataAccess.Client.OracleException", ProviderName.Oracle11Managed, ErrorMessage = "ORA-00904")]
-		[ThrowsForProvider("IBM.Data.Db2.DB2Exception", ProviderName.InformixDB2, ErrorMessage = "not found in any table")]
+		[ThrowsCannotBeConverted(TestProvName.AllOracle11, TestProvName.AllSybase, ProviderName.InformixDB2)]
 		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "correlated projection in LATERAL")]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "correlated projection in LATERAL")]
 		public void CorrelatedSelectQueryInColumnSubqueryUsedTwiceIsNotCopied([DataSources] string context)
