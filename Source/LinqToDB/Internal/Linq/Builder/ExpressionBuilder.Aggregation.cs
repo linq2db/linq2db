@@ -438,7 +438,10 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			var sourceParamTyped = BuildExpressionUtils.EnsureEnumerableType(sourceParam, dataSequence.Type);
 
-			var body = allowedBody == null ? sourceParamTyped : allowedBody.Replace(dataSequence, sourceParamTyped);
+			// Only the start of the sequence: a lambda of the call can query the same source, the same node when it is a variable.
+			var body = allowedBody == null
+				? sourceParamTyped
+				: ReplaceSequenceRoot(allowedBody, dataSequence, sourceParamTyped) ?? allowedBody;
 
 			body = SimplifyQueryableCasting(body);
 
@@ -492,6 +495,22 @@ namespace LinqToDB.Internal.Linq.Builder
 			}
 
 			return root;
+		}
+
+		// The sequence with the source it starts from replaced; the operators applied over it stay. Null when `root` is not where
+		// the sequence starts.
+		static Expression? ReplaceSequenceRoot(Expression sequence, Expression root, Expression replacement)
+		{
+			if (ReferenceEquals(sequence, root))
+				return replacement;
+
+			if (sequence is MethodCallExpression { Arguments.Count: > 0 } call
+				&& ReplaceSequenceRoot(call.Arguments[0], root, replacement) is { } replaced)
+			{
+				return call.Update(call.Object, [replaced, .. call.Arguments.Skip(1)]);
+			}
+
+			return null;
 		}
 
 		public Expression? BuildAggregationFunction( 
