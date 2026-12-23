@@ -96,7 +96,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				_ => joinType,
 			};
 
-			var expanded = builder.BuildExtractExpression(collection, new ContextRefExpression(collection.ElementType, collection));
+			var expanded = builder.BuildExtractExpression(collection, new ContextRefExpression(collection.ElementType, collection), BuildFlags.ForJoinedProjection);
 
 			collection = new SubQueryContext(collection);
 

@@ -2933,6 +2933,91 @@ namespace Tests.Linq
 			AreEqual(expected, result);
 		}
 
+		// Range variables become table aliases. Informix rejects these words there unless they are quoted.
+		[Test]
+		public void KeywordRangeVariables([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from error in db.Parent
+				join account in db.Child on error.ParentID equals account.ParentID
+				join document in db.Child
+					.Select(c => new { c.ParentID })
+					.Distinct() on account.ParentID equals document.ParentID
+				where error.ParentID > 1 && document.ParentID < 5
+				orderby error.ParentID, account.ChildID
+				select new
+				{
+					error.ParentID,
+					account.ChildID,
+					Document = document.ParentID,
+					IsFirst  = account.ChildID == error.ParentID * 10 + 1 ? 1 : 0,
+				};
+
+			// keywords of the server's parser that the IBM keyword list does not name
+			var parserKeywords =
+				from dbmoney in db.Parent
+				join import     in db.Parent on dbmoney.ParentID    equals import.ParentID
+				join invisible  in db.Parent on import.ParentID     equals invisible.ParentID
+				join partitions in db.Parent on invisible.ParentID  equals partitions.ParentID
+				join replcheck  in db.Parent on partitions.ParentID equals replcheck.ParentID
+				join respect    in db.Parent on replcheck.ParentID  equals respect.ParentID
+				join small      in db.Parent on respect.ParentID    equals small.ParentID
+				join unwind     in db.Parent on small.ParentID      equals unwind.ParentID
+				join visible    in db.Parent on unwind.ParentID     equals visible.ParentID
+				select new { dbmoney.ParentID, visible.Value1 };
+
+			AssertQuery(query);
+			AssertQuery(parserKeywords);
+		}
+
+		// ToString() in a projection runs on the client, also when a filter, a Take or another Select separates it from
+		// the final Select.
+		[Test]
+		public void ClientToStringAfterFilter([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var boolAfterWhere = db.Types
+				.Select(t => new { t.ID, Text = t.BoolValue.ToString() })
+				.Where(t => t.ID > 0)
+				.Select(t => new { t.ID, t.Text });
+
+			var enumAfterWhere = db.Person
+				.Select(p => new { p.ID, Gender = p.Gender.ToString() })
+				.Where(p => p.ID > 0)
+				.Select(p => new { p.ID, p.Gender });
+
+			var dateAfterWhere = db.Types
+				.Select(t => new { t.ID, Text = t.DateTimeValue.ToString() })
+				.Where(t => t.ID > 0)
+				.Select(t => new { t.ID, t.Text });
+
+			var textAfterWhere = db.Types
+				.Select(t => new { t.ID, Text = t.BoolValue.ToString() })
+				.Where(t => t.ID > 0)
+				.Select(t => t.Text);
+
+			var boolAfterTake = db.Types
+				.Select(t => new { t.ID, Text = t.BoolValue.ToString() })
+				.OrderBy(t => t.ID)
+				.Take(100)
+				.Select(t => new { t.ID, t.Text });
+
+			var boolAfterSelect = db.Types
+				.Select(t => new { t.ID, Text = t.BoolValue.ToString() })
+				.Select(t => new { t.ID, t.Text, Next = t.ID + 1 })
+				.Select(t => new { t.ID, t.Text });
+
+			AssertQuery(boolAfterWhere);
+			AssertQuery(enumAfterWhere);
+			AssertQuery(dateAfterWhere);
+			AssertQuery(textAfterWhere, StringComparer.Ordinal);
+			AssertQuery(boolAfterTake);
+			AssertQuery(boolAfterSelect);
+		}
+
 		sealed class NullableBoolConditionRow
 		{
 			[PrimaryKey] public int  Id { get; set; }
