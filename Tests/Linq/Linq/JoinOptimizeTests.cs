@@ -1149,6 +1149,81 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
+		// Without APPLY the join condition is taken out of the joined query, so it must not be folded into a DISTINCT one. With
+		// only the constant read, the grouping is reduced to SELECT DISTINCT. SQLite covers the providers without APPLY, DuckDB
+		// those with it.
+		[Test]
+		public void OuterJoinedConstantOverGroupingIsReadWithoutApply([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var values =
+				from g in db.GrandChild
+				group g by g.ParentID into gr
+				select new { gr.Key, Value = (int?)3 };
+
+			var filtered =
+				from p in db.Parent
+				from v in values.LeftJoin(v => v.Key == p.ParentID)
+				where v.Value == null
+				select new { p.ParentID };
+
+			AssertQuery(filtered);
+
+			var ordered =
+				from p in db.Parent
+				from v in values.LeftJoin(v => v.Key == p.ParentID)
+				orderby v.Value ?? 7, p.ParentID descending
+				select new { p.ParentID };
+
+			AssertQuery(ordered);
+		}
+
+		// SQLite only: DuckDB has no SQL for the FULL APPLY this join is built as
+		[Test]
+		public void FullJoinedConstantOverGroupingIsReadWithoutApply([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var values =
+				from g in db.GrandChild
+				group g by g.ParentID into gr
+				select new { gr.Key, Value = (int?)3 };
+
+			var query =
+				from p in db.Parent
+				from v in values.FullJoin(v => v.Key == p.ParentID)
+				where v.Value == null
+				select new { p.ParentID };
+
+			// AssertQuery cannot run FullJoin in memory
+			var expected =
+				from p in Parent
+				where !GrandChild.Any(g => g.ParentID == p.ParentID)
+				select new { p.ParentID };
+
+			AreEqual(expected, query);
+		}
+
+		// SQLite and DuckDB, as OuterJoinedConstantOverGroupingIsReadWithoutApply
+		[Test]
+		public void OuterJoinedDistinctIsReadWithoutApply([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var values = db.GrandChild
+				.Select(g => g.ParentID)
+				.Distinct()
+				.Select(k => new { Key = k, Value = (int?)3 });
+
+			var query =
+				from p in db.Parent
+				from v in values.LeftJoin(v => v.Key == p.ParentID)
+				select new { p.ParentID, Value = v.Value ?? 7 };
+
+			AssertQuery(query);
+		}
+
 		// With `=` or a range in the ON condition the marker is the compared CTE column; with an OR condition, which has
 		// none, it is a non-nullable CTE column.
 		[Test]

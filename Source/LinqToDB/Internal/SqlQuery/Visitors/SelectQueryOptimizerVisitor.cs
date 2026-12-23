@@ -2858,6 +2858,18 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			{
 				if (subQuery.IsDistinct)
 				{
+					// The APPLY conversion takes the correlated condition out of the APPLY body itself. Folding would leave it in a
+					// DISTINCT query below that body, where the conversion cannot reach it.
+					if (!_providerFlags.IsApplyJoinSupported
+						&& _applyDepth > 0
+						&& _applySelect != parentQuery
+						&& _outerApplySelect != parentQuery
+						&& parentQuery.HasWhere
+						&& QueryHelper.IsDependsOnOuterSources(parentQuery.Where, currentSources: QueryHelper.EnumerateAccessibleSources(parentQuery).ToList()))
+					{
+						return false;
+					}
+
 					// Columns in parent query should match
 					//
 					if (parentQuery.Select.Columns.Count > 0)
