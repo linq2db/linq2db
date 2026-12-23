@@ -720,26 +720,30 @@ namespace Tests.Linq
 				.OrderBy(r => r.Id)
 				.ToList();
 
+			// Informix gives a row whose RANGE key is NULL an empty frame, so the NULL rows' values are NULL, read back as 0.
+			var emptyNullFrame = context.IsAnyOf(TestProvName.AllInformix);
+			var nullPeers      = emptyNullFrame ? 0 : 3;
+
 			result
 				.Select(r => r.Around)
-				.ShouldBe([3, 3, 7, 12, 15, 18, 21, 24, 17]);
+				.ShouldBe([nullPeers, nullPeers, 7, 12, 15, 18, 21, 24, 17]);
 
 			result
 				.Select(r => r.Ahead)
-				.ShouldBe([3, 3, 3, 7, 12, 15, 18, 21, 24]);
+				.ShouldBe([nullPeers, nullPeers, 3, 7, 12, 15, 18, 21, 24]);
 
 			result
 				.Select(r => r.Behind)
-				.ShouldBe([3, 3, 3, 7, 12, 15, 18, 21, 24]);
+				.ShouldBe([nullPeers, nullPeers, 3, 7, 12, 15, 18, 21, 24]);
 
 			// An empty frame (key 3 has nothing 1..2 below it) sums to NULL, read back as 0.
 			result
 				.Select(r => r.Before)
-				.ShouldBe([3, 3, 9, 11, 13, 15, 17, 9, 0]);
+				.ShouldBe([nullPeers, nullPeers, 9, 11, 13, 15, 17, 9, 0]);
 
 			result
 				.Select(r => r.Peers)
-				.ShouldBe([3, 3, 3, 4, 5, 6, 7, 8, 9]);
+				.ShouldBe([nullPeers, nullPeers, 3, 4, 5, 6, 7, 8, 9]);
 
 			// The NULL rows' frame is their two peers in an undefined order, so only the other rows' ends are fixed.
 			result
@@ -755,7 +759,7 @@ namespace Tests.Linq
 			result
 				.Take(2)
 				.SelectMany(r => new[] { r.First, r.Last })
-				.ShouldAllBe(v => v == 1 || v == 2);
+				.ShouldAllBe(v => emptyNullFrame ? v == 0 : v == 1 || v == 2);
 		}
 
 		// A window definition can put a RANGE value-offset frame under the ranking and offset functions. They answer from the
@@ -889,9 +893,13 @@ namespace Tests.Linq
 				.OrderBy(r => r.Id)
 				.ToList();
 
+			// Under an explicit RANGE frame Informix gives a row whose key is NULL an empty frame, which sums to NULL, read back as 0.
+			// Its default frame keeps the NULL rows as peers.
+			var nullTotal = context.IsAnyOf(TestProvName.AllInformix) ? 0 : 45;
+
 			result
 				.Select(r => r.Explicit)
-				.ShouldBe([45, 45, 42, 39, 35, 30, 24, 17, 9]);
+				.ShouldBe([nullTotal, nullTotal, 42, 39, 35, 30, 24, 17, 9]);
 
 			result
 				.Select(r => r.Default)
