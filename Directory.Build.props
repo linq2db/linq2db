@@ -106,7 +106,7 @@
 
 		<Authors>Igor Tkachev, Ilya Chudin, Svyatoslav Danyliv, Dmitry Lukashenko, and others</Authors>
 		<Company>linq2db.net</Company>
-		<Copyright>Copyright © 2026 $(Authors)</Copyright>
+		<Copyright>Copyright © 2027 $(Authors)</Copyright>
 
 		<PublishRepositoryUrl>true</PublishRepositoryUrl>
 		<RepositoryUrl>https://github.com/linq2db/linq2db</RepositoryUrl>
