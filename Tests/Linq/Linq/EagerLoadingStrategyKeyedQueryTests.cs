@@ -157,6 +157,7 @@ namespace Tests.Linq
 
 		#region Global DefaultEagerLoadingStrategy — no WithKeyedLoadStrategy() needed
 
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		[Test]
 		public void Select_GlobalKeyedQuery_InlineCollection(
 			[DataSources(true, TestProvName.AllNativeAccess)] string context)
@@ -209,6 +210,7 @@ namespace Tests.Linq
 			if (!context.IsRemote()) counter.Count.ShouldBe(2);
 		}
 
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		[Test]
 		public void Select_GlobalKeyedQuery_MultipleAssociations(
 			[DataSources(true, TestProvName.AllNativeAccess)] string context)
@@ -260,6 +262,7 @@ namespace Tests.Linq
 			if (!context.IsRemote()) counter.Count.ShouldBe(3);
 		}
 
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		[Test]
 		public void Select_GlobalKeyedQuery_NestedTwoLevel(
 			[DataSources(TestProvName.AllNativeAccess)] string context)
@@ -322,6 +325,7 @@ namespace Tests.Linq
 			AreEqual(expected, result, ComparerBuilder.GetEqualityComparer(expected));
 		}
 
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		[Test]
 		public void LoadWith_GlobalKeyedQuery_SingleLevel(
 			[DataSources(true, TestProvName.AllNativeAccess)] string context)
@@ -358,6 +362,7 @@ namespace Tests.Linq
 			if (!context.IsRemote()) counter.Count.ShouldBe(2);
 		}
 
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		[Test]
 		public void Select_GlobalKeyedQuery_FirstOrDefault(
 			[DataSources(true, TestProvName.AllNativeAccess)] string context)
@@ -408,6 +413,7 @@ namespace Tests.Linq
 
 		#region Child projection referencing non-key parent fields
 
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		[Test]
 		public void Select_KeyedQuery_ChildProjectsParentFieldFallback(
 			[DataSources(TestProvName.AllNativeAccess)] string context)
@@ -461,6 +467,7 @@ namespace Tests.Linq
 			AreEqual(expected, result, ComparerBuilder.GetEqualityComparer(expected));
 		}
 
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		[Test]
 		public void Select_KeyedQuery_NestedChildProjectsGrandparentFieldFallback(
 			[DataSources(TestProvName.AllNativeAccess)] string context)
@@ -531,6 +538,7 @@ namespace Tests.Linq
 			AreEqual(expected, result, ComparerBuilder.GetEqualityComparer(expected));
 		}
 
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		[Test]
 		public void Select_KeyedQuery_ChildProjectsParentFieldVerifyValuesFallback(
 			[DataSources(TestProvName.AllNativeAccess)] string context)
@@ -575,6 +583,7 @@ namespace Tests.Linq
 			}
 		}
 
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		[Test]
 		public void Select_KeyedQuery_MixedChildrenSomeWithParentFieldsFallback(
 			[DataSources(TestProvName.AllNativeAccess)] string context)
@@ -811,6 +820,7 @@ namespace Tests.Linq
 			return counter.Count;
 		}
 
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		[Test]
 		public void Select_KeyedQuery_ChildProjectsParentExpressionFallback(
 			[DataSources(TestProvName.AllNativeAccess)] string context)
@@ -866,6 +876,7 @@ namespace Tests.Linq
 			ErrorMessage = "Mismatch type argument #1, type diff: String!=Optional<Utf8>",
 			Details = "no-issue: YDB Re2.PatternFromLike (LIKE UDF) requires a non-nullable String pattern; building it from a nullable column (the parent Name referenced in the child-filter method call) yields Optional<Utf8>. Needs nullable-pattern coercion in the YDB LIKE translation.")]
 		[Test]
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		public void Select_KeyedQuery_ChildFilterUsesParentInMethodCallFallback(
 			[DataSources(TestProvName.AllNativeAccess)] string context)
 		{
@@ -911,6 +922,7 @@ namespace Tests.Linq
 
 		#region Concat with different eager-loaded details
 
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		[Test]
 		public void Concat_KeyedQuery_EagerLoadDifferentDetails(
 			[DataSources(TestProvName.AllNativeAccess, TestProvName.AllClickHouse)] string context)
@@ -987,6 +999,7 @@ namespace Tests.Linq
 
 		#region Tests ported from UnionTests — basic patterns
 
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		[Test]
 		public void LoadWith_KeyedQuery_SingleLevel(
 			[DataSources(true, TestProvName.AllNativeAccess)] string context)
@@ -1014,6 +1027,7 @@ namespace Tests.Linq
 			}
 		}
 
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		[Test]
 		public void Select_KeyedQuery_InlineCollection(
 			[DataSources(true, TestProvName.AllNativeAccess)] string context)
@@ -1057,6 +1071,7 @@ namespace Tests.Linq
 			AreEqual(expected, result, ComparerBuilder.GetEqualityComparer(expected));
 		}
 
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		[Test]
 		public void Select_KeyedQuery_FilteredChildren(
 			[DataSources(true, TestProvName.AllNativeAccess)] string context)
@@ -1098,6 +1113,7 @@ namespace Tests.Linq
 			AreEqual(expected, result, ComparerBuilder.GetEqualityComparer(expected));
 		}
 
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		[Test]
 		public void Select_KeyedQuery_MultipleAssociations(
 			[DataSources(true, TestProvName.AllNativeAccess)] string context)
@@ -1140,6 +1156,7 @@ namespace Tests.Linq
 			AreEqual(expected, result, ComparerBuilder.GetEqualityComparer(expected));
 		}
 
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		[Test]
 		public void Select_KeyedQuery_NestedTwoLevel(
 			[DataSources(true, TestProvName.AllNativeAccess)] string context)
@@ -1196,6 +1213,7 @@ namespace Tests.Linq
 			AreEqual(expected, result, ComparerBuilder.GetEqualityComparer(expected));
 		}
 
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		[ThrowsRequiresCorrelatedSubquery]
 		[Test]
 		public void Select_KeyedQuery_ScalarAndCollection(
@@ -1246,6 +1264,7 @@ namespace Tests.Linq
 
 		#region Tests ported from UnionTests — FirstOrDefault
 
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		[Test]
 		public void Select_KeyedQuery_FirstOrDefault_SingleAssociation(
 			[DataSources(true, TestProvName.AllNativeAccess)] string context)
@@ -1278,6 +1297,7 @@ namespace Tests.Linq
 			result.Departments.Count.ShouldBe(departments.Count(d => d.CompanyId == 1));
 		}
 
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		[Test]
 		public void Select_KeyedQuery_EmptyMaster_OnlyOneQuery(
 			[DataSources(true, TestProvName.AllNativeAccess)] string context)
@@ -1314,6 +1334,7 @@ namespace Tests.Linq
 
 		#region Tests ported from UnionTests — Association navigation
 
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		[Test]
 		public void Association_KeyedQuery_LoadWithSingleLevel(
 			[DataSources(true, TestProvName.AllNativeAccess)] string context)
@@ -1346,6 +1367,7 @@ namespace Tests.Linq
 			}
 		}
 
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		[Test]
 		public void Association_KeyedQuery_LoadWithThenLoad(
 			[DataSources(true, TestProvName.AllNativeAccess)] string context)
@@ -1386,6 +1408,7 @@ namespace Tests.Linq
 
 		#region Tests ported from UnionTests — Root marker
 
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		[Test]
 		public void RootWithKeyedLoadStrategy_SingleChild(
 			[DataSources(true, TestProvName.AllNativeAccess)] string context)
@@ -1427,6 +1450,7 @@ namespace Tests.Linq
 			AreEqual(expected, result, ComparerBuilder.GetEqualityComparer(expected));
 		}
 
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		[Test]
 		public void RootWithKeyedLoadStrategy_MultipleChildren(
 			[DataSources(true, TestProvName.AllNativeAccess)] string context)
@@ -1471,6 +1495,7 @@ namespace Tests.Linq
 
 		#region Tests ported from UnionTests — ToDictionary
 
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		[Test]
 		public void Select_KeyedQuery_ToDictionaryInSelect(
 			[DataSources(true, TestProvName.AllNativeAccess)] string context)
@@ -1530,6 +1555,7 @@ namespace Tests.Linq
 
 		#region Cardinality semantics — Single / SingleAsync
 
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		[Test]
 		public void Select_KeyedQuery_Single_OneParent(
 			[DataSources(true, TestProvName.AllNativeAccess)] string context)
@@ -1558,6 +1584,7 @@ namespace Tests.Linq
 			result.Departments.Count.ShouldBe(departments.Count(d => d.CompanyId == 1));
 		}
 
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		[Test]
 		public void Select_KeyedQuery_Single_MultipleParents_Throws(
 			[DataSources(true, TestProvName.AllNativeAccess)] string context)
@@ -1587,6 +1614,7 @@ namespace Tests.Linq
 			act.ShouldThrow<InvalidOperationException>();
 		}
 
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		[Test]
 		public void Select_KeyedQuery_SingleOrDefault_MultipleParents_Throws(
 			[DataSources(true, TestProvName.AllNativeAccess)] string context)
@@ -1614,6 +1642,7 @@ namespace Tests.Linq
 			act.ShouldThrow<InvalidOperationException>();
 		}
 
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		[Test]
 		public async Task Select_KeyedQuery_SingleAsync_MultipleParents_Throws(
 			[DataSources(true, TestProvName.AllNativeAccess)] string context)
@@ -1640,6 +1669,7 @@ namespace Tests.Linq
 			await Assert.ThatAsync(async () => await query.SingleAsync(), Throws.TypeOf<InvalidOperationException>());
 		}
 
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		[Test]
 		public async Task Select_KeyedQuery_FirstAsync_OneParent(
 			[DataSources(true, TestProvName.AllNativeAccess)] string context)
@@ -1673,6 +1703,7 @@ namespace Tests.Linq
 
 		#region Mixed-operator dependency — Contains rewrite gating
 
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		[Test]
 		public void LoadWith_KeyedQuery_MixedOperatorDependency(
 			[DataSources(true, TestProvName.AllNativeAccess)] string context)
@@ -1786,6 +1817,7 @@ namespace Tests.Linq
 			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "non-field expression with LATERAL",
 			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		public void Select_KeyedQuery_DetailTakeIsPerParent(
 			[DataSources(true, TestProvName.AllNativeAccess)] string context,
 			[Values] EagerLoadingStrategy strategy)
@@ -1823,6 +1855,7 @@ namespace Tests.Linq
 			}
 		}
 
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		[Test]
 		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "non-field expression with LATERAL")]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "non-field expression with LATERAL")]
@@ -1864,6 +1897,7 @@ namespace Tests.Linq
 			}
 		}
 
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		[Test]
 		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "non-field expression with LATERAL")]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "non-field expression with LATERAL")]
@@ -1909,6 +1943,7 @@ namespace Tests.Linq
 
 		#region Wide projection — exercises BuildValueTupleType beyond 56 fields
 
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		[Test]
 		public void Select_KeyedQuery_WideProjection(
 			[DataSources(true, TestProvName.AllNativeAccess)] string context)
@@ -2056,6 +2091,7 @@ namespace Tests.Linq
 		// the parameters and harvesters slots. Any captured local variable that feeds a SQL parameter on
 		// the detail query arrived as null (or empty) because the real parameters array was never forwarded.
 		// This test ensures that a captured local variable (minId) reaches the detail query correctly.
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		[Test]
 		public void Select_DefaultStrategy_RuntimeParameterReachesDetailQuery(
 			[DataSources(true, TestProvName.AllNativeAccess)] string context)
@@ -2115,6 +2151,7 @@ namespace Tests.Linq
 			=> !context.IsAnyOf(TestProvName.AllAccess, TestProvName.AllSqlCe, TestProvName.AllSybase, TestProvName.AllMySql57);
 
 		// MAJ001: root marker — global KeyedQuery overridden to Default.
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		[Test]
 		public void WithSeparateLoadStrategy_OverridesGlobalKeyedQuery(
 			[DataSources(true, TestProvName.AllNativeAccess)] string context)
@@ -2182,6 +2219,7 @@ namespace Tests.Linq
 		// MIN001: per-call WithUnionLoadStrategy() marker wins over global DefaultEagerLoadingStrategy = Default.
 		// Verified via query count: Default produces N+1 separate queries; CteUnion collapses 2 same-level
 		// child collections into a single UNION ALL query (counter == 1 on CTE providers).
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		[Test]
 		public void WithUnionLoadStrategy_OverridesGlobalDefault_QueryCountDistinguishesStrategy(
 			[DataSources(true, TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3)] string context)
@@ -2372,6 +2410,7 @@ namespace Tests.Linq
 			[Column]             public string? Value        { get; set; }
 		}
 
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		[Test]
 		public void Select_KeyedQuery_CompositeKey_ChildrenAttachedCorrectly(
 			[DataSources(true, TestProvName.AllNativeAccess)] string context)
@@ -2537,6 +2576,7 @@ namespace Tests.Linq
 			[Column]             public string? Name     { get; set; }
 		}
 
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
 		[Test]
 		public void Select_KeyedQuery_NullableFK_OrphanChildrenNotAttachedToAnyParent(
 			[DataSources(TestProvName.AllNativeAccess)] string context)
