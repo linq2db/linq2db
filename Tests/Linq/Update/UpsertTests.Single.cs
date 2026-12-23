@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Linq.Expressions;
 using System.Threading.Tasks;
 
 using LinqToDB;
@@ -205,6 +206,41 @@ namespace Tests.xUpdate
 			rows
 				.Select(r => r.Version)
 				.ShouldBe([1, 9]);
+		}
+
+		[ExpressionMethod(nameof(UpsertColumnImpl))]
+		static T UpsertColumn<T>(UpsertRow row, string name) => throw new InvalidOperationException();
+
+		static Expression<Func<UpsertRow, string, T>> UpsertColumnImpl<T>() => (row, name) => Sql.Property<T>(row, name);
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6213")]
+		public void Single_SetAndIgnore_WrappedSelector([InsertOrUpdateDataSources] string context)
+		{
+			var seeded = new DateTime(2026, 1, 1, 10, 0, 0, DateTimeKind.Utc);
+			var stamp  = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[] { new UpsertRow { Id = 1, Name = "seed", Version = 1, CreatedAt = seeded } });
+
+			// Id 1 exists and takes the UPDATE branch, 2 takes the INSERT branch.
+			foreach (var id in new[] { 1, 2 })
+			{
+				table.Upsert(new UpsertRow { Id = id, Name = "new", Version = 9, CreatedAt = stamp }, u => u
+					.Set(x => UpsertColumn<int?>(x, "Version"), () => (int?)5)
+					.Ignore(x => UpsertColumn<object>(x, "CreatedAt")));
+			}
+
+			var rows = table
+				.OrderBy(r => r.Id)
+				.ToArray();
+
+			rows
+				.Select(r => r.Version)
+				.ShouldBe([5, 5]);
+
+			rows
+				.Select(r => r.CreatedAt)
+				.ShouldBe([seeded, null]);
 		}
 
 		[Test]

@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Linq.Expressions;
 using System.Threading.Tasks;
 
 using LinqToDB;
@@ -155,6 +156,33 @@ namespace Tests.xUpdate
 			rows
 				.Select(r => r.Name)
 				.ShouldBe(["new", "new", "new", "new"]);
+		}
+
+		[ExpressionMethod(nameof(ColumnImpl))]
+		static T Column<T>(EntityRow row, string name) => throw new InvalidOperationException();
+
+		static Expression<Func<EntityRow, string, T>> ColumnImpl<T>() => (row, name) => Sql.Property<T>(row, name);
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6213")]
+		public void SetAndIgnore_WrappedSelector([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[] { Seed(1), Seed(2) });
+
+			table.Update(Seed(1, name: "new", version: 9), b => b.Set(x => Column<int?>(x, "Version"), () => (int?)5));
+			table.Update(Seed(2, name: "new", version: 9), b => b.Ignore(x => Column<object>(x, "Version")));
+
+			var rows = table
+				.OrderBy(r => r.Id)
+				.ToArray();
+
+			rows
+				.Select(r => r.Version)
+				.ShouldBe([5, 1]);
+
+			rows
+				.Select(r => r.Name)
+				.ShouldBe(["new", "new"]);
 		}
 
 		[Test]

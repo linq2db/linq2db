@@ -40,6 +40,11 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 		Expression?                       _terminalSlot;
 		ReadOnlyCollection<Expression>?   _terminalSlots;
 
+		// Conversions to T made for Sql.Property<T>, and user casts over them mapped to the member they read. Kept by
+		// reference: a call behind an expression method or an invoked lambda is only seen as such while it is expanded.
+		HashSet<Expression>?              _propertyConversions;
+		Dictionary<Expression,(Expression Member, Type PropertyType)>? _propertyCasts;
+
 		public IDataContext  DataContext   => _dataContext;
 		public MappingSchema MappingSchema => _dataContext.MappingSchema;
 
@@ -87,6 +92,8 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 			_terminalSlot              = null;
 			_terminalSlots             = null;
 
+			_propertyConversions?.Clear();
+			_propertyCasts?.Clear();
 			_allowedParameters?.Clear();
 
 			base.Cleanup();
@@ -208,6 +215,14 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 			}
 
 			var result = base.VisitMethodCall(node);
+
+			// The boxed member is a null reference for a NULL: Sql.Property<object>(x, "Rank").ToString() would throw.
+			if (result is MethodCallExpression { Object: { Type.IsValueType: false } instance } call
+				&& TryGetPropertyMember(instance, out var member, out _))
+			{
+				return call.Update(member, call.Arguments);
+			}
+
 			return result;
 
 			MethodCallExpression HandleSqlDependentParameters(MethodCallExpression node, IList<SqlQueryDependentAttribute?> dependentParameters)
@@ -383,7 +398,11 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 				if (memberAccess.Type != node.Type
 					&& (node.Type.IsValueType || (memberAccess.Type.IsValueType && node.Type.IsAssignableFrom(memberAccess.Type))))
 				{
-					return Expression.Convert(memberAccess, node.Type);
+					var conversion = Expression.Convert(memberAccess, node.Type);
+
+					(_propertyConversions ??= []).Add(conversion);
+
+					return conversion;
 				}
 
 				return memberAccess;
@@ -1022,32 +1041,74 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 		}
 
 		/// <summary>
-		/// Visits <paramref name="node"/>; a <c>Sql.Property&lt;T&gt;</c> call comes back as the member itself, without the
-		/// conversion to <c>T</c>.
+		/// Applies a visited cast over <c>Sql.Property&lt;T&gt;</c> to the member rather than to <c>T</c>. Otherwise
+		/// <c>(int)Sql.Property&lt;object&gt;(x, "Usd")</c> would unbox a decimal as an int, and
+		/// <c>(int?)Sql.Property&lt;int&gt;(x, "Rank")</c> would read a NULL as 0.
 		/// </summary>
-		Expression VisitAsMember(Expression node)
+		Expression CastPropertyMember(Expression visited)
 		{
-			var visited = Visit(node);
+			if (visited is not UnaryExpression
+				{
+					NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked or ExpressionType.TypeAs,
+				} cast)
+			{
+				return visited;
+			}
 
-			return node is MethodCallExpression { Method.IsSqlPropertyMethod: true } && visited is UnaryExpression { NodeType: ExpressionType.Convert } converted
-				? converted.Operand
-				: visited;
+			if (TryGetPropertyMember(cast.Operand, out var member, out var propertyType))
+			{
+				var result = cast.Method == null ? cast.Update(member) : cast;
+
+				(_propertyCasts ??= new())[result] = (member, propertyType);
+
+				return result;
+			}
+
+			// The compiler splits a widening cast to a nullable type in two: (long?)(long)Sql.Property<int>(x, "Rank"). The pair
+			// is lifted through T, so the value converts as the user's casts convert it and a NULL stays NULL.
+			if (_propertyCasts?.TryGetValue(cast.Operand, out var source) == true
+				&& Nullable.GetUnderlyingType(cast.Type) == cast.Operand.Type
+				&& Nullable.GetUnderlyingType(source.Member.Type) != null)
+			{
+				var lifted = source.PropertyType.IsValueType && Nullable.GetUnderlyingType(source.PropertyType) == null
+					? Expression.Convert(source.Member, typeof(Nullable<>).MakeGenericType(source.PropertyType))
+					: source.Member;
+
+				return Expression.Convert(lifted, cast.Type);
+			}
+
+			return visited;
+		}
+
+		/// <summary>
+		/// Returns the member read by a conversion <c>HandleSqlProperty</c> made, with the <c>Sql.Alias</c> an expression
+		/// method wraps its expansion in kept around the member.
+		/// </summary>
+		bool TryGetPropertyMember(Expression expression, [NotNullWhen(true)] out Expression? member, [NotNullWhen(true)] out Type? propertyType)
+		{
+			if (expression is UnaryExpression conversion && _propertyConversions?.Contains(conversion) == true)
+			{
+				member       = conversion.Operand;
+				propertyType = conversion.Type;
+				return true;
+			}
+
+			// One Sql.Alias per expression method the call was expanded through.
+			if (expression is MethodCallExpression { Method.IsGenericMethod: true, Arguments: [var aliased, var alias] } call
+				&& call.Method.GetGenericMethodDefinition() == Methods.LinqToDB.SqlExt.Alias
+				&& TryGetPropertyMember(aliased, out var inner, out propertyType))
+			{
+				member = Expression.Call(Methods.LinqToDB.SqlExt.Alias.MakeGenericMethod(inner.Type), inner, alias);
+				return true;
+			}
+
+			member       = null;
+			propertyType = null;
+			return false;
 		}
 
 		protected override Expression VisitUnary(UnaryExpression node)
 		{
-			// A cast applies to the member rather than to T. Otherwise (int)Sql.Property<object>(x, "Usd") would unbox a decimal
-			// as an int, and (int?)Sql.Property<int>(x, "Rank") would read a NULL as 0.
-			if (node is
-				{
-					Method  : null,
-					NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked or ExpressionType.TypeAs,
-					Operand : MethodCallExpression { Method.IsSqlPropertyMethod: true },
-				})
-			{
-				return node.Update(VisitAsMember(node.Operand));
-			}
-
 			if (node.Method != null)
 			{
 				var convertedMember = _memberConverter.Convert(node, _convertContext, out var handled);
@@ -1075,7 +1136,7 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 
 				_terminalSlot = saveSlot;
 
-				return newNode;
+				return CastPropertyMember(newNode);
 			}
 
 			switch (node.NodeType)
@@ -1094,7 +1155,7 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 				}
 			}
 
-			return base.VisitUnary(node);
+			return CastPropertyMember(base.VisitUnary(node));
 		}
 
 		protected override Expression VisitBinary(BinaryExpression node)

@@ -4,6 +4,7 @@ using System.Linq.Expressions;
 
 using LinqToDB.Expressions;
 using LinqToDB.Internal.Expressions;
+using LinqToDB.Internal.Reflection;
 using LinqToDB.Linq;
 
 namespace LinqToDB.Internal.Linq.Builder
@@ -79,11 +80,17 @@ namespace LinqToDB.Internal.Linq.Builder
 			var body = fieldLambda.GetBody(entityParameter);
 
 			// Not UnwrapConvert: it keeps a conversion made by an operator (int to decimal), and a selector that
-			// matches no column is ignored without an error.
-			while (body is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } convert)
-				body = convert.Operand;
-
-			return body;
+			// matches no column is ignored without an error. An expression method wraps its expansion in Sql.Alias.
+			while (true)
+			{
+				if (body is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } convert)
+					body = convert.Operand;
+				else if (body is MethodCallExpression { Method.IsGenericMethod: true } call
+					&& call.Method.GetGenericMethodDefinition() == Methods.LinqToDB.SqlExt.Alias)
+					body = call.Arguments[0];
+				else
+					return body;
+			}
 		}
 
 		/// <summary>
