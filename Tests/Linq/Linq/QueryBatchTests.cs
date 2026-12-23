@@ -3154,9 +3154,12 @@ namespace Tests.Linq
 			return received;
 		}
 
-		// Fifteen parts, so the tuple nests twice; collections and entities sit past the seventh part. No part is a strict First
-		// of a value, which Sybase refuses (StrictValueReadsReadAsThePartAlone). Traced keeps the test out of the baselines.
+		// Fifteen parts, so the tuple nests twice; collections and entities sit past the seventh part. Traced keeps the test out
+		// of the baselines. The two entity parts each read through a limited derived table, so the batch's FROM holds two of them
+		// side by side - the shape Sybase refuses, as the strict value reads of StrictValueReadsReadAsThePartAlone do when they
+		// join to theirs; the whole batch reports it.
 		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Sybase.Error_JoinToDerivedTableWithTakeInvalid)]
 		public async Task ExplicitBatchReadsEachPart([DataSources(NoFromlessSubquery)] string context, [Values] bool isAsync)
 		{
 			using var db    = GetDataContext(context, Traced(new CommandTrace()));
