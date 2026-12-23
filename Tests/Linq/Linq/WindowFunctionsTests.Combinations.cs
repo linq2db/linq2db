@@ -2519,7 +2519,6 @@ namespace Tests.Linq
 		// SAP HANA does not accept the parent's column projected in the LATERAL detail.
 		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "correlated projection in LATERAL")]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "correlated projection in LATERAL")]
-		[ActiveIssue(6562, Configuration = TestProvName.AllAccessLibRed, ErrorType = typeof(ArgumentException), ErrorMessage = "is not defined for type")]
 		public void DefinedWindowInDetailReadsParentGroupAggregate([SupportsAnalyticFunctionsContext] string context)
 		{
 			var data = WindowFunctionTestEntity.Seed();
