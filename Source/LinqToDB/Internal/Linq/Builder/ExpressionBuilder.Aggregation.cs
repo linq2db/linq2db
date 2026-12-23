@@ -554,6 +554,22 @@ namespace LinqToDB.Internal.Linq.Builder
 			return root;
 		}
 
+		// The sequence with the source it starts from replaced; the operators applied over it stay. Null when `root` is not where
+		// the sequence starts.
+		static Expression? ReplaceSequenceRoot(Expression sequence, Expression root, Expression replacement)
+		{
+			if (ReferenceEquals(sequence, root))
+				return replacement;
+
+			if (sequence is MethodCallExpression { Arguments.Count: > 0 } call
+				&& ReplaceSequenceRoot(call.Arguments[0], root, replacement) is { } replaced)
+			{
+				return call.Update(call.Object, [replaced, .. call.Arguments.Skip(1)]);
+			}
+
+			return null;
+		}
+
 		// The grouping an aggregate of which has its input translated.
 		IBuildContext? _aggregatedGrouping;
 
@@ -573,22 +589,6 @@ namespace LinqToDB.Internal.Linq.Builder
 			return _groupRowsConsumers.Any(q => QueryHelper.EnumerateAccessibleSources(q).Contains(groupingQuery, QueryElement.ReferenceComparer))
 				? [.. _groupRowsConsumers, consumer]
 				: [consumer];
-		}
-
-		// The sequence with the grouping it starts from replaced; the operators applied over the grouping stay. Null when
-		// the grouping is not where the sequence starts.
-		static Expression? ReplaceSequenceRoot(Expression sequence, Expression root, Expression replacement)
-		{
-			if (ReferenceEquals(sequence, root))
-				return replacement;
-
-			if (sequence is MethodCallExpression { Arguments.Count: > 0 } call
-				&& ReplaceSequenceRoot(call.Arguments[0], root, replacement) is { } replaced)
-			{
-				return call.Update(call.Object, [replaced, .. call.Arguments.Skip(1)]);
-			}
-
-			return null;
 		}
 
 		// The call with the start of its sequence replaced. Only the sequence: a lambda of the call still reads the group.
@@ -650,7 +650,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				Expression.Condition(grouping.MakeIsThereCondition(), aggregate, new DefaultValueExpression(MappingSchema, aggregate.Type, true)));
 		}
 
-		public Expression? BuildAggregationFunction(
+		public Expression? BuildAggregationFunction( 
 			int                                                       sequenceExpressionIndex,
 			Expression                                                functionExpression,
 			ITranslationContext.AllowedAggregationOperators           allowedOperations,
