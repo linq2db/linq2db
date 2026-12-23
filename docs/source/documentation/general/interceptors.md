@@ -329,4 +329,4 @@ var dc = new DataConnection(options);
 
 ## Migration
 
-To see which APIs were replaced with interceptors check [migration notes](https://github.com/linq2db/linq2db/wiki/Version-4-Migration#migration-to-interceptors).
+To see which APIs were replaced with interceptors check [migration notes](../release-notes/4.0.0.md#migration-to-interceptors).
