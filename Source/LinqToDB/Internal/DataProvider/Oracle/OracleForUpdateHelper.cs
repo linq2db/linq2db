@@ -101,9 +101,7 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 		{
 			return root == null
 				? []
-				: root.From.Tables
-					.SelectMany(static table => EnumerateFromSources(table.Source as SelectQuery))
-					.Prepend(root);
+				: [root, .. root.From.Tables.SelectMany(static table => EnumerateFromSources(table.Source as SelectQuery))];
 		}
 
 		// UPDATE and DELETE wait for the rows they change and lock them, so a plain lock on these rows adds nothing.
