@@ -770,11 +770,6 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 					}
 				}
 
-				if (IsCompilable(node))
-				{
-					return node.Update(test, node.IfTrue, node.IfFalse);
-				}
-
 				var ifTrue  = Visit(node.IfTrue);
 				var ifFalse = Visit(node.IfFalse);
 
@@ -1133,8 +1128,7 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 		}
 
 		// The compiler never emits IndexExpression, so it is rewritten into the compiler's shape for the same source
-		// (ArrayIndex, Array.Get or the indexer getter call). It survives only as an Assign target (VisitBinary) and in
-		// branches expose leaves unvisited (#6138), which is what PathVisitor's and EqualsToVisitor's Index arms are for.
+		// (ArrayIndex, Array.Get or the indexer getter call). It survives only as an Assign target (VisitBinary) or without a getter.
 		protected override Expression VisitIndex(IndexExpression node)
 		{
 			if (node.Indexer == null)
