@@ -536,6 +536,7 @@ namespace Tests.Linq
 		}
 
 		// Set-operation parts keep DefaultIfEmpty in SQL: SQL Server and PostgreSQL build it there with an outer join.
+		[ActiveIssue(6739, Configuration = ProviderName.PostgreSQL92, ErrorMessage = "type \"int32\" does not exist", Details = "PostgreSQL 9.2 has no LATERAL, so the parts run DefaultIfEmpty on the client and lift its default as (-1)::Int32, Array[]")]
 		[Test]
 		public void EagerLoadedDefaultIfEmptyInConcatParts([DataSources] string context)
 		{
