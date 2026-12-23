@@ -2,6 +2,7 @@
 using System.Linq;
 
 using LinqToDB;
+using LinqToDB.Data;
 using LinqToDB.Internal.Common;
 using LinqToDB.Mapping;
 
@@ -21,14 +22,12 @@ namespace Tests.xUpdate
 			[Column] public string? LastName { get; set; }
 		}
 
-		// SQL Server, MySQL, MariaDB, Sybase and Access cannot put a row on the left of SET, YDB cannot translate the
-		// correlation, and ClickHouse refuses a correlated UPDATE. The DuckDB server rejects the correlated LEFT JOIN and the
-		// SQL CE server any sub-query in SET.
+		// SQL Server, MySQL, MariaDB and Access cannot put a row on the left of SET, YDB cannot translate the
+		// correlation, and ClickHouse refuses a correlated UPDATE. The SQL CE server rejects any sub-query in SET.
 		[Test]
-		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql, TestProvName.AllMariaDB, TestProvName.AllSybase, TestProvName.AllAccess], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
+		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql, TestProvName.AllMariaDB, TestProvName.AllAccess], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
 		[ThrowsRequiresCorrelatedSubquery(simple: true)]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
-		[ThrowsForProvider("DuckDB.NET.Data.DuckDBException", TestProvName.AllDuckDB, ErrorMessage = "Non-inner join on correlated columns not supported")]
 		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
 		public void UpdateFromSubqueryRowCorrelatedValues([DataSources] string context)
 		{
@@ -75,10 +74,9 @@ namespace Tests.xUpdate
 		// The refusals of UpdateFromSubqueryRowCorrelatedValues.
 		[ActiveIssue(6241, Configurations = [TestProvName.AllOracle11], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}\"ThirdTooth\"{1}but was")]
 		[Test]
-		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql, TestProvName.AllMariaDB, TestProvName.AllSybase, TestProvName.AllAccess], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
+		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql, TestProvName.AllMariaDB, TestProvName.AllAccess], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
 		[ThrowsRequiresCorrelatedSubquery(simple: true)]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
-		[ThrowsForProvider("DuckDB.NET.Data.DuckDBException", TestProvName.AllDuckDB, ErrorMessage = "Non-inner join on correlated columns not supported")]
 		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
 		public void UpdateFromSubqueryRowCorrelatedValuesKeepsUnmatched([DataSources(false)] string context)
 		{
@@ -1140,17 +1138,16 @@ namespace Tests.xUpdate
 
 		// A second source next to a row setter whose sub-query starts from a table and reads the target in a LEFT JOIN.
 		// Expanded into one sub-query per column, the sub-query must not stay behind as a join: the UPDATE's FROM cannot
-		// read the target on PostgreSQL before 9.5 and DuckDB. SQL Server, Sybase, MySQL 8 and LibRed cannot put a row on the
-		// left of SET, MySQL 5.7, MariaDB and the Microsoft Access drivers cannot translate the APPLY, and YDB and ClickHouse the
-		// correlation. The Oracle 11 server does not see the target's column inside the sub-query, the SQL CE server rejects
-		// any sub-query in SET, and the DuckDB server the correlated LEFT JOIN.
+		// read the target on PostgreSQL before 9.5 and DuckDB. SQL Server, MySQL 8 and LibRed cannot put a row on the left of
+		// SET, MySQL 5.7, MariaDB and the Microsoft Access drivers cannot translate the APPLY, and YDB and ClickHouse the
+		// correlation. The Oracle 11 server does not see the target's column inside the sub-query, and the SQL CE server
+		// rejects any sub-query in SET.
 		[Test(Description = "https://github.com/linq2db/linq2db/pull/6553")]
-		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllSybase, TestProvName.AllMySql80, TestProvName.AllAccessLibRed], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
+		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql80, TestProvName.AllAccessLibRed], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
 		[ThrowsRequiredOuterJoins(TestProvName.AllMySql57, TestProvName.AllMariaDB, TestProvName.AllNativeAccess)]
 		[ThrowsRequiresCorrelatedSubquery]
 		[ThrowsForProvider("Oracle.ManagedDataAccess.Client.OracleException", ProviderName.Oracle11Managed, ErrorMessage = "ORA-00904")]
 		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
-		[ThrowsForProvider("DuckDB.NET.Data.DuckDBException", TestProvName.AllDuckDB, ErrorMessage = "Non-inner join on correlated columns not supported")]
 		public void UpdateFromSubqueryRowWithSecondSource([DataSources] string context)
 		{
 			using var db      = GetDataContext(context);
@@ -1224,10 +1221,9 @@ namespace Tests.xUpdate
 		}
 
 		// Scalar setters over the shape of UpdateFromSubqueryRowCorrelatedValues: the sub-query's own LEFT JOIN
-		// condition reads the UPDATE target. The DuckDB server rejects that correlation, ClickHouse a correlated UPDATE,
-		// YDB the correlation, and the SQL CE server the sub-query in SET.
+		// condition reads the UPDATE target. ClickHouse refuses a correlated UPDATE, YDB the correlation, and the SQL CE
+		// server the sub-query in SET.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6531")]
-		[ThrowsForProvider("DuckDB.NET.Data.DuckDBException", TestProvName.AllDuckDB, ErrorMessage = "Non-inner join on correlated columns not supported")]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
 		[ThrowsRequiresCorrelatedSubquery(simple: true)]
 		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
@@ -1339,12 +1335,11 @@ namespace Tests.xUpdate
 
 		// The `let`'s own LEFT JOIN reads a target without a primary key. Oracle's flags refuse such a sub-query in a column,
 		// but Oracle 12+ runs it in SET, so the two setters are still lifted there. Unlifted, the `let` stays an APPLY, which
-		// Oracle 11, MariaDB, MySQL 5.7 and the Microsoft Access drivers refuse; ClickHouse refuses the correlation, the DuckDB
-		// server the correlated LEFT JOIN, and the SQL CE server the sub-query in SET. YDB has no tables without a primary key.
+		// Oracle 11, MariaDB, MySQL 5.7 and the Microsoft Access drivers refuse; ClickHouse refuses the correlation, and the
+		// SQL CE server the sub-query in SET. YDB has no tables without a primary key.
 		[Test(Description = "https://github.com/linq2db/linq2db/pull/6553")]
 		[ThrowsRequiredOuterJoins(TestProvName.AllOracle11, TestProvName.AllMariaDB, TestProvName.AllMySql57, TestProvName.AllNativeAccess)]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.Error_Correlated_Subqueries)]
-		[ThrowsForProvider("DuckDB.NET.Data.DuckDBException", TestProvName.AllDuckDB, ErrorMessage = "Non-inner join on correlated columns not supported")]
 		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
 		public void UpdateKeylessTargetFromScalarSettersSharingJoinSubquery([DataSources(TestProvName.AllYdb)] string context)
 		{
@@ -1417,13 +1412,11 @@ namespace Tests.xUpdate
 		}
 
 		// The SelectQuery is correlated to the check row and to the updated row; kept as its own query by AsSubQuery,
-		// it must not become a plain LEFT JOIN referencing them out of scope. SQL Server, MySQL, MariaDB and LibRed cannot
-		// put a row on the left of SET, the Microsoft Access drivers cannot join the sub-query without a condition, and
-		// ClickHouse cannot run a correlated UPDATE. The YDB server rejects the correlated sub-queries in SET, and the SQL CE
-		// server any sub-query in SET.
+		// it must not become a plain LEFT JOIN referencing them out of scope. SQL Server, MySQL, MariaDB and Access cannot
+		// put a row on the left of SET, and ClickHouse cannot run a correlated UPDATE. The YDB server rejects the correlated
+		// sub-queries in SET, and the SQL CE server any sub-query in SET.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6326")]
-		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql, TestProvName.AllMariaDB, TestProvName.AllAccessLibRed], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
-		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllNativeAccess, ErrorMessage = ErrorHelper.Error_Join_Without_Condition)]
+		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql, TestProvName.AllMariaDB, TestProvName.AllAccess], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
 		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = "Name not found")]
 		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
@@ -1453,6 +1446,24 @@ namespace Tests.xUpdate
 						select Sql.Row(error != null ? 5 : 3, (string?)error)
 					).Single())
 				.Update();
+
+			// both columns read `error`: the comparison is computed once, in the APPLY, where the provider has APPLY and a row SET
+			if (!context.IsRemote())
+			{
+				var sql = ((DataConnection)db).LastQuery!;
+
+				if (context.IsAnyOf(TestProvName.AllSQLite, TestProvName.AllFirebird5Plus))
+				{
+					sql.ShouldNotContainAny("APPLY", "LATERAL");
+				}
+				else if (context.IsAnyOf(TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL95Plus))
+				{
+					var applies = sql.Split(["APPLY", "LATERAL"], StringSplitOptions.None).Length - 1;
+
+					applies.ShouldBe(1);
+					sql.ShouldContain("Field2", Exactly.Times(2));
+				}
+			}
 
 			updated.ShouldBe(2);
 
