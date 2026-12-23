@@ -3382,8 +3382,8 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 		// Native Access evaluates a column of an outer-joined subquery on the NULL-extended row, so a column that is not NULL
 		// there - a constant, such as the row marker of DefaultIfEmpty, or a COALESCE - keeps its value on an unmatched row. In a
 		// subquery that stays joined such a column takes NULL from a row marker of the subquery's own sources instead. It runs
-		// once, over the optimized tree: a subquery lifted later is guarded by the lift, and a marker source added to a subquery
-		// would keep it from being lifted.
+		// after the optimization, not in it: a subquery lifted later is guarded by the lift, and a marker source added to a
+		// subquery would keep it from being lifted.
 		void GuardAccessOuterJoinedConstantsInTree(IQueryElement root)
 		{
 			var queries = new List<SelectQuery>();
@@ -3394,14 +3394,21 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 					queries.Add(query);
 			});
 
-			foreach (var query in queries)
-				GuardAccessOuterJoinedConstants(query);
+			// ACE cannot update a join over a query it evaluates before the join
+			var updateSources = _rootElement is SqlUpdateStatement update
+				? QueryHelper.EnumerateAccessibleSources(update.SelectQuery).ToList()
+				: null;
+
+			// a query guarded on the way can get its FROM wrapped into a new one, added to the end
+			for (var i = 0; i < queries.Count; i++)
+				GuardAccessOuterJoinedConstants(queries[i], queries, updateSources);
 		}
 
-		void GuardAccessOuterJoinedConstants(SelectQuery selectQuery)
+		void GuardAccessOuterJoinedConstants(SelectQuery selectQuery, List<SelectQuery> queries, List<ISqlTableSource>? updateSources)
 		{
-			foreach (var tableSource in selectQuery.From.Tables)
-				GuardTableSource(tableSource);
+			// by index: a wrapped FROM is replaced over the whole tree, these lists included
+			for (var i = 0; i < selectQuery.From.Tables.Count; i++)
+				GuardTableSource(selectQuery.From.Tables[i]);
 
 			void GuardTableSource(SqlTableSource tableSource)
 			{
@@ -3411,8 +3418,10 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 				if (lastRight >= 0 && tableSource.Source is SelectQuery mainQuery)
 					GuardColumns(mainQuery, tableSource, tableSource.Joins[lastRight].Condition);
 
-				foreach (var join in tableSource.Joins)
+				for (var i = 0; i < tableSource.Joins.Count; i++)
 				{
+					var join = tableSource.Joins[i];
+
 					GuardTableSource(join.Table);
 
 					if (join.JoinType is JoinType.Left or JoinType.OuterApply && join.Table.Source is SelectQuery subQuery)
@@ -3423,10 +3432,8 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			// joinCondition: the ON condition a matched row of the query meets
 			void GuardColumns(SelectQuery subQuery, IQueryElement definition, SqlSearchCondition joinCondition)
 			{
-				// ACE evaluates a set operation before the join, which NULL-extends its columns; a field of the sources of a
-				// grouped query could not be read beside the groups. A row of the query comes with a row of its first FROM
-				// table, which the markers below are taken from.
-				if (subQuery.HasSetOperators || subQuery.HasGroupBy || QueryHelper.IsAggregationQuery(subQuery) || subQuery.From.Tables.Count == 0
+				// ACE evaluates a set operation before the join, which NULL-extends its columns
+				if (subQuery.HasSetOperators || subQuery.From.Tables.Count == 0
 					|| (joinCondition.IsTrue && IsNeverEmpty(subQuery)))
 				{
 					return;
@@ -3453,31 +3460,76 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 					}
 				}
 
-				if (guarded == null)
-					return;
+				if (guarded != null && GetKeptRowMarkers(subQuery, joinCondition) is { } rowMarkers)
+					GuardByRowMarkers(guarded, rowMarkers);
+			}
 
-				List<ISqlExpression> rowMarkers;
+			List<ISqlExpression>? GetKeptRowMarkers(SelectQuery subQuery, SqlSearchCondition joinCondition)
+			{
+				// a field of the sources could not be read beside the groups
+				if (subQuery.HasGroupBy || QueryHelper.IsAggregationQuery(subQuery))
+					return [subQuery.CreateCount(_mappingSchema)];
 
 				if (GetMatchedRowMarker(selectQuery, joinCondition, subQuery) is { } matchedRowMarker)
-				{
-					rowMarkers = [matchedRowMarker];
-				}
-				else
-				{
-					rowMarkers = [];
+					return [matchedRowMarker];
 
-					if (!TryGetRowMarkers(subQuery.From.Tables[0], rowMarkers))
-					{
-						if (AddDistinctRowMarker(subQuery) is not { } distinctRowMarker)
-							return;
+				var rowMarkers = new List<ISqlExpression>();
 
-						rowMarkers = [distinctRowMarker];
-					}
+				if (TryGetRowMarkers(subQuery.From.Tables[0], rowMarkers))
+					return rowMarkers;
+
+				foreach (var source in GetRowSources(subQuery.From.Tables[0]))
+				{
+					if (GetNotNullMarker(source) is { } key)
+						return [key];
 				}
 
-				GuardByRowMarkers(guarded, rowMarkers);
+				if (updateSources?.Contains(subQuery, QueryElement.ReferenceComparer) == true)
+				{
+					// a matched row that holds only NULLs reads as missing
+					rowMarkers = GetRowSources(subQuery.From.Tables[0])
+						.Select(GetNullableColumns)
+						.FirstOrDefault(static columns => columns.Count > 0);
+
+					return rowMarkers;
+				}
+
+				return AddEvaluatedRowMarker(subQuery, queries) is { } evaluatedRowMarker ? [evaluatedRowMarker] : null;
+			}
+
+			static List<ISqlExpression> GetNullableColumns(ISqlTableSource source)
+			{
+				return source switch
+				{
+					SqlTable table    => [.. table.Fields],
+					SelectQuery query => [.. query.Select.Columns.Where(static c => QueryHelper.UnwrapNullablity(c.Expression) is SqlField or SqlColumn)],
+					_                 => [],
+				};
 			}
 		}
+
+		// The sources every row of the table source comes with: a RIGHT join yields rows without the sources before it, a FULL
+		// join yields rows without either side.
+		static IEnumerable<ISqlTableSource> GetRowSources(SqlTableSource tableSource)
+		{
+			var joins     = tableSource.Joins;
+			var lastOuter = joins.FindLastIndex(IsMainSourceOptional);
+
+			if (lastOuter < 0)
+				yield return tableSource.Source;
+
+			for (var i = Math.Max(lastOuter, 0); i < joins.Count; i++)
+			{
+				if (joins[i].JoinType is JoinType.Right or JoinType.RightApply or JoinType.Inner or JoinType.Cross or JoinType.CrossApply
+					&& !joins[i].Table.Joins.Exists(IsMainSourceOptional))
+				{
+					yield return joins[i].Table.Source;
+				}
+			}
+		}
+
+		static bool IsMainSourceOptional(SqlJoinedTable join)
+			=> join.JoinType is JoinType.Right or JoinType.RightApply or JoinType.Full or JoinType.FullApply;
 
 		// The marker is not NULL on a row of its source, but it is on the NULL-extended row: it must not be taken for a
 		// non-nullable expression there.
@@ -3495,6 +3547,11 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 		// Moves the FROM of the query, joins included, into a subquery of its own and returns the constant column that
 		// subquery takes, NULL only on the NULL-extended row of an outer join over the query.
 		SqlColumn WrapFromWithConstantMarker(SelectQuery query)
+		{
+			return WrapFrom(query).Select.AddNewColumn(new SqlValue(1));
+		}
+
+		SelectQuery WrapFrom(SelectQuery query)
 		{
 			var tableSource = query.From.Tables[0];
 			var wrapper     = new SelectQuery();
@@ -3514,46 +3571,78 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			if (toReplace.Count > 0)
 				_rootElement.Replace(toReplace, wrapper);
 
-			return wrapper.Select.AddNewColumn(new SqlValue(1));
+			return wrapper;
 		}
 
-		// For native Access: a column that is 1 on every row of the query, from `SELECT DISTINCT 1 FROM t` cross joined to it,
-		// where t is the table every row of the query comes with - one row whenever the query has any. ACE evaluates a DISTINCT
-		// subquery before the join, so the column is NULL on the NULL-extended row, unlike a constant of the query.
-		ISqlExpression? AddDistinctRowMarker(SelectQuery query)
+		// For native Access: a column that is not NULL on every row of the query, taken from a query ACE evaluates before the
+		// join - one with DISTINCT, grouping or a set operation - so it is NULL on the NULL-extended row, unlike a constant of
+		// the query. A source that is no such query gives `SELECT DISTINCT 1 FROM <source>`, cross joined to the query: one row
+		// whenever the query has any.
+		ISqlExpression? AddEvaluatedRowMarker(SelectQuery query, List<SelectQuery> queries)
 		{
-			if (query.From.Tables is not [var tableSource, ..]
-				|| tableSource.Joins.Exists(static j => j.JoinType is JoinType.Full or JoinType.FullApply))
-			{
+			if (query.From.Tables is not [var tableSource, ..])
 				return null;
+
+			foreach (var source in GetRowSources(tableSource))
+			{
+				switch (source)
+				{
+					case SelectQuery subQuery when subQuery.HasSetOperators || subQuery.IsDistinct:
+						return AddConstantColumn(subQuery);
+
+					case SelectQuery subQuery when subQuery.HasGroupBy || QueryHelper.IsAggregationQuery(subQuery):
+						return subQuery.Select.AddNewColumn(subQuery.CreateCount(_mappingSchema));
+
+					case SelectQuery subQuery:
+					{
+						if (AddEvaluatedRowMarker(subQuery, queries) is { } subQueryMarker)
+							return subQuery.Select.AddNewColumn(subQueryMarker);
+
+						break;
+					}
+
+					case SqlTable table:
+					{
+						var markerSource = table.Clone();
+						var markerQuery  = new SelectQuery();
+
+						markerSource.TableOptions = table.TableOptions;
+
+						markerQuery.Select.IsDistinct = true;
+						markerQuery.From.Tables.Add(new SqlTableSource(markerSource, null));
+
+						var marker = markerQuery.Select.AddNewColumn(new SqlValue(1));
+
+						// CorrectMultiTableQueries joins to all the FROM tables together, so a RIGHT join would NULL-extend the marker
+						if (tableSource.Joins.Exists(IsMainSourceOptional))
+						{
+							var wrapper = WrapFrom(query);
+
+							wrapper.DoNotRemove = true;
+							queries.Add(wrapper);
+						}
+
+						query.From.Tables.Add(new SqlTableSource(markerQuery, "m"));
+
+						return marker;
+					}
+				}
 			}
 
-			// a RIGHT join yields rows without the sources before it, never without its own
-			var lastRight = tableSource.Joins.FindLastIndex(static j => j.JoinType is JoinType.Right or JoinType.RightApply);
-			var source    = lastRight >= 0 ? tableSource.Joins[lastRight].Table.Source : tableSource.Source;
+			return null;
 
-			switch (source)
+			// a constant that is the same in every branch keeps the rows of DISTINCT and of a set operation
+			static SqlColumn AddConstantColumn(SelectQuery query)
 			{
-				case SqlTable { SqlTableType: SqlTableType.Table } table:
+				var column = query.Select.AddNewColumn(new SqlValue(1));
+
+				if (query.HasSetOperators)
 				{
-					var markerQuery = new SelectQuery();
-
-					markerQuery.Select.IsDistinct = true;
-					markerQuery.From.Tables.Add(new SqlTableSource(new SqlTable(table) { TableOptions = table.TableOptions }, null));
-
-					var marker = markerQuery.Select.AddNewColumn(new SqlValue(1));
-
-					query.From.Tables.Add(new SqlTableSource(markerQuery, "m"));
-
-					return marker;
+					foreach (var setOperator in query.SetOperators)
+						AddConstantColumn(setOperator.SelectQuery);
 				}
 
-				// a subquery that is not grouped keeps its rows with the marker source and its column added
-				case SelectQuery { HasSetOperators: false, HasGroupBy: false } subQuery when !QueryHelper.IsAggregationQuery(subQuery):
-					return AddDistinctRowMarker(subQuery) is { } subQueryMarker ? subQuery.Select.AddNewColumn(subQueryMarker) : null;
-
-				default:
-					return null;
+				return column;
 			}
 		}
 
