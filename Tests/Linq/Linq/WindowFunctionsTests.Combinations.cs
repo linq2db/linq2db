@@ -2430,7 +2430,23 @@ namespace Tests.Linq
 					t.Id,
 				};
 
-			// The position orders the rows Take picks, so the ordering stays in the query that picks them.
+			query
+				.ToList()
+				.Select(r => r.Id)
+				.ShouldBe([9, 8, 5, 2, 1, 4, 3, 7, 6]);
+		}
+
+		// The position orders the rows Take picks, so the ordering stays in the query that picks them, with the window in it.
+		// Informix refuses a window there.
+		[Test]
+		[ThrowsForProvider("IBM.Data.Db2.DB2Exception", ProviderName.InformixDB2, ErrorMessage = "ORDER BY column or expression must be in SELECT list in this context")]
+		public void WindowFunctionThenOrdersTheRowsAnOrdinalPicked([SupportsAnalyticFunctionsContext(TestProvName.AllYdb)] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context, o => o.UseEnableConstantExpressionInOrderBy(true));
+			using var table = db.CreateLocalTable(data);
+
 			var limited = table
 				.OrderBy(t => 1)
 				.ThenByDescending(t => t.Id)
@@ -2441,11 +2457,6 @@ namespace Tests.Linq
 					t.CategoryId,
 					t.Id,
 				});
-
-			query
-				.ToList()
-				.Select(r => r.Id)
-				.ShouldBe([9, 8, 5, 2, 1, 4, 3, 7, 6]);
 
 			limited
 				.ToList()
