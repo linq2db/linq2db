@@ -4460,7 +4460,8 @@ namespace Tests.Linq
 					Filter    = g
 						.Where(c => c.ChildID > g.Key * 10)
 						.Count(c => c.ChildID > g.Average(x => x.ChildID)),
-					Sequence  = ((IEnumerable<Child>)g).Count(c => c.ChildID > g.Average(x => x.ChildID)),
+					Sequence  = ((IEnumerable<Child>)g)
+						.Count(c => c.ChildID > g.Average(x => x.ChildID)),
 				});
 
 			var joined = db.Child
@@ -5422,7 +5423,8 @@ namespace Tests.Linq
 						.Where(g => g.Key == p.ParentID)
 						.DefaultIfEmpty()
 					select g
-				).DefaultIfEmpty()
+				)
+				.DefaultIfEmpty()
 				select (int?)r.Count(x => x.ParentID >= r.Average(y => y.ParentID));
 
 			var throughMember =
@@ -5435,7 +5437,8 @@ namespace Tests.Linq
 						.Where(g => g.Key == p.ParentID)
 						.DefaultIfEmpty()
 					select new { p.ParentID, Group = g }
-				).DefaultIfEmpty()
+				)
+				.DefaultIfEmpty()
 				select new
 				{
 					r.ParentID,
