@@ -132,7 +132,6 @@ namespace Tests.Linq
 				TestProvName.AllPostgreSQL,
 				TestProvName.AllOracleDevartOCI,
 				TestProvName.AllInformix,
-				TestProvName.AllSapHana,
 				// looks like somebody use nul-terminated strings (yuck...). works with literals
 				TestProvName.AllDuckDB)]
 			string context)
@@ -152,7 +151,6 @@ namespace Tests.Linq
 				TestProvName.AllPostgreSQL,
 				TestProvName.AllOracleDevartOCI,
 				TestProvName.AllInformix,
-				TestProvName.AllSapHana,
 				// looks like somebody use nul-terminated strings (yuck...). works with literals
 				TestProvName.AllDuckDB)]
 			string context)
@@ -171,7 +169,6 @@ namespace Tests.Linq
 				TestProvName.AllPostgreSQL,
 				TestProvName.AllOracleDevartOCI,
 				TestProvName.AllInformix,
-				TestProvName.AllSapHana,
 				// looks like somebody use nul-terminated strings (yuck...). works with literals
 				TestProvName.AllDuckDB)]
 			string context)
@@ -219,9 +216,10 @@ namespace Tests.Linq
 			public string? VarcharDataType;
 		}
 
-		// Excluded providers inline such parameter or miss mappings/don't infer facets
+		// SQL CE, PostgreSQL, Oracle, DB2, Firebird, Informix, ClickHouse and YDB: the AllTypes table or one of its columns does
+		// not exist there under the mapped name, so the query fails.
 		[Test]
-		public void ExposeSqlDecimalParameter([DataSources(false, ProviderName.SqlCe, TestProvName.AllSybase, TestProvName.AllSapHana, TestProvName.AllPostgreSQL, TestProvName.AllOracle, TestProvName.AllDB2, TestProvName.AllFirebird, TestProvName.AllInformix, TestProvName.AllClickHouse, TestProvName.AllYdb)] string context)
+		public void ExposeSqlDecimalParameter([DataSources(false, ProviderName.SqlCe, TestProvName.AllPostgreSQL, TestProvName.AllOracle, TestProvName.AllDB2, TestProvName.AllFirebird, TestProvName.AllInformix, TestProvName.AllClickHouse, TestProvName.AllYdb)] string context)
 		{
 			using var db = GetDataContext(context);
 			var p   = 123.456m;
@@ -232,9 +230,10 @@ namespace Tests.Linq
 			Assert.That(sql, Contains.Substring("(6, 3)"));
 		}
 
-		// Excluded providers inline such parameter or miss mappings
+		// SQL CE, PostgreSQL, Oracle, DB2, Firebird, Informix, ClickHouse and YDB: the AllTypes table or one of its columns does
+		// not exist there under the mapped name, so the query fails.
 		[Test]
-		public void ExposeSqlBinaryParameter([DataSources(false, ProviderName.SqlCe, TestProvName.AllSybase, TestProvName.AllDB2, TestProvName.AllSapHana, TestProvName.AllPostgreSQL, TestProvName.AllOracle, TestProvName.AllInformix, TestProvName.AllFirebird, TestProvName.AllClickHouse, TestProvName.AllYdb)] string context)
+		public void ExposeSqlBinaryParameter([DataSources(false, ProviderName.SqlCe, TestProvName.AllDB2, TestProvName.AllPostgreSQL, TestProvName.AllOracle, TestProvName.AllInformix, TestProvName.AllFirebird, TestProvName.AllClickHouse, TestProvName.AllYdb)] string context)
 		{
 			using var db = GetDataContext(context);
 			var p   = new byte[] { 0, 1, 2 };
@@ -1879,6 +1878,34 @@ namespace Tests.Linq
 			Assert.That(tb.Where(r => r.ColumnDO == dt).Count(), Is.EqualTo(1));
 		}
 #endif
+
+		[ActiveIssue(6385, Configurations = [TestProvName.AllSQLiteClassic, TestProvName.AllSqlServer, TestProvName.AllPostgreSQL], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}0.4m{1}but was",
+			Details = "A reused DataParameter keeps the Int64 type of its first value, so 0.4m is sent as 0; measured on SQLite.Classic, SQL Server 2022, PostgreSQL 18.")]
+		[ActiveIssue(6385, Configuration = ProviderName.SQLiteMS, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}System.Decimal{1}but was",
+			Details = "Microsoft.Data.Sqlite returns 0.4 but the cached DbDataType stays Int64; measured on SQLite.MS.")]
+		// no remote contexts: raw-SQL Execute needs a DataConnection
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6385")]
+		public void ReusedDataParameterRebindsTypeOfCurrentValue([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllSqlServer, ProviderName.PostgreSQL18)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var amount = new DataParameter { Name = "amount" };
+
+			amount.Value = 1L;
+			db
+				.Execute<long>("SELECT @amount", amount)
+				.ShouldBe(1L);
+
+			amount.Value = 0.4m;
+			db
+				.Execute<decimal>("SELECT @amount", amount)
+				.ShouldBe(0.4m);
+
+			amount
+				.DbDataType
+				.SystemType
+				.ShouldBe(typeof(decimal));
+		}
 
 		[Table]
 		public sealed class BoxedValueStringTable
