@@ -6070,6 +6070,8 @@ namespace Tests.Linq
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = "updateable query")]
 		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = "updateable query")]
 		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", ProviderName.SqlCe, ErrorMessage = "There was an error parsing the query")]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "correlated GENERIC operators")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "correlated GENERIC operators")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6496")]
 		public void GroupByOrderByKeyTwoAggregatesJoinedInUpdate([DataSources] string context)
 		{
@@ -6096,6 +6098,8 @@ namespace Tests.Linq
 		}
 
 		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "correlated GENERIC operators")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "correlated GENERIC operators")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6496")]
 		public void GroupByOrderByKeyTwoAggregatesJoinedInDelete([DataSources] string context)
 		{
