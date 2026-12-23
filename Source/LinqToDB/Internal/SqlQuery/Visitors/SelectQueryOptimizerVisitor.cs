@@ -4087,7 +4087,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 						}
 					}
 
-					if (!_providerFlags.IsApplyJoinSupported && join.JoinType is JoinType.OuterApply || !_providerFlags.IsSupportsJoinWithoutCondition && join.Condition.IsTrue)
+					if (CanRunOnlyAsSubQuery(join))
 					{
 						// last chance to remove apply join before finalizing query.
 						if (MoveSingleOuterJoinToSubQuery(selectQuery, join, ref doNotRemoveQueries, processMultiColumn: _isColumnsOptimized, deduplicate: true, out modified))
@@ -4629,6 +4629,12 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			return subQuery;
 		}
 
+		bool CanRunOnlyAsSubQuery(SqlJoinedTable join)
+		{
+			return !_providerFlags.IsApplyJoinSupported && join.JoinType is JoinType.OuterApply
+				|| !_providerFlags.IsSupportsJoinWithoutCondition && join.Condition.IsTrue;
+		}
+
 		bool MoveSingleOuterJoinToSubQuery(SelectQuery parentQuery, SqlJoinedTable join, ref List<SelectQuery>? doNotRemoveQueries, bool processMultiColumn, bool deduplicate, out bool isModified)
 		{
 			isModified = false;
@@ -4671,6 +4677,10 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			}
 
 			var evaluationContext = new EvaluationContext();
+
+			// The order would otherwise move to the parent query and add its keys to the columns of the sub-query.
+			if (isSingleRecord == true || (CanRunOnlyAsSubQuery(join) && IsLimitedToOneRecord(parentQuery, joinQuery, evaluationContext)))
+				SqlQueryOrderByOptimizer.RemoveOrderOfAggregatedGroups(joinQuery);
 
 			// #6338: deduplicated through a derived table below whatever its column count, instead of staying an APPLY
 			var dedupeFromLess = IsClonedNeverEmptyFromLessSource(parentQuery, join, joinQuery);
@@ -4836,6 +4846,9 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			}
 
 			// moving whole join to subquery
+
+			// The order optimizer does not visit the scalar sub-queries of a set operator's queries.
+			SqlQueryOrderByOptimizer.RemoveOrderOfAggregatedGroups(joinQuery);
 
 			joinQuery.Where.ConcatSearchCondition(join.Condition);
 
