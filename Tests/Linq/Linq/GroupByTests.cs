@@ -5150,6 +5150,8 @@ namespace Tests.Linq
 		// other providers tell a missing group.
 		[Test]
 		[ThrowsRequiresCorrelatedSubquery]
+		[ActiveIssue(6746, Configuration = ProviderName.InformixDB2, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "ParentID = 2, Count = 0, Above = -2147483648",
+			Details = "Informix reads the COUNT of a missing group as 0, and a CASE over a COUNT subquery as int.MinValue.")]
 		public void OptionalGroupAggregateReadsNullForAMissingGroup([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
@@ -5244,6 +5246,8 @@ namespace Tests.Linq
 		[ThrowsForProvider("System.Data.SqlClient.SqlException", TestProvName.AllSqlServerSystem, ErrorMessage = "Multiple columns are specified in an aggregated expression containing an outer reference")]
 		[ThrowsForProvider("Microsoft.Data.SqlClient.SqlException", TestProvName.AllSqlServerMS, ErrorMessage = "Multiple columns are specified in an aggregated expression containing an outer reference")]
 		[ThrowsForProvider("AdoNetCore.AseClient.AseException", ProviderName.SybaseManaged, ErrorMessage = "Cannot perform an aggregate function on a column from a table not declared in the same subquery")]
+		[ActiveIssue(6746, Configuration = ProviderName.InformixDB2, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "ParentID = 2, Count = 0, Sum = ",
+			Details = "Informix reads the COUNT of a missing group as 0.")]
 		public void OptionalGroupAggregateOverTheOuterRowReadsNullForAMissingGroup([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
