@@ -54,6 +54,8 @@
 		internal const string Error_QueryBatch_NotAStreamStep       = "The step is not a stream of this batch.";
 		internal const string Error_QueryBatch_StreamStepHarvested  = "A query batch stream step is read by the batch, not harvested.";
 
+		internal const string Error_GroupRowsOverGroupingSets = "An aggregate that reads another aggregate of the group, or a source outside the group, is not supported over ROLLUP, CUBE or GROUPING SETS.";
+
 		public const string Error_WindowFunctionsInSearchCondition                = "Window functions cannot be used in search condition.";
 		public const string Error_WindowFunction_PercentRank                      = "PERCENT_RANK is not supported by current provider.";
 		public const string Error_WindowFunction_CumeDist                         = "CUME_DIST is not supported by current provider.";

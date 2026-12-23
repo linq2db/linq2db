@@ -99,20 +99,22 @@ namespace LinqToDB.Internal.Linq.Builder
 			}
 
 			var lambda = methodCall.Arguments[1].UnwrapLambda();
-			var body   = SequenceHelper.PrepareBody(lambda, sequence).Unwrap();
 
-			Expression sqlExpr;
-			bool       byIndex;
+			var (body, sqlExpr, byIndex) = BuildKey(builder, lambda, sequence);
 
-			if (body is MethodCallExpression mc && mc.Method.DeclaringType == typeof(Sql) && string.Equals(mc.Method.Name, nameof(Sql.Ordinal), StringComparison.Ordinal))
+			// The ordering of a query with TAKE, SKIP or DISTINCT ON picks its rows, and ThenOrBy adds its key to that query. A
+			// window in the key is computed over the picked rows, as it is after OrderBy, so the key goes one level up. An
+			// ordinal among the keys counts the columns of the query it stands in, which cannot become a subquery then.
+			if (sequence.SelectQuery.Select.HasModifier
+				&& !sequence.SelectQuery.OrderBy.Items.Exists(static item => IsOrdinal(item.Expression))
+				&& ExpressionBuilder.CollectDistinctPlaceholders(sqlExpr, false).Exists(static p => QueryHelper.ContainsWindowFunction(p.Sql)))
 			{
-				sqlExpr = builder.BuildSqlExpression(sequence, mc.Arguments[0], BuildPurpose.Sql, BuildFlags.ForKeys);
-				byIndex = true;
-			}
-			else
-			{
-				sqlExpr = builder.BuildSqlExpression(sequence, body, BuildPurpose.Sql, BuildFlags.ForKeys);
-				byIndex = false;
+				var picked = sequence;
+
+				sequence = new SubQueryContext(picked);
+				OrderByColumns(sequence, picked);
+
+				(body, sqlExpr, byIndex) = BuildKey(builder, lambda, sequence);
 			}
 
 			if (!SequenceHelper.IsSqlReady(sqlExpr))
@@ -176,15 +178,13 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			// A window function is computed over the rows being ordered, which are this query's rows: it becomes a column
 			// here, and the ordering moves one level up, where it reads columns only. No provider gets a window in ORDER BY.
-			if (addedOrderBy && sequence.SelectQuery.OrderBy.Items.Exists(static item => QueryHelper.ContainsWindowFunction(item.Expression)))
+			if (addedOrderBy
+				&& !sequence.SelectQuery.Select.HasModifier
+				&& sequence.SelectQuery.OrderBy.Items.Exists(static item => QueryHelper.ContainsWindowFunction(item.Expression)))
 			{
 				var ordered = new SubQueryContext(sequence);
 
-				foreach (var item in sequence.SelectQuery.OrderBy.Items)
-				{
-					var column = sequence.SelectQuery.Select.AddNewColumn(item.Expression);
-					ordered.SelectQuery.OrderBy.Expr(column, item.IsDescending, item.IsPositioned, item.NullsPosition);
-				}
+				OrderByColumns(ordered, sequence);
 
 				sequence.SelectQuery.OrderBy.Items.Clear();
 				sequence = ordered;
@@ -202,6 +202,34 @@ namespace LinqToDB.Internal.Linq.Builder
 			}
 
 			return BuildSequenceResult.FromContext(sequence);
+		}
+
+		static (Expression body, Expression sqlExpr, bool byIndex) BuildKey(ExpressionBuilder builder, LambdaExpression lambda, IBuildContext sequence)
+		{
+			var body = SequenceHelper.PrepareBody(lambda, sequence).Unwrap();
+
+			if (body is MethodCallExpression mc && mc.Method.DeclaringType == typeof(Sql) && string.Equals(mc.Method.Name, nameof(Sql.Ordinal), StringComparison.Ordinal))
+				return (body, builder.BuildSqlExpression(sequence, mc.Arguments[0], BuildPurpose.Sql, BuildFlags.ForKeys), true);
+
+			return (body, builder.BuildSqlExpression(sequence, body, BuildPurpose.Sql, BuildFlags.ForKeys), false);
+		}
+
+		// The position of a selected column, written for a constant under EnableConstantExpressionInOrderBy.
+		static bool IsOrdinal(ISqlExpression expression)
+		{
+			return expression is SqlFragment { Parameters.Length: 0 } fragment
+				&& int.TryParse(fragment.Expr, NumberStyles.None, CultureInfo.InvariantCulture, out _);
+		}
+
+		// Orders `ordered` by the keys of the query it reads, as columns of that query. An ordinal moves as it is: it names a
+		// column of the outer query.
+		static void OrderByColumns(IBuildContext ordered, IBuildContext source)
+		{
+			foreach (var item in source.SelectQuery.OrderBy.Items)
+			{
+				var key = IsOrdinal(item.Expression) ? item.Expression : source.SelectQuery.Select.AddNewColumn(item.Expression);
+				ordered.SelectQuery.OrderBy.Expr(key, item.IsDescending, item.IsPositioned, item.NullsPosition);
+			}
 		}
 	}
 }

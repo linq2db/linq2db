@@ -1116,6 +1116,11 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			return isModified;
 		}
 
+		static bool IsReadBySubQuery(IQueryElement clause, SqlColumn column)
+		{
+			return clause.AnyElement(e => e is SelectQuery subQuery && subQuery.HasElement(column));
+		}
+
 		static bool IsGroupingQueryCanBeOptimized(SelectQuery selectQuery)
 		{
 			if (selectQuery.HasHaving)
@@ -2702,6 +2707,12 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 					if (parentQuery.Having.HasElement(column) || parentQuery.Select.GroupBy.HasElement(column))
 					{
 						// aggregate moving not allowed
+						return false;
+					}
+
+					if (IsReadBySubQuery(parentQuery.OrderBy, column))
+					{
+						// A subquery of ORDER BY would hold the aggregate, and nothing else would keep the GROUP BY.
 						return false;
 					}
 

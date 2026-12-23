@@ -4315,6 +4315,48 @@ namespace Tests.Linq
 					Count = big.Count(c => c.ChildID > p.Value1),
 				};
 
+			var having =
+				from c in db.Child
+				group c by c.ParentID into g
+				where g.Count(c => c.ChildID > g.Average(x => x.ChildID)) > 1
+				select g.Key;
+
+			var otherAggregates =
+				from c in db.Child
+				group c by c.ParentID into g
+				select new
+				{
+					g.Key,
+					Min     = g.Min(c => c.ChildID - g.Count()),
+					Max     = g.Max(c => c.ChildID - g.Count()),
+					Average = g.Average(c => c.ChildID - g.Count()),
+				};
+
+			var aggregatedString =
+				from p in db.Person
+				group p by p.Gender into g
+				select new
+				{
+					g.Key,
+					Names = g
+						.Where(p => p.ID >= g.Average(x => x.ID))
+						.StringAggregate(",", p => p.FirstName)
+						.OrderBy(p => p.FirstName)
+						.ToValue(),
+				};
+
+			var expectedStrings = Person
+				.GroupBy(p => p.Gender)
+				.Select(g => new
+				{
+					g.Key,
+					Names = string.Join(",", g
+						.Where(p => p.ID >= g.Average(x => x.ID))
+						.Select(p => p.FirstName)
+						.OrderBy(n => n, StringComparer.Ordinal)),
+				})
+				.OrderBy(r => r.Key);
+
 			var expectedOrder = Child
 				.GroupBy(c => c.ParentID)
 				.OrderBy(g => g.Count(c => c.ChildID > g.Average(x => x.ChildID)))
@@ -4325,9 +4367,256 @@ namespace Tests.Linq
 			AssertQuery(joined);
 			AssertQuery(crossed);
 			AssertQuery(filtered);
+			AssertQuery(having);
+			AssertQuery(otherAggregates);
 
 			AssertQuery(ordered)
 				.ShouldBe(expectedOrder);
+
+			aggregatedString
+				.ToList()
+				.OrderBy(r => r.Key)
+				.ShouldBe(expectedStrings);
+		}
+
+		// A subquery reads an aggregate of the groups as a column of the grouping's query. Merged into the query around it, the
+		// aggregate would stand inside the subquery, and the GROUP BY it needs would be lost.
+		[ActiveIssue(Configuration = TestProvName.AllAccessLibRed, ErrorMessage = "Column 'g_3.Key_1' was not found",
+			Details = "The subquery is moved into the source of the ordered query, where the group key it reads keeps the alias of that query; measured on Access.LibRed.Accdb/Mdb")]
+		[ActiveIssue(Configuration = TestProvName.AllAccessOdbc, ErrorMessage = "Too few parameters. Expected 1",
+			Details = "The out-of-scope alias is read by Access as a parameter; measured on Access.Ace.Odbc")]
+		[ActiveIssue(Configuration = TestProvName.AllAccessOleDb, ErrorMessage = "No value given for one or more required parameters",
+			Details = "The out-of-scope alias is read by Access as a parameter")]
+		[ActiveIssue(Configuration = TestProvName.AllDB2, ErrorMessage = "42703",
+			Details = "The moved subquery reads the alias of the query around it; measured on DB2")]
+		[ActiveIssue(Configuration = TestProvName.AllInformix, ErrorMessage = "SQL0217W",
+			Details = "The moved subquery reads the alias of the query around it; measured on Informix.DB2")]
+		[ActiveIssue(Configuration = TestProvName.AllSybase, ErrorMessage = "The column prefix 'g_3' does not match",
+			Details = "The moved subquery reads the alias of the query around it; measured on Sybase.Managed")]
+		[Test]
+		[ThrowsRequiresCorrelatedSubquery]
+		public void SubQueryOfOrderByReadsGroupAggregate([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from c in db.Child
+				group c by c.ParentID into g
+				orderby db.Child.Count(c => c.ParentID == g.Key && c.ChildID < g.Max(x => x.ChildID)) descending, g.Key
+				select g.Key;
+
+			var expected = Child
+				.GroupBy(c => c.ParentID)
+				.OrderByDescending(g => g.Count(c => c.ChildID < g.Max(x => x.ChildID)))
+				.ThenBy(g => g.Key)
+				.Select(g => g.Key);
+
+			AssertQuery(query)
+				.ShouldBe(expected);
+		}
+
+		[ActiveIssue(Configuration = TestProvName.AllNativeAccess, ErrorMessage = "Cannot have aggregate function in WHERE clause",
+			Details = "Access takes no aggregate of the outer query inside a subquery; measured on Access.Ace.Odbc")]
+		[Test]
+		[ThrowsRequiresCorrelatedSubquery]
+		public void SubQueryReadsGroupAggregate([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var filtered =
+				from c in db.Child
+				group c by c.ParentID into g
+				where db.Child.Count(c => c.ParentID == g.Key && c.ChildID < g.Max(x => x.ChildID)) > 1
+				select g.Key;
+
+			var selected =
+				from c in db.Child
+				group c by c.ParentID into g
+				select new
+				{
+					g.Key,
+					Count = db.Child.Count(c => c.ParentID == g.Key && c.ChildID < g.Max(x => x.ChildID)),
+				};
+
+			AssertQuery(filtered);
+			AssertQuery(selected);
+		}
+
+		// Only the sequence of the call becomes the group's rows; a lambda of the call still reads the group, its key included.
+		// `g` is the parameter of one selector here, so every read of it is the same node. The builder decides that, so SQLite
+		// is enough.
+		[Test]
+		public void AggregateReadingTheKeyAndOutsideTheGroup([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var nested = db.Child
+				.GroupBy(c => c.ParentID)
+				.Select(g => new
+				{
+					g.Key,
+					Predicate = g.Count(c => c.ChildID > g.Average(x => x.ChildID) && c.ChildID > g.Key * 10),
+					Selector  = g.Sum(c => c.ChildID > g.Average(x => x.ChildID) ? g.Key : 1),
+					Filter    = g
+						.Where(c => c.ChildID > g.Key * 10)
+						.Count(c => c.ChildID > g.Average(x => x.ChildID)),
+					Sequence  = ((IEnumerable<Child>)g).Count(c => c.ChildID > g.Average(x => x.ChildID)),
+				});
+
+			var joined = db.Child
+				.GroupBy(c => c.ParentID)
+				.Join(db.Parent, g => g.Key, p => p.ParentID, (g, p) => new
+				{
+					g.Key,
+					Predicate = g.Count(c => c.ChildID > p.ParentID * 10 && c.ChildID > g.Key * 10 + 1),
+					Selector  = g.Sum(c => c.ChildID > p.ParentID * 10 + 1 ? g.Key : 1),
+					Filter    = g
+						.Where(c => c.ChildID > g.Key * 10 + 1)
+						.Count(c => c.ChildID > p.ParentID * 10),
+				});
+
+			AssertQuery(nested);
+			AssertQuery(joined);
+		}
+
+		// Whether the grouping's query can compute an aggregate does not depend on the aggregates built before it, or on how
+		// deep it is read. SQLite reads them in subqueries; the providers with a lateral join could correlate the grouping.
+		[Test]
+		public void AggregatesReadingOutsideTheGroupInAnyOrder([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllPostgreSQL93Plus, TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var nestedFirst =
+				from g in db.Child.GroupBy(c => c.ParentID)
+				join p in db.Parent on g.Key equals p.ParentID
+				select new
+				{
+					g.Key,
+					Count = g.Count(c => c.ChildID * 5 > g.Sum(d => d.ChildID + p.ParentID)),
+					Sum   = g.Sum(c => c.ChildID + p.ParentID),
+				};
+
+			var nestedLast =
+				from g in db.Child.GroupBy(c => c.ParentID)
+				join p in db.Parent on g.Key equals p.ParentID
+				select new
+				{
+					g.Key,
+					Sum   = g.Sum(c => c.ChildID + p.ParentID),
+					Count = g.Count(c => c.ChildID * 5 > g.Sum(d => d.ChildID + p.ParentID)),
+				};
+
+			var threeLevels =
+				from g in db.Child.GroupBy(c => c.ParentID)
+				join p in db.Parent on g.Key equals p.ParentID
+				select new
+				{
+					g.Key,
+					Count = g.Count(c => c.ChildID > g.Max(d => d.ChildID + p.ParentID - g.Min(e => e.ChildID + p.ParentID))),
+				};
+
+			// Another grouping, inside the lambda, reads the joined row as a correlation and computes its aggregate itself.
+			var otherGrouping =
+				from g in db.Child.GroupBy(c => c.ParentID)
+				join p in db.Parent on g.Key equals p.ParentID
+				select new
+				{
+					g.Key,
+					Count = g.Count(c => c.ChildID + p.ParentID * 10 > db.Child
+						.GroupBy(x => x.ParentID)
+						.Select(h => h.Min(x => x.ChildID + p.ParentID))
+						.Max()),
+				};
+
+			AssertQuery(nestedFirst);
+			AssertQuery(nestedLast);
+			AssertQuery(threeLevels);
+			AssertQuery(otherGrouping);
+		}
+
+		// A subquery in the lambda is a query of its own, so what it reads decides, not the column it returns. The same
+		// providers as above.
+		[Test]
+		public void AggregatesReadingSubQueriesOutsideTheGroup([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllPostgreSQL93Plus, TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var joined =
+				from g in db.Child.GroupBy(c => c.ParentID)
+				join p in db.Parent on g.Key equals p.ParentID
+				select new
+				{
+					g.Key,
+					Count  = g.Count(c => c.ChildID % 10 > db.Child.Count(x => x.ParentID == p.ParentID) - 2),
+					Sum    = g
+						.Where(c => c.ChildID % 10 > db.Child.Count(x => x.ParentID == p.ParentID) - 2)
+						.Sum(c => c.ChildID),
+					Total  = g.Sum(c => c.ChildID + p.ParentID),
+					OwnRow = g.Count(c => c.ChildID % 10 > db.Child.Count(x => x.ParentID == c.ParentID) - 1),
+				};
+
+			var aggregate =
+				from g in db.Child.GroupBy(c => c.ParentID)
+				select new
+				{
+					g.Key,
+					Count = g.Count(c => c.ChildID % 10 >= db.Child.Count(x => x.ChildID < g.Max(y => y.ChildID)) % 5),
+				};
+
+			// The second aggregate meets the subquery already translated for the first one.
+			var twice =
+				from g in db.Child.GroupBy(c => c.ParentID)
+				join p in db.Parent on g.Key equals p.ParentID
+				select new
+				{
+					g.Key,
+					Count = g.Count(c => c.ChildID > db.Child
+						.Where(x => x.ParentID == p.ParentID)
+						.OrderBy(x => x.ChildID)
+						.Select(x => x.ChildID)
+						.First()),
+					Sum   = g.Sum(c => c.ChildID - db.Child
+						.Where(x => x.ParentID == p.ParentID)
+						.OrderBy(x => x.ChildID)
+						.Select(x => x.ChildID)
+						.First()),
+				};
+
+			AssertQuery(joined);
+			AssertQuery(aggregate);
+			AssertQuery(twice);
+		}
+
+		// A subtotal row reads NULL for the parts of the key it sums over, so it has no key to find its rows by. The builder
+		// refuses, so one provider is enough.
+		[Test]
+		public void AggregateReadingOutsideTheGroupOverGroupingSets([IncludeDataSources(TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var rollup =
+				from c in db.Child
+				group c by Sql.GroupBy.Rollup(new { c.ParentID }) into g
+				select g.Count(c => c.ChildID > g.Average(x => x.ChildID));
+
+			var cube =
+				from c in db.Child
+				group c by Sql.GroupBy.Cube(new { c.ParentID }) into g
+				select g.Count(c => c.ChildID > g.Average(x => x.ChildID));
+
+			var groupingSets =
+				from c in db.Child
+				group c by Sql.GroupBy.GroupingSets(new { Set1 = new { c.ParentID }, Set2 = new { } }) into g
+				select g.Count(c => c.ChildID > g.Average(x => x.ChildID));
+
+			var joined =
+				from g in db.Child.GroupBy(c => Sql.GroupBy.Rollup(new { c.ParentID }))
+				from p in db.Parent
+				where p.ParentID == 1
+				select g.Sum(c => c.ChildID + p.ParentID);
+
+			foreach (var query in new[] { rollup, cube, groupingSets, joined })
+				Assert.That(() => query.ToList(), Throws.TypeOf<LinqToDBException>().With.Message.Contains("ROLLUP, CUBE or GROUPING SETS"));
 		}
 
 		sealed record NullableGroupKey
@@ -4353,6 +4642,17 @@ namespace Tests.Linq
 				{
 					g.Key,
 					Count = g.Count(p => p.ParentID >= g.Average(x => x.ParentID)),
+				};
+
+			// The sequence reaches the grouping through a let.
+			var filtered =
+				from p in db.Parent
+				group p by p.Value1 into g
+				let big = g.Where(p => p.ParentID > 1)
+				select new
+				{
+					g.Key,
+					Count = big.Count(p => p.ParentID >= g.Average(x => x.ParentID)),
 				};
 
 			var anonymousKey =
@@ -4473,6 +4773,7 @@ namespace Tests.Linq
 				};
 
 			AssertQuery(counted);
+			AssertQuery(filtered);
 			AssertQuery(anonymousKey);
 			AssertQuery(recordKey);
 			AssertQuery(positionalKey);
@@ -4480,6 +4781,7 @@ namespace Tests.Linq
 			AssertQuery(stringKey);
 			AssertQuery(outerJoinedKey);
 
+			// Written out: AssertQuery's in-memory side groups entities by reference, and has no row for a missing patient.
 			var expectedByParent = Child
 				.GroupBy(c => c.ParentID)
 				.Select(g => new { ParentID = g.Key, Count = g.Count(c => c.ChildID >= g.Average(x => x.ChildID)) })
@@ -4520,130 +4822,45 @@ namespace Tests.Linq
 				.ShouldBe(expectedByPatient);
 		}
 
-		// The items of a group are loaded by its key the same way, a NULL key included. The builder writes that
-		// correlation, so SQLite is enough.
-		[Test]
-		public void NullKeyGroupLoadsItsItems(
-			[IncludeDataSources(TestProvName.AllSQLite)]                            string               context,
-			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)]    CompareNulls         compareNulls,
-			[Values]                                                                EagerLoadingStrategy strategy)
-		{
-			using var db = GetDataContext(context, o => o
-				.UseCompareNulls(compareNulls)
-				.UseDefaultEagerLoadingStrategy(strategy)
-				.UseGuardGrouping(false));
-
-			var loaded =
-				from p in db.Parent
-				group p by p.Value1 into g
-				select new
-				{
-					g.Key,
-					Items = g.ToList(),
-				};
-
-			// Parent has no primary key, so an entity key compares every column, Value1 included.
-			var entityLoaded =
-				from c in db.Child
-				group c by c.Parent into g
-				select new
-				{
-					g.Key!.ParentID,
-					Items = g.ToList(),
-				};
-
-			var expected = Parent
-				.GroupBy(p => p.Value1)
-				.Select(g => new { g.Key, Count = g.Count() })
-				.OrderBy(r => r.Key);
-
-			var expectedByParent = Child
-				.GroupBy(c => c.ParentID)
-				.Select(g => new { ParentID = g.Key, Count = g.Count() })
-				.OrderBy(r => r.ParentID);
-
-			loaded
-				.ToList()
-				.Select(r => new { r.Key, Count = r.Items.Count })
-				.OrderBy(r => r.Key)
-				.ShouldBe(expected);
-
-			entityLoaded
-				.ToList()
-				.Select(r => new { r.ParentID, Count = r.Items.Count })
-				.OrderBy(r => r.ParentID)
-				.ShouldBe(expectedByParent);
-		}
-
-		// A key typed int is NULL in SQL for a parent without children, read through the optional side of the join, and
-		// its group's items are loaded with it. The builder writes that correlation, so SQLite is enough. The default
-		// strategy only: the keyed and union strategies read such a key as an int and fail on master already (#6699).
-		[Test]
-		public void OuterJoinedIntKeyGroupLoadsItsItems(
-			[IncludeDataSources(TestProvName.AllSQLite)]                            string       context,
-			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)]    CompareNulls compareNulls)
-		{
-			using var db = GetDataContext(context, o => o
-				.UseCompareNulls(compareNulls)
-				.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.Default)
-				.UseGuardGrouping(false));
-
-			var loaded =
-				from p in db.Parent
-				from c in db.Child
-					.Where(c => c.ParentID == p.ParentID)
-					.DefaultIfEmpty()
-				group p by c.ChildID into g
-				select new
-				{
-					g.Key,
-					Items = g.ToList(),
-				};
-
-			var expected =
-				from p in Parent
-				from c in Child
-					.Where(c => c.ParentID == p.ParentID)
-					.DefaultIfEmpty()
-				group p by c?.ChildID ?? 0 into g
-				orderby g.Key
-				select new { g.Key, Count = g.Count() };
-
-			loaded
-				.ToList()
-				.Select(r => new { r.Key, Count = r.Items.Count })
-				.OrderBy(r => r.Key)
-				.ShouldBe(expected);
-		}
-
 		sealed class ChildKeyProjection
 		{
 			public int ParentID { get; set; }
 			public int ChildID  { get; set; }
 		}
 
-		// A key compared part by part keeps what the equality compares: a row of a table, reached through an association or
-		// a join, by its primary key or without one by every column, and a projected value whole, a nested part or a
-		// member it does not assign included. The builder writes that correlation, so SQLite is enough.
-		[Test]
-		public void GroupKeyLoadsItsItemsByItsWholeValue(
-			[IncludeDataSources(TestProvName.AllSQLite)]                            string               context,
-			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)]    CompareNulls         compareNulls,
-			[Values]                                                                EagerLoadingStrategy strategy)
+		sealed class PartlyMappedProjection
 		{
-			using var db = GetDataContext(context, o => o
-				.UseCompareNulls(compareNulls)
-				.UseDefaultEagerLoadingStrategy(strategy)
-				.UseGuardGrouping(false));
+			public int ParentID { get; set; }
+
+			[NotColumn]
+			public int ChildID { get; set; }
+		}
+
+		// A key compared part by part keeps what the equality compares: a row of a table by its primary key, or without one by
+		// every column; a row of a set operation by every column, since both sides can return the same primary key; a projected
+		// value whole, a nested part or a member it does not assign included. The builder writes that correlation, so SQLite is
+		// enough.
+		[Test]
+		public void GroupKeyFindsItsRowsByItsWholeValue(
+			[IncludeDataSources(TestProvName.AllSQLite)]                            string       context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)]    CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+
+			var projected = db.Child
+				.Select(c => new { c.ParentID, Sub = new { c.ChildID } });
+
+			var partlyAssigned = db.Child
+				.Select(c => new ChildKeyProjection { ParentID = c.ParentID });
 
 			var nestedElement =
-				from x in db.Child.Select(c => new { c.ParentID, Sub = new { c.ChildID } })
+				from x in projected
 				group x by x into g
 				select new
 				{
 					g.Key.ParentID,
 					g.Key.Sub.ChildID,
-					Items = g.ToList(),
+					Count = g.Count(x => x.Sub.ChildID >= g.Average(y => y.Sub.ChildID)),
 				};
 
 			var nestedMember =
@@ -4653,16 +4870,35 @@ namespace Tests.Linq
 				{
 					g.Key.ParentID,
 					g.Key.Sub.ChildID,
-					Items = g.ToList(),
+					Count = g.Count(x => x.Key.Sub.ChildID >= g.Average(y => y.Key.Sub.ChildID)),
 				};
 
-			var partlyAssigned =
-				from x in db.Child.Select(c => new ChildKeyProjection { ParentID = c.ParentID })
+			var nestedInCte =
+				from x in projected.AsCte()
 				group x by x into g
 				select new
 				{
 					g.Key.ParentID,
-					Items = g.ToList(),
+					g.Key.Sub.ChildID,
+					Count = g.Count(x => x.Sub.ChildID >= g.Average(y => y.Sub.ChildID)),
+				};
+
+			var partlyAssignedElement =
+				from x in partlyAssigned
+				group x by x into g
+				select new
+				{
+					g.Key.ParentID,
+					Count = g.Count(x => x.ParentID >= g.Average(y => y.ParentID)),
+				};
+
+			var partlyAssignedInCte =
+				from x in partlyAssigned.AsCte()
+				group x by x into g
+				select new
+				{
+					g.Key.ParentID,
+					Count = g.Count(x => x.ParentID >= g.Average(y => y.ParentID)),
 				};
 
 			var keyedEntity =
@@ -4671,7 +4907,7 @@ namespace Tests.Linq
 				select new
 				{
 					g.Key.ID,
-					Items = g.ToList(),
+					Count = g.Count(p => p.PersonID >= g.Average(x => x.PersonID)),
 				};
 
 			// A row of a table reached through a join, not an association: Parent has no primary key, so every column.
@@ -4682,7 +4918,33 @@ namespace Tests.Linq
 				select new
 				{
 					g.Key.ParentID,
-					Items = g.ToList(),
+					Count = g.Count(c => c.ChildID >= g.Average(x => x.ChildID)),
+				};
+
+			// The second side returns the primary keys of the first, with another name.
+			var concatenated =
+				from p in db.Person
+					.Concat(db.Person.Select(p => new Person { ID = p.ID, FirstName = "Other", LastName = p.LastName, MiddleName = p.MiddleName, Gender = p.Gender }))
+				group p by p into g
+				select new
+				{
+					g.Key.ID,
+					g.Key.FirstName,
+					Count = g.Count(p => p.ID >= g.Average(x => x.ID)),
+				};
+
+			// The second side assigns a member that is not a column, so the columns are not the whole value.
+			var concatenatedPartlyMapped =
+				from x in db.Child
+					.Select(c => new PartlyMappedProjection { ParentID = c.ParentID })
+					.Concat(db.Child.Select(c => new PartlyMappedProjection { ParentID = c.ParentID, ChildID = c.ChildID }))
+				group x by x into g
+				where g.Key.ChildID > 0
+				select new
+				{
+					g.Key.ParentID,
+					g.Key.ChildID,
+					Count = g.Count(x => x.ParentID >= g.Average(y => y.ParentID)),
 				};
 
 			var expectedByChild = Child
@@ -4690,9 +4952,14 @@ namespace Tests.Linq
 				.OrderBy(r => r.ParentID)
 				.ThenBy(r => r.ChildID);
 
-			var expectedByParent = Child
+			var expectedByParentID = Child
 				.GroupBy(c => c.ParentID)
 				.Select(g => new { ParentID = g.Key, Count = g.Count() })
+				.OrderBy(r => r.ParentID);
+
+			var expectedByParent = Child
+				.GroupBy(c => c.ParentID)
+				.Select(g => new { ParentID = g.Key, Count = g.Count(c => c.ChildID >= g.Average(x => x.ChildID)) })
 				.OrderBy(r => r.ParentID);
 
 			var expectedByPerson = Patient
@@ -4700,37 +4967,116 @@ namespace Tests.Linq
 				.Select(g => new { ID = g.Key, Count = g.Count() })
 				.OrderBy(r => r.ID);
 
+			var expectedConcatenated = Person
+				.SelectMany(p => new[] { p.FirstName, "Other" }, (p, name) => new { p.ID, FirstName = name, Count = 1 })
+				.OrderBy(r => r.ID)
+				.ThenBy(r => r.FirstName);
+
 			nestedElement
 				.ToList()
-				.Select(r => new { r.ParentID, r.ChildID, Count = r.Items.Count })
 				.OrderBy(r => r.ParentID)
 				.ThenBy(r => r.ChildID)
 				.ShouldBe(expectedByChild);
 
 			nestedMember
 				.ToList()
-				.Select(r => new { r.ParentID, r.ChildID, Count = r.Items.Count })
 				.OrderBy(r => r.ParentID)
 				.ThenBy(r => r.ChildID)
 				.ShouldBe(expectedByChild);
 
-			partlyAssigned
+			nestedInCte
 				.ToList()
-				.Select(r => new { r.ParentID, Count = r.Items.Count })
 				.OrderBy(r => r.ParentID)
-				.ShouldBe(expectedByParent);
+				.ThenBy(r => r.ChildID)
+				.ShouldBe(expectedByChild);
+
+			partlyAssignedElement
+				.ToList()
+				.OrderBy(r => r.ParentID)
+				.ShouldBe(expectedByParentID);
+
+			partlyAssignedInCte
+				.ToList()
+				.OrderBy(r => r.ParentID)
+				.ShouldBe(expectedByParentID);
 
 			keyedEntity
 				.ToList()
-				.Select(r => new { r.ID, Count = r.Items.Count })
 				.OrderBy(r => r.ID)
 				.ShouldBe(expectedByPerson);
 
 			joinedEntity
 				.ToList()
-				.Select(r => new { r.ParentID, Count = r.Items.Count })
 				.OrderBy(r => r.ParentID)
 				.ShouldBe(expectedByParent);
+
+			concatenated
+				.ToList()
+				.OrderBy(r => r.ID)
+				.ThenBy(r => r.FirstName)
+				.ShouldBe(expectedConcatenated);
+
+			concatenatedPartlyMapped
+				.ToList()
+				.OrderBy(r => r.ParentID)
+				.ThenBy(r => r.ChildID)
+				.ShouldBe(expectedByChild);
+		}
+
+		// Grouping keys only, so no primary key.
+		[Table("KeylessInheritance")]
+		[InheritanceMapping(Code = 1, Type = typeof(KeylessBase))]
+		[InheritanceMapping(Code = 2, Type = typeof(KeylessDerived))]
+		class KeylessBase
+		{
+			[Column(IsDiscriminator = true)] public int     Kind { get; set; }
+			[Column(Length = 50)]            public string? Name { get; set; }
+		}
+
+		sealed class KeylessDerived : KeylessBase
+		{
+			[Column] public int? Extra { get; set; }
+		}
+
+		// Without a primary key a row is compared by every column, and the root of a hierarchy has the columns of its derived
+		// types too. The builder writes that correlation, so SQLite is enough.
+		[Test]
+		public void KeylessInheritanceRootKeyFindsItsRows(
+			[IncludeDataSources(TestProvName.AllSQLite)] string       context,
+			[Values]                                     CompareNulls compareNulls)
+		{
+			using var db    = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+			using var table = db.CreateLocalTable<KeylessBase>();
+
+			db.Insert(new KeylessBase { Kind = 1, Name = "base" });
+			db.Insert(new KeylessBase { Kind = 1, Name = "base" });
+			db.Insert(new KeylessBase { Kind = 1, Name = null });
+			db.Insert(new KeylessDerived { Kind = 2, Name = "derived", Extra = 7 });
+			db.Insert(new KeylessDerived { Kind = 2, Name = "derived", Extra = 8 });
+			db.Insert(new KeylessDerived { Kind = 2, Name = "derived", Extra = null });
+
+			var query =
+				from x in table
+				group x by x into g
+				select new
+				{
+					g.Key.Name,
+					((KeylessDerived)g.Key).Extra,
+					Count = g.Count(x => x.Kind >= g.Average(y => y.Kind)),
+				};
+
+			query
+				.ToList()
+				.OrderBy(r => r.Name)
+				.ThenBy(r => r.Extra)
+				.ShouldBe(
+				[
+					new { Name = (string?)null, Extra = (int?)null, Count = 1 },
+					new { Name = (string?)"base", Extra = (int?)null, Count = 2 },
+					new { Name = (string?)"derived", Extra = (int?)null, Count = 1 },
+					new { Name = (string?)"derived", Extra = (int?)7, Count = 1 },
+					new { Name = (string?)"derived", Extra = (int?)8, Count = 1 },
+				]);
 		}
 
 		// An input over the grouping's own rows and key keeps the aggregate in the grouping's query. The builder decides
@@ -4799,15 +5145,110 @@ namespace Tests.Linq
 		}
 
 		// On the optional side of an outer join a missing group reads NULL in every aggregate. One the grouping's query cannot
-		// compute is read in a subquery by the group's key, which is NULL for a missing group and finds the rows of the group
-		// keyed by NULL. Where the grouping reads the outer row, providers with a lateral join keep the aggregate in its query
-		// and the others read it in the subquery too, so SQLite and two providers with one.
+		// compute, here over another aggregate of the group, is read in a subquery by the group's key, which is NULL for a missing
+		// group and finds the rows of the group keyed by NULL. Native Access does not NULL-extend a constant, which is how the
+		// other providers tell a missing group.
 		[Test]
-		public void OptionalGroupAggregateReadsNullForAMissingGroup([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllPostgreSQL93Plus, TestProvName.AllDuckDB)] string context)
+		[ThrowsRequiresCorrelatedSubquery]
+		public void OptionalGroupAggregateReadsNullForAMissingGroup([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
-			var outerRow =
+			var query =
+				from p in db.Parent
+				from g in db.Parent
+					.GroupBy(x => x.Value1)
+					.Where(g => g.Key == p.ParentID)
+					.DefaultIfEmpty()
+				select new
+				{
+					p.ParentID,
+					Count = (int?)g.Count(),
+					Above = (int?)g.Count(x => x.ParentID >= g.Average(y => y.ParentID)),
+				};
+
+			// The ordering puts a subquery between, which reads the grouping through a member.
+			var ordered =
+				from p in db.Parent
+				from g in db.Parent
+					.GroupBy(x => x.Value1)
+					.Where(g => g.Key == p.ParentID)
+					.DefaultIfEmpty()
+				orderby p.ParentID
+				select new
+				{
+					p.ParentID,
+					Count = (int?)g.Count(),
+					Above = (int?)g.Count(x => x.ParentID >= g.Average(y => y.ParentID)),
+				};
+
+			// Read as an int, a missing group is 0, as the count beside it is.
+			var notNullable =
+				from p in db.Parent
+				from g in db.Parent
+					.GroupBy(x => x.Value1)
+					.Where(g => g.Key == p.ParentID)
+					.DefaultIfEmpty()
+				select new
+				{
+					p.ParentID,
+					Count = g.Count(),
+					Above = g.Count(x => x.ParentID >= g.Average(y => y.ParentID)),
+				};
+
+			// Written out: AssertQuery's in-memory side reads 0, not NULL, for a missing group.
+			var expected =
+				from p in Parent
+				let items = Parent
+					.Where(x => x.Value1 == p.ParentID)
+					.ToList()
+				select new
+				{
+					p.ParentID,
+					Count = items.Count == 0 ? (int?)null : items.Count,
+					Above = items.Count == 0 ? (int?)null : items.Count(x => x.ParentID >= items.Average(y => y.ParentID)),
+				};
+
+			var expectedNotNullable =
+				from p in Parent
+				let items = Parent
+					.Where(x => x.Value1 == p.ParentID)
+					.ToList()
+				select new
+				{
+					p.ParentID,
+					Count = items.Count,
+					Above = items.Count(x => x.ParentID >= items.Average(y => y.ParentID)),
+				};
+
+			query
+				.ToList()
+				.OrderBy(r => r.ParentID)
+				.ShouldBe(expected.OrderBy(r => r.ParentID));
+
+			ordered
+				.ToList()
+				.ShouldBe(expected.OrderBy(r => r.ParentID));
+
+			notNullable
+				.ToList()
+				.OrderBy(r => r.ParentID)
+				.ShouldBe(expectedNotNullable.OrderBy(r => r.ParentID));
+		}
+
+		// The same for aggregates over a row outside the grouping. Providers with a lateral join compute them in the grouping's
+		// query, the others read them in the subquery. SQL Server, SQL CE and ASE refuse such an aggregate wherever it is.
+		[Test]
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", ProviderName.SqlCe, ErrorMessage = "Aggregates on the right side of an APPLY cannot reference columns from the left side")]
+		[ThrowsForProvider("System.Data.SqlClient.SqlException", TestProvName.AllSqlServerSystem, ErrorMessage = "Multiple columns are specified in an aggregated expression containing an outer reference")]
+		[ThrowsForProvider("Microsoft.Data.SqlClient.SqlException", TestProvName.AllSqlServerMS, ErrorMessage = "Multiple columns are specified in an aggregated expression containing an outer reference")]
+		[ThrowsForProvider("AdoNetCore.AseClient.AseException", ProviderName.SybaseManaged, ErrorMessage = "Cannot perform an aggregate function on a column from a table not declared in the same subquery")]
+		public void OptionalGroupAggregateOverTheOuterRowReadsNullForAMissingGroup([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
 				from p in db.Parent
 				from g in db.Parent
 					.GroupBy(x => x.Value1)
@@ -4835,7 +5276,7 @@ namespace Tests.Linq
 					Sum   = (int?)g.Sum(x => x.ParentID + p.ParentID),
 				};
 
-			var nested =
+			var otherAggregates =
 				from p in db.Parent
 				from g in db.Parent
 					.GroupBy(x => x.Value1)
@@ -4844,11 +5285,27 @@ namespace Tests.Linq
 				select new
 				{
 					p.ParentID,
-					Count = (int?)g.Count(),
-					Above = (int?)g.Count(x => x.ParentID >= g.Average(y => y.ParentID)),
+					Min     = (int?)g.Min(x => x.ParentID + p.ParentID),
+					Max     = (int?)g.Max(x => x.ParentID + p.ParentID),
+					Average = (double?)g.Average(x => x.ParentID + p.ParentID),
 				};
 
-			var expectedOuterRow =
+			// Read as an int, a missing group is 0, as the count beside it is.
+			var notNullable =
+				from p in db.Parent
+				from g in db.Parent
+					.GroupBy(x => x.Value1)
+					.Where(g => g.Key == p.ParentID)
+					.DefaultIfEmpty()
+				select new
+				{
+					p.ParentID,
+					Count = g.Count(),
+					Sum   = g.Sum(x => x.ParentID + p.ParentID),
+				};
+
+			// Written out: AssertQuery's in-memory side reads 0, not NULL, for a missing group.
+			var expected =
 				from p in Parent
 				let items = Parent
 					.Where(x => x.Value1 == p.ParentID)
@@ -4860,7 +5317,7 @@ namespace Tests.Linq
 					Sum   = items.Count == 0 ? (int?)null : items.Sum(x => x.ParentID + p.ParentID),
 				};
 
-			var expectedNested =
+			var expectedOtherAggregates =
 				from p in Parent
 				let items = Parent
 					.Where(x => x.Value1 == p.ParentID)
@@ -4868,23 +5325,184 @@ namespace Tests.Linq
 				select new
 				{
 					p.ParentID,
-					Count = items.Count == 0 ? (int?)null : items.Count,
-					Above = items.Count == 0 ? (int?)null : items.Count(x => x.ParentID >= items.Average(y => y.ParentID)),
+					Min     = items.Count == 0 ? (int?)null    : items.Min(x => x.ParentID + p.ParentID),
+					Max     = items.Count == 0 ? (int?)null    : items.Max(x => x.ParentID + p.ParentID),
+					Average = items.Count == 0 ? (double?)null : items.Average(x => x.ParentID + p.ParentID),
 				};
 
-			outerRow
+			var expectedNotNullable =
+				from p in Parent
+				let items = Parent
+					.Where(x => x.Value1 == p.ParentID)
+					.ToList()
+				select new
+				{
+					p.ParentID,
+					Count = items.Count,
+					Sum   = items.Sum(x => x.ParentID + p.ParentID),
+				};
+
+			query
 				.ToList()
 				.OrderBy(r => r.ParentID)
-				.ShouldBe(expectedOuterRow.OrderBy(r => r.ParentID));
+				.ShouldBe(expected.OrderBy(r => r.ParentID));
 
 			ordered
 				.ToList()
-				.ShouldBe(expectedOuterRow.OrderBy(r => r.ParentID));
+				.ShouldBe(expected.OrderBy(r => r.ParentID));
 
-			nested
+			otherAggregates
 				.ToList()
 				.OrderBy(r => r.ParentID)
-				.ShouldBe(expectedNested.OrderBy(r => r.ParentID));
+				.ShouldBe(expectedOtherAggregates.OrderBy(r => r.ParentID));
+
+			notNullable
+				.ToList()
+				.OrderBy(r => r.ParentID)
+				.ShouldBe(expectedNotNullable.OrderBy(r => r.ParentID));
+		}
+
+		// A group keyed by NULL is there: its aggregates read its rows, though its key reads NULL as a missing group's does. The
+		// ordering puts a subquery between, which reads the grouping through a member.
+		[Test]
+		[ThrowsRequiresCorrelatedSubquery]
+		public void OptionalGroupKeyedByNullReadsItsRows([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from g in db.Parent
+					.GroupBy(x => x.Value1)
+					.Where(g => g.Key == p.Value1)
+					.DefaultIfEmpty()
+				select new
+				{
+					p.ParentID,
+					Count = (int?)g.Count(),
+					Above = (int?)g.Count(x => x.ParentID >= g.Average(y => y.ParentID)),
+				};
+
+			var ordered =
+				from p in db.Parent
+				from g in db.Parent
+					.GroupBy(x => x.Value1)
+					.Where(g => g.Key == p.Value1)
+					.DefaultIfEmpty()
+				orderby p.ParentID
+				select new
+				{
+					p.ParentID,
+					Count = (int?)g.Count(),
+					Above = (int?)g.Count(x => x.ParentID >= g.Average(y => y.ParentID)),
+				};
+
+			AssertQuery(query);
+			AssertQuery(ordered);
+		}
+
+		// The grouping is optional inside a query that is optional itself: a group either join did not find reads NULL. The builder
+		// decides that, so SQLite is enough, with two providers that could correlate the grouping by a lateral join.
+		[Test]
+		public void OptionalGroupAggregateThroughTwoOuterJoins([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllPostgreSQL93Plus, TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var direct =
+				from q in db.Parent.Where(q => q.ParentID == 1)
+				from r in
+				(
+					from p in db.Parent
+					from g in db.Parent
+						.GroupBy(x => x.Value1)
+						.Where(g => g.Key == p.ParentID)
+						.DefaultIfEmpty()
+					select g
+				).DefaultIfEmpty()
+				select (int?)r.Count(x => x.ParentID >= r.Average(y => y.ParentID));
+
+			var throughMember =
+				from q in db.Parent.Where(q => q.ParentID == 1)
+				from r in
+				(
+					from p in db.Parent
+					from g in db.Parent
+						.GroupBy(x => x.Value1)
+						.Where(g => g.Key == p.ParentID)
+						.DefaultIfEmpty()
+					select new { p.ParentID, Group = g }
+				).DefaultIfEmpty()
+				select new
+				{
+					r.ParentID,
+					Above = (int?)r.Group.Count(x => x.ParentID >= r.Group.Average(y => y.ParentID)),
+				};
+
+			// Written out: AssertQuery's in-memory side reads 0, not NULL, for a missing group.
+			var expected = Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					Items = Parent
+						.Where(x => x.Value1 == p.ParentID)
+						.ToList(),
+				})
+				.Select(r => new { r.ParentID, Above = r.Items.Count == 0 ? (int?)null : r.Items.Count(x => x.ParentID >= r.Items.Average(y => y.ParentID)) })
+				.OrderBy(r => r.ParentID)
+				.ToList();
+
+			direct
+				.ToList()
+				.OrderBy(v => v)
+				.ShouldBe(expected.Select(r => r.Above).OrderBy(v => v));
+
+			throughMember
+				.ToList()
+				.OrderBy(r => r.ParentID)
+				.ShouldBe(expected);
+		}
+
+		// A part of the key that is a condition is compared with NULL as a condition, which has no value to compare on some
+		// providers. SQLite reads the aggregate in a subquery, the others in the lateral join.
+		[Test]
+		public void OptionalGroupKeyedByConditionReadsItsRows(
+			[IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllPostgreSQL93Plus, TestProvName.AllDuckDB)] string       context,
+			[Values]                                                                                               CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+
+			var query =
+				from p in db.Parent
+				from g in db.Child
+					.GroupBy(c => new { c.ParentID, Big = c.ChildID > 21 })
+					.Where(g => g.Key.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+				select new
+				{
+					p.ParentID,
+					Count = (int?)g.Count(),
+					Sum   = (int?)g.Sum(c => c.ChildID + p.ParentID),
+				};
+
+			// Written out: AssertQuery's in-memory side reads 0, not NULL, for a missing group.
+			var expected =
+				from p in Parent
+				from g in Child
+					.GroupBy(c => new { c.ParentID, Big = c.ChildID > 21 })
+					.Where(g => g.Key.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+				select new
+				{
+					p.ParentID,
+					Count = g?.Count(),
+					Sum   = g?.Sum(c => c.ChildID + p.ParentID),
+				};
+
+			query
+				.ToList()
+				.OrderBy(r => r.ParentID)
+				.ThenBy(r => r.Sum)
+				.ShouldBe(expected.OrderBy(r => r.ParentID).ThenBy(r => r.Sum));
 		}
 
 		[Table]

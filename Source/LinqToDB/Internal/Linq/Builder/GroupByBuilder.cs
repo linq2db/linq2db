@@ -825,10 +825,33 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			public override Type ElementType => _groupingType;
 
+			const string IsTherePropName = "is_there";
+
+			// Whether the group is there. Its query has a row for every group, one keyed by NULL included, so a column of that
+			// query which is never NULL reads NULL only where an outer join found no group.
+			public Expression MakeIsThereCondition()
+			{
+				return SequenceHelper.MakeNotNullCondition(
+					SequenceHelper.CreateSpecialProperty(new ContextRefExpression(ElementType, this), typeof(int?), IsTherePropName));
+			}
+
 			public override Expression MakeExpression(Expression path, ProjectFlags flags)
 			{
 				if (flags.IsTraverse())
 					return path;
+
+				if (SequenceHelper.IsSpecialProperty(path, typeof(int?), IsTherePropName))
+				{
+					if (!flags.IsSqlOrExpression())
+						return path;
+
+					// Native Access does not NULL-extend a constant.
+					ISqlExpression marker = Builder.DataContext.SqlProviderFlags.IsAccessBuggyLeftJoinConstantNullability
+						? SubQuery.SelectQuery.From.Tables[0].CreateCount(MappingSchema)
+						: new SqlValue(1);
+
+					return ExpressionBuilder.CreatePlaceholder(SubQuery, marker, path, alias: IsTherePropName);
+				}
 
 				var isSameContext = SequenceHelper.IsSameContext(path, this);
 
@@ -1033,24 +1056,35 @@ namespace LinqToDB.Internal.Linq.Builder
 					// A row of a table, reached through an association or grouped by itself: by its primary key, as the equality
 					// compares it, or without one by every column. Any other path leads to a projected value, whose columns may
 					// leave a part out or read a member it never assigned, so it is compared whole.
-					case MemberExpression or ParameterExpression when IsTableRow(rowKey):
+					case MemberExpression or ParameterExpression when IsTableRow(rowKey, out var canRepeat):
 						var columns = MappingSchema.GetEntityDescriptor(rowKey.Type, Builder.DataOptions.ConnectionOptions.OnEntityDescriptorCreated).Columns;
-						var keys    = columns.Where(c => c.IsPrimaryKey).ToList();
+						var keys    = canRepeat ? [] : columns.Where(c => c.IsPrimaryKey).ToList();
 
 						return columns.Count > 0
 							? (keys.Count > 0 ? keys : columns)
-								.Select(c => KeyEqual(c.GetMemberAccessExpression(groupKey), c.GetMemberAccessExpression(rowKey)))
+								.Select(c => KeyEqual(ReadColumn(c, groupKey), ReadColumn(c, rowKey)))
 								.Aggregate(Expression.AndAlso)
 							: null;
 				}
 
 				return null;
+
+				// The descriptor of an inheritance root lists the columns its derived types declare too.
+				static Expression ReadColumn(ColumnDescriptor column, Expression row)
+				{
+					return column.GetMemberAccessExpression(column.MemberInfo.DeclaringType is { } declaring && declaring.IsSubclassOf(row.Type)
+						? Expression.Convert(row, declaring)
+						: row);
+				}
 			}
 
-			// Whether the key is a row of a table: an association, or a path the builder traverses to a table's context,
-			// through subqueries, the optional side of an outer join and a projection of a context as it is.
-			bool IsTableRow(Expression rowKey)
+			// Whether the key is a row whose columns are its value: one of a table, read through an association or by a path the
+			// builder traverses to the table's context, or one of a set operation over such rows. A CTE has the columns of its
+			// projection, which may leave a part out. `canRepeat`: two rows can share a primary key.
+			bool IsTableRow(Expression rowKey, out bool canRepeat)
 			{
+				canRepeat = false;
+
 				if (rowKey is MemberExpression { Expression: { } owner } member
 					&& MappingSchema.HasAttribute<AssociationAttribute>(owner.Type, member.Member))
 				{
@@ -1059,22 +1093,60 @@ namespace LinqToDB.Internal.Linq.Builder
 
 				var parameter = _key.Lambda.Parameters[0];
 				var path      = rowKey.Replace(parameter, new ContextRefExpression(parameter.Type, _key.Sequence));
-				var context   = (Builder.BuildTraverseExpression(path) as ContextRefExpression)?.BuildContext;
+				var row       = GetRowContext((Builder.BuildTraverseExpression(path) as ContextRefExpression)?.BuildContext);
 
-				while (true)
+				if (row is SetOperationBuilder.SetOperationContext)
 				{
-					if (context is SubQueryContext subQuery)
-						context = subQuery.SubQuery;
-					else if (context is DefaultIfEmptyBuilder.DefaultIfEmptyContext defaultIfEmpty)
-						context = defaultIfEmpty.Sequence;
-					else if (context is SelectContext { Body: ContextRefExpression bodyRef } && !ReferenceEquals(bodyRef.BuildContext, context))
-						context = bodyRef.BuildContext;
-					else
-						break;
+					canRepeat = true;
+					return HasEveryColumn(row);
 				}
 
-				return context is ITableContext;
+				return row is TableBuilder.TableContext;
+
+				bool HasEveryColumn(IBuildContext? context)
+				{
+					return GetRowContext(context) switch
+					{
+						TableBuilder.TableContext                            => true,
+						SetOperationBuilder.SetOperationContext setOperation => HasEveryColumn(setOperation.SubQuery) && HasEveryColumn(setOperation.SecondSequence),
+						SelectContext { Body: MemberInitExpression init }    => AssignsEveryColumn(init),
+						_                                                    => false,
+					};
+				}
+
+				bool AssignsEveryColumn(MemberInitExpression init)
+				{
+					var columns = MappingSchema.GetEntityDescriptor(init.Type, Builder.DataOptions.ConnectionOptions.OnEntityDescriptorCreated).Columns;
+
+					return init.NewExpression.Arguments.Count == 0
+						&& init.Bindings.Count == columns.Count
+						&& columns.All(c => init.Bindings.Any(b => b is MemberAssignment && string.Equals(b.Member.Name, c.MemberName, StringComparison.Ordinal)));
+				}
 			}
+
+			// The context a row comes from, through subqueries, the optional side of an outer join and a projection of a context
+			// as it is.
+			static IBuildContext? GetRowContext(IBuildContext? context)
+			{
+				while (true)
+				{
+					switch (context)
+					{
+						case SubQueryContext subQuery and not SetOperationBuilder.SetOperationContext:
+							context = subQuery.SubQuery;
+							break;
+						case DefaultIfEmptyBuilder.DefaultIfEmptyContext defaultIfEmpty:
+							context = defaultIfEmpty.Sequence;
+							break;
+						case SelectContext { Body: ContextRefExpression bodyRef } when !ReferenceEquals(bodyRef.BuildContext, context):
+							context = bodyRef.BuildContext;
+							break;
+						default:
+							return context;
+					}
+				}
+			}
+
 			// An anonymous type names its members; a positional constructor (a record, a tuple) names its parameters after its
 			// properties or fields. A parameter that names no single one of them leaves the key whole.
 			static MemberInfo[]? GetKeyMembers(NewExpression newKey)
@@ -1098,10 +1170,18 @@ namespace LinqToDB.Internal.Linq.Builder
 				return members;
 			}
 
-			public Expression MakeSubQueryExpression(Expression buildExpression)
+			// `matchNullKeys`: the rows of a NULL key are found too, whatever CompareNulls says (see KeyEqual).
+			public Expression MakeSubQueryExpression(Expression buildExpression, bool matchNullKeys = false)
 			{
-				var filter = Expression.Lambda(KeyEqual(ExpressionHelper.PropertyOrField(buildExpression, "Key"), _key.Lambda.Body), _key.Lambda.Parameters[0]);
-				var expr   = TypeHelper.MakeMethodCall(Methods.Enumerable.Where, _sequenceExpr, filter);
+				// A group read as a plain sequence, `(IEnumerable<T>)g`, has no key.
+				if (buildExpression is ContextRefExpression groupRef && !GetInterfaceGroupingType().IsSameOrParentOf(groupRef.Type))
+					buildExpression = groupRef.WithType(GetInterfaceGroupingType());
+
+				var groupKey = ExpressionHelper.PropertyOrField(buildExpression, "Key");
+				var rowKey   = _key.Lambda.Body;
+				var keyEqual = matchNullKeys ? KeyEqual(groupKey, rowKey) : ExpressionBuilder.Equal(MappingSchema, groupKey, rowKey);
+				var filter   = Expression.Lambda(keyEqual, _key.Lambda.Parameters[0]);
+				var expr     = TypeHelper.MakeMethodCall(Methods.Enumerable.Where, _sequenceExpr, filter);
 
 				// do not repeat simple projection
 				if (Element.Body != Element.Lambda.Parameters[0])
