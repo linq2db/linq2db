@@ -54,6 +54,8 @@ namespace Tests.xUpdate
 
 					() => LinqExtensions.OnTargetKey<Child>(null!),
 
+					() => LinqExtensions.KeepIdentity<Child, Child>(null!),
+
 					() => LinqExtensions.InsertWhenNotMatched<Child>(null!),
 
 					() => LinqExtensions.InsertWhenNotMatchedAnd<Child>(null!, c => true),

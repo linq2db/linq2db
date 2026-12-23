@@ -345,6 +345,45 @@ namespace LinqToDB
 		}
 		#endregion
 
+		#region KeepIdentity
+		/// <summary>
+		/// Makes insert operations of the merge command insert identity column values taken from the source
+		/// instead of letting the database generate them. Applies the same rule as
+		/// <see cref="Data.BulkCopyOptions.KeepIdentity"/>:
+		/// <list type="bullet">
+		/// <item>insert operations without a setter (<see cref="InsertWhenNotMatched{TTarget}(IMergeableSource{TTarget, TTarget})"/>,
+		/// <see cref="InsertWhenNotMatchedAnd{TTarget}(IMergeableSource{TTarget, TTarget}, Expression{Func{TTarget, bool}})"/>)
+		/// also insert columns marked with <see cref="ColumnAttribute.IsIdentity"/>, ignoring <see cref="ColumnAttribute.SkipOnInsert"/> for them;</item>
+		/// <item>insert operations with a setter insert the columns the setter assigns;</item>
+		/// <item>update operations are not affected: without a setter they don't update identity columns.</item>
+		/// </list>
+		/// Provider support and the differences between providers are described in the Merge API documentation.
+		/// </summary>
+		/// <remarks>
+		/// The source rows are expected to carry real identity values: a row with a default (e.g. <c>0</c>) identity
+		/// value is inserted with that value.
+		/// </remarks>
+		/// <typeparam name="TTarget">Target record type.</typeparam>
+		/// <typeparam name="TSource">Source record type.</typeparam>
+		/// <param name="merge">Merge command builder.</param>
+		/// <returns>Returns merge command builder with source and target set.</returns>
+		[Pure, LinqTunnel]
+		public static IMergeableOn<TTarget, TSource> KeepIdentity<TTarget, TSource>(
+			 this IMergeableOn<TTarget, TSource> merge)
+		{
+			ArgumentNullException.ThrowIfNull(merge);
+
+			var mergeQuery = ((MergeQuery<TTarget, TSource>)merge).Query;
+			var query = mergeQuery.Provider.CreateQuery<TTarget>(
+				Expression.Call(
+					null,
+					KeepIdentityMethodInfo.MakeGenericMethod(typeof(TTarget), typeof(TSource)),
+					mergeQuery.Expression));
+
+			return new MergeQuery<TTarget, TSource>(query);
+		}
+		#endregion
+
 		#region Insert
 		/// <summary>
 		/// Adds new insert operation to merge and returns new merge command with added operation.
