@@ -1789,9 +1789,10 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		// SQLite and LibRed, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision
+		// The collection is loaded without DefaultIfEmpty, which runs over the loaded list, so no provider reads the
+		// enclosing value through a row marker.
 		[Test]
-		public void OuterSourceProjectionInEagerLoadReadsNullWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllAccessLibRed)] string context)
+		public void OuterSourceProjectionInEagerLoadReadsNullWithoutMatch([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -1806,6 +1807,31 @@ namespace Tests.Linq
 						.Where(g => g.ChildID == c.ChildID)
 						.Select(g => p.Value1)
 						.DefaultIfEmpty()
+						.ToArray(),
+				};
+
+			AssertQuery(query);
+		}
+
+		// SQLite and LibRed, as OuterSourceProjectionReadsNullWithoutMatch: a builder decision. AsEnumerable after
+		// DefaultIfEmpty keeps it in the detail query, which reads the enclosing value through the key set.
+		[Test]
+		public void OuterSourceProjectionInEagerLoadAfterAsEnumerableReadsNullWithoutMatch([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllAccessLibRed)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from c in db.Child
+				where c.ParentID == p.ParentID
+				select new
+				{
+					c.ChildID,
+					Values = db.GrandChild
+						.Where(g => g.ChildID == c.ChildID)
+						.Select(g => p.Value1)
+						.DefaultIfEmpty()
+						.AsEnumerable()
 						.ToArray(),
 				};
 

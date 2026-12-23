@@ -3374,6 +3374,23 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (_buildPurpose is BuildPurpose.Expression && UnwrapInlineArray(node) is { NodeType: ExpressionType.NewArrayInit })
 				return false;
 
+			// A collection ending in DefaultIfEmpty is loaded without it and the operator runs over the loaded list, so the detail query needs no outer join.
+			if (_buildPurpose is BuildPurpose.Expression && !_buildFlags.HasFlag(BuildFlags.ForSetProjection) && SequenceHelper.IsBclDefaultIfEmpty(node, out var defaultIfEmpty))
+			{
+				if (defaultIfEmpty.Method.DeclaringType == typeof(Enumerable))
+					return false;
+
+				// Over the loaded list Queryable.DefaultIfEmpty compiles an EnumerableQuery for every row, Enumerable.DefaultIfEmpty just reads it.
+				var enumerableMethod = defaultIfEmpty.Arguments.Count == 1 ? Methods.Enumerable.DefaultIfEmpty : Methods.Enumerable.DefaultIfEmptyValue;
+
+				subqueryExpression = SqlAdjustTypeExpression.AdjustType(
+					Expression.Call(enumerableMethod.MakeGenericMethod(defaultIfEmpty.Method.GetGenericArguments()), defaultIfEmpty.Arguments),
+					node.Type,
+					MappingSchema);
+
+				return true;
+			}
+
 			LogVisit(node);
 
 			var calculatedContext = BuildContext;
