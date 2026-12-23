@@ -288,7 +288,7 @@ namespace Tests.Linq
 		}
 
 		// The entity as the element: the default element is a null entity.
-		// Native Access refuses the FROM-less UNION ALL key set the keyed strategies build for an entity collection.
+		// Native Access refuses the FROM-less UNION ALL key set the keyed strategies build for an entity collection (#6740).
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = "Query input must contain at least one table or query",
 			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = "Query input must contain at least one table or query",
@@ -323,7 +323,7 @@ namespace Tests.Linq
 		}
 
 		// A nested collection that ends in DefaultIfEmpty beside one that keeps it in SQL (AsEnumerable after it).
-		// Native Access refuses the FROM-less UNION ALL key set the keyed strategies build for the collection kept in SQL.
+		// Native Access refuses the FROM-less UNION ALL key set the keyed strategies build for the collection kept in SQL (#6740).
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = "Query input must contain at least one table or query",
 			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = "Query input must contain at least one table or query",
