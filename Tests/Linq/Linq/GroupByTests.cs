@@ -5969,7 +5969,8 @@ namespace Tests.Linq
 						join g in groups on c.ParentID equals g.ParentID
 						where c.ChildID == 21
 						select (int?)g.Count
-					).SingleOrDefault(),
+					)
+					.SingleOrDefault(),
 				};
 
 			AssertQuery(query);
