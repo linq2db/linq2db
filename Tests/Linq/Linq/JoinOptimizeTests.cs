@@ -1224,6 +1224,48 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
+		// A NOT NULL column of a left-joined source is NULL on a missing row, so a later source must keep the fallback. An
+		// optimizer decision, the same on every provider: SQLite and DuckDB are enough.
+		[Test]
+		public void LaterSourceKeepsFallbackForEarlierOuterJoin([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var firstChildren =
+				from c in db.Child
+				where c.ChildID == c.ParentID * 10 + 1
+				select new { c.ParentID, Value = (int?)c.ChildID };
+
+			var query =
+				from p in db.Parent
+				from f in firstChildren.LeftJoin(f => f.ParentID == p.ParentID)
+				from v in db.Child
+					.Where(c => c.ParentID != p.ParentID)
+					.Select(c => c.ChildID * 1000 + (f.Value ?? 7))
+				select new { p.ParentID, Value = v };
+
+			AssertQuery(query);
+
+			var grandChildren =
+				from g in db.GrandChild
+				group g by g.ChildID into gr
+				select new { gr.Key, Max = gr.Max(g => g.GrandChildID) };
+
+			// With a join of its own, the later source is optimized before the query that holds the outer join.
+			var joinedQuery =
+				from p in db.Parent
+				from f in firstChildren.LeftJoin(f => f.ParentID == p.ParentID)
+				from v in
+				(
+					from c in db.Child.Where(c => c.ParentID != p.ParentID)
+					from g in grandChildren.LeftJoin(g => g.Key == c.ChildID)
+					select new { Value = c.ChildID * 1000 + (f.Value ?? 7), g.Max }
+				)
+				select new { p.ParentID, v.Value, v.Max };
+
+			AssertQuery(joinedQuery);
+		}
+
 		// With `=` or a range in the ON condition the marker is the compared CTE column; with an OR condition, which has
 		// none, it is a non-nullable CTE column.
 		[Test]
