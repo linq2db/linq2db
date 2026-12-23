@@ -8,12 +8,12 @@ REM use pull to get latest layers (run will use cached layers)
 docker pull clickhouse/clickhouse-server:latest
 docker run -d --name clickhouse --ulimit nofile=262144:262144 -p 8123:8123 -p 9000:9000 -p 9004:9004 -p 9005:9005 -e CLICKHOUSE_USER=testuser -e CLICKHOUSE_PASSWORD=testuser clickhouse/clickhouse-server:latest
 
-REM update settings and restart server
-docker exec clickhouse sed -i "0,/<\/default>/{s/<\/default>/<join_use_nulls>1<\/join_use_nulls><mutations_sync>1<\/mutations_sync><allow_experimental_object_type>1<\/allow_experimental_object_type><allow_experimental_geo_types>1<\/allow_experimental_geo_types><allow_experimental_json_type>1<\/allow_experimental_json_type><allow_experimental_correlated_subqueries>1<\/allow_experimental_correlated_subqueries><enable_analyzer>1<\/enable_analyzer><enable_materialized_cte>1<\/enable_materialized_cte><network_compression_method>LZ4<\/network_compression_method><\/default>/}" /etc/clickhouse-server/users.xml
+REM the image has no shell or sed, so the settings go in as a users.d file
+docker cp clickhouse-settings.xml clickhouse:/etc/clickhouse-server/users.d/linq2db.xml
 docker restart clickhouse
 
 ECHO pause to wait for ClickHouse startup completion
-call wait clickhouse "create new user"
+call wait-err clickhouse "create new user"
 timeout 10
 
 REM create test databases for all providers

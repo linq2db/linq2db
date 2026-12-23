@@ -4050,8 +4050,10 @@ namespace Tests.Linq
 		/// <summary>The union strategy builds the collection as a set operation's branch, where the cell read is its column.</summary>
 		[Test]
 		// Without CTEs (EagerLoadingStrategyUnionTests.IsCteSupported) or window functions (Firebird 2.5) the union strategy
-		// falls back to the keyed one, which fails over GroupBy followed by two projections.
-		[ActiveIssue(6562, Configurations = [TestProvName.AllAccess, TestProvName.AllSqlCe, TestProvName.AllSybase, TestProvName.AllMySql57, TestProvName.AllFirebirdLess3], ErrorType = typeof(ArgumentException), ErrorMessage = "is not defined for type")]
+		// falls back to the keyed one, whose key set native Access cannot read.
+		[ActiveIssue(Configurations = [TestProvName.AllNativeAccess],
+			ErrorMessage = "Query input must contain at least one table or query",
+			Details = "no-issue: native Access fails on the KeyedQuery fallback of a correlated collection.")]
 		public void CellReadInAnEagerLoadedCollectionUnderTheUnionStrategy([DataSources] string context)
 		{
 			AssertCellReadInAnEagerLoadedCollection(context, unionStrategy: true);
