@@ -62,12 +62,15 @@ namespace Tests.Extensions
 			using var db = GetDataConnection(context);
 			using var table = db.CreateLocalTable(Rows());
 			using var transaction = db.BeginTransaction();
+
 			var source = table
 				.AsQueryable()
 				.AsOracle();
+
 			var targets = columns
 				? new Expression<Func<LockRow, object?>>[] { r => r.Id, r => r.Value }
 				: Array.Empty<Expression<Func<LockRow, object?>>>();
+
 			var query = mode switch
 			{
 				"Update"     => source.ForUpdateHint(targets),
@@ -76,6 +79,7 @@ namespace Tests.Extensions
 				"Wait"       => source.ForUpdateWaitHint(1, targets),
 				_            => throw new ArgumentOutOfRangeException(nameof(mode)),
 			};
+
 			var suffix = mode switch
 			{
 				"NoWait"     => "NOWAIT",
@@ -87,10 +91,14 @@ namespace Tests.Extensions
 			var rows = query.ToArray();
 
 			rows.Length.ShouldBe(5);
+
 			var sql = LastQuery.ShouldNotBeNull();
+
 			sql.ShouldContain(columns ? "FOR UPDATE OF " : "FOR UPDATE");
+
 			if (columns)
 				sql.ShouldMatch("FOR UPDATE OF ([A-Za-z0-9_]+)\\.\"LockId\", \\1\\.\"Value\"");
+
 			sql
 				.TrimEnd()
 				.ShouldEndWith(suffix);
@@ -104,6 +112,7 @@ namespace Tests.Extensions
 			using var db = GetDataContext(context);
 			var parent = db.Parent.Where(r => r.ParentID == 1);
 			var source = parent.AsOracle();
+
 			var query = mode switch
 			{
 				"Update"     => source.ForUpdateHint(r => r.ParentID),
@@ -113,6 +122,7 @@ namespace Tests.Extensions
 				"Generic"    => parent.SubQueryHint("FOR UPDATE"),
 				_            => throw new ArgumentOutOfRangeException(nameof(mode)),
 			};
+
 			var suffix = mode switch
 			{
 				"NoWait"     => "NOWAIT",
@@ -126,8 +136,11 @@ namespace Tests.Extensions
 
 			rows.Length.ShouldBe(1);
 			rows[0].ParentID.ShouldBe(1);
+
 			var sql = LastQuery.ShouldNotBeNull();
+
 			sql.ShouldContain(mode == "Generic" ? "FOR UPDATE" : "FOR UPDATE OF ");
+
 			sql
 				.TrimEnd()
 				.ShouldEndWith(suffix);
@@ -139,18 +152,22 @@ namespace Tests.Extensions
 			[Values] bool generic)
 		{
 			var readers = 0;
+
 			using var db = GetDataConnection(context, options => options.UseTracing(TraceLevel.Info, info =>
 			{
 				DataConnection.DefaultOnTraceConnection(info);
 				if (info.TraceInfoStep == TraceInfoStep.BeforeExecute && info.Operation == TraceOperation.ExecuteReader)
 					readers++;
 			}));
+
 			using var parents = db.CreateLocalTable(Rows());
 			using var children = db.CreateLocalTable(new[] { new LockChild { Id = 1, ParentId = 1 } });
 			using var transaction = db.BeginTransaction();
+
 			var query = LockedSource(parents, generic)
 				.LoadWith(r => r.Children)
 				.WithSeparateLoadStrategy();
+
 			readers = 0;
 
 			AssertRejected(() => query.ToArray(), ErrorHelper.Oracle.Error_ForUpdateNestedQuery);
@@ -163,23 +180,29 @@ namespace Tests.Extensions
 			[Values] bool generic)
 		{
 			var commands = new List<string>();
+
 			using var db = GetDataConnection(context, options => options.UseTracing(TraceLevel.Info, info =>
 			{
 				DataConnection.DefaultOnTraceConnection(info);
 				if (info.TraceInfoStep == TraceInfoStep.BeforeExecute && info.Operation == TraceOperation.ExecuteReader)
 					commands.Add(info.SqlText);
 			}));
+
 			using var parents = db.CreateLocalTable(Rows());
+
 			using var children = db.CreateLocalTable(new[]
 			{
 				new LockChild { Id = 1, ParentId = 1 },
 				new LockChild { Id = 2, ParentId = 3 },
 				new LockChild { Id = 3, ParentId = 3 },
 			});
+
 			using var transaction = db.BeginTransaction();
+
 			var query = LockedSource(parents, generic)
 				.LoadWith(r => r.Children)
 				.WithKeyedLoadStrategy();
+
 			commands.Clear();
 
 			var rows = query.ToArray();
@@ -189,9 +212,13 @@ namespace Tests.Extensions
 				.Select(r => r.Children.Length)
 				.ToArray()
 				.ShouldBe(new[] { 1, 0, 2, 0, 0 });
+
 			commands.Count.ShouldBe(2);
+
 			commands
-				.Count(c => c.TrimEnd().EndsWith("FOR UPDATE", StringComparison.Ordinal))
+				.Count(c => c
+					.TrimEnd()
+					.EndsWith("FOR UPDATE", StringComparison.Ordinal))
 				.ShouldBe(1);
 		}
 
@@ -204,9 +231,11 @@ namespace Tests.Extensions
 			using var db = GetDataConnection(context);
 			using var table = db.CreateLocalTable(Rows());
 			using var transaction = db.BeginTransaction();
+
 			var oracle = table
 				.AsQueryable()
 				.AsOracle();
+
 			var locked = mode switch
 			{
 				"Update" => oracle.ForUpdateHint(),
@@ -214,7 +243,9 @@ namespace Tests.Extensions
 				"Wait"   => oracle.ForUpdateWaitHint(1),
 				_        => throw new ArgumentOutOfRangeException(nameof(mode)),
 			};
+
 			var source = locked.Where(r => r.Id == 1);
+
 			var suffix = mode switch
 			{
 				"NoWait" => "NOWAIT",
@@ -238,10 +269,13 @@ namespace Tests.Extensions
 				.ShouldNotBeNull()
 				.Value
 				.ShouldBe(10);
+
 			var sql = LastQuery.ShouldNotBeNull();
+
 			sql.ShouldContain("FOR UPDATE");
 			sql.ShouldContain("ROWNUM");
 			sql.ShouldNotContain("FETCH NEXT");
+
 			sql
 				.TrimEnd()
 				.ShouldEndWith(suffix);
@@ -255,12 +289,14 @@ namespace Tests.Extensions
 			using var db = GetDataConnection(context);
 			using var table = db.CreateLocalTable(Rows());
 			using var transaction = db.BeginTransaction();
+
 			var projection = table.Select(r => new
 			{
 				r.Id,
 				Count  = Sql.Window.Count(w => w),
 				Number = Sql.Window.RowNumber(w => w.OrderByDesc(r.Id)),
 			});
+
 			var source = generic
 				? projection.SubQueryHint("FOR UPDATE")
 				: projection
@@ -270,6 +306,7 @@ namespace Tests.Extensions
 			var rows = source.ToArray();
 
 			rows.Length.ShouldBe(5);
+
 			foreach (var row in rows)
 			{
 				row.Count.ShouldBe(5);
@@ -285,11 +322,13 @@ namespace Tests.Extensions
 			using var db = GetDataConnection(context);
 			using var table = db.CreateLocalTable(Rows());
 			using var transaction = db.BeginTransaction();
+
 			var projection = table.Select(r => new
 			{
 				r.Id,
 				Count = Sql.Window.Count(w => w),
 			});
+
 			var source = generic
 				? projection.SubQueryHint("FOR UPDATE")
 				: projection
@@ -299,6 +338,7 @@ namespace Tests.Extensions
 			if (operation == "Take")
 			{
 				var limited = source.Take(2);
+
 				AssertRejected(() => limited.ToArray(), ErrorHelper.Oracle.Error_ForUpdateWindowLimit);
 			}
 			else
@@ -316,6 +356,7 @@ namespace Tests.Extensions
 			using var table = db.CreateLocalTable(Rows());
 			using var other = db.CreateLocalTable("OracleRowLocksOther", Rows());
 			using var transaction = db.BeginTransaction();
+
 			var query =
 				from left in table
 				join right in other on left.Id equals right.Id
@@ -327,13 +368,17 @@ namespace Tests.Extensions
 				.ToArray();
 
 			rows.Length.ShouldBe(5);
+
 			var sql = LastQuery.ShouldNotBeNull();
+
 			sql.ShouldContain("FOR UPDATE OF ");
 			sql.ShouldContain("JOIN");
+
 			var leftAlias = Regex
 				.Match(sql, "\"OracleRowLocks\"\\s+([A-Za-z0-9_]+)")
 				.Groups[1]
 				.Value;
+
 			leftAlias.Length.ShouldBeGreaterThan(0);
 			sql.ShouldContain($"FOR UPDATE OF {leftAlias}.\"LockId\"");
 		}
@@ -360,9 +405,56 @@ namespace Tests.Extensions
 			};
 
 			affected.ShouldBe(1);
+
 			LastQuery
 				.ShouldNotBeNull()
 				.ShouldNotContain("FOR UPDATE");
+		}
+
+		// Oracle runs both: only the setter reads the children here, and OF limits the lock to the deleted rows there.
+		[Test]
+		public void DmlReadsAnotherTable([IncludeDataSources(TestProvName.AllOracle)] string context)
+		{
+			using var db = GetDataConnection(context);
+			using var parents = db.CreateLocalTable(Rows());
+
+			using var children = db.CreateLocalTable(new[]
+			{
+				new LockChild { Id = 1, ParentId = 1 },
+				new LockChild { Id = 2, ParentId = 3 },
+				new LockChild { Id = 3, ParentId = 3 },
+			});
+
+			var updated = LockedSource(parents, false)
+				.Where(r => r.Id == 3)
+				.Set(r => r.Value, r => children.Count(c => c.ParentId == r.Id))
+				.Update();
+
+			updated.ShouldBe(1);
+
+			parents
+				.Single(r => r.Id == 3)
+				.Value
+				.ShouldBe(2);
+
+			var childrenOfFirst =
+				from c in children
+				join r in parents on c.ParentId equals r.Id
+				where r.Value == 10
+				select c;
+
+			var deleted = childrenOfFirst
+				.AsOracle()
+				.ForUpdateHint(c => c.Id)
+				.Delete();
+
+			deleted.ShouldBe(1);
+
+			children
+				.Select(c => c.Id)
+				.OrderBy(id => id)
+				.ToArray()
+				.ShouldBe(new[] { 2, 3 });
 		}
 
 		// Row 1 is locked by another session: a DML that lost SKIP LOCKED would wait for it and then change it.
@@ -387,12 +479,14 @@ namespace Tests.Extensions
 			var other = second
 				.GetTable<LockRow>()
 				.TableName(table.TableName);
+
 			var source = generic
 				? other.SubQueryHint("FOR UPDATE SKIP LOCKED")
 				: other
 					.AsQueryable()
 					.AsOracle()
 					.ForUpdateSkipLockedHint();
+
 			Action action = operation switch
 			{
 				"Update" => () => source
@@ -405,6 +499,7 @@ namespace Tests.Extensions
 			};
 
 			AssertRejected(action, ErrorHelper.Oracle.Error_ForUpdateDml);
+
 			table
 				.OrderBy(r => r.Id)
 				.Select(r => r.Value)
@@ -464,6 +559,7 @@ namespace Tests.Extensions
 			var other = second
 				.GetTable<LockRow>()
 				.TableName(table.TableName);
+
 			var source = generic
 				? other.SubQueryHint("FOR UPDATE SKIP LOCKED")
 				: other
@@ -487,13 +583,16 @@ namespace Tests.Extensions
 		{
 			using var db = GetDataConnection(context);
 			using var table = db.CreateLocalTable(Rows());
+
 			var source = generic
 				? table.SubQueryHint("FOR UPDATE SKIP LOCKED")
 				: table
 					.AsQueryable()
 					.AsOracle()
 					.ForUpdateSkipLockedHint();
+
 			var limited = source.Take(2);
+
 			Action action = operation switch
 			{
 				"Take"            => () => limited.ToArray(),
@@ -515,6 +614,7 @@ namespace Tests.Extensions
 			using var db = GetDataConnection(context);
 			using var table = db.CreateLocalTable(Rows());
 			var locked = LockedSource(table, generic);
+
 			IQueryable<LockRow> query = shape switch
 			{
 				"Join"        =>

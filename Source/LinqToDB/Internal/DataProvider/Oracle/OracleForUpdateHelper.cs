@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Text.RegularExpressions;
 
 using LinqToDB.DataProvider.Oracle;
@@ -77,19 +78,16 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 		/// </summary>
 		internal static void ValidateLockSources(SqlStatement statement)
 		{
-			statement.VisitParentFirst(statement, static (stmt, e) =>
+			statement.VisitParentFirst(statement.SelectQuery, static (root, e) =>
 			{
-				if (e is SelectQuery { SqlQueryExtensions: { Count: > 0 } extensions } query)
-				{
-					if (!IsFromSource(stmt.SelectQuery, query))
-						ValidateNestedQuery(extensions);
-					else if (stmt is SqlUpdateStatement or SqlDeleteStatement
-						&& FindLockHint(extensions, out var count) is { } hint && count == 1)
-						ValidateDmlTarget(stmt, hint);
-				}
+				if (e is SelectQuery { SqlQueryExtensions: { Count: > 0 } extensions } query && !IsFromSource(root, query))
+					ValidateNestedQuery(extensions);
 
 				return true;
 			});
+
+			if (statement is not SqlSelectStatement)
+				RemoveDmlLock(statement);
 		}
 
 		static bool IsFromSource(SelectQuery? root, SelectQuery query)
@@ -99,8 +97,42 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 					|| root.From.Tables.Exists(table => IsFromSource(table.Source as SelectQuery, query)));
 		}
 
-		// Check before join elimination. A lock can cover a table even when no selected value reads it.
-		static void ValidateDmlTarget(SqlStatement statement, SqlQueryExtension hint)
+		static IEnumerable<SelectQuery> EnumerateFromSources(SelectQuery? root)
+		{
+			return root == null
+				? []
+				: root.From.Tables
+					.SelectMany(static table => EnumerateFromSources(table.Source as SelectQuery))
+					.Prepend(root);
+		}
+
+		// UPDATE and DELETE wait for the rows they change and lock them, so a plain lock on these rows adds nothing.
+		// Removed before optimization, it leaves the same SQL as a query without the hint.
+		static void RemoveDmlLock(SqlStatement statement)
+		{
+			SqlQueryExtension? lockHint = null;
+			var total = 0;
+
+			foreach (var query in EnumerateFromSources(statement.SelectQuery))
+			{
+				if (query.SqlQueryExtensions is not { Count: > 0 } extensions || FindLockHint(extensions, out var count) is not { } hint)
+					continue;
+
+				lockHint ??= hint;
+				total     += count;
+				extensions.RemoveAll(static extension => extension.Scope == Sql.QueryExtensionScope.SubQueryHint);
+			}
+
+			if (lockHint == null)
+				return;
+			if (total != 1)
+				throw new LinqToDBException(ErrorHelper.Oracle.Error_ForUpdateMultipleClauses);
+			if (HasWaitMode(lockHint) || !LocksOnlyTarget(statement, lockHint))
+				throw new LinqToDBException(ErrorHelper.Oracle.Error_ForUpdateDml);
+		}
+
+		// Runs before join elimination: a lock can cover a table even when no selected value reads it.
+		static bool LocksOnlyTarget(SqlStatement statement, SqlQueryExtension hint)
 		{
 			var target = statement switch
 			{
@@ -109,44 +141,74 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 				_                         => null,
 			};
 
-			var query = statement.SelectQuery;
-			while (query is { HasSetOperators: false, From.Tables: [{ Joins.Count: 0, Source: SelectQuery inner }] })
-				query = inner;
+			var queries = new HashSet<ISqlTableSource>();
+			var joins   = new List<SqlJoinedTable>();
 
-			if (query is not { HasSetOperators: false, From.Tables: [{ Joins.Count: 0, Source: SqlTable table }] }
-				|| !ReferenceEquals(table, target))
-				throw new LinqToDBException(ErrorHelper.Oracle.Error_ForUpdateDml);
-
-			if (hint.Arguments.TryGetValue("columns.Count", out var columns) && columns is SqlValue { Value: int count })
+			ISqlTableSource? source = statement.SelectQuery;
+			while (source is SelectQuery { HasSetOperators: false, From.Tables: [{ } from] } query)
 			{
-				for (var i = 0; i < count; i++)
-				{
-					var column = hint.Arguments[string.Create(CultureInfo.InvariantCulture, $"columns.{i}")];
-					if (!ReferenceEquals(QueryHelper.GetUnderlyingField(QueryHelper.UnwrapNullablity(column))?.Table, target))
-						throw new LinqToDBException(ErrorHelper.Oracle.Error_ForUpdateDml);
-				}
+				queries.Add(query);
+				joins.AddRange(from.Joins);
+				source = from.Source;
 			}
+
+			if (source is not SqlTable || target == null)
+				return false;
+
+			// OF locks only the tables it names, so the other joined tables do not matter.
+			return hint.Arguments.TryGetValue("columns.Count", out var columns) && columns is SqlValue { Value: int count and > 0 }
+				? HasOnlyColumnsOf(target, hint, count)
+				: ReferenceEquals(source, target) && AreJoinedBySetters(joins, queries);
+		}
+
+		static bool HasOnlyColumnsOf(ISqlTableSource target, SqlQueryExtension hint, int count)
+		{
+			for (var i = 0; i < count; i++)
+			{
+				var column = hint.Arguments[string.Create(CultureInfo.InvariantCulture, $"columns.{i}")];
+				if (!ReferenceEquals(QueryHelper.GetUnderlyingField(QueryHelper.UnwrapNullablity(column))?.Table, target))
+					return false;
+			}
+
+			return true;
+		}
+
+		/// <summary>
+		/// A setter joins the association or subquery it reads to the locked query. Unlike the joins of the query itself,
+		/// it is read only by the select lists, which carry the setter values.
+		/// </summary>
+		static bool AreJoinedBySetters(List<SqlJoinedTable> joins, HashSet<ISqlTableSource> queries)
+		{
+			if (joins.Count == 0)
+				return true;
+
+			// Joins written by the user have neither mark.
+			if (!joins.TrueForAll(static join => join.IsWeak || join.Cardinality != SourceCardinality.Unknown))
+				return false;
+
+			var joined = new HashSet<ISqlTableSource>(joins.Select(static join => join.Table.Source));
+
+			return queries
+				.Cast<SelectQuery>()
+				.All(query => !ReadsJoin(query.Where, queries, joined) && !ReadsJoin(query.OrderBy, queries, joined));
+		}
+
+		static bool ReadsJoin(IQueryElement element, HashSet<ISqlTableSource> queries, HashSet<ISqlTableSource> joined)
+		{
+			return element.Find((queries, joined), static (context, e) =>
+				e is SqlColumn { Parent: { } parent } column
+					&& (context.joined.Contains(parent)
+						|| (context.queries.Contains(parent) && ReadsJoin(column.Expression, context.queries, context.joined)))) != null;
 		}
 
 		internal static void PrepareRootQuery(SqlStatement statement, MappingSchema mappingSchema)
 		{
-			if (statement.SelectQuery is not { SqlQueryExtensions: { Count: > 0 } extensions } query
+			if (statement is not SqlSelectStatement { SelectQuery: { SqlQueryExtensions: { Count: > 0 } extensions } query }
 				|| FindLockHint(extensions, out var count) is not { } hint)
 				return;
 
 			if (count != 1)
 				throw new LinqToDBException(ErrorHelper.Oracle.Error_ForUpdateMultipleClauses);
-
-			if (statement is not SqlSelectStatement)
-			{
-				// ValidateDmlTarget already checked the source before optimization.
-				if (statement is not (SqlUpdateStatement or SqlDeleteStatement) || HasWaitMode(hint))
-					throw new LinqToDBException(ErrorHelper.Oracle.Error_ForUpdateDml);
-
-				extensions.RemoveAll(static extension => extension.Scope == Sql.QueryExtensionScope.SubQueryHint);
-				return;
-			}
-
 			if (query.HasSetOperators)
 				throw new LinqToDBException(ErrorHelper.Oracle.Error_ForUpdateNestedQuery);
 			if (query.Select.IsDistinct || !query.GroupBy.IsEmpty || QueryHelper.IsAggregationQuery(query))

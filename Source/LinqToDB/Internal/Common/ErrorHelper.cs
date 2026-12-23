@@ -215,7 +215,7 @@
 			/// <summary>Oracle row-locking validation error.</summary>
 			public const string Error_ForUpdateColumns         = "Oracle FOR UPDATE OF requires mapped column selectors.";
 			/// <summary>Oracle row-locking validation error.</summary>
-			public const string Error_ForUpdateDml             = "Oracle UPDATE and DELETE support only plain FOR UPDATE on the target table alone. For other sources, wait modes or INSERT, lock the rows with a separate SELECT in the same transaction.";
+			public const string Error_ForUpdateDml             = "Oracle UPDATE and DELETE support only a plain FOR UPDATE that locks the target table alone: either the query joins no other table, or OF names only target columns. For other locks or INSERT, lock the rows with a separate SELECT in the same transaction.";
 
 			public const string Error_ColumnSubqueryShouldNotContainParentIsNotNull = "Column expression should not contain parent's IS NOT NULL condition.";
 		}

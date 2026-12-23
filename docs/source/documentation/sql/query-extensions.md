@@ -339,9 +339,13 @@ var locked = db.Parent
         .ForUpdateNoWaitHint(r => r.ParentID);
 ```
 
-Oracle `UPDATE` and `DELETE` already lock the rows they change, so LINQ to DB omits a plain `FOR UPDATE` when the target is the only source.
-Joined sources, updates of a different table, and `INSERT … SELECT` cannot guarantee the requested locks.
-For those cases or for `NOWAIT`, `WAIT` or `SKIP LOCKED`, select and lock the rows first, then change them by key in the same transaction.
+Without a column selector, Oracle locks the rows of every table in the generated `SELECT`.
+LINQ to DB removes a left join that the query does not read, so name a column of the joined table in the selector to lock its rows too.
+
+Oracle `UPDATE` and `DELETE` already lock the rows they change, so LINQ to DB omits a plain `FOR UPDATE` that locks only their target.
+That is the case when the locked query joins no other table, or when the selector names only target columns. A table that only a setter reads does not count.
+Any other lock on `UPDATE` or `DELETE` and any lock on `INSERT … SELECT` throws an exception, because the statement cannot guarantee it.
+For those cases, select and lock the rows first, then change them by key in the same transaction.
 
 ### SQL
 
