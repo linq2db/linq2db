@@ -173,6 +173,9 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 				// convert remaining nested joins to subqueries
 				if (!_providerFlags.IsNestedJoinsSupported)
 					_root = JoinsOptimizer.UndoNestedJoins(_root, _columnNestingCorrector, _columnOptimizerVisitor, _mappingSchema);
+
+				if (_providerFlags.IsAccessBuggyLeftJoinConstantNullability)
+					GuardAccessOuterJoinedConstantsInTree(_root);
 			}
 
 			return _root;
@@ -425,9 +428,6 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 					}
 
 				} while (true);
-
-				if (_providerFlags.IsAccessBuggyLeftJoinConstantNullability)
-					GuardAccessOuterJoinedConstants(selectQuery);
 
 				_loopQuery   = saveLoopQuery;
 				_loopSources = saveLoopSources;
@@ -3125,6 +3125,10 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 								if (!checkNullPropagation)
 									return false;
 
+								// a WHERE moved into ON could not be pushed back into a body that joins its sources (YDB)
+								if (!_providerFlags.IsComplexJoinConditionSupported && subQuery.HasWhere && subQuery.From.Tables[0].Joins.Count > 0)
+									return false;
+
 								(markerGuarded ??= []).Add(c);
 							}
 						}
@@ -3365,7 +3369,23 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 
 		// Native Access evaluates a column of an outer-joined subquery on the NULL-extended row, so a column that is not NULL
 		// there - a constant, such as the row marker of DefaultIfEmpty, or a COALESCE - keeps its value on an unmatched row. In a
-		// subquery that stays joined such a column takes NULL from a row marker of the subquery's own sources instead.
+		// subquery that stays joined such a column takes NULL from a row marker of the subquery's own sources instead. It runs
+		// once, over the optimized tree: a subquery lifted later is guarded by the lift, and a marker source added to a subquery
+		// would keep it from being lifted.
+		void GuardAccessOuterJoinedConstantsInTree(IQueryElement root)
+		{
+			var queries = new List<SelectQuery>();
+
+			root.VisitAll(queries, static (queries, element) =>
+			{
+				if (element is SelectQuery query)
+					queries.Add(query);
+			});
+
+			foreach (var query in queries)
+				GuardAccessOuterJoinedConstants(query);
+		}
+
 		void GuardAccessOuterJoinedConstants(SelectQuery selectQuery)
 		{
 			foreach (var tableSource in selectQuery.From.Tables)
@@ -3391,8 +3411,10 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			// joinCondition: the ON condition a matched row of the query meets
 			void GuardColumns(SelectQuery subQuery, IQueryElement definition, SqlSearchCondition joinCondition)
 			{
-				// a grouped query is evaluated before the join, and a field of its sources could not be read beside the groups
-				if (subQuery.HasSetOperators || subQuery.HasGroupBy || QueryHelper.IsAggregationQuery(subQuery) || subQuery.From.Tables.Count != 1
+				// ACE evaluates a set operation before the join, which NULL-extends its columns; a field of the sources of a
+				// grouped query could not be read beside the groups. A row of the query comes with a row of its first FROM
+				// table, which the markers below are taken from.
+				if (subQuery.HasSetOperators || subQuery.HasGroupBy || QueryHelper.IsAggregationQuery(subQuery) || subQuery.From.Tables.Count == 0
 					|| (joinCondition.IsTrue && IsNeverEmpty(subQuery)))
 				{
 					return;
@@ -3432,16 +3454,12 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 				{
 					rowMarkers = [];
 
-					// otherwise the row is missing when every field column is NULL, a matched row holding only NULLs included
 					if (!TryGetRowMarkers(subQuery.From.Tables[0], rowMarkers))
 					{
-						rowMarkers = subQuery.Select.Columns
-							.Where(static c => QueryHelper.UnwrapNullablity(c.Expression) is SqlField or SqlCteTableField or SqlColumn)
-							.Select(static c => c.Expression)
-							.ToList();
-
-						if (rowMarkers.Count == 0)
+						if (AddDistinctRowMarker(subQuery) is not { } distinctRowMarker)
 							return;
+
+						rowMarkers = [distinctRowMarker];
 					}
 				}
 
@@ -3485,6 +3503,46 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 				_rootElement.Replace(toReplace, wrapper);
 
 			return wrapper.Select.AddNewColumn(new SqlValue(1));
+		}
+
+		// For native Access: a column that is 1 on every row of the query, from `SELECT DISTINCT 1 FROM t` cross joined to it,
+		// where t is the table every row of the query comes with - one row whenever the query has any. ACE evaluates a DISTINCT
+		// subquery before the join, so the column is NULL on the NULL-extended row, unlike a constant of the query.
+		ISqlExpression? AddDistinctRowMarker(SelectQuery query)
+		{
+			if (query.From.Tables is not [var tableSource, ..]
+				|| tableSource.Joins.Exists(static j => j.JoinType is JoinType.Full or JoinType.FullApply))
+			{
+				return null;
+			}
+
+			// a RIGHT join yields rows without the sources before it, never without its own
+			var lastRight = tableSource.Joins.FindLastIndex(static j => j.JoinType is JoinType.Right or JoinType.RightApply);
+			var source    = lastRight >= 0 ? tableSource.Joins[lastRight].Table.Source : tableSource.Source;
+
+			switch (source)
+			{
+				case SqlTable { SqlTableType: SqlTableType.Table } table:
+				{
+					var markerQuery = new SelectQuery();
+
+					markerQuery.Select.IsDistinct = true;
+					markerQuery.From.Tables.Add(new SqlTableSource(new SqlTable(table) { TableOptions = table.TableOptions }, null));
+
+					var marker = markerQuery.Select.AddNewColumn(new SqlValue(1));
+
+					query.From.Tables.Add(new SqlTableSource(markerQuery, "m"));
+
+					return marker;
+				}
+
+				// a subquery that is not grouped keeps its rows with the marker source and its column added
+				case SelectQuery { HasSetOperators: false, HasGroupBy: false } subQuery when !QueryHelper.IsAggregationQuery(subQuery):
+					return AddDistinctRowMarker(subQuery) is { } subQueryMarker ? subQuery.Select.AddNewColumn(subQueryMarker) : null;
+
+				default:
+					return null;
+			}
 		}
 
 		// An expression of the source that is never NULL on a row the source returns: a non-nullable field, or a
