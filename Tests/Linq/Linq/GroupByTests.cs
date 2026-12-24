@@ -5080,6 +5080,495 @@ namespace Tests.Linq
 				]);
 		}
 
+		static string JoinIds(IEnumerable<int> ids) => string.Join(",", ids.OrderBy(id => id));
+
+		// The items of a group are loaded by its key, a NULL key included, whatever CompareNulls says about a comparison the
+		// query writes. The builder writes that correlation, so SQLite is enough.
+		[Test]
+		public void NullKeyGroupLoadsItsItems(
+			[IncludeDataSources(TestProvName.AllSQLite)] string               context,
+			[Values]                                     CompareNulls         compareNulls,
+			[Values]                                     EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o
+				.UseCompareNulls(compareNulls)
+				.UseDefaultEagerLoadingStrategy(strategy)
+				.UseGuardGrouping(false));
+
+			var loaded =
+				from p in db.Parent
+				group p by p.Value1 into g
+				select new
+				{
+					g.Key,
+					Items = g.ToList(),
+				};
+
+			var groups =
+				from p in db.Parent
+				group p by p.Value1;
+
+			// Parent has no primary key, so an entity key compares every column, Value1 included.
+			var entityLoaded =
+				from c in db.Child
+				group c by c.Parent into g
+				select new
+				{
+					g.Key!.ParentID,
+					Items = g.ToList(),
+				};
+
+			var expected = Parent
+				.GroupBy(p => p.Value1)
+				.Select(g => new { g.Key, Ids = JoinIds(g.Select(p => p.ParentID)) })
+				.OrderBy(r => r.Key);
+
+			var expectedByParent = Child
+				.GroupBy(c => c.ParentID)
+				.Select(g => new { ParentID = g.Key, Ids = JoinIds(g.Select(c => c.ChildID)) })
+				.OrderBy(r => r.ParentID);
+
+			loaded
+				.ToList()
+				.Select(r => new { r.Key, Ids = JoinIds(r.Items.Select(p => p.ParentID)) })
+				.OrderBy(r => r.Key)
+				.ShouldBe(expected);
+
+			groups
+				.ToList()
+				.Select(g => new { g.Key, Ids = JoinIds(g.Select(p => p.ParentID)) })
+				.OrderBy(r => r.Key)
+				.ShouldBe(expected);
+
+			entityLoaded
+				.ToList()
+				.Select(r => new { r.ParentID, Ids = JoinIds(r.Items.Select(c => c.ChildID)) })
+				.OrderBy(r => r.ParentID)
+				.ShouldBe(expectedByParent);
+		}
+
+		// ClickHouse and YDB cannot correlate a subquery by an arbitrary condition, but load the items by a join on the key.
+		[Test]
+		public void NullKeyGroupLoadsItsItemsByJoin(
+			[IncludeDataSources(TestProvName.AllClickHouse, TestProvName.AllYdb)] string       context,
+			[Values(CompareNulls.LikeClr, CompareNulls.LikeSql)]                  CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o
+				.UseCompareNulls(compareNulls)
+				.UseGuardGrouping(false));
+
+			var loaded =
+				from p in db.Parent
+				group p by p.Value1 into g
+				select new
+				{
+					g.Key,
+					Items = g.ToList(),
+				};
+
+			var expected = Parent
+				.GroupBy(p => p.Value1)
+				.Select(g => new { g.Key, Ids = JoinIds(g.Select(p => p.ParentID)) })
+				.OrderBy(r => r.Key);
+
+			loaded
+				.ToList()
+				.Select(r => new { r.Key, Ids = JoinIds(r.Items.Select(p => p.ParentID)) })
+				.OrderBy(r => r.Key)
+				.ShouldBe(expected);
+		}
+
+		// A key read through the optional side of a join is NULL in SQL where its type is not, and its group's items are loaded
+		// with it. The builder writes that correlation, so SQLite is enough. The default strategy only: the keyed strategy
+		// loads such a group without items and the union one throws (#6699).
+		[Test]
+		public void OuterJoinedKeyGroupLoadsItsItems(
+			[IncludeDataSources(TestProvName.AllSQLite)] string       context,
+			[Values]                                     CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o
+				.UseCompareNulls(compareNulls)
+				.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.Default)
+				.UseGuardGrouping(false));
+
+			var intKey =
+				from p in db.Parent
+				from c in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+				group p by c.ChildID into g
+				select new
+				{
+					g.Key,
+					Items = g.ToList(),
+				};
+
+			var joinedEntityKey =
+				from p in db.Person
+				from pt in db.Patient
+					.Where(pt => pt.PersonID == p.ID)
+					.DefaultIfEmpty()
+				group p by pt into g
+				select new
+				{
+					PersonID = (int?)g.Key!.PersonID,
+					Items    = g.ToList(),
+				};
+
+			var groupJoinedEntityKey =
+				from p in db.Person
+				join pt in db.Patient on p.ID equals pt.PersonID into pts
+				from pt in pts.DefaultIfEmpty()
+				group p by pt into g
+				select new
+				{
+					PersonID = (int?)g.Key!.PersonID,
+					Items    = g.ToList(),
+				};
+
+			var projectedPairKey =
+				from x in
+					from p in db.Person
+					from pt in db.Patient
+						.Where(pt => pt.PersonID == p.ID)
+						.DefaultIfEmpty()
+					select new { p, pt }
+				group x.p by x.pt into g
+				select new
+				{
+					PersonID = (int?)g.Key!.PersonID,
+					Items    = g.ToList(),
+				};
+
+			var expected =
+				from p in Parent
+				from c in Child
+					.Where(c => c.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+				group p by c?.ChildID ?? 0 into g
+				orderby g.Key
+				select new { g.Key, Ids = JoinIds(g.Select(p => p.ParentID)) };
+
+			var expectedByPatient = Person
+				.GroupBy(p => Patient.Any(pt => pt.PersonID == p.ID) ? p.ID : (int?)null)
+				.Select(g => new { PersonID = g.Key, Ids = JoinIds(g.Select(p => p.ID)) })
+				.OrderBy(r => r.PersonID);
+
+			intKey
+				.ToList()
+				.Select(r => new { r.Key, Ids = JoinIds(r.Items.Select(p => p.ParentID)) })
+				.OrderBy(r => r.Key)
+				.ShouldBe(expected);
+
+			joinedEntityKey
+				.ToList()
+				.Select(r => new { r.PersonID, Ids = JoinIds(r.Items.Select(p => p.ID)) })
+				.OrderBy(r => r.PersonID)
+				.ShouldBe(expectedByPatient);
+
+			groupJoinedEntityKey
+				.ToList()
+				.Select(r => new { r.PersonID, Ids = JoinIds(r.Items.Select(p => p.ID)) })
+				.OrderBy(r => r.PersonID)
+				.ShouldBe(expectedByPatient);
+
+			projectedPairKey
+				.ToList()
+				.Select(r => new { r.PersonID, Ids = JoinIds(r.Items.Select(p => p.ID)) })
+				.OrderBy(r => r.PersonID)
+				.ShouldBe(expectedByPatient);
+		}
+
+		// The same int key by the strategies left out above, on SQLite as it is.
+		[Test]
+		[ActiveIssue(6699, Details = "The keyed strategy loads the group of a missing row without items, the union one reads its NULL key as an int.")]
+		public void OuterJoinedKeyGroupLoadsItsItemsByOtherStrategies(
+			[IncludeDataSources(TestProvName.AllSQLite)]                             string               context,
+			[Values]                                                                 CompareNulls         compareNulls,
+			[Values(EagerLoadingStrategy.KeyedQuery, EagerLoadingStrategy.CteUnion)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o
+				.UseCompareNulls(compareNulls)
+				.UseDefaultEagerLoadingStrategy(strategy)
+				.UseGuardGrouping(false));
+
+			var query =
+				from p in db.Parent
+				from c in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+				group p by c.ChildID into g
+				select new
+				{
+					g.Key,
+					Items = g.ToList(),
+				};
+
+			var expected =
+				from p in Parent
+				from c in Child
+					.Where(c => c.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+				group p by c?.ChildID ?? 0 into g
+				orderby g.Key
+				select new { g.Key, Ids = JoinIds(g.Select(p => p.ParentID)) };
+
+			query
+				.ToList()
+				.Select(r => new { r.Key, Ids = JoinIds(r.Items.Select(p => p.ParentID)) })
+				.OrderBy(r => r.Key)
+				.ShouldBe(expected);
+		}
+
+		// The items are found by the whole key, as the aggregates are (GroupKeyFindsItsRowsByItsWholeValue). The builder writes
+		// that correlation, so SQLite is enough.
+		[Test]
+		public void GroupKeyLoadsItsItemsByItsWholeValue(
+			[IncludeDataSources(TestProvName.AllSQLite)] string               context,
+			[Values]                                     CompareNulls         compareNulls,
+			[Values]                                     EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o
+				.UseCompareNulls(compareNulls)
+				.UseDefaultEagerLoadingStrategy(strategy)
+				.UseGuardGrouping(false));
+
+			var projected = db.Child
+				.Select(c => new { c.ParentID, Sub = new { c.ChildID } });
+
+			var partlyAssigned = db.Child
+				.Select(c => new ChildKeyProjection { ParentID = c.ParentID });
+
+			var nestedElement =
+				from x in projected
+				group x by x into g
+				select new
+				{
+					g.Key.ParentID,
+					g.Key.Sub.ChildID,
+					Items = g.ToList(),
+				};
+
+			var nestedInCte =
+				from x in projected.AsCte()
+				group x by x into g
+				select new
+				{
+					g.Key.ParentID,
+					g.Key.Sub.ChildID,
+					Items = g.ToList(),
+				};
+
+			var partlyAssignedElement =
+				from x in partlyAssigned
+				group x by x into g
+				select new
+				{
+					g.Key.ParentID,
+					Items = g.ToList(),
+				};
+
+			var partlyAssignedInCte =
+				from x in partlyAssigned.AsCte()
+				group x by x into g
+				select new
+				{
+					g.Key.ParentID,
+					Items = g.ToList(),
+				};
+
+			var keyedEntity =
+				from p in db.Patient
+				group p by p.Person into g
+				select new
+				{
+					g.Key.ID,
+					Items = g.ToList(),
+				};
+
+			// A row of a table reached through a join, not an association: Parent has no primary key, so every column.
+			var joinedEntity =
+				from c in db.Child
+				join p in db.Parent on c.ParentID equals p.ParentID
+				group c by p into g
+				select new
+				{
+					g.Key.ParentID,
+					Items = g.ToList(),
+				};
+
+			// The second side returns the primary keys of the first, with another name.
+			var concatenated =
+				from p in db.Person
+					.Concat(db.Person.Select(p => new Person { ID = p.ID, FirstName = "Other", LastName = p.LastName, MiddleName = p.MiddleName, Gender = p.Gender }))
+				group p by p into g
+				select new
+				{
+					g.Key.ID,
+					g.Key.FirstName,
+					Items = g.ToList(),
+				};
+
+			var expectedByChild = Child
+				.Select(c => new { c.ParentID, c.ChildID, Ids = JoinIds([c.ChildID]) })
+				.OrderBy(r => r.ParentID)
+				.ThenBy(r => r.ChildID);
+
+			// The items carry the only member the projection assigns.
+			var expectedByParentID = Child
+				.GroupBy(c => c.ParentID)
+				.Select(g => new { ParentID = g.Key, Ids = JoinIds(g.Select(c => c.ParentID)) })
+				.OrderBy(r => r.ParentID);
+
+			var expectedByParent = Child
+				.GroupBy(c => c.ParentID)
+				.Select(g => new { ParentID = g.Key, Ids = JoinIds(g.Select(c => c.ChildID)) })
+				.OrderBy(r => r.ParentID);
+
+			var expectedByPerson = Patient
+				.Select(p => new { ID = p.PersonID, Ids = JoinIds([p.PersonID]) })
+				.OrderBy(r => r.ID);
+
+			var expectedConcatenated = Person
+				.SelectMany(p => new[] { p.FirstName, "Other" }, (p, name) => new { p.ID, FirstName = name, Names = name })
+				.OrderBy(r => r.ID)
+				.ThenBy(r => r.FirstName);
+
+			nestedElement
+				.ToList()
+				.Select(r => new { r.ParentID, r.ChildID, Ids = JoinIds(r.Items.Select(x => x.Sub.ChildID)) })
+				.OrderBy(r => r.ParentID)
+				.ThenBy(r => r.ChildID)
+				.ShouldBe(expectedByChild);
+
+			nestedInCte
+				.ToList()
+				.Select(r => new { r.ParentID, r.ChildID, Ids = JoinIds(r.Items.Select(x => x.Sub.ChildID)) })
+				.OrderBy(r => r.ParentID)
+				.ThenBy(r => r.ChildID)
+				.ShouldBe(expectedByChild);
+
+			partlyAssignedElement
+				.ToList()
+				.Select(r => new { r.ParentID, Ids = JoinIds(r.Items.Select(x => x.ParentID)) })
+				.OrderBy(r => r.ParentID)
+				.ShouldBe(expectedByParentID);
+
+			partlyAssignedInCte
+				.ToList()
+				.Select(r => new { r.ParentID, Ids = JoinIds(r.Items.Select(x => x.ParentID)) })
+				.OrderBy(r => r.ParentID)
+				.ShouldBe(expectedByParentID);
+
+			keyedEntity
+				.ToList()
+				.Select(r => new { r.ID, Ids = JoinIds(r.Items.Select(p => p.PersonID)) })
+				.OrderBy(r => r.ID)
+				.ShouldBe(expectedByPerson);
+
+			joinedEntity
+				.ToList()
+				.Select(r => new { r.ParentID, Ids = JoinIds(r.Items.Select(c => c.ChildID)) })
+				.OrderBy(r => r.ParentID)
+				.ShouldBe(expectedByParent);
+
+			concatenated
+				.ToList()
+				.Select(r => new { r.ID, r.FirstName, Names = string.Join(",", r.Items.Select(p => p.FirstName)) })
+				.OrderBy(r => r.ID)
+				.ThenBy(r => r.FirstName)
+				.ShouldBe(expectedConcatenated);
+		}
+
+		// The root of a hierarchy without a primary key is compared by the columns of its derived types too. The builder writes
+		// that correlation, so SQLite is enough.
+		[Test]
+		public void KeylessInheritanceRootKeyLoadsItsItems(
+			[IncludeDataSources(TestProvName.AllSQLite)] string               context,
+			[Values]                                     CompareNulls         compareNulls,
+			[Values]                                     EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o
+				.UseCompareNulls(compareNulls)
+				.UseDefaultEagerLoadingStrategy(strategy)
+				.UseGuardGrouping(false));
+
+			using var table = db.CreateLocalTable<KeylessBase>();
+
+			db.Insert(new KeylessBase { Kind = 1, Name = "base" });
+			db.Insert(new KeylessBase { Kind = 1, Name = "base" });
+			db.Insert(new KeylessBase { Kind = 1, Name = null });
+			db.Insert(new KeylessDerived { Kind = 2, Name = "derived", Extra = 7 });
+			db.Insert(new KeylessDerived { Kind = 2, Name = "derived", Extra = 8 });
+			db.Insert(new KeylessDerived { Kind = 2, Name = "derived", Extra = null });
+
+			var query =
+				from x in table
+				group x by x into g
+				select new
+				{
+					g.Key.Name,
+					((KeylessDerived)g.Key).Extra,
+					Items = g.ToList(),
+				};
+
+			query
+				.ToList()
+				.OrderBy(r => r.Name)
+				.ThenBy(r => r.Extra)
+				.Select(r => $"{r.Name}:{r.Extra} = {string.Join(",", r.Items.Select(x => $"{x.Name}:{(x as KeylessDerived)?.Extra}"))}")
+				.ShouldBe(
+				[
+					": = :",
+					"base: = base:,base:",
+					"derived: = derived:",
+					"derived:7 = derived:7",
+					"derived:8 = derived:8",
+				]);
+		}
+
+		// The rows of a NULL key are found by `=` with two IS NULL beside it, which ClickHouse takes in a subquery.
+		[Test]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		public void AnyAndAllReadTheRowsOfANullKeyGroup([DataSources] string context, [Values(CompareNulls.LikeClr, CompareNulls.LikeSql)] CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+
+			var query =
+				from p in db.Parent
+				group p by p.Value1 into g
+				select new
+				{
+					g.Key,
+					Any = g.Any(p => p.ParentID > 1),
+					All = g.All(p => p.ParentID > 1),
+				};
+
+			AssertQuery(query);
+		}
+
+		// A subquery over the group finds the rows of a NULL key too. The builder writes that correlation, so SQLite is enough.
+		[Test]
+		public void NullKeyGroupInASubqueryReadsItsRows([IncludeDataSources(TestProvName.AllSQLite)] string context, [Values] CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+
+			var query =
+				from p in db.Parent
+				group p by p.Value1 into g
+				select new
+				{
+					g.Key,
+					Any   = g.Any(p => p.ParentID > 1),
+					All   = g.All(p => p.ParentID > 1),
+					Taken = g
+						.Take(5)
+						.Count(),
+				};
+
+			AssertQuery(query);
+		}
+
 		// An input over the grouping's own rows and key keeps the aggregate in the grouping's query. The builder decides
 		// that, so SQLite is enough.
 		[Test]
@@ -5468,6 +5957,169 @@ namespace Tests.Linq
 
 			throughMember
 				.ToList()
+				.OrderBy(r => r.ParentID)
+				.ShouldBe(expected);
+		}
+
+		// A missing group has no rows, though its key reads NULL as that of the group keyed by NULL does. The ordering puts a
+		// subquery between, which reads the grouping through a member.
+		[Test]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		public void SubqueryOverAMissingGroupHasNoRows([DataSources] string context, [Values(CompareNulls.LikeClr, CompareNulls.LikeSql)] CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+
+			var query =
+				from p in db.Parent
+				from g in db.Parent
+					.GroupBy(x => x.Value1)
+					.Where(g => g.Key == p.ParentID)
+					.DefaultIfEmpty()
+				select new
+				{
+					p.ParentID,
+					Any = g.Any(x => x.ParentID > 0),
+					All = g.All(x => x.ParentID > 100),
+				};
+
+			var ordered =
+				from p in db.Parent
+				from g in db.Parent
+					.GroupBy(x => x.Value1)
+					.Where(g => g.Key == p.ParentID)
+					.DefaultIfEmpty()
+				orderby p.ParentID
+				select new
+				{
+					p.ParentID,
+					Any = g.Any(x => x.ParentID > 0),
+					All = g.All(x => x.ParentID > 100),
+				};
+
+			var filtered =
+				from p in db.Parent
+				from g in db.Parent
+					.GroupBy(x => x.Value1)
+					.Where(g => g.Key == p.ParentID)
+					.DefaultIfEmpty()
+				where g.Any(x => x.ParentID > 0)
+				select p.ParentID;
+
+			// Written out: AssertQuery's in-memory side has no group to read.
+			var expected = Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					Any = Parent.Any(x => x.Value1 == p.ParentID),
+					All = !Parent.Any(x => x.Value1 == p.ParentID),
+				})
+				.OrderBy(r => r.ParentID)
+				.ToList();
+
+			query
+				.ToList()
+				.OrderBy(r => r.ParentID)
+				.ShouldBe(expected);
+
+			ordered
+				.ToList()
+				.ShouldBe(expected);
+
+			filtered
+				.ToList()
+				.OrderBy(id => id)
+				.ShouldBe(expected.Where(r => r.Any).Select(r => r.ParentID));
+		}
+
+		// The same for items loaded from a missing group.
+		[Test]
+		public void MissingGroupLoadsNoItems([DataSources] string context, [Values(CompareNulls.LikeClr, CompareNulls.LikeSql)] CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+
+			CheckItemsOfMissingGroup(db);
+		}
+
+		// The other strategies read the group through a CTE or by its keys. The builder writes both, so SQLite is enough.
+		[Test]
+		public void MissingGroupLoadsNoItemsByOtherStrategies(
+			[IncludeDataSources(TestProvName.AllSQLite)]                             string               context,
+			[Values(CompareNulls.LikeClr, CompareNulls.LikeSql)]                     CompareNulls         compareNulls,
+			[Values(EagerLoadingStrategy.KeyedQuery, EagerLoadingStrategy.CteUnion)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o
+				.UseCompareNulls(compareNulls)
+				.UseDefaultEagerLoadingStrategy(strategy));
+
+			CheckItemsOfMissingGroup(db);
+		}
+
+		// A set operation takes no column after its branches are built, so the one that tells a missing group is among them from
+		// the start. The builder decides it, so SQLite is enough.
+		[Test]
+		public void MissingGroupInASetOperationHasNoRows(
+			[IncludeDataSources(TestProvName.AllSQLite)]         string       context,
+			[Values(CompareNulls.LikeClr, CompareNulls.LikeSql)] CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+
+			var branch =
+				from p in db.Parent
+				from g in db.Parent
+					.GroupBy(x => x.Value1)
+					.Where(g => g.Key == p.ParentID)
+					.DefaultIfEmpty()
+				select new
+				{
+					p.ParentID,
+					Later = db.Parent
+						.Where(d => g.Count(x => x.ParentID < d.ParentID) > 0)
+						.Select(d => d.ParentID)
+						.ToList(),
+				};
+
+			var expected = Parent
+				.Concat(Parent)
+				.Select(p => new
+				{
+					p.ParentID,
+					Later = JoinIds(Parent
+						.Where(d => Parent.Any(x => x.Value1 == p.ParentID && x.ParentID < d.ParentID))
+						.Select(d => d.ParentID)),
+				})
+				.OrderBy(r => r.ParentID);
+
+			branch
+				.Concat(branch)
+				.ToList()
+				.Select(r => new { r.ParentID, Later = JoinIds(r.Later) })
+				.OrderBy(r => r.ParentID)
+				.ShouldBe(expected);
+		}
+
+		void CheckItemsOfMissingGroup(ITestDataContext db)
+		{
+			var query =
+				from p in db.Parent
+				from g in db.Parent
+					.GroupBy(x => x.Value1)
+					.Where(g => g.Key == p.ParentID)
+					.DefaultIfEmpty()
+				select new
+				{
+					p.ParentID,
+					Items = g
+						.Where(x => x.ParentID > 0)
+						.ToList(),
+				};
+
+			var expected = Parent
+				.Select(p => new { p.ParentID, Ids = JoinIds(Parent.Where(x => x.Value1 == p.ParentID).Select(x => x.ParentID)) })
+				.OrderBy(r => r.ParentID);
+
+			query
+				.ToList()
+				.Select(r => new { r.ParentID, Ids = JoinIds(r.Items.Select(x => x.ParentID)) })
 				.OrderBy(r => r.ParentID)
 				.ShouldBe(expected);
 		}

@@ -620,8 +620,8 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			// A sequence the call reaches through a member (`let big = g.Where(…)`) keeps what it applies to the rows.
 			var rows = grouping.GetInterfaceGroupingType().IsSameOrParentOf(source.Type) || resolvedSource == null
-				? grouping.MakeSubQueryExpression(source, matchNullKeys: true)
-				: ReplaceSequenceRoot(resolvedSource, groupingRef, grouping.MakeSubQueryExpression(groupingRef, matchNullKeys: true));
+				? grouping.MakeSubQueryExpression(source, testIsThere: false)
+				: ReplaceSequenceRoot(resolvedSource, groupingRef, grouping.MakeSubQueryExpression(groupingRef, testIsThere: false));
 
 			if (rows == null || ReplaceCallSource(call, sequenceIndex, source, rows) is not { } overRows)
 				return null;

@@ -835,6 +835,35 @@ namespace LinqToDB.Internal.Linq.Builder
 					SequenceHelper.CreateSpecialProperty(new ContextRefExpression(ElementType, this), typeof(int?), IsTherePropName));
 			}
 
+			// The rows of a group without the test that it is there, where `consumer` reads the marker as never NULL. Loaded items
+			// are found by every column their filter reads, so the test would add one to the keys. An expansion is cached for all its
+			// readers and cannot tell them apart, so it always has the test.
+			public static Expression RemoveIsThereConditions(Expression rows, SelectQuery consumer)
+			{
+				return rows.Transform(consumer, static (consumer, e) =>
+				{
+					if (e is BinaryExpression
+						{
+							NodeType: ExpressionType.AndAlso,
+							Left    : BinaryExpression
+							{
+								NodeType: ExpressionType.NotEqual,
+								Left    : SqlPlaceholderExpression { Sql: SqlColumn { Parent: { } source } marker } placeholder,
+								Right   : DefaultExpression,
+							},
+						} filter
+						&& placeholder.Type == typeof(int?))
+					{
+						var nullability = new NullabilityContext(consumer);
+
+						if (nullability.CanBeNullSource(source) == false && !marker.CanBeNullable(nullability))
+							return filter.Right;
+					}
+
+					return e;
+				});
+			}
+
 			public override Expression MakeExpression(Expression path, ProjectFlags flags)
 			{
 				if (flags.IsTraverse())
@@ -842,7 +871,8 @@ namespace LinqToDB.Internal.Linq.Builder
 
 				if (SequenceHelper.IsSpecialProperty(path, typeof(int?), IsTherePropName))
 				{
-					if (!flags.IsSqlOrExpression())
+					// A column at once, as the key is: a set operation gives its branches the same columns, and takes none later.
+					if (flags.IsExtractProjection())
 						return path;
 
 					// Native Access does not NULL-extend a constant.
@@ -850,7 +880,8 @@ namespace LinqToDB.Internal.Linq.Builder
 						? SubQuery.SelectQuery.From.Tables[0].CreateCount(MappingSchema)
 						: new SqlValue(1);
 
-					return ExpressionBuilder.CreatePlaceholder(SubQuery, marker, path, alias: IsTherePropName);
+					// Already a column: read from a correlated subquery, a constant would stay one and compare with NULL as one.
+					return Builder.UpdateNesting(this, ExpressionBuilder.CreatePlaceholder(SubQuery, marker, path, alias: IsTherePropName));
 				}
 
 				var isSameContext = SequenceHelper.IsSameContext(path, this);
@@ -1170,8 +1201,9 @@ namespace LinqToDB.Internal.Linq.Builder
 				return members;
 			}
 
-			// `matchNullKeys`: the rows of a NULL key are found too, whatever CompareNulls says (see KeyEqual).
-			public Expression MakeSubQueryExpression(Expression buildExpression, bool matchNullKeys = false)
+			// The rows of the group, those of a NULL key included, whatever CompareNulls says (see KeyEqual). A group an outer join
+			// did not find has a NULL key too, but no rows; `testIsThere` is false for a caller that tests it itself.
+			public Expression MakeSubQueryExpression(Expression buildExpression, bool testIsThere = true)
 			{
 				// A group read as a plain sequence, `(IEnumerable<T>)g`, has no key.
 				if (buildExpression is ContextRefExpression groupRef && !GetInterfaceGroupingType().IsSameOrParentOf(groupRef.Type))
@@ -1179,7 +1211,11 @@ namespace LinqToDB.Internal.Linq.Builder
 
 				var groupKey = ExpressionHelper.PropertyOrField(buildExpression, "Key");
 				var rowKey   = _key.Lambda.Body;
-				var keyEqual = matchNullKeys ? KeyEqual(groupKey, rowKey) : ExpressionBuilder.Equal(MappingSchema, groupKey, rowKey);
+				var keyEqual = KeyEqual(groupKey, rowKey);
+
+				if (testIsThere)
+					keyEqual = Expression.AndAlso(MakeIsThereCondition(), keyEqual);
+
 				var filter   = Expression.Lambda(keyEqual, _key.Lambda.Parameters[0]);
 				var expr     = TypeHelper.MakeMethodCall(Methods.Enumerable.Where, _sequenceExpr, filter);
 
@@ -1203,9 +1239,12 @@ namespace LinqToDB.Internal.Linq.Builder
 				if (!SequenceHelper.IsSameContext(expression, this))
 					return null;
 
-				var expr = MakeSubQueryExpression(((ContextRefExpression)buildInfo.Expression).WithType(GetInterfaceGroupingType()));
-
 				var parentContext = buildInfo.Parent ?? this;
+
+				// A group that is always there needs no test, which would keep its query from becoming a DISTINCT one.
+				var isAlwaysThere = new NullabilityContext(parentContext.SelectQuery).CanBeNullSource(SubQuery.SelectQuery) == false;
+
+				var expr = MakeSubQueryExpression(((ContextRefExpression)buildInfo.Expression).WithType(GetInterfaceGroupingType()), testIsThere: !isAlwaysThere);
 
 				expr = Builder.UpdateNesting(parentContext, expr);
 
