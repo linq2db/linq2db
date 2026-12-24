@@ -1434,8 +1434,8 @@ namespace LinqToDB.Linq.Translation
 					if (argument is not ISqlPredicate argumentPredicate)
 						folded = factory.Condition(factory.IsNull(argument), factory.Null(intType), folded);
 					// A condition is not a value everywhere (SQL Server, Oracle before 23, Informix), so it can't be tested with
-					// IS NULL. One that is never NULL in C# (a LikeClr comparison) keeps the two-valued fold.
-					else if (isNullable && argumentPredicate.CanBeUnknown(NullabilityContext.GetContext(translationContext.CurrentSelectQuery), withoutUnknownErased: false))
+					// IS NULL. One that is UNKNOWN in SQL but never NULL in C# (a LikeClr comparison) keeps the two-valued fold.
+					else if (isNullable && !IsUnknownErased(translationContext, argumentPredicate))
 						folded = new SqlCaseExpression(
 							intType,
 							[
@@ -1451,13 +1451,31 @@ namespace LinqToDB.Linq.Translation
 				// int to boolean conversion of NULL in the reader. For bool, NULL reads as false, the default value.
 				transform: f =>
 				{
-					var value = factory.Condition(factory.Equal(f, factory.Value(intType, 1)), factory.Value(dbDataType, true), factory.Value(dbDataType, false));
+					var isTrue     = factory.Equal(f, factory.Value(intType, 1));
+					var trueValue  = factory.Value(dbDataType, true);
+					var falseValue = factory.Value(dbDataType, false);
 
-					// nullable even over a NOT NULL argument: no rows may reach the function
-					return isNullable
-						? factory.Condition(factory.IsNull(SqlNullabilityExpression.ApplyNullability(f, true)), factory.Null(dbDataType), value)
-						: value;
+					if (!isNullable)
+						return factory.Condition(isTrue, trueValue, falseValue);
+
+					// NULL is what is neither 1 nor 0, even over a NOT NULL argument (no rows may reach the function). It is not
+					// tested with IS NULL: MySQL answers true for MAX(...) OVER (...) IS NULL over a single row, whatever the value.
+					return new SqlCaseExpression(
+						dbDataType,
+						[
+							new(isTrue, trueValue),
+							new(factory.Equal(f, factory.Value(intType, 0)), falseValue),
+						],
+						factory.Null(dbDataType));
 				});
+		}
+
+		static bool IsUnknownErased(ITranslationContext translationContext, ISqlPredicate predicate)
+		{
+			var nullability = NullabilityContext.GetContext(translationContext.CurrentSelectQuery);
+
+			return predicate.CanBeUnknown(nullability, withoutUnknownErased: true)
+				&& !predicate.CanBeUnknown(nullability, withoutUnknownErased: false);
 		}
 
 		// MIN/MAX over the raw column compares the stored values, whose order need not be false < true ('J' < 'N').

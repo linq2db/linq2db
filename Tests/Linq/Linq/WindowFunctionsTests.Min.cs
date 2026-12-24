@@ -362,6 +362,42 @@ namespace Tests.Linq
 			}
 		}
 
+		// A source of a single row, found by its primary key.
+		[Test]
+		public void MinMaxNullableBooleanOneRow([SupportsAnalyticFunctionsContext] string context, [Values(1, 2, 3)] int id)
+		{
+			MinMaxBoolOneRowEntity[] data =
+			[
+				new() { Id = 1, CategoryId = 1, Flag = true,  NullableFlag = true  },
+				new() { Id = 2, CategoryId = 1, Flag = false, NullableFlag = false },
+				new() { Id = 3, CategoryId = 2, Flag = true,  NullableFlag = null  },
+			];
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var result =
+			(
+				from t in table
+				where t.Id == id
+				select new
+				{
+					Min         = Sql.Window.Min((bool?)t.Flag,  w => w.PartitionBy(t.CategoryId)),
+					Max         = Sql.Window.Max((bool?)t.Flag,  w => w.PartitionBy(t.CategoryId)),
+					NullableMin = Sql.Window.Min(t.NullableFlag, w => w.PartitionBy(t.CategoryId)),
+					NullableMax = Sql.Window.Max(t.NullableFlag, w => w.PartitionBy(t.CategoryId)),
+				}
+			)
+			.Single();
+
+			var expected = data[id - 1];
+
+			result.Min        .ShouldBe(expected.Flag);
+			result.Max        .ShouldBe(expected.Flag);
+			result.NullableMin.ShouldBe(expected.NullableFlag);
+			result.NullableMax.ShouldBe(expected.NullableFlag);
+		}
+
 		// The bool column of an unmatched row is NULL, which the function skips; it is not false.
 		[Test]
 		public void MinMaxBooleanLeftJoin([SupportsAnalyticFunctionsContext] string context)
@@ -545,6 +581,14 @@ namespace Tests.Linq
 			[PrimaryKey                                                                ] public int  Id    { get; set; }
 			[Column                                                                    ] public bool Flag  { get; set; }
 			[Column(Length = 1), ValueConverter(ConverterType = typeof(YesNoConverter))] public bool YesNo { get; set; }
+		}
+
+		sealed class MinMaxBoolOneRowEntity
+		{
+			[PrimaryKey] public int   Id           { get; set; }
+			[Column    ] public int   CategoryId   { get; set; }
+			[Column    ] public bool  Flag         { get; set; }
+			[Column    ] public bool? NullableFlag { get; set; }
 		}
 
 		sealed class MinMaxComparisonEntity
