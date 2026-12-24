@@ -452,13 +452,16 @@ namespace LinqToDB.Analyzers.CodeFixes
 		static readonly string[] TableMutators = ["TableID", "TableName", "SchemaName", "DatabaseName", "ServerName", "TableOptions", "IsTemporary"];
 
 		// Whether a table helper of TableMutators gets the call's value: chained on it, called with it in the static form, or
-		// on a local the value is stored in (declared with any type, assigned, `??=`, a pattern variable), followed from
-		// local to local, through a cast or `as`, and through an array or collection it is put in to an element read by
-		// index. A value that leaves the method (an argument, a field, a return) is not followed.
+		// on a local or parameter the value is stored in (declared with any type, assigned, `??=`, a pattern variable, a
+		// `foreach` variable), followed from variable to variable, through a cast, `as`, a branch of `?:` or `??` and a
+		// switch expression arm, and through an array or collection it is put in (also by `a[i] = …`) to an element read
+		// by index. A value that leaves the method (an argument, a field, a return) is not followed, nor is the value of
+		// an assignment expression, a `ref` local, a dictionary initializer, a collection spread or a LINQ element
+		// operator such as `First()`.
 		static bool ReachesTableMutation(ExpressionSyntax start, SemanticModel model, CancellationToken cancellationToken)
 		{
-			var pending = new Stack<ExpressionSyntax>();
-			var locals  = new HashSet<ILocalSymbol>(SymbolEqualityComparer.Default);
+			var pending   = new Stack<ExpressionSyntax>();
+			var variables = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
 
 			pending.Push(start);
 
@@ -485,9 +488,9 @@ namespace LinqToDB.Analyzers.CodeFixes
 					continue;
 				}
 
-				foreach (var stored in GetLocalsStoredIn(top, model, cancellationToken))
+				foreach (var stored in GetVariablesStoredIn(top, model, cancellationToken))
 				{
-					if (!locals.Add(stored) || stored.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancellationToken) is not { } declaration)
+					if (!variables.Add(stored) || stored.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancellationToken) is not { } declaration)
 						continue;
 
 					var scope = declaration.FirstAncestorOrSelf<BlockSyntax>() ?? (SyntaxNode)declaration.SyntaxTree.GetRoot(cancellationToken);
@@ -505,14 +508,18 @@ namespace LinqToDB.Analyzers.CodeFixes
 			return false;
 		}
 
-		// The expression a value goes on in: a cast, `as`, an array or collection it is an element of, and an element read
-		// by index from one. Arrays and collections are followed as a whole, so any element read by index counts.
+		// The expression a value goes on in: a cast, `as`, a branch of `?:` (not its condition), either side of `??`, a
+		// switch expression arm, an array or collection it is an element of, and an element read by index from one. Arrays
+		// and collections are followed as a whole, so any element read by index counts.
 		static ExpressionSyntax? GetPassedOn(ExpressionSyntax top)
 		{
 			return top.Parent switch
 			{
 				CastExpressionSyntax cast when cast.Expression == top                                              => cast,
 				BinaryExpressionSyntax binary when binary.IsKind(SyntaxKind.AsExpression) && binary.Left == top    => binary,
+				BinaryExpressionSyntax binary when binary.IsKind(SyntaxKind.CoalesceExpression)                    => binary,
+				ConditionalExpressionSyntax conditional when conditional.Condition != top                          => conditional,
+				SwitchExpressionArmSyntax arm when arm.Expression == top                                           => arm.Parent as SwitchExpressionSyntax,
 				ElementAccessExpressionSyntax access when access.Expression == top                                 => access,
 				InitializerExpressionSyntax { RawKind: (int)SyntaxKind.ArrayInitializerExpression or (int)SyntaxKind.CollectionInitializerExpression } initializer
 					=> initializer.Parent as ExpressionSyntax ?? initializer,
@@ -521,63 +528,73 @@ namespace LinqToDB.Analyzers.CodeFixes
 			};
 		}
 
-		// The locals a value is stored in: a declared local, the left side of `=` or `??=`, and the variables of the
-		// patterns it is matched against (`is`, a switch statement or expression).
-		static List<ILocalSymbol> GetLocalsStoredIn(ExpressionSyntax top, SemanticModel model, CancellationToken cancellationToken)
+		// The locals and parameters a value is stored in: a declared local, the left side of `=` or `??=` (the array or
+		// collection for `a[i] = …`), the variables of the patterns it is matched against (`is`, a switch statement or
+		// expression), and the variable of a `foreach` over it.
+		static List<ISymbol> GetVariablesStoredIn(ExpressionSyntax top, SemanticModel model, CancellationToken cancellationToken)
 		{
-			var locals = new List<ILocalSymbol>();
+			var variables = new List<ISymbol>();
 
 			switch (top.Parent)
 			{
 				case EqualsValueClauseSyntax { Parent: VariableDeclaratorSyntax declarator }:
-					AddLocal(model.GetDeclaredSymbol(declarator, cancellationToken));
+					AddVariable(model.GetDeclaredSymbol(declarator, cancellationToken));
 					break;
 				case AssignmentExpressionSyntax { RawKind: (int)SyntaxKind.SimpleAssignmentExpression or (int)SyntaxKind.CoalesceAssignmentExpression } assignment when assignment.Right == top:
-					AddLocal(model.GetSymbolInfo(assignment.Left, cancellationToken).Symbol);
+					var target = assignment.Left is ElementAccessExpressionSyntax element ? element.Expression : assignment.Left;
+
+					AddVariable(model.GetSymbolInfo(target, cancellationToken).Symbol);
+					break;
+				case ForEachStatementSyntax forEach when forEach.Expression == top:
+					AddVariable(model.GetDeclaredSymbol(forEach, cancellationToken));
 					break;
 				case IsPatternExpressionSyntax isPattern when isPattern.Expression == top:
-					AddPatternLocals(isPattern.Pattern);
+					AddPatternVariables(isPattern.Pattern);
 					break;
 				case SwitchStatementSyntax switchStatement when switchStatement.Expression == top:
 					foreach (var label in switchStatement.Sections.SelectMany(section => section.Labels).OfType<CasePatternSwitchLabelSyntax>())
-						AddPatternLocals(label.Pattern);
+						AddPatternVariables(label.Pattern);
 
 					break;
 				case SwitchExpressionSyntax switchExpression when switchExpression.GoverningExpression == top:
 					foreach (var arm in switchExpression.Arms)
-						AddPatternLocals(arm.Pattern);
+						AddPatternVariables(arm.Pattern);
 
 					break;
 			}
 
-			return locals;
+			return variables;
 
-			void AddLocal(ISymbol? symbol)
+			void AddVariable(ISymbol? symbol)
 			{
-				if (symbol is ILocalSymbol local)
-					locals.Add(local);
+				if (symbol is ILocalSymbol or IParameterSymbol)
+					variables.Add(symbol);
 			}
 
-			// The variables that get the whole value: `ITable<Row> q`, `var q`, `{ } q`, also inside `and` and parentheses.
-			void AddPatternLocals(PatternSyntax pattern)
+			// The variables that get the whole value: `ITable<Row> q`, `var q`, `{ } q`, also inside `and`, `not` and
+			// parentheses (`is not ITable<Row> q` assigns q where the match fails).
+			void AddPatternVariables(PatternSyntax pattern)
 			{
 				switch (pattern)
 				{
 					case DeclarationPatternSyntax { Designation: SingleVariableDesignationSyntax designation }:
-						AddLocal(model.GetDeclaredSymbol(designation, cancellationToken));
+						AddVariable(model.GetDeclaredSymbol(designation, cancellationToken));
 						break;
 					case VarPatternSyntax { Designation: SingleVariableDesignationSyntax designation }:
-						AddLocal(model.GetDeclaredSymbol(designation, cancellationToken));
+						AddVariable(model.GetDeclaredSymbol(designation, cancellationToken));
 						break;
 					case RecursivePatternSyntax { Designation: SingleVariableDesignationSyntax designation }:
-						AddLocal(model.GetDeclaredSymbol(designation, cancellationToken));
+						AddVariable(model.GetDeclaredSymbol(designation, cancellationToken));
 						break;
 					case BinaryPatternSyntax binary when binary.IsKind(SyntaxKind.AndPattern):
-						AddPatternLocals(binary.Left);
-						AddPatternLocals(binary.Right);
+						AddPatternVariables(binary.Left);
+						AddPatternVariables(binary.Right);
 						break;
 					case ParenthesizedPatternSyntax parenthesized:
-						AddPatternLocals(parenthesized.Pattern);
+						AddPatternVariables(parenthesized.Pattern);
+						break;
+					case UnaryPatternSyntax unary when unary.IsKind(SyntaxKind.NotPattern):
+						AddPatternVariables(unary.Pattern);
 						break;
 				}
 			}
