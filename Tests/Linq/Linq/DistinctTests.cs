@@ -1991,6 +1991,31 @@ namespace Tests.Linq
 				.ShouldBeFalse();
 		}
 
+		// A value computed with a parameter of a compiled query is one DISTINCT column, as it is with a captured variable.
+		[Test]
+		public void DistinctOfValueOverCompiledParameter([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var scalar = CompiledQuery.Compile((ITestDataContext dc, int divisor) => dc.Child
+				.Select(c => c.ChildID % divisor)
+				.Distinct());
+
+			scalar(db, 10)
+				.ToList()
+				.OrderBy(x => x)
+				.ShouldBe(Child.Select(c => c.ChildID % 10).Distinct().OrderBy(x => x));
+
+			var row = CompiledQuery.Compile((ITestDataContext dc, int divisor) => dc.Child
+				.Select(c => new { K = c.ChildID % divisor })
+				.Distinct());
+
+			row(db, 10)
+				.ToList()
+				.OrderBy(x => x.K)
+				.ShouldBe(Child.Select(c => new { K = c.ChildID % 10 }).Distinct().OrderBy(x => x.K));
+		}
+
 		sealed record Bucket(int Value);
 
 		static Bucket ToBucket(int id) => new(id % 3);

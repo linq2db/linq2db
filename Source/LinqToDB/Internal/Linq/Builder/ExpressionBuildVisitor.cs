@@ -4097,12 +4097,12 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			if (shouldCheckColumn)
 			{
-				right = right.Unwrap();
+				right = right.UnwrapValue();
 			}
 			else
 			{
-				left  = left.Unwrap();
-				right = right.Unwrap();
+				left  = left.UnwrapValue();
+				right = right.UnwrapValue();
 			}
 
 			SuggestedDescriptor columnDescriptor = default;

@@ -75,6 +75,45 @@ namespace Tests.Linq
 		}
 
 		[Test]
+		public void CompiledTakeSkipLambdaOverParameter([DataSources] string context)
+		{
+			var query = CompiledQuery.Compile((ITestDataContext db, int skip, int take) => db.Child
+				.OrderBy(c => c.ParentID)
+				.ThenBy(c => c.ChildID)
+				.Skip(() => skip)
+				.Take(() => take));
+
+			using var db = GetDataContext(context);
+
+			AreEqual(
+				Child
+					.OrderBy(c => c.ParentID)
+					.ThenBy(c => c.ChildID)
+					.Skip(2)
+					.Take(3),
+				query(db, 2, 3));
+		}
+
+		[Test]
+		public void CompiledWhereOverBooleanParameter([DataSources] string context)
+		{
+			var query = CompiledQuery.Compile((ITestDataContext db, bool flag) => db.Child
+				.Where(c => flag)
+				.Select(c => c.ChildID));
+
+			using var db = GetDataContext(context);
+
+			query(db, false)
+				.ToList()
+				.ShouldBeEmpty();
+
+			query(db, true)
+				.ToList()
+				.Count
+				.ShouldBe(Child.Count());
+		}
+
+		[Test]
 		public void CompiledTest2([DataSources] string context)
 		{
 			var query = CompiledQuery.Compile((ITestDataContext db, int n) =>

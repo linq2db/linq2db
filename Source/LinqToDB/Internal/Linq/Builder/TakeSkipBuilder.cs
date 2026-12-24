@@ -34,7 +34,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 				if (arg.NodeType == ExpressionType.Lambda)
 				{
-					arg  = ((LambdaExpression)arg).Body.Unwrap();
+					arg  = ((LambdaExpression)arg).Body.UnwrapValue();
 					if (!builder.TryConvertToSql(sequence, arg, out expr!))
 						return BuildSequenceResult.Error(arg);
 				}
