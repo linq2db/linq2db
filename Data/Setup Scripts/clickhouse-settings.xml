@@ -1,0 +1,16 @@
+<!-- linq2db test settings: clickhouse.cmd and clickhouse.sh copy this file into users.d. Build/Azure/scripts/clickhouse.sh has the same settings inline. -->
+<clickhouse>
+    <profiles>
+        <default>
+            <join_use_nulls>1</join_use_nulls>
+            <mutations_sync>1</mutations_sync>
+            <allow_experimental_object_type>1</allow_experimental_object_type>
+            <allow_experimental_geo_types>1</allow_experimental_geo_types>
+            <allow_experimental_json_type>1</allow_experimental_json_type>
+            <allow_experimental_correlated_subqueries>1</allow_experimental_correlated_subqueries>
+            <enable_analyzer>1</enable_analyzer>
+            <enable_materialized_cte>1</enable_materialized_cte>
+            <network_compression_method>LZ4</network_compression_method>
+        </default>
+    </profiles>
+</clickhouse>

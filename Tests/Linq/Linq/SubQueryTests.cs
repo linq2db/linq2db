@@ -545,7 +545,7 @@ namespace Tests.Linq
 		[ThrowsRequiresCorrelatedSubquery]
 		public void SubSub22([DataSources(
 			ProviderName.SqlCe, ProviderName.DB2,
-			TestProvName.AllOracle, TestProvName.AllSapHana)]
+			TestProvName.AllOracle)]
 			string context)
 		{
 			using var db = GetDataContext(context);
@@ -1464,6 +1464,29 @@ namespace Tests.Linq
 					"SELECT",
 					"SELECT",
 					"DISTINCT"));
+		}
+
+		[ActiveIssue(6032, Configurations = [ProviderName.AccessAceOleDb, ProviderName.AccessAceOdbc], ErrorMessage = "<> { ParentID = 2, Cnt = 0 }",
+			Details = "ACE evaluates the nested correlated COUNT of an uncorrelated TOP 1 subquery only for the first outer row; measured on Access.Ace.OleDb.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6032")]
+		// Access ACE: the nested correlated COUNT of an uncorrelated TOP 1 subquery is evaluated for the first outer row only; SQLite is the control
+		public void TopOneOrderedSubqueryWithNestedCorrelatedCount([IncludeDataSources(true, ProviderName.AccessAceOleDb, ProviderName.AccessAceOdbc, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				orderby p.ParentID
+				select new
+				{
+					p.ParentID,
+					Cnt = db.GrandChild
+						.OrderBy(g => g.GrandChildID)
+						.Select(g => db.Child.Count(c => c.ChildID == g.ChildID))
+						.FirstOrDefault(),
+				};
+
+			AssertQuery(query);
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/1298")]
@@ -2517,7 +2540,6 @@ namespace Tests.Linq
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5193")]
 		[ThrowsRequiresCorrelatedSubquery(simple: true)]
-		[ActiveIssue(6501, Configuration = TestProvName.AllInformix)]
 		public void NestedSingleOrDefaultSubqueriesInFilterRewrittenWithAny([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
