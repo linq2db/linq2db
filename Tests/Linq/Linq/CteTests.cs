@@ -2843,6 +2843,10 @@ namespace Tests.Linq
 				.ShouldBe(expected, ignoreOrder: true);
 		}
 
+		// Oracle 12 defect: the rows it returns break the query's own join condition. The same SQL is correct
+		// with OPTIMIZER_FEATURES_ENABLE('11.2.0.4') and on the other Oracle versions.
+		[ThrowsForProvider(typeof(ShouldAssertException), TestProvName.AllOracle12, ErrorMessage = "is missing",
+			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.CteUnion)]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
 		public void CollectionOverSelfJoinedNestedCte([CteContextSource] string context, [Values] EagerLoadingStrategy strategy)
 		{
