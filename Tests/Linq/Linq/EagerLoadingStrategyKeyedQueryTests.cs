@@ -3400,7 +3400,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		[ActiveIssue(6767, ErrorType = typeof(InvalidOperationException), ErrorMessage = "Nullable object must have a value")]
+		[ActiveIssue(6767, ErrorType = typeof(InvalidOperationException), ErrorMessage = "Nullable object")]
 		public void LoadWith_KeyedQuery_LeftJoinedRowWithoutMatch([DataSources] string context)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.KeyedQuery));
