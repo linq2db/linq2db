@@ -1359,6 +1359,11 @@ namespace LinqToDB.Internal.Linq.Builder
 									memberCorrected = member;
 									objExpression   = Expression.Convert(objExpression, member.DeclaringType);
 								}
+								else if (member.DeclaringType is { IsInterface: false } && member.DeclaringType.IsSameOrParentOf(contextRef.Type))
+								{
+									// a private member of a base class, such as its explicit interface implementation
+									memberCorrected = member;
+								}
 								else
 								{
 									return next!;

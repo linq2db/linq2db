@@ -67,7 +67,7 @@ namespace LinqToDB.Internal.Linq.Builder
 					? InstantiateSetter(@override, sParm, sParm) // no target context for INSERT
 					: cd.GetMemberAccessExpression(sParm);
 
-				items.Add((SplitMemberPath(cd.MemberName), cd, value));
+				items.Add((GetMemberPath(cd), cd, value));
 			}
 
 			Expression body = new SqlGenericConstructorExpression(entityType, BuildBindings(entityType, items, 0).AsReadOnly());
@@ -121,7 +121,7 @@ namespace LinqToDB.Internal.Linq.Builder
 					? InstantiateSetter(@override, tParm, sParm)
 					: cd.GetMemberAccessExpression(sParm);
 
-				items.Add((SplitMemberPath(cd.MemberName), cd, value));
+				items.Add((GetMemberPath(cd), cd, value));
 			}
 
 			Expression body = new SqlGenericConstructorExpression(entityType, BuildBindings(entityType, items, 0).AsReadOnly());
@@ -131,12 +131,18 @@ namespace LinqToDB.Internal.Linq.Builder
 		static readonly char[] _pathSeparators = ['.'];
 
 		/// <summary>
-		/// Member-name path split on '.', dropping empty segments so a storage-style leading-dot
-		/// <c>MemberName</c> (e.g. <c>".Building"</c>) collapses to a single root-level segment — the
-		/// flat behaviour it had before nested grouping.
+		/// Member names from the entity to the column's member. The name of a nested column is split on '.',
+		/// dropping empty segments so a storage-style leading-dot <c>MemberName</c> (e.g. <c>".Building"</c>)
+		/// collapses to a single root-level segment — the flat behaviour it had before nested grouping.
 		/// </summary>
-		static string[] SplitMemberPath(string memberName)
-			=> memberName.Split(_pathSeparators, StringSplitOptions.RemoveEmptyEntries);
+		static string[] GetMemberPath(ColumnDescriptor column)
+		{
+			// The same rule as in GetMemberAccessExpression: a dot in the name of an explicit interface
+			// implementation or of a dynamic column does not separate members.
+			return column.MemberAccessor.IsComplex && !column.MemberInfo.IsDynamicColumnProperty
+				? column.MemberName.Split(_pathSeparators, StringSplitOptions.RemoveEmptyEntries)
+				: [column.MemberName];
+		}
 
 		/// <summary>
 		/// Build the member-binding list for a <see cref="SqlGenericConstructorExpression"/> from the
