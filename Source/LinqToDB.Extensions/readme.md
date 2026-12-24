@@ -107,6 +107,12 @@ public class Startup
 }
 ```
 
+Query text, execution time and record count are logged at `Information`. To log them at another level, pass it to `UseDefaultLogging` or `UseLoggerFactory`:
+
+```C#
+.UseDefaultLogging(provider, LogLevel.Debug)
+```
+
 > [!TIP]  
 > There's plenty of other configuration options available, if you are familiar with `LINQ To DB` already, you can convert your existing application over to use the new `DataOptions` class as every configuration method is supported
 >
