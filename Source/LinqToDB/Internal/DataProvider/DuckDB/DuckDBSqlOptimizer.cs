@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Numerics;
 
@@ -23,7 +24,7 @@ namespace LinqToDB.Internal.DataProvider.DuckDB
 		{
 			statement = base.FinalizeStatement(statement, context, dataOptions, mappingSchema);
 
-			statement = MoveOuterReferencesOutOfJoinConditions(statement);
+			statement = MoveOuterReferencesIntoDerivedTables(statement);
 
 			statement = TuneParameters(statement);
 			statement = CastTimestampValuesOfBetween(statement, mappingSchema);
@@ -32,11 +33,10 @@ namespace LinqToDB.Internal.DataProvider.DuckDB
 		}
 
 		/// <summary>
-		/// DuckDB refuses a LEFT JOIN inside a correlated query when its ON condition reads an outer column
-		/// ("Non-inner join on correlated columns not supported"), but runs the query once that part of the condition
-		/// filters a derived table over the joined source.
+		/// DuckDB refuses an outer column in the ON condition of a LEFT JOIN and in a window function, but runs the query
+		/// once a derived table reads that column.
 		/// </summary>
-		static SqlStatement MoveOuterReferencesOutOfJoinConditions(SqlStatement statement)
+		static SqlStatement MoveOuterReferencesIntoDerivedTables(SqlStatement statement)
 		{
 			var changed = false;
 
@@ -47,7 +47,9 @@ namespace LinqToDB.Internal.DataProvider.DuckDB
 				if (e is SelectQuery query && !ReferenceEquals(query, statement.SelectQuery))
 				{
 					foreach (var join in QueryHelper.EnumerateJoins(query).ToList())
-						changed |= MoveOuterReferences(query, join);
+						changed |= MoveJoinOuterReferences(query, join);
+
+					changed |= MoveWindowOuterReferences(query);
 				}
 
 				return true;
@@ -59,7 +61,12 @@ namespace LinqToDB.Internal.DataProvider.DuckDB
 			return statement;
 		}
 
-		static bool MoveOuterReferences(SelectQuery query, SqlJoinedTable join)
+		/// <summary>
+		/// DuckDB refuses a LEFT JOIN inside a correlated query when its ON condition reads an outer column
+		/// ("Non-inner join on correlated columns not supported"), but runs the query once that part of the condition
+		/// filters a derived table over the joined source.
+		/// </summary>
+		static bool MoveJoinOuterReferences(SelectQuery query, SqlJoinedTable join)
 		{
 			// Only nested INNER joins are admitted: before a nested RIGHT / FULL join the filter would NULL-extend the rows it
 			// rejects instead of removing them. No probe produced another nested join kind on a joined side; one keeps DuckDB's refusal.
@@ -119,6 +126,133 @@ namespace LinqToDB.Internal.DataProvider.DuckDB
 			join.Table.Source = subQuery;
 
 			return true;
+		}
+
+		/// <summary>
+		/// DuckDB refuses a window function that reads an outer column ("window expression is not supported here"), but runs
+		/// the query once its sources and filter move into a derived table that also projects that column for the window.
+		/// </summary>
+		static bool MoveWindowOuterReferences(SelectQuery query)
+		{
+			var mover   = new WindowOuterReferenceMover(query);
+			var columns = query.Select.Columns.ConvertAll(column => (ISqlExpression)mover.Visit(column.Expression));
+			var orderBy = query.OrderBy.Items.ConvertAll(item => (ISqlExpression)mover.Visit(item.Expression));
+
+			if (mover.SubQuery is not { } subQuery)
+				return false;
+
+			// The moved column would have to become a key, which adds subtotals to ROLLUP, CUBE and GROUPING SETS, and drops the one
+			// row of an aggregate without GROUP BY over an empty input. Such a query keeps DuckDB's own error.
+			if (query.GroupBy.IsEmpty ? mover.HasAggregate : query.GroupBy.GroupingType != GroupingType.Default)
+				return false;
+
+			for (var i = 0; i < columns.Count; i++)
+				query.Select.Columns[i].Expression = columns[i];
+
+			for (var i = 0; i < orderBy.Count; i++)
+				query.OrderBy.Items[i].Expression = orderBy[i];
+
+			// An outer column has one value for all rows of the query, so grouping by it too keeps the groups.
+			if (!query.GroupBy.IsEmpty)
+				query.GroupBy.Items.AddRange(subQuery.Select.Columns);
+
+			subQuery.From.Tables.AddRange(query.From.Tables);
+			query.From.Tables.Clear();
+			query.From.Tables.Add(new SqlTableSource(subQuery, null));
+
+			subQuery.Where.SearchCondition = query.Where.SearchCondition;
+			query.Where.SearchCondition    = new SqlSearchCondition();
+
+			return true;
+		}
+
+		/// <summary>
+		/// Points the windows of a query at columns of <see cref="SubQuery"/> that project the outer columns they read.
+		/// Expressions are rebuilt, not changed in place, since one may be shared with another query.
+		/// </summary>
+		sealed class WindowOuterReferenceMover(SelectQuery query) : QueryElementVisitor(VisitMode.Transform)
+		{
+			List<ISqlTableSource>? _sources;
+			bool                   _inWindow;
+
+			public SelectQuery? SubQuery     { get; private set; }
+			public bool         HasAggregate { get; private set; }
+
+			[return: NotNullIfNotNull(nameof(element))]
+			public override IQueryElement? Visit(IQueryElement? element)
+			{
+				switch (element)
+				{
+					// DuckDB runs a window whose outer column sits in a nested subquery or in an aggregate of the query.
+					case SelectQuery:
+						return element;
+
+					case ISqlExpression when IsAggregate(element):
+					{
+						HasAggregate = true;
+
+						return _inWindow ? element : base.Visit(element);
+					}
+
+					// A grouping key is no outer column for DuckDB, and the query stops grouping by it once it is moved.
+					case SqlField or SqlCteTableField or SqlColumn when _inWindow && IsOuter(element) && !IsGroupingKey((ISqlExpression)element):
+						SubQuery ??= new SelectQuery { DoNotRemove = true };
+
+						return SubQuery.Select.AddColumn((ISqlExpression)element);
+
+					case ISqlExpression when !_inWindow && IsWindow(element):
+					{
+						_inWindow = true;
+
+						var newElement = base.Visit(element);
+
+						_inWindow = false;
+
+						return newElement;
+					}
+				}
+
+				return base.Visit(element);
+			}
+
+			// The flag alone does not make a window: StdDev, Corr, Median and others carry it without OVER too.
+			static bool IsWindow(IQueryElement element)
+			{
+				return element switch
+				{
+					SqlExtendedFunction function   => function.IsWindowFunction,
+					SqlExpression       expression => expression.IsWindowFunction && expression.Expr.Contains("OVER", StringComparison.OrdinalIgnoreCase),
+					_                              => false,
+				};
+			}
+
+			static bool IsAggregate(IQueryElement element)
+			{
+				return !IsWindow(element) && (QueryHelper.IsAggregationFunction(element) || QueryHelper.IsWindowFunction(element));
+			}
+
+			bool IsOuter(IQueryElement reference)
+			{
+				var source = reference switch
+				{
+					SqlField         field      => field.Table,
+					SqlCteTableField tableField => tableField.Table,
+					SqlColumn        column     => column.Parent,
+					_                           => null,
+				};
+
+				if (source == null)
+					return false;
+
+				_sources ??= QueryHelper.EnumerateAccessibleSources(query).ToList();
+
+				return !_sources.Contains(source, QueryElement.ReferenceComparer);
+			}
+
+			bool IsGroupingKey(ISqlExpression reference)
+			{
+				return query.GroupBy.EnumItems().Any(item => QueryHelper.UnwrapNullablity(item).Equals(reference));
+			}
 		}
 
 		// DuckDB types a parameter value of BETWEEN by a date bound beside it, dropping its time, and binds a parameter its uses
