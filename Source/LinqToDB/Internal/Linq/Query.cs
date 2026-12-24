@@ -1,12 +1,14 @@
 ﻿using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Data;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq.Expressions;
 using System.Threading;
 using System.Threading.Tasks;
 
 using LinqToDB.Data;
+using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Expressions;
 using LinqToDB.Internal.Expressions.ExpressionVisitors;
 using LinqToDB.Internal.Linq.Builder;
@@ -23,12 +25,12 @@ namespace LinqToDB.Internal.Linq
 		internal Func<IDataContext,IQueryExpressions,SqlCommandExecutionContext?,object?>                         GetElement      = null!;
 		internal Func<IDataContext,IQueryExpressions,SqlCommandExecutionContext?,CancellationToken,Task<object?>> GetElementAsync = null!;
 
-		// Eager-aware element selection (First/Single/…), set only by FirstSingleBuilder. Unlike GetElement, these route
+		// Eager-aware element selection (First/Single/…, and the one row of a scalar select). Unlike GetElement, these route
 		// through the combined eager engine (Query<T>.GetEagerEnumerable — one multi-result-set command when eligible,
 		// else the sequential harvesters + base enumerable) and take the single element, so First/Single batch their
 		// eager children the same way ToList()/foreach do. When set, the element execution paths use these INSTEAD of
 		// GetElement and skip the InitHarvesters pre-init (GetEagerEnumerable runs the harvesters itself). Null for
-		// scalar / ExecuteElement / non-query queries, which keep the pre-inited-harvesters GetElement path.
+		// aggregate / ExecuteElement / non-query queries, which keep the pre-inited-harvesters GetElement path.
 		internal Func<IDataContext,IQueryExpressions,object?[]?,object?>?                         GetEagerElement;
 		internal Func<IDataContext,IQueryExpressions,object?[]?,CancellationToken,Task<object?>>? GetEagerElementAsync;
 
@@ -50,6 +52,7 @@ namespace LinqToDB.Internal.Linq
 			SqlOptimizer     = dataContext.GetSqlOptimizer(dataContext.Options);
 			SqlProviderFlags = dataContext.SqlProviderFlags;
 			DataOptions      = dataContext.Options;
+			ConfigurationID  = dataContext.ConfigurationID;
 		}
 
 		#endregion
@@ -64,8 +67,20 @@ namespace LinqToDB.Internal.Linq
 		internal readonly ISqlOptimizer    SqlOptimizer;
 		internal readonly SqlProviderFlags SqlProviderFlags;
 		internal readonly DataOptions      DataOptions;
+		/// <summary>
+		/// Configuration ID of the context the query was built for.
+		/// </summary>
+		internal readonly int              ConfigurationID;
 
 		protected internal bool Compare(IDataContext dataContext, IQueryExpressions expressions, [NotNullWhen(true)] out IQueryExpressions? matchedQueryExpressions)
+		{
+			var dynamicAccessorResults = new QueryCacheCompareInfo.DynamicAccessorResults(memoize: false);
+
+			return Compare(dataContext, expressions, ref dynamicAccessorResults, out matchedQueryExpressions);
+		}
+
+		/// <param name="dynamicAccessorResults">The dynamic accessors already evaluated in the lookup this comparison is part of.</param>
+		internal bool Compare(IDataContext dataContext, IQueryExpressions expressions, ref QueryCacheCompareInfo.DynamicAccessorResults dynamicAccessorResults, [NotNullWhen(true)] out IQueryExpressions? matchedQueryExpressions)
 		{
 			matchedQueryExpressions = null;
 
@@ -77,16 +92,30 @@ namespace LinqToDB.Internal.Linq
 			if (!result)
 				return false;
 
-			var runtimeExpressions = new RuntimeExpressionsContainer(expressions.MainExpression);
+			return Revalidate(dataContext, expressions.MainExpression, compiledParameters: null, ref dynamicAccessorResults, out matchedQueryExpressions);
+		}
+
+		/// <summary>
+		/// The part of <see cref="Compare(IDataContext, IQueryExpressions, out IQueryExpressions)"/> that does not follow
+		/// from the main expression: re-evaluates the dynamic expression accessors for <paramref name="dataContext"/> and
+		/// runs the value comparisons. On success returns the expressions to run the query with.
+		/// </summary>
+		/// <param name="compiledParameters">Arguments of a compiled query; <see langword="null"/> otherwise.</param>
+		/// <param name="dynamicAccessorResults">The dynamic accessors already evaluated in the lookup this check is part of.</param>
+		internal bool Revalidate(IDataContext dataContext, Expression mainExpression, object?[]? compiledParameters, ref QueryCacheCompareInfo.DynamicAccessorResults dynamicAccessorResults, [NotNullWhen(true)] out IQueryExpressions? matchedQueryExpressions)
+		{
+			bool result;
+
+			var runtimeExpressions = new RuntimeExpressionsContainer(mainExpression);
 			matchedQueryExpressions = runtimeExpressions;
 
-			if (CompareInfo.DynamicAccessors != null)
+			if (CompareInfo!.DynamicAccessors != null)
 			{
 				List<(int, Expression)>? testedExpressions = null;
 
 				foreach (var da in CompareInfo.DynamicAccessors)
 				{
-					var current = da.AccessorFunc(dataContext, da.MappingSchema);
+					var current = dynamicAccessorResults.Get(dataContext, da);
 					result = da.Used.EqualsTo(current);
 					if (!result)
 						return false;
@@ -104,15 +133,40 @@ namespace LinqToDB.Internal.Linq
 				}
 			}
 
-			if (CompareInfo.ComparisionFunctions != null)
-			{
-				foreach (var (main, other) in CompareInfo.ComparisionFunctions)
-				{
-					var value1 = main(matchedQueryExpressions, dataContext, null);
-					var value2 = other(matchedQueryExpressions, dataContext, null);
-					result = ExpressionEqualityComparer.CompareValues(value1, value2);
+			return ValuesMatch(dataContext, matchedQueryExpressions, compiledParameters);
+		}
 
-					if (!result)
+		/// <summary>
+		/// Runs the value comparisons and checks the <see cref="SqlQueryDependentAttribute"/> values: the part of
+		/// <see cref="Revalidate"/> that does not re-evaluate the dynamic expression accessors.
+		/// </summary>
+		/// <param name="compiledParameters">Arguments of a compiled query; <see langword="null"/> otherwise.</param>
+		internal bool ValuesMatch(IDataContext dataContext, IQueryExpressions expressions, object?[]? compiledParameters)
+		{
+			if (CompareInfo?.ComparisionFunctions != null)
+			{
+				foreach (var compare in CompareInfo.ComparisionFunctions)
+				{
+					if (!compare(expressions, dataContext, compiledParameters))
+						return false;
+				}
+			}
+
+			return DependentValuesMatch(dataContext, expressions, compiledParameters);
+		}
+
+		/// <summary>
+		/// Checks that the <see cref="SqlQueryDependentAttribute"/> arguments the main expression does not compare still have
+		/// the values the query was built for.
+		/// </summary>
+		/// <param name="compiledParameters">Arguments of a compiled query; <see langword="null"/> otherwise.</param>
+		internal bool DependentValuesMatch(IDataContext dataContext, IQueryExpressions expressions, object?[]? compiledParameters)
+		{
+			if (CompareInfo?.DependentValueChecks != null)
+			{
+				foreach (var check in CompareInfo.DependentValueChecks)
+				{
+					if (!check.Attribute.ObjectsEqual(check.Value, check.Current(expressions, dataContext, compiledParameters)))
 						return false;
 				}
 			}
@@ -182,6 +236,30 @@ namespace LinqToDB.Internal.Linq
 		// eager-load children can be assembled into one multi-result-set command.
 		internal Harvester[]? HarvestersArray => _harvesters;
 
+		// Set for a QueryBatch query: the call itself is the opt-in that LinqOptions.UseCombinedCommands otherwise
+		// stands for, except where the provider's support depends on the connection string (QueryRunner.CanCombineQueryBatch).
+		internal bool CombinedCommandsRequested { get; set; }
+
+		// Set for a query with an InsertWithOutputQuery call: a QueryBatch that fails after its statement ran stays pending, and
+		// without a transaction a retry would insert again.
+		internal bool HasInsertOutputQuery { get; set; }
+
+		// Query hints belong to one command, and a batch chooses its statements when it is built, before it can see them.
+		// The element entry points call this before the load transaction and the collections, which run before the row.
+		internal void ThrowIfQueryBatchHasQueryHints(IDataContext dataContext)
+		{
+			if (CombinedCommandsRequested && (dataContext.QueryHints.Count > 0 || dataContext.NextQueryHints.Count > 0))
+				throw new LinqToDBException(ErrorHelper.Error_QueryHints_In_QueryBatch);
+		}
+
+		// A batch sends its parts together, so a token cancelled before the call sends none of them. Other queries keep
+		// leaving the token to the provider.
+		internal void ThrowIfQueryBatchIsCancelled(CancellationToken cancellationToken)
+		{
+			if (CombinedCommandsRequested)
+				cancellationToken.ThrowIfCancellationRequested();
+		}
+
 		internal SqlCommandExecutionContext? InitHarvesters(IDataContext dc, IQueryExpressions expressions, object?[]? ps)
 		{
 			// A query with no harvesters still needs a context when it carries compiled-query parameters (ps != null), so the
@@ -219,10 +297,15 @@ namespace LinqToDB.Internal.Linq
 			if (dc == null)
 				return null;
 
-			if (dataContext is DataContext ctx)
-				return new LoadTransaction(ctx.BeginTransaction(dc.DataProvider.SqlProviderFlags.DefaultMultiQueryIsolationLevel));
+			if (!dataContext.Options.LinqOptions.UseEagerLoadingTransaction)
+				return LoadTransaction.WithoutTransaction;
 
-			return new LoadTransaction(dc.BeginTransaction(dc.DataProvider.SqlProviderFlags.DefaultMultiQueryIsolationLevel));
+			var isolationLevel = GetLoadIsolationLevel(dataContext, dc);
+
+			if (dataContext is DataContext ctx)
+				return new LoadTransaction(ctx.BeginTransaction(isolationLevel));
+
+			return new LoadTransaction(dc.BeginTransaction(isolationLevel));
 		}
 
 		internal async Task<LoadTransaction?> StartLoadTransactionAsync(IDataContext dataContext, CancellationToken cancellationToken)
@@ -232,28 +315,47 @@ namespace LinqToDB.Internal.Linq
 			if (dc == null)
 				return null;
 
+			if (!dataContext.Options.LinqOptions.UseEagerLoadingTransaction)
+				return LoadTransaction.WithoutTransaction;
+
+			var isolationLevel = GetLoadIsolationLevel(dataContext, dc);
+
 			if (dataContext is DataContext ctx)
 				return new LoadTransaction(
-					await ctx.BeginTransactionAsync(dc.DataProvider.SqlProviderFlags.DefaultMultiQueryIsolationLevel, cancellationToken)
+					await ctx.BeginTransactionAsync(isolationLevel, cancellationToken)
 						.ConfigureAwait(false));
 
 			return new LoadTransaction(
-				await dc.BeginTransactionAsync(dc.DataProvider.SqlProviderFlags.DefaultMultiQueryIsolationLevel, cancellationToken)
+				await dc.BeginTransactionAsync(isolationLevel, cancellationToken)
 					.ConfigureAwait(false));
+		}
+
+		static IsolationLevel GetLoadIsolationLevel(IDataContext dataContext, DataConnection dc)
+		{
+			return dataContext.Options.LinqOptions.EagerLoadingIsolationLevel
+				?? dc.DataProvider.SqlProviderFlags.DefaultMultiQueryIsolationLevel;
 		}
 
 		/// <summary>
 		/// The implicit transaction that keeps the reads of an eager-loading query consistent. It covers the reads only: an
 		/// enumeration buffers the main rows and commits it with <see cref="Complete"/> before returning the first one, so the
 		/// caller's code never runs inside a transaction it did not open. Disposing it uncommitted rolls it back.
+		/// With <see cref="LinqOptions.UseEagerLoadingTransaction"/> off, <see cref="WithoutTransaction"/> stands for it: the
+		/// main rows are buffered the same way, with no transaction around the reads.
 		/// </summary>
 		internal sealed class LoadTransaction : IDisposable, IAsyncDisposable
 		{
-			readonly object _transaction;
+			public static readonly LoadTransaction WithoutTransaction = new();
+
+			readonly object? _transaction;
 
 			// Once committed or disposed, the connection's current transaction may be another one, and disposing ours
 			// again would dispose it.
 			bool _released;
+
+			LoadTransaction()
+			{
+			}
 
 			public LoadTransaction(DataContextTransaction transaction)
 			{
@@ -267,7 +369,7 @@ namespace LinqToDB.Internal.Linq
 
 			public void Complete()
 			{
-				if (_released)
+				if (_released || _transaction == null)
 					return;
 
 				if (_transaction is DataContextTransaction contextTransaction)
@@ -280,7 +382,7 @@ namespace LinqToDB.Internal.Linq
 
 			public async Task CompleteAsync(CancellationToken cancellationToken)
 			{
-				if (_released)
+				if (_released || _transaction == null)
 					return;
 
 				if (_transaction is DataContextTransaction contextTransaction)
@@ -293,7 +395,7 @@ namespace LinqToDB.Internal.Linq
 
 			public void Dispose()
 			{
-				if (_released)
+				if (_released || _transaction == null)
 					return;
 
 				_released = true;
@@ -302,7 +404,7 @@ namespace LinqToDB.Internal.Linq
 
 			public ValueTask DisposeAsync()
 			{
-				if (_released)
+				if (_released || _transaction == null)
 					return default;
 
 				_released = true;
@@ -312,10 +414,22 @@ namespace LinqToDB.Internal.Linq
 
 		DataConnection? GetTransactionOwner(IDataContext dataContext)
 		{
-			// Do not start implicit transaction if there is no harvesters
+			// Do not start implicit transaction if there is no harvesters, except for a QueryBatch that inserts: a failed run
+			// stays pending, and the transaction rolls the insert back so that a retry does not repeat it.
 			//
-			if (!IsAnyHarvesters())
+			if (!IsAnyHarvesters() && !(CombinedCommandsRequested && HasInsertOutputQuery))
 				return null;
+
+			// An explicit query batch with a stream part reads it while the caller's code runs (a callback, or a handle after
+			// Execute), which a transaction this query opened must never span; the caller opens one for a single snapshot.
+			if (_harvesters != null)
+			{
+				foreach (var harvester in _harvesters)
+				{
+					if (harvester is IStreamHarvester)
+						return null;
+				}
+			}
 
 			var dc = dataContext switch
 			{

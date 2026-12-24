@@ -1,7 +1,6 @@
 # LINQ to DB
 
 [![Discord](https://img.shields.io/discord/1089930409577545948?label=discord)](https://discord.gg/PcV6pTXt4s) [![NuGet Version](https://img.shields.io/nuget/vpre/linq2db)](https://www.nuget.org/profiles/LinqToDB) [![License](https://img.shields.io/github/license/linq2db/linq2db)](https://github.com/linq2db/linq2db/blob/master/MIT-LICENSE.txt)
- [!["good first issue" tasks](https://img.shields.io/github/issues/linq2db/linq2db/good%20first%20issue.svg)](https://github.com/linq2db/linq2db/issues?q=is%3Aopen+is%3Aissue+label%3A%22good+first+issue%22)
 
 [![Master branch build](https://img.shields.io/azure-devops/build/linq2db/linq2db/5/master?label=build%20(master))](https://dev.azure.com/linq2db/linq2db/_build?definitionId=5&_a=summary) [![Latest build](https://img.shields.io/azure-devops/build/linq2db/linq2db/5?label=build%20(latest))](https://dev.azure.com/linq2db/linq2db/_build?definitionId=5&_a=summary)
 
@@ -20,11 +19,11 @@ Development version nugets [feeds](https://dev.azure.com/linq2db/linq2db/_artifa
 ## Standout Features
 
 - Rich Querying API:
-  - [Explicit Join Syntax](https://linq2db.github.io/articles/sql/join-operators.html) (In addition to standard LINQ join syntax)
-  - [CTE Support](https://linq2db.github.io/articles/sql/cte.html)
-  - [Bulk Copy/Insert](https://linq2db.github.io/articles/sql/bulk-copy.html)
-  - [Window/Analytic Functions](https://linq2db.github.io/articles/sql/window-functions-%28analytic-functions%29.html)
-  - [Merge API](https://linq2db.github.io/articles/sql/merge/merge-api-description.html)
+  - [Explicit Join Syntax](https://linq2db.github.io/documentation/sql/join-operators.html) (In addition to standard LINQ join syntax)
+  - [CTE Support](https://linq2db.github.io/documentation/sql/cte.html)
+  - [Bulk Copy/Insert](https://linq2db.github.io/documentation/sql/bulk-copy.html)
+  - [Window/Analytic Functions](https://linq2db.github.io/documentation/sql/window-functions-%28analytic-functions%29.html)
+  - [Merge API](https://linq2db.github.io/documentation/sql/merge/merge-api-description.html)
 - Extensibility:
   - [Ability to Map Custom SQL to Static Functions](https://github.com/linq2db/linq2db/tree/master/Source/LinqToDB/Sql/)
 
@@ -34,7 +33,7 @@ See [Github.io documentation](https://linq2db.github.io/index.html) for more det
 
 Code examples and demos can be found [here](https://github.com/linq2db/examples) or in [tests](https://github.com/linq2db/linq2db/tree/master/Tests/Linq).
 
-[Release notes](https://github.com/linq2db/linq2db/wiki/Releases-and-Roadmap) page.
+[Release notes](https://linq2db.github.io/documentation/release-notes/index.html) page.
 
 ### Related Linq To DB and 3rd-party projects
 
@@ -148,7 +147,7 @@ DataConnection.DefaultSettings = new MySettings();
 
 ### Use with ASP.NET Core and Dependency Injection
 
-See [article](https://linq2db.github.io/articles/get-started/asp-dotnet-core/index.html).
+See [article](https://linq2db.github.io/documentation/get-started/asp-dotnet-core/index.html).
 
 ## Define **POCO** class
 
@@ -307,7 +306,7 @@ public static List<Product> GetProducts()
 }
 ```
 
-Make sure you **always** wrap your `DataConnection` class (in our case `DbNorthwind`) in a `using` statement. This is required for proper resource management, like releasing the database connections back into the pool ([more details](https://linq2db.github.io/articles/general/managing-data-connection.html)).
+Make sure you **always** wrap your `DataConnection` class (in our case `DbNorthwind`) in a `using` statement. This is required for proper resource management, like releasing the database connections back into the pool ([more details](https://linq2db.github.io/documentation/general/managing-data-connection.html)).
 
 ## Queries
 
@@ -417,7 +416,7 @@ select new Product
 };
 ```
 
-[More samples are here](https://linq2db.github.io/articles/sql/join-operators.html)
+[More samples are here](https://linq2db.github.io/documentation/sql/join-operators.html)
 
 ### Creating your POCOs
 
@@ -568,7 +567,7 @@ db.Product
 
 ### Bulk Copy
 
-Bulk copy feature supports the transfer of large amounts of data into a table from another data source. For more details read this [article](https://linq2db.github.io/articles/sql/bulk-copy.html).
+Bulk copy feature supports the transfer of large amounts of data into a table from another data source. For more details read this [article](https://linq2db.github.io/documentation/sql/bulk-copy.html).
 
 ```c#
 using LinqToDB.Data;
@@ -668,11 +667,11 @@ public class DbNorthwind : LinqToDB.Data.DataConnection
 
 ### Merge
 
-[Here](https://linq2db.github.io/articles/sql/merge/merge-api.html) you can read about SQL MERGE support.
+[Here](https://linq2db.github.io/documentation/sql/merge/merge-api.html) you can read about SQL MERGE support.
 
 ### Window (Analytic) Functions
 
-[Here](https://linq2db.github.io/articles/sql/window-functions-%28analytic-functions%29.html) you can read about Window (Analytic) Functions support.
+[Here](https://linq2db.github.io/documentation/sql/window-functions-%28analytic-functions%29.html) you can read about Window (Analytic) Functions support.
 
 ## MiniProfiler
 
@@ -757,7 +756,11 @@ let getPerson (db: IDataContext) (id: int) =
 
 ## More
 
-Still have questions left? Check out our [documentation site](https://linq2db.github.io) and [FAQ](https://linq2db.github.io/articles/faq.html)
+Still have questions left? Check out our [documentation site](https://linq2db.github.io) and [FAQ](https://linq2db.github.io/documentation/faq.html)
+
+## Contributing
+
+Bug reports, fixes and features are welcome. See [CONTRIBUTING.md](https://github.com/linq2db/linq2db/blob/master/CONTRIBUTING.md) for building, testing and the pull request process. Authors without write access to the repository: read *Pull requests from outside contributors* there before opening a pull request — the description has to show that you understand the problem and have verified the change, and has to state any AI assistance.
 
 ### Supported by
 [![JetBrains logo.](https://resources.jetbrains.com/storage/products/company/brand/logos/jetbrains.svg)](https://jb.gg/OpenSource)

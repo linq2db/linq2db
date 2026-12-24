@@ -52,10 +52,12 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			using var snapshot = builder.CreateSnapshot();
 
-			var collectionResult = builder.TryBuildSequence(collectionInfo);
+			var collectionResult = builder.TryBuildJoinedSequence(collectionInfo, out var collectionOrderBy);
 
 			if (collectionResult.BuildContext == null)
 				return collectionResult;
+
+			builder.AppendJoinedOrderBy(collectionOrderBy, joinedFirst: collectionInfo.JoinType is JoinType.Right);
 
 			var originalCollection = collectionResult.BuildContext;
 
@@ -94,7 +96,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				_ => joinType,
 			};
 
-			var expanded = builder.BuildExtractExpression(collection, new ContextRefExpression(collection.ElementType, collection));
+			var expanded = builder.BuildExtractExpression(collection, new ContextRefExpression(collection.ElementType, collection), BuildFlags.ForJoinedProjection);
 
 			collection = new SubQueryContext(collection);
 
@@ -143,7 +145,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				join.JoinedTable.SqlQueryExtensions = jhc.Extensions;
 			}
 
-			if (buildInfo.Parent == null && !builder.IsSupportedSubquery(sequence, collection, out var errorMessage))
+			if (buildInfo.Parent == null && !builder.IsSupportedSubquery(sequence, collection, loadedSeparately: false, out var errorMessage))
 			{
 				collection.Detach();
 				return BuildSequenceResult.Error(methodCall, errorMessage);

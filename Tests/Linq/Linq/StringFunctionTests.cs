@@ -6,6 +6,8 @@ using System.Data.Linq.SqlClient;
 using System.Data;
 #endif
 
+using System.Data.Odbc;
+using System.Data.OleDb;
 using System.Linq;
 using System.Linq.Dynamic.Core;
 
@@ -346,6 +348,20 @@ namespace Tests.Linq
 				};
 
 			AssertQuery(query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6227")]
+		// SQL Server: Length rendered LEN(x + N'.') - 1 and the nvarchar marker truncated a VarChar over 4000; fixed; SQLite is the control
+		public void LengthOfLongVarCharColumn([IncludeDataSources(true, TestProvName.AllSqlServer2022, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[] { new LongVarCharRow { Id = 1, Notes = new string('a', 6000) } });
+
+			var length = table
+				.Select(t => Sql.AsSql(t.Notes.Length))
+				.Single();
+
+			length.ShouldBe(6000);
 		}
 
 		[Test]
@@ -1271,6 +1287,27 @@ namespace Tests.Linq
 				.ShouldBe(6000);
 		}
 
+		[ActiveIssue(6238, Configuration = TestProvName.AllSqlServer2022, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[6000, 6000]{1}but was",
+			Details = "REPLICATE over N'b' returns non-MAX nvarchar, cutting PadRight / Sql.PadLeft at 4000; measured on SQL Server 2022")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6238")]
+		// SQL Server: REPLICATE over N'b' returns a non-MAX nvarchar, cutting PadRight and Sql.PadLeft at 4000; SQLite is the control
+		public void PadRightAndSqlPadLeftPast4000BesideVarChar([IncludeDataSources(true, TestProvName.AllSqlServer2022, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[] { new ShortVarCharRow { Id = 1, V4 = "", V50 = "abc" } });
+
+			var result = table
+				.Select(t => new
+				{
+					PadRight = Sql.AsSql(t.V50.PadRight(6000, 'b')),
+					PadLeft  = Sql.AsSql(Sql.PadLeft(t.V50, 6000, 'b')),
+				})
+				.Single();
+
+			new[] { result.PadRight.Length, result.PadLeft!.Length }
+				.ShouldBe([6000, 6000]);
+		}
+
 		sealed class PrefixConverter() : ValueConverter<string?, string?>(v => v == null ? null : "x:" + v, v => v == null ? null : v.Substring(2), true);
 
 		[Table]
@@ -1502,6 +1539,88 @@ namespace Tests.Linq
 			Assert.That(q.ToList().First().ID, Is.EqualTo(2));
 		}
 
+		[Table]
+		sealed class TextValueRow
+		{
+			[PrimaryKey] public int     Id    { get; set; }
+			[Column]     public string? Value { get; set; }
+		}
+
+		[ActiveIssue(6403, Configurations = [TestProvName.AllPostgreSQL, TestProvName.AllDuckDB, TestProvName.AllSybase], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[-1, -1, -1]{1}but was",
+			Details = "IndexOf(value, startIndex) adds the start offset to a miss and reports 0 instead of -1; measured on PostgreSQL 18, DuckDB and Sybase.Managed")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6403")]
+		// PostgreSQL, DuckDB, Sybase: IndexOf(value, start) adds the start offset to a miss; SQL Server 2022 is the control, SQLite lacks the 3-argument CharIndex
+		public void IndexOfWithStartIndexNotFound([IncludeDataSources(true, TestProvName.AllPostgreSQL, TestProvName.AllDuckDB, TestProvName.AllSybase, TestProvName.AllSqlServer2022)] string context)
+		{
+			var start = 1;
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[]
+			{
+				new TextValueRow { Id = 1, Value = "abcabc" },
+				new TextValueRow { Id = 2, Value = "xyz" },
+				new TextValueRow { Id = 3, Value = "abcd" },
+			});
+
+			var result = table
+				.OrderBy(t => t.Id)
+				.Select(t => new
+				{
+					Missing   = Sql.AsSql(t.Value!.IndexOf("q", 1)),
+					LastChar  = Sql.AsSql(t.Value!.IndexOf("d", 0)),
+					CharIndex = Sql.AsSql(Sql.CharIndex("q", t.Value, 2)),
+				})
+				.ToArray();
+
+			var found = table
+				.Count(t => t.Value!.IndexOf("q", start) >= 0);
+
+			using (Assert.EnterMultipleScope())
+			{
+				result
+					.Select(r => r.Missing)
+					.ShouldBe([-1, -1, -1]);
+				result
+					.Select(r => r.LastChar)
+					.ShouldBe([-1, -1, 3]);
+				result
+					.Select(r => r.CharIndex)
+					.ShouldBe([0, 0, 0]);
+				found.ShouldBe(0);
+			}
+		}
+
+		[ActiveIssue(6412, Configurations = [TestProvName.AllSQLite, TestProvName.AllDuckDB], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[0, 0, null]{1}but was",
+			Details = "INSTR(s, '') / Position('' in s) return 1 for an empty substring where the client returns 0; measured on SQLite MS/Classic and DuckDB")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6412")]
+		// SQLite and DuckDB: INSTR(s, '') and Position('' in s) return 1 for an empty substring, the client returns 0; SQL Server 2022 is the control
+		public void CharIndexEmptySubstring([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB, TestProvName.AllSqlServer2022)] string context)
+		{
+			var value = "";
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[]
+			{
+				new TextValueRow { Id = 1, Value = "test" },
+				new TextValueRow { Id = 2, Value = "abc" },
+				new TextValueRow { Id = 3, Value = null },
+			});
+
+			var positions = table
+				.OrderBy(t => t.Id)
+				.Select(t => Sql.AsSql(Sql.CharIndex(value, t.Value)))
+				.ToArray();
+
+			var matching = table
+				.Count(t => Sql.CharIndex(value, t.Value) > 0);
+
+			using (Assert.EnterMultipleScope())
+			{
+				positions.ShouldBe([0, 0, null]);
+				matching.ShouldBe(0);
+			}
+		}
+
 		// Seven families answer an empty result set; SQLite has no CharIndex function at all and refuses outright.
 		// Oracle keeps no declaration - it has no CI leg, so nothing was harvested for it.
 		[ActiveIssue(ErrorTypeName = "System.InvalidOperationException", ErrorMessage = "Sequence contains no elements",
@@ -1547,28 +1666,48 @@ namespace Tests.Linq
 			Assert.That(q.ToList().First().ID, Is.EqualTo(1));
 		}
 
-		[Test]
+		[ActiveIssue(6426, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}0{1}but was",
+			Details = "LastIndexOf(value, startIndex) searches forward from startIndex and returns 8; measured on CI: Access LibRed, DuckDB, Firebird, Informix, MariaDB, MySql, Oracle, PostgreSQL, SQL Server, Sybase, YDB")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6426")]
 		public void LastIndexOf2([DataSources(
-			ProviderName.DB2, ProviderName.SqlCe,
-			TestProvName.AllNativeAccess, TestProvName.AllSapHana, TestProvName.AllSQLite)]
+			// no Reverse function (same exclusions as the Reverse test)
+			ProviderName.DB2,
+			ProviderName.SqlCe, TestProvName.AllNativeAccess, TestProvName.AllSapHana, TestProvName.AllSQLite)]
 			string context)
 		{
 			using var db = GetDataContext(context);
-			var q = from p in db.Person where p.ID == 1 select new { p.ID, FirstName = "123" + p.FirstName + "012345" };
-			q = q.Where(p => p.FirstName.LastIndexOf("123", 5) == 8);
-			Assert.That(q.ToList().First().ID, Is.EqualTo(1));
+
+			// "123John012345".LastIndexOf("123", 5) searches backwards from index 5 and finds the prefix at 0.
+			var query =
+				from p in db.Person
+				where p.ID == 1
+				select Sql.AsSql(("123" + p.FirstName + "012345").LastIndexOf("123", 5));
+
+			query
+				.Single()
+				.ShouldBe(0);
 		}
 
-		[Test]
+		[ActiveIssue(6426, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}0{1}but was",
+			Details = "LastIndexOf(value, startIndex, count) searches the count characters after startIndex and returns 8; measured on CI: Access LibRed, Firebird, Informix, MariaDB, Oracle, PostgreSQL, SQL Server, Sybase")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6426")]
 		public void LastIndexOf3([DataSources(
-			ProviderName.DB2, ProviderName.SqlCe,
-			TestProvName.AllNativeAccess, TestProvName.AllSapHana, TestProvName.AllSQLite)]
+			// no Reverse function (same exclusions as the Reverse test)
+			ProviderName.DB2,
+			ProviderName.SqlCe, TestProvName.AllNativeAccess, TestProvName.AllSapHana, TestProvName.AllSQLite)]
 			string context)
 		{
 			using var db = GetDataContext(context);
-			var q = from p in db.Person where p.ID == 1 select new { p.ID, FirstName = "123" + p.FirstName + "0123451234" };
-			q = q.Where(p => p.FirstName.LastIndexOf("123", 5, 6) == 8);
-			Assert.That(q.ToList().First().ID, Is.EqualTo(1));
+
+			// "123John0123451234".LastIndexOf("123", 5, 6) searches indexes 5..0 and finds the prefix at 0.
+			var query =
+				from p in db.Person
+				where p.ID == 1
+				select Sql.AsSql(("123" + p.FirstName + "0123451234").LastIndexOf("123", 5, 6));
+
+			query
+				.Single()
+				.ShouldBe(0);
 		}
 
 		[Test]
@@ -1625,6 +1764,32 @@ namespace Tests.Linq
 			using var db = GetDataContext(context);
 			var q = from p in db.Person where p.FirstName.Substring(1, 2) == "oh" && p.ID == 1 select p;
 			Assert.That(q.ToList().First().ID, Is.EqualTo(1));
+		}
+
+		[ActiveIssue(6262, Configuration = TestProvName.AllYdb, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be null but was",
+			Details = "Unicode::Substring treats a NULL length as 'to the end' and returns the string instead of NULL; measured on YDB (local and CI)")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6262")]
+		// YDB: Unicode::Substring reads a NULL length as 'to the end', so Substring and Left return the string; SQLite is the control
+		public void SubstringAndLeftWithNullLengthReturnNull([IncludeDataSources(true, TestProvName.AllYdb, TestProvName.AllSQLiteBase)] string context)
+		{
+			int? length = null;
+
+			using var db = GetDataContext(context);
+
+			var result = db.Person
+				.Where(p => p.ID == 1)
+				.Select(p => new
+				{
+					Substring = Sql.AsSql(Sql.Substring(p.FirstName, 1, length)),
+					Left      = Sql.AsSql(Sql.Left(p.FirstName, length)),
+				})
+				.Single();
+
+			using (Assert.EnterMultipleScope())
+			{
+				result.Substring.ShouldBeNull();
+				result.Left.ShouldBeNull();
+			}
 		}
 
 		[Test]
@@ -1691,6 +1856,52 @@ namespace Tests.Linq
 			_ = q.ToArray();
 		}
 
+		[ActiveIssue(6414,
+			Configurations = [TestProvName.AllSQLite, TestProvName.AllPostgreSQL, TestProvName.AllMySql, TestProvName.AllOracle, TestProvName.AllFirebird],
+			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[\"****mnop\", null]{1}but was",
+			Details = "AltStuff concatenates a NULL string as empty and returns \"****\"; measured on SQLite MS/Classic, PostgreSQL 18, MySqlConnector 8.0, Oracle 11 Managed and Firebird 5")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6414")]
+		// SQLite, PostgreSQL, MySQL, Oracle, Firebird: AltStuff concatenates a NULL string as empty; DuckDB has its own Stuff and is the control
+		public void StuffNullArgumentReturnsNull([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllPostgreSQL, TestProvName.AllMySql, TestProvName.AllOracle, TestProvName.AllFirebird, TestProvName.AllDuckDB)] string context)
+		{
+			string? replacement = null;
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[]
+			{
+				new TextValueRow { Id = 1, Value = "abcdefghijklmnop" },
+				new TextValueRow { Id = 2, Value = null },
+			});
+
+			var stuffed = table
+				.OrderBy(t => t.Id)
+				.Select(t => Sql.AsSql(Sql.Stuff(t.Value, 1, 12, "****")))
+				.ToArray();
+
+			var withNullReplacement = table
+				.OrderBy(t => t.Id)
+				.Select(t => Sql.AsSql(Sql.Stuff(t.Value, 1, 12, replacement)))
+				.ToArray();
+
+			var equalToReplacement = table
+				.Where(t => Sql.Stuff(t.Value, 1, 12, "****") == "****")
+				.Select(t => t.Id)
+				.ToArray();
+
+			var notNull = table
+				.Where(t => Sql.Stuff(t.Value, 1, 12, "****") != null)
+				.Select(t => t.Id)
+				.ToArray();
+
+			using (Assert.EnterMultipleScope())
+			{
+				stuffed.ShouldBe(["****mnop", null]);
+				withNullReplacement.ShouldBe([null, null]);
+				equalToReplacement.ShouldBeEmpty();
+				notNull.ShouldBe([1]);
+			}
+		}
+
 		[Test]
 		public void Insert([DataSources] string context)
 		{
@@ -1715,12 +1926,119 @@ namespace Tests.Linq
 			Assert.That(q.ToList().First().ID, Is.EqualTo(1));
 		}
 
+		[ActiveIssue(6261, Configuration = TestProvName.AllSqlServer, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[5999, 6000]{1}but was",
+			Details = "STUFF(..., N'') returns nvarchar(4000), cutting Remove over a 6000-char VarChar at 4000; measured on SQL Server 2022")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6261")]
+		// SQL Server: Remove renders STUFF with N'', which returns nvarchar(4000) and cuts a long VarChar; SQLite is the control
+		public void RemoveOfLongVarChar([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllSQLiteBase)] string context)
+		{
+			var suffix = "x";
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[] { new LongVarCharRow { Id = 1, Notes = new string('a', 6000) } });
+
+			var result = table
+				.Select(t => new
+				{
+					Removed  = Sql.AsSql(t.Notes.Remove(0, 1)),
+					Appended = Sql.AsSql(suffix + t.Notes.Remove(0, 1)),
+				})
+				.Single();
+
+			new[] { result.Removed.Length, result.Appended.Length }
+				.ShouldBe([5999, 6000]);
+		}
+
 		[Test]
 		public void Space([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 			var q = from p in db.Person where p.FirstName + Sql.Space(p.ID + 1) + "123" == "John  123" && p.ID == 1 select p;
 			Assert.That(q.ToList().First().ID, Is.EqualTo(1));
+		}
+
+		[Table]
+		sealed class ZeroPadRow
+		{
+			[PrimaryKey] public int  Id     { get; set; }
+			[Column]     public int? Number { get; set; }
+			[Column]     public int  Width  { get; set; }
+		}
+
+		[ActiveIssue(6405, Configuration = TestProvName.AllSQLite, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[\"00042\", \"00007\", null]{1}but was",
+			Details = "printf('%0@digitsd', ...) puts the width parameter inside the format literal and returns NULL; measured on SQLite.MS and SQLite.Classic")]
+		[ActiveIssue(6405, Configuration = TestProvName.AllSqlServer2012Plus, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[\"00042\", \"00007\", null]{1}but was",
+			Details = "format(x, 'd@digits') puts the width parameter inside the format literal and returns the format text; measured on SQL Server 2022 and on CI: SQL Server 2012-2025")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6405")]
+		// SQLite and SQL Server 2012+: ZeroPad pastes a parameter or column width into the format literal; DuckDB is the control
+		public void ZeroPadNonConstantWidth([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllSqlServer2012Plus, TestProvName.AllDuckDB)] string context)
+		{
+			var digits = 5;
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[]
+			{
+				new ZeroPadRow { Id = 1, Number = 42,   Width = 5 },
+				new ZeroPadRow { Id = 2, Number = 7,    Width = 3 },
+				new ZeroPadRow { Id = 3, Number = null, Width = 5 },
+			});
+
+			var parameterWidth = table
+				.OrderBy(t => t.Id)
+				.Select(t => Sql.AsSql(Sql.ZeroPad(t.Number, digits)))
+				.ToArray();
+
+			var columnWidth = table
+				.OrderBy(t => t.Id)
+				.Select(t => Sql.AsSql(Sql.ZeroPad(t.Number, t.Width)))
+				.ToArray();
+
+			using (Assert.EnterMultipleScope())
+			{
+				parameterWidth.ShouldBe(["00042", "00007", null]);
+				columnWidth.ShouldBe(["00042", "007", null]);
+			}
+		}
+
+		[ActiveIssue(6416,
+			Configurations =
+			[
+				TestProvName.AllPostgreSQL, TestProvName.AllOracle, TestProvName.AllMySql, TestProvName.AllFirebird,
+				TestProvName.AllDuckDB, TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllSqlCe,
+			],
+			ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[\"123456\", \"12345\", \"00012\"]{1}but was",
+			Details = "Lpad-style padding cuts 123456 to the width 5 and returns \"12345\"; measured on PostgreSQL 18, Oracle 11 Managed, MySqlConnector 8.0, Firebird 5, DuckDB, ClickHouse Driver/Octonica, DB2 and SqlCe; confirmed on CI (all families incl. MariaDB)")]
+		[ActiveIssue(6416, Configuration = TestProvName.AllSybase, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[\"123456\", \"12345\", \"00012\"]{1}but was",
+			Details = "Sybase keeps the rightmost 5 characters of 123456 and returns \"23456\"; measured on Sybase.Managed (local and CI)")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6416")]
+		public void ZeroPadNumberLongerThanWidth([IncludeDataSources(true,
+			TestProvName.AllPostgreSQL, TestProvName.AllOracle, TestProvName.AllMySql, TestProvName.AllFirebird,
+			TestProvName.AllDuckDB, TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllSybase,
+			TestProvName.AllSqlCe, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[]
+			{
+				new ZeroPadRow { Id = 1, Number = 123456 },
+				new ZeroPadRow { Id = 2, Number = 12345 },
+				new ZeroPadRow { Id = 3, Number = 12 },
+			});
+
+			var padded = table
+				.OrderBy(t => t.Id)
+				.Select(t => Sql.AsSql(Sql.ZeroPad(t.Number, 5)))
+				.ToArray();
+
+			var matching = table
+				.Where(t => Sql.ZeroPad(t.Number, 5) == "12345")
+				.Select(t => t.Id)
+				.ToArray();
+
+			using (Assert.EnterMultipleScope())
+			{
+				padded.ShouldBe(["123456", "12345", "00012"]);
+				matching.ShouldBe([2]);
+			}
 		}
 
 		[Test]
@@ -2196,6 +2514,46 @@ namespace Tests.Linq
 			db.Patient
 				.Count(r => r.Diagnosis.Contains("Paranoid", StringComparison.OrdinalIgnoreCase)).ShouldBe(1);
 		}
+
+		[ActiveIssue(6375, Configuration = TestProvName.AllClickHouse, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1]{1}but was",
+			Details = "positionCaseInsensitive folds only ASCII, so the Cyrillic OrdinalIgnoreCase Contains finds no row; measured on ClickHouse.Driver and ClickHouse.Octonica")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6375")]
+		// ClickHouse: positionCaseInsensitive folds ASCII only; DuckDB is the control, SQLite's lower() and LIKE are ASCII-only too
+		public void ExplicitOrdinalIgnoreCase_ContainsNonAscii([IncludeDataSources(true, TestProvName.AllClickHouse, TestProvName.AllDuckDB)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[]
+			{
+				new TextValueRow { Id = 1, Value = "КАЗИНО бонус" },
+				new TextValueRow { Id = 2, Value = "GLÜCKSSPIEL online" },
+				new TextValueRow { Id = 3, Value = "other" },
+			});
+
+			var cyrillic = table
+				.Where(t => t.Value!.Contains("казино", StringComparison.OrdinalIgnoreCase))
+				.Select(t => t.Id)
+				.OrderBy(id => id)
+				.ToArray();
+
+			var umlaut = table
+				.Where(t => t.Value!.Contains("glücksspiel", StringComparison.OrdinalIgnoreCase))
+				.Select(t => t.Id)
+				.OrderBy(id => id)
+				.ToArray();
+
+			var negated = table
+				.Where(t => !t.Value!.Contains("казино", StringComparison.OrdinalIgnoreCase))
+				.Select(t => t.Id)
+				.OrderBy(id => id)
+				.ToArray();
+
+			using (Assert.EnterMultipleScope())
+			{
+				cyrillic.ShouldBe([1]);
+				umlaut.ShouldBe([2]);
+				negated.ShouldBe([2, 3]);
+			}
+		}
 #endif
 
 		[Test]
@@ -2345,7 +2703,6 @@ namespace Tests.Linq
 				.Count(r => r.Diagnosis.EndsWith("Persecution", StringComparison.OrdinalIgnoreCase)).ShouldBe(1);
 		}
 
-		#region Issue 3002
 		public abstract class MySpecialBaseClass : IConvertible, IEquatable<MySpecialBaseClass>
 		{
 			[NotNull]
@@ -2446,8 +2803,8 @@ namespace Tests.Linq
 			[Column]                                            public string?  Value2 { get; set; }
 		}
 
-		[Test]
-		public void Issue3002Test([DataSources(
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3002")]
+		public void IConvertibleStringTypeInComparisonParameter([DataSources(
 			// providers doesn't support IConvertible parameter coercion
 			ProviderName.SQLiteMS,
 			ProviderName.DB2,
@@ -2493,6 +2850,225 @@ namespace Tests.Linq
 				Assert.That(table.Count(sampleClass => sampleClass.Value == test || sampleClass.Value2!.Contains(test)), Is.EqualTo(1));
 			}
 		}
-		#endregion
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1925")]
+		public void BracketWildcardsInContainsAndLike([IncludeDataSources(TestProvName.AllAccess, TestProvName.AllSqlServer, ProviderName.Sybase, TestProvName.AllClickHouse)]  string context)
+		{
+			var data = new[]
+			{
+				new LikeWildcardRow() { Id = 1, Value = "6" }, 
+				new LikeWildcardRow() { Id = 2, Value = "x[0-9]x" },
+				new LikeWildcardRow() { Id = 3, Value = "x[0x" },
+				new LikeWildcardRow() { Id = 4, Value = "x[]x" },
+				new LikeWildcardRow() { Id = 5, Value = "x]" },
+				new LikeWildcardRow() { Id = 6, Value = "]x" },
+			};
+
+			using var db = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+			var asParam = "[0-9]";
+			var asParamUnterm = "[0";
+			using (Assert.EnterMultipleScope())
+			{
+				Assert.That(table.Where(r => r.Value!.EndsWith("]")).Select(r => r.Id).Single(), Is.EqualTo(5));
+				Assert.That(table.Where(r => r.Value!.StartsWith("]")).Select(r => r.Id).Single(), Is.EqualTo(6));
+
+				Assert.That(table.Where(r => r.Value!.Contains("-")).Select(r => r.Id).Single(), Is.EqualTo(2));
+
+				Assert.That(table.Where(r => r.Value!.Contains("[]")).ToList(), Has.Count.EqualTo(1));
+
+				Assert.That(table.Where(r => r.Value!.Contains("[0")).ToList(), Has.Count.EqualTo(2));
+
+				Assert.That(table.Where(r => r.Value!.Contains(asParamUnterm)).ToList(), Has.Count.EqualTo(2));
+
+				Assert.That(table.Where(r => r.Value!.Contains("[0-9]")).ToList(), Has.Count.EqualTo(1));
+
+				Assert.That(table.Where(r => r.Value!.Contains("6")).ToList(), Has.Count.EqualTo(1));
+			}
+
+			if (context.IsAnyOf(TestProvName.AllAccessOleDb))
+			{
+#pragma warning disable CA1416 // windows-specific API
+				Assert.That(() => table.Where(r => Sql.Like(r.Value, "[0")).ToList(), Throws.TypeOf<OleDbException>());
+				Assert.That(() => table.Where(r => Sql.Like(r.Value, asParamUnterm)).ToList(), Throws.TypeOf<OleDbException>());
+#pragma warning restore CA1416
+			}
+			else if (context.IsAnyOf(TestProvName.AllAccessOdbc))
+			{
+				Assert.That(() => table.Where(r => Sql.Like(r.Value, "[0")).ToList(), Throws.TypeOf<OdbcException>());
+				Assert.That(() => table.Where(r => Sql.Like(r.Value, asParamUnterm)).ToList(), Throws.TypeOf<OdbcException>());
+			}
+			// LibRed rejects the unterminated bracket as the Microsoft drivers do, with its own exception
+			else if (context.IsAnyOf(TestProvName.AllAccessLibRed))
+			{
+				Assert.That(
+					() => table
+						.Where(r => Sql.Like(r.Value, "[0"))
+						.ToList(),
+					Throws.TypeOf<ArgumentException>());
+				Assert.That(
+					() => table
+						.Where(r => Sql.Like(r.Value, asParamUnterm))
+						.ToList(),
+					Throws.TypeOf<ArgumentException>());
+			}
+			else
+			{
+				table.Where(r => Sql.Like(r.Value, "[0")).ToList();
+				table.Where(r => Sql.Like(r.Value, asParamUnterm)).ToList();
+			}
+
+			var expected = context.IsAnyOf(TestProvName.AllClickHouse) ? 0 : 1;
+			using (Assert.EnterMultipleScope())
+			{
+				Assert.That(table.Where(r => Sql.Like(r.Value, "[0-9]")).ToList(), Has.Count.EqualTo(expected));
+				Assert.That(table.Where(r => Sql.Like(r.Value, asParam)).ToList(), Has.Count.EqualTo(expected));
+			}
+		}
+
+		[Table]
+		sealed class LikeWildcardRow
+		{
+			[Column] public int     Id    { get; set; }
+			[Column] public string? Value { get; set; }
+		}
+
+		/*
+		 * IsNullOrWhiteSpace takes into account non-surrogate codepoints from unicode with White_Space property
+		 * Per latest Unicode 13 version those are (https://www.unicode.org/Public/13.0.0/ucd/PropList.txt):
+		 */
+		// use int for readable test name
+		private static readonly int[] WhiteSpaceChars = new int[]
+		{
+			0x09,
+			0x0A,
+			0x0B,
+			0x0C,
+			0x0D,
+			0x20,
+			0x85,
+			0xA0,
+			0x1680,
+			0x2000,
+			0x2001,
+			0x2002,
+			0x2003,
+			0x2004,
+			0x2005,
+			0x2006,
+			0x2007,
+			0x2008,
+			0x2009,
+			0x200A,
+			0x2028,
+			0x2029,
+			0x202F,
+			0x205F,
+			0x3000,
+		};
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/2816")]
+		public void BasicValues([DataSources] string context)
+		{
+			var cnt = 0;
+
+			var testData = new[]
+			{
+				new WhiteSpaceTextRow() { Id = cnt++, Text = "" },
+				new WhiteSpaceTextRow() { Id = cnt++, Text = "a" },
+				new WhiteSpaceTextRow() { Id = cnt++, Text = " m " },
+				new WhiteSpaceTextRow() { Id = cnt++, Text = " " },
+				new WhiteSpaceTextRow() { Id = cnt++, Text = "  " },
+				new WhiteSpaceTextRow() { Id = cnt++, Text = null }
+			};
+
+			using var db = GetDataContext(context);
+			using var table = db.CreateLocalTable(testData);
+			var query = from p in table
+						where string.IsNullOrWhiteSpace(p.Text)
+						select p;
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/2816")]
+		public void UnicodeWhiteSpaceCharacters([DataSources] string context, [ValueSource(nameof(WhiteSpaceChars))] int character)
+		{
+			if (!string.IsNullOrWhiteSpace(((char)character).ToString()))
+				Assert.Inconclusive($"Character {(char)character} not supported by runtime");
+
+			var testData = GetTestCase((char)character, GetProviderName(context, out var isRemoteContext), out var supported);
+			if (!supported)
+				Assert.Inconclusive($"Character {(char)character} not supported by database");
+
+			using var db = GetDataContext(context);
+			using var table = db.CreateLocalTable(testData);
+			var query = (from p in table
+						 where !string.IsNullOrWhiteSpace(p.Text)
+						 select p).ToArray();
+
+			if (supported)
+			{
+				Assert.That(query, Has.Length.EqualTo(1));
+				Assert.That(query[0].Id, Is.EqualTo(3));
+			}
+			else
+			{
+				Assert.That(query, Has.Length.EqualTo(3));
+			}
+		}
+
+		private static WhiteSpaceTextRow[] GetTestCase(char character, string providerName, out bool supported)
+		{
+			supported = IsSupported(character, providerName);
+
+			return new[]
+			{
+				new WhiteSpaceTextRow()
+				{
+					Id = 1,
+					Text = $"{character}"
+				},
+				new WhiteSpaceTextRow()
+				{
+					Id = 2,
+					Text = $" {character} "
+				},
+				new WhiteSpaceTextRow()
+				{
+					Id = 3,
+					Text = $" {character}x "
+				}
+			};
+		}
+
+		private static bool IsSupported(char character, string providerName)
+		{
+			return providerName switch
+			{
+				string when providerName.IsAnyOf(TestProvName.AllAccess) =>
+					// only 4 characters including space supported
+					character is (char)0x20 or (char)0x1680 or (char)0x205F or (char)0x3000,
+
+#if AZURE
+				ProviderName.InformixDB2 =>
+					// TODO: fix azure instance locale
+					// currently fails on test data insert with
+					// ERROR [IX000] [IBM][IDS/UNIX64] Code-set conversion function failed due to illegal sequence or invalid value.
+					character <= 0xA0,
+#endif
+
+				_ => true,
+			};
+		}
+
+		[Table("WhiteSpaceTextRow")]
+		sealed class WhiteSpaceTextRow
+		{
+			[PrimaryKey]
+			public int Id { get; set; }
+			[Column]
+			public string? Text { get; set; }
+		}
 	}
 }

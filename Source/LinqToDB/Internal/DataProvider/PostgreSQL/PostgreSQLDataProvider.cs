@@ -69,6 +69,7 @@ namespace LinqToDB.Internal.DataProvider.PostgreSQL
 			SqlProviderFlags.OutputUpdateUseSpecialTables = version >= PostgreSQLVersion.v18;
 			SqlProviderFlags.OutputMergeUseSpecialTables  = version >= PostgreSQLVersion.v18;
 			SqlProviderFlags.IsUpdateOutputRowsSupported  = true;
+			SqlProviderFlags.IsInsertOutputQuerySupported = true;
 
 			// PostgreSQL added MERGE in v15. For earlier versions Upsert configurations that require
 			// MERGE lowering surface a descriptive error via Error_Upsert_MergeLowering_NotSupported.
@@ -76,8 +77,11 @@ namespace LinqToDB.Internal.DataProvider.PostgreSQL
 
 			SqlProviderFlags.RowConstructorSupport = RowFeature.Equality        | RowFeature.Comparisons |
 			                                         RowFeature.CompareToSelect | RowFeature.In | RowFeature.IsNull |
-			                                         RowFeature.Update          | RowFeature.UpdateLiteral |
+			                                         RowFeature.UpdateLiteral   |
 			                                         RowFeature.Overlaps        | RowFeature.Between;
+
+			if (version >= PostgreSQLVersion.v95)
+				SqlProviderFlags.RowConstructorSupport |= RowFeature.Update;
 
 			SetCharFieldToType<char>("bpchar"   , DataTools.GetCharExpression);
 			SetCharFieldToType<char>("character", DataTools.GetCharExpression);
@@ -622,6 +626,9 @@ namespace LinqToDB.Internal.DataProvider.PostgreSQL
 				PostgreSQLVersion.v19 => new PostgreSQLMappingSchema.PostgreSQL19MappingSchema(),
 				PostgreSQLVersion.v18 => new PostgreSQLMappingSchema.PostgreSQL18MappingSchema(),
 				PostgreSQLVersion.v15 => new PostgreSQLMappingSchema.PostgreSQL15MappingSchema(),
+				PostgreSQLVersion.v13 => new PostgreSQLMappingSchema.PostgreSQL13MappingSchema(),
+				PostgreSQLVersion.v12 => new PostgreSQLMappingSchema.PostgreSQL12MappingSchema(),
+				PostgreSQLVersion.v11 => new PostgreSQLMappingSchema.PostgreSQL11MappingSchema(),
 				PostgreSQLVersion.v92 => new PostgreSQLMappingSchema.PostgreSQL92MappingSchema(),
 				PostgreSQLVersion.v93 => new PostgreSQLMappingSchema.PostgreSQL93MappingSchema(),
 				_                     => new PostgreSQLMappingSchema.PostgreSQL95MappingSchema(),

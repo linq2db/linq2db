@@ -156,8 +156,9 @@ namespace LinqToDB.Internal.Linq.Builder
 		/// Checks that provider can handle limitation inside subquery. This function is tightly coupled with <see cref="SelectQueryOptimizerVisitor.OptimizeApplyJoin"/>
 		/// </summary>
 		/// <param name="context"></param>
+		/// <param name="loadedSeparately">A collection <paramref name="context"/> stands for is read by a query of its own (an eager load), not joined to <paramref name="parent"/>.</param>
 		/// <returns></returns>
-		public bool IsSupportedSubquery(IBuildContext parent, IBuildContext context, out string? errorMessage)
+		public bool IsSupportedSubquery(IBuildContext parent, IBuildContext context, bool loadedSeparately, out string? errorMessage)
 		{
 			errorMessage = null;
 
@@ -184,6 +185,11 @@ namespace LinqToDB.Internal.Linq.Builder
 				using var snapshot = _buildVisitor.CreateSnapshot();
 
 				var expr = parent.Builder.BuildSqlExpression(clonedContext, new ContextRefExpression(clonedContext.ElementType, clonedContext));
+
+				// An eager-loaded collection that does not reference the parent never joins it. A join simulated for it would
+				// only keep the optimizer from simplifying the parent's own joins.
+				if (loadedSeparately && !context.IsSingleElement && !QueryHelper.IsDependsOnOuterSources(clonedContext.SelectQuery))
+					return true;
 
 				// add fake join there is no still reference
 				if (clonedParentContext.SelectQuery.From.Tables.Count > 0
@@ -1377,6 +1383,11 @@ namespace LinqToDB.Internal.Linq.Builder
 
 						if (body is SqlGenericConstructorExpression genericConstructor)
 						{
+							// A dynamic column read through a type the constructed type implements is its column, as in the
+							// MemberInit branch.
+							if (member is DynamicColumnInfo { DeclaringType: { } readThrough } dynamicColumn && readThrough != genericConstructor.Type && readThrough.IsSameOrParentOf(genericConstructor.Type))
+								member = new DynamicColumnInfo(genericConstructor.Type, dynamicColumn.PropertyType, dynamicColumn.Name);
+
 							Expression? bodyExpresion = null;
 							for (int i = 0; i < genericConstructor.Assignments.Count; i++)
 							{
@@ -1611,7 +1622,11 @@ namespace LinqToDB.Internal.Linq.Builder
 					var memberInType = body.Type.GetMemberEx(member);
 					if (memberInType == null)
 					{
-						if (member.DeclaringType?.IsSameOrParentOf(body.Type) == true)
+						// A dynamic column read through a type the store's owner implements - a member typed as an
+						// interface - is the owner's column.
+						if (member is DynamicColumnInfo { DeclaringType: { } readThrough } dynamicColumn && readThrough != body.Type && readThrough.IsSameOrParentOf(body.Type))
+							memberInType = new DynamicColumnInfo(body.Type, dynamicColumn.PropertyType, dynamicColumn.Name);
+						else if (member.DeclaringType?.IsSameOrParentOf(body.Type) == true)
 							memberInType = member;
 					}
 
