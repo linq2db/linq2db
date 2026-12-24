@@ -175,6 +175,15 @@ namespace LinqToDB.Internal.DataProvider.Informix
 
 					break;
 
+				case ConvertType.NameToQueryTableAlias:
+					// Keywords that Informix rejects as an unquoted table alias, but accepts as a column name; the list and its sources
+					// are in Resources/ReservedWordsInformix.txt. Only the alias is quoted: a quoted column name is case-sensitive and
+					// does not match a column created without quotes.
+					if (ReservedWords.IsReservedTableAlias(value, ProviderName.Informix))
+						return sb.Append('"').Append(value).Append('"');
+
+					break;
+
 				case ConvertType.NameToQueryParameter   :
 					return SqlProviderFlags.IsParameterOrderDependent
 						? sb.Append('?')

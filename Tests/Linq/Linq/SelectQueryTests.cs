@@ -255,6 +255,88 @@ namespace Tests.Linq
 			[Column] public int Value { get; set; }
 		}
 
+		[ActiveIssue(6363, Configuration = TestProvName.AllNativeAccess, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[False, True]{1}but was",
+			Details = "AccessSqlOptimizer.CorrectExistsAndIn drops the Concat operand of a SelectQuery(Any); measured on Access.Ace.OleDb, LibRed skips that rewrite.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6363")]
+		// Access: CorrectExistsAndIn drops the Where and Concat of a SelectQuery over Any(); native Access fails, LibRed skips that rewrite, SQLite is the control
+		public void SelectQueryAnyKeepsWhereAndSetOperators([IncludeDataSources(true, TestProvName.AllAccess, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			// set operator must survive: first Any is false, second is true
+			var concat = db
+				.SelectQuery(() => db.Child.Any(c => c.ChildID == -1))
+				.Concat(db.SelectQuery(() => db.Parent.Any(p => p.ParentID == 1)));
+
+			concat
+				.ToArray()
+				.OrderBy(x => x)
+				.ToArray()
+				.ShouldBe([false, true]);
+
+			// Where must survive: the predicate is false, so no rows
+			var filtered = db
+				.SelectQuery(() => db.Child.Any(c => c.ChildID == -1))
+				.Where(x => db.Parent.Any(p => p.ParentID == -1));
+
+			filtered
+				.ToArray()
+				.ShouldBeEmpty();
+		}
+
+		[ActiveIssue(6494, Configuration = TestProvName.AllSybase, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}{ ParentID = 5, A = b }{1}but was",
+			Details = "The NULL check on the DefaultIfEmpty SelectQuery source is folded to 'a' for every row; measured on Sybase.Managed.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6494")]
+		// Sybase: the NULL check on a DefaultIfEmpty SelectQuery source is folded to a constant; SQLite is the control
+		public void DefaultIfEmptyOverCorrelatedSelectQueryNullCheck([IncludeDataSources(true, TestProvName.AllSybase, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from x in db
+					.SelectQuery(() => db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Select(c => (int?)c.ChildID)
+						.FirstOrDefault())
+					.DefaultIfEmpty()
+				orderby p.ParentID
+				select new
+				{
+					p.ParentID,
+					A = x != null ? "a" : "b",
+				};
+
+			// expected evaluated over the in-memory model data: 'a' only for parents that have children
+			var expected =
+				from p in Parent
+				orderby p.ParentID
+				select new
+				{
+					p.ParentID,
+					A = Child.Any(c => c.ParentID == p.ParentID) ? "a" : "b",
+				};
+
+			query
+				.ToArray()
+				.ShouldBe(expected.ToArray());
+		}
+
+		[ActiveIssue(6552, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be null but was",
+			Details = "Take(0) is lost under FirstOrDefault over a FROM-less SelectQuery and a row comes back; measured on every local provider.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6552")]
+		public void TakeZeroOverSelectQueryWithFirstOrDefault([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var result = db
+				.SelectQuery(() => new { X = 1 })
+				.Take(0)
+				.FirstOrDefault();
+
+			result.ShouldBeNull();
+		}
+
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/2779")]
 		public void FromSqlScalarSimpleValue([DataSources(false,
 			TestProvName.AllNativeAccess,
@@ -328,12 +410,10 @@ namespace Tests.Linq
 			Assert.That(res[0].ID, Is.EqualTo(1));
 		}
 
-		// A SelectQuery kept as its own query by AsSubQuery and correlated to sibling sources has to stay an APPLY, or be
-		// inlined where APPLY is unsupported: as a plain LEFT JOIN it would reference those sources out of scope. Without
-		// AsSubQuery it is inlined everywhere.
+		// A SelectQuery kept as its own query by AsSubQuery and correlated to sibling sources stays one APPLY that computes the
+		// whole expression, read by the parent as a column, or is inlined where APPLY is unsupported or cannot compute it (SAP
+		// HANA): as a plain LEFT JOIN it would reference those sources out of scope. Without AsSubQuery it is inlined everywhere.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6326")]
-		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "SET operator in LATERAL")]
-		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "SET operator in LATERAL")]
 		public void CorrelatedSelectQueryDefaultIfEmpty([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
@@ -352,6 +432,10 @@ namespace Tests.Linq
 
 			AssertQuery(subQuery);
 
+			// `error` is read twice: once in the APPLY, or once per read where it is inlined
+			AssertShape(context, subQuery, "* 10 + 1", withApply: 1, withoutApply: 2);
+			AssertApplyCount(context, subQuery, withApply: 1);
+
 			var inlined =
 				from p in db.Parent
 				from c in db.Child
@@ -364,6 +448,126 @@ namespace Tests.Linq
 				select new { c.ChildID, Status = error != null ? 5 : 3, Error = error };
 
 			AssertQuery(inlined);
+			AssertNoApply(context, inlined);
+		}
+
+		// Whatever the expression - a boolean method a member translator translates, a comparison, arithmetic - an AsSubQuery
+		// SelectQuery computes its whole projection itself: one APPLY that the parent reads through its column, here twice.
+		// Without APPLY the expression is inlined at each read; native Access then rejects the empty FROM-less query left
+		// joined, as before this fix.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6326")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = "Query input must contain at least one table or query")]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = "Query input must contain at least one table or query")]
+		public void CorrelatedSelectQueryKeepsProjection([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var translated =
+				from p in db.Parent
+				from c in db.Child
+				where c.ParentID == p.ParentID
+				from b in db.SelectQuery(() => c.ChildID.IsDistinctFrom(p.ParentID * 10 + 1))
+					.AsSubQuery()
+				select new { c.ChildID, Status = b ? 5 : 3, Error = b ? "bad" : null };
+
+			var compared =
+				from p in db.Parent
+				from c in db.Child
+				where c.ParentID == p.ParentID
+				from error in db.SelectQuery(() => c.ChildID != p.ParentID * 10 + 1 || p.Value1 != c.ParentID ? "bad" : null)
+					.AsSubQuery()
+				select new { c.ChildID, Status = error != null ? 5 : 3, Error = error };
+
+			var computed =
+				from p in db.Parent
+				from c in db.Child
+				where c.ParentID == p.ParentID
+				from e in db.SelectQuery(() => c.ChildID + p.ParentID * 10 + 1)
+					.AsSubQuery()
+				select new { c.ChildID, E = e, Twice = e * 2 };
+
+			AssertQuery(translated);
+			AssertQuery(compared);
+			AssertQuery(computed);
+
+			AssertShape(context, translated, "* 10 + 1", withApply: 1, withoutApply: 2);
+			AssertShape(context, compared,   "* 10 + 1", withApply: 1, withoutApply: 2);
+			AssertShape(context, computed,   "* 10 + 1", withApply: 1, withoutApply: 2);
+
+			AssertApplyCount(context, translated, withApply: 1);
+			AssertApplyCount(context, compared,   withApply: 1);
+			AssertApplyCount(context, computed,   withApply: 1);
+		}
+
+		// The same projections under DefaultIfEmpty: an OUTER APPLY. As a plain LEFT JOIN the arithmetic one referenced the
+		// parent's sources out of scope.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6326")]
+		public void CorrelatedSelectQueryKeepsProjectionDefaultIfEmpty([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var translated =
+				from p in db.Parent
+				from c in db.Child
+				where c.ParentID == p.ParentID
+				from b in db.SelectQuery(() => c.ChildID.IsDistinctFrom(p.ParentID * 10 + 1))
+					.AsSubQuery()
+					.DefaultIfEmpty()
+				select new { c.ChildID, Status = b ? 5 : 3, Error = b ? "bad" : null };
+
+			var compared =
+				from p in db.Parent
+				from c in db.Child
+				where c.ParentID == p.ParentID
+				from error in db.SelectQuery(() => c.ChildID != p.ParentID * 10 + 1 || p.Value1 != c.ParentID ? "bad" : null)
+					.AsSubQuery()
+					.DefaultIfEmpty()
+				select new { c.ChildID, Status = error != null ? 5 : 3, Error = error };
+
+			var computed =
+				from p in db.Parent
+				from c in db.Child
+				where c.ParentID == p.ParentID
+				from e in db.SelectQuery(() => c.ChildID + p.ParentID * 10 + 1)
+					.AsSubQuery()
+					.DefaultIfEmpty()
+				select new { c.ChildID, E = e, Twice = e * 2 };
+
+			AssertQuery(translated);
+			AssertQuery(compared);
+			AssertQuery(computed);
+
+			AssertShape(context, translated, "* 10 + 1", withApply: 1, withoutApply: 2);
+			AssertShape(context, compared,   "* 10 + 1", withApply: 1, withoutApply: 2);
+			AssertShape(context, computed,   "* 10 + 1", withApply: 1, withoutApply: 2);
+
+			AssertApplyCount(context, translated, withApply: 1);
+			AssertApplyCount(context, compared,   withApply: 1);
+			AssertApplyCount(context, computed,   withApply: 1);
+		}
+
+		// Only a FROM-less query keeps its projection in an APPLY: an AsSubQuery query over a table, correlated only in its
+		// filter, is still joined, and its column that reads the parent alone is computed by the parent.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6326")]
+		public void CorrelatedAsSubQueryOuterOnlyColumnIsJoined([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from x in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Select(c => new { c.ChildID, PX = p.ParentID * 3 })
+					.AsSubQuery()
+				select new { p.ParentID, x.ChildID, x.PX, Again = x.PX + 1 };
+
+			AssertQuery(query);
+
+			if (!context.IsRemote())
+			{
+				query.ToSqlQuery().Sql
+					.ShouldNotContainAny("APPLY", "LATERAL");
+			}
 		}
 
 		// SQL shape is asserted on the provider families it was measured on; the others check rows only.
@@ -406,6 +610,18 @@ namespace Tests.Linq
 			{
 				getSql()
 					.ShouldNotContainAny("APPLY", "LATERAL");
+			}
+		}
+
+		// APPLY / LATERAL joins: the given number where the provider has them, none where it has not
+		static void AssertApplyCount<T>(string context, IQueryable<T> query, int withApply)
+		{
+			if (ExpectedShape(context, withApply, 0) is int expected)
+			{
+				var sql     = query.ToSqlQuery().Sql;
+				var applies = sql.Split(["APPLY", "LATERAL"], StringSplitOptions.None).Length - 1;
+
+				applies.ShouldBe(expected);
 			}
 		}
 

@@ -1874,6 +1874,18 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 				if (QueryHelper.IsDependsOnOuterSources(sql, whereToIgnore))
 					return optimized;
 
+				// #6326: a FROM-less DoNotRemove query (AsSubQuery) computes its projection itself. A column that reads an outer
+				// source would be out of scope in a plain join, and hoisting it into the parent (CrossApply, below) computes it there
+				// instead, so where APPLY can compute it such a query stays an APPLY. A query over tables is joined as before.
+				if (sql.DoNotRemove
+					&& sql.HasNoTables
+					&& isApplySupported
+					&& _providerFlags.IsCorrelatedProjectionInApplySupported
+					&& sql.Select.Columns.Exists(c => QueryHelper.IsDependsOnOuterSources(c.Expression, currentSources: accessible)))
+				{
+					return optimized;
+				}
+
 				// #6338: the CrossApply conversion hoists every outer-only projection into its references (below). A
 				// projection holding a subquery used more than once would be copied into each, so the parent's sources
 				// move into a derived table first, and the hoist substitutes the projection once, into its column.
@@ -3841,7 +3853,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			return isModified;
 		}
 
-		static bool IsStrictCondition(NullabilityContext nullability, SqlSearchCondition condition, ISqlTableSource testedSource)
+		bool IsStrictCondition(NullabilityContext nullability, SqlSearchCondition condition, ISqlTableSource testedSource)
 		{
 			if (condition.IsOr || condition.Predicates.Count > 10)
 				return false;
@@ -3866,7 +3878,11 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 					}
 					case SqlPredicate.ExprExpr exprExPredicate:
 					{
-						if (exprExPredicate.Operator is SqlPredicate.Operator.Equal or SqlPredicate.Operator.Greater or SqlPredicate.Operator.Less)
+						// an ordering comparison with UnknownAsValue == true (an inverted one, string.Compare, the LikeClr factory helpers)
+						// reduces under CompareNulls.LikeClr with an `OR a IS NULL` arm, which a NULL satisfies
+						if (exprExPredicate.Operator == SqlPredicate.Operator.Equal
+							|| (exprExPredicate.Operator is SqlPredicate.Operator.Greater or SqlPredicate.Operator.Less or SqlPredicate.Operator.GreaterOrEqual or SqlPredicate.Operator.LessOrEqual
+								&& (exprExPredicate.UnknownAsValue != true || _dataOptions.LinqOptions.CompareNulls != CompareNulls.LikeClr)))
 						{
 							var source = ExtractSource(exprExPredicate.Expr1);
 							if (source == testedSource)
@@ -4647,6 +4663,15 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			}
 
 			if (join.Table.Source is not SelectQuery { HasNoColumns: false } joinQuery)
+			{
+				return false;
+			}
+
+			// #6326: a FROM-less DoNotRemove query (AsSubQuery) would be replaced by its expressions, computed at every reference;
+			// where APPLY can compute them it stays the APPLY that does it once
+			if (joinQuery is { DoNotRemove: true, HasNoTables: true }
+				&& join.JoinType is JoinType.OuterApply or JoinType.CrossApply
+				&& _providerFlags is { IsApplyJoinSupported: true, IsCorrelatedProjectionInApplySupported: true })
 			{
 				return false;
 			}
