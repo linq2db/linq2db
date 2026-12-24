@@ -3386,6 +3386,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 		// subquery would keep it from being lifted.
 		void GuardAccessOuterJoinedConstantsInTree(IQueryElement root)
 		{
+			// a query comes after the queries inside it
 			var queries = new List<SelectQuery>();
 
 			root.VisitAll(queries, static (queries, element) =>
@@ -3399,12 +3400,12 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 				? QueryHelper.EnumerateAccessibleSources(update.SelectQuery).ToList()
 				: null;
 
-			// a query guarded on the way can get its FROM wrapped into a new one, added to the end
-			for (var i = 0; i < queries.Count; i++)
-				GuardAccessOuterJoinedConstants(queries[i], queries, updateSources);
+			foreach (var query in queries)
+				GuardAccessOuterJoinedConstants(query, updateSources);
 		}
 
-		void GuardAccessOuterJoinedConstants(SelectQuery selectQuery, List<SelectQuery> queries, List<ISqlTableSource>? updateSources)
+		// Native Access has only INNER, LEFT and RIGHT joins, and none of them is nested.
+		void GuardAccessOuterJoinedConstants(SelectQuery selectQuery, List<ISqlTableSource>? updateSources)
 		{
 			// by index: a wrapped FROM is replaced over the whole tree, these lists included
 			for (var i = 0; i < selectQuery.From.Tables.Count; i++)
@@ -3413,7 +3414,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			void GuardTableSource(SqlTableSource tableSource)
 			{
 				// a RIGHT join NULL-extends the main source
-				var lastRight = tableSource.Joins.FindLastIndex(static j => j.JoinType is JoinType.Right or JoinType.RightApply);
+				var lastRight = tableSource.Joins.FindLastIndex(static j => j.JoinType == JoinType.Right);
 
 				if (lastRight >= 0 && tableSource.Source is SelectQuery mainQuery)
 					GuardColumns(mainQuery, tableSource, tableSource.Joins[lastRight].Condition);
@@ -3422,9 +3423,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 				{
 					var join = tableSource.Joins[i];
 
-					GuardTableSource(join.Table);
-
-					if (join.JoinType is JoinType.Left or JoinType.OuterApply && join.Table.Source is SelectQuery subQuery)
+					if (join is { JoinType: JoinType.Left, Table.Source: SelectQuery subQuery })
 						GuardColumns(subQuery, join, join.Condition);
 				}
 			}
@@ -3494,7 +3493,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 					return rowMarkers;
 				}
 
-				return AddEvaluatedRowMarker(subQuery, queries) is { } evaluatedRowMarker ? [evaluatedRowMarker] : null;
+				return AddEvaluatedRowMarker(subQuery) is { } evaluatedRowMarker ? [evaluatedRowMarker] : null;
 			}
 
 			static List<ISqlExpression> GetNullableColumns(ISqlTableSource source)
@@ -3508,28 +3507,22 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			}
 		}
 
-		// The sources every row of the table source comes with: a RIGHT join yields rows without the sources before it, a FULL
-		// join yields rows without either side.
+		// For native Access: the sources every row of the table source comes with. A RIGHT join yields rows without the sources
+		// before it.
 		static IEnumerable<ISqlTableSource> GetRowSources(SqlTableSource tableSource)
 		{
 			var joins     = tableSource.Joins;
-			var lastOuter = joins.FindLastIndex(IsMainSourceOptional);
+			var lastRight = joins.FindLastIndex(static j => j.JoinType == JoinType.Right);
 
-			if (lastOuter < 0)
+			if (lastRight < 0)
 				yield return tableSource.Source;
 
-			for (var i = Math.Max(lastOuter, 0); i < joins.Count; i++)
+			for (var i = Math.Max(lastRight, 0); i < joins.Count; i++)
 			{
-				if (joins[i].JoinType is JoinType.Right or JoinType.RightApply or JoinType.Inner or JoinType.Cross or JoinType.CrossApply
-					&& !joins[i].Table.Joins.Exists(IsMainSourceOptional))
-				{
+				if (joins[i].JoinType is JoinType.Right or JoinType.Inner)
 					yield return joins[i].Table.Source;
-				}
 			}
 		}
-
-		static bool IsMainSourceOptional(SqlJoinedTable join)
-			=> join.JoinType is JoinType.Right or JoinType.RightApply or JoinType.Full or JoinType.FullApply;
 
 		// The marker is not NULL on a row of its source, but it is on the NULL-extended row: it must not be taken for a
 		// non-nullable expression there.
@@ -3578,7 +3571,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 		// join - one with DISTINCT, grouping or a set operation - so it is NULL on the NULL-extended row, unlike a constant of
 		// the query. A source that is no such query gives `SELECT DISTINCT 1 FROM <source>`, cross joined to the query: one row
 		// whenever the query has any.
-		ISqlExpression? AddEvaluatedRowMarker(SelectQuery query, List<SelectQuery> queries)
+		ISqlExpression? AddEvaluatedRowMarker(SelectQuery query)
 		{
 			if (query.From.Tables is not [var tableSource, ..])
 				return null;
@@ -3595,7 +3588,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 
 					case SelectQuery subQuery:
 					{
-						if (AddEvaluatedRowMarker(subQuery, queries) is { } subQueryMarker)
+						if (AddEvaluatedRowMarker(subQuery) is { } subQueryMarker)
 							return subQuery.Select.AddNewColumn(subQueryMarker);
 
 						break;
@@ -3613,14 +3606,10 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 
 						var marker = markerQuery.Select.AddNewColumn(new SqlValue(1));
 
-						// CorrectMultiTableQueries joins to all the FROM tables together, so a RIGHT join would NULL-extend the marker
-						if (tableSource.Joins.Exists(IsMainSourceOptional))
-						{
-							var wrapper = WrapFrom(query);
-
-							wrapper.DoNotRemove = true;
-							queries.Add(wrapper);
-						}
+						// CorrectMultiTableQueries joins to all the FROM tables together, so a RIGHT join would NULL-extend the marker. The
+						// wrapper is kept, as an UPDATE can be optimized once more after that.
+						if (tableSource.Joins.Exists(static j => j.JoinType == JoinType.Right))
+							WrapFrom(query).DoNotRemove = true;
 
 						query.From.Tables.Add(new SqlTableSource(markerQuery, "m"));
 

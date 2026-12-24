@@ -1344,6 +1344,26 @@ namespace Tests.Linq
 				select new { p.ParentID, V = v };
 
 			AreEqual(expectedConstant, constant);
+
+			// the column reads the right side
+			var coalesced =
+				from p in db.Parent
+				from v in db.GrandChild
+					.RightJoin(t, (g, n) => g.ChildID == n.A && g.ParentID == 99, (g, n) => new { n.A, n.B })
+					.Where(n => n.B == p.ParentID || p.ParentID == 1)
+					.Select(n => new { V = n.B ?? -1 })
+					.DefaultIfEmpty()
+				select new { p.ParentID, V = (int?)v.V };
+
+			var expectedCoalesced =
+				from p in Parent
+				from v in rows
+					.Where(n => n.B == p.ParentID || p.ParentID == 1)
+					.Select(n => (int?)(n.B ?? -1))
+					.DefaultIfEmpty()
+				select new { p.ParentID, V = v };
+
+			AreEqual(expectedCoalesced, coalesced);
 		}
 
 		// An OR condition keeps the grouped query a derived table, whose columns are all nullable: native Access reads the
@@ -1447,6 +1467,56 @@ namespace Tests.Linq
 			AssertQuery(twoSources);
 		}
 
+		// The source of the body is a query native Access evaluates before the join: DISTINCT, or an aggregate over the whole
+		// table (#6534).
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6534")]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn)]
+		public void OuterJoinedConstantProjectionOverDistinctOrAggregate([DataSources] string context)
+		{
+			NullableOnlyRow[] rows =
+			[
+				new() { A = 11, B = null },
+				new() { A = 21, B = 2    },
+			];
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(rows);
+
+			var distinct =
+				from p in db.Parent
+				from v in (
+					from n in t
+						.Select(n => new { n.A, n.B })
+						.Distinct()
+					from ch in db.Child
+						.Where(ch => ch.ChildID == n.A && ch.ParentID == 2)
+						.DefaultIfEmpty()
+					where n.B == p.ParentID || p.ParentID == 1
+					select (int?)5
+				)
+				.DefaultIfEmpty()
+				select new { p.ParentID, V = v };
+
+			AssertQuery(distinct);
+
+			var aggregate =
+				from p in db.Parent
+				from v in (
+					from g in t
+						.GroupBy(n => 1)
+						.Select(gr => new { Max = gr.Max(x => x.B) })
+					from ch in db.Child
+						.Where(ch => ch.ChildID == g.Max)
+						.DefaultIfEmpty()
+					where g.Max == p.ParentID || g.Max == -1
+					select (int?)5
+				)
+				.DefaultIfEmpty()
+				select new { p.ParentID, V = v };
+
+			AssertQuery(aggregate);
+		}
+
 		// The source of the body is a set operation, which native Access evaluates before the join (#6534).
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6534")]
 		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn)]
@@ -1475,6 +1545,64 @@ namespace Tests.Linq
 				select new { c.ChildID, V = v };
 
 			AssertQuery(query);
+		}
+
+		// As OuterJoinedConstantProjectionOverSetOperation, with more than two branches: side by side, and one set operation in a
+		// branch of another (#6534).
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6534")]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = YdbNonEqualityJoinOn)]
+		public void OuterJoinedConstantProjectionOverManySetOperations([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var first = db.GrandChild
+				.Where(g => g.ChildID == 11)
+				.Select(g => new { g.ChildID, g.GrandChildID });
+
+			var second = db.GrandChild
+				.Where(g => g.ChildID == 21)
+				.Select(g => new { g.ChildID, g.GrandChildID });
+
+			var third = db.GrandChild
+				.Where(g => g.ChildID == 22)
+				.Select(g => new { g.ChildID, g.GrandChildID });
+
+			var unions = first
+				.Union(second)
+				.Union(third);
+
+			var overUnions =
+				from c in db.Child
+				from v in (
+					from u in unions
+					from ch in db.Child
+						.Where(ch => ch.ChildID == u.GrandChildID)
+						.DefaultIfEmpty()
+					where u.ChildID == c.ChildID || u.ChildID == -1
+					select (int?)5
+				)
+				.DefaultIfEmpty()
+				select new { c.ChildID, V = v };
+
+			AssertQuery(overUnions);
+
+			var nested = first
+				.Concat(second.Union(third));
+
+			var overNested =
+				from c in db.Child
+				from v in (
+					from u in nested
+					from ch in db.Child
+						.Where(ch => ch.ChildID == u.GrandChildID)
+						.DefaultIfEmpty()
+					where u.ChildID == c.ChildID || u.ChildID == -1
+					select (int?)5
+				)
+				.DefaultIfEmpty()
+				select new { c.ChildID, V = v };
+
+			AssertQuery(overNested);
 		}
 
 		sealed class RawSqlRow
@@ -1590,6 +1718,127 @@ namespace Tests.Linq
 
 				updated.ShouldBe([5, 5, null]);
 			}
+		}
+
+		// As UpdateFromOuterJoinedConstantWritesNullWithoutMatch, where the source without a key is a query (#6534).
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6534")]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Sybase.Error_JoinToDerivedTableWithTakeInvalid)]
+		public void UpdateFromOuterJoinedConstantOverLimitedSource([DataSources] string context)
+		{
+			NullableOnlyRow[] rows =
+			[
+				new() { A = 11, B = 1 },
+				new() { A = 21, B = 2 },
+			];
+
+			using var db      = GetDataContext(context);
+			using var t       = db.CreateLocalTable(rows);
+			using var targets = db.CreateLocalTable(OuterJoinedConstantTargets);
+
+			var query =
+				from d in targets
+				from v in (
+					from n in t
+						.OrderBy(n => n.A)
+						.Take(10)
+					from ch in db.Child
+						.Where(ch => ch.ChildID == n.A && ch.ParentID == 2)
+						.DefaultIfEmpty()
+					where n.B == d.Id || n.B == -d.Id
+					select (int?)5
+				)
+				.DefaultIfEmpty()
+				select new { d, v };
+
+			query.Update(x => x.d, x => new OuterJoinedConstantTarget { V = x.v });
+
+			var updated = targets
+				.OrderBy(d => d.Id)
+				.Select(d => d.V)
+				.ToArray();
+
+			updated.ShouldBe([5, 5, null]);
+		}
+
+		// The row target 1 matches holds only NULLs. Native Access cannot tell it from a missing one: every value ACE evaluates
+		// before the join makes the query not updateable, and the columns of the row are all it has left (#6694).
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6694")]
+		[ActiveIssue(6694, Configurations = [TestProvName.AllNativeAccess], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[5, 5, null]{1}but was")]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
+		public void UpdateFromOuterJoinedConstantOverRowOfNulls([DataSources] string context)
+		{
+			NullableOnlyRow[] rows =
+			[
+				new() { A = null, B = null },
+				new() { A = 21,   B = 2    },
+			];
+
+			using var db      = GetDataContext(context);
+			using var t       = db.CreateLocalTable(rows);
+			using var targets = db.CreateLocalTable(OuterJoinedConstantTargets);
+
+			var query =
+				from d in targets
+				from v in t
+					.Where(n => n.B == d.Id || (n.B == null && d.Id == 1))
+					.Select(n => (int?)5)
+					.DefaultIfEmpty()
+				select new { d, v };
+
+			query.Update(x => x.d, x => new OuterJoinedConstantTarget { V = x.v });
+
+			var updated = targets
+				.OrderBy(d => d.Id)
+				.Select(d => d.V)
+				.ToArray();
+
+			updated.ShouldBe([5, 5, null]);
+		}
+
+		// The target is not the first source, so native Access optimizes the UPDATE again after its marker is added: the RIGHT JOIN
+		// of the subquery still must not be joined to that marker (#6534).
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6534")]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
+		public void UpdateByMissingRowOfOuterJoinedRightJoinBody([DataSources] string context)
+		{
+			NullableOnlyRow[] rows =
+			[
+				new() { A = 11, B = null },
+				new() { A = 21, B = 2    },
+			];
+
+			using var db      = GetDataContext(context);
+			using var t       = db.CreateLocalTable(rows);
+			using var targets = db.CreateLocalTable(OuterJoinedConstantTargets);
+
+			var missing =
+				from q in db.Parent
+				from v in db.GrandChild
+					.RightJoin(t, (g, n) => g.ChildID == n.A && g.ParentID == 99, (g, n) => new { n.A, n.B })
+					.Where(n => n.B == q.ParentID || q.ParentID == 1)
+					.Select(n => (int?)5)
+					.DefaultIfEmpty()
+				where v == null
+				select q.ParentID;
+
+			var query =
+				from p in db.Parent
+				join d in targets on p.ParentID equals d.Id
+				where missing.Any(id => id == d.Id)
+				select new { p, d };
+
+			query.Update(x => x.d, x => new OuterJoinedConstantTarget { V = 7 });
+
+			var updated = targets
+				.OrderBy(d => d.Id)
+				.Select(d => d.V)
+				.ToArray();
+
+			updated.ShouldBe([0, 0, 7]);
 		}
 
 		// Parent 3 matches no row, as in UpdateFromOuterJoinedConstantWritesNullWithoutMatch (#6534).
