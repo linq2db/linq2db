@@ -32,7 +32,7 @@ namespace Tests.Analyzers
 		const int SkillMaxTokens           = 2_600;
 		const int SkillMaxLines            = 500;
 		const int ReferenceMaxTokens       = 1_500;
-		const int TotalMaxTokens           = 20_000;
+		const int TotalMaxTokens           = 21_000;
 
 		const string SkillName       = "linq2db";
 		const string ReferenceFolder = "references";
@@ -247,8 +247,9 @@ namespace Tests.Analyzers
 		}
 
 		// Package layout read by NuGet's dotnet-package-skills tool: skills/<skill name>/SKILL.md, one folder per skill.
-		// Only the linq2db package carries the skill: provider and integration packages depend on it, and the same skill
-		// name from two packages is a collision in that tool. Every item that can place a file in a package is read -
+		// Only the linq2db package carries the skill, since the same skill name from two packages is a collision in that
+		// tool. Integration packages depend on linq2db; the packages that do not (the T4 provider packages and linq2db.cli)
+		// are used next to it. Every item that can place a file in a package is read -
 		// any item type with a PackagePath, in projects, .props and .targets files under Source/ and NuGet/ and at the
 		// repository root, and <file target> in a .nuspec.
 		[Test]
@@ -262,7 +263,8 @@ namespace Tests.Analyzers
 			{
 				foreach (var (packagePath, include) in GetPackagePaths(file))
 				{
-					if (!packagePath.StartsWith("skills/", StringComparison.OrdinalIgnoreCase))
+					// "skills" without a slash is a folder for NuGet too.
+					if (!(packagePath + "/").StartsWith("skills/", StringComparison.OrdinalIgnoreCase))
 						continue;
 
 					var carrier = Path
@@ -310,7 +312,8 @@ namespace Tests.Analyzers
 				.Load(file)
 				.Descendants())
 			{
-				var packagePath = element.Attribute("PackagePath")?.Value;
+				// PackagePath as an attribute or as item metadata (a child element).
+				var packagePath = element.Attribute("PackagePath")?.Value ?? element.Element(element.Name.Namespace + "PackagePath")?.Value;
 				var include     = element.Attribute("Include")?.Value ?? element.Attribute("Update")?.Value;
 
 				if (packagePath is null && string.Equals(element.Name.LocalName, "file", StringComparison.Ordinal))

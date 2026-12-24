@@ -7,8 +7,9 @@ know, a reusable expression, or a computed property that must translate.
   it composes with the rest of the query. With `IsColumn = true` on a property, every select of the entity loads it;
   add `[NotColumn]` unless the class has `[Table]`, or the property is also a real column that inserts write.
 - `[Sql.Function("NAME")]` maps a static method to a SQL function call with the same arguments;
-  `[Sql.Expression("{0} || {1}")]` to a SQL template whose `{n}` are the arguments. Both take a first argument with a
-  provider name (`ProviderName.PostgreSQL`, ...) to give each database its own form; repeat the attribute per provider.
+  `[Sql.Expression("{0} || {1}")]` to a SQL template whose `{n}` are the arguments; a `+` or `-` template needs
+  `Precedence = LinqToDB.SqlQuery.Precedence.Additive`, or it gets no parentheses inside `*`. Both take a first
+  argument with a provider name to give each database its own form; repeat the attribute per provider.
 - `ServerSideOnly = true`: the method is never evaluated on the client; its body throws `ServerSideOnlyException`
   (analyzer L2DB1004). Without it, a call
   whose arguments are all known on the client may be computed there.
@@ -20,7 +21,7 @@ know, a reusable expression, or a computed property that must translate.
 - 6.7 `Sql.AtTimeZone(value, zone)`: server side only; the database reads the zone name: Windows
   (`"Central European Standard Time"`) on SQL Server 2016+, IANA (`"Europe/Berlin"`) on PostgreSQL, Oracle, DuckDB,
   ClickHouse and YDB. Only SQL Server and Oracle return the zone's offset; elsewhere a `DateTime` value comes back at
-  `+00:00`, and only components can be read from a converted `DateTimeOffset`.
+  `+00:00`, and only components or `DateTime` can be read from a converted `DateTimeOffset`.
 
 ```csharp
 public static class Db

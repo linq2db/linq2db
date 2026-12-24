@@ -15,7 +15,7 @@ expressions (recursive ones too) or set operations. Null semantics are in
   `AsAsyncEnumerable()` takes no token: `await foreach (var o in query.AsAsyncEnumerable().WithCancellation(ct))`.
 - `Concat` is `UNION ALL`, `Union` is `UNION`.
 - Window functions (6.4), in a `Select`; the window is a lambda. Filter on the result in an outer `Where`.
-- `OrderBy(x => x.Col, Sql.NullsPosition.Last)` (6.4) writes `NULLS FIRST` / `NULLS LAST` where the database has them.
+- `OrderBy(x => x.Col, Sql.NullsPosition.Last)` (6.4) writes `NULLS LAST`, or a `CASE` sort key where there is none.
 - Pivot (6.7): one cell per value of a set known at run time. Unpivot (6.7): columns to (name, value) rows; `NULL`
   cells are dropped unless `UnpivotNulls.IncludeNulls`.
 - CTE: `query.AsCte("name")` turns a query into a `WITH` clause; use the result like a table.

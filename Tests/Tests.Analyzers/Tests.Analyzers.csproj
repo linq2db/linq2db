@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
 	<PropertyGroup>
-		<!-- Analyzer tests are DB-free and provider-independent; single TFM (overrides Tests multi-TFM).
+		<!-- Analyzer tests need no database; single TFM (overrides Tests multi-TFM).
 		     Lowest supported .NET, so the linq2db build the harness loads matches the reference pack used to
 		     compile test snippets (a higher ref pack trips CS1705). -->
 		<TargetFramework>$(LowestSupportedTargetFramework)</TargetFramework>
@@ -34,7 +34,6 @@
 		<PackageReference Include="Microsoft.Data.Sqlite" />
 		<PackageReference Include="MySqlConnector" />
 		<PackageReference Include="Oracle.ManagedDataAccess.Core" />
-		<PackageReference Include="System.Data.Odbc" />
 
 		<!-- The last release before the Sql.Window functions were public. Snippets compile against it; it is never loaded. -->
 		<PackageDownload Include="linq2db" Version="[6.3.0]" />

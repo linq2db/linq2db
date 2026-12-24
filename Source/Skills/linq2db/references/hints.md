@@ -27,14 +27,15 @@ db.GetTable<Order>().Where(o => o.Total > 100).AsSqlServer().OptionRecompile()  
 - Scope forms apply a table hint to every table of the query they are called on: `WithNoLockInScope()`,
   `FullInScopeHint()`. Call them after the joins. Known limitation ([linq2db#4321](https://github.com/linq2db/linq2db/issues/4321)):
   tables joined only through an association in the final `Select` do not get the hint.
-- Hints for several providers can be chained; only the active provider's hints are emitted.
-- DB2, Firebird, Informix, SAP HANA, Sybase ASE and DuckDB have no hint helpers.
+- Hints for several providers can be chained; only the active provider's hints are emitted. Not in a compiled query or
+  a correlated subquery: there a table or scope helper of another provider throws.
+- DB2, Firebird, Informix, SAP HANA, Sybase ASE and DuckDB have no hint helpers, and drop text hints silently.
 
 ## Row locks
 
-A row lock is a hint too: SQL Server table hints `WithUpdLock()` / `WithRowLock()` (`GetTable<T>().AsSqlServer()`),
-PostgreSQL and MySQL query hints `ForUpdateHint()` / `ForUpdateSkipLockedHint()`. Take it inside a transaction, on a
-query (after `Where`, before `OrderBy` and `Take`):
+A row lock is a hint too, taken inside a transaction. SQL Server: table hints `WithUpdLock()` / `WithRowLock()`
+(`GetTable<T>().AsSqlServer()`). PostgreSQL and MySQL: query hints `ForUpdateHint()` / `ForUpdateSkipLockedHint()`,
+after `Where` and before `OrderBy` and `Take`. Oracle has no helper yet, and a text hint takes no lock there:
 
 ```csharp
 using var tr = db.BeginTransaction();

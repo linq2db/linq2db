@@ -16,8 +16,9 @@ some queries or writes (bulk copy, set-based update/delete, merge, CTEs, window 
 - A linq2db context on EF's connection and current transaction: `using var db = dbContext.CreateLinqToDBConnection();`
   (`CreateLinqToDBContext()` for an `IDataContext`; `CreateLinqToDBConnectionDetached()` for a new connection).
 - linq2db writes bypass EF's change tracker; entities EF already tracks keep their old values. Entities read
-  through linq2db are attached to the tracker unless the query has `AsNoTracking()` or the context's
-  `QueryTrackingBehavior` is `NoTracking` (`LinqToDBForEFTools.EnableChangeTracker`).
+  through `ToLinqToDB()` are attached to the tracker unless the query has `AsNoTracking()` or the context's
+  `QueryTrackingBehavior` is `NoTracking` (`LinqToDBForEFTools.EnableChangeTracker`); entities read from
+  `ToLinqToDBTable()` / `GetTable<T>()` are not.
 - Extra linq2db options: `UseLinqToDB(b => b.AddInterceptor(...).AddCustomOptions(o => o.UseCompareNulls(...)))`.
 
 ```csharp

@@ -33,8 +33,9 @@ skills/
 
 The skill folder is the lowercased package id (`linq2db`). NuGet recommends prefixing every skill folder with it
 (`skills/linq2db-<skill-name>/` for any further skill), since skills of all packages share one folder in a
-repository. Only the `linq2db` package carries the skill. Provider and integration packages do not:
-they depend on `linq2db`, and the same skill name from two packages is a collision for `dotnet-package-skills`.
+repository. Only the `linq2db` package carries the skill, since the same skill name from two packages is a collision
+for `dotnet-package-skills`. Integration packages depend on `linq2db`; the packages that do not (the T4 provider
+packages and `linq2db.cli`) are used next to it.
 
 Frontmatter: `name` (equals the folder name), `description` and `license`, all from the specification. There is no
 version field: the specification has none at the top level, the package version is already part of the path the skill
@@ -60,7 +61,8 @@ The skill is used from one of two places:
   the frame of `SKILL.md` (what linq2db is and its architecture), which stays.
   Outside the frame, add a line for an error that agents make without it (an API they do not know, a
   habit from another ORM that is wrong here, a semantic they get wrong), and drop lines that no longer
-  prevent one. APIs that postdate model training data go to `references/recent-changes.md`.
+  prevent one. APIs that postdate model training data are described in the file of their area and listed in
+  `references/recent-changes.md`, which is only a map.
 - State rules plainly. Do not mark files as required or tell the reader to read everything first:
   agents then load every reference for every task.
 - Verify every API name, signature and version against the code before writing it.
@@ -108,15 +110,16 @@ rules, one minimal correct example and the common wrong way.
 | `linq2db.cli`, T4 templates | `references/scaffolding.md` |
 | Map to the APIs that postdate model training data | `references/recent-changes.md` |
 
-Companion packages are covered here rather than by skills of their own: only `linq2db` carries a skill (see Layout),
-and every companion package depends on it, so the skill is restored with any of them (installed with
-`dotnet-package-skills install --package linq2db@<version>` when only a companion package is a direct reference). A
+Companion packages are covered here rather than by skills of their own: only `linq2db` carries a skill (see Layout).
+An integration package depends on it, so the skill is restored with it; next to a package that does not (a T4
+provider package, `linq2db.cli`) or when only a companion package is a direct reference, install it with
+`dotnet-package-skills install --package linq2db@<version>`. A
 companion package that needs more than one reference can get its own skill folder (`skills/linq2db-<name>/`) in the
 `linq2db` package.
 
 A finding (from blind checks of agents with and without the skill, or from a review) goes into the file of its
-area. A trap moves into `SKILL.md` only when it is among the most damaging; an entry leaves `recent-changes.md` for
-its area file once agents know the API without it.
+area. A trap moves into `SKILL.md` only when it is among the most damaging; an entry leaves the map in
+`recent-changes.md` once agents know the API without it.
 
 ## Size budget
 
@@ -130,16 +133,19 @@ tokenizers, and Claude's tokenizer counts about 1.5 times as many tokens for the
 | `description` | 500 characters |
 | `SKILL.md` | 2,600 tokens and 500 lines |
 | each file in `references/` | 1,500 tokens |
-| the whole skill | 20,000 tokens |
+| the whole skill | 21,000 tokens |
 
 An agent pays for `SKILL.md` on activation and for the one or two references its task needs, not for the whole
-skill: the whole-skill budget bounds the package content, not what a task loads. `SKILL.md` was raised from 2,000 to
-2,200 tokens for the Areas list, which covers every area of linq2db and its companion packages; a new area adds one
-line there and a reference, and then to 2,600 for the namespaces block that a coverage study of agent errors
-asked for. `SKILL.md` stays in context for the whole session and Claude counts about 1.5 times the estimate, which keeps
-it under the 5,000 tokens the specification recommends. The whole skill was raised from 18,000 to 20,000 tokens for
-the 6.7 APIs in `recent-changes.md` and for provider limits that a review found missing (where `UpdateWithOutput`, `Upsert`,
-`CreateIfNotExists`, combined commands and native bulk copy do not apply).
+skill: the whole-skill budget bounds the package content, not what a task loads.
+
+`SKILL.md` was raised from 2,000 to 2,200 tokens for the Areas list, which covers every area of linq2db and its
+companion packages (a new area adds one line there and a reference), and then to 2,600 for the namespaces block that
+a coverage study of agent errors asked for. It stays in context for the whole session, and Claude counts about 1.5
+times the estimate, so 2,600 is about 3,900 Claude tokens, under the 5,000 that the specification recommends. The
+whole skill was raised from 18,000 to 20,000 tokens for the APIs added in 6.7 and for provider limits that a review
+found missing (where `UpdateWithOutput`, `Upsert`, `CreateIfNotExists`, combined commands and native bulk copy do
+not apply), and then to 21,000 for the corrections of a later review (provider limits of hints, `MERGE`, DDL and
+bulk copy, and statements that were wrong), which left no room under 20,000 for the next one.
 
 A budget is raised in the PR that needs it, with the reason (for example, a measured agent error that the
 extra text prevents).

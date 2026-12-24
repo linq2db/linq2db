@@ -9,15 +9,15 @@ stored procedure, a statement with no result.
 - A `string` built beforehand (`var sql = $"... {value}"; db.FromSql<T>(sql)`) is not interpolated by linq2db: the value
   is already text in the SQL. Pass values as `{0}` placeholders with arguments (`db.FromSql<T>("... {0}", value)`) or
   write the interpolated literal inside the call.
-- Not composable, materialized directly. These are extension methods of `IDataContext` in `LinqToDB.Data` (without
-  that `using` they do not resolve), so a `DataContext` has them as well as a `DataConnection`:
+- Not composable; rows stream, so enumerate once or call `ToList()`. Extension methods of `IDataContext` in
+  `LinqToDB.Data` (without that `using` they do not resolve), for a `DataContext` as well as a `DataConnection`:
   `db.Query<T>(sql, new { id })` (an anonymous object or `DataParameter`s; the SQL names the parameter `id` with the
   driver's own marker: `@id` on SQL Server, PostgreSQL,
   MySQL and SQLite, `:id` on Oracle), `db.Execute(sql, ...)` returns the affected count,
   `db.Execute<T>(sql, ...)` a scalar, `db.QueryProc<T>("proc", ...)` / `db.ExecuteProc("proc", ...)` call a stored
   procedure. Async forms: `QueryToListAsync`, `ExecuteAsync`, `QueryProcAsync`.
 - Typed parameters: `new DataParameter("id", value, DataType.Int32)`; output parameters with
-  `Direction = ParameterDirection.Output` and read `.Value` after the call.
+  `Direction = ParameterDirection.Output`: read `.Value` once all rows are read (`QueryToListAsync` never fills it).
 - Columns map to `T` by name, using its mapping (`[Column("name")]`).
 - A SQL fragment inside LINQ: `Sql.Expr<T>($"...")`, or a mapped function: see [sql-extensions.md](sql-extensions.md).
 

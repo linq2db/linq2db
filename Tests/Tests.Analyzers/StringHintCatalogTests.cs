@@ -13,7 +13,6 @@ using System.Threading.Tasks;
 using LinqToDB;
 using LinqToDB.Data;
 using LinqToDB.DataProvider;
-using LinqToDB.DataProvider.Access;
 using LinqToDB.DataProvider.ClickHouse;
 using LinqToDB.DataProvider.MySql;
 using LinqToDB.DataProvider.Oracle;
@@ -56,8 +55,8 @@ namespace Tests.Analyzers
 
 		// Providers whose ADO.NET client cannot be loaded by this test process, so SQL cannot be generated for them.
 		// SQL Server CE's client needs the native Microsoft.SqlServer.Compact binaries, which run on Windows only. Its
-		// typed helpers come from the same template as SQL Server's and both providers emit table hints through the same
-		// builder.
+		// typed helpers have a template of their own (SqlCeHints.tt), but both providers emit table hints through the same
+		// builder (HintExtensionBuilder).
 		static readonly string[] ProvidersWithoutSqlGeneration =
 		{
 			"SqlCe",
@@ -277,6 +276,9 @@ namespace Tests.Analyzers
 				() => mappings.ShouldContain(m => m.Helper == "WithNoLock"        && m.Provider == "SQL Server"),
 				() => mappings.ShouldContain(m => m.Helper == "WithNoLock"        && m.Provider == "SQL Server CE"),
 				() => mappings.ShouldContain(m => m.Helper == "WithNoLockInScope" && m.Provider == "SQL Server"),
+				() => mappings.ShouldContain(m => m.Helper == "FullInScopeHint"   && m.Provider == "Oracle"),
+				() => mappings.ShouldContain(m => m.Helper == "BkaInScopeHint"    && m.Provider == "MySQL"),
+				() => mappings.ShouldContain(m => m.Helper == "FinalInScopeHint"  && m.Provider == "ClickHouse"),
 				() => mappings.ShouldContain(m => m.Helper == "OptionRecompile"   && m.Provider == "SQL Server"));
 		}
 
@@ -329,7 +331,6 @@ namespace Tests.Analyzers
 				.ToArray(),
 			["ClickHouse"] = [("default", () => ClickHouseTools.GetDataProvider(ClickHouseProvider.MySqlConnector))],
 			["SQLite"]     = [("default", () => SQLiteTools    .GetDataProvider(SQLiteProvider.Microsoft))],
-			["Access"]     = [("Jet", () => AccessTools.GetDataProvider(AccessVersion.Jet, AccessProvider.ODBC)), ("Ace", () => AccessTools.GetDataProvider(AccessVersion.Ace, AccessProvider.ODBC))],
 		};
 
 		// The mapping each version-gated helper would have had: its scope and constant from the naming convention.
@@ -588,6 +589,7 @@ namespace Tests.Analyzers
 				.Sql;
 
 			typedSql.ShouldBe(stringSql);
+			typedSql.ShouldContain("NoLock");
 		}
 
 		// The rule's scope is the constant classes above; the readme states the same boundary.

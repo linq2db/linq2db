@@ -10,7 +10,8 @@ data) or a bulk insert is slow.
   `MultipleRows` (multi-row `INSERT` batches), `RowByRow`. `Default` takes the provider's default, which is
   `ProviderSpecific` only for SQL Server, ClickHouse, DuckDB, Informix and YDB. PostgreSQL, MySQL, Oracle, DB2, SAP
   HANA and Sybase ASE default to `MultipleRows`: ask for `ProviderSpecific` explicitly for large loads there. SQLite,
-  Firebird, Access and SQL CE have no native API: `ProviderSpecific` falls back to `MultipleRows`.
+  Firebird, Access, SQL CE, `MySql.Data` and `AdoNetCore.AseClient` have no native API: `ProviderSpecific` falls back
+  to `MultipleRows`. `MySqlConnector` needs `AllowLoadLocalInfile=true`.
 - Identity columns are skipped and the database generates them; `KeepIdentity = true` writes the values you supply.
   It throws with `RowByRow`, on Firebird and Access in every mode, on SAP HANA with `MultipleRows` (its default) or
   over ODBC, and on Informix with `MultipleRows`, inside a transaction or over the SQLI client (no bulk API).

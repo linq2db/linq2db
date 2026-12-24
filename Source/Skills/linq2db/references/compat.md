@@ -11,14 +11,15 @@ Part of the linq2db skill ([SKILL.md](../SKILL.md)). You are here if an applicat
   or `new DataOptions().UseConfiguration("Name")`. `providerName` is a linq2db provider name (`SqlServer`,
   `PostgreSQL`, ...) or an ADO.NET invariant name (`System.Data.SqlClient`, `Npgsql`, ...).
   `<linq2db defaultConfiguration="Name"/>` sets the one used by `new DataConnection()` on .NET Framework; with
-  `DefaultSettings` set in code (.NET Core) the first connection string becomes the default instead, so pass the name.
+  `DefaultSettings` set in code (.NET Core) the first connection string becomes the default instead
+  ([linq2db#6570](https://github.com/linq2db/linq2db/issues/6570)), so pass the name.
 - Without a configuration file, register names in code: `DataConnection.AddOrSetConfiguration("Name", cs,
   ProviderName.SqlServer)`, or set `DataConnection.DefaultSettings` to your own `ILinqToDBSettings`.
 - New code: prefer `DataOptions` built from your configuration source ([configuration.md](configuration.md)).
 
 ```xml
 <configSections>
-  <section name="linq2db" type="LinqToDB.Configuration.LinqToDBSection, linq2db.Compat" />
+  <section name="linq2db" type="LinqToDB.Configuration.LinqToDBSection, linq2db.Compat" /> <!-- .NET Framework: ", linq2db" -->
 </configSections>
 <linq2db defaultConfiguration="Main" />
 <connectionStrings>

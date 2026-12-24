@@ -25,8 +25,8 @@ upserts and `MERGE` in [merge.md](merge.md).
   other columns. `db.GetTable<T>().Update(item, u => u.Ignore(...))` and
   `Insert(item, i => i.Set(x => x.Col, () => value))` (6.4, on `ITable<T>`, not on the context) change columns in
   one call. `Sql.NewGuid7()` (6.4) is a time-ordered `Guid`.
-- 6.5 `db.UpdateOptimisticWithRefresh(entity)` also refreshes the entity's version column, so the instance can be
-  updated again.
+- 6.5 `db.UpdateOptimisticWithRefresh(entity)` also refreshes the entity's version column for the next update; run it in
+  a transaction where `UPDATE` returns no rows (MySQL, Oracle, ...).
 - 6.7 `table.InsertWithOutputQuery(() => new T { ... })`: the inserted rows as a composable query, in one statement;
   PostgreSQL only.
 
