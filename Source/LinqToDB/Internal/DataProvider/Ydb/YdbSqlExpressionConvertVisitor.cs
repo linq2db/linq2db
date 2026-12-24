@@ -16,6 +16,12 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 		/// <inheritdoc/>
 		protected override bool SupportsNullInColumn => false;
 
+		/// <summary>
+		/// A decimal literal is written as a <c>Decimal</c>, never as an integer, and YQL computes a remainder beside it in
+		/// that <c>Decimal</c>'s type, so it keeps that type's scale.
+		/// </summary>
+		internal override bool ComputesDecimalRemainderAsDecimal => true;
+
 		/// <inheritdoc />
 		public override bool CanLowerIntervalDifference => true;
 
@@ -362,9 +368,9 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 			if (IsDecimal(t1) && IsDecimal(t2) && element.SystemType.UnwrappedNullableType is var type && (type == typeof(double) || type == typeof(float)))
 				return new SqlBinaryExpression(element.SystemType, new SqlCastExpression(element.Expr1, doubleType, null), element.Operation, new SqlCastExpression(element.Expr2, doubleType, null), element.Precedence);
 
-			// an integer widened to a Decimal beside another Decimal operand (1m / x.Int is 1m / CAST(x.Int AS Decimal(10, 0)), a
-			// decimal remainder of integers is CAST(... AS Decimal(18, 8))): YQL refuses arithmetic over two different Decimal
-			// types, but takes an integer beside a Decimal and computes in that Decimal's type, so the widening is dropped
+			// an integer widened to a Decimal beside another Decimal operand (1m / x.Int is 1m / CAST(x.Int AS Decimal(10, 0))):
+			// YQL refuses arithmetic over two different Decimal types, but takes an integer beside a Decimal and computes in
+			// that Decimal's type, so the widening is dropped
 			if (IsDecimal(t1) && IsDecimal(t2) && (t1.Precision != t2.Precision || t1.Scale != t2.Scale))
 			{
 				if (WidenedInteger(element.Expr2) is { } integer2)
@@ -377,10 +383,10 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 			return element;
 		}
 
-		// The integer a CAST to a Decimal widens, or null for any other expression.
+		// The integer a CAST to a Decimal of scale 0 widens, or null for any other expression.
 		ISqlExpression? WidenedInteger(ISqlExpression expression)
 		{
-			if (expression is SqlCastExpression { ToType.DataType: DataType.Decimal } cast
+			if (expression is SqlCastExpression { ToType: { DataType: DataType.Decimal, Scale: null or 0 } } cast
 				&& QueryHelper.GetDbDataType(cast.Expression, MappingSchema).SystemType.UnwrapNullableType() is { IsEnum: false, IsIntegerType: true })
 			{
 				return cast.Expression;

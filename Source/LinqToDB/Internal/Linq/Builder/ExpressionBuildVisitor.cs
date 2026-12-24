@@ -4194,22 +4194,23 @@ namespace LinqToDB.Internal.Linq.Builder
 					// Several databases have no floating remainder, and the remainder of integral values is the same either
 					// way, so a remainder keeps its operands as they are. Computed over integers it is an integer, though:
 					// it is cast to the type it is written in, or a calculation over it goes on in integers. Only operands
-					// that are certainly integers count: an inlined fractional parameter can have a fraction.
-					if (t.UnwrapNullableType().IsFloatType && IsIntegralSql(l, true, out var leftWidth) && IsIntegralSql(r, true, out var rightWidth))
+					// that are certainly integers count: an inlined fractional parameter can have a fraction. Where the
+					// database computes a decimal remainder in a decimal type anyway, the cast would only take its scale
+					// away, so it is left as it is written.
+					var type = t.UnwrapNullableType();
+
+					if (type.IsFloatType
+						&& !(type == typeof(decimal) && Builder.ComputesDecimalRemainderAsDecimal)
+						&& IsIntegralSql(l, true, out var leftWidth)
+						&& IsIntegralSql(r, true, out var rightWidth)
+						&& Math.Min(leftWidth, rightWidth) <= 8)
 					{
-						// A remainder is no larger than either operand, so it fits the narrower one.
+						// A remainder is no larger than either operand, so it fits the narrower one. A ulong can be larger
+						// than any signed integer, so a remainder by one stays as it is written.
 						var integerType = Math.Min(leftWidth, rightWidth) > 4 ? typeof(long) : typeof(int);
 						var remainder   = new SqlBinaryExpression(integerType, l, "%", r, Precedence.Multiplicative);
-						var type        = t.UnwrapNullableType();
-						var castType    = GetWideningType(integerType, type);
 
-						// ClickHouse and YDB give a decimal quotient the scale of its dividend, so a decimal remainder keeps
-						// digits for a fraction: decimal(18, 8) still holds every int, and 18 digits is the most Firebird
-						// before version 4 takes. A long remainder has no digits to spare.
-						if (type == typeof(decimal) && integerType == typeof(int))
-							castType = castType.WithPrecisionScale(18, 8);
-
-						translated = CreatePlaceholder(PseudoFunctions.MakeCast(remainder, castType), node);
+						translated = CreatePlaceholder(PseudoFunctions.MakeCast(remainder, GetWideningType(integerType, type)), node);
 					}
 					else
 						translated = CreatePlaceholder(new SqlBinaryExpression(t, l, "%", r, Precedence.Multiplicative), node);
@@ -4287,7 +4288,8 @@ namespace LinqToDB.Internal.Linq.Builder
 		/// whatever its .NET type. A parameter that is inlined is written as a literal, with a value not known here: it
 		/// may be an integer whatever its numeric type, typed by the database from its digits, so it counts as one of
 		/// 4 bytes; when <paramref name="certainly"/> is set, it counts only when its type is an integer type, of that
-		/// type's width.
+		/// type's width. When <paramref name="certainly"/> is set, every value of the expression also fits a signed
+		/// integer of <paramref name="width"/> bytes: an unsigned integer counts twice its own width.
 		/// </summary>
 		static bool IsIntegralSql(ISqlExpression expression, bool certainly, out int width)
 		{
@@ -4299,7 +4301,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				case SqlParameter { IsQueryParameter: false } parameter when parameter.Type.SystemType.UnwrapNullableType().IsNumberType:
 				{
 					if (certainly)
-						return IsIntegerType(parameter.Type.SystemType, out width);
+						return IsIntegerType(parameter.Type.SystemType, certainly, out width);
 
 					width = 4;
 					return true;
@@ -4318,19 +4320,24 @@ namespace LinqToDB.Internal.Linq.Builder
 				}
 
 				case SqlCastExpression cast:
-					return IsIntegerType(cast.ToType.SystemType, out width);
+					return IsIntegerType(cast.ToType.SystemType, certainly, out width);
 
 				default:
-					return IsIntegerType(expression.SystemType, out width);
+					return IsIntegerType(expression.SystemType, certainly, out width);
 			}
 
-			static bool IsIntegerType(Type? type, out int width)
+			static bool IsIntegerType(Type? type, bool certainly, out int width)
 			{
 				type = type?.UnwrapNullableType();
 
 				if (type is { IsEnum: false, IsIntegerType: true })
 				{
 					width = Math.Max(IntegerSize(type), 4);
+
+					// a uint can exceed int.MaxValue and a ulong long.MaxValue: each needs the next wider signed integer
+					if (certainly && Type.GetTypeCode(type) is TypeCode.UInt32 or TypeCode.UInt64)
+						width = IntegerSize(type) * 2;
+
 					return true;
 				}
 
@@ -4346,8 +4353,13 @@ namespace LinqToDB.Internal.Linq.Builder
 						width = 4;
 						return true;
 
-					case uint or long or ulong:
+					case uint or long:
 						width = value is uint u && u <= int.MaxValue || value is long l && l is >= int.MinValue and <= int.MaxValue ? 4 : 8;
+						return true;
+
+					// no signed integer holds a ulong above long.MaxValue
+					case ulong v:
+						width = v <= long.MaxValue ? 8 : 16;
 						return true;
 
 					// G17 and G9, the formats a double and a float are written in, switch to an exponent at 1e17 and 1e9.
@@ -4360,7 +4372,7 @@ namespace LinqToDB.Internal.Linq.Builder
 						return true;
 
 					case decimal m when decimal.Truncate(m) == m:
-						width = m is >= int.MinValue and <= int.MaxValue ? 4 : 8;
+						width = m is >= int.MinValue and <= int.MaxValue ? 4 : m is >= long.MinValue and <= long.MaxValue ? 8 : 16;
 						return true;
 				}
 

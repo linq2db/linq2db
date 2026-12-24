@@ -33,6 +33,13 @@ namespace LinqToDB.Internal.DataProvider.ClickHouse
 			return Factory.Function(longType, "intDiv", value, Factory.Value(longType, divisor));
 		}
 
+		/// <summary>
+		/// A decimal literal is written as one of the sized <c>Decimal</c> types, never as an integer, and a remainder over a
+		/// decimal is computed in <c>Float64</c> and cast back to the remainder's decimal type (the <c>%</c> case of
+		/// <see cref="ConvertSqlBinaryExpression"/>), so it keeps that type's scale.
+		/// </summary>
+		internal override bool ComputesDecimalRemainderAsDecimal => true;
+
 		/// <inheritdoc />
 		public override bool CanLowerIntervalDifference => true;
 

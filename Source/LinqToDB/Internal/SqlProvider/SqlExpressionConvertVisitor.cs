@@ -1714,6 +1714,18 @@ namespace LinqToDB.Internal.SqlProvider
 		}
 
 		/// <summary>
+		/// Whether a <see cref="decimal"/> remainder is computed in a decimal type here even when its operands are whole
+		/// values, so the query builder leaves it as it is written.
+		/// </summary>
+		/// <remarks>
+		/// Elsewhere a whole decimal literal is written as an integer, the database computes the remainder of whole values
+		/// in integers, and a further division of it would be an integer division; the builder then casts the remainder to
+		/// a decimal of scale 0. Where the remainder is a decimal already, that cast only takes its scale away. Read by
+		/// the query builder, which has to decide before this visitor runs.
+		/// </remarks>
+		internal virtual bool ComputesDecimalRemainderAsDecimal => false;
+
+		/// <summary>
 		/// Whether an elapsed date difference can be lowered to a value here.
 		/// </summary>
 		/// <remarks>

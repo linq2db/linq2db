@@ -396,6 +396,10 @@ namespace LinqToDB.Internal.Linq.Builder
 				convertVisitor.CanLowerFixedOffsetConversion(SqlTimeZoneConversionKind.ToWallTime));
 		}
 
+		bool? _computesDecimalRemainderAsDecimal;
+		// Asked of the convert visitor, as the interval capabilities above are: it writes the remainder.
+		public bool ComputesDecimalRemainderAsDecimal => _computesDecimalRemainderAsDecimal ??= DataContext.GetSqlOptimizer(DataContext.Options).CreateConvertVisitor(false).ComputesDecimalRemainderAsDecimal;
+
 		#endregion
 
 		#region Builder SQL
