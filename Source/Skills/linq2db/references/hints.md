@@ -28,7 +28,8 @@ db.GetTable<Order>().Where(o => o.Total > 100).AsSqlServer().OptionRecompile()  
   `FullInScopeHint()`. Call them after the joins. Known limitation ([linq2db#4321](https://github.com/linq2db/linq2db/issues/4321)):
   tables joined only through an association in the final `Select` do not get the hint.
 - Hints for several providers can be chained; only the active provider's hints are emitted. Not in a compiled query or
-  a correlated subquery: there a table or scope helper of another provider throws.
+  a correlated subquery: there a table or scope helper of another provider throws
+  ([linq2db#6761](https://github.com/linq2db/linq2db/issues/6761)).
 - DB2, Firebird, Informix, SAP HANA, Sybase ASE and DuckDB have no hint helpers, and drop text hints silently.
 
 ## Row locks

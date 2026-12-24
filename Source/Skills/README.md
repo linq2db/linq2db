@@ -145,7 +145,7 @@ times the estimate, so 2,600 is about 3,900 Claude tokens, under the 5,000 that 
 whole skill was raised from 18,000 to 20,000 tokens for the APIs added in 6.7 and for provider limits that a review
 found missing (where `UpdateWithOutput`, `Upsert`, `CreateIfNotExists`, combined commands and native bulk copy do
 not apply), and then to 21,000 for the corrections of a later review (provider limits of hints, `MERGE`, DDL and
-bulk copy, and statements that were wrong), which left no room under 20,000 for the next one.
+bulk copy, and statements that were wrong), which did not fit under 20,000.
 
 A budget is raised in the PR that needs it, with the reason (for example, a measured agent error that the
 extra text prevents).

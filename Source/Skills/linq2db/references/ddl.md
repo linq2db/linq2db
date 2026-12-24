@@ -6,7 +6,7 @@ Part of the linq2db skill ([SKILL.md](../SKILL.md)). You are here if you create 
 - `db.CreateTable<T>()` emits `CREATE TABLE` from the mapping: names, `[PrimaryKey]`, `[Identity]`, nullability,
   `Length` / `Precision` / `Scale` / `DataType` / `DbType`. It does not create foreign keys or indexes and does not
   alter existing tables. `tableOptions: TableOptions.CreateIfNotExists` skips an existing table (not on Access, SQL CE,
-  SAP HANA and YDB, which ignore it).
+  SAP HANA and YDB, which ignore it; YDB: [linq2db#6763](https://github.com/linq2db/linq2db/issues/6763)).
 - Column nullability comes from the mapping, not from C# nullable reference annotations: a `string` property is
   `NULL`-able unless marked `[NotNull]` / `CanBeNull = false`, a `[PrimaryKey]` string too (SQL Server then refuses
   the key: mark it `[NotNull]`). Give strings a `Length`, or they get the provider's default text type.

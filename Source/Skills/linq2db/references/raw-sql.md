@@ -17,7 +17,8 @@ stored procedure, a statement with no result.
   `db.Execute<T>(sql, ...)` a scalar, `db.QueryProc<T>("proc", ...)` / `db.ExecuteProc("proc", ...)` call a stored
   procedure. Async forms: `QueryToListAsync`, `ExecuteAsync`, `QueryProcAsync`.
 - Typed parameters: `new DataParameter("id", value, DataType.Int32)`; output parameters with
-  `Direction = ParameterDirection.Output`: read `.Value` once all rows are read (`QueryToListAsync` never fills it).
+  `Direction = ParameterDirection.Output`: read `.Value` once all rows are read (`QueryToListAsync` never fills it:
+  [linq2db#6762](https://github.com/linq2db/linq2db/issues/6762)).
 - Columns map to `T` by name, using its mapping (`[Column("name")]`).
 - A SQL fragment inside LINQ: `Sql.Expr<T>($"...")`, or a mapped function: see [sql-extensions.md](sql-extensions.md).
 
