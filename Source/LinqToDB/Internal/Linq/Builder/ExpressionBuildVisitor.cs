@@ -1538,8 +1538,20 @@ namespace LinqToDB.Internal.Linq.Builder
 			var resolved = BuildExpression(expression, BuildPurpose.Traverse);
 
 			// Distinct stops the traversal, but its row is still the row it reads
-			while (resolved is ContextRefExpression { BuildContext: PassThroughContext passThrough } reference)
-				resolved = BuildExpression(reference.WithContext(passThrough.Context), BuildPurpose.Traverse);
+			while (resolved is ContextRefExpression reference)
+			{
+				var source = reference.BuildContext switch
+				{
+					PassThroughContext passThrough                        => passThrough.Context,
+					SubQueryContext { IsDistinctBoundary: true } distinct => distinct.SubQuery,
+					_                                                     => null,
+				};
+
+				if (source == null)
+					break;
+
+				resolved = BuildExpression(reference.WithContext(source), BuildPurpose.Traverse);
+			}
 
 			return resolved is ContextRefExpression { BuildContext: var context } && context == target;
 		}
