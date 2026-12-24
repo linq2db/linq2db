@@ -18,12 +18,14 @@ namespace LinqToDB.Analyzers
 	/// <c>TableHint("NOLOCK")</c> where <c>AsSqlServer().WithNoLock()</c> exists.
 	/// </summary>
 	/// <remarks>
-	/// The generic overloads on <c>LinqExtensions</c> emit their text for every provider a query runs on, while a typed
-	/// helper emits only on its own provider. A provider's own string overload (<c>AsSqlServer().TableHint("NOLOCK")</c>,
-	/// bound to <c>SqlServerHints.TableHint</c>) and the typed helper are interchangeable. A generic overload - even on a
-	/// provider-specific receiver, as in <c>AsSqlServer().With("NOLOCK")</c> - emits for every provider, so the rewrite
-	/// also restricts the hint to the chosen provider: the message names every provider that has the hint and the code
-	/// fix offers one rewrite per provider. Helpers that emit only from some database version on are not offered
+	/// The generic overloads on <c>LinqExtensions</c> emit their text for every provider that writes that kind of hint
+	/// (a table hint: SQL Server, SQL Server CE, Oracle, MySQL, SQLite and ClickHouse), while a typed helper emits only
+	/// on its own provider. A provider's own string overload (<c>AsSqlServer().TableHint("NOLOCK")</c>, bound to
+	/// <c>SqlServerHints.TableHint</c>) and the typed helper emit the same SQL (in an expression tree most table helpers
+	/// are translated on their own provider only, so the code fix holds those rewrites back there). A generic overload -
+	/// even on a provider-specific receiver, as in <c>AsSqlServer().With("NOLOCK")</c> - emits for every provider, so
+	/// the rewrite also restricts the hint to the chosen provider: the message names every provider that has the hint
+	/// and the code fix offers one rewrite per provider. Helpers that emit only from some database version on are not offered
 	/// (<see cref="VersionGatedHelpers"/>).
 	/// <para>
 	/// Typed helpers are found by the naming convention of the generated hint templates rather than by a hard-coded
@@ -114,7 +116,7 @@ namespace LinqToDB.Analyzers
 
 		const string Description =
 			"A hint passed as text to TableHint, With, TablesInScopeHint or QueryHint has a typed helper that emits the same SQL. " +
-			"The typed helper is checked by the compiler and emits only on its own provider, while the generic text overloads emit their text for every provider the query runs on. " +
+			"The typed helper is checked by the compiler and emits only on its own provider, while the generic text overloads emit their text for every provider that writes that kind of hint. " +
 			"When the call binds a provider's own string overload (after AsSqlServer() and the like) the rewrite is exact. When it binds a generic overload the rewrite also restricts the hint to the chosen provider. Helpers that emit their hint only from some database version on are not offered.";
 
 		// RS1032 wants a multi-sentence message to end with a period. With the guide sentence it ends with the guide's

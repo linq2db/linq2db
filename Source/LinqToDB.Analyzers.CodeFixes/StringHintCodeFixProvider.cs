@@ -26,12 +26,14 @@ namespace LinqToDB.Analyzers.CodeFixes
 	/// </summary>
 	/// <remarks>
 	/// On a generic receiver every provider that has the hint gets its own action, titled with the provider it
-	/// restricts the hint to: the string overload emitted the hint for every provider, the typed one emits it for
-	/// one. That rewrite also gives the call the provider's type, so text hints chained after it bind the provider's
-	/// own overloads and are restricted too; the title says so. Where the new type could break the code around the
-	/// call (see <see cref="PlanRestricting"/>), the <c>var</c> local the call initializes keeps the original type, or
-	/// the rewrite is not offered. The rewrite targets are read from <see cref="Diagnostic.Properties"/>, as in the
-	/// other code fixes here.
+	/// restricts the hint to: the string overload emitted the hint for every provider that writes such hints, the typed
+	/// one emits it for one. That rewrite also gives the call the provider's type, so text hints chained after it bind
+	/// the provider's own overloads and are restricted too; the title says so. Where the new type could break the code
+	/// around the call (see <see cref="PlanRestricting"/>), the <c>var</c> local the call initializes keeps the original
+	/// type, or the rewrite is not offered. No rewrite is offered where the typed helper would throw at run time: a
+	/// table renamed after it (<see cref="ReachesTableMutation"/>), or a helper expanded for its own provider only inside
+	/// an expression tree (<see cref="ExpandsOnItsProviderOnly"/>). The rewrite targets are read from
+	/// <see cref="Diagnostic.Properties"/>, as in the other code fixes here.
 	/// </remarks>
 	[ExportCodeFixProvider(LanguageNames.CSharp, Name = nameof(StringHintCodeFixProvider))]
 	[Shared]
@@ -86,8 +88,13 @@ namespace LinqToDB.Analyzers.CodeFixes
 				plan = restricting;
 			}
 
+			var inExpressionTree = IsInExpressionTree(invocation, model, context.CancellationToken);
+
 			foreach (var fix in fixes)
 			{
+				if (inExpressionTree && ExpandsOnItsProviderOnly(fix, model.Compilation))
+					continue;
+
 				var title = fix.GenericOverload
 					? string.Format(CultureInfo.InvariantCulture, "Use {0} typed hint {1}() (applies to {0} only, as do text hints chained after it)", fix.Provider, fix.Helper)
 					: string.Format(CultureInfo.InvariantCulture, "Use typed hint {0}()", fix.Helper);
@@ -122,10 +129,11 @@ namespace LinqToDB.Analyzers.CodeFixes
 
 				var fix = ReadFixes(diagnostic).Find(f => string.Equals(GetEquivalenceKey(f), context.CodeActionEquivalenceKey, StringComparison.Ordinal));
 
-				if (fix is null)
+				if (fix is null
+					|| (ExpandsOnItsProviderOnly(fix, model.Compilation) && IsInExpressionTree(invocation, model, cancellationToken)))
 					continue;
 
-				var plan = fix.GenericOverload ? PlanRestricting(invocation, model, cancellationToken) : Plan.Keep;
+				var plan =fix.GenericOverload ? PlanRestricting(invocation, model, cancellationToken) : Plan.Keep;
 
 				if (plan is not null)
 					items.Add(new Item(invocation, fix, plan));
@@ -385,14 +393,18 @@ namespace LinqToDB.Analyzers.CodeFixes
 		}
 
 		// A generic overload returns ITable<T> / IQueryable<T>, the typed helper the provider's own type, and so does every
-		// hint chained after it. The new type converts to the old one, so it only matters where the expression's own type
-		// is captured (CapturesType). If the chain initializes a `var` local whose later use needs the original type, the
-		// local keeps it, written out (null when it cannot be written: an anonymous element type). If the chain itself sits
-		// in such a position, the rewrite is not offered (null). The check reads the code and the symbols it binds to; it
-		// does not compile the rewritten code.
+		// hint chained after it. The new type converts to the old one, so for the compiler it only matters where the
+		// expression's own type is captured (CapturesType). If the chain initializes a `var` local whose later use needs
+		// the original type, the local keeps it, written out (null when it cannot be written: an anonymous element type).
+		// If the chain itself sits in such a position, the rewrite is not offered (null). At run time the new object also
+		// lacks what the table helpers that rename the table need (ReachesTableMutation): there the rewrite is not offered
+		// either. The check reads the code and the symbols it binds to; it does not compile the rewritten code.
 		static Plan? PlanRestricting(InvocationExpressionSyntax invocation, SemanticModel model, CancellationToken cancellationToken)
 		{
 			var top = GetChainTop(invocation, model, cancellationToken);
+
+			if (IsTable(model.GetTypeInfo(invocation, cancellationToken).Type) && ReachesTableMutation(invocation, model, cancellationToken))
+				return null;
 
 			if (GetVarDeclaration(top) is not { } declaration)
 				return CapturesType(top, model, cancellationToken) ? null : Plan.Keep;
@@ -427,6 +439,144 @@ namespace LinqToDB.Analyzers.CodeFixes
 			}
 
 			return new Plan(type, SyntaxFactory.ParseTypeName(original.ToMinimalDisplayString(model, type.SpanStart, format)));
+		}
+
+		static bool IsTable(ITypeSymbol? type)
+		{
+			return type is INamedTypeSymbol { OriginalDefinition: { MetadataName: "ITable`1", ContainingNamespace: { Name: "LinqToDB", ContainingNamespace.IsGlobalNamespace: true } } };
+		}
+
+		// These table helpers cast the table to ITableMutable<T>, which Table<T> implements and the provider's table type
+		// (AsSqlServer() and the like) does not, so after a restricting rewrite of a table hint in front of them they throw
+		// InvalidCastException at run time (linq2db#5815). The package also works with linq2db versions that have the gap.
+		static readonly string[] TableMutators = ["TableID", "TableName", "SchemaName", "DatabaseName", "ServerName", "TableOptions", "IsTemporary"];
+
+		// Whether a table helper of TableMutators gets the call's value: chained on it, called with it in the static form, or
+		// on a local the value is stored in (declared with any type, or assigned), followed from local to local. A value
+		// that leaves the method (an argument, a field, a return) is not followed.
+		static bool ReachesTableMutation(ExpressionSyntax start, SemanticModel model, CancellationToken cancellationToken)
+		{
+			var pending = new Stack<ExpressionSyntax>();
+			var locals  = new HashSet<ILocalSymbol>(SymbolEqualityComparer.Default);
+
+			pending.Push(start);
+
+			while (pending.Count > 0)
+			{
+				var node = pending.Pop();
+				var top  = GetChainTop(node, model, cancellationToken);
+
+				foreach (var call in top.DescendantNodesAndSelf().OfType<InvocationExpressionSyntax>())
+				{
+					if (GetReceiver(call) is { } receiver && receiver.Span.Contains(node.Span) && IsTableMutator(call, model, cancellationToken))
+						return true;
+				}
+
+				// LinqExtensions.TableName(t.TableHint("NOLOCK"), "Pa2")
+				if (top.Parent is ArgumentSyntax { Parent: ArgumentListSyntax { Parent: InvocationExpressionSyntax staticCall } } argument
+					&& GetParameter(argument, model, cancellationToken) is { Ordinal: 0 }
+					&& IsTableMutator(staticCall, model, cancellationToken))
+					return true;
+
+				var stored = top.Parent switch
+				{
+					EqualsValueClauseSyntax { Parent: VariableDeclaratorSyntax declarator } =>
+						model.GetDeclaredSymbol(declarator, cancellationToken) as ILocalSymbol,
+					AssignmentExpressionSyntax { RawKind: (int)SyntaxKind.SimpleAssignmentExpression } assignment when assignment.Right == top =>
+						model.GetSymbolInfo(assignment.Left, cancellationToken).Symbol as ILocalSymbol,
+					_ => null,
+				};
+
+				if (stored is null || !locals.Add(stored) || stored.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancellationToken) is not { } declaration)
+					continue;
+
+				var scope = declaration.FirstAncestorOrSelf<BlockSyntax>() ?? (SyntaxNode)declaration.SyntaxTree.GetRoot(cancellationToken);
+
+				foreach (var identifier in scope.DescendantNodes().OfType<IdentifierNameSyntax>())
+				{
+					if (string.Equals(identifier.Identifier.ValueText, stored.Name, StringComparison.Ordinal)
+						&& !IsWriteTarget(identifier)
+						&& SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(identifier, cancellationToken).Symbol, stored))
+						pending.Push(identifier);
+				}
+			}
+
+			return false;
+		}
+
+		// The receiver of a call in the extension form: in front of the dot, or in front of the `?.` the call is in.
+		static ExpressionSyntax? GetReceiver(InvocationExpressionSyntax call)
+		{
+			return call.Expression switch
+			{
+				MemberAccessExpressionSyntax memberAccess => memberAccess.Expression,
+				MemberBindingExpressionSyntax             => call
+					.Ancestors()
+					.OfType<ConditionalAccessExpressionSyntax>()
+					.FirstOrDefault(c => c.WhenNotNull.Span.Contains(call.Span))?
+					.Expression,
+				_                                         => null,
+			};
+		}
+
+		static bool IsTableMutator(InvocationExpressionSyntax call, SemanticModel model, CancellationToken cancellationToken)
+		{
+			if (model.GetSymbolInfo(call, cancellationToken).Symbol is not IMethodSymbol method)
+				return false;
+
+			var definition = method.ReducedFrom ?? method;
+
+			return TableMutators.Contains(definition.Name, StringComparer.Ordinal)
+				&& definition.ContainingType is { Name: "LinqExtensions" or "TableExtensions", ContainingNamespace: { Name: "LinqToDB", ContainingNamespace.IsGlobalNamespace: true } };
+		}
+
+		// The table and tables-in-scope helpers of most providers are expanded through an [ExpressionMethod] registered for
+		// their own provider only (linq2db#6761). Called in an expression tree (a compiled query, a subquery), nothing runs
+		// the helper on the client, and on another provider the query throws "could not be converted to SQL", where the
+		// text overload is translated (and emits its text, or nothing). Rewrites to such a helper, exact or restricting,
+		// are not offered there. The referenced linq2db decides, so a version without the gap gets them.
+		static bool ExpandsOnItsProviderOnly(Fix fix, Compilation compilation)
+		{
+			INamespaceSymbol? ns = compilation.GlobalNamespace;
+
+			foreach (var part in fix.Namespace.Split('.'))
+				ns = ns?.GetNamespaceMembers().FirstOrDefault(n => string.Equals(n.Name, part, StringComparison.Ordinal));
+
+			if (ns is null)
+				return false;
+
+			foreach (var type in ns.GetTypeMembers())
+			{
+				foreach (var helper in type.GetMembers(fix.Helper).OfType<IMethodSymbol>())
+				{
+					if (!helper.IsExtensionMethod || helper.Parameters.Length != 1)
+						continue;
+
+					foreach (var attribute in helper.GetAttributes())
+					{
+						if (attribute.AttributeClass is { Name: "ExpressionMethodAttribute", ContainingNamespace: { Name: "LinqToDB", ContainingNamespace.IsGlobalNamespace: true } }
+							&& attribute.ConstructorArguments.Length == 2
+							&& attribute.ConstructorArguments[0].Value is string { Length: > 0 })
+							return true;
+					}
+				}
+			}
+
+			return false;
+		}
+
+		// Inside a lambda converted to an expression tree, also one a query expression's clause becomes.
+		static bool IsInExpressionTree(SyntaxNode node, SemanticModel model, CancellationToken cancellationToken)
+		{
+			for (var operation = model.GetOperation(node, cancellationToken); operation is not null; operation = operation.Parent)
+			{
+				// The lambda's conversion to Expression<TDelegate> is a conversion operation, not a delegate creation.
+				if (operation is IAnonymousFunctionOperation { Parent: IConversionOperation { Type: INamedTypeSymbol { Name: "Expression", TypeArguments.Length: 1 } type } }
+					&& string.Equals(type.ContainingNamespace?.ToDisplayString(), "System.Linq.Expressions", StringComparison.Ordinal))
+					return true;
+			}
+
+			return false;
 		}
 
 		// The outermost expression whose type follows the call's: through parentheses and the null-forgiving `!`, calls
@@ -987,9 +1137,15 @@ namespace LinqToDB.Analyzers.CodeFixes
 				}
 			}
 
+			// Both places below are in front of a conditional block's #if line, so the directive starts and ends its own
+			// line, whatever its neighbour on the sorted place does (using LinqToDB; using LinqToDB.Mapping; inside #if).
+			var ownLine = directive
+				.WithLeadingTrivia(indentation)
+				.WithSemicolonToken(directive.SemicolonToken.WithTrailingTrivia(endOfLine));
+
 			for (var i = Math.Min(index, usings.Count) - 1; i >= Math.Max(firstLocal, 1); i--)
 				if (depth[i] == 0)
-					return InsertUsing(container, i, directive, takeOver: false, indentation);
+					return InsertUsing(container, i, ownLine, takeOver: false, indentation);
 
 			if (firstLocal == 0)
 			{
@@ -1000,7 +1156,7 @@ namespace LinqToDB.Analyzers.CodeFixes
 				{
 					usings = usings.Replace(usings[0], usings[0].WithLeadingTrivia(trivia.Skip(headerEnd)));
 
-					return WithUsings(container, usings.Insert(0, directive.WithLeadingTrivia(trivia.Take(headerEnd).Concat(indentation))));
+					return WithUsings(container, usings.Insert(0, ownLine.WithLeadingTrivia(trivia.Take(headerEnd).Concat(indentation))));
 				}
 			}
 
@@ -1015,8 +1171,11 @@ namespace LinqToDB.Analyzers.CodeFixes
 			{
 				var next = usings[index];
 
+				// The next directive starts a line, indented, only where the new one ends its line; else it stays on that line.
+				var endsLine = directive.GetTrailingTrivia().Any(t => t.IsKind(SyntaxKind.EndOfLineTrivia));
+
 				directive = directive.WithLeadingTrivia(next.GetLeadingTrivia());
-				usings    = usings.Replace(next, next.WithLeadingTrivia(indentation));
+				usings    = usings.Replace(next, next.WithLeadingTrivia(endsLine ? indentation : SyntaxTriviaList.Empty));
 			}
 
 			return WithUsings(container, usings.Insert(index, directive));

@@ -1625,12 +1625,14 @@ namespace Tests.Analyzers
 		}
 
 		// Join's inner sequence and SelectMany's collection selector infer the element type from IEnumerable<T>, which the
-		// provider's type keeps: the rewrite is offered.
+		// provider's type keeps: the rewrite is offered. The selector is a delegate here: in Queryable.SelectMany's expression
+		// tree a table helper is not offered (ProviderBoundHelperInAnExpressionTreeIsNotOffered).
 		[Test]
 		public async Task LinqOperatorArgumentsAreRewritten()
 		{
 			await VerifyAsync(
 				"""
+				using System.Collections.Generic;
 				using System.Linq;
 
 				using LinqToDB;
@@ -1639,14 +1641,15 @@ namespace Tests.Analyzers
 
 				class C
 				{
-					void M(IQueryable<Row> src, ITable<Row> t)
+					void M(IQueryable<Row> src, IEnumerable<Row> list, ITable<Row> t)
 					{
 						var j = src.Join(t.[|TableHint("NOLOCK")|], a => a.Id, b => b.Id, (a, b) => a);
-						var s = src.SelectMany(a => t.[|TableHint("READPAST")|], (a, b) => b);
+						var s = list.SelectMany(a => t.[|TableHint("READPAST")|], (a, b) => b);
 					}
 				}
 				""",
 				"""
+				using System.Collections.Generic;
 				using System.Linq;
 
 				using LinqToDB;
@@ -1656,10 +1659,10 @@ namespace Tests.Analyzers
 
 				class C
 				{
-					void M(IQueryable<Row> src, ITable<Row> t)
+					void M(IQueryable<Row> src, IEnumerable<Row> list, ITable<Row> t)
 					{
 						var j = src.Join(t.AsSqlServer().WithNoLock(), a => a.Id, b => b.Id, (a, b) => a);
-						var s = src.SelectMany(a => t.AsSqlServer().WithReadPast(), (a, b) => b);
+						var s = list.SelectMany(a => t.AsSqlServer().WithReadPast(), (a, b) => b);
 					}
 				}
 				""",
@@ -3081,6 +3084,128 @@ namespace Tests.Analyzers
 				SqlServerRestrictedKey);
 		}
 
+		// The new using goes between two usings on one line: the one after it stays on that line, with no indentation.
+		[Test]
+		public async Task NewUsingBetweenUsingsOnOneLineInANamespace()
+		{
+			await VerifyAsync(
+				"""
+				namespace App
+				{
+					using LinqToDB; using LinqToDB.Mapping;
+
+					class Row { }
+
+					class C
+					{
+						void M(ITable<Row> t)
+						{
+							var r = t.[|TableHint("NOLOCK")|];
+						}
+					}
+				}
+				""",
+				"""
+				namespace App
+				{
+					using LinqToDB; using LinqToDB.DataProvider.SqlServer; using LinqToDB.Mapping;
+
+					class Row { }
+
+					class C
+					{
+						void M(ITable<Row> t)
+						{
+							var r = t.AsSqlServer().WithNoLock();
+						}
+					}
+				}
+				""",
+				SqlServerRestrictedKey);
+		}
+
+		// The sorted place is between two usings on one line inside a conditional block: the new using goes on its own line
+		// in front of the block, not onto the #if line.
+		[Test]
+		public async Task NewUsingInFrontOfAConditionalBlockOfUsingsOnOneLine()
+		{
+			await VerifyAsync(
+				"""
+				#if DEBUG
+				using LinqToDB; using LinqToDB.Mapping;
+				#endif
+
+				class Row { }
+
+				class C
+				{
+					void M(ITable<Row> t)
+					{
+						var r = t.[|TableHint("NOLOCK")|];
+					}
+				}
+				""",
+				"""
+				using LinqToDB.DataProvider.SqlServer;
+				#if DEBUG
+				using LinqToDB; using LinqToDB.Mapping;
+				#endif
+
+				class Row { }
+
+				class C
+				{
+					void M(ITable<Row> t)
+					{
+						var r = t.AsSqlServer().WithNoLock();
+					}
+				}
+				""",
+				SqlServerRestrictedKey,
+				DefineDebug);
+		}
+
+		[Test]
+		public async Task NewUsingAfterAUsingInFrontOfAConditionalBlockOfUsingsOnOneLine()
+		{
+			await VerifyAsync(
+				"""
+				using LinqToDB;
+				#if DEBUG
+				using LinqToDB.Async; using LinqToDB.Mapping;
+				#endif
+
+				class Row { }
+
+				class C
+				{
+					void M(ITable<Row> t)
+					{
+						var r = t.[|TableHint("NOLOCK")|];
+					}
+				}
+				""",
+				"""
+				using LinqToDB;
+				using LinqToDB.DataProvider.SqlServer;
+				#if DEBUG
+				using LinqToDB.Async; using LinqToDB.Mapping;
+				#endif
+
+				class Row { }
+
+				class C
+				{
+					void M(ITable<Row> t)
+					{
+						var r = t.AsSqlServer().WithNoLock();
+					}
+				}
+				""",
+				SqlServerRestrictedKey,
+				DefineDebug);
+		}
+
 		// A comment before the first using of the file is not an indentation: the new using starts at the line start.
 		[Test]
 		public async Task NewUsingInTheCompilationUnitGetsNoIndentationFromAHeaderComment()
@@ -3243,6 +3368,136 @@ namespace Tests.Analyzers
 				}
 				""",
 				SqlServerRestrictedKey);
+		}
+
+		// TableID, TableName and the like cast the table to ITableMutable<T>, which the provider's table type does not
+		// implement: t.AsSqlServer().WithNoLock().TableName("Pa2") throws InvalidCastException at run time.
+		[TestCase("var r = t.[|TableHint(\"NOLOCK\")|].TableID(\"Pr\");")]
+		[TestCase("var r = t.[|TableHint(\"NOLOCK\")|].TableName(\"Pa2\");")]
+		[TestCase("var r = t.[|TableHint(\"NOLOCK\")|].SchemaName(\"dbo\");")]
+		[TestCase("var r = t.[|TableHint(\"NOLOCK\")|].DatabaseName(\"Db\");")]
+		[TestCase("var r = t.[|TableHint(\"NOLOCK\")|].ServerName(\"Srv\");")]
+		[TestCase("var r = t.[|TableHint(\"NOLOCK\")|].TableOptions(TableOptions.None);")]
+		[TestCase("var r = t.[|TableHint(\"NOLOCK\")|].IsTemporary();")]
+		[TestCase("var r = t.[|With(\"NOLOCK\")|].TableName(\"Pa2\").Where(x => x != null);")]
+		[TestCase("var r = t.[|TableHint(\"NOLOCK\")|]?.TableName(\"Pa2\");")]
+		[TestCase("var r = (t.[|TableHint(\"NOLOCK\")|]).TableName(\"Pa2\");")]
+		[TestCase("var r = LinqExtensions.TableName(t.[|TableHint(\"NOLOCK\")|], \"Pa2\");")]
+		[TestCase("var q = t.[|TableHint(\"NOLOCK\")|]; var r = q.TableName(\"Pa2\");")]
+		[TestCase("ITable<Row> q = t.[|TableHint(\"NOLOCK\")|]; var r = q.TableName(\"Pa2\");")]
+		[TestCase("ITable<Row> q = t; q = t.[|TableHint(\"NOLOCK\")|]; var r = q.TableName(\"Pa2\");")]
+		[TestCase("var q = t.[|TableHint(\"NOLOCK\")|]; var p = q; var r = p.TableName(\"Pa2\");")]
+		public async Task TableHintFollowedByATableRenameGetsNoRestrictingRewrite(string statements)
+		{
+			var source = $$"""
+				using System.Linq;
+
+				using LinqToDB;
+
+				class Row { }
+
+				class C
+				{
+					void M(ITable<Row> t)
+					{
+						{{statements}}
+					}
+				}
+				""";
+
+			await VerifyAsync(source, source, SqlServerRestrictedKey);
+		}
+
+		// The same helpers on another table, or a table helper that builds a new table (WithTableExpression), do not stop it.
+		[TestCase("var q = t.[|TableHint(\"NOLOCK\")|]; var r = u.TableName(\"Pa2\");", "var q = t.AsSqlServer().WithNoLock(); var r = u.TableName(\"Pa2\");")]
+		[TestCase("var r = t.[|TableHint(\"NOLOCK\")|].WithTableExpression(\"{0} {1}\");", "var r = t.AsSqlServer().WithNoLock().WithTableExpression(\"{0} {1}\");")]
+		[TestCase("var r = t.TableName(\"Pa2\").[|TableHint(\"NOLOCK\")|];", "var r = t.TableName(\"Pa2\").AsSqlServer().WithNoLock();")]
+		public async Task TableHelpersThatDoNotGetTheHintedTableKeepTheRewrite(string statements, string fixedStatements)
+		{
+			static string Source(string body)
+			{
+				return $$"""
+					using LinqToDB;
+					using LinqToDB.DataProvider.SqlServer;
+
+					class Row { }
+
+					class C
+					{
+						void M(ITable<Row> t, ITable<Row> u)
+						{
+							{{body}}
+						}
+					}
+					""";
+			}
+
+			await VerifyAsync(Source(statements), Source(fixedStatements), SqlServerRestrictedKey);
+		}
+
+		// A table or tables-in-scope helper is expanded for its own provider only, so in an expression tree (a compiled
+		// query, a subquery) it throws "could not be converted to SQL" on another provider, where the text is translated.
+		// That holds for an exact rewrite too: the provider's own text overload is translated on every provider.
+		[TestCase("CompiledQuery.Compile((IDataContext db) => db.GetTable<Row>().[|TableHint(\"NOLOCK\")|].ToList());")]
+		[TestCase("CompiledQuery.Compile((IDataContext db) => db.GetTable<Row>().AsSqlServer().[|TableHint(\"NOLOCK\")|].ToList());")]
+		[TestCase("CompiledQuery.Compile((IDataContext db) => db.GetTable<Row>().Where(r => r.Id > 0).[|TablesInScopeHint(\"NOLOCK\")|].ToList());")]
+		[TestCase("t.Where(p => u.Where(c => c.Id == p.Id).[|TablesInScopeHint(\"NOLOCK\")|].Any()).ToList();")]
+		[TestCase("t.Where(p => u.[|TableHint(\"NOLOCK\")|].Any(c => c.Id == p.Id)).ToList();")]
+		[TestCase("(from p in t where u.Where(c => c.Id == p.Id).[|TablesInScopeHint(\"NOLOCK\")|].Any() select p).ToList();")]
+		[TestCase("(from p in t from c in u.[|TableHint(\"NOLOCK\")|] select c).ToList();")]
+		public async Task ProviderBoundHelperInAnExpressionTreeIsNotOffered(string statement)
+		{
+			var source = $$"""
+				using System.Linq;
+
+				using LinqToDB;
+				using LinqToDB.DataProvider.SqlServer;
+
+				class Row { public int Id { get; set; } }
+
+				class C
+				{
+					void M(ITable<Row> t, ITable<Row> u)
+					{
+						{{statement}}
+					}
+				}
+				""";
+
+			await VerifyAsync(source, source, SqlServerRestrictedKey);
+			await VerifyAsync(source, source, SqlServerKey);
+		}
+
+		// A query helper is expanded on every provider (OptionRecompile), and a delegate lambda is not an expression tree.
+		[TestCase(
+			"CompiledQuery.Compile((IDataContext db) => db.GetTable<Row>().Where(r => r.Id > 0).[|QueryHint(\"RECOMPILE\")|].ToList());",
+			"CompiledQuery.Compile((IDataContext db) => db.GetTable<Row>().Where(r => r.Id > 0).AsSqlServer().OptionRecompile().ToList());")]
+		[TestCase(
+			"new[] { 1 }.Select(i => t.[|TableHint(\"NOLOCK\")|].ToList()).ToList();",
+			"new[] { 1 }.Select(i => t.AsSqlServer().WithNoLock().ToList()).ToList();")]
+		public async Task HelperThatRunsOnEveryProviderIsOfferedInALambda(string statement, string fixedStatement)
+		{
+			static string Source(string body)
+			{
+				return $$"""
+					using System.Linq;
+
+					using LinqToDB;
+					using LinqToDB.DataProvider.SqlServer;
+
+					class Row { public int Id { get; set; } }
+
+					class C
+					{
+						void M(ITable<Row> t)
+						{
+							{{body}}
+						}
+					}
+					""";
+			}
+
+			await VerifyAsync(Source(statement), Source(fixedStatement), SqlServerRestrictedKey);
 		}
 
 		static void AddGlobalLinqToDBUsing(CSharpCodeFixTest<StringHintAnalyzer, StringHintCodeFixProvider, DefaultVerifier> test)

@@ -710,7 +710,7 @@ Roslyn analyzers and code fixes that flag legacy API usage, offer automatic migr
 | [L2DB1002](https://linq2db.github.io/documentation/analyzers/L2DB1002.html) | Info | An `==` / `!=` against a `[Duration]` column compares a duration the declared unit cannot represent, so the comparison is degenerate — it can never match, or always does. Reported only; no code fix. |
 | [L2DB1003](https://linq2db.github.io/documentation/analyzers/L2DB1003.html) | Info | A throw-only stub that nothing declares server-side-only. A code fix adds the marker. |
 | [L2DB1004](https://linq2db.github.io/documentation/analyzers/L2DB1004.html) | Info | A server-side-only stub throwing something other than `ServerSideOnlyException`. A code fix replaces it. |
-| [L2DB1005](https://linq2db.github.io/documentation/analyzers/L2DB1005.html) | Info | A hint passed as text (`TableHint("NOLOCK")`, `With`, `TablesInScopeHint`, `QueryHint`) has a typed provider helper that emits the same SQL (`AsSqlServer().WithNoLock()`). A code fix rewrites the call; on a generic receiver it offers one rewrite per provider, each restricting the hint to that provider. |
+| [L2DB1005](https://linq2db.github.io/documentation/analyzers/L2DB1005.html) | Info | A hint passed as text (`TableHint("NOLOCK")`, `With`, `TablesInScopeHint`, `QueryHint`) has a typed provider helper that emits the same SQL (`AsSqlServer().WithNoLock()`). A code fix rewrites the call; when the call binds a generic overload it offers one rewrite per provider, each restricting the hint to that provider. |
 
 Adjust a rule's severity in `.editorconfig` (`none` disables the rule):
 
