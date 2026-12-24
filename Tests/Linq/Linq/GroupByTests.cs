@@ -5729,13 +5729,16 @@ namespace Tests.Linq
 		}
 
 		// The same for aggregates over a row outside the grouping. Providers with a lateral join compute them in the grouping's
-		// query, the others read them in the subquery. SQL Server, SQL CE and ASE refuse such an aggregate wherever it is.
+		// query, the others read them in the subquery. SQL Server, SQL CE and ASE refuse such an aggregate wherever it is, SAP HANA in
+		// a lateral join.
 		[Test]
 		[ThrowsRequiresCorrelatedSubquery]
 		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", ProviderName.SqlCe, ErrorMessage = "Aggregates on the right side of an APPLY cannot reference columns from the left side")]
 		[ThrowsForProvider("System.Data.SqlClient.SqlException", TestProvName.AllSqlServerSystem, ErrorMessage = "Multiple columns are specified in an aggregated expression containing an outer reference")]
 		[ThrowsForProvider("Microsoft.Data.SqlClient.SqlException", TestProvName.AllSqlServerMS, ErrorMessage = "Multiple columns are specified in an aggregated expression containing an outer reference")]
 		[ThrowsForProvider("AdoNetCore.AseClient.AseException", ProviderName.SybaseManaged, ErrorMessage = "Cannot perform an aggregate function on a column from a table not declared in the same subquery")]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "correlated projection in LATERAL")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "correlated projection in LATERAL")]
 		[ActiveIssue(6746, Configuration = ProviderName.InformixDB2, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "ParentID = 2, Count = 0, Sum = ",
 			Details = "Informix reads the COUNT of a missing group as 0.")]
 		public void OptionalGroupAggregateOverTheOuterRowReadsNullForAMissingGroup([DataSources] string context)
