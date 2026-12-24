@@ -4193,13 +4193,23 @@ namespace LinqToDB.Internal.Linq.Builder
 				{
 					// Several databases have no floating remainder, and the remainder of integral values is the same either
 					// way, so a remainder keeps its operands as they are. Computed over integers it is an integer, though:
-					// it is cast to the type it is written in, or a calculation over it goes on in integers.
-					if (t.UnwrapNullableType().IsFloatType && IsIntegralSql(l, out var leftWidth) && IsIntegralSql(r, out var rightWidth))
+					// it is cast to the type it is written in, or a calculation over it goes on in integers. Only operands
+					// that are certainly integers count: an inlined fractional parameter can have a fraction.
+					if (t.UnwrapNullableType().IsFloatType && IsIntegralSql(l, true, out var leftWidth) && IsIntegralSql(r, true, out var rightWidth))
 					{
-						var integerType = Math.Max(leftWidth, rightWidth) > 4 ? typeof(long) : typeof(int);
+						// A remainder is no larger than either operand, so it fits the narrower one.
+						var integerType = Math.Min(leftWidth, rightWidth) > 4 ? typeof(long) : typeof(int);
 						var remainder   = new SqlBinaryExpression(integerType, l, "%", r, Precedence.Multiplicative);
+						var type        = t.UnwrapNullableType();
+						var castType    = GetWideningType(integerType, type);
 
-						translated = CreatePlaceholder(PseudoFunctions.MakeCast(remainder, GetWideningType(integerType, t.UnwrapNullableType())), node);
+						// ClickHouse and YDB give a decimal quotient the scale of its dividend, so a decimal remainder keeps
+						// digits for a fraction: decimal(18, 8) still holds every int, and 18 digits is the most Firebird
+						// before version 4 takes. A long remainder has no digits to spare.
+						if (type == typeof(decimal) && integerType == typeof(int))
+							castType = castType.WithPrecisionScale(18, 8);
+
+						translated = CreatePlaceholder(PseudoFunctions.MakeCast(remainder, castType), node);
 					}
 					else
 						translated = CreatePlaceholder(new SqlBinaryExpression(t, l, "%", r, Precedence.Multiplicative), node);
@@ -4235,7 +4245,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			var from = unwrapped.Type.UnwrapNullableType();
 			var to   = written.Type.UnwrapNullableType();
 
-			if (from == to || from.IsEnum || to.IsEnum || !from.IsIntegerType || !IsIntegralSql(other, out var otherWidth))
+			if (from == to || from.IsEnum || to.IsEnum || !from.IsIntegerType || !IsIntegralSql(other, false, out var otherWidth))
 				return sql;
 
 			if (!to.IsFloatType && !(to.IsIntegerType && IntegerSize(to) > IntegerSize(from) && IntegerSize(to) > otherWidth))
@@ -4251,9 +4261,10 @@ namespace LinqToDB.Internal.Linq.Builder
 		DbDataType GetWideningType(Type from, Type to)
 		{
 			// The provider's default decimal type can be narrower than the integer: decimal(18, 10) holds 8 integer
-			// digits. A scale of 0 is what the database gives an integer it promotes to decimal itself.
+			// digits. A scale of 0 is what the database gives an integer it promotes to decimal itself. A type name the
+			// mapping gives decimal is dropped, because it is written in place of the precision and scale.
 			if (to == typeof(decimal))
-				return MappingSchema.GetDbDataType(to).WithPrecisionScale(DecimalDigits(from), 0);
+				return MappingSchema.GetDbDataType(to).WithDbType(null).WithPrecisionScale(DecimalDigits(from), 0);
 
 			return MappingSchema.GetDbDataType(to);
 
@@ -4273,9 +4284,12 @@ namespace LinqToDB.Internal.Linq.Builder
 		/// <summary>
 		/// The SQL <paramref name="expression"/> is an integer for the database, of <paramref name="width"/> bytes: an
 		/// integer column, parameter or calculation, or a literal with no fraction, which is written as an integer
-		/// whatever its .NET type. A parameter that is inlined is written as a literal, with a value not known here.
+		/// whatever its .NET type. A parameter that is inlined is written as a literal, with a value not known here: it
+		/// may be an integer whatever its numeric type, typed by the database from its digits, so it counts as one of
+		/// 4 bytes; when <paramref name="certainly"/> is set, it counts only when its type is an integer type, of that
+		/// type's width.
 		/// </summary>
-		static bool IsIntegralSql(ISqlExpression expression, out int width)
+		static bool IsIntegralSql(ISqlExpression expression, bool certainly, out int width)
 		{
 			switch (expression)
 			{
@@ -4284,15 +4298,16 @@ namespace LinqToDB.Internal.Linq.Builder
 
 				case SqlParameter { IsQueryParameter: false } parameter when parameter.Type.SystemType.UnwrapNullableType().IsNumberType:
 				{
-					var type = parameter.Type.SystemType.UnwrapNullableType();
+					if (certainly)
+						return IsIntegerType(parameter.Type.SystemType, out width);
 
-					width = type.IsIntegerType ? Math.Max(IntegerSize(type), 4) : 8;
+					width = 4;
 					return true;
 				}
 
 				case SqlBinaryExpression { Operation: "+" or "-" or "*" or "/" or "%" } binary:
 				{
-					if (IsIntegralSql(binary.Expr1, out var width1) && IsIntegralSql(binary.Expr2, out var width2))
+					if (IsIntegralSql(binary.Expr1, certainly, out var width1) && IsIntegralSql(binary.Expr2, certainly, out var width2))
 					{
 						width = Math.Max(width1, width2);
 						return true;
@@ -4335,11 +4350,12 @@ namespace LinqToDB.Internal.Linq.Builder
 						width = value is uint u && u <= int.MaxValue || value is long l && l is >= int.MinValue and <= int.MaxValue ? 4 : 8;
 						return true;
 
-					case double d when Math.Abs(d) < FloatingPointHelper.Double1E15 && Math.Truncate(d) == d:
+					// G17 and G9, the formats a double and a float are written in, switch to an exponent at 1e17 and 1e9.
+					case double d when Math.Abs(d) < FloatingPointHelper.Double1E17 && Math.Truncate(d) == d:
 						width = d is >= int.MinValue and <= int.MaxValue ? 4 : 8;
 						return true;
 
-					case float f when Math.Abs(f) < 1e7f && Math.Truncate(f) == f:
+					case float f when Math.Abs(f) < 1e9f && Math.Truncate(f) == f:
 						width = 4;
 						return true;
 

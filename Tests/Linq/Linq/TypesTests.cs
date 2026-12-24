@@ -9,6 +9,7 @@ using System.Threading;
 using LinqToDB;
 using LinqToDB.Internal.Extensions;
 using LinqToDB.Mapping;
+using LinqToDB.SqlQuery;
 
 using NUnit.Framework;
 
@@ -1277,6 +1278,150 @@ namespace Tests.Linq
 				.Select(g => g.Sum(x => x.Price) * g.Sum(x => x.Value))
 				.Single()
 				.ShouldBe(7.5m * 400_000_004);
+		}
+
+		// The value of an inlined parameter is not known when the query is translated, so a fractional one must not be
+		// taken for an integer: the remainder of 10.5 by 3 is 1.5, not a whole number. It runs on the databases whose
+		// remainder is known to keep a fraction: SQLite, Firebird and Access take % over integers, and so does DB2 (#6384).
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void RemainderOfInlinedDecimalParameterKeepsFraction([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllPostgreSQL, TestProvName.AllMySql, TestProvName.AllMariaDB, TestProvName.AllOracle, TestProvName.AllDuckDB, TestProvName.AllYdb, TestProvName.AllClickHouse)] string context)
+		{
+			var rate = 10.5m;
+
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(LargeOperandTable.Data);
+
+			db.InlineParameters = true;
+
+			var result = tb
+				.Where(x => x.Id == 1)
+				.Select(x => rate % x.Value)
+				.Single();
+
+			result.ShouldBe(1.5m);
+		}
+
+		// As RemainderOfInlinedDecimalParameterKeepsFraction, for a double and a float. SQL Server has no floating remainder
+		// either: a double dividend is converted to an int there.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void RemainderOfInlinedFloatingParameterKeepsFraction([IncludeDataSources(true, TestProvName.AllPostgreSQL, TestProvName.AllMySql, TestProvName.AllMariaDB, TestProvName.AllOracle, TestProvName.AllDuckDB, TestProvName.AllYdb, TestProvName.AllClickHouse)] string context)
+		{
+			var factor = 10.5;
+			var ratio  = 10.5f;
+
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(LargeOperandTable.Data);
+
+			db.InlineParameters = true;
+
+			var result = tb
+				.Where(x => x.Id == 1)
+				.Select(x => new
+				{
+					Double = factor % x.Value,
+					Single = ratio % x.Value,
+				})
+				.Single();
+
+			using (Assert.EnterMultipleScope())
+			{
+				result.Double.ShouldBe(1.5, 1e-9);
+				result.Single.ShouldBe(1.5f, 1e-6f);
+			}
+		}
+
+		[ActiveIssue(5611, Configurations = [TestProvName.AllSQLite], ErrorMessage = "should be{0}0.25m{1}but was",
+			Details = "the decimal division loses its scale on SQLite: a CAST to Decimal keeps an integer value an integer.")]
+		// Access through Microsoft's drivers rejects the BigInt column of WideningOperandTable in CREATE TABLE, and LibRed cannot
+		// store it in an MDB file.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void DivisionOfDecimalRemainderKeepsFraction([DataSources(TestProvName.AllNativeAccess, TestProvName.AccessLibRedMdb)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(WideningOperandTable.Data);
+
+			var result = tb
+				.Select(x => new
+				{
+					Int      = (10m % x.Value) / 4,
+					Long     = (10m % x.Big) / 4,
+					Nullable = (10m % x.Nullable) / 4,
+				})
+				.Single();
+
+			using (Assert.EnterMultipleScope())
+			{
+				result.Int.ShouldBe(0.25m);
+				result.Long.ShouldBe(0.25m);
+				result.Nullable!.Value.ShouldBe(0.25m);
+			}
+		}
+
+		// A decimal mapped by its type name: the widening cast must hold every value of the integer, whatever the name says.
+		// ClickHouse writes a decimal only as one of its sized Decimal types.
+		// Access through Microsoft's drivers rejects the BigInt column of WideningOperandTable in CREATE TABLE, and LibRed cannot
+		// store it in an MDB file.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void WideningToDecimalMappedByNameDoesNotOverflow([DataSources(TestProvName.AllNativeAccess, TestProvName.AccessLibRedMdb)] string context)
+		{
+			var dataType = context.IsAnyOf(TestProvName.AllClickHouse) ? DataType.Decimal128 : DataType.Decimal;
+			var ms       = new MappingSchema();
+
+			ms.SetDataType(typeof(decimal), new SqlDataType(new DbDataType(typeof(decimal), dataType, "Decimal(18, 10)")));
+
+			using var db = GetDataContext(context, ms);
+			using var tb = db.CreateLocalTable(WideningOperandTable.Data);
+
+			var result = tb
+				.Select(x => 1m * (x.Value + 199_999_997))
+				.Single();
+
+			result.ShouldBe(200_000_000m);
+		}
+
+		// A whole floating literal is written without an exponent, so as an integer, up to 1e9 for a float (G9) and 1e17 for a
+		// double (G17).
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void DivisionOfLargeWholeLiteralByIntegerKeepsFraction([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(LargeOperandTable.Data);
+
+			var result = tb
+				.Where(x => x.Id == 3)
+				.Select(x => new
+				{
+					Single = 5e8f / x.Value,
+					Double = 1e16 / x.Value,
+				})
+				.Single();
+
+			using (Assert.EnterMultipleScope())
+			{
+				result.Single.ShouldBe(2.5f, 1e-3f);
+				result.Double.ShouldBe(49_999_999.75, 1e-3);
+			}
+		}
+
+		// Access through Microsoft's drivers rejects the BigInt column of WideningOperandTable in CREATE TABLE, and LibRed cannot
+		// store it in an MDB file. An ACCDB stores it, but Access writes no numeric cast, so the product stays a 32-bit integer
+		// and overflows - the same SQL as without the widening.
+		[ThrowsForProvider(typeof(OverflowException), TestProvName.AccessLibRedAccdb)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void MultiplicationByInlinedLongParameterDoesNotOverflow([DataSources(TestProvName.AllNativeAccess, TestProvName.AccessLibRedMdb)] string context)
+		{
+			long factor = int.MaxValue;
+
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(WideningOperandTable.Data);
+
+			db.InlineParameters = true;
+
+			var result = tb
+				.Select(x => factor * x.Value)
+				.Single();
+
+			result.ShouldBe(int.MaxValue * 3L);
 		}
 
 		[Table]
