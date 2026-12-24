@@ -584,7 +584,21 @@ namespace LinqToDB.Internal.Linq.Builder
 
 					if (chain?.Count > 0)
 					{
-						chain[0] = (MethodCallExpression)chain[0].Replace(current, root);
+						Expression oldNode = chain[0];
+						Expression newNode = chain[0].Replace(current, root);
+
+						// Every link has to stay a node of the rebuilt chain: a link is later looked up in it by reference.
+						for (var i = 0; i < chain.Count && oldNode is MethodCallExpression oldCall && newNode is MethodCallExpression newCall;)
+						{
+							if (ReferenceEquals(chain[i], oldCall))
+							{
+								chain[i] = newCall;
+								i++;
+							}
+
+							oldNode = oldCall.Arguments[0];
+							newNode = newCall.Arguments[0];
+						}
 					}
 
 					current = root;
@@ -650,7 +664,14 @@ namespace LinqToDB.Internal.Linq.Builder
 							var orderByCount = chain.Take(i).Count(m => m is { IsQueryable: true, IsOrderByMethodName: true });
 
 							if (i != orderByCount)
-								return null;
+							{
+								// A group still has the eager-load fallback, which works where the provider refuses the correlated sub-query.
+								if (contextRef.BuildContext is GroupByBuilder.GroupByContext)
+									return null;
+
+								buildRoot = method;
+								break;
+							}
 						}
 
 						isDistinct = true;

@@ -105,6 +105,20 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		[DebuggerStepThrough]
 		[MethodImpl(MethodImplOptions.AggressiveInlining)]
+		public static bool IsForLoadWith(this ProjectFlags flags)
+		{
+			return flags.HasFlag(ProjectFlags.ForLoadWith);
+		}
+
+		[DebuggerStepThrough]
+		[MethodImpl(MethodImplOptions.AggressiveInlining)]
+		public static bool IsRowReadLater(this ProjectFlags flags)
+		{
+			return flags.HasFlag(ProjectFlags.RowReadLater);
+		}
+
+		[DebuggerStepThrough]
+		[MethodImpl(MethodImplOptions.AggressiveInlining)]
 		public static bool IsForJoinedProjection(this ProjectFlags flags)
 		{
 			return flags.HasFlag(ProjectFlags.ForJoinedProjection);

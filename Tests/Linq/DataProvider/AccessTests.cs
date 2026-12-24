@@ -726,11 +726,12 @@ namespace Tests.DataProvider
 
 			if (hasFrom)
 			{
+				// A scalar row: in an object, a Distinct does not select a value that reads no column.
 				var query = isParameter
-					? db.Person.Select(r => new { Value = value })
+					? db.Person.Select(r => value)
 					: hasValue
-						? db.Person.Select(r => new { Value = (int?)5 })
-						: db.Person.Select(r => new { Value = (int?)null });
+						? db.Person.Select(r => (int?)5)
+						: db.Person.Select(r => (int?)null);
 
 				if (hasDistinct)
 					query = query.Distinct();
