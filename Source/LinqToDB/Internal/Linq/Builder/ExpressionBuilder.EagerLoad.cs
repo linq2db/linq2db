@@ -145,7 +145,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			//var after = new ExpressionPrinter().PrintExpression(projected);
 
-			return projected;
+			return GroupByBuilder.GroupByContext.RemoveIsThereConditions(projected, context.SelectQuery);
 		}
 
 		List<(LambdaExpression, bool)>? CollectOrderBy(Expression sequenceExpression)
