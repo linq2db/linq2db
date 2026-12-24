@@ -4,6 +4,8 @@ using LinqToDB;
 
 using NUnit.Framework;
 
+using Shouldly;
+
 namespace Tests.xUpdate
 {
 	// tests for iqueryable targets (cte, non-cte)
@@ -219,6 +221,36 @@ namespace Tests.xUpdate
 			AssertRow(InitialTargetData[3], result[3], null, null);
 			AssertRow(InitialSourceData[2], result[4], null, null);
 			AssertRow(InitialSourceData[3], result[5], null, 216);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6496")]
+		public void MergeUsingOrderedGroups([MergeDataContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+			PrepareData(db);
+
+			var table = GetTarget(db);
+
+			var source = GetSource1(db)
+				.GroupBy(r => r.Id)
+				.OrderByDescending(g => g.Key)
+				.Select(g => new { Id = g.Max(r => r.Id), Count = g.Count() });
+
+			var rows = table
+				.Merge()
+				.Using(source)
+				.On((t, s) => t.Id == s.Id)
+				.InsertWhenNotMatched(s => new TestMapping1 { Id = s.Id, Field1 = s.Count })
+				.Merge();
+
+			AssertRowCount(2, rows, context);
+
+			table
+				.Where(r => r.Id > 4)
+				.OrderBy(r => r.Id)
+				.Select(r => new { r.Id, r.Field1 })
+				.ToList()
+				.ShouldBe(new[] { new { Id = 5, Field1 = (int?)1 }, new { Id = 6, Field1 = (int?)1 } });
 		}
 	}
 }

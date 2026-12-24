@@ -11,6 +11,8 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 	{
 		SqlProviderFlags               _providerFlags          = default!;
 		SqlQueryColumnNestingCorrector _columnNestingCorrector = default!;
+		SelectQuery?                   _statementQuery;
+		SelectQuery?                   _tableQuery;
 
 		public bool IsOptimized { get; private set; }
 
@@ -24,6 +26,8 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			IsOptimized             = false;
 			_providerFlags          = default!;
 			_columnNestingCorrector = default!;
+			_statementQuery         = null;
+			_tableQuery             = null;
 		}
 
 		public void OptimizeOrderBy(IQueryElement element, SqlProviderFlags providerFlags, SqlQueryColumnNestingCorrector columnNestingCorrector)
@@ -33,11 +37,23 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			_providerFlags          = providerFlags;
 			_columnNestingCorrector = columnNestingCorrector;
 
+			if (element is SqlSelectStatement or SqlInsertStatement)
+				_statementQuery = ((SqlStatementWithQueryBase)element).SelectQuery;
+
+			// Some databases accept no ORDER BY in an UPDATE or a DELETE even beside a limit.
+			if (element is SqlUpdateStatement or SqlDeleteStatement && RemoveOrderOfAggregatedGroupsFromSources(((SqlStatementWithQueryBase)element).SelectQuery!))
+				IsOptimized = true;
+
 			Visit(element);
 		}
 
 		protected internal override IQueryElement VisitSqlQuery(SelectQuery selectQuery)
 		{
+			// The order of groups reaches the result only from a SELECT, an INSERT, a CTE or a derived table.
+			// Anywhere else (a scalar sub-query, IN, UPDATE, DELETE, a MERGE source) most databases reject it.
+			if (selectQuery != _statementQuery && selectQuery != _tableQuery && RemoveOrderOfAggregatedGroups(selectQuery))
+				IsOptimized = true;
+
 			Visit(selectQuery.Select);
 			Visit(selectQuery.GroupBy);
 			Visit(selectQuery.OrderBy);
@@ -95,6 +111,9 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 				}
 			}
 
+			if (IsAggregatedGroups(selectQuery) && RemoveOrderByNonGroupedColumns(selectQuery))
+				optimized = true;
+
 			foreach (var sqlTableSource in selectQuery.From.Tables)
 			{
 				CorrectOrderByInSource(sqlTableSource, ref needsNestingUpdate);
@@ -102,7 +121,8 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 
 			if (CanRemoveOrderBy(selectQuery))
 			{
-				if (QueryHelper.IsAggregationQuery(selectQuery, out var needsOrderBy))
+				// With GROUP BY, a select list of aggregates returns one row per group, and their order matters.
+				if (selectQuery.GroupBy.IsEmpty && QueryHelper.IsAggregationQuery(selectQuery, out var needsOrderBy))
 				{
 					if (!needsOrderBy)
 						selectQuery.OrderBy.Items.Clear();
@@ -134,10 +154,12 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 							{
 								// The order can move above a GROUP BY parent only when its expression is built entirely
 								// from the grouping keys (#5626): `GROUP BY a, b ... ORDER BY a * 100 + b` is valid, but
-								// ordering by a non-grouped column is not. The exact-column form is kept for back-compat.
+								// ordering by a non-grouped column is not. The exact-column form is kept for back-compat,
+								// except for a parent that reads only aggregates, where such an order was never kept.
 								canPopulateUpperLevel =
-									selectQuery.Select.Columns.Exists(c => QueryHelper.SameWithoutNullablity(c.Expression, orderByItem.Expression))
-									|| AllOrderColumnsAreGroupingKeys(parentSelectQuery, orderByItem.Expression);
+									AllOrderColumnsAreGroupingKeys(parentSelectQuery, orderByItem.Expression)
+									|| !IsAggregatedGroups(parentSelectQuery)
+									&& selectQuery.Select.Columns.Exists(c => QueryHelper.SameWithoutNullablity(c.Expression, orderByItem.Expression));
 							}
 
 							if (canPopulateUpperLevel)
@@ -224,6 +246,60 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			}
 		}
 
+		static bool IsAggregatedGroups(SelectQuery selectQuery)
+		{
+			return !selectQuery.GroupBy.IsEmpty && QueryHelper.IsAggregationQuery(selectQuery, out var needsOrderBy) && !needsOrderBy;
+		}
+
+		/// <summary>
+		/// Removes the sort keys that read a column which is neither grouped nor aggregated. They were moved to
+		/// <paramref name="groupedQuery"/> from its source while its select list still read a grouping key.
+		/// </summary>
+		static bool RemoveOrderByNonGroupedColumns(SelectQuery groupedQuery)
+		{
+			if (groupedQuery.OrderBy.IsEmpty)
+				return false;
+
+			var sources = QueryHelper.EnumerateAccessibleSources(groupedQuery).ToList();
+
+			return groupedQuery.OrderBy.Items.RemoveAll(item => ReadsNonGroupedColumn(item.Expression)) > 0;
+
+			bool ReadsNonGroupedColumn(ISqlExpression orderExpression)
+			{
+				var found = false;
+
+				orderExpression.VisitParentFirst(e =>
+				{
+					if (found || QueryHelper.IsAggregationFunction(e) || e is ISqlExpression expression && IsGroupingKey(expression))
+						return false;
+
+					if (e is SqlColumn or SqlFieldBase)
+					{
+						found = QueryHelper.IsDependsOnSources(e, sources);
+						return false;
+					}
+
+					return true;
+				});
+
+				return found;
+			}
+
+			bool IsGroupingKey(ISqlExpression expression)
+			{
+				foreach (var item in groupedQuery.GroupBy.EnumItems())
+				{
+					var key = QueryHelper.UnwrapNullablity(item);
+
+					// A sort key moved from the source in this pass still reads what the grouping column reads.
+					if (key.Equals(expression) || key is SqlColumn column && QueryHelper.UnwrapNullablity(column.Expression).Equals(expression))
+						return true;
+				}
+
+				return false;
+			}
+		}
+
 		static bool CanRemoveOrderBy(SelectQuery selectQuery)
 		{
 			if (selectQuery.OrderBy.IsEmpty)
@@ -234,7 +310,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			if (selectQuery.Select.IsDistinctOn)
 				return false;
 
-			if (QueryHelper.IsAggregationQuery(selectQuery, out var needsOrderBy))
+			if (selectQuery.GroupBy.IsEmpty && QueryHelper.IsAggregationQuery(selectQuery, out var needsOrderBy))
 			{
 				if (needsOrderBy)
 					return false;
@@ -360,8 +436,70 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			}
 		}
 
+		/// <summary>
+		/// Removes the order of groups that are read only through aggregates, from <paramref name="selectQuery"/> and
+		/// from the queries it reads, up to a query whose result depends on that order.
+		/// </summary>
+		internal static bool RemoveOrderOfAggregatedGroups(SelectQuery selectQuery)
+		{
+			if (selectQuery.IsLimited)
+				return false;
+
+			// A string aggregate joins the values in the order of its source.
+			if (selectQuery.GroupBy.IsEmpty && QueryHelper.IsAggregationQuery(selectQuery, out var needsOrderBy) && needsOrderBy)
+				return false;
+
+			var removed = false;
+
+			if (!selectQuery.GroupBy.IsEmpty && CanRemoveOrderBy(selectQuery) && QueryHelper.IsAggregationQuery(selectQuery))
+			{
+				selectQuery.OrderBy.Items.Clear();
+				removed = true;
+			}
+
+			return RemoveOrderOfAggregatedGroupsFromSources(selectQuery) || removed;
+		}
+
+		static bool RemoveOrderOfAggregatedGroupsFromSources(SelectQuery selectQuery)
+		{
+			var removed = false;
+
+			if (selectQuery.HasSetOperators)
+			{
+				foreach (var so in selectQuery.SetOperators)
+				{
+					removed |= RemoveOrderOfAggregatedGroups(so.SelectQuery);
+				}
+			}
+
+			foreach (var sqlTableSource in selectQuery.From.Tables)
+			{
+				ProcessSource(sqlTableSource);
+			}
+
+			return removed;
+
+			void ProcessSource(SqlTableSource sqlTableSource)
+			{
+				if (sqlTableSource.Source is SelectQuery subQuery)
+					removed |= RemoveOrderOfAggregatedGroups(subQuery);
+
+				foreach (var join in sqlTableSource.Joins)
+				{
+					ProcessSource(join.Table);
+				}
+			}
+		}
+
+		protected internal override IQueryElement VisitSqlTableSource(SqlTableSource element)
+		{
+			_tableQuery = element.Source as SelectQuery;
+			return base.VisitSqlTableSource(element);
+		}
+
 		protected internal override IQueryElement VisitCteClause(CteClause element)
 		{
+			_tableQuery = element.Body;
 			base.VisitCteClause(element);
 
 			if (element.Body is { HasSetOperators: false, OrderBy.IsEmpty: false } cteQuery)

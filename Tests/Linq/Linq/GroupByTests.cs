@@ -5736,5 +5736,539 @@ namespace Tests.Linq
 				.OrderBy(v => v)
 				.ShouldBe(new[] { 6, 8 });
 		}
+
+		// The ordering is compared as well as the rows. It descends because engines tend to return groups in ascending
+		// key order, which hides a lost ORDER BY.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6496")]
+		public void GroupByOrderByKeySelectAggregate([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var expected = Child
+				.GroupBy(c => c.ParentID)
+				.OrderByDescending(g => g.Key)
+				.Select(g => g.Count())
+				.ToList();
+
+			var query = db.Child
+				.GroupBy(c => c.ParentID)
+				.OrderByDescending(g => g.Key)
+				.Select(g => g.Count());
+
+			query
+				.ToList()
+				.ShouldBe(expected);
+		}
+
+		// Compared in order, which AssertQuery does not check.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6496")]
+		public void GroupByOrderByAggregateSelectOtherAggregate([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var expected = Child
+				.GroupBy(c => c.ParentID)
+				.OrderByDescending(g => g.Sum(c => c.ChildID))
+				.Select(g => g.Count())
+				.ToList();
+
+			var query = db.Child
+				.GroupBy(c => c.ParentID)
+				.OrderByDescending(g => g.Sum(c => c.ChildID))
+				.Select(g => g.Count());
+
+			query
+				.ToList()
+				.ShouldBe(expected);
+		}
+
+		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllSybase], ErrorMessage = ErrorHelper.Error_OrderBy_in_Derived)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6496")]
+		public void GroupByOrderByKeyTakeSumOfAggregates([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var expected = Child
+				.GroupBy(c => c.ParentID)
+				.OrderByDescending(g => g.Key)
+				.Select(g => g.Count())
+				.Take(2)
+				.Sum();
+
+			db.Child
+				.GroupBy(c => c.ParentID)
+				.OrderByDescending(g => g.Key)
+				.Select(g => g.Count())
+				.Take(2)
+				.Sum()
+				.ShouldBe(expected);
+		}
+
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsRequiredOuterJoins(TestProvName.AllInformix, TestProvName.AllOracle11, TestProvName.AllSybase)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6496")]
+		public void GroupByOrderByKeyFirstAggregateInSubQuery([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				select new
+				{
+					p.ParentID,
+					LastGroupMax = db.GrandChild
+						.Where(gc => gc.ParentID == p.ParentID)
+						.GroupBy(gc => gc.ChildID)
+						.OrderByDescending(g => g.Key)
+						.Select(g => g.Max(gc => gc.GrandChildID))
+						.FirstOrDefault(),
+				};
+
+			AssertQuery(query);
+		}
+
+		// SingleOrDefault() promises one group, so the ordering decides nothing. It must not reach the scalar sub-query:
+		// Oracle rejects ORDER BY there.
+		[ThrowsRequiresCorrelatedSubquery]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6496")]
+		public void GroupByOrderByKeySingleAggregateInSubQuery([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				select new
+				{
+					p.ParentID,
+					FirstGroupMax = db.GrandChild
+						.Where(gc => gc.ParentID == p.ParentID && gc.ChildID % 10 == 1)
+						.GroupBy(gc => gc.ChildID)
+						.OrderByDescending(g => g.Key)
+						.Select(g => g.Max(gc => gc.GrandChildID))
+						.SingleOrDefault(),
+				};
+
+			AssertQuery(query);
+		}
+
+		// The uncorrelated form: SQL Server rejects ORDER BY there too.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6496")]
+		public void GroupByOrderByKeySingleAggregateInUncorrelatedSubQuery([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				select new
+				{
+					p.ParentID,
+					GroupMax = db.GrandChild
+						.Where(gc => gc.ChildID == 21)
+						.GroupBy(gc => gc.ChildID)
+						.OrderByDescending(g => g.Key)
+						.Select(g => g.Max(gc => gc.GrandChildID))
+						.SingleOrDefault(),
+				};
+
+			AssertQuery(query);
+		}
+
+		// DefaultIfEmpty() over aggregated groups is read as one row as well, so this becomes a scalar sub-query too.
+		// The filter leaves one group per parent and does not compare the key for equality: an equality alone proves one row.
+		[ThrowsRequiresCorrelatedSubquery]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6496")]
+		public void GroupByOrderByKeyAggregateDefaultIfEmptyInSubQuery([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from max in db.GrandChild
+					.Where(gc => gc.ParentID == p.ParentID && gc.ChildID % 10 == 1)
+					.GroupBy(gc => gc.ChildID)
+					.OrderByDescending(g => g.Key)
+					.Select(g => g.Max(gc => gc.GrandChildID))
+					.DefaultIfEmpty()
+				select new
+				{
+					p.ParentID,
+					FirstGroupMax = max,
+				};
+
+			AssertQuery(query);
+		}
+
+		// Two aggregates become two scalar sub-queries where there is no APPLY.
+		[ThrowsRequiresCorrelatedSubquery]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6496")]
+		public void GroupByOrderByKeyTwoAggregatesDefaultIfEmptyInSubQuery([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from g in db.GrandChild
+					.Where(gc => gc.ParentID == p.ParentID && gc.ChildID % 10 == 1)
+					.GroupBy(gc => gc.ChildID)
+					.OrderByDescending(g => g.Key)
+					.Select(g => new { Min = g.Min(gc => gc.GrandChildID), Max = g.Max(gc => gc.GrandChildID) })
+					.DefaultIfEmpty()
+				select new
+				{
+					p.ParentID,
+					g.Min,
+					g.Max,
+				};
+
+			AssertQuery(query);
+		}
+
+		// Without the correlation the join has no condition, which Access and YDB cannot run as a join.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6496")]
+		public void GroupByOrderByKeyTwoAggregatesDefaultIfEmptyUncorrelated([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from g in db.GrandChild
+					.Where(gc => gc.ChildID == 21)
+					.GroupBy(gc => gc.ChildID)
+					.OrderByDescending(g => g.Key)
+					.Select(g => new { Min = g.Min(gc => gc.GrandChildID), Max = g.Max(gc => gc.GrandChildID) })
+					.DefaultIfEmpty()
+				select new
+				{
+					p.ParentID,
+					g.Min,
+					g.Max,
+				};
+
+			AssertQuery(query);
+		}
+
+		// The scalar sub-query joins the groups, so their order must not move up to it.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6496")]
+		public void GroupByOrderByKeyJoinedInScalarSubQuery([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var groups = db.GrandChild
+				.Where(gc => gc.ChildID % 10 == 1)
+				.GroupBy(gc => gc.ChildID)
+				.OrderByDescending(g => g.Key)
+				.Select(g => new { ParentID = g.Max(gc => gc.ParentID), Count = g.Count() });
+
+			var query =
+				from p in db.Parent
+				select new
+				{
+					p.ParentID,
+					Count = (
+						from c in db.Child
+						join g in groups on c.ParentID equals g.ParentID
+						where c.ChildID == 21
+						select (int?)g.Count
+					)
+					.SingleOrDefault(),
+				};
+
+			AssertQuery(query);
+		}
+
+		// IN accepts no order either, and here the groups reach it through a join.
+		[ThrowsRequiresCorrelatedSubquery]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6496")]
+		public void GroupByOrderByKeyJoinedInContains([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var groups = db.GrandChild
+				.Where(gc => gc.ChildID % 10 == 1)
+				.GroupBy(gc => gc.ChildID)
+				.OrderByDescending(g => g.Key)
+				.Select(g => new { ParentID = g.Max(gc => gc.ParentID), Count = g.Count() });
+
+			var parentIDs =
+				from c in db.Child
+				from g in groups
+					.Where(g => g.ParentID == c.ParentID)
+					.DefaultIfEmpty()
+				select g.ParentID;
+
+			var query =
+				from p in db.Parent
+				where parentIDs.Contains(p.ParentID)
+				select p;
+
+			AssertQuery(query);
+		}
+
+		// Max is dropped after the first optimizer pass, so the join becomes a scalar sub-query of the second UNION query only then.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6496")]
+		public void GroupByOrderByKeyAggregateDefaultIfEmptyInConcat([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var first =
+				from p in db.Parent
+				where p.ParentID < 3
+				select new { p.ParentID, Min = (int?)null, Max = (int?)null };
+
+			var second =
+				from p in db.Parent
+				from g in db.GrandChild
+					.Where(gc => gc.ChildID == 21)
+					.GroupBy(gc => gc.ChildID)
+					.OrderByDescending(g => g.Key)
+					.Select(g => new { Min = g.Min(gc => gc.GrandChildID), Max = g.Max(gc => gc.GrandChildID) })
+					.DefaultIfEmpty()
+				where p.ParentID >= 3
+				select new { p.ParentID, g.Min, g.Max };
+
+			var query = first
+				.Concat(second)
+				.Select(r => new { r.ParentID, r.Min });
+
+			AssertQuery(query);
+		}
+
+		sealed class GroupCount
+		{
+			[PrimaryKey] public int ParentID { get; set; }
+			             public int Count    { get; set; }
+		}
+
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = "updateable query")]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = "updateable query")]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", ProviderName.SqlCe, ErrorMessage = "There was an error parsing the query")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6496")]
+		public void GroupByOrderByKeySingleAggregateInUpdateSetter([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable([new GroupCount { ParentID = 2 }]);
+
+			table
+				.Set(
+					r => r.Count,
+					r => db.GrandChild
+						.Where(gc => gc.ParentID == r.ParentID && gc.ChildID == 21)
+						.GroupBy(gc => gc.ChildID)
+						.OrderByDescending(g => g.Key)
+						.Select(g => g.Count())
+						.SingleOrDefault())
+				.Update();
+
+			table
+				.Select(r => r.Count)
+				.ToList()
+				.ShouldBe(new[] { 2 });
+		}
+
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = "updateable query")]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = "updateable query")]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", ProviderName.SqlCe, ErrorMessage = "There was an error parsing the query")]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "correlated GENERIC operators")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "correlated GENERIC operators")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6496")]
+		public void GroupByOrderByKeyTwoAggregatesJoinedInUpdate([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable([new GroupCount { ParentID = 2 }]);
+
+			var groups = db.GrandChild
+				.Where(gc => gc.ChildID % 10 == 1)
+				.GroupBy(gc => gc.ChildID)
+				.OrderByDescending(g => g.Key)
+				.Select(g => new { ParentID = g.Max(gc => gc.ParentID), Count = g.Count() });
+
+			var query =
+				from r in table
+				from g in groups.LeftJoin(g => g.ParentID == r.ParentID)
+				select new { r, g };
+
+			query.Update(q => q.r, q => new GroupCount { Count = q.g.Count * 10 + (q.g.ParentID ?? 0) });
+
+			table
+				.Select(r => r.Count)
+				.ToList()
+				.ShouldBe(new[] { 22 });
+		}
+
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "correlated GENERIC operators")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "correlated GENERIC operators")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6496")]
+		public void GroupByOrderByKeyTwoAggregatesJoinedInDelete([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable([new GroupCount { ParentID = 2 }, new GroupCount { ParentID = 3 }]);
+
+			var groups = db.GrandChild
+				.Where(gc => gc.ChildID % 10 == 1)
+				.GroupBy(gc => gc.ChildID)
+				.OrderByDescending(g => g.Key)
+				.Select(g => new { ParentID = g.Max(gc => gc.ParentID), Count = g.Count() });
+
+			var query =
+				from r in table
+				from g in groups.LeftJoin(g => g.ParentID == r.ParentID)
+				where g.ParentID + g.Count < 5
+				select r;
+
+			query.Delete();
+
+			table
+				.Select(r => r.ParentID)
+				.ToList()
+				.ShouldBe(new[] { 3 });
+		}
+
+		// Compared in order, which AssertQuery does not check.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6496")]
+		public void GroupByOrderByKeyAggregateFilteredOutside([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var expected = Child
+				.GroupBy(c => c.ParentID)
+				.OrderByDescending(g => g.Key)
+				.Select(g => g.Count())
+				.Where(c => c > 1)
+				.ToList();
+
+			var query = db.Child
+				.GroupBy(c => c.ParentID)
+				.OrderByDescending(g => g.Key)
+				.Select(g => g.Count())
+				.AsSubQuery()
+				.Where(c => c > 1);
+
+			query
+				.ToList()
+				.ShouldBe(expected);
+		}
+
+		// Only databases that join the values in the order of a derived table.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6496")]
+		public void GroupByOrderByKeyStringAggregateInSubQuery([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllPostgreSQL, TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var expected = string.Join(",", Child
+				.GroupBy(c => c.ParentID)
+				.OrderByDescending(g => g.Key)
+				.Select(g => g.Count()));
+
+			var query =
+				from p in db.Parent
+				where p.ParentID == 1
+				select new
+				{
+					p.ParentID,
+					Counts = db.Child
+						.GroupBy(c => c.ParentID)
+						.OrderByDescending(g => g.Key)
+						.Select(g => g.Count())
+						.AsSubQuery()
+						.Select(c => c.ToString())
+						.StringAggregate(",")
+						.ToValue(),
+				};
+
+			query
+				.Single()
+				.Counts
+				.ShouldBe(expected);
+		}
+
+		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllSybase], ErrorMessage = ErrorHelper.Error_OrderBy_in_Derived)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6496")]
+		public void OrderByKeyBeforeGroupByTakeSumOfAggregates([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var expected = Child
+				.OrderByDescending(c => c.ParentID)
+				.GroupBy(c => c.ParentID)
+				.Select(g => g.Count())
+				.Take(2)
+				.Sum();
+
+			db.Child
+				.OrderByDescending(c => c.ParentID)
+				.GroupBy(c => c.ParentID)
+				.Select(g => g.Count())
+				.Take(2)
+				.Sum()
+				.ShouldBe(expected);
+		}
+
+		// SQL Server, SQL CE and Sybase lose an order written before GroupBy in any query of a set operator, even when the keys are selected.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6496")]
+		public void OrderByKeysBeforeGroupByTakeAggregatesInConcat([DataSources(TestProvName.AllSqlServer, ProviderName.SqlCe, TestProvName.AllSybase)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.GrandChild
+				.OrderByDescending(gc => gc.ParentID * 100 + gc.ChildID)
+				.GroupBy(gc => new { gc.ParentID, gc.ChildID })
+				.Select(g => g.Max(gc => gc.GrandChildID))
+				.Take(2)
+				.Concat(db.Child.Select(c => (int?)c.ChildID));
+
+			AssertQuery(query);
+		}
+
+		// The groups cannot be sorted by a column that is not grouped. SQLite, MySQL and Sybase accept such SQL.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6496")]
+		public void OrderByNonKeyBeforeGroupBySelectAggregate([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Child
+				.OrderByDescending(c => c.ChildID)
+				.GroupBy(c => c.ParentID)
+				.Select(g => g.Sum(c => c.ChildID));
+
+			AssertQuery(query);
+		}
+
+		// The key leaves the select list only after the order on ChildID has reached the grouped query. Take keeps all groups.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6496")]
+		public void OrderByNonKeyBeforeGroupByKeyReadOnlyByOrder([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Child
+				.OrderByDescending(c => c.ChildID)
+				.GroupBy(c => c.ParentID)
+				.Select(g => new { g.Key, Sum = g.Sum(c => c.ChildID) })
+				.Take(100)
+				.OrderBy(r => r.Key)
+				.Select(r => r.Sum)
+				.Distinct();
+
+			AssertQuery(query);
+		}
+
+		// Compared as a set: a provider that pages through ROW_NUMBER or ROWNUM leaves the outer query unordered (#6721).
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6503")]
+		public void GroupByOrderByTwoKeysSelectOnePaged([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.GrandChild
+				.GroupBy(gc => new { gc.ParentID, gc.ChildID })
+				.OrderByDescending(g => g.Key.ParentID)
+				.ThenBy(g => g.Key.ChildID)
+				.Select(g => new { g.Key.ParentID, Max = g.Max(gc => gc.GrandChildID) })
+				.Skip(1)
+				.Take(2);
+
+			AssertQuery(query);
+		}
 	}
 }

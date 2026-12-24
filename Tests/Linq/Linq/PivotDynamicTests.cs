@@ -804,7 +804,6 @@ namespace Tests.Linq
 					Indexed = (decimal?)r.Cells["Y2010"],
 				})
 				.ToList()
-				// Sorted here: an ORDER BY on a key the projection leaves out is dropped (AnOrderingSurvivesAProjectionOfCellsOnly).
 				.OrderBy(r => r.Key, StringComparer.Ordinal)
 				.ToList();
 
@@ -833,15 +832,14 @@ namespace Tests.Linq
 		}
 
 		/// <summary>An ordering by the group key holds when the projection after it reads only cells.</summary>
-		// The order is a SQL clause; a provider whose GROUP BY happens to sort hides its absence in the rows.
+		// It descends because a GROUP BY that happens to sort ascending hides a lost ordering in the rows.
 		[Test]
-		[ActiveIssue(6496, Configurations = [TestProvName.AllSQLite], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should contain{0}ORDER BY{1}but")]
-		public void AnOrderingSurvivesAProjectionOfCellsOnly([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		public void AnOrderingSurvivesAProjectionOfCellsOnly([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 			using var t  = db.CreateLocalTable(CategorySales.Data);
 
-			var pivoted = t
+			var query = t
 				.GroupBy(x => x.Category)
 				.Select(g => new
 				{
@@ -851,12 +849,12 @@ namespace Tests.Linq
 						.Cell(rows => rows.Sum(x => x.Amount), Year)
 						.AsDictionary(),
 				})
-				.OrderBy(r => r.Key)
-				.Select(r => r.Cells.Get<decimal?>("Y2010"))
-				.ToSqlQuery()
-				.Sql;
+				.OrderByDescending(r => r.Key)
+				.Select(r => r.Cells.Get<decimal?>("Y2010"));
 
-			pivoted.ShouldContain("ORDER BY", Case.Insensitive);
+			query
+				.ToList()
+				.ShouldBe(new decimal?[] { 15m, 20m });
 		}
 
 		/// <summary>
@@ -864,7 +862,6 @@ namespace Tests.Linq
 		/// of the tree: the second execution reads as the first.
 		/// </summary>
 		[Test]
-		[ActiveIssue(6503, Configuration = TestProvName.AllYdb, ErrorTypeName = "Ydb.Sdk.Ado.YdbException", ErrorMessage = "Column Category is not in source column set")]
 		public void ARowDependentCellNameReadsOnEveryExecution([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
@@ -2040,7 +2037,6 @@ namespace Tests.Linq
 						.AsDictionary(),
 				});
 
-			// Sorted here: an ORDER BY on a key the projection leaves out is dropped (AnOrderingSurvivesAProjectionOfCellsOnly).
 			throughCells
 				.Select(r => new { r.Category, Value = (decimal?)Sql.Property<object>(r.Cells, "Y2010") })
 				.ToList()
