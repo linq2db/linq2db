@@ -1329,8 +1329,6 @@ namespace Tests.Linq
 				.ShouldBe([1], ignoreOrder: true);
 		}
 
-		[ActiveIssue(6352, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1, 2]{1}but was",
-			Details = "IgnoreFilters with List<string> keys in a compiled query ignores no filter and returns no rows; measured on every local provider.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6352"), QueryCacheTest]
 		public void CompiledIgnoreFiltersWithListOfKeys([DataSources] string context)
 		{
@@ -1356,6 +1354,46 @@ namespace Tests.Linq
 				.ToArray();
 
 			ids.ShouldBe([1, 2]);
+
+			var idsWithOtherKey = compiled(db, ["low"])
+				.Select(p => p.ID)
+				.OrderBy(id => id)
+				.ToArray();
+
+			idsWithOtherKey.ShouldBe([3, 4]);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6352")]
+		public void NestedIgnoreFiltersWithListOfKeys([DataSources] string context)
+		{
+			var ms = new FluentMappingBuilder(new MappingSchema())
+				.Entity<Person>()
+					.HasQueryFilter("low",  p => p.ID <= 2)
+					.HasQueryFilter("high", p => p.ID >= 3)
+				.Build()
+				.MappingSchema;
+
+			using var db = GetDataContext(context, o => o.UseMappingSchema(ms));
+
+			int[] GetIds(List<string> ignored)
+			{
+				var query =
+					from d in db.GetTable<Doctor>()
+					from p in db.GetTable<Person>()
+						.IgnoreFilters(ignored)
+					orderby p.ID
+					select p.ID;
+
+				return query.ToArray();
+			}
+
+			var ids = GetIds(["high"]);
+
+			ids.ShouldBe([1, 2]);
+
+			var idsWithOtherKey = GetIds(["low"]);
+
+			idsWithOtherKey.ShouldBe([3, 4]);
 		}
 
 #if NET9_0_OR_GREATER
