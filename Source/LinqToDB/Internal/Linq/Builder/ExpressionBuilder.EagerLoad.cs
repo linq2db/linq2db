@@ -542,7 +542,9 @@ namespace LinqToDB.Internal.Linq.Builder
 		/// <summary>
 		/// Resolves the effective <see cref="EagerLoadingStrategy"/> from the build context and global options.
 		/// <see cref="EagerLoadingStrategy.CteUnion"/> is transparently remapped to
-		/// <see cref="EagerLoadingStrategy.KeyedQuery"/> when the current provider does not support CTEs or window functions.
+		/// <see cref="EagerLoadingStrategy.KeyedQuery"/> when the current provider does not support CTEs or window functions,
+		/// and <see cref="EagerLoadingStrategy.Default"/> is remapped the same way for an element-operator query when the
+		/// provider declares <see cref="SqlProvider.SqlProviderFlags.IsJoinDerivedTableWithTakeInvalid"/>.
 		/// </summary>
 		EagerLoadingStrategy ResolveStrategy(IBuildContext buildContext)
 		{
@@ -557,6 +559,19 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (strategy == EagerLoadingStrategy.CteUnion
 				&& (!DataContext.SqlProviderFlags.IsCommonTableExpressionsSupported
 					|| !DataContext.SqlProviderFlags.IsWindowFunctionsSupported))
+			{
+				strategy = EagerLoadingStrategy.KeyedQuery;
+			}
+
+			// The Default strategy joins the parent query into the detail preamble, and such a provider applies a
+			// limited parent's TOP to the whole joined result - so the detail rows come back silently short. The
+			// keyed strategy carries the parent keys instead of joining, which has no such shape. Only the element
+			// operators are remapped: they put the TOP in the derived table that is joined directly, while Take(n)
+			// leaves it under a DISTINCT wrapper the provider handles, and sending Take(n) here would trade a
+			// correct query for a key table that grows with n.
+			if (strategy == EagerLoadingStrategy.Default
+				&& DataContext.SqlProviderFlags.IsJoinDerivedTableWithTakeInvalid
+				&& buildContext is FirstSingleBuilder.FirstSingleContext)
 			{
 				strategy = EagerLoadingStrategy.KeyedQuery;
 			}

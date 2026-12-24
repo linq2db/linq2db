@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using LinqToDB;
 using LinqToDB.Async;
 using LinqToDB.Common;
+using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Linq;
 using LinqToDB.Mapping;
 using LinqToDB.Tools.Comparers;
@@ -2226,6 +2227,9 @@ namespace Tests.Linq
 			}
 		}
 
+		// The First() subquery lands beside another source in the FROM clause, and Sybase does not apply its TOP
+		// before the join predicate - so even under EXISTS the answer can differ from the limited one.
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Sybase.Error_JoinToDerivedTableWithTakeInvalid)]
 		[Test]
 		public void SubQueryFilterOrUncorrelated([DataSources] string context)
 		{
@@ -2251,6 +2255,7 @@ namespace Tests.Linq
 		}
 
 		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Sybase.Error_JoinToDerivedTableWithTakeInvalid)]
 		[Test]
 		public void SubQueryFilterOrCorrelated([DataSources] string context)
 		{
