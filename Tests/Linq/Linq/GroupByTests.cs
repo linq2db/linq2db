@@ -4467,7 +4467,9 @@ namespace Tests.Linq
 
 			var optional =
 				from p in db.Parent
-				from g in db.Child.GroupBy(c => 1).DefaultIfEmpty()
+				from g in db.Child
+					.GroupBy(c => 1)
+					.DefaultIfEmpty()
 				select new
 				{
 					p.ParentID,
