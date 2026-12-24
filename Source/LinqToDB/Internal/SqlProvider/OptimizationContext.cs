@@ -96,6 +96,7 @@ namespace LinqToDB.Internal.SqlProvider
 					{
 						AccessorId     = parameter.AccessorId,
 						ValueConverter = parameter.ValueConverter,
+						ValueCanBeNull = parameter.ValueCanBeNull,
 					};
 				}
 

@@ -2243,7 +2243,8 @@ namespace LinqToDB.Internal.SqlProvider
 					if (!param.IsQueryParameter)
 						return true;
 
-					if (param.Type.SystemType.IsNullableOrReferenceType)
+					// a NULL value turns a comparison into IS NULL, which only a per-run render can do
+					if (param.ValueCanBeNull || param.Type.SystemType.IsNullableOrReferenceType)
 						return true;
 
 					return false;

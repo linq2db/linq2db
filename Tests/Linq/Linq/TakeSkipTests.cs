@@ -1975,10 +1975,9 @@ namespace Tests.Linq
 				.Single();
 		}
 
-		// Only SQL Server and Access list TakeHints.Percent in SqlProviderFlags.TakeHintsSupported; SQLite throws "TakeHints are Percent not supported by current database" (run on SQLite.MS),
-		// so the other providers are out. Access supports Percent but is out too: it cannot be run here to confirm this cache check on it.
+		// Only SQL Server and Access support TakeHints.Percent.
 		[Test, QueryCacheTest]
-		public void ConstantTakeWithHintsReusesCommand([IncludeDataSources(TestProvName.AllSqlServer)] string context, [Values] bool parameterizeTakeSkip, [Values] bool inlineParameters)
+		public void ConstantTakeWithHintsReusesCommand([IncludeDataSources(TestProvName.AllSqlServer, TestProvName.AllAccess)] string context, [Values] bool parameterizeTakeSkip, [Values] bool inlineParameters)
 		{
 			using var db = GetDataContext(context, o => o.UseParameterizeTakeSkip(parameterizeTakeSkip));
 			db.InlineParameters = inlineParameters;
@@ -2004,6 +2003,122 @@ namespace Tests.Linq
 					.ToArray()
 					.Length
 					.ShouldBe(expected);
+			}
+		}
+
+		enum NullMappedKind
+		{
+			[MapValue(null)] None,
+			[MapValue("A")]  A,
+		}
+
+		// A value type whose converter sends NULL to the database for the default value.
+		readonly struct NullMappedCode : IEquatable<NullMappedCode>
+		{
+			public NullMappedCode(string? value)
+			{
+				Value = value;
+			}
+
+			public string? Value { get; }
+
+			public bool Equals(NullMappedCode other)
+			{
+				return string.Equals(Value, other.Value, StringComparison.Ordinal);
+			}
+
+			public override bool Equals(object? obj)
+			{
+				return obj is NullMappedCode other && Equals(other);
+			}
+
+			public override int GetHashCode()
+			{
+				return Value == null ? 0 : StringComparer.Ordinal.GetHashCode(Value);
+			}
+
+			public static bool operator ==(NullMappedCode left, NullMappedCode right)
+			{
+				return left.Equals(right);
+			}
+
+			public static bool operator !=(NullMappedCode left, NullMappedCode right)
+			{
+				return !left.Equals(right);
+			}
+		}
+
+		sealed class NullMappedCodeConverter() : ValueConverter<NullMappedCode, string?>(
+			c => c.Value, s => new NullMappedCode(s), true);
+
+		[Table]
+		sealed class NullMappedRow
+		{
+			[PrimaryKey]                                                         public int            Id   { get; set; }
+			[Column(DataType = DataType.VarChar, Length = 10, CanBeNull = true)] public NullMappedKind Kind { get; set; }
+
+			[Column(DataType = DataType.VarChar, Length = 10, CanBeNull = true), ValueConverter(ConverterType = typeof(NullMappedCodeConverter))]
+			public NullMappedCode Code { get; set; }
+		}
+
+		// A value of a non-nullable type can still be stored as NULL: an enum member mapped to null, or a struct
+		// whose converter returns null. A comparison with such a value must become IS NULL / IS NOT NULL when the
+		// value maps to NULL, so the command cannot be rendered once without the values and reused. Each query
+		// runs first with a value that is not NULL and then with NULL, and the other way round.
+		[Test]
+		public void ValueMappedToNull([DataSources] string context, [Values] bool parameterizeTakeSkip, [Values] bool nullFirst)
+		{
+			using var db    = GetDataContext(context, o => o.UseParameterizeTakeSkip(parameterizeTakeSkip));
+			using var table = db.CreateLocalTable(new NullMappedRow[]
+			{
+				new() { Id = 1, Kind = NullMappedKind.A,    Code = new NullMappedCode("A") },
+				new() { Id = 2, Kind = NullMappedKind.None, Code = default                 },
+			});
+
+			var kinds = nullFirst ? new[] { NullMappedKind.None, NullMappedKind.A } : new[] { NullMappedKind.A, NullMappedKind.None };
+
+			var compiledFirst = CompiledQuery.Compile((IDataContext dc, NullMappedKind kind) => dc
+				.GetTable<NullMappedRow>()
+				.Where(r => r.Kind == kind)
+				.Select(r => r.Id)
+				.First());
+
+			var compiledNotEqual = CompiledQuery.Compile((IDataContext dc, NullMappedKind kind) => dc
+				.GetTable<NullMappedRow>()
+				.Where(r => r.Kind != kind)
+				.Select(r => r.Id)
+				.ToArray());
+
+			foreach (var kind in kinds)
+			{
+				var id      = kind == NullMappedKind.A ? 1 : 2;
+				var otherId = 3 - id;
+				var code    = kind == NullMappedKind.A ? new NullMappedCode("A") : default;
+				var byKind  = table.Where(r => r.Kind == kind).Select(r => r.Id);
+				var byCode  = table.Where(r => r.Code == code).Select(r => r.Id);
+
+				byKind.First().ShouldBe(id);
+				byKind.Single().ShouldBe(id);
+				byKind.Take(() => 1).ToArray().ShouldBe(new[] { id });
+				byKind.Take(5).ToArray().ShouldBe(new[] { id });
+				byKind.Skip(0).ToArray().ShouldBe(new[] { id });
+				byKind.ToArray().ShouldBe(new[] { id });
+				byKind.Count().ShouldBe(1);
+				byKind.Any().ShouldBeTrue();
+
+				table.Where(r => r.Kind != kind).Select(r => r.Id).First().ShouldBe(otherId);
+				table.Where(r => r.Kind != kind).Select(r => r.Id).ToArray().ShouldBe(new[] { otherId });
+
+				compiledFirst(db, kind).ShouldBe(id);
+				compiledNotEqual(db, kind).ShouldBe(new[] { otherId });
+
+				byCode.First().ShouldBe(id);
+				byCode.Single().ShouldBe(id);
+				byCode.Take(() => 1).ToArray().ShouldBe(new[] { id });
+				byCode.ToArray().ShouldBe(new[] { id });
+				byCode.Count().ShouldBe(1);
+
+				table.Where(r => r.Code != code).Select(r => r.Id).First().ShouldBe(otherId);
 			}
 		}
 

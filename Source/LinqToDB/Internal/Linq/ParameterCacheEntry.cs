@@ -11,7 +11,8 @@ namespace LinqToDB.Internal.Linq
 			Expression  clientValueGetter,
 			Expression? clientToProviderConverter,
 			Expression? itemAccessor,
-			Expression? dbDataTypeAccessor)
+			Expression? dbDataTypeAccessor,
+			bool        valueCanBeNull)
 		{
 			ParameterId               = parameterId;
 			DbDataTypeAccessor        = dbDataTypeAccessor;
@@ -20,11 +21,16 @@ namespace LinqToDB.Internal.Linq
 			ClientToProviderConverter = clientToProviderConverter;
 			ClientValueGetter         = clientValueGetter;
 			ItemAccessor              = itemAccessor;
+			ValueCanBeNull            = valueCanBeNull;
 		}
 
 		public readonly int        ParameterId;
 		public readonly string     ParameterName;
 		public readonly DbDataType DbDataType;
+		/// <summary>
+		/// See <see cref="SqlQuery.SqlParameter.ValueCanBeNull"/>.
+		/// </summary>
+		public readonly bool       ValueCanBeNull;
 
 		/// <summary>
 		/// Body of Expression&lt;Func&lt;IQueryExpressions, IDataContext?, object?[]?, object?&gt;&gt;
