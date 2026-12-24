@@ -84,6 +84,42 @@ namespace Tests.Linq
 				_ = query.ToList();
 		}
 
+		// The key is non-nullable by mapping but NULL for the outer rows without a match (t.Id 1 and 2). The requested
+		// position has to hold on providers without NULLS FIRST/LAST, whose natural order puts NULL the other way.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6701")]
+		public void RowNumberWithNullsOverOuterJoinedKey([SupportsAnalyticFunctionsContext] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(WindowFunctionTestEntity.Seed());
+
+			var query =
+				from t in table
+				from j in table.LeftJoin(j => j.Id == 12 - t.Id)
+				select new
+				{
+					t.Id,
+					NullsLast  = Sql.Window.RowNumber(w => w
+						.OrderBy(j.Id, Sql.NullsPosition.Last)
+						.ThenBy(t.Id)),
+					NullsFirst = Sql.Window.RowNumber(w => w
+						.OrderByDesc(j.Id, Sql.NullsPosition.First)
+						.ThenBy(t.Id)),
+				};
+
+			var result = query.ToList();
+
+			// Expected values are explicit: AssertQuery reads an unmatched non-nullable j.Id as 0, and ROW_NUMBER is server-side only.
+			result
+				.OrderBy(r => r.NullsLast)
+				.Select(r => r.Id)
+				.ShouldBe([9, 8, 7, 6, 5, 4, 3, 1, 2]);
+
+			result
+				.OrderBy(r => r.NullsFirst)
+				.Select(r => r.Id)
+				.ShouldBe([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+		}
+
 		[Test]
 		public void RowNumberWithoutPartition([SupportsAnalyticFunctionsContext] string context)
 		{

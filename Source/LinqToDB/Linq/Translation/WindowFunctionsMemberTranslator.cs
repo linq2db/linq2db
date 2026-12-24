@@ -651,6 +651,9 @@ namespace LinqToDB.Linq.Translation
 		}
 
 		protected bool TranslateOrderItems(ISqlExpressionTranslator translator, NullsDefaultOrdering defaultNullsOrdering, bool isNullsOrderingSupported, Type errorType, IEnumerable<OrderByInformation> orderBy, List<SqlWindowOrderItem> orderItems, [NotNullWhen(false)] out SqlErrorExpression? error)
+			=> TranslateOrderItems(translator, defaultNullsOrdering, isNullsOrderingSupported, deferNullsToBuilder: false, errorType, orderBy, orderItems, out error);
+
+		bool TranslateOrderItems(ISqlExpressionTranslator translator, NullsDefaultOrdering defaultNullsOrdering, bool isNullsOrderingSupported, bool deferNullsToBuilder, Type errorType, IEnumerable<OrderByInformation> orderBy, List<SqlWindowOrderItem> orderItems, [NotNullWhen(false)] out SqlErrorExpression? error)
 		{
 			error = null;
 			foreach (var orderItem in orderBy)
@@ -665,12 +668,11 @@ namespace LinqToDB.Linq.Translation
 				// It is unnecessary — and for a non-nullable key folds to a bare constant (invalid as a window ORDER BY
 				// key on SQL Server) — when the key can't be null, or when the requested position already matches the
 				// provider's natural NULL placement. NullabilityContext.NonQuery reflects the expression's intrinsic
-				// nullability (the query nullability context is not available at translation time).
+				// nullability; NULLs from an outer-joined source are known only to the SQL builder.
 				if (orderItem.Nulls != Sql.NullsPosition.None && !isNullsOrderingSupported)
 				{
-					var needsEmulation =
-						sql.CanBeNullable(NullabilityContext.NonQuery)
-						&& !QueryHelper.MatchesNaturalNullsPosition(defaultNullsOrdering, orderItem.Nulls, orderItem.IsDescending);
+					var matchesNatural = QueryHelper.MatchesNaturalNullsPosition(defaultNullsOrdering, orderItem.Nulls, orderItem.IsDescending);
+					var needsEmulation = sql.CanBeNullable(NullabilityContext.NonQuery) && !matchesNatural;
 
 					if (needsEmulation)
 					{
@@ -686,8 +688,11 @@ namespace LinqToDB.Linq.Translation
 					}
 					else
 					{
-						// Natural ordering already yields the requested position (or the key can't be null) — drop it.
-						orderItems.Add(new SqlWindowOrderItem(sql, orderItem.IsDescending, Sql.NullsPosition.None));
+						// Natural ordering already yields the requested position — drop it. A column that can't be null on its
+						// own may still be NULL through an outer join, so where asked the position is left to the SQL builder;
+						// a constant ties every row and never comes from a joined source.
+						var nulls = deferNullsToBuilder && !matchesNatural && !QueryHelper.IsConstantFast(sql) ? orderItem.Nulls : Sql.NullsPosition.None;
+						orderItems.Add(new SqlWindowOrderItem(sql, orderItem.IsDescending, nulls));
 					}
 				}
 				else
@@ -697,6 +702,20 @@ namespace LinqToDB.Linq.Translation
 			}
 
 			return true;
+		}
+
+		// A RANGE frame with a value offset and no UNBOUNDED bound never mixes NULL and non-NULL keys: a non-NULL row's value
+		// range admits no NULL, and a NULL row's bounds stop at its NULL peers. A function that reads only its frame answers the
+		// same on either side; the ranking and offset functions answer from the ORDER BY itself.
+		static bool IsNullsPositionIrrelevant(string functionName, WindowFunctionInformation information)
+		{
+			if (functionName is "ROW_NUMBER" or "RANK" or "DENSE_RANK" or "PERCENT_RANK" or "CUME_DIST" or "NTILE" or "LAG" or "LEAD")
+				return false;
+
+			return information is { FrameType: SqlFrameClause.FrameTypeKind.Range, Start: { } start, End: { } end }
+				&& (start.BoundaryType == SqlFrameBoundary.FrameBoundaryType.Offset || end.BoundaryType == SqlFrameBoundary.FrameBoundaryType.Offset)
+				&& start.BoundaryType != SqlFrameBoundary.FrameBoundaryType.Unbounded
+				&& end.BoundaryType   != SqlFrameBoundary.FrameBoundaryType.Unbounded;
 		}
 
 		protected bool TranslatePartitionBy(ISqlExpressionTranslator translator, Type errorType, IEnumerable<Expression> partitionBy, List<ISqlExpression> partitionByItems, [NotNullWhen(false)] out SqlErrorExpression? error)
@@ -797,7 +816,7 @@ namespace LinqToDB.Linq.Translation
 			if (information.OrderBy != null)
 			{
 				orderItems ??= new();
-				if (!TranslateOrderItems(translationContext, translationContext.ProviderFlags.DefaultNullsOrdering, translationContext.ProviderFlags.IsNullsOrderingSupported, methodCall.Type, information.OrderBy, orderItems, out var orderError))
+				if (!TranslateOrderItems(translationContext, translationContext.ProviderFlags.DefaultNullsOrdering, translationContext.ProviderFlags.IsNullsOrderingSupported, !IsNullsPositionIrrelevant(functionName, information), methodCall.Type, information.OrderBy, orderItems, out var orderError))
 					return orderError;
 			}
 
