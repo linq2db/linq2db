@@ -244,7 +244,7 @@ namespace Tests
 					}
 					else
 					{
-						// Pattern-matched rather than string.IsNullOrEmpty: the net462 reference assembly carries no
+						// Pattern-matched rather than string.IsNullOrEmpty: the net47 reference assembly carries no
 						// [NotNullWhen] on it, so the compiler would not narrow ErrorMessage to non-null there.
 						if (_attribute.ErrorMessage is { Length: > 0 } expectedMessage && !MessageMatches(testResult.Message, expectedMessage))
 						{

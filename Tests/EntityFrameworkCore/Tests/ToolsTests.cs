@@ -753,7 +753,7 @@ namespace LinqToDB.EntityFrameworkCore.Tests
 		[ActiveIssue(Details = "no-issue: DELETE with limit not implemented", Configuration = TestProvName.AllPostgreSQL,
 			ErrorTypeName = "Npgsql.PostgresException", ErrorMessage = "42601: syntax error at or near")]
 		// No ErrorTypeName for the MySQL family: the same failure surfaces as MySqlConnector.MySqlException on
-		// net8.0+ and MySql.Data.MySqlClient.MySqlException on net462, so the message is the stable part.
+		// net8.0+ and MySql.Data.MySqlClient.MySqlException on net47, so the message is the stable part.
 		[ActiveIssue(Details = "no-issue: DELETE with limit not implemented", Configuration = TestProvName.AllMySqlServer,
 			ErrorMessage = "Every derived table must have its own alias")]
 		[ActiveIssue(Details = "no-issue: DELETE with limit not implemented", Configuration = TestProvName.AllMariaDB,

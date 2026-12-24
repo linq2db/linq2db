@@ -46,7 +46,7 @@ namespace Tests.Infrastructure
 			var baseline = CustomTestContext.Get().Get<StringBuilder>(CustomTestContext.BASELINE);
 
 			baseline.ShouldNotBeNull();
-			// char[] overload rather than the char one: Split(char, StringSplitOptions) is not on net462
+			// char[] overload rather than the char one: Split(char, StringSplitOptions) is not on net47
 			baseline.ToString().Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries).Length
 				.ShouldBe(writers * linesPerWriter);
 		}

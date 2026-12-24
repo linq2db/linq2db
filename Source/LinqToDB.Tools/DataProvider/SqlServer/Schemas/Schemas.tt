@@ -5,7 +5,7 @@
 <#@ include file="$(LinqToDBT4TemplatesPath)PluralizationService.ttinclude"        once="true" #>
 <#@ assembly name="System.Xml" #>
 <#@ assembly name="System.Xml.Linq" #>
-<#@ assembly name="$(ArtifactsPath)\bin\LinqToDB\Debug\net462\linq2db.dll" #>
+<#@ assembly name="$(ArtifactsPath)\bin\LinqToDB\Debug\net47\linq2db.dll" #>
 <#@ import namespace="System.IO" #>
 <#@ import namespace="System.Xml.Linq" #>
 <#@ import namespace="LinqToDB" #>

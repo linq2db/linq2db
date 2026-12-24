@@ -484,7 +484,7 @@ let ChainedGroupJoinWithCorrelatedInnerSequence(db : IDataContext) =
     // has to reach the SQL for the assertion to hold, and both joins still have to stay LEFT.
     Assert.That(encodeJoins result, Is.EqualTo "1-1-0,1-4-0,2-0-3,3-0-0,4-3-0")
 
-// F# on net462 cannot resolve the arity of `System.Action` at a constructor application (FS1124), so
+// F# on net47 cannot resolve the arity of `System.Action` at a constructor application (FS1124), so
 // the parameterless one is named once here, in type position, where the resolution is unambiguous.
 type private VoidAction = System.Action
 

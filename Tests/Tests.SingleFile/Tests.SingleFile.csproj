@@ -2,7 +2,7 @@
 
 	<PropertyGroup>
 		<!-- Override multi-TFM default from Tests/Directory.Build.props — this project is -->
-		<!-- only meaningful on modern .NET (PublishSingleFile is not supported on net462). -->
+		<!-- only meaningful on modern .NET (PublishSingleFile is not supported on net47). -->
 		<TargetFramework>$(LatestTargetFramework)</TargetFramework>
 		<TargetFrameworks></TargetFrameworks>
 

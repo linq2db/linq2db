@@ -351,6 +351,34 @@ namespace Tests.DataProvider
 				.ShouldBe(new TimeSpan(12, 12, 12));
 		}
 
+		// PostgreSQL only: the Npgsql adapter registers the (IPAddress, int) mapping.
+		[Test]
+		public void ConvertTupleToInet([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var address = IPAddress.Parse("192.168.1.1");
+			var inet    = db.MappingSchema.ChangeTypeTo<NpgsqlInet>((address, 24));
+
+			inet.Address.ShouldBe(address);
+			inet.Netmask.ShouldBe((byte)24);
+		}
+
+		// PostgreSQL only: the Npgsql adapter registers the (IPAddress, int) mapping.
+		[Test]
+		public void ConvertTupleToCidr([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var address = IPAddress.Parse("192.168.1.0");
+#pragma warning disable CS0618 // NpgsqlCidr is obsolete in Npgsql 10
+			var cidr    = db.MappingSchema.ChangeTypeTo<NpgsqlCidr>((address, 24));
+#pragma warning restore CS0618
+
+			cidr.Address.ShouldBe(address);
+			cidr.Netmask.ShouldBe((byte)24);
+		}
+
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6077")]
 		public void ReadTimeAsTimeSpanEntity([IncludeDataSources(true, TestProvName.AllPostgreSQL)] string context)
 		{
@@ -364,7 +392,7 @@ namespace Tests.DataProvider
 		}
 
 #if NET8_0_OR_GREATER
-		// net462 tests run Npgsql 8, which returns DateTime for date, so the string carries a time part there.
+		// net47 tests run Npgsql 8, which returns DateTime for date, so the string carries a time part there.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6077")]
 		public void ReadDateAsString([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
 		{

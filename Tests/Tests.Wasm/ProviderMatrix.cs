@@ -82,7 +82,7 @@ namespace Tests.Wasm
 		const MergeOutcome Refused = MergeOutcome.Throws;
 		const MergeOutcome Built   = MergeOutcome.Generates;
 
-		const string NotOnNet   = "assembly is referenced for net462 only (Redist), so the provider cannot be constructed on .NET";
+		const string NotOnNet   = "assembly is referenced for net47 only (Redist), so the provider cannot be constructed on .NET";
 		const string NotShipped = "assembly is not referenced by any test project, so the provider cannot be constructed";
 
 		public static readonly IReadOnlyList<MatrixRow> Rows =

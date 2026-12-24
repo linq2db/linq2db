@@ -4,7 +4,7 @@ using System.Collections.Generic;
 
 namespace System.Linq
 {
-#if NET462
+#if NET47
 	internal static class EnumerablePolyfills
 	{
 		public static IEnumerable<T> Append<T>(this IEnumerable<T> source, T element)

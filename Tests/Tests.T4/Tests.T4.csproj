@@ -7,7 +7,7 @@
 		<MSBuildWarningsAsMessages>$(MSBuildWarningsAsMessages);MSB3277</MSBuildWarningsAsMessages>
 	</PropertyGroup>
 
-	<ItemGroup Condition="'$(TargetFramework)' == 'net462'">
+	<ItemGroup Condition="'$(TargetFramework)' == '$(NetFxTargetFramework)'">
 		<Reference Include="WindowsBase" />
 		<Reference Include="PresentationCore" />
 		<Reference Include="PresentationFramework" />
@@ -16,7 +16,7 @@
 		<Compile Update="WPF\ViewModel.generated.cs" DesignTime="True" AutoGen="True" DependentUpon="ViewModel.tt" />
 	</ItemGroup>
 
-	<ItemGroup Condition="'$(TargetFramework)' != 'net462'">
+	<ItemGroup Condition="'$(TargetFramework)' != '$(NetFxTargetFramework)'">
 		<Compile Remove="WPF\*.cs" />
 		<None Include="WPF\ViewModel.cs" />
 	</ItemGroup>

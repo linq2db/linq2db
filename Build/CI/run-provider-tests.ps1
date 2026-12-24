@@ -18,7 +18,7 @@ Usage:
 
 [CmdletBinding()]
 param(
-    # Directory the binaries were extracted into, and the TFM's moniker: net462, net10.0, net11.0.
+    # Directory the binaries were extracted into, and the TFM's moniker: net47, net10.0, net11.0.
     [Parameter(Mandatory)][string] $Tfm,
     # Config file name without extension, from the entry's config_win.
     [Parameter(Mandatory)][string] $Config,

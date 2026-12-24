@@ -48,7 +48,7 @@ using Microsoft.Extensions.Hosting;
 namespace Tests.Remote
 {
 	// Behaviour of the Signal/R transport itself, against hubs hosted by each test. Runs on both Signal/R stacks:
-	// net462 is the legacy client + legacy server pair, net8+ the current one.
+	// net47 is the legacy client + legacy server pair, net8+ the current one.
 	[TestFixture]
 	public sealed class SignalRTransportTests : TestBase
 	{

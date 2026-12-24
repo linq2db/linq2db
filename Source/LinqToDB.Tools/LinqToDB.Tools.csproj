@@ -5,6 +5,11 @@
 		<RootNamespace>LinqToDB.Tools</RootNamespace>
 	</PropertyGroup>
 
+	<ItemGroup>
+		<!--Same as LinqToDB.csproj: the released baseline still ships it. Drop once one no longer carries it.-->
+		<PackageValidationBaselineFrameworkToIgnore Include="net462" />
+	</ItemGroup>
+
 	<PropertyGroup Label="Nuget">
 		<Title>LINQ to DB Tools</Title>
 		<Description>LINQ to DB Tools provides additional services for Linq To DB library.</Description>

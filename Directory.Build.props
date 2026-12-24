@@ -45,7 +45,7 @@
 		<NoWarn>1573;1591;MA0182;CA1304;CA1307;CA1310;CA1812;CA2301;CA2302;CA3004;CA3075;CA5360;CA5380;CA5381;CA5387;CA5388;CA5399;CA5400;CA5401;CA5402;ASP0017;ASP0018;NUnit1002;MA0003;MA0026;MA0038;MA0041;MA0202;MA0209;MA0210</NoWarn>
 		<!--.NET 11 added StartsWith/EndsWith/IndexOf/LastIndexOf (char, StringComparison) to System.String,
 		    so MA0001 reports our char-overload calls there and nowhere else. The findings are real but not
-		    actionable while the same source also compiles for net462/netstandard2.0/net10.0, where those
+		    actionable while the same source also compiles for net47/netstandard2.0/net10.0, where those
 		    overloads do not exist - adding the argument is a compile error on every other TFM. Suppressed
 		    for this TFM only; lift it once Meziantou.Polyfill carries these overloads, which makes the
 		    calls portable.-->
@@ -237,7 +237,7 @@
 	</PropertyGroup>
 
 	<PropertyGroup Label="Properties for templates">
-		<LinqToDBT4SharedTools>$(MSBuildThisFileDirectory).build\bin\NuGet\Debug\net462\</LinqToDBT4SharedTools>
+		<LinqToDBT4SharedTools>$(MSBuildThisFileDirectory).build\bin\NuGet\Debug\$(NetFxTargetFramework)\</LinqToDBT4SharedTools>
 		<LinqToDBT4DatabasesPath>$(LinqToDBT4SharedTools)Database\</LinqToDBT4DatabasesPath>
 		<LinqToDBT4TemplatesPath>$(MSBuildThisFileDirectory)Source\LinqToDB.Templates\</LinqToDBT4TemplatesPath>
 

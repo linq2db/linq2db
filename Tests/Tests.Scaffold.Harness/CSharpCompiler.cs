@@ -17,7 +17,7 @@ namespace Tests.Scaffold.Harness
 			.ToArray());
 
 		/// <summary>
-		/// Language versions for generated code: the floor (default versions of net462 and netstandard2.0 projects, C# 8 for
+		/// Language versions for generated code: the floor (default versions of net47 and netstandard2.0 projects, C# 8 for
 		/// nullable annotations), then the newest the compiler supports.
 		/// </summary>
 		public static IReadOnlyList<LanguageVersion> GeneratedCodeVersions(bool nullable)

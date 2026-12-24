@@ -200,7 +200,7 @@ namespace LinqToDB
 	/// combined multi-statement execution (for example eager loading run as one round-trip) is sent as a
 	/// <c>DbBatch</c> — each statement carrying its own parameters — instead of one
 	/// semicolon-concatenated command. Falls back to the concatenated command when the provider cannot batch, on target
-	/// frameworks without the API (net462/netstandard2.0), or when an <see cref="LinqToDB.Interceptors.ICommandInterceptor"/>
+	/// frameworks without the API (net47/netstandard2.0), or when an <see cref="LinqToDB.Interceptors.ICommandInterceptor"/>
 	/// is registered (batched commands bypass command interceptors).
 	/// Default value: <see langword="true"/>.
 	/// </param>

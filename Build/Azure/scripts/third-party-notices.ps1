@@ -831,7 +831,7 @@ function Invoke-Harvest {
 
     # Only the CLI's graph equals a shipped set: PackAsTool publishes the whole closure. The T4 packages
     # pack a hand-picked subset of NuGet.csproj's output and the .lpx takes the net472 output directory,
-    # so those graphs contain plenty that ships nowhere - net462/net472 facades (System.IO, System.Runtime),
+    # so those graphs contain plenty that ships nowhere - net47/net472 facades (System.IO, System.Runtime),
     # and the LINQPad project's net10.0-windows7.0 target, whose output no artifact carries. Proposing
     # those as new components would have the release-prep walk adding entries with no artifact.
     #
@@ -929,7 +929,7 @@ function Invoke-Harvest {
         Write-Output 'components.json agrees with the restore graphs. Nothing to propose.'
         if ($noted.Count -gt 0) {
             Write-Output ''
-            Write-Output ("{0} package(s) are in the net462/net472 build graphs but ship in no artifact; they need no entry unless a csproj starts packing them:" -f $noted.Count)
+            Write-Output ("{0} package(s) are in the net47/net472 build graphs but ship in no artifact; they need no entry unless a csproj starts packing them:" -f $noted.Count)
             foreach ($l in (Sort-Ordinal ([string[]]$noted))) { Write-Output $l }
         }
         return
@@ -938,7 +938,7 @@ function Invoke-Harvest {
     foreach ($l in (Sort-Ordinal ([string[]]$changed))) { Write-Output $l }
     if ($noted.Count -gt 0) {
         Write-Output ''
-        Write-Output ("plus {0} package(s) in the net462/net472 build graphs that ship in no artifact - no entry needed unless a csproj starts packing them (run with -AssetsFile to see them):" -f $noted.Count)
+        Write-Output ("plus {0} package(s) in the net47/net472 build graphs that ship in no artifact - no entry needed unless a csproj starts packing them (run with -AssetsFile to see them):" -f $noted.Count)
         foreach ($l in (Sort-Ordinal ([string[]]$noted))) { Write-Output $l }
     }
     Write-Output ''

@@ -147,7 +147,7 @@ namespace LinqToDB.EntityFrameworkCore.Tests
 		[ActiveIssue(3174, Configuration = TestProvName.AllPostgreSQL, ErrorTypeName = "Npgsql.PostgresException", ErrorMessage = "42703: column p.IsDeleted does not exist")]
 		[ActiveIssue(3174, Configuration = TestProvName.AllSQLite, ErrorTypeName = "Microsoft.Data.Sqlite.SqliteException", ErrorMessage = "no such column: p.IsDeleted")]
 		[ActiveIssue(3174, Configuration = TestProvName.AllSqlServer, ErrorTypeName = "Microsoft.Data.SqlClient.SqlException", ErrorMessage = "Invalid column name 'IsDeleted'.")]
-		// No ErrorTypeName for the MySQL family: MySqlConnector.MySqlException on net8.0+, MySql.Data.MySqlClient.MySqlException on net462.
+		// No ErrorTypeName for the MySQL family: MySqlConnector.MySqlException on net8.0+, MySql.Data.MySqlClient.MySqlException on net47.
 		[ActiveIssue(3174, Configuration = TestProvName.AllMySqlServer, ErrorMessage = "Can't reopen table: 'ShadowTable'")]
 		[ActiveIssue(3174, Configuration = TestProvName.AllMariaDB, ErrorMessage = "Unknown column 'p.IsDeleted' in 'WHERE'")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/3174")]

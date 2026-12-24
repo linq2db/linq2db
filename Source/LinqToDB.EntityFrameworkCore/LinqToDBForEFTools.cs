@@ -104,7 +104,7 @@ namespace LinqToDB.EntityFrameworkCore
 		// model caching — EnableServiceProviderCaching(false), or a freshly built model passed to
 		// UseModel per context — would otherwise add one never-evicted entry per DbContext instance.
 		// Reassigned rather than cleared because ConditionalWeakTable.Clear() is not available on the
-		// netstandard2.0 / net462 builds.
+		// netstandard2.0 / net47 builds.
 		static ConditionalWeakTable<IModel, IMetadataReader> _metadataReaders = new();
 
 		static Lazy<IMetadataReader?> _defaultMetadataReader;

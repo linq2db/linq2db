@@ -10,8 +10,8 @@
 #     that configuration name, TestConfiguration.cs then appends ".Azure" to the config key, and that
 #     is what selects the CI connection strings and BaselinesPath. Building `-c Release` instead is
 #     silently wrong rather than broken.
-#   * Every job that touches net462 runs on Windows. That is the Release build of linq2db.slnx and the
-#     Examples solution (which has net462 projects of its own); the repo carries no
+#   * Every job that touches net47 runs on Windows. That is the Release build of linq2db.slnx and the
+#     Examples solution (which has net47 projects of its own); the repo carries no
 #     Microsoft.NETFramework.ReferenceAssemblies reference, so a Linux build of those fails.
 #
 # Actions are pinned by SHA and limited to GitHub-owned ones, matching the repository's
@@ -46,7 +46,7 @@ env:
 
 jobs:
   # Release build + pack + the pre-publish package gates. Windows because the solution targets
-  # net462. On a `release` push, publish-nuget pushes this job's `nugets` artifact to nuget.org;
+  # net47. On a `release` push, publish-nuget pushes this job's `nugets` artifact to nuget.org;
   # otherwise the artifacts exist for inspection and for the LINQPad .lpx.
   build:
     name: Build and pack
@@ -217,7 +217,7 @@ jobs:
           }
           if ($failed) { "::error::Failed to publish: $($failed -join ', ')"; exit 1 }
 
-  # Windows because Examples has net462 projects (Examples/**/*.csproj: net462 and the latest TFM).
+  # Windows because Examples has net47 projects (Examples/**/*.csproj: net47 and the latest TFM).
   examples:
     name: Examples build
     runs-on: windows-2025
@@ -322,7 +322,7 @@ jobs:
 
       - run: dotnet build Tests/Tests.FpuJit/Tests.FpuJit.csproj --configuration ${{ env.RELEASE_CONFIGURATION }} -p:RunApiAnalyzersDuringBuild=false
 
-      - run: .build/bin/Tests.FpuJit/${{ env.RELEASE_CONFIGURATION }}/net462/linq2db.Tests.FpuJit.exe
+      - run: .build/bin/Tests.FpuJit/${{ env.RELEASE_CONFIGURATION }}/net47/linq2db.Tests.FpuJit.exe
 
   # Port of templates/test-cli.yml. No database, so it belongs here rather than in the provider matrix.
   cli-tests:

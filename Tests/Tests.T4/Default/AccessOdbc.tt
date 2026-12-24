@@ -7,7 +7,7 @@
 	NamespaceName     = "Default.Access.Odbc";
 	DataContextName   = "TestDataDB";
 	var artifactsPath = Host.ResolveAssemblyReference("$(ArtifactsPath)");
-	var path          = $@"{artifactsPath}\bin\Tests\Debug\net462\Database\TestData.ODBC.mdb";
+	var path          = $@"{artifactsPath}\bin\Tests\Debug\net47\Database\TestData.ODBC.mdb";
 
 	LoadAccessMetadata($"Driver={{Microsoft Access Driver (*.mdb, *.accdb)}};Dbq={path};ExtendedAnsiSQL=1");
 

@@ -20,11 +20,11 @@
 		<PackageReference Include="Microsoft.Testing.Platform" />
 	</ItemGroup>
 
-	<ItemGroup Condition=" '$(TargetFramework)' != 'net462' ">
+	<ItemGroup Condition=" '$(TargetFramework)' != '$(NetFxTargetFramework)' ">
 		<ProjectReference Include="..\..\Source\LinqToDB.Remote.HttpClient.Server\LinqToDB.Remote.HttpClient.Server.csproj" />
 	</ItemGroup>
 
-	<ItemGroup Condition="'$(TargetFramework)' == 'net462' ">
+	<ItemGroup Condition="'$(TargetFramework)' == '$(NetFxTargetFramework)' ">
 		<Reference Include="Microsoft.CSharp" />
 		<Reference Include="System.ServiceModel" />
 
@@ -37,7 +37,7 @@
 		<PackageReference Include="Microsoft.AspNetCore.WebUtilities" />
 	</ItemGroup>
 
-	<ItemGroup Condition=" '$(TargetFramework)' != 'net462' ">
+	<ItemGroup Condition=" '$(TargetFramework)' != '$(NetFxTargetFramework)' ">
 		<FrameworkReference Include="Microsoft.AspNetCore.App" />
 
 		<PackageReference Include="protobuf-net.Grpc.AspNetCore" />

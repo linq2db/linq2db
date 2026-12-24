@@ -3,13 +3,18 @@
 	<Import Project="LinqToDB.EntityFrameworkCore.props" />
 	
 	<PropertyGroup>
-		<TargetFrameworks>netstandard2.0;net462</TargetFrameworks>
+		<TargetFrameworks>netstandard2.0;$(NetFxTargetFramework)</TargetFrameworks>
 		<Version>$(EF3Version)</Version>
 		<!--don't remove it! WPF doesn't work with non-4-component versions-->
 		<AssemblyVersion>$(EF3Version).0</AssemblyVersion>
 		<DefineConstants>EF31;$(DefineConstants)</DefineConstants>
 	</PropertyGroup>
 	
+	<ItemGroup>
+		<!--Same as LinqToDB.csproj: the released baseline still ships it. Drop once one no longer carries it.-->
+		<PackageValidationBaselineFrameworkToIgnore Include="net462" />
+	</ItemGroup>
+
 	<PropertyGroup Label="Nuget">
 		<PackageId>linq2db.EntityFrameworkCore</PackageId>
 		<Title>Linq to DB extensions for Entity Framework Core 3.1</Title>

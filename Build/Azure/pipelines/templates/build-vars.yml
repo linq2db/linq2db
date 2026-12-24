@@ -5,7 +5,7 @@ variables:
   baselines_master: master
   solution: 'linq2db.slnx'
   test_solution_filter: 'linq2db.Testing.slnf'
-  netfx_tfm: 'net462'
+  netfx_tfm: 'net47'
   release_configuration: 'Release'
   test_configuration: 'Azure'
 # names for build artifacts

@@ -1,4 +1,6 @@
 ﻿<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+	<Import Project="$(MSBuildThisFileDirectory)..\..\Build\TargetFrameworks.props" />
+
 	<PropertyGroup>
 		<TargetFramework>net10.0</TargetFramework>
 		<Configurations>Debug</Configurations>
@@ -11,7 +13,7 @@
 		<AccelerateBuildsInVisualStudio>true</AccelerateBuildsInVisualStudio>
 		<ArtifactsPath>$(MSBuildThisFileDirectory)..\..\.build\T4.Nugets</ArtifactsPath>
 		<ArtifactsPivots></ArtifactsPivots>
-		<TestBinaries>$(MSBuildThisFileDirectory)..\..\.build\bin\Tests\Debug\net462\</TestBinaries>
+		<TestBinaries>$(MSBuildThisFileDirectory)..\..\.build\bin\Tests\Debug\$(NetFxTargetFramework)\</TestBinaries>
 	</PropertyGroup>
 
 	<ItemGroup>

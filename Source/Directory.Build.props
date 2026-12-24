@@ -26,7 +26,7 @@
 	reference into every downstream project's closure, turning a packaging-only dependency into a
 	compile reference and a copy-local item:
 	  - RAR unifies its Roslyn-4.8 System.Collections.Immutable 7.0.0 against EF Core 3.x's 1.7.0 and
-	    warns MSB3277 on LinqToDB.EntityFrameworkCore.EF3's net462 / netstandard2.0 legs;
+	    warns MSB3277 on LinqToDB.EntityFrameworkCore.EF3's net47 / netstandard2.0 legs;
 	  - LinqToDB.CLI is PackAsTool, which packs the build output, so it lands in the payload of every
 	    linq2db.cli.<rid> sub-package.
 	A package consumer never sees any of this (linq2db.Analyzers ships analyzers/ only, no lib/), so

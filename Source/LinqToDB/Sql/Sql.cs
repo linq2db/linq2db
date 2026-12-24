@@ -274,7 +274,7 @@ namespace LinqToDB
 		}
 
 #if !NET9_0_OR_GREATER
-		// Client-side RFC 9562 UUIDv7 build for TFMs without Guid.CreateVersion7 (net462/netstandard2.0/net8.0).
+		// Client-side RFC 9562 UUIDv7 build for TFMs without Guid.CreateVersion7 (net47/netstandard2.0/net8.0).
 		// Bytes are laid out in RFC big-endian order, then mapped into the native Guid via the
 		// endianness-independent (int, short, short, byte...) constructor so the result reads as a v7 GUID.
 		static Guid CreateVersion7Fallback()

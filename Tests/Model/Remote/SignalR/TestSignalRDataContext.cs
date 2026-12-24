@@ -228,7 +228,7 @@ namespace Tests.Model.Remote.SignalR
 			public SignalRLinqServiceClient Client     { get; }
 
 			// Without automatic reconnect a connection that drops stays down. It reports Disconnected
-			// before it raises Closed, so check both where the client has State. The net462 client has
+			// before it raises Closed, so check both where the client has State. The net47 client has
 			// no State, so a connection that dropped but has not raised Closed yet can still be handed
 			// out there; only the test using it fails, and it is not pooled again after that failure.
 #if NETFRAMEWORK
@@ -259,8 +259,8 @@ namespace Tests.Model.Remote.SignalR
 				Task.Run(DisposeConnectionAsync).GetAwaiter().GetResult();
 			}
 
-			// DisposeAsync returns Task on net462 and ValueTask on net8.0+, so awaiting it is the one form
-			// that compiles on both; MA0215 fires on net462 only, where returning the task would compile.
+			// DisposeAsync returns Task on net47 and ValueTask on net8.0+, so awaiting it is the one form
+			// that compiles on both; MA0215 fires on net47 only, where returning the task would compile.
 #pragma warning disable MA0215 // Return the task instead of awaiting it
 			async Task DisposeConnectionAsync()
 			{
