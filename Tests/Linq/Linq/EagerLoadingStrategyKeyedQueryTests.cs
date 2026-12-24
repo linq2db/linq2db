@@ -3399,6 +3399,23 @@ namespace Tests.Linq
 				.ShouldBe(["1=null", "2=null", "3=30,31,32", "4=40,41,42,43"]);
 		}
 
+		[Test]
+		[ActiveIssue(6767, ErrorType = typeof(InvalidOperationException), ErrorMessage = "Nullable object must have a value")]
+		public void LoadWith_KeyedQuery_LeftJoinedRowWithoutMatch([DataSources] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.KeyedQuery));
+
+			var query =
+				from c in db.Child
+				from p in db.Parent
+					.LoadWith(p => p.Children)
+					.Where(p => p.ParentID == c.ParentID + 1)
+					.DefaultIfEmpty()
+				select new { c.ChildID, Parent = p };
+
+			AssertQuery(query);
+		}
+
 		// A RIGHT join above the key filter adds rows that have no filtered row:
 		// every parent sees all 10 grandchildren, its own children are the matched ones.
 		// The providers gated on #6538 return only the matched rows.

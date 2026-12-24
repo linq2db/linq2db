@@ -2705,8 +2705,8 @@ namespace Tests.Linq
 			actual.ShouldBe(expected, ignoreOrder: true);
 		}
 
-		// KeyedQuery fails over any left-joined source that carries LoadWith, a plain table included, so it is left out,
-		// and so is Firebird 2.5: without window functions CteUnion falls back to KeyedQuery there
+		// KeyedQuery fails over any left-joined source that carries LoadWith, a plain table included (linq2db#6767), so it is
+		// left out, and so is Firebird 2.5: without window functions CteUnion falls back to KeyedQuery there
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
 		public void CollectionOverLeftJoinedCte(
 			[CteContextSource(TestProvName.AllFirebirdLess3)] string context,
