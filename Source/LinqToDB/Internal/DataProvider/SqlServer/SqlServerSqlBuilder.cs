@@ -454,6 +454,85 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 			StringBuilder.AppendLine(enable ? " ON" : " OFF");
 		}
 
+		int _identityInsertMergeStart = -1;
+
+		// A merge that inserts explicit identity values runs between SET IDENTITY_INSERT ON and OFF. An error that aborts the
+		// batch, a timeout or a cancellation skips the trailing OFF, and in a plain batch IDENTITY_INSERT would then stay on for
+		// the rest of the session. SQL Server restores it when the sp_executesql scope that set it ends, however the scope
+		// ends. A command with parameters is sent through sp_executesql by the client already; a command without parameters
+		// is a plain batch, so the merge is wrapped in EXEC sp_executesql (see FinalizeBuildQuery).
+		private protected void BuildIdentityInsertMerge(SqlMergeStatement merge, Action<SqlMergeStatement> buildMerge)
+		{
+			var start         = StringBuilder.Length;
+			var renderContext = RenderContext;
+			var counter       = new ParameterCountingRenderContext(renderContext);
+
+			RenderContext = counter;
+
+			try
+			{
+				// the source of a merge may start with a WITH clause, which T-SQL accepts only after a terminated statement
+				StringBuilder.Append("SET IDENTITY_INSERT ");
+				BuildTableName(merge.Target, true, false);
+				StringBuilder.AppendLine(" ON;");
+
+				buildMerge(merge);
+			}
+			finally
+			{
+				RenderContext = renderContext;
+			}
+
+			if (counter.Count == 0)
+				_identityInsertMergeStart = start;
+		}
+
+		protected override void FinalizeBuildQuery(SqlStatement statement)
+		{
+			base.FinalizeBuildQuery(statement);
+
+			if (_identityInsertMergeStart >= 0)
+			{
+				var start = _identityInsertMergeStart;
+
+				_identityInsertMergeStart = -1;
+
+				var batch = StringBuilder.ToString(start, StringBuilder.Length - start).TrimEnd();
+
+				StringBuilder.Length = start;
+
+				StringBuilder.Append("EXEC sp_executesql N'");
+
+				foreach (var c in batch)
+				{
+					if (c == '\'')
+						StringBuilder.Append('\'');
+
+					StringBuilder.Append(c);
+				}
+
+				StringBuilder.AppendLine("'");
+			}
+		}
+
+		sealed class ParameterCountingRenderContext(ISqlBuilderRenderContext inner) : ISqlBuilderRenderContext
+		{
+			public int Count { get; private set; }
+
+			public EvaluationContext EvaluationContext => inner.EvaluationContext;
+
+			public SqlParameter AddParameter(SqlParameter parameter)
+			{
+				Count++;
+				return inner.AddParameter(parameter);
+			}
+
+			public string? NormalizeParameterName(string? name)
+			{
+				return inner.NormalizeParameterName(name);
+			}
+		}
+
 		protected override void BuildStartCreateTableStatement(SqlCreateTableStatement createTable)
 		{
 			var nullability = NullabilityContext.NonQuery;
