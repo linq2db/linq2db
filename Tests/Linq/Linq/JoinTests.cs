@@ -4071,12 +4071,7 @@ namespace Tests.Linq
 				.ShouldBe(["orphan"]);
 		}
 
-		[ActiveIssue(6536, Configuration = ProviderName.SQLiteMS, ErrorTypeName = "Microsoft.Data.Sqlite.SqliteException", ErrorMessage = "no such column: p.ParentID",
-			Details = "The ROW_NUMBER derived table selects the outer table's column out of scope; measured on SQLite.MS")]
-		[ActiveIssue(6536, Configuration = ProviderName.Oracle11Managed, ErrorTypeName = "Oracle.ManagedDataAccess.Client.OracleException", ErrorMessage = "ORA-00904: \"P\".\"Value1\": invalid identifier",
-			Details = "The ROW_NUMBER derived table selects the outer table's column out of scope; measured on Oracle 11 Managed")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6536")]
-		// SQLite.MS and Oracle 11: the ROW_NUMBER derived table selects the outer table's column out of scope; DuckDB is the control
 		public void FirstOrDefaultProjectionReadingOuterSource([IncludeDataSources(true, ProviderName.SQLiteMS, ProviderName.Oracle11Managed, ProviderName.DuckDB)] string context)
 		{
 			using var db = GetDataContext(context);

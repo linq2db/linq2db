@@ -1845,14 +1845,18 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 								throw new InvalidOperationException("OrderBy not specified for limited recordset.");
 							}
 
-							orderByItems.Add(new SqlOrderByItem(sql.Select.Columns[0].Expression, false, false));
+							// a column of the outer row would keep the query an APPLY
+							var orderColumn = sql.Select.Columns.Find(c => !QueryHelper.IsDependsOnOuterSources(c.Expression, currentSources: accessible))
+								?? sql.Select.Columns[0];
+
+							orderByItems.Add(new SqlOrderByItem(orderColumn.Expression, false, false));
 						}
 					}
 
 					var orderItems = orderByItems.Select(o => new SqlWindowOrderItem(o.Expression, o.IsDescending, o.NullsPosition));
 
 					var longType = _mappingSchema.GetDbDataType(typeof(long));
-					rnExpression = new SqlExtendedFunction(longType, "ROW_NUMBER", [], [], partitionBy: partitionBy, orderBy: orderItems);
+					rnExpression = new SqlExtendedFunction(longType, "ROW_NUMBER", [], [], partitionBy: partitionBy, orderBy: orderItems, isWindowFunction: true);
 				}
 
 				var whereToIgnore = new List<IQueryElement> { sql.Where, sql.Select };
@@ -1918,24 +1922,45 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 				// MoveSingleOuterJoinToSubQuery deduplicates it. CrossApply hoists projections that depend on outer
 				// sources only (see below), so there only a projection that mixes sibling and own sources blocks the
 				// conversion - except for a set operation, where nothing is hoisted.
-				var siblingSources = sql.DoNotRemove || sql.HasSetOperators || sql.HasNoTables && IsFromLessMergeCloning(parentQuery, sql)
+				// #6536: a query limited by ROW_NUMBER is never merged either, there the projection moves to the parent, also
+				// when it reads a row further up: the parent may itself become such a query.
+				var staysApply     = sql.DoNotRemove || sql.HasSetOperators || sql.HasNoTables && IsFromLessMergeCloning(parentQuery, sql);
+				var siblingSources = staysApply || rnExpression != null
 					? QueryHelper.EnumerateAccessibleSources(parentQuery)
 						.Where(s => s != parentQuery && !accessible.Contains(s, QueryElement.ReferenceComparer))
 						.ToList()
 					: [];
 
-				if (siblingSources.Count > 0)
+				List<SqlColumn>? movedColumns = null;
+
+				if (staysApply || rnExpression != null)
 				{
 					var hoistsOuterOnly = joinTable.JoinType == JoinType.CrossApply && !sql.HasSetOperators;
 
 					foreach (var column in sql.Select.Columns)
 					{
-						if (QueryHelper.IsDependsOnSources(column.Expression, siblingSources)
-							&& (!hoistsOuterOnly || QueryHelper.IsDependsOnSources(column.Expression, accessible)))
+						if (hoistsOuterOnly && !QueryHelper.IsDependsOnSources(column.Expression, accessible))
+							continue;
+
+						if (!staysApply && IsMovableToParent(column.Expression))
+						{
+							if (QueryHelper.IsDependsOnOuterSources(column.Expression, currentSources: accessible))
+								(movedColumns ??= []).Add(column);
+						}
+						else if (QueryHelper.IsDependsOnSources(column.Expression, siblingSources))
 						{
 							return optimized;
 						}
 					}
+
+					if (rnExpression != null && QueryHelper.IsDependsOnSources(rnExpression, siblingSources))
+						return optimized;
+				}
+
+				// a subquery would be copied into every reference, and an aggregate would read other rows
+				static bool IsMovableToParent(ISqlExpression expression)
+				{
+					return !expression.AnyElement(static e => e is SelectQuery) && !QueryHelper.ContainsAggregationOrWindowFunction(expression);
 				}
 
 				var searchCondition = new List<ISqlPredicate>();
@@ -2011,6 +2036,8 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 					}
 				}
 
+				SqlColumn? rnColumn = null;
+
 				if (rnExpression != null)
 				{
 					// processing ROW_NUMBER
@@ -2020,7 +2047,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 					sql.Select.SkipValue = null;
 					sql.Select.TakeValue = null;
 
-					var rnColumn = sql.Select.AddNewColumn(rnExpression);
+					rnColumn = sql.Select.AddNewColumn(rnExpression);
 					rnColumn.RawAlias = "rn";
 
 					// Remove order by items, they are not needed anymore
@@ -2078,6 +2105,21 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 							NotifyReplaced(hoistColumn.Expression, hoistColumn);
 							sql.Select.Columns.RemoveAt(hi);
 						}
+					}
+				}
+
+				if (movedColumns != null)
+				{
+					foreach (var column in movedColumns)
+					{
+						var expression = _movingOuterPredicateVisitor.CorrectReferences(sql, toCheck, column.Expression);
+
+						// NULL when the join found no row, as the column was in the APPLY
+						if (joinTable.JoinType != JoinType.CrossApply)
+							expression = CreateNullWithoutRow([rnColumn!], expression);
+
+						NotifyReplaced(expression, column);
+						sql.Select.Columns.Remove(column);
 					}
 				}
 
@@ -2524,6 +2566,32 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			}
 		}
 
+		static bool IsReadInNestedQuery(SelectQuery query, SqlColumn column)
+		{
+			var found = false;
+
+			query.VisitParentFirstAll(e =>
+			{
+				if (found || ReferenceEquals(e, column.Parent))
+					return false;
+
+				if (e is not SelectQuery nested || ReferenceEquals(nested, query))
+					return true;
+
+				found = nested.HasElement(column);
+				return false;
+			});
+
+			return found;
+		}
+
+		static bool HasAggregateWithoutSource(ISqlExpression expression, SelectQuery query)
+		{
+			var sources = QueryHelper.EnumerateAccessibleSources(query).ToList();
+
+			return expression.AnyElement(e => QueryHelper.IsAggregationFunction(e) && !QueryHelper.IsDependsOnSources(e, sources));
+		}
+
 		bool IsMovingUpValid(SelectQuery parentQuery, SqlTableSource tableSource, SelectQuery subQuery, out HashSet<ISqlPredicate>? havingDetected)
 		{
 			havingDetected = null;
@@ -2709,6 +2777,10 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 						// aggregate moving not allowed
 						return false;
 					}
+
+					// COUNT(*) names no column of its query, so inside a nested query it would count the rows of that one
+					if (HasAggregateWithoutSource(column.Expression, subQuery) && IsReadInNestedQuery(parentQuery, column))
+						return false;
 
 					if (!IsColumnExpressionAllowedToMoveUp(parentQuery, nullability, column, column.Expression, ignoreWhere: true, inGrouping: subQuery.HasGroupBy))
 					{
@@ -3181,18 +3253,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 				{
 					// NULL when the outer join found no row, as the column was inside the subquery
 					foreach (var column in nullGuarded)
-					{
-						var dbType = QueryHelper.GetDbDataType(column.Expression, _mappingSchema);
-						var type   = dbType.SystemType;
-
-						if (!type.IsNullableOrReferenceType)
-							type = type.AsNullable();
-
-						column.Expression = new SqlConditionExpression(
-							CreateNoRowPredicate(rowMarkers),
-							new SqlValue(dbType.WithSystemType(type), null),
-							column.Expression);
-					}
+						column.Expression = CreateNullWithoutRow(rowMarkers, column.Expression);
 				}
 			}
 
@@ -3344,6 +3405,20 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 
 				return isOwn ? expression : null;
 			}
+		}
+
+		SqlConditionExpression CreateNullWithoutRow(List<ISqlExpression> rowMarkers, ISqlExpression expression)
+		{
+			var dbType = QueryHelper.GetDbDataType(expression, _mappingSchema);
+			var type   = dbType.SystemType;
+
+			if (!type.IsNullableOrReferenceType)
+				type = type.AsNullable();
+
+			return new SqlConditionExpression(
+				CreateNoRowPredicate(rowMarkers),
+				new SqlValue(dbType.WithSystemType(type), null),
+				expression);
 		}
 
 		// The marker is not NULL on a row of its source, but it is on the NULL-extended row: it must not be taken for a
@@ -5185,7 +5260,8 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 		sealed class MovingOuterPredicateVisitor : QueryElementVisitor
 		{
 			SelectQuery                          _forQuery       = default!;
-			ISqlPredicate                        _predicate      = default!;
+			ISqlPredicate?                       _predicate;
+			bool                                 _isExpression;
 			IReadOnlyCollection<ISqlTableSource> _currentSources = default!;
 
 			public MovingOuterPredicateVisitor() : base(VisitMode.Transform)
@@ -5196,15 +5272,26 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			{
 				_forQuery       = forQuery;
 				_predicate      = predicate;
+				_isExpression   = false;
 				_currentSources = currentSources;
 
 				return (ISqlPredicate)Visit(predicate);
 			}
 
+			public ISqlExpression CorrectReferences(SelectQuery forQuery, IReadOnlyCollection<ISqlTableSource> currentSources, ISqlExpression expression)
+			{
+				_forQuery       = forQuery;
+				_currentSources = currentSources;
+				_isExpression   = true;
+
+				return (ISqlExpression)Visit(expression);
+			}
+
 			public override void Cleanup()
 			{
+				_isExpression   = false;
 				_forQuery       = default!;
-				_predicate      = default!;
+				_predicate      = null;
 				_currentSources = default!;
 
 				base.Cleanup();
@@ -5239,7 +5326,8 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 						return newExpr;
 					}
 
-					return element;
+					// an expression moves out of the query as a whole, so its own parts are read from there
+					return _isExpression ? base.Visit(element) : element;
 				}
 
 				return base.Visit(element);

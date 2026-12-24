@@ -3357,6 +3357,35 @@ namespace LinqToDB.Internal.Linq.Builder
 			return false;
 		}
 
+		/// <summary>
+		/// Finds the same subquery built for a query nested in the reader's one: the reader can take its column from there.
+		/// </summary>
+		bool TryGetSubqueryBuiltBelow(Expression traversed, IBuildContext context, [NotNullWhen(true)] out Expression? subquery)
+		{
+			subquery = null;
+
+			if (BuildAggregationRoot(new ContextRefExpression(context.ElementType, context)) is not ContextRefExpression root
+				|| root.BuildContext.SelectQuery == context.SelectQuery)
+			{
+				return false;
+			}
+
+			using var parentInfo = ExpressionBuilder.ParentInfoPool.Allocate();
+
+			for (var query = root.BuildContext.SelectQuery; parentInfo.Value.GetParentQuery(context.SelectQuery, query, out var parentQuery); query = parentQuery!)
+			{
+				if (GetAlreadyTranslated(GetSubqueryCacheKey(traversed, query), out subquery))
+					return true;
+			}
+
+			return false;
+		}
+
+		static ExprCacheKey GetSubqueryCacheKey(Expression traversed, SelectQuery selectQuery)
+		{
+			return new ExprCacheKey(traversed, null, null, selectQuery, ProjectFlags.SQL | ProjectFlags.Subquery);
+		}
+
 		public bool HandleSubquery(Expression node, [NotNullWhen(true)] out Expression? subqueryExpression)
 		{
 			subqueryExpression = null;
@@ -3383,8 +3412,6 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (node is ContextRefExpression contextRef)
 				calculatedContext = contextRef.BuildContext;
 
-			var onContext = calculatedContext;
-
 			var traversed = BuildExpression(node, BuildPurpose.Traverse);
 
 			if (_disableSubqueries.Contains(traversed, ExpressionEqualityComparer.Instance))
@@ -3392,27 +3419,15 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			var cacheRoot = GetCacheRootContext(traversed);
 
+			// The subquery reads the reader's rows, so it stands in the reader's query and is keyed by it. A query below
+			// (a grouping, a Take) does not see these rows, and a reader down there cannot take a column from above.
 			if (cacheRoot != null)
-			{
 				calculatedContext = cacheRoot.BuildContext;
-				onContext         = calculatedContext;
-			}
-			else
-			{
-				var root = BuildAggregationRoot(new ContextRefExpression(calculatedContext.ElementType, calculatedContext)) as ContextRefExpression;
-				if (root != null)
-				{
-					calculatedContext = root.BuildContext;
-					if (calculatedContext is GroupByBuilder.GroupByContext)
-					{
-						onContext = calculatedContext;
-					}
-				}
-			}
 
-			var cacheKey = new ExprCacheKey(traversed, null, null, calculatedContext.SelectQuery, ProjectFlags.SQL | ProjectFlags.Subquery);
+			var cacheKey = GetSubqueryCacheKey(traversed, calculatedContext.SelectQuery);
 
-			if (GetAlreadyTranslated(cacheKey, out var alreadyTranslated))
+			if (GetAlreadyTranslated(cacheKey, out var alreadyTranslated)
+				|| cacheRoot == null && TryGetSubqueryBuiltBelow(traversed, calculatedContext, out alreadyTranslated))
 			{
 				subqueryExpression = alreadyTranslated;
 				return !IsSame(node, alreadyTranslated);
@@ -3426,7 +3441,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			Expression?    errorExpression;
 			using (Builder.IsolateOrderBy())
 			{
-				ctx = GetSubQuery(node, onContext, out isSequence, out errorMessage, out errorExpression);
+				ctx = GetSubQuery(node, calculatedContext, out isSequence, out errorMessage, out errorExpression);
 			}
 
 			_disableSubqueries.Pop();
