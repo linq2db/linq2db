@@ -106,14 +106,8 @@ namespace LinqToDB.Internal.Linq.Builder
 				return Builder.UpdateNesting(this, sqlValue);
 			}
 
-			// A DISTINCT is the same kind of boundary for every computed value it projects. Its row set is defined by
-			// the values in its list, so whatever reads a value of a DISTINCT row - the final projection, an eager-load
-			// key, an outer join's null check, a member of a nested object, a CTE field built again from its path -
-			// must read that value, not re-evaluate it above the boundary from its operands: an operand pulled up
-			// through the DISTINCT becomes one more DISTINCT column and changes which rows it keeps (#6541).
-			//
-			// So the identity of a value of a DISTINCT row (Traverse), and the root of a member path into one, is the
-			// DISTINCT row itself: descending below it hands the caller the inner projection to evaluate (x.A.K).
+			// The list of a DISTINCT defines its rows: an operand pulled up through it becomes one more column and changes
+			// which rows it keeps (#6541). So a value of a DISTINCT row is read from its column, and its identity is the row.
 			if (IsDistinctBoundary && (flags.IsTraverse() || (flags.IsRoot() && path is MemberExpression)))
 			{
 				return path;
@@ -128,14 +122,15 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (flags.IsForJoinedProjection())
 				result = new RowSetBoundCallMaterializer(this).Visit(result);
 
-			// And every computed value in an answer that carries values becomes its DISTINCT column. A plain column is
-			// left as it is: its operand is the value itself, and the keyed eager-load strategy reads it as a member.
+			// A computed value in an answer that carries values becomes its DISTINCT column, unless it reads only values
+			// the list already holds. A plain column is left as it is: its operand is the value itself, and the keyed
+			// eager-load strategy reads it as a member.
 			if (IsDistinctBoundary && !IsStructuralRequest(flags))
 			{
 				result = new ComputedDistinctValueVisitor(this, result, path).Visit(result)!;
 			}
 
-			if (flags.IsTraverse() || flags.IsAggregationRoot() || flags.IsTable() || flags.IsAssociationRoot() || flags.IsRoot() || flags.IsSubquery())
+			if (IsStructuralRequest(flags))
 			{
 				return result;
 			}
@@ -357,9 +352,9 @@ namespace LinqToDB.Internal.Linq.Builder
 			snapshot.Accept();
 
 			// The whole value of a member of the DISTINCT row is identified by that member, as the DISTINCT list
-			// identified it when it was built, so it is read from the column that is already there rather than listed
-			// a second time. A value that has no member of its own here gets a path anchored at this subquery, so that
-			// whoever rebuilds it from the path reads the column too.
+			// identified it when it was built, so it is read from the column that is already there. A value that has no
+			// member of its own here gets a path anchored at this subquery, so that whoever rebuilds it from the path
+			// reads the column too.
 			placeholder = sqlValue.WithPath(memberPath ?? new SqlPathExpression([SequenceHelper.CreateRef(this), expression], expression.Type));
 
 			return true;
@@ -438,6 +433,13 @@ namespace LinqToDB.Internal.Linq.Builder
 						break;
 					}
 				}
+			}
+
+			// The not-null tests of an outer-joined row say whether there is a row, they are not one of its values: a trial
+			// translation of one adds a marker column to the source, and the marker would become one more DISTINCT column.
+			public override Expression VisitSqlDefaultIfEmptyExpression(SqlDefaultIfEmptyExpression node)
+			{
+				return node.Update(Visit(node.InnerExpression)!, node.NotNullExpressions);
 			}
 
 			public override Expression? Visit(Expression? node)
