@@ -198,6 +198,10 @@ namespace LinqToDB.Internal.Linq.Builder
 					when generic.Parameters.Any(p => p.MemberInfo == null) && !typeof(IEnumerable).IsAssignableFrom(generic.Type):
 					return FindOutsideRow(expression, rowColumns, collect);
 
+				// A collection constructed from a loaded one is another object for each row, as the loaded one is.
+				case NewExpression { Arguments: [var loaded] } when typeof(IEnumerable).IsAssignableFrom(expression.Type) && IsLoadedCollection(loaded):
+					return WalkRow(builder, loaded, rowColumns, collect);
+
 				case NewExpression or MemberInitExpression when builder.ParseGenericConstructor(expression, ProjectFlags.SQL, null) is SqlGenericConstructorExpression parsed:
 					return WalkRow(builder, parsed, rowColumns, collect);
 

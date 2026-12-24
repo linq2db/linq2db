@@ -2588,6 +2588,24 @@ namespace Tests.Linq
 				.ShouldBe(Parent.Count());
 		}
 
+		// A list constructed from a projection of a loaded collection is such a collection too.
+		[Test]
+		public void DistinctOfListConstructedFromLoadedCollection([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var result = db.Parent
+				.Select(p => new { p.Value1, Kids = new List<int>(p.Children.Select(c => c.ChildID)) })
+				.Distinct()
+				.ToList();
+
+			result.Count.ShouldBe(Parent.Count());
+
+			result
+				.Sum(r => r.Kids.Count)
+				.ShouldBe(Child.Count());
+		}
+
 		// A method of the loaded list, or a conversion of it, makes such a collection as a method of Enumerable does.
 		[Test]
 		public void DistinctOfCollectionsMadeByListMethodOrCast([DataSources] string context)
