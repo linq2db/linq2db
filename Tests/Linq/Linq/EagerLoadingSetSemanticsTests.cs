@@ -814,6 +814,7 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
+#if NET5_0_OR_GREATER
 		// The ON list of a DISTINCT ON defines its rows, not the select list: the values of its rows are read as from
 		// any other subquery, and the association of the entity it keeps still loads.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
@@ -843,6 +844,7 @@ namespace Tests.Linq
 
 			result.ShouldBe(expected);
 		}
+#endif
 
 		// The other set-semantic operators already read the key from their own output; these keep them to it. On SQL CE,
 		// where Except and Intersect are emulated with a SELECT DISTINCT, the DISTINCT rule above is what reads it.
