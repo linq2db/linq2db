@@ -75,8 +75,8 @@
 		public const string Error_WindowFunction_FrameRange                       = "RANGE frame is not supported by current provider.";
 		public const string Error_WindowFunction_FrameGroups                      = "GROUPS frame is not supported by current provider.";
 		public const string Error_WindowFunction_FrameExclude                     = "Frame EXCLUDE clause is not supported by current provider.";
-		public const string Error_WindowFunction_FrameRangeGroupsOrderBy          = "A RANGE or GROUPS frame with a value offset requires exactly one ORDER BY expression.";
-		public const string Error_WindowFunction_FrameRangeGroupsNullsEmulation   = "A RANGE or GROUPS frame with a value offset requires a single ORDER BY key, but the requested NULLS ordering is emulated with an extra sort key on this provider. Use a non-nullable ORDER BY key, drop the explicit NULLS position, or use a ROWS frame.";
+		public const string Error_WindowFunction_FrameRangeGroupsOrderBy          = "A RANGE frame with a value offset requires exactly one ORDER BY expression, and a GROUPS frame with a value offset at least one.";
+		public const string Error_WindowFunction_FrameRangeGroupsNullsEmulation   = "A RANGE frame with a value offset requires a single ORDER BY key, but the requested NULLS ordering is emulated with an extra sort key on this provider. Use a non-nullable ORDER BY key, drop the explicit NULLS position, or use a ROWS frame.";
 		public const string Error_WindowFunction_OrderedSetFilter                 = "FILTER (WHERE ...) on ordered-set aggregates (PERCENTILE_CONT/PERCENTILE_DISC) is not supported by current provider.";
 		public const string Error_WindowFunction_Keep                             = "KEEP clause is not supported by current provider.";
 		public const string Error_WindowFunction_KeepOrderBy                      = "KEEP (DENSE_RANK FIRST/LAST) requires an ORDER BY.";
@@ -189,6 +189,10 @@
 		public const string Error_ImplicitEagerLoadingNotAllowed =
 			"Implicit eager loading is not allowed (LinqOptions.ImplicitCollectionLoading = Throw): a collection was projected without an explicit eager-load request. "
 			+ "To allow it, request the load explicitly with LoadWith()/ThenLoad(), or opt the whole query in with WithUnionLoadStrategy()/WithKeyedLoadStrategy()/WithSeparateLoadStrategy() — or set ImplicitCollectionLoading = Allow to turn the guard off.";
+
+		public const string Error_Cte_OuterReference =
+			"A common table expression cannot reference the query it is used in. "
+			+ "Call AsCte() before any operator that refers to the outer query, or remove it.";
 
 		public static class Oracle
 		{

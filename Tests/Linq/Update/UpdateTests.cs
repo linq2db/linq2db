@@ -287,8 +287,7 @@ namespace Tests.xUpdate
 				TestProvName.AllInformix,
 				TestProvName.AllClickHouse,
 				ProviderName.SqlCe,
-				ProviderName.DB2,
-				TestProvName.AllSapHana)]
+				ProviderName.DB2)]
 			string context)
 		{
 			using (var db = GetDataContext(context))
@@ -319,8 +318,7 @@ namespace Tests.xUpdate
 				TestProvName.AllInformix,
 				TestProvName.AllClickHouse,
 				ProviderName.SqlCe,
-				ProviderName.DB2,
-				TestProvName.AllSapHana)]
+				ProviderName.DB2)]
 			string context)
 		{
 			using (var db = GetDataContext(context))
@@ -351,7 +349,6 @@ namespace Tests.xUpdate
 			[DataSources(
 				TestProvName.AllClickHouse,
 				TestProvName.AllInformix,
-				TestProvName.AllSapHana,
 				ProviderName.SqlCe)]
 			string context)
 		{
@@ -382,7 +379,6 @@ namespace Tests.xUpdate
 			[DataSources(
 				TestProvName.AllClickHouse,
 				TestProvName.AllInformix,
-				TestProvName.AllSapHana,
 				ProviderName.SqlCe)]
 			string context)
 		{
@@ -429,8 +425,7 @@ namespace Tests.xUpdate
 				ProviderName.SqlCe,
 				ProviderName.DB2,
 				TestProvName.AllClickHouse,
-				TestProvName.AllInformix,
-				TestProvName.AllSapHana)]
+				TestProvName.AllInformix)]
 			string context)
 		{
 			using var db = GetDataContext(context);
@@ -450,8 +445,7 @@ namespace Tests.xUpdate
 				ProviderName.SqlCe,
 				ProviderName.DB2,
 				TestProvName.AllClickHouse,
-				TestProvName.AllInformix,
-				TestProvName.AllSapHana)]
+				TestProvName.AllInformix)]
 			string context)
 		{
 			using var db = GetDataContext(context);
@@ -471,8 +465,7 @@ namespace Tests.xUpdate
 				ProviderName.SqlCe,
 				ProviderName.DB2,
 				TestProvName.AllClickHouse,
-				TestProvName.AllInformix,
-				TestProvName.AllSapHana)]
+				TestProvName.AllInformix)]
 			string context)
 		{
 			using var db = GetDataContext(context);
@@ -952,8 +945,7 @@ namespace Tests.xUpdate
 				TestProvName.AllClickHouse,
 				ProviderName.DB2,
 				TestProvName.AllInformix,
-				ProviderName.SqlCe,
-				TestProvName.AllSapHana)]
+				ProviderName.SqlCe)]
 			string context)
 		{
 			using var db = GetDataConnection(context);
@@ -1321,8 +1313,7 @@ namespace Tests.xUpdate
 			[DataSources(
 				TestProvName.AllClickHouse,
 				TestProvName.AllInformix,
-				TestProvName.AllFirebird,
-				TestProvName.AllSapHana)]
+				TestProvName.AllFirebird)]
 			string context)
 		{
 			using (var db = GetDataContext(context))
