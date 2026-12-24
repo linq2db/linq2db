@@ -1008,9 +1008,9 @@ namespace Tests.Analyzers
 				linq2db.L2DB1001.apply_fix_on_return_type_mismatch = true
 				""");
 
-		[TestCase("DateTime", "Sum")]
-		[TestCase("string",   "Sum")]
-		public Task DoesNotOfferFixWithoutMatchingOverloadWhenOptionEnabled(string type, string function)
+		[TestCase("DateTime")]
+		[TestCase("string")]
+		public Task DoesNotOfferFixWithoutMatchingOverloadWhenOptionEnabled(string type)
 		{
 			// Sql.Window.Sum is numeric only. The option accepts a different return type, not a call that does
 			// not bind at all, so the fix stays withheld.
@@ -1020,7 +1020,7 @@ namespace Tests.Analyzers
 
 				class C
 				{
-					{{type}} M({{type}} v, int x) => {|L2DB1001:Sql.Ext.{{function}}(v).Over().PartitionBy(x).ToValue()|};
+					{{type}} M({{type}} v, int x) => {|L2DB1001:Sql.Ext.Sum(v).Over().PartitionBy(x).ToValue()|};
 				}
 				""";
 

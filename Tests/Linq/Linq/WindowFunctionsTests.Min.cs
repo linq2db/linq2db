@@ -450,7 +450,7 @@ namespace Tests.Linq
 
 			ms.SetConvertExpression<bool,   DataParameter>(v => DataParameter.Char(null, v ? 'Y' : 'N'));
 			ms.SetConvertExpression<char,   bool>(v => v == 'Y');
-			ms.SetConvertExpression<string, bool>(v => v.Trim() == "Y");
+			ms.SetConvertExpression<string, bool>(v => v.TrimEnd(' ', '\0') == "Y");
 
 			MinMaxCharBoolEntity[] data =
 			[
