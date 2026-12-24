@@ -513,7 +513,7 @@ namespace Tests.Linq
 		}
 
 		// Compiled-query reuse, independent of the provider: SQLite runs it without a server.
-		[Test]
+		[Test, QueryCacheTest]
 		public void AsQueryable_Compiled_ExceptCapturedArray_RebuildsOnChange(
 			[IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
@@ -563,7 +563,7 @@ namespace Tests.Linq
 		}
 
 		// Compiled-query reuse, independent of the provider: SQLite runs it without a server.
-		[Test]
+		[Test, QueryCacheTest]
 		public void AsQueryable_Compiled_ExceptArrayArgument(
 			[IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
@@ -779,7 +779,7 @@ namespace Tests.Linq
 		}
 
 		// Compiled-query reuse, independent of the provider: SQLite runs it without a server.
-		[Test]
+		[Test, QueryCacheTest]
 		public void AsQueryable_Compiled_ExceptSelectorArgument(
 			[IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{

@@ -340,7 +340,7 @@ namespace Tests.Linq
 				.ShouldBe([4]);
 		}
 
-		[Test]
+		[Test, QueryCacheTest]
 		public void TestContextLeak([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
 			var ctxRef = ExecuteQuery(context);
