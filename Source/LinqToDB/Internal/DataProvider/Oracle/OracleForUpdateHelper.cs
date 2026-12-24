@@ -184,19 +184,23 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 			if (!joins.TrueForAll(static join => join.IsWeak || join.Cardinality != SourceCardinality.Unknown))
 				return false;
 
-			var joined = new HashSet<ISqlTableSource>(joins.Select(static join => join.Table.Source));
+			// The locked query can also read a source nested inside the joined one.
+			var joined = joins
+				.SelectMany(static join => QueryHelper.EnumerateAccessibleSources(join.Table))
+				.ToList();
 
 			return queries
 				.Cast<SelectQuery>()
 				.All(query => !ReadsJoin(query.Where, queries, joined) && !ReadsJoin(query.OrderBy, queries, joined));
 		}
 
-		static bool ReadsJoin(IQueryElement element, HashSet<ISqlTableSource> queries, HashSet<ISqlTableSource> joined)
+		static bool ReadsJoin(IQueryElement element, HashSet<ISqlTableSource> queries, List<ISqlTableSource> joined)
 		{
-			return element.Find((queries, joined), static (context, e) =>
-				e is SqlColumn { Parent: { } parent } column
-					&& (context.joined.Contains(parent)
-						|| (context.queries.Contains(parent) && ReadsJoin(column.Expression, context.queries, context.joined)))) != null;
+			return QueryHelper.IsDependsOnSources(element, joined)
+				|| element.Find((queries, joined), static (context, e) =>
+					e is SqlColumn { Parent: { } parent } column
+						&& context.queries.Contains(parent)
+						&& ReadsJoin(column.Expression, context.queries, context.joined)) != null;
 		}
 
 		internal static void PrepareRootQuery(SqlStatement statement, MappingSchema mappingSchema)

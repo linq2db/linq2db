@@ -996,7 +996,9 @@ namespace Tests.Extensions
 
 		static IQueryable<Tests.Model.Child> LockedChildren(DataConnection db, bool? generic, string shape)
 		{
-			var table = db.GetTable<Tests.Model.Child>();
+			var table   = db.GetTable<Tests.Model.Child>();
+			var parents = db.GetTable<Tests.Model.Parent>();
+			var values  = new int?[] { 1, 2 };
 
 			return shape switch
 			{
@@ -1006,6 +1008,8 @@ namespace Tests.Extensions
 					.Where(c => c.ParentID == 1),
 				"FilterBoth"        => Lock(table.Where(c => c.ParentID == 1))
 					.Where(c => c.ChildID > 0),
+				"FilterList"        => Lock(table.Where(c => values.Contains(c.ParentID))),
+				"FilterExists"      => Lock(table.Where(c => parents.Any(p => p.Value1 == c.ParentID))),
 				"OrderBefore"       => Lock(table.OrderBy(c => c.ChildID)),
 				"AssociationBefore" => Lock(table.Where(c => c.Parent!.Value1 == 1)),
 				"AssociationAfter"  => Lock(table)
@@ -1013,6 +1017,12 @@ namespace Tests.Extensions
 				"AssociationLater"  => Lock(table.Where(c => c.ParentID == 1))
 					.Where(c => c.Parent!.Value1 == 1),
 				"AssociationOrder"  => Lock(table.OrderBy(c => c.Parent!.Value1)),
+				"AssociationList"   => Lock(table.Where(c => values.Contains(c.Parent!.Value1))),
+				"AssociationExists" => Lock(table.Where(c => parents.Any(p => p.Value1 == c.Parent!.Value1))),
+				"AssociationNested" => Lock(table.Where(c => c.Parent!.Children.Any(x => x.ChildID > 5))),
+				"RequiredBefore"    => Lock(table.Where(c => c.Parent1!.Value1 == 1)),
+				"RequiredList"      => Lock(table.Where(c => values.Contains(c.Parent1!.Value1))),
+				"RequiredExists"    => Lock(table.Where(c => parents.Any(p => p.Value1 == c.Parent1!.Value1))),
 				_                   => throw new ArgumentOutOfRangeException(nameof(shape)),
 			};
 
@@ -1057,10 +1067,24 @@ namespace Tests.Extensions
 				.Sql;
 		}
 
+		static readonly string[] _targetOnlyShapes =
+		[
+			"Table", "FilterBefore", "FilterAfter", "FilterBoth", "FilterList", "FilterExists", "OrderBefore",
+		];
+
+		static readonly string[] _associationFilters =
+		[
+			"AssociationBefore", "AssociationAfter", "AssociationLater",
+			"AssociationList", "AssociationExists", "AssociationNested",
+			"RequiredBefore", "RequiredList", "RequiredExists",
+		];
+
+		static readonly string[] _associationShapes = [.. _associationFilters, "AssociationOrder"];
+
 		// A setter reads another table on its own: the locked query still covers only the target.
 		[Test]
 		public void SetterSourcesOmitPlainLock([Values(OracleVersion.v11, OracleVersion.v12)] OracleVersion version,
-			[Values("Table", "FilterBefore", "FilterAfter", "FilterBoth", "OrderBefore")] string shape,
+			[ValueSource(nameof(_targetOnlyShapes))] string shape,
 			[Values("Count", "First", "Association", "RequiredAssociation")] string setter, [Values] bool generic)
 		{
 			using var db = CreateConnection(version);
@@ -1074,13 +1098,47 @@ namespace Tests.Extensions
 		// Here the locked query itself reads Parent, whose rows the UPDATE would leave unlocked.
 		[Test]
 		public void AssociationReadByLockedQueryRejected([Values(OracleVersion.v11, OracleVersion.v12)] OracleVersion version,
-			[Values("AssociationBefore", "AssociationAfter", "AssociationLater", "AssociationOrder")] string shape,
+			[ValueSource(nameof(_associationShapes))] string shape,
 			[Values("Constant", "Count", "Association")] string setter, [Values] bool generic)
 		{
 			using var db = CreateConnection(version);
 			var source = LockedChildren(db, generic, shape);
 
 			AssertRejected(() => SetterSql(db, source, setter), ErrorHelper.Oracle.Error_ForUpdateDml);
+		}
+
+		static string DeleteSql(IQueryable<Tests.Model.Child> source)
+		{
+			Expression<Func<int>> command = () => source.Delete();
+
+			return source
+				.Provider
+				.CreateQuery<int>(command.Body)
+				.ToSqlQuery()
+				.Sql;
+		}
+
+		[Test]
+		public void FilteredDeleteOmitsPlainLock([Values(OracleVersion.v11, OracleVersion.v12)] OracleVersion version,
+			[ValueSource(nameof(_targetOnlyShapes))] string shape, [Values] bool generic)
+		{
+			using var db = CreateConnection(version);
+
+			var sql = DeleteSql(LockedChildren(db, generic, shape));
+
+			sql.ShouldContain("DELETE");
+			sql.ShouldBe(DeleteSql(LockedChildren(db, null, shape)));
+		}
+
+		// DELETE ignores ORDER BY, so only a filter can make it read Parent.
+		[Test]
+		public void AssociationReadByLockedDeleteRejected([Values(OracleVersion.v11, OracleVersion.v12)] OracleVersion version,
+			[ValueSource(nameof(_associationFilters))] string shape, [Values] bool generic)
+		{
+			using var db = CreateConnection(version);
+			var source = LockedChildren(db, generic, shape);
+
+			AssertRejected(() => DeleteSql(source), ErrorHelper.Oracle.Error_ForUpdateDml);
 		}
 
 		// The user's own join belongs to the locked query even when only the setter reads it.
