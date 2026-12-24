@@ -1776,7 +1776,9 @@ namespace Tests.Linq
 		// DuckDB runs this only after its rewrite (#6687), the other providers run it as built.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6687")]
 		[ThrowsRequiresCorrelatedSubquery]
-		[ThrowsRequiredOuterJoins(TestProvName.AllMariaDB, TestProvName.AllInformix)]
+		[ThrowsRequiredOuterJoins(TestProvName.AllMariaDB, TestProvName.AllInformix, TestProvName.AllDB2, TestProvName.AllOracle11)]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "non-field expression with LATERAL")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "non-field expression with LATERAL")]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_AggregateWindowFunctions)]
 		public void WindowInSubqueryReadsParentGroupCount([SupportsAnalyticFunctionsContext] string context)
 		{
@@ -1824,7 +1826,9 @@ namespace Tests.Linq
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6687")]
 		[ThrowsRequiresCorrelatedSubquery]
-		[ThrowsRequiredOuterJoins(TestProvName.AllMariaDB, TestProvName.AllInformix)]
+		[ThrowsRequiredOuterJoins(TestProvName.AllMariaDB, TestProvName.AllInformix, TestProvName.AllDB2, TestProvName.AllOracle11)]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "correlated projection in LATERAL")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "correlated projection in LATERAL")]
 		public void WindowDefinitionInSubqueryReadsParentGroupCount([SupportsAnalyticFunctionsContext] string context)
 		{
 			using var db = GetDataContext(context);
