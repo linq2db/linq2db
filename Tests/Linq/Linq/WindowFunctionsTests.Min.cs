@@ -394,11 +394,16 @@ namespace Tests.Linq
 		// A bool stored as 'Y'/'N' through a value converter folds on the converted values, not on the raw column.
 		sealed class YesNoConverter() : ValueConverter<bool, string>(v => v ? "Y" : "N", v => v == "Y", false);
 
+		// The stored values sort the other way round: "J" (true) < "N" (false).
+		sealed class JaNeinConverter() : ValueConverter<bool, string>(v => v ? "J" : "N", v => v == "J", false);
+
 		sealed class MinMaxConvertedBoolEntity
 		{
-			[PrimaryKey                                                                ] public int  Id         { get; set; }
-			[Column                                                                    ] public int  CategoryId { get; set; }
-			[Column(Length = 1), ValueConverter(ConverterType = typeof(YesNoConverter))] public bool Flag       { get; set; }
+			[PrimaryKey                                                                 ] public int   Id               { get; set; }
+			[Column                                                                     ] public int   CategoryId       { get; set; }
+			[Column(Length = 1), ValueConverter(ConverterType = typeof(YesNoConverter)) ] public bool  Flag             { get; set; }
+			[Column(Length = 1), ValueConverter(ConverterType = typeof(JaNeinConverter))] public bool  Reversed         { get; set; }
+			[Column(Length = 1), ValueConverter(ConverterType = typeof(JaNeinConverter))] public bool? NullableReversed { get; set; }
 		}
 
 		[Test]
@@ -406,9 +411,9 @@ namespace Tests.Linq
 		{
 			MinMaxConvertedBoolEntity[] data =
 			[
-				new() { Id = 1, CategoryId = 1, Flag = false },
-				new() { Id = 2, CategoryId = 1, Flag = true  },
-				new() { Id = 3, CategoryId = 2, Flag = false },
+				new() { Id = 1, CategoryId = 1, Flag = false, Reversed = false, NullableReversed = false },
+				new() { Id = 2, CategoryId = 1, Flag = true,  Reversed = true,  NullableReversed = true  },
+				new() { Id = 3, CategoryId = 2, Flag = false, Reversed = false, NullableReversed = null  },
 			];
 
 			using var db    = GetDataContext(context);
@@ -421,8 +426,12 @@ namespace Tests.Linq
 				select new
 				{
 					t.Id,
-					Min = Sql.Window.Min(t.Flag, w => w.PartitionBy(t.CategoryId)),
-					Max = Sql.Window.Max(t.Flag, w => w.PartitionBy(t.CategoryId)),
+					Min                 = Sql.Window.Min(t.Flag,             w => w.PartitionBy(t.CategoryId)),
+					Max                 = Sql.Window.Max(t.Flag,             w => w.PartitionBy(t.CategoryId)),
+					ReversedMin         = Sql.Window.Min(t.Reversed,         w => w.PartitionBy(t.CategoryId)),
+					ReversedMax         = Sql.Window.Max(t.Reversed,         w => w.PartitionBy(t.CategoryId)),
+					NullableReversedMin = Sql.Window.Min(t.NullableReversed, w => w.PartitionBy(t.CategoryId)),
+					NullableReversedMax = Sql.Window.Max(t.NullableReversed, w => w.PartitionBy(t.CategoryId)),
 				}
 			)
 			.ToList();
@@ -433,6 +442,18 @@ namespace Tests.Linq
 			result
 				.Select(r => r.Min)
 				.ShouldBe([false, false, false]);
+			result
+				.Select(r => r.ReversedMax)
+				.ShouldBe([true,  true,  false]);
+			result
+				.Select(r => r.ReversedMin)
+				.ShouldBe([false, false, false]);
+			result
+				.Select(r => r.NullableReversedMax)
+				.ShouldBe(new bool?[] { true,  true,  null });
+			result
+				.Select(r => r.NullableReversedMin)
+				.ShouldBe(new bool?[] { false, false, null });
 		}
 
 		// A bool stored in a Char column, written and read through mapping-schema conversions (no value converter).

@@ -10,6 +10,7 @@ using LinqToDB.Internal.DataProvider.Translation;
 using LinqToDB.Internal.Expressions;
 using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.SqlQuery;
+using LinqToDB.Mapping;
 using LinqToDB.SqlQuery;
 
 namespace LinqToDB.Linq.Translation
@@ -30,6 +31,7 @@ namespace LinqToDB.Linq.Translation
 		protected virtual bool IsFirstLastValueBooleanSupported => true;
 		// MIN/MAX over a boolean is rejected by most databases (MAX(bit), max(boolean)), so the flag is folded into 1/0,
 		// as the ordinary aggregate does (AggregateFunctionsMemberTranslatorBase.IsMinMaxOverBooleanSupported).
+		// A bool column stored as something other than a boolean is folded even when this is true.
 		protected virtual bool IsMinMaxOverBooleanSupported     => false;
 		protected virtual bool IsPercentileContSupported        => true;
 		protected virtual bool IsPercentileDiscSupported           => true;
@@ -1411,7 +1413,7 @@ namespace LinqToDB.Linq.Translation
 			var factory    = translationContext.ExpressionFactory;
 			var dbDataType = factory.GetDbDataType(methodCall.Type);
 
-			if (IsMinMaxOverBooleanSupported || methodCall.Type.ToUnderlying() != typeof(bool))
+			if (methodCall.Type.ToUnderlying() != typeof(bool) || IsMinMaxOverBooleanSupported && !IsConvertedBoolean(translationContext, methodCall.Arguments[1]))
 				return TranslateWindowFunction(translationContext, methodCall, 1, 2, dbDataType, functionName);
 
 			// Fold the flag into 1/0 and type the function as int, as the ordinary aggregate does. A NULL bool? stays
@@ -1445,13 +1447,24 @@ namespace LinqToDB.Linq.Translation
 				});
 		}
 
+		// MIN/MAX over the raw column compares the stored values, whose order need not be false < true ('J' < 'N').
+		static bool IsConvertedBoolean(ITranslationContext translationContext, Expression argument)
+		{
+			return translationContext.Translate(argument) is SqlPlaceholderExpression placeholder
+				&& QueryHelper.GetColumnDescriptor(placeholder.Sql) is { } descriptor
+				&& !IsStoredAsBoolean(descriptor);
+		}
+
+		static bool IsStoredAsBoolean(ColumnDescriptor descriptor)
+			=> descriptor.ValueConverter == null && descriptor.GetDbDataType(true).DataType is DataType.Boolean;
+
 		// A bool column stored as something other than a boolean ('Y'/'N' through a value converter, or a Char column with
 		// mapping-schema conversions) is compared with the true and false values written in the column's terms, as
 		// ExpressionBuildVisitor.ConvertExpressionToPredicate does, rather than used as a bare predicate.
 		static ISqlPredicate? ConvertedIsTrue(ITranslationContext translationContext, ISqlExpression argument)
 		{
 			var descriptor = QueryHelper.GetColumnDescriptor(argument);
-			if (descriptor == null || descriptor.ValueConverter == null && descriptor.GetDbDataType(true).DataType is DataType.Boolean)
+			if (descriptor == null || IsStoredAsBoolean(descriptor))
 				return null;
 
 			using var descriptorScope = translationContext.UsingColumnDescriptor(descriptor);
