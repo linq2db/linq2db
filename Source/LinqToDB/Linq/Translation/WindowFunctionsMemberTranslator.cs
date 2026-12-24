@@ -1432,7 +1432,12 @@ namespace LinqToDB.Linq.Translation
 					var folded    = factory.Condition(predicate, factory.Value(intType, 1), factory.Value(intType, 0));
 
 					if (argument is not ISqlPredicate argumentPredicate)
-						folded = factory.Condition(factory.IsNull(argument), factory.Null(intType), folded);
+					{
+						// a CTE field counts as NOT NULL even when an outer join inside the CTE makes it NULL
+						var isNull = factory.IsNull(IsCteField(argument) ? SqlNullabilityExpression.ApplyNullability(argument, true) : argument);
+
+						folded = factory.Condition(isNull, factory.Null(intType), folded);
+					}
 					// A condition is not a value everywhere (SQL Server, Oracle before 23, Informix), so it can't be tested with
 					// IS NULL. One that is UNKNOWN in SQL but never NULL in C# (a LikeClr comparison) keeps the two-valued fold.
 					else if (isNullable && !IsUnknownErased(translationContext, argumentPredicate))
@@ -1468,6 +1473,14 @@ namespace LinqToDB.Linq.Translation
 						],
 						factory.Null(dbDataType));
 				});
+		}
+
+		static bool IsCteField(ISqlExpression expression)
+		{
+			while (expression is SqlColumn column)
+				expression = column.Expression;
+
+			return expression is SqlCteTableField;
 		}
 
 		static bool IsUnknownErased(ITranslationContext translationContext, ISqlPredicate predicate)

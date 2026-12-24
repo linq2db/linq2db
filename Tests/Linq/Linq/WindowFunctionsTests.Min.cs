@@ -339,15 +339,21 @@ namespace Tests.Linq
 				select new
 				{
 					t.Id,
-					Min = Sql.Window.Min((bool?)t.BoolValue, w => w.OrderBy(t.Id).RowsBetween.ValuePreceding(2).And.ValuePreceding(1)),
-					Max = Sql.Window.Max((bool?)t.BoolValue, w => w.OrderBy(t.Id).RowsBetween.ValuePreceding(2).And.ValuePreceding(1)),
+					Min = Sql.Window.Min((bool?)t.BoolValue, w => w
+						.OrderBy(t.Id)
+						.RowsBetween.ValuePreceding(2).And.ValuePreceding(1)),
+					Max = Sql.Window.Max((bool?)t.BoolValue, w => w
+						.OrderBy(t.Id)
+						.RowsBetween.ValuePreceding(2).And.ValuePreceding(1)),
 				}
 			)
 			.ToList();
 
 			// ClickHouse answers the default value, not NULL, for an empty frame over a column that is not Nullable
 			var emptyFrame = context.IsAnyOf(TestProvName.AllClickHouse) ? false : (bool?)null;
-			var ordered    = data.OrderBy(d => d.Id).ToList();
+			var ordered    = data
+				.OrderBy(d => d.Id)
+				.ToList();
 
 			for (var i = 0; i < result.Count; i++)
 			{
@@ -436,6 +442,46 @@ namespace Tests.Linq
 				.ShouldBe([true, true, true]);
 			result
 				.Select(r => r.YesNoMax)
+				.ShouldBe([true, true, true]);
+		}
+
+		// The same join inside a CTE.
+		[Test]
+		public void MinMaxBooleanLeftJoinInCte([SupportsAnalyticFunctionsContext] string context)
+		{
+			MinMaxBoolEntity[]     data    = [new() { Id = 1, CategoryId = 1 }, new() { Id = 2, CategoryId = 1 }, new() { Id = 3, CategoryId = 1 }];
+			MinMaxBoolJoinEntity[] details = [new() { Id = 1, Flag = true, YesNo = true }, new() { Id = 2, Flag = true, YesNo = true }];
+
+			using var db     = GetDataContext(context);
+			using var table  = db.CreateLocalTable(data);
+			using var joined = db.CreateLocalTable(details);
+
+			var cte =
+			(
+				from t in table
+				from d in joined.LeftJoin(d => d.Id == t.Id)
+				select new { t.Id, t.CategoryId, d.Flag, d.YesNo }
+			)
+			.AsCte();
+
+			var result =
+			(
+				from c in cte
+				orderby c.Id
+				select new
+				{
+					c.Id,
+					Min      = Sql.Window.Min(c.Flag,  w => w.PartitionBy(c.CategoryId)),
+					YesNoMin = Sql.Window.Min(c.YesNo, w => w.PartitionBy(c.CategoryId)),
+				}
+			)
+			.ToList();
+
+			result
+				.Select(r => r.Min)
+				.ShouldBe([true, true, true]);
+			result
+				.Select(r => r.YesNoMin)
 				.ShouldBe([true, true, true]);
 		}
 
@@ -635,10 +681,18 @@ namespace Tests.Linq
 			)
 			.ToList();
 
-			List<uint> uintMin = result.Select(r => r.UIntMin).ToList();
-			List<uint> uintMax = result.Select(r => r.UIntMax).ToList();
-			List<char> charMin = result.Select(r => r.CharMin).ToList();
-			List<char> charMax = result.Select(r => r.CharMax).ToList();
+			List<uint> uintMin = result
+				.Select(r => r.UIntMin)
+				.ToList();
+			List<uint> uintMax = result
+				.Select(r => r.UIntMax)
+				.ToList();
+			List<char> charMin = result
+				.Select(r => r.CharMin)
+				.ToList();
+			List<char> charMax = result
+				.Select(r => r.CharMax)
+				.ToList();
 
 			uintMin.ShouldBe([3u, 3u, 7u]);
 			uintMax.ShouldBe([5u, 5u, 7u]);
