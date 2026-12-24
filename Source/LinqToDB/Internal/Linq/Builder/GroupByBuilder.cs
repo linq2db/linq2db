@@ -724,8 +724,8 @@ namespace LinqToDB.Internal.Linq.Builder
 				if (!ExpressionEqualityComparer.Instance.Equals(result, path) && (flags.IsSql() || flags.IsExpression() || flags.IsExtractProjection() || flags.IsExpand()))
 				{
 					// Use Expand only for a member-root navigation off a non-scalar key (g.Key.<association>),
-					// so the key's associations are built and the navigation resolves. Whole-entity key
-					// materialization must stay Sql: under Expand a ForKeys build loses the Keys flag in
+					// so the key's associations are built and the navigation resolves. A whole-entity key
+					// built for its keys must stay Sql: under Expand a ForKeys build loses the Keys flag in
 					// GetProjectFlags, so the key would select every column instead of reducing to its PK
 					// (the Value1 over-fetch). A scalar key stays Sql too — under Expand a bare scalar comes
 					// back as an unresolved column reference, breaking eager-load correlation
@@ -747,6 +747,10 @@ namespace LinqToDB.Internal.Linq.Builder
 						if (!AppendGrouping(Builder,     this, GroupByContext.SubQuery, GroupByContext.CurrentPlaceholders,
 							    GroupByContext.SubQuery, path, result,                  GroupByContext.SubQuery.SelectQuery.GroupBy.GroupingType, out var translated, out var error))
 						{
+							// A key read for its value with a part that is not SQL (a LoadWith collection, a calculated member).
+							if (flags.IsExpression() && GroupByContext.SubQuery.SelectQuery.GroupBy.GroupingType == GroupingType.Default)
+								return GroupKeyValue(path, result);
+
 							return path;
 						}
 
@@ -758,6 +762,93 @@ namespace LinqToDB.Internal.Linq.Builder
 				}
 
 				return result;
+			}
+
+			// The key is grouped by its SQL parts and read as a projection reads them outside GROUP BY: an association list the Sql
+			// build left unbuilt (a SqlAdjustTypeExpression over its query) is read as an eager load correlated through the grouped
+			// columns, a member calculated on the client is calculated from them, and a part that cannot be read fails as it does there.
+			Expression GroupKeyValue(Expression path, Expression sqlBuilt)
+			{
+				var groupQuery   = GroupByContext.SubQuery.SelectQuery;
+				var keyColumns   = GroupedColumns(Body).Concat(GroupedPlaceholders(sqlBuilt)).Select(p => p.Sql).ToList();
+				var correlations = new HashSet<Expression>(ExpressionEqualityComparer.Instance);
+
+				var value      = sqlBuilt.Transform(e => e is SqlAdjustTypeExpression list ? ReadList(list) : e);
+				var translated = AppendGroupBy(Builder, this, path, GroupByContext.CurrentPlaceholders, groupQuery, value);
+
+				// A list can correlate through a column that is not read with the key.
+				foreach (var correlation in correlations)
+				{
+					foreach (var column in GroupedColumns(correlation))
+						AppendGroupBy(Builder, this, correlation, GroupByContext.CurrentPlaceholders, groupQuery, column);
+				}
+
+				return Builder.UpdateNesting(GroupByContext.SubQuery, translated);
+
+				Expression ReadList(SqlAdjustTypeExpression list)
+				{
+					var values = new HashSet<Expression>(ExpressionEqualityComparer.Instance);
+					var paths  = new HashSet<Expression>(ExpressionEqualityComparer.Instance);
+					var built  = Builder.BuildSqlExpression(this, list, BuildPurpose.Expression, BuildFlags.None);
+
+					Builder.CollectEagerLoadDependencies(this, built, values, paths);
+
+					// Grouping by a value the key does not determine would split the groups.
+					if (!paths.All(IsDeterminedByKey))
+						return new SqlErrorExpression(list, ErrorHelper.Error_GroupKey_ListOverGroupedRow, list.Type);
+
+					correlations.UnionWith(values);
+
+					return built;
+				}
+
+				// The value is in the key itself, or it is reached from a row that is.
+				bool IsDeterminedByKey(Expression memberPath)
+				{
+					while (!IsInKey(memberPath))
+					{
+						if (memberPath is not MemberExpression { Expression: { } owner })
+							return false;
+
+						memberPath = owner;
+					}
+
+					return true;
+				}
+
+				// A grouped row is in the key by its primary key. An outer row is one value for all the groups.
+				bool IsInKey(Expression expression)
+				{
+					var sql = Builder.BuildSqlExpression(this, expression, BuildPurpose.Sql, BuildFlags.ForKeys);
+
+					if (!SequenceHelper.IsSqlReady(sql))
+						return false;
+
+					var columns = GroupedPlaceholders(sql);
+
+					if (columns.Count == 0)
+						return true;
+
+					return columns.TrueForAll(p => keyColumns.Exists(k => k.Equals(p.Sql)))
+						&& (sql.UnwrapConvert() is SqlPlaceholderExpression || HasPrimaryKey(expression));
+				}
+
+				bool HasPrimaryKey(Expression row)
+				{
+					// The row can be read through an interface or a base class, which map no key.
+					var table      = SequenceHelper.GetTableOrCteContext(Builder, row);
+					var descriptor = (table?.MappingSchema ?? MappingSchema).GetEntityDescriptor(table?.ObjectType ?? row.Type);
+					var primaryKey = descriptor.Columns.Where(c => c.IsPrimaryKey).ToList();
+
+					return primaryKey.Count > 0 && primaryKey.TrueForAll(c => !c.SkipOnEntityFetch);
+				}
+
+				List<SqlPlaceholderExpression> GroupedColumns(Expression expression) =>
+					GroupedPlaceholders(Builder.BuildSqlExpression(this, expression, BuildPurpose.Sql, BuildFlags.ForKeys));
+
+				List<SqlPlaceholderExpression> GroupedPlaceholders(Expression sql) =>
+					ExpressionBuildVisitor.CollectPlaceholders(Builder.UpdateNesting(groupQuery, sql))
+						.FindAll(p => p.SelectQuery == groupQuery);
 			}
 
 			public override IBuildContext Clone(CloningContext context)
@@ -917,7 +1008,13 @@ namespace LinqToDB.Internal.Linq.Builder
 						var keyRef  = new ContextRefExpression(currentMemberExpr.Type, _key);
 						var keyPath = me.Replace(currentMemberExpr, keyRef);
 
-						var result = Builder.BuildExpression(_key, keyPath, BuildFlags.ForKeys);
+						// A key read for its value keeps every column, which KeyContext appends to GROUP BY. Under ROLLUP / CUBE /
+						// GROUPING SETS it stays its primary key: more grouped columns would add grouping levels.
+						var keyFlags = flags.IsExpression() && SubQuery.SelectQuery.GroupBy.GroupingType == GroupingType.Default
+							? BuildFlags.None
+							: BuildFlags.ForKeys;
+
+						var result = Builder.BuildExpression(_key, keyPath, keyFlags);
 
 						if (ExpressionEqualityComparer.Instance.Equals(result, keyPath) && flags.IsSqlOrExpression())
 							return SqlErrorExpression.EnsureError(path);
