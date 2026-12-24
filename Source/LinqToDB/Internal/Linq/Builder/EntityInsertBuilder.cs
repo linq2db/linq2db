@@ -47,6 +47,10 @@ namespace LinqToDB.Internal.Linq.Builder
 			var entityDescriptor = builder.MappingSchema.GetEntityDescriptor(
 				entityType, builder.DataContext.Options.ConnectionOptions.OnEntityDescriptorCreated);
 
+			var setError = EntitySetterBuilder.GetSetWithoutColumnError(entityDescriptor, entityParameter, cfg.Set);
+			if (setError != null)
+				return BuildSequenceResult.Error(methodCall, setError);
+
 			// Build s => new T { Col = …, … } via the shared setter-builder.
 			var sLambdaWithSource = EntitySetterBuilder.BuildInsertSetter(
 				entityType, entityDescriptor, entityParameter,
