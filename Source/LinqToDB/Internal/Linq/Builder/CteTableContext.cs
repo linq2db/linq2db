@@ -123,6 +123,13 @@ namespace LinqToDB.Internal.Linq.Builder
 				}
 			}
 
+			// The CTE row read through a reference's proxy, this one's or another reference's to the same CTE, is the proxy's
+			// inner expression at the CTE's own level: the proxy maps it to that reference's field only for other queries.
+			expression = expression.Transform(CteContext, static (cte, e) =>
+				e is ContextRefExpression { BuildContext: CteTableProxy proxy } && proxy.OwnerContext.CteContext == cte
+					? proxy.InnerExpression
+					: e);
+
 			var corrected    = SequenceHelper.ReplaceContext(expression, this, CteContext);
 			var virtualField = CteContext.RegisterVirtualField(corrected);
 			return SequenceHelper.ChangeSpecialPropertyObject(virtualField, this);
@@ -143,7 +150,10 @@ namespace LinqToDB.Internal.Linq.Builder
 			{
 				if (path != null)
 					placeholder = placeholder.WithPath(path).WithTrackingPath(path);
-				return placeholder;
+
+				// A proxy without a path stands for this reference inside another query (a collection's subquery), which
+				// correlates with the reference's field, not the CTE declaration's. RemapFields maps the owner's projection.
+				return CurrentPath == null ? OwnerContext.RemapField(placeholder) : placeholder;
 			}
 
 			public override BuildProxyBase<CteTableContext> CreateProxy(CteTableContext ownerContext, IBuildContext buildContext, Expression? currentPath, Expression innerExpression)
@@ -166,46 +176,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				if (placeholder.TrackingPath == null)
 					continue;
 
-				// The underlying expression can be SqlCteField (from CteContext) or SqlField
-				var underlying = QueryHelper.GetUnderlyingExpression(placeholder.Sql);
-
-				string?     fieldName = null;
-				SqlCteField? cteField = null;
-
-				if (underlying is SqlCteField directCteField)
-				{
-					fieldName = directCteField.Name;
-					cteField  = directCteField;
-				}
-				else if (underlying is SqlField sqlField)
-				{
-					fieldName = sqlField.Name;
-					cteField  = CteContext.CteClause.Fields.Find(f => string.Equals(f.Name, sqlField.Name, StringComparison.Ordinal));
-				}
-
-				if (fieldName == null)
-					throw new InvalidOperationException($"Could not get field from SQL: {placeholder.Sql}");
-
-				if (!_fieldsMap.TryGetValue(fieldName, out var newPlaceholder))
-				{
-					var newField = new SqlCteTableField(cteField);
-
-					CteTable.Add(newField);
-
-					newPlaceholder = ExpressionBuilder.CreatePlaceholder(SelectQuery, newField,
-						placeholder.TrackingPath,
-						index: placeholder.Index);
-
-					newPlaceholder = newPlaceholder.WithType(placeholder.Type);
-
-					_fieldsMap[fieldName] = newPlaceholder;
-				}
-				else
-				{
-					newPlaceholder = newPlaceholder.WithType(placeholder.Type);
-				}
-
-				newPlaceholders[index] = newPlaceholder;
+				newPlaceholders[index] = RemapField(placeholder);
 			}
 
 			var transformed = expression.Transform((placeholders, newPlaceholders), (ctx, e) =>
@@ -223,6 +194,56 @@ namespace LinqToDB.Internal.Linq.Builder
 			});
 
 			return transformed;
+		}
+
+		SqlPlaceholderExpression RemapField(SqlPlaceholderExpression placeholder)
+		{
+			if (placeholder.TrackingPath == null)
+				return placeholder;
+
+			// The underlying expression can be SqlCteField (from CteContext) or SqlField
+			var underlying = QueryHelper.GetUnderlyingExpression(placeholder.Sql);
+
+			string?      fieldName = null;
+			SqlCteField? cteField  = null;
+
+			if (underlying is SqlCteField directCteField)
+			{
+				fieldName = directCteField.Name;
+				cteField  = directCteField;
+			}
+			else if (underlying is SqlField sqlField)
+			{
+				fieldName = sqlField.Name;
+				cteField  = CteContext.CteClause.Fields.Find(f => string.Equals(f.Name, sqlField.Name, StringComparison.Ordinal));
+			}
+
+			if (fieldName == null)
+				throw new InvalidOperationException($"Could not get field from SQL: {placeholder.Sql}");
+
+			if (!_fieldsMap.TryGetValue(fieldName, out var newPlaceholder))
+			{
+				var newField = new SqlCteTableField(cteField);
+
+				CteTable.Add(newField);
+
+				// A path over the CTE declaration is the same for every reference to the CTE, and a column is found by its path.
+				var fieldPath = SequenceHelper.ReplaceContext(placeholder.Path, CteContext, this);
+
+				newPlaceholder = ExpressionBuilder.CreatePlaceholder(SelectQuery, newField,
+					fieldPath,
+					index: placeholder.Index);
+
+				newPlaceholder = newPlaceholder.WithType(placeholder.Type);
+
+				_fieldsMap[fieldName] = newPlaceholder;
+			}
+			else
+			{
+				newPlaceholder = newPlaceholder.WithType(placeholder.Type);
+			}
+
+			return newPlaceholder;
 		}
 
 		public override IBuildContext Clone(CloningContext context)
