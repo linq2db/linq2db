@@ -35,6 +35,7 @@
 			+ "  - compute the value after Distinct(): .Select(x => x.Id).Distinct().Select(id => F(id)) (one value per distinct Id)";
 		public const string Error_LinqToDBQueryExpected            = "Linq To DB query expected";
 		public const string Error_EnumerationNotStarted            = "Enumeration not started.";
+		public const string Error_EnumerableSource_NullRecord      = "An enumerable source cannot hold null records.";
 		public const string Error_OutputQuery_EagerLoad           = "The output of InsertWithOutputQuery cannot be read by a query that runs as a separate statement, such as an eager-loaded child query or a collection inside a batch, and eager-loaded children must be matched to it by simple key comparisons. Execute the output query on its own, then load the children or run the batch from the returned records.";
 		public const string Error_OutputQuery_NotSupported         = "Provider does not support using the output of a data-modifying statement (INSERT ... RETURNING/OUTPUT) as a query source. Execute the statement with InsertWithOutput and compose the returned records on the client instead.";
 		public const string Error_OutputQuery_Projection           = "The output of InsertWithOutputQuery was shaped beyond a plain projection inside the data-modifying statement (a join, filter, grouping or ordering), which the database cannot express. This is an internal error, please report it.";
