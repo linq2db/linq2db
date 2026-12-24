@@ -134,19 +134,26 @@ namespace LinqToDB.Internal.DataProvider.DuckDB
 		/// </summary>
 		static bool MoveWindowOuterReferences(SelectQuery query)
 		{
-			var mover = new WindowOuterReferenceMover(query);
-
-			foreach (var column in query.Select.Columns)
-				column.Expression = (ISqlExpression)mover.Visit(column.Expression);
-
-			foreach (var item in query.OrderBy.Items)
-				item.Expression = (ISqlExpression)mover.Visit(item.Expression);
+			var mover   = new WindowOuterReferenceMover(query);
+			var columns = query.Select.Columns.ConvertAll(column => (ISqlExpression)mover.Visit(column.Expression));
+			var orderBy = query.OrderBy.Items.ConvertAll(item => (ISqlExpression)mover.Visit(item.Expression));
 
 			if (mover.SubQuery is not { } subQuery)
 				return false;
 
+			// The moved column would have to become a key, which adds subtotals to ROLLUP, CUBE and GROUPING SETS, and drops the one
+			// row of an aggregate without GROUP BY over an empty input. Such a query keeps DuckDB's own error.
+			if (query.GroupBy.IsEmpty ? mover.HasAggregate : query.GroupBy.GroupingType != GroupingType.Default)
+				return false;
+
+			for (var i = 0; i < columns.Count; i++)
+				query.Select.Columns[i].Expression = columns[i];
+
+			for (var i = 0; i < orderBy.Count; i++)
+				query.OrderBy.Items[i].Expression = orderBy[i];
+
 			// An outer column has one value for all rows of the query, so grouping by it too keeps the groups.
-			if (query.GroupBy is { IsEmpty: false, GroupingType: GroupingType.Default })
+			if (!query.GroupBy.IsEmpty)
 				query.GroupBy.Items.AddRange(subQuery.Select.Columns);
 
 			subQuery.From.Tables.AddRange(query.From.Tables);
@@ -168,7 +175,8 @@ namespace LinqToDB.Internal.DataProvider.DuckDB
 			List<ISqlTableSource>? _sources;
 			bool                   _inWindow;
 
-			public SelectQuery? SubQuery { get; private set; }
+			public SelectQuery? SubQuery     { get; private set; }
+			public bool         HasAggregate { get; private set; }
 
 			[return: NotNullIfNotNull(nameof(element))]
 			public override IQueryElement? Visit(IQueryElement? element)
@@ -177,8 +185,14 @@ namespace LinqToDB.Internal.DataProvider.DuckDB
 				{
 					// DuckDB runs a window whose outer column sits in a nested subquery or in an aggregate of the query.
 					case SelectQuery:
-					case ISqlExpression when _inWindow && IsAggregate(element):
 						return element;
+
+					case ISqlExpression when IsAggregate(element):
+					{
+						HasAggregate = true;
+
+						return _inWindow ? element : base.Visit(element);
+					}
 
 					// A grouping key is no outer column for DuckDB, and the query stops grouping by it once it is moved.
 					case SqlField or SqlCteTableField or SqlColumn when _inWindow && IsOuter(element) && !IsGroupingKey((ISqlExpression)element):

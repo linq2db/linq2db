@@ -17,7 +17,7 @@ namespace Tests.DataProvider
 	public class DuckDBTests : TestBase
 	{
 		const string NonInnerCorrelatedJoinError = "Not implemented Error: Non-inner join on correlated columns not supported";
-		const string MissingGroupingKeyError     = "must appear in the GROUP BY clause";
+		const string WindowInLateralJoinError    = "Binder Error: LATERAL join cannot contain window functions!";
 
 		// The DuckDB rewrite: an UPDATE setter whose correlated LEFT JOIN DuckDB refused.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6637")]
@@ -1852,7 +1852,7 @@ namespace Tests.DataProvider
 		}
 
 		// DuckDB keeps refusing a window beside ROLLUP that reads an outer column outside the keys: one more key would add subtotals.
-		[ThrowsForProvider("DuckDB.NET.Data.DuckDBException", TestProvName.AllDuckDB, ErrorMessage = MissingGroupingKeyError)]
+		[ThrowsForProvider("DuckDB.NET.Data.DuckDBException", TestProvName.AllDuckDB, ErrorMessage = WindowInLateralJoinError)]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6687")]
 		public void WindowBesideRollupReadsOuterColumnStaysRefused([IncludeDataSources(true, TestProvName.AllDuckDB)] string context)
 		{
@@ -1875,7 +1875,7 @@ namespace Tests.DataProvider
 		}
 
 		// DuckDB keeps refusing a window beside an aggregate without GROUP BY: a key would drop the one row of an empty input.
-		[ThrowsForProvider("DuckDB.NET.Data.DuckDBException", TestProvName.AllDuckDB, ErrorMessage = MissingGroupingKeyError)]
+		[ThrowsForProvider("DuckDB.NET.Data.DuckDBException", TestProvName.AllDuckDB, ErrorMessage = WindowInLateralJoinError)]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6687")]
 		public void WindowBesidePlainAggregateReadsOuterColumnStaysRefused([IncludeDataSources(true, TestProvName.AllDuckDB)] string context)
 		{
