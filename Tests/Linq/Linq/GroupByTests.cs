@@ -4379,6 +4379,105 @@ namespace Tests.Linq
 				.ShouldBe(expectedStrings);
 		}
 
+		// Keyed by a constant, the grouping's query has no GROUP BY, and returns one row only while it selects an aggregate. The
+		// aggregates read from the group's rows leave it without one of its own.
+		[Test]
+		[ThrowsRequiresCorrelatedSubquery]
+		public void AggregateReadingOutsideTheGroupKeyedByConstant([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var key = 1;
+
+			var crossed =
+				from p in db.Parent
+				from g in db.Child.GroupBy(c => 1)
+				select new
+				{
+					p.ParentID,
+					Count = g.Count(c => c.ChildID > p.Value1),
+				};
+
+			var keyedByVariable =
+				from p in db.Parent
+				from g in db.Child.GroupBy(c => key)
+				select new
+				{
+					p.ParentID,
+					g.Key,
+					Count = g.Count(c => c.ChildID > p.Value1),
+				};
+
+			var optional =
+				from p in db.Parent
+				from g in db.Child.GroupBy(c => 1).DefaultIfEmpty()
+				select new
+				{
+					p.ParentID,
+					Count = g.Count(c => c.ChildID > p.Value1),
+				};
+
+			var joined =
+				from g in db.Child.GroupBy(c => 1)
+				join p in db.Parent on g.Key equals p.ParentID
+				select new
+				{
+					p.ParentID,
+					Count = g.Count(c => c.ChildID > p.Value1),
+				};
+
+			var filtered =
+				from p in db.Parent
+				from g in db.Child.GroupBy(c => 1)
+				where g.Count(c => c.ChildID > p.Value1) > 0
+				select p.ParentID;
+
+			AssertQuery(crossed);
+			AssertQuery(keyedByVariable);
+			AssertQuery(optional);
+			AssertQuery(joined);
+			AssertQuery(filtered);
+		}
+
+		// The same over the rows of one parent. A parent without rows has no group: the query of the grouping returns a row for it
+		// still, which counts none. SQLite reads the group's rows, the other two compute the aggregate in a lateral join.
+		[Test]
+		public void CorrelatedGroupKeyedByConstantReadsNullForAMissingGroup(
+			[IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllPostgreSQL93Plus, TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from g in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.GroupBy(c => 1)
+					.DefaultIfEmpty()
+				select new
+				{
+					p.ParentID,
+					Sum = (int?)g.Sum(c => c.ChildID + p.ParentID),
+				};
+
+			// Written out: AssertQuery's in-memory side reads 0, not NULL, for a missing group.
+			var expected =
+				from p in Parent
+				let items = Child
+					.Where(c => c.ParentID == p.ParentID)
+					.ToList()
+				orderby p.ParentID
+				select new
+				{
+					p.ParentID,
+					Sum = items.Count == 0 ? null : (int?)items.Sum(c => c.ChildID + p.ParentID),
+				};
+
+			query
+				.ToList()
+				.OrderBy(r => r.ParentID)
+				.ShouldBe(expected);
+		}
+
 		// A subquery reads an aggregate of the groups as a column of the grouping's query. Merged into the query around it, the
 		// aggregate would stand inside the subquery, and the GROUP BY it needs would be lost.
 		[ActiveIssue(Configuration = TestProvName.AllAccessLibRed, ErrorMessage = "Column 'g_3.Key_1' was not found",
