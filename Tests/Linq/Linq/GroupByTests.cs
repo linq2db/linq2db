@@ -5899,7 +5899,8 @@ namespace Tests.Linq
 						where pa.PersonID == outer.ID
 						group pa by p into g
 						select g.Key
-					).FirstOrDefault()
+					)
+					.FirstOrDefault()
 				};
 
 			AssertQuery(query);
@@ -7275,7 +7276,8 @@ namespace Tests.Linq
 						where c.ParentID == outer.ParentID
 						group c by p into g
 						select g.Key
-					).FirstOrDefault()
+					)
+					.FirstOrDefault()
 				};
 
 			var rows = query
