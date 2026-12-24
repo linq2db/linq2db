@@ -3345,8 +3345,7 @@ namespace Tests.Linq
 		// A childless parent gets exactly one default row.
 		[Test]
 		public void Select_KeyedQuery_DefaultIfEmptyOverFilter(
-			// Native Access: the key set is a FROM-less UNION ALL, "Query input must contain at least one table or query".
-			[DataSources(true, TestProvName.AllNativeAccess)] string context,
+			[DataSources(true)] string context,
 			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
