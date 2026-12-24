@@ -107,6 +107,12 @@ namespace LinqToDB.Mapping
 		public bool IsColumnAttributeRequired { get; private set; }
 
 		/// <summary>
+		/// Gets flag, indicating that the table has triggers for the <c>UPDATE</c> operation.
+		/// See <see cref="TableAttribute.HasTriggers"/>.
+		/// </summary>
+		public bool HasTriggers { get; private set; }
+
+		/// <summary>
 		/// Gets flags for which operation values are skipped.
 		/// </summary>
 		public SkipModification SkipModificationFlags { get; private set; }
@@ -452,6 +458,7 @@ namespace LinqToDB.Mapping
 				server                    = ta.Server;
 				TableOptions              = ta.TableOptions;
 				IsColumnAttributeRequired = ta.IsColumnAttributeRequired;
+				HasTriggers               = ta.HasTriggers;
 			}
 
 			if (tableName == null)

@@ -128,6 +128,47 @@ namespace LinqToDB.Internal.Linq.Builder
 			return Expression.Lambda(body, tParm, sParm);
 		}
 
+		/// <summary>
+		/// Build <c>new T { Col = source.Col, ... }</c> over <paramref name="columns"/> only.
+		/// See <see cref="BuildInsertSetter"/> for why the body is a <see cref="SqlGenericConstructorExpression"/>.
+		/// </summary>
+		public static Expression BuildProjection(Type entityType, IReadOnlyList<ColumnDescriptor> columns, Expression source)
+		{
+			var items = new List<(string[] Path, ColumnDescriptor Cd, Expression Value)>(columns.Count);
+
+			foreach (var cd in columns)
+			{
+				items.Add((SplitMemberPath(cd.MemberName), cd, cd.GetMemberAccessExpression(source)));
+			}
+
+			return BuildConstruction(entityType, items, 0);
+
+			// Assignments rather than BuildBindings: Expression.Bind rejects a get-only member, which a constructor can still set.
+			static SqlGenericConstructorExpression BuildConstruction(Type type, List<(string[] Path, ColumnDescriptor Cd, Expression Value)> items, int depth)
+			{
+				var assignments = new List<SqlGenericConstructorExpression.Assignment>();
+
+				foreach (var group in items.GroupBy(i => i.Path[depth]))
+				{
+					foreach (var (_, cd, value) in group.Where(i => i.Path.Length == depth + 1))
+					{
+						assignments.Add(new(cd.MemberInfo, value, true, false));
+					}
+
+					var deeper = group.Where(i => i.Path.Length > depth + 1).ToList();
+
+					if (deeper.Count > 0)
+					{
+						var member = ((MemberExpression)ExpressionHelper.PropertyOrField(Expression.Parameter(type), group.Key)).Member;
+
+						assignments.Add(new(member, BuildConstruction(member.GetMemberType(), deeper, depth + 1), true, false));
+					}
+				}
+
+				return new(SqlGenericConstructorExpression.CreateType.Auto, type, null, assignments.AsReadOnly(), null, null);
+			}
+		}
+
 		static readonly char[] _pathSeparators = ['.'];
 
 		/// <summary>
@@ -135,7 +176,7 @@ namespace LinqToDB.Internal.Linq.Builder
 		/// <c>MemberName</c> (e.g. <c>".Building"</c>) collapses to a single root-level segment — the
 		/// flat behaviour it had before nested grouping.
 		/// </summary>
-		static string[] SplitMemberPath(string memberName)
+		public static string[] SplitMemberPath(string memberName)
 			=> memberName.Split(_pathSeparators, StringSplitOptions.RemoveEmptyEntries);
 
 		/// <summary>

@@ -10,6 +10,8 @@ using LinqToDB.Tools;
 
 using NUnit.Framework;
 
+using Shouldly;
+
 using Tests.Model;
 
 namespace Tests.Mapping
@@ -1062,6 +1064,54 @@ namespace Tests.Mapping
 					Assert.That(ed2.TableName, Is.EqualTo("Class2Table"));
 				}
 			}
+		}
+
+		[Table("FluentFlags", IsView = true, HasTriggers = true)]
+		sealed class TableFlagsEntity
+		{
+			[Column] public int Id { get; set; }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5650")]
+		public void FluentTableMappingKeepsAttributeFlags()
+		{
+			var ms = new MappingSchema();
+
+			new FluentMappingBuilder(ms)
+				.Entity<TableFlagsEntity>()
+					.HasSchemaName("dbo")
+				.Build();
+
+			var table      = ms.GetAttribute<TableAttribute>(typeof(TableFlagsEntity));
+			var descriptor = ms.GetEntityDescriptor(typeof(TableFlagsEntity));
+
+			table.ShouldNotBeNull();
+			table.Schema.ShouldBe("dbo");
+			table.IsView.ShouldBeTrue();
+			table.HasTriggers.ShouldBeTrue();
+			descriptor.HasTriggers.ShouldBeTrue();
+		}
+
+		[Test]
+		public void HasTriggersMakesDistinctDescriptor()
+		{
+			static EntityDescriptor GetDescriptor(bool hasTriggers)
+			{
+				var ms = new MappingSchema();
+
+				new FluentMappingBuilder(ms)
+					.Entity<TableFlagsEntity>()
+						.HasTriggers(hasTriggers)
+					.Build();
+
+				return ms.GetEntityDescriptor(typeof(TableFlagsEntity));
+			}
+
+			var with    = GetDescriptor(true);
+			var without = GetDescriptor(false);
+
+			with.HasTriggers.ShouldBeTrue();
+			without.HasTriggers.ShouldBeFalse();
 		}
 	}
 }

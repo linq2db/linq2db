@@ -302,3 +302,26 @@ const LinqToDB.Internal.Common.ErrorHelper.Error_WindowFunction_FrameRangeGroups
 const LinqToDB.Internal.Common.ErrorHelper.Error_WindowFunction_FrameRangeGroupsOrderBy = "A RANGE frame with a value offset requires exactly one ORDER BY expression, and a GROUPS frame with a value offset at least one." -> string!
 static LinqToDB.Internal.DataProvider.ReservedWords.AddTableAlias(string! word, string! providerName) -> void
 static LinqToDB.Internal.DataProvider.ReservedWords.IsReservedTableAlias(string! word, string! providerName) -> bool
+const LinqToDB.Internal.Common.ErrorHelper.Error_EntityUpdate_CompiledQuery = "Fetch and UseConcurrencyField are supported only when Update is called directly, not inside a compiled query." -> string!
+const LinqToDB.Internal.Common.ErrorHelper.Error_EntityUpdate_NotSupported = "Fetch and UseConcurrencyField require the provider to either return updated rows from the UPDATE statement (OUTPUT / RETURNING) or report the number of affected rows. The current provider supports neither." -> string!
+const LinqToDB.Internal.Common.ErrorHelper.Error_EntityUpdate_RowCountRequired = "Fetch and UseConcurrencyField are not supported for '{0}': a table mapped with HasTriggers, an abstract class, or a class without a parameterless constructor needs the number of affected rows, which the current provider does not report." -> string!
+const LinqToDB.Internal.Common.ErrorHelper.Error_EntityUpdate_RowCountUnknown = "Update of '{0}' was sent, but the database did not report the number of affected rows, so Fetch and UseConcurrencyField cannot tell whether the row was updated. Check the row before repeating the call." -> string!
+const LinqToDB.Internal.Common.ErrorHelper.Error_EntityUpdate_ConcurrencyConflict = "Update of '{0}' affected no rows: the row was changed or deleted after the item was loaded, or a query filter hides it." -> string!
+const LinqToDB.Internal.Common.ErrorHelper.Error_EntityUpdate_FetchSelector = "Fetch selector '{0}' does not map to a column of '{1}'." -> string!
+const LinqToDB.Internal.Common.ErrorHelper.Error_EntityUpdate_FetchValueType = "Fetch is not supported for value type '{0}': the updated item is a copy." -> string!
+const LinqToDB.Internal.Common.ErrorHelper.Error_EntityUpdate_FetchAbstractType = "Fetch is not supported for abstract type '{0}': the updated row cannot be read into it." -> string!
+const LinqToDB.Internal.Common.ErrorHelper.Error_EntityUpdate_FetchReadOnlyMember = "Fetch cannot write '{0}.{1}': the member has no setter." -> string!
+const LinqToDB.Internal.Common.ErrorHelper.Error_EntityUpdate_FetchValueTypeMember = "Fetch cannot write '{0}.{1}': '{2}' is a value type, so the value would go to a copy." -> string!
+const LinqToDB.Internal.Common.ErrorHelper.Error_EntityUpdate_ConcurrencySelector = "UseConcurrencyField selector '{0}' does not map to a column of '{1}'." -> string!
+const LinqToDB.Internal.Common.ErrorHelper.Error_EntityUpdate_ConcurrencyPrimaryKey = "UseConcurrencyField cannot guard '{0}.{1}': the column is a primary key." -> string!
+const LinqToDB.Internal.Common.ErrorHelper.Error_EntityUpdate_ConcurrencyNoAttribute = "UseConcurrencyField cannot guard '{0}.{1}': the member has no optimistic lock attribute, such as OptimisticLockPropertyAttribute." -> string!
+LinqToDB.Linq.IEntityUpdateSpec<TTarget>.Fetch<TV>(System.Linq.Expressions.Expression<System.Func<TTarget, TV>!>! field) -> LinqToDB.Linq.IEntityUpdateSpec<TTarget>!
+LinqToDB.Linq.IEntityUpdateSpec<TTarget>.UseConcurrencyField<TV>(System.Linq.Expressions.Expression<System.Func<TTarget, TV>!>! field) -> LinqToDB.Linq.IEntityUpdateSpec<TTarget>!
+LinqToDB.LinqToDBConcurrencyException
+LinqToDB.LinqToDBConcurrencyException.LinqToDBConcurrencyException(string! message) -> void
+LinqToDB.LinqToDBConcurrencyException.LinqToDBConcurrencyException(string! message, System.Exception! innerException) -> void
+LinqToDB.Mapping.EntityDescriptor.HasTriggers.get -> bool
+LinqToDB.Mapping.EntityMappingBuilder<TEntity>.HasTriggers(bool hasTriggers = true) -> LinqToDB.Mapping.EntityMappingBuilder<TEntity>!
+LinqToDB.Mapping.TableAttribute.HasTriggers.get -> bool
+LinqToDB.Mapping.TableAttribute.HasTriggers.set -> void
+static readonly LinqToDB.Internal.Reflection.Methods.LinqToDB.Update.UpdateWithOutputSetter -> System.Reflection.MethodInfo!

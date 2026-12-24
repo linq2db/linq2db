@@ -1,10 +1,14 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Linq.Expressions;
 
 using LinqToDB.Expressions;
 using LinqToDB.Internal.Expressions;
+using LinqToDB.Internal.Extensions;
+using LinqToDB.Internal.Mapping;
 using LinqToDB.Linq;
+using LinqToDB.Mapping;
 
 namespace LinqToDB.Internal.Linq.Builder
 {
@@ -58,11 +62,23 @@ namespace LinqToDB.Internal.Linq.Builder
 					case nameof(IUpsertInsertSpec<>.DoNothing):
 						cfg.DoNothing = true;
 						break;
+					// Standalone-Update-only, declared on the leaf IEntityUpdateSpec<T>. Dispatch here is by name,
+					// so adding either name to an Upsert spec later would silently route into these cases.
+					case nameof(IEntityUpdateSpec<>.UseConcurrencyField):
+						cfg.Concurrency.Add(Canonicalise(mc.Arguments[0].UnwrapLambda(), entityParameter));
+						break;
+					case nameof(IEntityUpdateSpec<>.Fetch):
+						cfg.Fetch.Add(Canonicalise(mc.Arguments[0].UnwrapLambda(), entityParameter));
+						break;
 					default:
 						throw new LinqToDBException(
 							$"Unexpected method '{mc.Method.Name}' inside entity-builder configure expression.");
 				}
 			}
+
+			// Other chains keep matching Set and Ignore selectors as written: Insert and Upsert share that behavior.
+			if (cfg.Concurrency.Count > 0 || cfg.Fetch.Count > 0)
+				UseEntityMembers(cfg);
 
 			return cfg;
 		}
@@ -75,6 +91,112 @@ namespace LinqToDB.Internal.Linq.Builder
 		/// </summary>
 		public static Expression Canonicalise(LambdaExpression fieldLambda, ParameterExpression entityParameter)
 			=> fieldLambda.GetBody(entityParameter);
+
+		static void UseEntityMembers(EntityBuilderConfig cfg)
+		{
+			for (var i = 0; i < cfg.Set.Count; i++)
+			{
+				cfg.Set[i] = (ToEntityMember(cfg.Set[i].Field, cfg.EntityParameter), cfg.Set[i].Value);
+			}
+
+			foreach (var selectors in new[] { cfg.Ignore, cfg.Concurrency, cfg.Fetch })
+			{
+				for (var i = 0; i < selectors.Count; i++)
+				{
+					selectors[i] = ToEntityMember(selectors[i], cfg.EntityParameter);
+				}
+			}
+		}
+
+		// The compiler names an overridden property by its base declaration, and by the interface when the lambda is
+		// written in a generic method constrained to that interface.
+		static Expression ToEntityMember(Expression selector, ParameterExpression entityParameter)
+		{
+			if (selector is not MemberExpression { Expression: { } owner, Member: { DeclaringType: { } declaringType } member } || owner.UnwrapConvert() != entityParameter)
+				return selector;
+
+			var entityType = entityParameter.Type;
+
+			// A selector may cast to a type the entity is not. Left as written, it matches no column.
+			if (declaringType.IsInterface && !entityType.IsInterface)
+			{
+				return entityType.GetInterfaces().Contains(declaringType) && entityType.GetImplementation(member) is { } implementation
+					? Expression.MakeMemberAccess(entityParameter, implementation)
+					: selector;
+			}
+
+			return declaringType.IsAssignableFrom(entityType)
+				? Expression.MakeMemberAccess(entityParameter, entityType.GetMemberOverride(member))
+				: selector;
+		}
+
+		/// <summary>
+		/// Resolve canonicalised field selectors (see <see cref="Canonicalise"/>) to their columns, matching on
+		/// <see cref="ColumnDescriptorExtensions.GetMemberAccessExpression"/> — the same structural rule
+		/// <see cref="EntitySetterBuilder.IsIgnored"/> / <see cref="EntitySetterBuilder.FindOverride"/> use, so a
+		/// selector that matches an <c>Ignore</c> here matches it there too. Repeated selectors collapse to a single
+		/// column. Returns <see langword="null"/>, reporting the offending selector through
+		/// <paramref name="unresolved"/>, when a selector doesn't name a mapped column.
+		/// </summary>
+		public static List<ColumnDescriptor>? ResolveColumns(
+			EntityDescriptor          entityDescriptor,
+			ParameterExpression       entityParameter,
+			IReadOnlyList<Expression> canonicalSelectors,
+			out Expression?           unresolved)
+		{
+			unresolved = null;
+
+			var result = new List<ColumnDescriptor>(canonicalSelectors.Count);
+
+			foreach (var selector in canonicalSelectors)
+			{
+				ColumnDescriptor? found = null;
+
+				var propertyPath = GetSqlPropertyPath(selector, entityParameter);
+
+				foreach (var cd in entityDescriptor.Columns)
+				{
+					var matches = propertyPath != null
+						? string.Equals(cd.MemberName, propertyPath, StringComparison.Ordinal)
+						: ExpressionEqualityComparer.Instance.Equals(cd.GetMemberAccessExpression(entityParameter), selector);
+
+					if (matches)
+					{
+						found = cd;
+						break;
+					}
+				}
+
+				if (found == null)
+				{
+					unresolved = selector;
+					return null;
+				}
+
+				if (!result.Contains(found))
+					result.Add(found);
+			}
+
+			return result;
+		}
+
+		// Sql.Property(x.Address, "Code") names the nested column Address.Code, not a column Code of the entity.
+		static string? GetSqlPropertyPath(Expression selector, ParameterExpression entityParameter)
+		{
+			if (selector is not MethodCallExpression { Method.IsSqlPropertyMethod: true } property)
+				return null;
+
+			var path  = property.Arguments[1].EvaluateExpression() as string;
+			var owner = property.Arguments[0].UnwrapConvert();
+
+			while (owner is MemberExpression { Expression: { } parent } member)
+			{
+				path  = member.Member.Name + "." + path;
+				owner = parent.UnwrapConvert();
+			}
+
+			return owner == entityParameter ? path : null;
+		}
 
 		/// <summary>
 		/// True when <paramref name="call"/> is the entity-builder 3-arg shape

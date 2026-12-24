@@ -93,9 +93,26 @@ namespace LinqToDB.Mapping
 		/// </summary>
 		public bool   IsView                    { get; set; }
 
+		/// <summary>
+		/// Gets or sets flag, indicating that the table has triggers for the <c>UPDATE</c> operation.
+		/// <see cref="Linq.IEntityUpdateSpec{TTarget}.Fetch{TV}"/> then reads values with a separate <c>SELECT</c> instead of
+		/// an <c>OUTPUT</c> / <c>RETURNING</c> clause, which can return values from before the triggers ran and which
+		/// SQL Server rejects for such a table.
+		/// Default value: <see langword="false"/>.
+		/// </summary>
+		/// <remarks>
+		/// On SQL Server the trigger should start with <c>SET NOCOUNT ON</c>. Otherwise the records it writes are added to the
+		/// number of affected records, and an update that matched no record, including a failed
+		/// <see cref="Linq.IEntityUpdateSpec{TTarget}.UseConcurrencyField{TV}"/> check, can go unnoticed.
+		/// <para>
+		/// A class with its own <see cref="TableAttribute"/> does not inherit the flag from its base class.
+		/// </para>
+		/// </remarks>
+		public bool   HasTriggers               { get; set; }
+
 		public override string GetObjectID()
 		{
-			return string.Create(CultureInfo.InvariantCulture, $".{Configuration}.{Name}.{Schema}.{Database}.{Server}.{(IsTemporary?'1':'0')}.{(int)TableOptions}.{(IsColumnAttributeRequired?'1':'0')}.{(IsView?'1':'0')}.");
+			return string.Create(CultureInfo.InvariantCulture, $".{Configuration}.{Name}.{Schema}.{Database}.{Server}.{(IsTemporary?'1':'0')}.{(int)TableOptions}.{(IsColumnAttributeRequired?'1':'0')}.{(IsView?'1':'0')}.{(HasTriggers?'1':'0')}.");
 		}
 	}
 }

@@ -7,7 +7,7 @@ namespace LinqToDB.Mapping
 {
 	/// <summary>
 	/// Defines optimistic lock column value generation strategy for update.
-	/// Used with <see cref="ConcurrencyExtensions" /> extensions.
+	/// Used with <see cref="ConcurrencyExtensions" /> extensions and <see cref="Linq.IEntityUpdateSpec{TTarget}.UseConcurrencyField{TV}"/>.
 	/// </summary>
 	[AttributeUsage(AttributeTargets.Property | AttributeTargets.Field, AllowMultiple = true)]
 	public abstract class OptimisticLockPropertyBaseAttribute : MappingAttribute

@@ -178,6 +178,48 @@
 			"UpdateOptimisticWithRefresh cannot refresh through '{0}': the query operator does not expose the updated table as its source, "
 			+ "so the regenerated value cannot be read back reliably.";
 
+		public const string Error_EntityUpdate_CompiledQuery =
+			"Fetch and UseConcurrencyField are supported only when Update is called directly, not inside a compiled query.";
+
+		public const string Error_EntityUpdate_NotSupported =
+			"Fetch and UseConcurrencyField require the provider to either return updated rows from the UPDATE statement (OUTPUT / RETURNING) "
+			+ "or report the number of affected rows. The current provider supports neither.";
+
+		public const string Error_EntityUpdate_RowCountRequired =
+			"Fetch and UseConcurrencyField are not supported for '{0}': a table mapped with HasTriggers, an abstract class, or a class without a parameterless constructor "
+			+ "needs the number of affected rows, which the current provider does not report.";
+
+		public const string Error_EntityUpdate_RowCountUnknown =
+			"Update of '{0}' was sent, but the database did not report the number of affected rows, so Fetch and UseConcurrencyField cannot tell "
+			+ "whether the row was updated. Check the row before repeating the call.";
+
+		public const string Error_EntityUpdate_ConcurrencyConflict =
+			"Update of '{0}' affected no rows: the row was changed or deleted after the item was loaded, or a query filter hides it.";
+
+		public const string Error_EntityUpdate_FetchSelector =
+			"Fetch selector '{0}' does not map to a column of '{1}'.";
+
+		public const string Error_EntityUpdate_FetchValueType =
+			"Fetch is not supported for value type '{0}': the updated item is a copy.";
+
+		public const string Error_EntityUpdate_FetchAbstractType =
+			"Fetch is not supported for abstract type '{0}': the updated row cannot be read into it.";
+
+		public const string Error_EntityUpdate_FetchReadOnlyMember =
+			"Fetch cannot write '{0}.{1}': the member has no setter.";
+
+		public const string Error_EntityUpdate_FetchValueTypeMember =
+			"Fetch cannot write '{0}.{1}': '{2}' is a value type, so the value would go to a copy.";
+
+		public const string Error_EntityUpdate_ConcurrencySelector =
+			"UseConcurrencyField selector '{0}' does not map to a column of '{1}'.";
+
+		public const string Error_EntityUpdate_ConcurrencyPrimaryKey =
+			"UseConcurrencyField cannot guard '{0}.{1}': the column is a primary key.";
+
+		public const string Error_EntityUpdate_ConcurrencyNoAttribute =
+			"UseConcurrencyField cannot guard '{0}.{1}': the member has no optimistic lock attribute, such as OptimisticLockPropertyAttribute.";
+
 		public const string Error_GroupGuard =
 							"""
 							You should explicitly specify selected fields for server-side GroupBy() call or add AsEnumerable() call before GroupBy() to perform client-side grouping.

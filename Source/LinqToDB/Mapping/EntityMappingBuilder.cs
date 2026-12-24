@@ -486,6 +486,17 @@ namespace LinqToDB.Mapping
 		}
 
 		/// <summary>
+		/// Sets flag, indicating that the table has triggers for the <c>UPDATE</c> operation.
+		/// See <see cref="TableAttribute.HasTriggers"/>.
+		/// </summary>
+		/// <param name="hasTriggers">Flag value.</param>
+		/// <returns>Returns current fluent entity mapping builder.</returns>
+		public EntityMappingBuilder<TEntity> HasTriggers(bool hasTriggers = true)
+		{
+			return SetTable(a => a.HasTriggers = hasTriggers);
+		}
+
+		/// <summary>
 		/// Adds inheritance mapping for specified discriminator value.
 		/// </summary>
 		/// <typeparam name="TS">Discriminator value type.</typeparam>
@@ -719,6 +730,8 @@ namespace LinqToDB.Mapping
 					Server                    = a.Server,
 					TableOptions              = a.TableOptions,
 					IsColumnAttributeRequired = a.IsColumnAttributeRequired,
+					IsView                    = a.IsView,
+					HasTriggers               = a.HasTriggers,
 				});
 		}
 
