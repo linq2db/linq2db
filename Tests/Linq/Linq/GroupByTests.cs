@@ -4379,6 +4379,63 @@ namespace Tests.Linq
 				.ShouldBe(expectedStrings);
 		}
 
+		// Providers that cannot order by a subquery read such an aggregate in a query of its own first.
+		[Test]
+		[ThrowsRequiresCorrelatedSubquery]
+		public void OrderByAggregateReadingOutsideTheGroup([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var nested =
+				from c in db.Child
+				group c by c.ParentID into g
+				orderby g.Count(c => c.ChildID < g.Max(x => x.ChildID)) descending, g.Key
+				select g.Key;
+
+			var joined =
+				from g in db.Child.GroupBy(c => c.ParentID)
+				join p in db.Parent on g.Key equals p.ParentID
+				orderby g.Count(c => c.ChildID > p.Value1) descending, g.Key
+				select g.Key;
+
+			var expectedNested = Child
+				.GroupBy(c => c.ParentID)
+				.OrderByDescending(g => g.Count(c => c.ChildID < g.Max(x => x.ChildID)))
+				.ThenBy(g => g.Key)
+				.Select(g => g.Key);
+
+			var expectedJoined = Child
+				.GroupBy(c => c.ParentID)
+				.Join(Parent, g => g.Key, p => p.ParentID, (g, p) => new { g.Key, Count = g.Count(c => c.ChildID > p.Value1) })
+				.OrderByDescending(r => r.Count)
+				.ThenBy(r => r.Key)
+				.Select(r => r.Key);
+
+			AssertQuery(nested)
+				.ShouldBe(expectedNested);
+
+			AssertQuery(joined)
+				.ShouldBe(expectedJoined);
+		}
+
+		// Native Access takes no aggregate of the outer query inside a subquery.
+		[Test]
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = "Cannot have aggregate function in WHERE clause")]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = "Cannot have aggregate function in WHERE clause")]
+		public void FilterByAggregateReadingAggregateOfTheGroup([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from c in db.Child
+				group c by c.ParentID into g
+				where g.Count(c => c.ChildID < g.Max(x => x.ChildID)) > 1
+				select g.Key;
+
+			AssertQuery(query);
+		}
+
 		// Keyed by a constant, the grouping's query has no GROUP BY, and returns one row only while it selects an aggregate. The
 		// aggregates read from the group's rows leave it without one of its own.
 		[Test]
