@@ -2224,7 +2224,7 @@ namespace LinqToDB
 
 		/// <summary>
 		/// Generates SQL <c>MIN()</c> window function for an argument of any type (string, date/time, enum, etc.).
-		/// Returns the minimum value within the window frame. Numeric arguments bind to the dedicated overloads.
+		/// Returns the minimum value within the window frame. An argument whose type has an overload of its own binds to that overload.
 		/// </summary>
 		/// <remarks>
 		/// <para>The argument is passed to <c>MIN</c> as is, so its type must be one the database accepts there (for example, PostgreSQL has no <c>MIN</c> over <c>uuid</c>). A <see langword="bool"/> / <c>bool?</c> argument is the exception: where the database has no <c>MIN</c> over its boolean type, or the column stores the flag as another type, the values are compared as 1 / 0 (<see langword="false"/> is less than <see langword="true"/>, NULL stays NULL) and the result is turned back into a boolean value.</para>
@@ -2681,7 +2681,7 @@ namespace LinqToDB
 
 		/// <summary>
 		/// Generates SQL <c>MAX()</c> window function for an argument of any type (string, date/time, enum, etc.).
-		/// Returns the maximum value within the window frame. Numeric arguments bind to the dedicated overloads.
+		/// Returns the maximum value within the window frame. An argument whose type has an overload of its own binds to that overload.
 		/// </summary>
 		/// <remarks>
 		/// <para>The argument is passed to <c>MAX</c> as is, so its type must be one the database accepts there (for example, PostgreSQL has no <c>MAX</c> over <c>uuid</c>). A <see langword="bool"/> / <c>bool?</c> argument is the exception: where the database has no <c>MAX</c> over its boolean type, or the column stores the flag as another type, the values are compared as 1 / 0 (<see langword="false"/> is less than <see langword="true"/>, NULL stays NULL) and the result is turned back into a boolean value.</para>

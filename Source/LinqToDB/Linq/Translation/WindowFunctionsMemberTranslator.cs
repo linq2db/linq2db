@@ -9,6 +9,7 @@ using LinqToDB.Internal.Common;
 using LinqToDB.Internal.DataProvider.Translation;
 using LinqToDB.Internal.Expressions;
 using LinqToDB.Internal.Extensions;
+using LinqToDB.Internal.SqlProvider;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Mapping;
 using LinqToDB.SqlQuery;
@@ -1416,9 +1417,10 @@ namespace LinqToDB.Linq.Translation
 			if (methodCall.Type.ToUnderlying() != typeof(bool) || IsMinMaxOverBooleanSupported && !IsConvertedBoolean(translationContext, methodCall.Arguments[1]))
 				return TranslateWindowFunction(translationContext, methodCall, 1, 2, dbDataType, functionName);
 
-			// Fold the flag into 1/0 and type the function as int, as the ordinary aggregate does. A NULL bool? stays
-			// NULL, so a partition of NULLs still answers NULL. Done before the FILTER emulation, which wraps the folded
-			// value and keeps NULL for the filtered-out rows.
+			// Fold the flag into 1/0 and type the function as int, as the ordinary aggregate does. NULL stays NULL (a bool?,
+			// or a bool column of an unmatched outer-joined row), so the function skips it and a partition of NULLs still
+			// answers NULL. Done before the FILTER emulation, which wraps the folded value and keeps NULL for the
+			// filtered-out rows.
 			var isNullable = methodCall.Type.IsNullableType;
 			var intType    = factory.GetDbDataType(isNullable ? typeof(int?) : typeof(int));
 
@@ -1429,8 +1431,18 @@ namespace LinqToDB.Linq.Translation
 					var predicate = argument as ISqlPredicate ?? ConvertedIsTrue(translationContext, argument) ?? new SqlPredicate.Expr(argument);
 					var folded    = factory.Condition(predicate, factory.Value(intType, 1), factory.Value(intType, 0));
 
-					if (isNullable)
+					if (argument is not ISqlPredicate argumentPredicate)
 						folded = factory.Condition(factory.IsNull(argument), factory.Null(intType), folded);
+					// A condition is not a value everywhere (SQL Server, Oracle before 23, Informix), so it can't be tested with
+					// IS NULL. One that is never NULL in C# (a LikeClr comparison) keeps the two-valued fold.
+					else if (isNullable && argumentPredicate.CanBeUnknown(NullabilityContext.GetContext(translationContext.CurrentSelectQuery), withoutUnknownErased: false))
+						folded = new SqlCaseExpression(
+							intType,
+							[
+								new(argumentPredicate, factory.Value(intType, 1)),
+								new(SqlExpressionConvertVisitor.NegateForFold(argumentPredicate), factory.Value(intType, 0)),
+							],
+							factory.Null(intType));
 
 					arguments[0] = new SqlFunctionArgument(folded, arguments[0].Modifier);
 				},
@@ -1441,8 +1453,9 @@ namespace LinqToDB.Linq.Translation
 				{
 					var value = factory.Condition(factory.Equal(f, factory.Value(intType, 1)), factory.Value(dbDataType, true), factory.Value(dbDataType, false));
 
+					// nullable even over a NOT NULL argument: no rows may reach the function
 					return isNullable
-						? factory.Condition(factory.IsNull(f), factory.Null(dbDataType), value)
+						? factory.Condition(factory.IsNull(SqlNullabilityExpression.ApplyNullability(f, true)), factory.Null(dbDataType), value)
 						: value;
 				});
 		}

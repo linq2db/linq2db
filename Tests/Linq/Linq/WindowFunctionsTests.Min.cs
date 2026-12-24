@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 
 using LinqToDB;
@@ -287,6 +288,210 @@ namespace Tests.Linq
 			}
 		}
 
+		// A bool? argument over a NOT NULL column: the column is never NULL, the function is when no rows reach it.
+		[Test]
+		public void MinMaxNullableBooleanOverNotNullColumnNoRows([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var result =
+			(
+				from t in table
+				select new
+				{
+					t.Id,
+					Min = Sql.Window.Min((bool?)t.BoolValue, w => w
+						.Filter(t.Id < 0)
+						.PartitionBy(t.CategoryId)),
+					Max = Sql.Window.Max((bool?)t.BoolValue, w => w
+						.Filter(t.Id < 0)
+						.PartitionBy(t.CategoryId)),
+				}
+			)
+			.ToList();
+
+			result.Count.ShouldBe(data.Length);
+
+			foreach (var row in result)
+			{
+				row.Min.ShouldBeNull();
+				row.Max.ShouldBeNull();
+			}
+		}
+
+		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_AggregateWindowFunctions)]
+		[ThrowsForProvider(typeof(LinqToDBException), ProviderName.Firebird3, ErrorMessage = ErrorHelper.Error_WindowFunction_FrameRows)]
+		public void MinMaxNullableBooleanOverNotNullColumnEmptyFrame([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var result =
+			(
+				from t in table
+				orderby t.Id
+				select new
+				{
+					t.Id,
+					Min = Sql.Window.Min((bool?)t.BoolValue, w => w.OrderBy(t.Id).RowsBetween.ValuePreceding(2).And.ValuePreceding(1)),
+					Max = Sql.Window.Max((bool?)t.BoolValue, w => w.OrderBy(t.Id).RowsBetween.ValuePreceding(2).And.ValuePreceding(1)),
+				}
+			)
+			.ToList();
+
+			// ClickHouse answers the default value, not NULL, for an empty frame over a column that is not Nullable
+			var emptyFrame = context.IsAnyOf(TestProvName.AllClickHouse) ? false : (bool?)null;
+			var ordered    = data.OrderBy(d => d.Id).ToList();
+
+			for (var i = 0; i < result.Count; i++)
+			{
+				var frame = ordered
+					.Skip(Math.Max(i - 2, 0))
+					.Take(Math.Min(i, 2))
+					.Select(d => (bool?)d.BoolValue)
+					.ToList();
+
+				result[i].Min.ShouldBe(frame.Count == 0 ? emptyFrame : frame.Min());
+				result[i].Max.ShouldBe(frame.Count == 0 ? emptyFrame : frame.Max());
+			}
+		}
+
+		// The bool column of an unmatched row is NULL, which the function skips; it is not false.
+		[Test]
+		public void MinMaxBooleanLeftJoin([SupportsAnalyticFunctionsContext] string context)
+		{
+			MinMaxBoolEntity[]     data    = [new() { Id = 1, CategoryId = 1 }, new() { Id = 2, CategoryId = 1 }, new() { Id = 3, CategoryId = 1 }];
+			MinMaxBoolJoinEntity[] details = [new() { Id = 1, Flag = true, YesNo = true }, new() { Id = 2, Flag = true, YesNo = true }];
+
+			using var db     = GetDataContext(context);
+			using var table  = db.CreateLocalTable(data);
+			using var joined = db.CreateLocalTable(details);
+
+			var result =
+			(
+				from t in table
+				from d in joined.LeftJoin(d => d.Id == t.Id)
+				orderby t.Id
+				select new
+				{
+					t.Id,
+					Min      = Sql.Window.Min(d.Flag,  w => w.PartitionBy(t.CategoryId)),
+					Max      = Sql.Window.Max(d.Flag,  w => w.PartitionBy(t.CategoryId)),
+					YesNoMin = Sql.Window.Min(d.YesNo, w => w.PartitionBy(t.CategoryId)),
+					YesNoMax = Sql.Window.Max(d.YesNo, w => w.PartitionBy(t.CategoryId)),
+				}
+			)
+			.ToList();
+
+			result
+				.Select(r => r.Min)
+				.ShouldBe([true, true, true]);
+			result
+				.Select(r => r.Max)
+				.ShouldBe([true, true, true]);
+			result
+				.Select(r => r.YesNoMin)
+				.ShouldBe([true, true, true]);
+			result
+				.Select(r => r.YesNoMax)
+				.ShouldBe([true, true, true]);
+		}
+
+		// The argument is a condition rather than a value: NULL when its operand is NULL.
+		[Test]
+		public void MinMaxNullableBooleanCondition([SupportsAnalyticFunctionsContext] string context)
+		{
+			MinMaxBoolEntity[] data =
+			[
+				new() { Id = 1, CategoryId = 1, Flag = null  },
+				new() { Id = 2, CategoryId = 1, Flag = null  },
+				new() { Id = 3, CategoryId = 2, Flag = true  },
+				new() { Id = 4, CategoryId = 2, Flag = null  },
+				new() { Id = 5, CategoryId = 3, Flag = false },
+				new() { Id = 6, CategoryId = 3, Flag = true  },
+			];
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var result =
+			(
+				from t in table
+				orderby t.Id
+				select new
+				{
+					t.Id,
+					Min = Sql.Window.Min(!t.Flag, w => w.PartitionBy(t.CategoryId)),
+					Max = Sql.Window.Max(!t.Flag, w => w.PartitionBy(t.CategoryId)),
+				}
+			)
+			.ToList();
+
+			result
+				.Select(r => r.Min)
+				.ShouldBe(new bool?[] { null, null, false, false, false, false });
+			result
+				.Select(r => r.Max)
+				.ShouldBe(new bool?[] { null, null, false, false, true,  true  });
+		}
+
+		[Test]
+		public void MinMaxNullableBooleanComparison([SupportsAnalyticFunctionsContext] string context, [Values] CompareNulls compareNulls)
+		{
+			MinMaxComparisonEntity[] data =
+			[
+				new() { Id = 1, CategoryId = 1, Value = null },
+				new() { Id = 2, CategoryId = 1, Value = null },
+				new() { Id = 3, CategoryId = 2, Value = 5    },
+				new() { Id = 4, CategoryId = 2, Value = null },
+				new() { Id = 5, CategoryId = 3, Value = 1    },
+				new() { Id = 6, CategoryId = 3, Value = 5    },
+			];
+
+			using var db    = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+			using var table = db.CreateLocalTable(data);
+
+			var result =
+			(
+				from t in table
+				orderby t.Id
+				select new
+				{
+					t.Id,
+					Min         = Sql.Window.Min((bool?)(t.Value > 2),             w => w.PartitionBy(t.CategoryId)),
+					Max         = Sql.Window.Max((bool?)(t.Value > 2),             w => w.PartitionBy(t.CategoryId)),
+					CompoundMin = Sql.Window.Min((bool?)(t.Value > 2 && t.Id > 0), w => w.PartitionBy(t.CategoryId)),
+					CompoundMax = Sql.Window.Max((bool?)(t.Value > 2 && t.Id > 0), w => w.PartitionBy(t.CategoryId)),
+				}
+			)
+			.ToList();
+
+			// As in C#, a comparison with NULL is false under LikeClr; the other modes keep the NULL of SQL.
+			bool? unknown = compareNulls == CompareNulls.LikeClr ? false : null;
+
+			bool?[] expectedMin = [unknown, unknown, unknown ?? true, unknown ?? true, false, false];
+			bool?[] expectedMax = [unknown, unknown, true,            true,            true,  true ];
+
+			result
+				.Select(r => r.Min)
+				.ShouldBe(expectedMin);
+			result
+				.Select(r => r.Max)
+				.ShouldBe(expectedMax);
+			result
+				.Select(r => r.CompoundMin)
+				.ShouldBe(expectedMin);
+			result
+				.Select(r => r.CompoundMax)
+				.ShouldBe(expectedMax);
+		}
+
 		// The result is a boolean value for the outer query too, where it is used as a predicate.
 		[Test]
 		public void MinMaxBooleanInOuterPredicate([SupportsAnalyticFunctionsContext] string context)
@@ -333,6 +538,68 @@ namespace Tests.Linq
 			[PrimaryKey] public int   Id         { get; set; }
 			[Column    ] public int   CategoryId { get; set; }
 			[Column    ] public bool? Flag       { get; set; }
+		}
+
+		sealed class MinMaxBoolJoinEntity
+		{
+			[PrimaryKey                                                                ] public int  Id    { get; set; }
+			[Column                                                                    ] public bool Flag  { get; set; }
+			[Column(Length = 1), ValueConverter(ConverterType = typeof(YesNoConverter))] public bool YesNo { get; set; }
+		}
+
+		sealed class MinMaxComparisonEntity
+		{
+			[PrimaryKey] public int  Id         { get; set; }
+			[Column    ] public int  CategoryId { get; set; }
+			[Column    ] public int? Value      { get; set; }
+		}
+
+		// uint and char have no overload of their own, and keep their type.
+		sealed class MinMaxUIntCharEntity
+		{
+			[PrimaryKey        ] public int  Id         { get; set; }
+			[Column            ] public int  CategoryId { get; set; }
+			[Column            ] public uint UIntValue  { get; set; }
+			[Column(Length = 1)] public char CharValue  { get; set; }
+		}
+
+		[Test]
+		public void MinMaxUIntAndChar([SupportsAnalyticFunctionsContext] string context)
+		{
+			MinMaxUIntCharEntity[] data =
+			[
+				new() { Id = 1, CategoryId = 1, UIntValue = 5, CharValue = 'b' },
+				new() { Id = 2, CategoryId = 1, UIntValue = 3, CharValue = 'c' },
+				new() { Id = 3, CategoryId = 2, UIntValue = 7, CharValue = 'a' },
+			];
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var result =
+			(
+				from t in table
+				orderby t.Id
+				select new
+				{
+					t.Id,
+					UIntMin = Sql.Window.Min(t.UIntValue, w => w.PartitionBy(t.CategoryId)),
+					UIntMax = Sql.Window.Max(t.UIntValue, w => w.PartitionBy(t.CategoryId)),
+					CharMin = Sql.Window.Min(t.CharValue, w => w.PartitionBy(t.CategoryId)),
+					CharMax = Sql.Window.Max(t.CharValue, w => w.PartitionBy(t.CategoryId)),
+				}
+			)
+			.ToList();
+
+			List<uint> uintMin = result.Select(r => r.UIntMin).ToList();
+			List<uint> uintMax = result.Select(r => r.UIntMax).ToList();
+			List<char> charMin = result.Select(r => r.CharMin).ToList();
+			List<char> charMax = result.Select(r => r.CharMax).ToList();
+
+			uintMin.ShouldBe([3u, 3u, 7u]);
+			uintMax.ShouldBe([5u, 5u, 7u]);
+			charMin.ShouldBe(['b', 'b', 'a']);
+			charMax.ShouldBe(['c', 'c', 'a']);
 		}
 
 		// The comparison runs on the stored values, and the result is read back through the mapping.
