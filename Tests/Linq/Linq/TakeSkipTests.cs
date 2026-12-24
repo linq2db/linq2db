@@ -2094,31 +2094,94 @@ namespace Tests.Linq
 				var id      = kind == NullMappedKind.A ? 1 : 2;
 				var otherId = 3 - id;
 				var code    = kind == NullMappedKind.A ? new NullMappedCode("A") : default;
-				var byKind  = table.Where(r => r.Kind == kind).Select(r => r.Id);
-				var byCode  = table.Where(r => r.Code == code).Select(r => r.Id);
 
-				byKind.First().ShouldBe(id);
-				byKind.Single().ShouldBe(id);
-				byKind.Take(() => 1).ToArray().ShouldBe(new[] { id });
-				byKind.Take(5).ToArray().ShouldBe(new[] { id });
-				byKind.Skip(0).ToArray().ShouldBe(new[] { id });
-				byKind.ToArray().ShouldBe(new[] { id });
-				byKind.Count().ShouldBe(1);
-				byKind.Any().ShouldBeTrue();
+				var byKind = table
+					.Where(r => r.Kind == kind)
+					.Select(r => r.Id);
 
-				table.Where(r => r.Kind != kind).Select(r => r.Id).First().ShouldBe(otherId);
-				table.Where(r => r.Kind != kind).Select(r => r.Id).ToArray().ShouldBe(new[] { otherId });
+				var byCode = table
+					.Where(r => r.Code == code)
+					.Select(r => r.Id);
 
-				compiledFirst(db, kind).ShouldBe(id);
-				compiledNotEqual(db, kind).ShouldBe(new[] { otherId });
+				byKind
+					.First()
+					.ShouldBe(id);
 
-				byCode.First().ShouldBe(id);
-				byCode.Single().ShouldBe(id);
-				byCode.Take(() => 1).ToArray().ShouldBe(new[] { id });
-				byCode.ToArray().ShouldBe(new[] { id });
-				byCode.Count().ShouldBe(1);
+				byKind
+					.Single()
+					.ShouldBe(id);
 
-				table.Where(r => r.Code != code).Select(r => r.Id).First().ShouldBe(otherId);
+				byKind
+					.Take(() => 1)
+					.ToArray()
+					.ShouldBe(new[] { id });
+
+				byKind
+					.Take(5)
+					.ToArray()
+					.ShouldBe(new[] { id });
+
+				byKind
+					.Skip(0)
+					.ToArray()
+					.ShouldBe(new[] { id });
+
+				byKind
+					.ToArray()
+					.ShouldBe(new[] { id });
+
+				byKind
+					.Count()
+					.ShouldBe(1);
+
+				byKind
+					.Any()
+					.ShouldBeTrue();
+
+				table
+					.Where(r => r.Kind != kind)
+					.Select(r => r.Id)
+					.First()
+					.ShouldBe(otherId);
+
+				table
+					.Where(r => r.Kind != kind)
+					.Select(r => r.Id)
+					.ToArray()
+					.ShouldBe(new[] { otherId });
+
+				compiledFirst(db, kind)
+					.ShouldBe(id);
+
+				compiledNotEqual(db, kind)
+					.ShouldBe(new[] { otherId });
+
+				byCode
+					.First()
+					.ShouldBe(id);
+
+				byCode
+					.Single()
+					.ShouldBe(id);
+
+				byCode
+					.Take(() => 1)
+					.ToArray()
+					.ShouldBe(new[] { id });
+
+				byCode
+					.ToArray()
+					.ShouldBe(new[] { id });
+
+				byCode
+					.Count()
+					.ShouldBe(1);
+
+				table
+					.Where(r => r.Code != code)
+					.Select(r => r.Id)
+					.First()
+					.ShouldBe(otherId);
 			}
 		}
 
