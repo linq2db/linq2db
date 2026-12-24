@@ -3387,6 +3387,18 @@ namespace Tests.Analyzers
 		[TestCase("ITable<Row> q = t.[|TableHint(\"NOLOCK\")|]; var r = q.TableName(\"Pa2\");")]
 		[TestCase("ITable<Row> q = t; q = t.[|TableHint(\"NOLOCK\")|]; var r = q.TableName(\"Pa2\");")]
 		[TestCase("var q = t.[|TableHint(\"NOLOCK\")|]; var p = q; var r = p.TableName(\"Pa2\");")]
+		[TestCase("var q = (ITable<Row>)t.[|TableHint(\"NOLOCK\")|]; var r = q.TableName(\"Pa2\");")]
+		[TestCase("var r = ((ITable<Row>)t.[|TableHint(\"NOLOCK\")|]).TableName(\"Pa2\");")]
+		[TestCase("var q = t.[|TableHint(\"NOLOCK\")|] as ITable<Row>; var r = q!.TableName(\"Pa2\");")]
+		[TestCase("ITable<Row> q = null!; q ??= t.[|TableHint(\"NOLOCK\")|]; var r = q.TableName(\"Pa2\");")]
+		[TestCase("if (t.[|TableHint(\"NOLOCK\")|] is ITable<Row> q) { var r = q.TableName(\"Pa2\"); }")]
+		[TestCase("if (t.[|TableHint(\"NOLOCK\")|] is ITable<Row> q and not null) { var r = q.TableName(\"Pa2\"); }")]
+		[TestCase("switch (t.[|TableHint(\"NOLOCK\")|]) { case ITable<Row> q: var r = q.TableName(\"Pa2\"); break; }")]
+		[TestCase("var r = t.[|TableHint(\"NOLOCK\")|] switch { ITable<Row> q => q.TableName(\"Pa2\"), _ => t };")]
+		[TestCase("ITable<Row>[] a = { t.[|TableHint(\"NOLOCK\")|] }; var r = a[0].TableName(\"Pa2\");")]
+		[TestCase("ITable<Row>[] a = [t.[|TableHint(\"NOLOCK\")|]]; var r = a[0].TableName(\"Pa2\");")]
+		[TestCase("var a = new ITable<Row>[] { t, t.[|TableHint(\"NOLOCK\")|] }; var r = a[1].TableName(\"Pa2\");")]
+		[TestCase("var a = new System.Collections.Generic.List<ITable<Row>> { t.[|TableHint(\"NOLOCK\")|] }; var r = a[0].TableName(\"Pa2\");")]
 		public async Task TableHintFollowedByATableRenameGetsNoRestrictingRewrite(string statements)
 		{
 			var source = $$"""
@@ -3412,6 +3424,7 @@ namespace Tests.Analyzers
 		[TestCase("var q = t.[|TableHint(\"NOLOCK\")|]; var r = u.TableName(\"Pa2\");", "var q = t.AsSqlServer().WithNoLock(); var r = u.TableName(\"Pa2\");")]
 		[TestCase("var r = t.[|TableHint(\"NOLOCK\")|].WithTableExpression(\"{0} {1}\");", "var r = t.AsSqlServer().WithNoLock().WithTableExpression(\"{0} {1}\");")]
 		[TestCase("var r = t.TableName(\"Pa2\").[|TableHint(\"NOLOCK\")|];", "var r = t.TableName(\"Pa2\").AsSqlServer().WithNoLock();")]
+		[TestCase("var q = (ITable<Row>)t.[|TableHint(\"NOLOCK\")|]; var r = u.TableName(\"Pa2\");", "var q = (ITable<Row>)t.AsSqlServer().WithNoLock(); var r = u.TableName(\"Pa2\");")]
 		public async Task TableHelpersThatDoNotGetTheHintedTableKeepTheRewrite(string statements, string fixedStatements)
 		{
 			static string Source(string body)
@@ -3436,8 +3449,9 @@ namespace Tests.Analyzers
 		}
 
 		// A table or tables-in-scope helper is expanded for its own provider only, so in an expression tree (a compiled
-		// query, a subquery) it throws "could not be converted to SQL" on another provider, where the text is translated.
-		// That holds for an exact rewrite too: the provider's own text overload is translated on every provider.
+		// query, a correlated subquery) it throws "could not be converted to SQL" on another provider, where the text is
+		// translated. That holds for an exact rewrite too: the provider's own text overload is translated on every provider.
+		// The rewrite is not offered in any expression tree, also where it would run (a non-correlated subquery).
 		[TestCase("CompiledQuery.Compile((IDataContext db) => db.GetTable<Row>().[|TableHint(\"NOLOCK\")|].ToList());")]
 		[TestCase("CompiledQuery.Compile((IDataContext db) => db.GetTable<Row>().AsSqlServer().[|TableHint(\"NOLOCK\")|].ToList());")]
 		[TestCase("CompiledQuery.Compile((IDataContext db) => db.GetTable<Row>().Where(r => r.Id > 0).[|TablesInScopeHint(\"NOLOCK\")|].ToList());")]
