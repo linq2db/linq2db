@@ -126,6 +126,14 @@ jobs:
         dotnet publish Tests/EntityFrameworkCore/Tests.EntityFrameworkCore.EF11.csproj -f net11.0 -c $(test_configuration) -o .build/publish/EFTests/$(test_configuration)/net11.0_x64
         if %errorlevel% neq 0 exit
 
+        REM publish nhibernate tests (net462 + net10.0, x64)
+        REM -a x64 on net462 for the same reason as the suites above: with no RID the exe runs 32-bit. System.Data.SQLite's
+        REM SQLite.Interop.dll is copied into publish by the project's _CopySQLiteInteropToPublish target.
+        dotnet publish Tests/NHibernate/Tests.NHibernate.NH5.csproj -f net462 -c $(test_configuration) -a x64 -o .build/publish/NHTests/$(test_configuration)/net462_x64
+        if %errorlevel% neq 0 exit
+        dotnet publish Tests/NHibernate/Tests.NHibernate.NH5.csproj -f net10.0 -c $(test_configuration) -o .build/publish/NHTests/$(test_configuration)/net10.0_x64
+        if %errorlevel% neq 0 exit
+
         mkdir testing
         if %errorlevel% neq 0 exit
 
@@ -146,6 +154,16 @@ jobs:
                 copy .runsettings testing\%%f\efcore\%%a
                 if %errorlevel% neq 0 exit
             )
+        )
+
+        REM lay out nhibernate tests (net462 + net10.0, x64); rides along in the per-TFM artifacts
+        FOR %%f IN ($(netfx_tfm) net10.0) DO (
+            xcopy /i /s .build\publish\NHTests\$(test_configuration)\%%f_x64 testing\%%f\nhibernate\x64
+            if %errorlevel% neq 0 exit
+            copy DataProviders.json testing\%%f\nhibernate\x64
+            if %errorlevel% neq 0 exit
+            copy .runsettings testing\%%f\nhibernate\x64
+            if %errorlevel% neq 0 exit
         )
 
         xcopy /i Build\$(test_configuration)\configs testing\configs
