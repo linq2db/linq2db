@@ -2128,6 +2128,15 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			if (_buildPurpose is BuildPurpose.Sql)
 			{
+				// A value converted to SQL here is computed by this query, so the outer join does not make it NULL on a missing
+				// row; a column is NULL there by itself.
+				if (node.InnerExpression is not SqlPlaceholderExpression && innerExpression is SqlPlaceholderExpression { Sql: not (SqlFieldBase or SqlColumn) })
+				{
+					var isRowThere = node.NotNullExpressions.Select(SequenceHelper.MakeNotNullCondition).Aggregate(Expression.AndAlso);
+
+					return Visit(Expression.Condition(isRowThere, innerExpression, new DefaultValueExpression(MappingSchema, innerExpression.Type, true)));
+				}
+
 				if (innerExpression is SqlPlaceholderExpression)
 					return innerExpression;
 			}

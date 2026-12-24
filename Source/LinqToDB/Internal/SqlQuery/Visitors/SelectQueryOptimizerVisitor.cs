@@ -27,6 +27,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 		bool              _removeWeakJoins;
 
 		SelectQuery?     _parentSelect;
+		SelectQuery[]    _enclosingQueries = [];
 		SqlSetOperator?  _currentSetOperator;
 		bool             _isExpression;
 		SelectQuery?     _applySelect;
@@ -110,6 +111,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			_rootElement        = rootElement;
 			_dependencies       = dependencies;
 			_parentSelect       = default!;
+			_enclosingQueries   = [];
 			_applySelect        = default!;
 			_applyJoin          = null;
 			_applyDepth         = 0;
@@ -199,6 +201,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			_rootElement        = default!;
 			_dependencies       = default!;
 			_parentSelect       = default!;
+			_enclosingQueries   = [];
 			_applySelect        = default!;
 			_applyJoin          = null;
 			_applyDepth         = 0;
@@ -305,8 +308,10 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 
 			var saveSetOperatorCount  = selectQuery.HasSetOperators ? selectQuery.SetOperators.Count : 0;
 			var saveParent            = _parentSelect;
+			var saveEnclosing         = _enclosingQueries;
 
 			_parentSelect      = selectQuery;
+			_enclosingQueries  = saveParent == null ? [] : [..saveEnclosing, saveParent];
 
 			if (saveParent == null)
 			{
@@ -458,6 +463,8 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 
 				_parentSelect = saveParent;
 			}
+
+			_enclosingQueries = saveEnclosing;
 
 			return newQuery;
 		}
@@ -2870,6 +2877,18 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			{
 				if (subQuery.IsDistinct)
 				{
+					// The APPLY conversion takes the correlated condition out of the APPLY body itself. Folding would leave it in a
+					// DISTINCT query below that body, where the conversion cannot reach it.
+					if (!_providerFlags.IsApplyJoinSupported
+						&& _applyDepth > 0
+						&& _applySelect != parentQuery
+						&& _outerApplySelect != parentQuery
+						&& parentQuery.HasWhere
+						&& QueryHelper.IsDependsOnOuterSources(parentQuery.Where, currentSources: QueryHelper.EnumerateAccessibleSources(parentQuery).ToList()))
+					{
+						return false;
+					}
+
 					// Columns in parent query should match
 					//
 					if (parentQuery.Select.Columns.Count > 0)
@@ -4893,7 +4912,13 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			var queries = QueryHelper.EnumerateAccessibleSources(selectQuery).OfType<SelectQuery>().ToList();
 			foreach (var sq in queries)
 			{
-				var nullabilityContext = NullabilityContext.GetContext(sq);
+				// A joined query can read a source joined before it, and only the enclosing queries tell that its row can be missing.
+				var nullabilityContext = NullabilityContext.NonQuery;
+				foreach (var enclosing in _enclosingQueries)
+					nullabilityContext = nullabilityContext.WithQuery(enclosing);
+
+				nullabilityContext = nullabilityContext.WithQuery(selectQuery).WithQuery(sq);
+
 				foreach (var column in sq.Select.Columns)
 				{
 					var optimized = _expressionOptimizerVisitor.Optimize(_evaluationContext, nullabilityContext, _dataOptions, _mappingSchema, column.Expression, visitQueries: false, reducePredicates: false);
