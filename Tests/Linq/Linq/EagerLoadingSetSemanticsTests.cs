@@ -680,5 +680,89 @@ namespace Tests.Linq
 			Format(result, r => r.K, r => r.Kids)
 				.ShouldBe(AllKeys);
 		}
+
+		// The ON list of a DISTINCT ON defines its rows, not the select list: the values of its rows are read as from
+		// any other subquery, and the association of the entity it keeps still loads.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		public void DistinctOnComputedKeyThenLoadWith([IncludeDataSources(true, TestProvName.AllPostgreSQL, ProviderName.DuckDB)] string context, [ValueSource(nameof(AllStrategies))] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			var query = db.Child
+				.Select(c => new { Child = c, K = (c.ChildID - c.ChildID % 10) / 10 })
+				.OrderBy(x => x.Child.ChildID)
+				.DistinctBy(x => x.K)
+				.LoadWith(x => x.Child.Parent);
+
+			var result = query
+				.ToList()
+				.Select(r => $"{r.K}:{r.Child.ChildID}:{r.Child.Parent?.ParentID}")
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ToArray();
+
+			// An explicit expected side: the loaded Parent is read through a navigation.
+			var expected = Child
+				.GroupBy(c => c.ParentID)
+				.Select(g => g.Min(c => c.ChildID))
+				.Select(id => $"{id / 10}:{id}:{id / 10}")
+				.OrderBy(s => s, StringComparer.Ordinal)
+				.ToArray();
+
+			result.ShouldBe(expected);
+		}
+
+		// The value of a scalar subquery is computed even when the subquery selects a plain column: it is the DISTINCT
+		// column, not a value rebuilt from the column the subquery is correlated by.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		[ThrowsRequiresCorrelatedSubquery]
+		public void DistinctScalarSubqueryMemberThenCollection([DataSources] string context, [ValueSource(nameof(AllStrategies))] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			var query = db.Child
+				.Select(c => new
+				{
+					F = db.Parent
+						.Where(p => p.ParentID == c.ParentID)
+						.Select(p => p.Value1)
+						.FirstOrDefault(),
+				})
+				.Distinct()
+				.Select(x => new
+				{
+					x.F,
+					Kids = db.Parent
+						.Where(p => p.Value1 == x.F)
+						.Select(p => p.ParentID)
+						.OrderBy(id => id)
+						.ToList(),
+				});
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		[ThrowsRequiresCorrelatedSubquery]
+		public void OuterJoinedDistinctScalarSubqueryMember([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from x in db.Child
+					.Select(c => new
+					{
+						F = db.Parent
+							.Where(k => k.ParentID == c.ParentID)
+							.Select(k => k.Value1)
+							.FirstOrDefault(),
+					})
+					.Distinct()
+					.Where(x => x.F == p.Value1)
+					.DefaultIfEmpty()
+				select new { p.ParentID, x!.F };
+
+			AssertQuery(query);
+		}
 	}
 }
