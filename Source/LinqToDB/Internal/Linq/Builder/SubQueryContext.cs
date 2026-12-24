@@ -216,7 +216,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			answer.Visit((owner: this, listed), static (ctx, e) =>
 			{
-				if (e is LambdaExpression)
+				if (e is LambdaExpression or SqlErrorExpression)
 				{
 					return false;
 				}
