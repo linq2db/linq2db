@@ -197,6 +197,8 @@ LinqToDB.Internal.SqlProvider.SqlProviderFlags.IsInsertOutputQuerySupported.get 
 LinqToDB.Internal.SqlProvider.SqlProviderFlags.IsInsertOutputQuerySupported.set -> void
 LinqToDB.Internal.SqlProvider.SqlProviderFlags.IsCorrelatedProjectionInApplySupported.get -> bool
 LinqToDB.Internal.SqlProvider.SqlProviderFlags.IsCorrelatedProjectionInApplySupported.set -> void
+LinqToDB.Internal.SqlProvider.SqlProviderFlags.IsUpdateSetterWithParentReferenceInJoinConditionSupported.get -> bool
+LinqToDB.Internal.SqlProvider.SqlProviderFlags.IsUpdateSetterWithParentReferenceInJoinConditionSupported.set -> void
 LinqToDB.Internal.SqlQuery.QueryElementType.SqlDataModificationTable = 92 -> LinqToDB.Internal.SqlQuery.QueryElementType
 LinqToDB.Internal.SqlQuery.SqlDataModificationTable
 LinqToDB.Internal.SqlQuery.SqlDataModificationTable.Identity.get -> object?

@@ -845,6 +845,15 @@ namespace LinqToDB.Internal.SqlProvider
 		[DataMember(Order = 88), DefaultValue(true)]
 		public bool IsCorrelatedProjectionInApplySupported { get; set; } = true;
 
+		/// <summary>
+		/// Provider supports a join condition that references the updated table in a subquery assigned by <c>UPDATE ... SET</c>:
+		/// <code>UPDATE t SET Field1 = (SELECT s.Field1 FROM s INNER JOIN j ON j.Id = t.Id)</code>
+		/// Has no effect unless <see cref="IsSubqueryWithParentReferenceInJoinConditionSupported"/> is <see langword="false"/>.
+		/// Default: <see langword="false"/>.
+		/// </summary>
+		[DataMember(Order = 89), DefaultValue(false)]
+		public bool IsUpdateSetterWithParentReferenceInJoinConditionSupported { get; set; }
+
 		public bool GetAcceptsTakeAsParameterFlag(SelectQuery selectQuery)
 		{
 			return AcceptsTakeAsParameter || (AcceptsTakeAsParameterIfSkip && selectQuery.Select.SkipValue != null);
@@ -955,6 +964,7 @@ namespace LinqToDB.Internal.SqlProvider
 				^ IsFromRequiredForSubQueryColumn                      .GetHashCode()
 				^ IsInsertOutputQuerySupported                         .GetHashCode()
 				^ IsCorrelatedProjectionInApplySupported               .GetHashCode()
+				^ IsUpdateSetterWithParentReferenceInJoinConditionSupported.GetHashCode()
 				^ CustomFlags.Aggregate(0, (hash, flag) => StringComparer.Ordinal.GetHashCode(flag) ^ hash);
 	}
 
@@ -1047,6 +1057,7 @@ namespace LinqToDB.Internal.SqlProvider
 				&& IsFromRequiredForSubQueryColumn                       == other.IsFromRequiredForSubQueryColumn
 				&& IsInsertOutputQuerySupported                          == other.IsInsertOutputQuerySupported
 				&& IsCorrelatedProjectionInApplySupported                == other.IsCorrelatedProjectionInApplySupported
+				&& IsUpdateSetterWithParentReferenceInJoinConditionSupported == other.IsUpdateSetterWithParentReferenceInJoinConditionSupported
 				&& CustomFlags.SetEquals(other.CustomFlags);
 		}
 		#endregion
