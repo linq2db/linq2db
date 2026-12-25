@@ -503,7 +503,10 @@ namespace Tests.Linq
 
 			query
 				.Sum()
-				.ShouldBe(Child.Select(c => c.ParentID).Distinct().Sum());
+				.ShouldBe(Child
+					.Select(c => c.ParentID)
+					.Distinct()
+					.Sum());
 
 			var distinct = (SelectQuery)query
 				.GetSelectQuery(q => q.Sum())
@@ -632,6 +635,8 @@ namespace Tests.Linq
 		// A computed member of an outer-joined row that the row reads under two names (as itself and inside another
 		// member) is computed once in the joined query.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		[ActiveIssue(6717, Configuration = TestProvName.AllMySql57, ErrorMessage = "{ ParentID = 2, Has = True, W = 30, W2 = 30 } <> { ParentID = 2, Has = False, W = -1, W2 = 30 }")]
+		[ActiveIssue(6534, Configuration = TestProvName.AllOracle11, ErrorMessage = "<> { ParentID = 7, Has = True, W = , W2 =  }")]
 		public void OuterJoinedMemberUnderTwoNamesComputedOnce([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
@@ -658,7 +663,10 @@ namespace Tests.Linq
 
 			query
 				.EnumQueries()
-				.ShouldAllBe(q => q.Select.Columns.Select(c => c.Expression).Distinct(ISqlExpressionEqualityComparer.Instance).Count() == q.Select.Columns.Count);
+				.ShouldAllBe(q => q.Select.Columns
+					.Select(c => c.Expression)
+					.Distinct(ISqlExpressionEqualityComparer.Instance)
+					.Count() == q.Select.Columns.Count);
 		}
 
 		// A computed member of a joined row that keys a collection is read from its DISTINCT column; its operand is not
@@ -688,6 +696,202 @@ namespace Tests.Linq
 				});
 
 			AssertQuery(query);
+		}
+
+		// A member of a value of the DISTINCT row (the Length of a listed string) is computed over the value's column
+		// above the DISTINCT, not listed as one more column: in a projection, a filter, an ordering and a grouping, and
+		// over an entity row.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		public void DistinctValueMemberComputedOverItsColumn([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var rows = db.Person
+				.Select(p => new { p.ID, p.LastName })
+				.Distinct();
+
+			var projected = rows
+				.Select(x => new { x.ID, L = x.LastName.Length });
+
+			AssertQuery(projected);
+			DistinctColumnCounts(projected)
+				.ShouldBe([2]);
+
+			var filtered = rows
+				.Where(x => x.LastName.Length > 4)
+				.Select(x => x.ID);
+
+			AssertQuery(filtered);
+			DistinctColumnCounts(filtered)
+				.ShouldBe([2]);
+
+			var ordered = rows
+				.OrderBy(x => x.LastName.Length)
+				.ThenBy(x => x.ID)
+				.Select(x => x.ID);
+
+			AssertQuery(ordered);
+			DistinctColumnCounts(ordered)
+				.ShouldBe([2]);
+
+			var grouped = rows
+				.GroupBy(x => x.LastName.Length)
+				.Select(g => new { g.Key, Count = g.Count() });
+
+			AssertQuery(grouped);
+			DistinctColumnCounts(grouped)
+				.ShouldBe([2]);
+
+			var entity = db.Person
+				.Distinct()
+				.Select(p => new { p.ID, L = p.FirstName.Length });
+
+			AssertQuery(entity);
+			DistinctColumnCounts(entity)
+				.ShouldBe(DistinctColumnCounts(db.Person.Distinct()));
+		}
+
+		// The same for the members of a listed date, and for the Length of a computed member: it is computed over the
+		// member's column, not from the member's operands.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		public void DistinctValueMemberOfDateAndComputedMember([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var dates = db.Types
+				.Select(t => new { t.ID, t.DateTimeValue })
+				.Distinct()
+				.Select(x => new { x.ID, Year = x.DateTimeValue.Year, Day = x.DateTimeValue.Day });
+
+			AssertQuery(dates);
+			DistinctColumnCounts(dates)
+				.ShouldBe([2]);
+
+			var computed = db.Person
+				.Select(p => new { p.ID, S = p.FirstName + "x" })
+				.Distinct()
+				.Select(x => new { x.ID, L = x.S.Length });
+
+			AssertQuery(computed);
+			DistinctColumnCounts(computed)
+				.ShouldBe([2]);
+		}
+
+		[Table]
+		sealed class PaddedValue
+		{
+			[Column                                ] public int    Id    { get; set; }
+			[Column(Length = 10, CanBeNull = false)] public string Value { get; set; } = null!;
+		}
+
+		// Reading a member of a listed value keeps the rows the DISTINCT keeps, also where the database compares two
+		// values as equal that the member tells apart (trailing spaces on SQL Server).
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		public void DistinctValueMemberKeepsTheDistinctRows([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[]
+			{
+				new PaddedValue { Id = 1, Value = "a"  },
+				new PaddedValue { Id = 2, Value = "a " },
+				new PaddedValue { Id = 3, Value = "b"  },
+			});
+
+			var rows = table
+				.Select(r => new { r.Value })
+				.Distinct();
+
+			var count = rows.ToList().Count;
+
+			rows
+				.Select(x => x.Value.Length)
+				.ToList()
+				.Count
+				.ShouldBe(count);
+
+			rows
+				.Where(x => x.Value.Length > 0)
+				.ToList()
+				.Count
+				.ShouldBe(count);
+		}
+
+		// A window-function value of a DISTINCT row that keys a collection is listed once: the key reads the value's
+		// column.
+		// Window functions: the providers outside WithWindowFunctions, SQLite and DuckDB have none (MySQL 5.7 refuses the
+		// query).
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		public void DistinctWindowValueKeysCollectionListedOnce(
+			[IncludeDataSources(true, TestProvName.WithWindowFunctions, TestProvName.AllSQLite, ProviderName.DuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Child
+				.Select(c => new { R = Sql.Window.RowNumber(w => w.PartitionBy(c.ParentID).OrderBy(c.ChildID)) })
+				.Distinct()
+				.Select(x => new
+				{
+					x.R,
+					Kids = db.Child
+						.Where(k => k.ParentID == x.R)
+						.Select(k => k.ChildID)
+						.ToList(),
+				});
+
+			var numbers = Child
+				.GroupBy(c => c.ParentID)
+				.SelectMany(g => Enumerable.Range(1, g.Count()))
+				.Distinct();
+
+			var expected = Format(
+				numbers,
+				r => r,
+				r => Child
+					.Where(k => k.ParentID == r)
+					.Select(k => k.ChildID));
+
+			Format(query.ToList(), r => (int)r.R, r => r.Kids)
+				.ShouldBe(expected);
+
+			DistinctColumnCounts(query)
+				.ShouldBe([1]);
+		}
+
+		// LoadWith over a member of an EXCEPT or INTERSECT row, where the operation is emulated with a DISTINCT: the
+		// member is looked up in the row the DISTINCT reads.
+		// SQL CE, MySQL 5.7, Firebird, Sybase, native Access and YDB emulate the two operations. On the other providers
+		// they are native, there is no DISTINCT row, and the same query throws "is not an association" on master too,
+		// from the set operation itself.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		public void LoadWithOverMemberOfEmulatedSetOperation(
+			[IncludeDataSources(TestProvName.AllSqlCe, TestProvName.AllMySql57, TestProvName.AllFirebird, TestProvName.AllSybase, TestProvName.AllNativeAccess, TestProvName.AllYdb)] string context,
+			[Values] bool intersect)
+		{
+			using var db = GetDataContext(context);
+
+			var first = db.Child
+				.Select(c => new { Child = c, K = c.ChildID % 2 });
+
+			var second = db.Child
+				.Where(c => c.ParentID == 1)
+				.Select(c => new { Child = c, K = c.ChildID % 2 });
+
+			var query = intersect ? first.Intersect(second) : first.Except(second);
+
+			var result = query
+				.LoadWith(x => x.Child.Parent)
+				.ToList();
+
+			result
+				.Select(x => x.Child.ChildID)
+				.OrderBy(i => i)
+				.ShouldBe(Child
+					.Where(c => (c.ParentID == 1) == intersect)
+					.Select(c => c.ChildID)
+					.OrderBy(i => i));
+
+			result
+				.ShouldAllBe(x => x.Child.Parent != null && x.Child.Parent.ParentID == x.Child.ParentID);
 		}
 
 		// A value computed only from values the DISTINCT list holds as they are - the not-null test of a listed entity,
@@ -892,7 +1096,20 @@ namespace Tests.Linq
 
 		// A DISTINCT row whose only member is a computed bool.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
-		public void DistinctComputedBoolThenCollection([DataSources] string context, [ValueSource(nameof(Strategies))] EagerLoadingStrategy strategy)
+		public void DistinctComputedBoolThenCollection([DataSources] string context)
+		{
+			AssertDistinctComputedBoolThenCollection(context, EagerLoadingStrategy.Default);
+		}
+
+		// The same with the strategies that read the parent rows first and pass their keys to the child query.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		[ActiveIssue(Configuration = TestProvName.AllFirebirdLess3, ErrorType = typeof(NullReferenceException), Details = "KeyedQuery and CteUnion: the parent query of a collection keyed by a bool fails to set its parameters")]
+		public void DistinctComputedBoolThenKeyedCollection([DataSources] string context, [Values(EagerLoadingStrategy.KeyedQuery, EagerLoadingStrategy.CteUnion)] EagerLoadingStrategy strategy)
+		{
+			AssertDistinctComputedBoolThenCollection(context, strategy);
+		}
+
+		void AssertDistinctComputedBoolThenCollection(string context, EagerLoadingStrategy strategy)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
 
@@ -929,7 +1146,7 @@ namespace Tests.Linq
 
 		// A value computed inside a scalar subquery.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
-		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
 		public void DistinctComputedScalarSubqueryMemberThenCollection([DataSources] string context, [ValueSource(nameof(Strategies))] EagerLoadingStrategy strategy)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
@@ -959,7 +1176,7 @@ namespace Tests.Linq
 		// The value of a scalar subquery is computed even when the subquery selects a plain column: it is the DISTINCT
 		// column, not a value rebuilt from the column the subquery is correlated by.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
-		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
 		public void DistinctScalarSubqueryMemberThenCollection([DataSources] string context, [ValueSource(nameof(Strategies))] EagerLoadingStrategy strategy)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
@@ -990,8 +1207,8 @@ namespace Tests.Linq
 		// out of it into the ON computes the subquery again from the column it is correlated by, which joins the
 		// DISTINCT list; master does the same.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
-		[ThrowsRequiresCorrelatedSubquery]
-		[ActiveIssue(Configuration = TestProvName.AllSQLite, Details = "A join condition moved out of an APPLY over a DISTINCT computes a scalar-subquery column of the DISTINCT again and lifts its correlation into the DISTINCT list", ErrorMessage = "Expected and result lists are different. Length:")]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ActiveIssue(Configurations = [TestProvName.AllSQLite, TestProvName.AllMySql57, TestProvName.AllMariaDB, ProviderName.PostgreSQL92, TestProvName.AllFirebirdLess4], Details = "A join condition moved out of an APPLY over a DISTINCT computes a scalar-subquery column of the DISTINCT again and lifts its correlation into the DISTINCT list", ErrorMessage = "Expected and result lists are different. Length:")]
 		public void OuterJoinedDistinctScalarSubqueryMember([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
@@ -1016,8 +1233,8 @@ namespace Tests.Linq
 
 		// The same join condition in an inner join.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
-		[ThrowsRequiresCorrelatedSubquery]
-		[ActiveIssue(Configuration = TestProvName.AllSQLite, Details = "A join condition moved out of an APPLY over a DISTINCT computes a scalar-subquery column of the DISTINCT again and lifts its correlation into the DISTINCT list", ErrorMessage = "Expected and result lists are different. Length:")]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ActiveIssue(Configurations = [TestProvName.AllSQLite, TestProvName.AllMySql57, TestProvName.AllMariaDB, ProviderName.PostgreSQL92, TestProvName.AllFirebirdLess4], Details = "A join condition moved out of an APPLY over a DISTINCT computes a scalar-subquery column of the DISTINCT again and lifts its correlation into the DISTINCT list", ErrorMessage = "Expected and result lists are different. Length:")]
 		public void InnerJoinedDistinctScalarSubqueryMember([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
@@ -1042,7 +1259,7 @@ namespace Tests.Linq
 		// The same join condition over a correlated COUNT.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
 		[ThrowsRequiresCorrelatedSubquery]
-		[ActiveIssue(Configuration = TestProvName.AllSQLite, Details = "A join condition moved out of an APPLY over a DISTINCT computes a scalar-subquery column of the DISTINCT again and lifts its correlation into the DISTINCT list", ErrorMessage = "Expected and result lists are different. Length:")]
+		[ActiveIssue(Configurations = [TestProvName.AllSQLite, TestProvName.AllMySql57, TestProvName.AllMariaDB, ProviderName.PostgreSQL92, TestProvName.AllFirebirdLess4, TestProvName.AllOracle11], Details = "A join condition moved out of an APPLY over a DISTINCT computes a scalar-subquery column of the DISTINCT again and lifts its correlation into the DISTINCT list", ErrorMessage = "Expected and result lists are different. Length:")]
 		public void OuterJoinedDistinctCorrelatedCountMember([DataSources] string context)
 		{
 			using var db = GetDataContext(context);

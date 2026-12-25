@@ -178,6 +178,33 @@ namespace LinqToDB.Internal.Linq.Builder
 			return (context, loadWithInfos);
 		}
 
+		// A DISTINCT stops the traversal at its own row, so a member of that row comes back unchanged; the row is still
+		// its source's row, and the member is looked up there.
+		static Expression TraverseToRowSource(ExpressionBuilder builder, Expression expression)
+		{
+			var projected = builder.BuildTraverseExpression(expression);
+
+			while (ExpressionEqualityComparer.Instance.Equals(projected, expression))
+			{
+				var root = expression;
+
+				while (root is MemberExpression { Expression: { } inner })
+				{
+					root = inner;
+				}
+
+				if (root is not ContextRefExpression { BuildContext: var context } || SequenceHelper.GetRowSource(context) is not { } source)
+				{
+					break;
+				}
+
+				expression = SequenceHelper.CorrectExpression(expression, context, source);
+				projected  = builder.BuildTraverseExpression(expression);
+			}
+
+			return projected;
+		}
+
 		static (ILoadWithContext? context, List<MemberInfo> members) GetAssociations(ExpressionBuilder builder, ILoadWithContext? parentContext, Expression expression, Expression? stopExpression)
 		{
 			ILoadWithContext? context    = parentContext;
@@ -256,7 +283,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 						if (!isAssociation)
 						{
-							var projected = builder.BuildTraverseExpression(expression);
+							var projected = TraverseToRowSource(builder, expression);
 							if (ExpressionEqualityComparer.Instance.Equals(projected, expression))
 								throw new LinqToDBException($"Member '{expression}' is not an association.");
 							expression = projected;

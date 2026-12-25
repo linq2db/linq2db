@@ -103,6 +103,13 @@ namespace LinqToDB.Internal.Linq.Builder
 				&& Builder.BuildSqlExpression(SubQuery, corrected) is SqlPlaceholderExpression sqlValue
 				&& QueryHelper.ContainsAggregationOrWindowFunction(sqlValue.Sql))
 			{
+				// Identified as every other computed value of a DISTINCT row, so that a later reader by its member reads
+				// the same column.
+				if (IsDistinctBoundary)
+				{
+					sqlValue = ReadComputedValue(sqlValue, IdentifyComputedValue(sqlValue, path is ContextRefExpression ? SequenceHelper.CreateRef(this) : path));
+				}
+
 				return Builder.UpdateNesting(this, sqlValue);
 			}
 
@@ -112,7 +119,27 @@ namespace LinqToDB.Internal.Linq.Builder
 			// below would be computed there from its operands.
 			if (IsDistinctBoundary && (flags.IsTraverse() || ((flags.IsRoot() || flags.IsMemberRoot()) && path is MemberExpression)))
 			{
-				return path;
+				// A scalar member is a value of the row, not a root: it is answered as its value (its column) below, so that
+				// whatever the caller builds over it is built over the column.
+				if (flags.IsTraverse() || !MappingSchema.IsScalarType(path.Type))
+				{
+					return path;
+				}
+
+				flags = (flags & ~(ProjectFlags.Root | ProjectFlags.MemberRoot)) | ProjectFlags.SQL;
+			}
+
+			// A member of a value of the DISTINCT row (the Length of a listed string, the Year of a listed date) is computed
+			// over the value's column above the DISTINCT. Built below it, it is one more column of the list, which compares
+			// rows by a value the database may tell apart where the list's own value is equal (trailing spaces on SQL Server).
+			if (IsDistinctBoundary && !IsStructuralRequest(flags) && FindRowValue(path) is { } valuePath)
+			{
+				var value = Builder.BuildSqlExpression(this, valuePath);
+
+				if (value is SqlPlaceholderExpression)
+				{
+					return path.Replace(valuePath, value);
+				}
 			}
 
 			var result = Builder.BuildExpression(SubQuery, corrected);
@@ -195,6 +222,27 @@ namespace LinqToDB.Internal.Linq.Builder
 			result = SequenceHelper.ReplaceContext(result, SubQuery, this);
 
 			return result;
+		}
+
+		// The first scalar member on a member chain over this row, when the chain goes on past it.
+		Expression? FindRowValue(Expression path)
+		{
+			Expression? value = null;
+
+			for (var current = path; current is MemberExpression { Expression: { } inner } member; current = inner)
+			{
+				if (MappingSchema.IsScalarType(member.Type))
+				{
+					value = member;
+				}
+
+				if (inner is ContextRefExpression)
+				{
+					return SequenceHelper.IsSameContext(inner, this) && value != null && !ReferenceEquals(value, path) ? value : null;
+				}
+			}
+
+			return null;
 		}
 
 		static bool IsStructuralRequest(ProjectFlags flags)

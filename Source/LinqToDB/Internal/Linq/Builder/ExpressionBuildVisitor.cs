@@ -1540,12 +1540,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			// Distinct stops the traversal, but its row is still the row it reads
 			while (resolved is ContextRefExpression reference)
 			{
-				var source = reference.BuildContext switch
-				{
-					PassThroughContext passThrough                        => passThrough.Context,
-					SubQueryContext { IsDistinctBoundary: true } distinct => distinct.SubQuery,
-					_                                                     => null,
-				};
+				var source = SequenceHelper.GetRowSource(reference.BuildContext);
 
 				if (source == null)
 					break;
