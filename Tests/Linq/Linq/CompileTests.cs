@@ -113,6 +113,26 @@ namespace Tests.Linq
 				.ShouldBe(Child.Count());
 		}
 
+		// SQLite.MS only: what each provider does with the shift itself is covered by DateTimeAddTimeSpan.
+		[Test]
+		public void CompiledDateShiftedByParameter([IncludeDataSources(true, ProviderName.SQLiteMS)] string context)
+		{
+			var plus  = CompiledQuery.Compile((ITestDataContext db, TimeSpan ts) => db.Types.Select(t => t.DateTimeValue + ts));
+			var minus = CompiledQuery.Compile((ITestDataContext db, TimeSpan ts) => db.Types.Select(t => t.DateTimeValue - ts));
+
+			using var db = GetDataContext(context);
+
+			var ts = TimeSpan.FromDays(1);
+
+			AreEqual(
+				Types.Select(t => t.DateTimeValue + ts),
+				plus(db, ts));
+
+			AreEqual(
+				Types.Select(t => t.DateTimeValue - ts),
+				minus(db, ts));
+		}
+
 		[Test]
 		public void CompiledTest2([DataSources] string context)
 		{

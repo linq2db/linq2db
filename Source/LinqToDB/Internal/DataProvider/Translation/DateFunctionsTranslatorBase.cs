@@ -718,14 +718,17 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			if (amount is UnaryExpression { NodeType: ExpressionType.Convert } lifted && lifted.Type == typeof(TimeSpan?))
 				amount = lifted.Operand;
 
-			if (amount is not BinaryExpression { NodeType: ExpressionType.Subtract } subtraction
-				|| subtraction.Type.ToUnderlying() != typeof(TimeSpan)
-				|| AsDateDifference(subtraction) == null
-				|| !translationContext.CanBeEvaluatedOnClient(subtraction.Left)
-				|| !translationContext.CanBeEvaluatedOnClient(subtraction.Right))
-			{
+			if (amount.Type.ToUnderlying() != typeof(TimeSpan))
 				return false;
-			}
+
+			// A duration the client holds is the same amount as such a difference: it has no unit either, and its tick
+			// count is known.
+			var isClientAmount = amount is BinaryExpression { NodeType: ExpressionType.Subtract } subtraction && AsDateDifference(subtraction) != null
+				? translationContext.CanBeEvaluatedOnClient(subtraction.Left) && translationContext.CanBeEvaluatedOnClient(subtraction.Right)
+				: translationContext.CanBeEvaluatedOnClient(amount);
+
+			if (!isClientAmount)
+				return false;
 
 			if (translationContext.CanBeEvaluatedOnClient(binaryExpression.Left) || !translationContext.ProviderFlags.CanLowerIntervalShift)
 				return true;
@@ -734,7 +737,7 @@ namespace LinqToDB.Internal.DataProvider.Translation
 
 			using (translationContext.UsingColumnDescriptor(null))
 			{
-				ticks = TranslateNoRequiredExpression(translationContext, TicksOf(subtraction), translationFlags, skipIfParameter: false);
+				ticks = TranslateNoRequiredExpression(translationContext, TicksOf(amount), translationFlags, skipIfParameter: false);
 			}
 
 			if (ticks == null)

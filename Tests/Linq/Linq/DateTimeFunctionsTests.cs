@@ -3121,7 +3121,7 @@ namespace Tests.Linq
 			ErrorMessage = "ORA-30087: Adding two datetime values is not allowed",
 			Details = "no-issue: without an interval both operands are datetimes and the server rejects the addition - the same refusal DateTimeOffsetAddTimeSpanNull gets. Type-less because the managed and Devart drivers raise their own.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/pull/2718")]
-		public void DateTimeAddTimeSpanNull([DataSources(ProviderName.SQLiteMS)] string context)
+		public void DateTimeAddTimeSpanNull([DataSources] string context)
 		{
 			DateTimeAddTimeSpanCore(context, null);
 		}
@@ -3170,10 +3170,7 @@ namespace Tests.Linq
 		}
 
 		// SQLite Classic is out: the driver cannot bind a TimeSpan parameter at all (see DateTimeAddTimeSpan).
-		[ActiveIssue(6408, Configuration = ProviderName.SQLiteMS, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[2]{1}but was",
-			Details = "date + captured TimeSpan is rendered as a plain + and the predicate matches every row; measured on SQLite.MS.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6408")]
-		// SQLite.MS: date + TimeSpan renders a plain +, which SQLite coerces to numbers; Classic cannot bind TimeSpan, DuckDB is the control
 		public void DateTimeAddCapturedTimeSpanInComparison([IncludeDataSources(ProviderName.SQLiteMS, TestProvName.AllDuckDB)] string context)
 		{
 			using var db = GetDataContext(context);
