@@ -571,7 +571,7 @@ namespace LinqToDB.Internal.Expressions
 			MethodInfo sampleMethod, Expression argument, bool isKeepFirst,
 			Expression[] partitionBy, (Expression expr, bool descending, Sql.NullsPosition nulls)[] keepOrderBy)
 		{
-			// Sum/Average/Min/Max are non-generic per-type overloads (resolved by argument type); the statistical
+			// Sum/Average/Min/Max resolve to a non-generic per-type overload by argument type; the statistical
 			// aggregates (Variance/StdDev/...) are generic methods closed over the argument type.
 			var method      = sampleMethod.IsGenericMethodDefinition
 				? sampleMethod.MakeGenericMethod(argument.Type)

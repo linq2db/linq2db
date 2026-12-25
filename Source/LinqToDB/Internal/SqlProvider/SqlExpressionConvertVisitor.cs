@@ -2979,7 +2979,7 @@ namespace LinqToDB.Internal.SqlProvider
 		/// The false item of the three-valued fold: the predicate is FALSE, so an UNKNOWN still reaches ELSE NULL. A plain
 		/// <see cref="SqlPredicate.Not"/> would be inverted with C# semantics, which counts NULL as not true.
 		/// </summary>
-		static ISqlPredicate NegateForFold(ISqlPredicate predicate)
+		internal static ISqlPredicate NegateForFold(ISqlPredicate predicate)
 		{
 			return predicate switch
 			{

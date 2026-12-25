@@ -9,7 +9,9 @@ using LinqToDB.Internal.Common;
 using LinqToDB.Internal.DataProvider.Translation;
 using LinqToDB.Internal.Expressions;
 using LinqToDB.Internal.Extensions;
+using LinqToDB.Internal.SqlProvider;
 using LinqToDB.Internal.SqlQuery;
+using LinqToDB.Mapping;
 using LinqToDB.SqlQuery;
 
 namespace LinqToDB.Linq.Translation
@@ -28,6 +30,10 @@ namespace LinqToDB.Linq.Translation
 		// Narrower than the flag above: the provider has FIRST_VALUE/LAST_VALUE, but cannot apply them to a boolean
 		// value (Informix resolves the frame comparison to a lessthanorequal routine that has no boolean overload).
 		protected virtual bool IsFirstLastValueBooleanSupported => true;
+		// MIN/MAX over a boolean is rejected by most databases (MAX(bit), max(boolean)), so the flag is folded into 1/0,
+		// as the ordinary aggregate does (AggregateFunctionsMemberTranslatorBase.IsMinMaxOverBooleanSupported).
+		// A bool column stored as something other than a boolean is folded even when this is true.
+		protected virtual bool IsMinMaxOverBooleanSupported     => false;
 		protected virtual bool IsPercentileContSupported        => true;
 		protected virtual bool IsPercentileDiscSupported           => true;
 		// PERCENTILE_DISC selects a stored value rather than interpolating, so a boolean sort key is meaningful
@@ -181,6 +187,7 @@ namespace LinqToDB.Linq.Translation
 			Registration.RegisterMethod(() => Sql.Window.Min((short?)1,     f => f.OrderBy(1)), TranslateMin);
 			Registration.RegisterMethod(() => Sql.Window.Min((byte)1,       f => f.OrderBy(1)), TranslateMin);
 			Registration.RegisterMethod(() => Sql.Window.Min((byte?)1,      f => f.OrderBy(1)), TranslateMin);
+			Registration.RegisterMethod(() => Sql.Window.Min("", f => f.OrderBy(1)), TranslateMin, isGenericTypeMatch: true);
 		}
 
 		void RegisterMax()
@@ -199,6 +206,7 @@ namespace LinqToDB.Linq.Translation
 			Registration.RegisterMethod(() => Sql.Window.Max((short?)1,     f => f.OrderBy(1)), TranslateMax);
 			Registration.RegisterMethod(() => Sql.Window.Max((byte)1,       f => f.OrderBy(1)), TranslateMax);
 			Registration.RegisterMethod(() => Sql.Window.Max((byte?)1,      f => f.OrderBy(1)), TranslateMax);
+			Registration.RegisterMethod(() => Sql.Window.Max("", f => f.OrderBy(1)), TranslateMax, isGenericTypeMatch: true);
 		}
 
 		void RegisterStatistical()
@@ -1403,16 +1411,123 @@ namespace LinqToDB.Linq.Translation
 
 		public virtual Expression? TranslateMin(ITranslationContext translationContext, MethodCallExpression methodCall, TranslationFlags translationFlags)
 		{
-			var dbDataType = translationContext.ExpressionFactory.GetDbDataType(methodCall.Type);
-
-			return TranslateWindowFunction(translationContext, methodCall, 1, 2, dbDataType, "MIN");
+			return TranslateMinMax(translationContext, methodCall, "MIN");
 		}
 
 		public virtual Expression? TranslateMax(ITranslationContext translationContext, MethodCallExpression methodCall, TranslationFlags translationFlags)
 		{
-			var dbDataType = translationContext.ExpressionFactory.GetDbDataType(methodCall.Type);
+			return TranslateMinMax(translationContext, methodCall, "MAX");
+		}
 
-			return TranslateWindowFunction(translationContext, methodCall, 1, 2, dbDataType, "MAX");
+		Expression TranslateMinMax(ITranslationContext translationContext, MethodCallExpression methodCall, string functionName)
+		{
+			var factory    = translationContext.ExpressionFactory;
+			var dbDataType = factory.GetDbDataType(methodCall.Type);
+
+			if (methodCall.Type.ToUnderlying() != typeof(bool) || IsMinMaxOverBooleanSupported && !IsConvertedBoolean(translationContext, methodCall.Arguments[1]))
+				return TranslateWindowFunction(translationContext, methodCall, 1, 2, dbDataType, functionName);
+
+			// Fold the flag into 1/0 and type the function as int, as the ordinary aggregate does. NULL stays NULL (a bool?,
+			// or a bool column of an unmatched outer-joined row), so the function skips it and a partition of NULLs still
+			// answers NULL. Done before the FILTER emulation, which wraps the folded value and keeps NULL for the
+			// filtered-out rows.
+			var isNullable = methodCall.Type.IsNullableType;
+			var intType    = factory.GetDbDataType(isNullable ? typeof(int?) : typeof(int));
+
+			return TranslateWindowFunction(translationContext, methodCall, 1, 2, intType, functionName,
+				adjustArguments: (arguments, _) =>
+				{
+					var argument  = arguments[0].Expression;
+					var predicate = argument as ISqlPredicate ?? ConvertedIsTrue(translationContext, argument) ?? new SqlPredicate.Expr(argument);
+					var folded    = factory.Condition(predicate, factory.Value(intType, 1), factory.Value(intType, 0));
+
+					if (argument is not ISqlPredicate argumentPredicate)
+					{
+						// a CTE field counts as NOT NULL even when an outer join inside the CTE makes it NULL
+						var isNull = factory.IsNull(IsCteField(argument) ? SqlNullabilityExpression.ApplyNullability(argument, true) : argument);
+
+						folded = factory.Condition(isNull, factory.Null(intType), folded);
+					}
+					// A condition is not a value everywhere (SQL Server, Oracle before 23, Informix), so it can't be tested with
+					// IS NULL. One that is UNKNOWN in SQL but never NULL in C# (a LikeClr comparison) keeps the two-valued fold.
+					else if (isNullable && !IsUnknownErased(translationContext, argumentPredicate))
+						folded = new SqlCaseExpression(
+							intType,
+							[
+								new(argumentPredicate, factory.Value(intType, 1)),
+								new(SqlExpressionConvertVisitor.NegateForFold(argumentPredicate), factory.Value(intType, 0)),
+							],
+							factory.Null(intType));
+
+					arguments[0] = new SqlFunctionArgument(folded, arguments[0].Modifier);
+				},
+				// The result is turned back into a boolean value in SQL, not by the reader: it can be used as a predicate
+				// in an outer query, and NULL (bool? over NULLs; no rows in the frame or after FILTER) needs no
+				// int to boolean conversion of NULL in the reader. For bool, NULL reads as false, the default value.
+				transform: f =>
+				{
+					var isTrue     = factory.Equal(f, factory.Value(intType, 1));
+					var trueValue  = factory.Value(dbDataType, true);
+					var falseValue = factory.Value(dbDataType, false);
+
+					if (!isNullable)
+						return factory.Condition(isTrue, trueValue, falseValue);
+
+					// NULL is what is neither 1 nor 0, even over a NOT NULL argument (no rows may reach the function). It is not
+					// tested with IS NULL: MySQL answers true for MAX(...) OVER (...) IS NULL over a single row, whatever the value.
+					return new SqlCaseExpression(
+						dbDataType,
+						[
+							new(isTrue, trueValue),
+							new(factory.Equal(f, factory.Value(intType, 0)), falseValue),
+						],
+						factory.Null(dbDataType));
+				});
+		}
+
+		static bool IsCteField(ISqlExpression expression)
+		{
+			while (expression is SqlColumn column)
+				expression = column.Expression;
+
+			return expression is SqlCteTableField;
+		}
+
+		static bool IsUnknownErased(ITranslationContext translationContext, ISqlPredicate predicate)
+		{
+			var nullability = NullabilityContext.GetContext(translationContext.CurrentSelectQuery);
+
+			return predicate.CanBeUnknown(nullability, withoutUnknownErased: true)
+				&& !predicate.CanBeUnknown(nullability, withoutUnknownErased: false);
+		}
+
+		// MIN/MAX over the raw column compares the stored values, whose order need not be false < true ('J' < 'N').
+		static bool IsConvertedBoolean(ITranslationContext translationContext, Expression argument)
+		{
+			return translationContext.Translate(argument) is SqlPlaceholderExpression placeholder
+				&& QueryHelper.GetColumnDescriptor(placeholder.Sql) is { } descriptor
+				&& !IsStoredAsBoolean(descriptor);
+		}
+
+		static bool IsStoredAsBoolean(ColumnDescriptor descriptor)
+			=> descriptor.ValueConverter == null && descriptor.GetDbDataType(true).DataType is DataType.Boolean;
+
+		// A bool column stored as something other than a boolean ('Y'/'N' through a value converter, or a Char column with
+		// mapping-schema conversions) is compared with the true and false values written in the column's terms, as
+		// ExpressionBuildVisitor.ConvertExpressionToPredicate does, rather than used as a bare predicate.
+		static ISqlPredicate? ConvertedIsTrue(ITranslationContext translationContext, ISqlExpression argument)
+		{
+			var descriptor = QueryHelper.GetColumnDescriptor(argument);
+			if (descriptor == null || IsStoredAsBoolean(descriptor))
+				return null;
+
+			using var descriptorScope = translationContext.UsingColumnDescriptor(descriptor);
+
+			if (translationContext.Translate(ExpressionInstances.True)  is not SqlPlaceholderExpression trueValue
+			 || translationContext.Translate(ExpressionInstances.False) is not SqlPlaceholderExpression falseValue)
+				return null;
+
+			return new SqlPredicate.IsTrue(argument, trueValue.Sql, falseValue.Sql, null, false);
 		}
 
 		// Sample standard deviation. STDDEV on Oracle/DuckDB/PostgreSQL; STDEV on SQL Server / Sybase. Override per provider.
