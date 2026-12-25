@@ -28,9 +28,24 @@ namespace Tests.Infrastructure
 		{
 			var table = new SqlTable(new MappingSchema().GetEntityDescriptor(typeof(ChainRow)));
 
-			ISqlExpression sum = parameterRoot
-				? new SqlParameter(new DbDataType(typeof(int)), "p", 1)
-				: table.FindFieldByMemberName(nameof(ChainRow.Id))!;
+			ISqlExpression sum;
+
+			if (parameterRoot)
+			{
+				var parameter = new SqlParameter(new DbDataType(typeof(int)), "p", 1);
+
+				// A parameter of a query takes its value from the query's arguments on every execution, so it carries an
+				// accessor. One without an accessor holds a fixed value, which an evaluation without parameter values reads.
+				typeof(SqlParameter)
+					.GetProperty(nameof(SqlParameter.AccessorId))!
+					.SetValue(parameter, 0);
+
+				sum = parameter;
+			}
+			else
+			{
+				sum = table.FindFieldByMemberName(nameof(ChainRow.Id))!;
+			}
 
 			for (var i = 0; i < depth; i++)
 				sum = new SqlBinaryExpression(typeof(int), sum, "+", new SqlValue(1), Precedence.Additive);
