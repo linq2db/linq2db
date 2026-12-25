@@ -51,6 +51,9 @@ namespace Tests.Linq
 			new Amounts { Id = 2, Usd = 30m,   Eur = 40m    },
 		];
 
+		// Rounded, because Sybase.Managed reads a fraction inexactly on .NET 11 (#6593).
+		static decimal Fraction(object? cell) => Math.Round(cell.ShouldBeOfType<decimal>(), 10);
+
 		[Test]
 		public void ProjectsRuntimeColumnSetIntoStore([DataSources] string context)
 		{
@@ -72,8 +75,10 @@ namespace Tests.Linq
 
 			result[0].Id.ShouldBe(1);
 			result[0].Values.ShouldNotBeNull();
-			result[0].Values!["Usd"].ShouldBe(10.5m);
-			result[0].Values!["Eur"].ShouldBe(20.25m);
+			Fraction(result[0].Values!["Usd"])
+				.ShouldBe(10.5m);
+			Fraction(result[0].Values!["Eur"])
+				.ShouldBe(20.25m);
 
 			result[1].Id.ShouldBe(2);
 			result[1].Values!["Usd"].ShouldBe(30m);
@@ -203,7 +208,8 @@ namespace Tests.Linq
 				.OrderBy(r => r.Id)
 				.ToList();
 
-			rows[0].Values!["Usd"].ShouldBe(10.5m);
+			Fraction(rows[0].Values!["Usd"])
+				.ShouldBe(10.5m);
 			rows[0].Values!["Eur"].ShouldBe(0m);
 			rows[1].Values!["Usd"].ShouldBe(0m);
 			rows[1].Values!["Eur"].ShouldBe(40m);
@@ -225,7 +231,8 @@ namespace Tests.Linq
 				.OrderBy(r => r.Id)
 				.ToList();
 
-			rows[0].Values!["1"].ShouldBe(10.5m);
+			Fraction(rows[0].Values!["1"])
+				.ShouldBe(10.5m);
 			rows[0].Values!["2"].ShouldBeNull();
 			rows[1].Values!["1"].ShouldBeNull();
 			rows[1].Values!["2"].ShouldBe(60m);
@@ -251,7 +258,8 @@ namespace Tests.Linq
 				.OrderBy(r => r.Id)
 				.ToList();
 
-			rows[0].Values!["A"].ShouldBe(10.5m);
+			Fraction(rows[0].Values!["A"])
+				.ShouldBe(10.5m);
 			rows[1].Values!["A"].ShouldBe(2);
 		}
 
@@ -271,7 +279,8 @@ namespace Tests.Linq
 				.OrderBy(r => r.Id)
 				.ToList();
 
-			rows[0].Values!["A"].ShouldBe(10.5m);
+			Fraction(rows[0].Values!["A"])
+				.ShouldBe(10.5m);
 			rows[1].Values!["A"].ShouldBeNull();
 		}
 
@@ -292,7 +301,8 @@ namespace Tests.Linq
 				.ToList();
 
 			rows.Count.ShouldBe(2);
-			rows[0].Values!["A"].ShouldBe(10.5m);
+			Fraction(rows[0].Values!["A"])
+				.ShouldBe(10.5m);
 			rows[1].Values!["A"].ShouldBeNull();
 		}
 
@@ -1291,7 +1301,7 @@ namespace Tests.Linq
 			correlated
 				.ToArray()
 				.OrderBy(r => r.Id)
-				.Select(r => (r.Id, r.Eur))
+				.Select(r => (r.Id, Fraction(r.Eur)))
 				.ShouldBe(new (int, decimal)[] { (1, 20.25m), (2, 40m) });
 		}
 
@@ -1315,8 +1325,10 @@ namespace Tests.Linq
 				.OrderBy(r => r.Id)
 				.ToList();
 
-			result[0].Values!["U's \"[D]\""].ShouldBe(10.5m);
-			result[0].Values!["Us D"].ShouldBe(20.25m);
+			Fraction(result[0].Values!["U's \"[D]\""])
+				.ShouldBe(10.5m);
+			Fraction(result[0].Values!["Us D"])
+				.ShouldBe(20.25m);
 			result[1].Values!["U's \"[D]\""].ShouldBe(30m);
 			result[1].Values!["Us D"].ShouldBe(40m);
 		}
@@ -1626,7 +1638,8 @@ namespace Tests.Linq
 				.OrderBy(k => k, StringComparer.Ordinal)
 				.ShouldBe(new[] { "Currency1Amount", "Currency2Amount" });
 
-			rows[0].Amounts!["Currency1Amount"].ShouldBe(10.5m);
+			Fraction(rows[0].Amounts!["Currency1Amount"])
+				.ShouldBe(10.5m);
 			rows[0].Amounts!["Currency2Amount"].ShouldBeNull();
 			rows[1].Amounts!["Currency2Amount"].ShouldBe(20m);
 		}
