@@ -461,9 +461,11 @@ namespace LinqToDB.Analyzers.CodeFixes
 		// - a local or a by-value parameter it is stored in is followed to each of its reads (FollowVariable);
 		// - an argument of linq2db or of a System.Linq query operator goes on as the call's result wherever that can be the
 		//   same object (another hint, AsSqlServer(), Enumerable's Where(), Concat() with an empty side), and ends where it
-		//   cannot (ToList(), Count(), First() of a user type, a Queryable operator but AsQueryable() on it); see HandsBack;
-		// - it ends where it is discarded (a call that is a statement of its own, `_ = ...`), enumerated, or has an
-		//   instance method called whose result cannot be it (ToString()).
+		//   cannot (ToList(), Count(), First(), a Queryable operator but AsQueryable() on it); see HandsBack;
+		// - a method of an interface, of object or of linq2db called on it goes on as the call's result where that can be
+		//   the same object, and ends where it cannot (ToString()); a linq2db property of a value type or string read on it
+		//   ends;
+		// - it ends where it is discarded (a call that is a statement of its own, `_ = ...`) or enumerated.
 		// Every other use counts as a rename, under any type: an object or IQueryable<T> can be cast back to a table, so
 		// a value that goes on into an array, a tuple, `?:`, a return, a lambda or code outside linq2db holds the rewrite
 		// back. linq2db itself never casts a query it is given back to a table.
@@ -543,11 +545,23 @@ namespace LinqToDB.Analyzers.CodeFixes
 						}
 
 						break;
-					// A member of an extension block gets its receiver as the instance, but it is code outside linq2db.
-					case IInvocationOperation call when call.Instance == value && call.TargetMethod.ContainingType is not { IsExtension: true }:
+					case IInvocationOperation call when call.Instance == value:
+						// Only a method of an interface, of object or of linq2db is known. A member of an extension block also
+						// gets its receiver as the instance, but it is other code.
+						if (call.TargetMethod.ContainingType is { IsExtension: true }
+							|| !(call.TargetMethod.ContainingType is { TypeKind: TypeKind.Interface } or { SpecialType: SpecialType.System_Object }
+								|| SymbolEqualityComparer.Default.Equals(call.TargetMethod.ContainingAssembly, linqToDB)))
+							return true;
+
 						if (MayBeSameObject(call.TargetMethod.ReturnType, linqToDB))
 							pending.Push(call);
 
+						break;
+					// A linq2db property of a value type or string (ITable<T>.TableName, QuerySql.Sql) is not the table.
+					case IPropertyReferenceOperation property when property.Instance == value
+						&& property.Property.ContainingType is not { IsExtension: true }
+						&& SymbolEqualityComparer.Default.Equals(property.Property.ContainingAssembly, linqToDB)
+						&& property.Type is { IsValueType: true } or { SpecialType: SpecialType.System_String }:
 						break;
 					case IExpressionStatementOperation:
 					case IForEachLoopOperation:
@@ -673,6 +687,10 @@ namespace LinqToDB.Analyzers.CodeFixes
 					&& !string.Equals(definition.Name, AsQueryableName, StringComparison.Ordinal))
 					return false;
 
+				// An operator that returns an element (First(), also in a generic method) returns no sequence it gets.
+				if (definition.OriginalDefinition.ReturnType is ITypeParameterSymbol)
+					return false;
+
 				return MayBeSameObject(method.ReturnType, linqToDB);
 			}
 
@@ -695,13 +713,19 @@ namespace LinqToDB.Analyzers.CodeFixes
 
 		// Whether a read ends before the hint call returns, in the one run of the member that holds both, so that it cannot
 		// see the hinted value nor anything made from it: neither is in a lambda, a local function or a query (code that runs
-		// at other times), no loop holds both, and the member has no `goto`. Elsewhere C# runs a member's code in source
-		// order: operands, arguments (also named ones) and initializers left to right.
+		// at other times), no loop holds both, the hint is in no `when` clause or exception filter, and the member has no
+		// `goto`. Elsewhere C# runs a member's code in source order: operands, arguments (also named ones) and initializers
+		// left to right.
 		// `if (name != null) t = t.TableName(name); t = t.TableHint("NOLOCK");` and `t = t.TableName(name).TableHint("NOLOCK");`
 		// rename the table before the hint.
 		static bool RunsBefore(SyntaxNode read, SyntaxNode hint)
 		{
 			if (read.Span.End > hint.Span.End || IsDeferred(read) || IsDeferred(hint))
+				return false;
+
+			// A `when` clause runs before a `default:` section above it, an exception filter before an inner `finally`
+			// above it.
+			if (hint.Ancestors().Any(ancestor => ancestor is WhenClauseSyntax or CatchFilterClauseSyntax))
 				return false;
 
 			if (hint.Ancestors().Any(ancestor => ancestor is ForStatementSyntax or CommonForEachStatementSyntax or WhileStatementSyntax or DoStatementSyntax && ancestor.Span.Contains(read.Span)))
