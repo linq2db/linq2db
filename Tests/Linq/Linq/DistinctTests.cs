@@ -2753,7 +2753,8 @@ namespace Tests.Linq
 
 			var computed = db.LastQuery!;
 
-			DistinctColumns(computed).ShouldNotContain(",", customMessage: computed);
+			DistinctColumns(computed)
+				.ShouldNotContain(",", customMessage: computed);
 
 			db.Parent
 				.Select(p => new { p.ParentID, N = Twice(p.ParentID + 1) })
@@ -2763,7 +2764,8 @@ namespace Tests.Linq
 
 			var clientValue = db.LastQuery!;
 
-			DistinctColumns(clientValue).ShouldNotContain(",", customMessage: clientValue);
+			DistinctColumns(clientValue)
+				.ShouldNotContain(",", customMessage: clientValue);
 
 			// A column computed from a column the DISTINCT does not select tells rows apart.
 			db.Child
@@ -2778,7 +2780,8 @@ namespace Tests.Linq
 
 			var outside = db.LastQuery!;
 
-			DistinctColumns(outside).ShouldContain(",", customMessage: outside);
+			DistinctColumns(outside)
+				.ShouldContain(",", customMessage: outside);
 
 			// Two strings can be equal for the DISTINCT and differ for what is computed from them.
 			db.Person
@@ -2793,7 +2796,125 @@ namespace Tests.Linq
 
 			var overString = db.LastQuery!;
 
-			DistinctColumns(overString).ShouldContain(",", customMessage: overString);
+			DistinctColumns(overString)
+				.ShouldContain(",", customMessage: overString);
+		}
+
+		// A column the query makes equal to another column of the DISTINCT has one value for each distinct row too.
+		[Test]
+		public void DistinctCountLeavesOutEqualColumn([DataSources(false)] string context)
+		{
+			using var db = GetDataConnection(context);
+
+			var joined =
+				from c in db.Child
+				join p in db.Parent on c.ParentID equals p.ParentID
+				select new { c.ParentID, ID = p.ParentID };
+
+			joined
+				.Distinct()
+				.Count()
+				.ShouldBe(
+					Child
+						.Where(c => Parent.Any(p => p.ParentID == c.ParentID))
+						.Select(c => c.ParentID)
+						.Distinct()
+						.Count());
+
+			var inner = db.LastQuery!;
+
+			DistinctColumns(inner)
+				.ShouldNotContain(",", customMessage: inner);
+
+			var leftJoined =
+				from c in db.Child
+				from p in db.Parent.Where(p => p.ParentID == c.ParentID).DefaultIfEmpty()
+				select new { c.ParentID, ID = (int?)p.ParentID };
+
+			leftJoined
+				.Distinct()
+				.Count()
+				.ShouldBe(
+					Child
+						.Select(c => c.ParentID)
+						.Distinct()
+						.Count());
+
+			var left = db.LastQuery!;
+
+			DistinctColumns(left)
+				.ShouldNotContain(",", customMessage: left);
+
+			// Whether the join finds a row is decided here by a column the DISTINCT does not select.
+			var filtered =
+				from c in db.Child
+				from p in db.Parent.Where(p => p.ParentID == c.ParentID && c.ChildID > p.ParentID + 10).DefaultIfEmpty()
+				select new { c.ParentID, ID = (int?)p.ParentID };
+
+			filtered
+				.Distinct()
+				.Count()
+				.ShouldBe(
+					(
+						from c in Child
+						from p in Parent.Where(p => p.ParentID == c.ParentID && c.ChildID > p.ParentID + 10).DefaultIfEmpty()
+						select new { c.ParentID, ID = p == null ? (int?)null : p.ParentID }
+					)
+					.Distinct()
+					.Count());
+
+			var outside = db.LastQuery!;
+
+			DistinctColumns(outside)
+				.ShouldContain(",", customMessage: outside);
+		}
+
+		// A count reads no row, so what only a client-side value reads is not selected.
+		[Test]
+		public void DistinctCountOfClientValueOverNavigationLoad([DataSources(false)] string context)
+		{
+			using var db = GetDataConnection(context);
+
+			db.Child
+				.Select(c => new { c.ParentID, N = CountParity(c.Parent!.Children) })
+				.Distinct()
+				.Count()
+				.ShouldBe(
+					Child
+						.Select(c => c.ParentID)
+						.Distinct()
+						.Count());
+
+			var sql = db.LastQuery!;
+
+			DistinctColumns(sql)
+				.ShouldNotContain(",", customMessage: sql);
+			sql.ShouldNotContain("JOIN", customMessage: sql);
+		}
+
+		[Test]
+		public void DistinctCountOfClientValueOverJoinedLoad([DataSources(false)] string context)
+		{
+			using var db = GetDataConnection(context);
+
+			var query =
+				from c in db.Child
+				join p in db.Parent on c.ParentID equals p.ParentID
+				select new { c.ParentID, N = CountParity(p.Children) };
+
+			query
+				.Distinct()
+				.Count()
+				.ShouldBe(
+					Child
+						.Select(c => c.ParentID)
+						.Distinct()
+						.Count());
+
+			var sql = db.LastQuery!;
+
+			DistinctColumns(sql)
+				.ShouldNotContain(",", customMessage: sql);
 		}
 
 		[Test]

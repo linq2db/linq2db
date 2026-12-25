@@ -151,18 +151,22 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			{
 				if (_inExpression || selectQuery.Select.IsDistinct || (selectQuery.HasSetOperators && HasNonUnionAllSetOperators(selectQuery)))
 				{
-					// A column computed from the other columns of a DISTINCT has one value for each distinct row, so it is
-					// left to those that read it.
-					var canSkipComputed = !_inExpression
+					// A column that the other columns of a DISTINCT decide has one value for each distinct row, so it is left
+					// to those that read it.
+					var decided = !_inExpression
 						&& selectQuery.Select.IsDistinct
 						&& !selectQuery.Select.IsDistinctOn
 						&& !selectQuery.HasSetOperators
-						&& selectQuery.OrderBy.IsEmpty;
+						&& selectQuery.OrderBy.IsEmpty
+						&& selectQuery.GroupBy.IsEmpty
+						&& selectQuery.Select.Columns.Count > 1
+							? FindDecidedColumns(selectQuery)
+							: null;
 
 					// Collect columns when query is used in expression context or has non-UNION-ALL set operators
 					foreach (var column in selectQuery.Select.Columns)
 					{
-						if (canSkipComputed && IsComputedFromColumns(selectQuery, column))
+						if (decided?.Contains(column) == true)
 							continue;
 
 						MarkColumnUsed(column);
@@ -393,12 +397,80 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			       && _currentUpdateQuery != selectQuery;
 		}
 
-		// Whether the column is an expression over what the other columns of the query select as it is.
-		bool IsComputedFromColumns(SelectQuery selectQuery, SqlColumn column)
+		// The columns of a DISTINCT query that its other columns decide: a column the query makes equal to one of them, and
+		// an expression over what they select. Taken in order, so that of two equal columns one stays.
+		HashSet<SqlColumn>? FindDecidedColumns(SelectQuery selectQuery)
+		{
+			var equalities = new List<(ISqlExpression Left, ISqlExpression Right)>();
+			var outerJoins = new List<(SqlJoinedTable Join, HashSet<ISqlTableSource> Inside, List<(ISqlExpression Inside, ISqlExpression Outside)> Equalities)>();
+
+			CollectEqualities(selectQuery.Where.SearchCondition, null, equalities, null);
+
+			foreach (var table in selectQuery.From.Tables)
+			{
+				foreach (var join in table.Joins)
+				{
+					// What a nested join, a right or a full join leaves equal is not followed.
+					if (join.Table.Joins.Count > 0 || join.JoinType is JoinType.Right or JoinType.Full or JoinType.RightApply or JoinType.FullApply)
+						return null;
+
+					if (join.JoinType == JoinType.Inner)
+					{
+						CollectEqualities(join.Condition, null, equalities, null);
+					}
+					else if (join.JoinType == JoinType.Left)
+					{
+						var inside       = new HashSet<ISqlTableSource>(QueryHelper.EnumerateAccessibleSources(join.Table));
+						var ofOuterJoin  = new List<(ISqlExpression Inside, ISqlExpression Outside)>();
+
+						CollectEqualities(join.Condition, inside, equalities, ofOuterJoin);
+
+						outerJoins.Add((join, inside, ofOuterJoin));
+					}
+				}
+			}
+
+			if (equalities.Count == 0 && outerJoins.Count == 0 && selectQuery.Select.Columns.TrueForAll(static c => QueryHelper.UnwrapNullablity(c.Expression) is SqlColumn or SqlFieldBase))
+				return null;
+
+			HashSet<SqlColumn>? decided = null;
+
+			var held = new HashSet<ISqlExpression>(Utils.ObjectReferenceEqualityComparer<ISqlExpression>.Default);
+
+			foreach (var column in selectQuery.Select.Columns)
+			{
+				held.Clear();
+
+				foreach (var other in selectQuery.Select.Columns)
+				{
+					if (!ReferenceEquals(other, column)
+						&& decided?.Contains(other) != true
+						&& QueryHelper.UnwrapNullablity(other.Expression) is var selected and (SqlColumn or SqlFieldBase))
+					{
+						held.Add(selected);
+					}
+				}
+
+				if (held.Count == 0)
+					continue;
+
+				AddEqual(held, equalities, outerJoins);
+
+				if (IsDecided(column, held))
+					(decided ??= new(Utils.ObjectReferenceEqualityComparer<SqlColumn>.Default)).Add(column);
+			}
+
+			return decided;
+		}
+
+		bool IsDecided(SqlColumn column, HashSet<ISqlExpression> held)
 		{
 			var expression = QueryHelper.UnwrapNullablity(column.Expression);
 
-			if (expression is SqlColumn or SqlFieldBase || QueryHelper.ContainsAggregationOrWindowFunction(expression))
+			if (expression is SqlColumn or SqlFieldBase)
+				return held.Contains(expression);
+
+			if (QueryHelper.ContainsAggregationOrWindowFunction(expression))
 				return false;
 
 			var readsColumn = false;
@@ -415,16 +487,8 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 					{
 						readsColumn = true;
 
-						if (!IsEqualOnlyToItself(QueryHelper.GetDbDataType((ISqlExpression)e, _mappingSchema).SystemType))
-							return true;
-
-						foreach (var other in selectQuery.Select.Columns)
-						{
-							if (!ReferenceEquals(other, column) && ReferenceEquals(QueryHelper.UnwrapNullablity(other.Expression), e))
-								return false;
-						}
-
-						return true;
+						return !held.Contains((ISqlExpression)e)
+							|| !IsEqualOnlyToItself(QueryHelper.GetDbDataType((ISqlExpression)e, _mappingSchema).SystemType);
 					}
 
 					default:
@@ -433,6 +497,99 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			});
 
 			return outside == null && readsColumn;
+		}
+
+		// Where a left join finds no row, its column is NULL whatever the other one is. So it is decided by the other one
+		// only where whether the join finds a row is, and never the other way round.
+		static void AddEqual(
+			HashSet<ISqlExpression>                                                                                                              held,
+			List<(ISqlExpression Left, ISqlExpression Right)>                                                                                    equalities,
+			List<(SqlJoinedTable Join, HashSet<ISqlTableSource> Inside, List<(ISqlExpression Inside, ISqlExpression Outside)> Equalities)> outerJoins)
+		{
+			bool added;
+
+			do
+			{
+				added = false;
+
+				foreach (var (left, right) in equalities)
+				{
+					if (held.Contains(left))
+						added |= held.Add(right);
+					else if (held.Contains(right))
+						added |= held.Add(left);
+				}
+
+				foreach (var (join, inside, ofOuterJoin) in outerJoins)
+				{
+					if (!ofOuterJoin.Exists(e => held.Contains(e.Outside) && !held.Contains(e.Inside)))
+						continue;
+
+					var unheld = join.Condition.Find(e => e is SqlColumn or SqlFieldBase
+						&& !held.Contains((ISqlExpression)e)
+						&& (GetSource((ISqlExpression)e) is not { } source || !inside.Contains(source)));
+
+					if (unheld != null)
+						continue;
+
+					foreach (var (insideColumn, outsideColumn) in ofOuterJoin)
+					{
+						if (held.Contains(outsideColumn))
+							added |= held.Add(insideColumn);
+					}
+				}
+			}
+			while (added);
+		}
+
+		static void CollectEqualities(
+			SqlSearchCondition                                      condition,
+			HashSet<ISqlTableSource>?                               inside,
+			List<(ISqlExpression Left, ISqlExpression Right)>       equalities,
+			List<(ISqlExpression Inside, ISqlExpression Outside)>? ofOuterJoin)
+		{
+			if (condition.IsOr)
+				return;
+
+			foreach (var predicate in condition.Predicates)
+			{
+				if (predicate is SqlSearchCondition nested)
+				{
+					CollectEqualities(nested, inside, equalities, ofOuterJoin);
+					continue;
+				}
+
+				if (predicate is not SqlPredicate.ExprExpr { Operator: SqlPredicate.Operator.Equal } equal)
+					continue;
+
+				var left  = QueryHelper.UnwrapNullablity(equal.Expr1);
+				var right = QueryHelper.UnwrapNullablity(equal.Expr2);
+
+				if (left is not (SqlColumn or SqlFieldBase) || right is not (SqlColumn or SqlFieldBase))
+					continue;
+
+				var isLeftInside  = inside == null || (GetSource(left)  is { } leftSource  && inside.Contains(leftSource));
+				var isRightInside = inside == null || (GetSource(right) is { } rightSource && inside.Contains(rightSource));
+
+				// Where the join finds no row, both columns of the joined source are NULL, so they are equal there too.
+				if (isLeftInside && isRightInside)
+					equalities.Add((left, right));
+				else if (isLeftInside)
+					ofOuterJoin!.Add((left, right));
+				else if (isRightInside)
+					ofOuterJoin!.Add((right, left));
+			}
+		}
+
+		static ISqlTableSource? GetSource(ISqlExpression expression)
+		{
+			return expression switch
+			{
+				SqlColumn column       => column.Parent,
+				SqlField field         => field.Table,
+				SqlCteTableField field => field.Table,
+				_                      => null,
+			};
 		}
 
 		// A DISTINCT takes values that are equal for one. A string can be equal to another in a different case, a decimal
