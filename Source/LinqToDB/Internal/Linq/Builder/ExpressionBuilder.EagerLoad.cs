@@ -75,6 +75,45 @@ namespace LinqToDB.Internal.Linq.Builder
 			});
 		}
 
+		/// <summary>
+		/// Collects what the eager loads inside <paramref name="expression"/> read from the row they are loaded for:
+		/// the values they correlate through, and the member paths of the query that lead to them.
+		/// </summary>
+		internal void CollectEagerLoadDependencies(IBuildContext context, Expression expression, HashSet<Expression> values, HashSet<Expression> paths)
+		{
+			expression.Visit((builder: this, context, values, paths), static (ctx, e) =>
+			{
+				if (e is not SqlEagerLoadExpression eagerLoad)
+					return true;
+
+				Collect(ctx.builder, ctx.context, eagerLoad.SequenceExpression, ctx.values, ctx.paths);
+
+				if (eagerLoad.Predicate != null)
+					Collect(ctx.builder, ctx.context, eagerLoad.Predicate, ctx.values, ctx.paths);
+
+				return false;
+			});
+
+			static void Collect(ExpressionBuilder builder, IBuildContext context, Expression expression, HashSet<Expression> values, HashSet<Expression> paths)
+			{
+				builder.CollectDependencies(context, builder.ExpandContexts(context, expression), values);
+
+				// Expanding replaces an association by its own source, so only the unexpanded path tells which row it is reached from.
+				expression.Visit(paths, static (paths, e) =>
+				{
+					var root = e;
+					while (root is MemberExpression { Expression: { } obj })
+						root = obj;
+
+					if (root is not ContextRefExpression)
+						return true;
+
+					paths.Add(e);
+					return false;
+				});
+			}
+		}
+
 		private static readonly Type[] ValueTupleTypes =
 		[
 			typeof(ValueTuple<>),

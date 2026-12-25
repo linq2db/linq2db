@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Linq.Expressions;
 
@@ -5735,6 +5736,1949 @@ namespace Tests.Linq
 				.ToList()
 				.OrderBy(v => v)
 				.ShouldBe(new[] { 6, 8 });
+		}
+
+		const string WholeEntityKeyIssue = "https://github.com/linq2db/linq2db/issues/6700";
+
+		[Test(Description = WholeEntityKeyIssue)]
+		public void GroupByWholeEntityKeyMaterializesAllColumns([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Person
+				group p by p into g
+				select new { g.Key, Count = g.Count() };
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = WholeEntityKeyIssue)]
+		public void GroupByAssociationKeyMaterializesAllColumns([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from pa in db.Patient.LoadWith(pa => pa.Person)
+				group pa by pa.Person into g
+				select new { g.Key, Count = g.Count() };
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = WholeEntityKeyIssue)]
+		public void GroupByNullableAssociationKeyMaterializesAllColumns([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Person.LoadWith(p => p.Patient)
+				group p by p.Patient into g
+				select new { g.Key, Count = g.Count() };
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = WholeEntityKeyIssue)]
+		public void GroupByInheritanceEntityKeyMaterializesAllColumns([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from c in db.InheritanceChild
+				join p in db.InheritanceParent on c.InheritanceParentId equals p.InheritanceParentId
+				group c by p into g
+				select new { g.Key, Count = g.Count() };
+
+			AssertQuery(query);
+		}
+
+		// Oracle: CteUnion reads Diagnosis (NVARCHAR2) and FirstName (VARCHAR2) through one column, with GROUP BY or without it
+		[Test(Description = WholeEntityKeyIssue)]
+		[ThrowsForProvider("Oracle.ManagedDataAccess.Client.OracleException", TestProvName.AllOracleManaged, ErrorMessage = "ORA-12704",
+			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.CteUnion)]
+		[ThrowsForProvider("Oracle.DataAccess.Client.OracleException", TestProvName.AllOracleNative, ErrorMessage = "ORA-12704",
+			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.CteUnion)]
+		[ThrowsForProvider("Devart.Data.Oracle.OracleException", TestProvName.AllOracleDevart, ErrorMessage = "ORA-12704",
+			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.CteUnion)]
+		public void GroupByEntityGroupingsMaterializeFullKeys([DataSources] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			// IGrouping's comparer ignores Key (#6179), so the keys are compared on their own.
+			var personKeys = db.Person
+				.GroupBy(p => p)
+				.DisableGuard()
+				.ToList()
+				.Select(g => g.Key)
+				.OrderBy(k => k.ID)
+				.ToList();
+
+			var expectedPersons = Person
+				.OrderBy(p => p.ID)
+				.ToList();
+
+			personKeys.ShouldBe(expectedPersons);
+
+			var patientKeys = db.Patient
+				.GroupBy(pa => pa.Person)
+				.DisableGuard()
+				.ToList()
+				.Select(g => g.Key)
+				.OrderBy(k => k.ID)
+				.ToList();
+
+			var expectedPatientPersons = Person
+				.Where(p => Patient.Any(pa => pa.PersonID == p.ID))
+				.OrderBy(p => p.ID)
+				.ToList();
+
+			patientKeys.ShouldBe(expectedPatientPersons);
+		}
+
+		[Test(Description = WholeEntityKeyIssue)]
+		public void GroupByJoinedEntityKeyWithKeyMember([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from pa in db.Patient
+				join p in db.Person on pa.PersonID equals p.ID
+				group pa by p into g
+				select new { g.Key, g.Key.FirstName };
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = WholeEntityKeyIssue)]
+		public void GroupByWholeEntityKeyResultSelector([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Person
+				.GroupBy(p => p, (k, g) => new { k, Count = g.Count() });
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = WholeEntityKeyIssue)]
+		public void GroupByWholeEntityKeyUnderOuterQuery([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var grouped =
+				from p in db.Person
+				group p by p into g
+				select new { g.Key, Count = g.Count() };
+
+			var filtered = grouped
+				.Where(x => x.Count > 0);
+
+			AssertQuery(filtered);
+
+			var subQuery = grouped
+				.AsSubQuery();
+
+			AssertQuery(subQuery);
+		}
+
+		[Test(Description = WholeEntityKeyIssue)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Error_OUTER_Joins)]
+		public void GroupByWholeEntityKeyCorrelatedFirstOrDefault([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from outer in db.Person
+				select new
+				{
+					outer.ID,
+					Key = (
+						from pa in db.Patient
+						join p in db.Person on pa.PersonID equals p.ID
+						where pa.PersonID == outer.ID
+						group pa by p into g
+						select g.Key
+					)
+					.FirstOrDefault()
+				};
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = WholeEntityKeyIssue)]
+		public void GroupByWholeEntityKeyConcat([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var keys =
+				from p in db.Person
+				group p by p into g
+				select g.Key;
+
+			var query = keys
+				.Concat(db.Person.Where(p => p.ID == 1));
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = WholeEntityKeyIssue)]
+		public void GroupByWholeEntityKeyProjectionJoined([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var grouped =
+				from p in db.Person
+				group p by p into g
+				select new { g.Key, Count = g.Count() };
+
+			var query =
+				from x in grouped
+				join d in db.Doctor on x.Key.ID equals d.PersonID
+				select new { x.Key, d.Taxonomy };
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = WholeEntityKeyIssue)]
+		public void GroupByWholeEntityKeyOrderByTake([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var ordered =
+				from p in db.Person
+				group p by p into g
+				orderby g.Key.LastName
+				select g.Key;
+
+			var query = ordered
+				.Take(2);
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = WholeEntityKeyIssue)]
+		public void GroupByWholeEntityKeyToOneLoadWith([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Person.LoadWith(p => p.Patient)
+				group p by p into g
+				select g.Key;
+
+			var keys = query
+				.ToList()
+				.OrderBy(k => k.ID)
+				.ToList();
+
+			var expectedPersons = Person
+				.OrderBy(p => p.ID)
+				.ToList();
+
+			keys.ShouldBe(expectedPersons);
+
+			var withPatient = keys
+				.Where(k => k.Patient != null)
+				.Select(k => k.ID)
+				.ToList();
+
+			var expectedWithPatient = Patient
+				.Select(pa => pa.PersonID)
+				.OrderBy(id => id)
+				.ToList();
+
+			withPatient.ShouldBe(expectedWithPatient);
+		}
+
+		[Table(Name = "Person")]
+		public sealed class GroupKeyPersonCalc
+		{
+			[Column, PrimaryKey, Identity] public int    PersonID  { get; set; }
+			[Column, NotNull             ] public string FirstName { get; set; } = null!;
+			[Column, NotNull             ] public string LastName  { get; set; } = null!;
+
+			[ExpressionMethod(nameof(FullNameExpr), IsColumn = true)]
+			public string FullName { get; set; } = null!;
+
+			static Expression<Func<GroupKeyPersonCalc, string>> FullNameExpr() => p => p.LastName + ", " + p.FirstName;
+		}
+
+		[Test(Description = WholeEntityKeyIssue)]
+		public void GroupByWholeEntityKeyCalculatedColumn([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.GetTable<GroupKeyPersonCalc>()
+				group p by p into g
+				select new { g.Key, Count = g.Count() };
+
+			var rows = query
+				.ToList();
+
+			rows.Count.ShouldBe(Person.Count());
+
+			foreach (var row in rows)
+			{
+				var person = Person.Single(p => p.ID == row.Key.PersonID);
+
+				row.Key.FirstName.ShouldBe(person.FirstName);
+				row.Key.FullName.ShouldBe(person.LastName + ", " + person.FirstName);
+			}
+		}
+
+		[Table(Name = "Person")]
+		public sealed class GroupKeyPersonFormatted
+		{
+			[Column, PrimaryKey, Identity] public int    PersonID  { get; set; }
+			[Column, NotNull             ] public string FirstName { get; set; } = null!;
+
+			[ExpressionMethod(nameof(CodeExpr), IsColumn = true)]
+			public string Code { get; set; } = null!;
+
+			static Expression<Func<GroupKeyPersonFormatted, string>> CodeExpr() => p => FormatCode(p.PersonID, CultureInfo.InvariantCulture);
+
+			static string FormatCode(int id, CultureInfo culture) => id.ToString("D5", culture);
+		}
+
+		[Test(Description = WholeEntityKeyIssue)]
+		public void GroupByWholeEntityKeyUntranslatableCalculatedColumn([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.GetTable<GroupKeyPersonFormatted>()
+				group p by p into g
+				select new { g.Key, Count = g.Count() };
+
+			var rows = query
+				.ToList();
+
+			var ids = rows
+				.Select(r => r.Key.PersonID)
+				.OrderBy(id => id)
+				.ToList();
+
+			var expectedIds = Person
+				.Select(p => p.ID)
+				.OrderBy(id => id)
+				.ToList();
+
+			ids.ShouldBe(expectedIds);
+
+			// the member that is not SQL is calculated on the client from the grouped columns, as a read without GROUP BY calculates it
+			foreach (var row in rows)
+			{
+				row.Key.FirstName.ShouldBe(Person.Single(p => p.ID == row.Key.PersonID).FirstName);
+				row.Key.Code.ShouldBe(row.Key.PersonID.ToString("D5", CultureInfo.InvariantCulture));
+			}
+		}
+
+		// direct contexts only: the SQL is read from LastQuery
+		[Test(Description = WholeEntityKeyIssue)]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		public void GroupByWholeEntityKeyReadByKeyOnlyKeepsKeyGrouping([DataSources(false)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var keys =
+				from p in db.Person
+				group p by p into g
+				where g.Count() == 1
+				select g.Key;
+
+			var query =
+				from d in db.Doctor
+				where keys.Any(k => k.ID == d.PersonID)
+				select d.PersonID;
+
+			_ = query.ToList();
+
+			var sql = LastQuery;
+
+			AssertQuery(query);
+
+			// the key is consumed only by its primary key, so GROUP BY keeps PK-only grouping
+			sql.ShouldNotBeNull();
+			sql.ShouldNotContain("LastName");
+		}
+
+		[Test(Description = WholeEntityKeyIssue)]
+		public void GroupByAnonymousKeyHoldingEntityMaterializesAllColumns([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from pa in db.Patient
+				join p in db.Person on pa.PersonID equals p.ID
+				group pa by new { p } into g
+				select new { g.Key, Count = g.Count() };
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = WholeEntityKeyIssue)]
+		public void GroupByWholeEntityKeyUnion([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var keys =
+				from p in db.Person
+				group p by p into g
+				select g.Key;
+
+			var query = keys
+				.Union(db.Person.Where(p => p.ID == 1));
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = WholeEntityKeyIssue)]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		public void GroupByWholeEntityKeyExcept([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var keys =
+				from p in db.Person
+				group p by p into g
+				select g.Key;
+
+			var query = keys
+				.Except(db.Person.Where(p => p.ID == 1));
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = WholeEntityKeyIssue)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllNativeAccess, TestProvName.AllYdb, ErrorMessage = ErrorHelper.Error_Join_Without_Condition)]
+		public void GroupByWholeEntityKeyDefaultIfEmpty([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var keys =
+				from p in db.Person
+				group p by p into g
+				select g.Key;
+
+			var query = keys
+				.DefaultIfEmpty();
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = WholeEntityKeyIssue)]
+		public void GroupByCteSourcedEntityKey([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var actual =
+				from p in db.Person.AsCte()
+				group p by p into g
+				select new { g.Key, Count = g.Count() };
+
+			// AssertQuery's expected side cannot run AsCte(), so the expected rows come from the model collections.
+			var expected =
+				from p in Person
+				group p by p into g
+				select new { g.Key, Count = g.Count() };
+
+			AreEqual(expected, actual);
+		}
+
+		[Test(Description = WholeEntityKeyIssue)]
+		public void GroupByCteSourcedEntityKeyCollectionLoadWith([CteContextSource] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			var parents = KeyedParentsWithChildren(db)
+				.AsCte();
+
+			var query =
+				from c in db.Child
+				join p in parents on c.ParentID equals p.ParentID
+				group c by p into g
+				select g.Key;
+
+			var keys = query
+				.ToList();
+
+			AssertKeyedParents(keys, ParentIdsWithChildren());
+		}
+
+		[Test(Description = WholeEntityKeyIssue)]
+		public void GroupBySetSourcedEntityKey([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var source = db.Person
+				.Where(x => x.ID == 1)
+				.Concat(db.Person.Where(x => x.ID == 2));
+
+			var query =
+				from p in source
+				group p by p into g
+				select new { g.Key, Count = g.Count() };
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = WholeEntityKeyIssue)]
+		public void GroupByWholeEntityKeyIsComparedByPrimaryKey([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var grouped =
+				from p in db.Person
+				group p by p into g
+				select new { g.Key, Count = g.Count() };
+
+			var joined =
+				from x in grouped
+				join pp in db.Person on x.Key equals pp
+				select new { x.Key.ID, pp.LastName };
+
+			AssertQuery(joined);
+
+			var orderedIds = (
+					from p in db.Person
+					group p by p into g
+					orderby g.Key descending
+					select g.Key.ID
+				)
+				.ToList();
+
+			var expectedOrderedIds = Person
+				.Select(p => p.ID)
+				.OrderByDescending(id => id)
+				.ToList();
+
+			orderedIds.ShouldBe(expectedOrderedIds);
+
+			var persons = Person
+				.Where(p => p.ID <= 2)
+				.ToList();
+
+			var contained =
+				from p in db.Person
+				group p by p into g
+				where persons.Contains(g.Key)
+				select g.Key.ID;
+
+			AssertQuery(contained);
+
+			var person1 = Person.Single(p => p.ID == 1);
+
+			var compared =
+				from p in db.Person
+				group p by p into g
+				where g.Key == person1
+				select g.Key.ID;
+
+			// AssertQuery's expected side compares the entity by reference; the database compares it by primary key.
+			AreEqual(new[] { person1.ID }, compared);
+		}
+
+		[Test(Description = WholeEntityKeyIssue)]
+		public void GroupByWholeEntityKeyWithEagerItems([DataSources] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			var query =
+				from p in db.Person
+				group p by p into g
+				select new
+				{
+					g.Key,
+					Ids = g
+						.Select(x => x.ID)
+						.ToList(),
+				};
+
+			var rows = query
+				.ToList()
+				.OrderBy(r => r.Key.ID)
+				.ToList();
+
+			var keys = rows
+				.Select(r => r.Key)
+				.ToList();
+
+			var expectedPersons = Person
+				.OrderBy(p => p.ID)
+				.ToList();
+
+			keys.ShouldBe(expectedPersons);
+
+			foreach (var row in rows)
+				row.Ids.ShouldBe(new[] { row.Key.ID });
+		}
+
+		public interface IGroupKeyParent
+		{
+			int  ParentID { get; }
+			int? Value1   { get; }
+		}
+
+		public class GroupKeyParentBase : IGroupKeyParent
+		{
+			[PrimaryKey] public int  ParentID { get; set; }
+			[Column]     public int? Value1   { get; set; }
+		}
+
+		// the model Parent has a primary key only on YDB; this one has it everywhere
+		[Table("Parent")]
+		public sealed class GroupKeyParent : GroupKeyParentBase
+		{
+			[Association(ThisKey = nameof(ParentID), OtherKey = nameof(Model.Child.ParentID))]
+			public List<Child> Children { get; set; } = null!;
+
+			// Value1 -> Parent.ParentID dangles for a NULL or unmatched Value1, so the required join filters rows
+			[Association(ThisKey = nameof(Value1), OtherKey = nameof(Model.Parent.ParentID), CanBeNull = false)]
+			public Parent ByValue { get; set; } = null!;
+		}
+
+		// a collection beside a calculated column that is never SQL
+		[Table("Parent")]
+		public sealed class GroupKeyParentFormatted
+		{
+			[PrimaryKey] public int  ParentID { get; set; }
+			[Column]     public int? Value1   { get; set; }
+
+			[Association(ThisKey = nameof(ParentID), OtherKey = nameof(Model.Child.ParentID))]
+			public List<Child> Children { get; set; } = null!;
+
+			[ExpressionMethod(nameof(CodeExpr), IsColumn = true)]
+			public string Code { get; set; } = null!;
+
+			static Expression<Func<GroupKeyParentFormatted, string>> CodeExpr() => p => FormatCode(p.ParentID, CultureInfo.InvariantCulture);
+
+			static string FormatCode(int id, CultureInfo culture) => id.ToString("D5", culture);
+		}
+
+		// a whole key of one column with a collection
+		[Table("Parent")]
+		public sealed class GroupKeyParentIdOnly
+		{
+			[PrimaryKey] public int ParentID { get; set; }
+
+			[Association(ThisKey = nameof(ParentID), OtherKey = nameof(Model.Child.ParentID))]
+			public List<Child> Children { get; set; } = null!;
+		}
+
+		// Value1 is not read with the entity, only its collection reads it
+		[Table("Parent")]
+		public sealed class GroupKeyParentSkippedValue : IGroupKeyParent
+		{
+			[PrimaryKey]                       public int  ParentID { get; set; }
+			[Column(SkipOnEntityFetch = true)] public int? Value1   { get; set; }
+
+			[Association(ThisKey = nameof(Value1), OtherKey = nameof(Model.Child.ParentID))]
+			public List<Child> ChildrenByValue { get; set; } = null!;
+
+			[Association(QueryExpressionMethod = nameof(ByInterfaceValueExpr))]
+			public List<Child> ChildrenByInterfaceValue { get; set; } = null!;
+
+			static Expression<Func<GroupKeyParentSkippedValue, IDataContext, IQueryable<Child>>> ByInterfaceValueExpr() =>
+				(p, db) => db.GetTable<Child>()
+					.Where(x => x.ParentID == ((IGroupKeyParent)p).Value1);
+		}
+
+		// the collection's query reads a column of the child's parent, which is no part of the child
+		[Table("Child")]
+		public sealed class GroupKeyChildByOwner
+		{
+			[PrimaryKey(1)] public int ParentID { get; set; }
+			[PrimaryKey(2)] public int ChildID  { get; set; }
+
+			[Association(ThisKey = nameof(ParentID), OtherKey = nameof(Model.Parent.ParentID))]
+			public Parent? Owner { get; set; }
+
+			[Association(QueryExpressionMethod = nameof(ByOwnerValueExpr))]
+			public List<Child> ByOwnerValue { get; set; } = null!;
+
+			static Expression<Func<GroupKeyChildByOwner, IDataContext, IQueryable<Child>>> ByOwnerValueExpr() =>
+				(c, db) => db.GetTable<Child>()
+					.Where(x => x.ParentID == c.Owner!.Value1);
+		}
+
+		[Table("InheritanceParent")]
+		[InheritanceMapping(Code = null, Type = typeof(GroupKeyInheritanceBase), IsDefault = true)]
+		[InheritanceMapping(Code = 1,    Type = typeof(GroupKeyInheritance1))]
+		[InheritanceMapping(Code = 2,    Type = typeof(GroupKeyInheritance2))]
+		public class GroupKeyInheritanceBase
+		{
+			[PrimaryKey]                     public int  InheritanceParentId { get; set; }
+			[Column(IsDiscriminator = true)] public int? TypeDiscriminator   { get; set; }
+
+			[Association(ThisKey = nameof(InheritanceParentId), OtherKey = nameof(InheritanceChildBase.InheritanceParentId))]
+			public List<InheritanceChildBase> Children { get; set; } = null!;
+		}
+
+		public sealed class GroupKeyInheritance1 : GroupKeyInheritanceBase;
+
+		public sealed class GroupKeyInheritance2 : GroupKeyInheritanceBase
+		{
+			[Column] public string? Name { get; set; }
+		}
+
+		public sealed class GroupKeyPair
+		{
+			public GroupKeyPair(GroupKeyParent parent, int id)
+			{
+				Parent = parent;
+				Id     = id;
+			}
+
+			public GroupKeyParent Parent { get; }
+			public int            Id     { get; }
+		}
+
+		// the constructor parameter matches no member, so nothing navigates to the entity behind it
+		public sealed class GroupKeyUnmatchedPair
+		{
+			public GroupKeyUnmatchedPair(GroupKeyParent parentEntity, int id)
+			{
+				Parent = parentEntity;
+				Id     = id;
+			}
+
+			public GroupKeyParent Parent { get; }
+			public int            Id     { get; }
+		}
+
+		static IQueryable<GroupKeyParent> KeyedParentsWithChildren(ITestDataContext db)
+		{
+			return db.GetTable<GroupKeyParent>()
+				.LoadWith(p => p.Children);
+		}
+
+		static IQueryable<IGrouping<GroupKeyParent, Child>> GroupChildrenByKeyedParent(ITestDataContext db)
+		{
+			return
+				from c in db.Child
+				join p in KeyedParentsWithChildren(db) on c.ParentID equals p.ParentID
+				group c by p;
+		}
+
+		// the parents that have children: what grouping the children by their parent returns
+		List<int> ParentIdsWithChildren(Func<int, bool>? filter = null)
+		{
+			return Parent
+				.Select(p => p.ParentID)
+				.Where(id => Child.Any(c => c.ParentID == id) && (filter == null || filter(id)))
+				.OrderBy(id => id)
+				.ToList();
+		}
+
+		void AssertKeyedParents(IEnumerable<GroupKeyParent?> keys, IEnumerable<int> expectedIds)
+		{
+			var list = keys.ToList();
+
+			var ids = list
+				.Select(k => k?.ParentID)
+				.OrderBy(id => id)
+				.ToList();
+
+			ids.ShouldBe(expectedIds.Select(id => (int?)id));
+
+			foreach (var key in list)
+			{
+				key.ShouldNotBeNull();
+
+				var parent = Parent.Single(p => p.ParentID == key.ParentID);
+
+				key.Value1.ShouldBe(parent.Value1);
+				AssertChildIds(key.Children, key.ParentID);
+			}
+		}
+
+		ITestDataContext GetEagerLoadingContext(string context, EagerLoadingStrategy strategy)
+		{
+			if (strategy != EagerLoadingStrategy.Default && context.IsAnyOf(TestProvName.AllNativeAccess))
+				Assert.Ignore("KeyedQuery, which Access also runs for CteUnion, reads its keys from a SELECT without FROM: Access rejects it.");
+
+			return GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+		}
+
+		// the loaded collection is every child of the parent, compared by id, not the group's elements
+		void AssertChildIds(List<Child>? children, int? parentId)
+		{
+			children.ShouldNotBeNull();
+
+			var ids = children
+				.Select(c => c.ChildID)
+				.OrderBy(id => id)
+				.ToList();
+
+			var expected = Child
+				.Where(c => c.ParentID == parentId)
+				.Select(c => c.ChildID)
+				.OrderBy(id => id)
+				.ToList();
+
+			ids.ShouldBe(expected);
+		}
+
+		void AssertGrandChildIds(IEnumerable<GrandChild>? grandChildren, int parentId, int childId, Func<GrandChild, bool>? filter = null)
+		{
+			grandChildren.ShouldNotBeNull();
+
+			var ids = grandChildren
+				.Select(gc => gc.GrandChildID)
+				.OrderBy(id => id)
+				.ToList();
+
+			var expected = GrandChild
+				.Where(gc => gc.ParentID == parentId && gc.ChildID == childId && (filter == null || filter(gc)))
+				.Select(gc => gc.GrandChildID)
+				.OrderBy(id => id)
+				.ToList();
+
+			ids.ShouldBe(expected);
+		}
+
+		[Test(Description = WholeEntityKeyIssue)]
+		public void GroupByEntityKeyCollectionLoadWith([DataSources] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetEagerLoadingContext(context, strategy);
+
+			var keyed =
+				from g in GroupChildrenByKeyedParent(db)
+				select new { g.Key, Count = g.Count() };
+
+			var keyedRows = keyed
+				.ToList();
+
+			AssertKeyedParents(keyedRows.Select(r => r.Key), ParentIdsWithChildren());
+
+			foreach (var row in keyedRows)
+				row.Count.ShouldBe(Child.Count(c => c.ParentID == row.Key.ParentID));
+
+			// only the odd children are grouped, so a group's elements differ from the key's loaded collection
+			var subset =
+				from c in db.Child
+				where c.ChildID % 2 == 1
+				join p in KeyedParentsWithChildren(db) on c.ParentID equals p.ParentID
+				group c by p into g
+				select new { g.Key, Count = g.Count() };
+
+			var subsetRows = subset
+				.ToList();
+
+			var subsetIds = Parent
+				.Select(p => p.ParentID)
+				.Where(id => Child.Any(c => c.ParentID == id && c.ChildID % 2 == 1))
+				.OrderBy(id => id)
+				.ToList();
+
+			AssertKeyedParents(subsetRows.Select(r => r.Key), subsetIds);
+
+			foreach (var row in subsetRows)
+				row.Count.ShouldBe(Child.Count(c => c.ParentID == row.Key.ParentID && c.ChildID % 2 == 1));
+
+			// the model Parent has no primary key outside YDB: grouped by every column already
+			var unkeyed =
+				from c in db.Child
+				join p in db.Parent.LoadWith(p => p.Children) on c.ParentID equals p.ParentID
+				group c by p into g
+				select g.Key;
+
+			var unkeyedKeys = unkeyed
+				.ToList();
+
+			var unkeyedIds = unkeyedKeys
+				.Select(k => k.ParentID)
+				.OrderBy(id => id)
+				.ToList();
+
+			unkeyedIds.ShouldBe(ParentIdsWithChildren());
+
+			foreach (var key in unkeyedKeys)
+			{
+				key.Value1.ShouldBe(Parent.Single(p => p.ParentID == key.ParentID).Value1);
+				AssertChildIds(key.Children, key.ParentID);
+			}
+		}
+
+		[Test(Description = WholeEntityKeyIssue)]
+		public void GroupByAssociationKeyCollectionLoadWith([DataSources] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			// only the even grandchildren are grouped, so a group's elements differ from the key's loaded collection
+			var query =
+				from gc in db.GrandChild.LoadWith(gc => gc.Child!.GrandChildren)
+				where gc.GrandChildID % 2 == 0
+				group gc by gc.Child into g
+				select new { g.Key, Count = g.Count() };
+
+			var keys = query
+				.ToList()
+				.Select(r => r.Key)
+				.Where(k => k != null)
+				.ToList();
+
+			keys.ShouldNotBeEmpty();
+
+			foreach (var key in keys)
+			{
+				key!.GrandChildren.ShouldNotBeNull();
+
+				var ids = key.GrandChildren
+					.Select(gc => gc.GrandChildID)
+					.OrderBy(id => id)
+					.ToList();
+
+				var expected = GrandChild
+					.Where(gc => gc.ParentID == key.ParentID && gc.ChildID == key.ChildID)
+					.Select(gc => gc.GrandChildID)
+					.OrderBy(id => id)
+					.ToList();
+
+				ids.ShouldBe(expected);
+			}
+		}
+
+		[Test(Description = WholeEntityKeyIssue)]
+		public void GroupByEntityKeyFilteredCollectionLoadWith([DataSources] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			var query =
+				from c in db.Child.LoadWith(c => c.GrandChildren, q => q.Where(gc => gc.GrandChildID % 2 == 0))
+				group c by c into g
+				select g.Key;
+
+			var keys = query
+				.ToList();
+
+			keys.Count.ShouldBe(Child.Count());
+
+			foreach (var key in keys)
+			{
+				AssertGrandChildIds(key.GrandChildren, key.ParentID, key.ChildID, gc => gc.GrandChildID % 2 == 0);
+			}
+		}
+
+		[Test(Description = WholeEntityKeyIssue)]
+		public void GroupByEntityKeyThenLoadCollectionThroughToOne([DataSources] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetEagerLoadingContext(context, strategy);
+
+			var children = db.Child
+				.LoadWith(c => c.Parent)
+				.ThenLoad(p => p!.Children);
+
+			var query =
+				from c in children
+				group c by c into g
+				select g.Key;
+
+			var keys = query
+				.ToList();
+
+			keys.Count.ShouldBe(Child.Count());
+
+			foreach (var key in keys)
+				AssertParentWithChildren(key);
+
+			// the to-one read by member: its loaded collection comes with it
+			var byMember =
+				from c in children
+				group c by c into g
+				select new { g.Key.ChildID, g.Key.ParentID, g.Key.Parent };
+
+			var byMemberRows = byMember
+				.ToList();
+
+			byMemberRows.Count.ShouldBe(Child.Count());
+
+			foreach (var row in byMemberRows)
+			{
+				var hasParent = Parent.Any(p => p.ParentID == row.ParentID);
+				var isLoaded  = row.Parent != null;
+
+				isLoaded.ShouldBe(hasParent);
+
+				if (row.Parent != null)
+					AssertChildIds(row.Parent.Children, row.ParentID);
+			}
+		}
+
+		void AssertParentWithChildren(Child key)
+		{
+			var hasParent = Parent.Any(p => p.ParentID == key.ParentID);
+			var isLoaded  = key.Parent != null;
+
+			isLoaded.ShouldBe(hasParent);
+
+			if (key.Parent != null)
+				AssertChildIds(key.Parent.Children, key.ParentID);
+		}
+
+		// the builder checks ImplicitCollectionLoading, not the provider: SQLite.MS, as in ImplicitCollectionLoadingTests
+		[Test(Description = WholeEntityKeyIssue)]
+		public void GroupByEntityKeyCollectionLoadWithIsExplicit([IncludeDataSources(ProviderName.SQLiteMS)] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o
+				.UseDefaultEagerLoadingStrategy(strategy)
+				.UseImplicitCollectionLoading(ImplicitCollectionLoading.Throw));
+
+			var loaded =
+				from c in db.Child.LoadWith(c => c.GrandChildren)
+				group c by c into g
+				select g.Key;
+
+			var keys = loaded
+				.ToList();
+
+			keys.Count.ShouldBe(Child.Count());
+
+			foreach (var key in keys)
+				AssertGrandChildIds(key.GrandChildren, key.ParentID, key.ChildID);
+
+			var children = db.Child
+				.LoadWith(c => c.Parent)
+				.ThenLoad(p => p!.Children);
+
+			var thenLoaded =
+				from c in children
+				group c by c into g
+				select g.Key;
+
+			var thenLoadedKeys = thenLoaded
+				.ToList();
+
+			thenLoadedKeys.Count.ShouldBe(Child.Count());
+
+			foreach (var key in thenLoadedKeys)
+				AssertParentWithChildren(key);
+
+			var implicitNavigation =
+				from c in db.Child
+				group c by c into g
+				select new { g.Key, GrandChildren = g.Key.GrandChildren };
+
+			Assert.That(
+				() => implicitNavigation.ToList(),
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains("LoadWith").IgnoreCase);
+		}
+
+		[Test(Description = WholeEntityKeyIssue)]
+		public void GroupByEntityKeyCollectionNavigation([DataSources] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			var byMember =
+				from c in db.Child
+				group c by c into g
+				select new { g.Key.ParentID, g.Key.ChildID, GrandChildren = g.Key.GrandChildren };
+
+			var byMemberRows = byMember
+				.ToList();
+
+			byMemberRows.Count.ShouldBe(Child.Count());
+
+			foreach (var row in byMemberRows)
+				AssertGrandChildIds(row.GrandChildren, row.ParentID, row.ChildID);
+
+			var withKey =
+				from c in db.Child
+				group c by c into g
+				select new { g.Key, GrandChildren = g.Key.GrandChildren };
+
+			var withKeyRows = withKey
+				.ToList();
+
+			withKeyRows.Count.ShouldBe(Child.Count());
+
+			foreach (var row in withKeyRows)
+				AssertGrandChildIds(row.GrandChildren, row.Key.ParentID, row.Key.ChildID);
+		}
+
+		[Test(Description = WholeEntityKeyIssue)]
+		public void GroupByEntityKeyCollectionLoadWithResultSelector([DataSources] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetEagerLoadingContext(context, strategy);
+
+			var joined =
+				from c in db.Child
+				join p in KeyedParentsWithChildren(db) on c.ParentID equals p.ParentID
+				select new { c, p };
+
+			var query = joined
+				.GroupBy(x => x.p, (k, g) => new { Key = k, Count = g.Count() });
+
+			var keys = query
+				.ToList()
+				.Select(r => r.Key);
+
+			AssertKeyedParents(keys, ParentIdsWithChildren());
+		}
+
+		[Test(Description = WholeEntityKeyIssue)]
+		public void GroupByEntityKeyCollectionLoadWithGroupings([DataSources] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			// IGrouping's comparer ignores Key (#6179), so the keys are asserted on their own.
+			var keys = GroupChildrenByKeyedParent(db)
+				.DisableGuard()
+				.ToList()
+				.Select(g => g.Key);
+
+			AssertKeyedParents(keys, ParentIdsWithChildren());
+		}
+
+		[Test(Description = WholeEntityKeyIssue)]
+		public void GroupByEntityKeyCollectionLoadWithUnderOuterQuery([DataSources] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetEagerLoadingContext(context, strategy);
+
+			var grouped =
+				from g in GroupChildrenByKeyedParent(db)
+				select new { g.Key, Count = g.Count() };
+
+			var filtered = grouped
+				.Where(x => x.Count > 0)
+				.ToList();
+
+			AssertKeyedParents(filtered.Select(r => r.Key), ParentIdsWithChildren());
+
+			var subQuery = grouped
+				.AsSubQuery()
+				.ToList();
+
+			AssertKeyedParents(subQuery.Select(r => r.Key), ParentIdsWithChildren());
+
+			var joined =
+				from x in grouped
+				join pp in db.Parent on x.Key.ParentID equals pp.ParentID
+				select new { x.Key, pp.Value1 };
+
+			var joinedKeys = joined
+				.ToList()
+				.Select(r => r.Key);
+
+			AssertKeyedParents(joinedKeys, ParentIdsWithChildren());
+		}
+
+		// Informix: a CTE that pages and is read twice fails, with GROUP BY or without it (#6523)
+		[Test(Description = WholeEntityKeyIssue)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Error_OrderBy_in_Derived)]
+		[ThrowsForProvider("IBM.Data.Db2.DB2Exception", ProviderName.InformixDB2, ErrorMessage = "07001",
+			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.CteUnion)]
+		public void GroupByEntityKeyCollectionLoadWithOrderByTake([DataSources] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetEagerLoadingContext(context, strategy);
+
+			var query =
+				from g in GroupChildrenByKeyedParent(db)
+				orderby g.Key.ParentID
+				select g.Key;
+
+			var keys = query
+				.Take(3)
+				.ToList();
+
+			var expectedIds = ParentIdsWithChildren()
+				.Take(3);
+
+			AssertKeyedParents(keys, expectedIds);
+		}
+
+		[Test(Description = WholeEntityKeyIssue)]
+		public void GroupByEntityKeyCollectionLoadWithSetOperations([DataSources] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetEagerLoadingContext(context, strategy);
+
+			var low =
+				from g in GroupChildrenByKeyedParent(db)
+				where g.Key.ParentID < 3
+				select g.Key;
+
+			var high =
+				from g in GroupChildrenByKeyedParent(db)
+				where g.Key.ParentID >= 3
+				select g.Key;
+
+			var concatenated = low
+				.Concat(high)
+				.ToList();
+
+			AssertKeyedParents(concatenated, ParentIdsWithChildren());
+
+			var united = low
+				.Union(high)
+				.ToList();
+
+			AssertKeyedParents(united, ParentIdsWithChildren());
+		}
+
+		[Test(Description = WholeEntityKeyIssue)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllNativeAccess, TestProvName.AllYdb, ErrorMessage = ErrorHelper.Error_Join_Without_Condition)]
+		public void GroupByEntityKeyCollectionLoadWithDefaultIfEmpty([DataSources] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			var all =
+				from g in GroupChildrenByKeyedParent(db)
+				select g.Key;
+
+			var allKeys = all
+				.DefaultIfEmpty()
+				.ToList();
+
+			AssertKeyedParents(allKeys, ParentIdsWithChildren());
+
+			var none =
+				from g in GroupChildrenByKeyedParent(db)
+				where g.Key.ParentID < 0
+				select g.Key;
+
+			var defaulted = none
+				.DefaultIfEmpty()
+				.ToList();
+
+			defaulted.Count.ShouldBe(1);
+			defaulted[0].ShouldBeNull();
+		}
+
+		[Test(Description = WholeEntityKeyIssue)]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		public void GroupByEntityKeyCollectionLoadWithExcept([DataSources] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetEagerLoadingContext(context, strategy);
+
+			var all =
+				from g in GroupChildrenByKeyedParent(db)
+				select g.Key;
+
+			var first =
+				from g in GroupChildrenByKeyedParent(db)
+				where g.Key.ParentID == 1
+				select g.Key;
+
+			var keys = all
+				.Except(first)
+				.ToList();
+
+			AssertKeyedParents(keys, ParentIdsWithChildren(id => id != 1));
+		}
+
+		[Test(Description = WholeEntityKeyIssue)]
+		public void GroupByEntityKeyCollectionLoadWithInsideKeyShapes([DataSources] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetEagerLoadingContext(context, strategy);
+
+			var parents = KeyedParentsWithChildren(db);
+
+			var tuples =
+				from c in db.Child
+				join p in parents on c.ParentID equals p.ParentID
+				group c by Tuple.Create(p, c.ParentID) into g
+				select g.Key;
+
+			var tupleKeys = tuples
+				.ToList()
+				.Select(k => k.Item1);
+
+			AssertKeyedParents(tupleKeys, ParentIdsWithChildren());
+
+			var pairs =
+				from c in db.Child
+				join p in parents on c.ParentID equals p.ParentID
+				group c by new GroupKeyPair(p, c.ParentID) into g
+				select g.Key;
+
+			var pairKeys = pairs
+				.ToList()
+				.Select(k => k.Parent);
+
+			AssertKeyedParents(pairKeys, ParentIdsWithChildren());
+
+			var anonymous =
+				from c in db.Child
+				join p in parents on c.ParentID equals p.ParentID
+				group c by new { p } into g
+				select new { g.Key };
+
+			var anonymousKeys = anonymous
+				.ToList()
+				.Select(r => r.Key.p);
+
+			AssertKeyedParents(anonymousKeys, ParentIdsWithChildren());
+
+			var byInterface =
+				from c in db.Child
+				join p in parents on c.ParentID equals p.ParentID
+				group c by (IGroupKeyParent)p into g
+				select g.Key;
+
+			var interfaceKeys = byInterface
+				.ToList()
+				.Cast<GroupKeyParent>();
+
+			AssertKeyedParents(interfaceKeys, ParentIdsWithChildren());
+
+			var byBaseClass =
+				from c in db.Child
+				join p in parents on c.ParentID equals p.ParentID
+				group c by (GroupKeyParentBase)p into g
+				select g.Key;
+
+			var baseClassKeys = byBaseClass
+				.ToList()
+				.Cast<GroupKeyParent>();
+
+			AssertKeyedParents(baseClassKeys, ParentIdsWithChildren());
+
+			var byTypeAs =
+				from c in db.Child
+				join p in parents on c.ParentID equals p.ParentID
+				group c by (p as IGroupKeyParent)! into g
+				select g.Key;
+
+			var typeAsKeys = byTypeAs
+				.ToList()
+				.Cast<GroupKeyParent>();
+
+			AssertKeyedParents(typeAsKeys, ParentIdsWithChildren());
+		}
+
+		[Test(Description = WholeEntityKeyIssue)]
+		public void GroupByAnonymousKeyEntityMemberCollectionLoadWith([DataSources] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetEagerLoadingContext(context, strategy);
+
+			var query =
+				from c in db.Child
+				join p in KeyedParentsWithChildren(db) on c.ParentID equals p.ParentID
+				group c by new { p } into g
+				select g.Key.p;
+
+			var keys = query
+				.ToList();
+
+			AssertKeyedParents(keys, ParentIdsWithChildren());
+		}
+
+		[Test(Description = WholeEntityKeyIssue)]
+		public void GroupByEntityKeyCollectionUnderUnmatchedParameter([DataSources] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetEagerLoadingContext(context, strategy);
+
+			var query =
+				from c in db.Child
+				join p in KeyedParentsWithChildren(db) on c.ParentID equals p.ParentID
+				group c by new GroupKeyUnmatchedPair(p, c.ParentID) into g
+				select g.Key;
+
+			var keys = query
+				.ToList();
+
+			AssertKeyedParents(keys.Select(k => k.Parent), ParentIdsWithChildren());
+		}
+
+		[Test(Description = WholeEntityKeyIssue)]
+		public void GroupByEntityKeyCollectionLoadWithUntranslatableCalculatedColumn([DataSources] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetEagerLoadingContext(context, strategy);
+
+			var parents = db.GetTable<GroupKeyParentFormatted>()
+				.LoadWith(p => p.Children);
+
+			var query =
+				from c in db.Child
+				join p in parents on c.ParentID equals p.ParentID
+				group c by p into g
+				select g.Key;
+
+			var keys = query
+				.ToList();
+
+			var ids = keys
+				.Select(k => k.ParentID)
+				.OrderBy(id => id)
+				.ToList();
+
+			ids.ShouldBe(ParentIdsWithChildren());
+
+			// the member that is not SQL is calculated on the client from the grouped columns, the collection is loaded through them
+			foreach (var key in keys)
+			{
+				key.Value1.ShouldBe(Parent.Single(p => p.ParentID == key.ParentID).Value1);
+				key.Code.ShouldBe(key.ParentID.ToString("D5", CultureInfo.InvariantCulture));
+				AssertChildIds(key.Children, key.ParentID);
+			}
+		}
+
+		[Test(Description = WholeEntityKeyIssue)]
+		public void GroupByOneColumnEntityKeyCollectionLoadWith([DataSources] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetEagerLoadingContext(context, strategy);
+
+			var parents = db.GetTable<GroupKeyParentIdOnly>()
+				.LoadWith(p => p.Children);
+
+			var query =
+				from c in db.Child
+				join p in parents on c.ParentID equals p.ParentID
+				group c by p into g
+				select new { g.Key, Count = g.Count() };
+
+			var rows = query
+				.ToList();
+
+			var ids = rows
+				.Select(r => r.Key.ParentID)
+				.OrderBy(id => id)
+				.ToList();
+
+			ids.ShouldBe(ParentIdsWithChildren());
+
+			foreach (var row in rows)
+			{
+				row.Count.ShouldBe(Child.Count(c => c.ParentID == row.Key.ParentID));
+				AssertChildIds(row.Key.Children, row.Key.ParentID);
+			}
+		}
+
+		[Test(Description = WholeEntityKeyIssue)]
+		public void GroupByEntityKeyNestedCollectionLoadWith([DataSources] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetEagerLoadingContext(context, strategy);
+
+			var parents = db.GetTable<GroupKeyParent>()
+				.LoadWith(p => p.Children)
+				.ThenLoad(c => c.GrandChildren);
+
+			var query =
+				from c in db.Child
+				join p in parents on c.ParentID equals p.ParentID
+				group c by p into g
+				select g.Key;
+
+			var keys = query
+				.ToList();
+
+			AssertKeyedParents(keys, ParentIdsWithChildren());
+
+			foreach (var child in keys.SelectMany(k => k.Children))
+			{
+				child.GrandChildren.ShouldNotBeNull();
+
+				var grandChildIds = child.GrandChildren
+					.Select(gc => gc.GrandChildID)
+					.OrderBy(id => id)
+					.ToList();
+
+				var expected = GrandChild
+					.Where(gc => gc.ParentID == child.ParentID && gc.ChildID == child.ChildID)
+					.Select(gc => gc.GrandChildID)
+					.OrderBy(id => id)
+					.ToList();
+
+				grandChildIds.ShouldBe(expected);
+			}
+		}
+
+		[Test(Description = WholeEntityKeyIssue)]
+		public void GroupByEntityKeyCollectionLoadWithOverSkippedColumn([DataSources] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetEagerLoadingContext(context, strategy);
+
+			var parents = db.GetTable<GroupKeyParentSkippedValue>()
+				.LoadWith(p => p.ChildrenByValue)
+				.LoadWith(p => p.ChildrenByInterfaceValue);
+
+			var query =
+				from c in db.Child
+				join p in parents on c.ParentID equals p.ParentID
+				group c by p into g
+				select g.Key;
+
+			var keys = query
+				.ToList();
+
+			var ids = keys
+				.Select(k => k.ParentID)
+				.OrderBy(id => id)
+				.ToList();
+
+			ids.ShouldBe(ParentIdsWithChildren());
+
+			foreach (var key in keys)
+			{
+				var value = Parent.Single(p => p.ParentID == key.ParentID).Value1;
+
+				AssertChildIds(key.ChildrenByValue, value);
+				AssertChildIds(key.ChildrenByInterfaceValue, value);
+			}
+		}
+
+		[Test(Description = WholeEntityKeyIssue)]
+		public void GroupByEntityKeyCollectionLoadWithQueryOverToOne([DataSources] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetEagerLoadingContext(context, strategy);
+
+			var children = db.GetTable<GroupKeyChildByOwner>()
+				.LoadWith(c => c.ByOwnerValue);
+
+			var query =
+				from gc in db.GrandChild
+				join c in children on new { gc.ParentID, gc.ChildID } equals new { ParentID = (int?)c.ParentID, ChildID = (int?)c.ChildID }
+				group gc by c into g
+				select g.Key;
+
+			var keys = query
+				.ToList();
+
+			var ids = keys
+				.Select(k => k.ChildID)
+				.OrderBy(id => id)
+				.ToList();
+
+			var expected = Child
+				.Where(c => GrandChild.Any(gc => gc.ParentID == c.ParentID && gc.ChildID == c.ChildID))
+				.Select(c => c.ChildID)
+				.OrderBy(id => id)
+				.ToList();
+
+			ids.ShouldBe(expected);
+
+			foreach (var key in keys)
+			{
+				AssertChildIds(key.ByOwnerValue, Parent.SingleOrDefault(p => p.ParentID == key.ParentID)?.Value1);
+			}
+		}
+
+		// The outer row is one value for a group, so the list can read it.
+		[Test(Description = WholeEntityKeyIssue)]
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllNativeAccess, TestProvName.AllSybase, TestProvName.AllMySql57, TestProvName.AllMariaDB, TestProvName.AllOracle11, TestProvName.AllDB2, TestProvName.AllInformix, ErrorMessage = ErrorHelper.Error_OUTER_Joins)]
+		public void GroupByEntityKeyCollectionLoadWithFilterOverOuterRow([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from outer in db.Parent
+				select new
+				{
+					outer.ParentID,
+					Key = (
+						from c in db.Child
+						from p in db.GetTable<GroupKeyParent>()
+							.LoadWith(p => p.Children, q => q.Where(x => x.ChildID > outer.ParentID * 10 + 1))
+							.Where(p => p.ParentID == c.ParentID)
+						where c.ParentID == outer.ParentID
+						group c by p into g
+						select g.Key
+					)
+					.FirstOrDefault()
+				};
+
+			var rows = query
+				.ToList()
+				.Where(r => r.Key != null)
+				.ToList();
+
+			var ids = rows
+				.Select(r => r.ParentID)
+				.OrderBy(id => id)
+				.ToList();
+
+			ids.ShouldBe(ParentIdsWithChildren());
+
+			foreach (var row in rows)
+			{
+				var childIds = row.Key!.Children
+					.Select(c => c.ChildID)
+					.OrderBy(id => id)
+					.ToList();
+
+				var expected = Child
+					.Where(c => c.ParentID == row.ParentID && c.ChildID > row.ParentID * 10 + 1)
+					.Select(c => c.ChildID)
+					.OrderBy(id => id)
+					.ToList();
+
+				childIds.ShouldBe(expected);
+			}
+		}
+
+		// The list differs between the rows of one group, so reading it would need more groups than the key has.
+		[Test(Description = WholeEntityKeyIssue)]
+		public void GroupByEntityKeyCollectionLoadWithFilterOverGroupedRow([DataSources] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			var byColumn =
+				from c in db.Child
+				from p in db.GetTable<GroupKeyParent>()
+					.LoadWith(p => p.Children, q => q.Where(x => x.ChildID >= c.ChildID))
+					.Where(p => p.ParentID == c.ParentID)
+				group c by p;
+
+			var ids = byColumn
+				.Select(g => g.Key.ParentID)
+				.ToList()
+				.OrderBy(id => id)
+				.ToList();
+
+			ids.ShouldBe(ParentIdsWithChildren());
+
+			AssertRefused(byColumn.Select(g => g.Key));
+
+			var byList =
+				from c in db.Child
+				from p in db.GetTable<GroupKeyParent>()
+					.LoadWith(p => p.Children, q => q.Where(x => c.GrandChildren.Any(gc => gc.GrandChildID > x.ChildID)))
+					.Where(p => p.ParentID == c.ParentID)
+				group c by p;
+
+			AssertRefused(byList.Select(g => g.Key));
+
+			// the projected row shows a column that is in the key, its list correlates through one that is not
+			var byProjectedList =
+				from c in db.Child.Select(c => new { c.ParentID, c.GrandChildren })
+				from p in db.GetTable<GroupKeyParent>()
+					.LoadWith(p => p.Children, q => q.Where(x => c.GrandChildren.Any(gc => gc.GrandChildID > x.ChildID)))
+					.Where(p => p.ParentID == c.ParentID)
+				group c by new { p, c.ParentID };
+
+			AssertRefused(byProjectedList.Select(g => g.Key));
+
+			static void AssertRefused<T>(IQueryable<T> keys)
+			{
+				Assert.That(
+					() => keys.ToList(),
+					Throws.TypeOf<LinqToDBException>().With.Message.Contains(ErrorHelper.Error_GroupKey_ListOverGroupedRow));
+			}
+		}
+
+		// The key holds the column the filter reads, so the list has one value for a group.
+		[Test(Description = WholeEntityKeyIssue)]
+		public void GroupByEntityKeyCollectionLoadWithFilterOverKeyColumn([DataSources] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetEagerLoadingContext(context, strategy);
+
+			var query =
+				from c in db.Child
+				from p in db.GetTable<GroupKeyParent>()
+					.LoadWith(p => p.Children, q => q.Where(x => x.ChildID >= c.ChildID))
+					.Where(p => p.ParentID == c.ParentID)
+				group c by new { p, c.ChildID } into g
+				select g.Key;
+
+			var keys = query
+				.ToList();
+
+			var ids = keys
+				.Select(k => k.ChildID)
+				.OrderBy(id => id)
+				.ToList();
+
+			var expectedIds = Child
+				.Where(c => Parent.Any(p => p.ParentID == c.ParentID))
+				.Select(c => c.ChildID)
+				.OrderBy(id => id)
+				.ToList();
+
+			ids.ShouldBe(expectedIds);
+
+			foreach (var key in keys)
+			{
+				var childIds = key.p.Children
+					.Select(c => c.ChildID)
+					.OrderBy(id => id)
+					.ToList();
+
+				var expected = Child
+					.Where(c => c.ParentID == key.p.ParentID && c.ChildID >= key.ChildID)
+					.Select(c => c.ChildID)
+					.OrderBy(id => id)
+					.ToList();
+
+				childIds.ShouldBe(expected);
+			}
+		}
+
+		// no primary key: children of one parent are equal in every column the entity reads
+		[Table("Child")]
+		sealed class GroupKeyChildKeyless
+		{
+			[Column]                           public int ParentID { get; set; }
+			[Column(SkipOnEntityFetch = true)] public int ChildID  { get; set; }
+
+			[Association(ThisKey = nameof(ChildID), OtherKey = nameof(Model.GrandChild.ChildID))]
+			public List<GrandChild> GrandChildren { get; set; } = null!;
+		}
+
+		// a part of the primary key is not read with the entity, so the entity is not grouped by it
+		[Table("Child")]
+		sealed class GroupKeyChildSkippedKey
+		{
+			[PrimaryKey(1)]                                   public int ParentID { get; set; }
+			[PrimaryKey(2), Column(SkipOnEntityFetch = true)] public int ChildID  { get; set; }
+
+			[Association(ThisKey = nameof(ChildID), OtherKey = nameof(Model.GrandChild.ChildID))]
+			public List<GrandChild> GrandChildren { get; set; } = null!;
+		}
+
+		// The read columns do not determine the skipped one, so its list has no single value for a group.
+		[Test(Description = WholeEntityKeyIssue)]
+		public void GroupByKeylessEntityKeyCollectionLoadWithOverSkippedColumn([DataSources] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			var keyless =
+				from c in db.GetTable<GroupKeyChildKeyless>()
+					.LoadWith(c => c.GrandChildren)
+				group c by c into g
+				select g.Key;
+
+			AssertRefused(keyless);
+
+			var skippedKey =
+				from c in db.GetTable<GroupKeyChildSkippedKey>()
+					.LoadWith(c => c.GrandChildren)
+				group c by c into g
+				select g.Key;
+
+			AssertRefused(skippedKey);
+
+			static void AssertRefused<T>(IQueryable<T> keys)
+			{
+				Assert.That(
+					() => keys.ToList(),
+					Throws.TypeOf<LinqToDBException>().With.Message.Contains(ErrorHelper.Error_GroupKey_ListOverGroupedRow));
+			}
+		}
+
+		[Test(Description = WholeEntityKeyIssue)]
+		public void GroupByInheritanceEntityKeyCollectionLoadWith([DataSources] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetEagerLoadingContext(context, strategy);
+
+			var parents = db.GetTable<GroupKeyInheritanceBase>()
+				.LoadWith(p => p.Children);
+
+			var query =
+				from c in db.InheritanceChild
+				join p in parents on c.InheritanceParentId equals p.InheritanceParentId
+				group c by p into g
+				select g.Key;
+
+			var keys = query
+				.ToList();
+
+			var ids = keys
+				.Select(k => k.InheritanceParentId)
+				.OrderBy(id => id)
+				.ToList();
+
+			var expected = InheritanceChild
+				.Select(c => c.InheritanceParentId)
+				.Where(id => InheritanceParent.Any(p => p.InheritanceParentId == id))
+				.Distinct()
+				.OrderBy(id => id)
+				.ToList();
+
+			ids.ShouldBe(expected);
+
+			foreach (var key in keys)
+			{
+				var parent = InheritanceParent.Single(p => p.InheritanceParentId == key.InheritanceParentId);
+
+				key.TypeDiscriminator.ShouldBe(parent.TypeDiscriminator);
+
+				var expectedType = parent switch
+				{
+					InheritanceParent1 => typeof(GroupKeyInheritance1),
+					InheritanceParent2 => typeof(GroupKeyInheritance2),
+					_                  => typeof(GroupKeyInheritanceBase),
+				};
+
+				key.ShouldBeOfType(expectedType);
+
+				if (key is GroupKeyInheritance2 key2)
+					key2.Name.ShouldBe(((InheritanceParent2)parent).Name);
+
+				var childIds = key.Children
+					.Select(c => c.InheritanceChildId)
+					.OrderBy(id => id)
+					.ToList();
+
+				var expectedChildIds = InheritanceChild
+					.Where(c => c.InheritanceParentId == key.InheritanceParentId)
+					.Select(c => c.InheritanceChildId)
+					.OrderBy(id => id)
+					.ToList();
+
+				childIds.ShouldBe(expectedChildIds);
+			}
+		}
+
+		[Test(Description = WholeEntityKeyIssue)]
+		public void GroupByEntityKeyCollectionLoadWithComparisonMembers([DataSources] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetEagerLoadingContext(context, strategy);
+
+			var query =
+				from c in db.Child
+				join p in KeyedParentsWithChildren(db) on c.ParentID equals p.ParentID
+				group c by new { Parent = p, IsFirst = c.ChildID == 11, HasValue = p.Value1 != null } into g
+				select new { g.Key, Count = g.Count() };
+
+			var rows = query
+				.ToList();
+
+			var actual = rows
+				.Select(r => new { r.Key.Parent.ParentID, r.Key.IsFirst, r.Key.HasValue, r.Count })
+				.OrderBy(r => r.ParentID)
+				.ThenBy(r => r.IsFirst)
+				.ToList();
+
+			// AssertQuery's expected side reads Key.Parent back without its Children (a collection read through a navigation)
+			var expectedQuery =
+				from c in Child
+				join p in Parent on c.ParentID equals p.ParentID
+				group c by new { p.ParentID, IsFirst = c.ChildID == 11, HasValue = p.Value1 != null } into g
+				select new { g.Key.ParentID, g.Key.IsFirst, g.Key.HasValue, Count = g.Count() };
+
+			var expected = expectedQuery
+				.OrderBy(r => r.ParentID)
+				.ThenBy(r => r.IsFirst)
+				.ToList();
+
+			// the comparisons are grouped as the Sql build makes them, not by their operands
+			actual.ShouldBe(expected);
+
+			foreach (var row in rows)
+				AssertChildIds(row.Key.Parent.Children, row.Key.Parent.ParentID);
+		}
+
+		[Test(Description = WholeEntityKeyIssue)]
+		public void GroupByEntityKeyCollectionLoadWithCalculatedMemberOverMissedLeftJoin([DataSources] string context, [Values] bool preferClient)
+		{
+			using var db = GetDataContext(context, o => o.UsePreferClientCalculation(preferClient));
+
+			var query =
+				from c in db.Child
+				join p in KeyedParentsWithChildren(db) on c.ParentID equals p.ParentID
+				from m in db.Parent.LeftJoin(m => m.ParentID == p.ParentID + 1000)
+				group c by new { Parent = p, K = m.ParentID + 1 } into g
+				select g.Key;
+
+			var keys = query
+				.ToList();
+
+			// the join never matches: K is the NULL GROUP BY keeps, read as 0, not calculated as 1 on the client
+			keys.ShouldAllBe(k => k.K == 0);
+
+			AssertKeyedParents(keys.Select(k => k.Parent), ParentIdsWithChildren());
+		}
+
+		[Test(Description = WholeEntityKeyIssue)]
+		public void GroupByEntityKeyRequiredToOneLoadWithFiltersAsUngrouped([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var parents = db.GetTable<GroupKeyParent>()
+				.LoadWith(p => p.ByValue);
+
+			var grouped =
+				from c in db.Child
+				join p in parents on c.ParentID equals p.ParentID
+				group c by p into g
+				select g.Key;
+
+			var groupedKeys = grouped
+				.ToList()
+				.OrderBy(k => k.ParentID)
+				.ToList();
+
+			var ungroupedIds = parents
+				.ToList()
+				.Select(p => p.ParentID)
+				.Where(id => Child.Any(c => c.ParentID == id))
+				.OrderBy(id => id)
+				.ToList();
+
+			groupedKeys
+				.Select(k => k.ParentID)
+				.ShouldBe(ungroupedIds);
+
+			foreach (var key in groupedKeys)
+			{
+				key.ByValue.ShouldNotBeNull();
+				key.ByValue.ParentID.ShouldBe(key.Value1!.Value);
+			}
+
+			// with a collection LoadWith beside it, the key is grouped with the collection read as an eager load: same parents
+			var parentsWithChildren = parents
+				.LoadWith(p => p.Children);
+
+			var groupedWithChildren =
+				from c in db.Child
+				join p in parentsWithChildren on c.ParentID equals p.ParentID
+				group c by p into g
+				select g.Key;
+
+			var keysWithChildren = groupedWithChildren
+				.ToList()
+				.OrderBy(k => k.ParentID)
+				.ToList();
+
+			keysWithChildren
+				.Select(k => k.ParentID)
+				.ShouldBe(ungroupedIds);
+
+			foreach (var key in keysWithChildren)
+			{
+				key.ByValue.ShouldNotBeNull();
+				key.ByValue.ParentID.ShouldBe(key.Value1!.Value);
+				AssertChildIds(key.Children, key.ParentID);
+			}
+		}
+
+		[Table(Name = "Person")]
+		public sealed class GroupKeyPersonWithDoctorCount
+		{
+			[Column, PrimaryKey, Identity] public int    PersonID  { get; set; }
+			[Column, NotNull             ] public string FirstName { get; set; } = null!;
+
+			[ExpressionMethod(nameof(DoctorCountExpr), IsColumn = true)]
+			public int DoctorCount { get; set; }
+
+			static Expression<Func<ITestDataContext, GroupKeyPersonWithDoctorCount, int>> DoctorCountExpr() => (db, p) => db.Doctor.Count(d => d.PersonID == p.PersonID);
+		}
+
+		// the key reads its calculated member as a read without GROUP BY reads it, which needs the correlated subquery
+		[Test(Description = WholeEntityKeyIssue)]
+		[ThrowsRequiresCorrelatedSubquery]
+		public void GroupByWholeEntityKeyCalculatedSubqueryColumn([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.GetTable<GroupKeyPersonWithDoctorCount>()
+				group p by p into g
+				select new { g.Key, Count = g.Count() };
+
+			var rows = query
+				.ToList();
+
+			rows.Count.ShouldBe(Person.Count());
+
+			foreach (var row in rows)
+			{
+				row.Key.FirstName.ShouldBe(Person.Single(p => p.ID == row.Key.PersonID).FirstName);
+				row.Key.DoctorCount.ShouldBe(Doctor.Count(d => d.PersonID == row.Key.PersonID));
+			}
 		}
 	}
 }

@@ -27,6 +27,7 @@
 		public const string Error_OrderByRequiredForIndexing       = "For retrieving index of row, specify OrderBy part.";
 		public const string Error_DistinctByRequiresOrderBy        = "DistinctBy requires at least one ordering key.";
 		public const string Error_DistinctByOrderingInCte          = "DistinctBy cannot use an ordering inside a CTE body; order after AsCte() instead.";
+		public const string Error_GroupKey_ListOverGroupedRow      = "A list loaded with the grouping key reads a grouped row outside the key, so it has no single value for a group.";
 		public const string Error_LinqToDBQueryExpected            = "Linq To DB query expected";
 		public const string Error_EnumerationNotStarted            = "Enumeration not started.";
 		public const string Error_EnumerableSource_NullRecord      = "An enumerable source cannot hold null records.";
