@@ -393,6 +393,8 @@ namespace Tests.Linq
 				.ToArray();
 
 			hours.ShouldBe([1d, 0d]);
+
+			// A user-defined IsAggregate function stays on the legacy pipeline, which drops the ORDER BY of the query.
 			customHours.ShouldBe([1d, 0d], ignoreOrder: true);
 		}
 

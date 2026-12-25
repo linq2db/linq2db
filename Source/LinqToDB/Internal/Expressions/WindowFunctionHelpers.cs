@@ -237,6 +237,12 @@ namespace LinqToDB.Internal.Expressions
 			=> Expression.Call(_noConvertMethodInfo.MakeGenericMethod(type), Expression.Convert(expression, type));
 
 		/// <summary>
+		/// Gives a number without a Sum overload of its own the wider type; any other expression is returned as it is.
+		/// </summary>
+		internal static Expression WidenNumber(Expression argument)
+			=> GetWiderNumericType(argument.Type) is { } widerType ? ConvertOnClient(argument, widerType) : argument;
+
+		/// <summary>
 		/// Builds the Sum / Average / Min / Max call for the argument. Returns <see langword="null"/> when Sql.Window
 		/// has no overload to call (e.g. Sum over TimeSpan).
 		/// </summary>
@@ -635,21 +641,29 @@ namespace LinqToDB.Internal.Expressions
 		public static Expression? BuildAggregateWithKeep(
 			MethodInfo sampleMethod, Expression argument, bool isKeepFirst,
 			Expression[] partitionBy, (Expression expr, bool descending, Sql.NullsPosition nulls)[] keepOrderBy)
+			=> BuildAggregateWithKeep(sampleMethod, argument, Sql.AggregateModifier.None, isKeepFirst, partitionBy, keepOrderBy);
+
+		static Expression? BuildAggregateWithKeep(
+			MethodInfo sampleMethod, Expression argument, Sql.AggregateModifier modifier, bool isKeepFirst,
+			Expression[] partitionBy, (Expression expr, bool descending, Sql.NullsPosition nulls)[] keepOrderBy)
 		{
-			var windowParam = Expression.Parameter(typeof(WindowFunctionBuilder.IAggregateFinal), "f");
+			var        windowParam = Expression.Parameter(typeof(WindowFunctionBuilder.IAggregateFinal), "f");
+			Expression body        = windowParam;
+
+			if (modifier == Sql.AggregateModifier.Distinct)
+				body = Expression.Call(body, FindMethodInfo(body.Type, nameof(WindowFunctionBuilder.IDistinctPart<>.Distinct), 0));
 
 			// Build: f.KeepFirst() or f.KeepLast()
 			var keepMethodName = isKeepFirst
 				? nameof(WindowFunctionBuilder.IKeepPart<>.KeepFirst)
 				: nameof(WindowFunctionBuilder.IKeepPart<>.KeepLast);
-			var keepMethod = FindMethodInfo(windowParam.Type, keepMethodName, 0);
-			Expression body = Expression.Call(windowParam, keepMethod);
+			var keepMethod = FindMethodInfo(body.Type, keepMethodName, 0);
+			body = Expression.Call(body, keepMethod);
 
 			// Build: .OrderBy(expr)[.ThenBy(expr)]
 			for (var i = 0; i < keepOrderBy.Length; i++)
 			{
-				// KEEP (DENSE_RANK FIRST/LAST) ORDER BY does not carry a NULLS position in the legacy conversion.
-				var (expr, descending, _) = keepOrderBy[i];
+				var (expr, descending, nulls) = keepOrderBy[i];
 				var orderMethodName = (descending, i) switch
 				{
 					(true, 0)  => nameof(WindowFunctionBuilder.IOrderByPart<>.OrderByDesc),
@@ -658,8 +672,9 @@ namespace LinqToDB.Internal.Expressions
 					(false, _) => nameof(WindowFunctionBuilder.IThenOrderPart<>.ThenBy),
 				};
 
-				var orderMethod = FindMethodInfo(body.Type, orderMethodName, 1);
-				body = Expression.Call(body, orderMethod, ExpressionHelpers.EnsureObject(expr));
+				body = nulls != Sql.NullsPosition.None
+					? Expression.Call(body, FindMethodInfo(body.Type, orderMethodName, 2), ExpressionHelpers.EnsureObject(expr), Expression.Constant(nulls))
+					: Expression.Call(body, FindMethodInfo(body.Type, orderMethodName, 1), ExpressionHelpers.EnsureObject(expr));
 			}
 
 			// Build: .PartitionBy(expr1, expr2, ...)
@@ -685,7 +700,7 @@ namespace LinqToDB.Internal.Expressions
 		/// functions that have no single-argument KEEP form, so the caller can decide how to handle them.
 		/// </summary>
 		internal static Expression? BuildAggregateWithKeep(
-			string functionName, Expression argument, bool isKeepFirst,
+			string functionName, Expression argument, Sql.AggregateModifier modifier, bool isKeepFirst,
 			Expression[] partitionBy, (Expression expr, bool descending, Sql.NullsPosition nulls)[] keepOrderBy)
 		{
 			MethodInfo? sampleMethod = functionName switch
@@ -703,9 +718,13 @@ namespace LinqToDB.Internal.Expressions
 				_                                    => null,
 			};
 
+			// MIN and MAX do not need DISTINCT, and Oracle does not allow it in KEEP.
+			if (functionName is nameof(AnalyticFunctions.Min) or nameof(AnalyticFunctions.Max))
+				modifier = Sql.AggregateModifier.None;
+
 			return sampleMethod == null
 				? null
-				: BuildAggregateWithKeep(sampleMethod, argument, isKeepFirst, partitionBy, keepOrderBy);
+				: BuildAggregateWithKeep(sampleMethod, argument, modifier, isKeepFirst, partitionBy, keepOrderBy);
 		}
 
 		// A null nulls element means the ordering key did not specify a NULLS position (plain BCL OrderBy);

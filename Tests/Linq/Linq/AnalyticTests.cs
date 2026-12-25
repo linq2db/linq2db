@@ -808,6 +808,7 @@ namespace Tests.Linq
 		}
 
 		// Sql.Ext.NTile is generic over its argument, Sql.Window.NTile accepts only int.
+		// SQLite and DuckDB take any integer or text; PostgreSQL has no ntile(bigint), ClickHouse refuses a signed argument.
 		[Test]
 		public void NTileArgumentOfAnyType([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
 		{
@@ -999,6 +1000,7 @@ namespace Tests.Linq
 		}
 
 		// With T = object the result can be NULL even over a non-nullable column.
+		// Other providers refuse a part of the query: a ROWS frame, NTH_VALUE or a default. ClickHouse gives 0 instead of NULL.
 		[Test]
 		public void ValueFunctionsOverObject([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
 		{
@@ -1151,6 +1153,51 @@ namespace Tests.Linq
 				.ShouldBe([null, 10, 30]);
 		}
 
+		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_LeadLag)]
+		public void LegacyAnalytic_LagLeadOverObject([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionsTests.WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var query =
+				from t in table
+				orderby t.Id
+				select new
+				{
+					Lag  = Sql.Ext
+						.Lag((object)t.IntValue, 1)
+						.Over()
+						.OrderBy(t.Id)
+						.ToValue(),
+					Lead = Sql.Ext
+						.Lead((object)t.IntValue, 1)
+						.Over()
+						.OrderBy(t.Id)
+						.ToValue(),
+				};
+
+			var rows = query.ToArray();
+
+			var ints = data
+				.OrderBy(r => r.Id)
+				.Select(r => (object?)r.IntValue)
+				.ToArray();
+
+			// ClickHouse returns the default of a column that is not Nullable.
+			object? missing = context.IsAnyOf(TestProvName.AllClickHouse) ? 0 : null;
+
+			rows
+				.Select(r => r.Lag)
+				.ShouldBe([missing, .. ints.Take(ints.Length - 1)]);
+
+			rows
+				.Select(r => r.Lead)
+				.ShouldBe([.. ints.Skip(1), missing]);
+		}
+
 		// Passed as object, the default can have another type than the value.
 		[Test]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_LeadLag)]
@@ -1240,6 +1287,8 @@ namespace Tests.Linq
 		}
 
 		// The values do not fit the type of the other argument: 16777217 is not a float, the unsigned defaults are not an int.
+		// The ulong default overflows DECIMAL(18, 10) on SQL Server, DB2 and Firebird, PostgreSQL refuses the letter with a number,
+		// MariaDB and YDB refuse every default.
 		[Test]
 		public void LagLeadDefaultNeedsAWiderType([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
 		{
@@ -3055,6 +3104,20 @@ namespace Tests.Linq
 					})
 					.ToArray();
 			}
+
+			public static NarrowNumber[] SeedLarge()
+			{
+				return Enumerable.Range(1, 3)
+					.Select(i => new NarrowNumber
+					{
+						Id     = i,
+						Tiny   = 200,
+						Short  = 30_000,
+						Medium = 60_000,
+						Normal = 4_000_000_000,
+					})
+					.ToArray();
+			}
 		}
 
 		// Sql.Window has no Sum overload for these numbers, and no Average for the unsigned ones.
@@ -3178,6 +3241,91 @@ namespace Tests.Linq
 			}
 		}
 
+		// The sums do not fit the type of the argument.
+		[Test]
+		public void LegacyAnalytic_SumOverObject([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = NarrowNumber.SeedLarge();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var query =
+				from t in table
+				select new
+				{
+					Tiny   = Sql.Ext
+						.Sum((object?)t.Tiny)
+						.Over()
+						.PartitionBy(t.Category)
+						.ToValue(),
+					Short  = Sql.Ext
+						.Sum((object)t.Short)
+						.Over()
+						.PartitionBy(t.Category)
+						.ToValue(),
+					Medium = Sql.Ext
+						.Sum((object)t.Medium)
+						.Over()
+						.PartitionBy(t.Category)
+						.ToValue(),
+					Normal = Sql.Ext
+						.Sum((object)t.Normal)
+						.Over()
+						.PartitionBy(t.Category)
+						.ToValue(),
+				};
+
+			var rows = query.ToList();
+
+			rows
+				.Select(r => Convert.ToInt64(r.Tiny))
+				.ShouldBe([600, 600, 600]);
+
+			rows
+				.Select(r => Convert.ToInt64(r.Short))
+				.ShouldBe([90_000, 90_000, 90_000]);
+
+			rows
+				.Select(r => Convert.ToInt64(r.Medium))
+				.ShouldBe([180_000, 180_000, 180_000]);
+
+			rows
+				.Select(r => Convert.ToInt64(r.Normal))
+				.ShouldBe([12_000_000_000, 12_000_000_000, 12_000_000_000]);
+		}
+
+		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_AggregateWindowFunctions)]
+		[ThrowsForProvider(typeof(LinqToDBException), ProviderName.Firebird3, ErrorMessage = ErrorHelper.Error_WindowFunction_FrameRows)]
+		public void LegacyAnalytic_RowsFrameSumOverObject([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = NarrowNumber.SeedLarge();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var query =
+				from t in table
+				orderby t.Id
+				select new
+				{
+					Tiny = Sql.Ext
+						.Sum((object?)t.Tiny)
+						.Over()
+						.OrderBy(t.Id)
+						.Rows
+						.UnboundedPreceding
+						.ToValue(),
+				};
+
+			var rows = query.ToList();
+
+			rows
+				.Select(r => Convert.ToInt64(r.Tiny))
+				.ShouldBe([200, 400, 600]);
+		}
+
 		[Test]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_AggregateWindowFunctions)]
 		[ThrowsForProvider(typeof(LinqToDBException), ProviderName.Firebird3, TestProvName.AllSapHana, ProviderName.Ydb, ErrorMessage = ErrorHelper.Error_WindowFunction_FrameRange)]
@@ -3197,7 +3345,7 @@ namespace Tests.Linq
 					MaxDate = Sql.Ext
 						.Max(t.Timestamp)
 						.Over()
-						.OrderBy(t.CategoryId)
+						.OrderByDesc(t.CategoryId)
 						.Range
 						.Between
 						.UnboundedPreceding
@@ -3224,7 +3372,7 @@ namespace Tests.Linq
 			{
 				var category = data.Single(d => d.Id == row.Id).CategoryId;
 
-				row.MaxDate.ShouldBe(data.Max(d => d.CategoryId <= category ? d.Timestamp : null));
+				row.MaxDate.ShouldBe(data.Max(d => d.CategoryId >= category ? d.Timestamp : null));
 				row.MinName.ShouldBe(data.Min(d => d.CategoryId >= category ? d.Name : null));
 			}
 		}
@@ -3235,7 +3383,7 @@ namespace Tests.Linq
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable<WindowFunctionsTests.WindowFunctionTestEntity>();
 
-			var query =
+			var function =
 				from t in table
 				select Sql.Ext
 					.CustomMax(t.IntValue)
@@ -3245,7 +3393,91 @@ namespace Tests.Linq
 					.UnboundedPreceding
 					.ToValue();
 
-			Assert.That(() => query.ToList(), Throws.TypeOf<LinqToDBException>().With.Message.Contains(ErrorHelper.Error_WindowFunction_CustomFunction));
+			var clause =
+				from t in table
+				select Sql.Ext
+					.Max(t.IntValue)
+					.Over()
+					.CustomPartition(t.CategoryId)
+					.OrderBy(t.Id)
+					.Rows
+					.UnboundedPreceding
+					.ToValue();
+
+			var property =
+				from t in table
+				select Sql.Ext
+					.CustomStep(t.IntValue)
+					.Max
+					.Over()
+					.OrderBy(t.Id)
+					.Rows
+					.UnboundedPreceding
+					.ToValue();
+
+			var afterFrame =
+				from t in table
+				select Sql.Ext
+					.Max(t.IntValue)
+					.Over()
+					.OrderBy(t.Id)
+					.Rows
+					.UnboundedPreceding
+					.CustomExclude()
+					.ToValue();
+
+			var boundary =
+				from t in table
+				select Sql.Ext
+					.Max(t.IntValue)
+					.Over()
+					.OrderBy(t.Id)
+					.Rows
+					.CustomBoundary()
+					.ToValue();
+
+			foreach (var query in new[] { function, clause, property, afterFrame, boundary })
+				Assert.That(() => query.ToList(), Throws.TypeOf<LinqToDBException>().With.Message.Contains(ErrorHelper.Error_WindowFunction_CustomFunction));
+		}
+
+		// The frame belongs to the argument, not to the user-defined function.
+		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_AggregateWindowFunctions)]
+		[ThrowsForProvider(typeof(LinqToDBException), ProviderName.Firebird3, ErrorMessage = ErrorHelper.Error_WindowFunction_FrameRows)]
+		public void LegacyAnalytic_CustomFunctionOverFramedArgument([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionsTests.WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var query =
+				from t in table
+				orderby t.Id
+				select CustomAnalyticFunctions
+					.CustomAbs(
+						Sql.Ext
+							.Max(t.Id)
+							.Over()
+							.OrderBy(t.Id)
+							.Rows
+							.UnboundedPreceding
+							.ToValue())
+					.ToValue();
+
+			var expected = data
+				.Select(d => d.Id)
+				.OrderBy(id => id)
+				.ToArray();
+
+			query
+				.ToArray()
+				.ShouldBe(expected);
+		}
+
+		enum TinyCode : byte
+		{
+			None,
 		}
 
 		[Test]
@@ -3254,7 +3486,7 @@ namespace Tests.Linq
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable<WindowFunctionsTests.WindowFunctionTestEntity>();
 
-			var query =
+			var sumDate =
 				from t in table
 				select Sql.Ext
 					.Sum(t.Timestamp)
@@ -3264,7 +3496,29 @@ namespace Tests.Linq
 					.UnboundedPreceding
 					.ToValue();
 
-			Assert.That(() => query.ToList(), Throws.TypeOf<LinqToDBException>().With.Message.Contains(ErrorHelper.Error_WindowFunction_FrameArgumentType));
+			var sumEnum =
+				from t in table
+				select Sql.Ext
+					.Sum((TinyCode)t.ByteValue)
+					.Over()
+					.OrderBy(t.Id)
+					.Rows
+					.UnboundedPreceding
+					.ToValue();
+
+			var averageBool =
+				from t in table
+				select Sql.Ext
+					.Average<double>(t.IntValue > 10)
+					.Over()
+					.OrderBy(t.Id)
+					.Rows
+					.UnboundedPreceding
+					.ToValue();
+
+			Assert.That(() => sumDate.ToList(), Throws.TypeOf<LinqToDBException>().With.Message.Contains(ErrorHelper.Error_WindowFunction_FrameArgumentType));
+			Assert.That(() => sumEnum.ToList(), Throws.TypeOf<LinqToDBException>().With.Message.Contains(ErrorHelper.Error_WindowFunction_FrameArgumentType));
+			Assert.That(() => averageBool.ToList(), Throws.TypeOf<LinqToDBException>().With.Message.Contains(ErrorHelper.Error_WindowFunction_FrameArgumentType));
 		}
 
 		[Test]
@@ -3333,6 +3587,100 @@ namespace Tests.Linq
 			{
 				row.First.ShouldBe(data.First(d => d.Category == row.Id % 2).Normal);
 			}
+		}
+
+		// Only Oracle has KEEP.
+		[Test]
+		public void KeepWithDistinctAndNullsPosition([IncludeDataSources(true, TestProvName.AllOracle)] string context)
+		{
+			BoxedValueRow[] data =
+			[
+				new() { Id = 1, NullableValue = null, Letter = 'a' },
+				new() { Id = 2, NullableValue = 10,   Letter = 'b' },
+				new() { Id = 3, NullableValue = 20,   Letter = 'c' },
+			];
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			// Oracle does not allow DISTINCT in KEEP. Without it the sum would be silently wrong.
+			var sumDistinct = table
+				.Select(t => Sql.Ext
+					.Sum(t.Value, Sql.AggregateModifier.Distinct)
+					.KeepFirst()
+					.OrderBy(t.Id)
+					.Over()
+					.ToValue());
+
+			var sql = sumDistinct.ToSqlQuery().Sql;
+
+			sql.ShouldContain("DISTINCT");
+
+			var query =
+				from t in table
+				select new
+				{
+					NullsFirst = Sql.Ext
+						.Max(t.Letter, Sql.AggregateModifier.Distinct)
+						.KeepFirst()
+						.OrderBy(t.NullableValue, Sql.NullsPosition.First)
+						.Over()
+						.ToValue(),
+					NullsLast  = Sql.Ext
+						.Max(t.Letter)
+						.KeepFirst()
+						.OrderByDesc(t.NullableValue, Sql.NullsPosition.Last)
+						.Over()
+						.ToValue(),
+					ThenFirst  = Sql.Ext
+						.Max(t.Letter)
+						.KeepFirst()
+						.OrderBy(t.Value)
+						.ThenBy(t.NullableValue, Sql.NullsPosition.First)
+						.Over()
+						.ToValue(),
+					ThenLast   = Sql.Ext
+						.Max(t.Letter)
+						.KeepFirst()
+						.OrderBy(t.Value)
+						.ThenByDesc(t.NullableValue, Sql.NullsPosition.Last)
+						.Over()
+						.ToValue(),
+				};
+
+			foreach (var row in query.ToList())
+			{
+				row.NullsFirst.ShouldBe('a');
+				row.NullsLast.ShouldBe('c');
+				row.ThenFirst.ShouldBe('a');
+				row.ThenLast.ShouldBe('c');
+			}
+		}
+
+		// Only Oracle has KEEP.
+		[Test]
+		public void LegacyAnalytic_KeepSumOverObject([IncludeDataSources(true, TestProvName.AllOracle)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(NarrowNumber.SeedLarge());
+
+			var query =
+				from t in table
+				select new
+				{
+					Tiny = Sql.Ext
+						.Sum((object?)t.Tiny)
+						.KeepFirst()
+						.OrderBy(t.Category)
+						.Over()
+						.ToValue(),
+				};
+
+			var rows = query.ToList();
+
+			rows
+				.Select(r => Convert.ToInt64(r.Tiny))
+				.ShouldBe([600, 600, 600]);
 		}
 
 		[Test]
@@ -3436,5 +3784,31 @@ namespace Tests.Linq
 		[Sql.Extension("MAX({expr})", TokenName = "function", ChainPrecedence = 1, IsAggregate = true)]
 		public static AnalyticFunctions.IAggregateFunctionSelfContained<T> CustomMax<T>(this Sql.ISqlExtension? ext, [ExprParameter] T expr)
 			=> throw new ServerSideOnlyException(nameof(CustomMax));
+
+		[Sql.Extension("ABS({expr})", TokenName = "function", ChainPrecedence = 1)]
+		public static AnalyticFunctions.IReadyToFunction<T> CustomAbs<T>([ExprParameter] T expr)
+			=> throw new ServerSideOnlyException(nameof(CustomAbs));
+
+		[Sql.Extension("PARTITION BY {partition}", TokenName = "query_partition_clause")]
+		public static AnalyticFunctions.IReadyForSortingWithWindow<T> CustomPartition<T>(this AnalyticFunctions.IReadyForFullAnalyticClause<T> over, [ExprParameter] int partition)
+			=> throw new ServerSideOnlyException(nameof(CustomPartition));
+
+		public interface ICustomStep<out T>
+		{
+			[Sql.Extension("MAX({expr})", TokenName = "function", ChainPrecedence = 1)]
+			AnalyticFunctions.IAggregateFunctionSelfContained<T> Max { get; }
+		}
+
+		[Sql.Extension("", ServerSideOnly = true)]
+		public static ICustomStep<T> CustomStep<T>(this Sql.ISqlExtension? ext, [ExprParameter] T expr)
+			=> throw new ServerSideOnlyException(nameof(CustomStep));
+
+		[Sql.Extension("EXCLUDE CURRENT ROW", TokenName = "exclude_clause")]
+		public static AnalyticFunctions.IReadyToFunction<T> CustomExclude<T>(this AnalyticFunctions.IReadyToFunction<T> frame)
+			=> throw new ServerSideOnlyException(nameof(CustomExclude));
+
+		[Sql.Extension("UNBOUNDED PRECEDING", TokenName = "boundary_clause")]
+		public static AnalyticFunctions.IReadyToFunction<T> CustomBoundary<T>(this AnalyticFunctions.IBoundaryExpected<T> frame)
+			=> throw new ServerSideOnlyException(nameof(CustomBoundary));
 	}
 }
