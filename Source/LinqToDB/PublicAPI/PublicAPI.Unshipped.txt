@@ -195,6 +195,8 @@ const LinqToDB.Internal.Common.ErrorHelper.Error_OutputQuery_NotTranslated = "In
 const LinqToDB.Internal.Common.ErrorHelper.Error_OutputQuery_NotSupported = "Provider does not support using the output of a data-modifying statement (INSERT ... RETURNING/OUTPUT) as a query source. Execute the statement with InsertWithOutput and compose the returned records on the client instead." -> string!
 LinqToDB.Internal.SqlProvider.SqlProviderFlags.IsInsertOutputQuerySupported.get -> bool
 LinqToDB.Internal.SqlProvider.SqlProviderFlags.IsInsertOutputQuerySupported.set -> void
+LinqToDB.Internal.SqlProvider.SqlProviderFlags.IsCorrelatedProjectionInApplySupported.get -> bool
+LinqToDB.Internal.SqlProvider.SqlProviderFlags.IsCorrelatedProjectionInApplySupported.set -> void
 LinqToDB.Internal.SqlQuery.QueryElementType.SqlDataModificationTable = 92 -> LinqToDB.Internal.SqlQuery.QueryElementType
 LinqToDB.Internal.SqlQuery.SqlDataModificationTable
 LinqToDB.Internal.SqlQuery.SqlDataModificationTable.Identity.get -> object?
@@ -305,6 +307,7 @@ static LinqToDB.DataOptionsExtensions.WithEagerLoadingIsolationLevel(this LinqTo
 static LinqToDB.DataOptionsExtensions.WithEagerLoadingTransaction(this LinqToDB.LinqOptions! options, bool useEagerLoadingTransaction) -> LinqToDB.LinqOptions!
 const LinqToDB.Internal.Common.ErrorHelper.Error_DistinctByOrderingInCte = "DistinctBy cannot use an ordering inside a CTE body; order after AsCte() instead." -> string!
 static readonly LinqToDB.Internal.Reflection.Methods.System.Convert_ObjectToString -> System.Reflection.MethodInfo!
+const LinqToDB.Internal.Common.ErrorHelper.Error_EnumerableSource_NullRecord = "An enumerable source cannot hold null records." -> string!
 *REMOVED*const LinqToDB.Internal.Common.ErrorHelper.Error_WindowFunction_FrameRangeGroupsNullsEmulation = "A RANGE or GROUPS frame with a value offset requires a single ORDER BY key, but the requested NULLS ordering is emulated with an extra sort key on this provider. Use a non-nullable ORDER BY key, drop the explicit NULLS position, or use a ROWS frame." -> string!
 *REMOVED*const LinqToDB.Internal.Common.ErrorHelper.Error_WindowFunction_FrameRangeGroupsOrderBy = "A RANGE or GROUPS frame with a value offset requires exactly one ORDER BY expression." -> string!
 const LinqToDB.Internal.Common.ErrorHelper.Error_WindowFunction_FrameRangeGroupsNullsEmulation = "A RANGE frame with a value offset requires a single ORDER BY key, but the requested NULLS ordering is emulated with an extra sort key on this provider. Use a non-nullable ORDER BY key, drop the explicit NULLS position, or use a ROWS frame." -> string!
