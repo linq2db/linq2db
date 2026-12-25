@@ -138,7 +138,11 @@ namespace Tests.Linq
 				actual.ShouldBe(ExpectedBuckets(data.Length, buckets));
 
 				if (buckets > 2)
-					query.GetCacheMissCount().ShouldBe(cacheMissCount);
+				{
+					query
+						.GetCacheMissCount()
+						.ShouldBe(cacheMissCount);
+				}
 			}
 		}
 
@@ -182,7 +186,11 @@ namespace Tests.Linq
 				{
 					x.Id,
 					x.CategoryId,
-					Bucket = Sql.Window.NTile(x.CategoryId, f => f.PartitionBy(x.CategoryId).OrderBy(x.Id)),
+					Bucket = Sql.Window.NTile(
+						x.CategoryId,
+						f => f
+							.PartitionBy(x.CategoryId)
+							.OrderBy(x.Id)),
 				});
 
 			var rows = query.ToList();
