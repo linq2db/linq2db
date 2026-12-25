@@ -652,5 +652,386 @@ namespace Tests.Linq
 				   Types2.Where(_ => boolFilter.Contains(_.BoolValue) == true),
 				db.Types2.Where(_ => boolFilter.Contains(_.BoolValue) == true));
 		}
+
+		enum OppositeKind
+		{
+			[MapValue(1)] First  = 10,
+			[MapValue(2)] Second = 20,
+		}
+
+		sealed class OppositeRow
+		{
+			[PrimaryKey]          public int           Id   { get; set; }
+			[Column]              public int?          A    { get; set; }
+			[Column]              public int?          B    { get; set; }
+			[Column(Length = 10)] public string?       Text { get; set; }
+			[Column]              public OppositeKind? Kind { get; set; }
+		}
+
+		static readonly OppositeRow[] OppositeRows =
+		[
+			new() { Id = 1 },
+			new() { Id = 2, A = 3 },
+			new() { Id = 3,        B = 1, Text = "a" },
+			new() { Id = 4, A = 3, B = 1, Text = "a",  Kind = OppositeKind.First },
+			new() { Id = 5, A = 5, B = 5, Text = "b",  Kind = OppositeKind.Second },
+			new() { Id = 6, A = 1, B = 7, Text = "ab" },
+		];
+
+		// A condition ORed with its opposite, and the ids of the rows for which it isn't UNKNOWN in SQL.
+		static readonly (Expression<Func<OppositeRow, bool>> Condition, int[] Known)[] OppositeConditions =
+		[
+			(r => r.A == 3 || r.A != 3,                                 [2, 4, 5, 6]),
+			(r => r.A > 3 || !(r.A > 3),                                [2, 4, 5, 6]),
+			(r => r.A == r.B || r.A != r.B,                             [4, 5, 6]),
+			(r => !(r.A == 3 && r.A != 3),                              [2, 4, 5, 6]),
+			(r => (r.A == 3 && r.B == 1) || !(r.A == 3 && r.B == 1),    [4, 5, 6]),
+			(r => (r.A != 3 && r.Id > 0) || !(r.A != 3 && r.Id > 0),    [2, 4, 5, 6]),
+			(r => string.Compare(r.Text, "a") > 0
+				|| string.Compare(r.Text, "a") <= 0,                    [3, 4, 5, 6]),
+			(r => r.Kind == OppositeKind.First
+				|| !(r.Kind == OppositeKind.First),                     [4, 5]),
+		];
+
+		static int[] SelectIds(IQueryable<OppositeRow> query)
+		{
+			return query
+				.OrderBy(r => r.Id)
+				.Select(r => r.Id)
+				.ToArray();
+		}
+
+		[Test]
+		public void OppositeComparisonsKeepUnknown(
+			[DataSources]                                                        string       context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+			using var tb = db.CreateLocalTable(OppositeRows);
+
+			// compared as a whole, so that a failure names every wrong condition
+			var expected = OppositeConditions
+				.Select(c => $"{string.Join(",", c.Known)} <- {c.Condition}")
+				.ToArray();
+			var actual = OppositeConditions
+				.Select(c => $"{string.Join(",", SelectIds(tb.Where(c.Condition)))} <- {c.Condition}")
+				.ToArray();
+
+			actual.ShouldBe(expected);
+		}
+
+		[Test]
+		public void OppositeComparisonsAreTrueLikeClr([DataSources] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(CompareNulls.LikeClr));
+			using var tb = db.CreateLocalTable(OppositeRows);
+
+			foreach (var (condition, _) in OppositeConditions)
+			{
+				var ids = SelectIds(tb.Where(condition));
+
+				ids.ShouldBe([1, 2, 3, 4, 5, 6], condition.ToString());
+			}
+		}
+
+		[Test]
+		public void OppositeComparisonsOverOuterJoin(
+			[DataSources]                                                        string       context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+			using var tb = db.CreateLocalTable(OppositeRows);
+
+			// B finds rows 1 (twice) and 5, and no row for 7 or NULL
+			var query =
+				from l in tb
+				from r in tb.LeftJoin(r => r.Id == l.B)
+				where r.Id == 5 || r.Id != 5
+				orderby l.Id
+				select l.Id;
+
+			query
+				.ToArray()
+				.ShouldBe([3, 4, 5]);
+		}
+
+		[Test]
+		public void OppositeComparisonsWithParameter(
+			[DataSources]                                                        string       context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls,
+			[Values]                                                             bool         nullFirst)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+			using var tb = db.CreateLocalTable(OppositeRows);
+
+			// LikeSqlExceptParameters turns a comparison with a NULL parameter into a null check
+			int[] forNull = compareNulls == CompareNulls.LikeSql ? [] : [1, 2, 3, 4, 5, 6];
+
+			int?[] values = nullFirst ? [null, 3, null] : [3, null, 3];
+
+			foreach (var value in values)
+			{
+				var ids = SelectIds(tb.Where(r => r.A == value || r.A != value));
+
+				ids.ShouldBe(value == null ? forNull : [2, 4, 5, 6]);
+			}
+		}
+
+		[Test]
+		public void OppositeComparisonsInDelete(
+			[DataSources]                                                        string       context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+			using var tb = db.CreateLocalTable(OppositeRows);
+
+			tb.Delete(r => r.A == 3 || r.A != 3);
+
+			SelectIds(tb)
+				.ShouldBe([1, 3]);
+		}
+
+		[Test]
+		public void OppositeComparisonsNegatedAfterSelect(
+			[DataSources]                                                        string       context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+			using var tb = db.CreateLocalTable(OppositeRows);
+
+			var query = tb
+				.Select(r => new { r.Id, Never = r.A == 3 && r.A != 3 })
+				.Where(r => !r.Never)
+				.OrderBy(r => r.Id)
+				.Select(r => r.Id);
+
+			query
+				.ToArray()
+				.ShouldBe([2, 4, 5, 6]);
+		}
+
+		// SQLite and PostgreSQL compare conditions and rows as they are, without a CASE or a rewrite by column.
+		[Test]
+		public void OppositeComparisonsOfConditionsAndRows(
+			[IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllPostgreSQL)] string       context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)]           CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+			using var tb = db.CreateLocalTable(OppositeRows);
+
+			(Expression<Func<OppositeRow, bool>> Condition, int[] Known)[] conditions =
+			[
+				(r => (r.A != 3) == (r.Id == 1) || (r.A != 3) != (r.Id == 1),              [2, 4, 5, 6]),
+				(r => (r.Id == 1 ? r.A == 3 : r.A == 5)
+					|| !(r.Id == 1 ? r.A == 3 : r.A == 5),                                 [2, 4, 5, 6]),
+				(r => (r.Id == 1 ? r.A == 3 : r.Id == 2)
+					|| !(r.Id == 1 ? r.A == 3 : r.Id == 2),                                [2, 3, 4, 5, 6]),
+				(r => Convert.ToInt32(r.A == 3) == 1 || Convert.ToInt32(r.A == 3) != 1,    [2, 4, 5, 6]),
+				(r => r.B == null
+					|| Convert.ToInt32(r.A == 3) == 1 || Convert.ToInt32(r.A == 3) != 1,   [1, 2, 4, 5, 6]),
+				(r => r.B != null
+					&& (Convert.ToInt32(r.A == 3) == 1 || Convert.ToInt32(r.A == 3) != 1), [4, 5, 6]),
+
+				// row 1 is the only one with an equal Id, so the NULL of row 3 doesn't matter
+				(r => Sql.Row(r.A, r.Id) == Sql.Row((int?)3, 1)
+					|| Sql.Row(r.A, r.Id) != Sql.Row((int?)3, 1),                          [2, 3, 4, 5, 6]),
+				(r => Sql.Row(1, (int?)3).Between(Sql.Row(r.Id, r.A), Sql.Row(9, (int?)9))
+					|| !(Sql.Row(1, (int?)3).Between(Sql.Row(r.Id, r.A), Sql.Row(9, (int?)9))), [2, 3, 4, 5, 6]),
+				(r => Sql.Row(1, (int?)3).Between(Sql.Row(0, (int?)0), Sql.Row(r.Id, r.A))
+					|| !(Sql.Row(1, (int?)3).Between(Sql.Row(0, (int?)0), Sql.Row(r.Id, r.A))), [2, 3, 4, 5, 6]),
+				(r => Sql.Row(r.Id, r.A).Between(Sql.Row(1, (int?)0), Sql.Row(1, (int?)9))
+					|| !(Sql.Row(r.Id, r.A).Between(Sql.Row(1, (int?)0), Sql.Row(1, (int?)9))), [2, 3, 4, 5, 6]),
+				(r => (Sql.Row(r.Id, r.A).In(Sql.Row(1, (int?)3)) && r.Id > 0)
+					|| !(Sql.Row(r.Id, r.A).In(Sql.Row(1, (int?)3)) && r.Id > 0),          [2, 3, 4, 5, 6]),
+				(r => (Sql.Row(1, (int?)3).In(Sql.Row(r.Id, r.A)) && r.Id > 0)
+					|| !(Sql.Row(1, (int?)3).In(Sql.Row(r.Id, r.A)) && r.Id > 0),          [2, 3, 4, 5, 6]),
+			];
+
+			var expected = conditions
+				.Select(c => $"{string.Join(",", c.Known)} <- {c.Condition}")
+				.ToArray();
+			var actual = conditions
+				.Select(c => $"{string.Join(",", SelectIds(tb.Where(c.Condition)))} <- {c.Condition}")
+				.ToArray();
+
+			actual.ShouldBe(expected);
+		}
+
+		[Test]
+		public void OppositeComparisonsOfSelectedCondition(
+			[DataSources]                                                        string       context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+			using var tb = db.CreateLocalTable(OppositeRows);
+
+			var queries = new[]
+			{
+				tb.Select(r => new { r.Id, Selected = r.A == 3 }),
+				tb.Select(r => new { r.Id, Selected = r.A != 3 }),
+				tb
+					.Select(r => new { r.Id, Selected = r.A == 3 })
+					.Select(r => new { r.Id, Selected = !r.Selected }),
+				tb.Select(r => new { r.Id, Selected = r.A > 3 }),
+				tb.Select(r => new { r.Id, Selected = r.A != r.B }),
+				tb.Select(r => new { r.Id, Selected = r.A == 3 && r.B != 1 }),
+				tb.Select(r => new { r.Id, Selected = r.Id == 1 ? r.A == 3 : r.A == 5 }),
+				tb.Select(r => new { r.Id, Selected = (r.Id == 1 ? r.A == 3 : r.A == 5) == (r.Id > 2) }),
+			};
+
+			foreach (var query in queries)
+			{
+				// A provider can select UNKNOWN as NULL or as false. The second filter means the same, but is not an opposite pair.
+				var pair   = query.Where(r => r.Selected || !r.Selected);
+				var noPair = query.Where(r => r.Selected || (!r.Selected && r.Id > 0));
+
+				var ids = pair
+					.OrderBy(r => r.Id)
+					.Select(r => r.Id)
+					.ToArray();
+				var expected = noPair
+					.OrderBy(r => r.Id)
+					.Select(r => r.Id)
+					.ToArray();
+
+				ids.ShouldBe(expected, query.Expression.ToString());
+			}
+		}
+
+		// SQLite and PostgreSQL select an UNKNOWN conditional as NULL, other providers can select a known value for it.
+		[Test]
+		public void OppositeComparisonsOfConditionInSubquery(
+			[IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllPostgreSQL)] string       context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)]           CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+			using var tb = db.CreateLocalTable(OppositeRows);
+
+			var selected = tb.Select(r => new { r.Id, Selected = r.Id == 1 ? r.A == 3 : r.A == 5 });
+			var known    = tb.Select(r => new { Id = r.Id + 10, Selected = r.Id == 3 });
+
+			var distinct = selected
+				.Distinct()
+				.Where(r => r.Selected || !r.Selected)
+				.Select(r => r.Id);
+			var cte = selected
+				.AsCte()
+				.Where(r => r.Selected || !r.Selected)
+				.Select(r => r.Id);
+			var union = known
+				.Concat(selected)
+				.Where(r => r.Selected || !r.Selected)
+				.Select(r => r.Id);
+
+			distinct
+				.ToArray()
+				.ShouldBe([2, 4, 5, 6], ignoreOrder: true);
+			cte
+				.ToArray()
+				.ShouldBe([2, 4, 5, 6], ignoreOrder: true);
+			union
+				.ToArray()
+				.ShouldBe([2, 4, 5, 6, 11, 12, 13, 14, 15, 16], ignoreOrder: true);
+		}
+
+		// The optimizer decides this for every provider alike, so the SQL text is checked on SQLite only.
+		[Test]
+		public void OppositeComparisonsFoldWithoutNull(
+			[IncludeDataSources(true, TestProvName.AllSQLite)]                   string       context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+			using var tb = db.CreateLocalTable(OppositeRows);
+
+			var notNullColumn = tb
+				.Where(r => r.Id == 3 || r.Id != 3);
+			var nullAccepted = tb
+				.Where(r => r.A == null || r.A == 3 || r.A != 3);
+			var nullRejected = tb
+				.Where(r => r.A != null && (r.A == 3 || r.A != 3));
+			var nullCheckInGroup = tb
+				.Where(r => (r.A == null || r.A > 3) && !(r.A == null || r.A > 3));
+
+			// conditions used as a value that can't be UNKNOWN, and a column declared as not NULL by the query
+			var notNullCondition = tb
+				.Select(r => new { r.Id, IsThree = r.Id == 3 })
+				.Where(r => r.IsThree || !r.IsThree)
+				.Select(r => r.Id);
+			var knownCondition = tb
+				.Select(r => new { r.Id, IsThree = r.A == 3 })
+				.Where(r => r.IsThree || !r.IsThree)
+				.Select(r => r.Id);
+			var notNullBranches = tb
+				.Where(r => (r.A == 3 ? r.Id == 2 : r.Id == 1) || !(r.A == 3 ? r.Id == 2 : r.Id == 1));
+			var declaredNotNull = tb
+				.Where(r => Sql.AsNotNull(r.A) == 3 || Sql.AsNotNull(r.A) != 3);
+
+			notNullCondition
+				.ToSqlQuery()
+				.Sql
+				.ShouldNotContain("WHERE");
+			knownCondition
+				.ToSqlQuery()
+				.Sql
+				.ShouldNotContain("CASE");
+			notNullBranches
+				.ToSqlQuery()
+				.Sql
+				.ShouldNotContain("WHERE");
+			declaredNotNull
+				.ToSqlQuery()
+				.Sql
+				.ShouldNotContain("WHERE");
+
+			notNullColumn
+				.ToSqlQuery()
+				.Sql
+				.ShouldNotContain("WHERE");
+			nullAccepted
+				.ToSqlQuery()
+				.Sql
+				.ShouldNotContain("WHERE");
+
+			var nullRejectedSql = nullRejected
+				.ToSqlQuery()
+				.Sql;
+
+			nullRejectedSql.ShouldContain("IS NOT NULL");
+			nullRejectedSql.ShouldNotContain(" OR");
+
+			nullCheckInGroup
+				.ToSqlQuery()
+				.Sql
+				.ShouldContain("1 = 0");
+
+			SelectIds(notNullBranches)
+				.ShouldBe([1, 2, 3, 4, 5, 6]);
+			SelectIds(notNullColumn)
+				.ShouldBe([1, 2, 3, 4, 5, 6]);
+			SelectIds(nullAccepted)
+				.ShouldBe([1, 2, 3, 4, 5, 6]);
+			SelectIds(nullRejected)
+				.ShouldBe([2, 4, 5, 6]);
+			SelectIds(nullCheckInGroup)
+				.ShouldBeEmpty();
+		}
+
+		// The optimizer decides this for every provider alike, so the SQL text is checked on SQLite only.
+		[Test]
+		public void OppositeComparisonsFoldLikeClr([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(CompareNulls.LikeClr));
+			using var tb = db.CreateLocalTable(OppositeRows);
+
+			foreach (var (condition, _) in OppositeConditions)
+			{
+				var sql = tb
+					.Where(condition)
+					.ToSqlQuery()
+					.Sql;
+
+				sql.ShouldNotContain("WHERE", Case.Insensitive, condition.ToString());
+			}
+		}
 	}
 }
