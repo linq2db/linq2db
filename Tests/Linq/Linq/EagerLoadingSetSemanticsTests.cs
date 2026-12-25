@@ -5,6 +5,7 @@ using System.Linq;
 
 using LinqToDB;
 using LinqToDB.Internal.Common;
+using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Mapping;
 
 using NUnit.Framework;
@@ -490,6 +491,52 @@ namespace Tests.Linq
 				.ShouldAllBe(n => n == 1);
 		}
 
+		// An aggregate over a DISTINCT row that is a single computed value reads the one column of the row.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		public void DistinctComputedScalarThenAggregate([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Child
+				.Select(c => (c.ChildID - c.ChildID % 10) / 10)
+				.Distinct();
+
+			query
+				.Sum()
+				.ShouldBe(Child.Select(c => c.ParentID).Distinct().Sum());
+
+			var distinct = (SelectQuery)query
+				.GetSelectQuery(q => q.Sum())
+				.From.Tables[0].Source;
+
+			distinct.Select.IsDistinct.ShouldBeTrue();
+			distinct.Select.Columns.Count.ShouldBe(1);
+		}
+
+		// A computed member of an outer-joined row in a DISTINCT row is listed once, whether it is read as a value or
+		// tested for null.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		public void OuterJoinedComputedRowDistinctListsValueOnce([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var rows =
+				from c in db.Child
+				from v in db.Parent
+					.Where(p => p.ParentID == c.ParentID + 1)
+					.Select(p => new { W = p.ParentID * 10 })
+					.DefaultIfEmpty()
+				select new { c.ParentID, V = v };
+
+			var query = rows
+				.Distinct()
+				.Select(x => new { x.ParentID, W = x.V == null ? -1 : x.V.W });
+
+			AssertQuery(query);
+			DistinctColumnCounts(query)
+				.ShouldBe([2]);
+		}
+
 		// A value computed only from values the DISTINCT list holds as they are - the not-null test of a listed entity,
 		// which the eager load of its association reads - is computed above the DISTINCT, not added to its list.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
@@ -810,6 +857,54 @@ namespace Tests.Linq
 					.Where(x => x.F == p.Value1)
 					.DefaultIfEmpty()
 				select new { p.ParentID, x!.F };
+
+			AssertQuery(query);
+		}
+
+		// The same join condition in an inner join.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		[ThrowsRequiresCorrelatedSubquery]
+		[ActiveIssue(Configuration = TestProvName.AllSQLite, Details = "A join condition moved out of an APPLY over a DISTINCT computes a scalar-subquery column of the DISTINCT again and lifts its correlation into the DISTINCT list", ErrorMessage = "Expected and result lists are different. Length:")]
+		public void InnerJoinedDistinctScalarSubqueryMember([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from x in db.Child
+					.Select(c => new
+					{
+						F = db.Parent
+							.Where(k => k.ParentID == c.ParentID)
+							.Select(k => k.Value1)
+							.FirstOrDefault(),
+					})
+					.Distinct()
+					.Where(x => x.F == p.Value1)
+				select new { p.ParentID, x.F };
+
+			AssertQuery(query);
+		}
+
+		// The same join condition over a correlated COUNT.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		[ThrowsRequiresCorrelatedSubquery]
+		[ActiveIssue(Configuration = TestProvName.AllSQLite, Details = "A join condition moved out of an APPLY over a DISTINCT computes a scalar-subquery column of the DISTINCT again and lifts its correlation into the DISTINCT list", ErrorMessage = "Expected and result lists are different. Length:")]
+		public void OuterJoinedDistinctCorrelatedCountMember([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from x in db.Child
+					.Select(c => new
+					{
+						N = db.Child.Count(k => k.ParentID == c.ParentID),
+					})
+					.Distinct()
+					.Where(x => x.N == p.ParentID)
+					.DefaultIfEmpty()
+				select new { p.ParentID, N = (int?)x!.N };
 
 			AssertQuery(query);
 		}

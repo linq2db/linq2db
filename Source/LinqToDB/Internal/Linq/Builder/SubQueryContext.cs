@@ -144,27 +144,44 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			// A computed DISTINCT value is identified by its member here, not by its path below: a caller that builds
 			// the value again from the path (a CTE field) then reads the column too. The value of a scalar DISTINCT row
-			// is identified by the row itself.
+			// is identified by the row itself, whatever type the caller's reference to the row has (an aggregate reads
+			// the row as a sequence).
 			if (IsDistinctBoundary)
 			{
-				if (result is SqlPlaceholderExpression { TrackingPath: ContextRefExpression rowPath } rowValue
+				if (result is SqlPlaceholderExpression { TrackingPath: ContextRefExpression } rowValue
 					&& rowValue.Path is not SqlPathExpression
 					&& IsComputedDistinctValue(rowValue.Sql))
 				{
-					result = rowValue.WithPath(rowPath);
+					result = rowValue.WithPath(SequenceHelper.CreateRef(this));
 				}
 
-				result = result.Transform(this, static (owner, e) =>
+				// The placeholders that share a path are one column: the not-null test of an outer-joined row reads the
+				// value it tests by the same path, and it is identified by the member of that value too.
+				var memberPaths = new Dictionary<Expression, Expression>(ExpressionEqualityComparer.Instance);
+
+				result.Visit((owner: this, memberPaths), static (ctx, e) =>
 				{
 					if (e is SqlPlaceholderExpression { TrackingPath: MemberExpression trackingPath } placeholder
 						&& placeholder.Path is not SqlPathExpression
-						&& owner.IsComputedDistinctValue(placeholder.Sql))
+						&& ctx.owner.IsComputedDistinctValue(placeholder.Sql)
+						&& !ctx.memberPaths.ContainsKey(placeholder.Path))
 					{
-						return placeholder.WithPath(trackingPath);
+						ctx.memberPaths.Add(placeholder.Path, trackingPath);
 					}
-
-					return e;
 				});
+
+				if (memberPaths.Count > 0)
+				{
+					result = result.Transform(memberPaths, static (memberPaths, e) =>
+					{
+						if (e is SqlPlaceholderExpression placeholder && memberPaths.TryGetValue(placeholder.Path, out var memberPath))
+						{
+							return placeholder.WithPath(memberPath);
+						}
+
+						return e;
+					});
+				}
 			}
 
 			// correct all placeholders, they should target to appropriate SubQuery.SelectQuery
@@ -440,6 +457,12 @@ namespace LinqToDB.Internal.Linq.Builder
 			public override Expression VisitSqlDefaultIfEmptyExpression(SqlDefaultIfEmptyExpression node)
 			{
 				return node.Update(Visit(node.InnerExpression)!, node.NotNullExpressions);
+			}
+
+			// A detail query is built as a query of its own, not as a value of this row.
+			internal override Expression VisitSqlEagerLoadExpression(SqlEagerLoadExpression node)
+			{
+				return node;
 			}
 
 			public override Expression? Visit(Expression? node)
