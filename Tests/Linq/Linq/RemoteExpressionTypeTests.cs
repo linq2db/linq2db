@@ -15,8 +15,8 @@ using Shouldly;
 namespace Tests.Linq
 {
 	/// <summary>
-	/// A typed <see cref="SqlBinaryExpression"/> must keep its <see cref="DbDataType"/> on the remote path, so the server
-	/// folds the same non-mandatory casts as the direct path.
+	/// A typed <see cref="SqlBinaryExpression"/> must keep its <see cref="DbDataType"/> on the remote path and when a visitor
+	/// rebuilds it, so the same non-mandatory casts are folded whichever path renders the query.
 	/// </summary>
 	[TestFixture]
 	public class RemoteExpressionTypeTests : TestBase
@@ -27,6 +27,14 @@ namespace Tests.Linq
 			[Column, PrimaryKey               ] public int     Id { get; set; }
 			[Column(Precision = 10, Scale = 2)] public decimal A  { get; set; }
 			[Column(Precision = 10, Scale = 2)] public decimal B  { get; set; }
+		}
+
+		[Table]
+		sealed class NullableDecimalTable
+		{
+			[Column, PrimaryKey               ] public int      Id { get; set; }
+			[Column(Precision = 10, Scale = 2)] public decimal  A  { get; set; }
+			[Column(Precision = 10, Scale = 2)] public decimal? C  { get; set; }
 		}
 
 		// derived from the provider's decimal mapping: ClickHouse has no generic DataType.Decimal type name
@@ -98,6 +106,50 @@ namespace Tests.Linq
 
 			GetCurrentBaselines()
 				.ShouldMatch(CastPattern);
+		}
+
+		// The convert visitor lowers the COALESCE operand, so the sum is rebuilt around it: the rebuilt sum must keep the
+		// Decimal(10,2) it was built with, or the cast to the default decimal type looks redundant and is folded.
+		// Access drops a cast to a decimal type on both paths, as in NarrowingCastIsKept, so there is no cast to lose.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6056")]
+		public void NarrowingCastOverRebuiltExpressionIsKept([DataSources(TestProvName.AllAccess)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable([new NullableDecimalTable { Id = 1, A = 1.25m, C = 2.5m }]);
+
+			// rounded: AseClient#240, as above
+			Math.Round(table.Select(r => DefaultTypeCast(r.A, r.C ?? 0)).Single(), 10)
+				.ShouldBe(3.75m);
+
+			GetCurrentBaselines()
+				.ShouldMatch(CastPattern);
+		}
+
+		// a clone rebuilds every node the way a Transform visit rebuilds a changed one
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6056")]
+		public void BinaryAndUnaryKeepDbDataTypeWhenRebuilt()
+		{
+			DbDataType[] types =
+			[
+				new(typeof(decimal), DataType.Decimal,  null,             null, 10,   2),
+				new(typeof(decimal), DataType.Decimal,  "numeric(38, 6)", null, 38,   6),
+				new(typeof(string),  DataType.NVarChar, "nvarchar(50)",   50,   null, null),
+				new(typeof(long),    DataType.Int64),
+			];
+
+			foreach (var type in types)
+			{
+				var binary = new SqlBinaryExpression(type, new SqlValue(type, null), "+", new SqlValue(type, null), Precedence.Additive);
+				var unary  = new SqlUnaryExpression(type, new SqlValue(type, null), SqlUnaryOperation.Negation, Precedence.Unary);
+
+				var clonedBinary = binary.Clone(static _ => true);
+				var clonedUnary  = unary.Clone(static _ => true);
+
+				clonedBinary.ShouldNotBeSameAs(binary);
+				clonedBinary.Type.ShouldBe(type);
+				clonedUnary.ShouldNotBeSameAs(unary);
+				clonedUnary.Type.ShouldBe(type);
+			}
 		}
 
 		// type inference does not read a unary node's own type, so only a serializer round trip guards that half
