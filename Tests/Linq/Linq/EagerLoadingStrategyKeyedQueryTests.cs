@@ -1966,7 +1966,7 @@ namespace Tests.Linq
 		// Scoped to providers whose CreateLocalTable tables are visible across connections.
 		[Test]
 		[NoBaselines("Multi-threading")]
-		public async Task KeyedQuery_ConcurrentExecutions_DoNotShareKeyState(
+		public void KeyedQuery_ConcurrentExecutions_DoNotShareKeyState(
 			[IncludeDataSources(false, TestProvName.AllSqlServer, TestProvName.AllPostgreSQL)] string context)
 		{
 			using var d2 = new DisableLogging();
@@ -1985,7 +1985,7 @@ namespace Tests.Linq
 
 			var failures = new System.Collections.Concurrent.ConcurrentQueue<string>();
 
-			var tasks = Enumerable.Range(0, workers).Select(w => Task.Run(() =>
+			RunConcurrently(workers, w =>
 			{
 				for (var it = 0; it < iterationsPerWorker; it++)
 				{
@@ -2014,9 +2014,7 @@ namespace Tests.Linq
 						failures.Enqueue($"maxId={maxId}: {ex.GetType().Name}: {ex.Message}");
 					}
 				}
-			})).ToArray();
-
-			await Task.WhenAll(tasks);
+			});
 
 			failures.ShouldBeEmpty();
 		}
