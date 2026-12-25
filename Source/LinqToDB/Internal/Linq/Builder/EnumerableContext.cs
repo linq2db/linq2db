@@ -191,7 +191,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				{
 					generator.IfThen(
 						Expression.Equal(objectVariable, Expression.Constant(null, objectVariable.Type)),
-						Expression.Throw(Expression.New(_nullRecordExceptionConstructor, Expression.Constant("An enumerable source cannot hold null records"))));
+						Expression.Throw(Expression.New(_nullRecordExceptionConstructor, Expression.Constant(ErrorHelper.Error_EnumerableSource_NullRecord))));
 				}
 
 				var resultVariable    = generator.AssignToVariable(Expression.Constant(null, typeof(ISqlExpression)), "result");
