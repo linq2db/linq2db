@@ -2202,29 +2202,40 @@ namespace Tests.Linq
 			public List<ConvertedRow> Same { get; set; } = null!;
 		}
 
-		// Conversions that send NULL for a value of a type that is not nullable, registered in the mapping schema only.
-		static MappingSchema CreateConversionToNullSchema()
+		// Conversions that send NULL for a value of a type that is not nullable, registered in the mapping schema only. A
+		// conversion to DataParameter can send NULL as null or as DBNull.Value.
+		static MappingSchema CreateConversionToNullSchema(bool dbNull = false)
 		{
 			var ms = new MappingSchema();
 
 			ms.SetConvertExpression<NullMappedCode, string?>(c => c.Value);
-			ms.SetConvertExpression<NullMappedCode, DataParameter>(c => new DataParameter { Value = c.Value, DataType = DataType.VarChar });
 			ms.SetConvertExpression<string?, NullMappedCode>(s => new NullMappedCode(s));
 
 			ms.SetConvertExpression<ConvertedKind, string?>(k => k == ConvertedKind.None ? null : "A");
-			ms.SetConvertExpression<ConvertedKind, DataParameter>(k => new DataParameter { Value = k == ConvertedKind.None ? null : "A", DataType = DataType.VarChar });
 			ms.SetConvertExpression<string?, ConvertedKind>(s => s == null ? ConvertedKind.None : ConvertedKind.A);
+
+			if (dbNull)
+			{
+				ms.SetConvertExpression<NullMappedCode, DataParameter>(c => new DataParameter { Value = c.Value == null ? DBNull.Value : (object)c.Value, DataType = DataType.VarChar });
+				ms.SetConvertExpression<ConvertedKind, DataParameter>(k => new DataParameter { Value = k == ConvertedKind.None ? DBNull.Value : (object)"A", DataType = DataType.VarChar });
+			}
+			else
+			{
+				ms.SetConvertExpression<NullMappedCode, DataParameter>(c => new DataParameter { Value = c.Value, DataType = DataType.VarChar });
+				ms.SetConvertExpression<ConvertedKind, DataParameter>(k => new DataParameter { Value = k == ConvertedKind.None ? null : "A", DataType = DataType.VarChar });
+			}
 
 			return ms;
 		}
 
 		// The same as ValueMappedToNull for values that only a mapping-schema conversion sends as NULL, with no other
 		// sign that they can be NULL. A run with such a value must not reuse a command rendered without the values,
-		// including the commands of an eager load.
+		// including the commands of an eager load, and must compare with IS NULL whether NULL is sent as null or as
+		// DBNull.Value.
 		[Test]
-		public void ConversionToNull([DataSources] string context, [Values] bool nullFirst)
+		public void ConversionToNull([DataSources] string context, [Values] bool nullFirst, [Values] bool dbNull)
 		{
-			using var db    = GetDataContext(context, CreateConversionToNullSchema());
+			using var db    = GetDataContext(context, CreateConversionToNullSchema(dbNull));
 			using var table = db.CreateLocalTable(new ConvertedRow[]
 			{
 				new() { Id = 1, Code = new NullMappedCode("A"), Kind = ConvertedKind.A    },

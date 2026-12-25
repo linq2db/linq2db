@@ -132,7 +132,7 @@ namespace LinqToDB.Internal.SqlQuery
 						// holds on every execution, so a render without values can use it, as a render with values does.
 						if (sqlParameter.AccessorId == null)
 						{
-							result = sqlParameter.Value;
+							result = sqlParameter.Value is DBNull ? null : sqlParameter.Value;
 							return true;
 						}
 
@@ -141,13 +141,16 @@ namespace LinqToDB.Internal.SqlQuery
 
 					var parameterValue = sqlParameter.GetParameterValue(context.ParameterValues);
 
-					if (parameterValue.ClientValue is null && parameterValue.ProviderValue is not null)
+					// a conversion can send NULL as DBNull.Value; the provider sends it as NULL either way
+					var providerValue = parameterValue.ProviderValue is DBNull ? null : parameterValue.ProviderValue;
+
+					if (parameterValue.ClientValue is null && providerValue is not null)
 						return false;
 
-					result = forServer ? parameterValue.ProviderValue : parameterValue.ClientValue;
+					result = forServer ? providerValue : parameterValue.ClientValue;
 
 					// ???
-					if (parameterValue.ProviderValue is null)
+					if (providerValue is null)
 						result = null;
 					return true;
 				}
