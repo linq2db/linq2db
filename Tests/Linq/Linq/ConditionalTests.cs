@@ -671,6 +671,82 @@ namespace Tests.Linq
 		}
 
 		[Test]
+		public void ConditionalClearingColumnValueInsideNot([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			// A NULL Value1 stays NULL, so it is unchanged and NOT keeps its row.
+			var unchanged = db.Parent
+				.Where(p => !((p.Value1 == 3 ? null : p.Value1) != p.Value1));
+
+			AssertQuery(unchanged);
+
+			var nested = db.Parent
+				.Where(p => !((p.Value1 == 3 ? null : p.Value1) != p.Value1 && p.ParentID > 0));
+
+			AssertQuery(nested);
+		}
+
+		// SQLite only: providers without a boolean type write the comparison as CASE WHEN ... THEN 1 ELSE 0 END, which loses UNKNOWN.
+		[Test]
+		public void ComparisonWithNullResultAsConditionalResult(
+			[IncludeDataSources(true, TestProvName.AllSQLite)] string context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+
+			db.InlineParameters = true;
+
+			var value = 2;
+
+			// NULL = 2 is UNKNOWN for parents 5 and 7, and NOT keeps it.
+			var ids = db.Parent
+				.Where(p => p.ParentID <= 7 && !(p.ParentID > 4 ? (p.ParentID % 2 == 0 ? 2 : (int?)null) == value : false))
+				.Select(p => p.ParentID)
+				.OrderBy(id => id)
+				.ToArray();
+
+			ids.ShouldBe([1, 2, 3, 4]);
+
+			var onlyFalse = new[] { false };
+
+			var inList = db.Parent
+				.Where(p => p.ParentID <= 7 && onlyFalse.Contains(p.ParentID > 4 ? (p.ParentID % 2 == 0 ? 2 : (int?)null) == value : false))
+				.Select(p => p.ParentID)
+				.OrderBy(id => id)
+				.ToArray();
+
+			inList.ShouldBe([1, 2, 3, 4]);
+
+			// In a CASE condition UNKNOWN is FALSE again, so the comparison there still folds.
+			db.Parent
+				.Where(p => !(p.ParentID > 0 ? ((p.ParentID % 2 == 0 ? 2 : (int?)null) == value ? 5 : 6) == p.Value1 : false))
+				.ToSqlQuery().Sql
+				.ShouldNotContain("NULL");
+		}
+
+		// A CASE condition takes UNKNOWN as FALSE, so the parent with a NULL Value1 gets 0.
+		[Test]
+		public void ConditionalOverConditionalComparisonWithNull(
+			[DataSources] string context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+
+			var column = db.Parent
+				.Where(p => ((p.ParentID > 0 ? p.Value1 == 1 : false) ? 1 : 0) == 0);
+
+			AssertQuery(column);
+
+			var value = 1;
+
+			var conditional = db.Parent
+				.Where(p => ((p.ParentID > 2 ? (p.ParentID % 2 == 0 ? 1 : (int?)null) == value : false) ? 1 : 0) == 0);
+
+			AssertQuery(conditional);
+		}
+
+		[Test]
 		public void ConditionalResultIsComparedColumn([DataSources] string context)
 		{
 			using var db = GetDataContext(context);

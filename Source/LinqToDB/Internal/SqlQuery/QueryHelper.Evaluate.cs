@@ -110,7 +110,7 @@ namespace LinqToDB.Internal.SqlQuery
 		/// An enum's client value doesn't compare with a mapped literal, its provider value does. Replaces the values of such a
 		/// pair with provider values; returns <see langword="false"/> when those still differ in type.
 		/// </summary>
-		static bool TryReconcileEnumOperands(ISqlExpression expr1, ISqlExpression expr2, bool forServer, EvaluationContext context, ref object? value1, ref object? value2)
+		static bool TryReconcileEnumOperands(ISqlExpression expr1, ISqlExpression expr2, bool isOrdering, bool forServer, EvaluationContext context, ref object? value1, ref object? value2)
 		{
 			if (value1 == null || value2 == null || value1.GetType().IsEnum == value2.GetType().IsEnum)
 				return true;
@@ -118,8 +118,14 @@ namespace LinqToDB.Internal.SqlQuery
 			return !forServer
 				&& expr1.TryEvaluateExpression(true, context, out value1)
 				&& expr2.TryEvaluateExpression(true, context, out value2)
-				&& value1?.GetType() == value2?.GetType();
+				&& value1?.GetType() == value2?.GetType()
+				&& !(isOrdering && IsOrderedByCollation(value1?.GetType()));
 		}
+
+		/// <summary>
+		/// Whether the database orders values of the type by a collation, which a comparison on the client doesn't follow.
+		/// </summary>
+		internal static bool IsOrderedByCollation(Type? type) => type == typeof(string) || type == typeof(char);
 
 		static bool TryEvaluateExpressionInternal(this IQueryElement expr, bool forServer, EvaluationContext context, out object? result)
 		{
@@ -177,7 +183,7 @@ namespace LinqToDB.Internal.SqlQuery
 					    !exprExpr.Expr2.TryEvaluateExpression(forServer, context, out var value2))
 						return false;
 
-					if (!TryReconcileEnumOperands(exprExpr.Expr1, exprExpr.Expr2, forServer, context, ref value1, ref value2))
+					if (!TryReconcileEnumOperands(exprExpr.Expr1, exprExpr.Expr2, exprExpr.Operator is not (SqlPredicate.Operator.Equal or SqlPredicate.Operator.NotEqual), forServer, context, ref value1, ref value2))
 						return false;
 
 					switch (exprExpr.Operator)
@@ -696,7 +702,7 @@ namespace LinqToDB.Internal.SqlQuery
 					if (!isDistinct.Expr1.TryEvaluateExpression(forServer, context, out var value1) || !isDistinct.Expr2.TryEvaluateExpression(forServer, context, out var value2))
 						return false;
 
-					if (!TryReconcileEnumOperands(isDistinct.Expr1, isDistinct.Expr2, forServer, context, ref value1, ref value2))
+					if (!TryReconcileEnumOperands(isDistinct.Expr1, isDistinct.Expr2, false, forServer, context, ref value1, ref value2))
 						return false;
 
 					if (value1 == null)
