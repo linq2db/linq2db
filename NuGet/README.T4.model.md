@@ -2,7 +2,7 @@
 
 [![License](https://img.shields.io/github/license/linq2db/linq2db)](MIT-LICENSE.txt)
 
-> Starting from version 4 we also support new command-line scaffolding tool: [linq2db.cli](https://www.nuget.org/packages/linq2db.cli).
+> Not using Visual Studio on Windows? The command-line tool [linq2db.cli](https://www.nuget.org/packages/linq2db.cli) generates a data model on any system.
 
 This nuget package contains database scaffolding T4 templates to generate POCO classes from your database.
 
@@ -66,15 +66,11 @@ This package includes only scaffolding functionality. Additionally you will need
   - [AdoNetCore.AseClient](https://www.nuget.org/packages/AdoNetCore.AseClient) (recommended)
   - `Sybase.AdoNet45.AseClient` native provider (not recommended, low quality provider)
 
-## Obsoletion Note
+## T4 templates or the command-line tool
 
-Starting from `Linq To DB` 4.0.0 we introduced new scaffolding utility. We still release newer versions of templates to maintain compatibility with new `LinqToDB` releases but don't actively develop new features for them.
+Both generate a data model from a database, and both are supported.
 
-There are multiple reasons for it:
+- T4 templates suit you if you work in Visual Studio on Windows and want to regenerate the model by saving a file.
+- The [command-line tool](https://linq2db.github.io/documentation/cli/index.html) runs on Windows, Linux and macOS without an IDE, generates C# and F#, and gets the new features.
 
-- T4 templates doesn't work well outside of Visual Studio. MacOS/Linux users or users of alternate IDEs could face serious issues trying to use T4 templates.
-- T4 templates executed using .NET Framework by Visual Studio, which also creates issues for non-Windows users.
-- T4 host use x86 process for Visual Studio 2019- and x64 process for Visual Studio 2022+. This creates issues with native providers as they are platform-dependent (ODBC and OleDb providers, various native ADO.NET providers).
-- It's very hard to maintain big code generation framework, written in T4 templates.
-
-These are the most significant issues with T4 templates.
+Visual Studio runs T4 templates with .NET Framework, as a 32-bit process up to Visual Studio 2019 and as a 64-bit process since Visual Studio 2022. Native clients (ODBC, OLE DB and some ADO.NET providers) must match it.

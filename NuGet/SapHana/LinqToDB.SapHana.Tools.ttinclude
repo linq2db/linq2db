@@ -1,4 +1,4 @@
 <#@ include file="$(LinqToDBT4SapHanaTemplatesPath)LinqToDB.SapHana.ttinclude" once="true" #>
 <#+
-#warning 'LinqToDB.MySql.Tools.ttinclude' is obsolete. Use 'LinqToDB.MySql.ttinclude' instead.
+#warning 'LinqToDB.SapHana.Tools.ttinclude' is obsolete. Use 'LinqToDB.SapHana.ttinclude' instead.
 #>
