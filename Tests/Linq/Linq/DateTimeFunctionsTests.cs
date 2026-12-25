@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -394,6 +394,64 @@ namespace Tests.Linq
 				.Single();
 
 			stored.ShouldBe(test);
+		}
+
+		sealed class ShiftedOffsetRow
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			public DateTimeOffset Value { get; set; }
+		}
+
+		// DuckDB converts a TIMESTAMPTZ cast to a TIMESTAMP to the session zone, so pin a non-UTC zone.
+		[Test]
+		public void DateTimeOffsetAddCapturedTimeSpanInTimeZone([IncludeDataSources(TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataConnection(context);
+
+			db.Execute("SET TimeZone = 'Asia/Tokyo'");
+
+			var value = new DateTimeOffset(2001, 1, 11, 1, 11, 21, 100, TimeSpan.Zero);
+			var ts    = new TimeSpan(1, 2, 3, 4, 250);
+
+			using var tb = db.CreateLocalTable(new[] { new ShiftedOffsetRow { Id = 1, Value = value } });
+
+			tb
+				.Select(r => r.Value + ts)
+				.Single()
+				.ShouldBe(value + ts);
+
+			tb
+				.Select(r => r.Value - ts)
+				.Single()
+				.ShouldBe(value - ts);
+		}
+
+		// SQLite cannot shift a DateTimeOffset, so a projection adds on the client and a filter is refused.
+		[Test]
+		public void DateTimeOffsetAddTimeSpanWithoutShift([IncludeDataSources(ProviderName.SQLiteMS)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var value = new DateTimeOffset(2001, 1, 11, 1, 11, 21, 100, TimeSpan.Zero);
+			var ts    = new TimeSpan(1, 2, 3, 4, 250);
+
+			using var tb = db.CreateLocalTable(new[] { new ShiftedOffsetRow { Id = 1, Value = value } });
+
+			tb
+				.Select(r => r.Value + ts)
+				.Single()
+				.ShouldBe(value + ts);
+
+			var compiled = CompiledQuery.Compile((IDataContext ctx, TimeSpan amount) => ctx.GetTable<ShiftedOffsetRow>().Select(r => r.Value - amount));
+
+			compiled(db, ts)
+				.Single()
+				.ShouldBe(value - ts);
+
+			Assert.That(
+				() => tb.Where(r => r.Value + ts > value).ToList(),
+				Throws.TypeOf<LinqToDBException>());
 		}
 
 		[Test]

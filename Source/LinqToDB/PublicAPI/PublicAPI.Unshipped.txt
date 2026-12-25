@@ -305,3 +305,5 @@ const LinqToDB.Internal.Common.ErrorHelper.Error_WindowFunction_FrameRangeGroups
 const LinqToDB.Internal.Common.ErrorHelper.Error_WindowFunction_FrameRangeGroupsOrderBy = "A RANGE frame with a value offset requires exactly one ORDER BY expression, and a GROUPS frame with a value offset at least one." -> string!
 static LinqToDB.Internal.DataProvider.ReservedWords.AddTableAlias(string! word, string! providerName) -> void
 static LinqToDB.Internal.DataProvider.ReservedWords.IsReservedTableAlias(string! word, string! providerName) -> bool
+virtual LinqToDB.Internal.DataProvider.Translation.DateFunctionsTranslatorBase.CanShiftByInterval(LinqToDB.Linq.Translation.ITranslationContext! translationContext, System.Type! temporalType) -> bool
+override LinqToDB.Internal.DataProvider.SQLite.Translation.SQLiteMemberTranslator.DateFunctionsTranslator.CanShiftByInterval(LinqToDB.Linq.Translation.ITranslationContext! translationContext, System.Type! temporalType) -> bool

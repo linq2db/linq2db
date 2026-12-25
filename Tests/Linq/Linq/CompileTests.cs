@@ -113,9 +113,9 @@ namespace Tests.Linq
 				.ShouldBe(Child.Count());
 		}
 
-		// SQLite.MS only: what each provider does with the shift itself is covered by DateTimeAddTimeSpan.
+		// Where the provider cannot shift a date, the sum is the client's.
 		[Test]
-		public void CompiledDateShiftedByParameter([IncludeDataSources(true, ProviderName.SQLiteMS)] string context)
+		public void CompiledDateShiftedByParameter([DataSources] string context)
 		{
 			var plus  = CompiledQuery.Compile((ITestDataContext db, TimeSpan ts) => db.Types.Select(t => t.DateTimeValue + ts));
 			var minus = CompiledQuery.Compile((ITestDataContext db, TimeSpan ts) => db.Types.Select(t => t.DateTimeValue - ts));
@@ -131,6 +131,26 @@ namespace Tests.Linq
 			AreEqual(
 				Types.Select(t => t.DateTimeValue - ts),
 				minus(db, ts));
+		}
+
+		[Test]
+		public void CompiledDateShiftedByNullableParameter([DataSources] string context)
+		{
+			var plus  = CompiledQuery.Compile((ITestDataContext db, TimeSpan? ts) => db.Types.Select(t => t.DateTimeValue + ts));
+			var minus = CompiledQuery.Compile((ITestDataContext db, TimeSpan? ts) => db.Types.Select(t => t.DateTimeValue - ts));
+
+			using var db = GetDataContext(context);
+
+			foreach (var ts in new TimeSpan?[] { TimeSpan.FromDays(1), null })
+			{
+				AreEqual(
+					Types.Select(t => t.DateTimeValue + ts),
+					plus(db, ts));
+
+				AreEqual(
+					Types.Select(t => t.DateTimeValue - ts),
+					minus(db, ts));
+			}
 		}
 
 		[Test]
