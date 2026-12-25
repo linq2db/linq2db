@@ -618,6 +618,85 @@ namespace Tests.Linq
 				.ShouldBe(expected);
 		}
 
+		[Table]
+		sealed class FixedParameterRow
+		{
+			[PrimaryKey] public int  Id    { get; set; }
+			[Column]     public int? Value { get; set; }
+
+			public static readonly FixedParameterRow[] Data =
+			[
+				new() { Id = 1, Value = 5    },
+				new() { Id = 2, Value = null },
+				new() { Id = 3, Value = 7    },
+			];
+		}
+
+		// A parameter that an extension builder creates through the SqlParameter constructor has no accessor: it holds a
+		// fixed value and sends it on every execution. A comparison with it follows that value, as one with a constant does:
+		// an int parameter that holds NULL compares with IS NULL, directly and through a remote context alike. Each query
+		// runs twice, so the second run uses the cached command.
+		[Test]
+		public void FixedParameterComparison([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(FixedParameterRow.Data);
+
+			for (var run = 0; run < 2; run++)
+			{
+				table
+					.Where(r => r.Value == NullIntParameter())
+					.OrderBy(r => r.Id)
+					.Select(r => r.Id)
+					.ToArray()
+					.ShouldBe(new[] { 2 });
+
+				LastQuery!.ShouldContain("IS NULL");
+
+				table
+					.Where(r => r.Value != NullIntParameter())
+					.OrderBy(r => r.Id)
+					.Select(r => r.Id)
+					.ToArray()
+					.ShouldBe(new[] { 1, 3 });
+
+				LastQuery!.ShouldContain("IS NOT NULL");
+
+				table
+					.Where(r => r.Value == FiveParameter())
+					.OrderBy(r => r.Id)
+					.Select(r => r.Id)
+					.ToArray()
+					.ShouldBe(new[] { 1 });
+
+				table
+					.Where(r => r.Value != FiveParameter())
+					.OrderBy(r => r.Id)
+					.Select(r => r.Id)
+					.ToArray()
+					.ShouldBe(new[] { 2, 3 });
+			}
+		}
+
+		[Sql.Extension("", BuilderType = typeof(FixedParameterBuilder), ServerSideOnly = true, CanBeNull = true)]
+		static int? NullIntParameter()
+			=> throw new ServerSideOnlyException(nameof(NullIntParameter));
+
+		[Sql.Extension("", BuilderType = typeof(FixedParameterBuilder), ServerSideOnly = true)]
+		static int FiveParameter()
+			=> throw new ServerSideOnlyException(nameof(FiveParameter));
+
+		// an int (not int?) parameter that holds NULL for NullIntParameter and 5 for FiveParameter
+		sealed class FixedParameterBuilder : Sql.IExtensionCallBuilder
+		{
+			public void Build(Sql.ISqlExtensionBuilder builder)
+			{
+				var value = builder.Member.Name == nameof(FiveParameter) ? 5 : (int?)null;
+
+				builder.ResultExpression = new SqlParameter(builder.Mapping.GetDbDataType(typeof(int)), "fixed", value);
+			}
+		}
+
 		[Sql.Extension("{first} NOT IN ({names, ', '})\nAND {second} NOT IN ({names, ', '})", IsPredicate = true, BuilderType = typeof(InlineNamesBuilder), ServerSideOnly = true)]
 		static bool NotInTwiceMultiLine([ExprParameter] string first, [ExprParameter] string second, [SqlQueryDependent] string[] names)
 			=> throw new ServerSideOnlyException(nameof(NotInTwiceMultiLine));
