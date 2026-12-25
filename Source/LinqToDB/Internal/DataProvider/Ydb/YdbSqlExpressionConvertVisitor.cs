@@ -372,16 +372,21 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 			if (IsDecimal(t1) && IsDecimal(t2) && element.SystemType.UnwrappedNullableType is var type && (type == typeof(double) || type == typeof(float)))
 				return new SqlBinaryExpression(element.SystemType, new SqlCastExpression(element.Expr1, doubleType, null), element.Operation, new SqlCastExpression(element.Expr2, doubleType, null), element.Precedence);
 
-			// an integer widened to a Decimal beside another Decimal operand (1m / x.Int is 1m / CAST(x.Int AS Decimal(10, 0))):
-			// YQL refuses arithmetic over two different Decimal types, but takes an integer beside a Decimal and computes in
-			// that Decimal's type, so the widening is dropped
+			// an integer widened to a Decimal beside another Decimal operand (1m / x.Int is 1m / CAST(x.Int AS Decimal(10, 0)),
+			// x.Int / x.D is CAST(x.Int AS Decimal) / x.D): YQL refuses arithmetic over two different Decimal types, but takes
+			// an integer on the right of a Decimal, and on the left of one for * only, and computes in that Decimal's type. So
+			// the widening is dropped there, and elsewhere the integer is cast to the other operand's type.
 			if (IsDecimal(t1) && IsDecimal(t2) && (t1.Precision != t2.Precision || t1.Scale != t2.Scale))
 			{
 				if (WidenedInteger(element.Expr2) is { } integer2)
 					return new SqlBinaryExpression(element.SystemType, element.Expr1, element.Operation, integer2, element.Precedence);
 
 				if (WidenedInteger(element.Expr1) is { } integer1)
-					return new SqlBinaryExpression(element.SystemType, integer1, element.Operation, element.Expr2, element.Precedence);
+				{
+					var left = element.Operation == "*" ? integer1 : new SqlCastExpression(integer1, t2, null);
+
+					return new SqlBinaryExpression(element.SystemType, left, element.Operation, element.Expr2, element.Precedence);
+				}
 			}
 
 			return element;

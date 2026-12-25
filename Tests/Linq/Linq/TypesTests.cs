@@ -1330,6 +1330,63 @@ namespace Tests.Linq
 			}
 		}
 
+		// YQL takes an integer on the left of a Decimal for * only, and arithmetic over two Decimal types only when they are the
+		// same: an integer beside a Decimal column is cast to the column's type.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void IntegerBesideDecimalColumnOfDefaultPrecision([IncludeDataSources(true, TestProvName.AllYdb)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(DecimalColumnTable.Data);
+
+			var result = tb
+				.Select(x => new
+				{
+					Divide    = x.Int / x.Wide,
+					Subtract  = x.Int - x.Wide,
+					Add       = x.Int + x.Wide,
+					Remainder = x.Int % x.Wide,
+					Nullable  = x.Nullable - x.Wide,
+					Long      = (decimal)x.Long - x.Wide,
+					Sum       = (x.Int + 1) - x.Wide,
+				})
+				.Single();
+
+			using (Assert.EnterMultipleScope())
+			{
+				result.Divide.ShouldBe(1.2m);
+				result.Subtract.ShouldBe(0.5m);
+				result.Add.ShouldBe(5.5m);
+				result.Remainder.ShouldBe(0.5m);
+				result.Nullable!.Value.ShouldBe(0.5m);
+				result.Long.ShouldBe(0.5m);
+				result.Sum.ShouldBe(1.5m);
+			}
+		}
+
+		// As IntegerBesideDecimalColumnOfDefaultPrecision, beside a column narrower than the default Decimal(22, 9).
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void IntegerBesideNarrowerDecimalColumn([IncludeDataSources(true, TestProvName.AllYdb)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(DecimalColumnTable.Data);
+
+			var result = tb
+				.Select(x => new
+				{
+					Subtract = x.Int - x.Narrow,
+					Add      = x.Int + x.Narrow,
+					Divide   = x.Int / x.Narrow,
+				})
+				.Single();
+
+			using (Assert.EnterMultipleScope())
+			{
+				result.Subtract.ShouldBe(0.5m);
+				result.Add.ShouldBe(5.5m);
+				result.Divide.ShouldBe(1.2m);
+			}
+		}
+
 		[ActiveIssue(5611, Configurations = [TestProvName.AllSQLite], ErrorMessage = "should be{0}0.25m{1}but was",
 			Details = "the decimal division loses its scale on SQLite: a CAST to Decimal keeps an integer value an integer.")]
 		[ActiveIssue(6789, Configuration = TestProvName.AllFirebird, ErrorMessage = "should be{0}0.25m{1}but was",
@@ -1533,6 +1590,22 @@ namespace Tests.Linq
 			public static readonly LargeFactorTable[] Data =
 			[
 				new LargeFactorTable() { Id = 1, Value = 3, Price = 1_000_000_000m },
+			];
+		}
+
+		[Table]
+		sealed class DecimalColumnTable
+		{
+			[PrimaryKey]                        public int     Id       { get; set; }
+			[Column]                            public int     Int      { get; set; }
+			[Column]                            public int?    Nullable { get; set; }
+			[Column]                            public long    Long     { get; set; }
+			[Column(Precision = 22, Scale = 9)] public decimal Wide     { get; set; }
+			[Column(Precision = 18, Scale = 2)] public decimal Narrow   { get; set; }
+
+			public static readonly DecimalColumnTable[] Data =
+			[
+				new DecimalColumnTable() { Id = 1, Int = 3, Nullable = 3, Long = 3, Wide = 2.5m, Narrow = 2.5m },
 			];
 		}
 
