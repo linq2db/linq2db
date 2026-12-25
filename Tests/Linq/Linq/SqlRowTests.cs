@@ -562,9 +562,9 @@ namespace Tests.Linq
 				.ShouldBe(1);
 		}
 
-		// SQL Server, MySQL, MariaDB, Sybase, Access and ClickHouse cannot put a row on the left of SET.
+		// SQL Server, MySQL, MariaDB, Access and ClickHouse cannot put a row on the left of SET.
 		[Test]
-		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql, TestProvName.AllMariaDB, TestProvName.AllSybase, TestProvName.AllAccess, TestProvName.AllClickHouse], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
+		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql, TestProvName.AllMariaDB, TestProvName.AllAccess, TestProvName.AllClickHouse], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
 		public void UpdateRowLiteral(
 			[DataSources] string context)
 		{
@@ -594,11 +594,11 @@ namespace Tests.Linq
 		}
 
 		// TODO: this test should be rewritten to use different table as values source as currently update optimizer removes subquery for most of providers
-		// SQL Server, MySQL, MariaDB, Sybase and Access cannot put a row on the left of SET, and ClickHouse refuses a correlated
-		// UPDATE. The YDB server does not assign a scalar sub-query to a NOT NULL column, and the SQL CE server rejects any
-		// sub-query in SET.
+		// SQL Server, MySQL, MariaDB and Access cannot put a row on the left of SET, and ClickHouse refuses a correlated UPDATE.
+		// The YDB server does not assign a scalar sub-query to a NOT NULL column, and the SQL CE server rejects any sub-query
+		// in SET.
 		[Test]
-		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql, TestProvName.AllMariaDB, TestProvName.AllSybase, TestProvName.AllAccess], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
+		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql, TestProvName.AllMariaDB, TestProvName.AllAccess], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
 		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = "Can't set NULL or optional value to not null column")]
 		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
