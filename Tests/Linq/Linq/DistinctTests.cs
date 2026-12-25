@@ -2209,6 +2209,30 @@ namespace Tests.Linq
 						.Count());
 		}
 
+		[ThrowsRequiresCorrelatedSubquery]
+		[Test]
+		public void DistinctCountOfCorrelatedAggregateSelectsItOnce([DataSources(false)] string context)
+		{
+			using var db = GetDataConnection(context);
+
+			db.Child
+				.Select(c => new { c.ParentID, N = c.Parent!.Children.Count() })
+				.Distinct()
+				.Count()
+				.ShouldBe(
+					Child
+						.Select(c => c.ParentID)
+						.Distinct()
+						.Count());
+
+			// The outer COUNT, the DISTINCT and the correlated sub-query.
+			var sql = db.LastQuery!;
+
+			var selects = sql.Split(["SELECT"], StringSplitOptions.None).Length - 1;
+
+			selects.ShouldBe(3, sql);
+		}
+
 		// A wrapper that only passes a part of the row on is read through.
 		[Test]
 		public void DistinctOfWrappedRowParts([DataSources] string context)
