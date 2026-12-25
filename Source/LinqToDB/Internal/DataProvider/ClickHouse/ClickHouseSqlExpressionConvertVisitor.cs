@@ -35,8 +35,7 @@ namespace LinqToDB.Internal.DataProvider.ClickHouse
 
 		/// <summary>
 		/// A decimal quotient has the scale of its dividend here, so the remainder keeps the scale a decimal literal is
-		/// written with. Computed over integers, it is exact: a remainder over a decimal goes through <c>Float64</c> (the
-		/// <c>%</c> case of <see cref="ConvertSqlBinaryExpression"/>), and its conversion back to a decimal is not.
+		/// written with: with scale 0, a further division of it would lose its fraction.
 		/// </summary>
 		internal override int? GetDecimalRemainderScale(DbDataType decimalType)
 		{
@@ -255,6 +254,40 @@ namespace LinqToDB.Internal.DataProvider.ClickHouse
 			};
 		}
 
+		// A coalesce or a condition is typed by its first operand, while its value can come from a decimal one, and so is a
+		// subquery column over one. By the time a remainder is converted here, a coalesce is a Coalesce function.
+		bool IsDecimalOperand(ISqlExpression expression)
+		{
+			switch (expression)
+			{
+				case SqlColumn column:
+					return IsDecimalOperand(column.Expression);
+
+				case SqlCoalesceExpression coalesce:
+					return IsAnyDecimalOperand(coalesce.Expressions);
+
+				case SqlFunction { Name: "Coalesce" } coalesce:
+					return IsAnyDecimalOperand(coalesce.Parameters);
+
+				case SqlConditionExpression condition:
+					return IsDecimalOperand(condition.TrueValue) || IsDecimalOperand(condition.FalseValue);
+
+				default:
+					return QueryHelper.GetDbDataType(expression, MappingSchema).DataType is DataType.Decimal32 or DataType.Decimal64 or DataType.Decimal128 or DataType.Decimal256;
+			}
+
+			bool IsAnyDecimalOperand(ISqlExpression[] operands)
+			{
+				foreach (var operand in operands)
+				{
+					if (IsDecimalOperand(operand))
+						return true;
+				}
+
+				return false;
+			}
+		}
+
 		public override IQueryElement ConvertSqlBinaryExpression(SqlBinaryExpression element)
 		{
 			switch (element)
@@ -268,13 +301,13 @@ namespace LinqToDB.Internal.DataProvider.ClickHouse
 					var rightType = QueryHelper.GetDbDataType(right, MappingSchema);
 					var rewrite   = false;
 
-					if (leftType.DataType is DataType.Decimal32 or DataType.Decimal64 or DataType.Decimal128 or DataType.Decimal256)
+					if (IsDecimalOperand(left))
 					{
 						left    = PseudoFunctions.MakeCast(left, new DbDataType(typeof(double), DataType.Double), new SqlDataType(leftType));
 						rewrite = true;
 					}
 
-					if (rightType.DataType is DataType.Decimal32 or DataType.Decimal64 or DataType.Decimal128 or DataType.Decimal256)
+					if (IsDecimalOperand(right))
 					{
 						right   = PseudoFunctions.MakeCast(right, new DbDataType(typeof(double), DataType.Double), new SqlDataType(rightType));
 						rewrite = true;
