@@ -1432,12 +1432,12 @@ namespace Tests.Linq
 			}
 		}
 
+		[ActiveIssue(6790, Configuration = TestProvName.AllSqlServer, ErrorMessage = "Arithmetic overflow error converting expression to data type int",
+			Details = "SQL Server has no floating remainder, and a double dividend is converted to an int, which 10000000000 overflows - as on master.")]
 		// A coalesce is typed by its first operand, an int here, while its value is the long second one: the remainder by it
 		// is not an int.
 		// DB2 (#6384) and SQL CE convert a dividend that is not an integer type to a 32-bit int, which 10000000000 overflows, and
 		// Access's MOD works on 32-bit integers, on master too.
-		[ActiveIssue(6790, Configuration = TestProvName.AllSqlServer, ErrorMessage = "Arithmetic overflow error converting expression to data type int",
-			Details = "SQL Server has no floating remainder, and a double dividend is converted to an int, which 10000000000 overflows - as on master.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
 		public void RemainderByCoalesceOfLongKeepsItsValue([DataSources(TestProvName.AllNativeAccess, TestProvName.AllDB2, TestProvName.AllSqlCe)] string context)
 		{
