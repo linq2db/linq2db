@@ -3579,8 +3579,10 @@ namespace Tests.Analyzers
 		[TestCase("IQueryable<Row> q = t.[|TableHint(\"NOLOCK\")|]; var r = ((ITable<Row>)Sql.AsNotNull(q)).TableName(\"Pa2\");")]
 		[TestCase("object o = t.[|TableHint(\"NOLOCK\")|]; var r = ((ITable<Row>)new object[0].Append(o).First()).TableName(\"Pa2\");")]
 		[TestCase("object o = t.[|TableHint(\"NOLOCK\")|]; var r = ((ITable<Row>)Enumerable.Repeat(o, 1).ToList()[0]).TableName(\"Pa2\");")]
-		[TestCase("var r = ((ITable<Row>)(from x in t.[|TableHint(\"NOLOCK\")|] select x)).TableName(\"Pa2\");")]
 		[TestCase("ITable<Row> q = t; var tr = __makeref(q); q = t.[|TableHint(\"NOLOCK\")|]; var r = __refvalue(tr, ITable<Row>).TableName(\"Pa2\");")]
+		// A query operator builds its result through the provider of its first sequence. The table as another sequence
+		// goes to that provider, which may be anyone's: the result is followed.
+		[TestCase("var q = System.Array.Empty<Row>().AsQueryable().Concat(t.[|TableHint(\"NOLOCK\")|]); var r = ((ITable<Row>)q).TableName(\"Pa2\");")]
 		// Enumerable.Concat returns the other sequence itself when one side is an empty array (.NET 10): a cast back
 		// to a table then sees the hinted table.
 		[TestCase("IEnumerable<Row> q = t.[|TableHint(\"NOLOCK\")|]; var r = ((ITable<Row>)q.Concat(Enumerable.Empty<Row>())).TableName(\"Pa2\");")]
@@ -3631,6 +3633,11 @@ namespace Tests.Analyzers
 		[TestCase("System.Console.WriteLine(t.[|TableHint(\"NOLOCK\")|].ToArray());", "System.Console.WriteLine(t.AsSqlServer().WithNoLock().ToArray());")]
 		[TestCase("System.Console.WriteLine(t.[|TableHint(\"NOLOCK\")|].GetHashCode());", "System.Console.WriteLine(t.AsSqlServer().WithNoLock().GetHashCode());")]
 		[TestCase("System.Console.WriteLine(t.[|TableHint(\"NOLOCK\")|].GetType());", "System.Console.WriteLine(t.AsSqlServer().WithNoLock().GetType());")]
+		// A Queryable operator other than AsQueryable() makes a new query, which is not a table, from the table it gets first.
+		[TestCase("var l = new System.Collections.Generic.List<object> { t.[|TableHint(\"NOLOCK\")|].Where(x => x != null) };", "var l = new System.Collections.Generic.List<object> { t.AsSqlServer().WithNoLock().Where(x => x != null) };")]
+		[TestCase("object o = from x in t.[|TableHint(\"NOLOCK\")|] select x; System.Console.WriteLine(o);", "object o = from x in t.AsSqlServer().WithNoLock() select x; System.Console.WriteLine(o);")]
+		[TestCase("var q = t.[|TableHint(\"NOLOCK\")|]; System.Console.WriteLine(q.OrderBy(x => x.GetHashCode()));", "var q = t.AsSqlServer().WithNoLock(); System.Console.WriteLine(q.OrderBy(x => x.GetHashCode()));")]
+		[TestCase("var a = new[] { t.[|TableHint(\"NOLOCK\")|].Take(1) };", "var a = new[] { t.AsSqlServer().WithNoLock().Take(1) };")]
 		public async Task TableHelpersThatDoNotGetTheHintedTableKeepTheRewrite(string statements, string fixedStatements)
 		{
 			static string Source(string body)
@@ -3654,6 +3661,47 @@ namespace Tests.Analyzers
 			}
 
 			await VerifyAsync(Source(statements), Source(fixedStatements), SqlServerRestrictedKey);
+		}
+
+		// A query built on the hinted table by a Queryable operator is a new query, not a table, so it may be returned, also
+		// from an expression-bodied member, or passed on to any code. That holds in a query expression's subquery too.
+		[Test]
+		public async Task QueryBuiltOnTheHintedTableMayGoAnywhere()
+		{
+			static string Source(string hint)
+			{
+				return $$"""
+					using System.Linq;
+
+					using LinqToDB;{{(hint.Contains("AsSqlServer") ? "\r\nusing LinqToDB.DataProvider.SqlServer;" : "")}}
+
+					class Row { public int Id { get; set; } }
+
+					class C(ITable<Row> t)
+					{
+						IQueryable<Row> Active()
+						{
+							return t.{{hint}}.Where(x => x.Id > 0);
+						}
+
+						IQueryable<Row> Recent => t.{{hint}}.OrderBy(x => x.Id);
+
+						void M(ITable<Row> u)
+						{
+							Process(t.{{hint}}.Where(x => x.Id > 0));
+
+							var q = u.{{hint}};
+							var r = from a in t from b in q.Where(x => x.Id == a.Id).DefaultIfEmpty() select a.Id;
+						}
+
+						static void Process(IQueryable<Row> q)
+						{
+						}
+					}
+					""";
+			}
+
+			await VerifyAsync(Source("[|TableHint(\"NOLOCK\")|]"), Source("AsSqlServer().WithNoLock()"), SqlServerRestrictedKey);
 		}
 
 		// A type of the user's named Enumerable or Queryable in a System.Linq namespace is not a query operator: what it does

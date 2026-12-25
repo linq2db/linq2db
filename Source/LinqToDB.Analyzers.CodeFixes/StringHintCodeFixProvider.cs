@@ -460,8 +460,8 @@ namespace LinqToDB.Analyzers.CodeFixes
 		//   and a pattern count as a rename;
 		// - a local or a by-value parameter it is stored in is followed to each of its reads (FollowVariable);
 		// - an argument of linq2db or of a System.Linq query operator goes on as the call's result wherever that can be the
-		//   same object (another hint, AsSqlServer(), Where(), Concat() with an empty side), and ends where it cannot
-		//   (ToList(), Count(), First() of a user type); see HandsBack;
+		//   same object (another hint, AsSqlServer(), Enumerable's Where(), Concat() with an empty side), and ends where it
+		//   cannot (ToList(), Count(), First() of a user type, a Queryable operator but AsQueryable() on it); see HandsBack;
 		// - it ends where it is discarded, enumerated, or has an instance method called whose result cannot be it
 		//   (ToString()).
 		// Every other use counts as a rename, under any type: an object or IQueryable<T> can be cast back to a table, so
@@ -659,7 +659,18 @@ namespace LinqToDB.Analyzers.CodeFixes
 
 			if (operators.Contains(definition.ContainingType.OriginalDefinition, SymbolEqualityComparer.Default)
 				&& parameter.OriginalDefinition.Type is not (ITypeParameterSymbol or { SpecialType: SpecialType.System_Object }))
+			{
+				// A Queryable operator builds its result through the provider of its first sequence: CreateQuery() makes a new
+				// query and Execute() runs it. For a value made from a linq2db table that provider is linq2db's (or the
+				// runtime's EnumerableQuery), and neither returns a table. Only AsQueryable() returns the sequence itself. A
+				// later sequence (Concat()'s second) goes to the first one's provider, which may be anyone's.
+				if (parameter.Ordinal == 0
+					&& SymbolEqualityComparer.Default.Equals(definition.ContainingType.OriginalDefinition, operators[1])
+					&& !string.Equals(definition.Name, AsQueryableName, StringComparison.Ordinal))
+					return false;
+
 				return MayBeSameObject(method.ReturnType, linqToDB);
+			}
 
 			return null;
 		}
