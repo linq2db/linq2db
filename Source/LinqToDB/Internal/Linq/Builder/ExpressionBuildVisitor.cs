@@ -1361,6 +1361,9 @@ namespace LinqToDB.Internal.Linq.Builder
 			// all: a raw SQL aggregate such as COUNT(*).
 			var readsGroupRows = isSetFunction || IsSetFunctionCall(expr) || !HasArguments(expr);
 
+			// The grouping whose projection has the call, also when the call is not taken for a function of its rows.
+			GroupByBuilder.GroupByContext? callGrouping = null;
+
 			var root = GetAggregationRootContext(expr);
 			if (root != null)
 			{
@@ -1384,9 +1387,10 @@ namespace LinqToDB.Internal.Linq.Builder
 						{
 							current = subQuery.SubQuery;
 						}
-						else if (current is GroupByBuilder.GroupByContext)
+						else if (current is GroupByBuilder.GroupByContext currentGrouping)
 						{
 							findAggregationRoot = readsGroupRows;
+							callGrouping        = currentGrouping;
 							break;
 						}
 						else
@@ -1423,6 +1427,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				rootSelectQuery = groupBy.SubQuery.SelectQuery;
 				argumentsQuery  = rootSelectQuery;
 				grouping        = groupBy;
+				callGrouping    = groupBy;
 			}
 
 			Expression           transformed;
@@ -1476,6 +1481,9 @@ namespace LinqToDB.Internal.Linq.Builder
 			{
 				if (translatedToSql != null)
 					Builder.RegisterExtensionAccessors(expr, translatedToSql);
+
+				if (callGrouping != null && MayBeUndeclaredAggregate(expr, placeholder.Sql))
+					callGrouping.RegisterUndeclaredAggregate();
 
 				placeholder = placeholder.WithSql(Builder.PosProcessCustomExpression(placeholder.Sql, NullabilityContext.GetContext(placeholder.SelectQuery)));
 				placeholder = placeholder.WithPath(expr);
@@ -6489,6 +6497,14 @@ namespace LinqToDB.Internal.Linq.Builder
 			}
 
 			return false;
+		}
+
+		// A call that takes the rows, or reads nothing of the query at all, may be an aggregate even when nothing declares it as
+		// one: a raw COUNT(*), or VAR_POP, which is declared as a window function.
+		static bool MayBeUndeclaredAggregate(Expression call, ISqlExpression sql)
+		{
+			return !QueryHelper.ContainsPlainAggregate(sql)
+				&& (QueryHelper.ContainsWindowFunction(sql) || IsSetFunctionCall(call) || call.Find(static e => e is ContextRefExpression) == null);
 		}
 
 		/// <summary>

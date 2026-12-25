@@ -1901,6 +1901,25 @@ namespace LinqToDB.Internal.SqlQuery
 			return ContainsExpressionInSameLevel(expr, IsAggregationFunction);
 		}
 
+		/// <summary>
+		/// Returns <see langword="true"/> when the query computes an aggregate without GROUP BY, so it returns at most one row.
+		/// Unlike <see cref="IsAggregationQuery(SelectQuery)"/>, other columns may refer to columns of the source.
+		/// </summary>
+		internal static bool IsAggregatedToOneRecord(SelectQuery query)
+		{
+			return !query.HasGroupBy
+				&& !query.HasSetOperators
+				&& query.Select.Columns.Exists(static c => ContainsPlainAggregate(c.Expression));
+		}
+
+		/// <summary>
+		/// Returns <see langword="true"/> when the expression has a function that is declared as an aggregate and cannot be a window function.
+		/// </summary>
+		internal static bool ContainsPlainAggregate(ISqlExpression expression)
+		{
+			return ContainsExpressionInSameLevel(expression, static e => IsAggregationFunction(e) && !IsWindowFunction(e));
+		}
+
 		static bool ContainsExpressionInSameLevel(IQueryElement expr, Func<ISqlExpression, bool> matchFunc)
 		{
 			var found = false;

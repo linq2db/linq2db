@@ -8,6 +8,7 @@ using LinqToDB.Expressions;
 using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Expressions;
 using LinqToDB.Internal.Extensions;
+using LinqToDB.Internal.SqlQuery;
 
 namespace LinqToDB.Internal.Linq.Builder
 {
@@ -91,6 +92,8 @@ namespace LinqToDB.Internal.Linq.Builder
 			var placeholderSequence  = sequence;
 			var inAggregationContext = true;
 
+			GroupByBuilder.GroupByContext? grouping = null;
+
 			if (!buildInfo.IsSubQuery && finalFunction.IsAggregate)
 			{
 				// Wrap by subquery to handle aggregate limitations, especially for SQL Server
@@ -118,6 +121,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 				if (placeholderSequence is GroupByBuilder.GroupByContext groupCtx)
 				{
+					grouping            = groupCtx;
 					placeholderSequence = groupCtx.Element;
 					placeholderSelect   = groupCtx.SubQuery.SelectQuery;
 
@@ -148,6 +152,9 @@ namespace LinqToDB.Internal.Linq.Builder
 				return BuildSequenceResult.Error(methodCall);
 
 			builder.RegisterExtensionAccessors(methodCall, translatedToSql);
+
+			if (grouping != null && !QueryHelper.ContainsPlainAggregate(placeholder.Sql))
+				grouping.RegisterUndeclaredAggregate();
 
 			var context = new ChainContext(buildInfo.Parent, placeholderSequence, methodCall);
 
