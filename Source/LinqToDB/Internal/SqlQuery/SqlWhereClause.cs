@@ -58,6 +58,7 @@ namespace LinqToDB.Internal.SqlQuery
 		public void Cleanup()
 		{
 			SearchCondition.Predicates.Clear();
+			SearchCondition.IsOr = false;
 		}
 	}
 }
