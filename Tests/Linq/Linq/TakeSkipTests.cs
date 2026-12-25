@@ -2,12 +2,14 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Linq.Expressions;
 using System.Threading.Tasks;
 
 using LinqToDB;
 using LinqToDB.Async;
 using LinqToDB.Data;
 using LinqToDB.Internal.DataProvider.Ydb;
+using LinqToDB.Internal.Linq;
 using LinqToDB.Mapping;
 
 using NUnit.Framework;
@@ -1425,6 +1427,1192 @@ namespace Tests.Linq
 			// case to run, and a first execution registers more than one miss.
 			if (skip > 1 || take > 1)
 				db.Parent.GetCacheMissCount().ShouldBe(cacheMissCount);
+		}
+
+		// A TAKE/SKIP that is a constant of the query (First/Single, the Expression<Func<int>> overloads with a
+		// literal) cannot change between executions, so the command text must be built once and then reused
+		// instead of being rendered on every execution.
+		[Test, QueryCacheTest]
+		public void ConstantTakeSkipReusesCommand([DataSources(false)] string context, [Values] bool parameterizeTakeSkip, [Values] bool inlineParameters)
+		{
+			using var db = GetDataContext(context, o => o.UseParameterizeTakeSkip(parameterizeTakeSkip));
+			db.InlineParameters = inlineParameters;
+
+			var persons = db.Person.OrderBy(p => p.ID);
+
+			var expected = Person
+				.OrderBy(p => p.ID)
+				.Select(p => p.ID)
+				.ToArray();
+
+			ShouldReuseCommand(persons, q => q.First(),            r => r.ID.ShouldBe(expected[0]));
+			ShouldReuseCommand(persons, q => q.ElementAt(() => 1), r => r.ID.ShouldBe(expected[1]));
+
+			ShouldReuseCommand(
+				persons,
+				q => q.FirstOrDefault(),
+				r => r
+					.ShouldNotBeNull()
+					.ID
+					.ShouldBe(expected[0]));
+
+			ShouldReuseCommand(
+				persons,
+				q => q
+					.Take(() => 1)
+					.Single(),
+				r => r.ID.ShouldBe(expected[0]));
+
+			ShouldReuseCommand(
+				persons,
+				q => q
+					.Take(() => 1)
+					.SingleOrDefault(),
+				r => r
+					.ShouldNotBeNull()
+					.ID
+					.ShouldBe(expected[0]));
+
+			ShouldReuseCommand(
+				persons
+					.Take(() => 2)
+					.Select(p => p.ID),
+				r => r.ShouldBe(expected.Take(2)));
+
+			ShouldReuseCommand(
+				persons
+					.Skip(() => 1)
+					.Take(() => 2)
+					.Select(p => p.ID),
+				r => r.ShouldBe(expected.Skip(1).Take(2)));
+
+			// different literals are different queries, not one cached text
+			persons
+				.Take(() => 3)
+				.Select(p => p.ID)
+				.ToArray()
+				.ShouldBe(expected.Take(3));
+
+			persons
+				.Skip(() => 2)
+				.Take(() => 1)
+				.Select(p => p.ID)
+				.ToArray()
+				.ShouldBe(expected.Skip(2).Take(1));
+
+			persons
+				.ElementAt(() => 2)
+				.ID
+				.ShouldBe(expected[2]);
+		}
+
+		// Access and Informix cannot render a zero TOP/FIRST
+		static int[] GetCounts(string context)
+		{
+			return context.IsAnyOf(TestProvName.AllAccess, TestProvName.AllInformix) ? new[] { 2, 1, 3, 2 } : new[] { 0, 2, 0, 1, 3, 0 };
+		}
+
+		// The number of statements rendered into command text on this thread. The rendered commands are cached
+		// inside the query and are not reachable from the tests, so reuse is observed as the absence of a render.
+		// Only BUGCHECK builds (Debug, Azure) have the counter; elsewhere reuse is not checked.
+		static long GetRenderCount()
+		{
+#if BUGCHECK
+			return LinqToDB.Internal.SqlProvider.RenderDiagnostics.BuildSqlCount;
+#else
+			return 0;
+#endif
+		}
+
+		// Runs the query twice and checks that the second execution reuses the command built by the first. With reuses
+		// false, for a provider that renders the query on every execution, it checks the rows of both executions only.
+		static void ShouldReuseCommand<T, TResult>(IQueryable<T> query, Expression<Func<IQueryable<T>, TResult>> execute, Action<TResult> check, bool reuses = true)
+		{
+			var run = execute.Compile();
+
+			check(run(query));
+
+			var renders = GetRenderCount();
+
+			check(run(query));
+
+			if (reuses)
+			{
+				GetRenderCount()
+					.ShouldBe(renders, "the second execution rendered the command text again");
+			}
+		}
+
+		// Runs the query twice and checks that the second execution reuses the command built by the first. With reuses
+		// false, for a provider that renders the query on every execution, it checks the rows of both executions only.
+		static void ShouldReuseCommand<T>(IQueryable<T> query, Action<T[]> check, bool reuses = true)
+		{
+			check(query.ToArray());
+
+			var renders = GetRenderCount();
+
+			check(query.ToArray());
+
+			if (reuses)
+			{
+				GetRenderCount()
+					.ShouldBe(renders, "the second execution rendered the command text again");
+			}
+		}
+
+		// A TAKE/SKIP taken from a variable must render its current value on every execution, whether it is
+		// sent as a parameter or inlined into the SQL text.
+		[Test, QueryCacheTest]
+		public void VariableTakeSkipUsesCurrentValue([DataSources] string context, [Values] bool parameterizeTakeSkip, [Values] bool inlineParameters)
+		{
+			using var db = GetDataContext(context, o => o.UseParameterizeTakeSkip(parameterizeTakeSkip));
+			db.InlineParameters = inlineParameters;
+
+			var persons  = db.Person.OrderBy(p => p.ID);
+			var sqlTexts = new HashSet<string>();
+
+			var expected = Person
+				.OrderBy(p => p.ID)
+				.Select(p => p.ID)
+				.ToArray();
+
+			for (var n = 1; n <= 3; n++)
+			{
+				persons
+					.Take(n)
+					.Select(p => p.ID)
+					.ToArray()
+					.ShouldBe(expected.Take(n));
+
+				if (db is DataConnection dc)
+					sqlTexts.Add(dc.LastQuery!);
+
+				persons
+					.Take(() => n)
+					.Select(p => p.ID)
+					.ToArray()
+					.ShouldBe(expected.Take(n));
+
+				persons
+					.Skip(n)
+					.Take(1)
+					.Select(p => p.ID)
+					.ToArray()
+					.ShouldBe(expected.Skip(n).Take(1));
+
+				persons
+					.Skip(() => n)
+					.Select(p => p.ID)
+					.ToArray()
+					.ShouldBe(expected.Skip(n));
+
+				persons
+					.ElementAt(n)
+					.ID
+					.ShouldBe(expected[n]);
+
+				persons
+					.ElementAt(() => n)
+					.ID
+					.ShouldBe(expected[n]);
+
+				persons
+					.Skip(n)
+					.First()
+					.ID
+					.ShouldBe(expected[n]);
+
+				persons
+					.Skip(1)
+					.Skip(n)
+					.Select(p => p.ID)
+					.ToArray()
+					.ShouldBe(expected.Skip(1 + n));
+
+				persons
+					.Take(3)
+					.Take(n)
+					.Select(p => p.ID)
+					.ToArray()
+					.ShouldBe(expected.Take(n));
+			}
+
+			if (!parameterizeTakeSkip)
+			{
+				// the value is inlined into the SQL text, so the text must be rendered per execution
+				var query = persons.Take(1);
+
+				query
+					.ToArray()
+					.Length
+					.ShouldBe(1);
+
+				// a remote context marks the statement on the server, not the client's copy
+				if (db is DataConnection)
+				{
+					query
+						.GetStatement()
+						.IsParameterDependent
+						.ShouldBeTrue();
+
+					sqlTexts.Count.ShouldBe(3);
+				}
+			}
+		}
+
+		sealed class CountHolder
+		{
+			public int Count;
+		}
+
+		// Pins a query's cached state after its first run, so later runs can check that they reused it.
+		sealed class CachedQueryState
+		{
+			public CachedQueryState(Func<QueryInfo> getInfo)
+			{
+				_getInfo = getInfo;
+				_info    = getInfo();
+			}
+
+			readonly Func<QueryInfo> _getInfo;
+			readonly QueryInfo       _info;
+
+			// The same compiled query ran.
+			public void ShouldBeReused()
+			{
+				ShouldBeReused(_getInfo());
+			}
+
+			public void ShouldBeReused(QueryInfo info)
+			{
+				info.ShouldBeSameAs(_info);
+			}
+		}
+
+		// The count is read when the query runs: re-running the same query after the value it reads has
+		// changed, including to and from zero, must use the new value. The runs must reuse the query, so a
+		// fresh build cannot hide a stale SQL text.
+		[Test, QueryCacheTest]
+		public void TakeSkipFollowChangedValue([DataSources] string context, [Values] bool parameterizeTakeSkip, [Values] bool inlineParameters)
+		{
+			using var db = GetDataContext(context, o => o.UseParameterizeTakeSkip(parameterizeTakeSkip));
+			db.InlineParameters = inlineParameters;
+
+			var persons = db.Person.OrderBy(p => p.ID);
+			var holder  = new CountHolder();
+			var count   = 0;
+
+			var expected = Person
+				.OrderBy(p => p.ID)
+				.Select(p => p.ID)
+				.ToArray();
+
+			var takeField = persons
+				.Take(() => holder.Count)
+				.Select(p => p.ID);
+
+			var skipField = persons
+				.Skip(() => holder.Count)
+				.Select(p => p.ID);
+
+			var skipTakeField = persons
+				.Skip(() => holder.Count)
+				.Take(() => holder.Count + 1)
+				.Select(p => p.ID);
+
+			var takeLocal = persons
+				.Take(() => count)
+				.Select(p => p.ID);
+
+			var skipLocal = persons
+				.Skip(() => count)
+				.Select(p => p.ID);
+
+			CachedQueryState[]? states = null;
+
+			foreach (var n in GetCounts(context))
+			{
+				holder.Count = n;
+				count        = n;
+
+				takeField
+					.ToArray()
+					.ShouldBe(expected.Take(n));
+
+				skipField
+					.ToArray()
+					.ShouldBe(expected.Skip(n));
+
+				skipTakeField
+					.ToArray()
+					.ShouldBe(expected.Skip(n).Take(n + 1));
+
+				takeLocal
+					.ToArray()
+					.ShouldBe(expected.Take(n));
+
+				skipLocal
+					.ToArray()
+					.ShouldBe(expected.Skip(n));
+
+				persons
+					.ElementAt(() => holder.Count)
+					.ID
+					.ShouldBe(expected[n]);
+
+				persons
+					.Take(n)
+					.Select(p => p.ID)
+					.ToArray()
+					.ShouldBe(expected.Take(n));
+
+				persons
+					.Skip(n)
+					.Select(p => p.ID)
+					.ToArray()
+					.ShouldBe(expected.Skip(n));
+
+				persons
+					.Skip(n)
+					.Take(n + 1)
+					.Select(p => p.ID)
+					.ToArray()
+					.ShouldBe(expected.Skip(n).Take(n + 1));
+
+				persons
+					.Skip(n)
+					.First()
+					.ID
+					.ShouldBe(expected[n]);
+
+				persons
+					.ElementAt(n)
+					.ID
+					.ShouldBe(expected[n]);
+
+				if (states == null)
+				{
+					states = new[]
+					{
+						new CachedQueryState(() => takeField.GetQueryInfo()),
+						new CachedQueryState(() => skipField.GetQueryInfo()),
+						new CachedQueryState(() => skipTakeField.GetQueryInfo()),
+						new CachedQueryState(() => takeLocal.GetQueryInfo()),
+						new CachedQueryState(() => skipLocal.GetQueryInfo()),
+						new CachedQueryState(() => persons.GetQueryInfo(q => q.ElementAt(() => holder.Count))),
+					};
+				}
+				else
+				{
+					foreach (var state in states)
+						state.ShouldBeReused();
+				}
+			}
+		}
+
+		// A compiled query returns the built query memoised on its IQueryable, so for the queries returning a
+		// sequence the second invocation must return the same built query. First and the queries with a literal
+		// lambda count must also not render their command again, as ConstantTakeSkipReusesCommand checks for the
+		// LINQ form.
+		[Test]
+		public void CompiledTakeSkip([DataSources] string context, [Values] bool parameterizeTakeSkip, [Values] bool inlineParameters)
+		{
+			using var db = GetDataContext(context, o => o.UseParameterizeTakeSkip(parameterizeTakeSkip));
+			db.InlineParameters = inlineParameters;
+
+			var expected = Person
+				.OrderBy(p => p.ID)
+				.Select(p => p.ID)
+				.ToArray();
+
+			var first = CompiledQuery.Compile((IDataContext dc) => dc
+				.GetTable<Person>()
+				.OrderBy(p => p.ID)
+				.First());
+
+			var single = CompiledQuery.Compile((IDataContext dc) => dc
+				.GetTable<Person>()
+				.OrderBy(p => p.ID)
+				.Take(() => 1)
+				.Single());
+
+			var takeConst = CompiledQuery.Compile((IDataContext dc) => dc
+				.GetTable<Person>()
+				.OrderBy(p => p.ID)
+				.Take(2)
+				.Select(p => p.ID));
+
+			var takeLambda = CompiledQuery.Compile((IDataContext dc) => dc
+				.GetTable<Person>()
+				.OrderBy(p => p.ID)
+				.Skip(() => 1)
+				.Take(() => 2)
+				.Select(p => p.ID));
+
+			var take = CompiledQuery.Compile((IDataContext dc, int n) => dc
+				.GetTable<Person>()
+				.OrderBy(p => p.ID)
+				.Take(n)
+				.Select(p => p.ID));
+
+			var skip = CompiledQuery.Compile((IDataContext dc, int n) => dc
+				.GetTable<Person>()
+				.OrderBy(p => p.ID)
+				.Skip(n)
+				.Select(p => p.ID));
+
+			var skipTake = CompiledQuery.Compile((IDataContext dc, int n) => dc
+				.GetTable<Person>()
+				.OrderBy(p => p.ID)
+				.Skip(n)
+				.Take(n + 1)
+				.Select(p => p.ID));
+
+			var skipFirst = CompiledQuery.Compile((IDataContext dc, int n) => dc
+				.GetTable<Person>()
+				.OrderBy(p => p.ID)
+				.Skip(n)
+				.First());
+
+			CachedQueryState[]? states = null;
+
+			for (var i = 0; i < 2; i++)
+			{
+				var renders = GetRenderCount();
+
+				first(db)
+					.ID
+					.ShouldBe(expected[0]);
+
+				single(db)
+					.ID
+					.ShouldBe(expected[0]);
+
+				// the counts of these two are constants of the query, so their commands are cached from the first run
+				if (i > 0)
+					GetRenderCount()
+						.ShouldBe(renders, "a constant TAKE/SKIP rendered the command text again");
+
+				var takeConstQuery = takeConst(db);
+
+				takeConstQuery
+					.ToArray()
+					.ShouldBe(expected.Take(2));
+
+				// a plain constant count may still be rendered per execution, so reuse is checked for the lambda form only
+				renders = GetRenderCount();
+
+				var takeLambdaQuery = takeLambda(db);
+
+				takeLambdaQuery
+					.ToArray()
+					.ShouldBe(expected.Skip(1).Take(2));
+
+				if (i > 0)
+					GetRenderCount()
+						.ShouldBe(renders, "a constant TAKE/SKIP rendered the command text again");
+
+				// a remote context marks the statement on the server, not the client's copy
+				if (db is DataConnection)
+				{
+					if (i == 0)
+					{
+						states = new[]
+						{
+							new CachedQueryState(() => GetCompiledCommands(takeConstQuery)),
+							new CachedQueryState(() => GetCompiledCommands(takeLambdaQuery)),
+						};
+					}
+					else
+					{
+						states![0].ShouldBeReused(GetCompiledCommands(takeConstQuery));
+						states![1].ShouldBeReused(GetCompiledCommands(takeLambdaQuery));
+					}
+				}
+			}
+
+			CachedQueryState[]? countStates = null;
+
+			foreach (var n in GetCounts(context))
+			{
+				var takeQuery     = take(db, n);
+				var skipQuery     = skip(db, n);
+				var skipTakeQuery = skipTake(db, n);
+
+				takeQuery
+					.ToArray()
+					.ShouldBe(expected.Take(n));
+
+				skipQuery
+					.ToArray()
+					.ShouldBe(expected.Skip(n));
+
+				skipTakeQuery
+					.ToArray()
+					.ShouldBe(expected.Skip(n).Take(n + 1));
+
+				skipFirst(db, n)
+					.ID
+					.ShouldBe(expected[n]);
+
+				if (db is DataConnection)
+				{
+					if (countStates == null)
+					{
+						countStates = new[]
+						{
+							new CachedQueryState(() => GetCompiledCommands(takeQuery)),
+							new CachedQueryState(() => GetCompiledCommands(skipQuery)),
+							new CachedQueryState(() => GetCompiledCommands(skipTakeQuery)),
+						};
+					}
+					else
+					{
+						countStates[0].ShouldBeReused(GetCompiledCommands(takeQuery));
+						countStates[1].ShouldBeReused(GetCompiledCommands(skipQuery));
+						countStates[2].ShouldBeReused(GetCompiledCommands(skipTakeQuery));
+					}
+				}
+			}
+		}
+
+		static QueryInfo GetCompiledCommands<T>(IQueryable<T> query)
+		{
+			return ((Query)query.GetCompiledQueryInfo())
+				.GetQueries()
+				.Single();
+		}
+
+		// Only SQL Server and Access support TakeHints.Percent.
+		[Test, QueryCacheTest]
+		public void ConstantTakeWithHintsReusesCommand([IncludeDataSources(TestProvName.AllSqlServer, TestProvName.AllAccess)] string context, [Values] bool parameterizeTakeSkip, [Values] bool inlineParameters)
+		{
+			using var db = GetDataContext(context, o => o.UseParameterizeTakeSkip(parameterizeTakeSkip));
+			db.InlineParameters = inlineParameters;
+
+			var persons = db.Person.OrderBy(p => p.ID);
+			var count   = Person.Count();
+
+			ShouldReuseCommand(persons.Take(() => 50, TakeHints.Percent),  r => r.Length.ShouldBe((count + 1) / 2));
+			ShouldReuseCommand(persons.Take(() => 100, TakeHints.Percent), r => r.Length.ShouldBe(count));
+
+			foreach (var percent in new[] { 50, 100 })
+			{
+				var expected = percent == 100 ? count : (count + 1) / 2;
+
+				persons
+					.Take(percent, TakeHints.Percent)
+					.ToArray()
+					.Length
+					.ShouldBe(expected);
+
+				persons
+					.Take(() => percent, TakeHints.Percent)
+					.ToArray()
+					.Length
+					.ShouldBe(expected);
+			}
+		}
+
+		enum NullMappedKind
+		{
+			[MapValue(null)] None,
+			[MapValue("A")]  A,
+		}
+
+		// A value type whose converter sends NULL to the database for the default value.
+		readonly struct NullMappedCode : IEquatable<NullMappedCode>
+		{
+			public NullMappedCode(string? value)
+			{
+				Value = value;
+			}
+
+			public string? Value { get; }
+
+			public bool Equals(NullMappedCode other)
+			{
+				return string.Equals(Value, other.Value, StringComparison.Ordinal);
+			}
+
+			public override bool Equals(object? obj)
+			{
+				return obj is NullMappedCode other && Equals(other);
+			}
+
+			public override int GetHashCode()
+			{
+				return Value == null ? 0 : StringComparer.Ordinal.GetHashCode(Value);
+			}
+
+			public static bool operator ==(NullMappedCode left, NullMappedCode right)
+			{
+				return left.Equals(right);
+			}
+
+			public static bool operator !=(NullMappedCode left, NullMappedCode right)
+			{
+				return !left.Equals(right);
+			}
+		}
+
+		sealed class NullMappedCodeConverter() : ValueConverter<NullMappedCode, string?>(
+			c => c.Value, s => new NullMappedCode(s), true);
+
+		[Table]
+		sealed class NullMappedRow
+		{
+			[PrimaryKey]                                                         public int            Id   { get; set; }
+			[Column(DataType = DataType.VarChar, Length = 10, CanBeNull = true)] public NullMappedKind Kind { get; set; }
+
+			[Column(DataType = DataType.VarChar, Length = 10, CanBeNull = true), ValueConverter(ConverterType = typeof(NullMappedCodeConverter))]
+			public NullMappedCode Code { get; set; }
+		}
+
+		// A value of a non-nullable type can still be stored as NULL: an enum member mapped to null, or a struct
+		// whose converter returns null. A comparison with such a value must become IS NULL / IS NOT NULL when the
+		// value maps to NULL, so a run with it cannot reuse a command rendered without the values. Each query
+		// runs first with a value that is not NULL and then with NULL, and the other way round.
+		[Test]
+		public void ValueMappedToNull([DataSources] string context, [Values] bool parameterizeTakeSkip, [Values] bool nullFirst)
+		{
+			using var db    = GetDataContext(context, o => o.UseParameterizeTakeSkip(parameterizeTakeSkip));
+			using var table = db.CreateLocalTable(new NullMappedRow[]
+			{
+				new() { Id = 1, Kind = NullMappedKind.A,    Code = new NullMappedCode("A") },
+				new() { Id = 2, Kind = NullMappedKind.None, Code = default                 },
+			});
+
+			var kinds = nullFirst ? new[] { NullMappedKind.None, NullMappedKind.A } : new[] { NullMappedKind.A, NullMappedKind.None };
+
+			var compiledFirst = CompiledQuery.Compile((IDataContext dc, NullMappedKind kind) => dc
+				.GetTable<NullMappedRow>()
+				.Where(r => r.Kind == kind)
+				.Select(r => r.Id)
+				.First());
+
+			var compiledNotEqual = CompiledQuery.Compile((IDataContext dc, NullMappedKind kind) => dc
+				.GetTable<NullMappedRow>()
+				.Where(r => r.Kind != kind)
+				.Select(r => r.Id)
+				.ToArray());
+
+			foreach (var kind in kinds)
+			{
+				var id      = kind == NullMappedKind.A ? 1 : 2;
+				var otherId = 3 - id;
+				var code    = kind == NullMappedKind.A ? new NullMappedCode("A") : default;
+
+				var byKind = table
+					.Where(r => r.Kind == kind)
+					.Select(r => r.Id);
+
+				var byCode = table
+					.Where(r => r.Code == code)
+					.Select(r => r.Id);
+
+				byKind
+					.First()
+					.ShouldBe(id);
+
+				byKind
+					.Single()
+					.ShouldBe(id);
+
+				byKind
+					.Take(() => 1)
+					.ToArray()
+					.ShouldBe(new[] { id });
+
+				byKind
+					.Take(5)
+					.ToArray()
+					.ShouldBe(new[] { id });
+
+				byKind
+					.Skip(0)
+					.ToArray()
+					.ShouldBe(new[] { id });
+
+				byKind
+					.ToArray()
+					.ShouldBe(new[] { id });
+
+				byKind
+					.Count()
+					.ShouldBe(1);
+
+				byKind
+					.Any()
+					.ShouldBeTrue();
+
+				table
+					.Where(r => r.Kind != kind)
+					.Select(r => r.Id)
+					.First()
+					.ShouldBe(otherId);
+
+				table
+					.Where(r => r.Kind != kind)
+					.Select(r => r.Id)
+					.ToArray()
+					.ShouldBe(new[] { otherId });
+
+				compiledFirst(db, kind)
+					.ShouldBe(id);
+
+				compiledNotEqual(db, kind)
+					.ShouldBe(new[] { otherId });
+
+				byCode
+					.First()
+					.ShouldBe(id);
+
+				byCode
+					.Single()
+					.ShouldBe(id);
+
+				byCode
+					.Take(() => 1)
+					.ToArray()
+					.ShouldBe(new[] { id });
+
+				byCode
+					.ToArray()
+					.ShouldBe(new[] { id });
+
+				byCode
+					.Count()
+					.ShouldBe(1);
+
+				table
+					.Where(r => r.Code != code)
+					.Select(r => r.Id)
+					.First()
+					.ShouldBe(otherId);
+			}
+		}
+
+		enum ConvertedKind
+		{
+			None,
+			A,
+		}
+
+		[Table]
+		sealed class ConvertedRow
+		{
+			[PrimaryKey]                                                         public int           Id   { get; set; }
+			[Column(DataType = DataType.VarChar, Length = 10, CanBeNull = true)] public NullMappedCode Code { get; set; }
+			[Column(DataType = DataType.VarChar, Length = 10, CanBeNull = true)] public ConvertedKind  Kind { get; set; }
+
+			[Association(ThisKey = nameof(Id), OtherKey = nameof(Id))]
+			public List<ConvertedRow> Same { get; set; } = null!;
+		}
+
+		// Conversions that send NULL for a value of a type that is not nullable, registered in the mapping schema only. A
+		// conversion to DataParameter can send NULL as null or as DBNull.Value.
+		static MappingSchema CreateConversionToNullSchema(bool dbNull = false)
+		{
+			var ms = new MappingSchema();
+
+			ms.SetConvertExpression<NullMappedCode, string?>(c => c.Value);
+			ms.SetConvertExpression<string?, NullMappedCode>(s => new NullMappedCode(s));
+
+			ms.SetConvertExpression<ConvertedKind, string?>(k => k == ConvertedKind.None ? null : "A");
+			ms.SetConvertExpression<string?, ConvertedKind>(s => s == null ? ConvertedKind.None : ConvertedKind.A);
+
+			if (dbNull)
+			{
+				ms.SetConvertExpression<NullMappedCode, DataParameter>(c => new DataParameter { Value = c.Value == null ? DBNull.Value : (object)c.Value, DataType = DataType.VarChar });
+				ms.SetConvertExpression<ConvertedKind, DataParameter>(k => new DataParameter { Value = k == ConvertedKind.None ? DBNull.Value : (object)"A", DataType = DataType.VarChar });
+			}
+			else
+			{
+				ms.SetConvertExpression<NullMappedCode, DataParameter>(c => new DataParameter { Value = c.Value, DataType = DataType.VarChar });
+				ms.SetConvertExpression<ConvertedKind, DataParameter>(k => new DataParameter { Value = k == ConvertedKind.None ? null : "A", DataType = DataType.VarChar });
+			}
+
+			return ms;
+		}
+
+		// The same as ValueMappedToNull for values that only a mapping-schema conversion sends as NULL, with no other
+		// sign that they can be NULL. A run with such a value must not reuse a command rendered without the values,
+		// including the commands of an eager load, and must compare with IS NULL whether NULL is sent as null or as
+		// DBNull.Value.
+		[Test]
+		public void ConversionToNull([DataSources] string context, [Values] bool nullFirst, [Values] bool dbNull)
+		{
+			using var db    = GetDataContext(context, CreateConversionToNullSchema(dbNull));
+			using var table = db.CreateLocalTable(new ConvertedRow[]
+			{
+				new() { Id = 1, Code = new NullMappedCode("A"), Kind = ConvertedKind.A    },
+				new() { Id = 2, Code = default,                 Kind = ConvertedKind.None },
+			});
+
+			var isNull = nullFirst ? new[] { true, false } : new[] { false, true };
+
+			foreach (var n in isNull)
+			{
+				var id      = n ? 2 : 1;
+				var otherId = 3 - id;
+				var code    = n ? default : new NullMappedCode("A");
+				var kind    = n ? ConvertedKind.None : ConvertedKind.A;
+
+				var byCode = table
+					.Where(r => r.Code == code)
+					.Select(r => r.Id);
+
+				var byKind = table
+					.Where(r => r.Kind == kind)
+					.Select(r => r.Id);
+
+				byCode
+					.First()
+					.ShouldBe(id);
+
+				byCode
+					.Single()
+					.ShouldBe(id);
+
+				byCode
+					.ToArray()
+					.ShouldBe(new[] { id });
+
+				byCode
+					.Count()
+					.ShouldBe(1);
+
+				table
+					.Where(r => r.Code != code)
+					.Select(r => r.Id)
+					.First()
+					.ShouldBe(otherId);
+
+				byKind
+					.First()
+					.ShouldBe(id);
+
+				byKind
+					.ToArray()
+					.ShouldBe(new[] { id });
+
+				var loaded = table
+					.LoadWith(r => r.Same)
+					.Where(r => r.Kind == kind)
+					.First();
+
+				loaded.Id.ShouldBe(id);
+
+				loaded.Same
+					.Select(r => r.Id)
+					.ShouldBe(new[] { id });
+			}
+		}
+
+		// Providers that render a comparison of text with a value on every execution, so a query that compares a column of
+		// NullMappedRow or ConvertedRow never reuses its command there: the tests below check only the rows on them. ClickHouse writes the value into the SQL text instead
+		// of sending a parameter. Oracle reads an empty string as NULL, so a comparison of text with a parameter depends on
+		// the parameter's value.
+		const string TextComparisonRendersPerRun = TestProvName.AllClickHouse + "," + TestProvName.AllOracle;
+
+		// The same for an eager load whose commands are combined, into a DbBatch or into one concatenated command, with
+		// the filter on the parent and inside LoadWith. A run with NULL renders the commands with its values and caches
+		// none of them, whether it is the first run or one after the commands are cached. The next run without NULL
+		// caches them, and a later run without NULL reuses them.
+		[Test, QueryCacheTest]
+		public void ConversionToNullCombinedEagerLoad([DataSources(false)] string context, [Values] bool useDbBatch)
+		{
+			using var db    = GetDataContext(context, o => o
+				.UseMappingSchema(CreateConversionToNullSchema())
+				.UseCombinedCommands(true)
+				.UseDbBatch(useDbBatch));
+			using var table = db.CreateLocalTable(new ConvertedRow[]
+			{
+				new() { Id = 1, Code = new NullMappedCode("A"), Kind = ConvertedKind.A    },
+				new() { Id = 2, Code = default,                 Kind = ConvertedKind.None },
+			});
+
+			var kind = ConvertedKind.None;
+
+			var byParent = table
+				.LoadWith(r => r.Same)
+				.Where(r => r.Kind == kind)
+				.OrderBy(r => r.Id);
+
+			var byDetail = table
+				.LoadWith(r => r.Same, s => s.Where(r => r.Kind == kind))
+				.OrderBy(r => r.Id);
+
+			var kinds  = new[] { ConvertedKind.None, ConvertedKind.A, ConvertedKind.A, ConvertedKind.None, ConvertedKind.A };
+			var cached = false;
+			var reuses = !context.IsAnyOf(TextComparisonRendersPerRun);
+
+			for (var run = 0; run < kinds.Length; run++)
+			{
+				kind = kinds[run];
+
+				var id = kind == ConvertedKind.None ? 2 : 1;
+
+				// the first run without NULL caches the commands and every later one reuses them; a run with NULL renders them
+				var shouldReuse = reuses && cached && kind != ConvertedKind.None;
+				var renders     = GetRenderCount();
+
+				cached |= kind != ConvertedKind.None;
+
+				var parents = byParent.ToArray();
+
+				parents
+					.Select(r => r.Id)
+					.ShouldBe(new[] { id }, $"run {run}");
+
+				parents[0].Same
+					.Select(r => r.Id)
+					.ShouldBe(new[] { id }, $"run {run}");
+
+				CheckRenders(run, shouldReuse, renders);
+
+				renders = GetRenderCount();
+
+				var all = byDetail.ToArray();
+
+				all
+					.Select(r => r.Id)
+					.ShouldBe(new[] { 1, 2 }, $"run {run}");
+
+				all
+					.Select(r => r.Same.Count)
+					.ShouldBe(id == 1 ? new[] { 1, 0 } : new[] { 0, 1 }, $"run {run}");
+
+				CheckRenders(run, shouldReuse, renders);
+			}
+
+			static void CheckRenders(int run, bool shouldReuse, long renders)
+			{
+				if (shouldReuse)
+				{
+					GetRenderCount()
+						.ShouldBe(renders, $"run {run} rendered the cached commands again");
+				}
+#if BUGCHECK
+				else
+				{
+					GetRenderCount()
+						.ShouldBeGreaterThan(renders, $"run {run} did not render its commands");
+				}
+#endif
+			}
+		}
+
+		// A query over a column whose value can be NULL renders its command once, like any other: a run that sends
+		// NULL is rendered with its values, and the next run reuses the cached command again.
+		[Test, QueryCacheTest]
+		public void ValueMappedToNullKeepsCachedCommand([DataSources(false)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new NullMappedRow[]
+			{
+				new() { Id = 1, Kind = NullMappedKind.A,    Code = new NullMappedCode("A") },
+				new() { Id = 2, Kind = NullMappedKind.None, Code = default                 },
+			});
+
+			var kind   = NullMappedKind.A;
+			var code   = new NullMappedCode("A");
+			var reuses = !context.IsAnyOf(TextComparisonRendersPerRun);
+
+			var byKind = table
+				.Where(r => r.Kind == kind)
+				.Select(r => r.Id);
+
+			var byCode = table
+				.Where(r => r.Code == code)
+				.Select(r => r.Id);
+
+			ShouldReuseCommand(byKind, q => q.First(), r => r.ShouldBe(1), reuses);
+			ShouldReuseCommand(byCode, q => q.First(), r => r.ShouldBe(1), reuses);
+			ShouldReuseCommand(byCode, r => r.ShouldBe(new[] { 1 }), reuses);
+
+			kind = NullMappedKind.None;
+			code = default;
+
+			byKind
+				.First()
+				.ShouldBe(2);
+
+			byCode
+				.First()
+				.ShouldBe(2);
+
+			byCode
+				.ToArray()
+				.ShouldBe(new[] { 2 });
+
+			kind = NullMappedKind.A;
+			code = new NullMappedCode("A");
+
+			var renders = GetRenderCount();
+
+			byKind
+				.First()
+				.ShouldBe(1);
+
+			byCode
+				.First()
+				.ShouldBe(1);
+
+			byCode
+				.ToArray()
+				.ShouldBe(new[] { 1 });
+
+			if (reuses)
+			{
+				GetRenderCount()
+					.ShouldBe(renders, "a run with a value that is not NULL rendered the command again");
+			}
+		}
+
+		// A query that has only ever run with NULL renders per execution, but it is prepared after its first run like any
+		// other: later runs render outside the query lock, and the first run with a value that is not NULL still caches
+		// the command.
+		[Test, QueryCacheTest]
+		public void ValueMappedToNullOnlyIsContinuousRun([DataSources(false)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new NullMappedRow[]
+			{
+				new() { Id = 1, Kind = NullMappedKind.A,    Code = new NullMappedCode("A") },
+				new() { Id = 2, Kind = NullMappedKind.None, Code = default                 },
+			});
+
+			var kind   = NullMappedKind.None;
+			var reuses = !context.IsAnyOf(TextComparisonRendersPerRun);
+
+			var byKind = table
+				.Where(r => r.Kind == kind)
+				.Select(r => r.Id);
+
+			byKind
+				.First()
+				.ShouldBe(2);
+
+			byKind
+				.ToArray()
+				.ShouldBe(new[] { 2 });
+
+			byKind
+				.GetQueryInfo(q => q.First())
+				.IsContinuousRun
+				.ShouldBeTrue("a run with NULL left the query to be prepared again");
+
+			byKind
+				.GetQueryInfo()
+				.IsContinuousRun
+				.ShouldBeTrue("a run with NULL left the query to be prepared again");
+
+			kind = NullMappedKind.A;
+
+			ShouldReuseCommand(byKind, q => q.First(), r => r.ShouldBe(1), reuses);
+			ShouldReuseCommand(byKind, r => r.ShouldBe(new[] { 1 }), reuses);
+
+			kind = NullMappedKind.None;
+
+			byKind
+				.First()
+				.ShouldBe(2);
+
+			byKind
+				.ToArray()
+				.ShouldBe(new[] { 2 });
+		}
+
+		// The same for a query that has only ever run with query hints, which keep a run from caching its command.
+		[Test, QueryCacheTest]
+		public void HintedOnlyIsContinuousRun([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db    = GetDataContext(context, o => o.UseCombinedCommands(true));
+			using var table = db.CreateLocalTable(new NullMappedRow[]
+			{
+				new() { Id = 1, Kind = NullMappedKind.A, Code = new NullMappedCode("A") },
+			});
+
+			var byKind = table
+				.Where(r => r.Kind == NullMappedKind.A)
+				.Select(r => r.Id)
+				.Take(1);
+
+			db.QueryHints.Add("-- hinted run");
+
+			try
+			{
+				byKind
+					.ToArray()
+					.ShouldBe(new[] { 1 });
+
+				byKind
+					.ToArray()
+					.ShouldBe(new[] { 1 });
+			}
+			finally
+			{
+				db.QueryHints.Clear();
+			}
+
+			byKind
+				.GetQueryInfo()
+				.IsContinuousRun
+				.ShouldBeTrue("a run with query hints left the query to be prepared again");
+
+			ShouldReuseCommand(byKind, r => r.ShouldBe(new[] { 1 }));
+		}
+
+		[Table]
+		sealed class BinaryRow
+		{
+			[PrimaryKey]          public int                      Id     { get; set; }
+			[Column(Length = 10)] public System.Data.Linq.Binary? Binary { get; set; }
+		}
+
+		// YDB has no literal for a Binary constant and sends it as a parameter. The parameter holds a value, so a
+		// comparison with it needs no NULL check, whether the command is cached or rendered per execution.
+		[Test]
+		public void BinaryConstantComparisonSql([IncludeDataSources(TestProvName.AllYdb)] string context, [Values] bool inlineParameters)
+		{
+			using var db    = GetDataConnection(context);
+			using var table = db.CreateLocalTable(new[] { new BinaryRow { Id = 1, Binary = new System.Data.Linq.Binary(new byte[] { 4, 5 }) } });
+
+			db.InlineParameters = inlineParameters;
+
+			table
+				.Where(r => r.Binary == new System.Data.Linq.Binary(new byte[] { 4, 5 }))
+				.Single()
+				.Id
+				.ShouldBe(1);
+
+			db.LastQuery!.ShouldNotContain("IS NULL");
+
+			table
+				.Where(r => r.Binary == new System.Data.Linq.Binary(new byte[] { 4, 5 }))
+				.First()
+				.Id
+				.ShouldBe(1);
+
+			db.LastQuery!.ShouldNotContain("IS NULL");
+
+			table
+				.Where(r => r.Binary == new System.Data.Linq.Binary(new byte[] { 4, 5 }))
+				.ToArray()
+				.Length
+				.ShouldBe(1);
+
+			db.LastQuery!.ShouldNotContain("IS NULL");
+
+			table
+				.Where(r => r.Binary != new System.Data.Linq.Binary(new byte[] { 9 }))
+				.First()
+				.Id
+				.ShouldBe(1);
+
+			db.LastQuery!.ShouldNotContain("$value IS NULL");
 		}
 
 		[AttributeUsage(AttributeTargets.Parameter)]

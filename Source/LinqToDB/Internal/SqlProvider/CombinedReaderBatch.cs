@@ -173,12 +173,25 @@ namespace LinqToDB.Internal.SqlProvider
 		{
 			var volatility  = ComputeVolatility();
 			var anyVolatile = false;
+			var nullInRun   = false;
 
 			foreach (var v in volatility)
 			{
 				if (v)
 				{
 					anyVolatile = true;
+					break;
+				}
+			}
+
+			// A run that sends NULL for a parameter of a type that is not nullable renders every statement with that
+			// parameter with its values, so none of its commands can serve another run. It is a fact about this run, not
+			// about the statement: the next run without such a NULL renders the commands and caches them.
+			foreach (var step in steps)
+			{
+				if (QueryHelper.HasNullForNonNullableType(step.Statement, values))
+				{
+					nullInRun = true;
 					break;
 				}
 			}
@@ -245,8 +258,8 @@ namespace LinqToDB.Internal.SqlProvider
 
 			// Batch caches per-statement (null slots for parameter-dependent steps, re-rendered per run); concat is
 			// all-or-nothing, so it is not cacheable at all when any step is volatile — its length-split slices share one
-			// stateful parameter normalizer. That fallback re-renders on every execution.
-			templatesToCache = useBatch || !anyVolatile ? templates.ToArray() : null;
+			// stateful parameter normalizer. That fallback re-renders on every execution. A run with NULL caches nothing.
+			templatesToCache = !nullInRun && (useBatch || !anyVolatile) ? templates.ToArray() : null;
 
 			return commands;
 		}

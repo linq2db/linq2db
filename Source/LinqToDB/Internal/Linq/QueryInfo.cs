@@ -37,5 +37,10 @@ namespace LinqToDB.Internal.Linq
 		// ToString/GetSqlText.
 		internal PreparedQuery?    Prepared          { get; set; }
 		internal PreparedScenario? EagerCommandCache { get; set; }
+
+		// The statement does not depend on parameter values, so Prepared can be built, but no run has built it yet: every
+		// run so far rendered for itself, because it sent NULL for a parameter of a type that is not nullable or carried
+		// query hints. A later run without either builds it, although the query is already a continuous run.
+		internal bool              IsCachePending    { get; set; }
 	}
 }

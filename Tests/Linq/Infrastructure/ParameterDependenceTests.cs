@@ -23,14 +23,40 @@ namespace Tests.Infrastructure
 			[Column] public int Id { get; set; }
 		}
 
-		// t.Id + 1 + 1 + ... + 1, left-nested, as a sum built in a loop produces; @p + 1 + ... + 1 with parameterRoot
-		static SqlSelectStatement LeftNestedSum(int depth, bool parameterRoot = false)
+		enum SumRoot
+		{
+			Column,
+			// a parameter of a query: it takes its value from the query's arguments on every execution and carries an accessor
+			QueryParameter,
+			// a parameter built without an accessor: it holds a fixed value, which an evaluation without parameter values reads
+			FixedParameter,
+		}
+
+		// t.Id + 1 + 1 + ... + 1, left-nested, as a sum built in a loop produces; @p + 1 + ... + 1 with a parameter root
+		static SqlSelectStatement LeftNestedSum(int depth, SumRoot root = SumRoot.Column)
 		{
 			var table = new SqlTable(new MappingSchema().GetEntityDescriptor(typeof(ChainRow)));
 
-			ISqlExpression sum = parameterRoot
-				? new SqlParameter(new DbDataType(typeof(int)), "p", 1)
-				: table.FindFieldByMemberName(nameof(ChainRow.Id))!;
+			ISqlExpression sum;
+
+			if (root == SumRoot.Column)
+			{
+				sum = table.FindFieldByMemberName(nameof(ChainRow.Id))!;
+			}
+			else
+			{
+				var parameter = new SqlParameter(new DbDataType(typeof(int)), "p", 1);
+
+				// no public member sets an accessor
+				if (root == SumRoot.QueryParameter)
+				{
+					typeof(SqlParameter)
+						.GetProperty(nameof(SqlParameter.AccessorId))!
+						.SetValue(parameter, 0);
+				}
+
+				sum = parameter;
+			}
 
 			for (var i = 0; i < depth; i++)
 				sum = new SqlBinaryExpression(typeof(int), sum, "+", new SqlValue(1), Precedence.Additive);
@@ -69,16 +95,25 @@ namespace Tests.Infrastructure
 		[Test]
 		public void LeftNestedParameterSumIsParameterDependent()
 		{
-			CheckLeftNestedSum(300, parameterRoot: true).Dependent
+			CheckLeftNestedSum(300, SumRoot.QueryParameter).Dependent
 				.ShouldBeTrue();
 		}
 
-		static (bool Dependent, TimeSpan Elapsed) CheckLeftNestedSum(int depth, bool parameterRoot = false)
+		// A parameter without an accessor sends the same value on every execution, so the evaluation reads it and the
+		// chain over it is as fixed as a chain over a constant.
+		[Test]
+		public void LeftNestedFixedParameterSumIsNotParameterDependent()
+		{
+			CheckLeftNestedSum(300, SumRoot.FixedParameter).Dependent
+				.ShouldBeFalse();
+		}
+
+		static (bool Dependent, TimeSpan Elapsed) CheckLeftNestedSum(int depth, SumRoot root = SumRoot.Column)
 		{
 			var provider  = SQLiteTools.GetDataProvider(SQLiteProvider.System);
 			var options   = new DataOptions();
 			var optimizer = (BasicSqlOptimizer)provider.GetSqlOptimizer(options);
-			var statement = LeftNestedSum(depth, parameterRoot);
+			var statement = LeftNestedSum(depth, root);
 
 			var        dependent = true;
 			var        elapsed   = TimeSpan.Zero;

@@ -301,17 +301,55 @@ namespace LinqToDB.Internal.SqlProvider
 				dataConnection.Options,
 				dataConnection.DataProvider.SqlProviderFlags,
 				dataConnection.MappingSchema,
-				// ALWAYS Transform (non-mutating) mode, even when converting all upfront. Unlike GetCommand — which runs its
-				// upfront convert once under Monitor.Enter(query) and caches the result, so it can safely use in-place Modify
-				// mode — the eager render cache is populated by several concurrent first-run threads over the SAME shared
-				// scenario statement. A Modify-mode convert would mutate that shared statement in place on multiple threads at
-				// once ("Collection was modified; enumeration operation may not execute"). Transform produces a fresh converted
-				// statement per render, leaving the shared one untouched; aliasing then runs over that fresh copy.
+				// ALWAYS Transform (non-mutating) mode, even when converting all upfront: the eager render cache is populated
+				// by several concurrent first-run threads over the SAME shared scenario statement. A Modify-mode convert would
+				// mutate that shared statement in place on multiple threads at once ("Collection was modified; enumeration
+				// operation may not execute"). Transform produces a fresh converted statement per render, leaving the shared
+				// one untouched; aliasing then runs over that fresh copy.
 				sqlOptimizer.CreateOptimizerVisitor(false),
 				sqlOptimizer.CreateConvertVisitor(false),
 				factory,
 				dataConnection.DataProvider.SqlProviderFlags.IsParameterOrderDependent,
 				parametersNormalizerFactory : dataConnection.DataProvider.GetQueryParameterNormalizer);
+
+		/// <summary>
+		/// Whether this run's values break the assumption of commands rendered without values that a query parameter of a
+		/// type that is not nullable is never <see langword="null"/> (see <see cref="QueryHelper.IsNullForNonNullableType"/>).
+		/// Such a run is rendered with its values instead of reusing the cached commands.
+		/// </summary>
+		internal static bool HasNullForNonNullableType(PreparedCommand[] commands, IReadOnlyParameterValues? parameterValues)
+		{
+			if (parameterValues == null)
+				return false;
+
+			foreach (var command in commands)
+			{
+				if (command.Concat != null && HasNullForNonNullableType(command.Concat.SqlParameters, parameterValues))
+					return true;
+
+				if (command.Batch != null)
+				{
+					foreach (var slot in command.Batch)
+					{
+						if (slot != null && HasNullForNonNullableType(slot.SqlParameters, parameterValues))
+							return true;
+					}
+				}
+			}
+
+			return false;
+		}
+
+		static bool HasNullForNonNullableType(IReadOnlyList<SqlParameter> sqlParameters, IReadOnlyParameterValues parameterValues)
+		{
+			for (var p = 0; p < sqlParameters.Count; p++)
+			{
+				if (QueryHelper.IsNullForNonNullableType(sqlParameters[p], parameterValues))
+					return true;
+			}
+
+			return false;
+		}
 
 		/// <summary>
 		/// Binds a rendered scope's <paramref name="sqlParameters"/> into <see cref="DbParameter"/>s (<see langword="null"/>
@@ -433,7 +471,8 @@ namespace LinqToDB.Internal.SqlProvider
 				// table, whose rows are enumerated at render) would otherwise look non-dependent and lose its values.
 				// Each DbBatch statement is its own command/scope, so the decision is per statement.
 				var valueIndependent = !statement.IsParameterDependent
-					&& !sqlOptimizer.IsParameterDependent(NullabilityContext.NonQuery, dataConnection.MappingSchema, statement, options);
+					&& !sqlOptimizer.IsParameterDependent(NullabilityContext.NonQuery, dataConnection.MappingSchema, statement, options)
+					&& !QueryHelper.HasNullForNonNullableType(statement, parameterValues);
 
 				// Fresh normalizer per statement => each statement's parameters are named independently.
 				var optimizationContext = CreateRenderContext(dataConnection, sqlOptimizer, factory, parameterValues, withholdParameterValues : valueIndependent);

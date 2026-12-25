@@ -208,7 +208,10 @@ namespace LinqToDB.Data
 						options = options.WithOptions<LinqOptions>(o => o with { UseCombinedCommands = false });
 					else if (query is QueryInfo { Prepared: { } cachedPrepared })
 					{
-						return new RenderedQuery(cachedPrepared, dataConnection.GetNextCommandHints(!forGetSqlText));
+						// A cached command was rendered without values; a run that sends NULL for a parameter of a type that
+						// is not nullable renders with its values below instead, and leaves the cache as it is.
+						if (!ScenarioCommandRenderer.HasNullForNonNullableType(cachedPrepared.Commands, parameterValues))
+							return new RenderedQuery(cachedPrepared, dataConnection.GetNextCommandHints(!forGetSqlText));
 					}
 
 					var continuousRun = query.IsContinuousRun;
@@ -254,12 +257,20 @@ namespace LinqToDB.Data
 						}
 					}
 
-					// Two independent facts, both required. !continuousRun: this is the query's FIRST preparation and we still
-					// hold Monitor.Enter(query), so the statement is exclusively ours and Modify-mode (mutating) visitors are
-					// safe. !IsParameterDependent: the SQL cannot depend on this run's values, so the structure can be memoized
-					// - which is also why those values must be withheld from the contexts below (baking them into the cached
-					// structure would make a re-run reuse them).
-					var prepareOnce = !continuousRun && !statement.IsParameterDependent && !hinted;
+					// Two independent facts, both required. Nothing is cached yet: this is the query's FIRST preparation, or every
+					// earlier run rendered for itself (IsCachePending). !IsParameterDependent: the SQL cannot depend on this run's
+					// values, so the structure can be memoized - which is also why those values must be withheld from the contexts
+					// below (baking them into the cached structure would make a re-run reuse them).
+					var cacheable   = (!continuousRun || query is QueryInfo { IsCachePending: true }) && !statement.IsParameterDependent;
+					var prepareOnce = cacheable && !hinted;
+
+					// The memoized structure is rendered without values, so it cannot serve a run that sends NULL for a
+					// parameter of a type that is not nullable. Such a run renders with its values and is not cached; a later
+					// run may still prepare the structure.
+					var nullForNonNullableType = prepareOnce && QueryHelper.HasNullForNonNullableType(statement, parameterValues);
+
+					if (nullForNonNullableType)
+						prepareOnce = false;
 
 					// ── Phase S — structural prepare (parameter-independent) ──────────────────────────────────────
 					// The whole-query optimize+convert runs before aliasing (a conversion that restructures the AST,
@@ -269,27 +280,33 @@ namespace LinqToDB.Data
 					// values into a memoized structure. Parameter-dependent queries instead apply those refinements on the
 					// per-run whole-query convert (the else branch below). See ScenarioCommandRenderer.PrepareStructure.
 					//
-					// Non-parameter-dependent queries prepare the structure ONCE with a null EvaluationContext in Modify mode
+					// Non-parameter-dependent queries prepare the structure ONCE with a null EvaluationContext
 					// and render on a SEPARATE null-context (no build-time re-convert); what is then cached is the rendered,
 					// statement-free BakedQuery, so neither the structure nor the statement graph outlives this call.
-					// Parameter-dependent / continuous-run queries prepare with parameter values in Transform (non-mutating)
-					// mode on ONE context shared with the render, and are NOT cached - they rebuild per execution.
+					// Parameter-dependent queries and the other runs that do not build the cache (query hints, NULL for a
+					// parameter of a type that is not nullable, a continuous run) prepare with parameter values in Transform
+					// (non-mutating) mode on ONE context shared with the render, and are NOT cached - they rebuild per
+					// execution. A continuous run still builds the cache when every earlier run rendered for itself
+					// (IsCachePending).
 					QueryStructure      structure;
 					OptimizationContext renderContext;
 
 					if (prepareOnce)
 					{
-						// Phase-S structural context: null EvaluationContext (parameter-independent), Modify mode (this
-						// statement is the query's own, prepared once under Monitor.Enter). Discarded after Phase S: the
-						// structure feeds the render below and never outlives this call — what gets cached is the
+						// Phase-S structural context: null EvaluationContext (parameter-independent). Discarded after Phase S:
+						// the structure feeds the render below and never outlives this call — what gets cached is the
 						// statement-free BakedQuery assembled at the end.
+						// Transform (non-mutating) mode: the conversion without values takes every query parameter of a type
+						// that is not nullable as never NULL and can expand a comparison on that assumption (`<> @p OR x IS
+						// NULL`). A later run that sends NULL for such a parameter renders from the statement with its values,
+						// so the statement must stay as built; converted in place, it would keep the expansion.
 						var structureContext = new OptimizationContext(
 							new EvaluationContext(null),
 							options,
 							flags,
 							dataConnection.MappingSchema,
-							sqlOptimizer.CreateOptimizerVisitor(true),
-							sqlOptimizer.CreateConvertVisitor(true),
+							sqlOptimizer.CreateOptimizerVisitor(false),
+							sqlOptimizer.CreateConvertVisitor(false),
 							factory,
 							flags.IsParameterOrderDependent,
 							parametersNormalizerFactory : dataConnection.DataProvider.GetQueryParameterNormalizer);
@@ -363,11 +380,22 @@ namespace LinqToDB.Data
 					// rebuilt each run (its render is parameter-value specific), so it is not cached and is collected after use.
 					// Because the cached artifact carries no statement, the SqlStatement / Aliases graph held by the local
 					// structure becomes collectible when this call returns - the intended memory win.
-					if (prepareOnce && query is QueryInfo queryInfo)
-						queryInfo.Prepared = prepared;
+					// A run that could have cached but rendered for itself (query hints, NULL for a parameter of a type that is
+					// not nullable) leaves the cache to a later run. It still makes the query a continuous run: the statement is
+					// prepared, so later runs render without the lock, and only a run that builds the cache or first marks it as
+					// pending takes it again.
+					if (query is QueryInfo queryInfo && cacheable && (prepareOnce || !queryInfo.IsCachePending))
+					{
+						lock (query)
+						{
+							if (prepareOnce)
+								queryInfo.Prepared = prepared;
 
-					if (!hinted)
-						query.IsContinuousRun = true;
+							queryInfo.IsCachePending = queryInfo.Prepared == null;
+						}
+					}
+
+					query.IsContinuousRun = true;
 
 					return new RenderedQuery(prepared, dataConnection.GetNextCommandHints(!forGetSqlText));
 				}
@@ -463,7 +491,8 @@ namespace LinqToDB.Data
 				// for the main query): a child carrying a Rows==null VALUES table is parameter-dependent and must render with
 				// its values.
 				var valueIndependent = statements.All(s => !s.IsParameterDependent
-					&& !sqlOptimizer.IsParameterDependent(NullabilityContext.NonQuery, dataConnection.MappingSchema, s, options));
+					&& !sqlOptimizer.IsParameterDependent(NullabilityContext.NonQuery, dataConnection.MappingSchema, s, options)
+					&& !QueryHelper.HasNullForNonNullableType(s, parameterValues));
 
 				using var sb = Pools.StringBuilder.Allocate();
 
