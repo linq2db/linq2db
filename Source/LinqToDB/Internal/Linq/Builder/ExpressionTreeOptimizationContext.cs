@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
@@ -259,8 +260,8 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		#region CanBeConstant
 
-		Expression? _lastExpr1;
-		bool        _lastResult1;
+		Expression?                               _lastExpr1;
+		(bool isImmutable, bool readsStaticValue) _lastResult1;
 
 		static readonly ObjectPool<IsImmutableVisitor> _isImmutableVisitorPool = new(() => new IsImmutableVisitor(), v => v.Cleanup(), 100);
 
@@ -268,20 +269,23 @@ namespace LinqToDB.Internal.Linq.Builder
 		{
 			MappingSchema _mappingSchema = default!;
 
-			bool          IsImmutable { get; set; }
+			bool          IsImmutable      { get; set; }
+			bool          ReadsStaticValue { get; set; }
 
-			public bool CanBeImmutable(Expression expression, MappingSchema mappingSchema)
+			public (bool isImmutable, bool readsStaticValue) CanBeImmutable(Expression expression, MappingSchema mappingSchema)
 			{
-				_mappingSchema = mappingSchema;
-				IsImmutable = true;
+				_mappingSchema   = mappingSchema;
+				IsImmutable      = true;
+				ReadsStaticValue = false;
 				Visit(expression);
-				return IsImmutable;
+				return (IsImmutable, ReadsStaticValue);
 			}
 
 			public override void Cleanup()
 			{
-				_mappingSchema = default!;
-				IsImmutable    = true;
+				_mappingSchema   = default!;
+				IsImmutable      = true;
+				ReadsStaticValue = false;
 
 				base.Cleanup();
 			}
@@ -328,9 +332,26 @@ namespace LinqToDB.Internal.Linq.Builder
 					typeof(DateOnly),
 					typeof(TimeOnly),
 #endif
-				typeof(Index),
-				typeof(Range),
 			};
+
+			// Index, Range, IsExternalInit and IsReadOnlyAttribute are matched by name: an assembly whose target lacks them
+			// compiles its own copy (a polyfill, or the compiler's embedded attribute).
+			static bool IsImmutableInstanceType(Type type)
+			{
+				return _immutableInstanceMembers.Contains(type) || type.FullName is "System.Index" or "System.Range";
+			}
+
+			static readonly ConcurrentDictionary<MemberInfo, bool> _readOnlyMarked = new();
+
+			static bool IsMarkedReadOnly(MemberInfo member)
+			{
+				return _readOnlyMarked.GetOrAdd(member, static m => m.CustomAttributes.Any(static a => string.Equals(a.AttributeType.FullName, "System.Runtime.CompilerServices.IsReadOnlyAttribute", StringComparison.Ordinal)));
+			}
+
+			static bool IsInitOnly(MethodInfo setter)
+			{
+				return setter.ReturnParameter.GetRequiredCustomModifiers().Any(static m => string.Equals(m.FullName, "System.Runtime.CompilerServices.IsExternalInit", StringComparison.Ordinal));
+			}
 
 			bool IsReadOnlyProperty(PropertyInfo property)
 			{
@@ -341,42 +362,47 @@ namespace LinqToDB.Internal.Linq.Builder
 						return true;
 					}
 
-					if (_immutableInstanceMembers.Contains(property.DeclaringType) && property.GetMethod != null && !property.GetMethod.IsStatic)
+					if (IsImmutableInstanceType(property.DeclaringType) && property.GetMethod != null && !property.GetMethod.IsStatic)
 					{
 						return true;
 					}
 				}
 
-				var setMethod = property.SetMethod;
-				if (setMethod != null)
-				{
-					// Check if the SetMethod is init-only
-					return setMethod.ReturnParameter.GetRequiredCustomModifiers().Contains(typeof(IsExternalInit));
-				}
-
-#if SUPPORTS_READONLY
-				// Check if the property belongs to a readonly struct and is not modifying state
-				if (property.DeclaringType?.IsValueType == true &&
-				    property.DeclaringType.IsDefined(typeof(IsReadOnlyAttribute), false))
+				// readonly fixes the struct's instance fields only, so a static property is not covered.
+				if (property.DeclaringType?.IsValueType == true && property.GetMethod is { IsStatic: false } && IsMarkedReadOnly(property.DeclaringType))
 				{
 					return true;
 				}
-#endif
+
+				if (property.SetMethod != null)
+				{
+					return IsReadOnlyAutoProperty(property);
+				}
+
 				return false;
+			}
+
+			// { get; } or { get; init; } with no accessor body: only the constructor or an initializer sets it. An override could
+			// return anything else.
+			static bool IsReadOnlyAutoProperty(PropertyInfo property)
+			{
+				return (property.SetMethod == null || IsInitOnly(property.SetMethod))
+					&& property.GetMethod is { IsStatic: false } getter
+					&& (!getter.IsVirtual || getter.IsFinal || property.DeclaringType!.IsSealed)
+					&& getter.IsDefined(typeof(CompilerGeneratedAttribute), false)
+					&& property.DeclaringType!.GetField($"<{property.Name}>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic) is { IsInitOnly: true };
 			}
 
 			bool IsReadOnlyMethod(MethodInfo method)
 			{
-				// Check if the method is marked with [IsReadOnly] (for .NET 5+)
-#if SUPPORTS_READONLY
-				if (method.GetAttributes<IsReadOnlyAttribute>().Length > 0)
+				// Check if the method is marked with [IsReadOnly]
+				if (IsMarkedReadOnly(method))
 				{
 					return true;
 				}
 
 				// Check if the method belongs to a readonly struct and is not modifying state
-				if (method.DeclaringType?.IsValueType == true &&
-				    method.DeclaringType.IsDefined(typeof(IsReadOnlyAttribute), false))
+				if (method.DeclaringType?.IsValueType == true && IsMarkedReadOnly(method.DeclaringType))
 				{
 					// Instance methods in readonly structs are implicitly read-only
 					if (!method.IsStatic && !string.Equals(method.Name, ".ctor", StringComparison.Ordinal))
@@ -384,7 +410,7 @@ namespace LinqToDB.Internal.Linq.Builder
 						return true;
 					}
 				}
-#endif
+
 				if (method.DeclaringType != null)
 				{
 					if (_wholeImmutableTypes.Contains(method.DeclaringType))
@@ -410,7 +436,7 @@ namespace LinqToDB.Internal.Linq.Builder
 					}
 					else
 					{
-						if (method.DeclaringType != null && _immutableInstanceMembers.Contains(method.DeclaringType))
+						if (method.DeclaringType != null && IsImmutableInstanceType(method.DeclaringType))
 						{
 							return true;
 						}
@@ -437,6 +463,141 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			protected override Expression VisitMember(MemberExpression node)
 			{
+				return VisitMember(node, asHolder: false);
+			}
+
+			static readonly ConcurrentDictionary<Type, bool> _deepImmutableStructs = new();
+
+			// A value read whole must be of a type whose value cannot change; a holder of a further read only needs a fixed reference.
+			// A struct qualifies when every instance field does, so it cannot reach mutable state (an array, a mutable object).
+			static bool IsValueImmutableType(Type type)
+			{
+				type = type.UnwrapNullableType();
+
+				if (type.IsPrimitive || type.IsEnum || _wholeImmutableTypes.Contains(type) || IsImmutableInstanceType(type))
+					return true;
+
+				if (!type.IsValueType)
+					return false;
+
+				return _deepImmutableStructs.GetOrAdd(type, static t =>
+				{
+					foreach (var field in t.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
+					{
+						if (field.FieldType == t || !IsValueImmutableType(field.FieldType))
+							return false;
+					}
+
+					return true;
+				});
+			}
+
+			static bool IsNullConstant(Expression expression)
+			{
+				return expression.UnwrapConvert() is ConstantExpression { Value: null };
+			}
+
+			// An override could return anything else, so a virtual property has to be declared by the created type itself.
+			static bool IsAutoProperty(PropertyInfo property, Type createdType)
+			{
+				return property is { GetMethod: { IsStatic: false } getter, SetMethod: { } setter }
+					&& (!getter.IsVirtual || getter.IsFinal || property.DeclaringType == createdType)
+					&& getter.IsDefined(typeof(CompilerGeneratedAttribute), false)
+					&& setter.IsDefined(typeof(CompilerGeneratedAttribute), false);
+			}
+
+			// An accessor with a body, a sibling's included, can give the member any other value, and so can a sibling field that
+			// shares its bytes.
+			static Expression? GetInitializedValue(MemberInitExpression init, MemberInfo member)
+			{
+				Expression? value = null;
+
+				foreach (var binding in init.Bindings)
+				{
+					if (binding is not MemberAssignment assignment
+						|| binding.Member.DeclaringType is { IsExplicitLayout: true }
+						|| (binding.Member is PropertyInfo property && !IsAutoProperty(property, init.Type)))
+					{
+						return null;
+					}
+
+					if (binding.Member == member)
+						value = assignment.Expression;
+				}
+
+				return value;
+			}
+
+			// The constructor parameters of Tuple and ValueTuple are named after the items.
+			static Expression? GetTupleItem(NewExpression created, MemberInfo member)
+			{
+				if (created.Constructor == null
+					|| created.Type.FullName is not { } name
+					|| !(name.StartsWith("System.ValueTuple`", StringComparison.Ordinal) || name.StartsWith("System.Tuple`", StringComparison.Ordinal)))
+				{
+					return null;
+				}
+
+				var index = Array.FindIndex(created.Constructor.GetParameters(), p => string.Equals(p.Name, member.Name, StringComparison.OrdinalIgnoreCase));
+
+				return index >= 0 ? created.Arguments[index] : null;
+			}
+
+			// new { A = new { B = x } }.A.B is x, and so is a member set by an initializer or an item of a tuple.
+			static Expression? GetCreatedValue(MemberExpression node)
+			{
+				var holder = node.Expression?.UnwrapConvert();
+
+				if (holder is MemberExpression member)
+					holder = GetCreatedValue(member)?.UnwrapConvert();
+
+				return holder switch
+				{
+					NewExpression { Members: { } members } created => members.IndexOf(node.Member) is >= 0 and var index ? created.Arguments[index] : null,
+					NewExpression created                          => GetTupleItem(created, node.Member),
+					MemberInitExpression init                      => GetInitializedValue(init, node.Member),
+					_                                              => null,
+				};
+			}
+
+			// A member of a struct read from a holder is as fixed as the struct itself, which the visit of the holder decides.
+			// Not so for a struct created in place, whose constructor can set the member to any other value, or for a boxed one,
+			// which can be changed through an interface.
+			static bool IsStructOfHolder(Expression holder)
+			{
+				if (!holder.Type.IsValueType)
+					return false;
+
+				while (holder.UnwrapConvert() is MemberExpression member)
+				{
+					if (GetCreatedValue(member) is not { } created)
+						return member.Type.IsValueType;
+
+					holder = created;
+				}
+
+				return false;
+			}
+
+			void VisitHolder(Expression holder)
+			{
+				if (holder.UnwrapConvert() is MemberExpression member)
+					VisitMember(member, asHolder: true);
+				else
+					Visit(holder);
+			}
+
+			Expression VisitMember(MemberExpression node, bool asHolder)
+			{
+				if (!IsImmutable)
+					return node;
+
+				if (!asHolder && !IsValueImmutableType(node.Type))
+				{
+					IsImmutable = false;
+					return node;
+				}
+
 				if (node.Expression is null)
 				{
 					if (node.Member is FieldInfo { IsStatic: true, IsInitOnly: true })
@@ -449,12 +610,55 @@ namespace LinqToDB.Internal.Linq.Builder
 						return node;
 					}
 
+					if (node.Member is PropertyInfo { SetMethod: null, DeclaringType: { } declaringType } && IsImmutableInstanceType(declaringType))
+					{
+						// The clocks change between executions; the rest (Index.End, BigInteger.One) are fixed.
+						if (node.Member.Name is nameof(DateTime.Now) or nameof(DateTime.UtcNow) or nameof(DateTime.Today))
+							ReadsStaticValue = true;
+
+						return node;
+					}
+
 					IsImmutable = false;
 				}
 				else
 				{
 					if (node.Expression.UnwrapConvert() is not ConstantExpression)
-						return base.VisitMember(node);
+					{
+						// A member of an object created in place is the argument it was created with.
+						if (GetCreatedValue(node) is { } created)
+						{
+							if (asHolder)
+								VisitHolder(created);
+							else
+								Visit(created);
+
+							return node;
+						}
+
+						// A member read through a static holder must itself be read-only; the key holds only the member chain.
+						if (node.Member is FieldInfo { IsInitOnly: false } || (node.Member is PropertyInfo p && !IsReadOnlyProperty(p) && !IsReadOnlyAutoProperty(p)))
+						{
+							if (!IsStructOfHolder(node.Expression))
+							{
+								IsImmutable = false;
+								return node;
+							}
+						}
+
+						// A struct's property can read any state the struct references. Those of Nullable<T> read only its own fields.
+						if (node.Member is PropertyInfo
+							&& node.Expression.Type.IsValueType
+							&& Nullable.GetUnderlyingType(node.Expression.Type) == null
+							&& !IsValueImmutableType(node.Expression.Type))
+						{
+							IsImmutable = false;
+							return node;
+						}
+
+						VisitHolder(node.Expression);
+						return node;
+					}
 
 					if (node.Member is PropertyInfo property && IsReadOnlyProperty(property))
 					{
@@ -466,6 +670,40 @@ namespace LinqToDB.Internal.Linq.Builder
 				}
 
 				return node;
+			}
+
+			protected override Expression VisitBinary(BinaryExpression node)
+			{
+				// A null test reads only the reference, which a static or init-only holder fixes.
+				if (node.NodeType is ExpressionType.Equal or ExpressionType.NotEqual && node.Method == null)
+				{
+					if (IsNullConstant(node.Right))
+					{
+						VisitHolder(node.Left);
+						return node;
+					}
+
+					if (IsNullConstant(node.Left))
+					{
+						VisitHolder(node.Right);
+						return node;
+					}
+				}
+
+				return base.VisitBinary(node);
+			}
+
+			protected override Expression VisitConstant(ConstantExpression node)
+			{
+				// The key compares a scalar by value; a collection by reference (its elements may change), a removed constant
+				// by type only.
+				if (!ExpressionCacheHelpers.IsComparedByValueInKey(node, _mappingSchema))
+				{
+					IsImmutable = false;
+					return node;
+				}
+
+				return base.VisitConstant(node);
 			}
 
 			public override Expression VisitSqlQueryRootExpression(SqlQueryRootExpression node)
@@ -494,6 +732,24 @@ namespace LinqToDB.Internal.Linq.Builder
 		}
 
 		public bool IsImmutable(Expression expr)
+		{
+			var (isImmutable, readsStaticValue) = GetImmutability(expr);
+
+			return isImmutable && !readsStaticValue;
+		}
+
+		/// <summary>
+		/// Whether only a clock (<see cref="DateTime.Now"/>, <see cref="DateTimeOffset.UtcNow"/>) keeps
+		/// <paramref name="expr"/> from being immutable.
+		/// </summary>
+		internal bool IsImmutableButStaticValue(Expression expr)
+		{
+			var (isImmutable, readsStaticValue) = GetImmutability(expr);
+
+			return isImmutable && readsStaticValue;
+		}
+
+		(bool isImmutable, bool readsStaticValue) GetImmutability(Expression expr)
 		{
 			if (_lastExpr1 == expr)
 				return _lastResult1;

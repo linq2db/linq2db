@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Linq.Expressions;
 using System.Text.RegularExpressions;
+using System.Threading;
 
 using LinqToDB;
 using LinqToDB.Data;
@@ -451,6 +453,262 @@ namespace Tests.Linq
 				$"client {now:O}, db full {row.Full:O}");
 
 			Assert.That(row.Full.Kind, Is.Not.EqualTo(DateTimeKind.Local));
+		}
+
+		// DuckDB has no translation for DateTime.UtcNow, so the client's value is written into the SQL.
+		[Test, QueryCacheTest]
+		[NoBaselines("Client-side date in the SQL")]
+		public void UtcNowOfCachedQuery([IncludeDataSources(true, TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Person
+				.Where(p => p.ID == 1)
+				.Select(_ => Sql.AsSql(DateTime.UtcNow))
+				.Select(v => new { Full = v, v.Year });
+
+			var first  = query.First();
+			var misses = query.GetCacheMissCount();
+
+			Thread.Sleep(50);
+
+			query
+				.First()
+				.Full
+				.ShouldBeGreaterThan(first.Full);
+			query
+				.GetCacheMissCount()
+				.ShouldBe(misses);
+		}
+
+		// DuckDB, as above: a provider that translates DateTime.UtcNow has no client value to write.
+		[Test]
+		[NoBaselines("Client-side date in the SQL")]
+		public void UtcNowAsForcedParameter([IncludeDataSources(true, TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var inlined = db.Person
+				.Where(p => p.ID == 1)
+				.Select(_ => Sql.AsSql(DateTime.UtcNow));
+			var forced = db.Person
+				.Where(p => p.ID == 1)
+				.Select(_ => Sql.AsSql(Sql.Parameter(DateTime.UtcNow)));
+
+			inlined
+				.GetStatement()
+				.CollectParameters()
+				.Length
+				.ShouldBe(0);
+			forced
+				.GetStatement()
+				.CollectParameters()
+				.Length
+				.ShouldBe(1);
+		}
+
+		sealed class Stamp
+		{
+			[PrimaryKey] public int      Id   { get; set; }
+			[Column]     public DateTime Time { get; set; }
+		}
+
+		[Test]
+		[NoBaselines("Client-side date in the SQL")]
+		public void ClockBesideColumn([DataSources] string context)
+		{
+			var today = DateTime.Today;
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(
+			[
+				new Stamp { Id = 1, Time = today.AddDays(-2) },
+				new Stamp { Id = 2, Time = today.AddDays(2) },
+			]);
+
+			AssertId(1, t => t.Time < DateTime.Now);
+			AssertId(1, t => DateTime.UtcNow > t.Time);
+			AssertId(2, t => t.Time > DateTime.Today);
+
+			void AssertId(int expected, Expression<Func<Stamp, bool>> predicate)
+			{
+				table
+					.Where(predicate)
+					.Select(t => t.Id)
+					.ToArray()
+					.ShouldBe([expected]);
+			}
+		}
+
+		sealed class OptionalStamp
+		{
+			[PrimaryKey] public int       Id   { get; set; }
+			[Column]     public DateTime? Time { get; set; }
+		}
+
+		// The clock is in the projection, and the column beside it gives it a type.
+		[Test]
+		[NoBaselines("Client-side date in the SQL")]
+		public void ClockInCoalesce([DataSources] string context)
+		{
+			var today = DateTime.Today;
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable([new OptionalStamp { Id = 1, Time = null }]);
+
+			var value = table
+				.Select(t => Sql.AsSql(t.Time ?? DateTime.Now))
+				.Single();
+
+			value.ShouldBeInRange(today.AddDays(-2), today.AddDays(3));
+		}
+
+		sealed class ZonedStamp
+		{
+			[PrimaryKey] public int            Id   { get; set; }
+			[Column]     public DateTimeOffset Time { get; set; }
+		}
+
+		[ActiveIssue(1855, Configuration = TestProvName.AllSQLiteClassic, SkipForNonLinqService = true, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1]{1}but was",
+			Details = "Over remote the rows are inserted with parameters. System.Data.SQLite writes a DateTimeOffset parameter in the current culture's format, which strftime reads as NULL.")]
+		[Test]
+		[NoBaselines("Client-side date in the SQL")]
+		public void ClockBesideDateTimeOffsetColumn(
+			// No column type for DateTimeOffset (Firebird has one from version 4), and MySql.Data doesn't support it.
+			[DataSources(
+				TestProvName.AllAccess,
+				TestProvName.AllFirebird,
+				ProviderName.DB2,
+				TestProvName.AllInformix,
+				TestProvName.AllSapHana,
+				TestProvName.AllSybase,
+				TestProvName.AllMySqlData,
+				ProviderName.SqlCe)]
+			string context)
+		{
+			var now = new DateTimeOffset(DateTime.UtcNow.Date, TimeSpan.Zero);
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(
+			[
+				new ZonedStamp { Id = 1, Time = now.AddDays(-2) },
+				new ZonedStamp { Id = 2, Time = now.AddDays(3) },
+			]);
+
+			table
+				.Where(t => t.Time < DateTimeOffset.Now)
+				.Select(t => t.Id)
+				.ToArray()
+				.ShouldBe([1]);
+			table
+				.Where(t => t.Time < DateTimeOffset.UtcNow)
+				.Select(t => t.Id)
+				.ToArray()
+				.ShouldBe([1]);
+		}
+
+		[Test]
+		[NoBaselines("Client-side date in the SQL")]
+		public void ClockWrittenToColumn([DataSources] string context)
+		{
+			var today = DateTime.Today;
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable([new Stamp { Id = 1, Time = today.AddDays(-10) }]);
+
+			table.Insert(() => new Stamp { Id = 2, Time = DateTime.Now });
+
+			table
+				.Where(t => t.Id == 1)
+				.Set(t => t.Time, t => DateTime.UtcNow)
+				.Update();
+
+			var times = table
+				.Select(t => t.Time)
+				.ToArray();
+
+			times.Length.ShouldBe(2);
+			times.ShouldAllBe(time => time > today.AddDays(-2) && time < today.AddDays(3));
+		}
+
+		sealed class TicksConverter() : ValueConverter<DateTime, long>(v => v.Ticks, v => new DateTime(v), false);
+
+		sealed class ConvertedStamp
+		{
+			[PrimaryKey]                                                     public int      Id   { get; set; }
+			[Column, ValueConverter(ConverterType = typeof(TicksConverter))] public DateTime Time { get; set; }
+		}
+
+		// DuckDB has no translation for DateTime.UtcNow, so the client's value goes through the column's converter.
+		[Test]
+		[NoBaselines("Client-side date in the SQL")]
+		public void ClockBesideConvertedColumn([IncludeDataSources(true, TestProvName.AllDuckDB)] string context)
+		{
+			var today = DateTime.Today;
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(
+			[
+				new ConvertedStamp { Id = 1, Time = today.AddDays(-2) },
+				new ConvertedStamp { Id = 2, Time = today.AddDays(2) },
+			]);
+
+			table
+				.Where(t => t.Time < DateTime.UtcNow)
+				.Select(t => t.Id)
+				.ToArray()
+				.ShouldBe([1]);
+		}
+
+		// SQL Server and PostgreSQL don't translate DateTime.Now, and DuckDB doesn't translate DateTime.UtcNow, so the
+		// client's value is sent.
+		[Test]
+		[NoBaselines("Client-side date in the SQL")]
+		public void ClockBesideColumnIsQueryParameter([IncludeDataSources(TestProvName.AllSqlServer, TestProvName.AllPostgreSQL, TestProvName.AllDuckDB)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable([new Stamp { Id = 1, Time = DateTime.Today.AddDays(-2) }]);
+
+			var query = context.IsAnyOf(TestProvName.AllDuckDB)
+				? table.Where(t => t.Time < DateTime.UtcNow)
+				: table.Where(t => t.Time < DateTime.Now);
+
+			query
+				.Count()
+				.ShouldBe(1);
+			query
+				.GetStatement()
+				.CollectParameters()
+				.Length
+				.ShouldBe(1);
+			table
+				.Where(t => t.Time < DateTime.Today)
+				.GetStatement()
+				.CollectParameters()
+				.Length
+				.ShouldBe(1);
+		}
+
+		sealed class DateWithSeconds
+		{
+			[Column(DataType = DataType.Date)] public DateTime Date    { get; set; }
+			[Column]                           public int      Seconds { get; set; }
+		}
+
+		// The value is compared with one computed from a DATE column, so it must keep its time part.
+		[Test]
+		[NoBaselines("Client-side date in the SQL")]
+		public void UtcNowBesideComputedDate([IncludeDataSources(true, TestProvName.AllDuckDB)] string context)
+		{
+			var now  = DateTime.UtcNow;
+			var date = now.Date.AddDays(-1);
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable([new DateWithSeconds { Date = date, Seconds = (int)(now - date).TotalSeconds - 1 }]);
+
+			table
+				.Count(t => t.Date.AddSeconds(t.Seconds) < DateTime.UtcNow)
+				.ShouldBe(1);
 		}
 
 		[Test]

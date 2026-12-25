@@ -524,9 +524,10 @@ namespace LinqToDB.Internal.Linq
 
 			List<ParameterAccessor>? parameterAccessors = null;
 			var nonComparable = NonComparableExpressions;
+			List<(Expression param, ParameterCacheEntry entry)>? usedEntries = null;
 			if (_parameterEntries != null && knownParameters != null)
 			{
-				var usedEntries = _parameterEntries.Where(e => knownParameters.Exists(p => p.AccessorId == e.Key)).Select(e => e.Value).ToList();
+				usedEntries = _parameterEntries.Where(e => knownParameters.Exists(p => p.AccessorId == e.Key)).Select(e => e.Value).ToList();
 				if (usedEntries.Count > 0)
 				{
 					nonComparable = [.. NonComparableExpressions];
@@ -629,33 +630,213 @@ namespace LinqToDB.Internal.Linq
 			{
 				foreach (var (value, accessor) in _byValueCompare)
 				{
-					var otherValueExpr = PrepareExpressionAccessors(dc, accessor, nonComparable);
+					var otherValueExpr = PrepareComparedAccessor(dc, accessor, nonComparable);
 
 					comparisionFunctions ??= [];
 					comparisionFunctions.Add(BuildValueComparison(ValueConstant(value, otherValueExpr.Type), otherValueExpr));
 				}
 			}
 
-			if (_bySqlValueCompare != null && sqlValues is { Count: > 0})
+			if (_bySqlValueCompare != null)
 			{
+				List<Expression>? folded = null;
+
 				foreach (var (value, accessor) in _bySqlValueCompare)
 				{
-					if (!sqlValues.Contains(value))
-						continue;
+					if (sqlValues?.Contains(value) == true)
+						AddSqlValueComparison(accessor);
+					else if (accessor.Unwrap() is not ConstantExpression)
+						(folded ??= []).Add(accessor);
+				}
 
-					var otherValueExpr = PrepareExpressionAccessors(dc, accessor, nonComparable);
-
-					comparisionFunctions ??= [];
-					comparisionFunctions.Add(BuildValueComparison(ValueConstant(evaluator.Evaluate(accessor), otherValueExpr.Type), otherValueExpr));
+				// A value folded out of the SQL still decided its shape. The key determines it, unless another use took one of
+				// its constants out of the key, or a method it calls reads ambient state such as the current culture.
+				if (folded != null)
+				{
+					foreach (var accessor in folded)
+					{
+						if (accessor.Find(nonComparable, static (set, e) => CallsMethod(e) || e is ConstantExpression && set.Contains(e)) != null)
+							AddSqlValueComparison(accessor);
+					}
 				}
 			}
 
+			void AddSqlValueComparison(Expression accessor)
+			{
+				var otherValueExpr = PrepareComparedAccessor(dc, accessor, nonComparable);
+
+				comparisionFunctions ??= [];
+				comparisionFunctions.Add(BuildValueComparison(ValueConstant(evaluator.Evaluate(accessor), otherValueExpr.Type), otherValueExpr));
+			}
+
 			AddDependentValueChecks(dc, MainExpression, nonComparable, ref dependentValueChecks);
+
+			Dictionary<Expression, List<Expression>>? collectionPositions = null;
+			HashSet<Expression>?                      alsoReadAtBuild     = null;
+
+			foreach (var expression in nonComparable)
+			{
+				if (expression is not ConstantExpression collection || !ExpressionCacheHelpers.IsCollectionInKey(collection, dc.MappingSchema))
+					continue;
+
+				collectionPositions ??= GetCollectionPositions();
+
+				if (!collectionPositions.TryGetValue(collection, out var positions) || positions.Count < 2)
+					continue;
+
+				comparisionFunctions ??= [];
+
+				alsoReadAtBuild ??= GetParameterCollectionsReadAtBuild(usedEntries);
+
+				if (alsoReadAtBuild.Contains(collection))
+				{
+					// A parameter took it out of the key, and the SQL was also built from its contents.
+					var built = ValueConstant(GetValueSnapshot(collection.Value), typeof(object));
+
+					foreach (var position in positions)
+						comparisionFunctions.Add(BuildValueComparison(built, position));
+				}
+				else
+				{
+					// It is read at its first position only; a later query may hold other collections at the rest.
+					for (var i = 1; i < positions.Count; i++)
+						comparisionFunctions.Add(BuildValueComparison(positions[0], positions[i]));
+				}
+			}
 
 			var mainExpression = ReplaceParameterizedAndClosures(MainExpression, nonComparable, replacements, dc.MappingSchema);
 			var compareInfo    = new QueryCacheCompareInfo(mainExpression, dynamicAccessors, comparisionFunctions, dependentValueChecks);
 
 			return (compareInfo, parameterAccessors, parameterExpressions);
+		}
+
+		// An operator can be implemented by a method too: "a" + 1.5m calls string.Concat.
+		static bool CallsMethod(Expression expression)
+		{
+			return expression is MethodCallExpression or BinaryExpression { Method: not null } or UnaryExpression { Method: not null };
+		}
+
+		/// <summary>
+		/// Prepares the accessor of a by-value compare. A constant the key compares by value stays in the key: a value derived
+		/// from it, such as <c>c == null</c>, can be equal for constants that shaped the SQL differently.
+		/// </summary>
+		Expression PrepareComparedAccessor(IDataContext dc, Expression accessor, HashSet<Expression> nonComparable)
+		{
+			var replaced = new HashSet<Expression>();
+			var prepared = PrepareExpressionAccessors(dc, accessor, replaced);
+
+			foreach (var expression in replaced)
+			{
+				if (!ExpressionCacheHelpers.IsComparedByValueInKey((ConstantExpression)expression, dc.MappingSchema))
+					nonComparable.Add(expression);
+			}
+
+			return prepared;
+		}
+
+		/// <summary>
+		/// Returns every position of each collection constant. <see cref="AccessorsMapping"/> keeps only the first one.
+		/// </summary>
+		Dictionary<Expression, List<Expression>> GetCollectionPositions()
+		{
+			var result = new Dictionary<Expression, List<Expression>>();
+
+			AddPositions(MainExpression, Expression.PropertyOrField(RootPath, nameof(IQueryExpressions.MainExpression)));
+
+			if (DynamicAccessors != null)
+			{
+				foreach (var dynamicTree in DynamicAccessors.Values)
+					AddPositions(dynamicTree.Used, GetDynamicExpressionRoot(dynamicTree.ExpressionId));
+			}
+
+			return result;
+
+			void AddPositions(Expression tree, Expression root)
+			{
+				tree.Path(root, result, static (positions, e, path) =>
+				{
+					if (e is not ConstantExpression { Value: { } value } || !IsCollection(value))
+						return;
+
+					if (!positions.TryGetValue(e, out var paths))
+						positions.Add(e, paths = []);
+
+					paths.Add(Expression.Property(path, ReflectionHelper.Constant.Value));
+				});
+			}
+		}
+
+		/// <summary>
+		/// Returns the collection constants a parameter reads a part of (an element, the length) that also occur outside every
+		/// parameter. The build read such a constant there, and may have answered that place with the translation of an equal
+		/// one, which compares only its own collection. A collection passed as a parameter whole is not returned: it is out of
+		/// the key wherever it occurs.
+		/// </summary>
+		HashSet<Expression> GetParameterCollectionsReadAtBuild(List<(Expression param, ParameterCacheEntry entry)>? usedEntries)
+		{
+			var readNodes = new HashSet<Expression>();
+			var readParts = new HashSet<Expression>();
+			var result    = new HashSet<Expression>();
+
+			if (usedEntries != null)
+			{
+				foreach (var (param, _) in usedEntries)
+					AddParameter(param);
+			}
+
+			if (_duplicateParametersCheck != null)
+			{
+				foreach (var (main, other) in _duplicateParametersCheck.Values)
+				{
+					AddParameter(main);
+					AddParameter(other);
+				}
+			}
+
+			if (readParts.Count == 0)
+				return result;
+
+			CollectOutside(MainExpression);
+
+			if (DynamicAccessors != null)
+			{
+				foreach (var dynamicTree in DynamicAccessors.Values)
+					CollectOutside(dynamicTree.Used);
+			}
+
+			return result;
+
+			// The builder may merge conditions into a new node, so every node of a parameter counts, not only its root.
+			void AddParameter(Expression parameter)
+			{
+				if (parameter.UnwrapConvert() is ConstantExpression)
+					return;
+
+				parameter.Visit((readNodes, readParts), static (ctx, e) =>
+				{
+					if (e is ConstantExpression { Value: { } value })
+					{
+						if (IsCollection(value))
+							ctx.readParts.Add(e);
+					}
+					else
+						ctx.readNodes.Add(e);
+				});
+			}
+
+			void CollectOutside(Expression tree)
+			{
+				tree.Visit((readNodes, readParts, result), static (ctx, e) =>
+				{
+					if (ctx.readNodes.Contains(e))
+						return false;
+
+					if (ctx.readParts.Contains(e))
+						ctx.result.Add(e);
+
+					return true;
+				});
+			}
 		}
 
 		static Expression ValueConstant(object? value, Type type)

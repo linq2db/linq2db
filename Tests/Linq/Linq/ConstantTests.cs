@@ -34,6 +34,8 @@ namespace Tests.Linq
 			public int Id { get; }
 
 			public int GetId(int increment) => Id + increment;
+
+			public int DoubleId => Id * 2;
 		}
 
 		public static readonly Guid GuidReadonly = TestData.Guid1;
@@ -165,7 +167,6 @@ namespace Tests.Linq
 			query2.GetCacheMissCount().ShouldBe(cacheMissCount);
 		}
 
-#if SUPPORTS_READONLY
 		[Test, QueryCacheTest]
 		public void static_readonly_field_readonly_struct([DataSources] string context)
 		{
@@ -215,7 +216,248 @@ namespace Tests.Linq
 
 			query2.GetCacheMissCount().ShouldBe(cacheMissCount);
 		}
-#endif
+
+		sealed class ReadOnlyMembersHolder
+		{
+			public ConstantsContainer.InnerReadonlyStruct Structure { get; } = new(1);
+			public Index                                  Position  { get; } = 1;
+			public Range                                  Span      { get; } = 1..2;
+		}
+
+		readonly struct ReadOnlyStructWithStaticState
+		{
+			static int _current = 1;
+
+			public static int Current => _current;
+
+			public static void SetCurrent(int value) => _current = value;
+		}
+
+		struct StructWithReadOnlyMember
+		{
+			public int Id;
+
+			public readonly int GetId() => Id;
+		}
+
+		class InitBodyHolder
+		{
+			int _id = 1;
+
+			public int Id
+			{
+				get => _id;
+				init => _id = value;
+			}
+
+			public virtual int VirtualId { get; init; } = 1;
+
+			public void SetId(int id) => _id = id;
+		}
+
+		sealed class InitOverrideHolder : InitBodyHolder
+		{
+			public int Current { get; set; } = 1;
+
+			public override int VirtualId
+			{
+				get => Current;
+				init { }
+			}
+		}
+
+		static readonly ReadOnlyMembersHolder    _readOnlyMembers = new();
+		static readonly StructWithReadOnlyMember _readOnlyMember  = new() { Id = 1 };
+		static readonly InitBodyHolder           _initHolder      = new InitOverrideHolder();
+
+		[Test]
+		public void static_readonly_holder_readonly_struct_property([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(TestConstantsData.Seed());
+
+			var query =
+				from e in table
+				where e.Id * 2 == _readOnlyMembers.Structure.DoubleId
+				select e;
+
+			query
+				.GetStatement()
+				.CollectParameters()
+				.Length
+				.ShouldBe(0);
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void static_readonly_holder_index_value([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(TestConstantsData.Seed());
+
+			var query =
+				from e in table
+				where e.Id == _readOnlyMembers.Position.Value
+				select e;
+
+			query
+				.GetStatement()
+				.CollectParameters()
+				.Length
+				.ShouldBe(0);
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void static_readonly_holder_range_start([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(TestConstantsData.Seed());
+
+			var query =
+				from e in table
+				where e.Id == _readOnlyMembers.Span.Start.Value
+				select e;
+
+			query
+				.GetStatement()
+				.CollectParameters()
+				.Length
+				.ShouldBe(0);
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void static_readonly_field_readonly_struct_member([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(TestConstantsData.Seed());
+
+			var query =
+				from e in table
+				where e.Id == _readOnlyMember.GetId()
+				select e;
+
+			query
+				.GetStatement()
+				.CollectParameters()
+				.Length
+				.ShouldBe(0);
+			AssertQuery(query);
+		}
+
+		[Test, QueryCacheTest]
+		public void static_readonly_holder_init_property_with_body([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(TestConstantsData.Seed());
+
+			var query =
+				from e in table
+				where e.Id == _initHolder.Id
+				select e;
+
+			try
+			{
+				query
+					.ToArray()
+					.Length
+					.ShouldBe(1);
+
+				_initHolder.SetId(2);
+
+				query
+					.ToArray()
+					.Length
+					.ShouldBe(0);
+			}
+			finally
+			{
+				_initHolder.SetId(1);
+			}
+
+			query
+				.GetStatement()
+				.CollectParameters()
+				.Length
+				.ShouldBe(context.IsUseParameters() ? 1 : 0);
+		}
+
+		[Test, QueryCacheTest]
+		public void static_readonly_holder_overridden_init_property([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(TestConstantsData.Seed());
+
+			var query =
+				from e in table
+				where e.Id == _initHolder.VirtualId
+				select e;
+
+			var holder = (InitOverrideHolder)_initHolder;
+
+			try
+			{
+				query
+					.ToArray()
+					.Length
+					.ShouldBe(1);
+
+				holder.Current = 2;
+
+				query
+					.ToArray()
+					.Length
+					.ShouldBe(0);
+			}
+			finally
+			{
+				holder.Current = 1;
+			}
+
+			query
+				.GetStatement()
+				.CollectParameters()
+				.Length
+				.ShouldBe(context.IsUseParameters() ? 1 : 0);
+		}
+
+		[Test, QueryCacheTest]
+		public void readonly_struct_static_property([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(TestConstantsData.Seed());
+
+			var query =
+				from e in table
+				where e.Id == ReadOnlyStructWithStaticState.Current
+				select e;
+
+			try
+			{
+				query
+					.ToArray()
+					.Length
+					.ShouldBe(1);
+
+				ReadOnlyStructWithStaticState.SetCurrent(2);
+
+				query
+					.ToArray()
+					.Length
+					.ShouldBe(0);
+			}
+			finally
+			{
+				ReadOnlyStructWithStaticState.SetCurrent(1);
+			}
+
+			query
+				.GetStatement()
+				.CollectParameters()
+				.Length
+				.ShouldBe(context.IsUseParameters() ? 1 : 0);
+		}
 
 		[Test, QueryCacheTest]
 		public void static_field_readonly_members([DataSources] string context)
