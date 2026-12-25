@@ -2,8 +2,8 @@
 
 	<PropertyGroup>
 		<!-- Plural on purpose: ArtifactsPivots is expanded before this file, so a singular -->
-		<!-- TargetFramework drops the net462 segment from the output path. -->
-		<TargetFrameworks>net462</TargetFrameworks>
+		<!-- TargetFramework drops the net47 segment from the output path. -->
+		<TargetFrameworks>$(NetFxTargetFramework)</TargetFrameworks>
 		<PlatformTarget>x86</PlatformTarget>
 
 		<OutputType>Exe</OutputType>

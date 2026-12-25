@@ -66,7 +66,7 @@ Legend:
 - :new_moon: - test job implemented, but the main test suite runs on release runs (`full_run`) only, with PR runs covered by the Linux legs. Two mechanisms in `templates/test-matrix.yml` produce it: `win_efcore_only`, where the Windows legs still run the EF.Core suite on every run but the main suite only on release runs, and `win_full_run_only`, where there is no Windows leg at all on a PR run. Note the first also makes the `netfx` main suite release-run only, since `netfx` runs nowhere but Windows
 - :arrow_right: - no Windows job for this target framework: the leg also has a Linux job, which already runs the modern TFMs for it, so `templates/test-jobs.yml` sets `modern_tfms: false` on the Windows matrix entry. `netfx` is unaffected - it runs nowhere but Windows
 - :x: - test job not implemented yet
-- `netfx`: .NET Framework (4.6.2)
+- `netfx`: .NET Framework (4.7)
 - `netcore`: .NET 10+
 - :door: - Windows 2025
 - :penguin: - Linux (Ununtu 24.04)

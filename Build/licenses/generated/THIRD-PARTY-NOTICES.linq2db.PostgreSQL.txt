@@ -37,12 +37,12 @@ COMPONENTS
    License: MIT  see [2]
    © Microsoft Corporation. All rights reserved.
 
-5. Npgsql net10.0: 10.0.3, net10.0-windows7.0: 10.0.3, net11.0: 10.0.3, net462: 8.0.9, net472: 8.0.9
+5. Npgsql net10.0: 10.0.3, net10.0-windows7.0: 10.0.3, net11.0: 10.0.3, net47: 8.0.9, net472: 8.0.9
    https://github.com/npgsql/npgsql
    License: PostgreSQL  see [3]
    Copyright 2025 © The Npgsql Development Team
 
-6. System.Collections.Immutable net462: 9.0.10, net472: 10.0.10
+6. System.Collections.Immutable net47: 9.0.10, net472: 10.0.10
    https://dot.net/
    License: MIT  see [2]
    © Microsoft Corporation. All rights reserved.

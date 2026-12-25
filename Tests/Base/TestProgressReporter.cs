@@ -34,9 +34,9 @@ namespace Tests
 
 	internal static class TestProgressTracker
 	{
-		// Resolved at compile time per target framework so the moniker is always exact (avoids net462 API gaps).
-#if NET462
-		const string Tfm = "net462";
+		// Resolved at compile time per target framework so the moniker is always exact (avoids net47 API gaps).
+#if NET47
+		const string Tfm = "net47";
 #elif NET10_0
 		const string Tfm = "net10.0";
 #elif NET11_0

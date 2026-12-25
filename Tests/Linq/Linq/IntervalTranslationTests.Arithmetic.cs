@@ -210,7 +210,7 @@ namespace Tests.Linq
 			row.PlainValue.ShouldBe(TimeSpan.FromHours(2));
 		}
 
-		// TimeSpan / TimeSpan arrived in .NET Core 3.0; on net462 the operator does not exist to be translated.
+		// TimeSpan / TimeSpan arrived in .NET Core 3.0; on net47 the operator does not exist to be translated.
 #if !NETFRAMEWORK
 		[Table]
 		sealed class RatioRow

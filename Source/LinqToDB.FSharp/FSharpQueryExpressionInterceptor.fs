@@ -169,7 +169,7 @@ type private FSharpRewriteVisitor(mappingSchema: MappingSchema) =
 
     // A call on Microsoft.FSharp.Linq.RuntimeHelpers.LeafExpressionConverter, matched by name + declaring-type
     // full name (never a cached MethodInfo) so it tolerates the FSharp.Core version difference between the
-    // net10.0 (10.1.x) and net462 (v9) builds.
+    // net11.0 (11.0.x) and other (10.0.x) builds.
     member private _.IsLeafCall (m: System.Reflection.MethodInfo) (name: string) =
         match m.DeclaringType with
         | null -> false

@@ -40,7 +40,7 @@ namespace LinqToDB.Internal.Common
 			// margin, so if (interval x per-level-stack) exceeds that margin the stack can overflow
 			// BETWEEN probes - an uncatchable StackOverflowException instead of a graceful hop. At ~220
 			// bytes/level (x64) the old interval of 64 used ~14KB between probes, which overran the
-			// margin on tighter configs (net462 / Linux, larger frames) and produced a flaky hard SO.
+			// margin on tighter configs (net47 / Linux, larger frames) and produced a flaky hard SO.
 			// 8 keeps it under ~2KB, comfortably inside the margin on every TFM.
 			return _maxHops switch
 			{

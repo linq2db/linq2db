@@ -79,6 +79,7 @@ env:
   # Mirrors Build/Azure/pipelines/templates/build-vars.yml.
   TEST_SOLUTION_FILTER: linq2db.Testing.slnf
   TEST_CONFIGURATION: Azure
+  NETFX_TFM: net47
   TEST_RETRY_ARGS: --retry-failed-tests 2 --retry-failed-tests-max-tests 5
   BASELINES_MASTER: master
 
@@ -242,7 +243,7 @@ jobs:
           echo "::error::no leg matches surface '${{ inputs.surface }}' - nothing would run"
           exit 1
 
-  # Windows because Tests.csproj targets net462 and restore covers every TFM, so a Linux host cannot
+  # Windows because Tests.csproj targets net47 and restore covers every TFM, so a Linux host cannot
   # restore it without the reference assemblies the repo does not reference. x64 net8/9/10 is staged
   # unconditionally - it is all a Linux leg consumes - and netfx only when a windows leg was selected,
   # so a linux-only surface does not pay for two publishes nothing will download.
@@ -311,19 +312,20 @@ jobs:
         shell: pwsh
         run: |
           $cfg = '${{ env.TEST_CONFIGURATION }}'
+          $tfm = '${{ env.NETFX_TFM }}'
 
-          # -a x64 for both net462 suites: the SDK defaults a .NET Framework exe with no RID to win-x86,
+          # -a x64 for both netfx suites: the SDK defaults a .NET Framework exe with no RID to win-x86,
           # so the main suite ran 32-bit and its NUnit result string ran out of address space on full
           # runs. The EF3 suite also needs the RID for the x64 e_sqlite3, which the net4x native target
           # omits.
-          dotnet publish Tests/Linq/Tests.csproj -f net462 -c $cfg -a x64 -o ".build/publish/Tests/$cfg/net462_x64"
-          if ($LASTEXITCODE) { throw 'publish Tests net462 failed' }
+          dotnet publish Tests/Linq/Tests.csproj -f $tfm -c $cfg -a x64 -o ".build/publish/Tests/$cfg/${tfm}_x64"
+          if ($LASTEXITCODE) { throw "publish Tests $tfm failed" }
 
-          dotnet publish Tests/EntityFrameworkCore/Tests.EntityFrameworkCore.EF3.csproj -f net462 -c $cfg -a x64 -o ".build/publish/EFTests/$cfg/net462_x64"
-          if ($LASTEXITCODE) { throw 'publish EF3 net462 failed' }
+          dotnet publish Tests/EntityFrameworkCore/Tests.EntityFrameworkCore.EF3.csproj -f $tfm -c $cfg -a x64 -o ".build/publish/EFTests/$cfg/${tfm}_x64"
+          if ($LASTEXITCODE) { throw "publish EF3 $tfm failed" }
 
-          foreach ($kind in @(@{ n = 'main'; src = "Tests/$cfg/net462_x64" }, @{ n = 'efcore'; src = "EFTests/$cfg/net462_x64" })) {
-            $dest = "testing/net462/$($kind.n)/x64"
+          foreach ($kind in @(@{ n = 'main'; src = "Tests/$cfg/${tfm}_x64" }, @{ n = 'efcore'; src = "EFTests/$cfg/${tfm}_x64" })) {
+            $dest = "testing/$tfm/$($kind.n)/x64"
             New-Item -ItemType Directory -Force -Path $dest | Out-Null
             Copy-Item -Recurse -Force ".build/publish/$($kind.src)/*" $dest
             Copy-Item DataProviders.json, .runsettings $dest
@@ -350,7 +352,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test_netfx_binaries
-          path: testing/net462
+          path: testing/${{ env.NETFX_TFM }}
           if-no-files-found: error
           include-hidden-files: true
 
@@ -397,7 +399,7 @@ jobs:
         run: |
           $cfg = '${{ env.TEST_CONFIGURATION }}'
           $tfms = @(
-            @{ dir = 'net462';  ef = 'EF3';  stubs = $false },
+            @{ dir = '${{ env.NETFX_TFM }}'; ef = 'EF3'; stubs = $false },
             @{ dir = 'net10.0'; ef = 'EF10'; stubs = $true  },
             @{ dir = 'net11.0'; ef = 'EF11'; stubs = $true  }
           )
@@ -406,7 +408,7 @@ jobs:
             # an `if` expression returning a single-element array unrolls to a bare string, and
             # splatting a string into a native command passes it one character at a time. That is not
             # theoretical - it produced `- p : X 8 6 S T U B S = T r u e` and MSBUILD error MSB1001.
-            # X86STUBS is netcore-only in Azure's script; net462 publishes without it.
+            # X86STUBS is netcore-only in Azure's script; netfx publishes without it.
             $pub = @('publish', 'Tests/Linq/Tests.csproj', '-f', $t.dir, '-c', $cfg, '-a', 'x86')
             if ($t.stubs) { $pub += '-p:X86STUBS=True' }
             $pub += @('-o', ".build/publish/Tests/$cfg/$($t.dir)_x86")
@@ -427,7 +429,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test_netfx_x86_binaries
-          path: testing/net462
+          path: testing/${{ env.NETFX_TFM }}
           if-no-files-found: error
           include-hidden-files: true
 
@@ -733,7 +735,7 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: test_netfx${{ matrix.artifact_suffix }}_binaries
-          path: net462
+          path: ${{ env.NETFX_TFM }}
 
       - name: Tests (NETFX)
         if: matrix.netfx
@@ -751,7 +753,7 @@ jobs:
           # win_efcore_only in test-workflow-windows.yml.
           RUN_MAIN: ${{ inputs.full_run || !matrix.efcore_only }}
         run: |
-          ./scripts/run-provider-tests.ps1 -Tfm net462 -Arch "$Env:ARCH" -Config "$Env:CONFIG" `
+          ./scripts/run-provider-tests.ps1 -Tfm ${{ env.NETFX_TFM }} -Arch "$Env:ARCH" -Config "$Env:CONFIG" `
             -SetupCmd "$Env:SETUP_CMD" -SetupPs1 "$Env:SETUP_PS1" -PreTest "$Env:PRE_TEST" -PostTest "$Env:POST_TEST" `
             -Retry "$Env:RETRY" -Main "$Env:RUN_MAIN"
           exit $LASTEXITCODE

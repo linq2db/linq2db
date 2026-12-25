@@ -95,13 +95,13 @@
 					"src": "../.."
 				}
 			],
-			// only the net462 output carries its dependencies next to the assembly, so the F# types in
+			// only the net47 output carries its dependencies next to the assembly, so the F# types in
 			// the public signatures are resolved from there instead of being reported unresolved.
 			"references": [
 				{
 					"files": [
-						".build/bin/LinqToDB.FSharp/Release/net462/FSharp.Core.dll",
-						".build/bin/LinqToDB.FSharp/Release/net462/Microsoft.Bcl.AsyncInterfaces.dll"
+						".build/bin/LinqToDB.FSharp/Release/net47/FSharp.Core.dll",
+						".build/bin/LinqToDB.FSharp/Release/net47/Microsoft.Bcl.AsyncInterfaces.dll"
 					],
 					"src": "../.."
 				}

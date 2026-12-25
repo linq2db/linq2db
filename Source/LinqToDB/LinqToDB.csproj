@@ -6,7 +6,7 @@
 
 	<ItemGroup>
 		<!--$(BaselineVersion) still ships these; a consumer on them now resolves netstandard2.0. Drop once a released baseline no longer carries them.-->
-		<PackageValidationBaselineFrameworkToIgnore Include="net8.0;net9.0" />
+		<PackageValidationBaselineFrameworkToIgnore Include="net462;net8.0;net9.0" />
 	</ItemGroup>
 
 	<PropertyGroup Label="Nuget">
@@ -157,18 +157,16 @@
 		</Compile>
 	</ItemGroup>
 
-	<ItemGroup Condition=" '$(TargetFramework)' == 'net462' ">
+	<ItemGroup Condition=" '$(TargetFramework)' == '$(NetFxTargetFramework)' ">
 		<Reference Include="Microsoft.CSharp" />
 		<Reference Include="System.ComponentModel.DataAnnotations" />
 		<Reference Include="System.Configuration" />
 		<Reference Include="System.Data.DataSetExtensions" />
 		<Reference Include="System.Data.Linq" />
 		<Reference Include="System.Data.Services" />
-
-		<PackageReference Include="System.ValueTuple" />
 	</ItemGroup>
 
-	<ItemGroup Condition=" '$(TargetFramework)' == 'net462' OR '$(TargetFramework)' == 'netstandard2.0' ">
+	<ItemGroup Condition=" '$(TargetFramework)' == '$(NetFxTargetFramework)' OR '$(TargetFramework)' == 'netstandard2.0' ">
 		<PackageReference Include="Microsoft.Bcl.AsyncInterfaces" />
 	</ItemGroup>
 

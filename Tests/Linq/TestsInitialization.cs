@@ -149,7 +149,7 @@ public class TestsInitialization
 			// The guard is the process's bitness, not its TFM. What runs out is the 32-bit address
 			// space: a full x86 run reaches ~1.8GB of the 2GB limit, and NUnit's end-of-run result
 			// serialization then needs one contiguous string it cannot get. The cap is worth ~45MB of
-			// that. netfx legs are capped regardless of bitness - the net462 x64 SQL Server EXTRAS leg
+			// that. netfx legs are capped regardless of bitness - the net47 x64 SQL Server EXTRAS leg
 			// runs out without it - so this is a union of the two conditions.
 			//
 			// 64-bit non-netfx legs keep the default: a small cap trims freshly-added, low-hit entries

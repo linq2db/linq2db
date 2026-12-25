@@ -174,7 +174,7 @@ namespace Tests.Linq
 				.Where(t => values.Contains(t.Int1) || values.Contains(t.Int2))
 				.ToSqlQuery();
 
-			// Cast first: on net462 MatchCollection implements only the non-generic IEnumerable, so Select
+			// Cast first: on net47 MatchCollection implements only the non-generic IEnumerable, so Select
 			// would not bind to Enumerable.Select there.
 			var lists = Regex.Matches(sql.Sql, @"IN \(([^)]*)\)")
 				.Cast<Match>()

@@ -56,7 +56,7 @@ namespace Tests.DataProvider
 
 				// JsonDocument owns a pooled buffer, so reading RootElement off an undisposed one leaks it
 				// (CA2026). JsonElement.Parse is the one-liner, but it is .NET 11 only and this fixture also
-				// builds for net462 and net10.0.
+				// builds for net47 and net10.0.
 				static string RawText(string json)
 				{
 					using var doc = JsonDocument.Parse(json);
@@ -76,7 +76,7 @@ namespace Tests.DataProvider
 		public void TestJSONParameterTypeName([IncludeDataSources(TestProvName.AllSqlServer2025Plus)] string context)
 		{
 			// System.Data.SqlDbType gained Json (35) only in .NET 9, so the enum has no name for it on
-			// net462/net8 and would otherwise render as the bare number - a release-only netfx leg then
+			// net47/net8 and would otherwise render as the bare number - a release-only netfx leg then
 			// captures different SQL from every other leg.
 			using var db = GetDataConnection(context);
 

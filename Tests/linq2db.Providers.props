@@ -21,7 +21,7 @@
 		<PackageReference Include="ClickHouse.Driver" />
 	</ItemGroup>
 
-	<ItemGroup Condition=" '$(TargetFramework)' == 'net462' ">
+	<ItemGroup Condition=" '$(TargetFramework)' == '$(NetFxTargetFramework)' ">
 		<PackageReference Include="Oracle.ManagedDataAccess" />
 		<!--GHSA-jhxf-6qff-p2jg: Oracle.ManagedDataAccess 21.24.0 resolves a vulnerable System.Text.Json; newer frameworks supply it themselves-->
 		<PackageReference Include="System.Text.Json" />
@@ -46,7 +46,7 @@
 
 	</ItemGroup>
 
-	<ItemGroup Condition=" '$(TargetFramework)' != 'net462' ">
+	<ItemGroup Condition=" '$(TargetFramework)' != '$(NetFxTargetFramework)' ">
 		<PackageReference Include="Oracle.ManagedDataAccess.Core" />
 		<PackageReference Include="Octonica.ClickHouseClient" />
 		<PackageReference Include="System.Data.Odbc" />
@@ -72,7 +72,7 @@
 	<!--some magic to not include x64 reference to IBM.Data.DB2.Core in x86 builds, as it fails x86 tests-->
 	<Choose>
 		<When Condition=" $(X86STUBS) != 'True' ">
-			<ItemGroup Condition=" '$(TargetFramework)' == 'net462' ">
+			<ItemGroup Condition=" '$(TargetFramework)' == '$(NetFxTargetFramework)' ">
 				<!--PackageReference + Reference beelongs to same nuget-->
 				<PackageReference Include="IBM.Data.DB.Provider" GeneratePathProperty="true" />
 				<Reference Include="IBM.Data.DB2" Condition=" $(PlatformTarget) != 'x86' ">
@@ -82,7 +82,7 @@
 					<HintPath>$(PkgIBM_Data_DB_Provider)\build\net451\x86\IBM.Data.DB2.DLL</HintPath>
 				</Reference>
 			</ItemGroup>
-			<ItemGroup Condition=" '$(TargetFramework)' != 'net462' ">
+			<ItemGroup Condition=" '$(TargetFramework)' != '$(NetFxTargetFramework)' ">
 				<PackageReference Include="Net.IBM.Data.Db2" Condition=" '$([System.Runtime.InteropServices.RuntimeInformation]::IsOSPlatform($([System.Runtime.InteropServices.OSPlatform]::Windows)))' " />
 				<PackageReference Include="Net.IBM.Data.Db2-lnx" Condition=" '$([System.Runtime.InteropServices.RuntimeInformation]::IsOSPlatform($([System.Runtime.InteropServices.OSPlatform]::Linux)))' " />
 				<PackageReference Include="Net.IBM.Data.Db2-osx" Condition=" '$([System.Runtime.InteropServices.RuntimeInformation]::IsOSPlatform($([System.Runtime.InteropServices.OSPlatform]::OSX)))' "/>
@@ -90,13 +90,13 @@
 		</When>
 	</Choose>
 
-	<Target Name="CopySQLServerTypes" AfterTargets="PostBuildEvent" Condition="'$(TargetFramework)' == 'net462'">
+	<Target Name="CopySQLServerTypes" AfterTargets="PostBuildEvent" Condition="'$(TargetFramework)' == '$(NetFxTargetFramework)'">
 		<!--copy manually as package contains only net472 copy instructions-->
 		<Copy SourceFiles="$(PkgMicrosoft_SqlServer_Types)\runtimes\win-x86\native\SqlServerSpatial170.dll"   DestinationFiles="$(TargetDir)\x86\SqlServerSpatial170.dll" />
 		<Copy SourceFiles="$(PkgMicrosoft_SqlServer_Types)\runtimes\win-x64\native\SqlServerSpatial170.dll"   DestinationFiles="$(TargetDir)\x64\SqlServerSpatial170.dll" />
 		<Copy SourceFiles="$(PkgMicrosoft_SqlServer_Types)\runtimes\win-arm64\native\SqlServerSpatial170.dll" DestinationFiles="$(TargetDir)\arm64\SqlServerSpatial170.dll" />
 	</Target>
-	<Target Name="CopySQLServerTypes" AfterTargets="Publish" Condition="'$(TargetFramework)' == 'net462'">
+	<Target Name="CopySQLServerTypes" AfterTargets="Publish" Condition="'$(TargetFramework)' == '$(NetFxTargetFramework)'">
 		<!--copy manually as package contains only net472 copy instructions-->
 		<Copy SourceFiles="$(PkgMicrosoft_SqlServer_Types)\runtimes\win-x86\native\SqlServerSpatial170.dll"   DestinationFiles="$(PublishDir)\x86\SqlServerSpatial170.dll" />
 		<Copy SourceFiles="$(PkgMicrosoft_SqlServer_Types)\runtimes\win-x64\native\SqlServerSpatial170.dll"   DestinationFiles="$(PublishDir)\x64\SqlServerSpatial170.dll" />

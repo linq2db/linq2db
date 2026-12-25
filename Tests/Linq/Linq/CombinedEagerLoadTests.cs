@@ -123,7 +123,7 @@ namespace Tests.Linq
 		// This test registers NO interceptor on purpose. DataConnection.CanUseDbBatch requires Interceptor == null, so
 		// any interceptor-based assertion would itself force the concat path and collapse the axis — which is also why
 		// the UseDbBatch=false branch had no option-driven coverage before: it was reachable only through a registered
-		// ICommandInterceptor or on net462. The backend is read from tracing instead, which is interceptor-free.
+		// ICommandInterceptor or on net47. The backend is read from tracing instead, which is interceptor-free.
 		[Test]
 		public void CombinedEagerLoad_HonoursDbBatchBackend(
 			[IncludeDataSources(TestProvName.AllSqlServer, TestProvName.AllPostgreSQL, TestProvName.AllMySql)] string context,

@@ -1024,7 +1024,7 @@ namespace Tests.Linq
 		[NoBaselines("raw SQL + concurrency stress")]
 		public void ParallelExecutionDoesNotCorruptAliases([IncludeDataSources(false, TestProvName.AllPostgreSQL, TestProvName.AllSQLite)] string context)
 		{
-			// CA1846: net462 has no span-based int.Parse overload, so Substring is required (the rule fires only on the modern TFMs).
+			// CA1846: net47 has no span-based int.Parse overload, so Substring is required (the rule fires only on the modern TFMs).
 			// MA0173: the Interlocked.CompareExchange below captures the first thrown exception; it is not lazy initialization.
 #pragma warning disable CA1846 // Prefer 'AsSpan' over 'Substring'
 #pragma warning disable MA0173 // Use LazyInitializer.EnsureInitialize

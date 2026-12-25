@@ -47,11 +47,11 @@
 	</ItemGroup>
 
 	<!-- Microsoft.SqlServer.Types for the linked SQL Server scaffold output; same assemblies as linq2db.Providers.props -->
-	<ItemGroup Condition=" '$(TargetFramework)' == 'net462' ">
+	<ItemGroup Condition=" '$(TargetFramework)' == '$(NetFxTargetFramework)' ">
 		<PackageReference Include="Microsoft.SqlServer.Types" />
 	</ItemGroup>
 
-	<ItemGroup Condition=" '$(TargetFramework)' != 'net462' ">
+	<ItemGroup Condition=" '$(TargetFramework)' != '$(NetFxTargetFramework)' ">
 		<Reference Include="Microsoft.SqlServer.Types">
 			<HintPath>$(MSBuildThisFileDirectory)\..\..\Redist\dotMorten.Microsoft.SqlServer.Types\Microsoft.SqlServer.Types.dll</HintPath>
 		</Reference>

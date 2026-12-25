@@ -202,7 +202,7 @@
         "net10.0": "0.19.2",
         "net10.0-windows7.0": "0.19.2",
         "net11.0": "0.19.2",
-        "net462": "0.19.2",
+        "net47": "0.19.2",
         "net472": "0.19.2"
       },
       "license": "Apache-2.0",
@@ -298,7 +298,7 @@
         "net10.0": "1.5.0",
         "net10.0-windows7.0": "1.5.0",
         "net11.0": "1.5.0",
-        "net462": "0.9.0",
+        "net47": "0.9.0",
         "net472": "0.9.0"
       },
       "license": "MIT",
@@ -377,7 +377,7 @@
         "net10.0": "10.3.4",
         "net10.0-windows7.0": "10.3.4",
         "net11.0": "10.3.4",
-        "net462": "10.3.4",
+        "net47": "10.3.4",
         "net472": "10.3.4"
       },
       "license": "Initial Developer's Public License 1.0",
@@ -497,7 +497,7 @@
         "net10.0": "3.0.10",
         "net10.0-windows7.0": "3.0.10",
         "net11.0": "3.0.10",
-        "net462": "3.0.10",
+        "net47": "3.0.10",
         "net472": "3.0.10"
       },
       "license": "MIT",
@@ -534,7 +534,7 @@
       "displayName": "IBM Data Server Driver for ODBC and CLI (clidriver)",
       "packageId": "IBM.Data.DB.Provider",
       "versions": {
-        "net462": "11.5.9000.4",
+        "net47": "11.5.9000.4",
         "net472": "11.5.9000.4"
       },
       "license": "IBM International Program License Agreement - Redistributables",
@@ -694,7 +694,7 @@
       "displayName": "Microsoft.Bcl.AsyncInterfaces",
       "packageId": "Microsoft.Bcl.AsyncInterfaces",
       "versions": {
-        "net462": "10.0.16",
+        "net47": "10.0.16",
         "net472": "10.0.16"
       },
       "license": "MIT",
@@ -733,7 +733,7 @@
         "net10.0": "9.0.21",
         "net10.0-windows7.0": "9.0.21",
         "net11.0": "9.0.21",
-        "net462": "8.0.0",
+        "net47": "8.0.0",
         "net472": "10.0.16"
       },
       "license": "MIT",
@@ -756,7 +756,7 @@
       "displayName": "Microsoft.Bcl.HashCode",
       "packageId": "Microsoft.Bcl.HashCode",
       "versions": {
-        "net462": "6.0.0",
+        "net47": "6.0.0",
         "net472": "6.0.0"
       },
       "license": "MIT",
@@ -780,7 +780,7 @@
       "displayName": "Microsoft.Bcl.Memory",
       "packageId": "Microsoft.Bcl.Memory",
       "versions": {
-        "net462": "10.0.15",
+        "net47": "10.0.15",
         "net472": "10.0.15"
       },
       "license": "MIT",
@@ -805,7 +805,7 @@
       "displayName": "Microsoft.Bcl.TimeProvider",
       "packageId": "Microsoft.Bcl.TimeProvider",
       "versions": {
-        "net462": "8.0.1",
+        "net47": "8.0.1",
         "net472": "8.0.1"
       },
       "license": "MIT",
@@ -880,7 +880,7 @@
         "net10.0": "7.1.2",
         "net10.0-windows7.0": "7.1.2",
         "net11.0": "7.1.2",
-        "net462": "7.1.2",
+        "net47": "7.1.2",
         "net472": "7.1.2"
       },
       "license": "MIT",
@@ -906,7 +906,7 @@
         "net10.0": "7.1.2",
         "net10.0-windows7.0": "7.1.2",
         "net11.0": "7.1.2",
-        "net462": "7.1.2",
+        "net47": "7.1.2",
         "net472": "7.1.2"
       },
       "license": "MIT",
@@ -932,7 +932,7 @@
         "net10.0": "7.1.2",
         "net10.0-windows7.0": "7.1.2",
         "net11.0": "7.1.2",
-        "net462": "7.1.2",
+        "net47": "7.1.2",
         "net472": "7.1.2"
       },
       "license": "MIT",
@@ -1031,7 +1031,7 @@
       "versions": {
         "net10.0": "10.0.14",
         "net10.0-windows7.0": "9.0.21",
-        "net462": "8.0.0",
+        "net47": "8.0.0",
         "net472": "8.0.0"
       },
       "license": "MIT",
@@ -1057,7 +1057,7 @@
         "net10.0": "9.0.21",
         "net10.0-windows7.0": "9.0.21",
         "net11.0": "9.0.21",
-        "net462": "8.0.1",
+        "net47": "8.0.1",
         "net472": "8.0.1"
       },
       "license": "MIT",
@@ -1105,7 +1105,7 @@
       "versions": {
         "net10.0": "10.0.15",
         "net10.0-windows7.0": "10.0.8",
-        "net462": "10.0.0",
+        "net47": "10.0.0",
         "net472": "10.0.0"
       },
       "license": "MIT",
@@ -1264,7 +1264,7 @@
         "net10.0": "10.0.15",
         "net10.0-windows7.0": "10.0.8",
         "net11.0": "11.0.0",
-        "net462": "10.0.0",
+        "net47": "10.0.0",
         "net472": "10.0.0"
       },
       "license": "MIT",
@@ -1289,7 +1289,7 @@
       "versions": {
         "net10.0": "10.0.15",
         "net10.0-windows7.0": "10.0.15",
-        "net462": "10.0.15",
+        "net47": "10.0.15",
         "net472": "10.0.15"
       },
       "license": "MIT",
@@ -1490,7 +1490,7 @@
         "net10.0": "10.0.8",
         "net10.0-windows7.0": "10.0.8",
         "net11.0": "10.0.8",
-        "net462": "10.0.0",
+        "net47": "10.0.0",
         "net472": "10.0.0"
       },
       "license": "MIT",
@@ -1518,7 +1518,7 @@
         "net10.0": "10.0.15",
         "net10.0-windows7.0": "10.0.8",
         "net11.0": "11.0.0",
-        "net462": "10.0.0",
+        "net47": "10.0.0",
         "net472": "10.0.0"
       },
       "license": "MIT",
@@ -1543,7 +1543,7 @@
       "versions": {
         "net10.0": "10.0.15",
         "net10.0-windows7.0": "10.0.15",
-        "net462": "10.0.15",
+        "net47": "10.0.15",
         "net472": "10.0.15"
       },
       "license": "MIT",
@@ -1682,7 +1682,7 @@
       "versions": {
         "net10.0": "10.0.15",
         "net10.0-windows7.0": "10.0.8",
-        "net462": "10.0.0",
+        "net47": "10.0.0",
         "net472": "10.0.0"
       },
       "license": "MIT",
@@ -1730,7 +1730,7 @@
       "versions": {
         "net10.0": "10.0.15",
         "net10.0-windows7.0": "10.0.8",
-        "net462": "10.0.0",
+        "net47": "10.0.0",
         "net472": "10.0.0"
       },
       "license": "MIT",
@@ -1756,7 +1756,7 @@
         "net10.0": "8.16.0",
         "net10.0-windows7.0": "8.16.0",
         "net11.0": "8.16.0",
-        "net462": "8.16.0",
+        "net47": "8.16.0",
         "net472": "8.16.0"
       },
       "license": "MIT",
@@ -1782,7 +1782,7 @@
         "net10.0": "8.16.0",
         "net10.0-windows7.0": "8.16.0",
         "net11.0": "8.16.0",
-        "net462": "8.16.0",
+        "net47": "8.16.0",
         "net472": "8.16.0"
       },
       "license": "MIT",
@@ -1808,7 +1808,7 @@
         "net10.0": "8.16.0",
         "net10.0-windows7.0": "8.16.0",
         "net11.0": "8.16.0",
-        "net462": "8.16.0",
+        "net47": "8.16.0",
         "net472": "8.16.0"
       },
       "license": "MIT",
@@ -1834,7 +1834,7 @@
         "net10.0": "8.16.0",
         "net10.0-windows7.0": "8.16.0",
         "net11.0": "8.16.0",
-        "net462": "8.16.0",
+        "net47": "8.16.0",
         "net472": "8.16.0"
       },
       "license": "MIT",
@@ -1860,7 +1860,7 @@
         "net10.0": "8.16.0",
         "net10.0-windows7.0": "8.16.0",
         "net11.0": "8.16.0",
-        "net462": "8.16.0",
+        "net47": "8.16.0",
         "net472": "8.16.0"
       },
       "license": "MIT",
@@ -1886,7 +1886,7 @@
         "net10.0": "8.16.0",
         "net10.0-windows7.0": "8.16.0",
         "net11.0": "8.16.0",
-        "net462": "8.16.0",
+        "net47": "8.16.0",
         "net472": "8.16.0"
       },
       "license": "MIT",
@@ -1912,7 +1912,7 @@
         "net10.0": "3.0.1",
         "net10.0-windows7.0": "3.0.1",
         "net11.0": "3.0.1",
-        "net462": "3.0.1",
+        "net47": "3.0.1",
         "net472": "3.0.1"
       },
       "license": "MIT",
@@ -1938,7 +1938,7 @@
         "net10.0": "1.0.0",
         "net10.0-windows7.0": "1.0.0",
         "net11.0": "1.0.0",
-        "net462": "1.0.0",
+        "net47": "1.0.0",
         "net472": "1.0.0"
       },
       "license": "MIT",
@@ -1987,7 +1987,7 @@
       "versions": {
         "net10.0": "170.1000.7",
         "net11.0": "170.1000.7",
-        "net462": "170.1000.7",
+        "net47": "170.1000.7",
         "net472": "170.1000.7"
       },
       "license": "Microsoft Software License Terms - Microsoft System CLR Types for Microsoft SQL Server 2022",
@@ -2081,7 +2081,7 @@
       "displayName": "Microsoft Visual C++ 9.0 Runtime (required by SQL Server Compact natives)",
       "packageId": "",
       "versions": {
-        "net462": "9.0"
+        "net47": "9.0"
       },
       "license": "Microsoft Software License Terms - Microsoft SQL Server Compact 4.0 SP1 (section 1b)",
       "licenseTexts": [
@@ -2110,7 +2110,7 @@
         "net10.0": "3.0.0",
         "net10.0-windows7.0": "3.0.0",
         "net11.0": "3.0.0",
-        "net462": "3.0.0",
+        "net47": "3.0.0",
         "net472": "3.0.0"
       },
       "license": "MIT",
@@ -2165,7 +2165,7 @@
         "net10.0": "3.2.3",
         "net10.0-windows7.0": "3.2.3",
         "net11.0": "3.2.3",
-        "net462": "3.2.2",
+        "net47": "3.2.2",
         "net472": "3.2.2"
       },
       "license": "Apache-2.0",
@@ -2193,7 +2193,7 @@
         "net10.0": "10.0.3",
         "net10.0-windows7.0": "10.0.3",
         "net11.0": "10.0.3",
-        "net462": "8.0.9",
+        "net47": "8.0.9",
         "net472": "8.0.9"
       },
       "license": "PostgreSQL",
@@ -2290,7 +2290,7 @@
       "displayName": "Microsoft SQL Server Compact 4.0",
       "packageId": "Microsoft.SqlServer.Compact",
       "versions": {
-        "net462": "4.0.8876.1"
+        "net47": "4.0.8876.1"
       },
       "license": "Microsoft Software License Terms - Microsoft SQL Server Compact 4.0 SP1",
       "licenseTexts": [
@@ -2369,7 +2369,7 @@
         "net10.0": "2.1.13",
         "net10.0-windows7.0": "3.53.3",
         "net11.0": "2.1.13",
-        "net462": "3.53.3",
+        "net47": "3.53.3",
         "net472": "3.53.3"
       },
       "license": "Apache-2.0",
@@ -2440,7 +2440,7 @@
       "displayName": "System.Buffers",
       "packageId": "System.Buffers",
       "versions": {
-        "net462": "4.6.1",
+        "net47": "4.6.1",
         "net472": "4.6.1"
       },
       "license": "MIT",
@@ -2487,7 +2487,7 @@
       "displayName": "System.Collections.Immutable",
       "packageId": "System.Collections.Immutable",
       "versions": {
-        "net462": "9.0.10",
+        "net47": "9.0.10",
         "net472": "10.0.10"
       },
       "license": "MIT",
@@ -2512,7 +2512,7 @@
       "displayName": "System.ComponentModel.Annotations",
       "packageId": "System.ComponentModel.Annotations",
       "versions": {
-        "net462": "5.0.0",
+        "net47": "5.0.0",
         "net472": "5.0.0"
       },
       "license": "MIT",
@@ -2559,7 +2559,7 @@
         "net10.0": "10.0.15",
         "net10.0-windows7.0": "10.0.15",
         "net11.0": "10.0.15",
-        "net462": "10.0.15"
+        "net47": "10.0.15"
       },
       "license": "MIT",
       "licenseTexts": [
@@ -2585,7 +2585,7 @@
         "net10.0": "10.0.15",
         "net10.0-windows7.0": "10.0.15",
         "net11.0": "10.0.15",
-        "net462": "10.0.15"
+        "net47": "10.0.15"
       },
       "license": "MIT",
       "licenseTexts": [
@@ -2607,7 +2607,7 @@
       "packageId": "System.Data.SQLite",
       "versions": {
         "net10.0-windows7.0": "2.0.4",
-        "net462": "2.0.4",
+        "net47": "2.0.4",
         "net472": "2.0.4"
       },
       "license": "Public Domain",
@@ -2629,7 +2629,7 @@
       "displayName": "System.Diagnostics.DiagnosticSource",
       "packageId": "System.Diagnostics.DiagnosticSource",
       "versions": {
-        "net462": "10.0.15",
+        "net47": "10.0.15",
         "net472": "10.0.15"
       },
       "license": "MIT",
@@ -2724,7 +2724,7 @@
       "displayName": "System.Formats.Asn1",
       "packageId": "System.Formats.Asn1",
       "versions": {
-        "net462": "8.0.1",
+        "net47": "8.0.1",
         "net472": "10.0.16"
       },
       "license": "MIT",
@@ -2750,7 +2750,7 @@
         "net10.0": "8.16.0",
         "net10.0-windows7.0": "8.16.0",
         "net11.0": "8.16.0",
-        "net462": "8.16.0",
+        "net47": "8.16.0",
         "net472": "8.16.0"
       },
       "license": "MIT",
@@ -2773,7 +2773,7 @@
       "displayName": "System.IO.Pipelines",
       "packageId": "System.IO.Pipelines",
       "versions": {
-        "net462": "10.0.16",
+        "net47": "10.0.16",
         "net472": "10.0.16"
       },
       "license": "MIT",
@@ -2796,7 +2796,7 @@
       "displayName": "System.Memory",
       "packageId": "System.Memory",
       "versions": {
-        "net462": "4.6.3",
+        "net47": "4.6.3",
         "net472": "4.6.3"
       },
       "license": "MIT",
@@ -2821,7 +2821,7 @@
       "displayName": "System.Numerics.Vectors",
       "packageId": "System.Numerics.Vectors",
       "versions": {
-        "net462": "4.6.1",
+        "net47": "4.6.1",
         "net472": "4.6.1"
       },
       "license": "MIT",
@@ -2865,7 +2865,7 @@
       "displayName": "System.Runtime.CompilerServices.Unsafe",
       "packageId": "System.Runtime.CompilerServices.Unsafe",
       "versions": {
-        "net462": "6.1.2",
+        "net47": "6.1.2",
         "net472": "6.1.2"
       },
       "license": "MIT",
@@ -2891,7 +2891,7 @@
       "versions": {
         "net10.0": "10.0.16",
         "net11.0": "10.0.16",
-        "net462": "8.0.2",
+        "net47": "8.0.2",
         "net472": "10.0.16"
       },
       "license": "MIT",
@@ -2980,7 +2980,7 @@
       "displayName": "System.Text.Encodings.Web",
       "packageId": "System.Text.Encodings.Web",
       "versions": {
-        "net462": "10.0.16",
+        "net47": "10.0.16",
         "net472": "10.0.16"
       },
       "license": "MIT",
@@ -3003,7 +3003,7 @@
       "displayName": "System.Text.Json",
       "packageId": "System.Text.Json",
       "versions": {
-        "net462": "10.0.16",
+        "net47": "10.0.16",
         "net472": "10.0.16"
       },
       "license": "MIT",
@@ -3029,7 +3029,7 @@
       "displayName": "System.Threading.Channels",
       "packageId": "System.Threading.Channels",
       "versions": {
-        "net462": "10.0.3",
+        "net47": "10.0.3",
         "net472": "10.0.3"
       },
       "license": "MIT",
@@ -3056,7 +3056,7 @@
         "net10.0": "9.0.21",
         "net10.0-windows7.0": "9.0.21",
         "net11.0": "9.0.21",
-        "net462": "8.0.0",
+        "net47": "8.0.0",
         "net472": "8.0.0"
       },
       "license": "MIT",
@@ -3079,7 +3079,7 @@
       "displayName": "System.Threading.Tasks.Extensions",
       "packageId": "System.Threading.Tasks.Extensions",
       "versions": {
-        "net462": "4.6.3",
+        "net47": "4.6.3",
         "net472": "4.6.3"
       },
       "license": "MIT",
