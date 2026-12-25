@@ -2648,5 +2648,195 @@ namespace Tests.Linq
 			result[0].Id.ShouldBe(2);
 			result[0].SumCnt.ShouldBe(7);
 		}
+
+		[Test]
+		[ThrowsRequiresCorrelatedSubquery]
+		public void NestedSubqueryReadsEqualSumsOfTwoSources([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			// SUM(1) names no column, so both sums are the same expression with different values.
+			var children = db.Child
+				.GroupBy(c => c.ParentID)
+				.Select(g => new { g.Key, Rows = g.Sum(_ => 1) });
+
+			var grandChildren = db.GrandChild
+				.GroupBy(gc => gc.ParentID)
+				.Select(g => new { g.Key, Rows = g.Sum(_ => 1) });
+
+			var query =
+				from c in children
+				join gc in grandChildren on c.Key equals gc.Key
+				orderby c.Key
+				select new
+				{
+					c.Key,
+					Rows = db.Child.Count(d => d.ParentID + c.Rows <= gc.Rows),
+				};
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		[ThrowsRequiresCorrelatedSubquery]
+		public void NestedSubqueryReadsEqualSumsOfLeftJoinedSources([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var children = db.Child
+				.GroupBy(c => c.ParentID)
+				.Select(g => new { g.Key, Rows = g.Sum(_ => 1) });
+
+			var grandChildren = db.GrandChild
+				.GroupBy(gc => gc.ParentID)
+				.Select(g => new { g.Key, Rows = g.Sum(_ => 1) });
+
+			var query =
+				from c in children
+				from gc in grandChildren.LeftJoin(gc => gc.Key == c.Key)
+				orderby c.Key
+				select new
+				{
+					c.Key,
+					Rows = db.Child.Count(d => d.ParentID + c.Rows <= (gc == null ? 99 : gc.Rows)),
+				};
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		[ThrowsRequiresCorrelatedSubquery]
+		public void NestedPredicateComparesEqualSumsOfTwoSources([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var children = db.Child
+				.GroupBy(c => c.ParentID)
+				.Select(g => new { g.Key, Rows = g.Sum(_ => 1) });
+
+			var grandChildren = db.GrandChild
+				.GroupBy(gc => gc.ParentID)
+				.Select(g => new { g.Key, Rows = g.Sum(_ => 1) });
+
+			var exists =
+				from c in children
+				join gc in grandChildren on c.Key equals gc.Key
+				where db.Child.Any(d => d.ParentID == c.Key && c.Rows != gc.Rows)
+				orderby c.Key
+				select c.Key;
+
+			var contains =
+				from c in children
+				join gc in grandChildren on c.Key equals gc.Key
+				where db.Child
+					.Where(d => d.ParentID == c.Key)
+					.Select(d => d.ParentID * 100 + c.Rows)
+					.Contains(c.Key * 100 + gc.Rows)
+				orderby c.Key
+				select c.Key;
+
+			AssertQuery(exists);
+			AssertQuery(contains);
+		}
+
+		[Test]
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsCannotBeConverted(TestProvName.AllNativeAccess, TestProvName.AllDB2, TestProvName.AllMariaDB, TestProvName.AllMySql57, TestProvName.AllOracle11)]
+		[ActiveIssue(6166, Configuration = TestProvName.AllSybase, ErrorTypeName = "AdoNetCore.AseClient.AseException", ErrorMessage = "The column prefix 't2' does not match",
+			Details = "A derived table under an aggregate references the outer query; measured on Sybase.Managed")]
+		public void NestedConcatReadsEqualSumsOfTwoSources([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var children = db.Child
+				.GroupBy(c => c.ParentID)
+				.Select(g => new { g.Key, Rows = g.Sum(_ => 1) });
+
+			var grandChildren = db.GrandChild
+				.GroupBy(gc => gc.ParentID)
+				.Select(g => new { g.Key, Rows = g.Sum(_ => 1) });
+
+			var query =
+				from c in children
+				join gc in grandChildren on c.Key equals gc.Key
+				orderby c.Key
+				select new
+				{
+					c.Key,
+					Rows = db.Child
+						.Where(d => d.ParentID == c.Key)
+						.Select(d => d.ParentID * 10000 + c.Rows * 100 + gc.Rows)
+						.Concat(db.GrandChild
+							.Where(d => d.ParentID == c.Key)
+							.Select(d => d.ParentID!.Value * 10000 + c.Rows * 100 + gc.Rows))
+						.Max(),
+				};
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void CrossJoinedSourcesWithEqualSums([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var children = db.Child
+				.GroupBy(c => c.ParentID)
+				.Select(g => new { g.Key, Rows = g.Sum(_ => 1) });
+
+			var grandChildren = db.GrandChild
+				.GroupBy(gc => gc.ParentID)
+				.Select(g => new { g.Key, Rows = g.Sum(_ => 1) });
+
+			// Access reads both sums through one derived table here.
+			var query =
+				from c in children
+				from gc in grandChildren
+				from p in db.Parent.LeftJoin(p => p.ParentID == c.Key)
+				where c.Key == gc.Key
+				orderby c.Key
+				select new
+				{
+					c.Key,
+					ChildRows      = c.Rows,
+					GrandChildRows = gc.Rows,
+					p.ParentID,
+				};
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		[ThrowsRequiresCorrelatedSubquery]
+		public void NestedSubqueryReadsEqualSumsOfOneSource([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var children = db.Child
+				.GroupBy(c => c.ParentID)
+				.Select(g => new { g.Key, Rows = g.Sum(_ => 1), SameRows = g.Sum(_ => 1) });
+
+			var query =
+				from c in children
+				join p in db.Parent on c.Key equals p.ParentID
+				orderby c.Key
+				select new
+				{
+					c.Key,
+					Rows = db.Child.Count(d => d.ParentID >= p.ParentID && d.ParentID <= c.Rows + c.SameRows),
+				};
+
+			AssertQuery(query);
+
+			// The key and one sum.
+			var source = query
+				.GetSelectQuery()
+				.From
+				.Tables[0]
+				.Source
+				.ShouldBeOfType<SelectQuery>();
+
+			source.Select.Columns.Count.ShouldBe(2);
+		}
 	}
 }
