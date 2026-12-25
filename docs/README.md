@@ -34,6 +34,20 @@ the page; no rebuild is needed. A change to content or to `docfx.json` needs a b
 build-only pass reuses the API metadata of the last full build and takes minutes:
 `dotnet .build/docfx/<sha256>/docfx.dll build docs/source/docfx.json`.
 
+## Command-line tool reference
+
+The pages in `source/documentation/cli/reference/` are generated from the options that `linq2db.cli` defines
+in code, so don't edit them. The tests of the tool fail when a page doesn't match the code. After changing an
+option or its help text, regenerate the pages and commit them:
+
+```powershell
+$env:LINQ2DB_UPDATE_CLI_DOCS = '1'
+dotnet test --project Tests/LinqToDB.CLI/Tests.LinqToDB.CLI.csproj --filter "FullyQualifiedName~CliReferenceDocsTests"
+Remove-Item Env:LINQ2DB_UPDATE_CLI_DOCS
+```
+
+The other pages in `source/documentation/cli/` are written by hand.
+
 ## Publishing
 
 `.github/workflows/docs.yml` builds the site on every pull request that touches `docs/`, `README.md`,

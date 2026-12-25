@@ -34,13 +34,13 @@ namespace LinqToDB.CommandLine.Commands.Scaffold
 					"import",
 					'i',
 					"path to JSON file with scaffold options",
-					@"When both command line and JSON file contains same option, value from command line will override value from file for single-value options and will combine values for multi-value options.
+					@"When both command line and JSON file contain the same option, value from command line replaces value from file.
 JSON property type depends on option type: bool for boolean properties, integer number for numeric properties and string for other properties.
 If property could have multiple values, it should use array as property type.
 JSON file example:
 	{
 	  ""general"": {
-	    ""output"": ""c:\my\project\datamodel"",
+	    ""output"": ""c:\\my\\project\\datamodel"",
 	    ""overwrite"": true,
 	    ""provider"": ""SQLServer"",
 	  },
@@ -59,7 +59,7 @@ JSON file example:
 					false,
 					false,
 					"relative or full path to folder to put generated files",
-					"If folder doesn't exists, it will be created. When not specified, current folder used.",
+					"If folder doesn't exist, it will be created. When not specified, current folder is used.",
 					null,
 					null,
 					null,
@@ -193,7 +193,7 @@ List of known issues, solved this way:
 					false,
 					false,
 					"select base set of default options",
-					"Specify this option only if you want to to use scaffolding options, similar to used by old T4 templates by default",
+					"Specify this option only if you want to use the options that T4 templates use by default",
 					null,
 					null,
 					false,
@@ -216,7 +216,7 @@ List of known issues, solved this way:
 If you choose T4, you can create initial empty template using 'dotnet linq2db template' command. It will generate initial template file with pre-generated extension points which you can modify to implement required customizations.
 Customization using compiled assembly has several requirements:
 - it should be compatible with current runtime, used by 'dotnet linq2db' tool;
-- assembly should contain exactly one interceptor class with customization logic. It should be inherited from {nameof(ScaffoldInterceptors)} and has default public constructor;
+- assembly should contain exactly one interceptor class with customization logic. It should be inherited from {nameof(ScaffoldInterceptors)} and have a public constructor without parameters or with one {nameof(ScaffoldOptions)} parameter;
 - linq2db.Scaffold version should match tool's version to avoid possible compatibility issues/errors.",
 					null,
 					null,
@@ -410,6 +410,7 @@ Customization using compiled assembly has several requirements:
     + ""association""         : emulation of identifier generation logic for association name used by T4 templates (compat. option)
 - pluralize_if_ends_with_word_only : bool    : when set, pluralization not applied if name ends with non-word (e.g. with digit)
 - ignore_all_caps                  : bool    : when set, casing not applied to names that contain only uppercase letters
+- max_uppercase_word_length        : integer : words in uppercase, not longer than this length (2 or more), keep their casing, e.g. ID
 If you don't specify some property, CLI will use default value for current option. This allows you to override only some properties without need to specify all properties.
 ";
 
@@ -635,11 +636,11 @@ E.g. following example defines two fluent mapping helpers:
 
 static class CustomFluentExtensions
 {
-    // called for builder of specific entity type or it's childs only
+    // called for builder of specific entity type or its children only
 	internal static EntityMappingBuilder<T> ConfigureEntity<T>(this EntityMappingBuilder<T> builder, Person? _) where T : Person => ...;
     // called for builder of entities with specific interface
 	internal static EntityMappingBuilder<T> ConfigureEntity<T>(this EntityMappingBuilder<T> builder, Child? _) where T : IEntities => ...;
-	// called for all other entities. As example it annotated with Obsolete attribute to catch new entities not convered by methods above in build-time
+	// called for all other entities. As example it annotated with Obsolete attribute to catch new entities not covered by methods above in build-time
 	[Obsolete(""Define ConfigureEntity method for this entity type"")]
 	internal static EntityMappingBuilder<T> ConfigureEntity<T>(this EntityMappingBuilder<T> builder, T? _) where T : class => ...;
 
@@ -718,7 +719,7 @@ static class CustomFluentExtensions
 					"add-configuration-ctor",
 					null,
 					false,
-					"generate data context contructor with configuration name parameter",
+					"generate data context constructor with configuration name parameter",
 					"Constructor example: public MyDataContext(string context) { ... }",
 					null,
 					null,
@@ -733,7 +734,7 @@ static class CustomFluentExtensions
 					"add-options-ctor",
 					null,
 					false,
-					"generate data context contructor with options parameter",
+					"generate data context constructor with options parameter",
 					$"Constructor example: public MyDataContext({nameof(DataOptions)} options) {{ ... }}",
 					null,
 					null,
@@ -748,7 +749,7 @@ static class CustomFluentExtensions
 					"add-typed-options-ctor",
 					null,
 					false,
-					"generate data context contructor with generic options parameter",
+					"generate data context constructor with generic options parameter",
 					$"Constructor example: public MyDataContext({nameof(DataOptions)}<MyDataContext> options) {{ ... }}",
 					null,
 					null,
@@ -813,9 +814,9 @@ static class CustomFluentExtensions
 						"{ \"dataModel\": { \"context-modifier\": \"internal\" } }",
 					},
 					false,
-					new (false, false, "private", "applies 'public' to data context class"),
+					new (false, false, "private", "applies 'private' to data context class"),
 					new (false, false, "internal", "applies 'internal' to data context class"),
-					new (true, true, "public", "applies 'private' to data context class"));
+					new (true, true, "public", "applies 'public' to data context class"));
 
 			/// <summary>
 			/// Generation of association properties on entity option.
@@ -1014,18 +1015,18 @@ static class CustomFluentExtensions
 					null,
 					false,
 					new StringEnumOption( _defaultOptions.DataModel.GenerateFindExtensions                                         == 0                                   ,  _t4ModeOptions.DataModel.GenerateFindExtensions                                         == 0                                   , "none"                , "disable generation of Find extensions. Cannot be used with other values"),
-					new StringEnumOption(_defaultOptions.DataModel.GenerateFindExtensions.HasFlag(FindTypes.FindByPkOnTable           ), _t4ModeOptions.DataModel.GenerateFindExtensions.HasFlag(FindTypes.FindByPkOnTable           ), "sync-pk-table"       , "generate sync entity load extension on table object with primary key parameters: Entity?            Find     (this ITable<Entity> table, pk_fields)"),
-					new StringEnumOption(_defaultOptions.DataModel.GenerateFindExtensions.HasFlag(FindTypes.FindAsyncByPkOnTable      ), _t4ModeOptions.DataModel.GenerateFindExtensions.HasFlag(FindTypes.FindAsyncByPkOnTable      ), "async-pk-table"      , "generate sync entity load extension on table object with primary key parameters: Task<Entity?>      FindAsync(this ITable<Entity> table, pk_fields, CancellationToken)"),
-					new StringEnumOption(_defaultOptions.DataModel.GenerateFindExtensions.HasFlag(FindTypes.FindQueryByPkOnTable      ), _t4ModeOptions.DataModel.GenerateFindExtensions.HasFlag(FindTypes.FindQueryByPkOnTable      ), "query-pk-table"      , "generate entity query extension on table object with primary key parameters    : IQueryable<Entity> FindQuery(this ITable<Entity> table, pk_fields)"),
-					new StringEnumOption(_defaultOptions.DataModel.GenerateFindExtensions.HasFlag(FindTypes.FindByPkOnContext         ), _t4ModeOptions.DataModel.GenerateFindExtensions.HasFlag(FindTypes.FindByPkOnContext         ), "sync-pk-context"     , "generate sync entity load extension on table object with primary key parameters: Entity?            Find     (this DataContext    db   , pk_fields)"),
-					new StringEnumOption(_defaultOptions.DataModel.GenerateFindExtensions.HasFlag(FindTypes.FindAsyncByPkOnContext    ), _t4ModeOptions.DataModel.GenerateFindExtensions.HasFlag(FindTypes.FindAsyncByPkOnContext    ), "async-pk-context"    , "generate sync entity load extension on table object with primary key parameters: Task<Entity?>      FindAsync(this DataContext    db   , pk_fields, CancellationToken)"),
-					new StringEnumOption(_defaultOptions.DataModel.GenerateFindExtensions.HasFlag(FindTypes.FindQueryByPkOnContext    ), _t4ModeOptions.DataModel.GenerateFindExtensions.HasFlag(FindTypes.FindQueryByPkOnContext    ), "query-pk-context"    , "generate entity query extension on table object with primary key parameters    : IQueryable<Entity> FindQuery(this DataContext    db   , pk_fields)"),
-					new StringEnumOption(_defaultOptions.DataModel.GenerateFindExtensions.HasFlag(FindTypes.FindByRecordOnTable       ), _t4ModeOptions.DataModel.GenerateFindExtensions.HasFlag(FindTypes.FindByRecordOnTable       ), "sync-entity-table"   , "generate sync entity load extension on table object with entity parameter      : Entity?            Find     (this ITable<Entity> table, Entity row)"),
-					new StringEnumOption(_defaultOptions.DataModel.GenerateFindExtensions.HasFlag(FindTypes.FindAsyncByRecordOnTable  ), _t4ModeOptions.DataModel.GenerateFindExtensions.HasFlag(FindTypes.FindAsyncByRecordOnTable  ), "async-entity-table"  , "generate sync entity load extension on table object with entity parameter      : Task<Entity?>      FindAsync(this ITable<Entity> table, Entity row, CancellationToken)"),
-					new StringEnumOption(_defaultOptions.DataModel.GenerateFindExtensions.HasFlag(FindTypes.FindQueryByRecordOnTable  ), _t4ModeOptions.DataModel.GenerateFindExtensions.HasFlag(FindTypes.FindQueryByRecordOnTable  ), "query-entity-table"  , "generate entity query extension on table object with entity parameter          : IQueryable<Entity> FindQuery(this ITable<Entity> table, Entity row)"),
-					new StringEnumOption(_defaultOptions.DataModel.GenerateFindExtensions.HasFlag(FindTypes.FindByRecordOnContext     ), _t4ModeOptions.DataModel.GenerateFindExtensions.HasFlag(FindTypes.FindByRecordOnContext     ), "sync-entity-context" , "generate sync entity load extension on generated context with entity parameter : Entity?            Find     (this DataContext>   db   , Entity row)"),
-					new StringEnumOption(_defaultOptions.DataModel.GenerateFindExtensions.HasFlag(FindTypes.FindAsyncByRecordOnContext), _t4ModeOptions.DataModel.GenerateFindExtensions.HasFlag(FindTypes.FindAsyncByRecordOnContext), "async-entity-context", "generate sync entity load extension on generated context with entity parameter : Task<Entity?>      FindAsync(this DataContext    db   , Entity row, CancellationToken)"),
-					new StringEnumOption(_defaultOptions.DataModel.GenerateFindExtensions.HasFlag(FindTypes.FindQueryByRecordOnContext), _t4ModeOptions.DataModel.GenerateFindExtensions.HasFlag(FindTypes.FindQueryByRecordOnContext), "query-entity-context", "generate entity query extension on generated context with entity parameter     : IQueryable<Entity> FindQuery(this DataContext    db   , Entity row)"));
+					new StringEnumOption(_defaultOptions.DataModel.GenerateFindExtensions.HasFlag(FindTypes.FindByPkOnTable           ), _t4ModeOptions.DataModel.GenerateFindExtensions.HasFlag(FindTypes.FindByPkOnTable           ), "sync-pk-table"       , "generate sync entity load extension  on table object      with primary key parameters: Entity?            Find     (this ITable<Entity> table, pk_fields)"),
+					new StringEnumOption(_defaultOptions.DataModel.GenerateFindExtensions.HasFlag(FindTypes.FindAsyncByPkOnTable      ), _t4ModeOptions.DataModel.GenerateFindExtensions.HasFlag(FindTypes.FindAsyncByPkOnTable      ), "async-pk-table"      , "generate async entity load extension on table object      with primary key parameters: Task<Entity?>      FindAsync(this ITable<Entity> table, pk_fields, CancellationToken)"),
+					new StringEnumOption(_defaultOptions.DataModel.GenerateFindExtensions.HasFlag(FindTypes.FindQueryByPkOnTable      ), _t4ModeOptions.DataModel.GenerateFindExtensions.HasFlag(FindTypes.FindQueryByPkOnTable      ), "query-pk-table"      , "generate entity query extension      on table object      with primary key parameters: IQueryable<Entity> FindQuery(this ITable<Entity> table, pk_fields)"),
+					new StringEnumOption(_defaultOptions.DataModel.GenerateFindExtensions.HasFlag(FindTypes.FindByPkOnContext         ), _t4ModeOptions.DataModel.GenerateFindExtensions.HasFlag(FindTypes.FindByPkOnContext         ), "sync-pk-context"     , "generate sync entity load extension  on generated context with primary key parameters: Entity?            Find     (this DataContext    db   , pk_fields)"),
+					new StringEnumOption(_defaultOptions.DataModel.GenerateFindExtensions.HasFlag(FindTypes.FindAsyncByPkOnContext    ), _t4ModeOptions.DataModel.GenerateFindExtensions.HasFlag(FindTypes.FindAsyncByPkOnContext    ), "async-pk-context"    , "generate async entity load extension on generated context with primary key parameters: Task<Entity?>      FindAsync(this DataContext    db   , pk_fields, CancellationToken)"),
+					new StringEnumOption(_defaultOptions.DataModel.GenerateFindExtensions.HasFlag(FindTypes.FindQueryByPkOnContext    ), _t4ModeOptions.DataModel.GenerateFindExtensions.HasFlag(FindTypes.FindQueryByPkOnContext    ), "query-pk-context"    , "generate entity query extension      on generated context with primary key parameters: IQueryable<Entity> FindQuery(this DataContext    db   , pk_fields)"),
+					new StringEnumOption(_defaultOptions.DataModel.GenerateFindExtensions.HasFlag(FindTypes.FindByRecordOnTable       ), _t4ModeOptions.DataModel.GenerateFindExtensions.HasFlag(FindTypes.FindByRecordOnTable       ), "sync-entity-table"   , "generate sync entity load extension  on table object      with entity parameter      : Entity?            Find     (this ITable<Entity> table, Entity row)"),
+					new StringEnumOption(_defaultOptions.DataModel.GenerateFindExtensions.HasFlag(FindTypes.FindAsyncByRecordOnTable  ), _t4ModeOptions.DataModel.GenerateFindExtensions.HasFlag(FindTypes.FindAsyncByRecordOnTable  ), "async-entity-table"  , "generate async entity load extension on table object      with entity parameter      : Task<Entity?>      FindAsync(this ITable<Entity> table, Entity row, CancellationToken)"),
+					new StringEnumOption(_defaultOptions.DataModel.GenerateFindExtensions.HasFlag(FindTypes.FindQueryByRecordOnTable  ), _t4ModeOptions.DataModel.GenerateFindExtensions.HasFlag(FindTypes.FindQueryByRecordOnTable  ), "query-entity-table"  , "generate entity query extension      on table object      with entity parameter      : IQueryable<Entity> FindQuery(this ITable<Entity> table, Entity row)"),
+					new StringEnumOption(_defaultOptions.DataModel.GenerateFindExtensions.HasFlag(FindTypes.FindByRecordOnContext     ), _t4ModeOptions.DataModel.GenerateFindExtensions.HasFlag(FindTypes.FindByRecordOnContext     ), "sync-entity-context" , "generate sync entity load extension  on generated context with entity parameter      : Entity?            Find     (this DataContext    db   , Entity row)"),
+					new StringEnumOption(_defaultOptions.DataModel.GenerateFindExtensions.HasFlag(FindTypes.FindAsyncByRecordOnContext), _t4ModeOptions.DataModel.GenerateFindExtensions.HasFlag(FindTypes.FindAsyncByRecordOnContext), "async-entity-context", "generate async entity load extension on generated context with entity parameter      : Task<Entity?>      FindAsync(this DataContext    db   , Entity row, CancellationToken)"),
+					new StringEnumOption(_defaultOptions.DataModel.GenerateFindExtensions.HasFlag(FindTypes.FindQueryByRecordOnContext), _t4ModeOptions.DataModel.GenerateFindExtensions.HasFlag(FindTypes.FindQueryByRecordOnContext), "query-entity-context", "generate entity query extension      on generated context with entity parameter      : IQueryable<Entity> FindQuery(this DataContext    db   , Entity row)"));
 
 			/// <summary>
 			/// Order Find extension method parameters by primary key column ordinal instead of order by parameter name option.
@@ -1048,11 +1049,11 @@ static class CustomFluentExtensions
 					"schema-class-names",
 					null,
 					false,
-					"provides schema context class/property names for non-default schemas (appliable only if schema-as-type option enabled)",
+					"provides schema context class/property names for non-default schemas (used only when schema-as-type option is enabled)",
 					"Without this option schema name will be used as base name to generate schema context/property names. Specifying this option in command line has limitations and it is recommended to use JSON for it instead because names in CLI cannot contain comma (,) or equality (=) characters, as they used as separators.",
 					new[] { "--schema-class-names schema1=SchemaOne,schema2=SpecialSchema" },
 					/*lang=json,strict*/
-					new[] { "{ \"dataModel\": { \"schema1\": \"SchemaOne\", \"schema2\": \"SpecialSchema\" } }" });
+					new[] { "{ \"dataModel\": { \"schema-class-names\": { \"schema1\": \"SchemaOne\", \"schema2\": \"SpecialSchema\" } } }" });
 
 			/// <summary>
 			/// Data context class naming option (for autogenerated names only).
@@ -1280,7 +1281,7 @@ static class CustomFluentExtensions
 					"ignore-duplicate-fk",
 					null,
 					false,
-					"load only first (or order, returned by database) foreign key with same columns",
+					"load only first (in order, returned by database) foreign key with same columns",
 					null,
 					null,
 					null,
@@ -1344,7 +1345,7 @@ When this option is not set, CLI tool use database-specific logic to detect defa
 					null,
 					false,
 					true,
-					"load only specified database schemas",
+					"load only specified databases (catalogs)",
 					null,
 					null,
 					null,
@@ -1359,7 +1360,7 @@ When this option is not set, CLI tool use database-specific logic to detect defa
 					null,
 					false,
 					true,
-					"do not load specified database schemas",
+					"do not load specified databases (catalogs)",
 					null,
 					null,
 					null,
@@ -1402,7 +1403,7 @@ When this option is not set, CLI tool use database-specific logic to detect defa
 					null,
 					false,
 					"load stored procedure/table function schema using only safe methods",
-					@"Don't use CommandBehavior.SchemaOnly execution mode to load stored procedure or table function schema as it is not safe if them contain non-transactional code.",
+					@"Don't use CommandBehavior.SchemaOnly execution mode to load stored procedure or table function schema as it is not safe if they contain non-transactional code.",
 					null,
 					null,
 					_defaultOptions.Schema.UseSafeSchemaLoad,
@@ -1723,13 +1724,13 @@ JSON list element schema:
 |
 string // also you can put stored procedure name as string directly to list
 ",
-					new[] { "--exclude-stored-procedure GetUsers,GetRoles,LoadPermissions" },
+					new[] { "--exclude-stored-procedures GetUsers,GetRoles,LoadPermissions" },
 					new[]
 					{
 						/*lang=json*/
-						"{ \"schema\": { \"exclude-stored-procedure\": [ \"TestProcedure\", { \"name\": \"CheckDb\", \"schema\": \"dbo\" } ] } } // TestProcedure and dbo.CheckDb procedures ignored",
+						"{ \"schema\": { \"exclude-stored-procedures\": [ \"TestProcedure\", { \"name\": \"CheckDb\", \"schema\": \"dbo\" } ] } } // TestProcedure and dbo.CheckDb procedures ignored",
 						/*lang=json*/
-						"{ \"schema\": { \"exclude-stored-procedure\": [ { \"regex\": \"^Audit.+$\", \"schema\": \"dbo\" } ] } } // all stored procedures starting from Audit prefix ignored",
+						"{ \"schema\": { \"exclude-stored-procedures\": [ { \"regex\": \"^Audit.+$\", \"schema\": \"dbo\" } ] } } // all stored procedures starting from Audit prefix ignored",
 					});
 
 			/// <summary>
@@ -1906,7 +1907,7 @@ JSON list element schema:
     ""schema"": string? // aggregate function schema (optional)
 }
 |
-string // also you can put aggregateaggregate function name as string directly to list
+string // also you can put aggregate function name as string directly to list
 ",
 					new[] { "--include-aggregate-functions GetUsers,GetRoles,LoadPermissions" },
 					new[]

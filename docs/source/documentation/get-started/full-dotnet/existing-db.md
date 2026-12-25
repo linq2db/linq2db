@@ -3,8 +3,8 @@ title: Getting Started on .NET Framework - Existing Database - LINQ To DB
 author: sdanyliv
 ---
 
-> [!WARNING]
-> T4 templates are obsoleted and replaced with new [`dotnet tool`](https://www.nuget.org/packages/linq2db.cli). Tool documentation could be found [here](xref:cli).
+> [!NOTE]
+> This walkthrough uses T4 templates, which need Visual Studio on Windows. To generate the model on another system, or without an IDE, use the [command-line tool](xref:cli).
 
 # Getting started with LINQ To DB with an Existing Database
 
