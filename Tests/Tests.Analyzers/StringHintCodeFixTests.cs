@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -3465,10 +3465,18 @@ namespace Tests.Analyzers
 		[TestCase("System.Collections.Generic.IEnumerable<Row> q = t.[|TableHint(\"NOLOCK\")|]; var r = ((ITable<Row>)q.AsEnumerable()).TableName(\"Pa2\");")]
 		[TestCase("IQueryable<Row> q = t.[|TableHint(\"NOLOCK\")|]; var r = ((ITable<Row>)Sql.AsNotNull(q)).TableName(\"Pa2\");")]
 		[TestCase("object o = t.[|TableHint(\"NOLOCK\")|]; var r = ((ITable<Row>)new object[0].Append(o).First()).TableName(\"Pa2\");")]
+		[TestCase("object o = t.[|TableHint(\"NOLOCK\")|]; var r = ((ITable<Row>)Enumerable.Repeat(o, 1).ToList()[0]).TableName(\"Pa2\");")]
+		[TestCase("var r = ((ITable<Row>)(from x in t.[|TableHint(\"NOLOCK\")|] select x)).TableName(\"Pa2\");")]
 		[TestCase("ITable<Row> q = t; var tr = __makeref(q); q = t.[|TableHint(\"NOLOCK\")|]; var r = __refvalue(tr, ITable<Row>).TableName(\"Pa2\");")]
+		// Enumerable.Concat returns the other sequence itself when one side is an empty array (.NET 10): a cast back
+		// to a table then sees the hinted table.
+		[TestCase("IEnumerable<Row> q = t.[|TableHint(\"NOLOCK\")|]; var r = ((ITable<Row>)q.Concat(Enumerable.Empty<Row>())).TableName(\"Pa2\");")]
+		[TestCase("var r = ((ITable<Row>)System.Array.Empty<Row>().Concat(t.[|TableHint(\"NOLOCK\")|])).TableName(\"Pa2\");")]
+		[TestCase("ITable<Row> q = t.[|TableHint(\"NOLOCK\")|]; var r = ((ITable<Row>)q.AsEnumerable().Concat([])).TableName(\"Pa2\");")]
 		public async Task TableHintFollowedByATableRenameGetsNoRestrictingRewrite(string statements)
 		{
 			var source = $$"""
+				using System.Collections.Generic;
 				using System.Linq;
 
 				using LinqToDB;
@@ -3507,6 +3515,7 @@ namespace Tests.Analyzers
 		[TestCase("t.[|TableHint(\"NOLOCK\")|];", "t.AsSqlServer().WithNoLock();")]
 		[TestCase("ITable<Row>? q = t.[|TableHint(\"NOLOCK\")|]; var r = q?.LoadWithAsTable(x => x)?.Where(x => x != null).ToList();", "ITable<Row>? q = t.AsSqlServer().WithNoLock(); var r = q?.LoadWithAsTable(x => x)?.Where(x => x != null).ToList();")]
 		[TestCase("System.Console.WriteLine(t.[|TableHint(\"NOLOCK\")|].ToString());", "System.Console.WriteLine(t.AsSqlServer().WithNoLock().ToString());")]
+		[TestCase("System.Console.WriteLine(t.[|TableHint(\"NOLOCK\")|].ToArray());", "System.Console.WriteLine(t.AsSqlServer().WithNoLock().ToArray());")]
 		[TestCase("System.Console.WriteLine(t.[|TableHint(\"NOLOCK\")|].GetHashCode());", "System.Console.WriteLine(t.AsSqlServer().WithNoLock().GetHashCode());")]
 		[TestCase("System.Console.WriteLine(t.[|TableHint(\"NOLOCK\")|].GetType());", "System.Console.WriteLine(t.AsSqlServer().WithNoLock().GetType());")]
 		public async Task TableHelpersThatDoNotGetTheHintedTableKeepTheRewrite(string statements, string fixedStatements)
@@ -3532,6 +3541,63 @@ namespace Tests.Analyzers
 			}
 
 			await VerifyAsync(Source(statements), Source(fixedStatements), SqlServerRestrictedKey);
+		}
+
+		// A type of the user's named Enumerable or Queryable in a System.Linq namespace is not a query operator: what it does
+		// with the table is not known.
+		[TestCase("var r = ((ITable<Row>)System.Linq.Holder.Enumerable.Same(t.[|TableHint(\"NOLOCK\")|])).TableName(\"Pa2\");")]
+		[TestCase("IQueryable<Row> q = t.[|TableHint(\"NOLOCK\")|]; var r = ((ITable<Row>)System.Linq.Holder.Queryable.Where(q, 0)).TableName(\"Pa2\");")]
+		[TestCase("var n = System.Linq.Holder.Enumerable.Count(t.[|TableHint(\"NOLOCK\")|]);")]
+		public async Task TableHintPassedToAUserTypeNamedLikeAQueryOperator(string statements)
+		{
+			var source = $$"""
+				using System.Collections.Generic;
+				using System.Linq;
+
+				using LinqToDB;
+
+				class Row { }
+
+				class C
+				{
+					void M(ITable<Row> t)
+					{
+						{{statements}}
+					}
+				}
+
+				namespace System.Linq
+				{
+					static class Holder
+					{
+						public static class Enumerable
+						{
+							public static object Kept;
+
+							public static int Count<T>(IEnumerable<T> s)
+							{
+								Kept = s;
+								return 0;
+							}
+
+							public static IEnumerable<T> Same<T>(IEnumerable<T> s)
+							{
+								return s;
+							}
+						}
+
+						public static class Queryable
+						{
+							public static IQueryable<T> Where<T>(IQueryable<T> s, int n)
+							{
+								return s;
+							}
+						}
+					}
+				}
+				""";
+
+			await VerifyAsync(source, source, SqlServerRestrictedKey);
 		}
 
 		// A parameter is followed through the code of the member that declares it, also a setter's `value` and an indexer's

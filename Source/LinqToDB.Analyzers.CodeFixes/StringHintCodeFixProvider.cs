@@ -455,12 +455,13 @@ namespace LinqToDB.Analyzers.CodeFixes
 		// is one this check knows to be safe: any other use counts as a rename, so a shape it does not know holds the
 		// rewrite back rather than break the program. The value is followed on the operation tree, where parentheses, `!`,
 		// the static call form and query clauses are already calls and conversions. Each use, in this order:
-		// - an implicit conversion and `?.` pass the value on; an explicit conversion that is not an implicit one written
-		//   out (a cast to ITableMutable<T>, a cast back from IQueryable<T>) and a pattern count as a rename;
+		// - an implicit conversion, `?.` and a query expression around its last call pass the value on; an explicit
+		//   conversion that is not an implicit one written out (a cast to ITableMutable<T>, a cast back from IQueryable<T>)
+		//   and a pattern count as a rename;
 		// - a local or a by-value parameter it is stored in is followed to each of its reads (FollowVariable);
-		// - an argument of linq2db or of a System.Linq query operator: it ends where the call only reads it (Where, Join,
-		//   ToList()) and goes on as the call's result where that may be the same object (another hint, AsSqlServer(),
-		//   AsQueryable(), Sql.AsNotNull()); see HandsBack;
+		// - an argument of linq2db or of a System.Linq query operator goes on as the call's result wherever that can be the
+		//   same object (another hint, AsSqlServer(), Where(), Concat() with an empty side), and ends where it cannot
+		//   (ToList(), Count(), First() of a user type); see HandsBack;
 		// - it ends where it is discarded, enumerated, or has an instance method called whose result cannot be it
 		//   (ToString()).
 		// Every other use counts as a rename, under any type: an object or IQueryable<T> can be cast back to a table, so
@@ -472,6 +473,7 @@ namespace LinqToDB.Analyzers.CodeFixes
 				return true;
 
 			var linqToDB  = model.Compilation.GetTypeByMetadataName("LinqToDB.ITable`1")?.ContainingAssembly;
+			var operators = new[] { model.Compilation.GetTypeByMetadataName("System.Linq.Enumerable"), model.Compilation.GetTypeByMetadataName("System.Linq.Queryable") };
 			var pending   = new Stack<IOperation>();
 			var seen      = new HashSet<IOperation>();
 			var variables = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
@@ -505,6 +507,10 @@ namespace LinqToDB.Analyzers.CodeFixes
 					case IConditionalAccessOperation access:
 						pending.Push(access);
 						continue;
+					case ITranslatedQueryOperation query:
+						// A query expression's value is its last clause's call, which this is.
+						pending.Push(query);
+						continue;
 					case IIsPatternOperation or ISwitchExpressionOperation or ISwitchOperation:
 						return true;
 					case IVariableInitializerOperation { Parent: IVariableDeclaratorOperation declarator }:
@@ -523,7 +529,7 @@ namespace LinqToDB.Analyzers.CodeFixes
 				switch (value.Parent)
 				{
 					case IArgumentOperation { Parameter: { RefKind: RefKind.None } parameter, Parent: IInvocationOperation call }:
-						switch (HandsBack(call.TargetMethod, parameter, linqToDB))
+						switch (HandsBack(call.TargetMethod, parameter, linqToDB, operators))
 						{
 							case null:
 								return true;
@@ -622,23 +628,23 @@ namespace LinqToDB.Analyzers.CodeFixes
 			return null;
 		}
 
-		// Whether a call's result can be the object passed to it, or the one it is called on: any type but a value type or a
-		// class from outside linq2db other than object (string, List<T>).
+		// Whether a call's result can be the object passed to it, or the one it is called on: any type but a value type, an
+		// array or a class from outside linq2db other than object (string, List<T>).
 		static bool MayBeSameObject(ITypeSymbol type, IAssemblySymbol? linqToDB)
 		{
-			if (type.IsValueType)
+			if (type.IsValueType || type.TypeKind == TypeKind.Array)
 				return false;
 
 			return type.TypeKind != TypeKind.Class || type.SpecialType == SpecialType.System_Object || SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, linqToDB);
 		}
 
 		// What a call does with a value passed to it (null: it may keep it or rename it; true: it may return it; false: it
-		// only reads it). A method of linq2db may return the object it gets wherever its result type allows that (an
-		// interface, object, a class of linq2db): AsQueryable(), IgnoreFilters() and Sql.AsNotNull() can; only a value
-		// type or another class rules it out. A System.Linq query operator reads a sequence it gets, except
-		// AsQueryable(), AsEnumerable(), Cast() and OfType(), which may return it; one that takes an element (Append(),
-		// Contains()) may keep it. Any other code may keep it.
-		static bool? HandsBack(IMethodSymbol method, IParameterSymbol parameter, IAssemblySymbol? linqToDB)
+		// only reads it). A method of linq2db, or a System.Linq query operator that gets the value as a sequence, may
+		// return the object it gets wherever its result type allows that (MayBeSameObject): AsQueryable(), Sql.AsNotNull()
+		// and Enumerable.Concat() with an empty side do, and which operators take such a shortcut is up to the runtime.
+		// An operator that takes an element (Append(), Contains()) may keep it, and so may any other code. The operators
+		// are recognized as the compilation's own System.Linq.Enumerable and Queryable, not by name.
+		static bool? HandsBack(IMethodSymbol method, IParameterSymbol parameter, IAssemblySymbol? linqToDB, INamedTypeSymbol?[] operators)
 		{
 			var definition = method.ReducedFrom ?? method;
 
@@ -650,9 +656,9 @@ namespace LinqToDB.Analyzers.CodeFixes
 				return MayBeSameObject(method.ReturnType, linqToDB);
 			}
 
-			if (definition.ContainingType is { Name: "Queryable" or "Enumerable", ContainingNamespace: { Name: "Linq", ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } } }
+			if (operators.Contains(definition.ContainingType.OriginalDefinition, SymbolEqualityComparer.Default)
 				&& parameter.OriginalDefinition.Type is not (ITypeParameterSymbol or { SpecialType: SpecialType.System_Object }))
-				return definition.Name is "AsQueryable" or "AsEnumerable" or "Cast" or "OfType";
+				return MayBeSameObject(method.ReturnType, linqToDB);
 
 			return null;
 		}
