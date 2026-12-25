@@ -50,14 +50,18 @@ namespace Tests.LinqToDB.CLI
 				.ToList();
 		}
 
-		static IEnumerable<string> CommandNames => DocumentedCommands().Select(c => c.Name);
+		static IEnumerable<string> CommandNames
+			=> DocumentedCommands()
+				.Select(c => c.Name);
 
 		static string NormalizeLineEndings(string text) => text.Replace("\r\n", "\n", StringComparison.Ordinal);
 
 		[TestCaseSource(nameof(CommandNames))]
 		public void ReferencePageIsUpToDate(string commandName)
 		{
-			var command  = DocumentedCommands().Single(c => string.Equals(c.Name, commandName, StringComparison.Ordinal));
+			var command = DocumentedCommands()
+				.Single(c => string.Equals(c.Name, commandName, StringComparison.Ordinal));
+
 			var expected = CliReferencePage.Render(command);
 			var path     = Path.Combine(ReferenceDirectory, commandName + ".md");
 
@@ -106,7 +110,9 @@ namespace Tests.LinqToDB.CLI
 		{
 			foreach (var command in DocumentedCommands())
 			{
-				var lines = CliReferencePage.Render(command).Split('\n');
+				var lines = CliReferencePage
+					.Render(command)
+					.Split('\n');
 
 				foreach (var option in command.AllOptions)
 				{
@@ -141,7 +147,9 @@ namespace Tests.LinqToDB.CLI
 		[TestCase("don't (6.7): 1%", "don't (6.7): 1%")]
 		public void SingleLineTextIsEscapedForMarkdown(string text, string expected)
 		{
-			CliReferencePage.Inline(text).ShouldBe(expected);
+			CliReferencePage
+				.Inline(text)
+				.ShouldBe(expected);
 		}
 
 		[Test]
@@ -222,7 +230,11 @@ namespace Tests.LinqToDB.CLI
 				}
 			}
 
-			return page.ToString().TrimEnd('\n') + "\n";
+			var text = page
+				.ToString()
+				.TrimEnd('\n');
+
+			return text + "\n";
 		}
 
 		public static string OptionHeading(CliOption option) => "### " + Inline(OptionName(option));
@@ -396,7 +408,8 @@ namespace Tests.LinqToDB.CLI
 			Line(page);
 
 			static IEnumerable<string> GenericExamples(NamingCliOption option)
-				=> (option.JsonExamples ?? []).Select(e => e.Replace($"\"{option.Name}\"", "\"\"", StringComparison.Ordinal));
+				=> (option.JsonExamples ?? [])
+					.Select(e => e.Replace($"\"{option.Name}\"", "\"\"", StringComparison.Ordinal));
 		}
 
 		static string NamingDefaults(NormalizationOptions? options)
@@ -491,8 +504,11 @@ namespace Tests.LinqToDB.CLI
 			if (!char.IsAscii(ch) || !(char.IsPunctuation(ch) || char.IsSymbol(ch)))
 				return false;
 
-			var before = text.AsSpan(0, index).TrimStart();
-			var next   = index + 1 < text.Length ? text[index + 1] : ' ';
+			var before = text
+				.AsSpan(0, index)
+				.TrimStart();
+
+			var next = index + 1 < text.Length ? text[index + 1] : ' ';
 
 			return ch switch
 			{
@@ -522,6 +538,9 @@ namespace Tests.LinqToDB.CLI
 			return $"<pre class=\"cli-help\">{lines}</pre>";
 		}
 
-		static void Line(StringBuilder page, string text = "") => page.Append(text).Append('\n');
+		static void Line(StringBuilder page, string text = "")
+			=> page
+				.Append(text)
+				.Append('\n');
 	}
 }
