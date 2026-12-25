@@ -108,7 +108,9 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			// The list of a DISTINCT defines its rows: an operand pulled up through it becomes one more column and changes
 			// which rows it keeps (#6541). So a value of a DISTINCT row is read from its column, and its identity is the row.
-			if (IsDistinctBoundary && (flags.IsTraverse() || (flags.IsRoot() && path is MemberExpression)))
+			// The root of a member chain is the DISTINCT row too: a member of a joined row read from the row's own context
+			// below would be computed there from its operands.
+			if (IsDistinctBoundary && (flags.IsTraverse() || ((flags.IsRoot() || flags.IsMemberRoot()) && path is MemberExpression)))
 			{
 				return path;
 			}
@@ -152,7 +154,7 @@ namespace LinqToDB.Internal.Linq.Builder
 					&& rowValue.Path is not SqlPathExpression
 					&& IsComputedDistinctValue(rowValue.Sql))
 				{
-					result = IdentifyComputedValue(rowValue, SequenceHelper.CreateRef(this));
+					result = ReadComputedValue(rowValue, IdentifyComputedValue(rowValue, SequenceHelper.CreateRef(this)));
 				}
 
 				// The members are identified first, so that a placeholder of the same value without a member of its own
@@ -171,11 +173,11 @@ namespace LinqToDB.Internal.Linq.Builder
 				// outer-joined row reads the value it tests by that path, and a later reader of a value reads its column.
 				if (_computedValuePaths != null)
 				{
-					result = result.Transform(_computedValuePaths, static (computedValuePaths, e) =>
+					result = result.Transform(this, static (owner, e) =>
 					{
-						if (e is SqlPlaceholderExpression placeholder && computedValuePaths.TryGetValue(placeholder.Path, out var valuePath))
+						if (e is SqlPlaceholderExpression placeholder && owner._computedValuePaths!.TryGetValue(placeholder.Path, out var valuePath))
 						{
-							return placeholder.WithPath(valuePath);
+							return owner.ReadComputedValue(placeholder, valuePath);
 						}
 
 						return e;
@@ -331,7 +333,7 @@ namespace LinqToDB.Internal.Linq.Builder
 		// two members (or a member and the not-null test of its row) with the same value are built with the same path
 		// below: the first member that identifies the value identifies it for every later reader, so all of them read
 		// the one column, as they do below.
-		SqlPlaceholderExpression IdentifyComputedValue(SqlPlaceholderExpression value, Expression identity)
+		Expression IdentifyComputedValue(SqlPlaceholderExpression value, Expression identity)
 		{
 			_computedValuePaths ??= new(ExpressionEqualityComparer.Instance);
 
@@ -339,6 +341,19 @@ namespace LinqToDB.Internal.Linq.Builder
 			{
 				valuePath = identity;
 				_computedValuePaths.Add(value.Path, valuePath);
+			}
+
+			return valuePath;
+		}
+
+		// The identity holds from the source of this subquery up. Below it the value keeps the path it is built with,
+		// the path its other readers there use: a member of a joined row read inside another member of the row is
+		// computed once in the joined query.
+		SqlPlaceholderExpression ReadComputedValue(SqlPlaceholderExpression value, Expression valuePath)
+		{
+			if (value.SelectQuery != SubQuery.SelectQuery)
+			{
+				value = Builder.UpdateNesting(SubQuery, value);
 			}
 
 			return value.WithPath(valuePath);
@@ -391,7 +406,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			// identified it when it was built, so it is read from the column that is already there. A value that has no
 			// member of its own here gets a path anchored at this subquery, so that whoever rebuilds it from the path
 			// reads the column too.
-			placeholder = IdentifyComputedValue(sqlValue, memberPath ?? new SqlPathExpression([SequenceHelper.CreateRef(this), expression], expression.Type));
+			placeholder = ReadComputedValue(sqlValue, IdentifyComputedValue(sqlValue, memberPath ?? new SqlPathExpression([SequenceHelper.CreateRef(this), expression], expression.Type)));
 
 			return true;
 		}

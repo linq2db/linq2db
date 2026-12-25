@@ -597,9 +597,8 @@ namespace Tests.Linq
 				.ShouldBe([3]);
 		}
 
-		// A computed member of an outer-joined row that keys a collection is listed once. The key is still computed from
-		// the member's operand, which the DISTINCT lists beside it: that third column is there without the DISTINCT
-		// rule too.
+		// A computed member of an outer-joined row that keys a collection is read from its DISTINCT column, not computed
+		// again from its operand beside it.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
 		public void OuterJoinedComputedRowKeysCollectionListsValueOnce([DataSources] string context, [ValueSource(nameof(Strategies))] EagerLoadingStrategy strategy)
 		{
@@ -627,7 +626,68 @@ namespace Tests.Linq
 
 			AssertQuery(query);
 			DistinctColumnCounts(query)
-				.ShouldBe([3]);
+				.ShouldBe([2]);
+		}
+
+		// A computed member of an outer-joined row that the row reads under two names (as itself and inside another
+		// member) is computed once in the joined query.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		public void OuterJoinedMemberUnderTwoNamesComputedOnce([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var rows =
+				from c in db.Child
+				from v in db.Parent
+					.Where(p => p.ParentID == c.ParentID + 1)
+					.Select(p => new { W = p.Value1 * 10 })
+					.DefaultIfEmpty()
+				select new { c.ParentID, V = v, W2 = v == null ? (int?)-5 : v.W };
+
+			var query = rows
+				.Distinct()
+				.Select(x => new
+				{
+					x.ParentID,
+					Has = x.V != null,
+					W   = x.V == null ? -1 : x.V.W,
+					x.W2,
+				});
+
+			AssertQuery(query);
+
+			query
+				.EnumQueries()
+				.ShouldAllBe(q => q.Select.Columns.Select(c => c.Expression).Distinct(ISqlExpressionEqualityComparer.Instance).Count() == q.Select.Columns.Count);
+		}
+
+		// A computed member of a joined row that keys a collection is read from its DISTINCT column; its operand is not
+		// listed. The member is not a function of the row's other values, so listing the operand changes the rows.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		public void JoinedRowComputedMemberKeysCollection([DataSources] string context, [ValueSource(nameof(Strategies))] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			var rows =
+				from p in db.Parent
+				from v in db.Child
+					.Where(k => k.ParentID == p.ParentID)
+					.Select(k => new { W = k.ChildID % 2 })
+				select new { p.ParentID, V = v };
+
+			var query = rows
+				.Distinct()
+				.Select(x => new
+				{
+					x.ParentID,
+					Kids = db.Child
+						.Where(k => k.ParentID == x.ParentID && k.ChildID % 2 == x.V.W)
+						.Select(k => k.ChildID)
+						.OrderBy(i => i)
+						.ToList(),
+				});
+
+			AssertQuery(query);
 		}
 
 		// A value computed only from values the DISTINCT list holds as they are - the not-null test of a listed entity,
