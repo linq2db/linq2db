@@ -374,7 +374,7 @@ namespace Tests.Linq
 		}
 
 		/// <summary>
-		/// The same coercion for an analytic function built from a <see cref="Sql.ExtensionAttribute"/>.
+		/// The same coercion for an analytic function, both converted to <see cref="Sql.Window"/> and built from a <see cref="Sql.ExtensionAttribute"/>.
 		/// </summary>
 		[Test]
 		public void ExtensionAnalyticFunctionOverASecondPrecisionColumnIsCoerced([IncludeDataSources(TestProvName.AllClickHouse)] string context)
@@ -387,7 +387,13 @@ namespace Tests.Linq
 				.Select(r => Sql.AsSql((Sql.Ext.Max(r.StartedOn).Over().ToValue() - r.StartedOn).TotalHours))
 				.ToArray();
 
+			var customHours = t
+				.OrderBy(r => r.Id)
+				.Select(r => Sql.AsSql((Sql.Ext.CustomMax(r.StartedOn).Over().ToValue() - r.StartedOn).TotalHours))
+				.ToArray();
+
 			hours.ShouldBe([1d, 0d]);
+			customHours.ShouldBe([1d, 0d], ignoreOrder: true);
 		}
 
 		[Table]

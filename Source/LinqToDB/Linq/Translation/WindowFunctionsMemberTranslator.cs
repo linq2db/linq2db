@@ -115,8 +115,19 @@ namespace LinqToDB.Linq.Translation
 			RegisterAvg();
 			RegisterMin();
 			RegisterMax();
+			RegisterLegacy();
 			RegisterStatistical();
 			RegisterHypotheticalSet();
+		}
+
+		// What LegacyMemberConverterBase builds for the Sql.Ext chains that have no Sql.Window counterpart.
+		void RegisterLegacy()
+		{
+			Registration.RegisterMethod(() => WindowFunctionHelpers.Sum           <int, int>(Sql.Window, 1, f => f.OrderBy(1)), TranslateSum,            isGenericTypeMatch: true);
+			Registration.RegisterMethod(() => WindowFunctionHelpers.Average       <int, int>(Sql.Window, 1, f => f.OrderBy(1)), TranslateAverage,        isGenericTypeMatch: true);
+			Registration.RegisterMethod(() => WindowFunctionHelpers.Min           <int, int>(Sql.Window, 1, f => f.OrderBy(1)), TranslateMin,            isGenericTypeMatch: true);
+			Registration.RegisterMethod(() => WindowFunctionHelpers.Max           <int, int>(Sql.Window, 1, f => f.OrderBy(1)), TranslateMax,            isGenericTypeMatch: true);
+			Registration.RegisterMethod(() => WindowFunctionHelpers.CustomFunction<int, int>(Sql.Window, 1, f => f.OrderBy(1)), TranslateCustomFunction, isGenericTypeMatch: true);
 		}
 
 		void RegisterSum()
@@ -1403,6 +1414,80 @@ namespace LinqToDB.Linq.Translation
 			var dbDataType = translationContext.ExpressionFactory.GetDbDataType(methodCall.Type);
 
 			return TranslateWindowFunction(translationContext, methodCall, 1, 2, dbDataType, "MAX");
+		}
+
+		// A user-defined [Sql.Extension] function under a window built by the new API.
+		Expression? TranslateCustomFunction(ITranslationContext translationContext, MethodCallExpression methodCall, TranslationFlags translationFlags)
+		{
+			var translated = translationContext.Translate(methodCall.Arguments[1]);
+			if (translated is not SqlPlaceholderExpression placeholder)
+				return SqlErrorExpression.EnsureError(translated, methodCall.Type);
+
+			var dbDataType = translationContext.ExpressionFactory.GetDbDataType(methodCall.Type);
+
+			if (!TrySplitFunctionCall(placeholder.Sql, dbDataType, out var functionName, out var arguments))
+				return translationContext.CreateErrorExpression(methodCall, ErrorHelper.Error_WindowFunction_CustomFunction, methodCall.Type);
+
+			return TranslateWindowFunctionCore(translationContext, methodCall, null, 2, dbDataType, functionName,
+				(functionArguments, _) => functionArguments.AddRange(arguments.Select(a => new SqlFunctionArgument(a))),
+				null);
+		}
+
+		// OVER has to follow the closing parenthesis of the call, so only NAME(arguments) is accepted.
+		static bool TrySplitFunctionCall(ISqlExpression expression, DbDataType dbDataType, out string functionName, out ISqlExpression[] arguments)
+		{
+			functionName = "";
+			arguments    = [];
+
+			if (expression is SqlFunction function)
+			{
+				functionName = function.Name;
+				arguments    = function.Parameters;
+
+				return true;
+			}
+
+			if (expression is not SqlExpression { Expr: var template } call)
+				return false;
+
+			var open  = template.IndexOf('(', StringComparison.Ordinal);
+			var close = FindClosingParenthesis(template, open);
+
+			if (close < 0 || template.AsSpan(close + 1).Trim().Length > 0)
+				return false;
+
+			functionName = template[..open].Trim();
+
+			if (functionName.Length == 0 || !functionName.All(c => char.IsLetterOrDigit(c) || c is '_' or '$' or '.' or '[' or ']' or '"' or '`'))
+				return false;
+
+			var argumentList = template[(open + 1)..close].Trim();
+
+			// A lone parameter is passed as is: the type and the converter of a MIN / MAX result are read from the argument.
+			if (argumentList is "{0}")
+				arguments = [call.Parameters[0]];
+			else if (argumentList.Length > 0)
+				arguments = [new SqlExpression(dbDataType, argumentList, Precedence.Unknown, SqlFlags.IsPure, call.NullabilityType, call.CanBeNullNullable, call.Parameters)];
+
+			return true;
+		}
+
+		static int FindClosingParenthesis(string template, int open)
+		{
+			if (open < 0)
+				return -1;
+
+			var depth = 0;
+
+			for (var i = open; i < template.Length; i++)
+			{
+				if (template[i] == '(')
+					depth++;
+				else if (template[i] == ')' && --depth == 0)
+					return i;
+			}
+
+			return -1;
 		}
 
 		// Sample standard deviation. STDDEV on Oracle/DuckDB/PostgreSQL; STDEV on SQL Server / Sybase. Override per provider.

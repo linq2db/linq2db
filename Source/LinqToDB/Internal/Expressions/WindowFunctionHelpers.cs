@@ -8,6 +8,7 @@ using LinqToDB.Expressions;
 using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.Reflection;
+using LinqToDB.Mapping;
 
 #pragma warning disable MA0048
 
@@ -871,6 +872,62 @@ namespace LinqToDB.Internal.Expressions
 
 			var lambda = BuildInlineFrameLambda(typeof(WindowFunctionBuilder.IAggregateFinal), partitionBy, orderBy, modifier, Sql.Nulls.None, frame);
 			return Expression.Call(method, Expression.Constant(Sql.Window), argument, lambda);
+		}
+
+		// Server-side only functions the legacy Sql.Ext chains are converted to when Sql.Window has no counterpart:
+		// Sum / Average / Min / Max over a type without an overload, and a user-defined function.
+		[ServerSideOnly]
+		internal static TResult Sum<T, TResult>(Sql.IWindowFunction window, T argument, Func<WindowFunctionBuilder.IAggregateFinal, WindowFunctionBuilder.IDefinedFunction> func)
+			=> throw new ServerSideOnlyException(nameof(Sum));
+
+		[ServerSideOnly]
+		internal static TResult Average<T, TResult>(Sql.IWindowFunction window, T argument, Func<WindowFunctionBuilder.IAggregateFinal, WindowFunctionBuilder.IDefinedFunction> func)
+			=> throw new ServerSideOnlyException(nameof(Average));
+
+		[ServerSideOnly]
+		internal static TResult Min<T, TResult>(Sql.IWindowFunction window, T argument, Func<WindowFunctionBuilder.IAggregateFinal, WindowFunctionBuilder.IDefinedFunction> func)
+			=> throw new ServerSideOnlyException(nameof(Min));
+
+		[ServerSideOnly]
+		internal static TResult Max<T, TResult>(Sql.IWindowFunction window, T argument, Func<WindowFunctionBuilder.IAggregateFinal, WindowFunctionBuilder.IDefinedFunction> func)
+			=> throw new ServerSideOnlyException(nameof(Max));
+
+		[ServerSideOnly]
+		internal static TResult CustomFunction<T, TResult>(Sql.IWindowFunction window, T function, Func<WindowFunctionBuilder.IAggregateFinal, WindowFunctionBuilder.IDefinedFunction> func)
+			=> throw new ServerSideOnlyException(nameof(CustomFunction));
+
+		static readonly MethodInfo _genericSumMethodInfo     = MemberHelper.MethodOf(() => Sum           <int, int>(Sql.Window, 0, f => f.OrderBy(1))).GetGenericMethodDefinition();
+		static readonly MethodInfo _genericAverageMethodInfo = MemberHelper.MethodOf(() => Average       <int, int>(Sql.Window, 0, f => f.OrderBy(1))).GetGenericMethodDefinition();
+		static readonly MethodInfo _genericMinMethodInfo     = MemberHelper.MethodOf(() => Min           <int, int>(Sql.Window, 0, f => f.OrderBy(1))).GetGenericMethodDefinition();
+		static readonly MethodInfo _genericMaxMethodInfo     = MemberHelper.MethodOf(() => Max           <int, int>(Sql.Window, 0, f => f.OrderBy(1))).GetGenericMethodDefinition();
+		static readonly MethodInfo _customFunctionMethodInfo = MemberHelper.MethodOf(() => CustomFunction<int, int>(Sql.Window, 0, f => f.OrderBy(1))).GetGenericMethodDefinition();
+
+		internal static Expression? BuildGenericAggregate(string? functionName, Expression argument, Type resultType, Expression[] partitionBy, (Expression expr, bool descending, Sql.NullsPosition nulls)[] orderBy, Sql.AggregateModifier modifier, WindowFrameSpec? frame)
+		{
+			var genericMethod = functionName switch
+			{
+				nameof(AnalyticFunctions.Sum)     => _genericSumMethodInfo,
+				nameof(AnalyticFunctions.Average) => _genericAverageMethodInfo,
+				nameof(AnalyticFunctions.Min)     => _genericMinMethodInfo,
+				nameof(AnalyticFunctions.Max)     => _genericMaxMethodInfo,
+				_                                 => null,
+			};
+
+			if (genericMethod == null)
+				return null;
+
+			var lambda = frame != null
+				? BuildInlineFrameLambda(typeof(WindowFunctionBuilder.IAggregateFinal), partitionBy, orderBy, modifier, Sql.Nulls.None, frame.Value)
+				: BuildAggregateUseWindowLambda(typeof(WindowFunctionBuilder.IAggregateFinal), BuildWindowDefinition(partitionBy, orderBy), modifier);
+
+			return Expression.Call(genericMethod.MakeGenericMethod(argument.Type, resultType), Expression.Constant(Sql.Window), argument, lambda);
+		}
+
+		internal static Expression BuildCustomFunction(Expression function, Type resultType, Expression[] partitionBy, (Expression expr, bool descending, Sql.NullsPosition nulls)[] orderBy, WindowFrameSpec frame)
+		{
+			var lambda = BuildInlineFrameLambda(typeof(WindowFunctionBuilder.IAggregateFinal), partitionBy, orderBy, Sql.AggregateModifier.None, Sql.Nulls.None, frame);
+
+			return Expression.Call(_customFunctionMethodInfo.MakeGenericMethod(function.Type, resultType), Expression.Constant(Sql.Window), function, lambda);
 		}
 
 		static Expression BuildGenericValueWithFrame(MethodInfo genericMethod, Expression argument, Type builderType, Sql.Nulls nullTreatment, Expression[] partitionBy, (Expression expr, bool descending, Sql.NullsPosition nulls)[] orderBy, WindowFrameSpec frame)

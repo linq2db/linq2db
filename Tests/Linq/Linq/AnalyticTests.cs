@@ -2426,5 +2426,196 @@ namespace Tests.Linq
 					.ShouldBe(Enumerable.Range(1, partition.Count()).Select(n => (long)n));
 			}
 		}
+
+		// Sql.Window has no Sum / Average / Min / Max overload for these value types.
+		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_AggregateWindowFunctions)]
+		[ThrowsForProvider(typeof(LinqToDBException), ProviderName.Firebird3, ErrorMessage = ErrorHelper.Error_WindowFunction_FrameRows)]
+		public void LegacyAnalytic_RowsFrameOverTypeWithoutOverload([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionsTests.WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var query =
+				from t in table
+				select new
+				{
+					t.Id,
+					MaxDateToCurrent   = Sql.Ext.Max(t.Timestamp).Over().OrderBy(t.Id).Rows.Between.UnboundedPreceding.And.CurrentRow.ToValue(),
+					MaxDateFromCurrent = Sql.Ext.Max(t.Timestamp, Sql.AggregateModifier.All).Over().OrderBy(t.Id).Rows.Between.CurrentRow.And.UnboundedFollowing.ToValue(),
+					MinDateShortForm   = Sql.Ext.Min(t.Timestamp).Over().OrderByDesc(t.Id).Rows.UnboundedPreceding.ToValue(),
+					MinNamePrevious    = Sql.Ext.Min(t.Name).Over().OrderBy(t.Id).Rows.Between.ValuePreceding(1).And.CurrentRow.ToValue(),
+					MaxNameNext        = Sql.Ext.Max(t.Name).Over().PartitionBy(t.CategoryId).OrderBy(t.Id).Rows.Between.CurrentRow.And.ValueFollowing(1).ToValue(),
+					SumShort           = Sql.Ext.Sum(t.ShortValue).Over().OrderBy(t.Id).Rows.ValuePreceding(2).ToValue(),
+					SumShortBefore     = Sql.Ext.Sum(t.ShortValue).Over().OrderBy(t.Id).Rows.Between.ValuePreceding(2).And.ValuePreceding(1).ToValue(),
+					AverageUnsigned    = Sql.Ext.Average<double>((uint)t.IntValue).Over().OrderBy(t.Id).Rows.Between.ValuePreceding(1).And.CurrentRow.ToValue(),
+				};
+
+			var rows = query.ToList();
+
+			rows.Count.ShouldBe(data.Length);
+
+			foreach (var row in rows)
+			{
+				var category = data.Single(d => d.Id == row.Id).CategoryId;
+
+				var maxNameNext = data
+					.Where(d => d.CategoryId == category && d.Id >= row.Id)
+					.OrderBy(d => d.Id)
+					.Take(2)
+					.Max(d => d.Name);
+
+				var averageUnsigned = data
+					.Where(d => d.Id == row.Id - 1 || d.Id == row.Id)
+					.Average(d => d.IntValue);
+
+				row.MaxDateToCurrent.ShouldBe(data.Max(d => d.Id <= row.Id ? d.Timestamp : null));
+				row.MaxDateFromCurrent.ShouldBe(data.Max(d => d.Id >= row.Id ? d.Timestamp : null));
+				row.MinDateShortForm.ShouldBe(data.Min(d => d.Id >= row.Id ? d.Timestamp : null));
+				row.MinNamePrevious.ShouldBe(data.Min(d => d.Id == row.Id - 1 || d.Id == row.Id ? d.Name : null));
+				row.MaxNameNext.ShouldBe(maxNameNext);
+				row.SumShort.ShouldBe((short)data.Sum(d => d.Id >= row.Id - 2 && d.Id <= row.Id ? d.ShortValue : 0));
+				row.SumShortBefore.ShouldBe((short)data.Sum(d => d.Id >= row.Id - 2 && d.Id < row.Id ? d.ShortValue : 0));
+				row.AverageUnsigned.ShouldBe(averageUnsigned);
+			}
+		}
+
+		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_AggregateWindowFunctions)]
+		[ThrowsForProvider(typeof(LinqToDBException), ProviderName.Firebird3, TestProvName.AllSapHana, ProviderName.Ydb, ErrorMessage = ErrorHelper.Error_WindowFunction_FrameRange)]
+		public void LegacyAnalytic_RangeFrameOverTypeWithoutOverload([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionsTests.WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			// CategoryId repeats, so a RANGE frame ends with the last row of the category and not with the current row.
+			var query =
+				from t in table
+				select new
+				{
+					t.Id,
+					MaxDate = Sql.Ext.Max(t.Timestamp).Over().OrderBy(t.CategoryId).Range.Between.UnboundedPreceding.And.CurrentRow.ToValue(),
+					MinName = Sql.Ext.Min(t.Name).Over().OrderBy(t.CategoryId).Range.Between.CurrentRow.And.UnboundedFollowing.ToValue(),
+				};
+
+			var rows = query.ToList();
+
+			rows.Count.ShouldBe(data.Length);
+
+			foreach (var row in rows)
+			{
+				var category = data.Single(d => d.Id == row.Id).CategoryId;
+
+				row.MaxDate.ShouldBe(data.Max(d => d.CategoryId <= category ? d.Timestamp : null));
+				row.MinName.ShouldBe(data.Min(d => d.CategoryId >= category ? d.Name : null));
+			}
+		}
+
+		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_AggregateWindowFunctions)]
+		[ThrowsForProvider(typeof(LinqToDBException), ProviderName.Firebird3, ErrorMessage = ErrorHelper.Error_WindowFunction_FrameRows)]
+		public void LegacyAnalytic_FrameOverCustomFunction([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionsTests.WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var query =
+				from t in table
+				select new
+				{
+					t.Id,
+					MaxDate = Sql.Ext.CustomMax(t.Timestamp).Over().OrderBy(t.Id).Rows.Between.UnboundedPreceding.And.CurrentRow.ToValue(),
+					MaxInt  = Sql.Ext.CustomMaxFromBuilder(t.IntValue).Over().OrderBy(t.Id).Rows.Between.CurrentRow.And.ValueFollowing(1).ToValue(),
+					Count   = Sql.Ext.CustomCount().Over().OrderBy(t.Id).Rows.Between.ValuePreceding(1).And.CurrentRow.ToValue(),
+					MaxSum  = Sql.Ext.CustomMaxOfSum(t.IntValue, t.CategoryId).Over().PartitionBy(t.CategoryId).OrderBy(t.Id).Rows.Between.ValuePreceding(1).And.CurrentRow.ToValue(),
+				};
+
+			var rows = query.ToList();
+
+			rows.Count.ShouldBe(data.Length);
+
+			foreach (var row in rows)
+			{
+				var category = data.Single(d => d.Id == row.Id).CategoryId;
+
+				row.MaxDate.ShouldBe(data.Max(d => d.Id <= row.Id ? d.Timestamp : null));
+				row.MaxInt.ShouldBe(data.Max(d => d.Id == row.Id || d.Id == row.Id + 1 ? d.IntValue : 0));
+				row.Count.ShouldBe(data.Count(d => d.Id == row.Id - 1 || d.Id == row.Id));
+				row.MaxSum.ShouldBe(data.Max(d => d.CategoryId == category && d.Id <= row.Id ? d.IntValue + d.CategoryId : 0));
+			}
+		}
+
+		[Test]
+		public void LegacyAnalytic_FrameOverCustomFunctionWithTrailingClause([SupportsAnalyticFunctionsContext] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<WindowFunctionsTests.WindowFunctionTestEntity>();
+
+			var query =
+				from t in table
+				select Sql.Ext.CustomMaxWithFilter(t.IntValue).Over().OrderBy(t.Id).Rows.UnboundedPreceding.ToValue();
+
+			Assert.That(() => query.ToList(), Throws.TypeOf<LinqToDBException>().With.Message.Contains(ErrorHelper.Error_WindowFunction_CustomFunction));
+		}
+
+		[Test]
+		public void LegacyAnalytic_TypeWithoutOverloadKeepsQueryOrder([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionsTests.WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var query =
+				from t in table
+				orderby t.Id descending
+				select Sql.Ext.Max(t.Timestamp).Over().PartitionBy(t.CategoryId).ToValue();
+
+			var expected = data
+				.OrderByDescending(r => r.Id)
+				.Select(r => data.Max(d => d.CategoryId == r.CategoryId ? d.Timestamp : null));
+
+			var sql  = query.ToSqlQuery().Sql;
+			var rows = query.ToList();
+
+			sql.ShouldContain("ORDER BY");
+			rows.ShouldBe(expected);
+		}
+	}
+
+	static class CustomAnalyticFunctions
+	{
+		sealed class MaxBuilder : Sql.IExtensionCallBuilder
+		{
+			public void Build(Sql.ISqlExtensionBuilder builder)
+				=> builder.ResultExpression = new SqlFunction(new DbDataType(typeof(int)), "MAX", builder.GetExpression("expr")!);
+		}
+
+		[Sql.Extension("MAX({expr})", TokenName = "function", ChainPrecedence = 1, IsAggregate = true)]
+		public static AnalyticFunctions.IAggregateFunctionSelfContained<T> CustomMax<T>(this Sql.ISqlExtension? ext, [ExprParameter] T expr)
+			=> throw new ServerSideOnlyException(nameof(CustomMax));
+
+		// No ToValue() without Over(): the function has to be read from the call itself.
+		[Sql.Extension("MAX(({expr1} + {expr2}))", TokenName = "function", ChainPrecedence = 1, IsWindowFunction = true)]
+		public static AnalyticFunctions.IAnalyticFunction<T> CustomMaxOfSum<T>(this Sql.ISqlExtension? ext, [ExprParameter] T expr1, [ExprParameter] T expr2)
+			=> throw new ServerSideOnlyException(nameof(CustomMaxOfSum));
+
+		[Sql.Extension("", TokenName = "function", ChainPrecedence = 1, IsWindowFunction = true, BuilderType = typeof(MaxBuilder))]
+		public static AnalyticFunctions.IAnalyticFunction<int> CustomMaxFromBuilder(this Sql.ISqlExtension? ext, int expr)
+			=> throw new ServerSideOnlyException(nameof(CustomMaxFromBuilder));
+
+		[Sql.Extension("COUNT(*)", TokenName = "function", ChainPrecedence = 1, IsWindowFunction = true)]
+		public static AnalyticFunctions.IAnalyticFunction<int> CustomCount(this Sql.ISqlExtension? ext)
+			=> throw new ServerSideOnlyException(nameof(CustomCount));
+
+		[Sql.Extension("MAX({expr}) FILTER (WHERE {expr} > 0)", TokenName = "function", ChainPrecedence = 1, IsWindowFunction = true)]
+		public static AnalyticFunctions.IAnalyticFunction<T> CustomMaxWithFilter<T>(this Sql.ISqlExtension? ext, [ExprParameter] T expr)
+			=> throw new ServerSideOnlyException(nameof(CustomMaxWithFilter));
 	}
 }
