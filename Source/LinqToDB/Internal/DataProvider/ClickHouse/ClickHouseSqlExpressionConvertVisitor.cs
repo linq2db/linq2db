@@ -258,23 +258,14 @@ namespace LinqToDB.Internal.DataProvider.ClickHouse
 		// subquery column over one. By the time a remainder is converted here, a coalesce is a Coalesce function.
 		bool IsDecimalOperand(ISqlExpression expression)
 		{
-			switch (expression)
+			return expression switch
 			{
-				case SqlColumn column:
-					return IsDecimalOperand(column.Expression);
-
-				case SqlCoalesceExpression coalesce:
-					return IsAnyDecimalOperand(coalesce.Expressions);
-
-				case SqlFunction { Name: "Coalesce" } coalesce:
-					return IsAnyDecimalOperand(coalesce.Parameters);
-
-				case SqlConditionExpression condition:
-					return IsDecimalOperand(condition.TrueValue) || IsDecimalOperand(condition.FalseValue);
-
-				default:
-					return QueryHelper.GetDbDataType(expression, MappingSchema).DataType is DataType.Decimal32 or DataType.Decimal64 or DataType.Decimal128 or DataType.Decimal256;
-			}
+				SqlColumn column                          => IsDecimalOperand(column.Expression),
+				SqlCoalesceExpression coalesce            => IsAnyDecimalOperand(coalesce.Expressions),
+				SqlFunction { Name: "Coalesce" } function => IsAnyDecimalOperand(function.Parameters),
+				SqlConditionExpression condition          => IsDecimalOperand(condition.TrueValue) || IsDecimalOperand(condition.FalseValue),
+				_                                         => QueryHelper.GetDbDataType(expression, MappingSchema).DataType is DataType.Decimal32 or DataType.Decimal64 or DataType.Decimal128 or DataType.Decimal256,
+			};
 
 			bool IsAnyDecimalOperand(ISqlExpression[] operands)
 			{

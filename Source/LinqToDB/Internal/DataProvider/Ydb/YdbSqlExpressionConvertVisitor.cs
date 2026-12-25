@@ -383,7 +383,7 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 
 				if (WidenedInteger(element.Expr1) is { } integer1)
 				{
-					var left = element.Operation == "*" ? integer1 : new SqlCastExpression(integer1, t2, null);
+					var left = element.Operation is "*" ? integer1 : new SqlCastExpression(integer1, t2, null);
 
 					return new SqlBinaryExpression(element.SystemType, left, element.Operation, element.Expr2, element.Precedence);
 				}

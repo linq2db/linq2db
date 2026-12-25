@@ -4436,19 +4436,15 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (expression.Type.UnwrapNullableType() is { IsEnum: false, IsIntegerType: true })
 				return true;
 
-			switch (expression)
+			return expression switch
 			{
-				case ConstantExpression:
-					return true;
-
-				case BinaryExpression { NodeType: ExpressionType.Add or ExpressionType.AddChecked or ExpressionType.Subtract or ExpressionType.SubtractChecked or ExpressionType.Multiply or ExpressionType.MultiplyChecked or ExpressionType.Modulo } binary:
-					return IsIntegerOperand(binary.Left) && IsIntegerOperand(binary.Right);
-
-				case UnaryExpression { NodeType: ExpressionType.Negate or ExpressionType.NegateChecked } unary:
-					return IsIntegerOperand(unary.Operand);
-			}
-
-			return false;
+				ConstantExpression => true,
+				BinaryExpression { NodeType: ExpressionType.Add or ExpressionType.AddChecked or ExpressionType.Subtract or ExpressionType.SubtractChecked or ExpressionType.Multiply or ExpressionType.MultiplyChecked or ExpressionType.Modulo } binary
+					=> IsIntegerOperand(binary.Left) && IsIntegerOperand(binary.Right),
+				UnaryExpression { NodeType: ExpressionType.Negate or ExpressionType.NegateChecked } unary
+					=> IsIntegerOperand(unary.Operand),
+				_ => false,
+			};
 		}
 
 		static int IntegerSize(Type type)
