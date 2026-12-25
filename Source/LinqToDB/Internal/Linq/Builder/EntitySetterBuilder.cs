@@ -155,7 +155,12 @@ namespace LinqToDB.Internal.Linq.Builder
 			foreach (var grp in items.GroupBy(i => i.Path[depth]))
 			{
 				foreach (var (_, cd, value) in grp.Where(i => i.Path.Length == depth + 1))
-					bindings.Add(Expression.Bind(cd.MemberInfo, value));
+				{
+					// A .Set value has its selector's type, which a converted selector makes different from the member's.
+					var memberType = cd.MemberInfo.GetMemberType();
+
+					bindings.Add(Expression.Bind(cd.MemberInfo, value.Type == memberType ? value : Expression.Convert(value, memberType)));
+				}
 
 				var deeper = grp.Where(i => i.Path.Length > depth + 1).ToList();
 				if (deeper.Count > 0)

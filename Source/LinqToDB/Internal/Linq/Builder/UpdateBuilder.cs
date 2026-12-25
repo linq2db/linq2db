@@ -590,10 +590,25 @@ namespace LinqToDB.Internal.Linq.Builder
 			List<SetExpressionEnvelope> envelopes,
 			bool                        forceParameters)
 		{
-			if (fieldExpression.NodeType is ExpressionType.Convert or ExpressionType.ConvertChecked)
+			var field = fieldExpression;
+			while (EntityBuilderParser.TryUnwrapFieldSelector(field, out var operand))
+				field = operand;
+
+			// The value converts straight to the column's type: through the selector's own types,
+			// .Set(x => Sql.Property<int>(x, "Usd"), 1.5) would write 1.
+			if (fieldExpression.Type != field.Type && (fieldExpression.Type == typeof(object) || (IsNumber(fieldExpression.Type) && IsNumber(field.Type))))
 			{
-				fieldExpression = ((UnaryExpression)fieldExpression).Operand;
-				valueExpression = Expression.Convert(valueExpression, fieldExpression.Type);
+				valueExpression = Expression.Convert(valueExpression, field.Type);
+				fieldExpression = field;
+			}
+
+			// Other pairs can lack a direct conversion (decimal to an enum), so the value goes back through the selector's types.
+			while (EntityBuilderParser.TryUnwrapFieldSelector(fieldExpression, out var inner))
+			{
+				if (inner.Type != fieldExpression.Type)
+					valueExpression = Expression.Convert(valueExpression, inner.Type);
+
+				fieldExpression = inner;
 			}
 
 			var correctedField = builder.BuildSqlExpression(buildContext, fieldExpression);
@@ -618,6 +633,11 @@ namespace LinqToDB.Internal.Linq.Builder
 			else
 			{
 				envelopes.Add(new SetExpressionEnvelope(correctedField.UnwrapConvert(), valueExpression, forceParameters));
+			}
+
+			static bool IsNumber(Type type)
+			{
+				return type.IsNumberType && !type.UnwrappedNullableType.IsEnum;
 			}
 		}
 
