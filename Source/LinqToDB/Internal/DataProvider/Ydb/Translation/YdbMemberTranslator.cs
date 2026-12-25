@@ -703,6 +703,13 @@ namespace LinqToDB.Internal.DataProvider.Ydb.Translation
 
 		protected class MathMemberTranslator : MathMemberTranslatorBase
 		{
+			protected override ISqlExpression? TranslateTruncate(ITranslationContext translationContext, MethodCallExpression methodCall, ISqlExpression value)
+			{
+				var factory = translationContext.ExpressionFactory;
+
+				return factory.Function(factory.GetDbDataType(methodCall.Type), "Math::Trunc", value);
+			}
+
 			protected override ISqlExpression? TranslateMaxMethod(ITranslationContext translationContext, MethodCallExpression methodCall, ISqlExpression xValue, ISqlExpression yValue)
 				=> TranslateMinMax(translationContext, "MAX_OF", xValue, yValue);
 
