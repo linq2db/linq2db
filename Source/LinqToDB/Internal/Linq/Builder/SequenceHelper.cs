@@ -309,6 +309,20 @@ namespace LinqToDB.Internal.Linq.Builder
 			return new ContextRefExpression(buildContext.ElementType, buildContext);
 		}
 
+		/// <summary>
+		/// The context whose row <paramref name="context"/> passes through as its own: a traversal stops at such a row,
+		/// but a reader that needs the row's source (its table, its grouping) finds it there.
+		/// </summary>
+		public static IBuildContext? GetRowSource(IBuildContext context)
+		{
+			return context switch
+			{
+				PassThroughContext passThrough                        => passThrough.Context,
+				SubQueryContext { IsDistinctBoundary: true } distinct => distinct.SubQuery,
+				_                                                     => null,
+			};
+		}
+
 		public static IBuildContext UnwrapProxy(IBuildContext buildContext)
 		{
 			var current = buildContext;

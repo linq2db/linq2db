@@ -1,8 +1,12 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Linq.Expressions;
+using System.Reflection;
 
+using LinqToDB.Expressions;
+using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Expressions;
 using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.SqlQuery;
@@ -37,6 +41,12 @@ namespace LinqToDB.Internal.Linq.Builder
 		public override MappingSchema MappingSchema => SubQuery.MappingSchema;
 
 		public bool IsSelectWrapper { get; set; }
+
+		/// <summary>
+		/// The select list of this subquery defines its rows: a plain DISTINCT. The ON list of a DISTINCT ON defines its
+		/// rows instead, so it is not one.
+		/// </summary>
+		public bool IsDistinctBoundary => SelectQuery.Select is { IsDistinct: true, IsDistinctOn: false };
 
 		public override void SetAlias(string? alias)
 		{
@@ -93,7 +103,43 @@ namespace LinqToDB.Internal.Linq.Builder
 				&& Builder.BuildSqlExpression(SubQuery, corrected) is SqlPlaceholderExpression sqlValue
 				&& QueryHelper.ContainsAggregationOrWindowFunction(sqlValue.Sql))
 			{
+				// Identified as every other computed value of a DISTINCT row, so that a later reader by its member reads
+				// the same column.
+				if (IsDistinctBoundary)
+				{
+					sqlValue = ReadComputedValue(sqlValue, IdentifyComputedValue(sqlValue, path is ContextRefExpression ? SequenceHelper.CreateRef(this) : path));
+				}
+
 				return Builder.UpdateNesting(this, sqlValue);
+			}
+
+			// The list of a DISTINCT defines its rows: an operand pulled up through it becomes one more column and changes
+			// which rows it keeps (#6541). So a value of a DISTINCT row is read from its column, and its identity is the row.
+			// The root of a member chain is the DISTINCT row too: a member of a joined row read from the row's own context
+			// below would be computed there from its operands.
+			if (IsDistinctBoundary && (flags.IsTraverse() || ((flags.IsRoot() || flags.IsMemberRoot()) && path is MemberExpression)))
+			{
+				// A scalar member is a value of the row, not a root: it is answered as its value (its column) below, so that
+				// whatever the caller builds over it is built over the column.
+				if (flags.IsTraverse() || !MappingSchema.IsScalarType(path.Type))
+				{
+					return path;
+				}
+
+				flags = (flags & ~(ProjectFlags.Root | ProjectFlags.MemberRoot)) | ProjectFlags.SQL;
+			}
+
+			// A member of a value of the DISTINCT row (the Length of a listed string, the Year of a listed date) is computed
+			// over the value's column above the DISTINCT. Built below it, it is one more column of the list, which compares
+			// rows by a value the database may tell apart where the list's own value is equal (trailing spaces on SQL Server).
+			if (IsDistinctBoundary && !IsStructuralRequest(flags) && FindRowValue(path) is { } valuePath)
+			{
+				var value = Builder.BuildSqlExpression(this, valuePath);
+
+				if (value is SqlPlaceholderExpression)
+				{
+					return path.Replace(valuePath, value);
+				}
 			}
 
 			var result = Builder.BuildExpression(SubQuery, corrected);
@@ -105,7 +151,15 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (flags.IsForJoinedProjection())
 				result = new RowSetBoundCallMaterializer(this).Visit(result);
 
-			if (flags.IsTraverse() || flags.IsAggregationRoot() || flags.IsTable() || flags.IsAssociationRoot() || flags.IsRoot() || flags.IsSubquery())
+			// A computed value in an answer that carries values becomes its DISTINCT column, unless it reads only values
+			// the list already holds. A plain column is left as it is: its operand is the value itself, and the keyed
+			// eager-load strategy reads it as a member.
+			if (IsDistinctBoundary && !IsStructuralRequest(flags))
+			{
+				result = new ComputedDistinctValueVisitor(this, result, path).Visit(result)!;
+			}
+
+			if (IsStructuralRequest(flags))
 			{
 				return result;
 			}
@@ -117,6 +171,47 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			result = SequenceHelper.CorrectTrackingPath(Builder, result, path);
 
+			// A computed DISTINCT value is identified by its member here, not by its path below: a caller that builds
+			// the value again from the path (a CTE field) then reads the column too. The value of a scalar DISTINCT row
+			// is identified by the row itself, whatever type the caller's reference to the row has (an aggregate reads
+			// the row as a sequence).
+			if (IsDistinctBoundary)
+			{
+				if (result is SqlPlaceholderExpression { TrackingPath: ContextRefExpression } rowValue
+					&& rowValue.Path is not SqlPathExpression
+					&& IsComputedDistinctValue(rowValue.Sql))
+				{
+					result = ReadComputedValue(rowValue, IdentifyComputedValue(rowValue, SequenceHelper.CreateRef(this)));
+				}
+
+				// The members are identified first, so that a placeholder of the same value without a member of its own
+				// (a not-null test) gets the member's path below.
+				result.Visit(this, static (owner, e) =>
+				{
+					if (e is SqlPlaceholderExpression { TrackingPath: MemberExpression trackingPath } placeholder
+						&& placeholder.Path is not SqlPathExpression
+						&& owner.IsComputedDistinctValue(placeholder.Sql))
+					{
+						owner.IdentifyComputedValue(placeholder, trackingPath);
+					}
+				});
+
+				// A placeholder that shares the path of an identified value is the same value: the not-null test of an
+				// outer-joined row reads the value it tests by that path, and a later reader of a value reads its column.
+				if (_computedValuePaths != null)
+				{
+					result = result.Transform(this, static (owner, e) =>
+					{
+						if (e is SqlPlaceholderExpression placeholder && owner._computedValuePaths!.TryGetValue(placeholder.Path, out var valuePath))
+						{
+							return owner.ReadComputedValue(placeholder, valuePath);
+						}
+
+						return e;
+					});
+				}
+			}
+
 			// correct all placeholders, they should target to appropriate SubQuery.SelectQuery
 			//
 			result = Builder.UpdateNesting(this, result);
@@ -127,6 +222,345 @@ namespace LinqToDB.Internal.Linq.Builder
 			result = SequenceHelper.ReplaceContext(result, SubQuery, this);
 
 			return result;
+		}
+
+		// The first scalar member on a member chain over this row, when the chain goes on past it.
+		Expression? FindRowValue(Expression path)
+		{
+			Expression? value = null;
+
+			for (var current = path; current is MemberExpression { Expression: { } inner } member; current = inner)
+			{
+				if (MappingSchema.IsScalarType(member.Type))
+				{
+					value = member;
+				}
+
+				if (inner is ContextRefExpression)
+				{
+					return SequenceHelper.IsSameContext(inner, this) && value != null && !ReferenceEquals(value, path) ? value : null;
+				}
+			}
+
+			return null;
+		}
+
+		static bool IsStructuralRequest(ProjectFlags flags)
+		{
+			return flags.IsTraverse() || flags.IsAggregationRoot() || flags.IsTable() || flags.IsAssociationRoot() || flags.IsRoot() || flags.IsSubquery();
+		}
+
+		bool IsComputedDistinctValue(ISqlExpression sql)
+		{
+			return IsDistinctBoundary && !QueryHelper.IsConstantFast(sql) && !IsPlainValue(sql);
+		}
+
+		// The plain values (fields) the DISTINCT list holds: those it has columns for, and those the answer being built
+		// carries as values of its own. A value inside a lambda of the answer (a detail query) is not one of them.
+		// While the DISTINCT builds its list (no column yet), every plain value it reads is one: the list is the row.
+		HashSet<ISqlExpression>? CollectListedValues(Expression answer)
+		{
+			if (SelectQuery.Select.Columns.Count == 0)
+			{
+				return null;
+			}
+
+			var listed = new HashSet<ISqlExpression>(Utils.ObjectReferenceEqualityComparer<ISqlExpression>.Default);
+
+			foreach (var column in SelectQuery.Select.Columns)
+			{
+				if (QueryHelper.UnwrapNullablity(column.Expression) is SqlColumn source && source.Parent == SubQuery.SelectQuery)
+				{
+					listed.Add(QueryHelper.UnwrapNullablity(source.Expression));
+				}
+			}
+
+			answer.Visit((owner: this, listed), static (ctx, e) =>
+			{
+				if (e is LambdaExpression)
+				{
+					return false;
+				}
+
+				if (e is SqlPlaceholderExpression placeholder)
+				{
+					if (placeholder.SelectQuery == ctx.owner.SubQuery.SelectQuery && ctx.owner.IsPlainValue(placeholder.Sql))
+					{
+						ctx.listed.Add(QueryHelper.UnwrapNullablity(placeholder.Sql));
+					}
+
+					return false;
+				}
+
+				return true;
+			});
+
+			return listed;
+		}
+
+		// A value computed only from plain values that the DISTINCT list holds (the not-null test of an entity it lists)
+		// is a value of the DISTINCT row already: computing it above the DISTINCT adds nothing to the list.
+		bool ReadsOnlyListedValues(ISqlExpression sql, HashSet<ISqlExpression>? listed)
+		{
+			var readsOnlyListed = true;
+
+			sql.VisitParentFirst(e =>
+			{
+				if (e is SqlField or SqlColumn)
+				{
+					// A column computed in a nested query is computed again from its operands above the DISTINCT.
+					readsOnlyListed &= IsPlainValue((ISqlExpression)e) && listed?.Contains((ISqlExpression)e) != false;
+					return false;
+				}
+
+				// A subquery reads more than the values it is correlated by.
+				if (e.ElementType == QueryElementType.SqlQuery)
+				{
+					readsOnlyListed = false;
+				}
+
+				return readsOnlyListed;
+			});
+
+			return readsOnlyListed;
+		}
+
+		// A field, or a column of a query in the FROM of this subquery's source that shows a field as it is. A subquery
+		// expression (a FirstOrDefault, joined as an APPLY until it moves into the select list) computes its value even
+		// when it selects a field: read above the DISTINCT, it is computed again from the values it is correlated by.
+		bool IsPlainValue(ISqlExpression sql)
+		{
+			var current = QueryHelper.UnwrapNullablity(sql);
+
+			if (current is not SqlColumn)
+			{
+				return current is SqlField;
+			}
+
+			var tableSources = QueryHelper.EnumerateAccessibleTableSources(SubQuery.SelectQuery).ToList();
+
+			var sources = new HashSet<ISqlTableSource>(Utils.ObjectReferenceEqualityComparer<ISqlTableSource>.Default) { SubQuery.SelectQuery };
+
+			foreach (var tableSource in tableSources)
+			{
+				if (tableSource.Source is SelectQuery)
+				{
+					sources.Add(tableSource.Source);
+				}
+			}
+
+			foreach (var tableSource in tableSources)
+			{
+				foreach (var join in tableSource.Joins)
+				{
+					if (join.IsSubqueryExpression)
+					{
+						sources.Remove(join.Table.Source);
+					}
+				}
+			}
+
+			while (current is SqlColumn column)
+			{
+				// Each query is left once: a column chain that comes back to a query it has left is not a plain value.
+				if (column.Parent is not { HasSetOperators: false } parent || !sources.Remove(parent))
+				{
+					return false;
+				}
+
+				current = QueryHelper.UnwrapNullablity(column.Expression);
+			}
+
+			return current is SqlField;
+		}
+
+		// The path each computed value of the DISTINCT row is identified by, keyed by the path it is built with below.
+		Dictionary<Expression, Expression>? _computedValuePaths;
+
+		// Every computed value this subquery hands up is identified here. A column is cached by the path of its value, and
+		// two members (or a member and the not-null test of its row) with the same value are built with the same path
+		// below: the first member that identifies the value identifies it for every later reader, so all of them read
+		// the one column, as they do below.
+		Expression IdentifyComputedValue(SqlPlaceholderExpression value, Expression identity)
+		{
+			_computedValuePaths ??= new(ExpressionEqualityComparer.Instance);
+
+			if (!_computedValuePaths.TryGetValue(value.Path, out var valuePath))
+			{
+				valuePath = identity;
+				_computedValuePaths.Add(value.Path, valuePath);
+			}
+
+			return valuePath;
+		}
+
+		// The identity holds from the source of this subquery up. Below it the value keeps the path it is built with,
+		// the path its other readers there use: a member of a joined row read inside another member of the row is
+		// computed once in the joined query.
+		SqlPlaceholderExpression ReadComputedValue(SqlPlaceholderExpression value, Expression valuePath)
+		{
+			if (value.SelectQuery != SubQuery.SelectQuery)
+			{
+				value = Builder.UpdateNesting(SubQuery, value);
+			}
+
+			return value.WithPath(valuePath);
+		}
+
+		// A scalar sub-expression over this subquery's source (it references a context) whose value is computed rather
+		// than a plain column. A query parameter or a lambda of its own (a correlated aggregate) belongs to the value
+		// too: it is translated with it, at the level of the DISTINCT list.
+		bool TryBuildComputedDistinctValue(Expression expression, Expression? memberPath, HashSet<ISqlExpression>? listed, out SqlPlaceholderExpression placeholder)
+		{
+			placeholder = null!;
+
+			if (expression is ContextRefExpression or SqlPlaceholderExpression or LambdaExpression
+				|| !MappingSchema.IsScalarType(expression.Type))
+			{
+				return false;
+			}
+
+			if (expression.Find(static e => e is ContextRefExpression or SqlPlaceholderExpression) == null)
+			{
+				return false;
+			}
+
+			// A dropped trial translation restores the build cache, so the caller does not get SQL for a value it reads as
+			// an expression.
+			using var snapshot = Builder.CreateSnapshot();
+
+			var translated = Builder.BuildSqlExpression(SubQuery, expression);
+
+			// The operands can come back translated one by one around a calculation that is left as it was (a division
+			// by a query parameter): the calculation over the translated operands is translated as a whole then.
+			if (translated is not SqlPlaceholderExpression
+				&& !ReferenceEquals(translated, expression)
+				&& translated.Find(static e => e is ContextRefExpression or SqlErrorExpression) == null
+				&& translated.Find(static e => e is SqlPlaceholderExpression) != null)
+			{
+				translated = Builder.BuildSqlExpression(SubQuery, translated);
+			}
+
+			if (translated is not SqlPlaceholderExpression sqlValue
+				|| !IsComputedDistinctValue(sqlValue.Sql)
+				|| ReadsOnlyListedValues(sqlValue.Sql, listed))
+			{
+				return false;
+			}
+
+			snapshot.Accept();
+
+			// The whole value of a member of the DISTINCT row is identified by that member, as the DISTINCT list
+			// identified it when it was built, so it is read from the column that is already there. A value that has no
+			// member of its own here gets a path anchored at this subquery, so that whoever rebuilds it from the path
+			// reads the column too.
+			placeholder = ReadComputedValue(sqlValue, IdentifyComputedValue(sqlValue, memberPath ?? new SqlPathExpression([SequenceHelper.CreateRef(this), expression], expression.Type)));
+
+			return true;
+		}
+
+		sealed class ComputedDistinctValueVisitor : ExpressionVisitorBase
+		{
+			readonly SubQueryContext                    _owner;
+			readonly HashSet<ISqlExpression>?           _listed;
+			readonly Dictionary<Expression, Expression> _memberPaths = new(Utils.ObjectReferenceEqualityComparer<Expression>.Default);
+
+			public ComputedDistinctValueVisitor(SubQueryContext owner, Expression answer, Expression path)
+			{
+				_owner  = owner;
+				_listed = owner.CollectListedValues(answer);
+
+				if (path.UnwrapConvert() is ContextRefExpression or MemberExpression)
+				{
+					CollectMemberPaths(answer, path);
+				}
+			}
+
+			// Which parts of the answer are the whole value of a member of the DISTINCT row, and the path of that member.
+			void CollectMemberPaths(Expression node, Expression path)
+			{
+				_memberPaths[node] = path;
+
+				switch (node)
+				{
+					case SqlGenericConstructorExpression generic:
+					{
+						foreach (var assignment in generic.Assignments)
+						{
+							if (assignment.MemberInfo.DeclaringType?.IsAssignableFrom(path.Type) != false)
+							{
+								CollectMemberPaths(assignment.Expression, SequenceHelper.MemberPath(path, assignment.MemberInfo));
+							}
+						}
+
+						foreach (var parameter in generic.Parameters)
+						{
+							if (parameter.MemberInfo is PropertyInfo or FieldInfo && parameter.MemberInfo.DeclaringType?.IsAssignableFrom(path.Type) != false)
+							{
+								CollectMemberPaths(parameter.Expression, SequenceHelper.MemberPath(path, parameter.MemberInfo));
+							}
+						}
+
+						break;
+					}
+
+					case NewExpression { Members: { } members } newExpression:
+					{
+						for (var i = 0; i < members.Count; i++)
+						{
+							if (members[i] is PropertyInfo or FieldInfo && members[i].DeclaringType?.IsAssignableFrom(path.Type) != false)
+							{
+								CollectMemberPaths(newExpression.Arguments[i], SequenceHelper.MemberPath(path, members[i]));
+							}
+						}
+
+						break;
+					}
+
+					case MemberInitExpression memberInit:
+					{
+						CollectMemberPaths(memberInit.NewExpression, path);
+
+						foreach (var binding in memberInit.Bindings)
+						{
+							if (binding is MemberAssignment assignment && assignment.Member.DeclaringType?.IsAssignableFrom(path.Type) != false)
+							{
+								CollectMemberPaths(assignment.Expression, SequenceHelper.MemberPath(path, assignment.Member));
+							}
+						}
+
+						break;
+					}
+				}
+			}
+
+			// The not-null tests of an outer-joined row say whether there is a row, they are not one of its values: a trial
+			// translation of one adds a marker column to the source, and the marker would become one more DISTINCT column.
+			public override Expression VisitSqlDefaultIfEmptyExpression(SqlDefaultIfEmptyExpression node)
+			{
+				return node.Update(Visit(node.InnerExpression)!, node.NotNullExpressions);
+			}
+
+			// A detail query is built as a query of its own, not as a value of this row.
+			internal override Expression VisitSqlEagerLoadExpression(SqlEagerLoadExpression node)
+			{
+				return node;
+			}
+
+			public override Expression? Visit(Expression? node)
+			{
+				if (node != null)
+				{
+					_memberPaths.TryGetValue(node, out var memberPath);
+
+					if (_owner.TryBuildComputedDistinctValue(node, memberPath, _listed, out var placeholder))
+					{
+						return placeholder;
+					}
+				}
+
+				return base.Visit(node);
+			}
 		}
 
 		// Walks an extracted projection innermost call first. A call whose SQL holds a window function or an aggregate
