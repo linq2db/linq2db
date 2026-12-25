@@ -2,6 +2,7 @@
 using System.Linq;
 
 using LinqToDB;
+using LinqToDB.Internal.Common;
 
 using NUnit.Framework;
 
@@ -88,7 +89,7 @@ namespace Tests.xUpdate
 					.OnTargetKey()
 					.InsertWhenNotMatched()
 					.Merge(),
-				Throws.TypeOf<LinqToDBException>().With.Message.Contains("cannot hold null records"));
+				Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(ErrorHelper.Error_EnumerableSource_NullRecord));
 		}
 	}
 }
