@@ -443,14 +443,19 @@ namespace Tests.Linq
 				.Single()
 				.ShouldBe(value + ts);
 
-			var compiled = CompiledQuery.Compile((IDataContext ctx, TimeSpan amount) => ctx.GetTable<ShiftedOffsetRow>().Select(r => r.Value - amount));
+			var compiled = CompiledQuery.Compile((IDataContext ctx, TimeSpan amount) =>
+				ctx
+					.GetTable<ShiftedOffsetRow>()
+					.Select(r => r.Value - amount));
 
 			compiled(db, ts)
 				.Single()
 				.ShouldBe(value - ts);
 
+			var filtered = tb.Where(r => r.Value + ts > value);
+
 			Assert.That(
-				() => tb.Where(r => r.Value + ts > value).ToList(),
+				() => filtered.ToList(),
 				Throws.TypeOf<LinqToDBException>());
 		}
 
