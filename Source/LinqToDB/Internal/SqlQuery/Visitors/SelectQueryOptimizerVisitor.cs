@@ -2932,6 +2932,12 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 				{
 					return false;
 				}
+
+				// An aggregate of the HAVING counts the rows the modifier leaves.
+				if (parentQuery.HasHaving && QueryHelper.ContainsAggregationOrWindowFunction(parentQuery.Having))
+				{
+					return false;
+				}
 			}
 
 			if (subQuery.Select.HasModifier || subQuery.HasWhere)

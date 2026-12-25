@@ -2233,6 +2233,53 @@ namespace Tests.Linq
 			selects.ShouldBe(3, sql);
 		}
 
+		// A distinct entity is still compared by its key.
+		[Test]
+		public void DistinctEntityComparedByKey([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			// In memory the entities are compared by reference, so the expected rows are joined by the key.
+			AreEqual(
+				from pt in Patient
+				join pr in Person on pt.PersonID equals pr.ID
+				select new { pt.PersonID, pr.FirstName },
+				from pt in db.Patient
+				join pr in db.Person.Distinct() on pt.Person equals pr
+				select new { pt.PersonID, pr.FirstName });
+
+			AreEqual(
+				Patient
+					.Where(pt => Person.Any(pr => pr.ID == pt.PersonID))
+					.Select(pt => new { pt.PersonID, pt.Diagnosis }),
+				db.Patient
+					.Where(pt => db.Person.Distinct().Contains(pt.Person))
+					.Select(pt => new { pt.PersonID, pt.Diagnosis }));
+		}
+
+		// The groups count the distinct rows, not the rows the DISTINCT was taken from.
+		[Test]
+		public void DistinctThenGroupByWithHaving([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AssertQuery(
+				db.Child
+					.Select(c => c.ParentID)
+					.Distinct()
+					.GroupBy(x => x)
+					.Where(g => g.Count() == 1)
+					.Select(g => g.Key));
+
+			AssertQuery(
+				db.Child
+					.Select(c => new { c.ParentID, N = c.ParentID + 1 })
+					.Distinct()
+					.GroupBy(x => x.ParentID)
+					.Where(g => g.Count() == 1)
+					.Select(g => g.Key));
+		}
+
 		// A wrapper that only passes a part of the row on is read through.
 		[Test]
 		public void DistinctOfWrappedRowParts([DataSources] string context)
@@ -2828,7 +2875,9 @@ namespace Tests.Linq
 
 			var leftJoined =
 				from c in db.Child
-				from p in db.Parent.Where(p => p.ParentID == c.ParentID).DefaultIfEmpty()
+				from p in db.Parent
+					.Where(p => p.ParentID == c.ParentID)
+					.DefaultIfEmpty()
 				select new { c.ParentID, ID = (int?)p.ParentID };
 
 			leftJoined
@@ -2848,7 +2897,9 @@ namespace Tests.Linq
 			// Whether the join finds a row is decided here by a column the DISTINCT does not select.
 			var filtered =
 				from c in db.Child
-				from p in db.Parent.Where(p => p.ParentID == c.ParentID && c.ChildID > p.ParentID + 10).DefaultIfEmpty()
+				from p in db.Parent
+					.Where(p => p.ParentID == c.ParentID && c.ChildID > p.ParentID + 10)
+					.DefaultIfEmpty()
 				select new { c.ParentID, ID = (int?)p.ParentID };
 
 			filtered
@@ -2857,7 +2908,9 @@ namespace Tests.Linq
 				.ShouldBe(
 					(
 						from c in Child
-						from p in Parent.Where(p => p.ParentID == c.ParentID && c.ChildID > p.ParentID + 10).DefaultIfEmpty()
+						from p in Parent
+							.Where(p => p.ParentID == c.ParentID && c.ChildID > p.ParentID + 10)
+							.DefaultIfEmpty()
 						select new { c.ParentID, ID = p == null ? (int?)null : p.ParentID }
 					)
 					.Distinct()

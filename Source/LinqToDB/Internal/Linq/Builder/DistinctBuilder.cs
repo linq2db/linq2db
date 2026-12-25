@@ -1,4 +1,5 @@
-﻿using System.Collections;
+﻿using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
@@ -747,8 +748,9 @@ namespace LinqToDB.Internal.Linq.Builder
 				if (flags.IsSql() || flags.IsExpression())
 				{
 					// The columns of the row are built already. Built again from the path, a sub-query of the row would be
-					// another sub-query, and another DISTINCT column.
-					var row = flags.IsSql() && _projection?.Type == path.Type && SequenceHelper.IsSameContext(path, this)
+					// another sub-query, and another DISTINCT column. The key of an entity is not the built row, it is
+					// read from the path.
+					var row = flags.IsSql() && _projection?.Type == path.Type && SequenceHelper.IsSameContext(path, this) && !(flags.IsKeys() && HasPrimaryKey(path.Type))
 						? _projection
 						: corrected;
 
@@ -761,6 +763,11 @@ namespace LinqToDB.Internal.Linq.Builder
 				}
 
 				return result;
+			}
+
+			bool HasPrimaryKey(Type type)
+			{
+				return Builder.MappingSchema.GetEntityDescriptor(type).Columns.Any(c => c.IsPrimaryKey);
 			}
 
 			bool IsLoadedEntity(Expression path)
