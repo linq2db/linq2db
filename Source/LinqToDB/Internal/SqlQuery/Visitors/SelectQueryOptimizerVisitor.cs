@@ -2457,6 +2457,13 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 				return true;
 			}
 
+			// A window function never moves into ORDER BY, on any provider: it stays a column of the subquery.
+			if (!forMovingToColumn
+				&& parentQuery.OrderBy.AnyElement(e => e is SqlColumn column && column.Parent == subQuery && QueryHelper.ContainsWindowFunction(column.Expression)))
+			{
+				return false;
+			}
+
 			if (!_providerFlags.IsOrderBySubQuerySupported)
 			{
 				if (parentQuery.OrderBy.AnyElement(oi =>
