@@ -3306,6 +3306,31 @@ namespace Tests.Linq
 				.Count());
 		}
 
+		// The rows of each parent are limited after the DISTINCT.
+		[Test]
+		public void CorrelatedDistinctThenTake([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AssertQuery(
+				from p in db.Parent
+				from x in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Select(c => c.ParentID)
+					.Distinct()
+					.Take(2)
+				select new { p.ParentID, X = x });
+
+			AssertQuery(
+				from p in db.Parent
+				from x in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Select(c => new { c.ParentID, N = c.ParentID + 1 })
+					.Distinct()
+					.Take(2)
+				select new { p.ParentID, X = x.ParentID });
+		}
+
 		// Counted on the client, the rows would be numbered after the DISTINCT.
 		[Test]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllNativeAccess, ProviderName.Firebird25, TestProvName.AllMySql57, ProviderName.SqlCe, TestProvName.AllSybase, ErrorMessage = ErrorHelper.Error_RowNumber)]
