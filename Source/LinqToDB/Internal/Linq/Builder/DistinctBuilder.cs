@@ -200,7 +200,7 @@ namespace LinqToDB.Internal.Linq.Builder
 					return FindOutsideRow(expression, rowColumns, collect);
 
 				// A collection constructed from a loaded one is another object for each row, as the loaded one is.
-				case NewExpression { Arguments: [var loaded] } when typeof(IEnumerable).IsAssignableFrom(expression.Type) && IsLoadedCollection(loaded):
+				case NewExpression constructed when GetCollectionSource(constructed) is { } loaded && IsLoadedCollection(loaded):
 					return WalkRow(builder, loaded, rowColumns, collect);
 
 				case NewExpression or MemberInitExpression when builder.ParseGenericConstructor(expression, ProjectFlags.SQL, null) is SqlGenericConstructorExpression parsed:
@@ -487,16 +487,30 @@ namespace LinqToDB.Internal.Linq.Builder
 			return call.Method.DeclaringType == typeof(Enumerable) && call.Arguments.Count > 0 ? call.Arguments[0] : null;
 		}
 
-		// An eager load or a group, standing as its keys, under any conversions and such methods.
+		// The collection that a constructor makes another collection from. A string is compared by its characters, so it is
+		// not such a collection.
+		static Expression? GetCollectionSource(NewExpression constructed)
+		{
+			return constructed is { Arguments: [var source] } && IsCollection(constructed.Type)
+				? source
+				: null;
+		}
+
+		static bool IsCollection(Type type) => type != typeof(string) && typeof(IEnumerable).IsAssignableFrom(type);
+
+		// An eager load or a group, standing as its keys, under any conversions and such methods and constructors.
 		static bool IsLoadedCollection(Expression expression)
 		{
 			return expression switch
 			{
 				SqlAdjustTypeExpression { Expression: NewArrayExpression }                                        => true,
+				SqlGenericConstructorExpression { ConstructType: SqlGenericConstructorExpression.CreateType.New, Parameters: [var parameter], Assignments.Count: 0 }
+					when IsCollection(expression.Type)                                                            => IsLoadedCollection(parameter.Expression),
 				SqlAdjustTypeExpression or SqlGenericConstructorExpression                                        => typeof(IGrouping<,>).IsSameOrParentOf(expression.Type),
 				UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.TypeAs, Method: null } unary => IsLoadedCollection(unary.Operand),
 				MarkerExpression marker                                                                           => IsLoadedCollection(marker.InnerExpression),
 				MethodCallExpression call                                                                         => GetCollectionSource(call) is { } source && IsLoadedCollection(source),
+				NewExpression constructed                                                                         => GetCollectionSource(constructed) is { } source && IsLoadedCollection(source),
 				_                                                                                                 => false,
 			};
 		}

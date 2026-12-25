@@ -2677,6 +2677,39 @@ namespace Tests.Linq
 				.ShouldBe(Child.Count());
 		}
 
+		// So is a collection that a method makes from the constructed one.
+		[Test]
+		public void DistinctOfCollectionMadeFromConstructedOne([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			db.Parent
+				.Select(p => new { p.Value1, Kids = new HashSet<int>(p.Children.Select(c => c.ChildID)).ToArray() })
+				.Distinct()
+				.ToList()
+				.Sum(r => r.Kids.Length)
+				.ShouldBe(Child.Count());
+
+			db.Parent
+				.Select(p => new { p.Value1, Kids = new List<int>(p.Children.Select(c => c.ChildID)).AsReadOnly() })
+				.Distinct()
+				.ToList()
+				.Sum(r => r.Kids.Count)
+				.ShouldBe(Child.Count());
+		}
+
+		// A string is compared by its characters, so one built from a loaded collection is a value of the client.
+		[Test]
+		public void DistinctOfStringConstructedFromLoadedCollection([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AssertNotConverted(() => db.Parent
+				.Select(p => new { p.Value1, S = new string(p.Children.Where(c => c.ChildID > 1000).Select(c => 'x').ToArray()) })
+				.Distinct()
+				.ToList());
+		}
+
 		// A method of the loaded list, or a conversion of it, makes such a collection as a method of Enumerable does.
 		[Test]
 		public void DistinctOfCollectionsMadeByListMethodOrCast([DataSources] string context)
