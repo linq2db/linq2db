@@ -2068,6 +2068,39 @@ namespace LinqToDB.Internal.SqlQuery
 			return type.IsNullableOrReferenceType || type is INullable;
 		}
 
+		/// <summary>
+		/// A statement rendered without parameter values takes a query parameter whose type is not nullable as never
+		/// <see langword="null"/>. A conversion can still send <see langword="null"/> for such a value (an enum member
+		/// mapped to <see langword="null"/>, a value converter or mapping-schema conversion that returns
+		/// <see langword="null"/>), and then the render must use this run's values, or a comparison keeps <c>= @p</c>
+		/// where <c>IS NULL</c> is needed.
+		/// </summary>
+		internal static bool IsNullForNonNullableType(SqlParameter parameter, IReadOnlyParameterValues parameterValues)
+		{
+			if (!parameter.IsQueryParameter || TypeCanBeNull(parameter.Type.SystemType))
+				return false;
+
+			object? value;
+
+			if (parameterValues.TryGetValue(parameter, out var parameterValue))
+				value = parameterValue.ProviderValue;
+			else if (parameter.AccessorId == null)
+				value = parameter.Value;
+			else
+				return false;
+
+			return value is null or DBNull;
+		}
+
+		/// <inheritdoc cref="IsNullForNonNullableType(SqlParameter, IReadOnlyParameterValues)"/>
+		internal static bool HasNullForNonNullableType(SqlStatement statement, IReadOnlyParameterValues? parameterValues)
+		{
+			if (parameterValues == null)
+				return false;
+
+			return statement.Find(parameterValues, static (values, e) => e is SqlParameter parameter && IsNullForNonNullableType(parameter, values)) != null;
+		}
+
 		public static bool CalcCanBeNull(Type? type, bool? canBeNull, ParametersNullabilityType isNullable, IEnumerable<bool> nullInfo)
 		{
 			if (canBeNull != null)

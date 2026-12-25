@@ -2063,7 +2063,7 @@ namespace Tests.Linq
 
 		// A value of a non-nullable type can still be stored as NULL: an enum member mapped to null, or a struct
 		// whose converter returns null. A comparison with such a value must become IS NULL / IS NOT NULL when the
-		// value maps to NULL, so the command cannot be rendered once without the values and reused. Each query
+		// value maps to NULL, so a run with it cannot reuse a command rendered without the values. Each query
 		// runs first with a value that is not NULL and then with NULL, and the other way round.
 		[Test]
 		public void ValueMappedToNull([DataSources] string context, [Values] bool parameterizeTakeSkip, [Values] bool nullFirst)
@@ -2183,6 +2183,225 @@ namespace Tests.Linq
 					.First()
 					.ShouldBe(otherId);
 			}
+		}
+
+		enum ConvertedKind
+		{
+			None,
+			A,
+		}
+
+		[Table]
+		sealed class ConvertedRow
+		{
+			[PrimaryKey]                                                         public int           Id   { get; set; }
+			[Column(DataType = DataType.VarChar, Length = 10, CanBeNull = true)] public NullMappedCode Code { get; set; }
+			[Column(DataType = DataType.VarChar, Length = 10, CanBeNull = true)] public ConvertedKind  Kind { get; set; }
+
+			[Association(ThisKey = nameof(Id), OtherKey = nameof(Id))]
+			public List<ConvertedRow> Same { get; set; } = null!;
+		}
+
+		// Conversions that send NULL for a value of a type that is not nullable, registered in the mapping schema only.
+		static MappingSchema CreateConversionToNullSchema()
+		{
+			var ms = new MappingSchema();
+
+			ms.SetConvertExpression<NullMappedCode, string?>(c => c.Value);
+			ms.SetConvertExpression<NullMappedCode, DataParameter>(c => new DataParameter { Value = c.Value, DataType = DataType.VarChar });
+			ms.SetConvertExpression<string?, NullMappedCode>(s => new NullMappedCode(s));
+
+			ms.SetConvertExpression<ConvertedKind, string?>(k => k == ConvertedKind.None ? null : "A");
+			ms.SetConvertExpression<ConvertedKind, DataParameter>(k => new DataParameter { Value = k == ConvertedKind.None ? null : "A", DataType = DataType.VarChar });
+			ms.SetConvertExpression<string?, ConvertedKind>(s => s == null ? ConvertedKind.None : ConvertedKind.A);
+
+			return ms;
+		}
+
+		// The same as ValueMappedToNull for values that only a mapping-schema conversion sends as NULL, with no other
+		// sign that they can be NULL. A run with such a value must not reuse a command rendered without the values,
+		// including the commands of an eager load.
+		[Test]
+		public void ConversionToNull([DataSources] string context, [Values] bool nullFirst)
+		{
+			using var db    = GetDataContext(context, CreateConversionToNullSchema());
+			using var table = db.CreateLocalTable(new ConvertedRow[]
+			{
+				new() { Id = 1, Code = new NullMappedCode("A"), Kind = ConvertedKind.A    },
+				new() { Id = 2, Code = default,                 Kind = ConvertedKind.None },
+			});
+
+			var isNull = nullFirst ? new[] { true, false } : new[] { false, true };
+
+			foreach (var n in isNull)
+			{
+				var id      = n ? 2 : 1;
+				var otherId = 3 - id;
+				var code    = n ? default : new NullMappedCode("A");
+				var kind    = n ? ConvertedKind.None : ConvertedKind.A;
+
+				var byCode = table
+					.Where(r => r.Code == code)
+					.Select(r => r.Id);
+
+				var byKind = table
+					.Where(r => r.Kind == kind)
+					.Select(r => r.Id);
+
+				byCode
+					.First()
+					.ShouldBe(id);
+
+				byCode
+					.Single()
+					.ShouldBe(id);
+
+				byCode
+					.ToArray()
+					.ShouldBe(new[] { id });
+
+				byCode
+					.Count()
+					.ShouldBe(1);
+
+				table
+					.Where(r => r.Code != code)
+					.Select(r => r.Id)
+					.First()
+					.ShouldBe(otherId);
+
+				byKind
+					.First()
+					.ShouldBe(id);
+
+				byKind
+					.ToArray()
+					.ShouldBe(new[] { id });
+
+				var loaded = table
+					.LoadWith(r => r.Same)
+					.Where(r => r.Kind == kind)
+					.First();
+
+				loaded.Id.ShouldBe(id);
+
+				loaded.Same
+					.Select(r => r.Id)
+					.ShouldBe(new[] { id });
+			}
+		}
+
+		// A query over a column whose value can be NULL renders its command once, like any other: a run that sends
+		// NULL is rendered with its values, and the next run reuses the cached command again.
+		[Test, QueryCacheTest]
+		public void ValueMappedToNullKeepsCachedCommand([DataSources(false)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new NullMappedRow[]
+			{
+				new() { Id = 1, Kind = NullMappedKind.A,    Code = new NullMappedCode("A") },
+				new() { Id = 2, Kind = NullMappedKind.None, Code = default                 },
+			});
+
+			var kind = NullMappedKind.A;
+			var code = new NullMappedCode("A");
+
+			var byKind = table
+				.Where(r => r.Kind == kind)
+				.Select(r => r.Id);
+
+			var byCode = table
+				.Where(r => r.Code == code)
+				.Select(r => r.Id);
+
+			ShouldReuseCommand(byKind, q => q.First(), r => r.ShouldBe(1));
+			ShouldReuseCommand(byCode, q => q.First(), r => r.ShouldBe(1));
+			ShouldReuseCommand(byCode, r => r.ShouldBe(new[] { 1 }));
+
+			kind = NullMappedKind.None;
+			code = default;
+
+			byKind
+				.First()
+				.ShouldBe(2);
+
+			byCode
+				.First()
+				.ShouldBe(2);
+
+			byCode
+				.ToArray()
+				.ShouldBe(new[] { 2 });
+
+			kind = NullMappedKind.A;
+			code = new NullMappedCode("A");
+
+			var renders = GetRenderCount();
+
+			byKind
+				.First()
+				.ShouldBe(1);
+
+			byCode
+				.First()
+				.ShouldBe(1);
+
+			byCode
+				.ToArray()
+				.ShouldBe(new[] { 1 });
+
+			GetRenderCount()
+				.ShouldBe(renders, "a run with a value that is not NULL rendered the command again");
+		}
+
+		[Table]
+		sealed class BinaryRow
+		{
+			[PrimaryKey]          public int                      Id     { get; set; }
+			[Column(Length = 10)] public System.Data.Linq.Binary? Binary { get; set; }
+		}
+
+		// YDB has no literal for a Binary constant and sends it as a parameter. The parameter holds a value, so a
+		// comparison with it needs no NULL check, whether the command is cached or rendered per execution.
+		[Test]
+		public void BinaryConstantComparisonSql([IncludeDataSources(TestProvName.AllYdb)] string context, [Values] bool inlineParameters)
+		{
+			using var db    = GetDataConnection(context);
+			using var table = db.CreateLocalTable(new[] { new BinaryRow { Id = 1, Binary = new System.Data.Linq.Binary(new byte[] { 4, 5 }) } });
+
+			db.InlineParameters = inlineParameters;
+
+			table
+				.Where(r => r.Binary == new System.Data.Linq.Binary(new byte[] { 4, 5 }))
+				.Single()
+				.Id
+				.ShouldBe(1);
+
+			db.LastQuery!.ShouldNotContain("IS NULL");
+
+			table
+				.Where(r => r.Binary == new System.Data.Linq.Binary(new byte[] { 4, 5 }))
+				.First()
+				.Id
+				.ShouldBe(1);
+
+			db.LastQuery!.ShouldNotContain("IS NULL");
+
+			table
+				.Where(r => r.Binary == new System.Data.Linq.Binary(new byte[] { 4, 5 }))
+				.ToArray()
+				.Length
+				.ShouldBe(1);
+
+			db.LastQuery!.ShouldNotContain("IS NULL");
+
+			table
+				.Where(r => r.Binary != new System.Data.Linq.Binary(new byte[] { 9 }))
+				.First()
+				.Id
+				.ShouldBe(1);
+
+			db.LastQuery!.ShouldNotContain("$value IS NULL");
 		}
 
 		[AttributeUsage(AttributeTargets.Parameter)]

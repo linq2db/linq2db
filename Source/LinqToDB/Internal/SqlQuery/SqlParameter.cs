@@ -32,13 +32,6 @@ namespace LinqToDB.Internal.SqlQuery
 		public   bool       IsQueryParameter { get; set; }
 		public   int?       AccessorId       { get; internal set; }
 
-		/// <summary>
-		/// The value sent to the database can be <see langword="null"/> although <see cref="Type"/> is not nullable:
-		/// an enum member mapped to <see langword="null"/>, a type registered as nullable in the mapping schema,
-		/// or a value converter whose provider type is nullable.
-		/// </summary>
-		internal bool       ValueCanBeNull   { get; init; }
-
 		public object? Value { get; }
 
 		public object? CorrectParameterValue(object? rawValue)
@@ -58,7 +51,6 @@ namespace LinqToDB.Internal.SqlQuery
 			{
 				IsQueryParameter = isQueryParameter,
 				AccessorId       = AccessorId,
-				ValueCanBeNull   = ValueCanBeNull,
 				_valueConverter  = _valueConverter,
 			};
 		}
@@ -109,9 +101,7 @@ namespace LinqToDB.Internal.SqlQuery
 		public override Type SystemType => Type.SystemType;
 
 		public override bool CanBeNullable(NullabilityContext nullability)
-		{
-			return ValueCanBeNull || QueryHelper.TypeCanBeNull(Type.SystemType);
-		}
+			=> QueryHelper.TypeCanBeNull(Type.SystemType);
 
 		public override bool Equals(ISqlExpression other, Func<ISqlExpression, ISqlExpression, bool> comparer)
 		{

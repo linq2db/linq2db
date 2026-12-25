@@ -124,6 +124,14 @@ namespace LinqToDB.Internal.SqlQuery
 
 					if (context.ParameterValues == null)
 					{
+						// A parameter without an accessor (a constant the provider has no literal for) sends the value it
+						// holds on every execution, so a render without values can use it, as a render with values does.
+						if (sqlParameter.AccessorId == null)
+						{
+							result = sqlParameter.Value;
+							return true;
+						}
+
 						return false;
 					}
 

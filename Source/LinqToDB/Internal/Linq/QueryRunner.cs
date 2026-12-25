@@ -1012,13 +1012,10 @@ namespace LinqToDB.Internal.Linq
 			// for a combined group.
 			(ExecutionStep[] Steps, SqlCommandGroup[] Groups, CombinedCommand?[] CommandByGroup) BuildPlan(DataConnection dataConnection, SqlCommandExecutionContext context)
 			{
-				// Held on the same object DataConnection.QueryRunner.GetCommand locks, and for the same reason: that
-				// monitor is what licenses GetCommand's Modify-mode (in-place mutating) visitors over
-				// QueryInfo.Statement. This path renders that same shared statement, so without the lock it is a
-				// traversal racing those mutations. GetCommand takes the lock on every execution, not only cold ones,
-				// so this adds no serialization that concurrent executions of one query did not already have. It also
-				// makes the EagerCommandCache read/render/publish sequence atomic, so two cold executions cannot both
-				// render and both publish.
+				// Held on the same object DataConnection.QueryRunner.GetCommand locks. GetCommand takes the lock on every
+				// execution, not only cold ones, so this adds no serialization that concurrent executions of one query did
+				// not already have. It makes the EagerCommandCache read/render/publish sequence atomic, so two cold
+				// executions cannot both render and both publish.
 				lock (_query.QueryInfo)
 				{
 					// The children's statements are read here too, and GetCommand prepares each of them in place under its own
@@ -1030,7 +1027,12 @@ namespace LinqToDB.Internal.Linq
 					var values         = CollectParameterValues(context);
 
 					// A cache built for the OTHER backend is unusable (batch and concat shapes are not interchangeable).
-					var cache = _query.QueryInfo.EagerCommandCache is { } c && c.WasBatch == useBatch ? c : null;
+					var cached = _query.QueryInfo.EagerCommandCache is { } c && c.WasBatch == useBatch ? c : null;
+
+					// The cached templates were rendered without values; a run that sends NULL for a parameter of a type that
+					// is not nullable renders with its values and leaves the cache as it is.
+					var bypassCache = cached != null && ScenarioCommandRenderer.HasNullForNonNullableType(cached.Commands, values);
+					var cache       = bypassCache ? null : cached;
 
 					// The render / split / bind machinery is CombinedReaderBatch's; what stays here is eager-specific — the
 					// self-executing preambles, the group ordering they impose, and the terminal main query.
@@ -1047,7 +1049,7 @@ namespace LinqToDB.Internal.Linq
 					for (var i = 0; i < commands.Count; i++)
 						commandByGroup[_nonCombinableIndexes.Length + i] = commands[i];
 
-					if (templates != null)
+					if (templates != null && !bypassCache)
 						_query.QueryInfo.EagerCommandCache = new PreparedScenario(steps, groups, templates, useBatch);
 
 					return (steps, groups, commandByGroup);

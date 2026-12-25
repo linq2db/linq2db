@@ -146,7 +146,7 @@ namespace LinqToDB.Internal.SqlProvider
 		/// cached. Finer than an all-or-nothing check — a stable main query is cached while a <c>Contains</c>-filtered
 		/// (<c>LIKE</c>) detail re-renders. Indexed by position in the participant list, not by context slot.
 		/// </summary>
-		bool[] ComputeVolatility()
+		bool[] ComputeVolatility(SqlParameterValues values)
 		{
 			var options      = dataConnection.Options;
 			var sqlOptimizer = dataConnection.DataProvider.GetSqlOptimizer(options);
@@ -157,7 +157,8 @@ namespace LinqToDB.Internal.SqlProvider
 				var statement = steps[i].Statement;
 
 				result[i] = statement.IsParameterDependent
-					|| sqlOptimizer.IsParameterDependent(NullabilityContext.NonQuery, dataConnection.MappingSchema, statement, options);
+					|| sqlOptimizer.IsParameterDependent(NullabilityContext.NonQuery, dataConnection.MappingSchema, statement, options)
+					|| QueryHelper.HasNullForNonNullableType(statement, values);
 			}
 
 			return result;
@@ -171,7 +172,7 @@ namespace LinqToDB.Internal.SqlProvider
 		/// </summary>
 		List<CombinedCommand> RenderCold(SqlParameterValues values, bool useBatch, out PreparedCommand[]? templatesToCache)
 		{
-			var volatility  = ComputeVolatility();
+			var volatility  = ComputeVolatility(values);
 			var anyVolatile = false;
 
 			foreach (var v in volatility)

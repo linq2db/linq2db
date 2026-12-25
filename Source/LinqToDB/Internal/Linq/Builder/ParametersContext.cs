@@ -179,7 +179,6 @@ namespace LinqToDB.Internal.Linq.Builder
 			{
 				AccessorId       = finalParameterId,
 				IsQueryParameter = !(context != null ? context.Builder.GetTranslationModifier().InlineParameters : DataContext.InlineParameters),
-				ValueCanBeNull   = entry.ValueCanBeNull,
 			};
 
 			_parametersById[finalParameterId] = sqlParameter;
@@ -393,26 +392,9 @@ namespace LinqToDB.Internal.Linq.Builder
 				paramExpression,
 				isParameterList ? null : providerValueGetter,
 				isParameterList ? providerValueGetter : null,
-				dbDataTypeExpression,
-				!isParameterList && ValueCanBeNull(mappingSchema, paramType, columnDescriptor));
+				dbDataTypeExpression);
 
 			return parameterCacheEntry;
-		}
-
-		// Whether a value of a type that is not nullable can still reach the database as NULL. The statement is
-		// rendered once without the values only when no parameter can be NULL, because a NULL value turns a
-		// comparison into IS NULL.
-		static bool ValueCanBeNull(MappingSchema mappingSchema, Type paramType, ColumnDescriptor? columnDescriptor)
-		{
-			if (paramType.IsNullableOrReferenceType)
-				return false;
-
-			// an enum member mapped to null, or a type registered with MappingSchema.SetCanBeNull
-			if (mappingSchema.GetCanBeNull(paramType))
-				return true;
-
-			// a value converter of the column the value is compared with or assigned to
-			return columnDescriptor?.ValueConverter?.ToProviderExpression.Body.Type.IsNullableOrReferenceType == true;
 		}
 
 		static LambdaExpression? GenerateConvertFromObject(MappingSchema mappingSchema, Type toType)
