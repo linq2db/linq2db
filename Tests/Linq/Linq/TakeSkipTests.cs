@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -1524,8 +1524,9 @@ namespace Tests.Linq
 #endif
 		}
 
-		// Runs the query twice and checks that the second execution reuses the command built by the first.
-		static void ShouldReuseCommand<T, TResult>(IQueryable<T> query, Expression<Func<IQueryable<T>, TResult>> execute, Action<TResult> check)
+		// Runs the query twice and checks that the second execution reuses the command built by the first. With reuses
+		// false, for a provider that renders the query on every execution, it checks the rows of both executions only.
+		static void ShouldReuseCommand<T, TResult>(IQueryable<T> query, Expression<Func<IQueryable<T>, TResult>> execute, Action<TResult> check, bool reuses = true)
 		{
 			var run = execute.Compile();
 
@@ -1535,12 +1536,16 @@ namespace Tests.Linq
 
 			check(run(query));
 
-			GetRenderCount()
-				.ShouldBe(renders, "the second execution rendered the command text again");
+			if (reuses)
+			{
+				GetRenderCount()
+					.ShouldBe(renders, "the second execution rendered the command text again");
+			}
 		}
 
-		// Runs the query twice and checks that the second execution reuses the command built by the first.
-		static void ShouldReuseCommand<T>(IQueryable<T> query, Action<T[]> check)
+		// Runs the query twice and checks that the second execution reuses the command built by the first. With reuses
+		// false, for a provider that renders the query on every execution, it checks the rows of both executions only.
+		static void ShouldReuseCommand<T>(IQueryable<T> query, Action<T[]> check, bool reuses = true)
 		{
 			check(query.ToArray());
 
@@ -1548,8 +1553,11 @@ namespace Tests.Linq
 
 			check(query.ToArray());
 
-			GetRenderCount()
-				.ShouldBe(renders, "the second execution rendered the command text again");
+			if (reuses)
+			{
+				GetRenderCount()
+					.ShouldBe(renders, "the second execution rendered the command text again");
+			}
 		}
 
 		// A TAKE/SKIP taken from a variable must render its current value on every execution, whether it is
@@ -2303,7 +2311,7 @@ namespace Tests.Linq
 		}
 
 		// Providers that render a comparison of text with a value on every execution, so a query that compares a column of
-		// NullMappedRow or ConvertedRow never reuses its command there. ClickHouse writes the value into the SQL text instead
+		// NullMappedRow or ConvertedRow never reuses its command there: the tests below check only the rows on them. ClickHouse writes the value into the SQL text instead
 		// of sending a parameter. Oracle reads an empty string as NULL, so a comparison of text with a parameter depends on
 		// the parameter's value.
 		const string TextComparisonRendersPerRun = TestProvName.AllClickHouse + "," + TestProvName.AllOracle;
@@ -2313,7 +2321,7 @@ namespace Tests.Linq
 		// none of them, whether it is the first run or one after the commands are cached. The next run without NULL
 		// caches them, and a later run without NULL reuses them.
 		[Test, QueryCacheTest]
-		public void ConversionToNullCombinedEagerLoad([DataSources(false, TextComparisonRendersPerRun)] string context, [Values] bool useDbBatch)
+		public void ConversionToNullCombinedEagerLoad([DataSources(false)] string context, [Values] bool useDbBatch)
 		{
 			using var db    = GetDataContext(context, o => o
 				.UseMappingSchema(CreateConversionToNullSchema())
@@ -2338,6 +2346,7 @@ namespace Tests.Linq
 
 			var kinds  = new[] { ConvertedKind.None, ConvertedKind.A, ConvertedKind.A, ConvertedKind.None, ConvertedKind.A };
 			var cached = false;
+			var reuses = !context.IsAnyOf(TextComparisonRendersPerRun);
 
 			for (var run = 0; run < kinds.Length; run++)
 			{
@@ -2346,7 +2355,7 @@ namespace Tests.Linq
 				var id = kind == ConvertedKind.None ? 2 : 1;
 
 				// the first run without NULL caches the commands and every later one reuses them; a run with NULL renders them
-				var shouldReuse = cached && kind != ConvertedKind.None;
+				var shouldReuse = reuses && cached && kind != ConvertedKind.None;
 				var renders     = GetRenderCount();
 
 				cached |= kind != ConvertedKind.None;
@@ -2398,7 +2407,7 @@ namespace Tests.Linq
 		// A query over a column whose value can be NULL renders its command once, like any other: a run that sends
 		// NULL is rendered with its values, and the next run reuses the cached command again.
 		[Test, QueryCacheTest]
-		public void ValueMappedToNullKeepsCachedCommand([DataSources(false, TextComparisonRendersPerRun)] string context)
+		public void ValueMappedToNullKeepsCachedCommand([DataSources(false)] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(new NullMappedRow[]
@@ -2407,8 +2416,9 @@ namespace Tests.Linq
 				new() { Id = 2, Kind = NullMappedKind.None, Code = default                 },
 			});
 
-			var kind = NullMappedKind.A;
-			var code = new NullMappedCode("A");
+			var kind   = NullMappedKind.A;
+			var code   = new NullMappedCode("A");
+			var reuses = !context.IsAnyOf(TextComparisonRendersPerRun);
 
 			var byKind = table
 				.Where(r => r.Kind == kind)
@@ -2418,9 +2428,9 @@ namespace Tests.Linq
 				.Where(r => r.Code == code)
 				.Select(r => r.Id);
 
-			ShouldReuseCommand(byKind, q => q.First(), r => r.ShouldBe(1));
-			ShouldReuseCommand(byCode, q => q.First(), r => r.ShouldBe(1));
-			ShouldReuseCommand(byCode, r => r.ShouldBe(new[] { 1 }));
+			ShouldReuseCommand(byKind, q => q.First(), r => r.ShouldBe(1), reuses);
+			ShouldReuseCommand(byCode, q => q.First(), r => r.ShouldBe(1), reuses);
+			ShouldReuseCommand(byCode, r => r.ShouldBe(new[] { 1 }), reuses);
 
 			kind = NullMappedKind.None;
 			code = default;
@@ -2454,15 +2464,18 @@ namespace Tests.Linq
 				.ToArray()
 				.ShouldBe(new[] { 1 });
 
-			GetRenderCount()
-				.ShouldBe(renders, "a run with a value that is not NULL rendered the command again");
+			if (reuses)
+			{
+				GetRenderCount()
+					.ShouldBe(renders, "a run with a value that is not NULL rendered the command again");
+			}
 		}
 
 		// A query that has only ever run with NULL renders per execution, but it is prepared after its first run like any
 		// other: later runs render outside the query lock, and the first run with a value that is not NULL still caches
 		// the command.
 		[Test, QueryCacheTest]
-		public void ValueMappedToNullOnlyIsContinuousRun([DataSources(false, TextComparisonRendersPerRun)] string context)
+		public void ValueMappedToNullOnlyIsContinuousRun([DataSources(false)] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(new NullMappedRow[]
@@ -2471,7 +2484,8 @@ namespace Tests.Linq
 				new() { Id = 2, Kind = NullMappedKind.None, Code = default                 },
 			});
 
-			var kind = NullMappedKind.None;
+			var kind   = NullMappedKind.None;
+			var reuses = !context.IsAnyOf(TextComparisonRendersPerRun);
 
 			var byKind = table
 				.Where(r => r.Kind == kind)
@@ -2497,8 +2511,8 @@ namespace Tests.Linq
 
 			kind = NullMappedKind.A;
 
-			ShouldReuseCommand(byKind, q => q.First(), r => r.ShouldBe(1));
-			ShouldReuseCommand(byKind, r => r.ShouldBe(new[] { 1 }));
+			ShouldReuseCommand(byKind, q => q.First(), r => r.ShouldBe(1), reuses);
+			ShouldReuseCommand(byKind, r => r.ShouldBe(new[] { 1 }), reuses);
 
 			kind = NullMappedKind.None;
 
