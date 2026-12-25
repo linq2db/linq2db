@@ -291,7 +291,7 @@ namespace Tests.Linq
 			query.ToArray();
 			var sql = GetCurrentBaselines();
 
-			Assert.That(sql, Contains.Substring("NVarChar -- String"));
+			Assert.That(sql, Contains.Substring("NVarChar(max) -- String"));
 		}
 
 		[Test]
@@ -305,7 +305,7 @@ namespace Tests.Linq
 			query.ToArray();
 			var sql = GetCurrentBaselines();
 
-			Assert.That(sql, Contains.Substring(" VarChar -- AnsiString"));
+			Assert.That(sql, Contains.Substring(" VarChar(max) -- AnsiString"));
 		}
 
 		[Test]
@@ -319,7 +319,7 @@ namespace Tests.Linq
 			query.ToArray();
 			var sql = GetCurrentBaselines();
 
-			Assert.That(sql, Contains.Substring("VarBinary -- Binary"));
+			Assert.That(sql, Contains.Substring("VarBinary(max) -- Binary"));
 		}
 
 		[Test]
@@ -333,7 +333,7 @@ namespace Tests.Linq
 			query.ToArray();
 			var sql = GetCurrentBaselines();
 
-			Assert.That(sql, Contains.Substring("NVarChar -- String"));
+			Assert.That(sql, Contains.Substring("NVarChar(max) -- String"));
 		}
 
 		[Test]
@@ -347,7 +347,7 @@ namespace Tests.Linq
 			query.ToArray();
 			var sql = GetCurrentBaselines();
 
-			Assert.That(sql, Contains.Substring(" VarChar -- AnsiString"));
+			Assert.That(sql, Contains.Substring(" VarChar(max) -- AnsiString"));
 		}
 
 		[Test]
@@ -361,7 +361,7 @@ namespace Tests.Linq
 			query.ToArray();
 			var sql = GetCurrentBaselines();
 
-			Assert.That(sql, Contains.Substring("VarBinary -- Binary"));
+			Assert.That(sql, Contains.Substring("VarBinary(max) -- Binary"));
 		}
 
 		[Test]
@@ -375,7 +375,7 @@ namespace Tests.Linq
 			query.ToArray();
 			var sql = GetCurrentBaselines();
 
-			Assert.That(sql, Contains.Substring("NVarChar -- String"));
+			Assert.That(sql, Contains.Substring("NVarChar(max) -- String"));
 		}
 
 		[Test]
@@ -389,7 +389,7 @@ namespace Tests.Linq
 			query.ToArray();
 			var sql = GetCurrentBaselines();
 
-			Assert.That(sql, Contains.Substring(" VarChar -- AnsiString"));
+			Assert.That(sql, Contains.Substring(" VarChar(max) -- AnsiString"));
 		}
 
 		[Test]
@@ -403,7 +403,7 @@ namespace Tests.Linq
 			query.ToArray();
 			var sql = GetCurrentBaselines();
 
-			Assert.That(sql, Contains.Substring("VarBinary -- Binary"));
+			Assert.That(sql, Contains.Substring("VarBinary(max) -- Binary"));
 		}
 
 		[Test]
@@ -430,7 +430,7 @@ namespace Tests.Linq
 			using (Assert.EnterMultipleScope())
 			{
 				Assert.That(records[0].NVarChar!.Value, Is.EqualTo(value));
-				Assert.That(sql, Does.Contain("NVarChar -- String"));
+				Assert.That(sql, Does.Contain("NVarChar(max) -- String"));
 			}
 		}
 
@@ -458,7 +458,7 @@ namespace Tests.Linq
 			using (Assert.EnterMultipleScope())
 			{
 				Assert.That(records[0].VarChar!.Value, Is.EqualTo(value));
-				Assert.That(sql, Contains.Substring(" VarChar -- AnsiString"));
+				Assert.That(sql, Contains.Substring(" VarChar(max) -- AnsiString"));
 			}
 		}
 
@@ -489,7 +489,7 @@ namespace Tests.Linq
 			using (Assert.EnterMultipleScope())
 			{
 				Assert.That(records[0].VarBinary!.Value, Is.EqualTo(value));
-				Assert.That(sql, Does.Contain("VarBinary -- Binary"));
+				Assert.That(sql, Does.Contain("VarBinary(max) -- Binary"));
 			}
 		}
 
@@ -644,7 +644,7 @@ namespace Tests.Linq
 			using (Assert.EnterMultipleScope())
 			{
 				Assert.That(records[0].NVarChar!.Value, Is.EqualTo(value));
-				Assert.That(sql, Does.Contain("NVarChar(5000) -- String"));
+				Assert.That(sql, Does.Contain("NVarChar(max) -- String"));
 			}
 		}
 
@@ -672,7 +672,7 @@ namespace Tests.Linq
 			using (Assert.EnterMultipleScope())
 			{
 				Assert.That(records[0].VarChar!.Value, Is.EqualTo(value));
-				Assert.That(sql, Does.Contain(" VarChar(10000) -- AnsiString"));
+				Assert.That(sql, Does.Contain(" VarChar(max) -- AnsiString"));
 			}
 		}
 
@@ -703,7 +703,7 @@ namespace Tests.Linq
 			using (Assert.EnterMultipleScope())
 			{
 				Assert.That(records[0].VarBinary!.Value, Is.EqualTo(value));
-				Assert.That(sql, Does.Contain("VarBinary(10000) -- Binary"));
+				Assert.That(sql, Does.Contain("VarBinary(max) -- Binary"));
 			}
 		}
 
@@ -712,39 +712,47 @@ namespace Tests.Linq
 			[Column] public int Length { get; set; }
 		}
 
-		// concatenating two non-max strings gives a non-max result capped at 4000 / 8000; the result
-		// keeps all characters only when the parameter is declared (max)
+		// SQL Server only: concatenating two non-max strings gives a non-max result capped at 4000 / 8000;
+		// the result keeps all characters only when the parameter is declared (max)
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6648")]
 		public void SqlServerNVarCharMaxDataParameterSize([IncludeDataSources(TestProvName.AllSqlServer)] string context, [Values(-1, int.MaxValue)] int size)
 		{
 			using var db = GetDataContext(context);
 			var p = new DataParameter("p", "abc", DataType.NVarChar) { Size = size };
 
-			var length = db.FromSql<LengthRow>("SELECT LEN({0} + REPLICATE(N'x', 4000)) AS [Length]", p).Single().Length;
+			var row = db
+				.FromSql<LengthRow>("SELECT LEN({0} + REPLICATE(N'x', 4000)) AS [Length]", p)
+				.Single();
 
-			length.ShouldBe(4003);
+			row.Length.ShouldBe(4003);
 		}
 
+		// SQL Server only: see SqlServerNVarCharMaxDataParameterSize
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6648")]
 		public void SqlServerVarCharMaxDataParameterSize([IncludeDataSources(TestProvName.AllSqlServer)] string context, [Values(-1, int.MaxValue)] int size)
 		{
 			using var db = GetDataContext(context);
 			var p = new DataParameter("p", "abc", DataType.VarChar) { Size = size };
 
-			var length = db.FromSql<LengthRow>("SELECT LEN({0} + REPLICATE('x', 8000)) AS [Length]", p).Single().Length;
+			var row = db
+				.FromSql<LengthRow>("SELECT LEN({0} + REPLICATE('x', 8000)) AS [Length]", p)
+				.Single();
 
-			length.ShouldBe(8003);
+			row.Length.ShouldBe(8003);
 		}
 
+		// SQL Server only: see SqlServerNVarCharMaxDataParameterSize
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6648")]
 		public void SqlServerVarBinaryMaxDataParameterSize([IncludeDataSources(TestProvName.AllSqlServer)] string context, [Values(-1, int.MaxValue)] int size)
 		{
 			using var db = GetDataContext(context);
 			var p = new DataParameter("p", new byte[] { 1, 2, 3 }, DataType.VarBinary) { Size = size };
 
-			var length = db.FromSql<LengthRow>("SELECT DATALENGTH({0} + CAST(REPLICATE('x', 8000) AS VARBINARY(8000))) AS [Length]", p).Single().Length;
+			var row = db
+				.FromSql<LengthRow>("SELECT DATALENGTH({0} + CAST(REPLICATE('x', 8000) AS VARBINARY(8000))) AS [Length]", p)
+				.Single();
 
-			length.ShouldBe(8003);
+			row.Length.ShouldBe(8003);
 		}
 
 		[Table]
@@ -756,6 +764,7 @@ namespace Tests.Linq
 			[Column(DataType = DataType.VarBinary, Length = int.MaxValue)] public byte[]? VarBinary { get; set; }
 		}
 
+		// SQL Server only: its data provider picks the parameter size from the declared length
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6648")]
 		public void SqlServerMaxLengthColumnParameterSize([IncludeDataSources(TestProvName.AllSqlServer)] string context, [Values(3, 10000)] int length)
 		{
@@ -768,14 +777,66 @@ namespace Tests.Linq
 			var str    = new string('a', length);
 			var binary = new byte[length];
 
-			_ = table.Where(t => t.NVarChar == str).ToList();
-			interceptor.Parameters.ShouldHaveSingleItem().Size.ShouldBe(-1);
+			_ = table
+				.Where(t => t.NVarChar == str)
+				.ToList();
 
-			_ = table.Where(t => t.VarChar == str).ToList();
-			interceptor.Parameters.ShouldHaveSingleItem().Size.ShouldBe(-1);
+			var nVarChar = interceptor.Parameters.ShouldHaveSingleItem();
+			nVarChar.Size.ShouldBe(-1);
 
-			_ = table.Where(t => t.VarBinary == binary).ToList();
-			interceptor.Parameters.ShouldHaveSingleItem().Size.ShouldBe(-1);
+			_ = table
+				.Where(t => t.VarChar == str)
+				.ToList();
+
+			var varChar = interceptor.Parameters.ShouldHaveSingleItem();
+			varChar.Size.ShouldBe(-1);
+
+			_ = table
+				.Where(t => t.VarBinary == binary)
+				.ToList();
+
+			var varBinary = interceptor.Parameters.ShouldHaveSingleItem();
+			varBinary.Size.ShouldBe(-1);
+		}
+
+		// SQL Server only: a returned value is cut at the declared parameter size, so 5000 characters come back whole only through (max)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6648")]
+		public void SqlServerMaxInputOutputParameter([IncludeDataSources(TestProvName.AllSqlServer)] string context, [Values(-1, int.MaxValue)] int size)
+		{
+			using var db = GetDataConnection(context);
+
+			var p = new DataParameter("p", "abc", DataType.NVarChar)
+			{
+				Direction = System.Data.ParameterDirection.InputOutput,
+				Size      = size,
+			};
+
+			db.Execute("SET @p = REPLICATE(CAST(N'x' AS NVARCHAR(MAX)), 5000)", p);
+
+			var value = p.Value.ShouldBeOfType<string>();
+			value.Length.ShouldBe(5000);
+		}
+
+		// SQL Server only: (max) is its type syntax
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6648")]
+		public void SqlServerMaxParameterTrace([IncludeDataSources(TestProvName.AllSqlServer)] string context, [Values] bool isNull)
+		{
+			using var db = GetDataConnection(context);
+
+			var str    = isNull ? null : "abc";
+			var binary = isNull ? null : new byte[] { 1, 2, 3 };
+
+			db.Execute(
+				"SELECT @n, @v, @b",
+				new DataParameter("n", str,    DataType.NVarChar)  { Size = -1 },
+				new DataParameter("v", str,    DataType.VarChar)   { Size = -1 },
+				new DataParameter("b", binary, DataType.VarBinary) { Size = -1 });
+
+			var sql = GetCurrentBaselines();
+
+			sql.ShouldContain("DECLARE @n NVarChar(max) -- String");
+			sql.ShouldContain("DECLARE @v VarChar(max) -- AnsiString");
+			sql.ShouldContain("DECLARE @b VarBinary(max) -- Binary");
 		}
 
 		private void SetupCustomTypes(MappingSchema ms, bool asDataParameter = false)
