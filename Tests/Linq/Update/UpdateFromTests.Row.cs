@@ -2,6 +2,7 @@
 using System.Linq;
 
 using LinqToDB;
+using LinqToDB.Data;
 using LinqToDB.Internal.Common;
 using LinqToDB.Mapping;
 
@@ -21,10 +22,10 @@ namespace Tests.xUpdate
 			[Column] public string? LastName { get; set; }
 		}
 
-		// SQL Server, MySQL, MariaDB, Sybase and Access cannot put a row on the left of SET, YDB cannot translate the
+		// SQL Server, MySQL, MariaDB and Access cannot put a row on the left of SET, YDB cannot translate the
 		// correlation, and ClickHouse refuses a correlated UPDATE. The SQL CE server rejects any sub-query in SET.
 		[Test]
-		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql, TestProvName.AllMariaDB, TestProvName.AllSybase, TestProvName.AllAccess], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
+		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql, TestProvName.AllMariaDB, TestProvName.AllAccess], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
 		[ThrowsRequiresCorrelatedSubquery(simple: true)]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
 		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
@@ -71,9 +72,8 @@ namespace Tests.xUpdate
 		}
 
 		// The refusals of UpdateFromSubqueryRowCorrelatedValues.
-		[ActiveIssue(6241, Configurations = [TestProvName.AllOracle11], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}\"ThirdTooth\"{1}but was")]
 		[Test]
-		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql, TestProvName.AllMariaDB, TestProvName.AllSybase, TestProvName.AllAccess], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
+		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql, TestProvName.AllMariaDB, TestProvName.AllAccess], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
 		[ThrowsRequiresCorrelatedSubquery(simple: true)]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
 		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
@@ -116,6 +116,132 @@ namespace Tests.xUpdate
 			records[2].LastName.ShouldBe("ThirdFairy");
 		}
 
+		// Row values that are NULL whenever the LEFT JOIN finds no row keep the correlated SET subquery (no WHERE EXISTS).
+		// PostgreSQL 9.5+ (multi-column UPDATE ... = (SELECT ...))
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6421")]
+		public void UpdateFromSubqueryRowNullPropagatingValuesKeepFold([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle, TestProvName.AllPostgreSQL95Plus, TestProvName.AllInformix, TestProvName.AllFirebird5Plus)] string context)
+		{
+			using var db          = GetDataContext(context);
+			using var sourceTable = db.CreateLocalTable(
+			[
+				new UpdateSubquerySourceTable { Id = 1, FirstName = "FirstTooth",  LastName = "FirstFairy"  },
+				new UpdateSubquerySourceTable { Id = 2, FirstName = "SecondTooth", LastName = "SecondFairy" },
+				new UpdateSubquerySourceTable { Id = 3, FirstName = "ThirdTooth",  LastName = "ThirdFairy"  },
+			]);
+
+			sourceTable
+				.Where(x => x.Id == 1 || x.Id == 3)
+				.Set(
+					x => Sql.Row(x.FirstName, x.LastName),
+					x => (
+						from s in db.SelectQuery(() => 1)
+						from canChange in sourceTable
+							.Where(t => t.Id == x.Id + 1)
+							.DefaultIfEmpty()
+						select Sql.Row(canChange.FirstName, canChange.LastName)
+					)
+					.Single())
+				.Update();
+
+			if (context.IsAnyOf(TestProvName.AllOracle))
+				LastQuery!.ShouldNotContain("EXISTS");
+
+			var records = sourceTable
+				.OrderBy(x => x.Id)
+				.ToList()
+				.Select(x => $"{x.FirstName ?? "-"}:{x.LastName ?? "-"}")
+				.ToArray();
+
+			records.ShouldBe(["SecondTooth:SecondFairy", "SecondTooth:SecondFairy", "-:-"]);
+		}
+
+		// A row read from a query of its own (not flattened: its inner join is not on a key) beside a LEFT JOIN setter
+		// reads no joined source, so it does not move the UPDATE to WHERE EXISTS on Oracle and DB2, which reach that check
+		// through their row SET (RowFeature.Update).
+		// PostgreSQL 9.5+ (multi-column UPDATE ... = (SELECT ...)); DB2 for its row SET.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6421")]
+		[ActiveIssue(6639, Configurations = [TestProvName.AllSQLite, TestProvName.AllPostgreSQL95Plus], ErrorType = typeof(LinqToDBException), ErrorMessage = "Table not found for")]
+		public void UpdateFromSubqueryRowFromOwnQueryKeepsFold([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle, TestProvName.AllPostgreSQL95Plus, TestProvName.AllInformix, TestProvName.AllFirebird5Plus, TestProvName.AllDB2)] string context)
+		{
+			using var db          = GetDataContext(context);
+			using var diagnostics = db.CreateLocalTable(
+			[
+				new UpdateRowDiagnostic { Id = 1, Field1 = 1, Field2 = 2, ErrorMessage = "e1" },
+				new UpdateRowDiagnostic { Id = 2, Field1 = 2, Field2 = 3, ErrorMessage = "e2" },
+				new UpdateRowDiagnostic { Id = 3, Field1 = 3, Field2 = 4, ErrorMessage = "e3" },
+			]);
+
+			var query =
+				from d in diagnostics
+				from next in diagnostics.LeftJoin(n => n.Id == d.Id + 1)
+				where d.Id == 1 || d.Id == 3
+				select new { d, next };
+
+			query
+				.Set(
+					r => Sql.Row(r.d.Field1, r.d.Field2),
+					r => (
+						from s in diagnostics
+						from m in diagnostics.LeftJoin(m => m.Field1 == s.Field2)
+						where s.Id == r.d.Id
+						select Sql.Row(s.Field2, m.Field2)
+					)
+					.Single())
+				.Set(r => r.d.ErrorMessage, r => r.next.ErrorMessage)
+				.Update();
+
+			if (context.IsAnyOf(TestProvName.AllOracle, TestProvName.AllDB2))
+				LastQuery!.ShouldNotContain("EXISTS");
+
+			var records = diagnostics
+				.OrderBy(d => d.Id)
+				.ToList()
+				.Select(d => $"{d.Field1}:{d.Field2?.ToString() ?? "-"}:{d.ErrorMessage ?? "-"}")
+				.ToArray();
+
+			records.ShouldBe(["2:3:e2", "2:3:e2", "4:-:-"]);
+		}
+
+		// #5413's own shape: the fallback reads a FROM-less source, which always has a row, so the statement keeps its
+		// simple form.
+		// PostgreSQL 9.5+ (multi-column UPDATE ... = (SELECT ...))
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5413")]
+		public void UpdateFromSubqueryRowFromLessSourceKeepsShape([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle, TestProvName.AllPostgreSQL95Plus, TestProvName.AllInformix, TestProvName.AllFirebird5Plus)] string context)
+		{
+			using var db          = GetDataContext(context);
+			using var sourceTable = db.CreateLocalTable(
+			[
+				new UpdateSubquerySourceTable { Id = 1, FirstName = "FirstTooth",  LastName = "FirstFairy"  },
+				new UpdateSubquerySourceTable { Id = 2, FirstName = "SecondTooth", LastName = "SecondFairy" },
+				new UpdateSubquerySourceTable { Id = 3, FirstName = "ThirdTooth",  LastName = "ThirdFairy"  },
+			]);
+
+			sourceTable
+				.Where(x => x.Id == 1 || x.Id == 3)
+				.Set(
+					x => Sql.Row(x.FirstName, x.LastName),
+					x => (
+						from start in db.SelectQuery(() => 1)
+						from canChange in db
+							.SelectQuery(() => x.Id > 2)
+							.DefaultIfEmpty()
+						select Sql.Row(canChange ? "Tooth" : x.FirstName, canChange ? "Fairy" : x.LastName)
+					)
+					.Single())
+				.Update();
+
+			if (context.IsAnyOf(TestProvName.AllOracle, TestProvName.AllFirebird5Plus))
+				LastQuery!.ShouldNotContain("EXISTS");
+
+			var records = sourceTable
+				.OrderBy(x => x.Id)
+				.ToList()
+				.Select(x => $"{x.FirstName}:{x.LastName}")
+				.ToArray();
+
+			records.ShouldBe(["FirstTooth:FirstFairy", "SecondTooth:SecondFairy", "Tooth:Fairy"]);
+		}
+
 		[Test]
 		public void UpdateFromSubqueryRowMixedIndependentAndDependent([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllInformix, TestProvName.AllFirebird5Plus)] string context)
 		{
@@ -143,6 +269,10 @@ namespace Tests.xUpdate
 				.Update();
 
 			affectedCount.ShouldBe(1);
+
+			// the literal stays outside the correlated SET subquery, so it does not move the UPDATE to WHERE EXISTS
+			if (context.IsAnyOf(TestProvName.AllOracle))
+				LastQuery!.ShouldNotContain("EXISTS");
 
 			var records = sourceTable.OrderBy(x => x.Id).ToList();
 
@@ -1136,12 +1266,12 @@ namespace Tests.xUpdate
 
 		// A second source next to a row setter whose sub-query starts from a table and reads the target in a LEFT JOIN.
 		// Expanded into one sub-query per column, the sub-query must not stay behind as a join: the UPDATE's FROM cannot
-		// read the target on PostgreSQL before 9.5 and DuckDB. SQL Server, Sybase, MySQL 8 and LibRed cannot put a row on the
-		// left of SET, MySQL 5.7, MariaDB and the Microsoft Access drivers cannot translate the APPLY, and YDB and ClickHouse the
+		// read the target on PostgreSQL before 9.5 and DuckDB. SQL Server, MySQL 8 and LibRed cannot put a row on the left of
+		// SET, MySQL 5.7, MariaDB and the Microsoft Access drivers cannot translate the APPLY, and YDB and ClickHouse the
 		// correlation. The Oracle 11 server does not see the target's column inside the sub-query, and the SQL CE server
 		// rejects any sub-query in SET.
 		[Test(Description = "https://github.com/linq2db/linq2db/pull/6553")]
-		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllSybase, TestProvName.AllMySql80, TestProvName.AllAccessLibRed], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
+		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql80, TestProvName.AllAccessLibRed], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
 		[ThrowsRequiredOuterJoins(TestProvName.AllMySql57, TestProvName.AllMariaDB, TestProvName.AllNativeAccess)]
 		[ThrowsRequiresCorrelatedSubquery]
 		[ThrowsForProvider("Oracle.ManagedDataAccess.Client.OracleException", ProviderName.Oracle11Managed, ErrorMessage = "ORA-00904")]
@@ -1410,15 +1540,13 @@ namespace Tests.xUpdate
 		}
 
 		// The SelectQuery is correlated to the check row and to the updated row; kept as its own query by AsSubQuery,
-		// it must not become a plain LEFT JOIN referencing them out of scope. SQL Server, MySQL, MariaDB and LibRed cannot
-		// put a row on the left of SET, the Microsoft Access drivers cannot join the sub-query without a condition, and
-		// ClickHouse cannot run a correlated UPDATE. The YDB server rejects the correlated sub-queries in SET, and the SQL CE
-		// server any sub-query in SET.
+		// it must not become a plain LEFT JOIN referencing them out of scope. SQL Server, MySQL, MariaDB and Access cannot
+		// put a row on the left of SET, YDB cannot join the sub-query without a condition, and ClickHouse cannot run a
+		// correlated UPDATE. The SQL CE server rejects any sub-query in SET.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6326")]
-		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql, TestProvName.AllMariaDB, TestProvName.AllAccessLibRed], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
-		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllNativeAccess, ErrorMessage = ErrorHelper.Error_Join_Without_Condition)]
+		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql, TestProvName.AllMariaDB, TestProvName.AllAccess], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllYdb, ErrorMessage = ErrorHelper.Error_Join_Without_Condition)]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
-		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = "Name not found")]
 		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
 		public void UpdateFromSubqueryRowCorrelatedSelectQuery([DataSources(false)] string context)
 		{
@@ -1446,6 +1574,24 @@ namespace Tests.xUpdate
 						select Sql.Row(error != null ? 5 : 3, (string?)error)
 					).Single())
 				.Update();
+
+			// both columns read `error`: the comparison is computed once, in the APPLY, where the provider has APPLY and a row SET
+			if (!context.IsRemote())
+			{
+				var sql = ((DataConnection)db).LastQuery!;
+
+				if (context.IsAnyOf(TestProvName.AllSQLite, TestProvName.AllFirebird5Plus))
+				{
+					sql.ShouldNotContainAny("APPLY", "LATERAL");
+				}
+				else if (context.IsAnyOf(TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL95Plus))
+				{
+					var applies = sql.Split(["APPLY", "LATERAL"], StringSplitOptions.None).Length - 1;
+
+					applies.ShouldBe(1);
+					sql.ShouldContain("Field2", Exactly.Times(2));
+				}
+			}
 
 			updated.ShouldBe(2);
 
@@ -1535,9 +1681,7 @@ namespace Tests.xUpdate
 				.ShouldBe(["1:1:False:True:-", "2:2:True:False:Duplicate found", "3:3:False:True:-"]);
 		}
 
-		// Informix stores NULL instead of the setter's value for a row without a match, with and without this fix.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
-		[ActiveIssue(6421, Configuration = ProviderName.InformixDB2, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "Cannot insert a null")]
 		// The SQL is counted per provider, as in UpdateFromSubqueryRowLetOverApplyIsNotCopied.
 		public void UpdateFromSubqueryRowSelectQueryUsedTwiceIsNotCopied([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllOracle12Plus, TestProvName.AllPostgreSQL, TestProvName.AllInformix, TestProvName.AllFirebird5Plus, TestProvName.AllDuckDB)] string context)
 		{
