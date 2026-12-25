@@ -1,9 +1,11 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Linq.Expressions;
 
 using LinqToDB.Expressions;
+using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Expressions;
 using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.Mapping;
@@ -48,8 +50,8 @@ namespace LinqToDB.Internal.Linq.Builder
 			{
 				if (cd.SkipOnInsert) continue;
 
-				// Match key for .Set/.Ignore overrides — must equal EntityBuilderParser.Canonicalise
-				// (fieldLambda.GetBody(entityParameter)). GetMemberAccessExpression produces the same
+				// Match key for .Set/.Ignore overrides — must equal what EntityBuilderParser.Canonicalise
+				// makes of the user selector. GetMemberAccessExpression produces the same
 				// null-check-free member chain for nested columns and the same Sql.Property node for
 				// dynamic columns; MemberAccessor.GetGetterExpression would instead emit a null-check
 				// block / the store getter, which never matches the user selector.
@@ -67,7 +69,7 @@ namespace LinqToDB.Internal.Linq.Builder
 					? InstantiateSetter(@override, sParm, sParm) // no target context for INSERT
 					: cd.GetMemberAccessExpression(sParm);
 
-				items.Add((SplitMemberPath(cd.MemberName), cd, value));
+				items.Add((GetMemberPath(cd), cd, value));
 			}
 
 			Expression body = new SqlGenericConstructorExpression(entityType, BuildBindings(entityType, items, 0).AsReadOnly());
@@ -121,7 +123,7 @@ namespace LinqToDB.Internal.Linq.Builder
 					? InstantiateSetter(@override, tParm, sParm)
 					: cd.GetMemberAccessExpression(sParm);
 
-				items.Add((SplitMemberPath(cd.MemberName), cd, value));
+				items.Add((GetMemberPath(cd), cd, value));
 			}
 
 			Expression body = new SqlGenericConstructorExpression(entityType, BuildBindings(entityType, items, 0).AsReadOnly());
@@ -131,12 +133,18 @@ namespace LinqToDB.Internal.Linq.Builder
 		static readonly char[] _pathSeparators = ['.'];
 
 		/// <summary>
-		/// Member-name path split on '.', dropping empty segments so a storage-style leading-dot
-		/// <c>MemberName</c> (e.g. <c>".Building"</c>) collapses to a single root-level segment — the
-		/// flat behaviour it had before nested grouping.
+		/// Member names from the entity to the column's member. The name of a nested column is split on '.',
+		/// dropping empty segments so a storage-style leading-dot <c>MemberName</c> (e.g. <c>".Building"</c>)
+		/// collapses to a single root-level segment — the flat behaviour it had before nested grouping.
 		/// </summary>
-		static string[] SplitMemberPath(string memberName)
-			=> memberName.Split(_pathSeparators, StringSplitOptions.RemoveEmptyEntries);
+		static string[] GetMemberPath(ColumnDescriptor column)
+		{
+			// The same rule as in GetMemberAccessExpression: a dot in the name of an explicit interface
+			// implementation or of a dynamic column does not separate members.
+			return column.MemberAccessor.IsComplex && !column.MemberInfo.IsDynamicColumnProperty
+				? column.MemberName.Split(_pathSeparators, StringSplitOptions.RemoveEmptyEntries)
+				: [column.MemberName];
+		}
 
 		/// <summary>
 		/// Build the member-binding list for a <see cref="SqlGenericConstructorExpression"/> from the
@@ -194,6 +202,44 @@ namespace LinqToDB.Internal.Linq.Builder
 			}
 
 			return winner;
+		}
+
+		/// <summary>
+		/// Error text for the first <c>Set</c> whose selector names no column of the entity, or
+		/// <see langword="null"/> when there is none. A column the statement does not write (a key,
+		/// <see cref="ColumnDescriptor.SkipOnInsert"/>, <see cref="ColumnDescriptor.SkipOnUpdate"/>) is still a column.
+		/// </summary>
+		public static string? GetSetWithoutColumnError(
+			EntityDescriptor                                          entityDescriptor,
+			ParameterExpression                                       entityParameter,
+			IReadOnlyList<(Expression Field, LambdaExpression Value)> setOverrides)
+		{
+			foreach (var (field, _) in setOverrides)
+			{
+				if (entityDescriptor.Columns.Any(cd => IsNamedBy(cd, field)))
+					continue;
+
+				return string.Format(
+					CultureInfo.InvariantCulture,
+					ErrorHelper.Error_EntityBuilder_SetWithoutColumn,
+					SqlErrorExpression.PrepareExpressionString(field),
+					entityParameter.Type.Name);
+			}
+
+			return null;
+
+			bool IsNamedBy(ColumnDescriptor column, Expression field)
+			{
+				var entityType   = entityParameter.Type;
+				var isNestedPath = column.MemberAccessor.IsComplex && column.MemberAccessor.TypeAccessor.Type == entityType;
+
+				// A column of a derived type. The statements cannot match a selector to it, and
+				// GetMemberAccessExpression throws unless the column is dynamic.
+				if (!isNestedPath && column.FindMember(entityType) == null)
+					return false;
+
+				return ExpressionEqualityComparer.Instance.Equals(field, column.GetMemberAccessExpression(entityParameter));
+			}
 		}
 
 		/// <summary>

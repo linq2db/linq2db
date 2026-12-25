@@ -1,9 +1,11 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq.Expressions;
+using System.Reflection;
 
 using LinqToDB.Expressions;
 using LinqToDB.Internal.Expressions;
+using LinqToDB.Internal.Extensions;
 using LinqToDB.Linq;
 
 namespace LinqToDB.Internal.Linq.Builder
@@ -69,12 +71,78 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		/// <summary>
 		/// Rewrite a field-selector lambda <c>x =&gt; x.Col</c> so its body references the shared
-		/// <paramref name="entityParameter"/>. Two field selectors that referred to different source
-		/// parameters now produce structurally-equal expressions, so
+		/// <paramref name="entityParameter"/> and names the entity's own members. Two field selectors
+		/// that referred to different source parameters, or to an interface member or a base declaration
+		/// of the same property, now produce structurally-equal expressions, so
 		/// <see cref="ExpressionEqualityComparer"/> can match them.
 		/// </summary>
 		public static Expression Canonicalise(LambdaExpression fieldLambda, ParameterExpression entityParameter)
-			=> fieldLambda.GetBody(entityParameter);
+		{
+			var selector     = fieldLambda.GetBody(entityParameter);
+			var entityMember = ToEntityMember(selector);
+
+			// They differ for a covariant interface (IHas<object> over a string property): a Set value of the
+			// selector's type does not fit the member.
+			return entityMember.Type == selector.Type ? entityMember : selector;
+		}
+
+		static Expression ToEntityMember(Expression selector)
+		{
+			if (selector is not MemberExpression { Expression: { } instance, Member: var member })
+				return selector;
+
+			var owner = ToEntityMember(instance.UnwrapUnary());
+
+			// The entity may not have the member at all (a cast to an unrelated type), and the lookups below
+			// go by name.
+			if (!member.DeclaringType!.IsAssignableFrom(owner.Type))
+				return selector;
+
+			if (member is PropertyInfo property)
+			{
+				var ownProperty = property.DeclaringType!.IsInterface && !owner.Type.IsInterface
+					? FindImplementation(owner.Type, property)
+					: owner.Type.GetMemberEx(property) ?? property;
+
+				if (ownProperty == null)
+					return selector;
+
+				member = ownProperty;
+			}
+
+			return Expression.MakeMemberAccess(owner, member);
+		}
+
+		/// <summary>
+		/// Property of <paramref name="type"/> that implements <paramref name="interfaceProperty"/>, or
+		/// <see langword="null"/> when none is found.
+		/// </summary>
+		static PropertyInfo? FindImplementation(Type type, PropertyInfo interfaceProperty)
+		{
+			// GetInterfaceMap throws for the generic interfaces of an array.
+			if (type.IsArray)
+				return null;
+
+			if (type.GetImplementation(interfaceProperty) is PropertyInfo implementation)
+				return implementation;
+
+			// The map leads to no property when a base class of another assembly has the property but does not
+			// declare the interface. EqualsTo recognises that case, but by name only, and needs a getter.
+			foreach (var property in type.GetProperties(BindingFlags.Instance | BindingFlags.Public))
+			{
+				if (property.GetMethod != null && property.EqualsTo(interfaceProperty, type))
+					return property;
+			}
+
+			// Reflection does not list the explicit implementations of a base class among the members of type.
+			for (var baseType = type.BaseType; baseType != null && interfaceProperty.DeclaringType!.IsAssignableFrom(baseType); baseType = baseType.BaseType)
+			{
+				if (baseType.GetImplementation(interfaceProperty) is PropertyInfo inherited)
+					return inherited;
+			}
+
+			return null;
+		}
 
 		/// <summary>
 		/// True when <paramref name="call"/> is the entity-builder 3-arg shape

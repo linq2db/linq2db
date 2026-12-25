@@ -444,6 +444,57 @@ namespace Tests.Linq
 			}
 		}
 
+		interface IKind
+		{
+			int Kind { get; set; }
+		}
+
+		abstract class ExplicitKindBase : IKind
+		{
+			[Column("Kind", IsDiscriminator = true)] int IKind.Kind { get; set; }
+		}
+
+		[Table("ExplicitKind")]
+		[InheritanceMapping(Code = 1, Type = typeof(ExplicitKindFirst))]
+		[InheritanceMapping(Code = 2, Type = typeof(ExplicitKindSecond))]
+		class ExplicitKindRow : ExplicitKindBase
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			public static ExplicitKindRow Create(int id, int kind)
+			{
+				var row = new ExplicitKindRow { Id = id };
+
+				((IKind)row).Kind = kind;
+
+				return row;
+			}
+		}
+
+		sealed class ExplicitKindFirst : ExplicitKindRow;
+
+		sealed class ExplicitKindSecond : ExplicitKindRow;
+
+		[Test]
+		public void ExplicitInterfaceMemberOfBaseClassAsDiscriminator([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[] { ExplicitKindRow.Create(10, 1), ExplicitKindRow.Create(20, 2) });
+
+			var first = table
+				.OfType<ExplicitKindFirst>()
+				.Select(r => r.Id)
+				.ToArray();
+
+			var second = table
+				.Where(r => r is ExplicitKindSecond)
+				.Select(r => r.Id)
+				.ToArray();
+
+			first .ShouldBe([10]);
+			second.ShouldBe([20]);
+		}
+
 		#region v6p2 regression
 		class ExtensionTable1 : IEntity
 		{

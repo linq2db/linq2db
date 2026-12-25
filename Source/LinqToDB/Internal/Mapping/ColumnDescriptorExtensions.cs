@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Linq.Expressions;
+using System.Reflection;
 
 using LinqToDB.Expressions;
 using LinqToDB.Internal.Expressions;
@@ -64,12 +65,28 @@ namespace LinqToDB.Internal.Mapping
 				return expr;
 			}
 
-			var leaf = instance.Type.GetMemberEx(descriptor.MemberInfo);
+			var leaf = descriptor.FindMember(instance.Type);
 			if (leaf is null)
 				throw new InvalidOperationException(
 					$"Member '{descriptor.MemberInfo}' not found in type '{instance.Type}'.");
 
 			return ExpressionExtensions.GetMemberGetter(leaf, instance);
+		}
+
+		/// <summary>
+		/// Finds the member of <paramref name="type"/> that a flat column is mapped to. Returns
+		/// <see langword="null"/> when there is none, such as for a column of a derived type.
+		/// </summary>
+		internal static MemberInfo? FindMember(this ColumnDescriptor descriptor, Type type)
+		{
+			var member = type.GetMemberEx(descriptor.MemberInfo);
+
+			// Reflection does not list the private members of a base class, such as its explicit interface
+			// implementations, among the members of the derived type.
+			if (member is null && descriptor.MemberInfo.DeclaringType?.IsAssignableFrom(type) == true)
+				return descriptor.MemberInfo;
+
+			return member;
 		}
 	}
 }

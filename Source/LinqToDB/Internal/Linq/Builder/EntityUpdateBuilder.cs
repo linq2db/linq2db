@@ -55,6 +55,10 @@ namespace LinqToDB.Internal.Linq.Builder
 					methodCall,
 					$"Entity Update requires the '{entityType.Name}' table to have a primary key — none is declared.");
 
+			var setError = EntitySetterBuilder.GetSetWithoutColumnError(entityDescriptor, entityParameter, cfg.Set);
+			if (setError != null)
+				return BuildSequenceResult.Error(methodCall, setError);
+
 			// Build PK predicate: t => t.Pk1 == item.Pk1 && t.Pk2 == item.Pk2 && ...
 			var tParm = Expression.Parameter(entityType, "t");
 
