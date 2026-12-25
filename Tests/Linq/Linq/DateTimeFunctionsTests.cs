@@ -569,6 +569,8 @@ namespace Tests.Linq
 			[Column]     public DateTimeOffset Time { get; set; }
 		}
 
+		[ActiveIssue(1855, Configuration = TestProvName.AllSQLiteClassic, SkipForNonLinqService = true, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1]{1}but was",
+			Details = "Over remote the rows are inserted with parameters. System.Data.SQLite writes a DateTimeOffset parameter in the current culture's format, which strftime reads as NULL.")]
 		[Test]
 		[NoBaselines("Client-side date in the SQL")]
 		public void ClockBesideDateTimeOffsetColumn(
