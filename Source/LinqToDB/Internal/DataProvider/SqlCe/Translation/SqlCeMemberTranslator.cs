@@ -251,6 +251,11 @@ namespace LinqToDB.Internal.DataProvider.SqlCe.Translation
 
 		protected class SqlCeStringMemberTranslator : StringMemberTranslatorBase
 		{
+			public override ISqlExpression? TranslateRight(ITranslationContext translationContext, MethodCallExpression methodCall, TranslationFlags translationFlags, ISqlExpression value, ISqlExpression length)
+			{
+				return TranslateRightAsSubstring(translationContext, methodCall, clampStart: false);
+			}
+
 			public override ISqlExpression? TranslateTrimStart(ITranslationContext translationContext, MethodCallExpression methodCall, TranslationFlags translationFlags, ISqlExpression value, ISqlExpression? trimChars)
 			{
 				if (trimChars != null)

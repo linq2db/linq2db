@@ -476,6 +476,12 @@ namespace LinqToDB.Internal.DataProvider.Oracle.Translation
 		{
 			protected virtual bool IsWithinGroupRequired => true;
 
+			// SUBSTR counts a negative start from the end of the string.
+			public override ISqlExpression? TranslateRight(ITranslationContext translationContext, MethodCallExpression methodCall, TranslationFlags translationFlags, ISqlExpression value, ISqlExpression length)
+			{
+				return TranslateRightAsSubstring(translationContext, methodCall, clampStart: true);
+			}
+
 			// Oracle treats empty string as NULL, so LTRIM/RTRIM may return NULL even when
 			// both arguments are non-null (e.g. LTRIM('aaa','a') -> '' -> NULL). Mark the
 			// function nullable so the optimizer keeps `IS NULL` predicates on the result.
