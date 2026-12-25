@@ -1332,6 +1332,8 @@ namespace Tests.Linq
 
 		[ActiveIssue(5611, Configurations = [TestProvName.AllSQLite], ErrorMessage = "should be{0}0.25m{1}but was",
 			Details = "the decimal division loses its scale on SQLite: a CAST to Decimal keeps an integer value an integer.")]
+		[ActiveIssue(Configuration = TestProvName.AllFirebird, ErrorMessage = "should be{0}0.25m{1}but was",
+			Details = "Firebird gives a decimal division the sum of its operands' scales, so CAST(MOD(10, x) AS Decimal(10, 0)) / 4 has scale 0 - as on master, where the remainder was not cast at all.")]
 		// Access through Microsoft's drivers rejects the BigInt column of WideningOperandTable in CREATE TABLE, and LibRed cannot
 		// store it in an MDB file.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
@@ -1355,6 +1357,85 @@ namespace Tests.Linq
 				result.Long.ShouldBe(0.25m);
 				result.Nullable!.Value.ShouldBe(0.25m);
 			}
+		}
+
+		// A product of a decimal remainder has the room the integer remainder had: on Firebird before 4 a numeric(18, s) is a
+		// 64-bit integer, and every digit of scale the remainder is cast with would take one from the product.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void DecimalRemainderTimesFactorDoesNotOverflow([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(LargeOperandTable.Data);
+
+			var result = tb
+				.Where(x => x.Id == 3)
+				.Select(x => (999_999_999m % x.Value) * 1000m)
+				.Single();
+
+			result.ShouldBe(199_999_995_000m);
+		}
+
+		[ActiveIssue(Configuration = TestProvName.AllYdb, ErrorMessage = "Type annotation",
+			Details = "no-issue: YQL refuses arithmetic over two different Decimal types, here the remainder's Decimal(22, 9) and the column's Decimal(18, 2), as on master.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void DecimalRemainderTimesDecimalColumnDoesNotOverflow([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(LargeFactorTable.Data);
+
+			var result = tb
+				.Select(x => (10m % x.Value) * x.Price)
+				.Single();
+
+			result.ShouldBe(1_000_000_000m);
+		}
+
+		// ClickHouse gives a decimal quotient the scale of its dividend, so the remainder keeps the scale a decimal literal is
+		// written with there; PostgreSQL computes the remainder in integers and gives the quotient a scale of its own. Elsewhere a
+		// decimal quotient can keep fewer digits whatever its operands: SQL Server keeps max(6, s1 + p2 + 1), 8 here.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void DivisionOfDecimalRemainderKeepsDigits([IncludeDataSources(true, TestProvName.AllClickHouse, TestProvName.AllPostgreSQL)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(LargeOperandTable.Data);
+
+			var result = tb
+				.Where(x => x.Id == 1)
+				.Select(x => (10m % x.Value) / 3_000_000)
+				.Single();
+
+			result.ShouldBe(1m / 3_000_000, 0.0000000001m);
+		}
+
+		// A uint holds values above int.MaxValue, so a remainder by one is typed long, not int.
+		// Access writes a uint as a 32-bit integer, so uint.MaxValue does not reach the database.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void DecimalRemainderByLargeUnsignedIntegerKeepsItsValue([DataSources(TestProvName.AllAccess)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(UnsignedOperandTable.Data);
+
+			var result = tb
+				.Select(x => 4_000_000_000m % x.UInt)
+				.Single();
+
+			result.ShouldBe(4_000_000_000m);
+		}
+
+		[ActiveIssue(Configuration = TestProvName.AllSqlServer, ErrorMessage = "Arithmetic overflow error converting expression to data type int",
+			Details = "SQL Server has no floating remainder, and a double dividend is converted to an int, which 4000000000 overflows - as on master.")]
+		// Access writes a uint as a 32-bit integer, so uint.MaxValue does not reach the database.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void DoubleRemainderByLargeUnsignedIntegerKeepsItsValue([DataSources(TestProvName.AllAccess)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(UnsignedOperandTable.Data);
+
+			var result = tb
+				.Select(x => 4e9 % x.UInt)
+				.Single();
+
+			result.ShouldBe(4e9);
 		}
 
 		// A decimal mapped by its type name: the widening cast must hold every value of the integer, whatever the name says.
@@ -1437,6 +1518,31 @@ namespace Tests.Linq
 				new LargeOperandTable() { Id = 1, Value = 3,           Nullable = 3, Price = 2.50m },
 				new LargeOperandTable() { Id = 2, Value = 200_000_000, Nullable = 3, Price = 2.50m },
 				new LargeOperandTable() { Id = 3, Value = 200_000_001, Nullable = 3, Price = 2.50m },
+			];
+		}
+
+		[Table]
+		sealed class LargeFactorTable
+		{
+			[PrimaryKey]                        public int     Id    { get; set; }
+			[Column]                            public int     Value { get; set; }
+			[Column(Precision = 18, Scale = 2)] public decimal Price { get; set; }
+
+			public static readonly LargeFactorTable[] Data =
+			[
+				new LargeFactorTable() { Id = 1, Value = 3, Price = 1_000_000_000m },
+			];
+		}
+
+		[Table]
+		sealed class UnsignedOperandTable
+		{
+			[PrimaryKey] public int  Id   { get; set; }
+			[Column]     public uint UInt { get; set; }
+
+			public static readonly UnsignedOperandTable[] Data =
+			[
+				new UnsignedOperandTable() { Id = 1, UInt = uint.MaxValue },
 			];
 		}
 
