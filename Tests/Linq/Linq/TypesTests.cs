@@ -1537,11 +1537,13 @@ namespace Tests.Linq
 				})
 				.Single();
 
+			// Sybase read through AseClient on .NET 11 gives these decimals noise in the last digits, so they are compared within
+			// a tolerance.
 			using (Assert.EnterMultipleScope())
 			{
-				result.Int.ShouldBe(0.25m);
-				result.Long.ShouldBe(0.25m);
-				result.Nullable!.Value.ShouldBe(0.25m);
+				result.Int.ShouldBe(0.25m, 0.000000001m);
+				result.Long.ShouldBe(0.25m, 0.000000001m);
+				result.Nullable!.Value.ShouldBe(0.25m, 0.000000001m);
 			}
 		}
 
