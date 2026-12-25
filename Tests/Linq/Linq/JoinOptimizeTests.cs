@@ -200,7 +200,7 @@ namespace Tests.Linq
 			using (Assert.EnterMultipleScope())
 			{
 				Assert.That(ts.Joins.Count(j => j.JoinType == JoinType.Inner), Is.EqualTo(2));
-				Assert.That(ts.Joins.Count(j => j.JoinType == JoinType.Left), Is.EqualTo(3));
+				Assert.That(ts.Joins.Count(j => j.JoinType == JoinType.Left), Is.EqualTo(2));
 			}
 		}
 
@@ -469,9 +469,21 @@ namespace Tests.Linq
 
 #pragma warning disable CS0472 // comparison of int with null
 			var qw = q.Where(v => v.OrderID1 != null);
+			var qn = q.Where(v => v.OrderID1 == null);
 #pragma warning restore CS0472
 			qw.ToArray();
-			Assert.That(qw.GetTableSource().Joins, Has.Count.EqualTo(2), "If LEFT join is used in where condition - it can not be optimized");
+			qw
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(1, "LEFT join rejected by the where condition becomes INNER and absorbs the duplicate join");
+
+			qn.ToArray();
+			qn
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(2, "If LEFT join is used in where condition - it can not be optimized");
 
 			var proj1 = q.Select(v => v.OrderID1);
 			Assert.That(proj1.GetTableSource().Joins, Has.Count.EqualTo(1));
