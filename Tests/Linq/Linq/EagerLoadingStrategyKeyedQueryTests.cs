@@ -3311,7 +3311,6 @@ namespace Tests.Linq
 		[Test]
 		[ThrowsCannotBeConverted(TestProvName.AllSQLite, TestProvName.AllSybase, TestProvName.AllNativeAccess, TestProvName.AllDB2, TestProvName.AllFirebirdLess4,
 			TestProvName.AllInformix, TestProvName.AllMariaDB, TestProvName.AllMySql57, TestProvName.AllOracle11, ProviderName.PostgreSQL92)]
-		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, TestProvName.AllYdb, ErrorMessage = ErrorHelper.Error_GroupGuard)]
 		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "non-field expression with LATERAL",
 			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.KeyedQuery)]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "non-field expression with LATERAL",
