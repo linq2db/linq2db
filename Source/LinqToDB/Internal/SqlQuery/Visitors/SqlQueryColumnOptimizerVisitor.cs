@@ -1,4 +1,5 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
 using System.Linq;
 
 using LinqToDB.Internal.Common;
@@ -150,9 +151,20 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			{
 				if (_inExpression || selectQuery.Select.IsDistinct || (selectQuery.HasSetOperators && HasNonUnionAllSetOperators(selectQuery)))
 				{
+					// A column computed from the other columns of a DISTINCT has one value for each distinct row, so it is
+					// left to those that read it.
+					var canSkipComputed = !_inExpression
+						&& selectQuery.Select.IsDistinct
+						&& !selectQuery.Select.IsDistinctOn
+						&& !selectQuery.HasSetOperators
+						&& selectQuery.OrderBy.IsEmpty;
+
 					// Collect columns when query is used in expression context or has non-UNION-ALL set operators
 					foreach (var column in selectQuery.Select.Columns)
 					{
+						if (canSkipComputed && IsComputedFromColumns(selectQuery, column))
+							continue;
+
 						MarkColumnUsed(column);
 					}
 				}
@@ -379,6 +391,62 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			return _currentExistsPredicate?.SubQuery != selectQuery 
 			       && _currentSqlTableLikeSource?.SourceQuery != selectQuery
 			       && _currentUpdateQuery != selectQuery;
+		}
+
+		// Whether the column is an expression over what the other columns of the query select as it is.
+		bool IsComputedFromColumns(SelectQuery selectQuery, SqlColumn column)
+		{
+			var expression = QueryHelper.UnwrapNullablity(column.Expression);
+
+			if (expression is SqlColumn or SqlFieldBase || QueryHelper.ContainsAggregationOrWindowFunction(expression))
+				return false;
+
+			var readsColumn = false;
+
+			var outside = expression.Find(e =>
+			{
+				switch (e)
+				{
+					case SelectQuery:
+					case SqlParameterizedExpressionBase { IsPure: false }:
+						return true;
+
+					case SqlColumn or SqlFieldBase:
+					{
+						readsColumn = true;
+
+						if (!IsEqualOnlyToItself(QueryHelper.GetDbDataType((ISqlExpression)e, _mappingSchema).SystemType))
+							return true;
+
+						foreach (var other in selectQuery.Select.Columns)
+						{
+							if (!ReferenceEquals(other, column) && ReferenceEquals(QueryHelper.UnwrapNullablity(other.Expression), e))
+								return false;
+						}
+
+						return true;
+					}
+
+					default:
+						return false;
+				}
+			});
+
+			return outside == null && readsColumn;
+		}
+
+		// A DISTINCT takes values that are equal for one. A string can be equal to another in a different case, a decimal
+		// in a different scale, and an expression over them tells such values apart.
+		static bool IsEqualOnlyToItself(Type type)
+		{
+			type = Nullable.GetUnderlyingType(type) ?? type;
+
+			return !type.IsEnum && Type.GetTypeCode(type) is
+				TypeCode.Boolean or
+				TypeCode.SByte   or TypeCode.Byte   or
+				TypeCode.Int16   or TypeCode.UInt16 or
+				TypeCode.Int32   or TypeCode.UInt32 or
+				TypeCode.Int64   or TypeCode.UInt64;
 		}
 
 		private bool HasNonUnionAllSetOperators(SelectQuery selectQuery)

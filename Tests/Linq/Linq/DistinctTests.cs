@@ -2730,6 +2730,104 @@ namespace Tests.Linq
 				.ToList());
 		}
 
+		static string DistinctColumns(string sql)
+		{
+			var start = sql.IndexOf("DISTINCT", StringComparison.Ordinal);
+			var end   = sql.IndexOf("FROM", start, StringComparison.Ordinal);
+
+			return sql.Substring(start, end - start);
+		}
+
+		// A column computed from the other columns of the DISTINCT has one value for each distinct row, so a count
+		// does not select it.
+		[Test]
+		public void DistinctCountLeavesOutComputedColumn([DataSources(false)] string context)
+		{
+			using var db = GetDataConnection(context);
+
+			db.Parent
+				.Select(p => new { p.ParentID, N = p.ParentID + 1 })
+				.Distinct()
+				.Count()
+				.ShouldBe(Parent.Count());
+
+			var computed = db.LastQuery!;
+
+			DistinctColumns(computed).ShouldNotContain(",", customMessage: computed);
+
+			db.Parent
+				.Select(p => new { p.ParentID, N = Twice(p.ParentID + 1) })
+				.Distinct()
+				.Count()
+				.ShouldBe(Parent.Count());
+
+			var clientValue = db.LastQuery!;
+
+			DistinctColumns(clientValue).ShouldNotContain(",", customMessage: clientValue);
+
+			// A column computed from a column the DISTINCT does not select tells rows apart.
+			db.Child
+				.Select(c => new { c.ParentID, N = c.ChildID + 1 })
+				.Distinct()
+				.Count()
+				.ShouldBe(
+					Child
+						.Select(c => new { c.ParentID, N = c.ChildID + 1 })
+						.Distinct()
+						.Count());
+
+			var outside = db.LastQuery!;
+
+			DistinctColumns(outside).ShouldContain(",", customMessage: outside);
+
+			// Two strings can be equal for the DISTINCT and differ for what is computed from them.
+			db.Person
+				.Select(p => new { p.FirstName, N = p.FirstName.Length })
+				.Distinct()
+				.Count()
+				.ShouldBe(
+					Person
+						.Select(p => new { p.FirstName, N = p.FirstName.Length })
+						.Distinct()
+						.Count());
+
+			var overString = db.LastQuery!;
+
+			DistinctColumns(overString).ShouldContain(",", customMessage: overString);
+		}
+
+		[Test]
+		public void DistinctOfClientValueOverColumnExpressionReadLater([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.Select(p => new { p.ParentID, N = Twice(p.ParentID + 1) })
+				.Distinct();
+
+			AssertQuery(query.Select(x => x.N));
+
+			AssertQuery(query.Where(x => x.ParentID > 1));
+
+			AssertQuery(
+				query
+					.OrderBy(x => x.ParentID)
+					.Take(2));
+
+			AssertQuery(
+				from x in query
+				join c in db.Child on x.ParentID equals c.ParentID
+				select new { x.N, c.ChildID });
+
+			query
+				.Max(x => x.ParentID)
+				.ShouldBe(Parent.Max(p => p.ParentID));
+
+			query
+				.Count(x => x.ParentID > 1)
+				.ShouldBe(Parent.Count(p => p.ParentID > 1));
+		}
+
 		// A constant or a variable does not tell two rows apart, so it is not a DISTINCT column.
 		[Test]
 		public void DistinctOfClientValueWithConstantArgument([DataSources] string context)
