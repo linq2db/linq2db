@@ -1216,27 +1216,27 @@ namespace Tests.Linq
 
 			rows
 				.Select(r => Convert.ToInt64(r.LagLong))
-				.ShouldBe([beyondInt, .. ints[..^1]]);
+				.ShouldBe([beyondInt, .. ints.Take(ints.Length - 1)]);
 
 			rows
 				.Select(r => Convert.ToInt64(r.LeadLong))
-				.ShouldBe([.. ints[1..], beyondInt]);
+				.ShouldBe([.. ints.Skip(1), beyondInt]);
 
 			rows
 				.Select(r => Convert.ToDecimal(r.LagDecimal))
-				.ShouldBe([1.5m, .. ints[..^1]]);
+				.ShouldBe([1.5m, .. ints.Take(ints.Length - 1)]);
 
 			rows
 				.Select(r => Convert.ToDecimal(r.LeadDecimal))
-				.ShouldBe([.. ints[1..], 1.5m]);
+				.ShouldBe([.. ints.Skip(1), 1.5m]);
 
 			rows
 				.Select(r => Convert.ToDecimal(r.LagIntDefault))
-				.ShouldBe([0m, .. decimals[..^1]]);
+				.ShouldBe([0m, .. decimals.Take(decimals.Length - 1)]);
 
 			rows
 				.Select(r => Convert.ToDecimal(r.LeadIntDefault))
-				.ShouldBe([.. decimals[1..], 0m]);
+				.ShouldBe([.. decimals.Skip(1), 0m]);
 		}
 
 		// The values do not fit the type of the other argument: 16777217 is not a float, the unsigned defaults are not an int.
