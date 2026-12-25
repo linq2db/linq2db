@@ -696,6 +696,15 @@ namespace LinqToDB.Internal.DataProvider.Translation
 		}
 
 		/// <summary>
+		/// Whether the provider's own <c>+</c> and <c>-</c> take a <see cref="TimeSpan"/> beside a value of
+		/// <paramref name="temporalType"/>.
+		/// </summary>
+		protected virtual bool CanAddTimeSpan(ITranslationContext translationContext, Type temporalType)
+		{
+			return false;
+		}
+
+		/// <summary>
 		/// A date shifted by a <see cref="TimeSpan"/> the client can evaluate: a captured value, a parameter of a
 		/// compiled query, or the difference of two client dates.
 		/// </summary>
@@ -750,6 +759,10 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			// adds on the client.
 			if (difference == null && !CanShiftByInterval(translationContext, binaryExpression.Left.Type))
 			{
+				// The provider's own + takes the duration as it is.
+				if (CanAddTimeSpan(translationContext, binaryExpression.Left.Type))
+					return false;
+
 				if (translationFlags.HasFlag(TranslationFlags.Sql))
 					result = translationContext.CreateErrorExpression(binaryExpression, ErrorHelper.Error_Interval_Shift);
 

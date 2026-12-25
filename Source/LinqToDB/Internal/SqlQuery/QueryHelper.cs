@@ -526,6 +526,15 @@ namespace LinqToDB.Internal.SqlQuery
 					return found;
 				}
 
+				// A shifted date is a date of its column's kind, as the sum of the binary branch above is.
+				case SqlTemporalArithmeticExpression shift:
+				{
+					var found = GetColumnDescriptor(shift.Temporal, alreadyVisitedElements, forTyping);
+					if (found?.GetDbDataType(true).SystemType != shift.SystemType)
+						return null;
+					return found;
+				}
+
 				case SqlNullabilityExpression nullability:
 					return GetColumnDescriptor(nullability.SqlExpression, alreadyVisitedElements, forTyping);
 

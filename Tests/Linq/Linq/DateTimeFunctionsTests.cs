@@ -3276,6 +3276,67 @@ namespace Tests.Linq
 			});
 		}
 
+		[Test]
+		public void ConvertedDateTimeAddTimeSpan([DataSources] string context)
+		{
+			var value = CoarseValue;
+			var ts    = new TimeSpan(1, 2, 3, 4);
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(new[] { new CoarseConvertedRow { Id = 1, Value = value, Day = CoarseConvertedDay } });
+
+			var added = t
+				.Select(r => r.Value + ts)
+				.Single();
+
+			added.ShouldBe(value + ts);
+
+			var subtracted = t
+				.Select(r => r.Value - ts)
+				.Single();
+
+			subtracted.ShouldBe(value - ts);
+		}
+
+		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllDB2, TestProvName.AllSapHana, TestProvName.AllNativeAccess], ErrorMessage = ErrorHelper.Error_Interval_Shift)]
+		public void ConvertedDateTimeAddTimeSpanInFilter([DataSources] string context)
+		{
+			var value   = CoarseValue;
+			var ts      = new TimeSpan(1, 2, 3, 4);
+			var shifted = value + ts;
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(new[] { new CoarseConvertedRow { Id = 1, Value = value, Day = CoarseConvertedDay } });
+
+			var found = t.Count(r => r.Value + ts == shifted);
+
+			found.ShouldBe(1);
+		}
+
+		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllDB2, TestProvName.AllSapHana, TestProvName.AllNativeAccess], ErrorMessage = ErrorHelper.Error_Interval_Shift)]
+		public void DateTimeAddCapturedTimeSpanInFilter([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(new[]
+			{
+				new LockedUser { Id = 1, LockedAt = new DateTime(2026, 5, 4, 12, 0, 0) },
+				new LockedUser { Id = 2, LockedAt = new DateTime(2026, 5, 4, 11, 0, 0) },
+			});
+
+			var lockout = new TimeSpan(1, 2, 3, 4);
+			var bound   = new DateTime(2026, 5, 5, 14, 0, 0);
+
+			var ids = tb
+				.Where(u => u.LockedAt + lockout <= bound)
+				.OrderBy(u => u.Id)
+				.Select(u => u.Id)
+				.ToArray();
+
+			ids.ShouldBe(new[] { 2 });
+		}
+
 		// Split on the null value, measured rather than assumed: MySQL passes the null arm and fails every other
 		// interval, Oracle does the reverse, and SQL Server produces one failure on the null arm and two on the
 		// other. [ActiveIssue] cannot target a [ValueSource] argument, so one attribute set cannot say all that.
