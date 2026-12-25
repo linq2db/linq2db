@@ -1240,6 +1240,77 @@ namespace Tests.Analyzers
 			await VerifyAsync(source, source, SqlServerRestrictedKey);
 		}
 
+		// Each position that takes the type of the value in it (the other side of `??` or `?:` gives it no target type, so
+		// it is a throw or null here), with a query hint, which nothing else holds back. The value is then written again
+		// with the original type: after a rewrite that would not compile.
+		[TestCase("var r = src.[|QueryHint(\"RECOMPILE\")|] ?? throw new System.InvalidOperationException(); r = src;")]
+		[TestCase("var r = k switch { 0 => src.[|QueryHint(\"RECOMPILE\")|], _ => null }; r = src;")]
+		[TestCase("var a = new[] { src.[|QueryHint(\"RECOMPILE\")|] }; a[0] = src;")]
+		[TestCase("var o = new { Q = src.[|QueryHint(\"RECOMPILE\")|] }; o = new { Q = src };")]
+		[TestCase("var p = (src.[|QueryHint(\"RECOMPILE\")|], 1); p.Item1 = src;")]
+		[TestCase("var q = from a in src let h = src.[|QueryHint(\"RECOMPILE\")|] select h; q = src.Select(a => src);")]
+		[TestCase("switch (src.[|QueryHint(\"RECOMPILE\")|]) { case var x: x = src; break; }")]
+		[TestCase("var r = src.[|QueryHint(\"RECOMPILE\")|] switch { { } x => x }; r = src;")]
+		[TestCase("var r = Run(() => { return src.[|QueryHint(\"RECOMPILE\")|]; }); r = src;")]
+		public async Task QueryHintInATypeCapturingPositionGetsNoRestrictingRewrite(string statements)
+		{
+			var source = $$"""
+				using System.Linq;
+
+				using LinqToDB;
+
+				class Row { }
+
+				class C
+				{
+					void M(IQueryable<Row> src, int k)
+					{
+						{{statements}}
+					}
+
+					static T Run<T>(System.Func<T> f)
+					{
+						return f();
+					}
+				}
+				""";
+
+			await VerifyAsync(source, source, SqlServerRestrictedKey);
+		}
+
+		// A var local that is assigned again in a deconstruction, or that initializes another var local written later,
+		// keeps the original query type.
+		[TestCase("(q, var n) = (src, 1);")]
+		[TestCase("var p = q; p = src;")]
+		[TestCase("var p = q!; p = src;")]
+		public async Task VarLocalWrittenInADeconstructionOrCopiedKeepsTheQueryType(string statements)
+		{
+			static string Source(string declaration, string statements)
+			{
+				return $$"""
+					using System.Linq;
+
+					using LinqToDB;{{(declaration.Contains("AsSqlServer") ? "\r\nusing LinqToDB.DataProvider.SqlServer;" : "")}}
+
+					class Row { }
+
+					class C
+					{
+						void M(IQueryable<Row> src)
+						{
+							{{declaration}}
+							{{statements}}
+						}
+					}
+					""";
+			}
+
+			await VerifyAsync(
+				Source("var q = src.[|QueryHint(\"RECOMPILE\")|];", statements),
+				Source("IQueryable<Row> q = src.AsSqlServer().OptionRecompile();", statements),
+				SqlServerRestrictedKey);
+		}
+
 		// Fix-All rewrites a document's hints in one pass: the outer hint's receiver is the inner rewrite, which already has
 		// the provider's type, so the chain gets one AsSqlServer(). Fixed one at a time, the second hint becomes an exact
 		// rewrite (ChainedHintsFixedOneAfterAnotherShareOneAsCall).
