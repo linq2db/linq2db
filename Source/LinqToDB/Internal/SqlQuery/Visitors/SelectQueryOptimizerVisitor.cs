@@ -3169,6 +3169,9 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			if (subQuery.Select.Columns.Exists(c => QueryHelper.ContainsAggregationOrWindowFunction(c.Expression)))
 				return false;
 
+			if (markerGuarded != null && MustStayInSubQuery(subQuery))
+				return false;
+
 			// #5413: only flatten a subquery-expression apply when its source is a single table whose joins
 			// are each limited to one record - otherwise flattening could lose the apply one-row bound.
 			// With APPLY support such joins are already refused above (#6208).
@@ -3372,6 +3375,16 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			}
 		}
 
+		// SQL Server and Access reject a nested subquery inside an aggregate, where a lifted column can land; Access, ClickHouse and
+		// Oracle 11 reject one in the join condition, where the lifted WHERE lands. A lifted NEWID() is called once per read.
+		// SqlExpression is not checked for IsPure: translators build deterministic ones without the flag.
+		static bool MustStayInSubQuery(SelectQuery subQuery)
+		{
+			return subQuery.Where.SearchCondition.Find(static e => e is SelectQuery) != null
+				|| subQuery.Select.Columns.Exists(static c =>
+					c.Expression.Find(static e => e is SelectQuery or SqlFunction { IsPure: false }) != null);
+		}
+
 		// Each column reads NULL where the row markers say there is no row.
 		void GuardByRowMarkers(List<SqlColumn> columns, List<ISqlExpression> rowMarkers)
 		{
@@ -3471,7 +3484,13 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 				}
 
 				if (guarded != null && GetKeptRowMarkers(subQuery, joinCondition) is { } rowMarkers)
+				{
 					GuardByRowMarkers(guarded, rowMarkers);
+
+					// the guarded columns are nullable, so JoinMoveSubQueryUp would lift them when an UPDATE is optimized again
+					if (MustStayInSubQuery(subQuery))
+						subQuery.DoNotRemove = true;
+				}
 			}
 
 			List<ISqlExpression>? GetKeptRowMarkers(SelectQuery subQuery, SqlSearchCondition joinCondition)

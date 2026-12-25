@@ -7,6 +7,7 @@ using System.Linq;
 using LinqToDB;
 using LinqToDB.Common;
 using LinqToDB.Data;
+using LinqToDB.DataProvider.SqlServer;
 using LinqToDB.Interceptors;
 using LinqToDB.Internal.Common;
 using LinqToDB.Internal.SqlQuery;
@@ -1605,6 +1606,261 @@ namespace Tests.Linq
 			AssertQuery(overNested);
 		}
 
+		// SQL Server and native Access reject a subquery inside an aggregate, so the count has to stay a column of the joined
+		// subquery (#6534).
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6534")]
+		[ThrowsCannotBeConverted(TestProvName.AllYdb, TestProvName.AllClickHouse)]
+		public void OuterJoinedCountSubqueryIsSummed([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var counts =
+				from p in db.Parent
+				from v in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Select(c => new { c.ChildID, N = db.GrandChild.Count(g => g.ChildID == c.ChildID) })
+					.DefaultIfEmpty()
+				select new { p.ParentID, v.N };
+
+			var grouped = counts
+				.GroupBy(x => x.ParentID)
+				.Select(g => new { g.Key, Sum = g.Sum(x => x.N) });
+
+			AssertQuery(grouped);
+
+			var expectedCounts =
+				from p in Parent
+				from c in Child
+				where c.ParentID == p.ParentID
+				select GrandChild.Count(g => g.ChildID == c.ChildID);
+
+			counts
+				.Sum(x => x.N)
+				.ShouldBe(expectedCounts.Sum());
+		}
+
+		// As OuterJoinedCountSubqueryIsSummed, with the subquery inside a condition. ClickHouse rejects that one in an aggregate too.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6534")]
+		[ThrowsCannotBeConverted(TestProvName.AllYdb, TestProvName.AllSqlCe)]
+		public void OuterJoinedExistsSubqueryIsSummed([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var flags =
+				from p in db.Parent
+				from v in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Select(c => new { c.ChildID, N = db.GrandChild.Any(g => g.ChildID == c.ChildID) ? 1 : 0 })
+					.DefaultIfEmpty()
+				select new { p.ParentID, v.N };
+
+			var query = flags
+				.GroupBy(x => x.ParentID)
+				.Select(g => new { g.Key, Sum = g.Sum(x => x.N) });
+
+			AssertQuery(query);
+		}
+
+		// As OuterJoinedCountSubqueryIsSummed, where the subquery can be NULL and only the constant beside it needs the row marker.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6534")]
+		[ThrowsCannotBeConverted(TestProvName.AllYdb, TestProvName.AllClickHouse)]
+		public void OuterJoinedNullableSubqueryBesideConstantIsSummed([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = (
+				from p in db.Parent
+				from v in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Select(c => new
+					{
+						Mark = (int?)5,
+						N    = db.GrandChild
+							.Where(g => g.ChildID == c.ChildID)
+							.Max(g => g.GrandChildID),
+					})
+					.DefaultIfEmpty()
+				select new { p.ParentID, v.Mark, v.N }
+			)
+			.GroupBy(x => x.ParentID)
+			.Select(g => new
+			{
+				g.Key,
+				Mark = g.Max(x => x.Mark),
+				Sum  = g.Sum(x => x.N) ?? 0,
+			});
+
+			AssertQuery(query);
+		}
+
+		// The value is read twice, so the function has to stay a column of the joined subquery. Of the databases that generate a
+		// GUID in SQL, Oracle, MySQL, Firebird and Sybase are left out: they merge that subquery themselves and call it per read.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6534")]
+		public void OuterJoinedGuidIsGeneratedOnce([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllSqlCe, TestProvName.AllPostgreSQL13Plus, TestProvName.AllMariaDB, TestProvName.AllDuckDB, TestProvName.AllClickHouse)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from v in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Select(c => new { c.ChildID, Id = Sql.NewGuid() })
+					.DefaultIfEmpty()
+				select new
+				{
+					p.ParentID,
+					First  = (Guid?)v.Id,
+					Second = (Guid?)Sql.AsSql(v.Id),
+				};
+
+			var rows = query.ToList();
+
+			rows.ShouldAllBe(r => r.First == r.Second);
+
+			var childless = Parent
+				.Where(p => !Child.Any(c => c.ParentID == p.ParentID))
+				.Select(p => p.ParentID);
+
+			rows
+				.Where(r => r.First == null)
+				.Select(r => r.ParentID)
+				.ShouldBe(childless, ignoreOrder: true);
+		}
+
+		// As OuterJoinedGuidIsGeneratedOnce, with the function mapped by an attribute.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6534")]
+		public void OuterJoinedNewIDIsGeneratedOnce([IncludeDataSources(true, TestProvName.AllSqlServer)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from v in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Select(c => new { c.ChildID, Id = SqlFn.NewID() })
+					.DefaultIfEmpty()
+				select new
+				{
+					First  = (Guid?)v.Id,
+					Second = (Guid?)Sql.AsSql(v.Id),
+				};
+
+			var rows = query.ToList();
+
+			rows.ShouldContain(r => r.First != null);
+			rows.ShouldAllBe(r => r.First == r.Second);
+		}
+
+		// The filter has to stay in the joined subquery: native Access and ClickHouse reject EXISTS in a join condition.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6534")]
+		[ThrowsCannotBeConverted(TestProvName.AllYdb)]
+		public void OuterJoinedConstantOverExistsFilter([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from v in db.Child
+					.Where(c => c.ParentID == p.ParentID && db.GrandChild.Any(g => g.ChildID == c.ChildID))
+					.Select(c => (int?)5)
+					.DefaultIfEmpty()
+				select new { p.ParentID, v };
+
+			AssertQuery(query);
+		}
+
+		// As OuterJoinedConstantOverExistsFilter, for a scalar subquery, which Oracle 11 rejects in an outer join condition.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6534")]
+		public void OuterJoinedConstantOverMaxFilter([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from v in db.Child
+					.Where(c => c.ParentID == p.ParentID && c.ChildID < db.GrandChild.Max(g => g.ChildID))
+					.Select(c => (int?)5)
+					.DefaultIfEmpty()
+				select new { p.ParentID, v };
+
+			AssertQuery(query);
+		}
+
+		// Parent 1 has grandchildren, parent 5 has no children, and the children of parent 6 have none.
+		static readonly OuterJoinedConstantTarget[] OuterJoinedSubqueryTargets =
+		[
+			new() { Id = 1 },
+			new() { Id = 5 },
+			new() { Id = 6 },
+		];
+
+		// As OuterJoinedCountSubqueryIsSummed, in an UPDATE that native Access optimizes again after its marker is added.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6534")]
+		[ThrowsCannotBeConverted(TestProvName.AllYdb, TestProvName.AllClickHouse)]
+		public void UpdateByOuterJoinedCountSubquerySum([DataSources] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var targets = db.CreateLocalTable(OuterJoinedSubqueryTargets);
+
+			var sums =
+				from q in db.Parent
+				from v in db.Child
+					.Where(c => c.ParentID == q.ParentID)
+					.Select(c => new { c.ChildID, N = db.GrandChild.Count(g => g.ChildID == c.ChildID) })
+					.DefaultIfEmpty()
+				group v by q.ParentID into g
+				select new { g.Key, Sum = g.Sum(x => x.N) };
+
+			var query =
+				from p in db.Parent
+				join d in targets on p.ParentID equals d.Id
+				where sums.Any(s => s.Key == d.Id && s.Sum > 0)
+				select new { p, d };
+
+			query.Update(x => x.d, x => new OuterJoinedConstantTarget { V = 7 });
+
+			var updated = targets
+				.OrderBy(d => d.Id)
+				.Select(d => d.V)
+				.ToArray();
+
+			updated.ShouldBe([7, null, null]);
+		}
+
+		// The same second pass over the body of OuterJoinedConstantOverMaxFilter.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6534")]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
+		public void UpdateByMissingRowOfOuterJoinedMaxFilter([DataSources] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var targets = db.CreateLocalTable(OuterJoinedSubqueryTargets);
+
+			var missing =
+				from q in db.Parent
+				from v in db.Child
+					.Where(c => c.ParentID == q.ParentID && c.ChildID < db.GrandChild.Max(g => g.ChildID))
+					.Select(c => (int?)5)
+					.DefaultIfEmpty()
+				where v == null
+				select q.ParentID;
+
+			var query =
+				from p in db.Parent
+				join d in targets on p.ParentID equals d.Id
+				where missing.Contains(d.Id)
+				select new { p, d };
+
+			query.Update(x => x.d, x => new OuterJoinedConstantTarget { V = 7 });
+
+			var updated = targets
+				.OrderBy(d => d.Id)
+				.Select(d => d.V)
+				.ToArray();
+
+			updated.ShouldBe([null, 7, 7]);
+		}
+
 		sealed class RawSqlRow
 		{
 			public int? X { get; set; }
@@ -1665,6 +1921,10 @@ namespace Tests.Linq
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6534")]
 		[ThrowsRequiresCorrelatedSubquery(simple: true)]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
+		[ActiveIssue(Configuration = TestProvName.AllAccessLibRed, ErrorTypeName = "System.InvalidOperationException",
+			ErrorMessage = "Column 'v_1.v' was not found",
+			Details = "no-issue: LibRed does not resolve a column of the derived table joined to UPDATE in its SET clause, as WindowSubqueryLeftJoinMethodUpdate. LibRed.Ado 11.0.0-beta.1; re-check when a newer LibRed ships.")]
 		public void UpdateFromOuterJoinedConstantWritesNullWithoutMatch([DataSources] string context)
 		{
 			NullableOnlyRow[] rows =
@@ -1725,6 +1985,10 @@ namespace Tests.Linq
 		[ThrowsRequiresCorrelatedSubquery(simple: true)]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Sybase.Error_JoinToDerivedTableWithTakeInvalid)]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
+		[ActiveIssue(Configuration = TestProvName.AllAccessLibRed, ErrorTypeName = "System.InvalidOperationException",
+			ErrorMessage = "Column 'v.c1' was not found",
+			Details = "no-issue: LibRed does not resolve a column of the derived table joined to UPDATE in its SET clause, as WindowSubqueryLeftJoinMethodUpdate. LibRed.Ado 11.0.0-beta.1; re-check when a newer LibRed ships.")]
 		public void UpdateFromOuterJoinedConstantOverLimitedSource([DataSources] string context)
 		{
 			NullableOnlyRow[] rows =
@@ -1768,6 +2032,10 @@ namespace Tests.Linq
 		[ActiveIssue(6694, Configurations = [TestProvName.AllNativeAccess], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[5, 5, null]{1}but was")]
 		[ThrowsRequiresCorrelatedSubquery(simple: true)]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
+		[ActiveIssue(Configuration = TestProvName.AllAccessLibRed, ErrorTypeName = "System.InvalidOperationException",
+			ErrorMessage = "Column 'v_1.v' was not found",
+			Details = "no-issue: LibRed does not resolve a column of the derived table joined to UPDATE in its SET clause, as WindowSubqueryLeftJoinMethodUpdate. LibRed.Ado 11.0.0-beta.1; re-check when a newer LibRed ships.")]
 		public void UpdateFromOuterJoinedConstantOverRowOfNulls([DataSources] string context)
 		{
 			NullableOnlyRow[] rows =
@@ -2498,10 +2766,16 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		// Native Access and Oracle 11 cannot convert DefaultIfEmpty().Max() over this projection to SQL
+		// Native Access, Oracle 11, MySQL 5.7 and MariaDB cannot convert DefaultIfEmpty().Max() over this projection to SQL. SAP HANA,
+		// Informix, Sybase and SQL CE reject an aggregate over a column of the enclosing query.
 		[Test]
-		[ThrowsCannotBeConverted(TestProvName.AllNativeAccess, TestProvName.AllOracle11)]
+		[ThrowsCannotBeConverted(TestProvName.AllNativeAccess, TestProvName.AllOracle11, TestProvName.AllMySql57, TestProvName.AllMariaDB)]
 		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "the GROUP BY clause or an aggregation function does not contain it")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "the GROUP BY clause or an aggregation function does not contain it")]
+		[ThrowsForProvider("IBM.Data.Db2.DB2Exception", TestProvName.AllInformix, ErrorMessage = "must be in the GROUP BY list")]
+		[ThrowsForProvider("AdoNetCore.AseClient.AseException", TestProvName.AllSybase, ErrorMessage = "Cannot perform an aggregate function on a column from a table not declared in the same subquery")]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "Aggregates on the right side of an APPLY cannot reference columns from the left side")]
 		public void OuterSourceProjectionAggregatesOverEmptySequence([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
@@ -2537,10 +2811,16 @@ namespace Tests.Linq
 			AssertQuery(grouped);
 		}
 
-		// Native Access and Oracle 11 cannot convert DefaultIfEmpty(value).Max() over this projection to SQL
+		// Native Access, Oracle 11, MySQL 5.7 and MariaDB cannot convert DefaultIfEmpty(value).Max() over this projection to SQL. SAP HANA,
+		// Informix, Sybase and SQL CE reject an aggregate over a column of the enclosing query.
 		[Test]
-		[ThrowsCannotBeConverted(TestProvName.AllNativeAccess, TestProvName.AllOracle11)]
+		[ThrowsCannotBeConverted(TestProvName.AllNativeAccess, TestProvName.AllOracle11, TestProvName.AllMySql57, TestProvName.AllMariaDB)]
 		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "the GROUP BY clause or an aggregation function does not contain it")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "the GROUP BY clause or an aggregation function does not contain it")]
+		[ThrowsForProvider("IBM.Data.Db2.DB2Exception", TestProvName.AllInformix, ErrorMessage = "must be in the GROUP BY list")]
+		[ThrowsForProvider("AdoNetCore.AseClient.AseException", TestProvName.AllSybase, ErrorMessage = "Cannot perform an aggregate function on a column from a table not declared in the same subquery")]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "Aggregates on the right side of an APPLY cannot reference columns from the left side")]
 		public void OuterSourceProjectionAggregatesOverExplicitDefault([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
@@ -2641,6 +2921,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
+		[ThrowsRequiredOuterJoins(TestProvName.AllSybase)]
 		public void OuterSourceProjectionAfterTakeReadsNullWithoutMatch([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
@@ -2715,6 +2996,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
+		[ThrowsRequiredOuterJoins(TestProvName.AllSybase)]
 		public void OuterSourceProjectionInsertsNullWithoutMatch([DataSources] string context)
 		{
 			using var db    = GetDataContext(context);
@@ -2752,10 +3034,16 @@ namespace Tests.Linq
 				.ShouldBe(expected.ToList());
 		}
 
-		// Native Access and Oracle 11 cannot convert DefaultIfEmpty().Max() over this projection to SQL
+		// Native Access, Oracle 11, MySQL 5.7 and MariaDB cannot convert DefaultIfEmpty().Max() over this projection to SQL. SAP HANA,
+		// Informix, Sybase and SQL CE reject an aggregate over a column of the enclosing query.
 		[Test]
-		[ThrowsCannotBeConverted(TestProvName.AllNativeAccess, TestProvName.AllOracle11)]
+		[ThrowsCannotBeConverted(TestProvName.AllNativeAccess, TestProvName.AllOracle11, TestProvName.AllMySql57, TestProvName.AllMariaDB)]
 		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "the GROUP BY clause or an aggregation function does not contain it")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "the GROUP BY clause or an aggregation function does not contain it")]
+		[ThrowsForProvider("IBM.Data.Db2.DB2Exception", TestProvName.AllInformix, ErrorMessage = "must be in the GROUP BY list")]
+		[ThrowsForProvider("AdoNetCore.AseClient.AseException", TestProvName.AllSybase, ErrorMessage = "Cannot perform an aggregate function on a column from a table not declared in the same subquery")]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "Aggregates on the right side of an APPLY cannot reference columns from the left side")]
 		public void OuterSourceProjectionAggregatesThroughAssociation([DataSources] string context)
 		{
 			using var db = GetDataContext(context);

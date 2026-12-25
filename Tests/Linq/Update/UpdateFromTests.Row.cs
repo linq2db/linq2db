@@ -1620,6 +1620,15 @@ namespace Tests.xUpdate
 		}
 
 		[Table]
+		sealed class UpdateRowNullableDupTarget
+		{
+			[PrimaryKey] public int     Id      { get; set; }
+			[Column]     public int     Code    { get; set; }
+			[Column]     public int?    Flag    { get; set; }
+			[Column]     public string? Message { get; set; }
+		}
+
+		[Table]
 		sealed class UpdateRowDupSearch
 		{
 			[PrimaryKey] public int Id   { get; set; }
@@ -1631,6 +1640,13 @@ namespace Tests.xUpdate
 			new UpdateRowDupTarget { Id = 1, Code = 1 },
 			new UpdateRowDupTarget { Id = 2, Code = 2 },
 			new UpdateRowDupTarget { Id = 3, Code = 3 },
+		];
+
+		static readonly UpdateRowNullableDupTarget[] NullableDupTargets =
+		[
+			new UpdateRowNullableDupTarget { Id = 1, Code = 1, Flag = 7 },
+			new UpdateRowNullableDupTarget { Id = 2, Code = 2, Flag = 7 },
+			new UpdateRowNullableDupTarget { Id = 3, Code = 3, Flag = 7 },
 		];
 
 		static readonly UpdateRowDupSearch[] DupSearch =
@@ -1870,6 +1886,35 @@ namespace Tests.xUpdate
 
 				DumpDupTargets(targets)
 					.ShouldBe(["1:1:False:False:-", "2:2:True:False:Duplicate found", "3:3:False:False:-"]);
+			}
+
+			// With nullable targets Oracle 11 must still write the value of the missing row, not its NULL (#6421).
+			using (var targets = db.CreateLocalTable(NullableDupTargets))
+			using (var search  = db.CreateLocalTable(DupSearch))
+			{
+				var query =
+					from t in targets
+					let r = (
+						from x in db
+							.SelectQuery(() => search
+								.Where(d => d.Code == t.Code)
+								.Select(d => (int?)d.Id)
+								.FirstOrDefault())
+							.DefaultIfEmpty()
+						select new { Flag = (int?)(x == null ? 1 : 0), Message = x != null ? null : "Duplicate found" }
+					)
+					.Single()
+					select new { t, r };
+
+				query.Update(x => x.t, x => new UpdateRowNullableDupTarget { Flag = x.r.Flag, Message = x.r.Message });
+
+				var updated = targets
+					.ToList()
+					.OrderBy(t => t.Id)
+					.Select(t => $"{t.Id}:{t.Flag}:{t.Message ?? "-"}")
+					.ToArray();
+
+				updated.ShouldBe(["1:0:-", "2:1:Duplicate found", "3:0:-"]);
 			}
 		}
 
