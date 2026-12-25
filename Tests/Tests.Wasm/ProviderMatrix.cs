@@ -148,7 +148,7 @@ namespace Tests.Wasm
 			new(ProviderName.PostgreSQL18,            ProviderName.PostgreSQL18,            () => PostgreSQLTools.GetDataProvider(PostgreSQLVersion.v18), Built, LoadsProviderAssembly: true),
 			new(ProviderName.PostgreSQL19,            ProviderName.PostgreSQL19,            () => PostgreSQLTools.GetDataProvider(PostgreSQLVersion.v19), Built, LoadsProviderAssembly: true),
 
-			new(ProviderName.SqlCe,                   ProviderName.SqlCe,                   SqlCeTools.GetDataProvider,         Refused, UnavailableOn: RunnerOS.Any, UnavailableAssembly: SqlCeProviderAdapter.AssemblyName, UnavailableReason: "System.Data.SqlServerCe is not a package; the tests register it from a local install"),
+			new(ProviderName.SqlCe,                   ProviderName.SqlCe,                   SqlCeTools.GetDataProvider,         Refused, UnavailableOn: RunnerOS.Any, UnavailableAssembly: SqlCeProviderAdapter.AssemblyName, UnavailableReason: "System.Data.SqlServerCe is a .NET Framework package that only the Tests and Tests.Playground projects deploy"),
 
 			new(ProviderName.SQLiteClassic,           ProviderName.SQLiteClassic,           () => SQLiteTools.GetDataProvider(SQLiteProvider.System),    Refused),
 			new(ProviderName.SQLiteMS,                ProviderName.SQLiteMS,                () => SQLiteTools.GetDataProvider(SQLiteProvider.Microsoft), Refused),

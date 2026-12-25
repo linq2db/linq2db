@@ -267,7 +267,11 @@ namespace Tests.Data
 			var trace = string.Empty;
 
 			var unmapped = type == ConnectionType.MiniProfilerNoMappings;
-			using var db = CreateDataConnection(new SqlCeDataProvider(), context, type, DbProviderFactories.GetFactory("System.Data.SqlServerCe.4.0").GetType().Assembly.GetType("System.Data.SqlServerCe.SqlCeConnection")!, onTrace: ti =>
+			var connectionType = SqlCeProviderAdapter
+				.GetInstance()
+				.ConnectionType;
+
+			using var db = CreateDataConnection(new SqlCeDataProvider(), context, type, connectionType, onTrace: ti =>
 			{
 				if (ti.TraceInfoStep == TraceInfoStep.BeforeExecute)
 					trace = ti.SqlText;

@@ -254,7 +254,6 @@ jobs:
           gh_windows: 'true'
           title: SQL CE
           config_win: sqlce
-          psscript_win_global: sqlce.ps1
           enable_os_windows: true
           enable_os_ubuntu: false
           enable_fw_netfx: true
