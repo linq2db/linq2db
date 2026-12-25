@@ -1320,10 +1320,12 @@ namespace Tests.Analyzers
 
 				class C
 				{
-					void M(ITable<Row> t)
+					void M(IQueryable<Row> src)
 					{
-						var a = Pick(t.[|TableHint("NOLOCK")|]);
-						var b = Pick(t.[|TableHint("READPAST")|].ToList());
+						var a = Pick(src.[|QueryHint("RECOMPILE")|]);
+						a = src;
+
+						var b = Pick(src.[|QueryHint("RECOMPILE")|].ToList());
 					}
 
 					static T Pick<T>(T value)
@@ -1343,10 +1345,12 @@ namespace Tests.Analyzers
 
 				class C
 				{
-					void M(ITable<Row> t)
+					void M(IQueryable<Row> src)
 					{
-						var a = Pick(t.[|TableHint("NOLOCK")|]);
-						var b = Pick(t.AsSqlServer().WithReadPast().ToList());
+						var a = Pick(src.[|QueryHint("RECOMPILE")|]);
+						a = src;
+
+						var b = Pick(src.AsSqlServer().OptionRecompile().ToList());
 					}
 
 					static T Pick<T>(T value)
@@ -1585,6 +1589,7 @@ namespace Tests.Analyzers
 		{
 			const string source = """
 				using System.Collections.Generic;
+				using System.Linq;
 
 				using LinqToDB;
 
@@ -1600,13 +1605,13 @@ namespace Tests.Analyzers
 
 				class C
 				{
-					void M(ITable<Row> t)
+					void M(IQueryable<Row> src)
 					{
-						var l = t.[|TableHint("NOLOCK")|].Wrap();
-						l.Add(t);
+						var l = src.[|QueryHint("RECOMPILE")|].Wrap();
+						l.Add(src);
 
-						if (t.[|TableHint("READPAST")|] is var x)
-							x = t;
+						if (src.[|QueryHint("RECOMPILE")|] is var x)
+							x = src;
 					}
 				}
 				""";
@@ -1794,16 +1799,16 @@ namespace Tests.Analyzers
 
 				class C
 				{
-					async Task M(IQueryable<Row> src, ITable<Row> t)
+					async Task M(IQueryable<Row> src)
 					{
-						if (t.[|TableHint("NOLOCK")|] is { } x)
-							x = t;
+						if (src.[|QueryHint("RECOMPILE")|] is { } x)
+							x = src;
 
-						var q = from a in src select t.[|TableHint("READPAST")|];
-						q = src.Select(a => t);
+						var q = from a in src select src.[|QueryHint("RECOMPILE")|];
+						q = src.Select(a => src);
 
-						var r = await RunAsync(async () => t.[|TableHint("UPDLOCK")|]);
-						r = t;
+						var r = await RunAsync(async () => src.[|QueryHint("RECOMPILE")|]);
+						r = src;
 					}
 
 					static async Task<T> RunAsync<T>(Func<Task<T>> f)
