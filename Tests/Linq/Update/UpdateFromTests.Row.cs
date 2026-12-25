@@ -1041,11 +1041,12 @@ namespace Tests.xUpdate
 
 		// Scalar setters that each read one column of a `let` over a FROM-less query with a correlated
 		// `Take(1).DefaultIfEmpty()`. Its own join reads the UPDATE target, so it is not lifted into SET where the provider
-		// cannot run that: Oracle 11 and Sybase then refuse the APPLY, YDB and ClickHouse the correlation, and the SAP HANA
-		// server the nested LATERAL. The SQL CE server rejects any sub-query in SET; Access rejects the UPDATE itself.
+		// cannot run that: Sybase then refuses the APPLY, YDB the correlation, ClickHouse the correlated UPDATE, and the SAP
+		// HANA server the nested LATERAL. The SQL CE server rejects any sub-query in SET; Access rejects the UPDATE itself.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6531")]
-		[ThrowsRequiredOuterJoins(TestProvName.AllOracle11, TestProvName.AllSybase)]
-		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsRequiredOuterJoins(TestProvName.AllSybase)]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
 		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "feature not supported: nested LATERAL")]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "feature not supported: nested LATERAL")]
 		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
@@ -1619,6 +1620,15 @@ namespace Tests.xUpdate
 		}
 
 		[Table]
+		sealed class UpdateRowNullableDupTarget
+		{
+			[PrimaryKey] public int     Id      { get; set; }
+			[Column]     public int     Code    { get; set; }
+			[Column]     public int?    Flag    { get; set; }
+			[Column]     public string? Message { get; set; }
+		}
+
+		[Table]
 		sealed class UpdateRowDupSearch
 		{
 			[PrimaryKey] public int Id   { get; set; }
@@ -1630,6 +1640,13 @@ namespace Tests.xUpdate
 			new UpdateRowDupTarget { Id = 1, Code = 1 },
 			new UpdateRowDupTarget { Id = 2, Code = 2 },
 			new UpdateRowDupTarget { Id = 3, Code = 3 },
+		];
+
+		static readonly UpdateRowNullableDupTarget[] NullableDupTargets =
+		[
+			new UpdateRowNullableDupTarget { Id = 1, Code = 1, Flag = 7 },
+			new UpdateRowNullableDupTarget { Id = 2, Code = 2, Flag = 7 },
+			new UpdateRowNullableDupTarget { Id = 3, Code = 3, Flag = 7 },
 		];
 
 		static readonly UpdateRowDupSearch[] DupSearch =
@@ -1797,11 +1814,12 @@ namespace Tests.xUpdate
 		// The same holds for a query the UPDATE selects from: a derived table there would hide the UPDATE's target, which
 		// BasicSqlOptimizer then joins back to the source by its keys.
 		// Access (ODBC, OleDb) rejects the subqueries in SET. The first `let` is the shape of #6531, so it is not lifted into SET where
-		// the provider cannot run that: Oracle 11 and Sybase then refuse the APPLY, YDB and ClickHouse the correlation, and the SAP
-		// HANA server the nested LATERAL. The SQL CE server rejects any sub-query in SET.
+		// the provider cannot run that: Sybase then refuses the APPLY, YDB the correlation, ClickHouse the correlated UPDATE, and the
+		// SAP HANA server the nested LATERAL. The SQL CE server rejects any sub-query in SET.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6338")]
-		[ThrowsRequiredOuterJoins(TestProvName.AllOracle11, TestProvName.AllSybase)]
-		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsRequiredOuterJoins(TestProvName.AllSybase)]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
 		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "feature not supported: nested LATERAL")]
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "feature not supported: nested LATERAL")]
 		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
@@ -1835,8 +1853,9 @@ namespace Tests.xUpdate
 
 				query.Update(x => x.t, x => new UpdateRowDupTarget { Fatal = x.r.Fatal, Skip = x.r.Skip, Message = x.r.Message });
 
-				// Informix is not measured, rows only
-				if (!context.IsAnyOf(TestProvName.AllInformix))
+				// Informix is not measured, rows only. Oracle 11 has no APPLY: the limited source becomes a ROW_NUMBER join, and the
+				// UPDATE over that join reads its target back by key.
+				if (!context.IsAnyOf(TestProvName.AllInformix, TestProvName.AllOracle11))
 					LastQuery!.ShouldNotContain("EXISTS");
 
 				DumpDupTargets(targets)
@@ -1862,11 +1881,40 @@ namespace Tests.xUpdate
 
 				query.Update(x => x.t, x => new UpdateRowDupTarget { Fatal = x.r.Fatal, Message = x.r.Message });
 
-				if (!context.IsAnyOf(TestProvName.AllInformix))
+				if (!context.IsAnyOf(TestProvName.AllInformix, TestProvName.AllOracle11))
 					LastQuery!.ShouldNotContain("EXISTS");
 
 				DumpDupTargets(targets)
 					.ShouldBe(["1:1:False:False:-", "2:2:True:False:Duplicate found", "3:3:False:False:-"]);
+			}
+
+			// With nullable targets Oracle 11 must still write the value of the missing row, not its NULL (#6421).
+			using (var targets = db.CreateLocalTable(NullableDupTargets))
+			using (var search  = db.CreateLocalTable(DupSearch))
+			{
+				var query =
+					from t in targets
+					let r = (
+						from x in db
+							.SelectQuery(() => search
+								.Where(d => d.Code == t.Code)
+								.Select(d => (int?)d.Id)
+								.FirstOrDefault())
+							.DefaultIfEmpty()
+						select new { Flag = (int?)(x == null ? 1 : 0), Message = x != null ? null : "Duplicate found" }
+					)
+					.Single()
+					select new { t, r };
+
+				query.Update(x => x.t, x => new UpdateRowNullableDupTarget { Flag = x.r.Flag, Message = x.r.Message });
+
+				var updated = targets
+					.ToList()
+					.OrderBy(t => t.Id)
+					.Select(t => $"{t.Id}:{t.Flag}:{t.Message ?? "-"}")
+					.ToArray();
+
+				updated.ShouldBe(["1:0:-", "2:1:Duplicate found", "3:0:-"]);
 			}
 		}
 
