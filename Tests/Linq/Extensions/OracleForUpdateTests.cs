@@ -1028,15 +1028,21 @@ namespace Tests.Extensions
 
 			IQueryable<Tests.Model.Child> Lock(IQueryable<Tests.Model.Child> source)
 			{
-				return generic switch
-				{
-					null  => source,
-					true  => source.SubQueryHint("FOR UPDATE"),
-					false => source
-						.AsOracle()
-						.ForUpdateHint(),
-				};
+				return PlainLock(source, generic);
 			}
+		}
+
+		static IQueryable<T> PlainLock<T>(IQueryable<T> source, bool? generic)
+			where T : notnull
+		{
+			return generic switch
+			{
+				null  => source,
+				true  => source.SubQueryHint("FOR UPDATE"),
+				false => source
+					.AsOracle()
+					.ForUpdateHint(),
+			};
 		}
 
 		static string SetterSql(DataConnection db, IQueryable<Tests.Model.Child> source, string setter)
@@ -1166,6 +1172,112 @@ namespace Tests.Extensions
 			var query = source.Provider.CreateQuery<int>(command.Body);
 
 			AssertRejected(() => query.ToSqlQuery(), ErrorHelper.Oracle.Error_ForUpdateDml);
+		}
+
+		sealed class ChildRow
+		{
+			public Tests.Model.Child Child { get; set; } = null!;
+			public int?              Value { get; set; }
+		}
+
+		static IQueryable<ChildRow> ProjectedChildren(DataConnection db, bool required)
+		{
+			var table = db.GetTable<Tests.Model.Child>();
+
+			return required
+				? table.Select(c => new ChildRow { Child = c, Value = c.Parent1!.Value1 })
+				: table.Select(c => new ChildRow { Child = c, Value = c.Parent!.Value1 });
+		}
+
+		static string ProjectedDmlSql(IQueryable<ChildRow> source, string operation)
+		{
+			Expression<Func<int>> command = operation switch
+			{
+				"UpdateRead"     => () => source.Update(r => r.Child, r => new Tests.Model.Child { ChildID = r.Value ?? 0 }),
+				"UpdateConstant" => () => source.Update(r => r.Child, r => new Tests.Model.Child { ChildID = 7 }),
+				"Delete"         => () => source
+					.Select(r => r.Child)
+					.Delete(),
+				_                => throw new ArgumentOutOfRangeException(nameof(operation)),
+			};
+
+			return source
+				.Provider
+				.CreateQuery<int>(command.Body)
+				.ToSqlQuery()
+				.Sql;
+		}
+
+		static void AssertLocksParent<T>(IQueryable<T> locked)
+		{
+			var sql = locked
+				.ToSqlQuery()
+				.Sql;
+
+			sql.ShouldContain("JOIN \"Parent\"");
+
+			sql
+				.TrimEnd()
+				.ShouldEndWith("FOR UPDATE");
+		}
+
+		// Documented limit: an association read only by the projection looks like one joined by a setter,
+		// so the lock that a SELECT puts on its rows is omitted.
+		[Test]
+		public void ProjectedAssociationOmitsPlainLock([Values(OracleVersion.v11, OracleVersion.v12)] OracleVersion version,
+			[Values("UpdateRead", "UpdateConstant", "Delete")] string operation, [Values] bool required, [Values] bool generic)
+		{
+			using var db = CreateConnection(version);
+			var source = ProjectedChildren(db, required);
+			var locked = PlainLock(source, generic);
+
+			AssertLocksParent(locked);
+
+			var sql = ProjectedDmlSql(locked, operation);
+
+			sql.ShouldBe(ProjectedDmlSql(source, operation));
+		}
+
+		// Documented limit: UPDATE and DELETE do not load associations, so there is no join to reject.
+		[Test]
+		public void LoadWithOmitsPlainLock([Values(OracleVersion.v11, OracleVersion.v12)] OracleVersion version,
+			[Values("Delete", "Update")] string operation, [Values] bool required, [Values] bool generic)
+		{
+			using var db = CreateConnection(version);
+			var table = db.GetTable<Tests.Model.Child>();
+
+			IQueryable<Tests.Model.Child> source = required
+				? table.LoadWith(c => c.Parent1)
+				: table.LoadWith(c => c.Parent);
+
+			var locked = PlainLock(source, generic);
+
+			AssertLocksParent(locked);
+
+			var sql = GetSql(locked);
+
+			sql.ShouldBe(GetSql(source));
+
+			string GetSql(IQueryable<Tests.Model.Child> query)
+			{
+				return operation == "Delete"
+					? DeleteSql(query)
+					: SetterSql(db, query, "Constant");
+			}
+		}
+
+		// A selector can still name the projected association, and then the lock is not dropped silently.
+		[Test]
+		public void ProjectedAssociationColumnRejected([Values(OracleVersion.v11, OracleVersion.v12)] OracleVersion version,
+			[Values("UpdateRead", "UpdateConstant", "Delete")] string operation, [Values] bool required)
+		{
+			using var db = CreateConnection(version);
+
+			var source = ProjectedChildren(db, required)
+				.AsOracle()
+				.ForUpdateHint(r => r.Value);
+
+			AssertRejected(() => ProjectedDmlSql(source, operation), ErrorHelper.Oracle.Error_ForUpdateDml);
 		}
 
 		// UPDATE and DELETE always wait for locked rows, so dropping the mode would change the rows they touch.

@@ -234,6 +234,8 @@ namespace LinqToDB.DataProvider.Oracle
 		/// WithKeyedLoadStrategy avoids the nesting when the locked table has a mapped primary key.
 		/// UPDATE and DELETE omit the clause when it locks only their target: the query joins no other table, or OF names only
 		/// target columns. Otherwise they throw LinqToDBException.
+		/// An association read only by the projection or LoadWith does not count as joined: SELECT locks its rows,
+		/// UPDATE and DELETE leave them unlocked and do not throw.
 		/// </remarks>
 		/// <typeparam name="TSource">Query record type.</typeparam>
 		/// <param name="source">Query source.</param>

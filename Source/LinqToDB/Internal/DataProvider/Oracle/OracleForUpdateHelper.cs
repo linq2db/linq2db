@@ -174,6 +174,7 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 		/// <summary>
 		/// A setter joins the association or subquery it reads to the locked query. Unlike the joins of the query itself,
 		/// it is read only by the select lists, which carry the setter values.
+		/// An association that only the projection of the locked query reads looks the same, so its lock is omitted too.
 		/// </summary>
 		static bool AreJoinedBySetters(List<SqlJoinedTable> joins, HashSet<ISqlTableSource> queries)
 		{
