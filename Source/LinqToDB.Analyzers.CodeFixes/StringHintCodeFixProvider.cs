@@ -30,9 +30,9 @@ namespace LinqToDB.Analyzers.CodeFixes
 	/// one emits it for one. That rewrite also gives the call the provider's type, so text hints chained after it bind
 	/// the provider's own overloads and are restricted too; the title says so. Where the new type could break the code
 	/// around the call (see <see cref="PlanRestricting"/>), the <c>var</c> local the call initializes keeps the original
-	/// type, or the rewrite is not offered. No rewrite is offered where the typed helper would throw at run time: a
-	/// table renamed after it (<see cref="ReachesTableMutation"/>), or a helper expanded for its own provider only inside
-	/// an expression tree (<see cref="ExpandsOnItsProviderOnly"/>). The rewrite targets are read from
+	/// type, or the rewrite is not offered. No rewrite is offered where the typed helper could throw at run time: a
+	/// table that may be renamed after it (<see cref="ReachesTableMutation"/>), or a helper expanded for its own provider
+	/// only inside an expression tree (<see cref="ExpandsOnItsProviderOnly"/>). The rewrite targets are read from
 	/// <see cref="Diagnostic.Properties"/>, as in the other code fixes here.
 	/// </remarks>
 	[ExportCodeFixProvider(LanguageNames.CSharp, Name = nameof(StringHintCodeFixProvider))]
@@ -451,264 +451,218 @@ namespace LinqToDB.Analyzers.CodeFixes
 		// InvalidCastException at run time (linq2db#5815). The package also works with linq2db versions that have the gap.
 		static readonly string[] TableMutators = ["TableID", "TableName", "SchemaName", "DatabaseName", "ServerName", "TableOptions", "IsTemporary"];
 
-		// Whether a table helper of TableMutators gets the call's value: chained on it, called with it in the static form, or
-		// on a local or parameter the value is stored in (declared with any type, assigned, `??=`, a pattern variable, a
-		// `foreach` variable), followed from variable to variable, through a cast, `as`, a branch of `?:` or `??` and a
-		// switch expression arm, and through an array or collection it is put in (also by `a[i] = …`) to an element read
-		// by index. A value that leaves the method (an argument, a field, a return) is not followed, nor is the value of
-		// an assignment expression, a `ref` local, a tuple or an anonymous object, a dictionary initializer, a collection
-		// spread or a LINQ element operator such as `First()`. Chained also means behind `?.`. A read of a variable that
-		// runs only before the value is stored in it does not count (CanRunAfter).
-		static bool ReachesTableMutation(ExpressionSyntax start, SemanticModel model, CancellationToken cancellationToken)
+		// Whether the hinted table can reach code that renames it. The rewrite is offered only when every use of the value
+		// is one this check knows to be safe: any other use counts as a rename, so a shape it does not know holds the
+		// rewrite back rather than break the program. The value is followed on the operation tree, where parentheses, `!`,
+		// the static call form and query clauses are already calls and conversions. Each use, in this order:
+		// - an implicit conversion and `?.` pass the value on; an explicit conversion that is not an implicit one written
+		//   out (a cast to ITableMutable<T>, a cast back from IQueryable<T>) and a pattern count as a rename;
+		// - a local or a by-value parameter it is stored in is followed to each of its reads (FollowVariable);
+		// - where its type has no rename helper (IQueryable<T>, IEnumerable<T>, object) the value ends: to rename it, code
+		//   would have to cast it back to a table, which this member is checked for and other code is assumed not to do;
+		// - as a table it ends where it is discarded, enumerated, or has an instance method called that does not return
+		//   a table, and it goes on through a method of linq2db that returns a table (another hint, AsSqlServer()). A rename
+		//   helper, any other method that gets it as a table, and every other use count as a rename.
+		static bool ReachesTableMutation(InvocationExpressionSyntax hint, SemanticModel model, CancellationToken cancellationToken)
 		{
-			var pending   = new Stack<ExpressionSyntax>();
-			var variables = new Dictionary<ISymbol, int>(SymbolEqualityComparer.Default);
+			if (model.GetOperation(hint, cancellationToken) is not { } start)
+				return true;
+
+			var linqToDB  = model.Compilation.GetTypeByMetadataName("LinqToDB.ITable`1")?.ContainingAssembly;
+			var pending   = new Stack<IOperation>();
+			var seen      = new HashSet<IOperation>();
+			var variables = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
 
 			pending.Push(start);
 
 			while (pending.Count > 0)
 			{
-				var node = pending.Pop();
-				var top  = GetChainTop(node, model, cancellationToken);
+				var value = pending.Pop();
 
-				// `q?.TableName("Pa2").ToList()`: the chain stops at q, whose type is not the type of the whole access, and
-				// the calls behind `?.` still get q.
-				var scanned = top.Parent is ConditionalAccessExpressionSyntax conditionalAccess && conditionalAccess.Expression == top
-					? conditionalAccess
-					: top;
-
-				foreach (var call in scanned.DescendantNodesAndSelf().OfType<InvocationExpressionSyntax>())
-				{
-					if (GetReceiver(call) is { } receiver && ReceiverContains(receiver, node) && IsTableMutator(call, model, cancellationToken))
-						return true;
-				}
-
-				// LinqExtensions.TableName(t.TableHint("NOLOCK"), "Pa2")
-				if (top.Parent is ArgumentSyntax { Parent: ArgumentListSyntax { Parent: InvocationExpressionSyntax staticCall } } argument
-					&& GetParameter(argument, model, cancellationToken) is { Ordinal: 0 }
-					&& IsTableMutator(staticCall, model, cancellationToken))
-					return true;
-
-				if (GetPassedOn(top) is { } passedOn)
-				{
-					pending.Push(passedOn);
+				if (!seen.Add(value))
 					continue;
+
+				switch (value.Parent)
+				{
+					case IConversionOperation conversion:
+						if (!conversion.Conversion.IsImplicit)
+							return true;
+
+						pending.Push(conversion);
+						continue;
+					case IConditionalAccessOperation access when access.Operation == value:
+						// The part after `?.` reads the value through a placeholder that belongs to this access.
+						foreach (var instance in access.WhenNotNull.DescendantsAndSelf().OfType<IConditionalAccessInstanceOperation>())
+						{
+							if (GetConditionalAccess(instance) == access)
+								pending.Push(instance);
+						}
+
+						continue;
+					case IConditionalAccessOperation access:
+						pending.Push(access);
+						continue;
+					case IIsPatternOperation or ISwitchExpressionOperation or ISwitchOperation:
+						return true;
+					case IVariableInitializerOperation { Parent: IVariableDeclaratorOperation declarator }:
+						if (!FollowVariable(declarator.Symbol))
+							return true;
+
+						continue;
+					case ISimpleAssignmentOperation { IsRef: false } assignment when assignment.Value == value:
+						if (!FollowVariable(GetVariable(assignment.Target)))
+							return true;
+
+						pending.Push(assignment);
+						continue;
 				}
 
-				var storedAt = (top.FirstAncestorOrSelf<StatementSyntax>() ?? (SyntaxNode)top).SpanStart;
+				if (!CanBeRenamed(value.Type))
+					continue;
 
-				foreach (var stored in GetVariablesStoredIn(top, model, cancellationToken))
+				switch (value.Parent)
 				{
-					// A variable is scanned again only for a store earlier than the ones it was scanned for: its reads in
-					// between count now.
-					if ((variables.TryGetValue(stored, out var scannedFrom) && scannedFrom <= storedAt)
-						|| stored.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancellationToken) is not { } declaration)
-						continue;
+					case IArgumentOperation { Parameter.RefKind: RefKind.None, Parent: IInvocationOperation call }:
+						if (linqToDB is null || !SymbolEqualityComparer.Default.Equals(call.TargetMethod.ContainingAssembly, linqToDB) || RenamesTable(call.TargetMethod))
+							return true;
 
-					variables[stored] = storedAt;
+						if (CanBeRenamed(call.Type))
+							pending.Push(call);
 
-					var scope = declaration.FirstAncestorOrSelf<BlockSyntax>() ?? (SyntaxNode)declaration.SyntaxTree.GetRoot(cancellationToken);
+						break;
+					case IInvocationOperation call when call.Instance == value:
+						if (CanBeRenamed(call.Type))
+							pending.Push(call);
 
-					foreach (var identifier in scope.DescendantNodes().OfType<IdentifierNameSyntax>())
-					{
-						if (string.Equals(identifier.Identifier.ValueText, stored.Name, StringComparison.Ordinal)
-							&& !IsWriteTarget(identifier)
-							&& SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(identifier, cancellationToken).Symbol, stored)
-							&& CanRunAfter(identifier, top, cancellationToken))
-							pending.Push(identifier);
-					}
+						break;
+					case IExpressionStatementOperation:
+					case IForEachLoopOperation:
+						break;
+					default:
+						return true;
 				}
 			}
 
 			return false;
+
+			// Queues the reads of a local or a by-value parameter the value is stored in, from the whole member that
+			// declares it, in any order, except those that run before the hint (RunsBefore). It cannot be followed (false)
+			// when a reference can outlive the store or alias it: a `ref` local, a `ref`, `out` or `in` parameter or
+			// argument, a primary constructor's parameter (it lives as long as the object, also in other files), or a
+			// member declared outside the file being fixed.
+			bool FollowVariable(ISymbol? variable)
+			{
+				if (variable is not (ILocalSymbol { IsRef: false } or IParameterSymbol { RefKind: RefKind.None }))
+					return false;
+
+				if (!variables.Add(variable))
+					return true;
+
+				var declarations = variable.ContainingSymbol.DeclaringSyntaxReferences;
+
+				if (declarations.IsEmpty)
+					return false;
+
+				foreach (var declaration in declarations)
+				{
+					if (declaration.SyntaxTree != hint.SyntaxTree)
+						return false;
+
+					var scope = declaration.GetSyntax(cancellationToken);
+
+					if (scope is TypeDeclarationSyntax)
+						return false;
+
+					foreach (var identifier in scope.DescendantNodes().OfType<IdentifierNameSyntax>())
+					{
+						if (!string.Equals(identifier.Identifier.ValueText, variable.Name, StringComparison.Ordinal)
+							|| model.GetOperation(identifier, cancellationToken) is not { } read
+							|| !SymbolEqualityComparer.Default.Equals(GetVariable(read), variable))
+							continue;
+
+						if (identifier.Parent is RefExpressionSyntax || read.Parent is IArgumentOperation { Parameter.RefKind: not RefKind.None })
+							return false;
+
+						// A write stores another value; a read that runs before the hint cannot see this one.
+						if ((read.Parent is ISimpleAssignmentOperation { IsRef: false } assignment && assignment.Target == read) || RunsBefore(identifier, hint))
+							continue;
+
+						pending.Push(read);
+					}
+				}
+
+				return true;
+			}
 		}
 
-		// Whether a read can run after the statement that stores the value: it does not end before that statement, or a
-		// loop around it also holds the statement, or the method can jump back (`goto`), or the read or the store is in
-		// code that runs at another time: a lambda, a local function, a query clause.
-		// `if (name != null) t = t.TableName(name); t = t.TableHint("NOLOCK");` renames the table before the hint.
-		static bool CanRunAfter(IdentifierNameSyntax read, ExpressionSyntax stored, CancellationToken cancellationToken)
+		static ISymbol? GetVariable(IOperation operation)
 		{
-			var storing = stored.FirstAncestorOrSelf<StatementSyntax>() ?? (SyntaxNode)stored;
+			return operation switch
+			{
+				ILocalReferenceOperation local         => local.Local,
+				IParameterReferenceOperation parameter => parameter.Parameter,
+				_                                      => null,
+			};
+		}
 
-			if (read.Span.End > storing.SpanStart || IsDeferred(read) || IsDeferred(stored))
-				return true;
+		// The `?.` access a placeholder belongs to: the nearest one whose part after `?.` holds it.
+		static IConditionalAccessOperation? GetConditionalAccess(IConditionalAccessInstanceOperation instance)
+		{
+			IOperation child = instance;
 
-			if (read.Ancestors().Any(ancestor => ancestor is ForStatementSyntax or ForEachStatementSyntax or WhileStatementSyntax or DoStatementSyntax && ancestor.Span.Contains(storing.Span)))
-				return true;
+			for (var parent = instance.Parent; parent is not null; child = parent, parent = parent.Parent)
+			{
+				if (parent is IConditionalAccessOperation access && access.WhenNotNull == child)
+					return access;
+			}
 
-			var body = storing.Ancestors().OfType<BlockSyntax>().LastOrDefault() ?? storing.SyntaxTree.GetRoot(cancellationToken);
+			return null;
+		}
 
-			return body.DescendantNodes().OfType<GotoStatementSyntax>().Any();
+		// A type through which a rename helper can be called without a cast: ITable<T> or a type that implements it, a type
+		// parameter, `dynamic`, or no type known.
+		static bool CanBeRenamed(ITypeSymbol? type)
+		{
+			return type is null or ITypeParameterSymbol or IDynamicTypeSymbol || IsTable(type) || type.AllInterfaces.Any(IsTable);
+		}
+
+		// The rename helpers, and the obsolete Merge overloads that apply a table name, schema and the like they are given.
+		// No other public method of linq2db casts a table to ITableMutable<T>.
+		static bool RenamesTable(IMethodSymbol method)
+		{
+			var definition = method.ReducedFrom ?? method;
+
+			return definition.ContainingType.Name switch
+			{
+				"LinqExtensions" or "TableExtensions" => TableMutators.Contains(definition.Name, StringComparer.Ordinal),
+				"LegacyMergeExtensions"               => true,
+				_                                     => false,
+			};
+		}
+
+		// Whether a read ends before the hint call returns, in the one run of the member that holds both, so that it cannot
+		// see the hinted value nor anything made from it: neither is in a lambda, a local function or a query (code that runs
+		// at other times), no loop holds both, and the member has no `goto`. Elsewhere C# runs a member's code in source
+		// order: operands, arguments (also named ones) and initializers left to right.
+		// `if (name != null) t = t.TableName(name); t = t.TableHint("NOLOCK");` and `t = t.TableName(name).TableHint("NOLOCK");`
+		// rename the table before the hint.
+		static bool RunsBefore(SyntaxNode read, SyntaxNode hint)
+		{
+			if (read.Span.End > hint.Span.End || IsDeferred(read) || IsDeferred(hint))
+				return false;
+
+			if (hint.Ancestors().Any(ancestor => ancestor is ForStatementSyntax or CommonForEachStatementSyntax or WhileStatementSyntax or DoStatementSyntax && ancestor.Span.Contains(read.Span)))
+				return false;
+
+			var member = hint.Ancestors().FirstOrDefault(ancestor => ancestor is MemberDeclarationSyntax and not BaseTypeDeclarationSyntax and not BaseNamespaceDeclarationSyntax and not GlobalStatementSyntax)
+				?? hint.SyntaxTree.GetRoot();
+
+			return !member.DescendantNodes().OfType<GotoStatementSyntax>().Any();
 
 			static bool IsDeferred(SyntaxNode node)
 			{
 				return node.Ancestors().Any(ancestor => ancestor is AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax or QueryExpressionSyntax);
 			}
-		}
-
-		// Whether the receiver of a call holds the value: it contains the node, or it starts with a `?.` binding whose
-		// conditional access is on an expression that does (`.TableHint("READPAST")` in
-		// `q?.TableHint("READPAST").TableName("Pa2")`, `[0]` in `a?[0].TableName("Pa2")`).
-		static bool ReceiverContains(ExpressionSyntax receiver, ExpressionSyntax node)
-		{
-			var current = receiver;
-
-			while (!current.Span.Contains(node.Span))
-			{
-				var leftmost = current;
-
-				while (true)
-				{
-					var inner = leftmost switch
-					{
-						MemberAccessExpressionSyntax memberAccess           => memberAccess.Expression,
-						InvocationExpressionSyntax invocation               => invocation.Expression,
-						ElementAccessExpressionSyntax elementAccess         => elementAccess.Expression,
-						ConditionalAccessExpressionSyntax conditionalAccess => conditionalAccess.Expression,
-						PostfixUnaryExpressionSyntax postfix                => postfix.Operand,
-						_                                                   => null,
-					};
-
-					if (inner is null)
-						break;
-
-					leftmost = inner;
-				}
-
-				if (leftmost is not (MemberBindingExpressionSyntax or ElementBindingExpressionSyntax))
-					return false;
-
-				var access = leftmost
-					.Ancestors()
-					.OfType<ConditionalAccessExpressionSyntax>()
-					.FirstOrDefault(c => c.WhenNotNull.Span.Contains(leftmost.Span));
-
-				if (access is null)
-					return false;
-
-				current = access.Expression;
-			}
-
-			return true;
-		}
-
-		// The expression a value goes on in: a cast, `as`, a branch of `?:` (not its condition), either side of `??`, a
-		// switch expression arm, an array or collection it is an element of, and an element read by index from one. Arrays
-		// and collections are followed as a whole, so any element read by index counts.
-		static ExpressionSyntax? GetPassedOn(ExpressionSyntax top)
-		{
-			return top.Parent switch
-			{
-				CastExpressionSyntax cast when cast.Expression == top                                              => cast,
-				BinaryExpressionSyntax binary when binary.IsKind(SyntaxKind.AsExpression) && binary.Left == top    => binary,
-				BinaryExpressionSyntax binary when binary.IsKind(SyntaxKind.CoalesceExpression)                    => binary,
-				ConditionalExpressionSyntax conditional when conditional.Condition != top                          => conditional,
-				SwitchExpressionArmSyntax arm when arm.Expression == top                                           => arm.Parent as SwitchExpressionSyntax,
-				ElementAccessExpressionSyntax access when access.Expression == top                                 => access,
-				InitializerExpressionSyntax { RawKind: (int)SyntaxKind.ArrayInitializerExpression or (int)SyntaxKind.CollectionInitializerExpression } initializer
-					=> initializer.Parent as ExpressionSyntax ?? initializer,
-				ExpressionElementSyntax { Parent: CollectionExpressionSyntax collection }                          => collection,
-				_                                                                                                  => null,
-			};
-		}
-
-		// The locals and parameters a value is stored in: a declared local, the left side of `=` or `??=` (the array or
-		// collection for `a[i] = …`), the variables of the patterns it is matched against (`is`, a switch statement or
-		// expression), and the variable of a `foreach` over it.
-		static List<ISymbol> GetVariablesStoredIn(ExpressionSyntax top, SemanticModel model, CancellationToken cancellationToken)
-		{
-			var variables = new List<ISymbol>();
-
-			switch (top.Parent)
-			{
-				case EqualsValueClauseSyntax { Parent: VariableDeclaratorSyntax declarator }:
-					AddVariable(model.GetDeclaredSymbol(declarator, cancellationToken));
-					break;
-				case AssignmentExpressionSyntax { RawKind: (int)SyntaxKind.SimpleAssignmentExpression or (int)SyntaxKind.CoalesceAssignmentExpression } assignment when assignment.Right == top:
-					var target = assignment.Left is ElementAccessExpressionSyntax element ? element.Expression : assignment.Left;
-
-					AddVariable(model.GetSymbolInfo(target, cancellationToken).Symbol);
-					break;
-				case ForEachStatementSyntax forEach when forEach.Expression == top:
-					AddVariable(model.GetDeclaredSymbol(forEach, cancellationToken));
-					break;
-				case IsPatternExpressionSyntax isPattern when isPattern.Expression == top:
-					AddPatternVariables(isPattern.Pattern);
-					break;
-				case SwitchStatementSyntax switchStatement when switchStatement.Expression == top:
-					foreach (var label in switchStatement.Sections.SelectMany(section => section.Labels).OfType<CasePatternSwitchLabelSyntax>())
-						AddPatternVariables(label.Pattern);
-
-					break;
-				case SwitchExpressionSyntax switchExpression when switchExpression.GoverningExpression == top:
-					foreach (var arm in switchExpression.Arms)
-						AddPatternVariables(arm.Pattern);
-
-					break;
-			}
-
-			return variables;
-
-			void AddVariable(ISymbol? symbol)
-			{
-				if (symbol is ILocalSymbol or IParameterSymbol)
-					variables.Add(symbol);
-			}
-
-			// The variables that get the whole value: `ITable<Row> q`, `var q`, `{ } q`, also inside `and`, `not` and
-			// parentheses (`is not ITable<Row> q` assigns q where the match fails).
-			void AddPatternVariables(PatternSyntax pattern)
-			{
-				switch (pattern)
-				{
-					case DeclarationPatternSyntax { Designation: SingleVariableDesignationSyntax designation }:
-						AddVariable(model.GetDeclaredSymbol(designation, cancellationToken));
-						break;
-					case VarPatternSyntax { Designation: SingleVariableDesignationSyntax designation }:
-						AddVariable(model.GetDeclaredSymbol(designation, cancellationToken));
-						break;
-					case RecursivePatternSyntax { Designation: SingleVariableDesignationSyntax designation }:
-						AddVariable(model.GetDeclaredSymbol(designation, cancellationToken));
-						break;
-					case BinaryPatternSyntax binary when binary.IsKind(SyntaxKind.AndPattern):
-						AddPatternVariables(binary.Left);
-						AddPatternVariables(binary.Right);
-						break;
-					case ParenthesizedPatternSyntax parenthesized:
-						AddPatternVariables(parenthesized.Pattern);
-						break;
-					case UnaryPatternSyntax unary when unary.IsKind(SyntaxKind.NotPattern):
-						AddPatternVariables(unary.Pattern);
-						break;
-				}
-			}
-		}
-
-		// The receiver of a call in the extension form: in front of the dot, or in front of the `?.` the call is in.
-		static ExpressionSyntax? GetReceiver(InvocationExpressionSyntax call)
-		{
-			return call.Expression switch
-			{
-				MemberAccessExpressionSyntax memberAccess => memberAccess.Expression,
-				MemberBindingExpressionSyntax             => call
-					.Ancestors()
-					.OfType<ConditionalAccessExpressionSyntax>()
-					.FirstOrDefault(c => c.WhenNotNull.Span.Contains(call.Span))?
-					.Expression,
-				_                                         => null,
-			};
-		}
-
-		static bool IsTableMutator(InvocationExpressionSyntax call, SemanticModel model, CancellationToken cancellationToken)
-		{
-			if (model.GetSymbolInfo(call, cancellationToken).Symbol is not IMethodSymbol method)
-				return false;
-
-			var definition = method.ReducedFrom ?? method;
-
-			return TableMutators.Contains(definition.Name, StringComparer.Ordinal)
-				&& definition.ContainingType is { Name: "LinqExtensions" or "TableExtensions", ContainingNamespace: { Name: "LinqToDB", ContainingNamespace.IsGlobalNamespace: true } };
 		}
 
 		// The table and tables-in-scope helpers of most providers are expanded through an [ExpressionMethod] registered for

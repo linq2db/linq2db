@@ -606,12 +606,7 @@ namespace Tests.Analyzers
 					void M(ITable<Row> t, ITable<Row> other)
 					{
 						var r = (t.[|TableHint("NOLOCK")|]);
-						Use(ref r);
 						r = other;
-					}
-
-					static void Use(ref ITable<Row> table)
-					{
 					}
 				}
 				""",
@@ -626,12 +621,7 @@ namespace Tests.Analyzers
 					void M(ITable<Row> t, ITable<Row> other)
 					{
 						ITable<Row> r = (t.AsSqlServer().WithNoLock());
-						Use(ref r);
 						r = other;
-					}
-
-					static void Use(ref ITable<Row> table)
-					{
 					}
 				}
 				""",
@@ -1756,30 +1746,35 @@ namespace Tests.Analyzers
 				SqlServerRestrictedKey);
 		}
 
-		// An `in` argument needs the parameter's exact type: the var local passed with `in` keeps the table type.
+		// An `in` argument needs the parameter's exact type: the var local passed with `in` keeps the query type. (A table
+		// passed so gets no restricting rewrite at all: the method it goes to may rename it.)
 		[Test]
-		public async Task VarLocalPassedWithInKeepsTheTableType()
+		public async Task VarLocalPassedWithInKeepsTheQueryType()
 		{
 			await VerifyAsync(
 				"""
+				using System.Linq;
+
 				using LinqToDB;
 
 				class Row { }
 
 				class C
 				{
-					void M(ITable<Row> t)
+					void M(IQueryable<Row> source)
 					{
-						var r = t.[|TableHint("NOLOCK")|];
-						Use(in r);
+						var q = source.[|QueryHint("RECOMPILE")|];
+						Use(in q);
 					}
 
-					static void Use(in ITable<Row> x)
+					static void Use(in IQueryable<Row> x)
 					{
 					}
 				}
 				""",
 				"""
+				using System.Linq;
+
 				using LinqToDB;
 				using LinqToDB.DataProvider.SqlServer;
 
@@ -1787,13 +1782,13 @@ namespace Tests.Analyzers
 
 				class C
 				{
-					void M(ITable<Row> t)
+					void M(IQueryable<Row> source)
 					{
-						ITable<Row> r = t.AsSqlServer().WithNoLock();
-						Use(in r);
+						IQueryable<Row> q = source.AsSqlServer().OptionRecompile();
+						Use(in q);
 					}
 
-					static void Use(in ITable<Row> x)
+					static void Use(in IQueryable<Row> x)
 					{
 					}
 				}
@@ -3372,6 +3367,8 @@ namespace Tests.Analyzers
 
 		// TableID, TableName and the like cast the table to ITableMutable<T>, which the provider's table type does not
 		// implement: t.AsSqlServer().WithNoLock().TableName("Pa2") throws InvalidCastException at run time.
+		// The rewrite is offered only where every use of the hinted table is one the fix knows cannot rename it, so a use it
+		// cannot classify (an array element, a tuple, a ref, a pattern, code outside linq2db that gets a table) holds it back.
 		[TestCase("var r = t.[|TableHint(\"NOLOCK\")|].TableID(\"Pr\");")]
 		[TestCase("var r = t.[|TableHint(\"NOLOCK\")|].TableName(\"Pa2\");")]
 		[TestCase("var r = t.[|TableHint(\"NOLOCK\")|].SchemaName(\"dbo\");")]
@@ -3414,7 +3411,6 @@ namespace Tests.Analyzers
 		[TestCase("ITable<Row>[] a = { t.[|TableHint(\"NOLOCK\")|] }; foreach (var q in a) { var r = q.TableName(\"Pa2\"); }")]
 		[TestCase("ITable<Row>? q = t.[|TableHint(\"NOLOCK\")|]; var r = q?.TableName(\"Pa2\").ToList();")]
 		[TestCase("var q = t.[|TableHint(\"NOLOCK\")|]; var r = q?.TableName(\"Pa2\").Where(x => x != null);")]
-		[TestCase("var r = t.[|TableHint(\"NOLOCK\")|]?.TableName(\"Pa2\").ToList();")]
 		[TestCase("var r = t.[|TableHint(\"NOLOCK\")|]?.[|TableHint(\"READPAST\")|].TableName(\"Pa2\");")]
 		[TestCase("var q = t.[|TableHint(\"NOLOCK\")|]; var r = q?.[|TableHint(\"READPAST\")|].TableName(\"Pa2\");")]
 		[TestCase("ITable<Row>[] a = { t.[|TableHint(\"NOLOCK\")|] }; var r = a?[0].TableName(\"Pa2\");")]
@@ -3423,6 +3419,30 @@ namespace Tests.Analyzers
 		[TestCase("System.Func<ITable<Row>> f = () => t.TableName(\"Pa2\"); t = t.[|TableHint(\"NOLOCK\")|]; f();")]
 		[TestCase("t = t.TableName(\"Pa2\"); F(); return; void F() { t = t.[|TableHint(\"NOLOCK\")|]; }")]
 		[TestCase("again: t = t.TableName(\"Pa2\"); t = t.[|TableHint(\"NOLOCK\")|]; if (t != null) goto again;")]
+		[TestCase("ITable<Row>? q = t.[|TableHint(\"NOLOCK\")|]; var r = q?.LoadWithAsTable(x => x)?.TableName(\"Pa2\").ToList();")]
+		[TestCase("var r = t.[|TableHint(\"NOLOCK\")|].LoadWithAsTable(x => x).TableName(\"Pa2\");")]
+		[TestCase("foreach (var n in new[] { \"A\", \"B\" }) { t = t.TableName(n); t = t.[|TableHint(\"NOLOCK\")|]; }")]
+		[TestCase("foreach (var (n, f) in new[] { (\"A\", true) }) { t = t.TableName(n); if (f) t = t.[|TableHint(\"NOLOCK\")|]; }")]
+		[TestCase("do { t = t.TableName(\"Pa2\"); t = t.[|TableHint(\"NOLOCK\")|]; } while (t != null);")]
+		[TestCase("var r = from x in t from y in t.TableName(\"Pa2\") select x; t = t.[|TableHint(\"NOLOCK\")|];")]
+		[TestCase("var q = t.[|TableHint(\"NOLOCK\")|]; ITable<Row> x = q; var r = x.TableName(\"Pa2\"); x = q;")]
+		[TestCase("var q = t.[|TableHint(\"NOLOCK\")|]; var p = q; ITable<Row> x = t; F(); x = x.TableName(\"Pa2\"); x = q; void F() { x = p; }")]
+		[TestCase("var a = new ITable<Row>[1]; var b = a; a[0] = t.[|TableHint(\"NOLOCK\")|]; var r = b[0].TableName(\"Pa2\");")]
+		[TestCase("ITable<Row>[] a = { t.[|TableHint(\"NOLOCK\")|] }; var q = a?[0]; var r = q!.TableName(\"Pa2\");")]
+		[TestCase("var a = new ITable<Row>[1][]; a[0] = new ITable<Row>[1]; a[0][0] = t.[|TableHint(\"NOLOCK\")|]; var r = a[0][0].TableName(\"Pa2\");")]
+		[TestCase("ITable<Row>[] a = { t.[|TableHint(\"NOLOCK\")|] }; if (a is [var q]) { var r = q.TableName(\"Pa2\"); }")]
+		[TestCase("ITable<Row> q; var r = (q = t.[|TableHint(\"NOLOCK\")|]).TableName(\"Pa2\");")]
+		[TestCase("ref var y = ref t; t = t.[|TableHint(\"NOLOCK\")|]; var r = y.TableName(\"Pa2\");")]
+		[TestCase("System.Func<ITable<Row>, int> f = x => 0; var n = f(t.[|TableHint(\"NOLOCK\")|]);")]
+		[TestCase("System.Func<ITable<Row>> f = () => t.[|TableHint(\"NOLOCK\")|];")]
+		[TestCase("var n = LinqToDB.Data.LegacyMergeExtensions.Merge(t.[|TableHint(\"NOLOCK\")|], t, x => true, \"Pa2\");")]
+		[TestCase("object o = t.[|TableHint(\"NOLOCK\")|]; var r = ((ITable<Row>)o).TableName(\"Pa2\");")]
+		[TestCase("object o = t.[|TableHint(\"NOLOCK\")|]; if (o is ITable<Row> q) { var r = q.TableName(\"Pa2\"); }")]
+		[TestCase("var m = (LinqToDB.Internal.Linq.ITableMutable<Row>)(object)t.[|TableHint(\"NOLOCK\")|];")]
+		[TestCase("ITable<Row>? q = t?.[|TableHint(\"NOLOCK\")|]; var r = q!.TableName(\"Pa2\");")]
+		[TestCase("var q = LinqToDB.DataProvider.SqlServer.SqlServerSpecificExtensions.AsSqlServer(t.[|TableHint(\"NOLOCK\")|]); var r = q.TableName(\"Pa2\");")]
+		[TestCase("ref var y = ref t; y = t.[|TableHint(\"NOLOCK\")|]; var r = t.TableName(\"Pa2\");")]
+		[TestCase("dynamic d = t.[|TableHint(\"NOLOCK\")|]; var r = LinqExtensions.TableName(d, \"Pa2\");")]
 		public async Task TableHintFollowedByATableRenameGetsNoRestrictingRewrite(string statements)
 		{
 			var source = $$"""
@@ -3444,7 +3464,8 @@ namespace Tests.Analyzers
 			await VerifyAsync(source, source, SqlServerRestrictedKey);
 		}
 
-		// The same helpers on another table, or a table helper that builds a new table (WithTableExpression), do not stop it.
+		// The same helpers on another table, a table helper that builds a new table (WithTableExpression), a helper that runs
+		// before the hint, and the uses that cannot rename the table (a query on it, foreach, a discarded value) do not stop it.
 		[TestCase("var q = t.[|TableHint(\"NOLOCK\")|]; var r = u.TableName(\"Pa2\");", "var q = t.AsSqlServer().WithNoLock(); var r = u.TableName(\"Pa2\");")]
 		[TestCase("var r = t.[|TableHint(\"NOLOCK\")|].WithTableExpression(\"{0} {1}\");", "var r = t.AsSqlServer().WithNoLock().WithTableExpression(\"{0} {1}\");")]
 		[TestCase("var r = t.TableName(\"Pa2\").[|TableHint(\"NOLOCK\")|];", "var r = t.TableName(\"Pa2\").AsSqlServer().WithNoLock();")]
@@ -3454,11 +3475,21 @@ namespace Tests.Analyzers
 		[TestCase("if (u != null) t = t.TableName(\"Pa2\"); if (u != null) t = t.[|TableHint(\"NOLOCK\")|]; var r = t.ToString();", "if (u != null) t = t.TableName(\"Pa2\"); if (u != null) t = t.AsSqlServer().WithNoLock(); var r = t.ToString();")]
 		[TestCase("var q = u; q = q.TableName(\"Pa2\"); q = q.[|TableHint(\"NOLOCK\")|]; var r = q.ToString();", "var q = u; q = q.TableName(\"Pa2\"); q = q.AsSqlServer().WithNoLock(); var r = q.ToString();")]
 		[TestCase("for (var i = 0; i < 2; i++) t = t.TableName(\"Pa2\"); t = t.[|TableHint(\"NOLOCK\")|];", "for (var i = 0; i < 2; i++) t = t.TableName(\"Pa2\"); t = t.AsSqlServer().WithNoLock();")]
+		[TestCase("t = t.TableName(\"Pa2\").[|TableHint(\"NOLOCK\")|];", "t = t.TableName(\"Pa2\").AsSqlServer().WithNoLock();")]
+		[TestCase("t = t.[|TableHint(\"NOLOCK\")|]; System.Func<ITable<Row>, ITable<Row>> g = static t => t.TableName(\"Pa2\");", "t = t.AsSqlServer().WithNoLock(); System.Func<ITable<Row>, ITable<Row>> g = static t => t.TableName(\"Pa2\");")]
+		[TestCase("var r = t.[|TableHint(\"NOLOCK\")|].Where(x => x != null).ToList();", "var r = t.AsSqlServer().WithNoLock().Where(x => x != null).ToList();")]
+		[TestCase("System.Linq.IQueryable<Row> q = t.[|TableHint(\"NOLOCK\")|]; var n = q.Count();", "System.Linq.IQueryable<Row> q = t.AsSqlServer().WithNoLock(); var n = q.Count();")]
+		[TestCase("var r = (from x in t.[|TableHint(\"NOLOCK\")|] select x).ToList();", "var r = (from x in t.AsSqlServer().WithNoLock() select x).ToList();")]
+		[TestCase("foreach (var x in t.[|TableHint(\"NOLOCK\")|]) { }", "foreach (var x in t.AsSqlServer().WithNoLock()) { }")]
+		[TestCase("t.[|TableHint(\"NOLOCK\")|];", "t.AsSqlServer().WithNoLock();")]
+		[TestCase("ITable<Row>? q = t.[|TableHint(\"NOLOCK\")|]; var r = q?.LoadWithAsTable(x => x)?.Where(x => x != null).ToList();", "ITable<Row>? q = t.AsSqlServer().WithNoLock(); var r = q?.LoadWithAsTable(x => x)?.Where(x => x != null).ToList();")]
 		public async Task TableHelpersThatDoNotGetTheHintedTableKeepTheRewrite(string statements, string fixedStatements)
 		{
 			static string Source(string body)
 			{
 				return $$"""
+					using System.Linq;
+
 					using LinqToDB;
 					using LinqToDB.DataProvider.SqlServer;
 
@@ -3475,6 +3506,78 @@ namespace Tests.Analyzers
 			}
 
 			await VerifyAsync(Source(statements), Source(fixedStatements), SqlServerRestrictedKey);
+		}
+
+		// A parameter is followed through the code of the member that declares it, also a setter's `value` and an indexer's
+		// parameter. A primary constructor's parameter lives as long as the object and is read by every member, so a hint
+		// stored in it gets no restricting rewrite.
+		[TestCase("public object B() => q.TableName(\"Pa2\"); public void A() { q = q.[|TableHint(\"NOLOCK\")|]; }", null)]
+		[TestCase("public void A() { q = q.[|TableHint(\"NOLOCK\")|]; }", null)]
+		[TestCase("ITable<Row>? S { get; set; } public ITable<Row> P { set { value = value.[|TableHint(\"NOLOCK\")|]; S = value.TableName(\"Pa2\"); } }", null)]
+		[TestCase("public ITable<Row> this[ITable<Row> i] { get { i = i.[|TableHint(\"NOLOCK\")|]; return i.TableName(\"Pa2\"); } }", null)]
+		[TestCase(
+			"public ITable<Row> P { set { value = value.[|TableHint(\"NOLOCK\")|]; var n = value.Count(); } }",
+			"public ITable<Row> P { set { value = value.AsSqlServer().WithNoLock(); var n = value.Count(); } }")]
+		[TestCase(
+			"public int this[ITable<Row> i] { get { i = i.[|TableHint(\"NOLOCK\")|]; return i.Count(); } }",
+			"public int this[ITable<Row> i] { get { i = i.AsSqlServer().WithNoLock(); return i.Count(); } }")]
+		public async Task TableHintStoredInAParameterOfAnotherKindOfMember(string members, string? fixedMembers)
+		{
+			static string Source(string body)
+			{
+				return $$"""
+					using System.Linq;
+
+					using LinqToDB;
+					using LinqToDB.DataProvider.SqlServer;
+
+					class Row { }
+
+					partial class H(ITable<Row> q)
+					{
+						{{body}}
+					}
+					""";
+			}
+
+			await VerifyAsync(Source(members), Source(fixedMembers ?? members), SqlServerRestrictedKey);
+		}
+
+		// The primary constructor is declared in another file: its parameter is read there too.
+		[Test]
+		public async Task TableHintStoredInAPrimaryConstructorParameterOfAnotherFile()
+		{
+			var source = """
+				using LinqToDB;
+
+				partial class H
+				{
+					public object B()
+					{
+						q = q.[|TableHint("NOLOCK")|];
+						return q;
+					}
+				}
+				""";
+
+			const string other = """
+				using System.Linq;
+
+				using LinqToDB;
+
+				class Row { }
+
+				partial class H(ITable<Row> q)
+				{
+					public object A() => q.Where(x => x != null);
+				}
+				""";
+
+			await VerifyAsync(source, source, SqlServerRestrictedKey, test =>
+			{
+				test.TestState.Sources.Add(("/0/Other.cs", other));
+				test.FixedState.Sources.Add(("/0/Other.cs", other));
+			});
 		}
 
 		// A table or tables-in-scope helper is expanded for its own provider only, so in an expression tree (a compiled
