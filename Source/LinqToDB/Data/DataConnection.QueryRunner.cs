@@ -257,11 +257,12 @@ namespace LinqToDB.Data
 						}
 					}
 
-					// Two independent facts, both required. !continuousRun: this is the query's FIRST preparation, so nothing is
-					// cached yet. !IsParameterDependent: the SQL cannot depend on this run's values, so the structure can be memoized
-					// - which is also why those values must be withheld from the contexts below (baking them into the cached
-					// structure would make a re-run reuse them).
-					var prepareOnce = !continuousRun && !statement.IsParameterDependent && !hinted;
+					// Two independent facts, both required. Nothing is cached yet: this is the query's FIRST preparation, or every
+					// earlier run rendered for itself (IsCachePending). !IsParameterDependent: the SQL cannot depend on this run's
+					// values, so the structure can be memoized - which is also why those values must be withheld from the contexts
+					// below (baking them into the cached structure would make a re-run reuse them).
+					var cacheable   = (!continuousRun || query is QueryInfo { IsCachePending: true }) && !statement.IsParameterDependent;
+					var prepareOnce = cacheable && !hinted;
 
 					// The memoized structure is rendered without values, so it cannot serve a run that sends NULL for a
 					// parameter of a type that is not nullable. Such a run renders with its values and is not cached; a later
@@ -376,11 +377,22 @@ namespace LinqToDB.Data
 					// rebuilt each run (its render is parameter-value specific), so it is not cached and is collected after use.
 					// Because the cached artifact carries no statement, the SqlStatement / Aliases graph held by the local
 					// structure becomes collectible when this call returns - the intended memory win.
-					if (prepareOnce && query is QueryInfo queryInfo)
-						queryInfo.Prepared = prepared;
+					// A run that could have cached but rendered for itself (query hints, NULL for a parameter of a type that is
+					// not nullable) leaves the cache to a later run. It still makes the query a continuous run: the statement is
+					// prepared, so later runs render without the lock, and only a run that builds the cache or first marks it as
+					// pending takes it again.
+					if (query is QueryInfo queryInfo && cacheable && (prepareOnce || !queryInfo.IsCachePending))
+					{
+						lock (query)
+						{
+							if (prepareOnce)
+								queryInfo.Prepared = prepared;
 
-					if (!hinted && !nullForNonNullableType)
-						query.IsContinuousRun = true;
+							queryInfo.IsCachePending = queryInfo.Prepared == null;
+						}
+					}
+
+					query.IsContinuousRun = true;
 
 					return new RenderedQuery(prepared, dataConnection.GetNextCommandHints(!forGetSqlText));
 				}

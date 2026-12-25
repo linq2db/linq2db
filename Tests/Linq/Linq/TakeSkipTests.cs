@@ -2354,6 +2354,99 @@ namespace Tests.Linq
 				.ShouldBe(renders, "a run with a value that is not NULL rendered the command again");
 		}
 
+		// A query that has only ever run with NULL renders per execution, but it is prepared after its first run like any
+		// other: later runs render outside the query lock, and the first run with a value that is not NULL still caches
+		// the command.
+		[Test, QueryCacheTest]
+		public void ValueMappedToNullOnlyIsContinuousRun([DataSources(false)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new NullMappedRow[]
+			{
+				new() { Id = 1, Kind = NullMappedKind.A,    Code = new NullMappedCode("A") },
+				new() { Id = 2, Kind = NullMappedKind.None, Code = default                 },
+			});
+
+			var kind = NullMappedKind.None;
+
+			var byKind = table
+				.Where(r => r.Kind == kind)
+				.Select(r => r.Id);
+
+			byKind
+				.First()
+				.ShouldBe(2);
+
+			byKind
+				.ToArray()
+				.ShouldBe(new[] { 2 });
+
+			byKind
+				.GetQueryInfo(q => q.First())
+				.IsContinuousRun
+				.ShouldBeTrue("a run with NULL left the query to be prepared again");
+
+			byKind
+				.GetQueryInfo()
+				.IsContinuousRun
+				.ShouldBeTrue("a run with NULL left the query to be prepared again");
+
+			kind = NullMappedKind.A;
+
+			ShouldReuseCommand(byKind, q => q.First(), r => r.ShouldBe(1));
+			ShouldReuseCommand(byKind, r => r.ShouldBe(new[] { 1 }));
+
+			kind = NullMappedKind.None;
+
+			byKind
+				.First()
+				.ShouldBe(2);
+
+			byKind
+				.ToArray()
+				.ShouldBe(new[] { 2 });
+		}
+
+		// The same for a query that has only ever run with query hints, which keep a run from caching its command.
+		[Test, QueryCacheTest]
+		public void HintedOnlyIsContinuousRun([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db    = GetDataContext(context, o => o.UseCombinedCommands(true));
+			using var table = db.CreateLocalTable(new NullMappedRow[]
+			{
+				new() { Id = 1, Kind = NullMappedKind.A, Code = new NullMappedCode("A") },
+			});
+
+			var byKind = table
+				.Where(r => r.Kind == NullMappedKind.A)
+				.Select(r => r.Id)
+				.Take(1);
+
+			db.QueryHints.Add("-- hinted run");
+
+			try
+			{
+				byKind
+					.ToArray()
+					.ShouldBe(new[] { 1 });
+
+				byKind
+					.ToArray()
+					.ShouldBe(new[] { 1 });
+			}
+			finally
+			{
+				db.QueryHints.Clear();
+			}
+
+			byKind
+				.GetQueryInfo()
+				.IsContinuousRun
+				.ShouldBeTrue("a run with query hints left the query to be prepared again");
+
+			ShouldReuseCommand(byKind, r => r.ShouldBe(new[] { 1 }));
+		}
+
 		[Table]
 		sealed class BinaryRow
 		{
