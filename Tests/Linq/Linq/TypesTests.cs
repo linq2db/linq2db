@@ -1647,11 +1647,14 @@ namespace Tests.Linq
 			result.ShouldBe(1m / 3_000_000, 0.0000000001m);
 		}
 
+		[ActiveIssue(6384, Configuration = TestProvName.AllDB2,
+			Details = "DB2 writes MOD(INT(left), right), and 4000000000 overflows the 32-bit INT - as on master. Not measured here.")]
+		[ActiveIssue(6790, Configuration = TestProvName.AllSqlCe,
+			Details = "SQL CE casts a dividend that is not an integer to Int, which 4000000000 overflows - as on master. Not measured here: no SQL CE on Linux.")]
 		// A uint holds values above int.MaxValue, so a remainder by one is typed long, not int.
-		// Access writes a uint as a 32-bit integer, so uint.MaxValue does not reach the database. DB2 (#6384) and SQL CE convert
-		// a dividend that is not an integer type to a 32-bit int, which 4000000000 overflows, on master too.
+		// Access writes a uint as a 32-bit integer, so uint.MaxValue does not reach the database.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
-		public void DecimalRemainderByLargeUnsignedIntegerKeepsItsValue([DataSources(TestProvName.AllAccess, TestProvName.AllDB2, TestProvName.AllSqlCe)] string context)
+		public void DecimalRemainderByLargeUnsignedIntegerKeepsItsValue([DataSources(TestProvName.AllAccess)] string context)
 		{
 			using var db = GetDataContext(context);
 			using var tb = db.CreateLocalTable(UnsignedOperandTable.Data);
@@ -1665,10 +1668,13 @@ namespace Tests.Linq
 
 		[ActiveIssue(6790, Configuration = TestProvName.AllSqlServer, ErrorMessage = "Arithmetic overflow error converting expression to data type int",
 			Details = "SQL Server has no floating remainder, and a double dividend is converted to an int, which 4000000000 overflows - as on master.")]
-		// Access writes a uint as a 32-bit integer, so uint.MaxValue does not reach the database. DB2 (#6384) and SQL CE convert
-		// a dividend that is not an integer type to a 32-bit int, which 4000000000 overflows, on master too.
+		[ActiveIssue(6384, Configuration = TestProvName.AllDB2,
+			Details = "DB2 writes MOD(INT(left), right), and 4000000000 overflows the 32-bit INT - as on master. Not measured here.")]
+		[ActiveIssue(6790, Configuration = TestProvName.AllSqlCe,
+			Details = "SQL CE casts a dividend that is not an integer to Int, which 4000000000 overflows - as on master. Not measured here: no SQL CE on Linux.")]
+		// Access writes a uint as a 32-bit integer, so uint.MaxValue does not reach the database.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
-		public void DoubleRemainderByLargeUnsignedIntegerKeepsItsValue([DataSources(TestProvName.AllAccess, TestProvName.AllDB2, TestProvName.AllSqlCe)] string context)
+		public void DoubleRemainderByLargeUnsignedIntegerKeepsItsValue([DataSources(TestProvName.AllAccess)] string context)
 		{
 			using var db = GetDataContext(context);
 			using var tb = db.CreateLocalTable(UnsignedOperandTable.Data);
