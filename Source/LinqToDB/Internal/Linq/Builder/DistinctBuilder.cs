@@ -256,6 +256,11 @@ namespace LinqToDB.Internal.Linq.Builder
 					if (collect)
 						return null;
 
+					// A left side computed on the client hides which side a row takes, as the test of a conditional does, so
+					// a column of the right side is compared where the value does not read it.
+					if (!IsRowValue(coalesce.Left) && FindOutsideRow(coalesce.Right, rowColumns, collect) != null)
+						return coalesce;
+
 					return WalkRow(builder, coalesce.Left, rowColumns, collect) ?? WalkRow(builder, coalesce.Right, rowColumns, collect);
 				}
 
@@ -371,6 +376,27 @@ namespace LinqToDB.Internal.Linq.Builder
 
 				UnaryExpression { NodeType: ExpressionType.Not or ExpressionType.Convert or ExpressionType.ConvertChecked, Method: null } unary
 					=> IsSqlTest(unary.Operand),
+
+				_ => false,
+			};
+		}
+
+		// Whether a value is a column, an object put together from the row or a load, and not computed on the client.
+		static bool IsRowValue(Expression expression)
+		{
+			return expression switch
+			{
+				SqlPlaceholderExpression or SqlGenericConstructorExpression or SqlEagerLoadExpression => true,
+				ConstantExpression or DefaultExpression or NewExpression or MemberInitExpression      => true,
+				SqlDefaultIfEmptyExpression defaultIfEmpty                                            => IsRowValue(defaultIfEmpty.InnerExpression),
+				SqlAdjustTypeExpression adjustType                                                    => IsRowValue(adjustType.Expression),
+				MarkerExpression marker                                                               => IsRowValue(marker.InnerExpression),
+
+				UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked or ExpressionType.TypeAs, Method: null } unary
+					=> IsRowValue(unary.Operand),
+
+				BinaryExpression { NodeType: ExpressionType.Coalesce, Conversion: null } coalesce
+					=> IsRowValue(coalesce.Left) && IsRowValue(coalesce.Right),
 
 				_ => false,
 			};

@@ -1860,6 +1860,64 @@ namespace Tests.Linq
 					.ToList());
 		}
 
+		// A column of a branch is refused under a test left to the client even where both branches read it.
+		[Test]
+		public void DistinctOfBranchColumnUnderClientTest([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AssertNotConverted(
+				() => db.Child
+					.Select(c => new { c.ParentID, V = IsOdd(c.ParentID) ? new { c.ChildID, Kind = "odd" } : new { c.ChildID, Kind = "even" } })
+					.Distinct()
+					.ToList());
+
+			AssertNotConverted(
+				() => db.Child
+					.Select(c => new { c.ParentID, V = IsOdd(c.ParentID) ? c.ChildID : c.ChildID + 1 })
+					.Distinct()
+					.ToList());
+
+			AssertNotConverted(
+				() => db.Parent
+					.Select(p => new { p.Value1, K = IsOdd(p.Value1 ?? 0) ? p.Children.ToList() : new List<Child>() })
+					.Distinct()
+					.ToList());
+		}
+
+		static int? NullIfOdd(int value) => IsOdd(value) ? null : value;
+
+		// A value of the client on the left of ?? decides which side a row takes, as the test of a conditional does.
+		[Test]
+		public void DistinctOfClientValueCoalescedWithColumn([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AssertNotConverted(
+				() => db.Child
+					.Select(c => new { c.ParentID, V = NullIfOdd(c.ParentID) ?? c.ChildID })
+					.Distinct()
+					.ToList());
+
+			AssertNotConverted(
+				() => db.Child
+					.Select(c => new { c.ParentID, V = NullIfOdd(c.ParentID) ?? c.ChildID })
+					.Distinct()
+					.Count());
+
+			// The row holds the column the right side reads.
+			AssertQuery(
+				db.Child
+					.Select(c => new { c.ParentID, V = NullIfOdd(c.ParentID) ?? -c.ParentID })
+					.Distinct());
+
+			// A column on the left is compared by the DISTINCT as it is.
+			AssertQuery(
+				db.Parent
+					.Select(p => new { p.ParentID, V = p.Value1 ?? Twice(p.ParentID) })
+					.Distinct());
+		}
+
 		// A test left to the client that reads only what the row holds cannot make two rows equal or different.
 		[Test]
 		public void DistinctOfClientConditionOverRowColumns([DataSources] string context)
