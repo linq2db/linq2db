@@ -3338,14 +3338,19 @@ namespace LinqToDB.Internal.Linq.Builder
 
 					if (toTranslate is not SqlGenericConstructorExpression)
 					{
-						// Written as a literal, but read on every execution: not every provider takes such a value as a parameter.
-						var inline = CurrentDescriptor?.ValueConverter == null
+						// A clock is typed as a constant would be.
+						var isClock = CurrentDescriptor?.ValueConverter == null
 							&& !_buildFlags.HasFlag(BuildFlags.ForceParameter)
 							&& Builder.IsImmutableButStaticValue(node);
 
-						sql = inline
-							? Builder.ParametersContext.BuildParameter(BuildContext, toTranslate, ConstantDescriptor, alias: Alias)?.WithIsQueryParameter(false)
-							: Builder.ParametersContext.BuildParameter(BuildContext, toTranslate, CurrentDescriptor, alias: Alias);
+						var parameter = Builder.ParametersContext.BuildParameter(BuildContext, toTranslate, isClock ? ConstantDescriptor : CurrentDescriptor, alias: Alias);
+
+						// With no column to type it, it is written as a literal, but read on every execution: not every provider
+						// takes such a parameter.
+						if (isClock && ConstantDescriptor == null)
+							parameter = parameter?.WithIsQueryParameter(false);
+
+						sql = parameter;
 					}
 				}
 

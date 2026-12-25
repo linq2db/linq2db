@@ -497,7 +497,53 @@ namespace LinqToDB.Internal.Linq.Builder
 				return expression.UnwrapConvert() is ConstantExpression { Value: null };
 			}
 
-			// new { A = new { B = x } }.A.B is x.
+			// An override could return anything else, so a virtual property has to be declared by the created type itself.
+			static bool IsAutoProperty(PropertyInfo property, Type createdType)
+			{
+				return property is { GetMethod: { IsStatic: false } getter, SetMethod: { } setter }
+					&& (!getter.IsVirtual || getter.IsFinal || property.DeclaringType == createdType)
+					&& getter.IsDefined(typeof(CompilerGeneratedAttribute), false)
+					&& setter.IsDefined(typeof(CompilerGeneratedAttribute), false);
+			}
+
+			// An accessor with a body, a sibling's included, can give the member any other value, and so can a sibling field that
+			// shares its bytes.
+			static Expression? GetInitializedValue(MemberInitExpression init, MemberInfo member)
+			{
+				Expression? value = null;
+
+				foreach (var binding in init.Bindings)
+				{
+					if (binding is not MemberAssignment assignment
+						|| binding.Member.DeclaringType is { IsExplicitLayout: true }
+						|| (binding.Member is PropertyInfo property && !IsAutoProperty(property, init.Type)))
+					{
+						return null;
+					}
+
+					if (binding.Member == member)
+						value = assignment.Expression;
+				}
+
+				return value;
+			}
+
+			// The constructor parameters of Tuple and ValueTuple are named after the items.
+			static Expression? GetTupleItem(NewExpression created, MemberInfo member)
+			{
+				if (created.Constructor == null
+					|| created.Type.FullName is not { } name
+					|| !(name.StartsWith("System.ValueTuple`", StringComparison.Ordinal) || name.StartsWith("System.Tuple`", StringComparison.Ordinal)))
+				{
+					return null;
+				}
+
+				var index = Array.FindIndex(created.Constructor.GetParameters(), p => string.Equals(p.Name, member.Name, StringComparison.OrdinalIgnoreCase));
+
+				return index >= 0 ? created.Arguments[index] : null;
+			}
+
+			// new { A = new { B = x } }.A.B is x, and so is a member set by an initializer or an item of a tuple.
 			static Expression? GetCreatedValue(MemberExpression node)
 			{
 				var holder = node.Expression?.UnwrapConvert();
@@ -505,9 +551,32 @@ namespace LinqToDB.Internal.Linq.Builder
 				if (holder is MemberExpression member)
 					holder = GetCreatedValue(member)?.UnwrapConvert();
 
-				return holder is NewExpression { Members: { } members } created && members.IndexOf(node.Member) is >= 0 and var index
-					? created.Arguments[index]
-					: null;
+				return holder switch
+				{
+					NewExpression { Members: { } members } created => members.IndexOf(node.Member) is >= 0 and var index ? created.Arguments[index] : null,
+					NewExpression created                          => GetTupleItem(created, node.Member),
+					MemberInitExpression init                      => GetInitializedValue(init, node.Member),
+					_                                              => null,
+				};
+			}
+
+			// A member of a struct read from a holder is as fixed as the struct itself, which the visit of the holder decides.
+			// Not so for a struct created in place, whose constructor can set the member to any other value, or for a boxed one,
+			// which can be changed through an interface.
+			static bool IsStructOfHolder(Expression holder)
+			{
+				if (!holder.Type.IsValueType)
+					return false;
+
+				while (holder.UnwrapConvert() is MemberExpression member)
+				{
+					if (GetCreatedValue(member) is not { } created)
+						return member.Type.IsValueType;
+
+					holder = created;
+				}
+
+				return false;
 			}
 
 			void VisitHolder(Expression holder)
@@ -541,10 +610,12 @@ namespace LinqToDB.Internal.Linq.Builder
 						return node;
 					}
 
-					// DateTime.Now and the like: the value changes between executions, its type does not.
 					if (node.Member is PropertyInfo { SetMethod: null, DeclaringType: { } declaringType } && IsImmutableInstanceType(declaringType))
 					{
-						ReadsStaticValue = true;
+						// The clocks change between executions; the rest (Index.End, BigInteger.One) are fixed.
+						if (node.Member.Name is nameof(DateTime.Now) or nameof(DateTime.UtcNow) or nameof(DateTime.Today))
+							ReadsStaticValue = true;
+
 						return node;
 					}
 
@@ -568,15 +639,18 @@ namespace LinqToDB.Internal.Linq.Builder
 						// A member read through a static holder must itself be read-only; the key holds only the member chain.
 						if (node.Member is FieldInfo { IsInitOnly: false } || (node.Member is PropertyInfo p && !IsReadOnlyProperty(p) && !IsReadOnlyAutoProperty(p)))
 						{
-							if (!(node.Expression.Type.IsValueType && node.Expression.UnwrapConvert() is MemberExpression { Member: FieldInfo { IsInitOnly: true } } ))
+							if (!IsStructOfHolder(node.Expression))
 							{
 								IsImmutable = false;
 								return node;
 							}
 						}
 
-						// A struct's property can read any state the struct references.
-						if (node.Member is PropertyInfo && node.Expression.Type.IsValueType && !IsValueImmutableType(node.Expression.Type))
+						// A struct's property can read any state the struct references. Those of Nullable<T> read only its own fields.
+						if (node.Member is PropertyInfo
+							&& node.Expression.Type.IsValueType
+							&& Nullable.GetUnderlyingType(node.Expression.Type) == null
+							&& !IsValueImmutableType(node.Expression.Type))
 						{
 							IsImmutable = false;
 							return node;
@@ -665,7 +739,7 @@ namespace LinqToDB.Internal.Linq.Builder
 		}
 
 		/// <summary>
-		/// Whether only a static property of a framework value type (<see cref="DateTime.Now"/>) keeps
+		/// Whether only a clock (<see cref="DateTime.Now"/>, <see cref="DateTimeOffset.UtcNow"/>) keeps
 		/// <paramref name="expr"/> from being immutable.
 		/// </summary>
 		internal bool IsImmutableButStaticValue(Expression expr)
