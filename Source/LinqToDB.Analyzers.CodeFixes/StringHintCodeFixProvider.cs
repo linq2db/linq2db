@@ -558,8 +558,8 @@ namespace LinqToDB.Analyzers.CodeFixes
 			// Queues the reads of a local or a by-value parameter the value is stored in, from the whole member that
 			// declares it, in any order, except those that run before the hint (RunsBefore). It cannot be followed (false)
 			// when a reference can outlive the store or alias it: a `ref` local, a `ref`, `out` or `in` parameter or
-			// argument, `__makeref`, a primary constructor's parameter (it lives as long as the object, also in other files), or a
-			// member declared outside the file being fixed.
+			// argument, a reference taken to it (TakesReference), a primary constructor's parameter (it lives as long as the
+			// object, also in other files), or a member declared outside the file being fixed.
 			bool FollowVariable(ISymbol? variable)
 			{
 				if (variable is not (ILocalSymbol { IsRef: false } or IParameterSymbol { RefKind: RefKind.None }))
@@ -590,7 +590,7 @@ namespace LinqToDB.Analyzers.CodeFixes
 							|| !SymbolEqualityComparer.Default.Equals(GetVariable(read), variable))
 							continue;
 
-						if (identifier.Parent is RefExpressionSyntax or MakeRefExpressionSyntax || read.Parent is IArgumentOperation { Parameter.RefKind: not RefKind.None })
+						if (TakesReference(identifier) || read.Parent is IArgumentOperation { Parameter.RefKind: not RefKind.None })
 							return false;
 
 						// A write stores another value; a read that runs before the hint cannot see this one.
@@ -978,9 +978,13 @@ namespace LinqToDB.Analyzers.CodeFixes
 		}
 
 		// An assignment target (simple, compound, `??=`, or an element of a deconstruction), a ref / out / in argument (an
-		// `in` argument needs the parameter's own type too), a `ref` alias, or an increment.
+		// `in` argument needs the parameter's own type too), a reference taken to it (typed by the variable's type), or an
+		// increment.
 		static bool IsWriteTarget(ExpressionSyntax identifier)
 		{
+			if (TakesReference(identifier))
+				return true;
+
 			SyntaxNode node = identifier;
 
 			while (node.Parent is ParenthesizedExpressionSyntax)
@@ -989,7 +993,6 @@ namespace LinqToDB.Analyzers.CodeFixes
 			switch (node.Parent)
 			{
 				case AssignmentExpressionSyntax assignment when assignment.Left == node:
-				case RefExpressionSyntax:
 				case PrefixUnaryExpressionSyntax  { RawKind: (int)SyntaxKind.PreIncrementExpression or (int)SyntaxKind.PreDecrementExpression }:
 				case PostfixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.PostIncrementExpression or (int)SyntaxKind.PostDecrementExpression }:
 					return true;
@@ -1006,6 +1009,18 @@ namespace LinqToDB.Analyzers.CodeFixes
 				default:
 					return false;
 			}
+		}
+
+		// Whether a reference to the variable is taken here, through which another name reads or writes it: `ref t`,
+		// `__makeref(t)` or `&t`, also of the variable in parentheses (`ref (t)`).
+		static bool TakesReference(ExpressionSyntax identifier)
+		{
+			SyntaxNode node = identifier;
+
+			while (node.Parent is ParenthesizedExpressionSyntax)
+				node = node.Parent;
+
+			return node.Parent is RefExpressionSyntax or MakeRefExpressionSyntax or PrefixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.AddressOfExpression };
 		}
 
 		static bool ContainsAnonymousType(ITypeSymbol type)

@@ -1911,6 +1911,42 @@ namespace Tests.Analyzers
 				SqlServerRestrictedKey);
 		}
 
+		// A reference to the var local (`ref`, `__makeref`, a pointer, also of the local in parentheses) is typed by the
+		// local's type: the local keeps the query type. (A table so aliased gets no restricting rewrite at all.)
+		[TestCase("ref var y = ref (q); y = source;")]
+		[TestCase("var tr = __makeref(q); var r = __refvalue(tr, IQueryable<Row>);")]
+		[TestCase("var tr = __makeref((q)); var r = __refvalue(tr, IQueryable<Row>);")]
+		[TestCase("IQueryable<Row>* p = &q;")]
+		[TestCase("IQueryable<Row>* p = &(q);")]
+		public async Task VarLocalWhoseReferenceIsTakenKeepsTheQueryType(string statements)
+		{
+			static string Source(string declaration, string statements)
+			{
+				return $$"""
+					using System.Linq;
+
+					using LinqToDB;{{(declaration.Contains("AsSqlServer") ? "\r\nusing LinqToDB.DataProvider.SqlServer;" : "")}}
+
+					class Row { }
+
+					class C
+					{
+						unsafe void M(IQueryable<Row> source)
+						{
+							{{declaration}}
+							{{statements}}
+						}
+					}
+					""";
+			}
+
+			await VerifyAsync(
+				Source("var q = source.[|QueryHint(\"RECOMPILE\")|];", statements),
+				Source("IQueryable<Row> q = source.AsSqlServer().OptionRecompile();", statements),
+				SqlServerRestrictedKey,
+				AllowUnsafe);
+		}
+
 		// The null-forgiving operator keeps the chain's type: the var local it initializes, written later, keeps the
 		// table type (nullable, as a `var` local is in nullable code).
 		[Test]
@@ -3548,6 +3584,8 @@ namespace Tests.Analyzers
 		[TestCase("ITable<Row>[] a = { t.[|TableHint(\"NOLOCK\")|] }; if (a is [var q]) { var r = q.TableName(\"Pa2\"); }")]
 		[TestCase("ITable<Row> q; var r = (q = t.[|TableHint(\"NOLOCK\")|]).TableName(\"Pa2\");")]
 		[TestCase("ref var y = ref t; t = t.[|TableHint(\"NOLOCK\")|]; var r = y.TableName(\"Pa2\");")]
+		[TestCase("ref var y = ref (t); t = t.[|TableHint(\"NOLOCK\")|]; var r = y.TableName(\"Pa2\");")]
+		[TestCase("var f = t != null; ref var y = ref f ? ref ((t)) : ref (t); t = t.[|TableHint(\"NOLOCK\")|]; var r = y.TableName(\"Pa2\");")]
 		[TestCase("System.Func<ITable<Row>, int> f = x => 0; var n = f(t.[|TableHint(\"NOLOCK\")|]);")]
 		[TestCase("System.Func<ITable<Row>> f = () => t.[|TableHint(\"NOLOCK\")|];")]
 		[TestCase("var n = LinqToDB.Data.LegacyMergeExtensions.Merge(t.[|TableHint(\"NOLOCK\")|], t, x => true, \"Pa2\");")]
@@ -3580,6 +3618,7 @@ namespace Tests.Analyzers
 		[TestCase("object o = t.[|TableHint(\"NOLOCK\")|]; var r = ((ITable<Row>)new object[0].Append(o).First()).TableName(\"Pa2\");")]
 		[TestCase("object o = t.[|TableHint(\"NOLOCK\")|]; var r = ((ITable<Row>)Enumerable.Repeat(o, 1).ToList()[0]).TableName(\"Pa2\");")]
 		[TestCase("ITable<Row> q = t; var tr = __makeref(q); q = t.[|TableHint(\"NOLOCK\")|]; var r = __refvalue(tr, ITable<Row>).TableName(\"Pa2\");")]
+		[TestCase("ITable<Row> q = t; var tr = __makeref((q)); q = t.[|TableHint(\"NOLOCK\")|]; var r = __refvalue(tr, ITable<Row>).TableName(\"Pa2\");")]
 		// A query operator builds its result through the provider of its first sequence. The table as another sequence
 		// goes to that provider, which may be anyone's: the result is followed.
 		[TestCase("var q = System.Array.Empty<Row>().AsQueryable().Concat(t.[|TableHint(\"NOLOCK\")|]); var r = ((ITable<Row>)q).TableName(\"Pa2\");")]
@@ -3608,6 +3647,28 @@ namespace Tests.Analyzers
 				""";
 
 			await VerifyAsync(source, source, SqlServerRestrictedKey);
+		}
+
+		// A pointer to the variable aliases it as `ref` does, also taken of the variable in parentheses.
+		[TestCase("ITable<Row>* p = &t; t = t.[|TableHint(\"NOLOCK\")|]; var r = (*p).TableName(\"Pa2\");")]
+		[TestCase("ITable<Row>* p = &(t); t = t.[|TableHint(\"NOLOCK\")|]; var r = p->TableName(\"Pa2\");")]
+		public async Task TableHintStoredInAVariableAPointerAliases(string statements)
+		{
+			var source = $$"""
+				using LinqToDB;
+
+				class Row { }
+
+				class C
+				{
+					unsafe void M(ITable<Row> t)
+					{
+						{{statements}}
+					}
+				}
+				""";
+
+			await VerifyAsync(source, source, SqlServerRestrictedKey, AllowUnsafe);
 		}
 
 		// The same helpers on another table, a table helper that builds a new table (WithTableExpression), a helper that runs
@@ -3945,6 +4006,16 @@ namespace Tests.Analyzers
 		{
 			test.TestState.Sources.Add(("/0/GlobalUsings.cs", "global using LinqToDB;"));
 			test.FixedState.Sources.Add(("/0/GlobalUsings.cs", "global using LinqToDB;"));
+		}
+
+		static void AllowUnsafe(CSharpCodeFixTest<StringHintAnalyzer, StringHintCodeFixProvider, DefaultVerifier> test)
+		{
+			test.SolutionTransforms.Add(static (solution, projectId) =>
+			{
+				var options = (CSharpCompilationOptions)solution.GetProject(projectId)!.CompilationOptions!;
+
+				return solution.WithProjectCompilationOptions(projectId, options.WithAllowUnsafe(true));
+			});
 		}
 
 		static void DefineDebug(CSharpCodeFixTest<StringHintAnalyzer, StringHintCodeFixProvider, DefaultVerifier> test)
