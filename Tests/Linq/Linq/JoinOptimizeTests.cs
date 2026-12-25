@@ -2027,9 +2027,9 @@ namespace Tests.Linq
 		}
 
 		// The row target 1 matches holds only NULLs. Native Access cannot tell it from a missing one: every value ACE evaluates
-		// before the join makes the query not updateable, and the columns of the row are all it has left (#6694).
-		[Test(Description = "https://github.com/linq2db/linq2db/issues/6694")]
-		[ActiveIssue(6694, Configurations = [TestProvName.AllNativeAccess], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[5, 5, null]{1}but was")]
+		// before the join makes the query not updateable, and the columns of the row are all it has left (#6800).
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6800")]
+		[ActiveIssue(6800, Configurations = [TestProvName.AllNativeAccess], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[5, 5, null]{1}but was")]
 		[ThrowsRequiresCorrelatedSubquery(simple: true)]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedUpdate)]
 		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
