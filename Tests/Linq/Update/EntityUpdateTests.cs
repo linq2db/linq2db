@@ -347,6 +347,63 @@ namespace Tests.xUpdate
 				b => b.Set(x => Sql.Property<string?>(x, "Name"), () => "dyn-update"));
 
 			store.Single(r => r.Id == 1).Values["Name"].ShouldBe("dyn-update");
+
+			store.Update(
+				new EntityUpdateDynamicStore { Id = 1 },
+				b => b.Set(x => Sql.Property<object>(x, "Name"), () => (object)"dyn-object"));
+
+			store
+				.Single(r => r.Id == 1)
+				.Values["Name"]
+				.ShouldBe("dyn-object");
+		}
+
+		[Table("EntityUpdateDynamicValueTest")]
+		sealed class EntityUpdateDynamicValueStore
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			[DynamicColumnsStore] public Dictionary<string, object> Values { get; set; } = new();
+		}
+
+		// Fixed-schema twin (same table name) used to create, seed and read the physical table.
+		[Table("EntityUpdateDynamicValueTest")]
+		sealed class EntityUpdateDynamicValueTable
+		{
+			[PrimaryKey] public int Id    { get; set; }
+			[Column]     public int Score { get; set; }
+			[Column]     public int Bonus { get; set; }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6213")]
+		public void DynamicColumn_ConvertedSelector([DataSources] string context)
+		{
+			var ms = new MappingSchema();
+
+			new FluentMappingBuilder(ms)
+				.Entity<EntityUpdateDynamicValueStore>()
+					.Property(x => Sql.Property<int>(x, "Score"))
+					.Property(x => Sql.Property<int>(x, "Bonus"))
+				.Build();
+
+			using var db    = GetDataContext(context, ms);
+			using var table = db.CreateLocalTable([new EntityUpdateDynamicValueTable { Id = 1, Score = 1, Bonus = 1 }]);
+
+			var item = new EntityUpdateDynamicValueStore { Id = 1 };
+
+			item.Values["Score"] = 9;
+			item.Values["Bonus"] = 9;
+
+			db
+				.GetTable<EntityUpdateDynamicValueStore>()
+				.Update(item, b => b
+					.Set(x => Sql.Property<object>(x, "Score"), () => (object)5)
+					.Ignore(x => Sql.Property<int?>(x, "Bonus")));
+
+			var row = table.Single();
+
+			row.Score.ShouldBe(5);
+			row.Bonus.ShouldBe(1);
 		}
 
 		// #3721: auto-derive a dynamic column value straight from the in-memory item's store dictionary
@@ -406,6 +463,42 @@ namespace Tests.xUpdate
 			var row = table.Single();
 			row.Name.First.ShouldBe("upd-first");
 			row.Name.Last .ShouldBe("upd-last");
+		}
+
+		struct EntityUpdateNestedValue
+		{
+			public int Amount { get; set; }
+			public int Count  { get; set; }
+		}
+
+		[Table("EntityUpdateNestedValueTest")]
+		[Column("Amount",    "Value.Amount")]
+		[Column("ItemCount", "Value.Count")]
+		sealed class EntityUpdateNestedValueRow
+		{
+			[PrimaryKey] public int                     Id    { get; set; }
+			             public EntityUpdateNestedValue Value { get; set; }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6213")]
+		public void NestedColumn_ConvertedSelector([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(
+			[
+				new EntityUpdateNestedValueRow { Id = 1, Value = new EntityUpdateNestedValue { Amount = 1, Count = 1 } },
+			]);
+
+			table.Update(
+				new EntityUpdateNestedValueRow { Id = 1, Value = new EntityUpdateNestedValue { Amount = 9, Count = 9 } },
+				b => b
+					.Set(x => (decimal?)x.Value.Amount, () => (decimal?)5m)
+					.Ignore(x => (int?)x.Value.Count));
+
+			var row = table.Single();
+
+			row.Value.Amount.ShouldBe(5);
+			row.Value.Count.ShouldBe(1);
 		}
 
 		#endregion

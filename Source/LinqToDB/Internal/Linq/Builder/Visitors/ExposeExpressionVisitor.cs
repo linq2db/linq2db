@@ -40,10 +40,10 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 		Expression?                       _terminalSlot;
 		ReadOnlyCollection<Expression>?   _terminalSlots;
 
-		// Conversions to T made for Sql.Property<T>, and user casts over them mapped to the member they read. Kept by
+		// Conversions to T made for Sql.Property<T>, and user casts over them mapped to the value they convert. Kept by
 		// reference: a call behind an expression method or an invoked lambda is only seen as such while it is expanded.
-		HashSet<Expression>?              _propertyConversions;
-		Dictionary<Expression,(Expression Member, Type PropertyType)>? _propertyCasts;
+		HashSet<Expression>?               _propertyConversions;
+		Dictionary<Expression,Expression>? _propertyCasts;
 
 		public IDataContext  DataContext   => _dataContext;
 		public MappingSchema MappingSchema => _dataContext.MappingSchema;
@@ -366,6 +366,11 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 					throw new ArgumentException("Only strings are allowed for member name in Sql.Property expressions.");
 
 				var entity               = Visit(node.Arguments[0].UnwrapConvertToObject());
+
+				// The entity can be another Sql.Property<T>: its columns are looked up on the member's type, not on T.
+				if (TryGetPropertyMember(entity, out var entityMember, out _))
+					entity = entityMember;
+
 				var memberNameExpression = Visit(node.Arguments[1]);
 				var memberName           = memberNameExpression.EvaluateExpression<string>();
 				if (memberName == null)
@@ -1041,9 +1046,10 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 		}
 
 		/// <summary>
-		/// Applies a visited cast over <c>Sql.Property&lt;T&gt;</c> to the member rather than to <c>T</c>. Otherwise
-		/// <c>(int)Sql.Property&lt;object&gt;(x, "Usd")</c> would unbox a decimal as an int, and
-		/// <c>(int?)Sql.Property&lt;int&gt;(x, "Rank")</c> would read a NULL as 0.
+		/// Rebuilds a visited cast over <c>Sql.Property&lt;T&gt;</c>. Over a reference <c>T</c> it applies to the member:
+		/// <c>(int)Sql.Property&lt;object&gt;(x, "Usd")</c> would otherwise unbox a decimal as an int. A value <c>T</c> is a
+		/// conversion the query asked for and stays, nullable over a nullable member:
+		/// <c>(int?)Sql.Property&lt;int&gt;(x, "Rank")</c> would otherwise read a NULL as 0.
 		/// </summary>
 		Expression CastPropertyMember(Expression visited)
 		{
@@ -1057,24 +1063,32 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 
 			if (TryGetPropertyMember(cast.Operand, out var member, out var propertyType))
 			{
-				var result = cast.Method == null ? cast.Update(member) : cast;
+				var value = member;
 
-				(_propertyCasts ??= new())[result] = (member, propertyType);
+				if (propertyType.IsValueType)
+				{
+					var valueType = Nullable.GetUnderlyingType(member.Type) != null && Nullable.GetUnderlyingType(propertyType) == null
+						? typeof(Nullable<>).MakeGenericType(propertyType)
+						: propertyType;
+
+					if (valueType != member.Type)
+						value = Expression.Convert(member, valueType);
+				}
+
+				var result = cast.Method == null ? cast.Update(value) : cast;
+
+				(_propertyCasts ??= new())[result] = value;
 
 				return result;
 			}
 
 			// The compiler splits a widening cast to a nullable type in two: (long?)(long)Sql.Property<int>(x, "Rank"). The pair
-			// is lifted through T, so the value converts as the user's casts convert it and a NULL stays NULL.
+			// is applied to the nullable value at once, so a NULL stays NULL.
 			if (_propertyCasts?.TryGetValue(cast.Operand, out var source) == true
 				&& Nullable.GetUnderlyingType(cast.Type) == cast.Operand.Type
-				&& Nullable.GetUnderlyingType(source.Member.Type) != null)
+				&& Nullable.GetUnderlyingType(source.Type) != null)
 			{
-				var lifted = source.PropertyType.IsValueType && Nullable.GetUnderlyingType(source.PropertyType) == null
-					? Expression.Convert(source.Member, typeof(Nullable<>).MakeGenericType(source.PropertyType))
-					: source.Member;
-
-				return Expression.Convert(lifted, cast.Type);
+				return Expression.Convert(source, cast.Type);
 			}
 
 			return visited;
@@ -1094,8 +1108,8 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 			}
 
 			// One Sql.Alias per expression method the call was expanded through.
-			if (expression is MethodCallExpression { Method.IsGenericMethod: true, Arguments: [var aliased, var alias] } call
-				&& call.Method.GetGenericMethodDefinition() == Methods.LinqToDB.SqlExt.Alias
+			if (expression is MethodCallExpression { Arguments: [var aliased, var alias] } call
+				&& call.IsSameGenericMethod(Methods.LinqToDB.SqlExt.Alias)
 				&& TryGetPropertyMember(aliased, out var inner, out propertyType))
 			{
 				member = Expression.Call(Methods.LinqToDB.SqlExt.Alias.MakeGenericMethod(inner.Type), inner, alias);

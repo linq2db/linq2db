@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq.Expressions;
 
 using LinqToDB.Expressions;
@@ -79,18 +80,27 @@ namespace LinqToDB.Internal.Linq.Builder
 		{
 			var body = fieldLambda.GetBody(entityParameter);
 
-			// Not UnwrapConvert: it keeps a conversion made by an operator (int to decimal), and a selector that
-			// matches no column is ignored without an error. An expression method wraps its expansion in Sql.Alias.
-			while (true)
+			while (TryUnwrapFieldSelector(body, out var inner))
+				body = inner;
+
+			return body;
+		}
+
+		/// <summary>
+		/// Removes one conversion or one <c>Sql.Alias</c> call, which an expression method wraps its expansion in, from
+		/// around the field that <paramref name="selector"/> names.
+		/// </summary>
+		public static bool TryUnwrapFieldSelector(Expression selector, [NotNullWhen(true)] out Expression? inner)
+		{
+			// Not UnwrapConvert: it keeps a conversion made by an operator (int to decimal).
+			inner = selector switch
 			{
-				if (body is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } convert)
-					body = convert.Operand;
-				else if (body is MethodCallExpression { Method.IsGenericMethod: true } call
-					&& call.Method.GetGenericMethodDefinition() == Methods.LinqToDB.SqlExt.Alias)
-					body = call.Arguments[0];
-				else
-					return body;
-			}
+				UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } convert => convert.Operand,
+				MethodCallExpression call when call.IsSameGenericMethod(Methods.LinqToDB.SqlExt.Alias)         => call.Arguments[0],
+				_                                                                                             => null,
+			};
+
+			return inner != null;
 		}
 
 		/// <summary>
