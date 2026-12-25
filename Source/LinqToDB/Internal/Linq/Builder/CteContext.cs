@@ -49,6 +49,7 @@ namespace LinqToDB.Internal.Linq.Builder
 		readonly Dictionary<Expression, (SqlCteField field, SqlPlaceholderExpression placeholder)> _fieldsMap    = new(ExpressionEqualityComparer.Instance);
 		readonly Dictionary<Expression, SqlPlaceholderExpression>                               _recursiveMap = new(ExpressionEqualityComparer.Instance);
 		readonly Dictionary<Expression, SqlPlaceholderExpression>                               _traverseMap  = new(ExpressionEqualityComparer.Instance);
+		readonly List<(SqlPlaceholderExpression column, SqlPlaceholderExpression field)>        _columnFields = new();
 
 		readonly Dictionary<MemberExpression, SqlPlaceholderExpression> _virtualFieldToCteFieldPlaceholder = new(ExpressionEqualityComparer.Instance);
 		readonly Dictionary<SqlPlaceholderExpression, MemberExpression> _placeholderToVirtualField         = new(ExpressionEqualityComparer.Instance);
@@ -155,6 +156,11 @@ namespace LinqToDB.Internal.Linq.Builder
 			{
 				if (_virtualFieldToCteFieldPlaceholder.TryGetValue((MemberExpression)path, out var placeholder))
 					return placeholder;
+
+				// the path RegisterField gives a field that was read without one
+				if (_knownMap.TryGetValue(path, out placeholder))
+					return placeholder;
+
 				return path;
 			}
 
@@ -191,6 +197,11 @@ namespace LinqToDB.Internal.Linq.Builder
 					return knownPlaceholder;
 				}
 			}
+
+			if (FindColumnField(placeholder) is { } columnField)
+				return columnField;
+
+			var bodyPlaceholder = placeholder;
 
 			if (SubQueryContext != null)
 				placeholder = Builder.UpdateNesting(SubQueryContext, placeholder);
@@ -270,7 +281,26 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			_traverseMap[traversed] = newPlaceholder;
 
+			_columnFields.Add((bodyPlaceholder, newPlaceholder));
+
 			return newPlaceholder;
+		}
+
+		// A column can be read through a derived type, its base class, an override or an interface, and one member can stand for
+		// different columns. Two reads are therefore one field of the CTE when they read the same SQL column at the same level of
+		// the body, whatever members they name.
+		SqlPlaceholderExpression? FindColumnField(SqlPlaceholderExpression placeholder)
+		{
+			if (QueryHelper.GetUnderlyingExpression(placeholder.Sql) is SqlFieldBase)
+			{
+				foreach (var (column, field) in _columnFields)
+				{
+					if (column.SelectQuery == placeholder.SelectQuery && column.Sql.Equals(placeholder.Sql))
+						return field;
+				}
+			}
+
+			return null;
 		}
 
 		bool GetPlaceholderBaseExpression(SqlPlaceholderExpression placeholder, [NotNullWhen(true)] out Expression? baseExpression)
@@ -309,7 +339,7 @@ namespace LinqToDB.Internal.Linq.Builder
 		{
 			foreach (var map in _fieldsMap)
 			{
-				if (map.Value.placeholder.Equals(placeholder))
+				if (ReferenceEquals(map.Value.field, placeholder.Sql))
 				{
 					if (map.Value.field.Column is { } innerColumn)
 					{
@@ -399,18 +429,17 @@ namespace LinqToDB.Internal.Linq.Builder
 				}
 			}
 
-			var updatedNesting = Builder.UpdateNesting(SubQueryContext!, placeholder);
-
-			if (updatedNesting.SelectQuery != SubQueryContext.SelectQuery)
+			// Nesting adds a body column for a path it has not seen, also when a field already reads the same column.
+			if (FindColumnField(placeholder) == null && Builder.UpdateNesting(SubQueryContext!, placeholder).SelectQuery != SubQueryContext.SelectQuery)
 			{
 				throw new InvalidOperationException("Placeholder belongs to different context.");
 			}
 
-			var resolvedFieldPlaceholder = RegisterField(null, updatedNesting);
+			var resolvedFieldPlaceholder = RegisterField(null, placeholder);
 			if (resolvedFieldPlaceholder == null)
 				throw new InvalidOperationException();
 
-			return GetOrCreateVirtualField(resolvedFieldPlaceholder, placeholder.Type);
+			return GetOrCreateVirtualField(resolvedFieldPlaceholder.WithType(placeholder.Type), placeholder.Type);
 		}
 
 		// A field is identified by its SqlCteField, not by the placeholder: the same field can be read at another
@@ -495,6 +524,11 @@ namespace LinqToDB.Internal.Linq.Builder
 			foreach (var rm in _recursiveMap)
 			{
 				newContext._recursiveMap.Add(context.CloneExpression(rm.Key), context.CloneExpression(rm.Value));
+			}
+
+			foreach (var (column, field) in _columnFields)
+			{
+				newContext._columnFields.Add((context.CloneExpression(column), context.CloneExpression(field)));
 			}
 
 			newContext.SelectQuery          = context.CloneElement(SelectQuery);

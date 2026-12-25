@@ -10,6 +10,7 @@ using LinqToDB.Data;
 using LinqToDB.Internal.Common;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Mapping;
+using LinqToDB.Tools.Comparers;
 
 using NUnit.Framework;
 
@@ -2518,6 +2519,1548 @@ namespace Tests.Linq
 				Assert.That(data[0].Patient!.Diagnosis, Is.Not.Null);
 				Assert.That(count, Is.EqualTo(4));
 			}
+		}
+
+		static string ChildIds(IEnumerable<Child> children)
+		{
+			var ids = children
+				.Select(c => c.ChildID)
+				.OrderBy(id => id);
+
+			return string.Join(",", ids);
+		}
+
+		string ExpectedChildIds(int parentId)
+		{
+			var children = Child
+				.Where(c => c.ParentID == parentId);
+
+			return ChildIds(children);
+		}
+
+		static string GrandChildIds(IEnumerable<(int ChildID, IEnumerable<int?> GrandChildIDs)> children)
+		{
+			var items =
+				from c in children
+				orderby c.ChildID
+				select $"{c.ChildID}:{string.Join(",", c.GrandChildIDs.OrderBy(id => id))}";
+
+			return string.Join(";", items);
+		}
+
+		string ExpectedGrandChildIds(int parentId)
+		{
+			var children =
+				from c in Child
+				where c.ParentID == parentId
+				select
+				(
+					c.ChildID,
+					from g in GrandChild
+					where g.ParentID == c.ParentID && g.ChildID == c.ChildID
+					select g.GrandChildID
+				);
+
+			return GrandChildIds(children);
+		}
+
+		static string[] JoinedCteFields<T>(IQueryable<T> query)
+		{
+			return query
+				.GetSelectQuery()
+				.From
+				.Tables[0]
+				.Joins[0]
+				.Table
+				.Source
+				.ShouldBeOfType<SqlCteTable>()
+				.Cte!
+				.Fields
+				.Select(f => f.Name)
+				.ToArray();
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
+		public void EagerLoadCollectionThroughCte([CteContextSource] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			var cte = db.Parent
+				.LoadWith(p => p.Children)
+				.AsCte();
+
+			var direct = cte
+				.ToList();
+
+			var joined =
+				from c in db.Child
+				join p in cte on c.ParentID equals p.ParentID
+				select p;
+
+			var joinedRows = joined
+				.ToList();
+
+			// a collection read through a navigation: AssertQuery's expected side reads the parents back without it
+			var expectedDirect =
+				from p in Parent
+				select (p.ParentID, ExpectedChildIds(p.ParentID));
+
+			direct
+				.Select(p => (p.ParentID, ChildIds(p.Children)))
+				.ShouldBe(expectedDirect, ignoreOrder: true);
+
+			var expectedJoined =
+				from c in Child
+				join p in Parent on c.ParentID equals p.ParentID
+				select (p.ParentID, ExpectedChildIds(p.ParentID));
+
+			joinedRows
+				.Select(p => (p.ParentID, ChildIds(p.Children)))
+				.ShouldBe(expectedJoined, ignoreOrder: true);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
+		public void AssociationCollectionOverCte([CteContextSource] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			var rows = db.Parent
+				.AsCte()
+				.Select(p => new { p.ParentID, Children = p.Children.ToList() })
+				.ToList();
+
+			// a collection read through a navigation: AssertQuery's expected side reads the parents back without it
+			var expected =
+				from p in Parent
+				select (p.ParentID, ExpectedChildIds(p.ParentID));
+
+			rows
+				.Select(r => (r.ParentID, ChildIds(r.Children)))
+				.ShouldBe(expected, ignoreOrder: true);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
+		public void FilteredJoinToCteLoadsCollection([CteContextSource] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			var cte = db.Parent
+				.LoadWith(p => p.Children)
+				.AsCte();
+
+			var query =
+				from c in db.Child
+				join p in cte on c.ParentID equals p.ParentID
+				where c.ChildID > 20
+				select new { c.ChildID, Parent = p };
+
+			var rows = query
+				.ToList();
+
+			// a collection read through a navigation: AssertQuery's expected side reads the parents back without it
+			var expected =
+				from c in Child
+				join p in Parent on c.ParentID equals p.ParentID
+				where c.ChildID > 20
+				select (c.ChildID, ExpectedChildIds(p.ParentID));
+
+			rows
+				.Select(r => (r.ChildID, ChildIds(r.Parent.Children)))
+				.ShouldBe(expected, ignoreOrder: true);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
+		public void LoadWithThenLoadThroughJoinedCte([CteContextSource] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			var cte = db.Parent
+				.LoadWith(p => p.Children)
+				.ThenLoad(c => c.GrandChildren)
+				.AsCte();
+
+			var query =
+				from c in db.Child
+				join p in cte on c.ParentID equals p.ParentID
+				where c.ChildID > 20
+				select new { c.ChildID, Parent = p };
+
+			var rows = query
+				.ToList();
+
+			// a collection read through a navigation: AssertQuery's expected side reads the parents back without it
+			var expected =
+				from c in Child
+				join p in Parent on c.ParentID equals p.ParentID
+				where c.ChildID > 20
+				select (c.ChildID, ExpectedGrandChildIds(p.ParentID));
+
+			var actual =
+				from r in rows
+				let children =
+					from c in r.Parent.Children
+					select (c.ChildID, c.GrandChildren.Select(g => g.GrandChildID))
+				select (r.ChildID, GrandChildIds(children));
+
+			actual.ShouldBe(expected, ignoreOrder: true);
+		}
+
+		// KeyedQuery fails over any left-joined source that carries LoadWith, a plain table included (linq2db#6767), so it is
+		// left out, and so is Firebird 2.5: without window functions CteUnion falls back to KeyedQuery there
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
+		public void CollectionOverLeftJoinedCte(
+			[CteContextSource(TestProvName.AllFirebirdLess3)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.CteUnion)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			var cte = db.Parent
+				.LoadWith(p => p.Children)
+				.AsCte();
+
+			var query =
+				from c in db.Child
+				from p in cte
+					.Where(p => p.ParentID == c.ParentID + 1)
+					.DefaultIfEmpty()
+				select new { c.ChildID, Parent = p };
+
+			var rows = query
+				.ToList();
+
+			// a collection read through a navigation: AssertQuery's expected side reads the parents back without it
+			var expected =
+				from c in Child
+				from p in Parent
+					.Where(p => p.ParentID == c.ParentID + 1)
+					.DefaultIfEmpty()
+				select (c.ChildID, p?.ParentID, p == null ? null : ExpectedChildIds(p.ParentID));
+
+			rows
+				.Select(r => (r.ChildID, r.Parent?.ParentID, r.Parent == null ? null : ChildIds(r.Parent.Children)))
+				.ShouldBe(expected, ignoreOrder: true);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
+		public void CorrelatedCollectionOverCte([CteContextSource] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			var query =
+				from p in db.Parent.AsCte()
+				select new
+				{
+					p.ParentID,
+					ChildIDs = db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.OrderBy(c => c.ChildID)
+						.Select(c => c.ChildID)
+						.ToList(),
+				};
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
+		public void CollectionBeforeMembersOverCteInSubQuery([CteContextSource] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			// the collection registers the CTE's key field before the row's own members do
+			var rows = db.Parent
+				.LoadWith(p => p.Children)
+				.AsCte()
+				.Select(p => new { Children = p.Children.ToList(), p.ParentID, p.Value1 })
+				.AsSubQuery()
+				.Where(r => r.ParentID > 1)
+				.OrderBy(r => r.ParentID)
+				.ToList();
+
+			// a collection read through a navigation: AssertQuery's expected side reads the parents back without it
+			var expected =
+				from p in Parent
+				where p.ParentID > 1
+				orderby p.ParentID
+				select (p.ParentID, p.Value1, ExpectedChildIds(p.ParentID));
+
+			rows
+				.Select(r => (r.ParentID, r.Value1, ChildIds(r.Children)))
+				.ShouldBe(expected);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
+		public void CollectionOverSelfJoinedCte([CteContextSource] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			var cte = db.Parent
+				.AsCte();
+
+			var query =
+				from p1 in cte
+				join p2 in cte on p1.Value1 equals p2.Value1
+				select new { Children1 = p1.Children.ToList(), Children2 = p2.Children.ToList() };
+
+			var rows = query
+				.ToList();
+
+			// a collection read through a navigation: AssertQuery's expected side reads the parents back without it
+			var expected =
+				from p1 in Parent
+				join p2 in Parent on p1.Value1 equals p2.Value1
+				select (ExpectedChildIds(p1.ParentID), ExpectedChildIds(p2.ParentID));
+
+			rows
+				.Select(r => (ChildIds(r.Children1), ChildIds(r.Children2)))
+				.ShouldBe(expected, ignoreOrder: true);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
+		public void LoadWithOverSelfJoinedCte([CteContextSource] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			var cte = db.Parent
+				.LoadWith(p => p.Children)
+				.AsCte();
+
+			var query =
+				from p1 in cte
+				join p2 in cte on p1.Value1 equals p2.Value1
+				select new { Parent1 = p1, Parent2 = p2 };
+
+			var rows = query
+				.ToList();
+
+			// a collection read through a navigation: AssertQuery's expected side reads the parents back without it
+			var expected =
+				from p1 in Parent
+				join p2 in Parent on p1.Value1 equals p2.Value1
+				select (ExpectedChildIds(p1.ParentID), ExpectedChildIds(p2.ParentID));
+
+			rows
+				.Select(r => (ChildIds(r.Parent1.Children), ChildIds(r.Parent2.Children)))
+				.ShouldBe(expected, ignoreOrder: true);
+		}
+
+		// Oracle 12 defect: the rows it returns break the query's own join condition. The same SQL is correct
+		// with OPTIMIZER_FEATURES_ENABLE('11.2.0.4') and on the other Oracle versions.
+		[ThrowsForProvider(typeof(ShouldAssertException), TestProvName.AllOracle12, ErrorMessage = "is missing",
+			AlsoWhenParameter = "strategy", AlsoWhenValue = EagerLoadingStrategy.CteUnion)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
+		public void CollectionOverSelfJoinedNestedCte([CteContextSource] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			var innerCte = db.Parent
+				.AsCte();
+
+			var cte = innerCte
+				.Where(p => p.ParentID != 3)
+				.AsCte();
+
+			var query =
+				from p1 in cte
+				join p2 in cte on p1.Value1 equals p2.Value1
+				select new { Children1 = p1.Children.ToList(), Children2 = p2.Children.ToList() };
+
+			var rows = query
+				.ToList();
+
+			// a collection read through a navigation: AssertQuery's expected side reads the parents back without it
+			var expected =
+				from p1 in Parent
+				join p2 in Parent on p1.Value1 equals p2.Value1
+				where p1.ParentID != 3 && p2.ParentID != 3
+				select (ExpectedChildIds(p1.ParentID), ExpectedChildIds(p2.ParentID));
+
+			rows
+				.Select(r => (ChildIds(r.Children1), ChildIds(r.Children2)))
+				.ShouldBe(expected, ignoreOrder: true);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
+		public void NestedCollectionsOverCte([CteContextSource] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			var query =
+				from p in db.Parent.AsCte()
+				select new
+				{
+					p.ParentID,
+					Children = p.Children
+						.Select(c => new
+						{
+							c.ChildID,
+							GrandChildIDs = c.GrandChildren
+								.Select(g => g.GrandChildID)
+								.ToList(),
+						})
+						.ToList(),
+				};
+
+			var rows = query
+				.ToList();
+
+			// a collection read through a navigation: AssertQuery's expected side reads the parents back without it
+			var expected =
+				from p in Parent
+				select (p.ParentID, ExpectedGrandChildIds(p.ParentID));
+
+			var actual =
+				from r in rows
+				let children =
+					from c in r.Children
+					select (c.ChildID, c.GrandChildIDs.AsEnumerable())
+				select (r.ParentID, GrandChildIds(children));
+
+			actual.ShouldBe(expected, ignoreOrder: true);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
+		public void NestedCollectionsOverOfTypeCte([CteContextSource] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			var source = db
+				.GetTable<ParentInheritanceBase>()
+				.AsCte()
+				.OfType<ParentInheritanceValue>();
+
+			var query =
+				from p in source
+				select new
+				{
+					p.ParentID,
+					Children = p.Children
+						.Select(c => new
+						{
+							c.ChildID,
+							GrandChildIDs = c.GrandChildren
+								.Select(g => g.GrandChildID)
+								.ToList(),
+						})
+						.ToList(),
+				};
+
+			var rows = query
+				.ToList();
+
+			// a collection read through a navigation: AssertQuery's expected side reads the parents back without it
+			var expected =
+				from p in Parent
+				where p.Value1 != null && p.Value1 != 1
+				select (p.ParentID, ExpectedGrandChildIds(p.ParentID));
+
+			var actual =
+				from r in rows
+				let children =
+					from c in r.Children
+					select (c.ChildID, c.GrandChildIDs.AsEnumerable())
+				select (r.ParentID, GrandChildIds(children));
+
+			actual.ShouldBe(expected, ignoreOrder: true);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
+		public void ToOneAssociationAfterCollectionOverCte([CteContextSource] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			var query =
+				from c in db.Child.AsCte()
+				select new
+				{
+					c.ChildID,
+					GrandChildren = c.GrandChildren.ToList(),
+					HasParent     = c.Parent != null,
+					c.Parent!.Value1,
+				};
+
+			var rows = query
+				.ToList();
+
+			// a collection read through a navigation: AssertQuery's expected side reads the children back without it
+			var expected =
+				from c in Child
+				join p in Parent on c.ParentID equals p.ParentID
+				let grandChildren = GrandChild.Where(g => g.ParentID == c.ParentID && g.ChildID == c.ChildID)
+				select (c.ChildID, Ids(grandChildren), true, p.Value1);
+
+			rows
+				.Select(r => (r.ChildID, Ids(r.GrandChildren), r.HasParent, r.Value1))
+				.ShouldBe(expected, ignoreOrder: true);
+
+			static string Ids(IEnumerable<GrandChild> grandChildren)
+			{
+				var ids = grandChildren
+					.Select(g => g.GrandChildID)
+					.OrderBy(id => id);
+
+				return string.Join(",", ids);
+			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
+		public void ToOneAssociationOverLeftJoinedCte([CteContextSource] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			var cte = db.Child
+				.AsCte();
+
+			var query =
+				from p in db.Parent
+				from c in cte
+					.Where(c => c.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+				select new
+				{
+					p.ParentID,
+					GrandChildren = c.GrandChildren.ToList(),
+					HasParent     = c.Parent != null,
+				};
+
+			var rows = query
+				.ToList();
+
+			// a collection read through a navigation: AssertQuery's expected side reads the children back without it
+			var expected =
+				from p in Parent
+				from c in Child
+					.Where(c => c.ParentID == p.ParentID)
+					.DefaultIfEmpty()
+				select (p.ParentID, c == null ? "" : Ids(GrandChild.Where(g => g.ParentID == c.ParentID && g.ChildID == c.ChildID)), c != null);
+
+			rows
+				.Select(r => (r.ParentID, Ids(r.GrandChildren), r.HasParent))
+				.ShouldBe(expected, ignoreOrder: true);
+
+			static string Ids(IEnumerable<GrandChild> grandChildren)
+			{
+				var ids = grandChildren
+					.Select(g => g.GrandChildID)
+					.OrderBy(id => id);
+
+				return string.Join(",", ids);
+			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
+		public void CollectionOverCteOfAnonymousRow([CteContextSource] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			var cte = db.Parent
+				.Select(p => new { Id = p.ParentID, Value = p.Value1 ?? 0 })
+				.AsCte();
+
+			var query =
+				from p in cte
+				select new
+				{
+					p.Id,
+					p.Value,
+					ChildIDs = db.Child
+						.Where(c => c.ParentID == p.Id)
+						.OrderBy(c => c.ChildID)
+						.Select(c => c.ChildID)
+						.ToList(),
+				};
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
+		public void CollectionThroughToOneAssociationOverCte([CteContextSource] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			var rows = db.Child
+				.AsCte()
+				.Select(c => new { c.ChildID, Children = c.Parent!.Children.ToList() })
+				.ToList();
+
+			// a collection read through a navigation: AssertQuery's expected side reads the parents back without it
+			var expected =
+				from c in Child
+				select (c.ChildID, ExpectedChildIds(c.ParentID));
+
+			rows
+				.Select(r => (r.ChildID, ChildIds(r.Children)))
+				.ShouldBe(expected, ignoreOrder: true);
+		}
+
+		static string DescribeParent(Parent parent)
+		{
+			return $"{parent.ParentID}:{parent.Value1}";
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
+		public void ClientMethodOverCteEntity([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from c in db.Child
+				join p in db.Parent.AsCte() on c.ParentID equals p.ParentID
+				select new { c.ChildID, Text = DescribeParent(p) };
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
+		public void EntityUnderConditionalOverCte([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from c in db.Child
+				join p in db.Parent.AsCte() on c.ParentID equals p.ParentID
+				select new { c.ChildID, Parent = c.ChildID > 20 ? p : null };
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
+		public void ConditionalEntityInSelfJoinedCteRow([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var cte = db.Parent
+				.Select(p => new { Parent = p.ParentID > 2 ? p : null, p.Value1 })
+				.AsCte();
+
+			var query =
+				from r1 in cte
+				join r2 in cte on r1.Value1 equals r2.Value1
+				select new { Parent1 = r1.Parent, Parent2 = r2.Parent };
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
+		public void ClientMethodInSelfJoinedCteRow([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var cte = db.Parent
+				.Select(p => new { Text = DescribeParent(p), p.Value1 })
+				.AsCte();
+
+			var query =
+				from r1 in cte
+				join r2 in cte on r1.Value1 equals r2.Value1
+				select new { Text1 = r1.Text, Text2 = r2.Text };
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
+		public void InterfaceTypedCteRow([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from c in db.Child
+				join p in db.Parent2.AsCte() on c.ParentID equals p.ParentID
+				select new { c.ChildID, p.ParentID, p.Value1 };
+
+			// AssertQuery's expected side reads the whole table back, and IParent rows cannot be constructed
+			var expected =
+				from c in Child
+				join p in Parent on c.ParentID equals p.ParentID
+				select new { c.ChildID, p.ParentID, p.Value1 };
+
+			query
+				.ToList()
+				.ShouldBe(expected, ignoreOrder: true);
+		}
+
+		public class CteParentBase
+		{
+			[PrimaryKey] public int  ParentID { get; set; }
+			[Column]     public int? Value1   { get; set; }
+		}
+
+		[Table("Parent")]
+		public sealed class CteDerivedParent : CteParentBase;
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
+		public void CteOverDerivedEntityHasOneFieldPerMember([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var cte = db
+				.GetTable<CteDerivedParent>()
+				.AsCte();
+
+			// the join reads ParentID through CteDerivedParent, the entity's construction through CteParentBase, which declares it
+			var query =
+				from c in db.Child
+				join p in cte on c.ParentID equals p.ParentID
+				select p;
+
+			AssertQuery(query);
+
+			JoinedCteFields(query)
+				.ShouldBe(["ParentID", "Value1"], ignoreOrder: true);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
+		public void CteOverInheritanceMappedEntityHasOneFieldPerMember([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var cte = db
+				.GetTable<ParentInheritance12>()
+				.AsCte();
+
+			var query =
+				from c in db.Child
+				join p in cte on c.ParentID equals p.ParentID
+				select p;
+
+			AssertQuery(query);
+
+			JoinedCteFields(query)
+				.ShouldBe(["ParentID", "Value1"], ignoreOrder: true);
+		}
+
+		public class CteGenericParentBase<T>
+		{
+			[PrimaryKey] public T    ParentID { get; set; } = default!;
+			[Column]     public int? Value1   { get; set; }
+		}
+
+		[Table("Parent")]
+		public sealed class CteGenericParent : CteGenericParentBase<int>;
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
+		public void CteOverGenericBaseHasOneFieldPerMember([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var cte = db
+				.GetTable<CteGenericParent>()
+				.AsCte();
+
+			var query =
+				from c in db.Child
+				join p in cte on c.ParentID equals p.ParentID
+				select p;
+
+			AssertQuery(query);
+
+			JoinedCteFields(query)
+				.ShouldBe(["ParentID", "Value1"], ignoreOrder: true);
+		}
+
+		public class CteVirtualParentBase
+		{
+			[Column] public virtual int  ParentID { get; set; }
+			[Column] public         int? Value1   { get; set; }
+		}
+
+		[Table("Parent")]
+		public sealed class CteOverridingParent : CteVirtualParentBase
+		{
+			[PrimaryKey] public override int ParentID { get; set; }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
+		public void CteOverOverridingEntityHasOneFieldPerMember([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var cte = db
+				.GetTable<CteOverridingParent>()
+				.AsCte();
+
+			var query =
+				from c in db.Child
+				join p in cte on c.ParentID equals p.ParentID
+				select p;
+
+			AssertQuery(query);
+
+			JoinedCteFields(query)
+				.ShouldBe(["ParentID", "Value1"], ignoreOrder: true);
+		}
+
+		[Table("Parent")]
+		public sealed class CteParentWithInterface : IParent
+		{
+			[PrimaryKey] public int  ParentID { get; set; }
+			[Column]     public int? Value1   { get; set; }
+		}
+
+		public class CteParentWithInterfaceBase : IParent
+		{
+			[PrimaryKey] public int  ParentID { get; set; }
+			[Column]     public int? Value1   { get; set; }
+		}
+
+		[Table("Parent")]
+		public sealed class CteParentInheritingInterface : CteParentWithInterfaceBase;
+
+		[Table("Parent")]
+		public sealed class CteParentAddingInterface : CteParentBase, IParent;
+
+		static IQueryable<T> JoinChildren<T>(ITestDataContext db, IQueryable<T> parents)
+			where T : class, IParent
+		{
+			return
+				from c in db.Child
+				join p in parents on c.ParentID equals p.ParentID
+				select p;
+		}
+
+		// without the class constraint the compiler reads the member through a cast to the interface
+		static IQueryable<T> JoinChildrenThroughCast<T>(ITestDataContext db, IQueryable<T> parents)
+			where T : IParent
+		{
+			return
+				from c in db.Child
+				join p in parents on c.ParentID equals p.ParentID
+				select p;
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
+		public void CteOverInterfaceMemberHasOneFieldPerMember([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var cte = db
+				.GetTable<CteParentWithInterface>()
+				.AsCte();
+
+			var query = JoinChildren(db, cte);
+
+			AssertQuery(query);
+
+			JoinedCteFields(query)
+				.ShouldBe(["ParentID", "Value1"], ignoreOrder: true);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
+		public void CteOverInheritedInterfaceImplementationHasOneFieldPerMember([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var inheritingCte = db
+				.GetTable<CteParentInheritingInterface>()
+				.AsCte();
+
+			var addingCte = db
+				.GetTable<CteParentAddingInterface>()
+				.AsCte();
+
+			IQueryable<CteParentWithInterfaceBase> baseRows = db
+				.GetTable<CteParentInheritingInterface>();
+
+			var baseTypedCte = baseRows
+				.AsCte();
+
+			var implementedOnBase = JoinChildren(db, inheritingCte);
+
+			AssertQuery(implementedOnBase);
+
+			JoinedCteFields(implementedOnBase)
+				.ShouldBe(["ParentID", "Value1"], ignoreOrder: true);
+
+			var addedOnDerived = JoinChildren(db, addingCte);
+
+			AssertQuery(addedOnDerived);
+
+			JoinedCteFields(addedOnDerived)
+				.ShouldBe(["ParentID", "Value1"], ignoreOrder: true);
+
+			var readAsBase = JoinChildren(db, baseTypedCte);
+
+			AssertQuery(readAsBase, ComparerBuilder.GetEqualityComparer<CteParentWithInterfaceBase>());
+
+			JoinedCteFields(readAsBase)
+				.ShouldBe(["ParentID", "Value1"], ignoreOrder: true);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
+		public void CteOverSubQueryHasOneFieldPerMember([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var distinctCte = db
+				.GetTable<CteParentWithInterface>()
+				.Distinct()
+				.AsCte();
+
+			var nestedCte = db
+				.GetTable<CteParentWithInterface>()
+				.AsCte()
+				.AsCte();
+
+			var limitedCte = db
+				.GetTable<CteParentWithInterface>()
+				.OrderBy(p => p.ParentID)
+				.Take(5)
+				.AsCte();
+
+			var overDistinct = JoinChildren(db, distinctCte);
+
+			AssertQuery(overDistinct);
+
+			JoinedCteFields(overDistinct)
+				.ShouldBe(["ParentID", "Value1"], ignoreOrder: true);
+
+			var overCte = JoinChildren(db, nestedCte);
+
+			AssertQuery(overCte);
+
+			JoinedCteFields(overCte)
+				.ShouldBe(["ParentID", "Value1"], ignoreOrder: true);
+
+			var overLimited = JoinChildren(db, limitedCte);
+
+			AssertQuery(overLimited);
+
+			JoinedCteFields(overLimited)
+				.ShouldBe(["ParentID", "Value1"], ignoreOrder: true);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
+		public void CteReadAsInterfaceHasOneFieldPerMember([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var cte = db
+				.GetTable<CteParentWithInterface>()
+				.AsCte();
+
+			var inheritingCte = db
+				.GetTable<CteParentInheritingInterface>()
+				.AsCte();
+
+			var cast =
+				from c in db.Child
+				join p in cte on c.ParentID equals ((IParent)p).ParentID
+				select p;
+
+			AssertQuery(cast);
+
+			JoinedCteFields(cast)
+				.ShouldBe(["ParentID", "Value1"], ignoreOrder: true);
+
+			var castOverInherited =
+				from c in db.Child
+				join p in inheritingCte on c.ParentID equals ((IParent)p).ParentID
+				select p;
+
+			AssertQuery(castOverInherited);
+
+			JoinedCteFields(castOverInherited)
+				.ShouldBe(["ParentID", "Value1"], ignoreOrder: true);
+
+			var throughConstraint = JoinChildrenThroughCast(db, cte);
+
+			AssertQuery(throughConstraint);
+
+			JoinedCteFields(throughConstraint)
+				.ShouldBe(["ParentID", "Value1"], ignoreOrder: true);
+
+			IQueryable<IParent> interfaceCte = cte;
+
+			var covariant =
+				from c in db.Child
+				join p in interfaceCte on c.ParentID equals p.ParentID
+				select p;
+
+			AssertQuery(covariant);
+
+			JoinedCteFields(covariant)
+				.ShouldBe(["ParentID", "Value1"], ignoreOrder: true);
+		}
+
+		public sealed class CteChildIdsRow
+		{
+			public int       ParentID { get; set; }
+			public List<int> ChildIDs { get; set; } = null!;
+		}
+
+		static IQueryable<CteChildIdsRow> SelectChildIds<T>(ITestDataContext db, IQueryable<T> parents)
+			where T : class, IParent
+		{
+			return
+				from p in parents
+				select new CteChildIdsRow
+				{
+					ParentID = p.ParentID,
+					ChildIDs = db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.OrderBy(c => c.ChildID)
+						.Select(c => c.ChildID)
+						.ToList(),
+				};
+		}
+
+		static IQueryable<CteChildIdsRow> SelectChildIdsThroughCast<T>(ITestDataContext db, IQueryable<T> parents)
+			where T : IParent
+		{
+			return
+				from p in parents
+				select new CteChildIdsRow
+				{
+					ParentID = p.ParentID,
+					ChildIDs = db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.OrderBy(c => c.ChildID)
+						.Select(c => c.ChildID)
+						.ToList(),
+				};
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
+		public void InterfaceMemberCollectionOverCte([CteContextSource] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			var cte = db
+				.GetTable<CteParentWithInterface>()
+				.AsCte();
+
+			AssertQuery(SelectChildIds(db, cte));
+			AssertQuery(SelectChildIdsThroughCast(db, cte));
+		}
+
+		[Table("Parent")]
+		public sealed class CteExplicitIdParent : IMappedId
+		{
+			[Column("ParentID")] int IMappedId.Id { get; set; }
+			[Column("Value1")]   public int? Id   { get; set; }
+		}
+
+		public class CteExplicitIdParentBase : IMappedId
+		{
+			[Column("ParentID")] int IMappedId.Id { get; set; }
+			[Column("Value1")]   public int? Id   { get; set; }
+		}
+
+		[Table("Parent")]
+		public sealed class CteInheritedExplicitIdParent : CteExplicitIdParentBase;
+
+		static IQueryable<T> JoinChildrenByMappedId<T>(ITestDataContext db, IQueryable<T> parents)
+			where T : class, IMappedId
+		{
+			return
+				from c in db.Child
+				join p in parents on c.ParentID equals p.Id
+				select p;
+		}
+
+		static IQueryable<T> JoinChildrenByMappedIdThroughCast<T>(ITestDataContext db, IQueryable<T> parents)
+			where T : IMappedId
+		{
+			return
+				from c in db.Child
+				join p in parents on c.ParentID equals p.Id
+				select p;
+		}
+
+		static IQueryable<CteChildIdsRow> SelectChildIdsByMappedId<T>(ITestDataContext db, IQueryable<T> parents)
+			where T : class, IMappedId
+		{
+			return
+				from p in parents
+				select new CteChildIdsRow
+				{
+					ParentID = p.Id,
+					ChildIDs = db.Child
+						.Where(c => c.ParentID == p.Id)
+						.OrderBy(c => c.ChildID)
+						.Select(c => c.ChildID)
+						.ToList(),
+				};
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
+		public void CteOverExplicitInterfaceKeepsShadowColumn([CteContextSource] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			// IMappedId.Id is ParentID and the public Id is Value1: parents whose Value1 is NULL or another number tell them apart
+			var cte = db
+				.GetTable<CteExplicitIdParent>()
+				.AsCte();
+
+			// the public Id is read first
+			var filteredCte = cte
+				.Where(p => p.Id != 100);
+
+			var interfaceFirst =
+				from p in JoinChildrenByMappedId(db, cte)
+				select new { MappedId = ((IMappedId)p).Id, p.Id };
+
+			var classFirst =
+				from p in JoinChildrenByMappedId(db, filteredCte)
+				select new { MappedId = ((IMappedId)p).Id, p.Id };
+
+			var throughCast =
+				from p in JoinChildrenByMappedIdThroughCast(db, cte)
+				select new { MappedId = ((IMappedId)p).Id, p.Id };
+
+			AssertQuery(interfaceFirst);
+			AssertQuery(classFirst);
+			AssertQuery(throughCast);
+			AssertQuery(SelectChildIdsByMappedId(db, filteredCte));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
+		public void CteOverExplicitInterfaceOnBaseKeepsShadowColumn([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var cte = db
+				.GetTable<CteInheritedExplicitIdParent>()
+				.AsCte();
+
+			var query =
+				from p in JoinChildrenByMappedId(db, cte)
+				select new { MappedId = ((IMappedId)p).Id, p.Id };
+
+			AssertQuery(query);
+		}
+
+		public class CteImplicitIdParentBase : IMappedId
+		{
+			[Column("Value1")] public int Id { get; set; }
+		}
+
+		[Table("Parent")]
+		public sealed class CteReimplementedIdParent : CteImplicitIdParentBase, IMappedId
+		{
+			[Column("ParentID")] int IMappedId.Id { get; set; }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
+		public void CteReadAsBaseClassKeepsReimplementedInterfaceColumn([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var rows = db
+				.GetTable<CteReimplementedIdParent>()
+				.Where(p => p.Id > 0);
+
+			IQueryable<CteImplicitIdParentBase> baseRows = rows;
+
+			IQueryable<CteImplicitIdParentBase> cte = rows
+				.AsCte();
+
+			var baseTypedCte = baseRows
+				.AsCte();
+
+			var nestedCte = cte
+				.AsCte();
+
+			AssertQuery(
+				from p in JoinChildrenByMappedId(db, cte)
+				select new { MappedId = ((IMappedId)p).Id, p.Id });
+
+			AssertQuery(
+				from p in JoinChildrenByMappedId(db, baseTypedCte)
+				select new { MappedId = ((IMappedId)p).Id, p.Id });
+
+			AssertQuery(
+				from p in JoinChildrenByMappedId(db, nestedCte)
+				select new { MappedId = ((IMappedId)p).Id, p.Id });
+		}
+
+		[Table("Parent")]
+		[InheritanceMapping(Code = 1, Type = typeof(CteInheritanceMappedIdParent), IsDefault = true)]
+		public class CteInheritanceMappedIdBase : IMappedId
+		{
+			[Column("Value1", IsDiscriminator = true)] public int Id { get; set; }
+		}
+
+		[Table("Parent")]
+		public sealed class CteInheritanceMappedIdParent : CteInheritanceMappedIdBase, IMappedId
+		{
+			[Column("ParentID")] int IMappedId.Id { get; set; }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
+		public void CteOverInheritanceMappedEntityKeepsReimplementedInterfaceColumn([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var cte = db
+				.GetTable<CteInheritanceMappedIdParent>()
+				.Where(p => p.Id > 0)
+				.AsCte();
+
+			var rows = WhereMappedIdIsPositive(cte)
+				.ToList();
+
+			// the filter reads the root type's column, as it does without the CTE, so AssertQuery's client-side filter keeps other rows
+			var expected =
+				from p in Parent
+				where p.Value1 > 0
+				select (p.ParentID, p.Value1!.Value);
+
+			rows
+				.Select(p => (((IMappedId)p).Id, p.Id))
+				.ShouldBe(expected, ignoreOrder: true);
+
+			static IQueryable<T> WhereMappedIdIsPositive<T>(IQueryable<T> parents)
+				where T : class, IMappedId
+			{
+				return parents.Where(p => p.Id > 0);
+			}
+		}
+
+		[Table("GrandChild")]
+		[InheritanceMapping(Code = 1, Type = typeof(CteSiblingByChild), IsDefault = true)]
+		[InheritanceMapping(Code = 3, Type = typeof(CteSiblingByGrandChild))]
+		public abstract class CteSiblingBase
+		{
+			[Column("ParentID", IsDiscriminator = true)] public int ParentID { get; set; }
+
+			public abstract int? Code { get; set; }
+		}
+
+		public sealed class CteSiblingByChild : CteSiblingBase
+		{
+			[Column("ChildID")] public override int? Code { get; set; }
+		}
+
+		public sealed class CteSiblingByGrandChild : CteSiblingBase
+		{
+			[Column("GrandChildID")] public override int? Code { get; set; }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
+		public void CteOverInheritanceSiblingsKeepsOwnOverrideColumn([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var byChildCte = db
+				.GetTable<CteSiblingByChild>()
+				.AsCte();
+
+			var byGrandChildCte = db
+				.GetTable<CteSiblingByGrandChild>()
+				.AsCte();
+
+			// The filter reads Code through the base class, the entity's construction through the sibling. The compared entities show
+			// a wrong column; the filter alone does not, because both columns are filled in every row.
+			AssertQuery(WhereCodeIsNotNull(byChildCte));
+			AssertQuery(WhereCodeIsNotNull(byGrandChildCte));
+
+			static IQueryable<T> WhereCodeIsNotNull<T>(IQueryable<T> siblings)
+				where T : CteSiblingBase
+			{
+				return siblings.Where(s => s.Code != null);
+			}
+		}
+
+		[Table("GrandChild")]
+		[InheritanceMapping(Code = 1, Type = typeof(CteSiblingOfLong), IsDefault = true)]
+		[InheritanceMapping(Code = 3, Type = typeof(CteSiblingOfInt))]
+		public abstract class CteSharedColumnBase
+		{
+			[Column(IsDiscriminator = true)] public int  ParentID     { get; set; }
+			[Column]                         public int? GrandChildID { get; set; }
+		}
+
+		public sealed class CteSiblingOfLong : CteSharedColumnBase
+		{
+			[Column("ChildID")] public long? Key { get; set; }
+		}
+
+		public sealed class CteSiblingOfInt : CteSharedColumnBase
+		{
+			[Column("ChildID")] public int? Key { get; set; }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
+		public void CollectionsOverColumnSiblingsReadAtTwoTypes([CteContextSource] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			var cte = db
+				.GetTable<CteSharedColumnBase>()
+				.AsCte();
+
+			var query =
+				from s in cte
+				where s.ParentID <= 3
+				select new
+				{
+					s.GrandChildID,
+					ByLong = db.Child
+						.Where(c => c.ChildID == ((CteSiblingOfLong)s).Key)
+						.ToList(),
+					ByInt = db.Child
+						.Where(c => c.ChildID == ((CteSiblingOfInt)s).Key)
+						.ToList(),
+				};
+
+			var rows = query
+				.ToList();
+
+			// each cast reads the shared column whatever the row's type is, and on the client it would throw for the other sibling
+			var expected =
+				from g in GrandChild
+				where g.ParentID <= 3
+				select (g.GrandChildID, g.ChildID, g.ChildID);
+
+			rows
+				.Select(r => (r.GrandChildID, (int?)r.ByLong.Single().ChildID, (int?)r.ByInt.Single().ChildID))
+				.ShouldBe(expected, ignoreOrder: true);
+		}
+
+		public sealed class CteNumberToTextConverter() : ValueConverter<string?, int?>(
+			v => v == null ? null : int.Parse(v.Substring(1)),
+			v => v == null ? null : "#" + v.Value,
+			true);
+
+		[Table("Parent")]
+		public sealed class CteParentWithValueAsText
+		{
+			[PrimaryKey]                                                                         public int     ParentID { get; set; }
+			[Column("Value1")]                                                                   public int?    Number   { get; set; }
+			[Column("Value1"), ValueConverter(ConverterType = typeof(CteNumberToTextConverter))] public string? Text     { get; set; }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
+		public void CteKeepsMembersOfOneColumnWithOwnConverters([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var cte = db
+				.GetTable<CteParentWithValueAsText>()
+				.AsCte();
+
+			var query =
+				from c in db.Child
+				join p in cte on c.ParentID equals p.ParentID
+				select p;
+
+			AssertQuery(query);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
+		public void CteKeepsOuterColumnOfNullExtendedRowApart([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var parentsWithChildren =
+				from p in db.Parent
+				from c in db.Child
+					.Where(c => c.ParentID == p.ParentID && c.ChildID > 30)
+					.Select(c => new { ParentID = (int?)p.ParentID, ChildID = (int?)c.ChildID })
+					.DefaultIfEmpty()
+				select new { p.ParentID, ChildParentID = c.ParentID, c.ChildID };
+
+			var cte = parentsWithChildren
+				.Distinct()
+				.AsCte();
+
+			AssertQuery(cte.Where(r => r.ParentID > 0));
+		}
+
+		[Sql.Expression("random()", ServerSideOnly = true, IsPure = false)]
+		static long FirstRandom() => throw new ServerSideOnlyException(nameof(FirstRandom));
+
+		[Sql.Expression("random()", ServerSideOnly = true, IsPure = false)]
+		static long SecondRandom() => throw new ServerSideOnlyException(nameof(SecondRandom));
+
+		// SQLite only: random() is its spelling, and the rule under test does not depend on the provider
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
+		public void CteKeepsGeneratedValuesApart([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var cte = db.Parent
+				.Select(p => new { p.ParentID, First = FirstRandom(), Second = SecondRandom() })
+				.AsCte();
+
+			var rows = cte
+				.Where(r => r.ParentID > 0)
+				.ToList();
+
+			// the values are random, so there is nothing to compare them with but each other
+			rows.ShouldNotBeEmpty();
+			rows.ShouldAllBe(r => r.First != r.Second);
+		}
+
+		void AssertMappedIdCte<T>(ITestDataContext db)
+			where T : class, IMappedId
+		{
+			var cte = db
+				.GetTable<T>()
+				.AsCte();
+
+			var query =
+				from p in db.Patient
+				join x in cte on p.PersonID equals x.Id
+				select x;
+
+			// some of these types have no public member to compare
+			AssertQuery(query, ComparerBuilder.GetEqualityComparer<T>(x => x.Id));
+
+			JoinedCteFields(query)
+				.ShouldBe(["Id"], ignoreOrder: true, typeof(T).Name);
+		}
+
+		void AssertMappedIdCteReadsMappedColumn<T>(ITestDataContext db)
+			where T : class, IMappedId
+		{
+			var cte = db
+				.GetTable<T>()
+				.AsCte();
+
+			var query =
+				from p in db.Patient
+				join x in cte on p.PersonID equals x.Id
+				select x.Id;
+
+			// AssertQuery reads the whole table back, and the type's other Id is mapped to a column that does not exist
+			var expected =
+				from p in Patient
+				select p.PersonID;
+
+			query
+				.ToList()
+				.ShouldBe(expected, ignoreOrder: true, typeof(T).Name);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
+		public void InterfaceFixturesThroughCte([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AssertMappedIdCte<InterfaceTests.PersonBaseImplicit>                                (db);
+			AssertMappedIdCte<InterfaceTests.PersonBaseExplicit>                                (db);
+			AssertMappedIdCte<InterfaceTests.PersonExternalBaseWithInterface>                   (db);
+			AssertMappedIdCte<InterfaceTests.PersonInternalBaseWithInterface>                   (db);
+			AssertMappedIdCte<InterfaceTests.PersonInheritedImplicit>                           (db);
+			AssertMappedIdCte<InterfaceTests.PersonInheritedImplicitWithInterface>              (db);
+			AssertMappedIdCte<InterfaceTests.PersonInheritedImplicitWithInterfaceHiddenColumn>  (db);
+			AssertMappedIdCte<InterfaceTests.PersonInheritedExplicit>                           (db);
+			AssertMappedIdCte<InterfaceTests.PersonInheritedExplicitWithInterface>              (db);
+			AssertMappedIdCte<InterfaceTests.PersonInheritedExplicitWithInterfacePublicColumn>  (db);
+			AssertMappedIdCte<InterfaceTests.PersonInheritedExplicitWithInterfaceExplicitColumn>(db);
+
+			AssertMappedIdCteReadsMappedColumn<InterfaceTests.PersonInheritedExplicitShadowColumn>         (db);
+			AssertMappedIdCteReadsMappedColumn<InterfaceTests.PersonBadImplicitWithInterfaceHiddenColumn>  (db);
+			AssertMappedIdCteReadsMappedColumn<InterfaceTests.PersonBadImplicitWithInterfaceExplicitColumn>(db);
+		}
+
+		public class CteHiddenMemberBase
+		{
+			[PrimaryKey]       public int  ParentID { get; set; }
+			[Column("Value1")] public int? Value    { get; set; }
+		}
+
+		[Table("Parent")]
+		public sealed class CteHidingMemberParent : CteHiddenMemberBase
+		{
+			[Column("ParentID")] public new int? Value { get; set; }
+		}
+
+		static IQueryable<int?> SelectBaseValue<T>(IQueryable<T> source)
+			where T : CteHiddenMemberBase
+		{
+			return source.Select(p => p.Value);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
+		public void HiddenMemberThroughGenericConstraintOverCte([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var cte = db
+				.GetTable<CteHidingMemberParent>()
+				.AsCte();
+
+			var joined =
+				from c in db.Child
+				join p in cte on c.ParentID equals p.ParentID
+				select p;
+
+			var baseValues = SelectBaseValue(joined)
+				.ToList();
+
+			var hidingValues = joined
+				.Select(p => p.Value)
+				.ToList();
+
+			// a type maps one column per member name (https://github.com/linq2db/linq2db/issues/4113), so the hidden member
+			// reads the hiding one's column, where AssertQuery would expect the base member's own value
+			var expected =
+				from c in Child
+				join p in Parent on c.ParentID equals p.ParentID
+				select (int?)p.ParentID;
+
+			hidingValues.ShouldBe(expected, ignoreOrder: true);
+			baseValues.ShouldBe(expected, ignoreOrder: true);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6734")]
+		public void RecursiveCteOverDerivedEntity([RecursiveCteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+
+			// GetCte has no in-memory form: AssertQuery's expected side would run the recursive CTE in the database again
+			var expected =
+				from c in Child
+				join p in Parent on c.ParentID equals p.ParentID
+				where p.ParentID <= 3
+				select (p.ParentID, p.Value1);
+
+			var derivedCte = db.GetCte<CteDerivedParent>(previous =>
+				db.GetTable<CteDerivedParent>()
+					.Where(p => p.ParentID == 1)
+					.Concat(
+						from p in db.GetTable<CteDerivedParent>()
+						join r in previous on p.ParentID equals r.ParentID + 1
+						where p.ParentID <= 3
+						select p));
+
+			var derived =
+				from c in db.Child
+				join p in derivedCte on c.ParentID equals p.ParentID
+				select p;
+
+			derived
+				.ToList()
+				.Select(p => (p.ParentID, p.Value1))
+				.ShouldBe(expected, ignoreOrder: true);
+
+			JoinedCteFields(derived)
+				.ShouldBe(["ParentID", "Value1"], ignoreOrder: true);
+
+			var interfaceCte = db.GetCte<CteParentWithInterface>(previous =>
+				db.GetTable<CteParentWithInterface>()
+					.Where(p => p.ParentID == 1)
+					.Concat(
+						from p in db.GetTable<CteParentWithInterface>()
+						join r in previous on p.ParentID equals ((IParent)r).ParentID + 1
+						where p.ParentID <= 3
+						select p));
+
+			var throughInterface =
+				from c in db.Child
+				join p in interfaceCte on c.ParentID equals p.ParentID
+				select p;
+
+			throughInterface
+				.ToList()
+				.Select(p => (p.ParentID, p.Value1))
+				.ShouldBe(expected, ignoreOrder: true);
+
+			JoinedCteFields(throughInterface)
+				.ShouldBe(["ParentID", "Value1"], ignoreOrder: true);
 		}
 
 		[Test]
