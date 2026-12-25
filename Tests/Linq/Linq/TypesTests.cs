@@ -1080,7 +1080,7 @@ namespace Tests.Linq
 
 		[ActiveIssue(5611, Configurations = [TestProvName.AllSQLite], ErrorMessage = "should be{0}0.3333m{1}but was",
 			Details = "the decimal division loses its scale on SQLite: a CAST to Decimal keeps an integer value an integer.")]
-		[ActiveIssue(Configuration = TestProvName.AllFirebird, ErrorMessage = "should be{0}0.3333m{1}but was",
+		[ActiveIssue(6789, Configuration = TestProvName.AllFirebird, ErrorMessage = "should be{0}0.3333m{1}but was",
 			Details = "Firebird gives a decimal division the sum of its operands' scales, so 1 / CAST(x AS Decimal(10, 0)) has scale 0 - as on master, where the operand was not cast at all.")]
 		// Access through Microsoft's drivers rejects the BigInt column of WideningOperandTable in CREATE TABLE, and LibRed cannot
 		// store it in an MDB file.
@@ -1151,7 +1151,7 @@ namespace Tests.Linq
 
 		[ActiveIssue(5611, Configurations = [TestProvName.AllSQLite], ErrorMessage = "should be{0}25000000.125m{1}but was",
 			Details = "the decimal division loses its scale on SQLite: a CAST to Decimal keeps an integer value an integer.")]
-		[ActiveIssue(Configuration = TestProvName.AllFirebird, ErrorMessage = "should be{0}25000000.125m{1}but was",
+		[ActiveIssue(6789, Configuration = TestProvName.AllFirebird, ErrorMessage = "should be{0}25000000.125m{1}but was",
 			Details = "Firebird gives a decimal division the sum of its operands' scales, so 1 / CAST(x AS Decimal(10, 0)) has scale 0 - as on master, where the operand was not cast at all.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
 		public void DivisionOfLargeIntegerConvertedToDecimalDoesNotOverflow([DataSources] string context)
@@ -1185,8 +1185,8 @@ namespace Tests.Linq
 
 		[ActiveIssue(5994, Configuration = $"{ProviderName.DB2},{TestProvName.AllSapHana}", ErrorMessage = "should be{0}1.5d{1}but was",
 			Details = "DB2 and SAP HANA type a parameter from the integer column beside it, so 0.5 and 1.5 are read as integers; the SQL has no widening cast to change, and is the same without this change.")]
-		[ActiveIssue(Configuration = ProviderName.InformixDB2, ErrorMessage = "should be{0}4.5m{1}but was",
-			Details = "no-issue: Informix gives @rate::Decimal(2, 1) * an integer column no fraction (5.0); the SQL has no widening cast to change, and is the same without this change.")]
+		[ActiveIssue(6788, Configuration = ProviderName.InformixDB2, ErrorMessage = "should be{0}4.5m{1}but was",
+			Details = "Informix gives @rate::Decimal(2, 1) * an integer column no fraction (5.0); the SQL has no widening cast to change, and is the same without this change.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
 		public void FractionalParameterBesideNullableInteger([DataSources] string context)
 		{
@@ -1332,7 +1332,7 @@ namespace Tests.Linq
 
 		[ActiveIssue(5611, Configurations = [TestProvName.AllSQLite], ErrorMessage = "should be{0}0.25m{1}but was",
 			Details = "the decimal division loses its scale on SQLite: a CAST to Decimal keeps an integer value an integer.")]
-		[ActiveIssue(Configuration = TestProvName.AllFirebird, ErrorMessage = "should be{0}0.25m{1}but was",
+		[ActiveIssue(6789, Configuration = TestProvName.AllFirebird, ErrorMessage = "should be{0}0.25m{1}but was",
 			Details = "Firebird gives a decimal division the sum of its operands' scales, so CAST(MOD(10, x) AS Decimal(10, 0)) / 4 has scale 0 - as on master, where the remainder was not cast at all.")]
 		// Access through Microsoft's drivers rejects the BigInt column of WideningOperandTable in CREATE TABLE, and LibRed cannot
 		// store it in an MDB file.
@@ -1423,7 +1423,7 @@ namespace Tests.Linq
 			result.ShouldBe(4_000_000_000m);
 		}
 
-		[ActiveIssue(Configuration = TestProvName.AllSqlServer, ErrorMessage = "Arithmetic overflow error converting expression to data type int",
+		[ActiveIssue(6790, Configuration = TestProvName.AllSqlServer, ErrorMessage = "Arithmetic overflow error converting expression to data type int",
 			Details = "SQL Server has no floating remainder, and a double dividend is converted to an int, which 4000000000 overflows - as on master.")]
 		// Access writes a uint as a 32-bit integer, so uint.MaxValue does not reach the database. DB2 (#6384) and SQL CE convert
 		// a dividend that is not an integer type to a 32-bit int, which 4000000000 overflows, on master too.
