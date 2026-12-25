@@ -1240,9 +1240,9 @@ namespace Tests.Analyzers
 			await VerifyAsync(source, source, SqlServerRestrictedKey);
 		}
 
-		// Each position that takes the type of the value in it (the other side of `??` or `?:` gives it no target type, so
-		// it is a throw or null here), with a query hint, which nothing else holds back. The value is then written again
-		// with the original type: after a rewrite that would not compile.
+		// Positions that take the type of the value in them (the other side of `??` and the other switch arm give it no
+		// target type, so they are a throw and null here), with a query hint, which nothing else holds back. The value is
+		// then written again with the original type: after a rewrite that would not compile.
 		[TestCase("var r = src.[|QueryHint(\"RECOMPILE\")|] ?? throw new System.InvalidOperationException(); r = src;")]
 		[TestCase("var r = k switch { 0 => src.[|QueryHint(\"RECOMPILE\")|], _ => null }; r = src;")]
 		[TestCase("var a = new[] { src.[|QueryHint(\"RECOMPILE\")|] }; a[0] = src;")]
