@@ -283,8 +283,11 @@ namespace LinqToDB.Data
 					// Non-parameter-dependent queries prepare the structure ONCE with a null EvaluationContext
 					// and render on a SEPARATE null-context (no build-time re-convert); what is then cached is the rendered,
 					// statement-free BakedQuery, so neither the structure nor the statement graph outlives this call.
-					// Parameter-dependent / continuous-run queries prepare with parameter values in Transform (non-mutating)
-					// mode on ONE context shared with the render, and are NOT cached - they rebuild per execution.
+					// Parameter-dependent queries and the other runs that do not build the cache (query hints, NULL for a
+					// parameter of a type that is not nullable, a continuous run) prepare with parameter values in Transform
+					// (non-mutating) mode on ONE context shared with the render, and are NOT cached - they rebuild per
+					// execution. A continuous run still builds the cache when every earlier run rendered for itself
+					// (IsCachePending).
 					QueryStructure      structure;
 					OptimizationContext renderContext;
 

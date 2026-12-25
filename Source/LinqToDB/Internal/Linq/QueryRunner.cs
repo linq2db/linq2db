@@ -1018,8 +1018,8 @@ namespace LinqToDB.Internal.Linq
 				// executions cannot both render and both publish.
 				lock (_query.QueryInfo)
 				{
-					// The children's statements are read here too, and GetCommand prepares each of them in place under its own
-					// monitor. Taken main first, then the children in index order and a batch's streams in command order; the order
+					// The children's statements are read here too, and GetCommand prepares each of them under its own monitor.
+					// Taken main first, then the children in index order and a batch's streams in command order; the order
 					// is fixed per query, and no other site holds two QueryInfo monitors.
 					using var childMonitors = new CombinableMonitors(_harvesters, _renderedIndexes);
 
