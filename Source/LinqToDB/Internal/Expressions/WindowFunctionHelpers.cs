@@ -8,7 +8,6 @@ using LinqToDB.Expressions;
 using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.Reflection;
-using LinqToDB.Mapping;
 
 #pragma warning disable MA0048
 
@@ -159,6 +158,8 @@ namespace LinqToDB.Internal.Expressions
 		static readonly MethodInfo _regrSYYMethodInfo       = MemberHelper.MethodOfGeneric(() => Sql.Window.RegrSYY(1.0, 1.0,       f => f.OrderBy(1)));
 		static readonly MethodInfo _regrSXYMethodInfo       = MemberHelper.MethodOfGeneric(() => Sql.Window.RegrSXY(1.0, 1.0,       f => f.OrderBy(1)));
 
+		static readonly MethodInfo _noConvertMethodInfo     = MemberHelper.MethodOfGeneric(() => Sql.NoConvert(0));
+
 		// Pre-found MethodInfo for concrete-typed aggregate window functions (use name to find type-specific overload)
 		internal static readonly MethodInfo SumMethodInfo = MemberHelper.MethodOf(() => Sql.Window.Sum(0, f => f.OrderBy(1)));
 		internal static readonly MethodInfo AvgMethodInfo = MemberHelper.MethodOf(() => Sql.Window.Average(0, f => f.OrderBy(1)));
@@ -190,19 +191,64 @@ namespace LinqToDB.Internal.Expressions
 		}
 
 		/// <summary>
-		/// Finds the concrete overload of a non-generic window function (Sum, Avg, Min, Max)
-		/// matching the argument type.
+		/// Finds the overload of a window function (Sum, Average, Min, Max) for the argument type:
+		/// the one declared for this type or, if there is none, the generic one.
 		/// </summary>
-		static MethodInfo? FindConcreteOverload(MethodInfo sampleMethod, Type argumentType)
+		static MethodInfo? FindOverload(MethodInfo sampleMethod, Type argumentType)
 		{
-			if (sampleMethod.GetParameters()[1].ParameterType == argumentType)
-				return sampleMethod;
+			var overloads = sampleMethod.DeclaringType!.GetMethods()
+				.Where(m => string.Equals(m.Name, sampleMethod.Name, StringComparison.Ordinal)
+					&& m.GetParameters().Length == sampleMethod.GetParameters().Length)
+				.ToList();
 
-			// Returns null when no Sql.Window overload matches the value type — callers fall back to the legacy pipeline.
-			return sampleMethod.DeclaringType!.GetMethods()
-				.FirstOrDefault(m => string.Equals(m.Name, sampleMethod.Name, StringComparison.Ordinal)
-					&& m.GetParameters().Length == sampleMethod.GetParameters().Length
-					&& m.GetParameters()[1].ParameterType == argumentType);
+			return overloads.Find(m => m.GetParameters()[1].ParameterType == argumentType)
+				?? overloads.Find(m => m.IsGenericMethodDefinition)?.MakeGenericMethod(argumentType);
+		}
+
+		// The type C# widens a number to in a direct Sql.Window.Sum / Average call without an overload for it.
+		// A ulong is ambiguous there; decimal holds every value of it.
+		static Type? GetWiderNumericType(Type type)
+		{
+			var underlying = type.UnwrapNullableType();
+			var wider      = underlying.IsEnum
+				? null
+				: Type.GetTypeCode(underlying) switch
+				{
+					TypeCode.SByte or TypeCode.Byte or TypeCode.Int16 or TypeCode.UInt16 => typeof(int),
+					TypeCode.UInt32                                                      => typeof(long),
+					TypeCode.UInt64                                                      => typeof(decimal),
+					_                                                                    => null,
+				};
+
+			return wider != null && type != underlying ? wider.MakeNullable() : wider;
+		}
+
+		// Changes the CLR type only: the conversion does not get to SQL.
+		static Expression ConvertOnClient(Expression expression, Type type)
+			=> Expression.Call(_noConvertMethodInfo.MakeGenericMethod(type), Expression.Convert(expression, type));
+
+		/// <summary>
+		/// Builds the Sum / Average / Min / Max call for the argument. Returns <see langword="null"/> when Sql.Window
+		/// has no overload to call (e.g. Sum over TimeSpan).
+		/// </summary>
+		static Expression? BuildOverloadCall(MethodInfo sampleMethod, Expression argument, LambdaExpression lambda)
+		{
+			var method = FindOverload(sampleMethod, argument.Type);
+			if (method != null)
+				return Expression.Call(method, Expression.Constant(Sql.Window), argument, lambda);
+
+			var widerType = GetWiderNumericType(argument.Type);
+			if (widerType == null)
+				return null;
+
+			method = FindOverload(sampleMethod, widerType);
+			if (method == null)
+				return null;
+
+			var call = Expression.Call(method, Expression.Constant(Sql.Window), ConvertOnClient(argument, widerType), lambda);
+
+			// Sql.Ext.Sum returns the type of its argument.
+			return sampleMethod == SumMethodInfo ? ConvertOnClient(call, argument.Type) : call;
 		}
 
 		// Builds `f => [f.IgnoreNulls()|f.RespectNulls()].UseWindow(windowDefinition)`. Legacy IGNORE/RESPECT NULLS
@@ -243,35 +289,17 @@ namespace LinqToDB.Internal.Expressions
 			return Expression.Call(method, Expression.Constant(Sql.Window), argument, windowLambda);
 		}
 
-		static Expression? BuildWindowFunctionWithConcreteArg(MethodInfo sampleMethod, Expression argument, Expression windowDefinition, Type windowInterfaceType, Sql.AggregateModifier modifier)
-		{
-			var method = FindConcreteOverload(sampleMethod, argument.Type);
-			if (method == null)
-				return null; // no matching Sql.Window overload for this value type (e.g. Average<TR>(object? expr)) — fall back to the legacy pipeline
-
-			var windowLambda = BuildAggregateUseWindowLambda(windowInterfaceType, windowDefinition, modifier);
-			return Expression.Call(method, Expression.Constant(Sql.Window), argument, windowLambda);
-		}
-
 		public static Expression? BuildSum(Expression argument, Expression[] partitionBy, (Expression expr, bool descending, Sql.NullsPosition nulls)[] orderBy, Sql.AggregateModifier modifier = Sql.AggregateModifier.None, WindowFrameSpec? frame = null)
-			=> frame is { } sumFrame
-				? BuildConcreteAggregateWithFrame(SumMethodInfo, argument, partitionBy, orderBy, modifier, sumFrame)
-				: BuildWindowFunctionWithConcreteArg(SumMethodInfo, argument, BuildWindowDefinition(partitionBy, orderBy), typeof(WindowFunctionBuilder.IAggregateFinal), modifier);
+			=> BuildConcreteAggregate(SumMethodInfo, argument, partitionBy, orderBy, modifier, frame);
 
 		public static Expression? BuildAverage(Expression argument, Expression[] partitionBy, (Expression expr, bool descending, Sql.NullsPosition nulls)[] orderBy, Sql.AggregateModifier modifier = Sql.AggregateModifier.None, WindowFrameSpec? frame = null)
-			=> frame is { } avgFrame
-				? BuildConcreteAggregateWithFrame(AvgMethodInfo, argument, partitionBy, orderBy, modifier, avgFrame)
-				: BuildWindowFunctionWithConcreteArg(AvgMethodInfo, argument, BuildWindowDefinition(partitionBy, orderBy), typeof(WindowFunctionBuilder.IAggregateFinal), modifier);
+			=> BuildConcreteAggregate(AvgMethodInfo, argument, partitionBy, orderBy, modifier, frame);
 
 		public static Expression? BuildMin(Expression argument, Expression[] partitionBy, (Expression expr, bool descending, Sql.NullsPosition nulls)[] orderBy, Sql.AggregateModifier modifier = Sql.AggregateModifier.None, WindowFrameSpec? frame = null)
-			=> frame is { } minFrame
-				? BuildConcreteAggregateWithFrame(MinMethodInfo, argument, partitionBy, orderBy, modifier, minFrame)
-				: BuildWindowFunctionWithConcreteArg(MinMethodInfo, argument, BuildWindowDefinition(partitionBy, orderBy), typeof(WindowFunctionBuilder.IAggregateFinal), modifier);
+			=> BuildConcreteAggregate(MinMethodInfo, argument, partitionBy, orderBy, modifier, frame);
 
 		public static Expression? BuildMax(Expression argument, Expression[] partitionBy, (Expression expr, bool descending, Sql.NullsPosition nulls)[] orderBy, Sql.AggregateModifier modifier = Sql.AggregateModifier.None, WindowFrameSpec? frame = null)
-			=> frame is { } maxFrame
-				? BuildConcreteAggregateWithFrame(MaxMethodInfo, argument, partitionBy, orderBy, modifier, maxFrame)
-				: BuildWindowFunctionWithConcreteArg(MaxMethodInfo, argument, BuildWindowDefinition(partitionBy, orderBy), typeof(WindowFunctionBuilder.IAggregateFinal), modifier);
+			=> BuildConcreteAggregate(MaxMethodInfo, argument, partitionBy, orderBy, modifier, frame);
 
 		public static Expression BuildCount(Expression[] partitionBy, (Expression expr, bool descending, Sql.NullsPosition nulls)[] orderBy, WindowFrameSpec? frame = null)
 		{
@@ -571,14 +599,6 @@ namespace LinqToDB.Internal.Expressions
 			MethodInfo sampleMethod, Expression argument, bool isKeepFirst,
 			Expression[] partitionBy, (Expression expr, bool descending, Sql.NullsPosition nulls)[] keepOrderBy)
 		{
-			// Sum/Average/Min/Max resolve to a non-generic per-type overload by argument type; the statistical
-			// aggregates (Variance/StdDev/...) are generic methods closed over the argument type.
-			var method      = sampleMethod.IsGenericMethodDefinition
-				? sampleMethod.MakeGenericMethod(argument.Type)
-				: FindConcreteOverload(sampleMethod, argument.Type);
-			if (method == null)
-				return null; // no matching Sql.Window overload for this value type — fall back to the legacy pipeline
-
 			var windowParam = Expression.Parameter(typeof(WindowFunctionBuilder.IAggregateFinal), "f");
 
 			// Build: f.KeepFirst() or f.KeepLast()
@@ -615,7 +635,11 @@ namespace LinqToDB.Internal.Expressions
 			}
 
 			var windowLambda = Expression.Lambda(body, windowParam);
-			return Expression.Call(method, Expression.Constant(Sql.Window), argument, windowLambda);
+
+			// The statistical aggregates (Variance/StdDev/...) are generic methods closed over the argument type.
+			return sampleMethod.IsGenericMethodDefinition
+				? Expression.Call(sampleMethod.MakeGenericMethod(argument.Type), Expression.Constant(Sql.Window), argument, windowLambda)
+				: BuildOverloadCall(sampleMethod, argument, windowLambda);
 		}
 
 		/// <summary>
@@ -807,7 +831,7 @@ namespace LinqToDB.Internal.Expressions
 			(Expression expr, bool descending, Sql.NullsPosition nulls)[] orderBy,
 			Sql.AggregateModifier                                         modifier,
 			Sql.Nulls                                                     nullTreatment,
-			WindowFrameSpec                                               frame,
+			WindowFrameSpec?                                              frame,
 			Sql.From                                                      fromPosition = Sql.From.None)
 		{
 			var        param = Expression.Parameter(builderType, "f");
@@ -849,11 +873,14 @@ namespace LinqToDB.Internal.Expressions
 			}
 
 			// <Rows|Range>Between . <start> . And . <end>
-			body = Expression.Property(body, FindPropertyInfo(body.Type,
-				frame.IsRange ? nameof(WindowFunctionBuilder.IFramePartFunction.RangeBetween) : nameof(WindowFunctionBuilder.IFramePartFunction.RowsBetween)));
-			body = ApplyFrameBoundary(body, frame.StartMember, frame.StartValue);
-			body = Expression.Property(body, FindPropertyInfo(body.Type, nameof(WindowFunctionBuilder.IRangePrecedingPartFunction.And)));
-			body = ApplyFrameBoundary(body, frame.EndMember, frame.EndValue);
+			if (frame is { } f)
+			{
+				body = Expression.Property(body, FindPropertyInfo(body.Type,
+					f.IsRange ? nameof(WindowFunctionBuilder.IFramePartFunction.RangeBetween) : nameof(WindowFunctionBuilder.IFramePartFunction.RowsBetween)));
+				body = ApplyFrameBoundary(body, f.StartMember, f.StartValue);
+				body = Expression.Property(body, FindPropertyInfo(body.Type, nameof(WindowFunctionBuilder.IRangePrecedingPartFunction.And)));
+				body = ApplyFrameBoundary(body, f.EndMember, f.EndValue);
+			}
 
 			return Expression.Lambda(body, param);
 		}
@@ -864,58 +891,9 @@ namespace LinqToDB.Internal.Expressions
 				? Expression.Call(body, FindMethodInfo(body.Type, member, 1), ExpressionHelpers.EnsureObject(value))
 				: Expression.Property(body, FindPropertyInfo(body.Type, member));
 
-		static Expression? BuildConcreteAggregateWithFrame(MethodInfo sampleMethod, Expression argument, Expression[] partitionBy, (Expression expr, bool descending, Sql.NullsPosition nulls)[] orderBy, Sql.AggregateModifier modifier, WindowFrameSpec frame)
-		{
-			var method = FindConcreteOverload(sampleMethod, argument.Type);
-			if (method == null)
-				return null; // no matching Sql.Window overload for this value type — fall back to the legacy pipeline
-
-			var lambda = BuildInlineFrameLambda(typeof(WindowFunctionBuilder.IAggregateFinal), partitionBy, orderBy, modifier, Sql.Nulls.None, frame);
-			return Expression.Call(method, Expression.Constant(Sql.Window), argument, lambda);
-		}
-
-		// What the legacy Sql.Ext chains are converted to over a type for which Sql.Window has no overload.
-		[ServerSideOnly]
-		internal static TResult Sum<T, TResult>(Sql.IWindowFunction window, T argument, Func<WindowFunctionBuilder.IAggregateFinal, WindowFunctionBuilder.IDefinedFunction> func)
-			=> throw new ServerSideOnlyException(nameof(Sum));
-
-		[ServerSideOnly]
-		internal static TResult Average<T, TResult>(Sql.IWindowFunction window, T argument, Func<WindowFunctionBuilder.IAggregateFinal, WindowFunctionBuilder.IDefinedFunction> func)
-			=> throw new ServerSideOnlyException(nameof(Average));
-
-		[ServerSideOnly]
-		internal static TResult Min<T, TResult>(Sql.IWindowFunction window, T argument, Func<WindowFunctionBuilder.IAggregateFinal, WindowFunctionBuilder.IDefinedFunction> func)
-			=> throw new ServerSideOnlyException(nameof(Min));
-
-		[ServerSideOnly]
-		internal static TResult Max<T, TResult>(Sql.IWindowFunction window, T argument, Func<WindowFunctionBuilder.IAggregateFinal, WindowFunctionBuilder.IDefinedFunction> func)
-			=> throw new ServerSideOnlyException(nameof(Max));
-
-		static readonly MethodInfo _genericSumMethodInfo     = MemberHelper.MethodOf(() => Sum    <int, int>(Sql.Window, 0, f => f.OrderBy(1))).GetGenericMethodDefinition();
-		static readonly MethodInfo _genericAverageMethodInfo = MemberHelper.MethodOf(() => Average<int, int>(Sql.Window, 0, f => f.OrderBy(1))).GetGenericMethodDefinition();
-		static readonly MethodInfo _genericMinMethodInfo     = MemberHelper.MethodOf(() => Min    <int, int>(Sql.Window, 0, f => f.OrderBy(1))).GetGenericMethodDefinition();
-		static readonly MethodInfo _genericMaxMethodInfo     = MemberHelper.MethodOf(() => Max    <int, int>(Sql.Window, 0, f => f.OrderBy(1))).GetGenericMethodDefinition();
-
-		internal static Expression? BuildGenericAggregate(string? functionName, Expression argument, Type resultType, Expression[] partitionBy, (Expression expr, bool descending, Sql.NullsPosition nulls)[] orderBy, Sql.AggregateModifier modifier, WindowFrameSpec? frame)
-		{
-			var genericMethod = functionName switch
-			{
-				nameof(AnalyticFunctions.Sum)     => _genericSumMethodInfo,
-				nameof(AnalyticFunctions.Average) => _genericAverageMethodInfo,
-				nameof(AnalyticFunctions.Min)     => _genericMinMethodInfo,
-				nameof(AnalyticFunctions.Max)     => _genericMaxMethodInfo,
-				_                                 => null,
-			};
-
-			if (genericMethod == null)
-				return null;
-
-			var lambda = frame != null
-				? BuildInlineFrameLambda(typeof(WindowFunctionBuilder.IAggregateFinal), partitionBy, orderBy, modifier, Sql.Nulls.None, frame.Value)
-				: BuildAggregateUseWindowLambda(typeof(WindowFunctionBuilder.IAggregateFinal), BuildWindowDefinition(partitionBy, orderBy), modifier);
-
-			return Expression.Call(genericMethod.MakeGenericMethod(argument.Type, resultType), Expression.Constant(Sql.Window), argument, lambda);
-		}
+		// The window is inline with and without a frame: UseWindow does not translate inside a set operation.
+		static Expression? BuildConcreteAggregate(MethodInfo sampleMethod, Expression argument, Expression[] partitionBy, (Expression expr, bool descending, Sql.NullsPosition nulls)[] orderBy, Sql.AggregateModifier modifier, WindowFrameSpec? frame)
+			=> BuildOverloadCall(sampleMethod, argument, BuildInlineFrameLambda(typeof(WindowFunctionBuilder.IAggregateFinal), partitionBy, orderBy, modifier, Sql.Nulls.None, frame));
 
 		static Expression BuildGenericValueWithFrame(MethodInfo genericMethod, Expression argument, Type builderType, Sql.Nulls nullTreatment, Expression[] partitionBy, (Expression expr, bool descending, Sql.NullsPosition nulls)[] orderBy, WindowFrameSpec frame)
 		{

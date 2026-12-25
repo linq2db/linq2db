@@ -2427,7 +2427,7 @@ namespace Tests.Linq
 			}
 		}
 
-		// Sql.Window has no Sum / Average / Min / Max overload for these value types.
+		// Sql.Window has no Min / Max overload declared for these value types.
 		[Test]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_AggregateWindowFunctions)]
 		[ThrowsForProvider(typeof(LinqToDBException), ProviderName.Firebird3, ErrorMessage = ErrorHelper.Error_WindowFunction_FrameRows)]
@@ -2491,33 +2491,6 @@ namespace Tests.Linq
 						.And
 						.ValueFollowing(1)
 						.ToValue(),
-					SumShort           = Sql.Ext
-						.Sum(t.ShortValue)
-						.Over()
-						.OrderBy(t.Id)
-						.Rows
-						.ValuePreceding(2)
-						.ToValue(),
-					SumShortBefore     = Sql.Ext
-						.Sum(t.ShortValue)
-						.Over()
-						.OrderBy(t.Id)
-						.Rows
-						.Between
-						.ValuePreceding(2)
-						.And
-						.ValuePreceding(1)
-						.ToValue(),
-					AverageUnsigned    = Sql.Ext
-						.Average<double>((uint)t.IntValue)
-						.Over()
-						.OrderBy(t.Id)
-						.Rows
-						.Between
-						.ValuePreceding(1)
-						.And
-						.CurrentRow
-						.ToValue(),
 				};
 
 			var rows = query.ToList();
@@ -2534,18 +2507,162 @@ namespace Tests.Linq
 					.Take(2)
 					.Max(d => d.Name);
 
-				var averageUnsigned = data
-					.Where(d => d.Id == row.Id - 1 || d.Id == row.Id)
-					.Average(d => d.IntValue);
-
 				row.MaxDateToCurrent.ShouldBe(data.Max(d => d.Id <= row.Id ? d.Timestamp : null));
 				row.MaxDateFromCurrent.ShouldBe(data.Max(d => d.Id >= row.Id ? d.Timestamp : null));
 				row.MinDateShortForm.ShouldBe(data.Min(d => d.Id >= row.Id ? d.Timestamp : null));
 				row.MinNamePrevious.ShouldBe(data.Min(d => d.Id == row.Id - 1 || d.Id == row.Id ? d.Name : null));
 				row.MaxNameNext.ShouldBe(maxNameNext);
-				row.SumShort.ShouldBe((short)data.Sum(d => d.Id >= row.Id - 2 && d.Id <= row.Id ? d.ShortValue : 0));
-				row.SumShortBefore.ShouldBe((short)data.Sum(d => d.Id >= row.Id - 2 && d.Id < row.Id ? d.ShortValue : 0));
-				row.AverageUnsigned.ShouldBe(averageUnsigned);
+			}
+		}
+
+		sealed class NarrowNumber
+		{
+			[PrimaryKey]
+			public int    Id       { get; set; }
+			public int    Category { get; set; }
+			public byte?  Tiny     { get; set; }
+			public short  Short    { get; set; }
+			public ushort Medium   { get; set; }
+			[Column(Configuration = ProviderName.Access, DataType = DataType.Double)]
+			public uint   Normal   { get; set; }
+			[Column(Configuration = ProviderName.Access, DataType = DataType.Double)]
+			public ulong  Large    { get; set; }
+
+			public static NarrowNumber[] Seed()
+			{
+				return Enumerable.Range(1, 5)
+					.Select(i => new NarrowNumber
+					{
+						Id       = i,
+						Category = i % 2,
+						Tiny     = i == 2 ? null : (byte)(i * 10),
+						Short    = (short)(i * 100),
+						Medium   = (ushort)(i * 1000),
+						Normal   = (uint)i * 100_000_000,
+						Large    = (ulong)i * 3_000_000_000,
+					})
+					.ToArray();
+			}
+		}
+
+		// Sql.Window has no Sum overload for these numbers, and no Average for the unsigned ones.
+		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_AggregateWindowFunctions)]
+		[ThrowsForProvider(typeof(LinqToDBException), ProviderName.Firebird3, ErrorMessage = ErrorHelper.Error_WindowFunction_FrameRows)]
+		public void LegacyAnalytic_RowsFrameOverNarrowNumber([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = NarrowNumber.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var query =
+				from t in table
+				select new
+				{
+					t.Id,
+					SumSigned     = Sql.Ext
+						.Sum((sbyte)t.Id)
+						.Over()
+						.OrderBy(t.Id)
+						.Rows
+						.UnboundedPreceding
+						.ToValue(),
+					SumTiny       = Sql.Ext
+						.Sum(t.Tiny)
+						.Over()
+						.OrderBy(t.Id)
+						.Rows
+						.Between
+						.ValuePreceding(2)
+						.And
+						.ValuePreceding(1)
+						.ToValue(),
+					SumShort      = Sql.Ext
+						.Sum(t.Short)
+						.Over()
+						.OrderBy(t.Id)
+						.Rows
+						.ValuePreceding(1)
+						.ToValue(),
+					SumMedium     = Sql.Ext
+						.Sum(t.Medium)
+						.Over()
+						.OrderBy(t.Id)
+						.Rows
+						.Between
+						.ValuePreceding(2)
+						.And
+						.ValuePreceding(1)
+						.ToValue(),
+					SumNormal     = Sql.Ext
+						.Sum(t.Normal)
+						.Over()
+						.OrderBy(t.Id)
+						.Rows
+						.UnboundedPreceding
+						.ToValue(),
+					SumLarge      = Sql.Ext
+						.Sum(t.Large)
+						.Over()
+						.OrderBy(t.Id)
+						.Rows
+						.UnboundedPreceding
+						.ToValue(),
+					AverageMedium = Sql.Ext
+						.Average<double>(t.Medium)
+						.Over()
+						.OrderBy(t.Id)
+						.Rows
+						.ValuePreceding(1)
+						.ToValue(),
+					AverageNormal = Sql.Ext
+						.Average<double>(t.Normal)
+						.Over()
+						.OrderBy(t.Id)
+						.Rows
+						.ValuePreceding(1)
+						.ToValue(),
+					AverageLarge  = Sql.Ext
+						.Average<double>(t.Large)
+						.Over()
+						.OrderBy(t.Id)
+						.Rows
+						.ValuePreceding(1)
+						.ToValue(),
+				};
+
+			var rows = query.ToList();
+
+			rows.Count.ShouldBe(data.Length);
+
+			foreach (var row in rows)
+			{
+				var toCurrent = data
+					.Where(d => d.Id <= row.Id)
+					.ToList();
+
+				var pair = data
+					.Where(d => d.Id == row.Id - 1 || d.Id == row.Id)
+					.ToList();
+
+				var before = data
+					.Where(d => d.Id >= row.Id - 2 && d.Id < row.Id)
+					.ToList();
+
+				byte? sumTiny = before.TrueForAll(d => d.Tiny == null)
+					? null
+					: (byte)before.Sum(d => d.Tiny ?? 0);
+
+				row.SumSigned.ShouldBe((sbyte)toCurrent.Sum(d => d.Id));
+				row.SumTiny.ShouldBe(sumTiny);
+				row.SumShort.ShouldBe((short)pair.Sum(d => d.Short));
+				row.SumMedium.ShouldBe((ushort)before.Sum(d => d.Medium));
+				row.SumNormal.ShouldBe((uint)toCurrent.Sum(d => d.Normal));
+				row.SumLarge.ShouldBe((ulong)toCurrent.Sum(d => (decimal)d.Large));
+				row.AverageMedium.ShouldBe(pair.Average(d => d.Medium));
+				row.AverageNormal.ShouldBe(pair.Average(d => d.Normal));
+				row.AverageLarge.ShouldBe((double)pair.Average(d => (decimal)d.Large));
 			}
 		}
 
@@ -2620,6 +2737,93 @@ namespace Tests.Linq
 		}
 
 		[Test]
+		public void LegacyAnalytic_FrameOverTypeWithoutSum([SupportsAnalyticFunctionsContext] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<WindowFunctionsTests.WindowFunctionTestEntity>();
+
+			var query =
+				from t in table
+				select Sql.Ext
+					.Sum(t.Timestamp)
+					.Over()
+					.OrderBy(t.Id)
+					.Rows
+					.UnboundedPreceding
+					.ToValue();
+
+			Assert.That(() => query.ToList(), Throws.TypeOf<LinqToDBException>().With.Message.Contains(ErrorHelper.Error_WindowFunction_FrameArgumentType));
+		}
+
+		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer, TestProvName.AllClickHouse, TestProvName.AllMySql80, TestProvName.AllMariaDB, TestProvName.AllSQLite, TestProvName.AllDuckDB, TestProvName.AllFirebird3Plus, TestProvName.AllDB2, TestProvName.AllSapHana, TestProvName.AllInformix, TestProvName.AllPostgreSQL, ProviderName.Ydb, TestProvName.AllAccessLibRed, ErrorMessage = ErrorHelper.Error_WindowFunction_Keep)]
+		public void LegacyAnalytic_KeepOverTypeWithoutOverload([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionsTests.WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var query =
+				from t in table
+				select new
+				{
+					t.Id,
+					LastDate = Sql.Ext
+						.Max(t.Timestamp)
+						.KeepLast()
+						.OrderBy(t.Id)
+						.Over()
+						.PartitionBy(t.CategoryId)
+						.ToValue(),
+				};
+
+			var rows = query.ToList();
+
+			rows.Count.ShouldBe(data.Length);
+
+			foreach (var row in rows)
+			{
+				var categoryId = data.Single(d => d.Id == row.Id).CategoryId;
+
+				row.LastDate.ShouldBe(data.Last(d => d.CategoryId == categoryId).Timestamp);
+			}
+		}
+
+		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer, TestProvName.AllClickHouse, TestProvName.AllMySql80, TestProvName.AllMariaDB, TestProvName.AllSQLite, TestProvName.AllDuckDB, TestProvName.AllFirebird3Plus, TestProvName.AllDB2, TestProvName.AllSapHana, TestProvName.AllInformix, TestProvName.AllPostgreSQL, ProviderName.Ydb, TestProvName.AllAccessLibRed, ErrorMessage = ErrorHelper.Error_WindowFunction_Keep)]
+		public void LegacyAnalytic_KeepOverNarrowNumber([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = NarrowNumber.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var query =
+				from t in table
+				select new
+				{
+					t.Id,
+					First = Sql.Ext
+						.Sum(t.Normal)
+						.KeepFirst()
+						.OrderBy(t.Id)
+						.Over()
+						.PartitionBy(t.Category)
+						.ToValue(),
+				};
+
+			var rows = query.ToList();
+
+			rows.Count.ShouldBe(data.Length);
+
+			foreach (var row in rows)
+			{
+				row.First.ShouldBe(data.First(d => d.Category == row.Id % 2).Normal);
+			}
+		}
+
+		[Test]
 		public void LegacyAnalytic_TypeWithoutOverloadKeepsQueryOrder([SupportsAnalyticFunctionsContext] string context)
 		{
 			var data = WindowFunctionsTests.WindowFunctionTestEntity.Seed();
@@ -2630,21 +2834,88 @@ namespace Tests.Linq
 			var query =
 				from t in table
 				orderby t.Id descending
-				select Sql.Ext
-					.Max(t.Timestamp)
-					.Over()
-					.PartitionBy(t.CategoryId)
-					.ToValue();
+				select new
+				{
+					MaxDate = Sql.Ext
+						.Max(t.Timestamp)
+						.Over()
+						.PartitionBy(t.CategoryId)
+						.ToValue(),
+					SumByte = Sql.Ext
+						.Sum(t.ByteValue)
+						.Over()
+						.PartitionBy(t.CategoryId)
+						.ToValue(),
+				};
 
 			var expected = data
 				.OrderByDescending(r => r.Id)
-				.Select(r => data.Max(d => d.CategoryId == r.CategoryId ? d.Timestamp : null));
+				.Select(r => new
+				{
+					MaxDate = data.Max(d => d.CategoryId == r.CategoryId ? d.Timestamp : null),
+					SumByte = (byte)data.Sum(d => d.CategoryId == r.CategoryId ? d.ByteValue : 0),
+				});
 
 			var sql  = query.ToSqlQuery().Sql;
 			var rows = query.ToList();
 
 			sql.ShouldContain("ORDER BY");
 			rows.ShouldBe(expected);
+		}
+
+		[Test]
+		public void LegacyAnalytic_TypeWithoutOverloadInSetOperation([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionsTests.WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var windowed =
+				from t in table
+				select new
+				{
+					t.Id,
+					Date  = Sql.Ext
+						.Max(t.Timestamp)
+						.Over()
+						.PartitionBy(t.CategoryId)
+						.ToValue(),
+					Total = Sql.Ext
+						.Sum(t.ByteValue)
+						.Over()
+						.PartitionBy(t.CategoryId)
+						.ToValue(),
+				};
+
+			var plain =
+				from t in table
+				select new
+				{
+					Id    = -t.Id,
+					Date  = t.Timestamp,
+					Total = t.ByteValue,
+				};
+
+			var expected = data
+				.Select(r => new
+				{
+					r.Id,
+					Date  = data.Max(d => d.CategoryId == r.CategoryId ? d.Timestamp : null),
+					Total = (byte)data.Sum(d => d.CategoryId == r.CategoryId ? d.ByteValue : 0),
+				})
+				.Concat(data.Select(r => new
+				{
+					Id    = -r.Id,
+					Date  = r.Timestamp,
+					Total = r.ByteValue,
+				}));
+
+			var rows = windowed
+				.Concat(plain)
+				.ToList();
+
+			rows.ShouldBe(expected, ignoreOrder: true);
 		}
 	}
 

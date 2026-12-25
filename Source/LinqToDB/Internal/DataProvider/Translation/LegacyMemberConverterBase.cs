@@ -612,9 +612,9 @@ namespace LinqToDB.Internal.DataProvider.Translation
 				_ => null, // Unsupported function — fall through to old pipeline
 			};
 
-			// Sql.Window has no overload for this value type (e.g. Max over DateTime or string).
-			if (converted == null && functionArg1 != null)
-				converted = WindowFunctionHelpers.BuildGenericAggregate(functionName, functionArg1, toValueCall.Type, partitionBy, orderBy, functionModifier, frame);
+			// The legacy pipeline does not render a frame.
+			if (converted == null && frameSeen)
+				return new SqlErrorExpression(toValueCall, ErrorHelper.Error_WindowFunction_FrameArgumentType, toValueCall.Type);
 
 			// The Sql.Window.* functions have fixed CLR return types (e.g. RowNumber/Rank -> long, NTile -> int,
 			// the statistical aggregates -> double?) that can differ from the legacy chain's ToValue() type

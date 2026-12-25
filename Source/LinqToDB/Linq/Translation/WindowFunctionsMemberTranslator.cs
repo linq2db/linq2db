@@ -121,18 +121,8 @@ namespace LinqToDB.Linq.Translation
 			RegisterAvg();
 			RegisterMin();
 			RegisterMax();
-			RegisterLegacy();
 			RegisterStatistical();
 			RegisterHypotheticalSet();
-		}
-
-		// What LegacyMemberConverterBase builds over a type for which Sql.Window has no overload.
-		void RegisterLegacy()
-		{
-			Registration.RegisterMethod(() => WindowFunctionHelpers.Sum    <int, int>(Sql.Window, 1, f => f.OrderBy(1)), TranslateSum,     isGenericTypeMatch: true);
-			Registration.RegisterMethod(() => WindowFunctionHelpers.Average<int, int>(Sql.Window, 1, f => f.OrderBy(1)), TranslateAverage, isGenericTypeMatch: true);
-			Registration.RegisterMethod(() => WindowFunctionHelpers.Min    <int, int>(Sql.Window, 1, f => f.OrderBy(1)), TranslateMin,     isGenericTypeMatch: true);
-			Registration.RegisterMethod(() => WindowFunctionHelpers.Max    <int, int>(Sql.Window, 1, f => f.OrderBy(1)), TranslateMax,     isGenericTypeMatch: true);
 		}
 
 		void RegisterSum()
