@@ -607,8 +607,9 @@ namespace Tests.xUpdate
 		[Table]
 		sealed class RowUpdateShow
 		{
-			[Column] public string? Name  { get; set; }
-			[Column] public string? Venue { get; set; }
+			[PrimaryKey] public int     Id    { get; set; }
+			[Column    ] public string? Name  { get; set; }
+			[Column    ] public string? Venue { get; set; }
 		}
 
 		[Table]
@@ -617,11 +618,9 @@ namespace Tests.xUpdate
 			[PrimaryKey] public int Id { get; set; }
 		}
 
-		[ActiveIssue(6337, Configuration = TestProvName.AllOracle12Plus, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should not contain (case insensitive comparison){0}\"EXISTS\"",
-			Details = "The setter subquery is copied into the outer WHERE EXISTS; measured on CI: Oracle.12/18/19/21/23 Managed")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6337")]
-		// Oracle 12+: copies the setter sub-query into WHERE EXISTS; Oracle 11 has no APPLY for the correlated UNION ALL branch; SQLite is the control
-		public void UpdateSetRowUnionAllInnerJoinKeepsSimpleWhere([IncludeDataSources(TestProvName.AllOracle12Plus, TestProvName.AllSQLiteBase)] string context)
+		// Oracle 11 has no APPLY for the correlated UNION ALL branch; SQLite is the control
+		public void UpdateSetRowUnionAllInnerJoinKeepsSimpleWhere([IncludeDataSources(true, TestProvName.AllOracle12Plus, TestProvName.AllSQLiteBase)] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -675,6 +674,374 @@ namespace Tests.xUpdate
 
 			records[1].Name.ShouldBe("old");
 			records[1].Venue.ShouldBe("old");
+		}
+
+		// Only the second booking has an event, so a setter that joins events by ShowId gives the two rows different values.
+		static readonly RowUpdateBooking[] RowUpdateBookings =
+		[
+			new RowUpdateBooking { Id = 42, Name = "old", Venue = "old", ShowId = 1   },
+			new RowUpdateBooking { Id = 43, Name = "old", Venue = "old", ShowId = 100 },
+		];
+
+		static readonly RowUpdateShow[]  RowUpdateShows  = [new RowUpdateShow { Id = 1, Name = "show", Venue = "hall" }];
+		static readonly RowUpdateEvent[] RowUpdateEvents = [new RowUpdateEvent { Id = 100 }];
+
+		static string[] DumpBookings(ITable<RowUpdateBooking> bookings)
+		{
+			return bookings
+				.ToList()
+				.OrderBy(b => b.Id)
+				.Select(b => $"{b.Id}:{b.Name ?? "-"}:{b.Venue ?? "-"}")
+				.ToArray();
+		}
+
+		static string[] ExpectedJoinedBookings(SqlJoinType joinType)
+		{
+			return joinType == SqlJoinType.Left
+				? ["42:show:none", "43:show:some"]
+				: ["42:-:-",       "43:show:some"];
+		}
+
+		// SQL Server, MySQL 8 and LibRed cannot put a row on the left of SET. Oracle 11, MySQL 5.7, MariaDB and the Microsoft Access
+		// drivers cannot translate the APPLY, YDB and ClickHouse the correlation. The Sybase server does not see the target's column
+		// inside the derived table, and the SQL CE server rejects any sub-query in SET.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6337")]
+		[ThrowsForProvider(typeof(LinqToDBException), [TestProvName.AllSqlServer, TestProvName.AllMySql80, TestProvName.AllAccessLibRed], ErrorMessage = ErrorHelper.Error_SqlRow_in_Update)]
+		[ThrowsRequiredOuterJoins(TestProvName.AllOracle11, TestProvName.AllMySql57, TestProvName.AllMariaDB, TestProvName.AllNativeAccess)]
+		[ThrowsRequiresCorrelatedSubquery]
+		[ThrowsForProvider("AdoNetCore.AseClient.AseException", ProviderName.SybaseManaged, ErrorMessage = "The column prefix 'RowUpdateBooking' does not match")]
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", TestProvName.AllSqlCe, ErrorMessage = "There was an error parsing the query")]
+		public void UpdateSetRowDistinctJoinReadingTarget([DataSources] string context, [Values(SqlJoinType.Inner, SqlJoinType.Left)] SqlJoinType joinType)
+		{
+			using var db       = GetDataContext(context);
+			using var bookings = db.CreateLocalTable(RowUpdateBookings);
+			using var shows    = db.CreateLocalTable(RowUpdateShows);
+			using var events   = db.CreateLocalTable(RowUpdateEvents);
+
+			var affected = bookings
+				.Set(
+					b => Sql.Row(b.Name!, b.Venue!),
+					b => (
+						from s in shows
+						from ev in events.Join(joinType, e => b.ShowId == e.Id)
+						select new { s.Name, Venue = ev == null ? "none" : "some" }
+					)
+					.Distinct()
+					.Select(s => Sql.Row(s.Name, s.Venue))
+					.Single()
+				)
+				.Update();
+
+			if (context.IsAnyOf(TestProvName.AllOracle12Plus))
+				LastQuery!.ShouldNotContain("EXISTS");
+
+			affected.ShouldBe(2);
+
+			DumpBookings(bookings)
+				.ShouldBe(ExpectedJoinedBookings(joinType));
+		}
+
+		// SQLite, PostgreSQL, Firebird and SAP HANA are the controls; DB2 and DuckDB get UNION ALL branches of different width here
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6337")]
+		public void UpdateSetRowUnionAllJoinReadingTarget([IncludeDataSources(true, TestProvName.AllOracle12Plus, TestProvName.AllSQLite, TestProvName.AllPostgreSQL95Plus, TestProvName.AllFirebird5Plus, TestProvName.AllSapHana)] string context, [Values(SqlJoinType.Inner, SqlJoinType.Left)] SqlJoinType joinType)
+		{
+			using var db       = GetDataContext(context);
+			using var bookings = db.CreateLocalTable(RowUpdateBookings);
+			using var shows    = db.CreateLocalTable(RowUpdateShows);
+			using var events   = db.CreateLocalTable(RowUpdateEvents);
+
+			var affected = bookings
+				.Set(
+					b => Sql.Row(b.Name, b.Venue),
+					b => shows
+						.Where(s => s.Name == "other")
+						.Select(s => new { s.Name, s.Venue })
+						.UnionAll(
+							from s in shows
+							from ev in events.Join(joinType, e => b.ShowId == e.Id)
+							select new { s.Name, Venue = ev == null ? "none" : "some" }
+						)
+						.Select(s => Sql.Row(s.Name, s.Venue))
+						.Single()
+				)
+				.Update();
+
+			if (context.IsAnyOf(TestProvName.AllOracle12Plus))
+				LastQuery!.ShouldNotContain("EXISTS");
+
+			affected.ShouldBe(2);
+
+			DumpBookings(bookings)
+				.ShouldBe(ExpectedJoinedBookings(joinType));
+		}
+
+		// SQL Server and PostgreSQL are the controls; SQLite, DB2, DuckDB and SAP HANA get UNION ALL branches of different width here
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6337")]
+		public void UpdateScalarSettersSharingUnionAllJoinReadingTarget([IncludeDataSources(true, TestProvName.AllOracle12Plus, TestProvName.AllSqlServer, TestProvName.AllPostgreSQL95Plus)] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var bookings = db.CreateLocalTable(RowUpdateBookings);
+			using var shows    = db.CreateLocalTable(RowUpdateShows);
+			using var events   = db.CreateLocalTable(RowUpdateEvents);
+
+			var query =
+				from b in bookings
+				let r = shows
+					.Select(s => new { s.Name, s.Venue })
+					.UnionAll(
+						from s in shows
+						from ev in events.InnerJoin(e => b.ShowId == e.Id)
+						select new { s.Name, s.Venue }
+					)
+					.SingleOrDefault()
+				where b.Id == 42
+				select new { b, r };
+
+			var affected = query
+				.Set(x => x.b.Name,  x => x.r!.Name)
+				.Set(x => x.b.Venue, x => x.r!.Venue)
+				.Update();
+
+			if (context.IsAnyOf(TestProvName.AllOracle12Plus))
+				LastQuery!.ShouldNotContain("EXISTS");
+
+			affected.ShouldBe(1);
+
+			DumpBookings(bookings)
+				.ShouldBe(["42:show:hall", "43:old:old"]);
+		}
+
+		// Single() makes the `let` a CROSS APPLY, so a booking without a match is not updated. Moved into SET, it would become NULL.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6337")]
+		public void UpdateScalarSettersSharingEmptyUnionAllSkipsRow([IncludeDataSources(true, TestProvName.AllOracle12Plus)] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var bookings = db.CreateLocalTable(RowUpdateBookings);
+			using var shows    = db.CreateLocalTable<RowUpdateShow>();
+			using var events   = db.CreateLocalTable(RowUpdateEvents);
+
+			var query =
+				from b in bookings
+				let r = shows
+					.Select(s => new { s.Name, s.Venue })
+					.UnionAll(
+						from s in shows
+						from ev in events.InnerJoin(e => b.ShowId == e.Id)
+						select new { s.Name, s.Venue }
+					)
+					.Single()
+				select new { b, r };
+
+			var affected = query
+				.Set(x => x.b.Name,  x => x.r.Name)
+				.Set(x => x.b.Venue, x => x.r.Venue)
+				.Update();
+
+			affected.ShouldBe(0);
+
+			DumpBookings(bookings)
+				.ShouldBe(["42:old:old", "43:old:old"]);
+		}
+
+		// The limit, or the filter that reads the `let`, belongs to the UPDATE itself and cannot move into SET.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6337")]
+		public void UpdateScalarSettersSharingUnionAllKeepsLimitAndFilter([IncludeDataSources(true, TestProvName.AllOracle12Plus, TestProvName.AllSqlServer, TestProvName.AllPostgreSQL95Plus)] string context, [Values] bool limited)
+		{
+			using var db       = GetDataContext(context);
+			using var bookings = db.CreateLocalTable(RowUpdateBookings);
+			using var shows    = db.CreateLocalTable(RowUpdateShows);
+			using var events   = db.CreateLocalTable(RowUpdateEvents);
+
+			IQueryable<RowUpdateBooking> source = bookings;
+
+			if (limited)
+			{
+				source = source
+					.OrderBy(b => b.Id)
+					.Take(1);
+			}
+
+			var query =
+				from b in source
+				let r = shows
+					.Where(s => s.Name == "other")
+					.Select(s => new { s.Name, s.Venue })
+					.UnionAll(
+						from s in shows
+						from ev in events.InnerJoin(e => b.ShowId == e.Id)
+						select new { s.Name, s.Venue }
+					)
+					.SingleOrDefault()
+				select new { b, r };
+
+			if (!limited)
+				query = query.Where(x => x.r!.Name == null);
+
+			var affected = query
+				.Set(x => x.b.Name,  x => x.r!.Name)
+				.Set(x => x.b.Venue, x => x.r!.Venue)
+				.Update();
+
+			affected.ShouldBe(1);
+
+			DumpBookings(bookings)
+				.ShouldBe(["42:-:-", "43:old:old"]);
+		}
+
+		// The row is read from a query of its own, which finds its row for every booking, so Venue keeps its value also where the
+		// `let` is empty. Moved into SET, the whole row would become NULL there. SQLite, PostgreSQL and DB2 are the controls.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6337")]
+		public void UpdateSetRowFromQuerySharingUnionAllKeepsTargetValue([IncludeDataSources(true, TestProvName.AllOracle12Plus, TestProvName.AllSQLite, TestProvName.AllPostgreSQL95Plus, TestProvName.AllDB2)] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var bookings = db.CreateLocalTable(RowUpdateBookings);
+			using var shows    = db.CreateLocalTable(RowUpdateShows);
+			using var events   = db.CreateLocalTable(RowUpdateEvents);
+
+			var query =
+				from b in bookings
+				let r = shows
+					.Where(s => s.Name == "other")
+					.Select(s => new { s.Name, s.Venue })
+					.UnionAll(
+						from s in shows
+						from ev in events.InnerJoin(e => b.ShowId == e.Id)
+						select new { s.Name, s.Venue }
+					)
+					.SingleOrDefault()
+				select new { b, r };
+
+			var affected = query
+				.Set(
+					x => Sql.Row(x.b.Name, x.b.Venue!),
+					x => (
+						from s in shows
+						where s.Id == 1
+						select Sql.Row(x.r!.Name, x.b.Venue!)
+					)
+					.Single()
+				)
+				.Update();
+
+			affected.ShouldBe(2);
+
+			DumpBookings(bookings)
+				.ShouldBe(["42:-:old", "43:show:old"]);
+		}
+
+		// SQLite and PostgreSQL are the controls: they run the same join in SET or in UPDATE FROM
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6337")]
+		public void UpdateScalarSettersSharingOrderedFirstJoinReadingTarget([IncludeDataSources(true, TestProvName.AllOracle12Plus, TestProvName.AllSQLite, TestProvName.AllPostgreSQL95Plus)] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var bookings = db.CreateLocalTable(RowUpdateBookings);
+			using var events   = db.CreateLocalTable(RowUpdateEvents);
+
+			using var shows = db.CreateLocalTable(
+			[
+				new RowUpdateShow { Id = 1, Name = "tail", Venue = "yard" },
+				new RowUpdateShow { Id = 2, Name = "show", Venue = "hall" },
+			]);
+
+			var query =
+				from b in bookings
+				let r = (
+					from s in shows.OrderBy(s => s.Name)
+					from ev in events.LeftJoin(e => b.ShowId == e.Id)
+					select new { s.Name, Venue = ev == null ? "none" : "some" }
+				)
+				.FirstOrDefault()
+				select new { b, r };
+
+			var affected = query
+				.Set(x => x.b.Name,  x => x.r!.Name)
+				.Set(x => x.b.Venue, x => x.r!.Venue)
+				.Update();
+
+			if (context.IsAnyOf(TestProvName.AllOracle12Plus))
+				LastQuery!.ShouldNotContain("EXISTS");
+
+			affected.ShouldBe(2);
+
+			DumpBookings(bookings)
+				.ShouldBe(["42:show:none", "43:show:some"]);
+		}
+
+		// Oracle can return one value for every row when such a sub-query is a SELECT column, so a column does not get the form
+		// that SET gets, also right after an UPDATE that used it.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6337")]
+		public void SelectColumnUnionAllJoinReadingOuterRow([IncludeDataSources(true, TestProvName.AllOracle12Plus, TestProvName.AllSQLite)] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var bookings = db.CreateLocalTable(RowUpdateBookings);
+			using var shows    = db.CreateLocalTable(RowUpdateShows);
+			using var events   = db.CreateLocalTable(RowUpdateEvents);
+
+			bookings
+				.Set(
+					b => Sql.Row(b.Name, b.Venue),
+					b => shows
+						.Where(s => s.Name == "other")
+						.Select(s => new { s.Name, s.Venue })
+						.UnionAll(
+							from s in shows
+							from ev in events.LeftJoin(e => b.ShowId == e.Id)
+							select new { s.Name, Venue = ev == null ? "none" : "some" }
+						)
+						.Select(s => Sql.Row(s.Name, s.Venue))
+						.Single()
+				)
+				.Update();
+
+			var query =
+				from b in bookings
+				orderby b.Id
+				select new
+				{
+					b.Id,
+					Venue = shows
+						.Where(s => s.Name == "other")
+						.Select(s => s.Venue)
+						.UnionAll(
+							from s in shows
+							from ev in events.LeftJoin(e => b.ShowId == e.Id)
+							select ev == null ? "none" : "some"
+						)
+						.Single(),
+				};
+
+			AssertQuery(query);
+		}
+
+		// The two equal rows of a target without a primary key: an UPDATE that joins the target to itself fails on them.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6337")]
+		public void UpdateKeylessTargetSetRowUnionAllJoinReadingTarget([IncludeDataSources(true, TestProvName.AllOracle12Plus, TestProvName.AllSQLite, TestProvName.AllPostgreSQL95Plus)] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var targets = db.CreateLocalTable(KeylessTargets);
+			using var sources = db.CreateLocalTable(FlagSources);
+
+			var affected = targets
+				.Where(t => t.Code == 1)
+				.Set(
+					t => Sql.Row(t.Value1, t.Value2),
+					t => sources
+						.Where(s => s.Id == 12)
+						.Select(s => new { s.Id, s.Code })
+						.UnionAll(
+							from s in sources
+							from f in sources.InnerJoin(f => f.Id == t.Code)
+							select new { s.Id, s.Code }
+						)
+						.Select(s => Sql.Row(s.Id, s.Code))
+						.Single()
+				)
+				.Update();
+
+			affected.ShouldBe(2);
+
+			DumpKeylessTargets(targets)
+				.ShouldBe(["1:12:3", "1:12:3", "3:0:0"]);
 		}
 
 		[ActiveIssue(6664, Configuration = TestProvName.AllSQLite, SkipForLinqService = true, ErrorMessage = "2 columns assigned 1 values",

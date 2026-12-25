@@ -16,6 +16,13 @@ namespace LinqToDB.Internal.DataProvider
 			return visitor.Value.IsValidQuery(element, parentQuery, fakeJoin, columnSubqueryLevel, providerFlags, out errorMessage);
 		}
 
+		public static bool IsValidUpdateSetter(SelectQuery setterQuery, SelectQuery updateQuery, SqlProviderFlags providerFlags)
+		{
+			using var visitor = ValidationVisitorPool.Allocate();
+
+			return visitor.Value.IsValidUpdateSetter(setterQuery, updateQuery, providerFlags);
+		}
+
 		public static string? GetUnsupportedRowSetterError(SqlSetExpression setter, SqlProviderFlags providerFlags)
 		{
 			if (setter.Column is not SqlRowExpression)
