@@ -3261,5 +3261,61 @@ namespace Tests.Linq
 
 			Assert.That(result, Has.Count.EqualTo(3));
 		}
+
+		sealed class LocalReadingRow
+		{
+			[PrimaryKey] public int Id    { get; set; }
+			[Column    ] public int Value { get; set; }
+		}
+
+		sealed class ParameterReadingRow
+		{
+			[PrimaryKey] public int Id    { get; set; }
+			[Column    ] public int Value { get; set; }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6575")]
+		public void ConvertersReadingLocalAndParameterOfOneNameStayApart([DataSources] string context)
+		{
+			var ms = new MappingSchema();
+
+			new FluentMappingBuilder(ms)
+				.Entity<LocalReadingRow>()
+					.Property(e => e.Value)
+						.HasConversion(v => v, FromProvider(readLocal : true))
+				.Entity<ParameterReadingRow>()
+					.Property(e => e.Value)
+						.HasConversion(v => v, FromProvider(readLocal : false))
+				.Build();
+
+			using var db         = GetDataContext(context, ms);
+			using var locals     = db.CreateLocalTable<LocalReadingRow>();
+			using var parameters = db.CreateLocalTable<ParameterReadingRow>();
+
+			db.Insert(new LocalReadingRow     { Id = 1, Value = 1 });
+			db.Insert(new ParameterReadingRow { Id = 2, Value = 1 });
+
+			var rows = locals
+				.Select(r => new { r.Id, r.Value })
+				.Concat(parameters.Select(r => new { r.Id, r.Value }))
+				.OrderBy(r => r.Id)
+				.ToList();
+
+			rows.Select(r => r.Value).ShouldBe([10, 1]);
+
+			// x => { int x' = x * 10; return x' or x; }, where both variables are named "x"
+			static Expression<Func<int, int>> FromProvider(bool readLocal)
+			{
+				var parameter = Expression.Parameter(typeof(int), "x");
+				var local     = Expression.Variable(typeof(int), "x");
+
+				return Expression.Lambda<Func<int, int>>(
+					Expression.Block(
+						[local],
+						Expression.Assign(local, Expression.Multiply(parameter, Expression.Constant(10))),
+						readLocal ? local : parameter),
+					parameter);
+			}
+		}
 	}
 }
