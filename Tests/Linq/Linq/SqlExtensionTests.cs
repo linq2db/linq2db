@@ -680,9 +680,10 @@ namespace Tests.Linq
 
 #if BUGCHECK
 		// The value of a parameter without an accessor cannot change between runs, so a query that compares with one
-		// renders its command once, also when the parameter holds NULL and the comparison becomes IS NULL.
+		// renders its command once, also when the parameter holds NULL and the comparison becomes IS NULL. ClickHouse writes
+		// every value into the SQL text instead of sending a parameter, so it renders such a query on every execution.
 		[Test, QueryCacheTest]
-		public void FixedParameterComparisonReusesCommand([DataSources(false)] string context)
+		public void FixedParameterComparisonReusesCommand([DataSources(false, TestProvName.AllClickHouse)] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(FixedParameterRow.Data);

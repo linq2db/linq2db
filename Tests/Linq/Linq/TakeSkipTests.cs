@@ -2302,12 +2302,18 @@ namespace Tests.Linq
 			}
 		}
 
+		// Providers that render a comparison of text with a value on every execution, so a query that compares a column of
+		// NullMappedRow or ConvertedRow never reuses its command there. ClickHouse writes the value into the SQL text instead
+		// of sending a parameter. Oracle reads an empty string as NULL, so a comparison of text with a parameter depends on
+		// the parameter's value.
+		const string TextComparisonRendersPerRun = TestProvName.AllClickHouse + "," + TestProvName.AllOracle;
+
 		// The same for an eager load whose commands are combined, into a DbBatch or into one concatenated command, with
 		// the filter on the parent and inside LoadWith. A run with NULL renders the commands with its values and caches
 		// none of them, whether it is the first run or one after the commands are cached. The next run without NULL
 		// caches them, and a later run without NULL reuses them.
 		[Test, QueryCacheTest]
-		public void ConversionToNullCombinedEagerLoad([DataSources(false)] string context, [Values] bool useDbBatch)
+		public void ConversionToNullCombinedEagerLoad([DataSources(false, TextComparisonRendersPerRun)] string context, [Values] bool useDbBatch)
 		{
 			using var db    = GetDataContext(context, o => o.UseMappingSchema(CreateConversionToNullSchema()).UseCombinedCommands(true).UseDbBatch(useDbBatch));
 			using var table = db.CreateLocalTable(new ConvertedRow[]
@@ -2387,7 +2393,7 @@ namespace Tests.Linq
 		// A query over a column whose value can be NULL renders its command once, like any other: a run that sends
 		// NULL is rendered with its values, and the next run reuses the cached command again.
 		[Test, QueryCacheTest]
-		public void ValueMappedToNullKeepsCachedCommand([DataSources(false)] string context)
+		public void ValueMappedToNullKeepsCachedCommand([DataSources(false, TextComparisonRendersPerRun)] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(new NullMappedRow[]
@@ -2451,7 +2457,7 @@ namespace Tests.Linq
 		// other: later runs render outside the query lock, and the first run with a value that is not NULL still caches
 		// the command.
 		[Test, QueryCacheTest]
-		public void ValueMappedToNullOnlyIsContinuousRun([DataSources(false)] string context)
+		public void ValueMappedToNullOnlyIsContinuousRun([DataSources(false, TextComparisonRendersPerRun)] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(new NullMappedRow[]
