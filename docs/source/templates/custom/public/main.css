@@ -377,8 +377,10 @@ body:has(.landing-hero) {
 	white-space: nowrap;
 }
 
-/* Two radio groups, each radio right before its label: the example tabs and the SQL dialects */
+/* Three radio groups, each radio right before its label: the example tabs, the language and the database */
 .demo-tabs,
+.demo-options,
+.demo-langs,
 .demo-dialects {
 	position: relative;
 	display: flex;
@@ -412,14 +414,19 @@ body:has(.landing-hero) {
 	border-bottom-color: var(--demo-accent-line);
 }
 
-.demo-dialects {
-	gap: 0.35rem;
+.demo-options {
+	gap: 0.35rem 1.5rem;
 	padding: 0.5rem 1rem;
 	border-bottom: 1px solid var(--demo-line);
 	font-size: 0.72rem;
 }
 
-.demo-dialects-label {
+.demo-langs,
+.demo-dialects {
+	gap: 0.35rem;
+}
+
+.demo-options-label {
 	margin-right: 0.25rem;
 	color: var(--demo-muted);
 	font-weight: 600;
@@ -428,7 +435,7 @@ body:has(.landing-hero) {
 	font-size: 0.65rem;
 }
 
-.demo-dialect {
+.demo-option {
 	padding: 0.15rem 0.6rem;
 	border: 1px solid var(--demo-pill-border);
 	border-radius: 999px;
@@ -439,12 +446,12 @@ body:has(.landing-hero) {
 	transition: color 0.2s, border-color 0.2s, background-color 0.2s;
 }
 
-.demo-dialect:hover {
+.demo-option:hover {
 	color: var(--demo-strong);
 	border-color: var(--demo-pill-hover-border);
 }
 
-.demo-radio:checked + .demo-dialect {
+.demo-radio:checked + .demo-option {
 	color: var(--demo-pill-checked-fg);
 	background: var(--demo-pill-checked-bg);
 	border-color: var(--demo-accent-line);
@@ -452,12 +459,12 @@ body:has(.landing-hero) {
 
 /* Keyboard focus on the hidden radio shows on its label */
 .demo-radio:focus-visible + .demo-tab,
-.demo-radio:focus-visible + .demo-dialect {
+.demo-radio:focus-visible + .demo-option {
 	outline: 2px solid var(--demo-accent);
 	outline-offset: -2px;
 }
 
-/* Temp Table (tab 8) runs on SQLite only: its tab shows a note instead of the switcher */
+/* Temp Table (tab 8) is shown for SQLite only: its tab has a note instead of the switcher */
 .demo-dialects-note {
 	display: none;
 	color: var(--demo-text);
@@ -471,9 +478,9 @@ body:has(.landing-hero) {
 	display: inline;
 }
 
-/* Panel and dialect visibility follow the checked radios */
+/* Panels follow the checked tab, the panes of a sample the checked language and database */
 .demo-panel,
-.demo-sql-variant {
+.demo-container .sql-sample-pane {
 	display: none;
 }
 
@@ -485,95 +492,193 @@ body:has(.landing-hero) {
 .demo-container:has(#demo-tab-6:checked) .demo-panel-6,
 .demo-container:has(#demo-tab-7:checked) .demo-panel-7,
 .demo-container:has(#demo-tab-8:checked) .demo-panel-8,
-.demo-container:has(#demo-dialect-sqlserver:checked)  .demo-sql-variant[data-dialect="sqlserver"],
-.demo-container:has(#demo-dialect-postgresql:checked) .demo-sql-variant[data-dialect="postgresql"],
-.demo-container:has(#demo-dialect-mysql:checked)      .demo-sql-variant[data-dialect="mysql"],
-.demo-container:has(#demo-dialect-oracle:checked)     .demo-sql-variant[data-dialect="oracle"],
-.demo-container:has(#demo-dialect-sqlite:checked)     .demo-sql-variant[data-dialect="sqlite"] {
+.demo-container:has(#demo-lang-cs:checked)            .sql-sample-pane[data-lang="cs"],
+.demo-container:has(#demo-lang-fsharp:checked)        .sql-sample-pane[data-lang="fsharp"],
+.demo-container:has(#demo-dialect-sqlserver:checked)  .sql-sample-pane[data-db="sqlserver"],
+.demo-container:has(#demo-dialect-postgresql:checked) .sql-sample-pane[data-db="postgresql"],
+.demo-container:has(#demo-dialect-mysql:checked)      .sql-sample-pane[data-db="mysql"],
+.demo-container:has(#demo-dialect-oracle:checked)     .sql-sample-pane[data-db="oracle"],
+.demo-container:has(#demo-dialect-sqlite:checked)     .sql-sample-pane[data-db="sqlite"],
+.demo-container .demo-panel-8 .sql-sample-pane[data-db] {
 	display: block;
 }
 
-.demo-na {
-	margin: 0;
-	padding: 0.5rem 1rem 1rem;
-	font-size: 0.8rem;
-	color: var(--demo-text);
+/* SQL that differs between the languages has a pane for each */
+.demo-container:has(#demo-lang-cs:checked)     .sql-sample-pane[data-for="fsharp"],
+.demo-container:has(#demo-lang-fsharp:checked) .sql-sample-pane[data-for="cs"] {
+	display: none;
 }
 
-/* "<topic> in the docs →" under each example; an xref: link comes out of docfx with class "xref" instead */
-.demo-more,
-.demo-panel > a.xref {
-	display: block;
+/* "<topic> in the docs →" under each example */
+.demo-more {
 	padding: 0.45rem 1rem;
 	border-top: 1px solid var(--demo-line);
 	font-size: 0.75rem;
 	text-align: right;
+}
+
+.demo-more a {
 	color: var(--demo-accent);
 	text-decoration: none;
 }
 
-.demo-more:hover,
-.demo-panel > a.xref:hover {
+.demo-more a:hover {
 	color: var(--demo-strong);
 	text-decoration: underline;
 }
 
 /* C# : SQL as their widest lines, 47 : 58 characters, so neither pane scrolls before the other has to */
-.demo-split {
+.demo-container .sql-sample {
 	display: grid;
 	grid-template-columns: minmax(0, 47fr) minmax(0, 58fr);
 	min-height: 280px;
+	margin: 0;
+	border: none;
+	border-radius: 0;
 }
 
-@media (max-width: 767.98px) {
-	.demo-split {
-		grid-template-columns: 1fr;
-	}
-}
-
-.demo-pane {
-	padding: 0;
-	position: relative;
-	overflow: hidden;
-}
-
-.demo-pane + .demo-pane {
+.demo-container .sql-sample-pane[data-lang="sql"] {
 	border-left: 1px solid var(--demo-line);
 }
 
 @media (max-width: 767.98px) {
-	.demo-pane + .demo-pane {
+	.demo-container .sql-sample {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.demo-container .sql-sample-pane[data-lang="sql"] {
 		border-left: none;
 		border-top: 1px solid var(--demo-line);
 	}
 }
 
-.demo-pane-label {
+.demo-container .sql-sample-label {
 	font-size: 0.65rem;
-	font-weight: 600;
 	text-transform: uppercase;
 	letter-spacing: 0.08em;
 	color: var(--demo-muted);
-	padding: 0.5rem 1rem 0;
 }
 
-.demo-code {
-	margin: 0;
+.demo-container .sql-sample-note {
+	font-size: 0.8rem;
+	color: var(--demo-text);
+}
+
+.demo-container .sql-sample-pane pre {
 	padding: 0.5rem 1rem 1rem;
 	font-size: 0.75rem;
 	line-height: 1.6;
-	color: var(--code-fg);
-	background: transparent !important;
-	border: none !important;
-	overflow-x: auto;
-	white-space: pre;
 }
 
-.demo-sql {
+.demo-container .sql-sample-pane pre > code {
+	padding: 0;
+	font-size: inherit;
+	color: var(--code-fg);
+	background: transparent;
+}
+
+.demo-container .sql-sample-pane[data-lang="sql"] pre > code {
 	color: var(--code-sql-fg);
 }
 
 .code-comment { color: var(--code-comment); font-style: italic; }
+
+/* ============================================================
+   Samples (docs/samples): one block with a pane per language and per database. main.js adds the bar
+   and shows one pane at a time; without scripts all of them are listed under their labels. The
+   landing demo above shows two panes and has its own switches.
+   ============================================================ */
+.sql-sample {
+	margin-bottom: 1rem;
+	border: 1px solid var(--bs-border-color);
+	border-radius: 0.375rem;
+	overflow: hidden;
+}
+
+.sql-sample-pane {
+	min-width: 0;
+}
+
+.sql-sample-pane pre {
+	margin: 0;
+	border: none;
+	border-radius: 0;
+}
+
+/* the padding highlight.js gives to code, for a page without it */
+.sql-sample-pane pre > code:not(.hljs) {
+	display: block;
+	padding: 1em;
+	overflow-x: auto;
+}
+
+.sql-sample-label {
+	padding: 0.5rem 1rem 0;
+	font-size: 0.75rem;
+	font-weight: 600;
+	color: var(--bs-secondary-color);
+}
+
+.sql-sample-note {
+	margin: 0;
+	padding: 0.5rem 1rem 1rem;
+}
+
+.sql-sample-bar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.25rem;
+	padding: 0.3rem 0.5rem;
+	border-bottom: 1px solid var(--bs-border-color);
+	background: var(--bs-tertiary-bg);
+	font-size: 0.85rem;
+}
+
+.sql-sample-bar button {
+	padding: 0.2rem 0.75rem;
+	border: 1px solid transparent;
+	border-radius: 0.25rem;
+	background: none;
+	color: var(--bs-body-color);
+}
+
+.sql-sample-bar button:hover {
+	border-color: var(--bs-border-color);
+}
+
+.sql-sample-bar button[aria-pressed="true"] {
+	background: var(--bs-body-bg);
+	border-color: var(--bs-border-color);
+	font-weight: 600;
+}
+
+.sql-sample-db {
+	margin-left: auto;
+	padding: 0.2rem 0.5rem;
+	color: var(--bs-body-color);
+}
+
+select.sql-sample-db {
+	border: 1px solid var(--bs-border-color);
+	border-radius: 0.25rem;
+	background: var(--bs-body-bg);
+}
+
+.sql-sample.ready > .sql-sample-pane > .sql-sample-label {
+	display: none;
+}
+
+.sql-sample.ready > .sql-sample-pane > .sql-sample-note {
+	padding: 1rem;
+}
+
+/* no flash of all the panes before main.js runs */
+@media (scripting: enabled) {
+	.sql-sample:not(.ready, .demo-container *) > .sql-sample-pane ~ .sql-sample-pane {
+		display: none;
+	}
+}
 
 /* ============================================================
    Supported databases strip
@@ -883,9 +988,9 @@ article h3[data-uid] {
 	--bs-secondary-rgb: 71, 85, 105;
 }
 
-/* Code blocks share the landing demo's palette: a tinted block instead of white on white, and
+/* Code blocks share the landing demo's palette, which it has in both themes: a tinted block instead of white on white, and
    AA colors in place of the docfx light theme's #2b91af (3.4:1) and gray (3.7:1). */
-[data-bs-theme="light"] article pre:not(.demo-code):not(.landing-step-code) {
+[data-bs-theme="light"] article pre:not(.landing-step-code, .sql-sample pre) {
 	border: 1px solid var(--code-border);
 	border-radius: 0.375rem;
 }
@@ -895,48 +1000,48 @@ article h3[data-uid] {
 	color: var(--code-fg);
 }
 
-[data-bs-theme="light"] .hljs-keyword,
-[data-bs-theme="light"] .hljs-selector-tag,
-[data-bs-theme="light"] .hljs-built_in,
-[data-bs-theme="light"] .hljs-literal,
-[data-bs-theme="light"] .hljs-name,
-[data-bs-theme="light"] .hljs-tag {
+:is([data-bs-theme="light"], .demo-container) .hljs-keyword,
+:is([data-bs-theme="light"], .demo-container) .hljs-selector-tag,
+:is([data-bs-theme="light"], .demo-container) .hljs-built_in,
+:is([data-bs-theme="light"], .demo-container) .hljs-literal,
+:is([data-bs-theme="light"], .demo-container) .hljs-name,
+:is([data-bs-theme="light"], .demo-container) .hljs-tag {
 	color: var(--code-keyword);
 }
 
-[data-bs-theme="light"] .hljs-type,
-[data-bs-theme="light"] .hljs-title,
-[data-bs-theme="light"] .hljs-section,
-[data-bs-theme="light"] .hljs-symbol,
-[data-bs-theme="light"] .hljs-bullet,
-[data-bs-theme="light"] .hljs-link {
+:is([data-bs-theme="light"], .demo-container) .hljs-type,
+:is([data-bs-theme="light"], .demo-container) .hljs-title,
+:is([data-bs-theme="light"], .demo-container) .hljs-section,
+:is([data-bs-theme="light"], .demo-container) .hljs-symbol,
+:is([data-bs-theme="light"], .demo-container) .hljs-bullet,
+:is([data-bs-theme="light"], .demo-container) .hljs-link {
 	color: var(--code-type);
 }
 
-[data-bs-theme="light"] .hljs-string,
-[data-bs-theme="light"] .hljs-attribute,
-[data-bs-theme="light"] .hljs-template-tag,
-[data-bs-theme="light"] .hljs-template-variable,
-[data-bs-theme="light"] .hljs-addition {
+:is([data-bs-theme="light"], .demo-container) .hljs-string,
+:is([data-bs-theme="light"], .demo-container) .hljs-attribute,
+:is([data-bs-theme="light"], .demo-container) .hljs-template-tag,
+:is([data-bs-theme="light"], .demo-container) .hljs-template-variable,
+:is([data-bs-theme="light"], .demo-container) .hljs-addition {
 	color: var(--code-string);
 }
 
-[data-bs-theme="light"] .hljs-number,
-[data-bs-theme="light"] .hljs-attr,
-[data-bs-theme="light"] .hljs-deletion {
+:is([data-bs-theme="light"], .demo-container) .hljs-number,
+:is([data-bs-theme="light"], .demo-container) .hljs-attr,
+:is([data-bs-theme="light"], .demo-container) .hljs-deletion {
 	color: var(--code-number);
 }
 
-[data-bs-theme="light"] .hljs-comment,
-[data-bs-theme="light"] .hljs-quote,
-[data-bs-theme="light"] .hljs-doctag,
-[data-bs-theme="light"] .hljs-meta,
-[data-bs-theme="light"] .hljs-selector-attr,
-[data-bs-theme="light"] .hljs-selector-pseudo {
+:is([data-bs-theme="light"], .demo-container) .hljs-comment,
+:is([data-bs-theme="light"], .demo-container) .hljs-quote,
+:is([data-bs-theme="light"], .demo-container) .hljs-doctag,
+:is([data-bs-theme="light"], .demo-container) .hljs-meta,
+:is([data-bs-theme="light"], .demo-container) .hljs-selector-attr,
+:is([data-bs-theme="light"], .demo-container) .hljs-selector-pseudo {
 	color: var(--code-comment);
 }
 
-[data-bs-theme="light"] .hljs-variable {
+:is([data-bs-theme="light"], .demo-container) .hljs-variable {
 	color: var(--code-fg);
 }
 
@@ -945,7 +1050,7 @@ article h3[data-uid] {
    ============================================================ */
 
 /* The demo shows C# and SQL side by side; split 47:58 like their widest lines, its column takes
-   815px with Consolas (see SqlHtml.MaxWidth in docs/tools/sql-demo). From 1220px the text keeps
+   815px with Consolas (see SqlWidth in docs/samples/CSharp/Articles/Landing.cs). From 1220px the text keeps
    340px and the demo takes the rest; the text grows towards the 416px that keeps both buttons on
    one row only while the demo keeps 885px, room for a monospace font about 9% wider (macOS), and
    past that once the demo reaches 1100px. Below 1220px the hero is centered with the demo under

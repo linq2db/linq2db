@@ -242,6 +242,11 @@
       <Build Solution="*|*" Project="false" />
     </Project>
   </Folder>
+  <Folder Name="/docs/samples/">
+    <Project Path="docs/samples/CSharp/DocsSamples.CSharp.csproj" />
+    <Project Path="docs/samples/FSharp/DocsSamples.FSharp.fsproj" />
+    <Project Path="docs/samples/Generator/DocsSamples.Generator.csproj" />
+  </Folder>
   <Folder Name="/Packaging/">
     <Project Path="NuGet/Access/linq2db.Access.csproj">
       <Build Solution="Testing|*" Project="false" />

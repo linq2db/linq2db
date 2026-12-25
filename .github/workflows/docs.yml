@@ -5,6 +5,9 @@
 #   docs build depends on. The check is decided inside the workflow rather than by a `paths:` filter, so a
 #   PR that does not touch them reports the build as skipped - which satisfies a required check - instead
 #   of leaving it pending. If the detection itself fails, the build runs.
+# - `samples` runs the articles' samples on real databases, the build only generates their SQL. It runs
+#   when a PR touches what it depends on or targets `release`, and for every other event the build runs
+#   for; a deploy needs both.
 # - release published: build the release tag and deploy it, prereleases included, but only when no v* tag
 #   has a higher base version (the `latest` job): the site is one snapshot published with rsync --delete,
 #   so deploying an older line's tree would delete the release-notes pages of every newer version, which
@@ -49,6 +52,7 @@ jobs:
     timeout-minutes: 15
     outputs:
       docs: ${{ steps.diff.outputs.docs }}
+      samples: ${{ steps.diff.outputs.samples }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -58,6 +62,7 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
+          TARGET: ${{ github.base_ref }}
         run: |
           # on its own line, so a failing diff fails this job (and the build then runs) instead of reading as "no docs change"
           files=$(git -c core.quotePath=off diff --name-only --no-renames "$BASE...$HEAD")
@@ -66,6 +71,12 @@ jobs:
             echo "docs=true" >> "$GITHUB_OUTPUT"
           else
             echo "docs=false" >> "$GITHUB_OUTPUT"
+          fi
+          # a library change reaches the databases with the release PR: build.yml already checks the SQL it generates
+          if [ "$TARGET" = "release" ] || grep -qE '^(docs/samples/|docs/source/docfx\.json$|Build/CI/docs-sample-databases\.sh$|Directory\.Packages\.props$|\.github/workflows/docs\.yml$)' <<< "$files"; then
+            echo "samples=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "samples=false" >> "$GITHUB_OUTPUT"
           fi
 
   latest:
@@ -131,11 +142,53 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  samples:
+    name: Run samples
+    needs: [changes, latest]
+    # the conditions of `build`, with its own output of `changes`
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.samples == 'true') && ((github.event_name != 'release' && !inputs.deploy) || needs.latest.outputs.deploy == 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 11.x
+
+      - name: Free disk space
+        run: bash Build/CI/free-disk-space.sh
+
+      # Anonymous pulls hit Docker Hub's rate limit; a failed login (a PR from a fork has no secrets) falls back to them
+      - name: Docker Hub login
+        continue-on-error: true
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: echo "$DOCKERHUB_TOKEN" | docker login --username "$DOCKERHUB_USERNAME" --password-stdin
+
+      - name: Start the databases
+        run: bash Build/CI/docs-sample-databases.sh databases.json
+
+      - name: Build samples
+        run: dotnet build -c Release -p:RunAnalyzersDuringBuild=false -p:EnforceCodeStyleInBuild=false docs/samples/Generator/DocsSamples.Generator.csproj
+
+      - name: Run samples
+        run: dotnet run --no-build -c Release --project docs/samples/Generator/DocsSamples.Generator.csproj -- --live databases.json
+
+      - name: Database logs
+        if: failure()
+        run: |
+          for c in $(docker ps -aq); do
+            docker inspect -f '{{.Name}} {{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}' "$c"
+            docker logs --tail 50 "$c" 2>&1
+          done
+
   deploy:
     name: Deploy to linq2db.github.io
-    needs: build
+    needs: [build, samples]
     # spelled out: `changes` is skipped outside PRs, and the implicit success() would skip this job with it
-    if: ${{ !cancelled() && needs.build.result == 'success' && (github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.deploy)) }}
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.samples.result == 'success' && (github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.deploy)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: docs
