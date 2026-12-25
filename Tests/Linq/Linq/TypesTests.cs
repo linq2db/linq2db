@@ -1330,6 +1330,127 @@ namespace Tests.Linq
 			}
 		}
 
+		// A coalesce is typed by its first operand, an int here, while its value is the fractional second one: the remainder
+		// over it is not one of integers.
+		[ActiveIssue(6790, Configurations = [TestProvName.AllSQLite, TestProvName.AllFirebird, TestProvName.AllAccess], ErrorMessage = "should be{0}1.5m{1}but was",
+			Details = "the remainder of a fractional dividend is computed over integers: SQLite's % casts its operands to INTEGER, Firebird's MOD rounds a fractional argument, and Access's MOD rounds its operands - as on master.")]
+		[ActiveIssue(5994, Configuration = TestProvName.AllYdb, ErrorMessage = "uncompatible coalesce types",
+			Details = "the conversion of the integer to decimal inside the coalesce is dropped, and YQL refuses a coalesce of an Int32 and a Decimal - as on master.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void RemainderOfCoalesceKeepsFraction([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(CoalesceOperandTable.Data);
+
+			var result = tb
+				.Select(x => new
+				{
+					Literal = (x.Nullable ?? 10.5m) % x.Value,
+					Column  = (x.Nullable ?? x.Price) % x.Value,
+					Divisor = 10.00m % (x.Nullable ?? 2.75m),
+				})
+				.Single();
+
+			// Sybase read through AseClient on .NET 11 gives these decimals noise in the last digits, so they are compared within
+			// a tolerance.
+			using (Assert.EnterMultipleScope())
+			{
+				result.Literal.ShouldBe(1.5m, 0.000000001m);
+				result.Column.ShouldBe(1.5m, 0.000000001m);
+				result.Divisor.ShouldBe(1.75m, 0.000000001m);
+
+				tb
+					.Sum(x => (x.Nullable ?? 10.5m) % x.Value)
+					.ShouldBe(1.5m, 0.000000001m);
+
+				tb
+					.Count(x => (x.Nullable ?? 10.5m) % x.Value > 1.25m && (x.Nullable ?? 10.5m) % x.Value < 1.75m)
+					.ShouldBe(1);
+
+				tb
+					.Select(x => new { Coalesced = x.Nullable ?? 10.5m, x.Value })
+					.Distinct()
+					.Select(x => x.Coalesced % x.Value)
+					.Single()
+					.ShouldBe(1.5m, 0.000000001m);
+			}
+		}
+
+		// As RemainderOfCoalesceKeepsFraction, with a parameter as the second operand of the coalesce.
+		[ActiveIssue(6790, Configurations = [TestProvName.AllSQLite, TestProvName.AllFirebird, TestProvName.AllAccess], ErrorMessage = "should be{0}1.5m{1}but was",
+			Details = "the remainder of a fractional dividend is computed over integers: SQLite's % casts its operands to INTEGER, Firebird's MOD rounds a fractional argument, and Access's MOD rounds its operands - as on master.")]
+		[ActiveIssue(5994, Configuration = TestProvName.AllDuckDB, ErrorMessage = "should be{0}1.5m{1}but was",
+			Details = "the conversion of the integer to decimal inside the coalesce is dropped, and DuckDB types the parameter beside it as an integer, so 10.5 is read as 10 - as on master.")]
+		[ActiveIssue(5994, Configuration = TestProvName.AllYdb, ErrorMessage = "uncompatible coalesce types",
+			Details = "the conversion of the integer to decimal inside the coalesce is dropped, and YQL refuses a coalesce of an Int32 and a Decimal - as on master.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void RemainderOfCoalesceWithParameterKeepsFraction([DataSources] string context)
+		{
+			var rate = 10.5m;
+
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(CoalesceOperandTable.Data);
+
+			var result = tb
+				.Select(x => (x.Nullable ?? rate) % x.Value)
+				.Single();
+
+			// Sybase read through AseClient on .NET 11 gives these decimals noise in the last digits, so they are compared within
+			// a tolerance.
+			result.ShouldBe(1.5m, 0.000000001m);
+		}
+
+		// As RemainderOfCoalesceKeepsFraction, for a double and a float.
+		[ActiveIssue(6790, Configurations = [TestProvName.AllSQLite, TestProvName.AllFirebird, TestProvName.AllAccess], ErrorMessage = "should be within{0}1.5d{1}but was",
+			Details = "the remainder of a fractional dividend is computed over integers: SQLite's % casts its operands to INTEGER, Firebird's MOD rounds a fractional argument, and Access's MOD rounds its operands - as on master.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void FloatingRemainderOfCoalesceKeepsFraction([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(CoalesceOperandTable.Data);
+
+			var result = tb
+				.Select(x => new
+				{
+					Double = (x.Nullable ?? 10.5) % x.Value,
+					Single = (x.Nullable ?? 10.5f) % x.Value,
+				})
+				.Single();
+
+			using (Assert.EnterMultipleScope())
+			{
+				result.Double.ShouldBe(1.5, 1e-9);
+				result.Single.ShouldBe(1.5f, 1e-6f);
+			}
+		}
+
+		// A coalesce is typed by its first operand, an int here, while its value is the long second one: the remainder by it
+		// is not an int.
+		// DB2 (#6384) and SQL CE convert a dividend that is not an integer type to a 32-bit int, which 10000000000 overflows, and
+		// Access's MOD works on 32-bit integers, on master too.
+		[ActiveIssue(6790, Configuration = TestProvName.AllSqlServer, ErrorMessage = "Arithmetic overflow error converting expression to data type int",
+			Details = "SQL Server has no floating remainder, and a double dividend is converted to an int, which 10000000000 overflows - as on master.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void RemainderByCoalesceOfLongKeepsItsValue([DataSources(TestProvName.AllNativeAccess, TestProvName.AllDB2, TestProvName.AllSqlCe)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(CoalesceOperandTable.Data);
+
+			var result = tb
+				.Select(x => new
+				{
+					Decimal = 10_000_000_000m % (x.Nullable ?? 7_000_000_000L),
+					Double  = 1e10 % (x.Nullable ?? 7_000_000_000L),
+				})
+				.Single();
+
+			using (Assert.EnterMultipleScope())
+			{
+				result.Decimal.ShouldBe(3_000_000_000m);
+				result.Double.ShouldBe(3e9);
+			}
+		}
+
 		// YQL takes an integer on the left of a Decimal for * only, and arithmetic over two Decimal types only when they are the
 		// same: an integer beside a Decimal column is cast to the column's type.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
@@ -1590,6 +1711,20 @@ namespace Tests.Linq
 			public static readonly LargeFactorTable[] Data =
 			[
 				new LargeFactorTable() { Id = 1, Value = 3, Price = 1_000_000_000m },
+			];
+		}
+
+		[Table]
+		sealed class CoalesceOperandTable
+		{
+			[PrimaryKey]                        public int     Id       { get; set; }
+			[Column]                            public int     Value    { get; set; }
+			[Column]                            public int?    Nullable { get; set; }
+			[Column(Precision = 18, Scale = 2)] public decimal Price    { get; set; }
+
+			public static readonly CoalesceOperandTable[] Data =
+			[
+				new CoalesceOperandTable() { Id = 1, Value = 3, Nullable = null, Price = 10.5m },
 			];
 		}
 

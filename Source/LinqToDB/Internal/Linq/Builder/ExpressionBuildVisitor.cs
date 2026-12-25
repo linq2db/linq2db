@@ -4194,13 +4194,17 @@ namespace LinqToDB.Internal.Linq.Builder
 					// Several databases have no floating remainder, and the remainder of integral values is the same either
 					// way, so a remainder keeps its operands as they are. Computed over integers it is an integer, though:
 					// it is cast to the type it is written in, or a calculation over it goes on in integers. Only operands
-					// that are certainly integers count: an inlined fractional parameter can have a fraction. The provider
-					// gives the scale of a decimal remainder, or leaves it as it is written where it is a decimal anyway.
+					// that are certainly integers count: an inlined fractional parameter can have a fraction, and the type
+					// of a coalesce or a subquery column in SQL can be that of an integer operand while its value is not.
+					// The provider gives the scale of a decimal remainder, or leaves it as it is written where it is a
+					// decimal anyway.
 					var type  = t.UnwrapNullableType();
 					var scale = type == typeof(decimal) ? Builder.GetDecimalRemainderScale(MappingSchema.GetDbDataType(type)) : 0;
 
 					if (type.IsFloatType
 						&& scale != null
+						&& IsIntegerOperand(left)
+						&& IsIntegerOperand(right)
 						&& IsIntegralSql(l, true, out var leftWidth)
 						&& IsIntegralSql(r, true, out var rightWidth)
 						&& Math.Min(leftWidth, rightWidth) <= 8)
@@ -4326,8 +4330,43 @@ namespace LinqToDB.Internal.Linq.Builder
 				case SqlCastExpression cast:
 					return IsIntegerType(cast.ToType.SystemType, certainly, out width);
 
+				// Typed by their first operand, while the value can come from any of them.
+				case SqlCoalesceExpression coalesce:
+					return IsIntegralOperands(coalesce.Expressions, certainly, out width);
+
+				case SqlConditionExpression condition:
+					return IsIntegralOperands([condition.TrueValue, condition.FalseValue], certainly, out width);
+
+				case SqlNullabilityExpression nullability:
+					return IsIntegralSql(nullability.SqlExpression, certainly, out width);
+
 				default:
 					return IsIntegerType(expression.SystemType, certainly, out width);
+			}
+
+			// When certainly set, every operand is an integer and the widest decides the width; otherwise one integer
+			// operand is enough to make the database compute in integers, and the narrowest one decides.
+			static bool IsIntegralOperands(ISqlExpression[] operands, bool certainly, out int width)
+			{
+				var found = false;
+
+				width = 0;
+
+				foreach (var operand in operands)
+				{
+					if (IsIntegralSql(operand, certainly, out var operandWidth))
+					{
+						width = !found ? operandWidth : certainly ? Math.Max(width, operandWidth) : Math.Min(width, operandWidth);
+						found = true;
+					}
+					else if (certainly)
+					{
+						width = 0;
+						return false;
+					}
+				}
+
+				return found;
 			}
 
 			static bool IsIntegerType(Type? type, bool certainly, out int width)
@@ -4383,6 +4422,33 @@ namespace LinqToDB.Internal.Linq.Builder
 				width = 0;
 				return false;
 			}
+		}
+
+		/// <summary>
+		/// The operand <paramref name="expression"/> is an integer in C#: an integer member or calculation, or a literal,
+		/// which <see cref="IsIntegralSql"/> then requires to be whole. Its SQL alone does not tell: a coalesce, a
+		/// condition or a subquery column can be typed by an integer operand while its value is fractional.
+		/// </summary>
+		static bool IsIntegerOperand(Expression expression)
+		{
+			expression = expression.Unwrap();
+
+			if (expression.Type.UnwrapNullableType() is { IsEnum: false, IsIntegerType: true })
+				return true;
+
+			switch (expression)
+			{
+				case ConstantExpression:
+					return true;
+
+				case BinaryExpression { NodeType: ExpressionType.Add or ExpressionType.AddChecked or ExpressionType.Subtract or ExpressionType.SubtractChecked or ExpressionType.Multiply or ExpressionType.MultiplyChecked or ExpressionType.Modulo } binary:
+					return IsIntegerOperand(binary.Left) && IsIntegerOperand(binary.Right);
+
+				case UnaryExpression { NodeType: ExpressionType.Negate or ExpressionType.NegateChecked } unary:
+					return IsIntegerOperand(unary.Operand);
+			}
+
+			return false;
 		}
 
 		static int IntegerSize(Type type)
