@@ -3060,6 +3060,243 @@ namespace Tests.Linq
 		}
 
 		[Test]
+		public void GroupByConstantKeySelectKey([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Child
+				.GroupBy(c => 1)
+				.Select(g => new { g.Key });
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void GroupByConstantKeySelectCapturedKey([DataSources] string context, [Values(1, 2)] int key)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Child
+				.GroupBy(c => key)
+				.Select(g => new { g.Key });
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void GroupByConstantKeySelectAny([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Child
+				.GroupBy(c => 1)
+				.Select(g => new { HasBig = g.Any(c => c.ChildID > 20), HasHuge = g.Any(c => c.ChildID > 9999) });
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void GroupByEmptyKeySelectConstant([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Child
+				.GroupBy(c => new { })
+				.Select(g => new { Value = 5 });
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void GroupByConstantKeyEmptySource([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Child
+				.Where(c => c.ChildID > 9999)
+				.GroupBy(c => 1)
+				.Select(g => new { g.Key });
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void GroupByConstantKeyCountGroups([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var groups = db.Child
+				.GroupBy(c => 1);
+
+			groups
+				.Count()
+				.ShouldBe(1);
+		}
+
+		[Test]
+		public void GroupByConstantKeyInJoin([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var keys = db.Child
+				.GroupBy(c => 1)
+				.Select(g => new { g.Key });
+
+			var query =
+				from p in db.Parent
+				from k in keys
+				select new { p.ParentID, k.Key };
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void GroupByConstantKeySelectRows(
+			[DataSources] string context,
+			[Values] EagerLoadingStrategy strategy,
+			[Values] bool isEmptyKey)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			var query = isEmptyKey
+				? db.Child
+					.GroupBy(c => new { })
+					.Select(g => new { Ids = g.Select(c => c.ChildID).ToList() })
+				: db.Child
+					.GroupBy(c => 1)
+					.Select(g => new { Ids = g.Select(c => c.ChildID).ToList() });
+
+			var group = query
+				.ToList()
+				.ShouldHaveSingleItem();
+
+			group.Ids.ShouldBe(Child.Select(c => c.ChildID), ignoreOrder: true);
+		}
+
+		[Test]
+		public void GroupByConstantKeyAggregateHasNoDistinct([DataSources(false)] string context)
+		{
+			using var db = GetDataConnection(context);
+
+			var query = db.Child
+				.GroupBy(c => 1)
+				.Select(g => new { g.Key, Count = g.Count(), Max = g.Max(c => c.ChildID) });
+
+			AssertQuery(query);
+
+			db.LastQuery!.ShouldContain("SELECT", Exactly.Once());
+			db.LastQuery!.ShouldNotContain("DISTINCT");
+		}
+
+		[Sql.Expression("COUNT(*)", ServerSideOnly = true)]
+		static int CountRows() => throw new ServerSideOnlyException(nameof(CountRows));
+
+		[Sql.Extension("COUNT({expr})", ServerSideOnly = true)]
+		static int CountValues<T>(IEnumerable<T> source, [ExprParameter] Expression<Func<T, int>> expr) => throw new ServerSideOnlyException(nameof(CountValues));
+
+		[Test]
+		public void GroupByConstantKeySelectUndeclaredAggregate([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var row = db.Child
+				.GroupBy(c => 1)
+				.Select(g => new { g.Key, Mapped = CountRows(), Raw = Sql.Expr<int>("COUNT(*)") })
+				.ToList()
+				.ShouldHaveSingleItem();
+
+			row.ShouldSatisfyAllConditions(
+				() => row.Key.ShouldBe(1),
+				() => row.Mapped.ShouldBe(Child.Count()),
+				() => row.Raw.ShouldBe(Child.Count()));
+		}
+
+		[Test]
+		public void GroupByConstantKeySelectUndeclaredAggregateOfRows([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var row = db.Child
+				.GroupBy(c => 1)
+				.Select(g => new { g.Key, Count = CountValues(g, c => c.ChildID) })
+				.ToList()
+				.ShouldHaveSingleItem();
+
+			row.Key.ShouldBe(1);
+			row.Count.ShouldBe(Child.Count());
+		}
+
+		// VAR_POP is declared as a window function. The databases that have it and refuse an ungrouped column next to an aggregate.
+		[Test]
+		public void GroupByConstantKeySelectVariance([IncludeDataSources(true, TestProvName.AllPostgreSQL, TestProvName.AllDuckDB, TestProvName.AllDB2, TestProvName.AllFirebird4Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var variance = db.Child
+				.GroupBy(c => 1)
+				.Select(g => new { Value = g.VarPop(c => c.ChildID) })
+				.ToList()
+				.ShouldHaveSingleItem();
+
+			var average  = Child.Average(c => (decimal)c.ChildID);
+			var expected = Child.Average(c => (c.ChildID - average) * (c.ChildID - average));
+
+			variance.Value.ShouldBe(expected, 0.001m);
+		}
+
+		[Test]
+		public void GroupByCompositeConstantKeySelectKey([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Child
+				.GroupBy(c => new { A = 1 })
+				.Select(g => new { g.Key.A, HasBig = g.Any(c => c.ChildID > 20) });
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void GroupByCompositeConstantKeyEmptySource([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Child
+				.Where(c => c.ChildID > 9999)
+				.GroupBy(c => new { A = 1 })
+				.Select(g => new { g.Key.A, Count = g.Count() });
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void GroupByCompositeConstantKeySelectAny([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Child
+				.GroupBy(c => new { A = 1 })
+				.Select(g => new { HasBig = g.Any(c => c.ChildID > 20) });
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void GroupByCompositeConstantKeySelectRows([DataSources] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			var group = db.Child
+				.GroupBy(c => new { A = 1 })
+				.Select(g => new { g.Key.A, Ids = g.Select(c => c.ChildID).ToList() })
+				.ToList()
+				.ShouldHaveSingleItem();
+
+			group.A.ShouldBe(1);
+			group.Ids.ShouldBe(Child.Select(c => c.ChildID), ignoreOrder: true);
+		}
+
+		[Test]
 		public void GroupByInOuterApply([IncludeDataSources(TestProvName.AllSqlServer2008Plus)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -5668,7 +5905,6 @@ namespace Tests.Linq
 			public int C;
 		}
 
-		[ActiveIssue(6604, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1]{1}but was", Details = "The inner aggregate is dropped and the source rows are counted; measured on every local provider")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6604")]
 		public void AggregateOverRowOfEarlierAggregate([DataSources] string context)
 		{
@@ -5693,7 +5929,6 @@ namespace Tests.Linq
 			actual.ShouldBe(expected);
 		}
 
-		[ActiveIssue(6604, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1]{1}but was", Details = "The inner aggregate is dropped and the source rows are counted; measured on every local provider")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6604")]
 		public void AggregateOverRowOfEarlierAggregateAnonymous([DataSources] string context)
 		{
