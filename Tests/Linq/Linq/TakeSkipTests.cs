@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -2315,7 +2315,10 @@ namespace Tests.Linq
 		[Test, QueryCacheTest]
 		public void ConversionToNullCombinedEagerLoad([DataSources(false, TextComparisonRendersPerRun)] string context, [Values] bool useDbBatch)
 		{
-			using var db    = GetDataContext(context, o => o.UseMappingSchema(CreateConversionToNullSchema()).UseCombinedCommands(true).UseDbBatch(useDbBatch));
+			using var db    = GetDataContext(context, o => o
+				.UseMappingSchema(CreateConversionToNullSchema())
+				.UseCombinedCommands(true)
+				.UseDbBatch(useDbBatch));
 			using var table = db.CreateLocalTable(new ConvertedRow[]
 			{
 				new() { Id = 1, Code = new NullMappedCode("A"), Kind = ConvertedKind.A    },
@@ -2379,12 +2382,14 @@ namespace Tests.Linq
 			{
 				if (shouldReuse)
 				{
-					GetRenderCount().ShouldBe(renders, $"run {run} rendered the cached commands again");
+					GetRenderCount()
+						.ShouldBe(renders, $"run {run} rendered the cached commands again");
 				}
 #if BUGCHECK
 				else
 				{
-					GetRenderCount().ShouldBeGreaterThan(renders, $"run {run} did not render its commands");
+					GetRenderCount()
+						.ShouldBeGreaterThan(renders, $"run {run} did not render its commands");
 				}
 #endif
 			}
