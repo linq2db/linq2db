@@ -539,7 +539,8 @@ namespace LinqToDB.Analyzers.CodeFixes
 						}
 
 						break;
-					case IInvocationOperation call when call.Instance == value:
+					// A member of an extension block gets its receiver as the instance, but it is code outside linq2db.
+					case IInvocationOperation call when call.Instance == value && call.TargetMethod.ContainingType is not { IsExtension: true }:
 						if (MayBeSameObject(call.TargetMethod.ReturnType, linqToDB))
 							pending.Push(call);
 
@@ -801,8 +802,8 @@ namespace LinqToDB.Analyzers.CodeFixes
 		// arm, an element of `new[]`, a tuple or an anonymous object, a value matched by `is var x` / `is { } x`, a query's
 		// `select` or `let`, the result of a lambda whose return type is inferred (also through an async lambda's Task<T>),
 		// an argument or `?.` / extension receiver bound to a parameter typed as a bare type parameter of a generic method
-		// (`Wrap<T>(this T value)`). A parameter of a type built on the type parameter (`IEnumerable<TInner>` of `Join`)
-		// infers the element type, which the provider's type keeps.
+		// (`Wrap<T>(this T value)`) or of an extension block (`extension<T>(T value)`). A parameter of a type built on the
+		// type parameter (`IEnumerable<TInner>` of `Join`) infers the element type, which the provider's type keeps.
 		static bool CapturesType(ExpressionSyntax expression, SemanticModel model, CancellationToken cancellationToken)
 		{
 			return expression.Parent switch
@@ -829,11 +830,15 @@ namespace LinqToDB.Analyzers.CodeFixes
 
 				ArgumentSyntax argument => BindsToBareTypeParameter(argument, model, cancellationToken),
 
-				// A call chained on it that returns another type (GetChainTop stopped here): an extension method whose
-				// receiver is a bare type parameter infers it from the provider's type.
-				MemberAccessExpressionSyntax memberAccess when memberAccess.Expression == expression && memberAccess.Parent is InvocationExpressionSyntax call && call.Expression == memberAccess =>
-					model.GetSymbolInfo(call, cancellationToken).Symbol is IMethodSymbol { ReducedFrom: { } definition }
-					&& IsMethodTypeParameter(definition.Parameters[0].Type),
+				// A member read on it whose type is another one (GetChainTop stopped here): an extension method, or a method
+				// or property of an extension block, whose receiver is a bare type parameter infers it from the provider's type.
+				MemberAccessExpressionSyntax memberAccess when memberAccess.Expression == expression =>
+					model.GetSymbolInfo(memberAccess, cancellationToken).Symbol switch
+					{
+						IMethodSymbol { ReducedFrom: { } definition }                          => IsMethodTypeParameter(definition.Parameters[0].Type),
+						{ ContainingType.OriginalDefinition: { IsExtension: true } extension } => extension.ExtensionParameter?.Type is ITypeParameterSymbol,
+						_                                                                      => false,
+					},
 
 				// t.TableHint("…")?.Call() returning another type: the call is not looked into, so it counts.
 				ConditionalAccessExpressionSyntax conditionalAccess => conditionalAccess.Expression == expression,

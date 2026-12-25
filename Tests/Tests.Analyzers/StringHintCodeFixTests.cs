@@ -1614,6 +1614,119 @@ namespace Tests.Analyzers
 			await VerifyAsync(source, source, SqlServerRestrictedKey);
 		}
 
+		// The receiver of a C# 14 extension block typed as a bare type parameter of the block takes the provider's type as
+		// a classic extension method's does: no restricting rewrite for a method or a property, after `?.` or in the static
+		// form. A block on IEnumerable<T> infers the element type, which the provider's type keeps: the rewrite is offered.
+		[Test]
+		public async Task GenericExtensionBlockReceiverGetsNoRestrictingRewrite()
+		{
+			await VerifyAsync(
+				"""
+				using System.Collections.Generic;
+				using System.Linq;
+
+				using LinqToDB;
+
+				class Row { }
+
+				static class Ext
+				{
+					extension<T>(T value)
+					{
+						public List<T> Box()
+						{
+							return new List<T> { value };
+						}
+
+						public List<T> Boxed => [value];
+					}
+
+					extension<T>(IEnumerable<T> value)
+					{
+						public List<T> Items()
+						{
+							return value.ToList();
+						}
+					}
+				}
+
+				class C
+				{
+					void M(IQueryable<Row> src)
+					{
+						var a = src.[|QueryHint("RECOMPILE")|].Box();
+						a.Add(src);
+
+						var b = src.[|QueryHint("RECOMPILE")|]?.Box();
+						b?.Add(src);
+
+						var d = src.[|QueryHint("RECOMPILE")|].Boxed;
+						d.Add(src);
+
+						var e = Ext.Box(src.[|QueryHint("RECOMPILE")|]);
+						e.Add(src);
+
+						var c = src.[|QueryHint("RECOMPILE")|].Items();
+					}
+				}
+				""",
+				"""
+				using System.Collections.Generic;
+				using System.Linq;
+
+				using LinqToDB;
+				using LinqToDB.DataProvider.SqlServer;
+
+				class Row { }
+
+				static class Ext
+				{
+					extension<T>(T value)
+					{
+						public List<T> Box()
+						{
+							return new List<T> { value };
+						}
+
+						public List<T> Boxed => [value];
+					}
+
+					extension<T>(IEnumerable<T> value)
+					{
+						public List<T> Items()
+						{
+							return value.ToList();
+						}
+					}
+				}
+
+				class C
+				{
+					void M(IQueryable<Row> src)
+					{
+						var a = src.[|QueryHint("RECOMPILE")|].Box();
+						a.Add(src);
+
+						var b = src.[|QueryHint("RECOMPILE")|]?.Box();
+						b?.Add(src);
+
+						var d = src.[|QueryHint("RECOMPILE")|].Boxed;
+						d.Add(src);
+
+						var e = Ext.Box(src.[|QueryHint("RECOMPILE")|]);
+						e.Add(src);
+
+						var c = src.AsSqlServer().OptionRecompile().Items();
+					}
+				}
+				""",
+				SqlServerRestrictedKey,
+				static test =>
+				{
+					test.FixedState.MarkupHandling = MarkupMode.Allow;
+				});
+		}
+
 		// Join's inner sequence infers the element type from IEnumerable<T>, which the provider's type keeps: the rewrite is
 		// offered. A table returned from SelectMany's collection selector goes on as a lambda's result, which the check does
 		// not follow, so it gets no restricting rewrite.
@@ -3593,6 +3706,48 @@ namespace Tests.Analyzers
 								return s;
 							}
 						}
+					}
+				}
+				""";
+
+			await VerifyAsync(source, source, SqlServerRestrictedKey);
+		}
+
+		// A member of a C# 14 extension block is the user's code, as a classic extension method is, although its receiver is
+		// the call's instance: what it does with the table is not known, called on the hint, on a local or in the static form.
+		[TestCase("var r = t.[|TableHint(\"NOLOCK\")|].Renamed();")]
+		[TestCase("var q = t.[|TableHint(\"NOLOCK\")|]; var r = q.Renamed();")]
+		[TestCase("var r = t.[|TableHint(\"NOLOCK\")|]?.Renamed();")]
+		[TestCase("var r = E.Renamed(t.[|TableHint(\"NOLOCK\")|]);")]
+		[TestCase("var n = t.[|TableHint(\"NOLOCK\")|].RenamedCount;")]
+		public async Task TableHintPassedToAnExtensionBlockMember(string statements)
+		{
+			var source = $$"""
+				using System.Collections.Generic;
+				using System.Linq;
+
+				using LinqToDB;
+
+				class Row { }
+
+				static class E
+				{
+					extension(ITable<Row> x)
+					{
+						public List<Row> Renamed()
+						{
+							return x.TableName("Pa2").ToList();
+						}
+
+						public int RenamedCount => x.TableName("Pa2").Count();
+					}
+				}
+
+				class C
+				{
+					void M(ITable<Row> t)
+					{
+						{{statements}}
 					}
 				}
 				""";
