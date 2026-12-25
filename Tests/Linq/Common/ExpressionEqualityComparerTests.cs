@@ -214,5 +214,52 @@ namespace Tests.Common
 			ExpressionEqualityComparer.Instance.Equals(first, second)
 				.ShouldBeTrue();
 		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6575")]
+		public void ChangeTypeOverASharedOperandUsesTheInnermostBinding([Values] bool sameLocal, [Values] bool sameNode)
+		{
+			var local  = Expression.Variable(typeof(int), "x");
+			var other  = Expression.Variable(typeof(int), "y");
+			var shared = new ChangeTypeExpression(local, typeof(long));
+			var first  = Expression.Block([local], shared);
+			var second = Expression.Block(
+				[sameLocal ? local : other],
+				sameNode ? shared : new ChangeTypeExpression(local, typeof(long)));
+
+			ExpressionEqualityComparer.Instance.Equals(first, second)
+				.ShouldBe(sameLocal);
+			ExpressionEqualityComparer.Instance.Equals(second, first)
+				.ShouldBe(sameLocal);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6575")]
+		public void SharedNodeUnderTheSameDeclarationsIsNotCompared()
+		{
+			var parameter = Expression.Parameter(typeof(int), "x");
+			var shared    = new CountingExpression();
+			var first     = Expression.Lambda<Func<int, int>>(Expression.Add(parameter, shared), parameter);
+			var second    = Expression.Lambda<Func<int, int>>(Expression.Add(parameter, shared), parameter);
+
+			ExpressionEqualityComparer.Instance.Equals(first, second)
+				.ShouldBeTrue();
+			shared.Comparisons
+				.ShouldBe(0);
+		}
+
+		sealed class CountingExpression : Expression
+		{
+			public int Comparisons { get; private set; }
+
+			public override ExpressionType NodeType => ExpressionType.Extension;
+			public override Type           Type     => typeof(int);
+
+			public override bool Equals(object? obj)
+			{
+				Comparisons++;
+				return ReferenceEquals(this, obj);
+			}
+
+			public override int GetHashCode() => 0;
+		}
 	}
 }

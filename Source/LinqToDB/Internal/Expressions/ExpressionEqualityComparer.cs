@@ -403,6 +403,7 @@ namespace LinqToDB.Internal.Expressions
 		readonly struct ExpressionComparer(EqualsToVisitor.ParameterBindings bindings)
 		{
 			// A shared subtree can read different declarations on the two sides of a scope.
+			// An Extension node is still compared by its own Equals, which does not see the bindings.
 			bool CanSkip(object? a, object? b) => ReferenceEquals(a, b) && (a == null || bindings.Count == 0 || bindings.AreIdentical);
 
 			public bool Compare(Expression? a, Expression? b)
@@ -485,7 +486,9 @@ namespace LinqToDB.Internal.Expressions
 					ExpressionType.MemberInit => CompareMemberInit((MemberInitExpression)a, (MemberInitExpression)b),
 					ExpressionType.ListInit => CompareListInit((ListInitExpression)a, (ListInitExpression)b),
 					ExpressionType.Extension => CompareExtension(a, b),
-					ChangeTypeExpression.ChangeTypeType => a.Equals(b),
+					// The hash code uses the operand's reference, so equal nodes must share the operand and bind it alike.
+					ChangeTypeExpression.ChangeTypeType => a.Equals(b)
+						&& Compare(((ChangeTypeExpression)a).Expression, ((ChangeTypeExpression)b).Expression),
 					ExpressionType.Block => CompareBlock((BlockExpression)a, (BlockExpression)b),
 					ExpressionType.Throw => CompareUnary((UnaryExpression)a, (UnaryExpression)b),
 					ExpressionType.Index => CompareIndex((IndexExpression)a, (IndexExpression)b),
@@ -515,8 +518,6 @@ namespace LinqToDB.Internal.Expressions
 
 				for (var i = 0; i < a.Cases.Count; i++)
 				{
-					if (!Compare(a.Cases[i].Body, b.Cases[i].Body))
-						return false;
 					if (!Compare(a.Cases[i].Body, b.Cases[i].Body))
 						return false;
 					if (!CompareExpressionList(a.Cases[i].TestValues, b.Cases[i].TestValues))
