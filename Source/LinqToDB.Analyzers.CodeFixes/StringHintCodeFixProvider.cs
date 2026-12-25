@@ -680,10 +680,11 @@ namespace LinqToDB.Analyzers.CodeFixes
 			{
 				// A Queryable operator builds its result through the provider of its first sequence: CreateQuery() makes a new
 				// query and Execute() runs it. For a value made from a linq2db table that provider is linq2db's (or the
-				// runtime's EnumerableQuery), and neither returns a table. Only AsQueryable() returns the sequence itself. A
-				// later sequence (Concat()'s second) goes to the first one's provider, which may be anyone's.
-				if (parameter.Ordinal == 0
-					&& SymbolEqualityComparer.Default.Equals(definition.ContainingType.OriginalDefinition, operators[1])
+				// runtime's EnumerableQuery), and neither returns a table. A later sequence (Concat()'s second, Join()'s
+				// inner) reaches that provider only as its Expression: for a value made from a linq2db table that is a call
+				// tree over the receiver's expression, which never holds the value itself. Only AsQueryable() returns the
+				// sequence.
+				if (SymbolEqualityComparer.Default.Equals(definition.ContainingType.OriginalDefinition, operators[1])
 					&& !string.Equals(definition.Name, AsQueryableName, StringComparison.Ordinal))
 					return false;
 
@@ -1013,10 +1014,7 @@ namespace LinqToDB.Analyzers.CodeFixes
 			if (TakesReference(identifier))
 				return true;
 
-			SyntaxNode node = identifier;
-
-			while (node.Parent is ParenthesizedExpressionSyntax)
-				node = node.Parent;
+			var node = GetVariableUse(identifier);
 
 			switch (node.Parent)
 			{
@@ -1040,15 +1038,23 @@ namespace LinqToDB.Analyzers.CodeFixes
 		}
 
 		// Whether a reference to the variable is taken here, through which another name reads or writes it: `ref t`,
-		// `__makeref(t)` or `&t`, also of the variable in parentheses (`ref (t)`).
+		// `__makeref(t)` or `&t`, also of the variable in parentheses or after `!` (`ref (t)`, `ref t!`).
 		static bool TakesReference(ExpressionSyntax identifier)
+		{
+			var node = GetVariableUse(identifier);
+
+			return node.Parent is RefExpressionSyntax or MakeRefExpressionSyntax or PrefixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.AddressOfExpression };
+		}
+
+		// The variable with the parentheses and null-forgiving `!` around it, which leave it the same variable.
+		static SyntaxNode GetVariableUse(ExpressionSyntax identifier)
 		{
 			SyntaxNode node = identifier;
 
-			while (node.Parent is ParenthesizedExpressionSyntax)
+			while (node.Parent is ParenthesizedExpressionSyntax or PostfixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.SuppressNullableWarningExpression })
 				node = node.Parent;
 
-			return node.Parent is RefExpressionSyntax or MakeRefExpressionSyntax or PrefixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.AddressOfExpression };
+			return node;
 		}
 
 		static bool ContainsAnonymousType(ITypeSymbol type)

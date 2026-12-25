@@ -1987,13 +1987,18 @@ namespace Tests.Analyzers
 				SqlServerRestrictedKey);
 		}
 
-		// A reference to the var local (`ref`, `__makeref`, a pointer, also of the local in parentheses) is typed by the
-		// local's type: the local keeps the query type. (A table so aliased gets no restricting rewrite at all.)
+		// A reference to the var local (`ref`, `__makeref`, a pointer, also of the local in parentheses or after `!`) is
+		// typed by the local's type: the local keeps the query type. (A table so aliased gets no restricting rewrite at all.)
 		[TestCase("ref var y = ref (q); y = source;")]
 		[TestCase("var tr = __makeref(q); var r = __refvalue(tr, IQueryable<Row>);")]
 		[TestCase("var tr = __makeref((q)); var r = __refvalue(tr, IQueryable<Row>);")]
 		[TestCase("IQueryable<Row>* p = &q;")]
 		[TestCase("IQueryable<Row>* p = &(q);")]
+		[TestCase("ref var y = ref q!; y = source;")]
+		[TestCase("var tr = __makeref(q!); var r = __refvalue(tr, IQueryable<Row>);")]
+		[TestCase("F(ref q!); static void F(ref IQueryable<Row> x) { }")]
+		[TestCase("G(out q!); static void G(out IQueryable<Row> x) { x = null!; }")]
+		[TestCase("(q!, var n) = (source, 1);")]
 		public async Task VarLocalWhoseReferenceIsTakenKeepsTheQueryType(string statements)
 		{
 			static string Source(string declaration, string statements)
@@ -3667,6 +3672,8 @@ namespace Tests.Analyzers
 		[TestCase("switch (1) { default: t = t.TableName(\"Pa2\"); break; case 1 when (t = t.[|TableHint(\"NOLOCK\")|]).ToString() == \"\": break; }")]
 		[TestCase("try { try { throw new System.Exception(); } finally { t = t.TableName(\"Pa2\"); } } catch when ((t = t.[|TableHint(\"NOLOCK\")|]).ToString() != \"\") { }")]
 		[TestCase("var f = t != null; ref var y = ref f ? ref ((t)) : ref (t); t = t.[|TableHint(\"NOLOCK\")|]; var r = y.TableName(\"Pa2\");")]
+		[TestCase("ref var y = ref t!; t = t.[|TableHint(\"NOLOCK\")|]; var r = y.TableName(\"Pa2\");")]
+		[TestCase("ref var y = ref (t!); t = t.[|TableHint(\"NOLOCK\")|]; var r = y.TableName(\"Pa2\");")]
 		[TestCase("System.Func<ITable<Row>, int> f = x => 0; var n = f(t.[|TableHint(\"NOLOCK\")|]);")]
 		[TestCase("System.Func<ITable<Row>> f = () => t.[|TableHint(\"NOLOCK\")|];")]
 		[TestCase("var n = LinqToDB.Data.LegacyMergeExtensions.Merge(t.[|TableHint(\"NOLOCK\")|], t, x => true, \"Pa2\");")]
@@ -3700,9 +3707,9 @@ namespace Tests.Analyzers
 		[TestCase("object o = t.[|TableHint(\"NOLOCK\")|]; var r = ((ITable<Row>)Enumerable.Repeat(o, 1).ToList()[0]).TableName(\"Pa2\");")]
 		[TestCase("ITable<Row> q = t; var tr = __makeref(q); q = t.[|TableHint(\"NOLOCK\")|]; var r = __refvalue(tr, ITable<Row>).TableName(\"Pa2\");")]
 		[TestCase("ITable<Row> q = t; var tr = __makeref((q)); q = t.[|TableHint(\"NOLOCK\")|]; var r = __refvalue(tr, ITable<Row>).TableName(\"Pa2\");")]
-		// A query operator builds its result through the provider of its first sequence. The table as another sequence
-		// goes to that provider, which may be anyone's: the result is followed.
-		[TestCase("var q = System.Array.Empty<Row>().AsQueryable().Concat(t.[|TableHint(\"NOLOCK\")|]); var r = ((ITable<Row>)q).TableName(\"Pa2\");")]
+		[TestCase("ITable<Row> q = t; var tr = __makeref(q!); q = t.[|TableHint(\"NOLOCK\")|]; var r = __refvalue(tr, ITable<Row>).TableName(\"Pa2\");")]
+		// A linq2db class that is no sequence can still hand the table back: MergeDefinition keeps the source it is given.
+		[TestCase("var d = new MergeDefinition<Row, Row>(t).AddSource(t.[|TableHint(\"NOLOCK\")|]); var r = ((ITable<Row>)d.QueryableSource!).TableName(\"Pa2\");")]
 		// Enumerable.Concat returns the other sequence itself when one side is an empty array (.NET 10): a cast back
 		// to a table then sees the hinted table.
 		[TestCase("IEnumerable<Row> q = t.[|TableHint(\"NOLOCK\")|]; var r = ((ITable<Row>)q.Concat(Enumerable.Empty<Row>())).TableName(\"Pa2\");")]
@@ -3782,6 +3789,10 @@ namespace Tests.Analyzers
 		[TestCase("object o = from x in t.[|TableHint(\"NOLOCK\")|] select x; System.Console.WriteLine(o);", "object o = from x in t.AsSqlServer().WithNoLock() select x; System.Console.WriteLine(o);")]
 		[TestCase("var q = t.[|TableHint(\"NOLOCK\")|]; System.Console.WriteLine(q.OrderBy(x => x.GetHashCode()));", "var q = t.AsSqlServer().WithNoLock(); System.Console.WriteLine(q.OrderBy(x => x.GetHashCode()));")]
 		[TestCase("var a = new[] { t.[|TableHint(\"NOLOCK\")|].Take(1) };", "var a = new[] { t.AsSqlServer().WithNoLock().Take(1) };")]
+		[TestCase("var a = new[] { t.[|TableHint(\"NOLOCK\")|].Where(x => x != null) };", "var a = new[] { t.AsSqlServer().WithNoLock().Where(x => x != null) };")]
+		// As a later sequence the table reaches the first one's provider only as its Expression, which never holds it.
+		[TestCase("F(u.Concat(t.[|TableHint(\"NOLOCK\")|])); static void F(IQueryable<Row> q) { }", "F(u.Concat(t.AsSqlServer().WithNoLock())); static void F(IQueryable<Row> q) { }")]
+		[TestCase("var r = from a in u join b in t.[|TableHint(\"NOLOCK\")|] on a equals b select a; F(r); static void F(IQueryable<Row> q) { }", "var r = from a in u join b in t.AsSqlServer().WithNoLock() on a equals b select a; F(r); static void F(IQueryable<Row> q) { }")]
 		[TestCase("System.Func<IQueryable<Row>> f = () => t.[|TableHint(\"NOLOCK\")|].Where(x => x != null);", "System.Func<IQueryable<Row>> f = () => t.AsSqlServer().WithNoLock().Where(x => x != null);")]
 		[TestCase("var q = from x in t.[|TableHint(\"NOLOCK\")|] where x != null select x; F(q); static void F(IQueryable<Row> q) { }", "var q = from x in t.AsSqlServer().WithNoLock() where x != null select x; F(q); static void F(IQueryable<Row> q) { }")]
 		[TestCase("F(t); static T F<T>(ITable<T> t) where T : class { return t.[|TableHint(\"NOLOCK\")|].First(); }", "F(t); static T F<T>(ITable<T> t) where T : class { return t.AsSqlServer().WithNoLock().First(); }")]
