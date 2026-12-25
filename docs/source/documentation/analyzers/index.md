@@ -15,6 +15,7 @@ Since 6.6.0 the package needs Roslyn 5.0 or later (.NET SDK 10.0.100+, Visual St
 | [L2DB1002](L2DB1002.md) | Duration comparison against a value the declared unit cannot represent | Info | [6.5.0](../release-notes/6.5.0.md) |
 | [L2DB1003](L2DB1003.md) | Declare a server-side-only stub, or implement it | Info | [6.5.0](../release-notes/6.5.0.md) |
 | [L2DB1004](L2DB1004.md) | A server-side-only stub should throw `ServerSideOnlyException` | Info | [6.5.0](../release-notes/6.5.0.md) |
+| [L2DB1005](L2DB1005.md) | String hint has a typed equivalent | Info | 6.7.0 |
 
 ## Configuration
 
