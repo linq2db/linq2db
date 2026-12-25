@@ -1614,9 +1614,9 @@ namespace Tests.Analyzers
 			await VerifyAsync(source, source, SqlServerRestrictedKey);
 		}
 
-		// Join's inner sequence and SelectMany's collection selector infer the element type from IEnumerable<T>, which the
-		// provider's type keeps: the rewrite is offered. The selector is a delegate here: in Queryable.SelectMany's expression
-		// tree a table helper is not offered (ProviderBoundHelperInAnExpressionTreeIsNotOffered).
+		// Join's inner sequence infers the element type from IEnumerable<T>, which the provider's type keeps: the rewrite is
+		// offered. A table returned from SelectMany's collection selector goes on as a lambda's result, which the check does
+		// not follow, so it gets no restricting rewrite.
 		[Test]
 		public async Task LinqOperatorArgumentsAreRewritten()
 		{
@@ -1652,14 +1652,16 @@ namespace Tests.Analyzers
 					void M(IQueryable<Row> src, IEnumerable<Row> list, ITable<Row> t)
 					{
 						var j = src.Join(t.AsSqlServer().WithNoLock(), a => a.Id, b => b.Id, (a, b) => a);
-						var s = list.SelectMany(a => t.AsSqlServer().WithReadPast(), (a, b) => b);
+						var s = list.SelectMany(a => t.[|TableHint("READPAST")|], (a, b) => b);
 					}
 				}
 				""",
 				SqlServerRestrictedKey,
 				static test =>
 				{
-					test.NumberOfIncrementalIterations = 2;
+					test.NumberOfIncrementalIterations = 1;
+					test.FixedState.MarkupHandling     = MarkupMode.Allow;
+					test.NumberOfFixAllIterations      = 1;
 				});
 		}
 
@@ -3418,12 +3420,12 @@ namespace Tests.Analyzers
 		[TestCase("var q = t; while (q != null) { q = q.TableName(\"Pa2\"); q = q.[|TableHint(\"NOLOCK\")|]; }")]
 		[TestCase("System.Func<ITable<Row>> f = () => t.TableName(\"Pa2\"); t = t.[|TableHint(\"NOLOCK\")|]; f();")]
 		[TestCase("t = t.TableName(\"Pa2\"); F(); return; void F() { t = t.[|TableHint(\"NOLOCK\")|]; }")]
-		[TestCase("again: t = t.TableName(\"Pa2\"); t = t.[|TableHint(\"NOLOCK\")|]; if (t != null) goto again;")]
+		[TestCase("var i = 0; again: t = t.TableName(\"Pa2\"); t = t.[|TableHint(\"NOLOCK\")|]; if (i++ < 1) goto again;")]
 		[TestCase("ITable<Row>? q = t.[|TableHint(\"NOLOCK\")|]; var r = q?.LoadWithAsTable(x => x)?.TableName(\"Pa2\").ToList();")]
 		[TestCase("var r = t.[|TableHint(\"NOLOCK\")|].LoadWithAsTable(x => x).TableName(\"Pa2\");")]
 		[TestCase("foreach (var n in new[] { \"A\", \"B\" }) { t = t.TableName(n); t = t.[|TableHint(\"NOLOCK\")|]; }")]
 		[TestCase("foreach (var (n, f) in new[] { (\"A\", true) }) { t = t.TableName(n); if (f) t = t.[|TableHint(\"NOLOCK\")|]; }")]
-		[TestCase("do { t = t.TableName(\"Pa2\"); t = t.[|TableHint(\"NOLOCK\")|]; } while (t != null);")]
+		[TestCase("var i = 0; do { t = t.TableName(\"Pa2\"); t = t.[|TableHint(\"NOLOCK\")|]; } while (i++ < 1);")]
 		[TestCase("var r = from x in t from y in t.TableName(\"Pa2\") select x; t = t.[|TableHint(\"NOLOCK\")|];")]
 		[TestCase("var q = t.[|TableHint(\"NOLOCK\")|]; ITable<Row> x = q; var r = x.TableName(\"Pa2\"); x = q;")]
 		[TestCase("var q = t.[|TableHint(\"NOLOCK\")|]; var p = q; ITable<Row> x = t; F(); x = x.TableName(\"Pa2\"); x = q; void F() { x = p; }")]
@@ -3443,6 +3445,27 @@ namespace Tests.Analyzers
 		[TestCase("var q = LinqToDB.DataProvider.SqlServer.SqlServerSpecificExtensions.AsSqlServer(t.[|TableHint(\"NOLOCK\")|]); var r = q.TableName(\"Pa2\");")]
 		[TestCase("ref var y = ref t; y = t.[|TableHint(\"NOLOCK\")|]; var r = t.TableName(\"Pa2\");")]
 		[TestCase("dynamic d = t.[|TableHint(\"NOLOCK\")|]; var r = LinqExtensions.TableName(d, \"Pa2\");")]
+		// Under a type without the rename helpers the value still counts wherever it goes on: an element, a tuple, `?:`,
+		// `??`, a lambda or local function, `yield`, a call that may return it (AsQueryable(), Sql.AsNotNull()), `__makeref`.
+		[TestCase("IQueryable<Row>[] a = { t.[|TableHint(\"NOLOCK\")|] }; var r = ((ITable<Row>)a[0]).TableName(\"Pa2\");")]
+		[TestCase("IQueryable<Row>[] a = { t.[|TableHint(\"NOLOCK\")|] }; if (a[0] is ITable<Row> x) { var r = x.TableName(\"Pa2\"); }")]
+		[TestCase("object[] a = [t.[|TableHint(\"NOLOCK\")|]]; var r = ((ITable<Row>)a[0]).TableName(\"Pa2\");")]
+		[TestCase("var l = new System.Collections.Generic.List<object>(); l.Add(t.[|TableHint(\"NOLOCK\")|]); var r = ((ITable<Row>)l[0]).TableName(\"Pa2\");")]
+		[TestCase("var d = new System.Collections.Generic.Dictionary<int, object> { { 1, t.[|TableHint(\"NOLOCK\")|] } }; var r = ((ITable<Row>)d[1]).TableName(\"Pa2\");")]
+		[TestCase("System.Func<object> f = () => t.[|TableHint(\"NOLOCK\")|]; var r = ((ITable<Row>)f()).TableName(\"Pa2\");")]
+		[TestCase("var r = F(t.[|TableHint(\"NOLOCK\")|]); ITable<Row> F(IQueryable<Row> q) { return ((ITable<Row>)q).TableName(\"Pa2\"); }")]
+		[TestCase("System.Func<IQueryable<Row>, ITable<Row>> f = q => ((ITable<Row>)q).TableName(\"Pa2\"); var r = f(t.[|TableHint(\"NOLOCK\")|]);")]
+		[TestCase("var r = ((ITable<Row>)G().First()).TableName(\"Pa2\"); System.Collections.Generic.IEnumerable<object> G() { yield return t.[|TableHint(\"NOLOCK\")|]; }")]
+		[TestCase("IQueryable<Row> q = t.[|TableHint(\"NOLOCK\")|]; var b = new[] { q }; var r = ((ITable<Row>)b[0]).TableName(\"Pa2\");")]
+		[TestCase("IQueryable<Row> q = t.[|TableHint(\"NOLOCK\")|]; var b = (q, 1); var r = ((ITable<Row>)b.q).TableName(\"Pa2\");")]
+		[TestCase("IQueryable<Row> q = t.[|TableHint(\"NOLOCK\")|]; System.Collections.Generic.List<IQueryable<Row>> l = [q]; var r = ((ITable<Row>)l[0]).TableName(\"Pa2\");")]
+		[TestCase("IQueryable<Row> q = t.[|TableHint(\"NOLOCK\")|]; var f = q != null; var r = ((ITable<Row>)(f ? q : t)).TableName(\"Pa2\");")]
+		[TestCase("IQueryable<Row> q = t.[|TableHint(\"NOLOCK\")|]; var r = ((ITable<Row>)(q ?? t)).TableName(\"Pa2\");")]
+		[TestCase("IQueryable<Row> q = t.[|TableHint(\"NOLOCK\")|]; var r = ((ITable<Row>)q.AsQueryable()).TableName(\"Pa2\");")]
+		[TestCase("System.Collections.Generic.IEnumerable<Row> q = t.[|TableHint(\"NOLOCK\")|]; var r = ((ITable<Row>)q.AsEnumerable()).TableName(\"Pa2\");")]
+		[TestCase("IQueryable<Row> q = t.[|TableHint(\"NOLOCK\")|]; var r = ((ITable<Row>)Sql.AsNotNull(q)).TableName(\"Pa2\");")]
+		[TestCase("object o = t.[|TableHint(\"NOLOCK\")|]; var r = ((ITable<Row>)new object[0].Append(o).First()).TableName(\"Pa2\");")]
+		[TestCase("ITable<Row> q = t; var tr = __makeref(q); q = t.[|TableHint(\"NOLOCK\")|]; var r = __refvalue(tr, ITable<Row>).TableName(\"Pa2\");")]
 		public async Task TableHintFollowedByATableRenameGetsNoRestrictingRewrite(string statements)
 		{
 			var source = $$"""
@@ -3483,6 +3506,9 @@ namespace Tests.Analyzers
 		[TestCase("foreach (var x in t.[|TableHint(\"NOLOCK\")|]) { }", "foreach (var x in t.AsSqlServer().WithNoLock()) { }")]
 		[TestCase("t.[|TableHint(\"NOLOCK\")|];", "t.AsSqlServer().WithNoLock();")]
 		[TestCase("ITable<Row>? q = t.[|TableHint(\"NOLOCK\")|]; var r = q?.LoadWithAsTable(x => x)?.Where(x => x != null).ToList();", "ITable<Row>? q = t.AsSqlServer().WithNoLock(); var r = q?.LoadWithAsTable(x => x)?.Where(x => x != null).ToList();")]
+		[TestCase("System.Console.WriteLine(t.[|TableHint(\"NOLOCK\")|].ToString());", "System.Console.WriteLine(t.AsSqlServer().WithNoLock().ToString());")]
+		[TestCase("System.Console.WriteLine(t.[|TableHint(\"NOLOCK\")|].GetHashCode());", "System.Console.WriteLine(t.AsSqlServer().WithNoLock().GetHashCode());")]
+		[TestCase("System.Console.WriteLine(t.[|TableHint(\"NOLOCK\")|].GetType());", "System.Console.WriteLine(t.AsSqlServer().WithNoLock().GetType());")]
 		public async Task TableHelpersThatDoNotGetTheHintedTableKeepTheRewrite(string statements, string fixedStatements)
 		{
 			static string Source(string body)

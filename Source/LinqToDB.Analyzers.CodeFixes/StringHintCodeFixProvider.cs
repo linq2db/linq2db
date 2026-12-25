@@ -458,11 +458,14 @@ namespace LinqToDB.Analyzers.CodeFixes
 		// - an implicit conversion and `?.` pass the value on; an explicit conversion that is not an implicit one written
 		//   out (a cast to ITableMutable<T>, a cast back from IQueryable<T>) and a pattern count as a rename;
 		// - a local or a by-value parameter it is stored in is followed to each of its reads (FollowVariable);
-		// - where its type has no rename helper (IQueryable<T>, IEnumerable<T>, object) the value ends: to rename it, code
-		//   would have to cast it back to a table, which this member is checked for and other code is assumed not to do;
-		// - as a table it ends where it is discarded, enumerated, or has an instance method called that does not return
-		//   a table, and it goes on through a method of linq2db that returns a table (another hint, AsSqlServer()). A rename
-		//   helper, any other method that gets it as a table, and every other use count as a rename.
+		// - an argument of linq2db or of a System.Linq query operator: it ends where the call only reads it (Where, Join,
+		//   ToList()) and goes on as the call's result where that may be the same object (another hint, AsSqlServer(),
+		//   AsQueryable(), Sql.AsNotNull()); see HandsBack;
+		// - it ends where it is discarded, enumerated, or has an instance method called whose result cannot be it
+		//   (ToString()).
+		// Every other use counts as a rename, under any type: an object or IQueryable<T> can be cast back to a table, so
+		// a value that goes on into an array, a tuple, `?:`, a return, a lambda or code outside linq2db holds the rewrite
+		// back. linq2db itself never casts a query it is given back to a table.
 		static bool ReachesTableMutation(InvocationExpressionSyntax hint, SemanticModel model, CancellationToken cancellationToken)
 		{
 			if (model.GetOperation(hint, cancellationToken) is not { } start)
@@ -517,21 +520,21 @@ namespace LinqToDB.Analyzers.CodeFixes
 						continue;
 				}
 
-				if (!CanBeRenamed(value.Type))
-					continue;
-
 				switch (value.Parent)
 				{
-					case IArgumentOperation { Parameter.RefKind: RefKind.None, Parent: IInvocationOperation call }:
-						if (linqToDB is null || !SymbolEqualityComparer.Default.Equals(call.TargetMethod.ContainingAssembly, linqToDB) || RenamesTable(call.TargetMethod))
-							return true;
-
-						if (CanBeRenamed(call.Type))
-							pending.Push(call);
+					case IArgumentOperation { Parameter: { RefKind: RefKind.None } parameter, Parent: IInvocationOperation call }:
+						switch (HandsBack(call.TargetMethod, parameter, linqToDB))
+						{
+							case null:
+								return true;
+							case true:
+								pending.Push(call);
+								break;
+						}
 
 						break;
 					case IInvocationOperation call when call.Instance == value:
-						if (CanBeRenamed(call.Type))
+						if (MayBeSameObject(call.TargetMethod.ReturnType, linqToDB))
 							pending.Push(call);
 
 						break;
@@ -548,7 +551,7 @@ namespace LinqToDB.Analyzers.CodeFixes
 			// Queues the reads of a local or a by-value parameter the value is stored in, from the whole member that
 			// declares it, in any order, except those that run before the hint (RunsBefore). It cannot be followed (false)
 			// when a reference can outlive the store or alias it: a `ref` local, a `ref`, `out` or `in` parameter or
-			// argument, a primary constructor's parameter (it lives as long as the object, also in other files), or a
+			// argument, `__makeref`, a primary constructor's parameter (it lives as long as the object, also in other files), or a
 			// member declared outside the file being fixed.
 			bool FollowVariable(ISymbol? variable)
 			{
@@ -580,7 +583,7 @@ namespace LinqToDB.Analyzers.CodeFixes
 							|| !SymbolEqualityComparer.Default.Equals(GetVariable(read), variable))
 							continue;
 
-						if (identifier.Parent is RefExpressionSyntax || read.Parent is IArgumentOperation { Parameter.RefKind: not RefKind.None })
+						if (identifier.Parent is RefExpressionSyntax or MakeRefExpressionSyntax || read.Parent is IArgumentOperation { Parameter.RefKind: not RefKind.None })
 							return false;
 
 						// A write stores another value; a read that runs before the hint cannot see this one.
@@ -619,11 +622,39 @@ namespace LinqToDB.Analyzers.CodeFixes
 			return null;
 		}
 
-		// A type through which a rename helper can be called without a cast: ITable<T> or a type that implements it, a type
-		// parameter, `dynamic`, or no type known.
-		static bool CanBeRenamed(ITypeSymbol? type)
+		// Whether a call's result can be the object passed to it, or the one it is called on: any type but a value type or a
+		// class from outside linq2db other than object (string, List<T>).
+		static bool MayBeSameObject(ITypeSymbol type, IAssemblySymbol? linqToDB)
 		{
-			return type is null or ITypeParameterSymbol or IDynamicTypeSymbol || IsTable(type) || type.AllInterfaces.Any(IsTable);
+			if (type.IsValueType)
+				return false;
+
+			return type.TypeKind != TypeKind.Class || type.SpecialType == SpecialType.System_Object || SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, linqToDB);
+		}
+
+		// What a call does with a value passed to it (null: it may keep it or rename it; true: it may return it; false: it
+		// only reads it). A method of linq2db may return the object it gets wherever its result type allows that (an
+		// interface, object, a class of linq2db): AsQueryable(), IgnoreFilters() and Sql.AsNotNull() can; only a value
+		// type or another class rules it out. A System.Linq query operator reads a sequence it gets, except
+		// AsQueryable(), AsEnumerable(), Cast() and OfType(), which may return it; one that takes an element (Append(),
+		// Contains()) may keep it. Any other code may keep it.
+		static bool? HandsBack(IMethodSymbol method, IParameterSymbol parameter, IAssemblySymbol? linqToDB)
+		{
+			var definition = method.ReducedFrom ?? method;
+
+			if (linqToDB is not null && SymbolEqualityComparer.Default.Equals(definition.ContainingAssembly, linqToDB))
+			{
+				if (RenamesTable(definition))
+					return null;
+
+				return MayBeSameObject(method.ReturnType, linqToDB);
+			}
+
+			if (definition.ContainingType is { Name: "Queryable" or "Enumerable", ContainingNamespace: { Name: "Linq", ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } } }
+				&& parameter.OriginalDefinition.Type is not (ITypeParameterSymbol or { SpecialType: SpecialType.System_Object }))
+				return definition.Name is "AsQueryable" or "AsEnumerable" or "Cast" or "OfType";
+
+			return null;
 		}
 
 		// The rename helpers, and the obsolete Merge overloads that apply a table name, schema and the like they are given.
