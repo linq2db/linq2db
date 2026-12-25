@@ -10,8 +10,8 @@
 		<!--some database drivers have no strong name-->
 		<SignAssembly>False</SignAssembly>
 
-		<!--samples are written for readers, not for the repository's analyzers-->
-		<RunAnalyzersDuringBuild>false</RunAnalyzersDuringBuild>
+		<!--samples are written for readers, not for the repository's analyzers; CI sets RunAnalyzersDuringBuild globally, this one still wins-->
+		<RunAnalyzers>false</RunAnalyzers>
 		<EnforceCodeStyleInBuild>false</EnforceCodeStyleInBuild>
 		<GenerateDocumentationFile>false</GenerateDocumentationFile>
 	</PropertyGroup>
