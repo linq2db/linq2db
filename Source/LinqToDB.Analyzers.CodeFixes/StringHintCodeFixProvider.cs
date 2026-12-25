@@ -456,12 +456,13 @@ namespace LinqToDB.Analyzers.CodeFixes
 		// `foreach` variable), followed from variable to variable, through a cast, `as`, a branch of `?:` or `??` and a
 		// switch expression arm, and through an array or collection it is put in (also by `a[i] = …`) to an element read
 		// by index. A value that leaves the method (an argument, a field, a return) is not followed, nor is the value of
-		// an assignment expression, a `ref` local, a dictionary initializer, a collection spread or a LINQ element
-		// operator such as `First()`.
+		// an assignment expression, a `ref` local, a tuple or an anonymous object, a dictionary initializer, a collection
+		// spread or a LINQ element operator such as `First()`. Chained also means behind `?.`. A read of a variable that
+		// runs only before the value is stored in it does not count (CanRunAfter).
 		static bool ReachesTableMutation(ExpressionSyntax start, SemanticModel model, CancellationToken cancellationToken)
 		{
 			var pending   = new Stack<ExpressionSyntax>();
-			var variables = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
+			var variables = new Dictionary<ISymbol, int>(SymbolEqualityComparer.Default);
 
 			pending.Push(start);
 
@@ -470,9 +471,15 @@ namespace LinqToDB.Analyzers.CodeFixes
 				var node = pending.Pop();
 				var top  = GetChainTop(node, model, cancellationToken);
 
-				foreach (var call in top.DescendantNodesAndSelf().OfType<InvocationExpressionSyntax>())
+				// `q?.TableName("Pa2").ToList()`: the chain stops at q, whose type is not the type of the whole access, and
+				// the calls behind `?.` still get q.
+				var scanned = top.Parent is ConditionalAccessExpressionSyntax conditionalAccess && conditionalAccess.Expression == top
+					? conditionalAccess
+					: top;
+
+				foreach (var call in scanned.DescendantNodesAndSelf().OfType<InvocationExpressionSyntax>())
 				{
-					if (GetReceiver(call) is { } receiver && receiver.Span.Contains(node.Span) && IsTableMutator(call, model, cancellationToken))
+					if (GetReceiver(call) is { } receiver && ReceiverContains(receiver, node) && IsTableMutator(call, model, cancellationToken))
 						return true;
 				}
 
@@ -488,10 +495,17 @@ namespace LinqToDB.Analyzers.CodeFixes
 					continue;
 				}
 
+				var storedAt = (top.FirstAncestorOrSelf<StatementSyntax>() ?? (SyntaxNode)top).SpanStart;
+
 				foreach (var stored in GetVariablesStoredIn(top, model, cancellationToken))
 				{
-					if (!variables.Add(stored) || stored.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancellationToken) is not { } declaration)
+					// A variable is scanned again only for a store earlier than the ones it was scanned for: its reads in
+					// between count now.
+					if ((variables.TryGetValue(stored, out var scannedFrom) && scannedFrom <= storedAt)
+						|| stored.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancellationToken) is not { } declaration)
 						continue;
+
+					variables[stored] = storedAt;
 
 					var scope = declaration.FirstAncestorOrSelf<BlockSyntax>() ?? (SyntaxNode)declaration.SyntaxTree.GetRoot(cancellationToken);
 
@@ -499,13 +513,84 @@ namespace LinqToDB.Analyzers.CodeFixes
 					{
 						if (string.Equals(identifier.Identifier.ValueText, stored.Name, StringComparison.Ordinal)
 							&& !IsWriteTarget(identifier)
-							&& SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(identifier, cancellationToken).Symbol, stored))
+							&& SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(identifier, cancellationToken).Symbol, stored)
+							&& CanRunAfter(identifier, top, cancellationToken))
 							pending.Push(identifier);
 					}
 				}
 			}
 
 			return false;
+		}
+
+		// Whether a read can run after the statement that stores the value: it does not end before that statement, or a
+		// loop around it also holds the statement, or the method can jump back (`goto`), or the read or the store is in
+		// code that runs at another time: a lambda, a local function, a query clause.
+		// `if (name != null) t = t.TableName(name); t = t.TableHint("NOLOCK");` renames the table before the hint.
+		static bool CanRunAfter(IdentifierNameSyntax read, ExpressionSyntax stored, CancellationToken cancellationToken)
+		{
+			var storing = stored.FirstAncestorOrSelf<StatementSyntax>() ?? (SyntaxNode)stored;
+
+			if (read.Span.End > storing.SpanStart || IsDeferred(read) || IsDeferred(stored))
+				return true;
+
+			if (read.Ancestors().Any(ancestor => ancestor is ForStatementSyntax or ForEachStatementSyntax or WhileStatementSyntax or DoStatementSyntax && ancestor.Span.Contains(storing.Span)))
+				return true;
+
+			var body = storing.Ancestors().OfType<BlockSyntax>().LastOrDefault() ?? storing.SyntaxTree.GetRoot(cancellationToken);
+
+			return body.DescendantNodes().OfType<GotoStatementSyntax>().Any();
+
+			static bool IsDeferred(SyntaxNode node)
+			{
+				return node.Ancestors().Any(ancestor => ancestor is AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax or QueryExpressionSyntax);
+			}
+		}
+
+		// Whether the receiver of a call holds the value: it contains the node, or it starts with a `?.` binding whose
+		// conditional access is on an expression that does (`.TableHint("READPAST")` in
+		// `q?.TableHint("READPAST").TableName("Pa2")`, `[0]` in `a?[0].TableName("Pa2")`).
+		static bool ReceiverContains(ExpressionSyntax receiver, ExpressionSyntax node)
+		{
+			var current = receiver;
+
+			while (!current.Span.Contains(node.Span))
+			{
+				var leftmost = current;
+
+				while (true)
+				{
+					var inner = leftmost switch
+					{
+						MemberAccessExpressionSyntax memberAccess           => memberAccess.Expression,
+						InvocationExpressionSyntax invocation               => invocation.Expression,
+						ElementAccessExpressionSyntax elementAccess         => elementAccess.Expression,
+						ConditionalAccessExpressionSyntax conditionalAccess => conditionalAccess.Expression,
+						PostfixUnaryExpressionSyntax postfix                => postfix.Operand,
+						_                                                   => null,
+					};
+
+					if (inner is null)
+						break;
+
+					leftmost = inner;
+				}
+
+				if (leftmost is not (MemberBindingExpressionSyntax or ElementBindingExpressionSyntax))
+					return false;
+
+				var access = leftmost
+					.Ancestors()
+					.OfType<ConditionalAccessExpressionSyntax>()
+					.FirstOrDefault(c => c.WhenNotNull.Span.Contains(leftmost.Span));
+
+				if (access is null)
+					return false;
+
+				current = access.Expression;
+			}
+
+			return true;
 		}
 
 		// The expression a value goes on in: a cast, `as`, a branch of `?:` (not its condition), either side of `??`, a

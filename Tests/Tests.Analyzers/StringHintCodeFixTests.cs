@@ -3406,12 +3406,23 @@ namespace Tests.Analyzers
 		[TestCase("var f = t != null; var q = t.[|TableHint(\"NOLOCK\")|]; var r = (f ? q : t).TableName(\"Pa2\");")]
 		[TestCase("var f = t != null; var q = t.[|TableHint(\"NOLOCK\")|]; var r = (f ? t : q).TableName(\"Pa2\");")]
 		[TestCase("var q = t.[|TableHint(\"NOLOCK\")|]; var r = (q ?? t).TableName(\"Pa2\");")]
-		[TestCase("ITable<Row>? n = null; var r = (n ?? t.[|TableHint(\"NOLOCK\")|]).TableName(\"Pa2\");")]
+		[TestCase("ITable<Row>? n = null; var q = t.[|TableHint(\"NOLOCK\")|]; var r = (n ?? q).TableName(\"Pa2\");")]
 		[TestCase("var k = 0; var q = t.[|TableHint(\"NOLOCK\")|]; var r = (k switch { 0 => q, _ => t }).TableName(\"Pa2\");")]
 		[TestCase("if (t.[|TableHint(\"NOLOCK\")|] is not ITable<Row> q) return; var r = q.TableName(\"Pa2\");")]
 		[TestCase("var a = new ITable<Row>[1]; a[0] = t.[|TableHint(\"NOLOCK\")|]; var r = a[0].TableName(\"Pa2\");")]
 		[TestCase("foreach (var q in new ITable<Row>[] { t.[|TableHint(\"NOLOCK\")|] }) { var r = q.TableName(\"Pa2\"); }")]
 		[TestCase("ITable<Row>[] a = { t.[|TableHint(\"NOLOCK\")|] }; foreach (var q in a) { var r = q.TableName(\"Pa2\"); }")]
+		[TestCase("ITable<Row>? q = t.[|TableHint(\"NOLOCK\")|]; var r = q?.TableName(\"Pa2\").ToList();")]
+		[TestCase("var q = t.[|TableHint(\"NOLOCK\")|]; var r = q?.TableName(\"Pa2\").Where(x => x != null);")]
+		[TestCase("var r = t.[|TableHint(\"NOLOCK\")|]?.TableName(\"Pa2\").ToList();")]
+		[TestCase("var r = t.[|TableHint(\"NOLOCK\")|]?.[|TableHint(\"READPAST\")|].TableName(\"Pa2\");")]
+		[TestCase("var q = t.[|TableHint(\"NOLOCK\")|]; var r = q?.[|TableHint(\"READPAST\")|].TableName(\"Pa2\");")]
+		[TestCase("ITable<Row>[] a = { t.[|TableHint(\"NOLOCK\")|] }; var r = a?[0].TableName(\"Pa2\");")]
+		[TestCase("for (var i = 0; i < 2; i++) { t = t.TableName(\"Pa2\"); t = t.[|TableHint(\"NOLOCK\")|]; }")]
+		[TestCase("var q = t; while (q != null) { q = q.TableName(\"Pa2\"); q = q.[|TableHint(\"NOLOCK\")|]; }")]
+		[TestCase("System.Func<ITable<Row>> f = () => t.TableName(\"Pa2\"); t = t.[|TableHint(\"NOLOCK\")|]; f();")]
+		[TestCase("t = t.TableName(\"Pa2\"); F(); return; void F() { t = t.[|TableHint(\"NOLOCK\")|]; }")]
+		[TestCase("again: t = t.TableName(\"Pa2\"); t = t.[|TableHint(\"NOLOCK\")|]; if (t != null) goto again;")]
 		public async Task TableHintFollowedByATableRenameGetsNoRestrictingRewrite(string statements)
 		{
 			var source = $$"""
@@ -3440,6 +3451,9 @@ namespace Tests.Analyzers
 		[TestCase("var q = (ITable<Row>)t.[|TableHint(\"NOLOCK\")|]; var r = u.TableName(\"Pa2\");", "var q = (ITable<Row>)t.AsSqlServer().WithNoLock(); var r = u.TableName(\"Pa2\");")]
 		[TestCase("var f = t != null; var q = t.[|TableHint(\"NOLOCK\")|]; var r = (f ? u : t).TableName(\"Pa2\");", "var f = t != null; var q = t.AsSqlServer().WithNoLock(); var r = (f ? u : t).TableName(\"Pa2\");")]
 		[TestCase("u = t; var q = t.[|TableHint(\"NOLOCK\")|]; var r = u.TableName(\"Pa2\");", "u = t; var q = t.AsSqlServer().WithNoLock(); var r = u.TableName(\"Pa2\");")]
+		[TestCase("if (u != null) t = t.TableName(\"Pa2\"); if (u != null) t = t.[|TableHint(\"NOLOCK\")|]; var r = t.ToString();", "if (u != null) t = t.TableName(\"Pa2\"); if (u != null) t = t.AsSqlServer().WithNoLock(); var r = t.ToString();")]
+		[TestCase("var q = u; q = q.TableName(\"Pa2\"); q = q.[|TableHint(\"NOLOCK\")|]; var r = q.ToString();", "var q = u; q = q.TableName(\"Pa2\"); q = q.AsSqlServer().WithNoLock(); var r = q.ToString();")]
+		[TestCase("for (var i = 0; i < 2; i++) t = t.TableName(\"Pa2\"); t = t.[|TableHint(\"NOLOCK\")|];", "for (var i = 0; i < 2; i++) t = t.TableName(\"Pa2\"); t = t.AsSqlServer().WithNoLock();")]
 		public async Task TableHelpersThatDoNotGetTheHintedTableKeepTheRewrite(string statements, string fixedStatements)
 		{
 			static string Source(string body)
