@@ -95,6 +95,12 @@ namespace LinqToDB.Internal.Linq.Builder
 				++i;
 			}
 
+			if (dependencies.Count > 0 && !CanSendKeys(clonedParentContext, detailKeys, sequenceExpression))
+			{
+				state.FallbackReason = EagerLoadFallbackReason.KeySchemaMismatch;
+				return null;
+			}
+
 			Expression resultExpression;
 
 			var mainType   = clonedParentContext.ElementType;
@@ -376,8 +382,29 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (resultExpression is SqlErrorExpression errorExpression)
 				return errorExpression.WithType(eagerLoad.Type);
 
-			resultExpression = SqlAdjustTypeExpression.AdjustType(resultExpression, eagerLoad.Type, MappingSchema);
+			resultExpression = SqlAdjustTypeExpression.AdjustType(resultExpression, eagerLoad.Type, buildContext.MappingSchema);
 			return resultExpression;
+		}
+
+		/// <summary>
+		/// The keys are read on the client, sent back as VALUES and compared with the child's columns. Only one schema's
+		/// conversions make that round trip return the value it started from: a handle mapped under another schema than the
+		/// executing context's, on either side, would compare different values and lose the children.
+		/// </summary>
+		bool CanSendKeys(IBuildContext parentContext, Expression[] keys, Expression childSequence)
+		{
+			if (childSequence.Find(this, static (builder, e) => e is SqlQueryRootExpression root && !builder.IsContextSchema(root.MappingSchema)) != null)
+				return false;
+
+			foreach (var key in keys)
+			{
+				var keySql = BuildSqlExpression(parentContext, key);
+
+				if (keySql.Find(this, static (builder, e) => e is SqlPlaceholderExpression placeholder && !builder.IsContextSchema(builder.GetReadSchema(placeholder.Sql))) != null)
+					return false;
+			}
+
+			return true;
 		}
 
 		/// <summary>

@@ -43,7 +43,10 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (sourceResult.BuildContext == null)
 				return sourceResult;
 
-			var lowered = BuildLoweredExpression(info, sourceResult.BuildContext.MappingSchema, buildInfo.CreateSubQuery ? null : new EagerContext(sourceResult.BuildContext, info.SourceType));
+			// After a join the source carries the outer handle's schema; the table the rows come from has its own.
+			var mappingSchema = SequenceHelper.GetTableOrCteContext(sourceResult.BuildContext)?.MappingSchema ?? sourceResult.BuildContext.MappingSchema;
+
+			var lowered = BuildLoweredExpression(info, mappingSchema, buildInfo.CreateSubQuery ? null : new EagerContext(sourceResult.BuildContext, info.SourceType));
 
 			return BuildSequenceResult.FromContext(builder.BuildSequence(new BuildInfo(buildInfo, lowered)));
 		}

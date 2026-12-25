@@ -98,7 +98,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (buildInfo.Parent != null
 				&& methodKind is MethodKind.First or MethodKind.Single
 				&& builder.GetTranslationModifier().StrictElementOperators
-				&& (builder.MappingSchema.IsScalarType(methodCall.Type)
+				&& ((ExpressionBuilder.TryGetRootMappingSchema(argument) ?? builder.MappingSchema).IsScalarType(methodCall.Type)
 					|| buildInfo.Parent is not ScalarSelectBuilder.ScalarSelectContext { IsQueryBatch: true }))
 			{
 				cardinality |= SourceCardinality.Zero;
