@@ -3013,6 +3013,36 @@ namespace Tests.Linq
 				.ShouldContain(",", customMessage: outside);
 		}
 
+		[Table]
+		sealed class NoCaseName
+		{
+			[Column(DbType = "TEXT COLLATE NOCASE")] public string? Name { get; set; }
+		}
+
+		[Table]
+		sealed class ExactName
+		{
+			[Column] public string? Name { get; set; }
+		}
+
+		// Two strings that are equal for the join are two values for the DISTINCT where their collations differ.
+		[Test]
+		public void DistinctCountKeepsEqualStringColumn([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var noCase = db.CreateLocalTable([new NoCaseName { Name = "x" }]);
+			using var exact  = db.CreateLocalTable([new ExactName { Name = "x" }, new ExactName { Name = "X" }]);
+
+			(
+				from a in noCase
+				join b in exact on a.Name equals b.Name
+				select new { B = b.Name, A = a.Name }
+			)
+				.Distinct()
+				.Count()
+				.ShouldBe(2);
+		}
+
 		// A count reads no row, so what only a client-side value reads is not selected.
 		[Test]
 		public void DistinctCountOfClientValueOverNavigationLoad([DataSources(false)] string context)
@@ -3398,6 +3428,7 @@ namespace Tests.Linq
 		}
 
 		// The rows of each parent are limited after the DISTINCT.
+		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3, TestProvName.AllMySql57, TestProvName.AllSybase], ErrorMessage = ErrorHelper.Error_OUTER_Joins)]
 		[Test]
 		public void CorrelatedDistinctThenTake([DataSources] string context)
 		{

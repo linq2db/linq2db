@@ -542,7 +542,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			while (added);
 		}
 
-		static void CollectEqualities(
+		void CollectEqualities(
 			SqlSearchCondition                                      condition,
 			HashSet<ISqlTableSource>?                               inside,
 			List<(ISqlExpression Left, ISqlExpression Right)>       equalities,
@@ -567,6 +567,13 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 
 				if (left is not (SqlColumn or SqlFieldBase) || right is not (SqlColumn or SqlFieldBase))
 					continue;
+
+				// Two strings of different collations are equal here and still two values for the DISTINCT.
+				if (!IsEqualOnlyToItself(QueryHelper.GetDbDataType(left, _mappingSchema).SystemType)
+					|| !IsEqualOnlyToItself(QueryHelper.GetDbDataType(right, _mappingSchema).SystemType))
+				{
+					continue;
+				}
 
 				var isLeftInside  = inside == null || (GetSource(left)  is { } leftSource  && inside.Contains(leftSource));
 				var isRightInside = inside == null || (GetSource(right) is { } rightSource && inside.Contains(rightSource));
