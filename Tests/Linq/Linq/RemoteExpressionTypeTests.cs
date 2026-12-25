@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 
 using LinqToDB;
 using LinqToDB.Internal.SqlQuery;
@@ -37,6 +38,13 @@ namespace Tests.Linq
 			[Column(Precision = 10, Scale = 2)] public decimal? C  { get; set; }
 		}
 
+		[Table]
+		sealed class IntTable
+		{
+			[Column, PrimaryKey] public int Id { get; set; }
+			[Column            ] public int A  { get; set; }
+		}
+
 		// derived from the provider's decimal mapping: ClickHouse has no generic DataType.Decimal type name
 		static DbDataType Decimal10_2(MappingSchema mappingSchema) => mappingSchema
 			.GetDbDataType(typeof(decimal))
@@ -64,6 +72,37 @@ namespace Tests.Linq
 				builder.ResultExpression = new SqlCastExpression(sum, builder.Mapping.GetDbDataType(typeof(decimal)), null);
 			}
 		}
+
+		// (a + 1) + 2 typed SmallInt over an int, cast to the default int type: the optimizer folds the literals into a + 3
+		sealed class FoldedSumCastBuilder : Sql.IExtensionCallBuilder
+		{
+			public void Build(Sql.ISqlExtensionBuilder builder)
+			{
+				var small = new DbDataType(typeof(int), DataType.Int16);
+				var inner = new SqlBinaryExpression(small, builder.GetExpression(0)!, "+", new SqlValue(small, 1), Precedence.Additive);
+				var outer = new SqlBinaryExpression(small, inner, "+", new SqlValue(small, 2), Precedence.Additive);
+
+				builder.ResultExpression = new SqlCastExpression(outer, builder.Mapping.GetDbDataType(typeof(int)), null);
+			}
+		}
+
+		// the same without a fold: a + b typed SmallInt, cast to the default int type
+		sealed class PlainSumCastBuilder : Sql.IExtensionCallBuilder
+		{
+			public void Build(Sql.ISqlExtensionBuilder builder)
+			{
+				var small = new DbDataType(typeof(int), DataType.Int16);
+				var sum   = new SqlBinaryExpression(small, builder.GetExpression(0)!, "+", builder.GetExpression(1)!, Precedence.Additive);
+
+				builder.ResultExpression = new SqlCastExpression(sum, builder.Mapping.GetDbDataType(typeof(int)), null);
+			}
+		}
+
+		[Sql.Extension("", BuilderType = typeof(FoldedSumCastBuilder), ServerSideOnly = true)]
+		static int FoldedSumCast(int a) => a + 3;
+
+		[Sql.Extension("", BuilderType = typeof(PlainSumCastBuilder), ServerSideOnly = true)]
+		static int PlainSumCast(int a, int b) => a + b;
 
 		[Sql.Extension("", BuilderType = typeof(SameTypeCastBuilder), ServerSideOnly = true)]
 		static decimal SameTypeCast(decimal a, decimal b) => a + b;
@@ -123,6 +162,35 @@ namespace Tests.Linq
 
 			GetCurrentBaselines()
 				.ShouldMatch(CastPattern);
+		}
+
+		// The folded sum must keep the SmallInt it was built with, as the sum without a fold does: a provider that writes
+		// the cast for the sum without a fold writes it for the folded one too.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6056")]
+		public void NarrowingCastOverFoldedExpressionIsKept([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable([new IntTable { Id = 1, A = 5 }]);
+
+			table
+				.Select(r => PlainSumCast(r.A, r.Id))
+				.Single()
+				.ShouldBe(6);
+
+			var plain = GetCurrentBaselines();
+
+			table
+				.Select(r => FoldedSumCast(r.A))
+				.Single()
+				.ShouldBe(8);
+
+			var folded = GetCurrentBaselines()[plain.Length..];
+
+			// CAST(...), PostgreSQL `::`, ClickHouse toInt32(x)
+			const string intCastPattern = @"(?i)\bCAST\b|::|\btoInt\d+\(";
+
+			if (Regex.IsMatch(plain, intCastPattern))
+				folded.ShouldMatch(intCastPattern);
 		}
 
 		// a clone rebuilds every node the way a Transform visit rebuilds a changed one

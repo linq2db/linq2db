@@ -1322,7 +1322,7 @@ namespace LinqToDB.Internal.SqlProvider
 											oper  = "-";
 										}
 
-										return new SqlBinaryExpression(element.SystemType, be1.Expr1, oper, QueryHelper.CreateSqlValue(value, element, MappingSchema), element.Precedence);
+										return new SqlBinaryExpression(element.Type, be1.Expr1, oper, QueryHelper.CreateSqlValue(value, element, MappingSchema), element.Precedence);
 									}
 
 									case "-":
@@ -1339,7 +1339,7 @@ namespace LinqToDB.Internal.SqlProvider
 											oper  = "+";
 										}
 
-										return new SqlBinaryExpression(element.SystemType, be1.Expr1, oper, QueryHelper.CreateSqlValue(value, element, MappingSchema), element.Precedence);
+										return new SqlBinaryExpression(element.Type, be1.Expr1, oper, QueryHelper.CreateSqlValue(value, element, MappingSchema), element.Precedence);
 									}
 								}
 
@@ -1385,7 +1385,7 @@ namespace LinqToDB.Internal.SqlProvider
 											oper  = "-";
 										}
 
-										return new SqlBinaryExpression(element.SystemType, be1.Expr1, oper, QueryHelper.CreateSqlValue(value, element, MappingSchema), element.Precedence);
+										return new SqlBinaryExpression(element.Type, be1.Expr1, oper, QueryHelper.CreateSqlValue(value, element, MappingSchema), element.Precedence);
 									}
 
 									case "-":
@@ -1402,7 +1402,7 @@ namespace LinqToDB.Internal.SqlProvider
 											oper  = "+";
 										}
 
-										return new SqlBinaryExpression(element.SystemType, be1.Expr1, oper, QueryHelper.CreateSqlValue(value, element, MappingSchema), element.Precedence);
+										return new SqlBinaryExpression(element.Type, be1.Expr1, oper, QueryHelper.CreateSqlValue(value, element, MappingSchema), element.Precedence);
 									}
 								}
 
@@ -1434,7 +1434,7 @@ string.Equals(be2.Operation, "*", StringComparison.Ordinal) &&
 								TryEvaluateNoParameters(be2.Expr1, out var be2v1)  &&
 								be2v1 is int bi :
 							{
-								return new SqlBinaryExpression(be2.SystemType, QueryHelper.CreateSqlValue(i * bi, element, MappingSchema), "*", be2.Expr2);
+								return new SqlBinaryExpression(element.Type, QueryHelper.CreateSqlValue(i * bi, element, MappingSchema), "*", be2.Expr2);
 							}
 						}
 					}
