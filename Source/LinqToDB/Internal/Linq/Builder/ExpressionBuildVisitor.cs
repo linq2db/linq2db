@@ -4426,8 +4426,9 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		/// <summary>
 		/// The operand <paramref name="expression"/> is an integer in C#: an integer member or calculation, or a literal,
-		/// which <see cref="IsIntegralSql"/> then requires to be whole. Its SQL alone does not tell: a coalesce, a
-		/// condition or a subquery column can be typed by an integer operand while its value is fractional.
+		/// which <see cref="IsIntegralSql"/> then requires to be whole, or a coalesce or condition of such operands only,
+		/// whatever type it has (<c>x.NullableInt ?? 0m</c>). Its SQL alone does not tell: a coalesce, a condition or a
+		/// subquery column can be typed by an integer operand while its value is fractional.
 		/// </summary>
 		static bool IsIntegerOperand(Expression expression)
 		{
@@ -4439,8 +4440,20 @@ namespace LinqToDB.Internal.Linq.Builder
 			return expression switch
 			{
 				ConstantExpression => true,
-				BinaryExpression { NodeType: ExpressionType.Add or ExpressionType.AddChecked or ExpressionType.Subtract or ExpressionType.SubtractChecked or ExpressionType.Multiply or ExpressionType.MultiplyChecked or ExpressionType.Modulo } binary
+				BinaryExpression
+				{
+					NodeType: ExpressionType.Add
+						or ExpressionType.AddChecked
+						or ExpressionType.Subtract
+						or ExpressionType.SubtractChecked
+						or ExpressionType.Multiply
+						or ExpressionType.MultiplyChecked
+						or ExpressionType.Modulo
+						or ExpressionType.Coalesce,
+				} binary
 					=> IsIntegerOperand(binary.Left) && IsIntegerOperand(binary.Right),
+				ConditionalExpression conditional
+					=> IsIntegerOperand(conditional.IfTrue) && IsIntegerOperand(conditional.IfFalse),
 				UnaryExpression { NodeType: ExpressionType.Negate or ExpressionType.NegateChecked } unary
 					=> IsIntegerOperand(unary.Operand),
 				_ => false,

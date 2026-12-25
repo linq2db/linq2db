@@ -264,7 +264,11 @@ namespace LinqToDB.Internal.DataProvider.ClickHouse
 				SqlCoalesceExpression coalesce            => IsAnyDecimalOperand(coalesce.Expressions),
 				SqlFunction { Name: "Coalesce" } function => IsAnyDecimalOperand(function.Parameters),
 				SqlConditionExpression condition          => IsDecimalOperand(condition.TrueValue) || IsDecimalOperand(condition.FalseValue),
-				_                                         => QueryHelper.GetDbDataType(expression, MappingSchema).DataType is DataType.Decimal32 or DataType.Decimal64 or DataType.Decimal128 or DataType.Decimal256,
+				_                                         => QueryHelper.GetDbDataType(expression, MappingSchema).DataType
+					is DataType.Decimal32
+					or DataType.Decimal64
+					or DataType.Decimal128
+					or DataType.Decimal256,
 			};
 
 			bool IsAnyDecimalOperand(ISqlExpression[] operands)
