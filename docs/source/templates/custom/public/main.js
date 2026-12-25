@@ -42,9 +42,11 @@ export default {
                     code.removeAttribute('tabindex');
             }
         });
-        // article code scrolls in its <code>; the landing demo and steps scroll in a <pre> with no <code>
-        for (const code of document.querySelectorAll('pre > code, pre.demo-code, pre.landing-step-code'))
+        // code scrolls in its <code>; the landing steps scroll in a <pre> with no <code>
+        for (const code of document.querySelectorAll('pre > code, pre.landing-step-code'))
             scrollers.observe(code);
+
+        startSamples();
 
         // Copy button for the install command on the landing page
         const copyIcon = '<i class="bi bi-clipboard" aria-hidden="true"></i>';
@@ -74,5 +76,123 @@ export default {
 
             box.appendChild(button);
         }
+    }
+}
+
+// The language and the database a reader picked in any sample, kept for every page. Storage can be
+// unavailable, and then the choice lasts for the page.
+const picked = {
+    get lang() { return this.read('lang'); },
+    set lang(value) { this.write('lang', value); },
+    get db() { return this.read('db'); },
+    set db(value) { this.write('db', value); },
+
+    page: {},
+    read(name) {
+        try {
+            return localStorage.getItem(`sample-${name}`) ?? this.page[name];
+        } catch {
+            return this.page[name];
+        }
+    },
+    write(name, value) {
+        this.page[name] = value;
+        try {
+            localStorage.setItem(`sample-${name}`, value);
+        } catch { }
+    }
+};
+
+// Samples are written by docs/samples/Generator/IncludeWriter.cs, see docs/README.md.
+function startSamples() {
+    // the landing demo switches its panes with radios and CSS: only its choice is kept here
+    for (const [group, name] of [['demo-lang', 'lang'], ['demo-dialect', 'db']]) {
+        const saved = document.getElementById(`${group}-${picked[name]}`);
+        if (saved)
+            saved.checked = true;
+
+        for (const radio of document.querySelectorAll(`input[name="${group}"]`))
+            radio.addEventListener('change', () => picked[name] = radio.id.substring(group.length + 1));
+    }
+
+    const samples = [...document.querySelectorAll('.sql-sample')]
+        .filter(block => !block.closest('.demo-container'))
+        .map(createSample);
+
+    // other samples above may change their height: the one in use stays where it is
+    function update(block) {
+        const top = block.getBoundingClientRect().top;
+        for (const sample of samples)
+            sample.render();
+        window.scrollBy({ top: block.getBoundingClientRect().top - top, behavior: 'instant' });
+    }
+
+    function createSample(block) {
+        const panes = [...block.querySelectorAll(':scope > .sql-sample-pane')];
+        const databases = new Map(panes.filter(p => p.dataset.db).map(p => [p.dataset.db, p.dataset.dbName]));
+        const first = databases.keys().next().value;
+        let showSql = false;
+
+        const bar = document.createElement('div');
+        bar.className = 'sql-sample-bar';
+        bar.setAttribute('role', 'group');
+        bar.setAttribute('aria-label', 'Sample view');
+
+        const buttons = new Map([['cs', 'C#'], ['fsharp', 'F#'], ['sql', 'SQL']].map(([lang, text]) => {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = text;
+            button.addEventListener('click', () => {
+                showSql = lang === 'sql';
+                if (!showSql)
+                    picked.lang = lang;
+                update(block);
+            });
+            bar.append(button);
+            return [lang, button];
+        }));
+
+        let select;
+        if (databases.size > 1) {
+            select = document.createElement('select');
+            select.setAttribute('aria-label', 'Database');
+            for (const [id, name] of databases)
+                select.add(new Option(name, id));
+            select.addEventListener('change', () => {
+                showSql = true;
+                picked.db = select.value;
+                update(block);
+            });
+        } else {
+            select = document.createElement('span');
+            select.textContent = databases.get(first);
+        }
+        select.className = 'sql-sample-db';
+        bar.append(select);
+
+        function render() {
+            const lang = picked.lang === 'fsharp' ? 'fsharp' : 'cs';
+            // a sample without the picked database shows its first one and leaves the choice alone
+            const db = databases.has(picked.db) ? picked.db : first;
+
+            for (const pane of panes) {
+                const { lang: paneLang, db: paneDb, for: paneFor } = pane.dataset;
+                pane.hidden = showSql
+                    ? paneDb !== db || (paneFor && paneFor !== lang)
+                    : paneLang !== lang;
+            }
+
+            for (const [id, button] of buttons)
+                button.setAttribute('aria-pressed', id === (showSql ? 'sql' : lang));
+
+            if (databases.size > 1)
+                select.value = db;
+        }
+
+        render();
+        block.prepend(bar);
+        block.classList.add('ready');
+
+        return { render };
     }
 }

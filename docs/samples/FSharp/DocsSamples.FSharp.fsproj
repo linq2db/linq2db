@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<RootNamespace>DocsSamples.FSharp</RootNamespace>
+		<LangVersion>11</LangVersion>
+		<WarningLevel>5</WarningLevel>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<Compile Include="ShopDb.fs" />
+		<Compile Include="Articles/Landing.fs" />
+		<Compile Include="Articles/WindowFunctions.fs" />
+
+		<!--the generator reads the displayed code from here-->
+		<EmbeddedResource Include="Articles/*.fs" LogicalName="%(Filename)%(Extension)" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<PackageReference Include="FSharp.Core" />
+
+		<ProjectReference Include="../../../Source/LinqToDB.FSharp/LinqToDB.FSharp.fsproj" />
+		<ProjectReference Include="../CSharp/DocsSamples.CSharp.csproj" />
+	</ItemGroup>
+</Project>

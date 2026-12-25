@@ -2,8 +2,8 @@
 
 Sources of <https://linq2db.github.io>: articles, table of contents and the docfx configuration under
 `source/`, API reference generated from the projects under `Source/`. The Get Started overview and the
-Contributing article include the repository's `README.md` and `CONTRIBUTING.md`. The home page's SQL demo
-is maintained with `tools/sql-demo/`.
+Contributing article include the repository's `README.md` and `CONTRIBUTING.md`. Code samples with SQL come
+from the projects under `samples/`, see [Samples](#samples).
 
 `source/redirects/` keeps old URLs working: each file there is a static HTML page that sends the browser to
 the new location, `#anchor` included, published at the path it has under `redirects/`
@@ -15,18 +15,19 @@ for its old path; the site is on GitHub Pages, which has no server-side redirect
 ```powershell
 ./docs/build.ps1                    # output: .build/docs/_site
 ./docs/build.ps1 -WarningsAsErrors  # what CI runs
-./docs/build.ps1 -ArticlesOnly      # articles only, in seconds; output: .build/docs/_preview
+./docs/build.ps1 -ArticlesOnly      # samples and articles only; output: .build/docs/_preview
 ```
 
 Needs only the .NET SDK from `global.json`; tested on Windows only. The script cleans the previous output, downloads the pinned
 docfx on first use (cached under `.build/docfx/<sha256>/`), builds `LinqToDB.FSharp` (its API is read from
-the built assembly) and runs docfx. Open `.build/docs/_site/index.html`, or serve it with
-`dotnet .build/docfx/<sha256>/docfx.dll serve .build/docs/_site`.
+the built assembly), generates the [samples](#samples) and runs docfx. Open `.build/docs/_site/index.html`,
+or serve it with `dotnet .build/docfx/<sha256>/docfx.dll serve .build/docs/_site`.
 
 `-ArticlesOnly` is for editing articles: it skips the API metadata and pages, which take nearly all of a
 full build, and resolves links to the API through the xref map of the last full build, so run a full build
 once first. Links from articles to the API are checked, but the API pages themselves are not in `_preview`.
-It can be combined with `-WarningsAsErrors`.
+It takes seconds once the samples and the libraries they use are built, and can be combined with
+`-WarningsAsErrors`.
 
 When you edit the theme, docfx copies `source/templates/custom/public/` (`main.css`, `main.js`)
 unchanged into `.build/docs/_site/public/`. For a CSS or JS change, copy the file there and reload
@@ -34,12 +35,91 @@ the page; no rebuild is needed. A change to content or to `docfx.json` needs a b
 build-only pass reuses the API metadata of the last full build and takes minutes:
 `dotnet .build/docfx/<sha256>/docfx.dll build docs/source/docfx.json`.
 
+## Samples
+
+A sample is one block with the code in C# and F# and the SQL of every database, switched by the reader. All of
+it comes from compiled code in `samples/`; nothing in the block is written by hand.
+
+- `CSharp/` and `FSharp/` hold the shop data model (`ShopDb`) and one file per article under `Articles/`, with
+  a method per sample.
+- `Generator/` pairs the two versions by id, generates the SQL without a database, checks it and writes one
+  include per sample to `source/samples/` (not committed). `build.ps1` runs it before docfx.
+
+To add a sample, write a method in both projects and include it in the article:
+
+```csharp
+[Sample("cheap-products")]
+public static IQueryable CheapProducts(ShopDb db)
+{
+	// <sample cheap-products>
+	var query =
+		from p in db.Products
+		where p.Price < 10
+		select p;
+	// </sample>
+
+	return query;
+}
+```
+
+```fsharp
+[<FSharpSample("cheap-products")>]
+let cheapProducts (db: ShopDb) =
+    // <sample cheap-products>
+    let query =
+        query {
+            for p in db.Products do
+            where (p.Price < 10m)
+            select p
+        }
+    // </sample>
+    query
+```
+
+```markdown
+[!include[](~/samples/<article>/cheap-products.md)]
+```
+
+The page shows what is between the markers. A method returns its query, or `void` when it changes data; such a
+sample shows every command it sends. Name the members of a projection in alphabetical order: F# sorts the
+fields of an anonymous record, and the SQL of both versions has to be the same.
+
+| Setting | Where | Meaning |
+|---|---|---|
+| `[Article(name)]` | class, F# module | Folder of the includes. `Databases` replaces the default list for its samples; `SqlWidth` is the longest SQL line |
+| `Databases` | `[Sample]` | The databases to show. Default: the article's list, then `_sampleDatabases` in `source/docfx.json` |
+| `Unsupported`, `Refusal` | `[Sample]` | Databases Linq To DB refuses to generate the sample for, and a part of the exception's message. They show a text instead of SQL |
+| `UnsupportedText` | `[Sample]` | That text; `{0}` is the database |
+| `NoFSharp` | `[Sample]` | Why there is no F# version; shown instead of the code |
+| `SqlDiffers` | `[FSharpSample]` | Why the SQL of the F# version differs; the page then shows both |
+| `[KnownIssue(database, issue, error)]` | method | The database refuses the generated SQL because of a bug: a link to the issue and a part of the error |
+
+The databases and the versions their SQL is generated for are listed in `Generator/Database.cs`.
+
+The generator fails when a version is missing, when the SQL of C# and F# differs in anything but table aliases,
+when a database marked as unsupported translates the sample or another one doesn't, and when a sample is on no
+page. `build.yml` runs the same checks on every pull request:
+
+```powershell
+dotnet run -c Release --project docs/samples/Generator -- --check
+```
+
+The `Run samples` job of `docs.yml` also runs every sample on real databases: they have to accept the SQL, which
+has to be the SQL shown, and return the same rows to C# and F#. To run it locally, put the connection strings
+into a JSON file, as at the end of `Build/CI/docs-sample-databases.sh`. **It drops and creates the shop's
+tables**, so use a database that has none of your own:
+
+```powershell
+dotnet run -c Release --project docs/samples/Generator -- --live databases.json --only postgresql,sqlite
+```
+
 ## Publishing
 
 `.github/workflows/docs.yml` builds the site on every pull request that touches `docs/`, `README.md`,
 `CONTRIBUTING.md`, the build settings it depends on (`global.json`, `Directory.Build.props`,
 `Directory.Packages.props`, `Source/**/Directory.Build.props`, `Source/Analyzers.Common.props`) or the
-workflow itself, and publishes it to `linq2db/linq2db.github.io` when a GitHub release is published,
+workflow itself, runs the samples on real databases when the pull request touches them or targets `release`,
+and publishes the site to `linq2db/linq2db.github.io` when a GitHub release is published,
 prereleases included. The site is a single snapshot replaced on every deploy, so a release whose version
 is below the highest existing `v*` tag (a servicing release, or a stable release while a higher preview
 exists) is not deployed: its tree lacks the release-notes pages of newer versions, which packages link to.

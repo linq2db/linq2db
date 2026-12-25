@@ -115,6 +115,10 @@ jobs:
       - name: Build solution
         run: dotnet build ${{ env.SOLUTION }} --configuration ${{ env.RELEASE_CONFIGURATION }} -p:RunApiAnalyzersDuringBuild=false ${{ env.VERSION_ARGS }}
 
+      # docs.yml skips a PR that touches only Source/, which can still change the SQL the samples show
+      - name: Check documentation samples
+        run: dotnet run --no-build --configuration ${{ env.RELEASE_CONFIGURATION }} --project docs/samples/Generator/DocsSamples.Generator.csproj -- --check
+
       - name: Pack solution
         run: dotnet pack ${{ env.SOLUTION }} --configuration ${{ env.RELEASE_CONFIGURATION }} -p:RunApiAnalyzersDuringBuild=false ${{ env.VERSION_ARGS }}
 

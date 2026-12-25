@@ -8,31 +8,13 @@ In `LINQ To DB` window functions are methods of the static `Sql.Window` property
 
 ## A First Example
 
-For every child row: its position among the children of the same parent, the running sum of `ChildID` up to that row, and the `ChildID` of the previous row.
+For every product: its position in its category when the category is sorted by price, the price of the product before it, and the running total of the prices up to it.
 
-```cs
-var q =
-	from p in db.Parent
-	join c in db.Child on p.ParentID equals c.ParentID
-	select new
-	{
-		RowNumber = Sql.Window.RowNumber(w => w.PartitionBy(p.ParentID).OrderBy(c.ChildID)),
-		Sum       = Sql.Window.Sum(c.ChildID, w => w.PartitionBy(p.ParentID).OrderBy(c.ChildID)),
-		Lag       = Sql.Window.Lag(c.ChildID, w => w.PartitionBy(p.ParentID).OrderBy(c.ChildID)),
-	};
-```
+[!include[](~/samples/window-functions/first-example.md)]
 
-```sql
-SELECT
-	ROW_NUMBER() OVER (PARTITION BY [p].[ParentID] ORDER BY [c_1].[ChildID]),
-	SUM([c_1].[ChildID]) OVER (PARTITION BY [p].[ParentID] ORDER BY [c_1].[ChildID]),
-	LAG([c_1].[ChildID]) OVER (PARTITION BY [p].[ParentID] ORDER BY [c_1].[ChildID])
-FROM
-	[Parent] [p]
-		INNER JOIN [Child] [c_1] ON [p].[ParentID] = [c_1].[ParentID]
-```
+`PartitionBy` splits the rows into independent groups, and `OrderBy` orders the rows inside each group.
 
-`PartitionBy` splits the rows into independent groups, and `OrderBy` orders the rows inside each group. Unless stated otherwise, the SQL in this article is what `LINQ To DB` generates for SQLite.
+The samples query a small shop database: products and their categories, customers and their orders. Its mapping is in [ShopDb.cs](https://github.com/linq2db/linq2db/blob/master/docs/samples/CSharp/ShopDb.cs) and, for F#, in [ShopDb.fs](https://github.com/linq2db/linq2db/blob/master/docs/samples/FSharp/ShopDb.fs).
 
 ## Call Syntax
 
@@ -53,59 +35,11 @@ The lambda only describes the `OVER` clause. It is translated to SQL, not execut
 
 The parts are written in this order, and which of them a function accepts depends on the function - see [What Each Function Accepts](#what-each-function-accepts). For the functions where every part is optional, an empty lambda is a valid window: `Sql.Window.Count(w => w)` is `COUNT(*) OVER ()`, a count of all rows of the query.
 
+> In F#, an aggregate function has several overloads that differ in the lambda only, so its window is cast to the type that says which one is meant: `:> IDefinedFunction`. The F# samples get that name from `open type LinqToDB.WindowFunctionBuilder`.
+
 The following query shows several functions, multiple partition and sort keys, and a frame:
 
-```cs
-var q =
-	from p in db.Parent
-	join c in db.Child on p.ParentID equals c.ParentID
-	select new
-	{
-		Rank = Sql.Window.Rank(w => w
-			.PartitionBy(p.Value1, c.ChildID)
-			.OrderBy(p.Value1)
-			.ThenBy(c.ChildID)
-			.ThenBy(c.ParentID)),
-
-		RowNumber = Sql.Window.RowNumber(w => w
-			.PartitionBy(p.Value1, c.ChildID)
-			.OrderByDesc(p.Value1)
-			.ThenBy(c.ChildID)
-			.ThenByDesc(c.ParentID)),
-
-		DenseRank = Sql.Window.DenseRank(w => w
-			.PartitionBy(p.Value1, c.ChildID)
-			.OrderBy(p.Value1)),
-
-		Sum = Sql.Window.Sum(p.Value1, w => w
-			.PartitionBy(p.Value1, c.ChildID)
-			.OrderBy(p.Value1)),
-
-		Avg = Sql.Window.Average(p.Value1, w => w
-			.PartitionBy(p.Value1, c.ChildID)
-			.OrderBy(p.Value1)),
-
-		Count = Sql.Window.Count(p.ParentID, w => w
-			.PartitionBy(p.Value1)
-			.OrderBy(p.Value1)
-			.RangeBetween.Unbounded.And.CurrentRow),
-	};
-
-var res = q.ToArray();
-```
-
-```sql
-SELECT
-	RANK() OVER (PARTITION BY [p].[Value1], [c_1].[ChildID] ORDER BY [p].[Value1], [c_1].[ChildID], [c_1].[ParentID]),
-	ROW_NUMBER() OVER (PARTITION BY [p].[Value1], [c_1].[ChildID] ORDER BY [p].[Value1] DESC, [c_1].[ChildID], [c_1].[ParentID] DESC),
-	DENSE_RANK() OVER (PARTITION BY [p].[Value1], [c_1].[ChildID] ORDER BY [p].[Value1]),
-	SUM([p].[Value1]) OVER (PARTITION BY [p].[Value1], [c_1].[ChildID] ORDER BY [p].[Value1]),
-	AVG([p].[Value1]) OVER (PARTITION BY [p].[Value1], [c_1].[ChildID] ORDER BY [p].[Value1]),
-	COUNT([p].[ParentID]) OVER (PARTITION BY [p].[Value1] ORDER BY [p].[Value1] RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)
-FROM
-	[Parent] [p]
-		INNER JOIN [Child] [c_1] ON [p].[ParentID] = [c_1].[ParentID]
-```
+[!include[](~/samples/window-functions/call-syntax.md)]
 
 ### Result Types
 
@@ -114,26 +48,15 @@ The C# type of a window function is fixed by its declaration, not by the databas
 - `RowNumber`, `Rank`, `DenseRank` and `NTile` return `long`; `PercentRank` and `CumeDist` return `double`.
 - `Count` returns `int`, `LongCount` returns `long`.
 - `Sum`, `Min` and `Max` return the type of their argument, nullable for a nullable argument.
-- `Average` returns `double` for integer arguments (`double?` for nullable ones, so `Sql.Window.Average(p.Value1, ...)` with an `int?` column is `double?`), and the argument type for `decimal`, `double` and `float`.
+- `Average` returns `double` for integer arguments (`double?` for nullable ones, so `Sql.Window.Average(x.Value, ...)` with an `int?` column is `double?`), and the argument type for `decimal`, `double` and `float`.
 - `Lead`, `Lag`, `FirstValue`, `LastValue` and `NthValue` return the type of the expression they read; `PercentileCont` and `PercentileDisc` return the type of their sort key.
 - The statistical functions (`StdDev`, `Variance`, `Corr`, `Median`, `RatioToReport`, `REGR_*` and so on) return `double?`; `RegrCount` returns `long?`.
 
 ## Ordering
 
-`OrderBy`, `OrderByDesc`, `ThenBy` and `ThenByDesc` have an overload that takes the position of `NULL` values, `Sql.NullsPosition.First` or `Sql.NullsPosition.Last`. Databases without `NULLS FIRST` / `NULLS LAST` get an extra sort key instead. On SQL Server:
+`OrderBy`, `OrderByDesc`, `ThenBy` and `ThenByDesc` have an overload that takes the position of `NULL` values, `Sql.NullsPosition.First` or `Sql.NullsPosition.Last`. Databases without `NULLS FIRST` / `NULLS LAST` get an extra sort key instead:
 
-```cs
-var q =
-	from p in db.Parent
-	select Sql.Window.RowNumber(w => w.OrderBy(p.Value1, Sql.NullsPosition.Last));
-```
-
-```sql
-SELECT
-	ROW_NUMBER() OVER (ORDER BY IIF([p].[Value1] IS NULL, 1, 0), [p].[Value1])
-FROM
-	[Parent] [p]
-```
+[!include[](~/samples/window-functions/nulls-position.md)]
 
 A sort key that has the same value for every row - a literal, or a local variable, which reaches SQL as a parameter - orders nothing and is removed from the `ORDER BY`.
 
@@ -151,95 +74,23 @@ A frame narrows the window to a range of rows around the current row. It is writ
 | `RowsBetweenValues(p, f)`, `RangeBetweenValues(p, f)`, `GroupsBetweenValues(p, f)` | `ROWS BETWEEN p PRECEDING AND f FOLLOWING`, also `RANGE` and `GROUPS` |
 | `.ExcludeCurrentRow()`, `.ExcludeGroup()`, `.ExcludeTies()` after the end boundary | `EXCLUDE CURRENT ROW`, `EXCLUDE GROUP`, `EXCLUDE TIES` |
 
-```cs
-var q =
-	from c in db.Child
-	select new
-	{
-		// from the first row of the partition to the current row
-		RunningTotal = Sql.Window.Sum(c.ChildID, w => w
-			.PartitionBy(c.ParentID)
-			.OrderBy(c.ChildID)
-			.RowsBetween.Unbounded.And.CurrentRow),
-
-		// the previous row, the current row and the next row
-		MovingSum = Sql.Window.Sum(c.ChildID, w => w
-			.PartitionBy(c.ParentID)
-			.OrderBy(c.ChildID)
-			.RowsBetweenValues(1, 1)),
-
-		// the whole partition
-		PartitionTotal = Sql.Window.Sum(c.ChildID, w => w
-			.PartitionBy(c.ParentID)
-			.OrderBy(c.ChildID)
-			.RowsBetween.Unbounded.And.Unbounded),
-	};
-```
-
-```sql
-SELECT
-	SUM([c_1].[ChildID]) OVER (PARTITION BY [c_1].[ParentID] ORDER BY [c_1].[ChildID] ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW),
-	SUM([c_1].[ChildID]) OVER (PARTITION BY [c_1].[ParentID] ORDER BY [c_1].[ChildID] ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING),
-	SUM([c_1].[ChildID]) OVER (PARTITION BY [c_1].[ParentID] ORDER BY [c_1].[ChildID] ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)
-FROM
-	[Child] [c_1]
-```
+[!include[](~/samples/window-functions/frames.md)]
 
 `ROWS` counts physical rows, `RANGE` works with the value of the sort key, and `GROUPS` with groups of rows that have equal sort keys. A `RANGE` frame with a value offset therefore needs exactly one sort key, and a `GROUPS` frame with a value offset at least one:
 
-```cs
-var q =
-	from p in db.Parent
-	join c in db.Child on p.ParentID equals c.ParentID
-	select Sql.Window.Sum(c.ChildID, w => w
-		.OrderBy(c.ChildID)
-		.RangeBetween.ValuePreceding(1).And.CurrentRow);
-```
-
-```sql
-SELECT
-	SUM([c_1].[ChildID]) OVER (ORDER BY [c_1].[ChildID] RANGE BETWEEN 1 PRECEDING AND CURRENT ROW)
-FROM
-	[Parent] [p]
-		INNER JOIN [Child] [c_1] ON [p].[ParentID] = [c_1].[ParentID]
-```
+[!include[](~/samples/window-functions/range-offset.md)]
 
 Not every database has every frame kind; `GROUPS` frames and `EXCLUDE` are the rarest. See [Database Support](#database-support).
 
 ## Neighbouring Rows: Lead, Lag, FirstValue, LastValue, NthValue
 
-`Lag` and `Lead` read a value from a row before or after the current one. Both have overloads with an offset, and with an offset and a default value that is returned when there is no such row. `FirstValue`, `LastValue` and `NthValue` read a value from a row of the frame.
+`Lag` and `Lead` read a value from a row before or after the current one. Both have overloads with an offset, and with an offset and a default value that is returned when there is no such row; the default can be a column too. `FirstValue`, `LastValue` and `NthValue` read a value from a row of the frame.
 
-```cs
-var q =
-	from c in db.Child
-	select new
-	{
-		Previous       = Sql.Window.Lag(c.ChildID, w => w.PartitionBy(c.ParentID).OrderBy(c.ChildID)),
-		PreviousOrZero = Sql.Window.Lag(c.ChildID, 1, 0, w => w.PartitionBy(c.ParentID).OrderBy(c.ChildID)),
-		NextButOne     = Sql.Window.Lead(c.ChildID, 2, w => w.PartitionBy(c.ParentID).OrderBy(c.ChildID)),
-		First          = Sql.Window.FirstValue(c.ChildID, w => w.PartitionBy(c.ParentID).OrderBy(c.ChildID)),
-		Last           = Sql.Window.LastValue(c.ChildID, w => w
-			.PartitionBy(c.ParentID)
-			.OrderBy(c.ChildID)
-			.RowsBetween.Unbounded.And.Unbounded),
-	};
-```
-
-```sql
-SELECT
-	LAG([c_1].[ChildID]) OVER (PARTITION BY [c_1].[ParentID] ORDER BY [c_1].[ChildID]),
-	LAG([c_1].[ChildID], 1, 0) OVER (PARTITION BY [c_1].[ParentID] ORDER BY [c_1].[ChildID]),
-	LEAD([c_1].[ChildID], 2) OVER (PARTITION BY [c_1].[ParentID] ORDER BY [c_1].[ChildID]),
-	FIRST_VALUE([c_1].[ChildID]) OVER (PARTITION BY [c_1].[ParentID] ORDER BY [c_1].[ChildID]),
-	LAST_VALUE([c_1].[ChildID]) OVER (PARTITION BY [c_1].[ParentID] ORDER BY [c_1].[ChildID] ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)
-FROM
-	[Child] [c_1]
-```
+[!include[](~/samples/window-functions/neighbours.md)]
 
 `LastValue` is given a frame that extends to the end of the partition; this is how to get the last value of the whole partition rather than of the rows up to the current one.
 
-For a non-nullable column, a missing row reads as the default value of the type: `Previous` above is `0` for the first child of every parent. Cast the expression to a nullable type, as in `Sql.Window.Lag((int?)c.ChildID, ...)`, to get `null` instead, or pass the default value explicitly.
+For a non-nullable column, a missing row reads as the default value of the type: `Previous` above is `0` for the cheapest product of every category. Cast the expression to a nullable type, as in `Sql.Window.Lag((decimal?)p.Price, ...)`, to get `null` instead, or pass the default value explicitly.
 
 These functions take their modifiers at the start of the lambda, before the window itself: `IgnoreNulls()` / `RespectNulls()` for all five, and `FromFirst()` / `FromLast()` (before the null treatment) for `NthValue`. `IGNORE NULLS` and `FROM LAST` exist on few databases, see [Database Support](#database-support).
 
@@ -247,101 +98,29 @@ These functions take their modifiers at the start of the lambda, before the wind
 
 Aggregate functions accept `Filter(condition)`, which limits the rows the aggregate sees, at the start of the lambda - after `Distinct()` when both are used. Where the database has no `FILTER (WHERE ...)` clause - everywhere but PostgreSQL, DuckDB and Access (LibRed) - the condition moves inside the aggregate:
 
-```cs
-var q =
-	from c in db.Child
-	select Sql.Window.Count(w => w.Filter(c.ChildID > 20).PartitionBy(c.ParentID));
-```
+[!include[](~/samples/window-functions/filter.md)]
 
-```sql
-SELECT
-	COUNT(CASE
-		WHEN [c_1].[ChildID] > 20 THEN 1
-		ELSE NULL
-	END) OVER (PARTITION BY [c_1].[ParentID])
-FROM
-	[Child] [c_1]
-```
-
-Single-argument aggregates also accept `Distinct()`, before `Filter`: `Sql.Window.Count(c.ChildID, w => w.Distinct().PartitionBy(c.ParentID))` is `COUNT(DISTINCT ...) OVER (...)`. Most databases do not allow `DISTINCT` in a window aggregate, see [Database Support](#database-support).
+Single-argument aggregates also accept `Distinct()`, before `Filter`: `Sql.Window.Count(i.ProductId, w => w.Distinct().PartitionBy(i.OrderId))` is `COUNT(DISTINCT ...) OVER (...)`. Most databases do not allow `DISTINCT` in a window aggregate, see [Database Support](#database-support).
 
 ## Reusing a Window Definition
 
 When several functions use the same window, define it once with `Sql.Window.DefineWindow` and pass it to each function with `UseWindow`. `DefineWindow` takes the same partitioning, ordering and frame calls as the function lambdas.
 
-```cs
-var q =
-	from p in db.Parent
-	join c in db.Child on p.ParentID equals c.ParentID
-	let wnd = Sql.Window.DefineWindow(w => w
-		.PartitionBy(p.ParentID)
-		.OrderBy(c.ChildID))
-	select new
-	{
-		RowNumber = Sql.Window.RowNumber(w => w.UseWindow(wnd)),
-		Sum       = Sql.Window.Sum(c.ChildID, w => w.UseWindow(wnd)),
-		Lag       = Sql.Window.Lag(c.ChildID, w => w.UseWindow(wnd)),
-	};
-```
+[!include[](~/samples/window-functions/define-window.md)]
 
 The definition is written out in every `OVER` clause - no `WINDOW` clause is generated - so this query produces exactly the SQL of [the first example](#a-first-example), which repeats the window in each function.
 
-`UseWindow` takes the place of the partitioning, ordering and frame calls, so nothing can follow it. Function modifiers such as `Distinct()` or `IgnoreNulls()` go before it. On Oracle:
+`UseWindow` takes the place of the partitioning, ordering and frame calls, so nothing can follow it. Function modifiers such as `Distinct()` or `IgnoreNulls()` go before it. For every order, the last shipping date among the earlier orders of the same customer:
 
-```cs
-var q =
-	from p in db.Parent
-	join c in db.Child on p.ParentID equals c.ParentID
-	let wnd = Sql.Window.DefineWindow(w => w.PartitionBy(p.ParentID).OrderBy(c.ChildID))
-	select new
-	{
-		Lag = Sql.Window.Lag(p.Value1, w => w.IgnoreNulls().UseWindow(wnd)),
-	};
-```
-
-```sql
-SELECT
-	LAG(p."Value1") IGNORE NULLS OVER (PARTITION BY p."ParentID" ORDER BY c_1."ChildID")
-FROM
-	"Parent" p
-		INNER JOIN "Child" c_1 ON p."ParentID" = c_1."ParentID"
-```
+[!include[](~/samples/window-functions/ignore-nulls.md)]
 
 `Filter` and `KeepFirst` / `KeepLast` cannot be combined with `UseWindow`.
 
 ## Filtering by a Window Function
 
-SQL does not allow a window function in `WHERE`, and `LINQ To DB` rejects such a query with `Window functions cannot be used in search condition.` Select the function in a subquery and filter the outer query instead. The first child of every parent:
+SQL does not allow a window function in `WHERE`, and `LINQ To DB` rejects such a query with `Window functions cannot be used in search condition.` Select the function in a subquery and filter the outer query instead. The cheapest product of every category:
 
-```cs
-var firstChildren =
-	from x in
-		from c in db.Child
-		select new
-		{
-			Child     = c,
-			RowNumber = Sql.Window.RowNumber(w => w.PartitionBy(c.ParentID).OrderBy(c.ChildID)),
-		}
-	where x.RowNumber == 1
-	select x.Child;
-```
-
-```sql
-SELECT
-	[x].[ParentID],
-	[x].[ChildID]
-FROM
-	(
-		SELECT
-			ROW_NUMBER() OVER (PARTITION BY [c_1].[ParentID] ORDER BY [c_1].[ChildID]) as [RowNumber],
-			[c_1].[ParentID],
-			[c_1].[ChildID]
-		FROM
-			[Child] [c_1]
-	) [x]
-WHERE
-	[x].[RowNumber] = 1
-```
+[!include[](~/samples/window-functions/filter-by-window.md)]
 
 ## Compile-Time and Run-Time Checks
 
@@ -424,19 +203,9 @@ Function                                                                        
 [VAR_SAMP](https://docs.oracle.com/en/database/oracle/oracle-database/26/sqlrf/VAR_SAMP.html)                                                     | `Sql.Window.VarSamp()`
 [VARIANCE](https://docs.oracle.com/en/database/oracle/oracle-database/26/sqlrf/VARIANCE.html)                                                     | `Sql.Window.Variance()`
 
-`FIRST` and `LAST` are Oracle's `KEEP (DENSE_RANK FIRST | LAST ORDER BY ...)` clause, and in `PERCENTILE_CONT` / `PERCENTILE_DISC` the `OrderBy` is the `WITHIN GROUP` ordering. Both are written with the ordering before the partition. These are expressions taken from one query and the Oracle SQL generated for them:
+`FIRST` and `LAST` are Oracle's `KEEP (DENSE_RANK FIRST | LAST ORDER BY ...)` clause, and in `PERCENTILE_CONT` / `PERCENTILE_DISC` the `OrderBy` is the `WITHIN GROUP` ordering. Both are written with the ordering before the partition:
 
-```cs
-Sql.Window.Min(c.ChildID, w => w.KeepFirst().OrderBy(p.Value1).PartitionBy(p.ParentID))
-Sql.Window.Max(c.ChildID, w => w.KeepLast().OrderBy(p.Value1))
-Sql.Window.PercentileCont(0.5, w => w.OrderBy(c.ChildID).PartitionBy(p.ParentID))
-```
-
-```sql
-MIN(c_1."ChildID") KEEP (DENSE_RANK FIRST ORDER BY p."Value1") OVER (PARTITION BY p."ParentID")
-MAX(c_1."ChildID") KEEP (DENSE_RANK LAST ORDER BY p."Value1") OVER ()
-PERCENTILE_CONT(0.5D) WITHIN GROUP (ORDER BY c_1."ChildID") OVER (PARTITION BY p."ParentID")
-```
+[!include[](~/samples/window-functions/keep.md)]
 
 Some functions are not sent to every database under their own name: `RatioToReport` is `RATIO_TO_REPORT` on Oracle and DB2 and a division by `SUM(expr) OVER (...)` elsewhere, and `StdDev` / `Variance` always mean the *sample* standard deviation and variance, whichever function name the database uses for them.
 
@@ -446,53 +215,13 @@ Some functions are not sent to every database under their own name: `RatioToRepo
 
 A few related functions are aggregates of a `group by` rather than window functions, and are called on the group.
 
-`PercentileCont` and `PercentileDisc` have a group form, `PERCENTILE_CONT(...) WITHIN GROUP (ORDER BY ...)` without `OVER`, and `Rank`, `DenseRank`, `PercentRank` and `CumeDist` have a hypothetical-set form that returns the rank a given value would have in the group. On Oracle:
+`PercentileCont` and `PercentileDisc` have a group form, `PERCENTILE_CONT(...) WITHIN GROUP (ORDER BY ...)` without `OVER`, and `Rank`, `DenseRank`, `PercentRank` and `CumeDist` have a hypothetical-set form that returns the rank a given value would have in the group:
 
-```cs
-var q =
-	from c in db.Child
-	group c by c.ParentID into g
-	select new
-	{
-		g.Key,
-		Median = g.PercentileCont(0.5, (e, w) => w.OrderBy(e.ChildID)),
-		Rank   = g.Rank(20, (e, w) => w.OrderBy(e.ChildID)),
-	};
-```
-
-```sql
-SELECT
-	g_1."ParentID",
-	PERCENTILE_CONT(0.5D) WITHIN GROUP (ORDER BY g_1."ChildID"),
-	RANK(20) WITHIN GROUP (ORDER BY g_1."ChildID")
-FROM
-	"Child" g_1
-GROUP BY
-	g_1."ParentID"
-```
+[!include[](~/samples/window-functions/group-aggregates.md)]
 
 [LISTAGG](https://docs.oracle.com/en/database/oracle/oracle-database/26/sqlrf/LISTAGG.html) has no `Sql.Window` equivalent. To concatenate strings, use `string.Join` over a group:
 
-```cs
-var q =
-	from c in db.Child
-	group c by c.ParentID into g
-	select new
-	{
-		g.Key,
-		Ids = string.Join(", ", g.OrderBy(x => x.ChildID).Select(x => x.ChildID.ToString())),
-	};
-```
-
-```sql
-SELECT
-	g_1."ParentID",
-	LISTAGG(CAST(g_1."ChildID" AS VarChar(255)), ', ') WITHIN GROUP (ORDER BY g_1."ChildID")
-FROM
-	"Child" g_1
-GROUP BY
-	g_1."ParentID"
-```
+[!include[](~/samples/window-functions/string-join.md)]
 
 ### Database Support
 
@@ -523,7 +252,7 @@ Not every database in the list has every function and clause. The complete pictu
 | `Lead` / `Lag` with a default value | all but MariaDB and YDB |
 | `NTile`, `PercentRank`, `CumeDist` | all but Firebird 3; `CumeDist` also not on ClickHouse |
 | `ROWS` frames | all but Firebird 3 |
-| `RANGE` frames | all but Firebird 3, SAP HANA and YDB |
+| `RANGE` frames | all but Firebird 3, SAP HANA and YDB; with a value offset also not on SQL Server |
 | `GROUPS` frames, frame `EXCLUDE` | PostgreSQL, SQLite, DuckDB, Access (LibRed) |
 | `Distinct()` | Oracle, ClickHouse, DuckDB, Access (LibRed) |
 | `IgnoreNulls()` | Oracle, SQL Server 2022+, DuckDB, DB2, Informix, Access (LibRed); on YDB for `FirstValue` / `LastValue` / `NthValue` only |

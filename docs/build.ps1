@@ -10,7 +10,7 @@
 	Fail the build on any docfx warning (CI mode).
 
 .PARAMETER ArticlesOnly
-	Rebuild only the articles into .build/docs/_preview, in seconds: skips the API metadata and the API pages,
+	Rebuild only the samples and articles into .build/docs/_preview: skips the API metadata and the API pages,
 	and resolves links to the API through the xref map of the last full build, which has to exist.
 #>
 param(
@@ -22,6 +22,25 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
 $root = Split-Path -Parent $PSScriptRoot
+
+# Checks the samples and writes them as includes of the articles into docs/source/samples
+function Build-Samples
+{
+	Write-Host 'Generate samples...'
+	$project = 'docs/samples/Generator/DocsSamples.Generator.csproj'
+
+	dotnet build -c Release -p:RunAnalyzersDuringBuild=false -p:EnforceCodeStyleInBuild=false $project
+	if ($LASTEXITCODE -ne 0)
+	{
+		throw 'Samples build failed'
+	}
+
+	dotnet run --no-build -c Release --project $project
+	if ($LASTEXITCODE -ne 0)
+	{
+		throw 'Samples generation failed'
+	}
+}
 
 # docfx spawns `dotnet restore` in the current directory, so global.json must resolve from the repo root
 Push-Location $root
@@ -75,28 +94,22 @@ try
 
 	if ($ArticlesOnly)
 	{
-		# The build section of docfx.json, minus the API pages, which take nearly all of a build: their
-		# tables of contents stay, because the site navigation links to them. Written next to the output, so
-		# every path into docs/source gets a src.
-		$build  = (Get-Content 'docs/source/docfx.json' -Raw | ConvertFrom-Json).build
-		$source = '../../docs/source'
+		Build-Samples
 
-		foreach ($entry in @($build.content) + @($build.resource))
-		{
-			$src = if ($entry.PSObject.Properties['src']) { "$source/$($entry.src)" } else { $source }
-			$entry | Add-Member -NotePropertyName src -NotePropertyValue $src -Force
-		}
+		# The build section of docfx.json, minus the API pages, which take nearly all of a build: their
+		# tables of contents stay, because the site navigation links to them. Written beside docfx.json,
+		# because `~/` in the articles is the folder of the configuration file.
+		$build = (Get-Content 'docs/source/docfx.json' -Raw | ConvertFrom-Json).build
 
 		foreach ($entry in $build.content)
 		{
 			$entry.files = @($entry.files | ForEach-Object { if ($_ -like 'api/*') { 'api/**/toc.yml' } else { $_ } } | Select-Object -Unique)
 		}
 
-		$build.template = @($build.template | ForEach-Object { if (Test-Path (Join-Path 'docs/source' $_)) { "$source/$_" } else { $_ } })
-		$build.dest     = '_preview'
-		$build | Add-Member -NotePropertyName xref -NotePropertyValue @('_site/xrefmap.yml') -Force
+		$build.dest = "../../$output"
+		$build | Add-Member -NotePropertyName xref -NotePropertyValue @("../../$xrefMap") -Force
 
-		$config = '.build/docs/docfx.articles.json'
+		$config = 'docs/source/docfx.articles.json'
 		@{ build = $build } | ConvertTo-Json -Depth 10 | Set-Content $config -Encoding utf8
 
 		Write-Host 'Build DocFX articles...'
@@ -119,6 +132,9 @@ try
 		{
 			throw 'F# pre-build failed'
 		}
+
+		# after the pre-build, which compiles the libraries the samples use
+		Build-Samples
 
 		Write-Host 'Build DocFX documentation...'
 		$docfxArgs = @($docfxDll, 'docs/source/docfx.json')
