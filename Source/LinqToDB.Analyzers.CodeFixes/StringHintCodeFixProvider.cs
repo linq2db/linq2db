@@ -462,8 +462,8 @@ namespace LinqToDB.Analyzers.CodeFixes
 		// - an argument of linq2db or of a System.Linq query operator goes on as the call's result wherever that can be the
 		//   same object (another hint, AsSqlServer(), Enumerable's Where(), Concat() with an empty side), and ends where it
 		//   cannot (ToList(), Count(), First() of a user type, a Queryable operator but AsQueryable() on it); see HandsBack;
-		// - it ends where it is discarded, enumerated, or has an instance method called whose result cannot be it
-		//   (ToString()).
+		// - it ends where it is discarded (a call that is a statement of its own, `_ = ...`), enumerated, or has an
+		//   instance method called whose result cannot be it (ToString()).
 		// Every other use counts as a rename, under any type: an object or IQueryable<T> can be cast back to a table, so
 		// a value that goes on into an array, a tuple, `?:`, a return, a lambda or code outside linq2db holds the rewrite
 		// back. linq2db itself never casts a query it is given back to a table.
@@ -517,6 +517,10 @@ namespace LinqToDB.Analyzers.CodeFixes
 						if (!FollowVariable(declarator.Symbol))
 							return true;
 
+						continue;
+					case ISimpleAssignmentOperation { IsRef: false, Target: IDiscardOperation } discard when discard.Value == value:
+						// `_ = ...` stores nothing; the assignment's own value goes on.
+						pending.Push(discard);
 						continue;
 					case ISimpleAssignmentOperation { IsRef: false } assignment when assignment.Value == value:
 						if (!FollowVariable(GetVariable(assignment.Target)))
