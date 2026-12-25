@@ -146,7 +146,7 @@ namespace LinqToDB.Internal.SqlProvider
 		/// cached. Finer than an all-or-nothing check — a stable main query is cached while a <c>Contains</c>-filtered
 		/// (<c>LIKE</c>) detail re-renders. Indexed by position in the participant list, not by context slot.
 		/// </summary>
-		bool[] ComputeVolatility(SqlParameterValues values)
+		bool[] ComputeVolatility()
 		{
 			var options      = dataConnection.Options;
 			var sqlOptimizer = dataConnection.DataProvider.GetSqlOptimizer(options);
@@ -157,8 +157,7 @@ namespace LinqToDB.Internal.SqlProvider
 				var statement = steps[i].Statement;
 
 				result[i] = statement.IsParameterDependent
-					|| sqlOptimizer.IsParameterDependent(NullabilityContext.NonQuery, dataConnection.MappingSchema, statement, options)
-					|| QueryHelper.HasNullForNonNullableType(statement, values);
+					|| sqlOptimizer.IsParameterDependent(NullabilityContext.NonQuery, dataConnection.MappingSchema, statement, options);
 			}
 
 			return result;
@@ -172,14 +171,27 @@ namespace LinqToDB.Internal.SqlProvider
 		/// </summary>
 		List<CombinedCommand> RenderCold(SqlParameterValues values, bool useBatch, out PreparedCommand[]? templatesToCache)
 		{
-			var volatility  = ComputeVolatility(values);
+			var volatility  = ComputeVolatility();
 			var anyVolatile = false;
+			var nullInRun   = false;
 
 			foreach (var v in volatility)
 			{
 				if (v)
 				{
 					anyVolatile = true;
+					break;
+				}
+			}
+
+			// A run that sends NULL for a parameter of a type that is not nullable renders every statement with that
+			// parameter with its values, so none of its commands can serve another run. It is a fact about this run, not
+			// about the statement: the next run without such a NULL renders the commands and caches them.
+			foreach (var step in steps)
+			{
+				if (QueryHelper.HasNullForNonNullableType(step.Statement, values))
+				{
+					nullInRun = true;
 					break;
 				}
 			}
@@ -246,8 +258,8 @@ namespace LinqToDB.Internal.SqlProvider
 
 			// Batch caches per-statement (null slots for parameter-dependent steps, re-rendered per run); concat is
 			// all-or-nothing, so it is not cacheable at all when any step is volatile — its length-split slices share one
-			// stateful parameter normalizer. That fallback re-renders on every execution.
-			templatesToCache = useBatch || !anyVolatile ? templates.ToArray() : null;
+			// stateful parameter normalizer. That fallback re-renders on every execution. A run with NULL caches nothing.
+			templatesToCache = !nullInRun && (useBatch || !anyVolatile) ? templates.ToArray() : null;
 
 			return commands;
 		}

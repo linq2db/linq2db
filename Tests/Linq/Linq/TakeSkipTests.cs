@@ -2291,6 +2291,88 @@ namespace Tests.Linq
 			}
 		}
 
+		// The same for an eager load whose commands are combined, into a DbBatch or into one concatenated command, with
+		// the filter on the parent and inside LoadWith. A run with NULL renders the commands with its values and caches
+		// none of them, whether it is the first run or one after the commands are cached. The next run without NULL
+		// caches them, and a later run without NULL reuses them.
+		[Test, QueryCacheTest]
+		public void ConversionToNullCombinedEagerLoad([DataSources(false)] string context, [Values] bool useDbBatch)
+		{
+			using var db    = GetDataContext(context, o => o.UseMappingSchema(CreateConversionToNullSchema()).UseCombinedCommands(true).UseDbBatch(useDbBatch));
+			using var table = db.CreateLocalTable(new ConvertedRow[]
+			{
+				new() { Id = 1, Code = new NullMappedCode("A"), Kind = ConvertedKind.A    },
+				new() { Id = 2, Code = default,                 Kind = ConvertedKind.None },
+			});
+
+			var kind = ConvertedKind.None;
+
+			var byParent = table
+				.LoadWith(r => r.Same)
+				.Where(r => r.Kind == kind)
+				.OrderBy(r => r.Id);
+
+			var byDetail = table
+				.LoadWith(r => r.Same, s => s.Where(r => r.Kind == kind))
+				.OrderBy(r => r.Id);
+
+			var kinds  = new[] { ConvertedKind.None, ConvertedKind.A, ConvertedKind.A, ConvertedKind.None, ConvertedKind.A };
+			var cached = false;
+
+			for (var run = 0; run < kinds.Length; run++)
+			{
+				kind = kinds[run];
+
+				var id = kind == ConvertedKind.None ? 2 : 1;
+
+				// the first run without NULL caches the commands and every later one reuses them; a run with NULL renders them
+				var shouldReuse = cached && kind != ConvertedKind.None;
+				var renders     = GetRenderCount();
+
+				cached |= kind != ConvertedKind.None;
+
+				var parents = byParent.ToArray();
+
+				parents
+					.Select(r => r.Id)
+					.ShouldBe(new[] { id }, $"run {run}");
+
+				parents[0].Same
+					.Select(r => r.Id)
+					.ShouldBe(new[] { id }, $"run {run}");
+
+				CheckRenders(run, shouldReuse, renders);
+
+				renders = GetRenderCount();
+
+				var all = byDetail.ToArray();
+
+				all
+					.Select(r => r.Id)
+					.ShouldBe(new[] { 1, 2 }, $"run {run}");
+
+				all
+					.Select(r => r.Same.Count)
+					.ShouldBe(id == 1 ? new[] { 1, 0 } : new[] { 0, 1 }, $"run {run}");
+
+				CheckRenders(run, shouldReuse, renders);
+			}
+
+			static void CheckRenders(int run, bool shouldReuse, long renders)
+			{
+				if (shouldReuse)
+				{
+					GetRenderCount().ShouldBe(renders, $"run {run} rendered the cached commands again");
+				}
+#if BUGCHECK
+				else
+				{
+					GetRenderCount().ShouldBeGreaterThan(renders, $"run {run} did not render its commands");
+				}
+#endif
+			}
+		}
+
 		// A query over a column whose value can be NULL renders its command once, like any other: a run that sends
 		// NULL is rendered with its values, and the next run reuses the cached command again.
 		[Test, QueryCacheTest]
