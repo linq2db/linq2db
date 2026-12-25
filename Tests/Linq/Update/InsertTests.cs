@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Linq.Expressions;
+using System.Threading;
 using System.Threading.Tasks;
 
 using LinqToDB;
@@ -2613,6 +2615,157 @@ namespace Tests.xUpdate
 				Value3 = tb.Where(r => r.Id == id2).Select(r => r.Value4).SingleOrDefault(),
 				Value4 = "string 2",
 			});
+		}
+
+		static InsertFromWithConstantsTable[] ConditionalSubqueryRows() =>
+		[
+			new() { Id = 1, Value = 10, Value1 = "a" },
+			new() { Id = 2 },
+			new() { Id = 3, Value = 30, Value1 = "c" },
+		];
+
+		// Access, ClickHouse, SqlServer 2005 and Sybase refuse a sub-query as an inserted value (see InsertSubqueryValueWithNullThenNonNullParameter).
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6727")]
+		public async Task InsertConditionalRepeatingSubquery([DataSources(false, TestProvName.AllNativeAccess, TestProvName.AllClickHouse, TestProvName.AllSqlServer2005, TestProvName.AllSybase)] string context)
+		{
+			var queries = new SaveQueriesInterceptor();
+			var source  = ConditionalSubqueryRows();
+
+			using var db = GetDataContext(context, o => o.UseInterceptor(queries));
+			using var tb = db.CreateLocalTable(source);
+
+			foreach (var expected in source)
+			{
+				var sourceId = expected.Id;
+				var newId    = expected.Id + 10;
+
+				queries.Queries.Clear();
+
+				await tb.InsertAsync(() => new InsertFromWithConstantsTable()
+				{
+					Id     = newId,
+					Value  = tb
+						.Where(r => r.Id == sourceId)
+						.Select(r => r.Value)
+						.SingleOrDefault() == null
+						? null
+						: tb
+							.Where(r => r.Id == sourceId)
+							.Select(r => r.Value)
+							.SingleOrDefault()!.Value,
+					Value1 = tb
+						.Where(r => r.Id == sourceId)
+						.Select(r => r.Value1)
+						.SingleOrDefault() == null
+						? null
+						: tb
+							.Where(r => r.Id == sourceId)
+							.Select(r => r.Value1)
+							.SingleOrDefault(),
+					Value2 = tb
+						.Where(r => r.Id == sourceId)
+						.Select(r => r.Value1)
+						.SingleOrDefault() != null
+						? tb
+							.Where(r => r.Id == sourceId)
+							.Select(r => r.Value1)
+							.SingleOrDefault()
+						: null,
+				});
+
+				// a sub-query evaluated on the client is a command of its own
+				queries.Queries.ShouldHaveSingleItem();
+
+				var inserted = await tb.SingleAsync(r => r.Id == newId);
+
+				inserted.Value.ShouldBe(expected.Value);
+				inserted.Value1.ShouldBe(expected.Value1);
+				inserted.Value2.ShouldBe(expected.Value1);
+			}
+		}
+
+		static readonly AsyncLocal<ITable<InsertFromWithConstantsTable>?> _conditionalSubqueryTable = new();
+
+		static ITable<InsertFromWithConstantsTable> ConditionalSubqueryTable => _conditionalSubqueryTable.Value!;
+
+		// Access, ClickHouse, SqlServer 2005 and Sybase refuse a sub-query as an inserted value (see InsertSubqueryValueWithNullThenNonNullParameter).
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6727")]
+		public async Task InsertConditionalRepeatingSubquery_StaticTable([DataSources(false, TestProvName.AllNativeAccess, TestProvName.AllClickHouse, TestProvName.AllSqlServer2005, TestProvName.AllSybase)] string context)
+		{
+			var queries = new SaveQueriesInterceptor();
+			var source  = ConditionalSubqueryRows();
+
+			using var db = GetDataContext(context, o => o.UseInterceptor(queries));
+			using var tb = db.CreateLocalTable(source);
+
+			_conditionalSubqueryTable.Value = tb;
+
+			foreach (var expected in source)
+			{
+				var sourceId = expected.Id;
+				var newId    = expected.Id + 10;
+
+				queries.Queries.Clear();
+
+				await tb.InsertAsync(() => new InsertFromWithConstantsTable()
+				{
+					Id     = newId,
+					Value1 = ConditionalSubqueryTable
+						.Where(r => r.Id == sourceId)
+						.Select(r => r.Value1)
+						.SingleOrDefault() == null
+						? null
+						: ConditionalSubqueryTable
+							.Where(r => r.Id == sourceId)
+							.Select(r => r.Value1)
+							.SingleOrDefault(),
+				});
+
+				queries.Queries.ShouldHaveSingleItem();
+
+				var inserted = await tb.SingleAsync(r => r.Id == newId);
+
+				inserted.Value1.ShouldBe(expected.Value1);
+			}
+		}
+
+		[ExpressionMethod(nameof(DecorateNotNullExpression))]
+		static string? DecorateNotNull(string? value) => value == null ? null : value + "!";
+
+		static Expression<Func<string?, string?>> DecorateNotNullExpression() => value => value == null ? null : value + "!";
+
+		// Access, ClickHouse, SqlServer 2005 and Sybase refuse a sub-query as an inserted value (see InsertSubqueryValueWithNullThenNonNullParameter).
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6727")]
+		public async Task InsertConditionalRepeatingSubquery_ExpressionMethod([DataSources(false, TestProvName.AllNativeAccess, TestProvName.AllClickHouse, TestProvName.AllSqlServer2005, TestProvName.AllSybase)] string context)
+		{
+			var queries = new SaveQueriesInterceptor();
+			var source  = ConditionalSubqueryRows();
+
+			using var db = GetDataContext(context, o => o.UseInterceptor(queries));
+			using var tb = db.CreateLocalTable(source);
+
+			foreach (var expected in source)
+			{
+				var sourceId = expected.Id;
+				var newId    = expected.Id + 10;
+
+				queries.Queries.Clear();
+
+				await tb.InsertAsync(() => new InsertFromWithConstantsTable()
+				{
+					Id     = newId,
+					Value1 = DecorateNotNull(tb
+						.Where(r => r.Id == sourceId)
+						.Select(r => r.Value1)
+						.SingleOrDefault()),
+				});
+
+				queries.Queries.ShouldHaveSingleItem();
+
+				var inserted = await tb.SingleAsync(r => r.Id == newId);
+
+				inserted.Value1.ShouldBe(DecorateNotNull(expected.Value1));
+			}
 		}
 
 		[Table]

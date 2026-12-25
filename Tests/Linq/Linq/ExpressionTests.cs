@@ -821,9 +821,8 @@ namespace Tests.Linq
 			}
 		}
 
-		// The branches of a client-evaluable conditional whose test becomes a subquery are not exposed (#6138), so the
-		// IndexExpression reaches the cache manager and the cache compare unrewritten.
-		// The gap is in expression processing ahead of any provider code, so one provider family is enough.
+		// The branches of a conditional whose test becomes a subquery have to be exposed as well (#6138, #6727).
+		// The gap was in expression processing ahead of any provider code, so one provider family (SQLite) is enough.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6138")]
 		public void HandBuiltArrayAccessInUnvisitedConditionalBranch([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
@@ -893,6 +892,27 @@ namespace Tests.Linq
 				.Parameters
 				.Select(p => p.Name)
 				.ShouldBe(["ids"]);
+		}
+
+		// The test only reads the data context; the captured query in a branch still belongs to the statement.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6727")]
+		public void ConditionalOverContextMemberRunsOneCommand([DataSources(false)] string context)
+		{
+			var queries = new SaveQueriesInterceptor();
+
+			using var db = GetDataContext(context, o => o.UseInterceptor(queries));
+
+			var persons = db.Person;
+
+			queries.Queries.Clear();
+
+			db.Person
+				.Where(p => p.ID == (db.InlineParameters ? 0 : persons.Count(q => q.ID == 1)))
+				.Select(p => p.ID)
+				.ToArray()
+				.ShouldBe([1]);
+
+			queries.Queries.ShouldHaveSingleItem();
 		}
 
 		// Parity with the compiler's get_Item call over an association, which may itself be untranslatable: whatever
