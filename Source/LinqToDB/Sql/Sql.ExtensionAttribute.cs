@@ -301,6 +301,9 @@ namespace LinqToDB
 
 				public MethodInfo?  Method { get; }
 
+				/// <summary>What the first failed conversion returned: the reason to report when the builder gives up.</summary>
+				internal Expression? ConversionError { get; private set; }
+
 				public ISqlExpression? ConvertExpression(Expression expr, bool unwrap, ColumnDescriptor? columnDescriptor, bool? inlineParameters)
 				{
 					if (unwrap)
@@ -310,6 +313,7 @@ namespace LinqToDB
 					if (converted is SqlPlaceholderExpression placeholder)
 						return placeholder.Sql;
 
+					ConversionError ??= converted;
 					return null;
 				}
 
@@ -782,7 +786,7 @@ namespace LinqToDB
 
 					if (!builder.IsConvertible)
 					{
-						error = extensionExpression;
+						error = builder.ConversionError ?? extensionExpression;
 						return null;
 					}
 
@@ -886,7 +890,7 @@ namespace LinqToDB
 				var chain  = BuildFunctionsChain(context, dataContext, evaluator, query, expression, converter, out var error);
 
 				if (chain == null)
-					return expression;
+					return error is SqlErrorExpression ? error : expression;
 
 				if (chain.Count == 0)
 					throw new InvalidOperationException($"No sequence found for expression '{expression}'");
