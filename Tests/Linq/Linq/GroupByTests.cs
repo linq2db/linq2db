@@ -5739,17 +5739,17 @@ namespace Tests.Linq
 
 		// A subquery reads an aggregate of the groups as a column of the grouping's query. Merged into the query around it, the
 		// aggregate would stand inside the subquery, and the GROUP BY it needs would be lost.
-		[ActiveIssue(Configuration = TestProvName.AllAccessLibRed, ErrorMessage = "Column 'g_3.Key_1' was not found",
+		[ActiveIssue(6779, Configuration = TestProvName.AllAccessLibRed, ErrorMessage = "Column 'g_3.Key_1' was not found",
 			Details = "The subquery is moved into the source of the ordered query, where the group key it reads keeps the alias of that query; measured on Access.LibRed.Accdb/Mdb")]
-		[ActiveIssue(Configuration = TestProvName.AllAccessOdbc, ErrorMessage = "Too few parameters. Expected 1",
+		[ActiveIssue(6779, Configuration = TestProvName.AllAccessOdbc, ErrorMessage = "Too few parameters. Expected 1",
 			Details = "The out-of-scope alias is read by Access as a parameter; measured on Access.Ace.Odbc")]
-		[ActiveIssue(Configuration = TestProvName.AllAccessOleDb, ErrorMessage = "No value given for one or more required parameters",
+		[ActiveIssue(6779, Configuration = TestProvName.AllAccessOleDb, ErrorMessage = "No value given for one or more required parameters",
 			Details = "The out-of-scope alias is read by Access as a parameter")]
-		[ActiveIssue(Configuration = TestProvName.AllDB2, ErrorMessage = "42703",
+		[ActiveIssue(6779, Configuration = TestProvName.AllDB2, ErrorMessage = "42703",
 			Details = "The moved subquery reads the alias of the query around it; measured on DB2")]
-		[ActiveIssue(Configuration = TestProvName.AllInformix, ErrorMessage = "SQL0217W",
+		[ActiveIssue(6779, Configuration = TestProvName.AllInformix, ErrorMessage = "SQL0217W",
 			Details = "The moved subquery reads the alias of the query around it; measured on Informix.DB2")]
-		[ActiveIssue(Configuration = TestProvName.AllSybase, ErrorMessage = "The column prefix 'g_3' does not match",
+		[ActiveIssue(6779, Configuration = TestProvName.AllSybase, ErrorMessage = "The column prefix 'g_3' does not match",
 			Details = "The moved subquery reads the alias of the query around it; measured on Sybase.Managed")]
 		[Test]
 		[ThrowsRequiresCorrelatedSubquery]
