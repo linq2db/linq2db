@@ -1331,6 +1331,89 @@ namespace Tests.Linq
 			actual.ShouldBe(expected);
 		}
 
+		[Table]
+		sealed class TextNotesParent
+		{
+			[Column, PrimaryKey              ] public int     Id    { get; set; }
+			[Column(DataType = DataType.Text)] public string? Notes { get; set; }
+		}
+
+		[Table(nameof(TextNotesParent))]
+		sealed class TextNotesParentNoKey
+		{
+			[Column                          ] public int     Id    { get; set; }
+			[Column(DataType = DataType.Text)] public string? Notes { get; set; }
+		}
+
+		[Table]
+		sealed class TextNotesChild
+		{
+			[Column, PrimaryKey] public int Id       { get; set; }
+			[Column            ] public int ParentId { get; set; }
+		}
+
+		// The keys of an eager load are read with SELECT DISTINCT, which SQL Server (text) and Oracle (CLOB) refuse on a
+		// large-text column: a child filter that reads such a column of the parent must key on the filter, not on the column.
+		[Test]
+		public void ChildFilterOnParentTextColumn([IncludeDataSources(TestProvName.AllSqlServer, TestProvName.AllOracle, TestProvName.AllSQLite)] string context)
+		{
+			TextNotesParent[] parents =
+			[
+				new() { Id = 1, Notes = "example" },
+				new() { Id = 2, Notes = "other"   },
+				new() { Id = 3, Notes = "sample"  },
+				new() { Id = 4, Notes = null      },
+			];
+
+			TextNotesChild[] children =
+			[
+				new() { Id = 10, ParentId = 1 },
+				new() { Id = 11, ParentId = 1 },
+				new() { Id = 20, ParentId = 2 },
+				new() { Id = 30, ParentId = 3 },
+			];
+
+			using var db          = GetDataContext(context);
+			using var parentTable = db.CreateLocalTable(parents);
+			using var childTable  = db.CreateLocalTable(children);
+
+			var byParent = parentTable
+				.Select(p => new
+				{
+					p.Id,
+					Children = childTable
+						.Where(c => Sql.Like(p.Notes, "%amp%"))
+						.Select(c => c.Id)
+						.ToList(),
+				})
+				.ToList();
+
+			// No primary key on the parent, so the eager load cannot key on it.
+			var byParentAndLink = db.GetTable<TextNotesParentNoKey>()
+				.Select(p => new
+				{
+					p.Id,
+					Children = childTable
+						.Where(c => Sql.Like(p.Notes, "%amp%") && c.ParentId == p.Id)
+						.Select(c => c.Id)
+						.ToList(),
+				})
+				.ToList();
+
+			// Sql.Like has no client-side implementation, so the expected rows come from the source data
+			bool Matches(string? notes) => notes?.Contains("amp", StringComparison.Ordinal) == true;
+
+			byParent
+				.OrderBy(r => r.Id)
+				.Select(r => (r.Id, Children: string.Join(",", r.Children.OrderBy(id => id))))
+				.ShouldBe(parents.Select(p => (p.Id, Children: Matches(p.Notes) ? "10,11,20,30" : "")));
+
+			byParentAndLink
+				.OrderBy(r => r.Id)
+				.Select(r => (r.Id, Children: string.Join(",", r.Children.OrderBy(id => id))))
+				.ShouldBe(parents.Select(p => (p.Id, Children: string.Join(",", children.Where(c => Matches(p.Notes) && c.ParentId == p.Id).Select(c => c.Id)))));
+		}
+
 		[Test]
 		[ThrowsRequiresCorrelatedSubquery]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllNativeAccess, TestProvName.AllMySql57, TestProvName.AllSybase, TestProvName.AllOracle11, TestProvName.AllMariaDB, TestProvName.AllDB2, TestProvName.AllInformix, ErrorMessage = ErrorHelper.Error_OUTER_Joins)]

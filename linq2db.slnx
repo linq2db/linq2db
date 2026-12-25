@@ -137,6 +137,7 @@
   <Folder Name="/Build/Local/">
     <File Path="Data/Setup Scripts/all.cmd" />
     <File Path="Data/Setup Scripts/ase.sql" />
+    <File Path="Data/Setup Scripts/clickhouse-settings.xml" />
     <File Path="Data/Setup Scripts/clickhouse.cmd" />
     <File Path="Data/Setup Scripts/clickhouse.sh" />
     <File Path="Data/Setup Scripts/db2.cmd" />

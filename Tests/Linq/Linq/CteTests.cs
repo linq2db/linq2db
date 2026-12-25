@@ -2876,7 +2876,7 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4012")]
-		public void TestAssociations([CteContextSource(TestProvName.AllSapHana)] string context)
+		public void TestAssociations([CteContextSource] string context)
 		{
 			using var db      = GetDataContext(context);
 			using var books   = db.CreateLocalTable<Book>();
