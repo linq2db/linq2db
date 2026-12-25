@@ -2322,6 +2322,308 @@ namespace Tests.Linq
 				.ToList();
 		}
 
+		[Test]
+		public void EnumConditionalEqualInlinedParameter([DataSources] string context, [Values] bool female)
+		{
+			using var db = GetDataContext(context);
+
+			// Inlined, the parameter is evaluated beside the mapped literals 'F' and 'M'.
+			db.InlineParameters = true;
+
+			var gender = female ? Gender.Female : Gender.Male;
+
+			var query = db.Person
+				.Where(p => (p.ID > 2 ? Gender.Female : Gender.Male) == gender);
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void EnumConditionalNotEqualInlinedParameter([DataSources] string context, [Values] bool female)
+		{
+			using var db = GetDataContext(context);
+
+			db.InlineParameters = true;
+
+			var gender = female ? Gender.Female : Gender.Male;
+
+			var query = db.Person
+				.Where(p => (p.ID > 2 ? Gender.Female : Gender.Male) != gender);
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void EnumCaseEqualInlinedParameter([DataSources] string context, [Values] Gender gender)
+		{
+			using var db = GetDataContext(context);
+
+			db.InlineParameters = true;
+
+			// Other matches a WHEN, Female the ELSE, Unknown nothing.
+			var query = db.Person
+				.Where(p => (p.ID > 3 ? Gender.Male : p.ID > 2 ? Gender.Other : Gender.Female) == gender);
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void EnumCaseOverNullableConditionEqualInlinedParameter([DataSources] string context, [Values] Gender gender)
+		{
+			using var db = GetDataContext(context);
+
+			db.InlineParameters = true;
+
+			// Value1 is NULL for two parents: no WHEN matches them, so they take the ELSE.
+			var query = db.Parent
+				.Where(p => (p.Value1 > 4 ? Gender.Male : p.Value1 > 2 ? Gender.Other : Gender.Female) == gender);
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void EnumCaseOverNullableConditionInsideNot([DataSources] string context, [Values] Gender gender)
+		{
+			using var db = GetDataContext(context);
+
+			db.InlineParameters = true;
+
+			var query = db.Parent
+				.Where(p => !((p.Value1 > 4 ? Gender.Male : p.Value1 > 2 ? Gender.Other : Gender.Female) == gender && p.ParentID > 0));
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void EnumCaseWithNullResultNotEqualInlinedParameter([DataSources] string context, [Values] Gender gender)
+		{
+			using var db = GetDataContext(context);
+
+			db.InlineParameters = true;
+
+			var query = db.Parent
+				.Where(p => (p.ParentID > 4 ? Gender.Male : p.ParentID > 2 ? Gender.Other : (Gender?)null) != gender);
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void EnumCaseWithNullResultNotEqualInsideNot([DataSources] string context, [Values] CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+
+			db.InlineParameters = true;
+
+			var gender = Gender.Other;
+
+			// NULL <> 'O' is true in C# and UNKNOWN in SQL: NOT gives no rows for the NULL result in either.
+			var query = db.Parent
+				.Where(p => !((p.ParentID > 4 ? (Gender?)null : p.ParentID > 2 ? Gender.Other : Gender.Male) != gender && p.ParentID > 0));
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void EnumCaseConditionUsedByTwoBranches([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			db.InlineParameters = true;
+
+			var gender = Gender.Other;
+
+			// The first condition is negated for both the NULL result and the ELSE.
+			var query = db.Parent
+				.Where(p => (!(p.Value1 > 2) ? Gender.Other : p.Value1 != null ? (Gender?)null : Gender.Male) != gender);
+
+			AssertQuery(query);
+		}
+
+		// SQLite only: providers without a boolean type write the comparison as CASE WHEN ... THEN 1 ELSE 0 END, which loses UNKNOWN.
+		[Test]
+		public void EnumComparisonWithNullResultAsConditionalResult(
+			[IncludeDataSources(true, TestProvName.AllSQLite)] string context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+
+			db.InlineParameters = true;
+
+			var gender = Gender.Female;
+
+			// NULL = 'F' is UNKNOWN for parents 5 and 7, and so is its comparison with false.
+			var ids = db.Parent
+				.Where(p => p.ParentID <= 7 && (p.ParentID > 4 ? (p.ParentID % 2 == 0 ? Gender.Female : (Gender?)null) == gender : false) == false)
+				.Select(p => p.ParentID)
+				.OrderBy(id => id)
+				.ToArray();
+
+			ids.ShouldBe([1, 2, 3, 4]);
+		}
+
+		[Table]
+		sealed class NullableGenderRow
+		{
+			[Column] public int Id { get; set; }
+
+			[Column(DataType = DataType.VarChar, Length = 1)]
+			public Gender? Gender { get; set; }
+		}
+
+		// SQLite only: see EnumComparisonWithNullResultAsConditionalResult.
+		[Test]
+		public void NullableEnumColumnComparisonAsConditionalResult(
+			[IncludeDataSources(true, TestProvName.AllSQLite)] string context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+			using var tb = db.CreateLocalTable(
+			[
+				new NullableGenderRow { Id = 1, Gender = Gender.Male },
+				new NullableGenderRow { Id = 2, Gender = Gender.Female },
+				new NullableGenderRow { Id = 3 },
+			]);
+
+			var gender = Gender.Female;
+
+			// NULL = 'F' is UNKNOWN for row 3, and both forms keep it.
+			tb
+				.Where(r => !(r.Id > 0 ? r.Gender == gender : false))
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+
+			tb
+				.Where(r => (r.Id > 0 ? r.Gender == gender : false) == false)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+
+			tb
+				.Where(r => !(r.Id > 0 ? r.Gender == Gender.Female : false))
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+		}
+
+		// The SQL shape doesn't depend on the provider, so SQLite stands for all.
+		[Test]
+		public void EnumCaseFoldsInlinedParameter([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			db.InlineParameters = true;
+
+			var gender = Gender.Other;
+
+			var equal = db.Person
+				.Where(p => (p.ID > 3 ? Gender.Male : p.ID > 2 ? Gender.Other : Gender.Female) == gender);
+
+			AssertQuery(equal);
+
+			var equalSql = equal.ToSqlQuery().Sql;
+			equalSql.ShouldNotContain("CASE");
+
+			var notEqual = db.Person
+				.Where(p => (p.ID > 3 ? Gender.Male : p.ID > 2 ? Gender.Other : Gender.Female) != gender);
+
+			AssertQuery(notEqual);
+
+			var notEqualSql = notEqual.ToSqlQuery().Sql;
+			notEqualSql.ShouldNotContain("CASE");
+		}
+
+		enum MixedCaseMappedEnum
+		{
+			[MapValue("a")] A,
+			[MapValue("B")] B,
+			[MapValue("c")] C,
+		}
+
+		// SQLite compares strings by code point: 'B' is less than 'a'. A client comparison orders them the other way.
+		[Test]
+		public void StringMappedEnumOrderingIsLeftToDatabase([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			db.InlineParameters = true;
+
+			var value = MixedCaseMappedEnum.B;
+
+			var conditional = db.Parent
+				.Where(p => (p.ParentID > 3 ? MixedCaseMappedEnum.A : MixedCaseMappedEnum.C) < value)
+				.Select(p => p.ParentID)
+				.ToArray();
+
+			conditional.ShouldBeEmpty();
+
+			var multiBranch = db.Parent
+				.Where(p => (p.ParentID > 3 ? MixedCaseMappedEnum.A : p.ParentID > 1 ? MixedCaseMappedEnum.B : MixedCaseMappedEnum.C) < value)
+				.Select(p => p.ParentID)
+				.ToArray();
+
+			multiBranch.ShouldBeEmpty();
+
+			var constants = db.Parent
+				.Where(p => Sql.AsSql(MixedCaseMappedEnum.A) < value)
+				.Select(p => p.ParentID)
+				.ToArray();
+
+			constants.ShouldBeEmpty();
+		}
+
+		[Test]
+		public void EnumLiteralIsDistinctFromParameter([DataSources] string context, [Values] bool inline, [Values(Gender.Male, Gender.Female)] Gender gender)
+		{
+			using var db = GetDataContext(context);
+
+			db.InlineParameters = inline;
+
+			var query = db.Person
+				.Where(p => Sql.AsSql(Gender.Female).IsDistinctFrom(gender));
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void EnumConditionalOverColumnEqualInlinedParameter([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			db.InlineParameters = true;
+
+			var gender = Gender.Female;
+
+			// Only one result is a constant; direct access has to fold 'F' = 'F' as the remote server does.
+			var query = db.Person
+				.Where(p => (p.ID > 2 ? Gender.Female : p.Gender) == gender);
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void EnumConditionalWithValueToSqlConverterEqualParameter([DataSources] string context, [Values] bool inline)
+		{
+			var ms = new MappingSchema();
+
+			// Keeps Gender literals as enum values instead of mapping them to 'M' / 'F'.
+			ms.SetValueToSqlConverter(typeof(Gender), (sb, dt, v) => sb
+				.Append('\'')
+				.Append((Gender)v switch { Gender.Male => "M", Gender.Female => "F", Gender.Unknown => "U", _ => "O" })
+				.Append('\''));
+
+			using var db = GetDataContext(context, ms);
+
+			db.InlineParameters = inline;
+
+			var gender = Gender.Female;
+
+			var query = db.Person
+				.Where(p => (p.ID > 2 ? Gender.Female : Gender.Male) == gender);
+
+			AssertQuery(query);
+		}
+
 		enum ByteMappedToStringEnum : byte
 		{
 			[MapValue("A")] A = 1,

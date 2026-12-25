@@ -13,6 +13,8 @@ using NUnit.Framework;
 
 using Shouldly;
 
+using Tests.Model;
+
 namespace Tests.Linq
 {
 	// Here we test the optimization of the SQL expression tree.
@@ -80,6 +82,33 @@ namespace Tests.Linq
 			optimized.TryEvaluateExpression(evaluation, out var actual)
 				.ShouldBeTrue();
 			actual.ShouldBe(innerResult != swapOuterValues ? innerTrueValue : innerFalseValue);
+		}
+
+		[Test]
+		public void EnumLiteralBesideMappedValuesIsNotFolded([Values] bool useCase, [Values] bool allowModify)
+		{
+			var condition = new SqlPredicate.Expr(new SqlParameter(new DbDataType(typeof(bool)), "condition", null));
+
+			// A value-to-SQL converter keeps the literal as an enum; only that converter knows it is written as 'F'.
+			var literal = new SqlValue(typeof(Gender), Gender.Female);
+			var mapped  = new SqlValue("M");
+
+			// A CASE with one WHEN is rewritten to a SqlConditionExpression.
+			var second = new SqlPredicate.Expr(new SqlParameter(new DbDataType(typeof(bool)), "second", null));
+
+			ISqlExpression conditional = useCase
+				? new SqlCaseExpression(
+					new DbDataType(typeof(string)),
+					[new SqlCaseExpression.CaseItem(condition, literal), new SqlCaseExpression.CaseItem(second, mapped)],
+					new SqlValue("O"))
+				: new SqlConditionExpression(condition, literal, mapped);
+
+			var predicate = new SqlPredicate.ExprExpr(conditional, SqlPredicate.Operator.Equal, new SqlValue("F"), null);
+
+			var optimized = new SqlExpressionOptimizerVisitor(allowModify)
+				.Optimize(new EvaluationContext(), NullabilityContext.NonQuery, new DataOptions(), new MappingSchema(), predicate, false);
+
+			optimized.ShouldNotBeSameAs(SqlPredicate.False);
 		}
 
 		[Test]

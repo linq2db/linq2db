@@ -41,6 +41,13 @@ namespace LinqToDB.Internal.SqlProvider
 		/// </summary>
 		protected bool               DeferPredicateReduce { get; set; }
 
+		// Set in a value a predicate uses: a CASE result or an operand. Visit resets IsInsidePredicate there, but the predicate
+		// around the value still tells UNKNOWN from FALSE.
+		bool _isValueInsidePredicate;
+
+		// Whether UNKNOWN can't be replaced with FALSE at the current position.
+		bool IsUnknownDistinct => IsInsidePredicate || _isValueInsidePredicate;
+
 		// DeferPredicateReduce as it was before Visit reset it for the element being visited; read by VisitReplacement.
 		bool _enclosingDeferPredicateReduce;
 
@@ -105,6 +112,8 @@ namespace LinqToDB.Internal.SqlProvider
 			IsInsidePredicate              = default;
 			DeferPredicateReduce           = default;
 			_enclosingDeferPredicateReduce = default;
+			_isValueInsidePredicate        = default;
+			_foldCopyVisitor               = default;
 			_reducePredicates              = default;
 			EvaluationContext              = default!;
 			NullabilityContext             = default!;
@@ -127,13 +136,15 @@ namespace LinqToDB.Internal.SqlProvider
 			var saveIsInsidePredicate    = IsInsidePredicate;
 			var saveDeferPredicateReduce = DeferPredicateReduce;
 			var saveEnclosingDefer       = _enclosingDeferPredicateReduce;
+			var saveIsValue              = _isValueInsidePredicate;
 
 			_enclosingDeferPredicateReduce = saveDeferPredicateReduce;
 
 			if (element is not SqlNullabilityExpression and not ISqlPredicate)
 			{
-				IsInsidePredicate    = false;
-				DeferPredicateReduce = false;
+				_isValueInsidePredicate = element is not SelectQuery && IsUnknownDistinct;
+				IsInsidePredicate       = false;
+				DeferPredicateReduce    = false;
 			}
 
 			var newElement = base.Visit(element);
@@ -141,6 +152,7 @@ namespace LinqToDB.Internal.SqlProvider
 			IsInsidePredicate              = saveIsInsidePredicate;
 			DeferPredicateReduce           = saveDeferPredicateReduce;
 			_enclosingDeferPredicateReduce = saveEnclosingDefer;
+			_isValueInsidePredicate        = saveIsValue;
 
 			return newElement;
 		}
@@ -183,6 +195,53 @@ namespace LinqToDB.Internal.SqlProvider
 			return TryEvaluate(expr, out result);
 		}
 
+		// A client enum never equals a mapped literal, while its provider value can. Values that mix an enum with other values are
+		// compared as provider values, and only when those come out as one type: an enum literal kept by a value-to-SQL converter
+		// stays an enum on the server too.
+		bool ReconcileEnumValues(IQueryElement?[] expressions, bool[] evaluated, object?[] values, SqlPredicate.Operator op)
+		{
+			var hasEnum  = false;
+			var hasOther = false;
+
+			for (var i = 0; i < values.Length; i++)
+			{
+				if (!evaluated[i] || values[i] == null)
+					continue;
+
+				if (values[i] is Enum)
+					hasEnum = true;
+				else
+					hasOther = true;
+			}
+
+			if (!hasEnum || !hasOther)
+				return true;
+
+			Type? type = null;
+
+			for (var i = 0; i < values.Length; i++)
+			{
+				// a missing ELSE is a NULL
+				if (!evaluated[i] || expressions[i] == null)
+					continue;
+
+				if (!expressions[i]!.TryEvaluateExpressionForServer(EvaluationContext, out var value))
+					return false;
+
+				values[i] = value;
+
+				if (value == null)
+					continue;
+
+				if (type == null)
+					type = value.GetType();
+				else if (type != value.GetType())
+					return false;
+			}
+
+			return op is SqlPredicate.Operator.Equal or SqlPredicate.Operator.NotEqual || !QueryHelper.IsOrderedByCollation(type);
+		}
+
 		protected bool TryEvaluate(IQueryElement expr, out object? result)
 		{
 			if (expr.TryEvaluateExpression(EvaluationContext, out result))
@@ -211,7 +270,10 @@ namespace LinqToDB.Internal.SqlProvider
 			if (predicate.Expr1 is SqlSearchCondition searchCondition)
 				return Visit(searchCondition.MakeNot(predicate.IsNot));
 
-			var newElement = base.VisitIsTruePredicate(predicate);
+			var saveIsValue         = _isValueInsidePredicate;
+			_isValueInsidePredicate = saveIsValue || predicate.IsNot;
+			var newElement          = base.VisitIsTruePredicate(predicate);
+			_isValueInsidePredicate = saveIsValue;
 
 			if (!ReferenceEquals(newElement, predicate))
 				return Visit(newElement);
@@ -324,6 +386,17 @@ namespace LinqToDB.Internal.SqlProvider
 			return (ISqlExpression?)Visit(expression);
 		}
 
+		// A CASE condition takes UNKNOWN as FALSE, wherever the CASE is used.
+		ISqlPredicate VisitConditionalCondition(ISqlPredicate condition)
+		{
+			var saveIsValue         = _isValueInsidePredicate;
+			_isValueInsidePredicate = false;
+			var newCondition        = (ISqlPredicate)Visit(condition);
+			_isValueInsidePredicate = saveIsValue;
+
+			return newCondition;
+		}
+
 		// QueryElementVisitor's child visit, with the result children routed through VisitConditionalResult.
 		IQueryElement VisitConditionChildren(SqlConditionExpression element)
 		{
@@ -331,7 +404,7 @@ namespace LinqToDB.Internal.SqlProvider
 			{
 				case VisitMode.ReadOnly:
 				{
-					Visit(element.Condition);
+					VisitConditionalCondition(element.Condition);
 					VisitConditionalResult(element.TrueValue);
 					VisitConditionalResult(element.FalseValue);
 
@@ -340,7 +413,7 @@ namespace LinqToDB.Internal.SqlProvider
 				case VisitMode.Modify:
 				{
 					element.Modify(
-						(ISqlPredicate)Visit(element.Condition),
+						VisitConditionalCondition(element.Condition),
 						VisitConditionalResult(element.TrueValue)!,
 						VisitConditionalResult(element.FalseValue)!
 					);
@@ -349,7 +422,7 @@ namespace LinqToDB.Internal.SqlProvider
 				}
 				case VisitMode.Transform:
 				{
-					var predicate  = (ISqlPredicate)Visit(element.Condition);
+					var predicate  = VisitConditionalCondition(element.Condition);
 					var trueValue  = VisitConditionalResult(element.TrueValue)!;
 					var falseValue = VisitConditionalResult(element.FalseValue)!;
 
@@ -372,7 +445,7 @@ namespace LinqToDB.Internal.SqlProvider
 
 		protected override SqlCaseExpression.CaseItem VisitCaseItem(SqlCaseExpression.CaseItem element)
 		{
-			var newElement = element.Update((ISqlPredicate)Visit(element.Condition), VisitConditionalResult(element.ResultExpression)!);
+			var newElement = element.Update(VisitConditionalCondition(element.Condition), VisitConditionalResult(element.ResultExpression)!);
 
 			if (TryEvaluate(newElement.Condition, out var result) && result is bool boolValue)
 			{
@@ -2088,7 +2161,10 @@ string.Equals(be2.Operation, "*", StringComparison.Ordinal) &&
 
 		protected internal override IQueryElement VisitInListPredicate(SqlPredicate.InList predicate)
 		{
-			var newElement = base.VisitInListPredicate(predicate);
+			var saveIsValue         = _isValueInsidePredicate;
+			_isValueInsidePredicate = true;
+			var newElement          = base.VisitInListPredicate(predicate);
+			_isValueInsidePredicate = saveIsValue;
 
 			if (!ReferenceEquals(newElement, predicate))
 				return Visit(newElement);
@@ -2151,21 +2227,25 @@ string.Equals(be2.Operation, "*", StringComparison.Ordinal) &&
 			};
 		}
 
-		static bool Compare(object? value1, object? value2, SqlPredicate.Operator op, out bool result)
+		// The result of <> when exactly one side is NULL. LikeSqlExceptParameters reads only a NULL compared value as IS NOT NULL.
+		bool IsNotEqualToNull(object? comparedValue)
 		{
-			if (op is SqlPredicate.Operator.NotEqual)
+			return DataOptions.LinqOptions.CompareNulls switch
 			{
-				if (value1 is null && value2 is not null)
-				{
-					result = false;
-					return true;
-				}
+				CompareNulls.LikeClr => true,
+				CompareNulls.LikeSql => false,
+				_                    => comparedValue is null,
+			};
+		}
 
-				if (value2 is null && value1 is not null)
-				{
-					result = false;
-					return true;
-				}
+		bool Compare(object? value1, object? value2, SqlPredicate.Operator op, out bool result)
+		{
+			if (op is SqlPredicate.Operator.NotEqual && (value1 is null) != (value2 is null))
+			{
+				result = IsNotEqualToNull(value2);
+
+				// FALSE stands for UNKNOWN here, which an enclosing NOT must not turn into TRUE.
+				return result || !IsUnknownDistinct;
 			}
 
 			if (value1 is IComparable comparable1 && value1.GetType() == value2?.GetType())
@@ -2246,7 +2326,28 @@ string.Equals(be2.Operation, "*", StringComparison.Ordinal) &&
 			};
 		}
 
-		ISqlPredicate? ProcessComparisonWithCase(ISqlExpression other, ISqlExpression valueExpression, SqlPredicate.Operator op)
+		FoldCopyVisitor? _foldCopyVisitor;
+
+		private protected ISqlPredicate CopyForFold(ISqlPredicate predicate)
+		{
+			_foldCopyVisitor ??= new FoldCopyVisitor();
+
+			var copy = (ISqlPredicate)_foldCopyVisitor.Clone(predicate, static e => e is not (SqlFieldBase or SqlColumn or ISqlTableSource));
+			_foldCopyVisitor.Cleanup();
+
+			return copy;
+		}
+
+		/// <summary>
+		/// Copies a predicate for a fold without entering its subqueries: a subquery reduces the same way whichever fold reaches
+		/// it first, and copying one would leave the copies sharing its table sources.
+		/// </summary>
+		sealed class FoldCopyVisitor : SqlQueryCloneVisitor
+		{
+			protected internal override IQueryElement VisitSqlQuery(SelectQuery selectQuery) => selectQuery;
+		}
+
+		ISqlPredicate? ProcessComparisonWithCase(ISqlExpression other, ISqlExpression valueExpression, SqlPredicate.Operator op, bool? comparisonUnknownAsValue)
 		{
 			var unwrappedOther = QueryHelper.UnwrapNullablity(other);
 			var unwrappedValue = QueryHelper.UnwrapNullablity(valueExpression);
@@ -2259,7 +2360,42 @@ string.Equals(be2.Operation, "*", StringComparison.Ordinal) &&
 				var trueEvaluated  = TryEvaluateNoParameters(sqlConditionExpression.TrueValue, out var trueVal);
 				var falseEvaluated = TryEvaluateNoParameters(sqlConditionExpression.FalseValue, out var falseVal);
 
-				if (otherEvaluated && trueEvaluated && falseEvaluated
+				if (otherEvaluated && (trueEvaluated || falseEvaluated))
+				{
+					var values = new[] { otherVal, trueVal, falseVal };
+
+					if (ReconcileEnumValues([unwrappedValue, sqlConditionExpression.TrueValue, sqlConditionExpression.FalseValue], [otherEvaluated, trueEvaluated, falseEvaluated], values, op))
+					{
+						otherVal = values[0];
+						trueVal  = values[1];
+						falseVal = values[2];
+					}
+					else
+					{
+						otherEvaluated = false;
+					}
+				}
+
+				var likeClr = DataOptions.LinqOptions.CompareNulls == CompareNulls.LikeClr;
+
+				// Outside CLR semantics a comparison with NULL is UNKNOWN, which a fold by values doesn't give. The exception is
+				// LikeSqlExceptParameters, which reads = and <> with a NULL compared value as a null check.
+				var nullsAsValues = likeClr
+					|| otherEvaluated && otherVal == null && op is SqlPredicate.Operator.Equal or SqlPredicate.Operator.NotEqual
+						&& DataOptions.LinqOptions.CompareNulls == CompareNulls.LikeSqlExceptParameters;
+
+				// Where nothing encloses the comparison, UNKNOWN filters rows as FALSE does. <> is excluded: over a NULL literal it
+				// would become a null check.
+				var foldByValues = nullsAsValues
+					|| !IsUnknownDistinct && !isNot && !(otherEvaluated && otherVal == null)
+					|| !(otherEvaluated && otherVal == null || trueEvaluated && trueVal == null || falseEvaluated && falseVal == null);
+
+				// An inverted ordering comparison is true for a NULL operand: !(NULL >= 5) became NULL < 5.
+				var isInvertedOrdering = op is not (SqlPredicate.Operator.Equal or SqlPredicate.Operator.NotEqual) && comparisonUnknownAsValue == true;
+
+				bool? unknownAsValue = nullsAsValues ? isNot || isInvertedOrdering : null;
+
+				if (foldByValues && otherEvaluated && trueEvaluated && falseEvaluated
 					&& !Equals(otherVal, trueVal) && !Equals(otherVal, falseVal))
 				{
 					if (op == SqlPredicate.Operator.Equal)
@@ -2272,18 +2408,34 @@ string.Equals(be2.Operation, "*", StringComparison.Ordinal) &&
 					}
 				}
 
-				if (!sqlConditionExpression.Condition.CanBeUnknown(NullabilityContext, false))
+				if (foldByValues && !CanConditionBeUnknown(sqlConditionExpression.Condition))
 				{
-					if (op is SqlPredicate.Operator.Equal or SqlPredicate.Operator.NotEqual)
+					// A NULL equals itself only in CLR.
+					if (op is SqlPredicate.Operator.Equal or SqlPredicate.Operator.NotEqual
+						&& (likeClr || !valueExpression.CanBeNullable(NullabilityContext)))
 					{
 						if (sqlConditionExpression.TrueValue.Equals(unwrappedValue) && falseEvaluated)
 						{
-							return sqlConditionExpression.Condition.MakeNot(isNot);
+							return CompareWithSameValue(isNot, sqlConditionExpression.FalseValue, falseVal);
 						}
 
 						if (sqlConditionExpression.FalseValue.Equals(unwrappedValue) && trueEvaluated)
 						{
-							return sqlConditionExpression.Condition.MakeNot(!isNot);
+							return CompareWithSameValue(!isNot, sqlConditionExpression.TrueValue, trueVal);
+						}
+
+						// One result is the compared value itself. The other one can still be equal to it.
+						ISqlPredicate CompareWithSameValue(bool negateCondition, ISqlExpression otherResult, object? otherResultValue)
+						{
+							var condition = sqlConditionExpression.Condition.MakeNot(negateCondition);
+
+							// The null check of a NULL result adds nothing to a condition that already gives its answer for a NULL value.
+							if (otherResultValue == null && (!valueExpression.CanBeNullable(NullabilityContext) || GetResultForNull(condition, unwrappedValue) == !isNot))
+								return condition;
+
+							return new SqlSearchCondition(!isNot)
+								.Add(condition)
+								.Add(new SqlPredicate.ExprExpr(otherResult, op, valueExpression, unknownAsValue));
 						}
 					}
 
@@ -2300,7 +2452,7 @@ string.Equals(be2.Operation, "*", StringComparison.Ordinal) &&
 								{
 									var sc = new SqlSearchCondition(true)
 									.Add(sqlConditionExpression.Condition)
-									.Add(new SqlPredicate.ExprExpr(sqlConditionExpression.FalseValue, op, valueExpression, DataOptions.LinqOptions.CompareNulls == CompareNulls.LikeClr ? op == SqlPredicate.Operator.NotEqual : null));
+									.Add(new SqlPredicate.ExprExpr(sqlConditionExpression.FalseValue, op, valueExpression, unknownAsValue));
 
 									return sc;
 								}
@@ -2308,7 +2460,7 @@ string.Equals(be2.Operation, "*", StringComparison.Ordinal) &&
 								{
 									var sc = new SqlSearchCondition(false)
 									.Add(sqlConditionExpression.Condition.MakeNot())
-									.Add(new SqlPredicate.ExprExpr(sqlConditionExpression.FalseValue, op, valueExpression, DataOptions.LinqOptions.CompareNulls == CompareNulls.LikeClr ? op == SqlPredicate.Operator.NotEqual : null));
+									.Add(new SqlPredicate.ExprExpr(sqlConditionExpression.FalseValue, op, valueExpression, unknownAsValue));
 
 									return sc;
 								}
@@ -2326,7 +2478,7 @@ string.Equals(be2.Operation, "*", StringComparison.Ordinal) &&
 								{
 									var sc = new SqlSearchCondition(true)
 									.Add(sqlConditionExpression.Condition.MakeNot())
-									.Add(new SqlPredicate.ExprExpr(sqlConditionExpression.TrueValue, op, valueExpression, DataOptions.LinqOptions.CompareNulls == CompareNulls.LikeClr ? op == SqlPredicate.Operator.NotEqual : null));
+									.Add(new SqlPredicate.ExprExpr(sqlConditionExpression.TrueValue, op, valueExpression, unknownAsValue));
 
 									return sc;
 								}
@@ -2334,7 +2486,7 @@ string.Equals(be2.Operation, "*", StringComparison.Ordinal) &&
 								{
 									var sc = new SqlSearchCondition(false)
 									.Add(sqlConditionExpression.Condition)
-									.Add(new SqlPredicate.ExprExpr(sqlConditionExpression.TrueValue, op, valueExpression, DataOptions.LinqOptions.CompareNulls == CompareNulls.LikeClr ? op == SqlPredicate.Operator.NotEqual : null));
+									.Add(new SqlPredicate.ExprExpr(sqlConditionExpression.TrueValue, op, valueExpression, unknownAsValue));
 
 									return sc;
 								}
@@ -2348,13 +2500,13 @@ string.Equals(be2.Operation, "*", StringComparison.Ordinal) &&
 							var sc = new SqlSearchCondition(true)
 							.AddAnd( sub =>
 								sub
-									.Add(new SqlPredicate.ExprExpr(sqlConditionExpression.TrueValue, op, valueExpression, DataOptions.LinqOptions.CompareNulls == CompareNulls.LikeClr ? op == SqlPredicate.Operator.NotEqual : null))
+									.Add(new SqlPredicate.ExprExpr(sqlConditionExpression.TrueValue, op, valueExpression, unknownAsValue))
 									.Add(sqlConditionExpression.Condition)
 							)
 							.AddAnd( sub =>
 								sub
-									.Add(new SqlPredicate.ExprExpr(sqlConditionExpression.FalseValue, op, valueExpression, DataOptions.LinqOptions.CompareNulls == CompareNulls.LikeClr ? op == SqlPredicate.Operator.NotEqual : null))
-									.Add(sqlConditionExpression.Condition.MakeNot())
+									.Add(new SqlPredicate.ExprExpr(sqlConditionExpression.FalseValue, op, valueExpression, unknownAsValue))
+									.Add(CopyForFold(sqlConditionExpression.Condition).MakeNot())
 								);
 
 							return sc;
@@ -2383,39 +2535,67 @@ string.Equals(be2.Operation, "*", StringComparison.Ordinal) &&
 
 				if (TryEvaluateNoParameters(unwrappedValue, out var value))
 				{
-					var caseMatch      = new bool [sqlCaseExpression._cases.Count];
+					var count          = sqlCaseExpression._cases.Count;
+					var caseMatch      = new bool [count];
 					var allEvaluatable = true;
 					var elseMatch      = false;
 
-					for (var index = 0; index < sqlCaseExpression._cases.Count; index++)
+					// [0] the compared value, [1..count] the CASE results, [count + 1] the ELSE
+					var expressions = new IQueryElement?[count + 2];
+					var evaluated   = new bool          [count + 2];
+					var values      = new object?       [count + 2];
+
+					expressions[0] = unwrappedValue;
+					evaluated  [0] = true;
+					values     [0] = value;
+
+					for (var index = 0; index < count && allEvaluatable; index++)
 					{
-						var caseItem = sqlCaseExpression._cases[index];
-						if (TryEvaluateNoParameters(caseItem.ResultExpression, out var caseItemValue)
-						    && Compare(caseItemValue, value, op, out var result))
-						{
-							caseMatch[index] = result;
-						}
-						else
-						{
-							allEvaluatable = false;
-							break;
-						}
+						expressions[index + 1] = sqlCaseExpression._cases[index].ResultExpression;
+						evaluated  [index + 1] = allEvaluatable = TryEvaluateNoParameters(sqlCaseExpression._cases[index].ResultExpression, out values[index + 1]);
 					}
 
-					object? elseValue = null;
-
-					if ((sqlCaseExpression.ElseExpression == null || sqlCaseExpression.ElseExpression.TryEvaluateExpression(EvaluationContext, out elseValue))
-					    && Compare(elseValue, value, op, out var compareResult))
+					if (allEvaluatable)
 					{
-						elseMatch = compareResult;
+						expressions[count + 1] = sqlCaseExpression.ElseExpression;
+						evaluated  [count + 1] = allEvaluatable = sqlCaseExpression.ElseExpression == null || sqlCaseExpression.ElseExpression.TryEvaluateExpression(EvaluationContext, out values[count + 1]);
 					}
-					else
-						allEvaluatable = false;
+
+					allEvaluatable = allEvaluatable && ReconcileEnumValues(expressions, evaluated, values, op);
+
+					if (allEvaluatable)
+					{
+						value = values[0];
+
+						for (var index = 0; index < count; index++)
+						{
+							if (Compare(values[index + 1], value, op, out var result))
+							{
+								caseMatch[index] = result;
+							}
+							else
+							{
+								allEvaluatable = false;
+								break;
+							}
+						}
+
+						if (allEvaluatable)
+						{
+							if (Compare(values[count + 1], value, op, out var compareResult))
+								elseMatch = compareResult;
+							else
+								allEvaluatable = false;
+						}
+					}
 
 					if (allEvaluatable)
 					{
 						if (caseMatch.All(c => !c) && !elseMatch)
 							return SqlPredicate.False;
+
+						if (caseMatch.All(c => c) && elseMatch)
+							return SqlPredicate.True;
 
 						var resultCondition = new SqlSearchCondition(true);
 
@@ -2424,11 +2604,21 @@ string.Equals(be2.Operation, "*", StringComparison.Ordinal) &&
 						{
 							if (caseMatch[index])
 							{
+								// Nested in a predicate, the UNKNOWN of a matched condition isn't the FALSE the comparison gives.
+								if (IsUnknownDistinct && CanConditionBeUnknown(sqlCaseExpression._cases[index].Condition))
+									return null;
+
 								var condition = new SqlSearchCondition(false)
 									.Add(sqlCaseExpression._cases[index].Condition);
 
 								if (notMatches.Count > 0)
-									condition.Add(new SqlSearchCondition(true, canBeUnknown: null, notMatches).MakeNot());
+								{
+									var noneMatched = MakeNoneMatched(notMatches);
+									if (noneMatched == null)
+										return null;
+
+									condition.Add(noneMatched);
+								}
 
 								resultCondition.Add(condition);
 							}
@@ -2443,7 +2633,11 @@ string.Equals(be2.Operation, "*", StringComparison.Ordinal) &&
 							if (notMatches.Count == 0)
 								return SqlPredicate.True;
 
-							resultCondition.Add(new SqlSearchCondition(true, canBeUnknown: null, notMatches).MakeNot());
+							var noneMatched = MakeNoneMatched(notMatches);
+							if (noneMatched == null)
+								return null;
+
+							resultCondition.Add(noneMatched);
 						}
 
 						return resultCondition;
@@ -2453,6 +2647,92 @@ string.Equals(be2.Operation, "*", StringComparison.Ordinal) &&
 			}
 
 			return null;
+
+			// An inverted ordering comparison carries UnknownAsValue in every mode, but only LikeClr applies it to nullable operands.
+			// A CASE doesn't report the UNKNOWN of a predicate it returns.
+			bool CanConditionBeUnknown(ISqlPredicate condition)
+			{
+				return condition.CanBeUnknown(NullabilityContext, false)
+					|| condition.Find(e => e switch
+						{
+							SqlConditionExpression conditional => IsUnknownResult(conditional.TrueValue) || IsUnknownResult(conditional.FalseValue),
+							SqlCaseExpression caseExpression   => caseExpression.Cases.Any(c => IsUnknownResult(c.ResultExpression)) || IsUnknownResult(caseExpression.ElseExpression),
+							_                                  => false,
+						}) != null
+					|| DataOptions.LinqOptions.CompareNulls != CompareNulls.LikeClr
+						&& condition.Find(e => e is SqlPredicate.ExprExpr { UnknownAsValue: not null } comparison
+							&& (comparison.Expr1.CanBeNullable(NullabilityContext) || comparison.Expr2.CanBeNullable(NullabilityContext))) != null;
+
+				bool IsUnknownResult(ISqlExpression? result)
+					=> result != null && QueryHelper.UnwrapNullablity(result) is ISqlPredicate predicate && predicate.CanBeUnknown(NullabilityContext, false);
+			}
+
+			// The result of a condition that can't be UNKNOWN when the value is NULL, or null when the value doesn't decide it.
+			bool? GetResultForNull(ISqlPredicate condition, ISqlExpression value)
+			{
+				switch (condition)
+				{
+					case SqlPredicate.Not not:
+						return !GetResultForNull(not.Predicate, value);
+
+					case SqlPredicate.IsNull isNull when IsValue(isNull.Expr1):
+						return !isNull.IsNot;
+
+					case SqlPredicate.ExprExpr { NotNullableExpr1: false, NotNullableExpr2: false } comparison
+						when IsValue(comparison.Expr1) && !comparison.Expr2.CanBeNullable(NullabilityContext)
+							|| IsValue(comparison.Expr2) && !comparison.Expr1.CanBeNullable(NullabilityContext):
+					{
+						return comparison.Operator switch
+						{
+							SqlPredicate.Operator.Equal    => false,
+							SqlPredicate.Operator.NotEqual => true,
+							_                              => comparison.UnknownAsValue,
+						};
+					}
+
+					case SqlSearchCondition search:
+					{
+						var results = search.Predicates.ConvertAll(p => GetResultForNull(p, value));
+
+						if (results.Contains(search.IsOr))
+							return search.IsOr;
+
+						return results.Contains(null) ? null : !search.IsOr;
+					}
+
+					default:
+						return null;
+				}
+
+				bool IsValue(ISqlExpression expression) => QueryHelper.UnwrapNullablity(expression).Equals(value);
+			}
+
+			// CASE goes on to the next branch after an UNKNOWN condition, while NOT over it stays UNKNOWN.
+			// Returns null when the conditions can't be negated without an UNKNOWN.
+			// The conditions are copied: several branches use them, and reducing one in place would change the others.
+			ISqlPredicate? MakeNoneMatched(List<ISqlPredicate> conditions)
+			{
+				if (conditions.TrueForAll(c => !CanConditionBeUnknown(c)))
+					return new SqlSearchCondition(true, canBeUnknown: null, conditions.ConvertAll(CopyForFold)).MakeNot();
+
+				// Only LikeClr replaces the UNKNOWN of an inverted comparison of nullable operands.
+				if (DataOptions.LinqOptions.CompareNulls != CompareNulls.LikeClr)
+					return null;
+
+				var result = new SqlSearchCondition(false);
+
+				foreach (var condition in conditions.ConvertAll(CopyForFold))
+				{
+					var inverted = condition.CanInvert(NullabilityContext) ? condition.Invert(NullabilityContext) : condition.MakeNot();
+
+					if (inverted.CanBeUnknown(NullabilityContext, false))
+						return null;
+
+					result.Add(inverted);
+				}
+
+				return result;
+			}
 		}
 
 		ISqlPredicate OptimizeIsTruePredicate(SqlPredicate.IsTrue isTrue)
@@ -2466,7 +2746,7 @@ string.Equals(be2.Operation, "*", StringComparison.Ordinal) &&
 			{
 				if (!isTrue.IsNot)
 				{
-					var predicate = ProcessComparisonWithCase(isTrue.Expr1, isTrue.TrueValue, SqlPredicate.Operator.Equal);
+					var predicate = ProcessComparisonWithCase(isTrue.Expr1, isTrue.TrueValue, SqlPredicate.Operator.Equal, null);
 					if (predicate != null)
 						return predicate.MakeNot(isTrue.IsNot);
 				}
@@ -2576,8 +2856,8 @@ string.Equals(be2.Operation, "*", StringComparison.Ordinal) &&
 				}
 			}
 
-			var processed = ProcessComparisonWithCase(exprExpr.Expr1, exprExpr.Expr2, exprExpr.Operator)
-			                ?? ProcessComparisonWithCase(exprExpr.Expr2, exprExpr.Expr1, SwapOperator(exprExpr.Operator));
+			var processed = ProcessComparisonWithCase(exprExpr.Expr1, exprExpr.Expr2, exprExpr.Operator, exprExpr.UnknownAsValue)
+			                ?? ProcessComparisonWithCase(exprExpr.Expr2, exprExpr.Expr1, SwapOperator(exprExpr.Operator), exprExpr.UnknownAsValue);
 
 			if (processed != null)
 				return processed;
