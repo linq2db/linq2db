@@ -152,31 +152,30 @@ namespace LinqToDB.Internal.Linq.Builder
 					&& rowValue.Path is not SqlPathExpression
 					&& IsComputedDistinctValue(rowValue.Sql))
 				{
-					result = rowValue.WithPath(SequenceHelper.CreateRef(this));
+					result = IdentifyComputedValue(rowValue, SequenceHelper.CreateRef(this));
 				}
 
-				// The placeholders that share a path are one column: the not-null test of an outer-joined row reads the
-				// value it tests by the same path, and it is identified by the member of that value too.
-				var memberPaths = new Dictionary<Expression, Expression>(ExpressionEqualityComparer.Instance);
-
-				result.Visit((owner: this, memberPaths), static (ctx, e) =>
+				// The members are identified first, so that a placeholder of the same value without a member of its own
+				// (a not-null test) gets the member's path below.
+				result.Visit(this, static (owner, e) =>
 				{
 					if (e is SqlPlaceholderExpression { TrackingPath: MemberExpression trackingPath } placeholder
 						&& placeholder.Path is not SqlPathExpression
-						&& ctx.owner.IsComputedDistinctValue(placeholder.Sql)
-						&& !ctx.memberPaths.ContainsKey(placeholder.Path))
+						&& owner.IsComputedDistinctValue(placeholder.Sql))
 					{
-						ctx.memberPaths.Add(placeholder.Path, trackingPath);
+						owner.IdentifyComputedValue(placeholder, trackingPath);
 					}
 				});
 
-				if (memberPaths.Count > 0)
+				// A placeholder that shares the path of an identified value is the same value: the not-null test of an
+				// outer-joined row reads the value it tests by that path, and a later reader of a value reads its column.
+				if (_computedValuePaths != null)
 				{
-					result = result.Transform(memberPaths, static (memberPaths, e) =>
+					result = result.Transform(_computedValuePaths, static (computedValuePaths, e) =>
 					{
-						if (e is SqlPlaceholderExpression placeholder && memberPaths.TryGetValue(placeholder.Path, out var memberPath))
+						if (e is SqlPlaceholderExpression placeholder && computedValuePaths.TryGetValue(placeholder.Path, out var valuePath))
 						{
-							return placeholder.WithPath(memberPath);
+							return placeholder.WithPath(valuePath);
 						}
 
 						return e;
@@ -325,6 +324,26 @@ namespace LinqToDB.Internal.Linq.Builder
 			return current is SqlField;
 		}
 
+		// The path each computed value of the DISTINCT row is identified by, keyed by the path it is built with below.
+		Dictionary<Expression, Expression>? _computedValuePaths;
+
+		// Every computed value this subquery hands up is identified here. A column is cached by the path of its value, and
+		// two members (or a member and the not-null test of its row) with the same value are built with the same path
+		// below: the first member that identifies the value identifies it for every later reader, so all of them read
+		// the one column, as they do below.
+		SqlPlaceholderExpression IdentifyComputedValue(SqlPlaceholderExpression value, Expression identity)
+		{
+			_computedValuePaths ??= new(ExpressionEqualityComparer.Instance);
+
+			if (!_computedValuePaths.TryGetValue(value.Path, out var valuePath))
+			{
+				valuePath = identity;
+				_computedValuePaths.Add(value.Path, valuePath);
+			}
+
+			return value.WithPath(valuePath);
+		}
+
 		// A scalar sub-expression over this subquery's source (it references a context) whose value is computed rather
 		// than a plain column. A query parameter or a lambda of its own (a correlated aggregate) belongs to the value
 		// too: it is translated with it, at the level of the DISTINCT list.
@@ -372,7 +391,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			// identified it when it was built, so it is read from the column that is already there. A value that has no
 			// member of its own here gets a path anchored at this subquery, so that whoever rebuilds it from the path
 			// reads the column too.
-			placeholder = sqlValue.WithPath(memberPath ?? new SqlPathExpression([SequenceHelper.CreateRef(this), expression], expression.Type));
+			placeholder = IdentifyComputedValue(sqlValue, memberPath ?? new SqlPathExpression([SequenceHelper.CreateRef(this), expression], expression.Type));
 
 			return true;
 		}
