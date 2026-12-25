@@ -414,7 +414,6 @@ namespace Tests.Linq
 			TestProvName.AllMySql,
 			TestProvName.AllOracle,
 			TestProvName.AllSybase,
-			TestProvName.AllSapHana,
 			TestProvName.AllPostgreSQL)] string context)
 		{
 			using var db = GetDataContext(context);

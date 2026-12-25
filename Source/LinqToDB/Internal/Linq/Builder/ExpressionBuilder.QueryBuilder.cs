@@ -189,6 +189,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				_duplicates             = default;
 				_constructed            = default;
 				_constructedAssignments = default;
+				_constructRun           = false;
 
 				base.Cleanup();
 			}
