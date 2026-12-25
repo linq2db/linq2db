@@ -420,6 +420,10 @@ namespace LinqToDB.Internal.DataProvider.Translation
 						while (capturedArg is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } conv && conv.Type == typeof(object))
 							capturedArg = conv.Operand;
 
+						// T of the function is object, so it can return NULL. A non-nullable argument type would turn it into 0.
+						if (toValueCall.Type == typeof(object) && pType == typeof(object) && capturedArg.Type.IsValueType)
+							capturedArg = Expression.Convert(capturedArg, capturedArg.Type.MakeNullable());
+
 						switch (functionArgCount)
 						{
 							case 0: functionArg1 = capturedArg; break;
@@ -559,7 +563,7 @@ namespace LinqToDB.Internal.DataProvider.Translation
 				nameof(AnalyticFunctions.DenseRank)   => WindowFunctionHelpers.BuildDenseRank(partitionBy, orderBy),
 				nameof(AnalyticFunctions.PercentRank) => WindowFunctionHelpers.BuildPercentRank(partitionBy, orderBy),
 				nameof(AnalyticFunctions.CumeDist)    => WindowFunctionHelpers.BuildCumeDist(partitionBy, orderBy),
-				nameof(AnalyticFunctions.NTile)       => functionArg1 != null ? WindowFunctionHelpers.BuildNTile(functionArg1, partitionBy, orderBy) : null,
+				nameof(AnalyticFunctions.NTile)       => functionArg1 != null ? WindowFunctionHelpers.BuildNTile(functionArg1, toValueCall.Type, partitionBy, orderBy) : null,
 
 				nameof(AnalyticFunctions.Sum)     when functionArg1 != null => WindowFunctionHelpers.BuildSum(functionArg1, partitionBy, orderBy, functionModifier, frame),
 				nameof(AnalyticFunctions.Average) when functionArg1 != null => WindowFunctionHelpers.BuildAverage(functionArg1, partitionBy, orderBy, functionModifier, frame),

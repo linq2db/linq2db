@@ -798,6 +798,518 @@ namespace Tests.Linq
 			Assert.That(q.ToArray(), Is.Not.Empty);
 		}
 
+		[Table]
+		sealed class NTileArgumentRow
+		{
+			[PrimaryKey] public int   Id              { get; set; }
+			[Column]     public long  LongBuckets     { get; set; }
+			[Column]     public int?  NullableBuckets { get; set; }
+			[Column]     public short ShortBuckets    { get; set; }
+		}
+
+		// Sql.Ext.NTile is generic over its argument, Sql.Window.NTile accepts only int.
+		[Test]
+		public void NTileArgumentOfAnyType([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
+		{
+			var data = Enumerable
+				.Range(1, 3)
+				.Select(id => new NTileArgumentRow { Id = id, LongBuckets = 2, NullableBuckets = 2, ShortBuckets = 2 })
+				.ToArray();
+
+			long longBuckets     = 2;
+			int? nullableBuckets = 2;
+
+			// Truncated to int it is 2 and gives different buckets.
+			var beyondInt = 0x1_0000_0002L;
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var query =
+				from t in table
+				orderby t.Id
+				select new
+				{
+					LongConstant     = Sql.Ext
+						.NTile(2L)
+						.Over()
+						.OrderBy(t.Id)
+						.ToValue(),
+					LongCaptured     = Sql.Ext
+						.NTile(longBuckets)
+						.Over()
+						.OrderBy(t.Id)
+						.ToValue(),
+					NullableCaptured = Sql.Ext
+						.NTile(nullableBuckets)
+						.Over()
+						.OrderBy(t.Id)
+						.ToValue(),
+					BeyondInt        = Sql.Ext
+						.NTile(beyondInt)
+						.Over()
+						.OrderBy(t.Id)
+						.ToValue(),
+					LongColumn       = Sql.Ext
+						.NTile(t.LongBuckets)
+						.Over()
+						.OrderBy(t.Id)
+						.ToValue(),
+					NullableColumn   = Sql.Ext
+						.NTile(t.NullableBuckets)
+						.Over()
+						.OrderBy(t.Id)
+						.ToValue(),
+					ShortColumn      = Sql.Ext
+						.NTile(t.ShortBuckets)
+						.Over()
+						.OrderBy(t.Id)
+						.ToValue(),
+					StringConstant   = Sql.Ext
+						.NTile("2")
+						.Over()
+						.OrderBy(t.Id)
+						.ToValue(),
+					BoxedConstant    = Sql.Ext
+						.NTile((object)2)
+						.Over()
+						.OrderBy(t.Id)
+						.ToValue(),
+					BoxedNullable    = Sql.Ext
+						.NTile((object)t.NullableBuckets!)
+						.Over()
+						.OrderBy(t.Id)
+						.ToValue(),
+					BoxedShort       = Sql.Ext
+						.NTile((object)t.ShortBuckets)
+						.Over()
+						.OrderBy(t.Id)
+						.ToValue(),
+				};
+
+			var rows = query.ToArray();
+
+			rows
+				.Select(r => r.LongConstant)
+				.ShouldBe([1L, 1L, 2L]);
+
+			rows
+				.Select(r => r.LongCaptured)
+				.ShouldBe([1L, 1L, 2L]);
+
+			rows
+				.Select(r => r.NullableCaptured)
+				.ShouldBe([1, 1, 2]);
+
+			rows
+				.Select(r => r.BeyondInt)
+				.ShouldBe([1L, 2L, 3L]);
+
+			rows
+				.Select(r => r.LongColumn)
+				.ShouldBe([1L, 1L, 2L]);
+
+			rows
+				.Select(r => r.NullableColumn)
+				.ShouldBe([1, 1, 2]);
+
+			rows
+				.Select(r => r.ShortColumn)
+				.ShouldBe([(short)1, (short)1, (short)2]);
+
+			rows
+				.Select(r => r.StringConstant)
+				.ShouldBe(["1", "1", "2"]);
+
+			// Over object the result is long whatever the argument is.
+			rows
+				.Select(r => (long)r.BoxedConstant)
+				.ShouldBe([1L, 1L, 2L]);
+
+			rows
+				.Select(r => (long)r.BoxedNullable)
+				.ShouldBe([1L, 1L, 2L]);
+
+			rows
+				.Select(r => (long)r.BoxedShort)
+				.ShouldBe([1L, 1L, 2L]);
+
+			// The argument reaches the server as is.
+			var sql = query.ToSqlQuery().Sql;
+
+			sql.ShouldNotContain("CAST");
+		}
+
+		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), ProviderName.Firebird3, ErrorMessage = ErrorHelper.Error_WindowFunction_NTile)]
+		[ThrowsForProvider("ClickHouse.Driver.ClickHouseServerException", ProviderName.ClickHouseDriver, ErrorMessage = "argument type must be an unsigned integer")]
+		[ThrowsForProvider("MySqlConnector.MySqlException", ProviderName.ClickHouseMySql, ErrorMessage = "argument type must be an unsigned integer")]
+		[ThrowsForProvider("Octonica.ClickHouseClient.Exceptions.ClickHouseServerException", ProviderName.ClickHouseOctonica, ErrorMessage = "argument type must be an unsigned integer")]
+		public void LegacyAnalytic_NTileOverLongAndShort([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionsTests.WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var query =
+				from t in table
+				orderby t.Id
+				select new
+				{
+					Long  = Sql.Ext
+						.NTile(3L)
+						.Over()
+						.OrderBy(t.Id)
+						.ToValue(),
+					Short = Sql.Ext
+						.NTile((short)3)
+						.Over()
+						.OrderBy(t.Id)
+						.ToValue(),
+				};
+
+			var rows = query.ToArray();
+
+			// The first buckets take the rows left over.
+			var expected = data
+				.Select((_, i) => i)
+				.GroupBy(i => i % 3)
+				.SelectMany(g => g.Select(_ => (long)g.Key + 1))
+				.OrderBy(n => n)
+				.ToArray();
+
+			rows
+				.Select(r => r.Long)
+				.ShouldBe(expected);
+
+			rows
+				.Select(r => (long)r.Short)
+				.ShouldBe(expected);
+		}
+
+		[Table]
+		sealed class BoxedValueRow
+		{
+			[PrimaryKey] public int  Id            { get; set; }
+			[Column]     public int  Value         { get; set; }
+			[Column]     public int? NullableValue { get; set; }
+			[Column]     public long LongValue     { get; set; }
+			[Column]     public char Letter        { get; set; } = 'a';
+		}
+
+		// With T = object the result can be NULL even over a non-nullable column.
+		[Test]
+		public void ValueFunctionsOverObject([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
+		{
+			var data = Enumerable
+				.Range(1, 3)
+				.Select(id => new BoxedValueRow { Id = id, Value = id * 10, NullableValue = id * 10 })
+				.ToArray();
+
+			var    longDefault   = 7L;
+			object objectDefault = 7L;
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var query =
+				from t in table
+				orderby t.Id
+				select new
+				{
+					Lag                = Sql.Ext
+						.Lag((object)t.Value, 1)
+						.Over()
+						.OrderBy(t.Id)
+						.ToValue(),
+					Lead               = Sql.Ext
+						.Lead((object)t.Value, 1)
+						.Over()
+						.OrderBy(t.Id)
+						.ToValue(),
+					LagNullDefault     = Sql.Ext
+						.Lag((object?)t.Value, 1, null)
+						.Over()
+						.OrderBy(t.Id)
+						.ToValue(),
+					LagNullableAndInt  = Sql.Ext
+						.Lag((object?)t.NullableValue, 1, 0)
+						.Over()
+						.OrderBy(t.Id)
+						.ToValue(),
+					LeadNullableAndInt = Sql.Ext
+						.Lead((object?)t.NullableValue, 1, 0)
+						.Over()
+						.OrderBy(t.Id)
+						.ToValue(),
+					LagIntAndLong      = Sql.Ext
+						.Lag((object)t.Value, 1, longDefault)
+						.Over()
+						.OrderBy(t.Id)
+						.ToValue(),
+					LagObjectVariable  = Sql.Ext
+						.Lag((object)t.Value, 1, objectDefault)
+						.Over()
+						.OrderBy(t.Id)
+						.ToValue(),
+					FirstValue         = Sql.Ext
+						.FirstValue((object)t.Value, Sql.Nulls.None)
+						.Over()
+						.OrderBy(t.Id)
+						.Rows
+						.Between
+						.ValuePreceding(2)
+						.And
+						.ValuePreceding(1)
+						.ToValue(),
+					LastValue          = Sql.Ext
+						.LastValue((object)t.Value, Sql.Nulls.None)
+						.Over()
+						.OrderBy(t.Id)
+						.Rows
+						.Between
+						.ValuePreceding(2)
+						.And
+						.ValuePreceding(1)
+						.ToValue(),
+					NthValue           = Sql.Ext
+						.NthValue((object)t.Value, 2)
+						.Over()
+						.OrderBy(t.Id)
+						.ToValue(),
+					Max                = Sql.Ext
+						.Max((object)t.Value)
+						.Over()
+						.OrderBy(t.Id)
+						.Rows
+						.Between
+						.ValuePreceding(2)
+						.And
+						.ValuePreceding(1)
+						.ToValue(),
+					Sum                = Sql.Ext
+						.Sum((object)t.Value)
+						.Over()
+						.OrderBy(t.Id)
+						.Rows
+						.Between
+						.ValuePreceding(2)
+						.And
+						.ValuePreceding(1)
+						.ToValue(),
+				};
+
+			var rows = query.ToArray();
+
+			rows
+				.Select(r => r.Lag)
+				.ShouldBe([null, 10, 20]);
+
+			rows
+				.Select(r => r.Lead)
+				.ShouldBe([20, 30, null]);
+
+			rows
+				.Select(r => r.LagNullDefault)
+				.ShouldBe([null, 10, 20]);
+
+			rows
+				.Select(r => r.LagNullableAndInt)
+				.ShouldBe([0, 10, 20]);
+
+			rows
+				.Select(r => r.LeadNullableAndInt)
+				.ShouldBe([20, 30, 0]);
+
+			rows
+				.Select(r => Convert.ToInt64(r.LagIntAndLong))
+				.ShouldBe([7L, 10L, 20L]);
+
+			rows
+				.Select(r => Convert.ToInt64(r.LagObjectVariable))
+				.ShouldBe([7L, 10L, 20L]);
+
+			rows
+				.Select(r => r.FirstValue)
+				.ShouldBe([null, 10, 10]);
+
+			rows
+				.Select(r => r.LastValue)
+				.ShouldBe([null, 10, 20]);
+
+			rows
+				.Select(r => r.NthValue)
+				.ShouldBe([null, 20, 20]);
+
+			rows
+				.Select(r => r.Max)
+				.ShouldBe([null, 10, 20]);
+
+			rows
+				.Select(r => r.Sum)
+				.ShouldBe([null, 10, 30]);
+		}
+
+		// Passed as object, the default can have another type than the value.
+		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_LeadLag)]
+		[ThrowsForProvider(typeof(LinqToDBException), ProviderName.Ydb, TestProvName.AllMariaDB, ErrorMessage = ErrorHelper.Error_WindowFunction_LeadLagDefault)]
+		public void LegacyAnalytic_LagLeadDefaultOfAnotherNumberType([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionsTests.WindowFunctionTestEntity.Seed();
+
+			// Truncated to int it is 2.
+			var beyondInt = 0x1_0000_0002L;
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var query =
+				from t in table
+				orderby t.Id
+				select new
+				{
+					LagLong        = Sql.Ext
+						.Lag((object)t.IntValue, 1, (object)beyondInt)
+						.Over()
+						.OrderBy(t.Id)
+						.ToValue(),
+					LeadLong       = Sql.Ext
+						.Lead((object)t.IntValue, 1, (object)beyondInt)
+						.Over()
+						.OrderBy(t.Id)
+						.ToValue(),
+					LagDecimal     = Sql.Ext
+						.Lag((object)t.IntValue, 1, (object)1.5m)
+						.Over()
+						.OrderBy(t.Id)
+						.ToValue(),
+					LeadDecimal    = Sql.Ext
+						.Lead((object)t.IntValue, 1, (object)1.5m)
+						.Over()
+						.OrderBy(t.Id)
+						.ToValue(),
+					LagIntDefault  = Sql.Ext
+						.Lag((object)t.DecimalValue, 1, (object)0)
+						.Over()
+						.OrderBy(t.Id)
+						.ToValue(),
+					LeadIntDefault = Sql.Ext
+						.Lead((object)t.DecimalValue, 1, (object)0)
+						.Over()
+						.OrderBy(t.Id)
+						.ToValue(),
+				};
+
+			var rows = query.ToArray();
+
+			var ints = data
+				.OrderBy(r => r.Id)
+				.Select(r => r.IntValue)
+				.ToArray();
+
+			var decimals = data
+				.OrderBy(r => r.Id)
+				.Select(r => r.DecimalValue)
+				.ToArray();
+
+			rows
+				.Select(r => Convert.ToInt64(r.LagLong))
+				.ShouldBe([beyondInt, .. ints[..^1]]);
+
+			rows
+				.Select(r => Convert.ToInt64(r.LeadLong))
+				.ShouldBe([.. ints[1..], beyondInt]);
+
+			rows
+				.Select(r => Convert.ToDecimal(r.LagDecimal))
+				.ShouldBe([1.5m, .. ints[..^1]]);
+
+			rows
+				.Select(r => Convert.ToDecimal(r.LeadDecimal))
+				.ShouldBe([.. ints[1..], 1.5m]);
+
+			rows
+				.Select(r => Convert.ToDecimal(r.LagIntDefault))
+				.ShouldBe([0m, .. decimals[..^1]]);
+
+			rows
+				.Select(r => Convert.ToDecimal(r.LeadIntDefault))
+				.ShouldBe([.. decimals[1..], 0m]);
+		}
+
+		// The values do not fit the type of the other argument: 16777217 is not a float, the unsigned defaults are not an int.
+		[Test]
+		public void LagLeadDefaultNeedsAWiderType([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
+		{
+			BoxedValueRow[] data =
+			[
+				new() { Id = 1, Value = 16777217, LongValue = 0x1_0000_0002L, Letter = 'a' },
+				new() { Id = 2, Value = 20,       LongValue = 20,             Letter = 'b' },
+			];
+
+			var intDefault   = 7;
+			var uintDefault  = 4000000000U;
+			var ulongDefault = 5000000000UL;
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var query =
+				from t in table
+				orderby t.Id
+				select new
+				{
+					Float      = Sql.Ext
+						.Lag((object)t.Value, 1, (object)1.5f)
+						.Over()
+						.OrderBy(t.Id)
+						.ToValue(),
+					UInt       = Sql.Ext
+						.Lag((object)t.Value, 1, (object)uintDefault)
+						.Over()
+						.OrderBy(t.Id)
+						.ToValue(),
+					ULong      = Sql.Ext
+						.Lag((object)t.Value, 1, (object)ulongDefault)
+						.Over()
+						.OrderBy(t.Id)
+						.ToValue(),
+					LongAndInt = Sql.Ext
+						.Lag((object)t.LongValue, 1, (object)intDefault)
+						.Over()
+						.OrderBy(t.Id)
+						.ToValue(),
+					Letter     = Sql.Ext
+						.Lead((object)t.Letter, 1, (object)7)
+						.Over()
+						.OrderBy(t.Id)
+						.ToValue(),
+				};
+
+			var rows = query.ToArray();
+
+			rows
+				.Select(r => Convert.ToDouble(r.Float))
+				.ShouldBe([1.5, 16777217]);
+
+			rows
+				.Select(r => Convert.ToInt64(r.UInt))
+				.ShouldBe([4000000000L, 16777217L]);
+
+			rows
+				.Select(r => Convert.ToDecimal(r.ULong))
+				.ShouldBe([5000000000m, 16777217m]);
+
+			rows
+				.Select(r => Convert.ToInt64(r.LongAndInt))
+				.ShouldBe([7L, 0x1_0000_0002L]);
+
+			// char is not a number for the database, so the letter comes back as it is
+			rows[0].Letter.ShouldBe('b');
+		}
+
 		[Test]
 		public void TestPercentileContOracle([IncludeDataSources(true, TestProvName.AllOracle)] string context)
 		{

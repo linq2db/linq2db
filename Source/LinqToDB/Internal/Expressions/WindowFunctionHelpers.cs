@@ -110,9 +110,18 @@ namespace LinqToDB.Internal.Expressions
 		}
 
 		public static Expression BuildNTile(Expression nTileArg, Expression[] partitionBy, (Expression expr, bool descending, Sql.NullsPosition nulls)[] orderBy)
+			=> BuildNTile(nTileArg, typeof(long), partitionBy, orderBy);
+
+		internal static Expression BuildNTile(Expression nTileArg, Type resultType, Expression[] partitionBy, (Expression expr, bool descending, Sql.NullsPosition nulls)[] orderBy)
 		{
 			var windowDefinition = BuildWindowDefinition(partitionBy, orderBy);
-			return ExpressionHelpers.MakeCall((int n, WindowFunctionBuilder.IDefinedWindow w) => Sql.Window.NTile(n, f => f.UseWindow(w)), nTileArg, windowDefinition);
+			var buckets          = nTileArg.Type == typeof(int) ? nTileArg : ConvertOnClient(ExpressionHelpers.EnsureObject(nTileArg), typeof(int));
+			var call             = ExpressionHelpers.MakeCall((int n, WindowFunctionBuilder.IDefinedWindow w) => Sql.Window.NTile(n, f => f.UseWindow(w)), buckets, windowDefinition);
+
+			// Sql.Ext.NTile takes and returns any type, Sql.Window.NTile takes int and returns long.
+			return nTileArg.Type == typeof(int) || resultType == typeof(object)
+				? call
+				: ConvertOnClient(ExpressionHelpers.EnsureObject(call), resultType);
 		}
 
 		// Pre-found MethodInfo for generic window functions
@@ -356,6 +365,30 @@ namespace LinqToDB.Internal.Expressions
 			return Expression.Call(_longCountArgMethodInfo, Expression.Constant(Sql.Window), argumentObject, windowLambda);
 		}
 
+		// The types differ only when both were passed as object: (object)row.Int, (object)1.5m. Two numbers get a type that
+		// holds both. Anything else stays object, and the default is written as the argument's type.
+		static (Expression argument, Expression defaultValue) EnsureSameType(Expression argument, Expression defaultValue)
+		{
+			if (argument.Type == defaultValue.Type)
+				return (argument, defaultValue);
+
+			var argumentType = argument.Type.UnwrapNullableType();
+			var defaultType  = defaultValue.Type.UnwrapNullableType();
+
+			foreach (var type in new[] { argumentType, defaultType, typeof(long), typeof(decimal), typeof(double) })
+			{
+				if ((type == argumentType || argumentType.IsWidenedTo(type)) && (type == defaultType || defaultType.IsWidenedTo(type)))
+				{
+					var commonType = type.MakeNullable();
+
+					// The argument is cast in SQL as well: a bare column would describe the default and the result.
+					return (Expression.Convert(argument, commonType), defaultValue.Type == commonType ? defaultValue : ConvertOnClient(defaultValue, commonType));
+				}
+			}
+
+			return (ExpressionHelpers.EnsureObject(argument), ExpressionHelpers.EnsureObject(defaultValue));
+		}
+
 		public static Expression BuildLead(Expression argument, Expression? offset, Expression? defaultValue, Sql.Nulls nullTreatment, Expression[] partitionBy, (Expression expr, bool descending, Sql.NullsPosition nulls)[] orderBy)
 		{
 			var windowDefinition = BuildWindowDefinition(partitionBy, orderBy);
@@ -363,6 +396,8 @@ namespace LinqToDB.Internal.Expressions
 
 			if (offset != null && defaultValue != null)
 			{
+				(argument, defaultValue) = EnsureSameType(argument, defaultValue);
+
 				var method = _leadOffDefMethodInfo.MakeGenericMethod(argument.Type);
 				return Expression.Call(method, Expression.Constant(Sql.Window), argument, offset, defaultValue, windowLambda);
 			}
@@ -386,6 +421,8 @@ namespace LinqToDB.Internal.Expressions
 
 			if (offset != null && defaultValue != null)
 			{
+				(argument, defaultValue) = EnsureSameType(argument, defaultValue);
+
 				var method = _lagOffDefMethodInfo.MakeGenericMethod(argument.Type);
 				return Expression.Call(method, Expression.Constant(Sql.Window), argument, offset, defaultValue, windowLambda);
 			}
