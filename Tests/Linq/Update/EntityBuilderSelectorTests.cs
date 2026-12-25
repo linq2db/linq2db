@@ -20,10 +20,6 @@ namespace Tests.xUpdate
 	/// <c>Set</c> / <c>Ignore</c> selectors of the entity-builder <c>Update</c>, <c>Insert</c> and <c>Upsert</c> that name
 	/// the column by a member other than the entity's own: an interface member or the base declaration of a property.
 	/// </summary>
-	/// <remarks>
-	/// The selector is matched to its column before any SQL is built, so SQLite stands for every provider here.
-	/// The <c>UpsertAsMerge</c> tests need a provider where a bulk <c>Upsert</c> becomes a MERGE; SQLite refuses it.
-	/// </remarks>
 	[TestFixture]
 	public class EntityBuilderSelectorTests : TestBase
 	{
@@ -132,6 +128,7 @@ namespace Tests.xUpdate
 					.Set(x => x.Version, () => SetValue)
 					.Ignore(x => x.Revision));
 
+		// Selector matching is independent of the provider.
 		[Test]
 		public void Update_InterfaceMember([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
 		{
@@ -147,6 +144,7 @@ namespace Tests.xUpdate
 			row.Revision.ShouldBe(StoredValue);
 		}
 
+		// Selector matching is independent of the provider.
 		[Test]
 		public void Update_CastToInterface([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
 		{
@@ -166,6 +164,7 @@ namespace Tests.xUpdate
 			row.Revision.ShouldBe(StoredValue);
 		}
 
+		// Selector matching is independent of the provider.
 		[Test]
 		public void Update_AsInterface([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
 		{
@@ -185,6 +184,7 @@ namespace Tests.xUpdate
 			row.Revision.ShouldBe(StoredValue);
 		}
 
+		// Selector matching is independent of the provider.
 		[Test]
 		public void Update_InterfaceEntity([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
 		{
@@ -200,6 +200,7 @@ namespace Tests.xUpdate
 			row.Revision.ShouldBe(StoredValue);
 		}
 
+		// Selector matching is independent of the provider.
 		[Test]
 		public void Update_OverriddenProperty([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
 		{
@@ -219,6 +220,7 @@ namespace Tests.xUpdate
 			row.Revision.ShouldBe(StoredValue);
 		}
 
+		// Selector matching is independent of the provider.
 		[Test]
 		public void Insert_InterfaceMember([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
 		{
@@ -234,6 +236,7 @@ namespace Tests.xUpdate
 			row.Revision.ShouldBeNull();
 		}
 
+		// Selector matching is independent of the provider.
 		[Test]
 		public void Insert_OverriddenProperty([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
 		{
@@ -253,6 +256,7 @@ namespace Tests.xUpdate
 			row.Revision.ShouldBeNull();
 		}
 
+		// Selector matching is independent of the provider.
 		[Test]
 		public void Upsert_InterfaceMember([IncludeDataSources(true, TestProvName.AllSQLite)] string context, [Values] bool atRoot)
 		{
@@ -273,6 +277,7 @@ namespace Tests.xUpdate
 			AssertUpserted(rows);
 		}
 
+		// Selector matching is independent of the provider.
 		[Test]
 		public void Upsert_OverriddenProperty([IncludeDataSources(true, TestProvName.AllSQLite)] string context, [Values] bool atRoot)
 		{
@@ -293,6 +298,7 @@ namespace Tests.xUpdate
 			AssertUpserted(rows);
 		}
 
+		// Selector matching is independent of the provider. DuckDB runs a bulk Upsert as MERGE, SQLite refuses it.
 		[Test]
 		public void UpsertAsMerge_InterfaceMember([IncludeDataSources(true, TestProvName.AllDuckDB)] string context, [Values] bool atRoot)
 		{
@@ -311,6 +317,7 @@ namespace Tests.xUpdate
 			AssertUpserted(rows);
 		}
 
+		// Selector matching is independent of the provider. DuckDB runs a bulk Upsert as MERGE, SQLite refuses it.
 		[Test]
 		public void UpsertAsMerge_OverriddenProperty([IncludeDataSources(true, TestProvName.AllDuckDB)] string context, [Values] bool atRoot)
 		{
@@ -373,6 +380,7 @@ namespace Tests.xUpdate
 			table.Update(item, b => b.Ignore(x => x.Id));
 		}
 
+		// Selector matching is independent of the provider.
 		[Test]
 		public void Update_InterfaceMemberOfExternalBase([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
 		{
@@ -399,6 +407,7 @@ namespace Tests.xUpdate
 			rows[1].Id  .ShouldBe(StoredValue);
 		}
 
+		// Selector matching is independent of the provider.
 		[Test]
 		public void Update_IgnoreInterfaceMemberBesideHidingColumn([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
 		{
@@ -407,9 +416,12 @@ namespace Tests.xUpdate
 
 			UpdateIgnoreId(table, new ExternalBaseHiddenRow { Key = 1, Id = "item" });
 
-			table.Single().Id.ShouldBe("item");
+			var row = table.Single();
+
+			row.Id.ShouldBe("item");
 		}
 
+		// Selector matching is independent of the provider.
 		[Test]
 		public void Update_InterfaceMemberImplementedUnderAnotherName([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
 		{
@@ -523,6 +535,7 @@ namespace Tests.xUpdate
 			details.RevisionField.ShouldBe(StoredValue);
 		}
 
+		// Selector matching is independent of the provider.
 		[Test]
 		public void Update_NestedColumnOfInterfaceMember([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
 		{
@@ -534,6 +547,7 @@ namespace Tests.xUpdate
 			AssertDetails(table.Single().Details);
 		}
 
+		// Selector matching is independent of the provider.
 		[Test]
 		public void Update_NestedColumnOfOverriddenProperty([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
 		{
@@ -551,6 +565,7 @@ namespace Tests.xUpdate
 			AssertDetails(table.Single().Details);
 		}
 
+		// Selector matching is independent of the provider.
 		[Test]
 		public void Update_NestedColumnNamedThroughInterface([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
 		{
@@ -569,6 +584,7 @@ namespace Tests.xUpdate
 			details.Revision.ShouldBe(StoredValue);
 		}
 
+		// Selector matching is independent of the provider.
 		[Test]
 		public void Update_NestedColumnOfCovariantInterfaceMember([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
 		{
@@ -608,6 +624,7 @@ namespace Tests.xUpdate
 					.Ignore(x => x.Revision));
 		}
 
+		// Selector matching is independent of the provider.
 		[Test]
 		public void Update_HiddenProperty([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
 		{
@@ -681,6 +698,7 @@ namespace Tests.xUpdate
 				.ToArray();
 		}
 
+		// Selector matching is independent of the provider.
 		[Test]
 		public void Update_ExplicitImplementation([IncludeDataSources(true, TestProvName.AllSQLite)] string context, [Values] bool inherited)
 		{
@@ -698,9 +716,11 @@ namespace Tests.xUpdate
 
 			UpdateThroughInterface(table, CreateExplicit<T>(1, ItemValue, "item"));
 
-			ReadExplicit(table).ShouldBe([new UpsertedValues("item", SetValue, StoredValue)]);
+			ReadExplicit(table)
+				.ShouldBe([new UpsertedValues("item", SetValue, StoredValue)]);
 		}
 
+		// Selector matching is independent of the provider.
 		[Test]
 		public void Insert_ExplicitImplementation([IncludeDataSources(true, TestProvName.AllSQLite)] string context, [Values] bool inherited)
 		{
@@ -718,9 +738,11 @@ namespace Tests.xUpdate
 
 			InsertThroughInterface(table, CreateExplicit<T>(1, ItemValue, "item"));
 
-			ReadExplicit(table).ShouldBe([new UpsertedValues("item", SetValue, null)]);
+			ReadExplicit(table)
+				.ShouldBe([new UpsertedValues("item", SetValue, null)]);
 		}
 
+		// Selector matching is independent of the provider.
 		[Test]
 		public void Upsert_ExplicitImplementation([IncludeDataSources(true, TestProvName.AllSQLite)] string context, [Values] bool inherited)
 		{
@@ -745,6 +767,7 @@ namespace Tests.xUpdate
 			AssertUpserted(ReadExplicit(table));
 		}
 
+		// Selector matching is independent of the provider. DuckDB runs a bulk Upsert as MERGE, SQLite refuses it.
 		[Test]
 		public void UpsertAsMerge_ExplicitImplementation([IncludeDataSources(true, TestProvName.AllDuckDB)] string context, [Values] bool inherited)
 		{
@@ -862,6 +885,7 @@ namespace Tests.xUpdate
 				Throws.TypeOf<LinqToDBException>().With.Message.Contains($"The Set selector '{selector}' does not name a column of '{entity}'."));
 		}
 
+		// Selector matching is independent of the provider.
 		[Test]
 		public void Set_WithoutColumn_Throws([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
 		{
@@ -885,7 +909,9 @@ namespace Tests.xUpdate
 
 			AssertThrows("((INamed<object>)x).Name", () => table.Update(item, b => b.Set(x => ((INamed<object?>)x).Name, () => name)));
 
-			table.Single().Version.ShouldBe(StoredValue);
+			var row = table.Single();
+
+			row.Version.ShouldBe(StoredValue);
 
 			void AssertThrows(string selector, Action execute)
 			{
@@ -893,6 +919,7 @@ namespace Tests.xUpdate
 			}
 		}
 
+		// Selector matching is independent of the provider.
 		[Test]
 		public void Set_BesidePrivateColumnOfBaseClass([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
 		{
@@ -903,13 +930,16 @@ namespace Tests.xUpdate
 
 			table.Update(item, b => b.Set(x => x.Details.Version, () => SetValue));
 
-			var version = table.Select(r => r.Details.Version).Single();
+			var version = table
+				.Select(r => r.Details.Version)
+				.Single();
 
 			version.ShouldBe(SetValue);
 
 			AssertSetWithoutColumn("x.NotMapped", nameof(StampedRow), () => table.Update(item, b => b.Set(x => x.NotMapped, () => SetValue)));
 		}
 
+		// Selector matching is independent of the provider.
 		[Test]
 		public void Set_BesideColumnOfDerivedType([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
 		{
@@ -919,7 +949,9 @@ namespace Tests.xUpdate
 			table.Insert(InheritedRow.Create(StoredValue), b => b);
 			table.Update(InheritedRow.Create(ItemValue), b => b.Set(x => x.Version, () => SetValue));
 
-			var version = table.Select(r => r.Version).Single();
+			var version = table
+				.Select(r => r.Version)
+				.Single();
 
 			version.ShouldBe(SetValue);
 
@@ -929,6 +961,7 @@ namespace Tests.xUpdate
 				() => table.Update(InheritedRow.Create(ItemValue), b => b.Set(x => x.NotMapped, () => SetValue)));
 		}
 
+		// Selector matching is independent of the provider.
 		[Test]
 		public void Ignore_WithoutColumn([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
 		{
@@ -941,9 +974,12 @@ namespace Tests.xUpdate
 					.Ignore(x => x.NotMapped)
 					.Ignore(x => ((ICollection<int>)x.Numbers).IsReadOnly));
 
-			table.Single().Version.ShouldBe(ItemValue);
+			var row = table.Single();
+
+			row.Version.ShouldBe(ItemValue);
 		}
 
+		// Selector matching is independent of the provider.
 		[Test]
 		public void Ignore_InterfaceMemberWithoutColumnAndGetter([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
 		{
@@ -952,9 +988,12 @@ namespace Tests.xUpdate
 
 			UpdateIgnoreReadVersion(table, new SetterOverrideRow { Id = 1, Name = "item" });
 
-			table.Single().Name.ShouldBe("item");
+			var row = table.Single();
+
+			row.Name.ShouldBe("item");
 		}
 
+		// Selector matching is independent of the provider.
 		[Test]
 		public void Set_ColumnTheStatementSkips([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
 		{

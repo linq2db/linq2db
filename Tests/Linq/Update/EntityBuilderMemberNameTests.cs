@@ -14,10 +14,6 @@ namespace Tests.xUpdate
 	/// Entity-builder <c>Update</c>, <c>Insert</c> and <c>Upsert</c> of a column whose member name contains a dot without
 	/// being a path to a nested member: an explicit interface implementation or a dynamic column.
 	/// </summary>
-	/// <remarks>
-	/// The column's member is found before any SQL is built, so SQLite stands for every provider here. The MERGE
-	/// statements run on DuckDB, because SQLite has none.
-	/// </remarks>
 	[TestFixture]
 	public class EntityBuilderMemberNameTests : TestBase
 	{
@@ -93,6 +89,7 @@ namespace Tests.xUpdate
 				.ShouldBe(expected.Select(e => (e.Id, e.Value, -e.Value, e.Value * 10)));
 		}
 
+		// Finding the column's member is independent of the provider.
 		[Test]
 		public void Update_ExplicitMember([IncludeDataSources(true, TestProvName.AllSQLite)] string context, [Values] bool inherited)
 		{
@@ -113,6 +110,7 @@ namespace Tests.xUpdate
 			AssertRows(table, (1, ItemValue), (2, StoredValue));
 		}
 
+		// Finding the column's member is independent of the provider.
 		[Test]
 		public void Insert_ExplicitMember([IncludeDataSources(true, TestProvName.AllSQLite)] string context, [Values] bool inherited)
 		{
@@ -133,6 +131,7 @@ namespace Tests.xUpdate
 			AssertRows(table, (1, StoredValue), (2, ItemValue));
 		}
 
+		// Finding the column's member is independent of the provider.
 		[Test]
 		public void Upsert_ExplicitMember([IncludeDataSources(true, TestProvName.AllSQLite)] string context, [Values] bool inherited)
 		{
@@ -154,6 +153,7 @@ namespace Tests.xUpdate
 			AssertRows(table, (1, ItemValue), (2, ItemValue));
 		}
 
+		// Finding the column's member is independent of the provider. DuckDB runs a bulk Upsert as MERGE, SQLite refuses it.
 		[Test]
 		public void UpsertAsMerge_ExplicitMember([IncludeDataSources(true, TestProvName.AllDuckDB)] string context, [Values] bool inherited)
 		{
@@ -174,7 +174,8 @@ namespace Tests.xUpdate
 			AssertRows(table, (1, ItemValue), (2, ItemValue));
 		}
 
-		// Merge() is not an entity-builder statement, but it finds the column's member by the same method.
+		// Merge() is not an entity-builder statement, but it finds the column's member by the same method, independent of
+		// the provider. DuckDB: SQLite has no MERGE.
 		[Test]
 		public void Merge_ExplicitMember([IncludeDataSources(true, TestProvName.AllDuckDB)] string context, [Values] bool inherited)
 		{
@@ -228,6 +229,7 @@ namespace Tests.xUpdate
 				.MappingSchema;
 		}
 
+		// Finding the column's member is independent of the provider.
 		[Test]
 		public void Update_DynamicColumnWithDottedName([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
 		{
@@ -239,6 +241,7 @@ namespace Tests.xUpdate
 			table.Single().Values[DottedName].ShouldBe(ItemValue);
 		}
 
+		// Finding the column's member is independent of the provider.
 		[Test]
 		public void Insert_DynamicColumnWithDottedName([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
 		{
