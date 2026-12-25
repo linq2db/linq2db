@@ -301,5 +301,7 @@ const LinqToDB.Internal.Common.ErrorHelper.Error_EnumerableSource_NullRecord = "
 *REMOVED*const LinqToDB.Internal.Common.ErrorHelper.Error_WindowFunction_FrameRangeGroupsOrderBy = "A RANGE or GROUPS frame with a value offset requires exactly one ORDER BY expression." -> string!
 const LinqToDB.Internal.Common.ErrorHelper.Error_WindowFunction_FrameRangeGroupsNullsEmulation = "A RANGE frame with a value offset requires a single ORDER BY key, but the requested NULLS ordering is emulated with an extra sort key on this provider. Use a non-nullable ORDER BY key, drop the explicit NULLS position, or use a ROWS frame." -> string!
 const LinqToDB.Internal.Common.ErrorHelper.Error_WindowFunction_FrameRangeGroupsOrderBy = "A RANGE frame with a value offset requires exactly one ORDER BY expression, and a GROUPS frame with a value offset at least one." -> string!
+const LinqToDB.Internal.Common.ErrorHelper.Error_WindowFunction_NTileArgument = "NTILE accepts only a constant or a parameter as the number of buckets on current provider." -> string!
+override LinqToDB.Internal.DataProvider.Firebird.Firebird4SqlBuilder.BuildSqlExtendedFunction(LinqToDB.Internal.SqlQuery.SqlExtendedFunction! extendedFunction) -> void
 static LinqToDB.Internal.DataProvider.ReservedWords.AddTableAlias(string! word, string! providerName) -> void
 static LinqToDB.Internal.DataProvider.ReservedWords.IsReservedTableAlias(string! word, string! providerName) -> bool
