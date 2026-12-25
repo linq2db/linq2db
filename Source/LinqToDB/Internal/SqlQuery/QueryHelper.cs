@@ -2073,23 +2073,16 @@ namespace LinqToDB.Internal.SqlQuery
 		/// <see langword="null"/>. A conversion can still send <see langword="null"/> for such a value (an enum member
 		/// mapped to <see langword="null"/>, a value converter or mapping-schema conversion that returns
 		/// <see langword="null"/>), and then the render must use this run's values, or a comparison keeps <c>= @p</c>
-		/// where <c>IS NULL</c> is needed.
+		/// where <c>IS NULL</c> is needed. Only the values this run passes count: a parameter without an accessor holds a
+		/// fixed value, which a render without values reads too, so its <see langword="null"/> is in the cached command.
 		/// </summary>
 		internal static bool IsNullForNonNullableType(SqlParameter parameter, IReadOnlyParameterValues parameterValues)
 		{
 			if (!parameter.IsQueryParameter || TypeCanBeNull(parameter.Type.SystemType))
 				return false;
 
-			object? value;
-
-			if (parameterValues.TryGetValue(parameter, out var parameterValue))
-				value = parameterValue.ProviderValue;
-			else if (parameter.AccessorId == null)
-				value = parameter.Value;
-			else
-				return false;
-
-			return value is null or DBNull;
+			return parameterValues.TryGetValue(parameter, out var parameterValue)
+				&& parameterValue.ProviderValue is null or DBNull;
 		}
 
 		/// <inheritdoc cref="IsNullForNonNullableType(SqlParameter, IReadOnlyParameterValues)"/>

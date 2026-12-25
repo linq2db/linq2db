@@ -678,6 +678,56 @@ namespace Tests.Linq
 			}
 		}
 
+#if BUGCHECK
+		// The value of a parameter without an accessor cannot change between runs, so a query that compares with one
+		// renders its command once, also when the parameter holds NULL and the comparison becomes IS NULL.
+		[Test, QueryCacheTest]
+		public void FixedParameterComparisonReusesCommand([DataSources(false)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(FixedParameterRow.Data);
+
+			var equal = table
+				.Where(r => r.Value == NullIntParameter())
+				.OrderBy(r => r.Id)
+				.Select(r => r.Id);
+
+			var notEqual = table
+				.Where(r => r.Value != NullIntParameter())
+				.OrderBy(r => r.Id)
+				.Select(r => r.Id);
+
+			var five = table
+				.Where(r => r.Value == FiveParameter())
+				.OrderBy(r => r.Id)
+				.Select(r => r.Id);
+
+			for (var run = 0; run < 2; run++)
+			{
+				var renders = LinqToDB.Internal.SqlProvider.RenderDiagnostics.BuildSqlCount;
+
+				equal
+					.ToArray()
+					.ShouldBe(new[] { 2 });
+
+				equal
+					.First()
+					.ShouldBe(2);
+
+				notEqual
+					.ToArray()
+					.ShouldBe(new[] { 1, 3 });
+
+				five
+					.ToArray()
+					.ShouldBe(new[] { 1 });
+
+				if (run > 0)
+					LinqToDB.Internal.SqlProvider.RenderDiagnostics.BuildSqlCount.ShouldBe(renders, "the second run rendered a command again");
+			}
+		}
+#endif
+
 		[Sql.Extension("", BuilderType = typeof(FixedParameterBuilder), ServerSideOnly = true, CanBeNull = true)]
 		static int? NullIntParameter()
 			=> throw new ServerSideOnlyException(nameof(NullIntParameter));
