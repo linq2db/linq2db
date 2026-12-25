@@ -1152,7 +1152,7 @@ namespace Tests.Linq
 		[ActiveIssue(5611, Configurations = [TestProvName.AllSQLite], ErrorMessage = "should be{0}25000000.125m{1}but was",
 			Details = "the decimal division loses its scale on SQLite: a CAST to Decimal keeps an integer value an integer.")]
 		[ActiveIssue(6789, Configuration = TestProvName.AllFirebird, ErrorMessage = "should be{0}25000000.125m{1}but was",
-			Details = "Firebird gives a decimal division the sum of its operands' scales, so 1 / CAST(x AS Decimal(10, 0)) has scale 0 - as on master, where the operand was not cast at all.")]
+			Details = "Firebird gives a decimal division the sum of its operands' scales, so (1 * CAST(x AS Decimal(10, 0))) / 8 has scale 0 - as on master, where the operand was not cast at all.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
 		public void DivisionOfLargeIntegerConvertedToDecimalDoesNotOverflow([DataSources] string context)
 		{
@@ -1281,10 +1281,13 @@ namespace Tests.Linq
 		}
 
 		// The value of an inlined parameter is not known when the query is translated, so a fractional one must not be
-		// taken for an integer: the remainder of 10.5 by 3 is 1.5, not a whole number. It runs on the databases whose
-		// remainder is known to keep a fraction: SQLite, Firebird and Access take % over integers, and so does DB2 (#6384).
+		// taken for an integer: the remainder of 10.5 by 3 is 1.5, not a whole number.
+		[ActiveIssue(6790, Configurations = [TestProvName.AllSQLite, TestProvName.AllFirebird, TestProvName.AllSqlCe, TestProvName.AllAccess], ErrorMessage = "should be{0}1.5m{1}but was",
+			Details = "the remainder of a fractional dividend is computed over integers: SQLite's % casts its operands to INTEGER, Firebird's MOD rounds a fractional argument, SQL CE casts the dividend to Int, and Access's MOD rounds its operands - as on master.")]
+		[ActiveIssue(6384, Configuration = TestProvName.AllDB2, ErrorMessage = "should be{0}1.5m{1}but was",
+			Details = "DB2 writes MOD(INT(left), right), so the fraction of the dividend is dropped - as on master.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
-		public void RemainderOfInlinedDecimalParameterKeepsFraction([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllPostgreSQL, TestProvName.AllMySql, TestProvName.AllMariaDB, TestProvName.AllOracle, TestProvName.AllDuckDB, TestProvName.AllYdb, TestProvName.AllClickHouse)] string context)
+		public void RemainderOfInlinedDecimalParameterKeepsFraction([DataSources] string context)
 		{
 			var rate = 10.5m;
 
@@ -1298,13 +1301,18 @@ namespace Tests.Linq
 				.Select(x => rate % x.Value)
 				.Single();
 
-			result.ShouldBe(1.5m);
+			// Sybase read through AseClient on .NET 11 gives these decimals noise in the last digits, so they are compared within
+			// a tolerance.
+			result.ShouldBe(1.5m, 0.000000001m);
 		}
 
-		// As RemainderOfInlinedDecimalParameterKeepsFraction, for a double and a float. SQL Server has no floating remainder
-		// either: a double dividend is converted to an int there.
+		// As RemainderOfInlinedDecimalParameterKeepsFraction, for a double and a float.
+		[ActiveIssue(6790, Configurations = [TestProvName.AllSQLite, TestProvName.AllFirebird, TestProvName.AllSqlCe, TestProvName.AllAccess, TestProvName.AllSqlServer], ErrorMessage = "should be within{0}1.5d{1}but was",
+			Details = "the remainder of a fractional dividend is computed over integers: SQLite's % casts its operands to INTEGER, Firebird's MOD rounds a fractional argument, SQL CE and SQL Server convert the dividend to Int, and Access's MOD rounds its operands - as on master.")]
+		[ActiveIssue(6384, Configuration = TestProvName.AllDB2, ErrorMessage = "should be within{0}1.5d{1}but was",
+			Details = "DB2 writes MOD(INT(left), right), so the fraction of the dividend is dropped - as on master.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
-		public void RemainderOfInlinedFloatingParameterKeepsFraction([IncludeDataSources(true, TestProvName.AllPostgreSQL, TestProvName.AllMySql, TestProvName.AllMariaDB, TestProvName.AllOracle, TestProvName.AllDuckDB, TestProvName.AllYdb, TestProvName.AllClickHouse)] string context)
+		public void RemainderOfInlinedFloatingParameterKeepsFraction([DataSources] string context)
 		{
 			var factor = 10.5;
 			var ratio  = 10.5f;
@@ -1539,6 +1547,10 @@ namespace Tests.Linq
 
 		// A product of a decimal remainder has the room the integer remainder had: on Firebird before 4 a numeric(18, s) is a
 		// 64-bit integer, and every digit of scale the remainder is cast with would take one from the product.
+		// Access writes no numeric cast, so the product of the 32-bit remainder stays a 32-bit integer: the ODBC driver reads
+		// it as one and refuses 199999995000, and LibRed overflows - the same SQL as without the cast.
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = "Numeric value out of range")]
+		[ThrowsForProvider(typeof(OverflowException), TestProvName.AllAccessLibRed)]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
 		public void DecimalRemainderTimesFactorDoesNotOverflow([DataSources] string context)
 		{
