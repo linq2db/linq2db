@@ -999,7 +999,7 @@ namespace LinqToDB.Internal.SqlProvider
 			if (condition.IsOr ? merged is not SqlPredicate.TruePredicate : merged is not SqlPredicate.FalsePredicate)
 				return false;
 
-			var nullability = ApplyNullChecks(NullabilityContext, condition);
+			var nullability = ApplyNullChecks(NullabilityContext.WithUnknownConditions(IsUnknownForNull), condition);
 
 			return IsUnknownForNull(nullability, predicate1) || IsUnknownForNull(nullability, predicate2);
 
@@ -1018,7 +1018,20 @@ namespace LinqToDB.Internal.SqlProvider
 
 					SqlPredicate.IsNull or SqlPredicate.IsDistinct => false,
 
-					SqlPredicate.Expr expr => IsNullOperand(nullability, expr.Expr1) || predicate.CanBeUnknown(nullability, true),
+					SqlPredicate.Between between =>
+						IsNullOperand(nullability, between.Expr1)
+						|| IsNullOperand(nullability, between.Expr2)
+						|| IsNullOperand(nullability, between.Expr3),
+
+					SqlPredicate.InList inList =>
+						IsNullOperand(nullability, inList.Expr1) || inList.Values.Exists(v => IsNullOperand(nullability, v)),
+
+					SqlPredicate.InSubQuery inSubQuery =>
+						IsNullOperand(nullability, inSubQuery.Expr1) || inSubQuery.SubQuery.CanBeNullable(nullability),
+
+					SqlPredicate.IsTrue isTrue => IsNullOperand(nullability, isTrue.Expr1),
+
+					SqlPredicate.Expr { ElementType: QueryElementType.ExprPredicate } expr => IsNullOperand(nullability, expr.Expr1),
 
 					_ => predicate.CanBeUnknown(nullability, true),
 				};
@@ -1027,12 +1040,9 @@ namespace LinqToDB.Internal.SqlProvider
 			// one NULL value is enough to make a row comparison UNKNOWN, while a row itself is NULL only when all its values are
 			static bool IsNullOperand(NullabilityContext nullability, ISqlExpression operand)
 			{
-				return operand switch
-				{
-					ISqlPredicate predicate => IsUnknownForNull(nullability, predicate),
-					SqlRowExpression row    => Array.Exists(row.Values, v => IsNullOperand(nullability, v)),
-					_                       => operand.CanBeNullable(nullability),
-				};
+				return operand is SqlRowExpression row
+					? Array.Exists(row.Values, v => IsNullOperand(nullability, v))
+					: operand.CanBeNullable(nullability);
 			}
 
 			static bool HasUnknownForNull(NullabilityContext nullability, SqlSearchCondition search)
