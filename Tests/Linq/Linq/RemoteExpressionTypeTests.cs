@@ -186,8 +186,8 @@ namespace Tests.Linq
 
 			var folded = GetCurrentBaselines()[plain.Length..];
 
-			// CAST(...), PostgreSQL `::`, ClickHouse toInt32(x)
-			const string intCastPattern = @"(?i)\bCAST\b|::|\btoInt\d+\(";
+			// CAST(...), PostgreSQL `::`, ClickHouse toInt32(x); ClickHouse types the literal 3 as toInt16(3), so the width is named
+			const string intCastPattern = @"(?i)\bCAST\b|::|\btoInt32\(";
 
 			if (Regex.IsMatch(plain, intCastPattern))
 				folded.ShouldMatch(intCastPattern);
