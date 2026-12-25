@@ -341,6 +341,8 @@ namespace LinqToDB
 		/// Skip, ordered row limits and limits over window functions are unsupported; SKIP LOCKED rejects any row limit, including First and Single.
 		/// Other locking modes support simple unordered limits using ROWNUM. UPDATE and DELETE omit a plain FOR UPDATE
 		/// only when the hinted query joins no other table to the target, and reject NOWAIT, WAIT and SKIP LOCKED.
+		/// A to-one association read only by the projection or LoadWith, or only by the ordering of a DELETE, does not count
+		/// as joined: SELECT locks its rows, UPDATE and DELETE leave them unlocked and do not throw.
 		/// </remarks>
 		/// <returns>Query source with hints.</returns>
 		[LinqTunnel, Pure, IsQueryable]
@@ -408,6 +410,8 @@ namespace LinqToDB
 		/// Skip, ordered row limits and limits over window functions are unsupported; SKIP LOCKED rejects any row limit, including First and Single.
 		/// Other locking modes support simple unordered limits using ROWNUM. UPDATE and DELETE omit a plain FOR UPDATE
 		/// only when the hinted query joins no other table to the target, and reject NOWAIT, WAIT and SKIP LOCKED.
+		/// A to-one association read only by the projection or LoadWith, or only by the ordering of a DELETE, does not count
+		/// as joined: SELECT locks its rows, UPDATE and DELETE leave them unlocked and do not throw.
 		/// </remarks>
 		/// <returns>Table-like query source with hints.</returns>
 		[LinqTunnel, Pure, IsQueryable]

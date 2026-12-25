@@ -345,7 +345,9 @@ LINQ to DB removes a left join that the query does not read, so name a column of
 Oracle `UPDATE` and `DELETE` already lock the rows they change, so LINQ to DB omits a plain `FOR UPDATE` that locks only their target.
 That is the case when the locked query joins no other table, or when the selector names only target columns.
 An association or subquery that only a setter, the projection or `LoadWith` reads does not count.
-A `SELECT` without a selector also locks the rows of an association that its projection or `LoadWith` reads. An `UPDATE` or `DELETE` over the same query leaves them unlocked and does not throw.
+`DELETE` ignores `OrderBy` without a row limit, so an association that only the ordering reads does not count either.
+A `SELECT` without a selector also locks the rows of a to-one association that its projection, ordering or `LoadWith` reads. An `UPDATE` or `DELETE` that does not count the association leaves them unlocked and does not throw.
+The rows of a collection that `LoadWith` loads with a separate command are not locked.
 Any other lock on `UPDATE` or `DELETE` and any lock on `INSERT … SELECT` throws an exception, because the statement cannot guarantee it.
 To keep the locks that `UPDATE`, `DELETE` or `INSERT` cannot provide, select and lock the rows first, then change them by key in the same transaction.
 
