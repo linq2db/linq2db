@@ -35,6 +35,8 @@ namespace LinqToDB.Internal.Linq.Builder
 		public ExpressionBuilder Builder { get; }
 
 		BuildPurpose               _buildPurpose;
+		// the Expand of a member translator: set with the purpose, so a build that asks for a purpose of its own drops it
+		bool                       _expandForTranslation;
 		BuildFlags                 _buildFlags;
 		readonly Stack<Expression> _disableSubqueries = new();
 		NewExpression?             _disableNew;
@@ -219,9 +221,11 @@ namespace LinqToDB.Internal.Linq.Builder
 			}
 		}
 
-		public StateHolder<BuildPurpose> UsingBuildPurpose(BuildPurpose buildPurpose)
+		public StateHolder<(BuildPurpose, bool)> UsingBuildPurpose(BuildPurpose buildPurpose, bool expandForTranslation = false)
 		{
-			return new StateHolder<BuildPurpose>(this, buildPurpose, static v => v._buildPurpose, static (v, f) => v._buildPurpose = f);
+			return new StateHolder<(BuildPurpose, bool)>(this, (buildPurpose, expandForTranslation),
+				static v => (v._buildPurpose, v._expandForTranslation),
+				static (v, s) => (v._buildPurpose, v._expandForTranslation) = s);
 		}
 
 		public StateHolder<BuildFlags> UsingBuildFlags(BuildFlags buildFlags)
@@ -600,6 +604,8 @@ namespace LinqToDB.Internal.Linq.Builder
 					break;
 				case BuildPurpose.Expand:
 					flags |= ProjectFlags.Expand;
+					if (_expandForTranslation)
+						flags |= ProjectFlags.ForTranslation;
 					break;
 				default:
 					throw new ArgumentOutOfRangeException();
@@ -729,7 +735,10 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		protected override Expression VisitLambda<T>(Expression<T> node)
 		{
-			var shouldProcess = _buildPurpose is BuildPurpose.Extract or BuildPurpose.Expand;
+			// A translator asks what stands behind a reference, and translates the lambdas in it itself. Resolved here, a
+			// group key read by the filter of an aggregate would come from outside the group that computes the aggregate.
+			var shouldProcess = _buildPurpose is BuildPurpose.Extract
+				|| (_buildPurpose is BuildPurpose.Expand && !_expandForTranslation);
 
 			if (!shouldProcess)
 				return node;
@@ -6243,12 +6252,21 @@ namespace LinqToDB.Internal.Linq.Builder
 				if (CurrentContext == null)
 					throw new InvalidOperationException("CurrentContext not initialized");
 
-				using var saveFlags = Visitor.UsingBuildFlags(IsOperandOutsideDefaultDomain(Member, expression)
+				var buildFlags = IsOperandOutsideDefaultDomain(Member, expression)
 					? Visitor._buildFlags & ~BuildFlags.ValueOfProjection
-					: Visitor._buildFlags);
+					: Visitor._buildFlags;
+
+				// Expand asks for what the expression is defined as. A comparison around the member asks for keys of what
+				// the member returns, not of what its definition reads: a grouping read there is the grouping, not its key.
+				if (buildPurpose is BuildPurpose.Expand)
+					buildFlags &= ~BuildFlags.ForKeys;
+
+				using var saveFlags = Visitor.UsingBuildFlags(buildFlags);
+
+				using var purpose = Visitor.UsingBuildPurpose(buildPurpose, expandForTranslation: buildPurpose is BuildPurpose.Expand);
 
 				// A translator translating its own arguments: PreferClientCalculation must not leave them client-side.
-				var translated = Builder.BuildSqlExpression(CurrentContext, expression, buildPurpose, BuildFlags.InsideTranslation, alias: CurrentAlias);
+				var translated = Builder.UpdateNesting(CurrentContext, Builder.BuildExpression(CurrentContext, expression, BuildFlags.InsideTranslation, alias: CurrentAlias));
 
 				return translated is SqlPlaceholderExpression placeholder
 					? Visitor.ReadAsTheReaderReads(expression, placeholder)

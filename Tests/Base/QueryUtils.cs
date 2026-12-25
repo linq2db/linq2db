@@ -124,6 +124,21 @@ namespace Tests
 			return GetSelectQuery(query).From.Tables.Single();
 		}
 
+		public static int CountTables<T>(this IQueryable<T> query)
+		{
+			var count = 0;
+
+			query
+				.GetSelectQuery()
+				.VisitAll(e =>
+				{
+					if (e is SqlTable)
+						count++;
+				});
+
+			return count;
+		}
+
 		public static long GetCacheMissCount<T>(this IQueryable<T> _)
 		{
 			return Query<T>.CacheMissCount;

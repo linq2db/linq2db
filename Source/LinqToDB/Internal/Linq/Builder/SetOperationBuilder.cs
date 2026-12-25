@@ -106,6 +106,9 @@ namespace LinqToDB.Internal.Linq.Builder
 			readonly SetOperation         _setOperation;
 			readonly SubQueryContext      _sequence1;
 			readonly SubQueryContext      _sequence2;
+
+			public IBuildContext SecondSequence => _sequence2;
+
 			SqlPlaceholderExpression?     _setIdPlaceholder;
 			Expression?                   _setIdReference;
 

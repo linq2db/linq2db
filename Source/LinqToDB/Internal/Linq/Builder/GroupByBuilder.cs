@@ -15,6 +15,7 @@ using LinqToDB.Internal.Async;
 using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Expressions;
 using LinqToDB.Internal.Extensions;
+using LinqToDB.Internal.Mapping;
 using LinqToDB.Internal.Reflection;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Internal.SqlQuery.Visitors;
@@ -824,10 +825,40 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			public override Type ElementType => _groupingType;
 
+			const string IsTherePropName = "is_there";
+
+			// Whether the group is there. Its query has a row for every group, one keyed by NULL included, so a column of that
+			// query which is never NULL reads NULL only where an outer join found no group.
+			public Expression MakeIsThereCondition()
+			{
+				var marker = SequenceHelper.CreateSpecialProperty(new ContextRefExpression(ElementType, this), typeof(int?), IsTherePropName);
+
+				return IsKeyedByConstant
+					? Expression.GreaterThan(marker, Expression.Constant(0, typeof(int?)))
+					: SequenceHelper.MakeNotNullCondition(marker);
+			}
+
+			// The query has no GROUP BY then. It returns one row only while it selects an aggregate, and returns that row for no
+			// rows too, so the marker is their count.
+			bool IsKeyedByConstant => SubQuery.SelectQuery.GroupBy.IsEmpty;
+
 			public override Expression MakeExpression(Expression path, ProjectFlags flags)
 			{
 				if (flags.IsTraverse())
 					return path;
+
+				if (SequenceHelper.IsSpecialProperty(path, typeof(int?), IsTherePropName))
+				{
+					if (!flags.IsSqlOrExpression())
+						return path;
+
+					// Native Access does not NULL-extend a constant.
+					ISqlExpression marker = IsKeyedByConstant || Builder.DataContext.SqlProviderFlags.IsAccessBuggyLeftJoinConstantNullability
+						? SubQuery.SelectQuery.From.Tables[0].CreateCount(MappingSchema)
+						: new SqlValue(1);
+
+					return ExpressionBuilder.CreatePlaceholder(SubQuery, marker, path, alias: IsTherePropName);
+				}
 
 				var isSameContext = SequenceHelper.IsSameContext(path, this);
 
@@ -841,7 +872,9 @@ namespace LinqToDB.Internal.Linq.Builder
 				{
 					if (flags.IsExpand())
 					{
-						if (flags.IsMemberRoot())
+						// A translator still stands where the group is, so the aggregates it meets are the group's own. Any other
+						// caller needs the group as a query.
+						if (flags.IsMemberRoot() || flags.IsForTranslation())
 							return path;
 
 						return MakeSubQueryExpression(path);
@@ -983,21 +1016,184 @@ namespace LinqToDB.Internal.Linq.Builder
 				return clone;
 			}
 
-			static Expression MakeSubQueryExpression(MappingSchema mappingSchema, Expression sequence,
-				ParameterExpression                                param,         Expression expr1, Expression expr2)
+			// A row belongs to the group of its key, a NULL key included, as GROUP BY puts NULLs together. With
+			// CompareNulls.LikeClr the equality says so already; otherwise each part of the key matches NULL too. A composite
+			// key that cannot be split part by part is compared whole, as the equality does.
+			Expression KeyEqual(Expression groupKey, Expression rowKey)
 			{
-				var filterLambda = Expression.Lambda(ExpressionBuilder.Equal(mappingSchema, expr1, expr2), param);
-				return TypeHelper.MakeMethodCall(Methods.Enumerable.Where, sequence, filterLambda);
+				if (Builder.CompareNulls is CompareNulls.LikeClr)
+					return ExpressionBuilder.Equal(MappingSchema, groupKey, rowKey);
+
+				if (!MappingSchema.IsScalarType(rowKey.Type))
+					return SplitKeyEqual(groupKey, rowKey) ?? ExpressionBuilder.Equal(MappingSchema, groupKey, rowKey);
+
+				// The SQL value decides, not the CLR type: a part typed int is NULL when it is read through the optional side
+				// of a join. Where neither side can be NULL, the optimizer drops the pair.
+				return Expression.OrElse(
+					ExpressionBuilder.Equal(MappingSchema, groupKey, rowKey),
+					Expression.AndAlso(IsNull(groupKey), IsNull(rowKey)));
+
+				static Expression IsNull(Expression part)
+				{
+					var type = part.Type.IsValueType && !part.Type.IsNullableType ? typeof(Nullable<>).MakeGenericType(part.Type) : part.Type;
+
+					return Expression.Equal(type == part.Type ? part : Expression.Convert(part, type), Expression.Constant(null, type));
+				}
 			}
 
-			public Expression MakeSubQueryExpression(Expression buildExpression)
+			Expression? SplitKeyEqual(Expression groupKey, Expression rowKey)
 			{
-				var expr = MakeSubQueryExpression(
-					MappingSchema,
-					_sequenceExpr,
-					_key.Lambda.Parameters[0],
-					ExpressionHelper.PropertyOrField(buildExpression, "Key"),
-					_key.Lambda.Body);
+				switch (rowKey)
+				{
+					case NewExpression newKey:
+						return newKey.Arguments.Count > 0 && GetKeyMembers(newKey) is { } members
+							? newKey.Arguments
+								.Select((part, i) => KeyEqual(Expression.MakeMemberAccess(groupKey, members[i]), part))
+								.Aggregate(Expression.AndAlso)
+							: null;
+
+					case MemberInitExpression initKey:
+						return initKey is { NewExpression.Arguments.Count: 0, Bindings.Count: > 0 } && initKey.Bindings.All(b => b is MemberAssignment)
+							? initKey.Bindings
+								.Cast<MemberAssignment>()
+								.Select(b => KeyEqual(Expression.MakeMemberAccess(groupKey, b.Member), b.Expression))
+								.Aggregate(Expression.AndAlso)
+							: null;
+
+					// A row of a table, reached through an association or grouped by itself: by its primary key, as the equality
+					// compares it, or without one by every column. Any other path leads to a projected value, whose columns may
+					// leave a part out or read a member it never assigned, so it is compared whole.
+					case MemberExpression or ParameterExpression when IsTableRow(rowKey, out var canRepeat):
+						var columns = MappingSchema.GetEntityDescriptor(rowKey.Type, Builder.DataOptions.ConnectionOptions.OnEntityDescriptorCreated).Columns;
+						var keys    = canRepeat ? [] : columns.Where(c => c.IsPrimaryKey).ToList();
+
+						return columns.Count > 0
+							? (keys.Count > 0 ? keys : columns)
+								.Select(c => KeyEqual(ReadColumn(c, groupKey), ReadColumn(c, rowKey)))
+								.Aggregate(Expression.AndAlso)
+							: null;
+				}
+
+				return null;
+
+				// The descriptor of an inheritance root lists the columns its derived types declare too.
+				static Expression ReadColumn(ColumnDescriptor column, Expression row)
+				{
+					return column.GetMemberAccessExpression(column.MemberInfo.DeclaringType is { } declaring && declaring.IsSubclassOf(row.Type)
+						? Expression.Convert(row, declaring)
+						: row);
+				}
+			}
+
+			// Whether the key is a row whose columns are its value: one of a table, read through an association or by a path the
+			// builder traverses to the table's context, or one of a set operation over such rows. A CTE has the columns of its
+			// projection, which may leave a part out. `canRepeat`: two rows can share a primary key.
+			bool IsTableRow(Expression rowKey, out bool canRepeat)
+			{
+				canRepeat = false;
+
+				if (rowKey is MemberExpression { Expression: { } owner } member
+					&& MappingSchema.HasAttribute<AssociationAttribute>(owner.Type, member.Member))
+				{
+					return true;
+				}
+
+				var parameter = _key.Lambda.Parameters[0];
+				var path      = rowKey.Replace(parameter, new ContextRefExpression(parameter.Type, _key.Sequence));
+				var row       = GetRowContext((Builder.BuildTraverseExpression(path) as ContextRefExpression)?.BuildContext);
+
+				if (row is SetOperationBuilder.SetOperationContext)
+				{
+					canRepeat = true;
+					return HasEveryColumn(row);
+				}
+
+				return row is TableBuilder.TableContext;
+
+				bool HasEveryColumn(IBuildContext? context)
+				{
+					return GetRowContext(context) switch
+					{
+						TableBuilder.TableContext                            => true,
+						SetOperationBuilder.SetOperationContext setOperation => HasEveryColumn(setOperation.SubQuery) && HasEveryColumn(setOperation.SecondSequence),
+						SelectContext { Body: MemberInitExpression init }    => AssignsEveryColumn(init),
+						_                                                    => false,
+					};
+				}
+
+				bool AssignsEveryColumn(MemberInitExpression init)
+				{
+					var columns = MappingSchema.GetEntityDescriptor(init.Type, Builder.DataOptions.ConnectionOptions.OnEntityDescriptorCreated).Columns;
+
+					return init.NewExpression.Arguments.Count == 0
+						&& init.Bindings.Count == columns.Count
+						&& columns.All(c => init.Bindings.Any(b => b is MemberAssignment && string.Equals(b.Member.Name, c.MemberName, StringComparison.Ordinal)));
+				}
+			}
+
+			// The context a row comes from, through subqueries, the optional side of an outer join and a projection of a context
+			// as it is.
+			static IBuildContext? GetRowContext(IBuildContext? context)
+			{
+				while (true)
+				{
+					switch (context)
+					{
+						case SubQueryContext subQuery and not SetOperationBuilder.SetOperationContext:
+							context = subQuery.SubQuery;
+							break;
+						case DefaultIfEmptyBuilder.DefaultIfEmptyContext defaultIfEmpty:
+							context = defaultIfEmpty.Sequence;
+							break;
+						case SelectContext { Body: ContextRefExpression bodyRef } when !ReferenceEquals(bodyRef.BuildContext, context):
+							context = bodyRef.BuildContext;
+							break;
+						default:
+							return context;
+					}
+				}
+			}
+
+			// An anonymous type names its members; a positional constructor (a record, a tuple) names its parameters after its
+			// properties or fields. A parameter that names no single one of them leaves the key whole.
+			static MemberInfo[]? GetKeyMembers(NewExpression newKey)
+			{
+				if (newKey.Members != null)
+					return newKey.Members.Select(m => m is MethodInfo getter ? getter.GetPropertyInfo() : m).ToArray();
+
+				var parameters = newKey.Constructor!.GetParameters();
+				var members    = new MemberInfo[parameters.Length];
+
+				for (var i = 0; i < parameters.Length; i++)
+				{
+					var found = newKey.Type.GetMember(parameters[i].Name!, MemberTypes.Property | MemberTypes.Field, BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase);
+
+					if (found.Length != 1)
+						return null;
+
+					members[i] = found[0];
+				}
+
+				return members;
+			}
+
+			// `matchNullKeys`: the rows of a NULL key are found too, whatever CompareNulls says (see KeyEqual).
+			public Expression MakeSubQueryExpression(Expression buildExpression, bool matchNullKeys = false)
+			{
+				// A group read as a plain sequence, `(IEnumerable<T>)g`, has no key.
+				if (buildExpression is ContextRefExpression groupRef && !GetInterfaceGroupingType().IsSameOrParentOf(groupRef.Type))
+					buildExpression = groupRef.WithType(GetInterfaceGroupingType());
+
+				var groupKey = ExpressionHelper.PropertyOrField(buildExpression, "Key");
+				var rowKey   = _key.Lambda.Body;
+				var keyEqual = matchNullKeys ? KeyEqual(groupKey, rowKey) : ExpressionBuilder.Equal(MappingSchema, groupKey, rowKey);
+
+				// Every row is in the one group of a constant key. The key read as a column would be a query without an aggregate.
+				if (matchNullKeys && IsKeyedByConstant)
+					keyEqual = ExpressionInstances.True;
+
+				var filter = Expression.Lambda(keyEqual, _key.Lambda.Parameters[0]);
+				var expr   = TypeHelper.MakeMethodCall(Methods.Enumerable.Where, _sequenceExpr, filter);
 
 				// do not repeat simple projection
 				if (Element.Body != Element.Lambda.Parameters[0])
