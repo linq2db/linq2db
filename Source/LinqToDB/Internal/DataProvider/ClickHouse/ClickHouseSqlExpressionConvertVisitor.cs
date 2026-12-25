@@ -33,6 +33,16 @@ namespace LinqToDB.Internal.DataProvider.ClickHouse
 			return Factory.Function(longType, "intDiv", value, Factory.Value(longType, divisor));
 		}
 
+		/// <summary>
+		/// A decimal quotient has the scale of its dividend here, so the remainder keeps the scale a decimal literal is
+		/// written with. Computed over integers, it is exact: a remainder over a decimal goes through <c>Float64</c> (the
+		/// <c>%</c> case of <see cref="ConvertSqlBinaryExpression"/>), and its conversion back to a decimal is not.
+		/// </summary>
+		internal override int? GetDecimalRemainderScale(DbDataType decimalType)
+		{
+			return decimalType.Scale ?? ClickHouseMappingSchema.DEFAULT_DECIMAL_SCALE;
+		}
+
 		/// <inheritdoc />
 		public override bool CanLowerIntervalDifference => true;
 
