@@ -216,6 +216,8 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			_isColumnsOptimized = false;
 			_correcting         = null;
 			_currentSetOperator = null;
+			_inSubquery         = null;
+			_removeWeakJoins    = false;
 			_loopQuery          = null;
 			_columnsParent      = null;
 			_loopSources        = null;
@@ -224,6 +226,15 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 
 			_hasAncestorReferences = false;
 			_pendingReplacements.Clear();
+
+#if BUGCHECK
+			FirstIterationPassesReached  = 0;
+			LaterIterationPassesReached  = 0;
+			FirstIterationPassesExecuted = 0;
+			LaterIterationPassesExecuted = 0;
+			CorrectionWalks              = 0;
+			ScopedCorrectionWalks        = 0;
+#endif
 
 			_columnNestingCorrector.Cleanup();
 			_orderByOptimizer.Cleanup();
@@ -5266,6 +5277,9 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 				_sqlProviderFlags  = default!;
 				_multiplier        = 1;
 				_testMode          = TestMode.None;
+
+				_notAllowedScope           = false;
+				_isSubqueryInsideCondition = false;
 
 				_foundCount = 0;
 
