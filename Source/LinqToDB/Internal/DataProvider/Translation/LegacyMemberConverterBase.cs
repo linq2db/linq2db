@@ -247,7 +247,6 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			Expression? functionArg1     = null;
 			Expression? functionArg2     = null;
 			Expression? functionArg3     = null;
-			Expression? customFunction   = null;
 			int         functionArgCount = 0;
 			bool        isKeepFirst      = false;
 			bool        sawOver          = false;
@@ -437,12 +436,9 @@ namespace LinqToDB.Internal.DataProvider.Translation
 				// Only process methods from AnalyticFunctions interface hierarchy
 				if (declaringType?.DeclaringType != typeof(AnalyticFunctions) && declaringType != typeof(AnalyticFunctions))
 				{
-					// What .Over() is called on is a user-defined [Sql.Extension] function.
-					if (sawOver && frameSeen && functionName == null)
-					{
-						customFunction = mc;
-						break;
-					}
+					// Only Sql.Window renders a frame, and it has no counterpart for a user-defined function.
+					if (sawOver && frameSeen)
+						return new SqlErrorExpression(toValueCall, ErrorHelper.Error_WindowFunction_CustomFunction, toValueCall.Type);
 
 					// Not part of analytic function chain — abort
 					return null;
@@ -511,7 +507,7 @@ namespace LinqToDB.Internal.DataProvider.Translation
 				}
 			}
 
-			if (functionName == null && customFunction == null)
+			if (functionName == null)
 				return null;
 
 			// Without an explicit .Over() the chain is a plain aggregate (e.g. Sql.Ext.Sum(x).ToValue() -> SUM(x)),
@@ -523,7 +519,7 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			var orderBy     = orderByList.ToArray();
 
 			// If KEEP was detected, use KEEP-aware builder
-			if (keepOrderByList != null && functionName != null && functionArg1 != null)
+			if (keepOrderByList != null && functionArg1 != null)
 			{
 				var keepOrderBy = keepOrderByList.ToArray();
 				// KEEP returns here, so run the same return-type reconciliation the main switch path uses below.
@@ -536,7 +532,7 @@ namespace LinqToDB.Internal.DataProvider.Translation
 				// A frame needs a start boundary, and the new pipeline frames only aggregate and value functions
 				// (ranking / LEAD / LAG cannot carry a frame) — otherwise fall back to the legacy pipeline.
 				if (frameStartMember == null
-					|| customFunction == null && functionName is not (
+					|| functionName is not (
 						nameof(AnalyticFunctions.Sum)        or nameof(AnalyticFunctions.Average)    or nameof(AnalyticFunctions.Min) or
 						nameof(AnalyticFunctions.Max)        or nameof(AnalyticFunctions.Count)      or nameof(AnalyticFunctions.LongCount)  or
 						nameof(AnalyticFunctions.FirstValue) or
@@ -612,8 +608,6 @@ namespace LinqToDB.Internal.DataProvider.Translation
 				// form (no .Over()) bails above via !sawOver and stays on the legacy pipeline.
 				nameof(AnalyticFunctions.PercentileCont) when functionArg1 != null && withinGroupOrderByList is { Count: > 0 } => WindowFunctionHelpers.BuildPercentileContWindowed(functionArg1, withinGroupOrderByList.ToArray(), partitionBy),
 				nameof(AnalyticFunctions.PercentileDisc) when functionArg1 != null && withinGroupOrderByList is { Count: > 0 } => WindowFunctionHelpers.BuildPercentileDiscWindowed(functionArg1, withinGroupOrderByList.ToArray(), partitionBy),
-
-				null when customFunction != null && frame != null => WindowFunctionHelpers.BuildCustomFunction(customFunction, toValueCall.Type, partitionBy, orderBy, frame.Value),
 
 				_ => null, // Unsupported function — fall through to old pipeline
 			};

@@ -874,8 +874,7 @@ namespace LinqToDB.Internal.Expressions
 			return Expression.Call(method, Expression.Constant(Sql.Window), argument, lambda);
 		}
 
-		// Server-side only functions the legacy Sql.Ext chains are converted to when Sql.Window has no counterpart:
-		// Sum / Average / Min / Max over a type without an overload, and a user-defined function.
+		// What the legacy Sql.Ext chains are converted to over a type for which Sql.Window has no overload.
 		[ServerSideOnly]
 		internal static TResult Sum<T, TResult>(Sql.IWindowFunction window, T argument, Func<WindowFunctionBuilder.IAggregateFinal, WindowFunctionBuilder.IDefinedFunction> func)
 			=> throw new ServerSideOnlyException(nameof(Sum));
@@ -892,15 +891,10 @@ namespace LinqToDB.Internal.Expressions
 		internal static TResult Max<T, TResult>(Sql.IWindowFunction window, T argument, Func<WindowFunctionBuilder.IAggregateFinal, WindowFunctionBuilder.IDefinedFunction> func)
 			=> throw new ServerSideOnlyException(nameof(Max));
 
-		[ServerSideOnly]
-		internal static TResult CustomFunction<T, TResult>(Sql.IWindowFunction window, T function, Func<WindowFunctionBuilder.IAggregateFinal, WindowFunctionBuilder.IDefinedFunction> func)
-			=> throw new ServerSideOnlyException(nameof(CustomFunction));
-
-		static readonly MethodInfo _genericSumMethodInfo     = MemberHelper.MethodOf(() => Sum           <int, int>(Sql.Window, 0, f => f.OrderBy(1))).GetGenericMethodDefinition();
-		static readonly MethodInfo _genericAverageMethodInfo = MemberHelper.MethodOf(() => Average       <int, int>(Sql.Window, 0, f => f.OrderBy(1))).GetGenericMethodDefinition();
-		static readonly MethodInfo _genericMinMethodInfo     = MemberHelper.MethodOf(() => Min           <int, int>(Sql.Window, 0, f => f.OrderBy(1))).GetGenericMethodDefinition();
-		static readonly MethodInfo _genericMaxMethodInfo     = MemberHelper.MethodOf(() => Max           <int, int>(Sql.Window, 0, f => f.OrderBy(1))).GetGenericMethodDefinition();
-		static readonly MethodInfo _customFunctionMethodInfo = MemberHelper.MethodOf(() => CustomFunction<int, int>(Sql.Window, 0, f => f.OrderBy(1))).GetGenericMethodDefinition();
+		static readonly MethodInfo _genericSumMethodInfo     = MemberHelper.MethodOf(() => Sum    <int, int>(Sql.Window, 0, f => f.OrderBy(1))).GetGenericMethodDefinition();
+		static readonly MethodInfo _genericAverageMethodInfo = MemberHelper.MethodOf(() => Average<int, int>(Sql.Window, 0, f => f.OrderBy(1))).GetGenericMethodDefinition();
+		static readonly MethodInfo _genericMinMethodInfo     = MemberHelper.MethodOf(() => Min    <int, int>(Sql.Window, 0, f => f.OrderBy(1))).GetGenericMethodDefinition();
+		static readonly MethodInfo _genericMaxMethodInfo     = MemberHelper.MethodOf(() => Max    <int, int>(Sql.Window, 0, f => f.OrderBy(1))).GetGenericMethodDefinition();
 
 		internal static Expression? BuildGenericAggregate(string? functionName, Expression argument, Type resultType, Expression[] partitionBy, (Expression expr, bool descending, Sql.NullsPosition nulls)[] orderBy, Sql.AggregateModifier modifier, WindowFrameSpec? frame)
 		{
@@ -921,13 +915,6 @@ namespace LinqToDB.Internal.Expressions
 				: BuildAggregateUseWindowLambda(typeof(WindowFunctionBuilder.IAggregateFinal), BuildWindowDefinition(partitionBy, orderBy), modifier);
 
 			return Expression.Call(genericMethod.MakeGenericMethod(argument.Type, resultType), Expression.Constant(Sql.Window), argument, lambda);
-		}
-
-		internal static Expression BuildCustomFunction(Expression function, Type resultType, Expression[] partitionBy, (Expression expr, bool descending, Sql.NullsPosition nulls)[] orderBy, WindowFrameSpec frame)
-		{
-			var lambda = BuildInlineFrameLambda(typeof(WindowFunctionBuilder.IAggregateFinal), partitionBy, orderBy, Sql.AggregateModifier.None, Sql.Nulls.None, frame);
-
-			return Expression.Call(_customFunctionMethodInfo.MakeGenericMethod(function.Type, resultType), Expression.Constant(Sql.Window), function, lambda);
 		}
 
 		static Expression BuildGenericValueWithFrame(MethodInfo genericMethod, Expression argument, Type builderType, Sql.Nulls nullTreatment, Expression[] partitionBy, (Expression expr, bool descending, Sql.NullsPosition nulls)[] orderBy, WindowFrameSpec frame)
