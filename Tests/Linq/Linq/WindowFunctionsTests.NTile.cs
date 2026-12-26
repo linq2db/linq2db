@@ -1,9 +1,12 @@
+using System.Collections.Generic;
 using System.Linq;
 
 using LinqToDB;
 using LinqToDB.Internal.Common;
 
 using NUnit.Framework;
+
+using Shouldly;
 
 namespace Tests.Linq
 {
@@ -106,5 +109,110 @@ namespace Tests.Linq
 				_ = query.ToList();
 		}
 
+		[Test, QueryCacheTest]
+		[ThrowsForProvider(typeof(LinqToDBException), ProviderName.Firebird3, ErrorMessage = ErrorHelper.Error_WindowFunction_NTile)]
+		public void NTileWithVariable([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			// The second value runs on the cached query.
+			foreach (var buckets in new[] { 2, 4 })
+			{
+				var query = table
+					.Select(x => new
+					{
+						x.Id,
+						Bucket = Sql.Window.NTile(buckets, f => f.OrderBy(x.Id)),
+					});
+
+				var cacheMissCount = query.GetCacheMissCount();
+
+				var actual = query
+					.ToList()
+					.OrderBy(r => r.Id)
+					.Select(r => r.Bucket);
+
+				actual.ShouldBe(ExpectedBuckets(data.Length, buckets));
+
+				if (buckets > 2)
+				{
+					query
+						.GetCacheMissCount()
+						.ShouldBe(cacheMissCount);
+				}
+			}
+		}
+
+		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), ProviderName.Firebird3, ErrorMessage = ErrorHelper.Error_WindowFunction_NTile)]
+		public void NTileWithConstantExpression([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			// An expression when it is translated, a literal by the time the SQL is written.
+			var query = table
+				.Select(x => new
+				{
+					x.Id,
+					Bucket = Sql.Window.NTile(Sql.AsSql(2) + 1, f => f.OrderBy(x.Id)),
+				});
+
+			var actual = query
+				.ToList()
+				.OrderBy(r => r.Id)
+				.Select(r => r.Bucket);
+
+			actual.ShouldBe(ExpectedBuckets(data.Length, 3));
+		}
+
+		// Firebird refuses a column, DuckDB is the control that accepts one. Other servers differ, this test does not cover them.
+		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllFirebird4Plus, ErrorMessage = ErrorHelper.Error_WindowFunction_NTileArgument)]
+		public void NTileWithColumn([IncludeDataSources(true, TestProvName.AllFirebird4Plus, TestProvName.AllDuckDB)] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var query = table
+				.Select(x => new
+				{
+					x.Id,
+					x.CategoryId,
+					Bucket = Sql.Window.NTile(
+						x.CategoryId,
+						f => f
+							.PartitionBy(x.CategoryId)
+							.OrderBy(x.Id)),
+				});
+
+			var rows = query.ToList();
+
+			rows.Count.ShouldBe(data.Length);
+
+			foreach (var category in rows.GroupBy(r => r.CategoryId))
+			{
+				var actual = category
+					.OrderBy(r => r.Id)
+					.Select(r => r.Bucket);
+
+				actual.ShouldBe(ExpectedBuckets(category.Count(), category.Key));
+			}
+		}
+
+		// NTILE fills the buckets in order, the first (rows % buckets) of them get one row more.
+		static IEnumerable<long> ExpectedBuckets(int rows, int buckets)
+		{
+			return Enumerable
+				.Range(0, buckets)
+				.SelectMany(i => Enumerable.Repeat(i + 1L, rows / buckets + (i < rows % buckets ? 1 : 0)));
+		}
 	}
 }

@@ -438,6 +438,15 @@ namespace LinqToDB.Internal.DataProvider.Informix.Translation
 			// silently returning a population value.
 			public override Expression? TranslateVariance(ITranslationContext translationContext, MethodCallExpression methodCall, TranslationFlags translationFlags)
 				=> translationContext.CreateErrorExpression(methodCall, LinqToDB.Internal.Common.ErrorHelper.Error_WindowFunction_Variance, methodCall.Type);
+
+			// The argument of NTILE must be a literal, a parameter hangs the server.
+			public override Expression? TranslateNTile(ITranslationContext translationContext, MethodCallExpression methodCall, TranslationFlags translationFlags)
+			{
+				var dbDataType = translationContext.ExpressionFactory.GetDbDataType(methodCall.Type);
+
+				return TranslateWindowFunction(translationContext, methodCall, 1, 2, dbDataType, "NTILE",
+					adjustArguments: static (arguments, _) => arguments[0] = new SqlFunctionArgument(QueryHelper.MarkAsNonQueryParameters(arguments[0].Expression), arguments[0].Modifier));
+			}
 		}
 
 		protected override IMemberTranslator? CreateWindowFunctionsMemberTranslator()
