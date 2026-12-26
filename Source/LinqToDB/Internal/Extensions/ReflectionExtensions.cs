@@ -1046,6 +1046,19 @@ namespace LinqToDB.Internal.Extensions
 		{ typeof(short),   new HashSet<Type> { typeof(byte)                                                                                                                                      } },
 		};
 
+		// The implicit numeric conversions of C# without char, which is text in a database, and without float for a
+		// 32 or 64 bit integer, which loses digits.
+		internal static bool IsWidenedTo(this Type fromType, Type toType)
+		{
+			if (fromType == typeof(char))
+				return false;
+
+			if (toType == typeof(float) && (fromType == typeof(int) || fromType == typeof(uint) || fromType == typeof(long) || fromType == typeof(ulong)))
+				return false;
+
+			return _castDic.TryGetValue(toType, out var types) && types.Contains(fromType);
+		}
+
 		public static bool CanConvertTo(this Type fromType, Type toType)
 		{
 			if (fromType == toType)

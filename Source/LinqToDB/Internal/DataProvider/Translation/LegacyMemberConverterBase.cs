@@ -341,6 +341,33 @@ namespace LinqToDB.Internal.DataProvider.Translation
 				current   = receiver;
 			}
 
+			// A chain with a user-defined function or clause stays on the legacy pipeline. Only Sql.Window renders a frame,
+			// so with a frame the chain is refused.
+			SqlErrorExpression? LeaveCustomChain()
+				=> HasFrame(toValueCall.Object) ? new SqlErrorExpression(toValueCall, ErrorHelper.Error_WindowFunction_CustomFunction, toValueCall.Type) : null;
+
+			// The loop above stops at a user-defined member, so a frame below that member is not in frameSeen.
+			static bool HasFrame(Expression? expression)
+			{
+				while (expression != null)
+				{
+					// Every frame starts with one of the two properties of this interface, Rows or Range.
+					if (expression is MemberExpression { Member.DeclaringType: var declaringType } && FrameInterface(declaringType) == typeof(AnalyticFunctions.IOrderedReadyToWindowing<>))
+						return true;
+
+					expression = expression switch
+					{
+						MemberExpression     member                             => member.Expression,
+						// An inner ToValue is an argument with a chain of its own.
+						MethodCallExpression call when !IsAnalyticToValue(call) => call.Object ?? (call.Arguments.Count > 0 ? call.Arguments[0] : null),
+						UnaryExpression      unary                              => unary.Operand,
+						_                                                       => null,
+					};
+				}
+
+				return false;
+			}
+
 			while (current != null)
 			{
 				// Ordered-set WITHIN GROUP is a property (not a method), so it breaks the method-chain walk. The OrderBy
@@ -420,6 +447,10 @@ namespace LinqToDB.Internal.DataProvider.Translation
 						while (capturedArg is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } conv && conv.Type == typeof(object))
 							capturedArg = conv.Operand;
 
+						// T of the function is object, so it can return NULL. A non-nullable argument type would turn it into 0.
+						if (toValueCall.Type == typeof(object) && pType == typeof(object) && capturedArg.Type.IsValueType)
+							capturedArg = Expression.Convert(capturedArg, capturedArg.Type.MakeNullable());
+
 						switch (functionArgCount)
 						{
 							case 0: functionArg1 = capturedArg; break;
@@ -435,10 +466,7 @@ namespace LinqToDB.Internal.DataProvider.Translation
 
 				// Only process methods from AnalyticFunctions interface hierarchy
 				if (declaringType?.DeclaringType != typeof(AnalyticFunctions) && declaringType != typeof(AnalyticFunctions))
-				{
-					// Not part of analytic function chain — abort
-					return null;
-				}
+					return LeaveCustomChain();
 
 				switch (methodName)
 				{
@@ -496,15 +524,14 @@ namespace LinqToDB.Internal.DataProvider.Translation
 					}
 
 					default:
-						// An unrecognized analytic chain method (ROWS/RANGE/GROUPS frame, NULLS positioning, etc.)
-						// can't be represented by this conversion. Bail so the call falls back to the legacy Sql.Ext
-						// pipeline (which renders those clauses) instead of silently dropping them.
+						// A chain method that this conversion does not know. Leave the chain to the legacy Sql.Ext pipeline
+						// instead of silently dropping the clause.
 						return null;
 				}
 			}
 
 			if (functionName == null)
-				return null;
+				return LeaveCustomChain();
 
 			// Without an explicit .Over() the chain is a plain aggregate (e.g. Sql.Ext.Sum(x).ToValue() -> SUM(x)),
 			// not a window function. Leave those on the legacy pipeline so they don't get an erroneous OVER () clause.
@@ -514,12 +541,16 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			var partitionBy = partitionByList.ToArray();
 			var orderBy     = orderByList.ToArray();
 
+			// The chain returns object, so the sum does not have to fit the type of the argument.
+			if (functionName is nameof(AnalyticFunctions.Sum) && functionArg1 != null && toValueCall.Type == typeof(object))
+				functionArg1 = WindowFunctionHelpers.WidenNumber(functionArg1);
+
 			// If KEEP was detected, use KEEP-aware builder
 			if (keepOrderByList != null && functionArg1 != null)
 			{
 				var keepOrderBy = keepOrderByList.ToArray();
 				// KEEP returns here, so run the same return-type reconciliation the main switch path uses below.
-				return ReconcileConvertedType(WindowFunctionHelpers.BuildAggregateWithKeep(functionName, functionArg1, isKeepFirst, partitionBy, keepOrderBy), toValueCall.Type);
+				return ReconcileConvertedType(WindowFunctionHelpers.BuildAggregateWithKeep(functionName, functionArg1, functionModifier, isKeepFirst, partitionBy, keepOrderBy), toValueCall.Type);
 			}
 
 			WindowFunctionHelpers.WindowFrameSpec? frame = null;
@@ -555,7 +586,7 @@ namespace LinqToDB.Internal.DataProvider.Translation
 				nameof(AnalyticFunctions.DenseRank)   => WindowFunctionHelpers.BuildDenseRank(partitionBy, orderBy),
 				nameof(AnalyticFunctions.PercentRank) => WindowFunctionHelpers.BuildPercentRank(partitionBy, orderBy),
 				nameof(AnalyticFunctions.CumeDist)    => WindowFunctionHelpers.BuildCumeDist(partitionBy, orderBy),
-				nameof(AnalyticFunctions.NTile)       => functionArg1 != null ? WindowFunctionHelpers.BuildNTile(functionArg1, partitionBy, orderBy) : null,
+				nameof(AnalyticFunctions.NTile)       => functionArg1 != null ? WindowFunctionHelpers.BuildNTile(functionArg1, toValueCall.Type, partitionBy, orderBy) : null,
 
 				nameof(AnalyticFunctions.Sum)     when functionArg1 != null => WindowFunctionHelpers.BuildSum(functionArg1, partitionBy, orderBy, functionModifier, frame),
 				nameof(AnalyticFunctions.Average) when functionArg1 != null => WindowFunctionHelpers.BuildAverage(functionArg1, partitionBy, orderBy, functionModifier, frame),
@@ -608,7 +639,11 @@ namespace LinqToDB.Internal.DataProvider.Translation
 				_ => null, // Unsupported function — fall through to old pipeline
 			};
 
-			// The Sql.Window.* functions have fixed CLR return types (e.g. RowNumber/Rank -> long, NTile -> int,
+			// The legacy pipeline does not render a frame.
+			if (converted == null && frameSeen)
+				return new SqlErrorExpression(toValueCall, ErrorHelper.Error_WindowFunction_FrameArgumentType, toValueCall.Type);
+
+			// The Sql.Window.* functions have fixed CLR return types (e.g. RowNumber/Rank/NTile -> long,
 			// the statistical aggregates -> double?) that can differ from the legacy chain's ToValue() type
 			// parameter (TR). Reconcile so the rewritten node slots into the original expression without a type clash.
 			return ReconcileConvertedType(converted, toValueCall.Type);

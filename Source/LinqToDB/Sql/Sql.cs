@@ -226,10 +226,17 @@ namespace LinqToDB
 				if (newExpr == expr)
 				{
 					builder.ResultExpression = builder.GetExpression(0);
+					builder.IsConvertible    = builder.ResultExpression != null;
 					return;
 				}
 
-				var sqlExpr = builder.ConvertExpressionToSql(newExpr)!;
+				var sqlExpr = builder.ConvertExpressionToSql(newExpr);
+				if (sqlExpr == null)
+				{
+					builder.IsConvertible = false;
+					return;
+				}
+
 				sqlExpr = sqlExpr.Convert(static (v, e) =>
 				{
 					return e switch
