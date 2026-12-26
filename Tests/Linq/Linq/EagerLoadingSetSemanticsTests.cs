@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Text.RegularExpressions;
 
 using LinqToDB;
 using LinqToDB.Internal.Common;
@@ -816,6 +817,233 @@ namespace Tests.Linq
 				.ShouldBe(count);
 		}
 
+		// A member of a value of a DISTINCT row whose source is a set operation is computed over the value's column too:
+		// in a projection and a filter, over a computed value of the branches, and over an entity row.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		public void DistinctOverSetOperationValueMemberComputedOverItsColumn([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var concat = db.Person
+				.Select(p => new { S = p.LastName })
+				.Concat(db.Person.Select(p => new { S = p.FirstName }))
+				.Distinct()
+				.Select(x => x.S.Length);
+
+			AssertQuery(concat);
+			DistinctColumnCounts(concat)
+				.ShouldBe([1]);
+
+			var union = db.Person
+				.Select(p => new { S = p.LastName + "x" })
+				.Union(db.Person.Select(p => new { S = p.FirstName + "y" }))
+				.Distinct()
+				.Where(x => x.S.Length > 4);
+
+			AssertQuery(union);
+			DistinctColumnCounts(union)
+				.ShouldBe([1]);
+
+			var entities = db.Person
+				.Concat(db.Person)
+				.Distinct()
+				.Select(p => new { p.ID, L = p.LastName.Length });
+
+			AssertQuery(entities);
+			DistinctColumnCounts(entities)
+				.ShouldBe(DistinctColumnCounts(db.Person.Concat(db.Person).Distinct()));
+		}
+
+		// The same keeps the rows the DISTINCT keeps where the database compares two values as equal that the member
+		// tells apart (trailing spaces on SQL Server).
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		public void DistinctOverSetOperationValueMemberKeepsTheDistinctRows([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(new[]
+			{
+				new PaddedValue { Id = 1, Value = "a"  },
+				new PaddedValue { Id = 2, Value = "a " },
+			});
+
+			var rows = table
+				.Where(r => r.Id == 1)
+				.Select(r => new { r.Value })
+				.Concat(table
+					.Where(r => r.Id == 2)
+					.Select(r => new { r.Value }))
+				.Distinct();
+
+			var count = rows.ToList().Count;
+
+			rows
+				.Select(x => x.Value.Length)
+				.ToList()
+				.Count
+				.ShouldBe(count);
+		}
+
+		// A member of a value of a DISTINCT row over a set operation keys a collection: the key is the member, computed
+		// above the DISTINCT, and the DISTINCT lists the value alone.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		public void DistinctOverSetOperationValueMemberKeysCollection([DataSources] string context, [ValueSource(nameof(Strategies))] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			var query = db.Person
+				.Select(p => new { S = p.LastName })
+				.Concat(db.Person.Select(p => new { S = p.FirstName }))
+				.Distinct()
+				.Select(x => new
+				{
+					x.S,
+					Kids = db.Child
+						.Where(c => c.ParentID == x.S.Length)
+						.Select(c => c.ChildID)
+						.OrderBy(i => i)
+						.ToList(),
+				});
+
+			AssertQuery(query);
+			DistinctColumnCounts(query)
+				.ShouldBe([1]);
+		}
+
+		// A value of a DISTINCT row over a set operation keys a collection beside a value of a nested object: each is read
+		// from its one column, which the main query reads too, and the DISTINCT is not wrapped to list them twice.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		public void DistinctOverSetOperationValuesKeyCollection([DataSources] string context, [ValueSource(nameof(Strategies))] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			var first =
+				from p in db.Parent
+				from v in db.Child.Where(k => k.ParentID == p.ParentID).Select(k => new { W = k.ChildID % 2 })
+				select new { p.ParentID, V = v };
+
+			var second =
+				from p in db.Parent
+				from v in db.Child.Where(k => k.ParentID == p.ParentID).Select(k => new { W = k.ChildID % 3 })
+				select new { p.ParentID, V = v };
+
+			var query = first
+				.Concat(second)
+				.Distinct()
+				.Select(x => new
+				{
+					x.ParentID,
+					x.V.W,
+					Kids = db.Child
+						.Where(k => k.ParentID == x.ParentID && k.ChildID % 5 == x.V.W)
+						.Select(k => k.ChildID)
+						.OrderBy(i => i)
+						.ToList(),
+				});
+
+			AssertQuery(query);
+
+			// The main query reads the rows as the query without the collection reads them.
+			if (strategy != EagerLoadingStrategy.CteUnion)
+			{
+				var rows = first
+					.Concat(second)
+					.Distinct()
+					.Select(x => new { x.ParentID, x.V.W });
+
+				Regex.Matches(query.ToSqlQuery().Sql, "SELECT")
+					.Count
+					.ShouldBe(Regex.Matches(rows.ToSqlQuery().Sql, "SELECT").Count);
+			}
+		}
+
+		// A detail query that reads a member of a computed value of its DISTINCT parent row (the Length of a computed
+		// string), in its projection and in its filter.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		public void DistinctComputedValueMemberInDetailQuery([DataSources] string context, [ValueSource(nameof(Strategies))] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			var rows = db.Parent
+				.Select(p => new { p.ParentID, S = "p" + p.ParentID })
+				.Distinct();
+
+			var projected = rows
+				.Select(x => new
+				{
+					x.ParentID,
+					Kids = db.Child
+						.Where(c => c.ParentID == x.ParentID)
+						.Select(c => c.ChildID + x.S.Length)
+						.OrderBy(i => i)
+						.ToList(),
+				});
+
+			AssertQuery(projected);
+
+			var filtered = rows
+				.Select(x => new
+				{
+					x.ParentID,
+					Kids = db.Child
+						.Where(c => c.ParentID == x.ParentID && c.ChildID > x.S.Length)
+						.Select(c => c.ChildID)
+						.OrderBy(i => i)
+						.ToList(),
+				});
+
+			AssertQuery(filtered);
+		}
+
+		// The same for a member of a plain value: the detail query's ordering is computed over the parent's column, not
+		// over the field the value comes from below the DISTINCT.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		public void DistinctPlainValueMemberInDetailQuery([DataSources] string context, [ValueSource(nameof(Strategies))] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			var query = db.Person
+				.Select(p => new { p.ID, p.LastName })
+				.Distinct()
+				.Select(x => new
+				{
+					x.ID,
+					Kids = db.Child
+						.Where(c => c.ParentID == x.ID)
+						.Select(c => c.ChildID + x.LastName.Length)
+						.OrderBy(i => i)
+						.ToList(),
+				});
+
+			AssertQuery(query);
+		}
+
+		// KeyedQuery reads the keys with the parent rows and passes them to the detail query: a key that is a member of a
+		// computed DISTINCT value does not make the detail query run the DISTINCT again.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		public void DistinctComputedValueMemberKeysKeyedDetailQuery([DataSources(TestProvName.AllClickHouse)] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.KeyedQuery));
+
+			var query = db.Parent
+				.Select(p => new { p.ParentID, S = "p" + p.ParentID })
+				.Distinct()
+				.Select(x => new
+				{
+					x.ParentID,
+					Kids = db.Child
+						.Where(c => c.ParentID == x.ParentID && c.ChildID > x.S.Length)
+						.Select(c => c.ChildID)
+						.OrderBy(i => i)
+						.ToList(),
+				});
+
+			AssertQuery(query);
+
+			Regex.Matches(GetCurrentBaselines(), "DISTINCT")
+				.Count
+				.ShouldBe(1);
+		}
+
 		// A window-function value of a DISTINCT row that keys a collection is listed once: the key reads the value's
 		// column.
 		// Window functions: the providers outside WithWindowFunctions, SQLite and DuckDB have none (MySQL 5.7 refuses the
@@ -892,6 +1120,31 @@ namespace Tests.Linq
 
 			result
 				.ShouldAllBe(x => x.Child.Parent != null && x.Child.Parent.ParentID == x.Child.ParentID);
+		}
+
+		// A Distinct() call lists its row when it is built, so a load added after it would not reach the row. LoadWith over
+		// a member of that row is refused, as it is without a DISTINCT boundary, rather than leaving the association
+		// unloaded: for an association, a collection and a ThenLoad.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		public void DistinctThenLoadWithOverMemberIsRefused([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var rows = db.Child
+				.Select(c => new { Child = c, K = c.ChildID % 2 })
+				.Distinct();
+
+			Assert.That(
+				() => rows.LoadWith(x => x.Child.Parent).ToList(),
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains("is not an association"));
+
+			Assert.That(
+				() => rows.LoadWith(x => x.Child.GrandChildren).ToList(),
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains("is not an association"));
+
+			Assert.That(
+				() => rows.LoadWith(x => x.Child.Parent).ThenLoad(p => p!.Children).ToList(),
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains("is not an association"));
 		}
 
 		// A value computed only from values the DISTINCT list holds as they are - the not-null test of a listed entity,
