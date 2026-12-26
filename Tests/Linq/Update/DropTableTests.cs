@@ -172,6 +172,49 @@ namespace Tests.xUpdate
 		}
 
 		[Test]
+		public void DropTable_Fail_OnExecution([DataSources] string context, [Values] bool throwIfNotExists)
+		{
+			using var db = GetDataContext(context, interceptor: new FailingCommandInterceptor());
+
+			Assert.That(
+				() => db.DropTable<Table>(throwExceptionIfNotExists: throwIfNotExists),
+				Throws.Exception.With.Message.Contains(FailingCommandInterceptor.Message));
+		}
+
+		[Test]
+		public async Task DropTableAsync_Fail_OnExecution([DataSources] string context, [Values] bool throwIfNotExists)
+		{
+			await using var db = GetDataContext(context, interceptor: new FailingCommandInterceptor());
+
+			await Assert.ThatAsync(
+				() => db.DropTableAsync<Table>(throwExceptionIfNotExists: throwIfNotExists),
+				Throws.Exception.With.Message.Contains(FailingCommandInterceptor.Message));
+		}
+
+		[Test]
+		[NoBaselines("With a cancelled token, whether the SQL is captured depends on the driver and its connection pool")]
+		public async Task DropTableAsync_Canceled([DataSources] string context, [Values] bool throwIfNotExists)
+		{
+			await using var db = GetDataContext(context);
+
+			await Assert.ThatAsync(async () =>
+			{
+				try
+				{
+					await db.DropTableAsync<Table>(throwExceptionIfNotExists: throwIfNotExists, token: new CancellationToken(canceled: true));
+				}
+				catch (Exception ex) when (ex.Message.Contains("ORA-01013") && context.IsAnyOf(TestProvName.AllOracleManaged))
+				{
+					// the managed Oracle driver reports cancellation with its own exception
+					throw new OperationCanceledException(ex.Message, ex);
+				}
+			}, Throws.InstanceOf<OperationCanceledException>());
+
+			// the cancelled token leaves a pending server-side cancel on a Firebird attachment (#6012)
+			TestUtils.DiscardFirebirdConnection(db);
+		}
+
+		[Test]
 		public void DropTable_IfExists_IdentifierWithApostrophe(
 			[IncludeDataSources(true, TestProvName.AllDB2, TestProvName.AllSapHana, TestProvName.AllOracle, TestProvName.AllFirebird)] string context)
 		{
