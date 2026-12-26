@@ -7,7 +7,6 @@ using System.Linq.Expressions;
 using LinqToDB;
 using LinqToDB.Internal.Common;
 using LinqToDB.Internal.DataProvider.Translation;
-using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Linq.Translation;
 using LinqToDB.SqlQuery;
@@ -428,13 +427,14 @@ namespace LinqToDB.Internal.DataProvider.MySql.Translation
 
 		protected class MySqlMathMemberTranslator : MathMemberTranslatorBase
 		{
-			// ROUND() on an approximate value rounds a midpoint to even.
+			// ROUND() on an approximate value follows the C library, which usually rounds a midpoint to even. On a DECIMAL it is
+			// exact and rounds away from zero.
 			protected override ISqlExpression? TranslateRoundAwayFromZero(ITranslationContext translationContext, MethodCallExpression methodCall, ISqlExpression value, ISqlExpression? precision)
 			{
 				var factory = translationContext.ExpressionFactory;
 				var type    = factory.GetDbDataType(value);
 
-				if (type.SystemType.UnwrapNullableType() == typeof(decimal))
+				if (!IsFloatingPoint(type))
 					return base.TranslateRoundAwayFromZero(translationContext, methodCall, value, precision);
 
 				return RoundAwayFromZeroByMagnitude(factory, value, precision, factory.Value(type, 10.0));

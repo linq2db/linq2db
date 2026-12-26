@@ -328,10 +328,11 @@ namespace LinqToDB.Internal.DataProvider.ClickHouse.Translation
 				var factory = translationContext.ExpressionFactory;
 				var type    = factory.GetDbDataType(value);
 
-				if (type.SystemType.UnwrapNullableType() == typeof(decimal))
+				if (!IsFloatingPoint(type))
 					return base.TranslateRoundAwayFromZero(translationContext, methodCall, value, precision);
 
-				return RoundAwayFromZeroByMagnitude(factory, value, precision, factory.Value(type, 10.0));
+				// the value can be a Decimal column mapped to a plain double, and CASE over a Decimal and a Float64 is a Variant
+				return RoundAwayFromZeroByMagnitude(factory, value, precision, factory.Value(type, 10.0), factory.GetDbDataType(typeof(double)));
 			}
 		}
 

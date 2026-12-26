@@ -245,7 +245,45 @@ namespace LinqToDB.Internal.DataProvider.Access.Translation
 
 			protected override ISqlExpression? TranslateRoundAwayFromZero(ITranslationContext translationContext, MethodCallExpression methodCall, ISqlExpression value, ISqlExpression? precision)
 			{
-				var factory   = translationContext.ExpressionFactory;
+				var factory = translationContext.ExpressionFactory;
+
+				var power = precision is null or SqlValue { Value: 0 }
+					? null
+					: RoundingScale(factory, factory.GetDbDataType(value), precision);
+
+				return RoundAwayFromZero(factory, value, power, power);
+			}
+
+			protected override ISqlExpression? TranslateSqlRoundAwayFromZero(ITranslationContext translationContext, MethodCallExpression methodCall, ISqlExpression value, ISqlExpression? precision)
+			{
+				if (precision is null or SqlValue { Value: 0 })
+					return TranslateRoundAwayFromZero(translationContext, methodCall, value, precision);
+
+				var factory = translationContext.ExpressionFactory;
+				var power   = RoundingScale(factory, factory.GetDbDataType(value), precision);
+
+				// 10 ^ p is a Double, which takes a Currency value off its midpoint: CCur(1.005) * 10 ^ 2 is 100.49999999999999.
+				// Times an integer it stays a Currency. That has four decimals, so its midpoints end at a precision of 3.
+				ISqlExpression IntegerScale(int digits) => factory.Value((int)Math.Pow(10, digits));
+
+				var scale = power;
+
+				if (precision is SqlValue { Value: int constant })
+				{
+					if (constant is >= 1 and <= 3)
+						scale = IntegerScale(constant);
+				}
+				else
+				{
+					for (var digits = 3; digits > 0; digits--)
+						scale = factory.Condition(factory.Equal(precision, factory.Value(digits)), IntegerScale(digits), scale);
+				}
+
+				return RoundAwayFromZero(factory, value, scale, power);
+			}
+
+			static ISqlExpression RoundAwayFromZero(ISqlExpressionFactory factory, ISqlExpression value, ISqlExpression? scale, ISqlExpression? power)
+			{
 				var valueType = factory.GetDbDataType(value);
 
 				/*
@@ -256,12 +294,8 @@ namespace LinqToDB.Internal.DataProvider.Access.Translation
 					literal 0.5 imprecisely (0.49999999999999994 < 0.5 is false). The fraction and its doubling are exact.
 				*/
 
-				ISqlExpression? power = precision is null or SqlValue { Value: 0 }
-					? null
-					: RoundingScale(factory, valueType, precision);
-
 				var magnitude = factory.Function(valueType, "Abs", value);
-				var scaled    = power == null ? magnitude : factory.Multiply(valueType, magnitude, power);
+				var scaled    = scale == null ? magnitude : factory.Multiply(valueType, magnitude, scale);
 				var floor     = factory.Function(valueType, "Int", scaled);
 				var rounded   = factory.Add(valueType, floor,
 					factory.Function(valueType, "Int", factory.Multiply(valueType, factory.Sub(valueType, scaled, floor), factory.Value(valueType, 2))));

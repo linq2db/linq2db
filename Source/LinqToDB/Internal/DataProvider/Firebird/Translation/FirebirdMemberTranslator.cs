@@ -40,6 +40,9 @@ namespace LinqToDB.Internal.DataProvider.Firebird.Translation
 
 		protected class FirebirdMathMemberTranslator : MathMemberTranslatorBase
 		{
+			// before Firebird 4 a decimal has at most 18 digits, so value * 0.5 overflows a DECIMAL(18,10) from about 9.2e7
+			protected override bool RoundsDecimalToEvenByParity => true;
+
 			// Sql.RoundToEven(double) rounds through decimal, as Math.Round does not.
 			protected override ISqlExpression? TranslateSqlRoundToEven(ITranslationContext translationContext, MethodCallExpression methodCall, ISqlExpression value, ISqlExpression? precision)
 			{

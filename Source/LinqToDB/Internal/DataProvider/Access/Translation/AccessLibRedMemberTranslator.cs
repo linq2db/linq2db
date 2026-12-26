@@ -48,6 +48,12 @@ namespace LinqToDB.Internal.DataProvider.Access.Translation
 					? factory.Function(type, "CDec", scale)
 					: scale;
 			}
+
+			// RoundingScale is exact here, so Sql.Round needs no integer scale
+			protected override ISqlExpression? TranslateSqlRoundAwayFromZero(ITranslationContext translationContext, MethodCallExpression methodCall, ISqlExpression value, ISqlExpression? precision)
+			{
+				return TranslateRoundAwayFromZero(translationContext, methodCall, value, precision);
+			}
 		}
 
 		// LibRed takes DISTINCT inside an aggregate, which Jet does not
