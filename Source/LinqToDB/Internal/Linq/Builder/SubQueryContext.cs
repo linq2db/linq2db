@@ -119,16 +119,11 @@ namespace LinqToDB.Internal.Linq.Builder
 			// below would be computed there from its operands.
 			if (IsDistinctBoundary && (flags.IsTraverse() || IsRootOfMemberChain(path, flags)))
 			{
-				// A scalar member is a value of the row, not a root: it is answered as its value (its column) below, so that
-				// whatever the caller builds over it is built over the column. An expansion of a root stops at the row: the
-				// row expands to its values and a plain value to its operand below, and a member applied to either is
-				// computed wherever the caller translates it; the whole member chain is expanded here instead.
-				if (flags.IsTraverse() || flags.IsExpand() || !MappingSchema.IsScalarType(path.Type))
-				{
-					return path;
-				}
-
-				flags = (flags & ~(ProjectFlags.Root | ProjectFlags.MemberRoot)) | ProjectFlags.SQL;
+				// A scalar member is a value of the row: a member of it (the Length of a listed string) comes back here as a
+				// whole and is computed over the value's column (below). Answered as its value, or expanded to the row's values
+				// or to the value's operand below, the member would be computed wherever the caller translates it: once more
+				// for each caller, or inside this DISTINCT.
+				return path;
 			}
 
 			// A member of a value of the DISTINCT row (the Length of a listed string, the Year of a listed date) is computed
