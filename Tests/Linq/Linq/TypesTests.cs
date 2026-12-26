@@ -1789,6 +1789,45 @@ namespace Tests.Linq
 			}
 		}
 
+		// The remainder of whole decimals is taken over integers. ClickHouse has no remainder of a Decimal by an integer, and a
+		// round trip through Float64 loses the last digits of a whole decimal with scale 10 above 2^63 / 10^10.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void RemainderOfLargeWholeDecimalIsExact([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(LargeRemainderTable.Data);
+
+			var result = tb
+				.Select(x => 987_654_321m % x.Value)
+				.Single();
+
+			result.ShouldBe(1m);
+		}
+
+		// As RemainderOfLargeWholeDecimalIsExact, over a decimal coalesce of an integer column and a whole literal.
+		[ActiveIssue(6820, Configuration = TestProvName.AllYdb, ErrorMessage = "uncompatible coalesce types",
+			Details = "the conversion of the integer to decimal inside the coalesce is dropped, and YQL refuses a coalesce of an Int32 and a Decimal - as on master.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void RemainderOfLargeWholeCoalesceIsExact([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(LargeRemainderTable.Data);
+
+			var result = tb
+				.Select(x => new
+				{
+					Sum      = ((x.Nullable ?? 10m) + 1m) % 4m,
+					Coalesce = (x.Nullable ?? 0m) % 1000m,
+				})
+				.Single();
+
+			using (Assert.EnterMultipleScope())
+			{
+				result.Sum.ShouldBe(2m);
+				result.Coalesce.ShouldBe(1m);
+			}
+		}
+
 		// Access through Microsoft's drivers rejects the BigInt column of WideningOperandTable in CREATE TABLE, and LibRed cannot
 		// store it in an MDB file. An ACCDB stores it, but Access writes no numeric cast, so the product stays a 32-bit integer
 		// and overflows - the same SQL as without the widening.
@@ -1882,6 +1921,19 @@ namespace Tests.Linq
 				new FloatOperandTable() { Id = 1, Value = 16_777_216, Single = 1f },
 				new FloatOperandTable() { Id = 2, Value = 1,          Single = 1f },
 				new FloatOperandTable() { Id = 3, Value = 1,          Single = 1f },
+			];
+		}
+
+		[Table]
+		sealed class LargeRemainderTable
+		{
+			[PrimaryKey] public int  Id       { get; set; }
+			[Column]     public int  Value    { get; set; }
+			[Column]     public int? Nullable { get; set; }
+
+			public static readonly LargeRemainderTable[] Data =
+			[
+				new LargeRemainderTable() { Id = 1, Value = 4, Nullable = 2_000_000_001 },
 			];
 		}
 

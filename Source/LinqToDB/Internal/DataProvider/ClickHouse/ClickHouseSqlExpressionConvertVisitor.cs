@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Numerics;
 
 using LinqToDB.DataProvider.ClickHouse;
 using LinqToDB.Internal.DataProvider.Translation;
@@ -294,27 +295,32 @@ namespace LinqToDB.Internal.DataProvider.ClickHouse
 
 					var leftType  = QueryHelper.GetDbDataType(left, MappingSchema);
 					var rightType = QueryHelper.GetDbDataType(right, MappingSchema);
-					var rewrite   = false;
 
-					if (IsDecimalOperand(left))
-					{
-						left    = PseudoFunctions.MakeCast(left, new DbDataType(typeof(double), DataType.Double), new SqlDataType(leftType));
-						rewrite = true;
-					}
+					var leftIsDecimal  = IsDecimalOperand(left);
+					var rightIsDecimal = IsDecimalOperand(right);
 
-					if (IsDecimalOperand(right))
-					{
-						right   = PseudoFunctions.MakeCast(right, new DbDataType(typeof(double), DataType.Double), new SqlDataType(rightType));
-						rewrite = true;
-					}
+					if (!leftIsDecimal && !rightIsDecimal)
+						break;
+
+					// A remainder the query builder typed as an integer has whole operands: Int128 holds every whole
+					// value of a Decimal128 and keeps it exact, where Float64 loses the last digits of a value with scale
+					// 10 from about 9.2e8 up. Both operands are cast then, as a Decimal beside an Int128 overflows.
+					// Otherwise the decimal operands are computed in Float64.
+					var isInteger   = type.SystemType.UnwrapNullableType().IsIntegerType;
+					var computeType = isInteger
+						? new DbDataType(typeof(BigInteger), DataType.Int128)
+						: new DbDataType(typeof(double),     DataType.Double);
+
+					if (isInteger || leftIsDecimal)
+						left  = PseudoFunctions.MakeCast(left,  computeType, new SqlDataType(leftType));
+
+					if (isInteger || rightIsDecimal)
+						right = PseudoFunctions.MakeCast(right, computeType, new SqlDataType(rightType));
 
 					// Precedence carried over from the operand being rebuilt. Left unstated it defaults to Unknown,
 					// which the renderer reads as binding loosest - bracketing this node wherever it sits, while
 					// wrapping nothing beneath it.
-					if (rewrite)
-						return PseudoFunctions.MakeCast(new SqlBinaryExpression(typeof(double), left, "%", right, element.Precedence), QueryHelper.GetDbDataType(element, MappingSchema), new SqlDataType(new DbDataType(typeof(double), DataType.Double)));
-
-					break;
+					return PseudoFunctions.MakeCast(new SqlBinaryExpression(computeType.SystemType, left, "%", right, element.Precedence), QueryHelper.GetDbDataType(element, MappingSchema), new SqlDataType(computeType));
 				}
 				case SqlBinaryExpression(var type, var left, "/", var right):
 				{
