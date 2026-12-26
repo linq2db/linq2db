@@ -210,8 +210,9 @@ namespace Tests.Linq
 		}
 
 		// An all-NULL partition answers NULL, not false: the folded value keeps NULL.
+		// An Access Yes/No column cannot hold NULL.
 		[Test]
-		public void MinMaxNullableBooleanAllNull([SupportsAnalyticFunctionsContext] string context)
+		public void MinMaxNullableBooleanAllNull([SupportsAnalyticFunctionsContext(TestProvName.AllAccessLibRed)] string context)
 		{
 			MinMaxBoolEntity[] data =
 			[
@@ -369,8 +370,9 @@ namespace Tests.Linq
 		}
 
 		// A source of a single row, found by its primary key.
+		// An Access Yes/No column cannot hold NULL.
 		[Test]
-		public void MinMaxNullableBooleanOneRow([SupportsAnalyticFunctionsContext] string context, [Values(1, 2, 3)] int id)
+		public void MinMaxNullableBooleanOneRow([SupportsAnalyticFunctionsContext(TestProvName.AllAccessLibRed)] string context, [Values(1, 2, 3)] int id)
 		{
 			MinMaxBoolOneRowEntity[] data =
 			[
@@ -445,9 +447,9 @@ namespace Tests.Linq
 				.ShouldBe([true, true, true]);
 		}
 
-		// The same join inside a CTE.
+		// The same join inside a CTE. Access has no CTE support.
 		[Test]
-		public void MinMaxBooleanLeftJoinInCte([SupportsAnalyticFunctionsContext] string context)
+		public void MinMaxBooleanLeftJoinInCte([SupportsAnalyticFunctionsContext(TestProvName.AllAccessLibRed)] string context)
 		{
 			MinMaxBoolEntity[]     data    = [new() { Id = 1, CategoryId = 1 }, new() { Id = 2, CategoryId = 1 }, new() { Id = 3, CategoryId = 1 }];
 			MinMaxBoolJoinEntity[] details = [new() { Id = 1, Flag = true, YesNo = true }, new() { Id = 2, Flag = true, YesNo = true }];
@@ -485,9 +487,9 @@ namespace Tests.Linq
 				.ShouldBe([true, true, true]);
 		}
 
-		// The CTE with the join is the second operand of a set operation.
+		// The CTE with the join is the second operand of a set operation. Access has no CTE support.
 		[Test]
-		public void MinMaxBooleanLeftJoinInSetOperation([SupportsAnalyticFunctionsContext] string context)
+		public void MinMaxBooleanLeftJoinInSetOperation([SupportsAnalyticFunctionsContext(TestProvName.AllAccessLibRed)] string context)
 		{
 			MinMaxBoolEntity[]     data    = [new() { Id = 1, CategoryId = 1 }, new() { Id = 2, CategoryId = 1 }, new() { Id = 3, CategoryId = 1 }];
 			MinMaxBoolJoinEntity[] details = [new() { Id = 1, Flag = true, YesNo = true }, new() { Id = 2, Flag = true, YesNo = true }];
@@ -531,8 +533,9 @@ namespace Tests.Linq
 		public enum SetOperand { ConcatSecond, ConcatMiddle, ConcatThird, ConcatNested, UnionSecond, UnionThird }
 
 		// The CTE with the join is a later operand of a set operation, whatever the operation and the position.
+		// Access has no CTE support.
 		[Test]
-		public void MinMaxBooleanLeftJoinInAnySetOperand([SupportsAnalyticFunctionsContext] string context, [Values] SetOperand operand)
+		public void MinMaxBooleanLeftJoinInAnySetOperand([SupportsAnalyticFunctionsContext(TestProvName.AllAccessLibRed)] string context, [Values] SetOperand operand)
 		{
 			// Category 1 has two matched rows and one without a match, category 2 has only a row without a match.
 			MinMaxBoolEntity[]     data    = [new() { Id = 1, CategoryId = 1 }, new() { Id = 2, CategoryId = 1 }, new() { Id = 3, CategoryId = 1 }, new() { Id = 4, CategoryId = 2 }];
@@ -603,8 +606,9 @@ namespace Tests.Linq
 		}
 
 		// The argument is a condition rather than a value: NULL when its operand is NULL.
+		// An Access Yes/No column cannot hold NULL.
 		[Test]
-		public void MinMaxNullableBooleanCondition([SupportsAnalyticFunctionsContext] string context)
+		public void MinMaxNullableBooleanCondition([SupportsAnalyticFunctionsContext(TestProvName.AllAccessLibRed)] string context)
 		{
 			MinMaxBoolEntity[] data =
 			[
@@ -809,6 +813,7 @@ namespace Tests.Linq
 		}
 
 		// uint and char have no overload of their own, and keep their type.
+		// The MDB format has no type for the uint column.
 		sealed class MinMaxUIntCharEntity
 		{
 			[PrimaryKey        ] public int  Id         { get; set; }
@@ -818,7 +823,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		public void MinMaxUIntAndChar([SupportsAnalyticFunctionsContext] string context)
+		public void MinMaxUIntAndChar([SupportsAnalyticFunctionsContext(TestProvName.AccessLibRedMdb)] string context)
 		{
 			MinMaxUIntCharEntity[] data =
 			[
