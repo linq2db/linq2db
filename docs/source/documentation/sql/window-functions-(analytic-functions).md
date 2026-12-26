@@ -2,7 +2,7 @@
 
 A window function computes a value for each row from a set of rows related to it - its *window* - without collapsing the rows the way `GROUP BY` does. Row numbers, rankings, running totals and "previous row" lookups are typical uses.
 
-In `LINQ To DB` window functions are methods of the static `Sql.Window` property. Each method takes the function arguments followed by a lambda that describes the `OVER` clause.
+In Linq To DB, window functions are methods of the static `Sql.Window` property. Each method takes the function arguments followed by a lambda that describes the `OVER` clause.
 
 > The legacy `Sql.Ext.[Function]().Over()...ToValue()` chain, declared in [AnalyticFunctions.cs](https://github.com/linq2db/linq2db/blob/master/Source/LinqToDB/AnalyticFunctions.cs), is superseded by `Sql.Window`. Both produce the same SQL, but some result types differ: `Sql.Ext.NTile(4)` is `int` where `Sql.Window.NTile` is `long`, and `Sql.Ext.Average<double>(...)` reads a `NULL` average as `0` where `Sql.Window.Average` over a nullable column returns `null`. The [L2DB1001](../analyzers/L2DB1001.md) analyzer reports it and offers a code fix that migrates it.
 
@@ -14,7 +14,7 @@ For every product: its position in its category when the category is sorted by p
 
 `PartitionBy` splits the rows into independent groups, and `OrderBy` orders the rows inside each group.
 
-The samples query a small shop database: products and their categories, customers and their orders. Its mapping is in [ShopDb.cs](https://github.com/linq2db/linq2db/blob/master/docs/samples/CSharp/ShopDb.cs) and, for F#, in [ShopDb.fs](https://github.com/linq2db/linq2db/blob/master/docs/samples/FSharp/ShopDb.fs).
+The samples query a [small shop](../get-started/sample-model.md): products and their categories, customers and their orders.
 
 ## Call Syntax
 
@@ -118,7 +118,7 @@ The definition is written out in every `OVER` clause - no `WINDOW` clause is gen
 
 ## Filtering by a Window Function
 
-SQL does not allow a window function in `WHERE`, and `LINQ To DB` rejects such a query with `Window functions cannot be used in search condition.` Select the function in a subquery and filter the outer query instead. The cheapest product of every category:
+SQL does not allow a window function in `WHERE`, and Linq To DB rejects such a query with `Window functions cannot be used in search condition.` Select the function in a subquery and filter the outer query instead. The cheapest product of every category:
 
 [!include[](~/samples/window-functions/filter-by-window.md)]
 
@@ -157,7 +157,7 @@ Calls in brackets are optional; calls are written in the order shown. `UseWindow
 
 ### Supported Functions
 
-The following table lists the supported window functions and their `LINQ To DB` representation. Function names link to the Oracle Database documentation, which covers every function in the table.
+The following table lists the supported window functions and their Linq To DB representation. Function names link to the Oracle Database documentation, which covers every function in the table.
 
 Function                                                                                                                                          | Linq To DB Extension
 ------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------
