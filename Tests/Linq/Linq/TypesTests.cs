@@ -1439,7 +1439,7 @@ namespace Tests.Linq
 		[ActiveIssue(6790, Configuration = TestProvName.AllSqlCe,
 			Details = "SQL CE casts a dividend that is not an integer to Int, which 10000000000 overflows - as on master. Not measured here: no SQL CE on Linux.")]
 		// A coalesce is typed by its first operand, an int here, while its value is the long second one: the remainder by it
-		// is not an int.
+		// is not an int. A column of a subquery over the coalesce has the same type in SQL, and only its C# type is long.
 		// Access's MOD works on 32-bit integers, which 10000000000 overflows, on master too.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
 		public void RemainderByCoalesceOfLongKeepsItsValue([DataSources(TestProvName.AllNativeAccess)] string context)
@@ -1455,10 +1455,22 @@ namespace Tests.Linq
 				})
 				.Single();
 
+			var column = tb
+				.Select(x => new { Divisor = x.Nullable ?? 7_000_000_000L })
+				.Distinct()
+				.Select(x => new
+				{
+					Decimal = 10_000_000_000m % x.Divisor,
+					Double  = 1e10 % x.Divisor,
+				})
+				.Single();
+
 			using (Assert.EnterMultipleScope())
 			{
 				result.Decimal.ShouldBe(3_000_000_000m);
 				result.Double.ShouldBe(3e9);
+				column.Decimal.ShouldBe(3_000_000_000m);
+				column.Double.ShouldBe(3e9);
 			}
 		}
 
@@ -1740,6 +1752,43 @@ namespace Tests.Linq
 			}
 		}
 
+		// A condition whose operands are all whole literals is an integer for the database (1.0 is written as 1), so the
+		// widening of the integer beside it is kept.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void DivisionOfConditionOfWholeLiteralsByIntegerKeepsFraction([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(LargeOperandTable.Data);
+
+			var result = tb
+				.Where(x => x.Id == 1)
+				.Select(x => (x.Id == 1 ? 1.0 : 2.0) / x.Value)
+				.Single();
+
+			result.ShouldBe(1.0 / 3, 1e-3);
+		}
+
+		// A whole literal beside a floating operand does not make a coalesce or a condition an integer: the database types it
+		// from all of its operands, real here. PostgreSQL computes real * integer in double precision but real * real in real,
+		// so there a cast of the integer to real would make the sum add up in real and lose the last 2 of 16777218.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void SumOfCoalesceOfFloatTimesIntegerKeepsPrecision([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(FloatOperandTable.Data);
+
+			using (Assert.EnterMultipleScope())
+			{
+				tb
+					.Sum(x => (x.Single ?? 0f) * x.Value)
+					.ShouldBe(16_777_218f);
+
+				tb
+					.Sum(x => (x.Id > 0 ? x.Single!.Value : 0f) * x.Value)
+					.ShouldBe(16_777_218f);
+			}
+		}
+
 		// Access through Microsoft's drivers rejects the BigInt column of WideningOperandTable in CREATE TABLE, and LibRed cannot
 		// store it in an MDB file. An ACCDB stores it, but Access writes no numeric cast, so the product stays a 32-bit integer
 		// and overflows - the same SQL as without the widening.
@@ -1818,6 +1867,21 @@ namespace Tests.Linq
 			public static readonly DecimalColumnTable[] Data =
 			[
 				new DecimalColumnTable() { Id = 1, Int = 3, Nullable = 3, Long = 3, Wide = 2.5m, Narrow = 2.5m, Default = 2.5m },
+			];
+		}
+
+		[Table]
+		sealed class FloatOperandTable
+		{
+			[PrimaryKey] public int    Id     { get; set; }
+			[Column]     public int    Value  { get; set; }
+			[Column]     public float? Single { get; set; }
+
+			public static readonly FloatOperandTable[] Data =
+			[
+				new FloatOperandTable() { Id = 1, Value = 16_777_216, Single = 1f },
+				new FloatOperandTable() { Id = 2, Value = 1,          Single = 1f },
+				new FloatOperandTable() { Id = 3, Value = 1,          Single = 1f },
 			];
 		}
 
