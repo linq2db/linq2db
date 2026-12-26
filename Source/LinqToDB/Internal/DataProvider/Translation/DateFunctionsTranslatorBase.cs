@@ -709,15 +709,6 @@ namespace LinqToDB.Internal.DataProvider.Translation
 		}
 
 		/// <summary>
-		/// Whether the provider's own <c>+</c> and <c>-</c> take a <see cref="TimeSpan"/> beside a value of
-		/// <paramref name="temporalType"/>.
-		/// </summary>
-		protected virtual bool CanAddTimeSpan(ITranslationContext translationContext, Type temporalType)
-		{
-			return false;
-		}
-
-		/// <summary>
 		/// A date shifted by a <see cref="TimeSpan"/> the client can evaluate: a captured value, a parameter of a
 		/// compiled query, or the difference of two client dates.
 		/// </summary>
@@ -751,6 +742,11 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			if (amount is UnaryExpression { NodeType: ExpressionType.Convert } lifted && lifted.Type == typeof(TimeSpan?) && lifted.Operand.Type == typeof(TimeSpan))
 				amount = lifted.Operand;
 
+			// Sql.ToSql asks for a literal, and the client still holds the value under it.
+			var written   = amount;
+			amount        = ExpressionHelpers.RemoveToSql(amount);
+			var isInlined = !ReferenceEquals(amount, written);
+
 			if (amount.Type.ToUnderlying() != typeof(TimeSpan))
 				return false;
 
@@ -764,6 +760,15 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			if (!isClientAmount)
 				return false;
 
+			// The literal becomes a shift only where the provider lowers one; elsewhere it stays the provider's own +.
+			if (isInlined
+				&& (translationContext.CanBeEvaluatedOnClient(binaryExpression.Left)
+					|| !translationContext.ProviderFlags.CanLowerIntervalShift
+					|| !CanShiftByInterval(translationContext, binaryExpression.Left.Type)))
+			{
+				return false;
+			}
+
 			if (translationContext.CanBeEvaluatedOnClient(binaryExpression.Left))
 				return true;
 
@@ -772,10 +777,6 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			// adds on the client.
 			if (difference == null && !CanShiftByInterval(translationContext, binaryExpression.Left.Type))
 			{
-				// The provider's own + takes the duration as it is.
-				if (CanAddTimeSpan(translationContext, binaryExpression.Left.Type))
-					return false;
-
 				if (translationFlags.HasFlag(TranslationFlags.Sql))
 					result = translationContext.CreateErrorExpression(binaryExpression, ErrorHelper.Error_Interval_Shift);
 
@@ -787,9 +788,14 @@ namespace LinqToDB.Internal.DataProvider.Translation
 
 			SqlPlaceholderExpression? ticks;
 
+			var ticksExpression = TicksOf(amount);
+
+			if (isInlined)
+				ticksExpression = Expression.Call(typeof(Sql), nameof(Sql.ToSql), [ticksExpression.Type], ticksExpression);
+
 			using (translationContext.UsingColumnDescriptor(null))
 			{
-				ticks = TranslateNoRequiredExpression(translationContext, TicksOf(amount), translationFlags, skipIfParameter: false);
+				ticks = TranslateNoRequiredExpression(translationContext, ticksExpression, translationFlags, skipIfParameter: false);
 			}
 
 			if (ticks == null)

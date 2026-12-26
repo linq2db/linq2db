@@ -59,6 +59,45 @@ namespace LinqToDB.Internal.DataProvider.Informix
 			};
 		}
 
+		/// <inheritdoc />
+		/// <remarks>Lowered below without going through <c>FinestDateUnit</c>, which the default reads.</remarks>
+		public override bool CanLowerIntervalShift => true;
+
+		/// <summary>
+		/// Shifts by a native interval, counted in the hundred-thousandths of a second a <c>DATETIME</c> keeps.
+		/// </summary>
+		/// <remarks>
+		/// The date is cast to <c>DATETIME YEAR TO FRACTION(5)</c> first: one that ends before <c>FRACTION(5)</c>
+		/// refuses the interval ("Intervals or datetimes are incompatible"), and what the column was created as is
+		/// not known here.
+		/// </remarks>
+		protected override ISqlExpression? LowerTemporalArithmetic(SqlTemporalArithmeticExpression element)
+		{
+			var longType     = Factory.GetDbDataType(typeof(long));
+			var intervalType = Factory.GetDbDataType(typeof(TimeSpan));
+
+			// The / of two integers is a decimal here.
+			var units    = Factory.Function(longType, "Trunc", Factory.Div(longType, element.Interval, Factory.Value(longType, TimeSpan.TicksPerMillisecond / 100)));
+			var interval = Factory.Multiply(intervalType, Factory.NotNullExpression(intervalType, "INTERVAL(0 00:00:00.00001) DAY(9) TO FRACTION(5)"), units);
+
+			var temporal = AsFineDateTime(element.Temporal);
+			var type     = Factory.GetDbDataType(temporal);
+
+			return element.IsSubtract
+				? Factory.Sub(type, temporal, interval)
+				: Factory.Add(type, temporal, interval);
+		}
+
+		ISqlExpression AsFineDateTime(ISqlExpression temporal)
+		{
+			var type = Factory.GetDbDataType(temporal);
+
+			if (type.SystemType.ToUnderlying() != typeof(DateTime) || temporal is SqlCastExpression { ToType: { DataType: DataType.DateTime2, Precision: 5 } })
+				return temporal;
+
+			return Factory.Cast(temporal, new DbDataType(type.SystemType, DataType.DateTime2, null, null, 5, null), true);
+		}
+
 		protected override SqlCoalesceExpression? WrapBooleanCoalesceItems(SqlCoalesceExpression element, IQueryElement newElement, bool forceConvert = false)
 		{
 			return base.WrapBooleanCoalesceItems(element, newElement, forceConvert: true);

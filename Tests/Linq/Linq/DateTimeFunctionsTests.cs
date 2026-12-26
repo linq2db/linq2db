@@ -3068,8 +3068,7 @@ namespace Tests.Linq
 		}
 
 		// The same values without the null. Both AddTimeSpan tests are split on it because their gates disagree
-		// across it: for DateTimeAddTimeSpan, Access, MySQL and SQLite pass the null case and fail the rest; for
-		// DateTimeOffsetAddTimeSpan, MySQL does the same while Oracle fails only the null case.
+		// across it: for DateTimeAddTimeSpan, Access passes the null case and fails the rest.
 		static TimeSpan?[] TimespansForTestNonNull()
 		{
 			return TimespansForTest().Where(_ => _ != null).ToArray();
@@ -3150,8 +3149,8 @@ namespace Tests.Linq
 			}
 		}
 
-		// Split on the null value, measured rather than assumed: with a null interval Access, MySQL and SQLite all
-		// pass, so gating them there marked working cases as failing. The two arms also differ in kind on SQL
+		// Split on the null value, measured rather than assumed: with a null interval Access passes, so gating it
+		// there marked working cases as failing. The two arms also differ in kind on SQL
 		// Server - the null one produces only the server's type-mismatch, while the non-null one adds a
 		// client-side out-of-bounds TIME, which is why only the non-null arm declares nothing for it.
 		[ActiveIssue(Configuration = TestProvName.AllSqlServer,
@@ -3160,21 +3159,10 @@ namespace Tests.Linq
 			Details = "no-declaration: two unrelated failures - a column-mapping error and the provider failing to determine an Int16 - over the same two providers.")]
 		[ActiveIssue(Configuration = TestProvName.AllAccessOdbc, ErrorTypeName = "LinqToDB.Common.LinqToDBConvertException",
 			ErrorMessage = "Cannot convert value", Details = "no-issue: Access ODBC returns the sum as a Double the mapper will not take as a DateTime.")]
-		[ActiveIssue(Configurations = [TestProvName.AllMySqlConnector, TestProvName.AllMySqlData], ErrorTypeName = "LinqToDB.Common.LinqToDBConvertException",
-			ErrorMessage = "Cannot convert value", Details = "no-issue: MySQL returns the sum as a numeric the mapper will not take as a DateTime.")]
-		[ActiveIssue(Configuration = TestProvName.AllFirebird, ErrorTypeName = "FirebirdSql.Data.FirebirdClient.FbException",
-			ErrorMessage = "Dynamic SQL Error", Details = "no-issue: the server rejects the addition.")]
 		[ActiveIssue(Configuration = TestProvName.AllClickHouse, ErrorTypeName = "LinqToDB.LinqToDBException",
 			ErrorMessage = "Cannot infer type name from (System.DateTime", Details = "no-issue: no parameter type for the interval, so nothing is sent.")]
-		// SkipForLinqService because the test body returns early for remote SQLite, so those cases pass trivially.
-		[ActiveIssue(Configuration = TestProvName.AllSQLiteClassic, SkipForLinqService = true, ErrorTypeName = "System.InvalidCastException",
-			ErrorMessage = "Unable to cast object of type 'System.TimeSpan'", Details = "no-issue: the Classic driver cannot bind the interval at all.")]
-		[ActiveIssue(Configuration = TestProvName.AllSybase, ErrorTypeName = "AdoNetCore.AseClient.AseException",
-			ErrorMessage = "Invalid operator for datatype op: ADD", Details = "no-issue: the server rejects the addition.")]
 		[ActiveIssue(Configuration = TestProvName.AllDB2, ErrorTypeName = "IBM.Data.Db2.DB2Exception",
 			ErrorMessage = "SQL0402N{0}The data type of an operand of an arithmetic function or operation", Details = "no-issue: the server rejects the addition.")]
-		[ActiveIssue(Configuration = TestProvName.AllInformix, ErrorTypeName = "IBM.Data.Db2.DB2Exception",
-			ErrorMessage = "Intervals or datetimes are incompatible for the operation.", Details = "no-issue: the server rejects the addition.")]
 		[ActiveIssue(Configuration = TestProvName.AllSapHana, ErrorMessage = "TIMESTAMP and PARAMETER are invalid for addition operator",
 			Details = "no-issue: the server rejects the addition. Type-less because the ODBC and native drivers raise their own.")]
 		[ActiveIssue(Configuration = ProviderName.SqlCe, ErrorTypeName = "System.ArgumentException",
@@ -3190,8 +3178,6 @@ namespace Tests.Linq
 			ErrorMessage = "Cannot infer type name from (System.DateTime", Details = "no-issue: as the non-null arm.")]
 		[ActiveIssue(Configuration = TestProvName.AllDB2, ErrorTypeName = "IBM.Data.Db2.DB2Exception",
 			ErrorMessage = "SQL0402N{0}The data type of an operand of an arithmetic function or operation", Details = "no-issue: as the non-null arm.")]
-		[ActiveIssue(Configuration = TestProvName.AllInformix, ErrorTypeName = "IBM.Data.Db2.DB2Exception",
-			ErrorMessage = "A syntax error has occurred.", Details = "no-issue: Informix words the null case differently from the non-null one.")]
 		[ActiveIssue(Configuration = TestProvName.AllSapHana, ErrorMessage = "TIMESTAMP and PARAMETER are invalid for addition operator",
 			Details = "no-issue: as the non-null arm.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/pull/2718")]
@@ -3310,7 +3296,8 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllDB2, TestProvName.AllSapHana, TestProvName.AllNativeAccess], ErrorMessage = ErrorHelper.Error_Interval_Shift)]
+		// An equality reports the whole comparison, not the shift inside it.
+		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllDB2, TestProvName.AllSapHana, TestProvName.AllNativeAccess], ErrorMessage = "could not be converted to SQL")]
 		public void ConvertedDateTimeAddTimeSpanInFilter([DataSources] string context)
 		{
 			var value   = CoarseValue;
@@ -3348,21 +3335,10 @@ namespace Tests.Linq
 			ids.ShouldBe(new[] { 2 });
 		}
 
-		// Split on the null value, measured rather than assumed: MySQL passes the null arm and fails every other
-		// interval, Oracle does the reverse, and SQL Server produces one failure on the null arm and two on the
-		// other. [ActiveIssue] cannot target a [ValueSource] argument, so one attribute set cannot say all that.
-		//
-		// The non-null arm is where SQL Server's two unrelated failures land - the server rejecting datetimeoffset
-		// arithmetic, and the client refusing an out-of-bounds TIME - and the axis dividing them is the interval
-		// value, so this half declares nothing for it.
-		[ActiveIssue(Configuration = TestProvName.AllSqlServer,
-			Details = "no-declaration: two unrelated failures over the same providers - \"Operand data type datetimeoffset is invalid for add operator\" from the server for the sub-day intervals, and \"TIME value is out-of-bounds\" from the client for the two 24h ones - and the attribute cannot target the value that divides them.")]
+		// Split on the null value, as DateTimeAddTimeSpan is.
 		[ActiveIssue(Configuration = TestProvName.AllClickHouse, ErrorTypeName = "LinqToDB.LinqToDBException",
 			ErrorMessage = "Cannot infer type name from (System.DateTimeOffset, DateTimeOffset)",
 			Details = "no-issue: ClickHouse has no parameter type for the offset, so the query is never sent.")]
-		[ActiveIssue(Configuration = TestProvName.AllMySqlConnector, ErrorTypeName = "LinqToDB.Common.LinqToDBConvertException",
-			ErrorMessage = "Mapping of column",
-			Details = "no-issue: MySQL accepts the query and fails reading the result back. MySql.Data is excluded from the data sources, so MySqlConnector and MariaDB are the whole reachable set.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/pull/2718")]
 		public void DateTimeOffsetAddTimeSpan(
 			[DataSources(
@@ -3382,18 +3358,9 @@ namespace Tests.Linq
 			DateTimeOffsetAddTimeSpanCore(context, ts);
 		}
 
-		// The null arm: MySQL is absent because it passes it, Oracle is present because it fails only here - with
-		// an interval the addition is a datetime plus an interval, which the server takes - and SQL Server can
-		// declare its single failure, the client-side TIME check never firing without an interval.
-		[ActiveIssue(Configuration = TestProvName.AllSqlServer,
-			ErrorMessage = "Operand data type datetimeoffset is invalid for add operator.",
-			Details = "no-issue: message-only, the two SqlClient packages and the WCF transport each raising their own.")]
 		[ActiveIssue(Configuration = TestProvName.AllClickHouse, ErrorTypeName = "LinqToDB.LinqToDBException",
 			ErrorMessage = "Cannot infer type name from (System.DateTimeOffset, DateTimeOffset)",
 			Details = "no-issue: as the non-null arm.")]
-		[ActiveIssue(Configuration = TestProvName.AllOracle,
-			ErrorMessage = "ORA-30087: Adding two datetime values is not allowed",
-			Details = "no-issue: without an interval both operands are datetimes and the server rejects the addition. Type-less because the managed and Devart drivers raise their own.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/pull/2718")]
 		public void DateTimeOffsetAddTimeSpanNull(
 			[DataSources(

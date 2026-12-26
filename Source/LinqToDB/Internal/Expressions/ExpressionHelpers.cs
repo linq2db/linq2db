@@ -49,6 +49,23 @@ namespace LinqToDB.Internal.Expressions
 					|| string.Equals(method.Name, nameof(Sql.Parameter), StringComparison.Ordinal));
 		}
 
+		/// <summary>
+		/// Removes every <c>Sql.ToSql</c> request from <paramref name="expression"/>, leaving the values they wrap.
+		/// </summary>
+		/// <remarks>
+		/// The request says a value is to be written into the statement as a literal, and makes the expression one the
+		/// client cannot evaluate, though it holds everything under it. A translator that needs the value itself asks
+		/// for it without the request and puts the request back around what it sends.
+		/// </remarks>
+		/// <returns>The same instance when there is nothing to remove.</returns>
+		public static Expression RemoveToSql(Expression expression)
+		{
+			return expression.Transform(static e =>
+				e is MethodCallExpression { Method: { IsGenericMethod: true, Name: nameof(Sql.ToSql) } method } call && method.DeclaringType == typeof(Sql)
+					? RemoveToSql(call.Arguments[0])
+					: e);
+		}
+
 		public static Expression EnsureObject(Expression expr)
 		{
 			return expr.Type == typeof(object)

@@ -3804,7 +3804,17 @@ namespace LinqToDB.Internal.Linq.Builder
 				return Visit(sqlValue);
 
 			if (_buildPurpose is BuildPurpose.Expression)
-				return base.VisitBinary(node);
+			{
+				if (node.NodeType is ExpressionType.Coalesce)
+					return base.VisitBinary(node);
+
+				// The descriptor is of the value the operator makes, not of its operands: in the row of a set an
+				// operand the client holds is sent as a parameter of its own type.
+				using (UsingColumnDescriptor(null))
+				{
+					return base.VisitBinary(node);
+				}
+			}
 
 			if (HandleBinary(node, out var translated))
 				return translated; // Do not Visit again

@@ -1544,6 +1544,8 @@ namespace Tests.Linq
 		/// <see cref="TimeSpan"/>; between two nullable locals the difference is one itself. Both are the shift
 		/// <see cref="AShiftOfAColumnByADifferenceOfClientValues"/> asks, and an absent local makes the result absent.
 		/// </remarks>
+		// Informix shifts by every client difference here, and is refused at the last query: the difference of a column.
+		[ThrowsCannotBeConverted(TestProvName.AllInformix)]
 		[Test]
 		public void AShiftByADifferenceOfClientValuesInANullableSpelling([DataSources(UnsupportedDeclaredShiftProviders)] string context)
 		{

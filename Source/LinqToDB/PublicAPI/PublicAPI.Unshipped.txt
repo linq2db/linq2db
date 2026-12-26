@@ -307,5 +307,6 @@ static LinqToDB.Internal.DataProvider.ReservedWords.AddTableAlias(string! word, 
 static LinqToDB.Internal.DataProvider.ReservedWords.IsReservedTableAlias(string! word, string! providerName) -> bool
 virtual LinqToDB.Internal.DataProvider.Translation.DateFunctionsTranslatorBase.CanShiftByInterval(LinqToDB.Linq.Translation.ITranslationContext! translationContext, System.Type! temporalType) -> bool
 override LinqToDB.Internal.DataProvider.SQLite.Translation.SQLiteMemberTranslator.DateFunctionsTranslator.CanShiftByInterval(LinqToDB.Linq.Translation.ITranslationContext! translationContext, System.Type! temporalType) -> bool
-virtual LinqToDB.Internal.DataProvider.Translation.DateFunctionsTranslatorBase.CanAddTimeSpan(LinqToDB.Linq.Translation.ITranslationContext! translationContext, System.Type! temporalType) -> bool
-override LinqToDB.Internal.DataProvider.Informix.Translation.InformixMemberTranslator.DateFunctionsTranslator.CanAddTimeSpan(LinqToDB.Linq.Translation.ITranslationContext! translationContext, System.Type! temporalType) -> bool
+static LinqToDB.Internal.Expressions.ExpressionHelpers.RemoveToSql(System.Linq.Expressions.Expression! expression) -> System.Linq.Expressions.Expression!
+override LinqToDB.Internal.DataProvider.Informix.InformixSqlExpressionConvertVisitor.CanLowerIntervalShift.get -> bool
+override LinqToDB.Internal.DataProvider.Informix.InformixSqlExpressionConvertVisitor.LowerTemporalArithmetic(LinqToDB.Internal.SqlQuery.SqlTemporalArithmeticExpression! element) -> LinqToDB.Internal.SqlQuery.ISqlExpression?
