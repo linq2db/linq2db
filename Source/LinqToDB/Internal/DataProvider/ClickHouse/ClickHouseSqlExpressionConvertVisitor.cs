@@ -304,17 +304,17 @@ namespace LinqToDB.Internal.DataProvider.ClickHouse
 
 					// A remainder the query builder typed as an integer has whole operands: Int128 holds every whole
 					// value of a Decimal128 and keeps it exact, where Float64 loses the last digits of a value with scale
-					// 10 from about 9.2e8 up. Both operands are cast then, as a Decimal beside an Int128 overflows.
-					// Otherwise the decimal operands are computed in Float64.
-					var isInteger   = type.SystemType.UnwrapNullableType().IsIntegerType;
-					var computeType = isInteger
+					// 10 from about 9.2e8 up. Otherwise the decimal operands are computed in Float64. Either way every
+					// decimal operand is cast, as an Int128 beside a Decimal is wrong or overflows; an integer operand
+					// is taken as it is.
+					var computeType = type.SystemType.UnwrapNullableType().IsIntegerType
 						? new DbDataType(typeof(BigInteger), DataType.Int128)
 						: new DbDataType(typeof(double),     DataType.Double);
 
-					if (isInteger || leftIsDecimal)
+					if (leftIsDecimal)
 						left  = PseudoFunctions.MakeCast(left,  computeType, new SqlDataType(leftType));
 
-					if (isInteger || rightIsDecimal)
+					if (rightIsDecimal)
 						right = PseudoFunctions.MakeCast(right, computeType, new SqlDataType(rightType));
 
 					// Precedence carried over from the operand being rebuilt. Left unstated it defaults to Unknown,
