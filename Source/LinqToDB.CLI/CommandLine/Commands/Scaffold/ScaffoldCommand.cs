@@ -121,6 +121,7 @@ namespace LinqToDB.CommandLine.Commands.Scaffold
 			AddOption(_schemaOptions, SchemaOptions.LoadedObjects);
 			AddOption(_schemaOptions, SchemaOptions.PreferProviderTypes);
 			AddOption(_schemaOptions, SchemaOptions.IgnoreDuplicateFKs);
+			AddOption(_schemaOptions, SchemaOptions.IgnoreSystemHistoryTables);
 			AddOption(_schemaOptions, SchemaOptions.UseSafeSchemaLoadOnly);
 			AddOption(_schemaOptions, SchemaOptions.LoadDatabaseName);
 			AddOption(_schemaOptions, SchemaOptions.LoadProcedureSchema);

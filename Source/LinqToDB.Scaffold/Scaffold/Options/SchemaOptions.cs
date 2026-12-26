@@ -118,7 +118,7 @@ namespace LinqToDB.Scaffold
 		/// non-transactional logic.
 		/// <list type="bullet">
 		/// <item>Default: <see langword="true" /></item>
-		/// <item>In T4 compability mode: <see langword="false"/></item>
+		/// <item>In T4 compability mode: <see langword="true"/></item>
 		/// </list>
 		/// </summary>
 		public bool UseSafeSchemaLoad { get; set; } = true;

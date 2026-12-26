@@ -9,7 +9,7 @@
 	var options = new string[]
 	{
 		"--metadata fluent",
-		"--safe-schema-only false",
+		"--safe-schema-only true",
 		"--load-sproc-schema true",
 		"--add-association-extensions true",
 		"--find-methods none",

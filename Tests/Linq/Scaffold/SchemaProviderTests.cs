@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 
 using LinqToDB.CodeModel;
@@ -64,6 +65,43 @@ namespace Tests.Scaffold
 
 			model.Parameters.ShouldBeEmpty();
 			model.Return.ShouldNotBeNull().Direction.ShouldBe(System.Data.ParameterDirection.ReturnValue);
+		}
+
+		// SQL Server 2012+: the only provider with a second way to read the result set of a procedure; direct only, schema loading needs a connection
+		[Test]
+		public void SafeSchemaLoadDescribesProcedureWithoutExecution(
+			[IncludeDataSources(false, TestProvName.AllSqlServer2012Plus)] string context,
+			[Values("safe", "unsafe", "default", "t4")] string mode)
+		{
+			using var db = GetDataConnection(context);
+
+			var queries = new SaveQueriesInterceptor();
+			db.AddInterceptor(queries);
+
+			var options = (mode == "t4" ? ScaffoldOptions.T4() : ScaffoldOptions.Default()).Schema;
+			options.LoadedObjects        = SchemaObjects.StoredProcedure;
+			options.LoadProceduresSchema = true;
+			options.LoadStoredProcedure  = name => name.Name == "Person_SelectAll";
+
+			if (mode is "safe" or "unsafe")
+				options.UseSafeSchemaLoad = mode == "safe";
+
+			ISchemaProvider provider = new LegacySchemaProvider(db, options, LanguageProviders.CSharp);
+
+			var procedure = provider
+				.GetProcedures(true, options.UseSafeSchemaLoad)
+				.ShouldHaveSingleItem();
+			var resultSet = procedure.ResultSets
+				.ShouldNotBeNull()
+				.ShouldHaveSingleItem();
+
+			resultSet.ShouldContain(c => c.Name == "FirstName");
+
+			var describe = queries.Queries.Count(q => q.Contains("sp_describe_first_result_set", StringComparison.Ordinal));
+			var execute  = queries.Queries.Count(q => q.Contains("Person_SelectAll", StringComparison.Ordinal));
+
+			describe.ShouldBe(mode == "unsafe" ? 0 : 1);
+			execute .ShouldBe(mode == "unsafe" ? 1 : 0);
 		}
 
 		[ActiveIssue(4606, Configuration = TestProvName.AllSqlServer, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "database part of the table name",

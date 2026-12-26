@@ -37,7 +37,7 @@ internal static class DynamicSchemaGenerator
 
 		options.Schema.PreferProviderSpecificTypes = settings.Scaffold.UseProviderTypes;
 		options.Schema.IgnoreDuplicateForeignKeys  = false;
-		options.Schema.UseSafeSchemaLoad           = false;
+		options.Schema.UseSafeSchemaLoad           = true;
 		options.Schema.LoadDatabaseName            = false;
 		options.Schema.LoadProceduresSchema        = true;
 		options.Schema.EnableSqlServerReturnValue  = settings.Scaffold.SqlServerReturnValue;
