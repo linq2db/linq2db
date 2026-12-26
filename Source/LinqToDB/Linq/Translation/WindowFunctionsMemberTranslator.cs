@@ -32,7 +32,8 @@ namespace LinqToDB.Linq.Translation
 		protected virtual bool IsFirstLastValueBooleanSupported => true;
 		// MIN/MAX over a boolean is rejected by most databases (MAX(bit), max(boolean)), so the flag is folded into 1/0,
 		// as the ordinary aggregate does (AggregateFunctionsMemberTranslatorBase.IsMinMaxOverBooleanSupported).
-		// A condition, and a bool column stored as something other than a boolean, are folded even when this is true.
+		// A condition written in the call (not a ?: over conditions), and a bool column stored as something other than a
+		// boolean, are folded even when this is true.
 		protected virtual bool IsMinMaxOverBooleanSupported     => false;
 		protected virtual bool IsPercentileContSupported        => true;
 		protected virtual bool IsPercentileDiscSupported           => true;
