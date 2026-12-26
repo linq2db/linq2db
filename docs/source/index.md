@@ -68,14 +68,14 @@ _disableContribution: true
 
 [!include[](~/samples/landing/associations.md)]
 
-<div class="demo-more"><a href="documentation/get-started/overview.md#configuration-using-mapping-attributes">Mapping and associations in the docs <i class="bi bi-arrow-right"></i></a></div>
+<div class="demo-more"><a href="documentation/how-to/associations.md">Associations in the docs <i class="bi bi-arrow-right"></i></a></div>
 </div>
 <!-- ExpressionMethod -->
 <div class="demo-panel demo-panel-3">
 
 [!include[](~/samples/landing/expression-method.md)]
 
-<div class="demo-more"><a href="documentation/how-to/teach-linq2db-convert-custom-net-code-to-sql.md#expressionmethod">ExpressionMethod in the docs <i class="bi bi-arrow-right"></i></a></div>
+<div class="demo-more"><a href="documentation/how-to/expression-method.md">ExpressionMethod in the docs <i class="bi bi-arrow-right"></i></a></div>
 </div>
 <!-- CTE -->
 <div class="demo-panel demo-panel-4">
@@ -103,14 +103,14 @@ _disableContribution: true
 
 [!include[](~/samples/landing/upsert.md)]
 
-<div class="demo-more"><a href="xref:linq2db::LinqToDB.LinqExtensions.Upsert*">Upsert in the API reference <i class="bi bi-arrow-right"></i></a></div>
+<div class="demo-more"><a href="documentation/sql/changing-data.md">Upsert in the docs <i class="bi bi-arrow-right"></i></a></div>
 </div>
 <!-- Temp Table -->
 <div class="demo-panel demo-panel-8">
 
 [!include[](~/samples/landing/temp-table.md)]
 
-<div class="demo-more"><a href="documentation/sql/bulk-copy.md">Bulk copy in the docs <i class="bi bi-arrow-right"></i></a></div>
+<div class="demo-more"><a href="documentation/sql/temp-tables.md">Temporary tables in the docs <i class="bi bi-arrow-right"></i></a></div>
 </div>
 </div>
 </div>
@@ -154,7 +154,7 @@ _disableContribution: true
 <p>Add linq2db and the ADO.NET provider of your database.</p>
 <pre class="landing-step-code">dotnet add package linq2db
 dotnet add package Microsoft.Data.SqlClient</pre>
-<a class="landing-step-link" href="documentation/get-started/install/index.md">Installing <i class="bi bi-arrow-right"></i></a>
+<a class="landing-step-link" href="documentation/get-started/overview.md#install">Installing <i class="bi bi-arrow-right"></i></a>
 </div>
 </li>
 

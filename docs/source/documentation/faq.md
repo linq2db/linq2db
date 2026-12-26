@@ -1,121 +1,75 @@
+# FAQ
 
-- [General](#general)
-  - [Which async model Linq To DB use?](#which-async-model-linq-to-db-use)
-  - [I need to configure connection before or immediately after it opened (e.g. set SQL Server AccessToken or SQLite encryption key)](#i-need-to-configure-connection-before-or-immediately-after-it-opened-eg-set-sql-server-accesstoken-or-sqlite-encryption-key)
-- [Mapping](#mapping)
-  - [Do I need to use Attribute and/or Code first Mapping?](#do-i-need-to-use-attribute-andor-code-first-mapping)
-  - [How can I use calculated fields?](#how-can-i-use-calculated-fields)
-  - [How can I use SQL Server spatial types](#how-can-i-use-sql-server-spatial-types)
-    - [How to fix it](#how-to-fix-it)
-  
-# General
+## Which `ConfigureAwait` does Linq To DB use?
 
-## Which async model Linq To DB use?
+All its own tasks are awaited with `ConfigureAwait(false)`. The setting `Configuration.ContinueOnCapturedContext` has no effect any more.
 
-By default it use `await awaitable.ConfigureAwait(false)` (same as `await awaitable`) mode for internal asyn calls.
-If you need it to use another mode you can change it by setting following configuration option:
+## How do I set an access token or an encryption key?
+
+Use the option that is called before or after a connection opens. It is also used for the connection that finds out the version of the server.
+
+A token for SQL Server:
 
 ```cs
-// switch to await awaitable.ConfigureAwait(true)
-Configuration.ContinueOnCapturedContext = true;
+var options = new DataOptions()
+    .UseSqlServer(connectionString)
+    .UseBeforeConnectionOpened(connection =>
+        ((SqlConnection)connection).AccessToken = token);
 ```
 
-## I need to configure connection before or immediately after it opened (e.g. set SQL Server AccessToken or SQLite encryption key)
+For SQLite with an encrypted file, set `Password` in the connection string of `Microsoft.Data.Sqlite`. This needs a build of SQLite with encryption. `UseAfterConnectionOpened` can run other commands, such as `PRAGMA`: see [Prepare the connection](general/managing-data-connection.md#prepare-the-connection).
 
-> [!NOTE]
-> You also could use connection factory method or connection interceptor to configure connection, but we recommend to use connection configuration action option as it used also for auto-detection of provider dialect (for providers with auto-detect logic and when auto-detect is enabled).
+## Why do I get "IDataContext is disposed"?
 
-Configure connection on creation/open (SQL Server and SQLite examples):
+The query ran after its context was disposed. Usually `ToList` or `await` is missing. See [Dispose the context](general/managing-data-connection.md#dispose-the-context).
 
-```cs
-public class MySqlServerDb : DataConnection // or DataContext
-{
-    public MySqlServerDb(connectionString) : base(
-        new DataOptions()
-            .UseSqlServer(connectionString)
-            .UseBeforeConnectionOpened(connection =>
-            {
-                connection.AccessToken = "..token here..";
-            }))
-    {
-    }
-}
+## How do I see the SQL?
 
-public class MySQLiteDb : DataConnection // or DataContext
-{
-    public MySQLiteDb(connectionString) : base(
-        new DataOptions()
-            .UseSQLite(connectionString)
-            .UseAfterConnectionOpened(
-                connection =>
-                {
-                    using var cmd = connection.CreateCommand();
-                    cmd.CommandText = $"PRAGMA KEY '{key}'";
-                    cmd.ExecuteNonQuery();
-                },
-                // optionally add async version to use non-blocking calls from async execution path
-                async (connection, cancellationToken) =>
-                {
-                    using var cmd = connection.CreateCommand();
-                    cmd.CommandText = $"PRAGMA KEY '{key}'";
-                    await cmd.ExecuteNonQueryAsync(cancellationToken);
-                }))
-    {
-    }
-}
+See [See the SQL](general/managing-data-connection.md#see-the-sql).
 
-using (var db = new MySqlServerDb())
-{
-    // queries here will get pre-configured connection
-}
-```
+## Do I need mapping attributes?
 
-# Mapping
+No. Without them:
 
-## Do I need to use Attribute and/or Code first Mapping?
+- The names of the tables and columns are those of the class and its properties. `db.GetTable<Product>().TableName("Products")` sets the table in a query.
+- There is no primary key, so `Update(product)` and `InsertOrReplace(product)` fail, and `Delete(product)` compares every column to find the row.
+- Columns of reference types, such as `string`, can be `NULL`. To read the annotations of nullable reference types instead, set `Configuration.UseNullableTypesMetadata` to `true` when the application starts.
+- There are no associations.
 
-Not strictly. It is possible to use `Linq To DB` with simple, non-attributed POCOs, however there will be specific limitations:
+[Mapping configuration](how-to/mapping.md) shows attributes and mapping in code.
 
-- The biggest of these is that `Linq To DB` will not have information about nullability of reference types (e.g. `string`) and treat all such columns as nullable by default if you don't enable C# nullable reference types annotations in your code and not tell `Linq To DB` to read them.
+## How do I map a column that the database calculates?
 
-- Table and column names will have to match the class and property names.
-  - You can get around this for the class itself by using the `.TableName()` Method after your `GetTable<>` call (e.x.  `conn.GetTable<MyCleanClassName>().TableName("my_not_so_clean_table_name")` )
+Leave it out of inserts and updates:
 
-- Unless using the explicit insert/update syntax (i.e. `.Value()`/`.Set()`), all columns will be written off the supplied POCO.
+[!code-csharp[](~/../samples/CSharp/Snippets/Mapping.cs#calculated)]
 
-## How can I use calculated fields?
+For a value that a query calculates, use [`ExpressionMethod`](how-to/expression-method.md).
 
-You need to mark them to be ignored during insert or update operations, e.g. using `ColumnAttribute` attribute:
+## Why does my left join return no rows without a match?
 
-```cs
-public class MyEntity
-{
-    [Column(SkipOnInsert = true, SkipOnUpdate = true)]
-    public int CalculatedField { get; set; }
-}
-```
+A condition on the joined table in `where` removes them, as in SQL. Put it into the condition of the join, see [Joins](sql/join-operators.md).
 
 ## How can I use SQL Server spatial types
 
-Spatial types for SQL Server provided by:
+The types come from one of these packages:
 
-- [`Microsoft.SqlServer.Types`](https://www.nuget.org/packages/Microsoft.SqlServer.Types) assembly from Microsoft for .NET Framework
-- [`dotMorten.Microsoft.SqlServer.Types`](https://www.nuget.org/packages/dotMorten.Microsoft.SqlServer.Types) assembly from [Morten Nielsen](https://github.com/dotMorten) for .NET Core. v1.x versions are for `System.Data.SqlClient` provider and v2.x versions are for `Microsoft.Data.SqlClient` provider
-- [`Microsoft.SqlServer.Server`](https://www.nuget.org/packages/Microsoft.SqlServer.Server) nuget for use with [`Microsoft.Data.SqlClient`](https://www.nuget.org/packages/Microsoft.Data.SqlClient) provider (starting from 5.0 release of client)
+- [`Microsoft.SqlServer.Types`](https://www.nuget.org/packages/Microsoft.SqlServer.Types) from Microsoft, for .NET Framework, and in current versions also for .NET. Its native library for `geometry` and `geography` exists for Windows only
+- [`dotMorten.Microsoft.SqlServer.Types`](https://www.nuget.org/packages/dotMorten.Microsoft.SqlServer.Types) from [Morten Nielsen](https://github.com/dotMorten), for .NET on every system. Versions 1.x work with `System.Data.SqlClient`, versions 2.x with `Microsoft.Data.SqlClient`
 
-`Linq To DB` will automatically locate required types. You can register types assembly in `Linq To DB` manually, but it shouldn't be needed:
+Linq To DB finds the types itself. If it doesn't, register their assembly:
 
 ```cs
 SqlServerTools.ResolveSqlTypes(typeof(SqlGeography).Assembly);
 ```
 
-Main problem that people hit with SQL Server spatial types is following error on select queries: `Can't create '<DB_NAME>.sys.<SPATIAL_TYPE_NAME>' type or '' specific type for <COLUMN_NAME>.`
+The usual problem is this error in a query: `Can't create '<DB_NAME>.sys.<SPATIAL_TYPE_NAME>' type or '' specific type for <COLUMN_NAME>.`
 
-This happens due to different versions of `Microsoft.SqlServer.Types` assembly, requested by SqlClient, and assembly, referenced by your project.
+It means that SqlClient asks for another version of the assembly `Microsoft.SqlServer.Types` than the one in your project.
 
 ### How to fix it
 
-For .NET Framework you just need to add assembly bindings redirect to your configuration file to redirect all assembly load requests to your version (make sure that `newVersion` contains proper version of assembly you have):
+In .NET Framework, add a binding redirect to the configuration file. `newVersion` is the version you have:
 
 ```xml
 <runtime>
@@ -128,12 +82,7 @@ For .NET Framework you just need to add assembly bindings redirect to your confi
 </runtime>
 ```
 
-For .NET Core it is a bit tricky because:
-
-- .NET Core doesn't support binding redirects
-- You need to use 3rd-party assembly with non-Microsoft public key and binding redirects doesn't allow such redirects anyway
-
-To workaround it you need to add custom assembly resolver to your code:
+.NET has no binding redirects. Resolve the assembly in code instead:
 
 ```cs
 // subscribe to assembly load request event somewhere in your init code
@@ -151,7 +100,7 @@ Assembly OnAssemblyResolve(AssemblyLoadContext assemblyLoadContext, AssemblyName
     }
     catch
     {
-        // on failue - check if it failed to load our types assembly
+        // on failure - check if it failed to load our types assembly
         // and explicitly return it
         if (assemblyName.Name == "Microsoft.SqlServer.Types")
           return typeof(SqlGeography).Assembly;
