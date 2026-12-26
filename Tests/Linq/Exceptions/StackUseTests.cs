@@ -193,17 +193,17 @@ namespace Tests.Exceptions
 
 			if (hops is 0)
 			{
-				Assert.That(() => new TestExpressionVisitor().Visit(expr), Throws.InstanceOf<InsufficientExecutionStackException>().And.InnerException.Null);
+				Assert.That(() => new TestExpressionVisitor(restart: expr).Visit(expr), Throws.InstanceOf<InsufficientExecutionStackException>().And.InnerException.Null);
 			}
 			else if (hops is 1)
 			{
-				Assert.That(() => new TestExpressionVisitor().Visit(expr), Throws.InstanceOf<InsufficientExecutionStackException>()
+				Assert.That(() => new TestExpressionVisitor(restart: expr).Visit(expr), Throws.InstanceOf<InsufficientExecutionStackException>()
 					.And.InnerException.InstanceOf<InsufficientExecutionStackException>()
 					.And.InnerException.InnerException.Null);
 			}
 			else if (hops is 2)
 			{
-				Assert.That(() => new TestExpressionVisitor().Visit(expr), Throws.InstanceOf<InsufficientExecutionStackException>()
+				Assert.That(() => new TestExpressionVisitor(restart: expr).Visit(expr), Throws.InstanceOf<InsufficientExecutionStackException>()
 					.And.InnerException.InstanceOf<InsufficientExecutionStackException>()
 					.And.InnerException.InnerException.InstanceOf<InsufficientExecutionStackException>()
 					.And.InnerException.InnerException.InnerException.Null);
@@ -216,9 +216,15 @@ namespace Tests.Exceptions
 
 		static object? Call(object? param) => param;
 
-		sealed class TestExpressionVisitor(bool throwCustom = false) : ExpressionVisitorBase
+		// The cases that must run out of hops walk the tree again from its leaf (restart). How many levels the allowed threads
+		// hold depends on the JIT and on the stacks they get: on Linux a pool thread can inherit the 64 MB stack of a finished
+		// thread, and three threads then hold the whole tree. The walks are limited so that a broken guard fails the test.
+		const int MaxWalks = 10;
+
+		sealed class TestExpressionVisitor(bool throwCustom = false, Expression? restart = null) : ExpressionVisitorBase
 		{
 			private int _counter;
+			private int _walks = 1;
 
 			[return: NotNullIfNotNull(nameof(node))]
 			public override Expression? Visit(Expression? node)
@@ -229,10 +235,19 @@ namespace Tests.Exceptions
 
 				return base.Visit(node);
 			}
+
+			protected override Expression VisitConstant(ConstantExpression node)
+			{
+				if (restart != null && _walks++ < MaxWalks)
+					Visit(restart);
+
+				return node;
+			}
 		}
 
+		// 30 hops for the success case: 100_000 levels need 12 threads with the usual 8 MB Linux stack.
 		[Test]
-		public void TestSqlVisitorHops([Values(0, 1, 2, 10)] int hops)
+		public void TestSqlVisitorHops([Values(0, 1, 2, 30)] int hops)
 		{
 			using var sc  = new ThreadHopsScope(hops);
 
@@ -248,17 +263,17 @@ namespace Tests.Exceptions
 
 			if (hops is 0)
 			{
-				Assert.That(() => new TestSqlVisitor().Visit(expr), Throws.InstanceOf<InsufficientExecutionStackException>().And.InnerException.Null);
+				Assert.That(() => new TestSqlVisitor(restart: expr).Visit(expr), Throws.InstanceOf<InsufficientExecutionStackException>().And.InnerException.Null);
 			}
 			else if (hops is 1)
 			{
-				Assert.That(() => new TestSqlVisitor().Visit(expr), Throws.InstanceOf<InsufficientExecutionStackException>()
+				Assert.That(() => new TestSqlVisitor(restart: expr).Visit(expr), Throws.InstanceOf<InsufficientExecutionStackException>()
 					.And.InnerException.InstanceOf<InsufficientExecutionStackException>()
 					.And.InnerException.InnerException.Null);
 			}
 			else if (hops is 2)
 			{
-				Assert.That(() => new TestSqlVisitor().Visit(expr), Throws.InstanceOf<InsufficientExecutionStackException>()
+				Assert.That(() => new TestSqlVisitor(restart: expr).Visit(expr), Throws.InstanceOf<InsufficientExecutionStackException>()
 					.And.InnerException.InstanceOf<InsufficientExecutionStackException>()
 					.And.InnerException.InnerException.InstanceOf<InsufficientExecutionStackException>()
 					.And.InnerException.InnerException.InnerException.Null);
@@ -269,7 +284,18 @@ namespace Tests.Exceptions
 			}
 		}
 
-		sealed class TestSqlVisitor() : QueryElementVisitor(VisitMode.ReadOnly);
+		sealed class TestSqlVisitor(IQueryElement? restart = null) : QueryElementVisitor(VisitMode.ReadOnly)
+		{
+			private int _walks = 1;
+
+			protected override IQueryElement VisitSqlValue(SqlValue element)
+			{
+				if (restart != null && _walks++ < MaxWalks)
+					Visit(restart);
+
+				return element;
+			}
+		}
 
 		// access needs more stack  as it is in-process provider and needs to use our stack
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/3674")]
