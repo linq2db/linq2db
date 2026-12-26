@@ -1,122 +1,60 @@
----
-title: Getting Started on .NET Framework - Existing Database - LINQ To DB
-author: sdanyliv
----
+# An Existing Database
 
-> [!NOTE]
-> This walkthrough uses T4 templates, which need Visual Studio on Windows. To generate the model on another system, or without an IDE, use the [command-line tool](xref:cli).
+Linq To DB can write the classes for the tables of a database that you already have. There are two tools:
 
-# Getting started with LINQ To DB with an Existing Database
+| | [Command-line tool](../../cli/index.md) | [T4 templates](../../t4.md) |
+|---|---|---|
+| Runs | Everywhere, also in a build | In Visual Studio on Windows, when you save the template |
+| Languages | C#, F# | C# |
+| Changes to the result | Options, or a class with interceptors | Code in the template |
 
-In this walkthrough, you will build a console application that performs basic data access against a Microsoft SQL Server database using LINQ To DB. You will use existing database to create your model.
+Use the command-line tool, unless you work in Visual Studio and want to change the result with code in a template. [CLI or T4 templates](../../cli/index.md#cli-or-t4-templates) has the details.
 
-> [!TIP]  
-> You can view this article's [sample](https://github.com/linq2db/examples/tree/master/SqlServer/GetStarted) on GitHub.
+## With the command-line tool
 
-## Prerequisites
+The tool needs the .NET 10 SDK or later; your project can use any framework. Install it in your project's folder:
 
-The following prerequisites are needed to complete this walkthrough:
-
-* [Visual Studio](https://visualstudio.microsoft.com/downloads/)
-
-* [Northwind Database](https://docs.microsoft.com/en-us/dotnet/framework/data/adonet/sql/linq/downloading-sample-databases)
-
-> [!TIP]  
-> [Northwind Database script file](https://github.com/linq2db/linq2db/blob/master/Data/northwind.sql.zip), which could be executed using Microsoft SQL Server Management Studio
-
-## Create new project
-
-* Open Visual Studio
-
-* File > New > Project...
-
-* From the left menu select Templates > Visual C# > Windows Classic Desktop
-
-* Select the **Console App (.NET Framework)** project template
-
-* Ensure you are targeting **.NET Framework 4.5.1** or later
-
-* Give the project a name and click **OK**
-
-## Install LINQ To DB
-
-To use LINQ To DB, install the package for the database provider(s) you want to target. This walkthrough uses SQL Server. For a list of available providers see [Database Providers](xref:databases).
-
-* Tools > NuGet Package Manager > Package Manager Console
-
-* Run `Install-Package linq2db.SqlServer`
-
-## Generate model from database
-
-Now it's time to generate your model from database.
-
-* Project > New Folder...
-
-* Enter *DataModels* as the name and click **OK**
-
-* DataModels > Add Item...  and select **Text Template**
-
-* Enter *Northwind.tt* as the name and click **OK**
-
-* Copy the content from the file Project > *LinqToDB.Templates\CopyMe.SqlServer.tt.txt*
-
-* Modify host, database name and credentials for your SQL Server in `LoadSqlServerMetadata` function call
-
-* Save *Northwind.tt* - it should invoke model generation
-
-> [!TIP]  
-> There are many ways to customize generation process. Follow this [link](xref:scaffold-t4) for details.
-
-## Use your model
-
-You can now use your model to perform data access.
-
-* Open *App.config*
-* Replace the contents of the file with the following XML (correct connection string based on your server location and credentials)
-
-<!-- [!code-xml[Config](https://github.com/linq2db/examples/blob/master/SqlServer/GetStarted/App.config)] -->
-```xml
-<?xml version="1.0" encoding="utf-8"?>
-
-<configuration>
-  <connectionStrings>
-    <add name="MyDatabase" providerName="System.Data.SqlClient"
-         connectionString="Data Source=.;Database=Northwind;Integrated Security=SSPI;" />
-  </connectionStrings>
-</configuration>
+```sh
+dotnet new tool-manifest
+dotnet tool install linq2db.cli
 ```
 
-* Open *Program.cs*
+Generate the model:
 
-* Replace the contents of the file with the following code
-
-<!-- [!code-csharp[Main](https://github.com/linq2db/examples/blob/master/SqlServer/GetStarted/Program.cs)] -->
-```csharp
-using System;
-using System.Linq;
-
-namespace GetStarted
-{
-	class Program
-	{
-		static void Main(string[] args)
-		{
-			using (var db = new DataModel.NorthwindDB())
-			{
-				var q =
-					from c in db.Customers
-					select c;
-
-				foreach (var c in q)
-					Console.WriteLine(c.ContactName);
-			}
-		}
-	}
-}
+```sh
+dotnet linq2db scaffold -p SQLServer -c "Server=.;Database=Shop;Integrated Security=true;TrustServerCertificate=true" -o Data -n Shop.Data --context-name ShopDb
 ```
 
-* Debug > Start Without Debugging
+`Data` now has a class for each table and view, and the context `ShopDb`. Add the packages, and use it:
 
-You will see list of Contact names.
+```sh
+dotnet add package linq2db
+dotnet add package Microsoft.Data.SqlClient
+```
 
-![image](static/output-existing-db.png)
+```cs
+using LinqToDB;
+using LinqToDB.Async;
+
+using Shop.Data;
+
+var options = new DataOptions<ShopDb>(new DataOptions().UseSqlServer(connectionString));
+
+await using var db = new ShopDb(options);
+
+var products = await db.Products
+    .Where(p => p.Category.Name == "Games")
+    .ToListAsync();
+```
+
+The foreign keys became [associations](../../how-to/associations.md) such as `p.Category`.
+
+After a change of the database, run the same command again with `--overwrite true`. Don't edit the generated files. [Generate a data model](../../cli/scaffold.md) shows how to choose tables, change names and keep the options in a file.
+
+## With a T4 template
+
+1. Install `linq2db`, the ADO.NET provider, and the package with the templates for your database, such as `linq2db.SqlServer`.
+2. Create a `.tt` file with the content of `LinqToDB.Templates\CopyMe.SqlServer.tt.txt`.
+3. Set the server and the database in it, and save it.
+
+[T4 templates](../../t4.md) describes the options.

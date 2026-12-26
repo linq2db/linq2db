@@ -7,6 +7,8 @@
 
 	<ItemGroup>
 		<Compile Include="ShopDb.fs" />
+		<Compile Include="Snippets/FSharpPage.fs" />
+		<Compile Include="Articles/QuickStart.fs" />
 		<Compile Include="Articles/Landing.fs" />
 		<Compile Include="Articles/WindowFunctions.fs" />
 
