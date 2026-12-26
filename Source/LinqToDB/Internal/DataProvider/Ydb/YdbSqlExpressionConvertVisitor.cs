@@ -16,6 +16,16 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 		/// <inheritdoc/>
 		protected override bool SupportsNullInColumn => false;
 
+		/// <summary>
+		/// A decimal literal is written as a <c>Decimal</c> of its mapped type, and YQL computes a remainder beside it in
+		/// that <c>Decimal</c>'s type, so the remainder is left as it is written: a cast to another <c>Decimal</c> would
+		/// only make YQL refuse arithmetic over it beside a decimal column.
+		/// </summary>
+		internal override int? GetDecimalRemainderScale(DbDataType decimalType)
+		{
+			return null;
+		}
+
 		/// <inheritdoc />
 		public override bool CanLowerIntervalDifference => true;
 
@@ -349,6 +359,19 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 			static bool IsFloating(DbDataType t) => t.DataType is DataType.Double or DataType.Single;
 			static bool IsDecimal (DbDataType t) => YdbMappingSchema.IsDecimalStorage(t);
 
+			static bool IsInteger(DbDataType t)
+			{
+				return t.DataType
+					is DataType.SByte
+					or DataType.Byte
+					or DataType.Int16
+					or DataType.UInt16
+					or DataType.Int32
+					or DataType.UInt32
+					or DataType.Int64
+					or DataType.UInt64;
+			}
+
 			var doubleType = MappingSchema.GetDbDataType(typeof(double));
 
 			if (IsFloating(t1) && IsDecimal(t2))
@@ -362,7 +385,59 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 			if (IsDecimal(t1) && IsDecimal(t2) && element.SystemType.UnwrappedNullableType is var type && (type == typeof(double) || type == typeof(float)))
 				return new SqlBinaryExpression(element.SystemType, new SqlCastExpression(element.Expr1, doubleType, null), element.Operation, new SqlCastExpression(element.Expr2, doubleType, null), element.Precedence);
 
+			// an integer widened to a Decimal beside another Decimal operand (1m / x.Int is 1m / CAST(x.Int AS Decimal(10, 0)),
+			// x.Int / x.D is CAST(x.Int AS Decimal) / x.D): YQL refuses arithmetic over two different Decimal types, but takes
+			// an integer beside a Decimal for *, and on the right of one for / and %, and computes in that Decimal's type. So
+			// the widening is dropped there, and elsewhere the integer is cast to the other operand's type; when both operands
+			// are widened integers, the narrower one is cast to the wider one's type.
+			if (IsDecimal(t1) && IsDecimal(t2) && (t1.Precision != t2.Precision || t1.Scale != t2.Scale))
+			{
+				var integer1 = WidenedInteger(element.Expr1);
+				var integer2 = WidenedInteger(element.Expr2);
+
+				if (element.Operation is "+" or "-")
+				{
+					if (integer2 != null && (integer1 == null || (t2.Precision ?? 0) <= (t1.Precision ?? 0)))
+						return new SqlBinaryExpression(element.SystemType, element.Expr1, element.Operation, new SqlCastExpression(integer2, t1, null), element.Precedence);
+
+					if (integer1 != null)
+						return new SqlBinaryExpression(element.SystemType, new SqlCastExpression(integer1, t2, null), element.Operation, element.Expr2, element.Precedence);
+				}
+				else
+				{
+					if (integer2 != null)
+						return new SqlBinaryExpression(element.SystemType, element.Expr1, element.Operation, integer2, element.Precedence);
+
+					if (integer1 != null)
+					{
+						var left = element.Operation is "*" ? integer1 : new SqlCastExpression(integer1, t2, null);
+
+						return new SqlBinaryExpression(element.SystemType, left, element.Operation, element.Expr2, element.Precedence);
+					}
+				}
+			}
+
+			// a bare integer beside a Decimal: YQL refuses it as the widened one above (x.D - x.Int fails with "Cannot substract
+			// type Decimal(22,9) and Int32"), so it is cast to the Decimal's type where the widened one is
+			if (IsDecimal(t1) && IsInteger(t2) && element.Operation is "+" or "-")
+				return new SqlBinaryExpression(element.SystemType, element.Expr1, element.Operation, new SqlCastExpression(element.Expr2, t1, null), element.Precedence);
+
+			if (IsInteger(t1) && IsDecimal(t2) && element.Operation is not "*")
+				return new SqlBinaryExpression(element.SystemType, new SqlCastExpression(element.Expr1, t2, null), element.Operation, element.Expr2, element.Precedence);
+
 			return element;
+		}
+
+		// The integer a CAST to a Decimal of scale 0 widens, or null for any other expression.
+		ISqlExpression? WidenedInteger(ISqlExpression expression)
+		{
+			if (expression is SqlCastExpression { ToType: { DataType: DataType.Decimal, Scale: null or 0 } } cast
+				&& QueryHelper.GetDbDataType(cast.Expression, MappingSchema).SystemType.UnwrapNullableType() is { IsEnum: false, IsIntegerType: true })
+			{
+				return cast.Expression;
+			}
+
+			return null;
 		}
 
 		// The mapping schema writes a date narrow, from 1970-01-01, as whatever type it is mapped to except the wide Date32 and,

@@ -9,6 +9,7 @@ using System.Threading;
 using LinqToDB;
 using LinqToDB.Internal.Extensions;
 using LinqToDB.Mapping;
+using LinqToDB.SqlQuery;
 
 using NUnit.Framework;
 
@@ -1010,6 +1011,834 @@ namespace Tests.Linq
 				Assert.That(Math.Round(result.Decimal, 5), Is.EqualTo(Math.Round((double)NumericDivisionTable.Data[0].Decimal / param, 5)));
 				Assert.That(Math.Round(result.Double, 5), Is.EqualTo(Math.Round(NumericDivisionTable.Data[0].Double / param, 5)));
 			}
+		}
+
+		// A conversion of an integer operand to a wider or floating type decides the type the database computes in
+		// when the other operand is an integer too: without it 1.0 / (double)x.Value is an integer division (the
+		// literal is written as 1), and int.MaxValue * (long)x.Value an int overflow. Beside a floating or decimal
+		// operand the database promotes the integer itself, and a cast must not narrow it.
+
+		[ActiveIssue(Configuration = TestProvName.AllMySql57, ErrorMessage = "should be within{0}1E-09d",
+			Details = "no-issue: MySQL 5.7 has no CAST AS DOUBLE, so the widening is written as DECIMAL(29, 10), and a decimal division keeps four digits of scale (0.3333) - as on master, where 1 / x.Int gives 0.3333 too.")]
+		// Access through Microsoft's drivers rejects the BigInt column of WideningOperandTable in CREATE TABLE, and LibRed cannot
+		// store it in an MDB file.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void DivisionByIntegerConvertedToDoubleKeepsFraction([DataSources(TestProvName.AllNativeAccess, TestProvName.AccessLibRedMdb)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(WideningOperandTable.Data);
+
+			var result = tb
+				.Select(x => new
+				{
+					CastColumn      = 1.0 / (double)x.Value,
+					CastInSum       = 1.0 / (60 + (double)x.Value),
+					ImplicitInt     = 1.0 / x.Value,
+					ImplicitLongSum = 1.0 / (60 + x.Big),
+					ImplicitNull    = 1.0 / x.Nullable,
+				})
+				.Single();
+
+			using (Assert.EnterMultipleScope())
+			{
+				result.CastColumn.ShouldBe(1.0 / 3, 1e-9);
+				result.CastInSum.ShouldBe(1.0 / 63, 1e-9);
+				result.ImplicitInt.ShouldBe(1.0 / 3, 1e-9);
+				result.ImplicitLongSum.ShouldBe(1.0 / 63, 1e-9);
+				result.ImplicitNull!.Value.ShouldBe(1.0 / 3, 1e-9);
+			}
+		}
+
+		[ActiveIssue(Configuration = TestProvName.AllMySql57, ErrorMessage = "should be within{0}1E-09d",
+			Details = "no-issue: MySQL 5.7 has no CAST AS DOUBLE, so the widening is written as DECIMAL(29, 10), and a decimal division keeps four digits of scale (0.3333) - as on master, where 1 / x.Int gives 0.3333 too.")]
+		// Access through Microsoft's drivers rejects the BigInt column of WideningOperandTable in CREATE TABLE, and LibRed cannot
+		// store it in an MDB file.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void ArithmeticOnIntegerConvertedToDoubleKeepsFraction([DataSources(TestProvName.AllNativeAccess, TestProvName.AccessLibRedMdb)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(WideningOperandTable.Data);
+
+			var result = tb
+				.Select(x => new
+				{
+					Subtract = (1.0 - x.Value) / 4,
+					Multiply = 2.0 * x.Value / 4,
+					Modulo   = (10.0 % x.Value) / 4,
+					Negate   = 4.0 / -x.Value,
+				})
+				.Single();
+
+			using (Assert.EnterMultipleScope())
+			{
+				result.Subtract.ShouldBe(-0.5, 1e-9);
+				result.Multiply.ShouldBe(1.5, 1e-9);
+				result.Modulo.ShouldBe(0.25, 1e-9);
+				result.Negate.ShouldBe(-4.0 / 3, 1e-9);
+			}
+		}
+
+		[ActiveIssue(5611, Configurations = [TestProvName.AllSQLite], ErrorMessage = "should be{0}0.3333m{1}but was",
+			Details = "the decimal division loses its scale on SQLite: a CAST to Decimal keeps an integer value an integer.")]
+		[ActiveIssue(6789, Configuration = TestProvName.AllFirebird, ErrorMessage = "should be{0}0.3333m{1}but was",
+			Details = "Firebird gives a decimal division the sum of its operands' scales, so 1 / CAST(x AS Decimal(10, 0)) has scale 0 - as on master, where the operand was not cast at all.")]
+		// Access through Microsoft's drivers rejects the BigInt column of WideningOperandTable in CREATE TABLE, and LibRed cannot
+		// store it in an MDB file.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void DivisionByIntegerConvertedToDecimalKeepsFraction([DataSources(TestProvName.AllNativeAccess, TestProvName.AccessLibRedMdb)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(WideningOperandTable.Data);
+
+			var result = tb
+				.Select(x => new
+				{
+					Implicit = 1m / x.Value,
+					Cast     = 1m / (decimal)x.Big,
+				})
+				.Single();
+
+			// Four digits: MySQL and MariaDB give a decimal division four digits of scale more than the dividend's
+			// (div_precision_increment), so 1 / 3 is 0.3333 there.
+			using (Assert.EnterMultipleScope())
+			{
+				Math
+					.Round(result.Implicit, 4)
+					.ShouldBe(0.3333m);
+				Math
+					.Round(result.Cast, 4)
+					.ShouldBe(0.3333m);
+			}
+		}
+
+		// Access through Microsoft's drivers rejects the BigInt column of WideningOperandTable in CREATE TABLE, and LibRed cannot
+		// store it in an MDB file. An ACCDB stores it, but Access writes no numeric cast, so the product stays a 32-bit integer
+		// and overflows - the same SQL as without the widening.
+		[ThrowsForProvider(typeof(OverflowException), TestProvName.AccessLibRedAccdb)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void MultiplicationByIntegerConvertedToLongDoesNotOverflow([DataSources(TestProvName.AllNativeAccess, TestProvName.AccessLibRedMdb)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(WideningOperandTable.Data);
+
+			var result = tb
+				.Select(x => int.MaxValue * (long)x.Value)
+				.Single();
+
+			result.ShouldBe(int.MaxValue * 3L);
+		}
+
+		[ActiveIssue(Configuration = TestProvName.AllMySql57, ErrorMessage = "should be within{0}1E-09d",
+			Details = "no-issue: MySQL 5.7 has no CAST AS DOUBLE, so the widening is written as DECIMAL(29, 10), and a decimal division keeps four digits of scale (0.3333) - as on master, where 1 / x.Int gives 0.3333 too.")]
+		// Access through Microsoft's drivers rejects the BigInt column of WideningOperandTable in CREATE TABLE, and LibRed cannot
+		// store it in an MDB file.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void DivisionOfInlinedParameterByIntegerKeepsFraction([DataSources(TestProvName.AllNativeAccess, TestProvName.AccessLibRedMdb)] string context)
+		{
+			var one = 1.0;
+
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(WideningOperandTable.Data);
+
+			db.InlineParameters = true;
+
+			var result = tb
+				.Select(x => one / x.Value)
+				.Single();
+
+			result.ShouldBe(1.0 / 3, 1e-9);
+		}
+
+		// Sybase read through AseClient on .NET 11 gives decimals noise in the last digits (4.5000000000000002498m), with or
+		// without the widening, so the decimal results below are compared within this tolerance.
+		const decimal DecimalTolerance = 0.000000001m;
+
+		[ActiveIssue(5611, Configurations = [TestProvName.AllSQLite], ErrorMessage = "should be{0}25000000.125m{1}but was",
+			Details = "the decimal division loses its scale on SQLite: a CAST to Decimal keeps an integer value an integer.")]
+		[ActiveIssue(6789, Configuration = TestProvName.AllFirebird, ErrorMessage = "should be{0}25000000.125m{1}but was",
+			Details = "Firebird gives a decimal division the sum of its operands' scales, so (1 * CAST(x AS Decimal(10, 0))) / 8 has scale 0 - as on master, where the operand was not cast at all.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void DivisionOfLargeIntegerConvertedToDecimalDoesNotOverflow([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(LargeOperandTable.Data);
+
+			var result = tb
+				.Where(x => x.Id == 3)
+				.Select(x => 1m * x.Value / 8)
+				.Single();
+
+			result.ShouldBe(25_000_000.125m, DecimalTolerance);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void RemainderOfDecimalByLargeIntegerDoesNotOverflow([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(LargeOperandTable.Data);
+
+			var result = tb
+				.Where(x => x.Id == 2)
+				.Select(x => 999_999_999m % x.Value)
+				.Single();
+
+			result.ShouldBe(199_999_999m);
+		}
+
+		[ActiveIssue(5994, Configuration = $"{ProviderName.DB2},{TestProvName.AllSapHana}", ErrorMessage = "should be{0}1.5d{1}but was",
+			Details = "DB2 and SAP HANA type a parameter from the integer column beside it, so 0.5 and 1.5 are read as integers; the SQL has no widening cast to change, and is the same without this change.")]
+		[ActiveIssue(6788, Configuration = ProviderName.InformixDB2, ErrorMessage = "should be{0}4.5m{1}but was",
+			Details = "Informix gives @rate::Decimal(2, 1) * an integer column no fraction (5.0); the SQL has no widening cast to change, and is the same without this change.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void FractionalParameterBesideNullableInteger([DataSources] string context)
+		{
+			var factor = 0.5;
+			var rate   = 1.5m;
+
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(LargeOperandTable.Data);
+
+			var result = tb
+				.Where(x => x.Id == 1)
+				.Select(x => new
+				{
+					Double  = factor * x.Nullable,
+					Decimal = rate * x.Nullable,
+					Sum     = factor + x.Nullable,
+					Divided = factor / x.Nullable,
+				})
+				.Single();
+
+			using (Assert.EnterMultipleScope())
+			{
+				result.Double.ShouldBe(1.5);
+				result.Decimal!.Value.ShouldBe(4.5m, DecimalTolerance);
+				result.Sum.ShouldBe(3.5);
+				// MySQL computes the division in decimals, to five digits, when the client writes the double parameter
+				// into the command text as a literal (MySql.Data).
+				result.Divided!.Value.ShouldBe(0.5 / 3, 1e-4);
+			}
+
+			tb
+				.Count(x => factor * x.Nullable > 1)
+				.ShouldBe(3);
+		}
+
+		[ActiveIssue(5994, Configuration = $"{ProviderName.DB2},{TestProvName.AllSapHana}", ErrorMessage = "should be{0}1.5d{1}but was",
+			Details = "DB2 and SAP HANA type a parameter from the integer column beside it, so 0.5 and 1.5 are read as integers; the SQL has no widening cast to change, and is the same without this change.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void FractionalValueBesideConvertedInteger([DataSources] string context)
+		{
+			var factor = 0.5;
+
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(LargeOperandTable.Data);
+
+			var result = tb
+				.Where(x => x.Id == 1)
+				.Select(x => new { Parameter = factor * x.Value, Constant = 1.5m * x.Value })
+				.Single();
+
+			using (Assert.EnterMultipleScope())
+			{
+				result.Parameter.ShouldBe(1.5);
+				result.Constant.ShouldBe(4.5m, DecimalTolerance);
+			}
+		}
+
+		[ActiveIssue(5994, Configuration = $"{ProviderName.DB2},{TestProvName.AllSapHana}", ErrorMessage = "should be{0}300000000m{1}but was",
+			Details = "DB2 and SAP HANA type a parameter from the integer column beside it, so 0.5 and 1.5 are read as integers; the SQL has no widening cast to change, and is the same without this change.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void DecimalBesideLargeIntegerDoesNotOverflow([DataSources] string context)
+		{
+			var price = 1.5m;
+
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(LargeOperandTable.Data);
+
+			var result = tb
+				.Where(x => x.Id == 2)
+				.Select(x => new
+				{
+					Parameter  = price * x.Value,
+					Expression = (x.Price + 1) * x.Value,
+					Constant   = 1.5m * x.Value,
+				})
+				.Single();
+
+			using (Assert.EnterMultipleScope())
+			{
+				result.Parameter.ShouldBe(300_000_000m);
+				result.Expression.ShouldBe(700_000_000m);
+				result.Constant.ShouldBe(300_000_000m);
+			}
+
+			tb
+				.GroupBy(x => 1)
+				.Select(g => g.Sum(x => x.Price) * g.Sum(x => x.Value))
+				.Single()
+				.ShouldBe(7.5m * 400_000_004);
+		}
+
+		// The value of an inlined parameter is not known when the query is translated, so a fractional one must not be
+		// taken for an integer: the remainder of 10.5 by 3 is 1.5, not a whole number.
+		[ActiveIssue(6790, Configurations = [TestProvName.AllSQLite, TestProvName.AllFirebird, TestProvName.AllSqlCe, TestProvName.AllAccess], ErrorMessage = "should be{0}1.5m{1}but was",
+			Details = "the remainder of a fractional dividend is computed over integers: SQLite's % casts its operands to INTEGER, Firebird's MOD rounds a fractional argument, SQL CE casts the dividend to Int, and Access's MOD rounds its operands - as on master.")]
+		[ActiveIssue(6384, Configuration = TestProvName.AllDB2, ErrorMessage = "should be{0}1.5m{1}but was",
+			Details = "DB2 writes MOD(INT(left), right), so the fraction of the dividend is dropped - as on master.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void RemainderOfInlinedDecimalParameterKeepsFraction([DataSources] string context)
+		{
+			var rate = 10.5m;
+
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(LargeOperandTable.Data);
+
+			db.InlineParameters = true;
+
+			var result = tb
+				.Where(x => x.Id == 1)
+				.Select(x => rate % x.Value)
+				.Single();
+
+			result.ShouldBe(1.5m, DecimalTolerance);
+		}
+
+		// As RemainderOfInlinedDecimalParameterKeepsFraction, for a double and a float.
+		[ActiveIssue(6790, Configurations = [TestProvName.AllSQLite, TestProvName.AllFirebird, TestProvName.AllSqlCe, TestProvName.AllAccess, TestProvName.AllSqlServer], ErrorMessage = "should be within{0}1.5d{1}but was",
+			Details = "the remainder of a fractional dividend is computed over integers: SQLite's % casts its operands to INTEGER, Firebird's MOD rounds a fractional argument, SQL CE and SQL Server convert the dividend to Int, and Access's MOD rounds its operands - as on master.")]
+		[ActiveIssue(6384, Configuration = TestProvName.AllDB2, ErrorMessage = "should be within{0}1.5d{1}but was",
+			Details = "DB2 writes MOD(INT(left), right), so the fraction of the dividend is dropped - as on master.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void RemainderOfInlinedFloatingParameterKeepsFraction([DataSources] string context)
+		{
+			var factor = 10.5;
+			var ratio  = 10.5f;
+
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(LargeOperandTable.Data);
+
+			db.InlineParameters = true;
+
+			var result = tb
+				.Where(x => x.Id == 1)
+				.Select(x => new
+				{
+					Double = factor % x.Value,
+					Single = ratio % x.Value,
+				})
+				.Single();
+
+			using (Assert.EnterMultipleScope())
+			{
+				result.Double.ShouldBe(1.5, 1e-9);
+				result.Single.ShouldBe(1.5f, 1e-6f);
+			}
+		}
+
+		// A coalesce is typed by its first operand, an int here, while its value is the fractional second one: the remainder
+		// over it is not one of integers.
+		[ActiveIssue(6790, Configurations = [TestProvName.AllSQLite, TestProvName.AllFirebird, TestProvName.AllAccess], ErrorMessage = "should be{0}1.5m{1}but was",
+			Details = "the remainder of a fractional dividend is computed over integers: SQLite's % casts its operands to INTEGER, Firebird's MOD rounds a fractional argument, and Access's MOD rounds its operands - as on master.")]
+		[ActiveIssue(Configuration = TestProvName.AllYdb, ErrorMessage = "uncompatible coalesce types",
+			Details = "issue not filed yet: the conversion of the integer to decimal inside the coalesce is dropped, and YQL refuses a coalesce of an Int32 and a Decimal - as on master.")]
+		[ActiveIssue(6790, Configuration = TestProvName.AllSqlCe,
+			Details = "SQL CE takes no remainder of a numeric or floating operand (its documentation: modulo is not supported on real, float, money and numeric), and a coalesce typed int by its first operand is not cast to Int - as on master. Not measured here: no SQL CE on Linux.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void RemainderOfCoalesceKeepsFraction([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(CoalesceOperandTable.Data);
+
+			var result = tb
+				.Select(x => new
+				{
+					Literal = (x.Nullable ?? 10.5m) % x.Value,
+					Column  = (x.Nullable ?? x.Price) % x.Value,
+					Divisor = 10.00m % (x.Nullable ?? 2.75m),
+				})
+				.Single();
+
+			using (Assert.EnterMultipleScope())
+			{
+				result.Literal.ShouldBe(1.5m, DecimalTolerance);
+				result.Column.ShouldBe(1.5m, DecimalTolerance);
+				result.Divisor.ShouldBe(1.75m, DecimalTolerance);
+
+				tb
+					.Sum(x => (x.Nullable ?? 10.5m) % x.Value)
+					.ShouldBe(1.5m, DecimalTolerance);
+
+				tb
+					.Count(x => (x.Nullable ?? 10.5m) % x.Value > 1.25m && (x.Nullable ?? 10.5m) % x.Value < 1.75m)
+					.ShouldBe(1);
+
+				tb
+					.Select(x => new { Coalesced = x.Nullable ?? 10.5m, x.Value })
+					.Distinct()
+					.Select(x => x.Coalesced % x.Value)
+					.Single()
+					.ShouldBe(1.5m, DecimalTolerance);
+			}
+		}
+
+		// As RemainderOfCoalesceKeepsFraction, with a parameter as the second operand of the coalesce.
+		[ActiveIssue(6790, Configurations = [TestProvName.AllSQLite, TestProvName.AllFirebird, TestProvName.AllAccess], ErrorMessage = "should be{0}1.5m{1}but was",
+			Details = "the remainder of a fractional dividend is computed over integers: SQLite's % casts its operands to INTEGER, Firebird's MOD rounds a fractional argument, and Access's MOD rounds its operands - as on master.")]
+		[ActiveIssue(Configuration = TestProvName.AllDuckDB, ErrorMessage = "should be{0}1.5m{1}but was",
+			Details = "issue not filed yet: the conversion of the integer to decimal inside the coalesce is dropped, and DuckDB types the parameter beside it as an integer, so 10.5 is read as 10 - as on master.")]
+		[ActiveIssue(Configuration = TestProvName.AllYdb, ErrorMessage = "uncompatible coalesce types",
+			Details = "issue not filed yet: the conversion of the integer to decimal inside the coalesce is dropped, and YQL refuses a coalesce of an Int32 and a Decimal - as on master.")]
+		[ActiveIssue(6790, Configuration = TestProvName.AllSqlCe,
+			Details = "SQL CE takes no remainder of a numeric or floating operand (its documentation: modulo is not supported on real, float, money and numeric), and a coalesce typed int by its first operand is not cast to Int - as on master. Not measured here: no SQL CE on Linux.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void RemainderOfCoalesceWithParameterKeepsFraction([DataSources] string context)
+		{
+			var rate = 10.5m;
+
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(CoalesceOperandTable.Data);
+
+			var result = tb
+				.Select(x => (x.Nullable ?? rate) % x.Value)
+				.Single();
+
+			result.ShouldBe(1.5m, DecimalTolerance);
+		}
+
+		// As RemainderOfCoalesceKeepsFraction, for a double and a float.
+		[ActiveIssue(6790, Configurations = [TestProvName.AllSQLite, TestProvName.AllFirebird, TestProvName.AllAccess], ErrorMessage = "should be within{0}1.5d{1}but was",
+			Details = "the remainder of a fractional dividend is computed over integers: SQLite's % casts its operands to INTEGER, Firebird's MOD rounds a fractional argument, and Access's MOD rounds its operands - as on master.")]
+		[ActiveIssue(6790, Configuration = TestProvName.AllSqlCe,
+			Details = "SQL CE takes no remainder of a numeric or floating operand (its documentation: modulo is not supported on real, float, money and numeric), and a coalesce typed int by its first operand is not cast to Int - as on master. Not measured here: no SQL CE on Linux.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void FloatingRemainderOfCoalesceKeepsFraction([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(CoalesceOperandTable.Data);
+
+			var result = tb
+				.Select(x => new
+				{
+					Double = (x.Nullable ?? 10.5) % x.Value,
+					Single = (x.Nullable ?? 10.5f) % x.Value,
+				})
+				.Single();
+
+			using (Assert.EnterMultipleScope())
+			{
+				result.Double.ShouldBe(1.5, 1e-9);
+				result.Single.ShouldBe(1.5f, 1e-6f);
+			}
+		}
+
+		[ActiveIssue(6790, Configuration = TestProvName.AllSqlServer, ErrorMessage = "Arithmetic overflow error converting expression to data type int",
+			Details = "SQL Server has no floating remainder, and a double dividend is converted to an int, which 10000000000 overflows - as on master.")]
+		[ActiveIssue(6384, Configuration = TestProvName.AllDB2,
+			Details = "DB2 writes MOD(INT(left), right), and 10000000000 overflows the 32-bit INT - as on master. Not measured here.")]
+		[ActiveIssue(6790, Configuration = TestProvName.AllSqlCe,
+			Details = "SQL CE casts a dividend that is not an integer to Int, which 10000000000 overflows - as on master. Not measured here: no SQL CE on Linux.")]
+		// A coalesce is typed by its first operand, an int here, while its value is the long second one: the remainder by it
+		// is not an int.
+		// Access's MOD works on 32-bit integers, which 10000000000 overflows, on master too.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void RemainderByCoalesceOfLongKeepsItsValue([DataSources(TestProvName.AllNativeAccess)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(CoalesceOperandTable.Data);
+
+			var result = tb
+				.Select(x => new
+				{
+					Decimal = 10_000_000_000m % (x.Nullable ?? 7_000_000_000L),
+					Double  = 1e10 % (x.Nullable ?? 7_000_000_000L),
+				})
+				.Single();
+
+			using (Assert.EnterMultipleScope())
+			{
+				result.Decimal.ShouldBe(3_000_000_000m);
+				result.Double.ShouldBe(3e9);
+			}
+		}
+
+		// YQL takes an integer beside a Decimal for *, on the right of one for / and %, and arithmetic over two Decimal types
+		// only when they are the same: elsewhere an integer beside a Decimal column is cast to the column's type.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void IntegerBesideDecimalColumnOfDefaultPrecision([IncludeDataSources(true, TestProvName.AllYdb)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(DecimalColumnTable.Data);
+
+			var result = tb
+				.Select(x => new
+				{
+					Divide    = x.Int / x.Wide,
+					Subtract  = x.Int - x.Wide,
+					Add       = x.Int + x.Wide,
+					Remainder = x.Int % x.Wide,
+					Nullable  = x.Nullable - x.Wide,
+					Long      = (decimal)x.Long - x.Wide,
+					Sum       = (x.Int + 1) - x.Wide,
+					Minus     = x.Wide - x.Int,
+					Plus      = x.Wide + x.Long,
+					Default   = x.Default + x.Int,
+					Widened   = (decimal)x.Int - (decimal)x.Long,
+					Multiply  = x.Wide * x.Int,
+					Quotient  = x.Wide / x.Int,
+				})
+				.Single();
+
+			using (Assert.EnterMultipleScope())
+			{
+				result.Divide.ShouldBe(1.2m);
+				result.Subtract.ShouldBe(0.5m);
+				result.Add.ShouldBe(5.5m);
+				result.Remainder.ShouldBe(0.5m);
+				result.Nullable!.Value.ShouldBe(0.5m);
+				result.Long.ShouldBe(0.5m);
+				result.Sum.ShouldBe(1.5m);
+				result.Minus.ShouldBe(-0.5m);
+				result.Plus.ShouldBe(5.5m);
+				result.Default.ShouldBe(5.5m);
+				result.Widened.ShouldBe(0m);
+				result.Multiply.ShouldBe(7.5m);
+				result.Quotient.ShouldBe(2.5m / 3, DecimalTolerance);
+			}
+		}
+
+		// As IntegerBesideDecimalColumnOfDefaultPrecision, beside a column narrower than the default Decimal(22, 9).
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void IntegerBesideNarrowerDecimalColumn([IncludeDataSources(true, TestProvName.AllYdb)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(DecimalColumnTable.Data);
+
+			var result = tb
+				.Select(x => new
+				{
+					Subtract = x.Int - x.Narrow,
+					Add      = x.Int + x.Narrow,
+					Divide   = x.Int / x.Narrow,
+					Minus    = x.Narrow - x.Long,
+					Plus     = x.Narrow + x.Nullable,
+				})
+				.Single();
+
+			using (Assert.EnterMultipleScope())
+			{
+				result.Subtract.ShouldBe(0.5m);
+				result.Add.ShouldBe(5.5m);
+				result.Divide.ShouldBe(1.2m);
+				result.Minus.ShouldBe(-0.5m);
+				result.Plus!.Value.ShouldBe(5.5m);
+			}
+		}
+
+		[ActiveIssue(5611, Configurations = [TestProvName.AllSQLite], ErrorMessage = "should be{0}0.25m{1}but was",
+			Details = "the decimal division loses its scale on SQLite: a CAST to Decimal keeps an integer value an integer.")]
+		[ActiveIssue(6789, Configuration = TestProvName.AllFirebird, ErrorMessage = "should be{0}0.25m{1}but was",
+			Details = "Firebird gives a decimal division the sum of its operands' scales, so CAST(MOD(10, x) AS Decimal(10, 0)) / 4 has scale 0 - as on master, where the remainder was not cast at all.")]
+		// Access through Microsoft's drivers rejects the BigInt column of WideningOperandTable in CREATE TABLE, and LibRed cannot
+		// store it in an MDB file.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void DivisionOfDecimalRemainderKeepsFraction([DataSources(TestProvName.AllNativeAccess, TestProvName.AccessLibRedMdb)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(WideningOperandTable.Data);
+
+			var result = tb
+				.Select(x => new
+				{
+					Int      = (10m % x.Value) / 4,
+					Long     = (10m % x.Big) / 4,
+					Nullable = (10m % x.Nullable) / 4,
+				})
+				.Single();
+
+			using (Assert.EnterMultipleScope())
+			{
+				result.Int.ShouldBe(0.25m, DecimalTolerance);
+				result.Long.ShouldBe(0.25m, DecimalTolerance);
+				result.Nullable!.Value.ShouldBe(0.25m, DecimalTolerance);
+			}
+		}
+
+		// As DivisionOfDecimalRemainderKeepsFraction, over a decimal coalesce or condition whose operands are all integers or
+		// whole literals: its remainder is taken over integers too, and must be a decimal again before it is divided.
+		[ActiveIssue(5611, Configurations = [TestProvName.AllSQLite], ErrorMessage = "should be{0}0.25m{1}but was",
+			Details = "the decimal division loses its scale on SQLite: a CAST to Decimal keeps an integer value an integer.")]
+		[ActiveIssue(6789, Configuration = TestProvName.AllFirebird, ErrorMessage = "should be{0}0.25m{1}but was",
+			Details = "Firebird gives a decimal division the sum of its operands' scales, so CAST(MOD(COALESCE(x, 10), 4) AS Decimal(10, 0)) / 8 has scale 0 - as on master, where the remainder was not cast at all.")]
+		[ActiveIssue(Configuration = TestProvName.AllYdb, ErrorMessage = "uncompatible coalesce types",
+			Details = "issue not filed yet: the conversion of the integer to decimal inside the coalesce is dropped, and YQL refuses a coalesce of an Int32 and a Decimal; the integer remainder of the second column is not cast either, and YQL refuses to divide it by a Decimal - as on master.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void DivisionOfRemainderOfWholeCoalesceKeepsFraction([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(CoalesceOperandTable.Data);
+
+			var result = tb
+				.Select(x => new
+				{
+					Literal   = (x.Nullable ?? 10m) % 4m / 8,
+					Column    = (x.Nullable ?? (decimal)x.Value) % 2m / 4,
+					Condition = (x.Value > 0 ? 10m : x.Value) % 4m / 8,
+				})
+				.Single();
+
+			using (Assert.EnterMultipleScope())
+			{
+				result.Literal.ShouldBe(0.25m, DecimalTolerance);
+				result.Column.ShouldBe(0.25m, DecimalTolerance);
+				result.Condition.ShouldBe(0.25m, DecimalTolerance);
+			}
+		}
+
+		// A product of a decimal remainder has the room the integer remainder had: on Firebird before 4 a numeric(18, s) is a
+		// 64-bit integer, and every digit of scale the remainder is cast with would take one from the product.
+		// Access writes no numeric cast, so the product of the 32-bit remainder stays a 32-bit integer: the ODBC driver reads
+		// it as one and refuses 199999995000, and LibRed overflows - the same SQL as without the cast.
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = "Numeric value out of range")]
+		[ThrowsForProvider(typeof(OverflowException), TestProvName.AllAccessLibRed)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void DecimalRemainderTimesFactorDoesNotOverflow([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(LargeOperandTable.Data);
+
+			var result = tb
+				.Where(x => x.Id == 3)
+				.Select(x => (999_999_999m % x.Value) * 1000m)
+				.Single();
+
+			result.ShouldBe(199_999_995_000m);
+		}
+
+		[ActiveIssue(Configuration = TestProvName.AllYdb, ErrorMessage = "Type annotation",
+			Details = "no-issue: YQL refuses arithmetic over two different Decimal types, here the remainder's Decimal(22, 9) and the column's Decimal(18, 2), as on master.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void DecimalRemainderTimesDecimalColumnDoesNotOverflow([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(LargeFactorTable.Data);
+
+			var result = tb
+				.Select(x => (10m % x.Value) * x.Price)
+				.Single();
+
+			result.ShouldBe(1_000_000_000m);
+		}
+
+		// ClickHouse gives a decimal quotient the scale of its dividend, so the remainder keeps the scale a decimal literal is
+		// written with there; PostgreSQL computes the remainder in integers and gives the quotient a scale of its own. Elsewhere a
+		// decimal quotient can keep fewer digits whatever its operands: SQL Server keeps max(6, s1 + p2 + 1), 8 here.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void DivisionOfDecimalRemainderKeepsDigits([IncludeDataSources(true, TestProvName.AllClickHouse, TestProvName.AllPostgreSQL)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(LargeOperandTable.Data);
+
+			var result = tb
+				.Where(x => x.Id == 1)
+				.Select(x => (10m % x.Value) / 3_000_000)
+				.Single();
+
+			result.ShouldBe(1m / 3_000_000, 0.0000000001m);
+		}
+
+		[ActiveIssue(6384, Configuration = TestProvName.AllDB2,
+			Details = "DB2 writes MOD(INT(left), right), and 4000000000 overflows the 32-bit INT - as on master. Not measured here.")]
+		[ActiveIssue(6790, Configuration = TestProvName.AllSqlCe,
+			Details = "SQL CE casts a dividend that is not an integer to Int, which 4000000000 overflows - as on master. Not measured here: no SQL CE on Linux.")]
+		// A uint holds values above int.MaxValue, so a remainder by one is typed long, not int.
+		// Access writes a uint as a 32-bit integer, so uint.MaxValue does not reach the database.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void DecimalRemainderByLargeUnsignedIntegerKeepsItsValue([DataSources(TestProvName.AllAccess)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(UnsignedOperandTable.Data);
+
+			var result = tb
+				.Select(x => 4_000_000_000m % x.UInt)
+				.Single();
+
+			result.ShouldBe(4_000_000_000m);
+		}
+
+		[ActiveIssue(6790, Configuration = TestProvName.AllSqlServer, ErrorMessage = "Arithmetic overflow error converting expression to data type int",
+			Details = "SQL Server has no floating remainder, and a double dividend is converted to an int, which 4000000000 overflows - as on master.")]
+		[ActiveIssue(6384, Configuration = TestProvName.AllDB2,
+			Details = "DB2 writes MOD(INT(left), right), and 4000000000 overflows the 32-bit INT - as on master. Not measured here.")]
+		[ActiveIssue(6790, Configuration = TestProvName.AllSqlCe,
+			Details = "SQL CE casts a dividend that is not an integer to Int, which 4000000000 overflows - as on master. Not measured here: no SQL CE on Linux.")]
+		// Access writes a uint as a 32-bit integer, so uint.MaxValue does not reach the database.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void DoubleRemainderByLargeUnsignedIntegerKeepsItsValue([DataSources(TestProvName.AllAccess)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(UnsignedOperandTable.Data);
+
+			var result = tb
+				.Select(x => 4e9 % x.UInt)
+				.Single();
+
+			result.ShouldBe(4e9);
+		}
+
+		// A decimal mapped by its type name: the widening cast must hold every value of the integer, whatever the name says.
+		// ClickHouse writes a decimal only as one of its sized Decimal types.
+		// Access through Microsoft's drivers rejects the BigInt column of WideningOperandTable in CREATE TABLE, and LibRed cannot
+		// store it in an MDB file.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void WideningToDecimalMappedByNameDoesNotOverflow([DataSources(TestProvName.AllNativeAccess, TestProvName.AccessLibRedMdb)] string context)
+		{
+			var dataType = context.IsAnyOf(TestProvName.AllClickHouse) ? DataType.Decimal128 : DataType.Decimal;
+			var ms       = new MappingSchema();
+
+			ms.SetDataType(typeof(decimal), new SqlDataType(new DbDataType(typeof(decimal), dataType, "Decimal(18, 10)")));
+
+			using var db = GetDataContext(context, ms);
+			using var tb = db.CreateLocalTable(WideningOperandTable.Data);
+
+			var result = tb
+				.Select(x => 1m * (x.Value + 199_999_997))
+				.Single();
+
+			result.ShouldBe(200_000_000m);
+		}
+
+		// A whole floating literal is written without an exponent, so as an integer, up to 1e9 for a float (G9) and 1e17 for a
+		// double (G17).
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void DivisionOfLargeWholeLiteralByIntegerKeepsFraction([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(LargeOperandTable.Data);
+
+			var result = tb
+				.Where(x => x.Id == 3)
+				.Select(x => new
+				{
+					Single = 5e8f / x.Value,
+					Double = 1e16 / x.Value,
+				})
+				.Single();
+
+			using (Assert.EnterMultipleScope())
+			{
+				result.Single.ShouldBe(2.5f, 1e-3f);
+				result.Double.ShouldBe(49_999_999.75, 1e-3);
+			}
+		}
+
+		// Access through Microsoft's drivers rejects the BigInt column of WideningOperandTable in CREATE TABLE, and LibRed cannot
+		// store it in an MDB file. An ACCDB stores it, but Access writes no numeric cast, so the product stays a 32-bit integer
+		// and overflows - the same SQL as without the widening.
+		[ThrowsForProvider(typeof(OverflowException), TestProvName.AccessLibRedAccdb)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void MultiplicationByInlinedLongParameterDoesNotOverflow([DataSources(TestProvName.AllNativeAccess, TestProvName.AccessLibRedMdb)] string context)
+		{
+			long factor = int.MaxValue;
+
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(WideningOperandTable.Data);
+
+			db.InlineParameters = true;
+
+			var result = tb
+				.Select(x => factor * x.Value)
+				.Single();
+
+			result.ShouldBe(int.MaxValue * 3L);
+		}
+
+		[Table]
+		sealed class LargeOperandTable
+		{
+			[PrimaryKey]                        public int     Id       { get; set; }
+			[Column]                            public int     Value    { get; set; }
+			[Column]                            public int?    Nullable { get; set; }
+			[Column(Precision = 18, Scale = 2)] public decimal Price    { get; set; }
+
+			public static readonly LargeOperandTable[] Data =
+			[
+				new LargeOperandTable() { Id = 1, Value = 3,           Nullable = 3, Price = 2.50m },
+				new LargeOperandTable() { Id = 2, Value = 200_000_000, Nullable = 3, Price = 2.50m },
+				new LargeOperandTable() { Id = 3, Value = 200_000_001, Nullable = 3, Price = 2.50m },
+			];
+		}
+
+		[Table]
+		sealed class LargeFactorTable
+		{
+			[PrimaryKey]                        public int     Id    { get; set; }
+			[Column]                            public int     Value { get; set; }
+			[Column(Precision = 18, Scale = 2)] public decimal Price { get; set; }
+
+			public static readonly LargeFactorTable[] Data =
+			[
+				new LargeFactorTable() { Id = 1, Value = 3, Price = 1_000_000_000m },
+			];
+		}
+
+		[Table]
+		sealed class CoalesceOperandTable
+		{
+			[PrimaryKey]                        public int     Id       { get; set; }
+			[Column]                            public int     Value    { get; set; }
+			[Column]                            public int?    Nullable { get; set; }
+			[Column(Precision = 18, Scale = 2)] public decimal Price    { get; set; }
+
+			public static readonly CoalesceOperandTable[] Data =
+			[
+				new CoalesceOperandTable() { Id = 1, Value = 3, Nullable = null, Price = 10.5m },
+			];
+		}
+
+		[Table]
+		sealed class DecimalColumnTable
+		{
+			[PrimaryKey]                        public int     Id       { get; set; }
+			[Column]                            public int     Int      { get; set; }
+			[Column]                            public int?    Nullable { get; set; }
+			[Column]                            public long    Long     { get; set; }
+			[Column(Precision = 22, Scale = 9)] public decimal Wide     { get; set; }
+			[Column(Precision = 18, Scale = 2)] public decimal Narrow   { get; set; }
+			[Column]                            public decimal Default  { get; set; }
+
+			public static readonly DecimalColumnTable[] Data =
+			[
+				new DecimalColumnTable() { Id = 1, Int = 3, Nullable = 3, Long = 3, Wide = 2.5m, Narrow = 2.5m, Default = 2.5m },
+			];
+		}
+
+		[Table]
+		sealed class UnsignedOperandTable
+		{
+			[PrimaryKey] public int  Id   { get; set; }
+			[Column]     public uint UInt { get; set; }
+
+			public static readonly UnsignedOperandTable[] Data =
+			[
+				new UnsignedOperandTable() { Id = 1, UInt = uint.MaxValue },
+			];
+		}
+
+		// Access through Microsoft's drivers (Jet and ACE, OLE DB and ODBC) rejects a BigInt column in CREATE TABLE ("Syntax error
+		// in field definition"), and LibRed cannot store one in an MDB file, so the tests over this table skip them.
+		[Table]
+		sealed class WideningOperandTable
+		{
+			[PrimaryKey] public int    Id       { get; set; }
+			[Column]     public int    Value    { get; set; }
+			[Column]     public long   Big      { get; set; }
+			[Column]     public int?   Nullable { get; set; }
+
+			public static readonly WideningOperandTable[] Data =
+			[
+				new WideningOperandTable() { Id = 1, Value = 3, Big = 3, Nullable = 3 },
+			];
 		}
 
 		sealed class NumericDivisionTable
