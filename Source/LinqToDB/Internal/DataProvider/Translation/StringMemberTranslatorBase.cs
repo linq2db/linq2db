@@ -948,6 +948,10 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			bool                                       isNullableResult,
 			DbDataType                                 emptyValueType)
 		{
+			// Without groups the aggregate answers for an empty source as well, with NULL.
+			if (composer.BuildInfo is not { IsGroupBy: true } && aggregateSql is SqlExtendedFunction { CanBeNull: null } function)
+				aggregateSql = function.WithCanBeNull(true);
+
 			composer.SetResult(aggregateSql);
 
 			if (!isNullableResult)

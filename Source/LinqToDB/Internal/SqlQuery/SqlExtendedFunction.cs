@@ -121,6 +121,32 @@ namespace LinqToDB.Internal.SqlQuery
 				argumentDomain: ArgumentDomain);
 		}
 
+		/// <summary>
+		/// Returns a copy of this function with another <see cref="CanBeNull"/>.
+		/// </summary>
+		public SqlExtendedFunction WithCanBeNull(bool? canBeNull)
+		{
+			return new SqlExtendedFunction(
+				Type,
+				FunctionName,
+				Arguments,
+				ArgumentsNullability,
+				canBeNull,
+				CanBeNullInAggregationQuery,
+				WithinGroup,
+				PartitionBy,
+				OrderBy,
+				Filter,
+				FrameClause,
+				IsAggregate,
+				CanBeAffectedByOrderBy,
+				keepClause: KeepClause,
+				nullTreatment: NullTreatment,
+				fromPosition: FromPosition,
+				isWindowFunction: IsWindowFunction,
+				argumentDomain: ArgumentDomain);
+		}
+
 		public SqlExtendedFunction WithFunctionName(string functionName)
 		{
 			return new SqlExtendedFunction(

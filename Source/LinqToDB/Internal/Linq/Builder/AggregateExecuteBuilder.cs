@@ -1,7 +1,11 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
+using System.Linq;
 using System.Linq.Expressions;
 
+using LinqToDB.Expressions;
+using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Expressions;
 using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.SqlQuery;
@@ -44,8 +48,13 @@ namespace LinqToDB.Internal.Linq.Builder
 			// doesn't leak into outer state consumed by CteUnion's parent RN OVER (ORDER BY ...).
 			using var orderByIsolation = builder.IsolateOrderBy();
 
+			var lambda = methodCall.Arguments[1].UnwrapLambda();
+
 			if (sequence == null)
 			{
+				if (MoveFiltersToSource(ref sequenceExpression, ref lambda))
+					sequenceArgument = builder.BuildAggregationRootExpression(sequenceExpression);
+
 				var buildResult = builder.TryBuildSequence(new BuildInfo(buildInfo, sequenceArgument, new SelectQuery()) { CreateSubQuery = true });
 
 				if (buildResult.BuildContext == null)
@@ -60,8 +69,6 @@ namespace LinqToDB.Internal.Linq.Builder
 				sequence             = aggregateRootContext;
 				placeholderSequence  = sequence;
 			}
-
-			var lambda = methodCall.Arguments[1].UnwrapLambda();
 
 			var aggregateBody = SequenceHelper.PrepareBody(lambda, sequence);
 
@@ -114,6 +121,111 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			return BuildSequenceResult.FromContext(context);
 
+		}
+
+		// Without groups, a condition on the rows of the aggregate selects the rows to read. Left in the body, it becomes a part
+		// of the aggregate (FILTER, CASE), and the database reads every row of the source.
+		static bool MoveFiltersToSource(ref Expression sequence, ref LambdaExpression aggregate)
+		{
+			// The body has to be the aggregate itself. What surrounds an aggregate can be decided without it, and a query left
+			// with no aggregate returns no row when nothing matches. A LINQ operator, such as Any, needs no aggregate either.
+			if (aggregate.Body.UnwrapConvert() is not MethodCallExpression { IsQueryable: false } call)
+				return false;
+
+			var reordered = call.Update(call.Object, call.Arguments.Select(FilterBeforeSort));
+			var body      = aggregate.Body.Replace(call, reordered);
+
+			var param    = aggregate.Parameters[0];
+			var filtered = reordered.Arguments
+				.Select(a => FindFilteredSource(a, param))
+				.FirstOrDefault(a => a != null);
+
+			if (filtered == null)
+				return false;
+
+			// The condition itself, or another argument, reads the rows without the condition.
+			if (body.GetCount(param, static (p, e) => e == p) != 1)
+				return false;
+
+			var elementType = TypeHelper.GetEnumerableElementType(filtered.Type);
+			var newParam    = Expression.Parameter(typeof(IEnumerable<>).MakeGenericType(elementType), param.Name);
+			var newSequence = filtered.Replace(param, BuildExpressionUtils.EnsureEnumerableType(sequence, param.Type));
+
+			sequence  = BuildExpressionUtils.EnsureQueryable(newSequence, elementType);
+			aggregate = Expression.Lambda(body.Replace(filtered, BuildExpressionUtils.EnsureEnumerableType(newParam, filtered.Type)), newParam);
+
+			return true;
+		}
+
+		// A condition after a sort selects the same rows before it, and there it can leave the body.
+		static Expression FilterBeforeSort(Expression sequence)
+		{
+			if (sequence is not MethodCallExpression { IsQueryable: true, Arguments: [var source, ..] } call)
+				return sequence;
+
+			source = FilterBeforeSort(source);
+
+			// A user's own Where may take only sorted rows.
+			if (call is { IsBuiltInQueryable: true, Method.Name: nameof(Queryable.Where) }
+				&& call.Arguments[1].Unwrap() is LambdaExpression { Parameters.Count: 1 }
+				&& source is MethodCallExpression { IsQueryable: true, IsOrderByMethodName: true } sort)
+			{
+				var filtered = FilterBeforeSort(call.Update(call.Object, [sort.Arguments[0], .. call.Arguments.Skip(1)]));
+
+				// A condition over a base type returns rows the sort cannot take.
+				if (sort.Method.GetParameters()[0].ParameterType.IsAssignableFrom(filtered.Type))
+					return sort.Update(sort.Object, [filtered, .. sort.Arguments.Skip(1)]);
+			}
+
+			return call.Update(call.Object, [source, .. call.Arguments.Skip(1)]);
+		}
+
+		/// <summary>
+		/// Returns <paramref name="source"/> with the conditions and projections over it, up to the last condition, or
+		/// <see langword="null"/> when <paramref name="argument"/> has no condition that can be separated.
+		/// </summary>
+		static Expression? FindFilteredSource(Expression argument, ParameterExpression source)
+		{
+			var current = argument.UnwrapConvert();
+
+			while (current is MethodCallExpression { IsQueryable: true } call && (call.IsAllowedAggregationMethodName || IsSequenceCast(call)))
+			{
+				if (call.Method.Name is nameof(Queryable.Where)
+					&& call.Arguments[1].Unwrap() is LambdaExpression predicate
+					&& !IsNullCheck(predicate)
+					&& IsRowByRow(call.Arguments[0]))
+				{
+					return call;
+				}
+
+				current = call.Arguments[0].UnwrapConvert();
+			}
+
+			return null;
+
+			// A sort stays in the body: moved to the source, it becomes a sub-query, and the aggregate loses the order.
+			bool IsRowByRow(Expression sequence)
+			{
+				sequence = sequence.UnwrapConvert();
+
+				return sequence == source
+					|| sequence is MethodCallExpression { IsQueryable: true } call
+						&& (call.Method.Name is nameof(Queryable.Where) or nameof(Queryable.Select) || IsSequenceCast(call))
+						&& IsRowByRow(call.Arguments[0]);
+			}
+
+			static bool IsSequenceCast(MethodCallExpression call)
+			{
+				return call.Method.Name is nameof(Queryable.AsQueryable) or nameof(Enumerable.AsEnumerable);
+			}
+
+			// The aggregates skip NULL, and most of their translators drop such a condition.
+			static bool IsNullCheck(LambdaExpression predicate)
+			{
+				return predicate.Body.Unwrap() is BinaryExpression { NodeType: ExpressionType.NotEqual } binary
+					&& ((binary.Left.Unwrap()  == predicate.Parameters[0] && binary.Right.IsNullValue)
+					||  (binary.Right.Unwrap() == predicate.Parameters[0] && binary.Left.IsNullValue));
+			}
 		}
 
 		public sealed class AggregateRootContext : PassThroughContext

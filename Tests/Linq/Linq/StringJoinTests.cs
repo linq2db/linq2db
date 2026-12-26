@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Linq.Expressions;
 using System.Threading.Tasks;
 
 using LinqToDB;
@@ -524,6 +525,327 @@ namespace Tests.Linq
 					NVarcharValue = t.Result
 				});
 		}
+
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6753")]
+		public void JoinOverFilteredSubquery([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(FilteredJoinData);
+
+			var query =
+				from t in table
+				select new
+				{
+					t.PK,
+
+					Joined = string.Join(", ", table
+						.Where(c => c.Id == t.Id)
+						.OrderBy(c => c.NotNullableValue)
+						.Select(c => c.NotNullableValue)),
+
+					Concatenated = string.Concat(table
+						.Where(c => c.Id == t.Id)
+						.OrderByDescending(c => c.PK)
+						.Select(c => c.NotNullableValue)),
+
+					SortedFirst = string.Join(", ", table
+						.OrderBy(c => c.NotNullableValue)
+						.Where(c => c.Id == t.Id)
+						.Select(c => c.NotNullableValue)),
+				};
+
+			AssertQuery(query);
+
+			// without a string aggregate the items are loaded by a query of their own
+			if (context.IsAnyOf(NoStringAggregate))
+				return;
+
+			// inside the aggregate the condition would make every row read the whole table
+			var sql = query.ToSqlQuery().Sql;
+
+			sql.ShouldContain("WHERE");
+			sql.ShouldNotContain("FILTER");
+			sql.ShouldNotContain("CASE");
+			sql.ShouldNotContain("ArrayIf");
+		}
+
+		// A null check adds nothing to an aggregate that skips NULL, and is not worth a condition
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6753")]
+		public void JoinOverFilteredSubqueryWithNullCheck([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(FilteredJoinData);
+
+			var query =
+				from t in table
+				select new
+				{
+					t.PK,
+
+					Joined = string.Join(", ", table
+						.Where(c => c.Id == t.Id)
+						.Select(c => c.NullableValue)
+						.Where(v => v != null)),
+				};
+
+			AssertQuery(query);
+
+			// without a string aggregate the items are loaded by a query of their own; ClickHouse keeps the check in the aggregate
+			if (context.IsAnyOf(NoStringAggregate) || context.IsAnyOf(TestProvName.AllClickHouse))
+				return;
+
+			var sql = query.ToSqlQuery().Sql;
+
+			sql.ShouldContain("WHERE");
+			sql.ShouldNotContain("FILTER");
+			sql.ShouldNotContain("IS NOT NULL");
+		}
+
+		// The cached query has to answer for every value of its parameter, NULL included
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6753")]
+		public void JoinOverFilteredSubqueryWithParameter([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(FilteredJoinData);
+
+			foreach (var value in new[] { "N1", "N4", null })
+			{
+				var query =
+					from t in table
+					select new
+					{
+						t.PK,
+
+						Joined = string.Join(", ", table
+							.Where(c => c.Id == t.Id && c.NullableValue == value)
+							.Select(c => c.NotNullableValue)),
+					};
+
+				AssertQuery(query);
+			}
+		}
+
+		// The condition selects from the limited rows, not the rows to limit
+		[ThrowsCannotBeConverted(TestProvName.AllNativeAccess, TestProvName.AllSqlServer2016Minus, ProviderName.SqlCe, TestProvName.AllInformix, TestProvName.AllSybase)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6753")]
+		public void AggregateExecuteFilteredJoinOverLimitedSource([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(FilteredJoinData);
+
+			var result = table
+				.OrderBy(x => x.PK)
+				.Take(2)
+				.AggregateExecute(e => string.Join(", ", e
+					.Where(x => x.PK != 1)
+					.Select(x => x.NotNullableValue)));
+
+			result.ShouldBe("A");
+		}
+
+		// Two aggregates over one source: each keeps its own condition
+		[ActiveIssue(6807, Configurations = [TestProvName.AllSqlServer2017Plus, TestProvName.AllOracle, TestProvName.AllFirebird, TestProvName.AllDB2, TestProvName.AllSapHana, TestProvName.AllAccessLibRed, TestProvName.AllYdb], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}\"B | D\"{1}but was{2}\"D\"",
+			Details = "The last aggregate replaces the whole body; measured on SQL Server 2019 and 2022, Oracle 11 and 23, Firebird 5, DB2, SAP HANA and YDB, Access LibRed by the same code.")]
+		[ActiveIssue(5952, Configuration = TestProvName.AllPostgreSQL93Minus, ErrorTypeName = "Npgsql.PostgresException", ErrorMessage = "syntax error at or near \"FILTER\"", Details = "STRING_AGG(...) FILTER (WHERE ...) needs PostgreSQL 9.4+; measured on PostgreSQL 9.2")]
+		[ThrowsCannotBeConverted(TestProvName.AllNativeAccess, TestProvName.AllSqlServer2016Minus, ProviderName.SqlCe, TestProvName.AllInformix, TestProvName.AllSybase)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6753")]
+		public void AggregateExecuteTwoFilteredJoins([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(FilteredJoinData);
+
+			var result = table
+				.AggregateExecute(e =>
+					Sql.ConcatStringsNullable(", ", e
+						.Where(x => x.PK == 1)
+						.Select(x => x.NotNullableValue))
+					+ " | " +
+					Sql.ConcatStringsNullable(", ", e
+						.Where(x => x.PK == 3)
+						.Select(x => x.NotNullableValue)));
+
+			result.ShouldBe("B | D");
+		}
+
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6753")]
+		public void JoinOverFilteredSubqueryUsedTwice([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(FilteredJoinData);
+
+			var query =
+				from t in table
+				select new
+				{
+					t.PK,
+
+					Joined =
+						string.Join(", ", table
+							.Where(c => c.PK == t.PK)
+							.Select(c => c.NotNullableValue))
+						+ "|" +
+						string.Join(", ", table
+							.Where(c => c.PK == t.PK)
+							.Select(c => c.NotNullableValue)),
+				};
+
+			AssertQuery(query);
+		}
+
+		// An aggregate over no rows is NULL, a NOT NULL column included. ClickHouse and YDB return an empty string
+		[ThrowsCannotBeConverted(TestProvName.AllNativeAccess, TestProvName.AllSqlServer2016Minus, ProviderName.SqlCe, TestProvName.AllInformix, TestProvName.AllSybase)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6753")]
+		public void AggregateExecuteEmptyJoinDefault([DataSources(TestProvName.AllClickHouse, TestProvName.AllYdb)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(FilteredJoinData);
+
+			var joined = table
+				.Where(x => x.PK > 100)
+				.AggregateExecute(e => Sql.ConcatStringsNullable(", ", e.Select(x => x.NotNullableValue)) ?? "none");
+
+			joined.ShouldBe("none");
+		}
+
+		// The same with the condition inside the aggregate. ClickHouse and YDB return an empty string over no rows
+		[ActiveIssue(6807, Configurations = [TestProvName.AllSqlServer2017Plus, TestProvName.AllOracle, TestProvName.AllFirebird, TestProvName.AllDB2, TestProvName.AllSapHana, TestProvName.AllAccessLibRed], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}\"none\"{1}but was{2}null",
+			Details = "The aggregate replaces the whole body, and the default value is lost; measured on SQL Server 2019 and 2022, Oracle 11 and 23, Firebird 5, DB2 and SAP HANA, Access LibRed by the same code.")]
+		[ActiveIssue(5952, Configuration = TestProvName.AllPostgreSQL93Minus, ErrorTypeName = "Npgsql.PostgresException", ErrorMessage = "syntax error at or near \"FILTER\"", Details = "STRING_AGG(...) FILTER (WHERE ...) needs PostgreSQL 9.4+; measured on PostgreSQL 9.2")]
+		[ThrowsCannotBeConverted(TestProvName.AllNativeAccess, TestProvName.AllSqlServer2016Minus, ProviderName.SqlCe, TestProvName.AllInformix, TestProvName.AllSybase)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6753")]
+		public void AggregateExecuteEmptyFilteredJoinDefault([DataSources(TestProvName.AllClickHouse, TestProvName.AllYdb)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(FilteredJoinData);
+
+			var joined = table
+				.AggregateExecute(e =>
+					Sql.ConcatStringsNullable(", ", e
+						.Where(x => x.PK > 100)
+						.Select(x => x.NotNullableValue))
+					?? "none");
+
+			joined.ShouldBe("none");
+		}
+
+		// Any is not an aggregate: over no rows it still has to answer
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6753")]
+		public void AggregateExecuteFilteredAny([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(FilteredJoinData);
+
+			var found = table
+				.AggregateExecute(e => e.Where(x => x.PK > 100).Any());
+
+			found.ShouldBeFalse();
+		}
+
+		// What surrounds the aggregate can be decided without it, and the query still has to return a row.
+		// ClickHouse returns 0, not NULL, for MAX of a NOT NULL column over no rows
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6753")]
+		public void AggregateExecuteFilteredAggregateComparedWithNull([DataSources(TestProvName.AllClickHouse)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(FilteredJoinData);
+
+			var hasValue = table
+				.AggregateExecute(e => ((int?)CustomMax(e.Where(x => x.PK > 100), x => x.PK)).HasValue);
+
+#pragma warning disable CS0472 // a non-nullable result is what lets the comparison be decided early
+			var isNull = table
+				.AggregateExecute(e => (int?)CustomMax(e.Where(x => x.PK > 100), x => x.PK) == null);
+#pragma warning restore CS0472
+
+			var equalsNull = table
+				.AggregateExecute(e => ((int?)CustomMax(e.Where(x => x.PK > 100), x => x.PK)).Equals(null));
+
+			var withDefault = table
+				.AggregateExecute(e => (int?)CustomMax(e.Where(x => x.PK > 100), x => x.PK) ?? 5);
+
+			hasValue.ShouldBeFalse();
+			isNull.ShouldBeTrue();
+			equalsNull.ShouldBeTrue();
+			withDefault.ShouldBe(5);
+		}
+
+		[Sql.Extension("MAX({expr})", ServerSideOnly = true, IsAggregate = true)]
+		static int CustomMax<T>(IEnumerable<T> source, [ExprParameter] Expression<Func<T, int>> expr)
+		{
+			throw new ServerSideOnlyException(nameof(CustomMax));
+		}
+
+		// A condition after the sort does not cost the items their order
+		[ThrowsCannotBeConverted(TestProvName.AllNativeAccess, TestProvName.AllSqlServer2016Minus, ProviderName.SqlCe, TestProvName.AllInformix, TestProvName.AllSybase)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6753")]
+		public void AggregateExecuteSortedThenFilteredJoin([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(FilteredJoinData);
+
+			var sorted = table
+				.AggregateExecute(e => string.Join(", ", e
+					.OrderBy(x => x.NotNullableValue)
+					.Where(x => x.PK != 2)
+					.Select(x => x.NotNullableValue)));
+
+			// a variable, because SQL Server ignores DESC when a query this simple compares with a literal
+			var excluded = 1;
+
+			var sortedByTwo = table
+				.AggregateExecute(e => string.Join(", ", e
+					.OrderByDescending(x => x.Id)
+					.ThenBy(x => x.NotNullableValue)
+					.Where(x => x.PK != excluded)
+					.Select(x => x.NotNullableValue)));
+
+			sorted.ShouldBe("B, C, D");
+			sortedByTwo.ShouldBe("C, D, A");
+		}
+
+		// SQLite cannot sort inside the aggregate and refuses the second query, the others lose an order before such a condition
+		[Test]
+		public void AggregateExecuteSortedThenFilteredByOtherWhereJoin([IncludeDataSources(true, TestProvName.AllPostgreSQL95Plus, TestProvName.AllMySql, TestProvName.AllDuckDB, TestProvName.AllClickHouse)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(FilteredJoinData);
+
+			var filteredByBaseType = table
+				.AggregateExecute(e => string.Join(", ", e
+					.OrderBy(x => x.NotNullableValue)
+					.Where<object>(x => ((SampleClass)x).PK != 2)
+					.Select(x => ((SampleClass)x).NotNullableValue)));
+
+			var filteredByOwnMethod = table
+				.AggregateExecute(e => string.Join(", ", Where(e
+					.AsQueryable()
+					.OrderBy(x => x.NotNullableValue), x => x.PK != 2)
+					.Select(x => x.NotNullableValue)));
+
+			filteredByBaseType.ShouldBe("B, C, D");
+			filteredByOwnMethod.ShouldBe("B, C, D");
+		}
+
+		[IsQueryable]
+		static IQueryable<T> Where<T>(IOrderedQueryable<T> source, Expression<Func<T, bool>> predicate)
+		{
+			return source.Where(predicate);
+		}
+
+		const string NoStringAggregate = $"{TestProvName.AllNativeAccess},{TestProvName.AllSqlServer2016Minus},{ProviderName.SqlCe},{TestProvName.AllInformix},{TestProvName.AllSybase}";
+
+		// the insert order differs from the order the tests ask for
+		static readonly SampleClass[] FilteredJoinData =
+		[
+			new SampleClass { PK = 1, Id = 1, NotNullableValue = "B", NullableValue = "N1" },
+			new SampleClass { PK = 2, Id = 1, NotNullableValue = "A" },
+			new SampleClass { PK = 3, Id = 2, NotNullableValue = "D" },
+			new SampleClass { PK = 4, Id = 2, NotNullableValue = "C", NullableValue = "N4" },
+		];
 
 		// No row has Id 3, so row 3 has no children: string.Join over nothing is an empty string, not NULL.
 		// Two setters read the result, so it stays a joined subquery instead of being inlined into the setter.

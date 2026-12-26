@@ -664,6 +664,60 @@ namespace Tests.Linq
 				.ToArray();
 		}
 
+		[ThrowsCannotBeConverted(TestProvName.AllNativeAccess, TestProvName.AllSqlServer2016Minus, ProviderName.SqlCe, TestProvName.AllInformix, TestProvName.AllSybase)]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6753")]
+		public void StringAggregateOverFilteredSubquery([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				select new
+				{
+					p.ParentID,
+					Children = db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.StringAggregate(",", c => c.ChildID.ToString())
+						.ToValue(),
+				};
+
+			// inside the aggregate the condition would make every parent read all children
+			var sql = query.ToSqlQuery().Sql;
+
+			sql.ShouldContain("WHERE");
+			sql.ShouldNotContain("FILTER");
+			sql.ShouldNotContain("CASE");
+			sql.ShouldNotContain("ArrayIf");
+
+			// the order of items inside the aggregated string is not asserted
+			var result = query
+				.ToList()
+				.OrderBy(r => r.ParentID)
+				.Select(r =>
+				{
+					var ids = (r.Children ?? "")
+						.Split(',')
+						.OrderBy(id => id);
+
+					return $"{r.ParentID}:{string.Join(",", ids)}";
+				});
+
+			var expected = Parent
+				.OrderBy(p => p.ParentID)
+				.Select(p =>
+				{
+					var ids = Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Select(c => c.ChildID.ToString())
+						.OrderBy(id => id);
+
+					return $"{p.ParentID}:{string.Join(",", ids)}";
+				});
+
+			result.ShouldBe(expected);
+		}
+
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5173")]
 		public void StringAggregateSeparatorParameterLocation([StringTestSources] string provider)
 		{
