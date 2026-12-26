@@ -4079,8 +4079,8 @@ namespace Tests.Linq
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
 		[ThrowsRequiresCorrelatedSubquery]
-		[ThrowsForProvider("System.Data.Odbc.OdbcException",   TestProvName.AllAccessOdbc,  ErrorMessage = "Syntax error in query expression")]
-		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = "Syntax error in query expression")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException",   TestProvName.AllAccessOdbc,  ErrorMessage = "Syntax error{0} in query expression")]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = "Syntax error{0} in query expression")]
 		public void LeftJoinComparedWithMaxOfParent([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
@@ -4136,8 +4136,8 @@ namespace Tests.Linq
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
 		[ThrowsRequiresCorrelatedSubquery]
-		[ThrowsForProvider("System.Data.Odbc.OdbcException",   TestProvName.AllAccessOdbc,  ErrorMessage = "Syntax error in query expression")]
-		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = "Syntax error in query expression")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException",   TestProvName.AllAccessOdbc,  ErrorMessage = "Syntax error{0} in query expression")]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = "Syntax error{0} in query expression")]
 		public void LeftJoinOfSourceComparedWithItsMax([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
@@ -4781,7 +4781,7 @@ namespace Tests.Linq
 		}
 
 		// The condition reads the rows of these subqueries, not one value, so they cannot become a column.
-		// Oracle 12+: linq2db refuses to compare a row with a subquery on 11
+		// Oracle 12+: 11 refuses such a condition with ORA-01799
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
 		public void LeftJoinComparedWithSubqueryOfManyValuesKeepsIt([IncludeDataSources(true, TestProvName.AllOracle12Plus)] string context)
 		{
@@ -4853,6 +4853,14 @@ namespace Tests.Linq
 
 			AssertQuery(minAndMax);
 			AssertSubqueryStaysInCondition(minAndMax);
+		}
+
+		// One column cannot hold a row. Oracle 12+: linq2db refuses to compare a row with a subquery on 11
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		[ActiveIssue(Configurations = [TestProvName.AllOracle18, TestProvName.AllOracle19, TestProvName.AllOracle21], ErrorMessage = "Assert.That(exceptExpected, Is.Zero)", Details = "These servers join every parent with the child that the subquery finds for the first one")]
+		public void LeftJoinComparedWithRowOfSubqueryKeepsIt([IncludeDataSources(true, TestProvName.AllOracle12Plus)] string context)
+		{
+			using var db = GetDataContext(context);
 
 			var row =
 				from p in db.Parent
