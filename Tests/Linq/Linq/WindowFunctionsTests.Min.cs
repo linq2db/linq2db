@@ -528,6 +528,80 @@ namespace Tests.Linq
 				.ShouldBe([true, true, true, true, true]);
 		}
 
+		public enum SetOperand { ConcatSecond, ConcatMiddle, ConcatThird, ConcatNested, UnionSecond, UnionThird }
+
+		// The CTE with the join is a later operand of a set operation, whatever the operation and the position.
+		[Test]
+		public void MinMaxBooleanLeftJoinInAnySetOperand([SupportsAnalyticFunctionsContext] string context, [Values] SetOperand operand)
+		{
+			// Category 1 has two matched rows and one without a match, category 2 has only a row without a match.
+			MinMaxBoolEntity[]     data    = [new() { Id = 1, CategoryId = 1 }, new() { Id = 2, CategoryId = 1 }, new() { Id = 3, CategoryId = 1 }, new() { Id = 4, CategoryId = 2 }];
+			MinMaxBoolJoinEntity[] details = [new() { Id = 1, Flag = true, YesNo = true }, new() { Id = 2, Flag = true, YesNo = true }];
+
+			using var db     = GetDataContext(context);
+			using var table  = db.CreateLocalTable(data);
+			using var joined = db.CreateLocalTable(details);
+
+			var matched =
+				from t in table
+				join d in joined on t.Id equals d.Id
+				select new { t.Id, t.CategoryId, d.Flag, d.YesNo };
+
+			var first =
+				from t in table
+				join d in joined on t.Id equals d.Id
+				where t.Id == 1
+				select new { t.Id, t.CategoryId, d.Flag, d.YesNo };
+
+			var cte =
+			(
+				from t in table
+				from d in joined.LeftJoin(d => d.Id == t.Id)
+				select new { t.Id, t.CategoryId, d.Flag, d.YesNo }
+			)
+			.AsCte();
+
+			var query = operand switch
+			{
+				SetOperand.ConcatSecond => matched.Concat(cte),
+				SetOperand.ConcatMiddle => matched.Concat(cte).Concat(first),
+				SetOperand.ConcatThird  => matched.Concat(first).Concat(cte),
+				SetOperand.ConcatNested => matched.Concat(first.Concat(cte)),
+				SetOperand.UnionSecond  => matched.Union(cte),
+				SetOperand.UnionThird   => matched.Union(first).Union(cte),
+				_                       => throw new InvalidOperationException($"Unexpected operand: {operand}"),
+			};
+
+			var result =
+			(
+				from r in query
+				select new
+				{
+					r.CategoryId,
+					Min              = Sql.Window.Min(r.Flag,         w => w.PartitionBy(r.CategoryId)),
+					YesNoMin         = Sql.Window.Min(r.YesNo,        w => w.PartitionBy(r.CategoryId)),
+					NullableMin      = Sql.Window.Min((bool?)r.Flag,  w => w.PartitionBy(r.CategoryId)),
+					NullableMax      = Sql.Window.Max((bool?)r.Flag,  w => w.PartitionBy(r.CategoryId)),
+					NullableYesNoMin = Sql.Window.Min((bool?)r.YesNo, w => w.PartitionBy(r.CategoryId)),
+				}
+			)
+			.ToList();
+
+			// the row without a match is skipped, so the matched rows decide
+			result
+				.Where(r => r.CategoryId == 1)
+				.Select(r => (r.Min, r.YesNoMin, r.NullableMin, r.NullableMax, r.NullableYesNoMin))
+				.Distinct()
+				.ShouldBe([(true, true, true, true, true)]);
+
+			// no value is left: false for bool, null for bool?
+			result
+				.Where(r => r.CategoryId == 2)
+				.Select(r => (r.Min, r.YesNoMin, r.NullableMin, r.NullableMax, r.NullableYesNoMin))
+				.Distinct()
+				.ShouldBe([(false, false, null, null, null)]);
+		}
+
 		// The argument is a condition rather than a value: NULL when its operand is NULL.
 		[Test]
 		public void MinMaxNullableBooleanCondition([SupportsAnalyticFunctionsContext] string context)
