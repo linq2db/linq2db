@@ -1,7 +1,12 @@
 ﻿using System;
+using System.Data.Common;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 
 using LinqToDB;
+using LinqToDB.Common;
+using LinqToDB.Interceptors;
 using LinqToDB.Mapping;
 
 using NUnit.Framework;
@@ -167,6 +172,49 @@ namespace Tests.xUpdate
 		}
 
 		[Test]
+		public void DropTable_Fail_OnExecution([DataSources] string context, [Values] bool throwIfNotExists)
+		{
+			using var db = GetDataContext(context, interceptor: new FailingCommandInterceptor());
+
+			Assert.That(
+				() => db.DropTable<Table>(throwExceptionIfNotExists: throwIfNotExists),
+				Throws.Exception.With.Message.Contains(FailingCommandInterceptor.Message));
+		}
+
+		[Test]
+		public async Task DropTableAsync_Fail_OnExecution([DataSources] string context, [Values] bool throwIfNotExists)
+		{
+			await using var db = GetDataContext(context, interceptor: new FailingCommandInterceptor());
+
+			await Assert.ThatAsync(
+				() => db.DropTableAsync<Table>(throwExceptionIfNotExists: throwIfNotExists),
+				Throws.Exception.With.Message.Contains(FailingCommandInterceptor.Message));
+		}
+
+		[Test]
+		[NoBaselines("With a cancelled token, whether the SQL is captured depends on the driver and its connection pool")]
+		public async Task DropTableAsync_Canceled([DataSources] string context, [Values] bool throwIfNotExists)
+		{
+			await using var db = GetDataContext(context);
+
+			await Assert.ThatAsync(async () =>
+			{
+				try
+				{
+					await db.DropTableAsync<Table>(throwExceptionIfNotExists: throwIfNotExists, token: new CancellationToken(canceled: true));
+				}
+				catch (Exception ex) when (ex.Message.Contains("ORA-01013") && context.IsAnyOf(TestProvName.AllOracleManaged))
+				{
+					// the managed Oracle driver reports cancellation with its own exception
+					throw new OperationCanceledException(ex.Message, ex);
+				}
+			}, Throws.InstanceOf<OperationCanceledException>());
+
+			// the cancelled token leaves a pending server-side cancel on a Firebird attachment (#6012)
+			TestUtils.DiscardFirebirdConnection(db);
+		}
+
+		[Test]
 		public void DropTable_IfExists_IdentifierWithApostrophe(
 			[IncludeDataSources(true, TestProvName.AllDB2, TestProvName.AllSapHana, TestProvName.AllOracle, TestProvName.AllFirebird)] string context)
 		{
@@ -216,5 +264,119 @@ namespace Tests.xUpdate
 			Assert.That(() => db.GetTable<NotTable>().Drop(throwExceptionIfNotExists: throwIfNotExists), Throws.InstanceOf<CustomException>());
 		}
 
+		// fails when the command is executed, after the query is built
+		sealed class FailingCommandInterceptor : CommandInterceptor
+		{
+			public const string Message = "Simulated DROP TABLE failure";
+
+			public override Option<int> ExecuteNonQuery(CommandEventData eventData, DbCommand command, Option<int> result)
+				=> throw new InvalidOperationException(Message);
+
+			public override Task<Option<int>> ExecuteNonQueryAsync(CommandEventData eventData, DbCommand command, Option<int> result, CancellationToken cancellationToken)
+				=> throw new InvalidOperationException(Message);
+		}
+
+		[Test]
+		public void Drop_Fail_OnExecution([DataSources] string context, [Values] bool throwIfNotExists)
+		{
+			using var db = GetDataContext(context, interceptor: new FailingCommandInterceptor());
+
+			var table = db.GetTable<Table>();
+
+			Assert.That(
+				() => table.Drop(throwExceptionIfNotExists: throwIfNotExists),
+				Throws.Exception.With.Message.Contains(FailingCommandInterceptor.Message));
+		}
+
+		[Test]
+		public async Task DropAsync_Fail_OnExecution([DataSources] string context, [Values] bool throwIfNotExists)
+		{
+			await using var db = GetDataContext(context, interceptor: new FailingCommandInterceptor());
+
+			var table = db.GetTable<Table>();
+
+			await Assert.ThatAsync(
+				() => table.DropAsync(throwExceptionIfNotExists: throwIfNotExists),
+				Throws.Exception.With.Message.Contains(FailingCommandInterceptor.Message));
+		}
+
+		[Test]
+		public async Task DropAsync_Missing_Ignore([DataSources] string context)
+		{
+			await using var db = GetDataContext(context);
+
+			await db
+				.GetTable<Table>()
+				.DropAsync(throwExceptionIfNotExists: false);
+		}
+
+		[Test]
+		public async Task DropAsync_Missing_Fail([DataSources] string context)
+		{
+			await using var db = GetDataContext(context);
+
+			var table = db.GetTable<Table>();
+
+			await Assert.ThatAsync(
+				() => table.DropAsync(throwExceptionIfNotExists: true),
+				Throws.Exception);
+		}
+
+		[Test]
+		[NoBaselines("With a cancelled token, whether the SQL is captured depends on the driver and its connection pool")]
+		public async Task DropAsync_Canceled([DataSources] string context, [Values] bool throwIfNotExists)
+		{
+			await using var db = GetDataContext(context);
+
+			var table = db.GetTable<Table>();
+
+			await Assert.ThatAsync(async () =>
+			{
+				try
+				{
+					await table.DropAsync(throwExceptionIfNotExists: throwIfNotExists, new CancellationToken(canceled: true));
+				}
+				catch (Exception ex) when (ex.Message.Contains("ORA-01013") && context.IsAnyOf(TestProvName.AllOracleManaged))
+				{
+					// the managed Oracle driver reports cancellation with its own exception
+					throw new OperationCanceledException(ex.Message, ex);
+				}
+			}, Throws.InstanceOf<OperationCanceledException>());
+
+			// the cancelled token leaves a pending server-side cancel on a Firebird attachment (#6012)
+			TestUtils.DiscardFirebirdConnection(db);
+		}
+
+		[Table("AllTypesView")]
+		sealed class ViewAsTable
+		{
+			[Column] public int ID { get; set; }
+		}
+
+		// SQLite refuses to drop a view with DROP TABLE, IF EXISTS included
+		[Test]
+		public void Drop_Fail_View([IncludeDataSources(true, TestProvName.AllSQLite)] string context, [Values] bool throwIfNotExists)
+		{
+			using var db = GetDataContext(context);
+
+			var table = db.GetTable<ViewAsTable>();
+
+			Assert.That(
+				() => table.Drop(throwExceptionIfNotExists: throwIfNotExists),
+				Throws.Exception.With.Message.Contains("use DROP VIEW"));
+		}
+
+		// SQLite only, see Drop_Fail_View
+		[Test]
+		public async Task DropAsync_Fail_View([IncludeDataSources(true, TestProvName.AllSQLite)] string context, [Values] bool throwIfNotExists)
+		{
+			await using var db = GetDataContext(context);
+
+			var table = db.GetTable<ViewAsTable>();
+
+			await Assert.ThatAsync(
+				() => table.DropAsync(throwExceptionIfNotExists: throwIfNotExists),
+				Throws.Exception.With.Message.Contains("use DROP VIEW"));
+		}
 	}
 }

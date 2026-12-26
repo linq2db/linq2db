@@ -12,6 +12,13 @@ namespace LinqToDB.Internal.Linq
 {
 	static partial class QueryRunner
 	{
+		internal static bool IsTableNotFound(IDataContext dataContext, Exception exception)
+		{
+			var serviceProvider = ((IInfrastructure<IServiceProvider>)dataContext).Instance;
+			var dmlService      = serviceProvider.GetService<IDmlService>();
+			return dmlService != null && dmlService.IsTableNotFoundException(exception);
+		}
+
 		public static class DropTable<T>
 		{
 			public static void Query(
@@ -101,13 +108,6 @@ namespace LinqToDB.Internal.Linq
 				SetNonQueryQuery(query);
 
 				return query;
-			}
-
-			static bool IsTableNotFound(IDataContext dataContext, Exception exception)
-			{
-				var serviceProvider = ((IInfrastructure<IServiceProvider>)dataContext).Instance;
-				var dmlService      = serviceProvider.GetService<IDmlService>();
-				return dmlService != null && dmlService.IsTableNotFoundException(exception);
 			}
 		}
 	}

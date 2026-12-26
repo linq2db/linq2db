@@ -254,6 +254,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
+		[NoBaselines("With a cancelled token, whether the SQL is captured depends on the driver and its connection pool")]
 		public async Task CancellableAsyncEnumerableTest([DataSources] string context)
 		{
 			using var cts = new CancellationTokenSource();
