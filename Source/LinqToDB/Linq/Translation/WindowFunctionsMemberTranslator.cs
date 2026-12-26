@@ -1441,11 +1441,12 @@ namespace LinqToDB.Linq.Translation
 					// A condition is not a value everywhere (SQL Server, Oracle before 23, Informix), so it can't be tested with
 					// IS NULL. One that is UNKNOWN in SQL but never NULL in C# (a LikeClr comparison) keeps the two-valued fold.
 					else if (isNullable && !IsUnknownErased(translationContext, argumentPredicate))
+						// each item needs its own copy: reducing one changes it in place
 						folded = new SqlCaseExpression(
 							intType,
 							[
 								new(argumentPredicate, factory.Value(intType, 1)),
-								new(SqlExpressionConvertVisitor.NegateForFold(argumentPredicate), factory.Value(intType, 0)),
+								new(SqlExpressionConvertVisitor.NegateForFold(SqlExpressionConvertVisitor.CopyForFold(argumentPredicate)), factory.Value(intType, 0)),
 							],
 							factory.Null(intType));
 
@@ -1477,10 +1478,20 @@ namespace LinqToDB.Linq.Translation
 
 		static bool IsCteField(ISqlExpression expression)
 		{
-			while (expression is SqlColumn column)
-				expression = column.Expression;
+			if (expression is not SqlColumn column)
+				return expression is SqlCteTableField;
 
-			return expression is SqlCteTableField;
+			if (IsCteField(column.Expression))
+				return true;
+
+			// the CTE can be any operand of a set operation
+			if (column.Parent is not { HasSetOperators: true } parent)
+				return false;
+
+			var index = parent.Select.Columns.IndexOf(column);
+
+			return index >= 0
+				&& parent.SetOperators.Exists(o => index < o.SelectQuery.Select.Columns.Count && IsCteField(o.SelectQuery.Select.Columns[index]));
 		}
 
 		static bool IsUnknownErased(ITranslationContext translationContext, ISqlPredicate predicate)

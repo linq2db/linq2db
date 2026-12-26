@@ -33,8 +33,7 @@ namespace LinqToDB.Internal.SqlProvider
 	{
 		protected OptimizationContext OptimizationContext = default!;
 
-		bool              _finishingDeferred;
-		FoldCopyVisitor? _foldCopyVisitor;
+		bool _finishingDeferred;
 
 		protected ISqlExpressionFactory Factory          => OptimizationContext.Factory;
 		protected SqlProviderFlags      SqlProviderFlags => OptimizationContext.SqlProviderFlags;
@@ -2989,14 +2988,9 @@ namespace LinqToDB.Internal.SqlProvider
 			};
 		}
 
-		ISqlPredicate CopyForFold(ISqlPredicate predicate)
+		internal static ISqlPredicate CopyForFold(ISqlPredicate predicate)
 		{
-			_foldCopyVisitor ??= new FoldCopyVisitor();
-
-			var copy = (ISqlPredicate)_foldCopyVisitor.Clone(predicate, static e => e is not (SqlFieldBase or SqlColumn or ISqlTableSource));
-			_foldCopyVisitor.Cleanup();
-
-			return copy;
+			return (ISqlPredicate)new FoldCopyVisitor().Clone(predicate, static e => e is not (SqlFieldBase or SqlColumn or ISqlTableSource));
 		}
 
 		/// <summary>
