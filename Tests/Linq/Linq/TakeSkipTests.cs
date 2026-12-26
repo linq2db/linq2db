@@ -8,8 +8,15 @@ using System.Threading.Tasks;
 using LinqToDB;
 using LinqToDB.Async;
 using LinqToDB.Data;
+using LinqToDB.DataProvider;
+using LinqToDB.DataProvider.PostgreSQL;
+using LinqToDB.DataProvider.SQLite;
+using LinqToDB.Internal.DataProvider.PostgreSQL;
+using LinqToDB.Internal.DataProvider.SQLite;
 using LinqToDB.Internal.DataProvider.Ydb;
 using LinqToDB.Internal.Linq;
+using LinqToDB.Internal.SqlProvider;
+using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Mapping;
 
 using NUnit.Framework;
@@ -2613,6 +2620,260 @@ namespace Tests.Linq
 				.ShouldBe(1);
 
 			db.LastQuery!.ShouldNotContain("$value IS NULL");
+		}
+
+		[Table]
+		sealed class InlinedArgumentRow
+		{
+			[PrimaryKey] public int      Id          { get; set; }
+			[Column]     public int      UserId      { get; set; }
+			[Column]     public int?     N           { get; set; }
+			[Column]     public bool     IsPermanent { get; set; }
+			[Column]     public DateTime EndsOn      { get; set; }
+
+			[Association(ThisKey = nameof(UserId), OtherKey = nameof(UserId))]
+			public List<InlinedArgumentRow> SameUser { get; set; } = null!;
+		}
+
+		static readonly InlinedArgumentRow[] InlinedArgumentRows =
+		[
+			new() { Id = 1, UserId = 1, N = null, IsPermanent = true,  EndsOn = new DateTime(2000, 1, 1) },
+			new() { Id = 2, UserId = 1, N = 0,    IsPermanent = false, EndsOn = new DateTime(2030, 1, 1) },
+			new() { Id = 3, UserId = 2, N = null, IsPermanent = false, EndsOn = new DateTime(2000, 1, 1) },
+			new() { Id = 4, UserId = 1, N = 5,    IsPermanent = false, EndsOn = new DateTime(2040, 1, 1) },
+			new() { Id = 5, UserId = 2, N = 0,    IsPermanent = true,  EndsOn = new DateTime(2000, 1, 1) },
+		];
+
+		// Informix does not accept a parameter below Nvl, so its conversion writes the value into the SQL text. The
+		// command of the constant TAKE must then not be reused with the value of another run. The other providers check
+		// the rows.
+		[Test]
+		public void ArgumentInlinedBelowCoalesceFirst([DataSources] string context)
+		{
+			using var db   = GetDataContext(context);
+			using var rows = db.CreateLocalTable(InlinedArgumentRows);
+
+			var userId = 1;
+
+			var query =
+				from x in rows
+				where x.UserId == userId && (x.N ?? rows.Count(y => y.UserId == userId)) == 0
+				orderby x.Id
+				select x.Id;
+
+			query
+				.First()
+				.ShouldBe(2);
+
+			query
+				.ToArray()
+				.ShouldBe([2]);
+
+			userId = 2;
+
+			query
+				.First()
+				.ShouldBe(5);
+
+			query
+				.ToArray()
+				.ShouldBe([5]);
+
+			userId = 1;
+
+			query
+				.First()
+				.ShouldBe(2);
+		}
+
+		// Informix rejects a date/time parameter beside a column in the results of a conditional, so its conversion writes
+		// the value into the SQL text there. The other providers check the rows.
+		[Test]
+		public void DateArgumentInlinedInConditionFirst([DataSources] string context)
+		{
+			using var db   = GetDataContext(context);
+			using var rows = db.CreateLocalTable(InlinedArgumentRows);
+
+			var day = new DateTime(2026, 6, 6);
+
+			var query =
+				from x in rows
+				where (x.IsPermanent ? day : x.EndsOn) >= day
+				orderby x.Id
+				select x.Id;
+
+			query
+				.First()
+				.ShouldBe(1);
+
+			query
+				.ToArray()
+				.ShouldBe([1, 2, 4, 5]);
+
+			day = new DateTime(2035, 1, 1);
+
+			query
+				.First()
+				.ShouldBe(1);
+
+			query
+				.ToArray()
+				.ShouldBe([1, 4, 5]);
+
+			var limit = new DateTime(2045, 1, 1);
+
+			var byLimit =
+				from x in rows
+				where (x.IsPermanent ? x.EndsOn : limit) > x.EndsOn
+				orderby x.Id descending
+				select x.Id;
+
+			byLimit
+				.First()
+				.ShouldBe(4);
+
+			limit = new DateTime(2035, 1, 1);
+
+			byLimit
+				.First()
+				.ShouldBe(3);
+		}
+
+		// SQLite and PostgreSQL providers whose conversion writes every parameter below a coalesce into the SQL text, as
+		// Informix does below Nvl. They combine the commands of an eager load, which Informix does not, so they also cover
+		// the templates of a combined eager load: the concatenated command on both, DbBatch on PostgreSQL.
+		sealed class InliningCoalesceSQLiteProvider : SQLiteDataProvider
+		{
+			readonly ISqlOptimizer _sqlOptimizer;
+
+			public InliningCoalesceSQLiteProvider(string name, SQLiteProvider provider) : base(name, provider)
+			{
+				_sqlOptimizer = new InliningCoalesceSqlOptimizer(SqlProviderFlags);
+			}
+
+			public override ISqlOptimizer GetSqlOptimizer(DataOptions dataOptions)
+			{
+				return _sqlOptimizer;
+			}
+		}
+
+		sealed class InliningCoalesceSqlOptimizer(SqlProviderFlags sqlProviderFlags) : SQLiteSqlOptimizer(sqlProviderFlags)
+		{
+			public override SqlExpressionConvertVisitor CreateConvertVisitor(bool allowModify)
+			{
+				return new InliningCoalesceConvertVisitor(allowModify);
+			}
+		}
+
+		sealed class InliningCoalesceConvertVisitor(bool allowModify) : SQLiteSqlExpressionConvertVisitor(allowModify)
+		{
+			public override ISqlExpression ConvertCoalesce(SqlCoalesceExpression element)
+			{
+				return ConvertCoalesceToBinaryFunc(element, "Coalesce", supportsParameters: false);
+			}
+		}
+
+		sealed class InliningCoalescePostgreSQLProvider : PostgreSQLDataProvider
+		{
+			readonly ISqlOptimizer _sqlOptimizer;
+
+			public InliningCoalescePostgreSQLProvider(string name) : base(name, PostgreSQLVersion.v15)
+			{
+				_sqlOptimizer = new InliningCoalescePostgreSQLSqlOptimizer(SqlProviderFlags);
+			}
+
+			public override ISqlOptimizer GetSqlOptimizer(DataOptions dataOptions)
+			{
+				return _sqlOptimizer;
+			}
+		}
+
+		sealed class InliningCoalescePostgreSQLSqlOptimizer(SqlProviderFlags sqlProviderFlags) : PostgreSQLSqlOptimizer(sqlProviderFlags)
+		{
+			public override SqlExpressionConvertVisitor CreateConvertVisitor(bool allowModify)
+			{
+				return new InliningCoalescePostgreSQLConvertVisitor(allowModify);
+			}
+		}
+
+		sealed class InliningCoalescePostgreSQLConvertVisitor(bool allowModify) : PostgreSQLSqlExpressionConvertVisitor(allowModify)
+		{
+			public override ISqlExpression ConvertCoalesce(SqlCoalesceExpression element)
+			{
+				return ConvertCoalesceToBinaryFunc(element, "Coalesce", supportsParameters: false);
+			}
+		}
+
+		// A command whose conversion writes a value of the query's arguments into the SQL text is not reused with the
+		// value of another run: a query with a constant TAKE, a query without TAKE, and the queries of an eager load,
+		// separate and combined into one command.
+		[Test]
+		// SQLite and PostgreSQL only: the test subclasses the provider, and both combine the commands of an eager load,
+		// PostgreSQL also with DbBatch
+		public void ArgumentInlinedByConversionIsNotReused(
+			[IncludeDataSources(false, TestProvName.AllSQLiteBase, TestProvName.AllPostgreSQL15Plus)] string context,
+			[Values] bool combined,
+			[Values] bool useDbBatch)
+		{
+			IDataProvider provider = context.IsAnyOf(TestProvName.AllSQLiteBase)
+				? new InliningCoalesceSQLiteProvider(context + ".InliningCoalesce", context == ProviderName.SQLiteClassic ? SQLiteProvider.System : SQLiteProvider.Microsoft)
+				: new InliningCoalescePostgreSQLProvider(context + ".InliningCoalesce");
+
+			var options = new DataOptions()
+				.UseConnectionString(provider, GetConnectionString(context))
+				.UseCombinedCommands(combined)
+				.UseDbBatch(useDbBatch);
+
+			using var db   = GetDataConnection(options);
+			using var rows = db.CreateLocalTable(InlinedArgumentRows);
+
+			var userId = 0;
+
+			var query =
+				from x in rows
+				where (x.N ?? userId) == 0
+				orderby x.Id
+				select x.Id;
+
+			var byParent = rows
+				.LoadWith(r => r.SameUser)
+				.Where(r => (r.N ?? userId) == 0)
+				.OrderBy(r => r.Id);
+
+			var byDetail = rows
+				.LoadWith(r => r.SameUser, s => s.Where(y => (y.N ?? userId) == 0).OrderBy(y => y.Id))
+				.Where(r => r.Id == 1 || r.Id == 3)
+				.OrderBy(r => r.Id);
+
+			foreach (var value in new[] { 0, 1, 0, 1 })
+			{
+				userId = value;
+
+				var expected = value == 0 ? new[] { 1, 2, 3, 5 } : new[] { 2, 5 };
+
+				query
+					.First()
+					.ShouldBe(expected[0], $"First, {value}");
+
+				query
+					.ToArray()
+					.ShouldBe(expected, $"ToArray, {value}");
+
+				var parents = byParent.ToArray();
+
+				parents
+					.Select(r => r.Id)
+					.ShouldBe(expected, $"parents, {value}");
+
+				parents
+					.Select(r => r.SameUser.Count)
+					.ShouldBe(value == 0 ? new[] { 3, 3, 2, 2 } : new[] { 3, 2 }, $"details of parents, {value}");
+
+				byDetail
+					.ToArray()
+					.Select(r => string.Join(",", r.SameUser.Select(y => y.Id)))
+					.ShouldBe(value == 0 ? new[] { "1,2", "3,5" } : new[] { "2", "5" }, $"filtered details, {value}");
+			}
 		}
 
 		[AttributeUsage(AttributeTargets.Parameter)]

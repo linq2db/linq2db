@@ -2094,6 +2094,18 @@ namespace LinqToDB.Internal.SqlQuery
 			return statement.Find(parameterValues, static (values, e) => e is SqlParameter parameter && IsNullForNonNullableType(parameter, values)) != null;
 		}
 
+		/// <summary>
+		/// Whether <paramref name="element"/> writes a value of the query's arguments into the SQL text: a parameter that takes
+		/// its value from the arguments but is no longer a query parameter. A provider conversion does this where the
+		/// database does not accept a parameter (Informix: every parameter below <c>Nvl</c>, a date/time result of a
+		/// conditional). Converted without parameter values, such a literal has no value to write, so the conversion must be
+		/// redone with the values of the run, and its command depends on them.
+		/// </summary>
+		internal static bool HasInlinedQueryArgument(IQueryElement element)
+		{
+			return element.Find(static e => e is SqlParameter { IsQueryParameter: false, AccessorId: not null }) != null;
+		}
+
 		public static bool CalcCanBeNull(Type? type, bool? canBeNull, ParametersNullabilityType isNullable, IEnumerable<bool> nullInfo)
 		{
 			if (canBeNull != null)

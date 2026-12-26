@@ -273,6 +273,25 @@ namespace LinqToDB.Internal.SqlProvider
 			return new QueryStructure(scenario, plan, statement, aliases);
 		}
 
+		/// <summary>
+		/// Whether a statement of <paramref name="structure"/> writes a value of the query's arguments into the SQL text (see
+		/// <see cref="QueryHelper.HasInlinedQueryArgument"/>). A structure prepared without values that does cannot be
+		/// rendered without them.
+		/// </summary>
+		internal static bool HasInlinedQueryArgument(QueryStructure structure)
+		{
+			if (QueryHelper.HasInlinedQueryArgument(structure.MainStatement))
+				return true;
+
+			foreach (var step in structure.Scenario.Steps)
+			{
+				if (step.Statement is { } statement && !ReferenceEquals(statement, structure.MainStatement) && QueryHelper.HasInlinedQueryArgument(statement))
+					return true;
+			}
+
+			return false;
+		}
+
 		public static AliasesContext PrepareStepAliases(IServiceProvider serviceProvider, SqlStatement statement)
 		{
 			AliasesHelper.PrepareQueryAndAliases(serviceProvider.GetRequiredService<IIdentifierService>(), statement, out var aliases);
@@ -446,8 +465,12 @@ namespace LinqToDB.Internal.SqlProvider
 		/// names are independent). For a non-parameter-dependent scenario the result is stable and can be cached across
 		/// executions; only DbParameter binding (<see cref="MaterializeDbParameters"/>) then repeats per execution.
 		/// </summary>
+		/// <param name="renderedWithValues">
+		/// When given, receives for each statement whether it was rendered with this run's values; such a render must not
+		/// be reused by another run.
+		/// </param>
 		internal static CommandWithParameters[] RenderStatementTemplates(
-			DataConnection dataConnection, IReadOnlyList<SqlStatement> statements, IReadOnlyParameterValues? parameterValues)
+			DataConnection dataConnection, IReadOnlyList<SqlStatement> statements, IReadOnlyParameterValues? parameterValues, bool[]? renderedWithValues = null)
 		{
 			var options      = dataConnection.Options;
 			var sqlOptimizer = dataConnection.DataProvider.GetSqlOptimizer (options);
@@ -480,7 +503,23 @@ namespace LinqToDB.Internal.SqlProvider
 				sb.Value.Length = 0;
 
 				// Always convert upfront (parameter-dependent statements too) so the builder never re-converts per element.
-				statement = optimizationContext.OptimizeAndConvertAll(statement, NullabilityContext.GetContext(statement.SelectQuery));
+				var converted = optimizationContext.OptimizeAndConvertAll(statement, NullabilityContext.GetContext(statement.SelectQuery));
+
+				if (valueIndependent && QueryHelper.HasInlinedQueryArgument(converted))
+				{
+					// The conversion wrote a value of the query's arguments into the SQL text, which needs the values: render
+					// with them, and mark the statement so that the caller does not reuse this render.
+					statement.IsParameterDependent = true;
+					valueIndependent               = false;
+
+					optimizationContext = CreateRenderContext(dataConnection, sqlOptimizer, factory, parameterValues, withholdParameterValues : false);
+					converted           = optimizationContext.OptimizeAndConvertAll(statement, NullabilityContext.GetContext(statement.SelectQuery));
+				}
+
+				if (renderedWithValues != null)
+					renderedWithValues[i] = !valueIndependent;
+
+				statement = converted;
 
 				var aliases = PrepareStepAliases(serviceProvider, statement);
 

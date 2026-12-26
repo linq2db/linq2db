@@ -288,8 +288,8 @@ namespace LinqToDB.Data
 					// (non-mutating) mode on ONE context shared with the render, and are NOT cached - they rebuild per
 					// execution. A continuous run still builds the cache when every earlier run rendered for itself
 					// (IsCachePending).
-					QueryStructure      structure;
-					OptimizationContext renderContext;
+					QueryStructure?      structure     = null;
+					OptimizationContext? renderContext = null;
 
 					if (prepareOnce)
 					{
@@ -311,13 +311,31 @@ namespace LinqToDB.Data
 							flags.IsParameterOrderDependent,
 							parametersNormalizerFactory : dataConnection.DataProvider.GetQueryParameterNormalizer);
 
-						structure = ScenarioCommandRenderer.PrepareStructure(dataConnection, options, statement, structureContext, processStep);
+						var structureWithoutValues = ScenarioCommandRenderer.PrepareStructure(dataConnection, options, statement, structureContext, processStep);
 
-						// Phase-R render context: null EvaluationContext, no build-time re-convert (structure is already
-						// fully converted). Its own parameter normalizer collects this command's parameters during BuildSql.
-						renderContext = ScenarioCommandRenderer.CreateRenderContext(dataConnection, sqlOptimizer, factory, parameterValues, withholdParameterValues : true);
+						if (ScenarioCommandRenderer.HasInlinedQueryArgument(structureWithoutValues))
+						{
+							// The conversion wrote a value of the query's arguments into the SQL text, where the provider does
+							// not accept a parameter. Prepared without values, that literal has nothing to write, so the
+							// statement depends on the values after all: this run prepares with its values below, and no run
+							// caches the command.
+							prepareOnce = false;
+							cacheable   = false;
+
+							lock (query)
+								statement.IsParameterDependent = true;
+						}
+						else
+						{
+							structure = structureWithoutValues;
+
+							// Phase-R render context: null EvaluationContext, no build-time re-convert (structure is already
+							// fully converted). Its own parameter normalizer collects this command's parameters during BuildSql.
+							renderContext = ScenarioCommandRenderer.CreateRenderContext(dataConnection, sqlOptimizer, factory, parameterValues, withholdParameterValues : true);
+						}
 					}
-					else
+
+					if (structure == null || renderContext == null)
 					{
 						// POC (decouple builder from optimizer, milestone 1): ONE context drives the whole-query
 						// optimize+convert (PrepareStructure → OptimizeAndConvertAll) AND the render.
@@ -496,7 +514,8 @@ namespace LinqToDB.Data
 
 				using var sb = Pools.StringBuilder.Allocate();
 
-				var i = 0;
+				var i           = 0;
+				var renderAgain = false;
 
 				while (i < statements.Count)
 				{
@@ -515,7 +534,21 @@ namespace LinqToDB.Data
 						var statement = statements[i];
 
 						// Always convert upfront (parameter-dependent statements too) so the builder never re-converts per element.
-						statement = optimizationContext.OptimizeAndConvertAll(statement, NullabilityContext.GetContext(statement.SelectQuery));
+						var converted = optimizationContext.OptimizeAndConvertAll(statement, NullabilityContext.GetContext(statement.SelectQuery));
+
+						if (valueIndependent && QueryHelper.HasInlinedQueryArgument(converted))
+						{
+							// The conversion wrote a value of the query's arguments into the SQL text, which needs the values.
+							// The statements share the values of their command, so render them all again with the values, and
+							// mark the statement so that the caller does not reuse this render.
+							statement.IsParameterDependent = true;
+
+							valueIndependent = false;
+							renderAgain      = true;
+							break;
+						}
+
+						statement = converted;
 
 						// Unlike the length cap, the parameter limit is hard: the provider rejects a command past it, so the
 						// statement that would cross it starts the next command instead.
@@ -532,6 +565,16 @@ namespace LinqToDB.Data
 
 						count++;
 						i++;
+					}
+
+					if (renderAgain)
+					{
+						renderAgain = false;
+						i           = 0;
+
+						result.Clear();
+
+						continue;
 					}
 
 					result.Add((sb.Value.ToString(), optimizationContext.GetParameters(), count));

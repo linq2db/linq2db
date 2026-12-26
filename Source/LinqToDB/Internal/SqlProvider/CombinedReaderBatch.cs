@@ -218,7 +218,8 @@ namespace LinqToDB.Internal.SqlProvider
 				// DbBatchCommand + parameter scope); no SQL-length split, so it covers every step of the chunk in order.
 				if (useBatch)
 				{
-					var rendered = ScenarioCommandRenderer.RenderStatementTemplates(dataConnection, groupStatements, values);
+					var renderedWithValues = new bool[count];
+					var rendered           = ScenarioCommandRenderer.RenderStatementTemplates(dataConnection, groupStatements, values, renderedWithValues);
 
 					// Run this execution off the freshly-rendered statements (bind all, no re-render).
 					commands.Add(BindTemplate(new PreparedCommand(groupSlots, null, rendered), useBatch, values));
@@ -226,8 +227,10 @@ namespace LinqToDB.Internal.SqlProvider
 					// Cache with the parameter-dependent slots nulled so a later run re-renders only those.
 					var cacheSlots = new CommandWithParameters?[rendered.Length];
 
+					// The render decides again whether a statement needs the values: a conversion can write a value into the
+					// SQL text, of this statement or of one that shares its parameters. A render with values is not cached.
 					for (var k = 0; k < rendered.Length; k++)
-						cacheSlots[k] = volatility[start + k] ? null : rendered[k];
+						cacheSlots[k] = volatility[start + k] || renderedWithValues[k] ? null : rendered[k];
 
 					templates.Add(new PreparedCommand(groupSlots, null, cacheSlots));
 
@@ -253,6 +256,19 @@ namespace LinqToDB.Internal.SqlProvider
 					commands .Add(BindTemplate(command, useBatch, values));
 
 					offset += statementCount;
+				}
+			}
+
+			// The render marks a statement that writes a value into its SQL text as parameter dependent.
+			if (!anyVolatile)
+			{
+				foreach (var step in steps)
+				{
+					if (step.Statement.IsParameterDependent)
+					{
+						anyVolatile = true;
+						break;
+					}
 				}
 			}
 
