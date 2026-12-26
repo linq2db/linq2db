@@ -381,5 +381,10 @@ namespace LinqToDB.Expressions
 
 			return Expression.Convert(expression, typeof(T));
 		}
+
+		internal static Expression EnsureNullable(this Expression expression)
+		{
+			return expression.EnsureType(expression.Type.MakeNullable());
+		}
 	}
 }
