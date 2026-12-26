@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Data.Common;
 using System.Globalization;
@@ -100,7 +101,7 @@ namespace DocsSamples.Generator
 		IReadOnlyList<object>? Run(Sample sample, SampleCode code, string language)
 		{
 			var issue    = sample.KnownIssue(database);
-			var expected = SqlGenerator.Generate(code, database);
+			var expected = SqlGenerator.Generate(code, database, sample.Settings.NoRows);
 			var recorder = new Recorder();
 
 			IReadOnlyList<object> rows;
@@ -240,16 +241,16 @@ namespace DocsSamples.Generator
 		static string Describe(object row, bool byPosition)
 		{
 			if (row is ITuple tuple)
-				return string.Join(" | ", Enumerable.Range(0, tuple.Length).Select(i => Format(tuple[i])));
+				return string.Join(" | ", Enumerable.Range(0, tuple.Length).Select(i => Format(tuple[i], byPosition)));
 
 			if (IsValue(row.GetType()))
-				return Format(row);
+				return Format(row, byPosition);
 
 			var values = row
 				.GetType()
 				.GetProperties(BindingFlags.Instance | BindingFlags.Public)
 				.Where(p => p.GetCustomAttribute<AssociationAttribute>() == null)
-				.Select(p => (p.Name, Value: Format(p.GetValue(row))));
+				.Select(p => (p.Name, Value: Format(p.GetValue(row), byPosition)));
 
 			return byPosition
 				? string.Join(" | ", values.Select(v => v.Value))
@@ -260,19 +261,22 @@ namespace DocsSamples.Generator
 
 		static bool IsOption(Type type) => type.IsGenericType && type.GetGenericTypeDefinition().FullName == "Microsoft.FSharp.Core.FSharpOption`1";
 
-		static string Format(object? value)
+		static string Format(object? value, bool byPosition)
 			=> value switch
 			{
 				null                                 => "NULL",
 				string text                          => $"'{text}'",
 				// 1.0 and 1.00 are one value
 				decimal number                       => number.ToString("G29", CultureInfo.InvariantCulture),
+				// the current time of the server, in any time zone: the two versions run one after the other
+				DateTime date when date > DateTime.UtcNow.AddDays(-1) => "now",
 				DateTime date                        => date.ToString("O", CultureInfo.InvariantCulture),
 				Enum                                 => Convert.ToInt64(value, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture),
-				_ when IsOption(value.GetType())     => Format(value.GetType().GetProperty("Value")!.GetValue(value)),
+				_ when IsOption(value.GetType())     => Format(value.GetType().GetProperty("Value")!.GetValue(value), byPosition),
 				IFormattable formattable             => formattable.ToString(null, CultureInfo.InvariantCulture),
 				bool                                 => value.ToString()!,
-				_                                    => throw new NotSupportedException($"Cannot compare values of {value.GetType()}"),
+				IEnumerable rows                     => $"[{string.Join("; ", Describe(rows.Cast<object>().ToList(), byPosition))}]",
+				_                                    => $"{{ {Describe(value, byPosition)} }}",
 			};
 	}
 }

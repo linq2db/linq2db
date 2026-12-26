@@ -91,6 +91,7 @@ fields of an anonymous record, and the SQL of both versions has to be the same.
 | `Unsupported`, `Refusal` | `[Sample]` | Databases Linq To DB refuses to generate the sample for, and a part of the exception's message. They show a text instead of SQL |
 | `UnsupportedText` | `[Sample]` | That text; `{0}` is the database |
 | `NoFSharp` | `[Sample]` | Why there is no F# version; shown instead of the code |
+| `NoRows` | `[Sample]` | The generator reads no rows: for a query that can't read its row of `NULL` |
 | `SqlDiffers` | `[FSharpSample]` | Why the SQL of the F# version differs; the page then shows both |
 | `[KnownIssue(database, issue, error)]` | method | The database refuses the generated SQL because of a bug: a link to the issue and a part of the error |
 
