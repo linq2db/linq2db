@@ -910,6 +910,11 @@ namespace Tests.Linq
 			var selected = tb.Select(r => new { r.Id, Selected = r.Id == 1 ? r.A == 3 : r.A == 5 });
 			var known    = tb.Select(r => new { Id = r.Id + 10, Selected = r.Id == 3 });
 
+			// a selected comparison is a CASE that returns false for UNKNOWN
+			var comparison = tb
+				.Select(r => new { r.Id, Selected = r.A == 3 })
+				.Where(r => r.Selected || !r.Selected)
+				.Select(r => r.Id);
 			var distinct = selected
 				.Distinct()
 				.Where(r => r.Selected || !r.Selected)
@@ -923,6 +928,9 @@ namespace Tests.Linq
 				.Where(r => r.Selected || !r.Selected)
 				.Select(r => r.Id);
 
+			comparison
+				.ToArray()
+				.ShouldBe([1, 2, 3, 4, 5, 6], ignoreOrder: true);
 			distinct
 				.ToArray()
 				.ShouldBe([2, 4, 5, 6], ignoreOrder: true);
@@ -957,10 +965,6 @@ namespace Tests.Linq
 				.Select(r => new { r.Id, IsThree = r.Id == 3 })
 				.Where(r => r.IsThree || !r.IsThree)
 				.Select(r => r.Id);
-			var knownCondition = tb
-				.Select(r => new { r.Id, IsThree = r.A == 3 })
-				.Where(r => r.IsThree || !r.IsThree)
-				.Select(r => r.Id);
 			var notNullBranches = tb
 				.Where(r => (r.A == 3 ? r.Id == 2 : r.Id == 1) || !(r.A == 3 ? r.Id == 2 : r.Id == 1));
 			var declaredNotNull = tb
@@ -970,10 +974,6 @@ namespace Tests.Linq
 				.ToSqlQuery()
 				.Sql
 				.ShouldNotContain("WHERE");
-			knownCondition
-				.ToSqlQuery()
-				.Sql
-				.ShouldNotContain("CASE");
 			notNullBranches
 				.ToSqlQuery()
 				.Sql
