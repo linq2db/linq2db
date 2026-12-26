@@ -24,7 +24,7 @@ namespace DocsSamples.Generator
 		public static readonly IReadOnlyList<Database> All =
 		[
 			new(Db.SqlServer,  "SQL Server", "Server=offline",       false, (o, cs) => o.UseSqlServer (cs, SqlServerVersion.v2022, SqlServerProvider.MicrosoftDataSqlClient)),
-			new(Db.PostgreSQL, "PostgreSQL", "Host=offline",         false, (o, cs) => o.UsePostgreSQL(cs, PostgreSQLVersion.v15)),
+			new(Db.PostgreSQL, "PostgreSQL", "Host=offline",         false, (o, cs) => o.UsePostgreSQL(cs, PostgreSQLVersion.v18)),
 			new(Db.MySql,      "MySQL",      "Server=offline",       false, (o, cs) => o.UseMySql     (cs, MySqlVersion.MySql80, MySqlProvider.MySqlConnector)),
 			new(Db.Oracle,     "Oracle",     "Data Source=offline",  false, (o, cs) => o.UseOracle    (cs, OracleVersion.v12, OracleProvider.Managed)),
 			new(Db.SQLite,     "SQLite",     "Data Source=:memory:", true,  (o, cs) => o.UseSQLite    (cs, SQLiteProvider.Microsoft)),

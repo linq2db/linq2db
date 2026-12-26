@@ -943,6 +943,17 @@ article h2:not(.no-anchor):not(.visually-hidden) {
 	border-bottom: 1px solid var(--bs-border-color);
 }
 
+/* Help text of the command-line tool in the option reference: prose with its own line breaks and
+   indentation, so long lines wrap instead of scrolling */
+article pre.cli-help {
+	padding: 1rem;
+	border-radius: 0.375rem;
+	background: var(--code-bg);
+	color: var(--code-fg);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
 /* API member headings (constructors, properties, methods) as tinted bars */
 :root,
 [data-bs-theme="dark"] {

@@ -91,14 +91,23 @@ fields of an anonymous record, and the SQL of both versions has to be the same.
 | `Unsupported`, `Refusal` | `[Sample]` | Databases Linq To DB refuses to generate the sample for, and a part of the exception's message. They show a text instead of SQL |
 | `UnsupportedText` | `[Sample]` | That text; `{0}` is the database |
 | `NoFSharp` | `[Sample]` | Why there is no F# version; shown instead of the code |
+| `NoRows` | `[Sample]` | The generator reads no rows: for a query that can't read its row of `NULL` |
 | `SqlDiffers` | `[FSharpSample]` | Why the SQL of the F# version differs; the page then shows both |
 | `[KnownIssue(database, issue, error)]` | method | The database refuses the generated SQL because of a bug: a link to the issue and a part of the error |
 
 The databases and the versions their SQL is generated for are listed in `Generator/Database.cs`.
 
+Code that makes no SQL, such as mapping or configuration, goes into a file under `Snippets/` of the C# or F#
+project. It is compiled, and the page shows the part between `// <name>` and `// </name>`:
+
+```markdown
+[!code-csharp[](~/../samples/CSharp/Snippets/Mapping.cs#fluent)]
+```
+
 The generator fails when a version is missing, when the SQL of C# and F# differs in anything but table aliases,
-when a database marked as unsupported translates the sample or another one doesn't, and when a sample is on no
-page. `build.yml` runs the same checks on every pull request:
+when a database marked as unsupported translates the sample or another one doesn't, when a sample or a snippet is
+on no page, and when a page includes one that doesn't exist. `build.yml` runs the same checks on every pull
+request:
 
 ```powershell
 dotnet run -c Release --project docs/samples/Generator -- --check
@@ -112,6 +121,20 @@ tables**, so use a database that has none of your own:
 ```powershell
 dotnet run -c Release --project docs/samples/Generator -- --live databases.json --only postgresql,sqlite
 ```
+
+## Command-line tool reference
+
+The pages in `source/documentation/cli/reference/` are generated from the options that `linq2db.cli` defines
+in code, so don't edit them. The tests of the tool fail when a page doesn't match the code. After changing an
+option or its help text, regenerate the pages and commit them:
+
+```powershell
+$env:LINQ2DB_UPDATE_CLI_DOCS = '1'
+dotnet test --project Tests/LinqToDB.CLI/Tests.LinqToDB.CLI.csproj --filter "FullyQualifiedName~CliReferenceDocsTests"
+Remove-Item Env:LINQ2DB_UPDATE_CLI_DOCS
+```
+
+The other pages in `source/documentation/cli/` are written by hand.
 
 ## Publishing
 

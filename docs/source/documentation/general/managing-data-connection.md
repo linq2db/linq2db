@@ -1,94 +1,103 @@
-# Managing Data Connection
+# Connections and Options
 
-Since connecting to a database is an expensive operation, .NET database providers use connection pools to minimize this cost. They take a connection from the pool, use it, and then release the connection back to the pool so it could be reused.
+`DataOptions` says how to connect, and a context uses it to run queries:
 
-If you don't release database connections back to the pool then:
+[!code-csharp[](~/../samples/CSharp/Snippets/Connections.cs#options)]
 
-* Your application would create more and more connections to the database. This is because from connection pool's point of view there are no _available_ connections to reuse.
-* When the pool size limit is reached then your application would fail to obtain a new connection.
+`DataOptions` never changes: each `Use…` method returns a new object. Create it once and share it. A context is cheap: create one for each unit of work, and don't use it from several threads at the same time.
 
-To avoid connection leaks you should pay attention to how you are creating and disposing connections. There are two ways to query a database with linq2db:
+In ASP.NET Core, [register the context as a service](../get-started/asp-dotnet-core/index.md) instead.
 
-1. Using the `DataConnection` class you can make several queries using a single database connection. This way you do not have the overhead of opening and closing database connections for each query. You should follow these simple rules:
-    * **Always** dispose the `DataConnection` instance. We recommend the C#'s `using` block. (Please see below for an example.)
-    * Your query should be executed **before** the `DataConnection` object is disposed. Starting with version 1.8.0 we have added checks to catch improper usages; you will get `ObjectDisposedException` when trying to perform a query on a disposed `DataConnection` instance.
-2. Using the `DataContext` class opens and closes an actual connection for **each** query!
-    * Be careful with the `DataContext.KeepConnectionAlive` property. If you set it to `true` it would work the same way as `DataConnection`.
+## Dispose the context
 
-## Done Right
+`DataConnection`, the base class of `ShopDb`, opens a connection for its first query and keeps it until it is disposed. A context that isn't disposed keeps its connection out of the pool, until the pool has none left.
 
-```cs
-using (var db = new DataConnection())
-{
-    // your code here
-}
+A query runs when its results are read, not where it is written. So read them before the context is disposed:
 
-public IEnumerable<Person> GetPersons()
-{
-    using (var db = new DataConnection())
-    {
-        // The ToList call sends the query to the database while we are still in the using block
-        return db.GetTable<Person>().ToList();
-    }
-}
+[!code-csharp[](~/../samples/CSharp/Snippets/Connections.cs#right)]
 
-public IEnumerable<Person> GetPersons()
-{
-    // The ToList call sends the query to the database and then DataContext releases the connection
-    return new DataContext().GetTable<Person>().ToList();
-}
-
-public IQuerable<Person> GetPersons()
-{
-    // If this example the query is not sent to the database. It will be executed later
-    // when we enumerate IQuerable. DataContext will handle the connection release properly.
-    return new DataContext().GetTable<Person>();
-}
-
-public async Task<IEnumerable<Person>> GetPersons()
-{
-    using (var db = new DataConnection())
-    {
-        // Here await would suspend the execution inside of the using block while waiting 
-        // for the query results from ToListAsync(). After that the execution would
-        // continue and `DataConnection` would be properly disposed.
-        return await db.GetTable<Person>().ToListAsync(); 
-    }
-}
-
-```
-
-## Done Wrong
+These two mistakes usually end in `ObjectDisposedException` with the message *IDataContext is disposed*:
 
 ```cs
-public IEnumerable<Person> GetPersons()
+// wrong: the query runs later, when the caller reads it
+static IEnumerable<Product> GetProducts(DataOptions options)
 {
-    using (var db = new DataConnection())
-    {
-        // The query would be executed only when we enumerate, meaning after this function
-        // exits. By that time DataConnection would have already been disposed and the 
-        // database connection returned to the pool.
-        return db.GetTable<Person>();
-    }
+    using var db = new ShopDb(options);
+
+    return db.Products;
 }
 
-// By the time we call .ToList() the DataConnection would already be disposed.
-// Starting with version 1.8.0 this would fail with ObjectDisposedException.
-// Versions prior to 1.8.0 would execute the query (if there are any free connections
-// left) and leak the connection.
-var persons = GetPersons().ToList();
-```
-
-```cs
-public async Task<IEnumerable<Person>> GetPersons()
+// wrong: without await, the context is disposed while the query runs
+static Task<List<Product>> GetProductsAsync(DataOptions options)
 {
-    using (var db = new DataConnection())
-    {
-        // The awaitable task would be returned immediately creating a race condition.
-        return db.GetTable<Person>().ToListAsync();
-    }
-}
+    using var db = new ShopDb(options);
 
-// The query execution would be called on a disposed DataConnection
-var persons = await GetPersons();
+    return db.Products.ToListAsync();
+}
 ```
+
+## DataConnection or DataContext
+
+| | `DataConnection` | `DataContext` |
+|---|---|---|
+| Connection | One, from the first query until `Dispose` | Opened and closed for each query |
+| Choose it for | Most applications: a web request, a job, a transaction | A context that lives long and is mostly idle, as in a desktop application |
+
+`DataContext` can also keep its connection open for a while:
+
+[!code-csharp[](~/../samples/CSharp/Snippets/Connections.cs#data-context)]
+
+A transaction does this too, for as long as it lasts.
+
+## Transactions
+
+[!code-csharp[](~/../samples/CSharp/Snippets/Connections.cs#transaction)]
+
+`TransactionScope` works as well, if the ADO.NET provider supports it. For asynchronous code, create it with `TransactionScopeAsyncFlowOption.Enabled`. `DataConnection` joins the scope when it opens its connection, so create the scope before the first query of the context.
+
+To take part in a transaction that other code has started, pass it to the options:
+
+[!code-csharp[](~/../samples/CSharp/Snippets/Connections.cs#existing)]
+
+`UseConnection` does the same for an open connection.
+
+## Prepare the connection
+
+[!code-csharp[](~/../samples/CSharp/Snippets/Connections.cs#session)]
+
+The second parameter of `UseAfterConnectionOpened` is for asynchronous code. Without it, asynchronous code calls the first. `UseBeforeConnectionOpened` runs earlier, for example to set an access token. For more control, use an [interceptor](interceptors.md).
+
+## See the SQL
+
+[!code-csharp[](~/../samples/CSharp/Snippets/Connections.cs#tracing)]
+
+Pass the level: without it, `UseTracing` reports nothing, as tracing is off by default. In ASP.NET Core, `UseDefaultLogging` sends the same information to the application's log.
+
+`query.ToSqlQuery().Sql` returns the SQL of a query without running it. `DataConnection.LastQuery` has the SQL of the last command.
+
+## Retry
+
+A retry policy repeats a command that failed because of the network or a busy server:
+
+[!code-csharp[](~/../samples/CSharp/Snippets/Connections.cs#retry)]
+
+There are policies for SQL Server, YDB, and ClickHouse with `Octonica.ClickHouseClient`. For ClickHouse, `UseMaxRetryCount` has no effect. For other databases on .NET, use `UseFactory(_ => new TransientRetryPolicy())`, which repeats what the ADO.NET provider calls transient, or a policy of your own. The policy repeats one command, not a transaction: a transaction that failed has to be repeated by your code.
+
+## Other options
+
+| Method | Sets |
+|---|---|
+| `UseMappingSchema`, `UseAdditionalMappingSchema` | The [mapping](../how-to/mapping.md). The first replaces the one set before, the second adds to it |
+| `UseCompareNulls` | Whether `!=` and `Contains` treat `null` as C# does (the default) or as SQL does |
+| `UseImplicitCollectionLoading`, `UseDefaultEagerLoadingStrategy` | How [collections are loaded](../sql/eager-loading.md) |
+| `UseBulkCopyType` and other `UseBulkCopy…` methods | Defaults of [bulk copy](../sql/bulk-copy.md) |
+| `UseConnectionFactory` | Your own code that creates the ADO.NET connection. Pass the version to `Use…` too |
+| `UseInterceptor`, `UseInterceptors` | [Interceptors](interceptors.md) |
+
+## Named connections
+
+An application with several databases can give them names:
+
+[!code-csharp[](~/../samples/CSharp/Snippets/Connections.cs#named)]
+
+`new DataConnection()` uses the default one. In .NET Framework, the names come from `connectionStrings` in `app.config` or `web.config`. In new code, prefer `DataOptions`: it needs no global state.

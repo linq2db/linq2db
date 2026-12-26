@@ -5,7 +5,6 @@ using System.Reflection;
 
 using LinqToDB;
 using LinqToDB.Data;
-using LinqToDB.Internal.Linq;
 
 namespace DocsSamples.Generator
 {
@@ -17,27 +16,26 @@ namespace DocsSamples.Generator
 	/// <summary>Generates the SQL of a sample without a server.</summary>
 	static class SqlGenerator
 	{
-		static readonly SqlGenerationOptions _options = new() { InlineParameters = true };
-
 		/// <summary>The commands a sample sends to the database.</summary>
-		public static IReadOnlyList<string> Generate(SampleCode code, Database database)
+		public static IReadOnlyList<string> Generate(SampleCode code, Database database, bool noRows)
 		{
-			var capture = new CaptureConnection();
+			var capture = new CaptureConnection(noRows);
 			var options = database.Use(new DataOptions(), database.Offline).UseConnectionFactory(_ => capture);
 
 			using var db = CreateShop(code, options);
 
 			var result = Run(code, db);
 
-			// a query sample returns its query and sends nothing, the others send their commands
-			var commands = result is IExpressionQuery query
-				? query.GetSqlQueries(_options).Select(q => q.Sql).ToList()
-				: capture.Commands;
-
-			if (commands.Count == 0 || result != null && capture.Commands.Count > 0)
+			if (capture.Commands.Count > 0 == result is IQueryable)
 				throw new InvalidOperationException("A sample either returns a query or runs its commands and returns nothing.");
 
-			return commands;
+			// a query that loads collections sends more than one command
+			if (result is IQueryable query)
+				foreach (var _ in query)
+				{
+				}
+
+			return capture.Commands;
 		}
 
 		public static DataConnection CreateShop(SampleCode code, DataOptions options)
@@ -107,7 +105,7 @@ namespace DocsSamples.Generator
 		{
 			try
 			{
-				return Generate(code, database);
+				return Generate(code, database, sample.Settings.NoRows);
 			}
 			catch (Exception ex)
 			{
@@ -121,7 +119,7 @@ namespace DocsSamples.Generator
 		{
 			try
 			{
-				Generate(code, database);
+				Generate(code, database, sample.Settings.NoRows);
 				errors.Add($"{sample.Id}: {database.Name} supports the {language} sample: remove it from Unsupported");
 			}
 			catch (LinqToDBException ex) when (sample.Settings.Refusal is { } refusal && ex.Message.Contains(refusal, StringComparison.Ordinal))

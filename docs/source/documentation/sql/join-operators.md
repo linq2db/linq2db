@@ -1,227 +1,88 @@
 # Joins
 
-`LINQ To DB` supports all standard SQL join types: INNER, LEFT, FULL, RIGHT, CROSS JOIN. For join types that do not have a direct LINQ equivalent, such as a left join, we have a few examples further down of methods that are provided to cleanly write such joins.
+LINQ has its own `join`, and an [association](../how-to/associations.md) often makes a join unnecessary. For the rest Linq To DB adds `InnerJoin`, `LeftJoin`, `RightJoin` and `FullJoin`, which take the join condition as a lambda.
 
-## INNER JOIN
+| SQL | Write |
+|---|---|
+| [`INNER JOIN`](#inner-join) | `join ... on ... equals ...`, or `InnerJoin(condition)` |
+| [`LEFT JOIN`](#left-join) | `LeftJoin(condition)` |
+| [`RIGHT JOIN`](#right-and-full-join) | `RightJoin(condition)` |
+| [`FULL JOIN`](#right-and-full-join) | `FullJoin(condition)` |
+| [`CROSS JOIN`](#cross-join) | a second `from` |
+| [`CROSS APPLY`, `OUTER APPLY`, `LATERAL`](#apply-and-lateral) | a second `from` over a query that uses the first one |
 
-### Join operator on single column
+The samples query a [small shop](../get-started/sample-model.md): products and their categories, customers and their orders.
 
-```c#
-var query =
-    from c in db.Category
-    join p in db.Product on c.CategoryID equals p.CategoryID
-    where !p.Discontinued
-    select c;
-```
+## Inner join
 
-### Using "Where" condition
+[!include[](~/samples/joins/inner.md)]
 
-```c#
-var query =
-    from c in db.Category
-    from p in db.Product.Where(pr => pr.CategoryID == c.CategoryID)
-    where !p.Discontinued
-    select c;
-```
+To join on several columns, compare two objects. In C# their members need the same names and types.
 
-### Using "InnerJoin" function
+[!include[](~/samples/joins/composite-key.md)]
 
-```c#
-var query =
-    from c in db.Category
-    from p in db.Product.InnerJoin(pr => pr.CategoryID == c.CategoryID)
-    where !p.Discontinued
-    select c;
-```
+`join` can only compare for equality. `InnerJoin` takes any condition:
 
-### Resulting SQL
+[!include[](~/samples/joins/inner-method.md)]
 
-```sql
-SELECT
-    [c].[CategoryID],
-    [c].[CategoryName],
-    [c].[Description],
-    [c].[Picture]
-FROM
-    [Categories] [c]
-        INNER JOIN [Products] [p] ON [c].[CategoryID] = [p].[CategoryID]
-WHERE
-    [p].[Discontinued] <> 1
-```
+`from p in db.Products.Where(p => ...)` is the same join.
 
-### Join operator on multiple columns
+## Left join
 
-```cs
-var query =
-    from p in db.Product
-    from o in db.Order
-    join d in db.OrderDetail
-        on     new { p.ProductID, o.OrderID }
-        equals new { d.ProductID, d.OrderID }
-    where !p.Discontinued
-    select new
-    {
-        p.ProductID,
-        o.OrderID,
-    };
-```
+[!include[](~/samples/joins/left.md)]
 
-### Resulting SQL
+Columns of the joined table are `NULL` where nothing matched. A column that isn't nullable then reads as the default value of its type, so cast it, as `OrderId` above, to tell "no order" from "order 0".
 
-```sql
-SELECT
-    [t3].[ProductID] as [ProductID1],
-    [t3].[OrderID] as [OrderID1]
-FROM
-    (
-        SELECT
-            [t1].[ProductID],
-            [t2].[OrderID],
-            [t1].[Discontinued]
-        FROM
-            [Products] [t1],
-            [Orders] [t2]
-    ) [t3]
-        INNER JOIN [Order Details] [d] ON [t3].[ProductID] = [d].[ProductID] AND [t3].[OrderID] = [d].[OrderID]
-WHERE
-    [t3].[Discontinued] <> 1
-```
+The LINQ spelling with `DefaultIfEmpty` gives the same SQL:
 
-## LEFT JOIN
+[!include[](~/samples/joins/left-linq.md)]
 
-### Join operator on single column
+So does the `LeftJoin` operator that .NET 10 added to LINQ. It takes the two keys instead of a condition:
 
-```cs
-var query =
-    from c in db.Category
-    join p in db.Product on c.CategoryID equals p.CategoryID into lj
-    from lp in lj.DefaultIfEmpty()
-    where !lp.Discontinued
-    select c;
-```
+[!include[](~/samples/joins/left-operator.md)]
 
-### Using "Where" condition
+### Conditions on the joined table
 
-```cs
-var query =
-    from c in db.Category
-    from lp in db.Product.Where(p => p.CategoryID == c.CategoryID).DefaultIfEmpty()
-    where !lp.Discontinued
-    select c;
-```
+A condition on the joined table belongs into the join, not into `where`:
 
-### Using "LeftJoin" function
+[!include[](~/samples/joins/left-filter.md)]
 
-```cs
-var query =
-    from c in db.Category
-    from p in db.Product.LeftJoin(pr => pr.CategoryID == c.CategoryID)
-    where !p.Discontinued
-    select c;
-``````
+With `where o.Status == OrderStatus.Shipped` the customers without orders disappear: their status is `NULL`, which is not equal to anything. The query is then an inner join.
 
-### Resulting SQL
+To find the rows without a match, ask for them with `Any`:
 
-```sql
-SELECT
-    [c1].[CategoryID],
-    [c1].[CategoryName],
-    [c1].[Description],
-    [c1].[Picture]
-FROM
-    [Categories] [c1]
-        LEFT JOIN [Products] [lj] ON [c1].[CategoryID] = [lj].[CategoryID]
-WHERE
-    1 <> [lj].[Discontinued]
-```
+[!include[](~/samples/joins/not-matched.md)]
 
-## RIGHT JOIN
+## Right and full join
 
-### Using "RightJoin" function
+`RightJoin` keeps every row of the table it is called on, `FullJoin` those of both. The columns that can be missing are now also those of the first table.
 
-```cs
-var query =
-    from c in db.Category
-    from p in db.Product.RightJoin(pr => pr.CategoryID == c.CategoryID)
-    where !p.Discontinued
-    select c;
-```
+[!include[](~/samples/joins/right.md)]
 
-### Resulting SQL
+[!include[](~/samples/joins/full.md)]
 
-```sql
-SELECT
-    [t2].[CategoryID],
-    [t2].[CategoryName],
-    [t2].[Description],
-    [t2].[Picture]
-FROM
-    [Categories] [t2]
-        RIGHT JOIN [Products] [t1] ON [t1].[CategoryID] = [t2].[CategoryID]
-WHERE
-    1 <> [t1].[Discontinued]
-```
+MySQL, MariaDB, Access (except with `LibRed.Ado`), SQL Server Compact and SAP ASE have no `FULL JOIN`, and SQLite has it since 3.39. Linq To DB doesn't check that: the database reports the error.
 
-## FULL JOIN
+## Cross join
 
-### Using "FullJoin" function
+[!include[](~/samples/joins/cross.md)]
 
-```cs
-var query =
-    from c in db.Category
-    from p in db.Product.FullJoin(pr => pr.CategoryID == c.CategoryID)
-    where !p.Discontinued
-    select c;
-```
+## APPLY and LATERAL
 
-### Resulting SQL
+When the second `from` needs the first one for more than a condition, such as a `Take` per row, SQL calls it `CROSS APPLY` or `LATERAL`:
 
-```sql
-SELECT
-    [t2].[CategoryID],
-    [t2].[CategoryName],
-    [t2].[Description],
-    [t2].[Picture]
-FROM
-    [Categories] [t2]
-        FULL JOIN [Products] [t1] ON [t1].[CategoryID] = [t2].[CategoryID]
-WHERE
-    1 <> [t1].[Discontinued]
-```
+[!include[](~/samples/joins/lateral.md)]
 
-## CROSS JOIN
+Add `DefaultIfEmpty()` after `Take` to keep the customers without orders (`OUTER APPLY`, `LEFT JOIN LATERAL`).
 
-### Using SelectMany
+| Database | `APPLY` / `LATERAL` |
+|---|---|
+| SQL Server, SAP HANA, DuckDB, SQL Server Compact | yes |
+| PostgreSQL | since 9.3 |
+| MySQL | since 8.0; not MariaDB |
+| Oracle | since 12c |
+| Firebird | since 4.0 |
+| Access | with the LibRed engine only |
+| ClickHouse, DB2, Informix, SAP ASE, SQLite, YDB | no |
 
-```cs
-var query =
-    from c in db.Category
-    from p in db.Product
-    where !p.Discontinued
-    select new {c, p};
-```
-
-### Resulting SQL
-
-```sql
-SELECT
-    [t1].[CategoryID],
-    [t1].[CategoryName],
-    [t1].[Description],
-    [t1].[Picture],
-    [t2].[ProductID],
-    [t2].[ProductName],
-    [t2].[SupplierID],
-    [t2].[CategoryID] as [CategoryID1],
-    [t2].[QuantityPerUnit],
-    [t2].[UnitPrice],
-    [t2].[UnitsInStock],
-    [t2].[UnitsOnOrder],
-    [t2].[ReorderLevel],
-    [t2].[Discontinued]
-FROM
-    [Categories] [t1],
-    [Products] [t2]
-WHERE
-    1 <> [t2].[Discontinued]
-```
+On a database without it, Linq To DB rewrites the query, for example with `ROW_NUMBER`, if it can, and otherwise throws `Provider does not support CROSS/OUTER/LATERAL joins.`

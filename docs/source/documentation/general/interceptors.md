@@ -2,331 +2,103 @@
 uid: Interceptors
 ---
 
-# Interceptors<!-- omit in toc -->
+# Interceptors
 
-This API available since `Linq To DB` 4.0.0
+An interceptor is called while Linq To DB works: before a command runs, after a connection opens, and so on. It can watch or change what happens.
 
-- [Introduction](#introduction)
-- [Interceptors](#interceptors-1)
-  - [`IUnwrapDataObjectInterceptor`](#iunwrapdataobjectinterceptor)
-  - [`IEntityServiceInterceptor`](#ientityserviceinterceptor)
-  - [`IDataContextInterceptor`](#idatacontextinterceptor)
-  - [`ICommandInterceptor`](#icommandinterceptor)
-  - [`IConnectionInterceptor`](#iconnectioninterceptor)
-  - [`IExceptionInterceptor`](#iexceptioninterceptor)
-- [Interceptors Registration](#interceptors-registration)
-  - [Interceptors support per context](#interceptors-support-per-context)
-- [Migration](#migration)
+| Interface | Base class | Called when |
+|---|---|---|
+| [`ICommandInterceptor`](#commands) | `CommandInterceptor` | A command is created, runs, and its reader is closed |
+| [`IConnectionInterceptor`](#connections) | `ConnectionInterceptor` | A connection opens |
+| [`IExceptionInterceptor`](#exceptions) | `ExceptionInterceptor` | A command fails |
+| [`IEntityServiceInterceptor`](#objects) | `EntityServiceInterceptor` | A query creates an object |
+| [`IDataContextInterceptor`](#contexts) | `DataContextInterceptor` | A context is closed |
+| [`IQueryExpressionInterceptor`](#query-expressions) | | A query is translated |
+| [`IUnwrapDataObjectInterceptor`](#wrapped-connections) | `UnwrapDataObjectInterceptor` | Linq To DB needs the object of the ADO.NET provider behind a wrapper |
 
-## Introduction
+Derive from the base class and override the methods that you need.
 
-Interceptors represent an generic exensibility mechanism that allows users to attach custom logic at different places of `Linq To DB` execution pipeline.
+## Register an interceptor
 
-In prior versions `Linq To DB` used assorted set of events, properties, delegates, virtual methods and interfaces with multiple usability issues:
+For every context that uses the options:
 
-- it wasn't an easy task to find specific extension point due to scarse documentation, absense of single extensibility mechanism and lack of common approach
-- some extension points were not synchronized between `IDataContext` implementations. E.g. you can have some extension point on `DataConnection`, but not on `DataContext` and vice versa.
+[!code-csharp[](~/../samples/CSharp/Snippets/Interceptors.cs#options)]
 
-New mechanim provides following exensibility infrastructure:
+One instance serves all these contexts, from several threads. Its fields have to allow that.
 
-- set of interceptor interfaces which group extension points logically;
-- base interceptor implementation classes without added functionality. They could be used by user for own interceptor implementation. Just inherit from those classes and override required interceptor methods (also it is possible to implement interceptor interface directly);
-- single mechanism for interceptors registration in `IDataContext` implementations (`DataConnection`, `DataContext`, `RemoteContext`);
-- interceptors registration using `DataOptions` conntection configuration object (including required fluent configuration APIs);
-- single source of documentation (this document).
+For one context:
 
-Note that interceptors replace old extensibility mechanims, which means you may need to migrate your existing code to interceptors if you used them. For migration notes check [migration notes](#migration) section below.
+[!code-csharp[](~/../samples/CSharp/Snippets/Interceptors.cs#context)]
 
-We can add more interceptors in future (e.g. on user request).
+For the next command only:
 
-## Interceptors
+[!code-csharp[](~/../samples/CSharp/Snippets/Interceptors.cs#next)]
 
-List of implemented interceptor interfaces:
+A [remote](https://github.com/linq2db/linq2db/tree/master/Examples/Remote) context has no command and no connection, so `ICommandInterceptor` and `IConnectionInterceptor` don't work there. Register them on the server.
 
-- [`IUnwrapDataObjectInterceptor`](#iunwrapdataobjectinterceptor) : provides compatibility layer for connection wrappers, e.g. [MiniProfiler](https://miniprofiler.com/dotnet/)
-- [`IEntityServiceInterceptor`](#ientityserviceinterceptor) : interceptor for entity creation on query materialization
-- [`IDataContextInterceptor`](#idatacontextinterceptor) : interceptor for data context services
-- [`ICommandInterceptor`](#icommandinterceptor) : `DbCommand` methods calls interceptor
-- [`IConnectionInterceptor`](#iconnectioninterceptor) : `DbConnection` methods calls interceptor
+## Commands
 
+[!code-csharp[](~/../samples/CSharp/Snippets/Interceptors.cs#command)]
 
-### `IUnwrapDataObjectInterceptor`
+| Method | Called |
+|---|---|
+| `CommandInitialized` | When the text and the parameters are ready. Returns the command to run |
+| `ExecuteReader`, `ExecuteNonQuery`, `ExecuteScalar`, and the same with `Async` | Before the command runs. Return a result to use it instead of running the command, or the `result` argument to run it |
+| `AfterExecuteReader` | Before the first row is read |
+| `BeforeReaderDispose`, `BeforeReaderDisposeAsync` | Before the reader is closed |
 
-Base abstract class: `UnwrapDataObjectInterceptor`.
+## Connections
 
-This interceptor used by `Linq To DB` to access underlying ADO.NET provider objects when they are wrapped by non-provider classes. Most know example of such wrapper is [MiniProfiler](https://miniprofiler.com/dotnet/). It wraps native ADO.NET objects with profiling classes and  `Linq To DB` uses this interceptor to access underlying objects to call provider-specific functionality, not awailable on wrapper directly.
+[!code-csharp[](~/../samples/CSharp/Snippets/Interceptors.cs#connection)]
 
-Interceptor methods:
+`ConnectionOpening` and `ConnectionOpeningAsync` are called before the connection opens. Implement both the synchronous and the asynchronous method, as each kind of code calls its own.
+
+For a simple case, [an option](managing-data-connection.md#prepare-the-connection) is enough.
+
+> [!IMPORTANT]
+> The first connection, which [finds out the version](databases.md#version-and-provider) of the server, doesn't call the interceptor. If it needs an access token, use the option, or pass the version to `Use…`.
+
+## Exceptions
+
+[!code-csharp[](~/../samples/CSharp/Snippets/Interceptors.cs#exception)]
+
+If the method returns, the original exception goes on.
+
+## Objects
+
+[!code-csharp[](~/../samples/CSharp/Snippets/Interceptors.cs#entity)]
+
+It is called for objects that Linq To DB creates itself, as in `db.Products.ToList()`. A query that creates the object, as in `select new Product { … }`, doesn't call it. `EntityCreatedEventData` has the names of the table, schema, database and server.
+
+## Contexts
+
+`OnClosing` and `OnClosed`, and the same with `Async`, are called before and after a context is closed.
+
+## Query expressions
+
+`ProcessExpression` gets the expression tree of a query and returns the one to translate. It is called each time a query runs, not only for the first time, so it has to be fast and to return the same tree for the same query. A compiled query doesn't call it. For a condition on every query of a table, use a [query filter](../how-to/mapping.md#query-filters) instead.
+
+## Wrapped connections
+
+Tools such as [MiniProfiler](https://miniprofiler.com/dotnet/) wrap the objects of the ADO.NET provider. Bulk copy and some types need the original ones:
 
 ```cs
-// access underlying connection object
-DbConnection UnwrapConnection(IDataContext dataContext, DbConnection connection);
-// access underlying transaction object
-DbTransaction UnwrapTransaction(IDataContext dataContext, DbTransaction transaction);
-// access underlying command object
-DbCommand UnwrapCommand(IDataContext dataContext, DbCommand command);
-// access underlying data reader object
-DbDataReader UnwrapDataReader(IDataContext dataContext, DbDataReader dataReader);
-```
-
-Example of  `MiniProfiler`-based interceptor implementation:
-
-```cs
-// MiniProfiler unwrap interceptor
 public class MiniProfilerInterceptor : UnwrapDataObjectInterceptor
 {
-    // as interceptor is thread-safe, we will create
-    // and use single instance
-    public static readonly IInterceptor Instance = new MiniProfilerInterceptor();
-
     public override DbConnection UnwrapConnection(IDataContext dataContext, DbConnection connection)
-    {
-        return connection is ProfiledDbConnection c ? c.WrappedConnection : connection;
-    }
+        => connection is ProfiledDbConnection c ? c.WrappedConnection : connection;
 
     public override DbTransaction UnwrapTransaction(IDataContext dataContext, DbTransaction transaction)
-    {
-        return transaction is ProfiledDbTransaction t ? t.WrappedTransaction : transaction;
-    }
+        => transaction is ProfiledDbTransaction t ? t.WrappedTransaction : transaction;
 
     public override DbCommand UnwrapCommand(IDataContext dataContext, DbCommand command)
-    {
-        return command is ProfiledDbCommand c ? c.WrappedCommand : command;
-    }
+        => command is ProfiledDbCommand c ? c.WrappedCommand : command;
 
     public override DbDataReader UnwrapDataReader(IDataContext dataContext, DbDataReader dataReader)
-    {
-        return dataReader is ProfiledDbDataReader dr ? dr.WrappedReader : dataReader;
-    }
+        => dataReader is ProfiledDbDataReader r ? r.WrappedReader : dataReader;
 }
 ```
-
-### `IEntityServiceInterceptor`
-
-Base abstract class: `UnwrapDataObjectInterceptor`.
-
-This interceptor provides access to entity materialization event during query execution.
-
-Interceptor methods:
-
-```cs
-// triggered for new entity object (only for imlicit record materialization).
-//
-// Example 1:
-// table.ToList();
-// No explicit entity constructor call: event will be triggered for each materialized table record
-//
-// Example 2:
-// table.Select(r => new SomeEntity() { Field1 = r.Field1 }).ToList();
-// Query contains explicit entity constructor call: no event will be triggered
-object EntityCreated(EntityCreatedEventData eventData, object entity);
-
-// event arguments
-struct EntityCreatedEventData
-{
-    public IDataContext Context      { get; }
-    public TableOptions TableOptions { get; }
-    public string?      TableName    { get; }
-    public string?      SchemaName   { get; }
-    public string?      DatabaseName { get; }
-    public string?      ServerName   { get; }
-}
-```
-
-### `IDataContextInterceptor`
-
-Base abstract class: `DataContextInterceptor`.
-
-This interceptor provides access to events and operations associated with database context.
-
-Interceptor methods:
-
-```cs
-// triggered before data context instance `Close/CloseAsync` method execution
-void OnClosing(DataContextEventData eventData);
-Task OnClosingAsync(DataContextEventData eventData);
-
-// triggered after data context instance `Close/CloseAsync` method execution
-void OnClosed(DataContextEventData eventData);
-Task OnClosedAsync(DataContextEventData eventData);
-
-struct DataContextEventData
-{
-    public IDataContext Context { get; }
-}
-```
-
-### `ICommandInterceptor`
-
-Base abstract class: `CommandInterceptor`.
-
-This interceptor provides access to events and operations associated with database command.
-
-```cs
-// triggered after command initialization but before execution
-// it provides access to prepared SQL command and parameters
-DbCommand CommandInitialized(CommandEventData eventData, DbCommand command);
-
-// triggered before `ExecuteScalar/ExecuteScalarAsync` call on command
-// and could replace actual call by returning results from interceptor
-Option<object?>       ExecuteScalar     (CommandEventData eventData,
-                                         DbCommand        command,
-                                         Option<object?>  result);
-Task<Option<object?>> ExecuteScalarAsync(CommandEventData  eventData,
-                                         DbCommand         command,
-                                         Option<object?>   result,
-                                         CancellationToken cancellationToken);
-
-// triggered before `ExecuteNonQuery/ExecuteNonQueryAsync` call on command
-// and could replace actual call by returning results from interceptor
-Option<int>       ExecuteNonQuery     (CommandEventData eventData,
-                                       DbCommand        command,
-                                       Option<int>      result);
-Task<Option<int>> ExecuteNonQueryAsync(CommandEventData  eventData,
-                                       DbCommand         command,
-                                       Option<int>       result,
-                                       CancellationToken cancellationToken);
-
-// triggered before `ExecuteReader/ExecuteReaderAsync` call on command
-// and could replace actual call by returning results from interceptor
-Option<DbDataReader>       ExecuteReader     (CommandEventData     eventData,
-                                              DbCommand            command,
-                                              CommandBehavior      commandBehavior,
-                                              Option<DbDataReader> result);
-Task<Option<DbDataReader>> ExecuteReaderAsync(CommandEventData     eventData,
-                                              DbCommand            command,
-                                              CommandBehavior      commandBehavior,
-                                              Option<DbDataReader> result,
-                                              CancellationToken    cancellationToken);
-
-// triggered after `ExecuteReader/ExecuteReaderAsync` call but before reader enumeration
-// could be used to configure reader
-void AfterExecuteReader(
-    CommandEventData eventData,
-    DbCommand        command,
-    CommandBehavior  commandBehavior,
-    DbDataReader     dataReader);
-
-// triggered before DbDataReader dispose using Dispose method in synchronous APIs
-void BeforeReaderDispose(
-    CommandEventData eventData,
-    DbCommand? command,
-    DbDataReader dataReader);    
-
-// triggered before DbDataReader dispose using DisposeAsync method in asynchronous APIs
-Task BeforeReaderDisposeAsync(
-    CommandEventData eventData,
-    DbCommand? command,
-    DbDataReader dataReader);    
-
-struct CommandEventData
-{
-    public DataConnection DataConnection { get; }
-}
-```
-
-### `IConnectionInterceptor`
-
-Base abstract class: `ConnectionInterceptor`.
-
-This interceptor provides access to events and operations associated with database connection.
-
-```cs
-// triggered before data connection `Open/OpenAsync` method execution
-void ConnectionOpening(ConnectionEventData eventData, DbConnection connection);
-Task ConnectionOpeningAsync(ConnectionEventData eventData,
-                            DbConnection        connection,
-                            CancellationToken   cancellationToken);
-
-// triggered after data connection `Open/OpenAsync` method execution
-void ConnectionOpened(ConnectionEventData eventData, DbConnection connection);
-Task ConnectionOpenedAsync(ConnectionEventData eventData,
-                           DbConnection        connection,
-                           CancellationToken   cancellationToken);
-
-struct ConnectionEventData
-{
-    public DataConnection DataConnection { get; }
-}
-```
-
-### `IExceptionInterceptor`
-
-Base abstract class: `ExceptionInterceptor`.
-
-This interceptor provides access to query execution exception inspection/interception.
-
-```cs
-public interface IExceptionInterceptor : IInterceptor
-{
-    void ProcessException(ExceptionEventData eventData, Exception exception);
-}
-
-public readonly struct ExceptionEventData
-{
-    public IDataContext DataContext { get; }
-}
-```
-
-## Interceptors Registration
-
-Interceptors could be registred using multiple ways:
-
-- add interceptor instance to existing connection/context object using `AddInterceptor` method
-- add interceptor to `DataOptions`
-- use single-time interceptor of `ICommandInterceptor.CommandInitialized` using `OnNextCommandInitialized` method of context
-
-```cs
-// registration in DataContext
-using (var ctx = new DataContext(...))
-{
-    // add interceptor to current context
-    ctx.AddInterceptor(interceptor);
-
-    // one-time command prepared interceptor
-    ctx.OnNextCommandInitialized((args, cmd) =>
-    {
-        // save next command parameters to external variable
-        parameters = cmd.Parameters.Cast<DbParameter>().ToArray();
-        return cmd;
-    });
-}
-
-// registration in DataConnection
-using (var ctx = new DataConnection(...))
-{
-    ctx.AddInterceptor(interceptor);
-
-    // one-time command prepared interceptor
-    ctx.OnNextCommandInitialized((args, cmd) =>
-    {
-        // set oracle-specific command option for next command
-        ((OracleCommand)command).BindByName = false;
-    });
-}
-
-// registration in DataConnection using fluent options configuration
-var options = new DataOptions()
-    .UseSqlServer(connectionString)
-    .WithInterceptor(interceptor);
-var dc = new DataConnection(options);
-```
-
-### Interceptors support per context
-
-- `RemoteDataContext`:
-  - `IDataContextInterceptor`
-  - `IEntityServiceInterceptor`
-  - `IUnwrapDataObjectInterceptor`
-  - `IExceptionInterceptor`
-- `DataContext` and `DataConnection`:
-  - `ICommandInterceptor`
-  - `IConnectionInterceptor`
-  - `IDataContextInterceptor`
-  - `IEntityServiceInterceptor`
-  - `IUnwrapDataObjectInterceptor`
-  - `IExceptionInterceptor`
 
 ## Migration
 
-To see which APIs were replaced with interceptors check [migration notes](../release-notes/4.0.0.md#migration-to-interceptors).
+Interceptors replaced the events and virtual methods of the versions before 4.0. See [the release notes](../release-notes/4.0.0.md#migration-to-interceptors).

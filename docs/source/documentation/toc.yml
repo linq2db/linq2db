@@ -1,22 +1,86 @@
-- name: Get Started
-  href: get-started/toc.yml
-- name: General Topics
-  href: general/toc.yml
-- name: SQL
-  href: sql/toc.yml
-- name: How To
-  href: how-to/toc.yml
-- name: CLI Scaffold Tool
-  href: cli.md
-- name: T4 Templates (Obsoleted)
+- name: Get started
+  items:
+  - name: Quick start
+    href: get-started/overview.md
+  - name: ASP.NET Core
+    href: get-started/asp-dotnet-core/index.md
+  - name: An existing database
+    href: get-started/full-dotnet/existing-db.md
+  - name: The sample data model
+    href: get-started/sample-model.md
+  - name: F#
+    href: get-started/fsharp.md
+- name: Connecting
+  items:
+  - name: Databases and providers
+    href: general/databases.md
+  - name: Connections and options
+    href: general/managing-data-connection.md
+  - name: Interceptors
+    href: general/interceptors.md
+  - name: Metrics
+    href: general/metrics.md
+- name: Mapping
+  items:
+  - name: Mapping configuration
+    href: how-to/mapping.md
+  - name: Associations
+    href: how-to/associations.md
+  - name: Enums and values
+    href: how-to/using-mapvalue-attribute-to-control-mapping.md
+- name: Querying
+  items:
+  - name: Joins
+    href: sql/join-operators.md
+  - name: Eager loading
+    href: sql/eager-loading.md
+  - name: Common table expressions
+    href: sql/cte.md
+  - name: Window functions
+    href: sql/window-functions-(analytic-functions).md
+  - name: Query hints
+    href: sql/query-extensions.md
+- name: Changing data
+  items:
+  - name: Insert, update, delete, upsert
+    href: sql/changing-data.md
+  - name: OUTPUT and RETURNING
+    href: sql/output.md
+  - name: Bulk copy
+    href: sql/bulk-copy.md
+  - name: Merge
+    href: sql/merge/merge-api.md
+    items:
+    - name: Merge reference
+      href: sql/merge/merge-api-description.md
+    - name: Migration from the old API
+      href: sql/merge/merge-api-migration.md
+  - name: Temporary tables
+    href: sql/temp-tables.md
+- name: Extending
+  items:
+  - name: ExpressionMethod
+    href: how-to/expression-method.md
+  - name: Custom SQL functions
+    href: how-to/teach-linq2db-convert-custom-net-code-to-sql.md
+- name: Command-line tool
+  href: cli/
+  topicHref: cli/index.md
+- name: T4 templates
   href: t4.md
-- name: FAQ
-  href: faq.md
-- name: Project
-  href: project/toc.yml
 - name: Analyzers
   href: analyzers/
   topicHref: analyzers/index.md
-- name: Release Notes
+- name: Help
+  items:
+  - name: FAQ
+    href: faq.md
+  - name: Videos and links
+    href: general/video.md
+  - name: Report an issue
+    href: project/issue-reporting.md
+  - name: Contribute
+    href: project/contrib.md
+- name: Release notes
   href: release-notes/
   topicHref: release-notes/index.md

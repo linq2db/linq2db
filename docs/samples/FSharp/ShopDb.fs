@@ -33,7 +33,7 @@ and [<Table("Products")>] Product =
       [<Column>] Price: decimal
       [<Column>] CategoryId: int }
 
-    [<Association(ThisKey = "CategoryId", OtherKey = "Id")>]
+    [<Association(ThisKey = "CategoryId", OtherKey = "Id", CanBeNull = false)>]
     member _.Category: Category = Unchecked.defaultof<_>
 
     [<Association(ThisKey = "Id", OtherKey = "ProductId")>]
@@ -54,7 +54,7 @@ and [<Table("Orders")>] Order =
       [<Column>] ShippedOn: DateTime option
       [<Column>] Status: OrderStatus }
 
-    [<Association(ThisKey = "CustomerId", OtherKey = "Id")>]
+    [<Association(ThisKey = "CustomerId", OtherKey = "Id", CanBeNull = false)>]
     member _.Customer: Customer = Unchecked.defaultof<_>
 
     [<Association(ThisKey = "Id", OtherKey = "OrderId")>]
@@ -67,10 +67,10 @@ and [<Table("OrderItems")>] OrderItem =
       [<Column>] Quantity: int
       [<Column>] UnitPrice: decimal }
 
-    [<Association(ThisKey = "OrderId", OtherKey = "Id")>]
+    [<Association(ThisKey = "OrderId", OtherKey = "Id", CanBeNull = false)>]
     member _.Order: Order = Unchecked.defaultof<_>
 
-    [<Association(ThisKey = "ProductId", OtherKey = "Id")>]
+    [<Association(ThisKey = "ProductId", OtherKey = "Id", CanBeNull = false)>]
     member _.Product: Product = Unchecked.defaultof<_>
 
 [<Table("Stock")>]

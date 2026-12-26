@@ -52,6 +52,12 @@ namespace DocsSamples
 
 		/// <summary>Why the sample has no F# version. The page shows it instead of the code.</summary>
 		public string? NoFSharp { get; set; }
+
+		/// <summary>
+		/// The generator reads no rows instead of one row of <c>NULL</c>, for a query that can't read such a row.
+		/// A query that needs a row to send its next command then loses that command.
+		/// </summary>
+		public bool NoRows { get; set; }
 	}
 
 	/// <summary>Marks the F# version of the C# sample with the same id.</summary>

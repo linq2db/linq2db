@@ -1,36 +1,24 @@
 ---
 uid: newissue
 ---
-# How to report an issue
 
-To help you with your problem we need to know:
+# Report an Issue
 
-* linq2db version you are using
-* Database you are using (including version)
-* Database provider you are using (including version)
-* Code sample, demonstrating the problem & result SQL query (if any)
-* Explain what is wrong
+Open an [issue on GitHub](https://github.com/linq2db/linq2db/issues/new/choose), and tell us:
 
-Certainly, the best way of reporting an issue would be the Pull Request with test, demonstrating an issue and fix. Or just the test. Please, when making such PR use data model from [Tests.Model](https://github.com/linq2db/linq2db/tree/master/Tests/Model) project.
+- the versions of Linq To DB, the database and its ADO.NET provider;
+- what you expected, and what happened instead: the error with its stack trace, or the wrong result;
+- the code of the query and of its classes, as small as possible;
+- the generated SQL, if there is any. [See the SQL](../general/managing-data-connection.md#see-the-sql) shows how to get it.
 
-If your query is not obvious and it is not clear how to write minimal reproducing sample, please read above about how to generate test sample.
+For a question, use the [discussions](https://github.com/linq2db/linq2db/discussions). Report a security problem [privately](https://github.com/linq2db/linq2db/security).
 
-## Generating the test
+The best report is a pull request with a test that fails. Use the classes of the project [Tests/Model](https://github.com/linq2db/linq2db/tree/master/Tests/Model) in it, and read [how to contribute](xref:contrib).
 
-This page describes how to generate NUnit test, demonstrating your issue.
+## Generate a test from a query
 
-1. Cleanup `C:\Users\[username]\AppData\Local\Temp\linq2db` (if exists)
-1. Set `LinqToDB.Common.Configuration.Linq.GenerateExpressionTest = true;` before your failing query, and `LinqToDB.Common.Configuration.Linq.GenerateExpressionTest = false;` after.
-1. Execute your failing query.
-1. `ExpressionTest.0.cs` file would be generated in `C:\Users\[username]\AppData\Local\Temp\linq2db`. This would contain unit test with your query and POCO model. Attach this file to the issue.
+For a query that Linq To DB can't translate, it can write the small example itself:
 
-For example:
+[!code-csharp[](~/../samples/CSharp/Snippets/Connections.cs#generate-test)]
 
-```cs
-LinqToDB.Common.Configuration.Linq.GenerateExpressionTest = true;
-
-// Don't forget to trigger query execution by calling e.g. ToList()
-var q = db.GetTable<MyTable>().Where(_ => _.Id > 111).ToList();
-
-LinqToDB.Common.Configuration.Linq.GenerateExpressionTest = false;
-```
+Before the exception is thrown, the query and its classes are written to the file `ExpressionTest.0.cs`. It is in the folder `linq2db` of the folder for temporary files, on Windows `%TEMP%\linq2db`. Attach it to the issue. A query that runs, but returns wrong rows, writes no file. Check first that it contains nothing secret, as it has the values that the query uses.
