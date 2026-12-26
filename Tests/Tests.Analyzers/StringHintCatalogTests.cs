@@ -66,12 +66,13 @@ namespace Tests.Analyzers
 
 		// Hint constants the rule deliberately leaves out. Join hints (SQL Server, ClickHouse) attach to the join's table
 		// or to the query by position, and MySQL's sub-query locks go through a builder of their own that comments some of
-		// them out on MariaDB, so each needs its own SQL-equivalence check before it can be offered. PostgreSQL and YDB
-		// declare their constants on the *Hints type itself, and their helpers take arguments. A new class of constants
-		// fails EveryHintConstantClassIsInOrOutOfScope until it is put in one list or the other.
+		// them out on MariaDB, so each needs its own SQL-equivalence check before it can be offered. Oracle, PostgreSQL
+		// and YDB declare constants on the *Hints type itself. PostgreSQL's and YDB's helpers take arguments; Oracle's
+		// (FOR UPDATE, NOWAIT, SKIP LOCKED) are the text of a sub-query hint, which the rule does not check. A new class
+		// of constants fails EveryHintConstantClassIsInOrOutOfScope until it is put in one list or the other.
 		static readonly string[] OutOfScopeConstantClasses = { "Join", "SubQuery" };
 
-		static readonly string[] ProvidersWithTopLevelConstants = { "PostgreSQL", "Ydb" };
+		static readonly string[] ProvidersWithTopLevelConstants = { "Oracle", "PostgreSQL", "Ydb" };
 
 		[Table("Row")]
 		public sealed class Row

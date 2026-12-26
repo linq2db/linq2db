@@ -135,7 +135,7 @@ compiler and emits only on its own provider. The rule reports a constant hint te
 (case and surrounding blanks ignored) that a provider's typed helper emits as is, for `TableHint`, `With`,
 `TablesInScopeHint` and `QueryHint`. Hints that take a value, an index name or a table id, and text no typed
 helper produces, are not reported. Neither are join hints (`JoinHint("LOOP")`, which SQL Server's `JoinLoopHint()`
-and ClickHouse's join helpers would replace), sub-query hints (`SubQueryHint("FOR UPDATE")`, MySQL's
+and ClickHouse's join helpers would replace), sub-query hints (`SubQueryHint("FOR UPDATE")`, MySQL's and Oracle's
 `ForUpdateHint()`), and the PostgreSQL and YDB hints: the rule covers `TableHint`, `With`, `TablesInScopeHint` and
 `QueryHint` only.
 
