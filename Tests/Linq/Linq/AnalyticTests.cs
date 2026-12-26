@@ -1217,33 +1217,23 @@ namespace Tests.Linq
 				orderby t.Id
 				select new
 				{
-					LagLong        = Sql.Ext
+					LagLong     = Sql.Ext
 						.Lag((object)t.IntValue, 1, (object)beyondInt)
 						.Over()
 						.OrderBy(t.Id)
 						.ToValue(),
-					LeadLong       = Sql.Ext
+					LeadLong    = Sql.Ext
 						.Lead((object)t.IntValue, 1, (object)beyondInt)
 						.Over()
 						.OrderBy(t.Id)
 						.ToValue(),
-					LagDecimal     = Sql.Ext
+					LagDecimal  = Sql.Ext
 						.Lag((object)t.IntValue, 1, (object)1.5m)
 						.Over()
 						.OrderBy(t.Id)
 						.ToValue(),
-					LeadDecimal    = Sql.Ext
+					LeadDecimal = Sql.Ext
 						.Lead((object)t.IntValue, 1, (object)1.5m)
-						.Over()
-						.OrderBy(t.Id)
-						.ToValue(),
-					LagIntDefault  = Sql.Ext
-						.Lag((object)t.DecimalValue, 1, (object)0)
-						.Over()
-						.OrderBy(t.Id)
-						.ToValue(),
-					LeadIntDefault = Sql.Ext
-						.Lead((object)t.DecimalValue, 1, (object)0)
 						.Over()
 						.OrderBy(t.Id)
 						.ToValue(),
@@ -1254,11 +1244,6 @@ namespace Tests.Linq
 			var ints = data
 				.OrderBy(r => r.Id)
 				.Select(r => r.IntValue)
-				.ToArray();
-
-			var decimals = data
-				.OrderBy(r => r.Id)
-				.Select(r => r.DecimalValue)
 				.ToArray();
 
 			rows
@@ -1276,13 +1261,50 @@ namespace Tests.Linq
 			rows
 				.Select(r => Convert.ToDecimal(r.LeadDecimal))
 				.ShouldBe([.. ints.Skip(1), 1.5m]);
+		}
+
+		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_LeadLag)]
+		[ThrowsForProvider(typeof(LinqToDBException), ProviderName.Ydb, TestProvName.AllMariaDB, ErrorMessage = ErrorHelper.Error_WindowFunction_LeadLagDefault)]
+		[ActiveIssue(Configurations = [TestProvName.AllPostgreSQL12Minus, ProviderName.PostgreSQL13], ErrorTypeName = "Npgsql.PostgresException", ErrorMessage = "function lag(numeric, integer, integer) does not exist",
+			Details = "no-issue: PostgreSQL before 14 needs one type for the value and the default, and the literal 0 is an integer there. Sql.Window.Lag(t.DecimalValue, 1, 0m) fails the same way.")]
+		public void LegacyAnalytic_LagLeadDefaultOfNarrowerType([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionsTests.WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var query =
+				from t in table
+				orderby t.Id
+				select new
+				{
+					Lag  = Sql.Ext
+						.Lag((object)t.DecimalValue, 1, (object)0)
+						.Over()
+						.OrderBy(t.Id)
+						.ToValue(),
+					Lead = Sql.Ext
+						.Lead((object)t.DecimalValue, 1, (object)0)
+						.Over()
+						.OrderBy(t.Id)
+						.ToValue(),
+				};
+
+			var rows = query.ToArray();
+
+			var decimals = data
+				.OrderBy(r => r.Id)
+				.Select(r => r.DecimalValue)
+				.ToArray();
 
 			rows
-				.Select(r => Convert.ToDecimal(r.LagIntDefault))
+				.Select(r => Convert.ToDecimal(r.Lag))
 				.ShouldBe([0m, .. decimals.Take(decimals.Length - 1)]);
 
 			rows
-				.Select(r => Convert.ToDecimal(r.LeadIntDefault))
+				.Select(r => Convert.ToDecimal(r.Lead))
 				.ShouldBe([.. decimals.Skip(1), 0m]);
 		}
 
@@ -3083,6 +3105,7 @@ namespace Tests.Linq
 			public int    Category { get; set; }
 			public byte?  Tiny     { get; set; }
 			public short  Short    { get; set; }
+			[Column(Configuration = ProviderName.SapHana, DataType = DataType.Int32)]
 			public ushort Medium   { get; set; }
 			[Column(Configuration = ProviderName.Access, DataType = DataType.Double)]
 			public uint   Normal   { get; set; }
