@@ -459,6 +459,36 @@ namespace Tests.Linq
 				Throws.TypeOf<LinqToDBException>());
 		}
 
+		// SQLite cannot shift a DateTimeOffset: a row of a set adds on the client, and Distinct() is refused.
+		// The duration is under a day because the row carries it as a column, and SQLite reads one back as a time of day.
+		[Test]
+		public void DateTimeOffsetAddTimeSpanInSetWithoutShift([IncludeDataSources(ProviderName.SQLiteMS)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var value = new DateTimeOffset(2001, 1, 11, 1, 11, 21, 100, TimeSpan.Zero);
+			var ts    = new TimeSpan(0, 2, 3, 4, 250);
+
+			using var tb = db.CreateLocalTable(new[] { new ShiftedOffsetRow { Id = 1, Value = value } });
+
+			var concatenated = tb
+				.Select(r => r.Value + ts)
+				.Concat(tb.Select(r => r.Value - ts))
+				.ToList();
+
+			concatenated
+				.OrderBy(v => v)
+				.ShouldBe(new[] { value - ts, value + ts });
+
+			var distinct = tb
+				.Select(r => r.Value + ts)
+				.Distinct();
+
+			Assert.That(
+				() => distinct.ToList(),
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains("Distinct() cannot be applied"));
+		}
+
 		[Test]
 		[NoBaselines("Server-side date generation test")]
 		public void Now([DataSources] string context, [Values] bool inline)

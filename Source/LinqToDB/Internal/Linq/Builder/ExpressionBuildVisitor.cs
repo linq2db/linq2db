@@ -3737,8 +3737,14 @@ namespace LinqToDB.Internal.Linq.Builder
 				// carries none, and a translator can still have something to say about it - a duration's total
 				// compared against a bound is a comparison of doubles, and the scaling it puts on the column can
 				// move to the other side only where the comparison is in view.
-				if (TranslateMember(BuildContext, node, out var translatedMember) && !DeclinedForSetProjection(node, translatedMember))
+				//
+				// Asked for SQL itself, an operator has no client side to fall through to: the generic handling
+				// below would write the operator the translator has just refused.
+				if (TranslateMember(BuildContext, node, out var translatedMember)
+					&& (_buildPurpose is BuildPurpose.Sql || !DeclinedForSetProjection(node, translatedMember)))
+				{
 					return Visit(translatedMember);
+				}
 
 				// The attribute machinery reads its instructions off a member, so it is asked only where there is
 				// one to read them off.

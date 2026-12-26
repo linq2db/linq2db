@@ -646,7 +646,20 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			// with a native interval type map it to one and add it directly.
 			var amount = TryMakeInterval(translationContext, interval.Sql);
 			if (amount == null)
+			{
+				// The row of a set has its operands translated before the sum is asked for again, so a duration the
+				// client holds arrives here as a column. A provider that shifts dates but not this one is refused by
+				// name, as it is for the duration itself; one with no shift at all keeps its + for the server to judge.
+				if (translationFlags.HasFlag(TranslationFlags.Sql)
+					&& binaryExpression.Right.Type.ToUnderlying() == typeof(TimeSpan)
+					&& translationContext.ProviderFlags.CanLowerIntervalShift
+					&& !CanShiftByInterval(translationContext, binaryExpression.Left.Type))
+				{
+					return translationContext.CreateErrorExpression(binaryExpression, ErrorHelper.Error_Interval_Shift);
+				}
+
 				return null;
+			}
 
 			var factory = translationContext.ExpressionFactory;
 
