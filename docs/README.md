@@ -97,9 +97,17 @@ fields of an anonymous record, and the SQL of both versions has to be the same.
 
 The databases and the versions their SQL is generated for are listed in `Generator/Database.cs`.
 
+Code that makes no SQL, such as mapping or configuration, goes into a file under `Snippets/` of the C# or F#
+project. It is compiled, and the page shows the part between `// <name>` and `// </name>`:
+
+```markdown
+[!code-csharp[](~/../samples/CSharp/Snippets/Mapping.cs#fluent)]
+```
+
 The generator fails when a version is missing, when the SQL of C# and F# differs in anything but table aliases,
-when a database marked as unsupported translates the sample or another one doesn't, and when a sample is on no
-page. `build.yml` runs the same checks on every pull request:
+when a database marked as unsupported translates the sample or another one doesn't, when a sample or a snippet is
+on no page, and when a page includes one that doesn't exist. `build.yml` runs the same checks on every pull
+request:
 
 ```powershell
 dotnet run -c Release --project docs/samples/Generator -- --check

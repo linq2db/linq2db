@@ -205,11 +205,94 @@ namespace DocsSamples.Generator
 		[GeneratedRegex(@"\(~/samples/(?<id>[^)]+)\.md\)")]
 		private static partial Regex IncludeRegex();
 
+		[GeneratedRegex(@"\[!code[^\]]*\]\(~/(?<file>[^)#]+)(?:#(?<id>[^)]+))?\)")]
+		private static partial Regex CodeIncludeRegex();
+
+		[GeneratedRegex(@"^\s*// <(?<close>/)?(?<id>[a-z0-9-]+)>\s*$")]
+		private static partial Regex SnippetMarkerRegex();
+
+		// docfx shows an empty block, without a warning, when the file has no such snippet
+		void CheckSnippets(string docsSource, IReadOnlyList<string> pages)
+		{
+			var files = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
+
+			foreach (var language in new[] { "CSharp", "FSharp" })
+				foreach (var file in Directory.EnumerateFiles(Path.Combine(docsSource, "..", "samples", language, "Snippets")))
+					files[Path.GetFullPath(file)] = ReadSnippets(file);
+
+			var shown = new HashSet<(string File, string Id)>();
+
+			foreach (var page in pages)
+			{
+				foreach (Match include in CodeIncludeRegex().Matches(File.ReadAllText(page)))
+				{
+					var file = Path.GetFullPath(Path.Combine(docsSource, include.Groups["file"].Value));
+					var name = $"{Path.GetRelativePath(docsSource, page)} includes {include.Groups["file"].Value}";
+
+					if (!File.Exists(file))
+					{
+						_errors.Add($"{name}, which does not exist");
+						continue;
+					}
+
+					if (include.Groups["id"] is not { Success: true, Value: var id })
+						continue;
+
+					if (!files.TryGetValue(file, out var snippets) || !snippets.TryGetValue(id, out var text))
+						_errors.Add($"{name}, which has no '// <{id}>' in a Snippets folder");
+					else if (string.IsNullOrWhiteSpace(text))
+						_errors.Add($"{name}, where '{id}' is empty");
+
+					shown.Add((file, id));
+				}
+			}
+
+			foreach (var (file, snippets) in files)
+				foreach (var id in snippets.Keys.Where(id => !shown.Contains((file, id))))
+					_errors.Add($"{Path.GetFileName(file)}: no page includes the snippet '{id}'");
+		}
+
+		Dictionary<string, string> ReadSnippets(string path)
+		{
+			var result = new Dictionary<string, string>(StringComparer.Ordinal);
+			var open   = new Dictionary<string, int>(StringComparer.Ordinal);
+			var file   = Path.GetFileName(path);
+			var lines  = File.ReadAllLines(path);
+
+			for (var i = 0; i < lines.Length; i++)
+			{
+				if (SnippetMarkerRegex().Match(lines[i]) is not { Success: true } marker)
+					continue;
+
+				var id = marker.Groups["id"].Value;
+
+				if (!marker.Groups["close"].Success)
+				{
+					if (result.ContainsKey(id) || !open.TryAdd(id, i))
+						_errors.Add($"{file}: more than one '// <{id}>'");
+				}
+				else if (open.Remove(id, out var start))
+					result[id] = string.Join('\n', lines[(start + 1)..i]);
+				else
+					_errors.Add($"{file}: '// </{id}>' has no matching marker");
+			}
+
+			foreach (var id in open.Keys)
+				_errors.Add($"{file}: '// <{id}>' is not closed");
+
+			return result;
+		}
+
 		void CheckUsage(string docsSource)
 		{
-			var used = new Dictionary<string, string>(StringComparer.Ordinal);
+			var used  = new Dictionary<string, string>(StringComparer.Ordinal);
+			var pages = new[] { docsSource, Path.Combine(docsSource, "documentation") }
+				.SelectMany((d, i) => Directory.EnumerateFiles(d, "*.md", i == 0 ? SearchOption.TopDirectoryOnly : SearchOption.AllDirectories))
+				.ToList();
 
-			foreach (var page in new[] { docsSource, Path.Combine(docsSource, "documentation") }.SelectMany((d, i) => Directory.EnumerateFiles(d, "*.md", i == 0 ? SearchOption.TopDirectoryOnly : SearchOption.AllDirectories)))
+			CheckSnippets(docsSource, pages);
+
+			foreach (var page in pages)
 				foreach (Match include in IncludeRegex().Matches(File.ReadAllText(page)))
 					used[include.Groups["id"].Value] = Path.GetRelativePath(docsSource, page);
 
