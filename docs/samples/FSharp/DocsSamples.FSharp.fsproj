@@ -22,6 +22,8 @@
 		<Compile Include="Articles/Output.fs" />
 		<Compile Include="Articles/TempTables.fs" />
 		<Compile Include="Articles/Merge.fs" />
+		<Compile Include="Articles/ExpressionMethods.fs" />
+		<Compile Include="Articles/CustomSql.fs" />
 
 		<!--the generator reads the displayed code from here-->
 		<EmbeddedResource Include="Articles/*.fs" LogicalName="%(Filename)%(Extension)" />
