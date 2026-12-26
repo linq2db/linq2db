@@ -354,6 +354,9 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			if (translationContext.CanBeEvaluatedOnClient(methodCall))
 				return null;
 
+			// The argument is not a value of the compared column: that column's scale and converter must not apply to it.
+			using var descriptorScope = translationContext.UsingColumnDescriptor(null);
+
 			if (!translationContext.TranslateToSqlExpression(methodCall.Arguments[0], out var translatedValue))
 				return null;
 
@@ -376,8 +379,8 @@ namespace LinqToDB.Internal.DataProvider.Translation
 		}
 
 		/// <summary>
-		/// Translates <c>Sql.Truncate(v)</c> as <c>v &gt;= 0 ? Sql.Floor(v) : Sql.Ceiling(v)</c>, for a provider without a
-		/// truncating function.
+		/// Translates <c>Sql.Truncate(v)</c> as <c>v &gt;= 0 ? Sql.Floor(v) : Sql.Ceiling(v)</c> instead of calling a truncating
+		/// function.
 		/// </summary>
 		protected static ISqlExpression? TranslateTruncateAsFloorOrCeiling(ITranslationContext translationContext, MethodCallExpression methodCall)
 		{

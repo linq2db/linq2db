@@ -234,6 +234,36 @@ namespace Tests.Linq
 				.ShouldNotBeNull();
 		}
 
+		// Where a projection is computed is engine behaviour, the same on every provider: SQLite runs it without a server.
+		[Test]
+		public void TruncateStaysInSql([IncludeDataSources(TestProvName.AllSQLite)] string context, [Values] bool preferClient)
+		{
+			using var db    = GetDataContext(context, o => o.UsePreferClientCalculation(preferClient));
+			using var table = db.CreateLocalTable(BatchCalcEntity.Seed);
+
+			var query =
+				from e in table
+				select new
+				{
+					e.Id,
+					SqlDecimal  = Sql.Truncate(e.Dec),
+					SqlDouble   = Sql.Truncate(e.Dbl),
+					MathDecimal = Math.Truncate(e.Dec),
+					MathDouble  = Math.Truncate(e.Dbl),
+				};
+
+			AssertQuery(query);
+
+			var plainColumns = query
+				.GetSelectQuery()
+				.Select
+				.Columns
+				.Count(c => c.Expression is SqlField);
+
+			// only Id: a call left to the client would read its argument's column
+			plainColumns.ShouldBe(1);
+		}
+
 		[Test]
 		public void ToNullableOverMissingLeftJoinReturnsNull([IncludeDataSources(TestProvName.AllSQLite)] string context, [Values] bool preferClient)
 		{

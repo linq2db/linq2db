@@ -1,8 +1,10 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 
 using LinqToDB;
+using LinqToDB.Internal.Common;
 using LinqToDB.Mapping;
 
 using NUnit.Framework;
@@ -2610,6 +2612,167 @@ namespace Tests.Linq
 				});
 
 			AssertQuery(query);
+		}
+
+		// PostgreSQL truncates a double through decimal: a null must stay null there, on the client and in SQL.
+		[Test]
+		public void SqlTruncateOfNullDoubleIsNull([DataSources] string context, [Values] bool preferClient)
+		{
+			using var db = GetDataContext(context, o => o.UsePreferClientCalculation(preferClient));
+			using var t  = db.CreateLocalTable(new[] { new TruncateValues { Id = 1 } });
+
+			double? captured = null;
+
+			var rows = t
+				.Select(r => new
+				{
+					Captured = Sql.Truncate(captured),
+					Column   = Sql.Truncate(r.F),
+				})
+				.ToArray();
+
+			rows.Length.ShouldBe(1);
+			rows[0].Captured.ShouldBeNull();
+			rows[0].Column.ShouldBeNull();
+		}
+
+		[Test]
+		public void MathTruncateOverMissedLeftJoinIsNull([DataSources] string context)
+		{
+			var data = new[]
+			{
+				new TruncateValues { Id = 1, G =  2.7 },
+				new TruncateValues { Id = 2, G = -2.7 },
+			};
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			var query =
+				from a in t
+				from b in t.LeftJoin(b => b.Id == a.Id + 1)
+				orderby a.Id
+				select (double?)Math.Truncate(b.G);
+
+			// Not AssertQuery: its expected side reads the missed row's G as 0.
+			query
+				.ToArray()
+				.ShouldBe([-2, null]);
+		}
+
+		sealed class TruncateScales
+		{
+			[PrimaryKey                       ] public int      Id     { get; set; }
+			[Column                           ] public int      Flag   { get; set; }
+			[Column(Precision = 18, Scale = 0)] public decimal? Whole  { get; set; }
+			[Column(Precision = 18, Scale = 4)] public decimal? Amount { get; set; }
+		}
+
+		// The parameter's declared scale is what is under test: DuckDB, PostgreSQL and SQL Server bind the captured value as a
+		// parameter and report its scale.
+		[Test]
+		public void SqlTruncateArgumentIsNotTypedByComparedColumn([IncludeDataSources(true, TestProvName.AllDuckDB, TestProvName.AllPostgreSQL, TestProvName.AllSqlServer)] string context)
+		{
+			var data = new[]
+			{
+				new TruncateScales { Id = 1, Flag = 1, Whole = 2m, Amount = 9.9m },
+				new TruncateScales { Id = 2, Flag = 1, Whole = 3m, Amount = 9.9m },
+				new TruncateScales { Id = 3, Flag = 0, Whole = 9m, Amount = 9.9m },
+			};
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			decimal? captured = 2.7m;
+
+			var query = t
+				.Where(r => r.Whole == Sql.Truncate(r.Flag == 1 ? captured : r.Amount))
+				.OrderBy(r => r.Id)
+				.Select(r => r.Id);
+
+			AssertQuery(query);
+
+			var parameter = query
+				.ToSqlQuery()
+				.Parameters
+				.Single();
+
+			// 0 is the scale of the compared column
+			parameter.Scale.ShouldNotBe(0);
+		}
+
+		// Whole is stored multiplied by ten.
+		static MappingSchema TenfoldWholeSchema()
+		{
+			var ms = new MappingSchema();
+
+			new FluentMappingBuilder(ms)
+				.Entity<TruncateScales>()
+				.Property(r => r.Whole)
+				.HasConversion(v => v * 10, v => v / 10)
+				.Build();
+
+			return ms;
+		}
+
+		// DuckDB truncates with a function of one argument, and a column's converter is seen through such a function.
+		[Test]
+		public void SqlTruncateOfConvertedColumn([IncludeDataSources(true, TestProvName.AllDuckDB)] string context)
+		{
+			var data = new[]
+			{
+				new TruncateScales { Id = 1, Whole = 2m, Amount = 2m },
+				new TruncateScales { Id = 2, Whole = 3m, Amount = 3m },
+			};
+
+			using var db = GetDataContext(context, TenfoldWholeSchema());
+			using var t  = db.CreateLocalTable(data);
+
+			var projected =
+				from r in t
+				orderby r.Id
+				select new { r.Id, Truncated = Sql.Truncate(r.Whole) };
+
+			AssertQuery(projected);
+
+			var compared =
+				from r in t
+				where Sql.Truncate(r.Whole) == 2m
+				select r.Id;
+
+			AssertQuery(compared);
+
+			var combined =
+				from r in t
+				where r.Whole == Sql.Truncate(r.Amount)
+				select r.Id;
+
+			var refusal = string.Format(
+				CultureInfo.InvariantCulture,
+				ErrorHelper.Error_ValueConverter_DivergentOperands,
+				nameof(TruncateScales.Whole),
+				nameof(TruncateScales.Amount));
+
+			Assert.That(() => combined.ToArray(), Throws.TypeOf<LinqToDBException>().With.Message.Contains(refusal));
+		}
+
+		// Only the parameter is checked: the comparison itself sets a stored value against an unconverted one. PostgreSQL, SQL Server
+		// and SQL CE build it; DuckDB, SQLite and Access refuse to combine the two columns.
+		[Test]
+		public void SqlTruncateArgumentIsNotConvertedByComparedColumn([IncludeDataSources(true, TestProvName.AllPostgreSQL, TestProvName.AllSqlServer, TestProvName.AllSqlCe)] string context)
+		{
+			using var db = GetDataContext(context, TenfoldWholeSchema());
+
+			decimal? captured = 2.7m;
+
+			var parameter = db
+				.GetTable<TruncateScales>()
+				.Where(r => r.Whole == Sql.Truncate(r.Flag == 1 ? captured : r.Amount))
+				.ToSqlQuery()
+				.Parameters
+				.Single();
+
+			parameter.Value.ShouldBe(2.7m);
 		}
 
 		// A Sql.Truncate call over constants is evaluated on the client, in a projection and in a predicate alike: it

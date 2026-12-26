@@ -158,9 +158,10 @@ namespace LinqToDB
 	/// When enabled, computed expressions in the final projection (arithmetic, conditionals, unary operations, and
 	/// mapped members/methods that do not prefer server-side evaluation) are calculated on the client during
 	/// materialization instead of being translated into additional SQL columns. Real database columns,
-	/// already-built subqueries, and expressions that prefer or require server-side evaluation (for example,
+	/// already-built subqueries, expressions that prefer or require server-side evaluation (for example,
 	/// members or methods mapped with <see cref="Sql.ExpressionAttribute.PreferServerSide"/> or
-	/// <see cref="Sql.ExpressionAttribute.ServerSideOnly"/>) are still translated to SQL.
+	/// <see cref="Sql.ExpressionAttribute.ServerSideOnly"/>), and some members and methods with a built-in translation
+	/// (for example, <c>Math.Max</c>, <c>Sql.Abs</c>, <c>Math.Truncate</c> and <c>Sql.Truncate</c>) are still translated to SQL.
 	/// Default value: <see langword="false"/>.
 	/// </param>
 	/// <param name="UpsertEmulationPolicy">
