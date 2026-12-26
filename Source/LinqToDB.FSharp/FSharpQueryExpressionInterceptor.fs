@@ -412,12 +412,9 @@ type FSharpQueryExpressionInterceptor private () =
 
     interface IQueryExpressionInterceptor with
         member _.ProcessExpression(expression: Expression, args: QueryExpressionArgs) : Expression =
-            // Only the raw, pre-expose query tree (standard nodes) - the post-expose tree carries
-            // linq2db custom nodes the F# constructs we handle never appear in.
-            if args.Kind = QueryExpressionArgs.ExpressionKind.Query then
-                FSharpRewriteVisitor(args.DataContext.MappingSchema).Visit expression
-            else
-                expression
+            // Every stage, not only Query: a captured query or an expression method appears in the tree once it is
+            // exposed, and a query filter or an association query is only ever seen by its own stage.
+            FSharpRewriteVisitor(args.DataContext.MappingSchema).Visit expression
 
     // A single stateless instance: its rewrites depend on the query and the mapping schema alone.
     interface IInterceptorCacheKey with

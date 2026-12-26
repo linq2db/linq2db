@@ -1,3 +1,5 @@
+using System;
+using System.Linq;
 using System.Threading.Tasks;
 
 using LinqToDB;
@@ -616,6 +618,79 @@ namespace Tests.Linq
 		{
 			using var db = GetDataContext(context);
 			FSharp.LeftJoinTests.ChainedGroupJoinWithCorrelatedInnerSequenceIsRefused(db);
+		}
+
+		[ThrowsRequiresCorrelatedSubquery]
+		[Test]
+		public void CapturedQueryWithReorderedRecord([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AreEqual(
+				Child.Select(c => Tuple.Create(c.ChildID, c.ParentID + c.ChildID, Child.Count(x => x.ParentID == c.ParentID))),
+				FSharp.RewriteStageTests.CapturedQueryWithReorderedRecord(db));
+		}
+
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[Test]
+		public void CapturedQueryWithCorrelatedLambda([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			// 0 again: a cached query must not keep the earlier value
+			foreach (var min in new[] { 0, 25, 0 })
+			{
+				AreEqual(
+					Child
+						.Where(c => c.ChildID > min)
+						.Select(c => c.ParentID)
+						.Distinct(),
+					FSharp.RewriteStageTests.CapturedQueryWithCorrelatedLambda(db, min));
+			}
+		}
+
+		[ThrowsRequiresCorrelatedSubquery]
+		[Test]
+		public void ExpressionMethodWithCorrelatedLambda([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AreEqual(
+				Child.Select(c => Tuple.Create(c.ChildID, Child.Count(x => x.ParentID == c.ParentID))),
+				FSharp.RewriteStageTests.ExpressionMethodWithCorrelatedLambda(db));
+		}
+
+		[ThrowsRequiresCorrelatedSubquery]
+		[Test]
+		public void AssociationQueryWithCorrelatedLambda([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			AreEqual(
+				Parent.Select(p => Tuple.Create(p.ParentID, Child.Count(c => c.ParentID == p.ParentID))),
+				FSharp.RewriteStageTests.AssociationQueryWithCorrelatedLambda(db));
+		}
+
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[Test]
+		public void QueryFilterWithCorrelatedLambda([DataSources] string context, [Values] bool asFunction)
+		{
+			var limit = new FSharp.RewriteStageTests.ChildLimit();
+
+			using var db = GetDataContext(context, FSharp.RewriteStageTests.ParentFilterSchema(limit, asFunction));
+
+			// 0 again: a cached query must not keep the earlier value
+			foreach (var min in new[] { 0, 25, 0 })
+			{
+				limit.Min = min;
+
+				AreEqual(
+					Child
+						.Where(c => c.ChildID > min)
+						.Select(c => c.ParentID)
+						.Distinct(),
+					FSharp.RewriteStageTests.LoadParents(db));
+			}
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5428")]
