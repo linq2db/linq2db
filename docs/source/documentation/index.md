@@ -46,8 +46,8 @@ _disableNextArticle: true
 <div class="col-md-6 col-lg-4">
 <div class="card h-100 doc-card">
 <div class="card-body">
-<h2 class="h4 card-title no-anchor"><i class="bi bi-terminal"></i> <a href="cli.md" class="stretched-link">CLI Scaffold Tool</a></h2>
-<p class="card-text">Generate data model from existing database using the command-line scaffold tool.</p>
+<h2 class="h4 card-title no-anchor"><i class="bi bi-terminal"></i> <a href="cli/index.md" class="stretched-link">Command-line Tool</a></h2>
+<p class="card-text">Generate a data model from an existing database, run queries, and connect AI agents through MCP.</p>
 </div>
 </div>
 </div>

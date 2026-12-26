@@ -151,7 +151,7 @@ See [article](https://linq2db.github.io/documentation/get-started/asp-dotnet-cor
 
 ## Define **POCO** class
 
-You can generate POCO classes from your database using [linq2db.cli](https://www.nuget.org/packages/linq2db.cli)  `dotnet tool`.
+You can generate POCO classes from your database with the [command-line tool](https://linq2db.github.io/documentation/cli/index.html) (`linq2db.cli`), or with [T4 templates](https://linq2db.github.io/documentation/t4.html) in Visual Studio.
 
 Alternatively, you can write them manually and map to database using mapping attributes or `fluent mapping configuration`. Also you can use POCO classes as-is without additional mappings if they use same naming for classes and properties as table and column names in database.
 

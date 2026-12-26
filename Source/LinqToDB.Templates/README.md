@@ -37,7 +37,7 @@ Follow the next steps to create a data model from your existing database:
 //  Load<DB_NAME>Metadata(connectionString);
 ```
 
-4. See more at [LinqToDB T4 Models](https://linq2db.github.io/documentation/t4.html) and this [readme](https://github.com/linq2db/linq2db/blob/master/Source/LinqToDB.Templates/README.md) on GitHub.
+4. See more in the [T4 templates](https://linq2db.github.io/documentation/t4.html) article.
 
 ## T4 template example
 
@@ -94,8 +94,8 @@ GetSchemaOptions.GetForeignKeys        = true;
 // Enables loading of functions and procedures information
 GetSchemaOptions.GetProcedures         = true;
 
-// Enables use of System.Char type in generated model for text types
-// with length 1 instead of System.String
+// Enables use of System.String type in generated model for text types
+// with length 1 instead of System.Char
 GetSchemaOptions.GenerateChar1AsString = false;
 
 // Enables generation of provider-specific type for column or parameter mapping
@@ -135,7 +135,7 @@ GetSchemaOptions.ExcludedCatalogs = null;
 Func<LoadTableData,bool> GetSchemaOptions.LoadTable = null;
 
 // Comparer, used for IncludedSchemas/ExcludedSchemas/IncludedCatalogs/ExcludedCatalogs lookups
-StringComparer                    = StringComparer.OrdinalIgnoreCase;
+GetSchemaOptions.StringComparer   = StringComparer.OrdinalIgnoreCase;
 
 // Custom filter for procedure/function result schema loader.
 // Can be used to exclude schema load for functions, that generate error during schema load
@@ -145,9 +145,13 @@ StringComparer                    = StringComparer.OrdinalIgnoreCase;
 GetSchemaOptions.LoadProcedure    = (ProcedureSchema p) => true;
 
 // SQL Server 2012+ only
-// true: use sp_describe_first_result_set procedure to load procedure schema
-// false: use CommandBehavior.SchemaOnly to load procedure schema
+// true: use CommandBehavior.SchemaOnly to load procedure schema
+// false: use sp_describe_first_result_set procedure to load procedure schema
 GetSchemaOptions.UseSchemaOnly    = Common.Configuration.SqlServer.UseSchemaOnlyToGetSchema = false;
+
+// SQL Server 2016+ only
+// Skips history tables of temporal tables
+GetSchemaOptions.IgnoreSystemHistoryTables = false;
 
 // type: Func<ForeignKeySchema,string>
 // Defines custom association naming logic
@@ -170,9 +174,10 @@ Use the following initialization **before** you call the `LoadMetadata()` method
 NamespaceName                = "DataModels";
 
 // Enables generation of nullable reference type annotations
-EnableNullableReferenceTypes = true;
+EnableNullableReferenceTypes = false;
 
 // Disable CS8618 for uninitialized model columns and references of non-nullable reference type
+// Applicable only if EnableNullableReferenceTypes = true
 EnforceModelNullability      = true;
 
 // Defines method to distinguish value types from reference types by type name
@@ -187,7 +192,23 @@ EnforceModelNullability      = true;
 //    }
 // };
 // by default resolve unknown types, ending with ? as value types and other types as reference types
-Func<string,boolean> IsValueType = IsValueTypeDefault;
+Func<string,bool> IsValueType = IsValueTypeDefault;
+
+// Called after database schema loaded and before mappings generated from it
+Action AfterLoadMetadata           = () => {};
+
+// Called before generation of data context and mappings from loaded schema
+Action BeforeGenerateLinqToDBModel = () => {};
+
+// Called after generation of data context and mappings from loaded schema
+Action AfterGenerateLinqToDBModel  = () => {};
+
+// Called by GenerateModel() before it writes the code
+Action BeforeGenerateModel         = () => {};
+
+// Defines method to load database schema
+// By default uses schema provider of current database with GetSchemaOptions
+Func<DataConnection,GetSchemaOptions,DatabaseSchema> LoadDatabaseSchema;
 ```
 
 ### DataContext configuration
@@ -219,11 +240,16 @@ GenerateModelInterface          = false;
 // Enables generation of data context comment with database name, data source and database version
 GenerateDatabaseInfo            = true;
 
-// Generates constructors that call user-defined methods returning DataOptions
-GetDataOptionsMethod            = "GetDataOptions({0})";
+// (string) Makes default and configuration name constructors call user-defined method that returns DataOptions,
+// e.g. "GetDataOptions({0})", where {0} is replaced with configuration name
+GetDataOptionsMethod            = null;
 
 // Generates data options constructors
 GenerateDataOptionsConstructors = true;
+
+// Defines method to generate data context constructors
+// By default generates constructors, specified by options above
+Func<string,string,Func<IMethod>,IEnumerable<IMethod>> GetConstructors;
 ```
 
 ### Schemas configuration
@@ -235,7 +261,7 @@ GenerateSchemaAsType      = false;
 // Contains mapping of schema name to corresponding schema class name
 // By default is empty and class name generated from schema name
 // Requires GenerateSchemaAsType=true set
-SchemaNameMapping         = Dictionary<string,string>();
+SchemaNameMapping         = new Dictionary<string,string>();
 
 // Suffix, added to schema class name
 // Requires GenerateSchemaAsType=true set
@@ -243,7 +269,7 @@ SchemaNameSuffix          = "Schema";
 
 // Name of data context class for schema.
 // Requires GenerateSchemaAsType=true set
-SchemaDataContextTypeName = "DataContext"
+SchemaDataContextTypeName = "DataContext";
 ```
 
 ### Table mappings configuration
@@ -313,6 +339,21 @@ GenerateDbTypes                     = false;
 
 // Enables generation of ObsoleteAttribute for column aliases
 GenerateObsoleteAttributeForAliases = false;
+
+// SQL Server only
+// Enables generation of attribute that reads values, which don't fit into System.Decimal, with reduced scale
+// Applies to decimal columns with precision or scale that could exceed limits of System.Decimal
+GenerateSqlServerDecimalOverflowProtection = false;
+
+// Defines method to select .NET type for table and procedure columns
+// By default uses type, selected by schema provider
+Func<ColumnSchema,string> ConvertColumnMemberType = c => c.MemberType;
+
+// Same as above, but only for table columns
+Func<TableSchema,ColumnSchema,string> ConvertTableColumnMemberType = (_, c) => ConvertColumnMemberType(c);
+
+// Same as above, but only for columns of procedure result
+Func<ProcedureSchema,ColumnSchema,string> ConvertProcedureColumnMemberType = (_, c) => ConvertColumnMemberType(c);
 ```
 
 ### Associations configuration
@@ -364,6 +405,10 @@ GenerateProcedureResultAsList    = false;
 
 // Enables stored procedure methods to accept generated context object or DataConnection type
 GenerateProceduresOnTypedContext = true;
+
+// Defines method to select parameters, for which database type name should be generated
+// SQL Server template enables it for table-valued parameters
+Func<Parameter,bool> GenerateProcedureDbType = _ => false;
 ```
 
 ### Other generated functionality
@@ -371,6 +416,9 @@ GenerateProceduresOnTypedContext = true;
 ```c#
 // Enables generation of Find(pk fields) extension methods for record selection by primary key value
 GenerateFindExtensions = true;
+
+// Defines method to generate comparison of single primary key column in Find method
+Func<IColumn,string,string,bool,string> BuildColumnComparison;
 ```
 
 ### Pluralization services
@@ -393,6 +441,11 @@ PluralizeForeignKeyNames            = true;
 
 // Enables singularization of foreign key names
 SingularizeForeignKeyNames          = true;
+
+// Define methods to convert word to plural and singular form
+// PluralizationService.ttinclude and Humanizer.ttinclude templates replace them with better implementations
+Func<string,string> ToPlural        = s => s + "s";
+Func<string,string> ToSingular      = s => s;
 ```
 
 ### Naming configuration
@@ -408,11 +461,24 @@ NormalizeNames                                 = true;
 // enables normalization of names without underscores.
 NormalizeNamesWithoutUnderscores               = false;
 
+// Enables normalization of procedure parameter names
+NormalizeParameterName                         = true;
+
+// Enables normalization of column names of procedure result
+NormalizeProcedureColumnName                   = true;
+
+// Enables conversion of names, longer than two characters, that contain only uppercase letters:
+// PERSON -> Person
+ConvertUpperNamesToLower                       = false;
+
 // Defines logic to convert type/member name, derived from database object name, to C# identifier.
 Func<string, bool, string> ToValidName         = ToValidNameDefault;
 
 // Makes C# identifier valid by removing unsupported symbols and calling ToValidName
 Func<string, bool, string> ConvertToCompilable = ConvertToCompilableDefault;
+
+// Calls ConvertToCompilable and escapes C# keywords with @
+Func<string, bool, string> NormalizeName       = NormalizeNameDefault;
 ```
 
 ## Example of generation process customization

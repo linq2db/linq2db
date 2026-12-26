@@ -21,8 +21,7 @@ Follow the next steps to create a data model from your existing database:
 5. See more at https://linq2db.github.io/documentation/t4.html
 
 
-If you use database scaffolding, consider migration to the scaffolding tool https://www.nuget.org/packages/linq2db.cli
-Discussion thread: https://github.com/linq2db/linq2db/discussions/3531
+To generate a data model without Visual Studio, use the command-line tool https://www.nuget.org/packages/linq2db.cli
 
 
 LICENSING
