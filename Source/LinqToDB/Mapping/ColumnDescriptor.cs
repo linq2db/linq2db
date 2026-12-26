@@ -766,7 +766,7 @@ namespace LinqToDB.Mapping
 						if (canBeNull && !toProvider.Body.Type.IsNullableOrReferenceType)
 						{
 							toProvider = Expression.Lambda(
-								Expression.Convert(toProvider.Body, toProvider.Body.Type.AsNullable()),
+								toProvider.Body.EnsureNullable(),
 								toProvider.Parameters);
 						}
 

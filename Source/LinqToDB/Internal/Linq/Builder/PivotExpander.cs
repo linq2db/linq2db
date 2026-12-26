@@ -166,7 +166,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 					// A cell no row matches must read null, not default(TCell).
 					if (template.LiftResult)
-						body = Expression.Convert(body, typeof(Nullable<>).MakeGenericType(body.Type));
+						body = body.EnsureNullable();
 
 					bindings.Add(Expression.Bind(new DynamicColumnInfo(typeof(PivotCells), body.Type, name!), body));
 				}
