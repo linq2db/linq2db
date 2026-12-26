@@ -81,14 +81,16 @@ let ParentFilterSchema (limit: ChildLimit, asFunction: bool) =
     let schema  = MappingSchema()
     let builder = FluentMappingBuilder(schema)
     let entity  = builder.Entity<Parent>()
+    // schemas that differ only in the captured limit share cached queries (#6235), so each gets its own key
+    let key     = System.Guid.NewGuid().ToString()
 
     if asFunction then
-        entity.HasQueryFilter(fun (q: IQueryable<Parent>) (db: IDataContext) ->
+        entity.HasQueryFilter(key, fun (q: IQueryable<Parent>) (db: IDataContext) ->
             let min = limit.Min
             q.Where(fun p -> db.GetTable<Child>().Any(fun c -> c.ParentID = p.ParentID && c.ChildID > min)))
         |> ignore
     else
-        entity.HasQueryFilter(fun (p: Parent) (db: IDataContext) ->
+        entity.HasQueryFilter(key, fun (p: Parent) (db: IDataContext) ->
             db.GetTable<Child>().Any(fun c -> c.ParentID = p.ParentID && c.ChildID > limit.Min))
         |> ignore
 
