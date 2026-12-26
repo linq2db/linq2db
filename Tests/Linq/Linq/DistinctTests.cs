@@ -3044,6 +3044,70 @@ namespace Tests.Linq
 				.ShouldBe(2);
 		}
 
+		[Test]
+		public void DistinctCountOfEntityWithKeySelectsSubQueryOnce([DataSources(false)] string context)
+		{
+			using var db = GetDataConnection(context);
+
+			db.Child
+				.Select(c => new Child { ParentID = c.ParentID, ChildID = c.Parent!.Children.Count() })
+				.Distinct()
+				.Count()
+				.ShouldBe(
+					Child
+						.Select(c => new { c.ParentID, N = c.Parent!.Children.Count() })
+						.Distinct()
+						.Count());
+
+			var sql = db.LastQuery!;
+
+			sql
+				.Split(["SELECT"], StringSplitOptions.None)
+				.Length
+				.ShouldBe(4, sql);
+		}
+
+		[Test]
+		public void DistinctMemberReadAfterwardsSelectsSubQueryOnce([DataSources(false)] string context)
+		{
+			using var db = GetDataConnection(context);
+
+			var query = db.Child
+				.Select(c => new { c.ParentID, N = c.Parent!.Children.Count() })
+				.Distinct();
+
+			query
+				.Sum(x => x.N)
+				.ShouldBe(
+					Child
+						.Select(c => new { c.ParentID, N = c.Parent!.Children.Count() })
+						.Distinct()
+						.Sum(x => x.N));
+
+			var sql = db.LastQuery!;
+
+			sql
+				.Split(["SELECT"], StringSplitOptions.None)
+				.Length
+				.ShouldBe(4, sql);
+
+			query
+				.Where(x => x.N > 2)
+				.Count()
+				.ShouldBe(
+					Child
+						.Select(c => new { c.ParentID, N = c.Parent!.Children.Count() })
+						.Distinct()
+						.Count(x => x.N > 2));
+
+			sql = db.LastQuery!;
+
+			sql
+				.Split(["SELECT"], StringSplitOptions.None)
+				.Length
+				.ShouldBe(4, sql);
+		}
+
 		// A count reads no row, so what only a client-side value reads is not selected.
 		[Test]
 		public void DistinctCountOfClientValueOverNavigationLoad([DataSources(false)] string context)
