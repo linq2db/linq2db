@@ -1432,8 +1432,6 @@ namespace Tests.Linq
 			}
 		}
 
-		[ActiveIssue(6790, Configuration = TestProvName.AllSqlServer, ErrorMessage = "Arithmetic overflow error converting expression to data type int",
-			Details = "SQL Server has no floating remainder, and a double dividend is converted to an int, which 10000000000 overflows - as on master.")]
 		[ActiveIssue(6384, Configuration = TestProvName.AllDB2,
 			Details = "DB2 writes MOD(INT(left), right), and 10000000000 overflows the 32-bit INT - as on master. Not measured here.")]
 		[ActiveIssue(6790, Configuration = TestProvName.AllSqlCe,
@@ -1448,29 +1446,50 @@ namespace Tests.Linq
 			using var tb = db.CreateLocalTable(CoalesceOperandTable.Data);
 
 			var result = tb
-				.Select(x => new
-				{
-					Decimal = 10_000_000_000m % (x.Nullable ?? 7_000_000_000L),
-					Double  = 1e10 % (x.Nullable ?? 7_000_000_000L),
-				})
+				.Select(x => 10_000_000_000m % (x.Nullable ?? 7_000_000_000L))
 				.Single();
 
 			var column = tb
 				.Select(x => new { Divisor = x.Nullable ?? 7_000_000_000L })
 				.Distinct()
-				.Select(x => new
-				{
-					Decimal = 10_000_000_000m % x.Divisor,
-					Double  = 1e10 % x.Divisor,
-				})
+				.Select(x => 10_000_000_000m % x.Divisor)
 				.Single();
 
 			using (Assert.EnterMultipleScope())
 			{
-				result.Decimal.ShouldBe(3_000_000_000m);
-				result.Double.ShouldBe(3e9);
-				column.Decimal.ShouldBe(3_000_000_000m);
-				column.Double.ShouldBe(3e9);
+				result.ShouldBe(3_000_000_000m);
+				column.ShouldBe(3_000_000_000m);
+			}
+		}
+
+		// As RemainderByCoalesceOfLongKeepsItsValue, for a double dividend.
+		[ActiveIssue(6790, Configuration = TestProvName.AllSqlServer, ErrorMessage = "Arithmetic overflow error converting expression to data type int",
+			Details = "SQL Server has no floating remainder, and a double dividend is converted to an int, which 10000000000 overflows - as on master.")]
+		[ActiveIssue(6384, Configuration = TestProvName.AllDB2,
+			Details = "DB2 writes MOD(INT(left), right), and 10000000000 overflows the 32-bit INT - as on master. Not measured here.")]
+		[ActiveIssue(6790, Configuration = TestProvName.AllSqlCe,
+			Details = "SQL CE casts a dividend that is not an integer to Int, which 10000000000 overflows - as on master. Not measured here: no SQL CE on Linux.")]
+		// Access's MOD works on 32-bit integers, which 10000000000 overflows, on master too.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void DoubleRemainderByCoalesceOfLongKeepsItsValue([DataSources(TestProvName.AllNativeAccess)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(CoalesceOperandTable.Data);
+
+			var result = tb
+				.Select(x => 1e10 % (x.Nullable ?? 7_000_000_000L))
+				.Single();
+
+			var column = tb
+				.Select(x => new { Divisor = x.Nullable ?? 7_000_000_000L })
+				.Distinct()
+				.Select(x => 1e10 % x.Divisor)
+				.Single();
+
+			using (Assert.EnterMultipleScope())
+			{
+				result.ShouldBe(3e9);
+				column.ShouldBe(3e9);
 			}
 		}
 
