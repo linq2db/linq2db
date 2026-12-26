@@ -605,10 +605,8 @@ namespace Tests.DataProvider
 			[Column] public DateTime EndsOn      { get; set; }
 		}
 
-		[ActiveIssue(6397, Configuration = TestProvName.AllInformix, SkipForLinqService = true, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[3]{1}but was",
-			Details = "A date parameter inside a CASE in a NOT EXISTS predicate returns [1, 3] instead of [3]; measured on CI: Informix.DB2 direct (the remote context passes).")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6397")]
-		// Informix: the convert visitor inlines a date parameter in CASE but IsParameterDependedElement does not declare it; SQLite is the control
+		// Informix: the convert visitor inlines a date parameter in CASE, so the command depends on its value; SQLite is the control
 		public void DateParameterInCaseInsideNotExists([IncludeDataSources(true, TestProvName.AllInformix, TestProvName.AllSQLiteBase)] string context)
 		{
 			using var db       = GetDataContext(context);
@@ -697,10 +695,8 @@ namespace Tests.DataProvider
 			[Column]     public int? N      { get; set; }
 		}
 
-		[ActiveIssue(6397, Configuration = TestProvName.AllInformix, Platforms = TestPlatform.Linux, SkipForLinqService = true, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "A syntax error has occurred",
-			Details = "The parameter below Nvl is inlined without its value; a remote context passes; measured on CI: Informix.DB2 on Linux, where the client reports the server text")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6397")]
-		// Informix: every parameter below a coalesce is inlined (Nvl) but IsParameterDependedElement does not declare it; SQLite is the control
+		// Informix: every parameter below a coalesce is inlined (Nvl), so the command depends on its value; SQLite is the control
 		public void ParameterBelowNvlInSubquery([IncludeDataSources(true, TestProvName.AllInformix, TestProvName.AllSQLiteBase)] string context)
 		{
 			using var db   = GetDataContext(context);

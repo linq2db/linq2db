@@ -226,8 +226,9 @@ namespace LinqToDB.Internal.SqlProvider
 					// Cache with the parameter-dependent slots nulled so a later run re-renders only those.
 					var cacheSlots = new CommandWithParameters?[rendered.Length];
 
+					// A statement that the render found to write a value into its SQL text is marked parameter dependent.
 					for (var k = 0; k < rendered.Length; k++)
-						cacheSlots[k] = volatility[start + k] ? null : rendered[k];
+						cacheSlots[k] = volatility[start + k] || groupStatements[k].IsParameterDependent ? null : rendered[k];
 
 					templates.Add(new PreparedCommand(groupSlots, null, cacheSlots));
 
@@ -253,6 +254,19 @@ namespace LinqToDB.Internal.SqlProvider
 					commands .Add(BindTemplate(command, useBatch, values));
 
 					offset += statementCount;
+				}
+			}
+
+			// The render marks a statement that writes a value into its SQL text as parameter dependent.
+			if (!anyVolatile)
+			{
+				foreach (var step in steps)
+				{
+					if (step.Statement.IsParameterDependent)
+					{
+						anyVolatile = true;
+						break;
+					}
 				}
 			}
 
