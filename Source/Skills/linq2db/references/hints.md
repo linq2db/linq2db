@@ -36,7 +36,9 @@ db.GetTable<Order>().Where(o => o.Total > 100).AsSqlServer().OptionRecompile()  
 
 A row lock is a hint too, taken inside a transaction. SQL Server: table hints `WithUpdLock()` / `WithRowLock()`
 (`GetTable<T>().AsSqlServer()`). PostgreSQL and MySQL: query hints `ForUpdateHint()` / `ForUpdateSkipLockedHint()`,
-after `Where` and before `OrderBy` and `Take`. Oracle has no helper yet, and a text hint takes no lock there:
+after `Where` and before `OrderBy` and `Take`. Oracle (6.7): the same helpers, plus `ForUpdateNoWaitHint()` and
+`ForUpdateWaitHint(seconds)`, after `AsOracle()`, on the outermost query only. It throws on `Skip`, on `Take` /
+`First()` after `OrderBy`, and on any row limit with `SKIP LOCKED`, so the query below throws there:
 
 ```csharp
 using var tr = db.BeginTransaction();

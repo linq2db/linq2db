@@ -12,3 +12,4 @@ described in the file of its area; this is the map.
   [eager-loading.md](eager-loading.md).
 - 6.6 a nullable comparison used as a value is `false`, not `NULL`: [null-comparison.md](null-comparison.md).
 - 6.7 `QueryBatch`: [performance.md](performance.md); `AtTimeZone`: [sql-extensions.md](sql-extensions.md).
+- 6.7 Oracle row locks: [hints.md](hints.md).
