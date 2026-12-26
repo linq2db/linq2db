@@ -303,3 +303,11 @@ const LinqToDB.Internal.Common.ErrorHelper.Error_WindowFunction_FrameRangeGroups
 const LinqToDB.Internal.Common.ErrorHelper.Error_WindowFunction_FrameRangeGroupsOrderBy = "A RANGE frame with a value offset requires exactly one ORDER BY expression, and a GROUPS frame with a value offset at least one." -> string!
 static LinqToDB.Internal.DataProvider.ReservedWords.AddTableAlias(string! word, string! providerName) -> void
 static LinqToDB.Internal.DataProvider.ReservedWords.IsReservedTableAlias(string! word, string! providerName) -> bool
+LinqToDB.Internal.DataProvider.PostgreSQL.PostgreSQL15SqlExpressionConvertVisitor
+LinqToDB.Internal.DataProvider.PostgreSQL.PostgreSQL15SqlExpressionConvertVisitor.PostgreSQL15SqlExpressionConvertVisitor(bool allowModify) -> void
+LinqToDB.Internal.DataProvider.PostgreSQL.PostgreSQL15SqlOptimizer
+LinqToDB.Internal.DataProvider.PostgreSQL.PostgreSQL15SqlOptimizer.PostgreSQL15SqlOptimizer(LinqToDB.Internal.SqlProvider.SqlProviderFlags! sqlProviderFlags) -> void
+override LinqToDB.Internal.DataProvider.PostgreSQL.PostgreSQL15SqlExpressionConvertVisitor.IsLeadLagSameTypeRequired.get -> bool
+override LinqToDB.Internal.DataProvider.PostgreSQL.PostgreSQL15SqlOptimizer.CreateConvertVisitor(bool allowModify) -> LinqToDB.Internal.SqlProvider.SqlExpressionConvertVisitor!
+override LinqToDB.Internal.DataProvider.PostgreSQL.PostgreSQLSqlExpressionConvertVisitor.ConvertSqlExtendedFunction(LinqToDB.Internal.SqlQuery.SqlExtendedFunction! func) -> LinqToDB.Internal.SqlQuery.ISqlExpression!
+virtual LinqToDB.Internal.DataProvider.PostgreSQL.PostgreSQLSqlExpressionConvertVisitor.IsLeadLagSameTypeRequired.get -> bool

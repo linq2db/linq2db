@@ -399,6 +399,87 @@ namespace LinqToDB.Internal.DataProvider.PostgreSQL
 			return base.ConvertConversion(cast);
 		}
 
+		/// <summary>
+		/// Whether <c>LAG</c> and <c>LEAD</c> need one type for the value and the default. The server finds the common
+		/// type itself from 14 on.
+		/// </summary>
+		protected virtual bool IsLeadLagSameTypeRequired => true;
+
+		public override ISqlExpression ConvertSqlExtendedFunction(SqlExtendedFunction func)
+		{
+			if (IsLeadLagSameTypeRequired && func is { FunctionName: "LAG" or "LEAD", Arguments: [var value, var offset, var defaultValue] })
+			{
+				// Without precision and scale, which would round the default.
+				var type         = new DbDataType(func.Type.SystemType, func.Type.DataType);
+				var typedValue   = value.Expression;
+				var typedDefault = defaultValue.Expression;
+
+				if (IsNumberWithLiteralDefault(typedDefault, typedValue, type))
+				{
+					// The server type of a computed value can differ from the declared one: COUNT is a bigint.
+					if (!IsOfType(typedValue, type))
+						typedValue = new SqlCastExpression(typedValue, type, null, isMandatory: true);
+
+					// A bare whole number is an integer already.
+					if (type.DataType != DataType.Int32)
+						typedDefault = new SqlCastExpression(typedDefault, type, null, isMandatory: true);
+
+					if (!ReferenceEquals(typedValue, value.Expression) || !ReferenceEquals(typedDefault, defaultValue.Expression))
+					{
+						return func.WithArguments(
+							[
+								new SqlFunctionArgument(typedValue, value.Modifier, value.Suffix),
+								offset,
+								new SqlFunctionArgument(typedDefault, defaultValue.Modifier, defaultValue.Suffix),
+							],
+							func.ArgumentsNullability);
+					}
+				}
+			}
+
+			return base.ConvertSqlExtendedFunction(func);
+
+			bool IsNumberWithLiteralDefault(ISqlExpression literal, ISqlExpression valueExpression, DbDataType functionType)
+			{
+				return literal is SqlValue { Value: not null } or SqlParameter { IsQueryParameter: false }
+					&& IsNumeric(functionType.DataType)
+					&& IsNumeric(QueryHelper.GetDbDataType(valueExpression, MappingSchema).DataType)
+					// The function's type is not the stored one then.
+					&& QueryHelper.GetColumnDescriptor(valueExpression)?.ValueConverter == null;
+			}
+
+			bool IsOfType(ISqlExpression expression, DbDataType functionType)
+			{
+				expression = QueryHelper.UnwrapNullablity(expression);
+
+				if (expression is not (SqlCastExpression or SqlField { Table: SqlTable { SqlTableType: SqlTableType.Table } }))
+					return false;
+
+				var expressionType = QueryHelper.GetDbDataType(expression, MappingSchema);
+
+				return expressionType.DbType == null && expressionType.DataType == functionType.DataType;
+			}
+
+			static bool IsNumeric(DataType dataType)
+			{
+				return dataType
+					is DataType.SByte
+					or DataType.Byte
+					or DataType.Int16
+					or DataType.UInt16
+					or DataType.Int32
+					or DataType.UInt32
+					or DataType.Int64
+					or DataType.UInt64
+					or DataType.Single
+					or DataType.Double
+					or DataType.Decimal
+					or DataType.VarNumeric
+					or DataType.Money
+					or DataType.SmallMoney;
+			}
+		}
+
 		protected override ISqlExpression WrapColumnExpression(ISqlExpression expr)
 		{
 			if (expr is SqlValue
