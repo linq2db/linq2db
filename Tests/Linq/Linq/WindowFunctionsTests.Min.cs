@@ -720,19 +720,23 @@ namespace Tests.Linq
 					r.Id,
 					And = Sql.Window.Min((bool?)(r.Flag && r.Value > 2), w => w.PartitionBy(r.Id)),
 					Or  = Sql.Window.Min((bool?)(r.Flag || r.Value > 2), w => w.PartitionBy(r.Id)),
+
+					BoolAnd = Sql.Window.Min(r.Flag && r.Value > 2, w => w.PartitionBy(r.Flag)),
 				}
 			)
 			.ToList();
 
-			// ClickHouse takes MIN of the condition itself, so a condition that is NULL in SQL stays NULL
-			var unknown = context.IsAnyOf(TestProvName.AllClickHouse) ? (bool?)null : false;
-
 			result
 				.Select(r => r.And)
-				.ShouldBe(new bool?[] { true, unknown, false });
+				.ShouldBe(new bool?[] { true, false, false });
 			result
 				.Select(r => r.Or)
-				.ShouldBe(new bool?[] { true, true, unknown });
+				.ShouldBe(new bool?[] { true, true, false });
+
+			// the row with the NULL comparison counts as false next to the row that meets the condition
+			result
+				.Select(r => r.BoolAnd)
+				.ShouldBe([false, false, false]);
 		}
 
 		// The result is a boolean value for the outer query too, where it is used as a predicate.
