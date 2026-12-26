@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Data;
 using System.Data.Common;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -629,6 +630,175 @@ namespace Tests.Data
 
 			if (!exceptions.IsEmpty)
 				throw new AggregateException(exceptions);
+		}
+
+		// one provider: how options are resolved doesn't depend on the database
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6328, https://github.com/linq2db/linq2db/issues/6819")]
+		public void SharedOptionsFirstUsedConcurrently([IncludeDataSources(ProviderName.SQLiteMS)] string context)
+		{
+			var connectionString = DataConnection.GetConnectionString(context);
+			var dataProvider     = DataConnection.GetDataProvider(context);
+
+			DataOptions? released = null;
+			var          ready    = 0;
+			var          finished = false;
+			var          failures = new ConcurrentStack<string>();
+
+			var secondUser = new Thread(() =>
+			{
+				DataOptions? options = null;
+
+				while (true)
+				{
+					Interlocked.Increment(ref ready);
+
+					// spins because the collision window is shorter than a thread switch
+					for (var spin = 1; ReferenceEquals(Volatile.Read(ref released), options); spin++)
+					{
+						if (Volatile.Read(ref finished))
+							return;
+
+						if (spin % 1000 == 0)
+							Thread.Yield();
+					}
+
+					options = Volatile.Read(ref released);
+					OpenConnection(options!);
+				}
+			})
+			{
+				IsBackground = true,
+			};
+
+			secondUser.Start();
+
+			var stopwatch = Stopwatch.StartNew();
+
+			// only the first connections created from an options instance can collide, so each round needs a new instance
+			for (var round = 1; round <= 50_000 && failures.IsEmpty && stopwatch.Elapsed < TimeSpan.FromSeconds(5); round++)
+			{
+				DataOptions options = null!;
+
+				// the second thread needs some time to react, how much depends on the machine
+				var delay = round % 2 == 0 ? 0 : round % 64;
+
+				// the factory is the last user code that runs before the resolved settings are saved
+				options = new DataOptions(new ConnectionOptions(
+					ConnectionString    : connectionString,
+					DataProviderFactory : _ =>
+					{
+						Volatile.Write(ref released, options);
+						Thread.SpinWait(delay);
+						return dataProvider;
+					}));
+
+				while (Volatile.Read(ref ready) < round && failures.IsEmpty)
+				{
+					if (stopwatch.Elapsed > TimeSpan.FromMinutes(1))
+						failures.Push("The second thread doesn't respond");
+
+					Thread.Yield();
+				}
+
+				OpenConnection(options);
+			}
+
+			Volatile.Write(ref finished, true);
+
+			if (!secondUser.Join(TimeSpan.FromMinutes(1)))
+				failures.Push("The second thread doesn't stop");
+
+			TestContext.Out.WriteLine($"Rounds: {ready}, time: {stopwatch.Elapsed}");
+
+			failures.ShouldBeEmpty();
+
+			void OpenConnection(DataOptions options)
+			{
+				try
+				{
+					using var db = new DataConnection(options);
+
+					if (db.MappingSchema       == null) failures.Push(nameof(db.MappingSchema));
+					if (db.ConnectionString    == null) failures.Push(nameof(db.ConnectionString));
+					if (db.ConfigurationString == null) failures.Push(nameof(db.ConfigurationString));
+				}
+				catch (Exception e)
+				{
+					// an exception must not stop a thread: the other one would wait for it forever
+					failures.Push(e.ToString());
+				}
+			}
+		}
+
+		// one provider: how options are resolved doesn't depend on the database
+		[Test]
+		public void EnableContextSchemaEditWithSharedOptions([IncludeDataSources(ProviderName.SQLiteMS)] string context)
+		{
+			var connectionString = DataConnection.GetConnectionString(context);
+			var dataProvider     = DataConnection.GetDataProvider(context);
+
+			var options = new DataOptions()
+				.UseConnectionString(dataProvider, connectionString)
+				.UseEnableContextSchemaEdit(true);
+
+			// the first connection resolves the settings, the second one reuses them
+			using var db1 = new DataConnection(options);
+			using var db2 = new DataConnection(options);
+
+			db1.MappingSchema.ShouldNotBeSameAs(dataProvider.MappingSchema);
+			db2.MappingSchema.ShouldNotBeSameAs(dataProvider.MappingSchema);
+			db2.MappingSchema.ShouldNotBeSameAs(db1.MappingSchema);
+
+			db1.MappingSchema.AddScalarType(typeof(Parent));
+
+			db1.MappingSchema
+				.IsScalarType(typeof(Parent))
+				.ShouldBeTrue();
+
+			db2.MappingSchema
+				.IsScalarType(typeof(Parent))
+				.ShouldBeFalse();
+		}
+
+		// one provider: how options are resolved doesn't depend on the database
+		[Test]
+		public void EnableContextSchemaEditWithExistingConnection([IncludeDataSources(ProviderName.SQLiteMS)] string context)
+		{
+			var dataProvider = DataConnection.GetDataProvider(context);
+
+			using var connection = dataProvider.CreateConnection(DataConnection.GetConnectionString(context));
+
+			var editable = new DataOptions()
+				.UseConnection(dataProvider, connection)
+				.UseEnableContextSchemaEdit(true);
+
+			// has the same ConnectionOptions instance
+			var readOnly = editable.UseEnableContextSchemaEdit(false);
+
+			using var db1 = new DataConnection(editable);
+			using var db2 = new DataConnection(readOnly);
+
+			db1.MappingSchema.ShouldNotBeSameAs(dataProvider.MappingSchema);
+			db2.MappingSchema.ShouldBeSameAs(dataProvider.MappingSchema);
+		}
+
+		// one provider: how options are resolved doesn't depend on the database
+		[Test]
+		public void EnableContextSchemaEditIgnoredWithMappingSchema([IncludeDataSources(ProviderName.SQLiteMS)] string context)
+		{
+			var connectionString = DataConnection.GetConnectionString(context);
+			var dataProvider     = DataConnection.GetDataProvider(context);
+
+			var options = new DataOptions()
+				.UseConnectionString(dataProvider, connectionString)
+				.UseMappingSchema(new MappingSchema())
+				.UseEnableContextSchemaEdit(true);
+
+			// the first connection resolves the settings, the second one reuses them
+			using var db1 = new DataConnection(options);
+			using var db2 = new DataConnection(options);
+
+			db2.MappingSchema.ShouldBeSameAs(db1.MappingSchema);
 		}
 
 		[Test]

@@ -509,14 +509,14 @@ namespace LinqToDB.Data
 				if (options.ConnectionInterceptor != null)
 					dataConnection.AddInterceptor(options.ConnectionInterceptor);
 
-				if (options.SavedDataProvider != null)
+				if (options.SavedSettings is { } savedSettings)
 				{
-					dataConnection.DataProvider        = options.SavedDataProvider;
-					dataConnection.ConnectionString    = options.SavedConnectionString;
-					dataConnection.MappingSchema       = options.SavedMappingSchema!;
-					dataConnection.ConfigurationString = options.SavedConfigurationString;
+					dataConnection.DataProvider        = savedSettings.DataProvider;
+					dataConnection.ConnectionString    = savedSettings.ConnectionString;
+					dataConnection.MappingSchema       = savedSettings.MappingSchema;
+					dataConnection.ConfigurationString = savedSettings.ConfigurationString;
 
-					if (options.SavedEnableContextSchemaEdit)
+					if (savedSettings.EnableContextSchemaEdit)
 						dataConnection.MappingSchema = new(dataConnection.MappingSchema);
 
 					return;
@@ -639,23 +639,21 @@ namespace LinqToDB.Data
 				dataConnection.ConfigurationString ??= options.ConfigurationString ?? dataConnection.DataProvider.Name;
 
 				if (options.MappingSchema != null)
-				{
 					dataConnection.AddMappingSchema(options.MappingSchema);
-				}
-				else if (dataConnection.Options.LinqOptions.EnableContextSchemaEdit)
-				{
-					options.SavedEnableContextSchemaEdit = true;
-				}
+
+				var enableContextSchemaEdit = options.MappingSchema == null && dataConnection.Options.LinqOptions.EnableContextSchemaEdit;
 
 				if (doSave)
 				{
-					options.SavedDataProvider        = dataConnection.DataProvider;
-					options.SavedMappingSchema       = dataConnection.MappingSchema;
-					options.SavedConnectionString    = dataConnection.ConnectionString;
-					options.SavedConfigurationString = dataConnection.ConfigurationString;
+					options.SavedSettings = new(
+						dataConnection.DataProvider,
+						dataConnection.MappingSchema,
+						dataConnection.ConnectionString,
+						dataConnection.ConfigurationString,
+						enableContextSchemaEdit);
 				}
 
-				if (options.SavedEnableContextSchemaEdit)
+				if (enableContextSchemaEdit)
 					dataConnection.MappingSchema = new (dataConnection.MappingSchema);
 
 				IAsyncDbConnection WrapConnection(DbConnection connection)

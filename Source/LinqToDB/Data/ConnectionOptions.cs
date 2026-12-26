@@ -121,11 +121,18 @@ namespace LinqToDB.Data
 			}
 		}
 
-		internal IDataProvider? SavedDataProvider;
-		internal MappingSchema? SavedMappingSchema;
-		internal string?        SavedConnectionString;
-		internal string?        SavedConfigurationString;
-		internal bool           SavedEnableContextSchemaEdit;
+		/// <summary>
+		/// Settings resolved by the first connection created from these options.
+		/// Options are shared between threads, so the settings are immutable and published with a single reference write.
+		/// </summary>
+		internal sealed record ResolvedSettings(
+			IDataProvider DataProvider,
+			MappingSchema MappingSchema,
+			string?       ConnectionString,
+			string?       ConfigurationString,
+			bool          EnableContextSchemaEdit);
+
+		internal volatile ResolvedSettings? SavedSettings;
 
 		#region IApplicable implementation
 
