@@ -399,6 +399,24 @@ namespace LinqToDB.Internal.DataProvider.PostgreSQL.Translation
 
 				return result;
 			}
+
+			// TranslateRoundToEven casts back to the value's own type, which for a double stored as real loses digits.
+			protected override ISqlExpression? TranslateSqlRoundToEven(ITranslationContext translationContext, MethodCallExpression methodCall, ISqlExpression value, ISqlExpression? precision)
+			{
+				if (methodCall.Arguments[0].Type == typeof(decimal?))
+					return base.TranslateSqlRoundToEven(translationContext, methodCall, value, precision);
+
+				return RoundThroughDecimal(translationContext, value, v => TranslateRoundToEven(translationContext, methodCall, v, precision));
+			}
+
+			// Sql.Round(double, precision) rounds through numeric, as Math.Round does not.
+			protected override ISqlExpression? TranslateSqlRoundAwayFromZero(ITranslationContext translationContext, MethodCallExpression methodCall, ISqlExpression value, ISqlExpression? precision)
+			{
+				if (methodCall.Arguments.Count < 2 || methodCall.Arguments[0].Type == typeof(decimal?))
+					return base.TranslateSqlRoundAwayFromZero(translationContext, methodCall, value, precision);
+
+				return RoundThroughDecimal(translationContext, value, v => TranslateRoundAwayFromZero(translationContext, methodCall, v, precision));
+			}
 		}
 
 		protected class GuidMemberTranslator : GuidMemberTranslatorBase

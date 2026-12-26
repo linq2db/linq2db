@@ -33,6 +33,26 @@ namespace LinqToDB.Internal.DataProvider.Firebird.Translation
 			return new GuidMemberTranslator();
 		}
 
+		protected override IMemberTranslator CreateMathMemberTranslator()
+		{
+			return new FirebirdMathMemberTranslator();
+		}
+
+		protected class FirebirdMathMemberTranslator : MathMemberTranslatorBase
+		{
+			// before Firebird 4 a decimal has at most 18 digits, so value * 0.5 overflows a DECIMAL(18,10) from about 9.2e7
+			protected override bool RoundsDecimalToEvenByParity => true;
+
+			// Sql.RoundToEven(double) rounds through decimal, as Math.Round does not.
+			protected override ISqlExpression? TranslateSqlRoundToEven(ITranslationContext translationContext, MethodCallExpression methodCall, ISqlExpression value, ISqlExpression? precision)
+			{
+				if (methodCall.Arguments[0].Type == typeof(decimal?))
+					return base.TranslateSqlRoundToEven(translationContext, methodCall, value, precision);
+
+				return RoundThroughDecimal(translationContext, value, v => base.TranslateSqlRoundToEven(translationContext, methodCall, v, precision));
+			}
+		}
+
 		protected class SqlTypesTranslation : SqlTypesTranslationDefault
 		{
 			protected override Expression? ConvertMoney(ITranslationContext translationContext, MemberExpression memberExpression, TranslationFlags translationFlags)

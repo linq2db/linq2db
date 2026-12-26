@@ -302,6 +302,22 @@ namespace LinqToDB.Internal.DataProvider.DB2.Translation
 
 				return factory.Function(dbType, "LEAST", xValue, yValue);
 			}
+
+			// value * 0.5 overflows a DECIMAL(31) that uses all its integer digits
+			protected override bool RoundsDecimalToEvenByParity => true;
+
+			// ROUND() on a DOUBLE rounds a midpoint to even. POWER over two integers is an integer.
+			protected override ISqlExpression? TranslateRoundAwayFromZero(ITranslationContext translationContext, MethodCallExpression methodCall, ISqlExpression value, ISqlExpression? precision)
+			{
+				var factory = translationContext.ExpressionFactory;
+				var type    = factory.GetDbDataType(value);
+
+				if (!IsFloatingPoint(type))
+					return base.TranslateRoundAwayFromZero(translationContext, methodCall, value, precision);
+
+				// not the value's own type: a DECIMAL(3,2) given only as DbType cannot hold 10
+				return RoundAwayFromZeroByMagnitude(factory, value, precision, factory.Cast(factory.Value(10), factory.GetDbDataType(typeof(double))));
+			}
 		}
 
 		protected class StringMemberTranslator : StringMemberTranslatorBase

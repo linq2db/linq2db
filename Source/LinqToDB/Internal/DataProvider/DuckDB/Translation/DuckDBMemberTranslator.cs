@@ -16,7 +16,14 @@ namespace LinqToDB.Internal.DataProvider.DuckDB.Translation
 		protected override IMemberTranslator  CreateSqlTypesTranslator()             => new SqlTypesTranslation();
 		protected override IMemberTranslator  CreateDateMemberTranslator()           => new DateFunctionsTranslator();
 		protected override IMemberTranslator  CreateStringMemberTranslator()         => new StringMemberTranslator();
+		protected override IMemberTranslator  CreateMathMemberTranslator()           => new DuckDBMathMemberTranslator();
 		protected override IMemberTranslator? CreateWindowFunctionsMemberTranslator() => new DuckDBWindowFunctionsMemberTranslator();
+
+		protected class DuckDBMathMemberTranslator : MathMemberTranslatorBase
+		{
+			// value * 0.5 overflows a DECIMAL(18), and round_even returns a DOUBLE
+			protected override bool RoundsDecimalToEvenByParity => true;
+		}
 
 		protected class DuckDBWindowFunctionsMemberTranslator : WindowFunctionsMemberTranslator
 		{

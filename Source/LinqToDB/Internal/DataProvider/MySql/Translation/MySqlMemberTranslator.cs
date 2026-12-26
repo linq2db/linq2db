@@ -420,6 +420,27 @@ namespace LinqToDB.Internal.DataProvider.MySql.Translation
 			return new GuidMemberTranslator();
 		}
 
+		protected override IMemberTranslator CreateMathMemberTranslator()
+		{
+			return new MySqlMathMemberTranslator();
+		}
+
+		protected class MySqlMathMemberTranslator : MathMemberTranslatorBase
+		{
+			// ROUND() on an approximate value follows the C library, which usually rounds a midpoint to even. On a DECIMAL it is
+			// exact and rounds away from zero.
+			protected override ISqlExpression? TranslateRoundAwayFromZero(ITranslationContext translationContext, MethodCallExpression methodCall, ISqlExpression value, ISqlExpression? precision)
+			{
+				var factory = translationContext.ExpressionFactory;
+				var type    = factory.GetDbDataType(value);
+
+				if (!IsFloatingPoint(type))
+					return base.TranslateRoundAwayFromZero(translationContext, methodCall, value, precision);
+
+				return RoundAwayFromZeroByMagnitude(factory, value, precision, factory.Value(type, 10.0));
+			}
+		}
+
 		protected override ISqlExpression? TranslateNewGuidMethod(ITranslationContext translationContext, TranslationFlags translationFlags)
 		{
 			var factory = translationContext.ExpressionFactory;
