@@ -124,12 +124,17 @@ namespace Tests.Linq
 
 			var ts = TimeSpan.FromDays(1);
 
+			// Read back, not taken from the seed: a provider's column can hold less of a second than the seed has.
+			var dates = db.Types
+				.Select(t => t.DateTimeValue)
+				.ToList();
+
 			AreEqual(
-				Types.Select(t => t.DateTimeValue + ts),
+				dates.Select(d => d + ts),
 				plus(db, ts));
 
 			AreEqual(
-				Types.Select(t => t.DateTimeValue - ts),
+				dates.Select(d => d - ts),
 				minus(db, ts));
 		}
 
@@ -141,14 +146,18 @@ namespace Tests.Linq
 
 			using var db = GetDataContext(context);
 
+			var dates = db.Types
+				.Select(t => t.DateTimeValue)
+				.ToList();
+
 			foreach (var ts in new TimeSpan?[] { TimeSpan.FromDays(1), null })
 			{
 				AreEqual(
-					Types.Select(t => t.DateTimeValue + ts),
+					dates.Select(d => d + ts),
 					plus(db, ts));
 
 				AreEqual(
-					Types.Select(t => t.DateTimeValue - ts),
+					dates.Select(d => d - ts),
 					minus(db, ts));
 			}
 		}

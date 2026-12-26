@@ -3155,34 +3155,15 @@ namespace Tests.Linq
 			DateTimeAddTimeSpanCore(context, ts);
 		}
 
-		// The null arm: Access, MySQL and SQLite are absent because they pass it, and SQL Server declares its one
-		// failure because the client-side TIME check never fires without an interval.
-		[ActiveIssue(Configuration = TestProvName.AllSqlServer2012Plus,
-			ErrorMessage = "The data types datetime and time are incompatible in the add operator.",
-			Details = "no-issue: message-only, the two SqlClient packages raising their own.")]
-		[ActiveIssue(Configuration = TestProvName.AllSqlServer2005, ErrorTypeName = "System.ArgumentException",
-			ErrorMessage = "The version of SQL Server in use does not support datatype 'time'.",
-			Details = "no-issue: 2005 has no TIME at all, so the client refuses the parameter before the server sees the add.")]
-		[ActiveIssue(Configuration = TestProvName.AllSqlServer2008,
-			ErrorMessage = "Operand data type datetime2 is invalid for add operator.",
-			Details = "no-issue: 2008 takes the parameter and the server names datetime2 rather than time.")]
-		[ActiveIssue(Configuration = TestProvName.AllFirebird, ErrorTypeName = "FirebirdSql.Data.FirebirdClient.FbException",
-			ErrorMessage = "Dynamic SQL Error", Details = "no-issue: as the non-null arm.")]
+		// The null arm: only the providers that still fail it are declared.
 		[ActiveIssue(Configuration = TestProvName.AllClickHouse, ErrorTypeName = "LinqToDB.LinqToDBException",
 			ErrorMessage = "Cannot infer type name from (System.DateTime", Details = "no-issue: as the non-null arm.")]
-		[ActiveIssue(Configuration = TestProvName.AllSybase, ErrorTypeName = "AdoNetCore.AseClient.AseException",
-			ErrorMessage = "Invalid operator for datatype op: ADD", Details = "no-issue: as the non-null arm.")]
 		[ActiveIssue(Configuration = TestProvName.AllDB2, ErrorTypeName = "IBM.Data.Db2.DB2Exception",
 			ErrorMessage = "SQL0402N{0}The data type of an operand of an arithmetic function or operation", Details = "no-issue: as the non-null arm.")]
 		[ActiveIssue(Configuration = TestProvName.AllInformix, ErrorTypeName = "IBM.Data.Db2.DB2Exception",
 			ErrorMessage = "A syntax error has occurred.", Details = "no-issue: Informix words the null case differently from the non-null one.")]
 		[ActiveIssue(Configuration = TestProvName.AllSapHana, ErrorMessage = "TIMESTAMP and PARAMETER are invalid for addition operator",
 			Details = "no-issue: as the non-null arm.")]
-		[ActiveIssue(Configuration = ProviderName.SqlCe, ErrorTypeName = "System.ArgumentException",
-			ErrorMessage = "No mapping exists from DbType Time to a known", Details = "no-issue: as the non-null arm.")]
-		[ActiveIssue(Configuration = TestProvName.AllOracle,
-			ErrorMessage = "ORA-30087: Adding two datetime values is not allowed",
-			Details = "no-issue: without an interval both operands are datetimes and the server rejects the addition - the same refusal DateTimeOffsetAddTimeSpanNull gets. Type-less because the managed and Devart drivers raise their own.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/pull/2718")]
 		public void DateTimeAddTimeSpanNull([DataSources] string context)
 		{

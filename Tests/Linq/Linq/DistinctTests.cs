@@ -2939,6 +2939,7 @@ namespace Tests.Linq
 		}
 
 		// A column the query makes equal to another column of the DISTINCT has one value for each distinct row too.
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = "JOIN ON expression must be a conjunction of equality predicates")]
 		[Test]
 		public void DistinctCountLeavesOutEqualColumn([DataSources(false)] string context)
 		{
