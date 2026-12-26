@@ -279,6 +279,11 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 			if (type.DataType == DataType.DateTimeOffset || type.SystemType.ToUnderlying() != typeof(DateTime))
 				return value;
 
+			// From 2016 a datetime is widened with the thirds of a millisecond it counts in, where the client reads
+			// it rounded to the millisecond. Rounded the same way first, the shift starts from the value the client has.
+			if (target == DataType.DateTime2 && type.DataType == DataType.DateTime && _sqlServerVersion >= SqlServerVersion.v2016)
+				value = Factory.Cast(value, new DbDataType(type.SystemType, DataType.DateTime2, null, null, 3, null), true);
+
 			return Factory.Cast(value, new DbDataType(type.SystemType, target), true);
 		}
 

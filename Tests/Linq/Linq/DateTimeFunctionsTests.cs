@@ -3150,11 +3150,7 @@ namespace Tests.Linq
 		}
 
 		// Split on the null value, measured rather than assumed: with a null interval Access passes, so gating it
-		// there marked working cases as failing. The two arms also differ in kind on SQL
-		// Server - the null one produces only the server's type-mismatch, while the non-null one adds a
-		// client-side out-of-bounds TIME, which is why only the non-null arm declares nothing for it.
-		[ActiveIssue(Configuration = TestProvName.AllSqlServer,
-			Details = "no-declaration: two unrelated failures over the same providers - the server's \"data types datetime and time are incompatible\" and the client's \"TIME value is out-of-bounds\" - and no Configuration separates them.")]
+		// there marked working cases as failing.
 		[ActiveIssue(Configuration = TestProvName.AllAccessOleDb,
 			Details = "no-declaration: two unrelated failures - a column-mapping error and the provider failing to determine an Int16 - over the same two providers.")]
 		[ActiveIssue(Configuration = TestProvName.AllAccessOdbc, ErrorTypeName = "LinqToDB.Common.LinqToDBConvertException",
@@ -3165,8 +3161,6 @@ namespace Tests.Linq
 			ErrorMessage = "SQL0402N{0}The data type of an operand of an arithmetic function or operation", Details = "no-issue: the server rejects the addition.")]
 		[ActiveIssue(Configuration = TestProvName.AllSapHana, ErrorMessage = "TIMESTAMP and PARAMETER are invalid for addition operator",
 			Details = "no-issue: the server rejects the addition. Type-less because the ODBC and native drivers raise their own.")]
-		[ActiveIssue(Configuration = ProviderName.SqlCe, ErrorTypeName = "System.ArgumentException",
-			ErrorMessage = "No mapping exists from DbType Time to a known", Details = "no-issue: SqlCe has no Time parameter type.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/pull/2718")]
 		public void DateTimeAddTimeSpan([DataSources(ProviderName.SQLiteMS)] string context, [ValueSource(nameof(TimespansForTestNonNull))] TimeSpan? ts)
 		{
