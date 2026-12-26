@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -394,6 +394,99 @@ namespace Tests.Linq
 				.Single();
 
 			stored.ShouldBe(test);
+		}
+
+		sealed class ShiftedOffsetRow
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			public DateTimeOffset Value { get; set; }
+		}
+
+		// DuckDB converts a TIMESTAMPTZ cast to a TIMESTAMP to the session zone, so pin a non-UTC zone.
+		[Test]
+		public void DateTimeOffsetAddCapturedTimeSpanInTimeZone([IncludeDataSources(TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataConnection(context);
+
+			db.Execute("SET TimeZone = 'Asia/Tokyo'");
+
+			var value = new DateTimeOffset(2001, 1, 11, 1, 11, 21, 100, TimeSpan.Zero);
+			var ts    = new TimeSpan(1, 2, 3, 4, 250);
+
+			using var tb = db.CreateLocalTable(new[] { new ShiftedOffsetRow { Id = 1, Value = value } });
+
+			tb
+				.Select(r => r.Value + ts)
+				.Single()
+				.ShouldBe(value + ts);
+
+			tb
+				.Select(r => r.Value - ts)
+				.Single()
+				.ShouldBe(value - ts);
+		}
+
+		// SQLite cannot shift a DateTimeOffset, so a projection adds on the client and a filter is refused.
+		[Test]
+		public void DateTimeOffsetAddTimeSpanWithoutShift([IncludeDataSources(ProviderName.SQLiteMS)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var value = new DateTimeOffset(2001, 1, 11, 1, 11, 21, 100, TimeSpan.Zero);
+			var ts    = new TimeSpan(1, 2, 3, 4, 250);
+
+			using var tb = db.CreateLocalTable(new[] { new ShiftedOffsetRow { Id = 1, Value = value } });
+
+			tb
+				.Select(r => r.Value + ts)
+				.Single()
+				.ShouldBe(value + ts);
+
+			var compiled = CompiledQuery.Compile((IDataContext ctx, TimeSpan amount) =>
+				ctx
+					.GetTable<ShiftedOffsetRow>()
+					.Select(r => r.Value - amount));
+
+			compiled(db, ts)
+				.Single()
+				.ShouldBe(value - ts);
+
+			var filtered = tb.Where(r => r.Value + ts > value);
+
+			Assert.That(
+				() => filtered.ToList(),
+				Throws.TypeOf<LinqToDBException>());
+		}
+
+		// SQLite cannot shift a DateTimeOffset: a row of a set adds on the client, and Distinct() is refused.
+		// The duration is under a day because the row carries it as a column, and SQLite reads one back as a time of day.
+		[Test]
+		public void DateTimeOffsetAddTimeSpanInSetWithoutShift([IncludeDataSources(ProviderName.SQLiteMS)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var value = new DateTimeOffset(2001, 1, 11, 1, 11, 21, 100, TimeSpan.Zero);
+			var ts    = new TimeSpan(0, 2, 3, 4, 250);
+
+			using var tb = db.CreateLocalTable(new[] { new ShiftedOffsetRow { Id = 1, Value = value } });
+
+			var concatenated = tb
+				.Select(r => r.Value + ts)
+				.Concat(tb.Select(r => r.Value - ts))
+				.ToList();
+
+			concatenated
+				.OrderBy(v => v)
+				.ShouldBe(new[] { value - ts, value + ts });
+
+			var distinct = tb
+				.Select(r => r.Value + ts)
+				.Distinct();
+
+			Assert.That(
+				() => distinct.ToList(),
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains("Distinct() cannot be applied"));
 		}
 
 		[Test]
@@ -3092,36 +3185,17 @@ namespace Tests.Linq
 			DateTimeAddTimeSpanCore(context, ts);
 		}
 
-		// The null arm: Access, MySQL and SQLite are absent because they pass it, and SQL Server declares its one
-		// failure because the client-side TIME check never fires without an interval.
-		[ActiveIssue(Configuration = TestProvName.AllSqlServer2012Plus,
-			ErrorMessage = "The data types datetime and time are incompatible in the add operator.",
-			Details = "no-issue: message-only, the two SqlClient packages raising their own.")]
-		[ActiveIssue(Configuration = TestProvName.AllSqlServer2005, ErrorTypeName = "System.ArgumentException",
-			ErrorMessage = "The version of SQL Server in use does not support datatype 'time'.",
-			Details = "no-issue: 2005 has no TIME at all, so the client refuses the parameter before the server sees the add.")]
-		[ActiveIssue(Configuration = TestProvName.AllSqlServer2008,
-			ErrorMessage = "Operand data type datetime2 is invalid for add operator.",
-			Details = "no-issue: 2008 takes the parameter and the server names datetime2 rather than time.")]
-		[ActiveIssue(Configuration = TestProvName.AllFirebird, ErrorTypeName = "FirebirdSql.Data.FirebirdClient.FbException",
-			ErrorMessage = "Dynamic SQL Error", Details = "no-issue: as the non-null arm.")]
+		// The null arm: only the providers that still fail it are declared.
 		[ActiveIssue(Configuration = TestProvName.AllClickHouse, ErrorTypeName = "LinqToDB.LinqToDBException",
 			ErrorMessage = "Cannot infer type name from (System.DateTime", Details = "no-issue: as the non-null arm.")]
-		[ActiveIssue(Configuration = TestProvName.AllSybase, ErrorTypeName = "AdoNetCore.AseClient.AseException",
-			ErrorMessage = "Invalid operator for datatype op: ADD", Details = "no-issue: as the non-null arm.")]
 		[ActiveIssue(Configuration = TestProvName.AllDB2, ErrorTypeName = "IBM.Data.Db2.DB2Exception",
 			ErrorMessage = "SQL0402N{0}The data type of an operand of an arithmetic function or operation", Details = "no-issue: as the non-null arm.")]
 		[ActiveIssue(Configuration = TestProvName.AllInformix, ErrorTypeName = "IBM.Data.Db2.DB2Exception",
 			ErrorMessage = "A syntax error has occurred.", Details = "no-issue: Informix words the null case differently from the non-null one.")]
 		[ActiveIssue(Configuration = TestProvName.AllSapHana, ErrorMessage = "TIMESTAMP and PARAMETER are invalid for addition operator",
 			Details = "no-issue: as the non-null arm.")]
-		[ActiveIssue(Configuration = ProviderName.SqlCe, ErrorTypeName = "System.ArgumentException",
-			ErrorMessage = "No mapping exists from DbType Time to a known", Details = "no-issue: as the non-null arm.")]
-		[ActiveIssue(Configuration = TestProvName.AllOracle,
-			ErrorMessage = "ORA-30087: Adding two datetime values is not allowed",
-			Details = "no-issue: without an interval both operands are datetimes and the server rejects the addition - the same refusal DateTimeOffsetAddTimeSpanNull gets. Type-less because the managed and Devart drivers raise their own.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/pull/2718")]
-		public void DateTimeAddTimeSpanNull([DataSources(ProviderName.SQLiteMS)] string context)
+		public void DateTimeAddTimeSpanNull([DataSources] string context)
 		{
 			DateTimeAddTimeSpanCore(context, null);
 		}
@@ -3170,10 +3244,7 @@ namespace Tests.Linq
 		}
 
 		// SQLite Classic is out: the driver cannot bind a TimeSpan parameter at all (see DateTimeAddTimeSpan).
-		[ActiveIssue(6408, Configuration = ProviderName.SQLiteMS, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[2]{1}but was",
-			Details = "date + captured TimeSpan is rendered as a plain + and the predicate matches every row; measured on SQLite.MS.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6408")]
-		// SQLite.MS: date + TimeSpan renders a plain +, which SQLite coerces to numbers; Classic cannot bind TimeSpan, DuckDB is the control
 		public void DateTimeAddCapturedTimeSpanInComparison([IncludeDataSources(ProviderName.SQLiteMS, TestProvName.AllDuckDB)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -3214,6 +3285,67 @@ namespace Tests.Linq
 				new DateTime(2026, 5, 4, 12, 15, 0),
 				new DateTime(2026, 5, 4, 11, 15, 0),
 			});
+		}
+
+		[Test]
+		public void ConvertedDateTimeAddTimeSpan([DataSources] string context)
+		{
+			var value = CoarseValue;
+			var ts    = new TimeSpan(1, 2, 3, 4);
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(new[] { new CoarseConvertedRow { Id = 1, Value = value, Day = CoarseConvertedDay } });
+
+			var added = t
+				.Select(r => r.Value + ts)
+				.Single();
+
+			added.ShouldBe(value + ts);
+
+			var subtracted = t
+				.Select(r => r.Value - ts)
+				.Single();
+
+			subtracted.ShouldBe(value - ts);
+		}
+
+		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllDB2, TestProvName.AllSapHana, TestProvName.AllNativeAccess], ErrorMessage = ErrorHelper.Error_Interval_Shift)]
+		public void ConvertedDateTimeAddTimeSpanInFilter([DataSources] string context)
+		{
+			var value   = CoarseValue;
+			var ts      = new TimeSpan(1, 2, 3, 4);
+			var shifted = value + ts;
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(new[] { new CoarseConvertedRow { Id = 1, Value = value, Day = CoarseConvertedDay } });
+
+			var found = t.Count(r => r.Value + ts == shifted);
+
+			found.ShouldBe(1);
+		}
+
+		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllDB2, TestProvName.AllSapHana, TestProvName.AllNativeAccess], ErrorMessage = ErrorHelper.Error_Interval_Shift)]
+		public void DateTimeAddCapturedTimeSpanInFilter([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(new[]
+			{
+				new LockedUser { Id = 1, LockedAt = new DateTime(2026, 5, 4, 12, 0, 0) },
+				new LockedUser { Id = 2, LockedAt = new DateTime(2026, 5, 4, 11, 0, 0) },
+			});
+
+			var lockout = new TimeSpan(1, 2, 3, 4);
+			var bound   = new DateTime(2026, 5, 5, 14, 0, 0);
+
+			var ids = tb
+				.Where(u => u.LockedAt + lockout <= bound)
+				.OrderBy(u => u.Id)
+				.Select(u => u.Id)
+				.ToArray();
+
+			ids.ShouldBe(new[] { 2 });
 		}
 
 		// Split on the null value, measured rather than assumed: MySQL passes the null arm and fails every other

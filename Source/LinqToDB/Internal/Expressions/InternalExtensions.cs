@@ -54,6 +54,20 @@ namespace LinqToDB.Internal.Expressions
 				return ex;
 			}
 
+			/// <summary>
+			/// <see cref="Unwrap"/> for an expression that is built as a value afterwards. A parameter of a compiled query is
+			/// read from an array of objects, so the conversion over it is its type and is kept.
+			/// </summary>
+			[return: NotNullIfNotNull(nameof(ex))]
+			public Expression? UnwrapValue()
+			{
+				var unwrapped = ex.Unwrap();
+
+				return unwrapped is BinaryExpression { NodeType: ExpressionType.ArrayIndex } arrayIndex && arrayIndex.Left == Linq.Builder.ExpressionBuilder.ParametersParam
+					? ex
+					: unwrapped;
+			}
+
 			[return: NotNullIfNotNull(nameof(ex))]
 			public Expression? UnwrapUnary()
 			{

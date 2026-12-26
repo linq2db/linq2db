@@ -49,6 +49,12 @@ namespace LinqToDB.Internal.DataProvider.Informix.Translation
 
 		protected class DateFunctionsTranslator : DateFunctionsTranslatorBase
 		{
+			// A TimeSpan is sent as an INTERVAL.
+			protected override bool CanAddTimeSpan(ITranslationContext translationContext, Type temporalType)
+			{
+				return true;
+			}
+
 			protected override ISqlExpression? TranslateMakeDateTime(ITranslationContext translationContext, DbDataType      resulType, ISqlExpression  year, ISqlExpression month, ISqlExpression day, ISqlExpression? hour,
 				ISqlExpression?                                                          minute,             ISqlExpression? second,    ISqlExpression? millisecond)
 			{

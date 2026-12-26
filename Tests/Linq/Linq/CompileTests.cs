@@ -75,6 +75,94 @@ namespace Tests.Linq
 		}
 
 		[Test]
+		public void CompiledTakeSkipLambdaOverParameter([DataSources] string context)
+		{
+			var query = CompiledQuery.Compile((ITestDataContext db, int skip, int take) => db.Child
+				.OrderBy(c => c.ParentID)
+				.ThenBy(c => c.ChildID)
+				.Skip(() => skip)
+				.Take(() => take));
+
+			using var db = GetDataContext(context);
+
+			AreEqual(
+				Child
+					.OrderBy(c => c.ParentID)
+					.ThenBy(c => c.ChildID)
+					.Skip(2)
+					.Take(3),
+				query(db, 2, 3));
+		}
+
+		[Test]
+		public void CompiledWhereOverBooleanParameter([DataSources] string context)
+		{
+			var query = CompiledQuery.Compile((ITestDataContext db, bool flag) => db.Child
+				.Where(c => flag)
+				.Select(c => c.ChildID));
+
+			using var db = GetDataContext(context);
+
+			query(db, false)
+				.ToList()
+				.ShouldBeEmpty();
+
+			query(db, true)
+				.ToList()
+				.Count
+				.ShouldBe(Child.Count());
+		}
+
+		// Where the provider cannot shift a date, the sum is the client's.
+		[Test]
+		public void CompiledDateShiftedByParameter([DataSources] string context)
+		{
+			var plus  = CompiledQuery.Compile((ITestDataContext db, TimeSpan ts) => db.Types.Select(t => t.DateTimeValue + ts));
+			var minus = CompiledQuery.Compile((ITestDataContext db, TimeSpan ts) => db.Types.Select(t => t.DateTimeValue - ts));
+
+			using var db = GetDataContext(context);
+
+			var ts = TimeSpan.FromDays(1);
+
+			// Read back, not taken from the seed: a provider's column can hold less of a second than the seed has.
+			var dates = db.Types
+				.Select(t => t.DateTimeValue)
+				.ToList();
+
+			AreEqual(
+				dates.Select(d => d + ts),
+				plus(db, ts));
+
+			AreEqual(
+				dates.Select(d => d - ts),
+				minus(db, ts));
+		}
+
+		[Test]
+		public void CompiledDateShiftedByNullableParameter([DataSources] string context)
+		{
+			var plus  = CompiledQuery.Compile((ITestDataContext db, TimeSpan? ts) => db.Types.Select(t => t.DateTimeValue + ts));
+			var minus = CompiledQuery.Compile((ITestDataContext db, TimeSpan? ts) => db.Types.Select(t => t.DateTimeValue - ts));
+
+			using var db = GetDataContext(context);
+
+			var dates = db.Types
+				.Select(t => t.DateTimeValue)
+				.ToList();
+
+			foreach (var ts in new TimeSpan?[] { TimeSpan.FromDays(1), null })
+			{
+				AreEqual(
+					dates.Select(d => d + ts),
+					plus(db, ts));
+
+				AreEqual(
+					dates.Select(d => d - ts),
+					minus(db, ts));
+			}
+		}
+
+		[Test]
 		public void CompiledTest2([DataSources] string context)
 		{
 			var query = CompiledQuery.Compile((ITestDataContext db, int n) =>

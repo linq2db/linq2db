@@ -1860,10 +1860,28 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 						}
 					}
 
+					var numbering = "ROW_NUMBER";
+
+					if (sql.Select.IsDistinct && !sql.Select.IsDistinctOn)
+					{
+						// The number becomes a DISTINCT column. Ordered by every column of the DISTINCT, equal rows share
+						// a rank, so the DISTINCT still leaves one of them and the ranks count the distinct rows.
+						foreach (var column in sql.Select.Columns)
+						{
+							if (!QueryHelper.IsConstantFast(column.Expression)
+								&& !orderByItems.Exists(o => QueryHelper.SameWithoutNullablity(o.Expression, column.Expression)))
+							{
+								orderByItems.Add(new SqlOrderByItem(column.Expression, false, false));
+							}
+						}
+
+						numbering = "DENSE_RANK";
+					}
+
 					var orderItems = orderByItems.Select(o => new SqlWindowOrderItem(o.Expression, o.IsDescending, o.NullsPosition));
 
 					var longType = _mappingSchema.GetDbDataType(typeof(long));
-					rnExpression = new SqlExtendedFunction(longType, "ROW_NUMBER", [], [], partitionBy: partitionBy, orderBy: orderItems);
+					rnExpression = new SqlExtendedFunction(longType, numbering, [], [], partitionBy: partitionBy, orderBy: orderItems);
 				}
 
 				var whereToIgnore = new List<IQueryElement> { sql.Where, sql.Select };
@@ -2929,6 +2947,12 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 				}
 
 				if (parentQuery.Select.Columns.Exists(c => QueryHelper.ContainsAggregationOrWindowFunction(c.Expression)))
+				{
+					return false;
+				}
+
+				// An aggregate of the HAVING counts the rows the modifier leaves.
+				if (parentQuery.HasHaving && QueryHelper.ContainsAggregationOrWindowFunction(parentQuery.Having))
 				{
 					return false;
 				}

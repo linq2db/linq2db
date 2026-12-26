@@ -61,5 +61,10 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		public bool IsSubqueryExpression { get; set; }
 
+		/// <summary>
+		/// The consumer asks only whether the sequence has a row, and does not read its rows.
+		/// </summary>
+		public bool IsExistenceTest { get; set; }
+
 	}
 }
