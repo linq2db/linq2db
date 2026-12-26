@@ -117,32 +117,32 @@ namespace LinqToDB.Internal.Linq.Builder
 			// which rows it keeps (#6541). So a value of a DISTINCT row is read from its column, and its identity is the row.
 			// The root of a member chain is the DISTINCT row too: a member of a joined row read from the row's own context
 			// below would be computed there from its operands.
-			if (IsDistinctBoundary && (flags.IsTraverse() || ((flags.IsRoot() || flags.IsMemberRoot()) && path is MemberExpression)))
+			if (IsDistinctBoundary && (flags.IsTraverse() || IsRootOfMemberChain(path, flags)))
 			{
-				// A scalar member is a value of the row, not a root: it is answered as its value (its column) below, so that
-				// whatever the caller builds over it is built over the column.
-				if (flags.IsTraverse() || !MappingSchema.IsScalarType(path.Type))
-				{
-					return path;
-				}
-
-				flags = (flags & ~(ProjectFlags.Root | ProjectFlags.MemberRoot)) | ProjectFlags.SQL;
+				// A scalar member is a value of the row: a member of it (the Length of a listed string) comes back here as a
+				// whole and is computed over the value's column (below). Answered as its value, or expanded to the row's values
+				// or to the value's operand below, the member would be computed wherever the caller translates it: once more
+				// for each caller, or inside this DISTINCT.
+				return path;
 			}
 
 			// A member of a value of the DISTINCT row (the Length of a listed string, the Year of a listed date) is computed
 			// over the value's column above the DISTINCT. Built below it, it is one more column of the list, which compares
 			// rows by a value the database may tell apart where the list's own value is equal (trailing spaces on SQL Server).
-			if (IsDistinctBoundary && !IsStructuralRequest(flags) && FindRowValue(path) is { } valuePath)
+			// The DISTINCT of an eager-load strategy's keys lists what is read from it, not a row: a member read there is
+			// one of its keys, and computed above it, the value under the member would be listed instead.
+			if (IsDistinctBoundary && !SelectQuery.Select.OptimizeDistinct && !IsStructuralRequest(flags) && FindRowValue(path) is { } valuePath)
 			{
 				var value = Builder.BuildSqlExpression(this, valuePath);
 
-				if (value is SqlPlaceholderExpression)
+				if (value is SqlPlaceholderExpression placeholder)
 				{
-					return path.Replace(valuePath, value);
+					return ReadValueMember(path, valuePath, placeholder);
 				}
 			}
 
-			var result = Builder.BuildExpression(SubQuery, corrected);
+			var result     = Builder.BuildExpression(SubQuery, corrected);
+			var unexpanded = ExpressionEqualityComparer.Instance.Equals(corrected, result);
 
 			// Extract hands the defining expressions of the members upward and lifts only what is already SQL.
 			// A window function or an aggregate call is not SQL yet, so it would cross this boundary as a call over
@@ -157,6 +157,14 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (IsDistinctBoundary && !IsStructuralRequest(flags))
 			{
 				result = new ComputedDistinctValueVisitor(this, result, path).Visit(result)!;
+			}
+
+			// A value of the DISTINCT row that its source has no expression for (a set operation reads its values from its
+			// columns) is the column the row's readers read: read for an expansion as a computed value of its own, it would
+			// be one more column of the same value.
+			if (IsDistinctBoundary && flags.IsExpand() && unexpanded && path is MemberExpression && result is SqlPlaceholderExpression)
+			{
+				return Builder.BuildSqlExpression(this, path);
 			}
 
 			if (IsStructuralRequest(flags))
@@ -224,6 +232,18 @@ namespace LinqToDB.Internal.Linq.Builder
 			return result;
 		}
 
+		// A request for the root of a member chain over this row: a member of the row, or the row itself when it is
+		// expanded. The root of a scalar row is the row's value, not a row of members.
+		bool IsRootOfMemberChain(Expression path, ProjectFlags flags)
+		{
+			if (path is MemberExpression)
+			{
+				return flags.IsRoot() || flags.IsMemberRoot();
+			}
+
+			return flags.IsExpand() && flags.IsMemberRoot() && path is ContextRefExpression && !MappingSchema.IsScalarType(path.Type);
+		}
+
 		// The first scalar member on a member chain over this row, when the chain goes on past it.
 		Expression? FindRowValue(Expression path)
 		{
@@ -243,6 +263,28 @@ namespace LinqToDB.Internal.Linq.Builder
 			}
 
 			return null;
+		}
+
+		// The member is computed in the query that reads this DISTINCT, over the value's column, and handed out as that one
+		// value: whoever asked (the subquery above, a detail query, a CTE field, a key the keyed eager-load strategy
+		// passes on) reads it as any other value, and nobody translates it in this subquery, where it would be one more
+		// column of the list. Without a query that reads this one (an emulated EXCEPT or INTERSECT is the query itself),
+		// or for a member SQL has no translation of, the member is left over the value for the caller.
+		Expression ReadValueMember(Expression path, Expression valuePath, SqlPlaceholderExpression value)
+		{
+			if (Parent is { } reader
+				&& reader.SelectQuery != SelectQuery
+				&& reader.SelectQuery.From.Tables.Exists(t => t.Source == SelectQuery))
+			{
+				var member = Builder.BuildSqlExpression(reader, path.Replace(valuePath, Builder.UpdateNesting(reader, value)));
+
+				if (member is SqlPlaceholderExpression placeholder)
+				{
+					return placeholder.WithPath(path).WithTrackingPath(path);
+				}
+			}
+
+			return path.Replace(valuePath, value);
 		}
 
 		static bool IsStructuralRequest(ProjectFlags flags)

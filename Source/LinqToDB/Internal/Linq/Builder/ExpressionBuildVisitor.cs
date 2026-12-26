@@ -1537,10 +1537,16 @@ namespace LinqToDB.Internal.Linq.Builder
 		{
 			var resolved = BuildExpression(expression, BuildPurpose.Traverse);
 
-			// Distinct stops the traversal, but its row is still the row it reads
+			// Distinct stops the traversal, but its row is still the row it reads: a pass-through context and a DISTINCT
+			// subquery keep their source's rows, they only drop some of them
 			while (resolved is ContextRefExpression reference)
 			{
-				var source = SequenceHelper.GetRowSource(reference.BuildContext);
+				var source = reference.BuildContext switch
+				{
+					PassThroughContext passThrough                        => passThrough.Context,
+					SubQueryContext { IsDistinctBoundary: true } distinct => distinct.SubQuery,
+					_                                                     => null,
+				};
 
 				if (source == null)
 					break;
