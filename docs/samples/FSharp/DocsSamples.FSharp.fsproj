@@ -11,6 +11,8 @@
 		<Compile Include="Articles/QuickStart.fs" />
 		<Compile Include="Articles/Landing.fs" />
 		<Compile Include="Articles/WindowFunctions.fs" />
+		<Compile Include="Articles/Associations.fs" />
+		<Compile Include="Articles/EnumValues.fs" />
 
 		<!--the generator reads the displayed code from here-->
 		<EmbeddedResource Include="Articles/*.fs" LogicalName="%(Filename)%(Extension)" />
