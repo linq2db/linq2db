@@ -2,6 +2,7 @@
 using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.SqlProvider;
 using LinqToDB.Internal.SqlQuery;
+using LinqToDB.SqlQuery;
 
 namespace LinqToDB.Internal.DataProvider.SapHana
 {
@@ -50,18 +51,22 @@ namespace LinqToDB.Internal.DataProvider.SapHana
 				"&" => new SqlFunction(element.Type, "BITAND", element.Expr1, element.Expr2),
 
 				"|" =>
-					Sub(
+					new SqlBinaryExpression(
+						element.Type,
 						Add(element.Expr1, element.Expr2, element.SystemType),
+						"-",
 						new SqlFunction(element.Type, "BITAND", element.Expr1, element.Expr2),
-						element.SystemType
+						Precedence.Subtraction
 					),
 
 				// (a + b) - BITAND(a, b) * 2
 				"^" =>
-					Sub(
+					new SqlBinaryExpression(
+						element.Type,
 						Add(element.Expr1, element.Expr2, element.SystemType),
+						"-",
 						Mul(new SqlFunction(element.Type, "BITAND", element.Expr1, element.Expr2), 2),
-						element.SystemType
+						Precedence.Subtraction
 					),
 
 				_ => base.ConvertSqlBinaryExpression(element),

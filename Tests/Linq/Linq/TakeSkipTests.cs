@@ -2318,9 +2318,9 @@ namespace Tests.Linq
 		}
 
 		// Providers that render a comparison of text with a value on every execution, so a query that compares a column of
-		// NullMappedRow or ConvertedRow never reuses its command there: the tests below check only the rows on them. ClickHouse writes the value into the SQL text instead
-		// of sending a parameter. Oracle reads an empty string as NULL, so a comparison of text with a parameter depends on
-		// the parameter's value.
+		// NullMappedRow or ConvertedRow never reuses its command there: the tests below check only the rows on them.
+		// ClickHouse writes the value into the SQL text instead of sending a parameter. Oracle reads an empty string as
+		// NULL, so a comparison of text with a parameter depends on the parameter's value.
 		const string TextComparisonRendersPerRun = TestProvName.AllClickHouse + "," + TestProvName.AllOracle;
 
 		// The same for an eager load whose commands are combined, into a DbBatch or into one concatenated command, with

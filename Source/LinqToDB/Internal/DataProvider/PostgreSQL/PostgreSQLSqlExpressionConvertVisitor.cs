@@ -280,7 +280,7 @@ namespace LinqToDB.Internal.DataProvider.PostgreSQL
 		{
 			switch (element.Operation)
 			{
-				case "^": return new SqlBinaryExpression(element.SystemType, element.Expr1, "#", element.Expr2);
+				case "^": return new SqlBinaryExpression(element.Type, element.Expr1, "#", element.Expr2);
 				case "%":
 				{
 					// PostgreSQL '%' operator supports only decimal and numeric types

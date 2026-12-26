@@ -98,6 +98,36 @@ namespace Tests.Linq
 			}
 		}
 
+		// a ^ b typed SmallInt, cast to the default int type: providers that rewrite `^` build a new node
+		sealed class XorCastBuilder : Sql.IExtensionCallBuilder
+		{
+			public void Build(Sql.ISqlExtensionBuilder builder)
+			{
+				var small = new DbDataType(typeof(int), DataType.Int16);
+				var xor   = new SqlBinaryExpression(small, builder.GetExpression(0)!, "^", builder.GetExpression(1)!, Precedence.Bitwise);
+
+				builder.ResultExpression = new SqlCastExpression(xor, builder.Mapping.GetDbDataType(typeof(int)), null);
+			}
+		}
+
+		// a / b typed SmallInt, cast to the default int type: DuckDB writes an integer `/` as `//`
+		sealed class DivideCastBuilder : Sql.IExtensionCallBuilder
+		{
+			public void Build(Sql.ISqlExtensionBuilder builder)
+			{
+				var small    = new DbDataType(typeof(int), DataType.Int16);
+				var quotient = new SqlBinaryExpression(small, builder.GetExpression(0)!, "/", builder.GetExpression(1)!, Precedence.Multiplicative);
+
+				builder.ResultExpression = new SqlCastExpression(quotient, builder.Mapping.GetDbDataType(typeof(int)), null);
+			}
+		}
+
+		[Sql.Extension("", BuilderType = typeof(XorCastBuilder), ServerSideOnly = true)]
+		static int XorCast(int a, int b) => a ^ b;
+
+		[Sql.Extension("", BuilderType = typeof(DivideCastBuilder), ServerSideOnly = true)]
+		static int DivideCast(int a, int b) => a / b;
+
 		[Sql.Extension("", BuilderType = typeof(FoldedSumCastBuilder), ServerSideOnly = true)]
 		static int FoldedSumCast(int a) => a + 3;
 
@@ -114,6 +144,9 @@ namespace Tests.Linq
 
 		// CAST(...), PostgreSQL `::`, DB2 DECIMAL(x, p, s), ClickHouse toDecimalNN(x, s)
 		const string CastPattern = @"(?i)\bCAST\b|::|\bDecimal\(|\btoDecimal\d+\(";
+
+		// CAST(...), PostgreSQL `::`, ClickHouse toInt32(x); ClickHouse types the literal 3 as toInt16(3), so the width is named
+		const string IntCastPattern = @"(?i)\bCAST\b|::|\btoInt32\(";
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6055")]
 		public void RedundantCastIsFolded([DataSources] string context)
@@ -186,11 +219,44 @@ namespace Tests.Linq
 
 			var folded = GetCurrentBaselines()[plain.Length..];
 
-			// CAST(...), PostgreSQL `::`, ClickHouse toInt32(x); ClickHouse types the literal 3 as toInt16(3), so the width is named
-			const string intCastPattern = @"(?i)\bCAST\b|::|\btoInt32\(";
+			if (Regex.IsMatch(plain, IntCastPattern))
+				folded.ShouldMatch(IntCastPattern);
+		}
 
-			if (Regex.IsMatch(plain, intCastPattern))
-				folded.ShouldMatch(intCastPattern);
+		// A provider that writes `^` or an integer `/` as another operator or as an expression builds a new node: it must keep
+		// the SmallInt the operator was built with, as the sum does, or the cast to the default int type looks redundant.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6056")]
+		public void NarrowingCastOverRewrittenOperatorIsKept([DataSources] string context, [Values] bool xor)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable([new IntTable { Id = 1, A = 5 }]);
+
+			table
+				.Select(r => PlainSumCast(r.A, r.Id))
+				.Single()
+				.ShouldBe(6);
+
+			var plain = GetCurrentBaselines();
+
+			if (xor)
+			{
+				table
+					.Select(r => XorCast(r.A, r.Id))
+					.Single()
+					.ShouldBe(4);
+			}
+			else
+			{
+				table
+					.Select(r => DivideCast(r.A, r.Id))
+					.Single()
+					.ShouldBe(5);
+			}
+
+			var rewritten = GetCurrentBaselines()[plain.Length..];
+
+			if (Regex.IsMatch(plain, IntCastPattern))
+				rewritten.ShouldMatch(IntCastPattern);
 		}
 
 		// a clone rebuilds every node the way a Transform visit rebuilds a changed one
