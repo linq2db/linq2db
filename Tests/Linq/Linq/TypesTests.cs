@@ -1282,8 +1282,8 @@ namespace Tests.Linq
 
 		// The value of an inlined parameter is not known when the query is translated, so a fractional one must not be
 		// taken for an integer: the remainder of 10.5 by 3 is 1.5, not a whole number.
-		[ActiveIssue(6790, Configurations = [TestProvName.AllSQLite, TestProvName.AllFirebird, TestProvName.AllSqlCe, TestProvName.AllAccess], ErrorMessage = "should be{0}1.5m{1}but was",
-			Details = "the remainder of a fractional dividend is computed over integers: SQLite's % casts its operands to INTEGER, Firebird's MOD rounds a fractional argument, SQL CE casts the dividend to Int, and Access's MOD rounds its operands - as on master.")]
+		[ActiveIssue(6790, Configurations = [TestProvName.AllSQLite, TestProvName.AllFirebird, TestProvName.AllSqlCe, TestProvName.AllAccess, TestProvName.AllInformix], ErrorMessage = "should be{0}1.5m{1}but was",
+			Details = "the remainder of a fractional dividend is computed over integers: SQLite's % casts its operands to INTEGER, Firebird's MOD rounds a fractional argument, SQL CE casts the dividend to Int, Access's MOD rounds its operands, and Informix's MOD returns 1 - as on master. Informix is not measured here.")]
 		[ActiveIssue(6384, Configuration = TestProvName.AllDB2, ErrorMessage = "should be{0}1.5m{1}but was",
 			Details = "DB2 writes MOD(INT(left), right), so the fraction of the dividend is dropped - as on master.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
@@ -1305,8 +1305,8 @@ namespace Tests.Linq
 		}
 
 		// As RemainderOfInlinedDecimalParameterKeepsFraction, for a double and a float.
-		[ActiveIssue(6790, Configurations = [TestProvName.AllSQLite, TestProvName.AllFirebird, TestProvName.AllSqlCe, TestProvName.AllAccess, TestProvName.AllSqlServer], ErrorMessage = "should be within{0}1.5d{1}but was",
-			Details = "the remainder of a fractional dividend is computed over integers: SQLite's % casts its operands to INTEGER, Firebird's MOD rounds a fractional argument, SQL CE and SQL Server convert the dividend to Int, and Access's MOD rounds its operands - as on master.")]
+		[ActiveIssue(6790, Configurations = [TestProvName.AllSQLite, TestProvName.AllFirebird, TestProvName.AllSqlCe, TestProvName.AllAccess, TestProvName.AllSqlServer, TestProvName.AllInformix], ErrorMessage = "should be within{0}1.5d{1}but was",
+			Details = "the remainder of a fractional dividend is computed over integers: SQLite's % casts its operands to INTEGER, Firebird's MOD rounds a fractional argument, SQL CE and SQL Server convert the dividend to Int, Access's MOD rounds its operands, and Informix's MOD returns 1 - as on master. Informix is not measured here.")]
 		[ActiveIssue(6384, Configuration = TestProvName.AllDB2, ErrorMessage = "should be within{0}1.5d{1}but was",
 			Details = "DB2 writes MOD(INT(left), right), so the fraction of the dividend is dropped - as on master.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
@@ -1338,10 +1338,10 @@ namespace Tests.Linq
 
 		// A coalesce is typed by its first operand, an int here, while its value is the fractional second one: the remainder
 		// over it is not one of integers.
-		[ActiveIssue(6790, Configurations = [TestProvName.AllSQLite, TestProvName.AllFirebird, TestProvName.AllAccess], ErrorMessage = "should be{0}1.5m{1}but was",
-			Details = "the remainder of a fractional dividend is computed over integers: SQLite's % casts its operands to INTEGER, Firebird's MOD rounds a fractional argument, and Access's MOD rounds its operands - as on master.")]
-		[ActiveIssue(Configuration = TestProvName.AllYdb, ErrorMessage = "uncompatible coalesce types",
-			Details = "issue not filed yet: the conversion of the integer to decimal inside the coalesce is dropped, and YQL refuses a coalesce of an Int32 and a Decimal - as on master.")]
+		[ActiveIssue(6790, Configurations = [TestProvName.AllSQLite, TestProvName.AllFirebird, TestProvName.AllAccess, TestProvName.AllInformix], ErrorMessage = "should be{0}1.5m{1}but was",
+			Details = "the remainder of a fractional dividend is computed over integers: SQLite's % casts its operands to INTEGER, Firebird's MOD rounds a fractional argument, Access's MOD rounds its operands, and Informix's MOD returns 1 - as on master. Informix is not measured here.")]
+		[ActiveIssue(6820, Configuration = TestProvName.AllYdb, ErrorMessage = "uncompatible coalesce types",
+			Details = "the conversion of the integer to decimal inside the coalesce is dropped, and YQL refuses a coalesce of an Int32 and a Decimal - as on master.")]
 		[ActiveIssue(6790, Configuration = TestProvName.AllSqlCe,
 			Details = "SQL CE takes no remainder of a numeric or floating operand (its documentation: modulo is not supported on real, float, money and numeric), and a coalesce typed int by its first operand is not cast to Int - as on master. Not measured here: no SQL CE on Linux.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
@@ -1383,12 +1383,12 @@ namespace Tests.Linq
 		}
 
 		// As RemainderOfCoalesceKeepsFraction, with a parameter as the second operand of the coalesce.
-		[ActiveIssue(6790, Configurations = [TestProvName.AllSQLite, TestProvName.AllFirebird, TestProvName.AllAccess], ErrorMessage = "should be{0}1.5m{1}but was",
-			Details = "the remainder of a fractional dividend is computed over integers: SQLite's % casts its operands to INTEGER, Firebird's MOD rounds a fractional argument, and Access's MOD rounds its operands - as on master.")]
-		[ActiveIssue(Configuration = TestProvName.AllDuckDB, ErrorMessage = "should be{0}1.5m{1}but was",
-			Details = "issue not filed yet: the conversion of the integer to decimal inside the coalesce is dropped, and DuckDB types the parameter beside it as an integer, so 10.5 is read as 10 - as on master.")]
-		[ActiveIssue(Configuration = TestProvName.AllYdb, ErrorMessage = "uncompatible coalesce types",
-			Details = "issue not filed yet: the conversion of the integer to decimal inside the coalesce is dropped, and YQL refuses a coalesce of an Int32 and a Decimal - as on master.")]
+		[ActiveIssue(6790, Configurations = [TestProvName.AllSQLite, TestProvName.AllFirebird, TestProvName.AllAccess, TestProvName.AllInformix], ErrorMessage = "should be{0}1.5m{1}but was",
+			Details = "the remainder of a fractional dividend is computed over integers: SQLite's % casts its operands to INTEGER, Firebird's MOD rounds a fractional argument, Access's MOD rounds its operands, and Informix's MOD returns 1 - as on master. Informix is not measured here.")]
+		[ActiveIssue(6820, Configurations = [TestProvName.AllDuckDB, TestProvName.AllSapHana], ErrorMessage = "should be{0}1.5m{1}but was",
+			Details = "the conversion of the integer to decimal inside the coalesce is dropped, and DuckDB and SAP HANA type the parameter beside it as an integer, so 10.5 is read as 10 - as on master. SAP HANA is not measured here.")]
+		[ActiveIssue(6820, Configuration = TestProvName.AllYdb, ErrorMessage = "uncompatible coalesce types",
+			Details = "the conversion of the integer to decimal inside the coalesce is dropped, and YQL refuses a coalesce of an Int32 and a Decimal - as on master.")]
 		[ActiveIssue(6790, Configuration = TestProvName.AllSqlCe,
 			Details = "SQL CE takes no remainder of a numeric or floating operand (its documentation: modulo is not supported on real, float, money and numeric), and a coalesce typed int by its first operand is not cast to Int - as on master. Not measured here: no SQL CE on Linux.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
@@ -1407,8 +1407,8 @@ namespace Tests.Linq
 		}
 
 		// As RemainderOfCoalesceKeepsFraction, for a double and a float.
-		[ActiveIssue(6790, Configurations = [TestProvName.AllSQLite, TestProvName.AllFirebird, TestProvName.AllAccess], ErrorMessage = "should be within{0}1.5d{1}but was",
-			Details = "the remainder of a fractional dividend is computed over integers: SQLite's % casts its operands to INTEGER, Firebird's MOD rounds a fractional argument, and Access's MOD rounds its operands - as on master.")]
+		[ActiveIssue(6790, Configurations = [TestProvName.AllSQLite, TestProvName.AllFirebird, TestProvName.AllAccess, TestProvName.AllInformix], ErrorMessage = "should be within{0}1.5d{1}but was",
+			Details = "the remainder of a fractional dividend is computed over integers: SQLite's % casts its operands to INTEGER, Firebird's MOD rounds a fractional argument, Access's MOD rounds its operands, and Informix's MOD returns 1 - as on master. Informix is not measured here.")]
 		[ActiveIssue(6790, Configuration = TestProvName.AllSqlCe,
 			Details = "SQL CE takes no remainder of a numeric or floating operand (its documentation: modulo is not supported on real, float, money and numeric), and a coalesce typed int by its first operand is not cast to Int - as on master. Not measured here: no SQL CE on Linux.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
@@ -1570,8 +1570,12 @@ namespace Tests.Linq
 			Details = "the decimal division loses its scale on SQLite: a CAST to Decimal keeps an integer value an integer.")]
 		[ActiveIssue(6789, Configuration = TestProvName.AllFirebird, ErrorMessage = "should be{0}0.25m{1}but was",
 			Details = "Firebird gives a decimal division the sum of its operands' scales, so CAST(MOD(COALESCE(x, 10), 4) AS Decimal(10, 0)) / 8 has scale 0 - as on master, where the remainder was not cast at all.")]
-		[ActiveIssue(Configuration = TestProvName.AllYdb, ErrorMessage = "uncompatible coalesce types",
-			Details = "issue not filed yet: the conversion of the integer to decimal inside the coalesce is dropped, and YQL refuses a coalesce of an Int32 and a Decimal; the integer remainder of the second column is not cast either, and YQL refuses to divide it by a Decimal - as on master.")]
+		[ActiveIssue(6820, Configuration = TestProvName.AllYdb, ErrorMessage = "uncompatible coalesce types",
+			Details = "the conversion of the integer to decimal inside the coalesce is dropped, and YQL refuses a coalesce of an Int32 and a Decimal; the integer remainder of the second column is not cast either, and YQL refuses to divide it by a Decimal - as on master.")]
+		[ActiveIssue(6384, Configuration = TestProvName.AllDB2, ErrorMessage = "should be{0}0.25m{1}but was",
+			Details = "DB2 keeps the conversion of the ELSE branch, so the condition is a decimal and its remainder is not cast, while DB2 writes MOD(INT(left), right) and divides that integer by 8 - as on master. Not measured here.")]
+		[ActiveIssue(6790, Configuration = TestProvName.AllSqlCe, ErrorMessage = "should be{0}0.25m{1}but was",
+			Details = "SQL CE keeps the conversion of the ELSE branch, so the condition is a decimal and its remainder is not cast, while SQL CE casts that dividend to Int and divides the integer remainder by 8 - as on master. Not measured here: no SQL CE on Linux.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
 		public void DivisionOfRemainderOfWholeCoalesceKeepsFraction([DataSources] string context)
 		{
@@ -1601,6 +1605,10 @@ namespace Tests.Linq
 		// it as one and refuses 199999995000, and LibRed overflows - the same SQL as without the cast.
 		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = "Numeric value out of range")]
 		[ThrowsForProvider(typeof(OverflowException), TestProvName.AllAccessLibRed)]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = "Multiple-step OLE DB operation generated errors")]
+		// ClickHouse gives the product the sum of its operands' scales, 20, and ClickHouse.Driver cannot read 199999995000 with
+		// 20 digits of scale into a System.Decimal; Octonica reads it.
+		[ThrowsForProvider(typeof(OverflowException), ProviderName.ClickHouseDriver, ErrorMessage = "Value cannot be represented as System.Decimal")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
 		public void DecimalRemainderTimesFactorDoesNotOverflow([DataSources] string context)
 		{
