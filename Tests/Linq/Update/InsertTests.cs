@@ -2945,5 +2945,53 @@ namespace Tests.xUpdate
 				new InsertSelectAssociationRow() { Pk = 4, ID = 1234, intDataType = 1234 },
 			];
 		}
+
+		// With the subquery left in the condition, Oracle 11 and 12 raise ORA-01799
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void InsertJoinedOnSubquery([IncludeDataSources(true, TestProvName.AllOracle)] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var target = db.CreateLocalTable<InsertJoinedRow>();
+
+			var query =
+				from p in db.Parent
+				from c in db.Child
+					.LeftJoin(c => c.ParentID == p.ParentID && c.ChildID == db.Child
+						.Where(x => x.ParentID == p.ParentID)
+						.Max(x => (int?)x.ChildID))
+				select new { p, c };
+
+			query.Insert(
+				target,
+				x => new InsertJoinedRow
+				{
+					ParentId = x.p.ParentID,
+					ChildId  = x.c == null ? (int?)null : x.c.ChildID,
+				});
+
+			var rows = target.Select(r => new
+			{
+				r.ParentId,
+				r.ChildId,
+			});
+
+			var expected = Parent
+				.Select(p => new
+				{
+					ParentId = p.ParentID,
+					ChildId  = Child
+						.Where(x => x.ParentID == p.ParentID)
+						.Max(x => (int?)x.ChildID),
+				});
+
+			AreEqual(expected, rows);
+		}
+
+		[Table]
+		sealed class InsertJoinedRow
+		{
+			[PrimaryKey] public int  ParentId { get; set; }
+			[Column]     public int? ChildId  { get; set; }
+		}
 	}
 }

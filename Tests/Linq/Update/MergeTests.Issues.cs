@@ -1258,5 +1258,61 @@ namespace Tests.xUpdate
 				public int Version { get; set; }
 			}
 		}
+
+		// With the subquery left in the condition, Oracle raises ORA-01799
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void MergeSourceJoinedOnSubquery([IncludeDataSources(true, TestProvName.AllOracle)] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var target = db.CreateLocalTable(
+			[
+				new MergeJoinedRow { ParentId = 2, ChildId = 0 },
+				new MergeJoinedRow { ParentId = 5, ChildId = 0 },
+			]);
+
+			var source =
+				from p in db.Parent
+				from c in db.Child
+					.LeftJoin(c => c.ParentID == p.ParentID && c.ChildID == db.Child
+						.Where(x => x.ParentID == p.ParentID)
+						.Max(x => (int?)x.ChildID))
+				select new MergeJoinedRow
+				{
+					ParentId = p.ParentID,
+					ChildId  = c == null ? (int?)null : c.ChildID,
+				};
+
+			target
+				.Merge()
+				.Using(source)
+				.OnTargetKey()
+				.UpdateWhenMatched((t, s) => new MergeJoinedRow { ChildId = s.ChildId })
+				.Merge();
+
+			var rows = target.Select(r => new
+			{
+				r.ParentId,
+				r.ChildId,
+			});
+
+			var expected = Parent
+				.Where(p => p.ParentID is 2 or 5)
+				.Select(p => new
+				{
+					ParentId = p.ParentID,
+					ChildId  = Child
+						.Where(x => x.ParentID == p.ParentID)
+						.Max(x => (int?)x.ChildID),
+				});
+
+			AreEqual(expected, rows);
+		}
+
+		[Table]
+		sealed class MergeJoinedRow
+		{
+			[PrimaryKey] public int  ParentId { get; set; }
+			[Column]     public int? ChildId  { get; set; }
+		}
 	}
 }

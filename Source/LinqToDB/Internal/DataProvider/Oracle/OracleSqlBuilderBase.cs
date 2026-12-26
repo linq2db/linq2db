@@ -649,6 +649,10 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 					.Append(") */")
 					;
 			}
+			else if (selectQuery?.SqlQueryExtensions is {} extensions)
+			{
+				BuildQueryExtensions(StringBuilder, extensions, " /*+ ", " ", " */", Sql.QueryExtensionScope.QueryHint);
+			}
 		}
 
 		protected override void FinalizeBuildQuery(SqlStatement statement)

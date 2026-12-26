@@ -28,7 +28,7 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 			if (statement.IsUpdate || statement.IsInsert || statement.IsDelete)
 				statement = ReplaceTakeSkipWithRowNum(statement, mappingSchema);
 
-			return statement;
+			return OracleOuterJoinSubqueries.MoveOutOfConditions(statement);
 		}
 	}
 }

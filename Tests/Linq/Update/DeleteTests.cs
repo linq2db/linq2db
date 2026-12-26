@@ -1007,5 +1007,88 @@ namespace Tests.xUpdate
 			public virtual MessageEventDTO? MessageEventDTO { get; set; }
 
 		}
+
+		[Table]
+		sealed class DeleteJoinedParent
+		{
+			[PrimaryKey] public int Id { get; set; }
+		}
+
+		[Table]
+		sealed class DeleteJoinedChild
+		{
+			[PrimaryKey] public int Id       { get; set; }
+			[Column]     public int ParentId { get; set; }
+
+			// Parent 2 has no children
+			public static readonly DeleteJoinedChild[] TestData =
+			[
+				new DeleteJoinedChild { Id = 1, ParentId = 1 },
+				new DeleteJoinedChild { Id = 2, ParentId = 1 },
+				new DeleteJoinedChild { Id = 3, ParentId = 3 },
+			];
+		}
+
+		public enum JoinedSubqueryForm
+		{
+			Compared,
+			Arithmetic,
+			OverCte,
+		}
+
+		// With the subquery left in the condition, Oracle raises ORA-01799. If Oracle merges it back into the arithmetic, every parent is deleted
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void DeleteJoinedOnSubquery([IncludeDataSources(true, TestProvName.AllOracle)] string context, [Values] JoinedSubqueryForm form)
+		{
+			using var db       = GetDataContext(context);
+			using var children = db.CreateLocalTable(DeleteJoinedChild.TestData);
+			using var parents  = db.CreateLocalTable(
+			[
+				new DeleteJoinedParent { Id = 1 },
+				new DeleteJoinedParent { Id = 2 },
+				new DeleteJoinedParent { Id = 3 },
+			]);
+
+			var cte = children.AsCte();
+
+			var query = form switch
+			{
+				JoinedSubqueryForm.Compared =>
+					from p in parents
+					from c in children
+						.LeftJoin(c => c.ParentId == p.Id && c.Id == children
+							.Where(x => x.ParentId == p.Id)
+							.Max(x => (int?)x.Id))
+					where c == null
+					select p,
+
+				JoinedSubqueryForm.Arithmetic =>
+					from p in parents
+					from c in children
+						.LeftJoin(c => c.ParentId == p.Id && c.Id - children
+							.Where(x => x.ParentId == p.Id)
+							.Max(x => (int?)x.Id) == 0)
+					where c == null
+					select p,
+
+				_ =>
+					from p in parents
+					from c in children
+						.LeftJoin(c => c.ParentId == p.Id && c.Id == cte
+							.Where(x => x.ParentId == p.Id)
+							.Max(x => (int?)x.Id))
+					where c == null
+					select p,
+			};
+
+			query.Delete();
+
+			var ids = parents
+				.OrderBy(p => p.Id)
+				.Select(p => p.Id)
+				.ToArray();
+
+			ids.ShouldBe([1, 3]);
+		}
 	}
 }

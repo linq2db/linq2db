@@ -31,7 +31,8 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 
 			statement = ReplaceTakeSkipWithRowNum(statement, mappingSchema);
 
-			return statement;
+			// last: an earlier step can put a subquery into a join's condition
+			return OracleOuterJoinSubqueries.MoveOutOfConditions(statement);
 		}
 
 		public override bool IsParameterDependedElement(NullabilityContext nullability, IQueryElement element, DataOptions dataOptions, MappingSchema mappingSchema)

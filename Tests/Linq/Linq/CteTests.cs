@@ -5785,5 +5785,197 @@ namespace Tests.Linq
 				.Select(r => r.Missing)
 				.ShouldBe([0, 0, 1, 1]);
 		}
+
+		sealed class RecursiveJoinRow
+		{
+			public int  ParentID { get; set; }
+			public int? ChildID  { get; set; }
+		}
+
+		// A recursive member has to name its CTE in its own FROM (ORA-32042), so the reference does not move to a derived table.
+		// Oracle 12+: 11 answers the first query with ORA-01799
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void RecursiveReferenceJoinedOnSubqueryKeepsIt([IncludeDataSources(true, TestProvName.AllOracle12Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var first = db.GetCte<RecursiveJoinRow>(cte =>
+				(
+					from p in db.Parent
+					where p.ParentID == 1
+					select new RecursiveJoinRow
+					{
+						ParentID = p.ParentID,
+						ChildID  = 0,
+					}
+				)
+				.Concat(
+					from r in cte
+					join p in db.Parent on r.ParentID + 1 equals p.ParentID
+					from c in db.Child.LeftJoin(c => c.ParentID == p.ParentID && c.ChildID == db.Child.Max(x => (int?)x.ChildID))
+					select new RecursiveJoinRow
+					{
+						ParentID = p.ParentID,
+						ChildID  = (int?)c.ChildID,
+					}));
+
+			var query = first.Select(r => new
+			{
+				r.ParentID,
+				r.ChildID,
+			});
+
+			var max      = Child.Max(x => x.ChildID);
+			// a recursive CTE cannot run on the client
+			var expected = Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					ChildID = p.ParentID == 1
+						? 0
+						: Child
+							.Where(x => x.ParentID == p.ParentID && x.ChildID == max)
+							.Max(x => (int?)x.ChildID),
+				});
+
+			AreEqual(expected, query);
+
+			query
+				.ToSqlQuery()
+				.Sql
+				.ShouldNotContain("NO_MERGE");
+
+			var joined = db.GetCte<RecursiveJoinRow>(cte =>
+				(
+					from p in db.Parent
+					where p.ParentID == 1
+					select new RecursiveJoinRow
+					{
+						ParentID = p.ParentID,
+						ChildID  = 0,
+					}
+				)
+				.Concat(
+					from p in db.Parent
+					from r in cte
+						.RightJoin(r => p.ParentID == r.ParentID + 1 && p.ParentID == 1 + db.Child
+							.Where(x => x.ParentID == r.ParentID)
+							.Max(x => (int?)x.ParentID))
+					where r.ParentID < 5
+					select new RecursiveJoinRow
+					{
+						ParentID = r.ParentID + 1,
+						ChildID  = (int?)p.ParentID,
+					}));
+
+			// only the SQL: Oracle can answer such a query with wrong rows
+			joined
+				.ToSqlQuery()
+				.Sql
+				.ShouldNotContain("NO_MERGE");
+
+			joined
+				.GetStatement()
+				.Find(e => e is SqlJoinedTable join && join.Condition.Find(x => x is SelectQuery) != null)
+				.ShouldNotBeNull();
+		}
+
+		// With the subquery left in the condition, Oracle 11 raises ORA-01799 and Oracle 12 returns wrong rows
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void RecursiveMemberJoinedOnSubquery([IncludeDataSources(true, TestProvName.AllOracle)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var cte = db.GetCte<RecursiveJoinRow>(cte =>
+				(
+					from p in db.Parent
+					where p.ParentID == 1
+					select new RecursiveJoinRow
+					{
+						ParentID = p.ParentID,
+						ChildID  = 0,
+					}
+				)
+				.Concat(
+					from p in db.Parent
+					join r in cte on p.ParentID equals r.ParentID + 1
+					from c in db.Child
+						.LeftJoin(c => c.ParentID == p.ParentID && c.ChildID == db.Child
+							.Where(x => x.ParentID == p.ParentID)
+							.Max(x => (int?)x.ChildID))
+					select new RecursiveJoinRow
+					{
+						ParentID = p.ParentID,
+						ChildID  = (int?)c.ChildID,
+					}));
+
+			var query = cte.Select(r => new
+			{
+				r.ParentID,
+				r.ChildID,
+			});
+
+			// a recursive CTE cannot run on the client
+			var expected = Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					ChildID = p.ParentID == 1
+						? 0
+						: Child
+							.Where(x => x.ParentID == p.ParentID)
+							.Max(x => (int?)x.ChildID),
+				});
+
+			AreEqual(expected, query);
+		}
+
+		// With the subquery left in the condition, Oracle 11 and 12 raise ORA-01799
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void LeftJoinComparedWithMaxOverCte([IncludeDataSources(true, TestProvName.AllOracle)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var children = db.Child.AsCte();
+
+			var compared =
+				from p in db.Parent
+				from c in db.Child
+					.LeftJoin(c => c.ParentID == p.ParentID && c.ChildID == children
+						.Where(x => x.ParentID == p.ParentID)
+						.Max(x => (int?)x.ChildID))
+				select new
+				{
+					p.ParentID,
+					ChildID = c == null ? (int?)null : c.ChildID,
+				};
+
+			AssertQuery(compared);
+
+			var maxValues =
+				from c in db.Child
+				from sibling in db.Child.InnerJoin(sibling => sibling.ParentID == c.ParentID)
+				let max = children
+					.Where(x => x.ParentID == sibling.ParentID)
+					.Max(x => (int?)x.ParentID)
+				from other in db.Parent.LeftJoin(other => other.ParentID == max)
+				select new { Max = max };
+
+			var comparedAndSelected =
+				from p in db.Parent
+				from m in maxValues
+				select new
+				{
+					p.ParentID,
+					m.Max,
+				};
+
+			AssertQuery(comparedAndSelected);
+
+			comparedAndSelected
+				.ToSqlQuery()
+				.Sql
+				.ShouldContain("NO_MERGE");
+		}
 	}
 }
