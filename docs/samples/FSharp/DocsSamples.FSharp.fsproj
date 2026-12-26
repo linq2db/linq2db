@@ -17,6 +17,11 @@
 		<Compile Include="Articles/Associations.fs" />
 		<Compile Include="Articles/EnumValues.fs" />
 		<Compile Include="Articles/QueryHints.fs" />
+		<Compile Include="Articles/BulkCopy.fs" />
+		<Compile Include="Articles/ChangingData.fs" />
+		<Compile Include="Articles/Output.fs" />
+		<Compile Include="Articles/TempTables.fs" />
+		<Compile Include="Articles/Merge.fs" />
 
 		<!--the generator reads the displayed code from here-->
 		<EmbeddedResource Include="Articles/*.fs" LogicalName="%(Filename)%(Extension)" />
