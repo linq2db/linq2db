@@ -82,7 +82,7 @@ let ParentFilterSchema (limit: ChildLimit, asFunction: bool) =
     let builder = FluentMappingBuilder(schema)
     let entity  = builder.Entity<Parent>()
     // schemas that differ only in the captured limit share cached queries (#6235), so each gets its own key
-    let key     = System.Guid.NewGuid().ToString()
+    let key     = string (System.Guid.NewGuid())
 
     if asFunction then
         entity.HasQueryFilter(key, fun (q: IQueryable<Parent>) (db: IDataContext) ->
