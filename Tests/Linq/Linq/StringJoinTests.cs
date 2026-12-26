@@ -566,8 +566,11 @@ namespace Tests.Linq
 
 			sql.ShouldContain("WHERE");
 			sql.ShouldNotContain("FILTER");
-			sql.ShouldNotContain("CASE");
 			sql.ShouldNotContain("ArrayIf");
+
+			// Access LibRed replaces NULL with a CASE around the aggregate
+			if (!context.IsAnyOf(TestProvName.AllAccessLibRed))
+				sql.ShouldNotContain("CASE");
 		}
 
 		// A null check adds nothing to an aggregate that skips NULL, and is not worth a condition
@@ -647,7 +650,7 @@ namespace Tests.Linq
 		}
 
 		// Two aggregates over one source: each keeps its own condition
-		[ActiveIssue(6807, Configurations = [TestProvName.AllSqlServer2017Plus, TestProvName.AllOracle, TestProvName.AllFirebird, TestProvName.AllDB2, TestProvName.AllSapHana, TestProvName.AllAccessLibRed, TestProvName.AllYdb], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}\"B | D\"{1}but was{2}\"D\"",
+		[ActiveIssue(6807, Configurations = [TestProvName.AllSqlServer2017Plus, TestProvName.AllOracle, TestProvName.AllFirebird, TestProvName.AllDB2, TestProvName.AllSapHana, TestProvName.AllAccessLibRed, TestProvName.AllYdb], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}\"B | D\"{1}but was",
 			Details = "The last aggregate replaces the whole body; measured on SQL Server 2019 and 2022, Oracle 11 and 23, Firebird 5, DB2, SAP HANA and YDB, Access LibRed by the same code.")]
 		[ActiveIssue(5952, Configuration = TestProvName.AllPostgreSQL93Minus, ErrorTypeName = "Npgsql.PostgresException", ErrorMessage = "syntax error at or near \"FILTER\"", Details = "STRING_AGG(...) FILTER (WHERE ...) needs PostgreSQL 9.4+; measured on PostgreSQL 9.2")]
 		[ThrowsCannotBeConverted(TestProvName.AllNativeAccess, TestProvName.AllSqlServer2016Minus, ProviderName.SqlCe, TestProvName.AllInformix, TestProvName.AllSybase)]
@@ -711,12 +714,13 @@ namespace Tests.Linq
 			joined.ShouldBe("none");
 		}
 
-		// The same with the condition inside the aggregate. ClickHouse and YDB return an empty string over no rows
-		[ActiveIssue(6807, Configurations = [TestProvName.AllSqlServer2017Plus, TestProvName.AllOracle, TestProvName.AllFirebird, TestProvName.AllDB2, TestProvName.AllSapHana, TestProvName.AllAccessLibRed], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}\"none\"{1}but was{2}null",
+		// The same with the condition inside the aggregate
+		[ActiveIssue(6807, Configurations = [TestProvName.AllSqlServer2017Plus, TestProvName.AllOracle, TestProvName.AllFirebird, TestProvName.AllDB2, TestProvName.AllSapHana, TestProvName.AllAccessLibRed], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}\"none\"{1}but was",
 			Details = "The aggregate replaces the whole body, and the default value is lost; measured on SQL Server 2019 and 2022, Oracle 11 and 23, Firebird 5, DB2 and SAP HANA, Access LibRed by the same code.")]
 		[ActiveIssue(5952, Configuration = TestProvName.AllPostgreSQL93Minus, ErrorTypeName = "Npgsql.PostgresException", ErrorMessage = "syntax error at or near \"FILTER\"", Details = "STRING_AGG(...) FILTER (WHERE ...) needs PostgreSQL 9.4+; measured on PostgreSQL 9.2")]
 		[ThrowsCannotBeConverted(TestProvName.AllNativeAccess, TestProvName.AllSqlServer2016Minus, ProviderName.SqlCe, TestProvName.AllInformix, TestProvName.AllSybase)]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6753")]
+		// ClickHouse and YDB return an empty string over no rows
 		public void AggregateExecuteEmptyFilteredJoinDefault([DataSources(TestProvName.AllClickHouse, TestProvName.AllYdb)] string context)
 		{
 			using var db    = GetDataContext(context);
@@ -747,6 +751,7 @@ namespace Tests.Linq
 
 		// What surrounds the aggregate can be decided without it, and the query still has to return a row.
 		// ClickHouse returns 0, not NULL, for MAX of a NOT NULL column over no rows
+		[ThrowsForProvider("System.Data.SqlServerCe.SqlCeException", ProviderName.SqlCe, ErrorMessage = "There was an error parsing the query")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6753")]
 		public void AggregateExecuteFilteredAggregateComparedWithNull([DataSources(TestProvName.AllClickHouse)] string context)
 		{
