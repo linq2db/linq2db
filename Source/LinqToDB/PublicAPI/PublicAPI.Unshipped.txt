@@ -303,5 +303,6 @@ const LinqToDB.Internal.Common.ErrorHelper.Error_WindowFunction_FrameRangeGroups
 const LinqToDB.Internal.Common.ErrorHelper.Error_WindowFunction_FrameRangeGroupsOrderBy = "A RANGE frame with a value offset requires exactly one ORDER BY expression, and a GROUPS frame with a value offset at least one." -> string!
 const LinqToDB.Internal.Common.ErrorHelper.Error_WindowFunction_NTileArgument = "NTILE accepts only a constant or a parameter as the number of buckets on current provider." -> string!
 override LinqToDB.Internal.DataProvider.Firebird.Firebird4SqlBuilder.BuildSqlExtendedFunction(LinqToDB.Internal.SqlQuery.SqlExtendedFunction! extendedFunction) -> void
+override LinqToDB.Internal.DataProvider.Informix.Translation.InformixMemberTranslator.InformixWindowFunctionsMemberTranslator.TranslateNTile(LinqToDB.Linq.Translation.ITranslationContext! translationContext, System.Linq.Expressions.MethodCallExpression! methodCall, LinqToDB.Linq.Translation.TranslationFlags translationFlags) -> System.Linq.Expressions.Expression?
 static LinqToDB.Internal.DataProvider.ReservedWords.AddTableAlias(string! word, string! providerName) -> void
 static LinqToDB.Internal.DataProvider.ReservedWords.IsReservedTableAlias(string! word, string! providerName) -> bool
