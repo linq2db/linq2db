@@ -2,7 +2,6 @@
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
-using System.Text.RegularExpressions;
 
 using LinqToDB;
 using LinqToDB.Internal.Common;
@@ -950,9 +949,10 @@ namespace Tests.Linq
 					.Distinct()
 					.Select(x => new { x.ParentID, x.V.W });
 
-				Regex.Matches(query.ToSqlQuery().Sql, "SELECT")
-					.Count
-					.ShouldBe(Regex.Matches(rows.ToSqlQuery().Sql, "SELECT").Count);
+				var selects = rows.ToSqlQuery().Sql.Split(["SELECT"], StringSplitOptions.None).Length - 1;
+
+				query.ToSqlQuery().Sql
+					.ShouldContain("SELECT", Exactly.Times(selects));
 			}
 		}
 
@@ -1039,9 +1039,8 @@ namespace Tests.Linq
 
 			AssertQuery(query);
 
-			Regex.Matches(GetCurrentBaselines(), "DISTINCT")
-				.Count
-				.ShouldBe(1);
+			GetCurrentBaselines()
+				.ShouldContain("DISTINCT", Exactly.Once());
 		}
 
 		// A window-function value of a DISTINCT row that keys a collection is listed once: the key reads the value's
