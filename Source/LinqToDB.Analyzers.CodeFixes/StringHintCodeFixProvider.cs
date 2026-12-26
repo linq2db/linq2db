@@ -794,7 +794,7 @@ namespace LinqToDB.Analyzers.CodeFixes
 
 		// The outermost expression whose type follows the call's: through parentheses and the null-forgiving `!`, calls
 		// chained on it that return their receiver's type (another hint, `Where` on a query) but not past one that returns
-		// another type (`ToList()`), and out of `?.` when the chain is the part after it.
+		// another type (`ToList()`), out of `?.` when the chain is the part after it, and through a discard `_ = ...`.
 		static ExpressionSyntax GetChainTop(ExpressionSyntax expression, SemanticModel model, CancellationToken cancellationToken)
 		{
 			var node = expression;
@@ -817,6 +817,10 @@ namespace LinqToDB.Analyzers.CodeFixes
 						break;
 					case ConditionalAccessExpressionSyntax conditionalAccess when conditionalAccess.WhenNotNull == node || HasSameType(conditionalAccess, node, model, cancellationToken):
 						node = conditionalAccess;
+						break;
+					// `_ = value` has the value's own type.
+					case AssignmentExpressionSyntax assignment when assignment.Right == node && model.GetOperation(assignment.Left, cancellationToken) is IDiscardOperation:
+						node = assignment;
 						break;
 					default:
 						return node;

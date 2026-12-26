@@ -1252,6 +1252,7 @@ namespace Tests.Analyzers
 		[TestCase("switch (src.[|QueryHint(\"RECOMPILE\")|]) { case var x: x = src; break; }")]
 		[TestCase("var r = src.[|QueryHint(\"RECOMPILE\")|] switch { { } x => x }; r = src;")]
 		[TestCase("var r = Run(() => { return src.[|QueryHint(\"RECOMPILE\")|]; }); r = src;")]
+		[TestCase("var a = new[] { _ = src.[|QueryHint(\"RECOMPILE\")|] }; a[0] = src;")]
 		public async Task QueryHintInATypeCapturingPositionGetsNoRestrictingRewrite(string statements)
 		{
 			var source = $$"""
@@ -3667,13 +3668,13 @@ namespace Tests.Analyzers
 		[TestCase("var r = (_ = t.[|TableHint(\"NOLOCK\")|]).TableName(\"Pa2\");")]
 		[TestCase("ref var y = ref t; t = t.[|TableHint(\"NOLOCK\")|]; var r = y.TableName(\"Pa2\");")]
 		[TestCase("ref var y = ref (t); t = t.[|TableHint(\"NOLOCK\")|]; var r = y.TableName(\"Pa2\");")]
+		[TestCase("var f = t != null; ref var y = ref f ? ref ((t)) : ref (t); t = t.[|TableHint(\"NOLOCK\")|]; var r = y.TableName(\"Pa2\");")]
+		[TestCase("ref var y = ref t!; t = t.[|TableHint(\"NOLOCK\")|]; var r = y.TableName(\"Pa2\");")]
+		[TestCase("ref var y = ref (t!); t = t.[|TableHint(\"NOLOCK\")|]; var r = y.TableName(\"Pa2\");")]
 		[TestCase("F(in t, (t = t.[|TableHint(\"NOLOCK\")|]).Count()); static void F(in ITable<Row> q, int n) { var r = q.TableName(\"Pa2\"); }")]
 		// A `when` clause runs before a `default:` section above it, an exception filter before an inner `finally` above it.
 		[TestCase("switch (1) { default: t = t.TableName(\"Pa2\"); break; case 1 when (t = t.[|TableHint(\"NOLOCK\")|]).ToString() == \"\": break; }")]
 		[TestCase("try { try { throw new System.Exception(); } finally { t = t.TableName(\"Pa2\"); } } catch when ((t = t.[|TableHint(\"NOLOCK\")|]).ToString() != \"\") { }")]
-		[TestCase("var f = t != null; ref var y = ref f ? ref ((t)) : ref (t); t = t.[|TableHint(\"NOLOCK\")|]; var r = y.TableName(\"Pa2\");")]
-		[TestCase("ref var y = ref t!; t = t.[|TableHint(\"NOLOCK\")|]; var r = y.TableName(\"Pa2\");")]
-		[TestCase("ref var y = ref (t!); t = t.[|TableHint(\"NOLOCK\")|]; var r = y.TableName(\"Pa2\");")]
 		[TestCase("System.Func<ITable<Row>, int> f = x => 0; var n = f(t.[|TableHint(\"NOLOCK\")|]);")]
 		[TestCase("System.Func<ITable<Row>> f = () => t.[|TableHint(\"NOLOCK\")|];")]
 		[TestCase("var n = LinqToDB.Data.LegacyMergeExtensions.Merge(t.[|TableHint(\"NOLOCK\")|], t, x => true, \"Pa2\");")]
@@ -3715,6 +3716,9 @@ namespace Tests.Analyzers
 		[TestCase("IEnumerable<Row> q = t.[|TableHint(\"NOLOCK\")|]; var r = ((ITable<Row>)q.Concat(Enumerable.Empty<Row>())).TableName(\"Pa2\");")]
 		[TestCase("var r = ((ITable<Row>)System.Array.Empty<Row>().Concat(t.[|TableHint(\"NOLOCK\")|])).TableName(\"Pa2\");")]
 		[TestCase("ITable<Row> q = t.[|TableHint(\"NOLOCK\")|]; var r = ((ITable<Row>)q.AsEnumerable().Concat([])).TableName(\"Pa2\");")]
+		// A linq2db method called on the value is followed to its result: AddOnPredicate returns the definition that keeps
+		// the source.
+		[TestCase("var d = new MergeDefinition<Row, Row>(t).AddSource(t.[|TableHint(\"NOLOCK\")|]).AddOnPredicate((a, b) => true); var r = ((ITable<Row>)d.QueryableSource!).TableName(\"Pa2\");")]
 		public async Task TableHintFollowedByATableRenameGetsNoRestrictingRewrite(string statements)
 		{
 			var source = $$"""
@@ -3790,17 +3794,23 @@ namespace Tests.Analyzers
 		[TestCase("var q = t.[|TableHint(\"NOLOCK\")|]; System.Console.WriteLine(q.OrderBy(x => x.GetHashCode()));", "var q = t.AsSqlServer().WithNoLock(); System.Console.WriteLine(q.OrderBy(x => x.GetHashCode()));")]
 		[TestCase("var a = new[] { t.[|TableHint(\"NOLOCK\")|].Take(1) };", "var a = new[] { t.AsSqlServer().WithNoLock().Take(1) };")]
 		[TestCase("var a = new[] { t.[|TableHint(\"NOLOCK\")|].Where(x => x != null) };", "var a = new[] { t.AsSqlServer().WithNoLock().Where(x => x != null) };")]
+		[TestCase("System.Func<IQueryable<Row>> f = () => t.[|TableHint(\"NOLOCK\")|].Where(x => x != null);", "System.Func<IQueryable<Row>> f = () => t.AsSqlServer().WithNoLock().Where(x => x != null);")]
+		[TestCase("var q = from x in t.[|TableHint(\"NOLOCK\")|] where x != null select x; F(q); static void F(IQueryable<Row> q) { }", "var q = from x in t.AsSqlServer().WithNoLock() where x != null select x; F(q); static void F(IQueryable<Row> q) { }")]
 		// As a later sequence the table reaches the first one's provider only as its Expression, which never holds it.
 		[TestCase("F(u.Concat(t.[|TableHint(\"NOLOCK\")|])); static void F(IQueryable<Row> q) { }", "F(u.Concat(t.AsSqlServer().WithNoLock())); static void F(IQueryable<Row> q) { }")]
 		[TestCase("var r = from a in u join b in t.[|TableHint(\"NOLOCK\")|] on a equals b select a; F(r); static void F(IQueryable<Row> q) { }", "var r = from a in u join b in t.AsSqlServer().WithNoLock() on a equals b select a; F(r); static void F(IQueryable<Row> q) { }")]
-		[TestCase("System.Func<IQueryable<Row>> f = () => t.[|TableHint(\"NOLOCK\")|].Where(x => x != null);", "System.Func<IQueryable<Row>> f = () => t.AsSqlServer().WithNoLock().Where(x => x != null);")]
-		[TestCase("var q = from x in t.[|TableHint(\"NOLOCK\")|] where x != null select x; F(q); static void F(IQueryable<Row> q) { }", "var q = from x in t.AsSqlServer().WithNoLock() where x != null select x; F(q); static void F(IQueryable<Row> q) { }")]
-		[TestCase("F(t); static T F<T>(ITable<T> t) where T : class { return t.[|TableHint(\"NOLOCK\")|].First(); }", "F(t); static T F<T>(ITable<T> t) where T : class { return t.AsSqlServer().WithNoLock().First(); }")]
 		// An operator that returns an element does not return its sequence, and a linq2db property of a value type or
 		// string read on a result is not the table.
+		[TestCase("F(t); static T F<T>(ITable<T> t) where T : class { return t.[|TableHint(\"NOLOCK\")|].First(); }", "F(t); static T F<T>(ITable<T> t) where T : class { return t.AsSqlServer().WithNoLock().First(); }")]
 		[TestCase("F(t); static T F<T>(ITable<T> t) where T : class { return t.[|TableHint(\"NOLOCK\")|].AsEnumerable().First(); }", "F(t); static T F<T>(ITable<T> t) where T : class { return t.AsSqlServer().WithNoLock().AsEnumerable().First(); }")]
 		[TestCase("var s = t.[|TableHint(\"NOLOCK\")|].ToSqlQuery().Sql;", "var s = t.AsSqlServer().WithNoLock().ToSqlQuery().Sql;")]
 		[TestCase("System.Console.WriteLine(t.[|TableHint(\"NOLOCK\")|].TableName);", "System.Console.WriteLine(t.AsSqlServer().WithNoLock().TableName);")]
+		// A discard has the type of the value, so a local declared with `var` on it keeps the original type.
+		[TestCase("var r = _ = t.[|TableHint(\"NOLOCK\")|]; r = t;", "ITable<Row> r = _ = t.AsSqlServer().WithNoLock(); r = t;")]
+		// A method of an interface or of a linq2db class called on the value, and a linq2db property of a value type read on it.
+		[TestCase("using var e = t.[|TableHint(\"NOLOCK\")|].GetEnumerator(); while (e.MoveNext()) { }", "using var e = t.AsSqlServer().WithNoLock().GetEnumerator(); while (e.MoveNext()) { }")]
+		[TestCase("var d = new MergeDefinition<Row, Row>(u).AddSource(t.[|TableHint(\"NOLOCK\")|]).AddOnPredicate((a, b) => true);", "var d = new MergeDefinition<Row, Row>(u).AddSource(t.AsSqlServer().WithNoLock()).AddOnPredicate((a, b) => true);")]
+		[TestCase("System.Console.WriteLine(t.[|TableHint(\"NOLOCK\")|].TableOptions);", "System.Console.WriteLine(t.AsSqlServer().WithNoLock().TableOptions);")]
 		public async Task TableHelpersThatDoNotGetTheHintedTableKeepTheRewrite(string statements, string fixedStatements)
 		{
 			static string Source(string body)
