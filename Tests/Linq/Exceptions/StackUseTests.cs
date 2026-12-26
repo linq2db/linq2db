@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Linq.Expressions;
@@ -182,9 +183,11 @@ namespace Tests.Exceptions
 		{
 			using var sc  = new ThreadHopsScope(hops);
 
-			var iterations = OperatingSystem.IsLinux()
-				? 300_000
-				: 30_000;
+			var iterations = hops is not 30
+				? RestartedLevels
+				: OperatingSystem.IsLinux()
+					? 300_000
+					: 30_000;
 
 			var mi = MethodHelper.GetMethodInfo(Call);
 			var expr = Expression.Call(mi, Expression.Constant(null, typeof(object)));
@@ -193,17 +196,17 @@ namespace Tests.Exceptions
 
 			if (hops is 0)
 			{
-				Assert.That(() => new TestExpressionVisitor(restart: expr).Visit(expr), Throws.InstanceOf<InsufficientExecutionStackException>().And.InnerException.Null);
+				Assert.That(() => new TestExpressionVisitor(restart: expr, hops: hops).Visit(expr), Throws.InstanceOf<InsufficientExecutionStackException>().And.InnerException.Null);
 			}
 			else if (hops is 1)
 			{
-				Assert.That(() => new TestExpressionVisitor(restart: expr).Visit(expr), Throws.InstanceOf<InsufficientExecutionStackException>()
+				Assert.That(() => new TestExpressionVisitor(restart: expr, hops: hops).Visit(expr), Throws.InstanceOf<InsufficientExecutionStackException>()
 					.And.InnerException.InstanceOf<InsufficientExecutionStackException>()
 					.And.InnerException.InnerException.Null);
 			}
 			else if (hops is 2)
 			{
-				Assert.That(() => new TestExpressionVisitor(restart: expr).Visit(expr), Throws.InstanceOf<InsufficientExecutionStackException>()
+				Assert.That(() => new TestExpressionVisitor(restart: expr, hops: hops).Visit(expr), Throws.InstanceOf<InsufficientExecutionStackException>()
 					.And.InnerException.InstanceOf<InsufficientExecutionStackException>()
 					.And.InnerException.InnerException.InstanceOf<InsufficientExecutionStackException>()
 					.And.InnerException.InnerException.InnerException.Null);
@@ -216,15 +219,15 @@ namespace Tests.Exceptions
 
 		static object? Call(object? param) => param;
 
-		// The cases that must run out of hops walk the tree again from its leaf (restart). How many levels the allowed threads
-		// hold depends on the JIT and on the stacks they get: on Linux a pool thread can inherit the 64 MB stack of a finished
-		// thread, and three threads then hold the whole tree. The walks are limited so that a broken guard fails the test.
-		const int MaxWalks = 10;
+		// The cases that must run out of hops walk a small tree again and again from its leaf (restart), so they do not depend on
+		// how many levels a stack holds. A working guard uses hops + 1 threads at most. When the leaf is reached on one more, the
+		// limit is broken: the walk ends, and the test fails with "no exception thrown".
+		const int RestartedLevels = 100;
 
-		sealed class TestExpressionVisitor(bool throwCustom = false, Expression? restart = null) : ExpressionVisitorBase
+		sealed class TestExpressionVisitor(bool throwCustom = false, Expression? restart = null, int hops = 0) : ExpressionVisitorBase
 		{
+			private readonly HashSet<int> _leafThreads = new();
 			private int _counter;
-			private int _walks = 1;
 
 			[return: NotNullIfNotNull(nameof(node))]
 			public override Expression? Visit(Expression? node)
@@ -238,7 +241,9 @@ namespace Tests.Exceptions
 
 			protected override Expression VisitConstant(ConstantExpression node)
 			{
-				if (restart != null && _walks++ < MaxWalks)
+				_leafThreads.Add(Environment.CurrentManagedThreadId);
+
+				if (restart != null && _leafThreads.Count <= hops + 1)
 					Visit(restart);
 
 				return node;
@@ -251,9 +256,11 @@ namespace Tests.Exceptions
 		{
 			using var sc  = new ThreadHopsScope(hops);
 
-			var iterations = OperatingSystem.IsLinux()
-				? 100_000
-				: 10_000;
+			var iterations = hops is not 30
+				? RestartedLevels
+				: OperatingSystem.IsLinux()
+					? 100_000
+					: 10_000;
 
 			const string name = "fake";
 			var type = new DbDataType(typeof(int));
@@ -263,17 +270,17 @@ namespace Tests.Exceptions
 
 			if (hops is 0)
 			{
-				Assert.That(() => new TestSqlVisitor(restart: expr).Visit(expr), Throws.InstanceOf<InsufficientExecutionStackException>().And.InnerException.Null);
+				Assert.That(() => new TestSqlVisitor(restart: expr, hops: hops).Visit(expr), Throws.InstanceOf<InsufficientExecutionStackException>().And.InnerException.Null);
 			}
 			else if (hops is 1)
 			{
-				Assert.That(() => new TestSqlVisitor(restart: expr).Visit(expr), Throws.InstanceOf<InsufficientExecutionStackException>()
+				Assert.That(() => new TestSqlVisitor(restart: expr, hops: hops).Visit(expr), Throws.InstanceOf<InsufficientExecutionStackException>()
 					.And.InnerException.InstanceOf<InsufficientExecutionStackException>()
 					.And.InnerException.InnerException.Null);
 			}
 			else if (hops is 2)
 			{
-				Assert.That(() => new TestSqlVisitor(restart: expr).Visit(expr), Throws.InstanceOf<InsufficientExecutionStackException>()
+				Assert.That(() => new TestSqlVisitor(restart: expr, hops: hops).Visit(expr), Throws.InstanceOf<InsufficientExecutionStackException>()
 					.And.InnerException.InstanceOf<InsufficientExecutionStackException>()
 					.And.InnerException.InnerException.InstanceOf<InsufficientExecutionStackException>()
 					.And.InnerException.InnerException.InnerException.Null);
@@ -284,13 +291,15 @@ namespace Tests.Exceptions
 			}
 		}
 
-		sealed class TestSqlVisitor(IQueryElement? restart = null) : QueryElementVisitor(VisitMode.ReadOnly)
+		sealed class TestSqlVisitor(IQueryElement? restart = null, int hops = 0) : QueryElementVisitor(VisitMode.ReadOnly)
 		{
-			private int _walks = 1;
+			private readonly HashSet<int> _leafThreads = new();
 
 			protected override IQueryElement VisitSqlValue(SqlValue element)
 			{
-				if (restart != null && _walks++ < MaxWalks)
+				_leafThreads.Add(Environment.CurrentManagedThreadId);
+
+				if (restart != null && _leafThreads.Count <= hops + 1)
 					Visit(restart);
 
 				return element;
