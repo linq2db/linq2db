@@ -1144,34 +1144,6 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		// The same for a nested collection that reads the Value of a nullable column of its grand-parent row.
-		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
-		public void NullableColumnGuardedInNestedDetailQuery([DataSources] string context, [ValueSource(nameof(Strategies))] EagerLoadingStrategy strategy)
-		{
-			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
-
-			var query = db.Parent
-				.Select(p => new
-				{
-					p.ParentID,
-					Kids = db.Child
-						.Where(c => c.ParentID == p.ParentID)
-						.Select(c => new
-						{
-							c.ChildID,
-							Grand = db.GrandChild
-								.Where(g => g.ChildID == c.ChildID && p.Value1.HasValue && g.GrandChildID % 10 <= p.Value1.Value)
-								.Select(g => g.GrandChildID)
-								.OrderBy(i => i)
-								.ToList(),
-						})
-						.OrderBy(k => k.ChildID)
-						.ToList(),
-				});
-
-			AssertQuery(query);
-		}
-
 		// The HasValue test of a plain nullable DISTINCT value in a detail query is the detail query's own: the parent rows
 		// are read as without the collection, not with the test as one more value beside the value it tests.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]

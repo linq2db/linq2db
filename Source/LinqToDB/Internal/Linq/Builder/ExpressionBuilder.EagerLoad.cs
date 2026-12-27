@@ -29,12 +29,6 @@ namespace LinqToDB.Internal.Linq.Builder
 
 				if (e.NodeType == ExpressionType.MemberAccess)
 				{
-					// The Value of a nullable member is that member: the dependency is the nullable value, and the Value
-					// stays with the detail query that reads it. A key is read for every parent row, while a HasValue
-					// test beside the Value holds only for the detail query's own rows.
-					if (((MemberExpression)e).Member.IsNullableValueMember())
-						return true;
-
 					var current = e;
 					do
 					{

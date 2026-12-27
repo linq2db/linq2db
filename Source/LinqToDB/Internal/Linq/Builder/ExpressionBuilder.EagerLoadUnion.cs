@@ -384,6 +384,20 @@ namespace LinqToDB.Internal.Linq.Builder
 						var nestedDeps = new HashSet<Expression>(ExpressionEqualityComparer.Instance);
 						CollectDependencies(curCtx, nestedExpandedSeq, nestedDeps);
 
+						// A nullable value the root keys by is read here through its key field, and its Value stays with
+						// the reader, as at the root. The Value of the key field is the field itself: keyed by the Value,
+						// the nested branch would have a key of another type than the branches it is unioned with.
+						foreach (var dependency in nestedDeps.ToList())
+						{
+							if (dependency is MemberExpression { Expression: MemberExpression keyField } value
+								&& value.Member.IsNullableValueMember()
+								&& Array.Exists(keyVirtualFields, k => k.Member == keyField.Member))
+							{
+								nestedDeps.Remove(dependency);
+								nestedDeps.Add(keyField);
+							}
+						}
+
 						if (nestedDeps.Count == 0)
 						{
 							state.FallbackReason = EagerLoadFallbackReason.NestedCorrelationNotFound;
