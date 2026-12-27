@@ -1,6 +1,7 @@
 ﻿using System.Collections.Generic;
 using System.Linq;
 
+using LinqToDB.DataProvider.Oracle;
 using LinqToDB.Internal.SqlProvider;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Mapping;
@@ -40,7 +41,7 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 			statement = ReplaceTakeSkipWithRowNum(statement, mappingSchema);
 
 			// last: an earlier step can put a subquery into a join's condition
-			return OracleOuterJoinSubqueries.MoveOutOfConditions(statement);
+			return OracleOuterJoinSubqueries.MoveOutOfConditions(statement, OracleVersion.v11);
 		}
 
 		public override bool IsParameterDependedElement(NullabilityContext nullability, IQueryElement element, DataOptions dataOptions, MappingSchema mappingSchema)

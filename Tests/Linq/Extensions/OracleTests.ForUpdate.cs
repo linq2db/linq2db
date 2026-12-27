@@ -383,6 +383,107 @@ namespace Tests.Extensions
 			sql.ShouldContain($"FOR UPDATE OF {leftAlias}.\"LockId\"");
 		}
 
+		// A subquery compared in an outer join moves to a derived table, and Oracle does not lock a table through that one.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		[ThrowsForProvider("Oracle.ManagedDataAccess.Client.OracleException", ProviderName.Oracle11Managed, ErrorMessage = "ORA-01799")]
+		public void LockedTableStaysOutOfDerivedTable([IncludeDataSources(true, TestProvName.AllOracle)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from c in db.Child
+					.LeftJoin(c => c.ChildID == db.Child
+						.Where(x => x.ParentID == p.ParentID)
+						.Max(x => (int?)x.ChildID))
+				select new { p, c };
+
+			// OF keeps the joined table unlocked, so Oracle 12 and later accept the subquery in the condition
+			var lockedParent = query
+				.AsOracle()
+				.ForUpdateHint(r => r.p.ParentID);
+
+			lockedParent
+				.ToSqlQuery()
+				.Sql
+				.ShouldNotContain("NO_MERGE");
+
+			// without OF the lock covers both tables, which Oracle refuses with and without the derived table
+			query
+				.AsOracle()
+				.ForUpdateHint()
+				.ToSqlQuery()
+				.Sql
+				.ShouldNotContain("NO_MERGE");
+
+			// this subquery reads the joined table, so that one would move
+			var readsJoined =
+				from p in db.Parent
+				from c in db.Child
+					.LeftJoin(c => c.ParentID == db.GrandChild
+						.Where(x => x.ChildID == c.ChildID)
+						.Max(x => x.ParentID))
+				select new { p, c };
+
+			readsJoined
+				.AsOracle()
+				.ForUpdateHint(r => r.c.ChildID)
+				.ToSqlQuery()
+				.Sql
+				.ShouldNotContain("NO_MERGE");
+
+			// AssertQuery cannot evaluate a provider hint on the client
+			AreEqual(
+				Parent
+					.Select(p => new
+					{
+						p.ParentID,
+						ChildID = Child
+							.Where(x => x.ParentID == p.ParentID)
+							.Max(x => (int?)x.ChildID),
+					}),
+				lockedParent
+					.ToList()
+					.Select(r => new { r.p.ParentID, r.c?.ChildID }));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
+		public void LockedTableIsJoinedToDerivedTable([IncludeDataSources(true, TestProvName.AllOracle)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				from c in db.Child
+					.LeftJoin(c => c.ChildID == db.Child
+						.Where(x => x.ParentID == p.ParentID)
+						.Max(x => (int?)x.ChildID))
+				select new { p, c };
+
+			var lockedChild = query
+				.AsOracle()
+				.ForUpdateHint(r => r.c.ChildID);
+
+			lockedChild
+				.ToSqlQuery()
+				.Sql
+				.ShouldContain("NO_MERGE");
+
+			// AssertQuery cannot evaluate a provider hint on the client
+			AreEqual(
+				Parent
+					.Select(p => new
+					{
+						p.ParentID,
+						ChildID = Child
+							.Where(x => x.ParentID == p.ParentID)
+							.Max(x => (int?)x.ChildID),
+					}),
+				lockedChild
+					.ToList()
+					.Select(r => new { r.p.ParentID, r.c?.ChildID }));
+		}
+
 		// UPDATE and DELETE lock the rows they change and cannot carry a SELECT locking suffix.
 		[Test]
 		public void DmlOverLockedSource([IncludeDataSources(TestProvName.AllOracle)] string context,

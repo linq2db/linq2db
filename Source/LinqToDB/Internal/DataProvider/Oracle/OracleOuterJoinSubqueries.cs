@@ -1,4 +1,5 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
 using System.Linq;
 
 using LinqToDB.DataProvider.Oracle;
@@ -12,24 +13,32 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 	/// <summary>
 	/// Oracle refuses an outer join that compares a column of its nullable side with a scalar subquery (ORA-01799), or
 	/// returns wrong rows for it. Such a subquery becomes a column of a derived table over the side it reads.
+	/// Oracle 12 and later accept it when the join belongs to the SELECT statement itself and is the only one, and read a
+	/// few rows faster without the derived table, so the subquery stays there.
 	/// </summary>
 	static class OracleOuterJoinSubqueries
 	{
-		public static SqlStatement MoveOutOfConditions(SqlStatement statement)
+		public static SqlStatement MoveOutOfConditions(SqlStatement statement, OracleVersion version)
 		{
-			var queries = new List<(SelectQuery query, bool inCrossApply, CteClause? cte)>();
+			var locked = OracleForUpdateHelper.GetLockedSources(statement);
 
-			CollectQueries(statement, false, null, queries);
+			if (version >= OracleVersion.v12 && locked.Count == 0 && HasOnlyOneJoin(statement))
+				return statement;
+
+			var queries = new List<(SelectQuery query, bool keepOuterReaders, CteClause? cte)>();
+
+			// Oracle 11 does not see an outer row from inside a derived table
+			CollectQueries(statement, version < OracleVersion.v12, null, queries);
 
 			var derived = new HashSet<ISqlTableSource>();
 
 			// inner queries first: an outer one puts a copy of the subquery into its derived table
 			for (var i = queries.Count - 1; i >= 0; i--)
 			{
-				var (query, inCrossApply, cte) = queries[i];
+				var (query, keepOuterReaders, cte) = queries[i];
 
 				foreach (var table in query.From.Tables)
-					MoveOutOfConditions(table, inCrossApply, cte, derived);
+					MoveOutOfConditions(table, keepOuterReaders, cte, locked, derived);
 			}
 
 			return derived.Count == 0
@@ -37,11 +46,31 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 				: (SqlStatement)new SqlQueryColumnNestingCorrector().CorrectColumnNesting(statement);
 		}
 
-		static void CollectQueries(IQueryElement element, bool inCrossApply, CteClause? cte, List<(SelectQuery query, bool inCrossApply, CteClause? cte)> queries)
+		// In a nested query, or with a CTE or another join in the statement, the server can refuse the subquery, fail or
+		// return wrong rows.
+		static bool HasOnlyOneJoin(SqlStatement statement)
+		{
+			return statement is SqlSelectStatement { With: null, SelectQuery.From.Tables: [{ Joins: [var join] }] }
+				&& statement.Find(join, static (join, e) => e is SqlJoinedTable ? e != join : CanActAsJoin(e)) == null;
+		}
+
+		// SQL text can hide an APPLY, and the server refuses the subquery next to a table function as well
+		static bool CanActAsJoin(IQueryElement element) => element switch
+		{
+			SqlRawSqlTable           => true,
+			SqlTable      table      => table.SqlTableType != SqlTableType.Table,
+			SqlExpression expression => HasSelect(expression.Expr),
+			SqlFragment   fragment   => HasSelect(fragment.Expr),
+			_                        => false,
+		};
+
+		static bool HasSelect(string text) => text.Contains("SELECT", StringComparison.OrdinalIgnoreCase);
+
+		static void CollectQueries(IQueryElement element, bool keepOuterReaders, CteClause? cte, List<(SelectQuery query, bool keepOuterReaders, CteClause? cte)> queries)
 		{
 			element.VisitParentFirst(e =>
 			{
-				if (!inCrossApply && e is SqlJoinedTable { JoinType: JoinType.CrossApply } apply)
+				if (!keepOuterReaders && e is SqlJoinedTable { JoinType: JoinType.CrossApply } apply)
 				{
 					CollectQueries(apply.Table, true, cte, queries);
 					return false;
@@ -49,24 +78,24 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 
 				if (e is CteClause { Body: { } body } clause)
 				{
-					CollectQueries(body, inCrossApply, clause, queries);
+					CollectQueries(body, keepOuterReaders, clause, queries);
 					return false;
 				}
 
 				if (e is SelectQuery query)
-					queries.Add((query, inCrossApply, cte));
+					queries.Add((query, keepOuterReaders, cte));
 
 				return true;
 			});
 		}
 
-		static void MoveOutOfConditions(SqlTableSource table, bool inCrossApply, CteClause? cte, HashSet<ISqlTableSource> derived)
+		static void MoveOutOfConditions(SqlTableSource table, bool keepOuterReaders, CteClause? cte, List<ISqlTableSource> locked, HashSet<ISqlTableSource> derived)
 		{
 			for (var i = 0; i < table.Joins.Count; i++)
 			{
 				var join = table.Joins[i];
 
-				MoveOutOfConditions(join.Table, inCrossApply, cte, derived);
+				MoveOutOfConditions(join.Table, keepOuterReaders, cte, locked, derived);
 
 				if (join.JoinType is not (JoinType.Left or JoinType.Right or JoinType.Full))
 					continue;
@@ -78,7 +107,7 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 				{
 					// for a derived column that reads an outer row, the server drops the connection in a CROSS APPLY
 					// and returns wrong rows under a FULL JOIN
-					if ((inCrossApply || join.JoinType == JoinType.Full)
+					if ((keepOuterReaders || join.JoinType == JoinType.Full)
 						&& QueryHelper.IsDependsOnOuterSources(subQuery, currentSources: QueryHelper.EnumerateAccessibleSources(table).ToList()))
 					{
 						continue;
@@ -106,7 +135,7 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 						{
 							var left = new SqlTableSource(table.Source, table.RawAlias, table.Joins.GetRange(0, count).ToArray());
 
-							if (IsRecursive(left))
+							if (!CanBeDerived(left))
 								continue;
 
 							target = CreateDerivedTable(left);
@@ -118,7 +147,7 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 						}
 					}
 					else if (!QueryHelper.IsDependsOnSource(subQuery, new SqlTableSource(table.Source, null, table.Joins.GetRange(0, i).ToArray()))
-						&& !IsRecursive(join.Table))
+						&& CanBeDerived(join.Table))
 					{
 						target     = CreateDerivedTable(join.Table);
 						join.Table = new SqlTableSource(target, join.Table.RawAlias);
@@ -139,9 +168,10 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 					join.Condition = join.Condition.Convert(moved, static (v, e) => v.Context.TryGetValue(e, out var column) ? column : e);
 			}
 
-			// a recursive member has to name its own CTE directly in its FROM
-			bool IsRecursive(SqlTableSource source) => cte != null
-				&& QueryHelper.EnumerateAccessibleSources(source).Any(s => s is SqlCteTable t && t.Cte == cte);
+			// a recursive member has to name its own CTE directly in its FROM,
+			// and Oracle does not lock a table through this derived table
+			bool CanBeDerived(SqlTableSource source) => !QueryHelper.EnumerateAccessibleSources(source)
+				.Any(s => locked.Contains(s) || (cte != null && s is SqlCteTable t && t.Cte == cte));
 		}
 
 		static SelectQuery CreateDerivedTable(SqlTableSource table)

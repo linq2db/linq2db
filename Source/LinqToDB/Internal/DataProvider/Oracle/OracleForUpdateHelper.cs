@@ -163,12 +163,40 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 		{
 			for (var i = 0; i < count; i++)
 			{
-				var column = hint.Arguments[string.Create(CultureInfo.InvariantCulture, $"columns.{i}")];
-				if (!ReferenceEquals(QueryHelper.GetUnderlyingField(QueryHelper.UnwrapNullablity(column))?.Table, target))
+				if (!ReferenceEquals(GetColumnTable(hint, i), target))
 					return false;
 			}
 
 			return true;
+		}
+
+		static ISqlTableSource? GetColumnTable(SqlQueryExtension hint, int index)
+		{
+			var column = hint.Arguments[string.Create(CultureInfo.InvariantCulture, $"columns.{index}")];
+			return QueryHelper.GetUnderlyingField(QueryHelper.UnwrapNullablity(column))?.Table;
+		}
+
+		/// <summary>
+		/// Returns the sources that the lock of the outermost SELECT covers: the tables named by OF, or all of them.
+		/// </summary>
+		internal static List<ISqlTableSource> GetLockedSources(SqlStatement statement)
+		{
+			if (statement is not SqlSelectStatement { SelectQuery: { SqlQueryExtensions: { Count: > 0 } extensions } query }
+				|| FindLockHint(extensions, out _) is not { } hint)
+				return [];
+
+			if (hint.Arguments.TryGetValue("columns.Count", out var columns) && columns is SqlValue { Value: int count and > 0 })
+			{
+				var tables = Enumerable.Range(0, count)
+					.Select(i => GetColumnTable(hint, i))
+					.OfType<ISqlTableSource>()
+					.ToList();
+
+				if (tables.Count == count)
+					return tables;
+			}
+
+			return QueryHelper.EnumerateAccessibleSources(query).ToList();
 		}
 
 		/// <summary>
