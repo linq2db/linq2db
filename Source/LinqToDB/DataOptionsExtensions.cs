@@ -201,7 +201,7 @@ namespace LinqToDB
 		/// Default value: <see langword="true"/>.
 		/// </summary>
 		/// <remarks>
-		/// <a href="https://github.com/linq2db/inq2db/issues/365">More details</a>.
+		/// <a href="https://github.com/linq2db/linq2db/issues/365">More details</a>.
 		/// </remarks>
 		[Pure]
 		public static LinqOptions WithGuardGrouping(this LinqOptions options, bool guardGrouping)
