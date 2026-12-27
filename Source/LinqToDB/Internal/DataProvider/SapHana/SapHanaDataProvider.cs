@@ -45,6 +45,10 @@ namespace LinqToDB.Internal.DataProvider.SapHana
 			SqlProviderFlags.IsApplyJoinSupported              = true;
 			SqlProviderFlags.IsCrossApplyJoinSupportsCondition = true;
 			SqlProviderFlags.IsOuterApplyJoinSupportsCondition = true;
+
+			// "feature not supported: correlated projection in LATERAL"
+			SqlProviderFlags.IsCorrelatedProjectionInApplySupported = false;
+
 			SqlProviderFlags.IsCommonTableExpressionsSupported = true;
 			SqlProviderFlags.IsNullsOrderingSupported          = true;
 			SqlProviderFlags.DefaultNullsOrdering              = NullsDefaultOrdering.Smallest; // SAP HANA sorts NULL as the smallest value
@@ -81,6 +85,11 @@ namespace LinqToDB.Internal.DataProvider.SapHana
 		protected override IMemberTranslator CreateMemberTranslator()
 		{
 			return new SapHanaMemberTranslator();
+		}
+
+		protected override IDmlService CreateDmlService()
+		{
+			return new SapHanaDmlService();
 		}
 
 		public override ISchemaProvider GetSchemaProvider()

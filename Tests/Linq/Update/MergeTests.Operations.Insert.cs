@@ -674,16 +674,14 @@ namespace Tests.xUpdate
 
 			var table = GetTarget(db);
 
-			var exception = Assert.Catch(
+			Assert.That(
 					() => table
 						.Merge()
 						.Using(table.Select(_ => new TestMapping1() { Id = _.Id, Field1 = _.Field1 }))
 						.OnTargetKey()
 						.InsertWhenNotMatched()
-						.Merge())!;
-
-			Assert.That(exception, Is.InstanceOf<LinqToDBException>());
-			Assert.That(exception.Message, Does.EndWith("'source.Field2' could not be converted to SQL."));
+						.Merge(),
+					Throws.InstanceOf<LinqToDBException>().With.Message.EndsWith("'source.Field2' could not be converted to SQL."));
 		}
 
 		[Test]
@@ -694,7 +692,7 @@ namespace Tests.xUpdate
 
 			var table = GetTarget(db);
 
-			var exception = Assert.Catch(
+			Assert.That(
 					() => table
 						.Merge()
 						.Using(table.Select(_ => new TestMapping1() { Id = _.Id }))
@@ -704,11 +702,8 @@ namespace Tests.xUpdate
 							Id     = s.Id,
 							Field1 = s.Field3
 						})
-						.Merge())!;
-
-			Assert.That(exception, Is.InstanceOf<LinqToDBException>());
-
-			Assert.That(exception.Message, Does.EndWith("s.Field3' could not be converted to SQL."));
+						.Merge(),
+					Throws.InstanceOf<LinqToDBException>().With.Message.EndsWith("s.Field3' could not be converted to SQL."));
 		}
 		#endregion
 
@@ -1083,7 +1078,7 @@ namespace Tests.xUpdate
 
 			var table = GetTarget(db);
 
-			var exception = Assert.Catch(
+			Assert.That(
 					() => table
 						.Merge()
 						.Using(GetSource1(db).Select(_ => new TestMapping1() { Id = _.Id, Field1 = _.Field1 }))
@@ -1098,10 +1093,8 @@ namespace Tests.xUpdate
 							Field4 = 999,
 							Field5 = 888
 						})
-					.Merge())!;
-
-			Assert.That(exception, Is.InstanceOf<LinqToDBException>());
-			Assert.That(exception.Message, Does.EndWith(".Field2' could not be converted to SQL."));
+					.Merge(),
+					Throws.InstanceOf<LinqToDBException>().With.Message.EndsWith(".Field2' could not be converted to SQL."));
 		}
 		#endregion
 
@@ -1670,7 +1663,7 @@ namespace Tests.xUpdate
 					})
 					.Merge();
 
-				// sort on client, see SortedMergeResultsIssue test for details
+				// sort on client, see MergeInsertFromSortedCrossJoinSource test for details
 				var result = db.GetTable<CrossJoinResult>().AsEnumerable().OrderBy(_ => _.Id).ThenBy(_ => _.RightId).ToList();
 
 				AssertRowCount(4, rows, context);
@@ -1710,7 +1703,7 @@ namespace Tests.xUpdate
 			ErrorMessage = "Assert.That(expected, Is.LessThanOrEqualTo(actual))",
 			Details = "no-issue: Sybase never reaches the ordering assertion - it reports 2 affected rows for the 4-row insert, and AssertRowCount's Sybase branch only tolerates over-reporting. Nothing on the tracker covers it.")]
 		[Test]
-		public void SortedMergeResultsIssue([MergeDataContextSource(false)] string context)
+		public void MergeInsertFromSortedCrossJoinSource([MergeDataContextSource(false)] string context)
 		{
 			using (var db = GetDataConnection(context))
 			using (db.BeginTransaction())

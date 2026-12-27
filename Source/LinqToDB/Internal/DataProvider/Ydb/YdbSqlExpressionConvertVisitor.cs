@@ -1,5 +1,6 @@
 ﻿using System;
 
+using LinqToDB.DataProvider.Ydb;
 using LinqToDB.Internal.DataProvider.Translation;
 using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.SqlProvider;
@@ -84,19 +85,126 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 		}
 
 		/// <summary>
+		/// A zoned value cannot be materialised, so a value converted to a zone cannot be produced. Reading the wall
+		/// clock in a zone and attaching a zone to a wall clock can, through <c>DateTime::Split</c>.
+		/// </summary>
+		public override bool CanLowerTimeZoneConversion(SqlTimeZoneConversionKind kind)
+			=> kind != SqlTimeZoneConversionKind.ConvertZone;
+
+		/// <remarks>
+		/// The wall clock a zoned value shows is relabelled as GMT before it is made a timestamp again, and an
+		/// attached value has its zone removed, which leaves the instant in UTC: nothing zoned reaches a reader.
+		/// A zone name is taken as a <c>String</c> only - a <c>Utf8</c> one, which a string is written and bound
+		/// as, fails with <c>Failed to convert type: Utf8 to Uint16</c> - so it is cast. A wide value splits into a
+		/// 64-bit time structure, which only the 64-bit constructors take, and stays wide. Each result is optional in
+		/// YQL, as a shifted value is, so it is cast to its own type for the reason
+		/// <see cref="LowerTemporalArithmetic"/> gives.
+		/// </remarks>
+		protected override ISqlExpression? LowerTimeZoneConversion(SqlTimeZoneConversionExpression element)
+		{
+			var wide   = IsWide(element.Value);
+			var suffix = wide ? "64" : "";
+			var type   = wide ? element.Type.WithDataType(DataType.Timestamp64) : element.Type;
+
+			var lowered = element.Kind switch
+			{
+				SqlTimeZoneConversionKind.ToWallTime => ZoneConversion(type, Precedence.Primary, $"DateTime::MakeTimestamp{suffix}(DateTime::Update(DateTime::Split(AddTimezone({{0}}, CAST({{1}} AS String))), \"GMT\" AS Timezone))", element.Value, element.Zone),
+
+				// An offset computed as an interval is taken off the wall clock, which leaves the instant.
+				SqlTimeZoneConversionKind.AttachZone when element.Zone.SystemType == typeof(TimeSpan) || element.Zone.SystemType == typeof(TimeSpan?)
+					=> ZoneConversion(type, Precedence.Subtraction, "{0} - {1}", element.Value, element.Zone),
+
+				SqlTimeZoneConversionKind.AttachZone => ZoneConversion(type, Precedence.Primary, $"RemoveTimezone(DateTime::MakeTzTimestamp{suffix}(DateTime::Update(DateTime::Split({{0}}), CAST({{1}} AS String) AS Timezone)))", element.Value, element.Zone),
+				_                                    => null,
+			};
+
+			return lowered == null ? null : Factory.Cast(lowered, type, true);
+		}
+
+		/// <summary>
+		/// Reads a component in a zone straight off the zoned value.
+		/// </summary>
+		/// <remarks>
+		/// Made a timestamp first, a wall clock before 1970-01-01, the start of a <c>Timestamp</c>, would be empty. Not
+		/// the day of the year, which YDB counts wrong there. <c>AddTimezone</c> answers NULL for an unknown zone, so over
+		/// a value that cannot be NULL it is unwrapped, which fails the query instead.
+		/// </remarks>
+		protected internal override IQueryElement VisitSqlFunction(SqlFunction element)
+		{
+			if (element is
+				{
+					Name: "DateTime::GetYear" or "DateTime::GetMonth" or "DateTime::GetDayOfMonth" or "DateTime::GetWeekOfYearIso8601" or "DateTime::GetDayOfWeek"
+						or "DateTime::GetHour" or "DateTime::GetMinute" or "DateTime::GetSecond" or "DateTime::GetMillisecondOfSecond",
+					Parameters: [var wallClock],
+				}
+				&& QueryHelper.UnwrapNullablity(wallClock) is SqlTimeZoneConversionExpression { Kind: SqlTimeZoneConversionKind.ToWallTime } conversion)
+			{
+				var canBeNull = conversion.Value.CanBeNullable(NullabilityContext)
+					|| (QueryHelper.UnwrapNullablity(conversion.Zone) is not (SqlValue or SqlParameter) && conversion.Zone.CanBeNullable(NullabilityContext));
+
+				var zoned = canBeNull
+					? "AddTimezone({0}, CAST({1} AS String))"
+					: "Unwrap(AddTimezone({0}, CAST({1} AS String)))";
+
+				var component = new SqlFunction(
+					element.Type,
+					element.Name,
+					element.Flags,
+					element.NullabilityType,
+					element.CanBeNullNullable,
+					ZoneConversion(conversion.Type, Precedence.Primary, zoned, conversion.Value, conversion.Zone));
+
+				return Visit(Optimize(NotifyReplaced(component, element)));
+			}
+
+			return base.VisitSqlFunction(element);
+		}
+
+		/// <summary>
 		/// Whether a shifted value is one of the 64-bit date types.
 		/// </summary>
 		/// <remarks>
-		/// A shift is lowered before its operand, so in a chain the operand may still be a shift node, typed by the
-		/// CLR mapping alone. Its wideness is that of the value it shifts in turn: the inner shift lowers to a
-		/// <c>Timestamp64</c> for a wide value, which a cast to <c>Timestamp</c> here would not hold.
+		/// A shift or a time zone conversion is lowered before its operand, so the operand may still be such a node,
+		/// typed by the CLR mapping alone - as are the interval the member translator adds to a date and the date it
+		/// rebuilds from a split one. Its wideness is that of the value it shifts, converts or rebuilds in turn: the
+		/// inner node lowers to a <c>Timestamp64</c> for a wide value, which a cast to <c>Timestamp</c> or a narrow
+		/// constructor here would not take.
 		/// </remarks>
 		bool IsWide(ISqlExpression temporal)
 		{
-			if (QueryHelper.UnwrapNullablity(temporal) is SqlTemporalArithmeticExpression inner)
+			var unwrapped = QueryHelper.UnwrapNullablity(temporal);
+
+			if (unwrapped is SqlTemporalArithmeticExpression inner)
 				return IsWide(inner.Temporal);
 
+			if (unwrapped is SqlTimeZoneConversionExpression conversion)
+				return IsWide(conversion.Value);
+
+			if (unwrapped is SqlBinaryExpression { Operation: "+" or "-" } binary)
+				return IsWide(binary.Expr1) || IsWide(binary.Expr2);
+
+			if (unwrapped is SqlColumn column)
+				return IsWide(column.Expression);
+
+			if (SplitValue(unwrapped) is { } split)
+				return IsWide(split);
+
 			return IsWideDateType(Factory.GetDbDataType(temporal));
+		}
+
+		/// <summary>
+		/// The value whose <c>DateTime::Split</c> the expression truncates, shifts or rebuilds, the way the member
+		/// translator spells <c>.Date</c> and a calendar shift.
+		/// </summary>
+		static ISqlExpression? SplitValue(ISqlExpression expression)
+		{
+			return expression switch
+			{
+				SqlFunction { Name: "DateTime::Split" } split => split.Parameters[0],
+				SqlFunction { Name: "DateTime::MakeTimestamp" or "DateTime::StartOfDay" or "DateTime::ShiftMonths" or "DateTime::ShiftYears" } function
+					=> SplitValue(function.Parameters[0]),
+				_ => null,
+			};
 		}
 
 		/// <summary>
@@ -230,16 +338,16 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 		}
 
 		// Cast a Decimal operand to Double when the other operand is floating-point, so YQL accepts the
-		// mixed-type arithmetic. (Decimal/Decimal and floating/floating pairs are left untouched.)
+		// mixed-type arithmetic. (Floating/floating pairs, and Decimal/Decimal pairs with a decimal result, are left untouched.)
 		SqlBinaryExpression AlignFloatingDecimal(SqlBinaryExpression element)
 		{
 			var t1 = QueryHelper.GetDbDataType(element.Expr1, MappingSchema);
 			var t2 = QueryHelper.GetDbDataType(element.Expr2, MappingSchema);
 
-			static bool IsFloating(DbDataType t) => t.DataType is DataType.Double or DataType.Single
-				|| t.SystemType.UnwrappedNullableType == typeof(double) || t.SystemType.UnwrappedNullableType == typeof(float);
-			static bool IsDecimal(DbDataType t) => t.DataType == DataType.Decimal
-				|| t.SystemType.UnwrappedNullableType == typeof(decimal);
+			// by storage, not CLR type: a decimal stored as Double counted as both would have its cast to Double folded away
+			// and re-enter here forever, and a double stored as Decimal counted as floating would never be cast
+			static bool IsFloating(DbDataType t) => t.DataType is DataType.Double or DataType.Single;
+			static bool IsDecimal (DbDataType t) => YdbMappingSchema.IsDecimalStorage(t);
 
 			var doubleType = MappingSchema.GetDbDataType(typeof(double));
 
@@ -249,7 +357,27 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 			if (IsDecimal(t1) && IsFloating(t2))
 				return new SqlBinaryExpression(element.SystemType, new SqlCastExpression(element.Expr1, doubleType, null), element.Operation, element.Expr2, element.Precedence);
 
+			// a double stored as Decimal beside another Decimal operand (a column, or a literal typed by one): the C# expression
+			// computes in Double, while YQL Decimal arithmetic keeps the operands' scale and refuses differing Decimal types
+			if (IsDecimal(t1) && IsDecimal(t2) && element.SystemType.UnwrappedNullableType is var type && (type == typeof(double) || type == typeof(float)))
+				return new SqlBinaryExpression(element.SystemType, new SqlCastExpression(element.Expr1, doubleType, null), element.Operation, new SqlCastExpression(element.Expr2, doubleType, null), element.Precedence);
+
 			return element;
+		}
+
+		// The mapping schema writes a date narrow, from 1970-01-01, as whatever type it is mapped to except the wide Date32 and,
+		// for a DateTime or DateTimeOffset only, Datetime64 and Timestamp64, which hold 0001-01-01.
+		public override ISqlExpression ConvertDefaultValue(SqlDefaultValueExpression expression)
+		{
+			var wide    = expression.Type.DataType is DataType.Date32
+				|| expression.Value is DateTime or DateTimeOffset && expression.Type.DataType is DataType.DateTime64 or DataType.Timestamp64;
+			var lowered = (wide ? null : RaiseDefaultDate(expression, new DateTime(1970, 1, 1)))
+				?? base.ConvertDefaultValue(expression);
+
+			// DateTz writes a DateTimeOffset through LocalDateTime, which moves with the time zone.
+			return lowered is SqlValue { Value: DateTimeOffset dateTimeOffset } && expression.Type.DataType == DataType.DateTz
+				? new SqlValue(expression.Type.WithSystemType(typeof(DateTime)), dateTimeOffset.DateTime)
+				: lowered;
 		}
 
 		public override ISqlExpression ConvertSqlFunction(SqlFunction func)
@@ -268,6 +396,10 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 					return (ISqlExpression)Visit(Optimize(new SqlCastExpression(applied, argType, null)));
 				}
 			}
+
+			// A 64-bit value splits into a 64-bit time structure, which only the 64-bit constructor takes.
+			if (func is { Name: "DateTime::MakeTimestamp" } && SplitValue(func) is { } split && IsWide(split))
+				return new SqlFunction(new DbDataType(func.Type.SystemType, DataType.Timestamp64), "DateTime::MakeTimestamp64", func.Flags, func.NullabilityType, func.CanBeNullNullable, func.Parameters);
 
 			return func.Name switch
 			{
@@ -354,8 +486,9 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 				var fromType = QueryHelper.GetDbDataType(cast.Expression, MappingSchema);
 				var fromSys  = fromType.SystemType.UnwrappedNullableType;
 
-				if (fromType.DataType is DataType.Double or DataType.Single
+				if ((fromType.DataType is DataType.Double or DataType.Single
 					|| fromSys == typeof(double) || fromSys == typeof(float))
+					&& !YdbMappingSchema.IsDecimalStorage(fromType))
 				{
 					var stringType = MappingSchema.GetDbDataType(typeof(string)).WithDataType(DataType.NVarChar);
 					var viaString  = new SqlCastExpression(cast.Expression, stringType, null);
@@ -364,22 +497,63 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 				}
 			}
 
-			// YQL CAST(<Decimal> AS <integer>) rounds, but C# (int)decimal truncates toward zero.
-			// CAST(<Double> AS <integer>) truncates, so route Decimal->integer casts through Double.
+			// YQL CAST(<Decimal> AS <integer>) rounds half-to-even, but C# (int)decimal truncates toward zero.
+			// The value is truncated in Decimal first: a Double holds every integer only up to 2^53. A Decimal with
+			// no integer digits truncates to 0, which Double gets exactly, and without parametrized Decimal types
+			// the Decimal casts below cannot be expressed, so both keep the Double route.
 			if (cast.ToType.SystemType.UnwrappedNullableType.IsIntegerType)
 			{
 				var fromType = QueryHelper.GetDbDataType(cast.Expression, MappingSchema);
 
-				if (fromType.DataType == DataType.Decimal || fromType.SystemType.UnwrappedNullableType == typeof(decimal))
+				if (YdbMappingSchema.IsDecimalStorage(fromType))
 				{
-					var doubleType = MappingSchema.GetDbDataType(typeof(double));
-					var viaDouble  = new SqlCastExpression(cast.Expression, doubleType, null);
+					var scale     = fromType.Scale     ?? YdbMappingSchema.DEFAULT_DECIMAL_SCALE;
+					var precision = fromType.Precision ?? YdbMappingSchema.DEFAULT_DECIMAL_PRECISION;
 
-					return base.ConvertConversion(new SqlCastExpression(viaDouble, cast.ToType, cast.FromType, cast.IsMandatory));
+					// already integral, and what a truncated value re-enters this visitor as
+					if (scale == 0)
+						return base.ConvertConversion(cast);
+
+					var truncated = scale < precision && DataOptions.FindOrDefault(YdbOptions.Default).UseParametrizedDecimal
+						? TruncateDecimal(cast.Expression, fromType)
+						: new SqlCastExpression(cast.Expression, MappingSchema.GetDbDataType(typeof(double)), null);
+
+					return base.ConvertConversion(new SqlCastExpression(truncated, cast.ToType, cast.FromType, cast.IsMandatory));
 				}
 			}
 
 			return base.ConvertConversion(cast);
+		}
+
+		// The scale-dropping CAST rounds half-to-even, so a result it moved away from zero is stepped back by one.
+		// The value passes through Decimal(35,1) first, as YQL refuses a CAST from Decimal(P,P), which a computed value
+		// can be, to Decimal(35,0); scale 1 keeps 34 integer digits, more than any Int64. That cast can round, but the
+		// result still lands on one of the value's two neighbouring integers, so comparing it with the value itself
+		// (YQL compares Decimals of different types) still picks the truncation. The casts are mandatory, since they are
+		// the truncation itself, and their types carry no DbType, which would be rendered in their place. They are typed decimal
+		// even for a double stored as Decimal, whose CLR type would send them through Text and their arithmetic to Double.
+		ISqlExpression TruncateDecimal(ISqlExpression value, DbDataType fromType)
+		{
+			var wideType = new DbDataType(typeof(decimal), DataType.Decimal, null, fromType.Length, YdbMappingSchema.MAX_DECIMAL_PRECISION, 1);
+			var intType  = new DbDataType(typeof(decimal), DataType.Decimal, null, fromType.Length, YdbMappingSchema.MAX_DECIMAL_PRECISION, 0);
+
+			var wide    = Factory.Cast(value,   wideType, true);
+			var rounded = Factory.Cast(wide,    intType,  true);
+			var back    = Factory.Cast(rounded, wideType, true);
+			var zero    = Factory.Value(wideType, 0m);
+			var one     = Factory.Value(intType,  1m);
+
+			return Factory.Condition(
+				Factory.SearchCondition()
+					.AddGreater(value, zero, CompareNulls.LikeSql)
+					.AddGreater(back, value, CompareNulls.LikeSql),
+				Factory.Sub(intType, rounded, one),
+				Factory.Condition(
+					Factory.SearchCondition()
+						.AddLess(value, zero, CompareNulls.LikeSql)
+						.AddLess(back, value, CompareNulls.LikeSql),
+					Factory.Add(intType, rounded, one),
+					rounded));
 		}
 
 		protected override ISqlExpression ConvertSqlCaseExpression(SqlCaseExpression element)

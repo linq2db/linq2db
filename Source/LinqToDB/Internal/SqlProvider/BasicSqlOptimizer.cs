@@ -78,10 +78,45 @@ namespace LinqToDB.Internal.SqlProvider
 			// provider specific query correction
 			statement = FinalizeStatement(statement, evaluationContext, dataOptions, mappingSchema);
 
+			FinalizeDataModificationSources(statement);
+
 			return statement;
 		}
 
 		#endregion
+
+		/// <summary>
+		/// Finalizes the statements of data-modifying table sources (<see cref="SqlDataModificationTable"/>), which the
+		/// statement-level steps above do not reach. Their CTE body must stay a plain projection: it renders as the
+		/// statement returning the body columns.
+		/// </summary>
+		void FinalizeDataModificationSources(SqlStatement statement)
+		{
+			if (statement is not SqlStatementWithQueryBase { With.Clauses: { Count: > 0 } clauses })
+				return;
+
+			foreach (var cte in clauses)
+			{
+				if (cte.Body is not { From.Tables: [{ Source: SqlDataModificationTable table } tableSource] } body)
+					continue;
+
+				if (tableSource.Joins.Count > 0
+					|| !body.Where.IsEmpty
+					|| !body.GroupBy.IsEmpty
+					|| !body.Having.IsEmpty
+					|| !body.OrderBy.IsEmpty
+					|| body.Select.IsDistinct
+					|| body.HasSetOperators
+					|| body.Select.TakeValue != null
+					|| body.Select.SkipValue != null)
+				{
+					throw new LinqToDBException(ErrorHelper.Error_OutputQuery_Projection);
+				}
+
+				table.Statement                 = (SqlStatementWithQueryBase)FinalizeInsert(table.Statement);
+				table.Statement.ParentStatement = statement;
+			}
+		}
 
 		protected virtual SqlStatement FinalizeInsert(SqlStatement statement)
 		{
@@ -231,6 +266,14 @@ namespace LinqToDB.Internal.SqlProvider
 		protected static void ApplyUpdateTableComparison(SqlSearchCondition searchCondition,
 			SqlUpdateClause updateClause, ISqlNamedTable inQueryTable, DataOptions dataOptions)
 		{
+			ApplyUpdateTableComparison(searchCondition, null, updateClause, inQueryTable, dataOptions);
+		}
+
+		// Matches each target row to its row in the query (AddRowIdentityEqual). Without the query the outer-join exception
+		// (IsNullExtendedAllNullable) cannot be checked, so the NULL arm is applied.
+		static void ApplyUpdateTableComparison(SqlSearchCondition searchCondition, SelectQuery? query,
+			SqlUpdateClause updateClause, ISqlNamedTable inQueryTable, DataOptions dataOptions)
+		{
 			var compareKeys = inQueryTable.GetKeys(true);
 			var tableKeys   = updateClause.Table!.GetKeys(true);
 
@@ -238,12 +281,14 @@ namespace LinqToDB.Internal.SqlProvider
 
 			if (tableKeys != null && compareKeys != null)
 			{
+				var keepComparison = query != null && IsNullExtendedAllNullable(query, inQueryTable, compareKeys);
+
 				for (var i = 0; i < tableKeys.Count; i++)
 				{
 					var tableKey = tableKeys[i];
 
 					found = true;
-					searchCondition.AddEqual(tableKey, compareKeys[i], dataOptions.LinqOptions.CompareNulls);
+					AddRowIdentityEqual(searchCondition, tableKey, compareKeys[i], dataOptions.LinqOptions.CompareNulls, keepComparison);
 				}
 			}
 
@@ -251,9 +296,40 @@ namespace LinqToDB.Internal.SqlProvider
 				throw new LinqToDBException("Could not generate update statement.");
 		}
 
+		// True when an outer join in the query can NULL-extend the table and none of its key columns is non-nullable: a
+		// NULL-extended row then has a NULL in every key, and the NULL arm would pair it with a target row of all NULLs.
+		static bool IsNullExtendedAllNullable(SelectQuery query, ISqlTableSource table, IEnumerable<ISqlExpression> keys)
+		{
+			return NullabilityContext.GetContext(query).CanBeNullSource(table) == true
+				&& keys.All(static k => k.CanBeNullable(NullabilityContext.NonQuery));
+		}
+
+		// Matches a target row to its own copy: on its primary key, which keeps `=`, or on every column of a keyless one, where
+		// NULLs must compare as equal whatever compareNulls says. CompareNulls.LikeSql and LikeSqlExceptParameters leave `=`
+		// as it is, so that case is spelled out. keepComparison (IsNullExtendedAllNullable) leaves it as compareNulls makes it.
+		static void AddRowIdentityEqual(SqlSearchCondition searchCondition, ISqlExpression left, ISqlExpression right, CompareNulls compareNulls, bool keepComparison)
+		{
+			if (!keepComparison
+				&& compareNulls != CompareNulls.LikeClr
+				&& left  is not SqlField { IsPrimaryKey: true }
+				&& right is not SqlField { IsPrimaryKey: true }
+				&& (left.CanBeNullable(NullabilityContext.NonQuery) || right.CanBeNullable(NullabilityContext.NonQuery)))
+			{
+				searchCondition.Add(new SqlSearchCondition(true)
+					.Add(new SqlPredicate.ExprExpr(left, SqlPredicate.Operator.Equal, right, null))
+					.AddAnd(sc => sc
+						.Add(new SqlPredicate.IsNull(left, false))
+						.Add(new SqlPredicate.IsNull(right, false))));
+			}
+			else
+			{
+				searchCondition.AddEqual(left, right, compareNulls);
+			}
+		}
+
 		protected static void ApplyUpdateTableComparison(SelectQuery updateQuery, SqlUpdateClause updateClause, ISqlNamedTable inQueryTable, DataOptions dataOptions)
 		{
-			ApplyUpdateTableComparison(updateQuery.Where.EnsureConjunction(), updateClause, inQueryTable, dataOptions);
+			ApplyUpdateTableComparison(updateQuery.Where.EnsureConjunction(), updateQuery, updateClause, inQueryTable, dataOptions);
 		}
 
 		protected virtual SqlUpdateStatement BasicCorrectUpdate(SqlUpdateStatement statement, DataOptions dataOptions, bool wrapForOutput)
@@ -310,6 +386,8 @@ namespace LinqToDB.Internal.SqlProvider
 
 						var sc    = new SqlSearchCondition();
 
+						var keepComparison = IsNullExtendedAllNullable(statement.SelectQuery, updateTable, keys);
+
 						for (var index = 0; index < keys.Count; index++)
 						{
 							var originalField = keys[index];
@@ -321,7 +399,7 @@ namespace LinqToDB.Internal.SqlProvider
 
 							var originalColumn = keysColumns[index];
 
-							sc.AddEqual((ISqlExpression)newField, originalColumn, dataOptions.LinqOptions.CompareNulls);
+							AddRowIdentityEqual(sc, (ISqlExpression)newField, originalColumn, dataOptions.LinqOptions.CompareNulls, keepComparison);
 						}
 
 						if (!SqlProviderFlags.IsUpdateFromSupported)
@@ -670,11 +748,18 @@ namespace LinqToDB.Internal.SqlProvider
 			{
 			}
 
-			public IDictionary<CteClause, CteDependencyHolder>? FindCtes(SqlStatement statement)
+			public IDictionary<CteClause, CteDependencyHolder>? FindCtes(SqlStatement statement, List<CteClause>? requiredCtes)
 			{
 				_foundCtes       = null;
 				_currentCteStack = null;
 				Visit(statement);
+
+				if (requiredCtes != null)
+				{
+					foreach (var cte in requiredCtes)
+						VisitCteDefinition(cte);
+				}
+
 				return _foundCtes;
 			}
 
@@ -693,8 +778,13 @@ namespace LinqToDB.Internal.SqlProvider
 
 			protected internal override IQueryElement VisitSqlCteTable(SqlCteTable element)
 			{
-				var cteClause = element.Cte;
+				VisitCteDefinition(element.Cte);
 
+				return element;
+			}
+
+			void VisitCteDefinition(CteClause? cteClause)
+			{
 				CteDependencyHolder? holder    = null;
 
 				if (cteClause != null)
@@ -715,7 +805,7 @@ namespace LinqToDB.Internal.SqlProvider
 					{
 						// recursion found
 						if (!h.AddDependency(holder.CteClause))
-							return element;
+							return;
 					}
 
 					_currentCteStack.Push(holder);
@@ -725,9 +815,12 @@ namespace LinqToDB.Internal.SqlProvider
 
 				if (holder != null)
 					_currentCteStack.Pop();
-
-				return element;
 			}
+		}
+
+		static bool IsDataModificationCte(CteClause cte)
+		{
+			return cte.Body?.From.Tables is [{ Source: SqlDataModificationTable }];
 		}
 
 		protected void FinalizeCte(SqlStatement statement)
@@ -737,9 +830,12 @@ namespace LinqToDB.Internal.SqlProvider
 
 			IDictionary<CteClause, CteCollectorVisitor.CteDependencyHolder>? foundCtes;
 
+			// A data-modifying CTE runs whether or not it is referenced, so it is kept with its dependencies.
+			var requiredCtes = select.With?.Clauses.Where(IsDataModificationCte).ToList();
+
 			using (var cteCollector = _cteCollectorVisitorPool.Allocate())
 			{
-				foundCtes = cteCollector.Value.FindCtes(statement);
+				foundCtes = cteCollector.Value.FindCtes(statement, requiredCtes);
 			}
 
 			if (foundCtes == null)
@@ -856,8 +952,11 @@ namespace LinqToDB.Internal.SqlProvider
 					throw new LinqToDBException("Could not generate comparison between tables.");
 				}
 
+				// A keyless target's nullable columns get the NULL arm in every mode, except where IsNullExtendedAllNullable keeps `=`
+				var keepComparison = IsNullExtendedAllNullable(deleteStatement.SelectQuery, table, tableKeys);
+
 				for (var i = 0; i < tableKeys.Count; i++)
-					wsc.AddEqual(copyKeys[i], tableKeys[i], CompareNulls.LikeSql);
+					AddRowIdentityEqual(wsc, copyKeys[i], tableKeys[i], CompareNulls.LikeSql, keepComparison);
 
 				newDeleteStatement.SelectQuery.From.Table(copy).Where.SearchCondition.AddExists(deleteStatement.SelectQuery);
 				newDeleteStatement.With = deleteStatement.With;
@@ -1152,18 +1251,23 @@ namespace LinqToDB.Internal.SqlProvider
 			if (!tableSource.Joins.TrueForAll(IsLiftableJoin))
 				return false;
 
+			if (!AreMovedValuesNullWithoutMatch(updateStatement, tableSource))
+				return false;
+
 			// Build a correlated subquery from the outer joins. The first join is folded into
 			// `FROM <table> WHERE <cond>`, deliberately dropping its `JoinType`: the subquery is
 			// consumed as a *scalar* SET expression, and a scalar subquery returning zero rows
-			// yields NULL — which matches LEFT/OUTER-APPLY "no match" semantics. Subsequent
-			// joins keep their original JoinType (they compose against the first table).
+			// yields NULL. That matches LEFT/OUTER-APPLY "no match" semantics only for a value
+			// that is NULL on the NULL-extended row, so AreMovedValuesNullWithoutMatch above keeps
+			// any other value out of the fold. Subsequent joins keep their original JoinType (they
+			// compose against the first table), so they find no row either when the first one does not.
 			//
 			// For `(JoinType.Inner | JoinType.CrossApply) && IsSubqueryExpression`, the original
 			// INNER / CROSS APPLY semantics would filter the outer UPDATE row when no match
 			// exists — but after this rewrite the outer UPDATE row is kept and the setter becomes
 			// NULL. This is tolerated because `IsSubqueryExpression` joins are synthesized from
 			// subquery-in-expression LINQ which, combined with the `IsLimitedToOneRecord` check
-			// above, acts as the same "at most one row" scalar-subquery contract — callers
+			// in IsLiftableJoin, acts as the same "at most one row" scalar-subquery contract — callers
 			// expecting this shape treat NULL-on-no-match as equivalent to the original behavior.
 			// TODO: revisit if the `IsSubqueryExpression` upstream contract ever relaxes to
 			// allow shapes that could produce zero rows without a compensating `DefaultIfEmpty`.
@@ -1210,6 +1314,63 @@ namespace LinqToDB.Internal.SqlProvider
 			OptimizeQueries(updateStatement, updateStatement, dataOptions, mappingSchema, new EvaluationContext());
 
 			return true;
+		}
+
+		// TryMoveUpdateToSubQuery folds the first join into the WHERE of its correlated subquery, so when a LEFT / OUTER APPLY
+		// first join finds no row the subquery is empty and every value moved into it becomes NULL. That is the outer join's
+		// own result only for a value that is NULL on the NULL-extended row of the first join's sources - not for a fallback
+		// to the target or to a constant (`c != null ? c.A : x.A`, `c.A ?? "none"`), nor for a read of a later join, which
+		// would have found its row (#6241, #6421). The values checked are the ones ProcessUpdateItemsWithRows /
+		// ProcessUpdateItemsWithoutRows move into the subquery.
+		bool AreMovedValuesNullWithoutMatch(SqlUpdateStatement updateStatement, SqlTableSource tableSource)
+		{
+			var firstJoin = tableSource.Joins[0];
+
+			if (firstJoin.JoinType is not (JoinType.Left or JoinType.OuterApply))
+				return true;
+
+			var target     = updateStatement.Update.Table!;
+			var ownSources = QueryHelper.EnumerateAccessibleSources(firstJoin.Table).ToList();
+
+			foreach (var item in updateStatement.Update.Items)
+			{
+				if (item.Expression is not { } expression)
+					continue;
+
+				expression = UnwrapUpdateColumn(expression);
+
+				// a setter that reads no source but the target stays outside the subquery
+				if (!IsDependedExceptedSource(expression, target))
+					continue;
+
+				IEnumerable<ISqlExpression> values = (item.Column, expression) switch
+				{
+					(SqlRowExpression, SqlRowExpression row) => row.Values,
+					(SqlRowExpression, SelectQuery query)    => query.Select.Columns.Select(static c => c.Expression),
+					_                                        => [expression],
+				};
+
+				foreach (var value in values)
+				{
+					var unwrapped = UnwrapUpdateColumn(value);
+
+					if (IsDependedExceptedSource(unwrapped, target)
+						&& !SelectQueryOptimizerVisitor.IsNullPropagating(unwrapped, ownSources, SqlProviderFlags))
+					{
+						return false;
+					}
+				}
+			}
+
+			return true;
+
+			ISqlExpression UnwrapUpdateColumn(ISqlExpression expression)
+			{
+				while (expression is SqlColumn column && ReferenceEquals(column.Parent, updateStatement.SelectQuery))
+					expression = column.Expression;
+
+				return expression;
+			}
 		}
 
 		void ProcessUpdateItemsWithoutRows(SqlUpdateStatement updateStatement, SelectQuery subquery, Dictionary<IQueryElement, IQueryElement>? replaceTree)
@@ -1313,6 +1474,18 @@ namespace LinqToDB.Internal.SqlProvider
 						else if (independentPairs.Count == 1)
 						{
 							newItems.Add(new SqlSetExpression(independentPairs[0].column, independentPairs[0].value));
+						}
+					}
+					else if (item.Expression is SelectQuery { HasNoTables: false } setterQuery && setterQuery.Select.Columns.Count == columnsRow.Values.Length)
+					{
+						// The setter's query reads a source that moves into `subquery`, so it moves there too, as an APPLY.
+						var applied = RemapCloned(setterQuery, replaceTree);
+
+						subquery.From.Tables[^1].Joins.Add(new SqlJoinedTable(JoinType.OuterApply, applied, null, false));
+
+						for (var i = 0; i < columnsRow.Values.Length; i++)
+						{
+							dependentArguments.Add(new SqlSetExpression(columnsRow.Values[i], applied.Select.Columns[i]));
 						}
 					}
 					else if (item.Expression is SelectQuery updateSubquery && updateSubquery.Select.Columns.Count == columnsRow.Values.Length)
@@ -1433,8 +1606,7 @@ namespace LinqToDB.Internal.SqlProvider
 		// Expands `SET (c1, c2, ...) = <rhs>` setters into individual `c_i = v_i` setters when
 		// the provider doesn't support the rhs shape natively. Two rhs shapes are handled:
 		//   - SelectQuery  → flattened when the provider lacks RowFeature.Update (subquery rhs).
-		//                    The subquery is re-attached as OUTER APPLY so column references
-		//                    stay resolvable.
+		//                    Every column gets its own copy of the subquery.
 		//   - SqlRowExpression → flattened when the provider lacks RowFeature.UpdateLiteral
 		//                        (literal row rhs).
 		// Shapes the provider supports natively are left alone. Any other shape is a logic
@@ -1491,19 +1663,7 @@ namespace LinqToDB.Internal.SqlProvider
 						}
 					}
 
-					if (!updateStatement.SelectQuery.HasElement(updateSubquery))
-					{
-						if (updateStatement.SelectQuery.HasNoTables)
-						{
-							updateStatement.SelectQuery.From.Table(updateSubquery);
-						}
-						else
-						{
-							updateStatement.SelectQuery.From.Tables[^1].Joins.Add(new SqlJoinedTable(JoinType.OuterApply, updateSubquery, null, false));
-						}
-					}
-
-					// optimize apply
+					// the dropped columns can leave joins unused
 					OptimizeQueries(updateStatement, updateStatement, dataOptions, mappingSchema, evaluationContext);
 				}
 				else if (item.Expression is SqlRowExpression updateRow && updateRow.Values.Length == row.Values.Length)
@@ -1582,10 +1742,11 @@ namespace LinqToDB.Internal.SqlProvider
 
 				var join = hostTs.Joins[joinIdx];
 
-				// Skip if innerQuery is referenced anywhere in the statement other than
-				// the setter we're rewriting and the join we're detaching.
-				var ignore = new HashSet<IQueryElement> { item, join };
-				if (QueryHelper.IsDependsOn(updateStatement, innerQuery, ignore))
+				// Skip if innerQuery or its columns are referenced anywhere in the statement other than
+				// the setter we're rewriting, the join we're detaching and the update query's own SELECT;
+				// the SELECT columns that read innerQuery are dropped below.
+				var owners = new HashSet<IQueryElement> { item, join };
+				if (!TryCollectLiftedProjection(updateStatement, innerQuery, owners, out var liftedProjection))
 					continue;
 
 				// Rewrite innerQuery's columns: replace the single SqlRowExpression column with
@@ -1595,6 +1756,11 @@ namespace LinqToDB.Internal.SqlProvider
 					innerQuery.Select.AddNew(colRow.Values[vi]);
 
 				FoldJoinConditionAndDetach(hostTs, joinIdx, innerQuery);
+
+				foreach (var column in liftedProjection)
+				{
+					updateSq.Select.Columns.Remove(column);
+				}
 
 				item.Expression = innerQuery;
 				changed         = true;
@@ -1608,12 +1774,14 @@ namespace LinqToDB.Internal.SqlProvider
 		}
 
 		// True when a join's source is safe to lift into a scalar subquery. Accepts:
-		//   - OuterApply / Left: "no match → NULL" semantics match a scalar subquery.
+		//   - OuterApply / Left: a scalar subquery gives NULL where the join finds no row, which
+		//     matches the join for values that are NULL on its NULL-extended row; TryMoveUpdateToSubQuery
+		//     checks the others (AreMovedValuesNullWithoutMatch).
 		//   - Inner / CrossApply && IsSubqueryExpression: synthesized from subquery-in-expression
 		//     LINQ (FirstSingleContext.CreateJoin uses CrossApply for non-weak Single/First and
 		//     OuterApply for the *OrDefault variants; both receive IsSubqueryExpression=true).
 		//     The IsLimitedToOneRecord bound makes the "drop outer row on no match" divergence
-		//     benign — see the long comment in TryMoveUpdateToSubQuery below.
+		//     benign — see the long comment in TryMoveUpdateToSubQuery above.
 		static bool IsLiftableJoin(SqlJoinedTable join)
 		{
 			var typeOk = join.JoinType is JoinType.OuterApply or JoinType.Left
@@ -1671,6 +1839,32 @@ namespace LinqToDB.Internal.SqlProvider
 			hostTs.Joins.RemoveAt(joinIdx);
 		}
 
+		// The update query keeps projecting the columns its setters were built from after CorrectSetters pointed the
+		// setters past them, and nothing else reads that projection. Nothing renders it either, but a column of it that
+		// reads `liftedQuery` would dangle once `liftedQuery` leaves the FROM, so the caller removes the columns
+		// collected here. Returns false when `liftedQuery` or one of its columns is read by anything other than `owners`
+		// (the setters and the join being rewritten) and the update query's SELECT.
+		static bool TryCollectLiftedProjection(SqlUpdateStatement updateStatement, SelectQuery liftedQuery, HashSet<IQueryElement> owners, out List<SqlColumn> projection)
+		{
+			var updateSq = updateStatement.SelectQuery;
+			var lifted   = new ISqlTableSource[] { liftedQuery };
+
+			projection = new List<SqlColumn>();
+
+			foreach (var column in updateSq.Select.Columns)
+			{
+				if (QueryHelper.IsDependsOnSources(column.Expression, lifted))
+					projection.Add(column);
+			}
+
+			// The SELECT columns are settled above: each one either reads `liftedQuery` and goes with it, or does not
+			// read it, and the clause's TAKE / SKIP hold client values. The clause is skipped as a whole because the
+			// parent-first walk visits a column definition's expression even when the column itself is ignored.
+			var ignore = new HashSet<IQueryElement>(owners) { updateSq.Select };
+
+			return !QueryHelper.IsDependsOnSources(updateStatement, lifted, ignore);
+		}
+
 		// Handles the `let row = (...).Single()` pattern: scalar setters that each access a
 		// component of a shared row-expression subquery. Without this pass, the builder emits N
 		// independent scalar setters each referring to a different column of the same liftable
@@ -1724,10 +1918,11 @@ namespace LinqToDB.Internal.SqlProvider
 				group.Add((si, colIdx));
 			}
 
-			// Phase 1: validate each group (≥ 2 setters, liftable join exists, dedication OK) and
+			// Phase 1: validate each group (≥ 2 setters, liftable join exists, dedication OK, provider accepts it) and
 			// mutate the apply query in place. Collect replacements for a phase-2 rebuild.
 			var removedIndices = new HashSet<int>();
 			var replacements   = new Dictionary<int, SqlSetExpression>();
+			var hasTargetKey   = updateStatement.Update.Table?.GetKeys(false) is { Count: > 0 };
 
 			foreach (var kv in settersByApply)
 			{
@@ -1763,13 +1958,29 @@ namespace LinqToDB.Internal.SqlProvider
 
 				var join = hostTs.Joins[joinIdx];
 
-				// Dedication: applyQuery must not be referenced anywhere other than the setters
-				// we're about to remove and the join we're about to detach.
-				var ignore = new HashSet<IQueryElement> { join };
+				// Dedication: applyQuery and its columns must not be referenced anywhere other than the setters
+				// we're about to remove, the join we're about to detach and the update query's own SELECT, whose
+				// columns that read applyQuery are dropped after the fold.
+				var owners = new HashSet<IQueryElement> { join };
 				foreach (var (si, _) in group)
-					ignore.Add(setters[si]);
-				if (QueryHelper.IsDependsOn(updateStatement, applyQuery, ignore))
+				{
+					owners.Add(setters[si]);
+				}
+
+				if (!TryCollectLiftedProjection(updateStatement, applyQuery, owners, out var liftedProjection))
 					continue;
+
+				// A sub-query lifted earlier in this pass has left the FROM, so the walk above cannot see it reading applyQuery.
+				if (replacements.Values.Any(r => QueryHelper.IsDependsOnSources(r.Expression!, new ISqlTableSource[] { applyQuery })))
+					continue;
+
+				// Check that provider can handle such move. The fallback matches a target without a primary key by all its
+				// columns and fails on duplicate rows, so such a target is lifted anyway unless the provider refuses the fallback too.
+				if (!SqlProviderHelper.IsValidQuery(applyQuery, updateSq, null, 0, SqlProviderFlags, out _)
+					&& (hasTargetKey || !SqlProviderHelper.IsValidQuery(updateSq, null, null, null, SqlProviderFlags, out _)))
+				{
+					continue;
+				}
 
 				// Build new row setter: LHS = Row(setter.Column for each setter in original
 				// setter order); RHS = applyQuery with Select.Columns rewritten to the same order.
@@ -1793,6 +2004,11 @@ namespace LinqToDB.Internal.SqlProvider
 					applyQuery.Select.AddNew(e);
 
 				FoldJoinConditionAndDetach(hostTs, joinIdx, applyQuery);
+
+				foreach (var column in liftedProjection)
+				{
+					updateSq.Select.Columns.Remove(column);
+				}
 
 				replacements[group[0].idx] = new SqlSetExpression(new SqlRowExpression(lhsCols), applyQuery);
 			}
@@ -2013,6 +2229,9 @@ namespace LinqToDB.Internal.SqlProvider
 			// logic sees the original tree, and only post-reconciliation tree receives the lift.
 			MoveOuterJoinsToUpdateSetters(statement, dataOptions, mappingSchema);
 
+			if (!SqlProviderFlags.RowConstructorSupport.HasFlag(RowFeature.Update))
+				FlattenRowConstructors(statement, dataOptions, mappingSchema);
+
 			return statement;
 		}
 
@@ -2185,6 +2404,13 @@ namespace LinqToDB.Internal.SqlProvider
 					if (isMutable2 && exprExpr.Expr2.ShouldCheckForNull(nullability))
 						return true;
 
+					// A predicate compared with a parameter folds to the predicate or its negation once the value is read,
+					// which only a per-run render can do (SqlExpressionOptimizerVisitor.VisitExprExprPredicate).
+					if (exprExpr is { Operator: SqlPredicate.Operator.Equal or SqlPredicate.Operator.NotEqual, UnknownAsValue: null }
+						&& (exprExpr.Expr1 is ISqlPredicate && exprExpr.Expr2 is not ISqlPredicate && isMutable2
+							|| exprExpr.Expr2 is ISqlPredicate && exprExpr.Expr1 is not ISqlPredicate && isMutable1))
+						return true;
+
 					return false;
 				}
 				case QueryElementType.IsDistinctPredicate:
@@ -2272,57 +2498,6 @@ namespace LinqToDB.Internal.SqlProvider
 			}
 
 			return newStatement;
-		}
-
-		public virtual void ConvertSkipTake(NullabilityContext nullability, MappingSchema mappingSchema, DataOptions dataOptions,
-			SelectQuery selectQuery, OptimizationContext optimizationContext, out ISqlExpression? takeExpr,
-			out ISqlExpression? skipExpr)
-		{
-			// make skip take as parameters or evaluate otherwise
-
-			takeExpr = optimizationContext.Optimize(selectQuery.Select.TakeValue, nullability, false);
-			skipExpr = optimizationContext.Optimize(selectQuery.Select.SkipValue, nullability, false);
-
-			if (takeExpr != null)
-			{
-				var supportsParameter = SqlProviderFlags.GetAcceptsTakeAsParameterFlag(selectQuery);
-
-				if (supportsParameter)
-				{
-					if (takeExpr.ElementType is not QueryElementType.SqlParameter and not QueryElementType.SqlValue)
-					{
-						var takeValue = takeExpr.EvaluateExpression(optimizationContext.EvaluationContext)!;
-						var takeParameter = new SqlParameter(new DbDataType(takeValue.GetType()), "take", takeValue)
-						{
-							IsQueryParameter = dataOptions.LinqOptions.ParameterizeTakeSkip && !QueryHelper.NeedParameterInlining(takeExpr),
-						};
-						takeExpr = takeParameter;
-					}
-				}
-				else if (takeExpr.ElementType != QueryElementType.SqlValue)
-					takeExpr = new SqlValue(takeExpr.EvaluateExpression(optimizationContext.EvaluationContext)!);
-			}
-
-			if (skipExpr != null)
-			{
-				var supportsParameter = SqlProviderFlags.GetIsSkipSupportedFlag(selectQuery.Select.TakeValue)
-										&& SqlProviderFlags.AcceptsTakeAsParameter;
-
-				if (supportsParameter)
-				{
-					if (skipExpr.ElementType is not QueryElementType.SqlParameter and not QueryElementType.SqlValue)
-					{
-						var skipValue = skipExpr.EvaluateExpression(optimizationContext.EvaluationContext)!;
-						var skipParameter = new SqlParameter(new DbDataType(skipValue.GetType()), "skip", skipValue)
-						{
-							IsQueryParameter = dataOptions.LinqOptions.ParameterizeTakeSkip && !QueryHelper.NeedParameterInlining(skipExpr),
-						};
-						skipExpr = skipParameter;
-					}
-				}
-				else if (skipExpr.ElementType != QueryElementType.SqlValue)
-					skipExpr = new SqlValue(skipExpr.EvaluateExpression(optimizationContext.EvaluationContext)!);
-			}
 		}
 
 		/// <summary>

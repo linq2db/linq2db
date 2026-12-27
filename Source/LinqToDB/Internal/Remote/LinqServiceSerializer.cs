@@ -729,6 +729,13 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 					return base.VisitSqlRawSqlTable(element);
 				}
 
+				protected internal override IQueryElement VisitSqlDataModificationTable(SqlDataModificationTable element)
+				{
+					RegisterInSerializer(element.All);
+					VisitElements(element.Fields, VisitMode.ReadOnly);
+					return base.VisitSqlDataModificationTable(element);
+				}
+
 				protected internal override IQueryElement VisitSqlTableLikeSource(SqlTableLikeSource element)
 				{
 					VisitElements(element.SourceFields, VisitMode.ReadOnly);
@@ -758,6 +765,8 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 				Append(options.LinqOptions.PreferExistsForScalar);
 				Append(options.SqlOptions.EnableConstantExpressionInOrderBy);
 				Append(options.SqlOptions.GenerateFinalAliases);
+				Append(options.LinqOptions.UseCombinedCommands);
+				Append(options.LinqOptions.UseDbBatch);
 			}
 
 			public string Serialize(
@@ -877,6 +886,16 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 							break;
 						}
 
+					case QueryElementType.SqlDefaultValueExpression :
+						{
+							var defaultValue = (SqlDefaultValueExpression)e;
+
+							GetType(defaultValue.Type.SystemType);
+							GetType(defaultValue.Value?.GetType());
+
+							break;
+						}
+
 					case QueryElementType.SqlFunction              : GetType(((SqlFunction)             e).SystemType)          ; break;
 					case QueryElementType.SqlExpression            : GetType(((SqlExpression)           e).SystemType)          ; break;
 					case QueryElementType.SqlNullabilityExpression : GetType(((SqlNullabilityExpression)e).SystemType)          ; break;
@@ -889,6 +908,7 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 					case QueryElementType.SqlCteTable              : GetType(((SqlCteTable)             e).ObjectType)          ; break;
 					case QueryElementType.CteClause                : GetType(((CteClause)               e).ObjectType)          ; break;
 					case QueryElementType.SqlRawSqlTable           : GetType(((SqlRawSqlTable)          e).ObjectType)          ; break;
+					case QueryElementType.SqlDataModificationTable : GetType(((SqlDataModificationTable)e).ObjectType)          ; break;
 				}
 
 				ObjectIndices.Add(e, ++Index);
@@ -1035,7 +1055,7 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 						{
 							var elem = (SqlBinaryExpression)e;
 
-							Append(elem.SystemType);
+							Append(elem.Type);
 							Append(elem.Expr1);
 							Append(elem.Operation);
 							Append(elem.Expr2);
@@ -1048,7 +1068,7 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 						{
 							var elem = (SqlUnaryExpression)e;
 
-							Append(elem.SystemType);
+							Append(elem.Type);
 							Append(elem.Expr);
 							Append((int)elem.Operation);
 							Append(elem.Precedence);
@@ -1062,6 +1082,17 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 
 							Append(elem.ValueType);
 							var type  = elem.Value?.GetType() ?? elem.ValueType.SystemType;
+							Append(type, elem.Value);
+
+							break;
+						}
+
+					case QueryElementType.SqlDefaultValueExpression :
+						{
+							var elem = (SqlDefaultValueExpression)e;
+
+							Append(elem.Type);
+							var type  = elem.Value?.GetType() ?? elem.Type.SystemType;
 							Append(type, elem.Value);
 
 							break;
@@ -1176,6 +1207,26 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 									Append(ObjectIndices[expr]);
 							}
 
+							Append(elem.SqlQueryExtensions);
+
+							break;
+						}
+
+					case QueryElementType.SqlDataModificationTable :
+						{
+							var elem = (SqlDataModificationTable)e;
+
+							Append(elem.SourceID);
+							Append(elem.Alias);
+							Append(elem.ObjectType);
+
+							Append(ObjectIndices[elem.All]);
+							Append(elem.Fields.Count);
+
+							foreach (var field in elem.Fields)
+								Append(ObjectIndices[field]);
+
+							Append(elem.Statement);
 							Append(elem.SqlQueryExtensions);
 
 							break;
@@ -1812,6 +1863,16 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 						break;
 					}
 
+					case QueryElementType.SqlTimeZoneConversion:
+					{
+						var elem = (SqlTimeZoneConversionExpression)e;
+						Append(elem.Type);
+						Append(elem.Value);
+						Append(elem.Zone);
+						Append((int)elem.Kind);
+						break;
+					}
+
 					case QueryElementType.SqlIntervalPart:
 					{
 						var elem = (SqlIntervalPartExpression)e;
@@ -1957,6 +2018,12 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 						break;
 					}
 
+					case QueryElementType.SqlObjectNameExpression:
+					case QueryElementType.SqlRawStatement:
+						// Produced server-side during scenario render; never present in a client-serialized statement.
+						// Make that explicit instead of falling through to the generic "not implemented" message.
+						throw new InvalidOperationException($"{e.ElementType} is produced during server-side render and is not remote-serializable.");
+
 					default:
 						throw new InvalidOperationException($"Serialize not implemented for element {e.ElementType}");
 				}
@@ -2016,9 +2083,14 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 				var preferExistsForScalar         = ReadBool();
 				var enableConstantExprInOrderBy   = ReadBool();
 				var generateFinalAliases          = ReadBool();
+				var useCombinedCommands           = ReadBool();
+				var useDbBatch                    = ReadBool();
 
 				options = options
-					.WithOptions<LinqOptions>(lo => lo.WithPreferExistsForScalar(preferExistsForScalar))
+					.WithOptions<LinqOptions>(lo => lo
+						.WithPreferExistsForScalar(preferExistsForScalar)
+						.WithCombinedCommands(useCombinedCommands)
+						.WithDbBatch(useDbBatch))
 					.WithOptions<SqlOptions>(so =>
 						so.WithEnableConstantExpressionInOrderBy(enableConstantExprInOrderBy)
 							.WithGenerateFinalAliases(generateFinalAliases)
@@ -2236,25 +2308,25 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 
 					case QueryElementType.SqlBinaryExpression :
 						{
-							var systemType = ReadType()!;
+							var dbType     = ReadDbDataType();
 							var expr1      = Read<ISqlExpression>()!;
 							var operation  = ReadString()!;
 							var expr2      = Read<ISqlExpression>()!;
 							var precedence = ReadInt();
 
-							obj = new SqlBinaryExpression(systemType, expr1, operation, expr2, precedence);
+							obj = new SqlBinaryExpression(dbType, expr1, operation, expr2, precedence);
 
 							break;
 						}
 
 					case QueryElementType.SqlUnaryExpression:
 					{
-						var systemType = ReadType()!;
+						var dbType     = ReadDbDataType();
 						var expr       = Read<ISqlExpression>()!;
 						var operation  = (SqlUnaryOperation)ReadInt()!;
 						var precedence = ReadInt();
 
-						obj = new SqlUnaryExpression(systemType, expr, operation, precedence);
+						obj = new SqlUnaryExpression(dbType, expr, operation, precedence);
 
 						break;
 					}
@@ -2265,6 +2337,16 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 							var value         = ReadValue(ReadType()!);
 
 							obj = new SqlValue(dbDataType, value);
+
+							break;
+						}
+
+					case QueryElementType.SqlDefaultValueExpression :
+						{
+							var dbDataType    = ReadDbDataType();
+							var value         = ReadValue(ReadType()!);
+
+							obj = new SqlDefaultValueExpression(dbDataType, value);
 
 							break;
 						}
@@ -2377,6 +2459,30 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 							var extensions = ReadList<SqlQueryExtension>();
 
 							obj = new SqlRawSqlTable(sourceID, alias, objectType, flds, sql, isScalar, parameters)
+							{
+								SqlQueryExtensions = extensions,
+							};
+
+							break;
+						}
+
+					case QueryElementType.SqlDataModificationTable :
+						{
+							var sourceID   = ReadInt();
+							var alias      = ReadString()!;
+							var objectType = ReadType()!;
+
+							var all    = Read<SqlField>()!;
+							var fields = ReadArray<SqlField>()!;
+							var flds   = new SqlField[fields.Length + 1];
+
+							flds[0] = all;
+							Array.Copy(fields, 0, flds, 1, fields.Length);
+
+							var statement  = Read<SqlStatementWithQueryBase>()!;
+							var extensions = ReadList<SqlQueryExtension>();
+
+							obj = new SqlDataModificationTable(sourceID, alias, objectType, new(string.Empty), flds, statement)
 							{
 								SqlQueryExtensions = extensions,
 							};
@@ -3119,6 +3225,19 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 						break;
 					}
 
+					// Field order mirrors the writer's exactly - the stream carries no field names.
+					case QueryElementType.SqlTimeZoneConversion:
+					{
+						var dataType = ReadDbDataType();
+						var value    = Read<ISqlExpression>();
+						var zone     = Read<ISqlExpression>();
+						var kind     = (SqlTimeZoneConversionKind)ReadInt();
+
+						obj = new SqlTimeZoneConversionExpression(value!, zone!, kind, dataType);
+
+						break;
+					}
+
 					case QueryElementType.SqlIntervalPart:
 					{
 						var dataType = ReadDbDataType();
@@ -3289,6 +3408,10 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 
 						break;
 					}
+
+					case QueryElementType.SqlObjectNameExpression:
+					case QueryElementType.SqlRawStatement:
+						throw new InvalidOperationException($"{(QueryElementType)type} is produced during server-side render and is not remote-serializable.");
 
 					default:
 						throw new InvalidOperationException($"Parse not implemented for element {(QueryElementType)type}");

@@ -1,10 +1,12 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Data;
 using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq.Expressions;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -13,7 +15,9 @@ using JetBrains.Annotations;
 using LinqToDB.Data;
 using LinqToDB.DataProvider;
 using LinqToDB.Internal.Common;
+using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.Infrastructure;
+using LinqToDB.Internal.Interceptors;
 using LinqToDB.Internal.Linq;
 using LinqToDB.Internal.SqlProvider;
 using LinqToDB.Mapping;
@@ -28,6 +32,9 @@ namespace LinqToDB
 	public partial class DataContext : IDataContext, IInfrastructure<IServiceProvider>
 	{
 		bool _disposed;
+
+		// A query batch stream releases its connection lock only while the context is alive: disposing it closed the connection.
+		internal bool IsDisposed => _disposed;
 
 		#region .ctors
 
@@ -156,6 +163,7 @@ namespace LinqToDB
 						.Add(ConfigurationString)
 						.Add(Options)
 						.Add(GetType())
+						.AddTranslationInterceptors(this)
 						.CreateID();
 				}
 
@@ -383,6 +391,31 @@ namespace LinqToDB
 			return new(options);
 		}
 
+		static readonly ConcurrentDictionary<Type,bool> _createDataConnectionOverrides = new();
+
+		// Whether the connection this context runs on overrides ProcessQuery. A type that does not override
+		// CreateDataConnection runs on a plain DataConnection, so answering for it creates no connection.
+		internal bool IsProcessQueryOverridden
+		{
+			get
+			{
+				var type = GetType();
+
+				if (type == typeof(DataContext))
+					return false;
+
+				var createsOwn = _createDataConnectionOverrides.GetOrAdd(
+					type,
+					static t => t.GetMethodEx(
+							nameof(CreateDataConnection),
+							BindingFlags.Instance | BindingFlags.NonPublic,
+							typeof(DataOptions))
+						?.DeclaringType != typeof(DataContext));
+
+				return createsOwn && GetDataConnection().IsProcessQueryOverridden;
+			}
+		}
+
 		/// <summary>
 		/// Returns associated database connection <see cref="DataConnection"/> or create new connection, if connection
 		/// doesn't exists.
@@ -426,7 +459,7 @@ namespace LinqToDB
 		{
 			if (_disposed)
 				// GetType().FullName to support inherited types
-				throw new ObjectDisposedException(GetType().FullName, "IDataContext is disposed, see https://github.com/linq2db/linq2db/wiki/Managing-data-connection");
+				throw new ObjectDisposedException(GetType().FullName, "IDataContext is disposed, see https://linq2db.github.io/documentation/general/managing-data-connection.html");
 		}
 
 		/// <summary>
@@ -716,11 +749,13 @@ namespace LinqToDB
 
 			public IDataContext      DataContext      => _dataContext!;
 			public IQueryExpressions Expressions      => _queryRunner!.Expressions;
-			public object?[]?        Parameters       => _queryRunner!.Parameters;
 			public object?[]?        Preambles        => _queryRunner!.Preambles;
+			public SqlCommandExecutionContext? ExecutionContext => _queryRunner!.ExecutionContext;
 			public Expression?       MapperExpression { get => _queryRunner!.MapperExpression; set => _queryRunner!.MapperExpression = value; }
 			public int               RowsCount        { get => _queryRunner!.RowsCount;        set => _queryRunner!.RowsCount        = value; }
+#pragma warning disable CS0618 // obsolete QueryNumber forwarder must still satisfy IQueryRunner
 			public int               QueryNumber      { get => _queryRunner!.QueryNumber;      set => _queryRunner!.QueryNumber      = value; }
+#pragma warning restore CS0618
 		}
 
 		internal static class ConfigurationApplier
@@ -801,16 +836,16 @@ namespace LinqToDB
 				// For ConnectionOptions we reapply only mapping schema and connection interceptor.
 				// Connection string, configuration, data provider, etc. are not reapplyable.
 				//
-				if (!string.Equals(options.ConfigurationString, previousOptions?.ConfigurationString, StringComparison.Ordinal))       throw new LinqToDBException($"Option '{nameof(ConnectionOptions.ConfigurationString)} cannot be changed for context dynamically.");
-				if (!string.Equals(options.ConnectionString, previousOptions?.ConnectionString, StringComparison.Ordinal))          throw new LinqToDBException($"Option '{nameof(ConnectionOptions.ConnectionString)} cannot be changed for context dynamically.");
-				if (!string.Equals(options.ProviderName, previousOptions?.ProviderName, StringComparison.Ordinal))              throw new LinqToDBException($"Option '{nameof(ConnectionOptions.ProviderName)} cannot be changed for context dynamically.");
-				if (options.DbConnection              != previousOptions?.DbConnection)              throw new LinqToDBException($"Option '{nameof(ConnectionOptions.DbConnection)} cannot be changed for context dynamically.");
-				if (options.DbTransaction             != previousOptions?.DbTransaction)             throw new LinqToDBException($"Option '{nameof(ConnectionOptions.DbTransaction)} cannot be changed for context dynamically.");
-				if (options.DisposeConnection         != previousOptions?.DisposeConnection)         throw new LinqToDBException($"Option '{nameof(ConnectionOptions.DisposeConnection)} cannot be changed for context dynamically.");
-				if (options.DataProvider              != previousOptions?.DataProvider)              throw new LinqToDBException($"Option '{nameof(ConnectionOptions.DataProvider)} cannot be changed for context dynamically.");
-				if (options.ConnectionFactory         != previousOptions?.ConnectionFactory)         throw new LinqToDBException($"Option '{nameof(ConnectionOptions.ConnectionFactory)} cannot be changed for context dynamically.");
-				if (options.DataProviderFactory       != previousOptions?.DataProviderFactory)       throw new LinqToDBException($"Option '{nameof(ConnectionOptions.DataProviderFactory)} cannot be changed for context dynamically.");
-				if (options.OnEntityDescriptorCreated != previousOptions?.OnEntityDescriptorCreated) throw new LinqToDBException($"Option '{nameof(ConnectionOptions.OnEntityDescriptorCreated)} cannot be changed for context dynamically.");
+				if (!string.Equals(options.ConfigurationString, previousOptions?.ConfigurationString, StringComparison.Ordinal))       throw new LinqToDBException($"Option '{nameof(ConnectionOptions.ConfigurationString)}' cannot be changed for context dynamically.");
+				if (!string.Equals(options.ConnectionString, previousOptions?.ConnectionString, StringComparison.Ordinal))          throw new LinqToDBException($"Option '{nameof(ConnectionOptions.ConnectionString)}' cannot be changed for context dynamically.");
+				if (!string.Equals(options.ProviderName, previousOptions?.ProviderName, StringComparison.Ordinal))              throw new LinqToDBException($"Option '{nameof(ConnectionOptions.ProviderName)}' cannot be changed for context dynamically.");
+				if (options.DbConnection              != previousOptions?.DbConnection)              throw new LinqToDBException($"Option '{nameof(ConnectionOptions.DbConnection)}' cannot be changed for context dynamically.");
+				if (options.DbTransaction             != previousOptions?.DbTransaction)             throw new LinqToDBException($"Option '{nameof(ConnectionOptions.DbTransaction)}' cannot be changed for context dynamically.");
+				if (options.DisposeConnection         != previousOptions?.DisposeConnection)         throw new LinqToDBException($"Option '{nameof(ConnectionOptions.DisposeConnection)}' cannot be changed for context dynamically.");
+				if (options.DataProvider              != previousOptions?.DataProvider)              throw new LinqToDBException($"Option '{nameof(ConnectionOptions.DataProvider)}' cannot be changed for context dynamically.");
+				if (options.ConnectionFactory         != previousOptions?.ConnectionFactory)         throw new LinqToDBException($"Option '{nameof(ConnectionOptions.ConnectionFactory)}' cannot be changed for context dynamically.");
+				if (options.DataProviderFactory       != previousOptions?.DataProviderFactory)       throw new LinqToDBException($"Option '{nameof(ConnectionOptions.DataProviderFactory)}' cannot be changed for context dynamically.");
+				if (options.OnEntityDescriptorCreated != previousOptions?.OnEntityDescriptorCreated) throw new LinqToDBException($"Option '{nameof(ConnectionOptions.OnEntityDescriptorCreated)}' cannot be changed for context dynamically.");
 
 				Action? action = null;
 
@@ -924,8 +959,6 @@ namespace LinqToDB
 			if (((IConfigurationID)prevOptions).ConfigurationID == ((IConfigurationID)newOptions).ConfigurationID)
 				return null;
 
-			var configurationID = _configurationID;
-
 			Options          = newOptions;
 			_configurationID = null;
 
@@ -934,12 +967,8 @@ namespace LinqToDB
 			action += () =>
 			{
 				Options          = prevOptions;
-
-#if DEBUG
+				// not restored: an interceptor added or removed inside the scope changes it
 				_configurationID = null;
-#else
-				_configurationID = configurationID;
-#endif
 			};
 
 			return new DisposableAction(action);
@@ -948,15 +977,14 @@ namespace LinqToDB
 		/// <inheritdoc cref="IDataContext.UseMappingSchema"/>
 		public IDisposable? UseMappingSchema(MappingSchema mappingSchema)
 		{
-			var oldSchema       = MappingSchema;
-			var configurationID = _configurationID;
+			var oldSchema = MappingSchema;
 
 			AddMappingSchema(mappingSchema);
 
 			return new DisposableAction(() =>
 			{
+				// resets the configuration ID, which is not restored: an interceptor added or removed inside the scope changes it
 				((IDataContext)this).SetMappingSchema(oldSchema);
-				_configurationID = configurationID;
 			});
 		}
 

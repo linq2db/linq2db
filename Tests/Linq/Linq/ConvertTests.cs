@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Data.Linq;
 using System.Globalization;
 using System.Linq;
 using System.Linq.Expressions;
@@ -81,6 +83,616 @@ namespace Tests.Linq
 			AreEqual(
 				from p in from t in Types select Convert.ToInt64(t.MoneyValue) where p > 0 select p,
 				from p in from t in db.Types select Convert.ToInt64(t.MoneyValue) where p > 0 select p);
+		}
+
+		sealed class WideDecimal
+		{
+			[PrimaryKey                                                  ] public int      Id { get; set; }
+			[Column(Precision = 35, Scale = 2)                           ] public decimal  D  { get; set; }
+			[Column(DbType = "Decimal(35, 2)", Precision = 35, Scale = 2)] public decimal  S  { get; set; }
+			[Column(Precision = 35, Scale = 2)                           ] public decimal? N  { get; set; }
+			[Column(Precision = 10, Scale = 2)                           ] public decimal  E  { get; set; }
+			[Column(Precision =  4, Scale = 4)                           ] public decimal  F  { get; set; }
+			[Column(Precision = 20, Scale = 12)                          ] public decimal  H  { get; set; }
+		}
+
+		// Past 2^53 a Double no longer holds every integer, so a Decimal->integer conversion must not pass through one.
+		[Test]
+		public void DecimalToInt64PastDoublePrecision([IncludeDataSources(true, TestProvName.AllYdb)] string context)
+		{
+			var data = new[]
+			{
+				new WideDecimal { Id = 1, D =  9007199254740993.25m, S =  9007199254740993.25m, N =  9007199254740993.25m, E =  3.50m, F =  0.1234m, H =  1.499999999999m },
+				new WideDecimal { Id = 2, D =  9007199254740993.75m, S =  9007199254740993.75m, N =  9007199254740993.75m, E =  1.75m, F = -0.5000m, H = -1.499999999999m },
+				new WideDecimal { Id = 3, D = -9007199254740993.75m, S = -9007199254740993.75m, N = -9007199254740993.75m, E = -2.25m, F =  0.9999m, H =  1.5m            },
+				new WideDecimal { Id = 4, D = 12345678901234567.50m, S = 12345678901234567.50m, N = 12345678901234567.50m, E =  3.10m, F = -0.9999m, H =  0.25m           },
+				new WideDecimal { Id = 5, D =  2.50m,                S =  2.50m,                N = null,                  E =  1.95m, F =  0.5000m, H = -0.75m           },
+				new WideDecimal { Id = 6, D = -2.50m,                S = -2.50m,                N = -2.50m,                E = -0.50m, F =  0m,      H =  0m              },
+			};
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			var query =
+				from r in t
+				orderby r.Id
+				select new
+				{
+					r.Id,
+					D        = Sql.AsSql((long)r.D),
+					DRounded = Sql.AsSql(Convert.ToInt64(r.D)),
+					S        = Sql.AsSql((long)r.S),
+					SRounded = Sql.AsSql(Convert.ToInt64(r.S)),
+					N        = Sql.AsSql((long?)r.N),
+					Product  = Sql.AsSql((long)(r.E * r.E)),
+					F        = Sql.AsSql((long)r.F),
+					Sum      = Sql.AsSql((long)(r.H + r.H)),
+					FProduct = Sql.AsSql((long)(r.F * r.F)),
+				};
+
+			AssertQuery(query);
+		}
+
+		sealed class DoubleStoredDecimal
+		{
+			[PrimaryKey                        ] public int     Id { get; set; }
+			[Column(DataType = DataType.Double)] public decimal D  { get; set; }
+		}
+
+		// A decimal stored as Double is not a YQL Decimal: it truncates in Double, not through Decimal casts.
+		[Test]
+		public void DoubleStoredDecimalToInt64([IncludeDataSources(true, TestProvName.AllYdb)] string context)
+		{
+			var data = new[]
+			{
+				new DoubleStoredDecimal { Id = 1, D =  2.5m  },
+				new DoubleStoredDecimal { Id = 2, D =  3.75m },
+				new DoubleStoredDecimal { Id = 3, D = -2.5m  },
+				new DoubleStoredDecimal { Id = 4, D = -3.75m },
+			};
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			var query =
+				from r in t
+				orderby r.Id
+				select new
+				{
+					r.Id,
+					D        = Sql.AsSql((long)r.D),
+					DRounded = Sql.AsSql(Convert.ToInt64(r.D)),
+				};
+
+			AssertQuery(query);
+		}
+
+		sealed class DecimalStoredDouble
+		{
+			[PrimaryKey                                                    ] public int    Id { get; set; }
+			[Column(DataType = DataType.Decimal)                           ] public double A  { get; set; }
+			[Column(DataType = DataType.Decimal, Precision = 22, Scale = 9)] public double L  { get; set; }
+		}
+
+		// A double stored as Decimal truncates exactly in Decimal: (long) and (int) cast it directly rather than through Text,
+		// while Convert.ToInt64 rounds in Double first and narrows that result through Text.
+		[Test]
+		public void DecimalStoredDoubleToInt64([IncludeDataSources(true, TestProvName.AllYdb)] string context)
+		{
+			var data = new[]
+			{
+				new DecimalStoredDouble { Id = 1, A =  3.75, L =  3.75 },
+				new DecimalStoredDouble { Id = 2, A = -3.75, L = -3.75 },
+				new DecimalStoredDouble { Id = 3, A =  2.5,  L =  2.5  },
+			};
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			var query =
+				from r in t
+				orderby r.Id
+				select new
+				{
+					r.Id,
+					A        = Sql.AsSql((long)r.A),
+					ARounded = Sql.AsSql(Convert.ToInt64(r.A)),
+					L        = Sql.AsSql((int)r.L),
+				};
+
+			AssertQuery(query);
+
+			var truncation = t
+				.Select(r => new
+				{
+					A = Sql.AsSql((long)r.A),
+					L = Sql.AsSql((int)r.L),
+				});
+
+			truncation
+				.ToSqlQuery()
+				.Sql
+				.ShouldNotContain("AS Text");
+		}
+
+		sealed class DoubleValue
+		{
+			[PrimaryKey] public int    Id { get; set; }
+			[Column    ] public double F  { get; set; }
+		}
+
+		// An integer cast between two floating values truncates, so the pair of casts cannot fold away. The rows stay positive:
+		// several providers floor a negative fraction.
+		// Access drops every numeric cast, so the value comes back untruncated.
+		[ActiveIssue(6070, Configuration = TestProvName.AllAccess, ErrorMessage = "Truncated = 1 } <> { Id = 1, Truncated = 1.25 }")]
+		[Test]
+		public void DoubleThroughIntToDouble([DataSources] string context)
+		{
+			var data = new[]
+			{
+				new DoubleValue { Id = 1, F = 1.25 },
+				new DoubleValue { Id = 2, F = 2.25 },
+			};
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			var query =
+				from r in t
+				orderby r.Id
+				select new
+				{
+					r.Id,
+					Truncated = Sql.AsSql((double)(int)r.F),
+				};
+
+			AssertQuery(query);
+		}
+
+		sealed class NumberValue
+		{
+			[PrimaryKey] public int    Id { get; set; }
+			[Column    ] public int    I  { get; set; }
+			[Column    ] public double F  { get; set; }
+			[Column    ] public float  S  { get; set; }
+		}
+
+		// (decimal) is typed with the mapping's default decimal, which can hold fewer integer digits than the value: Decimal(18,10)
+		// on SQL Server and Sybase, Decimal(22,9) on YDB. F and S have at most 15 / 7 significant digits, where C#'s (decimal) is
+		// exact.
+		[Test]
+		public void NumberThroughDecimal([DataSources] string context)
+		{
+			var data = new[]
+			{
+				new NumberValue { Id = 1, I = 7,         F = 123456789.25, S = 1e8f },
+				new NumberValue { Id = 2, I = 123456789, F = 987654321.75, S = 2e8f },
+			};
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			var query =
+				from r in t
+				orderby r.Id
+				select new
+				{
+					r.Id,
+					I = Sql.AsSql((int)(decimal)r.I),
+					F = Sql.AsSql((double)(decimal)r.F),
+					S = Sql.AsSql((float)(decimal)r.S),
+				};
+
+			AssertQuery(query);
+		}
+
+		sealed class TextRoundTripValue
+		{
+			[PrimaryKey] public int    Id { get; set; }
+			[Column    ] public double F  { get; set; }
+			[Column    ] public float  S  { get; set; }
+			[Column    ] public bool   B  { get; set; }
+		}
+
+		// SQL Server writes a float or real as text with 6 digits.
+		[Test]
+		public void ScalarThroughText([DataSources] string context)
+		{
+			var data = new[]
+			{
+				new TextRoundTripValue { Id = 1, F = 1.23456789, S = 1.234568f, B = true  },
+				new TextRoundTripValue { Id = 2, F = 9.87654321, S = 9.876543f, B = false },
+			};
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			var query =
+				from r in t
+				orderby r.Id
+				select new
+				{
+					r.Id,
+					F = Sql.AsSql(double.Parse(Sql.ConvertTo<string>.From(r.F))),
+					S = Sql.AsSql(float.Parse(Sql.ConvertTo<string>.From(r.S))),
+					B = Sql.AsSql(bool.Parse(Sql.ConvertTo<string>.From(r.B))),
+				};
+
+			AssertQuery(query);
+
+			var same =
+				from r in t
+				where double.Parse(Sql.ConvertTo<string>.From(r.F)) == r.F
+				select r.Id;
+
+			AssertQuery(same);
+		}
+
+		sealed class Int64Value
+		{
+			[PrimaryKey] public int  Id { get; set; }
+			[Column    ] public long L  { get; set; }
+		}
+
+		// The Int64 cells of NumberThroughDecimal and ScalarThroughText: 17 digits outgrow YDB's Decimal(22,9), DuckDB's
+		// DECIMAL(18,3) and Informix's 16-digit DECIMAL.
+		// Access has no 64-bit integer type: CREATE TABLE fails with "Syntax error in field definition".
+		[Test]
+		public void Int64ThroughDecimalAndText([DataSources(TestProvName.AllNativeAccess, TestProvName.AccessLibRedMdb)] string context)
+		{
+			var data = new[]
+			{
+				new Int64Value { Id = 1, L = 7                 },
+				new Int64Value { Id = 2, L = 12345678901234567 },
+			};
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			var query =
+				from r in t
+				orderby r.Id
+				select new
+				{
+					r.Id,
+					Decimal = Sql.AsSql((long)(decimal)r.L),
+					Text    = Sql.AsSql(long.Parse(Sql.ConvertTo<string>.From(r.L))),
+				};
+
+			AssertQuery(query);
+		}
+
+		sealed class FoldPairRow
+		{
+			[PrimaryKey] public int      Id { get; set; }
+			[Column    ] public float    S  { get; set; }
+			[Column    ] public double   F  { get; set; }
+			[Column    ] public DateTime D  { get; set; }
+		}
+
+		// A pair of casts folds only when the round trip loses nothing. The assertions read CAST text, which SQLite renders for
+		// every cast (PostgreSQL writes ::, ClickHouse toInt32).
+		[Test]
+		public void CastPairFoldsOnlyWhenLossless([IncludeDataSources(ProviderName.SQLiteMS)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable<FoldPairRow>();
+
+			t
+				.Select(r => Sql.AsSql((int)(long)r.Id))
+				.ToSqlQuery()
+				.Sql
+				.ShouldNotContain("CAST(");
+
+			t
+				.Select(r => Sql.AsSql((float)(double)r.S))
+				.ToSqlQuery()
+				.Sql
+				.ShouldNotContain("CAST(");
+
+			t
+				.Select(r => Sql.AsSql((int)(short)r.Id))
+				.ToSqlQuery()
+				.Sql
+				.ShouldContain("CAST(");
+
+			t
+				.Select(r => Sql.AsSql((int)(uint)r.Id))
+				.ToSqlQuery()
+				.Sql
+				.ShouldNotContain("CAST(");
+
+			t
+				.Select(r => Sql.AsSql(DateTime.Parse(Sql.ConvertTo<string>.From(r.D))))
+				.ToSqlQuery()
+				.Sql
+				.ShouldNotContain("CAST(");
+
+			t
+				.Select(r => Sql.AsSql(double.Parse(Sql.ConvertTo<string>.From(r.F))))
+				.ToSqlQuery()
+				.Sql
+				.ShouldNotContain("CAST(");
+
+			t
+				.Select(r => Sql.AsSql(float.Parse(Sql.ConvertTo<string>.From(r.S))))
+				.ToSqlQuery()
+				.Sql
+				.ShouldNotContain("CAST(");
+
+			t
+				.Select(r => Sql.AsSql(int.Parse(Sql.ConvertTo<string>.From(r.Id))))
+				.ToSqlQuery()
+				.Sql
+				.ShouldNotContain("CAST(");
+
+			t
+				.Select(r => Sql.AsSql((int)(decimal)r.Id))
+				.ToSqlQuery()
+				.Sql
+				.ShouldNotContain("CAST(");
+
+			t
+				.Select(r => Sql.AsSql((float)(decimal)r.S))
+				.ToSqlQuery()
+				.Sql
+				.ShouldNotContain("CAST(");
+		}
+
+		[ActiveIssue(6357, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be empty but had",
+			Details = "A boxed 7.4 is converted to the int column type by Convert.ChangeType and matches row 7; measured on every local provider")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6357")]
+		public void ObjectFractionalNumberIsNotRoundedToIntColumn([DataSources] string context)
+		{
+			List<object> ids = [7.4];
+
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.Where(p => ids.Contains(p.ParentID))
+				.Select(p => p.ParentID);
+
+			// 7.4 is not equal to any integer id; it must not be rounded to 7.
+			query
+				.ToList()
+				.ShouldBeEmpty();
+		}
+
+		sealed class FractionalValue
+		{
+			[PrimaryKey] public int      Id     { get; set; }
+			[Column    ] public decimal? Amount { get; set; }
+			[Column    ] public double?  Ratio  { get; set; }
+		}
+
+		[ActiveIssue(6380, ErrorMessage = "<> { Id = 1, Byte = 100, Int16 = 100, Int32 = 100, Int64 = 100 }",
+			Details = "Convert.ToXxx over a nullable fractional column binds to the object overload and truncates 100.7 to 100; measured on every local provider")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6380")]
+		public void ConvertToInt32NullableFractionalRounds([DataSources] string context)
+		{
+			var data = new[]
+			{
+				new FractionalValue { Id = 1, Amount = 100.7m, Ratio = 100.7 },
+				new FractionalValue { Id = 2, Amount = 100.2m, Ratio = 100.2 },
+				new FractionalValue { Id = 3, Amount = 99.4m,  Ratio = 99.4  },
+			};
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			var amounts =
+				from r in t
+				orderby r.Id
+				select new
+				{
+					r.Id,
+					Byte  = Sql.AsSql(Convert.ToByte (r.Amount)),
+					Int16 = Sql.AsSql(Convert.ToInt16(r.Amount)),
+					Int32 = Sql.AsSql(Convert.ToInt32(r.Amount)),
+					Int64 = Sql.AsSql(Convert.ToInt64(r.Amount)),
+				};
+
+			AssertQuery(amounts);
+
+			var ratios =
+				from r in t
+				orderby r.Id
+				select new
+				{
+					r.Id,
+					Byte  = Sql.AsSql(Convert.ToByte (r.Ratio)),
+					Int16 = Sql.AsSql(Convert.ToInt16(r.Ratio)),
+					Int32 = Sql.AsSql(Convert.ToInt32(r.Ratio)),
+					Int64 = Sql.AsSql(Convert.ToInt64(r.Ratio)),
+				};
+
+			AssertQuery(ratios);
+
+			var filtered =
+				from r in t
+				where Convert.ToInt32(r.Amount) <= 100
+				orderby r.Id
+				select r.Id;
+
+			filtered
+				.ToList()
+				.ShouldBe([2, 3]);
+		}
+
+		sealed class BlankSeparatorRow
+		{
+			[PrimaryKey] public int    Id        { get; set; }
+			[Column    ] public string Region    { get; set; } = null!;
+			[Column    ] public char   Separator { get; set; }
+			[Column    ] public string Number    { get; set; } = null!;
+			[Column    ] public string Text      { get; set; } = null!;
+		}
+
+		[ActiveIssue(6383, Configuration = TestProvName.AllDB2, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1]{1}but was",
+			Details = "RTrim(Char(Separator)) turns a space into an empty string, so the interpolated key does not match; measured on DB2 LUW")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6383")]
+		// DB2: a char to string conversion renders RTRIM(CHAR(x)), so a space becomes an empty string; SQLite is the control
+		public void CharSpaceToStringKeepsBlank([IncludeDataSources(true, TestProvName.AllDB2, TestProvName.AllSQLiteBase)] string context)
+		{
+			var data = new[]
+			{
+				new BlankSeparatorRow { Id = 1, Region = "AB", Separator = ' ', Number = "12", Text = "a-b-c" },
+				new BlankSeparatorRow { Id = 2, Region = "AB", Separator = '-', Number = "12", Text = "d-e"   },
+			};
+
+			var blank = ' ';
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			var matched = t
+				.Where(p => $"{p.Region}{p.Separator}{p.Number}" == "AB 12")
+				.Select(p => p.Id);
+
+			matched
+				.ToList()
+				.ShouldBe([1]);
+
+			var replaced = t
+				.Where(p => p.Id == 1)
+				.Select(p => Sql.AsSql(p.Text.Replace('-', blank)));
+
+			replaced
+				.ToList()
+				.ShouldBe(["a b c"]);
+		}
+
+		sealed class ZoneReading
+		{
+			[PrimaryKey] public int  Id   { get; set; }
+			[Column    ] public char Zone { get; set; }
+		}
+
+		[ActiveIssue(6423, Configurations = [TestProvName.AllSQLite, TestProvName.AllMySql, TestProvName.AllAccess, TestProvName.AllSapHana], ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[2, 3]{1}but was",
+			Details = "The char column is compared with the raw byte value, so 'X' is not excluded; measured on SQLite, MySqlConnector 8.0 and Access ACE OleDb; measured on CI: Access ODBC/LibRed, SAP HANA Native/ODBC")]
+		[ActiveIssue(6423, Configuration = ProviderName.ClickHouseMySql, ErrorTypeName = "MySqlConnector.MySqlException", ErrorMessage = "There is no supertype for types FixedString(1), UInt8",
+			Details = "The char column is compared with the raw byte value; measured on CI: ClickHouse.MySql")]
+		[ActiveIssue(6423, Configuration = TestProvName.AllInformix, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "A character to numeric conversion process failed",
+			Details = "The char column is compared with the raw byte value; measured on CI: Informix.DB2")]
+		[ActiveIssue(6423, Configuration = ProviderName.ClickHouseDriver, ErrorTypeName = "ClickHouse.Driver.ClickHouseServerException", ErrorMessage = "There is no supertype for types FixedString(1), UInt8",
+			Details = "The char column is compared with the raw byte value; measured on ClickHouse.Driver")]
+		[ActiveIssue(6423, Configuration = ProviderName.ClickHouseOctonica, ErrorTypeName = "Octonica.ClickHouseClient.Exceptions.ClickHouseServerException", ErrorMessage = "There is no supertype for types FixedString(1), UInt8",
+			Details = "The char column is compared with the raw byte value; measured on ClickHouse.Octonica")]
+		[ActiveIssue(6423, Configuration = TestProvName.AllDB2, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "ERROR [22001]",
+			Details = "The byte value is bound against the CHAR(1) column and truncates; measured on DB2 LUW, whose server text was lost to a codepage error")]
+		[ActiveIssue(6423, Configuration = TestProvName.AllDuckDB, ErrorTypeName = "DuckDB.NET.Data.DuckDBException", ErrorMessage = "Could not convert string 'X' to UINT8",
+			Details = "The char column is compared with the raw byte value; measured on DuckDB")]
+		[ActiveIssue(6423, Configuration = TestProvName.AllFirebird, ErrorTypeName = "FirebirdSql.Data.FirebirdClient.FbException", ErrorMessage = "string right truncation",
+			Details = "The byte value is bound against the CHAR(1) column and truncates; measured on Firebird 5")]
+		[ActiveIssue(6423, Configuration = TestProvName.AllOracleManaged, ErrorTypeName = "Oracle.ManagedDataAccess.Client.OracleException", ErrorMessage = "ORA-01722",
+			Details = "The char column is compared with the raw byte value; measured on Oracle 11 Managed; Oracle 23 words the same error differently (CI)")]
+		[ActiveIssue(6423, Configuration = TestProvName.AllPostgreSQL, ErrorTypeName = "Npgsql.PostgresException", ErrorMessage = "operator does not exist: character <> smallint",
+			Details = "The char column is compared with the raw byte value; measured on PostgreSQL 18")]
+		[ActiveIssue(6423, Configuration = TestProvName.AllSqlCe, ErrorTypeName = "System.Data.SqlServerCe.SqlCeException", ErrorMessage = "Data conversion failed",
+			Details = "The char column is compared with the raw byte value; measured on SqlCe")]
+		[ActiveIssue(6423, Configuration = TestProvName.AllSqlServerSystem, ErrorTypeName = "System.Data.SqlClient.SqlException", ErrorMessage = "converting the nvarchar value 'X' to data type int",
+			Details = "The char column is compared with the raw byte value; measured on SQL Server 2022 with System.Data.SqlClient")]
+		[ActiveIssue(6423, Configuration = TestProvName.AllSqlServerMS, ErrorTypeName = "Microsoft.Data.SqlClient.SqlException", ErrorMessage = "converting the nvarchar value 'X' to data type int",
+			Details = "The char column is compared with the raw byte value; same server error as the measured System.Data.SqlClient run")]
+		[ActiveIssue(6423, Configuration = ProviderName.SybaseManaged, ErrorTypeName = "AdoNetCore.AseClient.AseException", ErrorMessage = "Implicit conversion from datatype 'CHAR' to 'TINYINT' is not allowed",
+			Details = "The char column is compared with the raw byte value; measured on Sybase.Managed")]
+		[ActiveIssue(6423, Configuration = TestProvName.AllYdb, ErrorTypeName = "Ydb.Sdk.Ado.YdbException", ErrorMessage = "Error: Type annotation",
+			Details = "The char column is compared with the raw byte value and YQL rejects the mixed-type comparison; measured on YDB")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6423")]
+		public void CharColumnComparedWithByteVariable([DataSources] string context)
+		{
+			var data = new[]
+			{
+				new ZoneReading { Id = 1, Zone = 'X' },
+				new ZoneReading { Id = 2, Zone = 'Y' },
+				new ZoneReading { Id = 3, Zone = '7' },
+			};
+
+			byte   code   = 88;
+			sbyte  sCode  = 88;
+			short  shCode = 88;
+			ushort uCode  = 88;
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			t
+				.Where(r => r.Zone != code)
+				.OrderBy(r => r.Id)
+				.Select(r => r.Id)
+				.ToList()
+				.ShouldBe([2, 3]);
+
+			t
+				.Where(r => r.Zone == code)
+				.OrderBy(r => r.Id)
+				.Select(r => r.Id)
+				.ToList()
+				.ShouldBe([1]);
+
+			t
+				.Where(r => r.Zone > code)
+				.OrderBy(r => r.Id)
+				.Select(r => r.Id)
+				.ToList()
+				.ShouldBe([2]);
+
+			t
+				.Where(r => r.Zone == sCode)
+				.Select(r => r.Id)
+				.ToList()
+				.ShouldBe([1]);
+
+			t
+				.Where(r => r.Zone == shCode)
+				.Select(r => r.Id)
+				.ToList()
+				.ShouldBe([1]);
+
+			t
+				.Where(r => r.Zone == uCode)
+				.Select(r => r.Id)
+				.ToList()
+				.ShouldBe([1]);
+		}
+
+		sealed class FloatingRow
+		{
+			[PrimaryKey] public int    Id  { get; set; }
+			[Column    ] public double F64 { get; set; }
+			[Column    ] public float  F32 { get; set; }
+		}
+
+		[ActiveIssue(6543, Configuration = TestProvName.AllClickHouse, ErrorTypeName = "LinqToDB.Common.LinqToDBConvertException", ErrorMessage = "Unsupported Double type mapping: SByte",
+			Details = "The ClickHouse mapping schema converts a double only from Int32; measured on ClickHouse.Driver and ClickHouse.Octonica")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6543")]
+		// ClickHouse: ConvertDouble accepts only Int32, so a float column beside another integer type throws; SQLite is the control
+		public void FloatingColumnWithIntegerVariableOfOtherType([IncludeDataSources(true, TestProvName.AllClickHouse, TestProvName.AllSQLiteBase)] string context)
+		{
+			var data = new[]
+			{
+				new FloatingRow { Id = 1, F64 = 3, F32 = 3 },
+			};
+
+			sbyte s4 = 4;
+			int   i4 = 4;
+			sbyte s2 = 2;
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			t
+				.Count(x => x.F64 < s4)
+				.ShouldBe(1);
+
+			t
+				.Count(x => x.F32 < i4)
+				.ShouldBe(1);
+
+			t
+				.Select(x => Sql.AsSql(s2 * x.F64))
+				.First()
+				.ShouldBe(6d);
 		}
 
 		[Test]
@@ -288,7 +900,7 @@ namespace Tests.Linq
 		public void ToDecimal2([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
-			AreEqual(
+			AreEqualWithinDelta(
 				from t in Types select Sql.Convert(Sql.Types.Decimal(10, 4), t.MoneyValue),
 				from t in db.Types select Sql.Convert(Sql.Types.Decimal(10, 4), t.MoneyValue));
 		}
@@ -297,7 +909,7 @@ namespace Tests.Linq
 		public void ToDecimal3([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
-			AreEqual(
+			AreEqualWithinDelta(
 				from p in from t in Types select (decimal)t.MoneyValue where p > 0 select p,
 				from p in from t in db.Types select (decimal)t.MoneyValue where p > 0 select p);
 		}
@@ -334,7 +946,7 @@ namespace Tests.Linq
 		public void ToSmallMoney([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
-			AreEqual(
+			AreEqualWithinDelta(
 				from t in Types select (decimal)Sql.Convert(Sql.Types.SmallMoney, t.MoneyValue),
 				from t in db.Types select (decimal)Sql.Convert(Sql.Types.SmallMoney, t.MoneyValue));
 		}
@@ -609,6 +1221,10 @@ namespace Tests.Linq
 				select t);
 		}
 
+#if NET11_0_OR_GREATER
+		[ActiveIssue(Configuration = TestProvName.AllSybase, ErrorMessage = "Expected list cannot be empty",
+			Details = "https://github.com/DataAction/AdoNetCore.AseClient/issues/240. AdoNetCore.AseClient returns DECIMAL through a double on .NET 11, so MoneyValue reads back as 4.5000000000000003 rather than 4.5 and the client-side `!Sql.Convert(Bit, MoneyValue - 4.5m)` filter selects nothing. A comparison tolerance cannot fix a predicate. The same driver and query return 4.5 on .NET 10.")]
+#endif
 		[Test]
 		public void ToBit2([DataSources] string context)
 		{
@@ -1600,37 +2216,35 @@ namespace Tests.Linq
 			sqlConverted.ShouldBeEquivalentTo(noSqlConverted);
 		}
 
-		#region Issue #4043
-
-		[Table("Issue4043")]
-		class Issue4043TableRaw
+		[Table("ValueObjectJsonConversion")]
+		class ValueObjectRawTable
 		{
 			[Column] public int     Id    { get; set; }
 			[Column] public string? Value { get; set; }
 
-			public static readonly Issue4043TableRaw[] Data = new[]
+			public static readonly ValueObjectRawTable[] Data = new[]
 			{
-				new Issue4043TableRaw() { Id = 1, Value = /*lang=json,strict*/ "{\"Field1\": 1, \"Field2\": -1 }" }
+				new ValueObjectRawTable() { Id = 1, Value = /*lang=json,strict*/ "{\"Field1\": 1, \"Field2\": -1 }" }
 			};
 		}
 
-		[Table("Issue4043")]
-		class Issue4043Table
+		[Table("ValueObjectJsonConversion")]
+		class ValueObjectTable
 		{
 			[Column] public int          Id    { get; set; }
 			[Column] public ValueObject? Value { get; set; }
 		}
 
-		[Table("Issue4043")]
-		class Issue4043ScalarTable
+		[Table("ValueObjectJsonConversion")]
+		class ValueObjectScalarTable
 		{
 			[Column] public ValueObject? Value { get; set; }
 		}
 
-		[Table("Issue4043")]
-		class Issue4043TableWithCtor
+		[Table("ValueObjectJsonConversion")]
+		class ValueObjectTableWithCtor
 		{
-			public Issue4043TableWithCtor(int Id, ValueObject? Value)
+			public ValueObjectTableWithCtor(int Id, ValueObject? Value)
 			{
 				this.Id    = Id;
 				this.Value = Value;
@@ -1640,10 +2254,10 @@ namespace Tests.Linq
 			[Column] public ValueObject? Value { get; set; }
 		}
 
-		[Table("Issue4043")]
-		class Issue4043ScalarTableWithCtor
+		[Table("ValueObjectJsonConversion")]
+		class ValueObjectScalarTableWithCtor
 		{
-			public Issue4043ScalarTableWithCtor(ValueObject? Value)
+			public ValueObjectScalarTableWithCtor(ValueObject? Value)
 			{
 				this.Value = Value;
 			}
@@ -1664,9 +2278,9 @@ namespace Tests.Linq
 			ms.SetConvertExpression<string, ValueObject?>(json => JsonSerializer.Deserialize<ValueObject>(json, (JsonSerializerOptions?)null));
 
 			using var db = GetDataContext(context, ms);
-			using var _  = db.CreateLocalTable(Issue4043TableRaw.Data);
+			using var _  = db.CreateLocalTable(ValueObjectRawTable.Data);
 
-			var result = db.Execute<Issue4043Table>("select Id, Value from Issue4043");
+			var result = db.Execute<ValueObjectTable>("select Id, Value from ValueObjectJsonConversion");
 
 			Assert.That(result, Is.Not.Null);
 			using (Assert.EnterMultipleScope())
@@ -1685,9 +2299,9 @@ namespace Tests.Linq
 			ms.SetConvertExpression<string, ValueObject?>(json => JsonSerializer.Deserialize<ValueObject>(json, (JsonSerializerOptions?)null));
 
 			using var db = GetDataContext(context, ms);
-			using var _  = db.CreateLocalTable(Issue4043TableRaw.Data);
+			using var _  = db.CreateLocalTable(ValueObjectRawTable.Data);
 
-			var result = db.Execute<Issue4043TableWithCtor>("select Id, Value from Issue4043");
+			var result = db.Execute<ValueObjectTableWithCtor>("select Id, Value from ValueObjectJsonConversion");
 
 			Assert.That(result, Is.Not.Null);
 			using (Assert.EnterMultipleScope())
@@ -1706,9 +2320,9 @@ namespace Tests.Linq
 			ms.SetConvertExpression<string, ValueObject?>(json => JsonSerializer.Deserialize<ValueObject>(json, (JsonSerializerOptions?)null));
 
 			using var db = GetDataContext(context, ms);
-			using var _  = db.CreateLocalTable(Issue4043TableRaw.Data);
+			using var _  = db.CreateLocalTable(ValueObjectRawTable.Data);
 
-			var result = db.Execute<Issue4043ScalarTable>("select Value from Issue4043");
+			var result = db.Execute<ValueObjectScalarTable>("select Value from ValueObjectJsonConversion");
 
 			Assert.That(result, Is.Not.Null);
 			Assert.That(result.Value, Is.Not.Null);
@@ -1726,9 +2340,9 @@ namespace Tests.Linq
 			ms.SetConvertExpression<string, ValueObject?>(json => JsonSerializer.Deserialize<ValueObject>(json, (JsonSerializerOptions?)null));
 
 			using var db = GetDataContext(context, ms);
-			using var _  = db.CreateLocalTable(Issue4043TableRaw.Data);
+			using var _  = db.CreateLocalTable(ValueObjectRawTable.Data);
 
-			var result = db.Execute<Issue4043ScalarTableWithCtor>("select Value from Issue4043");
+			var result = db.Execute<ValueObjectScalarTableWithCtor>("select Value from ValueObjectJsonConversion");
 
 			Assert.That(result, Is.Not.Null);
 			Assert.That(result.Value, Is.Not.Null);
@@ -1747,9 +2361,9 @@ namespace Tests.Linq
 			ms.SetConvertExpression<string, ValueObject?>(json => JsonSerializer.Deserialize<ValueObject>(json, (JsonSerializerOptions?)null));
 
 			using var db = GetDataContext(context, ms);
-			using var _  = db.CreateLocalTable(Issue4043TableRaw.Data);
+			using var _  = db.CreateLocalTable(ValueObjectRawTable.Data);
 
-			var result = db.Execute<ValueObject>("select Value from Issue4043");
+			var result = db.Execute<ValueObject>("select Value from ValueObjectJsonConversion");
 
 			Assert.That(result, Is.Not.Null);
 			using (Assert.EnterMultipleScope())
@@ -1764,15 +2378,15 @@ namespace Tests.Linq
 		{
 			var ms = new MappingSchema();
 			new FluentMappingBuilder(ms)
-				.Entity<Issue4043Table>()
+				.Entity<ValueObjectTable>()
 				.Property(e => e.Value)
 				.HasConversion(o => JsonSerializer.Serialize(o, (JsonSerializerOptions?)null), json => JsonSerializer.Deserialize<ValueObject>(json, (JsonSerializerOptions?)null))
 				.Build();
 
 			using var db = GetDataContext(context, ms);
-			using var _  = db.CreateLocalTable(Issue4043TableRaw.Data);
+			using var _  = db.CreateLocalTable(ValueObjectRawTable.Data);
 
-			var result = db.Execute<Issue4043Table>("select Id, Value from Issue4043");
+			var result = db.Execute<ValueObjectTable>("select Id, Value from ValueObjectJsonConversion");
 
 			Assert.That(result, Is.Not.Null);
 			using (Assert.EnterMultipleScope())
@@ -1789,15 +2403,15 @@ namespace Tests.Linq
 		{
 			var ms = new MappingSchema();
 			new FluentMappingBuilder(ms)
-				.Entity<Issue4043TableWithCtor>()
+				.Entity<ValueObjectTableWithCtor>()
 				.Property(e => e.Value)
 				.HasConversion(o => JsonSerializer.Serialize(o, (JsonSerializerOptions?)null), json => JsonSerializer.Deserialize<ValueObject>(json, (JsonSerializerOptions?)null))
 				.Build();
 
 			using var db = GetDataContext(context, ms);
-			using var _  = db.CreateLocalTable(Issue4043TableRaw.Data);
+			using var _  = db.CreateLocalTable(ValueObjectRawTable.Data);
 
-			var result = db.Execute<Issue4043TableWithCtor>("select Id, Value from Issue4043");
+			var result = db.Execute<ValueObjectTableWithCtor>("select Id, Value from ValueObjectJsonConversion");
 
 			Assert.That(result, Is.Not.Null);
 			using (Assert.EnterMultipleScope())
@@ -1814,15 +2428,15 @@ namespace Tests.Linq
 		{
 			var ms = new MappingSchema();
 			new FluentMappingBuilder(ms)
-				.Entity<Issue4043ScalarTable>()
+				.Entity<ValueObjectScalarTable>()
 				.Property(e => e.Value)
 				.HasConversion(o => JsonSerializer.Serialize(o, (JsonSerializerOptions?)null), json => JsonSerializer.Deserialize<ValueObject>(json, (JsonSerializerOptions?)null))
 				.Build();
 
 			using var db = GetDataContext(context, ms);
-			using var _  = db.CreateLocalTable(Issue4043TableRaw.Data);
+			using var _  = db.CreateLocalTable(ValueObjectRawTable.Data);
 
-			var result = db.Execute<Issue4043ScalarTable>("select Value from Issue4043");
+			var result = db.Execute<ValueObjectScalarTable>("select Value from ValueObjectJsonConversion");
 
 			Assert.That(result, Is.Not.Null);
 			Assert.That(result.Value, Is.Not.Null);
@@ -1838,15 +2452,15 @@ namespace Tests.Linq
 		{
 			var ms = new MappingSchema();
 			new FluentMappingBuilder(ms)
-				.Entity<Issue4043ScalarTableWithCtor>()
+				.Entity<ValueObjectScalarTableWithCtor>()
 				.Property(e => e.Value)
 				.HasConversion(o => JsonSerializer.Serialize(o, (JsonSerializerOptions?)null), json => JsonSerializer.Deserialize<ValueObject>(json, (JsonSerializerOptions?)null))
 				.Build();
 
 			using var db = GetDataContext(context, ms);
-			using var _  = db.CreateLocalTable(Issue4043TableRaw.Data);
+			using var _  = db.CreateLocalTable(ValueObjectRawTable.Data);
 
-			var result = db.Execute<Issue4043ScalarTableWithCtor>("select Value from Issue4043");
+			var result = db.Execute<ValueObjectScalarTableWithCtor>("select Value from ValueObjectJsonConversion");
 
 			Assert.That(result, Is.Not.Null);
 			Assert.That(result.Value, Is.Not.Null);
@@ -1856,13 +2470,12 @@ namespace Tests.Linq
 				Assert.That(result.Value!.Field2, Is.EqualTo(-1));
 			}
 		}
-		#endregion
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5390")]
 		public void TestDateDontUseTypeFacets([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
-			using var tb = db.CreateLocalTable<Issue5390Table>();
+			using var tb = db.CreateLocalTable<DateTimePrecisionTable>();
 
 			var query = tb.GroupBy(o => new { o.CreatedOnUtc.Date })
 				.Select(g => new
@@ -1874,7 +2487,7 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		public class Issue5390Table
+		public class DateTimePrecisionTable
 		{
 			[Column(Precision = 6), PrimaryKey]
 			public DateTime CreatedOnUtc { get; set; }
@@ -1912,6 +2525,269 @@ namespace Tests.Linq
 
 			t.Count(r => Convert.ToDecimal(r.Value) > 0.005m).ShouldBe(1);
 			t.Count(r => Convert.ToDecimal(r.Value) < 0.005m).ShouldBe(1);
+		}
+
+		[Table(Name = "TypeConvertTable")]
+		public class TypeConvertTable
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			[Column(Length = 50), NotNull]
+			public string Name   { get; set; } = null!;
+
+			[Column(DataType = DataType.Char)]
+			public bool BoolValue { get; set; }
+
+			[Column(DataType = DataType.VarChar, Length = 50)]
+			public Guid? GuidValue { get; set; }
+
+			public override string ToString()
+			{
+				return string.Format("{0} {1} {2}", Name, BoolValue, GuidValue);
+			}
+
+			public override bool Equals(object? obj)
+			{
+				if (obj is not TypeConvertTable e)
+					return false;
+
+				return
+					Name      == e.Name &&
+					BoolValue == e.BoolValue &&
+					GuidValue == e.GuidValue;
+			}
+
+			public override int GetHashCode()
+			{
+				return 0;
+			}
+
+		}
+
+		[Table(Name = "TypeConvertTable")]
+		public class TypeConvertTableRaw
+		{
+			[Column(Length = 50), NotNull]
+			public string Name   { get; set; } = null!;
+
+			[Column(DataType = DataType.Char), NotNull]
+			public char BoolValue { get; set; }
+
+			[Column(DataType = DataType.VarChar, Length = 50), Nullable]
+			public string? GuidValue { get; set; }
+
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/192")]
+		public void ConvertExpressionsForBoolCharAndGuidVarChar([DataSources] string context)
+		{
+			var ms = new MappingSchema();
+
+			ms.SetConvertExpression<bool,   DataParameter>(_ => DataParameter.Char(null, _ ? 'Y' : 'N'));
+			ms.SetConvertExpression<char,   bool>(_ => _ == 'Y');
+			if (context.IsAnyOf(TestProvName.AllClickHouse))
+				ms.SetConvertExpression<string, bool>(_ => _.Trim('\0') == "Y");
+			else
+				ms.SetConvertExpression<string, bool>(_ => _.Trim() == "Y");
+
+			ms.SetConvertExpression<Guid?,  DataParameter>(_ => DataParameter.VarChar(null, _.ToString()));
+			ms.SetConvertExpression<string, Guid?>(_ => Guid.Parse(_));
+
+			using var db = GetDataContext(context, ms);
+			using var tbl = db.CreateLocalTable<TypeConvertTable>();
+				var notVerified = new TypeConvertTable
+				{
+					Id        = 1,
+					Name      = "NotVerified",
+					BoolValue = false,
+					GuidValue = TestData.Guid1
+				};
+
+				var verified = new TypeConvertTable
+				{
+					Id        = 2,
+					Name      = "Verified",
+					BoolValue = true,
+					GuidValue = TestData.Guid2
+				};
+
+				db.Insert(notVerified, tbl.TableName);
+			db.Insert(verified, tbl.TableName);
+				using (Assert.EnterMultipleScope())
+				{
+					Assert.That(db.GetTable<TypeConvertTableRaw>().TableName(tbl.TableName).Count(_ => _.BoolValue == 'N'), Is.EqualTo(1));
+					Assert.That(db.GetTable<TypeConvertTableRaw>().TableName(tbl.TableName).Count(_ => _.BoolValue == 'Y'), Is.EqualTo(1));
+					Assert.That(db.GetTable<TypeConvertTableRaw>().TableName(tbl.TableName).Count(_ => _.GuidValue == verified.GuidValue.ToString()), Is.EqualTo(1));
+
+					Assert.That(tbl.First(_ => _.BoolValue == false), Is.EqualTo(notVerified));
+					Assert.That(tbl.First(_ => _.BoolValue == true), Is.EqualTo(verified));
+
+					Assert.That(tbl.First(_ => _.BoolValue != true), Is.EqualTo(notVerified));
+					Assert.That(tbl.First(_ => _.BoolValue != false), Is.EqualTo(verified));
+
+					Assert.That(tbl.First(_ => !_.BoolValue), Is.EqualTo(notVerified));
+					Assert.That(tbl.First(_ => _.BoolValue), Is.EqualTo(verified));
+
+					Assert.That(tbl.First(_ => _.BoolValue.Equals(false)), Is.EqualTo(notVerified));
+					Assert.That(tbl.First(_ => _.BoolValue.Equals(true)), Is.EqualTo(verified));
+
+					Assert.That(tbl.First(_ => !_.BoolValue.Equals(true)), Is.EqualTo(notVerified));
+					Assert.That(tbl.First(_ => !_.BoolValue.Equals(false)), Is.EqualTo(verified));
+
+					Assert.That(tbl.First(_ => _.GuidValue == notVerified.GuidValue), Is.EqualTo(notVerified));
+					Assert.That(tbl.First(_ => _.GuidValue == verified.GuidValue), Is.EqualTo(verified));
+				}
+			}
+
+		[Table(Name = "Employees")]
+		public class EmployeeWithList : Northwind.EntityBase<int>
+		{
+			[PrimaryKey, Identity] public int EmployeeID;
+			[Column, NotNull] public string LastName = null!;
+			[Column, NotNull] public string FirstName = null!;
+			[Column] public string? Title;
+			[Column] public string? TitleOfCourtesy;
+			[Column] public DateTime? BirthDate;
+			[Column] public DateTime? HireDate;
+			[Column] public string? Address;
+			[Column] public string? City;
+			[Column] public string? Region;
+			[Column] public string? PostalCode;
+			[Column] public string? Country;
+			[Column] public string? HomePhone;
+			[Column] public List<string>? Extension;
+			[Column] public Binary? Photo;
+			[Column] public string? Notes;
+			[Column] public int? ReportsTo;
+			[Column] public string? PhotoPath;
+
+			[Association(ThisKey = "EmployeeID", OtherKey = "ReportsTo")]  public List<Northwind.Employee>          Employees           = null!;
+			[Association(ThisKey = "EmployeeID", OtherKey = "EmployeeID")] public List<Northwind.EmployeeTerritory> EmployeeTerritories = null!;
+			[Association(ThisKey = "EmployeeID", OtherKey = "EmployeeID")] public List<Northwind.Order>             Orders              = null!;
+			[Association(ThisKey = "ReportsTo", OtherKey = "EmployeeID")]  public Northwind.Employee                ReportsToEmployee   = null!;
+
+			public Northwind.Employee? Employee2 { get; set; }
+			public Northwind.Order? Order { get; set; }
+			public Northwind.EmployeeTerritory? EmployeeTerritory { get; set; }
+
+			protected override int Key
+			{
+				get { return EmployeeID; }
+			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/531")]
+		public void ListPropertyConvertedToDelimitedString([NorthwindDataContext] string context)
+		{
+			var ms = new MappingSchema();
+			ms.SetConverter<List<string>?, string?>((obj) =>
+			{
+				if (obj == null)
+					return null;
+				return string.Join(";", obj);
+			});
+			ms.SetConverter<List<string>, DataParameter>((obj) =>
+			{
+				if (obj == null)
+					return new DataParameter();
+				return new DataParameter { Value = string.Join(";", obj) };
+			});
+			ms.SetConverter<string?, List<string>?>((txt) =>
+			{
+				if (string.IsNullOrEmpty(txt))
+					return null;
+				return txt!.Split(';').ToList();
+			});
+
+			var names = new List<string>() { "Nancy", "Andrew" };
+
+			var ext = new List<string>() { "5467" };
+
+			using var db = new NorthwindDB(context);
+			db.AddMappingSchema(ms);
+			var jj = from e in db.GetTable<EmployeeWithList>()
+					 where e.Extension == ext
+					 select e;
+
+			var res1 = jj.ToList();
+
+			var zz =
+					from e in db.Employee
+					where names.Contains(e.FirstName)
+					select e;
+
+			var res2 = zz.ToList();
+
+			Assert.That(res2, Has.Count.EqualTo(2));
+		}
+
+		public class WrappedString
+		{
+			public string Value = null!;
+		}
+
+		[Table(Name = "Person")]
+		public class ConvertedStringPerson
+		{
+			[SequenceName(ProviderName.Firebird, "PersonID")]
+			[Column("PersonID", Configuration = ProviderName.ClickHouse)]
+			[Column("PersonID", IsIdentity = true)]
+			[PrimaryKey]
+			public int      ID         { get; set; }
+
+			[Column]public Gender    Gender     { get; set; }
+			[Column]public WrappedString  FirstName  { get; set; } = null!;
+			[Column]public WrappedString  MiddleName { get; set; } = null!;
+			[Column]public WrappedString? LastName   { get; set; }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/533")]
+		public void CustomConverterWithDataParameterOnInsert([DataSources] string context)
+		{
+			ResetPersonIdentity(context);
+
+			var ms = new MappingSchema();
+			ms.SetConverter<WrappedString, string?>((obj) =>
+			{
+				if (obj == null) return null;
+				                 return obj.Value;
+			});
+			ms.SetConverter<WrappedString, DataParameter>((obj) =>
+			{
+				if (obj == null) return new DataParameter {                    DataType = DataType.NVarChar };
+				                 return new DataParameter { Value = obj.Value, DataType = DataType.NVarChar };
+			});
+			ms.SetConverter<string, WrappedString?>((txt) =>
+			{
+				if (string.IsNullOrEmpty(txt)) return null;
+				                               return new WrappedString { Value = txt };
+			});
+
+			using (var db = GetDataContext(context, ms))
+			using (new RestoreBaseTables(db))
+			{
+				var obj = new ConvertedStringPerson
+				{
+					FirstName = new WrappedString { Value = "FirstName533" },
+					LastName  = new WrappedString { Value = "LastName533" },
+				};
+
+				int id;
+				if (context.IsAnyOf(TestProvName.AllClickHouse))
+				{
+					obj.ID = id = 100;
+					db.Insert(obj);
+				}
+				else
+					id = db.InsertWithInt32Identity(obj);
+
+				var obj2 = db.GetTable<ConvertedStringPerson>().First(_ => _.ID == id);
+				using (Assert.EnterMultipleScope())
+				{
+					Assert.That(obj2.MiddleName, Is.Null);
+					Assert.That(obj2.FirstName.Value, Is.EqualTo(obj.FirstName.Value));
+				}
+			}
 		}
 	}
 }

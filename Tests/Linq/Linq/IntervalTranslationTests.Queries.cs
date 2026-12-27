@@ -174,7 +174,7 @@ namespace Tests.Linq
 		/// parameter is over the line. A seconds-unit column lowers the same bound to seconds and stays well
 		/// under it, and a bound written into the statement is never bound at all.
 		/// <para>
-		/// Not an interval defect, and gated rather than declared for that reason: a plain captured <c>long</c>
+		/// Not an interval defect, and gated rather than declared for that reason: a plain captured <see langword="long"/>
 		/// compared against an ordinary integer column throws exactly the same way, with no duration anywhere. It
 		/// is also not declarable as a refusal - what escapes is a raw <see cref="OverflowException"/> rather than
 		/// one of ours, and the failure follows the <em>value</em>, not the shape of the query: the same comparison
@@ -371,9 +371,7 @@ namespace Tests.Linq
 		/// <c>Min</c> and <c>Max</c> put the lowered arithmetic inside an aggregate, which is where a provider that
 		/// renders the difference as a multi-part expression is most likely to object.
 		/// </remarks>
-		[ActiveIssue(5787, Configurations = [NoTickTotalProviders, UnsupportedDifferenceProviders],
-			ErrorTypeName = "System.InvalidOperationException", ErrorMessage = "There is no method 'AggregateExecute' on type 'LinqToDB.LinqExtensions' that matches the specified arguments",
-			Details = "Every provider that cannot translate the aggregate's body lands on that core defect, so none of them reaches the refusal it would otherwise report: verified on Access and on Informix, both giving the same 'no method AggregateExecute' failure in this shape. Asked outside a projection the same aggregates do refuse by name - LinqToDBException, 'could not be converted to SQL' - which is what this would assert once the fallback is fixed.")]
+		[ThrowsCannotBeConverted(NoTickTotalProviders + "," + UnsupportedDifferenceProviders)]
 		[Test]
 		public void AggregatesOverADifference([DataSources(false)] string context)
 		{
@@ -397,6 +395,37 @@ namespace Tests.Linq
 			row.Min.ShouldBe(shorter);
 			row.Max.ShouldBe(longer);
 			row.TotalMin.ShouldBe(shorter.TotalMinutes + longer.TotalMinutes);
+		}
+
+		/// <summary>
+		/// A sprint whose planning is spent before any of its tasks starts.
+		/// </summary>
+		[Table]
+		sealed class SprintRow
+		{
+			[PrimaryKey] public int    Id              { get; set; }
+			[Column]     public double PlanningMinutes { get; set; }
+		}
+
+		/// <summary>
+		/// A sum over a difference of no rows adds nothing.
+		/// </summary>
+		/// <remarks>
+		/// In SQL the sum of no rows is <c>NULL</c>, so the arithmetic around it has to see the zero the aggregate is
+		/// coalesced to.
+		/// </remarks>
+		[Test]
+		public void SumOverADifferenceOfNoRowsAddsNothing([IncludeDataSources(TestProvName.AllYdb)] string context)
+		{
+			using var db      = GetDataContext(context, BuildSchema());
+			using var sprints = db.CreateLocalTable(new[] { new SprintRow { Id = 1, PlanningMinutes = 30 } });
+			using var tasks   = db.CreateLocalTable<BudgetedTaskRow>();
+
+			var spent = sprints
+				.Select(s => s.PlanningMinutes + tasks.Sum(r => (r.FinishedOn - r.StartedOn).TotalMinutes))
+				.Single();
+
+			spent.ShouldBe(30);
 		}
 
 		/// <summary>
@@ -441,6 +470,8 @@ namespace Tests.Linq
 			Details = "no-declaration: " + ContainsSkipsIntervalTranslation + " Measured five ways: an IConvertible cast on SQLite, 'Operand type clash: time is incompatible with bigint' on SQL Server, a DuckDB INTERVAL-vs-BIGINT binder error, a Sybase VARCHAR-to-BIGINT conversion refusal, and 'No mapping exists from DbType Time' on SqlCe.")]
 		[ActiveIssue(5776, Configurations = [TestProvName.AllMySql, TestProvName.AllOracle, TestProvName.AllClickHouse, TestProvName.AllYdb, TestProvName.AllFirebird, ProviderName.DB2, TestProvName.AllSapHana],
 			Details = "no-declaration: unvalidated: " + ContainsSkipsIntervalTranslation + " Not measured - these have no container running here.")]
+		[ActiveIssue(5776, Configuration = TestProvName.AllAccessLibRed, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}True{1}but was",
+			Details = ContainsSkipsIntervalTranslation + " Measured on LibRed as a silent miss of the sequence Contains: its candidate binds as DbType.Time against a tick count. The IN-list half answers correctly.")]
 		[Test]
 		// Access refuses this one through the conversion rather than by member name: unlike its siblings it never
 		// gets as far as asking the difference for a tick total. The difference-unsupported providers land in the
@@ -494,7 +525,7 @@ namespace Tests.Linq
 			ErrorMessage = "Uncompatible member Duration_1 types: Optional<Interval> and Int64", Details = MixedStorageInASetOperation)]
 		[ActiveIssue(5796, Configuration = TestProvName.AllDB2, ErrorTypeName = "IBM.Data.Db2.DB2Exception",
 			ErrorMessage = "SQL0415N{0}The data types of corresponding columns are not compatible", Details = MixedStorageInASetOperation)]
-		[ActiveIssue(5796, Configuration = TestProvName.AllMySql, ErrorTypeName = "System.OverflowException",
+		[ActiveIssue(5796, Configurations = [TestProvName.AllMySql, TestProvName.AllAccessLibRed], ErrorTypeName = "System.OverflowException",
 			ErrorMessage = "The TimeSpan string '36000000000' could not be parsed", Details = MixedStorageInASetOperation)]
 		[Test]
 		public void ConcatSurroundsADifferenceWithColumns([DataSources(false)] string context)
@@ -543,6 +574,8 @@ namespace Tests.Linq
 			ErrorMessage = "Uncompatible member First_2 types: Optional<Interval> and Int64", Details = MixedStorageInASetOperation)]
 		[ActiveIssue(5796, Configuration = TestProvName.AllDB2, ErrorTypeName = "IBM.Data.Db2.DB2Exception",
 			ErrorMessage = "SQL0415N{0}The data types of corresponding columns are not compatible", Details = MixedStorageInASetOperation)]
+		[ActiveIssue(5796, Configuration = TestProvName.AllAccessLibRed, ErrorTypeName = "System.OverflowException",
+			ErrorMessage = "The TimeSpan string '36000000000' could not be parsed", Details = MixedStorageInASetOperation)]
 		[Test]
 		public void ConcatMixesTwoDurationsPerRow([DataSources(false)] string context)
 		{
@@ -1083,6 +1116,48 @@ namespace Tests.Linq
 			descending.ShouldBe([1, 3, 2]);
 		}
 
+#if NET5_0_OR_GREATER
+		[ThrowsCannotBeConverted([TestProvName.AllNativeAccess, ProviderName.SqlCe, TestProvName.AllSybase, TestProvName.AllMySql57, TestProvName.AllFirebirdLess3])]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6192")]
+		public void DistinctByAfterGroupByOrderedByDurationOfKey([DataSources] string context)
+		{
+			using var db = GetDataContext(context, BuildSchema());
+			using var t  = db.CreateLocalTable<DurationRow>();
+
+			Seed(db, TimeSpan.FromSeconds(50), TimeSpan.FromSeconds(150), TimeSpan.FromSeconds(200), TimeSpan.FromSeconds(30));
+
+			// Descending, so a fallback to the key order (ascending) picks other rows.
+			var picked = t
+				.OrderByDescending(r => r.InSeconds.TotalSeconds)
+				.ThenBy(r => r.InSeconds)
+				.GroupBy(r => r.InSeconds)
+				.Select(g => new { g.Key, Count = g.Count() })
+				.DistinctBy(x => x.Key > TimeSpan.FromSeconds(100))
+				.ToArray();
+
+			picked
+				.Select(x => x.Key)
+				.ShouldBe([TimeSpan.FromSeconds(200), TimeSpan.FromSeconds(50)], ignoreOrder: true);
+		}
+
+		[ThrowsForProvider(typeof(LinqToDBException), ErrorMessage = ErrorHelper.Error_DistinctByRequiresOrderBy)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6192")]
+		public void DistinctByAfterGroupByOrderedByDurationOfNonKeyRequiresOrderBy([DataSources] string context)
+		{
+			using var db = GetDataContext(context, BuildSchema());
+			using var t  = db.CreateLocalTable<DurationRow>();
+
+			Seed(db, TimeSpan.FromSeconds(50), TimeSpan.FromSeconds(150));
+
+			_ = t
+				.OrderByDescending(r => r.InTicks.TotalSeconds)
+				.GroupBy(r => r.InSeconds)
+				.Select(g => new { g.Key, Count = g.Count() })
+				.DistinctBy(x => x.Key > TimeSpan.FromSeconds(100))
+				.ToArray();
+		}
+#endif
+
 		/// <summary>
 		/// Membership tests convert each candidate into the column's declared unit.
 		/// </summary>
@@ -1182,7 +1257,7 @@ namespace Tests.Linq
 		/// </para>
 		/// </remarks>
 		[Test]
-		public void ContainsAcrossTwoCoarseUnitsMeetsInTheFiner([DataSources(false, TestProvName.AllAccess)] string context)
+		public void ContainsAcrossTwoCoarseUnitsMeetsInTheFiner([DataSources(false, TestProvName.AllNativeAccess, TestProvName.AccessLibRedMdb)] string context)
 		{
 			var duration = TimeSpan.FromDays(2);
 
@@ -1226,7 +1301,7 @@ namespace Tests.Linq
 		/// </para>
 		/// </remarks>
 		[Test]
-		public void ContainsAcrossASubTickUnitIsRefused([DataSources(false, TestProvName.AllAccess)] string context)
+		public void ContainsAcrossASubTickUnitIsRefused([DataSources(false, TestProvName.AllNativeAccess, TestProvName.AccessLibRedMdb)] string context)
 		{
 			var duration = TimeSpan.FromSeconds(7);
 

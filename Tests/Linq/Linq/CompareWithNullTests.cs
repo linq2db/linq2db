@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
 
@@ -9,6 +10,8 @@ using LinqToDB.Mapping;
 using NUnit.Framework;
 
 using Shouldly;
+
+using Tests.Model;
 
 namespace Tests.Linq
 {
@@ -183,6 +186,220 @@ namespace Tests.Linq
 			result.ShouldBe(option == CompareNulls.LikeSql ? 0 : 2);
 		}
 
+		const int HeadOfficeRegion = 7;
+
+		[Table]
+		sealed class RegionalCustomer
+		{
+			[PrimaryKey] public int  Id       { get; set; }
+			[Column    ] public int? RegionId { get; set; }
+		}
+
+		[Table]
+		sealed class RegionalOrder
+		{
+			[PrimaryKey] public int Id         { get; set; }
+			[Column    ] public int CustomerId { get; set; }
+		}
+
+		private static readonly RegionalCustomer[] RegionalCustomers = new[]
+		{
+			new RegionalCustomer { Id = 1, RegionId = null             },
+			new RegionalCustomer { Id = 2, RegionId = 5                },
+			new RegionalCustomer { Id = 3, RegionId = HeadOfficeRegion },
+		};
+
+		private static readonly RegionalOrder[] RegionalOrders = new[]
+		{
+			new RegionalOrder { Id = 10, CustomerId = 1 },
+			new RegionalOrder { Id = 20, CustomerId = 2 },
+			new RegionalOrder { Id = 30, CustomerId = 3 },
+		};
+
+		// An optional filter left unset is a parameter that evaluates to NULL, not the NULL literal. Under the default
+		// CompareNulls.LikeClr comparing it keeps the CLR meaning: null == 7 is false and null != 7 is true.
+		[Test]
+		public void UnsetFilterComparedWithConstant([DataSources] string context)
+		{
+			using var db        = GetDataContext(context);
+			using var customers = db.CreateLocalTable(RegionalCustomers);
+
+			int? selectedRegion = null;
+
+			var headOfficeSelected = customers
+				.Where(c => Sql.AsSql(selectedRegion) == HeadOfficeRegion);
+
+			var otherRegionSelected = customers
+				.Where(c => Sql.AsSql(selectedRegion) != HeadOfficeRegion);
+
+			AssertQuery(headOfficeSelected);
+			AssertQuery(otherRegionSelected);
+		}
+
+		[ActiveIssue(Configuration = TestProvName.AllNativeAccess, ErrorMessage = "expression not supported.",
+			Details = "no-issue: the key folds to ON (1 = 0) only once the parameter is read, after AccessSqlOptimizer.CorrectInnerJoins has run; fails on master too.")]
+		[Test]
+		public void UnsetFilterInCompositeJoinKey([DataSources] string context)
+		{
+			using var db        = GetDataContext(context);
+			using var customers = db.CreateLocalTable(RegionalCustomers);
+			using var orders    = db.CreateLocalTable(RegionalOrders);
+
+			int? selectedRegion = null;
+
+			var query =
+				from c in customers
+				join o in orders
+					on new { c.Id, Region = selectedRegion } equals new { Id = o.CustomerId, Region = (int?)HeadOfficeRegion }
+				select o;
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		public void UnsetFilterNotInRegionList([DataSources] string context)
+		{
+			using var db        = GetDataContext(context);
+			using var customers = db.CreateLocalTable(RegionalCustomers);
+
+			int? selectedRegion = null;
+
+			// an unset filter is found only in the list of a customer without a region, so every other customer is kept
+			var query = customers
+				.Where(c => !new int?[] { c.RegionId, HeadOfficeRegion }.Contains(selectedRegion));
+
+			AssertQuery(query);
+		}
+
+		[ActiveIssue(6356, Configurations = [TestProvName.AllAccess, TestProvName.AllClickHouse, TestProvName.AllDB2, TestProvName.AllDuckDB, TestProvName.AllFirebird3Plus, TestProvName.AllMySql, TestProvName.AllPostgreSQL, TestProvName.AllSQLite, TestProvName.AllYdb], ErrorMessage = "Count equal to 2{0}But was:{1}4",
+			Details = "A nullable comparison used as an IN-list operand stays UNKNOWN, so NULL rows match the IS NULL branch; measured on Access OleDb, ClickHouse, DB2, DuckDB, Firebird 5, MySqlConnector 8.0, PostgreSQL 18, SQLite and YDB")]
+		[ActiveIssue(6356, Configurations = [TestProvName.AllSqlServer, TestProvName.AllSybase], ErrorMessage = "Incorrect syntax near the keyword 'IN'",
+			Details = "Without a boolean value type the comparison is emitted raw as an IN operand; measured on SQL Server 2022 and Sybase.Managed")]
+		[ActiveIssue(6356, Configuration = TestProvName.AllSqlCe, ErrorMessage = "Token in error = IN",
+			Details = "Without a boolean value type the comparison is emitted raw as an IN operand; measured on SqlCe")]
+		[ActiveIssue(6356, Configuration = TestProvName.AllOracle, ErrorMessage = "ORA-00907",
+			Details = "Without a boolean value type the comparison is emitted raw as an IN operand; measured on Oracle 11 Managed")]
+		[ActiveIssue(6356, Configuration = TestProvName.AllFirebirdLess3, ErrorMessage = "Token unknown{0}IN",
+			Details = "Without a boolean value type the comparison is emitted raw as an IN operand; measured on CI: Firebird 2.5")]
+		[ActiveIssue(6356, Configuration = TestProvName.AllInformix, ErrorMessage = "A syntax error has occurred",
+			Details = "Without a boolean value type the comparison is emitted raw as an IN operand; measured on CI: Informix.DB2")]
+		[ActiveIssue(6356, Configuration = TestProvName.AllSapHana, ErrorMessage = "incorrect syntax near \"IN\"",
+			Details = "Without a boolean value type the comparison is emitted raw as an IN operand; measured on CI: SAP HANA Native/ODBC")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6356")]
+		public void NullableComparisonAsPredicateOperandIsFalse([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var value = 1;
+			var mine  = new List<bool?> { true, null };
+
+			// a comparison of a nullable column is false, never UNKNOWN, when the column is NULL
+
+			var inListWithNull =
+				from p in db.Parent
+				where mine.Contains(p.Value1 == value)
+				select p.ParentID;
+
+			var inListOfFalse =
+				from p in db.Parent
+				where new[] { false }.Contains(p.Value1 == value)
+				select p.ParentID;
+
+			var notInListOfTrue =
+				from p in db.Parent
+				where !new[] { true }.Contains(p.Value1 == value)
+				select p.ParentID;
+
+			var between =
+				from p in db.Parent
+				where (p.Value1 > value)
+					.Between(false, false)
+				select p.ParentID;
+
+			var distinctFromFalse =
+				from p in db.Parent
+				where (p.Value1 >= value)
+					.IsDistinctFrom(false)
+				select p.ParentID;
+
+			var notDistinctFromNull =
+				from p in db.Parent
+				where ((bool?)(p.Value1 >= value))
+					.IsNotDistinctFrom(null)
+				select p.ParentID;
+
+			AssertQuery(inListWithNull);
+			AssertQuery(inListOfFalse);
+			AssertQuery(notInListOfTrue);
+			AssertQuery(between);
+			AssertQuery(distinctFromFalse);
+			AssertQuery(notDistinctFromNull);
+		}
+
+		[Table]
+		sealed class GuardedDocument
+		{
+			[PrimaryKey] public int  Id         { get; set; }
+			[Column    ] public int? OwnerId    { get; set; }
+			[Column    ] public int? ReviewerId { get; set; }
+		}
+
+		private static readonly GuardedDocument[] GuardedDocuments = new[]
+		{
+			new GuardedDocument { Id = 1, OwnerId = null, ReviewerId = null },
+			new GuardedDocument { Id = 2, OwnerId = null, ReviewerId = 3    },
+			new GuardedDocument { Id = 3, OwnerId = 1,    ReviewerId = null },
+			new GuardedDocument { Id = 4, OwnerId = 1,    ReviewerId = 1    },
+			new GuardedDocument { Id = 5, OwnerId = 1,    ReviewerId = 2    },
+			new GuardedDocument { Id = 6, OwnerId = 7,    ReviewerId = null },
+			new GuardedDocument { Id = 7, OwnerId = 7,    ReviewerId = 9    },
+			new GuardedDocument { Id = 8, OwnerId = 9,    ReviewerId = 9    },
+			new GuardedDocument { Id = 9, OwnerId = 2,    ReviewerId = 7    },
+		};
+
+		[ActiveIssue(6399, ErrorMessage = "Count equal to 6{0}But was:{1}7",
+			Details = "The != expansion drops the OwnerId IS NULL guard from the shared operand, so the NULL/NULL row is returned; measured on every local provider")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6399")]
+		public void NotEqualOperandSharedAcrossConditionalBranches([DataSources] string context)
+		{
+			using var db        = GetDataContext(context);
+			using var documents = db.CreateLocalTable(GuardedDocuments);
+
+			int? absent     = 7;
+			int? substitute = 9;
+
+			var conditionalNotEqualOwner =
+				from d in documents
+				where (d.OwnerId != absent ? d.ReviewerId : substitute) != d.OwnerId
+				select d.Id;
+
+			var ownerNotEqualConditional =
+				from d in documents
+				where d.OwnerId != (d.OwnerId != absent ? d.ReviewerId : substitute)
+				select d.Id;
+
+			var negatedConditionalEqualOwner =
+				from d in documents
+				where !((d.OwnerId != absent ? d.ReviewerId : substitute) == d.OwnerId)
+				select d.Id;
+
+			var nullTestConditionalNotEqualOwner =
+				from d in documents
+				where (d.OwnerId == null ? substitute : d.ReviewerId) != d.OwnerId
+				select d.Id;
+
+			var hasValueConditionalNotEqualOwner =
+				from d in documents
+				where (d.OwnerId.HasValue ? d.ReviewerId : substitute) != d.OwnerId
+				select d.Id;
+
+			AssertQuery(conditionalNotEqualOwner);
+			AssertQuery(ownerNotEqualConditional);
+			AssertQuery(negatedConditionalEqualOwner);
+			AssertQuery(nullTestConditionalNotEqualOwner);
+			AssertQuery(hasValueConditionalNotEqualOwner);
+		}
+
 		public class Src
 		{
 			public int     Id     { get; set; }
@@ -198,5 +415,242 @@ namespace Tests.Linq
 		public enum ME { [MapValue("A")] One, [MapValue("B")] Two }
 
 		public enum CE { One, Two }
+
+		enum EnumFilterValue
+		{
+			Value1,
+			Value2
+		}
+
+		sealed class EnumFilterEntity
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			public EnumFilterValue? MyEnum;
+			public EnumFilterValue  MyEnum2;
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/358")]
+		public void NullableEnumNotEqualAddsIsNull([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable<EnumFilterEntity>();
+
+			var qry =
+					from p in db.GetTable<EnumFilterEntity>()
+					where p.MyEnum != EnumFilterValue.Value1
+					select p;
+
+			Assert.That(qry.ToSqlQuery().Sql, Does.Contain("NULL"));
+
+			qry.ToArray();
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/358")]
+		public void NullableEnumValueDoubleNegatedContainsAddsNoIsNull([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable<EnumFilterEntity>();
+
+			var filter = new[] {EnumFilterValue.Value2};
+
+			var qry =
+					from p in db.GetTable<EnumFilterEntity>()
+					where !!filter.Contains(p.MyEnum!.Value)
+					select p;
+
+			Assert.That(qry.ToSqlQuery().Sql, Does.Not.Contain("NULL"));
+
+			qry.ToArray();
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/358")]
+		public void NonNullableEnumNotEqualHasNoIsNull([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable<EnumFilterEntity>();
+
+			var qry =
+					from p in db.GetTable<EnumFilterEntity>()
+					where p.MyEnum2 != EnumFilterValue.Value1
+					select p;
+
+			Assert.That(qry.ToSqlQuery().Sql, Does.Not.Contain("NULL"));
+
+			qry.ToArray();
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/358")]
+		public void NonNullableEnumNotContainsHasNoIsNull([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable<EnumFilterEntity>();
+
+			var filter = new[] {EnumFilterValue.Value2};
+
+			var qry =
+					from p in db.GetTable<EnumFilterEntity>()
+					where !filter.Contains(p.MyEnum2)
+					select p;
+
+			Assert.That(qry.ToSqlQuery().Sql, Does.Not.Contain("NULL"));
+
+			qry.ToArray();
+		}
+
+		static LinqDataTypes2 ClearStringValue(LinqDataTypes2 data)
+		{
+			data = data.Clone();
+			data.StringValue = null;
+			return data;
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/358")]
+		public void NullableBigIntNotEqualConstant([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			AreEqual(ClearStringValue,
+				   Types2.Where(_ => _.BigIntValue != 2),
+				db.Types2.Where(_ => _.BigIntValue != 2));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/358")]
+		public void NullableBoolNegatedValue([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			AreEqual(ClearStringValue,
+				   Types2.Where(_ => !_.BoolValue!.Value),
+				db.Types2.Where(_ => !_.BoolValue!.Value));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/358")]
+		public void NullableBoolNotEqualTrue([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			AreEqual(ClearStringValue,
+				   Types2.Where(_ => (_.BoolValue ?? false) != true),
+				db.Types2.Where(_ => _.BoolValue != true));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/358")]
+		public void NotContainsNullableBigInt([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			var bigintFilter = new long?[] {2};
+
+			AreEqual(ClearStringValue,
+				   Types2.Where(_ => !bigintFilter.Contains(_.BigIntValue)),
+				db.Types2.Where(_ => !bigintFilter.Contains(_.BigIntValue)));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/358")]
+		public void NotContainsNullableBigIntWithLikeSqlNulls([DataSources] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(CompareNulls.LikeSql));
+			var bigintFilter = new long?[] {2};
+
+			AreEqual(ClearStringValue,
+				   Types2.Where(_ => !bigintFilter.Contains(_.BigIntValue) && _.BigIntValue != null),
+				db.Types2.Where(_ => !bigintFilter.Contains(_.BigIntValue)));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/358")]
+		public void NotContainsNullableBool([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			var boolFilter = new bool?[] {true};
+
+			AreEqual(ClearStringValue,
+				   Types2.Where(_ => !boolFilter.Contains(_.BoolValue)),
+				db.Types2.Where(_ => !boolFilter.Contains(_.BoolValue)));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/358")]
+		public void ContainsEqualsFalseNullableBigInt([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			var bigintFilter = new long?[] {2};
+
+			AreEqual(ClearStringValue,
+				   Types2.Where(_ => bigintFilter.Contains(_.BigIntValue) == false),
+				db.Types2.Where(_ => bigintFilter.Contains(_.BigIntValue) == false));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/358")]
+		public void ContainsEqualsFalseNullableBool([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			var boolFilter = new bool?[] {true};
+
+			AreEqual(ClearStringValue,
+				   Types2.Where(_ => boolFilter.Contains(_.BoolValue) == false),
+				db.Types2.Where(_ => boolFilter.Contains(_.BoolValue) == false));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/358")]
+		public void ContainsNotEqualTrueNullableBigInt([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			var bigintFilter = new long?[] {2};
+
+			AreEqual(ClearStringValue,
+				   Types2.Where(_ => bigintFilter.Contains(_.BigIntValue) != true),
+				db.Types2.Where(_ => bigintFilter.Contains(_.BigIntValue) != true));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/358")]
+		public void ContainsNotEqualTrueNullableBool([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			var boolFilter   = new bool? [] {true};
+
+			AreEqual(ClearStringValue,
+				   Types2.Where(_ => boolFilter.Contains(_.BoolValue) != true),
+				db.Types2.Where(_ => boolFilter.Contains(_.BoolValue) != true));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/358")]
+		public void ContainsNullableBigInt([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			var bigintFilter = new long?[] {2};
+
+			AreEqual(ClearStringValue,
+				   Types2.Where(_ => bigintFilter.Contains(_.BigIntValue)),
+				db.Types2.Where(_ => bigintFilter.Contains(_.BigIntValue)));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/358")]
+		public void ContainsNullableBool([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			var boolFilter   = new bool? [] {true};
+
+			AreEqual(ClearStringValue,
+				   Types2.Where(_ => boolFilter.Contains(_.BoolValue)),
+				db.Types2.Where(_ => boolFilter.Contains(_.BoolValue)));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/358")]
+		public void ContainsEqualsTrueNullableBigInt([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			var bigintFilter = new long?[] {2};
+
+			AreEqual(ClearStringValue,
+				   Types2.Where(_ => bigintFilter.Contains(_.BigIntValue) == true),
+				db.Types2.Where(_ => bigintFilter.Contains(_.BigIntValue) == true));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/358")]
+		public void ContainsEqualsTrueNullableBool([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			var boolFilter   = new bool? [] {true};
+
+			AreEqual(ClearStringValue,
+				   Types2.Where(_ => boolFilter.Contains(_.BoolValue) == true),
+				db.Types2.Where(_ => boolFilter.Contains(_.BoolValue) == true));
+		}
 	}
 }

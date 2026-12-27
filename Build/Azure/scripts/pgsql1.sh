@@ -1,5 +1,7 @@
 #!/bin/bash
 
+. "$(dirname "$0")/docker-pull.sh"
+
 # Starts the older half of the supported PostgreSQL versions (9.2-12), each in its own container on
 # a distinct host port (54NN scheme: 9.2 -> 5492 ... 12 -> 5412), so they run as concurrent provider
 # lanes within a single CI job. TCP only: no --net host (can't remap ports) and no shared
@@ -8,11 +10,12 @@
 # "<docker tag>:<host port>" pairs.
 versions="9.2:5492 9.3:5493 9.5:5495 10:5410 11:5411 12:5412"
 
-# start every container (image is pulled on demand by docker run)
+# start every container
 for vp in $versions; do
     ver="${vp%%:*}"
     port="${vp##*:}"
     name="pgsql${ver//./}"
+    pull_image "postgres:${ver}"
     docker run -d --name "$name" -e POSTGRES_PASSWORD=Password12! -p "${port}:5432" "postgres:${ver}"
 done
 

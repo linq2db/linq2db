@@ -35,7 +35,11 @@ namespace LinqToDB.Internal.SqlQuery
 
 		public static bool IsMutable(this IQueryElement expr)
 		{
-			if (expr.CanBeEvaluated(false))
+			// one context for the whole call, so a subtree evaluated once is not evaluated again for each enclosing binary;
+			// like CanBeEvaluated(false) it carries no parameter values
+			var context = new EvaluationContext();
+
+			if (expr.CanBeEvaluated(context))
 				return false;
 
 			if (expr is ISqlExpression sqlExpression)
@@ -52,7 +56,7 @@ namespace LinqToDB.Internal.SqlQuery
 				{
 					var expr1 = UnwrapNullablity(binary.Expr1);
 					var expr2 = UnwrapNullablity(binary.Expr2);
-					if ((expr1 is SqlParameter || expr1.CanBeEvaluated(false)) && (expr2 is SqlParameter || expr2.CanBeEvaluated(false)))
+					if ((expr1 is SqlParameter || expr1.CanBeEvaluated(context)) && (expr2 is SqlParameter || expr2.CanBeEvaluated(context)))
 						isMutable = true;
 				}
 
@@ -89,6 +93,21 @@ namespace LinqToDB.Internal.SqlQuery
 			}
 
 			return info.Value;
+		}
+
+		/// <summary>
+		/// Whether <paramref name="exprExpr"/> compares against the NULL literal. That is a null check - Reduce rewrites
+		/// it to IS NULL - so it evaluates as CLR equality. An operand that merely evaluates to null makes it a real
+		/// comparison: without an UnknownAsValue (SQL semantics) its result is UNKNOWN - the contract IsTrue.WithNull
+		/// documents and CanBeUnknown reports against; with one (CompareNulls.LikeClr) it keeps CLR equality.
+		/// <para>
+		/// Only called once an operand is known to be null, so the common path does no unwrapping.
+		/// </para>
+		/// </summary>
+		static bool ComparedToNullLiteral(SqlPredicate.ExprExpr exprExpr)
+		{
+			return UnwrapNullablity(exprExpr.Expr1) is SqlValue { Value: null }
+				|| UnwrapNullablity(exprExpr.Expr2) is SqlValue { Value: null };
 		}
 
 		static bool TryEvaluateExpressionInternal(this IQueryElement expr, bool forServer, EvaluationContext context, out object? result)
@@ -163,6 +182,10 @@ namespace LinqToDB.Internal.SqlQuery
 							{
 								result = true;
 							}
+							else if ((value1 == null || value2 == null) && exprExpr.UnknownAsValue == null && !ComparedToNullLiteral(exprExpr))
+							{
+								result = null;
+							}
 							else
 							{
 								result = Equals(value1, value2);
@@ -176,6 +199,10 @@ namespace LinqToDB.Internal.SqlQuery
 							{
 								result = false;
 							}
+							else if ((value1 == null || value2 == null) && exprExpr.UnknownAsValue == null && !ComparedToNullLiteral(exprExpr))
+							{
+								result = null;
+							}
 							else
 							{
 								result = !Equals(value1, value2);
@@ -187,7 +214,7 @@ namespace LinqToDB.Internal.SqlQuery
 						{
 							if (value1 is not IComparable comp1 || value2 is not IComparable comp2)
 							{
-								result = false;
+								result = (value1 == null || value2 == null) ? exprExpr.UnknownAsValue ?? false : false;
 								return true;
 							}
 

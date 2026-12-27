@@ -9,14 +9,15 @@ using LinqToDB.Expressions;
 using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Expressions;
 using LinqToDB.Internal.Extensions;
+using LinqToDB.Internal.SqlProvider;
 using LinqToDB.Internal.SqlQuery;
 
 namespace LinqToDB.Internal.Linq.Builder
 {
 	partial class ExpressionBuilder
 	{
-		public static readonly ParameterExpression PreambleParam =
-			Expression.Parameter(typeof(object[]), "preamble");
+		public static readonly ParameterExpression ExecutionContextParam =
+			Expression.Parameter(typeof(SqlCommandExecutionContext), "executionContext");
 
 		void CollectDependencies(IBuildContext context, Expression expression, HashSet<Expression> dependencies)
 		{
@@ -113,7 +114,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			var type         = ValueTupleTypes[count - 1];
 			var argTypes     = arguments.Select(a => a.Type).ToArray();
 			var concreteType = type.MakeGenericType(argTypes);
-			var constructor  = concreteType.GetConstructor(argTypes) ??
+			var constructor  = concreteType.GetConstructorEx(argTypes) ??
 				throw new LinqToDBException($"Cannot retrieve default constructor for '{type.Name}'");
 
 			return Expression.New(
@@ -358,14 +359,14 @@ namespace LinqToDB.Internal.Linq.Builder
 			return Expression.Lambda<Func<TMain, IEnumerable<TDetail>>>(body, mainParam);
 		}
 
-		static MethodInfo _buildPreambleQueryAttachedMethodInfo =
-			typeof(ExpressionBuilder).GetMethod(nameof(BuildPreambleQueryAttached), BindingFlags.Instance | BindingFlags.NonPublic) ?? throw new InvalidOperationException();
+		static MethodInfo _buildHarvesterQueryAttachedMethodInfo =
+			typeof(ExpressionBuilder).GetMethod(nameof(BuildHarvesterQueryAttached), BindingFlags.Instance | BindingFlags.NonPublic) ?? throw new InvalidOperationException();
 
-		Expression BuildPreambleQueryAttached<TKey, T>(
+		Expression BuildHarvesterQueryAttached<TKey, T>(
 			IBuildContext                   sequence,
 			Expression                      keyExpression,
 			ParameterExpression             queryParameter,
-			List<Preamble>                  preambles,
+			List<Harvester>                 harvesters,
 			List<(LambdaExpression, bool)>? additionalOrderBy,
 			Expression[]                    previousKeys)
 			where TKey : notnull
@@ -375,19 +376,19 @@ namespace LinqToDB.Internal.Linq.Builder
 			query.Init(sequence);
 			query.SetParametersAccessors(_parametersContext.CurrentSqlParameters.ToList());
 
-			if (!BuildQuery(query, sequence, queryParameter, ref preambles!, previousKeys))
+			if (!BuildQuery(query, sequence, queryParameter, ref harvesters!, previousKeys))
 				return query.ErrorExpression!;
 
-			var idx      = preambles.Count;
-			var preamble = new Preamble<TKey, T>(query);
-			preambles.Add(preamble);
+			var idx       = harvesters.Count;
+			var harvester = new Harvester<TKey, T>(query);
+			harvesters.Add(harvester);
 
-			var getListMethod = MemberHelper.MethodOf((PreambleResult<TKey, T> c) => c.GetList(default!));
+			var getListMethod = MemberHelper.MethodOf((HarvesterResult<TKey, T> c) => c.GetList(default!));
 
 			Expression resultExpression =
 				Expression.Call(
-					Expression.Convert(Expression.ArrayIndex(PreambleParam, ExpressionInstances.Int32(idx)),
-						typeof(PreambleResult<TKey, T>)), getListMethod, keyExpression);
+					Expression.Convert(Expression.Call(ExecutionContextParam, SqlCommandExecutionContext.GetResultMethodInfo, ExpressionInstances.Int32(idx)),
+						typeof(HarvesterResult<TKey, T>)), getListMethod, keyExpression);
 
 			if (additionalOrderBy != null)
 			{
@@ -397,31 +398,32 @@ namespace LinqToDB.Internal.Linq.Builder
 			return resultExpression;
 		}
 
-		static MethodInfo _buildPreambleQueryDetachedMethodInfo =
-			typeof(ExpressionBuilder).GetMethod(nameof(BuildPreambleQueryDetached), BindingFlags.Instance | BindingFlags.NonPublic) ?? throw new InvalidOperationException();
+		static MethodInfo _buildHarvesterQueryDetachedMethodInfo =
+			typeof(ExpressionBuilder).GetMethod(nameof(BuildHarvesterQueryDetached), BindingFlags.Instance | BindingFlags.NonPublic) ?? throw new InvalidOperationException();
 
-		Expression BuildPreambleQueryDetached<T>(
+		Expression BuildHarvesterQueryDetached<T>(
 			IBuildContext       sequence,
 			ParameterExpression queryParameter,
-			List<Preamble>      preambles)
+			List<Harvester>     harvesters)
 		{
 			var query = new Query<T>(DataContext);
 
 			query.Init(sequence);
 			query.SetParametersAccessors(_parametersContext.CurrentSqlParameters.ToList());
 
-			BuildQuery(query, sequence, queryParameter, ref preambles!, []);
+			if (!BuildQuery(query, sequence, queryParameter, ref harvesters!, []))
+				return query.ErrorExpression!;
 
-			var idx      = preambles.Count;
-			var preamble = new DetachedPreamble<T>(query);
-			preambles.Add(preamble);
+			var idx       = harvesters.Count;
+			var harvester = new DetachedHarvester<T>(query);
+			harvesters.Add(harvester);
 
-			var resultExpression = Expression.Convert(Expression.ArrayIndex(PreambleParam, ExpressionInstances.Int32(idx)), typeof(List<T>));
+			var resultExpression = Expression.Convert(Expression.Call(ExecutionContextParam, SqlCommandExecutionContext.GetResultMethodInfo, ExpressionInstances.Int32(idx)), typeof(List<T>));
 
 			return resultExpression;
 		}
 
-		static Type BuildValueTupleType(Type[] types)
+		internal static Type BuildValueTupleType(Type[] types)
 		{
 			if (types.Length == 0)
 				throw new ArgumentException("Cannot build ValueTuple for 0 fields.", nameof(types));
@@ -439,12 +441,12 @@ namespace LinqToDB.Internal.Linq.Builder
 			return typeof(ValueTuple<,,,,,,,>).MakeGenericType(topTypes);
 		}
 
-		static Expression BuildValueTupleNew(Type tupleType, Expression[] args)
+		internal static Expression BuildValueTupleNew(Type tupleType, Expression[] args)
 		{
 			if (args.Length <= 7)
 			{
 				var argTypes = args.Select(a => a.Type).ToArray();
-				return Expression.New(tupleType.GetConstructor(argTypes)!, args);
+				return Expression.New(tupleType.GetConstructorEx(argTypes)!, args);
 			}
 
 			var restArgs = args.Skip(7).ToArray();
@@ -456,7 +458,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			topArgs[7] = restNew;
 
 			var topArgTypes = topArgs.Select(a => a.Type).ToArray();
-			return Expression.New(tupleType.GetConstructor(topArgTypes)!, topArgs);
+			return Expression.New(tupleType.GetConstructorEx(topArgTypes)!, topArgs);
 		}
 
 		/// <summary>
@@ -544,6 +546,11 @@ namespace LinqToDB.Internal.Linq.Builder
 		/// </summary>
 		EagerLoadingStrategy ResolveStrategy(IBuildContext buildContext)
 		{
+			// Default and CteUnion re-query the main query, which would run its data-modifying CTE again.
+			// KeyedQuery matches children to the buffered main rows instead.
+			if (HasInsertOutputQuery)
+				return EagerLoadingStrategy.KeyedQuery;
+
 			var strategy = buildContext.TranslationModifier.EagerLoadingStrategy
 			            ?? DataContext.Options.LinqOptions.DefaultEagerLoadingStrategy;
 
@@ -567,7 +574,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			Expression                       expression,
 			IBuildContext                    buildContext,
 			ParameterExpression              queryParameter,
-			ref List<Preamble>?              preambles,
+			ref List<Harvester>?             harvesters,
 			Expression[]                     previousKeys,
 			out Func<Expression, Expression> finalizer)
 		{
@@ -582,8 +589,8 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			expression = ReplaceLeakedSubqueries(expression);
 
-			var strategy       = ResolveStrategy(buildContext);
-			var localPreambles = preambles ?? [];
+			var strategy        = ResolveStrategy(buildContext);
+			var localHarvesters = harvesters ?? [];
 
 			// Diagnostic chain — populated as failed attempts are discarded; cleared on commit if
 			// the first attempt succeeded. Stays internal-only for tests / traces.
@@ -593,14 +600,14 @@ namespace LinqToDB.Internal.Linq.Builder
 			{
 				// Fresh per-attempt state — no rollback plumbing needed because nothing outside of
 				// CompleteEagerLoadingExpressions observes this instance until commit.
-				var attempt          = new EagerLoadState();
-				var preambleSnapshot = localPreambles.Count;
+				var attempt           = new EagerLoadState();
+				var harvesterSnapshot = localHarvesters.Count;
 
 				// Phase 1: CteUnion — try to batch all eager loads into a single UNION ALL query
 				Dictionary<Expression, Expression>? cteUnionCache = null;
 
 				if (strategy == EagerLoadingStrategy.CteUnion)
-					cteUnionCache = ProcessCteUnionBatch(expression, buildContext, queryParameter, localPreambles, previousKeys, attempt);
+					cteUnionCache = ProcessCteUnionBatch(expression, buildContext, localHarvesters, previousKeys, attempt);
 
 				// Phase 2: Process each remaining eager load with the current strategy
 				var failed             = false;
@@ -614,11 +621,26 @@ namespace LinqToDB.Internal.Linq.Builder
 					if (e.NodeType != ExpressionType.Extension || e is not SqlEagerLoadExpression eagerLoad)
 						return e;
 
+					// A child query runs as its own statement: a data-modifying CTE in it would insert again.
+					if (HasInsertOutputQuery && eagerLoad.SequenceExpression.Find(static se => IsInsertOutputQueryCall(se)) != null)
+						throw new LinqToDBException(ErrorHelper.Error_OutputQuery_EagerLoad);
+
+					// A query batch stream has a harvester of its own whatever the strategy: it is read after the main row, so
+					// it shares nothing with a buffered load of the same sequence.
+					if (eagerLoad.Stream != null)
+					{
+						// The command commits after its last stream, so a stream that fails would undo an insert already reported.
+						if (HasInsertOutputQuery)
+							throw new LinqToDBException(ErrorHelper.Error_QueryBatch_StreamWithOutputQuery);
+
+						return ProcessStreamedEagerLoad(eagerLoad, queryParameter, localHarvesters);
+					}
+
 					if (cteUnionCache != null && cteUnionCache.TryGetValue(eagerLoad.SequenceExpression, out var cachedExpression))
 						return cachedExpression;
 
 					eagerLoadingCache ??= new Dictionary<Expression, Expression>(ExpressionEqualityComparer.Instance);
-					if (!eagerLoadingCache.TryGetValue(eagerLoad.SequenceExpression, out var preambleExpression))
+					if (!eagerLoadingCache.TryGetValue(eagerLoad.SequenceExpression, out var harvesterExpression))
 					{
 						if (strategy == EagerLoadingStrategy.CteUnion)
 						{
@@ -628,27 +650,27 @@ namespace LinqToDB.Internal.Linq.Builder
 							// per-eager-load cache miss.
 							if (attempt.FallbackReason == EagerLoadFallbackReason.None)
 								attempt.FallbackReason = EagerLoadFallbackReason.BatchCacheMiss;
-							preambleExpression = null;
+							harvesterExpression = null;
 						}
 						else
 						{
-							preambleExpression = strategy switch
+							harvesterExpression = strategy switch
 							{
-								EagerLoadingStrategy.KeyedQuery => ProcessEagerLoadingKeyedQuery(buildContext, eagerLoad, queryParameter, localPreambles, previousKeys, attempt),
-								_                               => ProcessEagerLoadingExpression(buildContext, eagerLoad, queryParameter, localPreambles, previousKeys, attempt),
+								EagerLoadingStrategy.KeyedQuery => ProcessEagerLoadingKeyedQuery(buildContext, eagerLoad, queryParameter, localHarvesters, previousKeys, attempt),
+								_                               => ProcessEagerLoadingExpression(buildContext, eagerLoad, queryParameter, localHarvesters, previousKeys, attempt),
 							};
 						}
 
-						if (preambleExpression == null)
+						if (harvesterExpression == null)
 						{
 							failed = true;
 							return e;
 						}
 
-						eagerLoadingCache.Add(eagerLoad.SequenceExpression, preambleExpression);
+						eagerLoadingCache.Add(eagerLoad.SequenceExpression, harvesterExpression);
 					}
 
-					return preambleExpression;
+					return harvesterExpression;
 				});
 
 				if (!failed)
@@ -656,25 +678,26 @@ namespace LinqToDB.Internal.Linq.Builder
 					// Commit the attempt and apply any deferred query-level effects.
 					_eagerLoadState                = attempt;
 					LastEagerLoadFallbackChain     = fallbackChain;
-					if (attempt.QueryFinalizedRequested)
-						_query.IsFinalized = true;
 
-					// Single-query CteUnion (parent branch inlined into carrier) reconstructs from
-					// path-based carrier slots — ToColumns must be skipped. All other modes (preamble-only
-					// CteUnion, KeyedQuery, Default) use column-index-based projection via ToColumns.
+					// CteUnion (parent branch inlined into carrier) reconstructs from path-based carrier
+					// slots — ToColumns must be skipped. KeyedQuery and Default use column-index-based
+					// projection via ToColumns.
 					finalizer = attempt.HasCteUnionQuery
 						? static e => e
 						: e => ToColumns(buildContext.GetResultQuery(), e);
 
-					preambles = localPreambles;
+					harvesters = localHarvesters;
 					return updated;
 				}
 
-				// Fallback: drop `attempt` (no state restore needed), trim preambles added during this try.
+				// Fallback: drop `attempt` (no state restore needed), trim harvesters added during this try.
 				// Record (strategy, reason) for diagnostics before discarding the attempt's state.
 				(fallbackChain ??= new()).Add((strategy, attempt.FallbackReason));
 
-				localPreambles.RemoveRange(preambleSnapshot, localPreambles.Count - preambleSnapshot);
+				localHarvesters.RemoveRange(harvesterSnapshot, localHarvesters.Count - harvesterSnapshot);
+
+				if (HasInsertOutputQuery)
+					throw new LinqToDBException(ErrorHelper.Error_OutputQuery_EagerLoad);
 
 				strategy = strategy switch
 				{
@@ -685,7 +708,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			}
 		}
 
-		sealed class PreambleResult<TKey, T>
+		sealed class HarvesterResult<TKey, T>
 			where TKey : notnull
 		{
 			Dictionary<TKey, List<T>>? _items;
@@ -693,11 +716,18 @@ namespace LinqToDB.Internal.Linq.Builder
 			List<T>?                   _prevList;
 			readonly IEqualityComparer<TKey>? _comparer;
 
-			public PreambleResult()
+			// The key of a single nullable correlation value (a column, a window value, a nested
+			// branch's key boxed to object) can be NULL. A parent row with a NULL key gets the detail
+			// rows the SQL matched to it: none for `= NULL`, the NULL-keyed rows when the predicate
+			// compares NULLs as equal (CompareNulls.LikeClr). A dictionary rejects a null key, so
+			// those rows are kept apart.
+			List<T>?                   _nullKeyItems;
+
+			public HarvesterResult()
 			{
 			}
 
-			public PreambleResult(IEqualityComparer<TKey> comparer)
+			public HarvesterResult(IEqualityComparer<TKey> comparer)
 			{
 				_comparer = comparer;
 			}
@@ -705,6 +735,14 @@ namespace LinqToDB.Internal.Linq.Builder
 			public void Add(TKey key, T item)
 			{
 				List<T>? list;
+
+				if (key is null)
+				{
+					_nullKeyItems ??= new List<T>();
+					_nullKeyItems.Add(item);
+
+					return;
+				}
 
 				if (_prevList != null && (_comparer != null ? _comparer.Equals(_prevKey, key) : _prevKey!.Equals(key)))
 				{
@@ -734,6 +772,9 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			public List<T> GetList(TKey key)
 			{
+				if (key is null)
+					return _nullKeyItems ?? new List<T>();
+
 				if (_items == null || !_items.TryGetValue(key, out var list))
 					return new List<T>();
 				return list;

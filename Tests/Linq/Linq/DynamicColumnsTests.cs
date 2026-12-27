@@ -1,17 +1,24 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
+using System.Linq.Expressions;
 using System.Reflection;
 using System.Text.Json;
+using System.Threading.Tasks;
 
 using LinqToDB;
 using LinqToDB.Async;
 using LinqToDB.DataProvider.Firebird;
+using LinqToDB.Expressions;
+using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Mapping;
 using LinqToDB.Mapping;
 using LinqToDB.Metadata;
 
 using NUnit.Framework;
+
+using Shouldly;
 
 using Tests.Model;
 
@@ -98,6 +105,37 @@ namespace Tests.Linq
 
 			Assert.That(result, Has.Count.EqualTo(1));
 			Assert.That(result.Single().ID, Is.EqualTo(1));
+		}
+
+		sealed class QuotedNameRow
+		{
+			[PrimaryKey] public int     Id     { get; set; }
+			             public string? Region { get; set; }
+		}
+
+		[ActiveIssue(6022, Configurations = [TestProvName.AllSqlServer, TestProvName.AllSQLite, TestProvName.AllAccess, ProviderName.SqlCe, TestProvName.AllSybase], ErrorMessage = "bracketed.ToList(), Throws.Exception){0}Expected: an exception to be thrown",
+			Details = "A [..]-quoted Sql.Property name is passed through unquoted and executes; measured on SqlServer.2022, SQLite, Access.Ace.OleDb, SqlCe, Sybase.Managed")]
+		[ActiveIssue(6022, Configurations = [TestProvName.AllDB2, TestProvName.AllSapHana], ErrorMessage = "doubleQuoted.ToList(), Throws.Exception){0}Expected: an exception to be thrown",
+			Details = "A \"..\"-quoted Sql.Property name is passed through unquoted and executes; measured on DB2, SAP HANA CI-only")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6022")]
+		public void SqlPropertyNameIsAlwaysQuoted([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(
+			[
+				new QuotedNameRow { Id = 1, Region = "north" },
+				new QuotedNameRow { Id = 2, Region = "south" },
+			]);
+
+			// a name that looks already quoted must be quoted as a whole, so it is an unknown column and not executable SQL
+			var bracketed = tb
+				.Select(x => Sql.Property<int>(x, "[Id] + 100"));
+
+			var doubleQuoted = tb
+				.Select(x => Sql.Property<int>(x, "\"Id\" + 100"));
+
+			Assert.That(() => bracketed.ToList(), Throws.Exception);
+			Assert.That(() => doubleQuoted.ToList(), Throws.Exception);
 		}
 
 		[Test]
@@ -384,6 +422,165 @@ namespace Tests.Linq
 			}
 		}
 
+		static Expression<Func<IGrouping<string, Person>, TResult>> GroupProjection<TResult>(Func<ParameterExpression, Expression> body)
+		{
+			var g = Expression.Parameter(typeof(IGrouping<string, Person>), "g");
+
+			return Expression.Lambda<Func<IGrouping<string, Person>, TResult>>(body(g), g);
+		}
+
+		// new TStore { [Name] = g.Key, [Count] = g.Count() }, each binding a dynamic column
+		static MemberInitExpression StoreInit<TStore>(ParameterExpression g, bool withCells = true)
+		{
+			Expression<Func<IGrouping<string, Person>, string>> name  = x => x.Key;
+			Expression<Func<IGrouping<string, Person>, int>>    count = x => x.Count();
+
+			return Expression.MemberInit(
+				Expression.New(typeof(TStore)),
+				withCells
+					? new MemberBinding[]
+					{
+						Expression.Bind(new DynamicColumnInfo(typeof(TStore), typeof(string), "Name"),  name.GetBody(g)),
+						Expression.Bind(new DynamicColumnInfo(typeof(TStore), typeof(int),    "Count"), count.GetBody(g)),
+					}
+					: Array.Empty<MemberBinding>());
+		}
+
+		static (string Name, int Count) ReadStore(PersonWithDynamicStore store)
+			=> ((string)store.ExtendedProperties["Name"], (int)store.ExtendedProperties["Count"]);
+
+		List<(string Name, int Count)> ExpectedNameCounts()
+			=> Person
+				.GroupBy(p => p.FirstName)
+				.Select(g => (g.Key, g.Count()))
+				.OrderBy(r => r.Key, StringComparer.Ordinal)
+				.ToList();
+
+		[Test]
+		public void ProjectionBindingDynamicColumnsMaterializesIntoTheStore([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var result = db.Person
+				.GroupBy(p => p.FirstName)
+				.Select(GroupProjection<PersonWithDynamicStore>(g => StoreInit<PersonWithDynamicStore>(g)))
+				.ToList()
+				.Select(ReadStore)
+				.OrderBy(r => r.Name, StringComparer.Ordinal)
+				.ToList();
+
+			result.ShouldBe(ExpectedNameCounts());
+		}
+
+		[Test]
+		public void ProjectionBindingDynamicColumnsAsAConstructorArgument([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var constructor = typeof(KeyValuePair<string, PersonWithDynamicStore>).GetConstructor([typeof(string), typeof(PersonWithDynamicStore)])!;
+
+			var result = db.Person
+				.GroupBy(p => p.FirstName)
+				.Select(GroupProjection<KeyValuePair<string, PersonWithDynamicStore>>(g => Expression.New(constructor, Expression.Property(g, nameof(IGrouping<,>.Key)), StoreInit<PersonWithDynamicStore>(g))))
+				.ToList();
+
+			result.ShouldAllBe(r => r.Key == (string)r.Value.ExtendedProperties["Name"]);
+			result
+				.Select(r => ReadStore(r.Value))
+				.OrderBy(r => r.Name, StringComparer.Ordinal)
+				.ToList()
+				.ShouldBe(ExpectedNameCounts());
+		}
+
+		[Test]
+		public void ProjectionBindingDynamicColumnsWithoutAStoreThrows([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Person
+				.GroupBy(p => p.FirstName)
+				.Select(GroupProjection<PersonWithoutDynamicStore>(g => StoreInit<PersonWithoutDynamicStore>(g)));
+
+			Action act = () => query.ToList();
+
+			Assert.That(() => act(), Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(string.Format(CultureInfo.InvariantCulture, ErrorHelper.DynamicColumns.Error_NoDynamicColumnsStore, nameof(PersonWithoutDynamicStore))));
+		}
+
+		[Test]
+		public void ProjectionBindingDynamicColumnsWithoutAStoreNamesAGenericTypeAsWritten([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Person
+				.GroupBy(p => p.FirstName)
+				.Select(GroupProjection<GenericPersonWithoutDynamicStore<int>>(g => StoreInit<GenericPersonWithoutDynamicStore<int>>(g)));
+
+			Action act = () => query.ToList();
+
+			Assert.That(() => act(), Throws.TypeOf<LinqToDBException>().With.Message.EqualTo(string.Format(CultureInfo.InvariantCulture, ErrorHelper.DynamicColumns.Error_NoDynamicColumnsStore, "GenericPersonWithoutDynamicStore<int>")));
+		}
+
+		[Test]
+		public void ProjectionWithoutDynamicBindingsCreatesAStorePerRow([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var result = db.Person
+				.GroupBy(p => p.FirstName)
+				.Select(GroupProjection<PersonWithDynamicStore>(g => StoreInit<PersonWithDynamicStore>(g, withCells: false)))
+				.ToList();
+
+			result.Count.ShouldBe(ExpectedNameCounts().Count);
+			new HashSet<PersonWithDynamicStore>(result)
+				.Count
+				.ShouldBe(result.Count);
+		}
+
+		[Test]
+		public void ProjectionBindingDynamicColumnsUnderConcat([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var projection = GroupProjection<PersonWithDynamicStore>(g => StoreInit<PersonWithDynamicStore>(g));
+
+			var second = db.Person
+				.GroupBy(p => p.FirstName)
+				.Select(projection);
+
+			var result = db.Person
+				.GroupBy(p => p.FirstName)
+				.Select(projection)
+				.Concat(second)
+				.ToList()
+				.Select(ReadStore)
+				.OrderBy(r => r.Name, StringComparer.Ordinal)
+				.ToList();
+
+			var expected = ExpectedNameCounts()
+				.SelectMany(r => new[] { r, r });
+
+			result.ShouldBe(expected);
+		}
+
+		[Test]
+		public void ProjectionBindingDynamicColumnsComposes([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var result = db.Person
+				.GroupBy(p => p.FirstName)
+				.Select(GroupProjection<PersonWithDynamicStore>(g => StoreInit<PersonWithDynamicStore>(g)))
+				.Where(r => Sql.Property<string>(r, "Name") == "John")
+				.ToList()
+				.Select(ReadStore)
+				.ToList();
+
+			var expected = ExpectedNameCounts()
+				.Where(r => r.Name == "John");
+
+			result.ShouldBe(expected);
+		}
+
 		private MappingSchema ConfigureDynamicClass()
 		{
 			var ms = new MappingSchema();
@@ -414,6 +611,13 @@ namespace Tests.Linq
 		{
 			[Column("PersonID"), Identity, PrimaryKey]
 			public int ID { get; set; }
+		}
+
+		[Table("Person")]
+		public class GenericPersonWithoutDynamicStore<T>
+		{
+			[Column("PersonID"), Identity, PrimaryKey]
+			public T ID { get; set; } = default!;
 		}
 
 		[Table("DynamicTable")]
@@ -591,23 +795,19 @@ namespace Tests.Linq
 			}
 		}
 
-		[Test]
-		public void Issue3158([DataSources(TestProvName.AllClickHouse)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/3158")]
+		public void SqlPropertyInLeftJoinPredicate([DataSources(TestProvName.AllClickHouse)] string context)
 		{
 			using var db = GetDataContext(context, o => o.OmitUnsupportedCompareNulls(context));
-			Assert.DoesNotThrow(() =>
-			{
-				(from p in db.GetTable<PersonWithoutDynamicStore>()
-				 join d in db.Doctor on p.ID equals d.PersonID
-				 from pa in db.Patient.LeftJoin(pa => pa.Diagnosis == Sql.Property<string>(p, "FirstName"))
-				 select new { p.ID, pa.Diagnosis })
-				.ToList();
-			});
+			(from p in db.GetTable<PersonWithoutDynamicStore>()
+			 join d in db.Doctor on p.ID equals d.PersonID
+			 from pa in db.Patient.LeftJoin(pa => pa.Diagnosis == Sql.Property<string>(p, "FirstName"))
+			 select new { p.ID, pa.Diagnosis })
+			.ToList();
 		}
 
-		#region Issue 4483
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4483")]
-		public void Issue4483Test1([IncludeDataSources(TestProvName.AllSqlServer2016Plus)] string context)
+		public void JsonValueDynamicColumnsReadAsFloat([IncludeDataSources(TestProvName.AllSqlServer2016Plus)] string context)
 		{
 			var ms = new MappingSchema();
 			var fm = new FluentMappingBuilder(ms);
@@ -658,7 +858,7 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4483")]
-		public void Issue4483Test2([IncludeDataSources(TestProvName.AllSqlServer2016Plus)] string context)
+		public void JsonValueDynamicColumnsReadAsString([IncludeDataSources(TestProvName.AllSqlServer2016Plus)] string context)
 		{
 			var ms = new MappingSchema();
 			var fm = new FluentMappingBuilder(ms);
@@ -727,10 +927,9 @@ namespace Tests.Linq
 			[DynamicColumnsStore]
 			public Dictionary<string, object?> Values { get; set; } = new();
 		}
-		#endregion
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/2817")]
-		public void Issue2817Test([DataSources] string context)
+		public void SqlPropertyOnGenericQuery([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 
@@ -745,8 +944,8 @@ namespace Tests.Linq
 			static IQueryable<T> ApplyFilterToGeneric<T>(IQueryable<T> query) => query.Where(p => Sql.Property<string>(p, "LastName") == "ministra");
 		}
 
-		[Test]
-		public void Issue4602([DataSources] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/4602")]
+		public async Task AssociationFromCustomMetadataReader([DataSources] string context)
 		{
 			var ms = new MappingSchema();
 			ms.AddMetadataReader(new CustomMetadataReader());
@@ -755,12 +954,9 @@ namespace Tests.Linq
 			using (db.CreateLocalTable<DynamicParent>())
 			using (db.CreateLocalTable<DynamicChild>())
 			{
-				Assert.DoesNotThrowAsync(async () =>
-				{
-					await db.GetTable<DynamicParent>()
-						.Where(it => it.Child!.ID == 123)
-						.ToArrayAsync();
-				});
+				await db.GetTable<DynamicParent>()
+					.Where(it => it.Child!.ID == 123)
+					.ToArrayAsync();
 			}
 		}
 

@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using System.Linq;
 
 using LinqToDB;
@@ -288,7 +290,7 @@ namespace Tests.Linq
 		// value offset cannot carry. The translate-time error should name the NULLS-emulation conflict rather
 		// than the generic "requires exactly one ORDER BY expression" — the user did supply exactly one key.
 		[Test]
-		public void FrameRangeOffsetNullsEmulatedKey([IncludeDataSources(true, TestProvName.AllMySql80)] string context)
+		public void FrameRangeOffsetNullsEmulatedKey([IncludeDataSources(true, TestProvName.AllMySql80, TestProvName.AllAccessLibRed)] string context)
 		{
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable(WindowFunctionTestEntity.Seed());
@@ -297,15 +299,227 @@ namespace Tests.Linq
 				from t in table
 				select Sql.Window.Sum(t.IntValue, w => w.OrderBy(t.NullableDoubleValue, Sql.NullsPosition.Last).RangeBetween.ValuePreceding(1).And.ValueFollowing(2));
 
-			var ex = Assert.Throws<LinqToDBException>(() => emulated.ToList());
-			ex!.Message.ShouldContain("NULLS ordering is emulated");
+			Assert.That(
+				() => emulated.ToList(),
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains("NULLS ordering is emulated").IgnoreCase);
 
 			// Control: identical frame, non-nullable single key => no NULLS emulation => translates and runs.
 			var control =
 				from t in table
 				select Sql.Window.Sum(t.IntValue, w => w.OrderBy(t.Id).RangeBetween.ValuePreceding(1).And.ValueFollowing(2));
 
-			Assert.DoesNotThrow(() => control.ToList());
+			control.ToList();
+		}
+
+		// Only RANGE limits a value offset to one sort key: a GROUPS offset counts peer groups, which every sort key
+		// takes part in.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/6488#pullrequestreview-6104933883")]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_AggregateWindowFunctions)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllPostgreSQL10Minus, TestProvName.AllClickHouse, TestProvName.AllSqlServer2012Plus, TestProvName.AllMySql80, TestProvName.AllMariaDB, ProviderName.Firebird3, ProviderName.Firebird4, ProviderName.Firebird5, TestProvName.AllDB2, TestProvName.AllSapHana, TestProvName.AllInformix, ProviderName.Ydb, TestProvName.AllOracle, ErrorMessage = ErrorHelper.Error_WindowFunction_FrameGroups)]
+		public void FrameGroupsOffsetSeveralSortKeys([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var tie  = 1;
+			var tieA = 1;
+			var tieB = 2;
+
+			var query =
+				from t in table
+				select new
+				{
+					t.Id,
+					Preceding = Sql.Window.Sum(t.IntValue, w => w
+						.OrderBy(t.CategoryId)
+						.ThenBy(t.BoolValue)
+						.GroupsBetween
+						.ValuePreceding(1)
+						.And
+						.CurrentRow),
+					Around = Sql.Window.Sum(t.IntValue, w => w
+						.OrderBy(t.CategoryId)
+						.ThenBy(t.BoolValue)
+						.GroupsBetweenValues(1, 1)),
+					// A constant key ties every row, so it leaves the peer groups as they are.
+					WithConstantKey = Sql.Window.Sum(t.IntValue, w => w
+						.OrderBy(t.CategoryId)
+						.ThenBy(t.BoolValue)
+						.ThenBy(tie)
+						.GroupsBetween
+						.ValuePreceding(1)
+						.And
+						.CurrentRow),
+					// Constant keys only: every row is one peer group.
+					ConstantKeysOnly = Sql.Window.Sum(t.IntValue, w => w
+						.OrderBy(tieA)
+						.ThenBy(tieB)
+						.GroupsBetween
+						.ValuePreceding(1)
+						.And
+						.CurrentRow),
+				};
+
+			foreach (var row in query.ToList())
+			{
+				var entity = data.Single(d => d.Id == row.Id);
+
+				var preceding = ExpectedGroupsFrameSum(data, entity, d => (d.CategoryId, d.BoolValue), 1, 0);
+				var around    = ExpectedGroupsFrameSum(data, entity, d => (d.CategoryId, d.BoolValue), 1, 1);
+				var all       = ExpectedGroupsFrameSum(data, entity, d => 0, 1, 0);
+
+				row.Preceding.ShouldBe(preceding);
+				row.Around.ShouldBe(around);
+				row.WithConstantKey.ShouldBe(preceding);
+				row.ConstantKeysOnly.ShouldBe(all);
+			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/6488#pullrequestreview-6104933883")]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_AggregateWindowFunctions)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllPostgreSQL10Minus, TestProvName.AllClickHouse, TestProvName.AllSqlServer2012Plus, TestProvName.AllMySql80, TestProvName.AllMariaDB, ProviderName.Firebird3, ProviderName.Firebird4, ProviderName.Firebird5, TestProvName.AllDB2, TestProvName.AllSapHana, TestProvName.AllInformix, ProviderName.Ydb, TestProvName.AllOracle, ErrorMessage = ErrorHelper.Error_WindowFunction_FrameGroups)]
+		public void FrameGroupsOffsetSeveralSortKeysDefinedWindow([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var query =
+				from t in table
+				let wnd = Sql.Window.DefineWindow(w => w
+					.OrderBy(t.CategoryId)
+					.ThenBy(t.BoolValue)
+					.GroupsBetween
+					.ValuePreceding(1)
+					.And
+					.CurrentRow)
+				select new
+				{
+					t.Id,
+					Preceding = Sql.Window.Sum(t.IntValue, w => w.UseWindow(wnd)),
+				};
+
+			foreach (var row in query.ToList())
+			{
+				var entity = data.Single(d => d.Id == row.Id);
+
+				row.Preceding.ShouldBe(ExpectedGroupsFrameSum(data, entity, d => (d.CategoryId, d.BoolValue), 1, 0));
+			}
+		}
+
+		// On a provider without native NULLS ordering (Access LibRed) the explicit position adds a leading sort key.
+		// That key is computed from the one after it, so it leaves the GROUPS peer groups as they are.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/6488#pullrequestreview-6104933883")]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSqlServer2008Minus, ErrorMessage = ErrorHelper.Error_WindowFunction_AggregateWindowFunctions)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllPostgreSQL10Minus, TestProvName.AllClickHouse, TestProvName.AllSqlServer2012Plus, TestProvName.AllMySql80, TestProvName.AllMariaDB, ProviderName.Firebird3, ProviderName.Firebird4, ProviderName.Firebird5, TestProvName.AllDB2, TestProvName.AllSapHana, TestProvName.AllInformix, ProviderName.Ydb, TestProvName.AllOracle, ErrorMessage = ErrorHelper.Error_WindowFunction_FrameGroups)]
+		public void FrameGroupsOffsetNullsPositionKey([SupportsAnalyticFunctionsContext] string context)
+		{
+			var data = WindowFunctionTestEntity.Seed();
+
+			// Ties among the values and among the NULLs: an extra sort key that split a peer group would show.
+			foreach (var item in data)
+			{
+				item.NullableIntValue = item.CategoryId == 2 ? null : item.CategoryId;
+			}
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var query =
+				from t in table
+				select new
+				{
+					t.Id,
+					Preceding = Sql.Window.Sum(t.IntValue, w => w
+						.OrderBy(t.NullableIntValue, Sql.NullsPosition.Last)
+						.GroupsBetween
+						.ValuePreceding(1)
+						.And
+						.CurrentRow),
+				};
+
+			foreach (var row in query.ToList())
+			{
+				var entity = data.Single(d => d.Id == row.Id);
+
+				row.Preceding.ShouldBe(ExpectedGroupsFrameSum(data, entity, d => (d.NullableIntValue == null, d.NullableIntValue ?? 0), 1, 0));
+			}
+		}
+
+		// SQL Server 2005 / 2008 refuse an ordered or framed window aggregate, and Firebird 3, SAP HANA and YDB
+		// refuse RANGE frames, each before the offset rule is checked.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/6488#pullrequestreview-6104933883")]
+		public void FrameRangeOffsetKeyCountRefused([SupportsAnalyticFunctionsContext(TestProvName.AllSqlServer2008Minus, ProviderName.Firebird3, TestProvName.AllSapHana, ProviderName.Ydb)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(WindowFunctionTestEntity.Seed());
+
+			var severalKeys =
+				from t in table
+				select Sql.Window.Sum(t.IntValue, w => w
+					.OrderBy(t.CategoryId)
+					.ThenBy(t.Id)
+					.RangeBetween
+					.ValuePreceding(1)
+					.And
+					.CurrentRow);
+
+			Assert.That(
+				() => severalKeys.ToList(),
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains(ErrorHelper.Error_WindowFunction_FrameRangeGroupsOrderBy));
+
+			var noKey =
+				from t in table
+				select Sql.Window.Sum(t.IntValue, w => w
+					.PartitionBy(t.CategoryId)
+					.RangeBetweenValues(1, 1));
+
+			Assert.That(
+				() => noKey.ToList(),
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains(ErrorHelper.Error_WindowFunction_FrameRangeGroupsOrderBy));
+		}
+
+		// The other providers have no GROUPS frames and refuse the frame before the offset rule is checked.
+		[Test(Description = "https://github.com/linq2db/linq2db/pull/6488#pullrequestreview-6104933883")]
+		public void FrameGroupsOffsetWithoutSortKeyRefused([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.PostgreSQL11, TestProvName.AllPostgreSQL12Plus, TestProvName.AllDuckDB, TestProvName.AllAccessLibRed)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(WindowFunctionTestEntity.Seed());
+
+			var noKey =
+				from t in table
+				select Sql.Window.Sum(t.IntValue, w => w
+					.PartitionBy(t.CategoryId)
+					.GroupsBetweenValues(1, 1));
+
+			Assert.That(
+				() => noKey.ToList(),
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains(ErrorHelper.Error_WindowFunction_FrameRangeGroupsOrderBy));
+		}
+
+		// Expected SUM(IntValue) over GROUPS BETWEEN <preceding> PRECEDING AND <following> FOLLOWING, with no
+		// PARTITION BY and the peer groups ordered by the key; CURRENT ROW is an offset of 0.
+		static int ExpectedGroupsFrameSum<TKey>(
+			WindowFunctionTestEntity[]           data,
+			WindowFunctionTestEntity             row,
+			Func<WindowFunctionTestEntity, TKey> key,
+			int                                  preceding,
+			int                                  following)
+		{
+			var groups = data
+				.GroupBy(key)
+				.OrderBy(g => g.Key)
+				.ToList();
+
+			var index = groups.FindIndex(g => EqualityComparer<TKey>.Default.Equals(g.Key, key(row)));
+
+			return groups
+				.Where((_, i) => i >= index - preceding && i <= index + following)
+				.SelectMany(g => g)
+				.Sum(d => d.IntValue);
 		}
 
 	}

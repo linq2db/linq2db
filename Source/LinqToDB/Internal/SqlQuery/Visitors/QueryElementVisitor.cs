@@ -59,6 +59,15 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 		protected virtual bool ShouldReplace(IQueryElement element) => false;
 
 		/// <summary>
+		/// Whether a previously registered replacement of <paramref name="element"/> may be replayed from the
+		/// transformation map on a later visit. An element whose replacement is lowered or reduced further after it is
+		/// registered would resurface in its un-reduced intermediate form if replayed; such elements return
+		/// <see langword="false"/> in a derived visitor and are re-derived on each visit instead. Defaults to
+		/// <see langword="true"/>.
+		/// </summary>
+		protected virtual bool IsReplaceable(IQueryElement element) => true;
+
+		/// <summary>
 		/// Called by visitor on node replacement in <see cref="VisitMode.Transform"/> mode.
 		/// Descendant visitor could overload it to react to node cloning.
 		/// </summary>
@@ -1552,6 +1561,66 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			return element;
 		}
 
+		protected internal virtual IQueryElement VisitSqlDataModificationTable(SqlDataModificationTable element)
+		{
+			switch (GetVisitMode(element))
+			{
+				case VisitMode.ReadOnly:
+				{
+					VisitNestedStatement(element.Statement);
+					VisitElements(element.SqlQueryExtensions, VisitMode.ReadOnly);
+
+					break;
+				}
+				case VisitMode.Modify:
+				{
+					element.Statement = (SqlStatementWithQueryBase)VisitNestedStatement(element.Statement);
+					VisitElements(element.SqlQueryExtensions, VisitMode.Modify);
+
+					break;
+				}
+				case VisitMode.Transform:
+				{
+					var statement = (SqlStatementWithQueryBase)VisitNestedStatement(element.Statement);
+					var ext       = VisitElements(element.SqlQueryExtensions, VisitMode.Transform);
+
+					if (ShouldReplace(element)                         ||
+					    !ReferenceEquals(element.Statement, statement) ||
+					    element.SqlQueryExtensions != ext)
+					{
+						var newTable = new SqlDataModificationTable(element, statement)
+						{
+							SqlQueryExtensions = element.SqlQueryExtensions != ext ? ext : ext?.ToList(),
+						};
+
+						NotifyReplaced(newTable.All, element.All);
+
+						for (var index = 0; index < newTable.Fields.Count; index++)
+						{
+							NotifyReplaced(newTable.Fields[index], element.Fields[index]);
+						}
+
+						return NotifyReplaced(newTable, element);
+					}
+
+					break;
+				}
+				default:
+					return ThrowInvalidVisitModeException();
+			}
+
+			return element;
+		}
+
+		/// <summary>
+		/// Visits a statement nested inside another statement's tree (<see cref="SqlDataModificationTable.Statement"/>).
+		/// A visitor that keeps per-query context overrides it to visit the statement as an isolated root.
+		/// </summary>
+		protected virtual IQueryElement VisitNestedStatement(SqlStatement statement)
+		{
+			return Visit(statement)!;
+		}
+
 		protected internal virtual IQueryElement VisitSqlCteTable(SqlCteTable element)
 		{
 			switch (GetVisitMode(element))
@@ -1734,6 +1803,57 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 						return NotifyReplaced(
 							new SqlFragment(element.Expr, element.Precedence, parameters != element.Parameters ? parameters : parameters.ToArray()),
 							element);
+					}
+
+					break;
+				}
+				default:
+					return ThrowInvalidVisitModeException();
+			}
+
+			return element;
+		}
+
+		protected internal virtual IQueryElement VisitSqlObjectNameExpression(SqlObjectNameExpression element)
+		{
+			return element;
+		}
+
+		protected internal virtual IQueryElement VisitSqlRawStatement(SqlRawStatement element)
+		{
+			switch (GetVisitMode(element))
+			{
+				case VisitMode.ReadOnly:
+				{
+					Visit(element.Tag);
+					Visit(element.Expression);
+					VisitElements(element.SqlQueryExtensions, VisitMode.ReadOnly);
+					break;
+				}
+				case VisitMode.Modify:
+				{
+					element.Tag        = (SqlComment?)Visit(element.Tag);
+					element.Expression = (ISqlExpression)Visit(element.Expression)!;
+					VisitElements(element.SqlQueryExtensions, VisitMode.Modify);
+					break;
+				}
+				case VisitMode.Transform:
+				{
+					var tag        = (SqlComment?)Visit(element.Tag);
+					var expression = (ISqlExpression)Visit(element.Expression)!;
+					var ext        = VisitElements(element.SqlQueryExtensions, VisitMode.Transform);
+
+					if (ShouldReplace(element)                           ||
+					    !ReferenceEquals(element.Tag, tag)               ||
+					    !ReferenceEquals(element.Expression, expression) ||
+					    element.SqlQueryExtensions != ext)
+					{
+						return NotifyReplaced(
+							new SqlRawStatement(expression)
+							{
+								Tag                = tag,
+								SqlQueryExtensions = element.SqlQueryExtensions != ext ? ext : ext?.ToList(),
+							}, element);
 					}
 
 					break;
@@ -3032,6 +3152,8 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 
 		protected internal virtual IQueryElement VisitSqlValue(SqlValue element) => element;
 
+		protected internal virtual IQueryElement VisitSqlDefaultValueExpression(SqlDefaultValueExpression element) => element;
+
 		protected internal virtual IQueryElement VisitSqlBinaryExpression(SqlBinaryExpression element)
 		{
 			switch (GetVisitMode(element))
@@ -3527,6 +3649,40 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 					if (ShouldReplace(element) || !ReferenceEquals(element.Start, start) || !ReferenceEquals(element.End, end))
 					{
 						return NotifyReplaced(new SqlIntervalDifferenceExpression(start, end, element.Type, element.IntervalType), element);
+					}
+
+					break;
+				}
+				default:
+					return ThrowInvalidVisitModeException();
+			}
+
+			return element;
+		}
+
+		protected internal virtual IQueryElement VisitSqlTimeZoneConversionExpression(SqlTimeZoneConversionExpression element)
+		{
+			switch (GetVisitMode(element))
+			{
+				case VisitMode.ReadOnly:
+				{
+					Visit(element.Value);
+					Visit(element.Zone);
+					break;
+				}
+				case VisitMode.Modify:
+				{
+					element.Modify((ISqlExpression)Visit(element.Value), (ISqlExpression)Visit(element.Zone), element.Kind, element.Type);
+					break;
+				}
+				case VisitMode.Transform:
+				{
+					var value = (ISqlExpression)Visit(element.Value);
+					var zone  = (ISqlExpression)Visit(element.Zone);
+
+					if (ShouldReplace(element) || !ReferenceEquals(element.Value, value) || !ReferenceEquals(element.Zone, zone))
+					{
+						return NotifyReplaced(new SqlTimeZoneConversionExpression(value, zone, element.Kind, element.Type), element);
 					}
 
 					break;

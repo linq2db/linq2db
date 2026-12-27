@@ -6,6 +6,7 @@ using System.Linq.Expressions;
 
 using LinqToDB;
 using LinqToDB.Internal.DataProvider.Translation;
+using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Linq.Translation;
 using LinqToDB.SqlQuery;
@@ -74,11 +75,65 @@ namespace LinqToDB.Internal.DataProvider.ClickHouse.Translation
 
 		protected class DateFunctionsTranslator : DateFunctionsTranslatorBase
 		{
+			/// <summary>
+			/// A <see cref="DateTimeOffset"/> is written as its UTC instant into every one of these types - as a
+			/// literal, since ClickHouse takes no query parameters - and read back at <c>+00:00</c>. <c>Date</c> and
+			/// <c>Date32</c> keep the date only.
+			/// </summary>
+			protected override bool StoresInstant(DbDataType type)
+			{
+				return type.SystemType.UnwrapNullableType() == typeof(DateTimeOffset)
+					&& type.DataType is DataType.DateTime or DataType.DateTime2 or DataType.DateTime64 or DataType.SmallDateTime or DataType.DateTimeOffset;
+			}
+
+			/// <summary>
+			/// ClickHouse has no <c>DateTime2</c>: neither a cast, a type name nor a literal for it.
+			/// </summary>
+			protected override DbDataType WallClockType(ITranslationContext translationContext)
+			{
+				return translationContext.ExpressionFactory
+					.GetDbDataType(typeof(DateTime))
+					.WithDataType(DataType.DateTime64)
+					.WithPrecision(7);
+			}
+
+			/// <inheritdoc />
+			protected override bool RoundTripsInUtc => true;
+
+			/// <summary>
+			/// A date and an instant are both read at <c>+00:00</c>. A value sent to the server loses its offset, so a
+			/// component of it would not be the one .NET reads.
+			/// </summary>
+			protected override bool CanReadMixedStorage(bool forShift, bool outsideValue) => !outsideValue;
+
+			/// <summary>
+			/// Re-attaches the offset the source had in the zone as an interval, computed from the instant.
+			/// </summary>
+			/// <remarks>
+			/// An offset in the zone position keeps the next shift and a component read after it in the same wall
+			/// clock, as .NET does; the visitor takes it off the wall clock, re-read as UTC.
+			/// </remarks>
+			protected override ISqlExpression? FromNamedZoneFrame(ITranslationContext translationContext, SqlTimeZoneConversionExpression zoned, ISqlExpression framed, DbDataType resultType)
+			{
+				var factory = translationContext.ExpressionFactory;
+
+				// A ConvertZone is not lowered here; the instant it re-expresses is its operand.
+				var source = zoned.Kind == SqlTimeZoneConversionKind.ConvertZone ? zoned.Value : zoned;
+
+				var offset = factory.Expression(
+					factory.GetDbDataType(typeof(TimeSpan)).WithDataType(DataType.Interval),
+					Precedence.Primary,
+					"toIntervalSecond(timeZoneOffset(toTimeZone({0}, {1})))",
+					source,
+					zoned.Zone);
+
+				return new SqlTimeZoneConversionExpression(framed, offset, SqlTimeZoneConversionKind.AttachZone, resultType);
+			}
+
 			protected override ISqlExpression? TranslateDateTimeDatePart(ITranslationContext translationContext, TranslationFlags translationFlag, ISqlExpression dateTimeExpression, Sql.DateParts datepart)
 			{
-				var factory      = translationContext.ExpressionFactory;
-				var intDataType  = factory.GetDbDataType(typeof(int));
-				var longDataType = factory.GetDbDataType(typeof(long));
+				var factory     = translationContext.ExpressionFactory;
+				var intDataType = factory.GetDbDataType(typeof(int));
 
 				return datepart switch
 				{
@@ -87,19 +142,16 @@ namespace LinqToDB.Internal.DataProvider.ClickHouse.Translation
 					Sql.DateParts.Month       => factory.Function(intDataType, "toMonth", dateTimeExpression),
 					Sql.DateParts.DayOfYear   => factory.Function(intDataType, "toDayOfYear", dateTimeExpression),
 					Sql.DateParts.Day         => factory.Function(intDataType, "toDayOfMonth", dateTimeExpression),
-					Sql.DateParts.Week        => factory.Function(intDataType, "toISOWeek", factory.Function(longDataType, "toDateTime64", ParametersNullabilityType.SameAsFirstParameter, dateTimeExpression, factory.Value(intDataType, 1))),
+					Sql.DateParts.Week        => factory.Function(intDataType, "toISOWeek", factory.AsDateTime64(dateTimeExpression)),
 					Sql.DateParts.Hour        => factory.Function(intDataType, "toHour", dateTimeExpression),
 					Sql.DateParts.Minute      => factory.Function(intDataType, "toMinute", dateTimeExpression),
 					Sql.DateParts.Second      => factory.Function(intDataType, "toSecond", dateTimeExpression),
 					Sql.DateParts.WeekDay     => factory.Function(intDataType, "toDayOfWeek", factory.Function(intDataType, "addDays", ParametersNullabilityType.SameAsFirstParameter, dateTimeExpression, factory.Value(intDataType, 1))),
-					Sql.DateParts.Millisecond => factory.Mod(factory.Function(intDataType, "toUnixTimestamp64Milli", dateTimeExpression), 1000),
+					// The remainder is brought back into range because the epoch is negative before 1970 and `%`
+					// truncates toward zero. `toMillisecond` answers this in one call; it needs ClickHouse 24.6.
+					Sql.DateParts.Millisecond => factory.Mod(factory.Add(intDataType, factory.Mod(factory.ToUnixTimestamp64Milli(dateTimeExpression), 1000), factory.Value(intDataType, 1000)), 1000),
 					_                         => null,
 				};
-			}
-
-			protected override ISqlExpression? TranslateDateTimeOffsetDatePart(ITranslationContext translationContext, TranslationFlags translationFlag, ISqlExpression dateTimeExpression, Sql.DateParts datepart)
-			{
-				return TranslateDateTimeDatePart(translationContext, translationFlag, dateTimeExpression, datepart);
 			}
 
 			protected override ISqlExpression? TranslateDateTimeDateAdd(ITranslationContext translationContext, TranslationFlags translationFlag, ISqlExpression dateTimeExpression, ISqlExpression increment,
@@ -126,7 +178,7 @@ namespace LinqToDB.Internal.DataProvider.ClickHouse.Translation
 						var resultExpression = factory.Function(dateType, "fromUnixTimestamp64Nano",
 							factory.Add(
 								longDataType,
-								factory.Function(longDataType, "toUnixTimestamp64Nano", dateTimeExpression),
+								factory.ToUnixTimestamp64Nano(dateTimeExpression),
 								factory.Cast(factory.Multiply(factory.GetDbDataType(increment), increment, 1000000), longDataType)
 							)
 						);
@@ -160,7 +212,7 @@ namespace LinqToDB.Internal.DataProvider.ClickHouse.Translation
 
 				if (millisecond == null)
 				{
-					resultExpression = factory.Function(dateType, "makeDateTime", year, month, day,
+					resultExpression = factory.Function(ClickHouseExpressionExtensions.DateTimeType(dateType), "makeDateTime", year, month, day,
 						hour        ?? factory.Value(intDataType, 0),
 						minute      ?? factory.Value(intDataType, 0),
 						second      ?? factory.Value(intDataType, 0)
@@ -184,36 +236,25 @@ namespace LinqToDB.Internal.DataProvider.ClickHouse.Translation
 
 			protected override ISqlExpression? TranslateDateTimeTruncationToDate(ITranslationContext translationContext, ISqlExpression dateExpression, TranslationFlags translationFlags)
 			{
-				var cast = translationContext.ExpressionFactory.Cast(dateExpression, new DbDataType(typeof(DateTime), DataType.Date32), true);
-				return cast;
-			}
-
-			protected override ISqlExpression? TranslateDateTimeOffsetTruncationToDate(ITranslationContext translationContext, ISqlExpression dateExpression, TranslationFlags translationFlags)
-			{
-				var cast = translationContext.ExpressionFactory.Cast(dateExpression, new DbDataType(typeof(DateTime), DataType.Date32), true);
-				return cast;
+				return translationContext.ExpressionFactory.AsDate32(dateExpression);
 			}
 
 			static ISqlExpression? CommonTruncationToTime(ITranslationContext translationContext, ISqlExpression dateExpression)
 			{
-				//toInt64((toUnixTimestamp64Nano(toDateTime64(t.DateTimeValue, 7)) - toUnixTimestamp64Nano(toDateTime64(toDate32(t.DateTimeValue), 7))) / 100)
+				//toInt64((toUnixTimestamp64Nano(t.DateTimeValue) - toUnixTimestamp64Nano(toDateTime64(toDate32(t.DateTimeValue), 7))) / 100)
 				var factory        = translationContext.ExpressionFactory;
 				var longDataType   = factory.GetDbDataType(typeof(long));
 				var intDataType    = factory.GetDbDataType(typeof(int));
 				var resultDataType = longDataType.WithSystemType(typeof(TimeSpan));
 				var doubleDataType = factory.GetDbDataType(typeof(double));
-				var dateTime64     = factory.GetDbDataType(dateExpression).WithDataType(DataType.DateTime64);
-				var dateTime32     = factory.GetDbDataType(dateExpression).WithDataType(DataType.DateTime);
-
-				var precision = factory.Value(intDataType, 7);
 
 				var resultExpression = factory.Cast(
 					factory.Div(
 						doubleDataType,
 						factory.Sub(
 							longDataType,
-							factory.Function(longDataType, "toUnixTimestamp64Nano", factory.Function(dateTime64, "toDateTime64", dateExpression, precision)),
-							factory.Function(longDataType, "toUnixTimestamp64Nano", factory.Function(dateTime64, "toDateTime64", factory.Function(dateTime32, "toDate32", dateExpression), precision))
+							factory.ToUnixTimestamp64Nano(dateExpression),
+							factory.ToUnixTimestamp64Nano(factory.AsDate32(dateExpression))
 						),
 						factory.Value(intDataType, 100)),
 					resultDataType);
@@ -240,29 +281,24 @@ namespace LinqToDB.Internal.DataProvider.ClickHouse.Translation
 
 			protected override ISqlExpression? TranslateNow(ITranslationContext translationContext, TranslationFlags translationFlags)
 			{
-				var factory     = translationContext.ExpressionFactory;
-				var nowFunction = factory.Function(factory.GetDbDataType(typeof(DateTime)), "now", ParametersNullabilityType.NotNullable);
-				return nowFunction;
+				var factory = translationContext.ExpressionFactory;
+				return factory.Now(factory.GetDbDataType(typeof(DateTime)), utc: false);
 			}
 
 			protected override ISqlExpression? TranslateUtcNow(ITranslationContext translationContext, TranslationFlags translationFlags)
 			{
 				var factory = translationContext.ExpressionFactory;
-				var dbDataType = factory.GetDbDataType(typeof(DateTime));
-				return factory.Function(dbDataType, "now", factory.Value("UTC"));
+				return factory.Now(factory.GetDbDataType(typeof(DateTime)), utc: true);
 			}
 
 			protected override ISqlExpression? TranslateZonedNow(ITranslationContext translationContext, DbDataType dbDataType, TranslationFlags translationFlags)
 			{
-				var factory     = translationContext.ExpressionFactory;
-				var nowFunction = factory.Function(dbDataType, "now", ParametersNullabilityType.NotNullable);
-				return nowFunction;
+				return translationContext.ExpressionFactory.Now(dbDataType, utc: false);
 			}
 
 			protected override ISqlExpression? TranslateZonedUtcNow(ITranslationContext translationContext, DbDataType dbDataType, TranslationFlags translationFlags)
 			{
-				var factory = translationContext.ExpressionFactory;
-				return factory.Function(dbDataType, "now", factory.Value("UTC"));
+				return translationContext.ExpressionFactory.Now(dbDataType, utc: true);
 			}
 		}
 
@@ -273,6 +309,8 @@ namespace LinqToDB.Internal.DataProvider.ClickHouse.Translation
 				var factory = translationContext.ExpressionFactory;
 
 				var valueType = factory.GetDbDataType(value);
+
+				value = UncutDecimalLiteral(factory, value);
 
 				ISqlExpression result;
 

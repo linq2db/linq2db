@@ -12,6 +12,13 @@ namespace LinqToDB.Internal.Linq
 {
 	static partial class QueryRunner
 	{
+		internal static bool IsTableNotFound(IDataContext dataContext, Exception exception)
+		{
+			var serviceProvider = ((IInfrastructure<IServiceProvider>)dataContext).Instance;
+			var dmlService      = serviceProvider.GetService<IDmlService>();
+			return dmlService != null && dmlService.IsTableNotFoundException(exception);
+		}
+
 		public static class DropTable<T>
 		{
 			public static void Query(
@@ -29,7 +36,7 @@ namespace LinqToDB.Internal.Linq
 
 				try
 				{
-					query.GetElement(dataContext, EmptyQueryExpressions, null, null);
+					query.GetElement(dataContext, EmptyQueryExpressions, null);
 				}
 				catch (Exception ex) when (suppress && IsTableNotFound(dataContext, ex))
 				{
@@ -53,7 +60,7 @@ namespace LinqToDB.Internal.Linq
 
 					try
 					{
-						await query.GetElementAsync(dataContext, EmptyQueryExpressions, null, null, token).ConfigureAwait(false);
+						await query.GetElementAsync(dataContext, EmptyQueryExpressions, null, token).ConfigureAwait(false);
 					}
 					catch (Exception ex) when (suppress && IsTableNotFound(dataContext, ex))
 					{
@@ -95,19 +102,12 @@ namespace LinqToDB.Internal.Linq
 
 				var query = new Query<int>(dataContext)
 				{
-					Queries = { new QueryInfo { Statement = dropTable } },
+					QueryInfo = new QueryInfo { Statement = dropTable },
 				};
 
 				SetNonQueryQuery(query);
 
 				return query;
-			}
-
-			static bool IsTableNotFound(IDataContext dataContext, Exception exception)
-			{
-				var serviceProvider = ((IInfrastructure<IServiceProvider>)dataContext).Instance;
-				var dmlService      = serviceProvider.GetService<IDmlService>();
-				return dmlService != null && dmlService.IsTableNotFoundException(exception);
 			}
 		}
 	}

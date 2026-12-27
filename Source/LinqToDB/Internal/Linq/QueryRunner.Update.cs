@@ -66,11 +66,11 @@ namespace LinqToDB.Internal.Linq
 
 				var ei = new Query<int>(dataContext)
 				{
-					Queries = { new QueryInfo { Statement = updateStatement, } },
+					QueryInfo = new QueryInfo { Statement = updateStatement, },
 				};
 
 				var keys = (sqlTable.GetKeys(true) ?? Enumerable.Empty<ISqlExpression>()).Cast<SqlField>().ToList();
-				var fields = sqlTable.Fields
+				var fields = GetObjectFields(sqlTable, type)
 					.Where(f => f.IsUpdatable && !f.ColumnDescriptor.ShouldSkip(obj!, descriptor, SkipModification.Update) && (columnFilter == null || columnFilter(obj, f.ColumnDescriptor)))
 					.Except(keys);
 
@@ -155,7 +155,7 @@ namespace LinqToDB.Internal.Linq
 							return CreateQuery(context.dataContext, context.entityDescriptor, context.obj, null, key.tableName, key.serverName, key.databaseName, key.schemaName, key.tableOptions, key.type);
 						});
 
-				return ei == null ? 0 : (int)ei.GetElement(dataContext, new RuntimeExpressionsContainer(Expression.Constant(obj)), null, null)!;
+				return ei == null ? 0 : (int)ei.GetElement(dataContext, new RuntimeExpressionsContainer(Expression.Constant(obj)), null)!;
 			}
 
 			public static async Task<int> QueryAsync(
@@ -198,7 +198,7 @@ namespace LinqToDB.Internal.Linq
 								return CreateQuery(context.dataContext, context.entityDescriptor, context.obj, null, key.tableName, key.serverName, key.databaseName, key.schemaName, key.tableOptions, key.type);
 							});
 
-					var result = ei == null ? 0 : await ei.GetElementAsync(dataContext, new RuntimeExpressionsContainer(Expression.Constant(obj)), null, null, token).ConfigureAwait(false);
+					var result = ei == null ? 0 : await ei.GetElementAsync(dataContext, new RuntimeExpressionsContainer(Expression.Constant(obj)), null, token).ConfigureAwait(false);
 
 					return (int)result!;
 				}

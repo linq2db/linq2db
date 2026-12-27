@@ -3,12 +3,14 @@ using System.Globalization;
 using System.Linq;
 using System.Reflection;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using LinqToDB;
 using LinqToDB.Async;
 using LinqToDB.Data;
 using LinqToDB.DataProvider.Ydb;
 using NUnit.Framework;
+using Shouldly;
 
 using LinqToDB.Internal.DataProvider.Ydb;
 using LinqToDB.Mapping;
@@ -111,7 +113,198 @@ namespace Tests.DataProvider
 
 			Assert.That(pks, Is.EqualTo(new[] { nameof(SimpleEntity.Id) }));
 		}
+
+		[Test]
+		[NoBaselines("multi-threading")]
+		public void SchemaProvider_TableDroppedConcurrently([IncludeDataSources(TestProvName.AllYdb)] string context)
+		{
+			// Every schema step lists the tables first and then describes each one. Tables dropped by another
+			// connection in between must be left out of the result, not fail the whole read with SchemeError.
+			const int workers   = 2;
+			const int minCycles = 10;
+
+			using var cts = new CancellationTokenSource();
+
+			var cycles = 0;
+
+			var ddl = Enumerable.Range(0, workers)
+				.Select(i => Task.Run(() =>
+				{
+					var name = FormattableString.Invariant($"{nameof(SchemaProvider_TableDroppedConcurrently)}_{i}");
+
+					using var ddb = GetDataConnection(context);
+
+					try
+					{
+						while (!cts.IsCancellationRequested)
+						{
+							ddb.DropTable<SimpleEntity>(name, throwExceptionIfNotExists: false);
+							ddb.CreateTable<SimpleEntity>(name);
+							Interlocked.Increment(ref cycles);
+						}
+					}
+					finally
+					{
+						ddb.DropTable<SimpleEntity>(name, throwExceptionIfNotExists: false);
+					}
+				}))
+				.ToArray();
+
+			var readCompleted = false;
+
+			try
+			{
+				using var db = GetDataConnection(context);
+
+				var minEnd = DateTime.UtcNow.AddSeconds(5);
+				var maxEnd = DateTime.UtcNow.AddSeconds(60);
+
+				// run for at least 5 seconds and at least minCycles DDL cycles, so a slow worker start cannot
+				// make the test pass without any concurrent DDL
+				while ((DateTime.UtcNow < minEnd || Volatile.Read(ref cycles) < minCycles)
+					&& DateTime.UtcNow < maxEnd
+					&& !ddl.Any(t => t.IsCompleted))
+				{
+					db.DataProvider.GetSchemaProvider().GetSchema(db, new GetSchemaOptions { GetProcedures = false });
+				}
+
+				readCompleted = true;
+			}
+			finally
+			{
+				cts.Cancel();
+
+				try
+				{
+					// bounded: lets the workers drop their tables before the next test runs
+					Task.WaitAll(ddl, TimeSpan.FromSeconds(30));
+				}
+				catch (AggregateException) when (!readCompleted)
+				{
+					// the schema read failed: that exception is the one to report, not a worker's
+				}
+			}
+
+			Assert.That(cycles, Is.GreaterThanOrEqualTo(minCycles));
+		}
 		#endregion
+
+		[Table]
+		sealed class YqlKeywordColumns
+		{
+			[PrimaryKey] public int Id       { get; set; }
+			[Column]     public int Optional { get; set; }
+			[Column]     public int List     { get; set; }
+			[Column]     public int Dict     { get; set; }
+			[Column]     public int Set      { get; set; }
+			[Column]     public int Struct   { get; set; }
+			[Column]     public int Tuple    { get; set; }
+			[Column]     public int Variant  { get; set; }
+			[Column]     public int Callable { get; set; }
+			[Column]     public int Resource { get; set; }
+			[Column]     public int Stream   { get; set; }
+			[Column]     public int Flow     { get; set; }
+			[Column]     public int Tagged   { get; set; }
+		}
+
+		[ActiveIssue(5749, ErrorTypeName = "Ydb.Sdk.Ado.YdbException", ErrorMessage = "no viable alternative at input",
+			Details = "a column named after a YQL type keyword (Optional, ...) is emitted unquoted in CREATE TABLE; measured on YDB")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5749")]
+		// YDB: a column named after a YQL type keyword is emitted unquoted in CREATE TABLE; YDB-specific quoting, no control
+		public void CreateTableWithColumnNamedAsYqlTypeKeyword([IncludeDataSources(true, TestProvName.AllYdb)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(
+				new[]
+				{
+					new YqlKeywordColumns
+					{
+						Id       = 1,
+						Optional = 2,
+						List     = 3,
+						Dict     = 4,
+						Set      = 5,
+						Struct   = 6,
+						Tuple    = 7,
+						Variant  = 8,
+						Callable = 9,
+						Resource = 10,
+						Stream   = 11,
+						Flow     = 12,
+						Tagged   = 13,
+					}
+				});
+
+			var row = table
+				.Single();
+
+			row
+				.Optional
+				.ShouldBe(2);
+			row
+				.Tagged
+				.ShouldBe(13);
+		}
+
+		[Table]
+		sealed class PrecisionOnlyDecimalRow
+		{
+			[PrimaryKey]             public int     Id    { get; set; }
+			[Column(Precision = 30)] public decimal Value { get; set; }
+		}
+
+		[ActiveIssue(6063, ErrorMessage = "does not fit Decimal(30, 0)",
+			Details = "a Precision-only decimal parameter gets scale 0 and rejects the fraction; measured on YDB, direct and remote")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6063")]
+		// YDB: a Precision-only decimal is written through a Decimal(P, 0) parameter; other providers create it with scale 0, so there is no control
+		public void PrecisionOnlyDecimalWrittenThroughParameter([IncludeDataSources(true, TestProvName.AllYdb)] string context)
+		{
+			// no control provider: others create a Precision-only decimal with scale 0 and would round the fraction
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable<PrecisionOnlyDecimalRow>();
+
+			// CreateLocalTable(items) writes literals on a direct connection
+			db.Insert(new PrecisionOnlyDecimalRow { Id = 1, Value = 123456789012345678.125m });
+
+			var value = table
+				.Select(r => r.Value)
+				.Single();
+
+			value.ShouldBe(123456789012345678.125m);
+		}
+
+		[Table]
+		sealed class DateLiteralRow
+		{
+			[Column(DataType = DataType.Date)]   public DateTimeOffset Date   { get; set; }
+			[Column(DataType = DataType.Date32)] public DateTimeOffset Date32 { get; set; }
+		}
+
+		[ActiveIssue(6368, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should contain (case insensitive comparison){0}\"2024-05-11\"",
+			Details = "the Date literal for a DateTimeOffset takes the local day instead of the UTC day the parameter uses; measured on YDB")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6368")]
+		// YDB: the Date literal for a DateTimeOffset takes the local day while the parameter path takes the UTC day; no control
+		public void DateLiteralForDateTimeOffsetMatchesParameterDay([IncludeDataSources(TestProvName.AllYdb)] string context)
+		{
+			using var db = GetDataConnection(context);
+
+			db.InlineParameters = true;
+
+			// 2024-05-10 12:00 at -12:00 is 2024-05-11 00:00 UTC, which is what the parameter path writes
+			var value = new DateTimeOffset(2024, 5, 10, 12, 0, 0, TimeSpan.FromHours(-12));
+
+			var query =
+				from r in db.GetTable<DateLiteralRow>()
+				where r.Date == value && r.Date32 == value
+				select r;
+
+			var sql = query
+				.ToSqlQuery()
+				.Sql;
+
+			sql.ShouldContain("2024-05-11");
+			sql.ShouldNotContain("2024-05-10");
+		}
 
 		[Test]
 		public void CteNamedLikeTable_Works([IncludeDataSources(TestProvName.AllYdb)] string context)
@@ -159,7 +352,7 @@ namespace Tests.DataProvider
 				DtVal = now
 			};
 
-			Assert.DoesNotThrow(() => db.Insert(entity), "Insert should not throw any exceptions.");
+			db.Insert(entity); // Insert should not throw any exceptions.
 
 			var result = table.SingleOrDefault(e => e.IntVal == 42);
 			Assert.That(result, Is.Not.Null, "A record with IntVal = 42 should exist in the table.");

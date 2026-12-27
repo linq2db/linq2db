@@ -7,6 +7,8 @@ using LinqToDB.Mapping;
 
 using NUnit.Framework;
 
+using Shouldly;
+
 namespace Tests.Extensions
 {
 	[TestFixture]
@@ -136,6 +138,27 @@ namespace Tests.Extensions
 			Assert.That(LastQuery, Contains.Substring("\nFOR KEY SHARE NOWAIT").Using(StringComparison.Ordinal));
 		}
 
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6182")]
+		public void SubQueryHintAfterGroupJoinAsSubQuery([IncludeDataSources(true, TestProvName.AllPostgreSQL95Plus)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var q =
+				(
+					from p in db.Parent.Where(p => p.ParentID > 1)
+					join c in db.Child on p.ParentID equals c.ParentID into cs
+					select new { p.ParentID, Cnt = cs.Count() }
+				)
+				.AsSubQuery()
+				.SubQueryHint(PostgreSQLHints.ForUpdate)
+				.Where(x => x.Cnt > 0);
+
+			_ = q.ToList();
+
+			LastQuery!.ShouldContain("\n\t\tFOR UPDATE", Case.Sensitive);
+			LastQuery!.ShouldNotContain("\nFOR UPDATE", Case.Sensitive);
+		}
+
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5856")]
 		public void CompiledQueryHintFromArgumentTest([IncludeDataSources(true, TestProvName.AllPostgreSQL95Plus)] string context)
 		{
@@ -244,21 +267,21 @@ namespace Tests.Extensions
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4333")]
-		public void Issue4333Test([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
+		public void CreateTempTableWithIdentityColumn([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
 		{
 			using var db = GetDataContext(context);
 
 			var data = new[]
 			{
-				new Issue4333Table { Name = "Bar" },
-				new Issue4333Table { Name = "Baz" },
+				new IdentityTempRecord { Name = "Bar" },
+				new IdentityTempRecord { Name = "Baz" },
 			};
 
-			using var table = db.CreateTempTable<Issue4333Table>(data);
+			using var table = db.CreateTempTable<IdentityTempRecord>(data);
 		}
 
 		[Table]
-		sealed class Issue4333Table
+		sealed class IdentityTempRecord
 		{
 			[PrimaryKey, Identity] public int Id { get; set; }
 			[Column] public string? Name { get; set; }

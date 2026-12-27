@@ -103,15 +103,22 @@ namespace LinqToDB.Internal.SqlQuery
 			if (Source?.EvaluateExpression(context) is not IEnumerable source)
 				throw new LinqToDBException($"Source must be enumerable: {Source}");
 
+			return BuildRows(source);
+		}
+
+		/// <summary>
+		/// Builds the rows from an already evaluated <see cref="Source"/> value.
+		/// </summary>
+		internal List<List<ISqlExpression>> BuildRows(IEnumerable source)
+		{
 			var rows = new List<List<ISqlExpression>>();
 
 			if (ValueBuilders != null)
 			{
+				// A NULL element is a valid row of a scalar source (`new int?[] { 1, null }`). An entity source
+				// rejects a null record in its value builders.
 				foreach (var record in source)
 				{
-					if (record == null)
-						throw new LinqToDBException("Merge source cannot hold null records");
-
 					var row = new List<ISqlExpression>(ValueBuilders!.Count);
 					rows.Add(row);
 
@@ -123,12 +130,9 @@ namespace LinqToDB.Internal.SqlQuery
 			}
 			else
 			{
-				// columns are not used, but cardinality must be preserved
+				// columns are not used, but cardinality must be preserved: a NULL element is a row as well
 				foreach (var record in source)
 				{
-					if (record == null)
-						throw new LinqToDBException("Merge source cannot hold null records");
-
 					rows.Add([]);
 				}
 			}

@@ -14,7 +14,7 @@ namespace LinqToDB.Internal.Linq.Builder
 		sealed class EagerLoadState
 		{
 			/// <summary>Set by ProcessEagerLoadingKeyedQuery to signal BuildQuery that buffer materialization is needed.</summary>
-			public bool HasKeyedQueryPreambles;
+			public bool HasKeyedQueryHarvesters;
 
 			/// <summary>True when <see cref="CteUnionInfo"/> holds a single-query CteUnion setup.</summary>
 			public bool HasCteUnionQuery;
@@ -23,15 +23,15 @@ namespace LinqToDB.Internal.Linq.Builder
 			public CteUnionPhase2Info? CteUnionInfo;
 
 			/// <summary>
-			/// True when a strategy requested that <c>_query.IsFinalized</c> be set on commit.
-			/// Populated mid-attempt (e.g. by CteUnion batching); only applied to the real query once
-			/// <see cref="CompleteEagerLoadingExpressions"/> decides the attempt succeeded.
+			/// True when a strategy requested that the query being built skips finalization.
+			/// Populated mid-attempt (e.g. by CteUnion batching); read by <c>BuildQuery</c> of that query once
+			/// <see cref="CompleteEagerLoadingExpressions"/> has committed the attempt.
 			/// </summary>
 			public bool QueryFinalizedRequested;
 
 			/// <summary>
 			/// Reason this attempt failed (if it failed). Set by strategy entry points before they
-			/// return <c>null</c>; left at <see cref="EagerLoadFallbackReason.None"/> on success.
+			/// return <see langword="null"/>; left at <see cref="EagerLoadFallbackReason.None"/> on success.
 			/// Recorded into <see cref="LastEagerLoadFallbackChain"/> by the dispatcher when an attempt
 			/// is discarded — diagnostic-only, the dispatcher does not branch on this value.
 			/// </summary>

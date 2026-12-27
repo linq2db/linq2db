@@ -1,4 +1,4 @@
-#if EF8
+#if EF_FSHARP
 using System;
 using System.Linq;
 
@@ -39,8 +39,6 @@ namespace LinqToDB.EntityFrameworkCore.Tests
 			FSharpTestMethods.TestLeftJoin(ctx);
 		}
 
-		#region Issue 260
-
 		[Table]
 		public class Issue4646Table
 		{
@@ -52,15 +50,13 @@ namespace LinqToDB.EntityFrameworkCore.Tests
 			public int? ValueN { get; set; }
 		}
 
-		// No declared expectation: this whole file is behind #if EF8, and EF8 is defined only in
-		// Source/LinqToDB.EntityFrameworkCore.EF8.csproj - DefineConstants do not cross a ProjectReference, so it
-		// compiles into no test assembly and has never been observed running. Any failure counts until it can be.
-		[ActiveIssue(4646, Details = "no-declaration: dead behind #if EF8, never observed running")]
 		[Test(Description = "https://github.com/linq2db/linq2db.EntityFrameworkCore/issues/260")]
-		public void Issue4646TestLinqToDB([EFDataSources] string provider)
+		public void Option_RoundtripWithDefaultMappingLinqToDB([EFDataSources] string provider)
 		{
 			using var ctx = CreateContext(provider);
 			using var db = ctx.CreateLinqToDBConnection();
+
+			db.GetTable<Issue4646Table>().Delete();
 
 			FSharpTestMethods.Issue4646TestLinqToDB(ctx);
 
@@ -73,10 +69,12 @@ namespace LinqToDB.EntityFrameworkCore.Tests
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4646")]
-		public void Issue4646TestEF([EFDataSources] string provider)
+		public void Option_RoundtripWithDefaultMappingEF([EFDataSources] string provider)
 		{
 			using var ctx = CreateContext(provider);
 			using var db = ctx.CreateLinqToDBConnection();
+
+			db.GetTable<Issue4646Table>().Delete();
 
 			FSharpTestMethods.Issue4646TestEF(ctx);
 			ctx.SaveChanges();
@@ -88,8 +86,6 @@ namespace LinqToDB.EntityFrameworkCore.Tests
 				Assert.That(result.ValueN, Is.Null);
 			}
 		}
-
-		#endregion
 	}
 }
 

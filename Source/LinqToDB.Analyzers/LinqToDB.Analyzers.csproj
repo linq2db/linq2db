@@ -18,12 +18,7 @@
 
 	<ItemGroup>
 		<!-- Pin to the Roslyn bundled with the lowest supported SDK (see Directory.Packages.props). -->
-		<PackageReference Include="Microsoft.CodeAnalysis.CSharp" PrivateAssets="all" VersionOverride="4.8.0" />
-	</ItemGroup>
-
-	<ItemGroup>
-		<AdditionalFiles Include="AnalyzerReleases.Shipped.md" />
-		<AdditionalFiles Include="AnalyzerReleases.Unshipped.md" />
+		<PackageReference Include="Microsoft.CodeAnalysis.CSharp" PrivateAssets="all" VersionOverride="5.0.0" />
 	</ItemGroup>
 
 </Project>

@@ -16,7 +16,7 @@ namespace LinqToDB.Analyzers.CodeFixes
 	/// <summary>
 	/// Code fix for <see cref="WindowFunctionApiAnalyzer"/> (L2DB1001): rewrites a mechanically-convertible
 	/// legacy <c>Sql.Ext.&lt;Fn&gt;()...Over()...ToValue()</c> chain to the equivalent <c>Sql.Window.&lt;Fn&gt;(...)</c>
-	/// call, preserving comments and formatting. Chains with no direct <c>Sql.Window</c> equivalent are left
+	/// call, keeping argument expressions and comments. Chains with no direct <c>Sql.Window</c> equivalent are left
 	/// unchanged (the diagnostic remains, but no fix is offered).
 	/// </summary>
 	[ExportCodeFixProvider(LanguageNames.CSharp, Name = nameof(WindowFunctionApiCodeFixProvider))]
@@ -33,7 +33,7 @@ namespace LinqToDB.Analyzers.CodeFixes
 			("linq2db." + WindowFunctionApiAnalyzer.DiagnosticId + ".apply_fix_on_return_type_mismatch").ToLowerInvariant();
 
 		/// <inheritdoc/>
-		public override ImmutableArray<string> FixableDiagnosticIds => ImmutableArray.Create(WindowFunctionApiAnalyzer.DiagnosticId);
+		public override ImmutableArray<string> FixableDiagnosticIds => [WindowFunctionApiAnalyzer.DiagnosticId];
 
 		// A custom document-based Fix-All rather than WellKnownFixAllProviders.BatchFixer: BatchFixer computes each
 		// fix against the *original* tree and merges the results, so when several diagnostics sit physically close

@@ -4,6 +4,9 @@ using LinqToDB;
 
 using NUnit.Framework;
 using NUnit.Framework.Interfaces;
+using NUnit.Framework.Internal;
+using NUnit.Framework.Internal.Builders;
+using NUnit.Framework.Internal.Commands;
 
 using Shouldly;
 
@@ -294,6 +297,64 @@ namespace Tests.Infrastructure
 
 		#endregion
 
+		#region Decide — BaselinesMismatch
+
+		const string MismatchError = "TearDown : System.InvalidOperationException : Baselines for remote context doesn't match direct access baselines. Test: X";
+
+		[Test]
+		public void Decide_BaselinesMismatch_RecordedMismatch_IsInconclusive()
+		{
+			var decision = ActiveIssueAttribute.Decide(new ActiveIssueAttribute(1234) { BaselinesMismatch = true }, ResultState.Error, MismatchError, isRemote: true, comparison: BaselineComparison.Mismatched);
+
+			decision.ShouldNotBeNull();
+			decision!.Value.State.Status.ShouldBe(TestStatus.Inconclusive);
+			decision.Value.Message.ShouldContain("remote SQL still differs");
+		}
+
+		[Test]
+		public void Decide_BaselinesMismatch_RecordedMatch_IsFailure()
+		{
+			var decision = ActiveIssueAttribute.Decide(new ActiveIssueAttribute(1234) { BaselinesMismatch = true }, ResultState.Success, null, isRemote: false, comparison: BaselineComparison.Matched);
+
+			decision.ShouldNotBeNull();
+			decision!.Value.State.Status.ShouldBe(TestStatus.Failed);
+			decision.Value.Message.ShouldContain("Remote SQL matches direct SQL");
+			decision.Value.Message.ShouldContain("1234");
+		}
+
+		[Test]
+		public void Decide_BaselinesMismatch_NotCompared_PassingTestIsLeftAlone()
+		{
+			// The first side of the pair, or a case whose other side did not run in this process (a filtered run,
+			// a retried case): no evidence either way.
+			ActiveIssueAttribute.Decide(new ActiveIssueAttribute(1234) { BaselinesMismatch = true }, ResultState.Success, null, isRemote: true, comparison: null)
+				.ShouldBeNull();
+		}
+
+		[Test]
+		public void Decide_BaselinesMismatch_NotCompared_OtherFailureIsFailure()
+		{
+			var decision = ActiveIssueAttribute.Decide(new ActiveIssueAttribute(1234) { BaselinesMismatch = true }, ResultState.Error, OtherError, isRemote: true, comparison: null);
+
+			decision.ShouldNotBeNull();
+			decision!.Value.State.Status.ShouldBe(TestStatus.Failed);
+			decision.Value.Message.ShouldContain(OtherError);
+		}
+
+		[Test]
+		public void Decide_BaselinesMismatch_IgnoresTheMessage()
+		{
+			// Control: the same mismatch failure under a message-matching gate is decided by the message, while the
+			// BaselinesMismatch gate is decided by the comparison only.
+			ActiveIssueAttribute.Decide(Expecting(message: "Baselines for remote context"), ResultState.Error, MismatchError, isRemote: true)!
+				.Value.State.Status.ShouldBe(TestStatus.Inconclusive);
+
+			ActiveIssueAttribute.Decide(new ActiveIssueAttribute(1234) { BaselinesMismatch = true }, ResultState.Error, MismatchError, isRemote: true, comparison: null)!
+				.Value.State.Status.ShouldBe(TestStatus.Failed);
+		}
+
+		#endregion
+
 		#region SelectGoverning — precedence and overlap
 
 		[Test]
@@ -346,6 +407,17 @@ namespace Tests.Infrastructure
 		}
 
 		[Test]
+		public void SelectGoverning_BaselinesMismatchBeatsBlanket()
+		{
+			var blanket   = new ActiveIssueAttribute(1);
+			var baselines = new ActiveIssueAttribute(2) { BaselinesMismatch = true };
+
+			ActiveIssueAttribute.SelectGoverning([blanket, baselines], "SQLite.MS", true, out var ambiguous)
+				.ShouldBeSameAs(baselines);
+			ambiguous.ShouldBeFalse();
+		}
+
+		[Test]
 		public void SelectGoverning_OnlyAttributeIsForAnotherPlatform_NothingGoverns()
 		{
 			// The case TestDoubleRoundTrip needs: on the platform where the test passes, no attribute applies, so
@@ -366,5 +438,103 @@ namespace Tests.Infrastructure
 		}
 
 		#endregion
+
+		static class WithoutSetUpTearDown
+		{
+			[ActiveIssue(6174, ErrorMessage = "boom")]
+			public static void GatedFailure()
+			{
+				throw new InvalidOperationException("boom");
+			}
+
+			[ActiveIssue(6174, ErrorMessage = "another message")]
+			public static void GatedFailureWithAnotherMessage()
+			{
+				throw new InvalidOperationException("boom");
+			}
+
+			public static void ThrowingWithArgument(string context)
+			{
+				throw new InvalidOperationException("boom");
+			}
+		}
+
+		sealed class ThrowingCommand : TestCommand
+		{
+			public ThrowingCommand(Test test)
+				: base(test)
+			{
+			}
+
+			public override TestResult Execute(TestExecutionContext context)
+			{
+				// A fixture without [SetUp]/[TearDown] has no command beneath the wrapper that turns the test's
+				// exception into a TestResult, so this is how the exception reaches the attribute.
+				throw new InvalidOperationException("boom");
+			}
+		}
+
+		static TestExecutionContext BuildContext(string methodName)
+		{
+			var test = new TestMethod(new MethodWrapper(typeof(WithoutSetUpTearDown), methodName));
+
+			return new TestExecutionContext
+			{
+				CurrentTest   = test,
+				CurrentResult = test.MakeTestResult(),
+			};
+		}
+
+		[Test]
+		public void Execute_ThrownExceptionWithoutSetUpTearDown_IsInconclusive()
+		{
+			var context = BuildContext(nameof(WithoutSetUpTearDown.GatedFailure));
+
+			var result = new ActiveIssueAttribute(6174)
+				.Wrap(new ThrowingCommand(context.CurrentTest))
+				.Execute(context);
+
+			result.ResultState.Status.ShouldBe(TestStatus.Inconclusive);
+			result.Message.ShouldContain("Known issue");
+			result.Message.ShouldContain("6174");
+		}
+
+		[Test]
+		public void Execute_ThrownExceptionWithoutSetUpTearDown_MismatchStaysFailure()
+		{
+			var context = BuildContext(nameof(WithoutSetUpTearDown.GatedFailureWithAnotherMessage));
+
+			var result = new ActiveIssueAttribute(6174)
+				.Wrap(new ThrowingCommand(context.CurrentTest))
+				.Execute(context);
+
+			result.ResultState.Status.ShouldBe(TestStatus.Failed);
+			result.Message.ShouldContain("Expected");
+		}
+
+		[TestCase("match", TestStatus.Passed)]
+		[TestCase("other", TestStatus.Failed)]
+		public void ThrowsWhen_ThrownExceptionWithoutSetUpTearDown(string value, TestStatus expected)
+		{
+			var test = new NUnitTestCaseBuilder()
+				.BuildTestMethod(
+					new MethodWrapper(typeof(WithoutSetUpTearDown), nameof(WithoutSetUpTearDown.ThrowingWithArgument)),
+					null,
+					new TestCaseParameters(new object[] { value }));
+
+			var context = new TestExecutionContext
+			{
+				CurrentTest   = test,
+				CurrentResult = test.MakeTestResult(),
+			};
+
+			var attribute = new ThrowsWhenAttribute("context", typeof(InvalidOperationException), "match") { ErrorMessage = "boom" };
+
+			var result = attribute
+				.Wrap(new ThrowingCommand(test))
+				.Execute(context);
+
+			result.ResultState.Status.ShouldBe(expected);
+		}
 	}
 }
