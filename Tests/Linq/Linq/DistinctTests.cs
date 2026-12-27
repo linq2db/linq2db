@@ -3093,20 +3093,23 @@ namespace Tests.Linq
 				.Count(x => x.N > 2)
 				.ShouldBe(expected.Count(x => x.N > 2));
 
-			CountSelects(db.LastQuery!).ShouldBe(3, db.LastQuery);
+			CountSelects(db.LastQuery!)
+				.ShouldBe(3, db.LastQuery);
 
 			query
 				.Select(x => x.N)
 				.Count()
 				.ShouldBe(expected.Count);
 
-			CountSelects(db.LastQuery!).ShouldBe(3, db.LastQuery);
+			CountSelects(db.LastQuery!)
+				.ShouldBe(3, db.LastQuery);
 
 			query
 				.Max(x => x.N)
 				.ShouldBe(expected.Max(x => x.N));
 
-			CountSelects(db.LastQuery!).ShouldBe(3, db.LastQuery);
+			CountSelects(db.LastQuery!)
+				.ShouldBe(3, db.LastQuery);
 
 			query
 				.GroupBy(x => x.N)
@@ -3119,7 +3122,8 @@ namespace Tests.Linq
 						.Select(g => new { g.Key, Count = g.Count() })
 						.OrderBy(x => x.Key));
 
-			CountSelects(db.LastQuery!).ShouldBe(3, db.LastQuery);
+			CountSelects(db.LastQuery!)
+				.ShouldBe(3, db.LastQuery);
 		}
 
 		// Two different sub-queries over one navigation stay two.
@@ -3142,13 +3146,15 @@ namespace Tests.Linq
 				.Sum(x => x.A)
 				.ShouldBe(expected.Sum(x => x.A));
 
-			CountSelects(db.LastQuery!).ShouldBe(4, db.LastQuery);
+			CountSelects(db.LastQuery!)
+				.ShouldBe(4, db.LastQuery);
 
 			query
 				.Sum(x => x.B)
 				.ShouldBe(expected.Sum(x => x.B));
 
-			CountSelects(db.LastQuery!).ShouldBe(4, db.LastQuery);
+			CountSelects(db.LastQuery!)
+				.ShouldBe(4, db.LastQuery);
 		}
 
 		[ThrowsRequiresCorrelatedSubquery]

@@ -3306,7 +3306,10 @@ namespace Tests.Linq
 				Throws.TypeOf<LinqToDBException>().With.Message.Contains("could not be converted to SQL"));
 
 			Assert.That(
-				() => t.OrderBy(r => r.Value + ts).Select(r => r.Id).ToArray(),
+				() => t
+					.OrderBy(r => r.Value + ts)
+					.Select(r => r.Id)
+					.ToArray(),
 				Throws.TypeOf<LinqToDBException>().With.Message.Contains(ErrorHelper.Error_Interval_ShiftConverted));
 		}
 
