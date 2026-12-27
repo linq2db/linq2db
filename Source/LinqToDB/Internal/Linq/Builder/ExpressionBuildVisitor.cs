@@ -5590,6 +5590,8 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (!type.UnwrapNullableType().IsEnum)
 				return null;
 
+			bool? unknownAsValue = Builder.CompareNulls is CompareNulls.LikeClr ? true : null;
+
 			switch (value.NodeType)
 			{
 				case ExpressionType.Constant:
@@ -5646,7 +5648,7 @@ namespace LinqToDB.Internal.Linq.Builder
 					if (r == null || l == null)
 						return null;
 
-					return new SqlPredicate.ExprExpr(l, op, r, true);
+					return new SqlPredicate.ExprExpr(l, op, r, unknownAsValue);
 				}
 
 				case ExpressionType.Convert:
@@ -5666,7 +5668,7 @@ namespace LinqToDB.Internal.Linq.Builder
 					if (leftPlaceholder == null || rightPlaceholder == null)
 						return null;
 
-					return new SqlPredicate.ExprExpr(leftPlaceholder.Sql, op, rightPlaceholder.Sql, true);
+					return new SqlPredicate.ExprExpr(leftPlaceholder.Sql, op, rightPlaceholder.Sql, unknownAsValue);
 				}
 			}
 
