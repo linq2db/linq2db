@@ -375,6 +375,12 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 					var currentVersion = _version;
 					var isModified     = false;
 
+					if (LiftDecidedColumns(selectQuery))
+					{
+						isModified = true;
+						EnsureReferencesCorrected(selectQuery);
+					}
+
 					if (OptimizeSubQueries(selectQuery, doNotRemoveQueries))
 					{
 						isModified = true;
@@ -3540,6 +3546,116 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 		{
 			element = (SqlFromClause)base.VisitSqlFromClause(element);
 				return element;
+		}
+
+		// A column of a DISTINCT subquery that its other columns decide, such as `p.ParentID + 1` next to `p.ParentID`, has
+		// one value for each distinct row. Computed where it is read, over the columns it is computed from, it leaves the
+		// DISTINCT comparing those columns alone.
+		bool LiftDecidedColumns(SelectQuery selectQuery)
+		{
+			if (_rootElement is not SqlSelectStatement)
+				return false;
+
+			// A right or a full join can make any source of the query NULL.
+			var isNullable = false;
+
+			foreach (var table in selectQuery.From.Tables)
+			{
+				foreach (var join in table.Joins)
+				{
+					if (join.JoinType is JoinType.Right or JoinType.Full or JoinType.RightApply or JoinType.FullApply)
+						isNullable = true;
+				}
+			}
+
+			var isModified = false;
+
+			foreach (var table in selectQuery.From.Tables)
+			{
+				if (LiftDecidedColumns(selectQuery, table, isNullable))
+					isModified = true;
+
+				foreach (var join in table.Joins)
+				{
+					if (join.Table.Joins.Count > 0)
+						continue;
+
+					var isJoinNullable = isNullable || join.JoinType is JoinType.Left or JoinType.OuterApply;
+
+					if (LiftDecidedColumns(selectQuery, join.Table, isJoinNullable))
+						isModified = true;
+				}
+			}
+
+			return isModified;
+		}
+
+		bool LiftDecidedColumns(SelectQuery parentQuery, SqlTableSource tableSource, bool isNullable)
+		{
+			if (tableSource.Source is not SelectQuery { DoNotRemove: false } subQuery)
+				return false;
+
+			var decided = _columnOptimizerVisitor.FindDecidedColumns(subQuery, _mappingSchema);
+
+			if (decided == null)
+				return false;
+
+			// The column that selects a value as it is, for each value a column that stays selects.
+			var kept = new Dictionary<ISqlExpression, SqlColumn>(Utils.ObjectReferenceEqualityComparer<ISqlExpression>.Default);
+
+			foreach (var column in subQuery.Select.Columns)
+			{
+				if (!decided.Contains(column)
+					&& QueryHelper.UnwrapNullablity(column.Expression) is var selected and (SqlColumn or SqlFieldBase)
+					&& !kept.ContainsKey(selected))
+				{
+					kept.Add(selected, column);
+				}
+			}
+
+			if (kept.Count == 0)
+				return false;
+
+			var nullability = NullabilityContext.GetContext(parentQuery);
+			var isModified  = false;
+
+			for (var i = subQuery.Select.Columns.Count - 1; i >= 0; i--)
+			{
+				var column = subQuery.Select.Columns[i];
+
+				// A column nothing reads is left to the column optimizer.
+				if (!decided.Contains(column) || CountReferences(parentQuery, column, subQuery) == 0)
+					continue;
+
+				// What it reads must be what a column that stays selects as it is.
+				var unkept = column.Expression.Find(kept, static (kept, e) => e is SqlColumn or SqlFieldBase && !kept.ContainsKey((ISqlExpression)e));
+
+				if (unkept != null)
+					continue;
+
+				var lifted = column.Expression.Convert(kept, static (visitor, e) =>
+				{
+					if (e is SqlColumn or SqlFieldBase && visitor.Context.TryGetValue((ISqlExpression)e, out var keptColumn))
+						return keptColumn;
+
+					return e;
+				});
+
+				// Where the subquery has no row, the column is NULL, and so must be what replaces it.
+				if (isNullable && !IsNullPropagating(lifted, [subQuery], _providerFlags))
+					continue;
+
+				if (!IsColumnExpressionAllowedToMoveUp(parentQuery, nullability, column, lifted, ignoreWhere: false, inGrouping: false))
+					continue;
+
+				subQuery.Select.Columns.RemoveAt(i);
+
+				NotifyReplaced(lifted, column);
+
+				isModified = true;
+			}
+
+			return isModified;
 		}
 
 		bool OptimizeSubQueries(SelectQuery selectQuery, List<SelectQuery>? doNotRemoveQueries)

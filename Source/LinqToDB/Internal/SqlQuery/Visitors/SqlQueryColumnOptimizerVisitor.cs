@@ -153,15 +153,9 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 				{
 					// A column that the other columns of a DISTINCT decide has one value for each distinct row, so it is left
 					// to those that read it.
-					var decided = !_inExpression
-						&& selectQuery.Select.IsDistinct
-						&& !selectQuery.Select.IsDistinctOn
-						&& !selectQuery.HasSetOperators
-						&& selectQuery.OrderBy.IsEmpty
-						&& selectQuery.GroupBy.IsEmpty
-						&& selectQuery.Select.Columns.Count > 1
-							? FindDecidedColumns(selectQuery)
-							: null;
+					var decided = !_inExpression && CanHaveDecidedColumns(selectQuery)
+						? FindDecidedColumns(selectQuery)
+						: null;
 
 					// Collect columns when query is used in expression context or has non-UNION-ALL set operators
 					foreach (var column in selectQuery.Select.Columns)
@@ -395,6 +389,35 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			return _currentExistsPredicate?.SubQuery != selectQuery 
 			       && _currentSqlTableLikeSource?.SourceQuery != selectQuery
 			       && _currentUpdateQuery != selectQuery;
+		}
+
+		static bool CanHaveDecidedColumns(SelectQuery selectQuery)
+		{
+			return selectQuery.Select.IsDistinct
+				&& !selectQuery.Select.IsDistinctOn
+				&& !selectQuery.HasSetOperators
+				&& selectQuery.OrderBy.IsEmpty
+				&& selectQuery.GroupBy.IsEmpty
+				&& selectQuery.Select.Columns.Count > 1;
+		}
+
+		/// <summary>
+		/// The columns of a DISTINCT query that its other columns decide, for a query whose columns are read by reference.
+		/// </summary>
+		internal HashSet<SqlColumn>? FindDecidedColumns(SelectQuery selectQuery, MappingSchema mappingSchema)
+		{
+			if (!CanHaveDecidedColumns(selectQuery))
+				return null;
+
+			var saveMappingSchema = _mappingSchema;
+
+			_mappingSchema = mappingSchema;
+
+			var decided = FindDecidedColumns(selectQuery);
+
+			_mappingSchema = saveMappingSchema;
+
+			return decided;
 		}
 
 		// The columns of a DISTINCT query that its other columns decide: a column the query makes equal to one of them, and

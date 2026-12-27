@@ -3344,6 +3344,182 @@ namespace Tests.Linq
 				.ShouldBe(Parent.Count(p => p.ParentID > 1));
 		}
 
+		// A column computed from the other columns of the DISTINCT has one value for each distinct row, so where it is read
+		// it is computed above the DISTINCT, which compares the columns it is computed from alone.
+		[Test]
+		public void DistinctOfClientValueOverColumnExpressionSelectsRowColumnsOnly([DataSources(false)] string context)
+		{
+			using var db = GetDataConnection(context);
+
+			var query = db.Parent
+				.Select(p => new { p.ParentID, N = Twice(p.ParentID + 1) })
+				.Distinct();
+
+			AreEqual(
+				Parent
+					.Select(p => new { p.ParentID, N = Twice(p.ParentID + 1) })
+					.Distinct(),
+				query);
+
+			var listed = db.LastQuery!;
+
+			DistinctColumns(listed)
+				.ShouldNotContain(",", customMessage: listed);
+
+			query
+				.Count()
+				.ShouldBe(Parent.Count());
+
+			var counted = db.LastQuery!;
+
+			DistinctColumns(counted)
+				.ShouldNotContain(",", customMessage: counted);
+		}
+
+		[Test]
+		public void DistinctComputedColumnIsComputedAboveDistinct([DataSources(false)] string context)
+		{
+			using var db = GetDataConnection(context);
+
+			var computed = db.Parent
+				.Select(p => new { p.ParentID, N = p.ParentID + 1 })
+				.Distinct();
+
+			AreEqual(
+				Parent
+					.Select(p => new { p.ParentID, N = p.ParentID + 1 })
+					.Distinct(),
+				computed);
+
+			var listed = db.LastQuery!;
+
+			DistinctColumns(listed)
+				.ShouldNotContain(",", customMessage: listed);
+
+			AreEqual(
+				Parent
+					.Select(p => new { p.ParentID, N = p.ParentID + 1 })
+					.Distinct()
+					.Where(x => x.N > 3)
+					.OrderBy(x => x.N),
+				computed
+					.Where(x => x.N > 3)
+					.OrderBy(x => x.N));
+
+			var filtered = db.LastQuery!;
+
+			DistinctColumns(filtered)
+				.ShouldNotContain(",", customMessage: filtered);
+
+			AreEqual(
+				Parent
+					.Select(p => new { p.Value1, N = Twice(p.Value1 ?? -1) })
+					.Distinct(),
+				db.Parent
+					.Select(p => new { p.Value1, N = Twice(p.Value1 ?? -1) })
+					.Distinct());
+
+			var coalesce = db.LastQuery!;
+
+			DistinctColumns(coalesce)
+				.ShouldNotContain(",", customMessage: coalesce);
+
+			AreEqual(
+				(
+					from x in Child.Select(c => new { c.ParentID, N = Twice(c.ParentID + 1) })
+					join p in Parent on x.ParentID equals p.ParentID
+					select new { x.ParentID, x.N }
+				)
+				.Distinct(),
+				(
+					from x in db.Child.Select(c => new { c.ParentID, N = Twice(c.ParentID + 1) })
+					join p in db.Parent on x.ParentID equals p.ParentID
+					select new { x.ParentID, x.N }
+				)
+				.Distinct());
+
+			var joined = db.LastQuery!;
+
+			DistinctColumns(joined)
+				.ShouldNotContain(",", customMessage: joined);
+
+			// Two strings can be equal for the DISTINCT and differ for what is computed from them.
+			AreEqual(
+				Person
+					.Select(p => new { p.FirstName, N = p.FirstName.Length })
+					.Distinct(),
+				db.Person
+					.Select(p => new { p.FirstName, N = p.FirstName.Length })
+					.Distinct());
+
+			var overString = db.LastQuery!;
+
+			DistinctColumns(overString)
+				.ShouldContain(",", customMessage: overString);
+		}
+
+		// Where an outer join finds no row of the DISTINCT, its columns are NULL, and so must be a value computed from them.
+		[Test]
+		public void DistinctComputedColumnOnOuterSideOfJoin([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var coalesce = db.Parent
+				.Select(p => new { p.ParentID, p.Value1, N = p.Value1 ?? -1 })
+				.Distinct();
+
+			var expectedCoalesce =
+				from c in Child
+				join x in Parent.Select(p => new { p.ParentID, p.Value1, N = p.Value1 ?? -1 }).Distinct() on c.ParentID + 5 equals x.ParentID into g
+				from x in g.DefaultIfEmpty()
+				select new { c.ChildID, N = x == null ? (int?)null : x.N };
+
+			AreEqual(
+				expectedCoalesce,
+				from c in db.Child
+				join x in coalesce on c.ParentID + 5 equals x.ParentID into g
+				from x in g.DefaultIfEmpty()
+				select new { c.ChildID, N = (int?)x.N });
+
+			AreEqual(
+				expectedCoalesce,
+				db.Child
+					.LeftJoin(
+						coalesce,
+						(c, x) => c.ParentID + 5 == x.ParentID,
+						(c, x) => new { c.ChildID, N = (int?)x!.N }));
+
+			var condition = db.Parent
+				.Select(p => new { p.ParentID, N = p.ParentID > 3 ? 1 : 0 })
+				.Distinct();
+
+			AreEqual(
+				from c in Child
+				join x in Parent.Select(p => new { p.ParentID, N = p.ParentID > 3 ? 1 : 0 }).Distinct() on c.ParentID + 5 equals x.ParentID into g
+				from x in g.DefaultIfEmpty()
+				select new { c.ChildID, N = x == null ? (int?)null : x.N },
+				db.Child
+					.LeftJoin(
+						condition,
+						(c, x) => c.ParentID + 5 == x.ParentID,
+						(c, x) => new { c.ChildID, N = (int?)x!.N }));
+
+			var arithmetic = db.Parent
+				.Select(p => new { p.ParentID, N = p.ParentID + 1 })
+				.Distinct();
+
+			AreEqual(
+				from c in Child
+				join x in Parent.Select(p => new { p.ParentID, N = p.ParentID + 1 }).Distinct() on c.ParentID + 5 equals x.ParentID into g
+				from x in g.DefaultIfEmpty()
+				select new { c.ChildID, N = x == null ? (int?)null : x.N },
+				db.Child
+					.LeftJoin(
+						arithmetic,
+						(c, x) => c.ParentID + 5 == x.ParentID,
+						(c, x) => new { c.ChildID, N = (int?)x!.N }));
+		}
+
 		// A constant or a variable does not tell two rows apart, so it is not a DISTINCT column.
 		[Test]
 		public void DistinctOfClientValueWithConstantArgument([DataSources] string context)
