@@ -497,39 +497,50 @@ namespace LinqToDB.Internal.SqlProvider
 					&& !sqlOptimizer.IsParameterDependent(NullabilityContext.NonQuery, dataConnection.MappingSchema, statement, options)
 					&& !QueryHelper.HasNullForNonNullableType(statement, parameterValues);
 
-				// Fresh normalizer per statement => each statement's parameters are named independently.
-				var optimizationContext = CreateRenderContext(dataConnection, sqlOptimizer, factory, parameterValues, withholdParameterValues : valueIndependent);
-
-				sb.Value.Length = 0;
-
-				// Always convert upfront (parameter-dependent statements too) so the builder never re-converts per element.
-				var converted = optimizationContext.OptimizeAndConvertAll(statement, NullabilityContext.GetContext(statement.SelectQuery));
-
-				if (valueIndependent && QueryHelper.HasInlinedQueryArgument(converted))
+				while (true)
 				{
+					// Fresh normalizer per statement => each statement's parameters are named independently.
+					var optimizationContext = CreateRenderContext(dataConnection, sqlOptimizer, factory, parameterValues, withholdParameterValues : valueIndependent);
+
+					sb.Value.Length = 0;
+
+					// Always convert upfront (parameter-dependent statements too) so the builder never re-converts per element.
+					var converted = optimizationContext.OptimizeAndConvertAll(statement, NullabilityContext.GetContext(statement.SelectQuery));
+
 					// The conversion wrote a value of the query's arguments into the SQL text, which needs the values: render
 					// with them, and mark the statement so that the caller does not reuse this render.
-					statement.IsParameterDependent = true;
-					valueIndependent               = false;
+					if (valueIndependent && QueryHelper.HasInlinedQueryArgument(converted))
+					{
+						statement.IsParameterDependent = true;
+						valueIndependent               = false;
 
-					optimizationContext = CreateRenderContext(dataConnection, sqlOptimizer, factory, parameterValues, withholdParameterValues : false);
-					converted           = optimizationContext.OptimizeAndConvertAll(statement, NullabilityContext.GetContext(statement.SelectQuery));
+						continue;
+					}
+
+					var aliases = PrepareStepAliases(serviceProvider, converted);
+
+#if BUGCHECK
+					RenderDiagnostics.BuildSqlCount++;
+#endif
+					using (ActivityService.Start(ActivityID.BuildSql))
+						sqlBuilder.BuildSql(converted, sb.Value, optimizationContext, aliases, null, 0);
+
+					// The builder needed a value it did not have, for example to size a cast from the value: the same.
+					if (valueIndependent && optimizationContext.NeededWithheldValue)
+					{
+						statement.IsParameterDependent = true;
+						valueIndependent               = false;
+
+						continue;
+					}
+
+					result[i] = new CommandWithParameters(sb.Value.ToString(), optimizationContext.GetParameters());
+
+					break;
 				}
 
 				if (renderedWithValues != null)
 					renderedWithValues[i] = !valueIndependent;
-
-				statement = converted;
-
-				var aliases = PrepareStepAliases(serviceProvider, statement);
-
-#if BUGCHECK
-				RenderDiagnostics.BuildSqlCount++;
-#endif
-				using (ActivityService.Start(ActivityID.BuildSql))
-					sqlBuilder.BuildSql(statement, sb.Value, optimizationContext, aliases, null, 0);
-
-				result[i] = new CommandWithParameters(sb.Value.ToString(), optimizationContext.GetParameters());
 			}
 
 			return result;

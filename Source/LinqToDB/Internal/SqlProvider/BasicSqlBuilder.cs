@@ -3036,7 +3036,7 @@ namespace LinqToDB.Internal.SqlProvider
 			// Handle x.In(IEnumerable variable)
 			if (values is [SqlParameter pr])
 			{
-				var prValue = pr.GetParameterValue(RenderContext.EvaluationContext.ParameterValues).ProviderValue;
+				var prValue = GetRenderValue(pr).ProviderValue;
 				switch (prValue)
 				{
 					case null:
@@ -3579,7 +3579,7 @@ namespace LinqToDB.Internal.SqlProvider
 
 					if (inlining)
 					{
-						var paramValue = parm.GetParameterValue(RenderContext.EvaluationContext.ParameterValues);
+						var paramValue = GetRenderValue(parm);
 						if (!TryConvertParameterToSql(paramValue))
 							inlining = false;
 					}
@@ -3795,7 +3795,7 @@ namespace LinqToDB.Internal.SqlProvider
 		/// </summary>
 		protected DbDataType? GetValueBasedParameterCastType(SqlParameter parameter)
 		{
-			var paramValue = parameter.GetParameterValue(RenderContext.EvaluationContext.ParameterValues);
+			var paramValue = GetRenderValue(parameter);
 			var dbDataType = paramValue.DbDataType;
 
 			if (ParameterCastResolvesUndefinedType && dbDataType.DataType == DataType.Undefined)
@@ -4663,6 +4663,22 @@ namespace LinqToDB.Internal.SqlProvider
 				else
 					StringBuilder.Append(CultureInfo.InvariantCulture, $"({type.Precision})");
 			}
+		}
+
+		/// <summary>
+		/// The value bound to <paramref name="parameter"/> for this render. A render whose values are withheld builds a
+		/// command that later runs reuse, so it has no value for a parameter that takes it from the query's arguments: reading
+		/// one marks the render (<see cref="OptimizationContext.NeededWithheldValue"/>), and the caller renders the statement
+		/// with the values instead.
+		/// </summary>
+		private protected SqlParameterValue GetRenderValue(SqlParameter parameter)
+		{
+			var parameterValues = RenderContext.EvaluationContext.ParameterValues;
+
+			if (parameterValues == null && parameter.AccessorId != null && RenderContext is OptimizationContext optimizationContext)
+				optimizationContext.NeededWithheldValue = true;
+
+			return parameter.GetParameterValue(parameterValues);
 		}
 
 		protected static DbDataType CorrectDecimalFacets(DbDataType dataType, decimal decValue, bool updateNullsOnly = false)

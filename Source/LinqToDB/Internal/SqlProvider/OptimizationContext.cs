@@ -66,6 +66,13 @@ namespace LinqToDB.Internal.SqlProvider
 		/// </summary>
 		public bool ShareParametersByAccessor { get; set; }
 
+		/// <summary>
+		/// Set when a render whose parameter values are withheld needed the value of a parameter that takes it from the
+		/// query's arguments, for example to size a cast. Such a render is not valid for the values of any run: the caller
+		/// renders the statement with the values instead, and does not reuse the command.
+		/// </summary>
+		internal bool NeededWithheldValue { get; set; }
+
 		private Dictionary<int, SqlParameter>? _sharedByAccessor;
 		private Dictionary<(string?, DbDataType, object?), SqlParameter>? _sharedByValue;
 

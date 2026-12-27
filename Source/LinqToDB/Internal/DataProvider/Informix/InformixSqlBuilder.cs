@@ -363,7 +363,7 @@ namespace LinqToDB.Internal.DataProvider.Informix
 			// IFX doesn't support `NULL [NOT] IN`
 			if (predicate.Expr1 is SqlParameter { IsQueryParameter: false } parameter)
 			{
-				var paramValue = parameter.GetParameterValue(RenderContext.EvaluationContext.ParameterValues);
+				var paramValue = GetRenderValue(parameter);
 				if (paramValue.ProviderValue == null)
 				{
 					var nullExpr = new SqlCastExpression(new SqlValue(paramValue.DbDataType, null), paramValue.DbDataType, null, isMandatory: true);
@@ -379,7 +379,7 @@ namespace LinqToDB.Internal.DataProvider.Informix
 			// IFX doesn't support `NULL [NOT] IN`
 			if (predicate.Expr1 is SqlParameter { IsQueryParameter: false } parameter)
 			{
-				var paramValue = parameter.GetParameterValue(RenderContext.EvaluationContext.ParameterValues);
+				var paramValue = GetRenderValue(parameter);
 				if (paramValue.ProviderValue == null)
 				{
 					var nullExpr = new SqlCastExpression(new SqlValue(paramValue.DbDataType, null), paramValue.DbDataType, null, isMandatory: true);

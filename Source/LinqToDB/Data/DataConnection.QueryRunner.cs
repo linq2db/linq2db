@@ -288,8 +288,11 @@ namespace LinqToDB.Data
 					// (non-mutating) mode on ONE context shared with the render, and are NOT cached - they rebuild per
 					// execution. A continuous run still builds the cache when every earlier run rendered for itself
 					// (IsCachePending).
-					QueryStructure?      structure     = null;
-					OptimizationContext? renderContext = null;
+					QueryStructure?          structure     = null;
+					OptimizationContext?     renderContext = null;
+					CommandWithParameters[]? commands      = null;
+
+					using var sb = Pools.StringBuilder.Allocate();
 
 					if (prepareOnce)
 					{
@@ -313,29 +316,42 @@ namespace LinqToDB.Data
 
 						var structureWithoutValues = ScenarioCommandRenderer.PrepareStructure(dataConnection, options, statement, structureContext, processStep);
 
-						if (ScenarioCommandRenderer.HasInlinedQueryArgument(structureWithoutValues))
+						// The conversion wrote a value of the query's arguments into the SQL text, where the provider does not
+						// accept a parameter: prepared without values, that literal has nothing to write.
+						var needsValues = ScenarioCommandRenderer.HasInlinedQueryArgument(structureWithoutValues);
+
+						if (!needsValues)
 						{
-							// The conversion wrote a value of the query's arguments into the SQL text, where the provider does
-							// not accept a parameter. Prepared without values, that literal has nothing to write, so the
-							// statement depends on the values after all: this run prepares with its values below, and no run
-							// caches the command.
+							// Phase-R render context: null EvaluationContext, no build-time re-convert (structure is already
+							// fully converted). Its own parameter normalizer collects this command's parameters during BuildSql.
+							var contextWithoutValues  = ScenarioCommandRenderer.CreateRenderContext(dataConnection, sqlOptimizer, factory, parameterValues, withholdParameterValues : true);
+							var commandsWithoutValues = ScenarioCommandRenderer.RenderScenarioGroups(structureWithoutValues.Scenario, structureWithoutValues.Plan, structureWithoutValues.MainStatement, structureWithoutValues.Aliases, sqlBuilder, contextWithoutValues, serviceProvider, sb.Value, startIndent);
+
+							// The builder needed a value it did not have, for example to size a cast from the value
+							// (Firebird text, the facets of a decimal on SQL Server).
+							needsValues = contextWithoutValues.NeededWithheldValue;
+
+							if (!needsValues)
+							{
+								structure     = structureWithoutValues;
+								renderContext = contextWithoutValues;
+								commands      = commandsWithoutValues;
+							}
+						}
+
+						if (needsValues)
+						{
+							// The statement depends on the values after all: this run prepares and renders with its values
+							// below, and no run caches the command.
 							prepareOnce = false;
 							cacheable   = false;
 
 							lock (query)
 								statement.IsParameterDependent = true;
 						}
-						else
-						{
-							structure = structureWithoutValues;
-
-							// Phase-R render context: null EvaluationContext, no build-time re-convert (structure is already
-							// fully converted). Its own parameter normalizer collects this command's parameters during BuildSql.
-							renderContext = ScenarioCommandRenderer.CreateRenderContext(dataConnection, sqlOptimizer, factory, parameterValues, withholdParameterValues : true);
-						}
 					}
 
-					if (structure == null || renderContext == null)
+					if (structure == null || renderContext == null || commands == null)
 					{
 						// POC (decouple builder from optimizer, milestone 1): ONE context drives the whole-query
 						// optimize+convert (PrepareStructure → OptimizeAndConvertAll) AND the render.
@@ -357,12 +373,10 @@ namespace LinqToDB.Data
 
 						structure     = ScenarioCommandRenderer.PrepareStructure(dataConnection, options, statement, singleContext, processStep);
 						renderContext = singleContext;
+
+						// Render each group as one concat command (shared with the remote GetSqlText path).
+						commands = ScenarioCommandRenderer.RenderScenarioGroups(structure.Scenario, structure.Plan, structure.MainStatement, structure.Aliases, sqlBuilder, renderContext, serviceProvider, sb.Value, startIndent);
 					}
-
-					using var sb = Pools.StringBuilder.Allocate();
-
-					// Render each group as one concat command (shared with the remote GetSqlText path).
-					var commands = ScenarioCommandRenderer.RenderScenarioGroups(structure.Scenario, structure.Plan, structure.MainStatement, structure.Aliases, sqlBuilder, renderContext, serviceProvider, sb.Value, startIndent);
 
 					CommandWithParameters[]?[]? batchCommands = null;
 
@@ -375,7 +389,19 @@ namespace LinqToDB.Data
 					// Skipped outright when the master switch is off: the plan is then all-singleton, so every group would be
 					// rejected by the <= 1 step test inside and we would allocate an array of nulls per prepare for nothing.
 					if (options.LinqOptions.UseCombinedCommands && options.LinqOptions.UseDbBatch && dataConnection.CanRunDbBatch)
-						batchCommands = RenderBatchTemplates(dataConnection, structure.Scenario, structure.Plan, parameterValues);
+					{
+						batchCommands = RenderBatchTemplates(dataConnection, structure.Scenario, structure.Plan, parameterValues, out var batchRenderedWithValues);
+
+						// A DbBatch statement that needed this run's values was rendered with them; such a command is not cached.
+						if (prepareOnce && batchRenderedWithValues)
+						{
+							prepareOnce = false;
+							cacheable   = false;
+
+							lock (query)
+								statement.IsParameterDependent = true;
+						}
+					}
 #endif
 
 					// Assemble the per-command render list: one PreparedCommand per group, carrying its concat form and, when
@@ -562,6 +588,17 @@ namespace LinqToDB.Data
 						var aliases = ScenarioCommandRenderer.PrepareStepAliases(serviceProvider, statement);
 
 						ScenarioCommandRenderer.AppendConcatenatedStatement(sb.Value, sqlBuilder, optimizationContext, statement, aliases, count == 0, 0);
+
+						// The builder needed a value it did not have, for example to size a cast from the value: render the
+						// statements again with the values, as for an inlined value above.
+						if (valueIndependent && optimizationContext.NeededWithheldValue)
+						{
+							statements[i].IsParameterDependent = true;
+
+							valueIndependent = false;
+							renderAgain      = true;
+							break;
+						}
 
 						count++;
 						i++;
@@ -806,10 +843,12 @@ namespace LinqToDB.Data
 			// Renders the per-group DbBatch templates (each statement's isolated-scope SQL + unbound SqlParameter list) for the
 			// batch-eligible multi-statement groups of a plan, so a cacheable scenario renders them once; a null slot marks a group
 			// that always runs concat (a single step, or a step needing OUT-param / forwarded-binding). Execution binds DbParameters.
-			static CommandWithParameters[]?[] RenderBatchTemplates(DataConnection dataConnection, SqlCommandScenario scenario, SqlCommandGroupPlan plan, IReadOnlyParameterValues? parameterValues)
+			static CommandWithParameters[]?[] RenderBatchTemplates(DataConnection dataConnection, SqlCommandScenario scenario, SqlCommandGroupPlan plan, IReadOnlyParameterValues? parameterValues, out bool anyRenderedWithValues)
 			{
 				var steps  = scenario.Steps;
 				var result = new CommandWithParameters[plan.Groups.Count][];
+
+				anyRenderedWithValues = false;
 
 				for (var g = 0; g < plan.Groups.Count; g++)
 				{
@@ -825,7 +864,11 @@ namespace LinqToDB.Data
 
 					// Pass the run's parameter values so a parameter-dependent group renders correctly (a non-parameter-dependent
 					// group converts with a null context and ignores them). Names stay unbound SqlParameters, bound per execution.
-					result[g] = ScenarioCommandRenderer.RenderStatementTemplates(dataConnection, groupStatements, parameterValues);
+					var renderedWithValues = new bool[groupStatements.Length];
+
+					result[g] = ScenarioCommandRenderer.RenderStatementTemplates(dataConnection, groupStatements, parameterValues, renderedWithValues);
+
+					anyRenderedWithValues |= Array.IndexOf(renderedWithValues, true) >= 0;
 				}
 
 				return result;

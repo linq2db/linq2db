@@ -2876,6 +2876,83 @@ namespace Tests.Linq
 			}
 		}
 
+		[Table]
+		sealed class CastTextRow
+		{
+			[PrimaryKey]                                        public int     Id   { get; set; }
+			[Column(DataType = DataType.NVarChar, Length = 20)] public string? Text { get; set; }
+		}
+
+		// Firebird sizes a cast to text from the value bound to the parameter. A command rendered without the values has no
+		// value to size from, so it must render with the values of each run and not be reused.
+		[Test]
+		public void ValueSizedTextCastIsNotReused([DataSources] string context)
+		{
+			using var db   = GetDataContext(context);
+			using var rows = db.CreateLocalTable(new[]
+			{
+				new CastTextRow { Id = 1, Text = "12345"   },
+				new CastTextRow { Id = 2, Text = "7"       },
+				new CastTextRow { Id = 3, Text = "1234567" },
+			});
+
+			var n = 12345;
+
+			var byText = rows
+				.Where(x => x.Text == Sql.Convert<string, int>(n))
+				.Select(x => x.Id);
+
+			var asText = rows
+				.OrderBy(x => x.Id)
+				.Select(x => Sql.AsSql(Sql.Convert<string, int>(n)));
+
+			foreach (var (value, id) in new[] { (12345, 1), (7, 2), (1234567, 3) })
+			{
+				n = value;
+
+				byText
+					.First()
+					.ShouldBe(id, $"First, {value}");
+
+				byText
+					.ToArray()
+					.ShouldBe(new[] { id }, $"ToArray, {value}");
+
+				asText
+					.First()
+					.ShouldBe(value.ToString(CultureInfo.InvariantCulture), $"projection, {value}");
+			}
+		}
+
+		// SQL Server, Sybase and Firebird take the precision and scale of a cast to decimal from the value bound to the
+		// parameter, so First() renders with the values as ToArray() does. The other providers write the declared type,
+		// Decimal(10, 4), in which 1234567.5 does not fit.
+		[Test]
+		public void ValueSizedDecimalCastIsNotReused([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllSybase, TestProvName.AllFirebird)] string context)
+		{
+			using var db   = GetDataContext(context);
+			using var rows = db.CreateLocalTable(new[] { new CastTextRow { Id = 1 } });
+
+			var d = 1.5m;
+
+			var asDecimal = rows
+				.Where(x => x.Id == 1)
+				.Select(x => Sql.AsSql(Sql.Convert(Sql.Types.Decimal(10), d)));
+
+			foreach (var value in new[] { 1.5m, 1234567.5m, 0.00001m })
+			{
+				d = value;
+
+				asDecimal
+					.First()
+					.ShouldBe(value, $"First, {value}");
+
+				asDecimal
+					.ToArray()
+					.ShouldBe(new[] { value }, $"ToArray, {value}");
+			}
+		}
+
 		[AttributeUsage(AttributeTargets.Parameter)]
 		sealed class CorrelatedSubqueryDataSourcesAttribute : DataSourcesAttribute
 		{
