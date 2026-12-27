@@ -3075,7 +3075,7 @@ namespace Tests.Linq
 
 					StringBuilder.Append("substr(");
 					base.BuildTypedExpression(dataType, value);
-					StringBuilder.Append(CultureInfo.InvariantCulture, $", 1, {length})");
+					StringBuilder.Append(", 1, ").Append(length.ToString(CultureInfo.InvariantCulture)).Append(')');
 
 					return;
 				}
