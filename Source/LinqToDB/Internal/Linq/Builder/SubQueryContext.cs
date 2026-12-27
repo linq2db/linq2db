@@ -132,17 +132,11 @@ namespace LinqToDB.Internal.Linq.Builder
 			// rows by a value the database may tell apart where the list's own value is equal (trailing spaces on SQL Server).
 			// The DISTINCT of an eager-load strategy's keys lists what is read from it, not a row: a member read there is
 			// one of its keys, and computed above it, the value under the member would be listed instead.
-			// HasValue and Value of a nullable value are not members of their own to an expansion: they are the value
-			// and a test of it, which the reader takes, as it does over a value read anywhere else. Expanded as a value,
-			// HasValue would be one more key of an eager-load strategy, read beside the value it tests.
 			if (isDistinctBoundary
 				&& !SelectQuery.Select.OptimizeDistinct
 				&& !IsStructuralRequest(flags)
 				&& FindRowValue(path) is { } valuePath
-				&& !(flags.IsExpand()
-					&& path is MemberExpression { Expression: var owner, Member: var member }
-					&& ReferenceEquals(owner, valuePath)
-					&& (member.IsNullableHasValueMember() || member.IsNullableValueMember())))
+				&& !(flags.IsExpand() && IsNullableValueTest(path, valuePath)))
 			{
 				var value = Builder.BuildSqlExpression(this, valuePath);
 
@@ -274,6 +268,16 @@ namespace LinqToDB.Internal.Linq.Builder
 			}
 
 			return null;
+		}
+
+		// HasValue and Value of a nullable value are not members of their own to an expansion: they are the value and a
+		// test of it, which the reader takes, as it does over a value read anywhere else. Expanded as a value, HasValue
+		// would be one more key of an eager-load strategy, read beside the value it tests.
+		static bool IsNullableValueTest(Expression path, Expression valuePath)
+		{
+			return path is MemberExpression { Expression: var owner, Member: var member }
+				&& ReferenceEquals(owner, valuePath)
+				&& (member.IsNullableHasValueMember() || member.IsNullableValueMember());
 		}
 
 		// The member is computed in the query that reads this DISTINCT, over the value's column, and handed out as that one
