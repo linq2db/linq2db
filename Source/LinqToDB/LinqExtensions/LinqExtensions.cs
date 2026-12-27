@@ -252,11 +252,12 @@ namespace LinqToDB
 		/// </summary>
 		/// <typeparam name="T">Table record type.</typeparam>
 		/// <param name="target">Dropped table.</param>
-		/// <param name="throwExceptionIfNotExists">If <see langword="false"/>, any exception during drop operation will be silently catched and <c>0</c> returned.
-		/// This behavior is not correct and will be fixed in future to mask only missing table exceptions.
-		/// Tracked by <a href="https://github.com/linq2db/linq2db/issues/798">issue</a>.
-		/// Default value: <see langword="true"/>.</param>
-		/// <returns>Number of affected records. Usually <c>-1</c> as it is not data modification operation.</returns>
+		/// <param name="throwExceptionIfNotExists">
+		/// Controls what happens when the target table does not exist.
+		/// <see langword="true"/> (default) — the missing-table error propagates to the caller.
+		/// <see langword="false"/> — provider-specific "table not found" errors are swallowed; all other errors (permission, connection, cancellation, etc.) still propagate.
+		/// </param>
+		/// <returns>Number of affected records. Usually <c>-1</c> as it is not data modification operation. <c>0</c> when a missing-table error was swallowed.</returns>
 		public static int Drop<T>(this ITable<T> target, bool throwExceptionIfNotExists = true)
 			where T : notnull
 		{
@@ -273,8 +274,9 @@ namespace LinqToDB
 			{
 				return currentSource.Execute<int>(expr);
 			}
-			catch when (!throwExceptionIfNotExists)
+			catch (Exception ex) when (!throwExceptionIfNotExists && QueryRunner.IsTableNotFound(target.DataContext, ex))
 			{
+				// swallow "table not found" only — real errors (permission, connection, etc.) still propagate
 			}
 
 			return 0;
@@ -285,12 +287,13 @@ namespace LinqToDB
 		/// </summary>
 		/// <typeparam name="T">Table record type.</typeparam>
 		/// <param name="target">Dropped table.</param>
-		/// <param name="throwExceptionIfNotExists">If <see langword="false"/>, any exception during drop operation will be silently catched and <c>0</c> returned.
-		/// This behavior is not correct and will be fixed in future to mask only missing table exceptions.
-		/// Tracked by <a href="https://github.com/linq2db/linq2db/issues/798">issue</a>.
-		/// Default value: <see langword="true"/>.</param>
+		/// <param name="throwExceptionIfNotExists">
+		/// Controls what happens when the target table does not exist.
+		/// <see langword="true"/> (default) — the missing-table error propagates to the caller.
+		/// <see langword="false"/> — provider-specific "table not found" errors are swallowed; all other errors (permission, connection, cancellation, etc.) still propagate.
+		/// </param>
 		/// <param name="token">Optional asynchronous operation cancellation token.</param>
-		/// <returns>Number of affected records. Usually <c>-1</c> as it is not data modification operation.</returns>
+		/// <returns>Number of affected records. Usually <c>-1</c> as it is not data modification operation. <c>0</c> when a missing-table error was swallowed.</returns>
 		public static async Task<int> DropAsync<T>(
 			this ITable<T> target,
 			bool throwExceptionIfNotExists = true,
@@ -310,8 +313,9 @@ namespace LinqToDB
 			{
 				return await currentSource.ExecuteAsync<int>(expr, token).ConfigureAwait(false);
 			}
-			catch when (!throwExceptionIfNotExists)
+			catch (Exception ex) when (!throwExceptionIfNotExists && QueryRunner.IsTableNotFound(target.DataContext, ex))
 			{
+				// swallow "table not found" only — real errors (permission, connection, etc.) still propagate
 			}
 
 			return 0;
