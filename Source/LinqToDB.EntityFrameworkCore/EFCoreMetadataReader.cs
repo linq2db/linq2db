@@ -947,11 +947,14 @@ namespace LinqToDB.EntityFrameworkCore
 
 		/// <summary>
 		/// Converts EF Core translation into expression template.
+		/// Constants, added by translator, are rendered as SQL literals using their type mapping.
 		/// Returns <see langword="null"/> when translation contains expression, which cannot be represented in template
-		/// (e.g. constant, added by translator), so the member is handled by linq2db itself.
+		/// (e.g. cast), so the member is handled by linq2db itself.
 		/// </summary>
 		private static Sql.ExpressionAttribute? ConvertToExpressionAttribute(MemberInfo memberInfo, Expression newExpression, Expression[] parameters)
 		{
+			var hasLiteral = false;
+
 			string? PrepareExpressionText(Expression? expr)
 			{
 				var idx = -1;
@@ -970,6 +973,19 @@ namespace LinqToDB.EntityFrameworkCore
 
 				if (expr is SqlFragmentExpression fragment)
 					return fragment.Sql;
+
+				if (expr is SqlConstantExpression constant)
+				{
+					var literal = constant.TypeMapping?.GenerateSqlLiteral(constant.Value);
+
+					// curly braces are reserved for template placeholders and cannot be escaped
+					if (literal == null || literal.IndexOfAny(['{', '}']) >= 0)
+						return null;
+
+					hasLiteral = true;
+
+					return literal;
+				}
 
 				if (expr is SqlFunctionExpression sqlFunction)
 				{
@@ -1089,29 +1105,29 @@ namespace LinqToDB.EntityFrameworkCore
 				return null;
 			}
 
-			var converted = UnwrapConverted(newExpression);
-			var expressionText = PrepareExpressionText(converted);
+			var expressionText = PrepareExpressionText(newExpression);
 			if (expressionText == null)
 				return null;
 
 			var result = new Sql.ExpressionAttribute(expressionText)
-			{ ServerSideOnly = true, IsPredicate = memberInfo.GetMemberType() == typeof(bool) };
+			{
+				// A literal can make the result depend on the database session (e.g. date_trunc('day', {0}, 'UTC')),
+				// so calls on captured values are evaluated on the client. DbFunctions extensions have no client implementation.
+				ServerSideOnly = !hasLiteral || IsDbFunctionsExtension(memberInfo),
+				IsPredicate    = memberInfo.GetMemberType() == typeof(bool),
+			};
 
-			if (converted is SqlFunctionExpression or SqlFragmentExpression)
+			if (newExpression is SqlFunctionExpression or SqlFragmentExpression)
 				result.Precedence = Precedence.Primary;
 
 			return result;
 		}
 
-		private static Expression UnwrapConverted(Expression expr)
+		private static bool IsDbFunctionsExtension(MemberInfo memberInfo)
 		{
-			if (expr is SqlFunctionExpression { Arguments: [var arg, { NodeType: ExpressionType.Extension }], Name: var name }
-				&& string.Equals(name, "COALESCE", StringComparison.OrdinalIgnoreCase))
-			{
-				return UnwrapConverted(arg);
-			}
-
-			return expr;
+			return memberInfo is MethodInfo { IsStatic: true } method
+				&& method.GetParameters() is [{ ParameterType: var type }, ..]
+				&& type == typeof(DbFunctions);
 		}
 
 		public MemberInfo[] GetDynamicColumns(Type type)

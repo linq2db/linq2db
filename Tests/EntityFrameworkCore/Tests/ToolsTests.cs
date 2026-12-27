@@ -896,10 +896,6 @@ namespace LinqToDB.EntityFrameworkCore.Tests
 			str.ShouldContain("Tagged query");
 		}
 
-		[ActiveIssue(6345, Configuration = TestProvName.AllSqlServer, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "\"NULL,\"",
-			Details = "The AddDays increment of a nullable captured date is lost and rendered as NULL; measured on SqlServer.2022.MS")]
-		[ActiveIssue(6345, Configuration = TestProvName.AllSQLite, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "filter keeps the AddDays increment",
-			Details = "The AddDays increment of a nullable captured date is lost, so the filter matches no rows; measured on SQLite.MS and on CI: SQLite.MS")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6345")]
 		public void ClientSideDateTimeAddDaysKeepsIncrement([EFIncludeDataSources(TestProvName.AllSqlServer, TestProvName.AllSQLite)] string provider)
 		{
@@ -927,10 +923,6 @@ namespace LinqToDB.EntityFrameworkCore.Tests
 				.ShouldBe(expected, "filter keeps the AddDays increment");
 		}
 
-#if !NETFRAMEWORK // EF Core 3.1 does not translate ToUnixTimeSeconds, so the call stays on the client
-		[ActiveIssue(6345, Configuration = TestProvName.AllSqlServer, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}1795003200L{1}but was",
-			Details = "ToUnixTimeSeconds() of a captured value reads as 0; measured on SqlServer.2022.MS with EF Core 10. SQLite passes")]
-#endif
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6345")]
 		public void ClientSideDateTimeOffsetToUnixTimeIsNotZero([EFIncludeDataSources(TestProvName.AllSqlServer, TestProvName.AllSQLite)] string provider)
 		{
@@ -991,7 +983,7 @@ namespace LinqToDB.EntityFrameworkCore.Tests
 #endif
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6345")]
-		public void TestAddDaysOnClientValue([EFIncludeDataSources(ProviderName.SQLiteMS)] string provider)
+		public void TestAddDaysOnClientValue([EFDataSources] string provider)
 		{
 			using var ctx = CreateContext(provider);
 
@@ -1009,55 +1001,64 @@ namespace LinqToDB.EntityFrameworkCore.Tests
 			actual.ShouldBe(expected);
 		}
 
+		// SQLite and PostgreSQL: EF Core translates Date to a function with constant arguments, which is what this test needs.
+		// SQL Server is out: its translation is CONVERT(date, {0}), without constants.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6345")]
-		public void TestAddDaysOnColumn([EFIncludeDataSources(ProviderName.SQLiteMS)] string provider)
+		public void TestDateOnClientValue([EFIncludeDataSources(TestProvName.AllSQLite, TestProvName.AllPostgreSQL)] string provider)
 		{
 			using var ctx = CreateContext(provider);
 
-			var end = new DateTime(1996, 7, 10);
+			var end = new DateTime(1996, 7, 10, 13, 5, 7);
 
 			var expected = ctx.Orders
 				.AsEnumerable()
-				.Count(o => o.OrderDate!.Value.AddDays(1) < end);
+				.Count(o => o.OrderDate < end.Date);
 
 			var actual = ctx.Orders
 				.ToLinqToDB()
-				.Count(o => o.OrderDate!.Value.AddDays(1) < end);
+				.Count(o => o.OrderDate < end.Date);
+
+			expected.ShouldBeGreaterThan(0);
+			actual.ShouldBe(expected);
+		}
+
+		// SQL Server and PostgreSQL: EF Core wraps the length function in a cast, which was rendered as NULL.
+		// SQLite is out: its translation is a plain length({0}), without a cast.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6345")]
+		public void TestStringLengthOnClientValue([EFIncludeDataSources(TestProvName.AllSqlServer, TestProvName.AllPostgreSQL)] string provider)
+		{
+			using var ctx = CreateContext(provider);
+
+			var name = "Vins et alcools";
+
+			var expected = ctx.Orders
+				.AsEnumerable()
+				.Count(o => o.ShipName!.Length > name.Length);
+
+			var actual = ctx.Orders
+				.ToLinqToDB()
+				.Count(o => o.ShipName!.Length > name.Length);
 
 			expected.ShouldBeGreaterThan(0);
 			actual.ShouldBe(expected);
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6345")]
-		public void TestStringLength([EFIncludeDataSources(ProviderName.SQLiteMS)] string provider)
+		public void TestGetValueOrDefaultOnClientNull([EFDataSources] string provider)
 		{
 			using var ctx = CreateContext(provider);
 
+			int? none = null;
+
 			var expected = ctx.Orders
-				.AsEnumerable()
-				.Count(o => o.ShipName!.Length > 20);
+				.Count();
 
 			var actual = ctx.Orders
 				.ToLinqToDB()
-				.Count(o => o.ShipName!.Length > 20);
+				.Count(o => none.GetValueOrDefault() == 0);
 
 			expected.ShouldBeGreaterThan(0);
 			actual.ShouldBe(expected);
-		}
-
-		[Test(Description = "https://github.com/linq2db/linq2db/issues/6345")]
-		public void TestToUnixTimeSeconds([EFIncludeDataSources(ProviderName.SQLiteMS)] string provider)
-		{
-			using var ctx = CreateContext(provider);
-
-			var date = new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.Zero);
-
-			var actual = ctx.Orders
-				.ToLinqToDB()
-				.Select(o => date.ToUnixTimeSeconds())
-				.First();
-
-			actual.ShouldBe(1577836800L);
 		}
 
 		// SQL Server translations of these members contain constants added by EF Core translators; the mapping
@@ -1073,29 +1074,42 @@ namespace LinqToDB.EntityFrameworkCore.Tests
 
 			var reader = LinqToDBForEFTools.GetMetadataReader(ctx.Model, ctx)!;
 
-			string[] GetTemplates(Type type, System.Reflection.MemberInfo member)
+			Sql.ExpressionAttribute[] GetTemplates(Type type, System.Reflection.MemberInfo member)
 			{
 				return reader
 					.GetAttributes(type, member)
 					.OfType<Sql.ExpressionAttribute>()
-					.Select(a => a.Expression!)
 					.ToArray();
 			}
 
-			var addDays           = GetTemplates(typeof(DateTime), typeof(DateTime).GetMethod(nameof(DateTime.AddDays))!);
-			var length            = GetTemplates(typeof(string), typeof(string).GetProperty(nameof(string.Length))!);
+			// translations contain casts, which cannot be represented in template, so no attribute is produced
+			var addDays = GetTemplates(typeof(DateTime), typeof(DateTime).GetMethod(nameof(DateTime.AddDays))!);
+			var length  = GetTemplates(typeof(string), typeof(string).GetProperty(nameof(string.Length))!);
+
+			addDays.ShouldBeEmpty();
+			length.ShouldBeEmpty();
+
+#if !NETFRAMEWORK // EF Core 3.1 does not translate ToUnixTimeSeconds and translates GetValueOrDefault to an operator, which is not mapped
+			// constants are rendered as literals, and calls on captured values stay on the client
+			var getValueOrDefault = GetTemplates(typeof(int?), typeof(int?).GetMethod(nameof(Nullable<>.GetValueOrDefault), Type.EmptyTypes)!);
+
+			getValueOrDefault.ShouldHaveSingleItem();
+			getValueOrDefault[0].Expression.ShouldBe("COALESCE({0}, 0)");
+			getValueOrDefault[0].ServerSideOnly.ShouldBeFalse();
+
 			var toUnixTimeSeconds = GetTemplates(typeof(DateTimeOffset), typeof(DateTimeOffset).GetMethod(nameof(DateTimeOffset.ToUnixTimeSeconds))!);
 
-			using (Assert.EnterMultipleScope())
-			{
-				// translations contain constants/casts, which cannot be represented in template, so no attribute is produced
-				Assert.That(addDays,           Is.Empty);
-				Assert.That(length,            Is.Empty);
-				Assert.That(toUnixTimeSeconds, Is.Empty);
+			toUnixTimeSeconds.ShouldHaveSingleItem();
+			toUnixTimeSeconds[0].Expression.ShouldBe("DATEDIFF_BIG(second, '1970-01-01T00:00:00.0000000+00:00', {0})");
+			toUnixTimeSeconds[0].ServerSideOnly.ShouldBeFalse();
+#endif
 
-				// control: translation without translator-added parts is still mapped
-				Assert.That(GetTemplates(typeof(string), typeof(string).GetMethod(nameof(string.ToUpper), Type.EmptyTypes)!), Is.EqualTo(new[] { "UPPER({0})" }));
-			}
+			// control: translation without translator-added parts is still mapped and stays on the server
+			var toUpper = GetTemplates(typeof(string), typeof(string).GetMethod(nameof(string.ToUpper), Type.EmptyTypes)!);
+
+			toUpper.ShouldHaveSingleItem();
+			toUpper[0].Expression.ShouldBe("UPPER({0})");
+			toUpper[0].ServerSideOnly.ShouldBeTrue();
 		}
 	}
 }

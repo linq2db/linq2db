@@ -474,6 +474,24 @@ namespace LinqToDB.EntityFrameworkCore.Tests
 			}
 		}
 
+#if !NETFRAMEWORK // Npgsql for EF Core 3.1 does not translate string.Join
+		// PostgreSQL only: it is the provider with array columns, and EF Core translates string.Join over them to array_to_string.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6345")]
+		public void StringJoinOverArrayColumn([EFIncludeDataSources(TestProvName.AllPostgreSQL)] string provider)
+		{
+			using var ctx = CreateContext(provider);
+			using var db  = ctx.CreateLinqToDBConnection();
+
+			var ids = db
+				.GetTable<Issue155Table>()
+				.Where(e => string.Join(",", e.Linked) == "1,3")
+				.Select(e => e.Id)
+				.ToArray();
+
+			ids.ShouldBe([2]);
+		}
+#endif
+
 		[ActiveIssue(4628, ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "Inheritance Discriminator is not defined for the")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4628")]
 		public async ValueTask IncludeOfCollectionWithInheritedItems([EFDataSources] string provider)
