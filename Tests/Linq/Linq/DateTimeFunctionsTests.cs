@@ -3289,6 +3289,32 @@ namespace Tests.Linq
 			subtracted.ShouldBe(value - ts);
 		}
 
+		// PostgreSQL adds an interval itself, so a duration the client holds is bound as one, and Sql.ToSql writes one.
+		[Test]
+		public void CapturedTimeSpanIsAddedAsInterval([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
+		{
+			using var db = GetDataConnection(context);
+
+			var ts  = TimeSpan.FromHours(1);
+			var max = new DateTime(2020, 1, 1);
+
+			db.Types
+				.Where(t => t.DateTimeValue + ts > max)
+				.Count()
+				.ShouldBe(Types.Count(t => t.DateTimeValue + ts > max));
+
+			db.LastQuery!
+				.ShouldNotContain("microsecond", customMessage: db.LastQuery);
+
+			db.Types
+				.Where(t => t.DateTimeValue + Sql.ToSql(ts) > max)
+				.Count()
+				.ShouldBe(Types.Count(t => t.DateTimeValue + ts > max));
+
+			db.LastQuery!
+				.ShouldNotContain("microsecond", customMessage: db.LastQuery);
+		}
+
 		[Test]
 		// What a converter stores is not for the server to add to, so only a projection, which adds on the client,
 		// takes the shift. A comparison reports itself, not the shift inside it.

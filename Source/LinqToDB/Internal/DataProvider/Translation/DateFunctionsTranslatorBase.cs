@@ -720,6 +720,15 @@ namespace LinqToDB.Internal.DataProvider.Translation
 		}
 
 		/// <summary>
+		/// Whether the provider shifts a value of <paramref name="temporalType"/> by a <see cref="TimeSpan"/> bound
+		/// or written as its own interval type. The shift then carries the duration itself, not its tick count.
+		/// </summary>
+		protected virtual bool ShiftsByNativeInterval(ITranslationContext translationContext, Type temporalType)
+		{
+			return false;
+		}
+
+		/// <summary>
 		/// A date shifted by a <see cref="TimeSpan"/> the client can evaluate: a captured value, a parameter of a
 		/// compiled query, or the difference of two client dates.
 		/// </summary>
@@ -794,9 +803,11 @@ namespace LinqToDB.Internal.DataProvider.Translation
 
 			SqlPlaceholderExpression? ticks;
 
-			var ticksExpression = TicksOf(amount);
+			// An interval type of the provider's own takes the duration as it is, literal or parameter.
+			var isNative        = ShiftsByNativeInterval(translationContext, binaryExpression.Left.Type);
+			var ticksExpression = isNative ? written : TicksOf(amount);
 
-			if (isInlined)
+			if (isInlined && !isNative)
 				ticksExpression = Expression.Call(typeof(Sql), nameof(Sql.ToSql), [ticksExpression.Type], ticksExpression);
 
 			using (translationContext.UsingColumnDescriptor(null))
@@ -809,11 +820,11 @@ namespace LinqToDB.Internal.DataProvider.Translation
 
 			var factory = translationContext.ExpressionFactory;
 
-			// Cast, because the lowering only does arithmetic on it, and Firebird cannot type a bare parameter that
-			// is divided ("Invalid data type for division").
+			// Ticks are cast, because the lowering only does arithmetic on them, and Firebird cannot type a bare
+			// parameter that is divided ("Invalid data type for division").
 			var shifted = new SqlTemporalArithmeticExpression(
 				temporal.Sql,
-				factory.Cast(ticks.Sql, factory.GetDbDataType(typeof(long)), true),
+				isNative ? ticks.Sql : factory.Cast(ticks.Sql, factory.GetDbDataType(typeof(long)), true),
 				binaryExpression.NodeType == ExpressionType.Subtract,
 				factory.GetDbDataType(binaryExpression.Type));
 
