@@ -1233,6 +1233,67 @@ namespace Tests.Linq
 				.ShouldBe(2);
 		}
 
+		// `b.ID = p.ParentID` and `b.ID = c.ParentID` are one comparison, so `a.ID = p.Value1` has no pair.
+		[Test]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = AccessJoinOnTwoTables)]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = AccessJoinOnTwoTables)]
+		public void EqualLeftJoinWithExtraComparisonStaysApart([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+
+			var leftThenLeft =
+				from p in db.Parent
+				from c in db.Child.InnerJoin(c => c.ParentID == p.ParentID)
+				from a in db.Person.LeftJoin(a => a.ID == p.ParentID && a.ID == p.Value1)
+				from b in db.Person.LeftJoin(b => b.ID == p.ParentID && b.ID == c.ParentID)
+				select new { p.ParentID, c.ChildID, a.FirstName, b.LastName };
+
+			AssertQuery(leftThenLeft);
+
+			leftThenLeft
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(3);
+
+			var leftThenInner =
+				from p in db.Parent
+				from c in db.Child.InnerJoin(c => c.ParentID == p.ParentID)
+				from a in db.Person.LeftJoin(a => a.ID == p.ParentID && a.ID == p.Value1)
+				from b in db.Person.InnerJoin(b => b.ID == p.ParentID && b.ID == c.ParentID)
+				select new { p.ParentID, c.ChildID, a.FirstName, b.LastName };
+
+			AssertQuery(leftThenInner);
+
+			leftThenInner
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(3);
+		}
+
+		// The first join is INNER, so it has already dropped the rows that fail its extra comparison.
+		[Test]
+		public void EqualLeftJoinIsMergedIntoInnerJoinWithExtraComparison([DataSources] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(true));
+
+			var query =
+				from p in db.Parent
+				from c in db.Child.InnerJoin(c => c.ParentID == p.ParentID)
+				from a in db.Person.InnerJoin(a => a.ID == p.ParentID && a.ID == p.Value1)
+				from b in db.Person.LeftJoin(b => b.ID == p.ParentID && b.ID == c.ParentID)
+				select new { p.ParentID, c.ChildID, a.FirstName, b.LastName };
+
+			AssertQuery(query);
+
+			query
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(2);
+		}
+
 		// The removed join compares different columns, so its condition has to stay: `l.FirstName = r.LastName` must not
 		// turn into a comparison of a column with itself.
 		[Test]

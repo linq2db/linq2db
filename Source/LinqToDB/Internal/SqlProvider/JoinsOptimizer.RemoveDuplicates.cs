@@ -151,15 +151,7 @@ namespace LinqToDB.Internal.SqlProvider
 
 					var found = false;
 					for (var j = 0; !found && j < found1.Count; j++)
-					{
-						var f1 = found1[j];
-						found = IsSimilarFields(f1.RightField, f2.RightField)
-							&& IsSimilarFields(f1.LeftField!, f2.LeftField!)
-							// both have to treat NULL alike, unless an inner join1 has already removed the rows with NULL
-							&& (RejectsNull(f1, join1Nullability)
-								? join1.JoinType == JoinType.Inner || RejectsNull(f2, join2Nullability)
-								: !RejectsNull(f2, join2Nullability));
-					}
+						found = IsSameComparison(found1[j], f2);
 
 					if (!found)
 					{
@@ -176,12 +168,26 @@ namespace LinqToDB.Internal.SqlProvider
 					if (found2.Count != join1.Condition.Predicates.Count)
 						return false;
 
+					// join2 can repeat one comparison of join1 and lack another one, and a left join1 would find fewer rows then
+					if (join1.JoinType == JoinType.Left && found1.Any(f1 => !found2.Exists(f2 => IsSameComparison(f1, f2))))
+						return false;
+
 					// currently no dependencies in search condition allowed for left join
 					if (IsDepended(statement, join1, join2))
 						return false;
 				}
 
 				foundPairs = found2;
+
+				bool IsSameComparison(EqualityFields f1, EqualityFields f2)
+				{
+					return IsSimilarFields(f1.RightField, f2.RightField)
+						&& IsSimilarFields(f1.LeftField!, f2.LeftField!)
+						// both have to treat NULL alike, unless an inner join1 has already removed the rows with NULL
+						&& (RejectsNull(f1, join1Nullability)
+							? join1.JoinType == JoinType.Inner || RejectsNull(f2, join2Nullability)
+							: !RejectsNull(f2, join2Nullability));
+				}
 			}
 			else
 			{
