@@ -39,8 +39,8 @@ namespace LinqToDB.Internal.Linq.Builder
 					var setterExpressions    = new List<UpdateBuilder.SetExpressionEnvelope>();
 					var targetRef = mergeContext.SourceContext.TargetContextRef.WithType(setterExpression.Type);
 					var sourceRef = mergeContext.SourceContext.SourceContextRef.WithType(setterExpression.Type);
-					UpdateBuilder.ParseSetter(builder,
-						targetRef, sourceRef,
+					UpdateBuilder.ParseUpdateSetter(builder,
+						targetRef, sourceRef, mergeContext.SourceContext.TargetPropAccess,
 						setterExpression, setterExpressions);
 
 					UpdateBuilder.InitializeSetExpressions(builder, mergeContext.TargetContext, mergeContext.SourceContext, setterExpressions, operation.Items, createColumns : false);

@@ -506,6 +506,85 @@ namespace Tests.Linq
 			FSharp.UpdateTest.UpdateWithStaticLet(db, true);
 		}
 
+		[Test]
+		public void MergeRecordCopy([MergeDataContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+			FSharp.UpdateTest.MergeRecordCopy(db);
+		}
+
+		[Test]
+		public void MergeBySourceRecordCopy([MergeNotMatchedBySourceDataContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+			FSharp.UpdateTest.MergeBySourceRecordCopy(db);
+		}
+
+		[Test]
+		public void InsertOrUpdateRecordCopy([InsertOrUpdateDataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			FSharp.UpdateTest.InsertOrUpdateRecordCopy(db);
+		}
+
+		[Test]
+		public void UpdateRecordCopyOverProjection([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			FSharp.UpdateTest.UpdateRecordCopyOverProjection(db);
+		}
+
+		// ClickHouse, YDB and others have no UPDATE over a join
+		[Test]
+		public void UpdateRecordCopyOverJoin([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllSqlServer, TestProvName.AllPostgreSQL)] string context)
+		{
+			using var db = GetDataContext(context);
+			FSharp.UpdateTest.UpdateRecordCopyOverJoin(db);
+		}
+
+		// an identity column cannot be assigned on SQL Server; PostgreSQL, MySQL and the rest accept it unless it changes
+		[Test]
+		public void UpdateMutableRecordCopy([IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllSqlServer)] string context)
+		{
+			using var db = GetDataContext(context);
+			FSharp.UpdateTest.UpdateMutableRecordCopy(db);
+		}
+
+		[Test]
+		public void UpdateRecordCopyWithOtherFields([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			FSharp.UpdateTest.UpdateRecordCopyWithOtherFields(db);
+		}
+
+		[Test]
+		public void UpdateFieldsThatDifferInCase([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			FSharp.UpdateTest.UpdateFieldsThatDifferInCase(db);
+		}
+
+		[Test]
+		public void MergeFieldsThatDifferInCase([MergeDataContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+			FSharp.UpdateTest.MergeFieldsThatDifferInCase(db);
+		}
+
+		[Test]
+		public void UpdateRecordInRecord([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			FSharp.UpdateTest.UpdateRecordInRecord(db, context.IsAnyOf(TestProvName.AllSQLite));
+		}
+
+		[Test]
+		public void MergeRecordInRecordOfOtherRow([MergeDataContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+			FSharp.UpdateTest.MergeRecordInRecordOfOtherRow(db);
+		}
+
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/1813")]
 		public void SelectManyWhereDefaultIfEmptyLeftJoin([DataSources] string context)
 		{

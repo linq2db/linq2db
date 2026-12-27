@@ -43,7 +43,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				updateExpressions = new List<UpdateBuilder.SetExpressionEnvelope>();
 				var updateSetterExpr = SequenceHelper.PrepareBody(updateExpr.UnwrapLambda(), sequence);
 
-				UpdateBuilder.ParseSetter(builder, contextRef, contextRef, updateSetterExpr, updateExpressions);
+				UpdateBuilder.ParseUpdateSetter(builder, contextRef, contextRef, contextRef, updateSetterExpr, updateExpressions);
 			}
 
 			var tableContext = SequenceHelper.GetTableContext(sequence);
