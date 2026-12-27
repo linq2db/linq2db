@@ -304,7 +304,7 @@ namespace LinqToDB.Internal.DataProvider.DB2.Translation
 			}
 
 			// value * 0.5 overflows a DECIMAL(31) that uses all its integer digits
-			protected override bool RoundsDecimalToEvenByParity => true;
+			protected override bool RoundsToEvenByParity => true;
 
 			// ROUND() on a DOUBLE rounds a midpoint to even. POWER over two integers is an integer.
 			protected override ISqlExpression? TranslateRoundAwayFromZero(ITranslationContext translationContext, MethodCallExpression methodCall, ISqlExpression value, ISqlExpression? precision)

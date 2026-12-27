@@ -414,10 +414,11 @@ namespace LinqToDB.Internal.DataProvider.Translation
 		}
 
 		/// <summary>
-		/// Whether rounding a decimal to even without a precision tests the parity of its floor. The default form multiplies
-		/// the value by <c>0.5</c>, which adds a digit and so overflows a decimal type with no digit to spare.
+		/// Whether rounding to even without a precision tests the parity of the value's floor. The default form multiplies the
+		/// value by <c>0.5</c>, which adds a digit and so overflows a decimal type with no digit to spare. This does not depend
+		/// on the value's type, because a column that only its CLR type calls a <see langword="double"/> can be such a decimal.
 		/// </summary>
-		protected virtual bool RoundsDecimalToEvenByParity => false;
+		protected virtual bool RoundsToEvenByParity => false;
 
 		protected virtual ISqlExpression? TranslateRoundToEven(ITranslationContext translationContext, MethodCallExpression methodCall, ISqlExpression value, ISqlExpression? precision)
 		{
@@ -441,7 +442,7 @@ namespace LinqToDB.Internal.DataProvider.Translation
 					Half a midpoint is never itself a midpoint, so rounding it lands on the even neighbour whichever way the
 					engine breaks ties, and for either sign. A multiplication keeps a decimal a decimal where a division may not.
 
-					With RoundsDecimalToEvenByParity the midpoint arm of a decimal is instead
+					With RoundsToEvenByParity the midpoint arm is instead
 						CASE WHEN MOD(FLOOR(value), 2) = 0 THEN FLOOR(value) ELSE FLOOR(value) + 1 END
 					It calls MOD by name, because DB2 converts the operand of a % to INT, which overflows.
 				 */
@@ -457,7 +458,7 @@ namespace LinqToDB.Internal.DataProvider.Translation
 
 				var isMidpoint = factory.Equal(valueSub, Half());
 
-				var evenNeighbour = RoundsDecimalToEvenByParity && !IsFloatingPoint(valueType)
+				var evenNeighbour = RoundsToEvenByParity
 					? factory.Condition(
 						factory.Equal(factory.Function(valueType, "MOD", Floor(), factory.Value(2)), factory.Value(0)),
 						Floor(),

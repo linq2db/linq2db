@@ -2785,8 +2785,8 @@ namespace Tests.Linq
 				delta: 0);
 		}
 
-		// Below Firebird 4 a decimal has at most 18 digits, and the default Decimal(18,10) has none to spare: v * 0.5 overflows
-		// there from about 9.2e7. Sql.RoundToEven(double) goes through that decimal, and Convert.ToInt32 through Math.Round.
+		// Below Firebird 4 a decimal has at most 18 digits, and the default Decimal(18,10) has none to spare: ROUND(v * 0.5, 0) * 2
+		// overflows there from about 9.2e7. Sql.RoundToEven(double) goes through that decimal, and Convert.ToInt32 through Math.Round.
 		[Test]
 		public void RoundToEvenLargeMidpointsInDefaultDecimal([DataSources] string context)
 		{
@@ -2844,6 +2844,105 @@ namespace Tests.Linq
 				delta: 0);
 		}
 
+		sealed class ScaleTenValues
+		{
+			[PrimaryKey                                                     ] public int     Id { get; set; }
+			[Column(DataType = DataType.Decimal, Precision = 18, Scale = 10)] public decimal D  { get; set; }
+		}
+
+		// The same column read as double: neither member has a decimal DataType.
+		sealed class ScaleTenValuesAsDouble
+		{
+			[PrimaryKey                            ] public int    Id      { get; set; }
+			[Column("D", DbType = "DECIMAL(18,10)")] public double Typed   { get; set; }
+			[Column("D")                           ] public double Untyped { get; set; }
+		}
+
+		// ROUND(v * 0.5, 0) * 2 overflows such a column on DuckDB and below Firebird 4. DB2 and later Firebird versions have digits
+		// to spare; they are here because they use the parity form too.
+		[Test]
+		public void RoundToEvenDecimalStoredDouble([IncludeDataSources(true, TestProvName.AllFirebird, TestProvName.AllDB2, TestProvName.AllDuckDB)] string context)
+		{
+			var data = new[]
+			{
+				new ScaleTenValues { Id = 1, D =  95000001.5m },
+				new ScaleTenValues { Id = 2, D =  95000002.5m },
+				new ScaleTenValues { Id = 3, D = -95000001.5m },
+				new ScaleTenValues { Id = 4, D =  95000001.4m },
+			};
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			var result = db.GetTable<ScaleTenValuesAsDouble>()
+				.TableName(t.TableName)
+				.OrderBy(r => r.Id)
+				.Select(r => new
+				{
+					Typed        = Sql.AsSql(Math.Round(r.Typed)),
+					Untyped      = Sql.AsSql(Math.Round(r.Untyped)),
+					SqlToEven    = Sql.AsSql(Sql.RoundToEven(r.Untyped)),
+					TypedInt32   = Sql.AsSql(Convert.ToInt32(r.Typed)),
+					UntypedInt32 = Sql.AsSql(Convert.ToInt32(r.Untyped)),
+				})
+				.ToArray();
+
+			result.ShouldBe(
+			[
+				new { Typed =  95000002d, Untyped =  95000002d, SqlToEven = (double?) 95000002, TypedInt32 =  95000002, UntypedInt32 =  95000002 },
+				new { Typed =  95000002d, Untyped =  95000002d, SqlToEven = (double?) 95000002, TypedInt32 =  95000002, UntypedInt32 =  95000002 },
+				new { Typed = -95000002d, Untyped = -95000002d, SqlToEven = (double?)-95000002, TypedInt32 = -95000002, UntypedInt32 = -95000002 },
+				new { Typed =  95000001d, Untyped =  95000001d, SqlToEven = (double?) 95000001, TypedInt32 =  95000001, UntypedInt32 =  95000001 },
+			]);
+		}
+
+		sealed class WideScaleValues
+		{
+			[PrimaryKey                                                     ] public int     Id { get; set; }
+			[Column(DataType = DataType.Decimal, Precision = 31, Scale = 20)] public decimal D  { get; set; }
+		}
+
+		sealed class WideScaleValuesAsDouble
+		{
+			[PrimaryKey                            ] public int    Id      { get; set; }
+			[Column("D", DbType = "DECIMAL(31,20)")] public double Typed   { get; set; }
+			[Column("D")                           ] public double Untyped { get; set; }
+		}
+
+		// The same on DB2: the scale leaves 11 integer digits, all used here, and a double still holds the midpoints exactly.
+		[Test]
+		public void RoundToEvenFullPrecisionDecimalStoredDouble([IncludeDataSources(true, TestProvName.AllDB2)] string context)
+		{
+			var data = new[]
+			{
+				new WideScaleValues { Id = 1, D =  95000000001.5m },
+				new WideScaleValues { Id = 2, D =  95000000002.5m },
+				new WideScaleValues { Id = 3, D = -95000000001.5m },
+				new WideScaleValues { Id = 4, D =  95000000001.4m },
+			};
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			var result = db.GetTable<WideScaleValuesAsDouble>()
+				.TableName(t.TableName)
+				.OrderBy(r => r.Id)
+				.Select(r => new
+				{
+					Typed   = Sql.AsSql(Math.Round(r.Typed)),
+					Untyped = Sql.AsSql(Math.Round(r.Untyped)),
+				})
+				.ToArray();
+
+			result.ShouldBe(
+			[
+				new { Typed =  95000000002d, Untyped =  95000000002d },
+				new { Typed =  95000000002d, Untyped =  95000000002d },
+				new { Typed = -95000000002d, Untyped = -95000000002d },
+				new { Typed =  95000000001d, Untyped =  95000000001d },
+			]);
+		}
+
 		sealed class MoneyValues
 		{
 			[PrimaryKey                       ] public int      Id { get; set; }
@@ -2895,12 +2994,12 @@ namespace Tests.Linq
 		// double to such a column.
 		sealed class DecimalRowAsDouble
 		{
-			[PrimaryKey                                                                                              ] public int    Id      { get; set; }
+			[PrimaryKey                                                                                                ] public int    Id      { get; set; }
 			[Column(DataType = DataType.Decimal128, Precision = 38, Scale = 4, Configuration = ProviderName.ClickHouse)]
-			[Column(DataType = DataType.Decimal, Precision = 18, Scale = 4)                                          ] public double Stored  { get; set; }
-			[Column("Stored")                                                                                        ] public double Untyped { get; set; }
-			[Column(DbType = "DECIMAL(3,2)")                                                                         ] public double Narrow  { get; set; }
-			[Column                                                                                                  ] public int    P       { get; set; }
+			[Column(DataType = DataType.Decimal, Precision = 18, Scale = 4)                                            ] public double Stored  { get; set; }
+			[Column("Stored")                                                                                          ] public double Untyped { get; set; }
+			[Column(DbType = "DECIMAL(3,2)")                                                                           ] public double Narrow  { get; set; }
+			[Column                                                                                                    ] public int    P       { get; set; }
 		}
 
 		static readonly DecimalRow[] DecimalRows =
@@ -3021,6 +3120,66 @@ namespace Tests.Linq
 					Mode      = Sql.AsSql(Math.Round(r.V, MidpointRounding.AwayFromZero)),
 					Whole     = Sql.AsSql(Sql.Round(r.V)),
 					Precision = Sql.AsSql(Sql.Round(r.V, r.P)),
+				});
+
+			AssertQuery(query);
+		}
+
+		sealed class LargeDoubleValues
+		{
+			[PrimaryKey] public int    Id { get; set; }
+			[Column    ] public double F  { get; set; }
+		}
+
+		// DB2 renders % as a MOD over INT, which overflows above 2147483647, so the parity form has to call MOD by name.
+		[Test]
+		public void RoundToEvenLargeDoubleMidpoints([IncludeDataSources(true, TestProvName.AllFirebird, TestProvName.AllDB2, TestProvName.AllDuckDB)] string context)
+		{
+			var data = new[]
+			{
+				new LargeDoubleValues { Id = 1, F =  2147483649.5  },
+				new LargeDoubleValues { Id = 2, F =  10000000001.5 },
+				new LargeDoubleValues { Id = 3, F = -10000000002.5 },
+			};
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			var query = t
+				.OrderBy(r => r.Id)
+				.Select(r => new
+				{
+					r.Id,
+					ToEven = Sql.AsSql(Math.Round(r.F)),
+				});
+
+			AssertQuery(query);
+		}
+
+		// Guards the parity form over a floating-point column; ROUND(v * 0.5, 0) * 2 gives the same values here.
+		[Test]
+		public void RoundFloatToEvenMidpoints([IncludeDataSources(true, TestProvName.AllFirebird, TestProvName.AllDB2, TestProvName.AllDuckDB)] string context)
+		{
+			var data = new[]
+			{
+				new FloatValues { Id = 1, V =  0.5f },
+				new FloatValues { Id = 2, V =  2.5f },
+				new FloatValues { Id = 3, V = -2.5f },
+				new FloatValues { Id = 4, V = -3.5f },
+				new FloatValues { Id = 5, V =  2.4f },
+			};
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			var query = t
+				.OrderBy(r => r.Id)
+				.Select(r => new
+				{
+					r.Id,
+					Default = Sql.AsSql(Math.Round(r.V)),
+					Mode    = Sql.AsSql(Math.Round(r.V, MidpointRounding.ToEven)),
+					ToEven  = Sql.AsSql(Sql.RoundToEven(r.V)),
 				});
 
 			AssertQuery(query);
