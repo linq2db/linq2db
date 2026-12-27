@@ -64,6 +64,18 @@ namespace Tests.Linq
 				.ToArray();
 		}
 
+		// The SELECTs of the statement a query runs as (the main query of an eager load).
+		static int SelectCount<T>(IQueryable<T> query)
+		{
+			var sql = query
+				.ToSqlQuery()
+				.Sql;
+
+			return sql
+				.Split(["SELECT"], StringSplitOptions.None)
+				.Length - 1;
+		}
+
 		static int[] DistinctColumnCounts<T>(IQueryable<T> query)
 		{
 			var counts = query
@@ -957,18 +969,8 @@ namespace Tests.Linq
 					.Distinct()
 					.Select(x => new { x.ParentID, x.V.W });
 
-				var rowsSql = rows
-					.ToSqlQuery()
-					.Sql;
-
-				var selects = rowsSql
-					.Split(["SELECT"], StringSplitOptions.None)
-					.Length - 1;
-
-				query
-					.ToSqlQuery()
-					.Sql
-					.ShouldContain("SELECT", Exactly.Times(selects));
+				SelectCount(query)
+					.ShouldBe(SelectCount(rows));
 			}
 		}
 
@@ -1050,6 +1052,126 @@ namespace Tests.Linq
 			AssertQuery(concat);
 		}
 
+		// A nested collection that reads the Value of a computed nullable DISTINCT value - behind its HasValue test or over
+		// rows filtered to a value - runs as one CteUnion statement, rather than as a query per collection: the keys of
+		// both levels are the nullable value.
+		// The statement count is checked where CteUnion runs this shape as one statement (it has the CTEs and window
+		// functions it needs, and no other limit applies); the rows of nullable values in detail queries are checked on
+		// every provider by the tests around this one.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		public void DistinctComputedNullableValueInNestedDetailKeepsCteUnion(
+			[IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllPostgreSQL, TestProvName.AllSqlServer2008Plus)] string context,
+			[Values] bool guarded)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
+
+			if (guarded)
+			{
+				var query = db.Parent
+					.Select(p => new { p.ParentID, V = p.Value1 * 2 })
+					.Distinct()
+					.Select(x => new
+					{
+						x.ParentID,
+						Kids = db.Child
+							.Where(c => c.ParentID == x.ParentID)
+							.Select(c => new
+							{
+								c.ChildID,
+								Grand = db.GrandChild
+									.Where(g => g.ChildID == c.ChildID && x.V.HasValue && g.GrandChildID % 10 <= x.V.Value)
+									.Select(g => g.GrandChildID)
+									.OrderBy(i => i)
+									.ToList(),
+							})
+							.OrderBy(k => k.ChildID)
+							.ToList(),
+					});
+
+				AssertQuery(query);
+			}
+			else
+			{
+				var query = db.Parent
+					.Where(p => p.Value1 != null)
+					.Select(p => new { p.ParentID, V = p.Value1 * 2 })
+					.Distinct()
+					.Select(x => new
+					{
+						x.ParentID,
+						Kids = db.Child
+							.Where(c => c.ParentID == x.ParentID)
+							.Select(c => new
+							{
+								c.ChildID,
+								Grand = db.GrandChild
+									.Where(g => g.ChildID == c.ChildID && g.GrandChildID % 10 <= x.V!.Value)
+									.Select(g => g.GrandChildID)
+									.OrderBy(i => i)
+									.ToList(),
+							})
+							.OrderBy(k => k.ChildID)
+							.ToList(),
+					});
+
+				AssertQuery(query);
+			}
+
+			GetCurrentBaselines()
+				.ShouldContain("WITH", Exactly.Once());
+		}
+
+		// Outside DISTINCT the same holds: a detail query that reads the Value of a nullable grouping key behind its
+		// HasValue test keys by the nullable key, so a group without a key fails neither the keyed strategies nor the
+		// CTE field that carries the key.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		public void GroupByNullableKeyGuardedInDetailQuery([DataSources] string context, [ValueSource(nameof(Strategies))] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			var query = db.Parent
+				.GroupBy(p => p.Value1)
+				.Select(g => new
+				{
+					g.Key,
+					Kids = db.Child
+						.Where(c => g.Key.HasValue && c.ParentID == g.Key.Value)
+						.Select(c => c.ChildID)
+						.OrderBy(i => i)
+						.ToList(),
+				});
+
+			AssertQuery(query);
+		}
+
+		// The same for a nested collection that reads the Value of a nullable column of its grand-parent row.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		public void NullableColumnGuardedInNestedDetailQuery([DataSources] string context, [ValueSource(nameof(Strategies))] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			var query = db.Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					Kids = db.Child
+						.Where(c => c.ParentID == p.ParentID)
+						.Select(c => new
+						{
+							c.ChildID,
+							Grand = db.GrandChild
+								.Where(g => g.ChildID == c.ChildID && p.Value1.HasValue && g.GrandChildID % 10 <= p.Value1.Value)
+								.Select(g => g.GrandChildID)
+								.OrderBy(i => i)
+								.ToList(),
+						})
+						.OrderBy(k => k.ChildID)
+						.ToList(),
+				});
+
+			AssertQuery(query);
+		}
+
 		// The HasValue test of a plain nullable DISTINCT value in a detail query is the detail query's own: the parent rows
 		// are read as without the collection, not with the test as one more value beside the value it tests.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
@@ -1076,18 +1198,8 @@ namespace Tests.Linq
 
 			if (strategy != EagerLoadingStrategy.CteUnion)
 			{
-				var rowsSql = rows
-					.ToSqlQuery()
-					.Sql;
-
-				var selects = rowsSql
-					.Split(["SELECT"], StringSplitOptions.None)
-					.Length - 1;
-
-				query
-					.ToSqlQuery()
-					.Sql
-					.ShouldContain("SELECT", Exactly.Times(selects));
+				SelectCount(query)
+					.ShouldBe(SelectCount(rows));
 			}
 		}
 
