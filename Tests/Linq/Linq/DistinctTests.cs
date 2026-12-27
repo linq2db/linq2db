@@ -3070,7 +3070,12 @@ namespace Tests.Linq
 
 		static int CountSelects(string sql)
 		{
-			return sql.Split(["SELECT"], StringSplitOptions.None).Length - 1;
+			return CountOf(sql, "SELECT");
+		}
+
+		static int CountOf(string sql, string token)
+		{
+			return sql.Split([token], StringSplitOptions.None).Length - 1;
 		}
 
 		// The outer query, the DISTINCT and the correlated sub-query, whatever reads the member afterwards.
@@ -3124,6 +3129,66 @@ namespace Tests.Linq
 
 			CountSelects(db.LastQuery!)
 				.ShouldBe(3, db.LastQuery);
+		}
+
+		[ThrowsRequiresCorrelatedSubquery]
+		[Test]
+		public void DistinctMemberOrderedAndLimitedSelectsSubQueryOnce([DataSources(false)] string context)
+		{
+			using var db = GetDataConnection(context);
+
+			db.Child
+				.Select(c => new { c.ParentID, N = c.Parent!.Children.Count() })
+				.Distinct()
+				.OrderBy(x => x.N)
+				.ThenBy(x => x.ParentID)
+				.Take(3)
+				.ToList()
+				.ShouldBe(
+					Child
+						.Select(c => new { c.ParentID, N = c.Parent!.Children.Count() })
+						.Distinct()
+						.OrderBy(x => x.N)
+						.ThenBy(x => x.ParentID)
+						.Take(3));
+
+			// How many queries a limit takes differs by provider, so the sub-query itself is counted.
+			CountOf(db.LastQuery!, "COUNT(*)")
+				.ShouldBe(1, db.LastQuery);
+		}
+
+		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3, TestProvName.AllMySql57, TestProvName.AllSybase], ErrorMessage = ErrorHelper.Error_OUTER_Joins)]
+		[ThrowsRequiresCorrelatedSubquery]
+		[Test]
+		public void DistinctMemberReadFromCorrelatedSourceSelectsSubQueryOnce([DataSources(false)] string context)
+		{
+			using var db = GetDataConnection(context);
+
+			var query =
+				from p in db.Parent
+				from x in db.Child
+					.Select(c => new { c.ParentID, N = c.Parent!.Children.Count() })
+					.Distinct()
+					.Where(x => x.ParentID == p.ParentID)
+					.Take(2)
+				select x.N;
+
+			var expected =
+				from p in Parent
+				from x in Child
+					.Select(c => new { c.ParentID, N = c.Parent!.Children.Count() })
+					.Distinct()
+					.Where(x => x.ParentID == p.ParentID)
+					.Take(2)
+				select x.N;
+
+			query
+				.ToList()
+				.OrderBy(n => n)
+				.ShouldBe(expected.OrderBy(n => n));
+
+			CountOf(db.LastQuery!, "COUNT(*)")
+				.ShouldBe(1, db.LastQuery);
 		}
 
 		// Two different sub-queries over one navigation stay two.
@@ -3607,6 +3672,36 @@ namespace Tests.Linq
 					.Distinct()
 					.Take(2)
 				select new { p.ParentID, X = x.ParentID });
+		}
+
+		// A parent has up to six values here, and without an order any two of them may come back, so the rows of
+		// each parent are counted. A DISTINCT column that is not the key the rows are matched by needs a lateral join.
+		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3, TestProvName.AllMySql57, TestProvName.AllSybase, TestProvName.AllSQLite, TestProvName.AllMariaDB, TestProvName.AllDB2, TestProvName.AllInformix, TestProvName.AllOracle11], ErrorMessage = ErrorHelper.Error_OUTER_Joins)]
+		[ThrowsRequiresCorrelatedSubquery]
+		[Test]
+		public void CorrelatedDistinctThenTakeLimitsRows([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var counted =
+				from p in db.Parent
+				from x in db.Child
+					.Where(c => c.ParentID == p.ParentID)
+					.Select(c => c.ChildID)
+					.Distinct()
+					.Take(2)
+				select new { p.ParentID, X = x };
+
+			counted
+				.ToList()
+				.GroupBy(r => r.ParentID)
+				.Select(g => new { ParentID = g.Key, Count = g.Count() })
+				.OrderBy(r => r.ParentID)
+				.ShouldBe(
+					Parent
+						.Select(p => new { p.ParentID, Count = Math.Min(2, Child.Count(c => c.ParentID == p.ParentID)) })
+						.Where(r => r.Count > 0)
+						.OrderBy(r => r.ParentID));
 		}
 
 		// Counted on the client, the rows would be numbered after the DISTINCT.

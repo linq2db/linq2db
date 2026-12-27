@@ -269,6 +269,32 @@ namespace Tests.Linq
 		}
 
 		[Test]
+		public void DifferenceUnderDistinct([DataSources(false)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable([CreateRow()]);
+
+			var stored = t.Single();
+
+			// Where the server does not subtract, the difference is a value of the client over columns the row does
+			// not hold, which Distinct() refuses.
+			var isRefused = context.IsAnyOf(TestProvName.AllNativeAccess, TestProvName.AllInformix);
+
+			Run(isRefused ? Outcome.Refused : Outcome.Value, () => t
+				.Select(r => r.End - r.Start)
+				.Distinct()
+				.ToList()
+				.ShouldBe([stored.End - stored.Start]));
+
+			// DB2 and SAP HANA subtract, and have nothing to add the difference with.
+			Run(isRefused || context.IsAnyOf(TestProvName.AllDB2, TestProvName.AllSapHana) ? Outcome.Refused : Outcome.Value, () => t
+				.Select(r => r.Plain + (r.End - r.Start))
+				.Distinct()
+				.ToList()
+				.ShouldBe([stored.Plain + (stored.End - stored.Start)]));
+		}
+
+		[Test]
 		public void CompiledShift(
 			[DataSources(false)] string      context,
 			[Values]             ShiftColumn column,
