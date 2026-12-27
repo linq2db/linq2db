@@ -824,5 +824,34 @@ namespace Tests.Linq
 			visitor.ScopedCorrectionWalks.ShouldBe(0);
 		}
 #endif
+
+		[Table]
+		sealed class NullableGuardRow
+		{
+			[PrimaryKey] public int  Id { get; set; }
+			[Column]     public int? N1 { get; set; }
+			[Column]     public int? N2 { get; set; }
+		}
+
+		[ActiveIssue(6555, ErrorMessage = "Count equal to 12{0}But was:{1}8", Details = "The negated AND list drops the IS NOT NULL guard, losing the rows with N2 NULL (8 of 12 rows); measured on every local provider")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6555")]
+		public void NegatedNullGuardWithEqualityAndCoalesce([DataSources] string context)
+		{
+			int?[] values = [null, 0, 3, 5];
+
+			var data = values
+				.SelectMany((n1, i) => values.Select((n2, j) => new NullableGuardRow { Id = i * values.Length + j + 1, N1 = n1, N2 = n2 }))
+				.ToArray();
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(data);
+
+			var flag = false;
+
+			var query = table
+				.Where(r => !(r.N2 != null && (r.N2 == 5 || flag) && (r.N2 ?? 0) > 2));
+
+			AssertQuery(query);
+		}
 	}
 }

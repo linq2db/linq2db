@@ -6,6 +6,7 @@ using System.Linq;
 using System.Reflection;
 
 using LinqToDB;
+using LinqToDB.Extensions;
 using LinqToDB.Scaffold;
 using LinqToDB.Schema;
 using LinqToDB.SqlQuery;
@@ -236,6 +237,53 @@ namespace Tests.Scaffold
 					.ToList();
 
 			return [result, .. args.Skip(1)];
+		}
+
+		[ActiveIssue(6462, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}True{1}but was",
+			Details = "Scaffold generates a required association when only part of the composite foreign key is nullable; offline SQLite profile, all languages.")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6462")]
+		public void CompositeForeignKeyWithNullableColumnProducesOptionalAssociation([Values] ScaffoldLanguage language)
+		{
+			var schema = ProviderProfile.SQLite.CreateSchema();
+
+			schema.AddTable(
+				"Parent",
+				[
+					Col("TenantId", "integer"),
+					Col("ParentId", "integer"),
+				],
+				primaryKey: ["TenantId", "ParentId"]);
+
+			schema.AddTable(
+				"Child",
+				[
+					Col("ChildId" , "integer"),
+					Col("TenantId", "integer"),
+					Col("ParentId", "integer", nullable: true),
+				],
+				primaryKey: ["ChildId"]);
+
+			schema.AddForeignKey(
+				"FK_Child_Parent",
+				new SqlObjectName("Child"),
+				new SqlObjectName("Parent"),
+				("TenantId", "TenantId"),
+				("ParentId", "ParentId"));
+
+			var model = ScaffoldHarness.Build(nameof(CompositeForeignKeyWithNullableColumnProducesOptionalAssociation), language, ProviderProfile.SQLite, schema);
+
+			// the only association declared on Child is the many-to-one side towards Parent
+			var association = model
+				.GetType("Child")
+				.GetProperties()
+				.Select(static p => p.GetAttribute<LinqToDB.Mapping.AssociationAttribute>())
+				.Where(static a => a != null)
+				.ShouldHaveSingleItem()!;
+
+			// ParentId is nullable, so a Child row may have no Parent: required association turns LoadWith into INNER JOIN
+			association
+				.CanBeNull
+				.ShouldBeTrue();
 		}
 
 		// OutRefTest exists only in the SQL Server creation script

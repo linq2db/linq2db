@@ -711,5 +711,27 @@ namespace Tests.Linq
 
 			AssertQuery(query);
 		}
+
+		static bool IsBigChildId(int? id) => id > 20;
+
+		[ActiveIssue(6169, ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "could not be converted to SQL.",
+			Details = "A client-only predicate in a correlated Count() needs the aggregate evaluated on the client, which is refused while the query is built; measured on every provider")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6169")]
+		public void CorrelatedCountWithClientOnlyPredicate([DataSources(true)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query =
+				from p in db.Parent
+				select new
+				{
+					p.ParentID,
+					Count = db.GrandChild
+						.Where(g => g.ParentID == p.ParentID && IsBigChildId(g.ChildID))
+						.Count(),
+				};
+
+			AssertQuery(query);
+		}
 	}
 }

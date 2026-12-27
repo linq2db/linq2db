@@ -7,6 +7,7 @@ using LinqToDB;
 using LinqToDB.Async;
 using LinqToDB.Common;
 using LinqToDB.Data;
+using LinqToDB.Mapping;
 using LinqToDB.Tools.EntityServices;
 
 using NUnit.Framework;
@@ -90,6 +91,33 @@ namespace Tests.Tools.EntityServices
 				{
 						new { Entity = c1, StoreCount = 1, CacheCount = 0 },
 				}));
+		}
+
+		sealed class IdentityMapRow
+		{
+			[PrimaryKey] public int Id    { get; set; }
+			             public int Value { get; set; }
+		}
+
+		// IdentityMap needs a DataConnection, so there is no remote variant.
+		[ActiveIssue(6396, ErrorMessage = "Expected: not same as <Tests.Tools.EntityServices.IdentityMapTests+IdentityMapRow>", Details = "IdentityMap keys entities by CLR type only, so the same key from a second table returns the first table's object; measured on all local providers")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6396")]
+		public void SameKeyFromDifferentTablesAreSeparateEntities([DataSources(false)] string context)
+		{
+			using var db     = GetDataConnection(context);
+			using var tableA = db.CreateLocalTable("IdentityMapRowA", new[] { new IdentityMapRow { Id = 2, Value = 100 } });
+			using var tableB = db.CreateLocalTable("IdentityMapRowB", new[] { new IdentityMapRow { Id = 2, Value = 200 } });
+			using var map    = new IdentityMap(db);
+
+			var a = tableA.First(x => x.Id == 2);
+			var b = tableB.First(x => x.Id == 2);
+
+			using (Assert.EnterMultipleScope())
+			{
+				Assert.That(b, Is.Not.SameAs(a));
+				Assert.That(a.Value, Is.EqualTo(100));
+				Assert.That(b.Value, Is.EqualTo(200));
+			}
 		}
 
 		[Test]

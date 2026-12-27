@@ -14,6 +14,8 @@ using NUnit.Framework;
 
 using Shouldly;
 
+using Tests.Scaffold.Harness;
+
 #pragma warning disable JSON002 // Allow JSON in test code for config file content.
 
 namespace Tests.LinqToDB.CLI
@@ -420,6 +422,41 @@ namespace Tests.LinqToDB.CLI
 				queryResult.Error!.     ShouldContain("SQL fragment:");
 				executeResult.IsAllowed.ShouldBe(false);
 				executeResult.Error.    ShouldBe(queryResult.Error);
+			}
+		}
+
+		[TestCase("SELECT 1 AS x -- \r' \n; DROP TABLE orders; -- '", Description = "https://github.com/linq2db/linq2db/issues/6367")]
+		[TestCase("/* /* */ ' */ CREATE TABLE t AS SELECT 42; -- '\nSELECT 1 AS x", Description = "https://github.com/linq2db/linq2db/issues/6367")]
+		[ActiveIssue(6367, Details = "read-only guard and provider disagree on comment terminators", ErrorType = typeof(ShouldAssertException), ErrorMessage = "query guard allowed ambiguous SQL")]
+		public void GenericGuardRefusesAmbiguousCommentTerminators(string sql)
+		{
+			var provider = DataConnection.GetDataProvider("SQLite", "Data Source=:memory:")!;
+
+			var queryResult   = ReadOnlySqlGuard.Validate               (provider, sql);
+			var executeResult = ReadOnlySqlGuard.ValidateSingleStatement(provider, sql);
+
+			using (Assert.EnterMultipleScope())
+			{
+				queryResult.IsAllowed.  ShouldBe(false, "query guard allowed ambiguous SQL");
+				executeResult.IsAllowed.ShouldBe(false, "execute guard allowed ambiguous SQL");
+			}
+		}
+
+		[TestCase("SELECT 1 AS x -- comment\n")]
+		[TestCase("SELECT 1 AS x -- comment\r\n")]
+		[TestCase("SELECT 1 AS x -- comment")]
+		[TestCase("SELECT 1 /* plain comment */ AS x")]
+		public void GenericGuardAcceptsUnambiguousComments(string sql)
+		{
+			var provider = DataConnection.GetDataProvider("SQLite", "Data Source=:memory:")!;
+
+			var queryResult   = ReadOnlySqlGuard.Validate               (provider, sql);
+			var executeResult = ReadOnlySqlGuard.ValidateSingleStatement(provider, sql);
+
+			using (Assert.EnterMultipleScope())
+			{
+				queryResult.IsAllowed.  ShouldBe(true);
+				executeResult.IsAllowed.ShouldBe(true);
 			}
 		}
 

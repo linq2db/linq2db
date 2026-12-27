@@ -3,6 +3,8 @@ Contains database setup scripts for local testing
 - `wait.cmd` : helper script to pause caller till specific string not found in docker logs. Accepts docker image name and string to look for
 - `wait-err.cmd` : helper script to pause caller till specific string not found in docker error logs. Accepts docker container name and string to look for
 - `wait-exit.cmd` : helper script to pause caller till specific docker container not stopped. Accepts docker container name and string to look for
+- `clickhouse-settings.xml` : not a setup script - `clickhouse.cmd` / `clickhouse.sh` copy it into the ClickHouse container as its default-profile settings. Keep it in sync with `Build/Azure/scripts/clickhouse.sh`
+- `ydb-preinit.sh` : not a setup script - `ydb.cmd` / `ydb.sh` copy it into the YDB container, where it empties the data directory before every start, so a restarted container comes up as a fresh, empty database instead of losing its in-memory storage. A container created by an older `ydb.cmd` / `ydb.sh` lacks it: run the script once more to recreate it
 
 ### Linux hosts
 

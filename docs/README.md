@@ -15,12 +15,18 @@ for its old path; the site is on GitHub Pages, which has no server-side redirect
 ```powershell
 ./docs/build.ps1                    # output: .build/docs/_site
 ./docs/build.ps1 -WarningsAsErrors  # what CI runs
+./docs/build.ps1 -ArticlesOnly      # articles only, in seconds; output: .build/docs/_preview
 ```
 
 Needs only the .NET SDK from `global.json`; tested on Windows only. The script cleans the previous output, downloads the pinned
 docfx on first use (cached under `.build/docfx/<sha256>/`), builds `LinqToDB.FSharp` (its API is read from
 the built assembly) and runs docfx. Open `.build/docs/_site/index.html`, or serve it with
 `dotnet .build/docfx/<sha256>/docfx.dll serve .build/docs/_site`.
+
+`-ArticlesOnly` is for editing articles: it skips the API metadata and pages, which take nearly all of a
+full build, and resolves links to the API through the xref map of the last full build, so run a full build
+once first. Links from articles to the API are checked, but the API pages themselves are not in `_preview`.
+It can be combined with `-WarningsAsErrors`.
 
 When you edit the theme, docfx copies `source/templates/custom/public/` (`main.css`, `main.js`)
 unchanged into `.build/docs/_site/public/`. For a CSS or JS change, copy the file there and reload
@@ -67,6 +73,16 @@ generated text; pages of released versions are ordinary files, fixed by an ordin
 modern template's `link-secondary` class for H3 entries, and replaces the "Previous" / "Next" labels of the
 article footer with the adjacent versions; after a docfx update, check that a release-notes page still
 lists only its components there and that its footer still names the versions.
+
+## Analyzer rules
+
+`source/documentation/analyzers/` holds one page per rule of the `linq2db.Analyzers` package, `<id>.md` (front
+matter `uid: analyzers-<id in lower case>`, first heading `# <id>: <title>`), plus a hand-maintained
+`index.md` table and `toc.yml`. Each rule's `helpLinkUri` points at the page's site URL. A new or changed
+rule updates its page, index row and toc entry in the same PR; `Tests/Tests.Analyzers/AnalyzerDocumentationTests`
+fails when a page, its index link or its toc entry is missing, or when a help link, packed readme link or
+`AnalyzerReleases.*.md` link is missing or is not the page's site URL. It does not compare titles, severities or
+versions: check those by hand.
 
 ## Why a custom docfx build
 

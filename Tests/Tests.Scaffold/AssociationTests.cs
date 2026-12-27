@@ -68,6 +68,35 @@ namespace Tests.Scaffold
 				.ShouldBe(2);
 		}
 
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/4695")]
+		[ActiveIssue(4695, Details = "FK constraint-name suffix leaks into association name", ErrorType = typeof(ShouldAssertException), ErrorMessage = "PluginJobIdfkey")]
+		public void PrimaryKeyIsForeignKeyAssociationName([Values] ScaffoldLanguage language)
+		{
+			var schema = ProviderProfile.PostgreSQL.CreateSchema();
+
+			schema.AddTable(new SqlObjectName("PluginAssembly", Schema: "public"), [Col("PluginAssemblyId", "int")], primaryKey: ["PluginAssemblyId"]);
+			schema.AddTable(new SqlObjectName("PluginJob"     , Schema: "public"), [Col("PluginJobId"     , "int")], primaryKey: ["PluginJobId"]);
+			schema.AddForeignKey(
+				"PluginJob_PluginJobId_fkey",
+				new SqlObjectName("PluginJob", Schema: "public"),
+				new SqlObjectName("PluginAssembly", Schema: "public"),
+				("PluginJobId", "PluginAssemblyId"));
+
+			var model = ScaffoldHarness.Build(nameof(PrimaryKeyIsForeignKeyAssociationName), language, ProviderProfile.PostgreSQL, schema);
+
+			// the constraint-name suffix must not leak into the association property names
+			var names = model
+				.GetType("PluginJob")
+				.GetProperties()
+				.Concat(model.GetType("PluginAssembly").GetProperties())
+				.Select(static p => p.Name)
+				.ToList();
+
+			names
+				.Where(static n => n.EndsWith("fkey", StringComparison.OrdinalIgnoreCase))
+				.ShouldBeEmpty(string.Join(", ", names));
+		}
+
 		[Test]
 		public void SelfReference([Values] ScaffoldLanguage language)
 		{

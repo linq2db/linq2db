@@ -2327,5 +2327,45 @@ namespace Tests.Linq
 				.ToArray()
 				.ShouldBeEmpty();
 		}
+
+		[Table("TphShapeAsValue")]
+		[InheritanceMapping(Code = "C", Type = typeof(TphShapeCircle))]
+		[InheritanceMapping(Code = "S", Type = typeof(TphShapeSquare))]
+		abstract class TphShapeBase
+		{
+			[PrimaryKey] public int Id { get; set; }
+			[Column(IsDiscriminator = true)] public string Kind { get; set; } = null!;
+		}
+
+		sealed class TphShapeCircle : TphShapeBase;
+
+		sealed class TphShapeSquare : TphShapeBase;
+
+		[ActiveIssue(6143, ErrorTypeName = "System.ArgumentException", ErrorMessage = "Argument types do not match",
+			Details = "Reading a value-type member after 'as Derived' builds a null constant of the member type; measured on every local provider")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6143")]
+		public void TypeAsProjectionReadsValueTypeMember([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable<TphShapeBase>();
+
+			db.Insert(new TphShapeCircle() { Id = 1 });
+			db.Insert(new TphShapeSquare() { Id = 2 });
+
+			var query = db
+				.GetTable<TphShapeBase>()
+				.OrderBy(s => s.Id)
+				.Select(s => s as TphShapeCircle)
+				.Select(c => c!.Id);
+
+			var result = query.ToList();
+
+			// the value for the row of the other type is not specified by the issue: only the circle row and the row count are asserted
+			result
+				.Count
+				.ShouldBe(2);
+			result[0]
+				.ShouldBe(1);
+		}
 	}
 }
