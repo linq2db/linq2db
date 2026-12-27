@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Globalization;
 using System.Linq.Expressions;
 
@@ -18,7 +18,7 @@ namespace LinqToDB.Mapping
 	/// Also, optionally, you can pass data context object as extra method parameter.
 	///
 	/// Based on association type - to one or to multiple records - result type should be target record's mapping type or
-	/// <see cref="IEnumerable{T}"/> collection.
+	/// <see cref="System.Collections.Generic.IEnumerable{T}"/> collection.
 	///
 	/// By default associations are used only for joins generation in LINQ queries and will have <see langword="null"/> value for loaded
 	/// records. To load data into association, you should explicitly specify it in your query using <see cref="LinqExtensions.LoadWith{TEntity,TProperty}(System.Linq.IQueryable{TEntity},Expression{Func{TEntity,TProperty}})"/> method.
