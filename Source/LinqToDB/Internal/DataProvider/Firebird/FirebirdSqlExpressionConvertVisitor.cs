@@ -275,7 +275,8 @@ namespace LinqToDB.Internal.DataProvider.Firebird
 			}
 			else if (cast.ToType.DataType == DataType.Decimal)
 			{
-				if (cast.ToType.Precision == null && cast.ToType.Scale == null)
+				// a cast over a parameter takes the missing facets from the value while it is rendered
+				if (cast.ToType.Precision == null && cast.ToType.Scale == null && cast.Expression is not SqlParameter)
 				{
 					//TODO: check default precision and scale
 					cast = cast.WithToType(cast.ToType.WithPrecisionScale(18, 10));

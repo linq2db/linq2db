@@ -671,13 +671,19 @@ namespace LinqToDB.Internal.DataProvider.Firebird
 			{
 				if (value is SqlValue { Value: decimal val })
 					dataType = CorrectDecimalFacets(dataType, val);
-				// only a decimal target takes its facets from the value, so only then is the value read
-				else if (value is SqlParameter param && dataType.SystemType.UnwrapNullableType() == typeof(decimal))
+				// a decimal cast keeps the precision and scale it states and takes only a missing one from the value, so the value
+				// is read only then; the target is a decimal by its data type (a mapped type such as a struct) or by its CLR type
+				else if (value is SqlParameter param
+					&& (dataType.DataType == DataType.Decimal || dataType.SystemType.UnwrapNullableType() == typeof(decimal))
+					&& (dataType.Precision == null || dataType.Scale == null))
 				{
 					var paramValue = GetRenderValue(param);
 
 					if (paramValue.ProviderValue is decimal decValue)
-						dataType = CorrectDecimalFacets(dataType, decValue);
+						dataType = CorrectDecimalFacets(dataType, decValue, updateNullsOnly: true);
+					// the default FirebirdSqlExpressionConvertVisitor gives a cast to decimal over another expression
+					else if (dataType is { DataType: DataType.Decimal, Precision: null, Scale: null })
+						dataType = dataType.WithPrecisionScale(18, 10);
 				}
 
 				base.BuildTypedExpression(dataType, value);
