@@ -1824,9 +1824,8 @@ namespace Tests.Linq
 		}
 
 		// In-range lengths and nulls, where every provider must answer as the client does. Trailing blanks catch a length
-		// taken with a function that ignores them. Oracle, Sybase and Informix return NULL for an empty string, so their
-		// zero-length row is left out. Jet and ACE cannot type a function result over a NULL argument, so they leave out both null
-		// rows; LibRed refuses a NULL length ("length argument is null"), so it leaves out that one.
+		// taken with a function that ignores them. Left out: the zero length on Oracle, Sybase and Informix, which answer NULL;
+		// both null rows on Jet and ACE, which fail on them; the null length on LibRed, which refuses it.
 		[Test]
 		public void RightInRange([DataSources] string context)
 		{
@@ -1861,10 +1860,12 @@ namespace Tests.Linq
 			AssertQuery(predicate);
 		}
 
-		// Oracle and SQLite count a negative substr start from the right, so a length beyond the string length must be
-		// clamped to the first character rather than land inside the string.
+		// The providers without a plain RIGHT, and Informix. A negative substr start counts from the right on Oracle, SQLite and
+		// Informix, which returned a part of the string. Every other provider keeps its engine's own answer.
 		[Test]
-		public void RightLongerThanString([IncludeDataSources(true, TestProvName.AllOracle, TestProvName.AllSQLite)] string context)
+		public void RightLongerThanString([IncludeDataSources(true,
+			TestProvName.AllOracle, TestProvName.AllSQLite, TestProvName.AllInformix, TestProvName.AllPostgreSQL, ProviderName.SqlCe, TestProvName.AllYdb)]
+			string context)
 		{
 			var data = new[]
 			{
@@ -1914,7 +1915,87 @@ namespace Tests.Linq
 				.Select(p => Sql.Right(AppendMark(p.FirstName), 9))
 				.Single();
 
-			(zero, beyond).ShouldBe(("", "John!"));
+			zero.ShouldBe("");
+			beyond.ShouldBe("John!");
+		}
+
+		sealed class ShortTextConverter() : ValueConverter<string, string>(v => v.Length > 5 ? v.Substring(0, 5) : v, v => v, false);
+
+		sealed class RightTarget
+		{
+			[PrimaryKey                                                                     ] public int     Id   { get; set; }
+			[Column(Length = 20), ValueConverter(ConverterType = typeof(ShortTextConverter))] public string? Text { get; set; }
+		}
+
+		// The converter of the column beside the call must not change the string that is cut.
+		[Test]
+		public void RightComparedWithConverterColumn([DataSources] string context)
+		{
+			var data = new[]
+			{
+				new RightTarget { Id = 1, Text = "th" },
+				new RightTarget { Id = 2, Text = "n"  },
+			};
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			var text  = "John Smith";
+			var query = t.Where(r => r.Text == Sql.Right(text, 2));
+
+			AssertQuery(query);
+		}
+
+		[Test]
+		[ActiveIssue(6833, Configurations = [TestProvName.AllSqlServer, ProviderName.SqlCe, TestProvName.AllOracle, TestProvName.AllSapHana, TestProvName.AllSybase, TestProvName.AllFirebirdLess3], BaselinesMismatch = true)]
+		public void RightAssignedToConverterColumn([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable([new RightTarget { Id = 1, Text = "old" }]);
+
+			var text = "John Smith";
+
+			t
+				.Where(r => r.Id == 1)
+				.Set(r => r.Text, r => Sql.Right(text, 2))
+				.Update();
+
+			t
+				.Value(r => r.Id, 2)
+				.Value(r => r.Text, () => Sql.Right(text, 3))
+				.Insert();
+
+			t
+				.OrderBy(r => r.Id)
+				.Select(r => r.Text)
+				.ToList()
+				.ShouldBe(["th", "ith"]);
+		}
+
+		sealed class RightVarChar
+		{
+			[PrimaryKey                                      ] public int     Id   { get; set; }
+			[Column(DataType = DataType.VarChar, Length = 10)] public string? Text { get; set; }
+		}
+
+		// SQL Server only: a VarChar literal there loses the characters outside the database's code page.
+		[Test]
+		public void RightKeepsUnicodeLiteralBesideVarChar([IncludeDataSources(true, TestProvName.AllSqlServer)] string context)
+		{
+			var data = new[]
+			{
+				new RightVarChar { Id = 1, Text = "one" },
+				new RightVarChar { Id = 2, Text = "two" },
+			};
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			var query = t
+				.OrderBy(r => r.Id)
+				.Select(r => new { r.Id, Right = Sql.Right(r.Id == 1 ? "жщ" : r.Text, 1) });
+
+			AssertQuery(query);
 		}
 
 		// Sql.Stuff maps to AltStuff, which reaches Sql.Right; with constant arguments and the option on, the result is the

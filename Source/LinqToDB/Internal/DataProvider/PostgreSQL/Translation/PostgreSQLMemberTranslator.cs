@@ -432,7 +432,7 @@ namespace LinqToDB.Internal.DataProvider.PostgreSQL.Translation
 		{
 			public override ISqlExpression? TranslateRight(ITranslationContext translationContext, MethodCallExpression methodCall, TranslationFlags translationFlags, ISqlExpression value, ISqlExpression length)
 			{
-				return TranslateRightAsSubstring(translationContext, methodCall, clampStart: false);
+				return TranslateRightAsSubstring(translationContext, methodCall);
 			}
 
 			protected override Expression? TranslateStringJoin(ITranslationContext translationContext, MethodCallExpression methodCall, TranslationFlags translationFlags, bool nullValuesAsEmptyString, bool isNullableResult, bool withoutSeparator)

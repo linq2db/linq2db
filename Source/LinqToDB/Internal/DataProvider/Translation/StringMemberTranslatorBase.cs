@@ -352,14 +352,13 @@ namespace LinqToDB.Internal.DataProvider.Translation
 
 		Expression? TranslateSqlRight(ITranslationContext translationContext, MethodCallExpression methodCall, TranslationFlags translationFlags)
 		{
-			// No client-evaluation guard: Sql.Right's attributes preferred the server, so even a call over constants goes to SQL.
-			// An untranslatable argument returns null rather than an error, keeping the attributes' client fallback.
-			using var disposable = translationContext.UsingTypeFromExpression(methodCall.Arguments[0]);
+			// No client-evaluation guard: a call over constants goes to SQL too.
+			// An untranslatable argument returns null rather than an error, so that a projection can run the call on the client.
+			// A column compared with or set to the result describes the result, not the arguments: its converter and type stay out.
+			using var descriptorScope = translationContext.UsingColumnDescriptor(null);
 
 			if (!translationContext.TranslateToSqlExpression(methodCall.Arguments[0], out var translatedValue))
 				return null;
-
-			using var descriptorScope = translationContext.UsingColumnDescriptor(null);
 
 			if (!translationContext.TranslateToSqlExpression(methodCall.Arguments[1], out var translatedLength))
 				return null;
@@ -1054,26 +1053,17 @@ namespace LinqToDB.Internal.DataProvider.Translation
 		}
 
 		/// <summary>
-		/// Translates <c>Sql.Right(s, n)</c> as <c>Sql.Substring(s, s.Length - n + 1, n)</c>, for a provider without <c>RIGHT</c>.
-		/// With <paramref name="clampStart"/> the start is kept at 1 or above, for an engine that counts a non-positive start
-		/// from the end of the string.
+		/// Translates <c>Sql.Right(s, n)</c> as <c>Sql.Substring(s, s.Length - n + 1, n)</c>. Not for an engine that counts
+		/// a negative start from the end of the string: there a length beyond the string returns only its tail.
 		/// </summary>
-		protected static ISqlExpression? TranslateRightAsSubstring(ITranslationContext translationContext, MethodCallExpression methodCall, bool clampStart)
+		protected static ISqlExpression? TranslateRightAsSubstring(ITranslationContext translationContext, MethodCallExpression methodCall)
 		{
 			var str    = methodCall.Arguments[0];
 			var length = methodCall.Arguments[1];
 
-			Expression start = Expression.Add(
+			var start = Expression.Add(
 				Expression.Subtract(Expression.Convert(Expression.Property(str, nameof(string.Length)), typeof(int?)), length),
 				Expression.Constant(1, typeof(int?)));
-
-			if (clampStart)
-			{
-				start = Expression.Condition(
-					Expression.GreaterThan(start, Expression.Constant(0, typeof(int?))),
-					start,
-					Expression.Constant(1, typeof(int?)));
-			}
 
 			var substring = Expression.Call(MemberHelper.MethodOf(() => Sql.Substring(null, null, null)), str, start, length);
 
