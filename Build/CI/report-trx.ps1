@@ -45,17 +45,16 @@ if ($trx.Count -eq 0) {
 $rows = @()
 $failures = @()
 
-# --retry-failed-tests writes each attempt as its own .trx under Retries/<id>/<attempt>/, holding only
-# the tests it re-ran, next to the full run at the top of the results directory. Summing them all
-# counts a test that failed and then passed as a failure, so every retry leg went red while its own
-# test steps exited 0 - the three Oracle legs on GitHub run 33946658182.
+# --retry-failed-tests writes each attempt as its own .trx under Retries/<id>/<attempt>/: the first holds
+# the full run, the later ones only the tests they re-ran. The last attempt is then published at the top
+# of the results directory. Summing them all counts a test that failed and then passed as a failure.
 #
 # So group by file name, which is suite+TFM, and replay the attempts in order: a test's outcome is the
 # one from the last attempt that contains it. Attempt order is the numeric directory under Retries/,
-# with the top-level file first.
+# with the top-level file last.
 $attemptOrder = {
-    param($file)
-    if ($file.FullName -match '[/\\]Retries[/\\][^/\\]+[/\\](\d+)[/\\]') { [int] $Matches[1] } else { 0 }
+    # Sort-Object passes the item as $_, not as an argument.
+    if ($_.FullName -match '[/\\]Retries[/\\][^/\\]+[/\\](\d+)[/\\]') { [int] $Matches[1] } else { [int]::MaxValue }
 }
 
 foreach ($group in $trx | Group-Object Name) {
