@@ -2470,7 +2470,7 @@ namespace Tests.Linq
 			public Gender? Gender { get; set; }
 		}
 
-		// SQLite only: see EnumComparisonWithNullResultAsConditionalResult.
+		// SQLite only: providers without a boolean type write the comparison as CASE WHEN ... THEN 1 ELSE 0 END, which loses UNKNOWN.
 		[Test]
 		public void NullableEnumColumnComparisonAsConditionalResult(
 			[IncludeDataSources(true, TestProvName.AllSQLite)] string context,

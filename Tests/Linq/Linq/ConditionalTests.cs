@@ -708,6 +708,14 @@ namespace Tests.Linq
 
 			ids.ShouldBe([1, 2, 3, 4]);
 
+			var equalToFalse = db.Parent
+				.Where(p => p.ParentID <= 7 && (p.ParentID > 4 ? (p.ParentID % 2 == 0 ? 2 : (int?)null) == value : false) == false)
+				.Select(p => p.ParentID)
+				.OrderBy(id => id)
+				.ToArray();
+
+			equalToFalse.ShouldBe([1, 2, 3, 4]);
+
 			var onlyFalse = new[] { false };
 
 			var inList = db.Parent
