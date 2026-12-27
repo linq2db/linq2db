@@ -115,7 +115,7 @@ namespace LinqToDB
 		/// </summary>
 		public const string InformixDB2   = "Informix.DB2";
 		/// <summary>
-		/// Microsoft SQL Server default provider (SQL Server 2008).
+		/// Microsoft SQL Server default provider (server version is auto-detected).
 		/// Used as configuration name for SQL Server base mapping schema <see cref="SqlServerMappingSchema"/>.
 		/// </summary>
 		public const string SqlServer     = "SqlServer";
