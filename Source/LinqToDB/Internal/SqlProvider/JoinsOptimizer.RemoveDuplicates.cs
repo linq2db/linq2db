@@ -271,6 +271,13 @@ namespace LinqToDB.Internal.SqlProvider
 					return false;
 			}
 
+			// the merged join has to drop the rows without a match, as the inner join2 does
+			if (join1?.JoinType == JoinType.Left && join2.JoinType == JoinType.Inner)
+			{
+				join1.JoinType = JoinType.Inner;
+				join1.IsWeak   = false;
+			}
+
 			foreach (var item in foundPairs)
 			{
 				if (uniqueFields.Contains(item.RightField))
