@@ -367,7 +367,7 @@ namespace Tests.Linq
 			ErrorMessage = "cannot be read as a number",
 			Details = "no-issue: an alpha.2 -> alpha.3 regression, measured against both packages - comparing a text column against a numeric literal (=, IN, NOT IN) now coerces the text to a number and throws on any non-numeric value, where alpha.2 evaluated it and ACE accepts it. LibRed.Ado 11.0.0-alpha.3 to beta.1; re-check when a newer LibRed ships.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/2608")]
-		public void NotContainsOfCapturedListOverJoinedProjection([DataSources(TestProvName.AllSapHana)] string context)
+		public void NotContainsOfCapturedListOverJoinedProjection([DataSources] string context)
 		{
 			using var db = GetDataContext(context, o => o.OmitUnsupportedCompareNulls(context));
 

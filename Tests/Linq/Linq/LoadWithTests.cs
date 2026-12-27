@@ -1252,7 +1252,6 @@ namespace Tests.Linq
 				.ShouldBe(expected);
 		}
 
-		[ThrowsForProvider("DuckDB.NET.Data.DuckDBException", TestProvName.AllDuckDB, ErrorMessage = "Not implemented Error: Non-inner join on correlated columns not supported")]
 		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3, TestProvName.AllMySql57, TestProvName.AllSybase], ErrorMessage = ErrorHelper.Error_OUTER_Joins)]
 		[ActiveIssue(6224, Configurations = [TestProvName.AllSQLite], ErrorMessage = "no such column: c_1.ParentID")]
 		[ActiveIssue(6224, Configurations = [TestProvName.AllDB2, TestProvName.AllInformix], ErrorMessage = "An ON clause")]
