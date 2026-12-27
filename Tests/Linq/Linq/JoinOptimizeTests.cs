@@ -1840,7 +1840,7 @@ namespace Tests.Linq
 		// ACE starts this message with `JOIN`, Jet with `Join`
 		const string AccessSelfJoinWithRightJoin = "expression not supported";
 
-		const string AccessJoinOnTwoTables = "JOIN expression not supported";
+		const string AccessJoinOnTwoTables = "expression not supported";
 
 		// A conditional projection of an outer-joined source reads NULL for an outer row without a match. Lifting the
 		// projection out of the joined subquery evaluates it over the NULL-extended row instead, where `Value1 IS NULL`
