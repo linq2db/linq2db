@@ -3676,7 +3676,7 @@ namespace Tests.Linq
 
 		// A parent has up to six values here, and without an order any two of them may come back, so the rows of
 		// each parent are counted. A DISTINCT column that is not the key the rows are matched by needs a lateral join.
-		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess3, TestProvName.AllMySql57, TestProvName.AllSybase, TestProvName.AllSQLite, TestProvName.AllMariaDB, TestProvName.AllDB2, TestProvName.AllInformix, TestProvName.AllOracle11], ErrorMessage = ErrorHelper.Error_OUTER_Joins)]
+		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllNativeAccess, TestProvName.AllFirebirdLess4, TestProvName.AllMySql57, TestProvName.AllSybase, TestProvName.AllSQLite, TestProvName.AllMariaDB, TestProvName.AllDB2, TestProvName.AllInformix, TestProvName.AllOracle11, ProviderName.PostgreSQL92], ErrorMessage = ErrorHelper.Error_OUTER_Joins)]
 		[ThrowsRequiresCorrelatedSubquery]
 		[Test]
 		public void CorrelatedDistinctThenTakeLimitsRows([DataSources] string context)
