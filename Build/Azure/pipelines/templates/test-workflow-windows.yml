@@ -179,6 +179,7 @@ steps:
 
 - task: PowerShell@2
   inputs:
+    pwsh: true
     filePath: '$(System.DefaultWorkingDirectory)/scripts/$(psscript_global)'
     workingDirectory: '$(System.DefaultWorkingDirectory)/scripts'
   condition: and(variables.title, variables.psscript_global, succeeded())
