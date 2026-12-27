@@ -4341,29 +4341,43 @@ namespace LinqToDB.Internal.Linq.Builder
 				case SqlNullabilityExpression nullability:
 					return IsIntegralSql(nullability.SqlExpression, certainly, out width);
 
+				// A column of a subquery or a CTE has the type of its expression here, so it is typed by the first operand of
+				// a coalesce or a condition too, while the database types it as it types the expression.
+				case SqlColumn column:
+					return IsIntegralSql(column.Expression, certainly, out width);
+
+				case SqlCteTableField { CteField.Column: { } column }:
+					return IsIntegralSql(column.Expression, certainly, out width);
+
 				default:
 					return IsIntegerType(expression.SystemType, certainly, out width);
 			}
 
-			// The database computes a coalesce or a condition in the type of all of its operands: it is an integer only
-			// when every operand is one (a whole literal beside a real column does not make it one), as wide as the
-			// widest.
+			// The database computes a coalesce or a condition in the type of all of its operands but a NULL: it is an
+			// integer only when every other operand is one (a whole literal beside a real column does not make it one), as
+			// wide as the widest.
 			static bool IsIntegralOperands(ISqlExpression[] operands, bool certainly, out int width)
 			{
 				width = 0;
 
+				var hasInteger = false;
+
 				foreach (var operand in operands)
 				{
+					if (operand is SqlValue { Value: null })
+						continue;
+
 					if (!IsIntegralSql(operand, certainly, out var operandWidth))
 					{
 						width = 0;
 						return false;
 					}
 
-					width = Math.Max(width, operandWidth);
+					hasInteger = true;
+					width      = Math.Max(width, operandWidth);
 				}
 
-				return true;
+				return hasInteger;
 			}
 
 			static bool IsIntegralValue(object value, out int width)
@@ -4447,6 +4461,8 @@ namespace LinqToDB.Internal.Linq.Builder
 					width = 0;
 					return true;
 
+				// Computed in the non-integer type it is written in, a sum, a difference, a product or a negation can be
+				// larger than the integers it is made of, so no integer narrower than 16 bytes is known to hold it.
 				case BinaryExpression
 				{
 					NodeType: ExpressionType.Add
@@ -4454,17 +4470,31 @@ namespace LinqToDB.Internal.Linq.Builder
 						or ExpressionType.Subtract
 						or ExpressionType.SubtractChecked
 						or ExpressionType.Multiply
-						or ExpressionType.MultiplyChecked
-						or ExpressionType.Modulo
-						or ExpressionType.Coalesce,
-				} binary:
+						or ExpressionType.MultiplyChecked,
+				} calculation:
+				{
+					if (!IsIntegerOperands(calculation.Left, calculation.Right, out width))
+						return false;
+
+					width = 16;
+					return true;
+				}
+
+				case UnaryExpression { NodeType: ExpressionType.Negate or ExpressionType.NegateChecked } negation:
+				{
+					if (!IsIntegerOperand(negation.Operand, out width))
+						return false;
+
+					width = 16;
+					return true;
+				}
+
+				// A remainder is no larger than its operands, and a coalesce or a condition is one of them.
+				case BinaryExpression { NodeType: ExpressionType.Modulo or ExpressionType.Coalesce } binary:
 					return IsIntegerOperands(binary.Left, binary.Right, out width);
 
 				case ConditionalExpression conditional:
 					return IsIntegerOperands(conditional.IfTrue, conditional.IfFalse, out width);
-
-				case UnaryExpression { NodeType: ExpressionType.Negate or ExpressionType.NegateChecked } unary:
-					return IsIntegerOperand(unary.Operand, out width);
 			}
 
 			width = 0;

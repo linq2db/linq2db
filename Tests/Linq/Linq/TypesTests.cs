@@ -1787,6 +1787,58 @@ namespace Tests.Linq
 			result.ShouldBe(1.0 / 3, 1e-3);
 		}
 
+		// As DivisionOfConditionOfWholeLiteralsByIntegerKeepsFraction, with a NULL in either branch: the database does not take
+		// the type of the condition from the NULL, so it is still an integer.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void DivisionOfConditionOfWholeLiteralAndNullByIntegerKeepsFraction([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(LargeOperandTable.Data);
+
+			var result = tb
+				.Where(x => x.Id == 1)
+				.Select(x => new
+				{
+					NullElse = (x.Id == 1 ? 1.0 : (double?)null) / x.Value,
+					NullThen = (x.Id != 1 ? (double?)null : 1.0) / x.Value,
+				})
+				.Single();
+
+			using (Assert.EnterMultipleScope())
+			{
+				result.NullElse!.Value.ShouldBe(1.0 / 3, 1e-3);
+				result.NullThen!.Value.ShouldBe(1.0 / 3, 1e-3);
+			}
+		}
+
+		// As DivisionOfConditionOfWholeLiteralsByIntegerKeepsFraction, through a column of a subquery and of a CTE: the column
+		// is the integer the database computes for the condition.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void DivisionOfColumnOverConditionOfWholeLiteralsByIntegerKeepsFraction([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(LargeOperandTable.Data);
+
+			var subquery = tb.Select(x => new { x.Id, D = x.Id == 1 ? 1.0 : 2.0, x.Value });
+
+			using (Assert.EnterMultipleScope())
+			{
+				subquery
+					.Distinct()
+					.Where(y => y.Id == 1)
+					.Select(y => y.D / y.Value)
+					.Single()
+					.ShouldBe(1.0 / 3, 1e-3);
+
+				subquery
+					.AsCte()
+					.Where(y => y.Id == 1)
+					.Select(y => y.D / y.Value)
+					.Single()
+					.ShouldBe(1.0 / 3, 1e-3);
+			}
+		}
+
 		// A whole literal beside a floating operand does not make a coalesce or a condition an integer: the database types it
 		// from all of its operands, real here. PostgreSQL computes real * integer in double precision but real * real in real,
 		// so there a cast of the integer to real would make the sum add up in real and lose the last 2 of 16777218.
@@ -1804,6 +1856,38 @@ namespace Tests.Linq
 
 				tb
 					.Sum(x => (x.Id > 0 ? x.Single!.Value : 0f) * x.Value)
+					.ShouldBe(16_777_218f);
+			}
+		}
+
+		// As SumOfCoalesceOfFloatTimesIntegerKeepsPrecision, through a column of a subquery, a CTE and a join over a coalesce
+		// of an integer and a real column: the column is typed by the integer, while its value is real.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void SumOfColumnOverCoalesceOfFloatTimesIntegerKeepsPrecision([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(FloatCoalesceTable.Data);
+
+			var subquery = tb.Select(x => new { x.Id, D = x.Nullable ?? x.Single, x.Value });
+
+			using (Assert.EnterMultipleScope())
+			{
+				subquery
+					.Distinct()
+					.Sum(y => y.D * y.Value)
+					.ShouldBe(16_777_218f);
+
+				subquery
+					.AsCte()
+					.Sum(y => y.D * y.Value)
+					.ShouldBe(16_777_218f);
+
+				(
+					from x in tb
+					join y in subquery.Distinct() on x.Id equals y.Id
+					select y.D * y.Value
+				)
+					.Sum()
 					.ShouldBe(16_777_218f);
 			}
 		}
@@ -1845,6 +1929,44 @@ namespace Tests.Linq
 				result.Sum.ShouldBe(2m);
 				result.Coalesce.ShouldBe(1m);
 			}
+		}
+
+		// A sum or a product computed in decimal can be larger than the integers it is made of, so the remainder over it is
+		// as wide as its divisor. Elsewhere the coalesce is typed by its integer column, and the calculation overflows it.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void RemainderOfDecimalCalculationOverIntegerKeepsItsValue([IncludeDataSources(true, TestProvName.AllClickHouse, TestProvName.AllMySql, TestProvName.AllOracle, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(LargeRemainderTable.Data);
+
+			var result = tb
+				.Select(x => new
+				{
+					Product = ((x.Nullable ?? 0m) * 1000m) % 1_000_000_000_000_000m,
+					Sum     = ((x.Nullable ?? 0m) + 500_000_000m) % 10_000_000_000m,
+				})
+				.Single();
+
+			using (Assert.EnterMultipleScope())
+			{
+				result.Product.ShouldBe(2_000_000_001_000m);
+				result.Sum.ShouldBe(2_500_000_001m);
+			}
+		}
+
+		// ClickHouse computes a remainder typed as an integer over Int128 and casts its decimal operands to it, a decimal
+		// literal beside an integer column included: an Int128 beside a Decimal overflows the Decimal.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void RemainderOfCoalesceWithLargeDecimalLiteralKeepsItsValue([IncludeDataSources(true, TestProvName.AllClickHouse)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(CoalesceOperandTable.Data);
+
+			var result = tb
+				.Select(x => (x.Nullable ?? 7_000_000_001m) % 4m)
+				.Single();
+
+			result.ShouldBe(1m);
 		}
 
 		// Access through Microsoft's drivers rejects the BigInt column of WideningOperandTable in CREATE TABLE, and LibRed cannot
@@ -1940,6 +2062,22 @@ namespace Tests.Linq
 				new FloatOperandTable() { Id = 1, Value = 16_777_216, Single = 1f },
 				new FloatOperandTable() { Id = 2, Value = 1,          Single = 1f },
 				new FloatOperandTable() { Id = 3, Value = 1,          Single = 1f },
+			];
+		}
+
+		[Table]
+		sealed class FloatCoalesceTable
+		{
+			[PrimaryKey] public int   Id       { get; set; }
+			[Column]     public int   Value    { get; set; }
+			[Column]     public int?  Nullable { get; set; }
+			[Column]     public float Single   { get; set; }
+
+			public static readonly FloatCoalesceTable[] Data =
+			[
+				new FloatCoalesceTable() { Id = 1, Value = 16_777_216, Single = 1f },
+				new FloatCoalesceTable() { Id = 2, Value = 1,          Single = 1f },
+				new FloatCoalesceTable() { Id = 3, Value = 1,          Single = 1f },
 			];
 		}
 

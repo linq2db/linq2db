@@ -256,11 +256,13 @@ namespace LinqToDB.Internal.DataProvider.ClickHouse
 		}
 
 		// A coalesce or a condition is typed by its first operand, while its value can come from a decimal one, and so is a
-		// subquery column over one. By the time a remainder is converted here, a coalesce is a Coalesce function.
+		// subquery column over one. By the time a remainder is converted here, a coalesce is a Coalesce function. A decimal
+		// literal is written as a Decimal whatever type it takes from an integer beside it.
 		bool IsDecimalOperand(ISqlExpression expression)
 		{
 			return expression switch
 			{
+				SqlValue { Value: decimal }               => true,
 				SqlColumn column                          => IsDecimalOperand(column.Expression),
 				SqlCoalesceExpression coalesce            => IsAnyDecimalOperand(coalesce.Expressions),
 				SqlFunction { Name: "Coalesce" } function => IsAnyDecimalOperand(function.Parameters),
