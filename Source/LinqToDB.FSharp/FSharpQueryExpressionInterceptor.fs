@@ -133,6 +133,15 @@ type private FSharpRewriteVisitor(mappingSchema: MappingSchema) =
     // standard-node tree, so leaving extension nodes untouched is safe.
     override _.VisitExtension(node: Expression) : Expression = node
 
+    // `row.Name.Last`: members read from a parameter
+    member private this.IsMemberPath (e: Expression) : bool =
+        match e with
+        | :? MemberExpression as me ->
+            match me.Expression with
+            | null  -> false
+            | owner -> (owner :? ParameterExpression) || this.IsMemberPath owner
+        | _ -> false
+
     override this.VisitBlock(node: BlockExpression) =
         // block items must be: N assignments to block variables + a result expression
         if node.Variables.Count > 0
@@ -153,9 +162,10 @@ type private FSharpRewriteVisitor(mappingSchema: MappingSchema) =
                     let value    = assign.Right
                     // embed only one of the block's own variables, whose value does not reference itself,
                     // used at most once in the result (count = 0 accepted: F# can emit unused variables).
+                    // A member path can be repeated: F# reads the nested record of a copy through one variable.
                     if not (node.Variables.Contains variable)
                        || value.GetCount(variable, (fun v n -> obj.ReferenceEquals(n, v))) <> 0
-                       || result.GetCount(variable, (fun v n -> obj.ReferenceEquals(n, v))) > 1 then
+                       || (result.GetCount(variable, (fun v n -> obj.ReferenceEquals(n, v))) > 1 && not (this.IsMemberPath value)) then
                         simplified <- false
                     else
                         result <- result.Replace(variable, value)

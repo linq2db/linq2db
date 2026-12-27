@@ -17,6 +17,7 @@
 		<Compile Include="WhereTest.fs" />
 		<Compile Include="SelectTest.fs" />
 		<Compile Include="InsertTest.fs" />
+		<Compile Include="NestedRecordTest.fs" />
 		<Compile Include="MappingSchema.fs" />
 		<Compile Include="JoinTest.fs" />
 		<Compile Include="RecordSetterTest.fs" />

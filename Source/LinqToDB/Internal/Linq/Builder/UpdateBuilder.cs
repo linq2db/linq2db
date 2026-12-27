@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
@@ -10,6 +11,7 @@ using LinqToDB.Expressions;
 using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Expressions;
 using LinqToDB.Internal.Extensions;
+using LinqToDB.Internal.Interceptors;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Linq;
 using LinqToDB.Mapping;
@@ -605,20 +607,82 @@ namespace LinqToDB.Internal.Linq.Builder
 				if (correctedValue is not SqlGenericConstructorExpression valueGeneric)
 					throw SqlErrorExpression.CreateException(valueExpression, null);
 
-				var pairs =
-					from f in fieldGeneric.Assignments
-					join v in valueGeneric.Assignments on f.MemberInfo equals v.MemberInfo
-					select (f, v);
+				fieldGeneric = MapParameters(builder, fieldGeneric);
+				valueGeneric = MapParameters(builder, valueGeneric);
 
-				foreach (var (f, v) in pairs)
+				EnsureNoArgumentIsLost(fieldGeneric, valueGeneric, valueExpression);
+
+				var values = GetMembers(valueGeneric).ToList();
+
+				foreach (var (member, field) in GetMembers(fieldGeneric))
 				{
-					ParseSet(builder, buildContext, f.Expression, v.Expression, envelopes, false);
+					var index = values.FindIndex(v => v.Member.EqualsTo(member));
+
+					if (index >= 0)
+						ParseSet(builder, buildContext, field, values[index].Value, envelopes, false);
 				}
 			}
 			else
 			{
 				envelopes.Add(new SetExpressionEnvelope(correctedField.UnwrapConvert(), valueExpression, forceParameters));
 			}
+		}
+
+		/// <summary>
+		/// Parameters are matched to members by name ignoring case, but the fields of an F# record can differ in case only.
+		/// </summary>
+		static SqlGenericConstructorExpression MapParameters(ExpressionBuilder builder, SqlGenericConstructorExpression generic)
+		{
+			// without parameters it is a copy of a whole value, which the interceptor would rebuild as a constructor call
+			return generic.Parameters.Count > 0 && builder.DataContext is IInterceptable<IEntityBindingInterceptor> { Interceptor: { } interceptor }
+				? interceptor.ConvertConstructorExpression(generic)
+				: generic;
+		}
+
+		/// <summary>
+		/// The members a constructor sets. An initializer runs after the constructor, so it wins over the argument for the same member.
+		/// </summary>
+		static IEnumerable<(MemberInfo Member, Expression Value)> GetMembers(SqlGenericConstructorExpression generic)
+		{
+			foreach (var assignment in generic.Assignments)
+				yield return (assignment.MemberInfo, assignment.Expression);
+
+			foreach (var parameter in generic.Parameters)
+			{
+				if (parameter.MemberInfo != null && generic.Assignments.All(a => !a.MemberInfo.EqualsTo(parameter.MemberInfo)))
+					yield return (parameter.MemberInfo, parameter.Expression);
+			}
+		}
+
+		/// <summary>
+		/// Refuses a value of which an argument would be lost: when some column is left without a value, an argument
+		/// that belongs to none of the columns may be the one meant for it. The arguments of a method are no column values.
+		/// </summary>
+		static void EnsureNoArgumentIsLost(SqlGenericConstructorExpression fieldGeneric, SqlGenericConstructorExpression valueGeneric, Expression valueExpression)
+		{
+			if (valueGeneric.Parameters.Count == 0)
+				return;
+
+			// both sides of an output projection are the same expression, and the method runs when the row is read
+			if (valueGeneric.ConstructType == SqlGenericConstructorExpression.CreateType.MethodCall && fieldGeneric.ConstructType != SqlGenericConstructorExpression.CreateType.MethodCall)
+				throw SqlErrorExpression.CreateException(valueExpression, ErrorHelper.Error_SetterValueFromMethod);
+
+			// in an output projection a parameter without a member would get no column to read
+			var lost = fieldGeneric.Parameters.FirstOrDefault(p => p.MemberInfo == null);
+
+			if (lost == null)
+			{
+				var fields = GetMembers(fieldGeneric).Select(f => f.Member).ToList();
+				var values = GetMembers(valueGeneric).Select(v => v.Member).ToList();
+
+				if (fields.TrueForAll(f => values.Exists(v => v.EqualsTo(f))))
+					return;
+
+				lost = valueGeneric.Parameters.FirstOrDefault(p => p.MemberInfo == null || !fields.Exists(f => f.EqualsTo(p.MemberInfo)));
+			}
+
+			if (lost != null)
+				throw SqlErrorExpression.CreateException(valueExpression, string.Format(CultureInfo.InvariantCulture, ErrorHelper.Error_SetterArgumentWithoutColumn, lost.ParameterInfo.Name, valueGeneric.ObjectType.Name));
 		}
 
 		internal static void ParseSet(
@@ -670,21 +734,11 @@ namespace LinqToDB.Internal.Linq.Builder
 			{
 				case SqlGenericConstructorExpression generic:
 				{
-					foreach (var assignment in generic.Assignments)
+					foreach (var (member, value) in GetMembers(generic))
 					{
-						var memberAccess = Expression.MakeMemberAccess(EnsureDeclaringType(targetRef, assignment.MemberInfo), assignment.MemberInfo);
+						var memberAccess = Expression.MakeMemberAccess(EnsureDeclaringType(targetRef, member), member);
 
-						ParseSet(builder, sourceRef.BuildContext, memberAccess, assignment.Expression, envelopes, false);
-					}
-
-					foreach (var parameter in generic.Parameters)
-					{
-						if (parameter.MemberInfo != null)
-						{
-							var memberAccess = Expression.MakeMemberAccess(EnsureDeclaringType(targetRef, parameter.MemberInfo), parameter.MemberInfo);
-
-							ParseSet(builder, sourceRef.BuildContext, memberAccess, parameter.Expression, envelopes, false);
-						}
+						ParseSet(builder, sourceRef.BuildContext, memberAccess, value, envelopes, false);
 					}
 
 					break;
