@@ -64,7 +64,12 @@ namespace Tests
 	public static class TestRunBuilderHook
 	{
 		/// <summary>Adds linq2db's command-line option provider to the test application builder.</summary>
-		public static void AddExtensions(ITestApplicationBuilder builder, string[] arguments) =>
+		public static void AddExtensions(ITestApplicationBuilder builder, string[] arguments)
+		{
+			// Read now: a relative path is resolved against the current directory, which TestBase changes later.
+			_ = TestCommandLine.ResultsDirectory;
+
 			builder.CommandLine.AddProvider(static () => new TestRunCommandLineProvider());
+		}
 	}
 }

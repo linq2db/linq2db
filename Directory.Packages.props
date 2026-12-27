@@ -214,6 +214,8 @@
 		<PackageVersion Include="Microsoft.Testing.Extensions.TrxReport"                Version="$(MicrosoftTestingVersion)"   />
 		<PackageVersion Include="Microsoft.Testing.Extensions.HangDump"                 Version="$(MicrosoftTestingVersion)"   />
 		<PackageVersion Include="Microsoft.Testing.Extensions.Retry"                    Version="$(MicrosoftTestingVersion)"   />
+		<!--The version Microsoft.Testing.Extensions.HangDump depends on: update it together with MicrosoftTestingVersion.-->
+		<PackageVersion Include="Microsoft.Diagnostics.NETCore.Client"                  Version="0.2.607501"                   />
 		<PackageVersion Include="NUnit"                                                 Version="5.0.0"                        />
 		<PackageVersion Include="NUnit.Analyzers"                                       Version="4.15.0"                       />
 		<PackageVersion Include="NUnit3TestAdapter"                                     Version="6.3.1"                        />

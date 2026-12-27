@@ -604,6 +604,17 @@ jobs:
           ./scripts/report-trx.ps1 -ResultsDirectory TestResults -Title "Lin $Env:TITLE"
           exit $LASTEXITCODE
 
+      # Dumps of a hung test process: from --hangdump, and from HungRequestDumpHandler for a remote call without
+      # an answer.
+      - name: Upload process dumps
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dumps_lin_${{ matrix.name }}_${{ github.run_attempt }}
+          path: TestResults/**/*.dmp
+          if-no-files-found: ignore
+          retention-days: 30
+
       # Default success() gating, matching Azure: a failed leg pushes nothing, because the report
       # step above has already failed the job by then. The first leg to get here creates the branch
       # and opens the PR; the rest rebase onto it.
@@ -821,6 +832,17 @@ jobs:
         run: |
           ./scripts/report-trx.ps1 -ResultsDirectory TestResults -Title "Win $Env:TITLE"
           exit $LASTEXITCODE
+
+      # Dumps of a hung test process: from --hangdump, and from HungRequestDumpHandler for a remote call without
+      # an answer.
+      - name: Upload process dumps
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dumps_win_${{ matrix.name }}_${{ github.run_attempt }}
+          path: TestResults/**/*.dmp
+          if-no-files-found: ignore
+          retention-days: 30
 
       - name: Commit test baselines
         if: inputs.baselines_branch != ''

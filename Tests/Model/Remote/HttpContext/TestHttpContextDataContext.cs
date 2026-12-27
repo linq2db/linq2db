@@ -9,14 +9,8 @@ namespace Tests.Model.Remote.HttpContext
 {
 	public class TestHttpContextDataContext : HttpClientDataContext, ITestDataContext
 	{
-		// One HttpClient for every test context in the process, so requests reuse pooled
-		// connections instead of each context opening its own and leaving it in TIME_WAIT on
-		// dispose. It has no BaseAddress because test hosts listen on different ports: each
-		// context sends absolute request URIs to its own host.
-		static readonly HttpClient _httpClient = new();
-
-		public TestHttpContextDataContext(Uri baseAddress, Func<DataOptions, DataOptions>? optionBuilder = null)
-			: base(_httpClient, new Uri(baseAddress, "remote/linq2db").AbsoluteUri, optionBuilder)
+		public TestHttpContextDataContext(Uri baseAddress, HttpClient httpClient, Func<DataOptions, DataOptions>? optionBuilder = null)
+			: base(httpClient, new Uri(baseAddress, "remote/linq2db").AbsoluteUri, optionBuilder)
 		{
 		}
 

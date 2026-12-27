@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 
 namespace Tests
 {
@@ -22,6 +23,9 @@ namespace Tests
 		/// <summary>Name of the <c>--test-progress</c> option (without the leading dashes).</summary>
 		public const string TestProgressOption = "test-progress";
 
+		// declared by Microsoft.Testing.Platform itself
+		const string ResultsDirectoryOption = "results-directory";
+
 		/// <summary>
 		/// Provider configuration names passed via one or more <c>--provider</c> options (each value may be
 		/// space- or comma-separated). Empty when the option was not supplied.
@@ -33,6 +37,12 @@ namespace Tests
 		/// string when it is present without a value, otherwise the supplied directory or <c>.json</c> path.
 		/// </summary>
 		public static string? TestProgress { get; }
+
+		/// <summary>
+		/// Full path of the folder the runner's own <c>--results-directory</c> option names, or
+		/// <see langword="null"/> when the option was not supplied.
+		/// </summary>
+		public static string? ResultsDirectory { get; }
 
 		static TestCommandLine()
 		{
@@ -50,6 +60,10 @@ namespace Tests
 
 			Providers    = GetValues(args, ProviderOption);
 			TestProgress = GetSingle(args, TestProgressOption);
+
+			var resultsDirectory = GetSingle(args, ResultsDirectoryOption);
+
+			ResultsDirectory = string.IsNullOrEmpty(resultsDirectory) ? null : Path.GetFullPath(resultsDirectory);
 		}
 
 		// All values for the option, split on ','. Accepts both the spaced form ("--<option> a b,c", values
