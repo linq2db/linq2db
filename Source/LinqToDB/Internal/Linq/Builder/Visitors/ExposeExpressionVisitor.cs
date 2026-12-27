@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Diagnostics.CodeAnalysis;
@@ -33,6 +34,7 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 		bool                              _optimizeConditions;
 		bool                              _compactBinary;
 		bool                              _isSingleConvert;
+		bool                              _isCacheKey;
 		List<int>?                        _materializedArgumentSlots;
 
 		// Where a pivot terminal may stand: its cells need an object to land in, so it must be a member value, a
@@ -58,7 +60,8 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 			Expression                                  expression,
 			bool                                        optimizeConditions,
 			bool                                        compactBinary,
-			bool                                        isSingleConvert)
+			bool                                        isSingleConvert,
+			bool                                        isCacheKey)
 		{
 			_dataContext         = dataContext;
 			_optimizationContext = optimizationContext;
@@ -66,6 +69,7 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 			_optimizeConditions  = optimizeConditions;
 			_compactBinary       = compactBinary;
 			_isSingleConvert     = isSingleConvert;
+			_isCacheKey          = isCacheKey;
 			_memberConverter     = ((IInfrastructure<IServiceProvider>)dataContext).Instance.GetRequiredService<IMemberConverter>();
 			_convertContext      = new ConvertContext(dataContext.Options);
 
@@ -81,6 +85,7 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 			_optimizeConditions  = default;
 			_compactBinary       = false;
 			_isSingleConvert     = false;
+			_isCacheKey          = false;
 
 			_materializedArgumentSlots = null;
 			_parameterValues           = null;
@@ -739,6 +744,18 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 			throw new InvalidOperationException();
 		}
 
+		// SQL cannot choose between two queries, so a test that only reads a data context has to do it on the client.
+		bool IsQueryChoice(ConditionalExpression node, Expression visitedTest)
+		{
+			return typeof(IEnumerable).IsAssignableFrom(node.Type)
+				&& !MappingSchema.IsScalarType(node.Type)
+				&& !IsCompilable(visitedTest)
+				&& _optimizationContext.CanBeEvaluatedOnClient(visitedTest)
+				&& (HasQuery(node.IfTrue) || HasQuery(node.IfFalse));
+
+			static bool HasQuery(Expression branch) => branch.Find(static e => typeof(IQueryable).IsAssignableFrom(e.Type)) != null;
+		}
+
 		protected override Expression VisitConditional(ConditionalExpression node)
 		{
 			if (_optimizeConditions)
@@ -747,11 +764,22 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 				// to a literal bool. This preserves C# ?: short-circuit semantics through expose:
 				// the un-taken branch never gets visited, so closure-only subexpressions like
 				// `null!.Length > 50` (which would NRE under eager evaluation) are skipped.
-				var test = Visit(node.Test);
+				var test       = Visit(node.Test);
+				var clientTest = test;
 
-				if (IsCompilable(test))
+				if (IsQueryChoice(node, test))
 				{
-					if (EvaluateExpression(test) is bool testValue)
+					// Only the query-cache key may hold the choice: made later, it would be reused for another value. A filter
+					// keeps the conditional as a client value instead, read on each run.
+					if (_isCacheKey)
+						clientTest = node.Test; // as written: the visited one has a data context without values
+					else if (IsCompilable(node))
+						return node.Update(test, node.IfTrue, node.IfFalse);
+				}
+
+				if (IsCompilable(clientTest))
+				{
+					if (EvaluateExpression(clientTest) is bool testValue)
 					{
 						var branch = testValue ? node.IfTrue : node.IfFalse;
 
@@ -1128,7 +1156,8 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 		}
 
 		// The compiler never emits IndexExpression, so it is rewritten into the compiler's shape for the same source
-		// (ArrayIndex, Array.Get or the indexer getter call). It survives only as an Assign target (VisitBinary) or without a getter.
+		// (ArrayIndex, Array.Get or the indexer getter call). It survives only as an Assign target (VisitBinary), without a getter,
+		// or in a choice between queries that expose leaves unvisited.
 		protected override Expression VisitIndex(IndexExpression node)
 		{
 			if (node.Indexer == null)
