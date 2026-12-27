@@ -1504,7 +1504,7 @@ namespace Tests.Linq
 		/// to widen to, so it widens to <c>datetime</c>; every value here is one a <c>datetime</c> stores exactly.
 		/// </remarks>
 		[Test]
-		public void AComputedShiftOfASmallDateTimeKeepsItsSeconds([IncludeDataSources(true, TestProvName.AllSqlServer)] string context)
+		public void AComputedShiftOfASmallDateTimeKeepsItsSeconds([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllSybase)] string context)
 		{
 			var on      = new DateTime(2020, 1, 1, 3, 0, 0);
 			var started = new DateTime(2026, 1, 1, 10, 0, 0);

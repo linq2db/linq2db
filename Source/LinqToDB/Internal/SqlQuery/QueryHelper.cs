@@ -526,6 +526,28 @@ namespace LinqToDB.Internal.SqlQuery
 					return found;
 				}
 
+				// A shifted date is read and compared through its column's converter. Without one the column only lends
+				// its type to a value written beside the sum, and not a type the sum outgrows: a date or a datetime
+				// plus a duration has a time of day or a fraction the column cannot hold.
+				case SqlTemporalArithmeticExpression shift:
+				{
+					var found = GetColumnDescriptor(shift.Temporal, alreadyVisitedElements, forTyping);
+					if (found == null)
+						return null;
+
+					var columnType = found.GetDbDataType(true);
+
+					if (columnType.SystemType.ToUnderlying() != shift.SystemType?.ToUnderlying())
+						return null;
+
+					if (found.ValueConverter != null)
+						return found;
+
+					return forTyping && !IsCoarserDateTime(columnType, found.MappingSchema.GetDbDataType(columnType.SystemType))
+						? found
+						: null;
+				}
+
 				case SqlNullabilityExpression nullability:
 					return GetColumnDescriptor(nullability.SqlExpression, alreadyVisitedElements, forTyping);
 

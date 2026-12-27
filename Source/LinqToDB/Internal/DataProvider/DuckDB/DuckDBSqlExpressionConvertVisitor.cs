@@ -110,11 +110,12 @@ namespace LinqToDB.Internal.DataProvider.DuckDB
 			var type         = Factory.GetDbDataType(element.Temporal);
 
 			// The date is cast rather than passed through: a parameter reaches DuckDB as an untyped literal, and
-			// it will not choose between the overloads of + for a string and an interval. A DateTimeOffset keeps its
-			// own type: cast to a TIMESTAMP it is converted to the session's time zone.
+			// it will not choose between the overloads of + for a string and an interval. A value stored with a time
+			// zone keeps its own type: cast to a TIMESTAMP it is converted to the session's time zone.
+			var isZoned  = type.SystemType.UnwrapNullableType() == typeof(DateTimeOffset) || type.DataType == DataType.DateTimeOffset;
 			var temporal = Factory.Cast(
 				element.Temporal,
-				type.SystemType.UnwrapNullableType() == typeof(DateTimeOffset) ? type.WithDataType(DataType.DateTimeOffset) : type.WithDataType(DataType.DateTime2),
+				isZoned ? type.WithDataType(DataType.DateTimeOffset) : type.WithDataType(DataType.DateTime2),
 				true);
 
 			return element.IsSubtract

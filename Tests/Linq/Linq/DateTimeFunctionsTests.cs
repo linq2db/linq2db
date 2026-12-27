@@ -3316,8 +3316,9 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		// What a converter stores is not for the server to add to, so only a projection, which adds on the client,
-		// takes the shift. A comparison reports itself, not the shift inside it.
+		// The converter stores a date, so the server adds to it, and the value compared with the sum goes through the
+		// same converter.
+		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllDB2, TestProvName.AllSapHana, TestProvName.AllNativeAccess], ErrorMessage = "could not be converted to SQL")]
 		public void ConvertedDateTimeAddTimeSpanInFilter([DataSources] string context)
 		{
 			var value   = CoarseValue;
@@ -3325,18 +3326,25 @@ namespace Tests.Linq
 			var shifted = value + ts;
 
 			using var db = GetDataContext(context);
-			using var t  = db.CreateLocalTable(new[] { new CoarseConvertedRow { Id = 1, Value = value, Day = CoarseConvertedDay } });
+			using var t  = db.CreateLocalTable(new[]
+			{
+				new CoarseConvertedRow { Id = 1, Value = value,            Day = CoarseConvertedDay },
+				new CoarseConvertedRow { Id = 2, Value = value.AddDays(3), Day = CoarseConvertedDay },
+			});
 
-			Assert.That(
-				() => t.Count(r => r.Value + ts == shifted),
-				Throws.TypeOf<LinqToDBException>().With.Message.Contains("could not be converted to SQL"));
+			t
+				.Count(r => r.Value + ts == shifted)
+				.ShouldBe(1);
 
-			Assert.That(
-				() => t
-					.OrderBy(r => r.Value + ts)
-					.Select(r => r.Id)
-					.ToArray(),
-				Throws.TypeOf<LinqToDBException>().With.Message.Contains(ErrorHelper.Error_Interval_ShiftConverted));
+			t
+				.Count(r => r.Value + (TimeSpan?)ts == shifted)
+				.ShouldBe(1);
+
+			t
+				.OrderByDescending(r => r.Value + ts)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([2, 1]);
 		}
 
 		[Test]

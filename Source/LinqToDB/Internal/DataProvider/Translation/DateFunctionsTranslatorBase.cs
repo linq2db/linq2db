@@ -620,13 +620,33 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			// Parameters are taken here, unlike most translations: shifting a fixed date by a computed interval is
 			// the ordinary case, and skipping it would hand the expression back to the generic binary handling -
 			// which is what produced a raw plus between a date and a tick count.
-			var temporal = TranslateNoRequiredExpression(translationContext, binaryExpression.Left, translationFlags, skipIfParameter: false);
+			//
+			// Over a nullable duration the date is lifted, which is no conversion in SQL: the date is translated without
+			// it, so that the lifted sum is taken here as the plain one is, before its operands are translated apart.
+			var date = binaryExpression.Left is UnaryExpression { NodeType: ExpressionType.Convert } lift && lift.Type.ToUnderlying() == lift.Operand.Type
+				? lift.Operand
+				: binaryExpression.Left;
+
+			var temporal = TranslateNoRequiredExpression(translationContext, date, translationFlags, skipIfParameter: false);
 			if (temporal == null)
 				return null;
 
-			// What a value converter stores is its own business - text, a number, another time - so the server cannot
-			// add to it. A projection reads the column through the converter and adds on the client.
-			if (QueryHelper.GetColumnDescriptor(temporal.Sql)?.ValueConverter != null)
+			// A converter that stores text or a number leaves the server nothing to add to. A projection reads the
+			// column through the converter and adds on the client. One that stores a date is shifted as any other
+			// column, and the sum is read and compared through the converter.
+			var isStoredAsOther = QueryHelper.GetColumnDescriptor(temporal.Sql)?.ValueConverter is { } converter
+				&& converter.ToProviderExpression.Body.Type.ToUnderlying() != binaryExpression.Left.Type.ToUnderlying();
+
+			// Where the server does not add, Sql.ToSql has no sum to write the duration into. The client holds it, and
+			// sent on its own it would come back as the provider returns a time, which need not be what was sent.
+			if ((isStoredAsOther || !CanShiftByInterval(translationContext, binaryExpression.Left.Type))
+				&& !translationContext.CanBeEvaluatedOnClient(binaryExpression.Left)
+				&& WithClientDuration(translationContext, binaryExpression) is { } withClientDuration)
+			{
+				return withClientDuration;
+			}
+
+			if (isStoredAsOther)
 			{
 				return translationFlags.HasFlag(TranslationFlags.Sql)
 					? translationContext.CreateErrorExpression(binaryExpression, ErrorHelper.Error_Interval_ShiftConverted)
@@ -709,6 +729,19 @@ namespace LinqToDB.Internal.DataProvider.Translation
 				factory.GetDbDataType(binaryExpression.Type));
 
 			return translationContext.CreatePlaceholder(translationContext.CurrentSelectQuery, shifted, binaryExpression);
+		}
+
+		/// <summary>
+		/// The sum with a duration the client holds taken out of <c>Sql.ToSql</c>.
+		/// </summary>
+		/// <returns><see langword="null"/> when there is no such duration under <c>Sql.ToSql</c>.</returns>
+		static Expression? WithClientDuration(ITranslationContext translationContext, BinaryExpression binaryExpression)
+		{
+			var duration = ExpressionHelpers.RemoveToSql(binaryExpression.Right);
+
+			return ReferenceEquals(duration, binaryExpression.Right) || !translationContext.CanBeEvaluatedOnClient(duration)
+				? null
+				: binaryExpression.Update(binaryExpression.Left, binaryExpression.Conversion, duration);
 		}
 
 		/// <summary>
