@@ -434,11 +434,12 @@ namespace LinqToDB.Internal.SqlQuery
 
 		public void Cleanup()
 		{
-			IsDistinct = false;
-			DistinctOn = null;
-			TakeValue  = null;
-			TakeHints  = null;
-			SkipValue  = null;
+			IsDistinct       = false;
+			OptimizeDistinct = false;
+			DistinctOn       = null;
+			TakeValue        = null;
+			TakeHints        = null;
+			SkipValue        = null;
 			Columns.Clear();
 		}
 	}

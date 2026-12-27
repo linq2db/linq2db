@@ -74,7 +74,8 @@ namespace LinqToDB.Internal.DataProvider.Sybase
 				return false;
 			});
 
-			if (isInCompatible)
+			// Sybase has no row SET: a row setter from a sub-query is split into one sub-query per column by GetAlternativeUpdate
+			if (isInCompatible || statement.Update.Items.Exists(static item => item is { Column: SqlRowExpression, Expression: SelectQuery }))
 			{
 				statement = GetAlternativeUpdate(statement, dataOptions, mappingSchema);
 			}

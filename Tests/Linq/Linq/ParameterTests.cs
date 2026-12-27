@@ -132,7 +132,6 @@ namespace Tests.Linq
 				TestProvName.AllPostgreSQL,
 				TestProvName.AllOracleDevartOCI,
 				TestProvName.AllInformix,
-				TestProvName.AllSapHana,
 				// looks like somebody use nul-terminated strings (yuck...). works with literals
 				TestProvName.AllDuckDB)]
 			string context)
@@ -152,7 +151,6 @@ namespace Tests.Linq
 				TestProvName.AllPostgreSQL,
 				TestProvName.AllOracleDevartOCI,
 				TestProvName.AllInformix,
-				TestProvName.AllSapHana,
 				// looks like somebody use nul-terminated strings (yuck...). works with literals
 				TestProvName.AllDuckDB)]
 			string context)
@@ -171,7 +169,6 @@ namespace Tests.Linq
 				TestProvName.AllPostgreSQL,
 				TestProvName.AllOracleDevartOCI,
 				TestProvName.AllInformix,
-				TestProvName.AllSapHana,
 				// looks like somebody use nul-terminated strings (yuck...). works with literals
 				TestProvName.AllDuckDB)]
 			string context)
@@ -219,9 +216,10 @@ namespace Tests.Linq
 			public string? VarcharDataType;
 		}
 
-		// Excluded providers inline such parameter or miss mappings/don't infer facets
+		// SQL CE, PostgreSQL, Oracle, DB2, Firebird, Informix, ClickHouse and YDB: the AllTypes table or one of its columns does
+		// not exist there under the mapped name, so the query fails.
 		[Test]
-		public void ExposeSqlDecimalParameter([DataSources(false, ProviderName.SqlCe, TestProvName.AllSybase, TestProvName.AllSapHana, TestProvName.AllPostgreSQL, TestProvName.AllOracle, TestProvName.AllDB2, TestProvName.AllFirebird, TestProvName.AllInformix, TestProvName.AllClickHouse, TestProvName.AllYdb)] string context)
+		public void ExposeSqlDecimalParameter([DataSources(false, ProviderName.SqlCe, TestProvName.AllPostgreSQL, TestProvName.AllOracle, TestProvName.AllDB2, TestProvName.AllFirebird, TestProvName.AllInformix, TestProvName.AllClickHouse, TestProvName.AllYdb)] string context)
 		{
 			using var db = GetDataContext(context);
 			var p   = 123.456m;
@@ -232,9 +230,10 @@ namespace Tests.Linq
 			Assert.That(sql, Contains.Substring("(6, 3)"));
 		}
 
-		// Excluded providers inline such parameter or miss mappings
+		// SQL CE, PostgreSQL, Oracle, DB2, Firebird, Informix, ClickHouse and YDB: the AllTypes table or one of its columns does
+		// not exist there under the mapped name, so the query fails.
 		[Test]
-		public void ExposeSqlBinaryParameter([DataSources(false, ProviderName.SqlCe, TestProvName.AllSybase, TestProvName.AllDB2, TestProvName.AllSapHana, TestProvName.AllPostgreSQL, TestProvName.AllOracle, TestProvName.AllInformix, TestProvName.AllFirebird, TestProvName.AllClickHouse, TestProvName.AllYdb)] string context)
+		public void ExposeSqlBinaryParameter([DataSources(false, ProviderName.SqlCe, TestProvName.AllDB2, TestProvName.AllPostgreSQL, TestProvName.AllOracle, TestProvName.AllInformix, TestProvName.AllFirebird, TestProvName.AllClickHouse, TestProvName.AllYdb)] string context)
 		{
 			using var db = GetDataContext(context);
 			var p   = new byte[] { 0, 1, 2 };
