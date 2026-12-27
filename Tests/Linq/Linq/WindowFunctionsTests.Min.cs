@@ -567,11 +567,17 @@ namespace Tests.Linq
 			var query = operand switch
 			{
 				SetOperand.ConcatSecond => matched.Concat(cte),
-				SetOperand.ConcatMiddle => matched.Concat(cte).Concat(first),
-				SetOperand.ConcatThird  => matched.Concat(first).Concat(cte),
+				SetOperand.ConcatMiddle => matched
+					.Concat(cte)
+					.Concat(first),
+				SetOperand.ConcatThird  => matched
+					.Concat(first)
+					.Concat(cte),
 				SetOperand.ConcatNested => matched.Concat(first.Concat(cte)),
 				SetOperand.UnionSecond  => matched.Union(cte),
-				SetOperand.UnionThird   => matched.Union(first).Union(cte),
+				SetOperand.UnionThird   => matched
+					.Union(first)
+					.Union(cte),
 				_                       => throw new InvalidOperationException($"Unexpected operand: {operand}"),
 			};
 
