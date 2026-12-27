@@ -6,7 +6,11 @@ using System.Threading.Tasks;
 
 using LinqToDB;
 using LinqToDB.Async;
+using LinqToDB.Common;
 using LinqToDB.Data;
+using LinqToDB.DataProvider.SqlServer;
+using LinqToDB.Expressions;
+using LinqToDB.Internal.Linq;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Mapping;
 using LinqToDB.SqlQuery;
@@ -357,6 +361,69 @@ namespace Tests.Linq
 
 				return new WeakReference<IDataContext>(db);
 			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6437")]
+		[QueryCacheTest]
+		public void ChainedFiltersHaveBoundedParameterAccessors()
+		{
+			// Translation only. The accessor is built before provider-specific SQL rendering.
+			using var db = new DataConnection(new DataOptions()
+				.UseSqlServer("Server=.", SqlServerVersion.v2022, SqlServerProvider.MicrosoftDataSqlClient));
+
+			const int levels = 12;
+
+			IQueryable<Person> Filters(int start)
+			{
+				IQueryable<Person> query = db.GetTable<Person>();
+				for (var i = 0; i < levels; i++)
+				{
+					var bound = start + i;
+					query = query.Where(row => row.ID > bound);
+				}
+
+				return query;
+			}
+
+			var first = Filters(1);
+			first.ClearCache();
+
+			var maxReads = 0;
+			Compilation.SetExpressionCompiler(lambda =>
+			{
+				if (lambda.Parameters.Count == 4 && lambda.Parameters[0].Type == typeof(IQueryExpressions))
+				{
+					var reads = lambda.Body.GetCount(typeof(MethodCallExpression), static (type, node) =>
+						node is MemberExpression { Member.Name: nameof(MethodCallExpression.Arguments) } member && member.Member.DeclaringType == type);
+					maxReads = Math.Max(maxReads, reads);
+				}
+
+				return null;
+			});
+
+			try
+			{
+				_ = first.ToSqlQuery();
+			}
+			finally
+			{
+				Compilation.SetExpressionCompiler(null);
+			}
+
+			// One read for the predicate and at most one for an unrolled source hop.
+			maxReads.ShouldBeInRange(1, 2);
+
+			var misses = first.GetCacheMissCount();
+			Filters(100)
+				.ToSqlQuery()
+				.Parameters
+				.Select(p => (int)p.Value!)
+				.OrderBy(v => v)
+				.ToArray()
+				.ShouldBe(Enumerable.Range(100, levels));
+			first
+				.GetCacheMissCount()
+				.ShouldBe(misses);
 		}
 
 		// Query-cache test: provider-independent.
