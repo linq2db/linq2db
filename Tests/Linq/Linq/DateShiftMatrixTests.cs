@@ -64,9 +64,7 @@ namespace Tests.Linq
 			[Column(Configuration = ProviderName.ClickHouse, DataType = DataType.Date32)]
 			public DateTime Day { get; set; }
 
-			// Left to the provider's default type: a type of whole seconds would also type the compared value
-			// (https://github.com/linq2db/linq2db/issues/6873).
-			[Column, ValueConverter(ConverterType = typeof(ShiftHourConverter))]
+			[Column(DataType = DataType.DateTime), ValueConverter(ConverterType = typeof(ShiftHourConverter))]
 			public DateTime Converted { get; set; }
 
 			[Column] public DateTime Start { get; set; }
@@ -340,6 +338,11 @@ namespace Tests.Linq
 			v => DateTime.ParseExact(v, "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
 			false);
 
+		sealed class OffsetAsUtcConverter() : ValueConverter<DateTimeOffset, DateTime>(
+			v => v.UtcDateTime,
+			v => new DateTimeOffset(DateTime.SpecifyKind(v, DateTimeKind.Utc)),
+			false);
+
 		[Table]
 		sealed class ConvertedShiftRow
 		{
@@ -356,6 +359,13 @@ namespace Tests.Linq
 
 			[Column] public DateTime Plain { get; set; }
 
+			// A type that holds no time of day, which the sum has.
+			[Column(DataType = DataType.Date), ValueConverter(ConverterType = typeof(UtcKindConverter))]
+			public DateTime Day { get; set; }
+
+			[Column, ValueConverter(ConverterType = typeof(OffsetAsUtcConverter))]
+			public DateTimeOffset Offset { get; set; }
+
 			// Access has no 64-bit integer and keeps a duration as money.
 			[Column(DataType = DataType.Int64)]
 			[Column(Configuration = ProviderName.Access, DataType = DataType.Money)]
@@ -370,8 +380,8 @@ namespace Tests.Linq
 
 			return
 			[
-				new() { Id = 1, Utc = first,  Hour = first,  Text = first,  Plain = first,  Elapsed = TimeSpan.FromSeconds(90) },
-				new() { Id = 2, Utc = second, Hour = second, Text = second, Plain = second, Elapsed = TimeSpan.FromSeconds(90) },
+				new() { Id = 1, Utc = first,  Hour = first,  Text = first,  Plain = first,  Day = first.Date,  Offset = new DateTimeOffset(first,  TimeSpan.Zero), Elapsed = TimeSpan.FromSeconds(90) },
+				new() { Id = 2, Utc = second, Hour = second, Text = second, Plain = second, Day = second.Date, Offset = new DateTimeOffset(second, TimeSpan.Zero), Elapsed = TimeSpan.FromSeconds(90) },
 			];
 		}
 
@@ -425,6 +435,70 @@ namespace Tests.Linq
 				.ToArray()
 				.ShouldBe([1]);
 
+			// The column holds no time of day; the value compared with the sum keeps its own.
+			var day = first.Date;
+
+			t
+				.Where(r => r.Day + r.Elapsed == day + elapsed)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+
+			t
+				.Where(r => r.Day + ts == day + ts)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+
+			db.InlineParameters = true;
+
+			t
+				.Where(r => r.Day + r.Elapsed == day + elapsed)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+
+			db.InlineParameters = false;
+
+			// A date with an offset stored as a date is shifted as the date it is stored as.
+			var offset = rows[0].Offset;
+
+			t
+				.Where(r => r.Offset + r.Elapsed == offset + elapsed)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+
+			t
+				.Where(r => r.Offset + ts == offset + ts)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+
+			t
+				.OrderByDescending(r => r.Offset + r.Elapsed)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([2, 1]);
+
+			// start + (end - start) is end, so the value is compared as end is, not as start. Informix does not
+			// subtract two dates.
+			if (!context.IsAnyOf(TestProvName.AllInformix))
+			{
+				t
+					.Where(r => r.Hour + (r.Plain - r.Hour) == first)
+					.Select(r => r.Id)
+					.ToArray()
+					.ShouldBe([1]);
+			}
+
+			// The sum is compared through the converter, as its column is, so a column without one is refused beside it.
+			Assert.That(
+				() => t
+					.Where(r => r.Utc + r.Elapsed == r.Plain)
+					.Count(),
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains("their value converters do not agree"));
+
 			t
 				.OrderByDescending(r => r.Hour + r.Elapsed)
 				.Select(r => r.Id)
@@ -464,6 +538,18 @@ namespace Tests.Linq
 				.Single()
 				.ShouldBe(rows[0].Text + ts);
 
+			t
+				.Where(r => r.Id == 1)
+				.Select(r => r.Text + Sql.ToSql(ts))
+				.Single()
+				.ShouldBe(rows[0].Text + ts);
+
+			t
+				.Where(r => r.Id == 1)
+				.Select(r => r.Text + Sql.ToSql((TimeSpan?)ts))
+				.Single()
+				.ShouldBe(rows[0].Text + ts);
+
 			Assert.That(
 				() => t
 					.OrderBy(r => r.Text + ts)
@@ -477,6 +563,38 @@ namespace Tests.Linq
 					.Select(r => r.Id)
 					.ToArray(),
 				Throws.TypeOf<LinqToDBException>().With.Message.Contains(ErrorHelper.Error_Interval_ShiftConverted));
+		}
+
+		[Table]
+		sealed class CoarseShiftRow
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			[Column(Configuration = ProviderName.PostgreSQL, DbType = "date")]
+			[Column(Configuration = ProviderName.SqlServer,  DataType = DataType.DateTime2, Precision = 0)]
+			public DateTime Coarse { get; set; }
+		}
+
+		// A column made coarse by its database type or by a precision does not type the value compared with its sum.
+		[Test]
+		public void ShiftOfColumnMadeCoarseByDbTypeOrPrecision([IncludeDataSources(TestProvName.AllPostgreSQL, TestProvName.AllSqlServer2008Plus)] string context)
+		{
+			var stored = new DateTime(2026, 5, 4);
+			var ts     = new TimeSpan(0, 2, 3, 4, 250);
+			var bound  = stored + ts;
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(new[]
+			{
+				new CoarseShiftRow { Id = 1, Coarse = stored            },
+				new CoarseShiftRow { Id = 2, Coarse = stored.AddDays(3) },
+			});
+
+			t
+				.Where(r => r.Coarse + ts == bound)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
 		}
 
 		[Table]

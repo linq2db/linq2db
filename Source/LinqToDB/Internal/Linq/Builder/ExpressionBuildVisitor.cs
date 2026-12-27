@@ -52,6 +52,9 @@ namespace LinqToDB.Internal.Linq.Builder
 		ColumnDescriptor? ConstantDescriptor =>
 			ReferenceEquals(CurrentDescriptor, _suggestedDescriptor.Descriptor) ? _suggestedDescriptor.ForConstants : CurrentDescriptor;
 
+		bool KeepsValueType =>
+			_suggestedDescriptor.KeepsValueType && ReferenceEquals(CurrentDescriptor, _suggestedDescriptor.Descriptor);
+
 		public IBuildContext? BuildContext
 		{
 			get;
@@ -3238,7 +3241,7 @@ namespace LinqToDB.Internal.Linq.Builder
 		{
 			if (_buildPurpose is BuildPurpose.Sql && Builder.CanBeEvaluatedOnClient(node))
 			{
-				var sqlParam = Builder.ParametersContext.BuildParameter(BuildContext, node, CurrentDescriptor, alias: Alias);
+				var sqlParam = Builder.ParametersContext.BuildParameter(BuildContext, node, CurrentDescriptor, alias: Alias, keepsValueType: KeepsValueType);
 
 				if (sqlParam != null)
 				{
@@ -3356,7 +3359,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 					if (toTranslate is not SqlGenericConstructorExpression)
 					{
-						sql = Builder.ParametersContext.BuildParameter(BuildContext, toTranslate, CurrentDescriptor, alias: Alias);
+						sql = Builder.ParametersContext.BuildParameter(BuildContext, toTranslate, CurrentDescriptor, alias: Alias, keepsValueType: KeepsValueType);
 					}
 				}
 
@@ -3616,7 +3619,13 @@ namespace LinqToDB.Internal.Linq.Builder
 			return base.VisitContextRefExpression(node);
 		}
 
-		readonly record struct SuggestedDescriptor(ColumnDescriptor? Descriptor, ColumnDescriptor? ForConstants);
+		/// <param name="Descriptor">Column lent to a value written beside an expression.</param>
+		/// <param name="ForConstants">The same column, or none where a constant keeps its own type.</param>
+		/// <param name="KeepsValueType">
+		/// The value goes through the converter of <paramref name="Descriptor"/> and keeps the type of what the converter
+		/// returns, not the column's.
+		/// </param>
+		readonly record struct SuggestedDescriptor(ColumnDescriptor? Descriptor, ColumnDescriptor? ForConstants, bool KeepsValueType = false);
 
 		SuggestedDescriptor SuggestColumnDescriptor(Expression expr)
 		{
@@ -3664,6 +3673,18 @@ namespace LinqToDB.Internal.Linq.Builder
 
 				if (QueryHelper.IsCoarserDateTime(columnType, MappingSchema.GetDbDataType(columnType.SystemType)))
 					return new(descriptor, null);
+			}
+
+			// A date computed from a converted column is compared through the converter, and is not stored in the column
+			// either: the value beside it is typed as what the converter returns. A column stored with a time zone still
+			// lends its type, which says how the value is read.
+			if (descriptor is { ValueConverter: { } converter }
+				&& converter.ToProviderExpression.Body.Type.ToUnderlying() is { } storedType
+				&& (storedType == typeof(DateTime) || storedType == typeof(DateTimeOffset))
+				&& !QueryHelper.IsStoredValue(expr)
+				&& descriptor.GetDbDataType(true).DataType != DataType.DateTimeOffset)
+			{
+				return new(descriptor, descriptor, KeepsValueType: true);
 			}
 
 			return new(descriptor, descriptor);

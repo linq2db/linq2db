@@ -312,6 +312,9 @@ LinqToDB.Internal.Expressions.MarkerType.CheckedRead = 4 -> LinqToDB.Internal.Ex
 override LinqToDB.Internal.DataProvider.Sybase.SybaseSqlExpressionConvertVisitor.LowerTemporalArithmetic(LinqToDB.Internal.SqlQuery.SqlTemporalArithmeticExpression! element) -> LinqToDB.Internal.SqlQuery.ISqlExpression?
 virtual LinqToDB.Internal.DataProvider.Translation.DateFunctionsTranslatorBase.ShiftsByNativeInterval(LinqToDB.Linq.Translation.ITranslationContext! translationContext, System.Type! temporalType) -> bool
 override LinqToDB.Internal.DataProvider.PostgreSQL.Translation.PostgreSQLMemberTranslator.DateFunctionsTranslator.ShiftsByNativeInterval(LinqToDB.Linq.Translation.ITranslationContext! translationContext, System.Type! temporalType) -> bool
+override LinqToDB.Internal.DataProvider.DuckDB.Translation.DuckDBMemberTranslator.DateFunctionsTranslator.ShiftsByNativeInterval(LinqToDB.Linq.Translation.ITranslationContext! translationContext, System.Type! temporalType) -> bool
+override LinqToDB.Internal.DataProvider.Oracle.Translation.OracleMemberTranslator.DateFunctionsTranslator.ShiftsByNativeInterval(LinqToDB.Linq.Translation.ITranslationContext! translationContext, System.Type! temporalType) -> bool
+override LinqToDB.Internal.DataProvider.Ydb.Translation.YdbMemberTranslator.DateFunctionsTranslator.ShiftsByNativeInterval(LinqToDB.Linq.Translation.ITranslationContext! translationContext, System.Type! temporalType) -> bool
 const LinqToDB.Internal.Common.ErrorHelper.Error_Interval_ShiftConverted = "Adding a TimeSpan to a column that has a value converter cannot be translated to SQL." -> string!
 const LinqToDB.Internal.Common.ErrorHelper.Oracle.Error_ForUpdateNestedQuery = "Oracle FOR UPDATE is only supported on the outermost SELECT, not in nested queries, CTE bodies or set operations." -> string!
 const LinqToDB.Internal.Common.ErrorHelper.Oracle.Error_ForUpdateUnsupportedHint = "Oracle only supports FOR UPDATE subquery hints." -> string!

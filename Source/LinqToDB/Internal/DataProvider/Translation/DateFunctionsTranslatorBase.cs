@@ -632,14 +632,17 @@ namespace LinqToDB.Internal.DataProvider.Translation
 				return null;
 
 			// A converter that stores text or a number leaves the server nothing to add to. A projection reads the
-			// column through the converter and adds on the client. One that stores a date is shifted as any other
-			// column, and the sum is read and compared through the converter.
-			var isStoredAsOther = QueryHelper.GetColumnDescriptor(temporal.Sql)?.ValueConverter is { } converter
-				&& converter.ToProviderExpression.Body.Type.ToUnderlying() != binaryExpression.Left.Type.ToUnderlying();
+			// column through the converter and adds on the client. One that stores a date or a date with an offset is
+			// shifted as the type it stores, and the sum is read and compared through the converter.
+			var storedType      = QueryHelper.GetColumnDescriptor(temporal.Sql)?.ValueConverter?.ToProviderExpression.Body.Type.ToUnderlying();
+			var isStoredAsOther = storedType != null && storedType != typeof(DateTime) && storedType != typeof(DateTimeOffset);
+			var shiftedType     = storedType == null || isStoredAsOther || storedType == binaryExpression.Type.ToUnderlying()
+				? binaryExpression.Type
+				: binaryExpression.Type.IsNullableType ? storedType.MakeNullable() : storedType;
 
 			// Where the server does not add, Sql.ToSql has no sum to write the duration into. The client holds it, and
 			// sent on its own it would come back as the provider returns a time, which need not be what was sent.
-			if ((isStoredAsOther || !CanShiftByInterval(translationContext, binaryExpression.Left.Type))
+			if ((isStoredAsOther || !CanShiftByInterval(translationContext, shiftedType))
 				&& !translationContext.CanBeEvaluatedOnClient(binaryExpression.Left)
 				&& WithClientDuration(translationContext, binaryExpression) is { } withClientDuration)
 			{
@@ -653,7 +656,7 @@ namespace LinqToDB.Internal.DataProvider.Translation
 					: null;
 			}
 
-			if (TranslateClientDifferenceShift(translationContext, binaryExpression, temporal, translationFlags, out var clientShift))
+			if (TranslateClientDifferenceShift(translationContext, binaryExpression, temporal, shiftedType, translationFlags, out var clientShift))
 				return clientShift;
 
 			// Without dropping the ambient descriptor the interval is built against the column the whole shift is
@@ -684,7 +687,7 @@ namespace LinqToDB.Internal.DataProvider.Translation
 				if (translationFlags.HasFlag(TranslationFlags.Sql)
 					&& binaryExpression.Right.Type.ToUnderlying() == typeof(TimeSpan)
 					&& (translationContext.ProviderFlags.CanLowerIntervalShift || QueryHelper.UnwrapNullablity(interval.Sql) is SqlParameter or SqlValue)
-					&& !CanShiftByInterval(translationContext, binaryExpression.Left.Type))
+					&& !CanShiftByInterval(translationContext, shiftedType))
 				{
 					return translationContext.CreateErrorExpression(binaryExpression, ErrorHelper.Error_Interval_Shift);
 				}
@@ -726,7 +729,7 @@ namespace LinqToDB.Internal.DataProvider.Translation
 				temporal.Sql,
 				amount,
 				binaryExpression.NodeType == ExpressionType.Subtract,
-				factory.GetDbDataType(binaryExpression.Type));
+				factory.GetDbDataType(shiftedType));
 
 			return translationContext.CreatePlaceholder(translationContext.CurrentSelectQuery, shifted, binaryExpression);
 		}
@@ -782,6 +785,7 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			ITranslationContext      translationContext,
 			BinaryExpression         binaryExpression,
 			SqlPlaceholderExpression temporal,
+			Type                     shiftedType,
 			TranslationFlags         translationFlags,
 			out Expression?          result)
 		{
@@ -823,7 +827,7 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			// Refused by name where SQL is required, so that it is not left to the generic binary handling: a plain +
 			// between a date and a time. Only there, because an error expression refuses everywhere, and a projection
 			// adds on the client.
-			if (difference == null && !CanShiftByInterval(translationContext, binaryExpression.Left.Type))
+			if (difference == null && !CanShiftByInterval(translationContext, shiftedType))
 			{
 				if (translationFlags.HasFlag(TranslationFlags.Sql))
 					result = translationContext.CreateErrorExpression(binaryExpression, ErrorHelper.Error_Interval_Shift);
@@ -837,7 +841,7 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			SqlPlaceholderExpression? ticks;
 
 			// An interval type of the provider's own takes the duration as it is, literal or parameter.
-			var isNative        = ShiftsByNativeInterval(translationContext, binaryExpression.Left.Type);
+			var isNative        = ShiftsByNativeInterval(translationContext, shiftedType);
 			var ticksExpression = isNative ? written : TicksOf(amount);
 
 			if (isInlined && !isNative)
@@ -859,7 +863,7 @@ namespace LinqToDB.Internal.DataProvider.Translation
 				temporal.Sql,
 				isNative ? ticks.Sql : factory.Cast(ticks.Sql, factory.GetDbDataType(typeof(long)), true),
 				binaryExpression.NodeType == ExpressionType.Subtract,
-				factory.GetDbDataType(binaryExpression.Type));
+				factory.GetDbDataType(shiftedType));
 
 			result = translationContext.CreatePlaceholder(translationContext.CurrentSelectQuery, shifted, binaryExpression);
 

@@ -105,7 +105,8 @@ namespace LinqToDB.Internal.Linq.Builder
 			ColumnDescriptor?  columnDescriptor,
 			bool               doNotCheckCompatibility = false,
 			string?            alias                   = null,
-			BuildParameterType buildParameterType      = BuildParameterType.Default)
+			BuildParameterType buildParameterType      = BuildParameterType.Default,
+			bool               keepsValueType          = false)
 		{
 			if (columnDescriptor is null && expr is ConstantExpression { Value: null })
 				return null;
@@ -136,7 +137,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			// value is read from the store dictionary instead.
 			expr = ReplaceDynamicColumnGetters(expr, mappingSchema);
 
-			var entry       = PrepareParameterCacheEntry(mappingSchema, expr, parameterName, columnDescriptor, doNotCheckCompatibility, buildParameterType);
+			var entry       = PrepareParameterCacheEntry(mappingSchema, expr, parameterName, columnDescriptor, doNotCheckCompatibility, buildParameterType, keepsValueType);
 
 			if (entry is null)
 				return null;
@@ -211,7 +212,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			});
 		}
 
-		ParameterCacheEntry? PrepareParameterCacheEntry(MappingSchema mappingSchema, Expression paramExpression, string parameterName, ColumnDescriptor? columnDescriptor, bool doNotCheckCompatibility, BuildParameterType buildParameterType)
+		ParameterCacheEntry? PrepareParameterCacheEntry(MappingSchema mappingSchema, Expression paramExpression, string parameterName, ColumnDescriptor? columnDescriptor, bool doNotCheckCompatibility, BuildParameterType buildParameterType, bool keepsValueType = false)
 		{
 			Type? elementType     = null;
 			var   isParameterList = buildParameterType == BuildParameterType.InPredicate;
@@ -231,6 +232,12 @@ namespace LinqToDB.Internal.Linq.Builder
 			var paramType        = elementType ?? paramExpression.UnwrapConvertToNotObject().Type;
 
 			var paramDataType = columnDescriptor?.GetDbDataType(true) ?? mappingSchema.GetDbDataType(paramType);
+
+			// The value is converted as the column's values are, and is not one of them: it is typed as what the
+			// converter returns, not as the column.
+			if (keepsValueType && columnDescriptor?.ValueConverter is { } valueConverter)
+				paramDataType = mappingSchema.GetDbDataType(valueConverter.ToProviderExpression.Body.Type).WithSystemType(paramDataType.SystemType);
+
 			if (paramDataType.EqualsDbOnly(SqlDataType.MakeUndefined(paramType).Type))
 				paramDataType = mappingSchema.GetUnderlyingDataType(paramType, out _).Type;
 

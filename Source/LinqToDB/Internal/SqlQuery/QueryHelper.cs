@@ -526,26 +526,39 @@ namespace LinqToDB.Internal.SqlQuery
 					return found;
 				}
 
-				// A shifted date is read and compared through its column's converter. Without one the column only lends
-				// its type to a value written beside the sum, and not a type the sum outgrows: a date or a datetime
-				// plus a duration has a time of day or a fraction the column cannot hold.
+				// A shifted date is read and compared through its column's converter. Without one the sum is no value
+				// of the column, which lends its type to a value written beside the sum only to say that it is stored
+				// with a time zone.
 				case SqlTemporalArithmeticExpression shift:
 				{
+					// start + (end - start) is folded to end, and end - (end - start) to start, so the sum is read as
+					// the date that is left.
+					if (UnwrapNullablity(shift.Interval) is SqlIntervalDifferenceExpression difference)
+					{
+						var temporal  = UnwrapNullablity(shift.Temporal);
+						var remaining =
+							!shift.IsSubtract && difference.Start.Equals(temporal, SqlExtensions.DefaultComparer) ? difference.End
+							: shift.IsSubtract && difference.End.Equals(temporal, SqlExtensions.DefaultComparer)  ? difference.Start
+							: null;
+
+						if (remaining != null)
+							return GetColumnDescriptor(remaining, alreadyVisitedElements, forTyping);
+					}
+
 					var found = GetColumnDescriptor(shift.Temporal, alreadyVisitedElements, forTyping);
 					if (found == null)
 						return null;
 
 					var columnType = found.GetDbDataType(true);
+					var storedType = found.ValueConverter?.ToProviderExpression.Body.Type ?? columnType.SystemType;
 
-					if (columnType.SystemType.ToUnderlying() != shift.SystemType?.ToUnderlying())
+					if (storedType.ToUnderlying() != shift.SystemType?.ToUnderlying())
 						return null;
 
 					if (found.ValueConverter != null)
 						return found;
 
-					return forTyping && !IsCoarserDateTime(columnType, found.MappingSchema.GetDbDataType(columnType.SystemType))
-						? found
-						: null;
+					return forTyping && columnType.DataType == DataType.DateTimeOffset ? found : null;
 				}
 
 				case SqlNullabilityExpression nullability:
