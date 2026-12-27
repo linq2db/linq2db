@@ -231,6 +231,20 @@ namespace LinqToDB.Internal.SqlProvider
 			if (uniqueFields == null)
 				return false;
 
+			// the rest of the condition moves to join1, which cannot read a table joined after it
+			if (join1 != null)
+			{
+				var laterSources = fromTable.Joins
+					.SkipWhile(j => j != join1)
+					.Skip(1)
+					.TakeWhile(j => j != join2)
+					.SelectMany(j => QueryHelper.EnumerateAccessibleSources(j.Table))
+					.ToList();
+
+				if (QueryHelper.IsDependsOnSources(join2.Condition, laterSources))
+					return false;
+			}
+
 			var notNullPairs = new List<EqualityFields>();
 
 			if (join1 == null)

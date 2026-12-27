@@ -1186,6 +1186,53 @@ namespace Tests.Linq
 				.ShouldBe(2);
 		}
 
+		// The second join to Person reads Child, which is joined after the first one, so it cannot move there.
+		[Test]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = AccessJoinOnTwoTables)]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = AccessJoinOnTwoTables)]
+		public void InnerJoinThatReadsLaterTableStaysApart([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+
+			var query =
+				from p in db.Parent
+				from a in db.Person.InnerJoin(a => a.ID == p.Value1)
+				from c in db.Child.InnerJoin(c => c.ParentID == p.ParentID)
+				from b in db.Person.InnerJoin(b => b.ID == p.Value1 && b.ID * 10 + 1 != c.ChildID)
+				select new { p.ParentID, a.FirstName, b.LastName, c.ChildID };
+
+			AssertQuery(query);
+
+			// for YDB the condition is in WHERE, so the second join can be removed
+			query
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(optimizeJoins && context.IsAnyOf(TestProvName.AllYdb) ? 2 : 3);
+		}
+
+		// The rest of the condition does not read Child, so it can move over that join.
+		[Test]
+		public void InnerJoinWithOtherConditionIsMergedOverOtherJoin([DataSources] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(true));
+
+			var query =
+				from p in db.Parent
+				from a in db.Person.InnerJoin(a => a.ID == p.Value1)
+				from c in db.Child.InnerJoin(c => c.ParentID == p.ParentID)
+				from b in db.Person.InnerJoin(b => b.ID == p.Value1 && b.ID != p.ParentID)
+				select new { p.ParentID, a.FirstName, b.LastName, c.ChildID };
+
+			AssertQuery(query);
+
+			query
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(2);
+		}
+
 		// The removed join compares different columns, so its condition has to stay: `l.FirstName = r.LastName` must not
 		// turn into a comparison of a column with itself.
 		[Test]
@@ -1612,6 +1659,8 @@ namespace Tests.Linq
 		const string YdbNonEqualityJoinOn = "conjunction of equality predicates";
 
 		const string AccessSelfJoinWithRightJoin = "JOIN expression not supported";
+
+		const string AccessJoinOnTwoTables = "JOIN expression not supported";
 
 		// A conditional projection of an outer-joined source reads NULL for an outer row without a match. Lifting the
 		// projection out of the joined subquery evaluates it over the NULL-extended row instead, where `Value1 IS NULL`
