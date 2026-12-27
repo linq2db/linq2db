@@ -2014,6 +2014,88 @@ namespace LinqToDB.Mapping
 				((IConfigurationID)this).ConfigurationID != -1;
 		}
 
+		/// <summary>
+		/// <see langword="true"/> when both schemas turn a database value into the same <paramref name="type"/> value. Schemas
+		/// that differ only in metadata do, unless it maps the members of an enum: a temporary table with its own mapping
+		/// adds such a schema to the context.
+		/// </summary>
+		/// <remarks>
+		/// The metadata of a column is not compared, see <see cref="ColumnDescriptor.ReadsLike"/>.
+		/// </remarks>
+		internal bool ReadsLike(MappingSchema other, Type type)
+		{
+			if (Equals(other))
+				return true;
+
+			// a schema class outside of the library may override the conversion lookup
+			if (GetType().Assembly != typeof(MappingSchema).Assembly || other.GetType().Assembly != typeof(MappingSchema).Assembly)
+				return false;
+
+			if (!HasSameTypeSettings(Schemas, other.Schemas))
+				return false;
+
+			// a column of another type can be cast to an enum after it is read
+			if (!HasSameMappedEnums(this) || !HasSameMappedEnums(other))
+				return false;
+
+			type = type.UnwrapNullableType();
+
+			return !type.IsEnum || HasSameMapValues(GetMapValues(type)!, other.GetMapValues(type)!);
+
+			bool HasSameMappedEnums(MappingSchema schema)
+			{
+				foreach (var enumType in schema.Schemas[0].MetadataReader?.GetMappedEnums() ?? [])
+				{
+					if (!HasSameMapValues(GetMapValues(enumType)!, other.GetMapValues(enumType)!))
+						return false;
+				}
+
+				return true;
+			}
+
+			static bool HasSameTypeSettings(MappingSchemaInfo[] infos1, MappingSchemaInfo[] infos2)
+			{
+				var i1 = 0;
+				var i2 = 0;
+
+				while (true)
+				{
+					while (i1 < infos1.Length && !infos1[i1].HasTypeSettings) i1++;
+					while (i2 < infos2.Length && !infos2[i2].HasTypeSettings) i2++;
+
+					if (i1 == infos1.Length || i2 == infos2.Length)
+						return i1 == infos1.Length && i2 == infos2.Length;
+
+					if (infos1[i1++].ConfigurationID != infos2[i2++].ConfigurationID)
+						return false;
+				}
+			}
+
+			static bool HasSameMapValues(MapValue[] values1, MapValue[] values2)
+			{
+				for (var i = 0; i < values1.Length; i++)
+				{
+					var attributes1 = values1[i].MapValues;
+					var attributes2 = values2[i].MapValues;
+
+					if (attributes1.Length != attributes2.Length)
+						return false;
+
+					for (var j = 0; j < attributes1.Length; j++)
+					{
+						if (attributes1[j].IsDefault != attributes2[j].IsDefault
+							|| !object.Equals(attributes1[j].Value, attributes2[j].Value)
+							|| !string.Equals(attributes1[j].Configuration, attributes2[j].Configuration, StringComparison.Ordinal))
+						{
+							return false;
+						}
+					}
+				}
+
+				return true;
+			}
+		}
+
 		public override bool Equals([NotNullWhen(true)] object? obj)
 		{
 			if (obj is null)                return false;

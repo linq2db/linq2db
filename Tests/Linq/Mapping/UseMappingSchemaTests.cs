@@ -1266,6 +1266,244 @@ namespace Tests.Mapping
 				.ShouldBe(expected);
 		}
 
+		static MappingSchema UnrelatedMapping()
+		{
+			return new FluentMappingBuilder(new("Unrelated"))
+				.Entity<TargetRow>()
+					.Property(t => t.Value)
+						.HasColumnName("Value")
+				.Build()
+				.MappingSchema;
+		}
+
+		// A mapping of another entity, which a temporary table with its own mapping adds too, changes nothing for the two
+		// handles, so they are still one table.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5951")]
+		public void SelfJoinIsMergedAcrossUnrelatedMapping([DataSources(false)] string context)
+		{
+			using var db  = GetDataContext(context);
+			using var tmp = db.CreateLocalTable(new[] { new ShapeCodeRow { Id = 1, Kind = 0 }, new ShapeCodeRow { Id = 2, Kind = 1 } });
+
+			var before = db.GetTable<ShapeKindRow>();
+
+			using (db.UseMappingSchema(UnrelatedMapping()))
+			{
+				var query =
+					from l in before
+					join r in db.GetTable<ShapeKindRow>() on l.Id equals r.Id
+					select new { l.Id, Left = l.Kind, Right = r.Kind };
+
+				query
+					.ToArray()
+					.OrderBy(r => r.Id)
+					.Select(r => $"{(int)r.Left}:{(int)r.Right}")
+					.ToArray()
+					.ShouldBe(["0:0", "1:1"]);
+
+				var select = query.GetSelectQuery();
+
+				select.From.Tables[0].Joins.ShouldBeEmpty();
+			}
+		}
+
+		static ITable<T> GetShiftedByConverterTable<T>(IDataContext db)
+			where T : class
+		{
+			var schema = new FluentMappingBuilder(new("ShiftedByConverter"))
+				.Entity<ShapeKindRow>()
+					.Property(r => r.Kind)
+						.HasConversion(kind => (int)kind + 101, value => (ShapeKind)(value - 101))
+				.Entity<KindChild>()
+					.Property(c => c.Kind)
+						.HasConversion(kind => (int)kind + 101, value => (ShapeKind)(value - 101))
+				.Build()
+				.MappingSchema;
+
+			using (db.UseMappingSchema(schema))
+				return db.GetTable<T>();
+		}
+
+		// Two schemas can read a column differently through the metadata alone.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5951")]
+		public void SelfJoinOfHandlesWithOtherConverterReadsEachWithItsSchema([DataSources] string context)
+		{
+			using var db  = GetDataContext(context);
+			using var tmp = db.CreateLocalTable(new[] { new ShapeCodeRow { Id = 1, Kind = 101 }, new ShapeCodeRow { Id = 2, Kind = 102 } });
+
+			var query =
+				from l in db.GetTable<ShapeKindRow>()
+				join r in GetShiftedByConverterTable<ShapeKindRow>(db) on l.Id equals r.Id
+				select new { l.Id, Left = l.Kind, Right = r.Kind };
+
+			query
+				.ToArray()
+				.OrderBy(r => r.Id)
+				.Select(r => $"{(int)r.Left}:{(int)r.Right}")
+				.ToArray()
+				.ShouldBe(["101:0", "102:1"]);
+		}
+
+		const string SwappedLabels = nameof(SwappedLabels);
+
+		public enum RowLabel
+		{
+			[MapValue("A"), MapValue(SwappedLabels, "B")] First,
+			[MapValue("B"), MapValue(SwappedLabels, "A")] Second,
+		}
+
+		[Table("SourceSchemaLabel")]
+		sealed class LabelCodeRow
+		{
+			[PrimaryKey]                             public int    Id    { get; set; }
+			[Column(Length = 10, CanBeNull = false)] public string Label { get; set; } = null!;
+		}
+
+		[Table("SourceSchemaLabel")]
+		sealed class LabelRow
+		{
+			[PrimaryKey] public int      Id    { get; set; }
+			[Column]     public RowLabel Label { get; set; }
+		}
+
+		static LabelCodeRow[] LabelRows => [new() { Id = 1, Label = "A" }, new() { Id = 2, Label = "B" }];
+
+		static ITable<LabelRow> GetSwappedLabelTable(IDataContext db)
+		{
+			using (db.UseMappingSchema(new MappingSchema(SwappedLabels)))
+				return db.GetTable<LabelRow>();
+		}
+
+		// So can they through the values of an enum.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5951")]
+		public void SelfJoinOfHandlesWithOtherEnumValuesReadsEachWithItsSchema([DataSources] string context)
+		{
+			using var db  = GetDataContext(context);
+			using var tmp = db.CreateLocalTable(LabelRows);
+
+			var query =
+				from l in db.GetTable<LabelRow>()
+				join r in GetSwappedLabelTable(db) on l.Id equals r.Id
+				select new { l.Id, Left = l.Label, Right = r.Label };
+
+			query
+				.ToArray()
+				.OrderBy(r => r.Id)
+				.Select(r => $"{r.Left}:{r.Right}")
+				.ToArray()
+				.ShouldBe(["First:Second", "Second:First"]);
+		}
+
+		public enum CodeLabel
+		{
+			[MapValue(0)] Zero,
+			[MapValue(1)] One,
+		}
+
+		static ITable<ShapeCodeRow> GetSwappedCodeLabelTable(IDataContext db)
+		{
+			const string configuration = "SwappedCodeLabels";
+
+			var schema = new FluentMappingBuilder(new(configuration))
+				.HasAttribute(typeof(CodeLabel).GetField(nameof(CodeLabel.Zero))!, new MapValueAttribute(configuration, 1))
+				.HasAttribute(typeof(CodeLabel).GetField(nameof(CodeLabel.One))!,  new MapValueAttribute(configuration, 0))
+				.Build()
+				.MappingSchema;
+
+			using (db.UseMappingSchema(schema))
+				return db.GetTable<ShapeCodeRow>();
+		}
+
+		// No column is an enum here, the values of one still decide how the cast reads them.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5951")]
+		public void SelfJoinOfHandlesWithOtherEnumValuesCastsEachWithItsSchema([DataSources] string context)
+		{
+			using var db  = GetDataContext(context);
+			using var tmp = db.CreateLocalTable(new[] { new ShapeCodeRow { Id = 1, Kind = 0 }, new ShapeCodeRow { Id = 2, Kind = 1 } });
+
+			var query =
+				from l in db.GetTable<ShapeCodeRow>()
+				join r in GetSwappedCodeLabelTable(db) on l.Id equals r.Id
+				select new { l.Id, Left = (CodeLabel)l.Kind, Right = (CodeLabel)r.Kind };
+
+			query
+				.ToArray()
+				.OrderBy(r => r.Id)
+				.Select(r => $"{r.Left}:{r.Right}")
+				.ToArray()
+				.ShouldBe(["Zero:One", "One:Zero"]);
+		}
+
+		[Table("SourceSchemaKindChild")]
+		sealed class ChildKindRow
+		{
+			[PrimaryKey] public int ChildId { get; set; }
+			[Column]     public int Kind    { get; set; }
+		}
+
+		// One member, two columns of the table.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5951")]
+		public void SelfJoinOfHandlesWithOtherColumnNameReadsEachColumn([DataSources] string context)
+		{
+			using var db  = GetDataContext(context);
+			using var tmp = db.CreateLocalTable(KindChildRows);
+
+			var schema = new FluentMappingBuilder(new("OtherColumnName"))
+				.Entity<ChildKindRow>()
+					.Property(c => c.Kind)
+						.HasColumnName(nameof(KindChildCode.ShapeId))
+				.Build()
+				.MappingSchema;
+
+			ITable<ChildKindRow> renamed;
+
+			using (db.UseMappingSchema(schema))
+				renamed = db.GetTable<ChildKindRow>();
+
+			var query =
+				from l in db.GetTable<ChildKindRow>()
+				join r in renamed on l.ChildId equals r.ChildId
+				select new { l.ChildId, Left = l.Kind, Right = r.Kind };
+
+			query
+				.ToArray()
+				.OrderBy(r => r.ChildId)
+				.Select(r => $"{r.Left}:{r.Right}")
+				.ToArray()
+				.ShouldBe(["101:1", "102:2"]);
+		}
+
+		// The enum is read with the schema's values and only then cast, so two children share no column.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5951")]
+		public void EagerLoadCastsEnumOfEachHandleWithItsSchema([DataSources] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db  = GetDataContext(context);
+			using var tmp = db.CreateLocalTable(LabelRows);
+
+			var plain   = db.GetTable<LabelRow>();
+			var swapped = GetSwappedLabelTable(db);
+
+			var query = plain
+				.Select(p => new
+				{
+					p.Id,
+					Plain   = plain
+						.Where(c => c.Id == p.Id)
+						.Select(c => (int)c.Label)
+						.ToList(),
+					Swapped = swapped
+						.Where(c => c.Id == p.Id)
+						.Select(c => (int)c.Label)
+						.ToList(),
+				});
+
+			WithStrategy(query, strategy)
+				.ToArray()
+				.OrderBy(r => r.Id)
+				.Select(r => $"{string.Join(",", r.Plain)}:{string.Join(",", r.Swapped)}")
+				.ToArray()
+				.ShouldBe(["0:1", "1:0"]);
+		}
+
 		// Parent and child columns that differ only in their handles' conversions are read apart, whatever the strategy.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5951")]
 		public void EagerLoadReadsEachSideWithItsSchema([DataSources] string context, [Values] EagerLoadingStrategy strategy, [Values] bool shiftedParent)
@@ -1466,10 +1704,209 @@ namespace Tests.Mapping
 			}
 		}
 
+		// The key's converter is known to the handles only, not to the schema the query runs with. A projected child is keyed
+		// with IN, a whole one with a join.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5951")]
+		public void EagerLoadKeyFollowsHandleConverter([DataSources] string context, [Values] EagerLoadingStrategy strategy, [Values] bool projected)
+		{
+			using var db     = GetDataContext(context);
+			using var shapes = db.CreateLocalTable(KindParentRows);
+			using var kinds  = db.CreateLocalTable(KindChildRows);
+
+			var parents  = GetShiftedByConverterTable<ShapeKindRow>(db);
+			var children = GetShiftedByConverterTable<KindChild>(db);
+
+			var ids = parents
+				.Select(p => new
+				{
+					p.Id,
+					Children = children
+						.Where(c => SameKind(p, c))
+						.Select(c => c.ChildId)
+						.ToList(),
+				});
+
+			var rows = parents
+				.Select(p => new
+				{
+					p.Id,
+					Children = children
+						.Where(c => SameKind(p, c))
+						.ToList(),
+				});
+
+			var actual = projected
+				? WithStrategy(ids, strategy)
+					.ToArray()
+					.Select(r => $"{r.Id}:{string.Join(",", r.Children)}")
+				: WithStrategy(rows, strategy)
+					.ToArray()
+					.Select(r => $"{r.Id}:{string.Join(",", r.Children.Select(c => c.ChildId))}");
+
+			string[] expected = ["1:11", "2:12"];
+
+			actual
+				.OrderBy(r => r, StringComparer.Ordinal)
+				.ToArray()
+				.ShouldBe(expected);
+		}
+
+		// The top-level key is read as is, the nested one of the same type through the converter of its handle.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5951")]
+		public void EagerLoadNestedKeyFollowsHandleConverter([DataSources] string context, [Values] EagerLoadingStrategy strategy)
+		{
+			using var db     = GetDataContext(context);
+			using var shapes = db.CreateLocalTable(KindParentRows);
+			using var kinds  = db.CreateLocalTable(KindChildRows);
+
+			var schema = new FluentMappingBuilder(new("ShiftedChildId"))
+				.Entity<KindChild>()
+					.Property(c => c.ChildId)
+						.HasConversion(id => id - 100, value => value + 100)
+				.Entity<KindChildCode>()
+					.Property(c => c.ChildId)
+						.HasConversion(id => id - 100, value => value + 100)
+				.Build()
+				.MappingSchema;
+
+			ITable<KindChild>     children;
+			ITable<KindChildCode> grandchildren;
+
+			using (db.UseMappingSchema(schema))
+			{
+				children      = db.GetTable<KindChild>();
+				grandchildren = db.GetTable<KindChildCode>();
+			}
+
+			var query = db.GetTable<ShapeKindRow>()
+				.Select(p => new
+				{
+					p.Id,
+					Children = children
+						.Where(c => c.ShapeId == p.Id)
+						.Select(c => new
+						{
+							c.ChildId,
+							ShapeIds = grandchildren
+								.Where(g => g.ChildId == c.ChildId)
+								.Select(g => g.ShapeId)
+								.ToList(),
+						})
+						.ToList(),
+				});
+
+			WithStrategy(query, strategy)
+				.ToArray()
+				.OrderBy(r => r.Id)
+				.Select(r => $"{r.Id}:{string.Join(";", r.Children.Select(c => $"{c.ChildId}({string.Join(",", c.ShapeIds)})"))}")
+				.ToArray()
+				.ShouldBe(["1:111(1)", "2:112(2)"]);
+		}
+
+		[ExpressionMethod(nameof(SameLabelExpression))]
+		static bool SameLabel(LabelRow row1, LabelRow row2) => row1.Label == row2.Label;
+
+		static Expression<Func<LabelRow, LabelRow, bool>> SameLabelExpression()
+		{
+			var row1 = Expression.Parameter(typeof(LabelRow), "row1");
+			var row2 = Expression.Parameter(typeof(LabelRow), "row2");
+
+			return Expression.Lambda<Func<LabelRow, LabelRow, bool>>(
+				Expression.Equal(
+					Expression.Property(row1, nameof(LabelRow.Label)),
+					Expression.Property(row2, nameof(LabelRow.Label))),
+				row1,
+				row2);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5951")]
+		public void EagerLoadKeyMatchesHandleWithOtherEnumValues([DataSources] string context, [Values] EagerLoadingStrategy strategy, [Values] bool swappedParent)
+		{
+			using var db  = GetDataContext(context);
+			using var tmp = db.CreateLocalTable(LabelRows);
+
+			var parents  = swappedParent ? GetSwappedLabelTable(db) : db.GetTable<LabelRow>();
+			var children = swappedParent ? db.GetTable<LabelRow>()  : GetSwappedLabelTable(db);
+
+			var query = parents
+				.Select(p => new
+				{
+					p.Id,
+					Children = children
+						.Where(c => SameLabel(p, c))
+						.Select(c => c.Id)
+						.ToList(),
+				});
+
+			WithStrategy(query, strategy)
+				.ToArray()
+				.OrderBy(r => r.Id)
+				.Select(r => $"{r.Id}:{string.Join(",", r.Children)}")
+				.ToArray()
+				.ShouldBe(["1:1", "2:2"]);
+		}
+
+		// The union strategy runs the same commands when a mapping of another entity was added between its two handles.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5951")]
+		public void UnionLoadIsTheSameAcrossUnrelatedMapping([DataSources(false)] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var shapes = db.CreateLocalTable(KindParentRows);
+			using var kinds  = db.CreateLocalTable(KindChildRows);
+
+			var collector = new SqlCollector();
+
+			db.AddInterceptor(collector);
+
+			var parents = db.GetTable<ShapeKindRow>();
+
+			var expected = Load(db.GetTable<KindChild>());
+
+			using (db.UseMappingSchema(UnrelatedMapping()))
+			{
+				var actual = Load(db.GetTable<KindChild>());
+
+				actual.ShouldBe(expected);
+			}
+
+			string[] Load(IQueryable<KindChild> children)
+			{
+				collector.Commands.Clear();
+
+				parents
+					.Select(p => new
+					{
+						p.Id,
+						p.Kind,
+						Children = children
+							.Where(c => c.Kind == p.Kind)
+							.Select(c => new
+							{
+								c.ChildId,
+								c.Kind,
+								Ids = parents
+									.Where(g => g.Kind == c.Kind)
+									.Select(g => g.Id)
+									.ToList(),
+							})
+							.ToList(),
+					})
+					.WithUnionLoadStrategy()
+					.ToArray()
+					.OrderBy(r => r.Id)
+					.Select(r => $"{r.Id}:{string.Join(";", r.Children.Select(c => $"{c.ChildId}({string.Join(",", c.Ids)})"))}")
+					.ToArray()
+					.ShouldBe(["1:11(1)", "2:12(2)"]);
+
+				return collector.Commands.ToArray();
+			}
+		}
+
 		// With one schema throughout, the keyed strategy stays keyed: its child query does not read the parent table again.
+		// So it does when a mapping of another entity was added after the parent's handle was created.
 		// Native Access and Sybase have no VALUES source to join the keys with; a remote context runs its commands elsewhere.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5951")]
-		public void KeyedLoadStaysKeyedUnderOneSchema([DataSources(false, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context)
+		public void KeyedLoadStaysKeyedUnderOneSchema([DataSources(false, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context, [Values] bool unrelatedMapping)
 		{
 			using var db       = GetDataContext(context);
 			using var parents  = db.CreateLocalTable(KindParentRows);
@@ -1481,7 +1918,11 @@ namespace Tests.Mapping
 
 			string[] expected = ["1:11", "2:12"];
 
-			db.GetTable<KindParent>()
+			var handle = db.GetTable<KindParent>();
+
+			using var scope = unrelatedMapping ? db.UseMappingSchema(UnrelatedMapping()) : null;
+
+			handle
 				.LoadWith(p => p.Children)
 				.WithKeyedLoadStrategy()
 				.ToArray()

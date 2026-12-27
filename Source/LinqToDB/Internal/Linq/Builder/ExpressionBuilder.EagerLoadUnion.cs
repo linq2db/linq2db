@@ -595,8 +595,8 @@ namespace LinqToDB.Internal.Linq.Builder
 				return null;
 			}
 
-			// The key column of the carrier is read once for all branches, the way the top-level key is. A nested collection is
-			// looked up by its parent row's own column, so that column has to be read with the same schema.
+			// The key column of the carrier is read with one schema for all branches, the top-level key's. A nested collection
+			// is looked up by its parent row's own column, so that column's schema has to read it the same way.
 			bool IsNestedKeyReadApart()
 			{
 				foreach (var branch in branches)
@@ -615,7 +615,7 @@ namespace LinqToDB.Internal.Linq.Builder
 						{
 							if (keyIndices[k] >= 0
 								&& BuildSqlExpression(rootCteTableCtx, keyVirtualFields[k]) is SqlPlaceholderExpression topLevelKey
-								&& !GetReadSchema(topLevelKey.Sql).Equals(GetReadSchema(branch.Placeholders[keyIndices[k]].Sql)))
+								&& !IsReadLike(QueryHelper.GetColumnDescriptor(topLevelKey.Sql), QueryHelper.GetColumnDescriptor(branch.Placeholders[keyIndices[k]].Sql), topLevelKey.Type))
 							{
 								return true;
 							}
@@ -624,6 +624,18 @@ namespace LinqToDB.Internal.Linq.Builder
 				}
 
 				return false;
+			}
+
+			// A value is read as its column's type and then converted to the requested one, both with the column's schema.
+			// The converters are not compared: UNION ALL reads columns whose converters differ branch by branch.
+			bool IsReadLike(ColumnDescriptor? column1, ColumnDescriptor? column2, Type type)
+			{
+				var schema1 = GetReadSchema(column1);
+				var schema2 = GetReadSchema(column2);
+
+				return schema1.ReadsLike(schema2, type)
+					&& (column1 == null || schema1.ReadsLike(schema2, column1.MemberType))
+					&& (column2 == null || schema1.ReadsLike(schema2, column2.MemberType));
 			}
 
 			// Note: allDependencies only contains actual correlation columns (from CollectDependencies).
@@ -646,14 +658,13 @@ namespace LinqToDB.Internal.Linq.Builder
 			const int dataSlotOffset = 3;
 			var slotTypes      = new List<Type>            { typeof(int), carrierKeyType, typeof(long) };
 			var slotDbTypes    = new List<DbDataType>();                     // parallel to slotOwners (data slots only)
-			var slotConverters = new List<IValueConverter?>();               // parallel to slotOwners
-			var slotSchemas    = new List<MappingSchema>();                  // parallel to slotOwners
+			var slotColumns    = new List<ColumnDescriptor?>();              // parallel to slotOwners
 			var slotOwners     = new List<int>();                            // parallel to slotDbTypes; -1 = shared
 
 			// For each branch, slotMap[b][c] = carrier slot index for column c of branch b
 			var slotMaps = new int[branches.Count + 1][]; // +1 for parent branch
 
-			int AllocateSlot(int branchIndex, Type colType, DbDataType dbType, IValueConverter? converter, MappingSchema readSchema, int[] currentSlotMap, int columnsBuiltSoFar)
+			int AllocateSlot(int branchIndex, Type colType, DbDataType dbType, ColumnDescriptor? column, int[] currentSlotMap, int columnsBuiltSoFar)
 			{
 				nextSlot: for (int s = 0; s < slotOwners.Count; s++)
 				{
@@ -666,10 +677,10 @@ namespace LinqToDB.Internal.Linq.Builder
 					if (!slotDbTypes[s].Equals(dbType))
 						continue;
 
-					if (!ReferenceEquals(slotConverters[s], converter))
+					if (!ReferenceEquals(slotColumns[s]?.ValueConverter, column?.ValueConverter))
 						continue;
 
-					if (!slotSchemas[s].Equals(readSchema))
+					if (!IsReadLike(slotColumns[s], column, colType))
 						continue;
 
 					for (int pc = 0; pc < columnsBuiltSoFar; pc++)
@@ -686,17 +697,16 @@ namespace LinqToDB.Internal.Linq.Builder
 				slotOwners    .Add(branchIndex);
 				slotTypes     .Add(colType);
 				slotDbTypes   .Add(dbType);
-				slotConverters.Add(converter);
-				slotSchemas   .Add(readSchema);
+				slotColumns   .Add(column);
 				return newSlot;
 			}
 
-			(DbDataType DbType, IValueConverter? Converter, MappingSchema ReadSchema) GetSlotMetadata(SqlPlaceholderExpression placeholder, Type nullableClrType, MappingSchema mappingSchema)
+			(DbDataType DbType, ColumnDescriptor? Column) GetSlotMetadata(SqlPlaceholderExpression placeholder, Type nullableClrType, MappingSchema mappingSchema)
 			{
 				var descriptor = QueryHelper.GetColumnDescriptor(placeholder.Sql);
 				var dbType     = (descriptor?.GetDbDataType(true) ?? QueryHelper.GetDbDataType(placeholder.Sql, mappingSchema))
 					.WithSystemType(nullableClrType);
-				return (dbType, descriptor?.ValueConverter, GetReadSchema(placeholder.Sql));
+				return (dbType, descriptor);
 			}
 
 			for (int b = 0; b < branches.Count; b++)
@@ -710,8 +720,8 @@ namespace LinqToDB.Internal.Linq.Builder
 					if (colType.IsValueType && Nullable.GetUnderlyingType(colType) == null)
 						colType = typeof(Nullable<>).MakeGenericType(colType);
 
-					var (dbType, converter, readSchema) = GetSlotMetadata(phs[c], colType, branches[b].DetailContext.MappingSchema);
-					slotMaps[b][c] = AllocateSlot(b, colType, dbType, converter, readSchema, slotMaps[b], c);
+					var (dbType, column) = GetSlotMetadata(phs[c], colType, branches[b].DetailContext.MappingSchema);
+					slotMaps[b][c] = AllocateSlot(b, colType, dbType, column, slotMaps[b], c);
 				}
 			}
 
@@ -727,8 +737,8 @@ namespace LinqToDB.Internal.Linq.Builder
 				if (colType.IsValueType && Nullable.GetUnderlyingType(colType) == null)
 					colType = typeof(Nullable<>).MakeGenericType(colType);
 
-				var (dbType, converter, readSchema) = GetSlotMetadata(mainPlaceholders[c], colType, buildContext.MappingSchema);
-				parentSlotMap[c] = AllocateSlot(parentSetId, colType, dbType, converter, readSchema, parentSlotMap, c);
+				var (dbType, column) = GetSlotMetadata(mainPlaceholders[c], colType, buildContext.MappingSchema);
+				parentSlotMap[c] = AllocateSlot(parentSetId, colType, dbType, column, parentSlotMap, c);
 			}
 
 			var maxColumns = DataContext.SqlProviderFlags.MaxColumnCount;

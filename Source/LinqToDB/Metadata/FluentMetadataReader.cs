@@ -47,9 +47,20 @@ namespace LinqToDB.Metadata
 					_dynamicColumns.TryAdd(kvp.Key, kvp.Value.ToArray());
 			}
 
+			MappedEnums = _members
+				.Where(static m => m.Key.DeclaringType is { IsEnum: true } && m.Value.Any(static a => a is MapValueAttribute))
+				.Select(static m => m.Key.DeclaringType!)
+				.Distinct()
+				.ToArray();
+
 			_objectId = CalculateObjectID();
 			_cache    = new(GetAllAttributes);
 		}
+
+		/// <summary>
+		/// Enums whose values are mapped here.
+		/// </summary>
+		internal IReadOnlyList<Type> MappedEnums { get; }
 
 		private MappingAttribute[] GetAllAttributes(Type? sourceType, ICustomAttributeProvider attributeProvider)
 		{
