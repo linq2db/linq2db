@@ -2652,8 +2652,6 @@ namespace Tests.Linq
 
 		#endregion
 
-		#region Optional association — element operator over a parent row that is missing
-
 		[Table]
 		sealed class OptMaster
 		{
@@ -2723,8 +2721,6 @@ namespace Tests.Linq
 			present.Master.ShouldNotBeNull();
 			present.Master!.Details.Count.ShouldBe(2);
 		}
-
-		#endregion
 
 		[Table]
 		sealed class PkParent
