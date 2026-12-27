@@ -138,11 +138,15 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 			var command     = dataConnection.GetOrCreateCommand();
 
 			// table name shouldn't be escaped
-			// TOD: test FQN
-			var tableName   = table.TableName;
+			var tableName   = GetTableName(sqlBuilder, options.BulkCopyOptions, table, escaped: false);
+			var database    = $"/{dbConnection.Database.Trim('/')}/";
 			var fields      = columns.Select(column => column.ColumnName).ToArray();
 
 			var batchSize   = options.BulkCopyOptions.MaxBatchSize ?? 10_000;
+
+			// the driver adds the database of the connection itself
+			if (tableName.StartsWith(database, StringComparison.Ordinal))
+				tableName = tableName.Substring(database.Length);
 
 			var rd = createDataReader(columns);
 			await using var _ = rd.ConfigureAwait(false);

@@ -564,7 +564,7 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 				{
 					fullName.Value
 						.Append('/')
-						.Append(name.Database)
+						.Append(name.Database.Trim('/')) // YdbConnection.Database starts with a slash
 						.Append('/');
 				}
 
@@ -578,7 +578,7 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 				fqn = fullName.Value.ToString()!;
 			}
 
-			return Convert(sb, fqn, objectType);
+			return escape ? Convert(sb, fqn, objectType) : sb.Append(fqn);
 		}
 
 		protected override void BuildSqlCastExpression(SqlCastExpression castExpression)

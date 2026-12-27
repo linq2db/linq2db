@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Data.Common;
 using System.Globalization;
 using System.Linq;
 using System.Reflection;
@@ -331,6 +332,91 @@ namespace Tests.DataProvider
 			var query = cte.Where(c => c.ParentID == p);
 
 			query.ToList();
+		}
+
+		[Table("BulkCopyTarget")]
+		sealed class BulkCopyTargetRow
+		{
+			[PrimaryKey] public int Id { get; set; }
+		}
+
+		// YDB: the driver takes one path, made of the database, the folder and the table
+		[Test]
+		public async Task BulkCopyTargetFromOptions(
+			[IncludeDataSources(false, TestProvName.AllYdb)] string  context,
+			[Values(null, "BulkCopyTargetOther")]            string? tableName,
+			[Values(null, "BulkCopyTargetFolder")]           string? schemaName,
+			[Values(null, "local", "/local")]                string? databaseName,
+			[Values]                                         bool    isAsync)
+		{
+			using var db     = GetDataConnection(context);
+			using var mapped = db.CreateLocalTable<BulkCopyTargetRow>();
+			using var other  = tableName == null && schemaName == null ? null : db.CreateLocalTable<BulkCopyTargetRow>(tableName, schemaName);
+
+			var rows    = new[] { new BulkCopyTargetRow { Id = 1 }, new BulkCopyTargetRow { Id = 2 } };
+			var options = new BulkCopyOptions
+			{
+				BulkCopyType = BulkCopyType.ProviderSpecific,
+				TableName    = tableName,
+				SchemaName   = schemaName,
+				DatabaseName = databaseName,
+			};
+
+			if (isAsync)
+				await db.BulkCopyAsync(options, rows);
+			else
+				db.BulkCopy(options, rows);
+
+			(other ?? mapped)
+				.Count()
+				.ShouldBe(2);
+
+			if (other != null)
+			{
+				mapped
+					.Count()
+					.ShouldBe(0);
+			}
+		}
+
+		// YDB: the only database of the server is "local"
+		[Test]
+		public void BulkCopyUnknownDatabase([IncludeDataSources(false, TestProvName.AllYdb)] string context)
+		{
+			using var db    = GetDataConnection(context);
+			using var table = db.CreateLocalTable<BulkCopyTargetRow>();
+
+			var options = new BulkCopyOptions { BulkCopyType = BulkCopyType.ProviderSpecific, DatabaseName = "unknown" };
+
+			Assert.That(
+				() => db.BulkCopy(options, [new BulkCopyTargetRow { Id = 1 }]),
+				Throws.InstanceOf<DbException>());
+
+			table
+				.Count()
+				.ShouldBe(0);
+		}
+
+		// YDB: see BulkCopyTargetFromOptions
+		[Test]
+		public void BulkCopyTargetFromTable([IncludeDataSources(false, TestProvName.AllYdb)] string context)
+		{
+			using var db     = GetDataConnection(context);
+			using var mapped = db.CreateLocalTable<BulkCopyTargetRow>();
+			using var other  = db.CreateLocalTable<BulkCopyTargetRow>("BulkCopyTargetOther", "BulkCopyTargetFolder");
+
+			db.GetTable<BulkCopyTargetRow>()
+				.TableName("BulkCopyTargetOther")
+				.SchemaName("BulkCopyTargetFolder")
+				.BulkCopy(new BulkCopyOptions { BulkCopyType = BulkCopyType.ProviderSpecific }, [new BulkCopyTargetRow { Id = 1 }]);
+
+			other
+				.Count()
+				.ShouldBe(1);
+
+			mapped
+				.Count()
+				.ShouldBe(0);
 		}
 
 		[Test]
