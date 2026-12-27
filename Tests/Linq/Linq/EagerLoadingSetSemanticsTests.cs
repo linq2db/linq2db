@@ -1121,6 +1121,40 @@ namespace Tests.Linq
 				.ShouldContain("WITH", Exactly.Once());
 		}
 
+		// The Value of a nullable column of the nested collection's own parent row is not a key of the root: the nested
+		// branch keys by the Value, as its parent branch keys by the root's column, and the query stays one CteUnion
+		// statement. SQLite, PostgreSQL and SQL Server run it as one statement, as the test above.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		public void NullableParentColumnInNestedDetailKeepsCteUnion(
+			[IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllPostgreSQL, TestProvName.AllSqlServer2008Plus)] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
+
+			var query = db.Parent
+				.Select(p => new
+				{
+					p.ParentID,
+					Grands = db.GrandChild
+						.Where(g => g.ParentID == p.ParentID && g.ChildID != null)
+						.Select(g => new
+						{
+							g.GrandChildID,
+							Kids = db.Child
+								.Where(c => c.ChildID == g.ChildID!.Value)
+								.Select(c => c.ParentID)
+								.OrderBy(i => i)
+								.ToList(),
+						})
+						.OrderBy(g => g.GrandChildID)
+						.ToList(),
+				});
+
+			AssertQuery(query);
+
+			GetCurrentBaselines()
+				.ShouldContain("WITH", Exactly.Once());
+		}
+
 		// Outside DISTINCT the same holds: a detail query that reads the Value of a nullable grouping key behind its
 		// HasValue test keys by the nullable key, so a group without a key fails neither the keyed strategies nor the
 		// CTE field that carries the key.
