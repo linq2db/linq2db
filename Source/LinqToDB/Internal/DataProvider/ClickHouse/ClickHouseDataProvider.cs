@@ -31,6 +31,11 @@ namespace LinqToDB.Internal.DataProvider.ClickHouse
 
 	public abstract class ClickHouseDataProvider : DynamicDataProviderBase<ClickHouseProviderAdapter>
 	{
+#if NETSTANDARD2_0
+		// RuntimeInformation is in a separate assembly before .NET Framework 4.7.1
+		static readonly bool _isNetFramework = string.Equals(typeof(object).Assembly.GetName().Name, "mscorlib", StringComparison.Ordinal);
+#endif
+
 		protected ClickHouseDataProvider(string name, ClickHouseProvider provider)
 			: base(name, GetMappingSchema(provider), ClickHouseProviderAdapter.GetInstance(provider))
 		{
@@ -230,6 +235,9 @@ namespace LinqToDB.Internal.DataProvider.ClickHouse
 #if NETFRAMEWORK
 					// https://github.com/ClickHouse/clickhouse-cs/issues/109
 					(ClickHouseProvider.ClickHouseDriver, DataType.VarBinary, byte[] val) => Encoding.UTF8.GetString(val),
+#elif NETSTANDARD2_0
+					// same problem; on modern .NET the driver gets the bytes unchanged
+					(ClickHouseProvider.ClickHouseDriver, DataType.VarBinary, byte[] val) when _isNetFramework => Encoding.UTF8.GetString(val),
 #endif
 
 					(ClickHouseProvider.ClickHouseDriver, DataType.NChar or DataType.Char, string val) => FixSize(Encoding.UTF8.GetBytes(val), dataType.Length ?? ClickHouseMappingSchema.DEFAULT_FIXED_STRING_LENGTH),
