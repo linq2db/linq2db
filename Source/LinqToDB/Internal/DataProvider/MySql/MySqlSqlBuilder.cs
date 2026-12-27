@@ -6,6 +6,7 @@ using System.Text;
 
 using LinqToDB.DataProvider;
 using LinqToDB.DataProvider.MySql;
+using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.SqlProvider;
 using LinqToDB.Internal.SqlQuery;
@@ -361,6 +362,19 @@ namespace LinqToDB.Internal.DataProvider.MySql
 
 		protected override void BuildInsertOrUpdateQuery(SqlInsertOrUpdateStatement insertOrUpdate)
 		{
+			// MySQL would read the joined column, written without its table, as a column of the target
+			foreach (var table in insertOrUpdate.SelectQuery.From.Tables)
+			{
+				foreach (var join in table.Joins)
+				{
+					if (QueryHelper.IsUsedBySetters(insertOrUpdate.SelectQuery, insertOrUpdate.Insert.Items, join.Table)
+						|| QueryHelper.IsUsedBySetters(insertOrUpdate.SelectQuery, insertOrUpdate.Update.Items, join.Table))
+					{
+						throw new LinqToDBException(ErrorHelper.MySql.Error_JoinInUpsertSetter);
+					}
+				}
+			}
+
 			var nullability = new NullabilityContext(insertOrUpdate.SelectQuery);
 
 			var position = StringBuilder.Length;

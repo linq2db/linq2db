@@ -1294,6 +1294,15 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 
 			Visit(selectQuery);
 
+			// these stand outside the query, but read its sources
+			if (_rootElement is SqlInsertOrUpdateStatement statement && ReferenceEquals(statement.SelectQuery, selectQuery))
+			{
+				statement.UpdateWhere = (SqlSearchCondition?)Visit(statement.UpdateWhere);
+
+				foreach (var key in statement.Update.Keys)
+					key.Expression = (ISqlExpression?)Visit(key.Expression);
+			}
+
 			_correcting       = null;
 			_skipInCorrection = null;
 
@@ -4064,6 +4073,17 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 				{
 					var join = table.Joins[index];
 
+					// before the APPLY is turned into another join
+					if (MoveUpsertJoinToSubQuery(selectQuery, join))
+					{
+						table.Joins.RemoveAt(index);
+
+						isModified = true;
+
+						--index;
+						continue;
+					}
+
 					if (join.JoinType is JoinType.CrossApply or JoinType.OuterApply or JoinType.FullApply or JoinType.RightApply)
 					{
 						if (OptimizeApplyJoin(selectQuery, join, doNotEmulate: true, ref doNotRemoveQueries))
@@ -4652,6 +4672,83 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 			return subQuery;
 		}
 
+		// An upsert sent as one command has no FROM that could hold a join, and neither has the INSERT half of an upsert split
+		// in two: a sub-query used there more than once is repeated instead.
+		bool MoveUpsertJoinToSubQuery(SelectQuery parentQuery, SqlJoinedTable join)
+		{
+			if (_rootElement is not SqlInsertOrUpdateStatement statement || !ReferenceEquals(statement.SelectQuery, parentQuery))
+				return false;
+
+			if (join is not
+				{
+					JoinType: JoinType.OuterApply,
+					Condition.IsTrue: true,
+					Table: { HasJoins: false, Source: SelectQuery { HasNoColumns: false } joinQuery },
+				})
+			{
+				return false;
+			}
+
+			// left to MoveSingleOuterJoinToSubQuery: a query without a FROM and a column used once
+			if (joinQuery is { HasNoTables: true, DoNotRemove: false }
+				|| joinQuery.IsSingleColumn && CountUsage(parentQuery, joinQuery.Select.Columns[0]) <= 1)
+			{
+				return false;
+			}
+
+			if (Linq.Builder.UpsertBuilder.WillEmulateInsertOrUpdate(statement, _providerFlags)
+				&& !QueryHelper.IsUsedBySetters(parentQuery, statement.Insert.Items, join.Table))
+			{
+				return false;
+			}
+
+			if (!joinQuery.IsSingleColumn && !IsSameRowPerColumn(joinQuery))
+				return false;
+
+			// a sub-query that reads the target row works only in an UPDATE with a FROM, and there SQL Server 2005 and Sybase name
+			// the target by an alias that a scalar sub-query would not use
+			if (QueryHelper.IsDependsOnOuterSources(joinQuery))
+				return false;
+
+			if (!join.Cardinality.HasFlag(SourceCardinality.One) && !IsLimitedToOneRecord(parentQuery, joinQuery, _evaluationContext))
+				return false;
+
+			if (_updateTable != null && joinQuery.HasElement(_updateTable))
+				return false;
+
+			if (!_providerFlags.IsCountSubQuerySupported && joinQuery.Select.Columns.Exists(c => QueryHelper.IsAggregationFunction(c.Expression)))
+				return false;
+
+			if (!joinQuery.HasNoTables && !SqlProviderHelper.IsValidQuery(joinQuery, parentQuery: parentQuery, fakeJoin: null, columnSubqueryLevel: 0, _providerFlags, out _))
+				return false;
+
+			ReplaceColumnsWithSubQueries(joinQuery);
+
+			return true;
+
+			// Each copy keeps one column. DISTINCT and a set operation then return other rows, and a grouped query can lose its
+			// order, also when they are nested: the unused columns are removed there too.
+			static bool IsSameRowPerColumn(SelectQuery query)
+			{
+				var isGrouped = false;
+				var isOrdered = false;
+
+				foreach (var source in QueryHelper.EnumerateAccessibleSources(query))
+				{
+					if (source is not SelectQuery selectQuery)
+						continue;
+
+					if (selectQuery.HasSetOperators || selectQuery.Select.IsDistinct)
+						return false;
+
+					isGrouped |= selectQuery.HasGroupBy;
+					isOrdered |= selectQuery.HasOrderBy;
+				}
+
+				return !isGrouped || !isOrdered;
+			}
+		}
+
 		bool MoveSingleOuterJoinToSubQuery(SelectQuery parentQuery, SqlJoinedTable join, ref List<SelectQuery>? doNotRemoveQueries, bool processMultiColumn, bool deduplicate, out bool isModified)
 		{
 			isModified = false;
@@ -4871,8 +4968,15 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 
 			joinQuery.Where.ConcatSearchCondition(join.Condition);
 
-			// replacing column with subquery
+			ReplaceColumnsWithSubQueries(joinQuery);
 
+			isModified = true;
+
+			return true;
+		}
+
+		void ReplaceColumnsWithSubQueries(SelectQuery joinQuery)
+		{
 			for (var index = joinQuery.Select.Columns.Count - 1; index >= 0; index--)
 			{
 				var queryToReplace = joinQuery;
@@ -4891,12 +4995,8 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 					queryToReplace.Select.Columns.Add(sourceColumn);
 				}
 
-				isModified = true;
-
 				NotifyReplaced(queryToReplace, testedColumn);
 			}
-
-			return true;
 		}
 
 		void OptimizeInnerQueries(SelectQuery selectQuery, List<SelectQuery>? doNotRemoveQueries)

@@ -553,9 +553,17 @@ namespace LinqToDB.Internal.Linq.Builder
 
 				insertContext.Into ??= sequence;
 
+				if (ReferenceEquals(insertContext.Into, sequence))
+				{
+					// there is no source: a sub-query in a value must not join to the target, which would insert a row per target row
+					sequence = new SelectContext(buildInfo.Parent, SequenceHelper.CreateRef(sequence), sequence, new SelectQuery(), buildInfo.IsSubQuery);
+
+					insertContext.QuerySequence               = sequence;
+					insertContext.InsertStatement.SelectQuery = sequence.SelectQuery;
+				}
+
 				var tableType  = methodCall.Method.GetGenericArguments()[1];
 				var contextRef = new ContextRefExpression(tableType, insertContext.Into);
-				var sourceRef  = SequenceHelper.CreateRef(sequence);
 
 				var extractExp = SequenceHelper.PrepareBody(extract, insertContext.Into);
 				var updateExpr = update;
@@ -567,7 +575,7 @@ namespace LinqToDB.Internal.Linq.Builder
 					forceParameters = false;
 				}
 
-				UpdateBuilder.ParseSet(contextRef, extractExp, updateExpr, insertContext.SetExpressions, forceParameters);
+				UpdateBuilder.ParseSet(contextRef, sequence, extractExp, updateExpr, insertContext.SetExpressions, forceParameters);
 				insertContext.LastBuildInfo = buildInfo;
 
 				return BuildSequenceResult.FromContext(insertContext);

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Linq.Expressions;
 using System.Threading.Tasks;
 
 using LinqToDB;
@@ -2613,6 +2614,655 @@ namespace Tests.xUpdate
 				Value3 = tb.Where(r => r.Id == id2).Select(r => r.Value4).SingleOrDefault(),
 				Value4 = "string 2",
 			});
+		}
+
+		static InsertFromWithConstantsTable[] RepeatingSubquerySource() =>
+		[
+			new() { Id = 1, Value = 10, Value1 = "a" },
+			new() { Id = 2 },
+		];
+
+		static void AssertRows(ITable<InsertFromWithConstantsTable> table, params (int Id, int? Value, string? Value1, string? Value2)[] expected)
+		{
+			table
+				.ToArray()
+				.Select(r => (r.Id, r.Value, r.Value1, r.Value2))
+				.OrderBy(r => r.Id)
+				.ShouldBe(expected);
+		}
+
+		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllNativeAccess, ErrorMessage = ErrorHelper.Error_Subquery_in_Fromless_Select)]
+		public void InsertValueRepeatingSubquery([DataSources] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var source = db.CreateLocalTable("RepeatingSubquerySource", RepeatingSubquerySource());
+			using var target = db.CreateLocalTable<InsertFromWithConstantsTable>();
+
+			// the first insert meets an empty target, the next ones a target with rows
+			Insert(11, 1);
+			Insert(12, 2);
+			Insert(13, 1);
+
+			AssertRows(target, (11, 1, "a", "a"), (12, 2, null, null), (13, 1, "a", "a"));
+
+			void Insert(int newId, int sourceId)
+			{
+				var found = source
+					.Where(r => r.Id == sourceId)
+					.Select(r => r.Value1);
+
+				target
+					.Value(t => t.Id,     newId)
+					.Value(t => t.Value,  sourceId)
+					.Value(t => t.Value1, () => found.SingleOrDefault())
+					.Value(t => t.Value2, () => found.SingleOrDefault())
+					.Insert();
+			}
+		}
+
+		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllNativeAccess, ErrorMessage = ErrorHelper.Error_Subquery_in_Fromless_Select)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Sybase.Error_JoinToDerivedTableWithTakeInvalid)]
+		public void InsertValueRepeatingSubqueryFirst([DataSources] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var source = db.CreateLocalTable("RepeatingSubquerySource", RepeatingSubquerySource());
+			using var target = db.CreateLocalTable<InsertFromWithConstantsTable>();
+
+			// the first insert meets an empty target
+			Insert(11);
+			Insert(12);
+
+			AssertRows(target, (11, 10, "a", "a"), (12, 10, "a", "a"));
+
+			void Insert(int newId)
+			{
+				var found = source.Where(r => r.Id == 1);
+
+				target
+					.Value(t => t.Id,     newId)
+					.Value(t => t.Value,  () => found.FirstOrDefault()!.Value)
+					.Value(t => t.Value1, () => found.FirstOrDefault()!.Value1)
+					.Value(t => t.Value2, () => found.Select(r => r.Value1).FirstOrDefault())
+					.Insert();
+			}
+		}
+
+		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllNativeAccess, ErrorMessage = ErrorHelper.Error_Subquery_in_Fromless_Select)]
+		public void InsertIntoRepeatingSubquery([DataSources] string context, [Values] bool into)
+		{
+			using var db     = GetDataContext(context);
+			using var source = db.CreateLocalTable("RepeatingSubquerySource", RepeatingSubquerySource());
+			using var target = db.CreateLocalTable<InsertFromWithConstantsTable>();
+
+			Insert(11, 1);
+			Insert(12, 2);
+			Insert(13, 1);
+
+			AssertRows(target, (11, 1, "a", "a"), (12, 2, null, null), (13, 1, "a", "a"));
+
+			void Insert(int newId, int sourceId)
+			{
+				var found = source
+					.Where(r => r.Id == sourceId)
+					.Select(r => r.Value1);
+
+				(into ? db.Into(target) : target.AsValueInsertable())
+					.Value(t => t.Id,     newId)
+					.Value(t => t.Value,  sourceId)
+					.Value(t => t.Value1, () => found.SingleOrDefault())
+					.Value(t => t.Value2, () => found.SingleOrDefault())
+					.Insert();
+			}
+		}
+
+		[Table]
+		sealed class RepeatingSubqueryIdentity
+		{
+			[PrimaryKey, Identity] public int     Id     { get; set; }
+			[Column(Length = 50)]  public string? Value1 { get; set; }
+			[Column(Length = 50)]  public string? Value2 { get; set; }
+		}
+
+		// ClickHouse has no identity; Oracle refuses RETURNING after INSERT ... SELECT.
+		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllNativeAccess, ErrorMessage = ErrorHelper.Error_Subquery_in_Fromless_Select)]
+		public void InsertValueWithIdentityRepeatingSubquery([DataSources(TestProvName.AllClickHouse, TestProvName.AllOracle)] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var source = db.CreateLocalTable("RepeatingSubquerySource", RepeatingSubquerySource());
+			using var target = db.CreateLocalTable<RepeatingSubqueryIdentity>();
+
+			var found = source
+				.Where(r => r.Id == 1)
+				.Select(r => r.Value1);
+
+			for (var i = 1; i <= 2; i++)
+			{
+				var id = target
+					.Value(t => t.Value1, () => found.SingleOrDefault())
+					.Value(t => t.Value2, () => found.SingleOrDefault())
+					.InsertWithInt32Identity();
+
+				target
+					.Count()
+					.ShouldBe(i);
+
+				var inserted = target.Single(r => r.Id == id);
+
+				inserted.Value1.ShouldBe("a");
+				inserted.Value2.ShouldBe("a");
+			}
+		}
+
+		sealed class RepeatingSubqueryName
+		{
+			public string? First { get; set; }
+			public string? Last  { get; set; }
+		}
+
+		[Table]
+		[Column("FirstName", "Name.First", Length = 50)]
+		[Column("LastName",  "Name.Last",  Length = 50)]
+		sealed class RepeatingSubqueryPerson
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			public RepeatingSubqueryName Name { get; set; } = null!;
+		}
+
+		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllNativeAccess, ErrorMessage = ErrorHelper.Error_Subquery_in_Fromless_Select)]
+		public void InsertValueComplexTypeRepeatingSubquery([DataSources] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var source = db.CreateLocalTable("RepeatingSubquerySource", RepeatingSubquerySource());
+			using var target = db.CreateLocalTable<RepeatingSubqueryPerson>();
+
+			var found = source
+				.Where(r => r.Id == 1)
+				.Select(r => r.Value1);
+
+			for (var i = 1; i <= 2; i++)
+			{
+				var id = i;
+
+				target
+					.Value(t => t.Id,   () => id)
+					.Value(t => t.Name, () => new RepeatingSubqueryName { First = found.SingleOrDefault(), Last = found.SingleOrDefault() })
+					.Insert();
+			}
+
+			AssertNames((1, "a", "a"), (2, "a", "a"));
+
+			source
+				.Into(target)
+				.Value(t => t.Id,   s => s.Id + 10)
+				.Value(t => t.Name, s => new RepeatingSubqueryName { First = found.SingleOrDefault(), Last = found.SingleOrDefault() })
+				.Insert();
+
+			AssertNames((1, "a", "a"), (2, "a", "a"), (11, "a", "a"), (12, "a", "a"));
+
+			void AssertNames(params (int Id, string? First, string? Last)[] expected)
+			{
+				target
+					.OrderBy(r => r.Id)
+					.Select(r => new { r.Id, r.Name.First, r.Name.Last })
+					.ToArray()
+					.Select(r => (r.Id, r.First, r.Last))
+					.ShouldBe(expected);
+			}
+		}
+
+		// Native Access, SqlCe, Sybase and SQL Server 2005 refuse a sub-query in VALUES.
+		[Test]
+		public void InsertOrUpdateRepeatingSubqueryInInsert([InsertOrUpdateDataSources(TestProvName.AllNativeAccess, TestProvName.AllSqlCe, TestProvName.AllSybase, TestProvName.AllSqlServer2005)] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var source = db.CreateLocalTable("RepeatingSubquerySource", RepeatingSubquerySource());
+			using var target = db.CreateLocalTable<InsertFromWithConstantsTable>();
+
+			Upsert(11, 1);
+			Upsert(12, 2);
+
+			AssertRows(target, (11, 20, "a", "a"), (12, 2, null, null));
+
+			Upsert(11, 1);
+
+			AssertRows(target, (11, 8, "a", "a"), (12, 2, null, null));
+
+			// several columns of one sub-query, and an aggregate
+			target.InsertOrUpdate(
+				() => new InsertFromWithConstantsTable
+				{
+					Id     = 13,
+					Value  = (source.Max(r => r.Value) ?? 1) + (source.Max(r => r.Value) ?? 1),
+					Value1 = source.SingleOrDefault(r => r.Id == 1)!.Value1,
+					Value2 = source.SingleOrDefault(r => r.Id == 1)!.Value1,
+				},
+				t => new InsertFromWithConstantsTable { Value = 8 });
+
+			AssertRows(target, (11, 8, "a", "a"), (12, 2, null, null), (13, 20, "a", "a"));
+
+			// different columns of one row
+			target.InsertOrUpdate(
+				() => new InsertFromWithConstantsTable
+				{
+					Id     = 14,
+					Value  = source.SingleOrDefault(r => r.Id == 1)!.Value,
+					Value1 = source.SingleOrDefault(r => r.Id == 1)!.Value1,
+				},
+				t => new InsertFromWithConstantsTable { Value = 8 });
+
+			AssertRows(target, (11, 8, "a", "a"), (12, 2, null, null), (13, 20, "a", "a"), (14, 10, "a", null));
+
+			void Upsert(int id, int sourceId)
+			{
+				var found  = source.Where(r => r.Id == sourceId);
+				var value  = found.Select(r => r.Value);
+				var value1 = found.Select(r => r.Value1);
+
+				target.InsertOrUpdate(
+					() => new InsertFromWithConstantsTable
+					{
+						Id     = id,
+						Value  = (value.SingleOrDefault() ?? 1) + (value.SingleOrDefault() ?? 1),
+						Value1 = value1.SingleOrDefault(),
+						Value2 = value1.SingleOrDefault(),
+					},
+					t => new InsertFromWithConstantsTable { Value = 8 });
+			}
+		}
+
+		// As above; Informix refuses a limited sub-query in VALUES.
+		[Test]
+		public void InsertOrUpdateRepeatingSubqueryFirstInInsert([InsertOrUpdateDataSources(TestProvName.AllNativeAccess, TestProvName.AllSqlCe, TestProvName.AllSybase, TestProvName.AllSqlServer2005, TestProvName.AllInformix)] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var source = db.CreateLocalTable("RepeatingSubquerySource", RepeatingSubquerySource());
+			using var target = db.CreateLocalTable<InsertFromWithConstantsTable>();
+
+			var found = source.Where(r => r.Id == 1);
+
+			target.InsertOrUpdate(
+				() => new InsertFromWithConstantsTable
+				{
+					Id     = 11,
+					Value  = found.FirstOrDefault()!.Value,
+					Value1 = found.FirstOrDefault()!.Value1,
+				},
+				t => new InsertFromWithConstantsTable { Value = 8 });
+
+			AssertRows(target, (11, 10, "a", null));
+		}
+
+		// Native Access, SqlCe and DuckDB refuse a sub-query in the SET of an upsert.
+		[Test]
+		public void InsertOrUpdateRepeatingSubqueryInUpdate([InsertOrUpdateDataSources(TestProvName.AllNativeAccess, TestProvName.AllSqlCe, TestProvName.AllDuckDB)] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var source = db.CreateLocalTable("RepeatingSubquerySource", RepeatingSubquerySource());
+			using var target = db.CreateLocalTable<InsertFromWithConstantsTable>();
+
+			Upsert(11, 1);
+			Upsert(12, 2);
+
+			AssertRows(target, (11, 7, "new", null), (12, 7, "new", null));
+
+			Upsert(11, 1);
+
+			AssertRows(target, (11, 20, "a", "a"), (12, 7, "new", null));
+
+			Upsert(12, 2);
+
+			AssertRows(target, (11, 20, "a", "a"), (12, 2, null, null));
+
+			// different columns of one row
+			target.InsertOrUpdate(
+				() => new InsertFromWithConstantsTable { Id = 12, Value = 7 },
+				t => new InsertFromWithConstantsTable
+				{
+					Value  = source.SingleOrDefault(r => r.Id == 1)!.Value,
+					Value1 = source.SingleOrDefault(r => r.Id == 1)!.Value1,
+				});
+
+			AssertRows(target, (11, 20, "a", "a"), (12, 10, "a", null));
+
+			void Upsert(int id, int sourceId)
+			{
+				var found  = source.Where(r => r.Id == sourceId);
+				var value  = found.Select(r => r.Value);
+				var value1 = found.Select(r => r.Value1);
+
+				target.InsertOrUpdate(
+					() => new InsertFromWithConstantsTable { Id = id, Value = 7, Value1 = "new" },
+					t => new InsertFromWithConstantsTable
+					{
+						Value  = (value.SingleOrDefault() ?? 1) + (value.SingleOrDefault() ?? 1),
+						Value1 = value1.SingleOrDefault(),
+						Value2 = value1.SingleOrDefault(),
+					});
+			}
+		}
+
+		// These run a separate UPDATE command, which can hold the join.
+		[Test]
+		public void InsertOrUpdateRepeatingSubqueryInUpdateKeepsJoin([IncludeDataSources(TestProvName.AllAccessLibRed, TestProvName.AllPostgreSQL93Minus)] string context)
+		{
+			var queries = new SaveQueriesInterceptor();
+
+			using var db     = GetDataContext(context, o => o.UseInterceptor(queries));
+			using var source = db.CreateLocalTable("RepeatingSubquerySource", RepeatingSubquerySource());
+			using var target = db.CreateLocalTable([new InsertFromWithConstantsTable { Id = 11, Value = 5 }]);
+
+			var found = source
+				.Where(r => r.Id == 1)
+				.Select(r => r.Value1);
+
+			queries.Queries.Clear();
+
+			target.InsertOrUpdate(
+				() => new InsertFromWithConstantsTable { Id = 11, Value = 7 },
+				t => new InsertFromWithConstantsTable
+				{
+					Value1 = found.SingleOrDefault(),
+					Value2 = found.SingleOrDefault(),
+				});
+
+			var update = queries.Queries.Single(q => q.Contains("UPDATE"));
+
+			update.ShouldContain("RepeatingSubquerySource");
+			update
+				.IndexOf("RepeatingSubquerySource", StringComparison.Ordinal)
+				.ShouldBe(update.LastIndexOf("RepeatingSubquerySource", StringComparison.Ordinal));
+
+			AssertRows(target, (11, 5, "a", "a"));
+		}
+
+		// A copy for each column would not read them from the same row, so these are refused instead of repeated. MySQL needs its
+		// own refusal: it would run the statement and read the columns of the new row.
+		[Test]
+		public void InsertOrUpdateRepeatingSubqueryOverSeveralColumns([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllAccessLibRed, TestProvName.AllMySql, TestProvName.AllMariaDB)] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var target = db.CreateLocalTable<InsertFromWithConstantsTable>();
+			using var source = db.CreateLocalTable(
+				"RepeatingSubquerySource",
+				[
+					new InsertFromWithConstantsTable { Id = 1, Value = 10, Value1 = "a" },
+					new InsertFromWithConstantsTable { Id = 2, Value = 10, Value1 = "b" },
+					new InsertFromWithConstantsTable { Id = 3, Value = 20, Value1 = "c" },
+					new InsertFromWithConstantsTable { Id = 4, Value = 30, Value1 = "0" },
+				]);
+
+			var distinct = source
+				.Select(r => new { r.Value, r.Value1 })
+				.Distinct()
+				.OrderBy(r => r.Value1)
+				.Skip(1);
+
+			AssertRefused(() => new InsertFromWithConstantsTable
+			{
+				Id     = 11,
+				Value  = distinct.FirstOrDefault()!.Value,
+				Value1 = distinct.FirstOrDefault()!.Value1,
+			});
+
+			var grouped = source
+				.GroupBy(r => r.Value)
+				.Select(g => new { g.Key, Last = g.Max(r => r.Value1) });
+
+			var ordered = grouped.OrderByDescending(r => r.Key);
+
+			AssertRefused(() => new InsertFromWithConstantsTable
+			{
+				Id     = 11,
+				Value  = ordered.FirstOrDefault()!.Key,
+				Value1 = ordered.FirstOrDefault()!.Last,
+			});
+
+			// the grouping one level down
+			var limited = grouped
+				.OrderByDescending(r => r.Key)
+				.Take(2)
+				.OrderBy(r => r.Last);
+
+			AssertRefused(() => new InsertFromWithConstantsTable
+			{
+				Id     = 11,
+				Value  = limited.FirstOrDefault()!.Key,
+				Value1 = limited.FirstOrDefault()!.Last,
+			});
+
+			var nested = grouped
+				.AsSubQuery()
+				.OrderByDescending(r => r.Key);
+
+			AssertRefused(() => new InsertFromWithConstantsTable
+			{
+				Id     = 11,
+				Value  = nested.FirstOrDefault()!.Key,
+				Value1 = nested.FirstOrDefault()!.Last,
+			});
+
+			var first = source
+				.Where(r => r.Id == 1)
+				.Select(r => new { r.Value, r.Value1 });
+
+			var concat = source
+				.Where(r => r.Id == 9)
+				.Select(r => new { r.Value, r.Value1 })
+				.Concat(first);
+
+			AssertRefused(() => new InsertFromWithConstantsTable
+			{
+				Id     = 11,
+				Value  = concat.SingleOrDefault()!.Value,
+				Value1 = concat.SingleOrDefault()!.Value1,
+			});
+
+			void AssertRefused(Expression<Func<InsertFromWithConstantsTable>> insert)
+			{
+				if (context.IsAnyOf(TestProvName.AllMySql, TestProvName.AllMariaDB))
+					Assert.That(Upsert, Throws.TypeOf<LinqToDBException>().With.Message.Contains(ErrorHelper.MySql.Error_JoinInUpsertSetter));
+				else
+					Assert.That(Upsert, Throws.Exception);
+
+				AssertRows(target);
+
+				void Upsert() => target.InsertOrUpdate(insert, t => new InsertFromWithConstantsTable { Value = 8 });
+			}
+		}
+
+		// The shapes of InsertOrUpdateRepeatingSubqueryOverSeveralColumns that a copy reads correctly.
+		// Native Access, SqlCe, Sybase and SQL Server 2005 refuse a sub-query in VALUES.
+		[Test]
+		public void InsertOrUpdateRepeatingSubqueryOverGroupedQuery([InsertOrUpdateDataSources(TestProvName.AllNativeAccess, TestProvName.AllSqlCe, TestProvName.AllSybase, TestProvName.AllSqlServer2005)] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var source = db.CreateLocalTable("RepeatingSubquerySource", RepeatingSubquerySource());
+			using var target = db.CreateLocalTable<InsertFromWithConstantsTable>();
+
+			// several columns without an order
+			var grouped = source
+				.GroupBy(r => r.Id)
+				.Select(g => new { g.Key, First = g.Min(r => r.Value1), Last = g.Max(r => r.Value1) })
+				.Where(r => r.Key == 1);
+
+			target.InsertOrUpdate(
+				() => new InsertFromWithConstantsTable
+				{
+					Id     = 11,
+					Value  = grouped.SingleOrDefault()!.Key,
+					Value1 = grouped.SingleOrDefault()!.First,
+					Value2 = grouped.SingleOrDefault()!.Last,
+				},
+				t => new InsertFromWithConstantsTable { Value = 8 });
+
+			// one column of a DISTINCT
+			var distinct = source
+				.Where(r => r.Id == 1)
+				.Select(r => r.Value1)
+				.Distinct();
+
+			target.InsertOrUpdate(
+				() => new InsertFromWithConstantsTable
+				{
+					Id     = 12,
+					Value  = 2,
+					Value1 = distinct.SingleOrDefault(),
+					Value2 = distinct.SingleOrDefault(),
+				},
+				t => new InsertFromWithConstantsTable { Value = 8 });
+
+			AssertRows(target, (11, 1, "a", "a"), (12, 2, "a", "a"));
+		}
+
+		// Only these run an UPDATE whose FROM can hold the sub-query. The others refuse it; the native Access driver crashes.
+		[Test]
+		public void InsertOrUpdateRepeatingSubqueryOverTargetInUpdate([IncludeDataSources(TestProvName.AllAccessLibRed, TestProvName.AllInformix, TestProvName.AllPostgreSQL93Minus, TestProvName.AllSapHana, TestProvName.AllSqlServer2005, TestProvName.AllSybase)] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var source = db.CreateLocalTable("RepeatingSubquerySource", RepeatingSubquerySource());
+			using var target = db.CreateLocalTable(
+			[
+				new InsertFromWithConstantsTable { Id = 11, Value = 1 },
+				new InsertFromWithConstantsTable { Id = 12, Value = 2 },
+			]);
+
+			Upsert(11);
+			Upsert(12);
+
+			AssertRows(target, (11, 1, "a", "a"), (12, 2, null, null));
+
+			void Upsert(int id)
+			{
+				target.InsertOrUpdate(
+					() => new InsertFromWithConstantsTable { Id = id, Value = 7 },
+					t => new InsertFromWithConstantsTable
+					{
+						Value1 = source.SingleOrDefault(r => r.Id == t.Value)!.Value1,
+						Value2 = source.SingleOrDefault(r => r.Id == t.Value)!.Value1,
+					});
+			}
+		}
+
+		// Native Access, SqlCe, Sybase and SQL Server 2005 refuse a sub-query in VALUES.
+		[Test]
+		public void InsertOrUpdateRepeatingSubqueryInKey([InsertOrUpdateDataSources(TestProvName.AllNativeAccess, TestProvName.AllSqlCe, TestProvName.AllSybase, TestProvName.AllSqlServer2005)] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var source = db.CreateLocalTable("RepeatingSubquerySource", RepeatingSubquerySource());
+			using var target = db.CreateLocalTable<InsertFromWithConstantsTable>();
+
+			Upsert();
+			AssertRows(target, (20, 7, null, null));
+
+			Upsert();
+			AssertRows(target, (20, 8, null, null));
+
+			void Upsert()
+			{
+				var half = source
+					.Where(r => r.Id == 1)
+					.Select(r => r.Value!.Value);
+
+				target.InsertOrUpdate(
+					() => new InsertFromWithConstantsTable
+					{
+						Id    = half.SingleOrDefault() + half.SingleOrDefault(),
+						Value = 7,
+					},
+					t => new InsertFromWithConstantsTable { Value = 8 });
+			}
+		}
+
+		[Test]
+		public void InsertOrUpdateRepeatingSubqueryInKeySelector([InsertOrUpdateDataSources] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var source = db.CreateLocalTable("RepeatingSubquerySource", RepeatingSubquerySource());
+			using var target = db.CreateLocalTable<InsertFromWithConstantsTable>();
+
+			Upsert();
+			AssertRows(target, (20, 7, null, null));
+
+			Upsert();
+			AssertRows(target, (20, 8, null, null));
+
+			void Upsert()
+			{
+				var half = source
+					.Where(r => r.Id == 1)
+					.Select(r => r.Value!.Value);
+
+				target.InsertOrUpdate(
+					() => new InsertFromWithConstantsTable { Id = 20, Value = 7 },
+					t => new InsertFromWithConstantsTable { Value = 8 },
+					() => new InsertFromWithConstantsTable
+					{
+						Id = half.SingleOrDefault() + half.SingleOrDefault(),
+					});
+			}
+		}
+
+		[Table]
+		sealed class RepeatingSubqueryChild
+		{
+			[PrimaryKey] public int  Id       { get; set; }
+			[Column]     public int? Value    { get; set; }
+			[Column]     public int? ParentId { get; set; }
+
+			[Association(ThisKey = nameof(ParentId), OtherKey = nameof(Id), CanBeNull = true)]
+			public RepeatingSubqueryChild? Parent { get; set; }
+		}
+
+		// Without the refusal MySQL reads Parent.Value from the updated row.
+		[Test]
+		public void InsertOrUpdateAssociationInUpdate([IncludeDataSources(TestProvName.AllMySql, TestProvName.AllMariaDB)] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var target = db.CreateLocalTable(
+			[
+				new RepeatingSubqueryChild { Id = 1, Value = 10 },
+				new RepeatingSubqueryChild { Id = 3, Value = 30, ParentId = 1 },
+			]);
+
+			Assert.That(
+				() => target.InsertOrUpdate(
+					() => new RepeatingSubqueryChild { Id = 3, Value = 7 },
+					t => new RepeatingSubqueryChild { Value = t.Parent!.Value }),
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains(ErrorHelper.MySql.Error_JoinInUpsertSetter));
+
+			AssertValue(30);
+
+			// the same for a repeated sub-query that reads the updated row
+			Assert.That(
+				() => target.InsertOrUpdate(
+					() => new RepeatingSubqueryChild { Id = 3, Value = 7 },
+					t => new RepeatingSubqueryChild
+					{
+						Value = target.SingleOrDefault(r => r.Id == t.ParentId)!.Value + target.SingleOrDefault(r => r.Id == t.ParentId)!.Value,
+					}),
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains(ErrorHelper.MySql.Error_JoinInUpsertSetter));
+
+			AssertValue(30);
+
+			target.InsertOrUpdate(
+				() => new RepeatingSubqueryChild { Id = 3, Value = 7 },
+				t => new RepeatingSubqueryChild { Value = t.Value + 1 });
+
+			AssertValue(31);
+
+			void AssertValue(int expected)
+			{
+				target
+					.Single(r => r.Id == 3)
+					.Value
+					.ShouldBe(expected);
+			}
 		}
 
 		[Table]

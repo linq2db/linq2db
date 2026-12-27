@@ -290,6 +290,85 @@ namespace Tests.xUpdate
 			table.Single(r => r.Id == 1).Name.ShouldBe("fresh");
 		}
 
+		// DuckDB refuses a sub-query in the update half of an upsert.
+		[Test]
+		public void Single_ConditionalUpdate_When_RepeatingSubquery([InsertOrUpdateDataSources(TestProvName.AllDuckDB)] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var limits = db.CreateLocalTable("UpsertLimits", [new UpsertRow { Id = 1, Name = "limit", Version = 5 }]);
+			using var table  = db.CreateLocalTable([new UpsertRow { Id = 1, Name = "a", Version = 1 }]);
+
+			Upsert(1, "stale", 8);
+			AssertName(1, "a");
+
+			Upsert(1, "fresh", 11);
+			AssertName(1, "fresh");
+
+			Upsert(2, "new", 1);
+			AssertName(2, "new");
+
+			void AssertName(int id, string expected)
+			{
+				table
+					.Single(r => r.Id == id)
+					.Name
+					.ShouldBe(expected);
+			}
+
+			void Upsert(int id, string name, int version)
+			{
+				var limit = limits
+					.Where(l => l.Id == 1)
+					.Select(l => l.Version);
+
+				table.Upsert(new UpsertRow { Id = id, Name = name, Version = version }, u => u
+					.Match((t, s) => t.Id == s.Id)
+					.Update(v => v
+						.When((t, s) => s.Version > limit.SingleOrDefault() + limit.SingleOrDefault())
+						.Set(x => x.Name, s => s.Name)));
+			}
+		}
+
+		// Native Access, SqlCe, DuckDB, Sybase and SQL Server 2005 refuse a sub-query in one of the halves.
+		[Test]
+		public void Single_Set_RepeatingSubquery([InsertOrUpdateDataSources(TestProvName.AllNativeAccess, TestProvName.AllSqlCe, TestProvName.AllDuckDB, TestProvName.AllSybase, TestProvName.AllSqlServer2005)] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var limits = db.CreateLocalTable("UpsertLimits", [new UpsertRow { Id = 1, Name = "limit", Version = 5 }]);
+			using var table  = db.CreateLocalTable<UpsertRow>();
+
+			Upsert();
+			AssertRow("limit", "limit", 10);
+
+			Upsert();
+			AssertRow("limit", "limit", 11);
+
+			void Upsert()
+			{
+				var limit = limits.Where(l => l.Id == 1);
+
+				table.Upsert(new UpsertRow { Id = 1, Name = "n", Version = 1 }, u => u
+					.Match((t, s) => t.Id == s.Id)
+					.Insert(i => i
+						.Set(x => x.CreatedBy, _ => limit.Select(l => l.Name).SingleOrDefault())
+						.Set(x => x.UpdatedBy, _ => limit.Select(l => l.Name).SingleOrDefault())
+						.Set(x => x.Version,   _ => limit.Select(l => l.Version).SingleOrDefault() + limit.Select(l => l.Version).SingleOrDefault()))
+					.Update(v => v
+						.Set(x => x.CreatedBy, _ => limit.Select(l => l.Name).SingleOrDefault())
+						.Set(x => x.UpdatedBy, _ => limit.Select(l => l.Name).SingleOrDefault())
+						.Set(x => x.Version,   _ => limit.Select(l => l.Version).SingleOrDefault() + limit.Select(l => l.Version).SingleOrDefault() + 1)));
+			}
+
+			void AssertRow(string? createdBy, string? updatedBy, int version)
+			{
+				var row = table.Single();
+
+				row.CreatedBy.ShouldBe(createdBy);
+				row.UpdatedBy.ShouldBe(updatedBy);
+				row.Version.ShouldBe(version);
+			}
+		}
+
 		#endregion
 
 		#region Phase 3 — MERGE lowering (SkipInsert / InsertWhen / non-PK match)
