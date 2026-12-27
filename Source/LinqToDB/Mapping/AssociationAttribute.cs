@@ -18,7 +18,7 @@ namespace LinqToDB.Mapping
 	/// Also, optionally, you can pass data context object as extra method parameter.
 	///
 	/// Based on association type - to one or to multiple records - result type should be target record's mapping type or
-	/// <see cref="IEquatable{T}"/> collection.
+	/// <see cref="IEnumerable{T}"/> collection.
 	///
 	/// By default associations are used only for joins generation in LINQ queries and will have <see langword="null"/> value for loaded
 	/// records. To load data into association, you should explicitly specify it in your query using <see cref="LinqExtensions.LoadWith{TEntity,TProperty}(System.Linq.IQueryable{TEntity},Expression{Func{TEntity,TProperty}})"/> method.
@@ -69,7 +69,7 @@ namespace LinqToDB.Mapping
 		/// <code>
 		/// public class SomeEntity
 		/// {
-		///     [Association(ExpressionQueryMethod = nameof(OtherImpl), CanBeNull = true)]
+		///     [Association(QueryExpressionMethod = nameof(OtherImpl), CanBeNull = true)]
 		///     public SomeOtherEntity Other { get; set; }
 		///
 		///     public static Expression&lt;Func&lt;SomeEntity, IDataContext, IQueryable&lt;SomeOtherEntity&gt;&gt;&gt; OtherImpl()
@@ -113,7 +113,7 @@ namespace LinqToDB.Mapping
 		/// <code>
 		/// public class SomeEntity
 		/// {
-		///     [Association(SetExpressionMethod = nameof(OtherImpl), CanBeNull = true)]
+		///     [Association(AssociationSetterExpressionMethod = nameof(OtherImpl), CanBeNull = true)]
 		///     public SomeOtherEntity Other { get; set; }
 		///
 		///     public static Expression&lt;Action&lt;SomeContainerType,SomeOtherEntity&gt;&gt; OtherImpl()
