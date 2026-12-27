@@ -183,6 +183,8 @@ namespace LinqToDB.Internal.Linq.Builder
 		// looked up in the row the DISTINCT reads, and the load becomes part of that list. A Distinct() call has built its
 		// list when it was called, so a load added after it would not reach the row: its context is not stepped through,
 		// and the member is refused as not an association.
+		// The two are told apart by what the traversal reaches: a Distinct() call always sits under its DistinctContext,
+		// so a DISTINCT subquery reached directly is one whose list is still to be built.
 		static Expression TraverseToRowSource(ExpressionBuilder builder, Expression expression)
 		{
 			var projected = builder.BuildTraverseExpression(expression);

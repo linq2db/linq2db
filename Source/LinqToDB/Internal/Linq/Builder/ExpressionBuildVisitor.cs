@@ -1757,10 +1757,13 @@ namespace LinqToDB.Internal.Linq.Builder
 				{
 					var translatedExpr = Visit(node.Expression);
 
+					// An expansion hands the value to a reader that may guard it: an eager-load strategy reads a key for
+					// every parent row, while the detail query's HasValue test holds only for its own rows. The Value
+					// stays over the nullable value there, for the reader to take.
 					return translatedExpr switch
 					{
-						SqlPlaceholderExpression placeholder => Visit(placeholder.WithType(node.Type)),
-						_                                    => node.Update(translatedExpr),
+						SqlPlaceholderExpression placeholder when _buildPurpose is not BuildPurpose.Expand => Visit(placeholder.WithType(node.Type)),
+						_                                                                                  => node.Update(translatedExpr),
 					};
 				}
 

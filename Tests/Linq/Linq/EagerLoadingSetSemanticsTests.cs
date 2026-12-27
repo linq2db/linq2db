@@ -1010,6 +1010,87 @@ namespace Tests.Linq
 			AssertQuery(filtered);
 		}
 
+		// A detail query that reads the Value of a computed nullable DISTINCT value behind its HasValue test: a parent row
+		// without a value fails neither the keyed strategies, which read the parent's values as keys, nor the CTE field
+		// that carries the value.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		public void DistinctComputedNullableValueGuardedInDetailQuery([DataSources] string context, [ValueSource(nameof(Strategies))] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			var computed = db.Parent
+				.Select(p => new { p.ParentID, V = p.Value1 * 2 })
+				.Distinct()
+				.Select(x => new
+				{
+					x.ParentID,
+					Kids = db.Child
+						.Where(c => c.ParentID == x.ParentID && x.V.HasValue && c.ChildID % 10 <= x.V.Value)
+						.Select(c => c.ChildID)
+						.OrderBy(i => i)
+						.ToList(),
+				});
+
+			AssertQuery(computed);
+
+			var concat = db.Parent
+				.Select(p => new { p.ParentID, V = p.Value1 })
+				.Concat(db.Parent.Select(p => new { p.ParentID, V = p.Value1 * 2 }))
+				.Distinct()
+				.Select(x => new
+				{
+					x.ParentID,
+					Kids = db.Child
+						.Where(c => c.ParentID == x.ParentID && x.V.HasValue && c.ChildID % 10 <= x.V.Value)
+						.Select(c => c.ChildID)
+						.OrderBy(i => i)
+						.ToList(),
+				});
+
+			AssertQuery(concat);
+		}
+
+		// The HasValue test of a plain nullable DISTINCT value in a detail query is the detail query's own: the parent rows
+		// are read as without the collection, not with the test as one more value beside the value it tests.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		public void DistinctNullableValueTestedInDetailQuery([DataSources] string context, [ValueSource(nameof(Strategies))] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+
+			var rows = db.Parent
+				.Select(p => new { p.ParentID, V = p.Value1 })
+				.Distinct();
+
+			var query = rows
+				.Select(x => new
+				{
+					x.ParentID,
+					Kids = db.Child
+						.Where(c => c.ParentID == x.ParentID && x.V.HasValue && c.ChildID % 10 <= x.V.Value)
+						.Select(c => c.ChildID)
+						.OrderBy(i => i)
+						.ToList(),
+				});
+
+			AssertQuery(query);
+
+			if (strategy != EagerLoadingStrategy.CteUnion)
+			{
+				var rowsSql = rows
+					.ToSqlQuery()
+					.Sql;
+
+				var selects = rowsSql
+					.Split(["SELECT"], StringSplitOptions.None)
+					.Length - 1;
+
+				query
+					.ToSqlQuery()
+					.Sql
+					.ShouldContain("SELECT", Exactly.Times(selects));
+			}
+		}
+
 		// The same for a member of a plain value: the detail query's ordering is computed over the parent's column, not
 		// over the field the value comes from below the DISTINCT.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
