@@ -3044,6 +3044,7 @@ namespace Tests.Linq
 				.ShouldBe(2);
 		}
 
+		[ThrowsRequiresCorrelatedSubquery]
 		[Test]
 		public void DistinctCountOfEntityWithKeySelectsSubQueryOnce([DataSources(false)] string context)
 		{
@@ -3067,6 +3068,90 @@ namespace Tests.Linq
 				.ShouldBe(4, sql);
 		}
 
+		static int CountSelects(string sql)
+		{
+			return sql.Split(["SELECT"], StringSplitOptions.None).Length - 1;
+		}
+
+		// The outer query, the DISTINCT and the correlated sub-query, whatever reads the member afterwards.
+		[ThrowsRequiresCorrelatedSubquery]
+		[Test]
+		public void DistinctMemberReadInOtherShapesSelectsSubQueryOnce([DataSources(false)] string context)
+		{
+			using var db = GetDataConnection(context);
+
+			var query = db.Child
+				.Select(c => new { c.ParentID, N = c.Parent!.Children.Count() })
+				.Distinct();
+
+			var expected = Child
+				.Select(c => new { c.ParentID, N = c.Parent!.Children.Count() })
+				.Distinct()
+				.ToList();
+
+			query
+				.Count(x => x.N > 2)
+				.ShouldBe(expected.Count(x => x.N > 2));
+
+			CountSelects(db.LastQuery!).ShouldBe(3, db.LastQuery);
+
+			query
+				.Select(x => x.N)
+				.Count()
+				.ShouldBe(expected.Count);
+
+			CountSelects(db.LastQuery!).ShouldBe(3, db.LastQuery);
+
+			query
+				.Max(x => x.N)
+				.ShouldBe(expected.Max(x => x.N));
+
+			CountSelects(db.LastQuery!).ShouldBe(3, db.LastQuery);
+
+			query
+				.GroupBy(x => x.N)
+				.Select(g => new { g.Key, Count = g.Count() })
+				.ToList()
+				.OrderBy(x => x.Key)
+				.ShouldBe(
+					expected
+						.GroupBy(x => x.N)
+						.Select(g => new { g.Key, Count = g.Count() })
+						.OrderBy(x => x.Key));
+
+			CountSelects(db.LastQuery!).ShouldBe(3, db.LastQuery);
+		}
+
+		// Two different sub-queries over one navigation stay two.
+		[ThrowsRequiresCorrelatedSubquery]
+		[Test]
+		public void DistinctDifferentSubQueriesOverOneNavigationStayApart([DataSources(false)] string context)
+		{
+			using var db = GetDataConnection(context);
+
+			var query = db.Child
+				.Select(c => new { c.ParentID, A = c.Parent!.Children.Count(), B = c.Parent!.Children.Count(x => x.ChildID > 21) })
+				.Distinct();
+
+			var expected = Child
+				.Select(c => new { c.ParentID, A = c.Parent!.Children.Count(), B = c.Parent!.Children.Count(x => x.ChildID > 21) })
+				.Distinct()
+				.ToList();
+
+			query
+				.Sum(x => x.A)
+				.ShouldBe(expected.Sum(x => x.A));
+
+			CountSelects(db.LastQuery!).ShouldBe(4, db.LastQuery);
+
+			query
+				.Sum(x => x.B)
+				.ShouldBe(expected.Sum(x => x.B));
+
+			CountSelects(db.LastQuery!).ShouldBe(4, db.LastQuery);
+		}
+
+		[ThrowsRequiresCorrelatedSubquery]
 		[Test]
 		public void DistinctMemberReadAfterwardsSelectsSubQueryOnce([DataSources(false)] string context)
 		{
