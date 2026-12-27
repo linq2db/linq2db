@@ -1,11 +1,13 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
 
 using LinqToDB;
+using LinqToDB.Common;
 using LinqToDB.Expressions;
 using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Expressions;
@@ -447,9 +449,9 @@ namespace LinqToDB.Internal.Linq.Builder
 					{
 						valueExpression = lambda.Body;
 					}
-					else if (fieldExpression.Type != valueExpression.Type)
+					else
 					{
-						valueExpression = Expression.Convert(valueExpression, fieldExpression.Type);
+						valueExpression = ResolveBoxedValueConversion(builder, ConvertSetterValue(valueExpression, fieldExpression.Type));
 					}
 
 					var sql = ApplyConversions(column, valueExpression, envelope.ForceParameter);
@@ -582,6 +584,101 @@ namespace LinqToDB.Internal.Linq.Builder
 			}
 		}
 
+		static readonly MethodInfo _convertBoxedValueMethodInfo = MemberHelper.MethodOfGeneric(() => ConvertBoxedValue<int>(null));
+
+		/// <summary>
+		/// Converts a setter's value to <paramref name="type"/>. A boxed value converts from the type it holds; a plain
+		/// conversion would only unbox that exact type.
+		/// </summary>
+		internal static Expression ConvertSetterValue(Expression value, Type type)
+		{
+			if (value.Type == type)
+				return value;
+
+			if (value.Type == typeof(object))
+				return Expression.Convert(value, type, _convertBoxedValueMethodInfo.MakeGenericMethod(type));
+
+			// Expression.Convert has no conversion between decimal and an enum.
+			var from     = value.Type.UnwrappedNullableType;
+			var to       = type.UnwrappedNullableType;
+			var enumType = from == typeof(decimal) && to.IsEnum ? to : to == typeof(decimal) && from.IsEnum ? from : null;
+
+			if (enumType != null)
+			{
+				var number = Enum.GetUnderlyingType(enumType);
+				value = Expression.Convert(value, value.Type.IsNullableType ? number.AsNullable() : number);
+			}
+
+			return Expression.Convert(value, type);
+		}
+
+		/// <summary>
+		/// Gives a boxed value that SQL computes the plain conversion back, and converts one that is written as a constant.
+		/// Needs the setter's parameters bound: until then an entity builder's value over its source item does not look
+		/// computable on the client.
+		/// </summary>
+		static Expression ResolveBoxedValueConversion(ExpressionBuilder builder, Expression value)
+		{
+			if (value is not UnaryExpression { Method: { IsGenericMethod: true } method } convert
+				|| method.GetGenericMethodDefinition() != _convertBoxedValueMethodInfo)
+			{
+				return value;
+			}
+
+			if (!builder.CanBeEvaluatedOnClient(convert.Operand))
+				return Expression.Convert(convert.Operand, convert.Type);
+
+			// BuildConstant would write the value without the conversion around it. A bare constant is the argument of
+			// .Set(selector, value), which becomes a parameter.
+			return convert.Operand is not ConstantExpression && builder.CanBeConstant(value)
+				? Expression.Constant(builder.EvaluateExpression(value), value.Type)
+				: value;
+		}
+
+		static T? ConvertBoxedValue<T>(object? value)
+		{
+			if (value is T typed)
+				return typed;
+
+			if (value.IsNullValue)
+			{
+				if (!typeof(T).IsNullableOrReferenceType)
+					throw new LinqToDBConvertException($"Cannot convert null to type '{typeof(T).FullName}'.");
+
+				return default;
+			}
+
+			var type     = typeof(T).UnwrapNullableType();
+			var fromType = value.GetType();
+			var toEnum   = type.IsEnum && fromType.IsNumberType;
+			var target   = toEnum ? Enum.GetUnderlyingType(type) : type;
+
+			// Enums convert through their numbers: the converters would take a number for a [MapValue] one.
+			if (value is Enum && target.IsNumberType)
+				value = Convert.ChangeType(value, Enum.GetUnderlyingType(fromType), CultureInfo.InvariantCulture);
+
+			var converted = IsConversionLossy(value, target) ? null : Converter.ChangeType(value, target);
+
+			if (converted == null || (converted is float.PositiveInfinity or float.NegativeInfinity && value is not (double.PositiveInfinity or double.NegativeInfinity)))
+				throw new LinqToDBConvertException($"Cannot convert value '{value}' of type '{fromType.FullName}' to type '{typeof(T).FullName}'.");
+
+			return (T)(toEnum ? Enum.ToObject(type, converted) : converted);
+
+			// The converters truncate fractions and longer strings, skip ',' in numbers and read numbers as ticks.
+			static bool IsConversionLossy(object value, Type target)
+			{
+				return value switch
+				{
+					decimal m when target.IsIntegerType => m % 1 != 0,
+					double d  when target.IsIntegerType => d % 1 != 0,
+					float f   when target.IsIntegerType => f % 1 != 0,
+					string s  when target.IsNumberType  => s.Contains(',', StringComparison.Ordinal),
+					string s  when target == typeof(char) => s.Length != 1,
+					_ => value.GetType().IsNumberType && !target.IsNumberType && target != typeof(string),
+				};
+			}
+		}
+
 		static void ParseSet(
 			ExpressionBuilder           builder,
 			IBuildContext               buildContext,
@@ -595,10 +692,12 @@ namespace LinqToDB.Internal.Linq.Builder
 				field = operand;
 
 			// The value converts straight to the column's type: through the selector's own types,
-			// .Set(x => Sql.Property<int>(x, "Usd"), 1.5) would write 1.
-			if (fieldExpression.Type != field.Type && (fieldExpression.Type == typeof(object) || (IsNumber(fieldExpression.Type) && IsNumber(field.Type))))
+			// .Set(x => Sql.Property<int>(x, "Usd"), 1.5) would write 1. The outer type can be the column's own:
+			// a decimal value makes that selector (decimal)Sql.Property<int>(x, "Usd").
+			if (!ReferenceEquals(fieldExpression, field)
+				&& (fieldExpression.Type == typeof(object) || (IsNumber(fieldExpression.Type) && IsNumber(field.Type))))
 			{
-				valueExpression = Expression.Convert(valueExpression, field.Type);
+				valueExpression = ConvertSetterValue(valueExpression, field.Type);
 				fieldExpression = field;
 			}
 
@@ -606,7 +705,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			while (EntityBuilderParser.TryUnwrapFieldSelector(fieldExpression, out var inner))
 			{
 				if (inner.Type != fieldExpression.Type)
-					valueExpression = Expression.Convert(valueExpression, inner.Type);
+					valueExpression = ConvertSetterValue(valueExpression, inner.Type);
 
 				fieldExpression = inner;
 			}

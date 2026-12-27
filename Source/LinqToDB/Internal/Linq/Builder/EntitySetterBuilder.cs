@@ -157,9 +157,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				foreach (var (_, cd, value) in grp.Where(i => i.Path.Length == depth + 1))
 				{
 					// A .Set value has its selector's type, which a converted selector makes different from the member's.
-					var memberType = cd.MemberInfo.GetMemberType();
-
-					bindings.Add(Expression.Bind(cd.MemberInfo, value.Type == memberType ? value : Expression.Convert(value, memberType)));
+					bindings.Add(Expression.Bind(cd.MemberInfo, UpdateBuilder.ConvertSetterValue(value, cd.MemberInfo.GetMemberType())));
 				}
 
 				var deeper = grp.Where(i => i.Path.Length > depth + 1).ToList();

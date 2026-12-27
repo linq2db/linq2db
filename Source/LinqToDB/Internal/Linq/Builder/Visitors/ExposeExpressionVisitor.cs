@@ -1075,7 +1075,10 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 						value = Expression.Convert(member, valueType);
 				}
 
-				var result = cast.Method == null ? cast.Update(value) : cast;
+				// (int)Sql.Property<TEnum>(x, "Kind") == 2 is how the compiler compares enums. Over a nullable value the cast is
+				// no longer recognized as that, and the constant loses its [MapValue].
+				var acceptsNull = !cast.Type.IsValueType || Nullable.GetUnderlyingType(cast.Type) != null;
+				var result      = cast.Method == null && (acceptsNull || !propertyType.IsValueType) ? cast.Update(value) : cast;
 
 				(_propertyCasts ??= new())[result] = value;
 
