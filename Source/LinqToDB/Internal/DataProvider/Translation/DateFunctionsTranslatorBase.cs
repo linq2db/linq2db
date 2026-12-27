@@ -624,6 +624,15 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			if (temporal == null)
 				return null;
 
+			// What a value converter stores is its own business - text, a number, another time - so the server cannot
+			// add to it. A projection reads the column through the converter and adds on the client.
+			if (QueryHelper.GetColumnDescriptor(temporal.Sql)?.ValueConverter != null)
+			{
+				return translationFlags.HasFlag(TranslationFlags.Sql)
+					? translationContext.CreateErrorExpression(binaryExpression, ErrorHelper.Error_Interval_ShiftConverted)
+					: null;
+			}
+
 			if (TranslateClientDifferenceShift(translationContext, binaryExpression, temporal, translationFlags, out var clientShift))
 				return clientShift;
 
@@ -648,11 +657,13 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			if (amount == null)
 			{
 				// The row of a set has its operands translated before the sum is asked for again, so a duration the
-				// client holds arrives here as a column. A provider that shifts dates but not this one is refused by
-				// name, as it is for the duration itself; one with no shift at all keeps its + for the server to judge.
+				// client holds arrives here translated. A provider that shifts dates but not this one is refused by
+				// name, as it is for the duration itself. One with no shift at all is refused for a duration the client
+				// holds, which it would bind as a time of day and lose the days of; a column keeps its + for the server
+				// to judge.
 				if (translationFlags.HasFlag(TranslationFlags.Sql)
 					&& binaryExpression.Right.Type.ToUnderlying() == typeof(TimeSpan)
-					&& translationContext.ProviderFlags.CanLowerIntervalShift
+					&& (translationContext.ProviderFlags.CanLowerIntervalShift || QueryHelper.UnwrapNullablity(interval.Sql) is SqlParameter or SqlValue)
 					&& !CanShiftByInterval(translationContext, binaryExpression.Left.Type))
 				{
 					return translationContext.CreateErrorExpression(binaryExpression, ErrorHelper.Error_Interval_Shift);
@@ -760,14 +771,9 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			if (!isClientAmount)
 				return false;
 
-			// The literal becomes a shift only where the provider lowers one; elsewhere it stays the provider's own +.
-			if (isInlined
-				&& (translationContext.CanBeEvaluatedOnClient(binaryExpression.Left)
-					|| !translationContext.ProviderFlags.CanLowerIntervalShift
-					|| !CanShiftByInterval(translationContext, binaryExpression.Left.Type)))
-			{
+			// A literal date shifted by a literal is no shift of a column, and is left as it was written.
+			if (isInlined && translationContext.CanBeEvaluatedOnClient(binaryExpression.Left))
 				return false;
-			}
 
 			if (translationContext.CanBeEvaluatedOnClient(binaryExpression.Left))
 				return true;

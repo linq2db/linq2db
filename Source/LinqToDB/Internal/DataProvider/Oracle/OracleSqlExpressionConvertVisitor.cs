@@ -116,7 +116,7 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 
 			var ticks    = element.IsSubtract ? Factory.Multiply(longType, element.Interval, -1L) : element.Interval;
 			var days     = TruncateDivide(ticks, TimeSpan.TicksPerDay);
-			var seconds  = Factory.Div(decimalType, TruncateRemainder(ticks, TimeSpan.TicksPerDay), Factory.Value(longType, TimeSpan.TicksPerSecond));
+			var seconds  = Factory.Div(decimalType, TruncateRemainder(ticks, TimeSpan.TicksPerDay), Factory.Value(decimalType, (decimal)TimeSpan.TicksPerSecond));
 			var interval = Factory.Add(intervalType,
 				Factory.Function(intervalType, "NumToDSInterval", days,    Factory.Value(stringType, "DAY")),
 				Factory.Function(intervalType, "NumToDSInterval", seconds, Factory.Value(stringType, "SECOND")));

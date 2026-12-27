@@ -3290,8 +3290,8 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		// An equality reports the whole comparison, not the shift inside it.
-		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllDB2, TestProvName.AllSapHana, TestProvName.AllNativeAccess], ErrorMessage = "could not be converted to SQL")]
+		// What a converter stores is not for the server to add to, so only a projection, which adds on the client,
+		// takes the shift. A comparison reports itself, not the shift inside it.
 		public void ConvertedDateTimeAddTimeSpanInFilter([DataSources] string context)
 		{
 			var value   = CoarseValue;
@@ -3301,9 +3301,13 @@ namespace Tests.Linq
 			using var db = GetDataContext(context);
 			using var t  = db.CreateLocalTable(new[] { new CoarseConvertedRow { Id = 1, Value = value, Day = CoarseConvertedDay } });
 
-			var found = t.Count(r => r.Value + ts == shifted);
+			Assert.That(
+				() => t.Count(r => r.Value + ts == shifted),
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains("could not be converted to SQL"));
 
-			found.ShouldBe(1);
+			Assert.That(
+				() => t.OrderBy(r => r.Value + ts).Select(r => r.Id).ToArray(),
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains(ErrorHelper.Error_Interval_ShiftConverted));
 		}
 
 		[Test]
