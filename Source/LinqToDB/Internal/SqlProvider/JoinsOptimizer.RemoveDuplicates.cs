@@ -118,8 +118,8 @@ namespace LinqToDB.Internal.SqlProvider
 			{
 				var join1Nullability = nullability.WithJoinSource(join1.Table.Source);
 
-				// only join2 removes the rows that an outer join between the two adds with an empty join1
-				if (join1.JoinType == JoinType.Inner && join2.JoinType == JoinType.Inner && join2Nullability.CanBeNullSource(join1.Table.Source) == true)
+				// an earlier join cannot drop the rows that a RIGHT or FULL JOIN adds, as join2 does
+				if (fromTable.Joins.SkipWhile(j => j != join1).TakeWhile(j => j != join2).Any(AddsRows))
 					return false;
 
 				var found1 = SearchForJoinEqualityFields(manySource, join1);
@@ -269,6 +269,13 @@ namespace LinqToDB.Internal.SqlProvider
 				// without a filter the rows an earlier outer join adds with an empty left side would stay
 				if (notNullPairs.Count == 0 && join2Nullability.CanBeNullSource(fromTable.Source) == true)
 					return false;
+
+				// WHERE also sees the rows that a later RIGHT or FULL JOIN adds, so nothing that rejects them can move there
+				if (fromTable.Joins.SkipWhile(j => j != join2).Skip(1).Any(AddsRows)
+					&& (notNullPairs.Count > 0 || join2.Condition.Predicates.Exists(p => !foundPairs.Exists(f => f.Condition == p && (uniqueFields.Contains(f.RightField) || !RejectsNull(f, join2Nullability))))))
+				{
+					return false;
+				}
 			}
 
 			// the merged join has to drop the rows without a match, as the inner join2 does
@@ -317,7 +324,18 @@ namespace LinqToDB.Internal.SqlProvider
 
 			bool RejectsNull(EqualityFields pair, NullabilityContext joinNullability)
 			{
-				return ((SqlPredicate.ExprExpr)pair.Condition).Reduce(joinNullability, _evaluationContext, false, _linqOptions) is SqlPredicate.ExprExpr;
+				var condition = (SqlPredicate.ExprExpr)pair.Condition;
+
+				// the condition can still name a removed table, whose columns would read as never NULL
+				if (_replaceMap?.Count > 0)
+					condition = condition.Convert(this, static (v, e) => e is ISqlExpression expression ? v.Context.GetNewField(expression) : e);
+
+				return condition.Reduce(joinNullability, _evaluationContext, false, _linqOptions) is SqlPredicate.ExprExpr;
+			}
+
+			static bool AddsRows(SqlJoinedTable join)
+			{
+				return join.JoinType is JoinType.Right or JoinType.Full or JoinType.RightApply or JoinType.FullApply;
 			}
 
 			bool IsDepended(SqlStatement statement, SqlJoinedTable join, SqlJoinedTable toIgnore)
