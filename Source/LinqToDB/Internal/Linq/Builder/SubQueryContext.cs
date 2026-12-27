@@ -92,7 +92,8 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (flags.IsRoot() && SequenceHelper.IsSameContext(path, this))
 				return path;
 
-			var corrected = SequenceHelper.CorrectExpression(path, this, SubQuery);
+			var corrected          = SequenceHelper.CorrectExpression(path, this, SubQuery);
+			var isDistinctBoundary = IsDistinctBoundary;
 
 			// Expand hands a member's defining expression to the caller, and a value bound to this subquery's row set
 			// is then evaluated at the caller's level - a window function referenced from the parent lands inside
@@ -105,7 +106,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			{
 				// Identified as every other computed value of a DISTINCT row, so that a later reader by its member reads
 				// the same column.
-				if (IsDistinctBoundary)
+				if (isDistinctBoundary)
 				{
 					sqlValue = ReadComputedValue(sqlValue, IdentifyComputedValue(sqlValue, path is ContextRefExpression ? SequenceHelper.CreateRef(this) : path));
 				}
@@ -117,7 +118,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			// which rows it keeps (#6541). So a value of a DISTINCT row is read from its column, and its identity is the row.
 			// The root of a member chain is the DISTINCT row too: a member of a joined row read from the row's own context
 			// below would be computed there from its operands.
-			if (IsDistinctBoundary && (flags.IsTraverse() || IsRootOfMemberChain(path, flags)))
+			if (isDistinctBoundary && (flags.IsTraverse() || IsRootOfMemberChain(path, flags)))
 			{
 				// A scalar member is a value of the row: a member of it (the Length of a listed string) comes back here as a
 				// whole and is computed over the value's column (below). Answered as its value, or expanded to the row's values
@@ -131,7 +132,17 @@ namespace LinqToDB.Internal.Linq.Builder
 			// rows by a value the database may tell apart where the list's own value is equal (trailing spaces on SQL Server).
 			// The DISTINCT of an eager-load strategy's keys lists what is read from it, not a row: a member read there is
 			// one of its keys, and computed above it, the value under the member would be listed instead.
-			if (IsDistinctBoundary && !SelectQuery.Select.OptimizeDistinct && !IsStructuralRequest(flags) && FindRowValue(path) is { } valuePath)
+			// HasValue and Value of a nullable value are not members of their own to an expansion: they are the value
+			// and a test of it, which the reader takes, as it does over a value read anywhere else. Expanded as a value,
+			// HasValue would be one more key of an eager-load strategy, read beside the value it tests.
+			if (isDistinctBoundary
+				&& !SelectQuery.Select.OptimizeDistinct
+				&& !IsStructuralRequest(flags)
+				&& FindRowValue(path) is { } valuePath
+				&& !(flags.IsExpand()
+					&& path is MemberExpression { Expression: var owner, Member: var member }
+					&& ReferenceEquals(owner, valuePath)
+					&& (member.IsNullableHasValueMember() || member.IsNullableValueMember())))
 			{
 				var value = Builder.BuildSqlExpression(this, valuePath);
 
@@ -154,7 +165,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			// A computed value in an answer that carries values becomes its DISTINCT column, unless it reads only values
 			// the list already holds. A plain column is left as it is: its operand is the value itself, and the keyed
 			// eager-load strategy reads it as a member.
-			if (IsDistinctBoundary && !IsStructuralRequest(flags))
+			if (isDistinctBoundary && !IsStructuralRequest(flags))
 			{
 				result = new ComputedDistinctValueVisitor(this, result, path).Visit(result)!;
 			}
@@ -162,7 +173,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			// A value of the DISTINCT row that its source has no expression for (a set operation reads its values from its
 			// columns) is the column the row's readers read: read for an expansion as a computed value of its own, it would
 			// be one more column of the same value.
-			if (IsDistinctBoundary && flags.IsExpand() && unexpanded && path is MemberExpression && result is SqlPlaceholderExpression)
+			if (isDistinctBoundary && flags.IsExpand() && unexpanded && path is MemberExpression && result is SqlPlaceholderExpression)
 			{
 				return Builder.BuildSqlExpression(this, path);
 			}
@@ -183,7 +194,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			// the value again from the path (a CTE field) then reads the column too. The value of a scalar DISTINCT row
 			// is identified by the row itself, whatever type the caller's reference to the row has (an aggregate reads
 			// the row as a sequence).
-			if (IsDistinctBoundary)
+			if (isDistinctBoundary)
 			{
 				if (result is SqlPlaceholderExpression { TrackingPath: ContextRefExpression } rowValue
 					&& rowValue.Path is not SqlPathExpression
@@ -268,8 +279,11 @@ namespace LinqToDB.Internal.Linq.Builder
 		// The member is computed in the query that reads this DISTINCT, over the value's column, and handed out as that one
 		// value: whoever asked (the subquery above, a detail query, a CTE field, a key the keyed eager-load strategy
 		// passes on) reads it as any other value, and nobody translates it in this subquery, where it would be one more
-		// column of the list. Without a query that reads this one (an emulated EXCEPT or INTERSECT is the query itself),
-		// or for a member SQL has no translation of, the member is left over the value for the caller.
+		// column of the list. It is built as SQL whatever the request's flags: it becomes a column only where the caller
+		// nests it, as any other value it is handed.
+		// The DISTINCT has no reader when it is the query a member is read in: an emulated EXCEPT or INTERSECT read
+		// directly by a Where, an OrderBy, a GroupBy or an aggregate (a Select wraps it in a query of its own). There, and
+		// for a member SQL has no translation of, the member is left over the value for the caller.
 		Expression ReadValueMember(Expression path, Expression valuePath, SqlPlaceholderExpression value)
 		{
 			if (Parent is { } reader
