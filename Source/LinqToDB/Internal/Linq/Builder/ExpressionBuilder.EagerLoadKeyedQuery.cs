@@ -403,9 +403,13 @@ namespace LinqToDB.Internal.Linq.Builder
 			var foundInSimpleBinary = new HashSet<Expression>(ExpressionEqualityComparer.Instance);
 			foundInSimpleBinary.AddRange(previousKeys); // previousKeys are always acceptable
 
+			// The flag marks native Access, which also rejects the FROM-less SELECT the keys are sent in.
+			// A query with a converted key keeps falling back to Default there.
+			var allowConvertedKey = !DataContext.SqlProviderFlags.IsFromRequiredForSubQueryColumn;
+
 			// Check association predicate
 			if (predicate != null)
-				CollectSimpleBinaryDependencies(context, predicate, allDependencies, foundInSimpleBinary);
+				CollectSimpleBinaryDependencies(context, predicate, allDependencies, foundInSimpleBinary, allowConvertedKey);
 
 			// Walk Where lambdas in the method call chain
 			var current = sequenceExpression;
@@ -420,7 +424,7 @@ namespace LinqToDB.Internal.Linq.Builder
 					{
 						var whereLambda = mce.Arguments[1].UnwrapLambda();
 						if (whereLambda != null)
-							CollectSimpleBinaryDependencies(context, whereLambda.Body, allDependencies, foundInSimpleBinary);
+							CollectSimpleBinaryDependencies(context, whereLambda.Body, allDependencies, foundInSimpleBinary, allowConvertedKey);
 					}
 
 					current = mce.Arguments[0];
@@ -448,9 +452,10 @@ namespace LinqToDB.Internal.Linq.Builder
 			IBuildContext       context,
 			Expression          expression,
 			HashSet<Expression> allDependencies,
-			HashSet<Expression> found)
+			HashSet<Expression> found,
+			bool                allowConvertedKey)
 		{
-			expression.Visit((allDependencies, found), static (ctx, e) =>
+			expression.Visit((allDependencies, found, allowConvertedKey), static (ctx, e) =>
 			{
 				if (e is BinaryExpression binary &&
 					binary.NodeType is ExpressionType.Equal
@@ -460,12 +465,25 @@ namespace LinqToDB.Internal.Linq.Builder
 						or ExpressionType.LessThan
 						or ExpressionType.LessThanOrEqual)
 				{
-					if (ctx.allDependencies.Contains(binary.Left))
-						ctx.found.Add(binary.Left);
-					if (ctx.allDependencies.Contains(binary.Right))
-						ctx.found.Add(binary.Right);
+					MarkDependency(ctx.allDependencies, ctx.found, ctx.allowConvertedKey, binary.Left);
+					MarkDependency(ctx.allDependencies, ctx.found, ctx.allowConvertedKey, binary.Right);
 				}
 			});
+
+			// Over a nullable foreign key the parent key is converted to the type of the child column,
+			// (int?)parent.Id == child.ParentId, so the dependency can be under a conversion.
+			static void MarkDependency(HashSet<Expression> allDependencies, HashSet<Expression> found, bool allowConvertedKey, Expression operand)
+			{
+				if (allDependencies.Contains(operand))
+					found.Add(operand);
+
+				if (!allowConvertedKey)
+					return;
+
+				var unwrapped = operand.UnwrapConvert();
+				if (allDependencies.Contains(unwrapped))
+					found.Add(unwrapped);
+			}
 		}
 
 		/// <summary>
@@ -1168,6 +1186,12 @@ namespace LinqToDB.Internal.Linq.Builder
 			public Func<object, TKey>? BufferKeyExtractor { get; set; }
 
 			/// <summary>
+			/// Set during buffer setup when a buffer row can have no key: tells whether it has one.
+			/// It has none when the parent comes from an optional association and its row is absent.
+			/// </summary>
+			public Func<object, bool>? BufferHasKey { get; set; }
+
+			/// <summary>
 			/// The main key expression (composed of SqlPlaceholderExpressions) used to build BufferKeyExtractor.
 			/// </summary>
 			public Expression? MainKeyExpression { get; set; }
@@ -1210,7 +1234,11 @@ namespace LinqToDB.Internal.Linq.Builder
 
 				var keySet = new HashSet<TKey>(ValueComparer.GetDefaultValueComparer<TKey>(favorStructuralComparisons: true));
 				foreach (var row in buffer)
-					keySet.Add(BufferKeyExtractor(row));
+				{
+					// An absent parent has no key, and no children to load.
+					if (BufferHasKey == null || BufferHasKey(row))
+						keySet.Add(BufferKeyExtractor(row));
+				}
 
 				// Write the (canonicalized) keys into the dedicated slot, exactly where the SQL key extraction
 				// path would; the child reads them from there.
@@ -1500,6 +1528,54 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			var lambda = Expression.Lambda<Func<object, TKey>>(keyFromBuffer, bufferRowParam);
 			keysHarvester.BufferKeyExtractor = lambda.CompileExpression();
+
+			var hasKey = BuildHasKey(keyFromBuffer);
+			if (hasKey != null)
+				keysHarvester.BufferHasKey = Expression.Lambda<Func<object, bool>>(hasKey, bufferRowParam).CompileExpression();
+		}
+
+		/// <summary>
+		/// Builds the check that a key can be read from a buffer row, or returns <see langword="null"/> when it always can.
+		/// A key part that is not nullable in the key type is nullable in the buffer when its table is outer joined, and
+		/// reading it throws when the row is absent. Only parts that are always read are checked, so the check fails
+		/// exactly when the read would throw. A part that is nullable in the key type is not checked: null is a key value
+		/// there, and such a parent can have children.
+		/// </summary>
+		static Expression? BuildHasKey(Expression key)
+		{
+			switch (key)
+			{
+				case NewExpression newExpression:
+				{
+					Expression? hasKey = null;
+
+					foreach (var argument in newExpression.Arguments)
+					{
+						var hasPart = BuildHasKey(argument);
+						if (hasPart != null)
+							hasKey = hasKey == null ? hasPart : Expression.AndAlso(hasKey, hasPart);
+					}
+
+					return hasKey;
+				}
+
+				case UnaryExpression { NodeType: ExpressionType.Convert, Method: null } convert:
+				{
+					var operand = convert.Operand;
+
+					if (Nullable.GetUnderlyingType(operand.Type) != null
+						&& convert.Type.IsValueType
+						&& Nullable.GetUnderlyingType(convert.Type) == null)
+					{
+						return Expression.NotEqual(operand, Expression.Constant(null, operand.Type));
+					}
+
+					return BuildHasKey(operand);
+				}
+
+				default:
+					return null;
+			}
 		}
 
 		/// <summary>

@@ -415,7 +415,7 @@ namespace Tests.Linq
 		// on the enclosing query, for one provider: the simpler rule is kept and the loss is pinned instead.
 		// The limits of any future exception are the four shapes that are wrong on ASE today: a WHERE on the
 		// joined column, an outer ORDER BY, an INNER JOIN dropping an unmatched row, and a LEFT JOIN to the
-		// "many" side (LeftJoinLimited above).
+		// "many" side.
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Sybase.Error_JoinToDerivedTableWithTakeInvalid)]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5865")]
 		public void LeftJoinFromLimitedToUniqueKey([DataSources] string context)

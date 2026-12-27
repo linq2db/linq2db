@@ -2674,12 +2674,7 @@ namespace Tests.Linq
 			public OptMaster? Master { get; set; }
 		}
 
-		// Reading one detail together with its optional parent's collection goes through the keyed strategy,
-		// which is the default for First()/Single() on a provider declaring IsJoinDerivedTableWithTakeInvalid.
-		// Every other association case in this fixture maps a required parent (PkChild.Parent is
-		// CanBeNull = false), so none of them makes the strategy read a key off a parent row that is absent -
-		// neither a NULL foreign key nor one pointing at a row that does not exist. The master's key is
-		// composite while the association maps Id1 only, matching EagerLoadingTests.MasterClass/DetailClass.
+		// The parent is optional and its row can be missing: a NULL foreign key, or one that points at no row.
 		[Test]
 		public void Select_KeyedQuery_OptionalAssociation_MissingParent([DataSources] string context)
 		{
@@ -2720,6 +2715,394 @@ namespace Tests.Linq
 
 			present.Master.ShouldNotBeNull();
 			present.Master!.Details.Count.ShouldBe(2);
+		}
+
+		sealed class SelectSqlCapture : CommandInterceptor
+		{
+			public List<string> Statements { get; } = new();
+
+			public override DbCommand CommandInitialized(CommandEventData eventData, DbCommand command)
+			{
+				var sql = command.CommandText;
+
+				if (sql.Contains("SELECT", StringComparison.OrdinalIgnoreCase)
+					&& !sql.Contains("CREATE", StringComparison.OrdinalIgnoreCase)
+					&& !sql.Contains("DROP", StringComparison.OrdinalIgnoreCase)
+					&& !sql.Contains("INSERT", StringComparison.OrdinalIgnoreCase))
+				{
+					Statements.Add(sql);
+				}
+
+				return command;
+			}
+		}
+
+		// On SQLite both strategies return the same rows, so the tests around this one pass whichever of them runs.
+		// This one checks the SQL: the Default child query repeats the limited parent query and has its LIMIT,
+		// the keyed one does not.
+		[Test]
+		public void Select_KeyedQuery_OptionalAssociation_ActuallyRunsKeyedStrategy(
+			[IncludeDataSources(false, TestProvName.AllSQLite)] string context)
+		{
+			var masters = new[]
+			{
+				new OptMaster { Id1 = 1, Id2 = 1, Value = "M1" },
+			};
+
+			var details = new[]
+			{
+				new OptDetail { DetailId = 1001, MasterId = 1, DetailValue = "D1001" },
+				new OptDetail { DetailId = 1002, MasterId = 1, DetailValue = "D1002" },
+			};
+
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.KeyedQuery));
+			using var tM = db.CreateLocalTable(masters);
+			using var tD = db.CreateLocalTable(details);
+
+			var capture = new SelectSqlCapture();
+			db.AddInterceptor(capture);
+
+			var present = tD.LoadWith(d => d.Master!.Details)
+				.Where(d => d.DetailId == 1001)
+				.First();
+
+			present.Master.ShouldNotBeNull();
+			present.Master!.Details.Count.ShouldBe(2);
+
+			// The main query plus at least one child query.
+			capture.Statements.Count.ShouldBeGreaterThan(1);
+
+			// Only the main query is limited; a limited child statement means the preamble re-ran the parent,
+			// i.e. the strategy fell back to Default.
+			capture.Statements
+				.Skip(1)
+				.Where(s => s.Contains("LIMIT", StringComparison.OrdinalIgnoreCase))
+				.ShouldBeEmpty();
+		}
+
+		static readonly OptMaster[] _optMasters =
+		[
+			new OptMaster { Id1 = 1, Id2 = 1, Value = "M1" },
+			new OptMaster { Id1 = 2, Id2 = 2, Value = "M2" },
+		];
+
+		// 1001 and 1002 share a master, 20 has a NULL foreign key, 21 points at a master that does not exist.
+		static readonly OptDetail[] _optDetails =
+		[
+			new OptDetail { DetailId = 1001, MasterId = 1,    DetailValue = "D1001"   },
+			new OptDetail { DetailId = 1002, MasterId = 1,    DetailValue = "D1002"   },
+			new OptDetail { DetailId = 20,   MasterId = null, DetailValue = "NullFk"  },
+			new OptDetail { DetailId = 21,   MasterId = 999,  DetailValue = "DanglFk" },
+		];
+
+		// Native Access is not excluded here: with a nullable foreign key it keeps using Default.
+		[Test]
+		public void ElementQuery_NullableForeignKey_LoadsEveryDetail(
+			[DataSources] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tM = db.CreateLocalTable(_optMasters);
+			using var tD = db.CreateLocalTable(_optDetails);
+
+			var expected = new[] { 1001, 1002 };
+
+			tM.LoadWith(m => m.Details)
+				.Where(m => m.Id1 == 1)
+				.First()
+				.Details
+				.Select(d => d.DetailId)
+				.ShouldBe(expected, ignoreOrder: true);
+
+			tM.LoadWith(m => m.Details)
+				.First(m => m.Id1 == 1)
+				.Details
+				.Select(d => d.DetailId)
+				.ShouldBe(expected, ignoreOrder: true);
+
+			tM.Where(m => m.Id1 == 1)
+				.Select(m => new { m.Id1, Details = m.Details.ToList() })
+				.First()
+				.Details
+				.Select(d => d.DetailId)
+				.ShouldBe(expected, ignoreOrder: true);
+
+			tM.Where(m => m.Id1 == 1)
+				.Select(m => new { m.Id1, Ids = m.Details.Select(d => d.DetailId).ToList() })
+				.First()
+				.Ids
+				.ShouldBe(expected, ignoreOrder: true);
+		}
+
+		[Test]
+		public void ElementQuery_NullableForeignKey_OptionalParent(
+			[DataSources] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy,
+			[Values(1001, 20, 21)] int detailId)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tM = db.CreateLocalTable(_optMasters);
+			using var tD = db.CreateLocalTable(_optDetails);
+
+			var loadWith = tD.LoadWith(d => d.Master!.Details)
+				.Where(d => d.DetailId == detailId)
+				.First();
+
+			var thenLoad = tD.LoadWith(d => d.Master)
+				.ThenLoad(m => m!.Details)
+				.Where(d => d.DetailId == detailId)
+				.First();
+
+			var expected = detailId == 1001 ? 2 : (int?)null;
+
+			var loadWithCount = loadWith.Master?.Details.Count;
+			var thenLoadCount = thenLoad.Master?.Details.Count;
+
+			loadWithCount.ShouldBe(expected);
+			thenLoadCount.ShouldBe(expected);
+		}
+
+		[Table]
+		sealed class ReqFkMaster
+		{
+			[Column, PrimaryKey] public int Id { get; set; }
+
+			[Association(ThisKey = nameof(Id), OtherKey = nameof(ReqFkDetail.MasterId))]
+			public List<ReqFkDetail> Details { get; set; } = null!;
+
+			public static readonly ReqFkMaster[] Data =
+			[
+				new ReqFkMaster { Id = 1 },
+				new ReqFkMaster { Id = 2 },
+			];
+		}
+
+		// The foreign key column is not nullable, but nothing enforces it: detail 21 has no master.
+		[Table]
+		sealed class ReqFkDetail
+		{
+			[Column, PrimaryKey] public int Id       { get; set; }
+			[Column]             public int MasterId { get; set; }
+
+			[Association(ThisKey = nameof(MasterId), OtherKey = nameof(ReqFkMaster.Id), CanBeNull = true)]
+			public ReqFkMaster? Master { get; set; }
+
+			public static readonly ReqFkDetail[] Data =
+			[
+				new ReqFkDetail { Id = 10, MasterId = 1   },
+				new ReqFkDetail { Id = 11, MasterId = 1   },
+				new ReqFkDetail { Id = 21, MasterId = 999 },
+			];
+		}
+
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
+		[Test]
+		public void ElementQuery_RequiredForeignKey_LoadsEveryDetail(
+			[DataSources(TestProvName.AllNativeAccess)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tM = db.CreateLocalTable(ReqFkMaster.Data);
+			using var tD = db.CreateLocalTable(ReqFkDetail.Data);
+
+			var expected = new[] { 10, 11 };
+
+			tM.LoadWith(m => m.Details)
+				.Where(m => m.Id == 1)
+				.First()
+				.Details
+				.Select(d => d.Id)
+				.ShouldBe(expected, ignoreOrder: true);
+
+			tM.LoadWith(m => m.Details)
+				.First(m => m.Id == 1)
+				.Details
+				.Select(d => d.Id)
+				.ShouldBe(expected, ignoreOrder: true);
+
+			tM.Where(m => m.Id == 1)
+				.Select(m => new { m.Id, Details = m.Details.ToList() })
+				.First()
+				.Details
+				.Select(d => d.Id)
+				.ShouldBe(expected, ignoreOrder: true);
+
+			tM.Where(m => m.Id == 1)
+				.Select(m => new { m.Id, Ids = m.Details.Select(d => d.Id).ToList() })
+				.First()
+				.Ids
+				.ShouldBe(expected, ignoreOrder: true);
+		}
+
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
+		[Test]
+		public void ElementQuery_RequiredForeignKey_OptionalParent(
+			[DataSources(TestProvName.AllNativeAccess)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy,
+			[Values(10, 21)] int detailId)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tM = db.CreateLocalTable(ReqFkMaster.Data);
+			using var tD = db.CreateLocalTable(ReqFkDetail.Data);
+
+			var loadWith = tD.LoadWith(d => d.Master!.Details)
+				.Where(d => d.Id == detailId)
+				.First();
+
+			var thenLoad = tD.LoadWith(d => d.Master)
+				.ThenLoad(m => m!.Details)
+				.Where(d => d.Id == detailId)
+				.First();
+
+			var firstOrDefault = tD.LoadWith(d => d.Master!.Details)
+				.FirstOrDefault(d => d.Id == detailId);
+
+			var single = tD.LoadWith(d => d.Master!.Details)
+				.Single(d => d.Id == detailId);
+
+			firstOrDefault.ShouldNotBeNull();
+
+			var expected = detailId == 10 ? 2 : (int?)null;
+
+			var loadWithCount       = loadWith.Master?.Details.Count;
+			var thenLoadCount       = thenLoad.Master?.Details.Count;
+			var firstOrDefaultCount = firstOrDefault!.Master?.Details.Count;
+			var singleCount         = single.Master?.Details.Count;
+
+			loadWithCount.ShouldBe(expected);
+			thenLoadCount.ShouldBe(expected);
+			firstOrDefaultCount.ShouldBe(expected);
+			singleCount.ShouldBe(expected);
+		}
+
+		// One query returns rows with and without a parent.
+		[Test]
+		public void ListQuery_NullableForeignKey_OptionalParent(
+			[DataSources] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tM = db.CreateLocalTable(_optMasters);
+			using var tD = db.CreateLocalTable(_optDetails);
+
+			tD.LoadWith(d => d.Master!.Details)
+				.OrderBy(d => d.DetailId)
+				.ToList()
+				.Select(d => (d.DetailId, d.Master?.Details.Count))
+				.ShouldBe(new (int, int?)[] { (20, null), (21, null), (1001, 2), (1002, 2) });
+		}
+
+		[Table]
+		sealed class WideFkMaster
+		{
+			[Column, PrimaryKey] public int Id { get; set; }
+
+			[Association(ThisKey = nameof(Id), OtherKey = nameof(WideFkDetail.MasterId))]
+			public List<WideFkDetail> Details { get; set; } = null!;
+
+			public static readonly WideFkMaster[] Data =
+			[
+				new WideFkMaster { Id = 1 },
+				new WideFkMaster { Id = 2 },
+			];
+		}
+
+		// The foreign key is wider than the key it refers to.
+		[Table]
+		sealed class WideFkDetail
+		{
+			[Column, PrimaryKey] public int   Id       { get; set; }
+			[Column]             public long? MasterId { get; set; }
+
+			[Association(ThisKey = nameof(MasterId), OtherKey = nameof(WideFkMaster.Id), CanBeNull = true)]
+			public WideFkMaster? Master { get; set; }
+
+			public static readonly WideFkDetail[] Data =
+			[
+				new WideFkDetail { Id = 10, MasterId = 1    },
+				new WideFkDetail { Id = 11, MasterId = 1    },
+				new WideFkDetail { Id = 20, MasterId = null },
+				new WideFkDetail { Id = 21, MasterId = 999  },
+			];
+		}
+
+		// Native Access and the LibRed MDB format have no 64-bit integer type: CREATE TABLE fails there.
+		[Test]
+		public void ElementQuery_WideForeignKey_OptionalParent(
+			[DataSources(TestProvName.AllNativeAccess, TestProvName.AccessLibRedMdb)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy,
+			[Values(10, 20, 21)] int detailId)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tM = db.CreateLocalTable(WideFkMaster.Data);
+			using var tD = db.CreateLocalTable(WideFkDetail.Data);
+
+			tM.LoadWith(m => m.Details)
+				.First(m => m.Id == 1)
+				.Details
+				.Select(d => d.Id)
+				.ShouldBe(new[] { 10, 11 }, ignoreOrder: true);
+
+			var result = tD.LoadWith(d => d.Master!.Details)
+				.Where(d => d.Id == detailId)
+				.First();
+
+			var count = result.Master?.Details.Count;
+			count.ShouldBe(detailId == 10 ? 2 : (int?)null);
+		}
+
+		[Table]
+		sealed class PairMaster
+		{
+			[Column, PrimaryKey(1)] public int Id1 { get; set; }
+			[Column, PrimaryKey(2)] public int Id2 { get; set; }
+
+			[Association(ThisKey = "Id1,Id2", OtherKey = "MasterId1,MasterId2")]
+			public List<PairDetail> Details { get; set; } = null!;
+
+			public static readonly PairMaster[] Data =
+			[
+				new PairMaster { Id1 = 1, Id2 = 5 },
+				new PairMaster { Id1 = 1, Id2 = 6 },
+			];
+		}
+
+		[Table]
+		sealed class PairDetail
+		{
+			[Column, PrimaryKey] public int  Id        { get; set; }
+			[Column]             public int? MasterId1 { get; set; }
+			[Column]             public int? MasterId2 { get; set; }
+
+			[Association(ThisKey = "MasterId1,MasterId2", OtherKey = "Id1,Id2", CanBeNull = true)]
+			public PairMaster? Master { get; set; }
+
+			public static readonly PairDetail[] Data =
+			[
+				new PairDetail { Id = 10, MasterId1 = 1,    MasterId2 = 5    },
+				new PairDetail { Id = 11, MasterId1 = 1,    MasterId2 = 5    },
+				new PairDetail { Id = 12, MasterId1 = 1,    MasterId2 = 6    },
+				new PairDetail { Id = 20, MasterId1 = null, MasterId2 = null },
+				new PairDetail { Id = 21, MasterId1 = 1,    MasterId2 = 999  },
+			];
+		}
+
+		[Test]
+		public void ElementQuery_CompositeForeignKey_OptionalParent(
+			[DataSources] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy,
+			[Values(10, 20, 21)] int detailId)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tM = db.CreateLocalTable(PairMaster.Data);
+			using var tD = db.CreateLocalTable(PairDetail.Data);
+
+			var result = tD.LoadWith(d => d.Master!.Details)
+				.Where(d => d.Id == detailId)
+				.First();
+
+			var count = result.Master?.Details.Count;
+			count.ShouldBe(detailId == 10 ? 2 : (int?)null);
 		}
 
 		[Table]
