@@ -2885,6 +2885,9 @@ namespace Tests.Linq
 
 		// Firebird sizes a cast to text from the value bound to the parameter. A command rendered without the values has no
 		// value to size from, so it must render with the values of each run and not be reused.
+		[ActiveIssue(Configuration = ProviderName.DB2, ErrorTypeName = "IBM.Data.Db2.DB2Exception",
+			ErrorMessage = "SQL0245N{0}The invocation of routine \"CHAR\" is ambiguous",
+			Details = "no-issue: DB2 rejects RTrim(Char(@n)) over an untyped parameter with SQL0245N, with or without a cached command, as in ConvertTests.ConvertFromOneToAnother. The placeholder spans the two spaces DB2 pads after the code.")]
 		[Test]
 		public void ValueSizedTextCastIsNotReused([DataSources] string context)
 		{
@@ -2924,32 +2927,195 @@ namespace Tests.Linq
 			}
 		}
 
+		[Table]
+		sealed class CastDecimalRow
+		{
+			[PrimaryKey]                                                     public int     Id { get; set; }
+			[Column(DataType = DataType.Decimal, Precision = 10, Scale = 3)] public decimal M  { get; set; }
+		}
+
 		// SQL Server, Sybase and Firebird take the precision and scale of a cast to decimal from the value bound to the
-		// parameter, so First() renders with the values as ToArray() does. The other providers write the declared type,
-		// Decimal(10, 4), in which 1234567.5 does not fit.
+		// parameter only when the cast leaves one unset. A cast that states both writes them, so the parameter is rounded to
+		// the declared scale, with First() and ToArray(), in a filter, an aggregate and an update, and the command is reused.
+		[Test]
+		public void DeclaredDecimalCastRoundsParameter([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllSybase, TestProvName.AllFirebird, TestProvName.AllPostgreSQL)] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var rows    = db.CreateLocalTable(new[]
+			{
+				new CastDecimalRow { Id = 1, M = 1.5m   },
+				new CastDecimalRow { Id = 2, M = 1.504m },
+				new CastDecimalRow { Id = 3, M = 2m     },
+			});
+			using var targets = db.CreateLocalTable("CastDecimalTarget", new[] { new CastDecimalRow { Id = 1 } });
+
+			var m = 1.504m;
+
+			var asDecimal = rows
+				.OrderBy(x => x.Id)
+				.Select(x => Sql.AsSql(Sql.Convert(Sql.Types.Decimal(10, 2), m)));
+
+			var byDecimal = rows
+				.Where(x => x.M == Sql.Convert(Sql.Types.Decimal(10, 2), m))
+				.Select(x => x.Id);
+
+			foreach (var (value, rounded, id, greater) in new[] { (1.504m, 1.5m, 1, 2), (2.004m, 2m, 3, 0), (1.504m, 1.5m, 1, 2) })
+			{
+				m = value;
+
+				// Sybase.Managed reads a decimal through double on .NET 11 (#6593)
+				Math.Round(asDecimal.First(), 9)
+					.ShouldBe(rounded, $"First, {value}");
+
+				asDecimal
+					.ToArray()
+					.Select(v => Math.Round(v, 9))
+					.ShouldBe(new[] { rounded, rounded, rounded }, $"ToArray, {value}");
+
+				byDecimal
+					.First()
+					.ShouldBe(id, $"filter, First, {value}");
+
+				byDecimal
+					.ToArray()
+					.ShouldBe(new[] { id }, $"filter, ToArray, {value}");
+
+				rows
+					.Count(x => x.M > Sql.Convert(Sql.Types.Decimal(10, 2), m))
+					.ShouldBe(greater, $"Count, {value}");
+
+				targets
+					.Set(x => x.M, x => Sql.Convert(Sql.Types.Decimal(10, 2), m))
+					.Update();
+
+				Math.Round(targets.Single().M, 9)
+					.ShouldBe(rounded, $"Update, {value}");
+			}
+		}
+
+		// a type mapped to a decimal without precision or scale, so a cast to it takes both from the value
+		sealed class CastAmount(decimal value)
+		{
+			public decimal Value { get; } = value;
+		}
+
+		// A cast to decimal that leaves the precision or scale unset takes it from the value bound to the parameter on SQL Server,
+		// Sybase and Firebird, so First() renders with the values as ToArray() does. The target is a decimal by its CLR type or by
+		// the data type of a mapped type; the provider's default facets do not hold 1234567890.5 on Firebird.
 		[Test]
 		public void ValueSizedDecimalCastIsNotReused([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllSybase, TestProvName.AllFirebird)] string context)
 		{
-			using var db   = GetDataContext(context);
+			var ms = new MappingSchema();
+
+			ms.AddScalarType(typeof(CastAmount), DataType.Decimal);
+			ms.SetConvertExpression<decimal, CastAmount>(v => new CastAmount(v));
+			ms.SetConvertExpression<CastAmount, decimal>(v => v.Value);
+			ms.SetConvertExpression<string, CastAmount>(v => new CastAmount(decimal.Parse(v, CultureInfo.InvariantCulture)));
+			ms.SetConvertExpression<CastAmount, string>(v => v.Value.ToString(CultureInfo.InvariantCulture));
+
+			using var db   = GetDataContext(context, ms);
 			using var rows = db.CreateLocalTable(new[] { new CastTextRow { Id = 1 } });
 
 			var d = 1.5m;
 
 			var asDecimal = rows
 				.Where(x => x.Id == 1)
-				.Select(x => Sql.AsSql(Sql.Convert(Sql.Types.Decimal(10), d)));
+				.Select(x => Sql.AsSql(Sql.Convert(Sql.Types.DefaultDecimal, d)));
 
-			foreach (var value in new[] { 1.5m, 1234567.5m, 0.00001m })
+			var asAmount = rows
+				.Where(x => x.Id == 1)
+				.Select(x => Sql.AsSql(Sql.Convert<CastAmount, decimal>(d)));
+
+			foreach (var value in new[] { 1.5m, 1234567890.5m, 0.00001m })
 			{
 				d = value;
 
-				asDecimal
-					.First()
+				// Sybase.Managed reads a decimal through double on .NET 11 (#6593)
+				Math.Round(asDecimal.First(), 9)
 					.ShouldBe(value, $"First, {value}");
 
 				asDecimal
 					.ToArray()
+					.Select(v => Math.Round(v, 9))
 					.ShouldBe(new[] { value }, $"ToArray, {value}");
+
+				Math.Round(asAmount.First().Value, 9)
+					.ShouldBe(value, $"mapped type, First, {value}");
+
+				asAmount
+					.ToArray()
+					.Select(v => Math.Round(v.Value, 9))
+					.ShouldBe(new[] { value }, $"mapped type, ToArray, {value}");
+			}
+		}
+
+		// A SQLite provider from outside the library whose builder sizes a cast to text from the value bound to the parameter,
+		// as Firebird's does, reading the value through the base builder.
+		sealed class ValueSizedTextSQLiteProvider(string name, SQLiteProvider provider) : SQLiteDataProvider(name, provider)
+		{
+			public override ISqlBuilder CreateSqlBuilder(MappingSchema mappingSchema, DataOptions dataOptions)
+			{
+				return new ValueSizedTextSQLiteSqlBuilder(this, mappingSchema, dataOptions, GetSqlOptimizer(dataOptions), SqlProviderFlags);
+			}
+		}
+
+		sealed class ValueSizedTextSQLiteSqlBuilder(IDataProvider? provider, MappingSchema mappingSchema, DataOptions dataOptions, ISqlOptimizer sqlOptimizer, SqlProviderFlags sqlProviderFlags)
+			: SQLiteSqlBuilder(provider, mappingSchema, dataOptions, sqlOptimizer, sqlProviderFlags)
+		{
+			protected override ISqlBuilder CreateSqlBuilder()
+			{
+				return new ValueSizedTextSQLiteSqlBuilder(DataProvider, MappingSchema, DataOptions, SqlOptimizer, SqlProviderFlags);
+			}
+
+			protected override void BuildTypedExpression(DbDataType dataType, ISqlExpression value)
+			{
+				if (value is SqlParameter parameter && dataType.SystemType == typeof(string))
+				{
+					var length = GetRenderValue(parameter).ProviderValue?.ToString()?.Length ?? 1;
+
+					StringBuilder.Append("substr(");
+					base.BuildTypedExpression(dataType, value);
+					StringBuilder.Append(CultureInfo.InvariantCulture, $", 1, {length})");
+
+					return;
+				}
+
+				base.BuildTypedExpression(dataType, value);
+			}
+		}
+
+		// A builder outside the library that reads a parameter's value while it renders marks the render as the built-in ones
+		// do, so its command is not reused with the text sized for another value.
+		[Test]
+		public void ValueSizedCastOfExternalBuilderIsNotReused([IncludeDataSources(false, TestProvName.AllSQLiteBase)] string context)
+		{
+			var provider = new ValueSizedTextSQLiteProvider(context + ".ValueSizedText", context == ProviderName.SQLiteClassic ? SQLiteProvider.System : SQLiteProvider.Microsoft);
+
+			using var db   = GetDataConnection(new DataOptions().UseConnectionString(provider, GetConnectionString(context)));
+			using var rows = db.CreateLocalTable(new[]
+			{
+				new CastTextRow { Id = 1, Text = "12345" },
+				new CastTextRow { Id = 2, Text = "7"     },
+				new CastTextRow { Id = 3, Text = "1"     },
+			});
+
+			var n = 7;
+
+			var byText = rows
+				.Where(x => x.Text == Sql.Convert<string, int>(n))
+				.Select(x => x.Id);
+
+			foreach (var (value, id) in new[] { (7, 2), (12345, 1), (7, 2) })
+			{
+				n = value;
+
+				byText
+					.First()
+					.ShouldBe(id, $"First, {value}");
+
+				byText
+					.ToArray()
+					.ShouldBe(new[] { id }, $"ToArray, {value}");
 			}
 		}
 
