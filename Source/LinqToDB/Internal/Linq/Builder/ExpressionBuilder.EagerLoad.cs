@@ -566,9 +566,10 @@ namespace LinqToDB.Internal.Linq.Builder
 			// The Default strategy joins the parent query into the detail preamble, and such a provider applies a
 			// limited parent's TOP to the whole joined result - so the detail rows come back silently short. The
 			// keyed strategy carries the parent keys instead of joining, which has no such shape. Only the element
-			// operators are remapped: they put the TOP in the derived table that is joined directly, while Take(n)
-			// leaves it under a DISTINCT wrapper the provider handles, and sending Take(n) here would trade a
-			// correct query for a key table that grows with n.
+			// operators are remapped: First() puts the TOP in the derived table that is joined directly. Take(n)
+			// leaves it under a DISTINCT wrapper. The provider does not keep that TOP local either, but details of
+			// parents that were not loaded are dropped, so the answer is right, while the keyed strategy would need
+			// a key table that grows with n.
 			if (strategy == EagerLoadingStrategy.Default
 				&& DataContext.SqlProviderFlags.IsJoinDerivedTableWithTakeInvalid
 				&& buildContext is FirstSingleBuilder.FirstSingleContext)

@@ -407,5 +407,44 @@ namespace Tests.Linq
 				.ShouldBe(2);
 			AreEqual(exp, act);
 		}
+
+		// The loss the rule accepts. A limited source LEFT JOINed to the "one" side on its whole primary key
+		// returns exactly one row per limited row, so escalating the TOP to the joined result picks the same
+		// rows - ASE answers this correctly, and it is refused here anyway. The rule reads neither join
+		// cardinality nor key uniqueness, and narrowing it would take unique-key analysis plus a purity check
+		// on the enclosing query, for one provider: the simpler rule is kept and the loss is pinned instead.
+		// The limits of any future exception are the four shapes that are wrong on ASE today: a WHERE on the
+		// joined column, an outer ORDER BY, an INNER JOIN dropping an unmatched row, and a LEFT JOIN to the
+		// "many" side (LeftJoinLimited above).
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Sybase.Error_JoinToDerivedTableWithTakeInvalid)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5865")]
+		public void LeftJoinFromLimitedToUniqueKey([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var expChildren = Child
+				.Where(c => c.ParentID == 2)
+				.Take(2);
+
+			var actChildren = db.Child
+				.Where(c => c.ParentID == 2)
+				.Take(2);
+
+			var exp = from c in expChildren
+					  join p in Parent on c.ParentID equals p.ParentID into pg
+					  from p in pg.DefaultIfEmpty()
+					  select new { c.ChildID, ParentID = p == null ? (int?)null : p.ParentID };
+
+			var act = from c in actChildren
+					  join p in db.Parent on c.ParentID equals p.ParentID into pg
+					  from p in pg.DefaultIfEmpty()
+					  select new { c.ChildID, ParentID = p == null ? (int?)null : p.ParentID };
+
+			// One row per limited child, so the limit and the joined result agree: every other provider
+			// returns both rows, and so would ASE if the shape reached it.
+			exp.Count()
+				.ShouldBe(2);
+			AreEqual(exp, act);
+		}
 	}
 }

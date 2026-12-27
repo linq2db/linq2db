@@ -2652,6 +2652,80 @@ namespace Tests.Linq
 
 		#endregion
 
+		#region Optional association — element operator over a parent row that is missing
+
+		[Table]
+		sealed class OptMaster
+		{
+			[Column, PrimaryKey] public int     Id1   { get; set; }
+			[Column, PrimaryKey] public int     Id2   { get; set; }
+			[Column]             public string? Value { get; set; }
+
+			[Association(ThisKey = nameof(Id1), OtherKey = nameof(OptDetail.MasterId))]
+			public List<OptDetail> Details { get; set; } = null!;
+		}
+
+		[Table]
+		sealed class OptDetail
+		{
+			[Column, PrimaryKey] public int     DetailId    { get; set; }
+			[Column]             public int?    MasterId    { get; set; }
+			[Column]             public string? DetailValue { get; set; }
+
+			[Association(ThisKey = nameof(MasterId), OtherKey = nameof(OptMaster.Id1), CanBeNull = true)]
+			public OptMaster? Master { get; set; }
+		}
+
+		// Reading one detail together with its optional parent's collection goes through the keyed strategy,
+		// which is the default for First()/Single() on a provider declaring IsJoinDerivedTableWithTakeInvalid.
+		// Every other association case in this fixture maps a required parent (PkChild.Parent is
+		// CanBeNull = false), so none of them makes the strategy read a key off a parent row that is absent -
+		// neither a NULL foreign key nor one pointing at a row that does not exist. The master's key is
+		// composite while the association maps Id1 only, matching EagerLoadingTests.MasterClass/DetailClass.
+		[Test]
+		public void Select_KeyedQuery_OptionalAssociation_MissingParent([DataSources] string context)
+		{
+			var masters = new[]
+			{
+				new OptMaster { Id1 = 1, Id2 = 1, Value = "M1" },
+				new OptMaster { Id1 = 2, Id2 = 2, Value = "M2" },
+			};
+
+			var details = new[]
+			{
+				new OptDetail { DetailId = 1001, MasterId = 1,    DetailValue = "D1001"    },
+				new OptDetail { DetailId = 1002, MasterId = 1,    DetailValue = "D1002"    },
+				new OptDetail { DetailId = 20,   MasterId = null, DetailValue = "NullFk"   },
+				new OptDetail { DetailId = 21,   MasterId = 999,  DetailValue = "DanglFk"  },
+			};
+
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.KeyedQuery));
+			using var tM = db.CreateLocalTable(masters);
+			using var tD = db.CreateLocalTable(details);
+
+			// NULL foreign key: no parent to read a key from.
+			tD.LoadWith(d => d.Master!.Details)
+				.Where(d => d.DetailId == 20)
+				.First()
+				.Master.ShouldBeNull();
+
+			// Foreign key pointing at a master that does not exist.
+			tD.LoadWith(d => d.Master!.Details)
+				.Where(d => d.DetailId == 21)
+				.First()
+				.Master.ShouldBeNull();
+
+			// Control: the parent exists, so its collection must still be loaded.
+			var present = tD.LoadWith(d => d.Master!.Details)
+				.Where(d => d.DetailId == 1001)
+				.First();
+
+			present.Master.ShouldNotBeNull();
+			present.Master!.Details.Count.ShouldBe(2);
+		}
+
+		#endregion
+
 		[Table]
 		sealed class PkParent
 		{
