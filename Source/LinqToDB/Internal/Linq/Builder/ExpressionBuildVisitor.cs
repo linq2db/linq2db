@@ -3348,9 +3348,8 @@ namespace LinqToDB.Internal.Linq.Builder
 
 						var parameter = Builder.ParametersContext.BuildParameter(BuildContext, toTranslate, isClock ? ConstantDescriptor : CurrentDescriptor, alias: Alias);
 
-						// With no column to type it, it is written as a literal, but read on every execution: not every provider
-						// takes such a parameter.
-						if (isClock && ConstantDescriptor == null)
+						// Otherwise it is written as a literal, but read on every execution.
+						if (isClock && !IsClockParameterColumn(ConstantDescriptor, node.Type))
 							parameter = parameter?.WithIsQueryParameter(false);
 
 						sql = parameter;
@@ -3367,6 +3366,17 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			translated = null;
 			return false;
+		}
+
+		// The column types the parameter, and only a plain DateTime column is safe: a DATE column would cut the time off, and
+		// not every provider takes a DateTimeOffset.
+		static bool IsClockParameterColumn(ColumnDescriptor? column, Type clockType)
+		{
+			return column != null
+				&& clockType.UnwrapNullableType() == typeof(DateTime)
+				&& column.MemberType.UnwrapNullableType() == typeof(DateTime)
+				&& (column.DataType != DataType.Undefined || column.DbType == null)
+				&& column.GetDbDataType(true).DataType is DataType.DateTime or DataType.DateTime2;
 		}
 
 		public bool HandleSubquery(Expression node, [NotNullWhen(true)] out Expression? subqueryExpression)

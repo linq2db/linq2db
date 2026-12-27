@@ -569,15 +569,13 @@ namespace Tests.Linq
 			[Column]     public DateTimeOffset Time { get; set; }
 		}
 
-		[ActiveIssue(1855, Configuration = TestProvName.AllSQLiteClassic, SkipForNonLinqService = true, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1]{1}but was",
-			Details = "Over remote the rows are inserted with parameters. System.Data.SQLite writes a DateTimeOffset parameter in the current culture's format, which strftime reads as NULL.")]
 		[Test]
 		[NoBaselines("Client-side date in the SQL")]
 		public void ClockBesideDateTimeOffsetColumn(
-			// No column type for DateTimeOffset (Firebird has one from version 4), and MySql.Data doesn't support it.
+			// No column type for DateTimeOffset, and MySql.Data doesn't support it.
 			[DataSources(
 				TestProvName.AllAccess,
-				TestProvName.AllFirebird,
+				TestProvName.AllFirebirdLess4,
 				ProviderName.DB2,
 				TestProvName.AllInformix,
 				TestProvName.AllSapHana,
@@ -588,23 +586,81 @@ namespace Tests.Linq
 		{
 			var now = new DateTimeOffset(DateTime.UtcNow.Date, TimeSpan.Zero);
 
-			using var db    = GetDataContext(context);
+			using var db = GetDataContext(context);
+
+			// Not every provider takes a DateTimeOffset parameter, and only the clock is tested here.
+			db.InlineParameters = true;
+
 			using var table = db.CreateLocalTable(
 			[
-				new ZonedStamp { Id = 1, Time = now.AddDays(-2) },
+				new ZonedStamp { Id = 1, Time = now.AddDays(-3) },
 				new ZonedStamp { Id = 2, Time = now.AddDays(3) },
 			]);
 
+			db.InlineParameters = false;
+
+			AssertId(1, t => t.Time < DateTimeOffset.Now);
+			AssertId(1, t => t.Time < DateTimeOffset.UtcNow);
+			AssertId(1, t => t.Time < DateTimeOffset.UtcNow.AddDays(-1));
+			AssertId(2, t => t.Time > DateTime.Today);
+
+			void AssertId(int expected, Expression<Func<ZonedStamp, bool>> predicate)
+			{
+				table
+					.Where(predicate)
+					.Select(t => t.Id)
+					.ToArray()
+					.ShouldBe([expected]);
+			}
+		}
+
+		sealed class DateStamp
+		{
+			[PrimaryKey]                       public int      Id    { get; set; }
+			[Column(DataType = DataType.Date)] public DateTime Day   { get; set; }
+			[Column(DbType = "date")]          public DateTime DbDay { get; set; }
+		}
+
+		// The clock has a time, so the row of today is earlier. Only these providers write the time beside a DATE column.
+		// DbType cuts it off even in a literal, so only the missing parameter is checked there.
+		[Test]
+		[NoBaselines("Client-side date in the SQL")]
+		public void ClockBesideDateColumn([IncludeDataSources(true, TestProvName.AllPostgreSQL, TestProvName.AllInformix)] string context)
+		{
+			var today = DateTime.Today;
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable([new DateStamp { Id = 1, Day = today, DbDay = today }]);
+
 			table
-				.Where(t => t.Time < DateTimeOffset.Now)
-				.Select(t => t.Id)
-				.ToArray()
-				.ShouldBe([1]);
+				.Count(t => t.Day < DateTime.Now)
+				.ShouldBe(1);
 			table
-				.Where(t => t.Time < DateTimeOffset.UtcNow)
-				.Select(t => t.Id)
-				.ToArray()
-				.ShouldBe([1]);
+				.Where(t => t.DbDay < DateTime.Now)
+				.ToSqlQuery()
+				.Parameters
+				.ShouldBeEmpty();
+		}
+
+		// SQLite compares dates as text, so the clock must be written in the column's format.
+		[Test]
+		[NoBaselines("Client-side date in the SQL")]
+		public void ClockInListBesideDateColumn([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			var today = DateTime.Today;
+
+			using var db = GetDataContext(context);
+
+			// A row inserted with parameters is stored with a time.
+			db.InlineParameters = true;
+
+			using var table = db.CreateLocalTable([new DateStamp { Id = 1, Day = today, DbDay = today }]);
+
+			db.InlineParameters = false;
+
+			table
+				.Count(t => t.Day.In(DateTime.Today, new DateTime(2000, 1, 1)))
+				.ShouldBe(1);
 		}
 
 		[Test]

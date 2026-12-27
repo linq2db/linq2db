@@ -672,6 +672,18 @@ namespace LinqToDB.Internal.Linq.Builder
 				return node;
 			}
 
+			protected override Expression VisitUnary(UnaryExpression node)
+			{
+				// The length of an array cannot change, unlike its elements.
+				if (node.NodeType == ExpressionType.ArrayLength)
+				{
+					VisitHolder(node.Operand);
+					return node;
+				}
+
+				return base.VisitUnary(node);
+			}
+
 			protected override Expression VisitBinary(BinaryExpression node)
 			{
 				// A null test reads only the reference, which a static or init-only holder fixes.

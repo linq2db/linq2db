@@ -965,6 +965,8 @@ namespace Tests.Linq
 				.ShouldBe([2]);
 		}
 
+		static int[] _replaceableElements = [2];
+
 		// Which values the builder inlines: those the cache key determines stay literals, the rest are parameters.
 		// Provider-independent: only the choice between a literal and a parameter is checked.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
@@ -1021,6 +1023,10 @@ namespace Tests.Linq
 				.CollectParameters()
 				.Length
 				.ShouldBe(0);
+
+			// The length of an array cannot change, but another array can be assigned to a field that is not read-only.
+			AssertParameters(db, 0, p => p.ID == _foldedElements.Length);
+			AssertParameters(db, 1, p => p.ID == _replaceableElements.Length);
 		}
 
 		sealed class FixedHolder
@@ -1151,6 +1157,11 @@ namespace Tests.Linq
 
 			// The created type can override a virtual property of its base.
 			AssertParameters(db, 1, p => p.FirstName == new DerivedHolder { Title = "John" }.Title);
+
+			// The member is as changeable as the value it was given.
+			AssertParameters(db, 1, p => p.ID == new { Id = _foldedElements[0] }.Id);
+			AssertParameters(db, 1, p => p.ID == new InitializedHolder { N = _foldedElements[0] }.N);
+			AssertParameters(db, 1, p => p.ID == new ValueTuple<int, int>(_foldedElements[0], 1).Item1);
 		}
 
 		static void AssertParameters(Model.ITestDataContext db, int expected, Expression<Func<Model.Person, bool>> predicate)
@@ -1327,6 +1338,86 @@ namespace Tests.Linq
 				Query()
 					.ToArray()
 					.ShouldBeEmpty();
+			}
+		}
+
+		// Unlike `==` on strings, which is an operator with a method, only ToString is a method call here.
+		// Query-cache test: provider-independent.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
+		[QueryCacheTest]
+		public void FoldedMethodCallSeesCulture([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			IQueryable<int> Query()
+			{
+				return db.Person
+					.Where(p => _foldedRate.ToString().CompareTo("1.5") == 0 && p.ID == 2)
+					.Select(p => p.ID);
+			}
+
+			using (new CultureRegion("en-US"))
+			{
+				Query()
+					.ToArray()
+					.ShouldBe([2]);
+			}
+
+			using (new CultureRegion("de-DE"))
+			{
+				Query()
+					.ToArray()
+					.ShouldBeEmpty();
+			}
+		}
+
+		static          int         _currentLevel = 1;
+		static readonly LevelReader _levelReader  = new(1);
+
+		readonly struct LevelReader(int factor)
+		{
+			readonly int _factor = factor;
+
+			public int Level => _currentLevel * _factor;
+		}
+
+		sealed class LevelSnapshot
+		{
+			public int Level { get; } = _currentLevel;
+		}
+
+		// Both values are literals that the cache compares, so a changed one builds the query again.
+		// Query-cache test: provider-independent.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5843")]
+		[QueryCacheTest]
+		public void FoldedValueSeesStaticState([IncludeDataSources(TestProvName.AllSQLite)] string context, [Values] bool created)
+		{
+			using var db = GetDataContext(context);
+
+			IQueryable<int> Query()
+			{
+				var persons = created
+					? db.Person.Where(p => new LevelSnapshot().Level > 0 && p.ID == 2)
+					: db.Person.Where(p => _levelReader.Level > 0 && p.ID == 2);
+
+				return persons.Select(p => p.ID);
+			}
+
+			try
+			{
+				Query()
+					.ToArray()
+					.ShouldBe([2]);
+
+				_currentLevel = 0;
+
+				Query()
+					.ToArray()
+					.ShouldBeEmpty();
+			}
+			finally
+			{
+				_currentLevel = 1;
 			}
 		}
 
@@ -2292,6 +2383,45 @@ namespace Tests.Linq
 			Query([3])
 				.ToArray()
 				.ShouldBe([2, 3]);
+
+			query
+				.GetCacheMissCount()
+				.ShouldBe(missCount);
+		}
+
+		sealed class UnsignedKey
+		{
+			[PrimaryKey] public uint Id { get; set; }
+		}
+
+		// The conversion creates a new DataParameter on every evaluation, PostgreSQL has such ones for unsigned types.
+		// Query-cache test: provider-independent.
+		[Test]
+		[QueryCacheTest]
+		public void ConstantConvertedToDataParameterReusesQuery([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			var ms = new MappingSchema();
+
+			ms.SetConvertExpression<uint, DataParameter>(v => new DataParameter(null, (long)v, DataType.Int64));
+
+			using var db    = GetDataContext(context, ms);
+			using var table = db.CreateLocalTable([new UnsignedKey { Id = 1 }, new UnsignedKey { Id = 2 }]);
+
+			IQueryable<uint> Query() => table
+				.Where(r => r.Id == 2u)
+				.Select(r => r.Id);
+
+			var query = Query();
+
+			query
+				.ToArray()
+				.ShouldBe([2u]);
+
+			var missCount = query.GetCacheMissCount();
+
+			Query()
+				.ToArray()
+				.ShouldBe([2u]);
 
 			query
 				.GetCacheMissCount()

@@ -10,6 +10,7 @@ using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
 
+using LinqToDB.Data;
 using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.Linq;
 using LinqToDB.Internal.Reflection;
@@ -53,6 +54,10 @@ namespace LinqToDB.Internal.Expressions
 
 			if (a is IEnumerable ae && b is IEnumerable be)
 				return SequencesEqual(ae, be);
+
+			// a conversion to DataParameter creates a new one on every evaluation
+			if (a is DataParameter pa && b is DataParameter pb)
+				return pa.DbDataType == pb.DbDataType && CompareValues(pa.Value, pb.Value);
 
 			return a.Equals(b);
 		}

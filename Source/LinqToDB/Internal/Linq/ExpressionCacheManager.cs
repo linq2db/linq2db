@@ -6,6 +6,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 
 using LinqToDB;
 using LinqToDB.Common;
@@ -710,10 +711,13 @@ namespace LinqToDB.Internal.Linq
 			return (compareInfo, parameterAccessors, parameterExpressions);
 		}
 
-		// An operator can be implemented by a method too: "a" + 1.5m calls string.Concat.
+		// An operator can be implemented by a method too: "a" + 1.5m calls string.Concat. So can a constructor and a struct's
+		// property with a body, which stay literals when the object they read is fixed.
 		static bool CallsMethod(Expression expression)
 		{
-			return expression is MethodCallExpression or BinaryExpression { Method: not null } or UnaryExpression { Method: not null };
+			return expression is MethodCallExpression or NewExpression or BinaryExpression { Method: not null } or UnaryExpression { Method: not null }
+				|| (expression is MemberExpression { Expression: not null, Member: PropertyInfo { DeclaringType.IsValueType: true, GetMethod: { } getter } }
+					&& !getter.IsDefined(typeof(CompilerGeneratedAttribute), false));
 		}
 
 		/// <summary>
