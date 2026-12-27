@@ -499,14 +499,7 @@ namespace LinqToDB.Internal.SqlProvider
 				var keys = _equalityMap.Keys.Where(k => GetFieldSourceID(k) == join.Table.SourceID).ToArray();
 
 				foreach (var key in keys)
-				{
-					var newField = MapToSource(fromTable, key, fromTable.SourceID, null);
-
-					if (newField != null)
-						ReplaceField(key, newField);
-
 					_equalityMap.Remove(key);
-				}
 			}
 
 			//TODO: investigate another ways when we can propagate keys up

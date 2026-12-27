@@ -1081,6 +1081,53 @@ namespace Tests.Linq
 				.ShouldBe(2);
 		}
 
+		// The removed join compares different columns, so its condition has to stay: `l.FirstName = r.LastName` must not
+		// turn into a comparison of a column with itself.
+		[Test]
+		public void SelfJoinOnKeyAndOtherColumnKeepsComparison([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+
+			var query =
+				from l in db.Person
+				join r in db.Person on new { l.ID, Name = l.FirstName } equals new { r.ID, Name = r.LastName }
+				select new { l.ID, r.LastName };
+
+			AssertQuery(query);
+
+			query
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(optimizeJoins ? 0 : 1);
+		}
+
+		[Test]
+		public void SelfJoinOnKeyAndOtherNullableColumnKeepsComparison([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			using var db = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+
+			var query =
+				from l in db.Parent
+				join r in db.Parent.HasUniqueKey(p => p.ParentID)
+					on new { l.ParentID, Value = (int?)l.ParentID } equals new { r.ParentID, Value = r.Value1 }
+				select new { l.ParentID, r.Value1 };
+
+			var expected =
+				from p in Parent
+				where p.Value1 == p.ParentID
+				select new { p.ParentID, p.Value1 };
+
+			// AssertQuery cannot run HasUniqueKey in memory
+			AreEqual(expected, query);
+
+			query
+				.GetTableSource()
+				.Joins
+				.Count
+				.ShouldBe(optimizeJoins ? 0 : 1);
+		}
+
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6760")]
 		[ThrowsRequiresCorrelatedSubquery(simple: true, AlsoWhenParameter = "optimizeJoins", AlsoWhenValue = false)]
 		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedDelete, AlsoWhenParameter = "optimizeJoins", AlsoWhenValue = false)]
@@ -1101,6 +1148,32 @@ namespace Tests.Linq
 			table
 				.Count()
 				.ShouldBe(0);
+		}
+
+		[Test]
+		[ThrowsRequiresCorrelatedSubquery(simple: true, AlsoWhenParameter = "optimizeJoins", AlsoWhenValue = false)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllClickHouse, ErrorMessage = ErrorHelper.ClickHouse.Error_CorrelatedDelete, AlsoWhenParameter = "optimizeJoins", AlsoWhenValue = false)]
+		public void DeleteOverSelfJoinOnOtherColumnKeepsOtherRows([DataSources] string context, [Values] bool optimizeJoins)
+		{
+			using var db    = GetDataContext(context, o => o.UseOptimizeJoins(optimizeJoins));
+			using var table = db.CreateLocalTable("SelfJoinOtherColumn", Parent);
+
+			var keyed = table.HasUniqueKey(p => p.ParentID);
+
+			var query =
+				from l in table
+				join r in keyed on new { l.ParentID, Value = (int?)l.ParentID } equals new { r.ParentID, Value = r.Value1 }
+				select l;
+
+			query.Delete();
+
+			// AssertQuery would read both sides from the table after the DELETE
+			AreEqual(
+				Parent
+					.Where(p => p.Value1 != p.ParentID)
+					.Select(p => p.ParentID),
+				table
+					.Select(p => p.ParentID));
 		}
 
 		[Table(Name = "Person")]
