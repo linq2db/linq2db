@@ -111,9 +111,17 @@ namespace LinqToDB.Internal.SqlProvider
 			if (statement.IsDependedOn(t))
 				return false;
 
+			var join2Nullability = nullability.WithJoinSource(join2.Table.Source);
+
 			List<EqualityFields> foundPairs;
 			if (join1 != null)
 			{
+				var join1Nullability = nullability.WithJoinSource(join1.Table.Source);
+
+				// only join2 removes the rows that an outer join between the two adds with an empty join1
+				if (join1.JoinType == JoinType.Inner && join2.JoinType == JoinType.Inner && join2Nullability.CanBeNullSource(join1.Table.Source) == true)
+					return false;
+
 				var found1 = SearchForJoinEqualityFields(manySource, join1);
 				if (found1 == null)
 					return false;
@@ -145,7 +153,10 @@ namespace LinqToDB.Internal.SqlProvider
 					for (var j = 0; !found && j < found1.Count; j++)
 					{
 						var f1 = found1[j];
-						found = IsSimilarFields(f1.RightField, f2.RightField) && IsSimilarFields(f1.LeftField!, f2.LeftField!);
+						found = IsSimilarFields(f1.RightField, f2.RightField)
+							&& IsSimilarFields(f1.LeftField!, f2.LeftField!)
+							// a null-safe comparison cannot stand for one that rejects NULL
+							&& (RejectsNull(f1, join1Nullability) || !RejectsNull(f2, join2Nullability));
 					}
 
 					if (!found)
@@ -218,6 +229,26 @@ namespace LinqToDB.Internal.SqlProvider
 			if (uniqueFields == null)
 				return false;
 
+			var notNullPairs = new List<EqualityFields>();
+
+			if (join1 == null)
+			{
+				// the filter repeats what the comparison does to NULL, so a null-safe one needs no filter
+				foreach (var item in foundPairs)
+				{
+					if (item.LeftField!.CanBeNullable(join2Nullability) && RejectsNull(item, join2Nullability))
+						notNullPairs.Add(item);
+				}
+
+				// a filter removes the left row, while a left join keeps it
+				if (join2.JoinType == JoinType.Left && notNullPairs.Count > 0)
+					return false;
+
+				// without a filter the rows an earlier outer join adds with an empty left side would stay
+				if (notNullPairs.Count == 0 && join2Nullability.CanBeNullSource(fromTable.Source) == true)
+					return false;
+			}
+
 			foreach (var item in foundPairs)
 			{
 				if (uniqueFields.Contains(item.RightField))
@@ -242,15 +273,11 @@ namespace LinqToDB.Internal.SqlProvider
 				join1.Table.Joins.AddRange(join2.Table.Joins);
 			else
 			{
-				// add check that previously joined fields is not null
-				foreach (var item in foundPairs)
+				foreach (var item in notNullPairs)
 				{
-					if (item.LeftField!.CanBeNullable(nullability))
-					{
-						var newField = MapToSource(fromTable, item.LeftField, fromTable.SourceID, null)
-							?? throw new InvalidOperationException();
-						AddSearchConditions(selectQuery.Where.EnsureConjunction(), new[] { new SqlPredicate.IsNull(newField, true) });
-					}
+					var newField = MapToSource(fromTable, item.LeftField!, fromTable.SourceID, null)
+						?? throw new InvalidOperationException();
+					AddSearchConditions(selectQuery.Where.EnsureConjunction(), new[] { new SqlPredicate.IsNull(newField, true) });
 				}
 			}
 
@@ -258,6 +285,11 @@ namespace LinqToDB.Internal.SqlProvider
 			ReplaceSource(fromTable, join2, join1?.Table ?? fromTable);
 
 			return true;
+
+			bool RejectsNull(EqualityFields pair, NullabilityContext joinNullability)
+			{
+				return ((SqlPredicate.ExprExpr)pair.Condition).Reduce(joinNullability, _evaluationContext, false, _linqOptions) is SqlPredicate.ExprExpr;
+			}
 
 			bool IsDepended(SqlStatement statement, SqlJoinedTable join, SqlJoinedTable toIgnore)
 			{
