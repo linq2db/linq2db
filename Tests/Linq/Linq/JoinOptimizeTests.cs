@@ -1837,7 +1837,8 @@ namespace Tests.Linq
 		// YDB accepts only equalities in JOIN ON: the range forms below throw there after the `=` forms pass
 		const string YdbNonEqualityJoinOn = "conjunction of equality predicates";
 
-		const string AccessSelfJoinWithRightJoin = "JOIN expression not supported";
+		// ACE starts this message with `JOIN`, Jet with `Join`
+		const string AccessSelfJoinWithRightJoin = "expression not supported";
 
 		const string AccessJoinOnTwoTables = "JOIN expression not supported";
 
