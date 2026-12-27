@@ -149,3 +149,18 @@ let UpdateWithStaticLet (db : DataConnection) (assertSql : bool) =
     Assert.That(row.Note,   Is.EqualTo "note")
     Assert.That(row.Number, Is.EqualTo 5)
     Assert.That(row.Id,     Is.EqualTo 1)
+
+// A record field has no set accessor
+let InsertAndUpdateRecordObject (db : IDataContext) =
+    use table = db.CreateLocalTable<RecordSetterTable>()
+
+    table.Insert({ RecordSetterTable.Id = 1; Number = 1; Text = "one" }, (fun b -> b)) |> ignore
+    table.Insert({ RecordSetterTable.Id = 2; Number = 2; Text = "two" }, (fun b -> b.Set((fun (r: RecordSetterTable) -> r.Number), (fun (s: RecordSetterTable) -> s.Number + 10)))) |> ignore
+
+    table.Update({ RecordSetterTable.Id = 1; Number = 5; Text = "changed" }, (fun b -> b)) |> ignore
+    table.Update({ RecordSetterTable.Id = 2; Number = 5; Text = "ignored" }, (fun b -> b.Set((fun (r: RecordSetterTable) -> r.Number), (fun (t: RecordSetterTable) (s: RecordSetterTable) -> t.Number + s.Number)).Ignore(fun (r: RecordSetterTable) -> r.Text))) |> ignore
+
+    let rows = query { for r in table do
+                       sortBy r.Id }
+    let expected = [| { RecordSetterTable.Id = 1; Number = 5; Text = "changed" }; { Id = 2; Number = 2 + 10 + 5; Text = "two" } |]
+    Assert.That(System.Linq.Enumerable.ToArray rows, Is.EqualTo(box expected))

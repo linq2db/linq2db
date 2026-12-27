@@ -70,7 +70,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				items.Add((SplitMemberPath(cd.MemberName), cd, value));
 			}
 
-			Expression body = new SqlGenericConstructorExpression(entityType, BuildBindings(entityType, items, 0).AsReadOnly());
+			var body = BuildConstructor(entityType, items, 0);
 			return Expression.Lambda(body, sParm);
 		}
 
@@ -124,7 +124,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				items.Add((SplitMemberPath(cd.MemberName), cd, value));
 			}
 
-			Expression body = new SqlGenericConstructorExpression(entityType, BuildBindings(entityType, items, 0).AsReadOnly());
+			var body = BuildConstructor(entityType, items, 0);
 			return Expression.Lambda(body, tParm, sParm);
 		}
 
@@ -139,33 +139,34 @@ namespace LinqToDB.Internal.Linq.Builder
 			=> memberName.Split(_pathSeparators, StringSplitOptions.RemoveEmptyEntries);
 
 		/// <summary>
-		/// Build the member-binding list for a <see cref="SqlGenericConstructorExpression"/> from the
-		/// collected (column-path, value) items, grouping nested complex columns
-		/// (<c>[Column("Db", "Sub.Field")]</c>) into <see cref="MemberMemberBinding"/>s so the leaf is
-		/// bound on its own sub-object type rather than (invalidly) on the entity root. A flat column
-		/// becomes a <see cref="MemberAssignment"/>; columns sharing a prefix segment recurse one level
-		/// deeper. <see cref="SqlGenericConstructorExpression"/> turns a <see cref="MemberMemberBinding"/>
-		/// into a nested constructor (no <c>Expression.New</c> on the sub-object), and
+		/// Build the <see cref="SqlGenericConstructorExpression"/> from the collected (column-path, value)
+		/// items, grouping nested complex columns (<c>[Column("Db", "Sub.Field")]</c>) into nested constructors
+		/// so the leaf is bound on its own sub-object type rather than (invalidly) on the entity root. A flat
+		/// column becomes an assignment; columns sharing a prefix segment recurse one level deeper.
 		/// <c>UpdateBuilder.ParseSet</c> recurses through the nested constructor to map each leaf to its column.
 		/// </summary>
-		static List<MemberBinding> BuildBindings(Type type, List<(string[] Path, ColumnDescriptor Cd, Expression Value)> items, int depth)
+		/// <remarks>
+		/// The assignments only name the columns and are never executed, so they are not built with
+		/// <see cref="Expression.Bind(System.Reflection.MemberInfo, Expression)"/>, which refuses a member without a set accessor.
+		/// </remarks>
+		static SqlGenericConstructorExpression BuildConstructor(Type type, List<(string[] Path, ColumnDescriptor Cd, Expression Value)> items, int depth)
 		{
-			var bindings = new List<MemberBinding>();
+			var assignments = new List<SqlGenericConstructorExpression.Assignment>();
 
 			foreach (var grp in items.GroupBy(i => i.Path[depth]))
 			{
 				foreach (var (_, cd, value) in grp.Where(i => i.Path.Length == depth + 1))
-					bindings.Add(Expression.Bind(cd.MemberInfo, value));
+					assignments.Add(new(cd.MemberInfo, value, isMandatory: true, isLoaded: false));
 
 				var deeper = grp.Where(i => i.Path.Length > depth + 1).ToList();
 				if (deeper.Count > 0)
 				{
 					var complexMember = ((MemberExpression)ExpressionHelper.PropertyOrField(Expression.Parameter(type), grp.Key)).Member;
-					bindings.Add(Expression.MemberBind(complexMember, BuildBindings(complexMember.GetMemberType(), deeper, depth + 1)));
+					assignments.Add(new(complexMember, BuildConstructor(complexMember.GetMemberType(), deeper, depth + 1), isMandatory: true, isLoaded: false));
 				}
 			}
 
-			return bindings;
+			return new(SqlGenericConstructorExpression.CreateType.Auto, type, null, assignments.AsReadOnly(), null, null);
 		}
 
 		/// <summary>True if <paramref name="canonicalField"/> appears in <paramref name="list"/> by structural equality.</summary>

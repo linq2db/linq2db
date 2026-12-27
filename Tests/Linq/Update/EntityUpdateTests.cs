@@ -183,6 +183,38 @@ namespace Tests.xUpdate
 			rows[1].Version.ShouldBe(4);
 		}
 
+		[Table("EntityUpdateGetOnlyTest")]
+		sealed class EntityRowGetOnly(int id, string name, int version)
+		{
+			[PrimaryKey] public int    Id      { get; } = id;
+			[Column]     public string Name    { get; } = name;
+			[Column]     public int    Version { get; } = version;
+		}
+
+		[Test]
+		public void GetOnlyMembers([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable([new EntityRowGetOnly(1, "old1", 1), new EntityRowGetOnly(2, "old2", 2)]);
+
+			table.Update(new EntityRowGetOnly(1, "new1", 5), b => b);
+			table.Update(
+				new EntityRowGetOnly(2, "ignored", 5),
+				b => b
+					.Set(x => x.Version, (t, s) => t.Version + s.Version)
+					.Ignore(x => x.Name));
+
+			var rows = table
+				.OrderBy(r => r.Id)
+				.ToArray();
+
+			rows.Length    .ShouldBe(2);
+			rows[0].Name   .ShouldBe("new1");
+			rows[0].Version.ShouldBe(5);
+			rows[1].Name   .ShouldBe("old2");
+			rows[1].Version.ShouldBe(2 + 5);
+		}
+
 		/// <summary>
 		/// Verifies that two consecutive entity-builder Updates with different <c>item</c> values
 		/// on the same <see cref="DataContext"/> share the cached query plan — i.e. the second
@@ -317,7 +349,7 @@ namespace Tests.xUpdate
 
 		// Nested complex-column .Set on entity Update (match by PK). Name.First comes from .Set;
 		// Name.Last is auto-derived from the item. EntitySetterBuilder groups nested columns into a
-		// MemberMemberBinding so the leaf binds on its own sub-object type, not (invalidly) on the root.
+		// nested constructor so the leaf binds on its own sub-object type, not (invalidly) on the root.
 		[Test]
 		public void Update_NestedColumn([IncludeDataSources(ProviderName.SQLiteMS)] string context)
 		{
@@ -330,6 +362,37 @@ namespace Tests.xUpdate
 			table.Update(
 				new EntityUpdateNestedRow { Id = 1, Name = new EntityUpdateNestedName { First = "ignored", Last = "upd-last" } },
 				b => b.Set(x => x.Name.First, () => "upd-first"));
+
+			var row = table.Single();
+			row.Name.First.ShouldBe("upd-first");
+			row.Name.Last .ShouldBe("upd-last");
+		}
+
+		sealed class EntityUpdateGetOnlyName(string? first, string? last)
+		{
+			public string? First { get; } = first;
+			public string? Last  { get; } = last;
+		}
+
+		[Table("EntityUpdateNestedTest")]
+		[Column("First", "Name.First")]
+		[Column("Last",  "Name.Last")]
+		sealed class EntityUpdateNestedGetOnlyRow
+		{
+			[PrimaryKey] public int                     Id   { get; set; }
+			             public EntityUpdateGetOnlyName Name { get; set; } = null!;
+		}
+
+		[Test]
+		public void NestedGetOnlyMembers([DataSources] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable([new EntityUpdateNestedRow { Id = 1, Name = new EntityUpdateNestedName { First = "old-first", Last = "old-last" } }]);
+
+			db.GetTable<EntityUpdateNestedGetOnlyRow>()
+				.Update(
+					new EntityUpdateNestedGetOnlyRow { Id = 1, Name = new EntityUpdateGetOnlyName("ignored", "upd-last") },
+					b => b.Set(x => x.Name.First, () => "upd-first"));
 
 			var row = table.Single();
 			row.Name.First.ShouldBe("upd-first");
