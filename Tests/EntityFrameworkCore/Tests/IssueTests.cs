@@ -492,6 +492,43 @@ namespace LinqToDB.EntityFrameworkCore.Tests
 		}
 #endif
 
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6345")]
+		public void MappedDbFunctionWithConstantInTranslation([EFDataSources] string provider)
+		{
+			using var ctx = CreateContext(provider);
+
+			var name = "Name1_2";
+
+			var byColumn = ctx.Issue73Entities
+				.Where(e => IssueContextBase.ReplaceOneWithNine(e.Name) == "Name9_3")
+				.OrderBy(e => e.Id)
+				.Select(e => e.Id);
+
+			var byClientValue = ctx.Issue73Entities
+				.Where(e => IssueContextBase.ReplaceOneWithNine(name) == "Name9_2")
+				.OrderBy(e => e.Id)
+				.Select(e => e.Id);
+
+			byColumn
+				.ToLinqToDB()
+				.ToArray()
+				.ShouldBe([3]);
+
+			// the function has no client implementation, so the call must stay on the server
+			byClientValue
+				.ToLinqToDB()
+				.ToArray()
+				.ShouldBe([2, 3]);
+
+			byColumn
+				.ToArray()
+				.ShouldBe([3], "EF Core result");
+
+			byClientValue
+				.ToArray()
+				.ShouldBe([2, 3], "EF Core result");
+		}
+
 		[ActiveIssue(4628, ErrorTypeName = "LinqToDB.LinqToDBException", ErrorMessage = "Inheritance Discriminator is not defined for the")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4628")]
 		public async ValueTask IncludeOfCollectionWithInheritedItems([EFDataSources] string provider)

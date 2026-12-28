@@ -6,6 +6,7 @@ using System.Threading;
 
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Microsoft.EntityFrameworkCore.Query.SqlExpressions;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 
 using Tests;
@@ -88,8 +89,32 @@ namespace LinqToDB.EntityFrameworkCore.Tests.Models.IssueModel
 		{
 		}
 
+		/// <summary>
+		/// Mapped database function without client implementation. Its translation contains constants.
+		/// </summary>
+		public static string ReplaceOneWithNine(string? value) => throw new NotSupportedException();
+
 		protected override void OnModelCreating(ModelBuilder modelBuilder)
 		{
+			modelBuilder
+				.HasDbFunction(typeof(IssueContextBase).GetMethod(nameof(ReplaceOneWithNine))!)
+				.HasTranslation(args =>
+				{
+#if !NETFRAMEWORK
+					var value = args[0];
+					var one   = new SqlConstantExpression("1", typeof(string), value.TypeMapping);
+					var nine  = new SqlConstantExpression("9", typeof(string), value.TypeMapping);
+
+					return new SqlFunctionExpression("replace", [value, one, nine], true, [true, false, false], typeof(string), value.TypeMapping);
+#else
+					var value = args.First();
+					var one   = new SqlConstantExpression(System.Linq.Expressions.Expression.Constant("1"), value.TypeMapping);
+					var nine  = new SqlConstantExpression(System.Linq.Expressions.Expression.Constant("9"), value.TypeMapping);
+
+					return SqlFunctionExpression.Create("replace", [value, one, nine], typeof(string), value.TypeMapping);
+#endif
+				});
+
 			modelBuilder.Entity<Issue73Entity>(b =>
 			{
 				b.HasKey(x => new { x.Id });

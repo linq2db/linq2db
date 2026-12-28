@@ -897,7 +897,10 @@ namespace LinqToDB.EntityFrameworkCore
 							if (!ctx.methodInfo.IsStatic)
 								parametersArray = new EfSqlExpression[] { objExpr }.Concat(parametersArray).ToArray();
 
-							return ConvertToExpressionAttribute(ctx.methodInfo, newExpression, parametersArray);
+							// database functions usually have no client implementation
+							var isDbFunction = IsDbFunctionsExtension(ctx.methodInfo) || ctx.this_._model!.FindDbFunction(ctx.methodInfo) != null;
+
+							return ConvertToExpressionAttribute(ctx.methodInfo, newExpression, parametersArray, isDbFunction);
 						}
 					}
 
@@ -935,7 +938,7 @@ namespace LinqToDB.EntityFrameworkCore
 					if (newExpression?.Equals(objExpr) == false)
 					{
 						var parametersArray = new Expression[] { objExpr };
-						result = ConvertToExpressionAttribute(ctx.propInfo, newExpression, parametersArray);
+						result = ConvertToExpressionAttribute(ctx.propInfo, newExpression, parametersArray, isDbFunction: false);
 					}
 				}
 
@@ -951,7 +954,7 @@ namespace LinqToDB.EntityFrameworkCore
 		/// Returns <see langword="null"/> when translation contains expression, which cannot be represented in template
 		/// (e.g. cast), so the member is handled by linq2db itself.
 		/// </summary>
-		private static Sql.ExpressionAttribute? ConvertToExpressionAttribute(MemberInfo memberInfo, Expression newExpression, Expression[] parameters)
+		private static Sql.ExpressionAttribute? ConvertToExpressionAttribute(MemberInfo memberInfo, Expression newExpression, Expression[] parameters, bool isDbFunction)
 		{
 			var hasLiteral = false;
 
@@ -1112,8 +1115,8 @@ namespace LinqToDB.EntityFrameworkCore
 			var result = new Sql.ExpressionAttribute(expressionText)
 			{
 				// A literal can make the result depend on the database session (e.g. date_trunc('day', {0}, 'UTC')),
-				// so calls on captured values are evaluated on the client. DbFunctions extensions have no client implementation.
-				ServerSideOnly = !hasLiteral || IsDbFunctionsExtension(memberInfo),
+				// so calls on captured values are evaluated on the client, except for database functions.
+				ServerSideOnly = !hasLiteral || isDbFunction,
 				IsPredicate    = memberInfo.GetMemberType() == typeof(bool),
 			};
 
@@ -1123,10 +1126,10 @@ namespace LinqToDB.EntityFrameworkCore
 			return result;
 		}
 
-		private static bool IsDbFunctionsExtension(MemberInfo memberInfo)
+		private static bool IsDbFunctionsExtension(MethodInfo methodInfo)
 		{
-			return memberInfo is MethodInfo { IsStatic: true } method
-				&& method.GetParameters() is [{ ParameterType: var type }, ..]
+			return methodInfo.IsStatic
+				&& methodInfo.GetParameters() is [{ ParameterType: var type }, ..]
 				&& type == typeof(DbFunctions);
 		}
 
