@@ -295,15 +295,7 @@ namespace Tests.Linq
 			using (var db = GetDataContext(context))
 			using (db.CreateLocalTable<ConcurrentInsertRecord>())
 			{
-				var tasks = new List<Task>();
-
-				for (var iteration = 0; iteration < recordsCount; iteration++)
-				{
-					var local = iteration;
-					tasks.Add(Task.Run(() => InsertFromNewConnection(context, local)));
-				}
-
-				Task.WaitAll(tasks.ToArray());
+				RunConcurrently(recordsCount, n => InsertFromNewConnection(context, n));
 
 				Assert.That(db.GetTable<ConcurrentInsertRecord>().GroupBy(_ => _.Value).Count(), Is.EqualTo(db.GetTable<ConcurrentInsertRecord>().Count()));
 			}
@@ -364,11 +356,13 @@ namespace Tests.Linq
 					foreach (var record in reptilesUpdate.Updates)
 						db.Insert(record);
 
-					var updateMammalsTask  = Task.Run(() => MergeFromNewConnection(context, mammalsUpdate, iteration));
-
-					var updateReptilesTask = Task.Run(() => MergeFromNewConnection(context, reptilesUpdate, iteration + repeatsCount));
-
-					Task.WaitAll(updateMammalsTask, updateReptilesTask);
+					RunConcurrently(2, n =>
+					{
+						if (n == 0)
+							MergeFromNewConnection(context, mammalsUpdate, iteration);
+						else
+							MergeFromNewConnection(context, reptilesUpdate, iteration + repeatsCount);
+					});
 
 					var greenAnimalsCount = db.GetTable<ConcurrentMergeAnimal>().Count(animal => animal.Color == "Green");
 
@@ -695,7 +689,7 @@ namespace Tests.Linq
 			using var semaphore = new Semaphore(0, 10);
 			var tasks = new Task[10];
 			for (var i = 0; i < 10; i++)
-				tasks[i] = new Task(() => RunConcurrentDistinctQuery(context, semaphore));
+				tasks[i] = new Task(() => RunConcurrentDistinctQuery(context, semaphore), TaskCreationOptions.LongRunning);
 
 			for (var i = 0; i < 10; i++)
 				tasks[i].Start();
@@ -712,6 +706,10 @@ namespace Tests.Linq
 			{
 				using var db = GetDataContext(context);
 				semaphore.WaitOne();
+
+				// a blocked pool thread can time out async calls of other tests, see RunConcurrently
+				var onPoolThread = Thread.CurrentThread.IsThreadPoolThread;
+				onPoolThread.ShouldBeFalse();
 
 				AreEqual(
 					   InheritanceChild.Select(_ => _.Parent).Distinct(),
