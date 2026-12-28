@@ -673,7 +673,8 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 
 			if (cast.ToType.DataType == DataType.Decimal)
 			{
-				if (cast.ToType.Precision == null && cast.ToType.Scale == null)
+				// a cast over a parameter takes the missing facets from the value while it is rendered
+				if (cast.ToType.Precision == null && cast.ToType.Scale == null && cast.Expression is not SqlParameter)
 				{
 					cast = cast.WithToType(cast.ToType.WithPrecisionScale(38, 17));
 				}
@@ -781,7 +782,7 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 					|| paramType == typeof(float)
 					|| paramType == typeof(double)
 					|| paramType == typeof(decimal))
-					expr = new SqlCastExpression(expr, param.Type, null, isMandatory: true);
+					expr = new SqlCastExpression(expr, GetValueSizedColumnType(param), null, isMandatory: true);
 			}
 
 			return base.WrapColumnExpression(expr);

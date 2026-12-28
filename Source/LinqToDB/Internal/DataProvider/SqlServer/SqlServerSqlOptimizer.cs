@@ -19,6 +19,8 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 			SQLVersion = sqlVersion;
 		}
 
+		private protected override bool SizesDecimalParameterCastFromValue => true;
+
 		public override SqlExpressionConvertVisitor CreateConvertVisitor(bool allowModify)
 		{
 			return new SqlServerSqlExpressionConvertVisitor(allowModify, SQLVersion);

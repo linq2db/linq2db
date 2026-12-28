@@ -189,8 +189,12 @@ namespace Tests.Linq
 			using var db    = GetDataContext(context);
 			using var table = db.CreateLocalTable([new NullableDecimalTable { Id = 1, A = 1.25m, C = 2.5m }]);
 
+			var sum = table
+				.Select(r => DefaultTypeCast(r.A, r.C ?? 0))
+				.Single();
+
 			// rounded: AseClient#240, as above
-			Math.Round(table.Select(r => DefaultTypeCast(r.A, r.C ?? 0)).Single(), 10)
+			Math.Round(sum, 10)
 				.ShouldBe(3.75m);
 
 			GetCurrentBaselines()

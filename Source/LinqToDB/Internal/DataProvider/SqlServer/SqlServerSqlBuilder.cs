@@ -559,6 +559,9 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 
 				if (paramValue.ProviderValue is decimal decValue)
 					dataType = CorrectDecimalFacets(dataType, decValue, updateNullsOnly: true);
+				// the default SqlServerSqlExpressionConvertVisitor gives a cast to decimal over another expression
+				else if (dataType is { DataType: DataType.Decimal, Precision: null, Scale: null })
+					dataType = dataType.WithPrecisionScale(38, 17);
 			}
 
 			base.BuildTypedExpression(dataType, value);

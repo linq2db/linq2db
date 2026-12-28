@@ -334,7 +334,7 @@ namespace LinqToDB.Internal.DataProvider.Firebird
 					|| paramType == typeof(float)
 					|| paramType == typeof(double)
 					|| paramType == typeof(decimal))
-					expr = new SqlCastExpression(expr, param.Type, null, isMandatory: true);
+					expr = new SqlCastExpression(expr, GetValueSizedColumnType(param), null, isMandatory: true);
 			}
 
 			return base.WrapColumnExpression(expr);

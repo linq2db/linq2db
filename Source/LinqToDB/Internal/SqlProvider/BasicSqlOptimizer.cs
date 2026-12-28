@@ -35,6 +35,13 @@ namespace LinqToDB.Internal.SqlProvider
 		public virtual bool RequiresCastingParametersForSetOperations => true;
 		public virtual bool RequiresCastingNullValueForSetOperations => false;
 
+		/// <summary>
+		/// Whether the provider's SQL builder takes a missing precision or scale of a cast to decimal over a parameter from the value
+		/// bound to it. If so, a set operation casts a decimal parameter to the type of the other side without its precision and
+		/// scale, so the builder sizes the cast to the value; the facets of the other side may not hold it.
+		/// </summary>
+		private protected virtual bool SizesDecimalParameterCastFromValue => false;
+
 		#endregion
 
 		#region ISqlOptimizer Members
@@ -554,13 +561,13 @@ namespace LinqToDB.Internal.SqlProvider
 			}
 		}
 
-		static void CorrelateValueTypes(bool castParameters, bool castNulls, ref ISqlExpression toCorrect, ISqlExpression reference)
+		static void CorrelateValueTypes(bool castParameters, bool castNulls, bool sizeDecimalParameters, ref ISqlExpression toCorrect, ISqlExpression reference)
 		{
 			if (toCorrect.ElementType == QueryElementType.Column)
 			{
 				var column     = (SqlColumn)toCorrect;
 				var columnExpr = column.Expression;
-				CorrelateValueTypes(castParameters, castNulls, ref columnExpr, reference);
+				CorrelateValueTypes(castParameters, castNulls, sizeDecimalParameters, ref columnExpr, reference);
 				column.Expression = columnExpr;
 			}
 			else
@@ -593,6 +600,10 @@ namespace LinqToDB.Internal.SqlProvider
 					var suggested = QueryHelper.SuggestDbDataType(reference);
 					if (suggested == null)
 						suggested = parameter.Type;
+
+					if (sizeDecimalParameters && parameter.Type.SystemType.UnwrapNullableType() == typeof(decimal))
+						suggested = suggested.Value.WithPrecisionScale(null, null);
+
 					toCorrect = new SqlCastExpression(parameter, suggested.Value, null, true);
 				}
 			}
@@ -617,8 +628,8 @@ namespace LinqToDB.Internal.SqlProvider
 								var otherColumn = setOperator.SelectQuery.Select.Columns[i];
 								var otherExpr   = otherColumn.Expression;
 
-								CorrelateValueTypes(ctx.RequiresCastingParametersForSetOperations, ctx.RequiresCastingNullValueForSetOperations, ref columnExpr, otherExpr);
-								CorrelateValueTypes(ctx.RequiresCastingParametersForSetOperations, ctx.RequiresCastingNullValueForSetOperations, ref otherExpr, columnExpr);
+								CorrelateValueTypes(ctx.RequiresCastingParametersForSetOperations, ctx.RequiresCastingNullValueForSetOperations, ctx.SizesDecimalParameterCastFromValue, ref columnExpr, otherExpr);
+								CorrelateValueTypes(ctx.RequiresCastingParametersForSetOperations, ctx.RequiresCastingNullValueForSetOperations, ctx.SizesDecimalParameterCastFromValue, ref otherExpr, columnExpr);
 
 								otherColumn.Expression = otherExpr;
 							}

@@ -1486,12 +1486,16 @@ namespace Tests.Linq
 					.Select(p => p.ID),
 				r => r.ShouldBe(expected.Take(2)));
 
+			var secondAndThird = expected
+				.Skip(1)
+				.Take(2);
+
 			ShouldReuseCommand(
 				persons
 					.Skip(() => 1)
 					.Take(() => 2)
 					.Select(p => p.ID),
-				r => r.ShouldBe(expected.Skip(1).Take(2)));
+				r => r.ShouldBe(secondAndThird));
 
 			// different literals are different queries, not one cached text
 			persons
@@ -3030,22 +3034,82 @@ namespace Tests.Linq
 			{
 				d = value;
 
-				// Sybase.Managed reads a decimal through double on .NET 11 (#6593)
-				Math.Round(asDecimal.First(), 9)
-					.ShouldBe(value, $"First, {value}");
+				// Sybase.Managed reads a decimal through double on .NET 11 (#6593), and the error grows with the value
+				// (1234567890.5 is read as 1234567890.500000069), so the tolerance is relative to it
+				var tolerance = value * 0.000000000001m;
+
+				asDecimal
+					.First()
+					.ShouldBe(value, tolerance, $"First, {value}");
 
 				asDecimal
 					.ToArray()
-					.Select(v => Math.Round(v, 9))
-					.ShouldBe(new[] { value }, $"ToArray, {value}");
+					.ShouldBe(new[] { value }, tolerance, $"ToArray, {value}");
 
-				Math.Round(asAmount.First().Value, 9)
-					.ShouldBe(value, $"mapped type, First, {value}");
+				asAmount
+					.First()
+					.Value
+					.ShouldBe(value, tolerance, $"mapped type, First, {value}");
 
 				asAmount
 					.ToArray()
-					.Select(v => Math.Round(v.Value, 9))
-					.ShouldBe(new[] { value }, $"mapped type, ToArray, {value}");
+					.Select(v => v.Value)
+					.ShouldBe(new[] { value }, tolerance, $"mapped type, ToArray, {value}");
+			}
+		}
+
+		// A set operation casts a parameter to the type of its other side. On SQL Server and Sybase a decimal parameter there is
+		// cast with the precision and scale of the value, as in a subquery column: the default Decimal(18, 10) of the other side
+		// does not hold 2147483648.123. Firebird gives the result the type of the first side, so the value does not fit there.
+		[Test]
+		public void ValueSizedDecimalParameterInSetOperation([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllSybase)] string context, [Values] bool inline)
+		{
+			using var db = GetDataContext(context);
+			db.InlineParameters = inline;
+
+			var amount = (decimal?)1m;
+
+			var query = db.Person
+				.Where(p => p.ID == 1)
+				.Select(p => new { p.ID, Value = (decimal?)p.ID })
+				.Concat(db.Person
+					.Where(p => p.ID == 2)
+					.Select(p => new { p.ID, Value = Sql.AsSql(amount) }));
+
+			foreach (var current in new decimal?[] { 1m, 2147483648.123m, null, 0.00001m })
+			{
+				amount = current;
+
+				var values = query
+					.OrderBy(r => r.ID)
+					.Select(r => r.Value)
+					.ToArray();
+
+				var first = query
+					.OrderByDescending(r => r.ID)
+					.Select(r => r.Value)
+					.First();
+
+				// Sybase.Managed reads a decimal through double on .NET 11 (#6593), and the error grows with the value
+				var tolerance = Math.Abs(current ?? 0m) * 0.000000000001m;
+
+				values.Length.ShouldBe(2);
+
+				values[1]
+					.HasValue
+					.ShouldBe(current.HasValue, $"ToArray, {current}");
+
+				values[1]
+					.GetValueOrDefault()
+					.ShouldBe(current.GetValueOrDefault(), tolerance, $"ToArray, {current}");
+
+				first
+					.HasValue
+					.ShouldBe(current.HasValue, $"First, {current}");
+
+				first
+					.GetValueOrDefault()
+					.ShouldBe(current.GetValueOrDefault(), tolerance, $"First, {current}");
 			}
 		}
 
@@ -3092,8 +3156,10 @@ namespace Tests.Linq
 		public void ValueSizedCastOfExternalBuilderIsNotReused([IncludeDataSources(false, TestProvName.AllSQLiteBase)] string context)
 		{
 			var provider = new ValueSizedTextSQLiteProvider(context + ".ValueSizedText", context == ProviderName.SQLiteClassic ? SQLiteProvider.System : SQLiteProvider.Microsoft);
+			var options  = new DataOptions()
+				.UseConnectionString(provider, GetConnectionString(context));
 
-			using var db   = GetDataConnection(new DataOptions().UseConnectionString(provider, GetConnectionString(context)));
+			using var db   = GetDataConnection(options);
 			using var rows = db.CreateLocalTable(new[]
 			{
 				new CastTextRow { Id = 1, Text = "12345" },
