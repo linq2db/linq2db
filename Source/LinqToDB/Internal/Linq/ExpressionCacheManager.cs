@@ -33,10 +33,10 @@ namespace LinqToDB.Internal.Linq
 		public Dictionary<int, Dictionary<Expression, Expression>> AccessorsMapping         { get; } = new();
 		public HashSet<Expression>                                 NonComparableExpressions { get; } = [];
 
-		List<(object? value, Expression accessor)>?                     _byValueCompare;
-		List<(SqlValue value, Expression accessor)>?                    _bySqlValueCompare;
-		Dictionary<(int, Expression), (Expression main, Expression other)>? _duplicateParametersCheck;
-		Dictionary<int, (Expression param, ParameterCacheEntry entry)>? _parameterEntries;
+		List<(object? value, Expression accessor)>?                                           _byValueCompare;
+		List<(SqlValue value, Expression accessor)>?                                          _bySqlValueCompare;
+		Dictionary<(int parameterId, Expression other), (Expression main, Expression other)>? _duplicateParametersCheck;
+		Dictionary<int, (Expression param, ParameterCacheEntry entry)>?                       _parameterEntries;
 
 		List<SqlParameter>? _nonQueryParameters;
 
