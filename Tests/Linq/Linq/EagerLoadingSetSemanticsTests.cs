@@ -1565,7 +1565,7 @@ namespace Tests.Linq
 		// remainder taken off, the rows are right. The providers that divide exactly are out (see the note on the
 		// fixture), and so are those with no CTEs: they run the KeyedQuery fallback, which the test above covers.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
-		[ActiveIssue(Details = "CteUnion: an ordering over a computed DISTINCT member is rebuilt from its operands in the parent CTE", ErrorMessage = "Expected and result lists are different. Length:")]
+		[ActiveIssue(6900, Details = "CteUnion: an ordering over a computed DISTINCT member is rebuilt from its operands in the parent CTE", ErrorMessage = "Expected and result lists are different. Length:")]
 		public void DistinctComputedMemberThenOrderByThenCollectionCteUnion(
 			[DataSources(
 				TestProvName.AllAccess, TestProvName.AllSqlCe, TestProvName.AllSybase, TestProvName.AllMySql, TestProvName.AllFirebirdLess3,
@@ -1624,7 +1624,7 @@ namespace Tests.Linq
 
 		// The same with the strategies that read the parent rows first and pass their keys to the child query.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
-		[ActiveIssue(Configuration = TestProvName.AllFirebirdLess3, ErrorType = typeof(NullReferenceException), Details = "KeyedQuery and CteUnion: the parent query of a collection keyed by a bool fails to set its parameters")]
+		[ActiveIssue(6902, Configuration = TestProvName.AllFirebirdLess3, ErrorType = typeof(NullReferenceException), Details = "KeyedQuery and CteUnion: the parent query of a collection keyed by a bool fails to set its parameters")]
 		public void DistinctComputedBoolThenKeyedCollection([DataSources] string context, [Values(EagerLoadingStrategy.KeyedQuery, EagerLoadingStrategy.CteUnion)] EagerLoadingStrategy strategy)
 		{
 			AssertDistinctComputedBoolThenCollection(context, strategy);
@@ -1729,7 +1729,7 @@ namespace Tests.Linq
 		// DISTINCT list; master does the same.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
 		[ThrowsRequiresCorrelatedSubquery(simple: true)]
-		[ActiveIssue(Configurations = [TestProvName.AllSQLite, TestProvName.AllMySql57, TestProvName.AllMariaDB, ProviderName.PostgreSQL92, TestProvName.AllFirebirdLess4], Details = "A join condition moved out of an APPLY over a DISTINCT computes a scalar-subquery column of the DISTINCT again and lifts its correlation into the DISTINCT list", ErrorMessage = "Expected and result lists are different. Length:")]
+		[ActiveIssue(6901, Configurations = [TestProvName.AllSQLite, TestProvName.AllMySql57, TestProvName.AllMariaDB, ProviderName.PostgreSQL92, TestProvName.AllFirebirdLess4], Details = "A join condition moved out of an APPLY over a DISTINCT computes a scalar-subquery column of the DISTINCT again and lifts its correlation into the DISTINCT list", ErrorMessage = "Expected and result lists are different. Length:")]
 		public void OuterJoinedDistinctScalarSubqueryMember([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
@@ -1755,7 +1755,7 @@ namespace Tests.Linq
 		// The same join condition in an inner join.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
 		[ThrowsRequiresCorrelatedSubquery(simple: true)]
-		[ActiveIssue(Configurations = [TestProvName.AllSQLite, TestProvName.AllMySql57, TestProvName.AllMariaDB, ProviderName.PostgreSQL92, TestProvName.AllFirebirdLess4], Details = "A join condition moved out of an APPLY over a DISTINCT computes a scalar-subquery column of the DISTINCT again and lifts its correlation into the DISTINCT list", ErrorMessage = "Expected and result lists are different. Length:")]
+		[ActiveIssue(6901, Configurations = [TestProvName.AllSQLite, TestProvName.AllMySql57, TestProvName.AllMariaDB, ProviderName.PostgreSQL92, TestProvName.AllFirebirdLess4], Details = "A join condition moved out of an APPLY over a DISTINCT computes a scalar-subquery column of the DISTINCT again and lifts its correlation into the DISTINCT list", ErrorMessage = "Expected and result lists are different. Length:")]
 		public void InnerJoinedDistinctScalarSubqueryMember([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
@@ -1780,7 +1780,7 @@ namespace Tests.Linq
 		// The same join condition over a correlated COUNT.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
 		[ThrowsRequiresCorrelatedSubquery]
-		[ActiveIssue(Configurations = [TestProvName.AllSQLite, TestProvName.AllMySql57, TestProvName.AllMariaDB, ProviderName.PostgreSQL92, TestProvName.AllFirebirdLess4, TestProvName.AllOracle11], Details = "A join condition moved out of an APPLY over a DISTINCT computes a scalar-subquery column of the DISTINCT again and lifts its correlation into the DISTINCT list", ErrorMessage = "Expected and result lists are different. Length:")]
+		[ActiveIssue(6901, Configurations = [TestProvName.AllSQLite, TestProvName.AllMySql57, TestProvName.AllMariaDB, ProviderName.PostgreSQL92, TestProvName.AllFirebirdLess4, TestProvName.AllOracle11], Details = "A join condition moved out of an APPLY over a DISTINCT computes a scalar-subquery column of the DISTINCT again and lifts its correlation into the DISTINCT list", ErrorMessage = "Expected and result lists are different. Length:")]
 		public void OuterJoinedDistinctCorrelatedCountMember([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
