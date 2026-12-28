@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -7,6 +8,7 @@ using System.Reflection;
 
 using JetBrains.Annotations;
 
+using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.Linq;
 using LinqToDB.Internal.Reflection;
 using LinqToDB.Mapping;
@@ -20,7 +22,8 @@ namespace LinqToDB.Tools.Linq
 	/// <remarks>
 	/// Methods that take client input (<c>columns</c>, <c>order</c>) report invalid input with an
 	/// <see cref="ArgumentException"/> whose <see cref="ArgumentException.ParamName"/> is <c>"columns"</c> or
-	/// <c>"order"</c>; the message names the position of the item, never its text. An <see cref="ArgumentException"/>
+	/// <c>"order"</c>; the message names the position of the item, never its text (for a path in <c>order</c>, it
+	/// also names the segment and the model members matched before it). An <see cref="ArgumentException"/>
 	/// with any other parameter name is a programming error.
 	/// </remarks>
 	public static class ToolsLinqExtensions
@@ -29,6 +32,7 @@ namespace LinqToDB.Tools.Linq
 		const int MaxColumns      = 256;
 		const int MaxOrderColumns = 8;
 		const int MaxNameLength   = 256;
+		const int MaxPathSegments = 4;
 
 		/// <summary>
 		/// Filters a sequence by <paramref name="predicate"/> only when <paramref name="condition"/> is <see langword="true"/>.
@@ -80,7 +84,7 @@ namespace LinqToDB.Tools.Linq
 		/// After <c>SelectColumns</c>, refer only to requested members. linq2db cannot translate a query that uses an
 		/// unassigned class member; an unrequested member of an anonymous type equals <see langword="default"/>, so a
 		/// filter or sort on it silently gives a wrong result. This includes the <c>thenBy</c> key of
-		/// <see cref="OrderByColumns{T, TKey}(IQueryable{T}, IEnumerable{OrderByColumn}?, Expression{Func{T, TKey}})"/>:
+		/// <see cref="OrderByColumns{T, TKey}(IQueryable{T}, IEnumerable{OrderByColumn}?, Expression{Func{T, TKey}}, bool)"/>:
 		/// add the row key to a non-empty <paramref name="columns"/> list. Filter by members that may not be requested
 		/// before <c>SelectColumns</c>, on the source entity.
 		/// </para>
@@ -143,7 +147,7 @@ namespace LinqToDB.Tools.Linq
 		/// After <c>SelectColumns</c>, refer only to requested members. linq2db cannot translate a query that uses an
 		/// unassigned class member; an unrequested member of an anonymous type equals <see langword="default"/>, so a
 		/// filter or sort on it silently gives a wrong result. This includes the <c>thenBy</c> key of
-		/// <see cref="OrderByColumns{T, TKey}(IQueryable{T}, IEnumerable{OrderByColumn}?, Expression{Func{T, TKey}}, IEqualityComparer{string})"/>:
+		/// <see cref="OrderByColumns{T, TKey}(IQueryable{T}, IEnumerable{OrderByColumn}?, Expression{Func{T, TKey}}, IEqualityComparer{string}, bool)"/>:
 		/// add the row key to a non-empty <paramref name="columns"/> list. Filter by members that may not be requested
 		/// before <c>SelectColumns</c>, on the source entity.
 		/// </para>
@@ -270,13 +274,24 @@ namespace LinqToDB.Tools.Linq
 		/// <typeparam name="TKey">Type of the <paramref name="thenBy"/> key.</typeparam>
 		/// <param name="source">Query whose last call is <c>SelectColumns</c> or <c>Select</c>.</param>
 		/// <param name="order">
-		/// Sort items, applied in order. Each name must be a selected scalar member of the projection. Names are matched
-		/// case-sensitively (ordinal); to match them otherwise, use the overload that takes a comparer.
-		/// <see langword="null"/> or empty sorts by <paramref name="thenBy"/> only.
+		/// Sort items, applied in order. Each name must be a selected scalar member of the projection or, when
+		/// <paramref name="allowPaths"/> is <see langword="true"/>, a path that starts at a selected member (see
+		/// <paramref name="allowPaths"/>). Names are matched case-sensitively (ordinal); to match them otherwise, use the
+		/// overload that takes a comparer. <see langword="null"/> or empty sorts by <paramref name="thenBy"/> only.
 		/// </param>
 		/// <param name="thenBy">
 		/// Final key that makes the order deterministic, typically the row key, so that paging with <c>Skip</c>/<c>Take</c>
 		/// is stable. It must be a selected member: see the remarks of <c>SelectColumns</c>.
+		/// </param>
+		/// <param name="allowPaths">
+		/// When <see langword="true"/> (the default), a name may be a dotted path such as <c>Customer.Name</c>: it starts
+		/// at a selected member and goes on through members and to-one associations of its type, each segment matched
+		/// like a name, and must end at a scalar member. A path lets the caller order by columns of associated tables;
+		/// linq2db adds the joins it needs (<c>LEFT JOIN</c> for an association that can be <see langword="null"/>,
+		/// <c>INNER JOIN</c> otherwise). A collection anywhere in the path is an error. When <see langword="false"/>, a
+		/// dotted name is matched as a whole, so it matches no member. When the names come from a client, a path reaches
+		/// columns that the projection does not return: pass <see langword="false"/>, or select only flat values in the
+		/// projection, so that no path can leave it.
 		/// </param>
 		/// <returns>Ordered query.</returns>
 		/// <remarks>
@@ -285,8 +300,9 @@ namespace LinqToDB.Tools.Linq
 		/// column sets of the projection; see the remarks of <c>SelectColumns</c>.
 		/// </remarks>
 		/// <exception cref="ArgumentException">
-		/// <paramref name="order"/> names a member that is not selected or not scalar, contains <see langword="null"/> or
-		/// a <see langword="null"/> name, or exceeds the size limits (8 items, 256 characters) —
+		/// <paramref name="order"/> names a member that is not selected or not scalar, has a path segment that is not a
+		/// member or that follows a scalar member, has a path through a collection, contains <see langword="null"/> or
+		/// a <see langword="null"/> name, or exceeds the size limits (8 items, 256 characters, 4 path segments) —
 		/// <see cref="ArgumentException.ParamName"/> is <c>"order"</c>;
 		/// or the last call of <paramref name="source"/> is not a supported <c>Select</c> —
 		/// <see cref="ArgumentException.ParamName"/> is <c>"source"</c>.
@@ -295,9 +311,10 @@ namespace LinqToDB.Tools.Linq
 		public static IOrderedQueryable<T> OrderByColumns<T,TKey>(
 			this IQueryable<T>          source,
 			IEnumerable<OrderByColumn>? order,
-			Expression<Func<T,TKey>>    thenBy)
+			Expression<Func<T,TKey>>    thenBy,
+			bool                        allowPaths = true)
 		{
-			return OrderByColumns(source, order, thenBy, StringComparer.Ordinal);
+			return OrderByColumns(source, order, thenBy, StringComparer.Ordinal, allowPaths);
 		}
 
 		/// <summary>
@@ -309,8 +326,9 @@ namespace LinqToDB.Tools.Linq
 		/// <typeparam name="TKey">Type of the <paramref name="thenBy"/> key.</typeparam>
 		/// <param name="source">Query whose last call is <c>SelectColumns</c> or <c>Select</c>.</param>
 		/// <param name="order">
-		/// Sort items, applied in order. Each name must be a selected scalar member of the projection.
-		/// <see langword="null"/> or empty sorts by <paramref name="thenBy"/> only.
+		/// Sort items, applied in order. Each name must be a selected scalar member of the projection or, when
+		/// <paramref name="allowPaths"/> is <see langword="true"/>, a path that starts at a selected member (see
+		/// <paramref name="allowPaths"/>). <see langword="null"/> or empty sorts by <paramref name="thenBy"/> only.
 		/// </param>
 		/// <param name="thenBy">
 		/// Final key that makes the order deterministic, typically the row key, so that paging with <c>Skip</c>/<c>Take</c>
@@ -325,6 +343,16 @@ namespace LinqToDB.Tools.Linq
 		/// resolved to one of them. The sort keys are built from the matched members, never from the requested text, so
 		/// names that differ only as the comparer allows give the same query and share one compiled query.
 		/// </param>
+		/// <param name="allowPaths">
+		/// When <see langword="true"/> (the default), a name may be a dotted path such as <c>Customer.Name</c>: it starts
+		/// at a selected member and goes on through members and to-one associations of its type, each segment matched
+		/// like a name, and must end at a scalar member. A path lets the caller order by columns of associated tables;
+		/// linq2db adds the joins it needs (<c>LEFT JOIN</c> for an association that can be <see langword="null"/>,
+		/// <c>INNER JOIN</c> otherwise). A collection anywhere in the path is an error. When <see langword="false"/>, a
+		/// dotted name is matched as a whole, so it matches no member. When the names come from a client, a path reaches
+		/// columns that the projection does not return: pass <see langword="false"/>, or select only flat values in the
+		/// projection, so that no path can leave it.
+		/// </param>
 		/// <returns>Ordered query.</returns>
 		/// <remarks>
 		/// Every distinct order (its columns and directions) is a separate compiled query. Orders with the same number of
@@ -332,9 +360,10 @@ namespace LinqToDB.Tools.Linq
 		/// column sets of the projection; see the remarks of <c>SelectColumns</c>.
 		/// </remarks>
 		/// <exception cref="ArgumentException">
-		/// <paramref name="order"/> names a member that is not selected or not scalar, names a selected member
-		/// ambiguously under <paramref name="comparer"/>, contains <see langword="null"/> or a <see langword="null"/>
-		/// name, or exceeds the size limits (8 items, 256 characters) —
+		/// <paramref name="order"/> names a member that is not selected or not scalar, names a selected member or a path
+		/// segment ambiguously under <paramref name="comparer"/>, has a path segment that is not a member or that follows
+		/// a scalar member, has a path through a collection, contains <see langword="null"/> or a <see langword="null"/>
+		/// name, or exceeds the size limits (8 items, 256 characters, 4 path segments) —
 		/// <see cref="ArgumentException.ParamName"/> is <c>"order"</c>;
 		/// or the last call of <paramref name="source"/> is not a supported <c>Select</c> —
 		/// <see cref="ArgumentException.ParamName"/> is <c>"source"</c>.
@@ -344,7 +373,8 @@ namespace LinqToDB.Tools.Linq
 			this IQueryable<T>          source,
 			IEnumerable<OrderByColumn>? order,
 			Expression<Func<T,TKey>>    thenBy,
-			IEqualityComparer<string>   comparer)
+			IEqualityComparer<string>   comparer,
+			bool                        allowPaths = true)
 		{
 			ArgumentNullException.ThrowIfNull(source);
 			ArgumentNullException.ThrowIfNull(thenBy);
@@ -412,9 +442,19 @@ namespace LinqToDB.Tools.Linq
 							nameof(order));
 					}
 
-					var name = CheckName(column.Name, nameof(order), index);
+					var name     = CheckName(column.Name, nameof(order), index);
+					var segments = allowPaths ? name.Split('.') : [name];
 
-					if (!selected.TryGetValue(name, out var member))
+					if (segments.Length > MaxPathSegments)
+					{
+						throw new ArgumentException(
+							string.Create(CultureInfo.InvariantCulture, $"order[{index}] has more than {MaxPathSegments} path segments."),
+							nameof(order));
+					}
+
+					var first = segments[0];
+
+					if (!selected.TryGetValue(first, out var member))
 					{
 						throw new ArgumentException(
 							string.Create(CultureInfo.InvariantCulture, $"order[{index}] is not a selected column."),
@@ -426,7 +466,7 @@ namespace LinqToDB.Tools.Linq
 						throw MatchesSeveralMembers(
 							nameof(order),
 							index,
-							members.Where(m => comparer.Equals(m.Name, name)).Select(static m => m.Name));
+							members.Where(m => comparer.Equals(m.Name, first)).Select(static m => m.Name));
 					}
 
 					// The projection may be built as a type derived from T (typed as its base class or interface);
@@ -437,12 +477,62 @@ namespace LinqToDB.Tools.Linq
 					if (!declaringType.IsAssignableFrom(typeof(T)))
 						instance = Expression.Convert(parameter, declaringType);
 
-					var key = Expression.MakeMemberAccess(instance, member);
+					// The rest of a path walks members of the selected member's type; linq2db joins the associations it
+					// passes. Messages name the members matched so far (model names), never the requested text.
+					Expression key  = Expression.MakeMemberAccess(instance, member);
+					var        path = member.Name;
+
+					for (var segment = 1; ; segment++)
+					{
+						var isScalar = mappingSchema.IsScalarType(key.Type);
+
+						if (!isScalar && typeof(IEnumerable).IsAssignableFrom(key.Type))
+						{
+							throw new ArgumentException(
+								string.Create(CultureInfo.InvariantCulture, $"order[{index}] passes the collection {path}: cannot order by a collection."),
+								nameof(order));
+						}
+
+						if (segment == segments.Length)
+							break;
+
+						if (isScalar)
+						{
+							throw new ArgumentException(
+								string.Create(CultureInfo.InvariantCulture, $"order[{index}] segment {segment + 1} follows the scalar column {path}."),
+								nameof(order));
+						}
+
+						var segmentName = segments[segment];
+						var candidates  = key.Type
+							.GetPublicInstanceValueMembers()
+							.Where(m => comparer.Equals(m.Name, segmentName))
+							.ToList();
+
+						if (candidates.Count == 0)
+						{
+							throw new ArgumentException(
+								string.Create(CultureInfo.InvariantCulture, $"order[{index}] segment {segment + 1} is not a member of {path}."),
+								nameof(order));
+						}
+
+						if (candidates.Count > 1)
+						{
+							throw new ArgumentException(
+								string.Create(
+									CultureInfo.InvariantCulture,
+									$"order[{index}] segment {segment + 1} matches several members of {path}: {string.Join(", ", candidates.Select(static m => m.Name))}."),
+								nameof(order));
+						}
+
+						key  = Expression.MakeMemberAccess(key, candidates[0]);
+						path = string.Create(CultureInfo.InvariantCulture, $"{path}.{candidates[0].Name}");
+					}
 
 					if (!mappingSchema.IsScalarType(key.Type))
 					{
 						throw new ArgumentException(
-							string.Create(CultureInfo.InvariantCulture, $"order[{index}] is not a scalar column."),
+							string.Create(CultureInfo.InvariantCulture, $"order[{index}] is not a scalar column: {path}."),
 							nameof(order));
 					}
 

@@ -59,6 +59,9 @@ namespace Tests.Tools
 			[Column]     public int Qty     { get; set; }
 			[Column]     public int Price   { get; set; }
 
+			[Association(ThisKey = nameof(OrderId), OtherKey = nameof(ToolsLinqOrder.Id), CanBeNull = false)]
+			public ToolsLinqOrder Order { get; set; } = null!;
+
 			// Two lines per order; totals are distinct and not in Id order: 7 * Id % 10 + 1 for the first line.
 			public static readonly ToolsLinqOrderLine[] Data = ToolsLinqOrder.Data
 				.SelectMany(o => new[]
@@ -116,7 +119,8 @@ namespace Tests.Tools
 				_lines     = db.CreateLocalTable(ToolsLinqOrderLine.Data);
 			}
 
-			public ITable<ToolsLinqOrder> Orders => _orders;
+			public ITable<ToolsLinqOrder>     Orders => _orders;
+			public ITable<ToolsLinqOrderLine> Lines  => _lines;
 
 			public void Dispose()
 			{
@@ -686,7 +690,7 @@ namespace Tests.Tools
 					.With
 					.Property(nameof(ArgumentException.ParamName))
 					.EqualTo("order")
-					.And.Message.Contains("order[0] is not a selected column"));
+					.And.Message.Contains("order[0] segment 2 follows the scalar column Code"));
 
 			Assert.That(
 				() => query.OrderByColumns([null!], d => d.Id),
@@ -734,7 +738,7 @@ namespace Tests.Tools
 					.With
 					.Property(nameof(ArgumentException.ParamName))
 					.EqualTo("order")
-					.And.Message.Contains("order[0] is not a selected column"));
+					.And.Message.Contains("order[0] segment 2 follows the scalar column Id"));
 
 			Assert.That(
 				() => query.OrderByColumns(Order((new string('a', 257), false)), d => d.Id),
@@ -744,14 +748,8 @@ namespace Tests.Tools
 					.EqualTo("order")
 					.And.Message.Contains("longer than 256 characters"));
 
-			// A name with a dot is not a path into a selected member.
-			Assert.That(
-				() => query.OrderByColumns(Order(("Info.Secret", false)), d => d.Id),
-				Throws.ArgumentException
-					.With
-					.Property(nameof(ArgumentException.ParamName))
-					.EqualTo("order")
-					.And.Message.Contains("order[0] is not a selected column"));
+			// A path into a selected member reaches only what the projection assigns it.
+			query.OrderByColumns(Order(("Info.Secret", false)), d => d.Id);
 
 			query.OrderByColumns(Enumerable.Repeat(new OrderByColumn { Name = "Id" }, 8), d => d.Id);
 		}
@@ -1169,6 +1167,241 @@ namespace Tests.Tools
 				.Select(d => d.Id)
 				.ToArray()
 				.ShouldBe(Enumerable.Range(1, 10).Reverse().ToArray());
+		}
+
+		static string? CustomerName(int orderId)
+		{
+			var customerId = ToolsLinqOrder.Data
+				.Single(o => o.Id == orderId)
+				.CustomerId;
+
+			return ToolsLinqCustomer.Data
+				.Single(c => c.Id == customerId)
+				.Name;
+		}
+
+		[Test]
+		public void OrderByColumnsPath([DataSources] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var tables = new Tables(db);
+
+			// Customer is not selected: the sort alone joins it.
+			var query = tables.Lines
+				.Select(l => new { l.Id, l.Qty, l.Order })
+				.OrderByColumns(Order(("Order.Customer.Name", false)), r => r.Id);
+
+			var rows = query.ToArray();
+
+			var expected = ToolsLinqOrderLine.Data
+				.OrderBy(l => CustomerName(l.OrderId), StringComparer.Ordinal)
+				.ThenBy(l => l.Id)
+				.Select(l => l.Id)
+				.ToArray();
+
+			rows
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe(expected);
+
+			// Order is a required association, Customer a nullable one.
+			var sql = query
+				.ToSqlQuery()
+				.Sql;
+
+			sql.ShouldContain("INNER JOIN");
+			sql.ShouldContain("LEFT JOIN");
+		}
+
+		[Test]
+		public void OrderByColumnsPathDescending([DataSources] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var tables = new Tables(db);
+
+			var rows = tables.Lines
+				.Select(l => new { l.Id, l.Qty, l.Order })
+				.OrderByColumns(Order(("Order.Code", true), ("Qty", false)), r => r.Id)
+				.ToArray();
+
+			var expected = ToolsLinqOrderLine.Data
+				.OrderByDescending(l => ToolsLinqOrder.Data.Single(o => o.Id == l.OrderId).Code, StringComparer.Ordinal)
+				.ThenBy(l => l.Qty)
+				.ThenBy(l => l.Id)
+				.Select(l => l.Id)
+				.ToArray();
+
+			rows
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe(expected);
+		}
+
+		[Test]
+		public void OrderByColumnsPathIgnoreCase([DataSources] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var tables = new Tables(db);
+
+			var rows = tables.Lines
+				.Select(l => new { l.Id, l.Qty, l.Order })
+				.OrderByColumns(Order(("order.CUSTOMER.name", true)), r => r.Id, StringComparer.OrdinalIgnoreCase)
+				.ToArray();
+
+			var expected = ToolsLinqOrderLine.Data
+				.OrderByDescending(l => CustomerName(l.OrderId), StringComparer.Ordinal)
+				.ThenBy(l => l.Id)
+				.Select(l => l.Id)
+				.ToArray();
+
+			rows
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe(expected);
+
+			// The ordinal overload does not match another case in a later segment.
+			var query = Array
+				.Empty<ToolsLinqOrderLine>()
+				.AsQueryable()
+				.Select(l => new { l.Id, l.Order });
+
+			Assert.That(
+				() => query.OrderByColumns(Order(("Order.customer.Name", false)), r => r.Id),
+				Throws.ArgumentException
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("order")
+					.And.Message.Contains("order[0] segment 2 is not a member of Order"));
+
+			// A segment that matches several members under the comparer is an error.
+			var twins = Array
+				.Empty<ToolsLinqOrder>()
+				.AsQueryable()
+				.Select(o => new { o.Id, Twins = new { Code = o.Code, code = o.Code } });
+
+			Assert.That(
+				() => twins.OrderByColumns(Order(("Twins.CODE", false)), r => r.Id, StringComparer.OrdinalIgnoreCase),
+				Throws.ArgumentException
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("order")
+					.And.Message.Contains("order[0] segment 2 matches several members of Twins: Code, code"));
+		}
+
+		[Test]
+		public void OrderByColumnsPathThroughCollection()
+		{
+			var lines = Array
+				.Empty<ToolsLinqOrderLine>()
+				.AsQueryable()
+				.Select(l => new { l.Id, l.Order });
+
+			Assert.That(
+				() => lines.OrderByColumns(Order(("Order.Lines.Qty", false)), r => r.Id),
+				Throws.ArgumentException
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("order")
+					.And.Message.Contains("order[0] passes the collection Order.Lines: cannot order by a collection"));
+
+			Assert.That(
+				() => lines.OrderByColumns(Order(("Order.Lines", false)), r => r.Id),
+				Throws.ArgumentException
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("order")
+					.And.Message.Contains("cannot order by a collection"));
+
+			var orders = Array
+				.Empty<ToolsLinqOrder>()
+				.AsQueryable()
+				.Select(o => new { o.Id, o.Lines });
+
+			Assert.That(
+				() => orders.OrderByColumns(Order(("Lines.Count", false)), r => r.Id),
+				Throws.ArgumentException
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("order")
+					.And.Message.Contains("order[0] passes the collection Lines: cannot order by a collection"));
+		}
+
+		[Test]
+		public void OrderByColumnsPathUnknownSegment()
+		{
+			var lines = Array
+				.Empty<ToolsLinqOrderLine>()
+				.AsQueryable()
+				.Select(l => new { l.Id, l.Order });
+
+			Assert.That(
+				() => lines.OrderByColumns(Order(("Order.Customer.Password", false)), r => r.Id),
+				Throws.ArgumentException
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("order")
+					.And.Message.Contains("order[0] segment 3 is not a member of Order.Customer")
+					.And.Message.Not.Contains("Password"));
+
+			Assert.That(
+				() => lines.OrderByColumns(Order(("Order..Code", false)), r => r.Id),
+				Throws.ArgumentException
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("order")
+					.And.Message.Contains("order[0] segment 2 is not a member of Order"));
+
+			Assert.That(
+				() => lines.OrderByColumns(Order(("Missing.Customer.Name", false)), r => r.Id),
+				Throws.ArgumentException
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("order")
+					.And.Message.Contains("order[0] is not a selected column"));
+
+			Assert.That(
+				() => lines.OrderByColumns(Order(("Order.Customer", false)), r => r.Id),
+				Throws.ArgumentException
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("order")
+					.And.Message.Contains("order[0] is not a scalar column: Order.Customer"));
+
+			Assert.That(
+				() => lines.OrderByColumns(Order(("Order.Customer.Name.Length.X", false)), r => r.Id),
+				Throws.ArgumentException
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("order")
+					.And.Message.Contains("order[0] has more than 4 path segments"));
+		}
+
+		[Test]
+		public void OrderByColumnsPathsOff()
+		{
+			var lines = Array
+				.Empty<ToolsLinqOrderLine>()
+				.AsQueryable()
+				.Select(l => new { l.Id, l.Order });
+
+			Assert.That(
+				() => lines.OrderByColumns(Order(("Order.Customer.Name", false)), r => r.Id, allowPaths: false),
+				Throws.ArgumentException
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("order")
+					.And.Message.Contains("order[0] is not a selected column"));
+
+			Assert.That(
+				() => lines.OrderByColumns(Order(("order.customer.name", false)), r => r.Id, StringComparer.OrdinalIgnoreCase, allowPaths: false),
+				Throws.ArgumentException
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("order")
+					.And.Message.Contains("order[0] is not a selected column"));
+
+			// Plain names still work.
+			lines.OrderByColumns(Order(("Id", true)), r => r.Id, allowPaths: false);
 		}
 
 		// SQLite only: query cache behavior does not depend on the provider.
