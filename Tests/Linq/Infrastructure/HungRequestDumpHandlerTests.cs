@@ -75,7 +75,9 @@ namespace Tests.Infrastructure
 
 			var output = TestExecutionContext.CurrentContext.CurrentResult.Output;
 
-			output.Contains("no space left", StringComparison.Ordinal).ShouldBe(dumpFails);
+			output
+				.Contains("no space left", StringComparison.Ordinal)
+				.ShouldBe(dumpFails);
 		}
 
 		[Test]
@@ -95,7 +97,9 @@ namespace Tests.Infrastructure
 			try
 			{
 				await Assert.ThatAsync(
-					() => client.GetAsync(TestServer.Address).WaitAsync(_failLimit),
+					() => client
+						.GetAsync(TestServer.Address)
+						.WaitAsync(_failLimit),
 					Throws.TypeOf<TaskCanceledException>().With.InnerException.TypeOf<TimeoutException>());
 
 				dumpStarted.ShouldBeTrue();
@@ -153,7 +157,9 @@ namespace Tests.Infrastructure
 			{
 				var path = HungRequestDumpHandler.WriteDump(directory, DumpType.Normal);
 
-				Path.GetDirectoryName(path).ShouldBe(directory);
+				Path
+					.GetDirectoryName(path)
+					.ShouldBe(directory);
 
 				var length = new FileInfo(path).Length;
 

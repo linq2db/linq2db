@@ -62,7 +62,9 @@ namespace Tests.Remote
 			// Before the dump: a test that times out meanwhile may be over by the time the second line is written.
 			TestContext.Out.WriteLine($"Writing a process dump to {path}. Every running test is frozen meanwhile.");
 
-			new DiagnosticsClient(Environment.ProcessId).WriteDump(dumpType, path);
+			var client = new DiagnosticsClient(Environment.ProcessId);
+
+			client.WriteDump(dumpType, path);
 
 			TestContext.Out.WriteLine(FormattableString.Invariant(
 				$"The process dump is ready: {new FileInfo(path).Length / 1024 / 1024} MB in {clock.Elapsed.TotalSeconds:F0} seconds."));
@@ -76,7 +78,9 @@ namespace Tests.Remote
 			// Not "await using": that would keep the request waiting for a dump still being written.
 			using var timer = new Timer(_ => OnHung(), null, _threshold, Timeout.InfiniteTimeSpan);
 
-			return await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
+			return await base
+				.SendAsync(request, cancellationToken)
+				.ConfigureAwait(false);
 		}
 
 		void OnHung()
