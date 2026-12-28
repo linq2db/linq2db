@@ -1250,6 +1250,32 @@ namespace Tests.Linq
 				.ShouldBe([1]);
 		}
 
+		[Sql.Expression(ProviderName.SQLite, "(ABS(RANDOM()) % 1000)", ServerSideOnly = true, IsPure = false)]
+		[Sql.Expression(ProviderName.PostgreSQL, "CAST(floor(random() * 1000) AS int)", ServerSideOnly = true, IsPure = false)]
+		[Sql.Expression(ProviderName.SqlServer, "(ABS(CHECKSUM(NEWID())) % 1000)", ServerSideOnly = true, IsPure = false)]
+		static int RandomBelow1000()
+		{
+			throw new InvalidOperationException();
+		}
+
+		// A value that holds a function that is not pure is not computed again for its member: the member is the member
+		// of the row's own value.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		public void DistinctNotPureValueMemberMatchesTheValue([IncludeDataSources(TestProvName.AllSQLite, TestProvName.AllPostgreSQL, TestProvName.AllSqlServer)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var rows = db.Child
+				.Select(c => new { c.ParentID, V = "r" + RandomBelow1000() + "-" + c.ParentID })
+				.Distinct()
+				.Select(x => new { x.ParentID, x.V, L = x.V.Length })
+				.ToList();
+
+			rows.ShouldNotBeEmpty();
+
+			rows.Count(r => r.L != r.V.Length).ShouldBe(0);
+		}
+
 		// KeyedQuery reads the keys with the parent rows and passes them to the detail query: a key that is a member of a
 		// computed DISTINCT value does not make the detail query run the DISTINCT again.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]

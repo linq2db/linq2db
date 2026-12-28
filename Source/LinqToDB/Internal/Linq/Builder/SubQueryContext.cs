@@ -319,11 +319,13 @@ namespace LinqToDB.Internal.Linq.Builder
 			return path.Replace(valuePath, value);
 		}
 
-		// A member of a computed value that reads only columns of the DISTINCT row which compare exactly (integers and
-		// booleans) is computed above the DISTINCT from those columns: each distinct row has one value of it, so the
-		// value itself need not be listed. A string or a decimal can be equal to another for the DISTINCT and differ for
-		// the member (trailing spaces on SQL Server), so there the member is computed over the value's own column. So is
-		// a value that is not a function of the row's columns: one that reads none, a subquery, an aggregate or a window.
+		// A member of a computed value that is a pure function of columns of the DISTINCT row which compare exactly
+		// (integers and booleans) is computed above the DISTINCT from those columns: each distinct row has one value of
+		// it, so the value itself need not be listed. Any other operand (a string, a decimal, a date, a float, an enum, a
+		// Guid, a char) can be equal to another for the DISTINCT and differ for the member (trailing spaces on SQL
+		// Server), so there the member is computed over the value's own column. So is a value that is not a function of
+		// the row's columns: one that reads none, a subquery, an aggregate, a window, or a function that is not pure
+		// (computed again, it would not be the row's value).
 		Expression? ReadMemberOverListedOperands(Expression path, Expression valuePath)
 		{
 			if (Parent is not { } reader
@@ -356,15 +358,17 @@ namespace LinqToDB.Internal.Linq.Builder
 			{
 				if (e is SqlField or SqlColumn)
 				{
+					var operand = (ISqlExpression)e;
+
 					readsColumn = true;
 
-					readsListedExactValues &= listedColumns.ContainsKey((ISqlExpression)e)
-						&& SqlQueryColumnOptimizerVisitor.IsEqualOnlyToItself(QueryHelper.GetDbDataType((ISqlExpression)e, MappingSchema).SystemType);
+					readsListedExactValues &= listedColumns.ContainsKey(operand)
+						&& SqlQueryColumnOptimizerVisitor.IsEqualOnlyToItself(QueryHelper.GetDbDataType(operand, MappingSchema).SystemType);
 
 					return false;
 				}
 
-				if (e.ElementType == QueryElementType.SqlQuery)
+				if (e.ElementType == QueryElementType.SqlQuery || e is SqlParameterizedExpressionBase { IsPure: false })
 				{
 					readsListedExactValues = false;
 				}
