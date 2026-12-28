@@ -596,7 +596,17 @@ namespace LinqToDB.Internal.Linq.Builder
 				return value;
 
 			if (value.Type == typeof(object))
+			{
+				// Boxed from the column's own type: built like the unboxed value, so SQL can compute DateTime.Now.
+				// A nullable value of a non-nullable column keeps the conversion, which throws for null.
+				if (value is UnaryExpression { NodeType: ExpressionType.Convert, Method: null, Operand: var boxed }
+					&& (boxed.Type == type || boxed.Type == type.UnwrapNullableType()))
+				{
+					return boxed.Type == type ? boxed : Expression.Convert(boxed, type);
+				}
+
 				return Expression.Convert(value, type, _convertBoxedValueMethodInfo.MakeGenericMethod(type));
+			}
 
 			// Expression.Convert has no conversion between decimal and an enum.
 			var from     = value.Type.UnwrappedNullableType;
@@ -630,9 +640,15 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			// BuildConstant would write the value without the conversion around it. A bare constant is the argument of
 			// .Set(selector, value), which becomes a parameter.
-			return convert.Operand is not ConstantExpression && builder.CanBeConstant(value)
-				? Expression.Constant(builder.EvaluateExpression(value), value.Type)
-				: value;
+			if (convert.Operand is ConstantExpression || !builder.CanBeConstant(value))
+				return value;
+
+			var converted = builder.EvaluateExpression(value);
+
+			// (object)DateTime.Now.Second counts as a constant too: the query cache has to compare it on each run.
+			builder.ParametersContext.MarkAsValue(value, converted);
+
+			return Expression.Constant(converted, value.Type);
 		}
 
 		static T? ConvertBoxedValue<T>(object? value)
@@ -659,7 +675,11 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			var converted = IsConversionLossy(value, target) ? null : Converter.ChangeType(value, target);
 
-			if (converted == null || (converted is float.PositiveInfinity or float.NegativeInfinity && value is not (double.PositiveInfinity or double.NegativeInfinity)))
+			var overflow  = converted is float single
+				&& (FloatingPointHelper.IsPositiveInfinity(single) || FloatingPointHelper.IsNegativeInfinity(single))
+				&& !(value is double number && (FloatingPointHelper.IsPositiveInfinity(number) || FloatingPointHelper.IsNegativeInfinity(number)));
+
+			if (converted == null || overflow)
 				throw new LinqToDBConvertException($"Cannot convert value '{value}' of type '{fromType.FullName}' to type '{typeof(T).FullName}'.");
 
 			return (T)(toEnum ? Enum.ToObject(type, converted) : converted);

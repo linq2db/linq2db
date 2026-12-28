@@ -5,6 +5,7 @@ using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 
 using LinqToDB;
@@ -1621,6 +1622,85 @@ namespace Tests.Linq
 				.ShouldBe([6, null]);
 		}
 
+		[Table]
+		sealed class StampedRate
+		{
+			[PrimaryKey] public int       Id      { get; set; }
+			[Column]     public DateTime? Created { get; set; }
+			[Column]     public long?     Seconds { get; set; }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6213")]
+		public void BoxedCurrentTimeInUpdateSetterIsReadOnEachRun([DataSources] string context)
+		{
+			using var _  = new DisableBaseline("The SQL contains the current time");
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(
+			[
+				new StampedRate { Id = 1 },
+				new StampedRate { Id = 2 },
+				new StampedRate { Id = 3 },
+			]);
+
+			var first = Update();
+
+			// longer than the one-second resolution of some databases
+			Thread.Sleep(1100);
+
+			var second = Update();
+
+			for (var i = 0; i < first.Length; i++)
+			{
+				second[i].Created.ShouldNotBe(first[i].Created);
+				second[i].Seconds.ShouldNotBe(first[i].Seconds);
+			}
+
+			StampedRate[] Update()
+			{
+				tb
+					.Where(x => x.Id == 1)
+					.Set(x => (object?)x.Created, () => (object)DateTime.Now)
+					.Update();
+
+				tb
+					.Where(x => x.Id == 2)
+					.Set(x => Sql.Property<object?>(x, "Created"), () => (object)DateTime.Now)
+					.Update();
+
+				tb.Update(new StampedRate { Id = 3 }, b => b.Set(x => Sql.Property<object?>(x, "Created"), () => (object)DateTime.Now));
+
+				// not the column's type, so the value is converted in .NET
+				tb
+					.Set(x => Sql.Property<object?>(x, "Seconds"), () => (object)DateTime.Now.Second)
+					.Update();
+
+				return tb
+					.OrderBy(x => x.Id)
+					.ToArray();
+			}
+		}
+
+		// SQLite computes DateTime.Now in SQL, so a value read in .NET instead changes the command.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6213")]
+		public void BoxedCurrentTimeInUpdateSetterIsBuiltLikeUnboxed([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataConnection(context);
+			using var tb = db.CreateLocalTable([new StampedRate { Id = 1 }]);
+
+			tb
+				.Set(x => x.Created, () => DateTime.Now)
+				.Update();
+
+			var unboxed = db.LastQuery;
+
+			tb
+				.Set(x => (object?)x.Created, () => (object)DateTime.Now)
+				.Update();
+
+			db.LastQuery.ShouldBe(unboxed);
+		}
+
+		// Query-cache test: provider-independent.
 		[QueryCacheTest]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6213")]
 		public void SqlPropertyOfBoxedValueInUpdateSetterReusesQuery([IncludeDataSources(TestProvName.AllSQLite)] string context)
@@ -1659,6 +1739,14 @@ namespace Tests.Linq
 			Assert.That(
 				() => tb
 					.Set(x => Sql.Property<object?>(x, "Usd"), missing)
+					.Update(),
+				Throws.TypeOf<LinqToDBConvertException>());
+
+			decimal? missingRate = null;
+
+			Assert.That(
+				() => tb
+					.Set(x => Sql.Property<object?>(x, "Usd"), () => (object?)missingRate)
 					.Update(),
 				Throws.TypeOf<LinqToDBConvertException>());
 
