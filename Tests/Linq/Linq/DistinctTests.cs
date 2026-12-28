@@ -2064,6 +2064,12 @@ namespace Tests.Linq
 				.OrderBy(x => x)
 				.ShouldBe(Child.Select(c => c.ChildID % 10).Distinct().OrderBy(x => x));
 
+			// The value is the call's, not the first call's.
+			scalar(db, 3)
+				.ToList()
+				.OrderBy(x => x)
+				.ShouldBe(Child.Select(c => c.ChildID % 3).Distinct().OrderBy(x => x));
+
 			var row = CompiledQuery.Compile((ITestDataContext dc, int divisor) => dc.Child
 				.Select(c => new { K = c.ChildID % divisor })
 				.Distinct());
@@ -2072,6 +2078,11 @@ namespace Tests.Linq
 				.ToList()
 				.OrderBy(x => x.K)
 				.ShouldBe(Child.Select(c => new { K = c.ChildID % 10 }).Distinct().OrderBy(x => x.K));
+
+			row(db, 3)
+				.ToList()
+				.OrderBy(x => x.K)
+				.ShouldBe(Child.Select(c => new { K = c.ChildID % 3 }).Distinct().OrderBy(x => x.K));
 		}
 
 		sealed record Bucket(int Value);
@@ -3042,6 +3053,29 @@ namespace Tests.Linq
 				.Distinct()
 				.Count()
 				.ShouldBe(2);
+		}
+
+		static string? Shout(string? value) => value?.ToUpperInvariant();
+
+		// For the same reason the row that holds one of them does not hold the other.
+		[Test]
+		public void DistinctOfClientValueOverEqualStringColumn([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var noCase = db.CreateLocalTable([new NoCaseName { Name = "x" }]);
+			using var exact  = db.CreateLocalTable([new ExactName { Name = "x" }, new ExactName { Name = "X" }]);
+
+			var query =
+				(
+					from a in noCase
+					join b in exact on a.Name equals b.Name
+					select new { a.Name, Loud = Shout(b.Name) }
+				)
+				.Distinct();
+
+			Assert.That(
+				() => query.ToList(),
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains("compute the value after Distinct()"));
 		}
 
 		[ThrowsRequiresCorrelatedSubquery]

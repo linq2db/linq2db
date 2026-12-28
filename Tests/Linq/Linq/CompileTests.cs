@@ -92,6 +92,15 @@ namespace Tests.Linq
 					.Skip(2)
 					.Take(3),
 				query(db, 2, 3));
+
+			// The values are the call's, not the first call's.
+			AreEqual(
+				Child
+					.OrderBy(c => c.ParentID)
+					.ThenBy(c => c.ChildID)
+					.Skip(1)
+					.Take(4),
+				query(db, 1, 4));
 		}
 
 		[Test]
@@ -136,6 +145,17 @@ namespace Tests.Linq
 			AreEqual(
 				dates.Select(d => d - ts),
 				minus(db, ts));
+
+			// The duration is the call's, not the first call's, and keeps its time of day.
+			var other = new TimeSpan(2, 3, 4, 5);
+
+			AreEqual(
+				dates.Select(d => d + other),
+				plus(db, other));
+
+			AreEqual(
+				dates.Select(d => d - other),
+				minus(db, other));
 		}
 
 		[Test]

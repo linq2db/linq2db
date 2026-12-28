@@ -50,7 +50,7 @@ namespace LinqToDB.Internal.DataProvider.DuckDB
 		{
 			var longType = Factory.GetDbDataType(typeof(long));
 
-			return Factory.Expression(longType, Precedence.Multiplicative, "{0} // {1}", value, Factory.Value(longType, divisor));
+			return Factory.Expression(longType, Precedence.Multiplicative, "{0} // {1}", SqlFlags.None, ParametersNullabilityType.IfAnyParameterNullable, value, Factory.Value(longType, divisor));
 		}
 
 		/// <inheritdoc />

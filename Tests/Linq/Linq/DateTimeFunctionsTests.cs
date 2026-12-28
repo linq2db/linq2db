@@ -411,6 +411,9 @@ namespace Tests.Linq
 
 			db.Execute("SET TimeZone = 'Asia/Tokyo'");
 
+			// The zone belongs to the session, which other tests get from the pool.
+			using var restoreZone = new DateShiftMatrixTests.SessionZone(db, "RESET TimeZone");
+
 			var value = new DateTimeOffset(2001, 1, 11, 1, 11, 21, 100, TimeSpan.Zero);
 			var ts    = new TimeSpan(1, 2, 3, 4, 250);
 
@@ -452,11 +455,16 @@ namespace Tests.Linq
 				.Single()
 				.ShouldBe(value - ts);
 
+			// The duration is the call's, not the first call's.
+			compiled(db, ts + ts)
+				.Single()
+				.ShouldBe(value - ts - ts);
+
 			var filtered = tb.Where(r => r.Value + ts > value);
 
 			Assert.That(
 				() => filtered.ToList(),
-				Throws.TypeOf<LinqToDBException>());
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains(ErrorHelper.Error_Interval_Shift));
 		}
 
 		// SQLite cannot shift a DateTimeOffset: a row of a set adds on the client, and Distinct() is refused.

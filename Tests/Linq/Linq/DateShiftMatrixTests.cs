@@ -174,7 +174,7 @@ namespace Tests.Linq
 					break;
 
 				case Outcome.RefusedByServer:
-					Assert.That(() => cell(), Throws.Exception.Not.TypeOf<ShouldAssertException>());
+					Assert.That(() => cell(), Throws.InstanceOf<System.Data.Common.DbException>());
 					break;
 
 				case Outcome.Skipped:
@@ -380,8 +380,8 @@ namespace Tests.Linq
 
 			return
 			[
-				new() { Id = 1, Utc = first,  Hour = first,  Text = first,  Plain = first,  Day = first.Date,  Offset = new DateTimeOffset(first,  TimeSpan.Zero), Elapsed = TimeSpan.FromSeconds(90) },
-				new() { Id = 2, Utc = second, Hour = second, Text = second, Plain = second, Day = second.Date, Offset = new DateTimeOffset(second, TimeSpan.Zero), Elapsed = TimeSpan.FromSeconds(90) },
+				new() { Id = 1, Utc = first,  Hour = first,  Text = first,  Plain = first,  Day = first.Date,  Offset = new DateTimeOffset(first,  TimeSpan.FromHours(3)), Elapsed = TimeSpan.FromSeconds(90) },
+				new() { Id = 2, Utc = second, Hour = second, Text = second, Plain = second, Day = second.Date, Offset = new DateTimeOffset(second, TimeSpan.FromHours(3)), Elapsed = TimeSpan.FromSeconds(90) },
 			];
 		}
 
@@ -459,6 +459,46 @@ namespace Tests.Linq
 
 			t
 				.Where(r => day + ts == r.Day + ts)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+
+			// The same for a duration taken off.
+			t
+				.Where(r => r.Hour - ts == first - ts)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+
+			t
+				.Where(r => r.Day - ts == day - ts)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+
+			// The same for the values of a list, and with the sum under a condition.
+			var bounds = new[] { day + ts, day.AddYears(1) };
+
+			t
+				.Where(r => bounds.Contains(r.Day + ts))
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+
+			t
+				.Where(r => new[] { day + ts, day.AddYears(1) }.Contains(r.Day + ts))
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+
+			t
+				.Where(r => (r.Id > 0 ? r.Day + ts : r.Day + elapsed) == day + ts)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+
+			t
+				.Where(r => ((DateTime?)(r.Day + ts) ?? day) == day + ts)
 				.Select(r => r.Id)
 				.ToArray()
 				.ShouldBe([1]);
@@ -585,14 +625,26 @@ namespace Tests.Linq
 
 			[Column(Configuration = ProviderName.PostgreSQL, DbType = "date")]
 			[Column(Configuration = ProviderName.SqlServer,  DataType = DataType.DateTime2, Precision = 0)]
+			[Column(Configuration = ProviderName.Sybase,     DbType = "date")]
 			public DateTime Coarse { get; set; }
+		}
+
+		[Table]
+		sealed class CoarseStampRow
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			[Column]
+			[Column(Configuration = ProviderName.SqlServer, DataType = DataType.DateTimeOffset, Precision = 0)]
+			public DateTimeOffset Stamp { get; set; }
 		}
 
 		// A column made coarse by its database type or by a precision does not type the value compared with its sum.
 		[Test]
-		public void ShiftOfColumnMadeCoarseByDbTypeOrPrecision([IncludeDataSources(TestProvName.AllPostgreSQL, TestProvName.AllSqlServer2008Plus)] string context)
+		public void ShiftOfColumnMadeCoarseByDbTypeOrPrecision([IncludeDataSources(TestProvName.AllPostgreSQL, TestProvName.AllSqlServer2008Plus, TestProvName.AllSybase)] string context)
 		{
 			var stored = new DateTime(2026, 5, 4);
+			var stamp  = new DateTimeOffset(2026, 5, 4, 10, 11, 12, TimeSpan.FromHours(3));
 			var ts     = new TimeSpan(0, 2, 3, 4, 250);
 			var bound  = stored + ts;
 
@@ -608,6 +660,102 @@ namespace Tests.Linq
 				.Select(r => r.Id)
 				.ToArray()
 				.ShouldBe([1]);
+
+			// Both sides made coarse would be equal as well.
+			t
+				.Where(r => r.Id == 1)
+				.Select(r => r.Coarse + ts)
+				.Single()
+				.ShouldBe(bound);
+
+			// Sybase has no date with an offset.
+			if (context.IsAnyOf(TestProvName.AllSybase))
+				return;
+
+			var stampBound = stamp + ts;
+
+			using var stamps = db.CreateLocalTable(new[]
+			{
+				new CoarseStampRow { Id = 1, Stamp = stamp            },
+				new CoarseStampRow { Id = 2, Stamp = stamp.AddDays(3) },
+			});
+
+			stamps
+				.Where(r => r.Stamp + ts == stampBound)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+
+			stamps
+				.Where(r => r.Id == 1)
+				.Select(r => r.Stamp + ts)
+				.Single()
+				.ShouldBe(stampBound);
+		}
+
+		[Table]
+		sealed class NullableDurationRow
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			[Column] public DateTime Plain { get; set; }
+
+			// Access has no 64-bit integer and keeps a duration as money.
+			[Column(DataType = DataType.Int64)]
+			[Column(Configuration = ProviderName.Access, DataType = DataType.Money)]
+			[Duration(DurationUnit.Second)]
+			public TimeSpan? Elapsed { get; set; }
+		}
+
+		// A date plus no duration is no date, whatever the date column allows.
+		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllDB2, TestProvName.AllSapHana, TestProvName.AllNativeAccess], ErrorMessage = ErrorHelper.Error_Interval_Shift)]
+		public void ShiftByNoDurationIsNull([DataSources(false)] string context)
+		{
+			var plain    = new DateTime(2026, 5, 4, 22, 10, 11);
+			var fallback = new DateTime(2001, 2, 3);
+			var elapsed  = TimeSpan.FromSeconds(90);
+
+			TimeSpan? none = null;
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(new[]
+			{
+				new NullableDurationRow { Id = 1, Plain = plain, Elapsed = elapsed },
+				new NullableDurationRow { Id = 2, Plain = plain, Elapsed = null    },
+			});
+
+			t
+				.Where(r => r.Plain + r.Elapsed == null)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([2]);
+
+			t
+				.Where(r => r.Plain + r.Elapsed != null)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+
+			t
+				.OrderBy(r => r.Id)
+				.Select(r => (r.Plain + r.Elapsed) ?? fallback)
+				.ToArray()
+				.ShouldBe([plain + elapsed, fallback]);
+
+			t
+				.Count(r => r.Plain + none == null)
+				.ShouldBe(2);
+
+			t
+				.Count(r => r.Plain + none != null)
+				.ShouldBe(0);
+
+			t
+				.OrderBy(r => r.Id)
+				.Select(r => (r.Plain + none) ?? fallback)
+				.ToArray()
+				.ShouldBe([fallback, fallback]);
 		}
 
 		[Table]
@@ -619,10 +767,15 @@ namespace Tests.Linq
 			public DateTime Zoned { get; set; }
 		}
 
+		internal sealed class SessionZone(DataConnection db, string reset) : IDisposable
+		{
+			public void Dispose() => db.Execute(reset);
+		}
+
 		// A DateTime stored with a time zone is an instant: neither the sum nor the value compared with it may be
 		// read in the session's zone.
 		[Test]
-		public void ShiftOfZonedDateTimeInTimeZone([IncludeDataSources(TestProvName.AllPostgreSQL, TestProvName.AllDuckDB)] string context)
+		public void ShiftOfZonedDateTimeInTimeZone([IncludeDataSources(TestProvName.AllPostgreSQL, TestProvName.AllDuckDB, TestProvName.AllFirebird4Plus)] string context)
 		{
 			using var db = GetDataConnection(context);
 
@@ -630,8 +783,15 @@ namespace Tests.Linq
 			var ts    = new TimeSpan(1, 2, 3, 4);
 			var bound = first + ts;
 
+			var (setZone, resetZone) = context.IsAnyOf(TestProvName.AllFirebird)
+				? ("SET TIME ZONE '{0}'",  "SET TIME ZONE LOCAL")
+				: ("SET TimeZone = '{0}'", "RESET TimeZone");
+
 			// The rows are written as literals without a zone, so they are stored while the session is in UTC.
-			db.Execute("SET TimeZone = 'UTC'");
+			db.Execute(string.Format(CultureInfo.InvariantCulture, setZone, "UTC"));
+
+			// The zone belongs to the session, which other tests get from the pool.
+			using var restoreZone = new SessionZone(db, resetZone);
 
 			using var t = db.CreateLocalTable(new[]
 			{
@@ -640,7 +800,25 @@ namespace Tests.Linq
 				new ZonedShiftRow { Id = 3, Zoned = first.AddHours(-9) },
 			});
 
-			db.Execute("SET TimeZone = 'Asia/Tokyo'");
+			db.Execute(string.Format(CultureInfo.InvariantCulture, setZone, "Asia/Tokyo"));
+
+			// The Firebird client does not send a DateTime as a value with a time zone, and a literal is written without
+			// one, so there only the value read back is compared.
+			if (context.IsAnyOf(TestProvName.AllFirebird))
+			{
+				var read = t
+					.Where(r => r.Id == 1)
+					.Select(r => r.Zoned)
+					.Single();
+
+				t
+					.Where(r => r.Id == 1)
+					.Select(r => r.Zoned + ts)
+					.Single()
+					.ShouldBe(read + ts);
+
+				return;
+			}
 
 			// The column itself is found by its instant, so the sum has to be.
 			t
@@ -682,9 +860,12 @@ namespace Tests.Linq
 		}
 
 		sealed class DateTimeAsOffsetConverter() : ValueConverter<DateTime, DateTimeOffset>(
-			v => new DateTimeOffset(DateTime.SpecifyKind(v, DateTimeKind.Utc)),
-			v => v.UtcDateTime,
+			v => new DateTimeOffset(DateTime.SpecifyKind(v, DateTimeKind.Unspecified), StampOffset),
+			v => v.ToOffset(StampOffset).DateTime,
 			false);
+
+		// Not the offset of UTC, which a machine running in UTC would not tell from its own.
+		static readonly TimeSpan StampOffset = TimeSpan.FromHours(9);
 
 		[Table]
 		sealed class StampShiftRow
@@ -720,11 +901,11 @@ namespace Tests.Linq
 			{
 				Assert.That(
 					() => t.Count(r => r.Stamp + (r.End - r.Start) == bound),
-					Throws.TypeOf<LinqToDBException>());
+					Throws.TypeOf<LinqToDBException>().With.Message.Contains("could not be converted to SQL"));
 
 				Assert.That(
 					() => t.Count(r => r.Stamp + span == bound),
-					Throws.TypeOf<LinqToDBException>());
+					Throws.TypeOf<LinqToDBException>().With.Message.Contains("could not be converted to SQL"));
 
 				// A projection reads the column through the converter and adds on the client.
 				t
@@ -831,8 +1012,9 @@ namespace Tests.Linq
 		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllDB2, TestProvName.AllSapHana, TestProvName.AllNativeAccess], ErrorMessage = ErrorHelper.Error_Interval_Shift)]
 		public void ShiftOfOffsetStoredInCoarseColumn([DataSources(false)] string context)
 		{
-			var stamp   = new DateTimeOffset(2026, 5, 4, 12, 10, 11, TimeSpan.Zero);
-			var day     = new DateTimeOffset(2026, 5, 4, 0, 0, 0, TimeSpan.Zero);
+			// Offsets other than UTC's, and a day that is midnight in UTC, which is what the column keeps.
+			var stamp   = new DateTimeOffset(2026, 5, 4, 12, 10, 11, TimeSpan.FromHours(3));
+			var day     = new DateTimeOffset(2026, 5, 4, 3, 0, 0, TimeSpan.FromHours(3));
 			var elapsed = TimeSpan.FromSeconds(90);
 			var ts      = new TimeSpan(1, 2, 3, 4);
 
@@ -908,13 +1090,16 @@ namespace Tests.Linq
 			var sum     = GetValue(stored, column) + Span;
 			var outcome = GetOutcome(context, ShiftDuration.Captured, isFilter ? ShiftShape.FilterEqual : ShiftShape.Projection);
 
+			var other   = Span + TimeSpan.FromHours(1);
+
 			if (isNullable)
-				Run(outcome, () => CheckCompiled<TimeSpan?, DateTime?>(db, column, isFilter, Span, sum));
+				Run(outcome, () => CheckCompiled<TimeSpan?, DateTime?>(db, column, isFilter, Span, other, sum));
 			else
-				Run(outcome, () => CheckCompiled<TimeSpan, DateTime>(db, column, isFilter, Span, sum));
+				Run(outcome, () => CheckCompiled<TimeSpan, DateTime>(db, column, isFilter, Span, other, sum));
 		}
 
-		static void CheckCompiled<TDuration, T>(IDataContext db, ShiftColumn column, bool isFilter, TDuration duration, T expected)
+		// The second call has another duration: the duration is the call's, not the first call's.
+		static void CheckCompiled<TDuration, T>(IDataContext db, ShiftColumn column, bool isFilter, TDuration duration, TDuration other, T expected)
 		{
 			var context   = Expression.Parameter(typeof(IDataContext), "db");
 			var parameter = Expression.Parameter(typeof(TDuration), "p");
@@ -931,6 +1116,10 @@ namespace Tests.Linq
 				query(db, duration)
 					.Count()
 					.ShouldBe(1);
+
+				query(db, other)
+					.Count()
+					.ShouldBe(0);
 			}
 			else
 			{
@@ -943,6 +1132,10 @@ namespace Tests.Linq
 				query(db, duration)
 					.Single()
 					.ShouldBe(expected);
+
+				query(db, other)
+					.Single()
+					.ShouldNotBe(expected);
 			}
 		}
 	}

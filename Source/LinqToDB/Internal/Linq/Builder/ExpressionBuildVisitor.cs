@@ -3673,6 +3673,10 @@ namespace LinqToDB.Internal.Linq.Builder
 
 				if (QueryHelper.IsCoarserDateTime(columnType, MappingSchema.GetDbDataType(columnType.SystemType)))
 					return new(descriptor, null);
+
+				// A date with an offset declared with fewer digits than the shift adds: the value beside the sum keeps its own.
+				if (columnType is { DataType: DataType.DateTimeOffset, Precision: not null } && IsDateShift(expr))
+					return new(descriptor, descriptor, KeepsValueType: true);
 			}
 
 			// A shifted date of a converted column is compared through the converter, and is not stored in the column
@@ -3689,13 +3693,20 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			return new(descriptor, descriptor);
 
-			static bool IsDateShift(ISqlExpression expr)
+			// A shift in one branch is enough: the value beside it has to keep what that branch computes.
+			static bool IsDateShift(ISqlExpression? expr)
 			{
+				if (expr == null)
+					return false;
+
 				return QueryHelper.UnwrapNullablity(expr) switch
 				{
-					SqlTemporalArithmeticExpression => true,
-					SqlColumn column                => IsDateShift(column.Expression),
-					_                               => false,
+					SqlTemporalArithmeticExpression  => true,
+					SqlColumn column                 => IsDateShift(column.Expression),
+					SqlCoalesceExpression coalesce   => coalesce.Expressions.Any(static e => IsDateShift(e)),
+					SqlConditionExpression condition => IsDateShift(condition.TrueValue) || IsDateShift(condition.FalseValue),
+					SqlCaseExpression caseExpression => caseExpression.Cases.Any(static c => IsDateShift(c.ResultExpression)) || IsDateShift(caseExpression.ElseExpression),
+					_                                => false,
 				};
 			}
 		}

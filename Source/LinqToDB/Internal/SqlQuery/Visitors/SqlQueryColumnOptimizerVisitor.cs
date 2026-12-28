@@ -601,7 +601,7 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 
 		// A DISTINCT takes values that are equal for one. A string can be equal to another in a different case, a decimal
 		// in a different scale, and an expression over them tells such values apart.
-		static bool IsEqualOnlyToItself(Type type)
+		internal static bool IsEqualOnlyToItself(Type type)
 		{
 			type = Nullable.GetUnderlyingType(type) ?? type;
 

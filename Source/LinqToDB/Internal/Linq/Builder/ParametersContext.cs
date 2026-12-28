@@ -237,6 +237,9 @@ namespace LinqToDB.Internal.Linq.Builder
 			// converter returns, not as the column.
 			if (keepsValueType && columnDescriptor?.ValueConverter is { } valueConverter)
 				paramDataType = mappingSchema.GetDbDataType(valueConverter.ToProviderExpression.Body.Type).WithSystemType(paramDataType.SystemType);
+			// Nor does it take the digits the column is declared with.
+			else if (keepsValueType && columnDescriptor != null)
+				paramDataType = paramDataType.WithPrecisionScale(null, paramDataType.Scale);
 
 			if (paramDataType.EqualsDbOnly(SqlDataType.MakeUndefined(paramType).Type))
 				paramDataType = mappingSchema.GetUnderlyingDataType(paramType, out _).Type;
