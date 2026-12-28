@@ -4277,6 +4277,8 @@ namespace LinqToDB.Internal.Linq.Builder
 			return expression;
 		}
 
+		// HandleBinaryComparison skips this for a comparison whose operands were both SQL on an earlier visit, so a rule added
+		// here must agree with ConvertCompareExpression for such operands.
 		bool HandleEquality(bool isNot, Expression expr1, Expression expr2, [NotNullWhen(true)] out Expression? result)
 		{
 			if (IsNull(expr1) == true)
