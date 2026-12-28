@@ -322,14 +322,16 @@ namespace LinqToDB.Internal.Linq.Builder
 		// A member of a computed value that reads only columns of the DISTINCT row which compare exactly (integers and
 		// booleans) is computed above the DISTINCT from those columns: each distinct row has one value of it, so the
 		// value itself need not be listed. A string or a decimal can be equal to another for the DISTINCT and differ for
-		// the member (trailing spaces on SQL Server), so there the member is computed over the value's own column.
+		// the member (trailing spaces on SQL Server), so there the member is computed over the value's own column. So is
+		// a value that is not a function of the row's columns: one that reads none, a subquery, an aggregate or a window.
 		Expression? ReadMemberOverListedOperands(Expression path, Expression valuePath)
 		{
 			if (Parent is not { } reader
 				|| reader.SelectQuery == SelectQuery
 				|| !reader.SelectQuery.From.Tables.Exists(t => t.Source == SelectQuery)
 				|| Builder.BuildSqlExpression(SubQuery, SequenceHelper.CorrectExpression(valuePath, this, SubQuery)) is not SqlPlaceholderExpression value
-				|| !IsComputedDistinctValue(value.Sql))
+				|| !IsComputedDistinctValue(value.Sql)
+				|| QueryHelper.ContainsAggregationOrWindowFunction(value.Sql))
 			{
 				return null;
 			}
@@ -348,11 +350,14 @@ namespace LinqToDB.Internal.Linq.Builder
 			}
 
 			var readsListedExactValues = true;
+			var readsColumn            = false;
 
 			value.Sql.VisitParentFirst(e =>
 			{
 				if (e is SqlField or SqlColumn)
 				{
+					readsColumn = true;
+
 					readsListedExactValues &= listedColumns.ContainsKey((ISqlExpression)e)
 						&& SqlQueryColumnOptimizerVisitor.IsEqualOnlyToItself(QueryHelper.GetDbDataType((ISqlExpression)e, MappingSchema).SystemType);
 
@@ -367,7 +372,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				return readsListedExactValues;
 			});
 
-			if (!readsListedExactValues)
+			if (!readsColumn || !readsListedExactValues)
 			{
 				return null;
 			}

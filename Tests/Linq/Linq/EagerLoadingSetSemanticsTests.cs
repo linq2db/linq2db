@@ -1232,6 +1232,24 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
+		// A member of a computed value that reads only listed integer columns is computed above the DISTINCT from those
+		// columns: the value is one per distinct row, so it is not listed.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		public void DistinctValueMemberOverListedIntegersIsComputedAbove([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Parent
+				.Select(p => new { p.ParentID, S = "p" + p.ParentID })
+				.Distinct()
+				.Select(x => new { x.ParentID, L = x.S.Length });
+
+			AssertQuery(query);
+
+			DistinctColumnCounts(query)
+				.ShouldBe([1]);
+		}
+
 		// KeyedQuery reads the keys with the parent rows and passes them to the detail query: a key that is a member of a
 		// computed DISTINCT value does not make the detail query run the DISTINCT again.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
