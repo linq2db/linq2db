@@ -24,6 +24,9 @@ Checks:
      a new rule can ship fully green and undocumented. The id list comes from AnalyzerReleases.*.md,
      which RS2000/RS2001 already tie to the DiagnosticDescriptors — so the chain is
      descriptor -> release-tracking file -> both readmes, with a build gate on each hop.
+  6. The linq2db package carries the Agent Skill as skills/linq2db/SKILL.md, with the same files as the
+     source folder Source/Skills/linq2db. The L2DB1005 message, both readmes and NuGet's
+     dotnet-package-skills tool rely on that packed path; the unit tests read only the project file.
 
 Check 2 skips the ids in $NoFlowRequired — packages nobody compiles against, so analyzer flow is
 meaningless for them: linq2db.cli (a dotnet tool) and linq2db.LINQPad (a LINQPad driver). Their
@@ -34,7 +37,8 @@ Usage:
   pwsh -NoProfile -File Build/Azure/scripts/verify-analyzer-delivery.ps1 -PackagesDir <dir>
 
   -PackagesDir   directory to scan recursively for *.nupkg (required)
-  -RepoRoot      repository root, used by check 5 to read the AnalyzerReleases.*.md rule ids. Defaults
+  -RepoRoot      repository root, used by check 5 to read the AnalyzerReleases.*.md rule ids and by check 6
+                 to list the skill's source files. Defaults
                  to this script's own location walked up three levels; pass it explicitly when running
                  the script from a copy, or the default repoints and the run exits 2 rather than 1.
   -NoAzdoLogs    suppress the Azure DevOps `##vso[task.logissue]` lines, which are on by default
@@ -46,7 +50,7 @@ Exit codes:
   0  every check passed
   1  a check failed — release-blocking; build should fail
   2  invalid args, no nupkgs found, linq2db / linq2db.Analyzers absent from the drop, or the
-     AnalyzerReleases.*.md inputs for check 5 could not be read
+     AnalyzerReleases.*.md inputs for check 5 or the skill folder for check 6 could not be read
 #>
 
 param(
@@ -261,6 +265,32 @@ foreach ($pkg in @($linq2db, $analyzerPkg)) {
         if ($pkg.readme -notmatch ('(?m)^\s*\|\s*\[?' + [regex]::Escape($ruleId) + '\]?')) {
             $violations += ('{0}: {1} has no diagnostics-table row in the packed {2} — the rule ships undocumented for this package''s consumers' -f $pkg.id, $ruleId, $pkg.readmePath)
         }
+    }
+}
+
+# 6. The skill is packed from Source/Skills/linq2db by a wildcard item in the linq2db project. A changed
+#    PackagePath, a lost item or a file outside the wildcard ships a skill that is missing or incomplete, and
+#    nothing else opens the package to see it.
+$skillDir = Join-Path $RepoRoot 'Source/Skills/linq2db'
+
+if (-not (Test-Path (Join-Path $skillDir 'SKILL.md'))) {
+    [Console]::Error.WriteLine("Source/Skills/linq2db/SKILL.md not found under $RepoRoot — pass -RepoRoot explicitly when running from a copy of this script")
+    exit 2
+}
+
+$skillSource = @(Get-ChildItem -LiteralPath $skillDir -Recurse -File | ForEach-Object {
+    'skills/linq2db/' + [System.IO.Path]::GetRelativePath($skillDir, $_.FullName).Replace('\', '/')
+})
+$skillPacked = @($linq2db.entries | Where-Object { $_ -like 'skills/*' })
+
+foreach ($file in $skillSource) {
+    if ($skillPacked -notcontains $file) {
+        $violations += ('linq2db: no {0} entry — the skill ships without that file' -f $file)
+    }
+}
+foreach ($entry in $skillPacked) {
+    if ($skillSource -notcontains $entry) {
+        $violations += ('linq2db: {0} is packed but is not in Source/Skills/linq2db' -f $entry)
     }
 }
 
