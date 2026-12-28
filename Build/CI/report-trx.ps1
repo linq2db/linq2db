@@ -68,6 +68,10 @@ foreach ($group in $trx | Group-Object Name) {
         if ($null -eq $baseCounters) { $baseCounters = $doc.TestRun.ResultSummary.Counters }
 
         foreach ($r in @($doc.TestRun.Results.UnitTestResult)) {
+            # A remote-vs-direct SQL mismatch (BaselinesWriter.Write) needs both cases in one process. A retry
+            # runs only the failed one, so it always passes and proves nothing: the failure stands.
+            if ($message[$r.testName] -like '*Baselines for remote context*') { continue }
+
             $outcome[$r.testName] = $r.outcome
             $message[$r.testName] = ($r.Output.ErrorInfo.Message -join ' ').Trim()
         }
