@@ -71,9 +71,10 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 			var temporal     = element.Temporal;
 			var temporalType = Factory.GetDbDataType(temporal);
 
-			if (temporalType.SystemType.ToUnderlying() == typeof(DateTime))
+			// Asked of the shift, which has the type a converter stores.
+			if (element.Type.SystemType.ToUnderlying() == typeof(DateTime))
 			{
-				temporalType = new DbDataType(temporalType.SystemType, IsWide(temporal) ? DataType.Timestamp64 : DataType.DateTime2);
+				temporalType = new DbDataType(element.Type.SystemType, IsWide(temporal) ? DataType.Timestamp64 : DataType.DateTime2);
 				temporal     = Factory.Cast(temporal, temporalType, true);
 			}
 

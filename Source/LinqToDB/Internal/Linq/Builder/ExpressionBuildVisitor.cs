@@ -3675,19 +3675,29 @@ namespace LinqToDB.Internal.Linq.Builder
 					return new(descriptor, null);
 			}
 
-			// A date computed from a converted column is compared through the converter, and is not stored in the column
+			// A shifted date of a converted column is compared through the converter, and is not stored in the column
 			// either: the value beside it is typed as what the converter returns. A column stored with a time zone still
 			// lends its type, which says how the value is read.
 			if (descriptor is { ValueConverter: { } converter }
 				&& converter.ToProviderExpression.Body.Type.ToUnderlying() is { } storedType
 				&& (storedType == typeof(DateTime) || storedType == typeof(DateTimeOffset))
-				&& !QueryHelper.IsStoredValue(expr)
+				&& IsDateShift(expr)
 				&& descriptor.GetDbDataType(true).DataType != DataType.DateTimeOffset)
 			{
 				return new(descriptor, descriptor, KeepsValueType: true);
 			}
 
 			return new(descriptor, descriptor);
+
+			static bool IsDateShift(ISqlExpression expr)
+			{
+				return QueryHelper.UnwrapNullablity(expr) switch
+				{
+					SqlTemporalArithmeticExpression => true,
+					SqlColumn column                => IsDateShift(column.Expression),
+					_                               => false,
+				};
+			}
 		}
 
 		SuggestedDescriptor SuggestColumnDescriptor(Expression expr1, Expression expr2)
@@ -3699,7 +3709,9 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			var other = SuggestColumnDescriptor(expr2);
 
-			return new(suggested.Descriptor ?? other.Descriptor, other.ForConstants);
+			return suggested.Descriptor == null
+				? other
+				: new(suggested.Descriptor, other.ForConstants);
 		}
 
 		public SqlPlaceholderExpression CreatePlaceholder(ISqlExpression sqlExpression, Expression path)

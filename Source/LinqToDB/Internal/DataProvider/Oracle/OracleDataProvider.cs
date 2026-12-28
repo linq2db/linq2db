@@ -239,9 +239,9 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 					// Inference of DbType and OracleDbType from Value: TimeSpan - Object - IntervalDS
 					if (value is TimeSpan)
 						dataType = dataType.WithDataType(DataType.Undefined);
-					// Nothing is inferred from a null, and bound as a time it is a datetime to Oracle, which refuses to
-					// add one to a date (ORA-30087).
-					else if (value == null)
+					// Nothing is inferred from a null, and a null duration bound as a time is a datetime to Oracle, which
+					// refuses to add one to a date (ORA-30087).
+					else if (value == null && dataType.SystemType.ToUnderlying() == typeof(TimeSpan))
 						dataType = dataType.WithDataType(DataType.Interval);
 					break;
 

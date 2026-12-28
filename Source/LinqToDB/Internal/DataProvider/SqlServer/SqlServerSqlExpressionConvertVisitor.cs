@@ -246,9 +246,11 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 		/// </remarks>
 		protected override ISqlExpression? LowerTemporalArithmetic(SqlTemporalArithmeticExpression element)
 		{
-			var widened = _sqlServerVersion >= SqlServerVersion.v2008
-				? AsDateTime2(element.Temporal)
-				: Widened(element.Temporal, DataType.DateTime);
+			// Widened as the type of the shift, which is what a converter stores.
+			var widened = Widened(
+				element.Temporal,
+				_sqlServerVersion >= SqlServerVersion.v2008 ? DataType.DateTime2 : DataType.DateTime,
+				element.Type.SystemType);
 
 			return base.LowerTemporalArithmetic(
 				new SqlTemporalArithmeticExpression(widened, element.Interval, element.IsSubtract, element.Type));
@@ -272,9 +274,12 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 		/// stores, and the optimizer would drop a cast it believes is a no-op. A <c>datetimeoffset</c> is not cast,
 		/// because <c>DATEADD</c> is exact on it and a cast would lose the offset.
 		/// </remarks>
-		ISqlExpression Widened(ISqlExpression value, DataType target)
+		ISqlExpression Widened(ISqlExpression value, DataType target, Type? valueType = null)
 		{
 			var type = QueryHelper.GetDbDataType(value, MappingSchema);
+
+			if (valueType != null)
+				type = type.WithSystemType(valueType);
 
 			if (type.DataType == DataType.DateTimeOffset || type.SystemType.ToUnderlying() != typeof(DateTime))
 				return value;

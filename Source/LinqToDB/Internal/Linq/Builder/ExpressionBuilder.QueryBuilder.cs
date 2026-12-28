@@ -811,6 +811,14 @@ namespace LinqToDB.Internal.Linq.Builder
 
 					var valueType = sqlType.SystemType;
 
+					// A value computed in the type a converter stores is read as what the converter returns.
+					if (columnDescriptor?.ValueConverter is { } valueConverter
+						&& valueConverter.FromProviderExpression.Parameters[0].Type.ToUnderlying() == valueType.ToUnderlying()
+						&& valueConverter.FromProviderExpression.Body.Type.ToUnderlying() != valueType.ToUnderlying())
+					{
+						valueType = valueConverter.FromProviderExpression.Body.Type;
+					}
+
 					var canBeNull = nullability.CanBeNull(placeholder.Sql) || placeholder.Type.IsNullableType;
 
 					if (canBeNull && valueType != placeholder.Type && !valueType.IsNullableOrReferenceType)

@@ -450,6 +450,19 @@ namespace Tests.Linq
 				.ToArray()
 				.ShouldBe([1]);
 
+			// The same with the sum on the right.
+			t
+				.Where(r => day + elapsed == r.Day + r.Elapsed)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+
+			t
+				.Where(r => day + ts == r.Day + ts)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+
 			db.InlineParameters = true;
 
 			t
@@ -666,6 +679,219 @@ namespace Tests.Linq
 				.Select(r => r.Zoned + ts)
 				.Single()
 				.ShouldBe(stored + ts);
+		}
+
+		sealed class DateTimeAsOffsetConverter() : ValueConverter<DateTime, DateTimeOffset>(
+			v => new DateTimeOffset(DateTime.SpecifyKind(v, DateTimeKind.Utc)),
+			v => v.UtcDateTime,
+			false);
+
+		[Table]
+		sealed class StampShiftRow
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			[Column(DataType = DataType.DateTimeOffset), ValueConverter(ConverterType = typeof(DateTimeAsOffsetConverter))]
+			public DateTime Stamp { get; set; }
+
+			[Column] public DateTime Start { get; set; }
+			[Column] public DateTime End   { get; set; }
+		}
+
+		// A date stored with an offset by a converter is shifted as it is stored, and the sum is read, compared and
+		// assigned through the converter, whatever time zone the machine and the session are in.
+		[Test]
+		public void ShiftOfDateTimeStoredAsOffset([IncludeDataSources(TestProvName.AllPostgreSQL, TestProvName.AllSqlServer2008Plus, TestProvName.AllDuckDB, TestProvName.AllOracle, TestProvName.AllSQLite)] string context)
+		{
+			var stamp = new DateTime(2026, 6, 1, 10, 0, 0);
+			var start = new DateTime(2026, 5, 4, 1, 0, 0);
+			var span  = new TimeSpan(5, 30, 0);
+			var bound = stamp + span;
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(new[]
+			{
+				new StampShiftRow { Id = 1, Stamp = stamp,            Start = start, End = start + span },
+				new StampShiftRow { Id = 2, Stamp = stamp.AddDays(3), Start = start, End = start + span },
+			});
+
+			// SQLite keeps a date with an offset as text, and shifts none, stored by a converter or not.
+			if (context.IsAnyOf(TestProvName.AllSQLite))
+			{
+				Assert.That(
+					() => t.Count(r => r.Stamp + (r.End - r.Start) == bound),
+					Throws.TypeOf<LinqToDBException>());
+
+				Assert.That(
+					() => t.Count(r => r.Stamp + span == bound),
+					Throws.TypeOf<LinqToDBException>());
+
+				// A projection reads the column through the converter and adds on the client.
+				t
+					.Where(r => r.Id == 1)
+					.Select(r => r.Stamp + (r.End - r.Start))
+					.Single()
+					.ShouldBe(bound);
+
+				t
+					.Where(r => r.Id == 1)
+					.Select(r => r.Stamp + span)
+					.Single()
+					.ShouldBe(bound);
+
+				t
+					.Where(r => r.Id == 1)
+					.Select(r => r.Stamp + (r.End - r.Start))
+					.Concat(t.Where(r => r.Id == 1).Select(r => r.Stamp + (r.End - r.Start)))
+					.ToList()
+					.ShouldBe([bound, bound]);
+
+				return;
+			}
+
+			t
+				.Count(r => r.Stamp + (r.End - r.Start) == bound)
+				.ShouldBe(1);
+
+			t
+				.OrderByDescending(r => r.Stamp + (r.End - r.Start))
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([2, 1]);
+
+			t
+				.Where(r => r.Id == 1)
+				.Select(r => r.Stamp + (r.End - r.Start))
+				.Single()
+				.ShouldBe(bound);
+
+			t
+				.Where(r => r.Id == 1)
+				.Select(r => Sql.AsSql(r.Stamp + (r.End - r.Start)))
+				.Single()
+				.ShouldBe(bound);
+
+			TimeSpan? none = null;
+
+			t
+				.Count(r => r.Stamp + none == null)
+				.ShouldBe(2);
+
+			t
+				.Where(r => r.Id == 1)
+				.Select(r => r.Stamp + span)
+				.Single()
+				.ShouldBe(bound);
+
+			t
+				.Where(r => r.Id == 1)
+				.Select(r => Sql.AsSql(r.Stamp + span))
+				.Single()
+				.ShouldBe(bound);
+
+			t
+				.Where(r => r.Stamp + span == bound)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+
+			t
+				.Where(r => r.Id == 1)
+				.Set(r => r.Stamp, r => r.Stamp + span)
+				.Update();
+
+			t
+				.Where(r => r.Id == 1)
+				.Select(r => r.Stamp)
+				.Single()
+				.ShouldBe(bound);
+		}
+
+		[Table]
+		sealed class CoarseOffsetShiftRow
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			[Column(DataType = DataType.DateTime), ValueConverter(ConverterType = typeof(OffsetAsUtcConverter))]
+			public DateTimeOffset Stamp { get; set; }
+
+			[Column(DataType = DataType.Date), ValueConverter(ConverterType = typeof(OffsetAsUtcConverter))]
+			public DateTimeOffset Day { get; set; }
+
+			// Access has no 64-bit integer and keeps a duration as money.
+			[Column(DataType = DataType.Int64)]
+			[Column(Configuration = ProviderName.Access, DataType = DataType.Money)]
+			[Duration(DurationUnit.Second)]
+			public TimeSpan Elapsed { get; set; }
+		}
+
+		// A date with an offset stored as a date in a column of a coarse type: the column is widened as a date is, and
+		// the sum is read and compared through the converter, on either side of the comparison.
+		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllDB2, TestProvName.AllSapHana, TestProvName.AllNativeAccess], ErrorMessage = ErrorHelper.Error_Interval_Shift)]
+		public void ShiftOfOffsetStoredInCoarseColumn([DataSources(false)] string context)
+		{
+			var stamp   = new DateTimeOffset(2026, 5, 4, 12, 10, 11, TimeSpan.Zero);
+			var day     = new DateTimeOffset(2026, 5, 4, 0, 0, 0, TimeSpan.Zero);
+			var elapsed = TimeSpan.FromSeconds(90);
+			var ts      = new TimeSpan(1, 2, 3, 4);
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(new[]
+			{
+				new CoarseOffsetShiftRow { Id = 1, Stamp = stamp,            Day = day,            Elapsed = elapsed },
+				new CoarseOffsetShiftRow { Id = 2, Stamp = stamp.AddDays(3), Day = day.AddDays(3), Elapsed = elapsed },
+			});
+
+			var dayBound = day + elapsed;
+
+			t
+				.Where(r => r.Day + r.Elapsed == dayBound)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+
+			t
+				.Where(r => dayBound == r.Day + r.Elapsed)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+
+			dayBound = day + ts;
+
+			t
+				.Where(r => r.Day + ts == dayBound)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+
+			t
+				.Where(r => dayBound == r.Day + ts)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+
+			var shifted = t
+				.Where(r => r.Id == 1)
+				.Select(r => new { Stamp = r.Stamp + ts, Day = r.Day + ts, ByColumn = r.Stamp + r.Elapsed })
+				.Single();
+
+			shifted.Stamp.ShouldBe(stamp + ts);
+			shifted.Stamp.Offset.ShouldBe(TimeSpan.Zero);
+			shifted.Day.ShouldBe(day + ts);
+			shifted.ByColumn.ShouldBe(stamp + elapsed);
+
+			// A column that holds whole seconds does not take the fraction off the sum.
+			if (context.IsAnyOf(TestProvName.AllOracle, TestProvName.AllPostgreSQL, TestProvName.AllSqlServer2008Plus, ProviderName.Ydb))
+			{
+				var fraction = TimeSpan.FromMilliseconds(250);
+
+				t
+					.Where(r => r.Id == 1)
+					.Select(r => r.Stamp + fraction)
+					.Single()
+					.ShouldBe(stamp + fraction);
+			}
 		}
 
 		[Test]

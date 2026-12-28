@@ -656,6 +656,15 @@ namespace LinqToDB.Internal.DataProvider.Translation
 					: null;
 			}
 
+			// A date stored by a converter as another type of date, which the provider does not shift, is left to the
+			// client the same way.
+			if (shiftedType != binaryExpression.Type && !CanShiftByInterval(translationContext, shiftedType))
+			{
+				return translationFlags.HasFlag(TranslationFlags.Sql)
+					? translationContext.CreateErrorExpression(binaryExpression, ErrorHelper.Error_Interval_Shift)
+					: null;
+			}
+
 			if (TranslateClientDifferenceShift(translationContext, binaryExpression, temporal, shiftedType, translationFlags, out var clientShift))
 				return clientShift;
 
@@ -772,7 +781,8 @@ namespace LinqToDB.Internal.DataProvider.Translation
 		/// <see cref="MakeDateDifference"/> leaves such a difference to .NET, which has it exactly, so it reaches the
 		/// shift as a bare <see cref="TimeSpan"/> parameter, as the other two do. That carries no unit, so the shift
 		/// would be left to the generic binary handling: a plain <c>+</c> between a date and a time, which SQL Server
-		/// refuses. The client's tick count is passed instead, the amount every lowering of a shift takes. A shift with
+		/// refuses. The client's tick count is passed instead, or the duration itself where
+		/// <see cref="ShiftsByNativeInterval"/> says the provider adds one. A shift with
 		/// no column in it at all is left to .NET whole. One the provider cannot lower is refused by name, which a
 		/// projection answers on the client; a difference is left untranslated there, as it was.
 		/// </remarks>

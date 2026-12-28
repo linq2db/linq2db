@@ -93,9 +93,10 @@ namespace LinqToDB.Internal.DataProvider.Firebird
 			var temporal     = element.Temporal;
 			var temporalType = Factory.GetDbDataType(temporal);
 
-			if (temporalType.SystemType.ToUnderlying() == typeof(DateTime))
+			// Asked of the shift, which has the type a converter stores.
+			if (element.Type.SystemType.ToUnderlying() == typeof(DateTime))
 			{
-				temporalType = new DbDataType(temporalType.SystemType, DataType.DateTime);
+				temporalType = new DbDataType(element.Type.SystemType, DataType.DateTime);
 				temporal     = Factory.Cast(temporal, temporalType, true);
 			}
 
