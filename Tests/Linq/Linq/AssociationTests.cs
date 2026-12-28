@@ -11,6 +11,7 @@ using LinqToDB;
 using LinqToDB.Async;
 using LinqToDB.Data;
 using LinqToDB.Internal.Common;
+using LinqToDB.Internal.Linq;
 using LinqToDB.Mapping;
 
 using NUnit.Framework;
@@ -1004,6 +1005,194 @@ namespace Tests.Linq
 			{
 				new NotNullChild { ParentID = 1 },
 			};
+		}
+
+		public enum PredicateMember
+		{
+			// the method captures a list
+			Captured,
+			// the lambda reads a captured number through an expression
+			Number,
+			// the method returns another lambda when there is no limit
+			OtherLambda,
+			// the method returns no lambda when there is no limit
+			NoLambda,
+			// a captured value chooses a branch of the lambda
+			Condition,
+			// a captured value can make the whole condition true
+			Operand,
+		}
+
+		[Table("Parent")]
+		sealed class ParentOfLimitedChildren
+		{
+			public static PredicateMember Member { get; set; }
+			public static int?            Limit  { get; set; }
+
+			[Column] public int ParentID { get; set; }
+
+			[Association(ThisKey = nameof(ParentID), OtherKey = nameof(Model.Child.ParentID), ExpressionPredicate = nameof(IsReadable))]
+			public List<Child> ReadableChildren { get; set; } = null!;
+
+			static Expression<Func<ParentOfLimitedChildren, Child, bool>>? IsReadable()
+			{
+				var limit = Limit;
+				var last  = (limit ?? 100) - 1;
+				var ids   = new List<int>(Enumerable.Range(1, last + 1));
+
+				return Member switch
+				{
+					PredicateMember.OtherLambda when limit == null => (p, c) => true,
+					PredicateMember.NoLambda    when limit == null => null,
+					PredicateMember.Condition                      => (p, c) => limit == null ? true : ids.Contains(c.ParentID),
+					PredicateMember.Operand                        => (p, c) => limit == null || ids.Contains(c.ParentID),
+					PredicateMember.Number                         => (p, c) => c.ParentID <= last + 1,
+					_                                              => (p, c) => ids.Contains(c.ParentID),
+				};
+			}
+		}
+
+		public enum PredicateUse
+		{
+			OneRoot,
+			TwoRoots,
+			Projection,
+			Compiled,
+		}
+
+		static readonly Func<IDataContext, IQueryable<int>> _compiledReadableChildren = CompiledQuery.Compile((IDataContext db) => db
+			.GetTable<ParentOfLimitedChildren>()
+			.SelectMany(p => p.ReadableChildren)
+			.Select(c => c.ChildID));
+
+		static int[] ReadableChildren(IDataContext db, PredicateUse use)
+		{
+			var parents = db.GetTable<ParentOfLimitedChildren>();
+
+			var oneRoot =
+				from p in parents
+				from c in p.ReadableChildren
+				select c.ChildID;
+
+			var twoRoots =
+				from p in parents
+				from o in parents
+				from c in p.ReadableChildren
+				where p.ParentID == o.ParentID && o.ReadableChildren.Any()
+				select c.ChildID;
+
+			var projection =
+				from p in parents
+				select p.ReadableChildren
+					.Select(c => c.ChildID)
+					.ToList();
+
+			return use switch
+			{
+				PredicateUse.OneRoot    => oneRoot.ToArray(),
+				PredicateUse.TwoRoots   => twoRoots.ToArray(),
+				PredicateUse.Projection => projection
+					.AsEnumerable()
+					.SelectMany(ids => ids)
+					.ToArray(),
+				_                       => _compiledReadableChildren(db)
+					.ToArray(),
+			};
+		}
+
+		// The member an association predicate comes from is asked for each execution, as the member of a query method is: a
+		// cached query keeps neither the value it captured nor the lambda it chose for another call.
+		// Query-cache behaviour, independent of the provider.
+		[Test, QueryCacheTest]
+		public void AssociationPredicateMemberFollowsState(
+			[IncludeDataSources(true, TestProvName.AllSQLite)] string          context,
+			[Values]                                           PredicateMember member,
+			[Values]                                           PredicateUse    use)
+		{
+			Query.ClearCaches();
+
+			using var db = GetDataContext(context);
+
+			ParentOfLimitedChildren.Member = member;
+
+			AssertRows(null);
+			AssertRows(2);
+
+			var misses = GetMissCount();
+
+			AssertRows(3);
+			AssertRows(null);
+			AssertRows(2);
+
+			GetMissCount()
+				.ShouldBe(misses, "a limit seen or not, the query for its predicate is built already");
+
+			void AssertRows(int? limit)
+			{
+				ParentOfLimitedChildren.Limit = limit;
+
+				var expected = Child
+					.Where(c => limit == null || c.ParentID <= limit)
+					.Select(c => c.ChildID);
+
+				ReadableChildren(db, use)
+					.ShouldBe(expected, ignoreOrder: true, $"limit {limit}");
+			}
+
+			static long GetMissCount() => Query<int>.CacheMissCount + Query<List<int>>.CacheMissCount;
+		}
+
+		[Table("Parent")]
+		sealed class ParentOfShiftedChildren
+		{
+			public static int Shift { get; set; }
+
+			[Column] public int ParentID { get; set; }
+
+			[ExpressionMethod(nameof(ShiftedIdImpl))]
+			public int ShiftedId => throw new ServerSideOnlyException(nameof(ShiftedId));
+
+			static Expression<Func<ParentOfShiftedChildren, int>> ShiftedIdImpl()
+			{
+				return Shift == 1
+					? p => p.ParentID + 1
+					: p => p.ParentID + 2;
+			}
+
+			[Association(ThisKey = nameof(ShiftedId), OtherKey = nameof(Model.Child.ParentID), ExpressionPredicate = nameof(IsFirst))]
+			public List<Child> FirstChildren { get; set; } = null!;
+
+			static Expression<Func<ParentOfShiftedChildren, Child, bool>> IsFirst => (p, c) => c.ChildID % 10 == 1;
+		}
+
+		// The predicate is not the only part of the association that can change: a key can be an expression method.
+		// Query-cache behaviour, independent of the provider.
+		[Test, QueryCacheTest]
+		public void AssociationKeyMethodFollowsState([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			Query.ClearCaches();
+
+			using var db = GetDataContext(context);
+
+			foreach (var shift in new[] { 1, 2, 1 })
+			{
+				ParentOfShiftedChildren.Shift = shift;
+
+				var query =
+					from p in db.GetTable<ParentOfShiftedChildren>()
+					from c in p.FirstChildren
+					select new { p.ParentID, c.ChildID };
+
+				var expected =
+					from p in Parent
+					from c in Child
+					where c.ParentID == p.ParentID + shift && c.ChildID % 10 == 1
+					select new { p.ParentID, c.ChildID };
+
+				query
+					.ToArray()
+					.ShouldBe(expected, ignoreOrder: true, $"shift {shift}");
+			}
 		}
 
 		[Test]

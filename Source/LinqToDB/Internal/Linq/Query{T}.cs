@@ -49,17 +49,17 @@ namespace LinqToDB.Internal.Linq
 		// The compiled query that built this query, through which the IQueryable a call of it returns resolves the query again.
 		internal ICompiledQuerySource<T>? CompiledSource;
 
-		// A query built for a compiled query is kept under a key that does not tell query interceptor instances apart. An
-		// interceptor without IInterceptorCacheKey may rewrite what the dynamic accessors return differently for each instance:
-		// they are re-evaluated for the executing context first, as the query cache does, and their results supply the
-		// parameter values. Otherwise the query is reused as it is. Either way the values it was built for are compared: the
-		// cache key holds only the [SqlQueryDependent] arguments, not an argument an extension builder reads or a value the
-		// query tree itself holds.
+		// A query built for a compiled query is kept under a key that does not tell apart what the dynamic accessors return: a
+		// query filter function or an association member may capture another value, or return another tree, for each context
+		// or call. They are re-evaluated for the executing context first, as the query cache does, and their results supply
+		// the parameter values. A query without them is reused as it is. Either way the values it was built for are compared:
+		// the cache key holds only the [SqlQueryDependent] arguments, not an argument an extension builder reads or a value
+		// the query tree itself holds.
 		internal bool TryReuse(IDataContext dataContext, object?[]? parameterValues, ref QueryCacheCompareInfo.DynamicAccessorResults dynamicAccessorResults, out IQueryExpressions expressions)
 		{
 			expressions = CompiledExpressions!;
 
-			if (CompareInfo?.DynamicAccessors == null || !dataContext.HasUntrustedQueryInterceptor())
+			if (CompareInfo?.DynamicAccessors == null)
 				return ValuesMatch(dataContext, expressions, parameterValues);
 
 			if (!Revalidate(dataContext, expressions.MainExpression, parameterValues, ref dynamicAccessorResults, out var matched))

@@ -2477,11 +2477,11 @@ namespace Tests.Data
 			counter.QueryFilterCalls.ShouldBe(1);
 		}
 
-		// A compiled query is reused as it is when the context's interceptor declares IInterceptorCacheKey: a query filter
-		// given as a function is not built again on every call.
+		// A query filter given as a function is asked once on every call of a compiled query, as it may return another filter for
+		// each, also when the context's interceptor declares IInterceptorCacheKey.
 		// Query-cache behaviour, independent of the provider.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6303"), QueryCacheTest]
-		public void QueryExpression_UnchangedFuncFilter_CompiledQueryReusedAsIs([IncludeDataSources(false, TestProvName.AllSQLite)] string context)
+		public void QueryExpression_UnchangedFuncFilter_AskedOncePerCompiledCall([IncludeDataSources(false, TestProvName.AllSQLite)] string context)
 		{
 			Query.ClearCaches();
 
@@ -2500,7 +2500,7 @@ namespace Tests.Data
 					.ShouldBe(ExpectedIds().Length, $"call {i}");
 			}
 
-			counter.QueryFilterCalls.ShouldBe(1);
+			counter.QueryFilterCalls.ShouldBe(3);
 		}
 
 		/// <summary>

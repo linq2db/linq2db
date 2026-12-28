@@ -7,9 +7,12 @@ using LinqToDB;
 using LinqToDB.Common;
 using LinqToDB.Data;
 using LinqToDB.Internal.Common;
+using LinqToDB.Internal.Linq;
 using LinqToDB.Mapping;
 
 using NUnit.Framework;
+
+using Shouldly;
 
 namespace Tests.Linq
 {
@@ -1651,6 +1654,56 @@ WHERE
 		{
 			[Column] public long    Id   { get; set; }
 			[Column] public string? Name { get; set; }
+		}
+
+		[Table("Parent")]
+		sealed class ParentOfReadableChildren
+		{
+			public static int Limit { get; set; }
+
+			[Column] public int ParentID { get; set; }
+
+			[Association(QueryExpressionMethod = nameof(ReadableChildrenImpl))]
+			public List<Model.Child> ReadableChildren { get; set; } = null!;
+
+			static Expression<Func<ParentOfReadableChildren, IDataContext, IQueryable<Model.Child>>> ReadableChildrenImpl()
+			{
+				var ids = new List<int>(Enumerable.Range(1, Limit));
+
+				return (p, db) => db
+					.GetTable<Model.Child>()
+					.Where(c => c.ParentID == p.ParentID && ids.Contains(c.ParentID));
+			}
+		}
+
+		// One association read from two roots of a query: both take the value its method captures for this execution, not
+		// the one it captured when the query was built.
+		// Query-cache behaviour, independent of the provider.
+		[Test, QueryCacheTest]
+		public void QueryExpressionMethodCapturedValueFromTwoRoots([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			Query.ClearCaches();
+
+			using var db = GetDataContext(context);
+
+			foreach (var limit in new[] { 2, 3, 2 })
+			{
+				ParentOfReadableChildren.Limit = limit;
+
+				var query =
+					from p in db.GetTable<ParentOfReadableChildren>()
+					from o in db.GetTable<ParentOfReadableChildren>()
+					where p.ParentID == o.ParentID
+						&& p.ReadableChildren.Any()
+						&& o.ReadableChildren.Any()
+					select p.ParentID;
+
+				query
+					.ToArray()
+					.OrderBy(id => id)
+					.ToArray()
+					.ShouldBe(Enumerable.Range(1, limit), $"limit {limit}");
+			}
 		}
 	}
 }

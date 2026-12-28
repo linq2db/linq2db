@@ -1247,6 +1247,429 @@ namespace Tests.Linq
 			}
 		}
 
+		public enum CapturedValue
+		{
+			Array,
+			List,
+			ListInCte,
+			Number,
+			Object,
+		}
+
+		public enum RepeatedReference
+		{
+			CountPredicate,
+			SelfJoin,
+			Union,
+			EagerLoad,
+		}
+
+		sealed class ReadableParents(int limit)
+		{
+			public int[] Ids { get; } = GetParentIds(limit);
+		}
+
+		static int[] GetParentIds(int limit)
+		{
+			return Enumerable
+				.Range(1, limit)
+				.ToArray();
+		}
+
+		// Reads the limit into a local first, as a filter that isolates tenants does: each call of the function gives the
+		// expression a new closure.
+		static IQueryable<Parent> LimitParents(IQueryable<Parent> parents, int limit, CapturedValue captured)
+		{
+			switch (captured)
+			{
+				case CapturedValue.Array:
+				{
+					var ids = GetParentIds(limit);
+					return parents.Where(p => ids.Contains(p.ParentID));
+				}
+
+				case CapturedValue.List:
+				{
+					var ids = new List<int>(GetParentIds(limit));
+					return parents.Where(p => ids.Contains(p.ParentID));
+				}
+
+				case CapturedValue.ListInCte:
+				{
+					var ids = new List<int>(GetParentIds(limit));
+
+					return parents
+						.Where(p => ids.Contains(p.ParentID))
+						.AsCte();
+				}
+
+				case CapturedValue.Number:
+				{
+					// a plain "<= last" is compared by its parameter name and value, an expression over it is not
+					var last = limit - 1;
+					return parents.Where(p => p.ParentID <= last + 1);
+				}
+
+				case CapturedValue.Object:
+				{
+					var readable = new ReadableParents(limit);
+					return parents.Where(p => readable.Ids.Contains(p.ParentID));
+				}
+
+				default:
+					throw new ArgumentOutOfRangeException(nameof(captured), captured, message: null);
+			}
+		}
+
+		static MappingSchema GetParentFilterSchema(Func<IQueryable<Parent>, IDataContext, IQueryable<Parent>> filter)
+		{
+			return new FluentMappingBuilder(new MappingSchema())
+				.Entity<Parent>()
+					.HasQueryFilter(filter)
+				.Build()
+				.MappingSchema;
+		}
+
+		// Queries that build the filtered table more than once. The rows differ for every two limits.
+		static int[] ReadParents(IQueryable<Parent> parents, RepeatedReference reference)
+		{
+			switch (reference)
+			{
+				case RepeatedReference.CountPredicate:
+					return [parents.Count(p => p.ParentID > 0)];
+
+				case RepeatedReference.SelfJoin:
+				{
+					var query = parents
+						.Where(p => parents.Any(o => o.ParentID > p.ParentID))
+						.Select(p => p.ParentID);
+
+					return query
+						.ToArray()
+						.OrderBy(id => id)
+						.ToArray();
+				}
+
+				case RepeatedReference.Union:
+				{
+					var last = parents
+						.Where(p => p.ParentID >= 3)
+						.Select(p => p.ParentID);
+
+					var query = parents
+						.Where(p => p.ParentID < 3)
+						.Select(p => p.ParentID)
+						.Union(last);
+
+					return query
+						.ToArray()
+						.OrderBy(id => id)
+						.ToArray();
+				}
+
+				case RepeatedReference.EagerLoad:
+				{
+					var query = parents
+						.Select(p => p.Children
+							.Select(c => c.ChildID)
+							.ToList());
+
+					return query
+						.ToArray()
+						.SelectMany(ids => ids)
+						.OrderBy(id => id)
+						.ToArray();
+				}
+
+				default:
+					throw new ArgumentOutOfRangeException(nameof(reference), reference, message: null);
+			}
+		}
+
+		int[] ExpectedParents(int limit, RepeatedReference reference)
+		{
+			var parents = Parent
+				.Where(p => p.ParentID <= limit)
+				.AsQueryable();
+
+			return ReadParents(parents, reference);
+		}
+
+		// A query that refers to a filtered table more than once: every reference takes the value the filter function
+		// captured for the executing context, not the one it captured when the query was built.
+		// Query-cache behaviour, independent of the provider.
+		[Test, QueryCacheTest]
+		public void FunctionFilterCapturedValue(
+			[IncludeDataSources(true, TestProvName.AllSQLite)] string            context,
+			[Values]                                           CapturedValue     captured,
+			[Values]                                           RepeatedReference reference)
+		{
+			Query.ClearCaches();
+
+			var limits = new Dictionary<IDataContext, int>();
+			var ms     = GetParentFilterSchema((q, dc) => LimitParents(q, limits[dc], captured));
+
+			using var db2 = GetDataContext(context, ms);
+			using var db3 = GetDataContext(context, ms);
+
+			limits.Add(db2, 2);
+			limits.Add(db3, 3);
+
+			AssertRows(db2, "limit 2");
+
+			var misses = GetMissCount();
+
+			AssertRows(db3, "limit 3");
+			AssertRows(db2, "limit 2 again");
+
+			GetMissCount()
+				.ShouldBe(misses, "the second context reuses the query");
+
+			void AssertRows(IDataContext db, string message)
+			{
+				ReadParents(db.GetTable<Parent>(), reference)
+					.ShouldBe(ExpectedParents(limits[db], reference), message);
+			}
+
+			static long GetMissCount() => Query<int>.CacheMissCount + Query<List<int>>.CacheMissCount;
+		}
+
+		static readonly Func<IDataContext, IQueryable<int>> _compiledParentIds = CompiledQuery.Compile((IDataContext db) => db
+			.GetTable<Parent>()
+			.Select(p => p.ParentID));
+
+		static readonly Func<IDataContext, IQueryable<int>> _compiledParentsBelowAnother = CompiledQuery.Compile((IDataContext db) => db
+			.GetTable<Parent>()
+			.Where(p => db.GetTable<Parent>().Any(o => o.ParentID > p.ParentID))
+			.Select(p => p.ParentID));
+
+		static readonly Func<IDataContext, int> _compiledParentCount = CompiledQuery.Compile((IDataContext db) => db
+			.GetTable<Parent>()
+			.Count());
+
+		// A compiled query, even with one reference to the filtered table, takes the value the filter function captures for
+		// the context of each call.
+		// Query-cache behaviour, independent of the provider.
+		[Test, QueryCacheTest]
+		public void FunctionFilterCapturedValueInCompiledQuery(
+			[IncludeDataSources(true, TestProvName.AllSQLite)] string        context,
+			[Values]                                           CapturedValue captured)
+		{
+			Query.ClearCaches();
+
+			var limits = new Dictionary<IDataContext, int>();
+			var ms     = GetParentFilterSchema((q, dc) => LimitParents(q, limits[dc], captured));
+
+			using var db2 = GetDataContext(context, ms);
+			using var db3 = GetDataContext(context, ms);
+
+			limits.Add(db2, 2);
+			limits.Add(db3, 3);
+
+			AssertRows(db2, "limit 2");
+			AssertRows(db3, "limit 3");
+			AssertRows(db2, "limit 2 again");
+
+			void AssertRows(IDataContext db, string message)
+			{
+				var limit = limits[db];
+
+				_compiledParentIds(db)
+					.ToArray()
+					.ShouldBe(Enumerable.Range(1, limit), ignoreOrder: true, message);
+
+				_compiledParentsBelowAnother(db)
+					.ToArray()
+					.ShouldBe(Enumerable.Range(1, limit - 1), ignoreOrder: true, message);
+
+				_compiledParentCount(db)
+					.ShouldBe(limit, message);
+			}
+		}
+
+		// The function chooses the condition in C#: a query compiled for a context without a limit is not reused for a
+		// context with one, and each finds its own query again.
+		// Query-cache behaviour, independent of the provider.
+		[Test, QueryCacheTest]
+		public void FunctionFilterConditionInCompiledQuery([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			Query.ClearCaches();
+
+			var limits = new Dictionary<IDataContext, int?>();
+			var ms     = GetParentFilterSchema((q, dc) => limits[dc] is { } limit
+				? LimitParents(q, limit, CapturedValue.List)
+				: q);
+
+			using var all = GetDataContext(context, ms);
+			using var db2 = GetDataContext(context, ms);
+
+			limits.Add(all, null);
+			limits.Add(db2, 2);
+
+			var allInfo = AssertRows(all, "no limit");
+			var db2Info = AssertRows(db2, "limit 2");
+
+			AssertRows(all, "no limit again")
+				.ShouldBeSameAs(allInfo);
+			AssertRows(db2, "limit 2 again")
+				.ShouldBeSameAs(db2Info);
+
+			object AssertRows(IDataContext db, string message)
+			{
+				var query    = _compiledParentIds(db);
+				var expected = Parent
+					.Where(p => limits[db] is not { } limit || p.ParentID <= limit)
+					.Select(p => p.ParentID);
+
+				query
+					.ToArray()
+					.ShouldBe(expected, ignoreOrder: true, message);
+
+				return query.GetCompiledQueryInfo();
+			}
+		}
+
+		// The IQueryable a compiled query returned, enumerated again after the value changed, follows it. The function runs
+		// once for each enumeration of a query that is built already.
+		// Query-cache behaviour, independent of the provider.
+		[Test, QueryCacheTest]
+		public void FunctionFilterCompiledQueryEnumeratedAgain([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			Query.ClearCaches();
+
+			var limit = 2;
+			var calls = 0;
+
+			var ms = GetParentFilterSchema((q, _) =>
+			{
+				calls++;
+				return LimitParents(q, limit, CapturedValue.List);
+			});
+
+			using var db = GetDataContext(context, ms);
+
+			AssertRows(_compiledParentIds(db), "built");
+
+			calls = 0;
+
+			var query = _compiledParentIds(db);
+
+			AssertRows(query, "another call");
+			calls.ShouldBe(1, "another call");
+
+			limit = 3;
+
+			AssertRows(query, "enumerated again");
+			calls.ShouldBe(2, "enumerated again");
+
+			void AssertRows(IQueryable<int> parents, string message)
+			{
+				parents
+					.ToArray()
+					.ShouldBe(Enumerable.Range(1, limit), ignoreOrder: true, message);
+			}
+		}
+
+		// The same for a statement that changes rows: its target and its subquery take the executing context's value.
+		// Query-cache behaviour, independent of the provider.
+		[Test, QueryCacheTest]
+		public void FunctionFilterCapturedValueInDelete([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
+		{
+			Query.ClearCaches();
+
+			var limit = 0;
+			var ms    = GetParentFilterSchema((q, _) => LimitParents(q, limit, CapturedValue.List));
+
+			using var db    = GetDataContext(context, ms);
+			using var table = db.CreateLocalTable("ParentsToDelete", Parent.Where(p => p.ParentID <= 4));
+
+			// every readable parent but the last one is deleted: 1, then 2 and 3
+			foreach (var readable in new[] { 2, 4 })
+			{
+				limit = readable;
+
+				table
+					.Where(p => table.Any(o => o.ParentID > p.ParentID))
+					.Delete();
+
+				var left = table
+					.IgnoreFilters()
+					.Select(p => p.ParentID)
+					.ToArray();
+
+				left
+					.OrderBy(id => id)
+					.ShouldBe(Enumerable.Range(readable, 5 - readable), $"limit {readable}");
+			}
+		}
+
+		// What the filter function reads changes while the query is built, after the first call: no execution mixes two
+		// limits, then or when the query is reused.
+		// Query-cache behaviour, independent of the provider.
+		[Test, QueryCacheTest]
+		public void FunctionFilterStateChangedDuringBuild(
+			[IncludeDataSources(true, TestProvName.AllSQLite)] string context,
+			[Values]                                           bool   otherShape)
+		{
+			Query.ClearCaches();
+
+			var limits = new Queue<int>();
+
+			var ms = GetParentFilterSchema((q, _) =>
+			{
+				var limit = limits.Count > 1 ? limits.Dequeue() : limits.Peek();
+				var ids   = new List<int>(GetParentIds(limit));
+
+				return otherShape && limit == 3
+					? q.Where(p => p.ParentID > 0 && ids.Contains(p.ParentID))
+					: q.Where(p => ids.Contains(p.ParentID));
+			});
+
+			using var db = GetDataContext(context, ms);
+
+			AssertRows("changed after the first call", 2, 3);
+			AssertRows("limit 2",                      2);
+			AssertRows("limit 3",                      3);
+			AssertRows("limit 2 again",                2);
+
+			void AssertRows(string message, params int[] states)
+			{
+				limits.Clear();
+
+				foreach (var state in states)
+					limits.Enqueue(state);
+
+				ReadParents(db.GetTable<Parent>(), RepeatedReference.Union)
+					.ShouldBe(ExpectedParents(states[0], RepeatedReference.Union), message);
+			}
+		}
+
+		// The function may load what it captures: it runs once for a query, however many references the query has.
+		// Query-cache behaviour, independent of the provider.
+		[Test, QueryCacheTest]
+		public void FunctionFilterCalledOncePerExecution(
+			[IncludeDataSources(true, TestProvName.AllSQLite)] string            context,
+			[Values]                                           RepeatedReference reference)
+		{
+			Query.ClearCaches();
+
+			var calls = 0;
+
+			var ms = GetParentFilterSchema((q, _) =>
+			{
+				calls++;
+				return LimitParents(q, 2, CapturedValue.List);
+			});
+
+			using var db = GetDataContext(context, ms);
+
+			ReadParents(db.GetTable<Parent>(), reference);
+			calls.ShouldBe(1, "built");
+
+			ReadParents(db.GetTable<Parent>(), reference);
+			calls.ShouldBe(2, "reused");
+		}
+
 #if !NETFRAMEWORK
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5069")]
 		public void AssociationAsInterfaceMethod([IncludeDataSources(true, TestProvName.AllSQLite)] string context)
