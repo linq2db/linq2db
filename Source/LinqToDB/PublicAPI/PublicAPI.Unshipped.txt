@@ -128,6 +128,15 @@ LinqToDB.Internal.DataProvider.PostgreSQL.PostgreSQLMappingSchema.PostgreSQL11Ma
 LinqToDB.Internal.DataProvider.PostgreSQL.PostgreSQLMappingSchema.PostgreSQL11MappingSchema.PostgreSQL11MappingSchema() -> void
 LinqToDB.Internal.DataProvider.PostgreSQL.PostgreSQLMappingSchema.PostgreSQL12MappingSchema
 LinqToDB.Internal.DataProvider.PostgreSQL.PostgreSQLMappingSchema.PostgreSQL12MappingSchema.PostgreSQL12MappingSchema() -> void
+const LinqToDB.DataProvider.Oracle.OracleHints.ForUpdate = "FOR UPDATE" -> string!
+const LinqToDB.DataProvider.Oracle.OracleHints.NoWait = "NOWAIT" -> string!
+const LinqToDB.DataProvider.Oracle.OracleHints.SkipLocked = "SKIP LOCKED" -> string!
+static LinqToDB.DataProvider.Oracle.OracleHints.Wait(int seconds) -> string!
+override LinqToDB.Internal.DataProvider.Oracle.OracleSqlBuilderBase.BuildSubQueryExtensions(LinqToDB.Internal.SqlQuery.SqlStatement! statement) -> void
+static LinqToDB.DataProvider.Oracle.OracleHints.ForUpdateHint<TSource>(this LinqToDB.DataProvider.Oracle.IOracleSpecificQueryable<TSource>! source, params System.Linq.Expressions.Expression<System.Func<TSource, object?>!>![]! columns) -> LinqToDB.DataProvider.Oracle.IOracleSpecificQueryable<TSource>!
+static LinqToDB.DataProvider.Oracle.OracleHints.ForUpdateNoWaitHint<TSource>(this LinqToDB.DataProvider.Oracle.IOracleSpecificQueryable<TSource>! source, params System.Linq.Expressions.Expression<System.Func<TSource, object?>!>![]! columns) -> LinqToDB.DataProvider.Oracle.IOracleSpecificQueryable<TSource>!
+static LinqToDB.DataProvider.Oracle.OracleHints.ForUpdateSkipLockedHint<TSource>(this LinqToDB.DataProvider.Oracle.IOracleSpecificQueryable<TSource>! source, params System.Linq.Expressions.Expression<System.Func<TSource, object?>!>![]! columns) -> LinqToDB.DataProvider.Oracle.IOracleSpecificQueryable<TSource>!
+static LinqToDB.DataProvider.Oracle.OracleHints.ForUpdateWaitHint<TSource>(this LinqToDB.DataProvider.Oracle.IOracleSpecificQueryable<TSource>! source, int seconds, params System.Linq.Expressions.Expression<System.Func<TSource, object?>!>![]! columns) -> LinqToDB.DataProvider.Oracle.IOracleSpecificQueryable<TSource>!
 LinqToDB.Linq.Translation.ITranslationContext.UsingComparisonDescriptor(System.Linq.Expressions.Expression! left, System.Linq.Expressions.Expression! right) -> System.IDisposable!
 override LinqToDB.Internal.DataProvider.SapHana.SapHanaSqlOptimizer.FinalizeStatement(LinqToDB.Internal.SqlQuery.SqlStatement! statement, LinqToDB.Internal.SqlQuery.EvaluationContext! context, LinqToDB.DataOptions! dataOptions, LinqToDB.Mapping.MappingSchema! mappingSchema) -> LinqToDB.Internal.SqlQuery.SqlStatement!
 override LinqToDB.Internal.DataProvider.SQLite.SQLiteSqlExpressionConvertVisitor.VisitBetweenPredicate(LinqToDB.Internal.SqlQuery.SqlPredicate.Between! predicate) -> LinqToDB.Internal.SqlQuery.IQueryElement!
@@ -296,6 +305,17 @@ static LinqToDB.DataOptionsExtensions.WithEagerLoadingIsolationLevel(this LinqTo
 static LinqToDB.DataOptionsExtensions.WithEagerLoadingTransaction(this LinqToDB.LinqOptions! options, bool useEagerLoadingTransaction) -> LinqToDB.LinqOptions!
 const LinqToDB.Internal.Common.ErrorHelper.Error_DistinctByOrderingInCte = "DistinctBy cannot use an ordering inside a CTE body; order after AsCte() instead." -> string!
 static readonly LinqToDB.Internal.Reflection.Methods.System.Convert_ObjectToString -> System.Reflection.MethodInfo!
+const LinqToDB.Internal.Common.ErrorHelper.Oracle.Error_ForUpdateNestedQuery = "Oracle FOR UPDATE is only supported on the outermost SELECT, not in nested queries, CTE bodies or set operations." -> string!
+const LinqToDB.Internal.Common.ErrorHelper.Oracle.Error_ForUpdateUnsupportedHint = "Oracle only supports FOR UPDATE subquery hints." -> string!
+const LinqToDB.Internal.Common.ErrorHelper.Oracle.Error_ForUpdateHintParameters = "Oracle subquery hints cannot take hint parameters: pass the FOR UPDATE clause to SubQueryHint(string) or use an OracleHints.ForUpdate*Hint method." -> string!
+const LinqToDB.Internal.Common.ErrorHelper.Oracle.Error_ForUpdateMultipleClauses = "Oracle SELECT supports only one FOR UPDATE clause." -> string!
+const LinqToDB.Internal.Common.ErrorHelper.Oracle.Error_ForUpdateAggregation = "Oracle FOR UPDATE cannot be used with DISTINCT, grouping or aggregate queries." -> string!
+const LinqToDB.Internal.Common.ErrorHelper.Oracle.Error_ForUpdateSkipLockedLimit = "Oracle FOR UPDATE SKIP LOCKED cannot be combined with row limiting (Take, First or Single): Oracle limits candidates before skipping locked rows." -> string!
+const LinqToDB.Internal.Common.ErrorHelper.Oracle.Error_ForUpdateLimit = "Oracle FOR UPDATE cannot be combined with Skip or ordered row limiting." -> string!
+const LinqToDB.Internal.Common.ErrorHelper.Oracle.Error_ForUpdateWindowLimit = "Oracle FOR UPDATE cannot be combined with row limiting in a query with window functions: ROWNUM limits the rows before they are computed." -> string!
+const LinqToDB.Internal.Common.ErrorHelper.Oracle.Error_ForUpdateColumns = "Oracle FOR UPDATE OF requires mapped column selectors." -> string!
+const LinqToDB.Internal.Common.ErrorHelper.Oracle.Error_ForUpdateDml = "Oracle UPDATE and DELETE support only a plain FOR UPDATE that locks the target table alone: either the query joins no other table, or OF names only target columns. For other locks or INSERT, lock the rows with a separate SELECT in the same transaction." -> string!
+override LinqToDB.Internal.DataProvider.Oracle.Oracle11SqlOptimizer.Finalize(LinqToDB.Mapping.MappingSchema! mappingSchema, LinqToDB.Internal.SqlQuery.SqlStatement! statement, LinqToDB.DataOptions! dataOptions) -> LinqToDB.Internal.SqlQuery.SqlStatement!
 const LinqToDB.Internal.Common.ErrorHelper.Error_EnumerableSource_NullRecord = "An enumerable source cannot hold null records." -> string!
 *REMOVED*const LinqToDB.Internal.Common.ErrorHelper.Error_WindowFunction_FrameRangeGroupsNullsEmulation = "A RANGE or GROUPS frame with a value offset requires a single ORDER BY key, but the requested NULLS ordering is emulated with an extra sort key on this provider. Use a non-nullable ORDER BY key, drop the explicit NULLS position, or use a ROWS frame." -> string!
 *REMOVED*const LinqToDB.Internal.Common.ErrorHelper.Error_WindowFunction_FrameRangeGroupsOrderBy = "A RANGE or GROUPS frame with a value offset requires exactly one ORDER BY expression." -> string!
