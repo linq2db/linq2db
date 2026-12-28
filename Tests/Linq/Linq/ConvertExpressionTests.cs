@@ -239,7 +239,8 @@ namespace Tests.Linq
 		}
 
 		[Test]
-		public void LetTest2([DataSources(ProviderName.SqlCe, TestProvName.AllInformix, TestProvName.AllSybase, TestProvName.AllSapHana)] string context)
+		[ThrowsCannotBeConverted(TestProvName.AllSybase)]
+		public void LetTest2([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 			AreEqual(
