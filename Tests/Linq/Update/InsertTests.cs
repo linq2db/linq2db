@@ -2734,6 +2734,8 @@ namespace Tests.xUpdate
 
 		static Expression<Func<string?, string?>> DecorateNotNullExpression() => value => value == null ? null : value + "!";
 
+		[ActiveIssue(6645, Configuration = TestProvName.AllInformix, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}\"a!\"{1}but was",
+			Details = "The concatenation is stored padded with blanks")]
 		// Access, ClickHouse, SqlServer 2005 and Sybase refuse a sub-query as an inserted value (see InsertSubqueryValueWithNullThenNonNullParameter).
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6727")]
 		public async Task InsertConditionalRepeatingSubquery_ExpressionMethod([DataSources(false, TestProvName.AllNativeAccess, TestProvName.AllClickHouse, TestProvName.AllSqlServer2005, TestProvName.AllSybase)] string context)

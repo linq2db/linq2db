@@ -935,7 +935,7 @@ namespace Tests.Linq
 					.ShouldBe([inline ? 1 : 2]);
 
 				db.Person
-					.Where(p => p.ID == (db.InlineParameters ? first : second).Count(q => q.ID < 2) + 1)
+					.Where(p => p.ID == (db.InlineParameters ? first : second).Count(q => q.ID == 1) + 1)
 					.Select(p => p.ID)
 					.ToArray()
 					.ShouldBe([inline ? 2 : 1]);
@@ -1148,8 +1148,9 @@ namespace Tests.Linq
 		}
 
 		// Captured queries are client values, so the filter reads the chosen one on each run.
+		// One provider: the query is chosen before any SQL is built.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6727")]
-		public void ConditionalSequenceOverContextMember_QueryFilterCapturedQueries([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		public void ConditionalSequenceOverContextMember_QueryFilterCapturedQueries([IncludeDataSources(ProviderName.SQLiteMS)] string context)
 		{
 			BranchConnection captured = null!;
 			IQueryable<int>  first    = null!;
