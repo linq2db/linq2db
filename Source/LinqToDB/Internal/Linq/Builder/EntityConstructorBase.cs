@@ -679,6 +679,30 @@ namespace LinqToDB.Internal.Linq.Builder
 			return me.Expression;
 		}
 
+		/// <summary>
+		/// Columns that <paramref name="source"/> reads as well are taken from there: the table they come from doesn't
+		/// know what was done to them since, such as the marker of an updated table's old or new values.
+		/// </summary>
+		static SqlGenericConstructorExpression ReuseColumns(SqlGenericConstructorExpression target, SqlGenericConstructorExpression source)
+		{
+			var assignments = target.Assignments
+				.Select(a =>
+				{
+					// a member the target type overrides or hides can have a type or a column of its own
+					var known = source.Assignments
+						.FirstOrDefault(s => s.MemberInfo.DeclaringType == a.MemberInfo.DeclaringType && string.Equals(s.MemberInfo.Name, a.MemberInfo.Name, StringComparison.Ordinal))
+						?.Expression;
+
+					if (a.Expression is SqlGenericConstructorExpression nestedTarget && known is SqlGenericConstructorExpression nestedSource)
+						return a.WithExpression(ReuseColumns(nestedTarget, nestedSource));
+
+					return known?.Find(static e => e is SqlPlaceholderExpression) != null ? a.WithExpression(known) : a;
+				})
+				.ToList();
+
+			return target.ReplaceAssignments(assignments.AsReadOnly());
+		}
+
 		static MethodInfo _throwErrorMethodInf = MemberHelper.MethodOfGeneric(() => ThrowError<int>(null, typeof(object)));
 
 		static T ThrowError<T>(object? code, Type onType)
@@ -732,6 +756,8 @@ namespace LinqToDB.Internal.Linq.Builder
 						if (defaultDescriptor.Type != constructorExpression.Type)
 						{
 							var subConstructor = BuildFullEntityExpressionInternal(rootReference, defaultDescriptor.Type, flags, FullEntityPurpose.Default);
+							if (!perSubtypeConstructor)
+								subConstructor = ReuseColumns(subConstructor, constructorExpression);
 							defaultExpression = ConstructFullEntity(subConstructor, flags, false);
 							defaultExpression = Expression.Convert(defaultExpression, constructorExpression.Type);
 						}

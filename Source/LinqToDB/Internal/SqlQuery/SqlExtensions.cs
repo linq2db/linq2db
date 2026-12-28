@@ -75,6 +75,7 @@ namespace LinqToDB.Internal.SqlQuery
 					SqlInsertStatement insert => insert.Output,
 					SqlUpdateStatement update => update.Output,
 					SqlDeleteStatement delete => delete.Output,
+					SqlMergeStatement merge => merge.Output,
 					_ => null,
 				};
 		}
