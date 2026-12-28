@@ -38,8 +38,9 @@ namespace LinqToDB.Internal.SqlProvider
 		/// <summary>
 		/// Whether the provider's SQL builder takes a missing precision or scale of a cast to decimal over a parameter from the value
 		/// bound to it. If so, a set operation casts a decimal parameter to the decimal type of the other side without its precision,
-		/// so the builder takes the precision the value needs and keeps the scale of the other side: the precision of the other side
-		/// may not hold the value. The body of a recursive CTE keeps the type of the other side, as its parts must have the same types.
+		/// so the builder starts from the scale of the other side and takes the precision the value needs: the precision of the
+		/// other side may not hold the value. The body of a recursive CTE keeps the type of the other side, as its parts must have
+		/// the same types.
 		/// </summary>
 		private protected virtual bool SizesDecimalParameterCastFromValue => false;
 
@@ -602,8 +603,9 @@ namespace LinqToDB.Internal.SqlProvider
 					if (suggested == null)
 						suggested = parameter.Type;
 
-					// the scale of the other side is kept and the builder adds the integer digits of the value (none for a NULL), so
-					// the result keeps the type of the other side unless the value needs more digits; a type other than decimal is kept
+					// the builder starts from the scale of the other side and adds the integer digits of the value (none for a NULL),
+					// so the result keeps the type of the other side unless the value needs more digits; SQL Server and Sybase also
+					// keep the places of a value that has more; a type other than decimal is kept
 					if (sizeDecimalParameters
 						&& parameter.Type.SystemType.UnwrapNullableType() == typeof(decimal)
 						&& BasicSqlBuilder.IsDecimalCastType(suggested.Value))

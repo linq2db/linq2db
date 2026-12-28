@@ -669,7 +669,7 @@ namespace LinqToDB.Internal.DataProvider.Firebird
 			else
 			{
 				if (value is SqlValue { Value: decimal val })
-					dataType = LimitDecimalPrecision(CorrectDecimalFacets(dataType, val));
+					dataType = LimitDecimalPrecision(CorrectDecimalFacets(dataType, val), MaxDecimalPrecision);
 				// a decimal cast keeps the precision and scale it states and takes only a missing one from the value, so the value
 				// is read only then
 				else if (value is SqlParameter param
@@ -678,41 +678,29 @@ namespace LinqToDB.Internal.DataProvider.Firebird
 				{
 					var providerValue = GetRenderValue(param).ProviderValue;
 
-					// the default FirebirdSqlExpressionConvertVisitor gives a cast to decimal over another expression
+					// the default FirebirdSqlExpressionConvertVisitor gives a cast to decimal over another expression; the result of a
+					// set operation takes the largest scale of its sides within the 18 digits, so a stated scale is kept and not
+					// widened: a wider one may not leave room for the integer digits of the other side
 					if (providerValue is not decimal && dataType is { DataType: DataType.Decimal, Precision: null, Scale: null })
 						dataType = dataType.WithPrecisionScale(18, 10);
 					else
-						dataType = LimitDecimalPrecision(SizeDecimalFacetsToValue(dataType, providerValue));
+						dataType = SizeDecimalFacetsToValue(dataType, providerValue, MaxDecimalPrecision, widenStatedScale: false);
 				}
 
 				base.BuildTypedExpression(dataType, value);
 			}
 		}
 
-		/// <summary>
-		/// A type sized from a value can have more digits than the 18 that <see cref="BuildDataTypeFromDataType"/> writes (it writes
-		/// a larger precision as 10, which can leave the scale above the precision). Such a type gets 18 digits that keep the integer
-		/// digits of the value, and as many places as are left.
-		/// </summary>
-		static DbDataType LimitDecimalPrecision(DbDataType dataType)
-		{
-			const int maxPrecision = 18;
-
-			if (dataType.Precision is not int precision || precision <= maxPrecision)
-				return dataType;
-
-			var scale         = dataType.Scale ?? 0;
-			var integerDigits = precision - scale;
-
-			return dataType.WithPrecisionScale(maxPrecision, Math.Max(0, Math.Min(scale, maxPrecision - integerDigits)));
-		}
+		// the most digits of a type sized from a value: BuildDataTypeFromDataType writes a larger precision as 10, which can leave the
+		// scale above the precision
+		const int MaxDecimalPrecision = 18;
 
 		// a client collection with parameters casts each of them to the type of its member, whose default Decimal(18, 10) may not
 		// hold the value, so a decimal one is sized from the value
 		private protected override DbDataType GetSqlValuesTableValueType(DbDataType columnType, ISqlExpression value)
 		{
 			if (value is SqlParameter param && IsDecimalCastType(columnType) && GetRenderValue(param).ProviderValue is decimal decValue)
-				return LimitDecimalPrecision(CorrectDecimalFacets(columnType, decValue));
+				return LimitDecimalPrecision(CorrectDecimalFacets(columnType, decValue), MaxDecimalPrecision);
 
 			return columnType;
 		}

@@ -421,13 +421,13 @@ namespace LinqToDB.Internal.DataProvider.Sybase
 		{
 			if (value is SqlValue { Value: decimal val })
 				dataType = CorrectDecimalFacets(dataType, val);
-			// a decimal cast keeps the precision and scale it states and takes only a missing one from the value, so the value
-			// is read only then
+			// a decimal cast keeps the precision it states and takes only a missing facet from the value, so the value is read
+			// only then; a scale stated without a precision is the smallest one, as in the result of a set operation
 			else if (value is SqlParameter param
 				&& IsDecimalCastType(dataType)
 				&& (dataType.Precision == null || dataType.Scale == null))
 			{
-				dataType = SizeDecimalFacetsToValue(dataType, GetRenderValue(param).ProviderValue);
+				dataType = SizeDecimalFacetsToValue(dataType, GetRenderValue(param).ProviderValue, maxPrecision: 38, widenStatedScale: true);
 			}
 
 			base.BuildTypedExpression(dataType, value);

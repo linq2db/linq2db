@@ -4703,19 +4703,45 @@ namespace LinqToDB.Internal.SqlProvider
 
 		/// <summary>
 		/// Fills in the precision or scale that a cast to decimal over a parameter leaves unset from <paramref name="providerValue"/>,
-		/// the value bound to the parameter (see <see cref="CorrectDecimalFacets"/>). A <see langword="null"/> has no integer digits:
-		/// a cast that states only the scale gets the smallest precision for it, so that it does not widen the type of a set
-		/// operation it is a side of. Any other value leaves <paramref name="dataType"/> as it is.
+		/// the value bound to the parameter (see <see cref="CorrectDecimalFacets"/>), within <paramref name="maxPrecision"/> digits
+		/// (see <see cref="LimitDecimalPrecision"/>). With <paramref name="widenStatedScale"/>, a scale stated without a precision is
+		/// the smallest scale: a value with more places keeps them, as a set operation gives its result the largest scale of its
+		/// sides. A <see langword="null"/> has no digits, so a cast that states only the scale gets the smallest precision for it and
+		/// does not widen the type of a set operation it is a side of; any other value that is not a decimal gets the most digits.
 		/// </summary>
-		private protected static DbDataType SizeDecimalFacetsToValue(DbDataType dataType, object? providerValue)
+		private protected static DbDataType SizeDecimalFacetsToValue(DbDataType dataType, object? providerValue, int maxPrecision, bool widenStatedScale)
 		{
 			if (providerValue is decimal decValue)
-				return CorrectDecimalFacets(dataType, decValue, updateNullsOnly: true);
+			{
+				if (widenStatedScale && dataType is { Precision: null, Scale: int statedScale })
+				{
+					var (_, valueScale) = DecimalHelper.GetFacets(decValue);
 
-			if (providerValue == null && dataType is { Precision: null, Scale: int scale })
-				return dataType.WithPrecision(Math.Max(scale, 1));
+					dataType = dataType.WithScale(Math.Max(statedScale, valueScale));
+				}
+
+				return LimitDecimalPrecision(CorrectDecimalFacets(dataType, decValue, updateNullsOnly: true), maxPrecision);
+			}
+
+			if (dataType is { Precision: null, Scale: int scale })
+				return dataType.WithPrecision(providerValue is null or DBNull ? Math.Max(scale, 1) : maxPrecision);
 
 			return dataType;
+		}
+
+		/// <summary>
+		/// Limits a decimal type sized from a value to <paramref name="maxPrecision"/> digits, the most the provider holds. The
+		/// integer digits come first: the scale keeps as many places as are left.
+		/// </summary>
+		private protected static DbDataType LimitDecimalPrecision(DbDataType dataType, int maxPrecision)
+		{
+			if (dataType.Precision is not int precision || precision <= maxPrecision)
+				return dataType;
+
+			var scale         = dataType.Scale ?? 0;
+			var integerDigits = precision - scale;
+
+			return dataType.WithPrecisionScale(maxPrecision, Math.Max(0, Math.Min(scale, maxPrecision - integerDigits)));
 		}
 
 		/// <summary>
