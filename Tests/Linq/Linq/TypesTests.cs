@@ -1771,6 +1771,30 @@ namespace Tests.Linq
 			}
 		}
 
+		// A fractional literal is not an integer, so nothing is widened beside it, while Access types it as a decimal of the
+		// scale it is written with, and a division keeps that scale.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void DivisionOfFractionalLiteralByIntegerKeepsFraction([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(LargeOperandTable.Data);
+
+			var result = tb
+				.Where(x => x.Id == 1)
+				.Select(x => new
+				{
+					Single = 0.5f / x.Value,
+					Double = 0.5 / x.Value,
+				})
+				.Single();
+
+			using (Assert.EnterMultipleScope())
+			{
+				result.Single.ShouldBe(0.5f / 3, 1e-3f);
+				result.Double.ShouldBe(0.5 / 3, 1e-3);
+			}
+		}
+
 		// A condition whose operands are all whole literals is an integer for the database (1.0 is written as 1), so the
 		// widening of the integer beside it is kept.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
@@ -1811,32 +1835,37 @@ namespace Tests.Linq
 			}
 		}
 
-		// As DivisionOfConditionOfWholeLiteralsByIntegerKeepsFraction, through a column of a subquery and of a CTE: the column
-		// is the integer the database computes for the condition.
+		// As DivisionOfConditionOfWholeLiteralsByIntegerKeepsFraction, through a column of a subquery: the column is the
+		// integer the database computes for the condition.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
 		public void DivisionOfColumnOverConditionOfWholeLiteralsByIntegerKeepsFraction([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
 			using var tb = db.CreateLocalTable(LargeOperandTable.Data);
 
-			var subquery = tb.Select(x => new { x.Id, D = x.Id == 1 ? 1.0 : 2.0, x.Value });
+			tb
+				.Select(x => new { x.Id, D = x.Id == 1 ? 1.0 : 2.0, x.Value })
+				.Distinct()
+				.Where(y => y.Id == 1)
+				.Select(y => y.D / y.Value)
+				.Single()
+				.ShouldBe(1.0 / 3, 1e-3);
+		}
 
-			using (Assert.EnterMultipleScope())
-			{
-				subquery
-					.Distinct()
-					.Where(y => y.Id == 1)
-					.Select(y => y.D / y.Value)
-					.Single()
-					.ShouldBe(1.0 / 3, 1e-3);
+		// As DivisionOfColumnOverConditionOfWholeLiteralsByIntegerKeepsFraction, through a column of a CTE.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6505")]
+		public void DivisionOfCteColumnOverConditionOfWholeLiteralsByIntegerKeepsFraction([CteContextSource] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(LargeOperandTable.Data);
 
-				subquery
-					.AsCte()
-					.Where(y => y.Id == 1)
-					.Select(y => y.D / y.Value)
-					.Single()
-					.ShouldBe(1.0 / 3, 1e-3);
-			}
+			tb
+				.Select(x => new { x.Id, D = x.Id == 1 ? 1.0 : 2.0, x.Value })
+				.AsCte()
+				.Where(y => y.Id == 1)
+				.Select(y => y.D / y.Value)
+				.Single()
+				.ShouldBe(1.0 / 3, 1e-3);
 		}
 
 		// A whole literal beside a floating operand does not make a coalesce or a condition an integer: the database types it

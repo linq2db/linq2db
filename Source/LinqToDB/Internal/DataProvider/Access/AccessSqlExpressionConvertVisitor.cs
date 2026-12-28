@@ -540,8 +540,45 @@ namespace LinqToDB.Internal.DataProvider.Access
 				// C# XOR only: a power reaches here as ^ too, at Precedence.Unary + 1 (MathMemberTranslator.Power).
 				// BXOR binds looser than BOR in Access, so it sits below it.
 				SqlBinaryExpression(var type, var ex1, "^", var ex2) { Precedence: Precedence.Bitwise } => new SqlBinaryExpression(type, ex1, "BXOR", ex2, Precedence.Bitwise - 2),
+				SqlBinaryExpression(var type, var ex1, "/", var ex2) when IsDecimalLiteralBesideInteger(ex1, ex2) || IsDecimalLiteralBesideInteger(ex2, ex1)
+					=> new SqlBinaryExpression(type, ToFloatingLiteral(ex1), "/", ToFloatingLiteral(ex2), element.Precedence),
 				_ => base.ConvertSqlBinaryExpression(element),
 			};
+		}
+
+		// Access types a numeric literal by its value: a whole one in the Long range is a Long, any other a Decimal of the
+		// scale it is written with, and a division keeps the scale of a Decimal (10000000000000000 / 200000001 is 49999999,
+		// 1.5 / 200000001 is 0.0). The cast that widens the integer beside such a floating literal is not written here, so
+		// the literal itself is converted to the floating type it stands for. Beside any other operand it is left as it is: a
+		// floating one makes the division floating, and the result of a decimal or currency one is read in that type.
+		static bool IsDecimalLiteralBesideInteger(ISqlExpression literal, ISqlExpression other)
+		{
+			return IsDecimalLiteral(literal) && other.SystemType?.UnwrapNullableType() is { IsEnum: false, IsIntegerType: true };
+		}
+
+		static bool IsDecimalLiteral(ISqlExpression expression)
+		{
+			return expression switch
+			{
+				SqlValue { Value: double d } => !IsLongValue(d),
+				SqlValue { Value: float f }  => !IsLongValue(f),
+				_                            => false,
+			};
+
+			static bool IsLongValue(double value)
+			{
+				return value is >= int.MinValue and <= int.MaxValue && Math.Truncate(value) == value;
+			}
+		}
+
+		ISqlExpression ToFloatingLiteral(ISqlExpression expression)
+		{
+			if (!IsDecimalLiteral(expression))
+				return expression;
+
+			var type = QueryHelper.GetDbDataType(expression, MappingSchema);
+
+			return new SqlFunction(type, type.SystemType == typeof(float) ? "CSng" : "CDbl", parametersNullability: ParametersNullabilityType.NotNullable, canBeNull: false, expression);
 		}
 
 		bool _isDistinctOrderBy;
