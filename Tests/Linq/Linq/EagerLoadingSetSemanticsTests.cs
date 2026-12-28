@@ -1273,7 +1273,9 @@ namespace Tests.Linq
 
 			rows.ShouldNotBeEmpty();
 
-			rows.Count(r => r.L != r.V.Length).ShouldBe(0);
+			rows
+				.Count(r => r.L != r.V.Length)
+				.ShouldBe(0);
 		}
 
 		// KeyedQuery reads the keys with the parent rows and passes them to the detail query: a key that is a member of a
