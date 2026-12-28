@@ -44,6 +44,12 @@ namespace LinqToDB.Internal.SqlProvider
 		// DeferPredicateReduce as it was before Visit reset it for the element being visited; read by VisitReplacement.
 		bool _enclosingDeferPredicateReduce;
 
+		// Set for the direct children of a WHERE, a HAVING or a join: a SqlSearchCondition among them selects the rows.
+		bool _isFilterChild;
+
+		// Predicates kept beside their opposite by IsUnknownLost. An AND of both is UNKNOWN or FALSE for every row.
+		Dictionary<ISqlPredicate, ISqlPredicate>? _keptOpposites;
+
 		protected DataOptions       DataOptions       { get; private set; } = default!;
 		protected EvaluationContext EvaluationContext { get; private set; } = default!;
 		protected MappingSchema     MappingSchema     { get; private set; } = default!;
@@ -105,6 +111,8 @@ namespace LinqToDB.Internal.SqlProvider
 			IsInsidePredicate              = default;
 			DeferPredicateReduce           = default;
 			_enclosingDeferPredicateReduce = default;
+			_isFilterChild                 = default;
+			_keptOpposites                 = default;
 			_reducePredicates              = default;
 			EvaluationContext              = default!;
 			NullabilityContext             = default!;
@@ -127,8 +135,10 @@ namespace LinqToDB.Internal.SqlProvider
 			var saveIsInsidePredicate    = IsInsidePredicate;
 			var saveDeferPredicateReduce = DeferPredicateReduce;
 			var saveEnclosingDefer       = _enclosingDeferPredicateReduce;
+			var saveIsFilterChild        = _isFilterChild;
 
 			_enclosingDeferPredicateReduce = saveDeferPredicateReduce;
+			_isFilterChild                 = element is SqlWhereClause or SqlHavingClause or SqlJoinedTable;
 
 			if (element is not SqlNullabilityExpression and not ISqlPredicate)
 			{
@@ -141,6 +151,10 @@ namespace LinqToDB.Internal.SqlProvider
 			IsInsidePredicate              = saveIsInsidePredicate;
 			DeferPredicateReduce           = saveDeferPredicateReduce;
 			_enclosingDeferPredicateReduce = saveEnclosingDefer;
+			_isFilterChild                 = saveIsFilterChild;
+
+			if (_isFilterChild && _keptOpposites != null && newElement is SqlSearchCondition condition)
+				return FoldOppositesInFilter(condition, _keptOpposites);
 
 			return newElement;
 		}
@@ -987,6 +1001,41 @@ namespace LinqToDB.Internal.SqlProvider
 		}
 
 		/// <summary>
+		/// Folds <c>P AND NOT P</c>, which <see cref="IsUnknownLost"/> keeps, to FALSE in a condition that selects rows: UNKNOWN
+		/// drops a row there as FALSE does, also through the AND and OR conditions above the pair.
+		/// </summary>
+		/// <remarks>
+		/// Returns a changed copy. The same condition instance can be used below a NOT too, where FALSE would select the row.
+		/// </remarks>
+		static SqlSearchCondition FoldOppositesInFilter(SqlSearchCondition condition, Dictionary<ISqlPredicate, ISqlPredicate> opposites)
+		{
+			if (!condition.IsOr && condition.Predicates.Exists(HasOpposite))
+				return new SqlSearchCondition(false, canBeUnknown: null, SqlPredicate.False);
+
+			List<ISqlPredicate>? newPredicates = null;
+
+			for (var i = 0; i < condition.Predicates.Count; i++)
+			{
+				if (condition.Predicates[i] is SqlSearchCondition nested)
+				{
+					var folded = FoldOppositesInFilter(nested, opposites);
+
+					if (!ReferenceEquals(folded, nested))
+						(newPredicates ??= [.. condition.Predicates])[i] = folded;
+				}
+			}
+
+			return newPredicates == null
+				? condition
+				: new SqlSearchCondition(condition.IsOr, canBeUnknown: condition.CanReturnUnknown, newPredicates);
+
+			bool HasOpposite(ISqlPredicate predicate)
+			{
+				return opposites.TryGetValue(predicate, out var opposite) && condition.Predicates.Exists(p => ReferenceEquals(p, opposite));
+			}
+		}
+
+		/// <summary>
 		/// <c>P OR NOT P</c> and <c>P AND NOT P</c> are UNKNOWN, not a constant, for a NULL operand. TRUE selects such a row, and
 		/// so does FALSE once a NOT is applied, also one added later when a selected condition moves into an outer filter.
 		/// LikeClr compares by C# rules, which have no UNKNOWN.
@@ -1001,7 +1050,13 @@ namespace LinqToDB.Internal.SqlProvider
 
 			var nullability = ApplyNullChecks(NullabilityContext.WithUnknownConditions(IsUnknownForNull), condition);
 
-			return IsUnknownForNull(nullability, predicate1) || IsUnknownForNull(nullability, predicate2);
+			if (!IsUnknownForNull(nullability, predicate1) && !IsUnknownForNull(nullability, predicate2))
+				return false;
+
+			if (!condition.IsOr)
+				(_keptOpposites ??= new(ObjectReferenceEqualityComparer<ISqlPredicate>.Default))[predicate1] = predicate2;
+
+			return true;
 
 			// ISqlPredicate.CanBeUnknown trusts UnknownAsValue, but outside LikeClr a comparison with a nullable column ignores it
 			static bool IsUnknownForNull(NullabilityContext nullability, ISqlPredicate predicate)

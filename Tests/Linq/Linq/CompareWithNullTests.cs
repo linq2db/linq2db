@@ -810,6 +810,98 @@ namespace Tests.Linq
 				.ShouldBe([2, 4, 5, 6]);
 		}
 
+		// The pair is dropped from a filter only where no NOT can turn its UNKNOWN into TRUE.
+		[Test]
+		public void OppositeComparisonsNegatedInFilter(
+			[DataSources]                                                        string       context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+			using var tb = db.CreateLocalTable(OppositeRows);
+
+			var where = tb
+				.Where(r => r.Id < 5 && !(r.Id > 0 && r.A == 3 && r.A != 3));
+			var join =
+				from l in tb
+				from r in tb.LeftJoin(r => r.Id == l.Id && !(r.A == 3 && r.A != 3))
+				where r != null
+				select l;
+			var having =
+				from r in tb
+				group r by r.Id into g
+				where !(g.Max(r => r.A) == 3 && g.Max(r => r.A) != 3)
+				select g.Key;
+
+			SelectIds(where)
+				.ShouldBe([2, 4]);
+			SelectIds(join)
+				.ShouldBe([2, 4, 5, 6]);
+			having
+				.ToArray()
+				.ShouldBe([2, 4, 5, 6], ignoreOrder: true);
+		}
+
+		// Both reads of Never become the same condition object in the join condition. The optimizer decides this for every provider alike,
+		// so SQLite and PostgreSQL are checked only.
+		[Test]
+		public void OppositeComparisonsReadTwice(
+			[IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllPostgreSQL)] string       context,
+			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)]           CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+			using var tb = db.CreateLocalTable(OppositeRows);
+
+			var selected = tb
+				.Select(r => new { r.Id, Never = r.A == 3 && r.A != 3 });
+
+			IQueryable<int>[] queries =
+			[
+				tb.InnerJoin(selected, (l, r) => r.Id == l.Id && (r.Never || l.Id > 0) && !r.Never, (l, r) => l.Id),
+				tb.InnerJoin(selected, (l, r) => r.Id == l.Id && !r.Never && (r.Never || l.Id > 0), (l, r) => l.Id),
+				tb
+					.LeftJoin(selected, (l, r) => r.Id == l.Id && (r.Never || l.Id > 0) && !r.Never, (l, r) => new { l.Id, Joined = (int?)r.Id })
+					.Where(r => r.Joined != null)
+					.Select(r => r.Id),
+			];
+
+			foreach (var query in queries)
+			{
+				query
+					.ToArray()
+					.ShouldBe([2, 4, 5, 6], ignoreOrder: true, customMessage: query.Expression.ToString());
+			}
+		}
+
+		[Test]
+		public void OppositeComparisonsSelected(
+			[DataSources] string       context,
+			[Values]      CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+			using var tb = db.CreateLocalTable(OppositeRows);
+
+			var query =
+				from r in tb
+				orderby r.Id
+				select new
+				{
+					r.Id,
+					Always = r.A == 3 || r.A != 3,
+					Never  = r.A == 3 && r.A != 3,
+				};
+
+			var rows = query.ToArray();
+
+			// a selected condition is false for UNKNOWN, as a selected r.A == 3 is
+			int[] always = compareNulls == CompareNulls.LikeClr ? [1, 2, 3, 4, 5, 6] : [2, 4, 5, 6];
+
+			rows
+				.Where(r => r.Always)
+				.Select(r => r.Id)
+				.ShouldBe(always);
+			rows.ShouldAllBe(r => !r.Never);
+		}
+
 		// SQLite and PostgreSQL compare conditions and rows as they are, without a CASE or a rewrite by column.
 		[Test]
 		public void OppositeComparisonsOfConditionsAndRows(
@@ -957,8 +1049,11 @@ namespace Tests.Linq
 				.Where(r => r.A == null || r.A == 3 || r.A != 3);
 			var nullRejected = tb
 				.Where(r => r.A != null && (r.A == 3 || r.A != 3));
+			// below a NOT only a pair that can't be UNKNOWN is folded
 			var nullCheckInGroup = tb
-				.Where(r => (r.A == null || r.A > 3) && !(r.A == null || r.A > 3));
+				.Select(r => new { r.Id, Never = (r.A == null || r.A > 3) && !(r.A == null || r.A > 3) })
+				.Where(r => !r.Never)
+				.Select(r => r.Id);
 
 			// conditions used as a value that can't be UNKNOWN, and a column declared as not NULL by the query
 			var notNullCondition = tb
@@ -1002,7 +1097,7 @@ namespace Tests.Linq
 			nullCheckInGroup
 				.ToSqlQuery()
 				.Sql
-				.ShouldContain("1 = 0");
+				.ShouldNotContain("WHERE");
 
 			SelectIds(notNullBranches)
 				.ShouldBe([1, 2, 3, 4, 5, 6]);
@@ -1012,7 +1107,88 @@ namespace Tests.Linq
 				.ShouldBe([1, 2, 3, 4, 5, 6]);
 			SelectIds(nullRejected)
 				.ShouldBe([2, 4, 5, 6]);
-			SelectIds(nullCheckInGroup)
+			nullCheckInGroup
+				.ToArray()
+				.ShouldBe([1, 2, 3, 4, 5, 6], ignoreOrder: true);
+		}
+
+		// The optimizer decides this for every provider alike, so the SQL text is checked on SQLite only.
+		[Test]
+		public void OppositeComparisonsFoldInFilter(
+			[IncludeDataSources(true, TestProvName.AllSQLite)] string       context,
+			[Values]                                           CompareNulls compareNulls)
+		{
+			using var db = GetDataContext(context, o => o.UseCompareNulls(compareNulls));
+			using var tb = db.CreateLocalTable(OppositeRows);
+
+			var value  = 3;
+			var threes = tb.Where(r => r.A == 3);
+
+			(IQueryable<OppositeRow> Query, int[] Ids)[] queries =
+			[
+				(tb.Where(r => r.A == 3 && r.A != 3),                           []),
+				(tb.Where(r => r.A == value && r.A != value),                   []),
+				(tb.Where(r => r.Id > 1 && r.A == 3 && r.A != 3),               []),
+				(tb.Where(r => r.Id == 2 || (r.A == 3 && r.A != 3)),            [2]),
+				(tb.Where(r => tb.Any(s => s.A == 3 && s.A != 3)),              []),
+				(tb.Where(r => !tb.Any(s => s.A == 3 && s.A != 3)),             [1, 2, 3, 4, 5, 6]),
+				// the pair is complete only in the join condition
+				(
+					from l in tb
+					from r in threes.LeftJoin(r => r.Id == l.Id && r.A != 3)
+					where r == null
+					select l,                                                   [1, 2, 3, 4, 5, 6]
+				),
+			];
+
+			foreach (var (query, ids) in queries)
+			{
+				query
+					.ToSqlQuery()
+					.Sql
+					.ShouldNotContain("<>", customMessage: query.Expression.ToString());
+
+				SelectIds(query)
+					.ShouldBe(ids, query.Expression.ToString());
+			}
+
+			// the FALSE is dropped too, also when the pair is complete only with the value of the parameter
+			var anyValue = false;
+
+			tb
+				.Where(r => r.Id == 2 || ((r.A == 3 || anyValue) && r.A != 3))
+				.ToSqlQuery()
+				.Sql
+				.ShouldNotContain("1 = 0");
+
+			// the subquery doesn't keep a column that only the pair read
+			var selected = tb
+				.Select(r => new { r.Id, Selected = r.A == 3 })
+				.AsSubQuery()
+				.Where(r => r.Selected && !r.Selected)
+				.Select(r => r.Id);
+			var selectedSql = selected
+				.ToSqlQuery()
+				.Sql;
+
+			selectedSql.ShouldContain("1 = 0");
+			selectedSql.ShouldNotContain("Selected");
+			selected
+				.ToArray()
+				.ShouldBeEmpty();
+
+			// Having puts the pair into HAVING from the start, Where would move it there after the fold
+			var having = tb
+				.GroupBy(r => r.B)
+				.Having(g => g.Max(r => r.A) == 3 && g.Max(r => r.A) != 3)
+				.Select(g => g.Key);
+
+			having
+				.ToSqlQuery()
+				.Sql
+				.ShouldNotContain("<>");
+			having
+				.ToArray()
 				.ShouldBeEmpty();
 		}
 
