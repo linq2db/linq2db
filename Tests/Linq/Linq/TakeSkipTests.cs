@@ -18,6 +18,7 @@ using LinqToDB.Internal.Linq;
 using LinqToDB.Internal.SqlProvider;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Mapping;
+using LinqToDB.SqlQuery;
 
 using NUnit.Framework;
 
@@ -3058,9 +3059,9 @@ namespace Tests.Linq
 			}
 		}
 
-		// A set operation casts a parameter to the type of its other side. On SQL Server and Sybase a decimal parameter there is
-		// cast with the precision and scale of the value, as in a subquery column: the default Decimal(18, 10) of the other side
-		// does not hold 2147483648.123. Firebird gives the result the type of the first side, so the value does not fit there.
+		// A set operation casts a parameter to the type of its other side. On SQL Server and Sybase a decimal parameter there keeps
+		// the scale of that type and takes the precision the value needs: the default Decimal(18, 10) of the other side
+		// does not hold 2147483648.123. Firebird gives the result the largest scale of the sides, and the value does not fit there.
 		[Test]
 		public void ValueSizedDecimalParameterInSetOperation([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllSybase)] string context, [Values] bool inline)
 		{
@@ -3110,6 +3111,341 @@ namespace Tests.Linq
 				first
 					.GetValueOrDefault()
 					.ShouldBe(current.GetValueOrDefault(), tolerance, $"First, {current}");
+			}
+		}
+
+		[Table]
+		sealed class SetOperationAmountRow
+		{
+			[PrimaryKey]                                                     public int     Id     { get; set; }
+			[Column(DataType = DataType.Decimal, Precision = 18, Scale = 2)] public decimal Amount { get; set; }
+		}
+
+		// Sybase.Managed reads a decimal through double on .NET 11 (#6593), and the error grows with the value
+		static void ShouldBeDecimal(decimal? actual, decimal? expected, string message)
+		{
+			actual
+				.HasValue
+				.ShouldBe(expected.HasValue, message);
+
+			actual
+				.GetValueOrDefault()
+				.ShouldBe(expected.GetValueOrDefault(), Math.Abs(expected.GetValueOrDefault()) * 0.000000000001m, message);
+		}
+
+		// A decimal parameter in a set operation keeps the type of the other side when it is NULL: Firebird gives the result the
+		// largest scale of the sides, so its default Decimal(18, 10) would not hold 1234567890.12 of the Decimal(18, 2) column.
+		// A value keeps the scale of that side. PostgreSQL does not size such a cast from the value; it is the control.
+		[Test]
+		public void DecimalParameterInSetOperationKeepsTheOtherSide([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllSybase, TestProvName.AllFirebird, TestProvName.AllPostgreSQL)] string context)
+		{
+			using var db   = GetDataContext(context);
+			using var rows = db.CreateLocalTable(new[] { new SetOperationAmountRow { Id = 1, Amount = 1234567890.12m } });
+
+			var amount = (decimal?)null;
+
+			var query = rows
+				.Select(r => new { r.Id, Value = (decimal?)r.Amount })
+				.Concat(rows
+					.Select(r => new { Id = r.Id + 1, Value = Sql.AsSql(amount) }));
+
+			foreach (var current in new decimal?[] { null, 1.5m, null, 2147483648.12m })
+			{
+				amount = current;
+
+				var values = query
+					.OrderBy(r => r.Id)
+					.Select(r => r.Value)
+					.ToArray();
+
+				values.Length.ShouldBe(2);
+
+				ShouldBeDecimal(values[0], 1234567890.12m, $"ToArray, column, {current}");
+				ShouldBeDecimal(values[1], current,        $"ToArray, parameter, {current}");
+
+				var column = query
+					.OrderBy(r => r.Id)
+					.Select(r => r.Value)
+					.First();
+
+				ShouldBeDecimal(column, 1234567890.12m, $"First, column, {current}");
+
+				var parameter = query
+					.OrderByDescending(r => r.Id)
+					.Select(r => r.Value)
+					.First();
+
+				ShouldBeDecimal(parameter, current, $"First, parameter, {current}");
+			}
+		}
+
+		sealed class AmountCte
+		{
+			public int      Id    { get; set; }
+			public decimal? Value { get; set; }
+		}
+
+		// The anchor and the recursive part of a recursive CTE must have the same types on SQL Server, so a decimal parameter in
+		// the recursive part keeps the type of the anchor, for a value and for NULL. On Firebird a NULL cast to its default
+		// Decimal(18, 10) would make the column overflow. Sybase has no CTE; PostgreSQL does not size such a cast from the value
+		// and is the control.
+		[Test]
+		public void DecimalParameterInRecursiveCteKeepsTheAnchorType([IncludeDataSources(true, TestProvName.AllSqlServer2008Plus, TestProvName.AllFirebird, TestProvName.AllPostgreSQL)] string context)
+		{
+			using var db   = GetDataContext(context);
+			using var rows = db.CreateLocalTable(new[] { new SetOperationAmountRow { Id = 1, Amount = 1234567890.12m } });
+
+			var amount = (decimal?)null;
+
+			var cte = db.GetCte<AmountCte>(c => rows
+				.Select(r => new AmountCte { Id = r.Id, Value = r.Amount })
+				.Concat(c
+					.Where(r => r.Id < 2)
+					.Select(r => new AmountCte { Id = r.Id + 1, Value = Sql.AsSql(amount) })));
+
+			foreach (var current in new decimal?[] { 1.5m, null, 1.5m })
+			{
+				amount = current;
+
+				var values = cte
+					.OrderBy(r => r.Id)
+					.Select(r => r.Value)
+					.ToArray();
+
+				values.Length.ShouldBe(2);
+
+				ShouldBeDecimal(values[0], 1234567890.12m, $"ToArray, anchor, {current}");
+				ShouldBeDecimal(values[1], current,        $"ToArray, recursive part, {current}");
+
+				var first = cte
+					.OrderByDescending(r => r.Id)
+					.Select(r => r.Value)
+					.First();
+
+				ShouldBeDecimal(first, current, $"First, recursive part, {current}");
+			}
+		}
+
+		[Table]
+		sealed class SetOperationTextAmountRow
+		{
+			[PrimaryKey]                                        public int     Id   { get; set; }
+			[Column(DataType = DataType.NVarChar, Length = 20)] public decimal Text { get; set; }
+		}
+
+		// A decimal parameter beside a decimal stored as text is cast to that text type as it is: it has no precision or scale to
+		// take from the value. Firebird and PostgreSQL do not size such a cast from the value; the others write no such cast.
+		[Test]
+		public void DecimalParameterInSetOperationBesideTextKeepsTheTextType([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllSybase)] string context)
+		{
+			using var db   = GetDataContext(context);
+			using var rows = db.CreateLocalTable(new[] { new SetOperationTextAmountRow { Id = 1, Text = 12.25m } });
+
+			var amount = 1.5m;
+
+			var query = rows
+				.Select(r => new { r.Id, Value = r.Text })
+				.Concat(rows
+					.Select(r => new { Id = r.Id + 1, Value = Sql.AsSql(amount) }));
+
+			foreach (var current in new[] { 1.5m, 2147483648.123m })
+			{
+				amount = current;
+
+				query
+					.OrderBy(r => r.Id)
+					.Select(r => r.Value)
+					.ToArray()
+					.ShouldBe(new[] { 12.25m, current }, $"ToArray, {current}");
+
+				query
+					.OrderByDescending(r => r.Id)
+					.Select(r => r.Value)
+					.First()
+					.ShouldBe(current, $"First, {current}");
+			}
+		}
+
+		[Table]
+		sealed class PlainDecimalRow
+		{
+			[PrimaryKey] public int     Id    { get; set; }
+			[Column]     public decimal Plain { get; set; }
+		}
+
+		// A value with more digits than Firebird's 18, such as 10m / 3, gives a cast sized from it 18 digits with the integer digits
+		// of the value, Decimal(18, 17); beside a column it keeps the column's scale. SQL Server and Sybase hold all 29 digits.
+		[Test]
+		public void DecimalParameterWiderThanTheProviderIsLimited([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllSybase, TestProvName.AllFirebird)] string context)
+		{
+			var ms = new MappingSchema();
+
+			ms.AddScalarType(typeof(CastAmount), DataType.Decimal);
+			ms.SetConvertExpression<decimal, CastAmount>(v => new CastAmount(v));
+			ms.SetConvertExpression<CastAmount, decimal>(v => v.Value);
+			ms.SetConvertExpression<string, CastAmount>(v => new CastAmount(decimal.Parse(v, CultureInfo.InvariantCulture)));
+			ms.SetConvertExpression<CastAmount, string>(v => v.Value.ToString(CultureInfo.InvariantCulture));
+
+			using var db   = GetDataContext(context, ms);
+			using var rows = db.CreateLocalTable(new[] { new PlainDecimalRow { Id = 1, Plain = 2m } });
+
+			var d = 0m;
+
+			var union = rows
+				.Select(r => r.Plain)
+				.Union(rows
+					.Select(r => d));
+
+			var concat = rows
+				.Select(r => new { r.Id, Value = r.Plain })
+				.Concat(rows
+					.Select(r => new { Id = r.Id + 1, Value = d }));
+
+			var asAmount = rows
+				.Select(r => Sql.AsSql(Sql.Convert<CastAmount, decimal>(d)));
+
+			foreach (var value in new[] { 10m / 3, 1m / 3 })
+			{
+				d = value;
+
+				// Firebird keeps ten places beside the column and seventeen in the cast
+				var tolerance = 0.0000000001m;
+
+				union
+					.ToArray()
+					.OrderBy(v => v)
+					.ToArray()
+					.ShouldBe(value < 2m ? new[] { value, 2m } : new[] { 2m, value }, tolerance, $"Union, {value}");
+
+				concat
+					.OrderBy(r => r.Id)
+					.Select(r => r.Value)
+					.ToArray()
+					.ShouldBe(new[] { 2m, value }, tolerance, $"Concat, ToArray, {value}");
+
+				concat
+					.OrderByDescending(r => r.Id)
+					.Select(r => r.Value)
+					.First()
+					.ShouldBe(value, tolerance, $"Concat, First, {value}");
+
+				asAmount
+					.ToArray()
+					.Select(v => v.Value)
+					.ShouldBe(new[] { value }, tolerance, $"cast, ToArray, {value}");
+
+				asAmount
+					.First()
+					.Value
+					.ShouldBe(value, tolerance, $"cast, First, {value}");
+			}
+		}
+
+		sealed class ClientAmount
+		{
+			public int     Id    { get; set; }
+			public decimal Value { get; set; }
+		}
+
+		// Firebird casts every parameter of a client collection to the type of its member, by default Decimal(18, 10), which does
+		// not hold 2147483648.123: the cast is sized from the value. SQL Server and Sybase write no such cast.
+		[Test]
+		public void ParameterizedClientCollectionSizesDecimalToTheValue([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllSybase, TestProvName.AllFirebird)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var items = new[]
+			{
+				new ClientAmount { Id = 1, Value = 2147483648.123m },
+				new ClientAmount { Id = 2, Value = 0.00001m        },
+			};
+
+			var query = items.AsQueryable(db, b => b.Parameterize());
+
+			var values = query
+				.OrderBy(r => r.Id)
+				.Select(r => r.Value)
+				.ToArray();
+
+			values.Length.ShouldBe(2);
+
+			ShouldBeDecimal(values[0], 2147483648.123m, "ToArray, first row");
+			ShouldBeDecimal(values[1], 0.00001m,        "ToArray, second row");
+
+			var first = query
+				.OrderBy(r => r.Id)
+				.Select(r => r.Value)
+				.First();
+
+			ShouldBeDecimal(first, 2147483648.123m, "First");
+		}
+
+		// types mapped to a decimal with only the scale or only the precision
+		sealed class ScaleOnlyAmount(decimal value)
+		{
+			public decimal Value { get; } = value;
+		}
+
+		sealed class PrecisionOnlyAmount(decimal value)
+		{
+			public decimal Value { get; } = value;
+		}
+
+		// A cast that states only the scale takes the precision from the integer digits of the value; one that states only the
+		// precision takes as many places of the value as are left after its integer digits.
+		[Test]
+		public void DecimalCastWithOneStatedFacetHoldsTheValue([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllSybase, TestProvName.AllFirebird)] string context)
+		{
+			var ms = new MappingSchema();
+
+			ms.AddScalarType(typeof(ScaleOnlyAmount), new SqlDataType(new DbDataType(typeof(ScaleOnlyAmount), DataType.Decimal, null, null, null, 5)));
+			ms.SetConvertExpression<decimal, ScaleOnlyAmount>(v => new ScaleOnlyAmount(v));
+			ms.SetConvertExpression<ScaleOnlyAmount, decimal>(v => v.Value);
+			ms.SetConvertExpression<string, ScaleOnlyAmount>(v => new ScaleOnlyAmount(decimal.Parse(v, CultureInfo.InvariantCulture)));
+			ms.SetConvertExpression<ScaleOnlyAmount, string>(v => v.Value.ToString(CultureInfo.InvariantCulture));
+
+			ms.AddScalarType(typeof(PrecisionOnlyAmount), new SqlDataType(new DbDataType(typeof(PrecisionOnlyAmount), DataType.Decimal, null, null, 3, null)));
+			ms.SetConvertExpression<decimal, PrecisionOnlyAmount>(v => new PrecisionOnlyAmount(v));
+			ms.SetConvertExpression<PrecisionOnlyAmount, decimal>(v => v.Value);
+			ms.SetConvertExpression<string, PrecisionOnlyAmount>(v => new PrecisionOnlyAmount(decimal.Parse(v, CultureInfo.InvariantCulture)));
+			ms.SetConvertExpression<PrecisionOnlyAmount, string>(v => v.Value.ToString(CultureInfo.InvariantCulture));
+
+			using var db   = GetDataContext(context, ms);
+			using var rows = db.CreateLocalTable(new[] { new CastTextRow { Id = 1 } });
+
+			var d = 0m;
+
+			var withScale = rows
+				.Select(r => Sql.AsSql(Sql.Convert<ScaleOnlyAmount, decimal>(d)));
+
+			var withPrecision = rows
+				.Select(r => Sql.AsSql(Sql.Convert<PrecisionOnlyAmount, decimal>(d)));
+
+			foreach (var (value, toPrecision) in new[] { (1.5m, 1.5m), (123.456m, 123m), (1.2345m, 1.23m) })
+			{
+				d = value;
+
+				var tolerance = value * 0.000000000001m;
+
+				withScale
+					.First()
+					.Value
+					.ShouldBe(value, tolerance, $"scale, First, {value}");
+
+				withScale
+					.ToArray()
+					.Select(v => v.Value)
+					.ShouldBe(new[] { value }, tolerance, $"scale, ToArray, {value}");
+
+				withPrecision
+					.First()
+					.Value
+					.ShouldBe(toPrecision, tolerance, $"precision, First, {value}");
+
+				withPrecision
+					.ToArray()
+					.Select(v => v.Value)
+					.ShouldBe(new[] { toPrecision }, tolerance, $"precision, ToArray, {value}");
 			}
 		}
 

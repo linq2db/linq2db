@@ -9,7 +9,6 @@ using System.Text;
 using LinqToDB.DataProvider;
 using LinqToDB.DataProvider.SqlServer;
 using LinqToDB.Internal.Common;
-using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.SqlProvider;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Mapping;
@@ -550,18 +549,18 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 			if (value is SqlValue { Value: decimal val })
 				dataType = CorrectDecimalFacets(dataType, val);
 			// a decimal cast keeps the precision and scale it states and takes only a missing one from the value, so the value
-			// is read only then; the target is a decimal by its data type (a mapped type such as a struct) or by its CLR type
+			// is read only then
 			else if (value is SqlParameter param
-				&& (dataType.DataType == DataType.Decimal || dataType.SystemType.UnwrapNullableType() == typeof(decimal))
+				&& IsDecimalCastType(dataType)
 				&& (dataType.Precision == null || dataType.Scale == null))
 			{
-				var paramValue = GetRenderValue(param);
+				var providerValue = GetRenderValue(param).ProviderValue;
 
-				if (paramValue.ProviderValue is decimal decValue)
-					dataType = CorrectDecimalFacets(dataType, decValue, updateNullsOnly: true);
 				// the default SqlServerSqlExpressionConvertVisitor gives a cast to decimal over another expression
-				else if (dataType is { DataType: DataType.Decimal, Precision: null, Scale: null })
+				if (providerValue is not decimal && dataType is { DataType: DataType.Decimal, Precision: null, Scale: null })
 					dataType = dataType.WithPrecisionScale(38, 17);
+				else
+					dataType = SizeDecimalFacetsToValue(dataType, providerValue);
 			}
 
 			base.BuildTypedExpression(dataType, value);

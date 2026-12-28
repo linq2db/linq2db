@@ -4689,9 +4689,43 @@ namespace LinqToDB.Internal.SqlProvider
 
 			var (precision, scale) = DecimalHelper.GetFacets(decValue);
 
-			return updateNullsOnly
-				? dataType.WithPrecision(dataType.Precision ?? precision).WithScale(dataType.Scale ?? scale)
-				: dataType.WithPrecision(precision).WithScale(scale);
+			if (!updateNullsOnly || dataType is { Precision: null, Scale: null })
+				return dataType.WithPrecision(precision).WithScale(scale);
+
+			// one facet is stated: the missing one is chosen so that the type still holds the integer digits of the value
+			var integerDigits = precision - scale;
+
+			if (dataType.Scale is int statedScale)
+				return dataType.WithPrecision(Math.Max(integerDigits + statedScale, Math.Max(statedScale, 1)));
+
+			return dataType.WithScale(Math.Max(0, Math.Min(scale, dataType.Precision!.Value - integerDigits)));
+		}
+
+		/// <summary>
+		/// Fills in the precision or scale that a cast to decimal over a parameter leaves unset from <paramref name="providerValue"/>,
+		/// the value bound to the parameter (see <see cref="CorrectDecimalFacets"/>). A <see langword="null"/> has no integer digits:
+		/// a cast that states only the scale gets the smallest precision for it, so that it does not widen the type of a set
+		/// operation it is a side of. Any other value leaves <paramref name="dataType"/> as it is.
+		/// </summary>
+		private protected static DbDataType SizeDecimalFacetsToValue(DbDataType dataType, object? providerValue)
+		{
+			if (providerValue is decimal decValue)
+				return CorrectDecimalFacets(dataType, decValue, updateNullsOnly: true);
+
+			if (providerValue == null && dataType is { Precision: null, Scale: int scale })
+				return dataType.WithPrecision(Math.Max(scale, 1));
+
+			return dataType;
+		}
+
+		/// <summary>
+		/// Whether a cast to <paramref name="dataType"/> is a cast to decimal whose facets a SQL builder may take from a value: a type
+		/// whose data type is decimal (also a mapped type such as a struct), or a decimal whose data type is not known yet.
+		/// </summary>
+		internal static bool IsDecimalCastType(DbDataType dataType)
+		{
+			return dataType.DataType == DataType.Decimal
+				|| (dataType.DataType == DataType.Undefined && dataType.SystemType.UnwrapNullableType() == typeof(decimal));
 		}
 
 		#endregion

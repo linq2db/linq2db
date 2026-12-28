@@ -37,8 +37,9 @@ namespace LinqToDB.Internal.SqlProvider
 
 		/// <summary>
 		/// Whether the provider's SQL builder takes a missing precision or scale of a cast to decimal over a parameter from the value
-		/// bound to it. If so, a set operation casts a decimal parameter to the type of the other side without its precision and
-		/// scale, so the builder sizes the cast to the value; the facets of the other side may not hold it.
+		/// bound to it. If so, a set operation casts a decimal parameter to the decimal type of the other side without its precision,
+		/// so the builder takes the precision the value needs and keeps the scale of the other side: the precision of the other side
+		/// may not hold the value. The body of a recursive CTE keeps the type of the other side, as its parts must have the same types.
 		/// </summary>
 		private protected virtual bool SizesDecimalParameterCastFromValue => false;
 
@@ -601,8 +602,12 @@ namespace LinqToDB.Internal.SqlProvider
 					if (suggested == null)
 						suggested = parameter.Type;
 
-					if (sizeDecimalParameters && parameter.Type.SystemType.UnwrapNullableType() == typeof(decimal))
-						suggested = suggested.Value.WithPrecisionScale(null, null);
+					// the scale of the other side is kept and the builder adds the integer digits of the value (none for a NULL), so
+					// the result keeps the type of the other side unless the value needs more digits; a type other than decimal is kept
+					if (sizeDecimalParameters
+						&& parameter.Type.SystemType.UnwrapNullableType() == typeof(decimal)
+						&& BasicSqlBuilder.IsDecimalCastType(suggested.Value))
+						suggested = suggested.Value.WithPrecision(null);
 
 					toCorrect = new SqlCastExpression(parameter, suggested.Value, null, true);
 				}
@@ -611,13 +616,27 @@ namespace LinqToDB.Internal.SqlProvider
 
 		protected virtual SqlStatement FixSetOperationValues(MappingSchema mappingSchema, SqlStatement statement)
 		{
-			statement.VisitParentFirst(this, static (ctx, e) =>
+			// the parts of a recursive CTE must have the same types, so a parameter there is not sized from its value
+			HashSet<SelectQuery>? recursiveBodies = null;
+
+			if (SizesDecimalParameterCastFromValue && statement is SqlStatementWithQueryBase { With: { } with })
+			{
+				foreach (var clause in with.Clauses)
+				{
+					if (clause is { IsRecursive: true, Body: { } body })
+						(recursiveBodies ??= []).Add(body);
+				}
+			}
+
+			statement.VisitParentFirst((optimizer: this, recursiveBodies), static (ctx, e) =>
 			{
 				if (e.ElementType == QueryElementType.SqlQuery)
 				{
 					var query = (SelectQuery)e;
 					if (query.HasSetOperators)
 					{
+						var sizeDecimalParameters = ctx.optimizer.SizesDecimalParameterCastFromValue && ctx.recursiveBodies?.Contains(query) != true;
+
 						for (var i = 0; i < query.Select.Columns.Count; i++)
 						{
 							var column     = query.Select.Columns[i];
@@ -628,8 +647,8 @@ namespace LinqToDB.Internal.SqlProvider
 								var otherColumn = setOperator.SelectQuery.Select.Columns[i];
 								var otherExpr   = otherColumn.Expression;
 
-								CorrelateValueTypes(ctx.RequiresCastingParametersForSetOperations, ctx.RequiresCastingNullValueForSetOperations, ctx.SizesDecimalParameterCastFromValue, ref columnExpr, otherExpr);
-								CorrelateValueTypes(ctx.RequiresCastingParametersForSetOperations, ctx.RequiresCastingNullValueForSetOperations, ctx.SizesDecimalParameterCastFromValue, ref otherExpr, columnExpr);
+								CorrelateValueTypes(ctx.optimizer.RequiresCastingParametersForSetOperations, ctx.optimizer.RequiresCastingNullValueForSetOperations, sizeDecimalParameters, ref columnExpr, otherExpr);
+								CorrelateValueTypes(ctx.optimizer.RequiresCastingParametersForSetOperations, ctx.optimizer.RequiresCastingNullValueForSetOperations, sizeDecimalParameters, ref otherExpr, columnExpr);
 
 								otherColumn.Expression = otherExpr;
 							}

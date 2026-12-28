@@ -280,6 +280,15 @@ namespace LinqToDB.Internal.SqlProvider
 		/// <returns>Returns <see langword="true"/>, if generated SQL should include type information for value at specified position, otherwise <see langword="false"/> returned.</returns>
 		protected virtual bool IsSqlValuesTableValueTypeRequired(SqlValuesTable source, IReadOnlyList<List<ISqlExpression>> rows, int row, int column) => false;
 
+		/// <summary>
+		/// The type that a value of an enumerable source is cast to when <see cref="IsSqlValuesTableValueTypeRequired"/> requires one:
+		/// by default the type of its column.
+		/// </summary>
+		private protected virtual DbDataType GetSqlValuesTableValueType(DbDataType columnType, ISqlExpression value)
+		{
+			return columnType;
+		}
+
 		private void BuildValuesAsSelectsUnion(IList<SqlField> sourceFields, SqlValuesTable source, IReadOnlyList<List<ISqlExpression>> rows)
 		{
 			var columnTypes = new DbDataType[sourceFields.Count];
@@ -328,7 +337,11 @@ namespace LinqToDB.Internal.SqlProvider
 						// The typed VALUES expression already casts the value to the column type, so a per-usage cast
 						// marker on it would render a redundant second cast - unwrap it to the bare parameter here.
 						if (IsSqlValuesTableValueTypeRequired(source, rows, i, fieldIndex))
-							BuildTypedExpression(columnTypes[fieldIndex], value is SqlParameterCastExpression parameterCast ? parameterCast.Parameter : value);
+						{
+							var typedValue = value is SqlParameterCastExpression parameterCast ? parameterCast.Parameter : value;
+
+							BuildTypedExpression(GetSqlValuesTableValueType(columnTypes[fieldIndex], typedValue), typedValue);
+						}
 						else
 							BuildExpression(value);
 
@@ -444,7 +457,11 @@ namespace LinqToDB.Internal.SqlProvider
 						// The typed VALUES expression already casts the value to the column type, so a per-usage cast
 						// marker on it would render a redundant second cast - unwrap it to the bare parameter here.
 						if (IsSqlValuesTableValueTypeRequired(source, rows, i, j))
-							BuildTypedExpression(columnTypes[j], value is SqlParameterCastExpression parameterCast ? parameterCast.Parameter : value);
+						{
+							var typedValue = value is SqlParameterCastExpression parameterCast ? parameterCast.Parameter : value;
+
+							BuildTypedExpression(GetSqlValuesTableValueType(columnTypes[j], typedValue), typedValue);
+						}
 						else
 							BuildExpression(value);
 					}
