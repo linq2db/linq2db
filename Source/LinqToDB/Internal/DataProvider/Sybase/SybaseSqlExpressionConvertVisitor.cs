@@ -62,6 +62,28 @@ namespace LinqToDB.Internal.DataProvider.Sybase
 		}
 
 		/// <summary>
+		/// Shifts as the base does, over a <c>date</c> or a <c>smalldatetime</c> cast to <c>datetime</c> first.
+		/// </summary>
+		/// <remarks>
+		/// <c>DATEADD</c> answers in the type it is given, and neither of the two holds the time of day the shift adds.
+		/// </remarks>
+		protected override ISqlExpression? LowerTemporalArithmetic(SqlTemporalArithmeticExpression element)
+		{
+			var type = QueryHelper.GetDbDataType(element.Temporal, MappingSchema);
+
+			if (type.DataType is DataType.Date or DataType.SmallDateTime)
+			{
+				element = new SqlTemporalArithmeticExpression(
+					Factory.Cast(element.Temporal, new DbDataType(type.SystemType, DataType.DateTime), true),
+					element.Interval,
+					element.IsSubtract,
+					element.Type);
+			}
+
+			return base.LowerTemporalArithmetic(element);
+		}
+
+		/// <summary>
 		/// Boundary counting through <c>DATEDIFF</c>, which the tick decomposition turns into elapsed time.
 		/// </summary>
 		/// <remarks>

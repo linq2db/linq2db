@@ -77,7 +77,7 @@ namespace LinqToDB.Internal.DataProvider.SQLite
 		/// </remarks>
 		protected override ISqlExpression? LowerTemporalArithmetic(SqlTemporalArithmeticExpression element)
 		{
-			if (Factory.GetDbDataType(element.Temporal).SystemType.ToUnderlying() == typeof(DateTimeOffset))
+			if (element.Type.SystemType.ToUnderlying() == typeof(DateTimeOffset))
 				return null;
 
 			var doubleType = Factory.GetDbDataType(typeof(double));
@@ -93,7 +93,7 @@ namespace LinqToDB.Internal.DataProvider.SQLite
 			// The result carries a time of day even when the date it started from did not, so it is not typed as a
 			// date: a comparison would read both sides through Date() and drop the time the shift added. Built from
 			// the CLR type, because a mapped DbType of Date marks it as a date just as well.
-			var resultType = new DbDataType(Factory.GetDbDataType(element.Temporal).SystemType, DataType.DateTime);
+			var resultType = new DbDataType(element.Type.SystemType, DataType.DateTime);
 
 			return Factory.Function(resultType, "Strftime", Factory.Value(stringType, "%Y-%m-%d %H:%M:%f"), shiftedJulian);
 		}

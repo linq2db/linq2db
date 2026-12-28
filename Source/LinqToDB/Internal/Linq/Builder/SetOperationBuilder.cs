@@ -279,6 +279,41 @@ namespace LinqToDB.Internal.Linq.Builder
 				return result;
 			}
 
+			// A row asked for a set projection is compared by the columns it reads, and the test that tells the branches
+			// apart reads a column too. Where the value holds that column anyway, the test adds nothing to the
+			// comparison. Where it does not, the column would be compared in place of what the test says of it, so
+			// there the test is the column.
+			Expression BranchTest(Expression test, Expression projection1, Expression projection2, ProjectFlags flags)
+			{
+				if (!flags.IsForSetProjection())
+					return test;
+
+				var testColumns  = new HashSet<ISqlExpression>();
+				var valueColumns = new HashSet<ISqlExpression>();
+
+				test.Visit(e =>
+				{
+					if (e is SqlPlaceholderExpression placeholder)
+						testColumns.Add(placeholder.Sql);
+				});
+
+				void Collect(Expression e)
+				{
+					if (e is SqlPlaceholderExpression placeholder)
+						valueColumns.Add(placeholder.Sql);
+					else if (e is SqlPathExpression path && _pathMapping!.TryGetValue(path.Path, out var pair))
+						valueColumns.Add(pair.placeholder1.Sql);
+				}
+
+				projection1.Visit(Collect);
+				projection2.Visit(Collect);
+
+				if (testColumns.IsSubsetOf(valueColumns))
+					return test;
+
+				return Builder.BuildSqlExpression(this, test) is SqlPlaceholderExpression column ? column : test;
+			}
+
 			/// <summary>
 			/// Replaces the member paths of a projection with the columns that carry them.
 			/// </summary>
@@ -342,13 +377,11 @@ namespace LinqToDB.Internal.Linq.Builder
 				return Expression.Condition(test, ifTrue, ifFalse);
 			}
 
-			bool TryMergeViaDifferencePredicate(Expression projection1, Expression projection2, [NotNullWhen(true)] out Expression? merged)
+			bool TryMergeViaDifferencePredicate(Expression projection1, Expression projection2, Expression? branchTest, [NotNullWhen(true)] out Expression? merged)
 			{
-				var testExpr = GetLeftSetPredicate();
-
-				if (testExpr != null)
+				if (branchTest != null)
 				{
-					merged = MakeCondition(testExpr, projection1, projection2);
+					merged = MakeCondition(branchTest, projection1, projection2);
 					return true;
 				}
 
@@ -415,16 +448,41 @@ namespace LinqToDB.Internal.Linq.Builder
 			{
 				var sameWay = BranchesReadTheSameWay(projection1, projection2);
 
+				var valueProjection1 = projection1;
+				var valueProjection2 = projection2;
+				var branchTestAsked  = false;
+
+				Expression? branchTest = null;
+
+				// Asked for only where the branches differ, as finding the test can add a column to the set. Its form is
+				// chosen for the value as a whole, and every part of it that differs by branch reads the same test.
+				Expression? GetBranchTest()
+				{
+					if (!branchTestAsked)
+					{
+						branchTestAsked = true;
+						branchTest      = GetLeftSetPredicate();
+
+						if (branchTest != null)
+							branchTest = BranchTest(branchTest, valueProjection1, valueProjection2, flags);
+					}
+
+					return branchTest;
+				}
+
 				if (sameWay)
 				{
-					var helper = new MergeProjectionHelper(Builder, MappingSchema, TryMergeViaDifferencePredicate);
+					bool MergeByTest(Expression part1, Expression part2, [NotNullWhen(true)] out Expression? mergedPart)
+						=> TryMergeViaDifferencePredicate(part1, part2, GetBranchTest(), out mergedPart);
+
+					var helper = new MergeProjectionHelper(Builder, MappingSchema, MergeByTest);
 
 					if (helper.TryMergeProjections(projection1, projection2, flags, out var merged))
 					{
 						return merged;
 					}
 
-					if (TryMergeViaDifferencePredicate(projection1, projection2, out merged))
+					if (TryMergeViaDifferencePredicate(projection1, projection2, GetBranchTest(), out merged))
 					{
 						return merged;
 					}
@@ -442,7 +500,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 				// Whichever way the row is told apart - a constant that differs between the branches, a column one
 				// branch cannot fill, or the anchor field as a last resort.
-				var testExpr = GetLeftSetPredicate()
+				var testExpr = GetBranchTest()
 					?? throw new InvalidOperationException("No way to distinguish difference between two different sets.");
 
 				if (projection1.Type != path.Type)

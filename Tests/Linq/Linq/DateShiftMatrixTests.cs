@@ -1,0 +1,723 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Linq.Expressions;
+
+using LinqToDB;
+using LinqToDB.Data;
+using LinqToDB.Internal.Common;
+using LinqToDB.Mapping;
+
+using NUnit.Framework;
+
+using Shouldly;
+
+namespace Tests.Linq
+{
+	/// <summary>
+	/// A date shifted by a duration, over every combination of the column it is read from, the form the duration
+	/// arrives in and the place the sum is used in. Each cell is compared with the sum the client computes from
+	/// the values the table returns.
+	/// </summary>
+	[TestFixture]
+	public class DateShiftMatrixTests : TestBase
+	{
+		public enum ShiftColumn
+		{
+			Plain,
+			Typed,
+			Day,
+			Converted,
+		}
+
+		public enum ShiftDuration
+		{
+			Captured,
+			CapturedNullable,
+			Inlined,
+			InlinedNullable,
+			ColumnDifference,
+		}
+
+		public enum ShiftShape
+		{
+			Projection,
+			FilterEqual,
+			FilterGreaterOrEqual,
+			Concat,
+		}
+
+		sealed class ShiftHourConverter() : ValueConverter<DateTime, DateTime>(v => v.AddHours(-1), v => v.AddHours(1), false);
+
+		[Table]
+		sealed class ShiftRow
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			[Column] public DateTime Plain { get; set; }
+
+			[Column(DataType = DataType.DateTime)]
+			public DateTime Typed { get; set; }
+
+			[Column(DataType = DataType.Date)]
+			[Column(Configuration = ProviderName.ClickHouse, DataType = DataType.Date32)]
+			public DateTime Day { get; set; }
+
+			[Column(DataType = DataType.DateTime), ValueConverter(ConverterType = typeof(ShiftHourConverter))]
+			public DateTime Converted { get; set; }
+
+			[Column] public DateTime Start { get; set; }
+			[Column] public DateTime End   { get; set; }
+		}
+
+		sealed class Captured
+		{
+			public TimeSpan  Duration;
+			public TimeSpan? NullableDuration;
+			public DateTime  Bound;
+			public DateTime? NullableBound;
+		}
+
+		// More than a day, and a fraction of a second.
+		static readonly TimeSpan Span = new(1, 2, 3, 4, 250);
+
+		// The second row is a week earlier in every column, so no filter of the first row's sum may return it.
+		static ShiftRow[] CreateRows()
+		{
+			var start = new DateTime(2026, 1, 1);
+
+			var row = new ShiftRow
+			{
+				Id        = 1,
+				Plain     = new DateTime(2026, 5, 4, 22, 10, 11, 123),
+				Typed     = new DateTime(2026, 5, 4, 22, 10, 11, 123),
+				Day       = new DateTime(2026, 5, 4),
+				Converted = new DateTime(2026, 5, 4, 22, 10, 11),
+				Start     = start,
+				End       = start + Span,
+			};
+
+			return
+			[
+				row,
+				new ShiftRow
+				{
+					Id        = 2,
+					Plain     = row.Plain.AddDays(-7),
+					Typed     = row.Typed.AddDays(-7),
+					Day       = row.Day.AddDays(-7),
+					Converted = row.Converted.AddDays(-7),
+					Start     = row.Start,
+					End       = row.End,
+				},
+			];
+		}
+
+		static bool IsNullable(ShiftDuration duration) => duration is ShiftDuration.CapturedNullable or ShiftDuration.InlinedNullable;
+
+		static bool IsInlined(ShiftDuration duration) => duration is ShiftDuration.Inlined or ShiftDuration.InlinedNullable;
+
+		static bool IsFilter(ShiftShape shape) => shape is ShiftShape.FilterEqual or ShiftShape.FilterGreaterOrEqual;
+
+		enum Outcome
+		{
+			Value,
+			Refused,
+			RefusedByServer,
+			Skipped,
+		}
+
+		// What a cell answers where the server does not add: the sum of a projection is left to the client, a filter
+		// is refused. The row of a set sends the duration the client holds as a time of day, which DB2 and SAP HANA
+		// refuse to add and Access adds without its days (#6853).
+		static Outcome GetOutcome(string context, ShiftDuration duration, ShiftShape shape)
+		{
+			var isDifference = duration == ShiftDuration.ColumnDifference;
+
+			if (context.IsAnyOf(TestProvName.AllDB2, TestProvName.AllSapHana, TestProvName.AllNativeAccess))
+			{
+				var isAccess = context.IsAnyOf(TestProvName.AllNativeAccess);
+
+				if (isDifference && !isAccess)
+					return Outcome.Refused;
+
+				if (IsFilter(shape))
+					return Outcome.Refused;
+
+				if (shape == ShiftShape.Concat && !isDifference)
+					return isAccess ? Outcome.Skipped : Outcome.RefusedByServer;
+
+				return Outcome.Value;
+			}
+
+			// No date takes an interval of a fraction of a second here.
+			if (isDifference && IsFilter(shape) && context.IsAnyOf(TestProvName.AllInformix))
+				return Outcome.Refused;
+
+			return Outcome.Value;
+		}
+
+		static void Run(Outcome outcome, Action cell)
+		{
+			switch (outcome)
+			{
+				case Outcome.Value:
+					cell();
+					break;
+
+				case Outcome.Refused:
+					Assert.That(
+						() => cell(),
+						Throws.TypeOf<LinqToDBException>().With.Message.Contains("could not be converted to SQL")
+							.Or.TypeOf<LinqToDBException>().With.Message.Contains(ErrorHelper.Error_Interval_Shift));
+					break;
+
+				case Outcome.RefusedByServer:
+					Assert.That(() => cell(), Throws.Exception.Not.TypeOf<ShouldAssertException>());
+					break;
+
+				case Outcome.Skipped:
+					Assert.Ignore("The duration is sent as a time of day and loses its days: https://github.com/linq2db/linq2db/issues/6853");
+					break;
+			}
+		}
+
+		static DateTime GetValue(ShiftRow row, ShiftColumn column)
+		{
+			return column switch
+			{
+				ShiftColumn.Plain     => row.Plain,
+				ShiftColumn.Typed     => row.Typed,
+				ShiftColumn.Day       => row.Day,
+				ShiftColumn.Converted => row.Converted,
+				_                     => throw new ArgumentOutOfRangeException(nameof(column)),
+			};
+		}
+
+		static Expression GetDuration(ParameterExpression row, ShiftDuration duration, Captured captured)
+		{
+			var holder = Expression.Constant(captured);
+
+			return duration switch
+			{
+				ShiftDuration.Captured         => Expression.Field(holder, nameof(Captured.Duration)),
+				ShiftDuration.CapturedNullable => Expression.Field(holder, nameof(Captured.NullableDuration)),
+				ShiftDuration.Inlined          => Expression.Call(typeof(Sql), nameof(Sql.ToSql), [typeof(TimeSpan)],  Expression.Field(holder, nameof(Captured.Duration))),
+				ShiftDuration.InlinedNullable  => Expression.Call(typeof(Sql), nameof(Sql.ToSql), [typeof(TimeSpan?)], Expression.Field(holder, nameof(Captured.NullableDuration))),
+				ShiftDuration.ColumnDifference => Expression.Subtract(Expression.Property(row, nameof(ShiftRow.End)), Expression.Property(row, nameof(ShiftRow.Start))),
+				_                              => throw new ArgumentOutOfRangeException(nameof(duration)),
+			};
+		}
+
+		// The sum as the compiler writes it: over a nullable duration the date is converted and the operator lifted.
+		static Expression MakeShift(Expression column, Expression duration)
+		{
+			if (duration.Type == typeof(TimeSpan?))
+				column = Expression.Convert(column, typeof(DateTime?));
+
+			return Expression.Add(column, duration);
+		}
+
+		[Test]
+		public void Shift(
+			[DataSources(false)] string        context,
+			[Values]             ShiftColumn   column,
+			[Values]             ShiftDuration duration,
+			[Values]             ShiftShape    shape)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(CreateRows());
+
+			var stored  = t.Single(r => r.Id == 1);
+			var outcome = GetOutcome(context, duration, shape);
+
+			if (IsNullable(duration))
+				Run(outcome, () => Check<DateTime?>(t, stored, column, duration, shape));
+			else
+				Run(outcome, () => Check<DateTime>(t, stored, column, duration, shape));
+		}
+
+		static void Check<T>(ITable<ShiftRow> t, ShiftRow stored, ShiftColumn column, ShiftDuration duration, ShiftShape shape)
+		{
+			var span     = duration == ShiftDuration.ColumnDifference ? stored.End - stored.Start : Span;
+			var sum      = GetValue(stored, column) + span;
+			var expected = (T)(object)sum;
+
+			var captured = new Captured
+			{
+				Duration         = Span,
+				NullableDuration = Span,
+				Bound            = sum,
+				NullableBound    = sum,
+			};
+
+			var row      = Expression.Parameter(typeof(ShiftRow), "r");
+			var shifted  = MakeShift(Expression.Property(row, column.ToString()), GetDuration(row, duration, captured));
+			var selector = Expression.Lambda<Func<ShiftRow, T>>(shifted, row);
+			var bound    = Expression.Field(
+				Expression.Constant(captured),
+				typeof(T) == typeof(DateTime) ? nameof(Captured.Bound) : nameof(Captured.NullableBound));
+
+			var first = t.Where(r => r.Id == 1);
+
+			switch (shape)
+			{
+				case ShiftShape.Projection:
+				{
+					first
+						.Select(selector)
+						.Single()
+						.ShouldBe(expected);
+
+					break;
+				}
+
+				case ShiftShape.FilterEqual:
+				{
+					t
+						.Count(Expression.Lambda<Func<ShiftRow, bool>>(Expression.Equal(shifted, bound), row))
+						.ShouldBe(1);
+
+					break;
+				}
+
+				case ShiftShape.FilterGreaterOrEqual:
+				{
+					t
+						.Count(Expression.Lambda<Func<ShiftRow, bool>>(Expression.GreaterThanOrEqual(shifted, bound), row))
+						.ShouldBe(1);
+
+					break;
+				}
+
+				case ShiftShape.Concat:
+				{
+					first
+						.Select(selector)
+						.Concat(first.Select(selector))
+						.ToList()
+						.ShouldBe(new List<T> { expected, expected });
+
+					break;
+				}
+			}
+		}
+
+		[Test]
+		public void DifferenceUnderDistinct([DataSources(false)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(CreateRows());
+
+			var stored = t.Single(r => r.Id == 1);
+
+			// Where the server does not subtract, the difference is a value of the client over columns the row does
+			// not hold, which Distinct() refuses.
+			var isRefused = context.IsAnyOf(TestProvName.AllNativeAccess, TestProvName.AllInformix);
+
+			Run(isRefused ? Outcome.Refused : Outcome.Value, () => t
+				.Select(r => r.End - r.Start)
+				.Distinct()
+				.ToList()
+				.ShouldBe([stored.End - stored.Start]));
+
+			// DB2 and SAP HANA subtract, and have nothing to add the difference with.
+			Run(isRefused || context.IsAnyOf(TestProvName.AllDB2, TestProvName.AllSapHana) ? Outcome.Refused : Outcome.Value, () => t
+				.Where(r => r.Id == 1)
+				.Select(r => r.Plain + (r.End - r.Start))
+				.Distinct()
+				.ToList()
+				.ShouldBe([stored.Plain + (stored.End - stored.Start)]));
+		}
+
+		sealed class UtcKindConverter() : ValueConverter<DateTime, DateTime>(v => v, v => DateTime.SpecifyKind(v, DateTimeKind.Utc), false);
+
+		sealed class TextDateConverter() : ValueConverter<DateTime, string>(
+			v => v.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
+			v => DateTime.ParseExact(v, "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
+			false);
+
+		sealed class OffsetAsUtcConverter() : ValueConverter<DateTimeOffset, DateTime>(
+			v => v.UtcDateTime,
+			v => new DateTimeOffset(DateTime.SpecifyKind(v, DateTimeKind.Utc)),
+			false);
+
+		[Table]
+		sealed class ConvertedShiftRow
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			[Column, ValueConverter(ConverterType = typeof(UtcKindConverter))]
+			public DateTime Utc { get; set; }
+
+			[Column, ValueConverter(ConverterType = typeof(ShiftHourConverter))]
+			public DateTime Hour { get; set; }
+
+			[Column(DataType = DataType.VarChar, Length = 30), ValueConverter(ConverterType = typeof(TextDateConverter))]
+			public DateTime Text { get; set; }
+
+			[Column] public DateTime Plain { get; set; }
+
+			// A type that holds no time of day, which the sum has.
+			[Column(DataType = DataType.Date), ValueConverter(ConverterType = typeof(UtcKindConverter))]
+			public DateTime Day { get; set; }
+
+			[Column, ValueConverter(ConverterType = typeof(OffsetAsUtcConverter))]
+			public DateTimeOffset Offset { get; set; }
+
+			// Access has no 64-bit integer and keeps a duration as money.
+			[Column(DataType = DataType.Int64)]
+			[Column(Configuration = ProviderName.Access, DataType = DataType.Money)]
+			[Duration(DurationUnit.Second)]
+			public TimeSpan Elapsed { get; set; }
+		}
+
+		static ConvertedShiftRow[] CreateConvertedRows()
+		{
+			var first  = new DateTime(2026, 5, 4, 22, 10, 11);
+			var second = first.AddDays(3);
+
+			return
+			[
+				new() { Id = 1, Utc = first,  Hour = first,  Text = first,  Plain = first,  Day = first.Date,  Offset = new DateTimeOffset(first,  TimeSpan.Zero), Elapsed = TimeSpan.FromSeconds(90) },
+				new() { Id = 2, Utc = second, Hour = second, Text = second, Plain = second, Day = second.Date, Offset = new DateTimeOffset(second, TimeSpan.Zero), Elapsed = TimeSpan.FromSeconds(90) },
+			];
+		}
+
+		// A converter that stores a date leaves the server a date to add to; the value compared with the sum goes
+		// through the same converter.
+		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllDB2, TestProvName.AllSapHana, TestProvName.AllNativeAccess], ErrorMessage = ErrorHelper.Error_Interval_Shift)]
+		public void ShiftOfDateStoredByConverter([DataSources(false)] string context)
+		{
+			var rows    = CreateConvertedRows();
+			var first   = rows[0].Utc;
+			var elapsed = rows[0].Elapsed;
+			var ts      = new TimeSpan(1, 2, 3, 4);
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(rows);
+
+			t
+				.Where(r => r.Utc + r.Elapsed == first + elapsed)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+
+			t
+				.Where(r => r.Hour + r.Elapsed == first + elapsed)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+
+			t
+				.Where(r => r.Hour + r.Elapsed < first.AddDays(1))
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+
+			t
+				.Where(r => r.Utc + ts == first + ts)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+
+			t
+				.Where(r => r.Hour + ts == first + ts)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+
+			t
+				.Where(r => r.Hour + (TimeSpan?)ts == first + ts)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+
+			// The column holds no time of day; the value compared with the sum keeps its own.
+			var day = first.Date;
+
+			t
+				.Where(r => r.Day + r.Elapsed == day + elapsed)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+
+			t
+				.Where(r => r.Day + ts == day + ts)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+
+			db.InlineParameters = true;
+
+			t
+				.Where(r => r.Day + r.Elapsed == day + elapsed)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+
+			db.InlineParameters = false;
+
+			// A date with an offset stored as a date is shifted as the date it is stored as.
+			var offset = rows[0].Offset;
+
+			t
+				.Where(r => r.Offset + r.Elapsed == offset + elapsed)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+
+			t
+				.Where(r => r.Offset + ts == offset + ts)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+
+			t
+				.OrderByDescending(r => r.Offset + r.Elapsed)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([2, 1]);
+
+			// start + (end - start) is end, so the value is compared as end is, not as start. Informix does not
+			// subtract two dates.
+			if (!context.IsAnyOf(TestProvName.AllInformix))
+			{
+				t
+					.Where(r => r.Hour + (r.Plain - r.Hour) == first)
+					.Select(r => r.Id)
+					.ToArray()
+					.ShouldBe([1]);
+			}
+
+			// The sum is compared through the converter, as its column is, so a column without one is refused beside it.
+			Assert.That(
+				() => t
+					.Where(r => r.Utc + r.Elapsed == r.Plain)
+					.Count(),
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains("their value converters do not agree"));
+
+			t
+				.OrderByDescending(r => r.Hour + r.Elapsed)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([2, 1]);
+
+			t
+				.Select(r => r.Hour + r.Elapsed)
+				.Max()
+				.ShouldBe(rows[1].Hour + elapsed);
+
+			t
+				.Where(r => r.Id == 1)
+				.Set(r => r.Plain, r => r.Utc + r.Elapsed)
+				.Set(r => r.Utc,   r => r.Utc + ts)
+				.Update();
+
+			var updated = t.Single(r => r.Id == 1);
+
+			updated.Plain.ShouldBe(first + elapsed);
+			updated.Utc.ShouldBe(first + ts);
+		}
+
+		// What a converter stores as text is not for the server to add to.
+		[Test]
+		public void ShiftOfTextStoredByConverter([DataSources(false)] string context)
+		{
+			var rows = CreateConvertedRows();
+			var ts   = new TimeSpan(1, 2, 3, 4);
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(rows);
+
+			t
+				.Where(r => r.Id == 1)
+				.Select(r => r.Text + ts)
+				.Single()
+				.ShouldBe(rows[0].Text + ts);
+
+			t
+				.Where(r => r.Id == 1)
+				.Select(r => r.Text + Sql.ToSql(ts))
+				.Single()
+				.ShouldBe(rows[0].Text + ts);
+
+			t
+				.Where(r => r.Id == 1)
+				.Select(r => r.Text + Sql.ToSql((TimeSpan?)ts))
+				.Single()
+				.ShouldBe(rows[0].Text + ts);
+
+			Assert.That(
+				() => t
+					.OrderBy(r => r.Text + ts)
+					.Select(r => r.Id)
+					.ToArray(),
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains(ErrorHelper.Error_Interval_ShiftConverted));
+
+			Assert.That(
+				() => t
+					.OrderBy(r => r.Text + r.Elapsed)
+					.Select(r => r.Id)
+					.ToArray(),
+				Throws.TypeOf<LinqToDBException>().With.Message.Contains(ErrorHelper.Error_Interval_ShiftConverted));
+		}
+
+		[Table]
+		sealed class CoarseShiftRow
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			[Column(Configuration = ProviderName.PostgreSQL, DbType = "date")]
+			[Column(Configuration = ProviderName.SqlServer,  DataType = DataType.DateTime2, Precision = 0)]
+			public DateTime Coarse { get; set; }
+		}
+
+		// A column made coarse by its database type or by a precision does not type the value compared with its sum.
+		[Test]
+		public void ShiftOfColumnMadeCoarseByDbTypeOrPrecision([IncludeDataSources(TestProvName.AllPostgreSQL, TestProvName.AllSqlServer2008Plus)] string context)
+		{
+			var stored = new DateTime(2026, 5, 4);
+			var ts     = new TimeSpan(0, 2, 3, 4, 250);
+			var bound  = stored + ts;
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(new[]
+			{
+				new CoarseShiftRow { Id = 1, Coarse = stored            },
+				new CoarseShiftRow { Id = 2, Coarse = stored.AddDays(3) },
+			});
+
+			t
+				.Where(r => r.Coarse + ts == bound)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+		}
+
+		[Table]
+		sealed class ZonedShiftRow
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			[Column(DataType = DataType.DateTimeOffset)]
+			public DateTime Zoned { get; set; }
+		}
+
+		// A DateTime stored with a time zone is an instant: neither the sum nor the value compared with it may be
+		// read in the session's zone.
+		[Test]
+		public void ShiftOfZonedDateTimeInTimeZone([IncludeDataSources(TestProvName.AllPostgreSQL, TestProvName.AllDuckDB)] string context)
+		{
+			using var db = GetDataConnection(context);
+
+			var first = new DateTime(2026, 5, 4, 10, 0, 0, DateTimeKind.Utc);
+			var ts    = new TimeSpan(1, 2, 3, 4);
+			var bound = first + ts;
+
+			// The rows are written as literals without a zone, so they are stored while the session is in UTC.
+			db.Execute("SET TimeZone = 'UTC'");
+
+			using var t = db.CreateLocalTable(new[]
+			{
+				new ZonedShiftRow { Id = 1, Zoned = first              },
+				new ZonedShiftRow { Id = 2, Zoned = first.AddHours(9)  },
+				new ZonedShiftRow { Id = 3, Zoned = first.AddHours(-9) },
+			});
+
+			db.Execute("SET TimeZone = 'Asia/Tokyo'");
+
+			// The column itself is found by its instant, so the sum has to be.
+			t
+				.Where(r => r.Zoned == first)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+
+			t
+				.Where(r => r.Zoned + ts == bound)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+
+			t
+				.Where(r => r.Zoned + Sql.ToSql(ts) == bound)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+
+			t
+				.Where(r => r.Zoned + ts >= bound)
+				.OrderBy(r => r.Id)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1, 2]);
+
+			// Read as the column itself is read, whatever kind the provider gives a DateTime it returns.
+			var stored = t
+				.Where(r => r.Id == 1)
+				.Select(r => r.Zoned)
+				.Single();
+
+			t
+				.Where(r => r.Id == 1)
+				.Select(r => r.Zoned + ts)
+				.Single()
+				.ShouldBe(stored + ts);
+		}
+
+		[Test]
+		public void CompiledShift(
+			[DataSources(false)] string      context,
+			[Values]             ShiftColumn column,
+			[Values]             bool        isNullable,
+			[Values]             bool        isFilter)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(CreateRows());
+
+			var stored  = t.Single(r => r.Id == 1);
+			var sum     = GetValue(stored, column) + Span;
+			var outcome = GetOutcome(context, ShiftDuration.Captured, isFilter ? ShiftShape.FilterEqual : ShiftShape.Projection);
+
+			if (isNullable)
+				Run(outcome, () => CheckCompiled<TimeSpan?, DateTime?>(db, column, isFilter, Span, sum));
+			else
+				Run(outcome, () => CheckCompiled<TimeSpan, DateTime>(db, column, isFilter, Span, sum));
+		}
+
+		static void CheckCompiled<TDuration, T>(IDataContext db, ShiftColumn column, bool isFilter, TDuration duration, T expected)
+		{
+			var context   = Expression.Parameter(typeof(IDataContext), "db");
+			var parameter = Expression.Parameter(typeof(TDuration), "p");
+			var row       = Expression.Parameter(typeof(ShiftRow), "r");
+			var shifted   = MakeShift(Expression.Property(row, column.ToString()), parameter);
+			var table     = Expression.Call(typeof(DataExtensions), nameof(DataExtensions.GetTable), [typeof(ShiftRow)], context);
+
+			if (isFilter)
+			{
+				var predicate = Expression.Lambda<Func<ShiftRow, bool>>(Expression.Equal(shifted, Expression.Constant(expected, typeof(T))), row);
+				var filtered  = Expression.Call(typeof(Queryable), nameof(Queryable.Where), [typeof(ShiftRow)], table, Expression.Quote(predicate));
+				var query     = CompiledQuery.Compile(Expression.Lambda<Func<IDataContext, TDuration, IQueryable<ShiftRow>>>(filtered, context, parameter));
+
+				query(db, duration)
+					.Count()
+					.ShouldBe(1);
+			}
+			else
+			{
+				var isFirst  = Expression.Lambda<Func<ShiftRow, bool>>(Expression.Equal(Expression.Property(row, nameof(ShiftRow.Id)), Expression.Constant(1)), row);
+				var first    = Expression.Call(typeof(Queryable), nameof(Queryable.Where), [typeof(ShiftRow)], table, Expression.Quote(isFirst));
+				var selector = Expression.Lambda<Func<ShiftRow, T>>(shifted, row);
+				var selected = Expression.Call(typeof(Queryable), nameof(Queryable.Select), [typeof(ShiftRow), typeof(T)], first, Expression.Quote(selector));
+				var query    = CompiledQuery.Compile(Expression.Lambda<Func<IDataContext, TDuration, IQueryable<T>>>(selected, context, parameter));
+
+				query(db, duration)
+					.Single()
+					.ShouldBe(expected);
+			}
+		}
+	}
+}

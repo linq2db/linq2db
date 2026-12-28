@@ -6,5 +6,9 @@ namespace LinqToDB.Internal.Expressions
 		PreferClientSide,
 		AggregationFallback,
 		ExplicitEagerLoad,
+		/// <summary>
+		/// The marked expression returns the value of the column it reads, or throws.
+		/// </summary>
+		CheckedRead,
 	}
 }

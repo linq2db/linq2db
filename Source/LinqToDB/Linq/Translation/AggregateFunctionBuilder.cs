@@ -599,6 +599,8 @@ namespace LinqToDB.Linq.Translation
 			/// Register a runtime C# check (e.g. <c>CheckNullValue</c>) that wraps the materialized
 			/// aggregate read. Used by non-nullable Min/Max/Avg, which throw on empty input per LINQ.
 			/// Invoked by <c>AggregateExecuteContext.MakeExpression</c> when materializing.
+			/// The returned expression must evaluate to the value it is given, or throw: <c>Distinct()</c>
+			/// takes it for that value.
 			/// </summary>
 			public void SetMaterializationCheck(Func<Expression, Expression> check) => MaterializationCheck = check;
 

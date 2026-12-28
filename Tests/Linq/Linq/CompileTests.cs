@@ -75,6 +75,94 @@ namespace Tests.Linq
 		}
 
 		[Test]
+		public void CompiledTakeSkipLambdaOverParameter([DataSources] string context)
+		{
+			var query = CompiledQuery.Compile((ITestDataContext db, int skip, int take) => db.Child
+				.OrderBy(c => c.ParentID)
+				.ThenBy(c => c.ChildID)
+				.Skip(() => skip)
+				.Take(() => take));
+
+			using var db = GetDataContext(context);
+
+			AreEqual(
+				Child
+					.OrderBy(c => c.ParentID)
+					.ThenBy(c => c.ChildID)
+					.Skip(2)
+					.Take(3),
+				query(db, 2, 3));
+		}
+
+		[Test]
+		public void CompiledWhereOverBooleanParameter([DataSources] string context)
+		{
+			var query = CompiledQuery.Compile((ITestDataContext db, bool flag) => db.Child
+				.Where(c => flag)
+				.Select(c => c.ChildID));
+
+			using var db = GetDataContext(context);
+
+			query(db, false)
+				.ToList()
+				.ShouldBeEmpty();
+
+			query(db, true)
+				.ToList()
+				.Count
+				.ShouldBe(Child.Count());
+		}
+
+		// Where the provider cannot shift a date, the sum is the client's.
+		[Test]
+		public void CompiledDateShiftedByParameter([DataSources] string context)
+		{
+			var plus  = CompiledQuery.Compile((ITestDataContext db, TimeSpan ts) => db.Types.Select(t => t.DateTimeValue + ts));
+			var minus = CompiledQuery.Compile((ITestDataContext db, TimeSpan ts) => db.Types.Select(t => t.DateTimeValue - ts));
+
+			using var db = GetDataContext(context);
+
+			var ts = TimeSpan.FromDays(1);
+
+			// Read back, not taken from the seed: a provider's column can hold less of a second than the seed has.
+			var dates = db.Types
+				.Select(t => t.DateTimeValue)
+				.ToList();
+
+			AreEqual(
+				dates.Select(d => d + ts),
+				plus(db, ts));
+
+			AreEqual(
+				dates.Select(d => d - ts),
+				minus(db, ts));
+		}
+
+		[Test]
+		public void CompiledDateShiftedByNullableParameter([DataSources] string context)
+		{
+			var plus  = CompiledQuery.Compile((ITestDataContext db, TimeSpan? ts) => db.Types.Select(t => t.DateTimeValue + ts));
+			var minus = CompiledQuery.Compile((ITestDataContext db, TimeSpan? ts) => db.Types.Select(t => t.DateTimeValue - ts));
+
+			using var db = GetDataContext(context);
+
+			var dates = db.Types
+				.Select(t => t.DateTimeValue)
+				.ToList();
+
+			foreach (var ts in new TimeSpan?[] { TimeSpan.FromDays(1), null })
+			{
+				AreEqual(
+					dates.Select(d => d + ts),
+					plus(db, ts));
+
+				AreEqual(
+					dates.Select(d => d - ts),
+					minus(db, ts));
+			}
+		}
+
+		[Test]
 		public void CompiledTest2([DataSources] string context)
 		{
 			var query = CompiledQuery.Compile((ITestDataContext db, int n) =>
@@ -179,23 +267,15 @@ namespace Tests.Linq
 
 			const int count = 100;
 
-			var threads = new Task[count];
 			var results = new int [count, 2];
 
-			for (var i = 0; i < count; i++)
+			RunConcurrently(count, n =>
 			{
-				var n = i;
-
-				threads[i] = Task.Run(() =>
-				{
-					using var db = GetDataContext(context);
-					var id = (n % 6) + 1;
-					results[n, 0] = id;
-					results[n, 1] = query(db, id);
-				});
-			}
-
-			Task.WaitAll(threads);
+				using var db = GetDataContext(context);
+				var id = (n % 6) + 1;
+				results[n, 0] = id;
+				results[n, 1] = query(db, id);
+			});
 
 			for (var i = 0; i < count; i++)
 				Assert.That(results[i, 1], Is.EqualTo(results[i, 0]));
@@ -210,23 +290,15 @@ namespace Tests.Linq
 
 			const int count = 100;
 
-			var threads = new Task[count];
 			var results = new int [count, 2];
 
-			for (var i = 0; i < count; i++)
+			RunConcurrently(count, n =>
 			{
-				var n = i;
-
-				threads[i] = Task.Run(() =>
-				{
-					using var db = GetDataContext(context);
-					var id = (n % 6) + 1;
-					results[n, 0] = id;
-					results[n, 1] = query(db, id, id);
-				});
-			}
-
-			Task.WaitAll(threads);
+				using var db = GetDataContext(context);
+				var id = (n % 6) + 1;
+				results[n, 0] = id;
+				results[n, 1] = query(db, id, id);
+			});
 
 			for (var i = 0; i < count; i++)
 				Assert.That(results[i, 1], Is.EqualTo(results[i, 0]));
@@ -236,23 +308,18 @@ namespace Tests.Linq
 		[NoBaselines("Multi-threading")]
 		public void ConcurrentTest2([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
-			var threads = new Task[100];
 			var results = new int [100,2];
 
-			for (var i = 0; i < 100; i++)
+			RunConcurrently(100, n =>
 			{
-				var n = i;
-
-				threads[i] = Task.Run(() =>
-				{
-					using var db = GetDataContext(context);
-					var id = (n % 6) + 1;
-					results[n, 0] = id;
-					results[n, 1] = db.Parent.Where(p => p.ParentID == id).First().ParentID;
-				});
-			}
-
-			Task.WaitAll(threads);
+				using var db = GetDataContext(context);
+				var id = (n % 6) + 1;
+				results[n, 0] = id;
+				results[n, 1] = db.Parent
+					.Where(p => p.ParentID == id)
+					.First()
+					.ParentID;
+			});
 
 			for (var i = 0; i < 100; i++)
 				Assert.That(results[i, 1], Is.EqualTo(results[i, 0]));
@@ -262,27 +329,22 @@ namespace Tests.Linq
 		[NoBaselines("Multi-threading")]
 		public void ConcurrentTest3([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
-			var threadCount = 100;
+			const int count = 100;
 
-			var threads = new Task[threadCount];
-			var results = new int [threadCount,2];
+			var results = new int [count,2];
 
-			for (var i = 0; i < threadCount; i++)
+			RunConcurrently(count, n =>
 			{
-				var n = i;
+				using var db = GetDataContext(context);
+				var id = (n % 6) + 1;
+				results[n, 0] = id;
+				results[n, 1] = db.Parent
+					.Where(p => p.ParentID == id && id >= 0)
+					.First()
+					.ParentID;
+			});
 
-				threads[i] = Task.Run(() =>
-				{
-					using var db = GetDataContext(context);
-					var id = (n % 6) + 1;
-					results[n, 0] = id;
-					results[n, 1] = db.Parent.Where(p => p.ParentID == id && id >= 0).First().ParentID;
-				});
-			}
-
-			Task.WaitAll(threads);
-
-			for (var i = 0; i < threadCount; i++)
+			for (var i = 0; i < count; i++)
 				Assert.That(results[i, 1], Is.EqualTo(results[i, 0]));
 		}
 
@@ -1329,8 +1391,6 @@ namespace Tests.Linq
 				.ShouldBe([1], ignoreOrder: true);
 		}
 
-		[ActiveIssue(6352, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[1, 2]{1}but was",
-			Details = "IgnoreFilters with List<string> keys in a compiled query ignores no filter and returns no rows; measured on every local provider.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6352"), QueryCacheTest]
 		public void CompiledIgnoreFiltersWithListOfKeys([DataSources] string context)
 		{
@@ -1356,6 +1416,46 @@ namespace Tests.Linq
 				.ToArray();
 
 			ids.ShouldBe([1, 2]);
+
+			var idsWithOtherKey = compiled(db, ["low"])
+				.Select(p => p.ID)
+				.OrderBy(id => id)
+				.ToArray();
+
+			idsWithOtherKey.ShouldBe([3, 4]);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6352")]
+		public void NestedIgnoreFiltersWithListOfKeys([DataSources] string context)
+		{
+			var ms = new FluentMappingBuilder(new MappingSchema())
+				.Entity<Person>()
+					.HasQueryFilter("low",  p => p.ID <= 2)
+					.HasQueryFilter("high", p => p.ID >= 3)
+				.Build()
+				.MappingSchema;
+
+			using var db = GetDataContext(context, o => o.UseMappingSchema(ms));
+
+			int[] GetIds(List<string> ignored)
+			{
+				var query =
+					from d in db.GetTable<Doctor>()
+					from p in db.GetTable<Person>()
+						.IgnoreFilters(ignored)
+					orderby p.ID
+					select p.ID;
+
+				return query.ToArray();
+			}
+
+			var ids = GetIds(["high"]);
+
+			ids.ShouldBe([1, 2]);
+
+			var idsWithOtherKey = GetIds(["low"]);
+
+			idsWithOtherKey.ShouldBe([3, 4]);
 		}
 
 #if NET9_0_OR_GREATER

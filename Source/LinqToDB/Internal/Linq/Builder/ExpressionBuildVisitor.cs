@@ -52,6 +52,9 @@ namespace LinqToDB.Internal.Linq.Builder
 		ColumnDescriptor? ConstantDescriptor =>
 			ReferenceEquals(CurrentDescriptor, _suggestedDescriptor.Descriptor) ? _suggestedDescriptor.ForConstants : CurrentDescriptor;
 
+		bool KeepsValueType =>
+			_suggestedDescriptor.KeepsValueType && ReferenceEquals(CurrentDescriptor, _suggestedDescriptor.Descriptor);
+
 		public IBuildContext? BuildContext
 		{
 			get;
@@ -611,6 +614,12 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (_buildFlags.HasFlag(BuildFlags.ForSetProjection))
 				flags |= ProjectFlags.ForSetProjection;
 
+			if (_buildFlags.HasFlag(BuildFlags.ForLoadWith))
+				flags |= ProjectFlags.ForLoadWith;
+
+			if (_buildFlags.HasFlag(BuildFlags.RowReadLater))
+				flags |= ProjectFlags.RowReadLater;
+
 			return flags;
 		}
 
@@ -1007,7 +1016,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (HandleSqlRelated(node, out var translatedSqlRelated))
 				return translatedSqlRelated;
 
-			if (_buildPurpose is BuildPurpose.Sql || _buildFlags.HasFlag(BuildFlags.ForSetProjection))
+			if (_buildPurpose is BuildPurpose.Sql || (_buildPurpose is BuildPurpose.Expression && _buildFlags.HasFlag(BuildFlags.ForSetProjection)))
 			{
 				var generic = Builder.ParseGenericConstructor(node, ProjectFlags.SQL, CurrentDescriptor);
 				if (!IsSame(generic, node))
@@ -1016,6 +1025,9 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			if (_buildPurpose is BuildPurpose.Expression or BuildPurpose.Traverse or BuildPurpose.Expand or BuildPurpose.Extract or BuildPurpose.SubQuery)
 			{
+				// The descriptor describes the value the call returns, not the arguments it takes.
+				using var saveDescriptor = UsingColumnDescriptor(null);
+
 				var newNode = base.VisitMethodCall(node);
 				FoundRoot = null;
 				return newNode;
@@ -1999,6 +2011,10 @@ namespace LinqToDB.Internal.Linq.Builder
 				if (table.IsOptional)
 					isOptional = true;
 			}
+
+			// A context that keeps its own LoadWith is loaded by it, not by the table its rows came from.
+			if (Builder.BuildLoadWithExpression(rootContext) is ContextRefExpression { BuildContext: ILoadWithContext { LoadWithRoot: { } ownLoadWith } })
+				loadWith = ownLoadWith;
 
 			if (forContext?.IsOptional == true)
 				isOptional = true;
@@ -3233,7 +3249,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				return node.Update(Visit(node.InnerExpression));
 			}
 
-			// MarkerType.AggregationFallback or MarkerType.None
+			// What any other marker marks is left as it is.
 			return node;
 		}
 
@@ -3241,7 +3257,7 @@ namespace LinqToDB.Internal.Linq.Builder
 		{
 			if (_buildPurpose is BuildPurpose.Sql && Builder.CanBeEvaluatedOnClient(node))
 			{
-				var sqlParam = Builder.ParametersContext.BuildParameter(BuildContext, node, CurrentDescriptor, alias: Alias);
+				var sqlParam = Builder.ParametersContext.BuildParameter(BuildContext, node, CurrentDescriptor, alias: Alias, keepsValueType: KeepsValueType);
 
 				if (sqlParam != null)
 				{
@@ -3328,7 +3344,9 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (Builder.PreferServerSide(node, false))
 				return false;
 
-			return _buildPurpose is BuildPurpose.Sql || (_buildPurpose is BuildPurpose.Expression && _buildFlags.HasFlag(BuildFlags.ForSetProjection));
+			// A value that reads no column does not tell two rows of a DISTINCT apart, so it is not a column there.
+			return _buildPurpose is BuildPurpose.Sql
+				|| (_buildPurpose is BuildPurpose.Expression && _buildFlags.HasFlag(BuildFlags.ForSetProjection) && !_buildFlags.HasFlag(BuildFlags.RowReadLater));
 		}
 
 		public bool HandleValue(Expression node, [NotNullWhen(true)] out Expression? translated)
@@ -3357,7 +3375,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 					if (toTranslate is not SqlGenericConstructorExpression)
 					{
-						sql = Builder.ParametersContext.BuildParameter(BuildContext, toTranslate, CurrentDescriptor, alias: Alias);
+						sql = Builder.ParametersContext.BuildParameter(BuildContext, toTranslate, CurrentDescriptor, alias: Alias, keepsValueType: KeepsValueType);
 					}
 				}
 
@@ -3447,6 +3465,14 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			_disableSubqueries.Pop();
 			_disableSubqueries.Pop();
+
+			// A refusal that loading the rows and computing on the client would not answer either. A list is loaded and
+			// put together on the client, so it is left to that.
+			if (errorExpression is SqlErrorExpression { IsCritical: true } criticalError && !MappingSchema.IsCollectionType(node.Type))
+			{
+				subqueryExpression = criticalError.WithType(node.Type);
+				return true;
+			}
 
 			if (ctx is null || errorMessage is not null)
 			{
@@ -3609,7 +3635,13 @@ namespace LinqToDB.Internal.Linq.Builder
 			return base.VisitContextRefExpression(node);
 		}
 
-		readonly record struct SuggestedDescriptor(ColumnDescriptor? Descriptor, ColumnDescriptor? ForConstants);
+		/// <param name="Descriptor">Column lent to a value written beside an expression.</param>
+		/// <param name="ForConstants">The same column, or none where a constant keeps its own type.</param>
+		/// <param name="KeepsValueType">
+		/// The value goes through the converter of <paramref name="Descriptor"/> and keeps the type of what the converter
+		/// returns, not the column's.
+		/// </param>
+		readonly record struct SuggestedDescriptor(ColumnDescriptor? Descriptor, ColumnDescriptor? ForConstants, bool KeepsValueType = false);
 
 		SuggestedDescriptor SuggestColumnDescriptor(Expression expr)
 		{
@@ -3657,6 +3689,18 @@ namespace LinqToDB.Internal.Linq.Builder
 
 				if (QueryHelper.IsCoarserDateTime(columnType, MappingSchema.GetDbDataType(columnType.SystemType)))
 					return new(descriptor, null);
+			}
+
+			// A date computed from a converted column is compared through the converter, and is not stored in the column
+			// either: the value beside it is typed as what the converter returns. A column stored with a time zone still
+			// lends its type, which says how the value is read.
+			if (descriptor is { ValueConverter: { } converter }
+				&& converter.ToProviderExpression.Body.Type.ToUnderlying() is { } storedType
+				&& (storedType == typeof(DateTime) || storedType == typeof(DateTimeOffset))
+				&& !QueryHelper.IsStoredValue(expr)
+				&& descriptor.GetDbDataType(true).DataType != DataType.DateTimeOffset)
+			{
+				return new(descriptor, descriptor, KeepsValueType: true);
 			}
 
 			return new(descriptor, descriptor);
@@ -3730,8 +3774,14 @@ namespace LinqToDB.Internal.Linq.Builder
 				// carries none, and a translator can still have something to say about it - a duration's total
 				// compared against a bound is a comparison of doubles, and the scaling it puts on the column can
 				// move to the other side only where the comparison is in view.
-				if (TranslateMember(BuildContext, node, out var translatedMember) && !DeclinedForSetProjection(node, translatedMember))
+				//
+				// Asked for SQL itself, an operator has no client side to fall through to: the generic handling
+				// below would write the operator the translator has just refused.
+				if (TranslateMember(BuildContext, node, out var translatedMember)
+					&& (_buildPurpose is BuildPurpose.Sql || !DeclinedForSetProjection(node, translatedMember)))
+				{
 					return Visit(translatedMember);
+				}
 
 				// The attribute machinery reads its instructions off a member, so it is asked only where there is
 				// one to read them off.
@@ -3754,10 +3804,15 @@ namespace LinqToDB.Internal.Linq.Builder
 					// Small tuning of final Expression generation
 					//
 					if (node.Left.IsNullValue || node.Right.IsNullValue)
-						shouldSkipSqlConversion = true;
+					{
+						// In a DISTINCT row a null test is a column: left to the client, it would read the columns of what it tests.
+						// A collection is loaded separately, so its null test stays on the client.
+						shouldSkipSqlConversion = !_buildFlags.HasFlag(BuildFlags.RowReadLater) || MappingSchema.IsCollectionType((node.Left.IsNullValue ? node.Right : node.Left).Type);
+					}
 					else if (SequenceHelper.IsSpecialProperty(node.Left, out _, out _) || SequenceHelper.IsSpecialProperty(node.Right, out _, out _))
 						shouldSkipSqlConversion = true;
-					else if (IsPrimitiveConstant(node.Left) || IsPrimitiveConstant(node.Right))
+					// A row of a set is not the final projection: left to the client, the comparison would make a column of its operand.
+					else if (!_buildFlags.HasFlag(BuildFlags.ForSetProjection) && (IsPrimitiveConstant(node.Left) || IsPrimitiveConstant(node.Right)))
 						shouldSkipSqlConversion = true;
 				}
 			}
@@ -3786,7 +3841,17 @@ namespace LinqToDB.Internal.Linq.Builder
 				return Visit(sqlValue);
 
 			if (_buildPurpose is BuildPurpose.Expression)
-				return base.VisitBinary(node);
+			{
+				if (node.NodeType is ExpressionType.Coalesce)
+					return base.VisitBinary(node);
+
+				// The descriptor is of the value the operator makes, not of its operands: in the row of a set an
+				// operand the client holds is sent as a parameter of its own type.
+				using (UsingColumnDescriptor(null))
+				{
+					return base.VisitBinary(node);
+				}
+			}
 
 			if (HandleBinary(node, out var translated))
 				return translated; // Do not Visit again
@@ -4085,12 +4150,12 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			if (shouldCheckColumn)
 			{
-				right = right.Unwrap();
+				right = right.UnwrapValue();
 			}
 			else
 			{
-				left  = left.Unwrap();
-				right = right.Unwrap();
+				left  = left.UnwrapValue();
+				right = right.UnwrapValue();
 			}
 
 			SuggestedDescriptor columnDescriptor = default;
