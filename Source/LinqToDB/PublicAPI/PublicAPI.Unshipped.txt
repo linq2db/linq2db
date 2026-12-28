@@ -306,7 +306,7 @@ static LinqToDB.DataOptionsExtensions.WithEagerLoadingIsolationLevel(this LinqTo
 static LinqToDB.DataOptionsExtensions.WithEagerLoadingTransaction(this LinqToDB.LinqOptions! options, bool useEagerLoadingTransaction) -> LinqToDB.LinqOptions!
 const LinqToDB.Internal.Common.ErrorHelper.Error_DistinctByOrderingInCte = "DistinctBy cannot use an ordering inside a CTE body; order after AsCte() instead." -> string!
 static readonly LinqToDB.Internal.Reflection.Methods.System.Convert_ObjectToString -> System.Reflection.MethodInfo!
-const LinqToDB.Internal.Common.ErrorHelper.MySql.Error_JoinInUpsertSetter = "Feature not supported by database: a setter of InsertOrUpdate or Upsert that needs a JOIN." -> string!
+const LinqToDB.Internal.Common.ErrorHelper.MySql.Error_JoinInUpsertSetter = "InsertOrUpdate and Upsert setters that need a JOIN (an association, or a sub-query used more than once) are not supported for MySQL. Read the value with a separate query first." -> string!
 const LinqToDB.Internal.Common.ErrorHelper.Oracle.Error_ForUpdateNestedQuery = "Oracle FOR UPDATE is only supported on the outermost SELECT, not in nested queries, CTE bodies or set operations." -> string!
 const LinqToDB.Internal.Common.ErrorHelper.Oracle.Error_ForUpdateUnsupportedHint = "Oracle only supports FOR UPDATE subquery hints." -> string!
 const LinqToDB.Internal.Common.ErrorHelper.Oracle.Error_ForUpdateHintParameters = "Oracle subquery hints cannot take hint parameters: pass the FOR UPDATE clause to SubQueryHint(string) or use an OracleHints.ForUpdate*Hint method." -> string!

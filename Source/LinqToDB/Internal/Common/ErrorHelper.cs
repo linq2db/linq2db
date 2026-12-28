@@ -239,7 +239,7 @@
 		public static class MySql
 		{
 			public const string Error_SkipInUpdate       = "Feature not supported by database: Skip in UPDATE.";
-			public const string Error_JoinInUpsertSetter = "Feature not supported by database: a setter of InsertOrUpdate or Upsert that needs a JOIN.";
+			public const string Error_JoinInUpsertSetter = "InsertOrUpdate and Upsert setters that need a JOIN (an association, or a sub-query used more than once) are not supported for MySQL. Read the value with a separate query first.";
 		}
 
 		public static class DynamicColumns

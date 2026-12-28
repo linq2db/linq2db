@@ -81,7 +81,7 @@ namespace LinqToDB.Internal.SqlProvider
 		/// <summary>Optional gate; when set, the step runs only if the condition holds against an earlier step's result.</summary>
 		public SqlStepCondition? RunIf { get; init; }
 
-		/// <summary>Name of the output parameter used when the step produces its value via a database output parameter (Oracle/Firebird identity).</summary>
+		/// <summary>Name of the output parameter used when the step produces its value via a database output parameter (Oracle identity).</summary>
 		public string? OutParameterName { get; init; }
 
 		/// <summary>Database type of the output parameter, when <see cref="OutParameterName"/> is set.</summary>

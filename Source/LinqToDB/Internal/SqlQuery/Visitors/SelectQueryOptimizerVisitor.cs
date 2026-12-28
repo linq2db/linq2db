@@ -4726,8 +4726,9 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 
 			return true;
 
-			// Each copy keeps one column. DISTINCT and a set operation then return other rows, and a grouped query can lose its
-			// order, also when they are nested: the unused columns are removed there too.
+			// Each copy keeps one column. DISTINCT and a set operation then return other rows, a grouped query can lose its
+			// order, and a limit that several rows can satisfy may pick another one. That holds for nested queries too: the
+			// unused columns are removed there as well.
 			static bool IsSameRowPerColumn(SelectQuery query)
 			{
 				var isGrouped = false;
@@ -4741,11 +4742,69 @@ namespace LinqToDB.Internal.SqlQuery.Visitors
 					if (selectQuery.HasSetOperators || selectQuery.Select.IsDistinct)
 						return false;
 
+					if ((selectQuery.Select.TakeValue != null || selectQuery.Select.SkipValue != null) && !IsLimitedByUniqueKey(selectQuery))
+						return false;
+
 					isGrouped |= selectQuery.HasGroupBy;
 					isOrdered |= selectQuery.HasOrderBy;
 				}
 
 				return !isGrouped || !isOrdered;
+			}
+
+			// The rows a limit keeps are fixed when a unique key is filtered by value or is part of the order.
+			static bool IsLimitedByUniqueKey(SelectQuery query)
+			{
+				if (query.HasNoTables || !query.HasGroupBy && QueryHelper.IsAggregationQuery(query) && !QueryHelper.ContainsWindowFunction(query.Select))
+					return true;
+
+				ISqlTableSource source = query;
+
+				while (source is SelectQuery { From.Tables: [{ HasJoins: false } single] })
+					source = single.Source;
+
+				// the key of a CTE, a function or raw SQL is only declared, nothing enforces it
+				if (source is not SqlTable { SqlTableType: SqlTableType.Table } table)
+					return false;
+
+				var keys = new List<IList<ISqlExpression>>();
+				QueryHelper.CollectUniqueKeys(table, false, keys);
+
+				if (ContainsUniqueKey(query.OrderBy.Items.Select(i => GetField(i.Expression)), keys))
+					return true;
+
+				if (query.Where.SearchCondition is not { IsOr: false } condition)
+					return false;
+
+				var sources  = QueryHelper.EnumerateAccessibleSources(query).ToList();
+				var filtered = new List<ISqlExpression>();
+
+				foreach (var predicate in condition.Predicates)
+				{
+					if (predicate is not SqlPredicate.ExprExpr { Operator: SqlPredicate.Operator.Equal } equality)
+						continue;
+
+					if (!QueryHelper.IsDependsOnSources(equality.Expr2, sources))
+						filtered.Add(GetField(equality.Expr1));
+					else if (!QueryHelper.IsDependsOnSources(equality.Expr1, sources))
+						filtered.Add(GetField(equality.Expr2));
+				}
+
+				return ContainsUniqueKey(filtered, keys);
+
+				static ISqlExpression GetField(ISqlExpression expression)
+				{
+					while (true)
+					{
+						var unwrapped = QueryHelper.UnwrapNullablity(expression);
+						var next      = QueryHelper.GetUnderlyingExpression(unwrapped);
+
+						if (next == null || ReferenceEquals(next, unwrapped))
+							return unwrapped;
+
+						expression = next;
+					}
+				}
 			}
 		}
 
