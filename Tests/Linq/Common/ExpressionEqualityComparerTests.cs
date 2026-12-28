@@ -233,6 +233,19 @@ namespace Tests.Common
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6575")]
+		public void ChangeTypeOverSeparateOperandsAgreesWithItsHashCode()
+		{
+			var x        = Expression.Variable(typeof(int), "x");
+			var y        = Expression.Variable(typeof(int), "y");
+			var first    = Expression.Block([x], new ChangeTypeExpression(x, typeof(long)));
+			var second   = Expression.Block([y], new ChangeTypeExpression(y, typeof(long)));
+			var comparer = ExpressionEqualityComparer.Instance;
+
+			comparer.Equals(first, second)
+				.ShouldBe(comparer.GetHashCode(first) == comparer.GetHashCode(second));
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6575")]
 		public void SharedNodeUnderTheSameDeclarationsIsNotCompared()
 		{
 			var parameter = Expression.Parameter(typeof(int), "x");

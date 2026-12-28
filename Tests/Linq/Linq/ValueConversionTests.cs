@@ -3301,7 +3301,9 @@ namespace Tests.Linq
 				.OrderBy(r => r.Id)
 				.ToList();
 
-			rows.Select(r => r.Value).ShouldBe([10, 1]);
+			rows
+				.Select(r => r.Value)
+				.ShouldBe([10, 1]);
 
 			// x => { int x' = x * 10; return x' or x; }, where both variables are named "x"
 			static Expression<Func<int, int>> FromProvider(bool readLocal)
