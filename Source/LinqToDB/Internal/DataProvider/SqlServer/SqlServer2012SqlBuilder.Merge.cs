@@ -9,23 +9,7 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 		// I think we should have single builder with versioning support as inheritance definitely suck for this case
 		protected override void BuildMergeInto(NullabilityContext nullability, SqlMergeStatement merge)
 		{
-			StringBuilder
-				.Append("MERGE INTO ");
-
-			BuildTableName(merge.Target, true, false);
-
-			StringBuilder.Append(' ');
-
-			if (merge.Hint != null)
-			{
-				StringBuilder
-					.Append("WITH(")
-					.Append(merge.Hint)
-					.Append(") ");
-			}
-
-			BuildTableName(merge.Target, false, true);
-			StringBuilder.AppendLine();
+			BuildMergeTarget(merge);
 		}
 
 		protected override void BuildMergeOperationDeleteBySource(NullabilityContext nullability, SqlMergeOperationClause operation)

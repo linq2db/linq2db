@@ -3,6 +3,7 @@ using System.Threading.Tasks;
 
 using LinqToDB;
 using LinqToDB.Internal.Common;
+using LinqToDB.Mapping;
 
 using NUnit.Framework;
 
@@ -67,6 +68,58 @@ namespace Tests.xUpdate
 			rows.Length    .ShouldBe(2);
 			rows[0].Version.ShouldBe(13);
 			rows[1].Version.ShouldBe(7);
+		}
+
+		[Table("UpsertOwner")]
+		sealed class UpsertOwner
+		{
+			[PrimaryKey] public int Id       { get; set; }
+			[Column]     public int DetailId { get; set; }
+			[Column]     public int Version  { get; set; }
+
+			[Association(ThisKey = nameof(DetailId), OtherKey = nameof(UpsertDetail.Id))]
+			public UpsertDetail? Detail { get; set; }
+		}
+
+		[Table("UpsertDetail")]
+		sealed class UpsertDetail
+		{
+			[PrimaryKey] public int Id     { get; set; }
+			[Column]     public int Weight { get; set; }
+		}
+
+		// Sybase: "different MERGE actions are referenced in the same WHEN [NOT] MATCHED clause"
+		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException),
+			TestProvName.AllSapHana, TestProvName.AllSqlServer2005, TestProvName.AllSQLite, TestProvName.AllPostgreSQL14Minus,
+			TestProvName.AllMySql, TestProvName.AllSqlCe, TestProvName.AllAccess,
+			ErrorMessage = ErrorHelper.Error_Upsert_MergeLowering_NotSupported)]
+		public void Enumerable_Update_Set_ReadsTargetAssociation([InsertOrUpdateDataSources(TestProvName.AllSybase)] string context)
+		{
+			using var db      = GetDataContext(context);
+			using var details = db.CreateLocalTable(new[] { new UpsertDetail { Id = 5, Weight = 50 } });
+			using var table   = db.CreateLocalTable(new[] { new UpsertOwner { Id = 1, DetailId = 5, Version = 1 } });
+
+			var payload = new[]
+			{
+				new UpsertOwner { Id = 1, DetailId = 6, Version = 2 },
+				new UpsertOwner { Id = 2, DetailId = 7, Version = 3 },
+			};
+
+			table.Upsert(payload, u => u
+				.Match((t, s) => t.Id == s.Id)
+				.Update(v => v.Set(x => x.Version, (t, s) => t.Detail!.Weight)));
+
+			var rows = table
+				.OrderBy(r => r.Id)
+				.Select(r => new { r.Id, r.DetailId, r.Version })
+				.ToArray();
+
+			rows.ShouldBe(
+			[
+				new { Id = 1, DetailId = 6, Version = 50 },
+				new { Id = 2, DetailId = 7, Version = 3 },
+			]);
 		}
 
 		[Test]

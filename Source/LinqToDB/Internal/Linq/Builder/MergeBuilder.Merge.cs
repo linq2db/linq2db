@@ -22,15 +22,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			protected override BuildSequenceResult BuildMethodCall(ExpressionBuilder builder, MethodCallExpression methodCall, BuildInfo buildInfo)
 			{
 				// Merge(ITable<TTarget> target, string hint)
-
-				var disableFilters = methodCall.Arguments[0] is not MethodCallExpression mc || !string.Equals(mc.Method.Name, nameof(LinqExtensions.AsCte), StringComparison.Ordinal);
-				if (disableFilters)
-					builder.PushDisabledQueryFilters([]);
-
-				var target = builder.BuildSequence(new BuildInfo(buildInfo, methodCall.Arguments[0], new SelectQuery()));
-
-				if (disableFilters)
-					builder.PopDisabledFilter();
+				var target = BuildTarget(builder, new BuildInfo(buildInfo, methodCall.Arguments[0], new SelectQuery()));
 
 				var targetTable = GetTargetTable(target);
 

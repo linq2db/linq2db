@@ -1,8 +1,11 @@
 ﻿using System.Linq;
 
 using LinqToDB;
+using LinqToDB.Mapping;
 
 using NUnit.Framework;
+
+using Shouldly;
 
 using Tests.Model;
 
@@ -1195,6 +1198,119 @@ namespace Tests.xUpdate
 				AssertPerson(idData.Persons[4], result[3]);
 				AssertPerson(idData.Persons[5], result[4]);
 			}
+		}
+
+		[Table]
+		sealed class RecordWithDetail
+		{
+			[PrimaryKey] public int  Id       { get; set; }
+			[Column]     public int  DetailId { get; set; }
+			[Column]     public int? Field    { get; set; }
+
+			[Association(ThisKey = nameof(DetailId), OtherKey = nameof(RecordDetail.Id))]
+			public RecordDetail? Detail { get; set; }
+		}
+
+		[Table]
+		sealed class RecordDetail
+		{
+			[PrimaryKey] public int Id     { get; set; }
+			[Column]     public int Status { get; set; }
+		}
+
+		static readonly RecordDetail[] _details =
+		[
+			new() { Id = 1, Status = 100 },
+			new() { Id = 2, Status = 200 },
+		];
+
+		static readonly RecordWithDetail[] _targetRecords =
+		[
+			new() { Id = 1, DetailId = 2 },
+			new() { Id = 2, DetailId = 1 },
+		];
+
+		static readonly RecordWithDetail[] _sourceRecords =
+		[
+			new() { Id = 1, DetailId = 1, Field = 10 },
+			new() { Id = 2, DetailId = 2, Field = 20 },
+			new() { Id = 3, DetailId = 2, Field = 30 },
+		];
+
+		// Sybase: "different MERGE actions are referenced in the same WHEN [NOT] MATCHED clause", with either source
+		[Test]
+		public void TargetAssociationInUpdateSetter([MergeDataContextSource(TestProvName.AllSybase)] string context, [Values] bool clientSource)
+		{
+			using var db      = GetDataContext(context);
+			using var details = db.CreateLocalTable(_details);
+			using var target  = db.CreateLocalTable(_targetRecords);
+			using var stored  = db.CreateLocalTable("RecordSource", _sourceRecords);
+
+			var source = clientSource
+				? _sourceRecords.AsQueryable(db)
+				: stored;
+
+			// the update reads only the association, so its column comes before the source columns that the insert adds
+			var rows = target
+				.Merge()
+				.Using(source)
+				.On((t, s) => t.Id == s.Id)
+				.UpdateWhenMatched((t, s) => new RecordWithDetail()
+				{
+					Field = t.Detail!.Status
+				})
+				.InsertWhenNotMatched()
+				.Merge();
+
+			var result = target
+				.OrderBy(t => t.Id)
+				.Select(t => new { t.DetailId, t.Field })
+				.ToArray();
+
+			AssertRowCount(3, rows, context);
+
+			result.ShouldBe(
+			[
+				new { DetailId = 2, Field = (int?)200 },
+				new { DetailId = 1, Field = (int?)100 },
+				new { DetailId = 2, Field = (int?)30 },
+			]);
+		}
+
+		[Test]
+		public void TargetAssociationInUpdateCondition(
+			[MergeDataContextSource(TestProvName.AllInformix, TestProvName.AllSapHana, ProviderName.Firebird25)] string context,
+			[Values] bool clientSource)
+		{
+			using var db      = GetDataContext(context);
+			using var details = db.CreateLocalTable(_details);
+			using var target  = db.CreateLocalTable(_targetRecords);
+			using var stored  = db.CreateLocalTable("RecordSource", _sourceRecords);
+
+			var source = clientSource
+				? _sourceRecords.AsQueryable(db)
+				: stored;
+
+			var rows = target
+				.Merge()
+				.Using(source)
+				.On((t, s) => t.Id == s.Id)
+				.UpdateWhenMatchedAnd(
+					(t, s) => t.Detail!.Status == 200,
+					(t, s) => new RecordWithDetail()
+					{
+						Field = s.Field
+					})
+				.Merge();
+
+			var result = target
+				.OrderBy(t => t.Id)
+				.Select(t => t.Field)
+				.ToArray();
+
+			AssertRowCount(1, rows, context);
+
+			result.ShouldBe([10, null]);
 		}
 
 		#region Test Data

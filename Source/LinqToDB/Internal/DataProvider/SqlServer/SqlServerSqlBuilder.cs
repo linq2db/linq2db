@@ -493,6 +493,30 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 				BuildTableExtensions(StringBuilder, table, alias, " WITH (", ", ", ")");
 		}
 
+		private protected void BuildMergeTarget(SqlMergeStatement merge)
+		{
+			StringBuilder.Append("MERGE INTO ");
+			BuildTableName(merge.Target, true, false);
+			StringBuilder.Append(' ');
+
+			// MERGE has one hint list, between the name and the alias of the target
+			var position = StringBuilder.Length;
+
+			if (merge.Target.Source is SqlTable { SqlQueryExtensions: not null } table)
+				BuildTableExtensions(StringBuilder, table, GetTableAlias(merge.Target)!, merge.Hint == null ? "WITH(" : $"WITH({merge.Hint}, ", ", ", ") ");
+
+			if (merge.Hint != null && StringBuilder.Length == position)
+			{
+				StringBuilder
+					.Append("WITH(")
+					.Append(merge.Hint)
+					.Append(") ");
+			}
+
+			BuildTableName(merge.Target, false, true);
+			StringBuilder.AppendLine();
+		}
+
 		protected override void BuildTableNameExtensions(SqlTable table)
 		{
 			var ext = table.SqlQueryExtensions?.LastOrDefault(e => e.Scope == Sql.QueryExtensionScope.TableNameHint);

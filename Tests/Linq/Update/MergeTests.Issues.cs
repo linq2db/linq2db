@@ -8,6 +8,8 @@ using LinqToDB.Mapping;
 
 using NUnit.Framework;
 
+using Shouldly;
+
 using Tests.Model;
 
 namespace Tests.xUpdate
@@ -837,6 +839,361 @@ namespace Tests.xUpdate
 			AssertRow(InitialTargetData[2], result[2], null, 203);
 			AssertRow(InitialTargetData[3], result[3], null, null);
 			AssertRow(InitialSourceData[3], result[4], null, 216);
+		}
+
+		[Test]
+		public void MergeIntoKeepsQueryFilterOnSourceNotTarget([MergeDataContextSource] string context, [Values] bool queryableTarget)
+		{
+			// prepare data before filters applied
+			using (var db1 = GetDataContext(context))
+				PrepareData(db1);
+
+			// the filter leaves source rows 4 and 6 and no target row
+			var ms = new MappingSchema();
+			new FluentMappingBuilder(ms)
+				.Entity<TestMapping1>()
+				.HasQueryFilter((t, _) => t.Field4 > 210)
+				.Build();
+
+			using var db = GetDataContext(context, ms);
+
+			var table  = GetTarget(db);
+			var source = GetSource1(db);
+
+			// no filter has this key, the call only makes the target a query over the table
+			var merge = queryableTarget
+				? source.MergeInto(table.IgnoreFilters(["Other"]))
+				: source.MergeInto(table);
+
+			var rows = merge
+				.OnTargetKey()
+				.UpdateWhenMatched((t, s) => new TestMapping1()
+				{
+					Field2 = s.Field2
+				})
+				.InsertWhenNotMatched()
+				.Merge();
+
+			var result = table
+				.IgnoreFilters()
+				.OrderBy(_ => _.Id)
+				.ToList();
+
+			AssertRowCount(2, rows, context);
+
+			result.Count.ShouldBe(5);
+
+			AssertRow(InitialTargetData[0], result[0], null, null);
+			AssertRow(InitialTargetData[1], result[1], null, null);
+			AssertRow(InitialTargetData[2], result[2], null, 203);
+			AssertRow(InitialSourceData[1], result[3], null, null);
+			AssertRow(InitialSourceData[3], result[4], null, 216);
+		}
+
+		static readonly RecordDetail[] _filteredDetails =
+		[
+			new() { Id = 1, Status = 1 },
+			new() { Id = 2, Status = 0 },
+		];
+
+		static readonly RecordWithDetail[] _recordsWithDetail =
+		[
+			new() { Id = 1, DetailId = 1, Field = 10 },
+			new() { Id = 2, DetailId = 2, Field = 20 },
+		];
+
+		[Test]
+		public void MergeKeepsQueryFilterOfTargetAssociation([MergeDataContextSource] string context, [Values] bool filterTarget, [Values] bool mergeInto)
+		{
+			var ms = new MappingSchema();
+			var mb = new FluentMappingBuilder(ms);
+
+			mb
+				.Entity<RecordDetail>()
+				.HasQueryFilter((d, _) => d.Status == 1);
+
+			if (filterTarget)
+			{
+				mb
+					.Entity<RecordWithDetail>()
+					.HasQueryFilter((t, _) => t.Field > 100);
+			}
+
+			mb.Build();
+
+			using var db      = GetDataContext(context, ms);
+			using var details = db.CreateLocalTable(_filteredDetails);
+			using var target  = db.CreateLocalTable(_recordsWithDetail);
+
+			var source = details.IgnoreFilters();
+
+			var merge = mergeInto
+				? source.MergeInto(target)
+				: target
+					.Merge()
+					.Using(source);
+
+			// detail 2 is hidden by its filter, so the target row that refers to it gets NULL
+			var rows = merge
+				.On((t, s) => t.Id == s.Id)
+				.UpdateWhenMatched((t, s) => new RecordWithDetail()
+				{
+					Field = t.Detail!.Id
+				})
+				.Merge();
+
+			var result = target
+				.IgnoreFilters()
+				.OrderBy(t => t.Id)
+				.Select(t => t.Field)
+				.ToArray();
+
+			AssertRowCount(2, rows, context);
+
+			result.ShouldBe([1, null]);
+		}
+
+		static MappingSchema GetFilteredDetailSchema()
+		{
+			var ms = new MappingSchema();
+			new FluentMappingBuilder(ms)
+				.Entity<RecordDetail>()
+				.HasQueryFilter((d, _) => d.Status == 1)
+				.Build();
+
+			return ms;
+		}
+
+		// DB2 and Sybase accept no subquery in ON, and an association in ON is one
+		[Test]
+		public void MergeKeepsQueryFilterOfTargetAssociationInOn(
+			[MergeDataContextSource(TestProvName.AllDB2, TestProvName.AllSybase)] string context,
+			[Values] bool mergeInto)
+		{
+			using var db      = GetDataContext(context, GetFilteredDetailSchema());
+			using var details = db.CreateLocalTable(_filteredDetails);
+			using var target  = db.CreateLocalTable(_recordsWithDetail);
+
+			var source = details.IgnoreFilters();
+
+			var merge = mergeInto
+				? source.MergeInto(target)
+				: target
+					.Merge()
+					.Using(source);
+
+			var rows = merge
+				.On((t, s) => t.Id == s.Id && t.Detail!.Id > 0)
+				.UpdateWhenMatched((t, s) => new RecordWithDetail()
+				{
+					Field = s.Id
+				})
+				.Merge();
+
+			var result = target
+				.OrderBy(t => t.Id)
+				.Select(t => t.Field)
+				.ToArray();
+
+			AssertRowCount(1, rows, context);
+
+			result.ShouldBe([1, 20]);
+		}
+
+		[Test]
+		public void MergeKeepsQueryFilterOfTargetAssociationBySource([MergeNotMatchedBySourceDataContextSource(TestProvName.AllPostgreSQL17Plus)] string context, [Values] bool mergeInto)
+		{
+			using var db      = GetDataContext(context, GetFilteredDetailSchema());
+			using var details = db.CreateLocalTable(_filteredDetails);
+			using var target  = db.CreateLocalTable(_recordsWithDetail);
+
+			var source = details.IgnoreFilters();
+
+			var merge = mergeInto
+				? source.MergeInto(target)
+				: target
+					.Merge()
+					.Using(source);
+
+			var rows = merge
+				.On((t, s) => t.Id == s.Id + 10)
+				.DeleteWhenNotMatchedBySourceAnd(t => t.Detail!.Id > 0)
+				.Merge();
+
+			var result = target
+				.Select(t => t.Id)
+				.ToArray();
+
+			AssertRowCount(1, rows, context);
+
+			result.ShouldBe([2]);
+		}
+
+		[Test]
+		public void MergeUsingTargetKeepsQueryFilterOfAssociation([MergeDataContextSource] string context)
+		{
+			using var db      = GetDataContext(context, GetFilteredDetailSchema());
+			using var details = db.CreateLocalTable(_filteredDetails);
+			using var target  = db.CreateLocalTable(_recordsWithDetail);
+
+			var rows = target
+				.Merge()
+				.UsingTarget()
+				.OnTargetKey()
+				.UpdateWhenMatched((t, s) => new RecordWithDetail()
+				{
+					Field = s.Detail!.Id
+				})
+				.Merge();
+
+			var result = target
+				.OrderBy(t => t.Id)
+				.Select(t => t.Field)
+				.ToArray();
+
+			AssertRowCount(2, rows, context);
+
+			result.ShouldBe([1, null]);
+		}
+
+		[Test]
+		public void MergeIgnoreFiltersReachesTargetAssociation([MergeDataContextSource] string context, [Values] bool mergeInto)
+		{
+			using var db      = GetDataContext(context, GetFilteredDetailSchema());
+			using var details = db.CreateLocalTable(_filteredDetails);
+			using var table   = db.CreateLocalTable(_recordsWithDetail);
+
+			var target = table.IgnoreFilters();
+
+			var merge = mergeInto
+				? table.MergeInto(target)
+				: target
+					.Merge()
+					.Using(table);
+
+			var rows = merge
+				.On((t, s) => t.Id == s.Id)
+				.UpdateWhenMatched((t, s) => new RecordWithDetail()
+				{
+					Field = t.Detail!.Id
+				})
+				.Merge();
+
+			var result = table
+				.OrderBy(t => t.Id)
+				.Select(t => t.Field)
+				.ToArray();
+
+			AssertRowCount(2, rows, context);
+
+			result.ShouldBe([1, 2]);
+		}
+
+		[Test]
+		public void MergeFilteredTargetByInterface([MergeDataContextSource] string context, [Values] bool mergeInto)
+		{
+			var ms = new MappingSchema();
+			new FluentMappingBuilder(ms)
+				.Entity<ReviewIndex>()
+				.HasQueryFilter((t, _) => t.Id > 100)
+				.Build();
+
+			using var db    = GetDataContext(context, ms);
+			using var table = db.CreateLocalTable(
+			[
+				new ReviewIndex { Id = 1, Value = "1" },
+				new ReviewIndex { Id = 2, Value = "2" },
+			]);
+
+			var target = (ITable<IReviewIndex>)db.GetTable<ReviewIndex>();
+			var source = new[]
+				{
+					new ReviewIndex { Id = 1, Value = "3" },
+					new ReviewIndex { Id = 2, Value = "4" },
+				}
+				.AsQueryable(db);
+
+			var merge = mergeInto
+				? source.MergeInto(target)
+				: target
+					.Merge()
+					.Using(source);
+
+			var rows = merge
+				.On(t => t.Id, s => s.Id)
+				.UpdateWhenMatched((t, s) => new ReviewIndex()
+				{
+					Value = s.Value
+				})
+				.Merge();
+
+			var result = table
+				.IgnoreFilters()
+				.OrderBy(t => t.Id)
+				.Select(t => t.Value)
+				.ToArray();
+
+			AssertRowCount(2, rows, context);
+
+			result.ShouldBe(["3", "4"]);
+		}
+
+		// merge into CTE supported only by SQL Server
+		[Test]
+		public void MergeCteKeepsQueryFilterOnTarget(
+			[IncludeDataSources(true, TestProvName.AllSqlServer2008Plus)] string context,
+			[Values] bool mergeInto,
+			[Values("AsCte", "AsCte with builder", "operator over AsCte")] string shape)
+		{
+			// prepare data before filters applied
+			using (var db1 = GetDataContext(context))
+				PrepareData(db1);
+
+			// source rows 3 and 4 have a target row, the filter leaves only target row 4
+			var ms = new MappingSchema();
+			new FluentMappingBuilder(ms)
+				.Entity<TestMapping1>()
+				.HasQueryFilter((t, _) => t.Field2 > 5)
+				.Build();
+
+			using var db = GetDataContext(context, ms);
+
+			var table  = GetTarget(db);
+			var source = GetSource1(db)
+				.IgnoreFilters();
+
+			var cte = shape switch
+			{
+				"AsCte"              => table.AsCte(),
+				"AsCte with builder" => table.AsCte(b => b.HasName("FilteredTarget")),
+				_                    => table
+					.AsCte()
+					.TagQuery("filtered target"),
+			};
+
+			var merge = mergeInto
+				? source.MergeInto(cte)
+				: cte
+					.Merge()
+					.Using(source);
+
+			var rows = merge
+				.OnTargetKey()
+				.UpdateWhenMatched((t, s) => new TestMapping1()
+				{
+					Field2 = s.Field2 + 100
+				})
+				.Merge();
+
+			var result = table
+				.IgnoreFilters()
+				.OrderBy(t => t.Id)
+				.Select(t => t.Field2)
+				.ToArray();
+
+			AssertRowCount(1, rows, context);
+
+			result.ShouldBe([null, null, 3, 107]);
 		}
 
 		// HANA: Syntax error or access violation;257 sql syntax error: incorrect syntax near "WHEN MATCHED "
