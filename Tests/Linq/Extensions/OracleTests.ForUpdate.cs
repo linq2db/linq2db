@@ -386,6 +386,7 @@ namespace Tests.Extensions
 		// A subquery compared in an outer join moves to a derived table, and Oracle does not lock a table through that one.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
 		[ThrowsForProvider("Oracle.ManagedDataAccess.Client.OracleException", ProviderName.Oracle11Managed, ErrorMessage = "ORA-01799")]
+		[ActiveIssue(6886, Configuration = TestProvName.AllOracle18, ErrorMessage = "Assert.That(exceptExpected, Is.Zero)", Details = "The server joins every parent with the child that the subquery finds for the first one")]
 		public void LockedTableStaysOutOfDerivedTable([IncludeDataSources(true, TestProvName.AllOracle)] string context)
 		{
 			using var db = GetDataContext(context);
@@ -447,6 +448,7 @@ namespace Tests.Extensions
 					.Select(r => new { r.p.ParentID, r.c?.ChildID }));
 		}
 
+		// Only Oracle moves the subquery to a derived table. The locked table is outside of it here
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6336")]
 		public void LockedTableIsJoinedToDerivedTable([IncludeDataSources(true, TestProvName.AllOracle)] string context)
 		{

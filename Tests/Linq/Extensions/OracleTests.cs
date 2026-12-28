@@ -909,23 +909,21 @@ namespace Tests.Extensions
 				from p in db.Parent
 					.TableHint(OracleHints.Hint.Full)
 					.TableID("Pr")
-				from sibling in db.Child.InnerJoin(sibling => sibling.ParentID == p.ParentID)
 				from c in children
-					.LeftJoin(c => c.ParentID == p.ParentID && c.ChildID == db.Child
+					.LeftJoin(c => c.ChildID == db.Child
 						.Where(x => x.ParentID == p.ParentID)
 						.Max(x => (int?)x.ChildID))
 				select new
 				{
 					p.ParentID,
-					SiblingID = sibling.ChildID,
-					ChildID   = (int?)c.ChildID,
+					ChildID = (int?)c.ChildID,
 				}
 			)
 			.QueryHint(OracleHints.Hint.UseNL, Sql.TableSpec("Pr"), Sql.TableSpec("Ch"));
 
 			_ = query.ToList();
 
-			LastQuery!.ShouldContain("SELECT /*+ FULL(t1.p) FULL(c_1) USE_NL(t1.p c_1) */");
+			LastQuery!.ShouldContain("SELECT /*+ FULL(p_1.p) FULL(c_1) USE_NL(p_1.p c_1) */");
 			LastQuery!.ShouldContain("SELECT /*+ NO_MERGE */");
 		}
 

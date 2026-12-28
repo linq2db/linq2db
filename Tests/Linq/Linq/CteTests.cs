@@ -5845,7 +5845,23 @@ namespace Tests.Linq
 				.Sql
 				.ShouldNotContain("NO_MERGE");
 
-			var joined = db.GetCte<RecursiveJoinRow>(cte =>
+			var joined = GetRecursiveRightJoin(db);
+
+			// RecursiveReferenceRightJoinedOnSubquery checks its rows
+			joined
+				.ToSqlQuery()
+				.Sql
+				.ShouldNotContain("NO_MERGE");
+
+			joined
+				.GetStatement()
+				.Find(e => e is SqlJoinedTable join && join.Condition.Find(x => x is SelectQuery) != null)
+				.ShouldNotBeNull();
+		}
+
+		static IQueryable<RecursiveJoinRow> GetRecursiveRightJoin(ITestDataContext db)
+		{
+			return db.GetCte<RecursiveJoinRow>(cte =>
 				(
 					from p in db.Parent
 					where p.ParentID == 1
@@ -5867,17 +5883,32 @@ namespace Tests.Linq
 						ParentID = r.ParentID + 1,
 						ChildID  = (int?)p.ParentID,
 					}));
+		}
 
-			// only the SQL: Oracle can answer such a query with wrong rows
-			joined
-				.ToSqlQuery()
-				.Sql
-				.ShouldNotContain("NO_MERGE");
+		// Oracle 12+: 11 raises ORA-01799 for this join
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6889")]
+		[ActiveIssue(6889, Configuration = TestProvName.AllOracle12Plus, ErrorMessage = "Assert.That(exceptExpected, Is.Zero)", Details = "The server joins every later step with the row of the second one")]
+		public void RecursiveReferenceRightJoinedOnSubquery([IncludeDataSources(true, TestProvName.AllOracle12Plus)] string context)
+		{
+			using var db = GetDataContext(context);
 
-			joined
-				.GetStatement()
-				.Find(e => e is SqlJoinedTable join && join.Condition.Find(x => x is SelectQuery) != null)
-				.ShouldNotBeNull();
+			var query = GetRecursiveRightJoin(db)
+				.Select(r => new
+				{
+					r.ParentID,
+					r.ChildID,
+				});
+
+			// a recursive CTE cannot run on the client
+			var expected = Parent
+				.Where(p => p.ParentID <= 5)
+				.Select(p => new
+				{
+					p.ParentID,
+					ChildID = p.ParentID == 1 ? (int?)0 : p.ParentID,
+				});
+
+			AreEqual(expected, query);
 		}
 
 		// With the subquery left in the condition, Oracle 11 raises ORA-01799 and Oracle 12 returns wrong rows

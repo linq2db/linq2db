@@ -13,8 +13,7 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 	/// <summary>
 	/// Oracle refuses an outer join that compares a column of its nullable side with a scalar subquery (ORA-01799), or
 	/// returns wrong rows for it. Such a subquery becomes a column of a derived table over the side it reads.
-	/// Oracle 12 and later accept it when the join belongs to the SELECT statement itself and is the only one, and read a
-	/// few rows faster without the derived table, so the subquery stays there.
+	/// Where the server returns the right rows without the derived table, the subquery stays: a few rows are read faster.
 	/// </summary>
 	static class OracleOuterJoinSubqueries
 	{
@@ -22,7 +21,7 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 		{
 			var locked = OracleForUpdateHelper.GetLockedSources(statement);
 
-			if (version >= OracleVersion.v12 && locked.Count == 0 && HasOnlyOneJoin(statement))
+			if (version >= OracleVersion.v12 && locked.Count == 0 && AcceptsSubqueries(statement))
 				return statement;
 
 			var queries = new List<(SelectQuery query, bool keepOuterReaders, CteClause? cte)>();
@@ -32,13 +31,17 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 
 			var derived = new HashSet<ISqlTableSource>();
 
+			// Oracle 11 returns the right rows for a subquery in arithmetic with the column, but not beside a FULL join
+			var keepArithmetic = version < OracleVersion.v12
+				&& statement.Find(static e => e is SqlJoinedTable { JoinType: JoinType.Full }) == null;
+
 			// inner queries first: an outer one puts a copy of the subquery into its derived table
 			for (var i = queries.Count - 1; i >= 0; i--)
 			{
 				var (query, keepOuterReaders, cte) = queries[i];
 
 				foreach (var table in query.From.Tables)
-					MoveOutOfConditions(table, keepOuterReaders, cte, locked, derived);
+					MoveOutOfConditions(table, keepArithmetic, keepOuterReaders, cte, locked, derived);
 			}
 
 			return derived.Count == 0
@@ -46,12 +49,44 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 				: (SqlStatement)new SqlQueryColumnNestingCorrector().CorrectColumnNesting(statement);
 		}
 
-		// In a nested query, or with a CTE or another join in the statement, the server can refuse the subquery, fail or
-		// return wrong rows.
-		static bool HasOnlyOneJoin(SqlStatement statement)
+		// Oracle 12, 18 and 23 return the right rows for a join of the SELECT statement itself that also compares a column of
+		// each side. Without that equality the subquery's value for one row can be used for the others. In a nested query, or
+		// with a CTE or an APPLY in the statement, the server can refuse the subquery as well.
+		static bool AcceptsSubqueries(SqlStatement statement)
 		{
-			return statement is SqlSelectStatement { With: null, SelectQuery.From.Tables: [{ Joins: [var join] }] }
-				&& statement.Find(join, static (join, e) => e is SqlJoinedTable ? e != join : CanActAsJoin(e)) == null;
+			if (statement is not SqlSelectStatement { With: null, SelectQuery.From.Tables: [{ Joins: var joins }] }
+				|| statement.Find(joins, static (joins, e) => e is SqlJoinedTable join
+					? join.JoinType is JoinType.CrossApply or JoinType.OuterApply || !joins.Contains(join)
+					: CanActAsJoin(e)) != null)
+			{
+				return false;
+			}
+
+			return joins.TrueForAll(static join =>
+			{
+				if (join.JoinType is not (JoinType.Left or JoinType.Right or JoinType.Full))
+					return true;
+
+				var joined = QueryHelper.EnumerateAccessibleSources(join.Table).ToList();
+
+				return GetComparedSubqueries(join, joined, false).Count == 0 || ComparesColumns(join.Condition, joined);
+			});
+		}
+
+		static bool ComparesColumns(SqlSearchCondition condition, List<ISqlTableSource> joined)
+		{
+			return condition.IsAnd && condition.Predicates.Exists(p =>
+				p is SqlPredicate.ExprExpr { Operator: SqlPredicate.Operator.Equal } equal
+				&& GetColumnSource(equal.Expr1) is { } source1
+				&& GetColumnSource(equal.Expr2) is { } source2
+				&& joined.Contains(source1) != joined.Contains(source2));
+
+			static ISqlTableSource? GetColumnSource(ISqlExpression expression) => QueryHelper.UnwrapNullablity(expression) switch
+			{
+				SqlField  field  => field.Table,
+				SqlColumn column => column.Parent,
+				_                => null,
+			};
 		}
 
 		// SQL text can hide an APPLY, and the server refuses the subquery next to a table function as well
@@ -89,13 +124,13 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 			});
 		}
 
-		static void MoveOutOfConditions(SqlTableSource table, bool keepOuterReaders, CteClause? cte, List<ISqlTableSource> locked, HashSet<ISqlTableSource> derived)
+		static void MoveOutOfConditions(SqlTableSource table, bool keepArithmetic, bool keepOuterReaders, CteClause? cte, List<ISqlTableSource> locked, HashSet<ISqlTableSource> derived)
 		{
 			for (var i = 0; i < table.Joins.Count; i++)
 			{
 				var join = table.Joins[i];
 
-				MoveOutOfConditions(join.Table, keepOuterReaders, cte, locked, derived);
+				MoveOutOfConditions(join.Table, keepArithmetic, keepOuterReaders, cte, locked, derived);
 
 				if (join.JoinType is not (JoinType.Left or JoinType.Right or JoinType.Full))
 					continue;
@@ -103,7 +138,7 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 				var joined = QueryHelper.EnumerateAccessibleSources(join.Table).ToList();
 				var moved  = new Dictionary<IQueryElement, IQueryElement>();
 
-				foreach (var subQuery in GetComparedSubqueries(join, joined))
+				foreach (var subQuery in GetComparedSubqueries(join, joined, keepArithmetic))
 				{
 					// for a derived column that reads an outer row, the server drops the connection in a CROSS APPLY
 					// and returns wrong rows under a FULL JOIN
@@ -198,7 +233,7 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 
 		// Scalar subqueries of the predicates that also read a column of the join's nullable side outside of them.
 		// EXISTS and IN are accepted by the server.
-		static List<SelectQuery> GetComparedSubqueries(SqlJoinedTable join, List<ISqlTableSource> joined)
+		static List<SelectQuery> GetComparedSubqueries(SqlJoinedTable join, List<ISqlTableSource> joined, bool exceptArithmetic)
 		{
 			var result = new List<SelectQuery>();
 
@@ -207,24 +242,7 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 				if (e is SqlSearchCondition or not ISqlPredicate)
 					return true;
 
-				var readsColumn = false;
-
-				e.VisitParentFirst(x =>
-				{
-					switch (x)
-					{
-						case SelectQuery:
-							return false;
-
-						case SqlField         field : readsColumn |= IsNullable(field.Table);   break;
-						case SqlCteTableField field : readsColumn |= IsNullable(field.Table);   break;
-						case SqlColumn        column: readsColumn |= IsNullable(column.Parent); break;
-					}
-
-					return true;
-				});
-
-				if (!readsColumn)
+				if (!ReadsColumn(e) || (exceptArithmetic && IsArithmeticWithColumn(e)))
 					return false;
 
 				CollectSubqueries(e, false);
@@ -258,6 +276,45 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 					return true;
 				});
 			}
+
+			bool ReadsColumn(IQueryElement element)
+			{
+				var readsColumn = false;
+
+				element.VisitParentFirst(x =>
+				{
+					switch (x)
+					{
+						case SelectQuery:
+							return false;
+
+						case SqlField         field : readsColumn |= IsNullable(field.Table);   break;
+						case SqlCteTableField field : readsColumn |= IsNullable(field.Table);   break;
+						case SqlColumn        column: readsColumn |= IsNullable(column.Parent); break;
+					}
+
+					return true;
+				});
+
+				return readsColumn;
+			}
+
+			// the other operand has neither a column of the nullable side nor a subquery
+			bool IsArithmeticWithColumn(IQueryElement element) => element is SqlPredicate.ExprExpr comparison
+				&& (IsAccepted(comparison.Expr1, comparison.Expr2) || IsAccepted(comparison.Expr2, comparison.Expr1));
+
+			bool IsAccepted(ISqlExpression operand, ISqlExpression other) => IsArithmetic(operand)
+				&& ReadsColumn(operand)
+				&& !ReadsColumn(other)
+				&& other.Find(static e => e is SelectQuery) == null;
+
+			// around a function of the subquery, such as COALESCE, the server returns wrong rows
+			static bool IsArithmetic(ISqlExpression expression) => QueryHelper.UnwrapNullablity(expression) switch
+			{
+				SqlBinaryExpression { Operation: "+" or "-" or "*" or "/" } binary => IsArithmetic(binary.Expr1) && IsArithmetic(binary.Expr2),
+				SqlField or SqlCteTableField or SqlColumn or SqlValue or SqlParameter or SelectQuery => true,
+				_ => false,
+			};
 
 			static bool IsAggregate(SelectQuery query)
 				=> query is { HasGroupBy: false, HasSetOperators: false } && QueryHelper.IsAggregationQuery(query);
