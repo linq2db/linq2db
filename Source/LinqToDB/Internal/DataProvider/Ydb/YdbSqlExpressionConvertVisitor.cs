@@ -85,19 +85,126 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 		}
 
 		/// <summary>
+		/// A zoned value cannot be materialised, so a value converted to a zone cannot be produced. Reading the wall
+		/// clock in a zone and attaching a zone to a wall clock can, through <c>DateTime::Split</c>.
+		/// </summary>
+		public override bool CanLowerTimeZoneConversion(SqlTimeZoneConversionKind kind)
+			=> kind != SqlTimeZoneConversionKind.ConvertZone;
+
+		/// <remarks>
+		/// The wall clock a zoned value shows is relabelled as GMT before it is made a timestamp again, and an
+		/// attached value has its zone removed, which leaves the instant in UTC: nothing zoned reaches a reader.
+		/// A zone name is taken as a <c>String</c> only - a <c>Utf8</c> one, which a string is written and bound
+		/// as, fails with <c>Failed to convert type: Utf8 to Uint16</c> - so it is cast. A wide value splits into a
+		/// 64-bit time structure, which only the 64-bit constructors take, and stays wide. Each result is optional in
+		/// YQL, as a shifted value is, so it is cast to its own type for the reason
+		/// <see cref="LowerTemporalArithmetic"/> gives.
+		/// </remarks>
+		protected override ISqlExpression? LowerTimeZoneConversion(SqlTimeZoneConversionExpression element)
+		{
+			var wide   = IsWide(element.Value);
+			var suffix = wide ? "64" : "";
+			var type   = wide ? element.Type.WithDataType(DataType.Timestamp64) : element.Type;
+
+			var lowered = element.Kind switch
+			{
+				SqlTimeZoneConversionKind.ToWallTime => ZoneConversion(type, Precedence.Primary, $"DateTime::MakeTimestamp{suffix}(DateTime::Update(DateTime::Split(AddTimezone({{0}}, CAST({{1}} AS String))), \"GMT\" AS Timezone))", element.Value, element.Zone),
+
+				// An offset computed as an interval is taken off the wall clock, which leaves the instant.
+				SqlTimeZoneConversionKind.AttachZone when element.Zone.SystemType == typeof(TimeSpan) || element.Zone.SystemType == typeof(TimeSpan?)
+					=> ZoneConversion(type, Precedence.Subtraction, "{0} - {1}", element.Value, element.Zone),
+
+				SqlTimeZoneConversionKind.AttachZone => ZoneConversion(type, Precedence.Primary, $"RemoveTimezone(DateTime::MakeTzTimestamp{suffix}(DateTime::Update(DateTime::Split({{0}}), CAST({{1}} AS String) AS Timezone)))", element.Value, element.Zone),
+				_                                    => null,
+			};
+
+			return lowered == null ? null : Factory.Cast(lowered, type, true);
+		}
+
+		/// <summary>
+		/// Reads a component in a zone straight off the zoned value.
+		/// </summary>
+		/// <remarks>
+		/// Made a timestamp first, a wall clock before 1970-01-01, the start of a <c>Timestamp</c>, would be empty. Not
+		/// the day of the year, which YDB counts wrong there. <c>AddTimezone</c> answers NULL for an unknown zone, so over
+		/// a value that cannot be NULL it is unwrapped, which fails the query instead.
+		/// </remarks>
+		protected internal override IQueryElement VisitSqlFunction(SqlFunction element)
+		{
+			if (element is
+				{
+					Name: "DateTime::GetYear" or "DateTime::GetMonth" or "DateTime::GetDayOfMonth" or "DateTime::GetWeekOfYearIso8601" or "DateTime::GetDayOfWeek"
+						or "DateTime::GetHour" or "DateTime::GetMinute" or "DateTime::GetSecond" or "DateTime::GetMillisecondOfSecond",
+					Parameters: [var wallClock],
+				}
+				&& QueryHelper.UnwrapNullablity(wallClock) is SqlTimeZoneConversionExpression { Kind: SqlTimeZoneConversionKind.ToWallTime } conversion)
+			{
+				var canBeNull = conversion.Value.CanBeNullable(NullabilityContext)
+					|| (QueryHelper.UnwrapNullablity(conversion.Zone) is not (SqlValue or SqlParameter) && conversion.Zone.CanBeNullable(NullabilityContext));
+
+				var zoned = canBeNull
+					? "AddTimezone({0}, CAST({1} AS String))"
+					: "Unwrap(AddTimezone({0}, CAST({1} AS String)))";
+
+				var component = new SqlFunction(
+					element.Type,
+					element.Name,
+					element.Flags,
+					element.NullabilityType,
+					element.CanBeNullNullable,
+					ZoneConversion(conversion.Type, Precedence.Primary, zoned, conversion.Value, conversion.Zone));
+
+				return Visit(Optimize(NotifyReplaced(component, element)));
+			}
+
+			return base.VisitSqlFunction(element);
+		}
+
+		/// <summary>
 		/// Whether a shifted value is one of the 64-bit date types.
 		/// </summary>
 		/// <remarks>
-		/// A shift is lowered before its operand, so in a chain the operand may still be a shift node, typed by the
-		/// CLR mapping alone. Its wideness is that of the value it shifts in turn: the inner shift lowers to a
-		/// <c>Timestamp64</c> for a wide value, which a cast to <c>Timestamp</c> here would not hold.
+		/// A shift or a time zone conversion is lowered before its operand, so the operand may still be such a node,
+		/// typed by the CLR mapping alone - as are the interval the member translator adds to a date and the date it
+		/// rebuilds from a split one. Its wideness is that of the value it shifts, converts or rebuilds in turn: the
+		/// inner node lowers to a <c>Timestamp64</c> for a wide value, which a cast to <c>Timestamp</c> or a narrow
+		/// constructor here would not take.
 		/// </remarks>
 		bool IsWide(ISqlExpression temporal)
 		{
-			if (QueryHelper.UnwrapNullablity(temporal) is SqlTemporalArithmeticExpression inner)
+			var unwrapped = QueryHelper.UnwrapNullablity(temporal);
+
+			if (unwrapped is SqlTemporalArithmeticExpression inner)
 				return IsWide(inner.Temporal);
 
+			if (unwrapped is SqlTimeZoneConversionExpression conversion)
+				return IsWide(conversion.Value);
+
+			if (unwrapped is SqlBinaryExpression { Operation: "+" or "-" } binary)
+				return IsWide(binary.Expr1) || IsWide(binary.Expr2);
+
+			if (unwrapped is SqlColumn column)
+				return IsWide(column.Expression);
+
+			if (SplitValue(unwrapped) is { } split)
+				return IsWide(split);
+
 			return IsWideDateType(Factory.GetDbDataType(temporal));
+		}
+
+		/// <summary>
+		/// The value whose <c>DateTime::Split</c> the expression truncates, shifts or rebuilds, the way the member
+		/// translator spells <c>.Date</c> and a calendar shift.
+		/// </summary>
+		static ISqlExpression? SplitValue(ISqlExpression expression)
+		{
+			return expression switch
+			{
+				SqlFunction { Name: "DateTime::Split" } split => split.Parameters[0],
+				SqlFunction { Name: "DateTime::MakeTimestamp" or "DateTime::StartOfDay" or "DateTime::ShiftMonths" or "DateTime::ShiftYears" } function
+					=> SplitValue(function.Parameters[0]),
+				_ => null,
+			};
 		}
 
 		/// <summary>
@@ -289,6 +396,10 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 					return (ISqlExpression)Visit(Optimize(new SqlCastExpression(applied, argType, null)));
 				}
 			}
+
+			// A 64-bit value splits into a 64-bit time structure, which only the 64-bit constructor takes.
+			if (func is { Name: "DateTime::MakeTimestamp" } && SplitValue(func) is { } split && IsWide(split))
+				return new SqlFunction(new DbDataType(func.Type.SystemType, DataType.Timestamp64), "DateTime::MakeTimestamp64", func.Flags, func.NullabilityType, func.CanBeNullNullable, func.Parameters);
 
 			return func.Name switch
 			{

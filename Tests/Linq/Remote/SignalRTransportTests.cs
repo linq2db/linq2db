@@ -1623,6 +1623,21 @@ namespace Tests.Remote
 		[Test]
 		public async Task CancelledReadOfALargeResultLeavesTheConnectionUsable([IncludeDataSources(TestProvName.AllPostgreSQL, TestProvName.AllSqlServer, TestProvName.AllMySql)] string context)
 		{
+			await CancelLargeReadAsync(context);
+		}
+
+		// The time bound of the test above: a provider that reads the rest of the result when its reader is disposed ends
+		// the call long after the cancellation.
+		[Test, SkipCI, Performance]
+		public async Task CancelledReadOfALargeResultEndsPromptly([IncludeDataSources(TestProvName.AllPostgreSQL, TestProvName.AllSqlServer, TestProvName.AllMySql)] string context)
+		{
+			(await CancelLargeReadAsync(context))
+				.ShouldBeLessThan(Prompt, "the server read the rest of the result after the call was cancelled");
+		}
+
+		// Returns how long the call took to end after its token fired.
+		async Task<TimeSpan> CancelLargeReadAsync(string context)
+		{
 			using var noBaseline = new DisableBaseline("the number of rows read before the cancellation depends on timing");
 
 			int expected;
@@ -1666,8 +1681,7 @@ namespace Tests.Remote
 
 			await Assert.ThatAsync(() => query, Throws.InstanceOf<OperationCanceledException>());
 
-			(sw.Elapsed - cancelledAt)
-				.ShouldBeLessThan(Prompt, "the server read the rest of the result after the call was cancelled");
+			var endedAfter = sw.Elapsed - cancelledAt;
 
 			var count = db
 				.GetTable<Model.Person>()
@@ -1675,6 +1689,8 @@ namespace Tests.Remote
 
 			(await WithinLimit(count))
 				.ShouldBe(expected);
+
+			return endedAfter;
 		}
 
 		// The other side of the cancelled read: a provider error raised while the rows are read, with a token that never

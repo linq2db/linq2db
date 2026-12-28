@@ -637,6 +637,39 @@ namespace Tests.xUpdate
 		}
 
 		[Test]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", TestProvName.AllAccessOdbc, ErrorMessage = "Syntax error (missing operator)")]
+		[ThrowsForProvider("System.Data.OleDb.OleDbException", TestProvName.AllAccessOleDb, ErrorMessage = "Syntax error (missing operator)")]
+		[ThrowsForProvider("IBM.Data.Db2.DB2Exception", TestProvName.AllInformix, ErrorMessage = "A syntax error has occurred")]
+		public void InsertConcat([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			try
+			{
+				db.Parent.Delete(p => p.ParentID > 1000);
+
+				// a plain setter keeps the set operator on the insert's own source
+				db.Parent
+					.Where(p => p.ParentID == 1)
+					.Select(p => new Parent { ParentID = p.ParentID + 1000, Value1 = p.Value1 })
+					.Concat(db.Parent
+						.Where(p => p.ParentID == 2)
+						.Select(p => new Parent { ParentID = p.ParentID + 1000, Value1 = p.Value1 }))
+					.Insert(db.Parent, p => new Parent { ParentID = p.ParentID, Value1 = p.Value1 });
+
+				db.Parent
+					.Where(p => p.ParentID > 1000)
+					.Select(p => p.ParentID)
+					.OrderBy(id => id)
+					.ToArray()
+					.ShouldBe(new[] { 1001, 1002 });
+			}
+			finally
+			{
+				db.Parent.Delete(p => p.ParentID > 1000);
+			}
+		}
+
+		[Test]
 		public void InsertEnum1([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
@@ -2780,15 +2813,8 @@ namespace Tests.xUpdate
 		[ActiveIssue(Configuration = TestProvName.AllSybase, ErrorTypeName = "AdoNetCore.AseClient.AseException",
 			ErrorMessage = "The name 'required_field' is illegal in this context",
 			Details = "no-issue: Sybase rejects a column reference where it wants a constant. SqlCe was dropped from this gate - it passes, direct and remote.")]
-		[ActiveIssue(Configurations = [ProviderName.AccessAceOleDb, ProviderName.AccessAceOdbc],
-			ErrorMessage = "Query input must contain at least one table or query",
-			Details = "no-issue: both ACE drivers reject it with the same sentence, so one fragment covers OleDb and ODBC alike.")]
-		[ActiveIssue(Configuration = ProviderName.AccessJetOdbc, ErrorTypeName = "System.Data.Odbc.OdbcException",
-			ErrorMessage = "Reserved error (|); there is no message for this error.",
-			Details = "no-issue: as the ACE half, but Jet reports the same rejection without a message of its own.")]
-		[ActiveIssue(Configuration = ProviderName.AccessJetOleDb, ErrorTypeName = "System.Data.OleDb.OleDbException",
-			ErrorMessage = "Unspecified error",
-			Details = "no-issue: as the Jet ODBC half, in the OleDb driver's wording.")]
+		// Jet and ACE reject the subquery in the SELECT without FROM that the inserted value becomes; linq2db refuses it first.
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllNativeAccess, ErrorMessage = ErrorHelper.Error_Subquery_in_Fromless_Select)]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/1363")]
 		public void InsertSubqueryValueWithNullThenNonNullParameter([DataSources(TestProvName.AllSqlServer2005, TestProvName.AllClickHouse)] string context)
 		{

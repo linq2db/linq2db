@@ -1,10 +1,12 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Data;
 using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq.Expressions;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -13,7 +15,9 @@ using JetBrains.Annotations;
 using LinqToDB.Data;
 using LinqToDB.DataProvider;
 using LinqToDB.Internal.Common;
+using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.Infrastructure;
+using LinqToDB.Internal.Interceptors;
 using LinqToDB.Internal.Linq;
 using LinqToDB.Internal.SqlProvider;
 using LinqToDB.Mapping;
@@ -28,6 +32,9 @@ namespace LinqToDB
 	public partial class DataContext : IDataContext, IInfrastructure<IServiceProvider>
 	{
 		bool _disposed;
+
+		// A query batch stream releases its connection lock only while the context is alive: disposing it closed the connection.
+		internal bool IsDisposed => _disposed;
 
 		#region .ctors
 
@@ -156,6 +163,7 @@ namespace LinqToDB
 						.Add(ConfigurationString)
 						.Add(Options)
 						.Add(GetType())
+						.AddTranslationInterceptors(this)
 						.CreateID();
 				}
 
@@ -383,6 +391,31 @@ namespace LinqToDB
 			return new(options);
 		}
 
+		static readonly ConcurrentDictionary<Type,bool> _createDataConnectionOverrides = new();
+
+		// Whether the connection this context runs on overrides ProcessQuery. A type that does not override
+		// CreateDataConnection runs on a plain DataConnection, so answering for it creates no connection.
+		internal bool IsProcessQueryOverridden
+		{
+			get
+			{
+				var type = GetType();
+
+				if (type == typeof(DataContext))
+					return false;
+
+				var createsOwn = _createDataConnectionOverrides.GetOrAdd(
+					type,
+					static t => t.GetMethodEx(
+							nameof(CreateDataConnection),
+							BindingFlags.Instance | BindingFlags.NonPublic,
+							typeof(DataOptions))
+						?.DeclaringType != typeof(DataContext));
+
+				return createsOwn && GetDataConnection().IsProcessQueryOverridden;
+			}
+		}
+
 		/// <summary>
 		/// Returns associated database connection <see cref="DataConnection"/> or create new connection, if connection
 		/// doesn't exists.
@@ -426,7 +459,7 @@ namespace LinqToDB
 		{
 			if (_disposed)
 				// GetType().FullName to support inherited types
-				throw new ObjectDisposedException(GetType().FullName, "IDataContext is disposed, see https://github.com/linq2db/linq2db/wiki/Managing-data-connection");
+				throw new ObjectDisposedException(GetType().FullName, "IDataContext is disposed, see https://linq2db.github.io/documentation/general/managing-data-connection.html");
 		}
 
 		/// <summary>
@@ -926,8 +959,6 @@ namespace LinqToDB
 			if (((IConfigurationID)prevOptions).ConfigurationID == ((IConfigurationID)newOptions).ConfigurationID)
 				return null;
 
-			var configurationID = _configurationID;
-
 			Options          = newOptions;
 			_configurationID = null;
 
@@ -936,12 +967,8 @@ namespace LinqToDB
 			action += () =>
 			{
 				Options          = prevOptions;
-
-#if DEBUG
+				// not restored: an interceptor added or removed inside the scope changes it
 				_configurationID = null;
-#else
-				_configurationID = configurationID;
-#endif
 			};
 
 			return new DisposableAction(action);
@@ -950,15 +977,14 @@ namespace LinqToDB
 		/// <inheritdoc cref="IDataContext.UseMappingSchema"/>
 		public IDisposable? UseMappingSchema(MappingSchema mappingSchema)
 		{
-			var oldSchema       = MappingSchema;
-			var configurationID = _configurationID;
+			var oldSchema = MappingSchema;
 
 			AddMappingSchema(mappingSchema);
 
 			return new DisposableAction(() =>
 			{
+				// resets the configuration ID, which is not restored: an interceptor added or removed inside the scope changes it
 				((IDataContext)this).SetMappingSchema(oldSchema);
-				_configurationID = configurationID;
 			});
 		}
 

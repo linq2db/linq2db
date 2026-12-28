@@ -41,16 +41,16 @@ namespace LinqToDB.Internal.Linq.Builder
 				{
 					list.Add(new(name, arg, p));
 				}
-				else if (arg is NewArrayExpression ae)
+				else if (builder.TryGetArrayItems(methodCall.Arguments[i], out var items))
 				{
 					list.Add(new($"{name}.Count", arg, p)
 					{
-						SqlExpression = new SqlValue(ae.Expressions.Count),
+						SqlExpression = new SqlValue(items.Count),
 					});
 
-					for (var j = 0; j < ae.Expressions.Count; j++)
+					for (var j = 0; j < items.Count; j++)
 					{
-						var ex = ae.Expressions[j];
+						var ex = items[j];
 
 						list.Add(new(string.Create(CultureInfo.InvariantCulture, $"{name}.{j}"), ex, p, j));
 					}

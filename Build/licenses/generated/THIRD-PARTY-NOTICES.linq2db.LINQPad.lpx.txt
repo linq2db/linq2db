@@ -46,12 +46,12 @@ COMPONENTS
    https://github.com/LinqToDB4iSeries/Linq2DB4iSeries
    License: MIT  see [5]
 
-7. Microsoft.Bcl.AsyncInterfaces 10.0.15
+7. Microsoft.Bcl.AsyncInterfaces 10.0.16
    https://dot.net/
    License: MIT  see [6]
    © Microsoft Corporation. All rights reserved.
 
-8. Microsoft.Bcl.Cryptography net10.0: 9.0.21, net10.0-windows7.0: 9.0.21, net11.0: 9.0.21, net462: 8.0.0, net472: 10.0.15
+8. Microsoft.Bcl.Cryptography net10.0: 9.0.21, net10.0-windows7.0: 9.0.21, net11.0: 9.0.21, net462: 8.0.0, net472: 10.0.16
    https://dot.net/
    License: MIT  see [7]
    © Microsoft Corporation. All rights reserved.
@@ -266,7 +266,7 @@ COMPONENTS
    License: MIT  see [6]
    © Microsoft Corporation. All rights reserved.
 
-52. System.Formats.Asn1 net462: 8.0.1, net472: 10.0.15
+52. System.Formats.Asn1 net462: 8.0.1, net472: 10.0.16
    https://dot.net/
    License: MIT  see [15]
    © Microsoft Corporation. All rights reserved.
@@ -276,7 +276,7 @@ COMPONENTS
    License: MIT  see [2]
    © Microsoft Corporation. All rights reserved.
 
-54. System.IO.Pipelines 10.0.9
+54. System.IO.Pipelines 10.0.16
    https://dot.net/
    License: MIT  see [6]
    © Microsoft Corporation. All rights reserved.
@@ -301,7 +301,7 @@ COMPONENTS
    License: MIT  see [2]
    © Microsoft Corporation. All rights reserved.
 
-59. System.Security.Cryptography.Pkcs net10.0: 10.0.15, net11.0: 10.0.15, net462: 8.0.2, net472: 10.0.15
+59. System.Security.Cryptography.Pkcs net10.0: 10.0.16, net11.0: 10.0.16, net462: 8.0.2, net472: 10.0.16
    https://dot.net/
    License: MIT  see [7]
    © Microsoft Corporation. All rights reserved.
@@ -311,12 +311,12 @@ COMPONENTS
    License: MIT  see [8]
    © Microsoft Corporation. All rights reserved.
 
-61. System.Text.Encodings.Web 10.0.9
+61. System.Text.Encodings.Web 10.0.16
    https://dot.net/
    License: MIT  see [6]
    © Microsoft Corporation. All rights reserved.
 
-62. System.Text.Json 10.0.9
+62. System.Text.Json 10.0.16
    https://dot.net/
    License: MIT  see [6]
    © Microsoft Corporation. All rights reserved.

@@ -17,6 +17,7 @@ using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.AspNetCore.Server.Kestrel.Https;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 using ProtoBuf.Grpc.Server;
 
@@ -68,7 +69,7 @@ namespace Tests.Remote.ServerContainer
 
 			Startup.GrpcLinqService = service;
 
-			var host = Host.CreateDefaultBuilder().ConfigureWebHostDefaults(
+			var host = Host.CreateDefaultBuilder().ConfigureLogging(logging => logging.ClearProviders()).ConfigureWebHostDefaults(
 				webBuilder =>
 				{
 					webBuilder.UseStartup<Startup>();

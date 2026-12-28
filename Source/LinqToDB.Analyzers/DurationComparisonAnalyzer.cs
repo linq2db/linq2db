@@ -40,7 +40,7 @@ namespace LinqToDB.Analyzers
 			defaultSeverity:    DiagnosticSeverity.Info,
 			isEnabledByDefault: true,
 			description:        "A TimeSpan column declared with [Duration(DurationUnit.X)] holds a whole number of X units, so a comparison against a duration that is not a whole number of them is degenerate: == lowers to an empty range and matches nothing, while != excludes nothing and matches every row that has a value. The translation is correct - that is what those operators mean for a value the column cannot hold - but neither the query nor the log says why the result came back as it did. Only a unit declared through the attribute is visible to an analyzer; one declared through HasDuration or a mapping schema is not diagnosed.",
-			helpLinkUri:        "https://github.com/linq2db/linq2db/wiki/L2DB1002");
+			helpLinkUri:        AnalyzerDocumentation.HelpLinkBase + DiagnosticId + ".html");
 
 		/// <inheritdoc/>
 		public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Rule];

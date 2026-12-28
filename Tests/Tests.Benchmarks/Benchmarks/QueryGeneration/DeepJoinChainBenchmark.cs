@@ -2,6 +2,13 @@ using System;
 using System.Data;
 using System.Linq;
 
+using BenchmarkDotNet.Attributes;
+using BenchmarkDotNet.Configs;
+using BenchmarkDotNet.Diagnosers;
+using BenchmarkDotNet.Exporters;
+using BenchmarkDotNet.Jobs;
+using BenchmarkDotNet.Toolchains.InProcess.Emit;
+
 using LinqToDB.Benchmarks.TestProvider;
 using LinqToDB.Data;
 using LinqToDB.DataProvider.SqlServer;
@@ -13,10 +20,37 @@ namespace LinqToDB.Benchmarks.QueryGeneration
 	// re-joining Parent onto the previous Parent N times. Parent deliberately has no unique key, so
 	// JoinsOptimizer cannot collapse the chain and every level survives into the generated SQL.
 	//
-	// No [Benchmark] attributes on purpose: one operation at depth 100 costs seconds, so BDN's
-	// auto-iteration would dominate the default *.QueryGeneration.* run. Use the manual runner.
+	// Depth 1 and 5 are ordinary query sizes: they show the cost the optimizer's bookkeeping adds to
+	// queries that have nothing to gain from it. InProcessEmit, because BDN's child-process toolchain
+	// cannot restore its auto-generated project in this repo layout (NU1101).
+	[Config(typeof(BenchmarkConfig))]
 	public class DeepJoinChainBenchmark
 	{
+		sealed class BenchmarkConfig : ManualConfig
+		{
+			public BenchmarkConfig()
+			{
+				AddJob(Job.Default
+					.WithToolchain     (InProcessEmitToolchain.Instance)
+					.WithWarmupCount   (6)
+					.WithIterationCount(20));
+				AddDiagnoser(MemoryDiagnoser.Default);
+				AddExporter (MarkdownExporter.GitHub);
+			}
+		}
+
+		[Params(1, 5, 20, 40, 80, 120)]
+		public int Depth { get; set; }
+
+		[GlobalSetup]
+		public void GlobalSetup() => Setup();
+
+		[GlobalCleanup]
+		public void GlobalCleanup() => Cleanup();
+
+		[Benchmark]
+		public string BuildQuery() => Build(Depth);
+
 		[Table("Parent")]
 		public sealed class Parent
 		{

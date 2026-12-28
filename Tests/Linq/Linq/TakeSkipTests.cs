@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using LinqToDB;
 using LinqToDB.Async;
 using LinqToDB.Data;
+using LinqToDB.Internal.DataProvider.Ydb;
 using LinqToDB.Mapping;
 
 using NUnit.Framework;
@@ -313,6 +314,42 @@ namespace Tests.Linq
 				Assert.That(result.ToList().SequenceEqual(expected), Is.True);
 				CheckTakeGlobalParams(db);
 			}
+		}
+
+		[ActiveIssue(6436, ErrorMessage = "Expected and result lists are different. Length:{0}But was:  8",
+			Details = "Skip/Take after a projection over Take(8) are merged into the inner query and all 8 rows come back; measured on every local provider")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6436")]
+		public void SkipTakeAfterProjectionOverTake(
+			[DataSources] string context,
+			[Values(0, 6, 8)] int skip,
+			[Values(3, 5)] int take)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Child
+				.OrderBy(c => c.ChildID)
+				.Take(8)
+				.Select(c => new { c.ChildID })
+				.Skip(skip)
+				.Take(take);
+
+			AssertQuery(query);
+		}
+
+		[ActiveIssue(6436, ErrorMessage = "Expected: property Count equal to 6{0}But was:  8",
+			Details = "Skip(2) after a projection over Take(8) is merged into the inner query and all 8 rows come back; measured on every local provider")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6436")]
+		public void SkipOnlyAfterProjectionOverTake([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var query = db.Child
+				.OrderBy(c => c.ChildID)
+				.Take(8)
+				.Select(c => c.ChildID)
+				.Skip(2);
+
+			AssertQuery(query);
 		}
 
 		[Test]
@@ -750,7 +787,13 @@ namespace Tests.Linq
 			// but access returns wrong number of records if orderby applied to subquery with take
 			var orderUnsupported = context.IsAnyOf(TestProvName.AllAccess);
 
-			using var db = GetDataContext(context, o => o.UseParameterizeTakeSkip(withParameters));
+			// The YDB server drops the session after the #46197 assertion, so the next case can draw it dead from the
+			// pool and fail BadSession instead of the gated error; the YDB policy retries that on a fresh session.
+			using var db = GetDataContext(context, o =>
+			{
+				o = o.UseParameterizeTakeSkip(withParameters);
+				return context.IsAnyOf(TestProvName.AllYdb) ? o.UseRetryPolicy(new YdbRetryPolicy()) : o;
+			});
 			var types = db.Types.ToList();
 
 			var q1 = types.Concat(types).Take(15);

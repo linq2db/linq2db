@@ -106,14 +106,14 @@
 
 		<Authors>Igor Tkachev, Ilya Chudin, Svyatoslav Danyliv, Dmitry Lukashenko, and others</Authors>
 		<Company>linq2db.net</Company>
-		<Copyright>Copyright © 2026 $(Authors)</Copyright>
+		<Copyright>Copyright © 2027 $(Authors)</Copyright>
 
 		<PublishRepositoryUrl>true</PublishRepositoryUrl>
 		<RepositoryUrl>https://github.com/linq2db/linq2db</RepositoryUrl>
 		<RepositoryType>git</RepositoryType>
 
 		<PackageProjectUrl>https://linq2db.github.io</PackageProjectUrl>
-		<PackageReleaseNotes>https://github.com/linq2db/linq2db/wiki/releases-and-roadmap#release-$(Version.Replace(".",""))</PackageReleaseNotes>
+		<PackageReleaseNotes>https://linq2db.github.io/documentation/release-notes/$(Version).html</PackageReleaseNotes>
 		<PackageIcon>images\icon.png</PackageIcon>
 		<PackageLicenseExpression>MIT</PackageLicenseExpression>
 		<PackageReadmeFile>readme.md</PackageReadmeFile>

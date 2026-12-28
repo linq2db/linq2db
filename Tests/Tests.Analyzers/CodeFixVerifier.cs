@@ -23,6 +23,11 @@ namespace Tests.Analyzers
 		// pipeline (dotnet format, VS) fixes it fine, so CodeFixTestBehaviors.SkipLocalDiagnosticCheck is what
 		// lets such a fix be covered here rather than only by an out-of-band probe.
 		public static Task VerifyAsync(string source, string fixedSource, string? editorConfig = null, CodeFixTestBehaviors behaviors = CodeFixTestBehaviors.None)
+			=> VerifyAgainstAsync(typeof(Sql).Assembly.Location, source, fixedSource, editorConfig, behaviors);
+
+		// Against another linq2db build, such as an older release. One reference object goes to both states: two
+		// objects made from the same file make the SDK treat the states as different and expect a fix.
+		public static Task VerifyAgainstAsync(string linqToDBPath, string source, string fixedSource, string? editorConfig = null, CodeFixTestBehaviors behaviors = CodeFixTestBehaviors.None)
 		{
 			var test = new CSharpCodeFixTest<TAnalyzer, TCodeFix, DefaultVerifier>
 			{
@@ -32,7 +37,7 @@ namespace Tests.Analyzers
 				CodeFixTestBehaviors = behaviors,
 			};
 
-			var reference = MetadataReference.CreateFromFile(typeof(Sql).Assembly.Location);
+			var reference = MetadataReference.CreateFromFile(linqToDBPath);
 			test.TestState.AdditionalReferences.Add(reference);
 			test.FixedState.AdditionalReferences.Add(reference);
 

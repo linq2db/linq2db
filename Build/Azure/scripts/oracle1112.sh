@@ -2,11 +2,14 @@
 
 . "$(dirname "$0")/ci-setvar.sh"
 . "$(dirname "$0")/docker-liveness.sh"
+. "$(dirname "$0")/docker-pull.sh"
 ci_setvar TZ CET
 
 # Oracle 11g (host port 1521) and 12c (host port 1522) run as concurrent lanes in one job.
 # Each Oracle listens on 1521 inside its container; the host port differentiates them.
+pull_image datagrip/oracle:11.2
 docker run -d --name oracle11                                    -p 1521:1521 datagrip/oracle:11.2
+pull_image datagrip/oracle:12.2.0.1-se2-directio
 docker run -d --name oracle12 -e ORACLE_PWD=oracle -e ORACLE_SID=ORC12 -p 1522:1521 datagrip/oracle:12.2.0.1-se2-directio
 docker ps -a
 

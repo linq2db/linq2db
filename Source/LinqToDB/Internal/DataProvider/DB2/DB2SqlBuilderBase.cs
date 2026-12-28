@@ -247,6 +247,7 @@ namespace LinqToDB.Internal.DataProvider.DB2
 			// so the quoted and folded forms resolve to the same name.
 			return ProviderOptions.IdentifierQuoteMode == DB2IdentifierQuoteMode.Quote
 				|| value.StartsWith('_')
+				|| char.IsDigit(value[0])
 				|| value.Any(c => char.IsLower(c) || char.IsWhiteSpace(c) || c > 127);
 		}
 

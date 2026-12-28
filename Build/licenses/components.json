@@ -694,8 +694,8 @@
       "displayName": "Microsoft.Bcl.AsyncInterfaces",
       "packageId": "Microsoft.Bcl.AsyncInterfaces",
       "versions": {
-        "net462": "10.0.15",
-        "net472": "10.0.15"
+        "net462": "10.0.16",
+        "net472": "10.0.16"
       },
       "license": "MIT",
       "licenseTexts": [
@@ -734,7 +734,7 @@
         "net10.0-windows7.0": "9.0.21",
         "net11.0": "9.0.21",
         "net462": "8.0.0",
-        "net472": "10.0.15"
+        "net472": "10.0.16"
       },
       "license": "MIT",
       "licenseTexts": [
@@ -2725,7 +2725,7 @@
       "packageId": "System.Formats.Asn1",
       "versions": {
         "net462": "8.0.1",
-        "net472": "10.0.15"
+        "net472": "10.0.16"
       },
       "license": "MIT",
       "licenseTexts": [
@@ -2773,8 +2773,8 @@
       "displayName": "System.IO.Pipelines",
       "packageId": "System.IO.Pipelines",
       "versions": {
-        "net462": "10.0.9",
-        "net472": "10.0.9"
+        "net462": "10.0.16",
+        "net472": "10.0.16"
       },
       "license": "MIT",
       "licenseTexts": [
@@ -2889,10 +2889,10 @@
       "displayName": "System.Security.Cryptography.Pkcs",
       "packageId": "System.Security.Cryptography.Pkcs",
       "versions": {
-        "net10.0": "10.0.15",
-        "net11.0": "10.0.15",
+        "net10.0": "10.0.16",
+        "net11.0": "10.0.16",
         "net462": "8.0.2",
-        "net472": "10.0.15"
+        "net472": "10.0.16"
       },
       "license": "MIT",
       "licenseTexts": [
@@ -2980,8 +2980,8 @@
       "displayName": "System.Text.Encodings.Web",
       "packageId": "System.Text.Encodings.Web",
       "versions": {
-        "net462": "10.0.9",
-        "net472": "10.0.9"
+        "net462": "10.0.16",
+        "net472": "10.0.16"
       },
       "license": "MIT",
       "licenseTexts": [
@@ -3003,8 +3003,8 @@
       "displayName": "System.Text.Json",
       "packageId": "System.Text.Json",
       "versions": {
-        "net462": "10.0.9",
-        "net472": "10.0.9"
+        "net462": "10.0.16",
+        "net472": "10.0.16"
       },
       "license": "MIT",
       "licenseTexts": [

@@ -140,5 +140,59 @@ namespace Tests.Linq
 
 			ids.ShouldBe(new[] { 2, 3 });
 		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6643")]
+		// PostgreSQL 9.4+ (jsonb)
+		public void CustomContainsTranslatorInEagerLoad([IncludeDataSources(TestProvName.AllPostgreSQL95Plus)] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseMemberTranslator(new JsonbContainsMemberTranslator()));
+
+			using var table = db.CreateLocalTable<JsonbContainsEntity>(new JsonbContainsEntity[]
+			{
+				new JsonbContainsEntity { Id = 1, Value = "\"test\""    },
+				new JsonbContainsEntity { Id = 2, Value = "\"EXAMPLE\"" },
+				new JsonbContainsEntity { Id = 3, Value = "\"sample\""  }
+			});
+
+			// The custom translator must win inside an eager load too, whether the operand comes from the outer row
+			// or from the loaded one: the built-in LIKE on the jsonb column fails with like_escape(jsonb, ...).
+			var result = table
+				.Select(m => new
+				{
+					m.Id,
+					ByOuter  = table
+						.Where(o => m.Value.Contains("amp", StringComparison.OrdinalIgnoreCase))
+						.Select(o => o.Id)
+						.ToList(),
+					ByLoaded = table
+						.Where(o => o.Value.Contains("amp", StringComparison.OrdinalIgnoreCase))
+						.Select(o => o.Id)
+						.ToList(),
+				})
+				.ToList()
+				.OrderBy(r => r.Id)
+				.ToList();
+
+			result
+				.Select(r => r.Id)
+				.ShouldBe(new[] { 1, 2, 3 });
+
+			result[0].ByOuter.ShouldBeEmpty();
+
+			result[1].ByOuter
+				.OrderBy(id => id)
+				.ShouldBe(new[] { 1, 2, 3 });
+
+			result[2].ByOuter
+				.OrderBy(id => id)
+				.ShouldBe(new[] { 1, 2, 3 });
+
+			foreach (var r in result)
+			{
+				r.ByLoaded
+					.OrderBy(id => id)
+					.ShouldBe(new[] { 2, 3 });
+			}
+		}
 	}
 }

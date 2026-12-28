@@ -14,6 +14,8 @@ using LinqToDB.Mapping;
 
 using NUnit.Framework;
 
+using Shouldly;
+
 namespace Tests.Data
 {
 	[TestFixture]
@@ -85,6 +87,77 @@ namespace Tests.Data
 		public sealed class TestException : Exception;
 
 		public class FakeClass;
+
+		sealed class RetryableFailureException : Exception;
+
+		sealed class SingleRetryPolicy() : RetryPolicyBase(1, TimeSpan.FromMilliseconds(1), 1.0, 2.0, TimeSpan.FromMilliseconds(1))
+		{
+			protected override bool ShouldRetryOn(Exception exception) => exception is RetryableFailureException;
+		}
+
+		[ActiveIssue(6569, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}2{1}but was", Details = "A shared retry-policy instance is reset by another connection's execution, so MaxRetryCount = 1 retries 5 times; measured on every local provider")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6569")]
+		public void RetryPolicyInstanceStateIsNotSharedBetweenConnections([DataSources(false)] string context)
+		{
+			var policy   = new SingleRetryPolicy();
+			var attempts = 0;
+			var stop     = false;
+
+			using var requestB = new SemaphoreSlim(0);
+			using var doneB    = new SemaphoreSlim(0);
+			using var a        = GetDataConnection(context, o => o.UseRetryPolicy(policy));
+			using var b        = GetDataConnection(context, o => o.UseRetryPolicy(policy));
+
+			// connection B executes on request, so its start of an execution is sequenced inside A's retry loop
+			var worker = Task.Run(() =>
+			{
+				while (true)
+				{
+					requestB.Wait();
+
+					if (Volatile.Read(ref stop))
+						return;
+
+					try
+					{
+						_ = b.RetryPolicy!.Execute(() => 0);
+					}
+					finally
+					{
+						doneB.Release();
+					}
+				}
+			});
+
+			try
+			{
+				Assert.That(
+					() => a.RetryPolicy!.Execute<int>(() =>
+					{
+						attempts++;
+
+						if (attempts < 6)
+						{
+							_ = requestB.Release();
+							doneB
+								.Wait(TimeSpan.FromSeconds(30))
+								.ShouldBeTrue();
+						}
+
+						throw new RetryableFailureException();
+					}),
+					Throws.TypeOf<RetryableFailureException>());
+			}
+			finally
+			{
+				Volatile.Write(ref stop, true);
+				_ = requestB.Release();
+				worker.Wait();
+			}
+
+			// MaxRetryCount = 1: the first attempt plus one retry
+			attempts.ShouldBe(2);
+		}
 
 		[Test]
 		public void TestRetryPolicy([DataSources(false)] string context)

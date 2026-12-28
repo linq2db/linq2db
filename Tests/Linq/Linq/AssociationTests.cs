@@ -1178,6 +1178,7 @@ namespace Tests.Linq
 			public User? User { get; set; }
 		}
 
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = "each equality predicate argument must depend on exactly one JOIN input")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/1614")]
 		public void LoadWithQueryExpressionAssociation([DataSources(TestProvName.AllNativeAccess)] string context)
 		{
@@ -1497,7 +1498,6 @@ namespace Tests.Linq
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/3557")]
 		public void NestedAssociationFirstOrDefaultWithNullCheck([DataSources(
 			TestProvName.AllClickHouse,
-			TestProvName.AllSapHana,
 			TestProvName.AllSybase,
 			TestProvName.AllInformix)] string context)
 		{
@@ -1531,7 +1531,6 @@ namespace Tests.Linq
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/3557")]
 		public void NestedAssociationFirstOrDefaultWithCoalesce([DataSources(
 			TestProvName.AllClickHouse,
-			TestProvName.AllSapHana,
 			TestProvName.AllSybase,
 			TestProvName.AllInformix)] string context)
 		{
@@ -1565,7 +1564,6 @@ namespace Tests.Linq
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/3557")]
 		public void NestedAssociationFirstOrDefault([DataSources(
 			TestProvName.AllClickHouse,
-			TestProvName.AllSapHana,
 			TestProvName.AllSybase,
 			TestProvName.AllInformix)] string context)
 		{
