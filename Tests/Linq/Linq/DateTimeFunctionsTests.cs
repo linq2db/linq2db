@@ -3289,14 +3289,20 @@ namespace Tests.Linq
 			subtracted.ShouldBe(value - ts);
 		}
 
-		// PostgreSQL adds an interval itself, so a duration the client holds is bound as one, and Sql.ToSql writes one.
+		// These providers add an interval themselves, so a duration the client holds is bound as one, and Sql.ToSql
+		// writes one. The marker is what each builds an interval from a tick count with.
 		[Test]
-		public void CapturedTimeSpanIsAddedAsInterval([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
+		public void CapturedTimeSpanIsAddedAsInterval([IncludeDataSources(TestProvName.AllPostgreSQL, TestProvName.AllOracle, TestProvName.AllDuckDB, ProviderName.Ydb)] string context)
 		{
 			using var db = GetDataConnection(context);
 
-			var ts  = TimeSpan.FromHours(1);
-			var max = new DateTime(2020, 1, 1);
+			var ts     = TimeSpan.FromHours(1);
+			var max    = new DateTime(2020, 1, 1);
+			var marker =
+				context.IsAnyOf(TestProvName.AllOracle)   ? "NumToDSInterval"
+				: context.IsAnyOf(TestProvName.AllDuckDB) ? "To_Microseconds"
+				: context.IsAnyOf(ProviderName.Ydb)       ? "IntervalFromMicroseconds"
+				: "microsecond";
 
 			db.Types
 				.Where(t => t.DateTimeValue + ts > max)
@@ -3304,7 +3310,7 @@ namespace Tests.Linq
 				.ShouldBe(Types.Count(t => t.DateTimeValue + ts > max));
 
 			db.LastQuery!
-				.ShouldNotContain("microsecond", customMessage: db.LastQuery);
+				.ShouldNotContain(marker, Case.Insensitive, db.LastQuery);
 
 			db.Types
 				.Where(t => t.DateTimeValue + Sql.ToSql(ts) > max)
@@ -3312,7 +3318,7 @@ namespace Tests.Linq
 				.ShouldBe(Types.Count(t => t.DateTimeValue + ts > max));
 
 			db.LastQuery!
-				.ShouldNotContain("microsecond", customMessage: db.LastQuery);
+				.ShouldNotContain(marker, Case.Insensitive, db.LastQuery);
 		}
 
 		[Test]

@@ -74,6 +74,7 @@ namespace LinqToDB.Internal.DataProvider.DuckDB.Translation
 			{
 				return true;
 			}
+
 			protected override ISqlExpression? TranslateDateTimeDatePart(ITranslationContext translationContext, TranslationFlags translationFlag, ISqlExpression dateTimeExpression, Sql.DateParts datepart)
 			{
 				var factory      = translationContext.ExpressionFactory;

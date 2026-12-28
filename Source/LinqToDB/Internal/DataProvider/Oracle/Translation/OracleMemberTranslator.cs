@@ -61,6 +61,7 @@ namespace LinqToDB.Internal.DataProvider.Oracle.Translation
 			{
 				return true;
 			}
+
 			/// <summary>
 			/// Oracle gives the offset in two pieces and signs both, so a negative offset of an hour and a half
 			/// arrives as -1 and -30 and the two simply add.

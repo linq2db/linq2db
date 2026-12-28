@@ -417,6 +417,7 @@ namespace LinqToDB.Internal.DataProvider.Ydb.Translation
 			{
 				return true;
 			}
+
 			/// <summary>
 			/// A <see cref="DateTimeOffset"/> is written as its UTC instant into every one of these types, by the
 			/// literal writer and by a bound parameter alike, and read back at <c>+00:00</c>. <c>Date</c>, <c>Date32</c>

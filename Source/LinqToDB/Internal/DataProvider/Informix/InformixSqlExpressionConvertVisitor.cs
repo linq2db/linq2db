@@ -80,7 +80,7 @@ namespace LinqToDB.Internal.DataProvider.Informix
 			var units    = Factory.Function(longType, "Trunc", Factory.Div(longType, element.Interval, Factory.Value(longType, TimeSpan.TicksPerMillisecond / 100)));
 			var interval = Factory.Multiply(intervalType, Factory.NotNullExpression(intervalType, "INTERVAL(0 00:00:00.00001) DAY(9) TO FRACTION(5)"), units);
 
-			var temporal = AsFineDateTime(element.Temporal);
+			var temporal = AsFineDateTime(element.Temporal, element.Type.SystemType);
 			var type     = Factory.GetDbDataType(temporal);
 
 			return element.IsSubtract
@@ -88,9 +88,11 @@ namespace LinqToDB.Internal.DataProvider.Informix
 				: Factory.Add(type, temporal, interval);
 		}
 
-		ISqlExpression AsFineDateTime(ISqlExpression temporal)
+		/// <param name="temporal">The date that is shifted.</param>
+		/// <param name="shiftedType">The type of the shift, which is what a converter stores.</param>
+		ISqlExpression AsFineDateTime(ISqlExpression temporal, Type shiftedType)
 		{
-			var type = Factory.GetDbDataType(temporal);
+			var type = Factory.GetDbDataType(temporal).WithSystemType(shiftedType);
 
 			if (type.SystemType.ToUnderlying() != typeof(DateTime) || temporal is SqlCastExpression { ToType: { DataType: DataType.DateTime2, Precision: 5 } })
 				return temporal;
