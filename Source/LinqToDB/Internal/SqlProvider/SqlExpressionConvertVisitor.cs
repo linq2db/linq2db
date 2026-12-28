@@ -1212,6 +1212,16 @@ namespace LinqToDB.Internal.SqlProvider
 			if (!ReferenceEquals(newElement, predicate))
 				return Visit(newElement);
 
+			// A condition tested for NULL is a value here (`Sql.ToNullable(a == b) == null`): as in a comparison of conditions,
+			// a provider that cannot compare predicates gets a CASE.
+			if (QueryHelper.UnwrapNullablity(predicate.Expr1).IsPredicate())
+			{
+				var wrapped = WrapBooleanExpression(predicate.Expr1, includeFields : false, forceConvert : !SqlProviderFlags.SupportsPredicatesComparison);
+
+				if (!ReferenceEquals(wrapped, predicate.Expr1))
+					return Visit(NotifyReplaced(new SqlPredicate.IsNull(wrapped, predicate.IsNot), predicate));
+			}
+
 			if (NullabilityContext.IsEmpty)
 				return predicate;
 

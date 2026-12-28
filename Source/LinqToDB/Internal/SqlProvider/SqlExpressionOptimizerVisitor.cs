@@ -1971,6 +1971,18 @@ string.Equals(be2.Operation, "*", StringComparison.Ordinal) &&
 
 			if (expr.Operator is SqlPredicate.Operator.Equal or SqlPredicate.Operator.NotEqual)
 			{
+				// Before the predicate operand folds below: a NULL literal compared with a condition is an IS NULL test too. Wrapped
+				// into a condition instead, it is unwrapped again where the provider compares conditions, and the two loop.
+				if (QueryHelper.UnwrapNullablity(predicate.Expr1) is SqlValue { Value: null })
+				{
+					return Visit(new SqlPredicate.IsNull(predicate.Expr2, expr.Operator == SqlPredicate.Operator.NotEqual));
+				}
+
+				if (QueryHelper.UnwrapNullablity(predicate.Expr2) is SqlValue { Value: null })
+				{
+					return Visit(new SqlPredicate.IsNull(predicate.Expr1, expr.Operator == SqlPredicate.Operator.NotEqual));
+				}
+
 				// A parameter's value is bound only on a per-run render, which BasicSqlOptimizer.IsParameterDependedElement
 				// selects for this comparison, so the fold reads it there. Where it is not bound, the `is not SqlParameter`
 				// guards keep the parameter out of a predicate: that would lower `(A = B) = @p` to an inverted comparison on
@@ -2007,16 +2019,6 @@ string.Equals(be2.Operation, "*", StringComparison.Ordinal) &&
 							return new SqlPredicate.ExprExpr(expr.Expr1, expr.Operator, new SqlSearchCondition(false, canBeUnknown: null, new SqlPredicate.Expr(expr.Expr2)), expr.UnknownAsValue);
 						}
 					}
-				}
-
-				if (QueryHelper.UnwrapNullablity(predicate.Expr1) is SqlValue { Value: null })
-				{
-					return Visit(new SqlPredicate.IsNull(predicate.Expr2, expr.Operator == SqlPredicate.Operator.NotEqual));
-				}
-
-				if (QueryHelper.UnwrapNullablity(predicate.Expr2) is SqlValue { Value: null })
-				{
-					return Visit(new SqlPredicate.IsNull(predicate.Expr1, expr.Operator == SqlPredicate.Operator.NotEqual));
 				}
 			}
 
