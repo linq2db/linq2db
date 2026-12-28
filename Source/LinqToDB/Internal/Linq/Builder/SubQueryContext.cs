@@ -198,15 +198,23 @@ namespace LinqToDB.Internal.Linq.Builder
 				}
 
 				// The members are identified first, so that a placeholder of the same value without a member of its own
-				// (a not-null test) gets the member's path below.
+				// (a not-null test) gets the member's path below. A value the client computes (an error node) holds no
+				// placeholder, and throws when walked into.
 				result.Visit(this, static (owner, e) =>
 				{
+					if (e is SqlErrorExpression)
+					{
+						return false;
+					}
+
 					if (e is SqlPlaceholderExpression { TrackingPath: MemberExpression trackingPath } placeholder
 						&& placeholder.Path is not SqlPathExpression
 						&& owner.IsComputedDistinctValue(placeholder.Sql))
 					{
 						owner.IdentifyComputedValue(placeholder, trackingPath);
 					}
+
+					return true;
 				});
 
 				// A placeholder that shares the path of an identified value is the same value: the not-null test of an
@@ -316,7 +324,8 @@ namespace LinqToDB.Internal.Linq.Builder
 		}
 
 		// The plain values (fields) the DISTINCT list holds: those it has columns for, and those the answer being built
-		// carries as values of its own. A value inside a lambda of the answer (a detail query) is not one of them.
+		// carries as values of its own. A value inside a lambda of the answer (a detail query) is not one of them, nor is
+		// one the client computes (an error node: it holds the expression, not the values, and throws when walked into).
 		// While the DISTINCT builds its list (no column yet), every plain value it reads is one: the list is the row.
 		HashSet<ISqlExpression>? CollectListedValues(Expression answer)
 		{
@@ -337,7 +346,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			answer.Visit((owner: this, listed), static (ctx, e) =>
 			{
-				if (e is LambdaExpression)
+				if (e is LambdaExpression or SqlErrorExpression)
 				{
 					return false;
 				}
