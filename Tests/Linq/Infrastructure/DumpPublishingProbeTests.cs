@@ -19,7 +19,7 @@ namespace Tests.Infrastructure
 	[TestFixture]
 	public class DumpPublishingProbeTests : TestBase
 	{
-		static readonly string[] _failingLegs = ["SQLite.MS", "SqlServer.2008.MS", "Access.Ace.Odbc", "Access.Ace.OleDb"];
+		static readonly string[] _failingLegs = ["SQLite.MS", "SqlServer.2008.MS", "Access.Ace.Odbc", "Access.Ace.OleDb", "Access.LibRed.Mdb"];
 
 		[Test, NonParallelizable]
 		public void WritesAndPublishesADump()
