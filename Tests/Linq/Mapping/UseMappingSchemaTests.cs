@@ -1343,6 +1343,118 @@ namespace Tests.Mapping
 				.ShouldBe(["101:0", "102:1"]);
 		}
 
+		[Table("SourceSchemaShape")]
+		sealed class ShapeNullableCodeRow
+		{
+			[PrimaryKey] public int  Id   { get; set; }
+			[Column]     public int? Kind { get; set; }
+		}
+
+		[Table("SourceSchemaShape")]
+		sealed class ShapeDefaultCodeRow
+		{
+			[PrimaryKey]               public int Id   { get; set; }
+			[Column(CanBeNull = true)] public int Kind { get; set; }
+		}
+
+		// A NULL is read as the default value each handle's schema has for the type.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5951")]
+		public void SelfJoinOfHandlesWithOtherDefaultValueReadsEachWithItsSchema([DataSources] string context)
+		{
+			using var db  = GetDataContext(context);
+			using var tmp = db.CreateLocalTable(new[] { new ShapeNullableCodeRow { Id = 1 }, new ShapeNullableCodeRow { Id = 2, Kind = 102 } });
+
+			var schema = new MappingSchema("OtherDefaultValue");
+
+			schema.SetDefaultValue(typeof(int), -1);
+
+			var left  = db.GetTable<ShapeDefaultCodeRow>();
+			var right = GetTableWithSchema<ShapeDefaultCodeRow>(db, schema);
+
+			var query =
+				from l in left
+				join r in right on l.Id equals r.Id
+				select new { l.Id, Left = l.Kind, Right = r.Kind };
+
+			query
+				.ToArray()
+				.OrderBy(r => r.Id)
+				.Select(r => $"{r.Left}:{r.Right}")
+				.ToArray()
+				.ShouldBe(["0:-1", "102:102"]);
+		}
+
+		static ITable<T> GetTableWithSchema<T>(IDataContext db, MappingSchema schema)
+			where T : class
+		{
+			using (db.UseMappingSchema(schema))
+				return db.GetTable<T>();
+		}
+
+		public enum TypeSetting
+		{
+			DefaultValue,
+			CanBeNull,
+			ConvertExpression,
+			ScalarType,
+			DataType,
+			DefaultFromEnumType,
+			GenericConvertProvider,
+		}
+
+		sealed class NoConversions<T> : IGenericInfoProvider
+		{
+			public void SetInfo(MappingSchema mappingSchema)
+			{
+			}
+		}
+
+		static MappingSchema SchemaWithTypeSetting(TypeSetting setting)
+		{
+			var schema = new MappingSchema("OtherTypeSetting");
+
+			switch (setting)
+			{
+				case TypeSetting.DefaultValue          : schema.SetDefaultValue(typeof(Guid), TestData.Guid1);              break;
+				case TypeSetting.CanBeNull             : schema.SetCanBeNull(typeof(Guid), true);                           break;
+				case TypeSetting.ConvertExpression     : schema.SetConvertExpression<string, Guid>(v => Guid.Parse(v));     break;
+				case TypeSetting.ScalarType            : schema.SetScalarType(typeof(Guid), true);                          break;
+				case TypeSetting.DataType              : schema.SetDataType(typeof(Guid), DataType.VarChar);                break;
+				case TypeSetting.DefaultFromEnumType   : schema.SetDefaultFromEnumType(typeof(DayOfWeek), typeof(string));  break;
+				case TypeSetting.GenericConvertProvider: schema.SetGenericConvertProvider(typeof(NoConversions<>));         break;
+				default                                : throw new ArgumentOutOfRangeException(nameof(setting), setting, null);
+			}
+
+			return schema;
+		}
+
+		// Every kind of type setting keeps the two handles apart. The settings are of types the table does not use, so nothing
+		// else about the columns differs. The schemas are compared before any SQL is written: SQLite runs it without a server.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5951")]
+		public void SelfJoinIsKeptAcrossTypeSetting([IncludeDataSources(TestProvName.AllSQLite)] string context, [Values] TypeSetting setting)
+		{
+			using var db  = GetDataContext(context);
+			using var tmp = db.CreateLocalTable(new[] { new ShapeCodeRow { Id = 1, Kind = 101 } });
+
+			var left  = db.GetTable<ShapeCodeRow>();
+			var right = GetTableWithSchema<ShapeCodeRow>(db, SchemaWithTypeSetting(setting));
+
+			var query =
+				from l in left
+				join r in right on l.Id equals r.Id
+				select new { Left = l.Kind, Right = r.Kind };
+
+			query
+				.ToArray()
+				.Select(r => $"{r.Left}:{r.Right}")
+				.ToArray()
+				.ShouldBe(["101:101"]);
+
+			var select = query.GetSelectQuery();
+
+			select.From.Tables[0].Joins.Count.ShouldBe(1);
+		}
+
 		const string SwappedLabels = nameof(SwappedLabels);
 
 		public enum RowLabel
@@ -1645,8 +1757,8 @@ namespace Tests.Mapping
 				child);
 		}
 
-		// The key columns are equal in the database, so they match whichever of the two handles converts them. A projected
-		// child is keyed with IN, a whole one with a join.
+		// The key columns are equal in the database, so they match whichever of the two handles converts them. The keyed
+		// strategy can't send such a key and falls back to the Default one, for a projected child and for a whole one.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5951")]
 		public void EagerLoadKeyMatchesAcrossHandles([DataSources] string context, [Values] EagerLoadingStrategy strategy, [Values] bool shiftedParent, [Values] bool projected)
 		{
@@ -1704,8 +1816,8 @@ namespace Tests.Mapping
 			}
 		}
 
-		// The key's converter is known to the handles only, not to the schema the query runs with. A projected child is keyed
-		// with IN, a whole one with a join.
+		// The key's converter is known to the handles only, not to the schema the query runs with. The keyed strategy can't
+		// send such a key and falls back to the Default one, for a projected child and for a whole one.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/5951")]
 		public void EagerLoadKeyFollowsHandleConverter([DataSources] string context, [Values] EagerLoadingStrategy strategy, [Values] bool projected)
 		{
@@ -1937,6 +2049,113 @@ namespace Tests.Mapping
 
 			childQueries.Length.ShouldBe(1);
 			childQueries[0].ShouldNotContain("SourceSchemaShape");
+		}
+
+		// Kind is no column of either type, so a query reads it with Sql.Property.
+		[Table("SourceSchemaShape", IsColumnAttributeRequired = true)]
+		sealed class KindlessParent
+		{
+			[PrimaryKey] public int Id { get; set; }
+		}
+
+		[Table("SourceSchemaKindChild", IsColumnAttributeRequired = true)]
+		sealed class KindlessChild
+		{
+			[PrimaryKey] public int ChildId { get; set; }
+		}
+
+		// A key column that no mapping declares is read the same way whatever else is mapped, so the load stays keyed.
+		// Native Access and Sybase have no VALUES source to join the keys with; a remote context runs its commands elsewhere.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5951")]
+		public void KeyedLoadStaysKeyedOnUndeclaredColumn([DataSources(false, TestProvName.AllNativeAccess, TestProvName.AllSybase)] string context, [Values] bool unrelatedMapping)
+		{
+			using var db     = GetDataContext(context);
+			using var shapes = db.CreateLocalTable(KindParentRows);
+			using var kinds  = db.CreateLocalTable(KindChildRows);
+
+			var collector = new SqlCollector();
+
+			db.AddInterceptor(collector);
+
+			var parents  = db.GetTable<KindlessParent>();
+			var children = db.GetTable<KindChildCode>();
+
+			using var scope = unrelatedMapping ? db.UseMappingSchema(UnrelatedMapping()) : null;
+
+			var query = parents
+				.Select(p => new
+				{
+					p.Id,
+					Children = children
+						.Where(c => c.Kind == Sql.Property<int>(p, "Kind"))
+						.ToList(),
+				});
+
+			query
+				.WithKeyedLoadStrategy()
+				.ToArray()
+				.OrderBy(r => r.Id)
+				.Select(r => $"{r.Id}:{string.Join(",", r.Children.Select(c => c.ChildId))}")
+				.ToArray()
+				.ShouldBe(["1:11", "2:12"]);
+
+			collector.Commands
+				.Count(sql => sql.Contains("SourceSchemaShape", StringComparison.Ordinal))
+				.ShouldBe(1);
+		}
+
+		// An undeclared column can still have a converter, and here only the handles know it.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/5951")]
+		public void EagerLoadUndeclaredKeyFollowsHandleConverter([DataSources] string context, [Values] EagerLoadingStrategy strategy, [Values] bool projected)
+		{
+			using var db     = GetDataContext(context);
+			using var shapes = db.CreateLocalTable(KindParentRows);
+			using var kinds  = db.CreateLocalTable(KindChildRows);
+
+			var converter = new ValueConverterAttribute { ValueConverter = new ValueConverter<int, int>(kind => kind + 101, value => value - 101, false) };
+
+			var schema = new FluentMappingBuilder(new("UndeclaredConverter"))
+				.Entity<KindlessParent>()
+					.HasAttribute(p => Sql.Property<int>(p, "Kind"), converter)
+				.Entity<KindlessChild>()
+					.HasAttribute(c => Sql.Property<int>(c, "Kind"), converter)
+				.Build()
+				.MappingSchema;
+
+			var parents  = GetTableWithSchema<KindlessParent>(db, schema);
+			var children = GetTableWithSchema<KindlessChild>(db, schema);
+
+			var ids = parents
+				.Select(p => new
+				{
+					p.Id,
+					Children = children
+						.Where(c => Sql.Property<int>(c, "Kind") == Sql.Property<int>(p, "Kind"))
+						.Select(c => c.ChildId)
+						.ToList(),
+				});
+
+			var rows = parents
+				.Select(p => new
+				{
+					p.Id,
+					Children = children
+						.Where(c => Sql.Property<int>(c, "Kind") == Sql.Property<int>(p, "Kind"))
+						.ToList(),
+				});
+
+			var actual = projected
+				? WithStrategy(ids, strategy)
+					.ToArray()
+					.Select(r => $"{r.Id}:{string.Join(",", r.Children)}")
+				: WithStrategy(rows, strategy)
+					.ToArray()
+					.Select(r => $"{r.Id}:{string.Join(",", r.Children.Select(c => c.ChildId))}");
+
+			actual
+				.OrderBy(r => r, StringComparer.Ordinal)
+				.ToArray()
+				.ShouldBe(["1:11", "2:12"]);
 		}
 
 		[Table("SourceSchemaTarget")]

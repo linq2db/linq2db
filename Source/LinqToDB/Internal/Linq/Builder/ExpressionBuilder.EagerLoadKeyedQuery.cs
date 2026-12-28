@@ -430,9 +430,17 @@ namespace LinqToDB.Internal.Linq.Builder
 				if (contextSchema.Equals(column.MappingSchema))
 					return true;
 
-				return contextSchema.ReadsLike(column.MappingSchema, keyType)
-					&& contextSchema.GetEntityDescriptor(column.EntityDescriptor.ObjectType, onEntityDescriptorCreated)[column.MemberName] is { } contextColumn
-					&& contextColumn.ReadsLike(column);
+				if (!contextSchema.ReadsLike(column.MappingSchema, keyType))
+					return false;
+
+				var entity        = contextSchema.GetEntityDescriptor(column.EntityDescriptor.ObjectType, onEntityDescriptorCreated);
+				var contextColumn = entity[column.MemberName];
+
+				// A dynamic column that no mapping declares has a descriptor only in the query that reads it.
+				if (contextColumn == null && column.MemberInfo.IsDynamicColumnProperty)
+					contextColumn = new ColumnDescriptor(contextSchema, entity, new ColumnAttribute(column.MemberName), column.MemberAccessor, column.HasInheritanceMapping);
+
+				return contextColumn?.ReadsLike(column) == true;
 			}
 		}
 
