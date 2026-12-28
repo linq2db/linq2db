@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Data.Linq;
 using System.Threading.Tasks;
@@ -590,6 +591,150 @@ namespace Tests.DataProvider
 				.ShouldBe([DateParameterInCaseValue, DateParameterInCaseStored.AddDays(1)]);
 		}
 
+		[Table]
+		sealed class SuspendableMember
+		{
+			[PrimaryKey] public int Id { get; set; }
+		}
+
+		[Table]
+		sealed class MemberSuspension
+		{
+			[Column] public int      MemberId    { get; set; }
+			[Column] public bool     IsPermanent { get; set; }
+			[Column] public DateTime EndsOn      { get; set; }
+		}
+
+		[ActiveIssue(6397, Configuration = TestProvName.AllInformix, SkipForLinqService = true, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}[3]{1}but was",
+			Details = "A date parameter inside a CASE in a NOT EXISTS predicate returns [1, 3] instead of [3]; measured on CI: Informix.DB2 direct (the remote context passes).")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6397")]
+		// Informix: the convert visitor inlines a date parameter in CASE but IsParameterDependedElement does not declare it; SQLite is the control
+		public void DateParameterInCaseInsideNotExists([IncludeDataSources(true, TestProvName.AllInformix, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var members  = db.CreateLocalTable<SuspendableMember>([new() { Id = 1 }, new() { Id = 2 }, new() { Id = 3 }]);
+			using var suspends = db.CreateLocalTable<MemberSuspension>(
+			[
+				// permanent: suspended regardless of EndsOn
+				new() { MemberId = 1, IsPermanent = true,  EndsOn = new DateTime(2000, 1, 1) },
+				// temporary, ends in 2030
+				new() { MemberId = 2, IsPermanent = false, EndsOn = new DateTime(2030, 1, 1) },
+				// temporary, already ended
+				new() { MemberId = 3, IsPermanent = false, EndsOn = new DateTime(2000, 1, 1) },
+			]);
+
+			var day = new DateTime(2026, 6, 6);
+
+			var query =
+				from m in members
+				where !suspends.Any(s => s.MemberId == m.Id && (s.IsPermanent ? day : s.EndsOn) >= day)
+				orderby m.Id
+				select m.Id;
+
+			query
+				.ToArray()
+				.ShouldBe([3]);
+
+			// same cached query, different parameter value
+			day = new DateTime(2031, 1, 1);
+
+			query
+				.ToArray()
+				.ShouldBe([2, 3]);
+		}
+
+		[Table]
+		sealed class ConcatUpdateRow
+		{
+			[PrimaryKey] public int     Id        { get; set; }
+			[Column]     public string? FirstName { get; set; }
+			[Column]     public string? LastName  { get; set; }
+		}
+
+		[ActiveIssue(6645, Configuration = TestProvName.AllInformix, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should be{0}\"SecondTooth!\"{1}but was",
+			Details = "The concatenation is stored padded with blanks; measured on Informix.DB2 with the default string length, a column of length 50 is not padded")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6645")]
+		// Informix: a concatenation over a nullable column is stored blank-padded by UPDATE; SQLite is the control
+		public void ConcatOverNullableColumnIsNotPaddedByUpdate([IncludeDataSources(true, TestProvName.AllInformix, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db   = GetDataContext(context);
+			using var rows = db.CreateLocalTable<ConcatUpdateRow>(
+			[
+				new() { Id = 1, FirstName = "First",       LastName = "old" },
+				new() { Id = 2, FirstName = "SecondTooth", LastName = "old" },
+				new() { Id = 3, FirstName = "Third",       LastName = "old" },
+			]);
+
+			// the setter is a sub-query on purpose: an UPDATE over the joined query itself stores NULL for the unmatched row
+			rows
+				.Where(r => r.Id == 1 || r.Id == 3)
+				.Set(
+					r => r.LastName,
+					r => (
+						from x in rows
+						from a in rows.LeftJoin(a => a.Id == x.Id + 1)
+						where x.Id == r.Id
+						select a.FirstName + "!"
+					)
+					.Single())
+				.Update();
+
+			var result = rows
+				.OrderBy(r => r.Id)
+				.Select(r => r.LastName)
+				.ToArray();
+
+			result[0].ShouldBe("SecondTooth!");
+			result[1].ShouldBe("old");
+			result[2].ShouldBe("!");
+		}
+
+		[Table]
+		sealed class NvlParameterRow
+		{
+			[PrimaryKey] public int  Id     { get; set; }
+			[Column]     public int  UserId { get; set; }
+			[Column]     public int? N      { get; set; }
+		}
+
+		[ActiveIssue(6397, Configuration = TestProvName.AllInformix, Platforms = TestPlatform.Linux, SkipForLinqService = true, ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = "A syntax error has occurred",
+			Details = "The parameter below Nvl is inlined without its value; a remote context passes; measured on CI: Informix.DB2 on Linux, where the client reports the server text")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6397")]
+		// Informix: every parameter below a coalesce is inlined (Nvl) but IsParameterDependedElement does not declare it; SQLite is the control
+		public void ParameterBelowNvlInSubquery([IncludeDataSources(true, TestProvName.AllInformix, TestProvName.AllSQLiteBase)] string context)
+		{
+			using var db   = GetDataContext(context);
+			using var rows = db.CreateLocalTable<NvlParameterRow>(
+			[
+				new() { Id = 1, UserId = 1, N = null },
+				new() { Id = 2, UserId = 1, N = 0    },
+				new() { Id = 3, UserId = 2, N = null },
+				new() { Id = 4, UserId = 1, N = 5    },
+				new() { Id = 5, UserId = 2, N = 0    },
+			]);
+
+			// the only parameter is a non-nullable int, used twice
+			var userId = 1;
+
+			var query =
+				from x in rows
+				where x.UserId == userId && (x.N ?? rows.Count(y => y.UserId == userId)) == 0
+				orderby x.Id
+				select x.Id;
+
+			// N = NULL falls back to the user's row count, which is not 0
+			query
+				.ToArray()
+				.ShouldBe([2]);
+
+			// same cached query, different parameter value
+			userId = 2;
+
+			query
+				.ToArray()
+				.ShouldBe([5]);
+		}
+
 		sealed class DateTime2FractionRow
 		{
 			[PrimaryKey]                            public int      Id    { get; set; }
@@ -642,6 +787,211 @@ namespace Tests.DataProvider
 				.Single();
 
 			stored.ShouldBe(value);
+		}
+
+		public class DateTimeTestTable
+		{
+			public DateTime DateTimeField { get; set; }
+		}
+
+		public enum DateTimeQuantifiers
+		{
+			Year,
+			Month,
+			Day,
+			Hour,
+			Minute,
+			Second,
+			Fraction,
+			Fraction1,
+			Fraction2,
+			Fraction3,
+			Fraction4,
+			Fraction5
+		}
+
+		public static IEnumerable<Tuple<DateTimeQuantifiers, DateTimeQuantifiers>> DateTimePairs
+		{
+			get
+			{
+#pragma warning disable CA2263 // Prefer generic overload when type is known
+				var values = Enum.GetValues(typeof(DateTimeQuantifiers)).Cast<int>().OrderBy(_ => _).Cast<DateTimeQuantifiers>().ToArray();
+#pragma warning restore CA2263 // Prefer generic overload when type is known
+
+				for (var i = 0; values[i] != DateTimeQuantifiers.Fraction1; i++)
+				{
+					for (var j = i; j < values.Length; j++)
+					{
+						yield return Tuple.Create(values[i], values[j]);
+					}
+				}
+			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1307")]
+		public void InsertDateTimeWithInformixQualifiers(
+			[IncludeDataSources(true, TestProvName.AllInformix)] string context,
+			[Values] bool inlineParameters,
+			[ValueSource(nameof(DateTimePairs))] Tuple<DateTimeQuantifiers, DateTimeQuantifiers> quantifiers)
+		{
+			var ms = new MappingSchema();
+			new FluentMappingBuilder(ms)
+				.Entity<DateTimeTestTable>()
+					.Property(t => t.DateTimeField)
+						.HasDbType($"datetime {GetQuantifierName(quantifiers.Item1)} to {GetQuantifierName(quantifiers.Item2)}")
+				.Build();
+
+			var isIDS = IsIDSProvider(context);
+
+			using var db = GetDataContext(context, ms);
+			using var tbl = db.CreateLocalTable<DateTimeTestTable>();
+			db.InlineParameters = inlineParameters;
+
+			var input    = new DateTime(2134, 5, 21, 13, 45, 43).AddTicks(1234567);
+			var expected = GetExpectedDatetime(isIDS, input, quantifiers.Item1, quantifiers.Item2);
+
+			db.GetTable<DateTimeTestTable>().Insert(() => new DateTimeTestTable()
+			{
+				DateTimeField = input
+			});
+
+			var actual = db.GetTable<DateTimeTestTable>().Single().DateTimeField;
+
+			Assert.That(actual, Is.EqualTo(expected));
+		}
+
+		private static string GetQuantifierName(DateTimeQuantifiers quantifier)
+		{
+			return quantifier switch
+			{
+				DateTimeQuantifiers.Fraction1 => "fraction(1)",
+				DateTimeQuantifiers.Fraction2 => "fraction(2)",
+				DateTimeQuantifiers.Fraction3 => "fraction(3)",
+				DateTimeQuantifiers.Fraction4 => "fraction(4)",
+				DateTimeQuantifiers.Fraction5 => "fraction(5)",
+				_                             => quantifier.ToString(),
+			};
+		}
+
+		private DateTime GetExpectedDatetime(bool isIDS, DateTime input, DateTimeQuantifiers largest, DateTimeQuantifiers smallest)
+		{
+			var year   = 1200;
+			var month  = 1;
+			var day    = 1;
+			var hour   = 0;
+			var minute = 0;
+			var second = 0;
+			var ticks  = 0;
+
+			if (isIDS && largest >= DateTimeQuantifiers.Hour && smallest <= DateTimeQuantifiers.Second)
+			{
+				// this selectivity for default year doesn't make any sense, but this is how IDS driver behaves
+				year = 1;
+			}
+
+			if (largest == DateTimeQuantifiers.Year)
+			{
+				year = input.Year;
+			}
+
+			if (largest <= DateTimeQuantifiers.Month && smallest >= DateTimeQuantifiers.Month)
+			{
+				month = input.Month;
+			}
+
+			if (largest <= DateTimeQuantifiers.Day && smallest >= DateTimeQuantifiers.Day)
+			{
+				day = input.Day;
+			}
+
+			if (largest <= DateTimeQuantifiers.Hour && smallest >= DateTimeQuantifiers.Hour)
+			{
+				hour = input.Hour;
+			}
+
+			if (largest <= DateTimeQuantifiers.Minute && smallest >= DateTimeQuantifiers.Minute)
+			{
+				minute = input.Minute;
+			}
+
+			if (largest <= DateTimeQuantifiers.Second && smallest >= DateTimeQuantifiers.Second)
+			{
+				second = input.Second;
+			}
+
+			if (largest <= DateTimeQuantifiers.Fraction5 && smallest >= DateTimeQuantifiers.Fraction)
+			{
+				var digits = 3;
+				if (smallest != DateTimeQuantifiers.Fraction)
+				{
+					digits = smallest - DateTimeQuantifiers.Fraction;
+				}
+
+				ticks = ((int)(input.Ticks % 10000000) / (int)Math.Pow(10, 7 - digits)) * (int)Math.Pow(10, 7 - digits);
+			}
+
+			return new DateTime(year, month, day, hour, minute, second).AddTicks(ticks);
+		}
+
+		[Table("LocalizedTextRecord")]
+		public class LocalizedTextRecord
+		{
+			[Column(IsPrimaryKey = true, DbType = "serial")]
+			public int Id { get; set; }
+
+			[Column(Length = 255, DataType = DataType.VarChar)]
+			public string? Content { get; set; }
+		}
+
+		// server and client should run with DB_LOCALE=en_us.utf8;CLIENT_LOCALE=en_us.utf8 options
+		// and database should be created with same locale
+		const string InformixLocale =
+			"no-issue: the Informix image needs locale configuration - these four write CJK text, which the server "
+			+ "cannot convert. Confirmed on CI, where it reports the same IX000 code-set conversion failure, so it is "
+			+ "not local to one machine. The gate is unrelated to the issue linked in the test descriptions.";
+
+		const string InformixLocaleError = "Code-set conversion function failed due to illegal sequence or invalid value.";
+
+		[ActiveIssue(ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = InformixLocaleError, Details = InformixLocale)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1307")]
+		public void InsertMultibyteText([IncludeDataSources(TestProvName.AllInformix)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tbl = db.CreateLocalTable<LocalizedTextRecord>();
+			var test = new LocalizedTextRecord()
+			{
+				Content = "中文字中文字中文字"
+			};
+
+			db.Insert(test);
+		}
+
+		[ActiveIssue(ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = InformixLocaleError, Details = InformixLocale)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1307")]
+		public void UpdateMultibyteText([IncludeDataSources(TestProvName.AllInformix)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tbl = db.CreateLocalTable<LocalizedTextRecord>();
+			var test = new LocalizedTextRecord()
+			{
+				Content = "中文字中文字中文字"
+			};
+
+			db.Update(test);
+		}
+
+		[ActiveIssue(ErrorTypeName = "IBM.Data.Db2.DB2Exception", ErrorMessage = InformixLocaleError, Details = InformixLocale)]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/1307")]
+		public void InsertOrReplaceMultibyteText([IncludeDataSources(TestProvName.AllInformix)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tbl = db.CreateLocalTable<LocalizedTextRecord>();
+			var test = new LocalizedTextRecord()
+			{
+				Content = "中文字中文字中文字"
+			};
+
+			db.InsertOrReplace(test);
 		}
 	}
 }

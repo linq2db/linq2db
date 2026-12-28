@@ -8,7 +8,7 @@ namespace LinqToDB.Internal.DataProvider.Firebird
 	// TODO: implement recursive CTE outer joins optimization for firebird to generate "T1, T2 WHERE condition" to workaround this limitation:
 	// A recursive reference cannot participate in an outer join.
 	// (https://www.firebirdsql.org/refdocs/langrefupd21-select.html#langrefupd21-select-cte-recursive)
-	// e.g. see Issue3360_TypeByOtherQuery_AllProviders test: if it generate CROSS JOIN - query will fail
+	// e.g. see CteTests.RecursiveCteLiteralTypedByAnchorColumnAllProviders test: if it generate CROSS JOIN - query will fail
 	public class FirebirdSqlOptimizer : BasicSqlOptimizer
 	{
 		public FirebirdSqlOptimizer(SqlProviderFlags sqlProviderFlags) : base(sqlProviderFlags)
@@ -91,7 +91,7 @@ namespace LinqToDB.Internal.DataProvider.Firebird
 			// When CAST is needed:
 			// - in select column expression at any position (except nested subquery): select, subquery, merge source
 			// - in composite expression in insert or update setter: insert, update, merge (not always, in some cases it works)
-			// - in binary expression (Issue4963 test)
+			// - in binary expression (ParameterTests.UpdateByteColumnWithNegativeVariableOffset test)
 			//
 			// Most sad part of it is that if you look at firebird repository, you will notice
 			// that they waste a lot of their (and their users') time to introduce more and more
@@ -108,7 +108,25 @@ namespace LinqToDB.Internal.DataProvider.Firebird
 				WrapParametersVisitor.WrapFlags.InFunctionParameters |
 				WrapParametersVisitor.WrapFlags.InBinary);
 
+			// Firebird finds no type for a parameter value of BETWEEN whose low bound is a parameter too, and Firebird 2.5 none
+			// for one of NOT BETWEEN whose high bound is (-804, data type unknown). Cast here, before the run decides parameter
+			// dependence, the value's cast is sized by each execution.
+			statement.VisitAll(static e =>
+			{
+				if (e is SqlPredicate.Between between
+					&& IsQueryParameter(between.Expr1)
+					&& (IsQueryParameter(between.Expr2) || (between.IsNot && IsQueryParameter(between.Expr3))))
+				{
+					between.Expr1 = QueryHelper.EnsureParameterCast(QueryHelper.UnwrapNullablity(between.Expr1));
+				}
+			});
+
 			return statement;
+
+			static bool IsQueryParameter(ISqlExpression expression)
+			{
+				return QueryHelper.UnwrapNullablity(expression) is SqlParameter { IsQueryParameter: true };
+			}
 		}
 
 		#endregion

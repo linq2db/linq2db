@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Threading;
 
 using NUnit.Framework;
+using NUnit.Framework.Interfaces;
 using NUnit.Framework.Internal;
 using NUnit.Framework.Internal.Execution;
 
@@ -66,15 +67,86 @@ namespace NUnit.ParallelByResource
 		readonly Dictionary<string, SerialLane>  _ungatedLanes  = new Dictionary<string, SerialLane>(StringComparer.OrdinalIgnoreCase);
 		readonly SerialLane                      _exclusiveLane;
 
-		public ResourceLaneDispatcher(IWorkItemDispatcher original, IResourceLaneStrategy strategy, int maxLanes, IParallelDiagnostics? diagnostics = null)
+		// Ungated tests of this run that have not finished, by test id. They take no lock, so the write lock
+		// cannot exclude them: the exclusive lane waits for them, for a bounded time, before it takes that lock.
+		readonly Lock                            _pendingUngatedLock = new();
+		readonly Dictionary<string, string>      _pendingUngated     = new Dictionary<string, string>();
+		readonly ManualResetEventSlim            _ungatedDone        = new ManualResetEventSlim(false);
+		readonly TimeSpan                        _ungatedTimeout;
+
+		// activeTests: the tests this run will execute; without them the exclusive lane does not wait.
+		// ungatedTimeout: how long it waits, once per run. The 5 minute default only matters when a listed
+		// item never runs (its suite was skipped or failed its setup): a provider's tests give up on its
+		// CreateDatabase after 2 minutes already.
+		public ResourceLaneDispatcher(
+			IWorkItemDispatcher   original,
+			IResourceLaneStrategy strategy,
+			int                   maxLanes,
+			IParallelDiagnostics? diagnostics    = null,
+			IReadOnlyList<ITest>? activeTests    = null,
+			TimeSpan?             ungatedTimeout = null)
 		{
 			var lanes = Math.Max(1, maxLanes);
 
-			_original      = original;
-			_strategy      = strategy;
-			_diag          = diagnostics ?? NullParallelDiagnostics.Instance;
-			_laneThrottle  = new SemaphoreSlim(lanes, lanes);
-			_exclusiveLane = new SerialLane("exclusive", _gate, _secondaryMutex, _laneThrottle, _diag, LaneGating.Write);
+			_original       = original;
+			_strategy       = strategy;
+			_diag           = diagnostics ?? NullParallelDiagnostics.Instance;
+			_laneThrottle   = new SemaphoreSlim(lanes, lanes);
+			_ungatedTimeout = ungatedTimeout ?? TimeSpan.FromMinutes(5);
+
+			if (activeTests != null)
+			{
+				foreach (var test in activeTests)
+				{
+					if (!IsInsideNonParallel(test) && strategy.Classify(test)?.Disposition == LaneDisposition.Ungated)
+						_pendingUngated[test.Id] = test.FullName;
+				}
+			}
+
+			if (_pendingUngated.Count == 0)
+				_ungatedDone.Set();
+
+			_exclusiveLane = new SerialLane("exclusive", _gate, _secondaryMutex, _laneThrottle, _diag, LaneGating.Write, beforeItem: WaitForUngatedItems);
+		}
+
+		void WaitForUngatedItems()
+		{
+			if (_ungatedDone.IsSet)
+				return;
+
+			_diag.Log("exclusive-wait-ungated");
+
+			if (_ungatedDone.Wait(_ungatedTimeout))
+				return;
+
+			string pending;
+
+			lock (_pendingUngatedLock)
+				pending = string.Join(", ", _pendingUngated.Values);
+
+			// The rest of the run does not wait again.
+			_ungatedDone.Set();
+
+			TestContext.Progress.WriteLine($"[parallel] [NonParallelizable] tests start without waiting for tests that did not finish within {_ungatedTimeout}: {pending}");
+		}
+
+		void OnUngatedItemFinished(WorkItem work)
+		{
+			lock (_pendingUngatedLock)
+			{
+				if (_pendingUngated.Remove(work.Test.Id) && _pendingUngated.Count == 0)
+					_ungatedDone.Set();
+			}
+		}
+
+		/// <summary>
+		/// Whether the test was listed as ungated at the start of the run and has not finished yet. The exclusive lane
+		/// stops waiting for such tests after a timeout or a cancelled run, while they stay listed.
+		/// </summary>
+		public bool IsPendingUngated(string testId)
+		{
+			lock (_pendingUngatedLock)
+				return _pendingUngated.ContainsKey(testId);
 		}
 
 		public int LevelOfParallelism => _original.LevelOfParallelism;
@@ -142,8 +214,9 @@ namespace NUnit.ParallelByResource
 				// Its own thread also lets each resource's preparation overlap the others, instead of
 				// CompositeWorkItem.RunChildren driving them one at a time on a single worker - which is
 				// what made the waiters' timeout budget cumulative across every provider in the run.
-				// The preparation touches only its own resource, none of the shared global state the
-				// exclusive lane guards, so running it concurrently is safe.
+				// Global state changed by a [NonParallelizable] test can still break the preparation, so the
+				// exclusive lane waits for the run's ungated items, for a bounded time (WaitForUngatedItems). It
+				// waits before taking the write lock, which keeps both points above true.
 				case LaneDisposition.Ungated:
 					_diag.Log($"dispatch->ungated key={assignment.ResourceKey} test={work.Test.Name}");
 					GetUngatedLane(assignment.ResourceKey!).Enqueue(work);
@@ -165,8 +238,26 @@ namespace NUnit.ParallelByResource
 			if (work.ExecutionStrategy == ParallelExecutionStrategy.NonParallel)
 				return true;
 
-			return work.Test.Properties.Get(PropertyNames.ParallelScope) is ParallelScope scope
+			return HasNonParallelScope(work.Test);
+		}
+
+		static bool HasNonParallelScope(ITest test)
+		{
+			return test.Properties.Get(PropertyNames.ParallelScope) is ParallelScope scope
 				&& scope.HasFlag(ParallelScope.None);
+		}
+
+		// Such a test runs on the exclusive lane, inline with the marked item: waiting for it there would
+		// only run out the timeout.
+		static bool IsInsideNonParallel(ITest test)
+		{
+			for (var current = test; current != null; current = current.Parent)
+			{
+				if (HasNonParallelScope(current))
+					return true;
+			}
+
+			return false;
 		}
 
 		// Runs a leaf body under the read gate on the current thread, unless we are already inside
@@ -235,6 +326,8 @@ namespace NUnit.ParallelByResource
 		{
 			var lanes = new List<SerialLane>();
 
+			_ungatedDone.Set();
+
 			lock (_lanesLock)
 			{
 				lanes.AddRange(_resourceLanes.Values);
@@ -259,7 +352,7 @@ namespace NUnit.ParallelByResource
 			{
 				if (!lanes.TryGetValue(key, out var lane))
 				{
-					lane = new SerialLane(name, _gate, _secondaryMutex, _laneThrottle, _diag, gating);
+					lane = new SerialLane(name, _gate, _secondaryMutex, _laneThrottle, _diag, gating, afterItem: gating == LaneGating.None ? OnUngatedItemFinished : null);
 					lanes.Add(key, lane);
 				}
 
@@ -294,6 +387,8 @@ namespace NUnit.ParallelByResource
 			readonly IParallelDiagnostics                                _diag;
 			readonly LaneGating                                          _gating;
 			readonly string                                              _name;
+			readonly Action?                                             _beforeItem;
+			readonly Action<WorkItem>?                                   _afterItem;
 			readonly Thread                                              _thread;
 
 			// Name of the item the lane is running, for the stuck-lane report. Written by the lane thread
@@ -310,7 +405,15 @@ namespace NUnit.ParallelByResource
 
 			public bool Join(TimeSpan timeout) => _thread.Join(timeout);
 
-			public SerialLane(string name, ReaderWriterLockSlim gate, SemaphoreSlim secondaryMutex, SemaphoreSlim laneThrottle, IParallelDiagnostics diag, LaneGating gating)
+			public SerialLane(
+				string               name,
+				ReaderWriterLockSlim gate,
+				SemaphoreSlim        secondaryMutex,
+				SemaphoreSlim        laneThrottle,
+				IParallelDiagnostics diag,
+				LaneGating           gating,
+				Action?              beforeItem = null,
+				Action<WorkItem>?    afterItem  = null)
 			{
 				_gate           = gate;
 				_secondaryMutex = secondaryMutex;
@@ -318,6 +421,8 @@ namespace NUnit.ParallelByResource
 				_diag           = diag;
 				_gating         = gating;
 				_name           = name;
+				_beforeItem     = beforeItem;
+				_afterItem      = afterItem;
 
 				_thread = new Thread(Run)
 				{
@@ -352,7 +457,16 @@ namespace NUnit.ParallelByResource
 
 					try
 					{
-						RunItem(work, secondary);
+						_beforeItem?.Invoke();
+
+						try
+						{
+							RunItem(work, secondary);
+						}
+						finally
+						{
+							_afterItem?.Invoke(work);
+						}
 					}
 					catch (Exception ex)
 					{

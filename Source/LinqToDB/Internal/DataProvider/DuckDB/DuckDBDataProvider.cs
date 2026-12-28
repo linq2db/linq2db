@@ -44,8 +44,7 @@ namespace LinqToDB.Internal.DataProvider.DuckDB
 			SqlProviderFlags.DefaultMultiQueryIsolationLevel = System.Data.IsolationLevel.Snapshot;
 
 			SqlProviderFlags.RowConstructorSupport =
-				RowFeature.CompareToSelect |
-				RowFeature.Update          | RowFeature.UpdateLiteral;
+				RowFeature.CompareToSelect | RowFeature.UpdateLiteral;
 
 			SetCharFieldToType<char>("VARCHAR", DataTools.GetCharExpression);
 

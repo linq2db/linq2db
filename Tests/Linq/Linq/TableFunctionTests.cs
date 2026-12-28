@@ -7,6 +7,8 @@ using LinqToDB.DataProvider.SqlServer;
 
 using NUnit.Framework;
 
+using Shouldly;
+
 using Tests.Model;
 
 namespace Tests.Linq
@@ -137,6 +139,36 @@ namespace Tests.Linq
 			q.ToList();
 		}
 
+		sealed class OfferRow
+		{
+			public int     Id     { get; set; }
+			public string? Seller { get; set; }
+			public string? Tags   { get; set; }
+		}
+
+		[ActiveIssue(6359, ErrorTypeName = "Shouldly.ShouldAssertException", ErrorMessage = "should not contain{0}\"O''Neil\"",
+			Details = "After a DoNotParameterize table-function argument the later captured seller is inlined as a literal; measured on SQL Server 2022")]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6359")]
+		// SQL Server 2022: SqlFn.OpenJson (SQL Server only) is the table function that carries the DoNotParameterize argument; no control
+		public void DoNotParameterizeTableFunctionArgumentKeepsLaterParameters([IncludeDataSources(true, TestProvName.AllSqlServer2022)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var seller = "O'Neil";
+
+			var query =
+				from offer in db.GetTable<OfferRow>()
+				from tag   in SqlFn.OpenJson(offer.Tags, "$.tags")
+				where offer.Seller == seller
+				select offer.Id;
+
+			var sqlQuery = query.ToSqlQuery();
+
+			sqlQuery.Sql.ShouldNotContain("O'Neil");
+			sqlQuery.Sql.ShouldNotContain("O''Neil");
+			sqlQuery.Parameters.Count.ShouldBe(1);
+		}
+
 		[Test, Category(TestCategory.FTS)]
 		public void FreeTextTable1([IncludeDataSources(TestProvName.AllNorthwind)] string context)
 		{
@@ -230,8 +262,8 @@ namespace Tests.Linq
 			q.ToList();
 		}
 
-		[Test, Category(TestCategory.FTS)]
-		public void Issue386InnerJoinWithExpression([IncludeDataSources(TestProvName.AllNorthwind)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/386"), Category(TestCategory.FTS)]
+		public void FreeTextTableInnerJoin([IncludeDataSources(TestProvName.AllNorthwind)] string context)
 		{
 			using var db = new NorthwindDB(context);
 			var q =
@@ -243,8 +275,8 @@ namespace Tests.Linq
 			Assert.That(list, Is.Not.Empty);
 		}
 
-		[Test, Category(TestCategory.FTS)]
-		public void Issue386LeftJoinWithText([IncludeDataSources(TestProvName.AllNorthwind)] string context)
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/386"), Category(TestCategory.FTS)]
+		public void FreeTextTableLeftJoin([IncludeDataSources(TestProvName.AllNorthwind)] string context)
 		{
 			using var db = new NorthwindDB(context);
 			var q =
@@ -252,19 +284,6 @@ namespace Tests.Linq
 					from c in db.FreeTextTable<Northwind.Category, int>(db.Category, c => c.Description, "sweetest candy bread and dry meat").Where(f => f.Key == t.CategoryID).DefaultIfEmpty()
 					orderby t.ProductName descending
 					select t;
-			var list = q.ToList();
-			Assert.That(list, Is.Not.Empty);
-		}
-
-		[Test, Category(TestCategory.FTS)]
-		public void Issue386LeftJoinWithExpression([IncludeDataSources(TestProvName.AllNorthwind)] string context)
-		{
-			using var db = new NorthwindDB(context);
-			var q
-					= from t in db.Product
-					  from c in db.FreeTextTable<Northwind.Category, int>(db.Category, c => c.Description, "sweetest candy bread and dry meat").Where(f => f.Key == t.CategoryID).DefaultIfEmpty()
-					  orderby t.ProductName descending
-					  select t;
 			var list = q.ToList();
 			Assert.That(list, Is.Not.Empty);
 		}

@@ -20,8 +20,8 @@ using NUnit.Framework;
 
 using Shouldly;
 
+using Tests.Linq.Helpers.InExpression;
 using Tests.Model;
-using Tests.UserTests;
 
 namespace Tests.Linq
 {
@@ -254,6 +254,7 @@ namespace Tests.Linq
 		}
 
 		[Test]
+		[NoBaselines("With a cancelled token, whether the SQL is captured depends on the driver and its connection pool")]
 		public async Task CancellableAsyncEnumerableTest([DataSources] string context)
 		{
 			using var cts = new CancellationTokenSource();
@@ -550,7 +551,7 @@ namespace Tests.Linq
 			public List<MaskingChild> Children { get; set; } = null!;
 		}
 
-		[Table("NoSuchTable5891")]
+		[Table("NoSuchTable")]
 		sealed class MaskingChild
 		{
 			[PrimaryKey] public int ParentID { get; set; }
