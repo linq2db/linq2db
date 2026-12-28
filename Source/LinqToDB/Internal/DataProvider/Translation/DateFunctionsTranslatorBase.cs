@@ -631,7 +631,7 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			if (temporal == null)
 				return null;
 
-			// A converter that stores text or a number leaves the server nothing to add to. A projection reads the
+			// A converter that stores text, a number or a DateOnly leaves the server nothing to add to. A projection reads the
 			// column through the converter and adds on the client. One that stores a date or a date with an offset is
 			// shifted as the type it stores, and the sum is read and compared through the converter.
 			var storedType      = QueryHelper.GetColumnDescriptor(temporal.Sql)?.ValueConverter?.ToProviderExpression.Body.Type.ToUnderlying();

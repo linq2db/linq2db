@@ -252,6 +252,13 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 				_sqlServerVersion >= SqlServerVersion.v2008 ? DataType.DateTime2 : DataType.DateTime,
 				element.Type.SystemType);
 
+			// DATEADD returns the type it is given, so a datetimeoffset declared with fewer digits would drop the rest
+			// of the shift. Cast to the same type with all of them, it keeps its offset.
+			var temporalType = QueryHelper.GetDbDataType(element.Temporal, MappingSchema);
+
+			if (temporalType.DataType == DataType.DateTimeOffset && (temporalType.Precision is < 7 || !string.IsNullOrEmpty(temporalType.DbType)))
+				widened = Factory.Cast(element.Temporal, new DbDataType(temporalType.SystemType, DataType.DateTimeOffset), true);
+
 			return base.LowerTemporalArithmetic(
 				new SqlTemporalArithmeticExpression(widened, element.Interval, element.IsSubtract, element.Type));
 		}

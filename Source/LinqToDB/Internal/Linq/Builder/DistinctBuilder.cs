@@ -11,6 +11,7 @@ using LinqToDB.Internal.Expressions;
 using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.Reflection;
 using LinqToDB.Internal.SqlQuery;
+using LinqToDB.Internal.SqlQuery.Visitors;
 
 namespace LinqToDB.Internal.Linq.Builder
 {
@@ -705,6 +706,15 @@ namespace LinqToDB.Internal.Linq.Builder
 
 					if (left is not (SqlColumn or SqlFieldBase) || right is not (SqlColumn or SqlFieldBase))
 						continue;
+
+					// Two values that are equal for the server are one value only where the type has one way to write it.
+					if (left.SystemType == null
+						|| right.SystemType == null
+						|| !SqlQueryColumnOptimizerVisitor.IsEqualOnlyToItself(left.SystemType)
+						|| !SqlQueryColumnOptimizerVisitor.IsEqualOnlyToItself(right.SystemType))
+					{
+						continue;
+					}
 
 					var isLeftInside  = outerJoin == null || outerJoin.IsInside(left);
 					var isRightInside = outerJoin == null || outerJoin.IsInside(right);

@@ -71,7 +71,12 @@ namespace LinqToDB.Internal.DataProvider.Sybase
 		{
 			var type = QueryHelper.GetDbDataType(element.Temporal, MappingSchema);
 
-			if (type.DataType is DataType.Date or DataType.SmallDateTime)
+			// A column can be made one of the two by its database type alone.
+			var isCoarse = type.DataType is DataType.Date or DataType.SmallDateTime
+				|| string.Equals(type.DbType, "date",          StringComparison.OrdinalIgnoreCase)
+				|| string.Equals(type.DbType, "smalldatetime", StringComparison.OrdinalIgnoreCase);
+
+			if (isCoarse)
 			{
 				element = new SqlTemporalArithmeticExpression(
 					Factory.Cast(element.Temporal, new DbDataType(type.SystemType, DataType.DateTime), true),
