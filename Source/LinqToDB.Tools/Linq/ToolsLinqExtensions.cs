@@ -8,7 +8,6 @@ using System.Reflection;
 
 using JetBrains.Annotations;
 
-using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.Linq;
 using LinqToDB.Internal.Reflection;
 using LinqToDB.Mapping;
@@ -72,9 +71,10 @@ namespace LinqToDB.Tools.Linq
 		/// dropped whole, whatever its value is.
 		/// </param>
 		/// <param name="columns">
-		/// Names of the members to keep. Names are matched case-sensitively (ordinal): <c>total</c> does not match
-		/// <c>Total</c>; to match them otherwise, use the overload that takes a comparer. <see langword="null"/> or empty
-		/// keeps the whole projection and returns <c>source.Select(projection)</c> without checking its form.
+		/// Names of the members to keep. Names are the member names of <paramref name="projection"/> (the properties of
+		/// the result type), not database column names. Names are matched case-sensitively (ordinal): <c>total</c> does
+		/// not match <c>Total</c>; to match them otherwise, use the overload that takes a comparer. <see langword="null"/>
+		/// or empty keeps the whole projection and returns <c>source.Select(projection)</c> without checking its form.
 		/// Duplicates are ignored, and members keep their order in <paramref name="projection"/>.
 		/// </param>
 		/// <returns>Query that returns <typeparamref name="TResult"/> with only the requested members set.</returns>
@@ -128,9 +128,10 @@ namespace LinqToDB.Tools.Linq
 		/// dropped whole, whatever its value is.
 		/// </param>
 		/// <param name="columns">
-		/// Names of the members to keep. <see langword="null"/> or empty keeps the whole projection and returns
-		/// <c>source.Select(projection)</c> without checking its form. Duplicates (under <paramref name="comparer"/>) are
-		/// ignored, and members keep their order in <paramref name="projection"/>.
+		/// Names of the members to keep. Names are the member names of <paramref name="projection"/> (the properties of
+		/// the result type), not database column names. <see langword="null"/> or empty keeps the whole projection and
+		/// returns <c>source.Select(projection)</c> without checking its form. Duplicates (under
+		/// <paramref name="comparer"/>) are ignored, and members keep their order in <paramref name="projection"/>.
 		/// </param>
 		/// <param name="comparer">
 		/// Compares each name with the member names of the projection. Typical arguments are
@@ -276,8 +277,10 @@ namespace LinqToDB.Tools.Linq
 		/// <param name="order">
 		/// Sort items, applied in order. Each name must be a selected scalar member of the projection or, when
 		/// <paramref name="allowPaths"/> is <see langword="true"/>, a path that starts at a selected member (see
-		/// <paramref name="allowPaths"/>). Names are matched case-sensitively (ordinal); to match them otherwise, use the
-		/// overload that takes a comparer. <see langword="null"/> or empty sorts by <paramref name="thenBy"/> only.
+		/// <paramref name="allowPaths"/>). Names are the member names of the projection (the properties of
+		/// <typeparamref name="T"/>), not database column names. Names are matched case-sensitively (ordinal); to match
+		/// them otherwise, use the overload that takes a comparer. <see langword="null"/> or empty sorts by
+		/// <paramref name="thenBy"/> only.
 		/// </param>
 		/// <param name="thenBy">
 		/// Final key that makes the order deterministic, typically the row key, so that paging with <c>Skip</c>/<c>Take</c>
@@ -285,10 +288,13 @@ namespace LinqToDB.Tools.Linq
 		/// </param>
 		/// <param name="allowPaths">
 		/// When <see langword="true"/> (the default), a name may be a dotted path such as <c>Customer.Name</c>: it starts
-		/// at a selected member and goes on through members and to-one associations of its type, each segment matched
-		/// like a name, and must end at a scalar member. A path lets the caller order by columns of associated tables;
-		/// linq2db adds the joins it needs (<c>LEFT JOIN</c> for an association that can be <see langword="null"/>,
-		/// <c>INNER JOIN</c> otherwise). A collection anywhere in the path is an error. When <see langword="false"/>, a
+		/// at a selected member and goes on, each segment matched like a name, through the members a nested initializer of
+		/// the projection assigns, or the mapped columns and to-one associations of an entity; it must end at a scalar
+		/// member. A path lets the caller order by columns of associated tables; linq2db adds the joins it needs
+		/// (<c>LEFT JOIN</c> for an association that can be <see langword="null"/>, <c>INNER JOIN</c> otherwise). An
+		/// <c>INNER JOIN</c> drops the rows that have no match, so the sort can change the row set and <c>Count()</c> of
+		/// the unsorted query can differ: mark an association <c>CanBeNull = false</c> only when a match always exists.
+		/// A collection anywhere in the path is an error. When <see langword="false"/>, a
 		/// dotted name is matched as a whole, so it matches no member. When the names come from a client, a path reaches
 		/// columns that the projection does not return: pass <see langword="false"/>, or select only flat values in the
 		/// projection, so that no path can leave it.
@@ -301,8 +307,9 @@ namespace LinqToDB.Tools.Linq
 		/// </remarks>
 		/// <exception cref="ArgumentException">
 		/// <paramref name="order"/> names a member that is not selected or not scalar, has a path segment that is not a
-		/// member or that follows a scalar member, has a path through a collection, contains <see langword="null"/> or
-		/// a <see langword="null"/> name, or exceeds the size limits (8 items, 256 characters, 4 path segments) —
+		/// mapped column, association or assigned member or that follows a scalar member, has a path through a
+		/// collection, contains <see langword="null"/> or a <see langword="null"/> name, or exceeds the size limits
+		/// (8 items, 256 characters, 4 path segments) —
 		/// <see cref="ArgumentException.ParamName"/> is <c>"order"</c>;
 		/// or the last call of <paramref name="source"/> is not a supported <c>Select</c> —
 		/// <see cref="ArgumentException.ParamName"/> is <c>"source"</c>.
@@ -328,7 +335,9 @@ namespace LinqToDB.Tools.Linq
 		/// <param name="order">
 		/// Sort items, applied in order. Each name must be a selected scalar member of the projection or, when
 		/// <paramref name="allowPaths"/> is <see langword="true"/>, a path that starts at a selected member (see
-		/// <paramref name="allowPaths"/>). <see langword="null"/> or empty sorts by <paramref name="thenBy"/> only.
+		/// <paramref name="allowPaths"/>). Names are the member names of the projection (the properties of
+		/// <typeparamref name="T"/>), not database column names. <see langword="null"/> or empty sorts by
+		/// <paramref name="thenBy"/> only.
 		/// </param>
 		/// <param name="thenBy">
 		/// Final key that makes the order deterministic, typically the row key, so that paging with <c>Skip</c>/<c>Take</c>
@@ -345,10 +354,13 @@ namespace LinqToDB.Tools.Linq
 		/// </param>
 		/// <param name="allowPaths">
 		/// When <see langword="true"/> (the default), a name may be a dotted path such as <c>Customer.Name</c>: it starts
-		/// at a selected member and goes on through members and to-one associations of its type, each segment matched
-		/// like a name, and must end at a scalar member. A path lets the caller order by columns of associated tables;
-		/// linq2db adds the joins it needs (<c>LEFT JOIN</c> for an association that can be <see langword="null"/>,
-		/// <c>INNER JOIN</c> otherwise). A collection anywhere in the path is an error. When <see langword="false"/>, a
+		/// at a selected member and goes on, each segment matched like a name, through the members a nested initializer of
+		/// the projection assigns, or the mapped columns and to-one associations of an entity; it must end at a scalar
+		/// member. A path lets the caller order by columns of associated tables; linq2db adds the joins it needs
+		/// (<c>LEFT JOIN</c> for an association that can be <see langword="null"/>, <c>INNER JOIN</c> otherwise). An
+		/// <c>INNER JOIN</c> drops the rows that have no match, so the sort can change the row set and <c>Count()</c> of
+		/// the unsorted query can differ: mark an association <c>CanBeNull = false</c> only when a match always exists.
+		/// A collection anywhere in the path is an error. When <see langword="false"/>, a
 		/// dotted name is matched as a whole, so it matches no member. When the names come from a client, a path reaches
 		/// columns that the projection does not return: pass <see langword="false"/>, or select only flat values in the
 		/// projection, so that no path can leave it.
@@ -361,9 +373,10 @@ namespace LinqToDB.Tools.Linq
 		/// </remarks>
 		/// <exception cref="ArgumentException">
 		/// <paramref name="order"/> names a member that is not selected or not scalar, names a selected member or a path
-		/// segment ambiguously under <paramref name="comparer"/>, has a path segment that is not a member or that follows
-		/// a scalar member, has a path through a collection, contains <see langword="null"/> or a <see langword="null"/>
-		/// name, or exceeds the size limits (8 items, 256 characters, 4 path segments) —
+		/// segment ambiguously under <paramref name="comparer"/>, has a path segment that is not a mapped column,
+		/// association or assigned member or that follows a scalar member, has a path through a collection, contains
+		/// <see langword="null"/> or a <see langword="null"/> name, or exceeds the size limits (8 items, 256 characters,
+		/// 4 path segments) —
 		/// <see cref="ArgumentException.ParamName"/> is <c>"order"</c>;
 		/// or the last call of <paramref name="source"/> is not a supported <c>Select</c> —
 		/// <see cref="ArgumentException.ParamName"/> is <c>"source"</c>.
@@ -390,11 +403,17 @@ namespace LinqToDB.Tools.Linq
 
 			var members = new List<MemberInfo>();
 
+			// What the selector assigns to each selected member: a path walks into a nested initializer by it.
+			var values = new Dictionary<MemberInfo,Expression>();
+
 			if (body is MemberInitExpression { NewExpression.Arguments.Count: 0 } init
 				&& init.Bindings.All(static binding => binding is MemberAssignment))
 			{
 				foreach (var binding in init.Bindings)
+				{
 					members.Add(binding.Member);
+					values[binding.Member] = ((MemberAssignment)binding).Expression;
+				}
 			}
 			else if (body is NewExpression { Members: { } newMembers } newExpression)
 			{
@@ -403,7 +422,10 @@ namespace LinqToDB.Tools.Linq
 					// SelectColumns sets an anonymous type member it did not keep to a DefaultExpression. The C# compiler
 					// represents default in a lambda as a constant, so a projection written in code never contains one.
 					if (newExpression.Arguments[i] is not DefaultExpression)
+					{
 						members.Add(newMembers[i]);
+						values[newMembers[i]] = newExpression.Arguments[i];
+					}
 				}
 			}
 			else
@@ -477,10 +499,13 @@ namespace LinqToDB.Tools.Linq
 					if (!declaringType.IsAssignableFrom(typeof(T)))
 						instance = Expression.Convert(parameter, declaringType);
 
-					// The rest of a path walks members of the selected member's type; linq2db joins the associations it
-					// passes. Messages name the members matched so far (model names), never the requested text.
-					Expression key  = Expression.MakeMemberAccess(instance, member);
-					var        path = member.Name;
+					// The rest of a path walks the members the projection assigns in a nested initializer, or the mapped
+					// columns and associations of an entity; linq2db joins the associations it passes. Any other member
+					// would fail only when the query runs. Messages name the members matched so far (model names), never
+					// the requested text.
+					Expression  key   = Expression.MakeMemberAccess(instance, member);
+					Expression? value = values[member];
+					var         path  = member.Name;
 
 					for (var segment = 1; ; segment++)
 					{
@@ -489,7 +514,7 @@ namespace LinqToDB.Tools.Linq
 						if (!isScalar && typeof(IEnumerable).IsAssignableFrom(key.Type))
 						{
 							throw new ArgumentException(
-								string.Create(CultureInfo.InvariantCulture, $"order[{index}] passes the collection {path}: cannot order by a collection."),
+								string.Create(CultureInfo.InvariantCulture, $"order[{index}] reaches the collection {path}: cannot order by a collection."),
 								nameof(order));
 						}
 
@@ -503,16 +528,44 @@ namespace LinqToDB.Tools.Linq
 								nameof(order));
 						}
 
+						List<(MemberInfo Member, Expression? Value)> available;
+
+						if (value is MemberInitExpression nestedInit)
+						{
+							available = nestedInit.Bindings
+								.OfType<MemberAssignment>()
+								.Select(static binding => (binding.Member, (Expression?)binding.Expression))
+								.ToList();
+						}
+						else if (value is NewExpression { Members: { } nestedMembers } nestedNew)
+						{
+							available = nestedMembers
+								.Select((nestedMember, i) => (nestedMember, (Expression?)nestedNew.Arguments[i]))
+								.ToList();
+						}
+						else
+						{
+							// A complex column ("Address.City") is mapped on the entity, not on the type of its first member.
+							var descriptor = mappingSchema.GetEntityDescriptor(key.Type);
+
+							available = descriptor.Columns
+								.Where(static c => string.Equals(c.MemberName, c.MemberInfo.Name, StringComparison.Ordinal))
+								.Select(static c => (c.MemberInfo, (Expression?)null))
+								.Concat(descriptor.Associations.Select(static a => (a.MemberInfo, (Expression?)null)))
+								.ToList();
+						}
+
 						var segmentName = segments[segment];
-						var candidates  = key.Type
-							.GetPublicInstanceValueMembers()
-							.Where(m => comparer.Equals(m.Name, segmentName))
+						var candidates  = available
+							.Where(a => comparer.Equals(a.Member.Name, segmentName))
 							.ToList();
 
 						if (candidates.Count == 0)
 						{
 							throw new ArgumentException(
-								string.Create(CultureInfo.InvariantCulture, $"order[{index}] segment {segment + 1} is not a member of {path}."),
+								string.Create(
+									CultureInfo.InvariantCulture,
+									$"order[{index}] segment {segment + 1} is not a column, association or assigned member of {path}."),
 								nameof(order));
 						}
 
@@ -521,12 +574,19 @@ namespace LinqToDB.Tools.Linq
 							throw new ArgumentException(
 								string.Create(
 									CultureInfo.InvariantCulture,
-									$"order[{index}] segment {segment + 1} matches several members of {path}: {string.Join(", ", candidates.Select(static m => m.Name))}."),
+									$"order[{index}] segment {segment + 1} matches several members of {path}: {string.Join(", ", candidates.Select(static a => a.Member.Name))}."),
 								nameof(order));
 						}
 
-						key  = Expression.MakeMemberAccess(key, candidates[0]);
-						path = string.Create(CultureInfo.InvariantCulture, $"{path}.{candidates[0].Name}");
+						var next = candidates[0].Member;
+
+						// A nested initializer may build a type derived from the member's type.
+						if (!next.DeclaringType!.IsAssignableFrom(key.Type))
+							key = Expression.Convert(key, next.DeclaringType);
+
+						key   = Expression.MakeMemberAccess(key, next);
+						value = candidates[0].Value;
+						path  = string.Create(CultureInfo.InvariantCulture, $"{path}.{next.Name}");
 					}
 
 					if (!mappingSchema.IsScalarType(key.Type))

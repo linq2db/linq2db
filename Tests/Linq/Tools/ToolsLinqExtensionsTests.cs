@@ -24,6 +24,9 @@ namespace Tests.Tools
 			[PrimaryKey] public int     Id     { get; set; }
 			[Column]     public string? Name   { get; set; }
 			[Column]     public string? Secret { get; set; }
+			[NotColumn]  public string? Hidden { get; set; }
+
+			public string? Computed => Name + "x";
 
 			public static readonly ToolsLinqCustomer[] Data =
 			[
@@ -1271,7 +1274,7 @@ namespace Tests.Tools
 					.With
 					.Property(nameof(ArgumentException.ParamName))
 					.EqualTo("order")
-					.And.Message.Contains("order[0] segment 2 is not a member of Order"));
+					.And.Message.Contains("order[0] segment 2 is not a column, association or assigned member of Order"));
 
 			// A segment that matches several members under the comparer is an error.
 			var twins = Array
@@ -1302,7 +1305,7 @@ namespace Tests.Tools
 					.With
 					.Property(nameof(ArgumentException.ParamName))
 					.EqualTo("order")
-					.And.Message.Contains("order[0] passes the collection Order.Lines: cannot order by a collection"));
+					.And.Message.Contains("order[0] reaches the collection Order.Lines: cannot order by a collection"));
 
 			Assert.That(
 				() => lines.OrderByColumns(Order(("Order.Lines", false)), r => r.Id),
@@ -1323,7 +1326,7 @@ namespace Tests.Tools
 					.With
 					.Property(nameof(ArgumentException.ParamName))
 					.EqualTo("order")
-					.And.Message.Contains("order[0] passes the collection Lines: cannot order by a collection"));
+					.And.Message.Contains("order[0] reaches the collection Lines: cannot order by a collection"));
 		}
 
 		[Test]
@@ -1340,7 +1343,7 @@ namespace Tests.Tools
 					.With
 					.Property(nameof(ArgumentException.ParamName))
 					.EqualTo("order")
-					.And.Message.Contains("order[0] segment 3 is not a member of Order.Customer")
+					.And.Message.Contains("order[0] segment 3 is not a column, association or assigned member of Order.Customer")
 					.And.Message.Not.Contains("Password"));
 
 			Assert.That(
@@ -1349,7 +1352,7 @@ namespace Tests.Tools
 					.With
 					.Property(nameof(ArgumentException.ParamName))
 					.EqualTo("order")
-					.And.Message.Contains("order[0] segment 2 is not a member of Order"));
+					.And.Message.Contains("order[0] segment 2 is not a column, association or assigned member of Order"));
 
 			Assert.That(
 				() => lines.OrderByColumns(Order(("Missing.Customer.Name", false)), r => r.Id),
@@ -1374,6 +1377,78 @@ namespace Tests.Tools
 					.Property(nameof(ArgumentException.ParamName))
 					.EqualTo("order")
 					.And.Message.Contains("order[0] has more than 4 path segments"));
+		}
+
+		[Test]
+		public void OrderByColumnsPathUnmappedMember()
+		{
+			var lines = Array
+				.Empty<ToolsLinqOrderLine>()
+				.AsQueryable()
+				.Select(l => new { l.Id, l.Order });
+
+			// Members linq2db cannot translate fail validation, not the query.
+			Assert.That(
+				() => lines.OrderByColumns(Order(("Order.Customer.Hidden", false)), r => r.Id),
+				Throws.ArgumentException
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("order")
+					.And.Message.Contains("order[0] segment 3 is not a column, association or assigned member of Order.Customer"));
+
+			Assert.That(
+				() => lines.OrderByColumns(Order(("Order.Customer.Computed", false)), r => r.Id),
+				Throws.ArgumentException
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("order")
+					.And.Message.Contains("order[0] segment 3 is not a column, association or assigned member of Order.Customer"));
+
+			// A nested initializer offers only the members it assigns.
+			var orders = Array
+				.Empty<ToolsLinqOrder>()
+				.AsQueryable()
+				.Select(o => new OrderDto { Id = o.Id, Info = new CustomerInfo { Name = o.Customer!.Name } });
+
+			Assert.That(
+				() => orders.OrderByColumns(Order(("Info.Secret", false)), r => r.Id),
+				Throws.ArgumentException
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("order")
+					.And.Message.Contains("order[0] segment 2 is not a column, association or assigned member of Info"));
+
+			orders.OrderByColumns(Order(("Info.Name", false)), r => r.Id);
+		}
+
+		[Test]
+		public void OrderByColumnsPathNullAssociation([DataSources] string context)
+		{
+			using var db     = GetDataContext(context);
+			using var tables = new Tables(db);
+
+			// An order whose customer does not exist: the LEFT JOIN keeps it, with a NULL sort key.
+			tables.Orders.Insert(() => new ToolsLinqOrder { Id = 11, CustomerId = 99, Code = "N11" });
+
+			var rows = tables.Orders
+				.Select(o => new { o.Id, Order = o })
+				.OrderByColumns(Order(("Order.Customer.Name", false)), r => r.Id)
+				.Select(r => r.Id)
+				.ToArray();
+
+			// The same order as a hand-written sort by the nullable column: NULL goes where the provider sorts NULLs.
+			var expected = tables.Orders
+				.OrderBy(o => o.Customer!.Name)
+				.ThenBy(o => o.Id)
+				.Select(o => o.Id)
+				.ToArray();
+
+			rows.ShouldContain(11);
+			rows.ShouldBe(expected);
+
+			var nullAt = Array.IndexOf(rows, 11);
+
+			nullAt.ShouldBeOneOf(0, rows.Length - 1);
 		}
 
 		[Test]
