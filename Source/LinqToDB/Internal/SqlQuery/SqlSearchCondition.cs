@@ -169,7 +169,7 @@ namespace LinqToDB.Internal.SqlQuery
 
 		#region ISqlExpression Members
 
-		public override bool CanBeNullable(NullabilityContext nullability) => false;
+		public override bool CanBeNullable(NullabilityContext nullability) => nullability.IsUnknown(this);
 
 		public bool CanBeUnknown(NullabilityContext nullability, bool withoutUnknownErased)
 		{

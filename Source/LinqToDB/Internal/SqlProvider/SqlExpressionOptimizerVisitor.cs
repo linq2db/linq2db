@@ -924,8 +924,9 @@ namespace LinqToDB.Internal.SqlProvider
 							if (visitedPredicates.Contains(predicate2))
 								continue;
 
-							if (SimilarityMerger.Instance.TryMerge(NullabilityContext, IsInsidePredicate, predicate1, predicate2, element.IsOr, out var mergedPredicate) ||
-								SimilarityMerger.Instance.TryMerge(NullabilityContext, IsInsidePredicate, predicate2, predicate1, element.IsOr, out mergedPredicate))
+							if (   (  SimilarityMerger.Instance.TryMerge(NullabilityContext, IsInsidePredicate, predicate1, predicate2, element.IsOr, out var mergedPredicate)
+								   || SimilarityMerger.Instance.TryMerge(NullabilityContext, IsInsidePredicate, predicate2, predicate1, element.IsOr, out mergedPredicate))
+								&& !IsUnknownLost(element, predicate1, predicate2, mergedPredicate))
 							{
 								var predicatesList = element.Predicates;
 
@@ -983,6 +984,87 @@ namespace LinqToDB.Internal.SqlProvider
 			}
 
 			return element;
+		}
+
+		/// <summary>
+		/// <c>P OR NOT P</c> and <c>P AND NOT P</c> are UNKNOWN, not a constant, for a NULL operand. TRUE selects such a row, and
+		/// so does FALSE once a NOT is applied, also one added later when a selected condition moves into an outer filter.
+		/// LikeClr compares by C# rules, which have no UNKNOWN.
+		/// </summary>
+		bool IsUnknownLost(SqlSearchCondition condition, ISqlPredicate predicate1, ISqlPredicate predicate2, ISqlPredicate? merged)
+		{
+			if (DataOptions.LinqOptions.CompareNulls == CompareNulls.LikeClr)
+				return false;
+
+			if (condition.IsOr ? merged is not SqlPredicate.TruePredicate : merged is not SqlPredicate.FalsePredicate)
+				return false;
+
+			var nullability = ApplyNullChecks(NullabilityContext.WithUnknownConditions(IsUnknownForNull), condition);
+
+			return IsUnknownForNull(nullability, predicate1) || IsUnknownForNull(nullability, predicate2);
+
+			// ISqlPredicate.CanBeUnknown trusts UnknownAsValue, but outside LikeClr a comparison with a nullable column ignores it
+			static bool IsUnknownForNull(NullabilityContext nullability, ISqlPredicate predicate)
+			{
+				return predicate switch
+				{
+					SqlPredicate.ExprExpr exprExpr =>
+						(!exprExpr.NotNullableExpr1 && IsNullOperand(nullability, exprExpr.Expr1))
+						|| (!exprExpr.NotNullableExpr2 && IsNullOperand(nullability, exprExpr.Expr2)),
+
+					SqlPredicate.Not notPredicate => IsUnknownForNull(nullability, notPredicate.Predicate),
+
+					SqlSearchCondition { CanReturnUnknown: null } search => HasUnknownForNull(nullability, search),
+
+					SqlPredicate.IsNull or SqlPredicate.IsDistinct => false,
+
+					SqlPredicate.Between between =>
+						IsNullOperand(nullability, between.Expr1)
+						|| IsNullOperand(nullability, between.Expr2)
+						|| IsNullOperand(nullability, between.Expr3),
+
+					SqlPredicate.InList inList =>
+						IsNullOperand(nullability, inList.Expr1) || inList.Values.Exists(v => IsNullOperand(nullability, v)),
+
+					SqlPredicate.InSubQuery inSubQuery =>
+						IsNullOperand(nullability, inSubQuery.Expr1) || inSubQuery.SubQuery.CanBeNullable(nullability),
+
+					SqlPredicate.IsTrue isTrue => IsNullOperand(nullability, isTrue.Expr1),
+
+					SqlPredicate.Expr { ElementType: QueryElementType.ExprPredicate } expr => IsNullOperand(nullability, expr.Expr1),
+
+					_ => predicate.CanBeUnknown(nullability, true),
+				};
+			}
+
+			// one NULL value is enough to make a row comparison UNKNOWN, while a row itself is NULL only when all its values are
+			static bool IsNullOperand(NullabilityContext nullability, ISqlExpression operand)
+			{
+				return operand is SqlRowExpression row
+					? Array.Exists(row.Values, v => IsNullOperand(nullability, v))
+					: operand.CanBeNullable(nullability);
+			}
+
+			static bool HasUnknownForNull(NullabilityContext nullability, SqlSearchCondition search)
+			{
+				nullability = ApplyNullChecks(nullability, search);
+
+				return search.Predicates.Exists(p => IsUnknownForNull(nullability, p));
+			}
+
+			// x IS NULL OR ..., x IS NOT NULL AND ...: the null check alone decides the result for a NULL x
+			static NullabilityContext ApplyNullChecks(NullabilityContext nullability, SqlSearchCondition search)
+			{
+				Dictionary<ISqlExpression, bool>? notNull = null;
+
+				foreach (var predicate in search.Predicates)
+				{
+					if (predicate is SqlPredicate.IsNull isNull && isNull.IsNot != search.IsOr)
+						(notNull ??= new(ISqlExpressionEqualityComparer.Instance))[isNull.Expr1] = false;
+				}
+
+				return notNull == null ? nullability : new NullabilityContext(nullability, notNull);
+			}
 		}
 
 		public IQueryElement OptimizeSimilarForSinglePredicate(SqlSearchCondition element)
