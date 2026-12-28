@@ -342,7 +342,9 @@ namespace Tests.Linq
 			[DataSources]                                                        string       context,
 			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
 		{
-			using var db  = GetDataContext(context, o => o.UseMappingSchema(mappingSchema).UseCompareNulls(compareNulls));
+			using var db  = GetDataContext(context, o => o
+				.UseMappingSchema(mappingSchema)
+				.UseCompareNulls(compareNulls));
 			using var src = db.CreateLocalTable(Data);
 
 			var ids = src
@@ -359,7 +361,9 @@ namespace Tests.Linq
 			[DataSources]                                                        string       context,
 			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
 		{
-			using var db  = GetDataContext(context, o => o.UseMappingSchema(mappingSchema).UseCompareNulls(compareNulls));
+			using var db  = GetDataContext(context, o => o
+				.UseMappingSchema(mappingSchema)
+				.UseCompareNulls(compareNulls));
 			using var src = db.CreateLocalTable(Data);
 
 			var ids = src
@@ -377,7 +381,9 @@ namespace Tests.Linq
 			[DataSources]                                                        string       context,
 			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
 		{
-			using var db  = GetDataContext(context, o => o.UseMappingSchema(mappingSchema).UseCompareNulls(compareNulls));
+			using var db  = GetDataContext(context, o => o
+				.UseMappingSchema(mappingSchema)
+				.UseCompareNulls(compareNulls));
 			using var src = db.CreateLocalTable(Data);
 
 			var ids = src
@@ -395,7 +401,9 @@ namespace Tests.Linq
 			[DataSources]                                                        string       context,
 			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
 		{
-			using var db  = GetDataContext(context, o => o.UseMappingSchema(mappingSchema).UseCompareNulls(compareNulls));
+			using var db  = GetDataContext(context, o => o
+				.UseMappingSchema(mappingSchema)
+				.UseCompareNulls(compareNulls));
 			using var src = db.CreateLocalTable(Data);
 
 			var ids = src
@@ -412,7 +420,9 @@ namespace Tests.Linq
 			[DataSources]                                                        string       context,
 			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
 		{
-			using var db  = GetDataContext(context, o => o.UseMappingSchema(mappingSchema).UseCompareNulls(compareNulls));
+			using var db  = GetDataContext(context, o => o
+				.UseMappingSchema(mappingSchema)
+				.UseCompareNulls(compareNulls));
 			using var src = db.CreateLocalTable(Data);
 
 			var ids = src
@@ -430,7 +440,9 @@ namespace Tests.Linq
 			[DataSources]                                                        string       context,
 			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
 		{
-			using var db  = GetDataContext(context, o => o.UseMappingSchema(mappingSchema).UseCompareNulls(compareNulls));
+			using var db  = GetDataContext(context, o => o
+				.UseMappingSchema(mappingSchema)
+				.UseCompareNulls(compareNulls));
 			using var src = db.CreateLocalTable(Data);
 
 			var ids = src
@@ -447,7 +459,9 @@ namespace Tests.Linq
 			[DataSources]                                                        string       context,
 			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
 		{
-			using var db  = GetDataContext(context, o => o.UseMappingSchema(mappingSchema).UseCompareNulls(compareNulls));
+			using var db  = GetDataContext(context, o => o
+				.UseMappingSchema(mappingSchema)
+				.UseCompareNulls(compareNulls));
 			using var src = db.CreateLocalTable(Data);
 
 			var ids = src
@@ -464,7 +478,9 @@ namespace Tests.Linq
 			[DataSources]                                                        string       context,
 			[Values(CompareNulls.LikeSql, CompareNulls.LikeSqlExceptParameters)] CompareNulls compareNulls)
 		{
-			using var db  = GetDataContext(context, o => o.UseMappingSchema(mappingSchema).UseCompareNulls(compareNulls));
+			using var db  = GetDataContext(context, o => o
+				.UseMappingSchema(mappingSchema)
+				.UseCompareNulls(compareNulls));
 			using var src = db.CreateLocalTable(Data);
 
 			var ids = src
