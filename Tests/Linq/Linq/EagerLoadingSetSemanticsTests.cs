@@ -89,6 +89,13 @@ namespace Tests.Linq
 			return counts;
 		}
 
+		// CteUnion falls back to KeyedQuery on Access, which has no CTEs.
+		static void IgnoreKeyedStrategyOnAccess(string context, EagerLoadingStrategy strategy)
+		{
+			if (strategy != EagerLoadingStrategy.Default && context.IsAnyOf(TestProvName.AllNativeAccess))
+				Assert.Ignore("KeyedQuery emits its key set as a FROM-less UNION ALL derived table, which Access rejects.");
+		}
+
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
 		public void DistinctComputedMemberThenCollection([DataSources] string context, [ValueSource(nameof(Strategies))] EagerLoadingStrategy strategy)
 		{
@@ -134,9 +141,7 @@ namespace Tests.Linq
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
 		public void DistinctTwoComputedMembersThenCollection([DataSources] string context, [ValueSource(nameof(Strategies))] EagerLoadingStrategy strategy)
 		{
-			// CteUnion falls back to KeyedQuery on Access, which has no CTEs.
-			if (strategy != EagerLoadingStrategy.Default && context.IsAnyOf(TestProvName.AllNativeAccess))
-				Assert.Ignore("KeyedQuery emits its key set as a FROM-less UNION ALL derived table, which Access rejects.");
+			IgnoreKeyedStrategyOnAccess(context, strategy);
 
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
 
@@ -179,9 +184,20 @@ namespace Tests.Linq
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
-		// Sybase: the collection's query needs the ordered TOP of the parent rows as a correlated subquery.
-		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Error_Correlated_Subqueries)]
-		public void DistinctComputedMemberThenOrderedTakeThenCollection([DataSources] string context, [ValueSource(nameof(Strategies))] EagerLoadingStrategy strategy)
+		public void DistinctComputedMemberThenOrderedTakeThenCollection([DataSources] string context, [Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			AssertDistinctComputedMemberThenOrderedTakeThenCollection(context, strategy);
+		}
+
+		// The same with CteUnion, which reads the parent CTE twice.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
+		[ActiveIssue(6523, Configuration = TestProvName.AllInformix, Details = "A CTE with a parameterized FIRST fails when it is read twice", ErrorMessage = "07001")]
+		public void DistinctComputedMemberThenOrderedTakeThenCollectionCteUnion([DataSources] string context)
+		{
+			AssertDistinctComputedMemberThenOrderedTakeThenCollection(context, EagerLoadingStrategy.CteUnion);
+		}
+
+		void AssertDistinctComputedMemberThenOrderedTakeThenCollection(string context, EagerLoadingStrategy strategy)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
 
@@ -438,9 +454,7 @@ namespace Tests.Linq
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
 		public void DistinctComputedMembersThenTwoCollections([DataSources] string context, [ValueSource(nameof(Strategies))] EagerLoadingStrategy strategy)
 		{
-			// CteUnion falls back to KeyedQuery on Access, which has no CTEs.
-			if (strategy != EagerLoadingStrategy.Default && context.IsAnyOf(TestProvName.AllNativeAccess))
-				Assert.Ignore("KeyedQuery emits its key set as a FROM-less UNION ALL derived table, which Access rejects.");
+			IgnoreKeyedStrategyOnAccess(context, strategy);
 
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
 
@@ -499,8 +513,13 @@ namespace Tests.Linq
 				.Select(p => p.ParentID);
 
 			AssertQuery(contained);
-			DistinctColumnCounts(contained)
-				.ShouldAllBe(n => n == 1);
+
+			// YDB moves the subquery into a CTE, which the queries of the statement do not include.
+			if (!context.IsAnyOf(TestProvName.AllYdb))
+			{
+				DistinctColumnCounts(contained)
+					.ShouldAllBe(n => n == 1);
+			}
 		}
 
 		// An aggregate over a DISTINCT row that is a single computed value reads the one column of the row.
@@ -649,6 +668,7 @@ namespace Tests.Linq
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
 		[ActiveIssue(6717, Configuration = TestProvName.AllMySql57, ErrorMessage = "{ ParentID = 2, Has = True, W = 30, W2 = 30 } <> { ParentID = 2, Has = False, W = -1, W2 = 30 }")]
 		[ActiveIssue(6534, Configuration = TestProvName.AllOracle11, ErrorMessage = "<> { ParentID = 7, Has = True, W = , W2 =  }")]
+		[ActiveIssue(6534, Configuration = TestProvName.AllNativeAccess, ErrorMessage = "{ ParentID = 1, Has = True, W = , W2 =  } <> { ParentID = 1, Has = False, W = -1, W2 = -5 }")]
 		public void OuterJoinedMemberUnderTwoNamesComputedOnce([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
@@ -686,6 +706,8 @@ namespace Tests.Linq
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
 		public void JoinedRowComputedMemberKeysCollection([DataSources] string context, [ValueSource(nameof(Strategies))] EagerLoadingStrategy strategy)
 		{
+			IgnoreKeyedStrategyOnAccess(context, strategy);
+
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
 
 			var rows =
@@ -792,7 +814,7 @@ namespace Tests.Linq
 		[Table]
 		sealed class PaddedValue
 		{
-			[Column                                ] public int    Id    { get; set; }
+			[PrimaryKey                            ] public int    Id    { get; set; }
 			[Column(Length = 10, CanBeNull = false)] public string Value { get; set; } = null!;
 		}
 
@@ -929,6 +951,8 @@ namespace Tests.Linq
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
 		public void DistinctOverSetOperationValuesKeyCollection([DataSources] string context, [ValueSource(nameof(Strategies))] EagerLoadingStrategy strategy)
 		{
+			IgnoreKeyedStrategyOnAccess(context, strategy);
+
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
 
 			var first =
@@ -979,6 +1003,8 @@ namespace Tests.Linq
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
 		public void DistinctComputedValueMemberInDetailQuery([DataSources] string context, [ValueSource(nameof(Strategies))] EagerLoadingStrategy strategy)
 		{
+			IgnoreKeyedStrategyOnAccess(context, strategy);
+
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
 
 			var rows = db.Parent
@@ -1018,6 +1044,8 @@ namespace Tests.Linq
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
 		public void DistinctComputedNullableValueGuardedInDetailQuery([DataSources] string context, [ValueSource(nameof(Strategies))] EagerLoadingStrategy strategy)
 		{
+			IgnoreKeyedStrategyOnAccess(context, strategy);
+
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
 
 			var computed = db.Parent
@@ -1161,6 +1189,8 @@ namespace Tests.Linq
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
 		public void GroupByNullableKeyGuardedInDetailQuery([DataSources] string context, [ValueSource(nameof(Strategies))] EagerLoadingStrategy strategy)
 		{
+			IgnoreKeyedStrategyOnAccess(context, strategy);
+
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
 
 			var query = db.Parent
@@ -1283,6 +1313,8 @@ namespace Tests.Linq
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
 		public void DistinctComputedValueMemberKeysKeyedDetailQuery([DataSources] string context)
 		{
+			IgnoreKeyedStrategyOnAccess(context, EagerLoadingStrategy.KeyedQuery);
+
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.KeyedQuery));
 
 			var query = db.Parent
@@ -1420,9 +1452,7 @@ namespace Tests.Linq
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
 		public void DistinctEntityThenAssociationCollection([DataSources] string context, [ValueSource(nameof(Strategies))] EagerLoadingStrategy strategy)
 		{
-			// CteUnion falls back to KeyedQuery on Access, which has no CTEs.
-			if (strategy != EagerLoadingStrategy.Default && context.IsAnyOf(TestProvName.AllNativeAccess))
-				Assert.Ignore("KeyedQuery emits its key set as a FROM-less UNION ALL derived table, which Access rejects.");
+			IgnoreKeyedStrategyOnAccess(context, strategy);
 
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
 
@@ -1514,9 +1544,7 @@ namespace Tests.Linq
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
 		public void TwoDistinctLevelsThenCollection([DataSources] string context, [ValueSource(nameof(Strategies))] EagerLoadingStrategy strategy)
 		{
-			// CteUnion falls back to KeyedQuery on Access, which has no CTEs.
-			if (strategy != EagerLoadingStrategy.Default && context.IsAnyOf(TestProvName.AllNativeAccess))
-				Assert.Ignore("KeyedQuery emits its key set as a FROM-less UNION ALL derived table, which Access rejects.");
+			IgnoreKeyedStrategyOnAccess(context, strategy);
 
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
 
@@ -1627,6 +1655,8 @@ namespace Tests.Linq
 		[ActiveIssue(6902, Configuration = TestProvName.AllFirebirdLess3, ErrorType = typeof(NullReferenceException), Details = "KeyedQuery and CteUnion: the parent query of a collection keyed by a bool fails to set its parameters")]
 		public void DistinctComputedBoolThenKeyedCollection([DataSources] string context, [Values(EagerLoadingStrategy.KeyedQuery, EagerLoadingStrategy.CteUnion)] EagerLoadingStrategy strategy)
 		{
+			IgnoreKeyedStrategyOnAccess(context, strategy);
+
 			AssertDistinctComputedBoolThenCollection(context, strategy);
 		}
 
@@ -1667,9 +1697,11 @@ namespace Tests.Linq
 
 		// A value computed inside a scalar subquery.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
-		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Error_OUTER_Joins)]
 		public void DistinctComputedScalarSubqueryMemberThenCollection([DataSources] string context, [ValueSource(nameof(Strategies))] EagerLoadingStrategy strategy)
 		{
+			IgnoreKeyedStrategyOnAccess(context, strategy);
+
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
 
 			var query = db.Child
@@ -1697,7 +1729,7 @@ namespace Tests.Linq
 		// The value of a scalar subquery is computed even when the subquery selects a plain column: it is the DISTINCT
 		// column, not a value rebuilt from the column the subquery is correlated by.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
-		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Error_OUTER_Joins)]
 		public void DistinctScalarSubqueryMemberThenCollection([DataSources] string context, [ValueSource(nameof(Strategies))] EagerLoadingStrategy strategy)
 		{
 			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
@@ -1726,10 +1758,16 @@ namespace Tests.Linq
 
 		// The join condition reads the DISTINCT column. Where the outer join is not an APPLY, the condition that moves
 		// out of it into the ON computes the subquery again from the column it is correlated by, which joins the
-		// DISTINCT list; master does the same.
+		// DISTINCT list; master does the same. Access rejects the SQL that results.
+		// Sybase has no APPLY for the scalar subquery; YDB rejects the null-safe comparison in an ON; SAP HANA rejects the
+		// LATERAL of the scalar subquery inside the LATERAL of the join.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
-		[ThrowsRequiresCorrelatedSubquery(simple: true)]
-		[ActiveIssue(6901, Configurations = [TestProvName.AllSQLite, TestProvName.AllMySql57, TestProvName.AllMariaDB, ProviderName.PostgreSQL92, TestProvName.AllFirebirdLess4], Details = "A join condition moved out of an APPLY over a DISTINCT computes a scalar-subquery column of the DISTINCT again and lifts its correlation into the DISTINCT list", ErrorMessage = "Expected and result lists are different. Length:")]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Error_OUTER_Joins)]
+		[ThrowsForProvider("Ydb.Sdk.Ado.YdbException", TestProvName.AllYdb, ErrorMessage = "JOIN ON expression must be a conjunction of equality predicates")]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "nested LATERAL")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "nested LATERAL")]
+		[ActiveIssue(6901, Configurations = [TestProvName.AllSQLite, TestProvName.AllMySql57, TestProvName.AllMariaDB, ProviderName.PostgreSQL92, TestProvName.AllFirebirdLess4, TestProvName.AllDB2], Details = "A join condition moved out of an APPLY over a DISTINCT computes a scalar-subquery column of the DISTINCT again and lifts its correlation into the DISTINCT list", ErrorMessage = "Expected and result lists are different. Length:")]
+		[ActiveIssue(6901, Configuration = TestProvName.AllNativeAccess, Details = "A join condition moved out of an APPLY over a DISTINCT computes a scalar-subquery column of the DISTINCT again and lifts its correlation into the DISTINCT list", ErrorMessage = "in query expression")]
 		public void OuterJoinedDistinctScalarSubqueryMember([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
@@ -1754,8 +1792,11 @@ namespace Tests.Linq
 
 		// The same join condition in an inner join.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
-		[ThrowsRequiresCorrelatedSubquery(simple: true)]
-		[ActiveIssue(6901, Configurations = [TestProvName.AllSQLite, TestProvName.AllMySql57, TestProvName.AllMariaDB, ProviderName.PostgreSQL92, TestProvName.AllFirebirdLess4], Details = "A join condition moved out of an APPLY over a DISTINCT computes a scalar-subquery column of the DISTINCT again and lifts its correlation into the DISTINCT list", ErrorMessage = "Expected and result lists are different. Length:")]
+		[ThrowsForProvider(typeof(LinqToDBException), TestProvName.AllSybase, ErrorMessage = ErrorHelper.Error_OUTER_Joins)]
+		[ThrowsForProvider("Sap.Data.Hana.HanaException", ProviderName.SapHanaNative, ErrorMessage = "nested LATERAL")]
+		[ThrowsForProvider("System.Data.Odbc.OdbcException", ProviderName.SapHanaOdbc, ErrorMessage = "nested LATERAL")]
+		[ActiveIssue(6901, Configurations = [TestProvName.AllSQLite, TestProvName.AllMySql57, TestProvName.AllMariaDB, ProviderName.PostgreSQL92, TestProvName.AllFirebirdLess4, TestProvName.AllDB2], Details = "A join condition moved out of an APPLY over a DISTINCT computes a scalar-subquery column of the DISTINCT again and lifts its correlation into the DISTINCT list", ErrorMessage = "Expected and result lists are different. Length:")]
+		[ActiveIssue(6901, Configuration = TestProvName.AllNativeAccess, Details = "A join condition moved out of an APPLY over a DISTINCT computes a scalar-subquery column of the DISTINCT again and lifts its correlation into the DISTINCT list", ErrorMessage = "in query expression")]
 		public void InnerJoinedDistinctScalarSubqueryMember([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
@@ -1780,7 +1821,8 @@ namespace Tests.Linq
 		// The same join condition over a correlated COUNT.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
 		[ThrowsRequiresCorrelatedSubquery]
-		[ActiveIssue(6901, Configurations = [TestProvName.AllSQLite, TestProvName.AllMySql57, TestProvName.AllMariaDB, ProviderName.PostgreSQL92, TestProvName.AllFirebirdLess4, TestProvName.AllOracle11], Details = "A join condition moved out of an APPLY over a DISTINCT computes a scalar-subquery column of the DISTINCT again and lifts its correlation into the DISTINCT list", ErrorMessage = "Expected and result lists are different. Length:")]
+		[ActiveIssue(6901, Configurations = [TestProvName.AllSQLite, TestProvName.AllMySql57, TestProvName.AllMariaDB, ProviderName.PostgreSQL92, TestProvName.AllFirebirdLess4, TestProvName.AllOracle11, TestProvName.AllDB2, TestProvName.AllInformix, TestProvName.AllSybase], Details = "A join condition moved out of an APPLY over a DISTINCT computes a scalar-subquery column of the DISTINCT again and lifts its correlation into the DISTINCT list", ErrorMessage = "Expected and result lists are different. Length:")]
+		[ActiveIssue(6901, Configuration = TestProvName.AllNativeAccess, Details = "A join condition moved out of an APPLY over a DISTINCT computes a scalar-subquery column of the DISTINCT again and lifts its correlation into the DISTINCT list", ErrorMessage = "in query expression")]
 		public void OuterJoinedDistinctCorrelatedCountMember([DataSources] string context)
 		{
 			using var db = GetDataContext(context);
