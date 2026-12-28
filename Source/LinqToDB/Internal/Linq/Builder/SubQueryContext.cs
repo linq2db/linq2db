@@ -10,6 +10,7 @@ using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Expressions;
 using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.SqlQuery;
+using LinqToDB.Internal.SqlQuery.Visitors;
 using LinqToDB.Mapping;
 
 namespace LinqToDB.Internal.Linq.Builder
@@ -138,6 +139,11 @@ namespace LinqToDB.Internal.Linq.Builder
 				&& FindRowValue(path) is { } valuePath
 				&& !(flags.IsExpand() && IsNullableValueTest(path, valuePath)))
 			{
+				if (ReadMemberOverListedOperands(path, valuePath) is { } overOperands)
+				{
+					return overOperands;
+				}
+
 				var value = Builder.BuildSqlExpression(this, valuePath);
 
 				if (value is SqlPlaceholderExpression placeholder)
@@ -311,6 +317,69 @@ namespace LinqToDB.Internal.Linq.Builder
 			}
 
 			return path.Replace(valuePath, value);
+		}
+
+		// A member of a computed value that reads only columns of the DISTINCT row which compare exactly (integers and
+		// booleans) is computed above the DISTINCT from those columns: each distinct row has one value of it, so the
+		// value itself need not be listed. A string or a decimal can be equal to another for the DISTINCT and differ for
+		// the member (trailing spaces on SQL Server), so there the member is computed over the value's own column.
+		Expression? ReadMemberOverListedOperands(Expression path, Expression valuePath)
+		{
+			if (Parent is not { } reader
+				|| reader.SelectQuery == SelectQuery
+				|| !reader.SelectQuery.From.Tables.Exists(t => t.Source == SelectQuery)
+				|| Builder.BuildSqlExpression(SubQuery, SequenceHelper.CorrectExpression(valuePath, this, SubQuery)) is not SqlPlaceholderExpression value
+				|| !IsComputedDistinctValue(value.Sql))
+			{
+				return null;
+			}
+
+			// The listed operands, by what the row reads them from.
+			var listedColumns = new Dictionary<ISqlExpression, ISqlExpression>(Utils.ObjectReferenceEqualityComparer<ISqlExpression>.Default);
+
+			foreach (var column in SelectQuery.Select.Columns)
+			{
+				if (QueryHelper.UnwrapNullablity(column.Expression) is SqlColumn source
+					&& source.Parent == SubQuery.SelectQuery
+					&& IsPlainValue(source))
+				{
+					listedColumns.TryAdd(QueryHelper.UnwrapNullablity(source.Expression), column);
+				}
+			}
+
+			var readsListedExactValues = true;
+
+			value.Sql.VisitParentFirst(e =>
+			{
+				if (e is SqlField or SqlColumn)
+				{
+					readsListedExactValues &= listedColumns.ContainsKey((ISqlExpression)e)
+						&& SqlQueryColumnOptimizerVisitor.IsEqualOnlyToItself(QueryHelper.GetDbDataType((ISqlExpression)e, MappingSchema).SystemType);
+
+					return false;
+				}
+
+				if (e.ElementType == QueryElementType.SqlQuery)
+				{
+					readsListedExactValues = false;
+				}
+
+				return readsListedExactValues;
+			});
+
+			if (!readsListedExactValues)
+			{
+				return null;
+			}
+
+			var overColumns = value.Sql.Convert(listedColumns, static (visitor, e) =>
+			{
+				return e is ISqlExpression operand && visitor.Context.TryGetValue(operand, out var column) ? column : e;
+			});
+
+			var member = Builder.BuildSqlExpression(reader, path.Replace(valuePath, ExpressionBuilder.CreatePlaceholder(reader.SelectQuery, overColumns, valuePath)));
+
+			return member is SqlPlaceholderExpression placeholder ? placeholder.WithPath(path).WithTrackingPath(path) : null;
 		}
 
 		static bool IsStructuralRequest(ProjectFlags flags)

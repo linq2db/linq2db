@@ -1337,9 +1337,9 @@ namespace Tests.Linq
 				.ShouldAllBe(x => x.Child.Parent != null && x.Child.Parent.ParentID == x.Child.ParentID);
 		}
 
-		// A Distinct() call lists its row when it is built, so a load added after it would not reach the row. LoadWith over
-		// a member of that row is refused, as it is without a DISTINCT boundary, rather than leaving the association
-		// unloaded: for an association, a collection and a ThenLoad.
+		// A Distinct() call lists its row when it is built, so a load over a member of the row would have to add to the list
+		// afterwards. LoadWith over a member of that row is refused, as it is without a DISTINCT boundary, rather than
+		// leaving the association unloaded: for an association, a collection and a ThenLoad.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6541")]
 		public void DistinctThenLoadWithOverMemberIsRefused([DataSources] string context)
 		{

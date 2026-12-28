@@ -181,8 +181,9 @@ namespace LinqToDB.Internal.Linq.Builder
 		// A DISTINCT stops the traversal at its own row, so a member of that row comes back unchanged. Where the DISTINCT
 		// list is still to be built from the projection that reads it (an emulated EXCEPT or INTERSECT), the member is
 		// looked up in the row the DISTINCT reads, and the load becomes part of that list. A Distinct() call has built its
-		// list when it was called, so a load added after it would not reach the row: its context is not stepped through,
-		// and the member is refused as not an association.
+		// list when it was called, so a load over a member of its row would have to add to the list afterwards: its
+		// context is not stepped through, and the member is refused as not an association. A load over the row itself is
+		// the Distinct() context's own, loaded for the distinct rows.
 		// The two are told apart by what the traversal reaches: a Distinct() call always sits under its DistinctContext,
 		// so a DISTINCT subquery reached directly is one whose list is still to be built.
 		static Expression TraverseToRowSource(ExpressionBuilder builder, Expression expression)
