@@ -558,6 +558,7 @@ namespace Tests.Linq
 
 		public class Src
 		{
+			[PrimaryKey]
 			public int     Id     { get; set; }
 			public int?    A      { get; set; }
 			public int?    B      { get; set; }
