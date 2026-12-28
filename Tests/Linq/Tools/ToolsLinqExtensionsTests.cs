@@ -128,7 +128,9 @@ namespace Tests.Tools
 
 		static int ExpectedTotal(int orderId)
 		{
-			return ToolsLinqOrderLine.Data.Where(l => l.OrderId == orderId).Sum(l => l.Qty * l.Price);
+			return ToolsLinqOrderLine.Data
+				.Where(l => l.OrderId == orderId)
+				.Sum(l => l.Qty * l.Price);
 		}
 
 		static readonly Expression<Func<ToolsLinqOrder,OrderDto>> OrderProjection = o => new OrderDto
@@ -152,10 +154,10 @@ namespace Tests.Tools
 
 		static OrderByColumn[] Order(params (string Name, bool Descending)[] items)
 		{
-			return items.Select(i => new OrderByColumn { Name = i.Name, Descending = i.Descending }).ToArray();
+			return items
+				.Select(i => new OrderByColumn { Name = i.Name, Descending = i.Descending })
+				.ToArray();
 		}
-
-		#region WhereIf
 
 		[Test]
 		public void WhereIf([DataSources] string context, [Values] bool condition)
@@ -165,25 +167,33 @@ namespace Tests.Tools
 
 			var query = tables.Orders.WhereIf(condition, o => o.Id > 7);
 
-			if (condition)
-				query.ToSqlQuery().Sql.ShouldContain("WHERE", Case.Insensitive);
-			else
-				query.ToSqlQuery().Sql.ShouldNotContain("WHERE", Case.Insensitive);
+			var sql = query
+				.ToSqlQuery()
+				.Sql;
 
-			query.Select(o => o.Id).OrderBy(id => id).ToArray().ShouldBe(condition ? [8, 9, 10] : Enumerable.Range(1, 10).ToArray());
+			if (condition)
+				sql.ShouldContain("WHERE", Case.Insensitive);
+			else
+				sql.ShouldNotContain("WHERE", Case.Insensitive);
+
+			query
+				.Select(o => o.Id)
+				.OrderBy(id => id)
+				.ToArray()
+				.ShouldBe(condition ? [8, 9, 10] : Enumerable.Range(1, 10).ToArray());
 		}
 
 		[Test]
 		public void WhereIfFalseLeavesSourceUnchanged()
 		{
-			var source = Array.Empty<int>().AsQueryable();
+			var source = Array
+				.Empty<int>()
+				.AsQueryable();
 
-			source.WhereIf(false, i => i > 0).ShouldBeSameAs(source);
+			source
+				.WhereIf(false, i => i > 0)
+				.ShouldBeSameAs(source);
 		}
-
-		#endregion
-
-		#region SelectColumns
 
 		[Test]
 		public void SelectColumnsClass([DataSources] string context)
@@ -197,7 +207,9 @@ namespace Tests.Tools
 			sql.ShouldNotContain(nameof(ToolsLinqCustomer),  Case.Insensitive);
 			sql.ShouldNotContain(nameof(ToolsLinqOrderLine), Case.Insensitive);
 
-			var rows = query.OrderBy(d => d.Id).ToArray();
+			var rows = query
+				.OrderBy(d => d.Id)
+				.ToArray();
 
 			rows.Length.ShouldBe(10);
 			rows[2].Id.ShouldBe(3);
@@ -235,7 +247,10 @@ namespace Tests.Tools
 
 			var query = SelectOrders(tables.Orders, ["Id", "Total"]);
 
-			query.ToSqlQuery().Sql.ShouldNotContain(nameof(ToolsLinqCustomer), Case.Insensitive);
+			query
+				.ToSqlQuery()
+				.Sql
+				.ShouldNotContain(nameof(ToolsLinqCustomer), Case.Insensitive);
 
 			var row = query.Single(d => d.Id == 5);
 
@@ -294,7 +309,10 @@ namespace Tests.Tools
 				},
 				["Id"]);
 
-			query.ToSqlQuery().Sql.ShouldNotContain(nameof(ToolsLinqCustomer), Case.Insensitive);
+			query
+				.ToSqlQuery()
+				.Sql
+				.ShouldNotContain(nameof(ToolsLinqCustomer), Case.Insensitive);
 
 			AssertQuery(query);
 
@@ -309,6 +327,7 @@ namespace Tests.Tools
 			row.HasCode.ShouldBeFalse();
 		}
 
+		// SQLite only: the selection of columns does not depend on the provider, and the test reads the SQL of a direct connection.
 		[Test]
 		public void SelectColumnsCollectionMember([IncludeDataSources(TestProvName.AllSQLite)] string context, [Values] bool selectLines)
 		{
@@ -319,7 +338,9 @@ namespace Tests.Tools
 				o => new
 				{
 					o.Id,
-					Lines = o.Lines.Select(l => l.Qty).ToList(),
+					Lines = o.Lines
+						.Select(l => l.Qty)
+						.ToList(),
 				},
 				selectLines ? ["Id", "Lines"] : ["Id"]);
 
@@ -336,37 +357,51 @@ namespace Tests.Tools
 			}
 		}
 
+		// SQLite only: query cache behavior does not depend on the provider.
 		[Test, QueryCacheTest]
 		public void SelectColumnsQueryCache([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
 			using var db     = GetDataContext(context);
 			using var tables = new Tables(db);
 
-			var query = SelectOrders(tables.Orders, ["Id", "Code"]).Where(d => d.Id == 1);
+			var query = SelectOrders(tables.Orders, ["Id", "Code"])
+				.Where(d => d.Id == 1);
 
 			query.ToArray();
 
 			var missCount = query.GetCacheMissCount();
 
 			// The same set of names in another order, with a duplicate, has the same query shape.
-			SelectOrders(tables.Orders, ["Code", "Id", "Code"]).Where(d => d.Id == 1).ToArray();
+			SelectOrders(tables.Orders, ["Code", "Id", "Code"])
+				.Where(d => d.Id == 1)
+				.ToArray();
 
-			query.GetCacheMissCount().ShouldBe(missCount);
+			query
+				.GetCacheMissCount()
+				.ShouldBe(missCount);
 
-			SelectOrders(tables.Orders, ["Id", "Total"]).Where(d => d.Id == 1).ToArray();
+			SelectOrders(tables.Orders, ["Id", "Total"])
+				.Where(d => d.Id == 1)
+				.ToArray();
 
-			query.GetCacheMissCount().ShouldBe(missCount + 1);
+			query
+				.GetCacheMissCount()
+				.ShouldBe(missCount + 1);
 		}
 
 		[Test]
 		public void SelectColumnsInvalidColumns()
 		{
-			var orders = Array.Empty<ToolsLinqOrder>().AsQueryable();
+			var orders = Array
+				.Empty<ToolsLinqOrder>()
+				.AsQueryable();
 
 			Assert.That(
 				() => SelectOrders(orders, ["Id", "Password"]),
 				Throws.ArgumentException
-					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("columns")
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("columns")
 					.And.Message.Contains("columns[1] is not a member of the projection")
 					.And.Message.Not.Contains("Password"));
 
@@ -374,50 +409,66 @@ namespace Tests.Tools
 			Assert.That(
 				() => SelectOrders(orders, ["Id", "Info.Name"]),
 				Throws.ArgumentException
-					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("columns")
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("columns")
 					.And.Message.Contains("columns[1] is not a member of the projection"));
 
 			Assert.That(
 				() => SelectOrders(orders, ["Customer.Length"]),
 				Throws.ArgumentException
-					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("columns")
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("columns")
 					.And.Message.Contains("columns[0] is not a member of the projection"));
 
 			Assert.That(
 				() => SelectOrders(orders, ["Id", null!]),
 				Throws.ArgumentException
-					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("columns")
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("columns")
 					.And.Message.Contains("columns[1] is null"));
 
 			Assert.That(
 				() => SelectOrders(orders, Enumerable.Repeat("Id", 257)),
 				Throws.ArgumentException
-					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("columns")
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("columns")
 					.And.Message.Contains("more than 256 names"));
 
 			Assert.That(
 				() => SelectOrders(orders, [new string('a', 257)]),
 				Throws.ArgumentException
-					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("columns")
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("columns")
 					.And.Message.Contains("longer than 256 characters"));
 
 			Assert.That(
 				() => SelectOrders(orders, ["Id", ""]),
 				Throws.ArgumentException
-					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("columns")
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("columns")
 					.And.Message.Contains("columns[1] is not a member of the projection"));
 
 			Assert.That(
 				() => SelectOrders(orders, ["Info."]),
 				Throws.ArgumentException
-					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("columns")
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("columns")
 					.And.Message.Contains("columns[0] is not a member of the projection"));
 
 			// Names are matched case-sensitively.
 			Assert.That(
 				() => SelectOrders(orders, ["id"]),
 				Throws.ArgumentException
-					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("columns")
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("columns")
 					.And.Message.Contains("columns[0] is not a member of the projection"));
 
 			// 256 names are within the limit.
@@ -427,13 +478,17 @@ namespace Tests.Tools
 		[Test]
 		public void SelectColumnsLimitWhileReading()
 		{
-			var orders = Array.Empty<ToolsLinqOrder>().AsQueryable();
+			var orders = Array
+				.Empty<ToolsLinqOrder>()
+				.AsQueryable();
 
 			// The names are read up to the limit only, so an endless sequence fails instead of being materialised.
 			Assert.That(
 				() => SelectOrders(orders, Endless()),
 				Throws.ArgumentException
-					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("columns")
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("columns")
 					.And.Message.Contains("more than 256 names"));
 
 			static IEnumerable<string> Endless()
@@ -446,19 +501,30 @@ namespace Tests.Tools
 		[Test]
 		public void SelectColumnsInvalidProjection()
 		{
-			var orders = Array.Empty<ToolsLinqOrder>().AsQueryable();
+			var orders = Array
+				.Empty<ToolsLinqOrder>()
+				.AsQueryable();
 
 			Assert.That(
 				() => orders.SelectColumns(o => o.Id, ["Id"]),
-				Throws.ArgumentException.With.Property(nameof(ArgumentException.ParamName)).EqualTo("projection"));
+				Throws.ArgumentException
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("projection"));
 
 			Assert.That(
 				() => orders.SelectColumns(o => new PositionalOrderDto(o.Id, o.Code), ["Id"]),
-				Throws.ArgumentException.With.Property(nameof(ArgumentException.ParamName)).EqualTo("projection"));
+				Throws.ArgumentException
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("projection"));
 
 			Assert.That(
 				() => orders.SelectColumns(o => new PositionalOrderDto(o.Id, o.Code) { Code = o.Code }, ["Code"]),
-				Throws.ArgumentException.With.Property(nameof(ArgumentException.ParamName)).EqualTo("projection"));
+				Throws.ArgumentException
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("projection"));
 		}
 
 		[Test]
@@ -468,15 +534,18 @@ namespace Tests.Tools
 			var columns = nullColumns ? null : Array.Empty<string>();
 
 			// Without columns the projection is used as it is, so its form is not checked.
-			orders.SelectColumns(o => o.Id, columns).ToArray().ShouldBe(Enumerable.Range(1, 10).ToArray());
+			orders
+				.SelectColumns(o => o.Id, columns)
+				.ToArray()
+				.ShouldBe(Enumerable.Range(1, 10).ToArray());
 
-			orders.SelectColumns(o => new PositionalOrderDto(o.Id, o.Code), columns).ToArray()[2]
+			var positional = orders
+				.SelectColumns(o => new PositionalOrderDto(o.Id, o.Code), columns)
+				.ToArray();
+
+			positional[2]
 				.ShouldBe(new PositionalOrderDto(3, "N03"));
 		}
-
-		#endregion
-
-		#region OrderByColumns
 
 		[Test]
 		public void OrderByColumnsPaging([DataSources] string context, [Values] bool descending)
@@ -499,8 +568,14 @@ namespace Tests.Tools
 				.Select(o => o.Id)
 				.ToArray();
 
-			rows.Select(r => r.Id).ToArray().ShouldBe(expected);
-			rows.Select(r => r.Total).ToArray().ShouldBe(expected.Select(ExpectedTotal).ToArray());
+			rows
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe(expected);
+			rows
+				.Select(r => r.Total)
+				.ToArray()
+				.ShouldBe(expected.Select(ExpectedTotal).ToArray());
 		}
 
 		[Test]
@@ -519,7 +594,10 @@ namespace Tests.Tools
 				.Select(o => o.Id)
 				.ToArray();
 
-			rows.Select(r => r.Id).ToArray().ShouldBe(expected);
+			rows
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe(expected);
 		}
 
 		[Test]
@@ -533,7 +611,10 @@ namespace Tests.Tools
 				.OrderByColumns(nullOrder ? null : [], d => -d.Id)
 				.ToArray();
 
-			rows.Select(r => r.Id).ToArray().ShouldBe(Enumerable.Range(1, 10).Reverse().ToArray());
+			rows
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe(Enumerable.Range(1, 10).Reverse().ToArray());
 		}
 
 		[Test]
@@ -544,96 +625,132 @@ namespace Tests.Tools
 
 			var query = tables.Orders.SelectColumns(o => new { o.Id, o.Code, Customer = o.Customer!.Name }, ["Id", "Code"]);
 
-			var rows = AssertQuery(query.OrderByColumns(Order(("Code", true)), d => d.Id).Skip(2).Take(4));
+			var paged = query
+				.OrderByColumns(Order(("Code", true)), d => d.Id)
+				.Skip(2)
+				.Take(4);
 
-			rows.Select(r => r.Id).ToArray().ShouldBe([8, 7, 6, 5]);
+			var rows = AssertQuery(paged);
+
+			rows
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([8, 7, 6, 5]);
 
 			// An anonymous member that was not selected is not a selected column.
 			Assert.That(
 				() => query.OrderByColumns(Order(("Customer", false)), d => d.Id),
 				Throws.ArgumentException
-					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("order")
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("order")
 					.And.Message.Contains("order[0] is not a selected column"));
 		}
 
 		[Test]
 		public void OrderByColumnsInvalidOrder()
 		{
-			var orders = Array.Empty<ToolsLinqOrder>().AsQueryable();
+			var orders = Array
+				.Empty<ToolsLinqOrder>()
+				.AsQueryable();
 			var query  = SelectOrders(orders, ["Id", "Code", "Info"]);
 
 			Assert.That(
 				() => query.OrderByColumns(Order(("Id", false), ("Total", true)), d => d.Id),
 				Throws.ArgumentException
-					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("order")
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("order")
 					.And.Message.Contains("order[1] is not a selected column")
 					.And.Message.Not.Contains("Total"));
 
 			Assert.That(
 				() => query.OrderByColumns(Order(("Password", false)), d => d.Id),
 				Throws.ArgumentException
-					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("order")
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("order")
 					.And.Message.Contains("order[0] is not a selected column"));
 
 			Assert.That(
 				() => query.OrderByColumns(Order(("Info", false)), d => d.Id),
 				Throws.ArgumentException
-					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("order")
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("order")
 					.And.Message.Contains("order[0] is not a scalar column"));
 
 			Assert.That(
 				() => query.OrderByColumns(Order(("Code.Length", false)), d => d.Id),
 				Throws.ArgumentException
-					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("order")
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("order")
 					.And.Message.Contains("order[0] is not a selected column"));
 
 			Assert.That(
 				() => query.OrderByColumns([null!], d => d.Id),
 				Throws.ArgumentException
-					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("order")
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("order")
 					.And.Message.Contains("order[0] is null"));
 
 			Assert.That(
 				() => query.OrderByColumns([new OrderByColumn()], d => d.Id),
 				Throws.ArgumentException
-					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("order")
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("order")
 					.And.Message.Contains("order[0] is null"));
 
 			Assert.That(
 				() => query.OrderByColumns(Enumerable.Repeat(new OrderByColumn { Name = "Id" }, 9), d => d.Id),
 				Throws.ArgumentException
-					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("order")
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("order")
 					.And.Message.Contains("more than 8 items"));
 
 			Assert.That(
 				() => query.OrderByColumns(Order(("id", false)), d => d.Id),
 				Throws.ArgumentException
-					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("order")
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("order")
 					.And.Message.Contains("order[0] is not a selected column"));
 
 			Assert.That(
 				() => query.OrderByColumns(Order(("", false)), d => d.Id),
 				Throws.ArgumentException
-					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("order")
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("order")
 					.And.Message.Contains("order[0] is not a selected column"));
 
 			Assert.That(
 				() => query.OrderByColumns(Order(("Id.", false)), d => d.Id),
 				Throws.ArgumentException
-					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("order")
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("order")
 					.And.Message.Contains("order[0] is not a selected column"));
 
 			Assert.That(
 				() => query.OrderByColumns(Order((new string('a', 257), false)), d => d.Id),
 				Throws.ArgumentException
-					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("order")
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("order")
 					.And.Message.Contains("longer than 256 characters"));
 
 			// A name with a dot is not a path into a selected member.
 			Assert.That(
 				() => query.OrderByColumns(Order(("Info.Secret", false)), d => d.Id),
 				Throws.ArgumentException
-					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("order")
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("order")
 					.And.Message.Contains("order[0] is not a selected column"));
 
 			query.OrderByColumns(Enumerable.Repeat(new OrderByColumn { Name = "Id" }, 8), d => d.Id);
@@ -653,16 +770,24 @@ namespace Tests.Tools
 				.Take(4)
 				.ToArray();
 
-			rows.Select(r => r.Id).ToArray().ShouldBe([8, 7, 6, 5]);
+			rows
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([8, 7, 6, 5]);
 			rows.ShouldAllBe(r => r.Name == null);
-			rows.Select(r => ((DerivedOrderDto)r).Code).ToArray().ShouldBe(["N08", "N07", "N06", "N05"]);
+			rows
+				.Cast<DerivedOrderDto>()
+				.Select(r => r.Code)
+				.ToArray()
+				.ShouldBe(["N08", "N07", "N06", "N05"]);
 		}
 
 		[Test]
 		public void OrderByColumnsPagingSql([Values(ProviderName.SqlServer2005, ProviderName.SqlServer2008, ProviderName.Oracle11Managed)] string provider)
 		{
 			// Dialects that page with ROW_NUMBER or ROWNUM; the SQL is built without a connection.
-			using var db = new DataConnection(new DataOptions().UseConnectionString(provider, provider == ProviderName.Oracle11Managed ? "Data Source=none" : "Server=none"));
+			using var db = new DataConnection(new DataOptions()
+				.UseConnectionString(provider, provider == ProviderName.Oracle11Managed ? "Data Source=none" : "Server=none"));
 
 			var sql = SelectOrders(db.GetTable<ToolsLinqOrder>(), ["Id", "Total"])
 				.OrderByColumns(Order(("Total", true)), d => d.Id)
@@ -679,6 +804,7 @@ namespace Tests.Tools
 			outerOrder.ShouldContain("Id",    Case.Insensitive);
 		}
 
+		// SQLite only: query cache behavior does not depend on the provider.
 		[Test, QueryCacheTest]
 		public void OrderByColumnsQueryCache([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
@@ -699,46 +825,70 @@ namespace Tests.Tools
 
 			var missCount = query.GetCacheMissCount();
 
-			Query("Code", false).ToArray();
+			Query("Code", false)
+				.ToArray();
 
-			query.GetCacheMissCount().ShouldBe(missCount);
+			query
+				.GetCacheMissCount()
+				.ShouldBe(missCount);
 
 			// Another column or another direction is another query.
-			Query("Total", false).ToArray();
+			Query("Total", false)
+				.ToArray();
 
-			query.GetCacheMissCount().ShouldBe(missCount + 1);
+			query
+				.GetCacheMissCount()
+				.ShouldBe(missCount + 1);
 
-			Query("Code", true).ToArray();
+			Query("Code", true)
+				.ToArray();
 
-			query.GetCacheMissCount().ShouldBe(missCount + 2);
+			query
+				.GetCacheMissCount()
+				.ShouldBe(missCount + 2);
 
-			Query("Total", false).ToArray();
-			Query("Code", true).ToArray();
+			Query("Total", false)
+				.ToArray();
+			Query("Code", true)
+				.ToArray();
 
-			query.GetCacheMissCount().ShouldBe(missCount + 2);
+			query
+				.GetCacheMissCount()
+				.ShouldBe(missCount + 2);
 		}
 
 		[Test]
 		public void OrderByColumnsNotAfterSelect()
 		{
-			var orders = Array.Empty<ToolsLinqOrder>().AsQueryable();
+			var orders = Array
+				.Empty<ToolsLinqOrder>()
+				.AsQueryable();
 
 			Assert.That(
 				() => orders.OrderByColumns(Order(("Id", false)), o => o.Id),
-				Throws.ArgumentException.With.Property(nameof(ArgumentException.ParamName)).EqualTo("source"));
+				Throws.ArgumentException
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("source"));
 
 			Assert.That(
-				() => SelectOrders(orders, ["Id"]).Where(d => d.Id > 0).OrderByColumns(null, d => d.Id),
-				Throws.ArgumentException.With.Property(nameof(ArgumentException.ParamName)).EqualTo("source"));
+				() => SelectOrders(orders, ["Id"])
+					.Where(d => d.Id > 0)
+					.OrderByColumns(null, d => d.Id),
+				Throws.ArgumentException
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("source"));
 
 			Assert.That(
-				() => orders.Select(o => o.Id).OrderByColumns(null, id => id),
-				Throws.ArgumentException.With.Property(nameof(ArgumentException.ParamName)).EqualTo("source"));
+				() => orders
+					.Select(o => o.Id)
+					.OrderByColumns(null, id => id),
+				Throws.ArgumentException
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("source"));
 		}
-
-		#endregion
-
-		#region Name comparer
 
 		/// <summary>
 		/// Matches snake_case names with PascalCase member names: ignores case and underscores.
@@ -773,7 +923,9 @@ namespace Tests.Tools
 			sql.ShouldNotContain(nameof(ToolsLinqOrderLine), Case.Insensitive);
 			sql.ShouldNotContain(nameof(ToolsLinqCustomer.Secret), Case.Insensitive);
 
-			var rows = query.OrderBy(d => d.Id).ToArray();
+			var rows = query
+				.OrderBy(d => d.Id)
+				.ToArray();
 
 			rows.Length.ShouldBe(10);
 			rows[2].Id.ShouldBe(3);
@@ -783,26 +935,40 @@ namespace Tests.Tools
 			rows[2].Info.ShouldBeNull();
 		}
 
+		// SQLite only: name comparison is independent of the provider.
 		[Test]
 		public void SelectColumnsOrdinalComparerSameAsDefault([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
 			using var db     = GetDataContext(context);
 			using var tables = new Tables(db);
 
-			var expected = SelectOrders(tables.Orders, ["Code", "Id"]).ToSqlQuery().Sql;
+			var expected = SelectOrders(tables.Orders, ["Code", "Id"])
+				.ToSqlQuery()
+				.Sql;
 
-			SelectOrders(tables.Orders, ["Code", "Id"], StringComparer.Ordinal).ToSqlQuery().Sql.ShouldBe(expected);
+			SelectOrders(tables.Orders, ["Code", "Id"], StringComparer.Ordinal)
+				.ToSqlQuery()
+				.Sql
+				.ShouldBe(expected);
 
 			// Ignore-case names resolve to the same members and give the same SQL.
-			SelectOrders(tables.Orders, ["code", "ID"], StringComparer.OrdinalIgnoreCase).ToSqlQuery().Sql.ShouldBe(expected);
+			SelectOrders(tables.Orders, ["code", "ID"], StringComparer.OrdinalIgnoreCase)
+				.ToSqlQuery()
+				.Sql
+				.ShouldBe(expected);
 
 			// Any equality comparer, not only a StringComparer.
-			SelectOrders(tables.Orders, ["co_de", "i_d"], new SnakeCaseComparer()).ToSqlQuery().Sql.ShouldBe(expected);
+			SelectOrders(tables.Orders, ["co_de", "i_d"], new SnakeCaseComparer())
+				.ToSqlQuery()
+				.Sql
+				.ShouldBe(expected);
 
 			Assert.That(
 				() => SelectOrders(tables.Orders, ["code"], StringComparer.Ordinal),
 				Throws.ArgumentException
-					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("columns")
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("columns")
 					.And.Message.Contains("columns[0] is not a member of the projection"));
 		}
 
@@ -816,34 +982,48 @@ namespace Tests.Tools
 			Assert.That(
 				() => orders.SelectColumns(o => new { o.Id, o.Code }, ["id"], turkish),
 				Throws.ArgumentException
-					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("columns")
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("columns")
 					.And.Message.Contains("columns[0] is not a member of the projection"));
 
-			var rows = orders.SelectColumns(o => new { o.Id, o.Code }, ["ıd"], turkish).ToArray();
+			var rows = orders
+				.SelectColumns(o => new { o.Id, o.Code }, ["ıd"], turkish)
+				.ToArray();
 
 			rows[2].Id.ShouldBe(3);
 			rows[2].Code.ShouldBeNull();
 
 			// The same name under an invariant comparison does match.
-			orders.SelectColumns(o => new { o.Id, o.Code }, ["id"], StringComparer.OrdinalIgnoreCase).ToArray()[2].Id.ShouldBe(3);
+			orders
+				.SelectColumns(o => new { o.Id, o.Code }, ["id"], StringComparer.OrdinalIgnoreCase)
+				.ToArray()[2]
+				.Id
+				.ShouldBe(3);
 		}
 
 		[Test]
 		public void SelectColumnsAmbiguousName()
 		{
-			var orders = Array.Empty<ToolsLinqOrder>().AsQueryable();
+			var orders = Array
+				.Empty<ToolsLinqOrder>()
+				.AsQueryable();
 
 			Assert.That(
 				() => orders.SelectColumns(o => new { o.Id, Code = o.Code, code = o.Code + "x" }, ["Id", "CODE"], StringComparer.OrdinalIgnoreCase),
 				Throws.ArgumentException
-					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("columns")
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("columns")
 					.And.Message.Contains("columns[1] matches several members: Code, code"));
 
 			// A name that is exact under the comparer still needs a single match.
 			Assert.That(
 				() => orders.SelectColumns(o => new { o.Id, Code = o.Code, code = o.Code + "x" }, ["Code"], StringComparer.OrdinalIgnoreCase),
 				Throws.ArgumentException
-					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("columns")
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("columns")
 					.And.Message.Contains("columns[0] matches several members"));
 
 			// Under the ordinal comparer the names are distinct.
@@ -853,12 +1033,17 @@ namespace Tests.Tools
 			Assert.That(
 				() => SelectOrders(orders, ["Password"], StringComparer.OrdinalIgnoreCase),
 				Throws.ArgumentException
-					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("columns")
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("columns")
 					.And.Message.Contains("columns[0] is not a member of the projection"));
 
 			Assert.That(
 				() => orders.SelectColumns(o => new { o.Id }, ["Id"], null!),
-				Throws.ArgumentNullException.With.Property(nameof(ArgumentException.ParamName)).EqualTo("comparer"));
+				Throws.ArgumentNullException
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("comparer"));
 		}
 
 		[Test]
@@ -884,8 +1069,14 @@ namespace Tests.Tools
 				.Select(o => o.Id)
 				.ToArray();
 
-			rows.Select(r => r.Id).ToArray().ShouldBe(expected);
-			rows.Select(r => r.Total).ToArray().ShouldBe(expected.Select(ExpectedTotal).ToArray());
+			rows
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe(expected);
+			rows
+				.Select(r => r.Total)
+				.ToArray()
+				.ShouldBe(expected.Select(ExpectedTotal).ToArray());
 
 			var byName = SelectOrders(tables.Orders, ["ID", "Customer"], comparer)
 				.OrderByColumns(Order(("CUSTOMER", true), ("iD", true)), d => d.Id, comparer)
@@ -897,19 +1088,27 @@ namespace Tests.Tools
 				.Select(o => o.Id)
 				.ToArray();
 
-			byName.Select(r => r.Id).ToArray().ShouldBe(expectedByName);
+			byName
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe(expectedByName);
 		}
 
 		[Test]
 		public void OrderByColumnsComparerUsesSelectedMembers()
 		{
-			var orders = Array.Empty<ToolsLinqOrder>().AsQueryable();
+			var orders = Array
+				.Empty<ToolsLinqOrder>()
+				.AsQueryable();
 
 			// The ordinal overload does not match another case.
 			Assert.That(
-				() => SelectOrders(orders, ["Id", "Total"]).OrderByColumns(Order(("total", false)), d => d.Id),
+				() => SelectOrders(orders, ["Id", "Total"])
+					.OrderByColumns(Order(("total", false)), d => d.Id),
 				Throws.ArgumentException
-					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("order")
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("order")
 					.And.Message.Contains("order[0] is not a selected column"));
 
 			// A column that is not selected stays unsortable under any comparer.
@@ -917,7 +1116,9 @@ namespace Tests.Tools
 				() => SelectOrders(orders, ["Id", "Total"], StringComparer.OrdinalIgnoreCase)
 					.OrderByColumns(Order(("code", false)), d => d.Id, StringComparer.OrdinalIgnoreCase),
 				Throws.ArgumentException
-					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("order")
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("order")
 					.And.Message.Contains("order[0] is not a selected column"));
 
 			// Both members selected: the name is ambiguous.
@@ -926,7 +1127,9 @@ namespace Tests.Tools
 			Assert.That(
 				() => both.OrderByColumns(Order(("Id", false), ("CODE", false)), d => d.Id, StringComparer.OrdinalIgnoreCase),
 				Throws.ArgumentException
-					.With.Property(nameof(ArgumentException.ParamName)).EqualTo("order")
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("order")
 					.And.Message.Contains("order[1] matches several members: Code, code"));
 
 			// Only one of them selected: the selected set is what the name is matched against, so it is not ambiguous.
@@ -936,7 +1139,10 @@ namespace Tests.Tools
 
 			Assert.That(
 				() => one.OrderByColumns(Order(("Id", false)), d => d.Id, null!),
-				Throws.ArgumentNullException.With.Property(nameof(ArgumentException.ParamName)).EqualTo("comparer"));
+				Throws.ArgumentNullException
+					.With
+					.Property(nameof(ArgumentException.ParamName))
+					.EqualTo("comparer"));
 		}
 
 		[Test]
@@ -954,11 +1160,18 @@ namespace Tests.Tools
 			var key     = (LambdaExpression)((UnaryExpression)orderBy.Arguments[1]).Operand;
 
 			orderBy.Method.Name.ShouldBe(nameof(Queryable.OrderByDescending));
-			((MemberExpression)key.Body).Member.Name.ShouldBe(nameof(OrderDto.Code));
+			((MemberExpression)key.Body)
+				.Member
+				.Name
+				.ShouldBe(nameof(OrderDto.Code));
 
-			query.Select(d => d.Id).ToArray().ShouldBe(Enumerable.Range(1, 10).Reverse().ToArray());
+			query
+				.Select(d => d.Id)
+				.ToArray()
+				.ShouldBe(Enumerable.Range(1, 10).Reverse().ToArray());
 		}
 
+		// SQLite only: query cache behavior does not depend on the provider.
 		[Test, QueryCacheTest]
 		public void ComparerQueryCache([IncludeDataSources(TestProvName.AllSQLite)] string context)
 		{
@@ -982,9 +1195,9 @@ namespace Tests.Tools
 				.Take(3)
 				.ToArray();
 
-			query.GetCacheMissCount().ShouldBe(missCount);
+			query
+				.GetCacheMissCount()
+				.ShouldBe(missCount);
 		}
-
-		#endregion
 	}
 }
