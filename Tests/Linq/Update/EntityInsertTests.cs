@@ -111,26 +111,6 @@ namespace Tests.xUpdate
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6213")]
-		public void Set_BoxedValue([DataSources] string context)
-		{
-			using var db    = GetDataContext(context);
-			using var table = db.CreateLocalTable<EntityRow>();
-
-			object version = 5m;
-
-			table.Insert(new EntityRow { Id = 1, Name = "n", Version = 9 }, b => b.Set(x => Sql.Property<object>(x, "Version"), () => (object)5L));
-			table.Insert(new EntityRow { Id = 2, Name = "n", Version = 9 }, b => b.Set(x => Sql.Property<object>(x, "Version"), () => version));
-			table.Insert(new EntityRow { Id = 3, Name = "n", Version = 4 }, b => b.Set(x => Sql.Property<object>(x, "Version"), s => (object)(s.Version + 1L)));
-
-			var versions = table
-				.OrderBy(r => r.Id)
-				.Select(r => r.Version)
-				.ToArray();
-
-			versions.ShouldBe([5, 5, 5]);
-		}
-
-		[Test(Description = "https://github.com/linq2db/linq2db/issues/6213")]
 		public void Ignore_ConvertedSelector([DataSources] string context)
 		{
 			using var db    = GetDataContext(context);

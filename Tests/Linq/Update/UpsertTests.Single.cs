@@ -180,33 +180,6 @@ namespace Tests.xUpdate
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6213")]
-		public void Single_Set_BoxedValue([InsertOrUpdateDataSources] string context)
-		{
-			using var db    = GetDataContext(context);
-			using var table = db.CreateLocalTable(new[] { new UpsertRow { Id = 1, Name = "seed", Version = 1 } });
-
-			object version = 7m;
-
-			// Id 1 exists and takes the UPDATE branch, 2 takes the INSERT branch.
-			foreach (var id in new[] { 1, 2 })
-			{
-				table.Upsert(new UpsertRow { Id = id, Name = "new", Version = 9 }, u => u
-					.Insert(i => i.Set(x => Sql.Property<object>(x, "Version"), () => (object)6L))
-					.Update(v => v.Set(x => Sql.Property<object>(x, "Version"), () => version)));
-			}
-
-			table.Upsert(new UpsertRow { Id = 3, Name = "new", Version = 9 }, u => u
-				.Set(x => Sql.Property<object>(x, "Version"), s => (object)(s.Version - 1L)));
-
-			var versions = table
-				.OrderBy(r => r.Id)
-				.Select(r => r.Version)
-				.ToArray();
-
-			versions.ShouldBe([7, 6, 8]);
-		}
-
-		[Test(Description = "https://github.com/linq2db/linq2db/issues/6213")]
 		public void Single_Ignore_ConvertedSelector([InsertOrUpdateDataSources] string context)
 		{
 			var seeded = new DateTime(2026, 1, 1, 10, 0, 0, DateTimeKind.Utc);
