@@ -3939,8 +3939,12 @@ namespace Tests.Linq
 
 			// The association is optional, so its join also checks that the child has a key, which it always has.
 			AreEqual(
-				KeyedChild.Data.Select(c => new { c.Guid, N = Describe(c.Parent?.Guid ?? default) }).Distinct(),
-				children.Select(c => new { c.Guid, N = Describe(c.Parent!.Guid) }).Distinct());
+				KeyedChild.Data
+					.Select(c => new { c.Guid, N = Describe(c.Parent?.Guid ?? default) })
+					.Distinct(),
+				children
+					.Select(c => new { c.Guid, N = Describe(c.Parent!.Guid) })
+					.Distinct());
 
 			children
 				.Select(c => new { c.Guid, N = Describe(c.Parent!.Guid) })
