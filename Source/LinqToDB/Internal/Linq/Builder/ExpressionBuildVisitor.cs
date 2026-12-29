@@ -4070,6 +4070,18 @@ namespace LinqToDB.Internal.Linq.Builder
 			return true;
 		}
 
+		/// <summary>
+		/// Unwraps an operand of <paramref name="node"/>. An operator that a type other than a number declares itself (a date
+		/// and a duration, a duration and a factor, a type of the model) need not be the operator SQL has. There a parameter of
+		/// a compiled query is left untranslated, so that the operator runs on the client.
+		/// </summary>
+		static Expression UnwrapOperand(BinaryExpression node, Expression operand)
+		{
+			return node.Method is { IsSpecialName: true, DeclaringType.IsNumberType: false }
+				? operand.Unwrap()
+				: operand.UnwrapValue();
+		}
+
 		bool HandleBinaryMath(BinaryExpression node, out Expression translated)
 		{
 			translated = node;
@@ -4097,17 +4109,12 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			if (shouldCheckColumn)
 			{
-				right = right.UnwrapValue();
+				right = UnwrapOperand(node, right);
 			}
 			else
 			{
-				left = left.UnwrapValue();
-
-				// A date is not shifted by a duration in SQL yet: translated, the duration of a compiled query would be added
-				// with a plain operator. Left as it is, it is added on the client.
-				right = right.Type.UnwrapNullableType() == typeof(TimeSpan) && left.Type.UnwrapNullableType() is { } leftType && (leftType == typeof(DateTime) || leftType == typeof(DateTimeOffset))
-					? right.Unwrap()
-					: right.UnwrapValue();
+				left  = UnwrapOperand(node, left);
+				right = UnwrapOperand(node, right);
 			}
 
 			SuggestedDescriptor columnDescriptor = default;
