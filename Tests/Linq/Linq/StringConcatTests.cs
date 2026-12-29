@@ -14,6 +14,8 @@ using NUnit.Framework;
 
 using Shouldly;
 
+using Tests.Model;
+
 namespace Tests.Linq
 {
 	[TestFixture]
@@ -192,6 +194,43 @@ namespace Tests.Linq
 				select  string.Concat(e.Str1, "/", e.StrReq);
 
 			AssertQuery(query);
+		}
+
+		// PostgreSQL types Coalesce('', '') from the first operand. When Distinct() keeps a
+		// computed integer concat operand uncast, ConvertConcat wraps it as Coalesce(int, '')
+		// and PostgreSQL tries to read '' as integer (22P02). The same wrap of a nullable
+		// column already casts to text first; the computed CASE / arithmetic shapes did not.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6905")]
+		public void Concat_NullableComputedInt_Distinct([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var computedCase =
+				from p in db.Parent
+				from c in db.Child.Where(ch => ch.ParentID == p.ParentID).DefaultIfEmpty()
+				select new { S = "c" + (c == null ? -1 : c.ChildID / 10) };
+
+			AssertQuery(
+				computedCase
+					.Distinct());
+
+			var computedArithmetic =
+				from p in db.Parent
+				from c in db.Child.Where(ch => ch.ParentID == p.ParentID).DefaultIfEmpty()
+				select new { S = "c" + (c == null ? (int?)null : c.ChildID / 10) };
+
+			AssertQuery(
+				computedArithmetic
+					.Distinct());
+
+			var nullableColumn =
+				from p in db.Parent
+				from c in db.Child.Where(ch => ch.ParentID == p.ParentID).DefaultIfEmpty()
+				select new { S = "c" + (int?)c.ChildID };
+
+			AssertQuery(
+				nullableColumn
+					.Distinct());
 		}
 
 		[Test]

@@ -2404,8 +2404,16 @@ namespace LinqToDB.Internal.SqlProvider
 				// `||` / `CONCAT(...)` providers override `ConcatRequiresExplicitStringCast` to
 				// false and let SQL auto-coerce. The cast result has SystemType == string, so
 				// re-entry from `Visit` is naturally idempotent here.
+				//
+				// Also cast before the null-as-empty Coalesce wrap below. That wrap builds
+				// Coalesce(item, '') with '' typed as the operand, so an uncast nullable
+				// integer makes PostgreSQL parse '' as integer (issue 6905). `||` can coerce
+				// a bare integer, but Coalesce requires both arguments to share a type.
 				var systemType = item.SystemType;
-				if (systemType != typeof(string) && ConcatRequiresExplicitStringCast)
+				var wrapNullAsEmpty = !element.PreserveNull
+					&& item.CanBeNullable(NullabilityContext)
+					&& !IsConcatCoalesceWrap(item);
+				if (systemType != typeof(string) && (ConcatRequiresExplicitStringCast || wrapNullAsEmpty))
 				{
 					var len = systemType == null || systemType == typeof(object)
 						? 100
@@ -2422,9 +2430,7 @@ namespace LinqToDB.Internal.SqlProvider
 				// The remaining idempotence check (`IsConcatCoalesceWrap`) handles nullable
 				// operands whose Coalesce wrap survived the optimizer pass (the base
 				// `VisitSqlCoalesceExpression` lowers it to `SqlFunction("Coalesce", _, '')`).
-				if (!element.PreserveNull
-					&& item.CanBeNullable(NullabilityContext)
-					&& !IsConcatCoalesceWrap(item))
+				if (wrapNullAsEmpty)
 				{
 					var itemType = QueryHelper.GetDbDataType(item, MappingSchema);
 					item = new SqlCoalesceExpression(item, new SqlValue(itemType, string.Empty));
