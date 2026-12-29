@@ -114,32 +114,21 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 			var stringType   = Factory.GetDbDataType(typeof(string));
 			var intervalType = Factory.GetDbDataType(typeof(TimeSpan));
 
-			var temporal     = element.Temporal;
-			var temporalType = Factory.GetDbDataType(temporal);
-
-			// Asked of the shift, which has the type a converter stores. A value stored with a time zone is added to
-			// as it is: a cast to a timestamp would drop the zone, and the sum would be compared and assigned in the
-			// session's.
-			if (element.Type.SystemType.ToUnderlying() == typeof(DateTime) && temporalType.DataType != DataType.DateTimeOffset)
-			{
-				temporalType = new DbDataType(element.Type.SystemType, DataType.DateTime2, null, null, 7, null);
-				temporal     = Factory.Cast(temporal, temporalType, true);
-			}
-
-			// A duration the client holds is bound or written as an interval, and is added as it stands.
-			if (QueryHelper.UnwrapNullablity(element.Interval) is not SqlIntervalDifferenceExpression and { SystemType: { } amountType } && amountType.ToUnderlying() == typeof(TimeSpan))
-			{
-				return element.IsSubtract
-					? Factory.Sub(temporalType, temporal, element.Interval)
-					: Factory.Add(temporalType, temporal, element.Interval);
-			}
-
 			var ticks    = element.IsSubtract ? Factory.Multiply(longType, element.Interval, -1L) : element.Interval;
 			var days     = TruncateDivide(ticks, TimeSpan.TicksPerDay);
-			var seconds  = Factory.Div(decimalType, TruncateRemainder(ticks, TimeSpan.TicksPerDay), Factory.Value(decimalType, (decimal)TimeSpan.TicksPerSecond));
+			var seconds  = Factory.Div(decimalType, TruncateRemainder(ticks, TimeSpan.TicksPerDay), Factory.Value(longType, TimeSpan.TicksPerSecond));
 			var interval = Factory.Add(intervalType,
 				Factory.Function(intervalType, "NumToDSInterval", days,    Factory.Value(stringType, "DAY")),
 				Factory.Function(intervalType, "NumToDSInterval", seconds, Factory.Value(stringType, "SECOND")));
+
+			var temporal     = element.Temporal;
+			var temporalType = Factory.GetDbDataType(temporal);
+
+			if (temporalType.SystemType.ToUnderlying() == typeof(DateTime))
+			{
+				temporalType = new DbDataType(temporalType.SystemType, DataType.DateTime2, null, null, 7, null);
+				temporal     = Factory.Cast(temporal, temporalType, true);
+			}
 
 			return Factory.Add(temporalType, temporal, interval);
 		}

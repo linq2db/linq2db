@@ -23,7 +23,7 @@ namespace LinqToDB.Internal.DataProvider.MySql
 		{
 			var longType = Factory.GetDbDataType(typeof(long));
 
-			return Factory.Expression(longType, Precedence.Multiplicative, "{0} DIV {1}", SqlFlags.IsPure, ParametersNullabilityType.IfAnyParameterNullable, value, Factory.Value(longType, divisor));
+			return Factory.Expression(longType, Precedence.Multiplicative, "{0} DIV {1}", value, Factory.Value(longType, divisor));
 		}
 
 		/// <inheritdoc />
@@ -65,12 +65,10 @@ namespace LinqToDB.Internal.DataProvider.MySql
 			// reach INTERVAL as a fraction rather than truncating toward zero the way the rest of the lowering does.
 			var microseconds = TruncateDivide(element.Interval, TimeSpan.TicksPerMillisecond / 1000);
 
-			// The interval is no value on its own - INTERVAL … IS NULL does not parse - so it is marked as computed
-			// from the count alone, and a test for NULL is made of the count.
 			return Factory.Function(Factory.GetDbDataType(element.Temporal),
 				element.IsSubtract ? "Date_Sub" : "Date_Add",
 				element.Temporal,
-				Factory.Expression(longType.WithDataType(DataType.Interval), Precedence.Primary, "Interval {0} Microsecond", SqlFlags.IsPure, ParametersNullabilityType.IfAnyParameterNullable, microseconds));
+				Factory.Expression(longType.WithDataType(DataType.Interval), "Interval {0} Microsecond", microseconds));
 		}
 
 		protected override ISqlExpression ConvertConversion(SqlCastExpression cast)

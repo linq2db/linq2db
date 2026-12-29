@@ -246,18 +246,9 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 		/// </remarks>
 		protected override ISqlExpression? LowerTemporalArithmetic(SqlTemporalArithmeticExpression element)
 		{
-			// Widened as the type of the shift, which is what a converter stores.
-			var widened = Widened(
-				element.Temporal,
-				_sqlServerVersion >= SqlServerVersion.v2008 ? DataType.DateTime2 : DataType.DateTime,
-				element.Type.SystemType);
-
-			// DATEADD returns the type it is given, so a datetimeoffset declared with fewer digits would drop the rest
-			// of the shift. Cast to the same type with all of them, it keeps its offset.
-			var temporalType = QueryHelper.GetDbDataType(element.Temporal, MappingSchema);
-
-			if (temporalType.DataType == DataType.DateTimeOffset && (temporalType.Precision is < 7 || !string.IsNullOrEmpty(temporalType.DbType)))
-				widened = Factory.Cast(element.Temporal, new DbDataType(temporalType.SystemType, DataType.DateTimeOffset), true);
+			var widened = _sqlServerVersion >= SqlServerVersion.v2008
+				? AsDateTime2(element.Temporal)
+				: Widened(element.Temporal, DataType.DateTime);
 
 			return base.LowerTemporalArithmetic(
 				new SqlTemporalArithmeticExpression(widened, element.Interval, element.IsSubtract, element.Type));
@@ -281,20 +272,12 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 		/// stores, and the optimizer would drop a cast it believes is a no-op. A <c>datetimeoffset</c> is not cast,
 		/// because <c>DATEADD</c> is exact on it and a cast would lose the offset.
 		/// </remarks>
-		ISqlExpression Widened(ISqlExpression value, DataType target, Type? valueType = null)
+		ISqlExpression Widened(ISqlExpression value, DataType target)
 		{
 			var type = QueryHelper.GetDbDataType(value, MappingSchema);
 
-			if (valueType != null)
-				type = type.WithSystemType(valueType);
-
 			if (type.DataType == DataType.DateTimeOffset || type.SystemType.ToUnderlying() != typeof(DateTime))
 				return value;
-
-			// From 2016 a datetime is widened with the thirds of a millisecond it counts in, where the client reads
-			// it rounded to the millisecond. Rounded the same way first, the shift starts from the value the client has.
-			if (target == DataType.DateTime2 && type.DataType == DataType.DateTime && _sqlServerVersion >= SqlServerVersion.v2016)
-				value = Factory.Cast(value, new DbDataType(type.SystemType, DataType.DateTime2, null, null, 3, null), true);
 
 			return Factory.Cast(value, new DbDataType(type.SystemType, target), true);
 		}

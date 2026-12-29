@@ -620,52 +620,11 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			// Parameters are taken here, unlike most translations: shifting a fixed date by a computed interval is
 			// the ordinary case, and skipping it would hand the expression back to the generic binary handling -
 			// which is what produced a raw plus between a date and a tick count.
-			//
-			// Over a nullable duration the date is lifted, which is no conversion in SQL: the date is translated without
-			// it, so that the lifted sum is taken here as the plain one is, before its operands are translated apart.
-			var date = binaryExpression.Left is UnaryExpression { NodeType: ExpressionType.Convert } lift && lift.Type.ToUnderlying() == lift.Operand.Type
-				? lift.Operand
-				: binaryExpression.Left;
-
-			var temporal = TranslateNoRequiredExpression(translationContext, date, translationFlags, skipIfParameter: false);
+			var temporal = TranslateNoRequiredExpression(translationContext, binaryExpression.Left, translationFlags, skipIfParameter: false);
 			if (temporal == null)
 				return null;
 
-			// A converter that stores text, a number or a DateOnly leaves the server nothing to add to. A projection reads the
-			// column through the converter and adds on the client. One that stores a date or a date with an offset is
-			// shifted as the type it stores, and the sum is read and compared through the converter.
-			var storedType      = QueryHelper.GetColumnDescriptor(temporal.Sql)?.ValueConverter?.ToProviderExpression.Body.Type.ToUnderlying();
-			var isStoredAsOther = storedType != null && storedType != typeof(DateTime) && storedType != typeof(DateTimeOffset);
-			var shiftedType     = storedType == null || isStoredAsOther || storedType == binaryExpression.Type.ToUnderlying()
-				? binaryExpression.Type
-				: binaryExpression.Type.IsNullableType ? storedType.MakeNullable() : storedType;
-
-			// Where the server does not add, Sql.ToSql has no sum to write the duration into. The client holds it, and
-			// sent on its own it would come back as the provider returns a time, which need not be what was sent.
-			if ((isStoredAsOther || !CanShiftByInterval(translationContext, shiftedType))
-				&& !translationContext.CanBeEvaluatedOnClient(binaryExpression.Left)
-				&& WithClientDuration(translationContext, binaryExpression) is { } withClientDuration)
-			{
-				return withClientDuration;
-			}
-
-			if (isStoredAsOther)
-			{
-				return translationFlags.HasFlag(TranslationFlags.Sql)
-					? translationContext.CreateErrorExpression(binaryExpression, ErrorHelper.Error_Interval_ShiftConverted)
-					: null;
-			}
-
-			// A date stored by a converter as another type of date, which the provider does not shift, is left to the
-			// client the same way.
-			if (shiftedType != binaryExpression.Type && !CanShiftByInterval(translationContext, shiftedType))
-			{
-				return translationFlags.HasFlag(TranslationFlags.Sql)
-					? translationContext.CreateErrorExpression(binaryExpression, ErrorHelper.Error_Interval_Shift)
-					: null;
-			}
-
-			if (TranslateClientDifferenceShift(translationContext, binaryExpression, temporal, shiftedType, translationFlags, out var clientShift))
+			if (TranslateClientDifferenceShift(translationContext, binaryExpression, temporal, translationFlags, out var clientShift))
 				return clientShift;
 
 			// Without dropping the ambient descriptor the interval is built against the column the whole shift is
@@ -682,27 +641,12 @@ namespace LinqToDB.Internal.DataProvider.Translation
 				return null;
 
 			// Only a declared duration - or a computed difference, which is one by construction - becomes a shift
-			// node, because only then is the amount a number whose unit is known. A TimeSpan the client can evaluate
-			// was taken above. Any other one without a declaration is left to the generic binary handling: providers
-			// with a native interval type map it to one and add it directly.
+			// node, because only then is the amount a number whose unit is known. A bare CLR TimeSpan has no
+			// declaration and keeps the handling it had: providers with a native interval type map it to one and
+			// add it directly, which is why this test passes there and is gated everywhere else.
 			var amount = TryMakeInterval(translationContext, interval.Sql);
 			if (amount == null)
-			{
-				// The row of a set has its operands translated before the sum is asked for again, so a duration the
-				// client holds arrives here translated. A provider that shifts dates but not this one is refused by
-				// name, as it is for the duration itself. One with no shift at all is refused for a duration the client
-				// holds, which it would bind as a time of day and lose the days of; a column keeps its + for the server
-				// to judge.
-				if (translationFlags.HasFlag(TranslationFlags.Sql)
-					&& binaryExpression.Right.Type.ToUnderlying() == typeof(TimeSpan)
-					&& (translationContext.ProviderFlags.CanLowerIntervalShift || QueryHelper.UnwrapNullablity(interval.Sql) is SqlParameter or SqlValue)
-					&& !CanShiftByInterval(translationContext, shiftedType))
-				{
-					return translationContext.CreateErrorExpression(binaryExpression, ErrorHelper.Error_Interval_Shift);
-				}
-
 				return null;
-			}
 
 			var factory = translationContext.ExpressionFactory;
 
@@ -738,56 +682,23 @@ namespace LinqToDB.Internal.DataProvider.Translation
 				temporal.Sql,
 				amount,
 				binaryExpression.NodeType == ExpressionType.Subtract,
-				factory.GetDbDataType(shiftedType));
+				factory.GetDbDataType(binaryExpression.Type));
 
 			return translationContext.CreatePlaceholder(translationContext.CurrentSelectQuery, shifted, binaryExpression);
 		}
 
 		/// <summary>
-		/// The sum with a duration the client holds taken out of <c>Sql.ToSql</c>.
-		/// </summary>
-		/// <returns><see langword="null"/> when there is no such duration under <c>Sql.ToSql</c>.</returns>
-		static Expression? WithClientDuration(ITranslationContext translationContext, BinaryExpression binaryExpression)
-		{
-			var duration = ExpressionHelpers.RemoveToSql(binaryExpression.Right);
-
-			return ReferenceEquals(duration, binaryExpression.Right) || !translationContext.CanBeEvaluatedOnClient(duration)
-				? null
-				: binaryExpression.Update(binaryExpression.Left, binaryExpression.Conversion, duration);
-		}
-
-		/// <summary>
-		/// Whether the provider can shift a value of <paramref name="temporalType"/> by an interval.
-		/// </summary>
-		protected virtual bool CanShiftByInterval(ITranslationContext translationContext, Type temporalType)
-		{
-			return translationContext.ProviderFlags.CanLowerIntervalShift;
-		}
-
-		/// <summary>
-		/// Whether the provider shifts a value of <paramref name="temporalType"/> by a <see cref="TimeSpan"/> bound
-		/// or written as its own interval type. The shift then carries the duration itself, not its tick count.
-		/// </summary>
-		protected virtual bool ShiftsByNativeInterval(ITranslationContext translationContext, Type temporalType)
-		{
-			return false;
-		}
-
-		/// <summary>
-		/// A date shifted by a <see cref="TimeSpan"/> the client can evaluate: a captured value, a parameter of a
-		/// compiled query, or the difference of two client dates.
+		/// A date shifted by the difference of two client values.
 		/// </summary>
 		/// <remarks>
-		/// <see cref="MakeDateDifference"/> leaves such a difference to .NET, which has it exactly, so it reaches the
-		/// shift as a bare <see cref="TimeSpan"/> parameter, as the other two do. That carries no unit, so the shift
-		/// would be left to the generic binary handling: a plain <c>+</c> between a date and a time, which SQL Server
-		/// refuses. The client's tick count is passed instead, or the duration itself where
-		/// <see cref="ShiftsByNativeInterval"/> says the provider adds one. A shift with
-		/// no column in it at all is left to .NET whole. One the provider cannot lower is refused by name, which a
-		/// projection answers on the client; a difference is left untranslated there, as it was.
+		/// <see cref="MakeDateDifference"/> leaves such a difference to .NET, which has it exactly, and it would then
+		/// reach the shift as a bare <see cref="TimeSpan"/> parameter. That carries no unit, so the shift would be left
+		/// to the generic binary handling: a plain <c>+</c> between a date and a time, which SQL Server refuses. The
+		/// client's tick count is passed instead, the amount every lowering of a shift takes. A shift with no column
+		/// in it at all is left to .NET whole, and so is one the provider cannot lower.
 		/// </remarks>
 		/// <returns>
-		/// <see langword="false"/> when the client cannot evaluate the amount, and the shift is translated as usual;
+		/// <see langword="false"/> when the amount is not such a difference, and the shift is translated as usual;
 		/// otherwise <see langword="true"/>, with <paramref name="result"/> <see langword="null"/> where the shift is
 		/// left untranslated.
 		/// </returns>
@@ -795,7 +706,6 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			ITranslationContext      translationContext,
 			BinaryExpression         binaryExpression,
 			SqlPlaceholderExpression temporal,
-			Type                     shiftedType,
 			TranslationFlags         translationFlags,
 			out Expression?          result)
 		{
@@ -805,61 +715,26 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			// nullable locals the difference is a TimeSpan? itself; all three spellings are the same shift.
 			var amount = binaryExpression.Right;
 
-			// Only a lift is removed: the conversion over a parameter of a compiled query is its type.
-			if (amount is UnaryExpression { NodeType: ExpressionType.Convert } lifted && lifted.Type == typeof(TimeSpan?) && lifted.Operand.Type == typeof(TimeSpan))
+			if (amount is UnaryExpression { NodeType: ExpressionType.Convert } lifted && lifted.Type == typeof(TimeSpan?))
 				amount = lifted.Operand;
 
-			// Sql.ToSql asks for a literal, and the client still holds the value under it.
-			var written   = amount;
-			amount        = ExpressionHelpers.RemoveToSql(amount);
-			var isInlined = !ReferenceEquals(amount, written);
-
-			if (amount.Type.ToUnderlying() != typeof(TimeSpan))
-				return false;
-
-			// A duration the client holds is the same amount as such a difference: it has no unit either, and its tick
-			// count is known.
-			var difference     = amount is BinaryExpression { NodeType: ExpressionType.Subtract } subtraction && AsDateDifference(subtraction) != null ? subtraction : null;
-			var isClientAmount = difference != null
-				? translationContext.CanBeEvaluatedOnClient(difference.Left) && translationContext.CanBeEvaluatedOnClient(difference.Right)
-				: translationContext.CanBeEvaluatedOnClient(amount);
-
-			if (!isClientAmount)
-				return false;
-
-			// A literal date shifted by a literal is no shift of a column, and is left as it was written.
-			if (isInlined && translationContext.CanBeEvaluatedOnClient(binaryExpression.Left))
-				return false;
-
-			if (translationContext.CanBeEvaluatedOnClient(binaryExpression.Left))
-				return true;
-
-			// Refused by name where SQL is required, so that it is not left to the generic binary handling: a plain +
-			// between a date and a time. Only there, because an error expression refuses everywhere, and a projection
-			// adds on the client.
-			if (difference == null && !CanShiftByInterval(translationContext, shiftedType))
+			if (amount is not BinaryExpression { NodeType: ExpressionType.Subtract } subtraction
+				|| subtraction.Type.ToUnderlying() != typeof(TimeSpan)
+				|| AsDateDifference(subtraction) == null
+				|| !translationContext.CanBeEvaluatedOnClient(subtraction.Left)
+				|| !translationContext.CanBeEvaluatedOnClient(subtraction.Right))
 			{
-				if (translationFlags.HasFlag(TranslationFlags.Sql))
-					result = translationContext.CreateErrorExpression(binaryExpression, ErrorHelper.Error_Interval_Shift);
-
-				return true;
+				return false;
 			}
 
-			if (!translationContext.ProviderFlags.CanLowerIntervalShift)
+			if (translationContext.CanBeEvaluatedOnClient(binaryExpression.Left) || !translationContext.ProviderFlags.CanLowerIntervalShift)
 				return true;
 
 			SqlPlaceholderExpression? ticks;
 
-			// An interval type of the provider's own takes the duration as it is, literal or parameter.
-			var isNative        = ShiftsByNativeInterval(translationContext, shiftedType);
-			var ticksExpression = isNative ? written : TicksOf(amount);
-
-			if (isInlined && !isNative)
-				ticksExpression = Expression.Call(typeof(Sql), nameof(Sql.ToSql), [ticksExpression.Type], ticksExpression);
-
 			using (translationContext.UsingColumnDescriptor(null))
 			{
-				ticks = TranslateNoRequiredExpression(translationContext, ticksExpression, translationFlags, skipIfParameter: false);
+				ticks = TranslateNoRequiredExpression(translationContext, TicksOf(subtraction), translationFlags, skipIfParameter: false);
 			}
 
 			if (ticks == null)
@@ -867,13 +742,13 @@ namespace LinqToDB.Internal.DataProvider.Translation
 
 			var factory = translationContext.ExpressionFactory;
 
-			// Ticks are cast, because the lowering only does arithmetic on them, and Firebird cannot type a bare
-			// parameter that is divided ("Invalid data type for division").
+			// Cast, because the lowering only does arithmetic on it, and Firebird cannot type a bare parameter that
+			// is divided ("Invalid data type for division").
 			var shifted = new SqlTemporalArithmeticExpression(
 				temporal.Sql,
-				isNative ? ticks.Sql : factory.Cast(ticks.Sql, factory.GetDbDataType(typeof(long)), true),
+				factory.Cast(ticks.Sql, factory.GetDbDataType(typeof(long)), true),
 				binaryExpression.NodeType == ExpressionType.Subtract,
-				factory.GetDbDataType(shiftedType));
+				factory.GetDbDataType(binaryExpression.Type));
 
 			result = translationContext.CreatePlaceholder(translationContext.CurrentSelectQuery, shifted, binaryExpression);
 
