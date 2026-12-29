@@ -34,15 +34,15 @@ namespace LinqToDB.Internal.DataProvider.PostgreSQL
 		/// A timestamp takes an interval directly, so the shift is the operator itself.
 		/// </summary>
 		/// <remarks>
-		/// A difference lowers to a native <c>interval</c> here, and a duration the client holds is bound or written
-		/// as one, so both are added as they stand. A declared duration arrives as a tick count, which PostgreSQL
-		/// reads as an ordinary number and refuses to add to a date - so it is turned into an interval first.
+		/// A difference lowers to a native <c>interval</c> here, so it is added as it stands. Every other interval
+		/// arrives as a tick count, which PostgreSQL reads as an ordinary number and refuses to add to a date - so
+		/// it is turned into an interval first.
 		/// </remarks>
 		protected override ISqlExpression? LowerTemporalArithmetic(SqlTemporalArithmeticExpression element)
 		{
-			var type     = Factory.GetDbDataType(element.Temporal);
-			var amount   = QueryHelper.UnwrapNullablity(element.Interval);
-			var interval = amount is SqlIntervalDifferenceExpression || amount.SystemType?.ToUnderlying() == typeof(TimeSpan)
+			var type = Factory.GetDbDataType(element.Temporal);
+
+			var interval = QueryHelper.UnwrapNullablity(element.Interval) is SqlIntervalDifferenceExpression
 				? element.Interval
 				: IntervalFromTicks(element.Interval);
 

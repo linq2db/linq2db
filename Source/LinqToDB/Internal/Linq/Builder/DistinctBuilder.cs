@@ -558,7 +558,8 @@ namespace LinqToDB.Internal.Linq.Builder
 			readonly SelectQuery?            _query;
 			readonly HashSet<ISqlExpression> _held = [];
 
-			bool _isCompleted;
+			NullabilityContext? _nullability;
+			bool                _isCompleted;
 
 			public RowColumns(SelectQuery? query)
 			{
@@ -594,7 +595,24 @@ namespace LinqToDB.Internal.Linq.Builder
 
 				var inside = GetInside(join);
 
-				return join.Condition.Find(IsOutside) == null && join.Table.Source.Find(IsOutside) == null;
+				return !ReadsOutside(join.Condition) && !ReadsOutside(join.Table.Source);
+
+				bool ReadsOutside(IQueryElement element)
+				{
+					var found = false;
+
+					element.VisitParentFirst(e =>
+					{
+						if (found || IsAlwaysTrue(e))
+							return false;
+
+						found = IsOutside(e);
+
+						return !found;
+					});
+
+					return found;
+				}
 
 				bool IsOutside(IQueryElement element)
 				{
@@ -603,6 +621,27 @@ namespace LinqToDB.Internal.Linq.Builder
 						&& !inside.Contains(source)
 						&& !_held.Contains(GetReadSource((ISqlExpression)element));
 				}
+			}
+
+			// An optional association checks the key of its parent for NULL. Where the parent is there for every row, the check
+			// decides nothing, whatever column it reads.
+			bool IsAlwaysTrue(IQueryElement element)
+			{
+				var tested = element switch
+				{
+					SqlPredicate.IsNull { IsNot: true } isNotNull                                                               => isNotNull.Expr1,
+					SqlPredicate.ExprExpr { Operator: SqlPredicate.Operator.NotEqual, Expr2: SqlValue { Value: null } } notNull => notNull.Expr1,
+					_                                                                                                           => null,
+				};
+
+				if (tested == null)
+					return false;
+
+				_nullability ??= NullabilityContext.GetContext(_query);
+
+				return GetSource(QueryHelper.UnwrapNullablity(tested)) is { } source
+					&& _nullability.CanBeNullSource(source) == false
+					&& !_nullability.CanBeNull(tested);
 			}
 
 			void AddEqualColumns(SelectQuery query)
@@ -707,14 +746,8 @@ namespace LinqToDB.Internal.Linq.Builder
 					if (left is not (SqlColumn or SqlFieldBase) || right is not (SqlColumn or SqlFieldBase))
 						continue;
 
-					// Two values that are equal for the server are one value only where the type has one way to write it.
-					if (left.SystemType == null
-						|| right.SystemType == null
-						|| !SqlQueryColumnOptimizerVisitor.IsEqualOnlyToItself(left.SystemType)
-						|| !SqlQueryColumnOptimizerVisitor.IsEqualOnlyToItself(right.SystemType))
-					{
+					if (!IsReadAsOneValue(left) || !IsReadAsOneValue(right))
 						continue;
-					}
 
 					var isLeftInside  = outerJoin == null || outerJoin.IsInside(left);
 					var isRightInside = outerJoin == null || outerJoin.IsInside(right);
@@ -727,6 +760,38 @@ namespace LinqToDB.Internal.Linq.Builder
 					else if (isRightInside)
 						outerJoin!.Equalities.Add((right, left));
 				}
+			}
+
+			// Two values that are equal for the server are one value for the client only where what is stored has one way to
+			// write it: two strings can be equal in a different case, two decimals in a different scale, two dates with an
+			// offset in a different zone.
+			static bool IsReadAsOneValue(ISqlExpression expression)
+			{
+				if (expression.SystemType == null)
+					return false;
+
+				if (SqlQueryColumnOptimizerVisitor.IsEqualOnlyToItself(expression.SystemType))
+					return true;
+
+				var descriptor = QueryHelper.GetColumnDescriptor(expression);
+
+				if (descriptor?.GetDbDataType(true).DataType == DataType.DateTimeOffset)
+					return false;
+
+				var type = (descriptor?.ValueConverter?.ToProviderExpression.Body.Type ?? expression.SystemType).UnwrapNullableType();
+
+				// An enum is stored as a number or as a text.
+				if (type.IsEnum && descriptor != null)
+					type = descriptor.GetConvertedDbDataType().SystemType.UnwrapNullableType();
+
+				return type == typeof(Guid)
+					|| type == typeof(DateTime)
+					|| type == typeof(TimeSpan)
+#if SUPPORTS_DATEONLY
+					|| type == typeof(DateOnly)
+					|| type == typeof(TimeOnly)
+#endif
+					|| SqlQueryColumnOptimizerVisitor.IsEqualOnlyToItself(type);
 			}
 
 			static HashSet<ISqlTableSource> GetInside(SqlJoinedTable join) => [.. QueryHelper.EnumerateAccessibleSources(join.Table)];

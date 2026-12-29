@@ -52,9 +52,6 @@ namespace LinqToDB.Internal.Linq.Builder
 		ColumnDescriptor? ConstantDescriptor =>
 			ReferenceEquals(CurrentDescriptor, _suggestedDescriptor.Descriptor) ? _suggestedDescriptor.ForConstants : CurrentDescriptor;
 
-		bool KeepsValueType =>
-			_suggestedDescriptor.KeepsValueType && ReferenceEquals(CurrentDescriptor, _suggestedDescriptor.Descriptor);
-
 		public IBuildContext? BuildContext
 		{
 			get;
@@ -3257,7 +3254,7 @@ namespace LinqToDB.Internal.Linq.Builder
 		{
 			if (_buildPurpose is BuildPurpose.Sql && Builder.CanBeEvaluatedOnClient(node))
 			{
-				var sqlParam = Builder.ParametersContext.BuildParameter(BuildContext, node, CurrentDescriptor, alias: Alias, keepsValueType: KeepsValueType);
+				var sqlParam = Builder.ParametersContext.BuildParameter(BuildContext, node, CurrentDescriptor, alias: Alias);
 
 				if (sqlParam != null)
 				{
@@ -3375,7 +3372,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 					if (toTranslate is not SqlGenericConstructorExpression)
 					{
-						sql = Builder.ParametersContext.BuildParameter(BuildContext, toTranslate, CurrentDescriptor, alias: Alias, keepsValueType: KeepsValueType);
+						sql = Builder.ParametersContext.BuildParameter(BuildContext, toTranslate, CurrentDescriptor, alias: Alias);
 					}
 				}
 
@@ -3635,13 +3632,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			return base.VisitContextRefExpression(node);
 		}
 
-		/// <param name="Descriptor">Column lent to a value written beside an expression.</param>
-		/// <param name="ForConstants">The same column, or none where a constant keeps its own type.</param>
-		/// <param name="KeepsValueType">
-		/// The value goes through the converter of <paramref name="Descriptor"/> and keeps the type of what the converter
-		/// returns, not the column's.
-		/// </param>
-		readonly record struct SuggestedDescriptor(ColumnDescriptor? Descriptor, ColumnDescriptor? ForConstants, bool KeepsValueType = false);
+		readonly record struct SuggestedDescriptor(ColumnDescriptor? Descriptor, ColumnDescriptor? ForConstants);
 
 		SuggestedDescriptor SuggestColumnDescriptor(Expression expr)
 		{
@@ -3689,42 +3680,9 @@ namespace LinqToDB.Internal.Linq.Builder
 
 				if (QueryHelper.IsCoarserDateTime(columnType, MappingSchema.GetDbDataType(columnType.SystemType)))
 					return new(descriptor, null);
-
-				// A date with an offset declared with fewer digits than the shift adds: the value beside the sum keeps its own.
-				if (columnType is { DataType: DataType.DateTimeOffset, Precision: not null } && IsDateShift(expr))
-					return new(descriptor, descriptor, KeepsValueType: true);
-			}
-
-			// A shifted date of a converted column is compared through the converter, and is not stored in the column
-			// either: the value beside it is typed as what the converter returns. A column stored with a time zone still
-			// lends its type, which says how the value is read.
-			if (descriptor is { ValueConverter: { } converter }
-				&& converter.ToProviderExpression.Body.Type.ToUnderlying() is { } storedType
-				&& (storedType == typeof(DateTime) || storedType == typeof(DateTimeOffset))
-				&& IsDateShift(expr)
-				&& descriptor.GetDbDataType(true).DataType != DataType.DateTimeOffset)
-			{
-				return new(descriptor, descriptor, KeepsValueType: true);
 			}
 
 			return new(descriptor, descriptor);
-
-			// A shift in one branch is enough: the value beside it has to keep what that branch computes.
-			static bool IsDateShift(ISqlExpression? expr)
-			{
-				if (expr == null)
-					return false;
-
-				return QueryHelper.UnwrapNullablity(expr) switch
-				{
-					SqlTemporalArithmeticExpression  => true,
-					SqlColumn column                 => IsDateShift(column.Expression),
-					SqlCoalesceExpression coalesce   => coalesce.Expressions.Any(static e => IsDateShift(e)),
-					SqlConditionExpression condition => IsDateShift(condition.TrueValue) || IsDateShift(condition.FalseValue),
-					SqlCaseExpression caseExpression => caseExpression.Cases.Any(static c => IsDateShift(c.ResultExpression)) || IsDateShift(caseExpression.ElseExpression),
-					_                                => false,
-				};
-			}
 		}
 
 		SuggestedDescriptor SuggestColumnDescriptor(Expression expr1, Expression expr2)
@@ -3736,9 +3694,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			var other = SuggestColumnDescriptor(expr2);
 
-			return suggested.Descriptor == null
-				? other
-				: new(suggested.Descriptor, other.ForConstants);
+			return new(suggested.Descriptor ?? other.Descriptor, other.ForConstants);
 		}
 
 		public SqlPlaceholderExpression CreatePlaceholder(ISqlExpression sqlExpression, Expression path)
@@ -3797,14 +3753,8 @@ namespace LinqToDB.Internal.Linq.Builder
 				// carries none, and a translator can still have something to say about it - a duration's total
 				// compared against a bound is a comparison of doubles, and the scaling it puts on the column can
 				// move to the other side only where the comparison is in view.
-				//
-				// Asked for SQL itself, an operator has no client side to fall through to: the generic handling
-				// below would write the operator the translator has just refused.
-				if (TranslateMember(BuildContext, node, out var translatedMember)
-					&& (_buildPurpose is BuildPurpose.Sql || !DeclinedForSetProjection(node, translatedMember)))
-				{
+				if (TranslateMember(BuildContext, node, out var translatedMember) && !DeclinedForSetProjection(node, translatedMember))
 					return Visit(translatedMember);
-				}
 
 				// The attribute machinery reads its instructions off a member, so it is asked only where there is
 				// one to read them off.
@@ -3864,17 +3814,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				return Visit(sqlValue);
 
 			if (_buildPurpose is BuildPurpose.Expression)
-			{
-				if (node.NodeType is ExpressionType.Coalesce)
-					return base.VisitBinary(node);
-
-				// The descriptor is of the value the operator makes, not of its operands: in the row of a set an
-				// operand the client holds is sent as a parameter of its own type.
-				using (UsingColumnDescriptor(null))
-				{
-					return base.VisitBinary(node);
-				}
-			}
+				return base.VisitBinary(node);
 
 			if (HandleBinary(node, out var translated))
 				return translated; // Do not Visit again
@@ -4058,7 +3998,7 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			if (clientItems?.Count > 1)
 			{
-				var clientCondition = clientItems.Aggregate(node.NodeType == ExpressionType.AndAlso ? Expression.AndAlso : Expression.OrElse);
+				var clientCondition = clientItems.Aggregate(node.NodeType is ExpressionType.OrElse or ExpressionType.Or ? Expression.OrElse : Expression.AndAlso);
 
 				if (HandleValue(clientCondition, out var translatedValue))
 				{
@@ -4177,8 +4117,13 @@ namespace LinqToDB.Internal.Linq.Builder
 			}
 			else
 			{
-				left  = left.UnwrapValue();
-				right = right.UnwrapValue();
+				left = left.UnwrapValue();
+
+				// A date is not shifted by a duration in SQL yet: translated, the duration of a compiled query would be added
+				// with a plain operator. Left as it is, it is added on the client.
+				right = right.Type.UnwrapNullableType() == typeof(TimeSpan) && left.Type.UnwrapNullableType() is { } leftType && (leftType == typeof(DateTime) || leftType == typeof(DateTimeOffset))
+					? right.Unwrap()
+					: right.UnwrapValue();
 			}
 
 			SuggestedDescriptor columnDescriptor = default;

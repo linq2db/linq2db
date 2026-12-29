@@ -109,7 +109,6 @@
 		/// </summary>
 		public const string Error_Interval_UndeclaredOperand                      = "Cannot combine a duration whose unit is declared with one stored through a value converter, which does not say what its number counts. Declare that column with DurationAttribute, or combine the two in .NET.";
 		public const string Error_Interval_Shift                                  = "Adding a TimeSpan to a date/time value is not supported by current provider.";
-		public const string Error_Interval_ShiftConverted                         = "Adding a TimeSpan to a column that has a value converter cannot be translated to SQL.";
 		/// <summary><c>{0}</c> - the requested component unit, <c>{1}</c> - the finest unit the provider resolves.</summary>
 		public const string Error_Interval_ComponentBelowResolution               = "Current provider measures elapsed time to the {1}, so the {0} component of an interval is always zero and is not translated.";
 
