@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Data.Linq;
 using System.Data.SqlTypes;
 using System.Globalization;
@@ -13,6 +14,7 @@ using LinqToDB.Common;
 using LinqToDB.Data;
 using LinqToDB.DataProvider.SqlCe;
 using LinqToDB.Mapping;
+using LinqToDB.Tools.Comparers;
 
 using NUnit.Framework;
 
@@ -654,8 +656,6 @@ namespace Tests.DataProvider
 			[Column] public Guid TableId { get; set; }
 		}
 
-		[ActiveIssue(4436, ErrorTypeName = "System.Data.SqlServerCe.SqlCeException", ErrorMessage = "The conversion is not supported.",
-			Details = "a null ntext field cannot be converted - #4436's subject. The fragment stops before the bracketed type detail the provider appends.")]
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/4436")]
 		public void BulkCopyNullNTextColumn([IncludeDataSources(ProviderName.SqlCe)] string context)
 		{
@@ -675,6 +675,158 @@ namespace Tests.DataProvider
 		{
 			[Column] public string? Value1 { get; set; }
 			[Column(DataType = DataType.NText)] public string? Value2 { get; set; }
+		}
+
+		[Table]
+		sealed class NullBulkCopyTable
+		{
+			[PrimaryKey                       ] public int      Id      { get; set; }
+			[Column                           ] public double?  Double  { get; set; }
+			[Column                           ] public float?   Single  { get; set; }
+			[Column(DataType = DataType.NText)] public string?  NText   { get; set; }
+			[Column(DbType   = "ntext"       )] public string?  ByName  { get; set; }
+			[Column(DbType   = "float"       )] public decimal? AsFloat { get; set; }
+			[Column(DbType   = "real"        )] public decimal? AsReal  { get; set; }
+			[Column                           ] public int?     Int     { get; set; }
+			[Column                           ] public string?  String  { get; set; }
+			// the column's own type wins: nvarchar takes a bare null
+			[Column(DataType = DataType.NText, DbType = "nvarchar(100)")] public string? Short { get; set; }
+
+			[Column                                                          ] public decimal? Decimal    { get; set; }
+			[Column(DataType = DataType.Decimal, Precision = 38, Scale = 10 )] public decimal? Precise    { get; set; }
+			[Column(DataType = DataType.VarNumeric, DbType = "numeric(10,2)")] public decimal? VarNumeric { get; set; }
+			[Column(DbType   = "money"                                      )] public decimal? AsMoney    { get; set; }
+			[Column(DataType = DataType.Money                               )] public decimal? Money      { get; set; }
+		}
+
+		static NullBulkCopyTable NullRow(int id) => new() { Id = id };
+
+		static NullBulkCopyTable ValueRow(int id) => new()
+		{
+			Id         = id,
+			Double     = 2.5,
+			Single     = 1.5f,
+			NText      = "NULL",
+			ByName     = "text",
+			AsFloat    = 3.5m,
+			AsReal     = 4.5m,
+			Int        = 4,
+			String     = "string",
+			Short      = "short",
+			Decimal    = 3.55m,
+			Precise    = 1234567890123456.0123456789m,
+			VarNumeric = 3.55m,
+			AsMoney    = 3.5555m,
+			Money      = 3.5555m,
+		};
+
+		static async IAsyncEnumerable<T> AsAsync<T>(IEnumerable<T> source)
+		{
+			await Task.Yield();
+
+			foreach (var item in source)
+				yield return item;
+		}
+
+		public enum BulkCopyCall
+		{
+			Sync,
+			Async,
+			AsyncSource,
+		}
+
+		// One letter per row: N has only nulls, V has only values. SQL CE accepts a bare null next to a value, but not next to another null
+		// or to a cast, so the order and the mix matter.
+		[Test]
+		public async Task BulkCopyNullColumns(
+			[IncludeDataSources(ProviderName.SqlCe)] string       context,
+			[Values("N", "NN", "NVN", "VNV")]        string       rows,
+			[Values]                                 bool         useParameters,
+			[Values]                                 BulkCopyCall call)
+		{
+			using var db = GetDataConnection(context);
+			using var tb = db.CreateLocalTable<NullBulkCopyTable>();
+
+			var options = new BulkCopyOptions { UseParameters = useParameters };
+			var data    = rows
+				.Select((r, i) => r == 'N' ? NullRow(i + 1) : ValueRow(i + 1))
+				.ToArray();
+
+			switch (call)
+			{
+				case BulkCopyCall.Sync       : tb.BulkCopy(options, data);                     break;
+				case BulkCopyCall.Async      : await tb.BulkCopyAsync(options, data);          break;
+				case BulkCopyCall.AsyncSource: await tb.BulkCopyAsync(options, AsAsync(data)); break;
+			}
+
+			var sql = db.LastQuery!;
+
+			AreEqual(data, tb.OrderBy(r => r.Id), ComparerBuilder.GetEqualityComparer<NullBulkCopyTable>());
+
+			// Literals: only the nulls of the six float, real and ntext columns are cast.
+			// Parameters: only the nulls of the six decimal columns are literals. A null decimal parameter would round the values next to it.
+			var casts = 6 * rows.Count(r => r == 'N');
+
+			sql.ShouldContain("CAST(", Exactly.Times(casts));
+			sql.ShouldContain("CAST(NULL AS ", Exactly.Times(casts));
+			sql.ShouldContain("CAST(NULL AS NVarChar(1))", Exactly.Times(useParameters ? casts : 0));
+		}
+
+		[Table]
+		sealed class ExistingTable
+		{
+			[PrimaryKey                                                       ] public int        Id     { get; set; }
+			[Column(DataType = DataType.NText, Length = 100, Name = "NText"  )] public string?    NText  { get; set; }
+			[Column(DbType   = "float(53)"                 , Name = "Double" )] public double?    Double { get; set; }
+			[Column(DataType = DataType.Text               , Name = "ByName" )] public string?    Text   { get; set; }
+			[Column(DataType = DataType.Xml                , Name = "Xml"    )] public XDocument? Xml    { get; set; }
+		}
+
+		[Table]
+		sealed class ExistingTableColumns
+		{
+			[PrimaryKey              ] public int     Id     { get; set; }
+			[Column(DbType = "ntext")] public string? NText  { get; set; }
+			[Column                  ] public double? Double { get; set; }
+			[Column(DbType = "ntext")] public string? ByName { get; set; }
+			[Column(DbType = "ntext")] public string? Xml    { get; set; }
+		}
+
+		// Types that SQL CE cannot create or cast to - NText(100), Float(53), Text, Xml - still work as the mapping of an existing table.
+		// XDocument has no literal, so its value is a parameter next to a literal null.
+		[Test]
+		public void BulkCopyNullColumnsOfExistingTable(
+			[IncludeDataSources(ProviderName.SqlCe)] string context,
+			[Values("N", "VN", "NV")]                string rows)
+		{
+			using var db = GetDataConnection(context);
+			using var tb = db.CreateLocalTable<ExistingTableColumns>();
+
+			var data = rows
+				.Select((r, i) => r == 'N'
+					? new ExistingTable { Id = i + 1 }
+					: new ExistingTable { Id = i + 1, NText = "text", Double = 2.5, Text = "other", Xml = XDocument.Parse("<root />") })
+				.ToArray();
+
+			db.GetTable<ExistingTable>()
+				.TableName(tb.TableName)
+				.BulkCopy(data);
+
+			var result = tb
+				.OrderBy(r => r.Id)
+				.ToArray();
+
+			result.Length.ShouldBe(rows.Length);
+
+			for (var i = 0; i < rows.Length; i++)
+			{
+				var hasValue = rows[i] == 'V';
+
+				result[i].NText.ShouldBe(hasValue ? "text" : null);
+				result[i].Double.ShouldBe(hasValue ? 2.5 : null);
+				result[i].ByName.ShouldBe(hasValue ? "other" : null);
+				result[i].Xml.ShouldBe(hasValue ? "<root />" : null);
+			}
 		}
 
 		[ActiveIssue(4438, ErrorTypeName = "System.Data.SqlServerCe.SqlCeException", ErrorMessage = "Expression evaluation caused an overflow.",
