@@ -12,6 +12,7 @@ using System.Threading.Tasks;
 using LinqToDB.Data;
 using LinqToDB.DataProvider.DuckDB;
 using LinqToDB.Internal.DataProvider.DuckDB.Translation;
+using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.Linq;
 using LinqToDB.Internal.SqlProvider;
 using LinqToDB.Internal.SqlQuery;
@@ -154,6 +155,16 @@ namespace LinqToDB.Internal.DataProvider.DuckDB
 
 			if (value is Binary b)
 				value = b.ToArray();
+
+			// DuckDB.NET 1.5.6.1 binds DbType.Single/Double by casting the boxed value,
+			// so a numeric member of another CLR type throws InvalidCastException.
+			if (value != null && value is not DBNull && value.GetType().IsNumberType)
+			{
+				if (dataType.DataType == DataType.Single && value is not float)
+					value = Convert.ToSingle(value, CultureInfo.InvariantCulture);
+				else if (dataType.DataType == DataType.Double && value is not double)
+					value = Convert.ToDouble(value, CultureInfo.InvariantCulture);
+			}
 
 			// don't call base implementation: it sets parameter value after type which result in type being reset to string type
 			parameter.ParameterName = name;
