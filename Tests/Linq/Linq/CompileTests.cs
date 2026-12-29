@@ -158,6 +158,126 @@ namespace Tests.Linq
 				minus(db, other));
 		}
 
+		// The row holds the date, so the sum tells apart no rows the date does not, wherever it is computed.
+		[Test]
+		public void CompiledDateShiftedByParameterUnderDistinct([DataSources] string context)
+		{
+			var query = CompiledQuery.Compile((ITestDataContext db, TimeSpan ts) => db.Types
+				.Select(t => new { t.DateTimeValue, Shifted = t.DateTimeValue + ts })
+				.Distinct());
+
+			using var db = GetDataContext(context);
+
+			var ts = new TimeSpan(2, 3, 4, 5);
+
+			var dates = db.Types
+				.Select(t => t.DateTimeValue)
+				.ToList();
+
+			AreEqual(
+				dates
+					.Select(d => new { DateTimeValue = d, Shifted = d + ts })
+					.Distinct(),
+				query(db, ts));
+		}
+
+		[Table]
+		sealed class DurationRow
+		{
+			[PrimaryKey]                        public int      Id    { get; set; }
+			[Column(DataType = DataType.Int64)] public TimeSpan Ticks { get; set; }
+
+			public static readonly DurationRow[] Data =
+			[
+				new() { Id = 1, Ticks = new TimeSpan(1, 2, 3) },
+				new() { Id = 2, Ticks = new TimeSpan(2, 3, 4, 5) },
+			];
+		}
+
+		static TempTable<DurationRow> CreateDurationTable(IDataContext db)
+		{
+			var table = db.CreateLocalTable<DurationRow>();
+
+			// Row by row: a bulk copy on DB2 writes the duration as the text of a time.
+			foreach (var row in DurationRow.Data)
+				db.Insert(row);
+
+			return table;
+		}
+
+		// Access has no 64-bit integer.
+		[Test]
+		public void CompiledDateParameterShiftedByColumn([DataSources(TestProvName.AllAccess)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = CreateDurationTable(db);
+
+			var plus = CompiledQuery.Compile((ITestDataContext dc, DateTime d) => dc.GetTable<DurationRow>()
+				.Select(r => new { r.Id, Value = d + r.Ticks }));
+
+			var minus = CompiledQuery.Compile((ITestDataContext dc, DateTimeOffset d) => dc.GetTable<DurationRow>()
+				.Select(r => new { r.Id, Value = d - r.Ticks }));
+
+			var date   = new DateTime(2026, 5, 4, 10, 0, 0);
+			var offset = new DateTimeOffset(date, TimeSpan.FromHours(3));
+
+			AreEqual(
+				DurationRow.Data.Select(r => new { r.Id, Value = date + r.Ticks }),
+				plus(db, date));
+
+			AreEqual(
+				DurationRow.Data.Select(r => new { r.Id, Value = offset - r.Ticks }),
+				minus(db, offset));
+		}
+
+#if !NETFRAMEWORK
+		// Access has no 64-bit integer.
+		[Test]
+		public void CompiledFactorOfDurationColumn([DataSources(TestProvName.AllAccess)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = CreateDurationTable(db);
+
+			var product = CompiledQuery.Compile((ITestDataContext dc, double f) => dc.GetTable<DurationRow>()
+				.Select(r => new { r.Id, Left = r.Ticks * f, Right = f * r.Ticks, Quotient = r.Ticks / f }));
+
+			AreEqual(
+				DurationRow.Data.Select(r => new { r.Id, Left = r.Ticks * 2.5, Right = 2.5 * r.Ticks, Quotient = r.Ticks / 2.5 }),
+				product(db, 2.5));
+		}
+#endif
+
+		[Table]
+		sealed class TimeRow
+		{
+			[PrimaryKey] public int      Id   { get; set; }
+			[Column]     public TimeSpan Time { get; set; }
+
+			public static readonly TimeRow[] Data =
+			[
+				new() { Id = 1, Time = TimeSpan.FromHours(1) },
+				new() { Id = 2, Time = TimeSpan.FromHours(2) },
+			];
+		}
+
+		// SQL CE and SQL Server 2005 have no type for a TimeSpan, Oracle none for the column. SQLite reads the column with today's date,
+		// ClickHouse stores an interval that cannot be read as a TimeSpan.
+		[Test]
+		public void CompiledDurationParameterBesideTimeColumn([DataSources(TestProvName.AllSqlCe, TestProvName.AllSqlServer2005, TestProvName.AllOracle, TestProvName.AllSQLite, TestProvName.AllClickHouse)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(TimeRow.Data);
+
+			var query = CompiledQuery.Compile((ITestDataContext dc, TimeSpan ts) => dc.GetTable<TimeRow>()
+				.Select(r => new { r.Id, Sum = r.Time + ts, Difference = r.Time - ts }));
+
+			var ts = TimeSpan.FromMinutes(30);
+
+			AreEqual(
+				TimeRow.Data.Select(r => new { r.Id, Sum = r.Time + ts, Difference = r.Time - ts }),
+				query(db, ts));
+		}
+
 		[Test]
 		public void CompiledDateShiftedByNullableParameter([DataSources] string context)
 		{
