@@ -1608,7 +1608,7 @@ string.Equals(be2.Operation, "*", StringComparison.Ordinal) &&
 			if (element.Expression is not SelectQuery { Select.Columns: [{ Expression: var columnExpression }] } selectQuery)
 				return base.VisitSqlCastExpression(element);
 
-			var newExpression = (ISqlExpression)Visit(new SqlCastExpression(columnExpression, element.ToType, element.FromType, isMandatory: element.IsMandatory));
+			var newExpression = (ISqlExpression)Visit(new SqlCastExpression(columnExpression, element.ToType, element.FromType, isMandatory: element.IsMandatory) { WidensToValue = element.WidensToValue });
 
 			if (GetVisitMode(selectQuery) == VisitMode.Modify)
 			{

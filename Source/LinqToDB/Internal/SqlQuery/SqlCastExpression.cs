@@ -22,6 +22,13 @@ namespace LinqToDB.Internal.SqlQuery
 		public SqlDataType?   FromType    { get; private set; }
 		public bool           IsMandatory { get; }
 
+		/// <summary>
+		/// Whether the SQL builder widens <see cref="ToType"/>, a decimal type, to hold the value bound to the parameter this cast is
+		/// over. A set operation adds such a cast to give a parameter the type of its other side; the result of the set operation then
+		/// keeps that type unless the value does not fit it.
+		/// </summary>
+		internal bool WidensToValue { get; init; }
+
 		public override int              Precedence  => LinqToDB.SqlQuery.Precedence.Primary;
 		public override Type             SystemType  => ToType.SystemType;
 		public override QueryElementType ElementType => QueryElementType.SqlCast;
@@ -47,6 +54,7 @@ namespace LinqToDB.Internal.SqlQuery
 			if (FromType != null)
 				hash.Add(FromType.GetElementHashCode());
 			hash.Add(IsMandatory);
+			hash.Add(WidensToValue);
 			return hash.ToHashCode();
 		}
 
@@ -65,6 +73,7 @@ namespace LinqToDB.Internal.SqlQuery
 			// parameter usages.
 			return ToType.Equals(otherCast.ToType)
 				&& IsMandatory == otherCast.IsMandatory
+				&& WidensToValue == otherCast.WidensToValue
 				&& (FromType == null ? otherCast.FromType == null : otherCast.FromType != null && FromType.Equals(otherCast.FromType, comparer))
 				&& Expression.Equals(otherCast.Expression, comparer);
 		}
@@ -81,21 +90,21 @@ namespace LinqToDB.Internal.SqlQuery
 		{
 			if (IsMandatory)
 				return this;
-			return new SqlCastExpression(Expression, ToType, FromType, true);
+			return new SqlCastExpression(Expression, ToType, FromType, true) { WidensToValue = WidensToValue };
 		}
 
 		public SqlCastExpression WithExpression(ISqlExpression expression)
 		{
 			if (ReferenceEquals(expression, Expression))
 				return this;
-			return new SqlCastExpression(expression, ToType, FromType, IsMandatory);
+			return new SqlCastExpression(expression, ToType, FromType, IsMandatory) { WidensToValue = WidensToValue };
 		}
 
 		public SqlCastExpression WithToType(DbDataType toType)
 		{
 			if (toType == ToType)
 				return this;
-			return new SqlCastExpression(Expression, toType, FromType, IsMandatory);
+			return new SqlCastExpression(Expression, toType, FromType, IsMandatory) { WidensToValue = WidensToValue };
 		}
 
 		public void Modify(DbDataType toType, ISqlExpression expression, SqlDataType? fromType)

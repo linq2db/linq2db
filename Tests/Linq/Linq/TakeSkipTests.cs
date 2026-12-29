@@ -3059,9 +3059,8 @@ namespace Tests.Linq
 			}
 		}
 
-		// A set operation casts a parameter to the type of its other side. On SQL Server and Sybase a decimal parameter there takes
-		// at least the scale of that type and the precision the value needs: the default Decimal(18, 10) of the other side
-		// does not hold 2147483648.123. Firebird gives the result the largest scale of the sides, and the value does not fit there.
+		// A set operation casts a parameter to the type of its other side. On SQL Server and Sybase that type is widened for a
+		// decimal value that does not fit it: the default Decimal(18, 10) of the other side does not hold 2147483648.123. Firebird gives the result the largest scale of the sides, and the value does not fit there.
 		[Test]
 		public void ValueSizedDecimalParameterInSetOperation([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllSybase)] string context, [Values] bool inline)
 		{
@@ -3119,6 +3118,7 @@ namespace Tests.Linq
 		{
 			[PrimaryKey]                                                     public int     Id     { get; set; }
 			[Column(DataType = DataType.Decimal, Precision = 18, Scale = 2)] public decimal Amount { get; set; }
+			[Column(DataType = DataType.Decimal, Precision = 10, Scale = 2)] public decimal Narrow { get; set; }
 		}
 
 		// Sybase.Managed reads a decimal through double on .NET 11 (#6593), and the error grows with the value
@@ -3135,34 +3135,41 @@ namespace Tests.Linq
 
 		// A decimal parameter in a set operation keeps the type of the other side when it is NULL: Firebird gives the result the
 		// largest scale of the sides, so its default Decimal(18, 10) would not hold 1234567890.12 of the Decimal(18, 2) column.
-		// SQL Server and Sybase keep the places of a value that has more than the column. PostgreSQL does not size such a cast
+		// A value that does not fit that type widens it, so a value with more places than the column keeps them. Firebird has 18
+		// digits, so there 0.000000000000001 beside 1234567890.12 overflows, as it did before. PostgreSQL does not size such a cast
 		// from the value and rounds to the scale of the column; it is the control.
 		[Test]
-		public void DecimalParameterInSetOperationKeepsTheOtherSide([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllSybase, TestProvName.AllFirebird, TestProvName.AllPostgreSQL)] string context)
+		public void DecimalParameterInSetOperationKeepsTheOtherSide([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllSybase, TestProvName.AllFirebird, TestProvName.AllPostgreSQL)] string context, [Values] bool narrow)
 		{
 			using var db   = GetDataContext(context);
-			using var rows = db.CreateLocalTable(new[] { new SetOperationAmountRow { Id = 1, Amount = 1234567890.12m } });
+			using var rows = db.CreateLocalTable(new[] { new SetOperationAmountRow { Id = 1, Amount = 1234567890.12m, Narrow = 12345678.12m } });
 
 			var amount = (decimal?)null;
 
-			var query = rows
-				.Select(r => new { r.Id, Value = (decimal?)r.Amount })
+			var column = narrow
+				? rows.Select(r => new { r.Id, Value = (decimal?)r.Narrow })
+				: rows.Select(r => new { r.Id, Value = (decimal?)r.Amount });
+
+			var query = column
 				.Concat(rows
 					.Select(r => new { Id = r.Id + 1, Value = Sql.AsSql(amount) }));
 
-			foreach (var current in new decimal?[] { null, 1.5m, null, 2147483648.12m, 1.555m, 0.000000000000001m })
+			var columnValue = narrow ? 12345678.12m : 1234567890.12m;
+
+			// PostgreSQL casts to the column, which does not hold every value
+			var cases = context.IsAnyOf(TestProvName.AllFirebird)
+				? new decimal?[] { null, 1.5m, null, 2147483648.12m, 1.555m, 0.000001m }
+				: context.IsAnyOf(TestProvName.AllPostgreSQL) && narrow
+					? new decimal?[] { null, 1.5m, null, 1.555m, 0.000001m, 0.000000000000001m }
+					: new decimal?[] { null, 1.5m, null, 2147483648.12m, 1.555m, 0.000001m, 0.000000000000001m };
+
+			foreach (var current in cases)
 			{
 				amount = current;
 
-				// Firebird keeps the scale of the column: within its 18 digits a wider scale would not hold the integer digits
-				// of the column, so the places past it are dropped
-				var expected = current == null
-					? current
-					: context.IsAnyOf(TestProvName.AllFirebird)
-						? decimal.Truncate(current.Value * 100m) / 100m
-						: context.IsAnyOf(TestProvName.AllPostgreSQL)
-							? decimal.Round(current.Value, 2, MidpointRounding.AwayFromZero)
-							: current;
+				var expected = current != null && context.IsAnyOf(TestProvName.AllPostgreSQL)
+					? decimal.Round(current.Value, 2, MidpointRounding.AwayFromZero)
+					: current;
 
 				var values = query
 					.OrderBy(r => r.Id)
@@ -3171,15 +3178,15 @@ namespace Tests.Linq
 
 				values.Length.ShouldBe(2);
 
-				ShouldBeDecimal(values[0], 1234567890.12m, $"ToArray, column, {current}");
-				ShouldBeDecimal(values[1], expected,       $"ToArray, parameter, {current}");
+				ShouldBeDecimal(values[0], columnValue, $"ToArray, column, {current}");
+				ShouldBeDecimal(values[1], expected,    $"ToArray, parameter, {current}");
 
-				var column = query
+				var first = query
 					.OrderBy(r => r.Id)
 					.Select(r => r.Value)
 					.First();
 
-				ShouldBeDecimal(column, 1234567890.12m, $"First, column, {current}");
+				ShouldBeDecimal(first, columnValue, $"First, column, {current}");
 
 				var parameter = query
 					.OrderByDescending(r => r.Id)
@@ -3285,6 +3292,24 @@ namespace Tests.Linq
 			[Column(DataType = DataType.Money)]                 public decimal Money { get; set; }
 		}
 
+		// the row of SetOperationTextAmountRow written with the text as a string: Sybase does not convert a decimal to text when
+		// the rows are copied in
+		sealed class SetOperationTextAmountSeed
+		{
+			[PrimaryKey]                                        public int     Id    { get; set; }
+			[Column(DataType = DataType.NVarChar, Length = 20)] public string  Text  { get; set; } = null!;
+			[Column(DataType = DataType.Money)]                 public decimal Money { get; set; }
+		}
+
+		static TempTable<SetOperationTextAmountRow> CreateTextAmountTable(IDataContext db)
+		{
+			var rows = db.CreateLocalTable<SetOperationTextAmountRow>();
+
+			db.Insert(new SetOperationTextAmountSeed { Id = 1, Text = "12.25", Money = 12.25m }, tableName: rows.TableName);
+
+			return rows;
+		}
+
 		// A decimal parameter beside a decimal stored as text or as money is cast to that type as it is: it has no precision or
 		// scale to take from the value. Firebird and PostgreSQL do not size such a cast from the value; the others write no such
 		// cast.
@@ -3292,7 +3317,7 @@ namespace Tests.Linq
 		public void DecimalParameterInSetOperationBesideTextKeepsTheTextType([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllSybase)] string context, [Values] bool money)
 		{
 			using var db   = GetDataContext(context);
-			using var rows = db.CreateLocalTable(new[] { new SetOperationTextAmountRow { Id = 1, Text = 12.25m, Money = 12.25m } });
+			using var rows = CreateTextAmountTable(db);
 
 			var amount = 1.5m;
 
@@ -3323,12 +3348,13 @@ namespace Tests.Linq
 		}
 
 		// A decimal parameter beside a type it is not sized against (text, money) or in the recursive part of a CTE is cast to that
-		// type as it is, so its value is not read and the command is rendered once. Firebird sizes a cast to text from the value.
+		// type as it is, so its value is not read and the command is rendered once. Firebird sizes a cast to text from the value;
+		// Sybase has no CTE. The render counter is per thread, so the test runs without LinqService.
 		[Test, QueryCacheTest]
 		public void DecimalParameterCastToTheOtherSideReusesCommand([IncludeDataSources(false, TestProvName.AllSqlServer2008Plus, TestProvName.AllSybase, TestProvName.AllFirebird)] string context)
 		{
 			using var db      = GetDataContext(context);
-			using var rows    = db.CreateLocalTable(new[] { new SetOperationTextAmountRow { Id = 1, Text = 12.25m, Money = 12.25m } });
+			using var rows    = CreateTextAmountTable(db);
 			using var amounts = db.CreateLocalTable(new[] { new SetOperationAmountRow { Id = 1, Amount = 1234567890.12m } });
 
 			var amount = 1.5m;
@@ -3493,8 +3519,8 @@ namespace Tests.Linq
 			public decimal Value { get; } = value;
 		}
 
-		// A cast that states only the scale takes the precision from the integer digits of the value; one that states only the
-		// precision takes as many places of the value as are left after its integer digits.
+		// A cast that states only the scale keeps it and takes the precision from the integer digits of the value; one that states
+		// only the precision takes as many places of the value as are left after its integer digits.
 		[Test]
 		public void DecimalCastWithOneStatedFacetHoldsTheValue([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllSybase, TestProvName.AllFirebird)] string context)
 		{
@@ -3523,7 +3549,7 @@ namespace Tests.Linq
 			var withPrecision = rows
 				.Select(r => Sql.AsSql(Sql.Convert<PrecisionOnlyAmount, decimal>(d)));
 
-			foreach (var (value, toPrecision) in new[] { (1.5m, 1.5m), (123.456m, 123m), (1.2345m, 1.23m) })
+			foreach (var (value, toScale, toPrecision) in new[] { (1.5m, 1.5m, 1.5m), (123.456m, 123.456m, 123m), (1.2345m, 1.2345m, 1.23m), (1.1234512m, 1.12345m, 1.12m) })
 			{
 				d = value;
 
@@ -3532,12 +3558,12 @@ namespace Tests.Linq
 				withScale
 					.First()
 					.Value
-					.ShouldBe(value, tolerance, $"scale, First, {value}");
+					.ShouldBe(toScale, tolerance, $"scale, First, {value}");
 
 				withScale
 					.ToArray()
 					.Select(v => v.Value)
-					.ShouldBe(new[] { value }, tolerance, $"scale, ToArray, {value}");
+					.ShouldBe(new[] { toScale }, tolerance, $"scale, ToArray, {value}");
 
 				withPrecision
 					.First()

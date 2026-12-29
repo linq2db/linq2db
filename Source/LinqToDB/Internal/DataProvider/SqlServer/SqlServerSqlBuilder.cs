@@ -548,8 +548,8 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 		{
 			if (value is SqlValue { Value: decimal val })
 				dataType = CorrectDecimalFacets(dataType, val);
-			// a decimal cast keeps the precision it states and takes only a missing facet from the value, so the value is read
-			// only then; a scale stated without a precision is the smallest one, as in the result of a set operation
+			// a decimal cast keeps the precision and scale it states and takes only a missing one from the value, so the value
+			// is read only then
 			else if (value is SqlParameter param
 				&& IsDecimalCastType(dataType)
 				&& (dataType.Precision == null || dataType.Scale == null))
@@ -560,7 +560,7 @@ namespace LinqToDB.Internal.DataProvider.SqlServer
 				if (providerValue is not decimal && dataType is { DataType: DataType.Decimal, Precision: null, Scale: null })
 					dataType = dataType.WithPrecisionScale(38, 17);
 				else
-					dataType = SizeDecimalFacetsToValue(dataType, providerValue, maxPrecision: 38, widenStatedScale: true);
+					dataType = SizeDecimalFacetsToValue(dataType, providerValue, MaxDecimalPrecision);
 			}
 
 			base.BuildTypedExpression(dataType, value);

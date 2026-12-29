@@ -678,22 +678,19 @@ namespace LinqToDB.Internal.DataProvider.Firebird
 				{
 					var providerValue = GetRenderValue(param).ProviderValue;
 
-					// the default FirebirdSqlExpressionConvertVisitor gives a cast to decimal over another expression; the result of a
-					// set operation takes the largest scale of its sides within the 18 digits, so a stated scale is kept and not
-					// widened: a wider one may not leave room for the integer digits of the other side
+					// the default FirebirdSqlExpressionConvertVisitor gives a cast to decimal over another expression
 					if (providerValue is not decimal && dataType is { DataType: DataType.Decimal, Precision: null, Scale: null })
 						dataType = dataType.WithPrecisionScale(18, 10);
 					else
-						dataType = SizeDecimalFacetsToValue(dataType, providerValue, MaxDecimalPrecision, widenStatedScale: false);
+						dataType = SizeDecimalFacetsToValue(dataType, providerValue, MaxDecimalPrecision);
 				}
 
 				base.BuildTypedExpression(dataType, value);
 			}
 		}
 
-		// the most digits of a type sized from a value: BuildDataTypeFromDataType writes a larger precision as 10, which can leave the
-		// scale above the precision
-		const int MaxDecimalPrecision = 18;
+		// BuildDataTypeFromDataType writes a larger precision as 10, which can leave the scale above the precision
+		private protected override int MaxDecimalPrecision => 18;
 
 		// a client collection with parameters casts each of them to the type of its member, whose default Decimal(18, 10) may not
 		// hold the value, so a decimal one is sized from the value

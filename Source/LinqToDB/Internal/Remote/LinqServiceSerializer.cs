@@ -1830,6 +1830,7 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 						Append(elem.Expression);
 						Append(elem.FromType);
 						Append(elem.IsMandatory);
+						Append(elem.WidensToValue);
 						break;
 					}
 
@@ -3184,8 +3185,9 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 						var expression = Read<ISqlExpression>();
 						var fromType   = Read<SqlDataType>();
 						var mandatory  = ReadBool();
+						var widens     = ReadBool();
 
-						obj = new SqlCastExpression(expression!, dataType!, fromType, mandatory);
+						obj = new SqlCastExpression(expression!, dataType!, fromType, mandatory) { WidensToValue = widens };
 
 						break;
 					}

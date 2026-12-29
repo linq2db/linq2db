@@ -3732,7 +3732,11 @@ namespace LinqToDB.Internal.SqlProvider
 				? parameterCast.Parameter
 				: castExpression.Expression;
 
-			BuildTypedExpression(castExpression.ToType, expression);
+			var toType = castExpression.WidensToValue && expression is SqlParameter parameter
+				? WidenDecimalCastToValue(castExpression.ToType, parameter)
+				: castExpression.ToType;
+
+			BuildTypedExpression(toType, expression);
 		}
 
 		/// <summary>
@@ -4704,29 +4708,43 @@ namespace LinqToDB.Internal.SqlProvider
 		/// <summary>
 		/// Fills in the precision or scale that a cast to decimal over a parameter leaves unset from <paramref name="providerValue"/>,
 		/// the value bound to the parameter (see <see cref="CorrectDecimalFacets"/>), within <paramref name="maxPrecision"/> digits
-		/// (see <see cref="LimitDecimalPrecision"/>). With <paramref name="widenStatedScale"/>, a scale stated without a precision is
-		/// the smallest scale: a value with more places keeps them, as a set operation gives its result the largest scale of its
-		/// sides. A <see langword="null"/> has no digits, so a cast that states only the scale gets the smallest precision for it and
-		/// does not widen the type of a set operation it is a side of; any other value that is not a decimal gets the most digits.
+		/// (see <see cref="LimitDecimalPrecision"/>). A <see langword="null"/> has no digits, so a cast that states only the scale gets
+		/// the smallest precision for it; any other value that is not a decimal gets the most digits.
 		/// </summary>
-		private protected static DbDataType SizeDecimalFacetsToValue(DbDataType dataType, object? providerValue, int maxPrecision, bool widenStatedScale)
+		private protected static DbDataType SizeDecimalFacetsToValue(DbDataType dataType, object? providerValue, int maxPrecision)
 		{
 			if (providerValue is decimal decValue)
-			{
-				if (widenStatedScale && dataType is { Precision: null, Scale: int statedScale })
-				{
-					var (_, valueScale) = DecimalHelper.GetFacets(decValue);
-
-					dataType = dataType.WithScale(Math.Max(statedScale, valueScale));
-				}
-
 				return LimitDecimalPrecision(CorrectDecimalFacets(dataType, decValue, updateNullsOnly: true), maxPrecision);
-			}
 
 			if (dataType is { Precision: null, Scale: int scale })
 				return dataType.WithPrecision(providerValue is null or DBNull ? Math.Max(scale, 1) : maxPrecision);
 
 			return dataType;
+		}
+
+		/// <summary>
+		/// The most digits of a decimal type that a builder sizes from a value.
+		/// </summary>
+		private protected virtual int MaxDecimalPrecision => 38;
+
+		/// <summary>
+		/// The type of a cast over a parameter that a set operation adds to give the parameter the type of its other side (see
+		/// <see cref="SqlCastExpression.WidensToValue"/>): a decimal value that does not fit that type widens it to the largest scale
+		/// and the integer digits of the value, within <see cref="MaxDecimalPrecision"/> digits that keep the integer digits, as the
+		/// result of the set operation has the largest scale of its sides. A value that fits, a <see langword="null"/> and a value that
+		/// is not a decimal keep the type; a type without precision and scale is left to the provider, which sizes it from the value.
+		/// </summary>
+		DbDataType WidenDecimalCastToValue(DbDataType dataType, SqlParameter parameter)
+		{
+			if (dataType is { Precision: null, Scale: null } || GetRenderValue(parameter).ProviderValue is not decimal decValue)
+				return dataType;
+
+			var (precision, scale) = DecimalHelper.GetFacets(decValue);
+
+			var widenedScale     = Math.Max(dataType.Scale ?? 0, scale);
+			var widenedPrecision = Math.Max(dataType.Precision ?? 0, precision - scale + widenedScale);
+
+			return LimitDecimalPrecision(dataType.WithPrecisionScale(widenedPrecision, widenedScale), MaxDecimalPrecision);
 		}
 
 		/// <summary>
