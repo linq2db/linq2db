@@ -159,6 +159,30 @@ namespace Tests.Linq
 		}
 
 		[Test]
+		public void CompiledDateShiftedByNullableParameter([DataSources] string context)
+		{
+			var plus  = CompiledQuery.Compile((ITestDataContext db, TimeSpan? ts) => db.Types.Select(t => t.DateTimeValue + ts));
+			var minus = CompiledQuery.Compile((ITestDataContext db, TimeSpan? ts) => db.Types.Select(t => t.DateTimeValue - ts));
+
+			using var db = GetDataContext(context);
+
+			var dates = db.Types
+				.Select(t => t.DateTimeValue)
+				.ToList();
+
+			foreach (var ts in new TimeSpan?[] { TimeSpan.FromDays(1), null })
+			{
+				AreEqual(
+					dates.Select(d => d + ts),
+					plus(db, ts));
+
+				AreEqual(
+					dates.Select(d => d - ts),
+					minus(db, ts));
+			}
+		}
+
+		[Test]
 		public void CompiledTest2([DataSources] string context)
 		{
 			var query = CompiledQuery.Compile((ITestDataContext db, int n) =>

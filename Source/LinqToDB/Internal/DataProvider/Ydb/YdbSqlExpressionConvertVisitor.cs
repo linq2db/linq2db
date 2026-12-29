@@ -68,18 +68,29 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 			var longType     = Factory.GetDbDataType(typeof(long));
 			var intervalType = Factory.GetDbDataType(typeof(TimeSpan)).WithDataType(DataType.Interval);
 
-			var ticks        = element.IsSubtract ? Factory.Multiply(longType, element.Interval, -1L) : element.Interval;
-			var microseconds = Factory.Div(longType, ticks, TimeSpan.TicksPerMillisecond / 1000);
-			var interval     = Factory.Function(intervalType, "DateTime::IntervalFromMicroseconds", microseconds);
-
 			var temporal     = element.Temporal;
 			var temporalType = Factory.GetDbDataType(temporal);
 
-			if (temporalType.SystemType.ToUnderlying() == typeof(DateTime))
+			// Asked of the shift, which has the type a converter stores.
+			if (element.Type.SystemType.ToUnderlying() == typeof(DateTime))
 			{
-				temporalType = new DbDataType(temporalType.SystemType, IsWide(temporal) ? DataType.Timestamp64 : DataType.DateTime2);
+				temporalType = new DbDataType(element.Type.SystemType, IsWide(temporal) ? DataType.Timestamp64 : DataType.DateTime2);
 				temporal     = Factory.Cast(temporal, temporalType, true);
 			}
+
+			// A duration the client holds is bound or written as an interval, and is added as it stands.
+			if (QueryHelper.UnwrapNullablity(element.Interval) is not SqlIntervalDifferenceExpression and { SystemType: { } amountType } && amountType.ToUnderlying() == typeof(TimeSpan))
+			{
+				var shifted = element.IsSubtract
+					? Factory.Sub(temporalType, temporal, element.Interval)
+					: Factory.Add(temporalType, temporal, element.Interval);
+
+				return Factory.Cast(shifted, temporalType, true);
+			}
+
+			var ticks        = element.IsSubtract ? Factory.Multiply(longType, element.Interval, -1L) : element.Interval;
+			var microseconds = Factory.Div(longType, ticks, TimeSpan.TicksPerMillisecond / 1000);
+			var interval     = Factory.Function(intervalType, "DateTime::IntervalFromMicroseconds", microseconds);
 
 			return Factory.Cast(Factory.Add(temporalType, temporal, interval), temporalType, true);
 		}

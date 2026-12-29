@@ -50,7 +50,7 @@ namespace LinqToDB.Internal.DataProvider.DuckDB
 		{
 			var longType = Factory.GetDbDataType(typeof(long));
 
-			return Factory.Expression(longType, Precedence.Multiplicative, "{0} // {1}", value, Factory.Value(longType, divisor));
+			return Factory.Expression(longType, Precedence.Multiplicative, "{0} // {1}", SqlFlags.None, ParametersNullabilityType.IfAnyParameterNullable, value, Factory.Value(longType, divisor));
 		}
 
 		/// <inheritdoc />
@@ -105,13 +105,20 @@ namespace LinqToDB.Internal.DataProvider.DuckDB
 			// Through the truncating divide, for the reason TruncateDivide states above: DuckDB's / produces a
 			// double even between two integers, and To_Microseconds takes a BIGINT - so a tick count that is not a
 			// whole number of microseconds would hand a fraction to an integer parameter.
-			var microseconds = TruncateDivide(element.Interval, TimeSpan.TicksPerMillisecond / 1000);
-			var interval     = Factory.Function(longType.WithDataType(DataType.Interval), "To_Microseconds", microseconds);
+			// A duration the client holds is bound or written as an interval, and is added as it stands.
+			var interval     = QueryHelper.UnwrapNullablity(element.Interval) is not SqlIntervalDifferenceExpression and { SystemType: { } amountType } && amountType.ToUnderlying() == typeof(TimeSpan)
+				? TypeParameter(element.Interval)
+				: Factory.Function(longType.WithDataType(DataType.Interval), "To_Microseconds", TruncateDivide(element.Interval, TimeSpan.TicksPerMillisecond / 1000));
 			var type         = Factory.GetDbDataType(element.Temporal);
 
 			// The date is cast rather than passed through: a parameter reaches DuckDB as an untyped literal, and
-			// it will not choose between the overloads of + for a string and an interval.
-			var temporal = Factory.Cast(element.Temporal, type.WithDataType(DataType.DateTime2), true);
+			// it will not choose between the overloads of + for a string and an interval. A value stored with a time
+			// zone keeps its own type: cast to a TIMESTAMP it is converted to the session's time zone.
+			var isZoned  = element.Type.SystemType.UnwrapNullableType() == typeof(DateTimeOffset) || type.DataType == DataType.DateTimeOffset;
+			var temporal = Factory.Cast(
+				element.Temporal,
+				isZoned ? type.WithDataType(DataType.DateTimeOffset) : type.WithDataType(DataType.DateTime2),
+				true);
 
 			return element.IsSubtract
 				? Factory.Sub(type, temporal, interval)
