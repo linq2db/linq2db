@@ -34,13 +34,16 @@ namespace LinqToDB.Metadata
 						case 0: break;
 						case 1: attr.Name = names[0]; break;
 						case 2:
-							attr.Name   = names[0];
-							attr.Schema = names[1];
+							attr.Name   = names[1];
+							attr.Schema = names[0];
 							break;
 						default:
 							throw new MetadataException($"Invalid table name '{name}' of type '{type.FullName}'");
 					}
 				}
+
+				if (t.Schema != null)
+					attr.Schema = t.Schema;
 
 				return new MappingAttribute[] { attr };
 			}
