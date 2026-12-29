@@ -109,7 +109,7 @@ namespace LinqToDB.Internal.DataProvider.DuckDB
 			var interval     = QueryHelper.UnwrapNullablity(element.Interval) is not SqlIntervalDifferenceExpression and { SystemType: { } amountType } && amountType.ToUnderlying() == typeof(TimeSpan)
 				? TypeParameter(element.Interval)
 				: Factory.Function(longType.WithDataType(DataType.Interval), "To_Microseconds", TruncateDivide(element.Interval, TimeSpan.TicksPerMillisecond / 1000));
-			var type         = Factory.GetDbDataType(element.Temporal);
+			var type         = GetShiftedDateType(element.Temporal);
 
 			// The date is cast rather than passed through: a parameter reaches DuckDB as an untyped literal, and
 			// it will not choose between the overloads of + for a string and an interval. A value stored with a time

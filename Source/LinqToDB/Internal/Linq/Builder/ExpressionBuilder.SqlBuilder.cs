@@ -301,9 +301,9 @@ namespace LinqToDB.Internal.Linq.Builder
 			return _buildVisitor.UsingColumnDescriptor(columnDescriptor);
 		}
 
-		internal IDisposable UsingColumnDescriptorBeside(ColumnDescriptor? columnDescriptor, ISqlExpression expr)
+		internal IDisposable UsingColumnDescriptorBeside(ISqlExpression expr)
 		{
-			return _buildVisitor.UsingColumnDescriptorBeside(columnDescriptor, expr);
+			return _buildVisitor.UsingColumnDescriptorBeside(expr);
 		}
 
 #pragma warning disable RS0059 // Do not add multiple public overloads with optional parameters
@@ -419,15 +419,17 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		#region Build Constant
 
-		readonly Dictionary<(Expression, ColumnDescriptor?, int),SqlValue> _constants = new ();
+		readonly Dictionary<(Expression, ColumnDescriptor?, bool, int),SqlValue> _constants = new ();
 
-		public SqlValue? BuildConstant(MappingSchema mappingSchema, Expression expr, ColumnDescriptor? columnDescriptor)
+		public SqlValue? BuildConstant(MappingSchema mappingSchema, Expression expr, ColumnDescriptor? columnDescriptor, bool keepsValueType)
 		{
-			var key = (expr, columnDescriptor, ((IConfigurationID)mappingSchema).ConfigurationID);
+			var key = (expr, columnDescriptor, keepsValueType, ((IConfigurationID)mappingSchema).ConfigurationID);
 			if (_constants.TryGetValue(key, out var sqlValue))
 				return sqlValue;
 
-			var dbType = columnDescriptor?.GetDbDataType(true).WithSystemType(expr.Type) ?? mappingSchema.GetDbDataType(expr.Type);
+			var dbType = columnDescriptor == null
+				? mappingSchema.GetDbDataType(expr.Type)
+				: (keepsValueType ? ParametersContext.GetComputedDateType(mappingSchema, columnDescriptor) : columnDescriptor.GetDbDataType(true)).WithSystemType(expr.Type);
 
 			var unwrapped = expr.Unwrap();
 			if (unwrapped != expr && !mappingSchema.ValueToSqlConverter.CanConvert(dbType.SystemType) &&

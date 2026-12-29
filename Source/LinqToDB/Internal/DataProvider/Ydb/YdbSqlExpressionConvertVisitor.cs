@@ -51,7 +51,7 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 		/// adding it natively.
 		/// </summary>
 		/// <remarks>
-		/// A <see cref="DateTime"/> is cast to <c>Timestamp</c> first, whatever its mapping declares: adding an
+		/// The date is cast to <c>Timestamp</c> first, whatever its mapping declares: adding an
 		/// interval keeps the type of the date, and a <c>Date</c> or a <c>Datetime</c> hold no time of day and no
 		/// fraction of a second respectively, while a column of either mapped as a plain <see cref="DateTime"/> is not
 		/// declared as one. The target is built from the CLR type, so a mapped <c>DbType</c> does not render the cast
@@ -68,15 +68,9 @@ namespace LinqToDB.Internal.DataProvider.Ydb
 			var longType     = Factory.GetDbDataType(typeof(long));
 			var intervalType = Factory.GetDbDataType(typeof(TimeSpan)).WithDataType(DataType.Interval);
 
-			var temporal     = element.Temporal;
-			var temporalType = Factory.GetDbDataType(temporal);
-
 			// Asked of the shift, which has the type a converter stores.
-			if (element.Type.SystemType.ToUnderlying() == typeof(DateTime))
-			{
-				temporalType = new DbDataType(element.Type.SystemType, IsWide(temporal) ? DataType.Timestamp64 : DataType.DateTime2);
-				temporal     = Factory.Cast(temporal, temporalType, true);
-			}
+			var temporalType = new DbDataType(element.Type.SystemType, IsWide(element.Temporal) ? DataType.Timestamp64 : DataType.DateTime2);
+			var temporal     = Factory.Cast(element.Temporal, temporalType, true);
 
 			// A duration the client holds is bound or written as an interval, and is added as it stands.
 			if (QueryHelper.UnwrapNullablity(element.Interval) is not SqlIntervalDifferenceExpression and { SystemType: { } amountType } && amountType.ToUnderlying() == typeof(TimeSpan))

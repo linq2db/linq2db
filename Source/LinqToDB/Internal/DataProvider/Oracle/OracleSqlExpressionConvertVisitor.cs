@@ -115,7 +115,7 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 			var intervalType = Factory.GetDbDataType(typeof(TimeSpan));
 
 			var temporal     = element.Temporal;
-			var temporalType = Factory.GetDbDataType(temporal);
+			var temporalType = GetShiftedDateType(temporal);
 
 			// Asked of the shift, which has the type a converter stores. A value stored with a time zone is added to
 			// as it is: a cast to a timestamp would drop the zone, and the sum would be compared and assigned in the

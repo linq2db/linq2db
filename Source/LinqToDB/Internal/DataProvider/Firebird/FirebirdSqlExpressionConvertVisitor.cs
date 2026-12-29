@@ -91,7 +91,7 @@ namespace LinqToDB.Internal.DataProvider.Firebird
 					10);
 
 			var temporal     = element.Temporal;
-			var temporalType = Factory.GetDbDataType(temporal);
+			var temporalType = GetShiftedDateType(temporal);
 
 			// Asked of the shift, which has the type a converter stores. A value stored with a time zone keeps its type:
 			// cast to a TIMESTAMP it is converted to the session's time zone.

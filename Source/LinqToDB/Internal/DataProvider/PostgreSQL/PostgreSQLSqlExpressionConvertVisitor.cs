@@ -40,7 +40,7 @@ namespace LinqToDB.Internal.DataProvider.PostgreSQL
 		/// </remarks>
 		protected override ISqlExpression? LowerTemporalArithmetic(SqlTemporalArithmeticExpression element)
 		{
-			var type     = Factory.GetDbDataType(element.Temporal);
+			var type     = GetShiftedDateType(element.Temporal);
 			var amount   = QueryHelper.UnwrapNullablity(element.Interval);
 			var interval = amount is SqlIntervalDifferenceExpression || amount.SystemType?.ToUnderlying() == typeof(TimeSpan)
 				? element.Interval

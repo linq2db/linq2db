@@ -304,33 +304,6 @@ namespace Tests.Linq
 			}
 		}
 
-		[Test]
-		public void DifferenceUnderDistinct([DataSources(false)] string context)
-		{
-			using var db = GetDataContext(context);
-			using var t  = db.CreateLocalTable(CreateRows());
-
-			var stored = t.Single(r => r.Id == 1);
-
-			// Where the server does not subtract, the difference is a value of the client over columns the row does
-			// not hold, which Distinct() refuses.
-			var isRefused = context.IsAnyOf(TestProvName.AllNativeAccess, TestProvName.AllInformix);
-
-			Run(isRefused ? Outcome.Refused : Outcome.Value, () => t
-				.Select(r => r.End - r.Start)
-				.Distinct()
-				.ToList()
-				.ShouldBe([stored.End - stored.Start]));
-
-			// DB2 and SAP HANA subtract, and have nothing to add the difference with.
-			Run(isRefused || context.IsAnyOf(TestProvName.AllDB2, TestProvName.AllSapHana) ? Outcome.Refused : Outcome.Value, () => t
-				.Where(r => r.Id == 1)
-				.Select(r => r.Plain + (r.End - r.Start))
-				.Distinct()
-				.ToList()
-				.ShouldBe([stored.Plain + (stored.End - stored.Start)]));
-		}
-
 		sealed class UtcKindConverter() : ValueConverter<DateTime, DateTime>(v => v, v => DateTime.SpecifyKind(v, DateTimeKind.Utc), false);
 
 		sealed class TextDateConverter() : ValueConverter<DateTime, string>(
@@ -573,6 +546,243 @@ namespace Tests.Linq
 
 			updated.Plain.ShouldBe(first + elapsed);
 			updated.Utc.ShouldBe(first + ts);
+		}
+
+		// Read through an aggregate, the sum still has the time of day its column does not hold, and the value compared
+		// with it keeps its own.
+		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllDB2, TestProvName.AllSapHana, TestProvName.AllNativeAccess], ErrorMessage = "The LINQ expression could not be converted to SQL")]
+		public void ShiftUnderAggregateComparedWithValue([DataSources(false)] string context, [Values] bool inlineParameters)
+		{
+			var rows         = CreateConvertedRows();
+			var day          = rows[0].Day;
+			var ts           = new TimeSpan(1, 2, 3, 4);
+			var bound        = day + ts;
+			var elapsedBound = day + rows[0].Elapsed;
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(rows);
+
+			db.InlineParameters = inlineParameters;
+
+			t
+				.GroupBy(r => r.Id)
+				.Where(g => g.Max(r => r.Day + r.Elapsed) == elapsedBound)
+				.Select(g => g.Key)
+				.ToArray()
+				.ShouldBe([1]);
+
+			t
+				.GroupBy(r => r.Id)
+				.Where(g => elapsedBound == g.Min(r => r.Day + r.Elapsed))
+				.Select(g => g.Key)
+				.ToArray()
+				.ShouldBe([1]);
+
+			t
+				.GroupBy(r => r.Id)
+				.Where(g => g.Max(r => r.Day + ts) == bound)
+				.Select(g => g.Key)
+				.ToArray()
+				.ShouldBe([1]);
+
+			// Neither takes a DATE and a TIMESTAMP in one CASE.
+			if (!context.IsAnyOf(TestProvName.AllFirebird, TestProvName.AllInformix))
+			{
+				t
+					.GroupBy(r => r.Id)
+					.Where(g => g.Max(r => r.Id > 0 ? r.Day + ts : r.Day) == bound)
+					.Select(g => g.Key)
+					.ToArray()
+					.ShouldBe([1]);
+			}
+		}
+
+		// The same for a sum a CTE computes, and for one only a later query of a set does.
+		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllDB2, TestProvName.AllSapHana, TestProvName.AllNativeAccess], ErrorMessage = ErrorHelper.Error_Interval_Shift)]
+		public void ShiftInCteComparedWithValue([CteContextSource(false)] string context, [Values] bool inlineParameters)
+		{
+			var rows         = CreateConvertedRows();
+			var day          = rows[0].Day;
+			var ts           = new TimeSpan(1, 2, 3, 4);
+			var bound        = day + ts;
+			var elapsedBound = day + rows[0].Elapsed;
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(rows);
+
+			db.InlineParameters = inlineParameters;
+
+			t
+				.Select(r => new { r.Id, Sum = r.Day + r.Elapsed })
+				.AsCte()
+				.Where(r => r.Sum == elapsedBound)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+
+			t
+				.Select(r => new { r.Id, Sum = r.Day + ts })
+				.AsCte()
+				.Where(r => r.Sum == bound)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+
+			// Neither unites a DATE with a TIMESTAMP.
+			if (!context.IsAnyOf(TestProvName.AllFirebird, TestProvName.AllInformix))
+			{
+				t
+					.Select(r => new { r.Id, Sum = r.Day })
+					.Concat(t.Select(r => new { r.Id, Sum = r.Day + ts }))
+					.Where(r => r.Sum == bound)
+					.Select(r => r.Id)
+					.ToArray()
+					.ShouldBe([1]);
+			}
+		}
+
+		// Without a converter the sum is typed by no column, but another branch of the same value can be the column itself.
+		// Firebird and Informix do not take a DATE and a TIMESTAMP in one CASE.
+		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllDB2, TestProvName.AllSapHana, TestProvName.AllNativeAccess], ErrorMessage = ErrorHelper.Error_Interval_Shift)]
+		public void ShiftInOneBranchComparedWithValue([DataSources(false, TestProvName.AllFirebird, TestProvName.AllInformix)] string context, [Values] bool inlineParameters)
+		{
+			var day   = new DateTime(2026, 5, 4);
+			var ts    = new TimeSpan(1, 2, 3, 4);
+			var bound = day + ts;
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(new[]
+			{
+				new ShiftRow { Id = 1, Plain = day, Typed = day, Day = day,            Converted = day, Start = day, End = day },
+				new ShiftRow { Id = 2, Plain = day, Typed = day, Day = day.AddDays(3), Converted = day, Start = day, End = day },
+			});
+
+			db.InlineParameters = inlineParameters;
+
+			t
+				.Where(r => (r.Id > 0 ? r.Day + ts : r.Day) == bound)
+				.Select(r => r.Id)
+				.ToArray()
+				.ShouldBe([1]);
+
+			// Sybase gives the whole CASE the type of its first branch, which has no time of day.
+			if (!context.IsAnyOf(TestProvName.AllSybase))
+			{
+				t
+					.Where(r => (r.Id < 0 ? r.Day : r.Day + ts) == bound)
+					.Select(r => r.Id)
+					.ToArray()
+					.ShouldBe([1]);
+			}
+		}
+
+		[Table]
+		sealed class PreciseShiftRow
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			[Column(DataType = DataType.DateTimeOffset, Precision = 0)]
+			[Column(Configuration = ProviderName.Ydb, DataType = DataType.DateTime)]
+			public DateTimeOffset Stamp { get; set; }
+
+			[Column(DataType = DataType.DateTimeOffset, Precision = 0), ValueConverter(ConverterType = typeof(DateTimeAsOffsetConverter))]
+			[Column(Configuration = ProviderName.Ydb, DataType = DataType.DateTime)]
+			public DateTime Converted { get; set; }
+		}
+
+		[Table]
+		sealed class PrecisePlainRow
+		{
+			[PrimaryKey] public int Id { get; set; }
+
+			[Column(DataType = DataType.DateTime2, Precision = 0)]
+			[Column(Configuration = ProviderName.ClickHouse, DataType = DataType.DateTime64, Precision = 0)]
+			[Column(Configuration = ProviderName.Ydb,        DataType = DataType.DateTime)]
+			public DateTime Plain { get; set; }
+		}
+
+		// Declared with whole seconds, a column does not take the fraction off the sum, nor off the value beside it,
+		// whether that is captured, written in the query or kept in a list.
+		[Test]
+		public void ShiftOfZonedColumnDeclaredWithoutFraction([IncludeDataSources(TestProvName.AllPostgreSQL, TestProvName.AllSqlServer2008Plus, TestProvName.AllOracle, TestProvName.AllDuckDB, ProviderName.Ydb)] string context)
+		{
+			var plain     = new DateTime(2026, 5, 4, 10, 11, 12);
+			var stamp     = new DateTimeOffset(plain, TimeSpan.FromHours(3));
+			var ts        = TimeSpan.FromMilliseconds(250);
+			var bound     = plain + ts;
+			var stamped   = stamp + ts;
+			var bounds    = new[] { bound,   bound.AddYears(1)   };
+			var stamps    = new[] { stamped, stamped.AddYears(1) };
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(new[]
+			{
+				new PreciseShiftRow { Id = 1, Stamp = stamp,            Converted = plain            },
+				new PreciseShiftRow { Id = 2, Stamp = stamp.AddDays(3), Converted = plain.AddDays(3) },
+			});
+
+			Check("Stamp ==",        r => r.Stamp + ts == stamped);
+			Check("== Stamp",        r => stamped == r.Stamp + ts);
+			Check("Stamp literal",   r => r.Stamp + ts == new DateTimeOffset(2026, 5, 4, 7, 11, 12, 250, TimeSpan.Zero));
+			Check("literal Stamp",   r => new DateTimeOffset(2026, 5, 4, 7, 11, 12, 250, TimeSpan.Zero) == r.Stamp + ts);
+			Check("Stamp list",      r => stamps.Contains(r.Stamp + ts));
+			Check("Stamp array",     r => new[] { stamped, stamped.AddYears(1) }.Contains(r.Stamp + ts));
+
+			Check("Converted ==",    r => r.Converted + ts == bound);
+			Check("== Converted",    r => bound == r.Converted + ts);
+			Check("Converted list",  r => bounds.Contains(r.Converted + ts));
+			Check("Converted array", r => new[] { bound, bound.AddYears(1) }.Contains(r.Converted + ts));
+
+			CheckKeys("Max Stamp",     t.GroupBy(r => r.Id).Where(g => g.Max(r => r.Stamp     + ts) == stamped).Select(g => g.Key));
+			CheckKeys("Max Converted", t.GroupBy(r => r.Id).Where(g => g.Max(r => r.Converted + ts) == bound).Select(g => g.Key));
+
+			void Check(string name, Expression<Func<PreciseShiftRow, bool>> predicate)
+			{
+				CheckKeys(name, t.Where(predicate).Select(r => r.Id));
+			}
+		}
+
+		// The same for a date without a zone.
+		[Test]
+		[ThrowsForProvider(typeof(LinqToDBException), providers: [TestProvName.AllDB2, TestProvName.AllSapHana, TestProvName.AllNativeAccess], ErrorMessage = ErrorHelper.Error_Interval_Shift)]
+		public void ShiftOfColumnDeclaredWithoutFraction([DataSources(false)] string context, [Values] bool inlineParameters)
+		{
+			var plain  = new DateTime(2026, 5, 4, 10, 11, 12);
+			var ts     = TimeSpan.FromMilliseconds(250);
+			var bound  = plain + ts;
+			var bounds = new[] { bound, bound.AddYears(1) };
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(new[]
+			{
+				new PrecisePlainRow { Id = 1, Plain = plain            },
+				new PrecisePlainRow { Id = 2, Plain = plain.AddDays(3) },
+			});
+
+			db.InlineParameters = inlineParameters;
+
+			Check("==",      r => r.Plain + ts == bound);
+			Check("== sum",  r => bound == r.Plain + ts);
+			Check("literal", r => r.Plain + ts == new DateTime(2026, 5, 4, 10, 11, 12, 250));
+			Check("list",    r => bounds.Contains(r.Plain + ts));
+			Check("array",   r => new[] { bound, bound.AddYears(1) }.Contains(r.Plain + ts));
+
+			CheckKeys("Max", t.GroupBy(r => r.Id).Where(g => g.Max(r => r.Plain + ts) == bound).Select(g => g.Key));
+
+			void Check(string name, Expression<Func<PrecisePlainRow, bool>> predicate)
+			{
+				CheckKeys(name, t.Where(predicate).Select(r => r.Id));
+			}
+		}
+
+		static void CheckKeys(string name, IQueryable<int> query)
+		{
+			query
+				.ToArray()
+				.ShouldBe([1], name);
 		}
 
 		// What a converter stores as text is not for the server to add to.

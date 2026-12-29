@@ -212,6 +212,27 @@ namespace LinqToDB.Internal.Linq.Builder
 			});
 		}
 
+		/// <summary>
+		/// The type of a value that is written as the values of <paramref name="columnDescriptor"/> are and is compared with a
+		/// date computed from them, which the column may not hold: what is stored in the column is a date, and the type is the
+		/// one such a date has without a column.
+		/// </summary>
+		/// <remarks>
+		/// A column stored with a time zone lends that much, because it says how the value is read, but not the digits it is
+		/// declared with.
+		/// </remarks>
+		internal static DbDataType GetComputedDateType(MappingSchema mappingSchema, ColumnDescriptor columnDescriptor)
+		{
+			var columnType = columnDescriptor.GetDbDataType(true);
+
+			if (columnType.DataType == DataType.DateTimeOffset)
+				return new DbDataType(columnType.SystemType, DataType.DateTimeOffset);
+
+			var storedType = columnDescriptor.ValueConverter?.ToProviderExpression.Body.Type ?? columnType.SystemType;
+
+			return mappingSchema.GetDbDataType(storedType).WithSystemType(columnType.SystemType);
+		}
+
 		ParameterCacheEntry? PrepareParameterCacheEntry(MappingSchema mappingSchema, Expression paramExpression, string parameterName, ColumnDescriptor? columnDescriptor, bool doNotCheckCompatibility, BuildParameterType buildParameterType, bool keepsValueType = false)
 		{
 			Type? elementType     = null;
@@ -231,15 +252,9 @@ namespace LinqToDB.Internal.Linq.Builder
 			var valueType        = elementType ?? paramExpression.Type;
 			var paramType        = elementType ?? paramExpression.UnwrapConvertToNotObject().Type;
 
-			var paramDataType = columnDescriptor?.GetDbDataType(true) ?? mappingSchema.GetDbDataType(paramType);
-
-			// The value is converted as the column's values are, and is not one of them: it is typed as what the
-			// converter returns, not as the column.
-			if (keepsValueType && columnDescriptor?.ValueConverter is { } valueConverter)
-				paramDataType = mappingSchema.GetDbDataType(valueConverter.ToProviderExpression.Body.Type).WithSystemType(paramDataType.SystemType);
-			// Nor does it take the digits the column is declared with.
-			else if (keepsValueType && columnDescriptor != null)
-				paramDataType = paramDataType.WithPrecisionScale(null, paramDataType.Scale);
+			var paramDataType = columnDescriptor == null ? mappingSchema.GetDbDataType(paramType)
+				: keepsValueType                         ? GetComputedDateType(mappingSchema, columnDescriptor)
+				:                                          columnDescriptor.GetDbDataType(true);
 
 			if (paramDataType.EqualsDbOnly(SqlDataType.MakeUndefined(paramType).Type))
 				paramDataType = mappingSchema.GetUnderlyingDataType(paramType, out _).Type;

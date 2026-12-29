@@ -248,7 +248,7 @@ namespace LinqToDB.Internal.SqlQuery
 		/// <returns>Associated column descriptor or <see langword="null"/>.</returns>
 		public static ColumnDescriptor? GetColumnDescriptor(ISqlExpression? expr)
 		{
-			return GetColumnDescriptor(expr, new HashSet<IQueryElement>(Utils.ObjectReferenceEqualityComparer<IQueryElement>.Default), forTyping: false);
+			return GetColumnDescriptor(expr, new ColumnDescriptorLookup(forTyping: false));
 		}
 
 		/// <summary>
@@ -262,7 +262,7 @@ namespace LinqToDB.Internal.SqlQuery
 		/// </remarks>
 		public static ColumnDescriptor? GetColumnDescriptorForTyping(ISqlExpression? expr)
 		{
-			return GetColumnDescriptor(expr, new HashSet<IQueryElement>(Utils.ObjectReferenceEqualityComparer<IQueryElement>.Default), forTyping: true);
+			return GetColumnDescriptor(expr, new ColumnDescriptorLookup(forTyping: true));
 		}
 
 		/// <summary>
@@ -277,10 +277,33 @@ namespace LinqToDB.Internal.SqlQuery
 		/// </remarks>
 		internal static ColumnDescriptor? GetColumnDescriptorForComparedValue(ISqlExpression? expr)
 		{
-			if (GetColumnDescriptor(expr) is { } read && (read.ValueConverter != null || read.DurationUnit != null))
-				return read;
+			return GetColumnDescriptorForComparedValue(expr, out _);
+		}
 
-			return GetColumnDescriptorForTyping(expr) is { ValueConverter: null, DurationUnit: null } typing ? typing : null;
+		/// <inheritdoc cref="GetColumnDescriptorForComparedValue(ISqlExpression?)"/>
+		/// <param name="expr">Compared SQL Expression.</param>
+		/// <param name="isShiftedDate">
+		/// The value of <paramref name="expr"/> is, or in one of its branches can be, a date shifted by an interval, which
+		/// the returned column does not hold.
+		/// </param>
+		internal static ColumnDescriptor? GetColumnDescriptorForComparedValue(ISqlExpression? expr, out bool isShiftedDate)
+		{
+			var isDate = expr?.SystemType?.ToUnderlying() is { } type && (type == typeof(DateTime) || type == typeof(DateTimeOffset));
+			var lookup = new ColumnDescriptorLookup(forTyping: false, findShiftedDate: isDate);
+
+			if (GetColumnDescriptor(expr, lookup) is { } read && (read.ValueConverter != null || read.DurationUnit != null))
+			{
+				isShiftedDate = lookup.IsShiftedDate;
+				return read;
+			}
+
+			lookup = new ColumnDescriptorLookup(forTyping: true, findShiftedDate: isDate);
+
+			var typing = GetColumnDescriptor(expr, lookup);
+
+			isShiftedDate = lookup.IsShiftedDate;
+
+			return typing is { ValueConverter: null, DurationUnit: null } ? typing : null;
 		}
 
 		/// <summary>
@@ -443,47 +466,72 @@ namespace LinqToDB.Internal.SqlQuery
 		}
 
 		/// <summary>
+		/// What a walk to the column of an expression looks for, and what it met on the way.
+		/// </summary>
+		/// <param name="forTyping">
+		/// Decides how much of an aggregate the walk sees through. <see langword="false"/> asks how the value is read back -
+		/// the converter and the unit it is stored in - and passes through any aggregate answering in its argument's terms.
+		/// <see langword="true"/> asks for the column whose declared type may be given to a value written down beside the
+		/// expression, and stops at an aggregate that can outgrow its argument's width.
+		/// </param>
+		/// <param name="findShiftedDate">
+		/// The walk goes on through the branches of an expression whose column is already found, until one of them turns out
+		/// to be a shifted date.
+		/// </param>
+		sealed class ColumnDescriptorLookup(bool forTyping, bool findShiftedDate = false)
+		{
+			/// <summary>
+			/// The elements on the way to the current one, to avoid infinite recursion.
+			/// </summary>
+			public readonly HashSet<IQueryElement> Path = new(Utils.ObjectReferenceEqualityComparer<IQueryElement>.Default);
+
+			public bool ForTyping => forTyping;
+
+			/// <summary>
+			/// A date shifted by an interval was met, so the value is not one the column holds.
+			/// </summary>
+			public bool IsShiftedDate { get; set; }
+
+			public bool IsDone(ColumnDescriptor? found)
+			{
+				return found != null && (!findShiftedDate || IsShiftedDate);
+			}
+		}
+
+		/// <summary>
 		/// Returns <see cref="ColumnDescriptor"/> for <paramref name="expr"/>.
 		/// </summary>
 		/// <param name="expr">Tested SQL Expression.</param>
-		/// <param name="alreadyVisitedElements">Set of already visited elements to avoid infinite recursion.</param>
-		/// <param name="forTyping">
-		/// What the descriptor is wanted for, which decides how much of an aggregate the walk sees through.
-		/// <see langword="false"/> asks how the value is read back - the converter and the unit it is stored in -
-		/// and passes through any aggregate answering in its argument's terms. <see langword="true"/> asks for the
-		/// column whose declared type may be given to a value written down beside this expression, and stops at an
-		/// aggregate that can outgrow its argument's width.
-		/// <para>
-		/// Threaded through the recursion rather than tested at the top, because the aggregate need not be the
-		/// outermost node: a grouped <c>SUM</c> is lifted into a column of the enclosing query, and the walk reaches
-		/// it through that column.
-		/// </para>
+		/// <param name="lookup">
+		/// What is looked for. Threaded through the recursion rather than tested at the top, because the node it decides
+		/// about need not be the outermost one: a grouped <c>SUM</c> is lifted into a column of the enclosing query, and
+		/// the walk reaches it through that column.
 		/// </param>
 		/// <returns>Associated column descriptor or <see langword="null"/>.</returns>
-		static ColumnDescriptor? GetColumnDescriptor(ISqlExpression? expr, HashSet<IQueryElement> alreadyVisitedElements, bool forTyping)
+		static ColumnDescriptor? GetColumnDescriptor(ISqlExpression? expr, ColumnDescriptorLookup lookup)
 		{
-			if (expr != null && !alreadyVisitedElements.Add(expr))
+			if (expr != null && !lookup.Path.Add(expr))
 				return null;
 
-			var result = GetColumnDescriptorCore(expr, alreadyVisitedElements, forTyping);
+			var result = GetColumnDescriptorCore(expr, lookup);
 
 			// Remove after traversal so the guard only prevents cycles along the current path,
 			// not legitimate re-visits from sibling branches (e.g. UNION ALL, CASE, COALESCE).
 			if (expr != null)
-				alreadyVisitedElements.Remove(expr);
+				lookup.Path.Remove(expr);
 
 			return result;
 		}
 
-		static ColumnDescriptor? GetColumnDescriptorCore(ISqlExpression? expr, HashSet<IQueryElement> alreadyVisitedElements, bool forTyping)
+		static ColumnDescriptor? GetColumnDescriptorCore(ISqlExpression? expr, ColumnDescriptorLookup lookup)
 		{
 			switch (expr)
 			{
 				case SqlColumn column:
 				{
-					var result = GetColumnDescriptor(column.Expression, alreadyVisitedElements, forTyping);
+					var result = GetColumnDescriptor(column.Expression, lookup);
 
-					if (result != null)
+					if (lookup.IsDone(result))
 						return result;
 
 					if (column.Parent?.HasSetOperators == true)
@@ -493,34 +541,36 @@ namespace LinqToDB.Internal.SqlQuery
 						{
 							foreach (var setOperator in column.Parent.SetOperators)
 							{
-								result = GetColumnDescriptor(setOperator.SelectQuery.Select.Columns[idx].Expression, alreadyVisitedElements, forTyping);
-								if (result is not null)
+								var branch = GetColumnDescriptor(setOperator.SelectQuery.Select.Columns[idx].Expression, lookup);
+
+								result ??= branch;
+								if (lookup.IsDone(result))
 									return result;
 							}
 						}
 					}
 
-					return null;
+					return result;
 				}
 
 				case SqlField field:
 					return field.ColumnDescriptor;
 
 				case SqlCteTableField cteTableField:
-					return GetColumnDescriptor(cteTableField.CteField, alreadyVisitedElements, forTyping);
+					return GetColumnDescriptor(cteTableField.CteField, lookup);
 
 				case SqlCteField cteField:
-					return GetColumnDescriptor(cteField.Column, alreadyVisitedElements, forTyping);
+					return GetColumnDescriptor(cteField.Column, lookup);
 
 				case SqlExpression sqlExpr when sqlExpr.Parameters.Length == 1 && string.Equals(sqlExpr.Expr, "{0}", StringComparison.Ordinal):
-					return GetColumnDescriptor(sqlExpr.Parameters[0], alreadyVisitedElements, forTyping);
+					return GetColumnDescriptor(sqlExpr.Parameters[0], lookup);
 
 				case SelectQuery { Select.Columns: [var singleColumn] }:
-					return GetColumnDescriptor(singleColumn, alreadyVisitedElements, forTyping);
+					return GetColumnDescriptor(singleColumn, lookup);
 
 				case SqlBinaryExpression binary:
 				{
-					var found = GetColumnDescriptor(binary.Expr1, alreadyVisitedElements, forTyping) ?? GetColumnDescriptor(binary.Expr2, alreadyVisitedElements, forTyping);
+					var found = GetColumnDescriptor(binary.Expr1, lookup) ?? GetColumnDescriptor(binary.Expr2, lookup);
 					if (found?.GetDbDataType(true).SystemType != binary.SystemType)
 						return null;
 					return found;
@@ -542,10 +592,12 @@ namespace LinqToDB.Internal.SqlQuery
 							: null;
 
 						if (remaining != null)
-							return GetColumnDescriptor(remaining, alreadyVisitedElements, forTyping);
+							return GetColumnDescriptor(remaining, lookup);
 					}
 
-					var found = GetColumnDescriptor(shift.Temporal, alreadyVisitedElements, forTyping);
+					lookup.IsShiftedDate = true;
+
+					var found = GetColumnDescriptor(shift.Temporal, lookup);
 					if (found == null)
 						return null;
 
@@ -558,18 +610,18 @@ namespace LinqToDB.Internal.SqlQuery
 					if (found.ValueConverter != null)
 						return found;
 
-					return forTyping && columnType.DataType == DataType.DateTimeOffset ? found : null;
+					return lookup.ForTyping && columnType.DataType == DataType.DateTimeOffset ? found : null;
 				}
 
 				case SqlNullabilityExpression nullability:
-					return GetColumnDescriptor(nullability.SqlExpression, alreadyVisitedElements, forTyping);
+					return GetColumnDescriptor(nullability.SqlExpression, lookup);
 
 				// Same rule as the binary branch above: the operand's descriptor still describes the result as
 				// long as the operation left the type alone. Without this, negating a column with a value
 				// converter loses the converter and the value is read as its raw provider representation.
 				case SqlUnaryExpression unary:
 				{
-					var found = GetColumnDescriptor(unary.Expr, alreadyVisitedElements, forTyping);
+					var found = GetColumnDescriptor(unary.Expr, lookup);
 					if (found?.GetDbDataType(true).SystemType != unary.SystemType)
 						return null;
 					return found;
@@ -590,7 +642,7 @@ namespace LinqToDB.Internal.SqlQuery
 				// statement stays valid and the value is read through the wrong conversion.
 				case SqlCastExpression cast:
 				{
-					var found = GetColumnDescriptor(cast.Expression, alreadyVisitedElements, forTyping);
+					var found = GetColumnDescriptor(cast.Expression, lookup);
 					if (found == null)
 						return null;
 
@@ -616,7 +668,7 @@ namespace LinqToDB.Internal.SqlQuery
 					// Length is deliberately not compared. It bounds how much of a value is kept rather than which
 					// values exist, and a bound beside a cast that renamed a string type has always taken the
 					// column's length.
-					if (forTyping
+					if (lookup.ForTyping
 						&& (   columnType.DataType  != cast.Type.DataType
 							|| columnType.Precision != cast.Type.Precision
 							|| columnType.Scale     != cast.Type.Scale))
@@ -633,7 +685,7 @@ namespace LinqToDB.Internal.SqlQuery
 				// statement, so without this the converter is found on the client and lost on the server.
 				case SqlFunction { Parameters: [var singleArgument] } function:
 				{
-					var found = GetColumnDescriptor(singleArgument, alreadyVisitedElements, forTyping);
+					var found = GetColumnDescriptor(singleArgument, lookup);
 					if (found?.GetDbDataType(true).SystemType != function.SystemType)
 						return null;
 					return found;
@@ -652,7 +704,7 @@ namespace LinqToDB.Internal.SqlQuery
 				// same one the neighbouring arms rely on.
 				case SqlFunction { Parameters: [var coalesced, SqlValue { Value: null }] } function:
 				{
-					var found = GetColumnDescriptor(coalesced, alreadyVisitedElements, forTyping);
+					var found = GetColumnDescriptor(coalesced, lookup);
 					if (found?.GetDbDataType(true).SystemType != function.SystemType)
 						return null;
 					return found;
@@ -670,9 +722,9 @@ namespace LinqToDB.Internal.SqlQuery
 				// counted into an int they do not.
 				case SqlExtendedFunction { Arguments: [var argument, ..] } extendedFunction
 					when extendedFunction.ArgumentDomain == SqlArgumentDomain.Element
-						|| (extendedFunction.ArgumentDomain == SqlArgumentDomain.SameKind && !forTyping):
+						|| (extendedFunction.ArgumentDomain == SqlArgumentDomain.SameKind && !lookup.ForTyping):
 				{
-					var found = GetColumnDescriptor(argument.Expression, alreadyVisitedElements, forTyping);
+					var found = GetColumnDescriptor(argument.Expression, lookup);
 					if (found?.GetDbDataType(true).SystemType != extendedFunction.SystemType)
 						return null;
 					return found;
@@ -682,23 +734,34 @@ namespace LinqToDB.Internal.SqlQuery
 				// converter the read path needs - still describes the result. This is why a computed interval
 				// needs no converter attached to the expression itself.
 				case SqlIntervalExpression interval:
-					return GetColumnDescriptor(interval.Value, alreadyVisitedElements, forTyping);
+					return GetColumnDescriptor(interval.Value, lookup);
 
 				case SqlCoalesceExpression coalesce:
 				{
+					ColumnDescriptor? result = null;
+
 					foreach (var expression in coalesce.Expressions)
 					{
-						var descriptor = GetColumnDescriptor(expression, alreadyVisitedElements, forTyping);
-						if (descriptor != null)
-							return descriptor;
+						var branch = GetColumnDescriptor(expression, lookup);
+
+						result ??= branch;
+						if (lookup.IsDone(result))
+							return result;
 					}
 
-					return null;
+					return result;
 				}
 
 				case SqlConditionExpression condition:
-					return GetColumnDescriptor(condition.TrueValue, alreadyVisitedElements, forTyping) ??
-					       GetColumnDescriptor(condition.FalseValue, alreadyVisitedElements, forTyping);
+				{
+					var result = GetColumnDescriptor(condition.TrueValue, lookup);
+					if (lookup.IsDone(result))
+						return result;
+
+					var branch = GetColumnDescriptor(condition.FalseValue, lookup);
+
+					return result ?? branch;
+				}
 
 				// A concatenation is Unicode whenever any operand is, which a non-Unicode column among them does not say: a
 				// value typed beside it from that column would be sent as non-Unicode. Only a Unicode column types it.
@@ -706,11 +769,11 @@ namespace LinqToDB.Internal.SqlQuery
 				{
 					foreach (var expression in concat.Expressions)
 					{
-						var descriptor = GetColumnDescriptor(expression, alreadyVisitedElements, forTyping);
+						var descriptor = GetColumnDescriptor(expression, lookup);
 						if (descriptor == null)
 							continue;
 
-						if (forTyping && !IsUnicode(descriptor.GetDbDataType(true).DataType))
+						if (lookup.ForTyping && !IsUnicode(descriptor.GetDbDataType(true).DataType))
 							continue;
 
 						return descriptor;
@@ -721,18 +784,24 @@ namespace LinqToDB.Internal.SqlQuery
 
 				case SqlCaseExpression caseExpression:
 				{
+					ColumnDescriptor? result = null;
+
 					foreach (var caseItem in caseExpression.Cases)
 					{
-						var descriptor = GetColumnDescriptor(caseItem.ResultExpression, alreadyVisitedElements, forTyping);
-						if (descriptor != null)
-							return descriptor;
+						var branch = GetColumnDescriptor(caseItem.ResultExpression, lookup);
+
+						result ??= branch;
+						if (lookup.IsDone(result))
+							return result;
 					}
 
-					return GetColumnDescriptor(caseExpression.ElseExpression, alreadyVisitedElements, forTyping);
+					var elseBranch = GetColumnDescriptor(caseExpression.ElseExpression, lookup);
+
+					return result ?? elseBranch;
 				}
 
 				case SqlAnchor anchor:
-					return GetColumnDescriptor(anchor.SqlExpression, alreadyVisitedElements, forTyping);
+					return GetColumnDescriptor(anchor.SqlExpression, lookup);
 
 				// A scalar sub-query lifted into a CTE and referred to as a value still describes what its body
 				// projects, exactly as the SelectQuery case above does for the shape before the lowering. A
@@ -748,7 +817,7 @@ namespace LinqToDB.Internal.SqlQuery
 				// SqlCteTable documents as meaning exactly the scalar use - is not safe: neither the Transform
 				// nor the Clone visitor copies it, so a rebuilt table silently stops being recognised.
 				case SqlCteTable { Fields.Count: 0, Cte: { IsRecursive: false, Body: { Select.Columns: [_] } cteBody } }:
-					return GetColumnDescriptor(cteBody, alreadyVisitedElements, forTyping);
+					return GetColumnDescriptor(cteBody, lookup);
 			}
 
 			return null;

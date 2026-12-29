@@ -67,7 +67,7 @@ namespace LinqToDB.Internal.DataProvider.MySql
 
 			// The interval is no value on its own - INTERVAL … IS NULL does not parse - so it is marked as computed
 			// from the count alone, and a test for NULL is made of the count.
-			return Factory.Function(Factory.GetDbDataType(element.Temporal),
+			return Factory.Function(GetShiftedDateType(element.Temporal),
 				element.IsSubtract ? "Date_Sub" : "Date_Add",
 				element.Temporal,
 				Factory.Expression(longType.WithDataType(DataType.Interval), Precedence.Primary, "Interval {0} Microsecond", SqlFlags.IsPure, ParametersNullabilityType.IfAnyParameterNullable, microseconds));
