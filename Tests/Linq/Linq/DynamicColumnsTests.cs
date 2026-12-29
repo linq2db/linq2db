@@ -1627,7 +1627,7 @@ namespace Tests.Linq
 		{
 			[PrimaryKey] public int       Id      { get; set; }
 			[Column]     public DateTime? Created { get; set; }
-			[Column]     public long?     Seconds { get; set; }
+			[Column]     public decimal?  Seconds { get; set; }
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6213")]
