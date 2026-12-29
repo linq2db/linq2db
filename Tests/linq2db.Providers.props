@@ -63,7 +63,7 @@
 		</Reference>
 	</ItemGroup>
 
-	<ItemGroup Condition=" '$(TargetFramework)' == 'net10.0' or '$(TargetFramework)' == 'net11.0' ">
+	<ItemGroup Condition=" '$(TargetFramework)' != '$(NetFxTargetFramework)' ">
 		<!--the managed Access engine; no netfx build, which is why the Access.LibRed.* test configs are
 		    never listed for NETFX-->
 		<PackageReference Include="LibRed.Ado" />

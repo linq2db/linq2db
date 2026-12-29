@@ -243,8 +243,8 @@ jobs:
           echo "::error::no leg matches surface '${{ inputs.surface }}' - nothing would run"
           exit 1
 
-  # Windows because Tests.csproj targets net47 and restore covers every TFM, so a Linux host cannot
-  # restore it without the reference assemblies the repo does not reference. x64 net8/9/10 is staged
+  # Windows because Tests.csproj targets NETFX and restore covers every TFM, so a Linux host cannot
+  # restore it without the reference assemblies the repo does not reference. x64 .NET is staged
   # unconditionally - it is all a Linux leg consumes - and netfx only when a windows leg was selected,
   # so a linux-only surface does not pay for two publishes nothing will download.
   build:

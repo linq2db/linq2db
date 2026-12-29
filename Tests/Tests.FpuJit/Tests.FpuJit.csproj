@@ -2,7 +2,7 @@
 
 	<PropertyGroup>
 		<!-- Plural on purpose: ArtifactsPivots is expanded before this file, so a singular -->
-		<!-- TargetFramework drops the net47 segment from the output path. -->
+		<!-- TargetFramework drops the TFM segment from the output path. -->
 		<TargetFrameworks>$(NetFxTargetFramework)</TargetFrameworks>
 		<PlatformTarget>x86</PlatformTarget>
 

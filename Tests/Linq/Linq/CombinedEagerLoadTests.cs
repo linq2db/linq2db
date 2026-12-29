@@ -118,12 +118,12 @@ namespace Tests.Linq
 
 		// Runs the same combined eager load down BOTH execution backends: the ADO.NET DbBatch (UseDbBatch on, the
 		// default) and the semicolon-concatenated single command it falls back to. Providers here are the batch-capable
-		// ones on net8.0+, so the axis is a real fork rather than two identical runs.
+		// ones on .NET, so the axis is a real fork rather than two identical runs.
 		//
 		// This test registers NO interceptor on purpose. DataConnection.CanUseDbBatch requires Interceptor == null, so
 		// any interceptor-based assertion would itself force the concat path and collapse the axis — which is also why
 		// the UseDbBatch=false branch had no option-driven coverage before: it was reachable only through a registered
-		// ICommandInterceptor or on net47. The backend is read from tracing instead, which is interceptor-free.
+		// ICommandInterceptor or on NETFX. The backend is read from tracing instead, which is interceptor-free.
 		[Test]
 		public void CombinedEagerLoad_HonoursDbBatchBackend(
 			[IncludeDataSources(TestProvName.AllSqlServer, TestProvName.AllPostgreSQL, TestProvName.AllMySql)] string context,

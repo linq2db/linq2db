@@ -2,7 +2,7 @@
 	<Import Project="$(MSBuildThisFileDirectory)..\..\Build\TargetFrameworks.props" />
 
 	<PropertyGroup>
-		<TargetFramework>net10.0</TargetFramework>
+		<TargetFramework>$(LowestSupportedTargetFramework)</TargetFramework>
 		<Configurations>Debug</Configurations>
 		<LangVersion>15</LangVersion>
 		<Nullable>enable</Nullable>

@@ -97,7 +97,7 @@ You can use solution to build and run tests. Also you can build whole solution o
 * `.\Build.cmd` - builds all the projects in the solution for Debug, Release and Azure configurations
 * `.\Compile.cmd` - builds LinqToDB project for Debug and Release configurations
 * `.\Clean.cmd` - cleanups solution projects for Debug, Release and Azure configurations
-* `.\Test.cmd` - builds and runs tests with `Debug` configuration for all supported TFMs and produces a `trx` report. Parameters are `<configuration> <net47> <net10.0> <net11.0> <extra args>`, where each TFM flag is `1` (run) or `0` (skip) and the extra arguments are forwarded to the test runner
+* `.\Test.cmd` - builds and runs tests with `Debug` configuration for all supported TFMs and produces a `trx` report. Parameters are `<configuration> <netfx> <net10.0> <net11.0> <extra args>`, where each TFM flag is `1` (run) or `0` (skip) and the extra arguments are forwarded to the test runner
 
 Example of running `Release` build tests for `net11.0` only:
 

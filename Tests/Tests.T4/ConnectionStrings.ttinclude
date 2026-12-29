@@ -1,5 +1,5 @@
-﻿<#@ assembly name="$(ArtifactsPath)\bin\Tests\Debug\net47\linq2db.Tests.Base.dll"  #>
-<#@ import namespace="System.IO"                                                   #>
+﻿<#@ assembly name="$(ArtifactsPath)\bin\Tests\Debug\$(NetFxTargetFramework)\linq2db.Tests.Base.dll"  #>
+<#@ import namespace="System.IO"                                                                     #>
 <#+
 	string GetConnectionString(string config)
 	{

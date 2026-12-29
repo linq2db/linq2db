@@ -48,7 +48,7 @@ using Microsoft.Extensions.Hosting;
 namespace Tests.Remote
 {
 	// Behaviour of the Signal/R transport itself, against hubs hosted by each test. Runs on both Signal/R stacks:
-	// net47 is the legacy client + legacy server pair, net8+ the current one.
+	// NETFX is the legacy client + legacy server pair, .NET the current one.
 	[TestFixture]
 	public sealed class SignalRTransportTests : TestBase
 	{
@@ -1170,7 +1170,7 @@ namespace Tests.Remote
 
 			using var restarted = TestHost.Start<SqliteHub>(services => services.AddSingleton(database), port: port);
 
-			// The next query brings the connection back: on .NET 8+ it waits for the automatic reconnect, or starts
+			// The next query brings the connection back: on .NET it waits for the automatic reconnect, or starts
 			// the connection again once the reconnect attempts are exhausted; on the legacy client it always starts it again.
 			await using (var scope = provider.CreateAsyncScope())
 				(await CountItemsAsync(scope.ServiceProvider))
@@ -1799,7 +1799,7 @@ namespace Tests.Remote
 			return new HubConnectionOwner(hubConnection);
 		}
 
-		// HubConnection is IAsyncDisposable on .NET 8+ only.
+		// HubConnection is IAsyncDisposable on .NET only.
 		sealed class HubConnectionOwner(HubConnection hubConnection) : IAsyncDisposable
 		{
 			public async ValueTask DisposeAsync()

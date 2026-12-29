@@ -8,8 +8,7 @@
 	GenerateDataTypes = true;
 	GenerateDbTypes   = true;
 
-	var artifactsPath = Host.ResolveAssemblyReference("$(ArtifactsPath)");
-	var path = $@"{artifactsPath}\bin\Tests\Debug\net47\Database\";
+	var path = Host.ResolveAssemblyReference(@"$(ArtifactsPath)\bin\Tests\Debug\$(NetFxTargetFramework)\Database\");
 
 	LoadAccessMetadata(path, "TestData.mdb");
 

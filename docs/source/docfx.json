@@ -95,7 +95,7 @@
 					"src": "../.."
 				}
 			],
-			// only the net47 output carries its dependencies next to the assembly, so the F# types in
+			// only the NETFX output carries its dependencies next to the assembly, so the F# types in
 			// the public signatures are resolved from there instead of being reported unresolved.
 			"references": [
 				{

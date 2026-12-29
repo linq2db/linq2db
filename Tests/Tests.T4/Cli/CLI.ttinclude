@@ -1,14 +1,13 @@
-﻿<#@ include file="..\ConnectionStrings.ttinclude" once="true"                               #>
-<#@ assembly name="$(SolutionDir).build\bin\Tests.Base\Debug\net47\linq2db.Tests.Base.dll"  #>
-<#@ import namespace="System"                                                               #>
-<#@ import namespace="System.IO"                                                            #>
-<#@ import namespace="System.Diagnostics"                                                   #>
-<#@ import namespace="System.Threading"                                                     #>
-<#@ import namespace="Microsoft.Win32.SafeHandles"                                          #>
+﻿<#@ include file="..\ConnectionStrings.ttinclude" once="true"                                                 #>
+<#@ assembly name="$(SolutionDir).build\bin\Tests.Base\Debug\$(NetFxTargetFramework)\linq2db.Tests.Base.dll"  #>
+<#@ import namespace="System"                                                                                 #>
+<#@ import namespace="System.IO"                                                                              #>
+<#@ import namespace="System.Diagnostics"                                                                     #>
+<#@ import namespace="System.Threading"                                                                       #>
+<#@ import namespace="Microsoft.Win32.SafeHandles"                                                            #>
 <#
 	var databasesPath = Host.ResolveAssemblyReference("$(LinqToDBT4DatabasesPath)");
 	var solutionsPath = Host.ResolveAssemblyReference("$(SolutionDir)");
-	var artifactsPath = Host.ResolveAssemblyReference("$(ArtifactsPath)");
 
 	var dbPath        = $@"{databasesPath}\TestData.ODBC.mdb";
 	var accessOdbcCN  = $"Driver={{Microsoft Access Driver (*.mdb, *.accdb)}};Dbq={dbPath};ExtendedAnsiSQL=1";
@@ -23,7 +22,7 @@
 	var sqlceCN       = $"Data Source={databasesPath}TestData.sdf";
 	var duckdbCN      = $"Data Source={databasesPath}TestData.duckdb";
 
-	var db2ProviderLocation = $@"{artifactsPath}\bin\Tests\Debug\net10.0\IBM.Data.Db2.dll";
+	var db2ProviderLocation = Host.ResolveAssemblyReference(@"$(ArtifactsPath)\bin\Tests\Debug\$(LowestSupportedTargetFramework)\IBM.Data.Db2.dll");
 #>
 <#+
 #nullable enable

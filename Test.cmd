@@ -16,7 +16,7 @@ IF [%4] EQU [] (SET NET110=1)
 dotnet build linq2db.slnx -c %CONFIG% -v m
 
 REM Tests run on Microsoft.Testing.Platform: the test projects are executables, so run them directly
-REM (net47 produces an .exe; net8.0+ produce an apphost .exe). VSTest's "-l <format>" is replaced by
+REM (NETFX produces an .exe; .NET produces an apphost .exe). VSTest's "-l <format>" is replaced by
 REM --report-trx; --settings makes NUnit honor .runsettings (AssemblySelectLimit etc.).
 IF %NETFX%  NEQ 0 (.build\bin\Tests\%CONFIG%\net47\linq2db.Tests.exe    --settings .runsettings --report-trx --report-trx-filename net47.trx --results-directory TestResults %EXTRA%)
 IF %NET100% NEQ 0 (.build\bin\Tests\%CONFIG%\net10.0\linq2db.Tests.exe  --settings .runsettings --report-trx --report-trx-filename net100.trx --results-directory TestResults %EXTRA%)

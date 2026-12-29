@@ -392,7 +392,7 @@ namespace Tests.DataProvider
 		}
 
 #if NET8_0_OR_GREATER
-		// net47 tests run Npgsql 8, which returns DateTime for date, so the string carries a time part there.
+		// NETFX tests run Npgsql 8, which returns DateTime for date, so the string carries a time part there.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6077")]
 		public void ReadDateAsString([IncludeDataSources(TestProvName.AllPostgreSQL)] string context)
 		{

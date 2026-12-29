@@ -20,6 +20,14 @@
 		<PackageReference Include="Microsoft.Testing.Platform" />
 	</ItemGroup>
 
+	<ItemGroup>
+		<!-- read by TestProgressReporter -->
+		<AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+			<_Parameter1>TargetFramework</_Parameter1>
+			<_Parameter2>$(TargetFramework)</_Parameter2>
+		</AssemblyAttribute>
+	</ItemGroup>
+
 	<ItemGroup Condition=" '$(TargetFramework)' != '$(NetFxTargetFramework)' ">
 		<ProjectReference Include="..\..\Source\LinqToDB.Remote.HttpClient.Server\LinqToDB.Remote.HttpClient.Server.csproj" />
 	</ItemGroup>

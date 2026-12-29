@@ -14,7 +14,7 @@
 	</ItemGroup>
 
 	<!-- the SAP client checks that libadonetHDB has its own version, and no package carries the
-	     netfx client, so net47 keeps the matching 2.23.27 natives from Redist -->
+	     netfx client, so NETFX keeps the matching 2.23.27 natives from Redist -->
 	<ItemGroup Condition=" '$(TargetFramework)' == '$(NetFxTargetFramework)' ">
 		<Reference Include="Sap.Data.Hana.v4.5">
 			<HintPath>..\..\Redist\SapHana\v4.5\Sap.Data.Hana.v4.5.dll</HintPath>
