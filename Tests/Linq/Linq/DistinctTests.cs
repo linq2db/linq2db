@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Linq.Expressions;
 
 using LinqToDB;
 using LinqToDB.Interceptors;
@@ -3855,6 +3856,221 @@ namespace Tests.Linq
 					(c, p) => new { c.ParentID, N = CountParity(p!.Children) })
 				.Distinct()
 				.ToList());
+		}
+
+		enum JoinKeyKind
+		{
+			First  = 1,
+			Second = 2,
+		}
+
+		enum JoinKeyText
+		{
+			[MapValue("F")] First  = 1,
+			[MapValue("S")] Second = 2,
+		}
+
+		readonly record struct JoinKeyId(int Value);
+
+		sealed class JoinKeyIdConverter() : ValueConverter<JoinKeyId, int>(v => v.Value, v => new JoinKeyId(v), false);
+
+		[Table]
+		sealed class KeyedParent
+		{
+			[PrimaryKey]                                                          public int         Id     { get; set; }
+			[Column]                                                              public Guid        Guid   { get; set; }
+			[Column]                                                              public DateTime    Date   { get; set; }
+			[Column]                                                              public JoinKeyKind Kind   { get; set; }
+			[Column, ValueConverter(ConverterType = typeof(JoinKeyIdConverter))]  public JoinKeyId   Typed  { get; set; }
+			[Column(Length = 10), NotNull]                                        public string      Name   { get; set; } = null!;
+			[Column(Length = 10)]                                                 public JoinKeyText Text   { get; set; }
+			[Column(Precision = 10, Scale = 2)]                                   public decimal     Amount { get; set; }
+
+			public static KeyedParent[] Data =>
+			[
+				new() { Id = 1, Guid = TestData.Guid1, Date = new DateTime(2026, 5, 4), Kind = JoinKeyKind.First,  Typed = new(1), Name = "a", Text = JoinKeyText.First,  Amount = 1.5m },
+				new() { Id = 2, Guid = TestData.Guid2, Date = new DateTime(2026, 5, 5), Kind = JoinKeyKind.Second, Typed = new(2), Name = "b", Text = JoinKeyText.Second, Amount = 2.5m },
+			];
+		}
+
+		[Table]
+		sealed class KeyedChild
+		{
+			[PrimaryKey]                                                          public int         Id     { get; set; }
+			[Column]                                                              public Guid?       Guid   { get; set; }
+			[Column]                                                              public DateTime    Date   { get; set; }
+			[Column]                                                              public JoinKeyKind Kind   { get; set; }
+			[Column, ValueConverter(ConverterType = typeof(JoinKeyIdConverter))]  public JoinKeyId   Typed  { get; set; }
+			[Column(Length = 10), NotNull]                                        public string      Name   { get; set; } = null!;
+			[Column(Length = 10)]                                                 public JoinKeyText Text   { get; set; }
+			[Column(Precision = 10, Scale = 2)]                                   public decimal     Amount { get; set; }
+
+			[Association(ThisKey = nameof(Guid), OtherKey = nameof(KeyedParent.Guid), CanBeNull = true)]
+			public KeyedParent? Parent { get; set; }
+
+			public static KeyedChild[] Data =>
+			[
+				.. KeyedParent.Data.SelectMany(p => new[] { p.Id * 10, p.Id * 10 + 1 }, (p, id) => new KeyedChild
+				{
+					Id     = id,
+					Guid   = p.Guid,
+					Date   = p.Date,
+					Kind   = p.Kind,
+					Typed  = p.Typed,
+					Name   = p.Name,
+					Text   = p.Text,
+					Amount = p.Amount,
+					Parent = p,
+				}),
+				// Finds no parent by any of the keys.
+				new() { Id = 99, Guid = null, Date = new DateTime(2000, 1, 1), Kind = (JoinKeyKind)3, Typed = new(3), Name = "z", Text = JoinKeyText.First, Amount = 9m },
+			];
+		}
+
+		static string Describe<T>(T value) => string.Format(CultureInfo.InvariantCulture, "<{0}>", value);
+
+		// A key counts as held through its join where its type has one way to write a value, whatever type that is.
+		[Test]
+		public void DistinctOfClientValueOverJoinedKeyOfType([DataSources] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var parents  = db.CreateLocalTable(KeyedParent.Data);
+			using var children = db.CreateLocalTable(KeyedChild.Data);
+
+			// The association is optional, so its join also checks that the child has a key, which it always has.
+			AreEqual(
+				KeyedChild.Data.Select(c => new { c.Guid, N = Describe(c.Parent?.Guid ?? default) }).Distinct(),
+				children.Select(c => new { c.Guid, N = Describe(c.Parent!.Guid) }).Distinct());
+
+			children
+				.Select(c => new { c.Guid, N = Describe(c.Parent!.Guid) })
+				.Distinct()
+				.Count()
+				.ShouldBe(3);
+
+			Check(c => c.Date,  p => p.Date);
+			Check(c => c.Kind,  p => p.Kind);
+			Check(c => c.Typed, p => p.Typed);
+
+			void Check<TKey>(Expression<Func<KeyedChild, TKey>> childKey, Expression<Func<KeyedParent, TKey>> parentKey)
+			{
+				var expected = KeyedParent.Data
+					.AsQueryable()
+					.Select(parentKey)
+					.AsEnumerable()
+					.Select(k => new { Key = k, N = Describe(k) });
+
+				var query = MakeQuery(children, parents, childKey, parentKey);
+
+				query
+					.ToList()
+					.OrderBy(r => r.N)
+					.Select(r => (r.Key, r.N))
+					.ShouldBe(expected.OrderBy(r => r.N).Select(r => (r.Key, r.N)));
+
+				query
+					.Count()
+					.ShouldBe(2);
+			}
+		}
+
+		// Two texts and two decimals can be equal for the server and still be written differently.
+		[Test]
+		public void DistinctOfClientValueOverJoinedKeyOfText([DataSources] string context)
+		{
+			using var db       = GetDataContext(context);
+			using var parents  = db.CreateLocalTable(KeyedParent.Data);
+			using var children = db.CreateLocalTable(KeyedChild.Data);
+
+			AssertNotConverted(() => MakeQuery(children, parents, c => c.Name,   p => p.Name).ToList());
+			AssertNotConverted(() => MakeQuery(children, parents, c => c.Text,   p => p.Text).ToList());
+			AssertNotConverted(() => MakeQuery(children, parents, c => c.Amount, p => p.Amount).ToList());
+		}
+
+		[Table]
+		sealed class PeriodRow
+		{
+			[PrimaryKey] public int      Id    { get; set; }
+			[Column]     public DateTime Plain { get; set; }
+			[Column]     public DateTime Start { get; set; }
+			[Column]     public DateTime End   { get; set; }
+		}
+
+		[Test]
+		public void DistinctOfDateDifference([DataSources(false)] string context)
+		{
+			var span  = new TimeSpan(1, 2, 3, 4);
+			var plain = new DateTime(2026, 5, 4, 22, 10, 11);
+			var start = new DateTime(2026, 1, 1);
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(new[]
+			{
+				new PeriodRow { Id = 1, Plain = plain, Start = start,            End = start + span            },
+				new PeriodRow { Id = 2, Plain = plain, Start = start.AddDays(1), End = start.AddDays(1) + span },
+			});
+
+			var differences = t
+				.Select(r => r.End - r.Start)
+				.Distinct();
+
+			var sums = t
+				.Select(r => r.Plain + (r.End - r.Start))
+				.Distinct();
+
+			// Neither subtracts two dates, so the difference is computed on the client from columns the row does not hold.
+			if (context.IsAnyOf(TestProvName.AllNativeAccess, TestProvName.AllInformix))
+			{
+				AssertNotConverted(() => differences.ToList());
+				AssertNotConverted(() => sums.ToList());
+				return;
+			}
+
+			differences
+				.ToList()
+				.ShouldBe([span]);
+
+			// These subtract, and have nothing to add the difference with.
+			if (context.IsAnyOf(TestProvName.AllDB2, TestProvName.AllSapHana))
+			{
+				Assert.That(
+					() => sums.ToList(),
+					Throws.TypeOf<LinqToDBException>().With.Message.Contains(ErrorHelper.Error_Interval_Shift));
+
+				return;
+			}
+
+			sums
+				.ToList()
+				.ShouldBe([plain + span]);
+		}
+
+		sealed class KeyValueRow<TKey>
+		{
+			public TKey   Key { get; set; } = default!;
+			public string N   { get; set; } = null!;
+		}
+
+		// from c in children join p in parents on c.Key equals p.Key select { c.Key, Describe(p.Key) }, distinct.
+		static IQueryable<KeyValueRow<TKey>> MakeQuery<TKey>(
+			IQueryable<KeyedChild>              children,
+			IQueryable<KeyedParent>             parents,
+			Expression<Func<KeyedChild, TKey>>  childKey,
+			Expression<Func<KeyedParent, TKey>> parentKey)
+		{
+			var c   = childKey.Parameters[0];
+			var p   = parentKey.Parameters[0];
+			var row = Expression.Lambda<Func<KeyedChild, KeyedParent, KeyValueRow<TKey>>>(
+				Expression.MemberInit(
+					Expression.New(typeof(KeyValueRow<TKey>)),
+					Expression.Bind(typeof(KeyValueRow<TKey>).GetProperty(nameof(KeyValueRow<>.Key))!, childKey.Body),
+					Expression.Bind(typeof(KeyValueRow<TKey>).GetProperty(nameof(KeyValueRow<>.N))!, Expression.Call(typeof(DistinctTests), nameof(Describe), [typeof(TKey)], parentKey.Body))),
+				c,
+				p);
+
+			return children
+				.Join(parents, childKey, parentKey, row)
+				.Distinct();
 		}
 
 		[Test]
