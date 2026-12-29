@@ -35,7 +35,8 @@ namespace Tests.Metadata
 		[TestCase(typeof(SchemaInNameAndProperty), "sales")]
 		public void TableNameAndSchema(Type type, string? schema)
 		{
-			var attrs = new SystemComponentModelDataAnnotationsSchemaAttributeReader().GetAttributes(type);
+			var reader = new SystemComponentModelDataAnnotationsSchemaAttributeReader();
+			var attrs  = reader.GetAttributes(type);
 
 			Assert.That(attrs, Has.Length.EqualTo(1));
 
