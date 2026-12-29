@@ -5,6 +5,8 @@ using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
 
+using LinqToDB.Common;
+using LinqToDB.Data;
 using LinqToDB.Expressions;
 using LinqToDB.Internal.Expressions;
 using LinqToDB.Internal.Extensions;
@@ -411,6 +413,21 @@ namespace LinqToDB.Internal.Linq.Builder
 				return SequenceHelper.ReadTheSameWay(descriptor1, descriptor2);
 			}
 
+			// A value of an enum registered onto the column's enum is written as its own ordinal, while the column beside it holds
+			// the source enum's stored values (unless those are its numbers): one output column would read both through the column's terms.
+			bool StoresRegisteredEnumApart(SqlPlaceholderExpression column, SqlPlaceholderExpression value)
+			{
+				return QueryHelper.GetColumnDescriptor(column.Sql) is { } descriptor
+					&& descriptor.MemberType.UnwrapNullableType() is { IsEnum: true } sourceEnum
+					&& !QueryHelper.StoresEnumNumbers(descriptor, sourceEnum)
+					&& QueryHelper.GetColumnDescriptor(value.Sql) == null
+					&& !QueryHelper.UnwrapNullablity(value.Sql).IsNullValue
+					&& value.Type.UnwrapNullableType() is { IsEnum: true } valueEnum
+					&& valueEnum != sourceEnum
+					&& Converter.GetDefaultMappingFromEnumType(MappingSchema, valueEnum)?.UnwrapNullableType() == sourceEnum
+					&& !QueryHelper.HasDataParameterConverter(MappingSchema, valueEnum);
+			}
+
 			Expression MergeProjections(Expression path, Expression projection1, Expression projection2, ProjectFlags flags)
 			{
 				var sameWay = BranchesReadTheSameWay(projection1, projection2);
@@ -655,7 +672,8 @@ namespace LinqToDB.Internal.Linq.Builder
 				{
 					var (candidate2, _) = placeholders2.Find(p2 => PathComparer.Instance.Equals(p2.path, path));
 
-					if (candidate2 != null && !ReadsTheSameWay(candidate1, candidate2))
+					if (candidate2 != null
+						&& (!ReadsTheSameWay(candidate1, candidate2) || StoresRegisteredEnumApart(candidate1, candidate2) || StoresRegisteredEnumApart(candidate2, candidate1)))
 					{
 						_divergentPaths ??= new HashSet<Expression[]>(PathComparer.Instance);
 						_divergentPaths.Add(path);

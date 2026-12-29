@@ -41,6 +41,7 @@ namespace LinqToDB.Internal.Linq.Builder
 		bool                       _preferClientSide;
 		NullabilityContext?        _nullabilityContext;
 		bool                       _madeDefault;
+		bool                       _comparesEnumsAsNumbers;
 		HashSet<SqlColumn>?        _decidedColumns;
 		ReadAsDefaultVisitor?      _readAsDefaultVisitor;
 
@@ -2234,6 +2235,12 @@ namespace LinqToDB.Internal.Linq.Builder
 					return boolValue ? ifTrue : ifFalse;
 				}
 
+				if (test is SqlPlaceholderExpression registeredTest
+					&& TryBuildRegisteredEnumConditional(node, registeredTest, ifTrue, ifFalse) is { } registeredConditional)
+				{
+					return registeredConditional;
+				}
+
 				// Deliberately not gated on BuildPurpose.Sql: under BuildPurpose.Expression such conditionals used to
 				// be collapsed by the whole-expression conversion that ran before the children were visited, and
 				// that call now runs after this fast path — on the original node, where it may no longer convert.
@@ -2283,6 +2290,254 @@ namespace LinqToDB.Internal.Linq.Builder
 
 				return newNode;
 			}
+		}
+
+		// An arm reading a registered enum from its source enum's column stores the source's values, not the ordinals a value of the
+		// registered enum is written as. One CASE holds one form: the other arms are written in the column's terms, or the
+		// conditional is not built as one value. Read back, the CASE is read as the source enum and cast, as the column is.
+		Expression? TryBuildRegisteredEnumConditional(ConditionalExpression node, SqlPlaceholderExpression test, Expression ifTrue, Expression ifFalse)
+		{
+			var rebuilt = false;
+
+			if (!IsRegisteredEnumColumn(ifTrue, out var column, out var descriptor, out var sourceEnum)
+				&& !IsRegisteredEnumColumn(ifFalse, out column, out descriptor, out sourceEnum))
+			{
+				// Read back, a registered cast arm is built as the client cast over its column, and the other arm as a value of its
+				// own: a projection that has to be SQL (a Distinct derived table) then holds the client arm as a parameter column
+				// typed by the registered enum's mapping alone. Built in the column's terms instead, the conditional is one CASE.
+				// Only such SQL builds: a terminal projection keeps its client conditional, and a value the column's enum cannot
+				// name (a wide or an unmapped literal) keeps the build it had.
+				if ((_buildPurpose is not BuildPurpose.Sql && !_buildFlags.HasFlag(BuildFlags.ForSetProjection))
+					|| (_buildPurpose is BuildPurpose.Sql && _buildFlags.HasFlag(BuildFlags.ForKeys)))
+				{
+					return null;
+				}
+
+				Expression keyTrue, keyFalse;
+
+				using (UsingBuildPurpose(BuildPurpose.Sql))
+				using (UsingBuildFlags(_buildFlags | BuildFlags.ForKeys))
+				{
+					keyTrue  = Builder.CanBeEvaluatedOnClient(node.IfTrue)  ? ifTrue  : Visit(node.IfTrue);
+					keyFalse = Builder.CanBeEvaluatedOnClient(node.IfFalse) ? ifFalse : Visit(node.IfFalse);
+				}
+
+				if (!IsRegisteredEnumColumn(keyTrue, out column, out descriptor, out sourceEnum)
+					&& !IsRegisteredEnumColumn(keyFalse, out column, out descriptor, out sourceEnum))
+				{
+					return null;
+				}
+
+				ifTrue  = keyTrue;
+				ifFalse = keyFalse;
+				rebuilt = true;
+			}
+
+			var nullable   = node.Type.IsNullableType;
+			var sourceType = nullable ? sourceEnum.MakeNullable() : sourceEnum;
+
+			// Rebuilt for reading, a literal the column's enum has no member for keeps the build it had too; compared, it is the source
+			// enum's value of that number.
+			if (CannotHoldValueBeside(descriptor, sourceEnum, nullable)
+				|| (rebuilt && !(CanBeNamedBySource(node.IfTrue, sourceEnum) && CanBeNamedBySource(node.IfFalse, sourceEnum))))
+			{
+				return rebuilt ? null : node.Update(test, ifTrue, ifFalse);
+			}
+
+			if (RegisteredEnumArmInSourceTerms(node.IfTrue, ifTrue, column, descriptor, sourceEnum, nullable) is not { } trueArm
+				|| RegisteredEnumArmInSourceTerms(node.IfFalse, ifFalse, column, descriptor, sourceEnum, nullable) is not { } falseArm
+				|| !CanShareOneReading(trueArm, falseArm))
+			{
+				// Rebuilt for reading, the arms are the column's own terms: the conditional is left to the caller as it was built.
+				return rebuilt ? null : node.Update(test, ifTrue, ifFalse);
+			}
+
+			test     = UpdateNesting(test);
+			trueArm  = UpdateNesting(trueArm);
+			falseArm = UpdateNesting(falseArm);
+
+			var sql = new SqlConditionExpression(ConvertExpressionToPredicate(test.Sql), trueArm.Sql, falseArm.Sql);
+
+			if (_buildPurpose is BuildPurpose.Sql && _buildFlags.HasFlag(BuildFlags.ForKeys))
+				return CreatePlaceholder(sql, node);
+
+			return Expression.Convert(CreatePlaceholder(sql, Expression.Convert(node, sourceType)), node.Type);
+		}
+
+		// A literal arm the column's enum has a member for, nested arms each: the CASE can hold it in the column's terms. A [Flags]
+		// combination is no member of its own, so it keeps the build it had too.
+		static bool CanBeNamedBySource(Expression arm, Type sourceEnum)
+		{
+			if (arm.UnwrapConvert() is ConditionalExpression conditional)
+				return CanBeNamedBySource(conditional.IfTrue, sourceEnum) && CanBeNamedBySource(conditional.IfFalse, sourceEnum);
+
+			if (arm.UnwrapConvert() is not ConstantExpression || arm.EvaluateExpression() is not { } value || !value.GetType().IsEnum)
+				return true;
+
+			return Enum.IsDefined(sourceEnum, Enum.ToObject(sourceEnum, value));
+		}
+
+		SqlPlaceholderExpression? RegisteredEnumArmInSourceTerms(Expression arm, Expression built, SqlPlaceholderExpression column, ColumnDescriptor descriptor, Type sourceEnum, bool nullable)
+		{
+			var sourceType = nullable ? sourceEnum.MakeNullable() : sourceEnum;
+
+			if (IsRegisteredEnumColumn(built, out var armColumn, out var armDescriptor, out var armSource))
+				return armSource == sourceEnum && !AreStoredDifferently(descriptor, armDescriptor, sourceEnum) ? armColumn.WithType(sourceType) : null;
+
+			if (InSourceTerms(arm) is not { } sourceArm)
+				return null;
+
+			using (UsingBuildPurpose(BuildPurpose.Sql))
+			using (UsingColumnDescriptorBeside(descriptor, column.Sql))
+			{
+				return Visit(sourceArm) as SqlPlaceholderExpression;
+			}
+
+			// A client value cast as C# casts it; a nested conditional arm by arm; the registered cast as its operand.
+			Expression? InSourceTerms(Expression expression)
+			{
+				if (Builder.CanBeEvaluatedOnClient(expression))
+					return CastRegisteredEnum(expression, sourceEnum, nullable);
+
+				if (expression is ConditionalExpression conditional)
+				{
+					return InSourceTerms(conditional.IfTrue) is { } ifTrue && InSourceTerms(conditional.IfFalse) is { } ifFalse
+						? Expression.Condition(conditional.Test, ifTrue, ifFalse, sourceType)
+						: null;
+				}
+
+				if (TryGetRegisteredEnumCast(UnwrapLiftedEnumCast(expression), expression.Type, out var cast)
+					&& cast.Operand.Type.UnwrapNullableType() == sourceEnum
+					&& !AreStoredDifferently(descriptor, DescriptorOfColumn(cast.Operand), sourceEnum))
+				{
+					return cast.Operand.Type == sourceType ? cast.Operand : Expression.Convert(cast.Operand, sourceType);
+				}
+
+				return null;
+			}
+		}
+
+		// (E)x read in x's terms: VisitUnary's pass-through under BuildFlags.ForKeys, or a projection of it. The placeholder is typed E,
+		// E is registered onto x's enum by SetDefaultFromEnumType, and the column holds x's stored values.
+		// The placeholder of a projected cast may carry the column's type; asType is then the type the expression was written as.
+		bool IsRegisteredEnumColumn(
+			Expression                                    expression,
+			[NotNullWhen(true)] out SqlPlaceholderExpression? placeholder,
+			[NotNullWhen(true)] out ColumnDescriptor?         descriptor,
+			[NotNullWhen(true)] out Type?                     sourceEnum,
+			Type?                                         asType = null)
+		{
+			placeholder = expression as SqlPlaceholderExpression;
+			descriptor  = null;
+			sourceEnum  = null;
+
+			if (placeholder == null
+				|| (asType ?? placeholder.Type).UnwrapNullableType() is not { IsEnum: true } targetEnum
+				|| QueryHelper.GetColumnDescriptorForComparedValue(placeholder.Sql) is not { } columnDescriptor
+				|| columnDescriptor.MemberType.UnwrapNullableType() is not { IsEnum: true } columnEnum
+				|| columnEnum == targetEnum
+				|| Converter.GetDefaultMappingFromEnumType(MappingSchema, targetEnum)?.UnwrapNullableType() != columnEnum
+				|| QueryHelper.HasDataParameterConverter(MappingSchema, targetEnum))
+			{
+				placeholder = null;
+				return false;
+			}
+
+			descriptor = columnDescriptor;
+			sourceEnum = columnEnum;
+			return true;
+		}
+
+		// Both sides are one enum converted to its number, or one is and the other is the literal C# writes an enum literal as.
+		static bool IsEnumComparedAsNumber(Expression left, Expression right)
+		{
+			return IsEnumAsNumber(left, out var enumType)
+				&& (IsEnumAsNumber(right, out var otherEnum) ? otherEnum == enumType : right is ConstantExpression)
+				|| IsEnumAsNumber(right, out _) && left is ConstantExpression;
+
+			static bool IsEnumAsNumber(Expression expression, [NotNullWhen(true)] out Type? enumType)
+			{
+				enumType = expression is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Method: null } number
+					&& number.Operand.Type.UnwrapNullableType() is { IsEnum: true } operandEnum
+						? operandEnum
+						: null;
+
+				return enumType != null;
+			}
+		}
+
+		bool StoresOrdinals(ColumnDescriptor descriptor, Type sourceEnum)
+		{
+			return QueryHelper.StoresEnumNumbers(descriptor, sourceEnum);
+		}
+
+		// A registered enum's column compared with an SQL operand that holds E's ordinal and is converted by nothing: a number
+		// retyped as E, (E)r.Id; a value of E projected by a derived table, built with no column beside it; or rows of E beside
+		// a converted column.
+		internal bool ComparesRegisteredEnumWithOrdinal(SqlPlaceholderExpression column, SqlPlaceholderExpression other, Type columnType, Type otherType)
+		{
+			if (!IsRegisteredEnumColumn(column, out _, out var descriptor, out var sourceEnum, columnType))
+				return false;
+
+			// Two registered columns, one holding the numbers and the other not (an S? column whose S? misses S's name default).
+			if (IsRegisteredEnumColumn(other, out _, out var otherRegistered, out var otherSource, otherType))
+				return StoresOrdinals(descriptor, sourceEnum) != StoresOrdinals(otherRegistered, otherSource);
+
+			if (StoresOrdinals(descriptor, sourceEnum)
+				|| QueryHelper.UnwrapNullablity(other.Sql) is SqlParameter or SqlValue)
+			{
+				return false;
+			}
+
+			if (QueryHelper.GetDbDataType(other.Sql, MappingSchema).SystemType.UnwrapNullableType() is { IsEnum: false } otherSqlType && otherSqlType.IsNumberType)
+				return true;
+
+			var projected = other.Sql;
+			while (projected is SqlColumn { Expression: var columnExpression })
+				projected = columnExpression;
+
+			if (!ReferenceEquals(projected, other.Sql) && QueryHelper.UnwrapNullablity(projected) is SqlParameter)
+				return true;
+
+			return descriptor.ValueConverter != null
+				&& QueryHelper.IsStoredValue(other.Sql)
+				&& (QueryHelper.GetColumnDescriptor(other.Sql) is not { } otherDescriptor
+					|| (otherDescriptor.ValueConverter == null && otherDescriptor.MemberType.UnwrapNullableType() != sourceEnum));
+		}
+
+		// x.G == (E)n, x.G a registered enum's column read through a projection: the client value is cast as == casts it and
+		// written in the column's terms. Without this the parameter is built from n, the number. The written value is replaced
+		// too: ConvertEnumConversion reads the written operands, and would compare the column with n again.
+		bool TryCastBesideRegisteredEnumColumn(ref Expression columnExpr, ref Expression valueExpr, Expression writtenColumn, ref Expression written)
+		{
+			if (written is not UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Method: null } cast
+				|| cast.Operand.Type.UnwrapNullableType() == cast.Type.UnwrapNullableType()
+				|| written.Type.UnwrapNullableType() != writtenColumn.Type.UnwrapNullableType()
+				|| !IsRegisteredEnumColumn(columnExpr, out var placeholder, out var descriptor, out var sourceEnum, writtenColumn.Type)
+				|| !Builder.CanBeEvaluatedOnClient(written))
+			{
+				return false;
+			}
+
+			var nullable = written.Type.IsNullableType || writtenColumn.Type.IsNullableType;
+
+			var castValue = CastRegisteredEnum(written, sourceEnum, nullable);
+
+			Expression value;
+
+			using (UsingColumnDescriptorBeside(descriptor, placeholder.Sql))
+			{
+				value = Visit(castValue);
+			}
+
+			if (value is not SqlPlaceholderExpression)
+				return false;
+
+			columnExpr = placeholder.WithType(nullable ? sourceEnum.MakeNullable() : sourceEnum);
+			valueExpr  = value;
+			written    = castValue;
+
+			return true;
 		}
 
 		/// <summary>
@@ -3062,6 +3317,17 @@ namespace LinqToDB.Internal.Linq.Builder
 								return base.VisitUnary(node);
 							}
 
+							// A number read off a registered enum's column, (int)(E)x, would be x's stored value rather than E's ordinal.
+							if (node.Method == null
+							    && !_comparesEnumsAsNumbers
+							    && node.Type != typeof(object)
+							    && !node.Type.UnwrapNullableType().IsEnum
+							    && IsRegisteredEnumColumn(operandExpr, out _, out var numberDescriptor, out var numberSource, node.Operand.Type)
+							    && !StoresOrdinals(numberDescriptor, numberSource))
+							{
+								return base.VisitUnary(node);
+							}
+
 							if (node.Type                         == typeof(object)
 							    || node.Type.UnwrapNullableType() == node.Operand.Type.UnwrapNullableType()
 							    || node.Type.UnwrapNullableType() == placeholder.Sql.SystemType?.UnwrapNullableType()
@@ -3078,6 +3344,22 @@ namespace LinqToDB.Internal.Linq.Builder
 
 							if (TryCastTo(placeholder, node.Type, node.Type, out var casted))
 							{
+								// Lifted to a nullable number beside a nullable value, a non-nullable S column stored by name through a schema
+								// default alone is read through S?, which misses that default: the CAST would read the name as a number.
+								// Refused, as master does. A value or DataParameter converter still writes S? in the column's terms.
+								if (node.Method == null
+								    && node.Type.IsNullableType
+								    && !node.Type.UnwrapNullableType().IsEnum
+								    && IsRegisteredEnumColumn(operandExpr, out _, out var castDescriptor, out var castSource, node.Operand.Type)
+								    && !castDescriptor.MemberType.IsNullableType
+								    && castDescriptor.ValueConverter == null
+								    && !QueryHelper.HasDataParameterConverter(MappingSchema, castSource)
+								    && Converter.GetDefaultMappingFromEnumType(MappingSchema, castSource)?.UnwrapNullableType() != Converter.GetDefaultMappingFromEnumType(MappingSchema, castSource.MakeNullable())?.UnwrapNullableType()
+								    && !StoresOrdinals(castDescriptor, castSource))
+								{
+									return base.VisitUnary(node);
+								}
+
 								return Visit(casted);
 							}
 
@@ -3093,7 +3375,9 @@ namespace LinqToDB.Internal.Linq.Builder
 									    && enumMappingType.UnwrapNullableType() == node.Operand.Type.UnwrapNullableType()
 									    // With no column to type the other side, the source's stored value would meet the target enum's ordinal.
 									    && (QueryHelper.GetColumnDescriptorForComparedValue(placeholder.Sql) != null
-									        || MappingSchema.GetConvertExpression(unwrapped, typeof(DataParameter), false, false) != null))
+									        || QueryHelper.HasDataParameterConverter(MappingSchema, unwrapped))
+									    && !(node.Operand.Type.UnwrapNullableType() is { IsEnum: true } storedEnum
+									        && (ReadsThroughOtherDefault(node, storedEnum) || MixesStoredForms(placeholder.Sql, storedEnum))))
 									{
 										return Visit(placeholder.WithType(node.Type));
 									}
@@ -3761,6 +4045,24 @@ namespace LinqToDB.Internal.Linq.Builder
 				return node;
 			}
 
+			// x ?? e, x a registered enum's column (cast or projected) and e a client value, built for SQL outside a comparison (a Distinct
+			// derived table): the conditional it is, so that e is written in x's terms beside the column rather than as a parameter of
+			// E's mapping alone. Only over a plain column, which the conditional reads twice; a client x stays one parameter.
+			if (((_buildPurpose is BuildPurpose.Sql && !_buildFlags.HasFlag(BuildFlags.ForKeys)) || _buildFlags.HasFlag(BuildFlags.ForSetProjection))
+				&& node.NodeType == ExpressionType.Coalesce
+				&& node.Left.Type.IsNullableType
+				&& node.Left.Type.UnwrapNullableType().IsEnum
+				&& Builder.CanBeEvaluatedOnClient(node.Right)
+				&& !Builder.CanBeEvaluatedOnClient(node.Left)
+				&& (node.Left.UnwrapConvert() is MemberExpression)
+				&& ReadsRegisteredEnumColumn(node.Left))
+			{
+				return Visit(Expression.Condition(
+					Expression.NotEqual(node.Left, Expression.Constant(null, node.Left.Type)),
+					Expression.Convert(node.Left, node.Type),
+					node.Right.Type == node.Type ? node.Right : Expression.Convert(node.Right, node.Type)));
+			}
+
 			// Handle client-side coalesce
 			if (_buildPurpose is BuildPurpose.Expression && node.NodeType == ExpressionType.Coalesce && !_buildFlags.HasFlag(BuildFlags.ForSetProjection))
 			{
@@ -4171,6 +4473,18 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (CombinesDivergentStorage(l, r, out var divergent))
 			{
 				translated = new SqlErrorExpression(node, divergent, node.Type);
+				return true;
+			}
+
+			// A registered column beside another one stored differently, or beside a value that is not written as the column is: one
+			// COALESCE cannot hold both in the terms of either.
+			if (node.NodeType == ExpressionType.Coalesce
+				&& IsRegisteredEnumColumn(leftExpr, out _, out var leftDescriptor, out var leftSource, node.Left.Type)
+				&& (IsRegisteredEnumColumn(rightExpr, out _, out var rightDescriptor, out _, node.Right.Type)
+					? AreStoredDifferently(leftDescriptor, rightDescriptor, leftSource)
+					: CannotHoldValueBeside(leftDescriptor, leftSource, node.Right.Type.IsNullableType)))
+			{
+				translated = base.VisitBinary(node);
 				return true;
 			}
 
@@ -4662,6 +4976,50 @@ namespace LinqToDB.Internal.Linq.Builder
 			value = boxing.Operand.Type == itemType ? boxing.Operand : Expression.Convert(boxing.Operand, itemType);
 		}
 
+		// A client (object)e searched among objects that are all boxed from e's enum (an E? boxes as its E or null) compares as e
+		// does among the unboxed items, so the list is searched as one of that enum.
+		bool TryUnboxRegisteredEnumItems(
+			UnaryExpression                               value,
+			NewArrayExpression?                           inline,
+			[NotNullWhen(true)] out Expression?         unboxedValue,
+			[NotNullWhen(true)] out NewArrayExpression? unboxedItems)
+		{
+			unboxedValue = null;
+			unboxedItems = null;
+
+			if (value is not { NodeType: ExpressionType.Convert, Method: null, Type.IsValueType: false }
+				|| value.Operand.Type.UnwrapNullableType() is not { IsEnum: true } enumType
+				|| Converter.GetDefaultMappingFromEnumType(MappingSchema, enumType)?.UnwrapNullableType() is not { IsEnum: true } mapped
+				|| mapped == enumType
+				|| inline is not { NodeType: ExpressionType.NewArrayInit }
+				|| !Builder.CanBeEvaluatedOnClient(value))
+			{
+				return false;
+			}
+
+			var nullable = value.Operand.Type.IsNullableType;
+			var operands = new List<Expression>(inline.Expressions.Count);
+
+			foreach (var element in inline.Expressions)
+			{
+				if (element is not UnaryExpression { NodeType: ExpressionType.Convert, Method: null, Type.IsValueType: false } boxing
+					|| boxing.Operand.Type.UnwrapNullableType() != enumType)
+				{
+					return false;
+				}
+
+				nullable |= boxing.Operand.Type.IsNullableType;
+				operands.Add(boxing.Operand);
+			}
+
+			var itemType = nullable ? enumType.MakeNullable() : enumType;
+
+			unboxedValue = value.Operand.Type == itemType ? value.Operand : Expression.Convert(value.Operand, itemType);
+			unboxedItems = Expression.NewArrayInit(itemType, operands.Select(o => o.Type == itemType ? o : Expression.Convert(o, itemType)));
+
+			return true;
+		}
+
 		static TEnum? ToRegisteredEnum<TEnum>(object? value)
 			where TEnum : struct, Enum
 		{
@@ -5006,6 +5364,12 @@ namespace LinqToDB.Internal.Linq.Builder
 				var searchCondition = new SqlSearchCondition(isNot);
 				var usedMembers     = new HashSet<MemberInfo>(MemberInfoEqualityComparer.Default);
 
+				// The members as written, parsed only for a pair holding a registered enum's column: a client value beside it was
+				// built on its own, without the column it is compared with.
+				SqlGenericConstructorExpression? writtenLeft  = null;
+				SqlGenericConstructorExpression? writtenRight = null;
+				var                              written      = false;
+
 				foreach (var leftAssignment in leftConstructor.Assignments)
 				{
 					var found = rightConstructor.Assignments.FirstOrDefault(a =>
@@ -5027,7 +5391,13 @@ namespace LinqToDB.Internal.Linq.Builder
 						usedMembers.Add(found!.MemberInfo);
 					}
 
-					var predicateExpr = ConvertCompareExpression(nodeType, leftAssignment.Expression, rightExpression);
+					var leftMember  = leftAssignment.Expression;
+					var rightMember = rightExpression;
+
+					if (found != null)
+						InWrittenTerms(ref leftMember, ref rightMember, w => FindWrittenMember(w, leftAssignment.MemberInfo));
+
+					var predicateExpr = ConvertCompareExpression(nodeType, leftMember, rightMember);
 					if (predicateExpr is not SqlPlaceholderExpression { Sql: SqlSearchCondition sc })
 					{
 						if (strict)
@@ -5079,7 +5449,13 @@ namespace LinqToDB.Internal.Linq.Builder
 							var leftParam  = leftConstructor.Parameters[index];
 							var rightParam = rightConstructor.Parameters[index];
 
-							var predicateExpr = ConvertCompareExpression(nodeType, leftParam.Expression, rightParam.Expression);
+							var leftValue  = leftParam.Expression;
+							var rightValue = rightParam.Expression;
+							var position   = index;
+
+							InWrittenTerms(ref leftValue, ref rightValue, w => w != null && position < w.Parameters.Count ? w.Parameters[position].Expression : null);
+
+							var predicateExpr = ConvertCompareExpression(nodeType, leftValue, rightValue);
 							if (predicateExpr is not SqlPlaceholderExpression { Sql: SqlSearchCondition sc })
 							{
 								if (strict)
@@ -5096,6 +5472,48 @@ namespace LinqToDB.Internal.Linq.Builder
 				}
 
 				return CreatePlaceholder(searchCondition, GetOriginalExpression());
+
+				// A pair holding a registered enum's column: the client value beside it was built on its own and is rebuilt in the
+				// column's terms. A pair of nested objects holding a registered enum is compared from what was written, so the
+				// nested comparison can do the same.
+				void InWrittenTerms(ref Expression leftValue, ref Expression rightValue, Func<SqlGenericConstructorExpression?, Expression?> writtenOf)
+				{
+					var nested = leftValue is SqlGenericConstructorExpression && rightValue is SqlGenericConstructorExpression;
+
+					if (!nested && !IsRegisteredEnumColumn(leftValue, out _, out _, out _) && !IsRegisteredEnumColumn(rightValue, out _, out _, out _))
+						return;
+
+					if (!written)
+					{
+						writtenLeft  = Builder.ParseGenericConstructor(left.UnwrapConvertToObject(),  ProjectFlags.SQL | ProjectFlags.Keys, null) as SqlGenericConstructorExpression;
+						writtenRight = Builder.ParseGenericConstructor(right.UnwrapConvertToObject(), ProjectFlags.SQL | ProjectFlags.Keys, null) as SqlGenericConstructorExpression;
+						written      = true;
+					}
+
+					if (nested)
+					{
+						if (writtenOf(writtenLeft) is { } nestedLeft && writtenOf(writtenRight) is { } nestedRight
+							&& (HoldsRegisteredEnum(nestedLeft) || HoldsRegisteredEnum(nestedRight)))
+						{
+							leftValue  = nestedLeft;
+							rightValue = nestedRight;
+						}
+
+						return;
+					}
+
+					if (!TryCompareWithRegisteredEnumColumn(ref leftValue, ref rightValue, writtenOf(writtenRight)))
+						TryCompareWithRegisteredEnumColumn(ref rightValue, ref leftValue, writtenOf(writtenLeft));
+				}
+
+				bool HoldsRegisteredEnum(Expression writtenObject)
+				{
+					return Builder.ParseGenericConstructor(writtenObject.UnwrapConvertToObject(), ProjectFlags.SQL | ProjectFlags.Keys, null) is SqlGenericConstructorExpression nestedObject
+						&& nestedObject.Assignments.Select(static a => a.Expression).Concat(nestedObject.Parameters.Select(static p => p.Expression))
+							.Any(e => e.Type.UnwrapNullableType() is { IsEnum: true } enumType
+								&& Converter.GetDefaultMappingFromEnumType(MappingSchema, enumType)?.UnwrapNullableType() is { IsEnum: true } mapped
+								&& mapped != enumType);
+				}
 			}
 
 			// The operands as written: once restored and collapsed, (T?)x reads as x.
@@ -5119,6 +5537,9 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			var nullability = NullabilityContext.GetContext(BuildContext.SelectQuery);
 
+			// C# compares two values of one enum as numbers, (int?)x == (int?)e: that number is not a number read off the column.
+			using var saveEnumsAsNumbers = new StateHolder<bool>(this, IsEnumComparedAsNumber(left, right), static v => v._comparesEnumsAsNumbers, static (v, f) => v._comparesEnumsAsNumbers = f);
+
 			using var saveFlags      = UsingBuildFlags((_buildFlags | BuildFlags.ForKeys) & ~BuildFlags.ForMemberRoot);
 			using var saveDescriptor = UsingSuggestedDescriptor(SuggestColumnDescriptor(left, right));
 
@@ -5129,6 +5550,9 @@ namespace LinqToDB.Internal.Linq.Builder
 			var rightExpr = Visit(right);
 			if (rightExpr is SqlErrorExpression errorRight)
 				return errorRight.WithType(typeof(bool));
+
+			if (!TryCastBesideRegisteredEnumColumn(ref leftExpr, ref rightExpr, left, ref right))
+				TryCastBesideRegisteredEnumColumn(ref rightExpr, ref leftExpr, right, ref left);
 
 			leftExpr  = Builder.UpdateNesting(BuildContext, leftExpr);
 			rightExpr = Builder.UpdateNesting(BuildContext, rightExpr);
@@ -5162,6 +5586,13 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			var leftPlaceholder  = leftExpr as SqlPlaceholderExpression;
 			var rightPlaceholder = rightExpr as SqlPlaceholderExpression;
+
+			if (leftPlaceholder != null && rightPlaceholder != null
+				&& (ComparesRegisteredEnumWithOrdinal(leftPlaceholder, rightPlaceholder, left.Type, right.Type)
+					|| ComparesRegisteredEnumWithOrdinal(rightPlaceholder, leftPlaceholder, right.Type, left.Type)))
+			{
+				return SqlErrorExpression.EnsureError(GetOriginalExpression(), typeof(bool));
+			}
 
 			// Asked before the switch below, so that it also covers the enum shape ConvertEnumConversion answers
 			// and the equality shape that leaves the switch immediately when both sides are placeholders.
@@ -5752,7 +6183,9 @@ namespace LinqToDB.Internal.Linq.Builder
 				|| sourceEnum == targetEnum
 				|| valueType?.UnwrapNullableType() != targetEnum
 				|| Converter.GetDefaultMappingFromEnumType(MappingSchema, targetEnum)?.UnwrapNullableType() != sourceEnum
-				|| MappingSchema.GetConvertExpression(targetEnum, typeof(DataParameter), false, false) != null)
+				|| QueryHelper.HasDataParameterConverter(MappingSchema, targetEnum)
+				|| ReadsThroughOtherDefault(convert, sourceEnum)
+				|| ReadsMixedStoredForms(convert.Operand, sourceEnum))
 			{
 				convert = null;
 				return false;
@@ -5821,6 +6254,31 @@ namespace LinqToDB.Internal.Linq.Builder
 			return true;
 		}
 
+		// The members of two compared objects are built apart from each other: a client value of the registered enum is written
+		// as its ordinal unless it is rebuilt beside the column, in the column's terms, as == writes it.
+		bool TryCompareWithRegisteredEnumColumn(ref Expression column, ref Expression value, Expression? writtenValue)
+		{
+			if (writtenValue == null
+				|| !IsRegisteredEnumColumn(column, out var placeholder, out var descriptor, out var sourceEnum)
+				|| writtenValue.Type.UnwrapNullableType() != placeholder.Type.UnwrapNullableType()
+				|| !Builder.CanBeEvaluatedOnClient(writtenValue))
+			{
+				return false;
+			}
+
+			var nullable = writtenValue.Type.IsNullableType || placeholder.Type.IsNullableType;
+
+			column = placeholder.WithType(nullable ? sourceEnum.MakeNullable() : sourceEnum);
+			value  = CastRegisteredEnum(writtenValue, sourceEnum, nullable);
+
+			return true;
+		}
+
+		static Expression? FindWrittenMember(SqlGenericConstructorExpression? written, MemberInfo member)
+		{
+			return written?.Assignments.FirstOrDefault(a => MemberInfoEqualityComparer.Default.Equals(a.MemberInfo, member))?.Expression;
+		}
+
 		// One client call, so the value is a single parameter of the target enum rather than a cast over the source's. Only a
 		// literal folds: any other immutable value is not in the cache key, and a detached constant would be served to the next one.
 		// A Sql.Constant / Sql.Parameter request is moved onto the cast value, which is what reaches the statement.
@@ -5833,7 +6291,7 @@ namespace LinqToDB.Internal.Linq.Builder
 				if (unmarked.UnwrapConvert() is ConstantExpression)
 				{
 					var constant  = unmarked.EvaluateExpression();
-					var converted = constant == null ? null : Enum.ToObject(toEnum, constant);
+					var converted = constant == null ? null : ToEnumExactly(toEnum, constant);
 					return Expression.Constant(converted, nullable ? toEnum.MakeNullable() : toEnum);
 				}
 
@@ -5858,7 +6316,19 @@ namespace LinqToDB.Internal.Linq.Builder
 			where TFrom : struct, Enum
 			where TTo   : struct, Enum
 		{
-			return (TTo)Enum.ToObject(typeof(TTo), value);
+			return (TTo)ToEnumExactly(typeof(TTo), value);
+		}
+
+		// A value the column's enum cannot hold, (WideG)0x1_0000_0001L beside an int enum, would be truncated into one it can:
+		// it is refused as an unconvertible value instead of matching that one.
+		static object ToEnumExactly(Type toEnum, object value)
+		{
+			var converted = Enum.ToObject(toEnum, value);
+
+			if (!Equals(Enum.ToObject(value.GetType(), converted), value))
+				throw new LinqToDBConvertException(string.Format(CultureInfo.InvariantCulture, ErrorHelper.Error_CannotConvertValue, value, value.GetType().FullName, toEnum.FullName));
+
+			return converted;
 		}
 
 		static TTo? CastNullableEnum<TFrom, TTo>(TFrom? value)
@@ -6158,8 +6628,190 @@ namespace LinqToDB.Internal.Linq.Builder
 			}
 		}
 
+		bool LosesNameThroughNullable(ColumnDescriptor? descriptor, Type sourceEnum)
+		{
+			return descriptor != null && QueryHelper.WritesNullableEnumDifferently(MappingSchema, descriptor, sourceEnum);
+		}
+
+		bool NullableMissesDefault(Type sourceEnum)
+		{
+			return Converter.GetDefaultMappingFromEnumType(MappingSchema, sourceEnum)?.UnwrapNullableType()
+				!= Converter.GetDefaultMappingFromEnumType(MappingSchema, sourceEnum.MakeNullable())?.UnwrapNullableType();
+		}
+
+		bool HoldsNumberAsText(ColumnDescriptor? descriptor, Type sourceEnum)
+		{
+			return descriptor?.GetDbDataType(true).IsTextType() == true && QueryHelper.StoresEnumNumbers(descriptor, sourceEnum);
+		}
+
+		// A value of S or S? that one CASE or COALESCE cannot hold in the column's terms: S and S? have different schema defaults, or the
+		// column holds the number as text.
+		bool CannotHoldValueBeside(ColumnDescriptor descriptor, Type sourceEnum, bool nullable)
+		{
+			return (nullable ? LosesNameThroughNullable(descriptor, sourceEnum) : WritesValueDifferently(descriptor, sourceEnum))
+				|| HoldsNumberAsText(descriptor, sourceEnum);
+		}
+
+		// S and S? have different schema defaults, and a value compared with the cast is written through the other one than x is: (E)x or
+		// (E)x.Value over an S? column, (E?)x where x is an S? read from an S column, or an x with no column to tell. Not even
+		// x.Value == S.A is answered right, so the cast is not read in x's terms.
+		bool ReadsThroughOtherDefault(UnaryExpression cast, Type sourceEnum)
+		{
+			if (!NullableMissesDefault(sourceEnum))
+				return false;
+
+			var descriptor = DescriptorOfColumn(cast.Operand);
+
+			if (descriptor == null)
+				return !QueryHelper.HasDataParameterConverter(MappingSchema, sourceEnum);
+
+			return cast.Type.IsNullableType && cast.Operand.Type.IsNullableType
+				? !descriptor.MemberType.IsNullableType && LosesNameThroughNullable(descriptor, sourceEnum)
+				: WritesValueDifferently(descriptor, sourceEnum);
+		}
+
+		// An S? column, where a value of S is written through a schema default that S? misses. The mirror of LosesNameThroughNullable.
+		bool WritesValueDifferently(ColumnDescriptor? descriptor, Type sourceEnum)
+		{
+			return descriptor is { ValueConverter: null, MemberType.IsNullableType: true }
+				&& NullableMissesDefault(sourceEnum)
+				&& !QueryHelper.HasDataParameterConverter(MappingSchema, sourceEnum)
+				&& !(Converter.GetDefaultMappingFromEnumType(MappingSchema, sourceEnum)?.UnwrapNullableType() is { IsNumberType: true } && StoresOrdinals(descriptor, sourceEnum));
+		}
+
+		// Two columns of one enum, the first holding its numbers and the second its names, or its numbers as text, or converted
+		// differently: one CASE or one list cannot hold both in the terms of either.
+		bool AreStoredDifferently(ColumnDescriptor? descriptor, ColumnDescriptor? other, Type sourceEnum)
+		{
+			return descriptor != null
+				&& other != null
+				&& descriptor != other
+				&& (StoresOrdinals(descriptor, sourceEnum) != StoresOrdinals(other, sourceEnum)
+					|| HoldsNumberAsText(descriptor, sourceEnum) != HoldsNumberAsText(other, sourceEnum)
+					|| !SequenceHelper.ReadTheSameWay(descriptor, other));
+		}
+
+		// One SQL value read from several places (the branches of a set operation, the results of a CASE, the operands of a COALESCE)
+		// that are not all known to be written as its first column is: a value compared with it is written in the terms of that one
+		// only. A number held as text is compared as a number only straight from its column.
+		bool MixesStoredForms(ISqlExpression expression, Type sourceEnum)
+		{
+			if (QueryHelper.GetColumnDescriptorForComparedValue(expression) is not { } descriptor)
+				return false;
+
+			if (HoldsNumberAsText(descriptor, sourceEnum) && !QueryHelper.IsStoredValue(expression))
+				return true;
+
+			var visited = new HashSet<IQueryElement>(Utils.ObjectReferenceEqualityComparer<IQueryElement>.Default);
+
+			return !IsAlike(expression);
+
+			bool IsAlike(ISqlExpression? value)
+			{
+				if (value == null || !visited.Add(value))
+					return true;
+
+				return value switch
+				{
+					SqlField { ColumnDescriptor: { } other }                             => !AreStoredDifferently(descriptor, other, sourceEnum),
+					SqlValue { Value: null }                                             => true,
+					SqlValue constant                                                    => !CannotHoldValueBeside(descriptor, sourceEnum, constant.ValueType.SystemType.IsNullableType),
+					SqlParameter parameter                                               => !CannotHoldValueBeside(descriptor, sourceEnum, parameter.Type.SystemType.IsNullableType),
+					SqlColumn column                                                     => IsAlike(column.Expression) && AreBranchesAlike(column),
+					SqlCteTableField { CteField: var cteField }                          => IsAlike(cteField?.Column),
+					SqlNullabilityExpression nullability                                 => IsAlike(nullability.SqlExpression),
+					SqlAnchor anchor                                                     => IsAlike(anchor.SqlExpression),
+					SqlCastExpression cast                                               => QueryHelper.GetColumnDescriptor(cast) != null && IsAlike(cast.Expression),
+					SqlConditionExpression condition                                     => IsAlike(condition.TrueValue) && IsAlike(condition.FalseValue),
+					SqlCaseExpression caseExpression                                     => caseExpression.Cases.All(c => IsAlike(c.ResultExpression)) && IsAlike(caseExpression.ElseExpression),
+					SqlCoalesceExpression coalesce                                       => coalesce.Expressions.All(IsAlike),
+					SqlExpression { Expr: "{0}", Parameters: [var argument] }            => IsAlike(argument),
+					SqlFunction { Parameters: [var argument] }                           => IsAlike(argument),
+					SqlFunction { Parameters: [var argument, SqlValue { Value: null }] } => IsAlike(argument),
+					SqlExtendedFunction { Arguments: [var argument, ..] }                => IsAlike(argument.Expression),
+					SelectQuery { Select.Columns: [var singleColumn] }                   => IsAlike(singleColumn),
+					_                                                                    => false,
+				};
+			}
+
+			bool AreBranchesAlike(SqlColumn column)
+			{
+				if (column.Parent is not { HasSetOperators: true } parent || parent.Select.Columns.IndexOf(column) is not (>= 0 and var index))
+					return true;
+
+				return parent.SetOperators.TrueForAll(o => IsAlike(o.SelectQuery.Select.Columns[index].Expression));
+			}
+		}
+
+		bool ReadsMixedStoredForms(Expression operand, Type sourceEnum)
+		{
+			using (UsingBuildPurpose(BuildPurpose.Sql))
+			using (UsingBuildFlags(_buildFlags | BuildFlags.ForKeys))
+			{
+				return Visit(operand) is SqlPlaceholderExpression placeholder && MixesStoredForms(placeholder.Sql, sourceEnum);
+			}
+		}
+
+		// The searched value and the items of an inline list that read columns of one registered enum, cast or projected.
+		bool HoldsColumnsStoredDifferently(Expression value, NewArrayExpression? inline)
+		{
+			if (inline is not { NodeType: ExpressionType.NewArrayInit }
+				|| Converter.GetDefaultMappingFromEnumType(MappingSchema, value.Type.UnwrapNullableType())?.UnwrapNullableType() is not { IsEnum: true })
+			{
+				return false;
+			}
+
+			ColumnDescriptor? first = null;
+
+			using (UsingBuildPurpose(BuildPurpose.Sql))
+			using (UsingBuildFlags(_buildFlags | BuildFlags.ForKeys))
+			{
+				foreach (var expression in (Expression[])[value, .. inline.Expressions])
+				{
+					if (Builder.CanBeEvaluatedOnClient(expression)
+						|| !IsRegisteredEnumColumn(Visit(expression), out _, out var descriptor, out var sourceEnum, expression.Type))
+					{
+						continue;
+					}
+
+					first ??= descriptor;
+
+					if (AreStoredDifferently(first, descriptor, sourceEnum))
+						return true;
+				}
+			}
+
+			return false;
+		}
+
+		// The descriptor of the column an enum operand reads, as a compared value takes it.
+		ColumnDescriptor? DescriptorOfColumn(Expression column)
+		{
+			using (UsingBuildPurpose(BuildPurpose.Sql))
+			using (UsingBuildFlags(_buildFlags | BuildFlags.ForKeys))
+			{
+				return Visit(column) is SqlPlaceholderExpression placeholder ? QueryHelper.GetColumnDescriptorForComparedValue(placeholder.Sql) : null;
+			}
+		}
+
+		// x reads a registered enum's column (a cast or a projected member), as a comparison builds it. An enum with no registration
+		// is not visited for it.
+		bool ReadsRegisteredEnumColumn(Expression expression)
+		{
+			if (Converter.GetDefaultMappingFromEnumType(MappingSchema, expression.Type.UnwrapNullableType())?.UnwrapNullableType() is not { IsEnum: true })
+				return false;
+
+			using (UsingBuildPurpose(BuildPurpose.Sql))
+			using (UsingBuildFlags(_buildFlags | BuildFlags.ForKeys))
+			{
+				return IsRegisteredEnumColumn(Visit(expression), out _, out _, out _, expression.Type);
+			}
+		}
+
 		private ISqlPredicate? ConvertInPredicate(Expression value, Expression arr)
 		{
+			var mirroredCast = false;
+
 			// As below: a wrapped inline array is the same list unless it is a client value, which stays a parameter.
 			var mappableInline = arr as NewArrayExpression ?? (Builder.CanBeEvaluatedOnClient(arr) ? null : UnwrapInlineArray(arr));
 
@@ -6167,11 +6819,30 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			mappableInline = arr as NewArrayExpression ?? mappableInline;
 
+			if (value is UnaryExpression boxedValue && TryUnboxRegisteredEnumItems(boxedValue, mappableInline, out var unboxedValue, out var unboxedItems))
+			{
+				value          = unboxedValue;
+				arr            = unboxedItems;
+				mappableInline = unboxedItems;
+			}
+
+			if (HoldsColumnsStoredDifferently(value, mappableInline))
+				return null;
+
 			if (arr.Type.GetItemType() is { } itemType && TryGetRegisteredEnumCast(UnwrapLiftedEnumCast(value), itemType, out var enumCast))
 			{
 				var sourceEnum = enumCast.Operand.Type.UnwrapNullableType();
-				var nullable   = itemType.IsNullableType || enumCast.Operand.Type.IsNullableType;
+
+				// Literal items, none null, keep the column's own type: lifted to S?, they are written through S?, which misses a
+				// schema default of S (to its name), and would be the number.
+				var nullable   = enumCast.Operand.Type.IsNullableType
+					|| (itemType.IsNullableType && !(mappableInline is { NodeType: ExpressionType.NewArrayInit } literals
+						&& literals.Expressions.All(static e => e.UnwrapConvert() is ConstantExpression { Value: not null })));
 				var sourceType = nullable ? sourceEnum.MakeNullable() : sourceEnum;
+
+				// Any other S? items beside a non-nullable S column are written through S?, which misses S's schema default to its name.
+				if (nullable && !enumCast.Operand.Type.IsNullableType && LosesNameThroughNullable(DescriptorOfColumn(enumCast.Operand), sourceEnum))
+					return null;
 
 				Expression? mapped = null;
 
@@ -6186,7 +6857,7 @@ namespace LinqToDB.Internal.Linq.Builder
 					mapped = Expression.Call(
 						CastEnumItemsMethod.MakeGenericMethod(itemType, sourceType),
 						Expression.Convert(arr, typeof(IEnumerable<>).MakeGenericType(itemType)),
-						Expression.Lambda(Expression.Convert(item, sourceType), item));
+						Expression.Lambda(CastRegisteredEnum(item, sourceEnum, nullable), item));
 				}
 
 				if (mapped != null)
@@ -6202,15 +6873,21 @@ namespace LinqToDB.Internal.Linq.Builder
 			{
 				var sourceEnum = itemCast.Operand.Type.UnwrapNullableType();
 				var nullable   = value.Type.IsNullableType || nullableOperand;
+				var descriptor = DescriptorOfColumn(itemCast.Operand);
+
+				// A number searched among columns that hold it as text: no column on the left to read it as text.
+				if ((nullable && !nullableOperand && LosesNameThroughNullable(descriptor, sourceEnum)) || HoldsNumberAsText(descriptor, sourceEnum))
+					return null;
 
 				if (MapRegisteredEnumItems(mappableInline, value.Type, sourceEnum, nullable) is { } mapped)
 				{
-					arr   = mapped;
-					value = CastRegisteredEnum(value, sourceEnum, nullable);
+					arr          = mapped;
+					value        = CastRegisteredEnum(value, sourceEnum, nullable);
+					mirroredCast = true;
 				}
 			}
 
-			// A client enum searched among column items of another enum (a registered cast read through a projection) takes the
+			// A client enum searched among column items of another enum (a registered cast, mapped above or read through a projection) takes the
 			// column's terms, as a compared value does. Every other list keeps building the value on its own.
 			ColumnDescriptor? besideDescriptor = null;
 			ISqlExpression?   besideSql        = null;
@@ -6225,7 +6902,7 @@ namespace LinqToDB.Internal.Linq.Builder
 					if (Visit(columnItem) is SqlPlaceholderExpression itemPlaceholder
 						&& QueryHelper.GetColumnDescriptorForComparedValue(itemPlaceholder.Sql) is { MemberType: var memberType } itemDescriptor
 						&& memberType.UnwrapNullableType() is { IsEnum: true } columnEnum
-						&& columnEnum != valueEnum)
+						&& (mirroredCast || columnEnum != valueEnum))
 					{
 						besideDescriptor = itemDescriptor;
 						besideSql        = itemPlaceholder.Sql;

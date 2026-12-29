@@ -10,6 +10,7 @@ using LinqToDB.Data;
 using LinqToDB.Expressions;
 using LinqToDB.Internal.Common;
 using LinqToDB.Internal.Expressions;
+using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Mapping;
 
@@ -108,7 +109,7 @@ namespace LinqToDB.Internal.Linq.Builder
 							 ?? entityColumnDescriptor?.GetDbDataType(true)
 							 ?? ColumnDescriptor.CalculateDbDataType(MappingSchema, memberExpression.Type);
 
-			var valueGetter = BuildValueGetter(entityColumnDescriptor, memberExpression, currentDescriptor, dbDataType, out var possibleNull);
+			var valueGetter = BuildValueGetter(entityColumnDescriptor, memberExpression, currentDescriptor, dbDataType, out var possibleNull, out var inColumnTerms);
 			if (valueGetter == null)
 			{
 				return null;
@@ -116,6 +117,10 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			var canBeNull        = possibleNull || entityColumnDescriptor?.CanBeNull != false;
 			var field            = new SqlField(dbDataType, fieldName, canBeNull);
+
+			// The rows hold the column's stored form, so they are read and compared as that column is.
+			if (inColumnTerms)
+				field.ColumnDescriptor = currentDescriptor!;
 			var fieldPlaceholder = ExpressionBuilder.CreatePlaceholder(this, field, memberExpression);
 
 			_fieldsMap.Add((memberExpression, currentDescriptor, fieldPlaceholder));
@@ -123,6 +128,15 @@ namespace LinqToDB.Internal.Linq.Builder
 			Table.AddFieldWithValueBuilder(field, valueGetter);
 
 			return fieldPlaceholder;
+		}
+
+		bool TakesColumnEnum(Type valueType, Type memberType)
+		{
+			return valueType.UnwrapNullableType() is { IsEnum: true } valueEnum
+				&& memberType.UnwrapNullableType() is { IsEnum: true } columnEnum
+				&& valueEnum != columnEnum
+				&& Converter.GetDefaultMappingFromEnumType(MappingSchema, valueEnum)?.UnwrapNullableType() == columnEnum
+				&& !QueryHelper.HasDataParameterConverter(MappingSchema, valueEnum);
 		}
 
 		static Expression BuildNullPropagationGetter(ParameterExpression objectVariable, ParameterExpression resultVariable, List<MemberInfo> members, int memberIndex, Func<Expression, Expression> finalizer)
@@ -165,7 +179,7 @@ namespace LinqToDB.Internal.Linq.Builder
 			 */
 		}
 
-		Func<object, ISqlExpression>? BuildValueGetter(ColumnDescriptor? column, MemberExpression me, ColumnDescriptor? typeDescriptor, DbDataType dbDataType, out bool canBeNull)
+		Func<object, ISqlExpression>? BuildValueGetter(ColumnDescriptor? column, MemberExpression me, ColumnDescriptor? typeDescriptor, DbDataType dbDataType, out bool canBeNull, out bool inColumnTerms)
 		{
 			canBeNull = false;
 			var generator = new ExpressionGenerator();
@@ -174,7 +188,18 @@ namespace LinqToDB.Internal.Linq.Builder
 			var objectVariable = generator.DeclareVariable(objParam.Type, "currentObj");
 			generator.Assign(objectVariable, objParam);
 
-			var descriptor = column ?? typeDescriptor;
+			// Rows of an enum registered onto the enum of the column they meet are written in that column's terms, through C#'s
+			// numeric cast, as a value compared with it is: the row's own descriptor would write the registered enum's ordinal.
+			// Only a column its entity descriptor names: the remote server finds the field's descriptor by that name.
+			var columnEnum = typeDescriptor != null
+				&& ReferenceEquals(typeDescriptor.EntityDescriptor[typeDescriptor.MemberName], typeDescriptor)
+				&& TakesColumnEnum(me.Type, typeDescriptor.MemberType)
+					? typeDescriptor.MemberType.UnwrapNullableType()
+					: null;
+
+			inColumnTerms = columnEnum != null;
+
+			var descriptor = columnEnum != null ? typeDescriptor : column ?? typeDescriptor;
 			var isSpecial  = SequenceHelper.IsSpecialProperty(me, me.Type, "item");
 
 			if (isSpecial)
@@ -236,6 +261,15 @@ namespace LinqToDB.Internal.Linq.Builder
 
 			Expression BuildGetter(Expression accessor)
 			{
+				if (columnEnum != null)
+				{
+					var valueEnum = accessor.Type.UnwrapNullableType();
+
+					accessor = accessor.Type.IsNullableType
+						? Expression.Call(ExpressionBuildVisitor.CastNullableEnumMethod.MakeGenericMethod(valueEnum, columnEnum), accessor)
+						: Expression.Call(ExpressionBuildVisitor.CastEnumMethod.MakeGenericMethod(valueEnum, columnEnum), accessor);
+				}
+
 				if (descriptor != null)
 					accessor = descriptor.ApplyConversions(accessor, dbDataType, true);
 				else

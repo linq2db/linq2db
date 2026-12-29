@@ -343,6 +343,15 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			Registration.RegisterReplacement(obj => Sql.Convert<string, Guid>(obj), (Guid obj) => obj.ToString());
 		}
 
+		// The same registration the builder's pass-through reads in the column's terms: E onto S by SetDefaultFromEnumType, with no
+		// DataParameter converter of E's own.
+		static bool IsRegisteredOnto(LinqToDB.Mapping.MappingSchema mappingSchema, Type enumType, Type storedEnum)
+		{
+			return enumType != storedEnum.UnwrapNullableType()
+				&& Conversion.ConvertBuilder.GetDefaultMappingFromEnumType(mappingSchema, enumType)?.UnwrapNullableType() == storedEnum.UnwrapNullableType()
+				&& !QueryHelper.HasDataParameterConverter(mappingSchema, enumType);
+		}
+
 		protected virtual Expression? ConvertToString(ITranslationContext translationContext, MethodCallExpression methodCall, TranslationFlags translationFlags)
 		{
 			if (translationFlags.HasFlag(TranslationFlags.Expression))
@@ -370,6 +379,11 @@ namespace LinqToDB.Internal.DataProvider.Translation
 				{
 					var enumValues = translationContext.MappingSchema.GetMapValues(fromType.SystemType)!;
 
+					// An enum registered onto the column's enum and read in its terms is named as C#'s numeric cast names it.
+					var namedAs = obj.Type.UnwrapNullableType() is { IsEnum: true } objEnum && IsRegisteredOnto(translationContext.MappingSchema, objEnum, fromType.SystemType)
+						? objEnum
+						: null;
+
 					List<SqlCaseExpression.CaseItem>? cases = null;
 
 					foreach (var field in enumValues)
@@ -391,9 +405,25 @@ namespace LinqToDB.Internal.DataProvider.Translation
 							(cases ??= []).Add(
 								new SqlCaseExpression.CaseItem(
 									cond,
-									translationContext.ExpressionFactory.Value(toType, string.Create(CultureInfo.InvariantCulture, $"{field.OrigValue}"))
+									translationContext.ExpressionFactory.Value(toType, string.Create(CultureInfo.InvariantCulture, $"{(namedAs == null ? field.OrigValue : Enum.ToObject(namedAs, field.OrigValue))}"))
 								)
 							);
+						}
+					}
+
+					if (namedAs != null && cases == null)
+					{
+						// Without map values only an enum stored by name has names to translate; any other text (a value
+						// converter's, a DataParameter converter's) is not known here.
+						if (Conversion.ConvertBuilder.GetDefaultMappingFromEnumType(translationContext.MappingSchema, fromType.SystemType) != typeof(string))
+							return null;
+
+						foreach (var value in Enum.GetValues(fromType.SystemType))
+						{
+							(cases ??= []).Add(
+								new SqlCaseExpression.CaseItem(
+									translationContext.ExpressionFactory.Equal(objPlaceholder.Sql, translationContext.ExpressionFactory.Value(fromType, string.Create(CultureInfo.InvariantCulture, $"{value}"))),
+									translationContext.ExpressionFactory.Value(toType, string.Create(CultureInfo.InvariantCulture, $"{Enum.ToObject(namedAs, value)}"))));
 						}
 					}
 
@@ -407,7 +437,23 @@ namespace LinqToDB.Internal.DataProvider.Translation
 						methodCall);
 				}
 
+				// A registered enum over text its source enum's converter wrote: the text is not the enum's name.
+				if (obj.Type.UnwrapNullableType() is { IsEnum: true } textEnum
+					&& QueryHelper.GetColumnDescriptorForComparedValue(objPlaceholder.Sql)?.MemberType.UnwrapNullableType() is { IsEnum: true } storedTextEnum
+					&& IsRegisteredOnto(translationContext.MappingSchema, textEnum, storedTextEnum))
+				{
+					return null;
+				}
+
 				return objPlaceholder.WithType(typeof(string));
+			}
+
+			// An enum registered onto the column's enum, stored as a number: a cast gives the number, and C# gives a name.
+			if (fromType.SystemType.UnwrapNullableType() is { IsEnum: true } storedEnum
+				&& obj.Type.UnwrapNullableType() is { IsEnum: true } nameEnum
+				&& IsRegisteredOnto(translationContext.MappingSchema, nameEnum, storedEnum))
+			{
+				return null;
 			}
 
 			return translationContext.CreatePlaceholder(
@@ -589,10 +635,23 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			if (!serverSideOnly && translationContext.CanBeEvaluatedOnClient(value))
 				return null;
 
+			// The enum as written: UnwrapConvert below also strips a cast to it, (E)p.G.
+			var writtenType = value.UnwrapConvertToObject().Type;
+
 			value = value.UnwrapConvert();
 
 			if (!translationContext.TranslateToSqlExpression(value, out var sqlExpression, out var error))
 				return error;
+
+			// A registered enum read in its source enum's terms: the cast would convert the source's stored value, not the enum.
+			if (writtenType.UnwrapNullableType() is { IsEnum: true } valueEnum
+				&& QueryHelper.GetColumnDescriptorForComparedValue(sqlExpression) is { } descriptor
+				&& descriptor.MemberType.UnwrapNullableType() is { IsEnum: true } storedEnum
+				&& IsRegisteredOnto(translationContext.MappingSchema, valueEnum, storedEnum)
+				&& (targetType == typeof(string) || !QueryHelper.StoresEnumNumbers(descriptor, storedEnum)))
+			{
+				return null;
+			}
 
 			var castExpression = translationContext.ExpressionFactory.Cast(sqlExpression, translationContext.MappingSchema.GetDbDataType(targetType));
 

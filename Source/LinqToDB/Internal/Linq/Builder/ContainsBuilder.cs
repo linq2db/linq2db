@@ -237,6 +237,15 @@ namespace LinqToDB.Internal.Linq.Builder
 					var columns = Builder.ToColumns(InnerSequence, sequenceExpr);
 
 					var testPlaceholder = testPlaceholders[0];
+
+					// A registered enum's column searched among E's ordinals, s.Select(r => (E)r.Id).Contains((E)p.G), or the reverse.
+					if (sequenceExpr is SqlPlaceholderExpression searched
+						&& (Builder.ComparesRegisteredEnumWithOrdinal(testPlaceholder, searched, expr.Type, args[0])
+							|| Builder.ComparesRegisteredEnumWithOrdinal(searched, testPlaceholder, args[0], expr.Type)))
+					{
+						return null;
+					}
+
 					testPlaceholder = Builder.UpdateNesting(placeholderContext, testPlaceholder);
 
 					_testExpression  = expr;

@@ -306,6 +306,11 @@ namespace LinqToDB.Internal.Linq.Builder
 			return _buildVisitor.UsingColumnDescriptorBeside(columnDescriptor, expr);
 		}
 
+		internal bool ComparesRegisteredEnumWithOrdinal(SqlPlaceholderExpression column, SqlPlaceholderExpression other, Type columnType, Type otherType)
+		{
+			return _buildVisitor.ComparesRegisteredEnumWithOrdinal(column, other, columnType, otherType);
+		}
+
 #pragma warning disable RS0059 // Do not add multiple public overloads with optional parameters
 		public static SqlPlaceholderExpression CreatePlaceholder(IBuildContext? context, ISqlExpression sqlExpression,
 #pragma warning restore RS0059 // Do not add multiple public overloads with optional parameters
