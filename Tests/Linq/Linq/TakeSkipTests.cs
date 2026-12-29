@@ -3060,7 +3060,8 @@ namespace Tests.Linq
 		}
 
 		// A set operation casts a parameter to the type of its other side. On SQL Server and Sybase that type is widened for a
-		// decimal value that does not fit it: the default Decimal(18, 10) of the other side does not hold 2147483648.123. Firebird gives the result the largest scale of the sides, and the value does not fit there.
+		// decimal value that does not fit it: the default Decimal(18, 10) of the other side does not hold 2147483648.123.
+		// Firebird gives the result the largest scale of the sides, and the value does not fit there.
 		[Test]
 		public void ValueSizedDecimalParameterInSetOperation([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllSybase)] string context, [Values] bool inline)
 		{
@@ -3135,9 +3136,11 @@ namespace Tests.Linq
 
 		// A decimal parameter in a set operation keeps the type of the other side when it is NULL: Firebird gives the result the
 		// largest scale of the sides, so its default Decimal(18, 10) would not hold 1234567890.12 of the Decimal(18, 2) column.
-		// A value that does not fit that type widens it, so a value with more places than the column keeps them. Firebird has 18
-		// digits, so there 0.000000000000001 beside 1234567890.12 overflows, as it did before. PostgreSQL does not size such a cast
-		// from the value and rounds to the scale of the column; it is the control.
+		// A value that does not fit that type widens it, so a value with more places than the column keeps them. The integer
+		// digits of the column come first: Firebird 3 and older have 18 digits, so beside the Decimal(18, 2) column a value keeps
+		// only its two places there. Firebird 4 and later keep within the 28 digits that the client reads into a decimal, so
+		// 0.000000000000001 there keeps twelve places beside the column. PostgreSQL does not size such a cast from the value and
+		// rounds to the scale of the column; it is the control.
 		[Test]
 		public void DecimalParameterInSetOperationKeepsTheOtherSide([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllSybase, TestProvName.AllFirebird, TestProvName.AllPostgreSQL)] string context, [Values] bool narrow)
 		{
@@ -3167,9 +3170,13 @@ namespace Tests.Linq
 			{
 				amount = current;
 
-				var expected = current != null && context.IsAnyOf(TestProvName.AllPostgreSQL)
-					? decimal.Round(current.Value, 2, MidpointRounding.AwayFromZero)
-					: current;
+				var expected = current == null
+					? current
+					: context.IsAnyOf(TestProvName.AllPostgreSQL)
+						? decimal.Round(current.Value, 2, MidpointRounding.AwayFromZero)
+						: context.IsAnyOf(TestProvName.AllFirebirdLess4) && !narrow
+							? decimal.Truncate(current.Value * 100m) / 100m
+							: current;
 
 				var values = query
 					.OrderBy(r => r.Id)
@@ -3402,9 +3409,11 @@ namespace Tests.Linq
 		}
 
 		// A value with more digits than Firebird's 18, such as 10m / 3, gives a cast sized from it 18 digits with the integer digits
-		// of the value, Decimal(18, 17); beside a column it keeps the column's scale. SQL Server and Sybase hold all 29 digits.
+		// of the value, Decimal(18, 17). Beside a column the integer digits of the column come first, so its values still fit: on
+		// Firebird 3 and older the value keeps the ten places of the default Decimal(18, 10), Firebird 4 and later 28 digits.
+		// SQL Server and Sybase hold all 29 digits.
 		[Test]
-		public void DecimalParameterWiderThanTheProviderIsLimited([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllSybase, TestProvName.AllFirebird)] string context)
+		public void DecimalParameterWiderThanTheProviderIsLimited([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllSybase, TestProvName.AllFirebird)] string context, [Values(2, 100)] int columnValue)
 		{
 			var ms = new MappingSchema();
 
@@ -3415,7 +3424,7 @@ namespace Tests.Linq
 			ms.SetConvertExpression<CastAmount, string>(v => v.Value.ToString(CultureInfo.InvariantCulture));
 
 			using var db   = GetDataContext(context, ms);
-			using var rows = db.CreateLocalTable(new[] { new PlainDecimalRow { Id = 1, Plain = 2m } });
+			using var rows = db.CreateLocalTable(new[] { new PlainDecimalRow { Id = 1, Plain = columnValue } });
 
 			var d = 0m;
 
@@ -3443,13 +3452,13 @@ namespace Tests.Linq
 					.ToArray()
 					.OrderBy(v => v)
 					.ToArray()
-					.ShouldBe(value < 2m ? new[] { value, 2m } : new[] { 2m, value }, tolerance, $"Union, {value}");
+					.ShouldBe(new[] { value, columnValue }.OrderBy(v => v).ToArray(), tolerance, $"Union, {value}");
 
 				concat
 					.OrderBy(r => r.Id)
 					.Select(r => r.Value)
 					.ToArray()
-					.ShouldBe(new[] { 2m, value }, tolerance, $"Concat, ToArray, {value}");
+					.ShouldBe(new[] { columnValue, value }, tolerance, $"Concat, ToArray, {value}");
 
 				concat
 					.OrderByDescending(r => r.Id)

@@ -24,6 +24,26 @@ namespace LinqToDB.Internal.DataProvider.Firebird
 			return new Firebird4SqlBuilder(this);
 		}
 
+		// Firebird 4 has 38 digits (INT128), so the cast a set operation widens to its value holds the values of the other side and
+		// the places of a value such as 10m / 3. The client reads a result of more than 28 digits into a decimal only while its
+		// digits fit one, and fails in the middle of the fetch otherwise, so the cast keeps within 28 digits
+		private protected override int MaxWidenedDecimalPrecision => 28;
+
+		// BuildDataTypeFromDataType writes a precision above 18 as 10, as Firebird 3 needs; the widened cast keeps its precision
+		private protected override void BuildWidenedTypedExpression(DbDataType dataType, ISqlExpression value)
+		{
+			if (dataType.Precision is int precision and > 18)
+			{
+				StringBuilder.Append("CAST(");
+				BuildExpression(value);
+				StringBuilder.Append(CultureInfo.InvariantCulture, $" AS Decimal({precision}{InlineComma}{dataType.Scale ?? 0}))");
+			}
+			else
+			{
+				base.BuildWidenedTypedExpression(dataType, value);
+			}
+		}
+
 		protected override bool BuildJoinType(SqlJoinedTable join, SqlSearchCondition condition)
 		{
 			switch (join.JoinType)
