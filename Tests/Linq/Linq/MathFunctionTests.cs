@@ -2618,12 +2618,20 @@ namespace Tests.Linq
 		[Test]
 		public void SqlTruncateOfNullDoubleIsNull([DataSources] string context, [Values] bool preferClient)
 		{
+			// The first F has a value because SQL CE cannot bulk copy a double column that holds only nulls (#4436).
+			var data = new[]
+			{
+				new TruncateValues { Id = 1, F = 2.7 },
+				new TruncateValues { Id = 2 },
+			};
+
 			using var db = GetDataContext(context, o => o.UsePreferClientCalculation(preferClient));
-			using var t  = db.CreateLocalTable(new[] { new TruncateValues { Id = 1 } });
+			using var t  = db.CreateLocalTable(data);
 
 			double? captured = null;
 
 			var rows = t
+				.OrderBy(r => r.Id)
 				.Select(r => new
 				{
 					Captured = Sql.Truncate(captured),
@@ -2631,18 +2639,23 @@ namespace Tests.Linq
 				})
 				.ToArray();
 
-			rows.Length.ShouldBe(1);
-			rows[0].Captured.ShouldBeNull();
-			rows[0].Column.ShouldBeNull();
+			rows
+				.Select(r => r.Captured)
+				.ShouldBe([null, null]);
+
+			rows
+				.Select(r => r.Column)
+				.ShouldBe([2, null]);
 		}
 
 		[Test]
 		public void MathTruncateOverMissedLeftJoinIsNull([DataSources] string context)
 		{
+			// F has values because SQL CE cannot bulk copy a double column that holds only nulls (#4436).
 			var data = new[]
 			{
-				new TruncateValues { Id = 1, G =  2.7 },
-				new TruncateValues { Id = 2, G = -2.7 },
+				new TruncateValues { Id = 1, F =  2.7, G =  2.7 },
+				new TruncateValues { Id = 2, F = -2.7, G = -2.7 },
 			};
 
 			using var db = GetDataContext(context);

@@ -365,7 +365,9 @@ namespace LinqToDB.Internal.DataProvider.Translation
 			if (translated == null)
 				return null;
 
-			return translationContext.CreatePlaceholder(translationContext.CurrentSelectQuery, translated, methodCall);
+			var placeholder = translationContext.CreatePlaceholder(translationContext.CurrentSelectQuery, translated, methodCall);
+
+			return placeholder.WithAlias(translationContext.CurrentAlias);
 		}
 
 		/// <summary>
