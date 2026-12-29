@@ -628,13 +628,17 @@ namespace LinqToDB.Internal.SqlProvider
 				}
 			}
 
-			statement.VisitParentFirst((optimizer: this, recursiveBodies), static (ctx, e) =>
+			List<SelectQuery>? setQueries = SizesDecimalParameterCastFromValue ? [] : null;
+
+			statement.VisitParentFirst((optimizer: this, recursiveBodies, setQueries), static (ctx, e) =>
 			{
 				if (e.ElementType == QueryElementType.SqlQuery)
 				{
 					var query = (SelectQuery)e;
 					if (query.HasSetOperators)
 					{
+						ctx.setQueries?.Add(query);
+
 						var sizeDecimalParameters = ctx.optimizer.SizesDecimalParameterCastFromValue && ctx.recursiveBodies?.Contains(query) != true;
 
 						for (var i = 0; i < query.Select.Columns.Count; i++)
@@ -661,7 +665,146 @@ namespace LinqToDB.Internal.SqlProvider
 				return true;
 			});
 
+			if (setQueries is { Count: > 0 })
+				SizeWidenedCastsToAllSides(setQueries);
+
 			return statement;
+		}
+
+		/// <summary>
+		/// A cast that a set operation adds over a decimal parameter gets the type of one other side. The result of the set
+		/// operation holds the largest integer digits and the largest scale of all its sides, also those of a set operation nested
+		/// in it or in a CTE it reads, so the cast takes them from all those sides: the builder then widens it for the value within
+		/// the digits the provider holds without leaving too few integer digits for the values of any side.
+		/// </summary>
+		static void SizeWidenedCastsToAllSides(List<SelectQuery> setQueries)
+		{
+			// every column of a set operation is a node; nodes that feed one another form one group with one result type
+			var groups = new Dictionary<SqlColumn, SqlColumn>(Utils.ObjectReferenceEqualityComparer<SqlColumn>.Default);
+			var sides  = new List<(SqlColumn node, ISqlExpression side)>();
+
+			SqlColumn FindGroup(SqlColumn node)
+			{
+				while (groups.TryGetValue(node, out var parent) && !ReferenceEquals(parent, node))
+					node = parent;
+
+				return node;
+			}
+
+			foreach (var query in setQueries)
+			{
+				for (var i = 0; i < query.Select.Columns.Count; i++)
+				{
+					var node = query.Select.Columns[i];
+
+					if (!groups.ContainsKey(node))
+						groups.Add(node, node);
+
+					sides.Add((node, node.Expression));
+
+					// a column of another part is followed through, as that part may itself be a set operation
+					foreach (var setOperator in query.SetOperators)
+					{
+						if (i < setOperator.SelectQuery.Select.Columns.Count)
+							sides.Add((node, setOperator.SelectQuery.Select.Columns[i]));
+					}
+				}
+			}
+
+			var resolved = new List<(SqlColumn node, ISqlExpression side)>(sides.Count);
+
+			foreach (var (node, side) in sides)
+			{
+				var expression = ResolveSetOperationSide(side);
+
+				if (expression is SqlColumn nested && groups.ContainsKey(nested))
+				{
+					var nodeGroup   = FindGroup(node);
+					var nestedGroup = FindGroup(nested);
+
+					if (!ReferenceEquals(nodeGroup, nestedGroup))
+						groups[nestedGroup] = nodeGroup;
+				}
+				else
+				{
+					resolved.Add((node, expression));
+				}
+			}
+
+			var facets = new Dictionary<SqlColumn, (int integerDigits, int scale, bool known)>(Utils.ObjectReferenceEqualityComparer<SqlColumn>.Default);
+
+			foreach (var (node, expression) in resolved)
+			{
+				if (expression is SqlCastExpression { WidensToValue: true })
+					continue;
+
+				var group = FindGroup(node);
+				var type  = QueryHelper.SuggestDbDataType(expression);
+
+				if (type == null || !BasicSqlBuilder.IsDecimalCastType(type.Value))
+					continue;
+
+				var current = facets.TryGetValue(group, out var found) ? found : (integerDigits: 0, scale: 0, known: true);
+
+				// a decimal side without precision and scale has the provider's default, which is not known here
+				facets[group] = type.Value is { Precision: int precision, Scale: int scale }
+					? (Math.Max(current.integerDigits, precision - scale), Math.Max(current.scale, scale), current.known)
+					: (current.integerDigits, current.scale, false);
+			}
+
+			foreach (var (node, expression) in resolved)
+			{
+				if (expression is SqlCastExpression { WidensToValue: true } cast
+					&& facets.TryGetValue(FindGroup(node), out var groupFacets)
+					&& groupFacets.known)
+				{
+					var castScale     = cast.ToType.Scale ?? 0;
+					var integerDigits = Math.Max(groupFacets.integerDigits, (cast.ToType.Precision ?? 0) - castScale);
+					var scale         = Math.Max(groupFacets.scale, castScale);
+					var toType        = cast.ToType.WithPrecisionScale(integerDigits + scale, scale);
+
+					cast.Modify(toType, cast.Expression, cast.FromType);
+				}
+			}
+		}
+
+		/// <summary>
+		/// What a side of a set operation reads: a cast over a parameter, the column of a nested set operation (through subquery
+		/// columns and CTE fields), or another expression.
+		/// </summary>
+		static ISqlExpression ResolveSetOperationSide(ISqlExpression side)
+		{
+			HashSet<ISqlExpression>? visited = null;
+
+			while (true)
+			{
+				side = QueryHelper.UnwrapNullablity(side);
+
+				// a CTE can read itself
+				if (!(visited ??= new(Utils.ObjectReferenceEqualityComparer<ISqlExpression>.Default)).Add(side))
+					return side;
+
+				switch (side)
+				{
+					case SqlColumn { Parent.HasSetOperators: true }:
+						return side;
+
+					case SqlColumn column:
+						side = column.Expression;
+						break;
+
+					case SqlCteTableField { CteField.Column: { } cteColumn }:
+						side = cteColumn;
+						break;
+
+					case SqlCteField { Column: { } cteColumn }:
+						side = cteColumn;
+						break;
+
+					default:
+						return side;
+				}
+			}
 		}
 
 		protected virtual void FixEmptySelect(SqlStatement statement)

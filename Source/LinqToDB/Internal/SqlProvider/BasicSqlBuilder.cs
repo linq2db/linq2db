@@ -4743,28 +4743,29 @@ namespace LinqToDB.Internal.SqlProvider
 
 		/// <summary>
 		/// The type of a cast over a parameter that a set operation adds to give the parameter the type of its other side (see
-		/// <see cref="SqlCastExpression.WidensToValue"/>). A decimal value that does not fit that type widens it, as the result of the
-		/// set operation has the largest scale of its sides: the integer digits are the larger of those of the type and of the value,
-		/// and the scale is the larger of the two scales. Within <see cref="MaxWidenedDecimalPrecision"/> digits the integer digits
-		/// come first, so the values of the other side still fit the result and the value may lose places. A value that fits, a
-		/// <see langword="null"/> and a value that is not a decimal keep the type; a type without precision and scale is left to the
-		/// provider, which sizes it from the value.
+		/// <see cref="SqlCastExpression.WidensToValue"/>); the optimizer gives that type the largest integer digits and the largest
+		/// scale of all sides of the set operation. A decimal value that does not fit that type widens it, as the result of the set
+		/// operation has the largest scale of its sides: the integer digits are the larger of those of the type and of the value, and
+		/// the scale is the larger of the two scales. Within <see cref="MaxWidenedDecimalPrecision"/> digits the integer digits come
+		/// first, so the values of every side still fit the result and the value may lose places. A value that fits, a
+		/// <see langword="null"/> and a value that is not a decimal keep the type within those digits; a type without precision and
+		/// scale is left to the provider, which sizes it from the value.
 		/// </summary>
 		DbDataType WidenDecimalCastToValue(DbDataType dataType, SqlParameter parameter)
 		{
-			if (dataType is { Precision: null, Scale: null } || GetRenderValue(parameter).ProviderValue is not decimal decValue)
+			if (dataType is { Precision: null, Scale: null })
 				return dataType;
 
-			var (precision, scale) = DecimalHelper.GetFacets(decValue);
+			var (precision, scale) = GetRenderValue(parameter).ProviderValue is decimal decValue ? DecimalHelper.GetFacets(decValue) : (0, 0);
 
 			var typeScale     = dataType.Scale ?? 0;
 			var integerDigits = Math.Max((dataType.Precision ?? 0) - typeScale, precision - scale);
 			var widenedScale  = Math.Max(typeScale, scale);
 
-			if (dataType.Precision is int typePrecision && integerDigits + widenedScale <= typePrecision && widenedScale == typeScale)
-				return dataType;
-
 			var maxPrecision = MaxWidenedDecimalPrecision;
+
+			if (dataType.Precision is int typePrecision && typePrecision <= maxPrecision && integerDigits + widenedScale <= typePrecision && widenedScale == typeScale)
+				return dataType;
 
 			if (integerDigits + widenedScale <= maxPrecision)
 				return dataType.WithPrecisionScale(integerDigits + widenedScale, widenedScale);

@@ -3138,9 +3138,9 @@ namespace Tests.Linq
 		// largest scale of the sides, so its default Decimal(18, 10) would not hold 1234567890.12 of the Decimal(18, 2) column.
 		// A value that does not fit that type widens it, so a value with more places than the column keeps them. The integer
 		// digits of the column come first: Firebird 3 and older have 18 digits, so beside the Decimal(18, 2) column a value keeps
-		// only its two places there. Firebird 4 and later keep within the 28 digits that the client reads into a decimal, so
-		// 0.000000000000001 there keeps twelve places beside the column. PostgreSQL does not size such a cast from the value and
-		// rounds to the scale of the column; it is the control.
+		// only its two places there. Firebird 4 and later keep within the 28 digits that the client reads into a decimal, so beside
+		// that column a value keeps twelve places and 0.000000000000001 becomes 0. PostgreSQL does not size such a cast from the
+		// value and rounds to the scale of the column; it is the control.
 		[Test]
 		public void DecimalParameterInSetOperationKeepsTheOtherSide([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllSybase, TestProvName.AllFirebird, TestProvName.AllPostgreSQL)] string context, [Values] bool narrow)
 		{
@@ -3160,9 +3160,7 @@ namespace Tests.Linq
 			var columnValue = narrow ? 12345678.12m : 1234567890.12m;
 
 			// PostgreSQL casts to the column, which does not hold every value
-			var cases = context.IsAnyOf(TestProvName.AllFirebird)
-				? new decimal?[] { null, 1.5m, null, 2147483648.12m, 1.555m, 0.000001m }
-				: context.IsAnyOf(TestProvName.AllPostgreSQL) && narrow
+			var cases = context.IsAnyOf(TestProvName.AllPostgreSQL) && narrow
 					? new decimal?[] { null, 1.5m, null, 1.555m, 0.000001m, 0.000000000000001m }
 					: new decimal?[] { null, 1.5m, null, 2147483648.12m, 1.555m, 0.000001m, 0.000000000000001m };
 
@@ -3174,8 +3172,8 @@ namespace Tests.Linq
 					? current
 					: context.IsAnyOf(TestProvName.AllPostgreSQL)
 						? decimal.Round(current.Value, 2, MidpointRounding.AwayFromZero)
-						: context.IsAnyOf(TestProvName.AllFirebirdLess4) && !narrow
-							? decimal.Truncate(current.Value * 100m) / 100m
+						: context.IsAnyOf(TestProvName.AllFirebird)
+							? CutToPlaces(current.Value, narrow ? 8 : 16, context.IsAnyOf(TestProvName.AllFirebirdLess4) ? 18 : 28)
 							: current;
 
 				var values = query
@@ -3202,6 +3200,133 @@ namespace Tests.Linq
 
 				ShouldBeDecimal(parameter, expected, $"First, parameter, {current}");
 			}
+		}
+
+		// The places a decimal value keeps in a cast that holds the integer digits of every side of a set operation and their scale
+		// of 2 within the digits of the provider
+		static int PlacesKept(decimal value, int integerDigits, int maxDigits)
+		{
+			var scale = (decimal.GetBits(value)[3] >> 16) & 0x7F;
+
+			return Math.Min(Math.Max(2, scale), maxDigits - integerDigits);
+		}
+
+		// The value such a cast keeps; a provider may round where this truncates
+		static decimal CutToPlaces(decimal value, int integerDigits, int maxDigits)
+		{
+			var places = PlacesKept(value, integerDigits, maxDigits);
+			var factor = 1m;
+
+			for (var i = 0; i < places; i++)
+				factor *= 10m;
+
+			return decimal.Truncate(value * factor) / factor;
+		}
+
+		sealed class AmountSide
+		{
+			public int     Id    { get; set; }
+			public decimal Value { get; set; }
+		}
+
+		// The middle part of the set operation is a parameter, whose value is set by setValue; the Decimal(18, 2) column holds
+		// amount, which has sixteen integer digits at most
+		static void ShouldKeepEverySide(string context, IQueryable<AmountSide> query, Action<decimal> setValue, decimal amount)
+		{
+			var maxDigits = context.IsAnyOf(TestProvName.AllFirebirdLess4)
+				? 18
+				: context.IsAnyOf(TestProvName.AllFirebird)
+					? 28
+					: 38;
+
+			foreach (var value in new[] { 1m / 3, 1.555m, 10m / 3 })
+			{
+				setValue(value);
+
+				var expected = CutToPlaces(value, 16, maxDigits);
+				var places   = PlacesKept(value, 16, maxDigits);
+
+				// one unit in the last place, as a provider may round
+				var tolerance = 1m;
+
+				for (var i = 0; i < places; i++)
+					tolerance /= 10m;
+
+				var values = query
+					.OrderBy(r => r.Id)
+					.Select(r => r.Value)
+					.ToArray();
+
+				values.Length.ShouldBe(3);
+
+				ShouldBeDecimal(values[0], 12345678.12m, $"ToArray, first column, {value}");
+				values[1].ShouldBe(expected, tolerance, $"ToArray, parameter, {value}");
+				ShouldBeDecimal(values[2], amount, $"ToArray, second column, {value}");
+
+				query
+					.Where(r => r.Id == 2)
+					.Select(r => r.Value)
+					.First()
+					.ShouldBe(expected, tolerance, $"First, parameter, {value}");
+
+				var last = query
+					.OrderByDescending(r => r.Id)
+					.Select(r => r.Value)
+					.First();
+
+				ShouldBeDecimal(last, amount, $"First, second column, {value}");
+			}
+		}
+
+		// A decimal parameter between a Decimal(10, 2) and a Decimal(18, 2) column of a set operation is cast with the integer
+		// digits and the scale of all the sides, so 1234567890123456.12 of the wider column fits the result, whichever side the
+		// parameter takes its type from. Beside those sixteen integer digits a value keeps 22 places on SQL Server and Sybase,
+		// 12 on Firebird 4 and later, which keep within the 28 digits that the client reads into a decimal, and 2 on Firebird 3
+		// and older.
+		[Test]
+		public void DecimalParameterBetweenColumnsOfASetOperationKeepsEverySide([IncludeDataSources(true, TestProvName.AllSqlServer, TestProvName.AllSybase, TestProvName.AllFirebird)] string context, [Values] bool wide)
+		{
+			var amount = wide ? 1234567890123456.12m : 1.5m;
+
+			using var db   = GetDataContext(context);
+			using var rows = db.CreateLocalTable(new[] { new SetOperationAmountRow { Id = 1, Amount = amount, Narrow = 12345678.12m } });
+
+			var d = 0m;
+
+			var query = rows
+				.Select(r => new AmountSide { Id = r.Id, Value = r.Narrow })
+				.Concat(rows
+					.Select(r => new AmountSide { Id = r.Id + 1, Value = d }))
+				.Concat(rows
+					.Select(r => new AmountSide { Id = r.Id + 2, Value = r.Amount }));
+
+			ShouldKeepEverySide(context, query, v => d = v, amount);
+		}
+
+		// The same when the parameter is in a set operation that is a subquery or a CTE of the outer one
+		[Test]
+		public void DecimalParameterInNestedSetOperationKeepsEverySide([IncludeDataSources(true, TestProvName.AllSqlServer2008Plus, TestProvName.AllSybase, TestProvName.AllFirebird)] string context, [Values] bool cte)
+		{
+			if (cte && context.IsAnyOf(TestProvName.AllSybase))
+				Assert.Ignore("Sybase has no CTE");
+
+			var amount = 1234567890123456.12m;
+
+			using var db   = GetDataContext(context);
+			using var rows = db.CreateLocalTable(new[] { new SetOperationAmountRow { Id = 1, Amount = amount, Narrow = 12345678.12m } });
+
+			var d = 0m;
+
+			var nested = rows
+				.Select(r => new AmountSide { Id = r.Id, Value = r.Narrow })
+				.Concat(rows
+					.Select(r => new AmountSide { Id = r.Id + 1, Value = d }));
+
+			var query = (cte ? nested.AsCte() : nested.AsSubQuery())
+				.Concat(rows
+					.Select(r => new AmountSide { Id = r.Id + 2, Value = r.Amount }));
+
+			ShouldKeepEverySide(context, query, v => d = v, amount);
 		}
 
 		[Table]
