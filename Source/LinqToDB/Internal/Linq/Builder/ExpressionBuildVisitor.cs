@@ -3379,6 +3379,27 @@ namespace LinqToDB.Internal.Linq.Builder
 				&& column.GetDbDataType(true).DataType is DataType.DateTime or DataType.DateTime2;
 		}
 
+		/// <summary>
+		/// A clock compared with a <see cref="DateTime"/> computed from a column is a parameter, like a variable is there: a
+		/// literal gives every execution its own SQL. Beside a plain column <see cref="IsClockParameterColumn"/> decides.
+		/// </summary>
+		ISqlExpression AsClockParameter(Expression node, ISqlExpression sql, ISqlExpression other)
+		{
+			if (sql is SqlParameter { IsQueryParameter: false } parameter
+				&& ConstantDescriptor == null
+				&& node.Type.UnwrapNullableType() == typeof(DateTime)
+				&& Builder.IsImmutableButStaticValue(node)
+				&& !Builder.GetTranslationModifier().InlineParameters)
+			{
+				var type = QueryHelper.GetDbDataType(other, MappingSchema);
+
+				if (type.SystemType.UnwrapNullableType() == typeof(DateTime) && type.DataType is DataType.DateTime or DataType.DateTime2)
+					return Builder.ParametersContext.GetRegisteredParameter(parameter).WithIsQueryParameter(true);
+			}
+
+			return sql;
+		}
+
 		public bool HandleSubquery(Expression node, [NotNullWhen(true)] out Expression? subqueryExpression)
 		{
 			subqueryExpression = null;
@@ -5111,8 +5132,8 @@ namespace LinqToDB.Internal.Linq.Builder
 					return GetOriginalExpression();
 			}
 
-			var l = leftPlaceholder.Sql;
-			var r = rightPlaceholder.Sql;
+			var l = AsClockParameter(left, leftPlaceholder.Sql, rightPlaceholder.Sql);
+			var r = AsClockParameter(right, rightPlaceholder.Sql, leftPlaceholder.Sql);
 
 			var lOriginal = l;
 			var rOriginal = r;

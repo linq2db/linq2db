@@ -186,6 +186,12 @@ namespace LinqToDB.Internal.Linq.Builder
 			return sqlParameter;
 		}
 
+		// The instance that all occurrences of the parameter share, so that they are sent as one.
+		internal SqlParameter GetRegisteredParameter(SqlParameter parameter)
+		{
+			return parameter.AccessorId is { } id && _parametersById?.TryGetValue(id, out var registered) == true ? registered : parameter;
+		}
+
 		// Rewrites every dynamic-column ([DynamicColumnsStore]) member access in a parameter-value
 		// expression to the column's store-aware getter (reads the store dictionary on the instance),
 		// because a plain dynamic-column member access compiles to DynamicColumnInfo's throwing dummy

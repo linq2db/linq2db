@@ -745,6 +745,90 @@ namespace Tests.Linq
 				.ShouldBe(1);
 		}
 
+		[Test]
+		[NoBaselines("Client-side date in the SQL")]
+		public void ClockBesideColumnExpression([DataSources] string context)
+		{
+			var today = DateTime.Today;
+
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(
+			[
+				new Stamp { Id = 1, Time = today.AddDays(-5) },
+				new Stamp { Id = 2, Time = today.AddDays(5) },
+			]);
+
+			AssertId(1, t => t.Time.AddDays(1) < DateTime.Now);
+			AssertId(1, t => DateTime.Now > t.Time.AddDays(1));
+			AssertId(1, t => t.Time.AddHours(1) < DateTime.UtcNow.AddDays(1));
+			AssertId(2, t => t.Time.AddDays(1) > DateTime.Today.AddDays(1));
+			AssertId(1, t => t.Time.AddDays(5) == (DateTime?)DateTime.Today);
+
+			void AssertId(int expected, Expression<Func<Stamp, bool>> predicate)
+			{
+				table
+					.Where(predicate)
+					.Select(t => t.Id)
+					.ToArray()
+					.ShouldBe([expected]);
+			}
+		}
+
+		// SQL Server and PostgreSQL don't translate DateTime.Now, and no provider translates DateTime.Today, so the client's
+		// value is sent.
+		[Test]
+		[NoBaselines("Client-side date in the SQL")]
+		public void ClockBesideColumnExpressionIsQueryParameter(
+			[IncludeDataSources(TestProvName.AllSqlServer, TestProvName.AllPostgreSQL, TestProvName.AllDuckDB, TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var table = db.GetTable<Stamp>();
+			var dates = db.GetTable<DateWithSeconds>();
+
+			if (context.IsAnyOf(TestProvName.AllSqlServer, TestProvName.AllPostgreSQL))
+			{
+				AssertParameters(1, table.Where(t => t.Time.AddDays(1) < DateTime.Now));
+				AssertParameters(1, table.Where(t => DateTime.Now > t.Time.AddDays(1)));
+
+				// The text is the same on every execution.
+				var query = table.Where(t => t.Time.AddDays(1) < DateTime.Now);
+				var text  = query.ToSqlQuery().Sql;
+
+				Thread.Sleep(50);
+
+				query
+					.ToSqlQuery()
+					.Sql
+					.ShouldBe(text);
+			}
+
+			AssertParameters(1, table.Where(t => t.Time.AddDays(1) < DateTime.Today));
+			AssertParameters(1, table.Where(t => t.Time.AddDays(1) < DateTime.Today.AddDays(1)));
+			AssertParameters(1, table.Where(t => t.Time.AddDays(1) == (DateTime?)DateTime.Today));
+
+			// Equal clocks are one parameter.
+			AssertParameters(1, table.Where(t => t.Time.AddDays(1) < DateTime.Today && t.Time.AddDays(9) > DateTime.Today));
+
+			// The value beside a computed DATE stays a literal, and so does one that is asked for.
+			AssertParameters(0, dates.Where(t => t.Date.AddDays(1) < DateTime.Today));
+			AssertParameters(0, table.Where(t => t.Time.AddDays(1) < Sql.Constant(DateTime.Today)));
+			AssertParameters(0, table.Where(t => t.Time.AddDays(1) < Sql.ToSql(DateTime.Today)));
+
+			db.InlineParameters = true;
+
+			AssertParameters(0, table.Where(t => t.Time.AddDays(1) < DateTime.Today));
+
+			static void AssertParameters<T>(int expected, IQueryable<T> query)
+			{
+				query
+					.GetStatement()
+					.CollectParameters()
+					.Length
+					.ShouldBe(expected);
+			}
+		}
+
 		sealed class DateWithSeconds
 		{
 			[Column(DataType = DataType.Date)] public DateTime Date    { get; set; }
