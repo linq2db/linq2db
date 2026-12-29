@@ -30,6 +30,7 @@
 		public const string Error_LinqToDBQueryExpected            = "Linq To DB query expected";
 		public const string Error_EnumerationNotStarted            = "Enumeration not started.";
 		public const string Error_CannotConvertValue               = "Cannot convert value '{0}: {1}' to type '{2}'";
+		public const string Error_EnumerableSource_NullRecord      = "An enumerable source cannot hold null records.";
 		public const string Error_OutputQuery_EagerLoad           = "The output of InsertWithOutputQuery cannot be read by a query that runs as a separate statement, such as an eager-loaded child query or a collection inside a batch, and eager-loaded children must be matched to it by simple key comparisons. Execute the output query on its own, then load the children or run the batch from the returned records.";
 		public const string Error_OutputQuery_NotSupported         = "Provider does not support using the output of a data-modifying statement (INSERT ... RETURNING/OUTPUT) as a query source. Execute the statement with InsertWithOutput and compose the returned records on the client instead.";
 		public const string Error_OutputQuery_Projection           = "The output of InsertWithOutputQuery was shaped beyond a plain projection inside the data-modifying statement (a join, filter, grouping or ordering), which the database cannot express. This is an internal error, please report it.";
@@ -197,6 +198,27 @@
 
 		public static class Oracle
 		{
+			/// <summary>Oracle row-locking validation error.</summary>
+			public const string Error_ForUpdateNestedQuery     = "Oracle FOR UPDATE is only supported on the outermost SELECT, not in nested queries, CTE bodies or set operations.";
+			/// <summary>Oracle row-locking validation error.</summary>
+			public const string Error_ForUpdateUnsupportedHint = "Oracle only supports FOR UPDATE subquery hints.";
+			/// <summary>Oracle row-locking validation error.</summary>
+			public const string Error_ForUpdateHintParameters  = "Oracle subquery hints cannot take hint parameters: pass the FOR UPDATE clause to SubQueryHint(string) or use an OracleHints.ForUpdate*Hint method.";
+			/// <summary>Oracle row-locking validation error.</summary>
+			public const string Error_ForUpdateMultipleClauses = "Oracle SELECT supports only one FOR UPDATE clause.";
+			/// <summary>Oracle row-locking validation error.</summary>
+			public const string Error_ForUpdateAggregation     = "Oracle FOR UPDATE cannot be used with DISTINCT, grouping or aggregate queries.";
+			/// <summary>Oracle row-locking validation error.</summary>
+			public const string Error_ForUpdateSkipLockedLimit = "Oracle FOR UPDATE SKIP LOCKED cannot be combined with row limiting (Take, First or Single): Oracle limits candidates before skipping locked rows.";
+			/// <summary>Oracle row-locking validation error.</summary>
+			public const string Error_ForUpdateLimit           = "Oracle FOR UPDATE cannot be combined with Skip or ordered row limiting.";
+			/// <summary>Oracle row-locking validation error.</summary>
+			public const string Error_ForUpdateWindowLimit     = "Oracle FOR UPDATE cannot be combined with row limiting in a query with window functions: ROWNUM limits the rows before they are computed.";
+			/// <summary>Oracle row-locking validation error.</summary>
+			public const string Error_ForUpdateColumns         = "Oracle FOR UPDATE OF requires mapped column selectors.";
+			/// <summary>Oracle row-locking validation error.</summary>
+			public const string Error_ForUpdateDml             = "Oracle UPDATE and DELETE support only a plain FOR UPDATE that locks the target table alone: either the query joins no other table, or OF names only target columns. For other locks or INSERT, lock the rows with a separate SELECT in the same transaction.";
+
 			public const string Error_ColumnSubqueryShouldNotContainParentIsNotNull = "Column expression should not contain parent's IS NOT NULL condition.";
 		}
 

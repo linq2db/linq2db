@@ -33,8 +33,7 @@ namespace LinqToDB.Internal.SqlProvider
 	{
 		protected OptimizationContext OptimizationContext = default!;
 
-		bool              _finishingDeferred;
-		FoldCopyVisitor? _foldCopyVisitor;
+		bool _finishingDeferred;
 
 		protected ISqlExpressionFactory Factory          => OptimizationContext.Factory;
 		protected SqlProviderFlags      SqlProviderFlags => OptimizationContext.SqlProviderFlags;
@@ -2987,25 +2986,6 @@ namespace LinqToDB.Internal.SqlProvider
 				SqlSearchCondition { Predicates: [SqlPredicate.IsTrue single] } => NegateForFold(single),
 				_                                                               => new SqlPredicate.Not(predicate),
 			};
-		}
-
-		ISqlPredicate CopyForFold(ISqlPredicate predicate)
-		{
-			_foldCopyVisitor ??= new FoldCopyVisitor();
-
-			var copy = (ISqlPredicate)_foldCopyVisitor.Clone(predicate, static e => e is not (SqlFieldBase or SqlColumn or ISqlTableSource));
-			_foldCopyVisitor.Cleanup();
-
-			return copy;
-		}
-
-		/// <summary>
-		/// Copies a predicate for a fold without entering its subqueries: a subquery reduces the same way whichever fold reaches
-		/// it first, and copying one would leave the copies sharing its table sources.
-		/// </summary>
-		sealed class FoldCopyVisitor : SqlQueryCloneVisitor
-		{
-			protected internal override IQueryElement VisitSqlQuery(SelectQuery selectQuery) => selectQuery;
 		}
 
 		protected virtual ISqlExpression WrapColumnExpression(ISqlExpression expr)

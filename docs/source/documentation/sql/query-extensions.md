@@ -13,7 +13,7 @@ The `QueryExtensionScope` enumeration defines a scope where this extension is ap
 | TablesInScopeHint | `TablesInScopeHint` | `IQueryable` | This method applies provided hint to all the tables in scope of this method. It is supported by the same database providers as TableHint. |
 | IndexHint | `IndexHint` | `ITable` | MySql supports both hint styles: Oracle Optimizer Hints and SqlServer Table Hints. The TableHint extension generates Oracle hints, whereas this extension supports SqlServer hint style. |
 | JoinHint | `JoinHint` | `IQueryable` | Generates join hints. |
-| SubQueryHint | `SubQueryHint` | `IQueryable` | Generates subquery or statement hints. Supported by PostgreSQL. |
+| SubQueryHint | `SubQueryHint` | `IQueryable` | Generates subquery or statement hints. Supported by Access, MySql, PostgreSQL and YDB. Oracle supports only `FOR UPDATE` on the outermost SELECT. |
 | QueryHint | `QueryHint` | `IQueryable` | Generates statement hints. |
 
 ### TableID method and Sql.SqlID class
@@ -330,6 +330,27 @@ var q =
 ;
 ```
 
+Row locks on Oracle are also hint methods. The optional column selector becomes the `OF` list:
+
+```c#
+var locked = db.Parent
+    .Where(r => r.ParentID == 1)
+    .AsOracle()
+        .ForUpdateNoWaitHint(r => r.ParentID);
+```
+
+Without a column selector, Oracle locks the rows of every table in the generated `SELECT`.
+LINQ to DB removes a left join that the query does not read, so name a column of the joined table in the selector to lock its rows too.
+
+Oracle `UPDATE` and `DELETE` already lock the rows they change, so LINQ to DB omits a plain `FOR UPDATE` that locks only their target.
+That is the case when the locked query joins no other table, or when the selector names only target columns.
+An association or subquery that only a setter, the projection or `LoadWith` reads does not count.
+`DELETE` ignores `OrderBy` without a row limit, so an association that only the ordering reads does not count either.
+A `SELECT` without a selector also locks the rows of a to-one association that its projection, ordering or `LoadWith` reads. An `UPDATE` or `DELETE` that does not count the association leaves them unlocked and does not throw.
+The rows of a collection that `LoadWith` loads with a separate command are not locked.
+Any other lock on `UPDATE` or `DELETE` and any lock on `INSERT … SELECT` throws an exception, because the statement cannot guarantee it.
+To keep the locks that `UPDATE`, `DELETE` or `INSERT` cannot provide, select and lock the rows first, then change them by key in the same transaction.
+
 ### SQL
 
 #### Access
@@ -382,6 +403,19 @@ FROM
             "Child" c_1
     ) t1
         INNER JOIN "Patient" t ON t1."ParentID" = t."PersonID"
+```
+
+The row lock query:
+
+```sql
+SELECT
+    r."ParentID",
+    r."Value1"
+FROM
+    "Parent" r
+WHERE
+    r."ParentID" = 1
+FOR UPDATE OF r."ParentID" NOWAIT
 ```
 
 #### PostgreSQL
