@@ -41,6 +41,7 @@ env:
   SOLUTION: linq2db.slnx
   RELEASE_CONFIGURATION: Release
   TEST_CONFIGURATION: Azure
+  NETFX_TFM: net47
   # Per-test retry for the MTP runner, as build-vars.yml:24.
   TEST_RETRY_ARGS: --retry-failed-tests 2 --retry-failed-tests-max-tests 5
 
@@ -322,7 +323,7 @@ jobs:
 
       - run: dotnet build Tests/Tests.FpuJit/Tests.FpuJit.csproj --configuration ${{ env.RELEASE_CONFIGURATION }} -p:RunApiAnalyzersDuringBuild=false
 
-      - run: .build/bin/Tests.FpuJit/${{ env.RELEASE_CONFIGURATION }}/net47/linq2db.Tests.FpuJit.exe
+      - run: .build/bin/Tests.FpuJit/${{ env.RELEASE_CONFIGURATION }}/${{ env.NETFX_TFM }}/linq2db.Tests.FpuJit.exe
 
   # Port of templates/test-cli.yml. No database, so it belongs here rather than in the provider matrix.
   cli-tests:
