@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 
 using LinqToDB;
 using LinqToDB.Async;
+using LinqToDB.Common;
 using LinqToDB.DataProvider.Firebird;
 using LinqToDB.Expressions;
 using LinqToDB.Internal.Common;
@@ -1489,7 +1490,7 @@ namespace Tests.Linq
 				.Set(x => Sql.Property<int>(x, "Usd"), 1.5)
 				.Update();
 
-			object usd = 7;
+			object usd = 7.5m;
 
 			tb
 				.Where(x => x.Id == 2)
@@ -1504,7 +1505,7 @@ namespace Tests.Linq
 			// rounded: AseClient on .NET 11 reads 1.5 as 1.5000000000000000832667268465 (#6593)
 			result
 				.Select(x => Math.Round(x, 10))
-				.ShouldBe([1.5m, 7m]);
+				.ShouldBe([1.5m, 7.5m]);
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6213")]
@@ -1589,11 +1590,65 @@ namespace Tests.Linq
 				.ShouldBe(RateGrade.High);
 		}
 
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6213")]
+		public void SqlPropertyOfBoxedValueInUpdateSetter([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(ExchangeRate.Data);
+
+			// one query for all values, so the conversion has to follow the type of each of them
+			foreach (var value in new object[] { 5, 6L, 7d, "8", 9m })
+			{
+				tb
+					.Where(x => x.Id == 1)
+					.Set(x => Sql.Property<object>(x, "Usd"), value)
+					.Update();
+
+				tb
+					.Where(x => x.Id == 1)
+					.Select(x => x.Usd)
+					.Single()
+					.ShouldBe(Convert.ToDecimal(value, CultureInfo.InvariantCulture));
+			}
+
+			object rank = 6L;
+
+			tb
+				.Where(x => x.Id == 1)
+				.Set(x => Sql.Property<object>(x, "Rank"), rank)
+				.Set(x => Sql.Property<int>(x, "Usd"), (object)11)
+				.Update();
+
+			tb
+				.Where(x => x.Id == 1)
+				.Set(x => (object)(long)x.Rank!, rank)
+				.Update();
+
+			tb
+				.Where(x => x.Id == 2)
+				.Set(x => Sql.Property<object?>(x, "Rank"), (object?)null)
+				.Set(x => Sql.Property<object>(x, "Usd"), x => (object)x.Id)
+				.Update();
+
+			var result = tb
+				.OrderBy(x => x.Id)
+				.ToArray();
+
+			result
+				.Select(x => x.Usd)
+				.ShouldBe([11m, 2m]);
+
+			result
+				.Select(x => x.Rank)
+				.ShouldBe([6, null]);
+		}
+
 		[Table]
 		sealed class StampedRate
 		{
 			[PrimaryKey] public int       Id      { get; set; }
 			[Column]     public DateTime? Created { get; set; }
+			[Column]     public decimal?  Seconds { get; set; }
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6213")]
@@ -1618,6 +1673,7 @@ namespace Tests.Linq
 			for (var i = 0; i < first.Length; i++)
 			{
 				second[i].Created.ShouldNotBe(first[i].Created);
+				second[i].Seconds.ShouldNotBe(first[i].Seconds);
 			}
 
 			StampedRate[] Update()
@@ -1634,10 +1690,117 @@ namespace Tests.Linq
 
 				tb.Update(new StampedRate { Id = 3 }, b => b.Set(x => Sql.Property<object?>(x, "Created"), () => (object)DateTime.Now));
 
+				// not the column's type, so the value is converted in .NET
+				tb
+					.Set(x => Sql.Property<object?>(x, "Seconds"), () => (object)DateTime.Now.Second)
+					.Update();
+
 				return tb
 					.OrderBy(x => x.Id)
 					.ToArray();
 			}
+		}
+
+		// SQLite computes DateTime.Now in SQL, so a value read in .NET instead changes the command.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6213")]
+		public void BoxedCurrentTimeInUpdateSetterIsBuiltLikeUnboxed([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataConnection(context);
+			using var tb = db.CreateLocalTable([new StampedRate { Id = 1 }]);
+
+			tb
+				.Set(x => x.Created, () => DateTime.Now)
+				.Update();
+
+			var unboxed = db.LastQuery;
+
+			tb
+				.Set(x => (object?)x.Created, () => (object)DateTime.Now)
+				.Update();
+
+			db.LastQuery.ShouldBe(unboxed);
+		}
+
+		// Query-cache test: provider-independent.
+		[QueryCacheTest]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6213")]
+		public void SqlPropertyOfBoxedValueInUpdateSetterReusesQuery([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(ExchangeRate.Data);
+
+			void Update(object value)
+			{
+				tb
+					.Where(x => x.Id == 1)
+					.Set(x => Sql.Property<object>(x, "Usd"), value)
+					.Update();
+			}
+
+			Update(5);
+
+			var cacheMiss = tb.GetCacheMissCount();
+
+			Update(6L);
+			Update("8");
+
+			tb
+				.GetCacheMissCount()
+				.ShouldBe(cacheMiss);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6213")]
+		public void SqlPropertyOfUnconvertibleBoxedValueInUpdateSetter([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable(ExchangeRate.Data);
+
+			object? missing = null;
+
+			Assert.That(
+				() => tb
+					.Set(x => Sql.Property<object?>(x, "Usd"), missing)
+					.Update(),
+				Throws.TypeOf<LinqToDBConvertException>());
+
+			decimal? missingRate = null;
+
+			Assert.That(
+				() => tb
+					.Set(x => Sql.Property<object?>(x, "Usd"), () => (object?)missingRate)
+					.Update(),
+				Throws.TypeOf<LinqToDBConvertException>());
+
+			foreach (var (column, value) in new (string, object)[] { ("Rank", 1.5), ("Usd", "1,5") })
+			{
+				Assert.That(
+					() => tb
+						.Set(x => Sql.Property<object>(x, column), value)
+						.Update(),
+					Throws.TypeOf<LinqToDBConvertException>());
+			}
+
+			// an object that reads one column is not that column
+			foreach (var column in new[] { "Usd", "Rank" })
+			{
+				Assert.That(
+					() => tb
+						.Set(x => Sql.Property<object>(x, column), x => (object)new { x.Id })
+						.Update(),
+					Throws.Exception);
+			}
+
+			var result = tb
+				.OrderBy(x => x.Id)
+				.ToArray();
+
+			result
+				.Select(x => x.Usd)
+				.ShouldBe([10m, 30m]);
+
+			result
+				.Select(x => x.Rank)
+				.ShouldBe([null, 5]);
 		}
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6213")]
@@ -1655,6 +1818,109 @@ namespace Tests.Linq
 				.ToArray();
 
 			grades.ShouldBe([RateGrade.High, RateGrade.High]);
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6213")]
+		public void SqlPropertyOfBoxedValueInInsertValue([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable<ExchangeRate>();
+
+			object usd = 5;
+
+			tb
+				.Value(x => x.Id, 1)
+				.Value(x => Sql.Property<object>(x, "Usd"), usd)
+				.Value(x => Sql.Property<object>(x, "Rank"), () => (object)6L)
+				.Insert();
+
+			var result = tb.Single();
+
+			result.Usd.ShouldBe(5m);
+			result.Rank.ShouldBe(6);
+		}
+
+		enum MappedGrade
+		{
+			[MapValue(2)] Low  = 1,
+			[MapValue(1)] High = 2,
+		}
+
+		[Table]
+		sealed class MappedRate
+		{
+			[PrimaryKey] public int         Id     { get; set; }
+			[Column]     public MappedGrade Grade  { get; set; }
+			[Column]     public int         Number { get; set; }
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6213")]
+		public void SqlPropertyOfBoxedEnumInUpdateSetter([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+			using var tb = db.CreateLocalTable([new MappedRate { Id = 1, Grade = MappedGrade.Low }]);
+
+			// a number names the member, as (MappedGrade)2 does, not its mapped value
+			foreach (var value in new object[] { 2, 2L, MappedGrade.High, RateGrade.High })
+			{
+				tb
+					.Where(x => x.Id == 1)
+					.Set(x => x.Grade, MappedGrade.Low)
+					.Update();
+
+				tb
+					.Where(x => x.Id == 1)
+					.Set(x => Sql.Property<object>(x, "Grade"), value)
+					.Update();
+
+				tb
+					.Single()
+					.Grade
+					.ShouldBe(MappedGrade.High);
+			}
+
+			// literals are written as constants, not as parameters
+			tb
+				.Where(x => x.Id == 1)
+				.Set(x => Sql.Property<object>(x, "Grade"), x => (object)1L)
+				.Update();
+
+			tb
+				.Single()
+				.Grade
+				.ShouldBe(MappedGrade.Low);
+
+			tb
+				.Where(x => x.Id == 1)
+				.Set(x => Sql.Property<object>(x, "Grade"), x => (object)2L)
+				.Update();
+
+			tb
+				.Single()
+				.Grade
+				.ShouldBe(MappedGrade.High);
+
+			tb
+				.Where(x => x.Id == 1)
+				.Set(x => Sql.Property<object>(x, "Grade"), () => (object)"1".Length)
+				.Update();
+
+			tb
+				.Single()
+				.Grade
+				.ShouldBe(MappedGrade.Low);
+
+			object grade = MappedGrade.High;
+
+			tb
+				.Where(x => x.Id == 1)
+				.Set(x => Sql.Property<object>(x, "Number"), grade)
+				.Update();
+
+			tb
+				.Single()
+				.Number
+				.ShouldBe(2);
 		}
 
 		enum LetterGrade
