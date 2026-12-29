@@ -3156,7 +3156,40 @@ namespace Tests.Linq
 			AssertQuery(query);
 		}
 
-		// Guards the parity form over a floating-point column; ROUND(v * 0.5, 0) * 2 gives the same values here.
+		// The column of FloatValues read as double, so that the SQL does not cast it.
+		sealed class FloatValuesAsDouble
+		{
+			[PrimaryKey                        ] public int    Id { get; set; }
+			[Column(DataType = DataType.Single)] public double V  { get; set; }
+		}
+
+		// The parity form of Firebird, DB2 and DuckDB over a 32-bit float column.
+		[Test]
+		public void RoundToEvenRealStoredDouble([IncludeDataSources(true, TestProvName.AllFirebird, TestProvName.AllDB2, TestProvName.AllDuckDB)] string context)
+		{
+			var data = new[]
+			{
+				new FloatValues { Id = 1, V =  0.5f },
+				new FloatValues { Id = 2, V =  2.5f },
+				new FloatValues { Id = 3, V = -2.5f },
+				new FloatValues { Id = 4, V = -3.5f },
+				new FloatValues { Id = 5, V =  2.4f },
+			};
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			var result = db.GetTable<FloatValuesAsDouble>()
+				.TableName(t.TableName)
+				.OrderBy(r => r.Id)
+				.Select(r => Sql.AsSql(Math.Round(r.V)))
+				.ToArray();
+
+			result.ShouldBe([0d, 2d, -2d, -4d, 2d]);
+		}
+
+		// The parity form of Firebird, DB2 and DuckDB over a float, which is cast to double first. ROUND(v * 0.5, 0) * 2 gives the
+		// same values here.
 		[Test]
 		public void RoundFloatToEvenMidpoints([IncludeDataSources(true, TestProvName.AllFirebird, TestProvName.AllDB2, TestProvName.AllDuckDB)] string context)
 		{
