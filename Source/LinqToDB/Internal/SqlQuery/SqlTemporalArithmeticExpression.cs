@@ -34,7 +34,8 @@ namespace LinqToDB.Internal.SqlQuery
 		/// </summary>
 		/// <remarks>
 		/// Either a <see cref="SqlIntervalDifferenceExpression"/>, which each provider lowers into the form its own
-		/// date arithmetic takes, or an amount already reduced to ticks. Never a <see cref="SqlIntervalExpression"/>:
+		/// date arithmetic takes, or an amount already reduced to ticks, or - only for a provider that declares an
+		/// interval type of its own - a <see cref="TimeSpan"/> the client holds. Never a <see cref="SqlIntervalExpression"/>:
 		/// that one holds a number in a declared unit, and nothing downstream can recover the unit from the node it
 		/// lowers to - so the translator converts it before building this one.
 		/// </remarks>

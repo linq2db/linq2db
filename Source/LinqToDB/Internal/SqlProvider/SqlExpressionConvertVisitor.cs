@@ -1849,6 +1849,18 @@ namespace LinqToDB.Internal.SqlProvider
 			return ShiftDate(finest, fine, shifted);
 		}
 
+		/// <summary>
+		/// The type of <paramref name="temporal"/> shifted by an interval: its own, without the digits and the database type
+		/// its column is declared with. Those bound what the column holds, not the sum, and a value written beside the sum
+		/// would lose its fraction of a second to them.
+		/// </summary>
+		protected DbDataType GetShiftedDateType(ISqlExpression temporal)
+		{
+			var type = Factory.GetDbDataType(temporal);
+
+			return new DbDataType(type.SystemType, type.DataType);
+		}
+
 		protected internal override IQueryElement VisitSqlIntervalDifferenceExpression(SqlIntervalDifferenceExpression element)
 		{
 			var lowered = LowerIntervalDifference(element);

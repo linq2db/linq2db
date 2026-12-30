@@ -122,7 +122,7 @@ namespace Tests.Linq
 				.ShouldBe(Child.Count());
 		}
 
-		// The sum is the client's.
+		// Where the provider cannot shift a date, the sum is the client's.
 		[Test]
 		public void CompiledDateShiftedByParameter([DataSources] string context)
 		{
@@ -158,7 +158,7 @@ namespace Tests.Linq
 				minus(db, other));
 		}
 
-		// The row holds the date the client's sum reads, so the sum tells apart no rows the date does not.
+		// The row holds the date, so the sum tells apart no rows the date does not, wherever it is computed.
 		[Test]
 		public void CompiledDateShiftedByParameterUnderDistinct([DataSources] string context)
 		{
@@ -468,6 +468,30 @@ namespace Tests.Linq
 			AreEqual(
 				TimeRow.Data.Select(r => new { r.Id, Sum = r.Time + ts, Difference = r.Time - ts }),
 				query(db, ts));
+		}
+
+		[Test]
+		public void CompiledDateShiftedByNullableParameter([DataSources] string context)
+		{
+			var plus  = CompiledQuery.Compile((ITestDataContext db, TimeSpan? ts) => db.Types.Select(t => t.DateTimeValue + ts));
+			var minus = CompiledQuery.Compile((ITestDataContext db, TimeSpan? ts) => db.Types.Select(t => t.DateTimeValue - ts));
+
+			using var db = GetDataContext(context);
+
+			var dates = db.Types
+				.Select(t => t.DateTimeValue)
+				.ToList();
+
+			foreach (var ts in new TimeSpan?[] { TimeSpan.FromDays(1), null })
+			{
+				AreEqual(
+					dates.Select(d => d + ts),
+					plus(db, ts));
+
+				AreEqual(
+					dates.Select(d => d - ts),
+					minus(db, ts));
+			}
 		}
 
 		[Test]
