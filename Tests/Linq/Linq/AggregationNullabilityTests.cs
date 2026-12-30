@@ -327,8 +327,8 @@ namespace Tests.Linq
 
 		#region Min / Max over nullable boolean
 
-		// The tests below store NULL in a boolean column: Sybase has no nullable bit, and Access reads a NULL Yes/No value
-		// back as false.
+		// The tests over this table store NULL in a boolean column: Sybase has no nullable bit, and Access reads a NULL
+		// Yes/No value back as false.
 		[Table]
 		sealed class NullableBoolTable
 		{
@@ -336,17 +336,18 @@ namespace Tests.Linq
 			[Column]     public int   Group { get; set; }
 			[Column]     public bool? Value { get; set; }
 			[Column]     public bool  Flag  { get; set; }
+			[Column]     public int?  N     { get; set; }
 
 			public static readonly NullableBoolTable[] Data =
 			{
 				// Group 1: only NULL; group 2: NULL and false; group 3: NULL and true; group 4: false and true.
-				new() { Id = 1, Group = 1, Value = null,  Flag = false },
-				new() { Id = 2, Group = 2, Value = null,  Flag = true  },
-				new() { Id = 3, Group = 2, Value = false, Flag = false },
-				new() { Id = 4, Group = 3, Value = null,  Flag = true  },
-				new() { Id = 5, Group = 3, Value = true,  Flag = false },
-				new() { Id = 6, Group = 4, Value = false, Flag = true  },
-				new() { Id = 7, Group = 4, Value = true,  Flag = false },
+				new() { Id = 1, Group = 1, Value = null,  Flag = false, N = null },
+				new() { Id = 2, Group = 2, Value = null,  Flag = true,  N = null },
+				new() { Id = 3, Group = 2, Value = false, Flag = false, N = 1    },
+				new() { Id = 4, Group = 3, Value = null,  Flag = true,  N = null },
+				new() { Id = 5, Group = 3, Value = true,  Flag = false, N = 5    },
+				new() { Id = 6, Group = 4, Value = false, Flag = true,  N = 3    },
+				new() { Id = 7, Group = 4, Value = true,  Flag = false, N = 2    },
 			};
 		}
 
@@ -367,6 +368,45 @@ namespace Tests.Linq
 				group t by t.Group into g
 				orderby g.Key
 				select new { g.Key, Min = g.Min(x => x.Value), Max = g.Max(x => x.Value), MinNot = g.Min(x => !x.Value), MaxNot = g.Max(x => !x.Value) };
+
+			AreEqual(expected, query);
+		}
+
+		// A predicate cast to bool? is never NULL in C#: its SQL UNKNOWN is false, as for a predicate in any other value
+		// slot. A lifted predicate over bool? is NULL where its operand is.
+		[Test]
+		public void MinMaxLiftedPredicates([DataSources(TestProvName.AllClickHouse, TestProvName.AllYdb, TestProvName.AllSybase, TestProvName.AllAccess)] string context)
+		{
+			using var db    = GetDataContext(context);
+			using var table = db.CreateLocalTable(NullableBoolTable.Data);
+
+			var query =
+				from t in table
+				group t by t.Group into g
+				orderby g.Key
+				select new
+				{
+					g.Key,
+					EqTrue   = g.Max(x => (bool?)(x.Value == true)),
+					NeFalse  = g.Min(x => (bool?)(x.Value != false)),
+					Greater  = g.Max(x => (bool?)(x.N > 2)),
+					NotEqual = g.Min(x => (bool?)(x.N != 1)),
+					NotFlag  = g.Max(x => !(bool?)x.Flag),
+				};
+
+			var expected =
+				from t in NullableBoolTable.Data
+				group t by t.Group into g
+				orderby g.Key
+				select new
+				{
+					g.Key,
+					EqTrue   = g.Max(x => (bool?)(x.Value == true)),
+					NeFalse  = g.Min(x => (bool?)(x.Value != false)),
+					Greater  = g.Max(x => (bool?)(x.N > 2)),
+					NotEqual = g.Min(x => (bool?)(x.N != 1)),
+					NotFlag  = g.Max(x => !(bool?)x.Flag),
+				};
 
 			AreEqual(expected, query);
 		}
@@ -449,12 +489,25 @@ namespace Tests.Linq
 			AreEqual(expected, query);
 		}
 
+		[Table]
+		sealed class NotNullBoolTable
+		{
+			[PrimaryKey] public int  Id    { get; set; }
+			[Column]     public int  Group { get; set; }
+			[Column]     public bool Flag  { get; set; }
+
+			public static readonly NotNullBoolTable[] Data =
+			{
+				new() { Id = 1, Group = 1, Flag = false },
+			};
+		}
+
 		// A NOT NULL column read through LEFT JOIN is NULL for a row with no match.
 		[Test]
-		public void MaxBoolLeftJoin([DataSources(TestProvName.AllClickHouse, TestProvName.AllYdb, TestProvName.AllSybase, TestProvName.AllAccess)] string context)
+		public void MaxBoolLeftJoin([DataSources(TestProvName.AllClickHouse, TestProvName.AllYdb)] string context)
 		{
 			using var db    = GetDataContext(context);
-			using var table = db.CreateLocalTable(NullableBoolTable.Data);
+			using var table = db.CreateLocalTable(NotNullBoolTable.Data);
 			using var outer = db.CreateLocalTable(Outer.Data);
 
 			var query =
@@ -462,7 +515,13 @@ namespace Tests.Linq
 				from t in table.Where(t => t.Group == o.Group).DefaultIfEmpty()
 				group t by o.Group into g
 				orderby g.Key
-				select new { g.Key, Max = g.Max(x => (bool?)x!.Flag), Min = g.Min(x => (bool?)x!.Flag) };
+				select new
+				{
+					g.Key,
+					Max     = g.Max(x => (bool?)x!.Flag),
+					Min     = g.Min(x => (bool?)x!.Flag),
+					NotFlag = g.Max(x => !(bool?)x!.Flag),
+				};
 
 			var result = query.ToArray();
 
@@ -470,9 +529,11 @@ namespace Tests.Linq
 			result[0].Key.ShouldBe(1);
 			result[0].Max.ShouldBe(false);
 			result[0].Min.ShouldBe(false);
+			result[0].NotFlag.ShouldBe(true);
 			result[1].Key.ShouldBe(99);
 			result[1].Max.ShouldBeNull();
 			result[1].Min.ShouldBeNull();
+			result[1].NotFlag.ShouldBeNull();
 		}
 
 		#endregion

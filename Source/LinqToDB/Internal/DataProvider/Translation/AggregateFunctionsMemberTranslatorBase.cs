@@ -374,10 +374,10 @@ namespace LinqToDB.Internal.DataProvider.Translation
 
 						// MIN/MAX over a boolean is invalid well beyond the SupportsBooleanType == false set
 						// (MAX(bit), max(boolean), ...), so the flag is folded into 1/0 (NULL kept, see
-						// QueryHelper.FoldMinMaxBooleanOperand) and the function typed as int. Done here, where the function's semantics are known, rather than late in the
-						// convert visitor: the argument then reaches SqlExpressionConvertVisitor as a value
-						// expression, so the generic boolean-argument wrapping has nothing left to fold and the
-						// two mechanisms cannot interfere.
+						// QueryHelper.FoldMinMaxBooleanOperand) and the function typed as int. Done here, where
+						// the function's semantics are known, rather than late in the convert visitor: the argument
+						// then reaches SqlExpressionConvertVisitor as a value expression, so the generic
+						// boolean-argument wrapping has nothing left to fold and the two mechanisms cannot interfere.
 						//
 						// Providers that accept the aggregate over a boolean opt out via
 						// IsMinMaxOverBooleanSupported, so they keep the bare operand instead of a redundant CASE.
@@ -390,7 +390,11 @@ namespace LinqToDB.Internal.DataProvider.Translation
 
 							functionType = factory.GetDbDataType(isNullable ? typeof(int?) : typeof(int));
 
-							argumentValue = QueryHelper.FoldMinMaxBooleanOperand(argumentValue, functionType, isNullable);
+							// The C# type of the aggregated expression, under a cast to bool?: x => (bool?)(x.Id > 2) is never null.
+							var aggregated         = methodCall.Arguments.Count > 1 ? (methodCall.Arguments[^1].Unwrap() as LambdaExpression)?.Body : null;
+							var predicateCanBeNull = aggregated?.UnwrapConvert().Type.IsNullableType ?? true;
+
+							argumentValue = QueryHelper.FoldMinMaxBooleanOperand(argumentValue, functionType, isNullable, predicateCanBeNull);
 						}
 
 						var fn = factory.Function(functionType, functionName,

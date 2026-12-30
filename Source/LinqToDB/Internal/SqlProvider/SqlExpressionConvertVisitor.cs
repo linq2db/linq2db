@@ -2516,7 +2516,8 @@ namespace LinqToDB.Internal.SqlProvider
 						var keepNull = func.SystemType == typeof(bool?);
 						var intType  = MappingSchema.GetDbDataType(keepNull ? typeof(int?) : typeof(int));
 
-						return new SqlFunction(intType, func.Name, QueryHelper.FoldMinMaxBooleanOperand(func.Parameters[0], intType, keepNull));
+						// A function built by hand carries no C# expression: a predicate argument is two-valued, as before.
+						return new SqlFunction(intType, func.Name, QueryHelper.FoldMinMaxBooleanOperand(func.Parameters[0], intType, keepNull, predicateCanBeNull: false));
 					}
 
 					break;

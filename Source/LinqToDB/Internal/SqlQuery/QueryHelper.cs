@@ -2293,26 +2293,36 @@ namespace LinqToDB.Internal.SqlQuery
 		/// Folds the boolean operand of MIN or MAX into 1/0, for providers that cannot aggregate a boolean.
 		/// </summary>
 		/// <remarks>
-		/// With <paramref name="keepNull"/> a NULL or UNKNOWN operand folds to NULL, so the aggregate skips it as it skips a
-		/// NULL of any other type; folded into 0 it would win MIN against a true and decide MAX of a group with no value.
-		/// What decides is whether the operand can be NULL or UNKNOWN in its query, which the optimizer knows: <c>!x.Value</c>
-		/// is a predicate that can be UNKNOWN, <c>(bool?)x.Flag</c> a value that cannot be NULL. The NULL test is written in
-		/// the form the optimizer drops for an operand that cannot be NULL or UNKNOWN: IS NULL for a value, as in
-		/// <c>ConvertBooleanToCase</c>, and the three-valued fold for a predicate. A value is not given the three-valued
-		/// fold: the NOT of its false item would be lowered with C# semantics, which count NULL as not true.
+		/// With <paramref name="keepNull"/> a NULL operand folds to NULL, so the aggregate skips it as it skips a NULL of any
+		/// other type; folded into 0 it would win MIN against a true and decide MAX of a group with no value.
+		/// <para>
+		/// A value is NULL when SQL says so: it gets the IS NULL test of <c>ConvertBooleanToCase</c>, which the optimizer
+		/// drops when the value cannot be NULL in its query, and keeps for a NOT NULL column read through an outer join.
+		/// </para>
+		/// <para>
+		/// A predicate is NULL only where its C# expression is: <c>!x.Value</c> over a <c>bool?</c> is, <c>x.Value == true</c>
+		/// is not, although its SQL can be UNKNOWN, which in C# is false. This is the line <c>WrapBooleanExpression</c> draws
+		/// with <c>withNull</c>. Only a predicate whose C# expression is nullable (<paramref name="predicateCanBeNull"/>) gets
+		/// the three-valued fold; the optimizer makes it two-valued where the predicate cannot be UNKNOWN in its query.
+		/// </para>
+		/// <para>
+		/// A value is not given the three-valued fold: the NOT of its false item would be lowered with C# semantics, which
+		/// count NULL as not true.
+		/// </para>
 		/// </remarks>
 		/// <param name="operand">The aggregated boolean: a predicate or a value.</param>
 		/// <param name="type">The integer type of the folded operand.</param>
 		/// <param name="keepNull">Whether the aggregate's result can be NULL.</param>
+		/// <param name="predicateCanBeNull">Whether a predicate operand is nullable in C#.</param>
 		/// <returns>The integer operand.</returns>
-		internal static ISqlExpression FoldMinMaxBooleanOperand(ISqlExpression operand, DbDataType type, bool keepNull)
+		internal static ISqlExpression FoldMinMaxBooleanOperand(ISqlExpression operand, DbDataType type, bool keepNull, bool predicateCanBeNull)
 		{
 			var one  = new SqlValue(type, 1);
 			var zero = new SqlValue(type, 0);
 
 			if (operand is ISqlPredicate predicate)
 			{
-				if (!keepNull)
+				if (!keepNull || !predicateCanBeNull)
 					return new SqlConditionExpression(predicate, one, zero);
 
 				var copy = predicate.Clone(static e => e is not (SqlFieldBase or SqlColumn or ISqlTableSource))!;
