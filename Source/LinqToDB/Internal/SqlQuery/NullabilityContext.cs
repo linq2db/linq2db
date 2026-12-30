@@ -226,6 +226,9 @@ namespace LinqToDB.Internal.SqlQuery
 			{
 				// field is nullable itself or otherwise check if field's source nullable
 
+				if (field.IsNullOfAbsentRow && field.Table != null)
+					return ReferenceEquals(JoinSource, field.Table) || CanBeNullSource(field.Table) != null;
+
 				if (field.CanBeNull || field.Table == null)
 					return true;
 

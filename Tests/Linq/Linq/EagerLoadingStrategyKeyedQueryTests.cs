@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Data.Common;
 using System.Globalization;
 using System.Linq;
+using System.Linq.Expressions;
 using System.Threading.Tasks;
 
 using LinqToDB;
@@ -3389,6 +3390,418 @@ namespace Tests.Linq
 				.ToList()
 				.Select(d => FormatParent(d.Id, FormatIds(d.Items)))
 				.ShouldBe(["10=21", "11=21", "21="]);
+		}
+
+		// Loads a collection of every detail, for all of them at once and for each one with First().
+		static void AssertCollections<T>(ITable<ReqFkDetail> details, Expression<Func<ReqFkDetail, List<T>>> items, Func<T, int> id, params string[] expected)
+		{
+			details.OrderBy(d => d.Id)
+				.Select(items)
+				.ToList()
+				.Select(r => FormatIds(r.Select(id)))
+				.ShouldBe(expected);
+
+			ReqFkDetail.Data
+				.Select(p => details
+					.Where(d => d.Id == p.Id)
+					.Select(items)
+					.First())
+				.Select(r => FormatIds(r.Select(id)))
+				.ShouldBe(expected);
+		}
+
+		// The key is converted before it is compared, and is NULL for an absent parent just the same. Detail 21 has no master.
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
+		[Test]
+		public void CollectionFilteredByKeyOfAbsentParent_ConvertedKey(
+			[DataSources(TestProvName.AllNativeAccess)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tM = db.CreateLocalTable(ReqFkMaster.Data);
+			using var tD = db.CreateLocalTable(ReqFkDetail.Data);
+
+			AssertCollections(
+				tD,
+				d => tD
+					.Where(c => (long)c.MasterId != d.Master!.Id)
+					.ToList(),
+				c => c.Id,
+				"21", "21", "");
+
+			AssertCollections(
+				tD,
+				d => tD
+					.Where(c => !((long)c.MasterId == d.Master!.Id))
+					.ToList(),
+				c => c.Id,
+				"21", "21", "");
+		}
+
+		// No child has the key of an absent parent, so a filter that asks for none passes every row. Detail 21 has no master.
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
+		[Test]
+		[ThrowsRequiresCorrelatedSubquery(simple: true)]
+		[ThrowsForProvider("ClickHouse.Driver.ClickHouseServerException", ProviderName.ClickHouseDriver, ErrorMessage = "Correlated subqueries in join expression are not supported")]
+		[ThrowsForProvider("MySqlConnector.MySqlException", ProviderName.ClickHouseMySql, ErrorMessage = "Correlated subqueries in join expression are not supported")]
+		[ThrowsForProvider("Octonica.ClickHouseClient.Exceptions.ClickHouseServerException", ProviderName.ClickHouseOctonica, ErrorMessage = "Correlated subqueries in join expression are not supported")]
+		public void CollectionFilteredByKeyOfAbsentParent_BelowNegation(
+			[DataSources(TestProvName.AllNativeAccess)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tM = db.CreateLocalTable(ReqFkMaster.Data);
+			using var tD = db.CreateLocalTable(ReqFkDetail.Data);
+
+			AssertCollections(
+				tD,
+				d => tD
+					.Where(c => !tD.Any(x => x.MasterId == d.Master!.Id))
+					.ToList(),
+				c => c.Id,
+				"", "", "10+11+21");
+
+			AssertCollections(
+				tD,
+				d => tD
+					.Where(c => !tD.Any(x => x.MasterId == d.Master!.Id))
+					.Select(c => c.Id)
+					.ToList(),
+				id => id,
+				"", "", "10+11+21");
+
+			AssertCollections(
+				tD,
+				d => tD
+					.Where(c => tD.Count(x => x.MasterId == d.Master!.Id) == 0)
+					.Select(c => c.Id)
+					.ToList(),
+				id => id,
+				"", "", "10+11+21");
+		}
+
+		[Table("NullableKeyRow")]
+		sealed class NullableKeyRow
+		{
+			[Column, PrimaryKey] public int  Id   { get; set; }
+			[Column]             public int? Code { get; set; }
+
+			public static readonly NullableKeyRow[] Data =
+			[
+				new NullableKeyRow { Id = 1, Code = 3    },
+				new NullableKeyRow { Id = 2, Code = null },
+				new NullableKeyRow { Id = 3, Code = 3    },
+				new NullableKeyRow { Id = 4, Code = 1    },
+			];
+		}
+
+		// The same table, with a property that has no value for the NULL of its column.
+		[Table("NullableKeyRow")]
+		sealed class NullableKeyRowValue
+		{
+			[Column, PrimaryKey]       public int Id   { get; set; }
+			[Column(CanBeNull = true)] public int Code { get; set; }
+		}
+
+		// The key column of a parent that is there holds NULL. It is a value like any other: equal to a NULL, unequal to the rest.
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
+		[Test]
+		public void CollectionFilteredByNullInKeyColumn(
+			[DataSources(TestProvName.AllNativeAccess)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tR = db.CreateLocalTable(NullableKeyRow.Data);
+
+			var tV = db.GetTable<NullableKeyRowValue>();
+
+			AssertIds(
+				tV,
+				r => r.Id,
+				r => tV
+					.Where(c => c.Code == r.Code)
+					.Select(c => c.Id)
+					.ToList(),
+				"1+3", "2", "1+3", "4");
+
+			AssertIds(
+				tV,
+				r => r.Id,
+				r => tV
+					.Where(c => c.Code != r.Code)
+					.Select(c => c.Id)
+					.ToList(),
+				"2+4", "1+3+4", "2+4", "1+2+3");
+
+			AssertIds(
+				tR,
+				r => r.Id,
+				r => tR
+					.Where(c => c.Id != r.Code!.Value)
+					.Select(c => c.Id)
+					.ToList(),
+				"1+2+4", "1+2+3+4", "1+2+4", "2+3+4");
+
+			static void AssertIds<T>(ITable<T> rows, Expression<Func<T, int>> id, Expression<Func<T, List<int>>> items, params string[] expected)
+				where T : class
+			{
+				rows.OrderBy(id)
+					.Select(items)
+					.ToList()
+					.Select(FormatIds)
+					.ShouldBe(expected);
+
+				NullableKeyRow.Data
+					.Select(r => rows.OrderBy(id).Where(Expression.Lambda<Func<T, bool>>(Expression.Equal(id.Body, Expression.Constant(r.Id)), id.Parameters)).Select(items).First())
+					.Select(FormatIds)
+					.ShouldBe(expected);
+			}
+		}
+
+		enum PlainKind
+		{
+			None,
+			First,
+		}
+
+		[Table]
+		sealed class KindMaster
+		{
+			[Column, PrimaryKey] public int       Id   { get; set; }
+			[Column]             public PlainKind Kind { get; set; }
+
+			public static readonly KindMaster[] Data =
+			[
+				new KindMaster { Id = 1, Kind = PlainKind.First },
+			];
+		}
+
+		[Table]
+		sealed class KindDetail
+		{
+			[Column, PrimaryKey] public int       Id       { get; set; }
+			[Column]             public int       MasterId { get; set; }
+			[Column]             public PlainKind Kind     { get; set; }
+
+			[Association(ThisKey = nameof(MasterId), OtherKey = nameof(KindMaster.Id), CanBeNull = true)]
+			public KindMaster? Master { get; set; }
+
+			public static readonly KindDetail[] Data =
+			[
+				new KindDetail { Id = 10, MasterId = 1,   Kind = PlainKind.First },
+				new KindDetail { Id = 21, MasterId = 999, Kind = PlainKind.None  },
+			];
+		}
+
+		// A value of an absent parent that is read as a nullable type is null, whatever type it is converted to.
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
+		[Test]
+		public void ListQuery_ValueOfAbsentParentIsReadAsNull(
+			[DataSources(TestProvName.AllNativeAccess)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tM = db.CreateLocalTable(KindMaster.Data);
+			using var tD = db.CreateLocalTable(KindDetail.Data);
+
+			var details = tD.OrderBy(d => d.Id)
+				.Select(d => new
+				{
+					Kind        = (PlainKind?)d.Master!.Kind,
+					KindInt     = (int?)d.Master!.Kind,
+					KindLong    = (long?)d.Master!.Kind,
+					IdInt       = (int?)d.Master!.Id,
+					IdLong      = (long?)d.Master!.Id,
+					IdDecimal   = (decimal?)d.Master!.Id,
+					IdValue     = d.Master!.Id,
+					Items       = tD
+						.Where(c => c.Kind == d.Master!.Kind)
+						.Select(c => c.Id)
+						.ToList(),
+				})
+				.ToList();
+
+			details.Count.ShouldBe(2);
+
+			details[0].Kind.ShouldBe(PlainKind.First);
+			details[0].KindInt.ShouldBe(1);
+			details[0].KindLong.ShouldBe(1L);
+			details[0].IdInt.ShouldBe(1);
+			details[0].IdLong.ShouldBe(1L);
+			details[0].IdDecimal.ShouldBe(1m);
+			details[0].IdValue.ShouldBe(1);
+			details[0].Items.ShouldBe([10]);
+
+			details[1].Kind.ShouldBeNull();
+			details[1].KindInt.ShouldBeNull();
+			details[1].KindLong.ShouldBeNull();
+			details[1].IdInt.ShouldBeNull();
+			details[1].IdLong.ShouldBeNull();
+			details[1].IdDecimal.ShouldBeNull();
+			details[1].IdValue.ShouldBe(0);
+			details[1].Items.ShouldBeEmpty();
+		}
+
+		// CteUnion throws for this query.
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6769")]
+		public void ListQuery_NullableCastOverAbsentRow(
+			[DataSources(TestProvName.AllNativeAccess)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tM = db.CreateLocalTable(ReqFkMaster.Data);
+			using var tD = db.CreateLocalTable(ReqFkDetail.Data);
+
+			var query =
+				from m in tM
+				from x in tD
+					.Where(d => d.Id == 10)
+					.Select(d => new
+					{
+						Key    = d.MasterId,
+						Double = d.MasterId * 2,
+					})
+					.Where(d => d.Key == m.Id)
+					.DefaultIfEmpty()
+				orderby m.Id
+				select new
+				{
+					m.Id,
+					Double  = (int?)x!.Double,
+					Details = tD
+						.Where(d => d.MasterId == m.Id)
+						.Select(d => d.Id)
+						.ToList(),
+				};
+
+			query
+				.ToList()
+				.Select(m => FormatParent(m.Id, (m.Double?.ToString(CultureInfo.InvariantCulture) ?? "null") + "/" + FormatIds(m.Details)))
+				.ShouldBe(["1=2/10+11", "2=null/"]);
+		}
+
+		readonly record struct TypedKey(int Value);
+
+		sealed class TypedKeyConverter() : ValueConverter<TypedKey, int>(k => k.Value, v => new TypedKey(v), false);
+
+		[Table]
+		sealed class TypedKeyMaster
+		{
+			[Column, PrimaryKey]                                                public int      No { get; set; }
+			[Column, ValueConverter(ConverterType = typeof(TypedKeyConverter))] public TypedKey Id { get; set; }
+
+			[Association(ThisKey = nameof(Id), OtherKey = nameof(TypedKeyDetail.MasterId))]
+			public List<TypedKeyDetail> Details { get; set; } = null!;
+
+			[Association(ThisKey = nameof(Id), OtherKey = nameof(TypedKeyDetail.RequiredId))]
+			public List<TypedKeyDetail> RequiredDetails { get; set; } = null!;
+
+			public static readonly TypedKeyMaster[] Data =
+			[
+				new TypedKeyMaster { No = 1, Id = new TypedKey(101) },
+				new TypedKeyMaster { No = 2, Id = new TypedKey(102) },
+				new TypedKeyMaster { No = 3, Id = new TypedKey(103) },
+			];
+		}
+
+		[Table]
+		sealed class TypedKeyDetail
+		{
+			[Column, PrimaryKey]                                                public int       Id         { get; set; }
+			[Column]                                                            public int       MasterNo   { get; set; }
+			[Column, ValueConverter(ConverterType = typeof(TypedKeyConverter))] public TypedKey? MasterId   { get; set; }
+			[Column, ValueConverter(ConverterType = typeof(TypedKeyConverter))] public TypedKey  RequiredId { get; set; }
+
+			[Association(ThisKey = nameof(MasterNo), OtherKey = nameof(TypedKeyMaster.No), CanBeNull = true)]
+			public TypedKeyMaster? Master { get; set; }
+
+			public static readonly TypedKeyDetail[] Data =
+			[
+				new TypedKeyDetail { Id = 10, MasterNo = 1,   MasterId = new TypedKey(101), RequiredId = new TypedKey(101) },
+				new TypedKeyDetail { Id = 11, MasterNo = 2,   MasterId = new TypedKey(102), RequiredId = new TypedKey(102) },
+				new TypedKeyDetail { Id = 12, MasterNo = 2,   MasterId = new TypedKey(102), RequiredId = new TypedKey(102) },
+				new TypedKeyDetail { Id = 21, MasterNo = 999, MasterId = null,              RequiredId = new TypedKey(999) },
+			];
+		}
+
+		// The key is a type of its own, with an `==` operator, and is stored converted.
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
+		[Test]
+		public void StronglyTypedKey(
+			[DataSources(TestProvName.AllNativeAccess)] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tM = db.CreateLocalTable(TypedKeyMaster.Data);
+			using var tD = db.CreateLocalTable(TypedKeyDetail.Data);
+
+			var withDetails  = tM.LoadWith(m => m.Details);
+			var withRequired = tM.LoadWith(m => m.RequiredDetails);
+			var numbers      = new[] { 1, 2, 3 };
+			var expected     = new[] { "10", "11+12", "" };
+
+			withDetails.OrderBy(m => m.No)
+				.ToList()
+				.Select(m => FormatIds(m.Details.Select(d => d.Id)))
+				.ShouldBe(expected);
+
+			numbers
+				.Select(no => withDetails.First(m => m.No == no))
+				.Select(m => FormatIds(m.Details.Select(d => d.Id)))
+				.ShouldBe(expected);
+
+			withRequired.OrderBy(m => m.No)
+				.ToList()
+				.Select(m => FormatIds(m.RequiredDetails.Select(d => d.Id)))
+				.ShouldBe(expected);
+
+			numbers
+				.Select(no => withRequired.First(m => m.No == no))
+				.Select(m => FormatIds(m.RequiredDetails.Select(d => d.Id)))
+				.ShouldBe(expected);
+
+			numbers
+				.Select(no => tM
+					.Where(m => m.No == no)
+					.Select(m => new
+					{
+						m.No,
+						Ids = m.RequiredDetails
+							.Select(d => d.Id)
+							.ToList(),
+					})
+					.First())
+				.Select(m => FormatIds(m.Ids))
+				.ShouldBe(expected);
+
+			// The same key beside another one.
+			numbers
+				.Select(no => tM
+					.Where(m => m.No == no)
+					.Select(m => tD
+						.Where(d => d.RequiredId == m.Id && d.MasterNo == m.No)
+						.ToList())
+					.First())
+				.Select(m => FormatIds(m.Select(d => d.Id)))
+				.ShouldBe(expected);
+
+			// Detail 21 has no master.
+			new[] { 10, 11, 21 }
+				.Select(id => tD
+					.Where(d => d.Id == id)
+					.Select(d => new
+					{
+						Same = tD
+							.Where(c => c.RequiredId == d.Master!.Id)
+							.ToList(),
+						Other = tD
+							.Where(c => c.RequiredId != d.Master!.Id)
+							.ToList(),
+					})
+					.First())
+				.Select(d => FormatIds(d.Same.Select(c => c.Id)) + "/" + FormatIds(d.Other.Select(c => c.Id)))
+				.ShouldBe(["10/11+12+21", "11+12/10+21", "/"]);
 		}
 
 		// The parent of a loaded collection comes from a left join.

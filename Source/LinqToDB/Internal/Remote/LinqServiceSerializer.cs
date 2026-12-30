@@ -659,6 +659,15 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 			{
 			}
 
+			// The server reads a value as its converter expects it, and the client converts it. It finds the converter by the
+			// mapped table of the field, which a local table does not have, so its field is sent with the type to read.
+			static DbDataType GetFieldType(SqlField field)
+			{
+				return field is { Table: SqlValuesTable, ColumnDescriptor.ValueConverter: { } converter }
+					? field.Type.WithSystemType(converter.FromProviderExpression.Parameters[0].Type)
+					: field.Type;
+			}
+
 			sealed class QuerySerializationVisitor : QueryElementVisitor
 			{
 				readonly QuerySerializer   _serializer;
@@ -844,7 +853,7 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 							var fld = (SqlField)e;
 
 							if (fld.Type.SystemType != null)
-								GetType(fld.Type.SystemType);
+								GetType(GetFieldType(fld).SystemType);
 
 							break;
 						}
@@ -930,7 +939,7 @@ string.Create(CultureInfo.InvariantCulture, $"TypeIndex or TypeArrayIndex ({Type
 						{
 							var elem = (SqlField)e;
 
-							Append(elem.Type);
+							Append(GetFieldType(elem));
 							Append(elem.Name);
 							Append(elem.PhysicalName);
 							Append(elem.CanBeNull);
