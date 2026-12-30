@@ -3012,7 +3012,9 @@ namespace Tests.Linq
 		// A provider that cannot skip rows, such as Sybase, takes SKIP + TAKE rows and skips on the client. For a constant SKIP
 		// and TAKE that sum is a constant, so the query is cached; a cast that the builder sizes from the value then renders
 		// with the values of each run, as before, and the parameter keeps its places beside the Decimal(18, 2) column. SQL
-		// Server skips rows itself and takes TAKE and SKIP as parameters; it is the control.
+		// Server skips rows itself and takes TAKE and SKIP as parameters; it is the control. Sybase.Managed reads a NUMERIC
+		// with a scale through double, which .NET 11 converts to decimal exactly (#6593), so the values are compared rounded to
+		// eight places: a cut scale still shows, the driver's tail does not.
 		[Test, QueryCacheTest]
 		public void ValueReadingCastWithConstantSkipTakeRendersWithValues([IncludeDataSources(false, TestProvName.AllSybase, TestProvName.AllSqlServer2012Plus)] string context)
 		{
@@ -3038,6 +3040,7 @@ namespace Tests.Linq
 
 				query
 					.ToArray()
+					.Select(v => decimal.Round(v, 8))
 					.ShouldBe(new[] { value }, $"ToArray, {value}");
 
 #if BUGCHECK
