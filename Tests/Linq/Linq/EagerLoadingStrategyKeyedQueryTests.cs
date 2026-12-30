@@ -2990,6 +2990,232 @@ namespace Tests.Linq
 				.ShouldBe(new (int, int?)[] { (20, null), (21, null), (1001, 2), (1002, 2) });
 		}
 
+		// The parent key cannot be NULL, so the join over a nullable foreign key is a plain equality. The null-safe form,
+		// `fk = key OR fk IS NULL AND key IS NULL`, returns the same rows and runs many times slower.
+		[Test]
+		public void ListQuery_NullableForeignKey_JoinsByPlainEquality([DataSources(false)] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.KeyedQuery));
+			using var tM = db.CreateLocalTable(_optMasters);
+			using var tD = db.CreateLocalTable(_optDetails);
+
+			var capture = new SelectSqlCapture();
+			db.AddInterceptor(capture);
+
+			tM.LoadWith(m => m.Details)
+				.OrderBy(m => m.Id1)
+				.ToList()
+				.Select(m => (m.Id1, m.Details.Count))
+				.ShouldBe(new[] { (1, 2), (2, 0) });
+
+			capture.Statements.Count.ShouldBeGreaterThan(1);
+			capture.Statements
+				.Where(s => s.Contains("IS NULL", StringComparison.OrdinalIgnoreCase))
+				.ShouldBeEmpty();
+		}
+
+		// Both the join and the child projection read the parent key.
+		[Test]
+		public void ListQuery_NullableForeignKey_KeyInChildProjection(
+			[DataSources] string context,
+			[Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tM = db.CreateLocalTable(_optMasters);
+			using var tD = db.CreateLocalTable(_optDetails);
+
+			tM.OrderBy(m => m.Id1)
+				.Select(m => new
+				{
+					m.Id1,
+					Details = m.Details
+						.Select(d => new { d.DetailId, MasterKey = m.Id1 })
+						.ToList(),
+				})
+				.ToList()
+				.Select(m => FormatParent(m.Id1, FormatList(m.Details, d => d.DetailId + ":" + d.MasterKey)))
+				.ShouldBe(["1=1001:1,1002:1", "2="]);
+		}
+
+		[Table]
+		sealed class OptSubDetail
+		{
+			[Column, PrimaryKey] public int  Id       { get; set; }
+			[Column]             public int? DetailId { get; set; }
+			[Column]             public int? MasterId { get; set; }
+
+			public static readonly OptSubDetail[] Data =
+			[
+				new OptSubDetail { Id = 1, DetailId = 1001, MasterId = 1    },
+				new OptSubDetail { Id = 2, DetailId = 1001, MasterId = 2    },
+				new OptSubDetail { Id = 3, DetailId = 1002, MasterId = 1    },
+				new OptSubDetail { Id = 4, DetailId = null, MasterId = null },
+			];
+		}
+
+		// The nested collections are filtered by the key of the root row. In them it is a value of the child query,
+		// converted to the type of the nullable column.
+		// The keyed strategy builds the parent keys as a FROM-less SELECT ... UNION ALL, which native Access rejects.
+		[Test]
+		public void ListQuery_NullableForeignKey_NestedFilteredByRootKey(
+			[DataSources(TestProvName.AllNativeAccess)] string context,
+			[Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tM = db.CreateLocalTable(_optMasters);
+			using var tD = db.CreateLocalTable(_optDetails);
+			using var tS = db.CreateLocalTable(OptSubDetail.Data);
+
+			tM.OrderBy(m => m.Id1)
+				.Select(m => new
+				{
+					m.Id1,
+					Details = m.Details
+						.Select(d => new
+						{
+							d.DetailId,
+							SubDetails = tS
+								.Where(s => s.MasterId == m.Id1)
+								.ToList(),
+						})
+						.ToList(),
+				})
+				.ToList()
+				.Select(m => FormatParent(m.Id1, FormatList(m.Details, d => d.DetailId + ":" + FormatIds(d.SubDetails.Select(s => s.Id)))))
+				.ShouldBe(["1=1001:1+3,1002:1+3", "2="]);
+
+			tM.OrderBy(m => m.Id1)
+				.Select(m => new
+				{
+					m.Id1,
+					Details = m.Details
+						.Select(d => new
+						{
+							d.DetailId,
+							SubDetails = tS
+								.Where(s => s.DetailId == d.DetailId && s.MasterId == m.Id1)
+								.ToList(),
+						})
+						.ToList(),
+				})
+				.ToList()
+				.Select(m => FormatParent(m.Id1, FormatList(m.Details, d => d.DetailId + ":" + FormatIds(d.SubDetails.Select(s => s.Id)))))
+				.ShouldBe(["1=1001:1,1002:3", "2="]);
+		}
+
+		// The root is loaded by key, and the collection nested in its children by the union strategy, which numbers the
+		// children by their ordering. The ordering of the root is not theirs.
+		[Test]
+		public void ListQuery_NullableForeignKey_UnionBelowKeyedRoot([DataSources] string context)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(EagerLoadingStrategy.CteUnion));
+			using var tM = db.CreateLocalTable(_optMasters);
+			using var tD = db.CreateLocalTable(_optDetails);
+			using var tS = db.CreateLocalTable(OptSubDetail.Data);
+
+			tM.OrderByDescending(m => m.Id1)
+				.Select(m => new
+				{
+					m.Id1,
+					Details = m.Details
+						.OrderByDescending(d => d.DetailId)
+						.Select(d => new
+						{
+							d.DetailId,
+							SubDetails = tS
+								.Where(s => s.DetailId == d.DetailId)
+								.OrderByDescending(s => s.Id)
+								.Select(s => s.Id)
+								.ToList(),
+						})
+						.ToList(),
+				})
+				.WithKeyedLoadStrategy()
+				.ToList()
+				.Select(m => m.Id1 + "=" + string.Join(",", m.Details.Select(d => d.DetailId + ":" + string.Join("+", d.SubDetails))))
+				.ShouldBe(["2=", "1=1002:3,1001:2+1"]);
+		}
+
+		// The type of the key has no value for the NULL in its column, and Default matches that NULL to the NULL foreign keys.
+		[Test]
+		public void ListQuery_NullableForeignKey_ValueOfNullableKey(
+			[DataSources] string context,
+			[Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tD = db.CreateLocalTable(_optDetails);
+			using var tS = db.CreateLocalTable(OptSubDetail.Data);
+
+			tD.OrderBy(d => d.DetailId)
+				.Select(d => new
+				{
+					d.DetailId,
+					SubDetails = tS
+						.Where(s => s.MasterId == d.MasterId!.Value)
+						.ToList(),
+				})
+				.ToList()
+				.Select(d => FormatParent(d.DetailId, FormatIds(d.SubDetails.Select(s => s.Id))))
+				.ShouldBe(["20=4", "21=", "1001=1+3", "1002=1+3"]);
+		}
+
+		enum KeyState
+		{
+			[MapValue(null)] Unset,
+			[MapValue(1)]    Set,
+		}
+
+		[Table]
+		sealed class EnumKeyMaster
+		{
+			[Column, PrimaryKey] public int      Id    { get; set; }
+			[Column]             public KeyState State { get; set; }
+
+			public static readonly EnumKeyMaster[] Data =
+			[
+				new EnumKeyMaster { Id = 1, State = KeyState.Set   },
+				new EnumKeyMaster { Id = 2, State = KeyState.Unset },
+			];
+		}
+
+		[Table]
+		sealed class EnumKeyDetail
+		{
+			[Column, PrimaryKey] public int      Id    { get; set; }
+			[Column]             public KeyState State { get; set; }
+
+			public static readonly EnumKeyDetail[] Data =
+			[
+				new EnumKeyDetail { Id = 10, State = KeyState.Set   },
+				new EnumKeyDetail { Id = 11, State = KeyState.Unset },
+				new EnumKeyDetail { Id = 12, State = KeyState.Unset },
+			];
+		}
+
+		// An enum is not a nullable type, but this one has a value stored as NULL, so the join still has to match NULLs.
+		[Test]
+		public void ListQuery_EnumKey_ValueStoredAsNull(
+			[DataSources] string context,
+			[Values(EagerLoadingStrategy.Default, EagerLoadingStrategy.KeyedQuery)] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tM = db.CreateLocalTable(EnumKeyMaster.Data);
+			using var tD = db.CreateLocalTable(EnumKeyDetail.Data);
+
+			tM.OrderBy(m => m.Id)
+				.Select(m => new
+				{
+					m.Id,
+					Details = tD
+						.Where(d => d.State == m.State)
+						.Select(d => d.Id)
+						.ToList(),
+				})
+				.ToList()
+				.Select(m => FormatParent(m.Id, FormatIds(m.Details)))
+				.ShouldBe(["1=10", "2=11+12"]);
+		}
+
 		[Table]
 		sealed class WideFkMaster
 		{
@@ -3047,6 +3273,36 @@ namespace Tests.Linq
 
 			var count = result.Master?.Details.Count;
 			count.ShouldBe(detailId == 10 ? 2 : (int?)null);
+		}
+
+		// Native Access and the LibRed MDB format have no 64-bit integer type: CREATE TABLE fails there.
+		[Test]
+		public void ListQuery_WideForeignKey_NestedFilteredByRootKey(
+			[DataSources(TestProvName.AllNativeAccess, TestProvName.AccessLibRedMdb)] string context,
+			[Values] EagerLoadingStrategy strategy)
+		{
+			using var db = GetDataContext(context, o => o.UseDefaultEagerLoadingStrategy(strategy));
+			using var tM = db.CreateLocalTable(WideFkMaster.Data);
+			using var tD = db.CreateLocalTable(WideFkDetail.Data);
+
+			tM.OrderBy(m => m.Id)
+				.Select(m => new
+				{
+					m.Id,
+					Details = m.Details
+						.Select(d => new
+						{
+							d.Id,
+							Siblings = tD
+								.Where(s => s.MasterId == m.Id)
+								.Select(s => s.Id)
+								.ToList(),
+						})
+						.ToList(),
+				})
+				.ToList()
+				.Select(m => FormatParent(m.Id, FormatList(m.Details, d => d.Id + ":" + FormatIds(d.Siblings))))
+				.ShouldBe(["1=10:10+11,11:10+11", "2="]);
 		}
 
 		[Table]

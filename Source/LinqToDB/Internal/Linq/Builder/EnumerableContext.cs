@@ -25,22 +25,27 @@ namespace LinqToDB.Internal.Linq.Builder
 
 		readonly EnumerableParameterizationConfig? _parameterization;
 
-		public EnumerableContext(TranslationModifier translationModifier, ExpressionBuilder builder, ISqlExpression source, SelectQuery query, Type elementType, EnumerableParameterizationConfig? parameterization = null)
+		// The rows are the parent keys of a keyed eager load.
+		readonly bool _isParentKeys;
+
+		public EnumerableContext(TranslationModifier translationModifier, ExpressionBuilder builder, ISqlExpression source, SelectQuery query, Type elementType, EnumerableParameterizationConfig? parameterization = null, bool isParentKeys = false)
 			: base(translationModifier, builder, elementType, query)
 		{
 			Table             = new SqlValuesTable(source);
 			_parameterization = parameterization;
+			_isParentKeys     = isParentKeys;
 
 			SelectQuery.From.Table(Table);
 		}
 
-		EnumerableContext(TranslationModifier translationModifier, ExpressionBuilder builder, Expression expression, SelectQuery query, SqlValuesTable table, Type elementType, EnumerableParameterizationConfig? parameterization)
+		EnumerableContext(TranslationModifier translationModifier, ExpressionBuilder builder, Expression expression, SelectQuery query, SqlValuesTable table, Type elementType, EnumerableParameterizationConfig? parameterization, bool isParentKeys)
 			: base(translationModifier, builder, elementType, query)
 		{
 			Parent            = null;
 			Table             = table;
 			Expression        = expression;
 			_parameterization = parameterization;
+			_isParentKeys     = isParentKeys;
 		}
 
 		static readonly ConstructorInfo _parameterConstructor =
@@ -114,7 +119,9 @@ namespace LinqToDB.Internal.Linq.Builder
 				return null;
 			}
 
-			var canBeNull        = possibleNull || entityColumnDescriptor?.CanBeNull != false;
+			var canBeNull        = _isParentKeys
+				? CanParentKeyBeNull(memberExpression)
+				: possibleNull || entityColumnDescriptor?.CanBeNull != false;
 			var field            = new SqlField(dbDataType, fieldName, canBeNull);
 			var fieldPlaceholder = ExpressionBuilder.CreatePlaceholder(this, field, memberExpression);
 
@@ -123,6 +130,21 @@ namespace LinqToDB.Internal.Linq.Builder
 			Table.AddFieldWithValueBuilder(field, valueGetter);
 
 			return fieldPlaceholder;
+		}
+
+		// A parent key is NULL only when its type can hold null. Over a nullable foreign key a key reported as nullable
+		// without need turns the join into `fk = key OR fk IS NULL AND key IS NULL`, which databases run far slower.
+		bool CanParentKeyBeNull(Expression keyPart)
+		{
+			while (keyPart is MemberExpression { Expression: { } owner } member)
+			{
+				if (MappingSchema.GetCanBeNull(member.Type))
+					return true;
+
+				keyPart = owner;
+			}
+
+			return MappingSchema.GetCanBeNull(ElementType);
 		}
 
 		static Expression BuildNullPropagationGetter(ParameterExpression objectVariable, ParameterExpression resultVariable, List<MemberInfo> members, int memberIndex, Func<Expression, Expression> finalizer)
@@ -299,7 +321,9 @@ namespace LinqToDB.Internal.Linq.Builder
 					{
 						if (path.Type != ElementType)
 						{
-							path = ((ContextRefExpression)path).WithType(ElementType);
+							// A conversion of the row arrives as a reference of the target type, see SequenceHelper.ReplaceContext.
+							var element = SequenceHelper.CreateSpecialProperty(((ContextRefExpression)path).WithType(ElementType), ElementType, "item");
+							return Expression.Convert(element, path.Type);
 						}
 
 						var specialProp = SequenceHelper.CreateSpecialProperty(path, ElementType, "item");
@@ -325,7 +349,7 @@ namespace LinqToDB.Internal.Linq.Builder
 		public override IBuildContext Clone(CloningContext context)
 		{
 			var result = new EnumerableContext(TranslationModifier, Builder, Expression!, context.CloneElement(SelectQuery),
-				context.CloneElement(Table), ElementType, _parameterization);
+				context.CloneElement(Table), ElementType, _parameterization, _isParentKeys);
 
 			context.RegisterCloned(this, result);
 

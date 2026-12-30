@@ -313,7 +313,10 @@ namespace LinqToDB.Internal.Linq.Builder
 				{
 					if (map.Value.field.Column is { } innerColumn)
 					{
-						columnExpression = new SqlPlaceholderExpression(CteInnerQueryContext?.SelectQuery, innerColumn.Expression, map.Key, placeholder.Type);
+						// The field of a row that is a bare value is kept under the placeholder of that value.
+						var path = map.Key is SqlPlaceholderExpression rowValue ? rowValue.Path : map.Key;
+
+						columnExpression = new SqlPlaceholderExpression(CteInnerQueryContext?.SelectQuery, innerColumn.Expression, path, placeholder.Type);
 						return true;
 					}
 

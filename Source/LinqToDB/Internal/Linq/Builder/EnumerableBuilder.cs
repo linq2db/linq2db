@@ -92,7 +92,8 @@ namespace LinqToDB.Internal.Linq.Builder
 
 				if (param != null)
 				{
-					var enumerableContext = new EnumerableContext(builder.GetTranslationModifier(), builder, param, buildInfo.SelectQuery, collectionType.GetGenericArguments()[0]);
+					var enumerableContext = new EnumerableContext(builder.GetTranslationModifier(), builder, param, buildInfo.SelectQuery, collectionType.GetGenericArguments()[0],
+						isParentKeys: ExpressionBuilder.IsKeyedQueryKeysSource(buildInfo.Expression));
 
 					return BuildSequenceResult.FromContext(enumerableContext);
 				}

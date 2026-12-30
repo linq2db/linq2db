@@ -100,6 +100,10 @@ namespace LinqToDB.Internal.Linq.Builder
 			var mainType   = clonedParentContext.ElementType;
 			var detailType = TypeHelper.GetEnumerableElementType(eagerLoad.Type);
 
+			// The child is a query of its own, and a CteUnion batch nested in it numbers the child rows by the current
+			// ordering. The parent's ordering must not be there: the child has none of its tables.
+			using var orderByIsolation = IsolateOrderBy();
+
 			if (dependencies.Count == 0)
 			{
 				// No dependencies — identical to Default for the detached case
@@ -390,6 +394,8 @@ namespace LinqToDB.Internal.Linq.Builder
 		/// <item>A dependency appears only in a projection, not in a filter.</item>
 		/// <item>A dependency appears in a complex filter expression (e.g., <c>.Contains()</c>,
 		///   <c>.Any()</c>, subqueries referencing parent navigation collections).</item>
+		/// <item>A dependency is compared under a conversion, and not every dependency is a column
+		///   (see <see cref="IsKeyColumn"/>).</item>
 		/// </list>
 		/// </para>
 		/// </summary>
@@ -401,15 +407,12 @@ namespace LinqToDB.Internal.Linq.Builder
 			Expression[]        previousKeys)
 		{
 			var foundInSimpleBinary = new HashSet<Expression>(ExpressionEqualityComparer.Instance);
+			var foundConverted      = new HashSet<Expression>(ExpressionEqualityComparer.Instance);
 			foundInSimpleBinary.AddRange(previousKeys); // previousKeys are always acceptable
-
-			// The flag marks native Access, which also rejects the FROM-less SELECT the keys are sent in.
-			// A query with a converted key keeps falling back to Default there.
-			var allowConvertedKey = !DataContext.SqlProviderFlags.IsFromRequiredForSubQueryColumn;
 
 			// Check association predicate
 			if (predicate != null)
-				CollectSimpleBinaryDependencies(context, predicate, allDependencies, foundInSimpleBinary, allowConvertedKey);
+				CollectSimpleBinaryDependencies(context, predicate, allDependencies, foundInSimpleBinary, foundConverted);
 
 			// Walk Where lambdas in the method call chain
 			var current = sequenceExpression;
@@ -424,7 +427,7 @@ namespace LinqToDB.Internal.Linq.Builder
 					{
 						var whereLambda = mce.Arguments[1].UnwrapLambda();
 						if (whereLambda != null)
-							CollectSimpleBinaryDependencies(context, whereLambda.Body, allDependencies, foundInSimpleBinary, allowConvertedKey);
+							CollectSimpleBinaryDependencies(context, whereLambda.Body, allDependencies, foundInSimpleBinary, foundConverted);
 					}
 
 					current = mce.Arguments[0];
@@ -440,22 +443,41 @@ namespace LinqToDB.Internal.Linq.Builder
 			}
 
 			// Every dependency must have been found in a simple binary comparison
-			return allDependencies.All(foundInSimpleBinary.Contains);
+			if (allDependencies.All(foundInSimpleBinary.Contains))
+				return true;
+
+			// Over a nullable foreign key the comparison converts the parent key, (int?)parent.Id == child.ParentId. That is
+			// accepted only when every key is a column: other converted keys keep falling back to Default. So does native
+			// Access, which the flag marks: it also rejects the FROM-less SELECT the keys are sent in.
+			return !DataContext.SqlProviderFlags.IsFromRequiredForSubQueryColumn
+				&& allDependencies.All(d => (foundInSimpleBinary.Contains(d) || foundConverted.Contains(d)) && IsKeyColumn(context, d));
+		}
+
+		/// <summary>
+		/// Returns <see langword="true"/> when <paramref name="key"/> reads a column of a parent table that holds no NULL,
+		/// or only NULLs the key type has a value for.
+		/// </summary>
+		bool IsKeyColumn(IBuildContext context, Expression key)
+		{
+			return BuildSqlExpression(context, key, BuildPurpose.Sql, BuildFlags.ForKeys) is SqlPlaceholderExpression placeholder
+				&& UnwrapColumn(placeholder.Sql) is SqlField field
+				&& (!field.CanBeNull || MappingSchema.GetCanBeNull(key.Type));
 		}
 
 		/// <summary>
 		/// Visits the expression and marks dependencies that appear as operands of simple binary
 		/// comparison operators (Equal, GreaterThan, etc.). Dependencies found in other contexts
-		/// (method calls, subqueries) are NOT marked.
+		/// (method calls, subqueries) are NOT marked. An operand that is a converted dependency
+		/// is marked in <paramref name="foundConverted"/>.
 		/// </summary>
 		static void CollectSimpleBinaryDependencies(
 			IBuildContext       context,
 			Expression          expression,
 			HashSet<Expression> allDependencies,
 			HashSet<Expression> found,
-			bool                allowConvertedKey)
+			HashSet<Expression> foundConverted)
 		{
-			expression.Visit((allDependencies, found, allowConvertedKey), static (ctx, e) =>
+			expression.Visit((allDependencies, found, foundConverted), static (ctx, e) =>
 			{
 				if (e is BinaryExpression binary &&
 					binary.NodeType is ExpressionType.Equal
@@ -465,24 +487,22 @@ namespace LinqToDB.Internal.Linq.Builder
 						or ExpressionType.LessThan
 						or ExpressionType.LessThanOrEqual)
 				{
-					MarkDependency(ctx.allDependencies, ctx.found, ctx.allowConvertedKey, binary.Left);
-					MarkDependency(ctx.allDependencies, ctx.found, ctx.allowConvertedKey, binary.Right);
+					MarkDependency(ctx.allDependencies, ctx.found, ctx.foundConverted, binary.Left);
+					MarkDependency(ctx.allDependencies, ctx.found, ctx.foundConverted, binary.Right);
 				}
 			});
 
-			// Over a nullable foreign key the parent key is converted to the type of the child column,
-			// (int?)parent.Id == child.ParentId, so the dependency can be under a conversion.
-			static void MarkDependency(HashSet<Expression> allDependencies, HashSet<Expression> found, bool allowConvertedKey, Expression operand)
+			static void MarkDependency(HashSet<Expression> allDependencies, HashSet<Expression> found, HashSet<Expression> foundConverted, Expression operand)
 			{
 				if (allDependencies.Contains(operand))
+				{
 					found.Add(operand);
-
-				if (!allowConvertedKey)
 					return;
+				}
 
 				var unwrapped = operand.UnwrapConvert();
 				if (allDependencies.Contains(unwrapped))
-					found.Add(unwrapped);
+					foundConverted.Add(unwrapped);
 			}
 		}
 
@@ -1110,6 +1130,14 @@ namespace LinqToDB.Internal.Linq.Builder
 		{
 			var getKeys = _getKeysAtMethodInfo.MakeGenericMethod(typeof(TKey));
 			return Expression.Call(getKeys, ExecutionContextParam, ExpressionInstances.Int32(keysDataIndex));
+		}
+
+		/// <summary>
+		/// Whether <paramref name="expression"/> is the keys source of a keyed eager load, see <see cref="BuildKeyedQueryKeysSource{TKey}"/>.
+		/// </summary>
+		internal static bool IsKeyedQueryKeysSource(Expression expression)
+		{
+			return expression is MethodCallExpression call && call.IsSameGenericMethod(_getKeysAtMethodInfo);
 		}
 
 		static readonly MethodInfo _buildKeyedQueryHarvesterAttachedMethodInfo =

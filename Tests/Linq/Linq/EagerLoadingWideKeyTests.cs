@@ -273,5 +273,67 @@ namespace Tests.Linq
 			result[0].Children.Select(c => c.Tag).ShouldBe(new[] { "p1" });
 			result[1].Children.Select(c => c.Tag).ShouldBe(new[] { "p2" });
 		}
+
+		[Table]
+		sealed class KNullableChild
+		{
+			[Column, PrimaryKey] public int Id { get; set; }
+			[Column] public int? F1 { get; set; }
+			[Column] public int? F2 { get; set; }
+			[Column] public int? F3 { get; set; }
+			[Column] public int? F4 { get; set; }
+			[Column] public int? F5 { get; set; }
+			[Column] public int? F6 { get; set; }
+			[Column] public int? F7 { get; set; }
+			[Column] public int? F8 { get; set; }
+			[Column] public int? F9 { get; set; }
+
+			public static readonly KNullableChild[] Data =
+			[
+				new KNullableChild { Id = 1, F1 = 1, F2 = 1, F3 = 1, F4 = 1, F5 = 1, F6 = 1, F7 = 1, F8 = 1,    F9 = 1 },
+				new KNullableChild { Id = 2, F1 = 1, F2 = 1, F3 = 1, F4 = 1, F5 = 1, F6 = 1, F7 = 1, F8 = 2,    F9 = 1 },
+				new KNullableChild { Id = 3, F1 = 1, F2 = 1, F3 = 1, F4 = 1, F5 = 1, F6 = 1, F7 = 1, F8 = null, F9 = 1 },
+			];
+		}
+
+		// A 9-member composite key over a nullable foreign key: no member of the key can be NULL, those of the nested Rest
+		// tuple included, so the child query compares all of them by plain equality.
+		[Test]
+		public void NineMemberCompositeKey_KeyedQuery_NullableForeignKey([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = GetDataConnection(context);
+			using var tP = db.CreateLocalTable(Seed().parents);
+			using var tC = db.CreateLocalTable(KNullableChild.Data);
+
+			var result = (
+				from p in tP
+				orderby p.Id
+				select new
+				{
+					p.Id,
+					Children = tC
+						.Where(c =>
+							c.F1 == p.K1 && c.F2 == p.K2 && c.F3 == p.K3 && c.F4 == p.K4 &&
+							c.F5 == p.K5 && c.F6 == p.K6 && c.F7 == p.K7 && c.F8 == p.K8 && c.F9 == p.K9)
+						.ToList(),
+				})
+				.WithKeyedLoadStrategy()
+				.ToList();
+
+			result.Count.ShouldBe(2);
+
+			result[0].Children
+				.Select(c => c.Id)
+				.ShouldBe(new[] { 1 });
+
+			result[1].Children
+				.Select(c => c.Id)
+				.ShouldBe(new[] { 2 });
+
+			// The child query runs last. Rest_Item1 is the 8th member in the VALUES table, so the keyed strategy built it.
+			db.LastQuery.ShouldNotBeNull();
+			db.LastQuery.ShouldContain("Rest_Item1");
+			db.LastQuery.ShouldNotContain("IS NULL");
+		}
 	}
 }
