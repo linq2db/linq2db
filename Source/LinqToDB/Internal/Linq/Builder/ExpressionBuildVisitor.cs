@@ -4170,6 +4170,15 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (node.NodeType is ExpressionType.Coalesce)
 				return true;
 
+			var isLeftDuration  = node.Left .Type.UnwrapNullableType() == typeof(TimeSpan);
+			var isRightDuration = node.Right.Type.UnwrapNullableType() == typeof(TimeSpan);
+			var hasTimeOfDay    = (isLeftDuration && IsTimeOfDay(left)) || (isRightDuration && IsTimeOfDay(right));
+
+			// The row of a set sends its values to the server and reads them back. As a time of day a duration comes back without its
+			// days, so the server is left to judge the operator.
+			if (hasTimeOfDay && _buildFlags.HasFlag(BuildFlags.ForSetProjection))
+				return true;
+
 			// The server calculates with what a column stores, the client with what the converter of the column reads. What a
 			// duration of a declared unit stores is a number of these units.
 			if (IsConverted(left) || IsConverted(right))
@@ -4179,25 +4188,33 @@ namespace LinqToDB.Internal.Linq.Builder
 			if (node.Method is not { IsSpecialName: true, DeclaringType: { IsNumberType: false } declaringType })
 				return true;
 
-			var isLeftDuration  = node.Left .Type.UnwrapNullableType() == typeof(TimeSpan);
-			var isRightDuration = node.Right.Type.UnwrapNullableType() == typeof(TimeSpan);
-
 			if (!isLeftDuration && !isRightDuration)
 				return IsDateOrTime(declaringType);
 
-			var leftType  = QueryHelper.GetDbDataType(left,  MappingSchema).DataType;
-			var rightType = QueryHelper.GetDbDataType(right, MappingSchema).DataType;
-
-			// The row of a set sends its values to the server and reads them back. As a time of day a duration comes back without its
-			// days, so the server is left to judge the operator.
-			if (_buildFlags.HasFlag(BuildFlags.ForSetProjection) && ((isLeftDuration && leftType is DataType.Time) || (isRightDuration && rightType is DataType.Time)))
-				return true;
-
 			// Durations of one storage are added as numbers are, times of a day are not.
 			if (isLeftDuration && isRightDuration && node.NodeType is ExpressionType.Add or ExpressionType.AddChecked or ExpressionType.Subtract or ExpressionType.SubtractChecked)
-				return leftType != DataType.Time && rightType != DataType.Time;
+				return !hasTimeOfDay;
 
-			return (!isLeftDuration || IsInterval(leftType)) && (!isRightDuration || IsInterval(rightType));
+			return (!isLeftDuration || IsInterval(left)) && (!isRightDuration || IsInterval(right));
+
+			// A computed duration is a number of ticks, whatever its type says.
+			bool IsTimeOfDay(ISqlExpression expression)
+			{
+				if (QueryHelper.GetDbDataType(expression, MappingSchema).DataType is not DataType.Time)
+					return false;
+
+				var value = QueryHelper.UnwrapNullablity(expression);
+
+				while (value is SqlColumn column)
+					value = QueryHelper.UnwrapNullablity(column.Expression);
+
+				return value is SqlFieldBase or SqlParameter or SqlValue;
+			}
+
+			bool IsInterval(ISqlExpression expression)
+			{
+				return QueryHelper.GetDbDataType(expression, MappingSchema).DataType is DataType.Interval or (>= DataType.IntervalSecond and <= DataType.IntervalYear);
+			}
 
 			static bool IsConverted(ISqlExpression expression)
 			{
@@ -4214,8 +4231,6 @@ namespace LinqToDB.Internal.Linq.Builder
 #endif
 					;
 			}
-
-			static bool IsInterval(DataType type) => type is DataType.Interval or (>= DataType.IntervalSecond and <= DataType.IntervalYear);
 		}
 
 		bool HandleBinaryMath(BinaryExpression node, out Expression translated)
