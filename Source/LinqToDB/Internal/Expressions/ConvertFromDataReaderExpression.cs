@@ -154,11 +154,17 @@ namespace LinqToDB.Internal.Expressions
 				if (mapType != ex.Type)
 				{
 					// Use only defined convert
-					var econv =
-						mappingSchema.GetConvertExpression(ex.Type, type,     false, false, ConversionType.FromDatabase) ??
-						mappingSchema.GetConvertExpression(ex.Type, mapType!, false, true,  ConversionType.ToDatabase)!;
+					var econv = mappingSchema.GetConvertExpression(ex.Type, type, false, false, ConversionType.FromDatabase);
 
-					ex = InternalExtensions.ApplyLambdaToExpression(econv, ex);
+					ex = econv != null
+						? InternalExtensions.ApplyLambdaToExpression(econv, ex)
+						: ConvertToMappedType(mappingSchema, ex, mapType!);
+				}
+
+				if (ex.Type != type && ex.Type == mapType && ConvertBuilder.GetMappedEnum(mappingSchema, type) != null)
+				{
+					ex = InternalExtensions.ApplyLambdaToExpression(
+						ConvertBuilder.GetMappedEnumConverter(mappingSchema, ex.Type, type, ConversionType.FromDatabase), ex);
 				}
 			}
 
@@ -179,11 +185,55 @@ namespace LinqToDB.Internal.Expressions
 			{
 				ex = Condition(
 					Call(dataReaderExpr, Methods.ADONet.IsDBNull, ExpressionInstances.Int32Array(idx)),
-					Constant(mappingSchema.GetDefaultValue(type), type),
+					GetNullValue(mappingSchema, type),
 					ex);
 			}
 
 			return ex;
+		}
+
+		// Converts a value read from the database to the type an enum maps onto. When that is an enum too, it is read the
+		// way a column of that enum is.
+		static Expression ConvertToMappedType(MappingSchema mappingSchema, Expression ex, Type mapType)
+		{
+			if (ex.Type == mapType)
+				return ex;
+
+			if (ConvertBuilder.GetMappedEnum(mappingSchema, mapType) is { } mappedEnum
+				&& mappingSchema.GetConvertExpression(ex.Type, mapType, false, false, ConversionType.FromDatabase) == null)
+			{
+				return InternalExtensions.ApplyLambdaToExpression(
+					ConvertBuilder.GetMappedEnumConverter(mappingSchema, mappedEnum, mapType, ConversionType.FromDatabase),
+					ConvertToMappedType(mappingSchema, ex, mappedEnum));
+			}
+
+			// MapValue compares the type too, and a provider can read the number as another type: SQLite reads long.
+			if (ConvertBuilder.GetDefaultMappingFromEnumType(mappingSchema, mapType)?.UnwrapNullableType() is { IsNumberType: true } valueType
+				&& ex.Type.IsNumberType
+				&& ex.Type != valueType
+				&& mappingSchema.GetConvertExpression(ex.Type, mapType, false, false, ConversionType.FromDatabase) == null)
+			{
+				ex = ConvertExpressionToType(ex, valueType, mappingSchema)!;
+			}
+
+			return InternalExtensions.ApplyLambdaToExpression(
+				mappingSchema.GetConvertExpression(ex.Type, mapType, false, true, ConversionType.ToDatabase)!, ex);
+		}
+
+		// A member of the enum that the type maps onto can stand for NULL.
+		static Expression GetNullValue(MappingSchema mappingSchema, Type type)
+		{
+			if (type.IsEnum
+				&& !mappingSchema.GetCanBeNull(type)
+				&& ConvertBuilder.HasNullMember(mappingSchema, type)
+				&& ConvertBuilder.GetMappedEnum(mappingSchema, type)?.UnwrapNullableType() is { } mappedEnum)
+			{
+				return InternalExtensions.ApplyLambdaToExpression(
+					ConvertBuilder.GetMappedEnumConverter(mappingSchema, mappedEnum, type, ConversionType.FromDatabase),
+					GetNullValue(mappingSchema, mappedEnum));
+			}
+
+			return Constant(mappingSchema.GetDefaultValue(type), type);
 		}
 
 		internal sealed class ColumnReader

@@ -1722,8 +1722,25 @@ namespace LinqToDB.Data
 
 											if (memberType.IsEnum)
 											{
-												var mapType  = ConvertBuilder.GetDefaultMappingFromEnumType(dataConnection.MappingSchema, memberType)!;
-												var convExpr = dataConnection.MappingSchema.GetConvertExpression(column.MemberType, mapType)!;
+												var enumType = column.MemberType;
+
+												while (ConvertBuilder.GetMappedEnum(dataConnection.MappingSchema, enumType) is { } mappedEnum)
+												{
+													valueGetter = ConvertBuilder.GetMappedEnumConverter(dataConnection.MappingSchema, enumType, mappedEnum, ConversionType.ToDatabase).GetBody(valueGetter);
+													enumType    = mappedEnum;
+													mapper      = dataConnection.MappingSchema.GetConvertExpression(enumType, typeof(DataParameter), createDefault : false);
+
+													if (mapper != null)
+													{
+														return Expression.Call(
+															MemberHelper.MethodOf(() => PrepareDataParameter(null!, null!)),
+															mapper.GetBody(valueGetter),
+															Expression.Constant(column.ColumnName));
+													}
+												}
+
+												var mapType  = ConvertBuilder.GetDefaultMappingFromEnumType(dataConnection.MappingSchema, enumType.UnwrapNullableType())!;
+												var convExpr = dataConnection.MappingSchema.GetConvertExpression(enumType, mapType)!;
 
 												memberType  = mapType;
 												valueGetter = convExpr.GetBody(valueGetter);

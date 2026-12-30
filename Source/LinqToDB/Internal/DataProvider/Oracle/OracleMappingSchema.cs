@@ -8,6 +8,7 @@ using LinqToDB.Common;
 using LinqToDB.DataProvider.Oracle;
 using LinqToDB.Expressions;
 using LinqToDB.Internal.Common;
+using LinqToDB.Internal.Conversion;
 using LinqToDB.Internal.Mapping;
 using LinqToDB.Mapping;
 using LinqToDB.SqlQuery;
@@ -160,7 +161,9 @@ namespace LinqToDB.Internal.DataProvider.Oracle
 				if (type != null)
 				{
 					var fromDecimalToType = GetConvertExpression(from, type, false)!;
-					var fromTypeToEnum    = GetConvertExpression(type, to,   false)!;
+					var fromTypeToEnum    = ConvertBuilder.GetMappedEnum(this, to) != null
+						? ConvertBuilder.GetMappedEnumConverter(this, type, to, ConversionType.FromDatabase)
+						: GetConvertExpression(type, to, false)!;
 
 					return Expression.Lambda(
 						fromTypeToEnum.GetBody(fromDecimalToType.Body),

@@ -2231,6 +2231,25 @@ namespace LinqToDB.Internal.Linq.Builder
 					return boolValue ? ifTrue : ifFalse;
 				}
 
+				// An enum that maps onto another enum is stored in a column as the values of that enum, so a client value
+				// beside the column has to be written the same way.
+				if (CurrentDescriptor == null && ConvertBuilder.GetMappedEnum(MappingSchema, node.Type) != null)
+				{
+					var trueDescriptor  = ifTrue  is SqlPlaceholderExpression { Sql: var trueSql }  ? QueryHelper.GetColumnDescriptor(trueSql)  : null;
+					var falseDescriptor = ifFalse is SqlPlaceholderExpression { Sql: var falseSql } ? QueryHelper.GetColumnDescriptor(falseSql) : null;
+
+					if (trueDescriptor == null && falseDescriptor != null)
+					{
+						using (UsingColumnDescriptor(falseDescriptor))
+							ifTrue = Visit(node.IfTrue);
+					}
+					else if (falseDescriptor == null && trueDescriptor != null)
+					{
+						using (UsingColumnDescriptor(trueDescriptor))
+							ifFalse = Visit(node.IfFalse);
+					}
+				}
+
 				// Deliberately not gated on BuildPurpose.Sql: under BuildPurpose.Expression such conditionals used to
 				// be collapsed by the whole-expression conversion that ran before the children were visited, and
 				// that call now runs after this fast path — on the original node, where it may no longer convert.
