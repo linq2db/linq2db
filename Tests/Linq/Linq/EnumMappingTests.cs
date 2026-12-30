@@ -5736,8 +5736,9 @@ namespace Tests.Linq
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]
 		public void RegisteredEnumCastNestedUnmappedLiteralDistinct(
-			// SQLite only: the client arms are one column of the derived table, a text and a number, which DuckDB refuses on master too.
-			[IncludeDataSources(TestProvName.AllSQLite)] string context)
+			// SQLite.MS only: the client arms are one column of the derived table, a text and a number. On master too, DuckDB refuses it,
+			// and System.Data.SQLite returns the 99 as a text that cannot be read as Gender.
+			[IncludeDataSources(ProviderName.SQLiteMS)] string context)
 		{
 			using var db = GetDataContext(context, CreateApiGenderSchema());
 
@@ -6458,8 +6459,8 @@ namespace Tests.Linq
 
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]
 		public void RegisteredEnumCastOverNamedClientValueInSetOperation(
-			// An enum stored by name through a schema default is sent as a text typed as a number, without the cast too. Strict drivers refuse it.
-			[IncludeDataSources(true, TestProvName.AllSQLite, TestProvName.AllDuckDB)] string context)
+			// An enum stored by name through a schema default is sent as a text typed as a number, without the cast too. Strict drivers, System.Data.SQLite among them, refuse it.
+			[IncludeDataSources(true, ProviderName.SQLiteMS, TestProvName.AllDuckDB)] string context)
 		{
 			using var db = GetDataContext(context, CreateNamedLevelSchema());
 			using var tb = db.CreateLocalTable(NamedAndNumberedLevelRow.Data);
@@ -7266,8 +7267,6 @@ namespace Tests.Linq
 			ProjectedJoin,
 			ReadBack,
 			Selected,
-			Parameterized,
-			ParameterizedSelected,
 			Converted,
 			ConvertedProjected,
 			ConvertedSelected,
@@ -7318,37 +7317,6 @@ namespace Tests.Linq
 						join d in rows.AsQueryable(db) on (ApiGender)p.Gender equals d.Gender
 						select new { p.ID, d.Gender });
 					break;
-				case ClientRowsShape.Parameterized:
-				{
-					// AssertQuery keeps a builder-taking AsQueryable on the database, so the expected rows are spelled over the arrays.
-					var result =
-						from p in db.Person
-						join d in rows.AsQueryable(db, b => b.Parameterize()) on (ApiGender)p.Gender equals d.Gender
-						select p.ID * 100 + d.Id;
-
-					var expected =
-						from p in Person
-						join d in rows on (ApiGender)p.Gender equals d.Gender
-						select p.ID * 100 + d.Id;
-
-					AreEqual(expected, result);
-					break;
-				}
-				case ClientRowsShape.ParameterizedSelected:
-				{
-					var result =
-						from p in db.Person
-						join d in rows.AsQueryable(db, b => b.Parameterize()) on (ApiGender)p.Gender equals d.Gender
-						select new { p.ID, d.Gender };
-
-					var expected =
-						from p in Person
-						join d in rows on (ApiGender)p.Gender equals d.Gender
-						select new { p.ID, d.Gender };
-
-					AreEqual(expected, result);
-					break;
-				}
 				case ClientRowsShape.Converted:
 					AssertQuery(
 						from c in converted
@@ -7373,6 +7341,51 @@ namespace Tests.Linq
 						join d in apis.AsQueryable(db) on (ApiGender)c.Gender equals d
 						select c.Id);
 					break;
+			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6272")]
+		public void RegisteredEnumCastJoinedWithParameterizedClientRows(
+			// The providers of RegisteredEnumCastJoinedWithClientRows without ClickHouse, which has no parameters.
+			[DataSources(TestProvName.AllNativeAccess, ProviderName.DB2, TestProvName.AllInformix, TestProvName.AllClickHouse)] string context,
+			[Values] bool selected)
+		{
+			using var db = GetDataContext(context, CreateApiAndShuffledGenderSchema());
+
+			var rows = new[]
+			{
+				new ApiGenderRow { Id = 10, Gender = ApiGender.Female },
+				new ApiGenderRow { Id = 11, Gender = ApiGender.Male   },
+			};
+
+			// AssertQuery keeps a builder-taking AsQueryable on the database, so the expected rows are spelled over the arrays.
+			if (selected)
+			{
+				var result =
+					from p in db.Person
+					join d in rows.AsQueryable(db, b => b.Parameterize()) on (ApiGender)p.Gender equals d.Gender
+					select new { p.ID, d.Gender };
+
+				var expected =
+					from p in Person
+					join d in rows on (ApiGender)p.Gender equals d.Gender
+					select new { p.ID, d.Gender };
+
+				AreEqual(expected, result);
+			}
+			else
+			{
+				var result =
+					from p in db.Person
+					join d in rows.AsQueryable(db, b => b.Parameterize()) on (ApiGender)p.Gender equals d.Gender
+					select p.ID * 100 + d.Id;
+
+				var expected =
+					from p in Person
+					join d in rows on (ApiGender)p.Gender equals d.Gender
+					select p.ID * 100 + d.Id;
+
+				AreEqual(expected, result);
 			}
 		}
 
