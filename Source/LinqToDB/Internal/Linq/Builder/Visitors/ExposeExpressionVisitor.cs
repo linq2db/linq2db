@@ -1,5 +1,4 @@
 ﻿using System;
-using System.Collections;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Diagnostics.CodeAnalysis;
@@ -744,16 +743,34 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 			throw new InvalidOperationException();
 		}
 
-		// SQL cannot choose between two queries, so a test that only reads a data context has to do it on the client.
-		bool IsQueryChoice(ConditionalExpression node, Expression visitedTest)
-		{
-			return typeof(IEnumerable).IsAssignableFrom(node.Type)
-				&& !MappingSchema.IsScalarType(node.Type)
-				&& !IsCompilable(visitedTest)
-				&& _optimizationContext.CanBeEvaluatedOnClient(visitedTest)
-				&& (HasQuery(node.IfTrue) || HasQuery(node.IfFalse));
+		static bool HasQuery(Expression branch) => branch.Find(static e => typeof(IQueryable).IsAssignableFrom(e.Type)) != null;
 
-			static bool HasQuery(Expression branch) => branch.Find(static e => typeof(IQueryable).IsAssignableFrom(e.Type)) != null;
+		/// <summary>
+		/// Returns the form of <paramref name="test"/> to evaluate on the client when it reads only client values and data
+		/// contexts, otherwise <see langword="null"/>.
+		/// </summary>
+		Expression? GetClientTest(Expression test, Expression visitedTest)
+		{
+			if (!_optimizationContext.CanBeEvaluatedOnClient(visitedTest, allowDataContext: true))
+				return null;
+
+			// The visited test has a data context without values, so the test as written is used. An [ExpressionMethod] is
+			// expanded there too: its C# body may be a stub.
+			var clientTest = test.Transform(this, static (visitor, e) =>
+			{
+				if (e is MethodCallExpression call
+					&& visitor.ConvertExpressionMethodAttribute(call.Object?.Type ?? call.Method.ReflectedType!, call.Method, out _) is { } lambda)
+				{
+					return new TransformInfo(visitor.ConvertMethod(call, lambda), false, true);
+				}
+
+				if (e is SqlQueryRootExpression && e.Type.IsInstanceOfType(visitor.DataContext))
+					return new TransformInfo(Expression.Constant(visitor.DataContext, e.Type));
+
+				return new TransformInfo(e);
+			});
+
+			return IsCompilable(clientTest) ? clientTest : null;
 		}
 
 		protected override Expression VisitConditional(ConditionalExpression node)
@@ -764,47 +781,65 @@ namespace LinqToDB.Internal.Linq.Builder.Visitors
 				// to a literal bool. This preserves C# ?: short-circuit semantics through expose:
 				// the un-taken branch never gets visited, so closure-only subexpressions like
 				// `null!.Length > 50` (which would NRE under eager evaluation) are skipped.
-				var test       = Visit(node.Test);
-				var clientTest = test;
+				var test = Visit(node.Test);
 
-				if (IsQueryChoice(node, test))
+				if (IsCompilable(test))
 				{
-					// Only the query-cache key may hold the choice: made later, it would be reused for another value. A filter
-					// keeps the conditional as a client value instead, read on each run.
-					if (_isCacheKey)
-						clientTest = node.Test; // as written: the visited one has a data context without values
-					else if (IsCompilable(node))
-						return node.Update(test, node.IfTrue, node.IfFalse);
+					if (EvaluateExpression(test) is bool testValue)
+						return VisitBranch(node, testValue);
 				}
 
-				if (IsCompilable(clientTest))
+				// A test that reads a data context chooses between queries on the client: SQL can choose between values only.
+				// Without a query in a branch the conditional stays in SQL, where one cached query serves both values.
+				if ((HasQuery(node.IfTrue) || HasQuery(node.IfFalse)) && GetClientTest(node.Test, test) is { } clientTest)
 				{
-					if (EvaluateExpression(clientTest) is bool testValue)
-					{
-						var branch = testValue ? node.IfTrue : node.IfFalse;
+					if (_isCacheKey)
+						return VisitBranch(node, (bool)EvaluateExpression(clientTest)!);
 
-						if (!IsTerminalSlot(node))
-							return Visit(branch);
-
-						// The chosen branch stands where the conditional stood.
-						var saveSlot  = _terminalSlot;
-						_terminalSlot = branch;
-
-						var newNode = Visit(branch);
-
-						_terminalSlot = saveSlot;
-
-						return newNode;
-					}
+					if (IsClientValue())
+						return node.Update(test, node.IfTrue, node.IfFalse);
 				}
 
 				var ifTrue  = Visit(node.IfTrue);
 				var ifFalse = Visit(node.IfFalse);
 
+				// a branch can also become a query when it is expanded
+				if ((HasQuery(ifTrue) || HasQuery(ifFalse)) && GetClientTest(node.Test, test) is { } expandedTest)
+				{
+					if (_isCacheKey)
+						return (bool)EvaluateExpression(expandedTest)! ? ifTrue : ifFalse;
+
+					if (IsClientValue())
+						return node.Update(test, node.IfTrue, node.IfFalse);
+				}
+
 				return node.Update(test, ifTrue, ifFalse);
+
+				// Only the query-cache key may hold the choice: made later, it would be reused for another value. Elsewhere, as in
+				// a query filter, a conditional that SQL can't express stays a client value, read on each run.
+				bool IsClientValue() => IsCompilable(node)
+					&& !(MappingSchema.IsScalarType(node.Type) && _optimizationContext.CanBeEvaluatedOnClient(test));
 			}
 
 			return base.VisitConditional(node);
+		}
+
+		Expression VisitBranch(ConditionalExpression node, bool testValue)
+		{
+			var branch = testValue ? node.IfTrue : node.IfFalse;
+
+			if (!IsTerminalSlot(node))
+				return Visit(branch);
+
+			// The chosen branch stands where the conditional stood.
+			var saveSlot  = _terminalSlot;
+			_terminalSlot = branch;
+
+			var newNode = Visit(branch);
+
+			_terminalSlot = saveSlot;
+
+			return newNode;
 		}
 
 		protected override Expression VisitMember(MemberExpression node)

@@ -1035,6 +1035,236 @@ namespace Tests.Linq
 			}
 		}
 
+		// One provider: the branch is chosen before any SQL is built.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6727")]
+		public void ConditionalQueryOverContextItself([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db    = new BranchConnection(context);
+			using var other = new BranchConnection(context);
+
+			var persons = db.GetTable<Model.Person>();
+			var first   = persons.Where(p => p.ID == 1);
+			var second  = persons.Where(p => p.ID == 2);
+
+			foreach (var useFirst in new[] { true, false, true })
+			{
+				var optional = useFirst ? other : null;
+
+				db.UseFirst = useFirst;
+
+				persons
+					.Where(p => (optional != null ? first : second).Select(q => q.ID).Contains(p.ID))
+					.Select(p => p.ID)
+					.ToArray()
+					.ShouldBe([useFirst ? 1 : 2]);
+
+				persons
+					.Where(p => p.ID == (optional == null ? first : second).Count(q => q.ID == 1) + 1)
+					.Select(p => p.ID)
+					.ToArray()
+					.ShouldBe([useFirst ? 1 : 2]);
+
+				persons
+					.Where(p => ((IDataContext)db is BranchConnection && db.UseFirst ? first : second).Select(q => q.ID).Contains(p.ID))
+					.Select(p => p.ID)
+					.ToArray()
+					.ShouldBe([useFirst ? 1 : 2]);
+
+				persons
+					.Where(p => p.ID == Math.Abs(optional != null ? persons.Count(q => q.ID == 1) : 2))
+					.Select(p => p.ID)
+					.ToArray()
+					.ShouldBe([useFirst ? 1 : 2]);
+			}
+		}
+
+		[ExpressionMethod(nameof(PersonIdsImpl))]
+		static IEnumerable<int> PersonIds(IDataContext db, int id) => throw new InvalidOperationException("The C# body must not run.");
+
+		static Expression<Func<IDataContext, int, IEnumerable<int>>> PersonIdsImpl() => (db, id) => db
+			.GetTable<Model.Person>()
+			.Where(p => p.ID == id)
+			.Select(p => p.ID);
+
+		[ExpressionMethod(nameof(IsFirstUsedImpl))]
+		static bool IsFirstUsed(BranchConnection connection) => throw new InvalidOperationException("The C# body must not run.");
+
+		[ExpressionMethod(nameof(IsFirstUsedImpl))]
+		static bool IsFirstUsed() => throw new InvalidOperationException("The C# body must not run.");
+
+		static Expression<Func<BranchConnection, bool>> IsFirstUsedImpl() => connection => connection.UseFirst;
+
+		// One provider: the branch is chosen before any SQL is built.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6727")]
+		public void ConditionalQueryOverContextMember_ExpressionMethod([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = new BranchConnection(context);
+
+			var persons = db.GetTable<Model.Person>();
+			var first   = persons.Where(p => p.ID == 1);
+			var second  = persons.Where(p => p.ID == 2);
+
+			foreach (var useFirst in new[] { true, false, true })
+			{
+				db.UseFirst = useFirst;
+
+				// the branches become queries when they are expanded
+				persons
+					.Where(p => (db.UseFirst ? PersonIds(db, 1) : PersonIds(db, 2)).Contains(p.ID))
+					.Select(p => p.ID)
+					.ToArray()
+					.ShouldBe([useFirst ? 1 : 2]);
+
+				persons
+					.Where(p => (IsFirstUsed(db) ? first : second).Select(q => q.ID).Contains(p.ID))
+					.Select(p => p.ID)
+					.ToArray()
+					.ShouldBe([useFirst ? 1 : 2]);
+
+				persons
+					.Where(p => (IsFirstUsed() ? first : second).Select(q => q.ID).Contains(p.ID))
+					.Select(p => p.ID)
+					.ToArray()
+					.ShouldBe([useFirst ? 1 : 2]);
+
+				persons
+					.Where(p => p.ID == (IsFirstUsed(db) ? persons.Count(q => q.ID == 1) : 2))
+					.Select(p => p.ID)
+					.ToArray()
+					.ShouldBe([useFirst ? 1 : 2]);
+			}
+		}
+
+		// One provider: the branch is chosen before any SQL is built.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6727")]
+		public void ConditionalRowOverContextMember([IncludeDataSources(TestProvName.AllSQLite)] string context)
+		{
+			using var db = new BranchConnection(context);
+
+			var persons = db.GetTable<Model.Person>();
+			var first   = persons.Where(p => p.ID == 1);
+			var second  = persons.Where(p => p.ID == 2);
+
+			foreach (var useFirst in new[] { true, false, true })
+			{
+				db.UseFirst = useFirst;
+
+				// the branch that is not taken cannot be read
+				var missing = useFirst ? null : new { Query = second };
+
+				persons
+					.Where(p => p.ID == (db.UseFirst
+						? first.First()
+						: second.First()).ID)
+					.Select(p => p.ID)
+					.ToArray()
+					.ShouldBe([useFirst ? 1 : 2]);
+
+				persons
+					.Where(p => p.ID == (db.UseFirst
+						? first.First()
+						: missing!.Query.First()).ID)
+					.Select(p => p.ID)
+					.ToArray()
+					.ShouldBe([useFirst ? 1 : 2]);
+			}
+		}
+
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6727")]
+		public void ConditionalQueryOverContextMember_Projection([DataSources] string context)
+		{
+			using var db = GetDataContext(context);
+
+			var first = db.Person
+				.Where(p => p.ID == 1)
+				.Select(p => p.ID);
+
+			var second = db.Person
+				.Where(p => p.ID == 2)
+				.Select(p => p.ID);
+
+			foreach (var inline in new[] { false, true, false })
+			{
+				db.InlineParameters = inline;
+
+				var row = db.Person
+					.Where(p => p.ID == 3)
+					.Select(p => new
+					{
+						p.ID,
+						Chosen = (db.InlineParameters ? first : second)
+							.ToList(),
+						Optional = db.InlineParameters
+							? null
+							: second.ToList(),
+					})
+					.Single();
+
+				row.ID.ShouldBe(3);
+				row.Chosen.ShouldBe([inline ? 1 : 2]);
+				row.Optional.ShouldBe(inline ? null : [2]);
+			}
+		}
+
+		// The flag of the test above is part of the query-cache key by itself, UseFirst is not.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6727")]
+		public void ConditionalQueryOverContextMember_ReusedProjection([IncludeDataSources(TestProvName.AllSQLite)] string context, [Values] bool disableCache)
+		{
+			using var db = new BranchConnection(new DataOptions()
+				.UseConfiguration(context)
+				.UseDisableQueryCache(disableCache));
+
+			var persons = db.GetTable<Model.Person>();
+			var first   = persons.Where(p => p.ID == 1);
+			var second  = persons.Where(p => p.ID == 2);
+
+			var reused = persons
+				.Where(p => p.ID == 3)
+				.Select(p => (db.UseFirst ? first : second)
+					.Select(q => q.ID)
+					.ToList());
+
+			foreach (var useFirst in new[] { true, false, true })
+			{
+				db.UseFirst = useFirst;
+
+				reused
+					.Single()
+					.ShouldBe([useFirst ? 1 : 2]);
+			}
+		}
+
+		// One provider: the test is about which conditionals are decided before any SQL is built.
+		[QueryCacheTest]
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6727")]
+		public void ConditionalOverContextMember_WithoutQueryKeepsOneCachedQuery([IncludeDataSources(ProviderName.SQLiteMS)] string context)
+		{
+			using var db = new BranchConnection(context);
+
+			db.UseFirst = true;
+
+			var query = db
+				.GetTable<Model.Person>()
+				.Where(p => (db.UseFirst ? p.ID : 3 - p.ID) == 1)
+				.Select(p => p.ID);
+
+			query
+				.ToArray()
+				.ShouldBe([1]);
+
+			var missCount = query.GetCacheMissCount();
+
+			db.UseFirst = false;
+
+			query
+				.ToArray()
+				.ShouldBe([2]);
+
+			query
+				.GetCacheMissCount()
+				.ShouldBe(missCount);
+		}
+
 		// With the query cache disabled a reused IQueryable kept the branch of its first run.
 		[Test(Description = "https://github.com/linq2db/linq2db/issues/6727")]
 		public void ConditionalOverCapturedValue_ReusedQuery([IncludeDataSources(true, TestProvName.AllSQLite)] string context, [Values] bool disableCache)
@@ -1191,6 +1421,165 @@ namespace Tests.Linq
 					.Select(p => p.ID)
 					.ToArray()
 					.ShouldBe([useFirst ? 1 : 2]);
+			}
+		}
+
+		// As above, with a row instead of a sequence.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6727")]
+		public void ConditionalRowOverContextMember_QueryFilter([IncludeDataSources(ProviderName.SQLiteMS)] string context)
+		{
+			BranchConnection         captured = null!;
+			IQueryable<Model.Parent> first    = null!;
+			IQueryable<Model.Parent> second   = null!;
+
+			var builder = new FluentMappingBuilder();
+
+			builder
+				.Entity<Model.Person>()
+				.HasQueryFilter<BranchConnection>((p, connection) => p.ID == (captured.UseFirst
+					? first.First()
+					: second.First()).ParentID)
+				.Build();
+
+			using var db = new BranchConnection(context, builder.MappingSchema);
+
+			var parents = db.GetTable<Model.Parent>();
+
+			captured = db;
+			first    = parents.Where(x => x.ParentID == 1);
+			second   = parents.Where(x => x.ParentID == 2);
+
+			var reused = db
+				.GetTable<Model.Person>()
+				.Select(p => p.ID);
+
+			foreach (var useFirst in new[] { true, false, true })
+			{
+				db.UseFirst = useFirst;
+
+				reused
+					.ToArray()
+					.ShouldBe([useFirst ? 1 : 2]);
+
+				db.GetTable<Model.Person>()
+					.Select(p => p.ID)
+					.ToArray()
+					.ShouldBe([useFirst ? 1 : 2]);
+			}
+		}
+
+		// The branches become queries only when they are expanded.
+		[ExpressionMethod(nameof(ParentIdsImpl))]
+		static IEnumerable<int> ParentIds(IDataContext db, int id) => db
+			.GetTable<Model.Parent>()
+			.Where(p => p.ParentID == id)
+			.Select(p => p.ParentID);
+
+		static Expression<Func<IDataContext, int, IEnumerable<int>>> ParentIdsImpl() => (db, id) => db
+			.GetTable<Model.Parent>()
+			.Where(p => p.ParentID == id)
+			.Select(p => p.ParentID);
+
+		// One provider, as above.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6727")]
+		public void ConditionalQueryOverContextMember_ExpressionMethodQueryFilter([IncludeDataSources(ProviderName.SQLiteMS)] string context)
+		{
+			BranchConnection captured = null!;
+
+			var builder = new FluentMappingBuilder();
+
+			builder
+				.Entity<Model.Person>()
+				.HasQueryFilter<BranchConnection>((p, connection) => (captured.UseFirst ? ParentIds(captured, 1) : ParentIds(captured, 2))
+					.Contains(p.ID))
+				.Build();
+
+			using var db = new BranchConnection(context, builder.MappingSchema);
+
+			captured = db;
+
+			foreach (var useFirst in new[] { true, false, true })
+			{
+				db.UseFirst = useFirst;
+
+				db.GetTable<Model.Person>()
+					.Select(p => p.ID)
+					.ToArray()
+					.ShouldBe([useFirst ? 1 : 2]);
+			}
+		}
+
+		// SQL has no form for a test that uses the context itself, so this value stays on the client.
+		// One provider, as above.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6727")]
+		public void ConditionalQueryOverContextItself_QueryFilter([IncludeDataSources(ProviderName.SQLiteMS)] string context)
+		{
+			BranchConnection         captured = null!;
+			IQueryable<Model.Parent> first    = null!;
+
+			var builder = new FluentMappingBuilder();
+
+			builder
+				.Entity<Model.Person>()
+				.HasQueryFilter<BranchConnection>((p, connection) => p.ID == Math.Abs(captured != null && captured.UseFirst ? first.Count() : 2))
+				.Build();
+
+			using var db = new BranchConnection(context, builder.MappingSchema);
+
+			captured = db;
+			first    = db
+				.GetTable<Model.Parent>()
+				.Where(x => x.ParentID == 1);
+
+			foreach (var useFirst in new[] { true, false, true })
+			{
+				db.UseFirst = useFirst;
+
+				db.GetTable<Model.Person>()
+					.Select(p => p.ID)
+					.ToArray()
+					.ShouldBe([useFirst ? 1 : 2]);
+			}
+		}
+
+		// SQL can choose between values, so a filter that does it needs no command of its own for a query in a branch.
+		// One provider, as above.
+		[Test(Description = "https://github.com/linq2db/linq2db/issues/6727")]
+		public void ConditionalValueOverContextMember_QueryFilter([IncludeDataSources(ProviderName.SQLiteMS)] string context)
+		{
+			BranchConnection         captured = null!;
+			IQueryable<Model.Parent> first    = null!;
+
+			var queries = new SaveQueriesInterceptor();
+			var builder = new FluentMappingBuilder();
+
+			builder
+				.Entity<Model.Person>()
+				.HasQueryFilter<BranchConnection>((p, connection) => p.ID == (captured.UseFirst ? first.Count() : 2))
+				.Build();
+
+			using var db = new BranchConnection(new DataOptions()
+				.UseConfiguration(context)
+				.UseMappingSchema(builder.MappingSchema)
+				.UseInterceptor(queries));
+
+			captured = db;
+			first    = db
+				.GetTable<Model.Parent>()
+				.Where(x => x.ParentID == 1);
+
+			foreach (var useFirst in new[] { true, false, true })
+			{
+				db.UseFirst = useFirst;
+
+				queries.Queries.Clear();
+
+				db.GetTable<Model.Person>()
+					.Select(p => p.ID)
+					.ToArray()
+					.ShouldBe([useFirst ? 1 : 2]);
+
+				queries.Queries.ShouldHaveSingleItem();
 			}
 		}
 
