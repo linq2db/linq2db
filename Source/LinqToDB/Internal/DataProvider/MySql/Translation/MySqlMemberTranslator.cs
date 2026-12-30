@@ -7,6 +7,7 @@ using System.Linq.Expressions;
 using LinqToDB;
 using LinqToDB.Internal.Common;
 using LinqToDB.Internal.DataProvider.Translation;
+using LinqToDB.Internal.Extensions;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Linq.Translation;
 using LinqToDB.SqlQuery;
@@ -434,10 +435,35 @@ namespace LinqToDB.Internal.DataProvider.MySql.Translation
 				var factory = translationContext.ExpressionFactory;
 				var type    = factory.GetDbDataType(value);
 
-				if (!IsFloatingPoint(type))
+				if (!IsFloatingPoint(type) || IsDecimalColumn(value))
 					return base.TranslateRoundAwayFromZero(translationContext, methodCall, value, precision);
 
 				return RoundAwayFromZeroByMagnitude(factory, value, precision, factory.Value(type, 10.0));
+			}
+
+			// MySqlSqlExpressionConvertVisitor.ConvertConversion drops a cast of a decimal to a floating-point type, so the server
+			// rounds the column itself. Only a mapped DECIMAL column counts: the type of a computed or raw SQL operand doesn't tell
+			// what the server computes, and the other side of a set operation can make the column a double.
+			static bool IsDecimalColumn(ISqlExpression value)
+			{
+				switch (value)
+				{
+					case SqlCastExpression cast:
+					{
+						var castType = cast.SystemType.ToUnderlying();
+
+						return (castType == typeof(double) || castType == typeof(float)) && IsDecimalColumn(cast.Expression);
+					}
+
+					case SqlColumn column:
+						return column.Parent is not { HasSetOperators: true } && IsDecimalColumn(column.Expression);
+
+					case SqlField { ColumnDescriptor: { } descriptor, Type: { DataType: DataType.Decimal or DataType.Money or DataType.SmallMoney } type }:
+						return type.SystemType == typeof(decimal) && (type.DbType == null || descriptor.DataType != DataType.Undefined);
+
+					default:
+						return false;
+				}
 			}
 		}
 

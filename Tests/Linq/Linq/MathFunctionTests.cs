@@ -2982,6 +2982,39 @@ namespace Tests.Linq
 				}));
 		}
 
+		sealed class DecimalValues
+		{
+			[PrimaryKey                                                    ] public int     Id { get; set; }
+			[Column(DataType = DataType.Decimal, Precision = 18, Scale = 6)] public decimal M  { get; set; }
+			[Column                                                        ] public int     P  { get; set; }
+		}
+
+		// Access: a Decimal value times 10 ^ p stays a Decimal, so its midpoint is exact at any precision. SQL Server is the control.
+		[Test]
+		public void SqlRoundDecimalMidpoints([IncludeDataSources(true, TestProvName.AllAccess, TestProvName.AllSqlServer)] string context)
+		{
+			var data = new[]
+			{
+				new DecimalValues { Id = 1, M =  1.00185m,  P = 4 },
+				new DecimalValues { Id = 2, M = -1.00185m,  P = 4 },
+				new DecimalValues { Id = 3, M =  8.13035m,  P = 4 },
+				new DecimalValues { Id = 4, M =  1.000285m, P = 5 },
+				new DecimalValues { Id = 5, M =  1.005m,    P = 2 },
+			};
+
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(data);
+
+			AreEqualToRows(data, t, q => q
+				.OrderBy(r => r.Id)
+				.Select(r => new
+				{
+					r.Id,
+					Constant = Sql.AsSql(Sql.Round(r.M, 4)),
+					FromRow  = Sql.AsSql(Sql.Round(r.M, r.P)),
+				}));
+		}
+
 		sealed class DecimalRow
 		{
 			[PrimaryKey                       ] public int     Id     { get; set; }
@@ -3059,6 +3092,84 @@ namespace Tests.Linq
 				new { Constant = (double?) 1.01, FromRow = (double?) 1.01, Computed = (double?) 1.01, ComputedFromRow = (double?) 1.01 },
 				new { Constant = (double?)-1.26, FromRow = (double?)-1.26, Computed = (double?)-1.26, ComputedFromRow = (double?)-1.26 },
 			]);
+		}
+
+		sealed class DecimalMappings
+		{
+			[PrimaryKey                                                   ] public int      Id       { get; set; }
+			[Column(DataType = DataType.Decimal, Precision = 9, Scale = 3)] public decimal  Typed    { get; set; }
+			[Column(DataType = DataType.Decimal, Precision = 9, Scale = 3)] public decimal? Nullable { get; set; }
+			[Column                                                       ] public decimal  Untyped  { get; set; }
+			[Column(DataType = DataType.Money)                            ] public decimal  Money    { get; set; }
+			[Column(DataType = DataType.Double)                           ] public decimal  AsDouble { get; set; }
+			[Column(DbType = "double")                                    ] public decimal  ByDbType { get; set; }
+			[Column                                                       ] public double   Real     { get; set; }
+		}
+
+		// ROUND over a DECIMAL column is right in MySQL, over a double column it is not. A decimal property can have either.
+		[Test]
+		public void RoundDoubleCastByColumnType([IncludeDataSources(true, TestProvName.AllMySql)] string context)
+		{
+			using var db = GetDataContext(context);
+			using var t  = db.CreateLocalTable(
+			[
+				new DecimalMappings { Id = 1, Typed =  2.5m,   Nullable =  2.5m, Untyped =  2.5m, Money =  2.5m, AsDouble =  2.5m, ByDbType =  2.5m, Real =  2.5 },
+				new DecimalMappings { Id = 2, Typed = -1.005m, Nullable = null,  Untyped = -4.5m, Money = -4.5m, AsDouble = -4.5m, ByDbType = -4.5m, Real = -4.5 },
+			]);
+
+			var columnQuery = t
+				.OrderBy(r => r.Id)
+				.Select(r => new
+				{
+					Whole   = Sql.AsSql(Math.Round((double)r.Typed, MidpointRounding.AwayFromZero)),
+					Digits  = Sql.AsSql(Math.Round((double)r.Typed, 2, MidpointRounding.AwayFromZero)),
+					Map     = Sql.AsSql(Sql.Round((double)r.Typed, 2)),
+					Single  = Sql.AsSql(Math.Round((float)r.Typed, MidpointRounding.AwayFromZero)),
+					Untyped = Sql.AsSql(Math.Round((double)r.Untyped, MidpointRounding.AwayFromZero)),
+					Money   = Sql.AsSql(Math.Round((double)r.Money, MidpointRounding.AwayFromZero)),
+				});
+
+			var sql    = columnQuery.ToSqlQuery().Sql;
+			var result = columnQuery.ToArray();
+
+			sql.ShouldNotContain("CASE");
+			result.ShouldBe(
+			[
+				new { Whole =  3d, Digits =  2.5,  Map = (double?) 2.5,  Single =  3d, Untyped =  3d, Money =  3d },
+				new { Whole = -1d, Digits = -1.01, Map = (double?)-1.01, Single = -1d, Untyped = -5d, Money = -5d },
+			]);
+
+			t
+				.OrderBy(r => r.Id)
+				.Select(r => new
+				{
+					Nullable = Sql.AsSql(Sql.Round((double?)r.Nullable, 0)),
+					AsDouble = Sql.AsSql(Math.Round((double)r.AsDouble, MidpointRounding.AwayFromZero)),
+					ByDbType = Sql.AsSql(Math.Round((double)r.ByDbType, MidpointRounding.AwayFromZero)),
+					Computed = Sql.AsSql(Math.Round((double)(r.AsDouble + 2), MidpointRounding.AwayFromZero)),
+					Text     = Sql.AsSql(Math.Round(Convert.ToDouble(Convert.ToString(r.Untyped)), MidpointRounding.AwayFromZero)),
+					Real     = Sql.AsSql(Math.Round(r.Real, MidpointRounding.AwayFromZero)),
+				})
+				.ToArray()
+				.ShouldBe(
+				[
+					new { Nullable = (double?)3,    AsDouble =  3d, ByDbType =  3d, Computed =  5d, Text =  3d, Real =  3d },
+					new { Nullable = (double?)null, AsDouble = -5d, ByDbType = -5d, Computed = -3d, Text = -5d, Real = -5d },
+				]);
+
+			// a DECIMAL and a double column in one set operation make a double
+			t
+				.Where(r => r.Id == 1)
+				.Select(r => new { Value = r.Typed })
+				.Concat(t.Where(r => r.Id == 1).Select(r => new { Value = r.AsDouble }))
+				.Select(r => Sql.AsSql(Math.Round((double)r.Value, MidpointRounding.AwayFromZero)))
+				.ToArray()
+				.ShouldBe([3d, 3d]);
+
+			db.FromSqlScalar<decimal>($"SELECT 2.5E0 AS value")
+				.Select(v => Sql.AsSql(Math.Round((double)v, MidpointRounding.AwayFromZero)))
+				.Single()
+				.ShouldBe(3d);
 		}
 
 		sealed class RealStoredDouble
